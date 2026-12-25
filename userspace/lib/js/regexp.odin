@@ -4,8 +4,9 @@ package js
 import "lib:dsa"
 
 /*
-Regular expressions: ES2020, 21.2. A pattern becomes a program of 32-bit words for a machine that goes back when it cannot
-go on. What it needs to go back is on the unused end of the stack of values, which nothing else uses meanwhile, so it is
+Regular expressions: https://262.ecma-international.org/11.0/#sec-regexp-regular-expression-objects
+
+A pattern becomes a program of 32-bit words for a machine that goes back when it cannot go on. What it needs to go back is on the unused end of the stack of values, which nothing else uses meanwhile, so it is
 as deep as that and no deeper. Each step costs fuel, as there are patterns that take forever.
 
 Left out, with a SyntaxError: looking behind ((?<=), and properties of characters (\p).
@@ -51,7 +52,8 @@ Inst :: enum u8 {
 	Try, // by: goes on, and there if that fails
 	Try_There, // by: goes there, and on if that fails
 	Save, // capture: which end of which group
-	Forget, // the first group, and a word: how many. As at the start of each round: 21.2.2.5.1, 4
+	// https://262.ecma-international.org/11.0/#sec-runtime-semantics-repeatmatcher-abstract-operation
+	Forget, // the first group, and a word: how many. As at the start of each round, step 4
 	Count_Start, // register
 	Count, // register, and words: least, most, whether it is lazy, and by: to the end of the loop. The next register has where the round began
 	Count_Next, // register, and words: least, by: back to Count
@@ -170,7 +172,9 @@ accept_text :: proc "contextless" (m: ^Maker, text: string) -> bool {
 	return true
 }
 
-// How many groups there are, which says what \1 means: 21.2.1.1, and B.1.4 for names
+// How many groups there are, which says what \1 means, and in Annex B what a name means
+// https://262.ecma-international.org/11.0/#sec-patterns-static-semantics-early-errors
+// https://262.ecma-international.org/11.0/#sec-regular-expressions-patterns
 @(private="file")
 groups_count :: proc "contextless" (m: ^Maker) {
 	in_class := false
@@ -196,7 +200,8 @@ groups_count :: proc "contextless" (m: ^Maker) {
 	m.at = 0
 }
 
-// 21.2.1, Disjunction. It says whether it can match nothing.
+// Disjunction. It says whether it can match nothing.
+// https://262.ecma-international.org/11.0/#sec-patterns
 @(private="file")
 choices_make :: proc "contextless" (m: ^Maker) -> (may_be_empty: bool) {
 	if !stack_check(m.vm) {
@@ -247,7 +252,8 @@ sequence_make :: proc "contextless" (m: ^Maker) -> (may_be_empty: bool) {
 	return
 }
 
-// 21.2.1, Quantifier
+// Quantifier
+// https://262.ecma-international.org/11.0/#sec-patterns
 @(private="file")
 quantifier_read :: proc "contextless" (m: ^Maker) -> (least, most: u32, lazy, has: bool) {
 	if !more(m) {
@@ -268,7 +274,8 @@ quantifier_read :: proc "contextless" (m: ^Maker) -> (least, most: u32, lazy, ha
 				most = upper
 			}
 		}
-		if digits == 0 || !more(m) || unit(m) != '}' { // B.1.4: an ordinary character
+		// https://262.ecma-international.org/11.0/#sec-regular-expressions-patterns
+		if digits == 0 || !more(m) || unit(m) != '}' { // an ordinary character
 			m.at = start
 			return
 		}
@@ -303,7 +310,8 @@ single_words :: proc "contextless" (word: u32) -> int {
 	return 1 + int(word >> 8) * 2 if Inst(word & 0xFF) >= .Class else 1
 }
 
-// What was made from `start` on, so many times: 21.2.2.5
+// What was made from `start` on, so many times
+// https://262.ecma-international.org/11.0/#sec-term
 @(private="file")
 repeat_make :: proc "contextless" (m: ^Maker, start, groups, registers: int, empty: bool, least, most: u32, lazy: bool) {
 	size := m.count - start
@@ -349,7 +357,8 @@ repeat_make :: proc "contextless" (m: ^Maker, start, groups, registers: int, emp
 	}
 }
 
-// 21.2.1, Term, but for the quantifier
+// Term, but for the quantifier
+// https://262.ecma-international.org/11.0/#sec-patterns
 @(private="file")
 term_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool) {
 	c := unit(m)
@@ -415,7 +424,8 @@ char_make :: proc "contextless" (m: ^Maker, c: rune) {
 	emit(m, .Char, int(c))
 }
 
-// 21.2.2.8.2. With /u it is case folding, which is this for nearly all characters.
+// With /u it is case folding, which is this for nearly all characters.
+// https://262.ecma-international.org/11.0/#sec-runtime-semantics-canonicalize-ch
 @(private="file")
 canonical :: proc "contextless" (c: rune, unicode: bool) -> rune {
 	if unicode {
@@ -513,7 +523,9 @@ name_add :: proc "contextless" (m: ^Maker, group: int) {
 	}
 }
 
-// 21.2.1, AtomEscape, and what B.1.4 adds
+// AtomEscape, and what Annex B adds
+// https://262.ecma-international.org/11.0/#sec-patterns
+// https://262.ecma-international.org/11.0/#sec-regular-expressions-patterns
 @(private="file")
 escape_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool) {
 	if !more(m) {
@@ -776,7 +788,8 @@ set_done :: proc "contextless" (set: ^Set, is_not: bool) {
 	m.words[set.start - 1] = encode(inst, count)
 }
 
-// 21.2.1, CharacterClass, behind the bracket
+// CharacterClass, behind the bracket
+// https://262.ecma-international.org/11.0/#sec-patterns
 @(private="file")
 class_make :: proc "contextless" (m: ^Maker) {
 	set := Set{m = m, start = m.count + 1}
@@ -805,7 +818,8 @@ class_make :: proc "contextless" (m: ^Maker) {
 		if m.why != "" {
 			return
 		}
-		if low_is_set || high_is_set { // B.1.4: the - is one of them
+		// https://262.ecma-international.org/11.0/#sec-regular-expressions-patterns
+		if low_is_set || high_is_set { // the - is one of them
 			if .Unicode in m.flags {
 				mistake(m, "Invalid character class")
 				return
@@ -851,7 +865,8 @@ class_atom :: proc "contextless" (m: ^Maker, set: ^Set) -> (c: rune, is_set: boo
 	return
 }
 
-// 21.2.3.2.2. Without flags of its own the caller gives none, or an empty string.
+// Without flags of its own the caller gives none, or an empty string.
+// https://262.ecma-international.org/11.0/#sec-regexpinitialize
 @(private)
 regexp_new :: proc "contextless" (vm: ^VM, source, flags: ^String, proto: ^Object) -> (r: ^Regexp, ok: bool) {
 	how: Regexp_Flags
@@ -1100,7 +1115,8 @@ match_at :: proc "contextless" (x: ^Machine, start: int) -> bool {
 			}
 		case .Count_Next:
 			count := x.cells[register(x, operand)]
-			// A round beyond the least that took nothing would go on forever: 21.2.2.5.1, 2
+			// A round beyond the least that took nothing would go on forever: step 2
+			// https://262.ecma-international.org/11.0/#sec-runtime-semantics-repeatmatcher-abstract-operation
 			fails = u32(count) >= x.words[pc] && int(x.cells[register(x, operand + 1)]) == at
 			cell_set(x, register(x, operand), int(min(count, 1 << 30)) + 1)
 			pc += 2 + int(i32(x.words[pc + 1]))

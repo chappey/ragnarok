@@ -104,7 +104,7 @@ date_setup :: proc "contextless" (vm: ^VM) -> bool {
 
 // -- From time values to dates and back --
 
-// https://262.ecma-international.org/11.0/#sec-day-number
+// https://262.ecma-international.org/11.0/#sec-day-number-and-time-within-day
 @(private="file")
 split :: proc "contextless" (t: f64) -> (day: int, ms: int) {
 	day = math.floor_div(int(t), MS_PER_DAY)

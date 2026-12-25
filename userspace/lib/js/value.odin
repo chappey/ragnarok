@@ -193,8 +193,9 @@ Header :: struct {
 
 /*
 Characters, which never change. Those in ASCII take a byte each and are an Odin string as they are, others are UTF-16 as
-in the specification (ES2020, 6.1.4). They follow the String itself, or are part of what `owner` holds: a slice does not
-copy, and something put behind a string that ends where the used part of its owner ends does not either.
+in the specification. They follow the String itself, or are part of what `owner` holds: a slice does not copy, and
+something put behind a string that ends where the used part of its owner ends does not either.
+https://262.ecma-international.org/11.0/#sec-ecmascript-language-types-string-type
 */
 String :: struct {
 	using header: Header,

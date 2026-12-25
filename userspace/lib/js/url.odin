@@ -78,7 +78,8 @@ url_setup :: proc "contextless" (vm: ^VM) -> bool {
 	return entry_add(vm, params, vm.names[.Iterator], table_find(&params.table, key).value, HIDDEN) != nil
 }
 
-// -- Reading an address: 4.4 --
+// -- Reading an address --
+// https://url.spec.whatwg.org/#url-parsing
 
 @(private="file")
 Pieces :: struct {
@@ -185,7 +186,8 @@ split :: proc "contextless" (text: string, base: ^Url, lower: []u8) -> (p: Piece
 	is_slash :: proc "contextless" (text: string, at: int, special: bool) -> bool {
 		return at < len(text) && (text[at] == '/' || special && text[at] == '\\')
 	}
-	// With the scheme of the base, and no slashes, it is relative all the same: 4.4, "special relative or authority"
+	// With the scheme of the base, and no slashes, it is relative all the same: "special relative or authority"
+	// https://url.spec.whatwg.org/#url-parsing
 	is_relative := size == 0 || special && base != nil && p.scheme == b.scheme && !is_slash(rest, 0, true)
 	if is_relative && base == nil {
 		return
@@ -272,7 +274,8 @@ split :: proc "contextless" (text: string, base: ^Url, lower: []u8) -> (p: Piece
 	return q, true
 }
 
-// 1.3. `strange` are the characters in ASCII that are written as % and two digits, besides those that nobody can see.
+// `strange` are the characters in ASCII that are written as % and two digits, besides those that nobody can see.
+// https://url.spec.whatwg.org/#percent-encoded-bytes
 @(private="file")
 encoded_put :: proc "contextless" (b: ^Builder, text, strange: string) {
 	DIGITS := "0123456789ABCDEF"
@@ -344,7 +347,8 @@ path_put :: proc "contextless" (b: ^Builder, start: int, path: string, special, 
 	}
 }
 
-// 3.5, for ASCII
+// For ASCII
+// https://url.spec.whatwg.org/#host-parsing
 @(private="file")
 host_put :: proc "contextless" (b: ^Builder, host: string, special: bool) -> bool {
 	if host == "" {
@@ -394,7 +398,8 @@ host_put :: proc "contextless" (b: ^Builder, host: string, special: bool) -> boo
 	return true
 }
 
-// 3.5, "ends in a number": then it is an IPv4 address, or no host at all.
+// "Ends in a number": then it is an IPv4 address, or no host at all.
+// https://url.spec.whatwg.org/#host-parsing
 @(private="file")
 address_check :: proc "contextless" (b: ^Builder, start: int) -> bool {
 	text := string(([^]u8)(b.raw)[start:b.count])
@@ -477,7 +482,7 @@ address_read :: proc "contextless" (vm: ^VM, given: string, base: ^Url) -> (href
 	}
 	text := given[first:end]
 	for c in transmute([]u8)text {
-		if is_blank(c) { // 4.4, 3: they are taken out, wherever they are
+		if is_blank(c) { // step 3: they are taken out, wherever they are: https://url.spec.whatwg.org/#url-parsing
 			clean := raw_new(vm, u8, len(text))
 			(clean != nil) or_return
 			count := 0
@@ -653,7 +658,8 @@ part_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	return string_value(s), s != nil
 }
 
-// 6.1. What makes no valid address is ignored, but for `href`.
+// What makes no valid address is ignored, but for `href`.
+// https://url.spec.whatwg.org/#url-class
 @(private="file")
 part_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	part := Part(as_int(vm.callee.data[0]))
@@ -774,7 +780,8 @@ pieces_join :: proc "contextless" (vm: ^VM, p: Pieces, changed: Part, strange: s
 	return address_read(vm, text, nil)
 }
 
-// -- URLSearchParams: 6.2, and what forms send: 5 --
+// -- URLSearchParams, and what forms send --
+// https://url.spec.whatwg.org/#interface-urlsearchparams
 
 @(private="file")
 params_new :: proc "contextless" (vm: ^VM, proto: ^Object) -> ^Url_Params {
@@ -812,7 +819,7 @@ params_read :: proc "contextless" (vm: ^VM, u: ^Url) -> bool {
 	return query_read(vm, u.params.list, pieces_of(u).query)
 }
 
-// 5.1
+// https://url.spec.whatwg.org/#urlencoded-parsing
 @(private="file")
 query_read :: proc "contextless" (vm: ^VM, list: ^Array, query: string) -> bool {
 	burn(vm, len(query) >> 3) or_return
@@ -851,7 +858,7 @@ query_read :: proc "contextless" (vm: ^VM, list: ^Array, query: string) -> bool 
 	return true
 }
 
-// 5.2
+// https://url.spec.whatwg.org/#urlencoded-serializing
 @(private="file")
 query_write :: proc "contextless" (vm: ^VM, list: ^Array) -> (result: Value, ok: bool) {
 	DIGITS := "0123456789ABCDEF"
@@ -881,7 +888,8 @@ query_write :: proc "contextless" (vm: ^VM, list: ^Array) -> (result: Value, ok:
 	return builder_done(&b)
 }
 
-// The address that it belongs to gets the new query: 6.2, "update"
+// The address that it belongs to gets the new query, as in its "update".
+// https://url.spec.whatwg.org/#interface-urlsearchparams
 @(private="file")
 params_changed :: proc "contextless" (vm: ^VM, params: ^Url_Params) -> bool {
 	if params.url == nil {

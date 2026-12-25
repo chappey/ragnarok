@@ -4,7 +4,9 @@ package js
 import "lib:fmt"
 import "lib:math"
 
-// From one type to another, and comparing: ES2020, 7.1 and 7.2
+// From one type to another, and comparing
+// https://262.ecma-international.org/11.0/#sec-type-conversion
+// https://262.ecma-international.org/11.0/#sec-testing-and-comparison-operations
 
 to_boolean :: proc "contextless" (v: Value) -> bool {
 	switch {
@@ -24,7 +26,7 @@ Hint :: enum u8 {
 	String,
 }
 
-// ES2020, 7.1.1
+// https://262.ecma-international.org/11.0/#sec-toprimitive
 @(private)
 to_primitive :: proc "contextless" (vm: ^VM, v: Value, hint: Hint) -> (result: Value, ok: bool) {
 	if !is_object(v) {
@@ -58,7 +60,7 @@ ordinary_to_primitive :: proc "contextless" (vm: ^VM, v: Value, hint: Hint) -> (
 	return UNDEFINED, throw_type(vm, "Cannot convert object to primitive value")
 }
 
-// ES2020, 7.1.4
+// https://262.ecma-international.org/11.0/#sec-tonumber
 to_number :: proc "contextless" (vm: ^VM, v: Value) -> (number: f64, ok: bool) {
 	switch {
 	case is_number(v): return as_number(v), true
@@ -75,7 +77,9 @@ to_number :: proc "contextless" (vm: ^VM, v: Value) -> (number: f64, ok: bool) {
 	return 0, true
 }
 
-// ES2020, 11.2 and 11.3, in units
+// In units
+// https://262.ecma-international.org/11.0/#sec-white-space
+// https://262.ecma-international.org/11.0/#sec-line-terminators
 @(private)
 is_space :: proc "contextless" (c: u16) -> bool {
 	switch c {
@@ -97,7 +101,7 @@ trimmed :: proc "contextless" (s: ^String) -> (from, to: int) {
 	return
 }
 
-// ES2020, 7.1.4.1
+// https://262.ecma-international.org/11.0/#sec-tonumber-applied-to-the-string-type
 @(private)
 string_number :: proc "contextless" (vm: ^VM, s: ^String) -> f64 {
 	from, to := trimmed(s)
@@ -141,7 +145,8 @@ radix_prefix :: proc "contextless" (text: string) -> int {
 	return 0
 }
 
-// ES2020, 7.1.6: modulo 2^32
+// Modulo 2^32
+// https://262.ecma-international.org/11.0/#sec-toint32
 to_int32 :: proc "contextless" (vm: ^VM, v: Value) -> (number: i32, ok: bool) {
 	if is_int(v) {
 		return as_int(v), true
@@ -164,7 +169,8 @@ wrap_i32 :: proc "contextless" (f: f64) -> i32 {
 	return i32(-low if f < 0 else low)
 }
 
-// A whole number between two others, as for a place in an array or string. NaN is 0. ES2020, 7.1.5
+// A whole number between two others, as for a place in an array or string. NaN is 0
+// https://262.ecma-international.org/11.0/#sec-tointeger
 @(private)
 to_index :: proc "contextless" (vm: ^VM, v: Value, low, high: int, missing := 0) -> (number: int, ok: bool) {
 	if v == UNDEFINED {
@@ -197,7 +203,7 @@ number_string :: proc "contextless" (vm: ^VM, v: Value) -> (s: Value, ok: bool) 
 	return string_value(made), made != nil
 }
 
-// ES2020, 7.1.17
+// https://262.ecma-international.org/11.0/#sec-tostring
 to_string :: proc "contextless" (vm: ^VM, v: Value) -> (s: ^String, ok: bool) {
 	switch {
 	case is_string(v): return as_string(v), true
@@ -222,7 +228,7 @@ special_name :: proc "contextless" (v: Value) -> Name {
 	return .Undefined
 }
 
-// ES2020, 7.1.19
+// https://262.ecma-international.org/11.0/#sec-topropertykey
 to_key :: proc "contextless" (vm: ^VM, v: Value) -> (key: Value, ok: bool) {
 	switch {
 	case is_int(v) && as_int(v) >= 0: return v, true
@@ -247,7 +253,7 @@ narrow_digit :: #force_inline proc "contextless" (s: ^String) -> bool {
 	return .Wide not_in s.flags && s.length > 0 && narrow(s)[0] <= '9'
 }
 
-// ES2020, 7.1.18
+// https://262.ecma-international.org/11.0/#sec-toobject
 to_object :: proc "contextless" (vm: ^VM, v: Value) -> (o: ^Object, ok: bool) {
 	if is_object(v) {
 		return as_object(v), true
@@ -263,7 +269,7 @@ to_object :: proc "contextless" (vm: ^VM, v: Value) -> (o: ^Object, ok: bool) {
 	return w, w != nil
 }
 
-// ES2020, 12.5.5
+// https://262.ecma-international.org/11.0/#sec-typeof-operator
 @(private)
 type_name :: proc "contextless" (v: Value) -> Name {
 	switch {
@@ -277,7 +283,7 @@ type_name :: proc "contextless" (v: Value) -> Name {
 	return .Object
 }
 
-// ES2020, 7.2.16
+// https://262.ecma-international.org/11.0/#sec-strict-equality-comparison
 strict_equal :: proc "contextless" (a, b: Value) -> bool {
 	if is_number(a) && is_number(b) {
 		if is_int(a) && is_int(b) {
@@ -291,7 +297,7 @@ strict_equal :: proc "contextless" (a, b: Value) -> bool {
 	return is_string(a) && is_string(b) && string_equal(as_string(a), as_string(b))
 }
 
-// ES2020, 7.2.15
+// https://262.ecma-international.org/11.0/#sec-abstract-equality-comparison
 loose_equal :: proc "contextless" (vm: ^VM, first, second: Value) -> (equal: bool, ok: bool) {
 	a, b := first, second
 	for {
@@ -316,7 +322,8 @@ loose_equal :: proc "contextless" (vm: ^VM, first, second: Value) -> (equal: boo
 	}
 }
 
-// As includes, Map and Set compare: like ===, but NaN is itself. ES2020, 7.2.12
+// As includes, Map and Set compare: like ===, but NaN is itself
+// https://262.ecma-international.org/11.0/#sec-samevaluezero
 @(private)
 same_value_zero :: proc "contextless" (a, b: Value) -> bool {
 	if strict_equal(a, b) {
@@ -325,7 +332,8 @@ same_value_zero :: proc "contextless" (a, b: Value) -> bool {
 	return is_number(a) && is_number(b) && as_number(a) != as_number(a) && as_number(b) != as_number(b)
 }
 
-// Is it NaN where the other is, and -0 where the other is: ES2020, 7.2.11
+// Is it NaN where the other is, and -0 where the other is
+// https://262.ecma-international.org/11.0/#sec-samevalue
 @(private)
 same_value :: proc "contextless" (a, b: Value) -> bool {
 	if is_number(a) && is_number(b) {
@@ -334,7 +342,8 @@ same_value :: proc "contextless" (a, b: Value) -> bool {
 	return strict_equal(a, b)
 }
 
-// ES2020, 12.10.4 and 7.3.21
+// https://262.ecma-international.org/11.0/#sec-instanceofoperator
+// https://262.ecma-international.org/11.0/#sec-ordinaryhasinstance
 instance_of :: proc "contextless" (vm: ^VM, v, class: Value) -> (is: bool, ok: bool) {
 	if !is_object(class) {
 		return false, throw_type(vm, "Right-hand side of 'instanceof' is not an object")

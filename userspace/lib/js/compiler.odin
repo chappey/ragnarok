@@ -454,8 +454,8 @@ iterator_close_emit :: proc "contextless" (u: ^Unit, slot: int, awaits: bool) {
 	word_land(u, nothing)
 }
 
-// https://262.ecma-international.org/11.0/#sec-asynciteratorclose up to the result. Gives the word for the case that there is
-// nothing to call.
+// Up to the result. Gives the word for the case that there is nothing to call.
+// https://262.ecma-international.org/11.0/#sec-asynciteratorclose
 @(private="file")
 async_close_emit :: proc "contextless" (u: ^Unit, slot: int) -> int {
 	grow(u, 2) // for the call
@@ -544,7 +544,8 @@ declare_names :: proc "contextless" (u: ^Unit, s: Scope, target: ^Node, kind: Lo
 	}
 }
 
-// Let, const, class and the functions of a block: 13.2.14. All of them are there from its beginning.
+// Let, const, class and the functions of a block. All of them are there from its beginning.
+// https://262.ecma-international.org/11.0/#sec-blockdeclarationinstantiation
 @(private="file")
 declare_block :: proc "contextless" (u: ^Unit, s: Scope, statements: ^Node, in_switch := false) {
 	first := u.slot
@@ -768,7 +769,8 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 	if node.traits & {.Has_Initializer, .Derived} == {.Has_Initializer} {
 		initializer_emit(u)
 	}
-	// The parameters come first, as the caller puts them there: 9.2.10
+	// The parameters come first, as the caller puts them there
+	// https://262.ecma-international.org/11.0/#sec-functiondeclarationinstantiation
 	has_defaults := false
 	for param := node.a; param != nil; param = param.next {
 		if param.kind == .Rest {
@@ -841,7 +843,7 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 }
 
 // No parameter, let, const or class of the whole function has this name, so a function of a block can be a variable too:
-// B.3.3.1
+// https://262.ecma-international.org/11.0/#sec-web-compat-functiondeclarationinstantiation
 @(private="file")
 is_free :: proc "contextless" (u: ^Unit, name: Value) -> bool {
 	has :: proc "contextless" (target: ^Node, name: Value) -> bool {
@@ -936,7 +938,8 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 	}
 	line_set(u, n.line)
 	if n.kind != .Labelled && n.kind != .For && n.kind != .For_In && n.kind != .For_Of && n.kind != .While && n.kind != .Do && u.labels != nil {
-		// Only `break` can name the label of anything but a loop: 13.13
+		// Only `break` can name the label of anything but a loop
+		// https://262.ecma-international.org/11.0/#sec-labelled-statements
 		c: Control
 		control_begin(u, &c, .Block)
 		scope := scope_begin(u)
@@ -1086,7 +1089,8 @@ if_emit :: proc "contextless" (u: ^Unit, first: ^Node) {
 	land(u, end)
 }
 
-// The condition is at the end, so that there is one jump in each round. 13.7.4
+// The condition is at the end, so that there is one jump in each round
+// https://262.ecma-international.org/11.0/#sec-for-statement
 @(private="file")
 for_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	labels := u.labels // of the loop, not of what is in front of it
@@ -1117,7 +1121,8 @@ for_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	top := u.insts.count
 	statement(u, n.d)
 	land(u, c.continues)
-	// Each round has its own variables (13.7.4.9): closures keep those that they have.
+	// Each round has its own variables: closures keep those that they have.
+	// https://262.ecma-international.org/11.0/#sec-createperiterationenvironment
 	if is_lexical && .Closures in n.flags {
 		emit(u, .Close, scope.slot)
 	} else {
@@ -1139,7 +1144,7 @@ for_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	scope_end(u, scope)
 }
 
-// 13.7.5
+// https://262.ecma-international.org/11.0/#sec-for-in-and-for-of-statements
 @(private="file")
 for_each_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	labels := u.labels
@@ -1258,7 +1263,7 @@ handler :: proc "contextless" (u: ^Unit, from, to, target, slot: int) {
 	}
 }
 
-// 13.15
+// https://262.ecma-international.org/11.0/#sec-try-statement
 @(private="file")
 try_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	scope := scope_begin(u)
@@ -1333,7 +1338,7 @@ try_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	scope_end(u, scope)
 }
 
-// 13.12
+// https://262.ecma-international.org/11.0/#sec-switch-statement
 @(private="file")
 switch_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	scope := scope_begin(u)
@@ -1388,7 +1393,9 @@ default_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	land(u, end)
 }
 
-// Takes the value from the stack and puts it, or parts of it, where the target says: 12.15.5 and 13.3.3
+// Takes the value from the stack and puts it, or parts of it, where the target says
+// https://262.ecma-international.org/11.0/#sec-destructuring-assignment
+// https://262.ecma-international.org/11.0/#sec-destructuring-binding-patterns
 @(private="file")
 pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 	if !nested(u.c.p) {
@@ -1817,7 +1824,8 @@ base_emit :: proc "contextless" (u: ^Unit, n: ^Node) -> bool {
 	return false
 }
 
-// a?.b.c: when a is nothing, all of it is undefined (12.3.9).
+// a?.b.c: when a is nothing, all of it is undefined.
+// https://262.ecma-international.org/11.0/#sec-optional-chains
 @(private="file")
 optional_emit :: proc "contextless" (u: ^Unit, chain: ^Node, is_called := false) {
 	short, end := -1, -1
@@ -1897,7 +1905,7 @@ items_emit :: proc "contextless" (u: ^Unit, first: ^Node) {
 	}
 }
 
-// 12.2.6
+// https://262.ecma-international.org/11.0/#sec-object-initializer
 @(private="file")
 object_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	emit(u, .New_Object)
@@ -1921,7 +1929,8 @@ object_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		name, _ := key_static(u, item.a)
 		expression(u, item.b, name if is_string(name) else UNDEFINED)
 		if name == u.c.vm.names[.Proto] && .Short not_in item.flags {
-			emit(u, .Set_Proto) // B.3.1
+			// https://262.ecma-international.org/11.0/#sec-__proto__-property-names-in-object-initializers
+			emit(u, .Set_Proto)
 		} else {
 			emit_name(u, .Define_Field, name)
 		}
@@ -2079,7 +2088,7 @@ super_place :: proc "contextless" (u: ^Unit, n: ^Node) {
 	}
 }
 
-// 12.3.7.1
+// https://262.ecma-international.org/11.0/#sec-super-keyword-runtime-semantics-evaluation
 @(private="file")
 super_call :: proc "contextless" (u: ^Unit, n: ^Node) {
 	around := u
@@ -2212,7 +2221,7 @@ place_store :: proc "contextless" (u: ^Unit, n: ^Node) {
 	}
 }
 
-// 12.4
+// https://262.ecma-international.org/11.0/#sec-update-expressions
 @(private="file")
 update_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	op := Op.Increment if n.token == .Plus_Plus else .Decrement
@@ -2229,7 +2238,7 @@ update_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	emit(u, .Pop)
 }
 
-// 12.15
+// https://262.ecma-international.org/11.0/#sec-assignment-operators
 @(private="file")
 assign_emit :: proc "contextless" (u: ^Unit, n: ^Node, pops: bool) {
 	target := n.a

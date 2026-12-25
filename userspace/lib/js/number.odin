@@ -152,7 +152,8 @@ special_text :: proc "contextless" (buffer: []u8, number: f64, at: ^int) -> bool
 	return true
 }
 
-// The shortest digits that only this number has: ES2020, 6.1.6.1.20. The buffer has NUMBER_TEXT bytes.
+// The shortest digits that only this number has. The buffer has NUMBER_TEXT bytes.
+// https://262.ecma-international.org/11.0/#sec-numeric-types-number-tostring
 number_text :: proc "contextless" (buffer: []u8, number: f64) -> string {
 	at := 0
 	if special_text(buffer, number, &at) {
@@ -201,9 +202,10 @@ number_text :: proc "contextless" (buffer: []u8, number: f64) -> string {
 
 @(private)
 Rounding :: enum u8 {
-	Fixed, // digits behind the point: ES2020, 20.1.3.3
-	Precision, // digits in all: 20.1.3.5
-	Exponential, // digits behind the point, and always with an exponent: 20.1.3.2
+	Fixed, // digits behind the point: https://262.ecma-international.org/11.0/#sec-number.prototype.tofixed
+	Precision, // digits in all: https://262.ecma-international.org/11.0/#sec-number.prototype.toprecision
+	// https://262.ecma-international.org/11.0/#sec-number.prototype.toexponential
+	Exponential, // digits behind the point, and always with an exponent
 }
 
 // Rounded from all digits that the number has
@@ -324,7 +326,8 @@ integer_text :: proc "contextless" (buffer: []u8, number: i64) -> string {
 	return string(buffer[:at])
 }
 
-// The decimal number that a text begins with: ES2020, 7.1.4.1, StrDecimalLiteral. `size` is 0 if there is none.
+// The decimal number that a text begins with, StrDecimalLiteral. `size` is 0 if there is none.
+// https://262.ecma-international.org/11.0/#sec-tonumber-applied-to-the-string-type
 @(private)
 decimal_parse :: proc "contextless" (text: string) -> (number: f64, size: int) {
 	at := 0

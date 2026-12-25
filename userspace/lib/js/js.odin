@@ -8,7 +8,8 @@ code is made: Security 4.1. Everything a script has is in memory that the caller
 collector inside (heap.odin). A script is hostile: `VM.fuel` ends it when it runs too long, and there are limits for how
 deep it can go.
 
-Left out are modules, `with`, `eval`, tagged templates, BigInt, typed arrays, WeakMap, Proxy and Reflect. A script that uses one gets an error. The items of an array are plain values, without getters or attributes.
+Left out are modules, `with`, `eval`, tagged templates, BigInt, typed arrays, WeakMap, Proxy and Reflect. A
+script that uses one gets an error. The items of an array are plain values, without getters or attributes.
 */
 package js
 

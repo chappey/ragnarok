@@ -196,7 +196,8 @@ proto_of :: proc "contextless" (vm: ^VM, v: Value) -> ^Object {
 	return nil
 }
 
-// ES2020, 9.1.8.1, for any value and a key as `key_of` and `to_key` make them
+// For any value and a key as `key_of` and `to_key` make them
+// https://262.ecma-international.org/11.0/#sec-ordinaryget
 get :: proc "contextless" (vm: ^VM, from: Value, key: Value) -> (value: Value, ok: bool) {
 	if is_string(from) {
 		s := as_string(from)
@@ -281,8 +282,9 @@ index_key :: proc "contextless" (vm: ^VM, index: int) -> (key: Value, ok: bool) 
 }
 
 /*
-ES2020, 9.1.9.2. When it cannot be done, code in strict mode gets a TypeError and other code nothing, as its PutValue
-says (6.2.4.9).
+https://262.ecma-international.org/11.0/#sec-ordinarysetwithowndescriptor
+When it cannot be done, code in strict mode gets a TypeError and other code nothing, as its PutValue says:
+https://262.ecma-international.org/11.0/#sec-putvalue
 */
 set :: proc "contextless" (vm: ^VM, to: Value, key, value: Value, strict := true) -> bool {
 	buffer: [64]u8
@@ -388,7 +390,8 @@ set_index :: proc "contextless" (vm: ^VM, to: Value, #any_int index: int, value:
 
 /*
 Puts a property there without a look at setters or what is above, as literals and classes do. What is there already is
-replaced if it may be: ES2020, 9.1.6.3, where an attribute that is not given is the one of `flags`.
+replaced if it may be, where an attribute that is not given is the one of `flags`.
+https://262.ecma-international.org/11.0/#sec-validateandapplypropertydescriptor
 */
 define :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags := PLAIN) -> bool {
 	buffer: [64]u8
@@ -432,7 +435,7 @@ define_accessor :: proc "contextless" (vm: ^VM, o: ^Object, key: Value, getter, 
 	return define(vm, o, key, pointer_value(.Internal, accessor), flags - {.Writable} + {.Accessor})
 }
 
-// ES2020, 9.1.10.1
+// https://262.ecma-international.org/11.0/#sec-ordinarydelete
 delete_key :: proc "contextless" (vm: ^VM, o: ^Object, key: Value, strict: bool) -> (deleted: bool, ok: bool) {
 	found, has := find_own(vm, o, key)
 	if vm.error != .None {
@@ -471,8 +474,9 @@ Own :: enum u8 {
 	Symbols,
 }
 
-// The keys of the object itself, whole numbers first and in order: ES2020, 9.1.11.1. Whole numbers are strings unless
+// The keys of the object itself, whole numbers first and in order. Whole numbers are strings unless
 // `as_keys`.
+// https://262.ecma-international.org/11.0/#sec-ordinaryownpropertykeys
 @(private)
 own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false) -> (list: ^Array, ok: bool) {
 	list = array_new(vm)
@@ -558,7 +562,8 @@ numbers_sort :: proc "contextless" (keys: []Value) {
 	}
 }
 
-// Of the properties that `Object.assign` and `{...o}` take over: ES2020, 7.3.25
+// Of the properties that `Object.assign` and `{...o}` take over
+// https://262.ecma-international.org/11.0/#sec-copydataproperties
 @(private)
 copy_properties :: proc "contextless" (vm: ^VM, into: ^Object, from: Value, except: ^Array, by_set: bool) -> bool {
 	if is_nullish(from) {
@@ -592,7 +597,8 @@ copy_properties :: proc "contextless" (vm: ^VM, into: ^Object, from: Value, exce
 	return burn(vm, int(keys.count))
 }
 
-// False if the chain would be a circle (ES2020, 9.1.2.1), or the object is not extensible.
+// False if the chain would be a circle, or the object is not extensible.
+// https://262.ecma-international.org/11.0/#sec-ordinarysetprototypeof
 @(private)
 set_proto :: proc "contextless" (vm: ^VM, o, proto: ^Object) -> bool {
 	if o.proto == proto {
@@ -689,7 +695,8 @@ array_put :: proc "contextless" (vm: ^VM, a: ^Array, index: int, value: Value) -
 	return true
 }
 
-// Of a key that is an index or the length: ES2020, 9.4.2.1
+// Of a key that is an index or the length
+// https://262.ecma-international.org/11.0/#sec-array-exotic-objects-defineownproperty-p-desc
 @(private="file")
 array_set :: proc "contextless" (vm: ^VM, a: ^Array, key, value: Value, strict: bool) -> bool {
 	if .Frozen in a.flags || .Closed in a.flags && is_int(key) && (u32(as_int(key)) >= a.count || a.items[as_int(key)] == HOLE) {

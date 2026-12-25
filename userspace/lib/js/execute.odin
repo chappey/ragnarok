@@ -75,7 +75,8 @@ begin_call :: proc "contextless" (vm: ^VM, count: int) -> (pushed: bool, ok: boo
 		buffer: [64]u8
 		return false, throw_type(vm, "Class constructor %s cannot be invoked without 'new'", key_text(f.name, buffer[:]))
 	}
-	if this := vm.stack[at + 1]; !is_object(this) && f.code.traits & {.Strict, .Arrow} == {} { // 9.2.1.2
+	// https://262.ecma-international.org/11.0/#sec-ordinarycallbindthis
+	if this := vm.stack[at + 1]; !is_object(this) && f.code.traits & {.Strict, .Arrow} == {} {
 		if is_nullish(this) {
 			vm.stack[at + 1] = object_value(vm.global)
 		} else {
@@ -87,7 +88,8 @@ begin_call :: proc "contextless" (vm: ^VM, count: int) -> (pushed: bool, ok: boo
 	return true, frame_push(vm, f, count, new_target, false)
 }
 
-// The same for `new`: 9.2.2
+// The same for `new`
+// https://262.ecma-international.org/11.0/#sec-ecmascript-function-objects-construct-argumentslist-newtarget
 @(private="file")
 begin_construct :: proc "contextless" (vm: ^VM, count: int, new_target: Value) -> (pushed: bool, ok: bool) {
 	at := vm.top - count - 2
@@ -118,7 +120,8 @@ is_constructor :: proc "contextless" (v: Value) -> bool {
 	return is_callable(v) && (^Function)(as_object(v)).is_maker
 }
 
-// What a constructor gives to what it makes: 9.1.14
+// What a constructor gives to what it makes
+// https://262.ecma-international.org/11.0/#sec-getprototypefromconstructor
 @(private)
 proto_for :: proc "contextless" (vm: ^VM, new_target: Value, usual: Proto) -> (proto: ^Object, ok: bool) {
 	if !is_object(new_target) {
@@ -158,7 +161,8 @@ frame_push :: proc "contextless" (vm: ^VM, f: ^Function, count: int, new_target:
 		rest = array_of(vm, ..vm.stack[base + min(params, count):base + count])
 		(rest != nil) or_return
 	}
-	if .Has_Arguments in code.traits { // 9.4.4, but never tied to the parameters
+	// https://262.ecma-international.org/11.0/#sec-arguments-exotic-objects
+	if .Has_Arguments in code.traits { // but never tied to the parameters
 		all = array_of(vm, ..vm.stack[base:base + count])
 		(all != nil) or_return
 		all.kind = .Arguments
@@ -256,7 +260,8 @@ closure_new :: proc "contextless" (vm: ^VM, code: ^Code, frame: ^Frame) -> ^Func
 	return f
 }
 
-// 14.6.13. The superclass is on the stack, if there is one, and the class and its prototype take its place.
+// The superclass is on the stack, if there is one, and the class and its prototype take its place.
+// https://262.ecma-international.org/11.0/#sec-runtime-semantics-classdefinitionevaluation
 @(private="file")
 class_new :: proc "contextless" (vm: ^VM, code: ^Code, frame: ^Frame, has_super: bool) -> bool {
 	parent, parent_proto := vm.protos[.Function], vm.protos[.Object]
@@ -300,8 +305,9 @@ line_of :: proc "contextless" (code: ^Code, pc: int) -> (line: u32) {
 	return
 }
 
-// Finds what catches the error in the frames from `first` on, and leaves those that do not. 13.15. An async function catches
-// all: it returns then.
+// Finds what catches the error in the frames from `first` on, and leaves those that do not. An async function catches all:
+// it returns then.
+// https://262.ecma-international.org/11.0/#sec-try-statement
 @(private="file")
 unwind :: proc "contextless" (vm: ^VM, first: int) -> bool {
 	for vm.frame_count >= first {
@@ -342,12 +348,13 @@ unwind :: proc "contextless" (vm: ^VM, first: int) -> bool {
 
 // -- Operators that are not for two numbers --
 
-// The upper two values, of any types: 12.5 to 12.12
+// The upper two values, of any types. This and the sections up to 12.12:
+// https://262.ecma-international.org/11.0/#sec-exp-operator
 @(private="file")
 binary_slow :: proc "contextless" (vm: ^VM, op: Op, first, second: Value) -> (result: Value, ok: bool) {
 	a, b := first, second
 	#partial switch op {
-	case .Add: // 12.8.3
+	case .Add: // https://262.ecma-international.org/11.0/#sec-addition-operator-plus
 		if is_object(a) || is_object(b) {
 			a = to_primitive(vm, a, .Default) or_return
 			b = to_primitive(vm, b, .Default) or_return
@@ -358,7 +365,8 @@ binary_slow :: proc "contextless" (vm: ^VM, op: Op, first, second: Value) -> (re
 			s := string_join(vm, x, y)
 			return string_value(s), s != nil
 		}
-	case .Less, .Greater, .Less_Equal, .Greater_Equal: // 7.2.14
+	// https://262.ecma-international.org/11.0/#sec-abstract-relational-comparison
+	case .Less, .Greater, .Less_Equal, .Greater_Equal:
 		a = to_primitive(vm, a, .Number) or_return
 		b = to_primitive(vm, b, .Number) or_return
 		if is_string(a) && is_string(b) {
@@ -375,7 +383,7 @@ binary_slow :: proc "contextless" (vm: ^VM, op: Op, first, second: Value) -> (re
 		return bool_value(equal == (op == .Equal)), true
 	case .Strict_Equal:     return bool_value(strict_equal(a, b)), true
 	case .Strict_Not_Equal: return bool_value(!strict_equal(a, b)), true
-	case .In: // 12.10.3
+	case .In: // https://262.ecma-international.org/11.0/#sec-relational-operators-runtime-semantics-evaluation
 		if !is_object(b) {
 			return UNDEFINED, throw_type(vm, "Cannot use 'in' operator to search in a primitive value")
 		}
@@ -416,7 +424,8 @@ bits_operate :: #force_inline proc "contextless" (op: Op, x, y: i32) -> Value {
 	return int_value(x ~ y)
 }
 
-// 6.1.6.1.6: with the sign of x
+// With the sign of x
+// https://262.ecma-international.org/11.0/#sec-numeric-types-number-remainder
 @(private)
 remainder :: proc "contextless" (x, y: f64) -> f64 {
 	if x != x || y != y || abs(x) == math.INF || y == 0 {
@@ -428,7 +437,8 @@ remainder :: proc "contextless" (x, y: f64) -> f64 {
 	return math.copy_sign(abs(math.mod(x, y)), x)
 }
 
-// 6.1.6.1.3: unlike in C, 1 to the power of NaN or infinity is no number.
+// Unlike in C, 1 to the power of NaN or infinity is no number.
+// https://262.ecma-international.org/11.0/#sec-numeric-types-number-exponentiate
 @(private)
 power :: proc "contextless" (x, y: f64) -> f64 {
 	if y != y || abs(x) == 1 && abs(y) == math.INF {
@@ -461,7 +471,8 @@ value_text :: proc "contextless" (v: Value, buffer: []u8) -> string {
 	return "undefined"
 }
 
-// -- Properties of the global object, and variables outside of functions: 8.1.1.4 --
+// -- Properties of the global object, and variables outside of functions --
+// https://262.ecma-international.org/11.0/#sec-global-environment-records
 
 LEXICAL_HINT :: 1 << 31
 
@@ -504,7 +515,7 @@ global_set :: proc "contextless" (vm: ^VM, name, value: Value, strict: bool) -> 
 	return set_from(vm, vm.global, object_value(vm.global), name, value, strict)
 }
 
-// 15.1.11
+// https://262.ecma-international.org/11.0/#sec-globaldeclarationinstantiation
 @(private="file")
 global_define :: proc "contextless" (vm: ^VM, op: Op, name, value: Value) -> bool {
 	buffer: [64]u8
@@ -577,7 +588,8 @@ template_join :: proc "contextless" (vm: ^VM, values: []Value) -> (result: Value
 
 @(private="file")
 for_in_open :: proc "contextless" (vm: ^VM, from: Value) -> (list: Value, ok: bool) {
-	keys := array_of(vm, UNDEFINED) // first the object, then its keys: 13.7.5.15
+	// https://262.ecma-international.org/11.0/#sec-enumerate-object-properties
+	keys := array_of(vm, UNDEFINED) // first the object, then its keys
 	(keys != nil) or_return
 	if is_nullish(from) {
 		return object_value(keys), true
@@ -1234,7 +1246,8 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 				case .Return:
 					result := below(sp, 1)[0]
 					if frame.constructs && !is_object(result) {
-						if .Derived in code.traits && result != UNDEFINED { // 9.2.2, 13
+						// https://262.ecma-international.org/11.0/#sec-ecmascript-function-objects-construct-argumentslist-newtarget
+						if .Derived in code.traits && result != UNDEFINED { // step 13
 							vm.top = top_of(stack, sp)
 							throw_type(vm, "Derived constructors may only return object or undefined")
 							break failed
@@ -1555,7 +1568,8 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 							value, done, ok = iterator_next(vm, slots[operand], slots[operand + 1])
 						}
 						if !ok {
-							slots[operand] = UNDEFINED // it is not closed when it was its own fault: 7.4.6
+							// https://262.ecma-international.org/11.0/#sec-runtime-semantics-forin-div-ofbodyevaluation-lhs-stmt-iterator-lhskind-labelset
+							slots[operand] = UNDEFINED // it is not closed when it was its own fault
 							break failed
 						}
 					}
@@ -1670,7 +1684,8 @@ top_of :: #force_inline proc "contextless" (stack, sp: [^]Value) -> int {
 	return int(uintptr(sp) - uintptr(stack)) / size_of(Value)
 }
 
-// -- Iterators: 7.4 --
+// -- Iterators --
+// https://262.ecma-international.org/11.0/#sec-operations-on-iterator-objects
 
 // `next` is undefined for one of our own, which needs no call and no object for each value.
 @(private)
@@ -1720,7 +1735,8 @@ iterator_next :: proc "contextless" (vm: ^VM, iterator, next: Value) -> (value: 
 	return value, false, true
 }
 
-// Tells it that nobody wants more. If something was thrown already, that counts and not what `return` throws: 7.4.6
+// Tells it that nobody wants more. If something was thrown already, that counts and not what `return` throws
+// https://262.ecma-international.org/11.0/#sec-iteratorclose
 @(private)
 iterator_close :: proc "contextless" (vm: ^VM, iterator: Value, after_throw := false) -> bool {
 	exception, error, line := vm.exception, vm.error, vm.error_line

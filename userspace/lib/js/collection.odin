@@ -1,7 +1,9 @@
 #+vet !unused-procedures
 package js
 
-// Map and Set: ES2020, 23.1 and 23.2
+// Map and Set
+// https://262.ecma-international.org/11.0/#sec-map-objects
+// https://262.ecma-international.org/11.0/#sec-set-objects
 
 @(private="file", rodata)
 MAP_METHODS := [?]Method {
@@ -39,7 +41,7 @@ map_setup :: proc "contextless" (vm: ^VM) -> bool {
 		key := key_of(vm, "entries" if proto == .Map else "values") or_return
 		all := table_find(&o.table, key).value
 		(entry_add(vm, o, vm.names[.Iterator], all, HIDDEN) != nil) or_return
-		if proto == .Set { // 23.2.3.8: the same function
+		if proto == .Set { // the same function: https://262.ecma-international.org/11.0/#sec-set.prototype.keys
 			value_add(vm, o, "keys", all, HIDDEN) or_return
 		}
 	}
@@ -54,7 +56,8 @@ this_map :: proc "contextless" (vm: ^VM, this: Value) -> (m: ^Map, ok: bool) {
 	return nil, throw_type(vm, "Method called on incompatible receiver, which is no Map or Set")
 }
 
-// In the one form in which two are the same if their bits are: 7.2.12
+// In the one form in which two are the same if their bits are
+// https://262.ecma-international.org/11.0/#sec-samevaluezero
 @(private="file")
 map_key :: proc "contextless" (vm: ^VM, v: Value) -> (key: Value, ok: bool) {
 	if is_string(v) {
@@ -82,7 +85,8 @@ map_put :: proc "contextless" (vm: ^VM, m: ^Map, v, value: Value) -> bool {
 	return true
 }
 
-// 23.1.1.1 and 23.2.1.1
+// https://262.ecma-international.org/11.0/#sec-map-iterable
+// https://262.ecma-international.org/11.0/#sec-set-iterable
 @(private="file")
 map_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	kind := Kind.Map if vm.callee.data[0] == TRUE else .Set

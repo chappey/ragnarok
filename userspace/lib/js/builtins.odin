@@ -171,7 +171,8 @@ callable_check :: proc "contextless" (vm: ^VM, v: Value) -> bool {
 	return throw_type(vm, "%s is not a function", value_text(v, buffer[:]))
 }
 
-// -- Object: 19.1 --
+// -- Object --
+// https://262.ecma-international.org/11.0/#sec-object-objects
 
 @(private="file", rodata)
 OBJECT_METHODS := [?]Method {
@@ -276,7 +277,7 @@ object_to_locale_string :: proc "contextless" (vm: ^VM, this: Value, args: []Val
 	return call(vm, method, this)
 }
 
-// 19.1.3.6
+// https://262.ecma-international.org/11.0/#sec-object.prototype.tostring
 @(private)
 object_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	name: string
@@ -487,7 +488,8 @@ object_is_extensible :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 	return bool_value(is_object(v) && .Closed not_in as_object(v).flags), true
 }
 
-// 7.3.15. A sealed array only keeps new items out: its items have no attributes of their own.
+// A sealed array only keeps new items out: its items have no attributes of their own.
+// https://262.ecma-international.org/11.0/#sec-setintegritylevel
 @(private="file")
 close_object :: proc "contextless" (vm: ^VM, v: Value, frozen: bool) -> bool {
 	if !is_object(v) {
@@ -524,7 +526,7 @@ object_seal :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	return arg(args, 0), close_object(vm, arg(args, 0), false)
 }
 
-// 7.3.16
+// https://262.ecma-international.org/11.0/#sec-testintegritylevel
 @(private="file")
 is_closed :: proc "contextless" (v: Value, frozen: bool) -> bool {
 	if !is_object(v) {
@@ -556,7 +558,7 @@ object_is_sealed :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	return bool_value(is_closed(arg(args, 0), false)), true
 }
 
-// 6.2.5.4
+// https://262.ecma-international.org/11.0/#sec-frompropertydescriptor
 @(private="file")
 descriptor_new :: proc "contextless" (vm: ^VM, found: Found) -> (v: Value, ok: bool) {
 	o := plain_new(vm)
@@ -634,7 +636,8 @@ properties_define :: proc "contextless" (vm: ^VM, o: ^Object, from: Value) -> bo
 	return true
 }
 
-// 6.2.5.5 and 9.1.6.3
+// https://262.ecma-international.org/11.0/#sec-topropertydescriptor
+// https://262.ecma-international.org/11.0/#sec-validateandapplypropertydescriptor
 @(private)
 property_define :: proc "contextless" (vm: ^VM, o: ^Object, key, descriptor: Value) -> bool {
 	if !is_object(descriptor) {
@@ -706,7 +709,8 @@ property_define :: proc "contextless" (vm: ^VM, o: ^Object, key, descriptor: Val
 	return define(vm, o, key, value, wanted)
 }
 
-// -- Function: 19.2 --
+// -- Function --
+// https://262.ecma-international.org/11.0/#sec-function-objects
 
 @(private="file", rodata)
 FUNCTION_METHODS := [?]Method {
@@ -716,7 +720,8 @@ FUNCTION_METHODS := [?]Method {
 	{"toString", function_to_string, 0},
 }
 
-// 19.2.1.1: its source is put together and compiled as any other script.
+// Its source is put together and compiled as any other script.
+// https://262.ecma-international.org/11.0/#sec-function-p1-p2-pn-body
 @(private)
 function_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	b := builder(vm)
@@ -758,7 +763,8 @@ function_apply :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	return call(vm, this, args[0], ..list.items[:list.count])
 }
 
-// The items of anything with a length, as an array without holes: 7.3.19
+// The items of anything with a length, as an array without holes
+// https://262.ecma-international.org/11.0/#sec-createlistfromarraylike
 @(private)
 list_from :: proc "contextless" (vm: ^VM, v: Value) -> (list: ^Array, ok: bool) {
 	if !is_object(v) {
@@ -776,7 +782,7 @@ list_from :: proc "contextless" (vm: ^VM, v: Value) -> (list: ^Array, ok: bool) 
 	return list, burn(vm, length)
 }
 
-// 7.3.18
+// https://262.ecma-international.org/11.0/#sec-lengthofarraylike
 @(private)
 length_of :: proc "contextless" (vm: ^VM, v: Value) -> (length: int, ok: bool) {
 	if is_array(v) {
@@ -809,7 +815,8 @@ function_bind :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	return object_value(f), true
 }
 
-// 9.4.1.1 and 9.4.1.2
+// https://262.ecma-international.org/11.0/#sec-bound-function-exotic-objects-call-thisargument-argumentslist
+// https://262.ecma-international.org/11.0/#sec-bound-function-exotic-objects-construct-argumentslist-newtarget
 @(private)
 bound_call :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	f, new_target := vm.callee, vm.new_target
@@ -828,7 +835,8 @@ bound_call :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	return construct(vm, f.data[0], list.items[:list.count], f.data[0] if new_target == object_value(f) else new_target)
 }
 
-// The source is gone once it is compiled, so this only has what scripts look for: 19.2.3.5
+// The source is gone once it is compiled, so this only has what scripts look for
+// https://262.ecma-international.org/11.0/#sec-function.prototype.tostring
 @(private="file")
 function_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	callable_check(vm, this) or_return
@@ -842,7 +850,8 @@ function_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 	return builder_done(&b)
 }
 
-// -- Boolean: 19.3 --
+// -- Boolean --
+// https://262.ecma-international.org/11.0/#sec-boolean-objects
 
 @(private="file", rodata)
 BOOLEAN_METHODS := [?]Method{{"toString", boolean_to_string, 0}, {"valueOf", boolean_value_of, 0}}
@@ -884,7 +893,8 @@ boolean_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 	return vm.names[.True if v == TRUE else .False], true
 }
 
-// -- Symbol: 19.4 --
+// -- Symbol --
+// https://262.ecma-international.org/11.0/#sec-symbol-objects
 
 @(private="file", rodata)
 SYMBOL_METHODS := [?]Method{{"toString", symbol_to_string, 0}, {"valueOf", symbol_value_of, 0}}
@@ -992,7 +1002,8 @@ symbol_text :: proc "contextless" (vm: ^VM, v: Value) -> (result: Value, ok: boo
 	return builder_done(&b)
 }
 
-// -- Error: 19.5 --
+// -- Error --
+// https://262.ecma-international.org/11.0/#sec-error-objects
 
 @(private="file", rodata)
 ERROR_METHODS := [?]Method{{"toString", error_to_string, 0}}
@@ -1035,7 +1046,7 @@ error_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	return object_value(e), true
 }
 
-// 19.5.3.4
+// https://262.ecma-international.org/11.0/#sec-error.prototype.tostring
 @(private="file")
 error_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	if !is_object(this) {

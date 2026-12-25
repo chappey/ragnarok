@@ -5,7 +5,8 @@ import "base:intrinsics"
 import "base:runtime"
 import "lib:fmt"
 
-STRING_MOST  :: 1 << 28 // our choice: characters. ES2020, 6.1.4 only wants an integer that is exact
+// https://262.ecma-international.org/11.0/#sec-ecmascript-language-types-string-type
+STRING_MOST  :: 1 << 28 // our choice: characters. The specification only wants an integer that is exact
 SLICE_LEAST  :: 24 // our choice: shorter ones are copied, and do not keep a long one alive
 ATOM_DELETED :: 1 // in place of a pointer
 
@@ -111,7 +112,8 @@ string_static :: proc "contextless" (vm: ^VM, text: string) -> ^String {
 	return s
 }
 
-// The character at a place that is there. A pair of surrogates is one (ES2020, 6.1.4).
+// The character at a place that is there. A pair of surrogates is one.
+// https://262.ecma-international.org/11.0/#sec-ecmascript-language-types-string-type
 @(private)
 rune_at :: proc "contextless" (s: ^String, index: int) -> (c: rune, units: int) {
 	c = rune(unit_at(s, index))
@@ -314,7 +316,8 @@ units_equal :: proc "contextless" (a: ^String, at: int, b: ^String) -> bool {
 	return true
 }
 
-// By their units, as the language orders them (ES2020, 7.2.14): -1, 0 or 1
+// By their units, as the language orders them: -1, 0 or 1
+// https://262.ecma-international.org/11.0/#sec-abstract-relational-comparison
 @(private)
 string_compare :: proc "contextless" (a, b: ^String) -> int {
 	for i in 0 ..< int(min(a.length, b.length)) {
@@ -440,7 +443,8 @@ key_of :: proc "contextless" (vm: ^VM, text: string) -> (key: Value, ok: bool) {
 
 /*
 Every key is in one form, so that two are the same if their bits are: an Int for the names of items, which are the whole
-numbers from 0 to 2^31 - 1 in their shortest form, an atom for any other string, or a Symbol. ES2020, 6.1.7
+numbers from 0 to 2^31 - 1 in their shortest form, an atom for any other string, or a Symbol.
+https://262.ecma-international.org/11.0/#sec-object-type
 */
 @(private)
 key_from_string :: proc "contextless" (vm: ^VM, s: ^String) -> (key: Value, ok: bool) {

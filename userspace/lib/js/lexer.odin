@@ -2,8 +2,8 @@ package js
 
 import "lib:fmt"
 
-// The lexical grammar: ES2020, 11. The parser says where a slash begins a regular expression, and where a brace goes on
-// with a template.
+// The lexical grammar. The parser says where a slash begins a regular expression, and where a brace goes on with a template.
+// https://262.ecma-international.org/11.0/#sec-ecmascript-language-lexical-grammar
 
 Token :: enum u8 {
 	End,
@@ -13,7 +13,8 @@ Token :: enum u8 {
 	String,
 	Template, // a part of one, up to ${ or its end
 	Regexp,
-	// Punctuators, 11.7
+	// Punctuators
+	// https://262.ecma-international.org/11.0/#sec-punctuators
 	Open_Brace, Close_Brace, Open_Paren, Close_Paren, Open_Bracket, Close_Bracket,
 	Dot, Dots, Semicolon, Comma, Question, Optional_Dot, Colon, Arrow,
 	Not, Bit_Not, Plus_Plus, Minus_Minus,
@@ -27,7 +28,8 @@ Token :: enum u8 {
 	Add_Assign, Subtract_Assign, Multiply_Assign, Divide_Assign, Remainder_Assign, Power_Assign,
 	Shift_Left_Assign, Shift_Right_Assign, Shift_Right_Zero_Assign, Bit_And_Assign, Bit_Or_Assign, Bit_Xor_Assign,
 	And_Assign, Or_Assign, Nullish_Assign,
-	// Reserved words, 11.6.2. `in` and `instanceof` are above.
+	// Reserved words. `in` and `instanceof` are above.
+	// https://262.ecma-international.org/11.0/#sec-keywords-and-reserved-words
 	Break, Case, Catch, Class, Const, Continue, Debugger, Default, Delete, Do, Else, Enum, Export, Extends, False, Finally,
 	For, Function, If, Import, New, Null, Return, Super, Switch, This, Throw, True, Try, Typeof, Var, Void, While, With,
 	Await, Yield, Let, // these three only sometimes are
@@ -83,8 +85,12 @@ peek :: #force_inline proc "contextless" (l: ^Lexer, ahead := 0) -> u8 {
 	return l.source[l.at + ahead] if l.at + ahead < len(l.source) else 0
 }
 
-// White space, comments and ends of lines: 11.2 to 11.4. In front of a script and behind the start of a line, <!-- and
-// --> are comments as well (B.1.3), but nobody writes them any more.
+// White space, comments and ends of lines. In front of a script and behind the start of a line, <!-- and
+// --> are comments as well, but nobody writes them any more.
+// https://262.ecma-international.org/11.0/#sec-white-space
+// https://262.ecma-international.org/11.0/#sec-line-terminators
+// https://262.ecma-international.org/11.0/#sec-comments
+// https://262.ecma-international.org/11.0/#sec-html-like-comments
 @(private="file")
 space_skip :: proc "contextless" (l: ^Lexer) {
 	for l.at < len(l.source) {
@@ -135,7 +141,8 @@ space_skip :: proc "contextless" (l: ^Lexer) {
 	}
 }
 
-// U+2028 or U+2029, which end a line too: 11.3
+// U+2028 or U+2029, which end a line too
+// https://262.ecma-international.org/11.0/#sec-line-terminators
 @(private)
 is_separator :: proc "contextless" (l: ^Lexer) -> bool {
 	return peek(l) == 0xE2 && peek(l, 1) == 0x80 && peek(l, 2) | 1 == 0xA9
@@ -285,7 +292,7 @@ hex_read :: proc "contextless" (l: ^Lexer, digits: int) -> (r: rune, ok: bool) {
 	return r, true
 }
 
-// 11.8.3
+// https://262.ecma-international.org/11.0/#sec-literals-numeric-literals
 @(private="file")
 number_read :: proc "contextless" (l: ^Lexer) {
 	l.token = .Number
@@ -325,7 +332,8 @@ number_read :: proc "contextless" (l: ^Lexer) {
 		size += 2
 	} else {
 		number, size = decimal_parse(text)
-		if len(text) > 1 && text[0] == '0' && text[1] >= '0' && text[1] <= '9' { // B.1.1
+		// https://262.ecma-international.org/11.0/#sec-additional-syntax-numeric-literals
+		if len(text) > 1 && text[0] == '0' && text[1] >= '0' && text[1] <= '9' {
 			l.escaped = true
 			if octal, digits := radix_parse(text, 8); digits == len(text) || digit_of(text[digits]) > 9 {
 				number, size = octal, digits
@@ -349,7 +357,7 @@ number_read :: proc "contextless" (l: ^Lexer) {
 	l.value = number_value(number)
 }
 
-// 11.8.4
+// https://262.ecma-international.org/11.0/#sec-literals-string-literals
 @(private="file")
 string_read :: proc "contextless" (l: ^Lexer, quote: u8) {
 	l.at += 1
@@ -434,7 +442,7 @@ escape_read :: proc "contextless" (l: ^Lexer, b: ^Builder, in_template: bool) ->
 		if in_template {
 			return false
 		}
-		l.escaped = true // B.1.2
+		l.escaped = true // https://262.ecma-international.org/11.0/#sec-additional-syntax-string-literals
 		number := u16(c - '0')
 		for _ in 0 ..< (2 if c < '4' else 1) {
 			if digit_of(peek(l)) > 7 {
@@ -458,7 +466,8 @@ escape_read :: proc "contextless" (l: ^Lexer, b: ^Builder, in_template: bool) ->
 	return true
 }
 
-// From behind the ` or the brace that ends an expression in it: 11.8.6
+// From behind the ` or the brace that ends an expression in it
+// https://262.ecma-international.org/11.0/#sec-template-literal-lexical-components
 @(private)
 template_read :: proc "contextless" (l: ^Lexer) {
 	if l.failed {
@@ -513,7 +522,8 @@ template_read :: proc "contextless" (l: ^Lexer) {
 	l.value = s
 }
 
-// The token was / or /=, and is a regular expression: 11.8.5
+// The token was / or /=, and is a regular expression
+// https://262.ecma-international.org/11.0/#sec-literals-regular-expression-literals
 @(private)
 regexp_read :: proc "contextless" (l: ^Lexer) {
 	if l.failed {
@@ -602,7 +612,8 @@ punctuator_read :: proc "contextless" (l: ^Lexer) {
 		if second == rest[0] || second == '=' || second == '>' || second == '.' {
 			for p in PUNCTUATORS {
 				if len(rest) >= len(p.text) && rest[:len(p.text)] == p.text {
-					// 11.7: a?.5:1 is a condition
+					// a?.5:1 is a condition
+					// https://262.ecma-international.org/11.0/#sec-punctuators
 					if p.token == .Optional_Dot && len(rest) > 2 && rest[2] >= '0' && rest[2] <= '9' {
 						break
 					}

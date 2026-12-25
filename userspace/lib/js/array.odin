@@ -1,8 +1,10 @@
 #+vet !unused-procedures
 package js
 
-// Array: ES2020, 22.1. Everything works on any object with a length. What is made is always a plain Array: there is no
-// @@species (9.4.2.3).
+// Array. Everything works on any object with a length. What is made is always a plain Array: there is no
+// @@species.
+// https://262.ecma-international.org/11.0/#sec-array-objects
+// https://262.ecma-international.org/11.0/#sec-arrayspeciescreate
 
 @(private="file", rodata)
 ARRAY_METHODS := [?]Method {
@@ -61,7 +63,11 @@ array_setup :: proc "contextless" (vm: ^VM) -> bool {
 	return tag_add(vm, vm.protos[.Iterator], "Iterator")
 }
 
-// -- Iterators of our own: 22.1.5, 21.1.5, 23.1.5 and 23.2.5 --
+// -- Iterators of our own --
+// https://262.ecma-international.org/11.0/#sec-array-iterator-objects
+// https://262.ecma-international.org/11.0/#sec-string-iterator-objects
+// https://262.ecma-international.org/11.0/#sec-map-iterator-objects
+// https://262.ecma-international.org/11.0/#sec-set-iterator-objects
 
 @(private)
 iterator_new :: proc "contextless" (vm: ^VM, target: Value, what: Iterator_Kind) -> (v: Value, ok: bool) {
@@ -221,7 +227,7 @@ array_make_of :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	return object_value(a), a != nil
 }
 
-// 22.1.2.1
+// https://262.ecma-international.org/11.0/#sec-array.from
 @(private="file")
 array_from :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	from, f, this_arg := arg(args, 0), arg(args, 1), arg(args, 2)
@@ -436,7 +442,8 @@ array_flat_map :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	}
 }
 
-// 22.1.3.21 and 22.1.3.22
+// https://262.ecma-international.org/11.0/#sec-array.prototype.reduce
+// https://262.ecma-international.org/11.0/#sec-array.prototype.reduceright
 @(private="file")
 fold :: proc "contextless" (vm: ^VM, this: Value, args: []Value, backward: bool) -> (result: Value, ok: bool) {
 	w := walk_begin(vm, this, args) or_return
@@ -563,7 +570,7 @@ array_join :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	return joined(vm, this, args, false)
 }
 
-// 22.1.3.27
+// https://262.ecma-international.org/11.0/#sec-array.prototype.sort
 @(private="file")
 array_to_locale_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	return joined(vm, this, nil, true)
@@ -817,7 +824,8 @@ array_concat :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	return object_value(a), true
 }
 
-// 22.1.3.10. The arrays that it is in are a list and not on the stack, as they can be as deep as they want.
+// The arrays that it is in are a list and not on the stack, as they can be as deep as they want.
+// https://262.ecma-international.org/11.0/#sec-array.prototype.flat
 @(private="file")
 array_flat :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	o := to_object(vm, this) or_return

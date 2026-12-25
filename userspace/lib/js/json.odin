@@ -4,7 +4,9 @@ package js
 import "lib:fmt"
 import "lib:math"
 
-// JSON: ES2020, 24.5, and RFC 8259
+// JSON
+// https://262.ecma-international.org/11.0/#sec-json-object
+// https://www.rfc-editor.org/rfc/rfc8259
 
 @(private="file", rodata)
 JSON_METHODS := [?]Method{{"parse", json_parse, 2}, {"stringify", json_stringify, 3}}
@@ -282,7 +284,8 @@ json_parse :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	return result, true
 }
 
-// 24.5.1.1. Its recursion ends, as what it goes through has a limit too, unless the function makes it deeper.
+// Its recursion ends, as what it goes through has a limit too, unless the function makes it deeper.
+// https://262.ecma-international.org/11.0/#sec-internalizejsonproperty
 @(private="file")
 revive :: proc "contextless" (vm: ^VM, holder: ^Object, key, reviver: Value, depth: int) -> (result: Value, ok: bool) {
 	burn(vm, 1) or_return
@@ -322,7 +325,7 @@ Writer :: struct {
 	open:     [JSON_NEST_MOST]^Object, // those that this is in
 }
 
-// 24.5.2.2
+// https://262.ecma-international.org/11.0/#sec-quotejsonstring
 @(private="file")
 text_put :: proc "contextless" (b: ^Builder, s: ^String) {
 	DIGITS := "0123456789abcdef"
@@ -382,7 +385,8 @@ line_put :: proc "contextless" (w: ^Writer) {
 	}
 }
 
-// 24.5.2.1. False in `there` if the value has no text, such as a function.
+// False in `there` if the value has no text, such as a function.
+// https://262.ecma-international.org/11.0/#sec-serializejsonproperty
 @(private="file")
 value_put :: proc "contextless" (w: ^Writer, holder: ^Object, key, given: Value, before: Value = UNDEFINED, first := true) -> (there: bool, ok: bool) {
 	vm := w.vm
@@ -514,7 +518,7 @@ object_put :: proc "contextless" (w: ^Writer, o: ^Object) -> bool {
 	return !w.b.failed
 }
 
-// 24.5.2
+// https://262.ecma-international.org/11.0/#sec-json.stringify
 @(private="file")
 json_stringify :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	w := Writer{vm = vm}

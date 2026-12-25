@@ -1,8 +1,10 @@
 #+vet !unused-procedures
 package js
 
-// String and RegExp: ES2020, 21.1 and 21.2. The two know each other directly: there is no Symbol.match, Symbol.replace,
+// String and RegExp. The two know each other directly: there is no Symbol.match, Symbol.replace,
 // Symbol.search or Symbol.split.
+// https://262.ecma-international.org/11.0/#sec-string-objects
+// https://262.ecma-international.org/11.0/#sec-regexp-regular-expression-objects
 
 @(private="file", rodata)
 STRING_METHODS := [?]Method {
@@ -27,7 +29,7 @@ STRING_METHODS := [?]Method {
 	{"slice", string_slice_native, 2},
 	{"split", string_split, 2},
 	{"startsWith", string_starts_with, 1},
-	{"substr", string_substr, 2}, // B.2.3.1
+	{"substr", string_substr, 2}, // https://262.ecma-international.org/11.0/#sec-string.prototype.substr
 	{"substring", string_substring, 2},
 	{"toLocaleLowerCase", string_lower, 0},
 	{"toLocaleUpperCase", string_upper, 0},
@@ -69,7 +71,7 @@ string_setup :: proc "contextless" (vm: ^VM) -> bool {
 	return true
 }
 
-// 21.1.1.1
+// https://262.ecma-international.org/11.0/#sec-string-constructor-string-value
 @(private="file")
 string_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	new_target := vm.new_target
@@ -311,7 +313,9 @@ string_trim_end :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 	return trim(vm, this, false, true)
 }
 
-// 21.1.3.25 and 21.1.3.27. Of the characters that become several, only the German one is done.
+// Of the characters that become several, only the German one is done.
+// https://262.ecma-international.org/11.0/#sec-string.prototype.tolowercase
+// https://262.ecma-international.org/11.0/#sec-string.prototype.touppercase
 @(private="file")
 case_change :: proc "contextless" (vm: ^VM, this: Value, upper: bool) -> (result: Value, ok: bool) {
 	s := this_string(vm, this) or_return
@@ -368,7 +372,8 @@ string_upper :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	return case_change(vm, this, true)
 }
 
-// 21.1.3.10 leaves the order to us: letters first without regard to case, then small ones before large ones.
+// The specification leaves the order to us: letters first without regard to case, then small ones before large ones.
+// https://262.ecma-international.org/11.0/#sec-string.prototype.localecompare
 @(private="file")
 string_locale_compare :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	a := this_string(vm, this) or_return
@@ -388,7 +393,8 @@ string_locale_compare :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 
 // -- Looking for something --
 
-// 21.1.3.7, 4: these methods do not take a regular expression.
+// These methods do not take a regular expression, as in step 4.
+// https://262.ecma-international.org/11.0/#sec-string.prototype.includes
 @(private="file")
 part_string :: proc "contextless" (vm: ^VM, v: Value) -> (s: ^String, ok: bool) {
 	if is_regexp(v) {
@@ -454,7 +460,7 @@ is_regexp :: proc "contextless" (v: Value) -> bool {
 	return is_object(v) && as_object(v).kind == .Regexp
 }
 
-// 21.2.3.1
+// https://262.ecma-international.org/11.0/#sec-regexp-pattern-flags
 @(private="file")
 regexp_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	new_target := vm.new_target
@@ -512,7 +518,8 @@ regexp_flags :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	return builder_done(&b)
 }
 
-// 21.2.3.2.4: as it can stand between two slashes
+// As it can stand between two slashes
+// https://262.ecma-international.org/11.0/#sec-escaperegexppattern
 @(private="file")
 regexp_source :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	b := builder(vm)
@@ -574,7 +581,8 @@ last_index_set :: proc "contextless" (vm: ^VM, r: ^Regexp, index: int) -> bool {
 	return set_name(vm, object_value(r), .Last_Index, count_value(index))
 }
 
-// One match, from where `lastIndex` says if there is a flag for it: 21.2.5.2.2
+// One match, from where `lastIndex` says if there is a flag for it
+// https://262.ecma-international.org/11.0/#sec-regexpbuiltinexec
 @(private="file")
 regexp_run :: proc "contextless" (vm: ^VM, r: ^Regexp, s: ^String) -> (ends: [^]i32, found: bool, ok: bool) {
 	last := get_name(vm, object_value(r), .Last_Index) or_return
@@ -604,7 +612,8 @@ capture_value :: proc "contextless" (vm: ^VM, s: ^String, ends: [^]i32, group: i
 	return string_value(part), part != nil
 }
 
-// 21.2.5.2.2, from 16 on
+// From step 16 on:
+// https://262.ecma-international.org/11.0/#sec-regexpbuiltinexec
 @(private="file")
 match_array :: proc "contextless" (vm: ^VM, r: ^Regexp, s: ^String, ends: [^]i32) -> (result: Value, ok: bool) {
 	a := array_new(vm, int(r.groups))
@@ -672,7 +681,8 @@ regexp_from :: proc "contextless" (vm: ^VM, v: Value, flags: string) -> (r: ^Reg
 	return regexp_new(vm, source, how, vm.protos[.Regexp])
 }
 
-// Where the search after a match goes on: behind it, or a character further if it was empty (21.2.5.2.3)
+// Where the search after a match goes on: behind it, or a character further if it was empty
+// https://262.ecma-international.org/11.0/#sec-advancestringindex
 @(private="file")
 next_start :: proc "contextless" (r: ^Regexp, s: ^String, from, to: int) -> int {
 	if from != to {
@@ -709,7 +719,8 @@ string_match :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	return object_value(a) if a.count > 0 else NULL, true
 }
 
-// 21.1.3.12. All matches are looked for at once, and not when the iterator comes to them.
+// All matches are looked for at once, and not when the iterator comes to them.
+// https://262.ecma-international.org/11.0/#sec-string.prototype.matchall
 @(private="file")
 string_match_all :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	s := this_string(vm, this) or_return
@@ -743,7 +754,8 @@ string_search :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	return int_value(ends[0] if found else -1), true
 }
 
-// What $1, $& and the like stand for in the text that replaces a match: 21.1.3.17.1
+// What $1, $& and the like stand for in the text that replaces a match
+// https://262.ecma-international.org/11.0/#sec-getsubstitution
 @(private="file")
 substitution_put :: proc "contextless" (vm: ^VM, b: ^Builder, with, s: ^String, at: int, captures: []Value, groups: Value) -> bool {
 	length := int(with.length)
@@ -823,7 +835,8 @@ replacement_put :: proc "contextless" (vm: ^VM, b: ^Builder, with: Value, s: ^St
 	return true
 }
 
-// 21.1.3.17 and 21.2.5.10
+// https://262.ecma-international.org/11.0/#sec-string.prototype.replace
+// https://262.ecma-international.org/11.0/#sec-regexp.prototype-@@replace
 @(private="file")
 replace :: proc "contextless" (vm: ^VM, this: Value, args: []Value, all: bool) -> (result: Value, ok: bool) {
 	s := this_string(vm, this) or_return
@@ -915,7 +928,8 @@ string_replace_all :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 	return replace(vm, this, args, true)
 }
 
-// 21.1.3.20 and 21.2.5.13
+// https://262.ecma-international.org/11.0/#sec-string.prototype.split
+// https://262.ecma-international.org/11.0/#sec-regexp.prototype-@@split
 @(private="file")
 string_split :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	s := this_string(vm, this) or_return

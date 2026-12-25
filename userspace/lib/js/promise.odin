@@ -1,8 +1,10 @@
 #+vet !unused-procedures
 package js
 
-// Promise, and the jobs that wait for one: ES2020, 25.6 and 8.4. The host runs the jobs with `vm_drain_microtasks`. What
+// Promise, and the jobs that wait for one. The host runs the jobs with `vm_drain_microtasks`. What
 // `then` makes has the prototype of what it was called on: there is no @@species.
+// https://262.ecma-international.org/11.0/#sec-promise-objects
+// https://262.ecma-international.org/11.0/#sec-jobs
 
 @(private="file", rodata)
 PROMISE_METHODS := [?]Method{{"catch", promise_catch, 1}, {"finally", promise_finally, 1}, {"then", promise_then, 2}}
@@ -21,7 +23,8 @@ PROMISE_STATICS := [?]Method {
 Job :: enum i32 {
 	Fulfilled, // a function or undefined, its argument, the promise of its result
 	Rejected, // the same
-	Then, // a promise, an object, and the `then` of that, which decides about the promise: 25.6.2.2
+	// https://262.ecma-international.org/11.0/#sec-newpromiseresolvethenablejob
+	Then, // a promise, an object, and the `then` of that, which decides about the promise
 }
 
 @(private="file")
@@ -53,7 +56,8 @@ job_add :: proc "contextless" (vm: ^VM, job: Job, a, b, c: Value) -> bool {
 	return array_push_all(vm, vm.jobs, ..values[:])
 }
 
-// 25.6.1.4 and 25.6.1.7
+// https://262.ecma-international.org/11.0/#sec-fulfillpromise
+// https://262.ecma-international.org/11.0/#sec-rejectpromise
 @(private="file")
 settle :: proc "contextless" (vm: ^VM, p: ^Promise, state: Promise_State, value: Value) -> bool {
 	if p.state != .Pending {
@@ -71,8 +75,9 @@ settle :: proc "contextless" (vm: ^VM, p: ^Promise, state: Promise_State, value:
 	return true
 }
 
-// Decides about a promise with a value, which may be another promise: 25.6.1.3.2. For a host that has made one with
+// Decides about a promise with a value, which may be another promise. For a host that has made one with
 // `promise_pending`.
+// https://262.ecma-international.org/11.0/#sec-promise-resolve-functions
 promise_resolve :: proc "contextless" (vm: ^VM, p: ^Promise, value: Value) -> bool {
 	if !is_object(value) {
 		return settle(vm, p, .Fulfilled, value)
@@ -102,8 +107,9 @@ promise_pending :: proc "contextless" (vm: ^VM) -> ^Promise {
 	return promise_new(vm)
 }
 
-// The functions that a script gets to decide about a promise: 25.6.1.3. Both know in the same place whether one of them
+// The functions that a script gets to decide about a promise. Both know in the same place whether one of them
 // was called.
+// https://262.ecma-international.org/11.0/#sec-createresolvingfunctions
 @(private="file")
 deciders_new :: proc "contextless" (vm: ^VM, p: ^Promise) -> (resolve, reject: Value, ok: bool) {
 	shared := array_of(vm, object_value(p))
@@ -128,7 +134,7 @@ decide :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: V
 	return UNDEFINED, settle(vm, p, .Rejected, arg(args, 0))
 }
 
-// 25.6.3.1
+// https://262.ecma-international.org/11.0/#sec-promise-executor
 @(private="file")
 promise_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	if vm.new_target == UNDEFINED {
@@ -147,7 +153,7 @@ promise_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	return object_value(p), true
 }
 
-// 25.6.5.4.1
+// https://262.ecma-international.org/11.0/#sec-performpromisethen
 @(private="file")
 then_add :: proc "contextless" (vm: ^VM, p: ^Promise, on_fulfilled, on_rejected: Value) -> (derived: ^Promise, ok: bool) {
 	derived = promise_new(vm, p.proto)
@@ -195,7 +201,7 @@ promise_catch :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	return then_call(vm, this, UNDEFINED, arg(args, 0))
 }
 
-// 25.6.5.3
+// https://262.ecma-international.org/11.0/#sec-promise.prototype.finally
 @(private="file")
 promise_finally :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	f := arg(args, 0)
@@ -250,7 +256,10 @@ promise_reject_static :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 	return object_value(p), settle(vm, p, .Rejected, arg(args, 0))
 }
 
-// -- Several at once: 25.6.4.1, 25.6.4.2, 25.6.4.4 --
+// -- Several at once --
+// https://262.ecma-international.org/11.0/#sec-promise.all
+// https://262.ecma-international.org/11.0/#sec-promise.allsettled
+// https://262.ecma-international.org/11.0/#sec-promise.race
 
 @(private="file")
 Several :: enum i32 {

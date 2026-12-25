@@ -192,7 +192,8 @@ expect :: proc "contextless" (p: ^Parser, token: Token) {
 	}
 }
 
-// The end of a statement, which may be left out: 11.9.1
+// The end of a statement, which may be left out
+// https://262.ecma-international.org/11.0/#sec-rules-of-automatic-semicolon-insertion
 @(private="file")
 semicolon :: proc "contextless" (p: ^Parser) {
 	if p.token == .Semicolon {
@@ -227,7 +228,8 @@ parse_program :: proc "contextless" (p: ^Parser) -> ^Node {
 	return program
 }
 
-// The statements of a function, which may begin with "use strict": 14.1.1
+// The statements of a function, which may begin with "use strict"
+// https://262.ecma-international.org/11.0/#sec-directive-prologues-and-the-use-strict-directive
 @(private="file")
 body_parse :: proc "contextless" (p: ^Parser, end: Token) -> ^Node {
 	statements: List
@@ -315,7 +317,8 @@ block_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	return block
 }
 
-// B.3.3: outside of strict mode a function in a block is a variable of the whole function too.
+// Outside of strict mode a function in a block is a variable of the whole function too.
+// https://262.ecma-international.org/11.0/#sec-block-level-function-declarations-web-legacy-compatibility-semantics
 @(private="file")
 hoist :: proc "contextless" (p: ^Parser, node: ^Node) {
 	if p.strict || node.kind != .Function || .Statement not_in node.flags || node.traits & {.Generator, .Async} != {} || p.failed {
@@ -332,7 +335,8 @@ hoist :: proc "contextless" (p: ^Parser, node: ^Node) {
 	p.function.c = name
 }
 
-// What belongs to an `if`. A function there is as if it were in a block: B.3.4.
+// What belongs to an `if`. A function there is as if it were in a block.
+// https://262.ecma-international.org/11.0/#sec-functiondeclarations-in-ifstatement-statement-clauses
 @(private="file")
 branch_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	is_function := p.token == .Function
@@ -435,7 +439,8 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 		node.d = body_statement_parse(p)
 		expect(p, .While)
 		node.a = parens_parse(p)
-		take(p, .Semicolon) // 11.9.1: not needed here, even without a new line
+		// https://262.ecma-international.org/11.0/#sec-rules-of-automatic-semicolon-insertion
+		take(p, .Semicolon) // not needed here, even without a new line
 		return node
 	case .Return, .Throw:
 		node := node_new(p, .Return if p.token == .Return else .Throw)
@@ -580,7 +585,8 @@ declare_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	return node
 }
 
-// Notes the names in a target as variables of the function: 13.3.2
+// Notes the names in a target as variables of the function
+// https://262.ecma-international.org/11.0/#sec-variable-statement
 @(private="file")
 vars_add :: proc "contextless" (p: ^Parser, target: ^Node) {
 	if target == nil || p.failed {
@@ -623,7 +629,9 @@ for_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	if p.token == .In || name_is(p, .Of) {
 		node.kind = .For_In if p.token == .In else .For_Of
 		if node.a == nil || node.kind == .For_In && .Awaits in node.flags || node.kind == .For_Of && .Awaits not_in node.flags && node.a.kind == .Name && node.a.value == p.vm.names[.Async] && .Parens not_in node.a.flags {
-			unexpected(p) // `for (async of` would be the start of an arrow function: https://262.ecma-international.org/12.0/#sec-for-in-and-for-of-statements
+			// `for (async of` would be the start of an arrow function.
+			// https://262.ecma-international.org/12.0/#sec-for-in-and-for-of-statements
+			unexpected(p)
 		} else if node.a.kind == .Declare {
 			if d := node.a.a; d == nil || d.next != nil || d.b != nil {
 				lexer_fail(p, "Invalid left-hand side in for-loop")
@@ -665,7 +673,8 @@ for_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 
 // -- Functions and classes --
 
-// A name or a pattern that is declared: 13.3.3
+// A name or a pattern that is declared
+// https://262.ecma-international.org/11.0/#sec-destructuring-binding-patterns
 @(private="file")
 binding_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	if is_name(p) {
@@ -758,7 +767,9 @@ function_end :: proc "contextless" (p: ^Parser, outside: Outside) {
 	p.in_method, p.stops, p.awaits = outside.in_method, outside.stops, outside.awaits
 }
 
-// 14.1.2 and 14.2.1: two of the same name are for old functions only.
+// Two of the same name are for old functions only.
+// https://262.ecma-international.org/11.0/#sec-function-definitions-static-semantics-early-errors
+// https://262.ecma-international.org/11.0/#sec-arrow-function-definitions-static-semantics-early-errors
 @(private="file")
 params_check :: proc "contextless" (p: ^Parser, function: ^Node) {
 	CHECKED :: 64 // our choice: more than anybody writes
@@ -807,7 +818,8 @@ names_check :: proc "contextless" (p: ^Parser, target: ^Node, names: []Value, co
 	}
 }
 
-// Of what is declared or gets a value: https://262.ecma-international.org/11.0/#sec-identifiers-static-semantics-early-errors
+// Of what is declared or gets a value
+// https://262.ecma-international.org/11.0/#sec-identifiers-static-semantics-early-errors
 @(private="file")
 name_check :: proc "contextless" (p: ^Parser, name: Value) {
 	if p.strict && (name == p.vm.names[.Eval] || name == p.vm.names[.Arguments]) {
@@ -1122,7 +1134,8 @@ fields_end :: proc "contextless" (p: ^Parser, f: ^Class_Fields, class: ^Node) {
 	}
 }
 
-// 14.6.13, 10
+// Step 10:
+// https://262.ecma-international.org/11.0/#sec-runtime-semantics-classdefinitionevaluation
 @(private="file")
 default_constructor :: proc "contextless" (p: ^Parser, is_derived: bool) -> ^Node {
 	node := node_new(p, .Function)
@@ -1171,7 +1184,7 @@ accessor_read :: proc "contextless" (p: ^Parser, member: ^Node) -> (traits: bit_
 	return
 }
 
-// 12.2.6
+// https://262.ecma-international.org/11.0/#sec-object-initializer
 @(private="file")
 key_parse :: proc "contextless" (p: ^Parser, member: ^Node) -> ^Node {
 	node := node_new(p, .String)
@@ -1296,7 +1309,9 @@ is_place :: proc "contextless" (node: ^Node) -> bool {
 	return node.kind == .Member || node.kind == .Index || node.kind == .Super_Member || node.kind == .Super_Index
 }
 
-// Turns a literal into the pattern that it turned out to be: 12.15.5.1, 13.3.3.1
+// Turns a literal into the pattern that it turned out to be
+// https://262.ecma-international.org/11.0/#sec-destructuring-assignment
+// https://262.ecma-international.org/11.0/#sec-destructuring-binding-patterns
 @(private="file")
 pattern_from :: proc "contextless" (p: ^Parser, node: ^Node, declares: bool) -> ^Node {
 	if p.failed {
@@ -1425,7 +1440,8 @@ binary_parse :: proc "contextless" (p: ^Parser, least: int) -> ^Node {
 		if is_arrow(node.b) {
 			lexer_fail(p, "Unexpected arrow function")
 		}
-		if node.token == .Nullish || node.token == .Or || node.token == .And { // 12.13: no ?? next to || or && without parentheses
+		// https://262.ecma-international.org/11.0/#sec-binary-logical-operators
+		if node.token == .Nullish || node.token == .Or || node.token == .And { // no ?? next to || or && without parentheses
 			for side in ([2]^Node{node.a, node.b}) {
 				if side.kind == .Logical && .Parens not_in side.flags && (side.token == .Nullish) != (node.token == .Nullish) {
 					lexer_fail(p, "Unexpected token '??'")
@@ -1524,7 +1540,8 @@ spread_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	return node
 }
 
-// What follows a value: members, calls, and chains of them that may end early (12.3)
+// What follows a value: members, calls, and chains of them that may end early
+// https://262.ecma-international.org/11.0/#sec-left-hand-side-expressions
 @(private="file")
 postfix_parse :: proc "contextless" (p: ^Parser, first: ^Node) -> ^Node {
 	node := first
@@ -1795,7 +1812,7 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	return node
 }
 
-// 12.2.6
+// https://262.ecma-international.org/11.0/#sec-object-initializer
 @(private="file")
 property_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	if p.token == .Dots {
@@ -1837,7 +1854,8 @@ property_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		if name.value == p.vm.names[.Arguments] {
 			p.function.traits += {.Has_Arguments}
 		}
-		if p.token == .Assign { // only in a pattern: 12.2.6.1
+		// https://262.ecma-international.org/11.0/#sec-object-initializer-static-semantics-early-errors
+		if p.token == .Assign { // only in a pattern
 			next(p)
 			target := node_new(p, .Default)
 			target.a, target.b = name, assign_parse(p)
@@ -1848,7 +1866,8 @@ property_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	return member
 }
 
-// An expression in parentheses, or the parameters of an arrow function: 12.2.10
+// An expression in parentheses, or the parameters of an arrow function
+// https://262.ecma-international.org/11.0/#sec-grouping-operator
 @(private="file")
 group_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	cover, no_in := p.cover, p.no_in

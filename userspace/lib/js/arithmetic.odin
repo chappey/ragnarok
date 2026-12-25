@@ -5,7 +5,10 @@ import "base:intrinsics"
 import "lib:fmt"
 import "lib:math"
 
-// Number and Math, and the functions of the global object that read text: ES2020, 20.1, 20.3, 18.2
+// Number and Math, and the functions of the global object that read text
+// https://262.ecma-international.org/11.0/#sec-number-objects
+// https://262.ecma-international.org/11.0/#sec-math-object
+// https://262.ecma-international.org/11.0/#sec-function-properties-of-the-global-object
 
 @(private="file", rodata)
 NUMBER_METHODS := [?]Method {
@@ -63,7 +66,7 @@ number_setup :: proc "contextless" (vm: ^VM) -> bool {
 	return math_setup(vm)
 }
 
-// 20.1.1.1
+// https://262.ecma-international.org/11.0/#sec-number-constructor-number-value
 @(private="file")
 number_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	new_target := vm.new_target
@@ -155,7 +158,8 @@ number_to_exponential :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 	return rounded(vm, this, digits, 0, 100, .Exponential)
 }
 
-// 20.1.3.4 leaves it to us: as in English, with at most three digits behind the point
+// The specification leaves it to us: as in English, with at most three digits behind the point
+// https://262.ecma-international.org/11.0/#sec-number.prototype.tolocalestring
 @(private="file")
 number_to_locale_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	number := this_number(vm, this) or_return
@@ -239,7 +243,7 @@ number_part :: proc "contextless" (vm: ^VM, v: Value, buffer: []u8) -> (text: st
 	return string(buffer[:count]), true
 }
 
-// 18.2.4
+// https://262.ecma-international.org/11.0/#sec-parsefloat-string
 @(private="file")
 parse_float :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	if is_int(arg(args, 0)) {
@@ -251,7 +255,7 @@ parse_float :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	return number_value(number if size > 0 else math.NAN), burn(vm, len(text) >> 6)
 }
 
-// 18.2.5
+// https://262.ecma-international.org/11.0/#sec-parseint-string-radix
 @(private="file")
 parse_int :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	if is_int(arg(args, 0)) && arg(args, 1) == UNDEFINED {
@@ -285,7 +289,7 @@ parse_int :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 	return number_value(-f if negative else f), true
 }
 
-// 18.2.6.1.1
+// https://262.ecma-international.org/11.0/#sec-encode
 @(private="file")
 encode :: proc "contextless" (vm: ^VM, v: Value, plain: string) -> (result: Value, ok: bool) {
 	DIGITS := "0123456789ABCDEF"
@@ -328,7 +332,8 @@ encode_uri_component :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 	return encode(vm, arg(args, 0), "-_.!~*'()")
 }
 
-// 18.2.6.1.2. What is in `left` stays as it is.
+// What is in `left` stays as it is.
+// https://262.ecma-international.org/11.0/#sec-decode
 @(private="file")
 decode :: proc "contextless" (vm: ^VM, v: Value, left: string) -> (result: Value, ok: bool) {
 	s := to_string(vm, v) or_return
@@ -393,7 +398,8 @@ decode_uri_component :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 	return decode(vm, arg(args, 0), "")
 }
 
-// B.2.1.1: before there was encodeURI
+// Before there was encodeURI
+// https://262.ecma-international.org/11.0/#sec-escape-string
 @(private="file")
 escape :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	DIGITS := "0123456789ABCDEF"
@@ -419,7 +425,7 @@ escape :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: V
 	return builder_done(&b)
 }
 
-// B.2.1.2
+// https://262.ecma-international.org/11.0/#sec-unescape-string
 @(private="file")
 unescape :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	s := to_string(vm, arg(args, 0)) or_return
@@ -534,7 +540,7 @@ math_one :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	case .Log10: x = math.log10(x)
 	case .Log1p: x = math.log1p(x) if x != 0 else x
 	case .Log2:  x = math.log2(x)
-	case .Round: // a half goes up, also below 0: 20.3.2.28
+	case .Round: // a half goes up, also below 0: https://262.ecma-international.org/11.0/#sec-math.round
 		if size < 1 << 52 {
 			whole := math.floor(x)
 			x = math.copy_sign(whole + 1 if x - whole >= 0.5 else whole, x)
