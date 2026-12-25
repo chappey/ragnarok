@@ -22,7 +22,11 @@ What is written into the stream now is heard some 170 ms later (Services 6.3), s
 has listened to, goes by `frame_heard`.
 */
 
-AHEAD :: 1024 // our choice: frames that wait for the mixer. It takes that many at once, so less would leave gaps
+AHEAD      :: 1024 // our choice: frames that wait for the mixer. It takes that many at once, so less would leave gaps
+AHEAD_FILE :: 16 * 1024 // the same while a file is read or written, where one step can take 150 ms
+
+@(private)
+g_ahead := AHEAD
 
 @(private="file")
 g_taken_us: u64 // when the mixer took something last
@@ -49,7 +53,7 @@ delay :: proc "contextless" () -> int {
 // How many frames should be written now, so that nothing is missing and no more waits than has to
 frames_wanted :: proc "contextless" () -> int {
 	s := app.g_sound
-	return max(AHEAD - int(s.written.count - intrinsics.atomic_load(&s.read.count)), 0) if s != nil else 0
+	return max(g_ahead - int(s.written.count - intrinsics.atomic_load(&s.read.count)), 0) if s != nil else 0
 }
 
 // The wave that is heard now, both sides together

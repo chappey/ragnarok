@@ -28,6 +28,14 @@ Load_Error :: enum {
 	Not_Ours, // a folder, too large, or it begins with something else
 }
 
+// A large file must not stop the sound. Until what waits by then was heard, a key is heard that much later.
+@(private="file")
+meanwhile :: proc "contextless" () {
+	if app.g_meanwhile != nil {
+		app.g_meanwhile()
+	}
+}
+
 // The text of a file that has to begin with that section and version. It stays open only if all is well.
 text_load :: proc "contextless" (file: ^app.Folder, into: []u8, section, version: string) -> (text: string, failed: ipc.Fs_Error, error: Load_Error) {
 	size: int
@@ -37,14 +45,25 @@ text_load :: proc "contextless" (file: ^app.Folder, into: []u8, section, version
 			ipc.files_leave(&file.files)
 			return "", .None, .Not_Ours
 		}
-		size, failed = ipc.fs_load(&file.files, into)
+		g_ahead = AHEAD_FILE
+		defer g_ahead = AHEAD
+		meanwhile()
+		for size < int(file.channel.size) {
+			data: []u8
+			data, failed = ipc.fs_read(&file.files, u64(size), min(len(into) - size, ipc.FILE_BYTES))
+			if len(data) == 0 {
+				break
+			}
+			size += copy(into[size:], data)
+			meanwhile()
+		}
 	}
 	if failed != .None {
 		ipc.files_leave(&file.files)
 		return "", failed, .Not_Read
 	}
 	text = string(into[:size])
-	r := ini.reader(text)
+	r := ini.reader(text, len(into))
 	if first, key, value, ok := ini.next(&r); !ok || first != section || key != "version" || value != version {
 		ipc.files_leave(&file.files)
 		return "", .None, .Not_Ours
@@ -54,8 +73,14 @@ text_load :: proc "contextless" (file: ^app.Folder, into: []u8, section, version
 
 // Writes it whole, or leaves the file as it was.
 text_save :: proc "contextless" (save: ^ipc.Save, file: ^app.Folder, text: []u8) -> ipc.Fs_Error {
+	g_ahead = AHEAD_FILE
+	defer g_ahead = AHEAD
+	meanwhile()
 	ipc.save_begin(save, &file.files, "") or_return
-	ipc.save_put(save, text)
+	for at := 0; at < len(text); at += ipc.FILE_BYTES {
+		ipc.save_put(save, text[at:min(at + ipc.FILE_BYTES, len(text))])
+		meanwhile()
+	}
 	return ipc.save_keep(save)
 }
 
