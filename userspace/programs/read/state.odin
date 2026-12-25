@@ -4,6 +4,7 @@ import "lib:app"
 import "lib:fmt"
 import "lib:ini"
 import "lib:ipc"
+import "lib:keep"
 
 /*
 Where each document was left: the place, the zoom and the marks, in a file that init gives this program besides what it
@@ -36,12 +37,6 @@ g_state: struct {
 	write_us:   u64, // 0: there is nothing new
 	tries:      int,
 }
-@(private = "file")
-g_old: [ini.BYTES_MOST + 1]u8 // what is in the file. One byte more shows that it is too long
-@(private = "file")
-g_new: [ini.BYTES_MOST]u8
-#assert(ini.BYTES_MOST <= ipc.FILE_BYTES) // so one Write takes all
-
 // How many files or folders there are to read, which come first.
 given_count :: proc "contextless" () -> int {
 	return app.g_folder_count - int(g_has_state)
@@ -170,19 +165,6 @@ state_put :: proc "contextless" (w: ^ini.Writer, path: string, s: ^State) -> ini
 
 // -- Reading it --
 
-@(private = "file")
-state_text :: proc "contextless" () -> (text: string, error: ipc.Fs_Error) {
-	file := &state_file().files
-	if error = ipc.fs_call(file, .Open); error == .Not_Found {
-		return "", .None
-	} else if error != .None {
-		return
-	}
-	count: int
-	count, error = ipc.fs_load(file, g_old[:])
-	return string(g_old[:count]), error
-}
-
 // Goes on where the document was left, and begins to look for changes. What makes no sense in the file is passed over.
 state_begin :: proc "contextless" (d: ^Document) {
 	g_state = {}
@@ -195,7 +177,7 @@ state_begin :: proc "contextless" (d: ^Document) {
 		return
 	}
 	g_state.is_on, g_state.is_new = true, true
-	text, _ := state_text()
+	text, _ := keep.load(&state_file().files)
 	r := ini.reader(text)
 	number, is_ours := 0, false
 	for section, key, value in ini.next(&r) {
@@ -308,29 +290,17 @@ state_write :: proc "contextless" (now: u64) -> bool {
 	return true
 }
 
-// Puts a new file in place of the old one: this document, and then the others as they were. From Create on nobody
-// else can write it.
+// This document first, and then the others as they are in the file by now.
 @(private = "file")
 state_save :: proc "contextless" (s: ^State) -> ipc.Fs_Error {
-	buffer: [ipc.PATH_BYTES_MOST * 2]u8
-	path := document_path(buffer[:])
-	file := &state_file().files
-	ipc.fs_call(file, .Create) or_return
-	text, error := state_text()
-	w := ini.Writer{into = g_new[:]}
-	if error == .None {
-		ini.put_comment(&w, "Written by read: where each document was left, the last one first. Services 50")
-		if state_put(&w, path, s) != .None {
-			error = .Refused // nothing can be called that
-		}
-	}
-	if error == .None {
-		others_put(&w, text, path)
-		file.channel.count = u32(copy(file.channel.data.bytes[:], g_new[:w.count]))
-		error = ipc.fs_call(file, .Write)
-	}
-	end := ipc.fs_call(file, .Keep if error == .None else .Forget)
-	return end if error == .None else error
+	return keep.change(&state_file().files, "", proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
+		buffer: [ipc.PATH_BYTES_MOST * 2]u8
+		path := document_path(buffer[:])
+		ini.put_comment(w, "Written by read: where each document was left, the last one first. Services 50") or_return
+		state_put(w, path, (^State)(data)) or_return // nothing can be called that
+		others_put(w, text, path)
+		return .None
+	}, s)
 }
 
 // Copies the lines of all other documents, as many as have room.
