@@ -19,7 +19,6 @@ is_ico :: proc "contextless" (data: []u8) -> bool {
 
 // The picture in the file that is the best to be shown `side` pixels wide: the smallest that is not smaller, or else
 // the largest, and the largest for 0. Of two as large it is the one with more colors.
-@(private)
 ico_part :: proc "contextless" (data: []u8, side: int) -> (part: []u8, error: Error) {
 	best, best_bits := 0, 0
 	for i in 0 ..< u16_le(data[4:]) {
@@ -92,7 +91,6 @@ ico_bitmap :: proc "contextless" (b: []u8) -> (m: Ico_Bitmap, error: Error) {
 	return
 }
 
-@(private)
 ico_header :: proc "contextless" (part: []u8) -> (p: Picture, error: Error) {
 	m := ico_bitmap(part) or_return
 	p.width, p.height, p.depth, p.color = m.width, m.height, 8, 3
@@ -100,7 +98,6 @@ ico_header :: proc "contextless" (part: []u8) -> (p: Picture, error: Error) {
 }
 
 // `part` is a bitmap in the file. Rows come from the lowest up.
-@(private)
 ico_decode :: proc "contextless" (p: ^Picture, part: []u8, ground: u32) -> Error {
 	m := ico_bitmap(part) or_return
 	has_mask := m.mask + m.mask_stride * m.height <= len(part)
