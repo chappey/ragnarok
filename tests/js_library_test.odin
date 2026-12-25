@@ -697,3 +697,10 @@ js_pattern_firsts :: proc(t: ^testing.T) {
 		"1,-1,-1,-1,2,-1,-1,0,-1,2|2,-1,-1,-1,3,-1,-1,0,-1,2|-1,0,-1,-1,1,0,-1,-1,0,-1|-1,-1,-1,0,1,0,-1,-1,0,-1|-1,-1,-1,-1,0,-1,-1,-1,-1,-1|-1,-1,-1,-1,1,0,-1,-1,0,-1|-1,-1,-1,-1,3,-1,2,-1,-1,3;")
 	prints(t, `log('a\u{1F600}b'.search(/[^a]/u), 'a\u{1F600}b'.search(/\udE00/u), 'a\u{1F600}b'.search(/\ude00/), 'ab\u{1F600}'.replace(/[b\u{1F600}]/gu, '-'), 'aXbx'.replace(/x|\d/gi, '-'), 'abab'.replace(/(?=b)/g, '-'), 'ab'.search(/\1(b)/), 'b.a'.match(/[\q{a|}]/v)[0].length)`, "1 -1 2 a-- a-b- a-ba-b 1 0;")
 }
+
+@(test)
+js_error_capture :: proc(t: ^testing.T) {
+	prints(t, `function outer(limit) { return inner(limit) } function inner(limit) { var o = {name: 'N', message: 'm'}; Error.captureStackTrace(o, limit); return o.stack.split('\n').length } log(outer(), outer(inner), outer(outer), outer(log), outer(1), Error.captureStackTrace.length)`, "4 3 2 1 4 2;")
+	prints(t, `class E extends Error { constructor(m) { super(m); this.name = 'E'; Error.captureStackTrace(this, E) } } var e = new E('x'); log(e.stack.split('\n').length, e.stack.startsWith('E: x\n'), Object.keys(e)); e.stack = 'mine'; Error.captureStackTrace(e); log(e.stack.split('\n')[0]); var d = Object.getOwnPropertyDescriptor((Error.captureStackTrace(d = {}), d), 'stack'); log(typeof d.value, d.writable, d.enumerable, d.configurable)`, "2 true name;E: x;string true false true;")
+	prints(t, `log([() => Error.captureStackTrace(), () => Error.captureStackTrace(Object.freeze({})), () => Error.captureStackTrace(Object.freeze(new Error)), () => Error.captureStackTrace({get name() { throw new RangeError }})].map(fails))`, "TypeError,TypeError,TypeError,RangeError;")
+}

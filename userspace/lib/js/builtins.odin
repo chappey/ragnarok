@@ -1480,7 +1480,7 @@ symbol_text :: proc "contextless" (vm: ^VM, v: Value) -> (result: Value, ok: boo
 ERROR_METHODS := [?]Method{{"toString", error_to_string, 0}}
 
 @(private="file", rodata)
-ERROR_STATICS := [?]Method{{"isError", error_is_error, 1}}
+ERROR_STATICS := [?]Method{{"isError", error_is_error, 1}, {"captureStackTrace", error_capture_stack_trace, 2}}
 
 @(private="file")
 errors_setup :: proc "contextless" (vm: ^VM) -> bool {

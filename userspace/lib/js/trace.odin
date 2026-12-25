@@ -125,26 +125,36 @@ error_object_new :: proc "contextless" (vm: ^VM, proto: ^Object) -> ^Error_Objec
 // Notes which functions run. `first` goes in front of them, if it is somewhere. The error has to be kept by something.
 @(private)
 trace_take :: proc "contextless" (vm: ^VM, e: ^Error_Object, first := Place{}) -> bool {
-	begun := 1 if first.source != nil else 0
-	count := min(vm.frame_count + begun, TRACE_MOST)
-	if count == 0 {
-		return true
-	}
 	temps := vm.temps_count
 	defer vm.temps_count = temps
-	steps := raw_new(vm, Trace_Step, count)
-	if steps == nil {
-		return false
+	steps := steps_take(vm, vm.frame_count, first) or_return
+	if len(steps) > 0 {
+		e.trace, e.steps = raw_data(steps), u32(len(steps))
 	}
+	return true
+}
+
+// The functions below frame `top`, the innermost first. Only vm.temps keeps the steps.
+@(private="file")
+steps_take :: proc "contextless" (vm: ^VM, top: int, first := Place{}) -> (steps: []Trace_Step, ok: bool) {
+	begun := 1 if first.source != nil else 0
+	count := min(top + begun, TRACE_MOST)
+	if count == 0 {
+		return nil, true
+	}
+	room := raw_new(vm, Trace_Step, count)
+	if room == nil {
+		return
+	}
+	steps = room[:count]
 	if begun > 0 {
 		steps[0] = {first, UNDEFINED}
 	}
 	for i in begun ..< count {
-		frame := &vm.frames[vm.frame_count - 1 - (i - begun)]
+		frame := &vm.frames[top - 1 - (i - begun)]
 		steps[i] = {code_place(frame.function.code, frame.pc), frame.function.code.name}
 	}
-	e.trace, e.steps = steps, u32(count)
-	return true
+	return steps, true
 }
 
 // Something was thrown, or the script ended, in the function on top. It is noted once, as others are left after it.
@@ -201,9 +211,16 @@ error_stack :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	if e.stack != UNDEFINED {
 		return e.stack, true
 	}
+	e.stack = steps_text(vm, as_string(head), e.trace[:e.steps]) or_return
+	return e.stack, true
+}
+
+// Both have to be kept by something.
+@(private="file")
+steps_text :: proc "contextless" (vm: ^VM, head: ^String, steps: []Trace_Step) -> (text: Value, ok: bool) {
 	b := builder(vm)
-	put_string(&b, as_string(head))
-	for step in e.trace[:e.steps] {
+	put_string(&b, head)
+	for step in steps {
 		burn(vm, 1) or_return
 		put_text(&b, "\n    at ")
 		is_named := is_string(step.name) && as_string(step.name).length > 0
@@ -226,8 +243,51 @@ error_stack :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 			put_unit(&b, ')')
 		}
 	}
-	e.stack = builder_done(&b) or_return
-	return e.stack, true
+	return builder_done(&b)
+}
+
+/*
+Gives an object the `stack` of an error, without the functions down to the one in the second argument. Libraries call it
+in the constructors of their errors, so that the text begins where one was made.
+
+An error notes its functions again and keeps the getter that it inherits: the text costs more than all else, and most are
+never read. Any other object gets a text of its own, as proposed for engines where that is a plain property.
+https://tc39.es/proposal-error-capturestacktrace/#sec-error.capturestacktrace
+*/
+@(private)
+error_capture_stack_trace :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	v := arg(args, 0)
+	if !is_object(v) {
+		return UNDEFINED, throw_type(vm, "Error.captureStackTrace called on non-object")
+	}
+	o := as_object(v)
+	if !(is_extensible(vm, o) or_return) {
+		return UNDEFINED, throw_type(vm, "Cannot define property stack, object is not extensible")
+	}
+	top := vm.frame_count
+	if limit := arg(args, 1); is_callable(limit) { // One that does not run hides all, as in V8.
+		for top > 0 {
+			top -= 1
+			if vm.frames[top].function == (^Function)(as_object(limit)) {
+				break
+			}
+		}
+	}
+	key := key_of(vm, "stack") or_return
+	if o.kind == .Error && top > 0 {
+		_, has := find_own(vm, o, key)
+		(vm.error == .None) or_return
+		if !has {
+			e := (^Error_Object)(o)
+			steps := steps_take(vm, top) or_return
+			e.trace, e.steps, e.stack = raw_data(steps), u32(len(steps)), UNDEFINED
+			return UNDEFINED, true
+		}
+	}
+	head := error_to_string(vm, v, nil) or_return
+	steps := steps_take(vm, top) or_return
+	text := steps_text(vm, as_string(head), steps) or_return
+	return UNDEFINED, define(vm, o, key, text, HIDDEN)
 }
 
 // Whoever sets it gets a property of the object itself. Unlike as proposed, that can be anything, as in browsers.
