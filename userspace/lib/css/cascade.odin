@@ -536,6 +536,24 @@ contain_put :: proc "contextless" (c: ^Sheets, s: ^Style, contains: Contain) {
 	}
 }
 
+// Only an outline that can be seen is kept.
+@(private)
+outline_put :: proc "contextless" (c: ^Sheets, s: ^Style, p: Others, d: ^Decl, sizes: ^Sizes) {
+	if s.rare == 0 && (p != .Outline_Style || d.word == .None) {
+		return
+	}
+	r, ok := rare_make(c, s)
+	if !ok {
+		return
+	}
+	#partial switch p {
+	case .Outline_Style:  r.outline = {width = 3 * c.zoom, color = s.color[.Color], style = d.word}
+	case .Outline_Width:  r.outline.width = max(in_pixels(c, d.number, d.unit, sizes), 0)
+	case .Outline_Offset: r.outline.offset = in_pixels(c, d.number, d.unit, sizes)
+	case .Outline_Color:  r.outline.color = d.color if d.kind == .Color else s.color[.Color]
+	}
+}
+
 @(private)
 ratio_put :: proc "contextless" (c: ^Sheets, s: ^Style, ratio: f32, auto: bool) {
 	if ratio == 0 && s.rare == 0 {
@@ -561,6 +579,19 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	case .Decoration:  s.decoration = from.decoration
 	case .Background_Image: s.picture = from.picture
 	case .Content:     s.content = from.content
+	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color:
+		o := rare_of(c, from).outline if from.rare != 0 else {width = 3 * c.zoom, color = s.color[.Color]}
+		if s.rare == 0 && (p != .Outline_Style || o.style == .None) {
+			break
+		}
+		if r, ok := rare_make(c, s); ok {
+			#partial switch p {
+			case .Outline_Style:  r.outline = {3 * c.zoom, 0, s.color[.Color], o.style}
+			case .Outline_Width:  r.outline.width = o.width
+			case .Outline_Offset: r.outline.offset = o.offset
+			case .Outline_Color:  r.outline.color = o.color
+			}
+		}
 	case .Container_Type: contain_put(c, s, rare_of(c, from).contains)
 	case .Aspect_Ratio: ratio_put(c, s, rare_of(c, from).ratio, bool(rare_of(c, from).ratio_auto))
 	case .Box_Shadow:
@@ -625,6 +656,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Z_Index:     s.z, s.z_auto = i16(clamp(d.number, -32000, 32000)), d.kind == .Word
 	case .Decoration:  s.decoration = transmute(bit_set[Decoration; u8])u8(d.number)
 	case .Background_Image: s.picture = d.span
+	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color: outline_put(c, s, p, d, sizes)
 	case .Container_Type: contain_put(c, s, Contain(clamp(int(d.number), 0, len(Contain) - 1)))
 	case .Aspect_Ratio: ratio_put(c, s, d.number, d.word == .Auto)
 	case .Box_Shadow:

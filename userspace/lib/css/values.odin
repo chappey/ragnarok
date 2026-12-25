@@ -868,6 +868,11 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		} else if d.kind != .Text {
 			return false
 		}
+	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color:
+		if len(pieces) != 1 {
+			return false
+		}
+		outline_fits(c, p, &pieces[0], &d) or_return
 	case .Aspect_Ratio: return ratio_read(c, pieces)
 	case .Content, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End,
 	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
@@ -877,6 +882,20 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	}
 	put(c, of_other(p), d)
 	return true
+}
+
+// https://www.w3.org/TR/css-ui-4/#outline-props
+@(private)
+outline_fits :: proc "contextless" (c: ^Sheets, p: Others, piece: ^Piece, d: ^Decl) -> bool {
+	#partial switch p {
+	case .Outline_Style: return d.kind == .Word && (d.word == .Auto || d.word != .Hidden && word_fits(.Border_Top_Style, d.word))
+	case .Outline_Width: return length_fits(.Border_Top_Width, d)
+	case .Outline_Offset: return d.kind != .Percent && d.kind != .Word && length_fits(.Text_Indent, d)
+	}
+	if name := text_of(c, piece.name); html.same(name, "auto") || html.same(name, "invert") {
+		d^ = {kind = .Current}
+	}
+	return d.kind == .Color || d.kind == .Current
 }
 
 RATIO_MOST :: 1e5 // our choice
@@ -989,6 +1008,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Grid_Area:      return p >= of_other(.Column_Start) && p <= of_other(.Row_End)
 	case .Grid_Template:  return p == of_other(.Grid_Columns) || p == of_other(.Grid_Rows) || p == of_other(.Grid_Areas)
 	case .Grid:           return p >= of_other(.Grid_Columns) && p <= of_other(.Grid_Areas) || p == of_word(.Grid_Flow)
+	case .Outline:        return p == of_other(.Outline_Style) || p == of_other(.Outline_Width) || p == of_other(.Outline_Color)
 	case .Container:      return p == of_other(.Container_Type) || p == of_other(.Container_Name)
 	case .Place_Content:  return p == of_word(.Align_Content) || p == of_word(.Justify_Content)
 	}
@@ -1057,6 +1077,20 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 	case .Border, .Border_Top, .Border_Right, .Border_Bottom, .Border_Left:
 		return border_read(c, short, pieces)
 	case .Background_Position: return position_put(c, pieces)
+	case .Outline:
+		width, style, color := Decl{kind = .Length, number = 3}, Decl{kind = .Word, word = .None}, Decl{kind = .Current}
+		for &piece in pieces {
+			d := piece.d
+			switch {
+			case outline_fits(c, .Outline_Style, &piece, &d): style = d
+			case outline_fits(c, .Outline_Width, &piece, &d): width = d
+			case outline_fits(c, .Outline_Color, &piece, &d): color = d
+			case: return false
+			}
+		}
+		put(c, of_other(.Outline_Style), style)
+		put(c, of_other(.Outline_Width), width)
+		put(c, of_other(.Outline_Color), color)
 	case .Font: return font_read(c, pieces)
 	case .List_Style: // https://www.w3.org/TR/css-lists-3/#list-style-property
 		type, position := Word.Disc, Word.Outside

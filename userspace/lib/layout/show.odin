@@ -193,8 +193,24 @@ box_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, box: u
 	for child := b.first; child != 0; child = l.boxes[child].next {
 		box_show(l, sh, child, place.x, place.y, place.frame, false)
 	}
+	if style(l, box).word[.Visibility] == .Visible {
+		outline_show(l, b.style, own, {place.x, place.y, b.w, b.h})
+	}
 	if place.frame != own && l.frames[place.frame].kind == .Scroll {
 		bars_show(l, own, place.frame, b.pad[.Bottom])
+	}
+}
+
+// Nothing below the pointer is an outline, so it has no node.
+@(private)
+outline_show :: proc "contextless" (l: ^Layout, style_: u32, frame: u16, r: Rect) {
+	s := &l.c.styles[style_]
+	if s.rare == 0 {
+		return
+	}
+	if o := &css.rare_of(l.c, s).outline; o.style != .None && o.width > 0 {
+		out := o.width + max(o.offset, -min(r.w, r.h) / 2)
+		out_add(l, {kind = .Outline, frame = frame, style = style_, x = r.x - out, y = r.y - out, w = r.w + 2 * out, h = r.h + 2 * out})
 	}
 }
 
@@ -220,6 +236,9 @@ frag_show :: #force_no_inline proc "contextless" (l: ^Layout, number: u32, place
 			kind = frag.kind, ends = frag.ends, frame = place.frame, style = frag.style, node = frag.node,
 			x = place.x + frag.x + dx, y = place.y + frag.y + dy, w = frag.w, h = frag.h, baseline = frag.ascent, text = frag.text,
 		})
+		if frag.kind == .Back {
+			outline_show(l, frag.style, place.frame, {place.x + frag.x + dx, place.y + frag.y + dy, frag.w, frag.h})
+		}
 	}
 	return 0
 }
@@ -325,6 +344,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			out.w -= across(b.pad)
 			out.h -= upright(b.pad)
 			out_add(l, out)
+			outline_show(l, b.style, own, {x, y, b.w, b.h})
 			return own, false
 		}
 		if s.word[.Display] == .List_Item && b.node != 0 && s.word[.List_Style_Type] != .None && !marker_is_text(s) {

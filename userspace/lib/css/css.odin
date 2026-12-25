@@ -95,6 +95,7 @@ Others :: enum u8 {
 	Transform, Translate, Rotate, Scale, Transform_Origin,
 	Box_Shadow, Object_Fit, Object_Position, Background_Origin, Background_Clip,
 	Container_Type, Container_Name, Aspect_Ratio, Counter_Reset, Counter_Increment, Counter_Set,
+	Outline_Style, Outline_Width, Outline_Offset, Outline_Color, // the style is worked out first
 }
 
 // All of them in one row
@@ -176,10 +177,18 @@ Rare :: struct {
 	counter_reset, counter_increment, counter_set: Span, // see counters.odin
 	ratio:      f32, // aspect-ratio: how wide it is for its height, or 0
 	ratio_auto: b32, // a picture keeps its own, if it has one
+	outline:    Outline,
 	container_name: Span, // see container.odin
 	container:  u16, // its place in Sheets.containers, or 0
 	contains:   Contain,
 	_:          u8,
+}
+
+// A line around a box that takes no room. https://www.w3.org/TR/css-ui-4/#outline-props
+Outline :: struct {
+	width, offset: f32,
+	color: u32,
+	style: Word, // .None, also if none was asked for
 }
 
 rare_of :: #force_inline proc "contextless" (c: ^Sheets, s: ^Style) -> ^Rare {

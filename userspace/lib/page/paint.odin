@@ -173,6 +173,16 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 	case .Control: control_paint(p, into, r, s, o.node)
 	case .Marker: marker_paint(p, into, r, s, o, x, area.x)
 	case .Bars: bars_paint(p, into, r, o.inner)
+	case .Outline: // https://www.w3.org/TR/css-ui-4/#outline-props
+		line := css.rare_of(&p.c, s).outline
+		w := max(int(line.width + 0.5), 1)
+		sides := [css.Side]draw.Rect {
+			.Top = {r.x, r.y, r.w, w}, .Bottom = {r.x, r.y + r.h - w, r.w, w},
+			.Left = {r.x, r.y + w, w, r.h - 2 * w}, .Right = {r.x + r.w - w, r.y + w, w, r.h - 2 * w},
+		}
+		for place, side in sides {
+			side_paint(into, place, side, w, line.style, ink_of(line.color, line.style, side))
+		}
 	}
 }
 
@@ -273,43 +283,54 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Re
 		case .Left:   line = {around.x, around.y + zones[0].y, w, around.h - zones[0].y - zones[3].y}
 		case .Right:  line = {around.x + around.w - w, around.y + zones[1].y, w, around.h - zones[1].y - zones[2].y}
 		}
-		#partial switch style {
-		case .Dotted, .Dashed:
-			step := w * (2 if style == .Dotted else 5)
-			on := w * (1 if style == .Dotted else 3)
-			if side == .Top || side == .Bottom {
-				first_at := max((to.clip.x - line.x) / step, 0)
-				for at := line.x + first_at * step; at < min(line.x + line.w, to.clip.x + to.clip.w); at += step {
-					fill(to, {at, line.y, min(on, line.x + line.w - at), w}, ink)
-				}
-			} else {
-				first_at := max((to.clip.y - line.y) / step, 0)
-				for at := line.y + first_at * step; at < min(line.y + line.h, to.clip.y + to.clip.h); at += step {
-					fill(to, {line.x, at, w, min(on, line.y + line.h - at)}, ink)
-				}
-			}
-		case .Double:
-			third := max(w / 3, 1)
-			if side == .Top || side == .Bottom {
-				fill(to, {line.x, line.y, line.w, third}, ink)
-				fill(to, {line.x, line.y + w - third, line.w, third}, ink)
-			} else {
-				fill(to, {line.x, line.y, third, line.h}, ink)
-				fill(to, {line.x + w - third, line.y, third, line.h}, ink)
-			}
-		case: fill(to, line, ink)
-		}
+		side_paint(to, line, side, w, style, ink)
 	}
 	if round {
 		corners_put(p, to, r, &radii, &kept)
 	}
 }
 
+// One side of a border or an outline
+@(private)
+side_paint :: proc "contextless" (to: draw.Surface, line: draw.Rect, side: css.Side, w: int, style: css.Word, ink: u32) {
+	#partial switch style {
+	case .Dotted, .Dashed:
+		step := w * (2 if style == .Dotted else 5)
+		on := w * (1 if style == .Dotted else 3)
+		if side == .Top || side == .Bottom {
+			first_at := max((to.clip.x - line.x) / step, 0)
+			for at := line.x + first_at * step; at < min(line.x + line.w, to.clip.x + to.clip.w); at += step {
+				fill(to, {at, line.y, min(on, line.x + line.w - at), w}, ink)
+			}
+		} else {
+			first_at := max((to.clip.y - line.y) / step, 0)
+			for at := line.y + first_at * step; at < min(line.y + line.h, to.clip.y + to.clip.h); at += step {
+				fill(to, {line.x, at, w, min(on, line.y + line.h - at)}, ink)
+			}
+		}
+	case .Double:
+		third := max(w / 3, 1)
+		if side == .Top || side == .Bottom {
+			fill(to, {line.x, line.y, line.w, third}, ink)
+			fill(to, {line.x, line.y + w - third, line.w, third}, ink)
+		} else {
+			fill(to, {line.x, line.y, third, line.h}, ink)
+			fill(to, {line.x + w - third, line.y, third, line.h}, ink)
+		}
+	case: fill(to, line, ink)
+	}
+}
+
 @(private)
 border_ink :: proc "contextless" (s: ^css.Style, side: css.Side) -> u32 {
 	ink := s.color[css.Colors(int(css.Colors.Border_Top_Color) + int(side))]
+	return ink_of(ink, s.word[css.Words(int(css.Words.Border_Top_Style) + int(side))], side)
+}
+
+@(private)
+ink_of :: proc "contextless" (ink: u32, style: css.Word, side: css.Side) -> u32 {
 	// https://www.w3.org/TR/css-backgrounds-3/#border-style
-	#partial switch s.word[css.Words(int(css.Words.Border_Top_Style) + int(side))] {
+	#partial switch style {
 	case .Inset, .Groove: return shade(ink, side == .Bottom || side == .Right)
 	case .Outset, .Ridge: return shade(ink, side == .Top || side == .Left)
 	}

@@ -125,6 +125,7 @@ Out_Kind :: enum u8 {
 	Control,
 	Marker, // of a list. Without text it is a disc, a circle or a square
 	Bars, // to see how far a box is scrolled
+	Outline, // around a box or a part of an inline element
 }
 
 // Something to draw, on the page

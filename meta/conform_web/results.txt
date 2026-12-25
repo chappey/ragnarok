@@ -1,7 +1,7 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 7497
-fail 2629
+pass 7496
+fail 2630
 blank 29
 crash 0
 hang 0
@@ -1120,6 +1120,7 @@ fail word-spacing-remove-space-006.xht
 css/CSS2/ui/
 fail outline-applies-to-016.xht
 fail outline-applies-to-017.xht
+fail outline-width-096.xht
 
 css/CSS2/values/
 fail numbers-units-012.xht
