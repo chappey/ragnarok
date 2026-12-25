@@ -25,6 +25,7 @@ type 41
 key enter
 key page_down
 key page_down
+wait window sheet-1.sheet [+]
 key control+s
 wait gone sheet-1.sheet [+]
 run grep -c "=SUM" 1:/sheets/sheet-1.sheet

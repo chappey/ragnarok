@@ -7,7 +7,7 @@ key space
 key escape
 key control+s
 key super+c
-wait gone edit
+wait ended edit
 restart
 run cat 1:/kept.txt
 says huginn kept
