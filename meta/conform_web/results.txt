@@ -1,7 +1,7 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 8683
-fail 1859
+pass 8686
+fail 1856
 blank 29
 crash 0
 hang 0
@@ -764,7 +764,6 @@ fail flex-container-line-if-empty-vertical-writing-mode.html
 fail flex-container-max-content-001.html
 fail flex-container-min-content-001.html
 fail flex-direction-row-vertical.html
-fail flex-grow-009.html
 fail flex-item-content-is-min-width-max-content.html
 fail flex-item-max-height-min-content.html
 fail flex-item-min-width-min-content-max-width.html
@@ -887,7 +886,6 @@ fail overflow-area-001.html
 fail overflow-area-002.html
 fail overflow-top-left.html
 fail percentage-heights-016.html
-fail percentage-heights-019.html
 fail percentage-heights-020.html
 fail percentage-heights-022.html
 fail percentage-heights-023.html
@@ -1993,7 +1991,6 @@ fail grid-item-first-line-002.html
 fail grid-max-content-size-with-max-content-item.html
 
 css/css-grid/
-fail grid-with-aspect-ratio-uses-content-box-height-for-track-sizing.html
 fail grid-with-orthogonal-child-within-flexbox.html
 
 css/css-grid/layout-algorithm/
