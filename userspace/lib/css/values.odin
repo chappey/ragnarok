@@ -779,6 +779,10 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		} else if d.kind != .Number {
 			return false
 		}
+	case .Line_Clamp:
+		if len(pieces) != 1 || d.kind != .Word && d.kind != .Number || d.kind == .Word && d.word != .None || d.kind == .Number && (d.number < 1 || d.number != f32(int(min(d.number, 1e6)))) {
+			return false
+		}
 	case .Decoration: // https://www.w3.org/TR/css-text-decor-3/#text-decoration-line-property
 		bits: bit_set[Decoration; u8]
 		known := false

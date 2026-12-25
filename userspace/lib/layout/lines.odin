@@ -727,10 +727,23 @@ line_begin :: proc "contextless" (l: ^Layout, f: ^Flow, line: ^Line, x, around, 
 @(private)
 line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool, above: u32) {
 	own := style(l, box)
-	frags := l.frags[line.first:l.frag_count]
-	if !line.filled && len(frags) == 0 && !forced {
+	if !line.filled && l.frag_count == line.first && !forced {
 		return
 	}
+	is_over := false
+	if holder := l.boxes[l.boxes[box].parent]; own.word[.Text_Overflow] == .Ellipsis && own.word[.Overflow_X] != .Visible &&
+	   (holder.kind == .Block || holder.kind == .Cell || holder.kind == .Caption) {
+		is_over = line.x - line.spaces > line.right - line.left + 0.5
+	}
+	is_last := l.clamp.left == 1
+	l.clamp.over |= l.clamp.lines != 0
+	l.clamp.left = max(l.clamp.left - 1, 0)
+	dots := 0
+	if is_over || is_last { // They stand on the line with the font of the block.
+		ascent, descent := l.metrics(l.user_ptr, own)
+		dots = int(frag_add(l, {kind = .Text, style = l.boxes[box].style, y = ascent, h = ascent + descent, ascent = ascent}))
+	}
+	frags := l.frags[line.first:l.frag_count]
 	for at := above; at != 0; at = l.items[at].above { // they go on in the next line
 		if frag := l.items[at].frag; frag != 0 && int(frag) >= line.first && int(frag) < l.frag_count {
 			l.frags[frag].w = line.x - line.spaces - l.frags[frag].x
@@ -792,4 +805,95 @@ line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool,
 	}
 	b.last_line = baseline
 	line.y += height
+	if is_over && dots != 0 {
+		dots_put(l, own, line.first, dots, line.right)
+		dots = 0
+	}
+	if is_last {
+		l.clamp.lines, l.clamp.first, l.clamp.dots, l.clamp.right, l.clamp.bottom = box, line.first, dots, line.right, line.y
+	}
+}
+
+// Ends the last line that a box shows, and says how far down that is in it.
+@(private)
+clamp_end :: proc "contextless" (l: ^Layout, box: u32) -> (y: f32) {
+	one := &l.clamp
+	if one.dots != 0 {
+		dots_put(l, style(l, one.lines), one.first, one.dots, one.right)
+	}
+	y = one.bottom - l.boxes[box].pad[.Top]
+	for at := one.lines; at != box && at != 0; at = l.boxes[at].parent {
+		y += l.boxes[at].y
+	}
+	return
+}
+
+DOTS :: "\u2026"
+
+/*
+Leaves out what is in the way of the three dots at the end of a line, but for the first letter or box, and puts them
+there. They belong to what they cut off, so they lead where that does. https://www.w3.org/TR/css-overflow-3/#text-overflow
+*/
+@(private)
+dots_put :: proc "contextless" (l: ^Layout, s: ^css.Style, first, dots: int, right: f32) {
+	wide := l.measure(l.user_ptr, s, DOTS)
+	limit := right - wide
+	at := &l.frags[dots]
+	has_some, is_done := false, false
+	for &frag in l.frags[first:dots] {
+		if frag.kind != .Text && frag.kind != .Picture {
+			continue
+		}
+		if is_done || frag.x + frag.w > limit + 0.01 {
+			switch {
+			case is_done || has_some && (frag.kind == .Picture || frag.x >= limit):
+				frag.kind, frag.box, frag.text, frag.w = .Text, 0, "", 0
+				at.node = frag.node if !is_done && frag.node != 0 else at.node
+				is_done = true
+				continue
+			case frag.kind == .Text:
+				frag.text, frag.w = text_until(l, &l.c.styles[frag.style], frag.text, limit - frag.x, !has_some)
+			}
+			is_done = true
+		}
+		has_some = true
+		at.node, at.above, at.x = frag.node, frag.above, frag.x + frag.w
+	}
+	at.text, at.w = DOTS, wide
+}
+
+// As much of a text as there is room for, or one letter if there has to be something
+@(private)
+text_until :: proc "contextless" (l: ^Layout, s: ^css.Style, text: string, room: f32, has_one: bool) -> (part: string, w: f32) {
+	letter_start :: proc "contextless" (text: string, at: int) -> int {
+		at := at
+		for at > 0 && at < len(text) && text[at] & 0xC0 == 0x80 {
+			at -= 1
+		}
+		return at
+	}
+	fits, most := 0, min(32, len(text))
+	for most < len(text) && l.measure(l.user_ptr, s, text[:letter_start(text, most)]) <= room {
+		fits = letter_start(text, most)
+		most = min(2 * most, len(text))
+	}
+	for fits < most {
+		middle := letter_start(text, (fits + most + 1) / 2)
+		if middle <= fits {
+			middle = fits
+			char_next(text, &middle)
+		}
+		if middle > most {
+			break
+		}
+		if l.measure(l.user_ptr, s, text[:middle]) <= room {
+			fits = middle
+		} else {
+			most = middle - 1
+		}
+	}
+	if fits == 0 && has_one && len(text) > 0 {
+		char_next(text, &fits)
+	}
+	return text[:fits], l.measure(l.user_ptr, s, text[:fits])
 }

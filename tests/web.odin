@@ -1,6 +1,7 @@
 package tests
 
 import "core:slice"
+import "core:fmt"
 import "core:strings"
 import "core:testing"
 import "lib:css"
@@ -489,6 +490,59 @@ html_reads_old_encodings :: proc(t: ^testing.T) {
 		testing.expectf(t, string(into[:count]) == c.text && !cut, "%s: %q", c.label, string(into[:count]))
 		count, cut = html.decode(into[:1], transmute([]u8)c.bytes, html.charset_find(c.label))
 		testing.expectf(t, count <= 1 && cut, "%s: there is no room", c.label)
+	}
+}
+
+// https://www.w3.org/TR/css-overflow-3/#text-overflow and https://www.w3.org/TR/css-overflow-4/#webkit-line-clamp. The dots
+// are 24 pixels wide here, as three letters, and a line has 80.
+@(test)
+layout_cuts_with_dots :: proc(t: ^testing.T) {
+	SHEET :: "#box{width:80px;overflow:hidden;line-height:16px} .t{white-space:nowrap;text-overflow:ellipsis} .c{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2} i,b{display:inline-block;width:40px;height:16px;vertical-align:top}"
+	for c in ([]struct{class, page, text: string, high: f32}{
+		{"t", "0123456789", "0123456789", 16}, {"t", "0123456789a", "0123456\u2026", 16}, {"t", "012 <a>456 89</a> bc", "012456\u2026", 16},
+		{"t", "\u00E9\u00E9\u00E9\u00E9\u00E9\u00E9", "\u00E9\u00E9\u00E9\u2026", 16}, {"t", "<i></i>0123456", "01\u2026", 16}, {"t", "01234<i></i>x", "01234\u2026", 16},
+		{"t", "<img alt=''><i style=width:90px></i>x", "\u2026", 16}, {"t", "01234567<br>0123456789abc", "01234567|0123456\u2026", 32}, {"t", "<a>01234</a><a>56789</a><a>abc</a>", "0123456\u2026", 16},
+		{"t' style='width:16px", "0123456789a", "0\u2026", 16}, {"t' style='overflow:visible", "0123456789a", "0123456789a", 16}, {"t' style='text-overflow:clip", "0123456789a", "0123456789a", 16},
+		{"t", "<p>0123456789a</p>", "0123456789a", 16}, {"t' style='text-align:right", "0123456789a", "0123456\u2026", 16}, {"t' style='white-space:normal", "0123456789a bc", "0123456\u2026|bc", 32},
+		{"t' style='display:flex", "0123456789a", "0123456789a", 16},
+		{"c", "012345 012345", "012345|012345", 32}, {"c", "012345 012345 012345", "012345|012345\u2026|012345", 32}, {"c", "012345 0123456789 01", "012345|0123456\u2026|01", 32},
+		{"c", "<p>012345<p>012345<p>012345<p>01", "012345|012345\u2026|012345|01", 32}, {"c", "<p style=margin:4px>012<p style=margin:4px>012<p>012", "012|012\u2026|012", 40},
+		{"c' style='padding:5px", "012345 012345 012345", "012345|012345\u2026|012345", 42}, {"c' style='height:50px", "012345 012345 012345", "012345|012345\u2026|012345", 50},
+		{"c", "012 <span style=display:inline-block>1<br>2<br>3</span>", "012|1|2|3", 48}, {"c' style='-webkit-line-clamp:none", "012345 012345 012345", "012345|012345|012345", 48},
+		{"c' style='display:block", "012345 012345 012345", "012345|012345|012345", 48}, {"c' style='-webkit-line-clamp:1", "012345 012345", "012345\u2026|012345", 16},
+		{"c' style='-webkit-box-orient:horizontal", "<p>01</p><p>01</p>", "0101", 16}, {"c' style='-webkit-line-clamp:none", "<p>01</p><p>01</p>", "01|01", 32},
+		{"t c' style='-webkit-line-clamp:1", "0123456789a b", "0123456\u2026", 16}, {"c' style='-webkit-line-clamp:3", "012345 012345", "012345|012345", 32},
+	}) {
+		page := strings.concatenate({"<!DOCTYPE html><div id=box class='", c.class, "'>", c.page, "</div>"}, context.temp_allocator)
+		l := layout_read(page, SHEET)
+		found := strings.builder_make(context.temp_allocator)
+		y, end := f32(-1), f32(0)
+		for out in l.outs[:l.out_count] {
+			if out.kind != .Text {
+				continue
+			}
+			if y >= 0 && out.y != y && out.y + out.baseline != end {
+				strings.write_string(&found, "|")
+			}
+			y, end = out.y, out.y + out.baseline
+			strings.write_string(&found, out.text)
+		}
+		high := f32(0)
+		for box in l.boxes[1:l.box_count] {
+			if name, _ := html.attr(l.d, box.node, "id"); name == "box" {
+				high = box.h
+			}
+		}
+		testing.expectf(t, strings.to_string(found) == c.text && high == c.high, "%s: %q, %f high", page, strings.to_string(found), high)
+		free_all(context.temp_allocator)
+	}
+	for wide in 0 ..< 100 { // Never more than there is room for, but for one letter
+		l := layout_read(fmt.tprintf("<!DOCTYPE html><div id=box class=t style=width:%dpx>a\u00E9b\u20ACc\U0001F600def</div>", wide), SHEET)
+		sum := 0
+		for out in l.outs[:l.out_count] {
+			sum += len(out.text) if out.kind == .Text else 0
+		}
+		testing.expectf(t, 8 * sum <= max(wide, 32), "%d: %d", wide, 8 * sum)
 	}
 }
 

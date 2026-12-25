@@ -1184,6 +1184,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **63.5 Limits:** 140 boxes one within the other. What is deeper stands right in the last one, so its text is still there. Sizes of all tables are the caller's, and `cut` says if one was full.
 - **63.6 Left out:** Columns, text from right to left, justified text, and hyphens at the ends of lines.
 - **63.7 Order:** In each stacking context of CSS 2.2: what has a negative `z-index`, all in the flow, floats, and the positioned boxes. *(Trade-off: floats come after the text and not before it, which only shows where a margin pulls one over the other.)*
+- **63.8 Three dots:** `text-overflow: ellipsis` ends a line that is too long for its box, and `-webkit-line-clamp` in a `-webkit-box` the last line that a box shows, which is then no higher than that. The dots belong to what they cut off, so they lead where that does. A `-webkit-box` without such a limit is a flex container. *(Trade-off: what the dots stand for is not in the list, so searching the page does not find it, and copying gives the dots.)*
 
 ## 64 Pages as a whole: `userspace/lib/page`
 

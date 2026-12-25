@@ -216,6 +216,17 @@ Layout :: struct {
 	spaced:   bool, // the text so far ends in a space
 	counters: css.Counters, // at the element that is being built
 	letter:   u32, // the style of the element whose ::first-letter is in the next text, or 0
+	clamp:    Clamp, // of the box around what is laid out
+}
+
+// Of a box that only shows so many lines: the last of those. https://www.w3.org/TR/css-overflow-4/#webkit-line-clamp
+@(private)
+Clamp :: struct {
+	left:   int, // lines that it still shows
+	over:   bool, // there are more
+	lines:  u32, // the box that the line is in, or 0
+	first, dots: int, // its frags, the last of which is for the dots, or 0 if they are there
+	right, bottom: f32, // where it ends, from the corner of `lines`
 }
 
 DEPTH_MOST :: 140 // our choice, for the stack that meta/build.odin gives browse: boxes in boxes. What is deeper stands right in the last one

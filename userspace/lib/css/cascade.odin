@@ -61,6 +61,8 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .List_Style_Position: return .Outside
 	case .Border_Collapse: return .Separate
 	case .Caption_Side: return .Top
+	case .Text_Overflow: return .Clip
+	case .Box_Orient: return .Horizontal
 	}
 	return .None
 }
@@ -417,6 +419,20 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		other := y if scrolls(x^) else x
 		other^ = .Auto if other^ == .Visible else .Hidden
 	}
+	// The flex containers of long ago, which are still the way to say how many lines are shown
+	// https://www.w3.org/TR/css-overflow-4/#webkit-line-clamp
+	if display := s.word[.Display]; display == .Webkit_Box || display == .Webkit_Inline_Box {
+		is_upright := s.word[.Box_Orient] == .Vertical || s.word[.Box_Orient] == .Block_Axis
+		if s.clamp > 0 && is_upright {
+			s.word[.Display] = .Flow_Root if display == .Webkit_Box else .Inline_Block
+		} else {
+			s.word[.Display] = .Flex if display == .Webkit_Box else .Inline_Flex
+			s.word[.Flex_Direction] = .Column if is_upright else .Row
+			s.clamp = 0
+		}
+	} else {
+		s.clamp = 0
+	}
 	// https://www.w3.org/TR/css-display-3/#transformations
 	if s.word[.Float] != .None || s.word[.Position] == .Absolute || s.word[.Position] == .Fixed || (id != 0 && id == c.d.html) {
 		if s.word[.Position] == .Absolute || s.word[.Position] == .Fixed {
@@ -634,6 +650,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	case .Content:     s.content = from.content
 	case .Quotes:      s.quotes = from.quotes
 	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play: // see animate.odin
+	case .Line_Clamp:  s.clamp = from.clamp
 	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color:
 		o := rare_of(c, from).outline if from.rare != 0 else {width = 3 * c.zoom, color = s.color[.Color]}
 		if s.rare == 0 && (p != .Outline_Style || o.style == .None) {
@@ -727,6 +744,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 		rare_put(c, s, p, d.span)
 	case .Quotes: s.quotes = quotes_keep(c, d.span)
 	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play:
+	case .Line_Clamp: s.clamp = u8(clamp(d.number, 0, 255))
 	case .Content:
 		s.content = d.span
 		if word := word_find(text_of(c, d.span)); word == .None || word == .Normal {

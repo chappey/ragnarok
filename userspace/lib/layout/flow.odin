@@ -140,6 +140,8 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	if b.node == l.d.html && b.node != 0 {
 		inside = l.height // https://www.w3.org/TR/CSS22/visudet.html#containing-block-details
 	}
+	around_clamp := l.clamp
+	l.clamp = {left = int(style(l, box).clamp) if b.kind == .Block else 0}
 	children_lay(l, box, &f, 0, f.width, inside, true)
 	commit(l, &f)
 	bottom := f.y
@@ -147,6 +149,10 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 		bottom = max(bottom, one.y1)
 	}
 	l.float_count = f.floats
+	if l.clamp.over {
+		bottom = min(bottom, clamp_end(l, box))
+	}
+	l.clamp = around_clamp
 	if contains(l, b) == .Both {
 		bottom = 0
 	}

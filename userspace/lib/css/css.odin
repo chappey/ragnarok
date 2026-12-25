@@ -78,6 +78,8 @@ Words :: enum u8 {
 	Visibility, Font_Style, Text_Align, Text_Transform, White_Space, Overflow_Wrap, Word_Break,
 	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side, Justify_Items, Justify_Self, Grid_Flow,
 	Clip, Clip_Path, // hidden if they leave nothing
+	Text_Overflow,
+	Box_Orient, // of a -webkit-box, vertical or horizontal
 }
 WORDS_INHERITED :: bit_set[Words; u64] {
 	.Visibility, .Font_Style, .Text_Align, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .List_Style_Type,
@@ -99,6 +101,7 @@ Others :: enum u8 {
 	Outline_Style, Outline_Width, Outline_Offset, Outline_Color, // the style is worked out first
 	Quotes,
 	Animation_Name, Animation_Duration, Animation_Delay, Animation_Count, Animation_Direction, Animation_Fill, Animation_Play, // see animate.odin
+	Line_Clamp,
 }
 
 // All of them in one row
@@ -158,6 +161,7 @@ Style :: struct {
 	order, z:    i16,
 	z_auto:      bool,
 	quotes:      u8, // its place in Sheets.quotes, or 0
+	clamp:       u8, // the lines that it shows, or 0 for all
 	letter:      u8, // how much further on the style of its ::first-letter is, or 0
 	picture:     Span, // all layers of the background, for grounds_of
 	shadowed:    bool,

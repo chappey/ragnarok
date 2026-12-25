@@ -324,7 +324,7 @@ style_sheet_make :: proc(dice: ^Dice, rules: int, only_colors, has_letters: bool
 		"text-decoration: underline", "opacity: 0.5", "visibility: hidden", "color: inherit", "border-width: inherit", "transform: rotate(3deg)", "overflow: hidden; height: 20px",
 		"list-style: square", "counter-increment: n", "quotes: '<' '>'", "outline: 1px solid red", "box-shadow: 1px 1px red", "background-image: url(x.png)", "all-is: unknown", "line-height: 2",
 		"container-type: inline-size", "container: big / inline-size", "width: 10cqw", "font-weight: bold", "background: var(--v)", "border-left: 2px dashed var(--v)", "aspect-ratio: 2",
-		"animation: a 1s forwards", "animation: b 1s infinite", "animation: a 1s 2 alternate both, b 1s forwards", "animation-fill-mode: none", "opacity: 0",
+		"animation: a 1s forwards", "animation: b 1s infinite", "animation: a 1s 2 alternate both, b 1s forwards", "animation-fill-mode: none", "opacity: 0", "overflow: hidden; width: 40px; white-space: nowrap; text-overflow: ellipsis", "display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1",
 	}
 	b := strings.builder_make(context.temp_allocator)
 	for _ in 0 ..< rules {

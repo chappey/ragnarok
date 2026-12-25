@@ -3,12 +3,12 @@ package css
 // All words that a property here can have as its value, in the order of their bytes.
 Word :: enum u8 {
 	None_Such,
-	Absolute, All, Always, Anywhere, Auto, Balance, Baseline, Blink, Block, Bold, Bolder, Border_Box, Both, Bottom,
+	Webkit_Box, Webkit_Inline_Box, Absolute, All, Always, Anywhere, Auto, Balance, Baseline, Blink, Block, Block_Axis, Bold, Bolder, Border_Box, Both, Bottom,
 	Break_All, Break_Spaces, Break_Word, Capitalize, Center, Circle, Clip, Close_Quote, Collapse, Column,
 	Column_Dense, Column_Reverse, Contain, Content, Content_Box, Contents, Cover, Currentcolor, Dashed, Decimal,
-	Decimal_Leading_Zero, Dense, Disc, Disclosure_Closed, Disclosure_Open, Dotted, Double, End, Fit_Content,
+	Decimal_Leading_Zero, Dense, Disc, Disclosure_Closed, Disclosure_Open, Dotted, Double, Ellipsis, End, Fit_Content,
 	Fixed, Flex, Flex_End, Flex_Start, Flow_Root,
-	Georgian, Grid, Groove, Hidden, Inherit, Initial, Inline, Inline_Block, Inline_Flex, Inline_Grid, Inline_Table,
+	Georgian, Grid, Groove, Hidden, Horizontal, Inherit, Initial, Inline, Inline_Axis, Inline_Block, Inline_Flex, Inline_Grid, Inline_Table,
 	Inset, Inside, Invert, Italic, Justify, Keep_All, Large, Larger, Left, Lighter, Line_Through, List_Item, Local,
 	Lower_Alpha, Lower_Greek, Lower_Latin, Lower_Roman, Lowercase, Ltr, Max_Content, Medium, Middle, Min_Content,
 	No_Close_Quote, No_Open_Quote, No_Repeat, None, Normal, Nowrap, Oblique, Open_Quote, Outset, Outside, Overline,
@@ -17,15 +17,15 @@ Word :: enum u8 {
 	Space_Around, Space_Between, Space_Evenly, Square, Start, Static, Sticky, Stretch, Sub, Super, Table,
 	Table_Caption, Table_Cell, Table_Column, Table_Column_Group, Table_Footer_Group, Table_Header_Group, Table_Row,
 	Table_Row_Group, Text_Bottom, Text_Top, Thick, Thin, Top, Transparent, Underline, Unset, Upper_Alpha,
-	Upper_Latin, Upper_Roman, Uppercase, Visible, Wavy, Wrap, Wrap_Reverse, X_Large, X_Small, Xx_Large, Xx_Small,
+	Upper_Latin, Upper_Roman, Uppercase, Vertical, Visible, Wavy, Wrap, Wrap_Reverse, X_Large, X_Small, Xx_Large, Xx_Small,
 	Xxx_Large,
 }
 
 @(private, rodata)
 word_names := [Word]string {
-	.None_Such = "",
+	.None_Such = "", .Webkit_Box = "-webkit-box", .Webkit_Inline_Box = "-webkit-inline-box",
 	.Absolute = "absolute", .All = "all", .Always = "always", .Anywhere = "anywhere", .Auto = "auto",
-	.Balance = "balance", .Baseline = "baseline", .Blink = "blink", .Block = "block", .Bold = "bold",
+	.Balance = "balance", .Baseline = "baseline", .Blink = "blink", .Block = "block", .Block_Axis = "block-axis", .Bold = "bold",
 	.Bolder = "bolder", .Border_Box = "border-box", .Both = "both", .Bottom = "bottom", .Break_All = "break-all",
 	.Break_Spaces = "break-spaces", .Break_Word = "break-word", .Capitalize = "capitalize", .Center = "center",
 	.Circle = "circle", .Clip = "clip", .Close_Quote = "close-quote", .Collapse = "collapse", .Column = "column",
@@ -33,10 +33,10 @@ word_names := [Word]string {
 	.Contents = "contents", .Cover = "cover", .Currentcolor = "currentcolor", .Dashed = "dashed",
 	.Decimal = "decimal", .Decimal_Leading_Zero = "decimal-leading-zero", .Dense = "dense", .Disc = "disc",
 	.Disclosure_Closed = "disclosure-closed", .Disclosure_Open = "disclosure-open", .Dotted = "dotted",
-	.Double = "double", .End = "end", .Fit_Content = "fit-content", .Fixed = "fixed", .Flex = "flex",
+	.Double = "double", .Ellipsis = "ellipsis", .End = "end", .Fit_Content = "fit-content", .Fixed = "fixed", .Flex = "flex",
 	.Flex_End = "flex-end", .Flex_Start = "flex-start", .Flow_Root = "flow-root", .Georgian = "georgian",
-	.Grid = "grid", .Groove = "groove", .Hidden = "hidden", .Inherit = "inherit", .Initial = "initial",
-	.Inline = "inline", .Inline_Block = "inline-block", .Inline_Flex = "inline-flex", .Inline_Grid = "inline-grid",
+	.Grid = "grid", .Groove = "groove", .Hidden = "hidden", .Horizontal = "horizontal", .Inherit = "inherit", .Initial = "initial",
+	.Inline = "inline", .Inline_Axis = "inline-axis", .Inline_Block = "inline-block", .Inline_Flex = "inline-flex", .Inline_Grid = "inline-grid",
 	.Inline_Table = "inline-table", .Inset = "inset", .Inside = "inside", .Invert = "invert", .Italic = "italic",
 	.Justify = "justify", .Keep_All = "keep-all", .Large = "large", .Larger = "larger", .Left = "left",
 	.Lighter = "lighter", .Line_Through = "line-through", .List_Item = "list-item", .Local = "local",
@@ -58,7 +58,7 @@ word_names := [Word]string {
 	.Table_Header_Group = "table-header-group", .Table_Row = "table-row", .Table_Row_Group = "table-row-group",
 	.Text_Bottom = "text-bottom", .Text_Top = "text-top", .Thick = "thick", .Thin = "thin", .Top = "top",
 	.Transparent = "transparent", .Underline = "underline", .Unset = "unset", .Upper_Alpha = "upper-alpha",
-	.Upper_Latin = "upper-latin", .Upper_Roman = "upper-roman", .Uppercase = "uppercase", .Visible = "visible",
+	.Upper_Latin = "upper-latin", .Upper_Roman = "upper-roman", .Uppercase = "uppercase", .Vertical = "vertical", .Visible = "visible",
 	.Wavy = "wavy", .Wrap = "wrap", .Wrap_Reverse = "wrap-reverse", .X_Large = "x-large", .X_Small = "x-small",
 	.Xx_Large = "xx-large", .Xx_Small = "xx-small", .Xxx_Large = "xxx-large",
 }

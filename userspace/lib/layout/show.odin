@@ -231,6 +231,9 @@ frag_show :: #force_no_inline proc "contextless" (l: ^Layout, number: u32, place
 		return frag.box
 	}
 	dx, dy := moved_by(l, frag.above, l.boxes[place.box].parent)
+	if frag.kind == .Text && frag.text == "" { // what an end with dots has left out
+		return 0
+	}
 	if s := &l.c.styles[frag.style]; s.word[.Visibility] == .Visible && s.opacity >= 0.05 {
 		out_add(l, {
 			kind = frag.kind, ends = frag.ends, frame = place.frame, style = frag.style, node = frag.node,

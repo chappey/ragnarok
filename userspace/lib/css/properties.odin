@@ -34,6 +34,8 @@ KNOWN := [?]Known {
 	{"-webkit-animation-name", Property(P_OTHERS + int(Others.Animation_Name)), .None},
 	{"-webkit-animation-play-state", Property(P_OTHERS + int(Others.Animation_Play)), .None},
 	{"-webkit-background-clip", Property(P_OTHERS + int(Others.Background_Clip)), .None},
+	{"-webkit-box-orient", Property(P_WORDS + int(Words.Box_Orient)), .None},
+	{"-webkit-line-clamp", Property(P_OTHERS + int(Others.Line_Clamp)), .None},
 	{"-webkit-mask", 0, .Mask},
 	{"-webkit-mask-image", Property(P_OTHERS + int(Others.Mask)), .None},
 	{"-webkit-mask-position", Property(P_OTHERS + int(Others.Mask_Position)), .None},
@@ -250,6 +252,7 @@ KNOWN := [?]Known {
 	{"text-decoration", 0, .Text_Decoration},
 	{"text-decoration-line", Property(P_OTHERS + int(Others.Decoration)), .None},
 	{"text-indent", Property(Lengths.Text_Indent), .None},
+	{"text-overflow", Property(P_WORDS + int(Words.Text_Overflow)), .None},
 	{"text-transform", Property(P_WORDS + int(Words.Text_Transform)), .None},
 	{"top", Property(Lengths.Top), .None},
 	{"transform", Property(P_OTHERS + int(Others.Transform)), .None},
@@ -320,7 +323,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 		#partial switch w {
 		case .None, .Block, .Inline, .Inline_Block, .Flex, .Inline_Flex, .List_Item, .Table, .Inline_Table, .Table_Row, .Table_Cell,
 		     .Table_Caption, .Table_Column, .Table_Column_Group, .Table_Row_Group, .Table_Header_Group, .Table_Footer_Group,
-		     .Contents, .Flow_Root, .Grid, .Inline_Grid: return true
+		     .Contents, .Flow_Root, .Grid, .Inline_Grid, .Webkit_Box, .Webkit_Inline_Box: return true
 		}
 	case .Position:  return w == .Static || w == .Relative || w == .Absolute || w == .Fixed || w == .Sticky
 	case .Float:     return w == .None || w == .Left || w == .Right
@@ -364,6 +367,8 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .List_Style_Position: return w == .Inside || w == .Outside
 	case .Border_Collapse: return w == .Collapse || w == .Separate
 	case .Caption_Side: return w == .Top || w == .Bottom
+	case .Text_Overflow: return w == .Clip || w == .Ellipsis
+	case .Box_Orient: return w == .Horizontal || w == .Vertical || w == .Inline_Axis || w == .Block_Axis
 	}
 	return false
 }
