@@ -27,7 +27,7 @@ https://html.spec.whatwg.org/multipage/webappapis.html#event-loop-processing-mod
 // Our choices
 ROUND_US     :: u64(8_000) // for scripts, until the window gets a turn
 RUN_US       :: u64(5_000_000) // for one script, or for all that one event leads to
-LOOKS_US     :: u64(2_000_000) // to show what a script has changed: more of that and it is too much
+LOOKS_US     :: u64(2_000_000) // to show what a script has changed: more of that a second time and it is too much
 HIDDEN_US    :: u64(1_000_000) // between two rounds of timers while nobody can see the window
 FUEL_PART    :: 100_000
 RUNS_MOST    :: 128 // scripts that wait
@@ -75,7 +75,7 @@ g_scripts: struct {
 	look_due:  bool, // which is not shown yet
 	looking:   bool, // it is being shown
 	look_us:   u64, // not before that
-	too_slow:  bool,
+	slow_looks: int, // that took more than LOOKS_US, after the page itself was there
 	touched:   bool, // the user did something in this page
 	scroll:    [2]int, // where the page was the last time
 	place_due: bool, // and still has to go there
@@ -87,8 +87,9 @@ g_scripts: struct {
 	swallow:   bool, // the click that did is still on its way
 	going:     Address, // where a script wants to go
 }
-g_script_wrong: [200]u8 // what nobody has caught, for cost.odin
+g_script_wrong: [200]u8 // the first thing that nobody has caught, for cost.odin
 g_script_wrong_count: int
+g_script_wrongs: int // how many there were
 @(private = "file")
 g_runs: [RUNS_MOST]Run
 @(private = "file")
@@ -113,7 +114,7 @@ scripts_open :: proc "contextless" (is_site: bool) -> bool {
 		pixels_resize(g_pixels_plan)
 		return false
 	}
-	g_script_wrong_count = 0
+	g_script_wrong_count, g_script_wrongs = 0, 0
 	pixels_resize(g_pixels_plan / 4) // so that the window takes hardly more than without scripts
 	s.dom = (^dom.Dom)(memory_try(size_of(dom.Dom)))
 	if s.dom != nil {
@@ -155,7 +156,10 @@ scripts_start :: proc "contextless" () {
 			return policy_allows({kind = kind, text = text}, node)
 		},
 		complain = proc "contextless" (_: rawptr, text: string) {
-			g_script_wrong_count = copy(g_script_wrong[:], text)
+			if g_script_wrongs == 0 {
+				g_script_wrong_count = copy(g_script_wrong[:], text)
+			}
+			g_script_wrongs += 1
 		},
 	}
 	if !dom.open(s.dom, g_page, s.heap, address_text(&s.address), hooks, seed) {
@@ -264,7 +268,7 @@ scripts_step :: proc "contextless" (now: u64) -> (did: bool) {
 		if did {
 			cost_note(.Scripts, now)
 		}
-		if s.dom.ended != .None || s.too_slow {
+		if s.dom.ended != .None || s.slow_looks > 1 {
 			memory := s.dom.ended == .Out_Of_Memory
 			swallow := s.swallow
 			scripts_end(
@@ -305,12 +309,12 @@ scripts_step :: proc "contextless" (now: u64) -> (did: bool) {
 	return
 }
 
-// Something of the page was laid out again, which took that long.
-scripts_looked :: proc "contextless" (took_us: u64) {
+// Something of the page was laid out again, which took that long. `is_change`: not because more of it came.
+scripts_looked :: proc "contextless" (took_us: u64, is_change: bool) {
 	s := &g_scripts
 	if s.state == .On {
 		s.look_us = ipc.now_us() + 4 * took_us // so that most of the time is left for the user
-		s.too_slow |= s.looking && took_us > LOOKS_US
+		s.slow_looks += int(s.looking && is_change && s.is_loaded && took_us > LOOKS_US)
 		s.looking = false
 	}
 }

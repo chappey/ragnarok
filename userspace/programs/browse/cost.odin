@@ -60,7 +60,7 @@ put_costs :: proc "contextless" (w: ^Text_Writer) {
 	if m := g_script_memory; m.taken > 0 {
 		put(w, fmt.bprintf(line[:], "<p>The last page with scripts had %i KiB for them, up to %i KiB in use, and %i KiB for their tables.", m.taken >> 10, m.used >> 10, m.tables >> 10))
 		if g_script_wrong_count > 0 {
-			put(w, "<p>The last thing that went wrong in one: ")
+			put(w, fmt.bprintf(line[:], "<p>%i things went wrong in them, and this first: ", g_script_wrongs))
 			put_html(w, string(g_script_wrong[:g_script_wrong_count]))
 		}
 	}

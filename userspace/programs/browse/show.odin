@@ -58,6 +58,7 @@ page_leave :: proc "contextless" () {
 	focus_set(0)
 	forms_forget()
 	parts_stop()
+	scripts_close()
 }
 
 // A tab that waits for its first page has none in front of it, and nothing of the one that was there before.
@@ -199,7 +200,7 @@ states_show :: proc "contextless" () {
 	from := ipc.now_us()
 	changed := page.restyle(g_page, html.find(&g_page.d, g_top))
 	cost_note(.Changes, from)
-	scripts_looked(ipc.now_us() - from)
+	scripts_looked(ipc.now_us() - from, is_change = true)
 	if page.lacks_rules(g_page) {
 		page_now(.Looks)
 	}
@@ -258,7 +259,7 @@ page_step :: proc "contextless" (now: u64) -> bool {
 	cost_note(.Places, laying)
 	end := ipc.now_us()
 	g_due, g_due_us = .None, end + max(RELAY_US, 4 * (end - now))
-	scripts_looked(end - now)
+	scripts_looked(end - now, is_change = false)
 	selection_clear()
 	if g_find.count > 0 {
 		find_all()
