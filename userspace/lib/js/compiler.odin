@@ -2031,8 +2031,8 @@ template_object :: proc "contextless" (u: ^Unit, n: ^Node) -> Value {
 		fail(u, "")
 		return UNDEFINED
 	}
-	cooked.flags += {.Closed, .Frozen}
-	raw.flags += {.Closed, .Frozen}
+	cooked.flags += {.Closed, .Sealed, .Frozen, .Fixed_Length}
+	raw.flags += {.Closed, .Sealed, .Frozen, .Fixed_Length}
 	return object_value(cooked)
 }
 

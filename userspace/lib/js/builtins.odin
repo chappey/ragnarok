@@ -517,7 +517,6 @@ object_is_extensible :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 	return bool_value(is_object(v) && .Closed not_in as_object(v).flags), true
 }
 
-// A sealed array only keeps new items out: its items have no attributes of their own.
 // https://262.ecma-international.org/11.0/#sec-setintegritylevel
 @(private="file")
 close_object :: proc "contextless" (vm: ^VM, v: Value, frozen: bool) -> bool {
@@ -532,8 +531,8 @@ close_object :: proc "contextless" (vm: ^VM, v: Value, frozen: bool) -> bool {
 		arguments_spill(vm, (^Arguments)(o)) or_return
 	}
 	o.flags += {.Closed}
-	if frozen && o.kind == .Array {
-		o.flags += {.Frozen}
+	if o.kind == .Array {
+		o.flags += {.Sealed, .Frozen, .Fixed_Length} if frozen else {.Sealed}
 	}
 	for i in 0 ..< o.table.count {
 		entry := &o.table.entries[i]
@@ -572,11 +571,21 @@ is_closed :: proc "contextless" (v: Value, frozen: bool) -> bool {
 	if .Closed not_in o.flags {
 		return false
 	}
-	if o.kind == .Array && frozen && .Frozen not_in o.flags && (^Array)(o).count > 0 {
-		return false
-	}
 	if o.kind == .Arguments && (^Array)(o).count > 0 {
 		return false
+	}
+	if o.kind == .Array {
+		a := (^Array)(o)
+		if frozen && .Fixed_Length not_in a.flags {
+			return false
+		}
+		if .Sealed not_in a.flags || frozen && .Frozen not_in a.flags {
+			for item in a.items[:a.count] {
+				if item != HOLE {
+					return false
+				}
+			}
+		}
 	}
 	for i in 0 ..< o.table.count {
 		entry := &o.table.entries[i]
@@ -709,6 +718,11 @@ property_define :: proc "contextless" (vm: ^VM, o: ^Object, key, descriptor: Val
 	is_accessor := has_getter || has_setter
 	if is_accessor && (has_value || .Writable in given) {
 		return throw_type(vm, "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute")
+	}
+	if has_value && key == vm.names[.Length] && o.kind == .Array { // converted before anything is looked at
+		length := to_array_length(vm, value) or_return
+		value = count_value(int(length))
+
 	}
 	found, has := find_own(vm, o, key)
 	(vm.error == .None) or_return

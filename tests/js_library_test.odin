@@ -131,3 +131,21 @@ js_finalization :: proc(t: ^testing.T) {
 	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.Thrown)
 	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.None)
 }
+// -- Items of arrays that are not as the others: 9.4.2 --
+
+@(test)
+js_array_items_with_attributes :: proc(t: ^testing.T) {
+	prints(t, "var a = [1, 2, 3], got; Object.defineProperty(a, 1, {get() { return 7 }, set(v) { got = v }, enumerable: true, configurable: true}); a[1] = 9; log(a, got, a.length, a.map(x => x * 2), Object.keys(a), [...a], a.indexOf(7), JSON.stringify(a))", "1,7,3 9 3 2,14,6 0,1,2 1,7,3 1 [1,7,3];")
+	prints(t, "'use strict'; var a = [1, 2, 3]; Object.defineProperty(a, 0, {writable: false}); log(fails(() => { a[0] = 5 }), a[0], fails(() => a.reverse()), a); Object.defineProperty(a, 0, {writable: true}); a[0] = 6; log(a.reverse(), JSON.stringify(Object.getOwnPropertyDescriptor(a, 2)))", "TypeError 1 TypeError 1,2,3;3,2,6 {\"value\":6,\"writable\":true,\"enumerable\":true,\"configurable\":true};")
+	prints(t, "'use strict'; var a = [1, 2, 3, 4]; Object.defineProperty(a, 1, {configurable: false}); log(fails(() => { a.length = 0 }), a.length, fails(() => a.shift()), fails(() => delete a[1])); a.push(5); log(a)", "TypeError 2 TypeError TypeError;2,2,5;")
+	prints(t, "'use strict'; var a = [1, 2]; Object.defineProperty(a, 'length', {writable: false}); log(fails(() => a.push(3)), fails(() => { a[2] = 1 }), fails(() => a.pop()), fails(() => { a.length = 1 }), a); a[0] = 4; log(a)", "TypeError TypeError TypeError TypeError 1,;4,;")
+	prints(t, "'use strict'; var a = Object.seal([1, 2, 3]); a[0] = 5; log(fails(() => delete a[0]), fails(() => a.push(1)), fails(() => { a.length = 1 }), a, Object.isSealed(a), Object.isFrozen(a)); Object.freeze(a); log(fails(() => { a[0] = 1 }), a, Object.isFrozen(a))", "TypeError TypeError TypeError 5,2,3 true false;TypeError 5,2,3 true;")
+}
+
+@(test)
+js_array_far_items :: proc(t: ^testing.T) {
+	prints(t, "var a = [1]; a[4294967293] = 'far'; a[1e6] = 'near'; log(a.length, Object.keys(a), a[1e6], a[4294967293], 1e6 in a); a.length = 1e6; log(a.length, Object.keys(a)); a[4294967295] = 1; log(a.length)", "4294967294 0,1000000,4294967293 near far true;1000000 0;1000000;")
+	prints(t, "var a = []; a.length = 4294967295; log(a.length, fails(() => a.push(1)), a.length, a[4294967295], fails(() => { a.length = -1 }), fails(() => { a.length = 1.5 }))", "4294967295 RangeError 4294967295 1 RangeError RangeError;")
+	// A length is converted twice, and what that runs may change the array.
+	prints(t, "'use strict'; var a = [1, 2, 3], n = 0; log(fails(() => { a.length = {valueOf() { if (n++) Object.freeze(a); return 1 }} }), a, n); a = [1, 2, 3]; a.length = {valueOf() { a.length = 0; a.push(4, 5); return 1 }}; log(a)", "TypeError 1,2,3 2;4;")
+}

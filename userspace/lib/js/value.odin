@@ -179,7 +179,10 @@ Flag :: enum u16 {
 	Wide, // String: of UTF-16 units, not of ASCII
 	Read_Only, // Cell: a const
 	Closed, // Object: takes no new properties
-	Frozen, // Array: its items cannot change either
+	Sealed, // Array: none of its items can be deleted
+	Frozen, // Array: nor can any of them change
+	Fixed_Length, // Array: nor its length
+	Sparse, // Array: some of its items may be entries of its table
 	Has_Fields, // Function: name, length and prototype are among its properties
 	Private, // Symbol: a #name, which only code in its class can use as a key
 	Registered, // Symbol: of Symbol.for, which anyone can ask for again

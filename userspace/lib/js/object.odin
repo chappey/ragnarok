@@ -162,12 +162,13 @@ find_own :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> (found: Foun
 		if is_int(key) {
 			index := u32(as_int(key))
 			if index < a.count && a.items[index] != HOLE {
-				return {a.items[index], {.Enumerable} if .Frozen in a.flags else PLAIN, nil}, true
+				return {a.items[index], item_flags(a), nil}, true
 			}
-			return
-		}
-		if key == vm.names[.Length] {
-			return {count_value(int(a.length)), {} if .Frozen in a.flags else {.Writable}, nil}, true
+			if .Sparse not_in a.flags {
+				return
+			}
+		} else if key == vm.names[.Length] {
+			return {count_value(int(a.length)), {} if .Fixed_Length in a.flags else {.Writable}, nil}, true
 		}
 	case .Function:
 		if .Has_Fields not_in o.flags && (key == vm.names[.Name] || key == vm.names[.Length] || key == vm.names[.Prototype]) {
@@ -362,8 +363,8 @@ set :: proc "contextless" (vm: ^VM, to: Value, key, value: Value, strict := true
 		if proto == nil {
 			return throw_type(vm, "Cannot set properties of %s (setting '%s')", "null" if to == NULL else "undefined", key_text(key, buffer[:]))
 		}
-		if entry := entry_above(vm, proto, key); entry != nil && .Accessor in entry.flags {
-			return accessor_set(vm, entry.value, to, key, value, strict)
+		if found, has := find_above(vm, proto, key); has && .Accessor in found.flags {
+			return accessor_set(vm, found.value, to, key, value, strict)
 		}
 		(vm.error == .None) or_return
 		return !strict || throw_type(vm, "Cannot create property '%s' on a primitive value", key_text(key, buffer[:]))
@@ -389,13 +390,10 @@ set_from :: proc "contextless" (vm: ^VM, from: ^Object, this, key, value: Value,
 	}
 	found, has := find_own(vm, from, key)
 	if !has {
-		if vm.error != .None {
-			return false
-		}
-		if entry := entry_above(vm, from.proto, key); entry != nil {
-			found, has = {entry.value, entry.flags, nil}, true
-		}
 		(vm.error == .None) or_return
+		found, has = find_above(vm, from.proto, key)
+		(vm.error == .None) or_return
+		found.entry = nil
 	}
 	if has {
 		if .Accessor in found.flags {
@@ -406,6 +404,10 @@ set_from :: proc "contextless" (vm: ^VM, from: ^Object, this, key, value: Value,
 		}
 		if o != from {
 			found, has = find_own(vm, o, key)
+			(vm.error == .None) or_return
+			if has && (.Accessor in found.flags || .Writable not_in found.flags) {
+				return !strict || throw_type(vm, "Cannot assign to read only property '%s' of object", key_text(key, buffer[:]))
+			}
 		}
 		if has && found.entry != nil {
 			found.entry.value = value
@@ -415,16 +417,25 @@ set_from :: proc "contextless" (vm: ^VM, from: ^Object, this, key, value: Value,
 			return true
 		}
 	}
-	if o.kind == .Array && (is_int(key) || key == vm.names[.Length]) {
-		return array_set(vm, (^Array)(o), key, value, strict)
+	index, is_index := u32(0), false
+	if o.kind == .Array {
+		a := (^Array)(o)
+		if key == vm.names[.Length] {
+			return array_length_set(vm, a, value, strict)
+		}
+		index, is_index = array_index(key)
+		if is_index && index < a.count && a.items[index] != HOLE {
+			a.items[index] = value
+			return true
+		}
 	}
-	if o.kind == .Arguments && is_int(key) {
+	if o.kind == .Arguments && is_int(key) && (.Closed not_in o.flags || o != from && has) {
 		return define(vm, o, key, value)
 	}
-	if .Closed in o.flags {
+	if .Closed in o.flags || is_index && .Fixed_Length in o.flags && index >= (^Array)(o).length {
 		return !strict || throw_type(vm, "Cannot add property %s, object is not extensible", key_text(key, buffer[:]))
 	}
-	return entry_add(vm, o, key, value, PLAIN) != nil
+	return array_put(vm, (^Array)(o), int(index), value) if is_index else entry_add(vm, o, key, value, PLAIN) != nil
 }
 
 @(private)
@@ -432,19 +443,14 @@ is_array_like :: #force_inline proc "contextless" (o: ^Object) -> bool {
 	return o.kind == .Array || o.kind == .Arguments
 }
 
-// The entry for a key in the objects from there up. Items of arrays, which are always plain, do not matter.
+// What the objects from there up have under a key
 @(private="file")
-entry_above :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> ^Entry {
+find_above :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> (found: Found, has: bool) {
 	for o := from; o != nil; o = o.proto {
-		if entry := table_find(&o.table, key); entry != nil {
-			if .Lazy in entry.flags && !method_make(vm, entry) {
-				return nil
-			}
-			return entry
-		}
-		vm.fuel -= 1
+		found = find_own(vm, o, key) or_continue
+		return found, true
 	}
-	return nil
+	return
 }
 
 @(private="file")
@@ -477,38 +483,60 @@ define :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags := P
 	if o.kind == .Arguments && is_int(key) {
 		arguments_spill(vm, (^Arguments)(o)) or_return
 	}
-	if o.kind == .Array && (is_int(key) || key == vm.names[.Length]) {
-		if .Accessor in flags {
-			return throw_type(vm, "Cannot define an accessor for the array item %s", key_text(key, buffer[:]))
-		}
-		return array_set(vm, (^Array)(o), key, value, true)
-	}
 	found, has := find_own(vm, o, key)
 	if vm.error != .None {
 		return false
 	}
+	is_list := o.kind == .Array
+	index, is_index := array_index(key)
+	is_index &&= is_list
 	if has {
 		same := value == found.value && flags == found.flags
 		only_value := .Writable in found.flags && .Accessor not_in flags && flags - {.Writable} == found.flags - {.Writable}
-		if found.entry == nil || .Configurable not_in found.flags && !same && !only_value {
+		if .Configurable not_in found.flags && !same && !only_value {
 			return throw_type(vm, "Cannot redefine property: %s", key_text(key, buffer[:]))
 		}
-		found.entry.value, found.entry.flags = value, flags
-		// https://262.ecma-international.org/11.0/#sec-arguments-exotic-objects-defineownproperty-p-desc
-		if cell := argument_cell(o, key); cell != nil {
-			if .Accessor not_in flags {
-				cell.at^ = value
+		switch {
+		case found.entry != nil:
+			found.entry.value, found.entry.flags = value, flags
+			// https://262.ecma-international.org/11.0/#sec-arguments-exotic-objects-defineownproperty-p-desc
+			if cell := argument_cell(o, key); cell != nil {
+				if .Accessor not_in flags {
+					cell.at^ = value
+				}
+				if .Writable not_in flags {
+					argument_untie(o, key)
+				}
 			}
-			if .Writable not_in flags {
-				argument_untie(o, key)
+		case is_index && flags == found.flags:
+			(^Array)(o).items[index] = value
+		case is_index: // The table has what is not as the others.
+			(entry_add(vm, o, key, value, flags) != nil) or_return
+			(^Array)(o).items[index] = HOLE
+			o.flags += {.Sparse}
+		case is_list:
+			is_set := array_length_set(vm, (^Array)(o), value, true)
+			if .Writable not_in flags && (is_set || vm.error == .Thrown) {
+				o.flags += {.Fixed_Length} // even if an item that cannot be deleted was in the way
 			}
+			return is_set
+		case: // a character of a String, or its length
+			return same || throw_type(vm, "Cannot redefine property: %s", key_text(key, buffer[:]))
 		}
 		return true
 	}
-	if .Closed in o.flags {
+	if .Closed in o.flags || is_index && .Fixed_Length in o.flags && index >= (^Array)(o).length {
 		return throw_type(vm, "Cannot define property %s, object is not extensible", key_text(key, buffer[:]))
 	}
-	return entry_add(vm, o, key, value, flags) != nil
+	if is_index && flags == PLAIN {
+		return array_put(vm, (^Array)(o), int(index), value)
+	}
+	(entry_add(vm, o, key, value, flags) != nil) or_return
+	if is_index {
+		o.flags += {.Sparse}
+		(^Array)(o).length = max((^Array)(o).length, index + 1)
+	}
+	return true
 }
 
 // Puts a getter or setter there, or both. One that is there already, and is not given, stays.
@@ -590,7 +618,7 @@ own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false
 			}
 			array_push(vm, list, int_value(i32(i))) or_return
 		}
-		numbers := list.count
+		numbers := 0 if .Sparse in o.flags else list.count
 		for i in 0 ..< o.table.count {
 			if entry := &o.table.entries[i]; is_int(entry.key) && (what == .All_Strings || .Enumerable in entry.flags) {
 				array_push(vm, list, entry.key) or_return
@@ -726,7 +754,43 @@ key_text :: proc "contextless" (key: Value, buffer: []u8) -> string {
 
 // -- Arrays --
 
-ITEMS_MOST :: 1 << 26 // our choice: also a length without that many items cannot be used up by one line
+ITEMS_MOST  :: 1 << 26 // our choice: one next to the other
+FAR         :: 1 << 16 // our choice: an item so far behind the last one is an entry of the table, not to waste memory
+LENGTH_MOST :: 1 << 32 - 1 // https://262.ecma-international.org/11.0/#sec-array-exotic-objects
+
+/*
+The items of an array are plain values next to each other. One that is not as the others, because it has a getter or other
+attributes, or is far behind them, is an entry of the table under its index. `Sparse` says that there are such, and there is a
+hole at its place, so whatever takes a shortcut to `items` finds nothing there and asks `find_own`.
+*/
+@(private)
+item_flags :: #force_inline proc "contextless" (a: ^Array) -> Property_Flags {
+	if .Sealed not_in a.flags {
+		return PLAIN
+	}
+	return {.Enumerable} if .Frozen in a.flags else {.Writable, .Enumerable}
+}
+
+// Whole numbers above those that are keys as they are, are strings and still count.
+// https://262.ecma-international.org/11.0/#array-index
+@(private)
+array_index :: proc "contextless" (key: Value) -> (index: u32, ok: bool) {
+	if is_int(key) {
+		return u32(as_int(key)), true
+	}
+	if !is_string(key) || as_string(key).length != 10 || .Wide in as_string(key).flags {
+		return
+	}
+	number := 0
+	for i in 0 ..< 10 {
+		digit := narrow(as_string(key))[i]
+		if digit < '0' || digit > '9' || i == 0 && digit == '0' {
+			return
+		}
+		number = number * 10 + int(digit - '0')
+	}
+	return u32(number), number < LENGTH_MOST
+}
 
 array_new :: proc "contextless" (vm: ^VM, room := 0) -> ^Array {
 	a := object_new(vm, Array, .Array, vm.protos[.Array])
@@ -773,9 +837,19 @@ array_push :: proc "contextless" (vm: ^VM, a: ^Array, value: Value) -> bool {
 	return array_put(vm, a, int(a.length), value)
 }
 
-// Whatever is between the last item and this one stays empty.
+// Of an index that has nothing yet. Whatever is between the last item and this one stays empty.
 @(private)
 array_put :: proc "contextless" (vm: ^VM, a: ^Array, index: int, value: Value) -> bool {
+	if index >= int(a.count) + FAR && index > int(a.count) * 4 {
+		if index >= LENGTH_MOST {
+			return throw_range(vm, "Invalid array length")
+		}
+		key := index_key(vm, index) or_return
+		(entry_add(vm, a, key, value, PLAIN) != nil) or_return
+		a.flags += {.Sparse}
+		a.length = max(a.length, u32(index) + 1)
+		return true
+	}
 	array_room(vm, a, index + 1) or_return
 	for int(a.count) < index {
 		a.items[a.count] = HOLE
@@ -787,26 +861,48 @@ array_put :: proc "contextless" (vm: ^VM, a: ^Array, index: int, value: Value) -
 	return true
 }
 
-// Of a key that is an index or the length
-// https://262.ecma-international.org/11.0/#sec-array-exotic-objects-defineownproperty-p-desc
-@(private="file")
-array_set :: proc "contextless" (vm: ^VM, a: ^Array, key, value: Value, strict: bool) -> bool {
-	if .Frozen in a.flags || .Closed in a.flags && is_int(key) && (u32(as_int(key)) >= a.count || a.items[as_int(key)] == HOLE) {
-		buffer: [64]u8
-		return !strict || throw_type(vm, "Cannot assign to '%s' of an array that is not extensible", key_text(key, buffer[:]))
-	}
-	if is_int(key) {
-		return array_put(vm, a, int(as_int(key)), value)
-	}
-	number := to_number(vm, value) or_return
-	if number < 0 || number > ITEMS_MOST || f64(u32(number)) != number {
-		return throw_range(vm, "Invalid array length")
-	}
-	a.length = u32(number)
-	a.count = min(a.count, a.length)
-	return true
+// Converts it twice, as the specification has it.
+@(private)
+to_array_length :: proc "contextless" (vm: ^VM, v: Value) -> (length: u32, ok: bool) {
+	length = u32(to_int32(vm, v) or_return)
+	number := to_number(vm, v) or_return
+	return length, f64(length) == number || throw_range(vm, "Invalid array length")
 }
 
+// https://262.ecma-international.org/11.0/#sec-arraysetlength
+@(private)
+array_length_set :: proc "contextless" (vm: ^VM, a: ^Array, value: Value, strict: bool) -> bool {
+	length := to_array_length(vm, value) or_return
+
+	if length != a.length && .Fixed_Length in a.flags { // looked at again: the conversion may have run anything
+		return !strict || throw_type(vm, "Cannot assign to read only property 'length' of object")
+	}
+	least := length // behind the last item that has to stay
+	if length < a.length && .Sparse in a.flags {
+		for entry in a.table.entries[:a.table.count] {
+			if index, is_index := array_index(entry.key); is_index && index >= least && .Configurable not_in entry.flags {
+				least = index + 1
+			}
+		}
+		for i in 0 ..< a.table.count {
+			entry := &a.table.entries[i]
+			if index, is_index := array_index(entry.key); is_index && index >= least {
+				table_remove(&a.table, entry)
+			}
+		}
+		burn(vm, int(a.table.count) >> 2) or_return
+	}
+	if .Sealed in a.flags {
+		for i := a.count; i > least; i -= 1 {
+			if a.items[i - 1] != HOLE {
+				least = i
+			}
+		}
+	}
+	a.length = least
+	a.count = min(a.count, least)
+	return least == length || !strict || throw_type(vm, "Cannot delete property '%d' of object", least - 1)
+}
 array_of :: proc "contextless" (vm: ^VM, values: ..Value) -> ^Array {
 	a := array_new(vm, len(values))
 	if a != nil {

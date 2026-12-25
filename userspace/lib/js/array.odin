@@ -632,7 +632,7 @@ array_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 // script could run, such as the valueOf of an argument or a getter, which can make an array shorter.
 @(private="file")
 is_simple :: proc "contextless" (o: ^Object, length: int) -> bool {
-	if o.kind != .Array || o.flags & {.Frozen, .Closed} != {} {
+	if o.kind != .Array || o.flags & {.Closed, .Fixed_Length, .Sparse} != {} {
 		return false
 	}
 	return (^Array)(o).count == (^Array)(o).length && int((^Array)(o).count) == length
@@ -762,7 +762,7 @@ slice_of :: proc "contextless" (vm: ^VM, o: ^Object, from, to: int) -> (a: ^Arra
 			array_put(vm, a, i - from, v) or_return
 		}
 	}
-	a.length = u32(clamp(to - from, int(a.length), ITEMS_MOST))
+	a.length = u32(clamp(to - from, int(a.length), LENGTH_MOST))
 	return a, true
 }
 
