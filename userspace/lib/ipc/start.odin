@@ -331,16 +331,20 @@ connection_close :: proc "contextless" (at: rawptr, pages: u64, region, peer: sy
 
 // Whole pages of zeroes, or the end of the program. Each call takes one of the 64 mappings a task can have.
 memory_new :: proc "contextless" (bytes: int) -> [^]u8 {
-	r, error := sys.region_new(u64(bytes + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES)
-	at: rawptr
-	if error == .None {
-		at, error = sys.region_map(r, {.Read, .Write})
-	}
+	at, error := memory_try(bytes)
 	if error != .None {
 		exit("Too many memory mappings" if error == .Full else "Not enough memory")
 	}
+	return at
+}
+
+// The same, for whoever can go on without it.
+memory_try :: proc "contextless" (bytes: int) -> (at: [^]u8, error: sys.Error) {
+	r := sys.region_new(u64(bytes + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES) or_return
+	mapped: rawptr
+	mapped, error = sys.region_map(r, {.Read, .Write})
 	sys.handle_close(r) // the mapping keeps it
-	return ([^]u8)(at)
+	return ([^]u8)(mapped), error
 }
 
 // Gives back all that one memory_new returned, for the same number of bytes. Nothing may point there any more.

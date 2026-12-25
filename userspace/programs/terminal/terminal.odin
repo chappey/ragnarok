@@ -271,11 +271,10 @@ key_add :: proc "contextless" (key: keys.Key) {
 		if !looks && !g_recall.on { // nothing to do on one line
 			return
 		}
-	case keys.SHIFT | keys.PAGE_UP: // back, and all but one row further each time
-		screen_scroll(g_grid.rows - 1)
-		return
-	case keys.SHIFT | keys.PAGE_DOWN:
-		screen_scroll(1 - g_grid.rows)
+	case keys.SHIFT | keys.PAGE_UP, keys.SHIFT | keys.PAGE_DOWN: // back, and all but one row further each time
+		if ipc.g_window != nil { // COM1 keeps its own lines
+			screen_scroll(g_grid.rows - 1 if key == keys.SHIFT | keys.PAGE_UP else 1 - g_grid.rows)
+		}
 		return
 	}
 	if looks && g_find.on && (g_find.typing || !g_mark.on) {
@@ -311,6 +310,9 @@ message :: proc "contextless" (m: ^ipc.Message) {
 			ipc.wake_add(m.arrived)
 		case .Window:
 			ipc.window_open(m)
+			if g_grid == nil {
+				screen_new()
+			}
 		case .Net:    g_net = {ipc.connect(ipc.Net_Channel, m), m.peer}
 		case .Audio:  g_audio = {ipc.connect(ipc.Audio_Stream, m), m.peer, bool(m.writable)}
 		case .Output: ipc.pipe_open(&g_feed, m)

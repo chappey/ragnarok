@@ -12,7 +12,7 @@ pipe or into a file is always plain text: the terminal looks for the same patter
 
 HIGHLIGHT_BYTES :: 4096 // our choice: a longer line is colored in parts
 
-g_highlight: struct {
+Highlight :: struct {
 	on:             bool,
 	names, numbers: bool, // that stand in front of each line
 	volumes:        bool, // and those names can begin with that of a volume, such as 1:
@@ -23,12 +23,24 @@ g_highlight: struct {
 	within:         bool, // the start of the line was shown already
 }
 
+g_highlight: ^Highlight // nil until the first grep in a window
+
 // Looks at the last program of a line, before it starts.
 highlight_begin :: proc "contextless" (id: tool.Id, words: []string, names: bool) {
-	h := &g_highlight
-	h.on, h.count, h.within = false, 0, false
+	h := g_highlight
+	if h != nil {
+		h.on, h.count, h.within = false, 0, false
+	}
 	if id != .Grep || ipc.g_window == nil {
 		return
+	}
+	if h == nil {
+		at, error := ipc.memory_try(size_of(Highlight))
+		if error != .None {
+			return // the text is worth more than its colors
+		}
+		h = (^Highlight)(at)
+		g_highlight = h
 	}
 	h.names, h.numbers, h.volumes = names, false, false
 	reader := tool.Reader{entry = &tool.tools[id]}
@@ -56,8 +68,8 @@ highlight_begin :: proc "contextless" (id: tool.Id, words: []string, names: bool
 
 // What the last program of a line has put out.
 highlight_show :: proc "contextless" (data: []u8) {
-	h := &g_highlight
-	if !h.on {
+	h := g_highlight
+	if h == nil || !h.on {
 		show_text(data)
 		return
 	}
@@ -73,7 +85,10 @@ highlight_show :: proc "contextless" (data: []u8) {
 
 // Shows what there is of a line.
 highlight_end :: proc "contextless" () {
-	h := &g_highlight
+	h := g_highlight
+	if h == nil {
+		return
+	}
 	text := h.bytes[:h.count]
 	h.count = 0
 	if len(text) == 0 {
@@ -105,7 +120,7 @@ highlight_end :: proc "contextless" () {
 // The name and the number in front of a line, with the colons behind them.
 @(private="file")
 prefix_bytes :: proc "contextless" (text: string) -> (at: int) {
-	h := &g_highlight
+	h := g_highlight
 	colon :: proc "contextless" (text: string, from: int) -> int {
 		for i in from ..< len(text) {
 			if text[i] == ':' {

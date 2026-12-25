@@ -35,10 +35,21 @@ Glyph :: bit_field u32 {
 	ink:       Ink  | 8,
 }
 
-g_grid: font.Grid
-g_cells: [2 * font.CELLS_MOST]font.Cell // of g_grid
-g_glyphs: [HISTORY]Glyph // at their number modulo that
-g_lines: [LINES]u64 // where each begins
+// All that only a window needs. A tool's line has none, and starts in a third of the memory without.
+Screen :: struct {
+	grid:   font.Grid,
+	cells:  [2 * font.CELLS_MOST]font.Cell, // of the grid
+	glyphs: [HISTORY]Glyph, // at their number modulo that
+	lines:  [LINES]u64, // where each begins
+	places: [font.CELLS_MOST]u64, // the glyph in each cell
+}
+
+// Into one Screen, as soon as there is a window
+g_grid: ^font.Grid
+g_glyphs: ^[HISTORY]Glyph
+g_lines: ^[LINES]u64
+g_places: ^[font.CELLS_MOST]u64
+
 g_top_line: u64 // after a clear, lines above it are only seen by scrolling
 g_line_count: u64 // the last one is where output goes
 g_end: u64 // of the glyphs
@@ -46,14 +57,19 @@ g_at: u64 // where the next one goes, in the last line
 g_ink: Ink
 g_above: int // rows that the view is scrolled up
 g_changed := true
-g_places: [font.CELLS_MOST]u64 // the glyph in each cell
 
 g_out: proc "contextless" (data: []u8) // where commands print instead: into a pipe or a file
 g_result_put: proc "contextless" (data: []u8) // where they do if nothing else is said; nil: to the screen
 
+// Before anything else happens in the window.
+screen_new :: proc "contextless" () {
+	s := (^Screen)(ipc.memory_new(size_of(Screen)))
+	g_grid, g_glyphs, g_lines, g_places = &s.grid, &s.glyphs, &s.lines, &s.places
+	font.grid_open(g_grid, s.cells[:])
+}
+
 screen_open :: proc "contextless" () {
 	g_grid.padding = theme.PADDING
-	font.grid_open(&g_grid, g_cells[:])
 	if !font.text_open(&g_grid.renderer, ipc.font_map(), ipc.window_text_size()) {
 		ipc.exit("There is no font")
 	}
@@ -258,9 +274,9 @@ screen_draw :: proc "contextless" () {
 		if !font.text_resize(&g_grid.renderer, ipc.window_text_size()) {
 			return
 		}
-		font.grid_resize(&g_grid, target, theme.BG)
+		font.grid_resize(g_grid, target, theme.BG)
 	}
-	font.grid_clear(&g_grid, theme.FG, theme.BG)
+	font.grid_clear(g_grid, theme.FG, theme.BG)
 	shown.begin(target.pixels)
 	for &place in g_places[:g_grid.columns * g_grid.rows] {
 		place = g_end
@@ -277,7 +293,7 @@ screen_draw :: proc "contextless" () {
 		}
 		recall_draw()
 	}
-	top, bottom := font.grid_show(&g_grid, target)
+	top, bottom := font.grid_show(g_grid, target)
 	shown.end()
 	if new {
 		top, bottom = 0, height
