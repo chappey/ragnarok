@@ -1,5 +1,6 @@
 package sheet
 
+import "lib:app"
 import "lib:calc"
 import "lib:draw"
 import "lib:fmt"
@@ -19,6 +20,12 @@ list of what did not come along. The file is never written to: saving makes a ne
 REPORT_BYTES :: 4096
 REPORT_ROWS  :: 128
 
+STOPPED :: "Not opened: you have stopped it"
+
+g_watch: struct { // of the workbook that is read
+	since_us: u64, // 0: there is none
+	is_shown: bool, // the window says so
+}
 g_import: sheet.Import
 g_compares: bool // what the file says that formulas come to waits for our results
 g_parts: ui.List // the sheets of g_book
@@ -54,10 +61,16 @@ workbook_load :: proc "contextless" (files: ^ipc.Files, name: ui.Field, is_singl
 		sheet.import_close(m)
 	}
 	g_compares = false
+	reading_set(ui.field_text(&name))
+	defer g_reading, g_watch = {}, {}
+	g_watch.since_us = ipc.now_us()
 	if files.channel.size > WORKBOOK_LONG {
-		reading_show(ui.field_text(&name))
+		watch_draw()
 	}
-	error := sheet.import_open(m, files.channel.size, file_read, files, {memory_take, memory_drop})
+	error := sheet.import_open(m, files.channel.size, file_read, files, {memory_take, memory_drop}, reading_watch)
+	if error == .Stopped {
+		return STOPPED
+	}
 	if error != .None {
 		ui.phrase_add(&said, "Cannot open it: " if error == .Archive else "", office.error_text(m, error))
 		return ui.phrase_text(&said)
@@ -79,7 +92,9 @@ workbook_load :: proc "contextless" (files: ^ipc.Files, name: ui.Field, is_singl
 	if which >= m.sheet_count {
 		return "This sheet is not there any more"
 	}
-	if error, refusal, row = sheet.import_read(m, which, &g_sheet); error != .None {
+	if error, refusal, row = sheet.import_read(m, which, &g_sheet); error == .Stopped {
+		return STOPPED
+	} else if error != .None {
 		return office.error_text(m, error)
 	}
 	if refusal != .None {
@@ -111,6 +126,32 @@ workbook_load :: proc "contextless" (files: ^ipc.Files, name: ui.Field, is_singl
 	}
 	compute_wanted()
 	return ""
+}
+
+// The window answers while a workbook is read: Escape stops that, and it can be closed. All else is for what comes then.
+@(private="file")
+reading_watch :: proc "contextless" (_: rawptr) -> bool {
+	stops := false
+	for event, key in app.next() {
+		if key == keys.ESCAPE {
+			stops = true
+		} else {
+			waiting_add(event, key)
+		}
+	}
+	if app.g_closes == .Wished { // the sheet before it is saved, or the user has given it up
+		ipc.exit()
+	}
+	if app.is_picture_due() || !g_watch.is_shown && ipc.now_us() - g_watch.since_us > SHOWN_US {
+		watch_draw()
+	}
+	return !stops
+}
+
+@(private="file")
+watch_draw :: proc "contextless" () {
+	g_watch.is_shown = true
+	view_draw()
 }
 
 @(private="file")

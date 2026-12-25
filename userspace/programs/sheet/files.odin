@@ -59,7 +59,7 @@ g_names_count: int
 g_entries: [SHEETS_MOST]Entry
 g_entry_count: int
 g_list: ui.List // a new sheet, and g_entries
-g_reading: ui.Phrase // what the window says in place of all else while it cannot answer
+g_reading: ui.Phrase // what the window says in place of all else while a file is read
 g_save: ipc.Save
 g_output: [4096]u8
 
@@ -152,7 +152,6 @@ chosen_drop :: proc "contextless" () {
 }
 
 // A file could not be read, and the sheet before it is gone.
-@(private="file")
 refused_show :: proc "contextless" (why: string) {
 	if g_folder != nil {
 		list_show()
@@ -187,7 +186,9 @@ file_load :: proc "contextless" (files: ^ipc.Files, name: string, is_single: boo
 		return "This file is larger than 32 MiB"
 	}
 	if size > TEXT_LONG {
-		reading_show(name)
+		reading_set(name)
+		view_draw()
+		g_reading = {}
 	}
 	data: []u8
 	if size > 0 {
@@ -258,12 +259,10 @@ copy_begin :: proc "contextless" (name: string, is_single: bool) {
 	name_find(name, plain = true)
 }
 
-// The window says what it does before something that takes longer than a moment, as it answers nothing meanwhile.
-reading_show :: proc "contextless" (name: string) {
-	g_note.count = 0
+// Until g_reading is empty again, the window says that and nothing else.
+reading_set :: proc "contextless" (name: string) {
+	g_note.count, g_reading = 0, {}
 	ui.phrase_add(&g_reading, "Reading ", name, " …")
-	view_draw()
-	g_reading = {}
 }
 
 view_reset :: proc "contextless" () {

@@ -182,6 +182,25 @@ xlsx_formulas_are_the_same_here :: proc(t: ^testing.T) {
 	testing.expect_value(t, m.losses.differs, 0)
 }
 
+// What was read before that is not taken for all of it.
+@(test)
+xlsx_reading_can_be_stopped :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	f := workbook_file("", fmt.tprintf(`<row r="1"><c r="A1"><v>7</v></c></row>%s`, strings.repeat("<b/>", office.WATCH_BYTES / 16, context.temp_allocator)))
+	m := new(sheet.Import)
+	defer import_free(m)
+	testing.expect_value(t, sheet.import_open(m, u64(len(f.bytes)), office_read, f, s.memory, office_watch), office.Error.None)
+	f.most = f.watched + 1
+	error, refusal, _ := sheet.import_read(m, 0, s)
+	testing.expect_value(t, error, office.Error.Stopped)
+	testing.expect_value(t, refusal, sheet.Refusal.None)
+	testing.expect_value(t, s.cells.count, 0)
+	f.most = 0
+	error, _, _ = sheet.import_read(m, 0, s)
+	testing.expect_value(t, error, office.Error.None)
+	cells_expect(t, s, {"A1", "7"})
+}
 @(test)
 xlsx_says_what_differs :: proc(t: ^testing.T) {
 	s := sheet_make()

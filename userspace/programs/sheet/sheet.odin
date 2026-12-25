@@ -64,6 +64,11 @@ g_note_bad: bool
 g_offered: int // of app.g_dropped, those that are there since the last drop
 g_ui: ui.Context
 g_has_clipboard: bool
+g_waiting: [32]struct { // what came while a workbook was read
+	event: ipc.Event,
+	key:   keys.Key,
+}
+g_waiting_count: int
 g_next_minute_us: u64 // when what shows the time is computed again, or 0
 g_computes: bool // something is still to come
 g_stopped: bool // the user has stopped that
@@ -86,13 +91,15 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		ipc.exit("There is not enough memory")
 	}
 	now_set()
-	if why := files_open(); why != "" {
+	if why := files_open(); why == STOPPED {
+		refused_show(why)
+	} else if why != "" {
 		ipc.exit(why)
 	}
 	view_draw()
 	for {
 		due, idle := false, true
-		for event, key in app.next() {
+		for event, key in event_next() {
 			idle = false
 			due |= ui.event(&g_ui, event)
 			due |= event_take(event)
@@ -128,7 +135,32 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			drag_scroll()
 			view_draw()
 		}
+		if g_waiting_count > 0 { // a click has opened a workbook
+			continue
+		}
 		app.wait(1 if g_computes else min(g_next_minute_us - 1, g_drag_next_us - 1) + 1) // 0 is never, and so the largest here
+	}
+}
+
+// What came while a workbook was read, and then what comes now. It is as app.next.
+@(private="file")
+event_next :: proc "contextless" () -> (event: ipc.Event, key: keys.Key, ok: bool) {
+	if g_waiting_count == 0 {
+		return app.next()
+	}
+	first := g_waiting[0]
+	g_waiting_count -= 1
+	copy(g_waiting[:], g_waiting[1:][:g_waiting_count])
+	return first.event, first.key, true
+}
+
+waiting_add :: proc "contextless" (event: ipc.Event, key: keys.Key) {
+	if event.kind == .Motion && g_waiting_count > 0 && g_waiting[g_waiting_count - 1].event.kind == .Motion {
+		g_waiting_count -= 1
+	}
+	if g_waiting_count < len(g_waiting) {
+		g_waiting[g_waiting_count] = {event, key}
+		g_waiting_count += 1
 	}
 }
 

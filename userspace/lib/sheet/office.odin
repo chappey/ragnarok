@@ -258,7 +258,7 @@ import_read :: proc "contextless" (m: ^Import, index: int, s: ^Sheet) -> (error:
 	}
 	graph_stale(s) // it is made once all are there
 	error = office.workbook_read(m, index, m, cell_take)
-	if error == .Stopped || error == .None && !graph_make(s) {
+	if error == .Stopped && s.refusal != .None || error == .None && !graph_make(s) { // or else the Watch stopped it
 		error, refusal, row = .None, s.refusal, m.line
 	}
 	if error != .None || refusal != .None {

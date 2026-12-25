@@ -72,6 +72,8 @@ view_draw :: proc "contextless" () {
 	bar := ui.status_bar(c, &area)
 	if g_reading.count == 0 {
 		status_draw(c, bar)
+	} else if g_watch.since_us != 0 {
+		ui.label(c, bar, "Escape stops it", theme.MUTED_HI)
 	}
 	if g_reading.count > 0 {
 		g_cells = {}
