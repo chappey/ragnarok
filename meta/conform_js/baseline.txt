@@ -23,328 +23,11 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 - annexB/built-ins/String/prototype/search/
 - annexB/built-ins/String/prototype/split/
 - annexB/built-ins/TypedArrayConstructors/from/
-+ annexB/language/eval-code/direct/
-	func-block-decl-eval-func-init.js
-	func-block-decl-eval-func-no-skip-param.js
-	func-block-decl-eval-func-no-skip-try.js
-	func-block-decl-eval-func-skip-early-err-block.js
-	func-block-decl-eval-func-skip-early-err-for-in.js
-	func-block-decl-eval-func-skip-early-err-for-of.js
-	func-block-decl-eval-func-skip-early-err-for.js
-	func-block-decl-eval-func-skip-early-err-switch.js
-	func-block-decl-eval-func-skip-early-err-try.js
-	func-if-decl-else-decl-a-eval-func-init.js
-	func-if-decl-else-decl-a-eval-func-no-skip-param.js
-	func-if-decl-else-decl-a-eval-func-no-skip-try.js
-	func-if-decl-else-decl-a-eval-func-skip-early-err-block.js
-	func-if-decl-else-decl-a-eval-func-skip-early-err-for-in.js
-	func-if-decl-else-decl-a-eval-func-skip-early-err-for-of.js
-	func-if-decl-else-decl-a-eval-func-skip-early-err-for.js
-	func-if-decl-else-decl-a-eval-func-skip-early-err-switch.js
-	func-if-decl-else-decl-a-eval-func-skip-early-err-try.js
-	func-if-decl-else-decl-b-eval-func-init.js
-	func-if-decl-else-decl-b-eval-func-no-skip-param.js
-	func-if-decl-else-decl-b-eval-func-no-skip-try.js
-	func-if-decl-else-decl-b-eval-func-skip-early-err-block.js
-	func-if-decl-else-decl-b-eval-func-skip-early-err-for-in.js
-	func-if-decl-else-decl-b-eval-func-skip-early-err-for-of.js
-	func-if-decl-else-decl-b-eval-func-skip-early-err-for.js
-	func-if-decl-else-decl-b-eval-func-skip-early-err-switch.js
-	func-if-decl-else-decl-b-eval-func-skip-early-err-try.js
-	func-if-decl-else-stmt-eval-func-init.js
-	func-if-decl-else-stmt-eval-func-no-skip-param.js
-	func-if-decl-else-stmt-eval-func-no-skip-try.js
-	func-if-decl-else-stmt-eval-func-skip-early-err-block.js
-	func-if-decl-else-stmt-eval-func-skip-early-err-for-in.js
-	func-if-decl-else-stmt-eval-func-skip-early-err-for-of.js
-	func-if-decl-else-stmt-eval-func-skip-early-err-for.js
-	func-if-decl-else-stmt-eval-func-skip-early-err-switch.js
-	func-if-decl-else-stmt-eval-func-skip-early-err-try.js
-	func-if-decl-no-else-eval-func-init.js
-	func-if-decl-no-else-eval-func-no-skip-param.js
-	func-if-decl-no-else-eval-func-no-skip-try.js
-	func-if-decl-no-else-eval-func-skip-early-err-block.js
-	func-if-decl-no-else-eval-func-skip-early-err-for-in.js
-	func-if-decl-no-else-eval-func-skip-early-err-for-of.js
-	func-if-decl-no-else-eval-func-skip-early-err-for.js
-	func-if-decl-no-else-eval-func-skip-early-err-switch.js
-	func-if-decl-no-else-eval-func-skip-early-err-try.js
-	func-if-stmt-else-decl-eval-func-init.js
-	func-if-stmt-else-decl-eval-func-no-skip-param.js
-	func-if-stmt-else-decl-eval-func-no-skip-try.js
-	func-if-stmt-else-decl-eval-func-skip-early-err-block.js
-	func-if-stmt-else-decl-eval-func-skip-early-err-for-in.js
-	func-if-stmt-else-decl-eval-func-skip-early-err-for-of.js
-	func-if-stmt-else-decl-eval-func-skip-early-err-for.js
-	func-if-stmt-else-decl-eval-func-skip-early-err-switch.js
-	func-if-stmt-else-decl-eval-func-skip-early-err-try.js
-	func-switch-case-eval-func-init.js
-	func-switch-case-eval-func-no-skip-param.js
-	func-switch-case-eval-func-no-skip-try.js
-	func-switch-case-eval-func-skip-early-err-block.js
-	func-switch-case-eval-func-skip-early-err-for-in.js
-	func-switch-case-eval-func-skip-early-err-for-of.js
-	func-switch-case-eval-func-skip-early-err-for.js
-	func-switch-case-eval-func-skip-early-err-switch.js
-	func-switch-case-eval-func-skip-early-err-try.js
-	func-switch-dflt-eval-func-init.js
-	func-switch-dflt-eval-func-no-skip-param.js
-	func-switch-dflt-eval-func-no-skip-try.js
-	func-switch-dflt-eval-func-skip-early-err-block.js
-	func-switch-dflt-eval-func-skip-early-err-for-in.js
-	func-switch-dflt-eval-func-skip-early-err-for-of.js
-	func-switch-dflt-eval-func-skip-early-err-for.js
-	func-switch-dflt-eval-func-skip-early-err-switch.js
-	func-switch-dflt-eval-func-skip-early-err-try.js
-	global-block-decl-eval-global-init.js
-	global-block-decl-eval-global-no-skip-try.js
-	global-block-decl-eval-global-skip-early-err-block.js
-	global-block-decl-eval-global-skip-early-err-for-in.js
-	global-block-decl-eval-global-skip-early-err-for-of.js
-	global-block-decl-eval-global-skip-early-err-for.js
-	global-block-decl-eval-global-skip-early-err-switch.js
-	global-block-decl-eval-global-skip-early-err-try.js
-	global-if-decl-else-decl-a-eval-global-init.js
-	global-if-decl-else-decl-a-eval-global-no-skip-try.js
-	global-if-decl-else-decl-a-eval-global-skip-early-err-block.js
-	global-if-decl-else-decl-a-eval-global-skip-early-err-for-in.js
-	global-if-decl-else-decl-a-eval-global-skip-early-err-for-of.js
-	global-if-decl-else-decl-a-eval-global-skip-early-err-for.js
-	global-if-decl-else-decl-a-eval-global-skip-early-err-switch.js
-	global-if-decl-else-decl-a-eval-global-skip-early-err-try.js
-	global-if-decl-else-decl-b-eval-global-init.js
-	global-if-decl-else-decl-b-eval-global-no-skip-try.js
-	global-if-decl-else-decl-b-eval-global-skip-early-err-block.js
-	global-if-decl-else-decl-b-eval-global-skip-early-err-for-in.js
-	global-if-decl-else-decl-b-eval-global-skip-early-err-for-of.js
-	global-if-decl-else-decl-b-eval-global-skip-early-err-for.js
-	global-if-decl-else-decl-b-eval-global-skip-early-err-switch.js
-	global-if-decl-else-decl-b-eval-global-skip-early-err-try.js
-	global-if-decl-else-stmt-eval-global-init.js
-	global-if-decl-else-stmt-eval-global-no-skip-try.js
-	global-if-decl-else-stmt-eval-global-skip-early-err-block.js
-	global-if-decl-else-stmt-eval-global-skip-early-err-for-in.js
-	global-if-decl-else-stmt-eval-global-skip-early-err-for-of.js
-	global-if-decl-else-stmt-eval-global-skip-early-err-for.js
-	global-if-decl-else-stmt-eval-global-skip-early-err-switch.js
-	global-if-decl-else-stmt-eval-global-skip-early-err-try.js
-	global-if-decl-no-else-eval-global-init.js
-	global-if-decl-no-else-eval-global-no-skip-try.js
-	global-if-decl-no-else-eval-global-skip-early-err-block.js
-	global-if-decl-no-else-eval-global-skip-early-err-for-in.js
-	global-if-decl-no-else-eval-global-skip-early-err-for-of.js
-	global-if-decl-no-else-eval-global-skip-early-err-for.js
-	global-if-decl-no-else-eval-global-skip-early-err-switch.js
-	global-if-decl-no-else-eval-global-skip-early-err-try.js
-	global-if-stmt-else-decl-eval-global-init.js
-	global-if-stmt-else-decl-eval-global-no-skip-try.js
-	global-if-stmt-else-decl-eval-global-skip-early-err-block.js
-	global-if-stmt-else-decl-eval-global-skip-early-err-for-in.js
-	global-if-stmt-else-decl-eval-global-skip-early-err-for-of.js
-	global-if-stmt-else-decl-eval-global-skip-early-err-for.js
-	global-if-stmt-else-decl-eval-global-skip-early-err-switch.js
-	global-if-stmt-else-decl-eval-global-skip-early-err-try.js
-	global-switch-case-eval-global-init.js
-	global-switch-case-eval-global-no-skip-try.js
-	global-switch-case-eval-global-skip-early-err-block.js
-	global-switch-case-eval-global-skip-early-err-for-in.js
-	global-switch-case-eval-global-skip-early-err-for-of.js
-	global-switch-case-eval-global-skip-early-err-for.js
-	global-switch-case-eval-global-skip-early-err-switch.js
-	global-switch-case-eval-global-skip-early-err-try.js
-	global-switch-dflt-eval-global-init.js
-	global-switch-dflt-eval-global-no-skip-try.js
-	global-switch-dflt-eval-global-skip-early-err-block.js
-	global-switch-dflt-eval-global-skip-early-err-for-in.js
-	global-switch-dflt-eval-global-skip-early-err-for-of.js
-	global-switch-dflt-eval-global-skip-early-err-for.js
-	global-switch-dflt-eval-global-skip-early-err-switch.js
-	global-switch-dflt-eval-global-skip-early-err-try.js
-	script-decl-lex-no-collision.js
-+ annexB/language/eval-code/indirect/
-	global-block-decl-eval-global-init.js
-	global-block-decl-eval-global-no-skip-try.js
-	global-block-decl-eval-global-skip-early-err-block.js
-	global-block-decl-eval-global-skip-early-err-for-in.js
-	global-block-decl-eval-global-skip-early-err-for-of.js
-	global-block-decl-eval-global-skip-early-err-for.js
-	global-block-decl-eval-global-skip-early-err-switch.js
-	global-block-decl-eval-global-skip-early-err-try.js
-	global-if-decl-else-decl-a-eval-global-init.js
-	global-if-decl-else-decl-a-eval-global-no-skip-try.js
-	global-if-decl-else-decl-a-eval-global-skip-early-err-block.js
-	global-if-decl-else-decl-a-eval-global-skip-early-err-for-in.js
-	global-if-decl-else-decl-a-eval-global-skip-early-err-for-of.js
-	global-if-decl-else-decl-a-eval-global-skip-early-err-for.js
-	global-if-decl-else-decl-a-eval-global-skip-early-err-switch.js
-	global-if-decl-else-decl-a-eval-global-skip-early-err-try.js
-	global-if-decl-else-decl-b-eval-global-init.js
-	global-if-decl-else-decl-b-eval-global-no-skip-try.js
-	global-if-decl-else-decl-b-eval-global-skip-early-err-block.js
-	global-if-decl-else-decl-b-eval-global-skip-early-err-for-in.js
-	global-if-decl-else-decl-b-eval-global-skip-early-err-for-of.js
-	global-if-decl-else-decl-b-eval-global-skip-early-err-for.js
-	global-if-decl-else-decl-b-eval-global-skip-early-err-switch.js
-	global-if-decl-else-decl-b-eval-global-skip-early-err-try.js
-	global-if-decl-else-stmt-eval-global-init.js
-	global-if-decl-else-stmt-eval-global-no-skip-try.js
-	global-if-decl-else-stmt-eval-global-skip-early-err-block.js
-	global-if-decl-else-stmt-eval-global-skip-early-err-for-in.js
-	global-if-decl-else-stmt-eval-global-skip-early-err-for-of.js
-	global-if-decl-else-stmt-eval-global-skip-early-err-for.js
-	global-if-decl-else-stmt-eval-global-skip-early-err-switch.js
-	global-if-decl-else-stmt-eval-global-skip-early-err-try.js
-	global-if-decl-no-else-eval-global-init.js
-	global-if-decl-no-else-eval-global-no-skip-try.js
-	global-if-decl-no-else-eval-global-skip-early-err-block.js
-	global-if-decl-no-else-eval-global-skip-early-err-for-in.js
-	global-if-decl-no-else-eval-global-skip-early-err-for-of.js
-	global-if-decl-no-else-eval-global-skip-early-err-for.js
-	global-if-decl-no-else-eval-global-skip-early-err-switch.js
-	global-if-decl-no-else-eval-global-skip-early-err-try.js
-	global-if-stmt-else-decl-eval-global-init.js
-	global-if-stmt-else-decl-eval-global-no-skip-try.js
-	global-if-stmt-else-decl-eval-global-skip-early-err-block.js
-	global-if-stmt-else-decl-eval-global-skip-early-err-for-in.js
-	global-if-stmt-else-decl-eval-global-skip-early-err-for-of.js
-	global-if-stmt-else-decl-eval-global-skip-early-err-for.js
-	global-if-stmt-else-decl-eval-global-skip-early-err-switch.js
-	global-if-stmt-else-decl-eval-global-skip-early-err-try.js
-	global-switch-case-eval-global-init.js
-	global-switch-case-eval-global-no-skip-try.js
-	global-switch-case-eval-global-skip-early-err-block.js
-	global-switch-case-eval-global-skip-early-err-for-in.js
-	global-switch-case-eval-global-skip-early-err-for-of.js
-	global-switch-case-eval-global-skip-early-err-for.js
-	global-switch-case-eval-global-skip-early-err-switch.js
-	global-switch-case-eval-global-skip-early-err-try.js
-	global-switch-dflt-eval-global-init.js
-	global-switch-dflt-eval-global-no-skip-try.js
-	global-switch-dflt-eval-global-skip-early-err-block.js
-	global-switch-dflt-eval-global-skip-early-err-for-in.js
-	global-switch-dflt-eval-global-skip-early-err-for-of.js
-	global-switch-dflt-eval-global-skip-early-err-for.js
-	global-switch-dflt-eval-global-skip-early-err-switch.js
-	global-switch-dflt-eval-global-skip-early-err-try.js
 - annexB/language/expressions/
 - annexB/language/expressions/template-literal/
 	legacy-octal-escape-sequence-non-strict.js
-+ annexB/language/function-code/
-	block-decl-func-no-skip-try.js
-	block-decl-func-skip-early-err-block.js
-	block-decl-func-skip-early-err-for-in.js
-	block-decl-func-skip-early-err-for-of.js
-	block-decl-func-skip-early-err-for.js
-	block-decl-func-skip-early-err-switch.js
-	block-decl-func-skip-early-err-try.js
-	block-decl-nested-blocks-with-fun-decl.js
-	if-decl-else-decl-a-func-no-skip-try.js
-	if-decl-else-decl-a-func-skip-early-err-block.js
-	if-decl-else-decl-a-func-skip-early-err-for-in.js
-	if-decl-else-decl-a-func-skip-early-err-for-of.js
-	if-decl-else-decl-a-func-skip-early-err-for.js
-	if-decl-else-decl-a-func-skip-early-err-switch.js
-	if-decl-else-decl-a-func-skip-early-err-try.js
-	if-decl-else-decl-b-func-no-skip-try.js
-	if-decl-else-decl-b-func-skip-early-err-block.js
-	if-decl-else-decl-b-func-skip-early-err-for-in.js
-	if-decl-else-decl-b-func-skip-early-err-for-of.js
-	if-decl-else-decl-b-func-skip-early-err-for.js
-	if-decl-else-decl-b-func-skip-early-err-switch.js
-	if-decl-else-decl-b-func-skip-early-err-try.js
-	if-decl-else-stmt-func-no-skip-try.js
-	if-decl-else-stmt-func-skip-early-err-block.js
-	if-decl-else-stmt-func-skip-early-err-for-in.js
-	if-decl-else-stmt-func-skip-early-err-for-of.js
-	if-decl-else-stmt-func-skip-early-err-for.js
-	if-decl-else-stmt-func-skip-early-err-switch.js
-	if-decl-else-stmt-func-skip-early-err-try.js
-	if-decl-no-else-func-no-skip-try.js
-	if-decl-no-else-func-skip-early-err-block.js
-	if-decl-no-else-func-skip-early-err-for-in.js
-	if-decl-no-else-func-skip-early-err-for-of.js
-	if-decl-no-else-func-skip-early-err-for.js
-	if-decl-no-else-func-skip-early-err-switch.js
-	if-decl-no-else-func-skip-early-err-try.js
-	if-stmt-else-decl-func-no-skip-try.js
-	if-stmt-else-decl-func-skip-early-err-block.js
-	if-stmt-else-decl-func-skip-early-err-for-in.js
-	if-stmt-else-decl-func-skip-early-err-for-of.js
-	if-stmt-else-decl-func-skip-early-err-for.js
-	if-stmt-else-decl-func-skip-early-err-switch.js
-	if-stmt-else-decl-func-skip-early-err-try.js
-	switch-case-func-no-skip-try.js
-	switch-case-func-skip-early-err-block.js
-	switch-case-func-skip-early-err-for-in.js
-	switch-case-func-skip-early-err-for-of.js
-	switch-case-func-skip-early-err-for.js
-	switch-case-func-skip-early-err-switch.js
-	switch-case-func-skip-early-err-try.js
-	switch-dflt-func-no-skip-try.js
-	switch-dflt-func-skip-early-err-block.js
-	switch-dflt-func-skip-early-err-for-in.js
-	switch-dflt-func-skip-early-err-for-of.js
-	switch-dflt-func-skip-early-err-for.js
-	switch-dflt-func-skip-early-err-switch.js
-	switch-dflt-func-skip-early-err-try.js
 + annexB/language/global-code/
-	block-decl-global-no-skip-try.js
-	block-decl-global-skip-early-err-block.js
-	block-decl-global-skip-early-err-for-in.js
-	block-decl-global-skip-early-err-for-of.js
-	block-decl-global-skip-early-err-for.js
-	block-decl-global-skip-early-err-switch.js
-	block-decl-global-skip-early-err-try.js
-	if-decl-else-decl-a-global-no-skip-try.js
-	if-decl-else-decl-a-global-skip-early-err-block.js
-	if-decl-else-decl-a-global-skip-early-err-for-in.js
-	if-decl-else-decl-a-global-skip-early-err-for-of.js
-	if-decl-else-decl-a-global-skip-early-err-for.js
-	if-decl-else-decl-a-global-skip-early-err-switch.js
-	if-decl-else-decl-a-global-skip-early-err-try.js
-	if-decl-else-decl-b-global-no-skip-try.js
-	if-decl-else-decl-b-global-skip-early-err-block.js
-	if-decl-else-decl-b-global-skip-early-err-for-in.js
-	if-decl-else-decl-b-global-skip-early-err-for-of.js
-	if-decl-else-decl-b-global-skip-early-err-for.js
-	if-decl-else-decl-b-global-skip-early-err-switch.js
-	if-decl-else-decl-b-global-skip-early-err-try.js
-	if-decl-else-stmt-global-no-skip-try.js
-	if-decl-else-stmt-global-skip-early-err-block.js
-	if-decl-else-stmt-global-skip-early-err-for-in.js
-	if-decl-else-stmt-global-skip-early-err-for-of.js
-	if-decl-else-stmt-global-skip-early-err-for.js
-	if-decl-else-stmt-global-skip-early-err-switch.js
-	if-decl-else-stmt-global-skip-early-err-try.js
-	if-decl-no-else-global-no-skip-try.js
-	if-decl-no-else-global-skip-early-err-block.js
-	if-decl-no-else-global-skip-early-err-for-in.js
-	if-decl-no-else-global-skip-early-err-for-of.js
-	if-decl-no-else-global-skip-early-err-for.js
-	if-decl-no-else-global-skip-early-err-switch.js
-	if-decl-no-else-global-skip-early-err-try.js
-	if-stmt-else-decl-global-no-skip-try.js
-	if-stmt-else-decl-global-skip-early-err-block.js
-	if-stmt-else-decl-global-skip-early-err-for-in.js
-	if-stmt-else-decl-global-skip-early-err-for-of.js
-	if-stmt-else-decl-global-skip-early-err-for.js
-	if-stmt-else-decl-global-skip-early-err-switch.js
-	if-stmt-else-decl-global-skip-early-err-try.js
 	script-decl-lex-collision.js
-	switch-case-global-no-skip-try.js
-	switch-case-global-skip-early-err-block.js
-	switch-case-global-skip-early-err-for-in.js
-	switch-case-global-skip-early-err-for-of.js
-	switch-case-global-skip-early-err-for.js
-	switch-case-global-skip-early-err-switch.js
-	switch-case-global-skip-early-err-try.js
-	switch-dflt-global-no-skip-try.js
-	switch-dflt-global-skip-early-err-block.js
-	switch-dflt-global-skip-early-err-for-in.js
-	switch-dflt-global-skip-early-err-for-of.js
-	switch-dflt-global-skip-early-err-for.js
-	switch-dflt-global-skip-early-err-switch.js
-	switch-dflt-global-skip-early-err-try.js
 - annexB/language/statements/
 + annexB/language/statements/for-in/
 	bare-initializer.js
@@ -373,22 +56,13 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/Array/prototype/map/
 	create-proto-from-ctor-realm-array.js
 	create-proto-from-ctor-realm-non-array.js
-+ built-ins/Array/prototype/push/
-	set-length-array-is-frozen.js
-	set-length-array-length-is-non-writable.js
 + built-ins/Array/prototype/slice/
 	create-proto-from-ctor-realm-array.js
 	create-proto-from-ctor-realm-non-array.js
-+ built-ins/Array/prototype/sort/
-	precise-length-1-no-access.js
 + built-ins/Array/prototype/splice/
 	create-proto-from-ctor-realm-array.js
 	create-proto-from-ctor-realm-non-array.js
-+ built-ins/Array/prototype/unshift/
-	set-length-array-is-frozen.js
-	set-length-array-length-is-non-writable.js
 + built-ins/ArrayBuffer/
-	options-maxbytelength-compared-before-object-creation.js
 	proto-from-ctor-realm.js
 - built-ins/ArrayBuffer/prototype/immutable/
 + built-ins/ArrayBuffer/prototype/resize/
@@ -628,9 +302,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	proto-from-ctor-realm.js
 + built-ins/Object/
 	proto-from-ctor-realm.js
-+ built-ins/Object/prototype/
-	setPrototypeOf-with-non-circular-values-__proto__.js
-	setPrototypeOf-with-non-circular-values.js
 + built-ins/Promise/
 	proto-from-ctor-realm.js
 - built-ins/Promise/allKeyed/
@@ -688,8 +359,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	trap-is-not-callable-realm.js
 + built-ins/Proxy/setPrototypeOf/
 	trap-is-not-callable-realm.js
-+ built-ins/Reflect/ownKeys/
-	return-on-corresponding-order-large-index.js
 + built-ins/RegExp/
 	duplicate-flags.js
 	duplicate-named-capturing-groups-syntax.js
@@ -775,7 +444,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	unicode_restricted_quantifiable_assertion.js
 - built-ins/RegExp/CharacterClassEscapes/
 - built-ins/RegExp/buffer-boundaries/
-- built-ins/RegExp/escape/
++ built-ins/RegExp/escape/
+	cross-realm.js
 - built-ins/RegExp/lookBehind/
 - built-ins/RegExp/match-indices/
 + built-ins/RegExp/named-groups/
@@ -972,7 +642,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	immutable-buffer-key-is-canonical-prototype-chain-non-strict.js
 	immutable-buffer-key-is-canonical-prototype-chain-strict.js
 	immutable-buffer-key-is-canonical-strict.js
-	key-is-out-of-bounds-receiver-is-proto.js
 + built-ins/TypedArrayConstructors/internals/Set/BigInt/
 	detached-buffer-realm.js
 + built-ins/TypedArrayConstructors/of/
@@ -992,9 +661,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	asyncHelpers-asyncTest-without-async-flag-module.js
 	asyncHelpers-throwsAsync-same-realm.js
 - intl402/
-+ language/arguments-object/
-	10.5-1-s.js
-	10.5-7-b-1-s.js
 - language/block-scope/syntax/redeclaration/
 	async-function-name-redeclaration-attempt-with-class.js
 	async-function-name-redeclaration-attempt-with-const.js
@@ -1032,8 +698,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	let-name-redeclaration-attempt-with-generator.js
 	let-name-redeclaration-attempt-with-let.js
 	var-name-redeclaration-attempt-with-var.js
-+ language/comments/
-	S7.4_A5.js
 + language/comments/hashbang/
 	module.js
 + language/computed-property-names/class/static/
@@ -1055,83 +719,18 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	func-expr-inside-func-decl-parse.js
 	func-expr-no-semi-parse.js
 	func-expr-parse.js
-- language/eval-code/direct/
-	block-decl-eval-source-is-strict-nostrict.js
-	block-decl-eval-source-is-strict-onlystrict.js
-	cptn-nrml-empty-block.js
-	cptn-nrml-empty-do-while.js
-	cptn-nrml-empty-empty.js
-	cptn-nrml-empty-for.js
-	cptn-nrml-empty-if.js
-	cptn-nrml-empty-switch.js
-	cptn-nrml-empty-var.js
-	cptn-nrml-empty-while.js
-	cptn-nrml-expr-obj.js
-	cptn-nrml-expr-prim.js
-	cptn-thrw-prim.js
-	global-env-rec-eval.js
-	lex-env-distinct-cls.js
-	lex-env-distinct-const.js
-	lex-env-distinct-let.js
-	lex-env-no-init-cls.js
-	lex-env-no-init-const.js
-	lex-env-no-init-let.js
-	new.target-arrow.js
-	new.target.js
-	non-definable-global-function.js
-	non-definable-global-generator.js
-	non-string-object.js
-	non-string-primitive.js
-	parse-failure-1.js
-	parse-failure-2.js
-	parse-failure-3.js
-	parse-failure-4.js
-	parse-failure-5.js
-	parse-failure-6.js
-	strictness-override.js
-	super-call-arrow.js
-	super-call-fn.js
-	super-call-method.js
-	super-call.js
-	super-prop-arrow.js
-	super-prop-dot-no-home.js
-	super-prop-expr-no-home-no-eval.js
-	super-prop-expr-no-home.js
-	super-prop.js
-	switch-case-decl-eval-source-is-strict-nostrict.js
-	switch-case-decl-eval-source-is-strict-onlystrict.js
-	switch-dflt-decl-eval-source-is-strict-nostrict.js
-	switch-dflt-decl-eval-source-is-strict-onlystrict.js
-	this-value-func-non-strict.js
-	this-value-func-strict-source.js
-	this-value-global.js
-	var-env-func-init-global-update-non-configurable.js
-	var-env-func-init-multi.js
-	var-env-func-strict-source.js
-	var-env-global-lex-non-strict.js
-	var-env-global-lex-strict-source.js
-	var-env-lower-lex-strict-caller.js
-	var-env-lower-lex-strict-source.js
-	var-env-var-init-global-exstng.js
-	var-env-var-strict-caller.js
-	var-env-var-strict-source.js
++ language/eval-code/direct/
+	export.js
+	import.js
+	strict-caller-function-context.js
+	strict-caller-global.js
 + language/eval-code/indirect/
 	export.js
-	global-env-rec-eval.js
 	import.js
-	non-definable-function-with-function.js
-	non-definable-function-with-variable.js
-	non-definable-global-var.js
 	realm.js
-	var-env-func-init-global-new.js
-	var-env-func-init-global-update-configurable.js
-	var-env-var-init-global-new.js
 - language/export/
 + language/expressions/
 	tco-pos.js
-+ language/expressions/arrow-function/
-	eval-var-scope-syntax-err.js
-	scope-body-lex-distinct.js
 + language/expressions/arrow-function/dstr/
 	syntax-error-ident-ref-implements-escaped.js
 	syntax-error-ident-ref-interface-escaped.js
@@ -1143,8 +742,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + language/expressions/arrow-function/syntax/early-errors/
 	arrowparameters-bindingidentifier-identifier-strict-futurereservedword.js
 + language/expressions/assignment/
-	S11.13.1_A6_T1.js
-	S11.13.1_A6_T2.js
 	fn-name-lhs-cover.js
 	target-super-computed-reference-null.js
 	target-super-identifier-reference-null.js
@@ -1165,22 +762,10 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	parenthesized-importcall-defer.js
 	parenthesized-importcall-source.js
 	parenthesized-importcall.js
-+ language/expressions/async-arrow-function/
-	eval-var-scope-syntax-err.js
-+ language/expressions/async-function/
-	named-eval-var-scope-syntax-err.js
-	named-strict-error-reassign-fn-name-in-body-in-eval.js
-	nameless-eval-var-scope-syntax-err.js
 + language/expressions/async-generator/
 	eval-body-proto-realm.js
-	eval-var-scope-syntax-err.js
-	named-eval-var-scope-syntax-err.js
-	named-strict-error-reassign-fn-name-in-body-in-eval.js
 + language/expressions/call/
 	eval-realm-indirect.js
-	eval-spread-empty-leading.js
-	eval-spread-empty-trailing.js
-	eval-spread.js
 	eval-strictness-inherit-strict.js
 	tco-call-args.js
 	tco-member-args.js
@@ -1210,33 +795,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	private-static-setter-multiple-evaluations-of-class-realm.js
 - language/expressions/class/decorator/syntax/
 + language/expressions/class/elements/
-	arrow-body-derived-cls-direct-eval-contains-superproperty-1.js
-	arrow-body-derived-cls-direct-eval-contains-superproperty-2.js
-	arrow-body-direct-eval-err-contains-arguments.js
-	arrow-body-indirect-eval-err-contains-newtarget.js
-	arrow-body-private-derived-cls-direct-eval-contains-superproperty-1.js
-	arrow-body-private-derived-cls-direct-eval-contains-superproperty-2.js
-	arrow-body-private-direct-eval-err-contains-arguments.js
-	arrow-body-private-indirect-eval-err-contains-newtarget.js
 	class-name-static-initializer-default-export.js
-	derived-cls-direct-eval-contains-superproperty-1.js
-	derived-cls-direct-eval-contains-superproperty-2.js
-	direct-eval-err-contains-arguments.js
-	direct-eval-err-contains-newtarget.js
 	field-definition-accessor-no-line-terminator.js
-	nested-derived-cls-direct-eval-contains-superproperty-1.js
-	nested-derived-cls-direct-eval-contains-superproperty-2.js
-	nested-direct-eval-err-contains-arguments.js
-	nested-direct-eval-err-contains-newtarget.js
-	nested-private-derived-cls-direct-eval-contains-superproperty-1.js
-	nested-private-derived-cls-direct-eval-contains-superproperty-2.js
-	nested-private-direct-eval-err-contains-arguments.js
-	nested-private-direct-eval-err-contains-newtarget.js
-	private-derived-cls-direct-eval-contains-superproperty-1.js
-	private-derived-cls-direct-eval-contains-superproperty-2.js
-	private-direct-eval-err-contains-arguments.js
-	private-direct-eval-err-contains-newtarget.js
-	static-field-init-with-this.js
 + language/expressions/class/elements/syntax/early-errors/
 	grammar-field-identifier-invalid-zwj-error.js
 	grammar-field-identifier-invalid-zwnj-error.js
@@ -1249,45 +809,17 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	tco-pos-undefined.js
 + language/expressions/comma/
 	tco-final.js
-+ language/expressions/compound-assignment/
-	S11.13.2_A6.10_T1.js
-	S11.13.2_A6.11_T1.js
-	S11.13.2_A6.1_T1.js
-	S11.13.2_A6.2_T1.js
-	S11.13.2_A6.3_T1.js
-	S11.13.2_A6.4_T1.js
-	S11.13.2_A6.5_T1.js
-	S11.13.2_A6.6_T1.js
-	S11.13.2_A6.7_T1.js
-	S11.13.2_A6.8_T1.js
-	S11.13.2_A6.9_T1.js
 + language/expressions/conditional/
 	tco-cond.js
 	tco-pos.js
 + language/expressions/delete/
-	11.4.1-3-1.js
-	11.4.1-4.a-8.js
-	S11.4.1_A2.2_T1.js
-	S11.4.1_A3.2_T1.js
-	S11.4.1_A3.3_T1.js
-	S11.4.1_A3.3_T6.js
 	super-property-method.js
 	super-property-null-base.js
 	super-property-topropertykey.js
 	super-property.js
 - language/expressions/dynamic-import/
-+ language/expressions/function/
-	eval-var-scope-syntax-err.js
-	named-strict-error-reassign-fn-name-in-body-in-eval.js
-	scope-body-lex-distinct.js
 + language/expressions/generators/
 	eval-body-proto-realm.js
-	eval-var-scope-syntax-err.js
-	named-strict-error-reassign-fn-name-in-body-in-eval.js
-	scope-body-lex-distinct.js
-+ language/expressions/grouping/
-	S11.1.6_A2_T2.js
-	S11.1.6_A3_T6.js
 - language/expressions/import.meta/
 + language/expressions/logical-and/
 	tco-right.js
@@ -1317,41 +849,25 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	identifier-shorthand-protected-invalid-strict-mode.js
 	identifier-shorthand-public-invalid-strict-mode.js
 	identifier-shorthand-static-invalid-strict-mode.js
-	scope-gen-meth-body-lex-distinct.js
-	scope-getter-body-lex-distinc.js
-	scope-meth-body-lex-distinct.js
-	scope-setter-body-lex-distinc.js
 	setter-body-strict-inside.js
 	setter-body-strict-outside.js
-+ language/expressions/object/method-definition/
-	async-gen-meth-eval-var-scope-syntax-err.js
-	async-meth-eval-var-scope-syntax-err.js
-	gen-meth-eval-var-scope-syntax-err.js
-	meth-eval-var-scope-syntax-err.js
 + language/expressions/super/
 	call-proto-not-ctor.js
 	prop-dot-cls-null-proto.js
-	prop-dot-cls-val-from-eval.js
 	prop-dot-obj-null-proto.js
 	prop-dot-obj-ref-non-strict.js
-	prop-dot-obj-val-from-eval.js
 	prop-expr-cls-null-proto.js
-	prop-expr-cls-val-from-eval.js
 	prop-expr-getsuperbase-before-topropertykey-getvalue.js
 	prop-expr-getsuperbase-before-topropertykey-putvalue-compound-assign.js
 	prop-expr-getsuperbase-before-topropertykey-putvalue-increment.js
 	prop-expr-getsuperbase-before-topropertykey-putvalue.js
 	prop-expr-obj-null-proto.js
 	prop-expr-obj-ref-non-strict.js
-	prop-expr-obj-val-from-eval.js
 	realm.js
 + language/expressions/tagged-template/
-	cache-eval-inner-function.js
 	cache-realm.js
 	tco-call.js
 	tco-member.js
-+ language/function-code/
-	10.4.3-1-17-s.js
 + language/future-reserved-words/
 	implements-strict-escaped.js
 	implements-strict.js
@@ -1368,13 +884,10 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	static-strict-escaped.js
 	static-strict.js
 + language/global-code/
-	new.target-arrow.js
 	script-decl-func-err-non-configurable.js
 	script-decl-func-err-non-extensible.js
-	script-decl-func.js
 	script-decl-lex-lex.js
 	script-decl-lex-restricted-global.js
-	script-decl-lex-var-declared-via-eval.js
 	script-decl-lex-var.js
 	script-decl-var-collision.js
 	script-decl-var-err.js
@@ -1396,8 +909,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	S7.8.2_A1_T2.js
 + language/literals/null/
 	null-with-unicode.js
-+ language/literals/numeric/
-	7.8.3-3gs.js
 + language/literals/numeric/numeric-separators/
 	numeric-separator-literal-bil-bd-nsl-bd-err.js
 	numeric-separator-literal-dil-dot-dds-nsl-ep-dd-err.js
@@ -1491,10 +1002,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 - language/module-code/
 + language/reserved-words/
 	await-module.js
-+ language/statements/async-function/
-	eval-var-scope-syntax-err.js
-+ language/statements/async-generator/
-	eval-var-scope-syntax-err.js
 - language/statements/await-using/
 + language/statements/block/
 	tco-stmt-list.js
@@ -1515,45 +1022,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	fn-length-static-precedence-order.js
 	fn-name-static-precedence-order.js
 + language/statements/class/elements/
-	arrow-body-derived-cls-direct-eval-contains-superproperty-1.js
-	arrow-body-derived-cls-direct-eval-contains-superproperty-2.js
-	arrow-body-direct-eval-err-contains-arguments.js
-	arrow-body-indirect-eval-err-contains-newtarget.js
-	arrow-body-private-derived-cls-direct-eval-contains-superproperty-1.js
-	arrow-body-private-derived-cls-direct-eval-contains-superproperty-2.js
-	arrow-body-private-direct-eval-err-contains-arguments.js
-	arrow-body-private-indirect-eval-err-contains-newtarget.js
-	derived-cls-direct-eval-contains-superproperty-1.js
-	derived-cls-direct-eval-contains-superproperty-2.js
-	direct-eval-err-contains-arguments.js
-	direct-eval-err-contains-newtarget.js
 	field-definition-accessor-no-line-terminator.js
-	nested-derived-cls-direct-eval-contains-superproperty-1.js
-	nested-derived-cls-direct-eval-contains-superproperty-2.js
-	nested-direct-eval-err-contains-arguments.js
-	nested-direct-eval-err-contains-newtarget.js
-	nested-private-derived-cls-direct-eval-contains-superproperty-1.js
-	nested-private-derived-cls-direct-eval-contains-superproperty-2.js
-	nested-private-direct-eval-err-contains-arguments.js
-	nested-private-direct-eval-err-contains-newtarget.js
 	private-class-field-on-nonextensible-objects.js
-	private-derived-cls-direct-eval-contains-superproperty-1.js
-	private-derived-cls-direct-eval-contains-superproperty-2.js
-	private-direct-eval-err-contains-arguments.js
-	private-direct-eval-err-contains-newtarget.js
-	private-field-visible-to-direct-eval-on-initializer.js
-	private-field-visible-to-direct-eval.js
-	private-getter-visible-to-direct-eval-on-initializer.js
-	private-getter-visible-to-direct-eval.js
-	private-method-visible-to-direct-eval-on-initializer.js
-	private-method-visible-to-direct-eval.js
-	private-setter-visible-to-direct-eval-on-initializer.js
-	private-setter-visible-to-direct-eval.js
-	private-static-field-visible-to-direct-eval.js
-	private-static-getter-visible-to-direct-eval.js
-	private-static-method-visible-to-direct-eval.js
-	private-static-setter-visible-to-direct-eval.js
-	static-field-init-with-this.js
 + language/statements/class/elements/syntax/early-errors/
 	grammar-field-identifier-invalid-zwj-error.js
 	grammar-field-identifier-invalid-zwnj-error.js
@@ -1640,15 +1110,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	tco-let-body.js
 	tco-lhs-body.js
 	tco-var-body.js
-+ language/statements/function/
-	13.0-8-s.js
-	13.1-2-s.js
-	13.1-4-s.js
-	eval-var-scope-syntax-err.js
-	scope-body-lex-distinct.js
-+ language/statements/generators/
-	eval-var-scope-syntax-err.js
-	scope-body-lex-distinct.js
 + language/statements/if/
 	cptn-else-false-abrupt-empty.js
 	cptn-else-false-nrml.js
@@ -1727,8 +1188,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	var-name-redeclaration-attempt-with-generator.js
 	var-name-redeclaration-attempt-with-let.js
 + language/statements/try/
-	catch-parameter-boundnames-restriction-arguments-eval-throws.js
-	catch-parameter-boundnames-restriction-eval-eval-throws.js
 	completion-values.js
 	cptn-catch-empty-break.js
 	cptn-catch-empty-continue.js
@@ -1747,24 +1206,12 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	tco-catch.js
 	tco-finally.js
 - language/statements/using/
-+ language/statements/variable/
-	12.2.1-18-s.js
-	12.2.1-19-s.js
-	12.2.1-2-s.js
-	12.2.1-3-s.js
-	12.2.1-4-s.js
-	12.2.1-7-s.js
-	12.2.1-8-s.js
 + language/statements/while/
 	cptn-abrupt-empty.js
 	cptn-iter.js
 	cptn-no-iter.js
 	tco-body.js
-+ language/statements/with/
-	12.10.1-10-s.js
 + language/types/reference/
-	8.7.2-1-s.js
-	S8.7_A5_T2.js
 	get-value-prop-base-primitive-realm.js
 	put-value-prop-base-primitive-realm.js
 + language/white-space/
@@ -1773,17 +1220,14 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	mongolian-vowel-separator.js
 - staging/Temporal/
 - staging/Uint8Array/fromBase64/
-- staging/built-ins/RegExp/
+- staging/built-ins/RegExp/named-groups/
 - staging/decorators/
 - staging/explicit-resource-management/
-+ staging/sm/
-	argumentsLengthOpt.js
 + staging/sm/Array/
 	change-array-by-copy-cross-compartment-create.js
 	change-array-by-copy-errors-from-correct-realm.js
 	from_realms.js
 	isArray.js
-	set-with-indexed-property-on-prototype-chain.js
 	species.js
 + staging/sm/ArrayBuffer/
 	slice-species.js
@@ -1794,7 +1238,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + staging/sm/Date/
 	constructor-one-Date-argument.js
 	defaultvalue.js
-	non-iso.js
 	to-temporal-instant.js
 - staging/sm/Error/
 	constructor-ordering.js
@@ -1806,8 +1249,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	function-name-computed-02.js
 	function-name-for.js
 	function-name-property.js
-	rest-parameter-names.js
-	strict-arguments.js
 + staging/sm/Iterator/from/
 	wrap-functions-on-other-global.js
 	wrap-new-global.js
@@ -1834,13 +1275,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + staging/sm/JSON/
 	parse-mega-huge-array.js
 	parse-with-source.js
-+ staging/sm/Math/
-	acosh-approx.js
-	acosh-exact.js
-	atanh-approx.js
 + staging/sm/PrivateName/
 	modify-non-extensible.js
-	read-private-eval.js
 + staging/sm/Promise/
 	bug-1289040.js
 + staging/sm/Proxy/
@@ -1903,7 +1339,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	prototype-constructor-identity.js
 	reduce-and-reduceRight.js
 	reverse.js
-	seal-and-freeze.js
 	set-wrapped.js
 	slice-bitwise-same.js
 	slice-memcpy.js
@@ -1912,8 +1347,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	sort_byteoffset.js
 	sort_errors.js
 	sort_globals.js
-	test-integrity-level-detached.js
-	test-integrity-level.js
 	toLocaleString.js
 	toStringTag-cross-compartment.js
 	values.js
@@ -1922,38 +1355,17 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	async-function-declaration-in-modules.js
 + staging/sm/class/
 	defaultConstructorDerivedSpread.js
-	derivedConstructorArrowEvalGetThis.js
 	derivedConstructorArrowEvalNestedSuperCall.js
-	derivedConstructorArrowEvalSuperCall.js
 	extendBuiltinConstructors.js
-	fields-instance-class-name-binding-eval.js
-	fields-static-class-name-binding-eval.js
-	newTargetArrow.js
 	newTargetCCW.js
-	newTargetEval.js
-	newTargetGenerators.js
 	strictExecution.js
 	superCallOrder.js
 	superElemDelete.js
-	superPropBasicGetter.js
 	superPropDelete.js
-	superPropDerivedCalls.js
-	superPropEvalInsideArrow.js
 	superPropOrdering.js
 	superPropProxies.js
 	superPropStrictAssign.js
-- staging/sm/eval/
-	exhaustive-fun-normalcaller-indirect-normalcode.js
-	exhaustive-fun-strictcaller-indirect-normalcode.js
-	line-terminator-paragraph-terminator.js
-	undeclared-name-in-nested-strict-eval.js
 + staging/sm/expressions/
-	destructuring-array-default-call.js
-	destructuring-array-default-class.js
-	destructuring-array-default-function-nested.js
-	destructuring-array-default-function.js
-	destructuring-array-default-simple.js
-	nested-delete-name-in-evalcode.js
 	nullish-coalescing.js
 	object-literal-__proto__.js
 	object-literal-accessor-arguments.js
@@ -1961,7 +1373,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	optional-chain-first-expression-module.js
 	optional-chain.js
 	short-circuit-compound-assignment-anon-fns.js
-	short-circuit-compound-assignment.js
 + staging/sm/extensions/
 	arguments-property-access-in-function.js
 	censor-strict-caller.js
@@ -1970,47 +1381,26 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	destructure-accessor.js
 	function-caller-skips-eval-frames.js
 	function-properties.js
-	nested-delete-name-in-evalcode.js
 	new-cross-compartment.js
 - staging/sm/fields/
 	await-identifier-script.js
+	bug1587574.js
 	init-order.js
 	scopes.js
 + staging/sm/generators/
-	regress-366941.js
 	syntax.js
 	yield-star-throw-htmldda.js
-+ staging/sm/global/
-	adding-global-var-nonextensible-error.js
-	eval-01.js
-	eval-02.js
-	eval-in-strict-eval-in-normal-function.js
-	eval-inside-with-is-direct.js
-	parenthesized-eval-is-direct.js
 + staging/sm/lexical-environment/
-	block-scoped-functions-annex-b-eval.js
 	block-scoped-functions-annex-b-label.js
 	block-scoped-functions-deprecated-redecl.js
 	for-loop.js
-	unscopables-closures.js
-	unscopables-delete.js
-	var-in-catch-body-annex-b-eval.js
 + staging/sm/misc/
-	function-definition-eval.js
 	future-reserved-words.js
-	line-paragraph-separator-parse-as-lineterminator.js
 - staging/sm/module/
 + staging/sm/object/
 	accessor-arguments-rest.js
 	setPrototypeOf-cross-realm-cycle.js
 + staging/sm/regress/
-	regress-162392.js
-	regress-383902.js
-	regress-470758-02.js
-	regress-541255-3.js
-	regress-551763-1.js
-	regress-554955-6.js
-	regress-569306.js
 	regress-577648-1.js
 	regress-577648-2.js
 	regress-584355.js
@@ -2021,16 +1411,13 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	regress-610026.js
 	regress-619003-1.js
 	regress-636364.js
-	regress-640075.js
 + staging/sm/statements/
 	regress-642975.js
 	try-completion.js
 + staging/sm/strict/
-	10.4.2.js
 	B.1.2.js
 	deprecated-octal-noctal-tokens.js
 	directive-prologue-01.js
-	eval-variable-environment.js
 	strict-function-statements.js
 + staging/sm/syntax/
 	declaration-forbidden-in-label.js
