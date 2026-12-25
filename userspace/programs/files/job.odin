@@ -446,11 +446,34 @@ tree_copy :: proc "contextless" (from: ^ipc.Files, source: string, to: ^ipc.File
 	return walk_whole()
 }
 
-// Removes a file, or a folder and all in it. The path that it is at is all it has to remember.
-tree_remove :: proc "contextless" (files: ^ipc.Files, path: string) -> bool {
+// Where what is to be removed was copied to, and when that began.
+Moved :: struct {
+	to:    ^ipc.Files,
+	path:  string,
+	since: i64, // even, as the times of files on exFAT are
+}
+
+// Whether a file has a copy, and is still what was copied: other programs can save there all the while. A time in the
+// future is of another computer and tells nothing. `below` is the path in what was moved.
+is_moved :: proc "contextless" (m: ^Moved, below: string, size: u64, modified: i64) -> bool {
+	@(static) path: Path_Text
+	path_make(&path, m.path, below) or_return
+	there := ipc.fs_call(m.to, .Open, path_text(&path)) == .None && !m.to.channel.is_directory && m.to.channel.size == size
+	if there && (modified < m.since || modified > ipc.now_unix()) {
+		return true
+	}
+	return job_changed("It changed while it was moved, so the old one stays too: ", path_text(&path))
+}
+
+// Removes a file, or a folder and all in it. The path that it is at is all it has to remember. With `moved` only what
+// has a copy goes.
+tree_remove :: proc "contextless" (files: ^ipc.Files, path: string, moved: ^Moved = nil) -> bool {
 	@(static) at: Path_Text
 	path_make(&at, path) or_return
 	if !(is_directory(files, path) or_return) {
+		if moved != nil {
+			is_moved(moved, "", files.channel.size, files.channel.modified) or_return
+		}
 		return entry_remove(files, path)
 	}
 	for {
@@ -478,6 +501,9 @@ tree_remove :: proc "contextless" (files: ^ipc.Files, path: string) -> bool {
 			if c.is_directory {
 				down = true
 				break
+			}
+			if moved != nil {
+				is_moved(moved, path_text(&at)[len(path) + (1 if path != "" else 0):], c.size, c.modified) or_return
 			}
 			entry_remove(files, path_text(&at)) or_return // the place in the folder stays, as it is a number of ours
 			at.count = up
@@ -588,8 +614,9 @@ paste_one :: proc "contextless" (from: ^ipc.Files, source: string, to: ^ipc.File
 		return true
 	}
 	free_name(to, path_now(), name, target) or_return
+	moved := Moved{to, path_text(target), ipc.now_unix() &~ 1}
 	tree_copy(from, source, to, path_text(target)) or_return
-	return !g_held_cut || tree_remove(from, source)
+	return !g_held_cut || tree_remove(from, source, &moved)
 }
 
 // Removes them for good.
