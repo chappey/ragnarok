@@ -337,7 +337,11 @@ fields_put :: proc "contextless" (r: ^Response, count: ^int) {
 	if q.method == .Post || q.method == .Put || q.method == .Patch || q.body_bytes > 0 {
 		out_put(r, count, fmt.bprintf(number[:], "Content-Length: %i\r\n", q.body_bytes))
 	}
-	out_put(r, count, "Accept-Encoding: gzip, br\r\n")
+	// A part from the middle of something packed cannot be unpacked, as it is one of the packed bytes.
+	// https://www.rfc-editor.org/rfc/rfc9110.html#section-14.1.2
+	at = 0
+	_, is_part := ipc.http_field(fields, "Range", &at)
+	out_put(r, count, "Accept-Encoding: identity\r\n" if is_part else "Accept-Encoding: gzip, br\r\n")
 }
 
 // Sends the body, for all of which the client has to be asked if it is long.

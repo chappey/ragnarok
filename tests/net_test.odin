@@ -1147,3 +1147,25 @@ net_hurries_for_an_address :: proc(t: ^testing.T) {
 	frame := w.card.sent_data.slots[(net.g_sent - 1) % ipc.SLOTS][ipc.FRAME_AT:]
 	testing.expect(t, slice.equal(frame[:6], []u8{255, 255, 255, 255, 255, 255}) && frame[23] == net.PROTOCOL_UDP) // to whatever server there is
 }
+
+// A part of a page is one of its bytes as they are sent, so it must not come packed.
+// https://www.rfc-editor.org/rfc/rfc9110.html#section-14.1.2
+@(test)
+net_wants_parts_unpacked :: proc(t: ^testing.T) {
+	j := new(net.Job)
+	defer free(j)
+	net.g_job = j
+	defer net.g_job = nil
+	for c in ([][2]string{
+		{"", "gzip, br"},
+		{"X-Range: bytes=0-9\r\n", "gzip, br"},
+		{"range: bytes=100-199\r\n", "identity"},
+		{"Accept: text/html\r\nRange: bytes=-5\r\n", "identity"},
+	}) {
+		j.request.field_count = copy(j.request.fields[:], c[0])
+		count := 0
+		net.fields_put(&j.response, &count)
+		wanted := strings.concatenate({"\r\nAccept-Encoding: ", c[1], "\r\n"}, context.temp_allocator)
+		testing.expectf(t, strings.contains(string(j.response.out[:count]), wanted), "%q: %q", c[0], string(j.response.out[:count]))
+	}
+}
