@@ -479,6 +479,9 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 		put(c, property, {kind = .Text, span = names})
 		return true
 	}
+	if short == .Animation || short == .None && animation_is(property) {
+		return animation_read(c, property, short, from, to)
+	}
 	pieces: [PIECES_MOST]Piece
 	count, ok := pieces_read(c, from, to, s, &pieces)
 	if !ok && !(property == of_other(.Font_Family) && short == .None) {
@@ -806,7 +809,8 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	case .Content, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End,
 	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
-	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes:
+	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes,
+	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play:
 		return false // see value_read
 	}
 	put(c, of_other(p), d)
@@ -950,6 +954,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Outline:        return p == of_other(.Outline_Style) || p == of_other(.Outline_Width) || p == of_other(.Outline_Color)
 	case .Container:      return p == of_other(.Container_Type) || p == of_other(.Container_Name)
 	case .Place_Content:  return p == of_word(.Align_Content) || p == of_word(.Justify_Content)
+	case .Animation:      return animation_is(p)
 	}
 	return false
 }
@@ -982,7 +987,7 @@ ends_put :: proc "contextless" (c: ^Sheets, start, end: Property, pieces: []Piec
 shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece) -> bool {
 	n := len(pieces)
 	switch short {
-	case .None, .All, .Background, .Mask, .Container, .Grid, .Grid_Template, .Grid_Column, .Grid_Row, .Grid_Area: return false
+	case .None, .All, .Background, .Mask, .Container, .Grid, .Grid_Template, .Grid_Column, .Grid_Row, .Grid_Area, .Animation: return false
 	// https://www.w3.org/TR/css-align-3/#place-items-property https://www.w3.org/TR/css-align-3/#place-self-property
 	case .Place_Items: return n <= 2 && longhand_read(c, of_word(.Align_Items), pieces[:1]) && longhand_read(c, of_word(.Justify_Items), pieces[n - 1:])
 	case .Place_Self:  return n <= 2 && longhand_read(c, of_word(.Align_Self), pieces[:1]) && longhand_read(c, of_word(.Justify_Self), pieces[n - 1:])

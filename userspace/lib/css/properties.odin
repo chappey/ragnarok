@@ -11,7 +11,7 @@ Short :: enum u8 {
 	Border_Spacing, Background, Background_Position, Font, List_Style, Flex, Flex_Flow, Gap, Overflow, Text_Decoration,
 	Vertical_Align, Place_Content, Place_Items, Place_Self, Grid, Grid_Template, Grid_Column, Grid_Row, Grid_Area, Mask, Container, Outline, All,
 	Inset_Block, Inset_Inline, Border_Block, Border_Inline, Border_Block_Width, Border_Inline_Width, Border_Block_Style, Border_Inline_Style,
-	Border_Block_Color, Border_Inline_Color,
+	Border_Block_Color, Border_Inline_Color, Animation,
 }
 
 @(private)
@@ -21,10 +21,18 @@ Known :: struct {
 	short:    Short,
 }
 
-// In the order of their names. Text runs from left to right here, so start is left.
+// In the order of their names. For those with -webkit- see https://compat.spec.whatwg.org/#css-simple-aliases. Text runs from left to right here, so start is left.
 // https://www.w3.org/TR/css-logical-1/#box
 @(private, rodata)
 KNOWN := [?]Known {
+	{"-webkit-animation", 0, .Animation},
+	{"-webkit-animation-delay", Property(P_OTHERS + int(Others.Animation_Delay)), .None},
+	{"-webkit-animation-direction", Property(P_OTHERS + int(Others.Animation_Direction)), .None},
+	{"-webkit-animation-duration", Property(P_OTHERS + int(Others.Animation_Duration)), .None},
+	{"-webkit-animation-fill-mode", Property(P_OTHERS + int(Others.Animation_Fill)), .None},
+	{"-webkit-animation-iteration-count", Property(P_OTHERS + int(Others.Animation_Count)), .None},
+	{"-webkit-animation-name", Property(P_OTHERS + int(Others.Animation_Name)), .None},
+	{"-webkit-animation-play-state", Property(P_OTHERS + int(Others.Animation_Play)), .None},
 	{"-webkit-background-clip", Property(P_OTHERS + int(Others.Background_Clip)), .None},
 	{"-webkit-mask", 0, .Mask},
 	{"-webkit-mask-image", Property(P_OTHERS + int(Others.Mask)), .None},
@@ -36,6 +44,14 @@ KNOWN := [?]Known {
 	{"align-items", Property(P_WORDS + int(Words.Align_Items)), .None},
 	{"align-self", Property(P_WORDS + int(Words.Align_Self)), .None},
 	{"all", 0, .All},
+	{"animation", 0, .Animation},
+	{"animation-delay", Property(P_OTHERS + int(Others.Animation_Delay)), .None},
+	{"animation-direction", Property(P_OTHERS + int(Others.Animation_Direction)), .None},
+	{"animation-duration", Property(P_OTHERS + int(Others.Animation_Duration)), .None},
+	{"animation-fill-mode", Property(P_OTHERS + int(Others.Animation_Fill)), .None},
+	{"animation-iteration-count", Property(P_OTHERS + int(Others.Animation_Count)), .None},
+	{"animation-name", Property(P_OTHERS + int(Others.Animation_Name)), .None},
+	{"animation-play-state", Property(P_OTHERS + int(Others.Animation_Play)), .None},
 	{"aspect-ratio", Property(P_OTHERS + int(Others.Aspect_Ratio)), .None},
 	{"background", 0, .Background},
 	{"background-attachment", Property(P_WORDS + int(Words.Background_Attachment)), .None},
@@ -251,7 +267,7 @@ KNOWN := [?]Known {
 
 @(private)
 property_find :: proc "contextless" (name: string) -> (property: Property, short: Short, ok: bool) {
-	folded: [32]u8
+	folded: [40]u8
 	if len(name) > len(folded) {
 		return
 	}

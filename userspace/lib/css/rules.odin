@@ -229,6 +229,15 @@ at_rule_read :: proc "contextless" (r: ^Reader, name: string, number: u32, depth
 				}
 				return
 			}
+			// https://compat.spec.whatwg.org/#css-at-rules
+			if html.same(name, "keyframes") || html.same(name, "-webkit-keyframes") {
+				at := r.at
+				block_skip(r)
+				if around == nil {
+					keyframes_read(c, from, to, at, max(r.at - 1, at))
+				}
+				return
+			}
 			kept, kept_query := c.layer, c.query
 			enters := false
 			switch {

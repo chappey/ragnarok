@@ -223,6 +223,65 @@ css_registers_variables :: proc(t: ^testing.T) {
 	testing.expect(t, looks.shadowed && looks.length[.Border_Top_Width].px == 1)
 }
 
+// https://www.w3.org/TR/css-animations-1/, and what is left when all have ended
+@(test)
+css_rests_animations :: proc(t: ^testing.T) {
+	FRAMES :: "@keyframes in{from{opacity:0}40%{opacity:.4}to{opacity:1}} @keyframes out{0%{opacity:1}100%{opacity:0}} " +
+		"@keyframes half{50%{opacity:.5}} @keyframes turn{0%,75%,100%{opacity:0}20%{opacity:.8;color:red}30%{opacity:.9}} "
+	for c in ([]struct{sheet: string, opacity: f32}{
+		{"p{opacity:.2;animation:in 1s}", 0.2}, {"p{opacity:0;animation:in 1s forwards}", 1}, {"p{opacity:0;animation:in 1s both}", 1},
+		{"p{opacity:0;animation:in 1s backwards}", 0}, {"p{opacity:0;animation:in 1s 5s forwards}", 1}, {"p{animation:out 1s forwards}", 0},
+		{"p{opacity:0;animation:in 0s forwards}", 1}, {"p{opacity:0;animation:in forwards}", 1}, {"p{opacity:.3;animation:half 1s forwards}", 0.3},
+		{"p{opacity:0;animation:in 1s forwards reverse}", 0}, {"p{animation:out 1s reverse both}", 1},
+		{"p{opacity:0;animation:in 1s 2 alternate forwards}", 0}, {"p{opacity:0;animation:in 1s 3 alternate forwards}", 1},
+		{"p{opacity:0;animation:in 1s 2 alternate-reverse forwards}", 1}, {"p{opacity:.3;animation:in 1s 1.4 forwards}", 0.4},
+		{"p{opacity:.3;animation:in 1s 0 forwards}", 0}, {"p{opacity:.3;animation:in 0s infinite alternate-reverse forwards}", 1},
+		// One that never ends leaves the element as it is, but does not hide it for good.
+		{"p{opacity:.3;animation:in 1s infinite}", 0.3}, {"p{opacity:.3;animation:out 1s infinite alternate both}", 0.3},
+		{"p{opacity:0;animation:turn 8s infinite}", 0.8}, {"p{opacity:0;animation:turn 8s -4s infinite}", 0.8}, {"p{opacity:0;animation:turn 8s 4s infinite}", 0},
+		{"p{opacity:0;animation:half 1s infinite,turn 2s infinite}", 0.5}, {"p{opacity:0;animation:none 1s infinite,turn 2s infinite}", 0.8},
+		// It stands where it begins.
+		{"p{opacity:.3;animation:in 1s forwards paused}", 0}, {"p{opacity:.3;animation:in 1s 1s forwards paused}", 0.3}, {"p{opacity:.3;animation:in 1s 1s both paused}", 0},
+		{"p{opacity:.3;animation:in 10s -4s paused}", 0.4}, {"p{opacity:.3;animation:in 1s -4s paused both}", 1}, {"p{opacity:0;animation:turn 8s infinite paused}", 0},
+		// Longhands, lists of them, and the other names
+		{"p{opacity:0;animation-name:in;animation-duration:1s;animation-fill-mode:forwards}", 1}, {"p{opacity:0;animation:in 1s;animation-fill-mode:both}", 1},
+		{"p{opacity:0;animation-fill-mode:both;animation:in 1s}", 0}, {"p{animation:in 1s both,out 1s both}", 0}, {"p{animation:out 1s both,in 1s both}", 1},
+		{"p{animation:out 1s,in 1s,out 1s;animation-fill-mode:none,forwards}", 1}, {"p{animation:out 1s forwards,nothing 1s forwards}", 0},
+		{"p{opacity:0;-webkit-animation:in 1s forwards}", 1}, {"p{opacity:0;-webkit-animation-name:in;-webkit-animation-fill-mode:forwards;-webkit-animation-iteration-count:1}", 1},
+		{"@-webkit-keyframes old{to{opacity:.6}} p{animation:old 1s forwards}", 0.6}, {"@keyframes 'in x'{to{opacity:.6}} p{animation:1s forwards 'in x'}", 0.6},
+		{"p{opacity:0;--a:in 1s ease-out .2s both;animation:var(--a)}", 1}, {"p{opacity:0;animation:in calc(1s * 2) cubic-bezier(.4,0,.2,1) steps(1) forwards}", 0},
+		{"p{opacity:0;animation:in calc(1s * 2) cubic-bezier(.4,0,.2,1) forwards}", 1}, {"p{opacity:0;animation:both both 1s} @keyframes both{to{opacity:.7}}", 0.7},
+		// Which declarations count, and which keyframes
+		{"p{opacity:0!important;animation:in 1s forwards}", 0}, {"@keyframes in{to{opacity:.6!important}} p{opacity:.2;animation:in 1s forwards}", 0.2},
+		{"@keyframes in{to{opacity:.6}} p{animation:in 1s forwards}", 0.6}, {"@layer x{@keyframes in{to{opacity:.6}}} p{opacity:0;animation:in 1s forwards}", 1},
+		{"@keyframes a{to{opacity:.6}to{opacity:.7}} p{animation:a 1s forwards}", 0.7}, {"@keyframes a{to{opacity:.6}101%,to{opacity:.7}} p{animation:a 1s forwards}", 0.6},
+		{"@keyframes a{to{opacity:.6}x{opacity:.7}} p{animation:a 1s forwards}", 0.6}, {"@keyframes none{to{opacity:.6}} p{animation:none 1s forwards}", 1},
+		{"@keyframes a{to{--o:.6}} p{opacity:var(--o,.1);animation:a 1s forwards}", 0.6}, {"@keyframes a{to{opacity:var(--o)}} p{--o:.4;animation:a 1s forwards}", 0.4},
+		{"@keyframes a{to{--o:.6}} p{--o:.3!important;opacity:var(--o);animation:a 1s forwards}", 0.3}, {"@keyframes a{to{animation:none;opacity:.6}} p{animation:a 1s forwards}", 0.6},
+		// Pages that ask whether something should move
+		{"p{opacity:.2;animation:in 1s forwards} @media(prefers-reduced-motion:reduce){p{animation:none}}", 0.2},
+		{"p{opacity:0;animation:in 9s 9s forwards infinite} @media(prefers-reduced-motion){*{animation-duration:.01ms!important;animation-delay:-1ms!important;animation-iteration-count:1!important}}", 1},
+		{"p{opacity:.2} @media(prefers-reduced-motion:no-preference){p{animation:in 1s forwards}}", 0.2},
+		{"@media print{@keyframes in{to{opacity:.6}}} p{opacity:0;animation:in 1s forwards}", 1},
+		{"@supports(animation:a 1s){p{opacity:.6}}", 0.6}, {"@supports(animation-timeline:view()){p{opacity:.6}}", 1}, {"p{opacity:.6;animation:in -1s forwards}", 0.6},
+	}) {
+		opacity := css_style(css_read(CSS_PAGE, strings.concatenate({FRAMES, c.sheet}, context.temp_allocator)), "two").opacity
+		testing.expectf(t, abs(opacity - c.opacity) < 1e-3, "%s: %f", c.sheet, opacity)
+		free_all(context.temp_allocator)
+	}
+	looks := css_style(css_read(CSS_PAGE, FRAMES + "p{animation:turn 8s infinite;opacity:0;color:blue}"), "two")
+	testing.expect(t, looks.color[.Color] == 0xFFFF0000) // all of that keyframe
+	looks = css_style(css_read(CSS_PAGE, "body{animation:-amp-start 8s steps(1,end) 0s 1 normal both} @keyframes -amp-start{from{visibility:hidden}to{visibility:visible}}"), "two")
+	testing.expect(t, looks.word[.Visibility] == .Visible)
+	looks = css_style(css_read(CSS_PAGE, "p{visibility:hidden;animation:a 1s infinite} @keyframes a{50%{visibility:visible}}"), "two")
+	testing.expect(t, looks.word[.Visibility] == .Visible)
+	// What a page of ill will can do: many of them, and lists without an end
+	many := strings.concatenate({"p{opacity:0;animation:", strings.repeat("x,", 20, context.temp_allocator), "in 1s forwards}"}, context.temp_allocator)
+	testing.expect(t, css_style(css_read(CSS_PAGE, strings.concatenate({FRAMES, many}, context.temp_allocator)), "two").opacity == 0)
+	many = strings.concatenate({FRAMES, strings.repeat("@keyframes b{to{top:0}}", 300, context.temp_allocator)}, context.temp_allocator)
+	testing.expect(t, css_read(CSS_PAGE, many).cut)
+}
+
 // https://www.w3.org/TR/css-values-4/#calc-notation
 @(test)
 css_calculates :: proc(t: ^testing.T) {

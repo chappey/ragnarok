@@ -18,8 +18,9 @@ Transforms 1, in the plane         https://www.w3.org/TR/css-transforms-1/
 Sizing 4, for aspect-ratio         https://www.w3.org/TR/css-sizing-4/
 Containment 3, for @container, of August 2022 https://www.w3.org/TR/css-contain-3/
 Lists and Counters 3, of November 2020        https://www.w3.org/TR/css-lists-3/
+Animations 1, of March 2023        https://www.w3.org/TR/css-animations-1/
 
-The parts that pages made of text need. Left out: animations, filters, columns, fonts from the network,
+The parts that pages made of text need. Left out: movement, filters, columns, fonts from the network,
 @scope and revert-layer. A property or value that is not known here is passed over, as the syntax wants it, and what
 stood there before it counts.
 */
@@ -97,6 +98,7 @@ Others :: enum u8 {
 	Container_Type, Container_Name, Aspect_Ratio, Counter_Reset, Counter_Increment, Counter_Set,
 	Outline_Style, Outline_Width, Outline_Offset, Outline_Color, // the style is worked out first
 	Quotes,
+	Animation_Name, Animation_Duration, Animation_Delay, Animation_Count, Animation_Direction, Animation_Fill, Animation_Play, // see animate.odin
 }
 
 // All of them in one row
@@ -253,6 +255,8 @@ Sheets :: struct {
 	shows_attrs:  bool, // the text of some ::before or ::after has an attr()
 	registered:   [REGISTERED_MOST]Registered,
 	registered_count: int,
+	keyframes:    [KEYFRAMES_MOST]Keyframes,
+	keyframes_count: int,
 	own_scope:    u32, // the variables that the element itself sets, while its style is made, or 0
 	d:            ^html.Document,
 	plain:        bool, // by the caller: what the elements say about their own looks does not count
@@ -384,6 +388,7 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.item_name = {}
 	c.query, c.query_count, c.container_count, c.has_near = 0, 1, 1, false
 	c.quotes_count, c.asked_count, c.registered_count = 2, 0, 0
+	c.keyframes_count = 0
 	c.in_has, c.anchor, c.has_left = false, 0, HAS_ALL_STEPS_MOST
 	c.buckets = {}
 	c.width, c.height = width, height

@@ -292,7 +292,7 @@ declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match,
 			inline_count = c.decl_count - inline_first
 		}
 	}
-	scope := Scope{parent = c.styles[made].scope, first = u32(c.custom_count)}
+	custom_first := c.custom_count
 	hinted := false
 	for m in matches {
 		s := &c.selectors[m.number]
@@ -312,6 +312,7 @@ declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match,
 	// With !important, the origins and the layers count the other way round, and the attribute is above all layers.
 	// https://www.w3.org/TR/css-cascade-5/#cascade-origin https://www.w3.org/TR/css-cascade-5/#layer-ordering
 	own := false
+	important := c.custom_count
 	for to := len(matches); to > 0; {
 		from := to - 1
 		for from > 0 && matches[from - 1].order >> GROUP_BITS == matches[to - 1].order >> GROUP_BITS {
@@ -331,9 +332,17 @@ declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match,
 	if !own {
 		winners_take(c, c.decls[inline_first:][:inline_count], true)
 	}
-	scope.count = u32(c.custom_count) - scope.first
-	if scope.count > 0 && c.scope_count < len(c.scopes) {
-		c.scopes[c.scope_count] = scope
+	scope_add(c, made, custom_first, c.custom_count - custom_first)
+	animations_apply(c, made, important)
+}
+
+// Gives an element more variables of its own, which are the last ones of all.
+@(private)
+scope_add :: proc "contextless" (c: ^Sheets, made: u32, first, count: int) {
+	if c.own_scope != 0 {
+		c.scopes[c.own_scope].count += u32(count)
+	} else if count > 0 && c.scope_count < len(c.scopes) {
+		c.scopes[c.scope_count] = {parent = c.styles[made].scope, first = u32(first), count = u32(count)}
 		c.styles[made].scope = u32(c.scope_count)
 		c.own_scope = u32(c.scope_count)
 		c.scope_count += 1
@@ -390,7 +399,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		s.color[p] = s.color[.Color]
 	}
 	for i in 0 ..< PROPERTIES {
-		if c.winners[i] != nil && i != size_at && i != line_at && i != color_at {
+		if c.winners[i] != nil && i != size_at && i != line_at && i != color_at && !animation_is(Property(i)) {
 			apply(c, s, from, i, &sizes)
 		}
 	}
@@ -624,6 +633,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	case .Background_Image: s.picture = from.picture
 	case .Content:     s.content = from.content
 	case .Quotes:      s.quotes = from.quotes
+	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play: // see animate.odin
 	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color:
 		o := rare_of(c, from).outline if from.rare != 0 else {width = 3 * c.zoom, color = s.color[.Color]}
 		if s.rare == 0 && (p != .Outline_Style || o.style == .None) {
@@ -716,6 +726,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name:
 		rare_put(c, s, p, d.span)
 	case .Quotes: s.quotes = quotes_keep(c, d.span)
+	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play:
 	case .Content:
 		s.content = d.span
 		if word := word_find(text_of(c, d.span)); word == .None || word == .Normal {
