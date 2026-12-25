@@ -154,6 +154,7 @@ resize :: proc "contextless" (t: ^Terminal, wide, high: int) {
 		} else {
 			for row in 0 ..< rows {
 				if row < kept {
+					part(screen, row * t.columns + columns)
 					copy(screen[row * columns:][:both], screen[row * t.columns:][:both])
 				} else {
 					fill(screen[row * columns:][:columns], {})
@@ -399,8 +400,11 @@ sequence_do :: proc "contextless" (t: ^Terminal, byte: u8) {
 		}
 	case 'P': // 8.3.26
 		count := min(n, t.columns - t.at.column)
+		part(t.cells, here)
+		part(t.cells, here + count)
 		copy(t.cells[here:line + t.columns - count], t.cells[here + count:line + t.columns])
-		clear(t, line + t.columns - count, line + t.columns)
+		fill(t.cells[line + t.columns - count:line + t.columns], {pen = {ground = t.pen.ground}})
+		t.at.wraps = false
 	case 'S': rows_up(t, n) // 8.3.147
 	case 'T': // 8.3.113. With more parameters it is about the mouse
 		if t.count <= 1 {
@@ -554,8 +558,19 @@ answer_add :: proc "contextless" (t: ^Terminal, text: string) {
 // From one cell to before another. They get the ground of the pen, as xterm's do.
 @(private)
 clear :: proc "contextless" (t: ^Terminal, from, to: int) {
+	part(t.cells, from)
+	part(t.cells, to)
 	fill(t.cells[from:to], {pen = {ground = t.pen.ground}})
 	t.at.wraps = false
+}
+
+// Half of a wide character does not stay: if one ends in this cell, neither half does.
+@(private)
+part :: proc "contextless" (cells: []Cell, at: int) {
+	if at > 0 && at < len(cells) && .Second in cells[at].marks {
+		cells[at - 1].character, cells[at].character = 0, 0
+		cells[at].marks -= {.Second}
+	}
 }
 
 @(private)
@@ -587,14 +602,9 @@ put :: proc "contextless" (t: ^Terminal, character: rune) {
 		cells_insert(t, width)
 	}
 	line := row(t, t.at.row)
-	// Half of a wide one does not stay.
-	if line[t.at.column].character != 0 && .Second in line[t.at.column].marks && t.at.column > 0 {
-		line[t.at.column - 1] = {}
-	}
 	last := t.at.column + width - 1
-	if last + 1 < t.columns && .Second in line[last + 1].marks {
-		line[last + 1] = {}
-	}
+	part(line, t.at.column)
+	part(line, last + 1)
 	line[t.at.column] = {c, t.pen}
 	if width == 2 {
 		line[last] = {' ', t.pen}
@@ -678,6 +688,7 @@ rows_down :: proc "contextless" (t: ^Terminal, most: int) {
 cells_insert :: proc "contextless" (t: ^Terminal, most: int) {
 	count := min(most, t.columns - t.at.column)
 	line := row(t, t.at.row)[t.at.column:]
+	part(line, len(line) - count) // the end of the row, where one is cut off
 	copy(line[count:], line)
 	from := t.at.row * t.columns + t.at.column
 	clear(t, from, from + count)

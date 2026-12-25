@@ -68,6 +68,12 @@ vt_sequences :: proc(t: ^testing.T) {
 			{"012345678漢", "012345678|漢||", 1, 2}, // both halves on one row
 			{"漢\x1B[2Gx", " x|||", 0, 2},
 			{"漢\rx", "x|||", 0, 1},
+			{"a漢b\x1B[3G\x1B[K", "a|||", 0, 2}, // nor does half of one stay, wherever it is parted
+			{"a漢b\x1B[2G\x1B[X", "a  b|||", 0, 1},
+			{"a漢b\x1B[3G\x1B[P", "a b|||", 0, 2},
+			{"a漢b\x1B[3G\x1B[@", "a   b|||", 0, 2},
+			{"abcdefg漢x\r\x1B[2P", "cdefg漢 x|||", 0, 0},
+			{"\x1B[9G漢\r\x1B[@", "|||", 0, 0},
 			{"a\u0301b", "ab|||", 0, 2},
 			{"\xFF\xC3(\xED\xA0\x80\xC0\x80x", "\uFFFD\uFFFD(\uFFFD\uFFFD\uFFFDx|||", 0, 7},
 			{"a\x1B[1\n2Cb", "a|         b||", 1, 9}, // a control within a sequence counts at once
@@ -127,6 +133,7 @@ vt_resizes :: proc(t: ^testing.T) {
 			{FULL + "\x1B[?1049h", 10, 2, "e\x1B[?1049lx", "c|dx", "ab"}, // an editor is on the other screen
 			{FULL + "\x1B[?1049h\x1B[Hef", 10, 2, "\r\nx", "ef|x", "ab"},
 			{FULL + "\x1B[?1049h\x1B[He\x1B[4;1H\n\n", 10, 4, "\x1B[?1049l", "a|b|c|d", ""}, // what leaves that one is not kept
+			{"a漢b", 2, 4, "", "a|||", ""},
 		}) {
 		b := strings.builder_make(0, 64, context.temp_allocator)
 		vt.open(terminal, cells, 10, 4, left, &b)
@@ -214,6 +221,17 @@ vt_stays_within :: proc(t: ^testing.T) {
 		good &&= s.at.row >= (s.top if s.origin else 0) && s.at.row < (s.bottom if s.origin else s.rows)
 		good &&= s.at.column >= 0 && s.at.column < s.columns
 		if !testing.expectf(t, good, "%q in round %d: %d x %d, rows %d to %d, cursor %d, %d", string(b.buf[:]), round, s.columns, s.rows, s.top, s.bottom, s.at.row, s.at.column) {
+			break
+		}
+		for number in 0 ..< s.rows {
+			line := vt.row(s, number)
+			for cell, i in line {
+				wide := cell.character != 0 && vt.width_of(cell.character) == 2 && .Second not_in cell.marks
+				good &&= !wide || i + 1 < len(line) && .Second in line[i + 1].marks
+				good &&= .Second not_in cell.marks || i > 0 && vt.width_of(line[i - 1].character) == 2
+			}
+		}
+		if !testing.expectf(t, good, "%q in round %d leaves half of a character", string(b.buf[:]), round) {
 			break
 		}
 		// \x1B[0n, \x1B[?6c, or \x1B[ row ; column R
