@@ -1247,6 +1247,7 @@ is_word_at :: proc "contextless" (x: ^Machine, at: int) -> bool {
 	}
 	switch unit_at(x.text, at) {
 	case '0' ..= '9', 'A' ..= 'Z', 'a' ..= 'z', '_': return true
+	case 0x17F, 0x212A: return x.fold && x.unicode // Folding makes an s and a k of them.
 	}
 	return false
 }

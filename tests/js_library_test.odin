@@ -618,3 +618,8 @@ js_json_raw :: proc(t: ^testing.T) {
 	prints(t, "var l = []; JSON.parse(' [1.0, [2, 3], {\"x\": 4e0, \"y\": \"\\\\u0061\"}, 5, 9007199254740993, true] ', function (k, v, c) { if (k == '0' && this.length == 6) { this[1] = [2, 3]; this[3] = 6 } l.push(k + ':' + c.source); return v }); log(l)", "0:1.0,0:undefined,1:undefined,1:undefined,x:4e0,y:\"\\u0061\",2:undefined,3:undefined,4:9007199254740993,5:true,:undefined;")
 	prints(t, "var l = []; JSON.parse('{\"a\": 1, \"b\": {\"c\": 1}, \"d\": [7, 8], \"d\": [8, 7]}', function (k, v, c) { if (k == 'a') { this.b.c = 2; this.d.length = 1; this.d.push(7, 9) } l.push(k + ':' + JSON.stringify(c)); return v }); log(l)", "a:{\"source\":\"1\"},c:{},b:{},0:{\"source\":\"8\"},1:{\"source\":\"7\"},2:{},d:{},:{};")
 }
+
+@(test)
+js_pattern_word_edges :: proc(t: ^testing.T) {
+	prints(t, `log(/\b\u017f/iu.test('\u017f'), /\b\u017f/i.test('\u017f'), /\b\u017f/u.test('\u017f'), 's\u017f k\u212a'.replace(/\b/giu, '|'), 's\u017f'.replace(/\B/giu, '-'))`, "true false false |s\u017f| |k\u212a| s-\u017f;")
+}
