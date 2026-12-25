@@ -1,0 +1,15 @@
+# The power goes in the middle of a copy to a slow disk: the volume says so, the files that were there are whole, and the
+# check of all of it finds no damage.
+machine --memory=256M --cores=2 --disk=slow,volumes=ours,rate=200K
+wait volume 2:/
+run check 2:/
+says All of it is as it should be
+run cp 1:/samples/raven_alpha.png 2:/
+begin cp 1:/samples/voluspa_edda.pdf 2:/
+cut 300
+wait volume 2:/
+run check 2:/
+says A change to it did not come to its end
+says 2:/ has 1 file and 0 folders
+begin check 0:/
+says Only an exFAT volume can be checked

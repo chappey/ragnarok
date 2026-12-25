@@ -219,6 +219,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **9.19 History:** `history.shell` at the top of the first writable volume has the last 2000 lines that were typed in windows, each once. A line is written before it runs, under the lock of `Create`, so windows lose nothing to each other; if another one writes at that moment, it waits for the next. A line that begins with a space is not kept, nor one with an argument that the registry calls `passphrase` (Security 3.29). Terminals at COM1 and without a window neither read nor write it.
 - **9.20 Looking through it:** `Ctrl+R` in a window lists the lines that have what is typed, in this order but with gaps. Enter runs one, `Tab` or a click puts it at the prompt, Delete takes it out of the file, and Escape leaves.
 - **9.21 Selecting by keys:** `Ctrl+Shift+M`, or `v` while finding, gives a cursor in all that was printed. It moves as in Vim (`h j k l`, `w b`, `0 $`, `g G`), `[`/`]` go from prompt to prompt, `v` and `V` select characters and lines, `y` copies, and Escape leaves.
+- **9.22 `check`:** `check [volume]` has the service of an exFAT volume look over all of it (3.11), and tells what it found: how many files there are, whether a change was cut short, how much room is lost, and which files and folders are damaged. It changes nothing, and fails if anything is wrong. If somebody writes there meanwhile it begins again, up to 5 times. Ctrl+C stops it.
 
 ## 10 TLS 1.3: `userspace/programs/net/tls.odin`
 

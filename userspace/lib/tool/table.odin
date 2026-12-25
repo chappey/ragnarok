@@ -11,6 +11,7 @@ Id :: enum u8 {
 	Mv,
 	Rm,
 	Mkdir,
+	Check,
 	Wallpaper,
 	// Text, from bytes to bytes
 	Grep,
@@ -119,6 +120,12 @@ tools := [Id]Tool {
 		about  = "make folders",
 		args   = {{"path", .Path, .Some, false}},
 		grants = {.Write},
+	},
+	.Check = {
+		name   = "check",
+		about  = "look over a volume for damage, and change nothing",
+		args   = {{"volume", .Path, .Optional, false}},
+		grants = {.Read},
 	},
 	.Wallpaper = {
 		name   = "wallpaper",
