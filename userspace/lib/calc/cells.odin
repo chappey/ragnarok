@@ -62,6 +62,14 @@ Cells :: struct {
 	uses_now: bool, // comes back true if the result changes with the time
 	texts:    []u8, // room for texts that are made
 	used:     int, // of it
+	// The rest can be left out. With `progress`, `next` may set `stopped` if `can_stop`, and say that there is no cell
+	progress: ^Progress,
+	can_stop: bool,
+	stopped:  bool, // evaluate comes back with this error, and goes on if it is asked again
+	work:     int, // that long texts were, in cells that could have been read meanwhile
+	// The first cell in a range of one column that lookup_equal finds. `known` is false if it would rather be asked for
+	// all of them
+	find:     proc "contextless" (cells: ^Cells, range: Range, wanted: Value) -> (at: Cell, found, known: bool),
 }
 
 @(private)
@@ -345,7 +353,7 @@ texts_compare :: proc "contextless" (a, b: string) -> int {
 }
 
 // A byte of UTF-8 in lower case, for the letters of ASCII and of Latin-1
-@(private="file")
+@(private)
 folded :: proc "contextless" (text: string, at: int) -> u8 {
 	c := text[at]
 	if c >= 0x80 && c <= 0x9E && c != 0x97 && at > 0 && text[at - 1] == 0xC3 {
@@ -562,7 +570,7 @@ argument_read :: proc "contextless" (p: ^Parser, wanted: bool) -> (value: Value,
 
 // -- Totals --
 
-@(private="file")
+@(private)
 Totals :: struct {
 	upper, lower:      f64, // the sum, and what did not fit into it, so that a thousand times 0.1 is 100
 	largest, product:  f64,
@@ -575,7 +583,7 @@ Totals :: struct {
 	error:             Error,
 }
 
-@(private="file")
+@(private)
 total_add :: proc "contextless" (t: ^Totals, v: Value, in_range: bool) {
 	switch v.kind {
 	case .Error:
@@ -636,9 +644,8 @@ total_read :: proc "contextless" (p: ^Parser, function: Sheet_Function, at: int)
 			continue
 		}
 		if v.kind == .Range {
-			walk: Walk
-			for cell in p.cells->next(v.range, &walk) {
-				total_add(&t, cell, in_range = true)
+			if !range_add(p, &t, v.range, is_first = count == 0) {
+				return {}, fail(p, .Stopped, at)
 			}
 		} else {
 			total_add(&t, v, in_range = false)
@@ -685,7 +692,11 @@ total_read :: proc "contextless" (p: ^Parser, function: Sheet_Function, at: int)
 		if t.numbers == 0 {
 			return refuse(p, .Zero_Division, at)
 		}
-		value = {number = median_find(p, parts[:count], &t), sheet = {look = look}}
+		median, is_done := median_find(p, parts[:count], &t)
+		if !is_done {
+			return {}, fail(p, .Stopped, at)
+		}
+		value = {number = median, sheet = {look = look}}
 	}
 	return value, true
 }
@@ -725,9 +736,21 @@ concat_read :: proc "contextless" (p: ^Parser, at: int) -> (value: Value, ok: bo
 			add(p, v, whole, &first, &error)
 			continue
 		}
-		walk: Walk
-		for cell in p.cells->next(v.range, &walk) {
-			add(p, cell, whole, &first, &error)
+		step := step_take(p, v.range)
+		if step == nil {
+			walk: Walk
+			for cell in step_next(p, v.range, &walk, nil) {
+				add(p, cell, whole, &first, &error)
+			}
+			continue
+		}
+		if !range_join(p, v.range, step, first - p.cells.used) {
+			return {}, fail(p, .Stopped, at)
+		}
+		if wrong := step.totals.error; wrong != .None {
+			error = wrong if error == .None else error
+		} else {
+			add(p, text_value(string(p.cells.progress.made[step.text_first:][:step.text_count])), whole, &first, &error)
 		}
 	}
 	if error != .None {
@@ -737,9 +760,43 @@ concat_read :: proc "contextless" (p: ^Parser, at: int) -> (value: Value, ok: bo
 	return text_copy(p, string(whole[first:])), true
 }
 
-// By halving the numbers that an f64 can be, as there is no room to sort them: each of 64 steps counts those below.
+// The texts of a range one behind the other, of at most `room` bytes. The first error ends it, as it is the result then.
+// False if it was stopped.
 @(private="file")
-median_find :: proc "contextless" (p: ^Parser, parts: []Range, t: ^Totals) -> f64 {
+range_join :: proc "contextless" (p: ^Parser, r: Range, step: ^Range_Step, room: int) -> bool {
+	g := p.cells.progress
+	if step.is_done {
+		return true
+	}
+	if !step.is_begun {
+		step.is_begun, step.text_first = true, g.made_count
+	}
+	for cell in step_next(p, r, &step.walk, step) {
+		buffer: [FORMAT_BYTES]u8
+		text := cell.text if cell.kind == .Text else value_text(&buffer, cell)
+		end := step.text_first + step.text_count
+		switch {
+		case cell.kind == .Error:              step.totals.error = cell.error
+		case step.text_count + len(text) > room: step.totals.error = .Too_Long
+		case end + len(text) > len(g.made):    step.totals.error = .No_Memory
+		}
+		if step.totals.error != .None {
+			break
+		}
+		step.text_count += copy(g.made[end:], text)
+	}
+	if p.cells.stopped {
+		return false
+	}
+	step.is_done = true
+	g.made_count = step.text_first + step.text_count
+	return true
+}
+
+// By halving the numbers that an f64 can be, as there is no room to sort them: each of 64 steps counts those below. False
+// if it was stopped.
+@(private="file")
+median_find :: proc "contextless" (p: ^Parser, parts: []Range, t: ^Totals) -> (median: f64, ok: bool) {
 	// The order of these is that of the numbers
 	key :: proc "contextless" (x: f64) -> u64 {
 		bits := transmute(u64)(x + 0) // no -0
@@ -748,35 +805,52 @@ median_find :: proc "contextless" (p: ^Parser, parts: []Range, t: ^Totals) -> f6
 	number :: proc "contextless" (key: u64) -> f64 {
 		return transmute(f64)(key & ~u64(1 << 63) if key >> 63 != 0 else ~key)
 	}
-	at_place :: proc "contextless" (p: ^Parser, parts: []Range, t: ^Totals, place: int) -> f64 {
-		low, high := key(t.least.number), key(t.most.number)
-		for low < high {
-			middle := low + (high - low) / 2
-			below := 0
-			for part in parts {
+	local: Range_Step
+	step := step_take(p, {}, always = true)
+	s := step if step != nil else &local
+	if s.is_done {
+		return s.upper, true
+	}
+	if !s.is_begun {
+		s.is_begun, s.low, s.high = true, key(t.least.number), key(t.most.number)
+	}
+	for {
+		place := t.numbers / 2 - (1 if s.has_upper else 0)
+		for s.low < s.high {
+			middle := s.low + (s.high - s.low) / 2
+			for ; s.part < len(parts); s.part += 1 {
+				part := parts[s.part]
 				if part.last.column < 0 {
-					below += int(part.last.row) if key(transmute(f64)part.first) <= middle else 0
+					s.below += int(part.last.row) if key(transmute(f64)part.first) <= middle else 0
 					continue
 				}
-				walk: Walk
-				for cell in p.cells->next(part, &walk) {
-					below += 1 if cell.kind == .Number && key(cell.number) <= middle else 0
+				for cell in step_next(p, part, &s.walk, step) {
+					s.below += 1 if cell.kind == .Number && key(cell.number) <= middle else 0
 				}
+				if p.cells.stopped {
+					return 0, false
+				}
+				s.walk = {}
 			}
-			if below > place {
-				high = middle
+			if s.below > place {
+				s.high = middle
 			} else {
-				low = middle + 1
+				s.low = middle + 1
 			}
+			s.part, s.below = 0, 0
 		}
-		return number(low)
+		if s.has_upper {
+			s.upper = (number(s.low) + s.upper) / 2
+			break
+		}
+		s.upper = number(s.low)
+		if t.numbers % 2 != 0 {
+			break
+		}
+		s.has_upper, s.low, s.high = true, key(t.least.number), key(t.most.number) // the one before it, too
 	}
-	half := t.numbers / 2
-	upper := at_place(p, parts, t, half)
-	if t.numbers % 2 != 0 {
-		return upper
-	}
-	return (at_place(p, parts, t, half - 1) + upper) / 2
+	s.is_done = true
+	return s.upper, true
 }
 
 // -- The other functions --
@@ -814,6 +888,9 @@ function_read :: proc "contextless" (p: ^Parser, function: Sheet_Function, at: i
 		return {}, true
 	}
 	value = function_result(p, function, v[:count])
+	if p.cells.stopped {
+		return {}, fail(p, .Stopped, at)
+	}
 	if value.kind == .Number {
 		look := value.look
 		value = number_check(p, value.number, at) or_return
@@ -970,7 +1047,7 @@ date_make :: proc "contextless" (year, month, day: f64) -> Value {
 }
 
 // Such as ">5", "<>done" or only "food"
-@(private="file")
+@(private)
 Condition :: struct {
 	operator: Operator,
 	value:    Value,
@@ -1000,7 +1077,7 @@ condition_read :: proc "contextless" (v: Value) -> Condition {
 	return {operator, input_read(text)}
 }
 
-@(private="file")
+@(private)
 condition_test :: proc "contextless" (c: Condition, v: Value) -> bool {
 	if v.kind == .Error {
 		return false
@@ -1043,22 +1120,30 @@ range_function :: proc "contextless" (p: ^Parser, function: Sheet_Function, v: [
 			}
 			by = {v[2].range.first.column - r.first.column, v[2].range.first.row - r.first.row}
 		}
-		t: Totals
-		found, blanks := 0, rows * columns
-		walk: Walk
-		for cell, at in p.cells->next(r, &walk) {
-			blanks -= 1
-			if !condition_test(condition, cell) {
-				continue
-			}
-			found += 1
-			if function != .Count_If {
-				from := Cell{at.column + by.column, at.row + by.row}
-				if from.column < COLUMNS_MOST && from.row < ROWS_MOST {
-					total_add(&t, cell if by == {} else p.cells->read(from), in_range = true)
+		local: Range_Step
+		step := step_take(p, r)
+		s := step if step != nil else &local
+		if !s.is_done {
+			for cell, at in step_next(p, r, &s.walk, step) {
+				s.blanks -= 1
+				if !condition_test(condition, cell) {
+					continue
+				}
+				s.found += 1
+				if function != .Count_If {
+					from := Cell{at.column + by.column, at.row + by.row}
+					if from.column < COLUMNS_MOST && from.row < ROWS_MOST {
+						total_add(&s.totals, cell if by == {} else p.cells->read(from), in_range = true)
+					}
 				}
 			}
+			if p.cells.stopped {
+				return {}
+			}
+			s.is_done = true
 		}
+		t := &s.totals
+		found, blanks := s.found, rows * columns + s.blanks
 		if function == .Count_If {
 			if is_empty := condition.value.kind == .Text && condition.value.text == ""; is_empty != (condition.operator == .Unequal) && (condition.operator == .Equal || condition.operator == .Unequal) {
 				found += blanks // which nothing else is equal to
@@ -1111,16 +1196,32 @@ range_function :: proc "contextless" (p: ^Parser, function: Sheet_Function, v: [
 			}
 			where_from.last.column = r.first.column
 		}
-		walk: Walk
-		for cell, at in p.cells->next(where_from, &walk) {
-			if condition_test({.Equal, v[0]}, cell) {
-				if function == .Match {
-					return {number = f64(at.column - r.first.column if wide else at.row - r.first.row) + 1}
-				}
-				return p.cells->read({r.first.column + i32(v[2].number) - 1, at.row})
+		local: Range_Step
+		step := step_take(p, where_from)
+		s := step if step != nil else &local
+		if !s.is_done {
+			known, found := false, false
+			if step != nil && p.cells.find != nil && where_from.first.column == where_from.last.column {
+				s.at, found, known = p.cells->find(where_from, v[0])
 			}
+			if !known && !p.cells.stopped {
+				for cell, at in step_next(p, where_from, &s.walk, step) {
+					if lookup_equal(v[0], cell) {
+						s.at, found = at, true
+						break
+					}
+				}
+			}
+			if p.cells.stopped {
+				return {}
+			}
+			s.found, s.is_done = 1 if found else 0, true
 		}
-		return error_value(.Not_Found)
+		switch {
+		case s.found == 0:       return error_value(.Not_Found)
+		case function == .Match: return {number = f64(s.at.column - r.first.column if wide else s.at.row - r.first.row) + 1}
+		}
+		return p.cells->read({r.first.column + i32(v[2].number) - 1, s.at.row})
 	}
 	return error_value(.Not_Found)
 }
@@ -1148,15 +1249,40 @@ characters_count :: proc "contextless" (text: string) -> (count: int) {
 	return
 }
 
+// Where the part is in the text, or -1. A long one is only compared where a sum over its bytes is the same, or a text of
+// 32767 times the same letter would take a square of steps. Karp and Rabin found this.
 @(private="file")
 text_find :: proc "contextless" (text, part: string, from: int) -> int {
-	for at := from; at + len(part) <= len(text); at += 1 {
-		if text[at:][:len(part)] == part {
-			return at
+	BASE  :: 1000003
+	PRIME :: 4294967291 // the largest below 2^32
+	LONG  :: 32 // our choice
+	if from + len(part) > len(text) {
+		return -1
+	}
+	wanted, sum, first := u64(0), u64(0), u64(1) // the last is what the first byte counts
+	if len(part) > LONG {
+		for i in 0 ..< len(part) {
+			wanted = (wanted * BASE + u64(part[i])) % PRIME
+			sum = (sum * BASE + u64(text[from + i])) % PRIME
+			first = first * BASE % PRIME if i > 0 else 1
 		}
 	}
-	return -1
+	for at := from; ; at += 1 {
+		if wanted == sum && text[at:][:len(part)] == part {
+			return at
+		}
+		if at + len(part) == len(text) {
+			return -1
+		}
+		if len(part) > LONG {
+			sum = (sum + PRIME - u64(text[at]) * first % PRIME) % PRIME
+			sum = (sum * BASE + u64(text[at + len(part)])) % PRIME
+		}
+	}
 }
+
+TEXT_UNIT  :: 64 // bytes that take about as long as a cell
+TEXTS_MOST :: 4 << 20 // bytes that the functions of one formula go through. Our choice, as the one above
 
 @(private="file")
 text_function :: proc "contextless" (p: ^Parser, function: Sheet_Function, v: []Value) -> Value {
@@ -1184,6 +1310,10 @@ text_function :: proc "contextless" (p: ^Parser, function: Sheet_Function, v: []
 			return error^
 		}
 		numbers[i] = math.trunc(argument.number)
+		p.cells.work += len(argument.text) / TEXT_UNIT
+	}
+	if p.cells.work > TEXTS_MOST / TEXT_UNIT { // nothing can stop it between two texts
+		return error_value(.Too_Long)
 	}
 	text := v[0].text
 	#partial switch function {

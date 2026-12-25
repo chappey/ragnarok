@@ -56,6 +56,7 @@ Error :: enum u8 {
 	Exact, // a search for something close
 	Circle, // said by whoever has the cells, as the next one: one needs its own result
 	No_Memory,
+	Stopped, // by whoever has the cells, and it can go on
 }
 
 Function :: enum u8 {
@@ -482,6 +483,7 @@ error_text :: proc "contextless" (error: Error) -> string {
 	case .Exact:          return "It only finds what is equal: FALSE or 0 has to stand here"
 	case .Circle:         return "It needs its own result"
 	case .No_Memory:      return "There is not enough memory to compute it"
+	case .Stopped:        return "It is not computed yet"
 	}
 	return ""
 }
