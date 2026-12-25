@@ -1,5 +1,6 @@
 package tests
 
+import "core:math"
 import "core:math/rand"
 import "core:mem"
 import "core:strings"
@@ -393,4 +394,125 @@ song_ticks :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect_value(t, began, 3)
+}
+
+// -- Songs of other trackers --
+
+@(private="file")
+g_module: song.Module
+@(private="file")
+g_module_recordings: song.Recordings
+@(private="file")
+g_module_bytes: [4096]u8
+
+// Four channels, two patterns played as 1, 0, and one sound of 64 frames that repeats
+@(private="file")
+mod_make :: proc(bytes: []u8) -> []u8 {
+	put :: proc(bytes: []u8, at: int, cell: [4]u8) {
+		cell := cell
+		copy(bytes[at:], cell[:])
+	}
+	copy(bytes, "Of our own")
+	copy(bytes[20:], "sine")
+	bytes[43], bytes[44], bytes[45], bytes[49] = 32, 0xC, 48, 32 // words, half a half tone lower, volume, words of the loop
+	bytes[950], bytes[952], bytes[953] = 2, 1, 0
+	copy(bytes[1080:], "M.K.")
+	first, second := bytes[1084:], bytes[1084 + 1024:]
+	put(second, 0, {0x01, 0xAC, 0x10, 0}) // period 428 is C-4
+	put(second, 4, {0, 0, 0x0F, 3})
+	put(second, 16, {0, 0, 0x01, 20}) // up by 40 in two ticks
+	put(second, 5 * 16, {0, 0, 0x0D, 0x12}) // on in row 12
+	put(first, 12 * 16, {0x00, 0xD6, 0x10, 0}) // 214 is C-5
+	put(first, 13 * 16, {0, 0, 0x0C, 7})
+	put(first, 14 * 16, {0, 0, 0x0E, 0x61}) // a loop of rows, which is left out
+	for &b, i in bytes[1084 + 2048:][:64] {
+		b = u8(i8(100 * math.sin(f64(i) * math.PI / 8)))
+	}
+	return bytes[:1084 + 2048 + 64]
+}
+
+@(test)
+song_from_mod :: proc(t: ^testing.T) {
+	g_module_bytes = {}
+	s, m, r := &g_song, &g_module, &g_module_recordings
+	r.count, r.used = 0, 0
+	testing.expect_value(t, song.module_open(m, mod_make(g_module_bytes[:])), song.Module_Error.None)
+	song.module_write(m, s, r)
+	testing.expect_value(t, song.title_text(s), "Of our own")
+	testing.expect_value(t, m.lost, bit_set[song.Module_Loss]{.Effects})
+	testing.expect_value(t, s.order_count, 2)
+	one, two := &s.patterns[s.order[0]], &s.patterns[s.order[1]]
+	testing.expect_value(t, one[0][0], song.Cell{key = 60, instrument = 1, volume = 49})
+	testing.expect_value(t, one[1][0], song.Cell{effect = 0x1, value = 13}) // from 440.5 to 400.5 with its half of a half tone: 1.65 in two ticks
+	testing.expect_value(t, one[5][0].value, 12)
+	testing.expect_value(t, two[12][0].key, 72)
+	testing.expect_value(t, two[13][0].volume, 8)
+
+	// 8363 Hz with a wave of 16 frames, half a half tone lower
+	p: song.Player
+	synth.open(&g_voices)
+	song.start(&p, s, &g_voices, 0, 0)
+	heard: [2880]synth.Frame
+	song.run(&p, heard[:])
+	rises := 0
+	for i in 101 ..< len(heard) {
+		rises += 1 if heard[i - 1].x < 0 && heard[i].x >= 0 else 0
+	}
+	testing.expect(t, abs(rises - 29) <= 1)
+}
+
+@(test)
+song_from_damaged :: proc(t: ^testing.T) {
+	rand.reset(1)
+	buffer, xm: [4096]u8
+	good := mod_make(buffer[:])
+	copy(xm[:], "Extended Module: ")
+	xm[59], xm[60], xm[61], xm[64], xm[68], xm[70], xm[72], xm[76], xm[78] = 1, 20, 1, 1, 2, 1, 1, 6, 125
+	xm[58] = 4
+	xm[336], xm[341], xm[343] = 9, 64, 6
+	copy(xm[345:], []u8{0x83, 49, 1, 0x80, 0x80, 0x80})
+	xm[351], xm[352], xm[378], xm[380] = 7, 1, 1, 40 // an instrument with one sample
+	head := xm[351 + 263:]
+	head[0], head[8], head[12], head[14] = 64, 64, 64, 1
+	head[40] = 50
+	s, m, r := &g_song, &g_module, &g_module_recordings
+	for round in 0 ..< 200 {
+		bytes := &g_module_bytes
+		bytes^ = {}
+		length := len(good)
+		if round % 2 == 0 {
+			copy(bytes[:], good)
+		} else {
+			bytes^ = xm
+			length = 351 + 263 + 40 + 64
+		}
+		if round >= 2 {
+			for _ in 0 ..< 1 + rand.int_max(12) {
+				bytes[rand.int_max(length)] = u8(rand.uint32())
+			}
+			length = rand.int_max(length + 1) if round % 5 == 0 else length
+		}
+		r.count, r.used = 0, 0
+		error := song.module_open(m, bytes[:length])
+		if round < 2 {
+			testing.expect_value(t, error, song.Module_Error.None)
+		}
+		if error != .None {
+			continue
+		}
+		song.module_write(m, s, r)
+		if round == 1 {
+			testing.expect_value(t, s.patterns[0][0][0], song.Cell{key = 60, instrument = 1})
+			testing.expect_value(t, len(s.samples[0].frames), 64)
+		}
+		testing.expect(t, s.order_count >= 1 && s.order_count <= song.ORDER_MOST)
+		for sample in s.samples {
+			testing.expect(t, sample.loop_end <= len(sample.frames))
+		}
+		p: song.Player
+		synth.open(&g_voices)
+		song.start(&p, s, &g_voices, 0, 0)
+		heard: [4800]synth.Frame
+		song.run(&p, heard[:])
+	}
 }

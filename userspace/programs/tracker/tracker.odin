@@ -8,6 +8,7 @@ lib:song has the song and plays it with lib:synth. Services 89
   recording.odin  recordings as sounds
   sound.odin      what goes to the mixer, and which row is heard
   file.odin       files with songs
+  import.odin     MOD and XM files
   export.odin     the song as a WAV or FLAC file
   view.odin       the picture
 */
@@ -305,7 +306,7 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 		song_leave()
 		song.reset(&g_song)
 		message_set("An empty song")
-	case .Open: app.choose_open(ENDING, writes = true)
+	case .Open: app.choose_open(ENDING + " " + IMPORT_ENDINGS, writes = true)
 	case .Take: drop_take()
 	}
 }

@@ -6,6 +6,7 @@ import "lib:ipc"
 import "lib:song"
 import "lib:studio"
 import "lib:synth"
+import "lib:ui"
 
 // A .song file is the text that lib:song makes, and is written whole. It goes only where the user says.
 
@@ -22,7 +23,7 @@ g_text: [song.BYTES_MOST]u8
 g_first := #load("first.song", string)
 
 file_name :: proc "contextless" () -> string {
-	return studio.folder_name(&g_file) if g_file_is_there else "New"
+	return studio.folder_name(&g_file) if g_file_is_there else ui.phrase_text(&g_imported) if g_imported.count > 0 else "New"
 }
 
 file_leave :: proc "contextless" () {
@@ -43,6 +44,7 @@ song_leave :: proc "contextless" () {
 	g_player = {} // no track is muted
 	g_place, g_row, g_track, g_field = 0, 0, 0, .Note
 	g_changed = false
+	g_imported = {}
 }
 
 // One of ours, so that there is something to hear
@@ -52,6 +54,10 @@ song_first :: proc "contextless" () {
 
 song_open :: proc "contextless" (file: app.Folder) {
 	file := file
+	if is_module(studio.folder_name(&file)) {
+		import_open(file)
+		return
+	}
 	if recordings_are_held() {
 		ipc.files_leave(&file.files)
 		return
@@ -185,7 +191,7 @@ recordings_save :: proc "contextless" () -> bool {
 }
 
 song_save_as :: proc "contextless" () {
-	if app.choose_save(file_name() if g_file_is_there else "my song" + ENDING, ENDING) {
+	if app.choose_save(file_name() if g_file_is_there else song_suggested(), ENDING) {
 		g_export_asked = false
 	}
 }
