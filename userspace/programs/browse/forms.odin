@@ -751,6 +751,9 @@ form_send :: proc "contextless" (form, by: html.Id) {
 		}
 		g_post_count = count
 		navigate(g_tab, address_text(&address), address_text(&referer), post = true)
+		if g_post_key == {} { // nobody asks for that page, so nobody would drop it either
+			post_drop()
+		}
 		return
 	}
 	// The query of the address goes: https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#submit-mutate-action
