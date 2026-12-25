@@ -19,13 +19,13 @@ Rows :: struct {
 
 g_import: sheet.Import
 
-// False with g_wrong if there is nothing to show.
-workbook_read :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64) -> bool {
+// An error if there is nothing to show, with a text about it.
+workbook_read :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64) -> (error: office.Error, text: string) {
 	m, b := &g_import, &d.flow
-	error := sheet.import_open(m, size, file_read, files, {office_take, office_drop})
+	error = sheet.import_open(m, size, file_read, files, {office_take, office_drop})
 	defer sheet.import_close(m)
 	if error != .None {
-		return wrong_set("Cannot open it: " if error == .Archive else "", office.error_text(m, error))
+		return error, office.error_text(m, error)
 	}
 	r := Rows{b = b, m = m, hour_24 = bool(ipc.window_preferences().hour_24)}
 	for one, i in m.sheets[:m.sheet_count] {
@@ -43,13 +43,14 @@ workbook_read :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64)
 		error = office.workbook_read(m, i, &r, cell_add)
 		block_end(b)
 		b.damaged += 1 if error != .None && error != .Stopped else 0
+		error = .None
 		loading_check()
 	}
 	b.next = {}
 	for count, extra in m.extras {
 		d.extras += {extra} if count > 0 else {}
 	}
-	return true
+	return .None, ""
 }
 
 @(private = "file")

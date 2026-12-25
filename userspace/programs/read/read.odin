@@ -1,6 +1,7 @@
 /*
-Shows a PDF, a Markdown file, a plain text or an EPUB book to read. It follows the file: a new version takes the place
-of the old one at the same place, so it can stand beside whatever writes it. It cannot change anything. Services 50
+Shows a PDF, a Markdown file, a plain text, an EPUB book or a file of an office program to read. It follows the
+file: a new version takes the place of the old one at the same place, so it can stand beside whatever writes it. It
+cannot change anything. Services 50
 Try: run --file /a.pdf read
 
   read.odin      the keys, the mouse, and following the file
@@ -12,8 +13,10 @@ Try: run --file /a.pdf read
   pages.odin     pages of a PDF: where they are, and their letters
   tiles.odin     what is drawn of them
   flow.odin      lines of all others, made of the blocks of book.odin
+  word.odin      blocks of the texts of office programs
   table.odin     the columns of their tables
   type.odin      their letters
+  picture.odin   the pictures in them
   search.odin    the search, and what is selected
   tally.odin     how many matches there are
   state.odin     where each document was left

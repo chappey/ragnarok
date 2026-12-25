@@ -18,7 +18,7 @@ BLOCKS_MOST  :: 256 * 1024
 SPANS_MOST   :: 256 * 1024
 OUTLINE_MOST :: 4096
 TITLE_BYTES  :: 256 * 1024 // of the outline of a PDF
-PIECES_MOST  :: 8
+PIECES_MOST  :: 8 + STORES_MOST
 
 // What we may take of the 128 MiB of a program: the rest is for what is not counted here.
 MEMORY_MOST :: 112 << 20
@@ -132,8 +132,7 @@ document_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, path, name
 		if !book_take(d, TEXT_BYTES) {
 			return false
 		}
-		d.is_workbook = true
-		workbook_read(d, files, size) or_return
+		office_load(d, files, size, name) or_return
 	case fmt.ends_fold(name, ".epub"), xml.begins(head, "PK\x03\x04"):
 		d.mark = size * 0x9E37_79B9_7F4A_7C15 ~ u64(modified)
 		if !book_take(d, TEXT_BYTES) {

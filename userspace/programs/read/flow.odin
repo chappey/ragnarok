@@ -34,13 +34,16 @@ Flow :: struct {
 	height:      int, // of all of them
 	tables:      [TABLES_MOST]Table,
 	table_count: int,
+	pictures:    [PICTURES_MOST]Picture,
+	picture_count: int,
+	fitted:      Fitted,
 }
 
 Line :: struct {
 	block:      int,
 	first, end: int, // of the text
 	height:     int,
-	kind:       enum u8 {Text, Gap, Rule},
+	kind:       enum u8 {Text, Gap, Rule, Picture},
 	is_first:   bool, // of its block
 }
 
@@ -48,7 +51,7 @@ type_of :: proc "contextless" (block: ^Block) -> Type_Name {
 	switch block.kind {
 	case .Heading:              return .Title if block.level == 1 else .Section if block.level == 2 else .Part
 	case .Code, .Row:           return .Code
-	case .Paragraph, .Rule:
+	case .Paragraph, .Rule, .Picture:
 	}
 	return .Body
 }
@@ -194,7 +197,12 @@ line_next :: proc "contextless" (f: ^Flow, w: ^Walk) -> (line: Line, ok: bool) {
 	line.first, line.end, line.is_first = int(w.at), int(w.at), w.at == block.first
 	line.height = line_height(type_of(block))
 	next := int(block.end)
-	if line.kind = .Rule; block.kind != .Rule {
+	#partial switch block.kind {
+	case .Rule: line.kind = .Rule
+	case .Picture:
+		line.kind, line.end = .Picture, next
+		line.height = picture_size(f, block).y + 2 * PICTURE_PAD
+	case:
 		line.kind = .Text
 		room := f.width - left_of(block, f.width) - (0 if line.is_first else hang_of(block, f.width))
 		line.end, next = line_wrap(f, block, int(w.at), room)
@@ -284,8 +292,8 @@ flow_find :: proc "contextless" (f: ^Flow, block, at: int) -> Step {
 	}
 }
 
-// The byte of the text nearest to a place of the page.
-flow_hit :: proc "contextless" (f: ^Flow, x, y: int) -> int {
+// The byte of the text nearest to a place of the page. If it has to be `exact`, the letter that is there, or -1.
+flow_hit :: proc "contextless" (f: ^Flow, x, y: int, exact := false) -> int {
 	s := flow_seek(f, clamp(y, 0, max(f.height - 1, 0)))
 	line, ok := line_next(f, &s.walk)
 	if !ok {
@@ -293,35 +301,39 @@ flow_hit :: proc "contextless" (f: ^Flow, x, y: int) -> int {
 	}
 	block := &f.blocks[line.block]
 	if line.kind != .Text {
-		return int(block.first)
+		return -1 if exact else int(block.first)
 	}
 	pen := pen_open(f, block, line.first)
 	pen_x := (left_of(block, f.width) + (0 if line.is_first else hang_of(block, f.width))) * 64
+	if exact && (x * 64 < pen_x || y < 0 || y >= f.height) {
+		return -1
+	}
 	for at := line.first; at < line.end; {
 		first := at
 		_, _, width := pen_next(&pen, &at)
-		if pen_x + width / 2 > x * 64 {
+		if pen_x + (width if exact else width / 2) > x * 64 {
 			return first
 		}
 		pen_x += width
 	}
-	return line.end
+	return -1 if exact else line.end
 }
 
 // Draws the lines that are in sight. `x` and `y` are where the page has its corner.
-flow_draw :: proc "contextless" (f: ^Flow, to: draw.Surface, x, y: int) {
-	clip := to.clip
+flow_draw :: proc "contextless" (d: ^Document, to: draw.Surface, x, y: int) {
+	f, clip := &d.flow, to.clip
 	marks_begin()
 	s := flow_seek(f, max(clip.y - y, 0))
 	for at := y + s.y; at < clip.y + clip.h; {
 		line := line_next(f, &s.walk) or_break
-		line_draw(f, to, line, x, at)
+		line_draw(d, to, line, x, at)
 		at += line.height
 	}
 }
 
 @(private = "file")
-line_draw :: proc "contextless" (f: ^Flow, to: draw.Surface, line: Line, page_x, y: int) {
+line_draw :: proc "contextless" (d: ^Document, to: draw.Surface, line: Line, page_x, y: int) {
+	f := &d.flow
 	block := &f.blocks[line.block]
 	left := left_of(block, f.width)
 	bars := block.bars
@@ -340,10 +352,13 @@ line_draw :: proc "contextless" (f: ^Flow, to: draw.Surface, line: Line, page_x,
 	case .Rule:
 		draw.fill(to, {x + room / 4, y + line.height / 2, room / 2, theme.BORDER_SIZE}, theme.BORDER_HI)
 		return
+	case .Picture:
+		picture_draw(d, to, block, x, y + PICTURE_PAD, g_found.unit >= 0 && g_found.at >= line.first && g_found.at < line.end)
+		return
 	case .Text:
 	}
 	pen_y := y + leading_of(name) / 2 + g_type[name].ascent
-	if line.is_first && block.number != 0 {
+	if line.is_first && (block.number != 0 || block.marker_count > 0) {
 		marker_draw(to, block, x, pen_y)
 	}
 	base := theme.BG
@@ -395,12 +410,15 @@ line_draw :: proc "contextless" (f: ^Flow, to: draw.Surface, line: Line, page_x,
 @(private = "file")
 marker_draw :: proc "contextless" (to: draw.Surface, block: ^Block, x, y: int) {
 	digits: [20]u8
-	text := "•" if block.left <= 3 else "◦"
-	if block.number != BULLET {
-		text = fmt.format_u64(&digits, u64(block.number))
+	text, has_dot := "•" if block.left <= 3 else "◦", false
+	switch block.number {
+	case 0: text = string(block.marker[:block.marker_count])
+	case BULLET:
+	case:
+		text, has_dot = fmt.format_u64(&digits, u64(block.number)), true
 	}
 	width := char_width(.Body, ' ', false)
-	if block.number != BULLET {
+	if has_dot {
 		width += char_width(.Body, '.', false)
 	}
 	for at := 0; at < len(text); {
@@ -412,7 +430,7 @@ marker_draw :: proc "contextless" (to: draw.Surface, block: ^Block, x, y: int) {
 		char_put(to, .Body, pen >> 6, y, char, theme.ACCENT, theme.BG, false, false)
 		pen += char_width(.Body, char, false)
 	}
-	if block.number != BULLET {
+	if has_dot {
 		char_put(to, .Body, pen >> 6, y, '.', theme.ACCENT, theme.BG, false, false)
 	}
 }

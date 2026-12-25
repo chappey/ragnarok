@@ -140,6 +140,9 @@ paged_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64) ->
 }
 
 target_place :: proc "contextless" (t: pdf.Target) -> Place {
+	if document().form == .Lines { // it is a byte of the text there
+		return {block_of(&document().flow, t.page), t.page, 0}
+	}
 	return {t.page, 0, max(t.y - 8, 0) if t.has_y else 0}
 }
 
@@ -457,8 +460,11 @@ pages_hit :: proc "contextless" (at: [2]int) -> Caret {
 // The link at a point of the window. Only for pages whose links are known.
 link_at :: proc "contextless" (at: [2]int) -> (target: pdf.Target, uri: string, ok: bool) {
 	d := document()
-	if d.form != .Pages || !draw.contains(g_area, at) {
+	if d.form == .None || !draw.contains(g_area, at) {
 		return
+	}
+	if d.form == .Lines {
+		return book_link_at(d, at)
 	}
 	p := &d.paged
 	page := page_under(p, at)

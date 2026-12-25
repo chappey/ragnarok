@@ -49,7 +49,7 @@ picker_read :: proc "contextless" () {
 		c := files.channel
 		name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
 		is_known := false
-		for ending in ([9]string{".pdf", ".md", ".markdown", ".txt", ".epub", ".xlsx", ".xlsm", ".log", ".ini"}) {
+		for ending in ([11]string{".pdf", ".md", ".markdown", ".txt", ".epub", ".docx", ".docm", ".xlsx", ".xlsm", ".log", ".ini"}) {
 			is_known ||= fmt.ends_fold(name, ending)
 		}
 		if c.is_directory || !is_known || len(name) > ui.FIELD_BYTES {
@@ -88,7 +88,7 @@ picker_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> bool {
 	ui.label(c, ui.status_bar(c, &area), "Enter read it  q quit" if g_picker.count > 0 else "q quit", theme.MUTED_HI)
 	inside := ui.panel(c, area)
 	if g_picker.count == 0 {
-		ui.label(c, ui.line_take(c, &inside), "Put PDF, Markdown, text, EPUB, and .xlsx files into the folder documents", theme.MUTED_HI)
+		ui.label(c, ui.line_take(c, &inside), "Put PDF, Markdown, text, EPUB, .docx, and .xlsx files into the folder documents", theme.MUTED_HI)
 		return false
 	}
 	rows, click := ui.list(c, inside, &g_picker)

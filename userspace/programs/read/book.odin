@@ -1,6 +1,6 @@
 /*
-A text of any kind as blocks, such as paragraphs, headings and code: plain text, Markdown and EPUB books all become
-this, and nothing behind it knows which it was. All text is in one piece of memory of the caller. Services 50
+A text of any kind as blocks, such as paragraphs, headings and code: plain text, Markdown, EPUB books and office files all
+become this, and nothing behind it knows which it was. All text is in one piece of memory of the caller. Services 50
 */
 package read
 
@@ -17,6 +17,7 @@ Kind :: enum u8 {
 	Code,
 	Row, // of a table
 	Rule, // has no text
+	Picture, // `number` is which. Its text is what it is called, and is not seen
 }
 
 Block :: struct {
@@ -25,6 +26,8 @@ Block :: struct {
 	bars:             u32, // the columns that have a bar, for what is quoted
 	kind:             Kind,
 	level:            u8, // of a heading, from 1
+	marker_count:     u8, // of `marker`, which stands in front in place of a number, such as "a)"
+	marker:           [8]u8,
 	left:             u8, // columns
 	gap:              u8, // empty lines in front
 	opens_chapter:    bool, // which has no heading
@@ -50,6 +53,10 @@ Book :: struct {
 	is_cut:       bool, // there was more than has room
 	missing:      int, // chapters that are not there or cannot be read
 	damaged:      int, // chapters that may not be whole
+	links:        []Link, // that can be followed. Only for some kinds of files
+	link_count:   int,
+	addresses:    []u8,
+	address_count: int,
 
 	// While it is made
 	next:         Block, // what the next block will be, once it has a character
@@ -89,7 +96,7 @@ block_begin :: proc "contextless" (b: ^Book) -> bool {
 	block.gap = b.gap if b.block_count > 0 else 0
 	b.blocks[b.block_count] = block
 	b.block_count += 1
-	b.next.number = 0
+	b.next.number, b.next.marker_count = 0, 0
 	b.is_open, b.gap = true, 0
 	return true
 }

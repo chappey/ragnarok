@@ -25,7 +25,7 @@ samples_tree :: proc() -> []Node {
 	nodes[1] = {name = "samples", children = sample_files({
 		"rfc1149_avian_ip.pdf", "voluspa_edda.pdf", "tcpip_field_ref.pdf", "welcome.md", "handbook.epub", "welcome.html", "valknut.jpg", "valknut.gif", "samples.zip",
 		"before.txt", "after.txt", "changes.patch", "mandel.odin", "mandel.wasm", "pictures.rk", "worlds.json", "example.ini",
-		"raven_alpha.png", "valknut_alpha.webp", "arbo_wild_hunt.webp", "ragnarok.ico", "horn.wav", "havamal.txt.gz", "runes.csv",
+		"raven_alpha.png", "valknut_alpha.webp", "arbo_wild_hunt.webp", "ragnarok.ico", "horn.wav", "havamal.txt.gz", "runes.csv", "yule_plan.docx",
 	})}
 	nodes[2] = {name = "notes", children = sample_files({"quick_tour.md"})}
 	nodes[3] = {name = "calendar", children = sample_files({"events.txt"})}

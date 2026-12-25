@@ -3,7 +3,6 @@ package read
 import "lib:app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:office"
 import "lib:pdf"
 import "lib:theme"
 import "lib:ui"
@@ -80,7 +79,7 @@ view_draw :: proc "contextless" () {
 		if document().form == .Pages {
 			pages_draw(c.surface)
 		} else {
-			flow_draw(&document().flow, c.surface, book_x(), page_y(0))
+			flow_draw(document(), c.surface, book_x(), page_y(0))
 			if g_dark { // a book is as dark as the theme, so this makes it light
 				clip := c.surface.clip
 				for y in clip.y ..< clip.y + clip.h {
@@ -280,13 +279,11 @@ trouble_say :: proc "contextless" (note: ^ui.Phrase) {
 		ui.phrase_add(note, ". ")
 	}
 	ui.phrase_add(note, "Its macros never run. " if .Macros in d.extras else "")
+	ui.phrase_add(note, "Its changes are shown as accepted. " if .Changes in d.extras else "")
 	is_first := true
-	OTHERS := [?]struct {
-		extra: office.Extra,
-		name:  string,
-	}{{.Charts, "charts"}, {.Pictures, "pictures"}, {.Comments, "comments"}, {.Objects, "objects"}}
-	for other in OTHERS {
-		if other.extra in d.extras {
+	NAMES := EXTRA_NAMES
+	for other in NAMES {
+		if other.extra in d.extras && other.extra != .Headers { // nearly every text has those, so only its end says it
 			ui.phrase_add(note, "Not shown: " if is_first else ", ", other.name)
 			is_first = false
 		}

@@ -127,7 +127,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `scene` | Viewer for 3D models in OBJ and GLB files, with three scenes of its own | Wavefront OBJ and MTL, glTF 2.0 |
 | `gift` | A gift, to be opened on Christmas | |
 | `browse` | Web browser without scripts, with tabs, forms, bookmarks and downloads | HTML Living Standard, CSS, RFC 9110, RFC 6265 |
-| `read` | Reader for PDF, Markdown, text, and EPUB books, which follows changes of its file | ISO 32000-1, CommonMark 0.31.2, EPUB 3.3, XML 1.0 |
+| `read` | Reader for PDF, Markdown, text, EPUB books, and office files, which follows changes of its file | ISO 32000-1, CommonMark 0.31.2, EPUB 3.3, XML 1.0, ECMA-376 |
 | `paint` | Painting program with layers for PNG and JPEG pictures | PNG, JPEG |
 | `sheet` | Spreadsheet with formulas and charts, for CSV and a format of its own | RFC 4180 (CSV) |
 | `wallpaper`, `screenshot` | Isolated wallpaper renderer and screen capture writer | |

@@ -10,6 +10,7 @@ calls*, and one way for programs to talk to each other.
 | `voluspa_edda.pdf`                        | `read`    |
 | `rfc1149_avian_ip.pdf`                    | `read`    |
 | `tcpip_field_ref.pdf`                     | `read`    |
+| `yule_plan.docx`                          | `read`    |
 | `welcome.html`                            | `browse`  |
 | `arbo_wild_hunt.webp`, `ragnarok.ico`     | `view`    |
 | `raven_alpha.png`, `valknut_alpha.webp`   | `view`    |
