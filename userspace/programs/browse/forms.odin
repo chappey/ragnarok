@@ -790,7 +790,7 @@ control_act :: proc "contextless" (_: rawptr, node: html.Id, a: dom.Action) {
 	case .Send:     tell_control(node, {.Send})
 	case .Ask_Send: tell_control(a.other if a.other != 0 else node, {.Ask_Send})
 	case .Reset:    form_reset(node)
-	case .Report:   note_set(a.text)
+	case .Report:   flaw_show(node, a.text)
 	}
 }
 
@@ -817,10 +817,39 @@ form_enter :: proc "contextless" (node: html.Id) {
 	form_send(form, 0)
 }
 
+// Whether all that a form holds can be sent, or nobody minds. If not, the user has been told why.
+@(private = "file")
+form_checked :: proc "contextless" (form, by: ^html.Id) -> bool {
+	d := &g_page.d
+	if _, free := html.attr(d, form^, "novalidate"); free {
+		return true
+	}
+	if _, free := html.attr(d, by^, "formnovalidate"); by^ != 0 && free {
+		return true
+	}
+	if is_fine, asked := told_check(form, by); asked {
+		return is_fine
+	}
+	id, flaws := html.flawed_first(d, form^, control_sends, nil)
+	if id != 0 {
+		flaw_show(id, html.flaw_text(d, id, flaws))
+	}
+	return id == 0
+}
+
+@(private = "file")
+flaw_show :: proc "contextless" (node: html.Id, text: string) {
+	if takes_keys(node) {
+		focus_set(node, true)
+		focus_reveal()
+	}
+	note_set(text)
+}
+
 // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm
 form_send :: proc "contextless" (form, by: html.Id, asks := true) {
 	form, by := form, by
-	if form == 0 || asks && !told_submit(&form, &by) {
+	if form == 0 || asks && (!form_checked(&form, &by) || !told_submit(&form, &by)) {
 		return
 	}
 	d := &g_page.d

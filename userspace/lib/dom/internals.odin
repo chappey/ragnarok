@@ -14,19 +14,13 @@ All of it is one record, which the object of the element holds where no script s
 A control hears of its form and of `disabled` when the native that changed them is over, and once if they changed several
 times in it.
 
-Left out: files in what an element holds, what the browser would bring back later (`formStateRestoreCallback`), and what
-`setValidity` says about `:valid`. The ARIA properties can be set, and nothing reads them.
+Left out: files in what an element holds, and what the browser would bring back later (`formStateRestoreCallback`). The ARIA
+properties can be set, and nothing reads them.
 */
 
 // Of the record of an element
 @(private)
 I_ELEMENT, I_GIVEN, I_HOLDS, I_FLAWS, I_MESSAGE, I_VALIDITY, I_STATES, I_FORM, I_OFF :: 0, 1, 2, 3, 4, 5, 6, 7, 8
-
-@(private)
-FLAWS := [?]string {
-	"valueMissing", "typeMismatch", "patternMismatch", "tooLong", "tooShort", "rangeUnderflow", "rangeOverflow", "stepMismatch", "badInput",
-	"customError",
-}
 
 @(private)
 Internals_Get :: enum i32 {
@@ -44,13 +38,6 @@ INTERNALS_ROWS := [?]js.Accessor_Row {
 	{"shadowRoot", internals_get, nil, i32(Internals_Get.Root)}, {"states", internals_get, nil, i32(Internals_Get.States)},
 	{"validationMessage", internals_get, nil, i32(Internals_Get.Message)}, {"validity", internals_get, nil, i32(Internals_Get.Validity)},
 	{"willValidate", internals_get, nil, i32(Internals_Get.Will)},
-}
-@(private)
-VALIDITY_ROWS := [?]js.Accessor_Row {
-	{"valueMissing", validity_get, nil, 0}, {"typeMismatch", validity_get, nil, 1}, {"patternMismatch", validity_get, nil, 2},
-	{"tooLong", validity_get, nil, 3}, {"tooShort", validity_get, nil, 4}, {"rangeUnderflow", validity_get, nil, 5},
-	{"rangeOverflow", validity_get, nil, 6}, {"stepMismatch", validity_get, nil, 7}, {"badInput", validity_get, nil, 8},
-	{"customError", validity_get, nil, 9}, {"valid", validity_get, nil, -1},
 }
 @(private)
 STATES_METHODS := [?]js.Method {
@@ -74,7 +61,7 @@ def_now :: proc "contextless" (d: ^Dom, id: Id) -> int {
 	return 0
 }
 
-@(private = "file")
+@(private)
 record_find :: proc "contextless" (d: ^Dom, id: Id) -> ^js.Host {
 	h := d.wrappers[id]
 	if h == nil || d.hidden == js.UNDEFINED {
@@ -85,7 +72,7 @@ record_find :: proc "contextless" (d: ^Dom, id: Id) -> ^js.Host {
 	return record
 }
 
-@(private = "file")
+@(private)
 record_for :: proc "contextless" (d: ^Dom, id: Id) -> (h: ^js.Host, ok: bool) {
 	if h = record_find(d, id); h != nil {
 		return h, true
@@ -144,13 +131,8 @@ internals_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		return wrap(d, html.form_of(doc(d), id))
 	case .Labels:  return list_of(d, slot(h, I_ELEMENT)^, .Labels)
 	case .Message: return slot(h, I_MESSAGE)^, true
-	case .Will:    return js.bool_value(will_validate(d, id)), true
-	case .Validity:
-		if slot(h, I_VALIDITY)^ == js.UNDEFINED {
-			made := record_new(d, .Validity_State, .Validity, &RECORD_CLASS, js.object_value(h)) or_return
-			slot(h, I_VALIDITY)^ = js.object_value(made)
-		}
-		return slot(h, I_VALIDITY)^, true
+	case .Will:    return js.bool_value(html.is_checked_for_flaws(doc(d), id)), true
+	case .Validity: return validity_of(d, id)
 	case .States:
 		if slot(h, I_STATES)^ == js.UNDEFINED {
 			proto := proto_of(d, .Custom_State_Set) or_return
@@ -241,27 +223,7 @@ field_sends :: proc "contextless" (d: ^Dom, id: Id) -> (value: string, ok: bool)
 	return string(b.bytes[:b.length]), true
 }
 
-// -- Whether that is right --
-
-// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#candidate-for-constraint-validation
-@(private)
-will_validate :: proc "contextless" (d: ^Dom, id: Id) -> bool {
-	for up := doc(d).nodes[id].parent; up != 0; up = doc(d).nodes[up].parent {
-		if doc(d).nodes[up].tag == .Datalist {
-			return false
-		}
-	}
-	return !html.is_disabled(doc(d), id) && !has_attr(d, id, "readonly")
-}
-
-@(private)
-validity_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	which := js.as_int(vm.callee.data[0])
-	_, v := this_record(vm, this, .Validity) or_return
-	h, _ := js.as_host(slot(v, 0)^)
-	flaws := u32(js.as_int(slot(h, I_FLAWS)^))
-	return js.bool_value(flaws == 0 if which < 0 else flaws >> u32(which) & 1 == 1), true
-}
+// -- Whether that is right: the rest of it is in validity.odin --
 
 // https://html.spec.whatwg.org/multipage/custom-elements.html#dom-elementinternals-setvalidity
 @(private)
@@ -302,38 +264,23 @@ internals_set_validity :: proc "contextless" (vm: ^VM, this: Value, args: []Valu
 	}
 	slot(h, I_FLAWS)^ = js.int_value(i32(flaws))
 	slot(h, I_MESSAGE)^ = js.string_value(message) if flaws != 0 else vm.names[.Empty]
+	flaws_told(d, id)
 	return js.UNDEFINED, true
-}
-
-// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#check-validity-steps
-@(private = "file")
-is_right :: proc "contextless" (vm: ^VM, this: Value, says: bool) -> (result: Value, ok: bool) {
-	d, h, id := this_internals(vm, this, true) or_return
-	if js.as_int(slot(h, I_FLAWS)^) == 0 || !will_validate(d, id) {
-		return js.TRUE, true
-	}
-	type := text_value(vm, "invalid") or_return
-	js.keep(vm, type)
-	e := event_make(d, .Event, type, {.Ready, .Trusted, .Cancelable}) or_return
-	element, _ := js.as_host(slot(h, I_ELEMENT)^)
-	is_fine := dispatch(d, element, e) or_return
-	if is_fine && says {
-		id, _ = node_in(d, slot(h, I_ELEMENT)^)
-		act(d, id, {act = .Report, text = js.string_utf8(vm, js.as_string(slot(h, I_MESSAGE)^)) or_return})
-	}
-	return js.FALSE, true
 }
 
 @(private)
 internals_check :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return is_right(vm, this, false)
+	d, _, id := this_internals(vm, this, true) or_return
+	is_fine := control_check(d, id, false) or_return
+	return js.bool_value(is_fine), true
 }
 
 @(private)
 internals_report :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return is_right(vm, this, true)
+	d, _, id := this_internals(vm, this, true) or_return
+	is_fine := control_check(d, id, true) or_return
+	return js.bool_value(is_fine), true
 }
-
 // -- What a control is told --
 
 // Its form or whether it is disabled may be another than when it was told last.

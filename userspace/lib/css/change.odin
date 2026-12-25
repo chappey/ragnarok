@@ -444,6 +444,12 @@ part_reads :: proc "contextless" (c: ^Sheets, p: ^Part, what: ^Subject) -> bool 
 		case .Checked: return what.attr == "checked" || what.attr == "selected" || what.attr == "type" || what.attr == "value"
 		case .Placeholder_Shown: return what.attr == "placeholder" || what.attr == "value" || what.attr == "type"
 		case .Focus_Visible: return what.attr == "type"
+		case .Valid, .Invalid:
+			switch what.attr {
+			case "value", "type", "required", "disabled", "readonly", "min", "max", "step", "checked", "name", "form": return true
+			}
+		case .Required, .Optional: return what.attr == "required" || what.attr == "type"
+		case .Read_Write, .Read_Only: return what.attr == "readonly" || what.attr == "disabled" || what.attr == "type" || what.attr == "contenteditable"
 		}
 	}
 	return false

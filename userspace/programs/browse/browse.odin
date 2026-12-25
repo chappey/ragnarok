@@ -58,7 +58,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	if !page.open(g_page, &files, sifts = true) {
 		ipc.exit("The fonts of the system are missing")
 	}
-	g_page.pictures, g_page.values = picture_of, control_shows
+	g_page.pictures, g_page.values, g_page.sends = picture_of, control_shows, control_sends
 	resources_open()
 	tabs_open()
 	pictures_open()

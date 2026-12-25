@@ -70,7 +70,7 @@ page_open :: proc(with_ahem: bool) {
 		g_pages[i] = new(page.Page)
 		is_open := page.open(g_pages[i], &files, sifts = true)
 		assert(is_open, "a font cannot be read")
-		g_pages[i].pictures, g_pages[i].values = picture_of, value_of
+		g_pages[i].pictures, g_pages[i].values, g_pages[i].sends = picture_of, value_of, sent_of
 	}
 	g_page = g_pages[i]
 }
@@ -560,6 +560,32 @@ png_make :: proc(p: ^Pixels) -> []u8 {
 
 // -- Controls, as they are before anybody has touched them --
 
+// What it sends, where that is not what it shows
+sent_of :: proc "contextless" (_: rawptr, node: html.Id) -> (value: string, on: bool) {
+	d := &g_page.d
+	if html.control_of(d, node) == .Select {
+		if chosen := option_of(node); chosen != 0 {
+			if sent, named := html.attr(d, chosen, "value"); named {
+				return sent, true
+			}
+		}
+	}
+	return value_of(nil, node)
+}
+
+option_of :: proc "contextless" (list: html.Id) -> (chosen: html.Id) {
+	d := &g_page.d
+	first: html.Id
+	for id := html.following(d, list, list); id != 0; id = html.following(d, id, list) {
+		if d.nodes[id].tag == .Option {
+			_, is_chosen := html.attr(d, id, "selected")
+			first = id if first == 0 else first
+			chosen = id if is_chosen else chosen
+		}
+	}
+	return chosen if chosen != 0 else first
+}
+
 value_of :: proc "contextless" (_: rawptr, node: html.Id) -> (value: string, on: bool) {
 	context = g_context
 	d := &g_page.d
@@ -573,15 +599,8 @@ value_of :: proc "contextless" (_: rawptr, node: html.Id) -> (value: string, on:
 			value = html.text_of(d, d.nodes[text].text)
 		}
 	case .Select:
-		first, chosen: html.Id
-		for id := html.following(d, node, node); id != 0; id = html.following(d, id, node) {
-			if d.nodes[id].tag == .Option {
-				_, is_chosen := html.attr(d, id, "selected")
-				first = id if first == 0 else first
-				chosen = id if is_chosen else chosen
-			}
-		}
-		if chosen = chosen if chosen != 0 else first; chosen != 0 {
+		if chosen := option_of(node); chosen != 0 {
+			on = true
 			text := make([]u8, 256, context.temp_allocator)
 			value = string(text[:html.text_collect(d, chosen, text)])
 		}

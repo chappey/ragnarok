@@ -8,7 +8,7 @@ import "lib:page"
 What the controls of forms hold, which one has the keyboard, and what comes of a click. The program keeps all of that, as the
 user changes it too: `Hooks.sends` says what a control holds, and `Hooks.act` changes it.
 https://html.spec.whatwg.org/multipage/input.html https://html.spec.whatwg.org/multipage/interaction.html#focus-management-apis
-Left out: files, checks of what was typed (`checkValidity`), numbers and dates as such, and more than one choice of a <select>.
+Left out: files, numbers and dates as such, and more than one choice of a <select>.
 */
 
 Act :: enum u8 {

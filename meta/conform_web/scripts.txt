@@ -1729,8 +1729,8 @@ shadow-dom/untriaged/shadow-trees/upper-boundary-encapsulation/
 2/2 selectors-api-001.html
 2/2 selectors-api-002.html
 4/4 shadow-root-001.html
-1/2 test-005.html
-1/2 test-007.html
+2/2 test-005.html
+2/2 test-007.html
 14/14 test-009.html
 0/1 test-011.html
 1/1 window-named-properties-001.html

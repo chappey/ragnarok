@@ -2407,3 +2407,27 @@ regexp_match :: proc "contextless" (vm: ^VM, r: ^Regexp, text: ^String, start: i
 	}
 	return nil, false, burn(vm, x.steps >> 2 + 1)
 }
+
+// For the program around: whether a whole text fits an expression without flags, as `pattern` has it. One that is not valid
+// fits everything. https://html.spec.whatwg.org/multipage/input.html#compiled-pattern-regular-expression
+vm_fits :: proc "contextless" (vm: ^VM, source, text: ^String) -> (fits, ok: bool) {
+	flags := string_new(vm, "v")
+	(flags != nil) or_return
+	keep(vm, string_value(flags))
+	if regexp_mistake(vm, source, flags) != "" {
+		return true, vm.error == .None
+	}
+	whole := source
+	for part, i in ([2]string{"^(?:", ")$"}) {
+		s := string_new(vm, part)
+		(s != nil) or_return
+		keep(vm, string_value(s))
+		whole = string_join(vm, s if i == 0 else whole, whole if i == 0 else s)
+		(whole != nil) or_return
+		keep(vm, string_value(whole))
+	}
+	r := regexp_new(vm, whole, flags, vm.protos[.Regexp]) or_return
+	keep(vm, object_value(r))
+	_, fits = regexp_match(vm, r, text, 0, true) or_return
+	return fits, true
+}

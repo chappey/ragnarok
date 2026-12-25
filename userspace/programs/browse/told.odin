@@ -228,6 +228,20 @@ told_submit :: proc "contextless" (form, by: ^html.Id) -> bool {
 	return form^ != 0
 }
 
+// Whether what a form holds is right, which scripts hear of too. `asked` is false if there are none.
+told_check :: proc "contextless" (form, by: ^html.Id) -> (is_fine, asked: bool) {
+	if !is_on() {
+		return
+	}
+	d := &g_page.d
+	refs := [2]html.Ref{html.ref_of(d, form^), html.ref_of(d, by^) if by^ != 0 else {}}
+	run_begin()
+	is_fine = dom.form_ask(g_scripts.dom, form^)
+	form^ = html.find(d, refs[0])
+	by^ = html.find(d, refs[1]) if refs[1] != {} else 0
+	return is_fine && form^ != 0, true
+}
+
 // Follows a link whose address is a script. False if it is none, or if no script runs here.
 told_link :: proc "contextless" (href: string) -> bool {
 	copied: Address

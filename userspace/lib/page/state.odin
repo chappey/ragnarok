@@ -62,6 +62,25 @@ is_state :: proc "contextless" (user_ptr: rawptr, id: Id, state: css.State) -> b
 		}
 		return value == ""
 	case .Defined: return p.is_defined == nil || p.is_defined(p.defined_user_ptr, id) // without scripts nothing waits for one
+	case .Valid, .Invalid: // without a look at `pattern`, which only scripts can ask about
+		if !html.is_checked_for_flaws(&p.d, id) {
+			return false
+		}
+		flaws, _ := html.flaws_of(&p.d, id, p.sends if p.sends != nil else p.values, p.user_ptr)
+		return (flaws != {} || p.has_flaw != nil && p.has_flaw(p.defined_user_ptr, id)) == (state == .Invalid)
+	case .Required: return html.is_required(&p.d, id)
+	case .Optional: // https://html.spec.whatwg.org/multipage/semantics-other.html#selector-optional
+		#partial switch p.d.nodes[id].tag {
+		case .Input, .Select, .Textarea: return p.d.nodes[id].space == .None && !html.is_required(&p.d, id)
+		}
+	case .Read_Write, .Read_Only: // https://html.spec.whatwg.org/multipage/semantics-other.html#selector-read-write
+		_, fixed := html.attr(&p.d, id, "readonly")
+		can_write := html.takes_readonly(&p.d, id) && html.control_of(&p.d, id) != .Custom && !fixed && !html.is_disabled(&p.d, id)
+		if !can_write {
+			edits, has := html.attr(&p.d, id, "contenteditable")
+			can_write = has && !html.same(edits, "false")
+		}
+		return can_write == (state == .Read_Write)
 	case .Custom: // see has_state
 	}
 	return false
@@ -106,13 +125,19 @@ point :: proc "contextless" (p: ^Page, to: Id, state: css.State) -> bool {
 // Something was typed into a control, or it was switched on or off. True as in `point`.
 value_changed :: proc "contextless" (p: ^Page, id: Id) -> bool {
 	ids := [1]Id{id}
-	return css.states_changed(&p.c, ids[:], {.Checked, .Placeholder_Shown})
+	return css.states_changed(&p.c, ids[:], {.Checked, .Placeholder_Shown, .Valid, .Invalid})
 }
 
 // A script has made a class for this element.
 defined_changed :: proc "contextless" (p: ^Page, id: Id) -> bool {
 	ids := [1]Id{id}
 	return css.states_changed(&p.c, ids[:], {.Defined})
+}
+
+// It says something else about what the element holds.
+validity_changed :: proc "contextless" (p: ^Page, id: Id) -> bool {
+	ids := [1]Id{id}
+	return css.states_changed(&p.c, ids[:], {.Valid, .Invalid})
 }
 
 // It gave the element another state, or took one away.

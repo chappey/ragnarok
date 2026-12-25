@@ -170,6 +170,7 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 	clear(&wanted)
 	clear(&calls)
 	page.load(the_page, transmute([]u8)text, scripts = true)
+	the_page.sends = control_holds
 	is_open := dom.open(the_dom, the_page, memory[:size], "https://example.com:8080/a/b.html?q=1#here", hooks, seed)
 	assert(is_open)
 	the_dom.vm.console = log
@@ -1401,6 +1402,10 @@ control_holds :: proc "contextless" (user_ptr: rawptr, id: html.Id) -> (value: s
 		_, ok = html.attr(&the_page.d, id, "checked")
 		return value, k.on if k.is_set else ok
 	}
+	if kind == .Select {
+		value, _ = html.attr(&the_page.d, chosen, "value")
+		return value, chosen != 0
+	}
 	if k.is_set {
 		return string(k.text[:k.count]), true
 	}
@@ -1445,6 +1450,28 @@ dom_has_internals :: proc(t: ^testing.T) {
 	says(t, run(`customElements.define('x-n', class extends HTMLElement { static disabledFeatures = ['internals', 'shadow'] }); for (let f of ['attachInternals', 'attachShadow']) try { document.createElement('x-n')[f]({mode: 'open'}) } catch (e) { console.log(e.name) }
 		customElements.define('x-o', class extends HTMLElement { constructor() { super(); this.i = this.attachInternals() } }); let o = document.createElement('x-o'); console.log(o.i.states.size); try { o.i.setFormValue('') } catch (e) { console.log(e.name) }`),
 		"NotSupportedError;NotSupportedError;0;NotSupportedError;")
+}
+@(test)
+dom_checks_forms :: proc(t: ^testing.T) {
+	kept, chosen, logs_acts = {}, 0, true
+	defer logs_acts = false
+	open(`<!DOCTYPE html><style>input { width: 10px } input:invalid { width: 20px } input:required:valid { width: 30px }</style><body><form id=f><input id=a required><input id=m type=email><input id=n type=number min=2 max=9 step=2><input id=p pattern="[a-z]+|\d"><input id=c type=checkbox required checked><input type=radio name=r id=r1><input type=radio name=r id=r2 required><select id=s required><option value=''>Pick<option value=1>One</select><button id=b>Go</button><input id=h type=hidden required></form>`)
+	read()
+	says(t, run(`let on = x => Object.keys(ValidityState.prototype).filter(k => x.validity[k]).join(); let set = (x, v) => { x.value = v; return on(x) };
+		console.log(on(a), a.checkValidity(), a.willValidate, h.willValidate, b.willValidate, a.validationMessage !== '', set(a, ' '), a.validity === a.validity, a.validationMessage === '')`),
+		"valueMissing false true false true true valid true true;")
+	says(t, run(`console.log(['', 'x', 'a@b', 'a@b.c', 'a@-b', 'a@b.', 'é@b'].map(v => set(m, v)).join(' '))`),
+		"valid typeMismatch valid valid typeMismatch typeMismatch typeMismatch;")
+	says(t, run(`console.log(['', '1', '3', '4', '10', '4.5', '1e1', 'x'].map(v => set(n, v)).join(' ')); n.min = '0'; n.step = '0.1'; console.log(set(n, '0.3'), set(n, '0.35')); n.step = 'any'; console.log(set(n, '0.35'))`),
+		"valid rangeUnderflow,stepMismatch stepMismatch valid rangeOverflow stepMismatch rangeOverflow badInput;valid stepMismatch;valid;")
+	says(t, run(`console.log(['', 'abc', '7', 'a7', '77'].map(v => set(p, v)).join(' ')); p.pattern = '('; console.log(on(p)); p.value = ''`), "valid valid valid patternMismatch patternMismatch;valid;")
+	says(t, run(`console.log(on(c), on(r1), on(r2), on(s)); c.checked = false; r1.checked = true; s.value = '1'; console.log(on(c), on(r1), on(r2), on(s)); c.checked = true`),
+		"valid valueMissing valueMissing valueMissing;valueMissing valid valid valid;")
+	says(t, run(`m.value = ''; let w = () => [a, m].map(x => getComputedStyle(x).width).join(); console.log(w()); m.setCustomValidity('Taken'); console.log(w(), on(m), m.validationMessage, f.checkValidity()); m.oninvalid = e => console.log('m', e.cancelable); console.log(f.reportValidity()); m.oninvalid = e => e.preventDefault(); f.reportValidity(); m.setCustomValidity(''); console.log(w(), f.checkValidity())`),
+		"30px,10px;30px,20px customError Taken false;m true;Report Input 0 0;false;30px,10px true;")
+	says(t, run(`a.disabled = true; a.value = ''; console.log(a.checkValidity(), a.matches(':invalid'), a.matches(':read-only'), m.matches(':read-write'), m.matches(':optional')); a.disabled = false; console.log(document.querySelectorAll('input:invalid').length)`),
+		"true false true true true;1;")
+	testing.expect(t, !dom.form_ask(the_dom, html.named(&the_page.d, "f")))
 }
 @(test)
 dom_has_controls :: proc(t: ^testing.T) {

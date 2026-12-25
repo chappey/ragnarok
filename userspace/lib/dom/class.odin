@@ -246,6 +246,10 @@ rows_fill :: proc "contextless" (which: Interface, own: []js.Accessor_Row) {
 	case .Message_Port: row_add({"onmessage", handler_read, port_handler_write, i32(HANDLERS_USUAL + ONMESSAGE)})
 	case .Xhr_Target:   handlers_add("onabort", "onerror", "onload", "onloadend", "onloadstart", "onprogress", "ontimeout")
 	case .Xhr:          handlers_add("onreadystatechange")
+	case .Input, .Textarea, .Select, .Button, .Fieldset, .Output, .Object:
+		for row in CHECK_ROWS {
+			row_add(row)
+		}
 	}
 	classes[which].accessors = rows[from:row_count]
 }
@@ -293,9 +297,10 @@ classes_fill :: proc "contextless" () {
 		case .Input:    of(which, CARET_METHODS[:], INPUT_ROWS[:])
 		case .Textarea: of(which, CARET_METHODS[:], AREA_ROWS[:])
 		case .Label:    of(which, {}, LABEL_ROWS[:])
-		case .Button:   of(which, {}, OWNED_ROWS[:])
-		case .Fieldset: of(which, {}, FIELDSET_ROWS[:])
-		case .Select:   of(which, {}, SELECT_ROWS[:])
+		case .Button:   of(which, CHECK_METHODS[:], OWNED_ROWS[:])
+		case .Fieldset: of(which, CHECK_METHODS[:], FIELDSET_ROWS[:])
+		case .Object:   of(which, CHECK_METHODS[:], OWNED_ROWS[:1])
+		case .Select:   of(which, CHECK_METHODS[:], SELECT_ROWS[:])
 		case .Datalist: of(which, {}, DATALIST_ROWS[:])
 		case .Table:    of(which, {}, TABLE_ROWS[:])
 		case .Section:  of(which, {}, SECTION_ROWS[:])
@@ -303,7 +308,7 @@ classes_fill :: proc "contextless" () {
 		case .Slot:     of(which, SLOT_METHODS[:], {})
 		case .Template: of(which, {}, TEMPLATE_ROWS[:])
 		case .Option:   of(which, {}, OPTION_ROWS[:])
-		case .Output:   of(which, {}, OUTPUT_ROWS[:])
+		case .Output:   of(which, CHECK_METHODS[:], OUTPUT_ROWS[:])
 		case: of(which, {}, {})
 		}
 	}
@@ -621,7 +626,7 @@ SCRIPT_ROWS := [?]js.Accessor_Row{{"async", element_get, element_set, 3}, {"text
 @(private)
 FORM_ROWS := [?]js.Accessor_Row{{"elements", node_get_list, nil, i32(List.Controls)}}
 @(private)
-FORM_METHODS := [?]js.Method{{"requestSubmit", form_request_submit, 0}, {"reset", form_reset, 0}, {"submit", form_submit, 0}}
+FORM_METHODS := [?]js.Method{{"checkValidity", form_check_native, 0}, {"reportValidity", form_report_native, 0}, {"requestSubmit", form_request_submit, 0}, {"reset", form_reset, 0}, {"submit", form_submit, 0}}
 @(private)
 OWNED_ROWS := [?]js.Accessor_Row{{"form", control_get, nil, i32(Control_Get.Form)}, {"labels", control_get, nil, i32(Control_Get.Labels)}}
 @(private)
@@ -643,7 +648,10 @@ AREA_ROWS := [?]js.Accessor_Row {
 	{"type", control_get, nil, i32(Control_Get.Type)}, {"value", control_get, control_set, i32(Control_Get.Value)},
 }
 @(private)
-CARET_METHODS := [?]js.Method{{"select", control_select, 0}, {"setSelectionRange", control_select_range, 2}}
+CARET_METHODS := [?]js.Method {
+	{"checkValidity", control_check_native, 0}, {"reportValidity", control_report_native, 0}, {"select", control_select, 0},
+	{"setCustomValidity", control_set_custom, 1}, {"setSelectionRange", control_select_range, 2},
+}
 @(private)
 DATALIST_ROWS := [?]js.Accessor_Row{{"options", node_get_list, nil, i32(List.Options)}}
 @(private)
@@ -660,7 +668,9 @@ OPTION_ROWS := [?]js.Accessor_Row {
 	{"value", control_get, control_set, i32(Control_Get.Option_Value)},
 }
 @(private)
-OUTPUT_ROWS := [?]js.Accessor_Row{{"htmlFor", element_get_tokens, element_set_tokens, 4}}
+OUTPUT_ROWS := [?]js.Accessor_Row {
+	{"form", control_get, nil, i32(Control_Get.Form)}, {"htmlFor", element_get_tokens, element_set_tokens, 4}, {"labels", control_get, nil, i32(Control_Get.Labels)},
+}
 @(private)
 TABLE_ROWS := [?]js.Accessor_Row{{"rows", node_get_list, nil, i32(List.Rows)}, {"tBodies", node_get_list, nil, i32(List.Bodies)}}
 @(private)

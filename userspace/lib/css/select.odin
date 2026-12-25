@@ -67,6 +67,12 @@ State :: enum u8 {
 	Checked, // https://www.w3.org/TR/selectors-4/#checked
 	Placeholder_Shown,
 	Defined, // https://html.spec.whatwg.org/multipage/semantics-other.html#selector-defined
+	Valid, // https://www.w3.org/TR/selectors-4/#validity-pseudos
+	Invalid,
+	Required, // https://www.w3.org/TR/selectors-4/#opt-pseudos
+	Optional,
+	Read_Write, // https://www.w3.org/TR/selectors-4/#rw-pseudos
+	Read_Only,
 	Custom, // :state(), with the name in the value. https://html.spec.whatwg.org/multipage/semantics-other.html#selector-custom
 }
 
@@ -461,11 +467,16 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 		case html.same(name, "only-of-type"): p.kind, p.value = .Nth_Type, {1, 1}
 			p.offset = 1
 		case html.same(name, "target"),
-		     html.same(name, "indeterminate"), html.same(name, "invalid"), html.same(name, "autofill"),
+		     html.same(name, "indeterminate"), html.same(name, "autofill"),
 		     html.same(name, "fullscreen"), html.same(name, "modal"), html.same(name, "popover-open"): p.kind = .Never
 		case html.same(name, "scope"): p.kind = .Scope if c.scope != 0 else .Root
-		case html.same(name, "read-write"), html.same(name, "valid"), html.same(name, "required"), html.same(name, "optional"),
-		     html.same(name, "read-only"), html.same(name, "default"): p.kind = .Never
+		case html.same(name, "valid"):      p.kind, p.state = .State, .Valid
+		case html.same(name, "invalid"):    p.kind, p.state = .State, .Invalid
+		case html.same(name, "required"):   p.kind, p.state = .State, .Required
+		case html.same(name, "optional"):   p.kind, p.state = .State, .Optional
+		case html.same(name, "read-write"): p.kind, p.state = .State, .Read_Write
+		case html.same(name, "read-only"):  p.kind, p.state = .State, .Read_Only
+		case html.same(name, "default"): p.kind = .Never
 		case html.same(name, "host"): p.kind = .Host
 		case: return
 		}

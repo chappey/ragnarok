@@ -1,0 +1,22 @@
+# A form is only sent once what it asks for is there, also without scripts.
+key super+r
+wait window launcher
+type browse
+key enter
+wait window New tab
+key control+l
+type {home}/required.html
+key enter
+wait window Required
+shows The address is not yet
+click Send
+shows Fill in this field
+# The keyboard is in that field now
+type me
+key enter
+shows This is not an email address
+type @example.com
+shows The address is ready
+key enter
+# It was sent, and the same page came back with nothing in it
+shows The address is not yet
