@@ -20,6 +20,7 @@ ARCHIVE_BYTES :: 4 << 20 // our choice: of its list of files, as for unzip
 FOLDERS_TRIED :: 99 // our choice: for a name that is not taken
 TAR_NAME_AT   :: 14 // in a line of `tar t`, behind the size
 MEMORY_BYTES  :: ARCHIVE_BYTES + size_of([zip.ENTRIES_MOST]u32)
+NO_MEMORY     :: "There is not enough memory to look into it"
 
 g_archive: zip.Archive
 g_archive_memory: [^]u8 // nil: none is shown
@@ -46,7 +47,11 @@ archive_open :: proc "contextless" (path: string) {
 		return
 	}
 	size := f.channel.size
-	memory := ipc.memory_new(MEMORY_BYTES)
+	memory, short := ipc.memory_try(MEMORY_BYTES)
+	if short != .None {
+		message_set(NO_MEMORY)
+		return
+	}
 	about, error := zip.open(&g_archive, size, archive_read, f, memory[:ARCHIVE_BYTES])
 	if error != .None {
 		message_set("Cannot look into it: ", zip.error_text(error), ": " if about != "" else "", about)
@@ -68,6 +73,15 @@ archive_open :: proc "contextless" (path: string) {
 
 // Has `tar` list what is in it. That comes in unpack_follow.
 tar_open :: proc "contextless" (path: string) {
+	memory, short := ipc.memory_try(MEMORY_BYTES)
+	if short != .None {
+		message_set(NO_MEMORY)
+		return
+	}
+	runs := false
+	defer if !runs {
+		ipc.memory_free(memory, MEMORY_BYTES)
+	}
 	ipc.run_begin({.Pipes})
 	ipc.run_add("tools")
 	ipc.run_add("tar")
@@ -81,8 +95,9 @@ tar_open :: proc "contextless" (path: string) {
 		message_set(wrong)
 		return
 	}
+	runs = true
 	app.g_awaited = ipc.g_start.request.id
-	g_archive_memory = ipc.memory_new(MEMORY_BYTES)
+	g_archive_memory = memory
 	g_archive_rows = (^[zip.ENTRIES_MOST]u32)(g_archive_memory[ARCHIVE_BYTES:])
 	g_archive_name = name_of(picked_entry().name)
 	g_archive_list = {}
@@ -240,6 +255,7 @@ unpack_follow :: proc "contextless" () -> (new: bool) {
 		if g_unpack_lists {
 			if !g_unpack_stopped && !tar_lines_take(data) {
 				message_set("There is too much in it to list. The prompt can unpack it: tar x")
+				g_unpack_failed = true
 				unpack_stop()
 			}
 		} else {
@@ -262,7 +278,9 @@ unpack_follow :: proc "contextless" () -> (new: bool) {
 		g_archive_list = {count = g_archive.entries}
 		if failed || g_archive.entries == 0 {
 			archive_leave()
-			if !failed {
+			if g_unpack_stopped && !g_unpack_failed {
+				message_set("Stopped")
+			} else if !failed {
 				message_set("There is nothing in it")
 			}
 		}
@@ -311,7 +329,7 @@ archive_draw :: proc "contextless" (area: ^draw.Rect) {
 	head = {rows.area.x + theme.PADDING, head.y, max(rows.area.w - 2 * theme.PADDING, 0), head.h}
 	packed, size := archive_columns(&head)
 	ui.label(&g_ui, head, "In the archive", theme.MUTED_HI)
-	ui.label(&g_ui, packed, "Packed" if g_archive_text == 0 else "", theme.MUTED_HI, .Right)
+	ui.label(&g_ui, packed, "Packed" if g_archive_text == 0 && !g_unpack_lists else "", theme.MUTED_HI, .Right)
 	ui.label(&g_ui, size, "Size", theme.MUTED_HI, .Right)
 }
 
