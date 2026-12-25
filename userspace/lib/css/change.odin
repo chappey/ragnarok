@@ -299,10 +299,18 @@ elements_changed :: proc "contextless" (c: ^Sheets, ids: []Id, what: ^Subject) -
 		return false // all styles are still to be made
 	}
 	c.has_left = HAS_ALL_STEPS_MOST
+	sign := subject_sign(c, what)
+	if sign == 0 {
+		return c.marks.any
+	}
 	for id in ids {
 		found: Found
 		who := speaks_find(c, id)
+		c.work += c.selector_count >> 6
 		for number in 1 ..< u32(c.selector_count) {
+			if c.signs[number] & sign == 0 {
+				continue
+			}
 			s := &c.selectors[number]
 			if !s.top || s.pseudo == .Other || !speaks(c, &who, s) {
 				continue

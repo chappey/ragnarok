@@ -245,6 +245,10 @@ Sheets :: struct {
 	selectors:    []Selector,
 	selector_count: int,
 	parts:        []Part,
+	signs:        []u64, // what each selector speaks of, see sign.odin
+	sign_count:   int, // so many are made
+	sign_names:   [64]u64, // a bit for each name that any of them has, by its hash
+	sign_all:     bool, // one of them is too deep to look into
 	part_count:   int,
 	decls:        []Decl,
 	decl_count:   int,
@@ -430,6 +434,7 @@ keep :: proc "contextless" (c: ^Sheets, text: string) -> Span {
 empty :: proc "contextless" (c: ^Sheets, d: ^html.Document) {
 	c.d = d
 	c.used, c.selector_count, c.part_count = 1, 1, 0
+	c.sign_count, c.sign_names, c.sign_all = 1, {}, false
 	c.cut, c.is_made = false, false
 	c.local, c.root, c.host = 0, 0, 0
 }

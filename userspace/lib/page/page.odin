@@ -87,6 +87,7 @@ Memory :: struct {
 	sheets:    [SHEET_BYTES]u8,
 	selectors: [SELECTORS_MOST]css.Selector,
 	parts:     [PARTS_MOST]css.Part,
+	signs:     [SELECTORS_MOST]u64,
 	decls:     [DECLS_MOST]css.Decl,
 	names:     [css.SIFT_WORDS]u64,
 	restyled:  [3 * ((NODES_MOST + 63) / 64)]u64,
@@ -127,6 +128,7 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files, sifts := false) -> boo
 		}
 	}
 	css.marks_open(&p.c, p.restyled[:])
+	p.c.signs = p.memory.signs[:]
 	p.d.nodes, p.d.attrs, p.d.bytes = p.nodes[:], p.attrs[:], p.text[:]
 	if html.compact_bytes(&p.d) > size_of(p.group) {
 		return false
