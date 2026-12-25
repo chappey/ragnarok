@@ -414,6 +414,7 @@ keeping_connect :: proc "contextless" (number: int, folder: string, room := fals
 			return link_new(number, v.program, .Files, size_of(ipc.Fs_Channel), {volume = i, writable = true, room = room}, folder) != nil
 		}
 	}
+	g_start_error = .No_Volume
 	return false
 }
 

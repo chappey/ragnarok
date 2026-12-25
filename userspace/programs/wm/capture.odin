@@ -289,6 +289,11 @@ orders_look :: proc "contextless" (now: u64) {
 	}
 }
 
+// Whether `rec` or another program waits for `record` to start.
+order_waits :: proc "contextless" () -> bool {
+	return !g_order.is_out && g_order.until_us != 0 && g_order.recorder >= 0
+}
+
 order_send :: proc "contextless" (op: ipc.Record_Op, name: ipc.Record_Name) {
 	c := g_capture.shared
 	c.order, c.order_name = op, name

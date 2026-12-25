@@ -486,6 +486,10 @@ request_failed :: proc "contextless" (r: Request, error: ipc.Fs_Error) {
 	#partial switch r.op {
 	case .App:
 		g_scratch_until_us = 0 // no window comes for it
+		if ipc.App(r.id) == .Record && order_waits() {
+			order_end(fmt.bprintf(text[:], "record could not open: %s", ipc.start_error_text(error)), nil)
+			return
+		}
 		tell(ipc.app_names[ipc.App(r.id)], fmt.bprintf(text[:], "could not open: %s", ipc.start_error_text(error)), true)
 	case .Backdrop:      tell("wallpaper", fmt.bprintf(text[:], "could not open: %s", ipc.fs_error_text(error)), true)
 	case .Drop, .Choose:

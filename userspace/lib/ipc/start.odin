@@ -516,6 +516,7 @@ start_error_text :: proc "contextless" (error: Fs_Error) -> string {
 	case .Not_Found: return "its file is missing"
 	case .Broken:    return "its file is damaged, or no program"
 	case .Refused:   return "that is not allowed"
+	case .No_Volume: return "no disk can be written"
 	}
 	return "it was not possible"
 }

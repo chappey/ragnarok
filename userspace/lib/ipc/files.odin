@@ -38,7 +38,7 @@ Fs_Op :: enum u32 {
 
 Fs_Error :: enum u32 {
 	None,
-	No_Volume, // the partition holds no volume that the service reads
+	No_Volume, // the partition holds no volume that the service reads; from init: none can be written, for what needs one
 	Not_Found, // or, after Next, the end of the folder
 	Broken, // the disk failed or the volume is damaged
 	Refused, // nothing can be written there or have that name

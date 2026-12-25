@@ -15,7 +15,7 @@ g_key := #load("../../../build/lms.pub")
 
 g_boot: int // the volume of the system, or -1
 g_signed: []manifest.Entry // in memory of its own
-g_start_error: ipc.Fs_Error // why the last file_load, image_named, program_new or link_new has failed
+g_start_error: ipc.Fs_Error // why the last file_load, image_named, program_new, link_new or keeping_connect has failed
 g_looked_at: [ipc.PARTITIONS_MOST]u32 // the serial of each partition that was no use while we had no system
 
 // Whether the system is on this volume. Before anything is loaded from there.
