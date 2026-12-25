@@ -25,6 +25,7 @@ Partition_Doubt :: enum u32 {
 	None,
 	Backup,
 	Overlap,
+	Mbr,
 }
 
 Partition :: struct {
@@ -78,6 +79,12 @@ partitions_add :: proc "contextless" (disk: Disk) {
 		}
 		log.line("WARN" if ok else "INFO", "GPT: bad first table, using the backup only to read" if ok else "GPT: a disk has no usable table")
 	}
+	if ok && found > 0 && mbr_is_other(disk) {
+		for &p in g_found[:found] {
+			p.doubt = p.doubt if p.doubt == .Overlap else .Mbr
+		}
+		log.line("WARN", "GPT: the first block has another table, so the partitions are only read")
+	}
 	if skipped > 0 {
 		log.line("WARN", "GPT: skipped a partition outside its usable range")
 	}
@@ -96,6 +103,29 @@ partitions_add :: proc "contextless" (disk: Disk) {
 	if added < found {
 		log.line("WARN", "GPT: no room for all partitions")
 	}
+}
+
+@(private)
+MBR_ENTRIES_AT :: 446 // of 16 bytes, with the type at the fifth. Four, and then the signature
+@(private)
+MBR_PROTECTIVE :: u8(0xEE) // the type for "a GPT is here", as meta/image.odin writes it
+
+// Whether the first block has partitions of the older kind, and none that stands for the GPT. Then something gave the
+// disk a new table and left ours behind. That it counts more than the GPT is our choice. Drivers 5.6
+@(private)
+mbr_is_other :: proc "contextless" (disk: Disk) -> bool {
+	if !read(disk, 0, 1, &g_block) || g_block[510] != 0x55 || g_block[511] != 0xAA {
+		return false
+	}
+	any := false
+	for i in 0 ..< 4 {
+		type := g_block[MBR_ENTRIES_AT + i * 16 + 4]
+		if type == MBR_PROTECTIVE {
+			return false
+		}
+		any ||= type != 0
+	}
+	return any
 }
 
 // Marks those that share blocks with another one: a write to the one would change the other. Drivers 5.6

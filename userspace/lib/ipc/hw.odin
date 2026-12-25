@@ -405,6 +405,7 @@ Partition_Doubt :: enum u32 {
 	None,
 	Backup, // only the copy of the table at the end of the disk says that it is there
 	Overlap, // another one has some of the same blocks
+	Mbr, // the disk was given a table of the older kind later
 }
 
 // Why something is only read that could else be written; empty without a doubt.
@@ -413,6 +414,7 @@ partition_doubt_text :: proc "contextless" (doubt: Partition_Doubt) -> string {
 	case .None:
 	case .Backup:  return "the partition table is damaged"
 	case .Overlap: return "it overlaps another partition"
+	case .Mbr:     return "the disk has another partition table too"
 	}
 	return ""
 }
