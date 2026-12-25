@@ -19,7 +19,7 @@ INSTANT_METHODS := [?]Method {
 	{"since", instant_since, 1},
 	{"subtract", instant_subtract, 1},
 	{"toJSON", instant_to_json, 0},
-	{"toLocaleString", instant_to_json, 0},
+	{"toLocaleString", instant_to_locale_string, 0},
 	{"toString", instant_to_string, 0},
 	{"toZonedDateTimeISO", instant_to_zoned, 1},
 	{"until", instant_until, 1},
@@ -272,7 +272,6 @@ instant_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.instant.prototype.tojson
-// https://tc39.es/proposal-temporal/#sec-temporal.instant.prototype.tolocalestring
 @(private="file")
 instant_to_json :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	ns := this_instant(vm, this) or_return
@@ -285,4 +284,11 @@ instant_to_zoned :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	ns := this_instant(vm, this) or_return
 	zone := to_zone(vm, arg(args, 0)) or_return
 	return zoned_new(vm, ns, zone)
+}
+
+// https://tc39.es/proposal-temporal/#sup-temporal.instant.prototype.tolocalestring
+@(private="file")
+instant_to_locale_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	this_instant(vm, this) or_return
+	return temporal_locale_text(vm, this, args)
 }

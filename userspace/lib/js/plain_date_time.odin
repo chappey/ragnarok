@@ -11,7 +11,7 @@ METHODS := [?]Method {
 	{"since", since, 1},
 	{"subtract", subtract, 1},
 	{"toJSON", to_json, 0},
-	{"toLocaleString", to_json, 0},
+	{"toLocaleString", to_locale_string, 0},
 	{"toPlainDate", to_date, 0},
 	{"toPlainTime", to_time, 0},
 	{"toString", to_text, 0},
@@ -174,7 +174,6 @@ to_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 	return builder_done(&b)
 }
 
-// https://tc39.es/proposal-temporal/#sec-temporal.plaindatetime.prototype.tolocalestring
 // https://tc39.es/proposal-temporal/#sec-temporal.plaindatetime.prototype.tojson
 @(private="file")
 to_json :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
@@ -192,4 +191,11 @@ to_zoned_one :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	which := option_disambiguation(vm, arg(args, 1)) or_return
 	ns := zone_ns(vm, zone, t, which) or_return
 	return zoned_new(vm, ns, zone)
+}
+
+// https://tc39.es/proposal-temporal/#sup-temporal.plaindatetime.prototype.tolocalestring
+@(private="file")
+to_locale_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	this_plain(vm, this, .Plain_Date_Time) or_return
+	return temporal_locale_text(vm, this, args)
 }

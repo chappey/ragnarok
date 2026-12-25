@@ -122,3 +122,32 @@ js_intl_collator :: proc(t: ^testing.T) {
 	// Zeros that count for nothing, and a long text that is only looked at as far as it matters
 	prints(t, "console.log(new Intl.Collator('en', {numeric: true}).compare('0'.repeat(1e5) + '1', '1'), 'x'.repeat(1e5).localeCompare('x'.repeat(1e5) + '\\u00e9'))", "0 -1;")
 }
+
+@(test)
+js_intl_date_time_format :: proc(t: ^testing.T) {
+	FORMAT :: "var e = f => { try { return f() } catch (e) { return e.name } }, d = Date.UTC(2020, 11, 5, 18, 4, 5, 678), f = (o, v = d) => console.log(e(() => new Intl.DateTimeFormat('en', {timeZone: 'America/New_York', ...o}).format(v))); "
+	prints(t, FORMAT + "f(); for (var s of ['full', 'long', 'medium', 'short']) f({dateStyle: s, timeStyle: s}); f({dateStyle: 'full'}); f({timeStyle: 'short', hour12: false}); f({timeStyle: 'short', hourCycle: 'h11'}, d - 3600e3)",
+		"12/5/2020;Saturday, December 5, 2020 at 1:04:05 PM Eastern Standard Time;December 5, 2020 at 1:04:05 PM EST;Dec 5, 2020, 1:04:05 PM;12/5/20, 1:04 PM;Saturday, December 5, 2020;13:04;0:04 PM;")
+	prints(t, FORMAT + "f({weekday: 'short', month: 'short', day: 'numeric'}); f({year: 'numeric', month: 'long'}); f({month: '2-digit', day: '2-digit', year: 'numeric'}); f({era: 'long'}); f({hour: 'numeric', dayPeriod: 'long'}); f({minute: 'numeric', second: 'numeric', fractionalSecondDigits: 2}); f({hour: 'numeric', timeZoneName: 'longGeneric'}); f({calendar: 'iso8601'}); f({year: 'numeric', era: 'short'}, Date.UTC(-43, 2, 15)); f({}, NaN); f({}, 8.64e15 + 1); f({dateStyle: 'full', day: 'numeric'}); f({timeZone: 'Mars/Base'}); f({timeZone: '+05:30', timeStyle: 'long'})",
+		"Sat, Dec 5;December 2020;12/05/2020;12/5/2020 Anno Domini;1 in the afternoon;04:05.67;1 PM Eastern Time;2020-12-05;44 BC;RangeError;RangeError;TypeError;RangeError;11:34:05 PM GMT+5:30;")
+	prints(t, FORMAT + "f({timeZoneName: 'short', hour: 'numeric', timeZone: 'Europe/London'}, Date.UTC(2020, 6, 5)); f({timeZoneName: 'long', hour: 'numeric', timeZone: 'Europe/Berlin'}, Date.UTC(2020, 6, 5)); f({timeZoneName: 'longOffset', hour: 'numeric', timeZone: 'Asia/Tokyo'})",
+		"1 AM GMT+1;2 AM Central European Summer Time;3 AM GMT+09:00;")
+	prints(t, "var f = new Intl.DateTimeFormat('de-u-hc-h23', {timeStyle: 'short', timeZone: 'utc'}); console.log(f.format === f.format, f.format.length, String(f), Intl.DateTimeFormat() instanceof Intl.DateTimeFormat, JSON.stringify(f.resolvedOptions()), f.formatToParts(0).map(p => p.type + '=' + p.value).join('|'))",
+		"true 1 [object Intl.DateTimeFormat] true {\"locale\":\"en-US\",\"calendar\":\"gregory\",\"numberingSystem\":\"latn\",\"timeZone\":\"UTC\",\"hourCycle\":\"h12\",\"hour12\":true,\"timeStyle\":\"short\"} hour=12|literal=:|minute=00|literal= |dayPeriod=AM;")
+}
+
+@(test)
+js_intl_date_ranges :: proc(t: ^testing.T) {
+	prints(t, "var a = Date.UTC(2020, 0, 5, 9, 30), r = (o, ...b) => console.log(b.map(b => new Intl.DateTimeFormat('en', {timeZone: 'UTC', ...o}).formatRange(a, b)).join('; ')), h = 3600e3; r({dateStyle: 'medium'}, a, a + 72 * h, a + 1500 * h, a + 9000 * h); r({}, a + 72 * h); r({hour: 'numeric', minute: 'numeric'}, a + h, a + 4 * h, a + 24 * h); r({dateStyle: 'medium', timeStyle: 'short'}, a + h); console.log(new Intl.DateTimeFormat('en', {timeZone: 'UTC', month: 'short', day: 'numeric'}).formatRangeToParts(a, a + 72 * h).map(p => p.source[0] + ':' + p.value).join('|'))",
+		"Jan 5, 2020; Jan 5 \u2013 8, 2020; Jan 5 \u2013 Mar 7, 2020; Jan 5, 2020 \u2013 Jan 14, 2021;1/5/2020 \u2013 1/8/2020;9:30 \u2013 10:30 AM; 9:30 AM \u2013 1:30 PM; 1/5/2020, 9:30 AM \u2013 1/6/2020, 9:30 AM;Jan 5, 2020, 9:30 \u2013 10:30 AM;s:Jan|s: |s:5|s: \u2013 |e:8;")
+	prints(t, "var e = f => { try { return f() } catch (e) { return e.name } }, f = new Intl.DateTimeFormat('en'), P = Temporal.PlainDate; console.log(e(() => f.formatRange(0)), e(() => f.formatRange(0, NaN)), e(() => f.formatRange(new P(2020, 1, 1), 0)), f.formatRange(new P(2020, 1, 1), new P(2020, 1, 2)))",
+		"TypeError RangeError TypeError 1/1/2020 \u2013 1/2/2020;")
+}
+
+@(test)
+js_intl_dates_to_locale_string :: proc(t: ^testing.T) {
+	prints(t, "var d = new Date(2020, 11, 5, 13, 4, 5); console.log(d.toLocaleString(), '|', d.toLocaleDateString(), '|', d.toLocaleTimeString(), '|', d.toLocaleDateString('en', {month: 'long', day: 'numeric'}), '|', d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}), '|', d.toLocaleTimeString('en', {month: 'short'}), '|', new Date(NaN).toLocaleString()); try { d.toLocaleDateString('en', {timeStyle: 'short'}) } catch (e) { console.log(e.name) }",
+		"12/5/2020, 1:04:05 PM | 12/5/2020 | 1:04:05 PM | December 5 | 01:04 PM | Dec, 1:04:05 PM | Invalid Date;TypeError;")
+	prints(t, "var e = f => { try { return f() } catch (e) { return e.name } }, T = Temporal, d = new T.PlainDateTime(2020, 12, 5, 13, 4, 5); console.log([d, d.toPlainDate(), d.toPlainTime(), d.toZonedDateTime('Asia/Tokyo'), new T.PlainYearMonth(2020, 12), T.Instant.from('2020-12-05T13:04:05Z')].map(v => e(() => v.toLocaleString('en', v instanceof T.Instant ? {timeZone: 'UTC'} : {}))).join(' | '), e(() => d.toPlainTime().toLocaleString('en', {dateStyle: 'full'})), e(() => new Intl.DateTimeFormat().format(d.toZonedDateTime('UTC'))), d.toPlainDate().toLocaleString('en', {dateStyle: 'long'}), new T.PlainYearMonth(2020, 12).toLocaleString('en-u-ca-iso8601'))",
+		"12/5/2020, 1:04:05 PM | 12/5/2020 | 1:04:05 PM | 12/5/2020, 1:04:05 PM GMT+9 | RangeError | 12/5/2020, 1:04:05 PM TypeError TypeError December 5, 2020 2020-12;")
+}

@@ -9,7 +9,7 @@ Date: https://262.ecma-international.org/11.0/#sec-date-objects
 
 A date is a time value: milliseconds since 1970 in UTC, or NaN. What time it is and how far local time is from UTC, the
 host says: in `VM.clock`, and by `zone_set` or in `VM.utc_offset`. With a zone, each date has the offset that was right then;
-the other one is the same for all dates. The toLocale methods always write as in the United States, and ignore their arguments.
+the other one is the same for all dates. The toLocale methods ask Intl: see intl_date.odin.
 */
 
 @(private="file") MS_PER_DAY :: 86_400_000
@@ -155,7 +155,7 @@ time_of :: proc "contextless" (p: Parts) -> f64 {
 }
 
 // https://262.ecma-international.org/11.0/#sec-timeclip
-@(private="file")
+@(private)
 time_clip :: proc "contextless" (t: f64) -> f64 {
 	return math.trunc(t) + 0 if abs(t) <= TIME_MOST else math.NAN
 }
@@ -387,9 +387,9 @@ DATE_FORMS := [Date_Form]Method {
 	.Day         = {"toDateString", date_to_string, 0},
 	.Time        = {"toTimeString", date_to_string, 0},
 	.Utc         = {"toUTCString", date_to_string, 0},
-	.Locale      = {"toLocaleString", date_to_string, 0},
-	.Locale_Day  = {"toLocaleDateString", date_to_string, 0},
-	.Locale_Time = {"toLocaleTimeString", date_to_string, 0},
+	.Locale      = {"toLocaleString", date_to_locale_string, 0},
+	.Locale_Day  = {"toLocaleDateString", date_to_locale_string, 0},
+	.Locale_Time = {"toLocaleTimeString", date_to_locale_string, 0},
 }
 
 @(private="file")
@@ -462,25 +462,7 @@ date_text :: proc "contextless" (vm: ^VM, t: f64, form: Date_Form) -> (result: V
 		put_unit(&b, ' ')
 		put_clock(&b, p, p[.Hours], 2)
 		put_text(&b, " GMT")
-	case .Locale, .Locale_Day, .Locale_Time:
-		if form != .Locale_Time {
-			put_digits(&b, p[.Month] + 1, 1)
-			put_unit(&b, '/')
-			put_digits(&b, p[.Day], 1)
-			put_unit(&b, '/')
-			if p[.Year] < 0 {
-				put_unit(&b, '-')
-			}
-			put_digits(&b, p[.Year], 1)
-		}
-		if form == .Locale {
-			put_text(&b, ", ")
-		}
-		if form != .Locale_Day {
-			hours := int(p[.Hours])
-			put_clock(&b, p, f64((hours + 11) % 12 + 1), 1)
-			put_text(&b, " AM" if hours < 12 else " PM")
-		}
+	case .Locale, .Locale_Day, .Locale_Time: // They only come here if the date is invalid.
 	}
 	return builder_done(&b)
 }
@@ -490,6 +472,16 @@ date_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	form := Date_Form(as_int(vm.callee.data[0]))
 	_, t := this_date(vm, this) or_return
 	return date_text(vm, t, form)
+}
+
+@(private="file")
+date_to_locale_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	form := Date_Form(as_int(vm.callee.data[0]))
+	_, t := this_date(vm, this) or_return
+	if t != t {
+		return date_text(vm, t, form)
+	}
+	return date_locale_text(vm, t, args, .Any if form == .Locale else .Date if form == .Locale_Day else .Time)
 }
 
 // https://262.ecma-international.org/11.0/#sec-date.prototype.toisostring

@@ -33,12 +33,13 @@ intl_make :: proc "contextless" (vm: ^VM) -> (made: Value, ok: bool) {
 	number_format_setup(vm, o) or_return
 	plural_rules_setup(vm, o) or_return
 	collator_setup(vm, o) or_return
+	date_time_format_setup(vm, o) or_return
 	vm.names[.Intl] = object_value(o)
 	return object_value(o), true
 }
 
 @(private) INTL_FIRST :: Proto.Number_Format
-@(private) INTL_LAST  :: Proto.Collator
+@(private) INTL_LAST  :: Proto.Date_Time_Format
 
 @(private="file", rodata)
 INTL_METHODS := [?]Method{{"getCanonicalLocales", intl_canonical_locales, 1}}
@@ -613,6 +614,18 @@ option_is :: proc "contextless" (vm: ^VM, options: Value, name: string, texts: [
 	return which == 1, true
 }
 
+// Which of the texts an option is, from 1, or 0 if it is not there
+@(private)
+option_among :: proc "contextless" (vm: ^VM, options: Value, name: string, texts: []string) -> (which: int, ok: bool) {
+	v := option_get(vm, options, name) or_return
+	if v == UNDEFINED {
+		return 0, true
+	}
+	s := to_string(vm, v) or_return
+	which = text_index(string_value(s), texts) + 1
+	return which, which > 0 || throw_range(vm, "Invalid value for the option %s", name)
+}
+
 // A number that has to be within limits, or `usual` if there is none.
 // https://402.ecma-international.org/12.0/#sec-defaultnumberoption
 @(private)
@@ -717,6 +730,17 @@ Part_Kind :: enum u8 {
 	Exponent_Integer,
 	Nan,
 	Infinity,
+	Weekday, // from here on of dates
+	Era,
+	Year,
+	Month,
+	Day,
+	Day_Period,
+	Hour,
+	Minute,
+	Second,
+	Fractional_Second,
+	Zone_Name,
 }
 
 @(private="file", rodata)
@@ -725,6 +749,8 @@ PART_NAMES := [Part_Kind]string {
 	.Plus_Sign = "plusSign", .Approximately_Sign = "approximatelySign", .Percent_Sign = "percentSign", .Currency = "currency",
 	.Unit = "unit", .Compact = "compact", .Exponent_Separator = "exponentSeparator", .Exponent_Minus_Sign = "exponentMinusSign",
 	.Exponent_Integer = "exponentInteger", .Nan = "nan", .Infinity = "infinity",
+	.Weekday = "weekday", .Era = "era", .Year = "year", .Month = "month", .Day = "day", .Day_Period = "dayPeriod", .Hour = "hour",
+	.Minute = "minute", .Second = "second", .Fractional_Second = "fractionalSecond", .Zone_Name = "timeZoneName",
 }
 
 // Where a part of a range comes from

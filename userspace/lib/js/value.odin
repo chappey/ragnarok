@@ -200,6 +200,7 @@ Kind :: enum u8 {
 	Number_Format, // of Intl, from here on: intl_number.odin
 	Plural_Rules,
 	Collator,
+	Date_Time_Format,
 }
 
 Flag :: enum u16 {

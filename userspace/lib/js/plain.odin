@@ -151,7 +151,7 @@ plain_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 }
 
 // From 1 for a Monday to 7
-@(private="file")
+@(private)
 week_day :: proc "contextless" (d: Iso_Date) -> int {
 	days := date_days(d) + 3 // 1970 began with a Thursday
 	return days - math.floor_div(days, 7) * 7 + 1

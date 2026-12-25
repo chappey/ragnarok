@@ -24,7 +24,7 @@ METHODS := [?]Method {
 	{"subtract", subtract, 1},
 	{"toInstant", to_instant_one, 0},
 	{"toJSON", to_json, 0},
-	{"toLocaleString", to_json, 0},
+	{"toLocaleString", to_locale_string, 0},
 	{"toPlainDate", to_date, 0},
 	{"toPlainDateTime", to_date_time, 0},
 	{"toPlainTime", to_time, 0},
@@ -450,10 +450,16 @@ to_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 	return text_of(vm, ns, z.zone, shown, calendar, Zone_Shown(zone_shown), offset == 0)
 }
 
-// https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.tolocalestring
 // https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.tojson
 @(private="file")
 to_json :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	z := this_zoned(vm, this) or_return
 	return text_of(vm, z.ns, z.zone, DIGITS_AUTO)
+}
+
+// https://tc39.es/proposal-temporal/#sup-temporal.zoneddatetime.prototype.tolocalestring
+@(private="file")
+to_locale_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	this_zoned(vm, this) or_return
+	return temporal_locale_text(vm, this, args)
 }

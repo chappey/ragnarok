@@ -10,7 +10,7 @@ METHODS := [?]Method {
 	{"since", since, 1},
 	{"subtract", subtract, 1},
 	{"toJSON", to_json, 0},
-	{"toLocaleString", to_json, 0},
+	{"toLocaleString", to_locale_string, 0},
 	{"toPlainDate", to_date, 1},
 	{"toString", to_text, 0},
 	{"until", until, 1},
@@ -159,10 +159,16 @@ to_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 	return text_of(vm, t.date, shown)
 }
 
-// https://tc39.es/proposal-temporal/#sec-temporal.plainyearmonth.prototype.tolocalestring
 // https://tc39.es/proposal-temporal/#sec-temporal.plainyearmonth.prototype.tojson
 @(private="file")
 to_json :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	t := this_plain(vm, this, .Plain_Year_Month) or_return
 	return text_of(vm, t.date, .Auto)
+}
+
+// https://tc39.es/proposal-temporal/#sup-temporal.plainyearmonth.prototype.tolocalestring
+@(private="file")
+to_locale_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	this_plain(vm, this, .Plain_Year_Month) or_return
+	return temporal_locale_text(vm, this, args)
 }

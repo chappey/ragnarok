@@ -519,18 +519,69 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + harness/
 	assert-throws-same-realm.js
 	asyncHelpers-throwsAsync-same-realm.js
-- intl402/
-+ intl402/Array/prototype/toLocaleString/
 + intl402/BigInt/prototype/toLocaleString/
 	de-DE.js
 + intl402/Collator/
 	proto-from-ctor-realm.js
-	this-value-ignored.js
 	usage-de.js
 + intl402/Collator/prototype/resolvedOptions/
 	ignorePunctuation-default.js
 	resolved-collation-unicode-extensions-and-options.js
-+ intl402/Intl/
++ intl402/DateTimeFormat/
+	canonicalize-calendar.js
+	constructor-options-calendar-future-fallback.js
+	constructor-options-calendar-islamic-fallback.js
+	constructor-options-calendar-islamic-rgsa-ignored.js
+	proto-from-ctor-realm.js
+	timezone-case-insensitive.js
++ intl402/DateTimeFormat/prototype/format/
+	german-weekday-no-year.js
+	related-year-zh.js
+	temporal-objects-format-with-era.js
+	temporal-objects-no-time-clip-non-latin-numerals.js
+	temporal-objects-no-time-clip.js
+	temporal-objects-resolved-time-zone.js
+	temporal-plainmonthday-formatting-datetime-style.js
+	temporal-plainmonthday-formatting-timezonename.js
+	temporal-plainyearmonth-formatting-datetime-style.js
+	temporal-plainyearmonth-formatting-timezonename.js
++ intl402/DateTimeFormat/prototype/formatRange/
+	temporal-objects-format-with-era.js
+	temporal-objects-no-time-clip.js
+	temporal-objects-resolved-time-zone.js
+	temporal-plainmonthday-formatting-timezonename.js
+	temporal-plainyearmonth-formatting-timezonename.js
++ intl402/DateTimeFormat/prototype/formatRangeToParts/
+	chinese-calendar-dates.js
+	dangi-calendar-dates.js
+	temporal-objects-format-with-era.js
+	temporal-objects-no-time-clip.js
+	temporal-objects-resolved-time-zone.js
+	temporal-plainmonthday-formatting-timezonename.js
+	temporal-plainyearmonth-formatting-timezonename.js
++ intl402/DateTimeFormat/prototype/formatToParts/
+	chinese-calendar-dates.js
+	compare-to-temporal-lunisolar.js
+	compare-to-temporal.js
+	dangi-calendar-dates.js
+	era.js
+	lunisolar-leap-months.js
+	related-year-zh.js
+	related-year.js
+	temporal-objects-format-with-era.js
+	temporal-objects-no-time-clip.js
+	temporal-objects-resolved-time-zone.js
+	temporal-plainmonthday-formatting-timezonename.js
+	temporal-plainyearmonth-formatting-timezonename.js
++ intl402/DateTimeFormat/prototype/resolvedOptions/
+	calendar.js
+	hourCycle-default.js
+	hourCycle-timeStyle.js
+	hourCycle.js
+- intl402/DisplayNames/
+- intl402/DurationFormat/
+- intl402/FallbackSymbol/
+	description.js
 + intl402/Intl/getCanonicalLocales/
 	Locale-object.js
 	canonicalized-tags.js
@@ -544,11 +595,10 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	unicode-ext-canonicalize-region.js
 	unicode-ext-canonicalize-subdivision.js
 - intl402/Intl/supportedValuesOf/
-+ intl402/Number/prototype/toLocaleString/
+- intl402/ListFormat/
+- intl402/Locale/
 + intl402/NumberFormat/
-	currency-digits-nonstandard-notation.js
 	proto-from-ctor-realm.js
-	this-value-ignored.js
 + intl402/NumberFormat/prototype/format/
 	engineering-scientific-de-DE.js
 	engineering-scientific-zh-TW.js
@@ -595,18 +645,148 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	unit-zh-TW.js
 + intl402/PluralRules/
 	proto-from-ctor-realm.js
-	undefined-newtarget-throws.js
 + intl402/PluralRules/prototype/resolvedOptions/
 	plural-categories-order.js
 + intl402/PluralRules/prototype/select/
 	notation.js
-+ intl402/String/prototype/localeCompare/
+- intl402/RelativeTimeFormat/
+- intl402/Segmenter/
 - intl402/String/prototype/toLocaleLowerCase/
 	capital_I_with_dot.js
 	validates-all-locale-identifiers.js
 - intl402/String/prototype/toLocaleUpperCase/
 	validates-all-locale-identifiers.js
-+ intl402/TypedArray/prototype/toLocaleString/
+- intl402/Temporal/
++ intl402/Temporal/Duration/compare/
+	calendar-intl-objects.js
+	relativeto-sub-minute-offset.js
++ intl402/Temporal/Duration/prototype/round/
+	calendar-intl-objects.js
+	relativeto-infinity-throws-rangeerror.js
+	relativeto-sub-minute-offset.js
++ intl402/Temporal/Duration/prototype/total/
+	calendar-intl-objects.js
+	relativeto-infinity-throws-rangeerror.js
+	relativeto-sub-minute-offset.js
++ intl402/Temporal/Instant/prototype/
++ intl402/Temporal/Instant/prototype/toLocaleString/
+	basic.js
+	dateStyle.js
++ intl402/Temporal/Now/
+- intl402/Temporal/PlainDate/from/
+	calendar-invalid-era-with-era-year.js
++ intl402/Temporal/PlainDate/prototype/toLocaleString/
+	calendar-mismatch.js
+	dateStyle.js
+	era.js
++ intl402/Temporal/PlainDate/prototype/toZonedDateTime/
+	dst-skipped-cross-midnight.js
+- intl402/Temporal/PlainDateTime/from/
+	calendar-invalid-era-with-era-year.js
++ intl402/Temporal/PlainDateTime/prototype/toLocaleString/
+	basic.js
+	calendar-mismatch.js
+	dateStyle.js
+	era.js
++ intl402/Temporal/PlainDateTime/prototype/toZonedDateTime/
+- intl402/Temporal/PlainMonthDay/prototype/toLocaleString/
+	default-does-not-include-year-time-and-time-zone-name.js
+	lone-options-accepted.js
++ intl402/Temporal/PlainTime/prototype/toLocaleString/
+	basic.js
+- intl402/Temporal/PlainYearMonth/prototype/toLocaleString/
+	default-does-not-include-day-time-and-time-zone-name.js
+	lone-options-accepted.js
++ intl402/Temporal/ZonedDateTime/
+	canonicalize-calendar.js
+	construct-non-utc-non-iso.js
+	future-calendar.js
+	supported-values-of.js
+	timezone-case-insensitive.js
+- intl402/Temporal/ZonedDateTime/compare/
+	argument-propertybag-timezone-string-datetime.js
+	argument-string-dst-gap-out-of-range.js
+- intl402/Temporal/ZonedDateTime/from/
+	argument-propertybag-dst-defaults.js
+	argument-propertybag-dst-option-disambiguation.js
+	argument-propertybag-dst-option-offset.js
+	argument-propertybag-dst-options-offset-disambiguation-combinations.js
+	argument-propertybag-subminute-offset.js
+	argument-propertybag-timezone-string-datetime.js
+	argument-string-dst-defaults.js
+	argument-string-dst-gap-out-of-range.js
+	argument-string-dst-option-disambiguation.js
+	argument-string-dst-option-offset-disambiguation-combinations.js
+	argument-string-dst-option-offset.js
+	argument-string-named-time-zone-not-valid-epoch-nanoseconds.js
+	argument-string-with-Z-and-timezone.js
+	argument-valid.js
+	calendar-invalid-era-with-era-year.js
+	disambiguation-undefined.js
+	do-not-canonicalize-iana-identifiers.js
+	etc-timezone.js
+	options-undefined.js
+- intl402/Temporal/ZonedDateTime/prototype/
+- intl402/Temporal/ZonedDateTime/prototype/add/
+	dst.js
++ intl402/Temporal/ZonedDateTime/prototype/equals/
+	canonical-not-equal.js
+	canonicalize-calendar.js
+	different-calendar-not-equal.js
+	future-calendar.js
+	infinity-throws-rangeerror.js
+	sub-minute-offset.js
+	timezone-case-insensitive.js
+- intl402/Temporal/ZonedDateTime/prototype/getTimeZoneTransition/
+	nanoseconds-subtracted-or-added-at-dst-transition.js
+	no-transitions-named-timezone.js
+	result-type.js
++ intl402/Temporal/ZonedDateTime/prototype/hoursInDay/
+	dst-less-than-hour.js
+	dst-skipped-cross-midnight.js
++ intl402/Temporal/ZonedDateTime/prototype/offset/
+- intl402/Temporal/ZonedDateTime/prototype/offsetNanoseconds/
+	basic-named-timezone.js
++ intl402/Temporal/ZonedDateTime/prototype/round/
+	dst-skipped-cross-midnight.js
+- intl402/Temporal/ZonedDateTime/prototype/since/
+	argument-at-limits.js
+	argument-propertybag-timezone-string-datetime.js
+	argument-string-dst-gap-out-of-range.js
+	canonicalize-iana-identifiers-before-comparing.js
+	dst-balancing-result.js
+	dst-month-day-boundary.js
+	dst-rounding-result.js
+	dst.js
+	equal-time-zones-matching-durations.js
+	same-date-reverse-wallclock.js
++ intl402/Temporal/ZonedDateTime/prototype/startOfDay/
+	dst-skipped-cross-midnight.js
+- intl402/Temporal/ZonedDateTime/prototype/subtract/
+	dst.js
++ intl402/Temporal/ZonedDateTime/prototype/toLocaleString/
+	calendar-mismatch.js
+	dateStyle.js
+	offset-time-zones.js
++ intl402/Temporal/ZonedDateTime/prototype/toPlainDateTime/
+- intl402/Temporal/ZonedDateTime/prototype/toString/
+	dst-roundingmode-halfexpand.js
+- intl402/Temporal/ZonedDateTime/prototype/until/
+	argument-at-limits.js
+	argument-propertybag-timezone-string-datetime.js
+	argument-string-dst-gap-out-of-range.js
+	canonicalize-iana-identifiers-before-comparing.js
+	dst-balancing-result.js
+	dst-month-day-boundary.js
+	dst-rounding-result.js
+	equal-time-zones-matching-durations.js
+	same-date-reverse-wallclock.js
+- intl402/Temporal/ZonedDateTime/prototype/with/
+	disambiguation-undefined.js
+	dst-defaults.js
+	dst-option-offset-disambiguation-combinations.js
+	dst-option-offset.js
+	offset-property-sub-minute.js
 + language/eval-code/indirect/
 	realm.js
 + language/expressions/
