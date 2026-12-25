@@ -33,7 +33,7 @@ volumes_follow :: proc "contextless" () {
 		if v.state != .None {
 			p := intrinsics.volatile_load(&g_telemetry.partitions[v.number])
 			if p.block_size == 0 || p.serial != v.serial {
-				volume_end(i)
+				volume_drop(i) // its channel may be another partition's right away
 			}
 		}
 	}
@@ -79,7 +79,7 @@ volume_new :: proc "contextless" (volume: Volume) -> int {
 	return -1
 }
 
-// Lets go of a volume that has no clients, and returns once its program is gone.
+// Lets go of a volume, and returns once its program is gone: until then that can still ask for its blocks.
 volume_drop :: proc "contextless" (number: int) {
 	v := g_volumes[number]
 	volume_end(number)
