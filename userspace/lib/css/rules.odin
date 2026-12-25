@@ -126,7 +126,7 @@ rule_read :: proc "contextless" (r: ^Reader, number: u32, depth: int, around: ^R
 	part_count := c.part_count
 	ok := depth <= DEPTH_MOST && selectors_read(c, from, to, &rule.most)
 	if ok && c.selector_count == rule.first { // no element can have it
-		s := Skim{text = string(c.bytes[:r.end]), at = r.at}
+		s := Skim{text = string(c.bytes[:r.end]), start = r.at, at = r.at}
 		if is_alone || skim_to(&s, .Block) && !s.nests {
 			c.nest = kept
 			r.at = r.end if is_alone else s.at + 1

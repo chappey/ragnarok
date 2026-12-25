@@ -189,6 +189,7 @@ can_fit :: proc "contextless" (c: ^Sheets, number: u32, notes: bool, choices: ^i
 @(private)
 Skim :: struct {
 	text:   string,
+	start:  int, // of what it is about
 	at:     int,
 	is_odd: bool, // its brackets do not go together, or only the tokens can tell
 	nests:  bool, // it has an & in ( ), which can be about more than the rule around, or a @layer
@@ -227,23 +228,70 @@ Skim_End :: enum u8 {
 	Block, // the } for a { that was passed
 }
 
+// The characters that skim_to has to look at. All others only make names, numbers and signs.
+@(private, rodata)
+SKIM_STOPS := #partial [256]bool {
+	'"' = true, '\'' = true, '(' = true, ')' = true, '[' = true, ']' = true, '{' = true, '}' = true,
+	';' = true, '&' = true, '@' = true, '\\' = true, '/' = true, '<' = true,
+}
+
 // Goes on to that end, but not over it. If there is none, it is at the end of the text.
 @(private)
 skim_to :: proc "contextless" (s: ^Skim, end: Skim_End) -> (found: bool) {
 	open: [SKIM_DEPTH_MOST]u8
 	depth := 0
-	for s.at < len(s.text) && !s.is_odd {
-		if skim_gap(s) {
-			continue
+	escaped := -1 // where the last escape ended
+	text := s.text
+	at := s.at
+	defer s.at = min(at, len(text))
+	for {
+		for at < len(text) && !SKIM_STOPS[text[at]] {
+			at += 1
 		}
-		ch := s.text[s.at]
+		if at >= len(text) {
+			break
+		}
+		ch := text[at]
 		switch ch {
+		case '/':
+			if at + 1 < len(text) && text[at + 1] == '*' {
+				s.at = at
+				skim_gap(s)
+				at = s.at
+				continue
+			}
+		case '<':
+			if len(text) - at >= 4 && text[at:][:4] == "<!--" {
+				s.is_odd = true
+				return
+			}
 		case '"', '\'':
+			s.at = at
 			skim_string(s, ch)
-			s.is_odd |= skim_peek(s) != ch // it ends with its line, and what is behind it is no text any more
+			at = s.at
+			if at == len(text) || text[at] != ch { // it ends with its line, and what is behind it is no text any more
+				s.is_odd = true
+				return
+			}
 		case '(', '[', '{':
 			if depth == 0 && end != .Block && ch == '{' {
 				return true
+			}
+			if ch == '(' {
+				from := at
+				for from > s.start && is_name(text[from - 1]) {
+					from -= 1
+				}
+				if from <= escaped { // the name can be any one
+					s.is_odd = true
+					return
+				}
+				if at - from == 3 && html.same(text[from:at], "url") && (from == s.start || text[from - 1] != '#' && text[from - 1] != '@') {
+					s.at = at
+					skim_url(s)
+					at = s.at
+					continue
+				}
 			}
 			if depth == len(open) {
 				s.is_odd = true
@@ -265,47 +313,20 @@ skim_to :: proc "contextless" (s: ^Skim, end: Skim_End) -> (found: bool) {
 				return true
 			}
 		case '&': s.nests |= depth > 0 && open[depth - 1] == '('
-		case '#', '@':
-			s.at += 1
-			from := s.at
-			skim_name(s)
-			s.nests |= ch == '@' && html.same(s.text[from:s.at], "layer")
-			continue
-		case:
-			if is_name(ch) || ch == '\\' && skim_peek(s, 1) != '\n' {
-				from := s.at
-				escaped := skim_name(s)
-				if skim_peek(s) == '(' {
-					s.is_odd |= escaped
-					if html.same(s.text[from:s.at], "url") {
-						skim_url(s)
-					}
-				}
-				continue
+		case '@': s.nests |= len(text) - at > 5 && html.same(text[at + 1:][:5], "layer")
+		case '\\':
+			at += 1
+			if at < len(text) && text[at] != '\n' {
+				at += 1
+				escaped = at
 			}
+			continue
 		}
-		s.at = min(s.at + 1, len(s.text))
+		at += 1
 	}
 	s.is_odd |= depth > 0 || end == .Block
 	return
 }
-
-@(private)
-skim_name :: proc "contextless" (s: ^Skim) -> (escaped: bool) {
-	for s.at < len(s.text) {
-		ch := s.text[s.at]
-		if ch == '\\' && skim_peek(s, 1) != '\n' {
-			s.at = min(s.at + 2, len(s.text))
-			escaped = true
-		} else if is_name(ch) {
-			s.at += 1
-		} else {
-			break
-		}
-	}
-	return
-}
-
 // As string_take, but without its end
 @(private)
 skim_string :: proc "contextless" (s: ^Skim, quote: u8) {
@@ -354,6 +375,7 @@ rules_sift :: proc "contextless" (c: ^Sheets, text: string, number: u32, depth: 
 			continue
 		}
 		from := s.at
+		s.start = from
 		// https://www.w3.org/TR/css-syntax-3/#would-start-an-identifier
 		sign := skim_peek(&s, 1)
 		first := skim_peek(&s, 2) if sign == '-' else sign
@@ -367,6 +389,7 @@ rules_sift :: proc "contextless" (c: ^Sheets, text: string, number: u32, depth: 
 		has_block := found && text[head] == '{'
 		if has_block {
 			s.at += 1
+			s.start = s.at
 			skim_to(&s, .Block)
 			if s.is_odd {
 				return from
@@ -395,11 +418,14 @@ rules_sift :: proc "contextless" (c: ^Sheets, text: string, number: u32, depth: 
 // `head` is where its { or ; is. False if its name can only be read as tokens.
 @(private)
 at_rule_sift :: proc "contextless" (c: ^Sheets, text: string, head: int, has_block: bool, number: u32, depth: int) -> bool {
-	s := Skim{text = text, at = 1}
-	if skim_name(&s) {
+	name_end := 1
+	for name_end < len(text) && is_name(text[name_end]) {
+		name_end += 1
+	}
+	if name_end < len(text) && text[name_end] == '\\' {
 		return false
 	}
-	name := text[1:s.at]
+	name := text[1:name_end]
 	is_layer := html.same(name, "layer")
 	from := c.used
 	if !has_block || html.same(name, "property") || html.same(name, "keyframes") || html.same(name, "-webkit-keyframes") {
@@ -412,7 +438,7 @@ at_rule_sift :: proc "contextless" (c: ^Sheets, text: string, head: int, has_blo
 	if depth >= DEPTH_MOST {
 		return true
 	}
-	to := from + int(keep(c, text[s.at:head]).count)
+	to := from + int(keep(c, text[name_end:head]).count)
 	kept, kept_query := c.layer, c.query
 	enters, is_kept := false, false
 	switch {

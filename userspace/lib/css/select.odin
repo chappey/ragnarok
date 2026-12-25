@@ -124,7 +124,7 @@ selectors_read :: proc "contextless" (c: ^Sheets, from, to: int, most: ^u32) -> 
 @(private)
 selector_read :: proc "contextless" (r: ^Reader, nest: int, relative := false) -> (number: u32, end: Token, ok: bool) {
 	c := r.c
-	compounds: [PARTS_MOST]Part // in the order of the text
+	compounds: [PARTS_MOST]Part = --- // in the order of the text
 	count := 0
 	s := Selector{origin = c.origin, layer = c.layer, query = c.query}
 	starts: [PARTS_MOST]u8 // where each compound begins
