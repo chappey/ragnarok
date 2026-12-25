@@ -16,13 +16,21 @@ KERNEL_MAP :: "build/kernel.map"
 // A window, and a sound card without a microphone that plays on the host's default output. QEMU empties the card's buffer
 // every millisecond and not every 10, or it throws much of the sound away. Drivers 9.5
 WINDOW :: []string{
-	"-display", "sdl,gl=off",
 	"-audiodev", "sdl,id=sound,out.frequency=48000,timer-period=1000", "-device", "intel-hda", "-device", "hda-output,audiodev=sound",
 }
 
 // The card is there all the same, so that programs find what they do on other machines.
 HEADLESS :: []string{
-	"-display", "none", "-serial", "stdio", "-audiodev", "none,id=sound", "-device", "intel-hda", "-device", "hda-output,audiodev=sound",
+	"-serial", "stdio", "-audiodev", "none,id=sound", "-device", "intel-hda", "-device", "hda-output,audiodev=sound",
+}
+
+// A card that draws in 3D needs a display that has OpenGL, also when nobody sees it.
+window :: proc(o: Options, more: []string) -> []string {
+	return concat({"-display", "sdl,gl=on" if o.machine.gpu else "sdl,gl=off"}, WINDOW, more)
+}
+
+headless :: proc(o: Options) -> []string {
+	return concat({"-display", "egl-headless" if o.machine.gpu else "none"}, HEADLESS)
 }
 
 USAGE :: `Commands:
@@ -87,6 +95,7 @@ USAGE :: `Commands:
     --cores=<n>     if not 4
     --screens=<n>   monitors, or their sizes, such as 1920x1080+1024x768
     --no-net        no network card
+    --gpu           a graphics card that draws in 3D, on the one of this computer
     --clock=<time>  what its clock says at the start, in UTC, such as 2026-03-29T00:59:30. With a network card it may
                     soon be set right again
     --disk=<name>[,size=64M][,volumes=ours+exfat+fat][,table=mbr][,free=<size>][,rate=<size>][,nvme][,warns=<n>]
@@ -173,7 +182,7 @@ main :: proc() {
 		app_build(rest)
 	case "run":
 		o := options_read(rest)
-		vm(o, HEADLESS if o.headless else concat(WINDOW, {"-full-screen", "-serial", "none"}))
+		vm(o, headless(o) if o.headless else window(o, {"-full-screen", "-serial", "none"}))
 	case "debug":
 		debug(options_read(rest, builds = true, profile = .Debug))
 	case "log":
@@ -521,7 +530,7 @@ debug :: proc(o: Options) {
 	fmt.println("  #   target modules load --file " + EFI + " --slide <ImageBase - 0x140000000>")
 	fmt.println("Or GDB:")
 	fmt.println("  gdb -ex 'target remote :1234'")
-	vm_run(concat(command, WINDOW, {"-s", "-S", "-no-reboot", "-serial", "stdio"}))
+	vm_run(concat(command, window(o, {"-s", "-S", "-no-reboot", "-serial", "stdio"})))
 }
 
 asm_dump :: proc(symbol: string) {

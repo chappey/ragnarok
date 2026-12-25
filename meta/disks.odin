@@ -19,6 +19,7 @@ Machine_Options :: struct {
 	cores:   int, // or 0 for CORES
 	screens: [][2]int, // sizes in pixels; none for one as QEMU has it
 	no_net:  bool,
+	gpu:     bool, // its graphics card draws in 3D, on that of this computer
 	clock:   string, // UTC when it starts, or "": that of this computer
 	disks:   [dynamic]Disk_Options,
 	control: int, // the port at which QEMU takes orders, or 0
@@ -75,6 +76,11 @@ machine_option_read :: proc(m: ^Machine_Options, arg: string) -> bool {
 			fail("nothing follows --no-net")
 		}
 		m.no_net = true
+	case "--gpu":
+		if value != "" {
+			fail("nothing follows --gpu")
+		}
+		m.gpu = true
 	case "--clock":
 		if _, used := time.iso8601_to_time_utc(strings.concatenate({value, "Z"})); used != len("2026-03-29T00:59:30Z") {
 			fail("--clock takes a time in UTC such as 2026-03-29T00:59:30, and not '%s'", value)
@@ -267,14 +273,15 @@ machine_arguments :: proc(m: Machine_Options, ephemeral: bool) -> []string {
 	if m.clock != "" {
 		append(&all, "-rtc", fmt.tprintf("base=%s", m.clock))
 	}
+	card := "virtio-vga-gl" if m.gpu else "virtio-vga"
 	if len(m.screens) == 0 {
-		append(&all, "-device", "virtio-vga,disable-legacy=on,iommu_platform=on")
+		append(&all, "-device", fmt.tprintf("%s,disable-legacy=on,iommu_platform=on", card))
 	} else {
 		outputs: [dynamic]string
 		for size, i in m.screens {
 			append(&outputs, fmt.tprintf(`{{"name":"screen%d","xres":%d,"yres":%d}}`, i + 1, size.x, size.y))
 		}
-		append(&all, "-device", fmt.tprintf(`{{"driver":"virtio-vga","disable-legacy":"on","iommu_platform":true,"max_outputs":%d,"outputs":[%s]}}`, len(outputs), strings.join(outputs[:], ",")))
+		append(&all, "-device", fmt.tprintf(`{{"driver":"%s","disable-legacy":"on","iommu_platform":true,"max_outputs":%d,"outputs":[%s]}}`, card, len(outputs), strings.join(outputs[:], ",")))
 	}
 	if m.control != 0 {
 		append(&all, "-qmp", fmt.tprintf("tcp:127.0.0.1:%d,server=on,wait=off", m.control))

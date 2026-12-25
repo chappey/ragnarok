@@ -303,7 +303,7 @@ vm_test_one :: proc(o: Options, file: string, wanted: []string) {
 }
 
 machine_start :: proc(m: ^Machine, o: Options) {
-	command := concat(prepare_vm(o), HEADLESS)
+	command := concat(prepare_vm(o), headless(o))
 	m.log = fmt.tprintf("%s/com1.txt", vm_folder())
 	typed, keys, pipe_err := os.pipe()
 	log_err: os.Error
