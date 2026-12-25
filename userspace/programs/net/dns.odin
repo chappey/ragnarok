@@ -1,6 +1,7 @@
 package net
 
 import "lib:fmt"
+import "lib:url"
 
 /*
 Asks the configured servers for the addresses of hosts, and keeps the answers for as long as they say. A name has one
@@ -195,6 +196,16 @@ name_problem :: proc "contextless" (n: ^Name) -> string {
 	return "No such host"
 }
 
+// The name of a host as others know it, in place of the one that somebody typed. Addresses stay, and so does nothing.
+host_take :: proc "contextless" (into: []u8, host: string) -> (name, problem: string) {
+	if _, ok := address_parse(host); ok || host == "" {
+		return host, ""
+	}
+	fault: url.Fault
+	name, fault = url.host_ascii(into, host)
+	return name, url.fault_texts[fault]
+}
+
 name_ok :: proc "contextless" (name: string) -> bool {
 	label := 0
 	for c in transmute([]u8)name {
@@ -221,6 +232,12 @@ name_ok :: proc "contextless" (name: string) -> bool {
 name_open :: proc "contextless" (host: string, tries: int) -> (n: ^Name, problem: string) {
 	if !name_ok(host) {
 		return nil, "That is not the name of a host"
+	}
+	if url.has_coded(host) { // an xn-- that no rule makes is one that somebody could take for another
+		into: [url.HOST_BYTES + 1]u8
+		if _, fault := url.host_ascii(into[:], host); fault != .None {
+			return nil, url.fault_texts[fault]
+		}
 	}
 	for end := now() + 10 * SECOND; g_v4.dns == {} && g_v6.dns == {}; {
 		if now() >= end {

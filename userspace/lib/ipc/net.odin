@@ -20,6 +20,7 @@ Net_Op :: enum u32 {
 	Cancel, // no more of it. This gets no response
 	Sync, // set the clock by the time server in `text`, or by the usual one
 	Http, // the same as Get for a program: see `method`. First comes a Head, whatever the status is
+	Name, // how the host in `text` is written for all but people: `münchen.de` is `xn--mnchen-3ya.de`. The response is an End with that in `text`. Only this service needs what it takes to know that. Services 57.4
 	// One connection, which lasts until Tcp_Close or another Tcp_Open. The last three never wait.
 	Tcp_Open, // to `port` of the host in `text`, with TLS if it is to be `secure`
 	Tcp_Send, // `data`. The response is an End, with how much of it was `taken`
@@ -202,6 +203,19 @@ net_ask :: proc "contextless" (n: ^Net, op: Net_Op, text := "") -> bool {
 
 net_answered :: proc "contextless" (n: ^Net) -> bool {
 	return intrinsics.atomic_load(&n.channel.turn) == .Responded
+}
+
+// The name of a host as others know it, for a program that has to keep or compare it, or why there is none. It waits.
+net_name :: proc "contextless" (n: ^Net, host: string, into: []u8) -> (name, problem: string) {
+	if !net_ask(n, .Name, host) {
+		return "", "The name of the host is too long"
+	}
+	net_wait(n)
+	c := n.channel
+	if c.response != .End {
+		return "", string(net_data(n))
+	}
+	return string(into[:copy(into, c.text[:min(c.text_count, NET_TEXT_BYTES_MOST)])]), ""
 }
 
 net_wait :: proc "contextless" (n: ^Net) {

@@ -128,6 +128,14 @@ request_serve :: proc "contextless" () {
 	text := string(j.text[:j.text_count])
 	problem := ""
 	#partial switch j.op {
+	case .Ping, .Host, .Sync, .Tcp_Open, .Name:
+		if text, problem = host_take(j.text[:], text); problem != "" {
+			put(problem)
+			respond(j.client, .Failed, j.data_count)
+			return
+		}
+	}
+	#partial switch j.op {
 	case .More:     problem = "The answer took too long to read"
 	case .Status:   status()
 	case .Ping:     problem = ping(text)
@@ -141,6 +149,9 @@ request_serve :: proc "contextless" () {
 		}
 	case .Tcp_Open: problem = stream_open(j.client, text)
 	case .Ws_Open:  problem = socket_open(j.client, text)
+	case .Name:
+		c := j.client.channel
+		c.text_count = u32(copy(c.text[:], text))
 	case:           problem = "Unknown request"
 	}
 	if !j.dropped {

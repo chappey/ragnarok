@@ -95,7 +95,7 @@ http :: proc "contextless" (text: string) -> string {
 	}
 	to, ok := url.parse(text)
 	if !ok {
-		return NO_URL
+		return address_problem(text)
 	}
 	problem, _, _ := fetch(to, text, notes = false)
 	return problem
@@ -103,28 +103,33 @@ http :: proc "contextless" (text: string) -> string {
 
 NO_URL :: "That is not a URL"
 
+// Why there is no such address
+address_problem :: proc "contextless" (address: string) -> string {
+	fault := url.address_fault(address)
+	return url.fault_texts[fault] if fault != .None else NO_URL
+}
+
 // For a person: only the page itself is worth having, wherever it has moved.
 get :: proc "contextless" (text: string) -> string {
 	r := &g_job.request
-	which := 0
-	count := copy(r.url[0][:], text)
+	whole: [url.BYTES_MOST + 8]u8 // A person can leave out the scheme.
+	start := 0 if fmt.starts_fold(text, "http://") || fmt.starts_fold(text, "https://") else copy(whole[:], "http://")
+	start += copy(whole[start:], text)
+	address, whole_fits := url.resolve(r.url[0][:], "", string(whole[:start]))
+	if !whole_fits {
+		return NO_URL
+	}
+	which, count := 0, len(address)
 	for _ in 0 ..= REDIRECTS_MOST {
 		from, ok := url.parse(string(r.url[which][:count]))
 		if !ok {
-			return NO_URL
+			return address_problem(string(r.url[which][:count]))
 		}
 		problem, leads, _ := fetch(from, string(r.url[which][:count]), notes = true)
 		if problem != "" || leads == "" || g_job.dropped {
 			return problem
 		}
-		// A base needs its scheme, which a person can leave out.
-		base := r.url[which][:count]
-		whole: [url.BYTES_MOST]u8
-		if !fmt.starts_fold(string(base), "http://") && !fmt.starts_fold(string(base), "https://") {
-			base = whole[:copy(whole[:], "http://")]
-			base = whole[:len(base) + copy(whole[len(base):], r.url[which][:count])]
-		}
-		next, fits := url.resolve(r.url[which ~ 1][:], string(base), leads)
+		next, fits := url.resolve(r.url[which ~ 1][:], string(r.url[which][:count]), leads)
 		if !fits {
 			return "The page moved to a URL that is too long"
 		}

@@ -101,6 +101,16 @@ connect :: proc "contextless" (whom: string) {
 	if n.channel == nil {
 		stop("there is no network")
 	}
+	for c in transmute([]u8)g_host {
+		if c >= 0x80 { // known_hosts has only the name that the network has, and the question about its key shows that one
+			@(static) host: [256]u8
+			problem: string
+			if g_host, problem = ipc.net_name(n, g_host, host[:]); problem != "" {
+				stop(problem)
+			}
+			break
+		}
+	}
 	n.channel.port = u32(port)
 	if !ipc.net_ask(n, .Tcp_Open, g_host) {
 		stop("the name of the host is too long")

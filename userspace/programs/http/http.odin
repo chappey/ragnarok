@@ -180,8 +180,11 @@ Changes the request for the page that the last one led to. Only 307 and 308 keep
 https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4.4
 */
 request_move :: proc "contextless" (r: ^Request, from: url.Url, status: u32, leads: string) {
-	bytes: [url.BYTES_MOST]u8
-	text, fits := url.resolve(bytes[:], string(r.address[:r.count]), leads)
+	@(static) bytes, copied: [url.BYTES_MOST]u8 // `leads` is in the channel, which host_read uses
+	if len(leads) > len(copied) {
+		tool.fail("the page moved to where we cannot go")
+	}
+	text, fits := url.resolve_with(bytes[:], string(r.address[:r.count]), string(copied[:copy(copied[:], leads)]), host_read)
 	to, good := url.parse(text)
 	if !fits || !good || !is_web(text) {
 		tool.fail("the page moved to where we cannot go")
@@ -195,11 +198,25 @@ request_move :: proc "contextless" (r: ^Request, from: url.Url, status: u32, lea
 
 // Without a scheme it is http, and a page that has moved needs to know that.
 address_set :: proc "contextless" (r: ^Request, text: string) {
-	r.count = 0 if is_web(text) else copy(r.address[:], "http://")
-	if len(text) > len(r.address) - r.count {
-		tool.fail("the URL is too long")
+	whole: [url.BYTES_MOST + 8]u8
+	count := 0 if is_web(text) else copy(whole[:], "http://")
+	if len(text) <= len(whole) - count {
+		count += copy(whole[count:], text)
+		if at, fits := url.resolve_with(r.address[:], "", string(whole[:count]), host_read); fits { // with the name of the host as others know it
+			r.count = len(at)
+			return
+		}
 	}
-	r.count += copy(r.address[r.count:], text)
+	tool.fail("the URL is too long")
+}
+
+// Asks the network service, or else we would carry its tables, which are as large as all of this program.
+host_read :: proc "contextless" (into: []u8, host: string) -> (text: string, fault: url.Fault) {
+	problem: string
+	if text, problem = ipc.net_name(&tool.g_net, host, into); problem != "" {
+		tool.fail(problem, ": ", host)
+	}
+	return
 }
 
 is_web :: proc "contextless" (address: string) -> bool {
