@@ -257,17 +257,14 @@ down_release :: proc "contextless" () {
 }
 
 log :: proc "contextless" (_: []json.Value) -> bool {
-	@(static) said: [ipc.LOG_BYTES]u8 // our copy, as it can change meanwhile
 	@(static) text: [machine.REPORT_BYTES]u8
 	ipc.telemetry_refresh(g_telemetry)
-	count := copy(said[:], g_telemetry.log[:min(g_telemetry.log_count, ipc.LOG_BYTES)])
-	for &c in said[:count] { // so that it is JSON, whatever a device has called itself
-		c = c if c == '\n' || c == '\t' || c >= ' ' && c < 0x7F else '?'
-	}
+	said, end := log_read(), g_telemetry.log_end
 	hardware := machine.report(g_telemetry, text[:])
 	result_begin()
 	bool_put("ok", true)
-	text_put("log", string(said[:count]))
+	text_put("log", said)
+	number_put("log_end", end)
 	text_put("hardware", hardware)
 	return true
 }

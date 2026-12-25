@@ -9,6 +9,7 @@ what the user holds, and passes on to each program it starts only what that requ
   call.odin     lines of tools, with what they are given and what comes out
   desktop.odin  windows, apps and the picture of the screen
   input.odin    keys, the mouse and the log
+  wait.odin     until something is there, or gone
   deploy.odin   another system in place of this one
   lan.odin      the same over the network, for whoever has the key
   mesh.odin     links to other machines, for a third one of this program, if there is a list of those
@@ -89,6 +90,15 @@ g_methods := [?]Method {
 		{"offset", `0`},
 		{"data", `"base64"`},
 	}, deploy},
+	{"wait", "until all of what is named is true, or for timeout_ms: a window with that in its title is there or gone, a program has ended, the log has a text, from log_from on, or no window has drawn for still_ms", {
+		{"window", `"edit"`},
+		{name = "gone"},
+		{name = "ended"},
+		{name = "log"},
+		{name = "log_from"},
+		{"still_ms", `300`},
+		{"timeout_ms", `10000`},
+	}, wait_for},
 	{"log", "what the kernel has said since the start, and what hardware there is", {}, log},
 }
 
@@ -112,7 +122,7 @@ g_error_count: int
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	ipc.start_open(start)
-	g_telemetry = ipc.telemetry_map()
+	g_telemetry, g_counters = ipc.telemetry_map(), ipc.desktop_map()
 	collect()
 	if g_meshed {
 		mesh_run()
