@@ -3,7 +3,6 @@ package sheet
 import "lib:app"
 import "lib:calc"
 import "lib:draw"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
 import "lib:sheet"
@@ -135,9 +134,13 @@ view_draw :: proc "contextless" () {
 		answer = ui.dialog(c, question, ui.field_text(&about), yes)
 	}
 	app.frame_end(c)
-	title: [80]u8
-	name := ui.field_text(&g_name) if !is_listing() else "sheet"
-	ipc.window_title(fmt.bprintf(title[:], "%s%s", name, " [+]" if !is_listing() && is_unsaved() else ""))
+	MARK :: " [+]" // seen however long the name is
+	w := ipc.g_window
+	ipc.window_title(ui.field_text(&g_name) if !is_listing() else "sheet")
+	if !is_listing() && is_unsaved() {
+		w.title_count = min(w.title_count, u32(len(w.title) - len(MARK)))
+		w.title_count += u32(copy(w.title[w.title_count:], MARK))
+	}
 	if answer != .None {
 		answer_take(answer)
 	}
