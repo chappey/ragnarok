@@ -22,14 +22,17 @@ EX_UPCASE   :: 3
 EX_ROOT     :: 4
 
 Ex_Disk :: struct {
-	bytes: []u8,
-	start: ipc.Start, // has the clock
+	bytes:           []u8,
+	start:           ipc.Start, // has the clock
+	moves:           int, // so far
+	bad_from, bad_to: int, // of those, the ones that the disk refuses
 }
 
 g_ex: ^Ex_Disk
 
 ex_move :: proc "contextless" (op: ipc.Block_Op, first: u64, count: u32, at: int) -> bool {
-	if first + u64(count) > EX_SECTORS {
+	g_ex.moves += 1
+	if first + u64(count) > EX_SECTORS || (g_ex.moves > g_ex.bad_from && g_ex.moves <= g_ex.bad_to) {
 		return false
 	}
 	disk, memory := g_ex.bytes[first * EX_SECTOR:][:count * EX_SECTOR], exfat.s.data.bytes[at:][:count * EX_SECTOR]
@@ -321,6 +324,152 @@ ex_has :: proc(r: ^Ex_Report, path: string, letter: u8, size: int) -> bool {
 ex_expect_sound :: proc(t: ^testing.T, r: ^Ex_Report, what: string, loc := #caller_location) {
 	is_sound := r.leaked == 0 && r.missing == 0 && r.shared == 0 && r.broken == 0
 	testing.expectf(t, is_sound, "%s: %d clusters leaked, %d missing, %d shared, %d broken", what, r.leaked, r.missing, r.shared, r.broken, loc = loc)
+}
+
+// Has a file or folder at the top say that its clusters are in a row, as other systems do, and the table say nothing.
+ex_contiguous :: proc(t: ^testing.T, name: string) {
+	root := ex_cluster(g_ex.bytes, EX_ROOT)
+	for at := 0; root[at] != 0; at += 32 {
+		if root[at] != exfat.TYPE_FILE {
+			continue
+		}
+		file := (^exfat.File_Entry)(&root[at])
+		set := root[at:][:(1 + int(file.secondary)) * 32]
+		stream := (^exfat.Stream_Entry)(&set[32])
+		if int(stream.name_length) != len(name) || set[66] != name[0] {
+			continue
+		}
+		table := ex_table(g_ex.bytes)
+		for i in 0 ..< u32((stream.bytes + EX_CLUSTER - 1) / EX_CLUSTER) {
+			testing.expect(t, table[stream.first + i] == stream.first + i + 1 || table[stream.first + i] == exfat.ENTRY_END)
+			table[stream.first + i] = 0
+		}
+		stream.flags |= exfat.FLAG_NO_FAT_CHAIN
+		file.checksum = exfat.set_sum(set)
+		return
+	}
+	testing.fail_now(t, "there is no such file")
+}
+
+// -- All kinds of changes --
+
+Ex_Change :: struct {
+	name: string,
+	run:  proc(c: ^ipc.Fs_Channel), // whatever goes wrong
+}
+
+EX_A, EX_C, EX_D :: 3000, 5000, 2 * EX_CLUSTER
+
+@(rodata)
+ex_changes := [?]Ex_Change {
+	{"write a new file", proc(c: ^ipc.Fs_Channel) { ex_try_write(c, "new", 70_000, .Keep) }},
+	{"replace a file", proc(c: ^ipc.Fs_Channel) { ex_try_write(c, "a", 4000, .Keep) }},
+	{"replace one in a row", proc(c: ^ipc.Fs_Channel) { ex_try_write(c, "c", 100, .Keep) }},
+	{"forget a file", proc(c: ^ipc.Fs_Channel) { ex_try_write(c, "new", 70_000, .Forget) }},
+	{"remove a file", proc(c: ^ipc.Fs_Channel) { ex_call(0, c, .Remove, "a") }},
+	{"remove one in a row", proc(c: ^ipc.Fs_Channel) { ex_call(0, c, .Remove, "c") }},
+	{"remove a folder", proc(c: ^ipc.Fs_Channel) { ex_call(0, c, .Remove, "empty") }},
+	{"rename", proc(c: ^ipc.Fs_Channel) { ex_call(0, c, .Rename, "a", "a name that takes three entries of its own") }},
+	{"rename a folder", proc(c: ^ipc.Fs_Channel) { ex_call(0, c, .Rename, "folder", "other") }},
+	{"move", proc(c: ^ipc.Fs_Channel) { ex_call(0, c, .Move, "a", "folder/a") }},
+	{"move a folder", proc(c: ^ipc.Fs_Channel) { ex_call(0, c, .Move, "folder", "empty/folder") }},
+	{"make a folder", proc(c: ^ipc.Fs_Channel) { ex_call(0, c, .Make_Directory, "folder/new") }},
+	{"make a folder larger", proc(c: ^ipc.Fs_Channel) {
+		for i in 0 ..< 12 {
+			path := [?]u8{'e', 'm', 'p', 't', 'y', '/', 'a' + u8(i)}
+			ex_try_write(c, string(path[:]), 10, .Keep)
+		}
+	}},
+	{"make the root larger", proc(c: ^ipc.Fs_Channel) {
+		for i in 0 ..< 12 {
+			path := [?]u8{'n', 'a' + u8(i)}
+			ex_call(0, c, .Make_Directory, string(path[:]))
+		}
+	}},
+	{"write at the end", proc(c: ^ipc.Fs_Channel) { ex_try_put(c, "a", EX_A, 4000) }},
+	{"write at the end of one in a row", proc(c: ^ipc.Fs_Channel) { ex_try_put(c, "c", EX_C, 4000) }},
+	{"write in the middle", proc(c: ^ipc.Fs_Channel) { ex_try_put(c, "a", 700, 1500) }},
+	{"make a file shorter", proc(c: ^ipc.Fs_Channel) { ex_try_cut(c, "a", 1000) }},
+	{"make one in a row shorter", proc(c: ^ipc.Fs_Channel) { ex_try_cut(c, "c", 1500) }},
+	{"make a file empty", proc(c: ^ipc.Fs_Channel) { ex_try_cut(c, "a", 0) }},
+}
+
+ex_try_write :: proc(c: ^ipc.Fs_Channel, path: string, size: int, end: ipc.Fs_Op) {
+	if ex_call(0, c, .Create, path) != .None {
+		return
+	}
+	for done := 0; done < size; {
+		c.count = u32(min(size - done, ipc.FILE_BYTES))
+		slice.fill(c.data.bytes[:c.count], 'n')
+		done += int(c.count)
+		if ex_call(0, c, .Write) != .None {
+			ex_call(0, c, .Forget)
+			return
+		}
+	}
+	ex_call(0, c, end)
+}
+
+ex_try_put :: proc(c: ^ipc.Fs_Channel, path: string, offset, size: int) {
+	c.offset, c.count = u64(offset), u32(size)
+	slice.fill(c.data.bytes[:size], 'n')
+	ex_call(0, c, .Write_At, path)
+}
+
+ex_try_cut :: proc(c: ^ipc.Fs_Channel, path: string, size: int) {
+	c.offset = u64(size)
+	ex_call(0, c, .Truncate, path)
+}
+
+// The volume that all of them begin with.
+ex_furnish :: proc(t: ^testing.T, c: ^ipc.Fs_Channel) {
+	ex_make(t)
+	ex_write(t, 0, "a", 'a', EX_A)
+	ex_write(t, 0, "c", 'c', EX_C)
+	ex_contiguous(t, "c")
+	testing.expect_value(t, ex_call(0, c, .Make_Directory, "folder"), ipc.Fs_Error.None)
+	testing.expect_value(t, ex_call(0, c, .Make_Directory, "empty"), ipc.Fs_Error.None)
+	ex_write(t, 0, "folder/d", 'd', EX_D)
+	ex_restart(t)
+	r := ex_look(g_ex.bytes)
+	ex_expect_sound(t, r, "at the start")
+	testing.expect(t, !r.dirty && ex_has(r, "a", 'a', EX_A) && ex_has(r, "c", 'c', EX_C) && ex_has(r, "folder/d", 'd', EX_D))
+}
+
+// A disk that fails anywhere in a change leaves a volume that says so, and never one that says that it is sound and is not.
+@(test)
+exfat_stays_dirty_after_an_error :: proc(t: ^testing.T) {
+	c := new(ipc.Fs_Channel)
+	defer free(c)
+	ex_furnish(t, c)
+	defer ex_delete()
+	start := slice.clone(g_ex.bytes)
+	defer delete(start)
+	for change in ex_changes {
+		run :: proc(t: ^testing.T, change: Ex_Change, c: ^ipc.Fs_Channel, start: []u8, from, count: int) -> (moves: int) {
+			copy(g_ex.bytes, start)
+			ex_restart(t)
+			g_ex.moves, g_ex.bad_from, g_ex.bad_to = 0, from, from + count
+			change.run(c)
+			moves = g_ex.moves
+			g_ex.bad_to = 0
+			ex_call(0, c, .Make_Directory, "after") // the disk works again
+			return
+		}
+		moves := run(t, change, c, start, 0, 0)
+		r := ex_look(g_ex.bytes)
+		ex_expect_sound(t, r, change.name)
+		testing.expectf(t, !r.dirty, "%s: dirty without an error", change.name)
+		for count in ([]int{1, 1 << 30}) { // one that fails once, and one that is gone
+			for from in 0 ..< moves {
+				run(t, change, c, start, from, count)
+				r = ex_look(g_ex.bytes)
+				testing.expectf(t, r.missing == 0 && r.broken == 0, "%s, move %d fails: %d clusters missing, %d broken", change.name, from, r.missing, r.broken)
+				testing.expectf(t, r.dirty || r.leaked + r.shared == 0, "%s, move %d fails: clean, with %d clusters leaked, %d shared", change.name, from, r.leaked, r.shared)
+				free_all(context.temp_allocator)
+			}
+		}
+	}
 }
 
 // What is written below a folder keeps that folder where it is.

@@ -153,7 +153,7 @@ file_size :: proc "contextless" (f: ^File) -> u64 {
 // Asks for whole sectors and waits until they are at `into` in the memory it shares with the disk.
 sectors_read :: proc "contextless" (first: u64, count: u32, into: int) -> bool {
 	per := g_volume.sector_size / s.block_size
-	return g_move(.Read, first * u64(per), count * per, into)
+	return disk_move(.Read, first * u64(per), count * per, into)
 }
 
 // Finds the layout of the volume: from the main boot region, or if that is damaged from the backup.

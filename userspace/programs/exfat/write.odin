@@ -33,7 +33,7 @@ g_taken: struct {
 	dirty:     bool, // it is newer than the disk
 	next:      u32, // the cluster to try first: behind the last one taken, so that what was freed stays as it was for long
 	changes:   int, // begun and not ended, each draft among them
-	was_dirty: bool, // the volume, before the first of those
+	stays_dirty: bool, // the volume was that before the first of those, or one of them went wrong
 }
 
 // The change to a directory that is going on. There is one at a time, from its first step to its last.
@@ -100,10 +100,13 @@ change_begin :: proc "contextless" () -> bool {
 	return true
 }
 
-change_end :: proc "contextless" () -> bool {
+// Every change that began ends here, also one that failed. A broken one may be half on the disk, and then the volume
+// says so for good.
+change_end :: proc "contextless" (error: ipc.Fs_Error) -> ipc.Fs_Error {
 	g_taken.changes -= 1
-	caches_write() or_return
-	return g_taken.changes > 0 || dirty_set(false)
+	g_taken.stays_dirty ||= error == .Broken
+	good := caches_write() && (g_taken.changes > 0 || dirty_set(false))
+	return error if good else .Broken
 }
 
 // How many entries the name of the change takes, and the two before it.
@@ -259,7 +262,7 @@ finish :: proc "contextless" (d: ^Draft, keep: bool) -> ipc.Fs_Error {
 			error = .Broken
 		}
 	}
-	return error if change_end() else .Broken
+	return change_end(error)
 }
 
 // The directory is looked at anew, as other changes may have come between.
@@ -283,7 +286,14 @@ draft_name :: proc "contextless" (d: ^Draft) -> ipc.Fs_Error {
 // Asks for whole sectors to be written from `from` in the memory it shares with the disk.
 sectors_write :: proc "contextless" (first: u64, count: u32, from: int) -> bool {
 	per := g_volume.sector_size / s.block_size
-	return g_move(.Write, first * u64(per), count * per, from)
+	return disk_move(.Write, first * u64(per), count * per, from)
+}
+
+// While something changes, whatever fails can leave the change half done.
+disk_move :: proc "contextless" (op: ipc.Block_Op, first: u64, count: u32, at: int) -> bool {
+	good := g_move(op, first, count, at)
+	g_taken.stays_dirty ||= !good
+	return good
 }
 
 // Returns once what was written so far would survive a power cut.
@@ -291,17 +301,17 @@ disk_flush :: proc "contextless" () -> bool {
 	return sectors_write(0, 0, 0)
 }
 
-// Marks the volume as being changed, or not any more unless it was found that way.
+// Marks the volume as being changed, or not any more unless it was found that way or something failed.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#31132-volumedirty-field
 dirty_set :: proc "contextless" (dirty: bool) -> bool {
 	disk_flush() or_return
 	sectors_read(0, 1, SECTOR_AT) or_return
 	b := (^Boot_Sector)(&s.data.bytes[SECTOR_AT])
 	if dirty {
-		g_taken.was_dirty = b.flags & FLAGS_DIRTY != 0
+		g_taken.stays_dirty = b.flags & FLAGS_DIRTY != 0
 		b.flags |= FLAGS_DIRTY
 		b.percent_in_use = 0xFF // not known
-	} else if !g_taken.was_dirty {
+	} else if !g_taken.stays_dirty {
 		b.flags &~= FLAGS_DIRTY
 	}
 	sectors_write(0, 1, SECTOR_AT) or_return

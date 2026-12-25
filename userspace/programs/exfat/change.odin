@@ -25,7 +25,10 @@ remove :: proc "contextless" (path: string) -> ipc.Fs_Error {
 			return .Broken
 		}
 	}
-	return .None if change_begin() && set_remove(n.slot) && old_free() && change_end() else .Broken
+	if !change_begin() {
+		return .Broken
+	}
+	return change_end(.None if set_remove(n.slot) && old_free() else .Broken)
 }
 
 // Gives a file or directory another name in the same directory. For a moment it has both.
@@ -109,20 +112,19 @@ entry_move :: proc "contextless" (old: Dir_Slot, old_name_end: int) -> ipc.Fs_Er
 		return .Broken
 	}
 	if error := room_find(); error != .None {
-		change_end()
-		return error
+		return change_end(error)
 	}
 	if old.parent.first == n.parent.first {
 		old.parent = n.parent // it may have grown
 	}
 	set, ok := set_read(old)
 	if !ok || !caches_flush() {
-		return .Broken
+		return change_end(.Broken)
 	}
 	copy(g_set[name_entries() * ENTRY_BYTES:], set[old_name_end * ENTRY_BYTES:])
 	set = g_set[:n.entries * ENTRY_BYTES]
 	set_name(set)
-	return .None if set_write(n.slot, set) && set_remove(old) && change_end() else .Broken
+	return change_end(.None if set_write(n.slot, set) && set_remove(old) else .Broken)
 }
 
 make_directory :: proc "contextless" (path: string) -> ipc.Fs_Error {
@@ -146,13 +148,12 @@ make_directory :: proc "contextless" (path: string) -> ipc.Fs_Error {
 		cluster, error = cluster_take()
 	}
 	if error != .None {
-		change_end()
-		return error
+		return change_end(error)
 	}
 	if !cluster_clear(cluster) || !table_set(cluster, ENTRY_END) || !caches_flush() {
-		return .Broken
+		return change_end(.Broken)
 	}
 	set := set_make(ATTR_DIRECTORY)
 	set_contents(set, cluster, u64(g_volume.cluster_bytes))
-	return .None if set_write(n.slot, set) && change_end() else .Broken
+	return change_end(.None if set_write(n.slot, set) else .Broken)
 }

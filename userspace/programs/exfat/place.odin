@@ -25,19 +25,16 @@ write_at :: proc "contextless" (path: string, offset: u64, bytes: []u8) -> ipc.F
 	}
 	if end > f.size {
 		if error := file_grow(&f, end); error != .None {
-			return error if error == .Broken || change_end() else .Broken
+			return change_end(error)
 		}
 	}
 	// Another system may have left a part that was never written and reads as zeros.
 	// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#765-validdatalength-field
 	if offset > f.valid && !bytes_put(&f, f.valid, nil, offset - f.valid) || !bytes_put(&f, offset, bytes, u64(len(bytes))) {
-		return .Broken
+		return change_end(.Broken)
 	}
 	f.valid = max(f.valid, end)
-	if !caches_flush() || !place_keep(&f) || !change_end() {
-		return .Broken
-	}
-	return .None
+	return change_end(.None if caches_flush() && place_keep(&f) else .Broken)
 }
 
 truncate :: proc "contextless" (path: string, size: u64) -> ipc.Fs_Error {
@@ -57,17 +54,17 @@ truncate :: proc "contextless" (path: string, size: u64) -> ipc.Fs_Error {
 	if kept == 0 {
 		f.first, f.contiguous = 0, false
 	} else if last, ok = chain_cluster(&old, u32(kept - 1)); !ok || last == 0 {
-		return .Broken
+		return change_end(.Broken)
 	}
 	if !place_keep(&f) {
-		return .Broken
+		return change_end(.Broken)
 	}
 	if !shared {
 		if !clusters_free(old, kept) || last != 0 && !f.contiguous && !table_set(last, ENTRY_END) {
-			return .Broken
+			return change_end(.Broken)
 		}
 	}
-	return .None if change_end() else .Broken
+	return change_end(.None)
 }
 
 @(private="file")
