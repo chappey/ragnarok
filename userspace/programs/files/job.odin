@@ -338,6 +338,18 @@ free_name :: proc "contextless" (files: ^ipc.Files, folder, name: string, into: 
 	return job_fail("There are too many files with the name ", .Exists, name)
 }
 
+// Whether all that a file had when it was opened was read. If another program has put a new one in its place or cut it
+// meanwhile, a read finds the end early and no error. Services 3.3
+is_whole :: proc "contextless" (read, size: u64, path: string) -> bool {
+	return read >= size || job_changed("It changed while it was read, so try again: ", path)
+}
+
+job_changed :: proc "contextless" (what, path: string) -> bool {
+	message_set(what, path)
+	g_job.failed = true
+	return false
+}
+
 // Copies one file. The source and the target can be the same connection: what is written and what is open are two
 // things to the service.
 file_copy :: proc "contextless" (from: ^ipc.Files, source: string, to: ^ipc.Files, target: string) -> bool {
@@ -345,6 +357,7 @@ file_copy :: proc "contextless" (from: ^ipc.Files, source: string, to: ^ipc.File
 	if error := ipc.fs_call(from, .Open, source); error != .None {
 		return job_fail("Cannot read ", error, source)
 	}
+	size := from.channel.size
 	if error := ipc.fs_call(to, .Create, target); error != .None {
 		return job_fail("Cannot write ", error, target)
 	}
@@ -367,7 +380,7 @@ file_copy :: proc "contextless" (from: ^ipc.Files, source: string, to: ^ipc.File
 			break
 		}
 	}
-	if error != .None || g_job.stopped {
+	if error != .None || g_job.stopped || !is_whole(offset, size, source) {
 		ipc.fs_call(to, .Forget)
 		return job_fail("Cannot copy ", error, source) if error != .None else false
 	}
