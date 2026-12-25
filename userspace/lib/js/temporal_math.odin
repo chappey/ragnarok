@@ -12,7 +12,7 @@ import "lib:math"
 // https://tc39.es/proposal-temporal/#sec-temporal-internal-duration-records
 @(private) SPAN_MOST :: i128(1 << 53) * 1_000_000_000 - 1
 
-// -- Round_Mode --
+// -- Rounding --
 
 @(private)
 Round_Mode :: enum u8 {
@@ -516,7 +516,7 @@ instant_difference :: proc "contextless" (one, two: i128, d: Difference) -> Span
 	return {time = ns_round(two - one, i128(UNIT_NS[d.smallest]) * i128(d.increment), d.mode)}
 }
 
-// -- Round_Mode a span that begins at a known time --
+// -- Rounding a span that begins at a known time --
 
 @(private="file")
 Nudged :: struct {
