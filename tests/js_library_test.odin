@@ -591,3 +591,9 @@ js_pattern_properties :: proc(t: ^testing.T) {
 js_error_is_error :: proc(t: ^testing.T) {
 	prints(t, "class E extends TypeError {} log([new Error, new E, new AggregateError([]), Object.create(Error.prototype), {stack: ''}, 1, undefined, Error].map(Error.isError), Error.isError.length); try { null.x } catch (e) { log(Error.isError(e)) }", "true,true,true,false,false,false,false,false 1;true;")
 }
+
+@(test)
+js_sum_precise :: proc(t: ^testing.T) {
+	prints(t, "log(Math.sumPrecise([1e20, 0.1, -1e20]), Math.sumPrecise([1e308, 1e308, -1e308]), Math.sumPrecise([1e308, 1e308]), Math.sumPrecise([5e-324, 5e-324]), Math.sumPrecise([1, 2 ** -53]), Math.sumPrecise([1, 2 ** -53, 5e-324]), Math.sumPrecise([-1, 1e-320, 1]))", "0.1 1e+308 Infinity 1e-323 1 1.0000000000000002 1e-320;")
+	prints(t, "log([[], [-0], [-0, 0], [1, -1], [Infinity, 1], [Infinity, -Infinity], [NaN, 1]].map(l => 1 / Math.sumPrecise(l))); var closed = 0; log(fails(() => Math.sumPrecise({[Symbol.iterator]: () => ({next: () => ({value: '1'}), return() { closed++; return {} }})})), closed, fails(() => Math.sumPrecise()), fails(() => Math.sumPrecise([1n])), Math.sumPrecise((function*() { yield 1; yield 2 })()))", "-Infinity,-Infinity,Infinity,Infinity,0,NaN,NaN;TypeError 1 TypeError TypeError 3;")
+}

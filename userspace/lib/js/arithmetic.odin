@@ -472,6 +472,7 @@ MATH_METHODS := [?]Method {
 	{"min", math_min, 2},
 	{"pow", math_pow, 2},
 	{"random", math_random, 0},
+	{"sumPrecise", math_sum_precise, 1},
 }
 
 // Those with one argument are all the same procedure.
