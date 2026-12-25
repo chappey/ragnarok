@@ -288,6 +288,7 @@ glyphs_by_name :: proc "contextless" (d: ^Document, f: ^Font, look: ^Look, dict:
 			}
 		}
 	}
+	names := len(face.type1.chars) if face.kind == .Type1 else int(face.glyphs) + face.cff.strings.count // that each search goes through
 	at, code := 0, 0
 	differences := get(d, encoding, "Differences")
 	buffer: [128]u8
@@ -297,6 +298,9 @@ glyphs_by_name :: proc "contextless" (d: ^Document, f: ^Font, look: ^Look, dict:
 			continue
 		}
 		if code >= 0 && code < 256 {
+			if !charge(d, names) { // the same code can come again and again
+				return
+			}
 			name := name_text(v, buffer[:])
 			glyph := face_name_glyph(face, name)
 			if glyph == 0 && name != ".notdef" {

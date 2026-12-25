@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:slice"
 import "core:strings"
 import "core:testing"
+import "lib:draw"
 import pdf "lib:pdf"
 
 // Two pages, the second one on its side. ISO 32000-1, 7.5
@@ -221,4 +222,50 @@ pdf_opens_many_pages :: proc(t: ^testing.T) {
 	testing.expect_value(t, pdf.page_count(d), PAGES)
 	testing.expect_value(t, pdf.page_size(d, PAGES - 1), [2]f32{200, 100})
 	testing.expect(t, pdf.WORK_OPEN - d.work < 20 * strings.builder_len(b))
+}
+
+// A font with 60000 names, of which a file wants to know one again and again. Each search has to count.
+@(test)
+pdf_names_of_glyphs_have_an_end :: proc(t: ^testing.T) {
+	NAMES :: 60_000
+	SEARCHES :: 100
+	number :: proc(b: ^strings.Builder, value, count: int) { // the highest byte first
+		for i := count - 1; i >= 0; i -= 1 {
+			strings.write_byte(b, u8(value >> uint(8 * i)))
+		}
+	}
+	// Adobe Technical Note #5176: one glyph, called ".notdef". In a DICT 29 begins a number of four bytes.
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, "\x01\x00\x04\x01")
+	strings.write_string(&b, "\x00\x01\x01\x01\x02A")
+	strings.write_string(&b, "\x00\x01\x01\x01\x07\x1D")
+	number(&b, 4 + 6 + 11 + 3 + (NAMES + 1) * 3 + NAMES + 2, 4) // where the charstrings are
+	strings.write_string(&b, "\x11")
+	number(&b, NAMES, 2)
+	number(&b, 3, 1)
+	for i in 0 ..= NAMES {
+		number(&b, 1 + i, 3)
+	}
+	strings.write_string(&b, strings.repeat("y", NAMES, context.temp_allocator))
+	strings.write_string(&b, "\x00\x00")
+	strings.write_string(&b, "\x00\x01\x01\x01\x02\x0E")
+	program := strings.to_string(b)
+	wanted := strings.repeat("0/y ", SEARCHES, context.temp_allocator)
+	file := fmt.tprintf(
+		"%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 100 100]/Resources<</Font<</F1 4 0 R>>>>>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/Contents 5 0 R>>endobj\n4 0 obj<</Type/Font/Subtype/Type1/BaseFont/Odd/Encoding<</Differences[%s]>>/FontDescriptor 6 0 R>>endobj\n5 0 obj<</Length 24>>stream\nBT /F1 9 Tf (Odin) Tj ET\nendstream endobj\n6 0 obj<</Type/FontDescriptor/FontFile3 7 0 R>>endobj\n7 0 obj<</Subtype/Type1C/Length %d>>stream\n%s\nendstream endobj\ntrailer<</Size 8/Root 1 0 R>>\n",
+		wanted, len(program), program,
+	)
+	d := new(pdf.Document)
+	memory, room := make([]u8, pdf.MEMORY_BYTES_LEAST), make([]u8, pdf.RENDER_BYTES_LEAST)
+	defer {
+		free(d)
+		delete(memory)
+		delete(room)
+	}
+	testing.expect_value(t, pdf.open(d, transmute([]u8)file, memory), pdf.Error.None)
+	pixels: [16 * 16]u32
+	to := draw.Surface{pixels = raw_data(pixels[:]), pitch = 16, width = 16, height = 16, clip = {0, 0, 16, 16}}
+	fonts: pdf.Fonts
+	testing.expect_value(t, pdf.page_render(d, 0, to, {0, 0}, 0.16, &fonts, room), pdf.Error.None)
+	testing.expect(t, pdf.WORK_RENDER - d.work > SEARCHES * NAMES)
 }
