@@ -9,7 +9,7 @@ row, and all who want it share its two questions. https://www.rfc-editor.org/rfc
 
 DNS_PORT :: 53
 DNS_TRIES :: 3
-DNS_TCP_US :: 3 * SECOND // our choice, to connect, and then for each part of the answer
+DNS_TCP_US :: 5 * SECOND // our choice, for all of it: others wait for the same name
 DNS_TCP_BYTES_MOST :: 4096 // our choice: we want one address, and that is near the start
 NAME_BYTES_MOST :: 253 // as text, https://www.rfc-editor.org/rfc/rfc1035.html#section-2.3.4
 RESOLUTION_US :: 50_000 // how long one address waits for the other. https://www.rfc-editor.org/rfc/rfc8305.html#section-8
@@ -311,7 +311,8 @@ tcp_exchange :: proc "contextless" (server: Address, data: []u8, count: int) -> 
 	if problem != "" {
 		return 0
 	}
-	for end := now() + DNS_TCP_US; c.state == .Opening && now() < end && !client_is_gone(); {
+	end := now() + DNS_TCP_US
+	for c.state == .Opening && now() < end && !client_is_gone() {
 		pump(end)
 	}
 	if c.state != .Open {
@@ -320,7 +321,6 @@ tcp_exchange :: proc "contextless" (server: Address, data: []u8, count: int) -> 
 		return 0
 	}
 	patience := g_job.patience
-	g_job.patience = DNS_TCP_US
 	defer {
 		g_job.patience = patience
 		tcp_close(c)
@@ -331,6 +331,11 @@ tcp_exchange :: proc "contextless" (server: Address, data: []u8, count: int) -> 
 	}
 	most := 2
 	for got < most {
+		at := now()
+		if at >= end {
+			return 0
+		}
+		g_job.patience = end - at
 		n := tcp_read(c, data[got:most])
 		if n == 0 {
 			return 0
