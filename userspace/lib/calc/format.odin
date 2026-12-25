@@ -66,7 +66,20 @@ number_from_decimal :: proc "contextless" (digits: u64, exponent: int) -> f64 {
 		w = ten_divide(w)
 	}
 	top := u64(w.bits >> 64) | (1 if u64(w.bits) != 0 else 0) // the last bit only tells on which side of the middle it is
-	return math.ldexp(f64(top), w.exponent + 64)
+	power := w.exponent + 64
+	drop := uint(max(-1074 - power, 0)) // of the 64 bits, more than usual if it is one of the smallest numbers
+	if drop <= 11 {
+		return math.ldexp(f64(top), power)
+	}
+	if drop > 64 {
+		return 0
+	}
+	// Rounded here, and only once: a half goes to the even number.
+	kept, behind := top >> drop, top << (64 - drop)
+	if behind > 1 << 63 || behind == 1 << 63 && kept & 1 == 1 {
+		kept += 1
+	}
+	return math.ldexp(f64(kept), -1074)
 }
 
 // The first digits of a finite number above 0, rounded: number = digits / 10^(DIGITS_MOST - 1) * 10^exponent

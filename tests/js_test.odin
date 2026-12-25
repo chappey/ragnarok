@@ -1065,6 +1065,8 @@ js_string_joining :: proc(t: ^testing.T) { // long ones are put together only wh
 @(test)
 js_number_text :: proc(t: ^testing.T) { // 6.1.6.1.20
 	is(t, "[1e21, 123456789012345680000, 1e-6, 1e-7, 0.1, 1.7976931348623157e308, 5e-324, -1.5, 100].join()", "1e+21,123456789012345680000,0.000001,1e-7,0.1,1.7976931348623157e+308,5e-324,-1.5,100")
+	// Halfway between two of as many digits, powers of two, and numbers that have fewer bits than others
+	is(t, "[192.239166259765625, 2 ** -24, 2 ** -1018, 2 ** -1023, 1.112536929253601e-308 / 5e-324, 2.2250738585072011e-308 / 5e-324].join()", "192.23916625976562,5.960464477539063e-8,3.5601181736115222e-307,1.1125369292536007e-308,2251799813685249,4503599627370495")
 	is(t, "[(255).toString(16), (-255).toString(2), (0.5).toString(2), (35).toString(36)].join()", "ff,-11111111,0.1,z")
 	throws(t, "(1).toString(1)", "RangeError")
 }

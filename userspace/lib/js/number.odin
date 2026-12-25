@@ -84,13 +84,28 @@ decimal_exact :: proc "contextless" (d: ^Decimal, number: f64) {
 	d.point = d.count - max(-exponent, 0)
 }
 
-// Rounds to so many digits, a half up. All behind them are 0 then, and one more than was there may be needed in front.
 @(private="file")
-decimal_round :: proc "contextless" (d: ^Decimal, digits: int) {
+Direction :: enum u8 {
+	Near, // a half up
+	Near_Even, // a half to the even digit
+	Up,
+}
+
+// Rounds to so many digits. All behind them are 0 then, and one more than was there may be needed in front.
+@(private="file")
+decimal_round :: proc "contextless" (d: ^Decimal, digits: int, direction := Direction.Near) {
 	if digits >= d.count {
 		return
 	}
 	up := digits >= 0 && d.digits[digits] >= 5
+	switch direction {
+	case .Near:
+	case .Near_Even:
+		if up && digits > 0 && digits == d.count - 1 && d.digits[digits] == 5 && d.digits[digits - 1] & 1 == 0 {
+			up = false
+		}
+	case .Up:        up = true
+	}
 	d.count = max(digits, 0)
 	if !up {
 		return
@@ -152,7 +167,8 @@ special_text :: proc "contextless" (buffer: []u8, number: f64, at: ^int) -> bool
 	return true
 }
 
-// The shortest digits that only this number has. The buffer has NUMBER_TEXT bytes.
+// The shortest digits that only this number has, and of two that are as close the even ones, as the specification advises and
+// others do. The buffer has NUMBER_TEXT bytes.
 // https://262.ecma-international.org/11.0/#sec-numeric-types-number-tostring
 number_text :: proc "contextless" (buffer: []u8, number: f64) -> string {
 	at := 0
@@ -166,15 +182,23 @@ number_text :: proc "contextless" (buffer: []u8, number: f64) -> string {
 	exact, d: Decimal
 	decimal_exact(&exact, size)
 	// 15 digits survive in any number but the smallest ones, so if fewer are enough, zeroes follow them.
-	for digits in (15 if size > 1e-290 else 1) ..= 17 {
-		d = exact
-		decimal_round(&d, digits)
-		value := u64(0)
-		for i in 0 ..< d.count {
-			value = value * 10 + u64(d.digits[i])
-		}
-		if digits == 17 || calc.number_from_decimal(value, d.point - d.count) == size {
-			break
+	// The number below a power of two is only half as far from it as the one above, so what is rounded down may be too far
+	// where what is rounded up is not.
+	is_power := transmute(u64)size & (1 << 52 - 1) == 0
+	search: for digits in (15 if size > 1e-290 else 1) ..= 17 {
+		for direction in ([?]Direction{.Near_Even, .Up}) {
+			if direction == .Up && !is_power {
+				break
+			}
+			d = exact
+			decimal_round(&d, digits, direction)
+			value := u64(0)
+			for i in 0 ..< d.count {
+				value = value * 10 + u64(d.digits[i])
+			}
+			if digits == 17 || calc.number_from_decimal(value, d.point - d.count) == size {
+				break search
+			}
 		}
 	}
 	for d.count > 1 && d.digits[d.count - 1] == 0 {
