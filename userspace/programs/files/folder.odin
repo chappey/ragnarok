@@ -184,8 +184,12 @@ folder_read :: proc "contextless" (pick: string, place := 0) {
 	g.more = false
 	if g.at == TOP {
 		given_read()
+		for at in 0 ..< app.g_folder_count {
+			room_read(at)
+		}
 	} else {
 		entries_read()
+		room_read(g.at)
 	}
 	entries_order()
 	g.list = {}

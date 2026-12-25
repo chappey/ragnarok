@@ -27,6 +27,7 @@ Job :: struct {
 	done:            u64, // files and folders
 	items_all:       u64, // 0: nobody knows
 	bytes, bytes_all: u64, // the same, if it is about bytes
+	needs:           u64, // room for all that, on the volume that it goes to
 	name:            Name, // what it is at
 	began_us, look_us: u64,
 }
@@ -220,39 +221,48 @@ job_name :: proc "contextless" (path: string) {
 	g_job.name = name_of(path[from:])
 }
 
-// Finds out how much there is, for the bar. What cannot be read is told of when its turn comes.
-job_measure :: proc "contextless" (p: ^Picks) {
+// Finds out how much there is, for the bar, and whether there is room at `to`. What cannot be read is told of when its
+// turn comes.
+job_measure :: proc "contextless" (p: ^Picks, to: int) {
 	files := &app.g_folders[p.at].files
 	@(static) path: Path_Text
 	what := g_job.what
 	g_job.what = "Counting"
-	items, bytes := u64(0), u64(0)
+	all: Job
 	at := 0
-	outer: for name in picks_next(p, &at) {
+	for name in picks_next(p, &at) {
 		if !job_breathe() || p.folder_count + 1 + len(name) > PATH_MOST {
 			break
 		}
 		picks_path(p, name, &path)
-		if ipc.fs_call(files, .Open, path_text(&path)) != .None {
-			continue
+		tree_measure(files, path_text(&path), to, &all)
+	}
+	g_job.what, g_job.items_all, g_job.bytes_all, g_job.needs = what, all.items_all, all.bytes_all, all.needs
+}
+
+// Adds a file, or a folder and all in it.
+tree_measure :: proc "contextless" (files: ^ipc.Files, path: string, to: int, all: ^Job) {
+	if ipc.fs_call(files, .Open, path) != .None {
+		return
+	}
+	if !files.channel.is_directory {
+		all.items_all += 1
+		all.bytes_all += files.channel.size
+		all.needs += room_needed(to, files.channel.size)
+		return
+	}
+	all.needs += room_needed(to, 0, is_folder = true)
+	walk_start(files, path)
+	for entry in walk.next(&g_walk) {
+		if !job_breathe() {
+			return
 		}
-		if !files.channel.is_directory {
-			items += 1
-			bytes += files.channel.size
-			continue
-		}
-		walk_start(files, path_text(&path))
-		for entry in walk.next(&g_walk) {
-			if !job_breathe() {
-				break outer
-			}
-			if !entry.is_folder {
-				items += 1
-				bytes += entry.size
-			}
+		all.needs += room_needed(to, 0 if entry.is_folder else entry.size, entry.is_folder)
+		if !entry.is_folder {
+			all.items_all += 1
+			all.bytes_all += entry.size
 		}
 	}
-	g_job.what, g_job.items_all, g_job.bytes_all = what, items, bytes
 }
 
 job_draw :: proc "contextless" (area: draw.Rect) {
@@ -564,7 +574,12 @@ held_paste :: proc "contextless" () {
 			picks_next(&g_held, &at)
 		}
 	} else {
-		job_measure(&g_held)
+		room_read(g.at)
+		job_measure(&g_held, g.at)
+		if !g_job.stopped && !room_there(g.at) {
+			job_end()
+			return
+		}
 	}
 	last: Name
 	done := u64(0)
@@ -688,7 +703,7 @@ picks_pack :: proc "contextless" () {
 		z.room = ipc.memory_new(JOB_FILE)[:JOB_FILE]
 	}
 	job_begin("Packing")
-	job_measure(&g_picks)
+	job_measure(&g_picks, g.at) // what it needs is only known once it is packed
 	// It is named after the one thing in it, or the folder.
 	at := 0
 	name, _ := picks_next(&g_picks, &at)

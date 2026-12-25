@@ -95,7 +95,17 @@ drop_take :: proc "contextless" () {
 	if app.g_dropped_count == 0 || !change_allowed() {
 		return
 	}
-	job_begin("Copying")
+	job_begin("Counting")
+	room_read(g.at)
+	all: Job
+	for &f in app.g_dropped[:app.g_dropped_count] {
+		tree_measure(&f.files, "", g.at, &all)
+	}
+	g_job.what, g_job.items_all, g_job.bytes_all, g_job.needs = "Copying", all.items_all, all.bytes_all, all.needs
+	if !g_job.stopped && !room_there(g.at) {
+		job_end()
+		return
+	}
 	last: Name
 	to := &app.g_folders[g.at].files
 	for &f in app.g_dropped[:app.g_dropped_count] {

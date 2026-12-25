@@ -314,6 +314,10 @@ list_status_draw :: proc "contextless" (r: draw.Rect) {
 	if g.more {
 		ui.label_next(&g_ui, &rest, ", and more that are not shown", theme.WARN)
 	}
+	if g.at != TOP || g.list.count > 0 { // of the folder on show, or of the one that is picked
+		room := room_text(g.at if g.at != TOP else int(g.shown[g.list.picked]))
+		ui.label_next(&g_ui, &rest, ui.phrase_text(&room), theme.MUTED_HI)
+	}
 	if g.filter.count > 0 {
 		ui.label_next(&g_ui, &rest, ", filter: ", theme.MUTED_HI)
 		ui.label(&g_ui, rest, ui.field_text(&g.filter), theme.FG, .Tail)
