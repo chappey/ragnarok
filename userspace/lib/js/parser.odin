@@ -1010,7 +1010,7 @@ for_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 			}
 		} else if node.a.kind == .Assign {
 			lexer_fail(p, "Invalid left-hand side in for-loop")
-		} else {
+		} else if !is_call_place(p, node.a) {
 			node.a = pattern_from(p, node.a, false)
 			p.cover = false
 		}
@@ -1635,6 +1635,7 @@ default_constructor :: proc "contextless" (p: ^Parser, is_derived: bool) -> ^Nod
 		node.b = node_new(p, .Expression)
 		node.b.a = node_new(p, .Super_Call)
 		node.b.a.b = node_new(p, .Spread)
+		node.b.a.b.token = .Super // see call_emit
 		node.b.a.b.a = names[1]
 	}
 	return node
@@ -1759,7 +1760,7 @@ assign_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		p.cover = false
 	} else if left.kind == .Name {
 		name_check(p, left.value)
-	} else if !is_place(left) {
+	} else if !is_place(left) && (!is_call_place(p, left) || node.token >= .And_Assign) {
 		lexer_fail(p, "Invalid left-hand side in assignment")
 	}
 	next(p)
@@ -1794,6 +1795,12 @@ yield_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 @(private="file")
 is_place :: proc "contextless" (node: ^Node) -> bool {
 	return node.kind == .Member || node.kind == .Index || node.kind == .Super_Member || node.kind == .Super_Index
+}
+
+// https://262.ecma-international.org/16.0/#sec-static-semantics-assignmenttargettype
+@(private="file")
+is_call_place :: proc "contextless" (p: ^Parser, node: ^Node) -> bool {
+	return !p.strict && node.kind == .Call && (node.b == nil || node.b.kind != .Template_Object)
 }
 
 // Turns a literal into the pattern that it turned out to be
@@ -1951,7 +1958,7 @@ unary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		if (p.token == .Plus_Plus || p.token == .Minus_Minus) && !p.newline && !is_arrow(node) {
 			update := node_new(p, .Update)
 			update.token, update.a = p.token, node
-			if node.kind != .Name && !is_place(node) {
+			if node.kind != .Name && !is_place(node) && !is_call_place(p, node) {
 				lexer_fail(p, "Invalid left-hand side expression in postfix operation")
 			} else if node.kind == .Name {
 				name_check(p, node.value)
@@ -1982,7 +1989,7 @@ unary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	if node.token == .Plus_Plus || node.token == .Minus_Minus {
 		node.kind = .Update
 		node.flags += {.Prefix}
-		if node.a.kind != .Name && !is_place(node.a) {
+		if node.a.kind != .Name && !is_place(node.a) && !is_call_place(p, node.a) {
 			lexer_fail(p, "Invalid left-hand side expression in prefix operation")
 		} else if node.a.kind == .Name {
 			name_check(p, node.a.value)

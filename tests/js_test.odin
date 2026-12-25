@@ -271,6 +271,10 @@ js_scripts_share :: proc(t: ^testing.T) { // what one declares is there for the 
 	testing.expect_value(t, run("[a, b, c, typeof D, e(), b].join()"), "1,2,3,function,2,3")
 	testing.expect(t, strings.has_prefix(run("let b = 1"), "SyntaxError"))
 	testing.expect(t, strings.has_prefix(run("c = 1"), "TypeError"))
+	for source in ([?]string{"var x1; let x2, [x3] = [1], b", "let x1; function x2() {} var b", "class x1 {} function b() {}", "var x1; function undefined() {}"}) {
+		run(source)
+		testing.expect_value(t, run("typeof x1 + typeof x2 + typeof x3"), "undefinedundefinedundefined") // all or nothing
+	}
 }
 
 // -- Destructuring and spread: 12.15.5, 13.3.3 --
@@ -426,6 +430,40 @@ js_no_javascript :: proc(t: ^testing.T) { // Nothing of a script runs that has o
 }
 
 @(test)
+js_names_of_keys :: proc(t: ^testing.T) {
+	is(t, "[10, 1.5, 'a'].map(k => ({[k]: function() {}})[k].name + ({[k]: () => 1})[k].name + ({[k]() {}})[k].name + ({[k]: class {}})[k].name).join()", "10101010,1.51.51.51.5,aaaa")
+	is(t, "var o = {10: function() {}, 1.5: () => 1, 7() {}, get 8() {}, 9: class {}}; o[10].name + o[1.5].name + o[7].name + o[9].name + Object.getOwnPropertyDescriptor(o, 8).get.name", "101.579get 8")
+	is(t, "var s = Symbol('q'), o = {[s]: function() {}, [Symbol()]: 1}; class A { static [s] = class {}; static 5 = () => 1; static [6 + 1] = () => 1 } o[s].name + A[s].name + A[5].name + A[7].name", "[q][q]57")
+	is(t, "var k = 'n', o = {[k]: class { static name() { return 1 } }, b: (function() {}), c: 1 ? function() {} : 0, __proto__: function() {}}; [o.n.name(), o.b.name, o.c.name, Object.getPrototypeOf(o).name].join('|')", "1|b||")
+	is(t, "var f, g; (f) = function() {}; g = (function() {}); [f.name, g.name].join('|')", "|g")
+	is(t, "var v = 'bad', o = {[{toString() { v = 'ok'; return 'p' }}]: v}; o.p", "ok")
+	is(t, "class A { static a() {} static ['name']() {} } Reflect.ownKeys(A).join() + Reflect.ownKeys(class {}) + A.prototype.constructor.name.name", "length,name,prototype,alength,name,prototypename")
+}
+
+@(test)
+js_super_places :: proc(t: ^testing.T) {
+	is(t, "var o = {__proto__: null, f() { return super.x }, g() { super.x = 1 }, h() { return delete super.x }}; ['f', 'g', 'h'].map(k => { try { o[k](); return 1 } catch (e) { return e.name } }).join()", "TypeError,TypeError,ReferenceError")
+	is(t, "var a = {p: 'ok'}, o = {__proto__: a, f() { return super[{toString() { Object.setPrototypeOf(o, {p: 'bad'}); return 'p' }}] }}; o.f()", "ok")
+	is(t, "var n = 0, o = {__proto__: {p: 1}, f() { super[{toString() { n++; return 'p' }}] += 2; super[{toString() { n++; return 'p' }}]++; return n + ',' + this.p } }; o.f()", "2,2")
+	is(t, "var o = {__proto__: {p: 1}, f() { [super.a, super['b']] = [1, 2]; ({x: super.c} = {x: 3}); for (super.d of [4]); return this.a + this.b + this.c + this.d }}; o.f()", "10")
+	is(t, "var o = Object.freeze({f() { super.y = 1; return 'kept' }}); o.f()", "kept")
+	is(t, "Array.prototype[Symbol.iterator] = () => { throw 1 }; class A { constructor(a, b) { this.s = a + b } } class B extends A {} new B(1, 2).s", "3")
+	is(t, "class B extends Object { constructor() { try { return 1 } catch (e) { return {} } } } try { new B() } catch (e) { e.name }", "TypeError")
+	is(t, "class B extends Object { constructor() { try { return } catch (e) { return {} } } } class C extends B { constructor() { try { super() } catch (e) { return [e.name] } } } new C()[0]", "ReferenceError")
+	is(t, "var called = 0; class B extends null { constructor() { super(called++) } } try { new B() } catch (e) { e.name + called }", "TypeError1")
+	is(t, "class A { constructor(o) { return o } } class B extends A { #x = 1 } try { new B(Object.freeze({})) } catch (e) { e.name }", "TypeError")
+}
+
+@(test)
+js_calls_as_places :: proc(t: ^testing.T) {
+	is(t, "var n = 0, f = () => n++, g = () => { throw 1 }, r = []; for (var s of [() => { f() = g() }, () => { f()++ }, () => { --f() }, () => { f() += g() }, () => { for (f() of [1]); }, () => { for (f() in {a: 1}); }]) try { s() } catch (e) { r.push(e.name) } r.length + r[5] + n", "6ReferenceError6")
+	for source in ([?]string{"'use strict'; f() = 1", "f() &&= 1", "[f()] = []", "f`` = 1", "f?.() = 1", "new f() = 1"}) {
+		is(t, strings.concatenate({"try { (0, eval)(\"", source, "\"); 1 } catch (e) { e.name }"}, context.temp_allocator), "SyntaxError")
+	}
+	is(t, "var o = {a: {b: {c: 1, d: 1}}}, z; [delete o?.a.b.c, 'c' in o.a.b, delete z?.a.b, delete o.a?.b['d'], 'd' in o.a.b, delete o.q?.r.s, delete o?.a, 'a' in o].join()", "true,false,true,true,false,true,true,false")
+}
+
+@(test)
 js_many_names :: proc(t: ^testing.T) { // More than a few are found in another way.
 	is(t, `
 		var many = (n, f) => Array.from({length: n}, (_, i) => f(i)), all = (n, p) => many(n, i => p + i).join();
@@ -516,6 +554,11 @@ js_error_place :: proc(t: ^testing.T) {
 		{"var a = `\n\n` + ;", 7, 5},
 		{"new Function('a', 'b;\\n}')", 5, 1},
 		{"for (;;) {\n\t}", 5, 10},
+		// The caller did nothing wrong, and no error before that counts.
+		{"class B extends Object {\nconstructor() {\nreturn 1 } }\nnew B", 7, 1},
+		{"class B extends Object {\nconstructor() {\nreturn 1 } }\ntry { null.a } catch {}\nReflect.construct(B, [])", 7, 1},
+		{"class B extends Object {\nconstructor() {\ntry { return } catch { } } }\nReflect.construct(B, [])", 7, 7},
+		{"class B extends Object {\nconstructor() {\nreturn 1 } }\nvar e;\ntry { new B } catch (a) { e = a }\nif (!/:7:1\\)[^]*:9:7/.test(e.stack)) null.a\nthrow e", 11, 1},
 	}) {
 		start(t)
 		vm.fuel = 100_000

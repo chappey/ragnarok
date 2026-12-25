@@ -80,6 +80,9 @@ private_define :: proc "contextless" (vm: ^VM, o: ^Object, name, value: Value, h
 		buffer: [64]u8
 		return throw_type(vm, "Cannot initialize %s twice on the same object", key_text(name, buffer[:]))
 	}
+	if entry == nil && .Closed in o.flags { // since the 2025 meetings: https://github.com/tc39/proposal-nonextensible-applies-to-private
+		return throw_type(vm, "Cannot define private field on a non-extensible object")
+	}
 	if !is_accessor {
 		return entry_add(vm, o, name, value, {} if .Fixed in how else {.Writable}) != nil
 	}

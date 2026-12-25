@@ -189,6 +189,16 @@ frame_push :: proc "contextless" (vm: ^VM, f: ^Function, count: int, new_target:
 	return true
 }
 
+// Leaves a function that has returned what it must not, so that nothing in it catches the error.
+@(private="file")
+frame_drop :: proc "contextless" (vm: ^VM) {
+	error_note(vm) // as long as it is there to say where that was
+	frame := &vm.frames[vm.frame_count - 1]
+	cells_close(vm, frame.base - 1)
+	vm.top = frame.base - 2
+	vm.frame_count -= 1
+}
+
 // -- Cells --
 
 @(private)
@@ -277,7 +287,8 @@ closure_new :: proc "contextless" (vm: ^VM, code: ^Code, frame: ^Frame) -> ^Func
 // The superclass is on the stack, if there is one, and the class and its prototype take its place.
 // https://262.ecma-international.org/11.0/#sec-runtime-semantics-classdefinitionevaluation
 @(private="file")
-class_new :: proc "contextless" (vm: ^VM, code: ^Code, frame: ^Frame, has_super: bool) -> bool {
+class_new :: proc "contextless" (vm: ^VM, code: ^Code, frame: ^Frame, how: bit_set[Class_Flag; u32]) -> bool {
+	has_super := .Has_Super in how
 	parent, parent_proto := vm.protos[.Function], vm.protos[.Object]
 	if has_super {
 		super := vm.stack[vm.top - 1]
@@ -298,8 +309,10 @@ class_new :: proc "contextless" (vm: ^VM, code: ^Code, frame: ^Frame, has_super:
 	(class != nil) or_return
 	proto := object_new(vm, Object, .Object, parent_proto)
 	(proto != nil) or_return
-	class.proto, class.home = parent, proto
-	(entry_add(vm, class, vm.names[.Prototype], object_value(proto), {}) != nil) or_return
+	class.proto, class.home = parent, proto // function_fields makes the property `prototype` of it.
+	if .Is_Named_Below in how && class.name == UNDEFINED {
+		function_name_set(vm, class, vm.stack[vm.top - int(has_super) - 1]) or_return
+	}
 	(entry_add(vm, proto, vm.names[.Constructor], object_value(class), HIDDEN) != nil) or_return
 	at := vm.top - int(has_super)
 	vm.stack[at], vm.stack[at + 1] = object_value(class), object_value(proto)
@@ -583,14 +596,17 @@ global_define :: proc "contextless" (vm: ^VM, op: Op, name, value: Value, code: 
 // Whether a script can have a global variable of this name. If not, nothing of its variables is declared.
 // https://262.ecma-international.org/11.0/#sec-candeclareglobalfunction
 @(private="file")
-global_can_define :: proc "contextless" (vm: ^VM, name: Value, is_function: bool) -> bool {
+global_can_define :: proc "contextless" (vm: ^VM, name: Value, kind: Global_Kind) -> bool {
 	buffer: [64]u8
-	if table_find(&vm.lexicals, name) != nil {
+	own := table_find(&vm.global.table, name)
+	if table_find(&vm.lexicals, name) != nil || kind == .Lexical && own != nil && .Configurable not_in own.flags {
 		return throw_error(vm, .Syntax_Error, "Identifier '%s' has already been declared", key_text(name, buffer[:]))
 	}
-	own := table_find(&vm.global.table, name)
+	if kind == .Lexical {
+		return true
+	}
 	can := own != nil || .Closed not_in vm.global.flags
-	if own != nil && is_function && .Configurable not_in own.flags {
+	if own != nil && kind == .Function && .Configurable not_in own.flags {
 		can = own.flags & {.Accessor, .Writable, .Enumerable} == {.Writable, .Enumerable}
 	}
 	return can || throw_type(vm, "Cannot define global variable '%s'", key_text(name, buffer[:]))
@@ -615,13 +631,20 @@ inside_define :: proc "contextless" (vm: ^VM, cell: ^Cell, name, value: Value, i
 
 // -- Parts of objects and arrays --
 
+// Before anything can have asked for the name
+@(private="file")
+function_name_set :: proc "contextless" (vm: ^VM, f: ^Function, key: Value) -> bool {
+	f.name = number_string(vm, key) or_return if is_int(key) else key
+	return true
+}
+
 @(private="file")
 method_define :: proc "contextless" (vm: ^VM, object, key_from, function: Value, flags: bit_set[Method_Flag; u8]) -> bool {
 	key := to_key(vm, key_from) or_return
 	f := (^Function)(as_object(function))
 	f.home = as_object(object)
 	if f.name == UNDEFINED {
-		f.name = number_string(vm, key) or_return if is_int(key) else key
+		function_name_set(vm, f, key) or_return
 	}
 	f.prefix = .Get if .Getter in flags else .Set if .Setter in flags else .None
 	enumerable := Property_Flags{.Enumerable} if .Enumerable in flags else {}
@@ -803,10 +826,7 @@ super_class :: proc "contextless" (vm: ^VM, frame: ^Frame) -> (class: Value, ok:
 		}
 		f = (^Function)(as_object(v))
 	}
-	if f.proto == nil || !is_constructor(object_value(f.proto)) {
-		return UNDEFINED, throw_type(vm, "Super constructor is not a constructor")
-	}
-	return object_value(f.proto), true
+	return object_value(f.proto) if f.proto != nil else NULL, true // The arguments come before it has to be a constructor.
 }
 
 @(private="file")
@@ -993,10 +1013,10 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					}
 					sp = below(sp, 1)
 				case .Can_Define:
-					is_function := insts[pc] != 0
+					kind := Global_Kind(insts[pc])
 					pc += 1
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
-					if !global_can_define(vm, constants[operand], is_function) {
+					if !global_can_define(vm, constants[operand], kind) {
 						break failed
 					}
 				case .Define_Inside:
@@ -1188,15 +1208,21 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					}
 					at[0] = bool_value(deleted)
 					sp = at[1:]
+				case .Super_Base:
+					home := frame.function.home
+					slots[operand] = object_value(home.proto) if home != nil && home.proto != nil else NULL
 				case .Get_Super:
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
 					at := below(sp, 2)
+					if slots[operand] == NULL {
+						throw_type(vm, "Cannot read properties of null")
+						break failed
+					}
 					key, ok := to_key(vm, at[1])
 					if !ok {
 						break failed
 					}
-					home := frame.function.home
-					at[0], ok = get_from(vm, home.proto if home != nil else nil, key, at[0])
+					at[0], ok = get_from(vm, as_object(slots[operand]), key, at[0])
 					if !ok || vm.error != .None {
 						break failed
 					}
@@ -1204,13 +1230,15 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 				case .Set_Super:
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
 					at := below(sp, 3)
+					if slots[operand] == NULL {
+						throw_type(vm, "Cannot set properties of null")
+						break failed
+					}
 					key, ok := to_key(vm, at[1])
 					if !ok {
 						break failed
 					}
-					home := frame.function.home
-					from := home.proto if home != nil && home.proto != nil else vm.protos[.Object]
-					if _, done := set_from(vm, from, at[0], key, at[2], true); !done {
+					if _, set_ok := set_from(vm, as_object(slots[operand]), at[0], key, at[2], .Strict in code.traits); !set_ok {
 						break failed
 					}
 					at[0] = at[2]
@@ -1292,6 +1320,14 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 						break failed
 					}
 					below(sp, 1)[0] = key
+				case .Set_Name:
+					at := below(sp, 2)
+					if f := (^Function)(as_object(at[1])); f.name == UNDEFINED {
+						vm.top, vm.temps_count = top_of(stack, sp), temps
+						if !function_name_set(vm, f, at[0]) {
+							break failed
+						}
+					}
 				case .Set_Home:
 					(^Function)(as_object(below(sp, 1)[0])).home = as_object(below(sp, operand + 2)[0])
 				case .New_Private:
@@ -1375,9 +1411,10 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					sp = sp[1:]
 				case .New_Class:
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc + 1
-					has_super := insts[pc] != 0
+					how := transmute(bit_set[Class_Flag; u32])insts[pc]
+					has_super := .Has_Super in how
 					pc += 1
-					if !class_new(vm, (^Code)(as_pointer(constants[operand])), frame, has_super) {
+					if !class_new(vm, (^Code)(as_pointer(constants[operand])), frame, how) {
 						break failed
 					}
 					sp = sp[1 if has_super else 2:]
@@ -1457,14 +1494,16 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					if frame.constructs && !is_object(result) {
 						// https://262.ecma-international.org/11.0/#sec-ecmascript-function-objects-construct-argumentslist-newtarget
 						if .Derived in code.traits && result != UNDEFINED { // step 13
-							vm.top = top_of(stack, sp)
+							vm.top, frame.pc = top_of(stack, sp), pc
 							throw_type(vm, "Derived constructors may only return object or undefined")
+							frame_drop(vm)
 							break failed
 						}
 						result = slots_this(slots)
 						if result == HOLE {
-							vm.top = top_of(stack, sp)
+							vm.top, frame.pc = top_of(stack, sp), pc
 							hole_throw(vm, vm.names[.This])
+							frame_drop(vm)
 							break failed
 						}
 					}
@@ -1907,6 +1946,10 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					pc += 1
 					sp[0] = key
 					sp = sp[1:]
+				case .Throw_Place:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					throw_error(vm, .Reference_Error, "Invalid left-hand side in assignment" if operand == 1 else "Unsupported reference to 'super'")
+					break failed
 				case .Throw, .Rethrow:
 					place := vm.error_place if vm.caught == below(sp, 1)[0] else {} // another one can have been caught since
 					vm.top = top_of(stack, sp)

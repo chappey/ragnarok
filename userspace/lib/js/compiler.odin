@@ -39,8 +39,9 @@ Op :: enum u8 {
 	Get_Index, Get_Index_Method, Set_Index,
 	Delete_Property, // name
 	Delete_Index,
-	Get_Super, // this key -> value
-	Set_Super, // this key value -> value
+	Super_Base, // slot: puts the prototype of the object of the method there, or null
+	Get_Super, // the same slot: this key -> value
+	Set_Super, // the same slot: this key value -> value
 	New_Object,
 	New_Array, // how many values are on the stack
 	Array_Push, Array_Hole, Array_Spread, // array ... -> array
@@ -50,6 +51,7 @@ Op :: enum u8 {
 	Define_Method, // Method_Flags: object key function -> object
 	Set_Proto, // object value -> object
 	To_Key, // 1 if only an object, as others can be converted twice. value -> key
+	Set_Name, // key function -> the same, but it has the name now, if it had none
 	Set_Home, // n: the function on top belongs to the object below n others
 	New_Private, // description -> name
 	Get_Private, Get_Private_Method, // object name -> value, and a word for a hint. Method: -> function object
@@ -59,7 +61,7 @@ Op :: enum u8 {
 	Copy_Properties, // object source -> object
 	Object_Rest, // source keys -> object
 	Closure, // index
-	New_Class, // index, and a word: 1 if there is a superclass on the stack -> constructor prototype
+	New_Class, // index, and Class_Flags: a superclass if there is one -> constructor prototype
 	Call, New, // how many arguments: function this arguments -> result
 	Call_Spread, New_Spread, // function this array -> result
 	Super_Class, // -> constructor undefined
@@ -75,7 +77,7 @@ Op :: enum u8 {
 	Check_Object, // for a pattern: nothing has no properties
 	To_Object,
 	Eval, // so many arguments, or -1 if they are in an array: f, this, arguments, scope -> f, this, arguments. A call follows
-	Can_Define, // name, whether it is a function: throws if it cannot be a global variable
+	Can_Define, // name, and a Global_Kind: throws if it cannot be a global variable
 	Define_Inside, // name, cell of the object that has it, whether it is a function on the stack: a variable of an `eval`
 	Delete_Global, // name
 	With_Find, // name: object -> the object if a `with` for it has that name, or undefined
@@ -93,6 +95,7 @@ Op :: enum u8 {
 	Iter_Abandon, // slot: the same, but something was thrown already
 	For_In_Open, // slot: object ->
 	For_In_Next, // slot, and a word: target when it is done. -> key
+	Throw_Place, // whether it was the result of a call: what cannot be written or deleted
 	Throw,
 	Rethrow, // the same, but it counts as thrown where it was before
 	// Of a function that can stop: coroutine.odin says how it goes on
@@ -122,10 +125,10 @@ EFFECT := [Op]i8 {
 	.Get_Global = 1, .Get_Global_Maybe = 1, .Set_Global = 0, .Define_Lexical = 0, .Define_Constant = 0, .Put_Lexical = -1,
 	.Define_Var = 0, .Define_Function = -1, .Throw_Constant = 0,
 	.Get_Property = 0, .Get_Method = 1, .Set_Property = -1, .Get_Index = -1, .Get_Index_Method = 0, .Set_Index = -2,
-	.Delete_Property = 0, .Delete_Index = -1, .Get_Super = -1, .Set_Super = -2,
+	.Delete_Property = 0, .Delete_Index = -1, .Super_Base = 0, .Get_Super = -1, .Set_Super = -2,
 	.New_Object = 1, .New_Array = 100, .Array_Push = -1, .Array_Hole = 0, .Array_Spread = -1, .Add_Items = 0,
 	.Define_Field = -1, .Define_Index = -2, .Define_Method = -2, .Set_Proto = -1,
-	.To_Key = 0, .Set_Home = 0, .New_Private = 1, .Get_Private = -1, .Get_Private_Method = 0, .Set_Private = -2,
+	.To_Key = 0, .Set_Name = 0, .Set_Home = 0, .New_Private = 1, .Get_Private = -1, .Get_Private_Method = 0, .Set_Private = -2,
 	.Define_Private = -2, .Has_Private = -1,
 	.Copy_Properties = -1, .Object_Rest = -1,
 	.Closure = 1, .New_Class = 100, .Call = 100, .New = 100, .Call_Spread = -2, .New_Spread = -2,
@@ -136,9 +139,22 @@ EFFECT := [Op]i8 {
 	.Jump = 0, .Loop = 0, .Jump_If_False = -1, .Jump_If_True = -1, .Loop_If_True = -1,
 	.Jump_If_False_Keep ..= .Jump_If_Defined_Keep = -1, .Jump_If_Value = 0,
 	.Iter_Open = -1, .Iter_Next = 1, .Iter_Step = 1, .Iter_Rest = 1, .Iter_Close = 0, .Iter_Abandon = 0,
-	.For_In_Open = -1, .For_In_Next = 1, .Throw = -1, .Rethrow = -1,
+	.For_In_Open = -1, .For_In_Next = 1, .Throw_Place = 0, .Throw = -1, .Rethrow = -1,
 	.Start_Generator = 0, .Yield = 0, .Yield_Inner = 0, .Inner_Call = 0, .Inner_Result = 0, .Finish = -1, .Await = 0,
 	.Await_Inner = 0, .Iter_Open_Async = -1, .Iter_Call = 1, .Iter_Result = 0, .Iter_Close_Async = 1, .Iter_Closed = -1,
+}
+
+@(private)
+Class_Flag :: enum u32 {
+	Has_Super,
+	Is_Named_Below, // Its name is the key below all that is on the stack for it.
+}
+
+@(private)
+Global_Kind :: enum u32 {
+	Var,
+	Function,
+	Lexical,
 }
 
 @(private)
@@ -1030,10 +1046,13 @@ function_emit :: proc "contextless" (u: ^Unit, node: ^Node, name: Value) {
 	if u.scans {
 		inner_scan(u, node)
 		grow(u, 1)
-	} else if code := function_compile(u.c, u, node, name); code != nil {
+	} else if code := function_compile(u.c, u, node, name if name != NAME_BELOW else UNDEFINED); code != nil {
 		emit(u, .Closure, constant(u, pointer_value(.Internal, code)))
 	} else {
 		emit(u, .Undefined)
+	}
+	if name == NAME_BELOW {
+		emit(u, .Set_Name)
 	}
 }
 
@@ -1419,6 +1438,8 @@ program_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 	scope := scope_begin(u)
 	if u.is_eval && u.is_global {
 		eval_vars_check(u)
+	} else if u.is_global {
+		globals_check(u)
 	}
 	for name := u.node.c; name != nil; name = name.next {
 		if !u.is_global {
@@ -1457,7 +1478,7 @@ eval_vars_check :: proc "contextless" (u: ^Unit) {
 			fail(u, "Identifier has already been declared: '", name)
 		} else if u.vars == 0 {
 			emit_name(u, .Can_Define, name)
-			word(u, int(function))
+			word(u, int(Global_Kind.Function if function else Global_Kind.Var))
 		}
 	}
 	for n := u.node.b; n != nil && !u.c.p.failed; n = n.next {
@@ -1470,6 +1491,42 @@ eval_vars_check :: proc "contextless" (u: ^Unit) {
 		if .Hoisted not_in name.flags {
 			u.c.from = name.from
 			check(u, name.value, false)
+		}
+	}
+}
+
+// Nothing is declared if one of the names cannot be.
+// https://262.ecma-international.org/11.0/#sec-globaldeclarationinstantiation steps 5 to 12
+@(private="file")
+globals_check :: proc "contextless" (u: ^Unit) {
+	check :: proc "contextless" (u: ^Unit, name: Value, from: u32, kind: Global_Kind) {
+		line_set(u, from)
+		emit_name(u, .Can_Define, name)
+		word(u, int(kind))
+	}
+	lexicals :: proc "contextless" (u: ^Unit, target: ^Node) {
+		#partial switch target.kind {
+		case .Name: check(u, target.value, target.from, .Lexical)
+		case .Default, .Rest: lexicals(u, target.a)
+		case .Property: lexicals(u, target.b)
+		case .Object_Pattern, .Array_Pattern:
+			for item := target.a; item != nil; item = item.next {
+				lexicals(u, item)
+			}
+		}
+	}
+	for n := u.node.b; n != nil; n = n.next {
+		if n.kind == .Declare && n.token != .Var {
+			for d := n.a; d != nil; d = d.next {
+				lexicals(u, d.a)
+			}
+		} else if .Statement in n.flags && (n.kind == .Class || n.kind == .Function) {
+			check(u, n.value, n.from, .Lexical if n.kind == .Class else .Function)
+		}
+	}
+	for name := u.node.c; name != nil; name = name.next {
+		if .Hoisted not_in name.flags {
+			check(u, name.value, name.from, .Var)
 		}
 	}
 }
@@ -2365,7 +2422,7 @@ switch_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 default_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	end := -1
 	jump(u, .Jump_If_Defined_Keep, &end)
-	expression(u, n.b, n.a.value if n.a.kind == .Name else UNDEFINED)
+	expression(u, n.b, n.a.value if n.a.kind == .Name && .Parens not_in n.a.flags else UNDEFINED)
 	land(u, end)
 }
 
@@ -2402,9 +2459,13 @@ pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 		emit_index(u, target, .Set_Index)
 		emit(u, .Pop)
 	case .Super_Member, .Super_Index:
-		super_place(u, target)
+		base := super_place(u, target)
 		emit(u, .Roll, 2)
-		emit(u, .Set_Super)
+		emit(u, .Set_Super, base)
+		emit(u, .Pop)
+	case .Call:
+		call_place(u, target)
+		emit(u, .Pop)
 		emit(u, .Pop)
 	case .Object_Pattern:
 		object_pattern(u, target, begins)
@@ -2421,13 +2482,13 @@ pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 				emit(u, .Iter_Step, slot)
 				emit(u, .Pop)
 			case .Rest:
-				below := member_begin(u, item.a, begins)
+				below, base := member_begin(u, item.a, begins)
 				emit(u, .Iter_Rest, slot)
-				part_store(u, item.a, begins, below)
+				part_store(u, item.a, begins, below, base)
 			case:
-				below := member_begin(u, item, begins)
+				below, base := member_begin(u, item, begins)
 				emit(u, .Iter_Step, slot)
-				part_store(u, item, begins, below)
+				part_store(u, item, begins, below, base)
 			}
 		}
 		to := u.insts.count
@@ -2450,31 +2511,31 @@ pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 // What says where a part of a pattern goes, if that is a member or can be one. It is found before the value is, and stays below that.
 // https://262.ecma-international.org/11.0/#sec-runtime-semantics-keyeddestructuringassignmentevaluation, step 1
 @(private="file")
-member_begin :: proc "contextless" (u: ^Unit, part: ^Node, begins: bool) -> (below: int) {
+member_begin :: proc "contextless" (u: ^Unit, part: ^Node, begins: bool) -> (below, base: int) {
 	target := part.a if part.kind == .Default else part
 	#partial switch target.kind {
 	case .Name:
 		if !begins && is_in_with(u, target.value) {
 			with_find(u, target.value)
-			return 1
+			return 1, 0
 		}
 	case .Member:
 		expression(u, target.a)
-		return 1
+		return 1, 0
 	case .Index:
 		expression(u, target.a)
 		expression(u, target.b)
-		return 2
+		return 2, 0
 	case .Super_Member, .Super_Index:
-		super_place(u, target)
-		return 2
+		base = super_place(u, target)
+		return 2, base
 	}
-	return 0
+	return 0, 0
 }
 
 // Takes the value of the part from the stack, and what member_begin put there.
 @(private="file")
-part_store :: proc "contextless" (u: ^Unit, part: ^Node, begins: bool, below: int) {
+part_store :: proc "contextless" (u: ^Unit, part: ^Node, begins: bool, below, base: int) {
 	if below == 0 {
 		pattern(u, part, begins)
 		return
@@ -2482,7 +2543,7 @@ part_store :: proc "contextless" (u: ^Unit, part: ^Node, begins: bool, below: in
 	if part.kind == .Default {
 		default_emit(u, part)
 	}
-	place_store(u, part.a if part.kind == .Default else part)
+	place_store(u, part.a if part.kind == .Default else part, base)
 	emit(u, .Pop)
 }
 
@@ -2497,7 +2558,7 @@ object_pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 	first := u.slot
 	for item := target.a; item != nil; item = item.next {
 		if item.kind == .Rest {
-			below := member_begin(u, item.a, begins)
+			below, base := member_begin(u, item.a, begins)
 			emit(u, .Pick, below)
 			at := first
 			count := 0
@@ -2512,7 +2573,7 @@ object_pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 			}
 			emit_effect(u, .New_Array, count, 1 - count)
 			emit(u, .Object_Rest)
-			part_store(u, item.a, begins, below)
+			part_store(u, item.a, begins, below, base)
 			break
 		}
 		// The key is found first, then where the value goes, and then the value.
@@ -2523,17 +2584,17 @@ object_pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 			if has_rest {
 				emit(u, .Set_Local, slot_new(u))
 			}
-			below := member_begin(u, item.b, begins)
+			below, base := member_begin(u, item.b, begins)
 			emit(u, .Pick, below + 1)
 			emit(u, .Pick, below + 1)
 			emit(u, .Get_Index)
-			part_store(u, item.b, begins, below)
+			part_store(u, item.b, begins, below, base)
 			emit(u, .Pop)
 		} else {
-			below := member_begin(u, item.b, begins)
+			below, base := member_begin(u, item.b, begins)
 			emit(u, .Pick, below)
 			key_get(u, item.a)
-			part_store(u, item.b, begins, below)
+			part_store(u, item.b, begins, below, base)
 		}
 	}
 	emit(u, .Pop)
@@ -2544,6 +2605,20 @@ key_get :: proc "contextless" (u: ^Unit, key: ^Node) {
 	if name, ok := key_static(u, key); ok {
 		emit_name(u, .Get_Property, name)
 	}
+}
+
+// As a name for `expression`: that of a key that is only known when it runs. It is right below on the stack then.
+NAME_BELOW :: HOLE
+
+// The name that a key gives to a function
+// https://262.ecma-international.org/11.0/#sec-setfunctionname
+@(private="file")
+key_name :: proc "contextless" (u: ^Unit, key: Value) -> Value {
+	if !is_int(key) {
+		return key
+	}
+	name, _ := number_string(u.c.vm, key)
+	return name
 }
 
 // A key that is written out
@@ -2626,13 +2701,13 @@ expression :: proc "contextless" (u: ^Unit, n: ^Node, name := UNDEFINED) {
 			other := -1
 			expression(u, at.a)
 			jump(u, .Jump_If_False, &other)
-			expression(u, at.b, name)
+			expression(u, at.b)
 			jump(u, .Jump, &end)
 			grow(u, -1)
 			land(u, other)
 			at = at.c
 		}
-		expression(u, at, name)
+		expression(u, at)
 		land(u, end)
 	case .Sequence:
 		for item := n.a; item != nil; item = item.next {
@@ -2643,8 +2718,10 @@ expression :: proc "contextless" (u: ^Unit, n: ^Node, name := UNDEFINED) {
 			}
 		}
 	case .Super_Member, .Super_Index:
-		super_place(u, n)
-		emit(u, .Get_Super)
+		slot := u.slot
+		line_set(u, n.from)
+		emit(u, .Get_Super, super_place(u, n))
+		u.slot = slot
 	case .Binary, .Member, .Index, .Call:
 		chain_emit(u, n)
 	case .New:
@@ -2946,7 +3023,11 @@ call_emit :: proc "contextless" (u: ^Unit, first: ^Node, from: u32, plain, sprea
 		count += 1
 	}
 	if has_spread {
-		items_emit(u, first)
+		if first.token == .Super { // of the constructor that a class gets by itself, which runs no iterator
+			expression(u, first.a)
+		} else {
+			items_emit(u, first)
+		}
 		line_set(u, from)
 		if is_int(eval_state) {
 			eval_scope_emit(u, eval_state)
@@ -3029,13 +3110,15 @@ object_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		}
 		if .Computed in item.flags {
 			expression(u, item.a)
-			expression(u, item.b)
+			emit(u, .To_Key)
+			expression(u, item.b, NAME_BELOW)
 			emit(u, .Define_Index)
 			continue
 		}
 		name, _ := key_static(u, item.a)
-		expression(u, item.b, name if is_string(name) else UNDEFINED)
-		if name == u.c.vm.names[.Proto] && .Short not_in item.flags {
+		sets_proto := name == u.c.vm.names[.Proto] && .Short not_in item.flags
+		expression(u, item.b, key_name(u, name) if !sets_proto else UNDEFINED)
+		if sets_proto {
 			// https://262.ecma-international.org/11.0/#sec-__proto__-property-names-in-object-initializers
 			emit(u, .Set_Proto)
 		} else {
@@ -3053,7 +3136,7 @@ method_emit :: proc "contextless" (u: ^Unit, item: ^Node, flags: bit_set[Method_
 		name, _ = key_static(u, item.a)
 		emit_value(u, name)
 	}
-	function_emit(u, item.b, name if is_string(name) else UNDEFINED)
+	function_emit(u, item.b, key_name(u, name))
 	all := flags
 	if .Getter in item.flags {
 		all += {.Getter}
@@ -3086,11 +3169,18 @@ class_emit :: proc "contextless" (u: ^Unit, n: ^Node, name: Value) {
 	code: ^Code
 	if u.scans {
 		inner_scan(u, n.b)
-	} else if code = function_compile(u.c, u, n.b, name); code == nil && !u.scans {
+	} else if code = function_compile(u.c, u, n.b, name if name != NAME_BELOW else UNDEFINED); code == nil && !u.scans {
 		return
 	}
 	emit_effect(u, .New_Class, constant(u, pointer_value(.Internal, code)), 1 if n.a != nil else 2)
-	word(u, 1 if n.a != nil else 0)
+	how: bit_set[Class_Flag; u32]
+	if n.a != nil {
+		how += {.Has_Super}
+	}
+	if name == NAME_BELOW {
+		how += {.Is_Named_Below}
+	}
+	word(u, int(transmute(u32)how))
 	for member := n.c; member != nil && !u.c.p.failed; member = member.next {
 		line_set(u, member.from)
 		if member.value != UNDEFINED { // it waits in a variable
@@ -3160,7 +3250,7 @@ field_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	}
 	switch {
 	case is_private && n.value != UNDEFINED: load(u, n.value) // a method
-	case n.b != nil: expression(u, n.b, name if is_string(name) else UNDEFINED)
+	case n.b != nil: expression(u, n.b, NAME_BELOW if .Computed in n.flags else key_name(u, name))
 	case: emit(u, .Undefined)
 	}
 	switch {
@@ -3186,15 +3276,19 @@ local_slot :: proc "contextless" (u: ^Unit, name: Value) -> i32 {
 	return l.slot if l != nil else 0
 }
 
-// this key
+// this key, and where they are looked for: what comes after this can change the prototype.
+// https://262.ecma-international.org/11.0/#sec-makesuperpropertyreference
 @(private="file")
-super_place :: proc "contextless" (u: ^Unit, n: ^Node) {
+super_place :: proc "contextless" (u: ^Unit, n: ^Node) -> (base: int) {
 	load(u, u.c.vm.names[.This])
 	if n.kind == .Super_Member {
 		emit_value(u, n.value)
 	} else {
 		expression(u, n.b)
 	}
+	base = slot_new(u)
+	emit(u, .Super_Base, base)
+	return
 }
 
 // https://262.ecma-international.org/11.0/#sec-super-keyword-runtime-semantics-evaluation
@@ -3241,21 +3335,32 @@ unary_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		return
 	case .Delete:
 		target := n.a
-		if target.kind == .Optional_Chain && (target.a.kind == .Member || target.a.kind == .Index) {
+		if target.kind == .Optional_Chain && (target.a.kind == .Member || target.a.kind == .Index) { // delete a?.b.c
 			target = target.a
-			if .Optional in target.flags && target.a.kind != .Member && target.a.kind != .Index && target.a.kind != .Call { // delete a?.b
-				short, end := -1, -1
-				expression(u, target.a)
-				short_emit(u, 1, &short)
-				delete_emit(u, target)
-				jump(u, .Jump, &end)
-				land(u, short)
-				grow(u, -1)
-				emit(u, .True)
-				land(u, end)
-				return
+			short, end := -1, -1
+			depth := u.depth
+			#partial switch target.a.kind {
+			case .Member, .Index, .Call: chain_emit(u, target.a, &short)
+			case: expression(u, target.a)
 			}
-			fail(u, "This form of delete is not supported")
+			if .Optional in target.flags {
+				short_emit(u, 1, &short)
+			}
+			delete_emit(u, target)
+			jump(u, .Jump, &end)
+			land(u, short)
+			u.depth = depth
+			emit(u, .True)
+			land(u, end)
+			return
+		}
+		if target.kind == .Super_Member || target.kind == .Super_Index {
+			// https://262.ecma-international.org/11.0/#sec-delete-operator-runtime-semantics-evaluation
+			load(u, u.c.vm.names[.This])
+			if target.kind == .Super_Index {
+				discard(u, target.b)
+			}
+			emit(u, .Throw_Place)
 			return
 		}
 		if target.kind == .Member || target.kind == .Index {
@@ -3312,22 +3417,22 @@ delete_emit :: proc "contextless" (u: ^Unit, target: ^Node) {
 
 // Reads a member for something that writes it afterwards. What says where it is stays below its value.
 @(private="file")
-place_load :: proc "contextless" (u: ^Unit, n: ^Node) -> (below: int) {
+place_load :: proc "contextless" (u: ^Unit, n: ^Node) -> (below, base: int) {
 	#partial switch n.kind {
 	case .Name:
 		if is_in_with(u, n.value) {
 			with_find(u, n.value)
 			emit(u, .Dup)
 			name_get(u, n.value, from = n.from)
-			return 1
+			return 1, 0
 		}
 		load(u, n.value)
-		return 0
+		return 0, 0
 	case .Member:
 		expression(u, n.a)
 		emit(u, .Dup)
 		emit_name(u, .Get_Property, n.value)
-		return 1
+		return 1, 0
 	case .Index:
 		expression(u, n.a)
 		expression(u, n.b)
@@ -3336,20 +3441,23 @@ place_load :: proc "contextless" (u: ^Unit, n: ^Node) -> (below: int) {
 		}
 		emit(u, .Dup_2)
 		emit_index(u, n, .Get_Index)
-		return 2
+		return 2, 0
 	case .Super_Member, .Super_Index:
-		super_place(u, n)
+		base = super_place(u, n)
+		if n.kind == .Super_Index {
+			emit(u, .To_Key)
+		}
 		emit(u, .Dup_2)
-		emit(u, .Get_Super)
-		return 2
+		emit(u, .Get_Super, base)
+		return 2, base
 	}
 	fail(u, "Invalid left-hand side in assignment")
-	return 0
+	return 0, 0
 }
 
-// Leaves the value there and takes away what says where it is.
+// Leaves the value there and takes away what says where it is. `base` is that of `super`.
 @(private="file")
-place_store :: proc "contextless" (u: ^Unit, n: ^Node) {
+place_store :: proc "contextless" (u: ^Unit, n: ^Node, base: int) {
 	#partial switch n.kind {
 	case .Name:
 		if is_in_with(u, n.value) {
@@ -3359,24 +3467,41 @@ place_store :: proc "contextless" (u: ^Unit, n: ^Node) {
 		}
 	case .Member: emit_name(u, .Set_Property, n.value)
 	case .Index:  emit_index(u, n, .Set_Index)
-	case .Super_Member, .Super_Index: emit(u, .Set_Super)
+	case .Super_Member, .Super_Index: emit(u, .Set_Super, base)
 	}
+}
+
+/*
+f() = 1 throws when it runs, and f() was called by then: old pages have that in code that they never reach.
+https://262.ecma-international.org/16.0/#sec-static-semantics-assignmenttargettype
+*/
+@(private="file")
+call_place :: proc "contextless" (u: ^Unit, call: ^Node) {
+	expression(u, call)
+	line_set(u, call.from)
+	emit(u, .Throw_Place, 1)
 }
 
 // https://262.ecma-international.org/11.0/#sec-update-expressions
 @(private="file")
 update_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	op := Op.Increment if n.token == .Plus_Plus else .Decrement
-	below := place_load(u, n.a)
+	slot := u.slot
+	defer u.slot = slot
+	if n.a.kind == .Call {
+		call_place(u, n.a)
+		return
+	}
+	below, base := place_load(u, n.a)
 	if .Prefix in n.flags {
 		emit(u, op)
-		place_store(u, n.a)
+		place_store(u, n.a, base)
 		return
 	}
 	emit(u, .To_Number, 1) // 1: a BigInt stays one
 	emit(u, .Insert, below)
 	emit(u, op)
-	place_store(u, n.a)
+	place_store(u, n.a, base)
 	emit(u, .Pop)
 }
 
@@ -3385,18 +3510,29 @@ update_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 assign_emit :: proc "contextless" (u: ^Unit, n: ^Node, pops: bool) {
 	target := n.a
 	name := target.value if target.kind == .Name else UNDEFINED
+	given := name if .Parens not_in target.flags else UNDEFINED // to a function without a name
+	slot := u.slot
+	defer u.slot = slot
+	if target.kind == .Call {
+		call_place(u, target)
+		if pops {
+			emit(u, .Pop)
+		}
+		return
+	}
+	base := 0
 	switch {
 	case n.token == .Assign:
 		#partial switch target.kind {
 		case .Name:
 			if !is_in_with(u, name) {
-				expression(u, n.b, name)
+				expression(u, n.b, given)
 				line_set(u, n.from)
 				store(u, name, false, pops)
 				return
 			}
 			with_find(u, name)
-			expression(u, n.b, name)
+			expression(u, n.b, given)
 		case .Member:
 			expression(u, target.a)
 			expression(u, n.b)
@@ -3405,26 +3541,25 @@ assign_emit :: proc "contextless" (u: ^Unit, n: ^Node, pops: bool) {
 			expression(u, target.b)
 			expression(u, n.b)
 		case .Super_Member, .Super_Index:
-			super_place(u, target)
+			base = super_place(u, target)
 			expression(u, n.b)
 		case: // a pattern
 			expression(u, n.b)
 			if !pops {
 				emit(u, .Dup)
 			}
-			slot := u.slot
 			pattern(u, target, false)
-			u.slot = slot
 			return
 		}
 		line_set(u, n.from)
-		place_store(u, target)
+		place_store(u, target, base)
 	case n.token >= .And_Assign:
-		below := place_load(u, target)
+		below: int
+		below, base = place_load(u, target)
 		end, done := -1, -1
 		jump(u, .Jump_If_True_Keep if n.token == .Or_Assign else .Jump_If_False_Keep if n.token == .And_Assign else .Jump_If_Value_Keep, &end)
-		expression(u, n.b, name)
-		place_store(u, target)
+		expression(u, n.b, given)
+		place_store(u, target, base)
 		if below == 0 {
 			land(u, end)
 			break
@@ -3435,11 +3570,11 @@ assign_emit :: proc "contextless" (u: ^Unit, n: ^Node, pops: bool) {
 		emit_effect(u, .Nip, below, -below)
 		land(u, done)
 	case:
-		place_load(u, target)
+		_, base = place_load(u, target)
 		expression(u, n.b)
 		line_set(u, n.from)
 		emit(u, Op(int(n.token) - int(Token.Add_Assign)))
-		place_store(u, target)
+		place_store(u, target, base)
 	}
 	if pops {
 		emit(u, .Pop)
