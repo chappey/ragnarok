@@ -115,7 +115,7 @@ song_write :: proc "contextless" (w: ^ini.Writer) -> ini.Error {
 		}
 		title := fmt.bprintf(section[:], "loop %i", i + 1)
 		number(w, title, "length", t.length) or_return
-		ini.put(w, title, "muted", "yes" if t.muted else "no") or_return
+		ini.put(w, title, "muted", "true" if t.muted else "false") or_return
 		synth.patch_write(w, title, &t.patch) or_return
 		for n in t.notes[:t.count] {
 			@(static) text: [40]u8
@@ -235,7 +235,7 @@ song_read :: proc "contextless" (text: string) -> (mixed: bit_set[Mixed]) {
 				if t.length == 0 && g_round != 0 && number > 0 && int(number) % g_round == 0 && int(number) <= ROUNDS_MOST * g_round {
 					t.length = int(number)
 				}
-			case "muted": t.muted, _ = ini.parse_bool(value)
+			case "muted": t.muted = value == "true" || value == "yes" // the latter is what an earlier synth wrote
 			case "note":
 				if n, good := note_read(value, t.length); good && t.count < NOTES_MOST {
 					t.notes[t.count] = n
