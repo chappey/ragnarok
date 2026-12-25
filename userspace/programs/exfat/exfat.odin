@@ -72,6 +72,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			finish(draft, keep = false)
 		}
 		g_dirs[client] = {}
+		check_leave(client)
 	})
 }
 
@@ -131,6 +132,7 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 	case .Write_At:       return write_at(path, c.offset, c.data.bytes[:min(c.count, ipc.FILE_BYTES)])
 	case .Truncate:       return truncate(path, c.offset)
 	case .Room:           return room(c)
+	case .Check:          return check(client, c)
 	}
 	return .None
 }

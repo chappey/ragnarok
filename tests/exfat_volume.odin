@@ -122,6 +122,12 @@ ex_restart :: proc(t: ^testing.T) {
 	exfat.s.block_size, exfat.s.blocks = EX_SECTOR, EX_SECTORS
 	exfat.g_move, ipc.g_start = ex_move, &g_ex.start
 	exfat.g_volume, exfat.g_taken, exfat.g_new, exfat.g_free, exfat.g_looking = {}, {}, {}, {}, -1
+	exfat.g_check.on, exfat.g_check_bytes = false, exfat.CHECK_BYTES
+	exfat.g_check_memory = proc "contextless" (at: rawptr, bytes: int) -> rawptr {
+		@(static) memory: [EX_CLUSTERS / 64 + 1]u64
+		memory = {}
+		return &memory if at == nil && bytes <= size_of(memory) else nil
+	}
 	mem.zero_item(&exfat.g_drafts)
 	mem.zero_item(&exfat.g_dirs)
 	testing.expect_value(t, exfat.volume_open(), ipc.Fs_Error.None)

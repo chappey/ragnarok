@@ -21,7 +21,6 @@ room :: proc "contextless" (c: ^ipc.Fs_Channel) -> ipc.Fs_Error {
 }
 
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#715-allocation-bitmap
-@(private="file")
 free_count :: proc "contextless" () -> bool {
 	caches_write() or_return // the last change to the bitmap may only be in memory
 	bitmap_find() or_return

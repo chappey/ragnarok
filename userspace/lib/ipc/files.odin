@@ -32,6 +32,7 @@ Fs_Op :: enum u32 {
 	Truncate, // cuts the file at `path` to `offset` bytes, or fewer if it has fewer
 	Reopen, // the file or folder at `path`, if it still is what `opened` says, see fs_call
 	Room, // how many bytes the volume has, in `size`, how many are free, in `offset`, and how many it gives at a time, in `count`
+	Check, // goes on with looking over the whole volume for damage, or begins. `data` then has a Fs_Check. With `count` 1: stop
 }
 
 Fs_Error :: enum u32 {
@@ -229,6 +230,59 @@ fs_room :: proc "contextless" (f: ^Files) -> (room: Fs_Room, error: Fs_Error) {
 	return {c.size, min(c.offset, c.size), max(u64(c.count), 1)}, .None
 }
 
+// What was found on a volume so far. Nothing is ever changed for that. Services 3.11
+Fs_Check :: struct {
+	state:       Fs_Check_State,
+	place_count: u32,
+	done, all:   u64, // clusters looked at, about
+	files, folders: u64,
+	unit:        u64, // bytes of a cluster
+	lost:        u64, // clusters that are taken, and nothing leads there
+	bad:         u64, // those among them that the disk is said not to keep, which is as it should be
+	free:        u64, // clusters that something leads to, and that are marked as free
+	shared:      u64, // clusters that something led to before
+	damaged:     u64, // folders and files of which not all can be known
+	is_marked:   b32, // a change to the volume did not come to its end
+	places:      [CHECK_PLACES]Fs_Place,
+}
+#assert(size_of(Fs_Check) <= FILE_BYTES)
+
+CHECK_PLACES :: 16 // our choice: more than anybody reads
+CHECK_PATH_BYTES :: 256 // our choice: a longer path is cut at its start
+
+Fs_Check_State :: enum u32 {
+	Going,
+	Sound,
+	Lost, // only clusters that nothing leads to
+	Damaged, // more than that, so nobody can be sure which clusters are lost
+	Changed, // somebody wrote to the volume meanwhile, so nothing is known
+}
+
+Fs_Place :: struct {
+	kind:  Fs_Place_Kind,
+	count: [2]u32,
+	path:  [2][CHECK_PATH_BYTES]u8, // from the top of the volume. The second is for Shared
+}
+
+Fs_Place_Kind :: enum u32 {
+	Entry, // a folder with an entry that makes no sense
+	Chain, // a file or folder whose clusters are not all there
+	Deep, // a folder too far down to look into
+	Free, // its clusters are marked as free, so the next file takes them
+	Shared, // two that have the same clusters
+}
+
+// One step of it, after which others get their turn. It is over once `state` is not Going. Only for whoever has a whole
+// volume. Busy while a file is being written there, or if another program is looking.
+fs_check :: proc "contextless" (f: ^Files, stop := false) -> (check: ^Fs_Check, error: Fs_Error) {
+	if f.channel == nil {
+		return nil, .Broken
+	}
+	f.channel.count = 1 if stop else 0
+	fs_call(f, .Check) or_return
+	return (^Fs_Check)(&f.channel.data), .None
+}
+
 fs_truncate :: proc "contextless" (f: ^Files, path: string, size: u64) -> Fs_Error {
 	if f.channel == nil {
 		return .Broken
@@ -419,6 +473,10 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 	case .None, .Open, .Reopen, .Next, .Read:
 	case .Room:
 		if !client.room {
+			return .Refused
+		}
+	case .Check: // tells names from everywhere
+		if client.single || client.root_count > 0 {
 			return .Refused
 		}
 	case:

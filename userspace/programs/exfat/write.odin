@@ -26,6 +26,7 @@ Draft :: struct {
 }
 
 g_drafts: [DRAFTS_MOST]Draft
+g_writes, g_failures: u64 // since the start, so that a check notices them
 
 // Which clusters are taken, and what it means for the volume that some change is not complete.
 g_taken: struct {
@@ -301,7 +302,9 @@ sectors_write :: proc "contextless" (first: u64, count: u32, from: int) -> bool 
 // While something changes, whatever fails can leave the change half done.
 disk_move :: proc "contextless" (op: ipc.Block_Op, first: u64, count: u32, at: int) -> bool {
 	good := g_move(op, first, count, at)
+	g_writes += 1 if op == .Write else 0
 	if !good {
+		g_failures += 1
 		g_taken.stays_dirty = true
 		g_free.is_known = false // what is in memory of the bitmap may never get to the disk
 	}
