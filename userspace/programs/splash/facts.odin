@@ -42,12 +42,12 @@ fact_add :: proc "contextless" (label, format: string, args: ..any, kind := Kind
 	g_fact_count += 1
 	return f
 }
-#assert(FACTS_MOST >= 14) // all there are below
+#assert(FACTS_MOST >= 11) // all there are below
 
 facts_find :: proc "contextless" () {
 	fact_add("Ragnarök", "", kind = .Title)
 	fact_add("", "", kind = .Rule)
-	fact_add("OS", "Ragnarök x86_64")
+	fact_add("Version", ipc.VERSION + ", x86_64")
 
 	t := ipc.telemetry_map()
 	if t != nil {
@@ -56,23 +56,17 @@ facts_find :: proc "contextless" () {
 		for row in t.threads {
 			threads += 1 if row.state != .None else 0
 		}
-		fact_add("Kernel", "%i syscalls, %i tasks, %i threads", len(sys.Call), t.tasks, threads)
 		seconds := t.now_us / SECOND
 		fact_add("Uptime", "%ih %im %is", seconds / 3600, seconds / 60 % 60, seconds % 60)
-		if thread_is_there(t, "wm") {
-			fact_add("WM", "wm")
-		}
+		fact_add("Tasks", "%i with %i threads", t.tasks, threads)
 	}
 	if s := ipc.g_start.screen; s.width > 0 && s.height > 0 {
 		fact_add("Display", "%ix%i (%s)", s.width, s.height, "UEFI GOP" if s.direct else "VirtIO GPU")
 	}
-	if t != nil && thread_is_there(t, "terminal") {
-		fact_add("Shell", "terminal")
-	}
 	if file := tool.g_looked[1]; file != nil {
 		if s, error := settings.load(file); error == .None {
 			names := [theme.Name]string{.Dark = "Dark", .Light = "Light", .Contrast = "High contrast"}
-			fact_add("Theme", "%s, JetBrains Mono", names[s.theme])
+			fact_add("Theme", "%s", names[s.theme])
 		}
 	}
 	if t != nil {
@@ -85,18 +79,9 @@ facts_find :: proc "contextless" () {
 		fact_add("Memory", "%s / %s (%i%%)", fmt.size_text(text[0][:], used), fmt.size_text(text[1][:], all), percent, kind = .Memory).percent = percent
 	}
 	if count := programs_count(tool.g_looked[0]); count > 0 {
-		fact_add("Packages", "%i", count)
+		fact_add("Programs", "%i", count)
 	}
 	network_find(t)
-}
-
-thread_is_there :: proc "contextless" (t: ^ipc.Telemetry, name: string) -> bool {
-	for &row in t.threads {
-		if row.state != .None && name_text(row.name[:]) == name {
-			return true
-		}
-	}
-	return false
 }
 
 cpu_name :: proc "contextless" (t: ^ipc.Telemetry) -> string {

@@ -65,13 +65,11 @@ facts_find :: proc "contextless" () {
 		for &row in t.threads {
 			threads += 1 if row.state != .None else 0
 		}
-		ui.phrase_number(&text, len(sys.Call))
-		ui.phrase_add(&text, " syscalls, ")
 		ui.phrase_number(&text, u64(t.tasks))
-		ui.phrase_add(&text, " tasks, ")
+		ui.phrase_add(&text, " with ")
 		ui.phrase_number(&text, u64(threads))
 		ui.phrase_add(&text, " threads")
-		fact("Kernel", ui.phrase_text(&text))
+		fact("Tasks", ui.phrase_text(&text))
 		seconds := t.now_us / SECOND
 		text = {}
 		ui.phrase_number(&text, seconds / 3600)
