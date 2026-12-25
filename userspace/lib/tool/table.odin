@@ -39,6 +39,7 @@ Id :: enum u8 {
 	Find,
 	Backup,
 	Doc,
+	Crash,
 	Wasm,
 	Splash,
 	// The network
@@ -590,6 +591,19 @@ tools := [Id]Tool {
 		program = "doc",
 		looks   = {"docs"},
 		colors  = true,
+	},
+	.Crash = {
+		name    = "crash",
+		about   = "what programs were doing when the processor ended them",
+		args    = {{name = "log", type = .Path, count = .Optional, given = true}},
+		flags   = {
+			{name = "p", about = "only say what is at addresses of this program, or of the kernel", value = "program", type = .Text},
+			{name = "a", about = "such an address: the RIP or OFF on the screen of a panic, or one of the log", value = "hex", type = .Text, many = true},
+		},
+		kind    = .Stream,
+		program = "crash",
+		grants  = {.Read, .Telemetry},
+		looks   = {"symbols"},
 	},
 	.Wasm = {
 		name    = "wasm",

@@ -142,6 +142,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `pdf` | Prints the text, contents, and properties of a PDF, and draws its pages | ISO 32000-1 |
 | `find` | Files below a folder by name, content, or kind | |
 | `backup` | Copies of a folder on another disk, and files as they were | |
+| `crash` | What programs were doing when the processor ended them | |
 | `doc` | What these documents say, by section or by words | |
 | `http` | HTTP client with method, headers, and body | RFC 9110 |
 | `lib:vt` | Terminal emulation: escape sequences to a screen of cells | ECMA-48, xterm |
