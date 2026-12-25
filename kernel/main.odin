@@ -54,7 +54,8 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 	}
 	log.show_on(display.draw)
 	arch.tsc_init()
-	if !arch.tsc_calibrate(acpi.g_timer_port) {
+	clock_runs, clock_is_exact := arch.tsc_calibrate(acpi.g_timer_port)
+	if !clock_runs {
 		boot_give_up("the ACPI timer does not run, so there is no clock")
 	}
 	arch.interrupts_init()
@@ -68,6 +69,9 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 	}
 
 	log.line("INFO", "ImageBase=", log.Hex(g_image.base), " size=", g_image.size, " tsc=", arch.g_tsc_khz / 1000, " MHz", "" if arch.tsc_is_invariant() else " (not said to be invariant)")
+	if !clock_is_exact {
+		log.line("WARN", "Clock: held up each time it was measured, so it may be wrong")
+	}
 
 	log.line("INFO", "GOP=", u64(g_framebuffer.width), "x", u64(g_framebuffer.height), " fb=", log.Hex(u64(uintptr(g_framebuffer.pixels))))
 
