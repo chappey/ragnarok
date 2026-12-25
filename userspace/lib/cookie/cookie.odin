@@ -361,13 +361,20 @@ default_path :: proc "contextless" (asked: string) -> string {
 	return "/"
 }
 
-// Whether two hosts are of one site: the same but for what is in front of the last two names, or three where the
-// second is short, as in co.uk. A rule of thumb.
-same_site :: proc "contextless" (a, b: string) -> bool {
-	if fmt.equal_fold(a, b) {
+/*
+Whether two are of one site: both safe or both not, or else whoever is on an open line could ask for a safe page as its
+own site. https://html.spec.whatwg.org/multipage/browsers.html#same-site
+The hosts are the same but for what is in front of the last two names, or three where the second is short, as in co.uk. A
+rule of thumb.
+*/
+same_site :: proc "contextless" (a, b: url.Url) -> bool {
+	if a.secure != b.secure {
+		return false
+	}
+	if fmt.equal_fold(a.host, b.host) {
 		return true
 	}
-	x, y := site_of(a), site_of(b)
+	x, y := site_of(a.host), site_of(b.host)
 	return x != "" && fmt.equal_fold(x, y)
 }
 

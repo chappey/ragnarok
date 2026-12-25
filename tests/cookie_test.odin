@@ -109,6 +109,27 @@ cookie_follows_same_site :: proc(t: ^testing.T) { // 5.8.3
 	testing.expect_value(t, sent(jar, "https://site.example/", .Other), "n=1")
 }
 
+// The first five are examples of https://html.spec.whatwg.org/multipage/browsers.html#same-site
+@(test)
+cookie_sites_are_told_apart :: proc(t: ^testing.T) {
+	for c in ([]struct {a, b: string, same: bool} {
+			{"https://example.com/", "https://sub.example.com/", true},
+			{"https://example.com/", "https://sub.other.example.com/", true},
+			{"https://example.com/", "http://non-secure.example.com/", false},
+			{"https://example.com/", "https://example.com/", true},
+			{"https://example.com/", "https://example.com./", false},
+			{"https://example.com/", "https://example.org/", false},
+			{"http://example.com/", "http://sub.example.com:81/", true},
+			{"https://example.com/", "http://example.com/", false},
+			{"https://a.co.uk/", "https://b.co.uk/", false},
+			{"https://1.2.3.4/", "https://1.2.3.4:81/", true},
+			{"https://1.2.3.4/", "https://9.2.3.4/", false},
+			{"https://com/", "https://a.com/", false},
+		}) {
+		testing.expectf(t, cookie.same_site(address(c.a), address(c.b)) == c.same && cookie.same_site(address(c.b), address(c.a)) == c.same, "%v", c)
+	}
+}
+
 @(test)
 cookie_for_the_host_and_one_for_the_domain_are_two :: proc(t: ^testing.T) { // 5.7, 23
 	jar := jar_new()

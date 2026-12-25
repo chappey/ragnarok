@@ -266,11 +266,11 @@ ask :: proc "contextless" (c: ^Connection) {
 			field_add("Origin: ", "https://" if source.secure else "http://", source.authority)
 		}
 	}
-	if !r.part || cookie.same_site(page.host, c.from.host) { // what other sites put into a page gets none
+	if !r.part || cookie.same_site(page, c.from) { // what other sites put into a page gets none
 		asked := cookie.Asked.Same_Site
-		if !r.part && c.method == .Post && (c.strayed || !has_source || !cookie.same_site(source.host, c.from.host)) { // only a page sends forms
+		if !r.part && c.method == .Post && (c.strayed || !has_source || !cookie.same_site(source, c.from)) { // only a page sends forms
 			asked = .Other
-		} else if !r.part && has_source && !cookie.same_site(source.host, c.from.host) {
+		} else if !r.part && has_source && !cookie.same_site(source, c.from) {
 			asked = .Link
 		}
 		cookies: [8192]u8
@@ -348,7 +348,7 @@ answer_take :: proc "contextless" (c: ^Connection) -> (news: bool) {
 @(private = "file")
 head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, status: u32) -> bool {
 	page, _ := url.parse(page_address())
-	if !r.part || cookie.same_site(page.host, c.from.host) {
+	if !r.part || cookie.same_site(page, c.from) {
 		at := 0
 		for value in ipc.http_field(head, "Set-Cookie", &at) {
 			cookie.take(g_jar, c.from, value, ipc.now_unix())
@@ -374,7 +374,7 @@ head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, sta
 			c.method = .Get
 			r.post = false // the answer has an address of its own
 		}
-		c.strayed ||= !cookie.same_site(c.from.host, to.host)
+		c.strayed ||= !cookie.same_site(c.from, to)
 		c.address = next
 		address_set(&r.url, without_fragment(text))
 		ask(c) // which ends the answer to the last one
