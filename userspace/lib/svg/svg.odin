@@ -354,11 +354,11 @@ tree_draw :: proc "contextless" (r: ^Render, at, base, uses: int, used: ^Used) {
 	for {
 		first := s.at
 		t := xml.token_next(&s) or_break
-		if uses > 0 || used != nil { // the same can be asked for again and again, also as a pattern
-			charge(r, USE_WORK + s.at - first)
-			if r.work <= 0 {
-				return
-			}
+		// The same can be asked for again and again, also as a pattern. And a picture can be drawn in many parts, each of
+		// which reads all of the text.
+		charge(r, (USE_WORK if uses > 0 || used != nil else 0) + s.at - first)
+		if r.work <= 0 {
+			return
 		}
 		switch t.kind {
 		case .Text:
@@ -472,7 +472,7 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 			r.is_cut = true
 			return
 		}
-		one := id_find(r.d, link_of(a))
+		one := id_find(r, link_of(a))
 		if one == nil {
 			return
 		}
@@ -547,7 +547,7 @@ https://www.w3.org/TR/css-masking-1/#MaskElement
 */
 @(private = "file")
 clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
-	one := id_find(r.d, s.clip_id)
+	one := id_find(r, s.clip_id)
 	if one == nil || s.is_hidden {
 		return
 	}
@@ -590,7 +590,7 @@ clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
 				rule = .Even_Odd
 			}
 			if t.name == "use" {
-				if other := id_find(r.d, link_of(t.attributes)); other != nil {
+				if other := id_find(r, link_of(t.attributes)); other != nil {
 					at := xml.Scanner{text = r.d.text, at = other.at}
 					own = draw.mat2d_concat(draw.mat2d_translate(length_of(r, t.attributes, "x", .Across), length_of(r, t.attributes, "y", .Down)), own)
 					if target, ok := xml.token_next(&at); ok {
@@ -644,7 +644,7 @@ looks_read :: proc "contextless" (r: ^Render, s: ^State, t: ^xml.Token) {
 		}
 	}
 	if r.d.rule_count > 0 {
-		charge(r, r.d.rule_count * (8 + len(class)))
+		charge(r, r.d.rule_count * (8 + len(class) + len(name)))
 		for &rule in r.d.rules[:r.d.rule_count] {
 			if r.work > 0 && rule_fits(&rule, t.name, name, class) {
 				charge(r, len(rule.list))

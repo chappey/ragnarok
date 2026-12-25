@@ -23,6 +23,7 @@ Spread :: enum u8 {Pad, Reflect, Repeat}
 @(private)
 Gradient :: struct {
 	id, link:           string, // the link without its #
+	hash:               u32, // of the id
 	places:             [Place]Length,
 	has:                bit_set[Place],
 	m:                  draw.Mat2D,
@@ -116,7 +117,7 @@ gradient_read :: proc "contextless" (g: ^Gradient, attributes: string) {
 	at := 0
 	for key, value in xml.attribute_next(attributes, &at) {
 		switch key {
-		case "id": g.id = value
+		case "id": g.id, g.hash = value, name_hash(value)
 		case "href", "xlink:href":
 			if xml.begins(value, "#") && (g.link == "" || key == "href") {
 				g.link = value[1:]
@@ -185,12 +186,15 @@ stop_read :: proc "contextless" (attributes: string) -> (stop: Stop) {
 }
 
 @(private = "file")
-gradient_find :: proc "contextless" (d: ^Drawing, id: string) -> ^Gradient {
-	if id != "" {
-		for &g in d.gradients[:d.gradient_count] {
-			if g.id == id {
-				return &g
-			}
+gradient_find :: proc "contextless" (r: ^Render, id: string) -> ^Gradient {
+	if id == "" {
+		return nil
+	}
+	hash := name_hash(id)
+	charge(r, r.d.gradient_count / 4 + len(id))
+	for &g in r.d.gradients[:r.d.gradient_count] {
+		if g.hash == hash && is_name(r, g.id, id) {
+			return &g
 		}
 	}
 	return nil
@@ -208,14 +212,14 @@ Shade_State :: enum u8 {
 @(private)
 shade_make :: proc "contextless" (r: ^Render, s: ^State, id: string) -> Shade_State {
 	d, to := r.d, &r.shade
-	g := gradient_find(d, id)
+	g := gradient_find(r, id)
 	if g == nil {
 		return .Missing
 	}
 	all := g^
 	next := g
 	for _ in 0 ..< LINKS_MOST {
-		next = gradient_find(d, next.link)
+		next = gradient_find(r, next.link)
 		if next == nil {
 			break
 		}

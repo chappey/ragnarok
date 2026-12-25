@@ -60,7 +60,7 @@ tile_make :: proc "contextless" (r: ^Render, s: ^State, id: string) -> Shade_Sta
 	d := r.d
 	chain: [LINKS_MOST]string // their attributes
 	count, content := 0, -1
-	one := id_find(d, id)
+	one := id_find(r, id)
 	for one != nil && count < LINKS_MOST {
 		scanner := xml.Scanner{text = d.text, at = one.at}
 		t := xml.token_next(&scanner) or_break
@@ -77,7 +77,7 @@ tile_make :: proc "contextless" (r: ^Render, s: ^State, id: string) -> Shade_Sta
 			content = one.at if inside.kind == .Open else content
 		}
 		charge(r, scanner.at - one.at) // for each shape that is filled with it
-		one = id_find(d, link_of(t.attributes))
+		one = id_find(r, link_of(t.attributes))
 	}
 	if count == 0 || r.inner == nil {
 		return .Missing
