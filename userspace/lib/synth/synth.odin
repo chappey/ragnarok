@@ -37,6 +37,7 @@ Synth :: struct {
 	limiter: Limiter,
 	loud:    i64, // the volume as it is, of 1 << 16
 	silent:  int, // frames since anything sounded
+	block:   int, // frames that were made of the one of now
 }
 
 // Before anything else. The first call in a program takes some milliseconds for the waves.
@@ -200,11 +201,13 @@ is_silent :: proc "contextless" (s: ^Synth) -> bool {
 }
 
 // The next frames, as many as are wanted. A note that is to begin or end at a frame needs a call up to there.
+// Blocks end at each BLOCK frames since `open`, so calls that end at such places make the same as one for all of it.
 run :: proc "contextless" (s: ^Synth, frames: []Frame) {
 	left := frames
 	for len(left) > 0 {
-		part := left[:min(len(left), BLOCK)]
+		part := left[:min(len(left), BLOCK - s.block)]
 		left = left[len(part):]
+		s.block = (s.block + len(part)) % BLOCK
 		sums: [BLOCK][2]i32
 		sends: [Send][BLOCK]i32
 		sounds := false

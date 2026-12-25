@@ -145,3 +145,39 @@ synth_ends :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, !synth.note_is_there(s, short) && synth.note_is_there(s, long))
 }
+
+// Parts of whole blocks are the same as all at once, also when a note begins and ends within a block.
+@(test)
+synth_parts :: proc(t: ^testing.T) {
+	EVENTS :: [?]int{777, 10_007, 24_000} // a second note, its end, and the end of all
+	whole := make([]synth.Frame, 24_000)
+	defer delete(whole)
+	parts := make([]synth.Frame, 24_000)
+	defer delete(parts)
+	s := new(synth.Synth)
+	defer free(s)
+	for frames, i in ([2][]synth.Frame{whole, parts}) {
+		synth.open(s)
+		pads := [2]synth.Patch{synth.preset(5), synth.preset(9)}
+		synth.note_start(s, &pads[0], 48)
+		second: synth.Note
+		at := 0
+		for event, number in EVENTS {
+			for at < event {
+				count := min(event - at, 512 - at % 512 if i == 1 else event)
+				synth.run(s, frames[at:][:count])
+				at += count
+			}
+			switch number {
+			case 0: second = synth.note_start(s, &pads[1], 67)
+			case 1: synth.note_end(s, second)
+			}
+		}
+	}
+	for frame, i in whole {
+		if frame != parts[i] {
+			testing.expectf(t, false, "frame %i is %v and %v", i, frame, parts[i])
+			break
+		}
+	}
+}
