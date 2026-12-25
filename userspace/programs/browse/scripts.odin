@@ -622,8 +622,12 @@ is_ready :: proc "contextless" (r: ^Run) -> bool {
 // Hooks.module. This can not be in the middle of a script.
 @(private = "file")
 module_ask :: proc "contextless" (_: rawptr, module: int, address: string, script: html.Ref, by_parser, shares: bool) -> dom.Module_Answer {
-	if len(address) > url.BYTES_MOST || !is_web(address) || !policy_allows({kind = .Address, address = address, by_parser = by_parser}, script) {
+	is_data := url.is_data(address)
+	if !is_data && (len(address) > url.BYTES_MOST || !is_web(address)) || !policy_allows({kind = .Address, address = address, by_parser = by_parser}, script) {
 		return .Refused
+	}
+	if is_data {
+		return .Here
 	}
 	busy := 0
 	for &m in g_module_parts {

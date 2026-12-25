@@ -643,9 +643,15 @@ is_script_type :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 	}
 	words := type
 	type, _ = word_next(&words)
+	return is_script_name(type)
+}
+
+// https://mimesniff.spec.whatwg.org/#javascript-mime-type
+@(private)
+is_script_name :: proc "contextless" (type: string) -> bool {
 	switch len(type) {
 	case 15: return html.same(type, "text/javascript") || html.same(type, "text/ecmascript")
-	case 22: return html.same(type, "application/javascript") || html.same(type, "application/ecmascript") 
+	case 22: return html.same(type, "application/javascript") || html.same(type, "application/ecmascript")
 	case 24: return html.same(type, "application/x-javascript") || html.same(type, "application/x-ecmascript")
 	case 17, 12, 13: return html.same(type, "text/x-javascript") || html.same(type, "text/x-ecmascript") || html.same(type, "text/jscript")
 	}

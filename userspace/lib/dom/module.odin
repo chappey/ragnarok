@@ -61,6 +61,7 @@ Module_Root :: struct {
 Module_Answer :: enum u8 {
 	Later, // there is no room now, so ask again
 	Asked,
+	Here, // it is allowed, and its address is a data URL that has all of it
 	Refused,
 }
 
@@ -111,8 +112,11 @@ list_at :: proc "contextless" (vm: ^VM, v: ^Value) -> ^js.Array {
 // Which address a name means that a module at `base` asks for. https://html.spec.whatwg.org/multipage/webappapis.html#resolve-a-module-specifier
 @(private)
 module_resolve :: proc "contextless" (d: ^Dom, name, base: string, buffer: []u8) -> (address: string, ok: bool) {
-	is_near := name != "" && (name[0] == '/' || len(name) > 1 && name[:2] == "./" || len(name) > 2 && name[:3] == "../")
 	spend(d, (len(name) + len(base)) / 8)
+	if url.is_data(name) {
+		return name, true
+	}
+	is_near := name != "" && (name[0] == '/' || len(name) > 1 && name[:2] == "./" || len(name) > 2 && name[:3] == "../")
 	address, ok = resolve(d, buffer, base if is_near else "", name)
 	if d.import_map == js.UNDEFINED {
 		return
@@ -322,16 +326,17 @@ module_read :: proc "contextless" (d: ^Dom, at: int, text, base: string) {
 		return
 	}
 	m.state, m.id, m.link = .Read, id, u16(d.link_count)
-	raw, room: [url.BYTES_MOST]u8
+	room: [url.BYTES_MOST]u8
+	temps := vm.temps_count
 	for i in 0 ..< js.vm_module_request_count(vm, id) {
+		vm.temps_count = temps
 		if d.link_count == LINKS_MOST {
 			m.state = .Failed // our limit
 			return
 		}
 		to := u16(0)
 		specifier := js.as_string(js.vm_module_request(vm, id, i).specifier)
-		if js.string_bytes(specifier) <= len(raw) {
-			name := js.string_text(specifier, raw[:])
+		if name, has_room := js.string_utf8(vm, specifier); has_room && name_fits(name) {
 			if address, is_known := module_resolve(d, name, base, room[:]); is_known {
 				to = module_want(d, address, m^)
 			} else {
@@ -351,6 +356,12 @@ module_read :: proc "contextless" (d: ^Dom, at: int, text, base: string) {
 		}
 	}
 	ended_note(d)
+}
+
+// All but data URLs are for `url.resolve`.
+@(private)
+name_fits :: proc "contextless" (name: string) -> bool {
+	return len(name) <= url.BYTES_MOST || url.is_data(name)
 }
 
 @(private)
@@ -373,6 +384,35 @@ module_came :: proc "contextless" (d: ^Dom, module: int, text, address: string, 
 		return
 	}
 	module_read(d, module, text, address)
+	jobs_run(d)
+}
+
+// The same for one whose address has all of it. https://fetch.spec.whatwg.org/#data-urls
+@(private)
+module_unpack :: proc "contextless" (d: ^Dom, module: int, address: string) {
+	m := &d.modules[module]
+	m.state = .Failed
+	data, is_data := url.data_open(address)
+	words := data.type
+	for i in 0 ..< len(words) {
+		if words[i] == ';' {
+			words = words[:i]
+			break
+		}
+	}
+	type, _ := word_next(&words)
+	if !is_data || !is_script_name(type) {
+		return
+	}
+	js.burn(&d.vm, len(address) / 16)
+	if b, has_room := js.vm_new_buffer(&d.vm, len(data.rest) + 3); has_room {
+		js.keep(&d.vm, js.object_value(b))
+		if count, fine := url.data_next(&data, b.bytes[:b.length]); fine {
+			module_read(d, module, string(b.bytes[:count]), address)
+		}
+	}
+	js.exception_take(&d.vm) // if there was no room
+	ended_note(d)
 	jobs_run(d)
 }
 
@@ -558,17 +598,20 @@ modules_step :: proc "contextless" (d: ^Dom) -> (did: bool) {
 		list.length = list.count
 		r := &d.roots[root]
 		r.promise = js.vm_retain(vm, promise)
-		raw, base, room: [url.BYTES_MOST]u8
-		if name := js.as_string(specifier); js.string_bytes(name) <= len(raw) && js.string_bytes(js.as_string(from)) <= len(base) {
+		js.keep(vm, from)
+		room: [url.BYTES_MOST]u8
+		name, has_name := js.string_utf8(vm, js.as_string(specifier))
+		base, has_base := js.string_utf8(vm, js.as_string(from))
+		if has_name && has_base && name_fits(name) {
 			page: [url.BYTES_MOST]u8
-			at := js.string_text(js.as_string(from), base[:])
-			if _, is_address := resolve(d, page[:], "", at); !is_address {
+			at := base
+			if _, is_address := resolve(d, page[:], "", at); !is_address && !url.is_data(at) {
 				at = base_of(d, page[:]) // what `eval` runs, for one
 			}
-			if address, is_known := module_resolve(d, js.string_text(name, raw[:]), at, room[:]); is_known {
+			if address, is_known := module_resolve(d, name, at, room[:]); is_known {
 				r.module = module_want(d, address, {})
 			} else {
-				name_complain(d, js.string_text(name, raw[:]))
+				name_complain(d, name)
 			}
 		}
 		did = true
@@ -577,17 +620,21 @@ modules_step :: proc "contextless" (d: ^Dom) -> (did: bool) {
 		if d.modules[i].state != .Wanted {
 			continue
 		}
-		room: [url.BYTES_MOST]u8
+		vm.temps_count = 0
 		names := (^js.Array)(js.as_object(d.module_names))
 		m := &d.modules[i]
 		answer := Module_Answer.Refused
-		if d.hooks.module != nil {
-			answer = d.hooks.module(d.hooks.user_ptr, i, js.string_text(js.as_string(names.items[i]), room[:]), m.node, m.by_parser, m.shares)
+		address, has_room := js.string_utf8(vm, js.as_string(names.items[i]))
+		if d.hooks.module != nil && has_room {
+			answer = d.hooks.module(d.hooks.user_ptr, i, address, m.node, m.by_parser, m.shares)
 		}
 		if answer == .Later {
 			break
 		}
 		m.state = .Asked if answer == .Asked else .Failed
+		if answer == .Here {
+			module_unpack(d, i, address)
+		}
 		did = true
 		if i == d.module_count - 1 {
 			d.waits_for_text = false

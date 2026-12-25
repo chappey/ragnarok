@@ -10,6 +10,7 @@ import "lib:html"
 import "lib:js"
 import "lib:layout"
 import "lib:page"
+import "lib:url"
 
 /*
 Files with scripts that judge themselves: resources/testharness.js of the suite runs in lib:js, with lib:dom around it, and
@@ -132,6 +133,9 @@ page_run :: proc(name, text: string) {
 		},
 		module   = proc "contextless" (_: rawptr, module: int, address: string, script: html.Ref, by_parser, shares: bool) -> dom.Module_Answer {
 			context = g_context
+			if url.is_data(address) {
+				return .Here
+			}
 			append(&g_wanted, Wanted{module, strings.clone(address, context.temp_allocator)})
 			return .Asked
 		},

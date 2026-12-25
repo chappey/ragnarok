@@ -32,6 +32,9 @@ csp_scripts :: proc(t: ^testing.T) {
 		{"SCRIPT-SRC 'UNSAFE-INLINE'", inline(), true},
 		{"script-src 'unsafe-inline', script-src 'self'", inline(), false}, // all of them have to allow it
 		{"script-src", inline(), false},
+		{"script-src *", at("data:text/javascript,1"), false},
+		{"script-src 'self' data:", at("data:text/javascript,1"), true},
+		{"script-src data:", at("https://example.com/a.js"), false},
 		{"script-src 'unsafe-inline' 'nonce-abc'", inline(), false},
 		{"script-src 'unsafe-inline' 'nonce-abc'", inline(nonce = "abc"), true},
 		{"script-src 'unsafe-inline' 'nonce-abc'", inline(nonce = "ABC"), false},

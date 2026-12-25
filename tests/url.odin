@@ -221,3 +221,42 @@ url_path_slowly :: proc(path: string) -> string {
 	}
 	return strings.concatenate({"/", strings.join(kept[:], "/", context.temp_allocator)}, context.temp_allocator)
 }
+
+@(test)
+url_holds_data :: proc(t: ^testing.T) {
+	Case :: struct {
+		address, type, says: string,
+		is_data, is_good: bool,
+	}
+	for c in ([]Case {
+		{"data:,a%20b%2", "", "a b%2", true, true},
+		{"DATA:text/plain;charset=utf-8,a#b", "text/plain;charset=utf-8", "a", true, true},
+		{"data:text/plain;base64,aGVs bG8%3D", "text/plain", "hello", true, true},
+		{"data:;Base64,aGVsbG8gd29ybGQ", "", "hello world", true, true},
+		{"data:x; base64,", "x", "", true, true},
+		{"data:base64,YQ", "base64", "YQ", true, true}, // the word is only at its place behind a ;
+		{"data:;base64,a*b", "", "", true, false},
+		{"data:text/plain", "", "", false, false},
+		{"https://a/,b", "", "", false, false},
+	}) {
+		d, is_data := url.data_open(c.address)
+		testing.expectf(t, is_data == c.is_data && (!is_data || d.type == c.type), "%s: %v %q", c.address, is_data, d.type)
+		if !is_data {
+			continue
+		}
+		for size in ([]int{3, 4, 5, 64}) { // in parts, which must come to the same
+			d, _ = url.data_open(c.address)
+			all: [dynamic]u8
+			defer delete(all)
+			part: [64]u8
+			for {
+				count, ok := url.data_next(&d, part[:size])
+				append(&all, ..part[:count])
+				if !ok || count == 0 {
+					testing.expectf(t, ok == c.is_good && (!ok || string(all[:]) == c.says), "%s by %d: %v %q", c.address, size, ok, string(all[:]))
+					break
+				}
+			}
+		}
+	}
+}

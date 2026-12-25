@@ -221,6 +221,9 @@ is_listed :: proc "contextless" (list: string, ask: Ask) -> bool {
 // https://www.w3.org/TR/CSP3/#match-url-to-source-expression
 @(private)
 fits :: proc "contextless" (word: string, ask: Ask) -> bool {
+	if url.is_data(ask.address) { // which not even * allows
+		return fmt.equal_fold(word, "data:")
+	}
 	to, is_web := url.parse(ask.address)
 	from, _ := url.parse(ask.page)
 	if !is_web || !fmt.starts_fold(ask.address, "http") {

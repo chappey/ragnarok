@@ -12,6 +12,7 @@ import "lib:html"
 import "lib:js"
 import "lib:layout"
 import "lib:page"
+import "lib:url"
 
 // lib:dom with a page and the engine as `browse` has them. What a script says with console.log is compared.
 
@@ -71,6 +72,9 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 		},
 		module   = proc "contextless" (user_ptr: rawptr, module: int, address: string, script: html.Ref, by_parser, shares: bool) -> dom.Module_Answer {
 			context = runtime.default_context()
+			if url.is_data(address) {
+				return .Here
+			}
 			append(&wanted, Wanted{module, strings.clone(address, context.temp_allocator)})
 			return .Asked
 		},
@@ -1554,6 +1558,16 @@ dom_runs_modules :: proc(t: ^testing.T) {
 	}
 	says(t, run(`var s = document.createElement('script'); s.type = 'module'; s.textContent = 'console.log("late"); throw 5'; document.body.append(s); console.log('before')`), "before;")
 	says(t, load(files), "late;Uncaught 5 (https://example.com:8080/a/b.html?q=1#here:0);")
+	// Those that their address holds, also a long one
+	run(`var pad = '/*' + 'x'.repeat(5000) + '*/';
+		import('data:text/javascript,import%20l%20from%20"https://example.com:8080/lib.js";export%20default%20l+"%C3%A9"#x').then(m => console.log(m.default));
+		import('data:text/javascript;charset=utf-8;base64,' + btoa(pad + 'export default 7')).then(m => console.log(m.default));
+		import('data:text/javascript,' + pad + 'globalThis.once = (globalThis.once || 0) + 1'); import('data:text/javascript,' + pad + 'globalThis.once = (globalThis.once || 0) + 1').then(() => console.log(once));
+		import('data:text/plain,1').catch(e => console.log('plain', e.name)); import('data:text/javascript,import "./x.js"').catch(e => console.log('near', e.name)); import('data:nothing').catch(e => console.log('none', e.name)); import('data:text/javascript;base64,*').catch(e => console.log('bad', e.name))`)
+	got = load({{"/lib.js", "export default 'lib'"}})
+	for part in ([]string{"libé;", "7;", "1;", "plain TypeError;", "near TypeError;", "none TypeError;", "bad TypeError;"}) {
+		testing.expectf(t, strings.contains(got, part), "%q has no %q", got, part)
+	}
 	free_all(context.temp_allocator)
 }
 
