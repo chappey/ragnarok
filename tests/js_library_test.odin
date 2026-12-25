@@ -343,7 +343,7 @@ js_buffers_of_the_host :: proc(t: ^testing.T) {
 	v, _ := js.vm_new_view(&vm, .Uint8, b, 2, 3)
 	js.vm_set_prop(&vm, js.vm_global(&vm), "given", js.object_value(v))
 	js.vm_gc(&vm)
-	testing.expect_value(t, run("console.log(given + ''); given[0] = 65"), "99,100,101;")
+	testing.expect_value(t, run("console.log(given + ' ' + new TextDecoder().decode(given)); given[0] = 65"), "99,100,101 cde;")
 	bytes, _ = js.vm_bytes(js.object_value(v))
 	testing.expect_value(t, string(bytes), "Ade")
 	_, ok = js.vm_new_view(&vm, .Uint16, b, 2, 3)
@@ -352,3 +352,15 @@ js_buffers_of_the_host :: proc(t: ^testing.T) {
 	testing.expect_value(t, run("console.log(given.length)"), "0;")
 }
 
+@(test)
+js_text_encoder :: proc(t: ^testing.T) {
+	prints(t, "var e = new TextEncoder; log(e.encode('a\\u00e9\\u20ac\\ud83d\\ude00\\ud800'), e.encode(), e.encoding, e, e.encode('x') instanceof Uint8Array, fails(() => TextEncoder())); var u = new Uint8Array(5), r = e.encodeInto('a\\u20ac\\u20ac', u); log(r.read, r.written, u, fails(() => e.encodeInto('a', [])))", "97,195,169,226,130,172,240,159,152,128,239,191,189  utf-8 [object TextEncoder] true TypeError;2 4 97,226,130,172,0 TypeError;")
+	prints(t, "var d = new TextDecoder, show = b => JSON.stringify(d.decode(new Uint8Array(b))); log(show([97, 226, 130, 172]), show([0xEF, 0xBB, 0xBF, 65, 0xEF, 0xBB, 0xBF]).length, show([0xC0, 0x80]).length, show([0xE2, 0x82]).length, show([0xF0, 0x9F, 65]).length, show([0xED, 0xA0, 0x80]).length, show([0xF4, 0x90, 0x80, 0x80]).length, show([0xE2, 0x28, 0xA1]).length, d.decode(), d.encoding, d.fatal, d.ignoreBOM)", "\"a\u20ac\" 4 4 3 4 5 6 5  utf-8 false false;")
+	prints(t, "var d = new TextDecoder('UTF8 ', {fatal: true, ignoreBOM: true}); log(d.fatal, d.decode(new Uint8Array([0xEF, 0xBB, 0xBF])).length, fails(() => d.decode(new Uint8Array([255]))), fails(() => new TextDecoder('nothing')), fails(() => d.decode('a'))); var s = new TextDecoder, out = ''; for (var b of [0xEF, 0xBB, 0xBF, 0xE2, 0x82, 0xAC, 65]) out += s.decode(new Uint8Array([b]), {stream: true}) + '|'; log(out + s.decode()); s.decode(new Uint8Array([0xE2]), {stream: true}); log(s.decode().length)", "true 1 TypeError RangeError TypeError;|||||\u20ac|A|;1;")
+}
+
+@(test)
+js_base64 :: proc(t: ^testing.T) {
+	prints(t, "log(btoa(''), btoa('a'), btoa('ab'), btoa('abc'), btoa('\\u00ff\\u00fe'), btoa(12), fails(() => btoa('\\u20ac')), fails(() => btoa()))", " YQ== YWI= YWJj //4= MTI= InvalidCharacterError TypeError;")
+	prints(t, "log(atob('YQ=='), atob('YQ'), atob(' Y W\\nJj '), atob('//4=').charCodeAt(0), atob('').length, ['YQ=', 'Y', '=', '====', 'YQ===', 'Y=Q=', 'YW-j', 'YWJj=', 'YR=='].map(x => fails(() => atob(x))))", "a a abc 255 0 InvalidCharacterError,InvalidCharacterError,InvalidCharacterError,InvalidCharacterError,InvalidCharacterError,InvalidCharacterError,InvalidCharacterError,InvalidCharacterError,nothing;")
+}

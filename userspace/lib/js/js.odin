@@ -129,6 +129,8 @@ Proto :: enum u8 {
 	Url_Params,
 	Buffer, // From here to Float64_Array they are made by buffers_ready.
 	Data_View,
+	Text_Encoder,
+	Text_Decoder,
 	Typed_Array, // of all those that follow, in the order of View_Item
 	Int8_Array,
 	Uint8_Array,

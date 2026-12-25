@@ -181,6 +181,8 @@ Kind :: enum u8 {
 	Buffer, // buffer.odin, with the next two
 	View, // Int8Array and the others
 	Data_View,
+	Text_Encoder,
+	Text_Decoder,
 }
 
 Flag :: enum u16 {

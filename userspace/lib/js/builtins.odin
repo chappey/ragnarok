@@ -185,6 +185,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	date_setup(vm) or_return
 	json_setup(vm) or_return
 	clone_setup(vm) or_return
+	encoding_setup(vm) or_return
 	buffers_announce(vm) or_return
 	url_setup(vm) or_return
 	namespace_add(vm, "console", CONSOLE_METHODS[:]) or_return
