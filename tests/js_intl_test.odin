@@ -151,3 +151,11 @@ js_intl_dates_to_locale_string :: proc(t: ^testing.T) {
 	prints(t, "var e = f => { try { return f() } catch (e) { return e.name } }, T = Temporal, d = new T.PlainDateTime(2020, 12, 5, 13, 4, 5); console.log([d, d.toPlainDate(), d.toPlainTime(), d.toZonedDateTime('Asia/Tokyo'), new T.PlainYearMonth(2020, 12), T.Instant.from('2020-12-05T13:04:05Z')].map(v => e(() => v.toLocaleString('en', v instanceof T.Instant ? {timeZone: 'UTC'} : {}))).join(' | '), e(() => d.toPlainTime().toLocaleString('en', {dateStyle: 'full'})), e(() => new Intl.DateTimeFormat().format(d.toZonedDateTime('UTC'))), d.toPlainDate().toLocaleString('en', {dateStyle: 'long'}), new T.PlainYearMonth(2020, 12).toLocaleString('en-u-ca-iso8601'))",
 		"12/5/2020, 1:04:05 PM | 12/5/2020 | 1:04:05 PM | 12/5/2020, 1:04:05 PM GMT+9 | RangeError | 12/5/2020, 1:04:05 PM TypeError TypeError December 5, 2020 2020-12;")
 }
+
+@(test)
+js_intl_list_format :: proc(t: ^testing.T) {
+	prints(t, "for (var type of ['conjunction', 'disjunction', 'unit']) for (var style of ['long', 'short', 'narrow']) { var f = new Intl.ListFormat('en', {type, style}); console.log([[], ['a'], ['a', 'b'], ['a', 'b', 'c', 'd']].map(l => f.format(l)).join('|')) }",
+		"|a|a and b|a, b, c, and d;|a|a & b|a, b, c, & d;|a|a, b|a, b, c, d;|a|a or b|a, b, c, or d;|a|a or b|a, b, c, or d;|a|a or b|a, b, c, or d;|a|a, b|a, b, c, d;|a|a, b|a, b, c, d;|a|a b|a b c d;")
+	prints(t, "var e = f => { try { return f() } catch (e) { return e.name } }, f = new Intl.ListFormat('en'), closed = 0; var it = {[Symbol.iterator]() { return {next: () => ({value: 1}), return() { closed++; return {} }} }}; console.log(JSON.stringify(f.formatToParts(new Set(['x', '\\u00e9']))), f.format('ab'), f.format(), e(() => f.format([1])), e(() => f.format(null)), e(() => f.format(it)), closed, e(() => Intl.ListFormat()), e(() => new Intl.ListFormat('en', 'x')), String(f), JSON.stringify(f.resolvedOptions()))",
+		"[{\"type\":\"element\",\"value\":\"x\"},{\"type\":\"literal\",\"value\":\" and \"},{\"type\":\"element\",\"value\":\"\u00e9\"}] a and b  TypeError TypeError TypeError 1 TypeError TypeError [object Intl.ListFormat] {\"locale\":\"en\",\"type\":\"conjunction\",\"style\":\"long\"};")
+}

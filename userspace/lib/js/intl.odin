@@ -34,12 +34,13 @@ intl_make :: proc "contextless" (vm: ^VM) -> (made: Value, ok: bool) {
 	plural_rules_setup(vm, o) or_return
 	collator_setup(vm, o) or_return
 	date_time_format_setup(vm, o) or_return
+	list_format_setup(vm, o) or_return
 	vm.names[.Intl] = object_value(o)
 	return object_value(o), true
 }
 
 @(private) INTL_FIRST :: Proto.Number_Format
-@(private) INTL_LAST  :: Proto.Date_Time_Format
+@(private) INTL_LAST  :: Proto.List_Format
 
 @(private="file", rodata)
 INTL_METHODS := [?]Method{{"getCanonicalLocales", intl_canonical_locales, 1}}
@@ -730,6 +731,7 @@ Part_Kind :: enum u8 {
 	Exponent_Integer,
 	Nan,
 	Infinity,
+	Element, // of a list
 	Weekday, // from here on of dates
 	Era,
 	Year,
@@ -749,7 +751,7 @@ PART_NAMES := [Part_Kind]string {
 	.Plus_Sign = "plusSign", .Approximately_Sign = "approximatelySign", .Percent_Sign = "percentSign", .Currency = "currency",
 	.Unit = "unit", .Compact = "compact", .Exponent_Separator = "exponentSeparator", .Exponent_Minus_Sign = "exponentMinusSign",
 	.Exponent_Integer = "exponentInteger", .Nan = "nan", .Infinity = "infinity",
-	.Weekday = "weekday", .Era = "era", .Year = "year", .Month = "month", .Day = "day", .Day_Period = "dayPeriod", .Hour = "hour",
+	.Element = "element", .Weekday = "weekday", .Era = "era", .Year = "year", .Month = "month", .Day = "day", .Day_Period = "dayPeriod", .Hour = "hour",
 	.Minute = "minute", .Second = "second", .Fractional_Second = "fractionalSecond", .Zone_Name = "timeZoneName",
 }
 

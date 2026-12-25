@@ -201,6 +201,7 @@ Kind :: enum u8 {
 	Plural_Rules,
 	Collator,
 	Date_Time_Format,
+	List_Format,
 }
 
 Flag :: enum u16 {
