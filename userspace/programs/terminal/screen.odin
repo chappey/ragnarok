@@ -17,7 +17,6 @@ as wide as it is now. Without a window it goes to COM1.
 HISTORY       :: 1 << 19 // our choice: characters, which are 2000 lines of 262
 HISTORY_FIRST :: 1 << 16 // our choice: room for these at first, as few windows ever have more. Then it doubles
 LINES         :: 1 << 13 // and lines
-CELLS_STEP    :: 4096 // our choice: more than a row of any screen has
 
 Ink :: enum u8 {
 	Plain,
@@ -85,9 +84,7 @@ history_grow :: proc "contextless" () {
 // only as many rows as fit.
 cells_fit :: proc "contextless" (width, height: int) {
 	EACH :: 2 * size_of(font.Cell) + size_of(u64)
-	count := min(max(width / g_grid.width, 1) * max(height / g_grid.height, 1), font.CELLS_MOST)
-	count = (count + CELLS_STEP - 1) / CELLS_STEP * CELLS_STEP
-	had := len(g_places)
+	count, had := font.grid_cells(g_grid, width, height), len(g_places)
 	if count <= had {
 		return
 	}

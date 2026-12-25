@@ -27,7 +27,15 @@ Grid :: struct {
 	wanted, shown:  []Cell, // see grid_open
 }
 
-// Gives the grid its memory, half for `wanted` and half for `shown`. 2 * CELLS_MOST are enough for any screen.
+// How many a picture of that size needs, at the size that the text has now: in steps, so that a window which grows does not
+// need more each time.
+grid_cells :: proc "contextless" (g: ^Grid, width, height: int) -> int {
+	STEP :: 4096 // our choice: more than a row of any screen has
+	count := min(max(width / g.width, 1) * max(height / g.height, 1), CELLS_MOST)
+	return (count + STEP - 1) / STEP * STEP
+}
+
+// Gives the grid its memory, half for `wanted` and half for `shown`: twice as much as grid_cells says.
 grid_open :: proc "contextless" (g: ^Grid, cells: []Cell) {
 	half := len(cells) / 2
 	g.wanted, g.shown = cells[:half], cells[half:][:half]

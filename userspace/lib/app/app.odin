@@ -305,20 +305,37 @@ begin :: proc "contextless" (ground := theme.BG) -> bool {
 	g_began_us = ipc.now_us()
 	messages_read()
 	width, height, new := ipc.window_resize() or_return
-	if g_grid.wanted == nil { // only programs that show a grid pay for its cells
-		cells := ([^]font.Cell)(ipc.memory_new(2 * font.CELLS_MOST * size_of(font.Cell)))
-		font.grid_open(&g_grid, cells[:2 * font.CELLS_MOST])
-	}
 	g_target = draw.surface(ipc.pixels(ipc.g_window), width, width, height)
 	size := g_grid.renderer.size
 	font.text_resize(&g_grid.renderer, ipc.window_text_size()) or_return
 	if new || g_grid.columns == 0 || g_grid.renderer.size != size {
+		cells_fit(width, height)
 		font.grid_resize(&g_grid, g_target, ground)
 		g_new = true
 	}
 	font.grid_clear(&g_grid, theme.FG, ground)
 	shown.begin(g_target.pixels)
 	return true
+}
+
+// Only programs that show a grid pay for its cells. Without memory for more it has only as many rows as fit.
+@(private)
+cells_fit :: proc "contextless" (width, height: int) {
+	count, had := 2 * font.grid_cells(&g_grid, width, height), 2 * len(g_grid.wanted)
+	if count <= had {
+		return
+	}
+	at, error := ipc.memory_try(count * size_of(font.Cell))
+	if error != .None {
+		if had == 0 {
+			ipc.exit("Not enough memory")
+		}
+		return
+	}
+	if had > 0 {
+		ipc.memory_free(([^]u8)(raw_data(g_grid.wanted)), had * size_of(font.Cell))
+	}
+	font.grid_open(&g_grid, ([^]font.Cell)(at)[:count])
 }
 
 // Shows what is new in the grid.
