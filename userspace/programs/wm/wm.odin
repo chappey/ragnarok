@@ -420,7 +420,7 @@ window_look :: proc "contextless" (w: ^Window, i: int) {
 	}
 	if pastes := intrinsics.atomic_load(&w.shared.pastes); pastes != w.pastes {
 		w.pastes = pastes
-		if i == key_window() && w.clipboard {
+		if i == key_window() && w.clipboard && was_touched_now(w) {
 			clip_paste(0)
 		}
 	}
@@ -432,6 +432,11 @@ window_look :: proc "contextless" (w: ^Window, i: int) {
 	choice_look(w, i)
 	lead_look(w)
 	kept_write(w, i)
+}
+
+// Whether what it asks for can be what the user has just pressed or clicked there.
+was_touched_now :: proc "contextless" (w: ^Window) -> bool {
+	return w.touched_us != 0 && ipc.now_us() - w.touched_us <= CHOICE_US
 }
 
 // -- The clipboard: only we have it, and one window at a time gets a copy when the user pastes --

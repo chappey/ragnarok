@@ -264,7 +264,7 @@ picture_new :: proc "contextless" () {
 
 // The selection of the active layer or, if there is none, all layers together.
 picture_copy :: proc "contextless" () -> bool {
-	if !g_has_clipboard {
+	if !ipc.g_window_clipboard {
 		return note_set(true, "There is no clipboard here")
 	}
 	is_part := !draw.is_empty(g_state.selection)
@@ -294,11 +294,11 @@ picture_copy :: proc "contextless" () -> bool {
 picture_paste :: proc "contextless" (alone: bool) {
 	pixels: [^]u32
 	width, height: int
-	if g_has_clipboard {
+	if ipc.g_window_clipboard {
 		pixels, width, height = app.image_paste()
 	}
 	if pixels == nil {
-		note_set(true, "There is no picture on the clipboard" if g_has_clipboard else "There is no clipboard here")
+		note_set(true, "There is no picture on the clipboard" if ipc.g_window_clipboard else "There is no clipboard here")
 		return
 	}
 	defer app.image_close()

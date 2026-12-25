@@ -83,7 +83,12 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				}
 				window_draw()
 			case .Paste:
-				paste_take(ipc.clip_pasted())
+				if !g_typing {
+					g_filter.count = 0
+				}
+				ui.field_paste(&g_filter, ipc.clip_pasted())
+				g_copied = false
+				filter_apply()
 				stale = true
 			case: stale |= seen
 			}
@@ -265,22 +270,6 @@ key_take :: proc "contextless" (key: keys.Key) {
 		case 'q':                quit()
 		}
 	}
-}
-
-// Text from the clipboard goes into the filter, up to what is not UTF-8. The keys only type ASCII.
-paste_take :: proc "contextless" (text: []u8) {
-	if !g_typing {
-		g_filter.count = 0
-	}
-	for at := 0; at < len(text); {
-		character, count := fmt.utf8_read(text[at:])
-		if count == 0 || character >= ' ' && character != 0x7F && !ui.field_put(&g_filter, string(text[at:][:count])) {
-			break
-		}
-		at += count
-	}
-	g_copied = false
-	filter_apply()
 }
 
 // The index of the character in a place of the last picture, or -1

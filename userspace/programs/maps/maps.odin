@@ -17,7 +17,6 @@ package maps
 
 import "lib:app"
 import "lib:draw"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
 import "lib:math"
@@ -105,7 +104,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				stale = true
 			case .Paste:
 				if g_typing != .None {
-					paste_take(ipc.clip_pasted())
+					ui.field_paste(&g_typed, ipc.clip_pasted())
 					stale = true
 				}
 			}
@@ -407,19 +406,5 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 		g_message, g_message_good = pins_error_text(g_pins_error), false
 	} else {
 		g_message, g_message_good = "Deleted", true
-	}
-}
-
-// What does not fit is left out, but only whole characters.
-paste_take :: proc "contextless" (text: []u8) {
-	f := &g_typed
-	for c in string(text) {
-		if c < ' ' || c == 0x7F || c == 0xFFFD {
-			continue
-		}
-		bytes, count := fmt.utf8_put(c)
-		if !ui.field_put(f, string(bytes[:count])) {
-			return
-		}
 	}
 }

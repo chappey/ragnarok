@@ -122,6 +122,10 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				remote_paste()
 				stale = true
 			}
+			if event.kind == .Paste && g_row == .Typing {
+				ui.field_paste(&g_typed, ipc.clip_pasted())
+				stale = true
+			}
 			if event.kind == .Button {
 				view_draw()
 			}

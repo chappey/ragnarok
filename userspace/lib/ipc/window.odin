@@ -412,6 +412,7 @@ g_window_pages: u64
 g_window_pixels: int // that fit
 g_window_id: u32 // as the window manager knows it
 g_window_corner: bool // it is in the corner of the screen
+g_window_clipboard: bool // it can use the clipboard. What the user picks from its history comes without that as well
 @(private)
 g_window_stale: bool // see window_repaint
 
@@ -429,7 +430,7 @@ window_open :: proc "contextless" (m: ^Message) {
 		connection_close(old, g_window_pages, g_window_region, g_window_peer)
 	}
 	g_window, g_window_peer, g_window_region, g_window_pages = new, m.peer, m.region, u64(m.pages)
-	g_window_id, g_window_corner = m.id, bool(m.corner)
+	g_window_id, g_window_corner, g_window_clipboard = m.id, bool(m.corner), bool(m.clipboard)
 	g_window_pixels = (int(m.pages) * sys.PAGE_BYTES - size_of(Window)) / size_of(u32)
 }
 
@@ -690,7 +691,8 @@ clip_copy :: proc "contextless" (text: []u8) {
 	sys.event_raise(g_window_peer)
 }
 
-// Asks for what is on the clipboard, which comes as a Paste.
+// Asks for what is on the clipboard, which comes as a Paste. It counts only if the window has the keys and the user has
+// just pressed one or clicked there. Security 3.9
 clip_request :: proc "contextless" () {
 	intrinsics.atomic_add(&g_window.pastes, 1)
 	sys.event_raise(g_window_peer)

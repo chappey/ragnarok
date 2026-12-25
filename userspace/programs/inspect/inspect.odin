@@ -83,6 +83,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			case .Focus:  keys.locks_set(&g_typing, event.code)
 			case .Blur:   keys.release(&g_typing)
 			case .Close:  quit(discard = false)
+			case .Paste:
+				if g_mode == .Command || g_mode == .Search {
+					ui.field_paste(&g_line, ipc.clip_pasted())
+					due = true
+				}
 			case .Chosen:
 				app.messages_read()
 				chosen_take()

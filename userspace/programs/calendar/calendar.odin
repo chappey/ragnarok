@@ -13,7 +13,6 @@ A calendar: a month, a week, or what comes next, the events of a day beside it, 
 package calendar
 
 import "lib:app"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
 import "lib:time"
@@ -96,7 +95,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				look_us = ipc.now_us()
 			case .Paste:
 				if g_mode == .Type {
-					paste_take(ipc.clip_pasted())
+					ui.field_paste(&g_typed, ipc.clip_pasted())
 					stale = true
 				}
 			}
@@ -358,20 +357,6 @@ repeat_next :: proc "contextless" () {
 	if field.count + len(text) <= len(field.bytes) {
 		field.count += copy(field.bytes[field.count:], text)
 		g_typed = field
-	}
-}
-
-// What does not fit is left out, but only whole characters.
-paste_take :: proc "contextless" (text: []u8) {
-	f := &g_typed
-	for c in string(text) {
-		if c < ' ' || c == 0x7F || c == 0xFFFD {
-			continue
-		}
-		bytes, count := fmt.utf8_put(c)
-		if !ui.field_put(f, string(bytes[:count])) {
-			return
-		}
 	}
 }
 

@@ -86,6 +86,10 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				drop_take()
 				due = true
 			}
+			if event.kind == .Paste {
+				paste_take(ipc.clip_pasted())
+				due = true
+			}
 			if event.kind == .Key && event.down {
 				if g_choose.on {
 					choose_key(key)
@@ -141,6 +145,26 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		app.wait(min(look_us - 1, places_us - 1) + 1) // 0 is never, so the largest that there is
 		woke = true
+	}
+}
+
+// Text goes into the line that is being typed. Files are held by us, and pasted by a key of our own.
+paste_take :: proc "contextless" (text: []u8) {
+	switch g_mode {
+	case .Filter:
+		ui.field_paste(&g.filter, text)
+		filter_apply()
+	case .Make_File, .Make_Folder, .Rename, .Path: ui.field_paste(&g_input, text)
+	case .Rename_Many:
+		if !g_rule_done {
+			ui.field_paste(&g_rule[g_rule_part], text)
+			rename_check(g_plan, g.entries[:g.count], &g_rule)
+		}
+	case .List:
+		if g_choose.on && g_choose.typing && !g_side_on && !g_choose.done {
+			ui.field_paste(&g_choose.name, text)
+		}
+	case .Remove, .Empty, .Unpack, .Sort, .Open_With, .Info, .Replace:
 	}
 }
 

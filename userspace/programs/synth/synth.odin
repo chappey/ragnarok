@@ -126,6 +126,11 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> bool {
 			piano_up(event.code)
 		}
 	case .Blur: piano_release() // the keys go up somewhere else
+	case .Paste:
+		if g_naming {
+			ui.field_paste(&g_name, ipc.clip_pasted())
+			return true
+		}
 	case .Button:
 		if event.code != 1 {
 			break

@@ -34,15 +34,15 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | Program | Granted beyond a window |
 |---|---|
 | `terminal` | All volumes, network, sound, telemetry, clipboard, `Launch`, `Wallpaper` |
-| `files` | All volumes, sound, `Launch` (to choose a file for another program: only the volumes (3.32)) |
-| `launcher` | `programs/` on each volume, the first writable volume to look for files and pass them on, and to write `settings.ini` and `launcher_recent.ini` there, audio to pass on, `Launch` |
-| `monitor` | Telemetry |
+| `files` | All volumes, sound, `Launch`, clipboard (to choose a file for another program: only the volumes and the clipboard (3.32)) |
+| `launcher` | `programs/` on each volume, the first writable volume to look for files and pass them on, and to write `settings.ini` and `launcher_recent.ini` there, audio to pass on, `Launch`, clipboard |
+| `monitor` | Telemetry + clipboard |
 | `settings` | `settings.ini` on one volume, read-only `wallpapers/` on each, sound with the volume of all, telemetry, the clipboard, `Power`, `Remote`, a network connection that only tells its status |
 | `launcher` (wallpapers) | `wallpapers/` on each volume, `Launch`, `Wallpaper` |
 | `screenshot` | No window; `screenshots/` on one volume + one screen capture buffer |
 | `wallpaper` | No window; one read-only image file + one pixel buffer to fill |
 | `edit` | Clipboard, and what the user chooses for it (3.32) (from `files`: that single file (read/write) as well) |
-| `inspect` | What the user chooses for it (3.32), without the clipboard (from `files`: that single file (read/write) as well) |
+| `inspect` | What the user chooses for it (3.32) + clipboard (from `files`: that single file (read/write) as well) |
 | `view` | `pictures/` on one volume + clipboard, and what the user chooses for it (3.32) (from `files`: that single file and the folder it is in, writable if the volume is, as copies are saved there) |
 | `browse` | network + `downloads/`, `bookmarks.ini`, `cookies.ini`, `history.ini` and `settings.ini` on one volume + clipboard + starting programs (from a terminal: network + that single file, read-only; from `files`: only the file) |
 | `read` | `documents/` and `read_state.ini` on one volume + clipboard, and what the user chooses for it, read-only (3.32) (from `files`: that single file, read-only, and `read_state.ini`) |
@@ -52,24 +52,24 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `chess` | Clipboard, to copy a game, + audio |
 | `tetris` | Audio + `scores.ini` on one volume |
 | `mines`, `solitaire` | `scores.ini` on one volume |
-| `calendar` | `calendar/` on one volume |
+| `calendar` | `calendar/` on one volume + clipboard |
 | `calc` | Clipboard |
-| `clock` | Audio |
-| `notes` | `notes/` on one volume, `Launch` |
+| `clock` | Audio + clipboard |
+| `notes` | `notes/` on one volume, `Launch` + clipboard |
 | `glyphs` | `glyphs.ini` on one volume + clipboard |
-| `maps` | network + `maps/` on one volume (3.30) |
-| `paint` | `pictures/` on one volume + clipboard, and what the user chooses for it (3.32) (from `files`: that single file (read/write), and no clipboard) |
+| `maps` | network + `maps/` on one volume (3.30) + clipboard |
+| `paint` | `pictures/` on one volume + clipboard, and what the user chooses for it (3.32) (from `files`: that single file (read/write) too) |
 | `sheet` | `sheets/` on one volume + clipboard, and what the user chooses for it (3.32) (from `files`: that single file (read/write) too) |
 | `play` | One read-only file or folder (for a playlist, the folder it is in), and what the user chooses for it, read-only (3.32) + audio + `videos/` on one volume, for clips, if whoever starts it can write to all of that volume |
 | `record` | Pictures of the screen, what is heard (3.18), `videos/` and `settings.ini` on one volume, `Launch` + audio to pass on to `play` |
 | `compare` | The two files or folders that are typed, writable where the volume is, to save what was merged; what is dropped on it or chosen for it, read-only, and where the user chooses to save (3.32) |
 | `gift` | A window + audio |
-| `synth` | A window + audio (from `files`: that single file (read/write)), and what the user chooses for it or drops on it (3.32) |
+| `synth` | A window + audio + clipboard (from `files`: that single file (read/write)), and what the user chooses for it or drops on it (3.32) |
 | `scene` | Nothing but a window (from `files`: that single file and the folder it is in, both read-only, as an OBJ names files beside it; what is dropped on it, read-only) |
-| `storage` | All volumes and `Launch`, to open `files` with a folder, or the one folder that it is started with |
+| `storage` | All volumes, `Launch` and the clipboard, to open `files` with a folder, or the one folder that it is started with |
 | Any other | Only what the `run` command explicitly passed |
 
-- **3.9 Clipboard:** The same rules hold for texts and for the picture (Services 5.22). Only programs granted `Clipboard` can read or write the clipboard, and only while focused (Services 5.9). `edit`, `view`, `read`, `browse`, and `sheet` always receive `Clipboard` (the sole privilege tied to a system binary name in `/PROGRAMS/`), as `files` starts them and does not hold it. A picture, a PDF, or a CSV that takes over `view`, `read`, or `sheet` could thus see what was copied last while the window has the focus, but has nowhere to send it.
+- **3.9 Clipboard:** The same rules hold for texts and for the picture (Services 5.22). Only programs granted `Clipboard` can read or write the clipboard, and only while focused (Services 5.9). *Reading* it takes a key or a click in the window within the last 2 s as well, so a program that has the keys but is not used learns nothing, however often it asks. Whatever has a line to type in holds the right, so that `Ctrl+C`, `Ctrl+X` and `Ctrl+V` work in all of them, and what can start others passes it on. *(Trade-off: `maps` and `browse` have the network as well. One of them that was taken over could send away what was copied last, though only once the user presses a key or clicks in it. `wm` cannot tell a key for pasting from another, as each program has its own.)* A passphrase that is typed for a network goes to `wm`, which pastes into it but copies nothing from it. `edit`, `view`, `read`, `browse`, and `sheet` always receive `Clipboard` (the sole privilege tied to a system binary name in `/PROGRAMS/`), also when `browse` or `bridge` starts them without it. A picture, a PDF, or a CSV that takes over `view`, `read`, or `sheet` could thus see what was copied last while the window has the focus, but has nowhere to send it.
 - **3.10 Isolated wallpaper decoding:** `wm` never parses picture files. A program with `Wallpaper` asks `init` to run `wallpaper` with strictly one read-only file and one screen-sized pixel buffer (no window, network, clipboard, or other rights). A malicious picture can at worst crash `wallpaper` or draw garbage pixels; `wm` validates dimensions and copies pixels (Services 17).
 - **3.11 Host bridge:** `bridge` acts on behalf of whoever owns the QEMU host: it holds all volumes, network, sound, telemetry, and screenshots, but not clipboard, master volume, or power control. It only starts if a virtio console is attached by the host (guests cannot attach one), or if the machine was set up for it (3.24). With `input` it can do whatever a person at the keyboard can. Tools and apps launched by `bridge` get only what that request or the registry specifies; interactive terminals it opens follow 3.7. No guest program can send requests to `bridge` (Services 24).
 - **3.12 Stream tools:** Pure stream tools receive only pipes, with no paths or filesystem connections. `patch` receives a confined connection to its one target file; `unzip` receives the archive, read-only, and one destination folder (3.3). What a tool only reads it cannot write (Services 22.8). A hostile zip can at worst fill that folder up to 1 GiB of new files and cannot overwrite existing files or escape the folder (Services 7.10). `files` reads only the list of files of an archive that is opened, by the same checks (`lib:zip`), and leaves the unpacking to `unzip`. Its small pictures and its preview do decode what is picked, though: pictures (`lib:image`, `lib:svg`) and the first page of a PDF (`lib:pdf`), in a program that holds all volumes and `Launch`. A hole in one of these could reach every file, though `files` has no network. Sizes, memory, and work are bounded, only the picked file is read for the preview, and `p` in `files` switches it off for good. *(Trade-off: a program of its own for each picture, as `wallpaper` is, would close this, at the cost of starting one with every step through a folder.)*

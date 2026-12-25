@@ -159,6 +159,11 @@ wifi_key :: proc "contextless" (key: keys.Key) {
 		case keys.ESCAPE: typing_end()
 		case '\n':        typed_give()
 		case '\t':        a.reads = !a.reads
+		case keys.CONTROL | 'v': // nothing is ever copied from here
+			if g_clip_count > 0 {
+				ui.field_paste(&a.field, g_clips[0].bytes[:g_clips[0].count])
+				a.wrong = ""
+			}
 		case:
 			if ui.field_key(&a.field, key) {
 				a.wrong = ""

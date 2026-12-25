@@ -233,9 +233,9 @@ SCORES_FILE     :: "scores.ini" // which the games share. Services 35.8
 @(rodata)
 APPS := [ipc.App]App {
 	.Terminal   = {kind = .Terminal},
-	.Files      = {kind = .Program, grants = {.Launch, .Audio}, folders = true},
-	.Launcher   = {kind = .Program, grants = {.Launch, .Audio}, folders = true, folder = "programs", overlay = true, finds = true},
-	.Monitor    = {kind = .Program, grants = {.Telemetry}},
+	.Files      = {kind = .Program, grants = {.Launch, .Audio, .Clipboard}, folders = true},
+	.Launcher   = {kind = .Program, grants = {.Launch, .Audio, .Clipboard}, folders = true, folder = "programs", overlay = true, finds = true},
+	.Monitor    = {kind = .Program, grants = {.Telemetry, .Clipboard}},
 	.Doom       = {kind = .Program, grants = {.Audio}, keeps = "doom"},
 	.Mines      = {kind = .Program, state = SCORES_FILE},
 	.Tetris     = {kind = .Program, grants = {.Audio}, state = SCORES_FILE},
@@ -244,13 +244,13 @@ APPS := [ipc.App]App {
 	.Wallpapers = {kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
 	.Screenshot = {kind = .Program, grants = {.Clipboard}, keeps = "screenshots", screen = true},
 	.Settings   = {kind = .Program, cells = {92, 34}, grants = {.Telemetry, .Power, .Remote, .Clipboard}, chooses = true},
-	.Calendar   = {kind = .Program, keeps = "calendar"},
+	.Calendar   = {kind = .Program, grants = {.Clipboard}, keeps = "calendar"},
 	.Calc       = {kind = .Program, cells = {56, 26}, grants = {.Clipboard}},
-	.Clock      = {kind = .Program, cells = {64, 26}, grants = {.Audio}},
-	.Notes      = {kind = .Program, grants = {.Launch}, keeps = "notes"},
+	.Clock      = {kind = .Program, cells = {64, 26}, grants = {.Audio, .Clipboard}},
+	.Notes      = {kind = .Program, grants = {.Launch, .Clipboard}, keeps = "notes"},
 	.Glyphs     = {kind = .Program, cells = {92, 34}, grants = {.Clipboard}, state = "glyphs.ini"},
-	.Maps       = {kind = .Program, keeps = "maps", online = true},
-	.Storage    = {kind = .Program, grants = {.Launch}, folders = true},
+	.Maps       = {kind = .Program, grants = {.Clipboard}, keeps = "maps", online = true},
+	.Storage    = {kind = .Program, grants = {.Launch, .Clipboard}, folders = true},
 	.Paint      = {kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
 	.Sheet      = {kind = .Program, grants = {.Clipboard}, keeps = "sheets"},
 	.View       = {kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
@@ -259,10 +259,10 @@ APPS := [ipc.App]App {
 	.Record     = {kind = .Program, grants = {.Launch, .Audio}, keeps = "videos", records = true},
 	.Guide      = {kind = .Program, corner = true},
 	.Sample     = {kind = .Program, grants = {.Clipboard}, shows = ipc.SAMPLE_FILE},
-	.Chooser    = {kind = .Program, folders = true, overlay = true},
+	.Chooser    = {kind = .Program, grants = {.Clipboard}, folders = true, overlay = true},
 	.Edit       = {kind = .Program, grants = {.Clipboard}},
 	.Play       = {kind = .Program, grants = {.Audio}, keeps = "videos"}, // for clips
-	.Inspect    = {kind = .Program},
+	.Inspect    = {kind = .Program, grants = {.Clipboard}},
 	.Compare    = {kind = .Program},
 }
 
@@ -510,7 +510,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 		image = image_named(name)
 	case:
 		// The clipboard comes with a name: only these ask for it by their own keys, and
-		// `files`, which starts them, does not have it.
+		// `browse` and `bridge` start them without it.
 		grants += {.Clipboard} if name == "edit" || name == "view" || name == "read" || name == "browse" || name == "sheet" else {}
 		image = image_named(name)
 		recalls = name == "read" // where its documents were left is for it alone, too. Security 3.28

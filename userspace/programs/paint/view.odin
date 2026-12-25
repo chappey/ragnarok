@@ -355,7 +355,7 @@ options_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, key: ^keys
 	case .Pencil, .Rectangle, .Fill, .Picker, .Gradient, .Select:
 	case: option_button(c, &r, "Smooth", g_smooth, 's', key)
 	}
-	if g_has_clipboard && g_tool != .Select {
+	if ipc.g_window_clipboard && g_tool != .Select {
 		option_button(c, &r, "Copy color", false, 'c', key)
 	}
 	return

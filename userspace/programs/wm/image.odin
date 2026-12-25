@@ -49,7 +49,7 @@ images_look :: proc "contextless" () {
 		allowed := w >= 0 && g_windows[w].id == link.window && g_windows[w].clipboard
 		if intrinsics.atomic_load(&p.wished) {
 			bytes := g_image.width * g_image.height * size_of(u32)
-			if !allowed || bytes > int(link.pages) * sys.PAGE_BYTES - size_of(ipc.Picture) {
+			if !allowed || !was_touched_now(&g_windows[w]) || bytes > int(link.pages) * sys.PAGE_BYTES - size_of(ipc.Picture) {
 				bytes = 0
 			}
 			if bytes > 0 {

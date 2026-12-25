@@ -115,7 +115,10 @@ folder_of :: proc "contextless" (path: string) -> string {
 // Returns why it does not work, until the next call, or "".
 start :: proc "contextless" (program: string, files: ^ipc.Files, path: string, folder := false, word := "") -> string {
 	entry := tool.app_find(program)
-	grants := entry.grants - {.Clipboard} // which we do not have ourselves
+	grants := entry.grants
+	if !ipc.g_window_clipboard { // nobody can pass on what they do not have
+		grants -= {.Clipboard}
+	}
 	if app.g_sound == nil {
 		grants -= {.Audio}
 	}

@@ -13,7 +13,6 @@ World clocks, a stopwatch and timers. Services 44
 package clock
 
 import "lib:app"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
 import "lib:ui"
@@ -107,7 +106,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				window_draw()
 			}
 			if event.kind == .Paste && g_typing != .None {
-				paste_take(ipc.clip_pasted())
+				ui.field_paste(&g_typed, ipc.clip_pasted())
 				stale = true
 			}
 		}
@@ -389,20 +388,6 @@ typing_save :: proc "contextless" (now: u64) {
 		timer_now()^ = new
 	}
 	g_typing = .None
-}
-
-// Whole characters, as many as fit.
-paste_take :: proc "contextless" (text: []u8) {
-	f := &g_typed
-	for c in string(text) {
-		if c < ' ' || c == 0x7F || c == 0xFFFD {
-			continue
-		}
-		bytes, count := fmt.utf8_put(c)
-		if !ui.field_put(f, string(bytes[:count])) {
-			return
-		}
-	}
 }
 
 // A click on a button in the picture changes what it should show.

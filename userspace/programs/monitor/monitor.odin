@@ -87,6 +87,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			if event.kind == .Button {
 				view_draw(t)
 			}
+			if event.kind == .Paste && g_typing {
+				ui.field_paste(&g_filter, ipc.clip_pasted())
+				threads_list()
+				stale = true
+			}
 		}
 		if t != nil && !g_paused && ipc.now_us() >= due {
 			reading_take(t, d)

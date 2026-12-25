@@ -88,6 +88,12 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				g_wrong = ""
 				key_handle(key)
 			}
+			if event.kind == .Paste {
+				g_strip_at = -1
+				ui.field_paste(&g_query, ipc.clip_pasted())
+				matches_find()
+				due = true
+			}
 			if event.kind == .Button {
 				view_draw()
 			}

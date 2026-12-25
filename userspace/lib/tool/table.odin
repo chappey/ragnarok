@@ -719,7 +719,7 @@ apps := [?]App {
 		about    = "a map of the world, from OpenStreetMap or your own tiles",
 		category = .Utilities,
 		args     = {{"folder", .Folder, .Optional, false}},
-		grants   = {.Net},
+		grants   = {.Net, .Clipboard},
 		alone    = true,
 	},
 	{
@@ -733,6 +733,7 @@ apps := [?]App {
 		name     = "calendar",
 		about    = "a calendar with your events",
 		category = .Utilities,
+		grants   = {.Clipboard},
 		alone    = true,
 	},
 	{
@@ -745,7 +746,7 @@ apps := [?]App {
 		name     = "clock",
 		about    = "world clocks, a stopwatch and a timer",
 		category = .Utilities,
-		grants   = {.Audio},
+		grants   = {.Audio, .Clipboard},
 		alone    = true,
 	},
 	{
@@ -782,7 +783,7 @@ apps := [?]App {
 		about    = "look through folders and change them",
 		category = .System,
 		args     = {{"folder", .Folder, .Optional, false}},
-		grants   = {.Launch, .Audio},
+		grants   = {.Launch, .Audio, .Clipboard},
 		alone    = true,
 	},
 	{
@@ -804,6 +805,7 @@ apps := [?]App {
 		about    = "look at the bytes of a file and change them",
 		category = .Utilities,
 		args     = {{"path", .Path, .Optional, false}},
+		grants   = {.Clipboard},
 		alone    = true,
 	},
 	{
@@ -816,7 +818,7 @@ apps := [?]App {
 		name     = "monitor",
 		about    = "watch processors, memory and threads",
 		category = .System,
-		grants   = {.Telemetry},
+		grants   = {.Telemetry, .Clipboard},
 		alone    = true,
 	},
 	{
@@ -824,7 +826,7 @@ apps := [?]App {
 		about    = "write notes, and tick off tasks in them",
 		category = .Utilities,
 		args     = {{"folder", .Folder, .Optional, false}},
-		grants   = {.Launch},
+		grants   = {.Launch, .Clipboard},
 		alone    = true,
 	},
 	{
@@ -909,7 +911,7 @@ apps := [?]App {
 		about    = "play on the keyboard, make sounds and loops",
 		category = .Media,
 		args     = {{"path", .Path, .Optional, false}},
-		grants   = {.Audio},
+		grants   = {.Audio, .Clipboard},
 		alone    = true,
 		direct   = true,
 	},

@@ -94,16 +94,12 @@ g_list: ui.List // a new picture, and g_entries
 g_typing: keys.State
 g_ui: ui.Context
 g_seeds: [SEEDS_MOST]Seed
-g_has_clipboard: bool
 g_offered: int // of app.g_dropped, those that are there since the last drop
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "paint")
 	ipc.drop_accept(.Writes)
-	for &m in start.messages.items { // lib:app has taken them, but they are still there
-		g_has_clipboard |= m.kind == .Connect && m.service == .Window && bool(m.clipboard)
-	}
 	if why := pictures_open(); why != "" {
 		ipc.exit(why)
 	}
@@ -168,6 +164,17 @@ event_take :: proc "contextless" (event: ipc.Event) -> bool {
 		drag_end()
 		g_space, g_pointer = false, -1
 	case .Close: leave(.Quit)
+	case .Paste:
+		#partial switch g_mode {
+		case .Text:
+			ui.field_paste(&g_text, ipc.clip_pasted(), lines = true)
+			text_show()
+			return true
+		case .Color:
+			text := ipc.clip_pasted()
+			ui.field_paste(&g_input, text[1:] if g_input.count == 0 && len(text) > 0 && text[0] == '#' else text)
+			return true
+		}
 	case .Drop:
 		app.messages_read() // it is there by now
 		if app.g_dropped_count == 0 {
@@ -718,7 +725,7 @@ color_text :: proc "contextless" (buffer: ^[7]u8, color: u32) -> string {
 }
 
 color_copy :: proc "contextless" () {
-	if !g_has_clipboard { // `files` has none to pass on
+	if !ipc.g_window_clipboard { // whoever has started it had none
 		note_set(true, "There is no clipboard here")
 		return
 	}

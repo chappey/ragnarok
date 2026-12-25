@@ -7,6 +7,7 @@ package ui
 
 import "base:intrinsics"
 import "lib:draw"
+import "lib:fmt"
 import "lib:font"
 import "lib:ipc"
 import "lib:keys"
@@ -280,10 +281,41 @@ field_put :: proc "contextless" (f: ^Field, text: string) -> bool {
 	return true
 }
 
-// Types into it, with the keys of readline as in lib:line. False if the key does nothing there.
+// Puts text from the clipboard in front of the cursor, as many whole characters as there is room for. What cannot be seen
+// becomes one space, and nothing at the end: a line that was copied often has its own end with it.
+field_paste :: proc "contextless" (f: ^Field, text: []u8, lines := false) {
+	gap := false
+	for c in string(text) {
+		if c < ' ' && !(lines && c == '\n') || c == 0x7F || c == 0xFFFD {
+			gap = true
+			continue
+		}
+		if gap && f.count > 0 && !field_put(f, " ") {
+			return
+		}
+		gap = false
+		bytes, count := fmt.utf8_put(c)
+		if !field_put(f, string(bytes[:count])) {
+			return
+		}
+	}
+}
+
+// Types into it, with the keys of readline as in lib:line. False if the key does nothing there. Nothing can be selected
+// in it, so Ctrl+C and Ctrl+X take all of it. What Ctrl+V asks for comes as a Paste, for field_paste.
 field_key :: proc "contextless" (f: ^Field, key: keys.Key) -> bool {
 	text, at := field_text(f), field_at(f)
 	switch key {
+	case keys.CONTROL | 'v', keys.CONTROL | 'c', keys.CONTROL | 'x':
+		if !ipc.g_window_clipboard {
+			return false
+		}
+		if key == keys.CONTROL | 'v' {
+			ipc.clip_request()
+		} else if f.count > 0 {
+			ipc.clip_copy(f.bytes[:f.count])
+			f.count = 0 if key == keys.CONTROL | 'x' else f.count
+		}
 	case keys.CONTROL | 'a', keys.HOME:             f.after = f.count
 	case keys.CONTROL | 'e', keys.END:              f.after = 0
 	case keys.CONTROL | 'b', keys.LEFT:             f.after = f.count - character_start(text, at)

@@ -97,7 +97,15 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 					g_message_count = 0
 				}
 				view_draw()
-			case .Paste: paste_take()
+			case .Paste:
+				#partial switch g_mode {
+				case .Make, .Add, .Change: ui.field_paste(&g_field, ipc.clip_pasted())
+				case .Filter:
+					ui.field_paste(&g_filter, ipc.clip_pasted())
+					filter_apply(ui.field_text(&g_open.name))
+					found_pick()
+				}
+				stale = true
 			case .Focus: folder_look()
 			}
 		}
@@ -348,33 +356,6 @@ line_key :: proc "contextless" (key: keys.Key) {
 		case .Change: change_end()
 		}
 	case: ui.field_key(&g_field, key)
-	}
-}
-
-// What is pasted goes into the line that is being typed, up to its own first end of a line.
-paste_take :: proc "contextless" () {
-	f := &g_filter if g_mode == .Filter else &g_field
-	if g_mode == .Panes || g_mode == .Delete {
-		return
-	}
-	for bytes := ipc.clip_pasted(); len(bytes) > 0; {
-		c, count := fmt.utf8_read(bytes)
-		if count == 0 || c == '\n' || c == '\r' {
-			break
-		}
-		fits := true
-		if c == '\t' {
-			fits = ui.field_put(f, " ")
-		} else if c >= ' ' && c != 0x7F {
-			fits = ui.field_put(f, string(bytes[:count]))
-		}
-		if !fits {
-			break
-		}
-		bytes = bytes[count:]
-	}
-	if g_mode == .Filter {
-		filter_apply(ui.field_text(&g_open.name))
 	}
 }
 
