@@ -1,6 +1,7 @@
 package synth_app
 
 import "lib:app"
+import "lib:beat"
 import "lib:ipc"
 import "lib:studio"
 import "lib:synth"
@@ -18,6 +19,7 @@ g_click_note: synth.Note
 sound_open :: proc "contextless" () {
 	synth.open(&g_synth)
 	g_player.voices = &g_synth
+	beat.open(&g_player.kit)
 	g_click = synth.patch_default()
 	for setting in ([?]struct {param: synth.Param, value: i32} {
 		{.Wave_A, 0}, {.Decay, 40}, {.Sustain, 0}, {.Release, 40}, {.Volume, 75},
@@ -31,11 +33,13 @@ sound_open :: proc "contextless" () {
 // To the start of a beat, or of a round
 song_begin :: proc "contextless" () {
 	g_player.song = g_round if g_round != 0 else 4 * g_beat
+	g_player.drums_from = g_player.song
 }
 
 // The echo goes with the beat.
 beat_changed :: proc "contextless" () {
 	synth.echo_set(&g_synth, g_beat * 3 / 4, 45)
+	g_player.drums_beat = g_beat
 }
 
 tempo_get :: proc "contextless" () -> int {
@@ -43,7 +47,11 @@ tempo_get :: proc "contextless" () -> int {
 }
 
 tempo_set :: proc "contextless" (tempo: int) {
+	before := g_beat
 	g_beat = synth.RATE * 60 / clamp(tempo, TEMPO_LEAST, TEMPO_MOST)
+	if g_drums_play && g_recording != .On { // they go on at the same step
+		g_player.song = g_player.drums_from + max(g_player.song - g_player.drums_from, 0) * g_beat / before
+	}
 	beat_changed()
 }
 
@@ -54,7 +62,7 @@ BEAT_MOST   :: synth.RATE * 60 / TEMPO_LEAST
 
 // Whether the song goes on without anybody pressing a key.
 song_runs :: proc "contextless" () -> bool {
-	return g_round != 0 || g_metronome || g_recording != .Off || arpeggio_holds()
+	return g_round != 0 || g_metronome || g_recording != .Off || g_drums_play || arpeggio_holds()
 }
 
 // Where the song is for whoever listens. It is never below 0, as the song begins later than the delay is long.

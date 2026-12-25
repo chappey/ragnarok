@@ -28,12 +28,17 @@ view_draw :: proc "contextless" () {
 	area := draw.inset(c.surface.clip, theme.PADDING)
 	status_draw(c, &area)
 	line := ui.line_height(c)
-	g_piano = draw.split_bottom(&area, clamp(area.h / 6, 2 * line, 6 * line))
-	draw.split_bottom(&area, theme.GAP_OUT)
+	g_piano = {}
+	if !g_drums_shown {
+		g_piano = draw.split_bottom(&area, clamp(area.h / 6, 2 * line, 6 * line))
+		draw.split_bottom(&area, theme.GAP_OUT)
+	}
 	sound_draw(c, draw.split_top(&area, 3 * line + 2 * theme.PADDING))
 	draw.split_top(&area, theme.GAP_OUT)
 	middle_draw(c, area)
-	piano_draw(c)
+	if !g_drums_shown {
+		piano_draw(c)
+	}
 
 	if g_question != .None {
 		answer_take(ui.dialog(c, "Lose what is not saved?", file_name(), "Lose it (y)"))
@@ -51,6 +56,13 @@ title_text :: proc "contextless" () -> string {
 // All between the sound and the piano. A low window shows a part of it, and the wheel moves that.
 middle_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 	all := studio.scroll_begin(c, &g_scroll, area)
+	if g_drums_shown {
+		drums_draw(c, &all)
+		app.g_meanwhile()
+		loops_draw(c, &all)
+		studio.scroll_end(c, &g_scroll, all)
+		return
+	}
 	patches_draw(c, &all)
 	app.g_meanwhile()
 	tools_draw(c, &all)
@@ -87,6 +99,15 @@ sound_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	inner := ui.panel(c, r, theme.SURFACE)
 	left := draw.split_left(&inner, min(ui.columns(c, 30), inner.w / 2))
 	draw.split_left(&inner, theme.PADDING)
+	if g_drums_shown {
+		ui.label(c, ui.line_take(c, &left), "Drums", theme.FG_HI)
+		ui.label(c, ui.line_take(c, &left), "Z to , or a game pad", theme.MUTED)
+		if ui.button(c, draw.split_left(&left, ui.columns(c, 22)), "F3: to the sounds") {
+			drums_page()
+		}
+		studio.scope_draw(c.surface, inner, synth.is_silent(&g_synth))
+		return
+	}
 	p := &g_patches[g_slot]
 	name := ui.line_take(c, &left)
 	if g_naming {
@@ -143,6 +164,12 @@ tools_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	if studio.key_button(c, place(c, &f, area, 23), text_of("Enter: ", g_arpeggio_names[g_arpeggio]), g_arpeggio != .Off) {
 		arpeggio_toggle()
 	}
+	if studio.key_button(c, place(c, &f, area, 11), "F3: drums") {
+		drums_page()
+	}
+	if studio.key_button(c, place(c, &f, area, 16), "F4: drums stop" if g_drums_play else "F4: drums play", g_drums_play) {
+		drums_toggle()
+	}
 	octave := place(c, &f, area, 21)
 	draw.rounded_box(c.surface, octave, theme.RADIUS, 1, theme.SURFACE, theme.BORDER)
 	if ui.button(c, draw.split_left(&octave, ui.columns(c, 3)), "←") {
@@ -156,9 +183,15 @@ tools_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	ui.phrase_number(&text, u64(abs(g_octave)))
 	ui.label(c, octave, ui.phrase_text(&text), align = .Center)
 
-	tempo := place(c, &f, area, 34)
+	tempo_draw(c, place(c, &f, area, 34))
+	files_draw(c, &f, area)
+	draw.split_top(area, theme.GAP_OUT)
+}
+
+tempo_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
+	tempo := r
 	fixed := g_round != 0 // the loops have their notes already
-	text = {}
+	text: ui.Phrase
 	ui.phrase_number(&text, u64(tempo_get()))
 	ui.phrase_add(&text, " a minute")
 	ui.label(c, draw.split_left(&tempo, ui.columns(c, 6)), "Tempo", theme.MUTED if fixed else theme.MUTED_HI)
@@ -167,7 +200,10 @@ tools_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	if slide != .None && !fixed {
 		tempo_set(int(value) + TEMPO_LEAST)
 	}
-	files := studio.flow_next(c, &f, area, 2 * ui.columns(c, 12) + ui.columns(c, 15) + 2 * theme.GAP_IN) // those stay together
+}
+
+files_draw :: proc "contextless" (c: ^ui.Context, f: ^studio.Flow, area: ^draw.Rect) {
+	files := studio.flow_next(c, f, area, 2 * ui.columns(c, 12) + ui.columns(c, 15) + 2 * theme.GAP_IN) // those stay together
 	if studio.key_button(c, draw.split_left(&files, ui.columns(c, 12)), "Ctrl+O open") {
 		ask(.Open)
 	}
@@ -179,7 +215,6 @@ tools_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	if studio.key_button(c, files, "Ctrl+E export") {
 		export_begin()
 	}
-	draw.split_top(area, theme.GAP_OUT)
 }
 
 @(private="file")

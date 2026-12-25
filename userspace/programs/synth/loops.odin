@@ -1,5 +1,6 @@
 package synth_app
 
+import "lib:beat"
 import "lib:synth"
 
 /*
@@ -35,6 +36,10 @@ Player :: struct {
 		note: synth.Note, // 0: a free row
 		left: int, // frames until it ends
 	},
+	drums:      ^beat.Beat, // nil: they are off
+	kit:        beat.Player,
+	drums_from: int, // where in the song their chain begins
+	drums_beat: int, // frames of a beat
 }
 
 // Goes to where the song is now. `late` begins the notes that should sound there already.
@@ -105,6 +110,9 @@ player_run :: proc "contextless" (p: ^Player, tracks: ^[TRACKS]Track, frames: []
 				until = min(until, int(t.notes[p.next[number]].start) - at)
 			}
 		}
+		if p.drums != nil {
+			until = min(until, beat.run(&p.kit, p.drums, p.voices, p.song - p.drums_from, p.drums_beat))
+		}
 		until = max(until, 1)
 		synth.run(p.voices, left[:until])
 		left = left[until:]
@@ -159,7 +167,7 @@ loops_count :: proc "contextless" () -> (count: int) {
 
 // Whether something counts beats already, so that the first loop has to fit them.
 beats_run :: proc "contextless" () -> bool {
-	return g_metronome || g_arpeggio != .Off
+	return g_metronome || g_arpeggio != .Off || g_drums_play
 }
 
 record_toggle :: proc "contextless" () {
@@ -237,6 +245,7 @@ record_end :: proc "contextless" () {
 			from = (from + g_beat / 2) / g_beat * g_beat
 			g_round = beats * g_beat
 			g_player.song += g_round - from
+			g_player.drums_from += g_round - from
 		} else { // here the beat fits the round, which begins where the next note would have been heard
 			g_beat = clamp(length / beats, BEAT_LEAST, BEAT_MOST)
 			g_round = beats * g_beat

@@ -5,6 +5,7 @@ repeat while one plays over them. lib:synth makes the sound. Services 83
   synth.odin  the window, the keys, and what is asked before something is lost
   piano.odin  from keys to notes, chords and arpeggios
   loops.odin  phrases that repeat, and recording them
+  drums.odin  the page with the drum machine
   sound.odin  what goes to the mixer, and when it is heard
   file.odin   files with sounds and loops, and those with sound
   view.odin   the picture
@@ -112,7 +113,13 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> bool {
 			pedal_set(event.down)
 			return true
 		}
-		if above, ok := studio.letter_find(event.code); ok && !g_naming && g_question == .None {
+		if g_drums_shown {
+			if drum, ok := drum_of(event); ok && event.down && !app.control_held() && g_question == .None {
+				drum_play(drum)
+				sound_feed()
+				return true
+			}
+		} else if above, ok := studio.letter_find(event.code); ok && !g_naming && g_question == .None {
 			if !event.down {
 				piano_up(event.code)
 				return true
@@ -124,6 +131,12 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> bool {
 			}
 		} else if !event.down {
 			piano_up(event.code)
+		}
+	case .Pad: // on both pages
+		if drum, ok := drum_of(event); ok && event.down {
+			drum_play(drum)
+			sound_feed()
+			return true
 		}
 	case .Blur: piano_release() // the keys go up somewhere else
 	case .Paste:
@@ -141,6 +154,9 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> bool {
 			piano_up(POINTER)
 		}
 	case .Motion: // from one key to the next while the button is down
+		if g_paint.on {
+			return true
+		}
 		if held := held_find(POINTER); held != nil && !held.up {
 			if above, ok := piano_at({int(event.x), int(event.y)}); ok && above != held.above {
 				piano_down(POINTER, above)
@@ -180,7 +196,12 @@ key_take :: proc "contextless" (key: keys.Key) {
 		}
 		return
 	}
+	if g_drums_shown && drums_key(key) {
+		return
+	}
 	switch key {
+	case keys.F3:            drums_page()
+	case keys.F4:            drums_toggle()
 	case keys.UP:            slot_set((g_slot + synth.PRESETS - 1) % synth.PRESETS)
 	case keys.DOWN:          slot_set((g_slot + 1) % synth.PRESETS)
 	case keys.LEFT:          octave_set(g_octave - 1)

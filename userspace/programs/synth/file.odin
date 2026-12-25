@@ -1,9 +1,11 @@
 package synth_app
 
 import "lib:app"
+import "lib:beat"
 import "lib:fmt"
 import "lib:ini"
 import "lib:ipc"
+import "lib:song"
 import "lib:studio"
 import "lib:synth"
 
@@ -14,6 +16,7 @@ The loops can also be written as a WAV or FLAC file. Both go only where the user
 
 ENDING  :: ".synth"
 VERSION :: "1"
+VERSION_2 :: "2" // with drums, which an older synth would lose
 
 g_file: app.Folder // what Ctrl+S writes to
 g_file_is_there: bool
@@ -39,6 +42,7 @@ all_reset :: proc "contextless" () {
 	piano_release()
 	synth.notes_end(&g_synth, now = true)
 	loops_clear()
+	drums_reset()
 	for &patch, i in g_patches {
 		patch = synth.preset(i)
 	}
@@ -89,10 +93,16 @@ song_write :: proc "contextless" (w: ^ini.Writer) -> ini.Error {
 		@(static) text: [24]u8
 		return ini.put(w, section, key, fmt.bprintf(text[:], "%i", value))
 	}
-	ini.put(w, "song", "version", VERSION) or_return
+	untouched: beat.Beat
+	beat.start(&untouched)
+	has_drums := g_drums != untouched
+	ini.put(w, "song", "version", VERSION_2 if has_drums else VERSION) or_return
 	number(w, "song", "beat", g_beat) or_return
 	number(w, "song", "round", g_round) or_return
 	number(w, "song", "picked", g_slot) or_return
+	if has_drums {
+		beat.write(&g_drums, w) or_return
+	}
 	@(static) section: [24]u8
 	for &patch, i in g_patches {
 		if patch != synth.preset(i) {
@@ -120,7 +130,7 @@ song_write :: proc "contextless" (w: ^ini.Writer) -> ini.Error {
 // Takes over that file, and leaves what was there if it is none.
 song_open :: proc "contextless" (file: app.Folder) {
 	file := file
-	text, failed, error := studio.text_load(&file, g_text[:], "song", VERSION)
+	text, failed, error := studio.text_load(&file, g_text[:], "song", VERSION, VERSION_2)
 	switch error {
 	case .None:
 	case .Not_Read:
@@ -172,6 +182,9 @@ song_read :: proc "contextless" (text: string) -> (mixed: bit_set[Mixed]) {
 	has_length: [TRACKS]bool
 	has_keys: [synth.PRESETS]bit_set[0 ..< len(synth.Param) + 1; u64]
 	is_over: [synth.PRESETS]bool // what comes there now belongs to another instrument
+	drums: beat.Beat
+	beat.read_begin(&drums)
+	has_drums := false
 	titled, place := -1, 0 // the loop of the title, and the one that takes what comes: TRACKS for none
 	r := ini.reader(text)
 	for section, key, value in ini.next(&r) {
@@ -230,7 +243,12 @@ song_read :: proc "contextless" (text: string) -> (mixed: bit_set[Mixed]) {
 				}
 			case: synth.patch_read(&t.patch, key, value)
 			}
+		} else {
+			has_drums |= beat.read(&drums, section, key, value)
 		}
+	}
+	if has_drums {
+		g_drums = drums
 	}
 	for &t in g_tracks {
 		notes_sort(t.notes[:t.count])
@@ -240,6 +258,7 @@ song_read :: proc "contextless" (text: string) -> (mixed: bit_set[Mixed]) {
 	}
 	beat_changed()
 	song_begin()
+	drums_opened()
 	return
 }
 
@@ -286,25 +305,31 @@ g_export: struct {
 	synth:  synth.Synth, // of its own, so one can go on playing
 	player: Player,
 	tracks: [TRACKS]Track, // as they were
+	drums:  beat.Beat,
 	length: int, // frames in front of the last sounds
 }
 
 // Asks where to. As many rounds as it takes until all loops are at their start again.
 export_begin :: proc "contextless" () {
-	if loops_count() == 0 {
-		message_set("There is no loop to write yet: Space records one", wrong = true)
+	if loops_count() == 0 && !g_drums_play && !g_drums_shown {
+		message_set("There is nothing to write yet: Space records a loop, and F4 plays the drums", wrong = true)
 		return
 	}
 	if g_export.out.runs {
 		return
 	}
-	if app.choose_save("my loops.wav", studio.EXPORT_ENDINGS) {
+	if app.choose_save("my loops.wav" if loops_count() > 0 else "my beat.wav", studio.EXPORT_ENDINGS + " .song") {
 		g_export_asked = true
 	}
 }
 
 export_write :: proc "contextless" (file: app.Folder) {
 	w := &g_export
+	file := file
+	if fmt.ends_fold(studio.folder_name(&file), ".song") {
+		beat_write(file)
+		return
+	}
 	w.tracks = g_tracks
 	w.player = {voices = &w.synth}
 	synth.open(&w.synth)
@@ -320,13 +345,59 @@ export_write :: proc "contextless" (file: app.Folder) {
 			rounds, longest = all, max(longest, each)
 		}
 	}
-	w.length = rounds * g_round
-	if w.length > EXPORT_MOST {
+	chain := 0
+	if g_drums_play || g_drums_shown || loops_count() == 0 {
+		w.drums = g_drums_heard
+		beat.open(&w.player.kit)
+		w.player.drums, w.player.drums_beat = &w.drums, g_beat
+		chain = beat.chain_frames(&w.drums, g_beat)
+	}
+	if chain > 0 && g_round > 0 {
+		all := rounds
+		for all * g_round % chain != 0 && all * g_round <= EXPORT_MOST {
+			all += rounds
+		}
+		rounds = all if all * g_round <= EXPORT_MOST else rounds
+	}
+	w.length = rounds * g_round if g_round > 0 else chain
+	if w.length > EXPORT_MOST && g_round > 0 {
 		w.length = longest * g_round
 	}
 	if wrong := studio.export_begin(&w.out, file); wrong != "" {
 		message_set("Not written: ", wrong, wrong = true)
 	}
+}
+
+// The drums alone, for the tracker
+@(private="file")
+beat_write :: proc "contextless" (to: app.Folder) {
+	@(static) file: app.Folder // g_save goes on pointing at it
+	file = to
+	defer ipc.files_leave(&file.files)
+	at, failed := ipc.memory_try(size_of(song.Song))
+	if failed != .None {
+		message_set("Not written: not enough memory", wrong = true)
+		return
+	}
+	defer ipc.memory_free(at, size_of(song.Song))
+	s := (^song.Song)(at)
+	beat.to_song(&g_drums_heard, s, g_beat)
+	w := ini.Writer{into = g_text[:]}
+	error := song.head_write(s, &w)
+	for number in 0 ..< beat.PATTERNS {
+		if error == .None {
+			error = song.pattern_write(s, &w, number)
+		}
+	}
+	if error != .None { // cannot be, as the test of lib:beat writes the largest one
+		message_set("Not written: it is too long as text", wrong = true)
+		return
+	}
+	if wrong := studio.text_save(&g_save, &file, g_text[:w.count]); wrong != .None {
+		message_set("Not written: ", ipc.fs_error_text(wrong), wrong = true)
+		return
+	}
+	message_set("Wrote ", studio.folder_name(&file), " with the drums, for tracker")
 }
 
 // A short part of the work. The last sounds are let fade away.
