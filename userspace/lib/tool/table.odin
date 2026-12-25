@@ -741,7 +741,8 @@ apps := [?]App {
 		name     = "edit",
 		about    = "a text editor, with a tab for each file; from a folder it opens more",
 		category = .Utilities,
-		args     = {{"path", .Either_New, .Some, false}},
+		args     = {{"path", .Either_New, .Any, false}},
+		alone    = true,
 	},
 	{
 		name     = "files",

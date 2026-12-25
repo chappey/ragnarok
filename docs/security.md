@@ -41,7 +41,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `launcher` (wallpapers) | `wallpapers/` on each volume, `Launch`, `Wallpaper` |
 | `screenshot` | No window; `screenshots/` on one volume + one screen capture buffer |
 | `wallpaper` | No window; one read-only image file + one pixel buffer to fill |
-| `edit` (from `files`) | That single file (read/write) + clipboard |
+| `edit` | Clipboard, and what the user chooses for it (3.32) (from `files`: that single file (read/write) as well) |
 | `inspect` (from `files`) | That single file (read/write), without the clipboard |
 | `view` | `pictures/` on one volume + clipboard (from `files`: that single file and the folder it is in, writable if the volume is, as copies are saved there) |
 | `browse` | network + `downloads/`, `bookmarks.ini`, `cookies.ini`, `history.ini` and `settings.ini` on one volume + clipboard + starting programs (from a terminal: network + that single file, read-only; from `files`: only the file) |

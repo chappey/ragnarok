@@ -7,7 +7,7 @@ import "lib:ipc"
 /*
 The files that are open, each in a tab with a text, a selection and an undo log of its own. A tab reaches its file
 through the connection that the editor was given for it, or for the folder that it is in. There is no other way to
-a file. Services 8.2, 8.12
+a file than to ask the user for one. Services 8.2, 8.12, 8.16
 */
 
 TABS_MOST :: 8 // our choice
@@ -91,7 +91,9 @@ tabs_open :: proc "contextless" () {
 	} else {
 		blank_open()
 	}
-	g_message = trouble
+	if trouble != "" {
+		g_message = trouble
+	}
 }
 
 // A connection that is new: a file gets a tab, and a folder is where Ctrl+T looks. Returns what is wrong.
@@ -109,7 +111,7 @@ slot_open :: proc "contextless" (index: int) -> string {
 	return trouble
 }
 
-// A text without a file, for an editor that has only folders.
+// A text without a file, for an editor that has none or only folders.
 blank_open :: proc "contextless" () {
 	if tab_new() {
 		text_open()
@@ -117,7 +119,7 @@ blank_open :: proc "contextless" () {
 		if has_folder() {
 			picker_open(.Files)
 		} else {
-			prompt_begin(.Open)
+			status_set("Ctrl+Shift+O opens a file, Ctrl+S saves this one")
 		}
 	}
 }
@@ -369,24 +371,102 @@ files_drop :: proc "contextless" () {
 	app.messages_read()
 	g_dirty = true
 	for &f in app.g_dropped[:app.g_dropped_count] {
-		index := 0
-		for index < app.g_folder_count && app.g_folders[index].channel != nil {
-			index += 1
-		}
-		if index == len(app.g_folders) {
-			ipc.files_leave(&f.files)
-			status_set("There is no room for more files")
-			continue
-		}
-		app.g_folders[index] = f
-		app.g_folder_count = max(app.g_folder_count, index + 1)
-		if trouble := slot_open(index); trouble != "" {
-			status_set(trouble)
-		} else if g_is_folder[index] {
-			status_set("Ctrl+T opens files from that folder now")
-		}
+		given_open(&f)
 	}
 	app.g_dropped_count = 0
+}
+
+@(private="file")
+given_open :: proc "contextless" (f: ^app.Folder) {
+	index := slot_take(f)
+	if index < 0 {
+		return
+	}
+	if trouble := slot_open(index); trouble != "" {
+		status_set(trouble)
+	} else if g_is_folder[index] {
+		status_set("Ctrl+T opens files from that folder now")
+	}
+}
+
+// Keeps a connection as long as a tab needs it. Returns its place, or -1, and then it is given back.
+@(private="file")
+slot_take :: proc "contextless" (f: ^app.Folder) -> int {
+	index := 0
+	for index < app.g_folder_count && app.g_folders[index].channel != nil {
+		index += 1
+	}
+	if index == len(app.g_folders) {
+		ipc.files_leave(&f.files)
+		status_set("There is no room for more files")
+		return -1
+	}
+	app.g_folders[index] = f^
+	app.g_folder_count = max(app.g_folder_count, index + 1)
+	return index
+}
+
+// -- Files that the user chooses, from anywhere --
+
+@(private="file")
+g_saves: ^Buffer // the text that a place is asked for
+
+choose_open :: proc "contextless" () {
+	app.choose_open(writes = true, many = true)
+}
+
+// Asks where to put the text on show, also if it has a file.
+choose_save :: proc "contextless" () {
+	name := "untitled.txt"
+	if g.slot != nil {
+		name = g.path
+		for i := len(name) - 1; i >= 0; i -= 1 {
+			if name[i] == '/' {
+				name = name[i + 1:]
+				break
+			}
+		}
+	}
+	g_saves = g
+	app.choose_save(name)
+}
+
+chosen_take :: proc "contextless" () {
+	app.messages_read()
+	g_dirty = true
+	for f in app.chosen_take() {
+		f := f
+		if app.g_choosing != .Save {
+			given_open(&f)
+			continue
+		}
+		index := -1
+		if g_saves != nil && g_saves.used {
+			index = slot_take(&f)
+		} else {
+			ipc.files_leave(&f.files)
+		}
+		if index < 0 {
+			continue
+		}
+		buffer_show(g_saves)
+		g_is_folder[index] = false
+		if g.slot != nil && g.below_count == 0 {
+			ipc.files_leave(&g.slot.files)
+		}
+		file_set(&app.g_folders[index], "")
+		save(force = true) // the user was asked if there is one
+	}
+	g_saves = nil
+}
+
+// The text on show belongs to another file from now on, which it is not in yet.
+@(private="file")
+file_set :: proc "contextless" (slot: ^app.Folder, below: string) {
+	file_of(slot, below)
+	g.known_count, g.last_lex.valid = 1, false
+	g.there, g.stale, g.modified = false, false, true
+	g.seen = ipc.fs_watch(&slot.files)
 }
 
 // -- The disk --
@@ -490,7 +570,7 @@ disk_read :: proc "contextless" () -> string {
 // The file on the disk stays as it was until the new one is complete.
 save :: proc "contextless" (force := false) -> bool {
 	if g.slot == nil {
-		status_set("This text has no file yet: ':w name' gives it one")
+		choose_save()
 		return false
 	}
 	disk_follow()
@@ -533,7 +613,7 @@ save :: proc "contextless" (force := false) -> bool {
 // Gives a text without a file one, which must not be there yet.
 save_as :: proc "contextless" (path: string) {
 	if g.slot != nil {
-		status_set("It has a file already")
+		status_set("It has a file already: Ctrl+Shift+S takes another")
 		return
 	}
 	slot, below := slot_find(path)
@@ -545,8 +625,6 @@ save_as :: proc "contextless" (path: string) {
 		status_set("That is there already" if error == .None else ipc.fs_error_text(error))
 		return
 	}
-	file_of(slot, below)
-	g.known_count, g.last_lex.valid = 1, false
-	g.seen = ipc.fs_watch(&slot.files)
+	file_set(slot, below)
 	save()
 }

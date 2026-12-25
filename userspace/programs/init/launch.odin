@@ -260,6 +260,7 @@ APPS := [ipc.App]App {
 	.Guide      = {kind = .Program, corner = true},
 	.Sample     = {kind = .Program, grants = {.Clipboard}, shows = ipc.SAMPLE_FILE},
 	.Chooser    = {kind = .Program, folders = true, overlay = true},
+	.Edit       = {kind = .Program, grants = {.Clipboard}},
 }
 
 app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id: u32, error: ipc.Fs_Error) {

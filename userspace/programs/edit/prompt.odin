@@ -227,6 +227,7 @@ Command :: struct {
 @(private="file", rodata)
 g_commands := [?]Command {
 	{"w", "save, or :w path for a text without a file"},
+	{"saveas", "save as another file, which you choose"},
 	{"w!", "save over what is on the disk"},
 	{"q", "close this view, or the file"},
 	{"q!", "the same, and drop its changes"},
@@ -234,7 +235,7 @@ g_commands := [?]Command {
 	{"wa", "save all"},
 	{"qa", "end, if all is saved"},
 	{"qa!", "end, and drop all changes"},
-	{"o", "path: open a file"},
+	{"o", "path: open a file, or choose one"},
 	{"n", "the next file"},
 	{"p", "the file before"},
 	{"bc", "close this file"},
@@ -310,6 +311,7 @@ command :: proc "contextless" (text: string) {
 			save()
 		}
 	case "w!", "write!": save(force = true)
+	case "saveas": choose_save()
 	case "wa":
 		if save_all() {
 			status_set("Saved all")
@@ -335,8 +337,10 @@ command :: proc "contextless" (text: string) {
 			close(discard = false)
 		}
 	case "o", "open", "e", "edit":
-		if rest == "" {
+		if rest == "" && has_folder() {
 			picker_open(.Files)
+		} else if rest == "" {
+			choose_open()
 		} else {
 			path_open(rest)
 		}

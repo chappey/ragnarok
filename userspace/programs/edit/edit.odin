@@ -62,9 +62,6 @@ g_paste: Paste // where what was asked for comes from the clipboard
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "edit")
 	ipc.drop_accept(.Writes)
-	if app.g_folder_count == 0 {
-		ipc.exit("It needs a file")
-	}
 	views_open()
 	tabs_open()
 	for {
@@ -138,7 +135,8 @@ handle :: proc "contextless" (event: ipc.Event) {
 			view_scroll(event, -3 * int(event.y))
 		}
 		g_dirty = true
-	case .Drop: files_drop()
+	case .Drop:   files_drop()
+	case .Chosen: chosen_take()
 	case .Paste:
 		text := string(ipc.clip_pasted())
 		if g_mode in PROMPTS || g_mode == .Pick {
@@ -308,13 +306,23 @@ control_key :: proc "contextless" (pressed: keys.Key) -> bool {
 	switch pressed {
 	case keys.CONTROL | keys.TAB: tab_show((g_tab + (g_tab_count - 1 if shift else 1)) % g_tab_count)
 	case keys.CONTROL | 't':
-		if !has_folder() {
-			status_set("Drop a file here, or start the editor with a folder too")
-			return true
+		if has_folder() {
+			prompt_begin(.Open)
+		} else {
+			choose_open()
 		}
-		prompt_begin(.Open)
+	case keys.CONTROL | 'o':
+		if !shift {
+			return false
+		}
+		choose_open()
 	case keys.CONTROL | 'w': tab_close(discard = false)
-	case keys.CONTROL | 's': save()
+	case keys.CONTROL | 's':
+		if shift {
+			choose_save()
+		} else {
+			save()
+		}
 	case keys.CONTROL | 'q': tabs_close()
 	case keys.CONTROL | 'g': prompt_begin(.Line)
 	case keys.CONTROL | 'h': prompt_begin(.Find)
