@@ -219,7 +219,10 @@ copy_save :: proc "contextless" () {
 		message_set("Nothing was saved, as nothing is changed on that side any more")
 		return
 	}
-	error := file_write(&to.files, "", g_copied)
+	error := ipc.replace_begin(&to.files, "")
+	if error == .None {
+		error = file_write(&to.files, g_copied)
+	}
 	if error != .None {
 		message_set(ipc.fs_error_text(error))
 		return
@@ -231,14 +234,19 @@ copy_save :: proc "contextless" () {
 // Returns why it could not be saved, or "".
 @(private="file")
 file_save :: proc "contextless" (file: ^File, side: int) -> string {
+	if error := ipc.replace_begin(file.files, file.path); error != .None { // from here on nobody else can change it
+		return ipc.fs_error_text(error)
+	}
 	same, error := file_same(file, side)
 	if error != .None && error != .Not_Found {
+		ipc.fs_call(file.files, .Forget)
 		return ipc.fs_error_text(error)
 	}
 	if !same {
+		ipc.fs_call(file.files, .Forget)
 		return "Something else has changed that file, so it stays as it is: 'R' reads both again"
 	}
-	if error = file_write(file.files, file.path, side); error != .None {
+	if error = file_write(file.files, side); error != .None {
 		return ipc.fs_error_text(error)
 	}
 	merge_saved(&g_merge, side)
@@ -292,10 +300,9 @@ file_same :: proc "contextless" (file: ^File, side: int) -> (same: bool, error: 
 	return len(rest) == 0, .None
 }
 
-// The old file stays until the new one is complete.
+// After ipc.replace_begin. The old file stays until the new one is complete.
 @(private="file")
-file_write :: proc "contextless" (f: ^ipc.Files, path: string, side: int) -> ipc.Fs_Error {
-	ipc.fs_call(f, .Create, path) or_return
+file_write :: proc "contextless" (f: ^ipc.Files, side: int) -> ipc.Fs_Error {
 	pieces := Pieces{merge = &g_merge, side = side}
 	rest: []u8
 	for {

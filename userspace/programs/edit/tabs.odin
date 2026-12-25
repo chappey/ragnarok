@@ -573,26 +573,16 @@ save :: proc "contextless" (force := false) -> bool {
 		choose_save()
 		return false
 	}
-	disk_follow()
-	if g.stale && !force {
-		status_set(STALE)
-		return false
-	}
 	files := &g.slot.files
-	error := ipc.fs_call(files, .Create, below_of(g))
+	error := ipc.replace_begin(files, below_of(g)) // from here on nobody else can change it
 	if error == .None {
-		for at := 0; error == .None; {
-			c := files.channel
-			count := copy(c.data.bytes[:], g.text[at:g.count])
-			c.count = u32(count)
-			error = ipc.fs_call(files, .Write)
-			at += count
-			if count < ipc.FILE_BYTES {
-				break
-			}
+		disk_follow()
+		if g.stale && !force {
+			ipc.fs_call(files, .Forget)
+			status_set(STALE)
+			return false
 		}
-		end := ipc.fs_call(files, .Keep if error == .None else .Forget)
-		error = end if error == .None else error
+		error = ipc.replace_end(files, g.text[:g.count])
 	}
 	if error != .None {
 		status_set(ipc.fs_error_text(error))
