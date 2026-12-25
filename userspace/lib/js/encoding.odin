@@ -416,7 +416,8 @@ crypto_values :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	if !is_object(v) || as_object(v).kind != .View && as_object(v).kind != .Data_View {
 		return UNDEFINED, throw_type(vm, "The argument is not a view of an ArrayBuffer")
 	}
-	if as_object(v).kind == .Data_View || (^View)(as_object(v)).item >= .Float16 {
+	item := (^View)(as_object(v)).item
+	if as_object(v).kind == .Data_View || item >= .Float16 && item <= .Float64 {
 		return UNDEFINED, throw_named(vm, "TypeMismatchError", "The array does not have whole numbers")
 	}
 	bytes := view_bytes((^View)(as_object(v)))

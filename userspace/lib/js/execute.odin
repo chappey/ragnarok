@@ -1024,8 +1024,8 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 							if u32(as_int(at[1])) < a.count {
 								value = a.items[as_int(at[1])]
 							}
-						} else if a.kind == .View {
-							if item, has := view_load((^View)(as_object(from)), int(as_int(at[1]))); has {
+						} else if a.kind == .View && !is_big_item((^View)(a).item) {
+							if item, has := view_load(vm, (^View)(as_object(from)), int(as_int(at[1]))); has {
 								value = item
 							}
 						}
@@ -1062,8 +1062,8 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 								a.items[index] = value
 								found = true
 							}
-						} else if a.kind == .View && is_number(value) {
-							view_put((^View)(as_object(at[0])), int(as_int(at[1])), as_number(value))
+						} else if a.kind == .View && is_number(value) && !is_big_item((^View)(a).item) {
+							view_put((^View)(as_object(at[0])), int(as_int(at[1])), transmute(u64)as_number(value))
 							found = as_int(at[1]) >= 0
 						}
 					}

@@ -3,8 +3,7 @@ package js
 
 import "base:intrinsics"
 
-// Int8Array and the others: buffer.odin says how they stay within their bytes. There are none of BigInt, which the engine
-// does not have.
+// Int8Array and the others: buffer.odin says how they stay within their bytes.
 // https://262.ecma-international.org/16.0/#sec-typedarray-objects
 
 // Those of arrays that are the same for these are in array.odin.
@@ -30,6 +29,7 @@ TYPED_STATICS := [?]Method{{"from", typed_from, 1}, {"of", typed_of, 0}}
 TYPED_NAMES := [View_Item]string {
 	.Int8 = "Int8Array", .Uint8 = "Uint8Array", .Uint8_Clamped = "Uint8ClampedArray", .Int16 = "Int16Array", .Uint16 = "Uint16Array",
 	.Int32 = "Int32Array", .Uint32 = "Uint32Array", .Float16 = "Float16Array", .Float32 = "Float32Array", .Float64 = "Float64Array",
+	.Big_Int64 = "BigInt64Array", .Big_Uint64 = "BigUint64Array",
 }
 
 @(private="file")
@@ -61,7 +61,7 @@ once all of it was.
 BUFFER_NAMES := [?]string {
 	"ArrayBuffer", "DataView", "TextEncoder", "TextDecoder", "crypto",
 	"Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float16Array", "Float32Array",
-	"Float64Array",
+	"Float64Array", "BigInt64Array", "BigUint64Array",
 }
 
 @(private)
@@ -86,7 +86,7 @@ buffers_ready :: proc "contextless" (vm: ^VM) -> bool {
 	mark := vm.temps_count
 	defer vm.temps_count = mark
 	made: [len(BUFFER_NAMES)]^Object
-	for which in Proto.Buffer ..= Proto.Float64_Array {
+	for which in Proto.Buffer ..= Proto.Big_Uint64_Array {
 		above := vm.protos[.Typed_Array] if which >= .Int8_Array else vm.protos[.Object]
 		vm.protos[which] = object_new(vm, Object, .Object, above)
 		(vm.protos[which] != nil) or_return
@@ -170,6 +170,11 @@ view_by :: proc "contextless" (vm: ^VM, class: Value, args: []Value, count := 0)
 	return v, there >= count || throw_type(vm, "The constructor gave a typed array that is too short")
 }
 
+@(private="file")
+content_check :: proc "contextless" (vm: ^VM, a, b: ^View) -> bool {
+	return is_big_item(a.item) == is_big_item(b.item) || throw_type(vm, "Cannot mix BigInt and other types, use explicit conversions")
+}
+
 // https://262.ecma-international.org/16.0/#sec-speciesconstructor
 @(private)
 species_of :: proc "contextless" (vm: ^VM, o, usual: Value) -> (class: Value, ok: bool) {
@@ -187,10 +192,12 @@ species_of :: proc "contextless" (vm: ^VM, o, usual: Value) -> (class: Value, ok
 	return class, is_constructor(class) || throw_type(vm, "Symbol.species is not a constructor")
 }
 
+// https://262.ecma-international.org/16.0/#typedarray-species-create
 @(private="file")
 view_species :: proc "contextless" (vm: ^VM, v: ^View, args: []Value, count := 0) -> (made: ^View, ok: bool) {
 	class := species_of(vm, object_value(v), item_class(vm, v.item)) or_return
-	return view_by(vm, class, args, count)
+	made = view_by(vm, class, args, count) or_return
+	return made, content_check(vm, made, v)
 }
 
 @(private="file")
@@ -219,6 +226,7 @@ typed_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	case .View:
 		source, count := view_check(vm, from) or_return
 		v = view_new(vm, item, count, proto) or_return
+		content_check(vm, v, source) or_return
 		view_copy(vm, v, 0, source, count) or_return
 	case:
 		method := get(vm, from, vm.names[.Iterator]) or_return
@@ -458,6 +466,7 @@ typed_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 		return UNDEFINED, true
 	}
 	source, count := view_check(vm, from) or_return
+	content_check(vm, v, source) or_return
 	if at + count > room {
 		return UNDEFINED, throw_range(vm, "offset is out of bounds")
 	}
@@ -491,8 +500,8 @@ typed_slice :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	if made.item != v.item {
 		for i in 0 ..< count {
 			burn_portion(vm, i, count, 2) or_return
-			value, _ := view_load(v, from + i)
-			view_put(made, i, as_number(value))
+			bits, _ := view_get(v, from + i)
+			view_put(made, i, bits)
 		}
 	} else if count > 0 {
 		source, target := view_bytes(v)[from << ITEM_SHIFTS[v.item]:], view_bytes(made)
@@ -552,7 +561,7 @@ typed_copy_within :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 @(private="file")
 typed_fill :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	v, length := view_check(vm, this) or_return
-	number := to_number(vm, arg(args, 0)) or_return
+	bits := item_bits(vm, v.item, arg(args, 0)) or_return
 	from := to_place(vm, arg(args, 1), length, 0) or_return
 	to := to_place(vm, arg(args, 2), length, length) or_return
 	_, length = view_check(vm, this) or_return
@@ -561,7 +570,7 @@ typed_fill :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 		shift := ITEM_SHIFTS[v.item]
 		bytes := view_bytes(v)[from << shift:to << shift]
 		burn(vm, len(bytes) >> 8) or_return
-		item_write(raw_data(bytes), v.item, number)
+		item_write(raw_data(bytes), v.item, bits)
 		for done := 1 << shift; done < len(bytes); done *= 2 { // twice as many each time
 			copy(bytes[done:], bytes[:done])
 		}
@@ -581,7 +590,8 @@ typed_map :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 	for i in 0 ..< count {
 		vm.temps_count = mark
 		burn(vm, 1) or_return
-		value, _ := view_load(v, i)
+		value, _ := view_load(vm, v, i)
+		(vm.error == .None) or_return
 		value = call(vm, f, arg(args, 1), value, count_value(i), this) or_return
 		view_store(vm, made, i, value) or_return
 	}
@@ -599,7 +609,8 @@ typed_filter :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	for i in 0 ..< count {
 		vm.temps_count = mark
 		burn(vm, 1) or_return
-		value, _ := view_load(v, i)
+		value, _ := view_load(vm, v, i)
+		(vm.error == .None) or_return
 		is_in := call(vm, f, arg(args, 1), value, count_value(i), this) or_return
 		if to_boolean(is_in) {
 			array_push(vm, list, value) or_return
@@ -609,14 +620,14 @@ typed_filter :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	made := view_species(vm, v, {count_value(int(list.count))}, int(list.count)) or_return
 	for i in 0 ..< int(list.count) {
 		burn(vm, 1) or_return
-		view_store(vm, made, i, list.items[i]) or_return // numbers, or undefined, so no script runs
+		view_store(vm, made, i, list.items[i]) or_return // nothing that is an object, so no script runs
 	}
 	return object_value(made), true
 }
 
 // -- In order --
 
-// The numbers of a view in order: -0 comes before 0, and NaN last. As whole numbers with the order of the floats:
+// What a view has in order: -0 comes before 0, and NaN last. As whole numbers with the order of the floats:
 // https://en.wikipedia.org/wiki/IEEE_754#Comparison_predicates
 @(private="file")
 numbers_in_order :: proc "contextless" (vm: ^VM, v: ^View, count: int) -> (keys: [^]i64, ok: bool) {
@@ -624,8 +635,11 @@ numbers_in_order :: proc "contextless" (vm: ^VM, v: ^View, count: int) -> (keys:
 	(keys != nil) or_return
 	for i in 0 ..< count {
 		burn_portion(vm, i, count, 3) or_return
-		value, _ := view_load(v, i)
-		keys[i] = key_flip(transmute(i64)as_number(value))
+		bits, _ := view_get(v, i)
+		if number := transmute(f64)bits; number != number && !is_big_item(v.item) {
+			bits = 0x7FF8 << 48 // One with a sign would come first.
+		}
+		keys[i] = key_flip(i64(bits), v.item)
 	}
 	// Heapsort: NIST DADS
 	sink :: proc "contextless" (keys: []i64, from: int) {
@@ -660,7 +674,10 @@ numbers_in_order :: proc "contextless" (vm: ^VM, v: ^View, count: int) -> (keys:
 
 // There and back
 @(private="file")
-key_flip :: #force_inline proc "contextless" (bits: i64) -> i64 {
+key_flip :: #force_inline proc "contextless" (bits: i64, item: View_Item) -> i64 {
+	if is_big_item(item) {
+		return bits if item == .Big_Int64 else bits ~ min(i64)
+	}
 	return bits ~ 0x7FFF_FFFF_FFFF_FFFF if bits < 0 else bits
 }
 
@@ -677,7 +694,7 @@ sort_into :: proc "contextless" (vm: ^VM, v, to: ^View, count: int, f: Value) ->
 			keys := numbers_in_order(vm, v, count) or_return
 			for i in 0 ..< count {
 				burn_portion(vm, i, count, 3) or_return
-				view_put(to, i, transmute(f64)key_flip(keys[i]))
+				view_put(to, i, u64(key_flip(keys[i], v.item)))
 			}
 		}
 		return true
@@ -685,7 +702,8 @@ sort_into :: proc "contextless" (vm: ^VM, v, to: ^View, count: int, f: Value) ->
 	list, _, there, _ := sorted(vm, v, count, f, false) or_return
 	for i in 0 ..< there {
 		burn_portion(vm, i, there, 3) or_return
-		view_put(to, i, as_number(list.items[i]))
+		bits := item_bits(vm, to.item, list.items[i]) or_return
+		view_put(to, i, bits)
 	}
 	return true
 }
@@ -711,8 +729,8 @@ typed_to_reversed :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 	made := view_new(vm, v.item, count) or_return
 	for i in 0 ..< count {
 		burn_portion(vm, i, count, 2) or_return
-		value, _ := view_load(v, count - 1 - i)
-		view_put(made, i, as_number(value))
+		bits, _ := view_get(v, count - 1 - i)
+		view_put(made, i, bits)
 	}
 	return object_value(made), true
 }
@@ -723,17 +741,20 @@ typed_with :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	v, count := view_check(vm, this) or_return
 	at := to_index(vm, arg(args, 0), -count - 1, count) or_return
 	at += count if at < 0 else 0
-	number := to_number(vm, arg(args, 1)) or_return
+	bits := item_bits(vm, v.item, arg(args, 1)) or_return
 	there, _ := view_count(v)
 	if at < 0 || at >= there {
 		return UNDEFINED, throw_range(vm, "Invalid index")
 	}
 	made := view_new(vm, v.item, count) or_return
 	view_copy(vm, made, 0, v, min(count, there)) or_return
-	for i in there ..< count { // what is not there any more is undefined
-		burn_portion(vm, i - there, count - there, 4) or_return
-		view_put(made, i, transmute(f64)u64(0x7FF8 << 48))
+	if there < count { // What is not there any more is undefined: NaN, or an error.
+		missing := item_bits(vm, v.item, UNDEFINED) or_return
+		for i in there ..< count {
+			burn_portion(vm, i - there, count - there, 4) or_return
+			view_put(made, i, missing)
+		}
 	}
-	view_put(made, at, number)
+	view_put(made, at, bits)
 	return object_value(made), true
 }

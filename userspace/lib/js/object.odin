@@ -201,7 +201,7 @@ find_own :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> (found: Foun
 		}
 	case .View:
 		if index, is_number := view_key(vm, key); is_number {
-			value, has := view_load((^View)(o), index)
+			value, has := view_load(vm, (^View)(o), index)
 			return {value = value, flags = PLAIN}, has
 		}
 	case .Proxy:
@@ -488,7 +488,7 @@ set_from :: proc "contextless" (vm: ^VM, begin: ^Object, this, key, value: Value
 				if o == from {
 					return true, view_store(vm, (^View)(o), index, value)
 				}
-				if _, is_there := view_load((^View)(from), index); !is_there {
+				if count, _ := view_count((^View)(from)); index < 0 || index >= count {
 					return true, true
 				}
 			}

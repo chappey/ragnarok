@@ -112,3 +112,17 @@ js_bigint_fuel :: proc(t: ^testing.T) {
 	vm.fuel = 1 << 40
 	testing.expect_value(t, run("if (String(n).length != 156536) throw 1"), js.Error.None)
 }
+
+// -- Arrays and DataView --
+
+@(test)
+js_bigint_arrays :: proc(t: ^testing.T) {
+	prints(t, "let a = new BigInt64Array([1n, 2n ** 63n, -1n, '7', true]), b = new BigUint64Array(a); log(a); log(b); log(a.toSorted()); log(b.toSorted()); log(a.toSorted((x, y) => x > y ? -1 : 1))", "1,-9223372036854775808,-1,7,1;1,9223372036854775808,18446744073709551615,7,1;-9223372036854775808,-1,1,1,7;1,1,7,9223372036854775808,18446744073709551615;7,1,1,-1,-9223372036854775808;")
+	prints(t, "let a = BigInt64Array.of(5n, 6n, 7n); a[0]++; a[1] = 2n ** 64n + 3n; log(a, a.map(x => x * 2n), a.filter(x => x > 3n), a.slice(1), a.toReversed(), a.with(1, 9n), a.includes(3n), a.indexOf(3), a.at(9), a[7], a.reduce((x, y) => x + y)); a.fill(-4n, 1); a.copyWithin(0, 2); a.set([8n], 1); log(a)", "6,3,7 12,6,14 6,7 3,7 7,3,6 6,9,7 true -1   16;-4,8,-4;")
+	prints(t, "let a = new BigInt64Array(2), u = new Uint8Array(2); log([() => { a[0] = 1 }, () => { u[0] = 1n }, () => a.fill(1), () => a.set(u), () => u.set(a), () => new Uint8Array(a), () => new BigInt64Array(u), () => a.with(0, 1), () => a.map(x => 1), () => { class X extends BigInt64Array { static get [Symbol.species]() { return Uint8Array } } new X(2).slice() }].map(fails).join())", "TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError;")
+	prints(t, "let d = new DataView(new ArrayBuffer(16)); d.setBigInt64(0, -2n); d.setBigUint64(8, 0x0102030405060708n, true); log(d.getBigInt64(0), d.getBigUint64(0), d.getUint8(8), d.getBigInt64(8), d.getBigUint64(8, true)); log(fails(() => d.setBigInt64(0, 1)), fails(() => d.getBigInt64(9)))", "-2 18446744073709551614 8 578437695752307201 72623859790382856;TypeError RangeError;")
+	// Items move as bits, of which a NaN can have a sign, and these BigInts those of a NaN.
+	prints(t, "let u = new BigUint64Array([0xFFF8000000000000n, 5n, 0x7FF8000000000001n]), f = new Float64Array(u.buffer); log(u.toSorted()); f[1] = -1; log(f.toSorted(), f.toReversed()); let h = new Uint16Array([0xFE00, 0x3C00, 0xFC00]); log(new Float16Array(h.buffer).sort())", "5,9221120237041090561,18444492273895866368;-1,NaN,NaN NaN,-1,NaN;-Infinity,1,NaN;")
+	// An array that becomes shorter while it is copied: there is no BigInt for what is missing.
+	prints(t, "let b = new ArrayBuffer(32, {maxByteLength: 64}), a = new BigInt64Array(b); log(fails(() => a.with(0, {valueOf() { b.resize(16); return 1n }})), a.length)", "TypeError 2;")
+}

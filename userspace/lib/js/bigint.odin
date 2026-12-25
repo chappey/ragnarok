@@ -331,6 +331,13 @@ big_number :: proc "contextless" (b: ^Big_Int) -> f64 {
 	return -size if is_negative(b) else size
 }
 
+// Of all 64 bits, for an array or a DataView. The highest is the sign if it `is_signed`.
+@(private)
+big_from_bits :: proc "contextless" (vm: ^VM, bits: u64, is_signed: bool) -> (v: Value, ok: bool) {
+	negative := is_signed && bits >> 63 == 1
+	return big_from_u64(vm, -bits if negative else bits, negative)
+}
+
 // Modulo 2^64
 // https://262.ecma-international.org/11.0/#sec-tobigint64
 @(private)

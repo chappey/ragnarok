@@ -29,7 +29,7 @@ Buffer :: struct {
 	is_detached:  bool, // its bytes are now those of another one
 }
 
-// An array of numbers in a buffer, or a DataView
+// An array of numbers or BigInts in a buffer, or a DataView
 View :: struct {
 	using object: Object,
 	buffer:       ^Buffer,
@@ -51,6 +51,8 @@ View_Item :: enum u8 {
 	Float16,
 	Float32,
 	Float64,
+	Big_Int64,
+	Big_Uint64,
 }
 
 BUFFER_MOST :: 1 << 31 - 1 // our choice: then each index that is there is an Int as a key
@@ -58,6 +60,7 @@ BUFFER_MOST :: 1 << 31 - 1 // our choice: then each index that is there is an In
 @(private, rodata)
 ITEM_SHIFTS := [View_Item]u8 {
 	.Int8 = 0, .Uint8 = 0, .Uint8_Clamped = 0, .Int16 = 1, .Uint16 = 1, .Int32 = 2, .Uint32 = 2, .Float16 = 1, .Float32 = 2, .Float64 = 3,
+	.Big_Int64 = 3, .Big_Uint64 = 3,
 }
 
 // -- For the host --
@@ -379,40 +382,67 @@ view_bytes :: proc "contextless" (v: ^View) -> []u8 {
 	return v.buffer.bytes[v.offset:][:count << ITEM_SHIFTS[v.item]] if count > 0 else nil
 }
 
+// Not `has` either if there is no memory for a BigInt, which is in `VM.error` then.
 @(private)
-view_load :: proc "contextless" (v: ^View, index: int) -> (value: Value, has: bool) {
+view_load :: proc "contextless" (vm: ^VM, v: ^View, index: int) -> (value: Value, has: bool) {
+	bits := view_get(v, index) or_return
+	return item_value(vm, v.item, bits)
+}
+
+// The bits of `item_read`
+@(private)
+view_get :: #force_inline proc "contextless" (v: ^View, index: int) -> (bits: u64, has: bool) {
 	count, _ := view_count(v)
 	if index < 0 || index >= count {
 		return
 	}
-	return number_from(item_read(&v.buffer.bytes[int(v.offset) + index << ITEM_SHIFTS[v.item]], v.item), v.item), true
+	return item_read(&v.buffer.bytes[int(v.offset) + index << ITEM_SHIFTS[v.item]], v.item), true
 }
 
 // Converts the value, which may run a script, and puts it there if that place is still there.
 // https://262.ecma-international.org/16.0/#sec-typedarraysetelement
 @(private)
 view_store :: proc "contextless" (vm: ^VM, v: ^View, index: int, value: Value) -> bool {
-	number := f64(as_int(value)) if is_int(value) else to_number(vm, value) or_return
-	view_put(v, index, number)
+	bits := item_bits(vm, v.item, value) or_return
+	view_put(v, index, bits)
 	return true
 }
 
 @(private)
-view_put :: proc "contextless" (v: ^View, index: int, number: f64) {
+view_put :: proc "contextless" (v: ^View, index: int, bits: u64) {
 	if count, _ := view_count(v); index >= 0 && index < count {
-		item_write(&v.buffer.bytes[int(v.offset) + index << ITEM_SHIFTS[v.item]], v.item, number)
+		item_write(&v.buffer.bytes[int(v.offset) + index << ITEM_SHIFTS[v.item]], v.item, bits)
 	}
 }
 
 // -- Numbers and their bytes --
 
-// All bits of a NaN are replaced: some would be a Value of another sort.
-@(private="file")
-number_from :: #force_inline proc "contextless" (number: f64, item: View_Item) -> Value {
-	if item < .Uint32 {
-		return int_value(i32(number))
+// Whether it is made of BigInts. Those and numbers never become each other.
+// https://262.ecma-international.org/11.0/#sec-isbigintelementtype
+@(private)
+is_big_item :: #force_inline proc "contextless" (item: View_Item) -> bool {
+	return item >= .Big_Int64
+}
+
+// From the bits of `item_read`. All of a NaN are replaced: some would be a Value of another sort.
+@(private)
+item_value :: #force_inline proc "contextless" (vm: ^VM, item: View_Item, bits: u64) -> (v: Value, ok: bool) {
+	if is_big_item(item) {
+		return big_from_bits(vm, bits, item == .Big_Int64)
 	}
-	return number_value(number)
+	number := transmute(f64)bits
+	return int_value(i32(number)) if item < .Uint32 else number_value(number), true
+}
+
+// For `item_write`. This can run a script.
+@(private)
+item_bits :: proc "contextless" (vm: ^VM, item: View_Item, v: Value) -> (bits: u64, ok: bool) {
+	if is_big_item(item) {
+		big := to_big(vm, v) or_return
+		return big_low(as_big(big)), true
+	}
+	number := f64(as_int(v)) if is_int(v) else to_number(vm, v) or_return
+	return transmute(u64)number, true
 }
 
 @(private="file")
@@ -426,10 +456,19 @@ bytes_write :: #force_inline proc "contextless" (at: rawptr, bits: $T, swapped: 
 	intrinsics.unaligned_store((^T)(at), intrinsics.byte_swap(bits) if swapped else bits)
 }
 
+// What an item is, whatever its sort: the bits of an f64, or a BigInt modulo 2^64
 // https://262.ecma-international.org/16.0/#sec-rawbytestonumeric
 @(private)
-item_read :: proc "contextless" (at: rawptr, item: View_Item, swapped := false) -> f64 {
-	switch item {
+item_read :: proc "contextless" (at: rawptr, item: View_Item, swapped := false) -> u64 {
+	if is_big_item(item) {
+		return bytes_read(u64, at, swapped)
+	}
+	return transmute(u64)number_read(at, item, swapped)
+}
+
+@(private="file")
+number_read :: #force_inline proc "contextless" (at: rawptr, item: View_Item, swapped: bool) -> f64 {
+	#partial switch item {
 	case .Int8:                  return f64((^i8)(at)^)
 	case .Uint8, .Uint8_Clamped: return f64((^u8)(at)^)
 	case .Int16:                 return f64(i16(bytes_read(u16, at, swapped)))
@@ -445,7 +484,8 @@ item_read :: proc "contextless" (at: rawptr, item: View_Item, swapped := false) 
 
 // https://262.ecma-international.org/16.0/#sec-numerictorawbytes
 @(private)
-item_write :: proc "contextless" (at: rawptr, item: View_Item, number: f64, swapped := false) {
+item_write :: proc "contextless" (at: rawptr, item: View_Item, bits: u64, swapped := false) {
+	number := transmute(f64)bits
 	switch item {
 	case .Int8, .Uint8:   (^u8)(at)^ = u8(u32(wrap_i32(number)) & 0xFF)
 	case .Uint8_Clamped:  (^u8)(at)^ = u8(round_even(clamp(number, 0, 255))) if number > 0 else 0
@@ -453,7 +493,8 @@ item_write :: proc "contextless" (at: rawptr, item: View_Item, number: f64, swap
 	case .Int32, .Uint32: bytes_write(at, u32(wrap_i32(number)), swapped)
 	case .Float16:        bytes_write(at, half_bits(number), swapped)
 	case .Float32:        bytes_write(at, transmute(u32)f32(number) if number == number else 0x7FC0_0000, swapped)
-	case .Float64:        bytes_write(at, transmute(u64)number if number == number else 0x7FF8 << 48, swapped)
+	case .Float64:        bytes_write(at, bits if number == number else 0x7FF8 << 48, swapped)
+	case .Big_Int64, .Big_Uint64: bytes_write(at, bits, swapped)
 	}
 }
 
@@ -512,6 +553,7 @@ DATA_GETS := [View_Item]Method {
 	.Int8 = {"getInt8", data_get, 1}, .Uint8 = {"getUint8", data_get, 1}, .Uint8_Clamped = {}, .Int16 = {"getInt16", data_get, 1},
 	.Uint16 = {"getUint16", data_get, 1}, .Int32 = {"getInt32", data_get, 1}, .Uint32 = {"getUint32", data_get, 1},
 	.Float16 = {"getFloat16", data_get, 1}, .Float32 = {"getFloat32", data_get, 1}, .Float64 = {"getFloat64", data_get, 1},
+	.Big_Int64 = {"getBigInt64", data_get, 1}, .Big_Uint64 = {"getBigUint64", data_get, 1},
 }
 
 @(private="file", rodata)
@@ -519,6 +561,7 @@ DATA_SETS := [View_Item]Method {
 	.Int8 = {"setInt8", data_set, 2}, .Uint8 = {"setUint8", data_set, 2}, .Uint8_Clamped = {}, .Int16 = {"setInt16", data_set, 2},
 	.Uint16 = {"setUint16", data_set, 2}, .Int32 = {"setInt32", data_set, 2}, .Uint32 = {"setUint32", data_set, 2},
 	.Float16 = {"setFloat16", data_set, 2}, .Float32 = {"setFloat32", data_set, 2}, .Float64 = {"setFloat64", data_set, 2},
+	.Big_Int64 = {"setBigInt64", data_set, 2}, .Big_Uint64 = {"setBigUint64", data_set, 2},
 }
 
 @(private)
@@ -614,7 +657,7 @@ data_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	v := this_data(vm, this) or_return
 	index := to_size(vm, arg(args, 0), "offset") or_return
 	at, item := data_at(vm, v, index) or_return
-	return number_from(item_read(at, item, !to_boolean(arg(args, 1))), item), true
+	return item_value(vm, item, item_read(at, item, !to_boolean(arg(args, 1))))
 }
 
 // https://262.ecma-international.org/16.0/#sec-setviewvalue
@@ -622,8 +665,8 @@ data_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 data_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	v := this_data(vm, this) or_return
 	index := to_size(vm, arg(args, 0), "offset") or_return
-	number := to_number(vm, arg(args, 1)) or_return
+	bits := item_bits(vm, View_Item(as_int(vm.callee.data[0])), arg(args, 1)) or_return
 	at, item := data_at(vm, v, index) or_return
-	item_write(at, item, number, !to_boolean(arg(args, 2)))
+	item_write(at, item, bits, !to_boolean(arg(args, 2)))
 	return UNDEFINED, true
 }
