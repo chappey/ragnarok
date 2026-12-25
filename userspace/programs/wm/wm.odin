@@ -295,8 +295,15 @@ window_add :: proc "contextless" (m: ^ipc.Message) {
 				deed_know(.Float)
 			}
 			g_hold.came = w.id
-			tile_add(i, workspace)
-			workspace_switch(workspace)
+			to := workspace if g_floats[i] else workspace_with_room(workspace)
+			tile_add(i, to)
+			workspace_switch(to)
+			if to != workspace {
+				text: [64]u8
+				tell(ipc.name_text(&w.name), fmt.bprintf(text[:], "is on workspace %i, as %i has no more room", to + 1, workspace + 1), false)
+			} else if g_crowded[i] {
+				tell(ipc.name_text(&w.name), "floats, as there is no more room for a tile", false)
+			}
 		}
 		arrange()
 		return
@@ -321,7 +328,7 @@ kept_write :: proc "contextless" (w: ^Window, i: int) {
 		return
 	}
 	r := g_place[i]
-	now := ipc.Kept{true, u32(g_where[i]), b32(g_floats[i]), g_focus[g_where[i]] == i, g_where[i] == g_workspace_under, {i32(r.x), i32(r.y), i32(r.w), i32(r.h)}}
+	now := ipc.Kept{true, u32(g_where[i]), b32(g_floats[i] && !g_crowded[i]), g_focus[g_where[i]] == i, g_where[i] == g_workspace_under, {i32(r.x), i32(r.y), i32(r.w), i32(r.h)}}
 	if intrinsics.volatile_load(&w.shared.kept) != now {
 		intrinsics.volatile_store(&w.shared.kept, now)
 	}
@@ -387,7 +394,7 @@ window_remove :: proc "contextless" (i: int) {
 	}
 	ipc.connection_close(w.shared, w.pages, w.region, w.peer)
 	w^ = {}
-	g_floats[i], g_place[i], g_snapped[i] = false, {}, {}
+	g_floats[i], g_crowded[i], g_place[i], g_snapped[i] = false, false, {}, {}
 	stack_make()
 	if g_drag.window == i {
 		drag_end(drops = false)

@@ -1,6 +1,8 @@
 package wm
 
 import "lib:draw"
+import "lib:fmt"
+import "lib:ipc"
 import "lib:settings"
 import "lib:sys"
 import "lib:theme"
@@ -25,6 +27,12 @@ Full :: enum {
 	Fullscreen,
 	Maximized, // the bar stays
 }
+
+// Our choice: a list with a date and a size, or a card with a few words, can still be read
+LEAST_COLUMNS :: 20
+LEAST_ROWS    :: 6
+LEAST_WIDTH   :: 240
+LEAST_HEIGHT  :: 160
 
 GAP        :: theme.GAP_IN
 BORDER     :: theme.BORDER_SIZE
@@ -71,10 +79,68 @@ node_replace :: proc "contextless" (from, to, workspace: int) {
 	}
 }
 
-// Splits the tile that has the focus there, and takes it. One that floats only comes up above the others.
+// The size below which the picture of no window goes, if the screen allows. Services 5.3
+window_least :: proc "contextless" () -> [2]int {
+	return {max(LEAST_COLUMNS * g_text.width, LEAST_WIDTH), max(LEAST_ROWS * g_text.height, LEAST_HEIGHT)}
+}
+
+// If both halves of a place are still large enough for a window.
+can_split :: proc "contextless" (r: Rect) -> bool {
+	r, least := r, window_least() + 2 * BORDER
+	if r.w < r.h {
+		r.h = (r.h - GAP) / 2
+	} else {
+		r.w = (r.w - GAP) / 2
+	}
+	return r.w >= least.x && r.h >= least.y
+}
+
+// The tile that a new window splits: the one with the focus, or else the largest that can be split; 0 if
+// there is none. The caller arranges the windows afterwards, as this asks for places that are not on show.
+tile_to_split :: proc "contextless" (workspace: int) -> int {
+	node_arrange(g_root[workspace], area(workspace))
+	if w := g_focus[workspace]; w >= 0 && g_leaf[w] != 0 && can_split(g_nodes[g_leaf[w]].rect) {
+		return g_leaf[w]
+	}
+	best, most := 0, 0
+	for leaf, w in g_leaf {
+		if leaf == 0 || g_where[w] != workspace {
+			continue
+		}
+		if r := g_nodes[leaf].rect; r.w * r.h > most && can_split(r) {
+			best, most = leaf, r.w * r.h
+		}
+	}
+	return best
+}
+
+has_room :: proc "contextless" (workspace: int) -> bool {
+	return g_root[workspace] == 0 || tile_to_split(workspace) != 0
+}
+
+// Where a new tile goes: there, or on the next workspace that has room. If none has, it stays, and floats.
+workspace_with_room :: proc "contextless" (workspace: int) -> int {
+	if workspace < WORKSPACES {
+		for step in 0 ..< WORKSPACES {
+			if at := (workspace + step) % WORKSPACES; has_room(at) {
+				return at
+			}
+		}
+	}
+	return workspace
+}
+
+// Splits a tile there, and takes half of it. One that floats only comes up above the others, and so does one
+// that finds no room.
 tile_add :: proc "contextless" (w, workspace: int) {
 	if workspace == g_workspace {
 		focus_leave()
+	}
+	if !g_floats[w] && !has_room(workspace) {
+		g_floats[w], g_crowded[w] = true, true
+		if draw.is_empty(g_place[w]) {
+			g_place[w] = place_first(workspace)
+		}
 	}
 	leaf := 0 if g_floats[w] else node_new({window = w})
 	if leaf == 0 {
@@ -83,11 +149,7 @@ tile_add :: proc "contextless" (w, workspace: int) {
 	} else if g_root[workspace] == 0 {
 		g_root[workspace] = leaf
 	} else {
-		old := g_leaf[g_focus[workspace]]
-		if old == 0 { // that one floats
-			old = leaf_first(g_root[workspace])
-		}
-		node_arrange(g_root[workspace], area(workspace)) // it may not be on show
+		old := tile_to_split(workspace)
 		r := g_nodes[old].rect
 		above := node_new({stacked = r.w < r.h, share = 500})
 		node_replace(old, above, workspace)
@@ -298,10 +360,18 @@ special_toggle :: proc "contextless" (workspace: int) {
 
 // Puts a window at the end of another workspace, which does not come up.
 window_send :: proc "contextless" (w, workspace: int) {
-	if w >= 0 && workspace != g_where[w] {
-		tile_remove(w)
-		tile_add(w, workspace)
-		arrange()
+	if w < 0 || workspace == g_where[w] {
+		return
+	}
+	tile_remove(w)
+	if g_crowded[w] { // it may find room there
+		g_floats[w], g_crowded[w] = false, false
+	}
+	tile_add(w, workspace)
+	arrange()
+	if g_crowded[w] && workspace < WORKSPACES {
+		text: [64]u8
+		tell(ipc.name_text(&g_windows[w].name), fmt.bprintf(text[:], "floats, as workspace %i has no room for a tile", workspace + 1), false)
 	}
 }
 

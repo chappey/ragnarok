@@ -9,11 +9,7 @@ import "lib:theme"
 
 // Windows above the tiles of their workspace, each where the user has put it. Services 5.18
 
-// Our choices, pixels but for the first two
-FLOAT_COLUMNS :: 20 // that a window keeps, and
-FLOAT_ROWS    :: 6
-FLOAT_WIDTH   :: 240 // at least this much
-FLOAT_HEIGHT  :: 160
+// Our choices, in pixels
 FLOAT_SHARE   :: 65 // of 100 of the screen, the first time
 FLOAT_IN_SIGHT :: 64 // of each, so that it can be pulled back
 FLOAT_STEP    :: 40 // of a key
@@ -23,6 +19,7 @@ EDGE_CORNER   :: 16 // from a corner on, where it pulls two of them
 SNAP          :: 8 // from the edge of a monitor on, where a window that is let go takes a part of it
 
 g_floats: [WINDOWS]bool
+g_crowded: [WINDOWS]bool // it floats only because no tile had room for it
 g_place:  [WINDOWS]Rect // of the picture, as wished, from the top left of its monitor. It stays while the window is a tile
 g_used:   [WINDOWS]u64 // rises, for who had the keys last
 g_level:  [WINDOWS]u64 // the same, for who is above whom
@@ -127,14 +124,16 @@ place_middle :: proc "contextless" (w, h, workspace: int) -> Rect {
 	return {a.x - on.x + max(a.w - w, 0) / 2 + away, a.y - on.y + max(a.h - h, 0) / 2 + away, w, h}
 }
 
-float_least :: proc "contextless" () -> [2]int {
-	return {max(FLOAT_COLUMNS * g_text.width, FLOAT_WIDTH), max(FLOAT_ROWS * g_text.height, FLOAT_HEIGHT)}
+// Where one goes that was only a tile so far.
+place_first :: proc "contextless" (workspace: int) -> Rect {
+	a := area(workspace)
+	return place_middle(a.w * FLOAT_SHARE / 100, a.h * FLOAT_SHARE / 100, workspace)
 }
 
 // What a window gets of its wish on this screen.
 place_fit :: proc "contextless" (w: int) -> Rect {
 	r, a := place_of(w), draw.inset(area(g_where[w]), BORDER)
-	least := float_least()
+	least := window_least()
 	r.w = clamp(r.w, min(least.x, a.w), a.w)
 	r.h = clamp(r.h, min(least.y, a.h), a.h)
 	r.x = clamp(r.x, a.x + FLOAT_IN_SIGHT - r.w, a.x + a.w - FLOAT_IN_SIGHT)
@@ -163,16 +162,18 @@ float_toggle :: proc "contextless" (w: int) {
 	}
 	workspace := g_where[w]
 	tile_remove(w)
-	g_floats[w] = !g_floats[w]
+	g_floats[w], g_crowded[w] = !g_floats[w], false
 	if g_floats[w] {
 		deed_know(.Float)
-	}
-	if g_floats[w] && draw.is_empty(g_place[w]) {
-		a := area(workspace)
-		g_place[w] = place_middle(a.w * FLOAT_SHARE / 100, a.h * FLOAT_SHARE / 100, workspace)
+		if draw.is_empty(g_place[w]) {
+			g_place[w] = place_first(workspace)
+		}
 	}
 	tile_add(w, workspace)
 	arrange()
+	if g_crowded[w] {
+		tell(ipc.name_text(&g_windows[w].name), "still floats, as there is no room for a tile here", false)
+	}
 }
 
 // Tells a window its size.
@@ -246,7 +247,7 @@ drag_move :: proc "contextless" () {
 		drag_snap()
 	}
 	// The other side stays, also at the least size.
-	least := float_least()
+	least := window_least()
 	switch d.sides.x {
 	case 1: r.w = max(r.w + by.x, least.x)
 	case -1:
