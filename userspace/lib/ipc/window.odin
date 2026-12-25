@@ -131,6 +131,17 @@ Corner :: struct {
 	wishes: u32, // rises with each
 }
 
+// Where a window is, for a window manager that has to start again. A program could change it, and only its own window
+// would be elsewhere then.
+Kept :: struct {
+	known:     b32,
+	workspace: u32,
+	floats:    b32,
+	focused:   b32, // the last on that workspace with the keys
+	shown:     b32, // that workspace has them now
+	place:     [4]i32, // if it floats or did: x, y, width and height, from the corner of its monitor
+}
+
 Window :: struct #align (4096) {
 	// By the window manager
 	events:        Events,
@@ -157,6 +168,8 @@ Window :: struct #align (4096) {
 	plays:         b32, // there is sound from it, and the title says what
 	corner:        Corner, // if it is there: its pixels are 0xAARRGGBB then, and their number is up to the program
 	using cost:    Cost, // see window_drawn
+	// By the window manager again, at the end so that programs from before it still fit
+	kept:          Kept,
 }
 
 // What the pictures of a program cost it, as it says itself.

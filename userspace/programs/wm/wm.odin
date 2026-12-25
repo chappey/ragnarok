@@ -61,6 +61,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		message_handle(m)
 	}
 	g_pointer = {int(start.screen.width / 2), int(start.screen.height / 2)}
+	screen_follow()
+	messages_read()
+	windows_return()
 	for {
 		flush_look()
 		messages_read()
@@ -246,6 +249,13 @@ window_add :: proc "contextless" (m: ^ipc.Message) {
 			g_overlay = i
 			focus_enter()
 		} else {
+			kept := kept_read(shared, bool(m.restored))
+			if kept.known {
+				g_floats[i], g_place[i] = bool(kept.floats), {int(kept.place.x), int(kept.place.y), int(kept.place.z), int(kept.place.w)}
+				tile_add(i, int(kept.workspace))
+				arrange()
+				return
+			}
 			workspace := SCRATCH if g_scratch_until_us > ipc.now_us() else g_workspace
 			g_scratch_until_us = 0
 			if m.cells.x > 0 { // also for later, if it does not float now
@@ -267,6 +277,47 @@ window_add :: proc "contextless" (m: ^ipc.Message) {
 		return
 	}
 	ipc.connection_drop(m)
+}
+
+// What the run before us has left in a window, if that can be true.
+kept_read :: proc "contextless" (shared: ^ipc.Window, restored: bool) -> ipc.Kept {
+	k := intrinsics.volatile_load(&shared.kept)
+	good := restored && k.known && k.workspace < SPACES
+	for side in k.place {
+		good &&= abs(side) <= LINE_MOST
+	}
+	good &&= k.place.z >= 0 && k.place.w >= 0 && (!k.floats || k.place.z > 0 && k.place.w > 0)
+	return k if good else {}
+}
+
+// Leaves it there for the next run.
+kept_write :: proc "contextless" (w: ^Window, i: int) {
+	if i == g_overlay {
+		return
+	}
+	r := g_place[i]
+	now := ipc.Kept{true, u32(g_where[i]), b32(g_floats[i]), g_focus[g_where[i]] == i, g_where[i] == g_workspace_under, {i32(r.x), i32(r.y), i32(r.w), i32(r.h)}}
+	if intrinsics.volatile_load(&w.shared.kept) != now {
+		intrinsics.volatile_store(&w.shared.kept, now)
+	}
+}
+
+// Once all windows of the run before us are there: the focus of each workspace, and the one that was on show.
+windows_return :: proc "contextless" () {
+	shown := -1
+	for &w, i in g_windows {
+		if w.shared == nil || i == g_overlay {
+			continue
+		}
+		if k := kept_read(w.shared, true); k.known {
+			g_focus[g_where[i]] = i if k.focused else g_focus[g_where[i]]
+			shown = g_where[i] if k.shown && g_where[i] < WORKSPACES else shown
+		}
+	}
+	if shown >= 0 {
+		workspace_switch(shown)
+	}
+	arrange()
 }
 
 window_pixels :: proc "contextless" (m: ^ipc.Message) -> int {
@@ -350,6 +401,7 @@ window_look :: proc "contextless" (w: ^Window, i: int) {
 	}
 	notes_look(w)
 	carry_look(w, i)
+	kept_write(w, i)
 }
 
 // -- The clipboard: only we have it, and one window at a time gets a copy when the user pastes --
