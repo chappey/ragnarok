@@ -172,34 +172,48 @@ chain_read :: proc "contextless" (f: ^File, offset: u64, into, length: int) -> (
 	for count < length {
 		at := offset + u64(count)
 		first, within, run := v.root_start, int(at), int(v.data_start - v.root_start) * sector_size
+		start, cluster := u32(at / cluster_size), u32(0)
 		if f.is_root && v.kind != .Fat32 {
 			if at >= u64(run) {
 				break
 			}
 		} else {
-			cluster := chain_cluster(f, u32(at / cluster_size)) or_return
+			cluster = chain_cluster(f, start) or_return
 			if cluster == 0 {
 				break
 			}
 			first, within, run = v.data_start + (cluster - 2) * v.cluster_sectors, int(at % cluster_size), int(cluster_size)
+			// With as many clusters behind it as follow each other on the disk, as each command takes about as long.
+			index := start
+			for next := cluster; run - within < length - count; run += int(cluster_size) {
+				index, next = index + 1, next + 1
+				if found, good := chain_cluster(f, index); !good || found != next { // the next round says what is wrong
+					break
+				}
+			}
 		}
 		sector := first + u32(within / sector_size)
 		skip := within % sector_size
 		// A disk can only write at multiples of 512, so behind a part of a sector the rest lands a little further on, where
 		// there still is room, and moves up.
 		to := math.ceil_div(into + count, 512) * 512
+		part := 0
 		whole := min(into + length - to, run - within) / sector_size
 		if skip == 0 && whole > 0 {
 			sectors_read(sector, u32(whole), to) or_return
 			if to != into + count {
 				copy(s.data.bytes[into + count:], s.data.bytes[to:][:whole * sector_size])
 			}
-			count += whole * sector_size
+			part = whole * sector_size
 		} else {
 			sectors_read(sector, 1, SECTOR_AT) or_return
-			part := min(length - count, sector_size - skip)
+			part = min(length - count, sector_size - skip)
 			copy(s.data.bytes[into + count:][:part], s.data.bytes[SECTOR_AT + skip:][:part])
-			count += part
+		}
+		count += part
+		// A chain is only walked forwards, so the place in it must not be beyond what is still to be read of this run.
+		if ahead := u32(u64(within + part) / cluster_size); cluster != 0 && within + part < run {
+			f.at_index, f.at_cluster = start + ahead, cluster + ahead
 		}
 	}
 	return count, true
