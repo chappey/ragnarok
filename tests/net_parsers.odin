@@ -376,3 +376,37 @@ net_survives_damaged_pages :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, taken > ROUNDS / 4)
 }
+
+// Headers that are not as they should be, but that people meet. https://www.rfc-editor.org/rfc/rfc9112.html#section-5
+@(test)
+net_takes_untidy_headers :: proc(t: ^testing.T) {
+	w := net_begin()
+	defer net_end(w)
+	j := new(net.Job)
+	defer free(j)
+	net.g_job, net.g_tls = j, &j.tls
+	defer net.g_job, net.g_tls = nil, nil
+	r := &j.response
+	r.c = w.c
+	long := strings.repeat("a ", 7000, context.temp_allocator)
+	for c in ([]struct {
+		fields, heard: string,
+		stays:         bool,
+	}{
+		{"A: 1\r\nContent-Length: 5\r\n", "A: 1\nContent-Length: 5\n", true},
+		{"A: 1\nContent-Length: 5\n", "A: 1\nContent-Length: 5\n", true},
+		{"A: 1\r\n  2\r\n\t3\r\nContent-Length:\r\n 5\r\n", "A: 1   2 \t3\nContent-Length:  5\n", true}, // each of our spaces is where a line ended
+		{"A: 1\n 2\nContent-Length: 5\r\n", "A: 1  2\nContent-Length: 5\n", true},
+		{"what is this\r\nContent-Length: 5\r\n: 7\r\n", "Content-Length: 5\n", false},
+		{" A: 1\r\nContent-Length: 5\r\n", "Content-Length: 5\n", false},
+		{"Content-Length \t: 5\r\n", "Content-Length: 5\n", false},
+		{"A: 1\r2\x003\r\nContent-Length: 5\r\n", "A: 1 2 3\nContent-Length: 5\n", true},
+		{strings.concatenate({"A: ", long, "\r\nContent-Length: 5\r\n"}, context.temp_allocator), strings.concatenate({"A: ", long, "\nContent-Length: 5\n"}, context.temp_allocator), true},
+	}) {
+		server_said(w, transmute([]u8)strings.concatenate({"HTTP/1.1 200 OK\r\n", c.fields, "\r\nhello"}, context.temp_allocator))
+		r.at, r.count, r.header_left, r.stays = 0, 0, net.HEADER_BYTES_MOST, true
+		head, problem := net.head_read(r)
+		heard := string(r.head[:r.head_count])
+		testing.expectf(t, problem == "" && head.length == 5 && heard == c.heard && r.stays == c.stays, "%q: %s, %d, %q, %v", c.fields[:min(len(c.fields), 60)], problem, head.length, heard[:min(len(heard), 60)], r.stays)
+	}
+}

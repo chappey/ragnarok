@@ -19,7 +19,7 @@ https://www.rfc-editor.org/rfc/rfc9112.html
 */
 
 HEADER_BYTES_MOST :: 32 * 1024 // our choice: all of a response's header
-LINE_BYTES_MOST   :: 8 * 1024 // our choice: more than the 8000 bytes that RFC 9112, 3 asks for
+LINE_BYTES_MOST   :: 16 * 1024 // our choice: as much as with HTTP/2. Some sites say in 10 KiB what their pages may load
 REDIRECTS_MOST    :: 5 // our choice
 PAGE_BYTES_MOST   :: 1 << 30 // our choice: something that never ends does end
 #assert(inflate.UNPACKED_BYTES_MOST == PAGE_BYTES_MOST) // packing does not get anybody past it
@@ -400,8 +400,9 @@ fill :: proc "contextless" (r: ^Response) -> bool {
 	return r.count > 0
 }
 
-// A line without its end. It stays until the next one is read.
-line_read :: proc "contextless" (r: ^Response) -> (line: string, ok: bool) {
+// A line without its end. It stays until the next one is read. A field can go on in lines that begin with a space.
+// https://www.rfc-editor.org/rfc/rfc9112.html#section-5.2
+line_read :: proc "contextless" (r: ^Response, is_field := false) -> (line: string, ok: bool) {
 	count := 0
 	for {
 		if r.at == r.count && !fill(r) {
@@ -411,16 +412,20 @@ line_read :: proc "contextless" (r: ^Response) -> (line: string, ok: bool) {
 		r.at += 1
 		r.header_left -= 1
 		if c == '\n' {
-			break
+			if count > 0 && r.line[count - 1] == '\r' {
+				count -= 1
+			}
+			// There is always another one behind a field, so this does not wait for what never comes
+			if !is_field || count == 0 || r.at == r.count && !fill(r) || r.bytes[r.at] != ' ' && r.bytes[r.at] != '\t' {
+				break
+			}
+			c = ' '
 		}
 		if count == len(r.line) || r.header_left < 0 {
 			return
 		}
 		r.line[count] = c
 		count += 1
-	}
-	if count > 0 && r.line[count - 1] == '\r' {
-		count -= 1
 	}
 	return string(r.line[:count]), true
 }
@@ -508,12 +513,24 @@ head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) 
 		count += copy(reason[count:], line[9:])
 		head.reason = string(reason[:count])
 		for {
-			line, ok = line_read(r)
+			line, ok = line_read(r, true)
 			if !ok {
 				return head, BROKEN
 			}
 			if line == "" {
 				break
+			}
+			for &c in r.line[:len(line)] { // https://www.rfc-editor.org/rfc/rfc9110.html#section-5.5
+				c = ' ' if c == '\r' || c == 0 else c
+			}
+			colon := find(line, ':')
+			if colon <= 0 || line[0] == ' ' || line[0] == '\t' { // no field, as old servers send at times. Nobody else gets this connection
+				r.stays = false
+				continue
+			}
+			if name := trim(line[:colon]); len(name) < colon { // https://www.rfc-editor.org/rfc/rfc9112.html#section-5.1
+				r.stays = false
+				line = line[:len(name) + copy(r.line[len(name):], line[colon:])]
 			}
 			r.head_count += copy(r.head[r.head_count:], line)
 			r.head_count += copy(r.head[r.head_count:], "\n")
