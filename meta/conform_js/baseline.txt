@@ -515,6 +515,73 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	asyncHelpers-asyncTest-without-async-flag-module.js
 	asyncHelpers-throwsAsync-same-realm.js
 - intl402/
++ intl402/Array/prototype/toLocaleString/
++ intl402/BigInt/prototype/toLocaleString/
+	de-DE.js
++ intl402/Intl/
++ intl402/Intl/getCanonicalLocales/
+	Locale-object.js
+	canonicalized-tags.js
+	complex-language-subtag-replacement.js
+	complex-region-subtag-replacement.js
+	grandfathered.js
+	non-iana-canon.js
+	preferred-grandfathered.js
+	preferred-variant.js
+	transformed-ext-canonical.js
+	unicode-ext-canonicalize-region.js
+	unicode-ext-canonicalize-subdivision.js
+- intl402/Intl/supportedValuesOf/
++ intl402/Number/prototype/toLocaleString/
++ intl402/NumberFormat/
+	currency-digits-nonstandard-notation.js
+	proto-from-ctor-realm.js
+	this-value-ignored.js
++ intl402/NumberFormat/prototype/format/
+	engineering-scientific-de-DE.js
+	engineering-scientific-zh-TW.js
+	notation-compact-de-DE.js
+	notation-compact-ja-JP.js
+	notation-compact-ko-KR.js
+	notation-compact-zh-TW.js
+	signDisplay-currency-de-DE.js
+	signDisplay-currency-ko-KR.js
+	signDisplay-currency-zh-TW.js
+	signDisplay-negative-currency-de-DE.js
+	signDisplay-negative-currency-ko-KR.js
+	signDisplay-negative-currency-zh-TW.js
+	signDisplay-negative-zh-TW.js
+	signDisplay-zh-TW.js
+	unit-de-DE.js
+	unit-ja-JP.js
+	unit-ko-KR.js
+	unit-zh-TW.js
+	useGrouping-de-DE.js
+	useGrouping-en-IN.js
+	useGrouping-extended-de-DE.js
+	useGrouping-extended-en-IN.js
++ intl402/NumberFormat/prototype/formatRange/
+	pt-PT.js
++ intl402/NumberFormat/prototype/formatToParts/
+	engineering-scientific-de-DE.js
+	engineering-scientific-zh-TW.js
+	notation-compact-de-DE.js
+	notation-compact-ja-JP.js
+	notation-compact-ko-KR.js
+	notation-compact-zh-TW.js
+	signDisplay-currency-de-DE.js
+	signDisplay-currency-ko-KR.js
+	signDisplay-currency-zh-TW.js
+	signDisplay-negative-currency-de-DE.js
+	signDisplay-negative-currency-ko-KR.js
+	signDisplay-negative-currency-zh-TW.js
+	signDisplay-negative-zh-TW.js
+	signDisplay-zh-TW.js
+	unit-de-DE.js
+	unit-ja-JP.js
+	unit-ko-KR.js
+	unit-zh-TW.js
++ intl402/TypedArray/prototype/toLocaleString/
 + language/comments/hashbang/
 	module.js
 + language/eval-code/direct/
@@ -716,6 +783,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	bug-1289040.js
 + staging/sm/Proxy/
 	proxy-with-revoked-arguments.js
+	revoked-get-function-realm-typeerror.js
 + staging/sm/Reflect/
 	apply.js
 	construct.js
@@ -733,6 +801,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	unicode-class-raw.js
 	unicode-raw.js
 + staging/sm/String/
+	internalUsage.js
 	iterator_edge_cases.js
 	matchAll.js
 	replace-math.js
@@ -793,6 +862,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	function-caller-skips-eval-frames.js
 	function-properties.js
 	new-cross-compartment.js
+	quote-string-for-nul-character.js
 + staging/sm/fields/
 	await-identifier-module-1.js
 	await-identifier-module-2.js
