@@ -376,7 +376,7 @@ pieces_read :: proc "contextless" (c: ^Sheets, from, to: int, s: ^Sizes, pieces:
 			if html.same(name, "currentcolor") {
 				p.d.kind = .Current
 			} else if color, is_color := color_named(name); is_color {
-				p.d.kind, p.d.color = .Color, color
+				p.d.kind, p.d.color, p.d.span = .Color, color, t.text // the name is for block.odin
 			}
 		case .Hash:
 			p.d.kind = .Color
@@ -1113,7 +1113,7 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 // https://www.w3.org/TR/css-backgrounds-3/#border-shorthands
 @(private)
 border_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece) -> bool {
-	width := Decl{kind = .Length, number = 3}
+	width := Decl{kind = .Length, number = 3, word = .Medium}
 	style := Decl{kind = .Word, word = .None}
 	color := Decl{kind = .Current}
 	for piece in pieces {

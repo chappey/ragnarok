@@ -54,6 +54,7 @@ What :: enum u32 {
 	List, // of nodes
 	Tokens, // of an attribute
 	Dataset,
+	Style,
 	Attrs, // of an element
 	Attr,
 	Names, // what a name means that is no variable. For events it also stands for the window

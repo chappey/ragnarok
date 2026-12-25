@@ -26,10 +26,10 @@ WPT_TESTED := []string{"css/CSS2", "css/css-flexbox", "css/css-grid", "html/synt
 // The same for `conform dom` (meta/conform_dom.odin)
 @(rodata)
 WPT_SCRIPTED := []string{
-	"dom", "domparsing", "html/dom", "html/semantics/scripting-1/the-template-element", "html/webappapis/microtask-queuing",
+	"css/cssom", "dom", "domparsing", "html/dom", "html/semantics/scripting-1/the-template-element", "html/webappapis/microtask-queuing",
 	"html/webappapis/timers",
 }
-WPT_NEEDED :: "css/CSS2 css/css-flexbox css/css-grid css/reference css/support common fonts html/syntax/parsing resources dom domparsing " +
+WPT_NEEDED :: "css/CSS2 css/css-flexbox css/css-grid css/cssom css/reference css/support common fonts html/syntax/parsing resources dom domparsing " +
 	"html/dom/elements/global-attributes html/resources html/semantics/scripting-1/the-template-element html/webappapis/microtask-queuing html/webappapis/timers"
 
 Wpt_Status :: enum {

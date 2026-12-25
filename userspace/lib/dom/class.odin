@@ -16,7 +16,7 @@ Interface :: enum u8 {
 	Optgroup, Option, Output, Paragraph, Param, Picture, Pre, Progress, Quote, Script, Select, Slot, Source, Span, Style, Table, Caption, Cell, Col,
 	Row, Section, Template, Textarea, Time, Title, Track, Ul, Unknown, Video,
 	Node_List, Html_Collection, Dom_Token_List, Dom_String_Map, Named_Node_Map, Dom_Exception, Dom_Implementation, Dom_Parser, Tree_Walker, Node_Filter,
-	Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, Navigator, Performance,
+	Style_Declaration, Css, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, Navigator, Performance,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Submit_Event,
 }
@@ -61,6 +61,7 @@ KINDS := [Interface]Kind {
 	.Node_List = {"NodeList", .None}, .Html_Collection = {"HTMLCollection", .None}, .Dom_Token_List = {"DOMTokenList", .None},
 	.Dom_String_Map = {"DOMStringMap", .None}, .Named_Node_Map = {"NamedNodeMap", .None}, .Dom_Exception = {"DOMException", .None},
 	.Dom_Implementation = {"DOMImplementation", .None}, .Dom_Parser = {"DOMParser", .None}, .Tree_Walker = {"TreeWalker", .None}, .Node_Filter = {"NodeFilter", .None},
+	.Style_Declaration = {"CSSStyleDeclaration", .None}, .Css = {"CSS", .None},
 	.Abort_Controller = {"AbortController", .None}, .Abort_Signal = {"AbortSignal", .Event_Target}, .Media_Query_List = {"MediaQueryList", .Event_Target},
 	.Window = {"Window", .Event_Target}, .Location = {"Location", .None}, .Navigator = {"Navigator", .None}, .Performance = {"Performance", .None},
 	.Event = {"Event", .None}, .Custom_Event = {"CustomEvent", .Event}, .Ui_Event = {"UIEvent", .Event}, .Mouse_Event = {"MouseEvent", .Ui_Event},
@@ -253,6 +254,7 @@ classes_fill :: proc "contextless" () {
 	of(.Element, ELEMENT_METHODS[:], ELEMENT_ROWS[:])
 	of(.Html_Element, HTML_METHODS[:], HTML_ROWS[:])
 	of(.Svg_Element, {}, SVG_ROWS[:])
+	of(.Math_Element, {}, SVG_ROWS[:])
 	for which in Interface.Anchor ..= Interface.Video {
 		#partial switch which {
 		case .Anchor, .Area: of(which, LINK_METHODS[:], LINK_ROWS[:])
@@ -273,6 +275,8 @@ classes_fill :: proc "contextless" () {
 	of(.Node_List, LIST_METHODS[:1], LIST_ROWS[:])
 	of(.Html_Collection, LIST_METHODS[:], LIST_ROWS[:])
 	of(.Dom_Token_List, TOKENS_METHODS[:], TOKENS_ROWS[:])
+	of(.Style_Declaration, STYLE_METHODS[:], STYLE_ROWS[:])
+	of(.Css, CSS_METHODS[:], {})
 	of(.Named_Node_Map, ATTRS_METHODS[:], ATTRS_ROWS[:])
 	of(.Dom_Exception, {}, ERROR_ROWS[:])
 	of(.Dom_Implementation, IMPLEMENTATION_METHODS[:], {})
@@ -318,6 +322,7 @@ classes_fill :: proc "contextless" () {
 	classes[.Dom_Token_List].lists = .All
 	classes[.Html_Collection].lists = .Items
 	classes[.Named_Node_Map].lists = .Items
+	classes[.Style_Declaration].lists = .Items
 }
 
 // The parts that several classes share are written out in each, as a class has one list of methods.
@@ -447,10 +452,10 @@ HTML_METHODS := [?]js.Method{{"blur", nothing, 0}, {"click", element_click, 0}, 
 @(private)
 HTML_ROWS := [?]js.Accessor_Row {
 	{"dataset", element_get_dataset, nil, 0}, {"innerText", element_get_inner_text, element_set_inner_text, 0},
-	{"outerText", element_get_inner_text, nil, 0}, {"tabIndex", element_get, element_set, 4},
+	{"outerText", element_get_inner_text, nil, 0}, {"style", element_get_style, element_set_style, 0}, {"tabIndex", element_get, element_set, 4},
 }
 @(private)
-SVG_ROWS := [?]js.Accessor_Row{{"dataset", element_get_dataset, nil, 0}, {"tabIndex", element_get, element_set, 4}}
+SVG_ROWS := [?]js.Accessor_Row{{"dataset", element_get_dataset, nil, 0}, {"style", element_get_style, element_set_style, 0}, {"tabIndex", element_get, element_set, 4}}
 @(private)
 LINK_ROWS := [?]js.Accessor_Row {
 	{"relList", element_get_tokens, element_set_tokens, 1}, {"protocol", link_get, nil, 1}, {"host", link_get, nil, 2}, {"hostname", link_get, nil, 3},
@@ -568,7 +573,7 @@ WINDOW_ROWS := [?]js.Accessor_Row {
 	{"outerWidth", window_get, window_replace, i32(Window_Get.Width)}, {"outerHeight", window_get, window_replace, i32(Window_Get.Height)},
 	{"devicePixelRatio", window_get, window_replace, i32(Window_Get.Ratio)}, {"performance", window_get, window_replace, i32(Window_Get.Performance)},
 	{"origin", window_get, window_replace, i32(Window_Get.Origin)}, {"name", window_get, window_replace, i32(Window_Get.Empty)},
-	{"status", window_get, window_replace, i32(Window_Get.Empty)},
+	{"status", window_get, window_replace, i32(Window_Get.Empty)}, {"CSS", window_get, window_replace, i32(Window_Get.Css)},
 }
 @(private)
 PERFORMANCE_METHODS := [?]js.Method{{"now", performance_now, 0}}

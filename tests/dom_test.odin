@@ -4,6 +4,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:testing"
+import "core:time"
 import "lib:csp"
 import "lib:css"
 import "lib:dom"
@@ -131,6 +132,84 @@ dom_has_nodes :: proc(t: ^testing.T) {
 		{`location.href = '../c'; `, "go https://example.com:8080/c;"},
 		{`console.log(document.querySelector('li').matches('ul li'), document.querySelector('li').closest('div') === a)`, "true true;"},
 		{`console.log(typeof window.a, window === self, a === window['a'])`, "object true true;"},
+	})
+}
+
+// A page can write a style that is long, and ask for it again and again. No question may take long, and each has to cost
+// as much as its time is worth, or a script would not be ended.
+@(test)
+dom_pays_for_long_styles :: proc(t: ^testing.T) {
+	open(`<!DOCTYPE html><p id=a></p>`)
+	read()
+	measure :: proc(source: string) -> (us: f64, fuel: i64) {
+		best := time.Duration(max(i64))
+		for _ in 0 ..< 5 {
+			the_dom.vm.fuel = 1 << 40
+			at := time.tick_now()
+			dom.script_run(the_dom, {}, source, "test")
+			best = min(best, time.tick_since(at))
+			fuel = 1 << 40 - the_dom.vm.fuel
+		}
+		return time.duration_microseconds(best), fuel
+	}
+	run(`var s = a.style, own = '', x; for (var i = 0; i < 100; i++) own += '--p' + i + ':1;'; function f() { for (var i = 0; i < 100000; i++) {} }`)
+	loop_us, loop_fuel := measure("f()")
+	step := loop_us / f64(loop_fuel)
+	for c in ([][2]string{
+		{"''", "width:inherit;height:inherit;top:inherit;float:inherit;color:inherit;"}, {"own", "border:1px solid red;"}, {"''", "all:inherit;"},
+		{"''", "width:calc(1px + 2px);"}, {"''", ";"}, {"''", "(("}, {"own", "border-top-width:1px;border-right-color:red;margin-top:1px;"},
+	}) {
+		for size in ([]int{16 << 10, 250 << 10, 512 << 10}) {
+			testing.expect_value(t, run(fmt.tprintf("x = %s + '%s'.repeat(%d); a.setAttribute('style', x)", c[0], c[1], size / len(c[1]))), "")
+			for ask in ([]string{"s.length", "s.border", "s.cssText", "CSS.supports(x)", "CSS.supports('width', x)"}) {
+				us, fuel := measure(ask)
+				testing.expectf(t, fuel < 1_000_000 && (us < 100 || us / f64(fuel) < 60 * step), "%s of %d x %s: %.0f us for %d steps, and one is %.4f us", ask, size, c[1], us, fuel, step)
+			}
+		}
+	}
+	// What is too long can be read up to there, but not changed.
+	TRY :: `try { s.width = '1px'; console.log(s.length, s.width) } catch (e) { console.log(e.name, s.length) }`
+	testing.expect_value(t, run(`a.setAttribute('style', 'color:red;'.repeat(1025));` + TRY), "RangeError 1;")
+	testing.expect_value(t, run(`a.setAttribute('style', 'color:red;'.repeat(30000));` + TRY), "RangeError 0;")
+	testing.expect_value(t, run(`s.cssText = ''; s.backgroundImage = 'url(data:' + 'A'.repeat(200000) + ')';` + TRY), "2 1px;")
+	testing.expect_value(t, run(`s.cssText = 'color: red'; try { s.backgroundImage = 'url(data:' + 'A'.repeat(300000) + ')' } catch (e) { console.log(e.name, s.cssText) }`), "RangeError color: red;;")
+	free_all(context.temp_allocator)
+}
+
+// https://drafts.csswg.org/cssom/#the-cssstyledeclaration-interface
+@(test)
+dom_changes_styles :: proc(t: ^testing.T) {
+	all(t, {
+		{`var a = document.getElementById('a'), s = a.style; console.log(s === a.style, String(s), s.length, 'color' in s, 'WebkitMask' in s, 'nothing' in s, s.color === '')`,
+			"true [object CSSStyleDeclaration] 0 true true false true;"},
+		{`s.color = 'RED'; s.backgroundColor = '#0f08'; s.width = '.50E1PX'; console.log(a.getAttribute('style'))`,
+			"color: red; background-color: rgba(0, 255, 0, 0.533); width: 5px;;"},
+		{`s.cssText = 'content: "a\\d b\\1f c\\7f d\\a \\"\\\\"'; console.log(s.cssText === 'content: "a\\d b\\1f c\\7f d\\a \\"\\\\";'); s.cssText = s.cssText; console.log(s.length); s.cssText = "color: red; background-color: rgba(0, 255, 0, 0.533); width: 5px;"`,
+			"true;1;"},
+		{`s.width = 'much'; s.color = 'blue !important'; s.color = 'red; width: 1px'; console.log(s.width, s.color, s.length, s[1], [...'012'].map(i => s.item(i)).join())`,
+			"5px red 3 background-color color,background-color,width;"},
+		{`s.color = ''; s.backgroundColor = null; delete s.width; console.log(s.cssText, s.removeProperty('width'), a.getAttribute('style') === '')`, "width: 5px; 5px true;"},
+		{`s.margin = '0 1em'; console.log(s.marginTop, s.marginLeft, s.margin); s.marginLeft = '2px'; console.log(s.margin, s.cssText)`,
+			"0px 1em 0px 1em;0px 1em 0px 2px margin: 0px 1em 0px 2px;;"},
+		{`s.margin = '3px'; console.log(s.cssText); s.marginTop = ''; console.log(s.cssText, '|' + s.margin)`,
+			"margin: 3px;;margin-right: 3px; margin-bottom: 3px; margin-left: 3px; |;"},
+		{`s.cssText = 'color: red; nonsense; color:blue; what: ever; width: 1px !important; width: 2px'; console.log(s.cssText, s.getPropertyPriority('width'))`,
+			"color: blue; width: 1px !important; important;"},
+		{`s.setProperty('width', '3px'); s.setProperty('--My-one', ' a  b '); s.setProperty('height', '1px', 'IMPORTANT'); s.setProperty('height', '2px', 'very');
+			console.log(s.cssText, s.getPropertyValue('--My-one'), s.getPropertyValue('--my-one') === '')`,
+			"color: blue; width: 3px; --My-one: a  b; height: 1px !important; a  b true;"},
+		{`s.cssText = 'border: 1px solid; padding: 1px 2px !important'; s.paddingTop = '5px'; s.borderLeft = ''; console.log(s.cssText, '|' + s.borderTop + '|' + s.border + '|')`,
+			"border-top-width: 1px; border-top-style: solid; border-top-color: currentcolor; border-right-width: 1px; border-right-style: solid; border-right-color: currentcolor; " +
+			"border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: currentcolor; padding-top: 5px; padding-right: 2px !important; " +
+			"padding-bottom: 1px !important; padding-left: 2px !important; |1px solid||;"},
+		{`a.style = 'width: calc(1px + 2%); background: URL(a\\"b.png) no-repeat; font-family: Fira Sans, "x"'; console.log(s.cssText, s.cssFloat === '', s.parentRule)`,
+			`width: calc(1px + 2%); background: url("a\"b.png") no-repeat; font-family: Fira Sans, "x"; true null;`},
+		{`s.width = 'var(--x, 1px)'; s.height = 'calc(1 +)'; s.float = 'left'; console.log(s.width, s.height === '', s.cssFloat, s.float)`, "var(--x, 1px) true left left;"},
+		{`s.other = 5; console.log(s.other, a.style.other, Object.keys(s).join(), a.cloneNode().style.cssFloat)`, "5 5 0,1,2,3,other left;"},
+		{`console.log(CSS.supports('color', 'red'), CSS.supports('color', 'loud'), CSS.supports('colour', 'red'), CSS.supports('(display: grid) and (not (a: b))'), CSS.supports('width: 1px'), CSS.supports('width', ''))`,
+			"true false false true true false;"},
+		{`console.log(CSS.escape('1a b-c\u0001é'), CSS.escape('-'), CSS.escape('-2'), CSS.escape('a.b#c'))`, `\31 a\ b-c\1 é \- -\32  a\.b\#c;`},
+		{`try { CSSStyleDeclaration.prototype.getPropertyValue.call({}, 'color') } catch (e) { console.log(e.name) }`, "TypeError;"},
 	})
 }
 
@@ -463,7 +542,7 @@ function step(a, b) {
 	check(a); check(b);
 	if (r(6) == 0) { for (var x of document.querySelectorAll('*')) x.attributes.length && x.attributes[0]; x = null } // wrappers that nobody has any more
 	if (r(3) == 0) soon(r(r(2) ? 12 : 200));
-	switch (r(39)) {
+	switch (r(40)) {
 	case 0: case 1: case 2: a.appendChild(make()); break;
 	case 3: case 4: a.appendChild(b); break;
 	case 5: a.insertBefore(b, a.childNodes[r(4)] || null); break;
@@ -499,6 +578,7 @@ function step(a, b) {
 	case 36: var at = a.getRootNode(), p = [], e = new Event('z'), f = e => p = e.composedPath(); a.addEventListener('z', f); soon(r(20)); try { a.dispatchEvent(e) } finally { a.removeEventListener('z', f) } for (at = a; at; at = at.parentNode) if (p.shift() !== at) throw new Error('mark: path'); break;
 	case 37: if (a.nodeType == 1) { var l = a.closest('*'), q = a.matches('.a'); if (l !== a || q !== a.classList.contains('a')) throw new Error('mark: closest') } break;
 	case 38: var u = document.createElement('template'); mark(u); u.content.append(b); keep(u); if (r(2)) a.appendChild(u); break;
+	case 39: a.style[pick(['color', 'display', 'margin', 'marginLeft'])] = {toString() { if (r(3) == 0) act(); soon(r(12)); return pick(['', 'none', 'red', '1px', '1px 2px']) }}; break;
 	}
 }
 function look() {

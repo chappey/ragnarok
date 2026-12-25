@@ -73,7 +73,7 @@ window_make :: proc "contextless" (d: ^Dom) -> bool {
 	(d.names != nil) or_return
 	js.vm_set_proto(vm, vm.global, d.names) or_return
 	for &class, which in classes {
-		if class.name != "" && which != .Performance {
+		if class.name != "" && which != .Performance && which != .Css {
 			js.vm_define_class(vm, &class) or_return
 		}
 	}
@@ -85,7 +85,7 @@ window_make :: proc "contextless" (d: ^Dom) -> bool {
 
 @(private)
 Window_Get :: enum i32 {
-	Self, Document, Location, Navigator, Null, Zero, False, Event, Width, Height, Ratio, Performance, Origin, True, Empty,
+	Self, Document, Location, Navigator, Null, Zero, False, Event, Width, Height, Ratio, Performance, Origin, True, Empty, Css,
 }
 
 @(private)
@@ -97,6 +97,7 @@ window_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	case .Location:    return single(d, .Location, .Location)
 	case .Navigator:   return single(d, .Navigator, .Plain)
 	case .Performance: return single(d, .Performance, .Plain)
+	case .Css:         return single(d, .Css, .Plain)
 	case .Null:        return js.NULL, true
 	case .Zero:        return js.int_value(0), true
 	case .False:       return js.FALSE, true
