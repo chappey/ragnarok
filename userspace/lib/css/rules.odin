@@ -797,7 +797,7 @@ Decl :: struct {
 	important: bool,
 	computed:  bool, // from a calculation, so that it is cut to what the property can have
 	number:    f32,
-	color:     u32,
+	color:     u32, // or the name_hash of a custom property
 	span:      Span,
 	more:      Span,
 }
@@ -906,7 +906,7 @@ declarations_read :: proc "contextless" (r: ^Reader, rule: ^Rule = nil) {
 		}
 		first := c.decl_count
 		if is_custom {
-			decl_add(c, {kind = .Custom, span = name, more = span(from, to)})
+			decl_add(c, {kind = .Custom, span = name, more = span(from, to), color = name_hash(text_of(c, name))})
 		} else {
 			property, short, known := property_find(text_of(c, name))
 			if !known || from >= to {

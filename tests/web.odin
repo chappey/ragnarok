@@ -291,6 +291,27 @@ css_rests_animations :: proc(t: ^testing.T) {
 	}
 }
 
+// As many pages do: a hundred variables for each element, of which some set others. The tables here have room for 64 entries.
+@(test)
+css_shares_variables :: proc(t: ^testing.T) {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, "*,::before{")
+	for i in 0 ..< 100 {
+		fmt.sbprintf(&b, "--v%i:%ipx;", i, i)
+	}
+	strings.write_string(&b, "color:red}")
+	strings.write_string(&b, "#one{--v7:1px}#two{--v7:2px!important;--v7:3px}p{--v7:4px;width:var(--v7)}#four{--v8:var(--v7)}#three{height:var(--v99)}#two>b{width:var(--v7)}")
+	page := strings.concatenate({CSS_PAGE, strings.repeat("<div><p id=four>1<b id=three>2</b></p></div>", 40, context.temp_allocator)}, context.temp_allocator)
+	c := css_read(page, strings.to_string(b))
+	testing.expect(t, !c.cut)
+	testing.expect(t, css_style(c, "one").length[.Width].px == 1 && css_style(c, "two").length[.Width].px == 2 && css_style(c, "four").length[.Width].px == 4)
+	testing.expect(t, css_style(c, "three").length[.Height].px == 99)
+	c = css_read("<!DOCTYPE html><p id=a><b id=b><i id=c style=--x:6px>", "*{--x:5px;--y:var(--x);width:var(--y)}#b{--x:7px}")
+	testing.expect(t, css_style(c, "a").length[.Width].px == 5 && css_style(c, "b").length[.Width].px == 7 && css_style(c, "c").length[.Width].px == 6)
+	c = css_read("<!DOCTYPE html><p id=a><b id=b><i id=c>", "@property --x{syntax:'*';inherits:false;initial-value:1px}*{--y:2px}p{--x:5px}*{width:var(--x)}i{--x:5px}")
+	testing.expect(t, css_style(c, "a").length[.Width].px == 5 && css_style(c, "b").length[.Width].px == 1 && css_style(c, "c").length[.Width].px == 5)
+}
+
 // https://www.w3.org/TR/css-values-4/#calc-notation
 @(test)
 css_calculates :: proc(t: ^testing.T) {

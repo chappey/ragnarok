@@ -519,7 +519,7 @@ styles_update :: proc "contextless" (c: ^Sheets) -> (changed: Changed) {
 		styles_make(c)
 		return .Places
 	}
-	c.all_steps, c.has_left, c.animate_left = 0, HAS_ALL_STEPS_MOST, ANIMATE_STEPS_MOST
+	c.all_steps, c.has_left, c.animate_left, c.find_left = 0, HAS_ALL_STEPS_MOST, ANIMATE_STEPS_MOST, FIND_STEPS_MOST
 	c.above = {}
 	for &q in c.queries[:c.query_count] {
 		q.seen = 0
@@ -702,7 +702,10 @@ scopes_same :: proc "contextless" (c: ^Sheets, old, new: u32) -> bool {
 	}
 	for i in 0 ..< a.count {
 		one, other := c.customs[a.first + i], c.customs[b.first + i]
-		if text_of(c, one.name) != text_of(c, other.name) || text_of(c, one.value) != text_of(c, other.value) {
+		if one == other {
+			continue
+		}
+		if one.count > 0 || other.count > 0 || text_of(c, one.name) != text_of(c, other.name) || text_of(c, one.value) != text_of(c, other.value) {
 			return false
 		}
 	}

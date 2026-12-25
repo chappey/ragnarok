@@ -530,8 +530,12 @@ keyframe_take :: proc "contextless" (c: ^Sheets, set: ^Keyframes, at: u32, impor
 				continue
 			}
 			if d.kind == .Custom {
-				for one in c.customs[important:important_end] {
+				for &one in c.customs[important:important_end] {
+					c.animate_left -= 1 + int(one.count)
 					if text_of(c, one.name) == text_of(c, d.span) {
+						continue decls
+					}
+					if _, found := run_find(c, &one, text_of(c, d.span), d.color); found {
 						continue decls
 					}
 				}

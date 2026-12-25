@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package css
 
+import "base:intrinsics"
 import "lib:html"
 
 // Which declarations count for an element, and what comes out. https://www.w3.org/TR/css-cascade-5/#cascade-sort
@@ -73,7 +74,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 styles_make :: proc "contextless" (c: ^Sheets) {
 	d := c.d
 	layers_rank(c)
-	c.all_steps, c.has_left, c.animate_left = 0, HAS_ALL_STEPS_MOST, ANIMATE_STEPS_MOST
+	c.all_steps, c.has_left, c.animate_left, c.find_left = 0, HAS_ALL_STEPS_MOST, ANIMATE_STEPS_MOST, FIND_STEPS_MOST
 	// What the elements add to the sheets, of which there may be some from the last time
 	if c.is_made {
 		c.used, c.decl_count = c.sheets_used, c.sheets_decls
@@ -337,6 +338,7 @@ declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match,
 	}
 	scope_add(c, made, custom_first, c.custom_count - custom_first)
 	animations_apply(c, made, important)
+	scope_share(c, made)
 }
 
 // Gives an element more variables of its own, which are the last ones of all.
@@ -344,7 +346,11 @@ declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match,
 scope_add :: proc "contextless" (c: ^Sheets, made: u32, first, count: int) {
 	if c.own_scope != 0 {
 		c.scopes[c.own_scope].count += u32(count)
-	} else if count > 0 && c.scope_count < len(c.scopes) {
+	} else if count > 0 {
+		if c.scope_count == len(c.scopes) {
+			c.cut = true
+			return
+		}
 		c.scopes[c.scope_count] = {parent = c.styles[made].scope, first = u32(first), count = u32(count)}
 		c.styles[made].scope = u32(c.scope_count)
 		c.own_scope = u32(c.scope_count)
@@ -352,19 +358,75 @@ scope_add :: proc "contextless" (c: ^Sheets, made: u32, first, count: int) {
 	}
 }
 
+/*
+Many pages give each element the same hundred variables, with a rule for `*`. So an element whose rules set the same ones
+as those of another element has the same place in the table, and one that sets those that are around it already has none
+of its own. It is the last one in both tables until then.
+*/
+@(private)
+scope_share :: proc "contextless" (c: ^Sheets, made: u32) {
+	if c.own_scope == 0 {
+		return
+	}
+	s := &c.scopes[c.own_scope]
+	hash := u32(0x811C_9DC5)
+	mix :: proc "contextless" (hash: ^u32, value: u32) {
+		hash^ = (hash^ ~ value) * 0x0100_0193
+		hash^ ~= hash^ >> 15
+	}
+	own := c.customs[s.first:][:s.count]
+	for one in own {
+		mix(&hash, one.name.at + one.first)
+		mix(&hash, one.value.at + one.count)
+	}
+	slot := &c.shared[hash % len(c.shared)]
+	if one := c.scopes[slot^]; slot^ != 0 && slot^ < c.own_scope && one.count == s.count && slice_same(c.customs[one.first:][:one.count], own) {
+		c.custom_count = int(s.first)
+		s.first = one.first
+	}
+	around := c.scopes[s.parent]
+	same := s.parent if s.parent != 0 && around.first == s.first && around.count == s.count else 0
+	mix(&hash, s.parent)
+	other := &c.shared[hash % len(c.shared)]
+	if one := c.scopes[other^]; same == 0 && other^ != 0 && other^ < c.own_scope && one == s^ {
+		same = other^
+	}
+	if same == 0 {
+		slot^, other^ = c.own_scope, c.own_scope
+		return
+	}
+	c.scope_count -= 1
+	c.own_scope = same
+	c.styles[made].scope = same
+}
+
+@(private)
+slice_same :: proc "contextless" (a, b: []Custom) -> bool {
+	for one, i in a {
+		if one != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 @(private)
 winners_take :: proc "contextless" (c: ^Sheets, decls: []Decl, important: bool) {
-	for &d in decls {
+	run := Custom{important = important}
+	first := intrinsics.ptr_sub(raw_data(decls), raw_data(c.decls))
+	for &d, i in decls {
 		if d.important != important {
 			continue
 		}
 		if d.kind == .Custom {
-			if c.custom_count == len(c.customs) {
-				c.cut = true
+			if first >= c.sheets_decls { // it will be gone
+				custom_add(c, {name = d.span, value = d.more})
 				continue
 			}
-			c.customs[c.custom_count] = {d.span, d.more}
-			c.custom_count += 1
+			if run.count == 0 {
+				run.first = u32(first + i)
+			}
+			run.count = u32(first + i) - run.first + 1
 		} else if d.kind == .Raw && d.short != .None {
 			for p in 0 ..< PROPERTIES {
 				if covers(d.short, Property(p)) {
@@ -375,6 +437,19 @@ winners_take :: proc "contextless" (c: ^Sheets, decls: []Decl, important: bool) 
 			c.winners[d.property] = &d
 		}
 	}
+	if run.count > 0 {
+		custom_add(c, run)
+	}
+}
+
+@(private)
+custom_add :: proc "contextless" (c: ^Sheets, one: Custom) {
+	if c.custom_count == len(c.customs) {
+		c.cut = true
+		return
+	}
+	c.customs[c.custom_count] = one
+	c.custom_count += 1
 }
 
 // Turns the winners into a style.
@@ -761,6 +836,8 @@ VARS_MOST :: 24 // our choice: variables in variables
 @(private)
 ALL_VARS_MOST :: 1000 // our choice: of one value, as each level could double them
 @(private)
+FIND_STEPS_MOST :: 100_000_000 // our choice: declarations that are looked at for the variables of all elements
+@(private)
 TEXT_MOST :: 4096 // our choice: what a value can become through them
 
 // Reads a value that needed the element. Returns nil if it is not valid then.
@@ -876,20 +953,31 @@ piece_add :: proc "contextless" (c: ^Sheets, from, to, most: int) -> bool {
 @(private)
 custom_find :: proc "contextless" (c: ^Sheets, name: string, scope: u32, is_own: bool) -> (value: Span, at: u32, ok: bool) {
 	registered := registered_find(c, name)
+	hash := name_hash(name)
 	search: for at = scope; at != 0; at = c.scopes[at].parent {
 		if registered != nil && !registered.inherits && (at != scope || !is_own) {
 			break
 		}
 		s := c.scopes[at]
 		for i := int(s.first + s.count) - 1; i >= int(s.first); i -= 1 {
-			if text_of(c, c.customs[i].name) == name {
-				value = c.customs[i].value
-				text := text_of(c, value)
-				if html.same(text, "initial") {
-					break search
-				}
-				return value, at, true
+			one := &c.customs[i]
+			c.find_left -= 1 + int(one.count)
+			if c.find_left < 0 {
+				return {}, 0, false
 			}
+			found := false
+			if one.count > 0 {
+				value, found = run_find(c, one, name, hash)
+			} else if text_of(c, one.name) == name {
+				value, found = one.value, true
+			}
+			if !found {
+				continue
+			}
+			if html.same(text_of(c, value), "initial") {
+				break search
+			}
+			return value, at, true
 		}
 	}
 	// https://www.w3.org/TR/css-properties-values-api-1/#initial-value-descriptor
@@ -897,6 +985,25 @@ custom_find :: proc "contextless" (c: ^Sheets, name: string, scope: u32, is_own:
 		return registered.initial, 0, true
 	}
 	return {}, 0, false
+}
+
+@(private)
+run_find :: proc "contextless" (c: ^Sheets, run: ^Custom, name: string, hash: u32) -> (value: Span, ok: bool) {
+	for i := int(run.first + run.count) - 1; i >= int(run.first); i -= 1 {
+		if d := &c.decls[i]; d.kind == .Custom && d.color == hash && d.important == run.important && text_of(c, d.span) == name {
+			return d.more, true
+		}
+	}
+	return
+}
+
+@(private)
+name_hash :: proc "contextless" (name: string) -> u32 {
+	h := u32(0x811C_9DC5)
+	for ch in transmute([]u8)name {
+		h = (h ~ u32(ch)) * 0x0100_0193
+	}
+	return h
 }
 
 // A style for a box that no element made. https://www.w3.org/TR/CSS22/visuren.html#anonymous-block-level

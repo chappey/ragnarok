@@ -226,6 +226,7 @@ Sheets :: struct {
 	scope_count:  int,
 	customs:      []Custom,
 	custom_count: int,
+	shared:       [SHARED]u32, // scopes by a hash of what is in them: see scope_share
 	imports:      [IMPORTS_MOST]Import,
 	import_count: int,
 	sheet_ends:   [SHEETS_MOST]Sheet_End, // where the text of each ends in `bytes`
@@ -274,6 +275,7 @@ Sheets :: struct {
 	work:         int, // grows with all that is looked at for selectors, so that a caller can say what something cost
 	has_left:     int, // how much more :has() can look at
 	animate_left: int, // and how much more animations can
+	find_left:    int, // how many more variables are looked at
 	anchor:       Id, // the element that a :has() is looked at for
 	is_made:      bool, // the styles were, since `begin`
 	sheets_used, sheets_decls: int, // `used` and `decl_count` before that
@@ -294,6 +296,8 @@ LAYERS_MOST  :: 128 // our choice. Those beyond count as the layer around them
 SHEETS_MOST  :: 128 // our choice: whose pictures are found. There can be more
 @(private)
 BUCKETS      :: 1024
+@(private)
+SHARED       :: 512
 
 @(private)
 Asked :: struct {
@@ -340,8 +344,11 @@ Scope :: struct {
 	parent, first, count: u32,
 }
 
+// One variable that an element sets, or all of a rule that it takes them from
 Custom :: struct {
-	name, value: Span,
+	name, value:  Span, // of one from the element itself, whose declarations are not kept
+	first, count: u32, // or where they are among the declarations. There can be others between them
+	important:    bool, // of those only the ones that are, or only the others
 }
 
 REGISTERED_MOST :: 256 // our choice: Tailwind 4 has some 80 of them
