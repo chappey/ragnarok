@@ -21,7 +21,7 @@ import "lib:math"
 import "lib:sys"
 import "lib:theme"
 
-CONTEXT_BYTES :: 40 << 20 // our choice: 13 MiB of it are the backend's, and the rest is for models and textures
+CONTEXT_BYTES :: 27 << 20 // our choice, for models and textures. Without a card, the backend needs its own besides
 PICTURE_US    :: 1_000_000 / 60 // our choice: no more pictures than that
 PIXELS_MOST   :: 2560 * 1440 // our choice: a larger window gets half of its pixels, for the memory that a task has
 RATES_US      :: 500_000 // our choice: numbers that change with every picture cannot be read
@@ -77,8 +77,10 @@ g_rates: struct {
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "scene")
 	ipc.drop_accept(.Reads)
-	memory := ipc.memory_new(CONTEXT_BYTES)
-	if gpu.open(&g_context, memory[:CONTEXT_BYTES], ipc.now_us) != .None || studio_open(&g_context, &g_studio) != .None {
+	link := app.card_link()
+	bytes := CONTEXT_BYTES + (gpu.SOFT_BYTES if link.channel == nil else 0)
+	memory := ipc.memory_new(bytes)
+	if gpu.open(&g_context, memory[:bytes], ipc.now_us, link) != .None || studio_open(&g_context, &g_studio) != .None {
 		ipc.exit("Not enough memory")
 	}
 	work := ipc.memory_new(TEXTURE_SIDE * TEXTURE_SIDE * size_of(u32))
@@ -257,9 +259,13 @@ picture_draw :: proc "contextless" () -> bool {
 		ipc.buffer_fit(&g_small, w * h)
 		pixels = g_small.pixels
 	}
-	ipc.buffer_fit(&g_depth, gpu.target_depth_count(w, h))
-	depth := ([^]i32)(g_depth.pixels)[:gpu.target_depth_count(w, h)]
-	if error := stage_draw(&g_context, &g_studio, &g_stage, &g_camera, g_options, g_seconds, pixels[:w * h], w, h, depth); error != .None {
+	error := stage_draw(&g_context, &g_studio, &g_stage, &g_camera, g_options, g_seconds, pixels[:w * h], w, h, depth_fit(w, h))
+	if error == .No_Card { // from now on we draw by ourselves
+		bytes := gpu.soften_bytes(&g_context)
+		gpu.soften(&g_context, ipc.memory_new(bytes)[:bytes])
+		error = stage_draw(&g_context, &g_studio, &g_stage, &g_camera, g_options, g_seconds, pixels[:w * h], w, h, depth_fit(w, h))
+	}
+	if error != .None {
 		draw.fill(full, full.clip, theme.BG)
 		g_note = "This cannot be drawn"
 	} else if w != width || h != height {
@@ -275,6 +281,16 @@ picture_draw :: proc "contextless" () -> bool {
 	sys.pixels_copy(app.g_target.pixels, g_full.pixels, width * height)
 	app.picture_show(0, height)
 	return true
+}
+
+// Memory for the depth of a picture, which only the processor needs
+depth_fit :: proc "contextless" (width, height: int) -> []i32 {
+	if g_context.backend == .Hardware {
+		return nil
+	}
+	count := gpu.target_depth_count(width, height)
+	ipc.buffer_fit(&g_depth, count)
+	return ([^]i32)(g_depth.pixels)[:count]
 }
 
 rates_note :: proc "contextless" (began_us: u64) {
@@ -309,6 +325,9 @@ numbers_draw :: proc "contextless" (to: draw.Surface, width, height: int) {
 	texts[2] = fmt.bprintf(lines[2][:], "%i of %i triangles", s.triangles_drawn, s.triangles_in)
 	texts[3] = fmt.bprintf(lines[3][:], "%i thousand triangles/s", g_rates.per_second / 1000)
 	texts[4] = fmt.bprintf(lines[4][:], "vertices %i.%i ms  shadows %i.%i ms", timed.transform_us / 1000, timed.transform_us / 100 % 10, timed.shadow_us / 1000, timed.shadow_us / 100 % 10)
+	if g_context.backend == .Hardware {
+		texts[4] = "drawn by the graphics card"
+	}
 	texts[5] = fmt.bprintf(lines[5][:], "pixels %i.%i ms  all %i.%i ms", timed.raster_us / 1000, timed.raster_us / 100 % 10, timed.total_us / 1000, timed.total_us / 100 % 10)
 	texts[6] = "1 2 3 scene  m light  w wires  s shadows"
 	texts[7] = "c x r h Space  Shift+WASD QE fly"

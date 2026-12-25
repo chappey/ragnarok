@@ -114,6 +114,7 @@ messages_read :: proc "contextless" () {
 			}
 		case .Audio:  g_sound, g_sound_peer = ipc.connect(ipc.Audio_Stream, m), m.peer
 		case .Net:    g_net, g_net_peer = ipc.connect(ipc.Net_Channel, m), m.peer
+		case .Gpu:    g_card, g_card_peer = m.region, m.peer // for card_link
 		case .Image:  g_image = {ipc.connect(ipc.Picture, m), m.id, m.region, m.peer, m.pages}
 		case .Output: ipc.pipe_open(&g_feed, m)
 		case .Input:  ipc.pipe_open(&g_drain, m)

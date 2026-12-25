@@ -1028,6 +1028,7 @@ apps := [?]App {
 		name     = "scene",
 		about    = "show 3D models and scenes of its own",
 		category = .Media,
+		grants   = {.Gpu},
 		args     = {{"path", .Path, .Optional, false}, {"folder", .Folder, .Optional, false}},
 		alone    = true,
 		reads    = true,

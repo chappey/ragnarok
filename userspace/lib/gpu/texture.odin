@@ -22,6 +22,7 @@ Texture_Slot :: struct {
 	levels:        [LEVELS_MOST]Level,
 	level_count:   int,
 	is_clear:      bool, // some of it is not opaque
+	twin:          Twin,
 }
 
 // `pixels` are 0xAARRGGBB from the top left, row by row. They are copied, and stretched to the next power of two.

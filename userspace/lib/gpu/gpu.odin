@@ -1,8 +1,9 @@
 #+vet !unused-procedures
 /*
 3D pictures by way of commands, as a graphics card takes them: buffers, textures, pipelines and targets go by handles,
-and a list of commands says what to draw with them. Nobody but a backend knows how. The only one so far computes every
-pixel itself, and is made for a processor that is emulated. All memory is the caller's. Services 77
+and a list of commands says what to draw with them. Nobody but a backend knows how. One computes every pixel itself, and is
+made for a processor that is emulated. The other has the service with the graphics card do it. All memory is the caller's.
+Services 77
 
   gpu.odin      what programs call: resources, and lists of commands
   math.odin     vectors and matrices, by the names that 3D code has for them
@@ -12,6 +13,8 @@ pixel itself, and is made for a processor that is emulated. All memory is the ca
   soft.odin     the backend: from the vertices of a draw to triangles on the screen, with clipping
   shade.odin    light
   raster.odin   from triangles to pixels
+  card.odin     the other backend
+  wire.odin     what that and the service with the card say to each other
 */
 package gpu
 
@@ -47,6 +50,7 @@ Error :: enum u8 {
 
 Backend :: enum u8 {
 	Software,
+	Hardware,
 }
 
 Vertex :: struct {
@@ -160,6 +164,7 @@ Buffer_Slot :: struct {
 	first:     int, // the lowest index
 	last:      int, // and the highest
 	tinted:    bool, // a vertex has a color that is not white
+	twin:      Twin,
 }
 
 @(private)
@@ -177,6 +182,7 @@ Target_Slot :: struct {
 	far:           []i32, // of each block of 8 by 8: nothing in it is farther
 	near:          []i32, // the same the other way, and only once a pass without color has ended
 	block_columns: int,
+	twin:          Twin, // with a card none of the three above is there
 }
 
 Context :: struct {
@@ -191,18 +197,23 @@ Context :: struct {
 	buffer_count, texture_count, pipeline_count, target_count: int,
 	stats:                                                     Stats, // of the last submit
 	submitted_us:                                              u64,
-	soft:                                                      ^Soft,
+	soft:                                                      ^Soft, // only of that backend
+	card:                                                      Card, // of the other
 }
 
 /*
-`memory` is what resources are made in, and SOFT_BYTES of it go to the backend. `clock` gives microseconds, for Stats.
-The context need not be zero before.
+`memory` is what resources are made in. Without a card, SOFT_BYTES of it go to the backend. `clock` gives microseconds, for
+Stats. The context need not be zero before.
 */
-open :: proc "contextless" (c: ^Context, memory: []u8, clock: proc "contextless" () -> u64 = nil) -> Error {
+open :: proc "contextless" (c: ^Context, memory: []u8, clock: proc "contextless" () -> u64 = nil, link := Link{}) -> Error {
 	intrinsics.mem_zero(c, size_of(Context))
 	c.arena.memory = memory
 	c.clock = clock
 	c.epoch = 1
+	if link.channel != nil {
+		c.backend, c.card.link = .Hardware, link
+		return .None
+	}
 	soft := dsa.arena_push(&c.arena, size_of(Soft), 64)
 	if soft == nil {
 		return .No_Memory
@@ -214,12 +225,50 @@ open :: proc "contextless" (c: ^Context, memory: []u8, clock: proc "contextless"
 
 SOFT_BYTES :: size_of(Soft) + 64
 
+/*
+After No_Card: goes on without it, with the same handles. This takes soften_bytes of memory, which has to stay. A target
+whose depth the caller gives with target_update needs it from now on.
+*/
+soften :: proc "contextless" (c: ^Context, memory: []u8) -> Error {
+	if len(memory) < soften_bytes(c) {
+		return .No_Memory
+	}
+	intrinsics.mem_zero(raw_data(memory), size_of(Soft))
+	depths := dsa.Arena{memory = memory[SOFT_BYTES:]}
+	c.backend, c.card, c.soft = .Software, {}, (^Soft)(raw_data(memory))
+	tones_make(c.soft)
+	for &slot in c.targets[:c.target_count] {
+		count := target_depth_count(slot.width, slot.height)
+		block := dsa.arena_push(&depths, count * size_of(i32), 64)
+		depth_give(&slot, ([^]i32)(raw_data(block))[:count], slot.width, slot.height)
+		slot.block_columns = (slot.width + BLOCK - 1) / BLOCK
+	}
+	return .None
+}
+
+soften_bytes :: proc "contextless" (c: ^Context) -> int {
+	bytes := SOFT_BYTES
+	for slot in c.targets[:c.target_count] {
+		bytes += target_depth_count(slot.width, slot.height) * size_of(i32) + 64
+	}
+	return bytes
+}
+
 // To give back later all that is made from here on, as when another scene is loaded
 mark :: proc "contextless" (c: ^Context) -> Memory_Mark {
 	return {c.arena.used, c.buffer_count, c.texture_count, c.pipeline_count, c.target_count}
 }
 
 release :: proc "contextless" (c: ^Context, to: Memory_Mark) {
+	for &slot in c.buffers[min(to.buffers, c.buffer_count):c.buffer_count] {
+		twin_leave(c, &slot.twin)
+	}
+	for &slot in c.textures[min(to.textures, c.texture_count):c.texture_count] {
+		twin_leave(c, &slot.twin)
+	}
+	for &slot in c.targets[min(to.targets, c.target_count):c.target_count] {
+		twin_leave(c, &slot.twin)
+	}
 	c.arena.used = min(to.used, c.arena.used)
 	c.buffer_count = min(to.buffers, c.buffer_count)
 	c.texture_count = min(to.textures, c.texture_count)
@@ -323,6 +372,7 @@ vertex_buffer_update :: proc "contextless" (c: ^Context, id: Buffer, vertices: [
 	}
 	copy(slot.vertices, vertices)
 	vertices_measure(slot)
+	slot.twin.is_old = true
 	return .None
 }
 
@@ -364,7 +414,7 @@ target_make :: proc "contextless" (c: ^Context, width, height: int, color: []u32
 }
 
 // Another size or other pixels. What was in it is lost. If it is to become larger than it was at first it needs depth,
-// which is memory of the caller for target_depth_count numbers and has to stay.
+// which is memory of the caller for target_depth_count numbers and has to stay. With a card it never does.
 target_update :: proc "contextless" (c: ^Context, id: Target, width, height: int, color: []u32, depth: []i32 = nil) -> Error {
 	slot := target_find(c, id)
 	if slot == nil {
@@ -374,10 +424,15 @@ target_update :: proc "contextless" (c: ^Context, id: Target, width, height: int
 		if width < 1 || height < 1 || width > SIDE_MOST || height > SIDE_MOST || len(depth) < target_depth_count(width, height) {
 			return .Bad_Size
 		}
-		blocks := (target_depth_count(width, height) - width * height) / 2
-		slot.depth, slot.far, slot.near = depth[:width * height], depth[width * height:][:blocks], depth[width * height + blocks:][:blocks]
+		depth_give(slot, depth, width, height)
 	}
 	return target_fit(c, slot, width, height, color)
+}
+
+@(private)
+depth_give :: proc "contextless" (slot: ^Target_Slot, depth: []i32, width, height: int) {
+	blocks := (target_depth_count(width, height) - width * height) / 2
+	slot.depth, slot.far, slot.near = depth[:width * height], depth[width * height:][:blocks], depth[width * height + blocks:][:blocks]
 }
 
 // How many numbers a target of that size needs besides its colors: a depth for each pixel, and two for each block
@@ -389,6 +444,13 @@ target_depth_count :: proc "contextless" (width, height: int) -> int {
 target_fit :: proc "contextless" (c: ^Context, slot: ^Target_Slot, width, height: int, color: []u32) -> Error {
 	if width < 1 || height < 1 || width > SIDE_MOST || height > SIDE_MOST || color != nil && len(color) < width * height {
 		return .Bad_Size
+	}
+	if c.backend == .Hardware {
+		if slot.width != width || slot.height != height || (slot.color == nil) != (color == nil) {
+			twin_leave(c, &slot.twin)
+		}
+		slot.width, slot.height, slot.color = width, height, color
+		return .None
 	}
 	columns, rows := (width + BLOCK - 1) / BLOCK, (height + BLOCK - 1) / BLOCK
 	if slot.depth == nil {
@@ -405,10 +467,10 @@ target_fit :: proc "contextless" (c: ^Context, slot: ^Target_Slot, width, height
 	return .None
 }
 
-// The depth of a pixel after a pass, from 0 to 1. For tests, and for asking what is under the pointer
+// The depth of a pixel after a pass, from 0 to 1. For tests, and for asking what is under the pointer. A card keeps it to itself
 target_depth :: proc "contextless" (c: ^Context, id: Target, x, y: int) -> (depth: f32, ok: bool) {
 	slot := target_find(c, id)
-	if slot == nil || x < 0 || y < 0 || x >= slot.width || y >= slot.height {
+	if slot == nil || slot.depth == nil || x < 0 || y < 0 || x >= slot.width || y >= slot.height {
 		return
 	}
 	return f32(slot.depth[y * slot.width + x]) / DEPTH_FAR, true
@@ -587,6 +649,7 @@ submit :: proc "contextless" (c: ^Context, l: ^Cmd_List) -> Error {
 	error: Error
 	switch c.backend {
 	case .Software: error = soft_submit(c, l.items[:l.count])
+	case .Hardware: error = card_submit(c, l.items[:l.count])
 	}
 	c.stats.total_us = clock_read(c) - began
 	return error
