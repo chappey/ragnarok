@@ -53,6 +53,9 @@ USAGE :: `Commands:
              worse; with a part of a path only those. --failures lists all that do not pass, and --update keeps what
              came out. --suite=<folder> says where they are, and -j<n> how many programs run them, or 4
     --show          draw the one test that is named, and its reference, into build/conform-web
+  conform dom [<part of a path>] [--failures] [--update]
+             the same for the scripts of a page: the tests that judge themselves with testharness.js, in lib:dom.
+             They have a table and a list of their own, and --failures lists all tests of a file that is alone
   conform js [<part of a path>] [-j<n>] [--suite=<folder>] [--update]
              run test262, the tests of ECMAScript, in lib:js, or only some of them, and say what got worse since
              meta/conform_js/baseline.txt; --update writes that anew. The suite has to be in
@@ -189,6 +192,7 @@ main :: proc() {
 	case "conform":
 		switch argument {
 		case "web": conform_web(rest[1:])
+		case "dom": conform_dom(rest[1:])
 		case "js":  conform_js(rest[1:])
 		case:       fail("there is no conform '%s'\n%s", argument, USAGE)
 		}

@@ -1,7 +1,7 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 8686
-fail 1856
+pass 8696
+fail 1846
 blank 29
 crash 0
 hang 0
@@ -504,17 +504,8 @@ fail colors-004.xht
 fail content-type-000.xht
 fail content-type-001.xht
 fail declarations-009.xht
-fail escaped-ident-spaces-001.xht
-fail escaped-ident-spaces-002.xht
-fail escaped-ident-spaces-004.xht
-fail escaped-ident-spaces-005.xht
-fail escaped-ident-spaces-006.xht
-fail escaped-ident-spaces-007.xht
 fail escaped-newline-001.xht
-fail escaped-url-001.xht
 fail escapes-001.xht
-fail escapes-007.xht
-fail escapes-013.xht
 fail ident-003.xht
 fail ident-008.xht
 fail ignored-rules-006.xht
@@ -524,7 +515,6 @@ fail keywords-000.xht
 fail unterminated-string-001.xht
 fail uri-012.xht
 fail uri-013.xht
-fail uri-015.xht
 fail uri-016.xht
 fail uri-018.xht
 

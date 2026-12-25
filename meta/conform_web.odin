@@ -23,7 +23,14 @@ WPT_JOBS    :: 4 // our choice: the computer is still there for other things
 // What is tested, and what these need beside them
 @(rodata)
 WPT_TESTED := []string{"css/CSS2", "css/css-flexbox", "css/css-grid", "html/syntax/parsing"}
-WPT_NEEDED :: "css/CSS2 css/css-flexbox css/css-grid css/reference css/support common fonts html/syntax/parsing"
+// The same for `conform dom` (meta/conform_dom.odin)
+@(rodata)
+WPT_SCRIPTED := []string{
+	"dom", "domparsing", "html/dom", "html/semantics/scripting-1/the-template-element", "html/webappapis/microtask-queuing",
+	"html/webappapis/timers",
+}
+WPT_NEEDED :: "css/CSS2 css/css-flexbox css/css-grid css/reference css/support common fonts html/syntax/parsing resources dom domparsing " +
+	"html/dom/elements/global-attributes html/resources html/semantics/scripting-1/the-template-element html/webappapis/microtask-queuing html/webappapis/timers"
 
 Wpt_Status :: enum {
 	None, // no test
@@ -43,6 +50,7 @@ Wpt_Result :: struct {
 Wpt_Worker :: struct {
 	list:     string, // the file with the names of its files
 	out, err: string, // the files with what it said
+	mode:     string, // an option for the program, or ""
 	process:  os.Process,
 	runs:     bool,
 	size:     i64, // of `out`
@@ -70,10 +78,10 @@ conform_web :: proc(args: []string) {
 	if updates && part != "" {
 		fail("--update writes the results of all tests, so it takes no part of a path")
 	}
-	wpt_suite_check(suite)
+	wpt_suite_check(suite, WPT_TESTED)
 	wpt_build()
 	os.make_directory_all(WPT_FOLDER)
-	files := wpt_files(suite, part)
+	files := wpt_files(suite, part, WPT_TESTED, {".html", ".htm", ".xht", ".xhtml", ".dat"})
 	if len(files) == 0 {
 		fail("no file of the tests has '%s' in its path", part)
 	}
@@ -115,8 +123,8 @@ conform_web :: proc(args: []string) {
 	}
 }
 
-wpt_suite_check :: proc(suite: string) {
-	get := fmt.tprintf(`Get it once, some 70 MiB, with:
+wpt_suite_check :: proc(suite: string, folders: []string) {
+	get := fmt.tprintf(`Get it once, some 80 MiB, with:
   git clone --filter=blob:none --no-checkout --depth 1 --sparse https://github.com/web-platform-tests/wpt %s
   cd %s
   git config core.autocrlf false
@@ -133,9 +141,9 @@ wpt_suite_check :: proc(suite: string) {
 	if commit := strings.trim_space(string(stdout)); commit != WPT_COMMIT {
 		fail("%s is at %s, and the results are for %s. %s", suite, commit, WPT_COMMIT, get)
 	}
-	for folder in WPT_TESTED {
+	for folder in folders {
 		if !os.is_dir(fmt.tprintf("%s/%s", suite, folder)) {
-			fail("%s has no %s. %s", suite, folder, get)
+			fail("%s has no %s. Get it with:\n  git -C %s sparse-checkout add %s", suite, folder, suite, WPT_NEEDED)
 		}
 	}
 }
@@ -157,9 +165,9 @@ wpt_build :: proc() {
 }
 
 // All files that can be tests, sorted
-wpt_files :: proc(suite, part: string) -> []string {
+wpt_files :: proc(suite, part: string, folders, endings: []string) -> []string {
 	files: [dynamic]string
-	add :: proc(suite, folder, part: string, files: ^[dynamic]string) {
+	add :: proc(suite, folder, part: string, endings: []string, files: ^[dynamic]string) {
 		found, err := os.read_all_directory_by_path(fmt.tprintf("%s/%s", suite, folder), context.allocator)
 		if err != nil {
 			fail("cannot read %s/%s: %v", suite, folder, err)
@@ -169,29 +177,30 @@ wpt_files :: proc(suite, part: string) -> []string {
 			if file.type == .Directory {
 				switch file.name {
 				case "support", "reference", "references", "tools": // what belongs to tests
-				case: add(suite, path, part, files)
+				case: add(suite, path, part, endings, files)
 				}
 				continue
 			}
-			for ending in ([]string{".html", ".htm", ".xht", ".xhtml", ".dat"}) {
+			for ending in endings {
 				if strings.has_suffix(path, ending) && strings.contains(path, part) {
 					append(files, path)
 				}
 			}
 		}
 	}
-	for folder in WPT_TESTED {
-		add(suite, folder, part, &files)
+	for folder in folders {
+		add(suite, folder, part, endings, &files)
 	}
 	slice.sort(files[:])
 	return files[:]
 }
 
 // Shares the files out to some programs, and starts one again behind the test that ended it.
-wpt_run :: proc(suite: string, files: []string, count: int) -> []Wpt_Result {
+wpt_run :: proc(suite: string, files: []string, count: int, mode := "") -> []Wpt_Result {
 	workers := make([]Wpt_Worker, count)
 	results: [dynamic]Wpt_Result
 	for &w, i in workers {
+		w.mode = mode
 		w.list = fmt.tprintf("%s/list%d.txt", WPT_FOLDER, i)
 		w.out, w.err = fmt.tprintf("%s/out%d.txt", WPT_FOLDER, i), fmt.tprintf("%s/err%d.txt", WPT_FOLDER, i)
 		names := strings.builder_make()
@@ -250,7 +259,7 @@ wpt_start :: proc(w: ^Wpt_Worker, suite, behind: string) {
 	}
 	defer os.close(out)
 	defer os.close(err)
-	command := concat({program_path(WPT_PROGRAM), suite, w.list}, {behind} if behind != "" else {})
+	command := concat({program_path(WPT_PROGRAM), suite}, {w.mode} if w.mode != "" else {}, {w.list}, {behind} if behind != "" else {})
 	start_err: os.Error
 	if w.process, start_err = os.process_start({command = command, stdout = out, stderr = err}); start_err != nil {
 		fail("cannot run %s: %v", WPT_PROGRAM, start_err)

@@ -52,6 +52,11 @@ ready :: proc(args: []string) {
 		passed_write("conform-web", digest)
 		step(&steps, &since, "conform web")
 	}
+	if digest, is_due := conform_is_due("dom", "meta/conform_web", DOM_RESULTS, WPT_SUITE); is_due {
+		conform_dom(jobs)
+		passed_write("conform-dom", digest)
+		step(&steps, &since, "conform dom")
+	}
 	if digest, is_due := conform_is_due("js", "meta/conform_js", JS_RESULTS, JS_SUITE); is_due {
 		conform_js(jobs)
 		passed_write("conform-js", digest)

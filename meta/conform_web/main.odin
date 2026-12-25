@@ -27,6 +27,9 @@ g_root: string // of the suite
 /*
 conform-web <suite> <list> [<name>]   Tests each file that the list names in a line, or only what is behind that test.
                                       Puts out `> name` before each, and `status<tab>name<tab>note` behind it.
+conform-web <suite> --scripts <list> [<name>]
+                                      The same for files that judge themselves, with testharness.js. The note begins with
+                                      how many of their tests are right, and of how many.
 conform-web <suite> --show <name> <folder>
                                       Draws a reftest into PNG files.
 */
@@ -41,12 +44,17 @@ main :: proc() {
 		show(os.args[3], os.args[4])
 		return
 	}
-	list, err := os.read_entire_file(os.args[2], context.allocator)
+	args := os.args[2:]
+	has_scripts := args[0] == "--scripts"
+	if has_scripts {
+		args = args[1:]
+	}
+	list, err := os.read_entire_file(args[0], context.allocator)
 	if err != nil {
-		fmt.eprintln("cannot read", os.args[2])
+		fmt.eprintln("cannot read", args[0])
 		os.exit(2)
 	}
-	behind := os.args[3] if len(os.args) > 3 else ""
+	behind := args[1] if len(args) > 1 else ""
 	behind_file, _, _ := strings.partition(behind, "#")
 	text := string(list)
 	for name in strings.split_lines_iterator(&text) {
@@ -57,7 +65,7 @@ main :: proc() {
 			trees_test(name, behind)
 		} else if behind == "" {
 			begin(name)
-			end(name, page_test(name))
+			end(name, script_test(name) if has_scripts else page_test(name))
 		}
 		behind = ""
 		free_all(context.temp_allocator)
