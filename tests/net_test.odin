@@ -780,7 +780,7 @@ net_socket_closes :: proc(t: ^testing.T) {
 		testing.expect(t, string(into[:count]) == k.heard && is_last == (k.heard != ""))
 		net.socket_step(c)
 		testing.expect_value(t, s.over, k.server != "")
-		net_time_set(w, 1_000_000 + net.CLOSE_US)
+		net_time_set(w, 1_000_000 + net.CLOSE_US + net.SECOND) // more, as the clock has gone on since it was set
 		net.socket_step(c)
 		testing.expect(t, s.over && s.code == k.code && string(s.reason[:s.reason_count]) == k.reason)
 		testing.expect(t, c.stream == nil && w.c.finished) // with FIN, and not cut off
