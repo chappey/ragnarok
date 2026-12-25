@@ -352,7 +352,9 @@ words_wait :: proc(
 	m: ^Machine, path: string, s: Step,
 	stop: proc(m: ^Machine, path: string, s: Step, why: string) -> !,
 ) -> (x, y: int) {
-	AGAIN :: 100 * time.Millisecond // our choice
+	AGAIN :: 100 * time.Millisecond // our choices
+	AGAIN_MOST :: 2 * time.Second
+	began := time.tick_now()
 	wanted := strings.join(strings.fields(s.rest), " ")
 	p := patience_begin(m, STEP_LIMIT)
 	for {
@@ -394,10 +396,15 @@ words_wait :: proc(
 			}
 		}
 		append(&lines, strings.to_string(line))
-		if end := patience_end(m, &p); end != "" {
-			stop(m, path, s, fmt.tprintf("it shows:\n%s\n%s\n%s", strings.join(lines[:], "\n"), why, end))
+		// Each question has the program draw its picture again, which is work that must not be taken for its own. So what is not
+		// there soon is asked for less often, and patience looks in between.
+		pause := clamp(time.tick_since(began) / 10, AGAIN, AGAIN_MOST)
+		for asked := time.tick_now(); time.tick_since(asked) < pause; {
+			time.sleep(AGAIN)
+			if end := patience_end(m, &p); end != "" {
+				stop(m, path, s, fmt.tprintf("it shows:\n%s\n%s\n%s", strings.join(lines[:], "\n"), why, end))
+			}
 		}
-		time.sleep(AGAIN)
 	}
 }
 

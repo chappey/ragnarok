@@ -10,8 +10,8 @@ import "core:time"
 /*
 How long to wait for a machine. On a computer that is busy it can be slow without anything being wrong, so a limit alone
 says little. Once it has passed, what counts is whether it still does something: its log grows, a
-processor of the machine has work, or its disks move something. QEMU tells that, and it does not depend on how much time
-the machine gets: a processor that waits for its turn has work, and one with nothing to do is halted. There are three ends, and each says which it was:
+processor runs a program, or its disks move something. QEMU tells that. A processor in the kernel says nothing: on a
+computer that is busy those of a machine without work stand behind a halt or wait for a lock, until it is their turn. There are three ends, and each says which it was:
   it stands still: nothing of that has happened for a while, and the disk of this computer is not why
   it goes in circles: it had as much of the processor as a machine needs that has it for itself
   it is only slow, and that for too long
@@ -26,13 +26,15 @@ Patience :: struct {
 
 PATIENCE_TIMES :: 6 // our choice: so many limits are the end, whatever it does
 STILL_AFTER    :: 10 * time.Second // our choice
-LOOK_EVERY     :: 2 * time.Second // our choice
+LOOK_EVERY     :: time.Second // our choice
+LOOKS          :: 10 // the last ones, which count: as long as STILL_AFTER
+LOOKS_WORK     :: 5 // our choice: with work in so many of them it is at work, and with less it only has some now and then
 DISK_SLOW      :: 500 * time.Millisecond // our choice: it takes some 10 ms
 
 // What was seen of a machine, by whoever waited for it: one thing often waits within another.
 Seen :: struct {
 	looked, moved: time.Tick, // and when it last did something
-	works:         u8, // one bit for each look, the last one lowest: whether it had work
+	works:         u32, // one bit for each look, the last one lowest: whether it had work
 	log:           i64, // bytes
 	disks:         int, // what they have done since the start
 }
@@ -54,10 +56,10 @@ patience_look :: proc(m: ^Machine, p: ^Patience) -> string {
 	waited := time.tick_since(p.began)
 	if time.tick_since(m.seen.looked) >= LOOK_EVERY {
 		bytes := file_bytes(m.log)
-		m.seen.works = m.seen.works << 1 | u8(machine_works(m))
+		m.seen.works = (m.seen.works << 1 | u32(machine_works(m))) & (1 << LOOKS - 1)
 		m.seen.looked = time.tick_now()
-		// A machine without work has some for a moment now and then, so one look alone says nothing
-		if bytes != m.seen.log || intrinsics.count_ones(m.seen.works & 0b111) >= 2 {
+		// A machine without work has some now and then, and needs longer for it on a computer that is busy
+		if bytes != m.seen.log || intrinsics.count_ones(m.seen.works) >= LOOKS_WORK {
 			m.seen.log, m.seen.moved = bytes, m.seen.looked
 		}
 	}
@@ -81,14 +83,14 @@ patience_look :: proc(m: ^Machine, p: ^Patience) -> string {
 	return ""
 }
 
-// Whether any processor of the machine has work, or its disks have moved something since the last look. A processor that
-// waits for a disk is halted too, and QEMU can take long for that when this computer is busy. False too if QEMU does not
-// answer.
-// https://www.qemu.org/docs/master/system/monitor.html, info registers: HLT=1 is for one that is halted
+// Whether any processor of the machine is in a program, or its disks have moved something since the last look. Until the
+// desktop is there it is the firmware and the kernel that work, so then any that is not halted counts. False too if QEMU
+// does not answer. It is wrong about long work in the kernel that neither tells anything nor moves a disk.
+// https://www.qemu.org/docs/master/system/monitor.html, info registers: HLT=1 is for one that is halted, CPL=3 for a program
 @(private = "file")
 machine_works :: proc(m: ^Machine) -> bool {
 	answer, _ := control_ask(m.options.control, {"human-monitor-command", `{"command-line":"info registers -a"}`})
-	works := strings.contains(answer.(json.String) or_else "", "HLT=0")
+	works := strings.contains(answer.(json.String) or_else "", "CPL=3" if m.wire.socket != 0 else "HLT=0")
 	answer, _ = control_ask(m.options.control, {"query-blockstats", "{}"})
 	done := 0
 	for value in answer.(json.Array) or_else nil {
