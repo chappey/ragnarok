@@ -4,6 +4,7 @@ import "lib:app"
 import "lib:draw"
 import "lib:ipc"
 import "lib:keys"
+import "lib:paper"
 import "lib:pdf"
 import "lib:sheet"
 import "lib:theme"
@@ -48,9 +49,7 @@ paper_begin :: proc "contextless" () {
 	g_mode = .Paper
 	picked := g_paper_list.picked
 	if g_paper_list.count == 0 {
-		// Whoever has the time in 12 hours, and lives in the Americas, most likely has the paper from there.
-		p := ipc.window_preferences()
-		picked = 2 if !bool(p.hour_24) && p.utc_offset_min <= -120 else 0
+		picked = 2 if paper.prefers_letter() else 0
 	}
 	picked &~= 1
 	if g_paper_plans[picked + 1].parts < g_paper_plans[picked].parts {
