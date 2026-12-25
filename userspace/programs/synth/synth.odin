@@ -277,6 +277,7 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 	case .New:
 		all_reset()
 		file_leave()
+		g_mixed.root_count = 0
 		message_set("All sounds are as they came")
 	case .Open: app.choose_open(ENDING, writes = true)
 	case .Take: drop_take()
@@ -304,6 +305,11 @@ choice_take :: proc "contextless" () {
 	}
 	if g_wav_asked {
 		wav_write(file)
+		return
+	}
+	if is_mixed(&file) {
+		message_set("Not saved: that file still has sounds or loops of its own. Choose another name", wrong = true)
+		ipc.files_leave(&file.files)
 		return
 	}
 	file_leave()

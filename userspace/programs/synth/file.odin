@@ -21,6 +21,7 @@ g_changed: bool
 g_save: ipc.Save
 g_wav_asked: bool // the place that the user is asked for is for a WAV file
 g_text: [ini.BYTES_MOST]u8
+g_mixed: app.Folder // only its path counts: the last file that had lost titles. Nothing is written there
 
 file_name :: proc "contextless" () -> string {
 	return studio.folder_name(&g_file) if g_file_is_there else "New"
@@ -67,7 +68,18 @@ song_save :: proc "contextless" () {
 
 song_save_as :: proc "contextless" () {
 	g_wav_asked = false
-	app.choose_save(file_name() if g_file_is_there else "my sounds" + ENDING, ENDING)
+	name := "my sounds" + ENDING
+	if g_file_is_there {
+		name = file_name()
+	} else if g_mixed.root_count > 0 {
+		name = "my sounds 2" + ENDING
+	}
+	app.choose_save(name, ENDING)
+}
+
+// Whether that is the file that still has more in it than could be read.
+is_mixed :: proc "contextless" (file: ^app.Folder) -> bool {
+	return g_mixed.root_count > 0 && string(file.root[:file.root_count]) == string(g_mixed.root[:g_mixed.root_count])
 }
 
 @(private="file")
@@ -118,18 +130,44 @@ song_open :: proc "contextless" (file: app.Folder) {
 		return
 	}
 	all_reset()
-	song_read(text)
+	mixed := song_read(text)
 	file_leave()
-	g_file, g_file_is_there = file, true
-	message_set("")
+	g_mixed.root_count = 0
+	if mixed == {} {
+		g_file, g_file_is_there = file, true
+		message_set("")
+		return
+	}
+	g_mixed.root, g_mixed.root_count = file.root, file.root_count
+	ipc.files_leave(&file.files)
+	g_changed = true // what was put in order is in no file yet
+	message_set(
+		"Numbers were lost: ", "loops put in order" if .Loops in mixed else "", ", " if mixed == {.Loops, .Instruments} else "",
+		"some sounds left out" if .Instruments in mixed else "", ". Save as a new file", wrong = true,
+	)
+}
+
+/*
+A file whose titles were not all written, as an earlier synth did: what follows a title belongs to more than one loop or
+instrument. A loop begins with its length, so the pieces are known, and only their numbers are not: they take the places behind
+the first one, in their order. Of the instruments only the first one is certain, and the others stay as they came.
+*/
+@(private="file")
+Mixed :: enum {
+	Loops,
+	Instruments,
 }
 
 // Nothing in it is trusted: what is out of bounds is left out or cut.
 @(private="file")
-song_read :: proc "contextless" (text: string) {
+song_read :: proc "contextless" (text: string) -> (mixed: bit_set[Mixed]) {
 	for &t in g_tracks { // for what a file does not say
 		t.patch = synth.patch_default()
 	}
+	has_length: [TRACKS]bool
+	has_keys: [synth.PRESETS]bit_set[0 ..< len(synth.Param) + 1; u64]
+	is_over: [synth.PRESETS]bool // what comes there now belongs to another instrument
+	titled, place := -1, 0 // the loop of the title, and the one that takes what comes: TRACKS for none
 	r := ini.reader(text)
 	for section, key, value in ini.next(&r) {
 		number, is_number := ini.parse_i64(value)
@@ -146,9 +184,34 @@ song_read :: proc "contextless" (text: string) {
 			continue
 		}
 		if i, ok := studio.section_number(section, "instrument ", len(g_patches)); ok {
-			synth.patch_read(&g_patches[i], key, value)
+			number := patch_key(key) or_continue
+			if number in has_keys[i] {
+				is_over[i] = true
+				mixed += {.Instruments}
+			}
+			has_keys[i] += {number}
+			if !is_over[i] {
+				synth.patch_read(&g_patches[i], key, value)
+			}
 		} else if i, ok = studio.section_number(section, "loop ", TRACKS); ok {
-			t := &g_tracks[i]
+			if i != titled {
+				titled, place = i, i
+			}
+			if key == "length" {
+				if place < TRACKS && has_length[place] {
+					mixed += {.Loops}
+					for place < TRACKS && has_length[place] {
+						place += 1
+					}
+				}
+				if place < TRACKS {
+					has_length[place] = true
+				}
+			}
+			if place == TRACKS {
+				continue
+			}
+			t := &g_tracks[place]
 			switch key {
 			case "length":
 				if t.length == 0 && g_round != 0 && number > 0 && int(number) % g_round == 0 && int(number) <= ROUNDS_MOST * g_round {
@@ -172,6 +235,18 @@ song_read :: proc "contextless" (text: string) {
 	}
 	beat_changed()
 	song_begin()
+	return
+}
+
+// A number for each key of an instrument. The last one is for its name.
+@(private="file")
+patch_key :: proc "contextless" (key: string) -> (number: int, ok: bool) {
+	for param in synth.Param {
+		if synth.param_info(param).key == key {
+			return int(param), true
+		}
+	}
+	return len(synth.Param), key == "name"
 }
 
 // The key, where it begins, and how long it is, with a blank between them
