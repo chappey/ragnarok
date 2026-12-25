@@ -15,7 +15,7 @@ two. There are no variables, conditions or loops on purpose: what needs them is 
 {home} in a step is the address of a web server for the files in tests/vm/home; home.odin.
 
   # why                       nothing
-  machine <options>           before all steps: what `run` calls --memory, --cores, --screens, --no-net and --disk
+  machine <options>           before all steps: what `run` calls --memory, --cores, --screens, --no-net, --clock and --disk
   run <line>                  a line of tools as at the prompt, with |, > and "words with spaces". It has to succeed
   says <text>                 what the last one put out has that in it
   open <app> [<path>...]      and its window has to come

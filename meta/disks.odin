@@ -19,6 +19,7 @@ Machine_Options :: struct {
 	cores:   int, // or 0 for CORES
 	screens: [][2]int, // sizes in pixels; none for one as QEMU has it
 	no_net:  bool,
+	clock:   string, // UTC when it starts, or "": that of this computer
 	disks:   [dynamic]Disk_Options,
 	control: int, // the port at which QEMU takes orders, or 0
 }
@@ -74,6 +75,11 @@ machine_option_read :: proc(m: ^Machine_Options, arg: string) -> bool {
 			fail("nothing follows --no-net")
 		}
 		m.no_net = true
+	case "--clock":
+		if _, used := time.iso8601_to_time_utc(strings.concatenate({value, "Z"})); used != len("2026-03-29T00:59:30Z") {
+			fail("--clock takes a time in UTC such as 2026-03-29T00:59:30, and not '%s'", value)
+		}
+		m.clock = value
 	case "--disk":
 		append(&m.disks, disk_read(value))
 		for d in m.disks[:len(m.disks) - 1] {
@@ -258,6 +264,9 @@ disk_path :: proc(d: Disk_Options, ephemeral: bool) -> string {
 machine_arguments :: proc(m: Machine_Options, ephemeral: bool) -> []string {
 	all: [dynamic]string
 	append(&all, "-m", fmt.tprintf("%dM", (m.memory if m.memory != 0 else MEMORY) >> 20), "-smp", fmt.tprint(m.cores if m.cores != 0 else CORES))
+	if m.clock != "" {
+		append(&all, "-rtc", fmt.tprintf("base=%s", m.clock))
+	}
 	if len(m.screens) == 0 {
 		append(&all, "-device", "virtio-vga,disable-legacy=on,iommu_platform=on")
 	} else {
