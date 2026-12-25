@@ -195,6 +195,10 @@ state_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, now: u64) {
 			ui.label_next(c, &r, ui.phrase_text(&text), theme.MUTED_HI)
 		}
 	}
+	if room, warns := room_text(now); room.count > 0 && ui.columns(c, room.count + 3) <= r.w {
+		draw.split_left(&r, ui.columns(c, 3))
+		ui.label_next(c, &r, ui.phrase_text(&room), theme.WARN if warns else theme.MUTED_HI)
+	}
 	if keeping() {
 		draw.split_left(&r, theme.GAP_OUT)
 		pill_draw(c, r, now)

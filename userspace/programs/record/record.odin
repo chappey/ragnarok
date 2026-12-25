@@ -9,6 +9,7 @@ once something has happened. Services 54
   writer.odin     Matroska files of both
   view.odin       the window
   clips.odin      the files that are there
+  room.odin       how long there is room for more
 */
 package record
 
@@ -73,6 +74,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		due |= sound_step(now)
 		due |= screen_step(now)
 		due |= numbers_step(now)
+		room_step(now)
 		busy := writers_step(now)
 		status_tell(now)
 		if !busy && ipc.fs_changed(g_videos[0], &seen) {

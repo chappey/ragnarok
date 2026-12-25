@@ -1022,7 +1022,8 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **54.8 Orders:** `rec status`, `start`, `stop`, `replay on|off`, and `save [name]` go to `wm`, which hands them on, one at a time, as it does for `Super+Shift+R` and `Super+Alt+R`. `start` and `replay on` open `record` if it is closed, and `stop` and `save` wait for the file. The count of `countdown` is only for the button and the key in the window: an order begins at once. This needs the right `record` (Security 3.18).
 - **54.9 Speed:** One processor encodes all pictures, so `fps` is what is reached at most. In QEMU without acceleration one of 1280×800 takes about 60 ms.
 - **54.10 Clips:** Each file in the list has a button that opens it in `play`, where a part can be cut out (28.11).
-- **54.11 Left out:** How much room the disk has, as no request tells it, microphones, sound of single programs, several sources in one picture, streaming, and codecs that use what pictures have in common: files are larger, but every picture can be cut at, and encoding stays simple.
+- **54.11 Left out:** Microphones, sound of single programs, several sources in one picture, streaming, and codecs that use what pictures have in common: files are larger, but every picture can be cut at, and encoding stays simple.
+- **54.12 Room:** Beside the state stands how long there is room at the rate of the pictures that are kept now, and the sound with them, or while nothing is kept how much is free. A screen on which much moves needs more, so the time changes. Below a minute it is a warning. `record` has only its folder, and is told this by a mark that `init` gives to one of its connections (Security 3.18).
 
 ## 55 PDF: `userspace/lib/pdf` and `userspace/programs/pdf`
 

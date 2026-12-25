@@ -22,6 +22,7 @@ g_clip: [CLIPS_MOST]Clip // the newest first
 clips_read :: proc "contextless" () {
 	f := g_videos[0]
 	g_clips.count = 0
+	room_read()
 	if ipc.fs_call(f, .Open) != .None {
 		return
 	}
