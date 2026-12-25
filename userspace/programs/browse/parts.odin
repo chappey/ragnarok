@@ -493,6 +493,10 @@ pictures_ahead :: proc "contextless" (top, bottom: int) {
 	}
 }
 
+picture_waits :: proc "contextless" () -> bool {
+	return g_undecoded != {}
+}
+
 // Unpacks one that was seen without its pixels. True if there was one.
 picture_again :: proc "contextless" () -> bool {
 	r := resource_of(g_undecoded)

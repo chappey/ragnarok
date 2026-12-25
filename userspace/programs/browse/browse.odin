@@ -117,7 +117,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if g_view_due || idle { // waking for nothing may mean a new size
 			view_draw()
 		}
-		if g_view_due || fetch_waits() {
+		if g_view_due || fetch_waits() || picture_waits() {
 			continue
 		}
 		until := now + 1_000_000 if loading_count() > 0 else max(u64)
