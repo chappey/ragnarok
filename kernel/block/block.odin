@@ -136,7 +136,7 @@ enter :: proc "contextless" (disk: Disk) -> (row: ^Row, ok: bool) {
 	if disk.generation & 1 == 0 || row.generation != disk.generation {
 		return
 	}
-	row.readers += 1
+	intrinsics.atomic_add(&row.readers, 1) // the lock does not keep out those that leave
 	return row, true
 }
 
