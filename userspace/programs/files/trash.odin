@@ -36,7 +36,9 @@ trash_shown :: proc "contextless" () -> bool {
 
 // Whether something that is deleted here can go to the trash. It cannot go there twice.
 trash_there :: proc "contextless" () -> bool {
-	return app.g_folders[g.at].root_count == 0 && !fmt.starts_fold(path_now(), TRASH)
+	path := path_now()
+	is_in := fmt.starts_fold(path, TRASH) && (len(path) == len(TRASH) || path[len(TRASH)] == '/')
+	return app.g_folders[g.at].root_count == 0 && !is_in
 }
 
 trash_open :: proc "contextless" () {
