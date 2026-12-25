@@ -52,7 +52,7 @@ js_temporal_first_use :: proc(t: ^testing.T) {
 	before := int(vm.used)
 	_, _ = js.vm_eval(&vm, "typeof Temporal")
 	js.vm_gc(&vm)
-	testing.expectf(t, int(vm.used) - before > 0 && (int(vm.used) - before) * 16 < 32 << 10, "Temporal takes %d bytes", (int(vm.used) - before) * 16)
+	testing.expectf(t, int(vm.used) - before > 0 && (int(vm.used) - before) * 16 < 36 << 10, "Temporal takes %d bytes", (int(vm.used) - before) * 16)
 }
 
 @(test)
@@ -91,6 +91,19 @@ js_temporal_plain :: proc(t: ^testing.T) {
 	prints(t, "log(fails(() => Temporal.PlainDate.from('2021-02-29')), fails(() => new Temporal.PlainDate(2021, 2, 29)), fails(() => Temporal.PlainDate.from({year: 2021, day: 1})), fails(() => Temporal.PlainDate.from({year: 2021, month: 2, day: 29}, {overflow: 'reject'})), fails(() => Temporal.PlainDate.from('2020-01-01Z')), fails(() => Temporal.PlainTime.from('1130')), fails(() => Temporal.PlainDate.prototype.add.call(new Temporal.PlainDateTime(1, 1, 1), 'P1D')))", "RangeError RangeError TypeError RangeError RangeError RangeError TypeError;")
 }
 
+@(test)
+js_temporal_zoned :: proc(t: ^testing.T) {
+	prints(t, "var z = new Temporal.ZonedDateTime(-1n, '-00:01'); log(z, z.year, z.nanosecond, z.offset, z.offsetNanoseconds, z.timeZoneId, z.epochMilliseconds, z.epochNanoseconds, z.hoursInDay, z.toInstant(), z.startOfDay(), z.getTimeZoneTransition('next'))", "1969-12-31T23:58:59.999999999-00:01[-00:01] 1969 999 -00:01 -60000000000 -00:01 -1 -1 24 1969-12-31T23:59:59.999999999Z 1969-12-31T00:00:00-00:01[-00:01] ;")
+	// What the offset in the text says against that of the zone
+	prints(t, "var s = '2020-01-01T00:00+05:30[+01:00]'; log(fails(() => Temporal.ZonedDateTime.from(s)), ...['use', 'ignore', 'prefer'].map(offset => Temporal.ZonedDateTime.from(s, {offset})), Temporal.ZonedDateTime.from('2020-01-01T00Z[+01]'), Temporal.ZonedDateTime.from('2020-01-01[+01]'))", "RangeError 2019-12-31T19:30:00+01:00[+01:00] 2020-01-01T00:00:00+01:00[+01:00] 2020-01-01T00:00:00+01:00[+01:00] 2020-01-01T01:00:00+01:00[+01:00] 2020-01-01T00:00:00+01:00[+01:00];")
+	prints(t, "var a = Temporal.ZonedDateTime.from('2024-01-31T12:00[+02:00]'), b = a.withTimeZone('UTC'); log(b, a.equals(b), Temporal.ZonedDateTime.compare(a, b), a.add({months: 1, hours: 13}), a.until('2024-03-01T00:00[+02:00]', {largestUnit: 'month'}), a.since(b.add('PT49H')), fails(() => a.until(b, {largestUnit: 'day'})))", "2024-01-31T10:00:00+00:00[UTC] false 0 2024-03-01T01:00:00+02:00[+02:00] P29DT12H -PT49H RangeError;")
+	prints(t, "var z = Temporal.ZonedDateTime.from('2024-06-01T12:00:00.5+02:00[+02:00]'); log(z.round('day'), z.with({day: 31, offset: '+03:00'}, {offset: 'use'}), z.withPlainTime('01:02'), z.toString({smallestUnit: 'second', roundingMode: 'ceil', offset: 'never', timeZoneName: 'critical', calendarName: 'always'}), z.toPlainDate(), z.toPlainTime(), z.toPlainDateTime())", "2024-06-02T00:00:00+02:00[+02:00] 2024-06-30T11:00:00.5+02:00[+02:00] 2024-06-01T01:02:00+02:00[+02:00] 2024-06-01T12:00:01[!+02:00][u-ca=iso8601] 2024-06-01 12:00:00.5 2024-06-01T12:00:00.5;")
+	// The other types take one, and make one.
+	prints(t, "var z = Temporal.ZonedDateTime.from('2024-02-01T23:30[-03:00]'); log(Temporal.PlainDate.from(z), Temporal.PlainTime.from(z), Temporal.PlainYearMonth.from(z), Temporal.Instant.from(z), Temporal.PlainDate.from(z).toZonedDateTime({timeZone: z, plainTime: '10:00'}), Temporal.PlainDateTime.from(z).toZonedDateTime('UTC'), z.toInstant().toZonedDateTimeISO(z).equals(z), new Temporal.Duration(0, 1).total({unit: 'day', relativeTo: z}))", "2024-02-01 23:30:00 2024-02 2024-02-02T02:30:00Z 2024-02-01T10:00:00-03:00[-03:00] 2024-02-01T23:30:00+00:00[UTC] true 29;")
+	// The names of places have no data yet, and a wrong time would be worse than none. The last day has no end.
+	prints(t, "log(...['2024-06-01[Europe/Vienna]', '2024-06-01[+01:00:30]', '2024-06-01', '2024-06-01T00Z', '-271821-04-19T00:00[UTC]', '+275760-09-13T00:00:00.000000001[UTC]'].map(s => fails(() => Temporal.ZonedDateTime.from(s))), fails(() => new Temporal.ZonedDateTime(0n, '2020-01-01[UTC]')), fails(() => new Temporal.ZonedDateTime(0, 'UTC')), fails(() => Temporal.ZonedDateTime.from('+275760-09-13[UTC]').hoursInDay))", "RangeError RangeError RangeError RangeError RangeError RangeError RangeError TypeError RangeError;")
+}
+
 // What runs while the options are read cannot change what was read before, and nothing is lost in a collection there.
 @(test)
 js_temporal_hostile :: proc(t: ^testing.T) {
@@ -106,6 +119,12 @@ log(d.with(bag({month: 4}), bag({})), d.add(bag({months: 1}), bag({overflow: 're
 class E extends Temporal.PlainDate { constructor(...a) { super(...a); churn() } }
 var e = Reflect.construct(E, [2020, {valueOf() { churn(); return 2 }}, 3], new Proxy(E, {get(t, k) { churn(); return t[k] }})); churn(); log(e instanceof E, e, e.add('P1D') instanceof E);
 log(seen.slice(0, 13).join())`, "2021-04-28T23:00:00 2021-03-28T23:00:00 2021-02-28T23:00:00[u-ca=iso8601];true 2020-02-03 false;calendar,day,hour,microsecond,millisecond,minute,month,monthCode,nanosecond,second,year,overflow,calendar;")
+	prints(t, `var seen = [], bag = o => new Proxy(o, {get(o, k) { seen.push(String(k)); churn(); var v = o[k]; return v === undefined ? v : {toString() { churn(); return String(v) }, valueOf() { churn(); return v }} }});
+var z = Temporal.ZonedDateTime.from({year: 2021, monthCode: 'M02', day: 28, hour: 25, offset: '+01:00', timeZone: '+01:00'}, bag({offset: 'reject'}));
+log(z.with(bag({month: 4, offset: '+02:00'}), bag({offset: 'use'})), z.add(bag({months: 1}), bag({})), Temporal.ZonedDateTime.prototype.toString.call(z, bag({smallestUnit: 'minute', timeZoneName: 'never'})));
+class E extends Temporal.ZonedDateTime { constructor(...a) { super(...a); churn() } }
+var e = Reflect.construct(E, [5n, 'UTC'], new Proxy(E, {get(t, k) { churn(); return t[k] }})); churn(); log(e instanceof E, e, e.startOfDay() instanceof E);
+log(seen.slice(0, 3).join())`, "2021-04-28T22:00:00+01:00[+01:00] 2021-03-28T23:00:00+01:00[+01:00] 2021-02-28T23:00+01:00;true 1970-01-01T00:00:00.000000005+00:00[UTC] false;disambiguation,offset,overflow;")
 	prints(t, "log(fails(() => { new Temporal.Duration(1, {valueOf() { throw new EvalError }}) }), fails(() => Temporal.Instant.from({toString() { throw new URIError }})), fails(() => Object.create(Temporal.Duration.prototype).years))", "EvalError URIError TypeError;")
 	prints(t, "log(fails(() => Temporal.Instant.from('9'.repeat(1e6))), fails(() => Temporal.Duration.from('P' + '1'.repeat(1e6) + 'D')))", "RangeError RangeError;")
 }

@@ -5,8 +5,9 @@ import "lib:math"
 
 /*
 What the types of Temporal without a time zone share: PlainDate, PlainTime, PlainDateTime, PlainYearMonth and PlainMonthDay.
-All of them are one struct, and their kind says which parts of it count. A year and month is its first day, and a month and
-day is in 1972, a leap year, unless a script asks the constructor for another.
+ZonedDateTime is read here as the date and time that its clock shows. The others are one struct, and their kind says which
+parts of it count. A year and month is its first day, and a month and day is in 1972, a leap year, unless a script asks the
+constructor for another.
 */
 
 @(private)
@@ -15,7 +16,7 @@ Plain :: struct {
 	t:            Iso_Date_Time,
 }
 
-@(private="file") PLAINS :: bit_set[Kind; u64]{.Plain_Date, .Plain_Time, .Plain_Date_Time, .Plain_Year_Month, .Plain_Month_Day}
+@(private="file") DATED :: bit_set[Kind; u64]{.Plain_Date, .Plain_Time, .Plain_Date_Time, .Plain_Year_Month, .Plain_Month_Day, .Zoned_Date_Time}
 
 @(private) REFERENCE_YEAR :: 1972
 
@@ -23,20 +24,21 @@ Plain :: struct {
 @(private, rodata)
 PLAIN_NAMES := #partial [Kind]string {
 	.Plain_Date = "PlainDate", .Plain_Time = "PlainTime", .Plain_Date_Time = "PlainDateTime", .Plain_Year_Month = "PlainYearMonth",
-	.Plain_Month_Day = "PlainMonthDay",
+	.Plain_Month_Day = "PlainMonthDay", .Zoned_Date_Time = "ZonedDateTime",
 }
 
 @(private="file", rodata)
 PLAIN_TAGS := #partial [Kind]string {
 	.Plain_Date = "Temporal.PlainDate", .Plain_Time = "Temporal.PlainTime", .Plain_Date_Time = "Temporal.PlainDateTime",
 	.Plain_Year_Month = "Temporal.PlainYearMonth", .Plain_Month_Day = "Temporal.PlainMonthDay",
+	.Zoned_Date_Time = "Temporal.ZonedDateTime",
 }
 
 // What each is read from
 @(private="file", rodata)
 PLAIN_FIELDS := #partial [Kind]Field_Set {
 	.Plain_Date = DATE_FIELDS, .Plain_Time = TIME_FIELDS, .Plain_Date_Time = DATE_FIELDS + TIME_FIELDS,
-	.Plain_Year_Month = DATE_FIELDS - {.Day}, .Plain_Month_Day = DATE_FIELDS,
+	.Plain_Year_Month = DATE_FIELDS - {.Day}, .Plain_Month_Day = DATE_FIELDS, .Zoned_Date_Time = DATE_FIELDS + TIME_FIELDS + {.Offset},
 }
 
 @(private="file", rodata)
@@ -89,7 +91,7 @@ PART_NAMES := [Part]string {
 @(private="file", rodata)
 PLAIN_PARTS := #partial [Kind]bit_set[Part] {
 	.Plain_Date = DATE_PARTS, .Plain_Time = TIME_PARTS, .Plain_Date_Time = DATE_PARTS + TIME_PARTS, .Plain_Year_Month = YEAR_PARTS,
-	.Plain_Month_Day = {.Calendar_Id, .Month_Code, .Day},
+	.Plain_Month_Day = {.Calendar_Id, .Month_Code, .Day}, .Zoned_Date_Time = DATE_PARTS + TIME_PARTS,
 }
 
 // The class of a kind, with its getters
@@ -242,12 +244,22 @@ fields_time_set :: proc "contextless" (f: ^Fields, numbers: []int) {
 
 // -- Reading one --
 
+// The date and time of an object that is known to have them
+@(private="file")
+clock_of :: proc "contextless" (o: ^Object) -> Iso_Date_Time {
+	if o.kind == .Zoned_Date_Time {
+		z := (^Zoned)(o)
+		return zone_date_time(z.zone, z.ns)
+	}
+	return (^Plain)(o).t
+}
+
 @(private)
 this_plain :: proc "contextless" (vm: ^VM, this: Value, kind: Kind) -> (t: Iso_Date_Time, ok: bool) {
 	if !is_object(this) || as_object(this).kind != kind {
 		return t, throw_type(vm, "Receiver is not a %s", PLAIN_TAGS[kind])
 	}
-	return (^Plain)(as_object(this)).t, true
+	return clock_of(as_object(this)), true
 }
 
 // What an object of Temporal is as another kind, if it has all that this needs
@@ -258,13 +270,13 @@ plain_as :: proc "contextless" (v: Value, kind: Kind) -> (t: Iso_Date_Time, ok: 
 	}
 	from := as_object(v).kind
 	#partial switch kind {
-	case .Plain_Date:      ok = from == .Plain_Date || from == .Plain_Date_Time
-	case .Plain_Time:      ok = from == .Plain_Time || from == .Plain_Date_Time
-	case .Plain_Date_Time: ok = from == .Plain_Date_Time || from == .Plain_Date
+	case .Plain_Date:      ok = from == .Plain_Date || from == .Plain_Date_Time || from == .Zoned_Date_Time
+	case .Plain_Time:      ok = from == .Plain_Time || from == .Plain_Date_Time || from == .Zoned_Date_Time
+	case .Plain_Date_Time: ok = from == .Plain_Date_Time || from == .Plain_Date || from == .Zoned_Date_Time
 	case:                  ok = from == kind
 	}
 	if ok {
-		t = (^Plain)(as_object(v)).t
+		t = clock_of(as_object(v))
 		#partial switch kind {
 		case .Plain_Date: t.time = 0
 		case .Plain_Time: t.date = {}
@@ -342,7 +354,7 @@ fields_plain :: proc "contextless" (vm: ^VM, kind: Kind, f: ^Fields, rejects: bo
 // The fields that one has, with those of `others` in place of its own.
 // https://tc39.es/proposal-temporal/#sec-temporal-isodatetofields
 // https://tc39.es/proposal-temporal/#sec-temporal-calendarmergefields
-@(private="file")
+@(private)
 fields_merge :: proc "contextless" (kind: Kind, t: Iso_Date_Time, others: Fields) -> (f: Fields) {
 	f.has = PLAIN_FIELDS[kind] - {.Month}
 	if kind == .Plain_Month_Day {
@@ -369,9 +381,9 @@ fields_merge :: proc "contextless" (kind: Kind, t: Iso_Date_Time, others: Fields
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-ispartialtemporalobject
-@(private="file")
+@(private)
 partial_check :: proc "contextless" (vm: ^VM, v: Value) -> bool {
-	if !is_object(v) || as_object(v).kind in PLAINS {
+	if !is_object(v) || as_object(v).kind in DATED {
 		return throw_type(vm, "What to change is not a plain object")
 	}
 	for name in ([?]string{"calendar", "timeZone"}) {

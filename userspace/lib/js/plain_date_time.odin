@@ -17,6 +17,7 @@ METHODS := [?]Method {
 	{"toPlainDate", to_date, 0},
 	{"toPlainTime", to_time, 0},
 	{"toString", to_text, 0},
+	{"toZonedDateTime", to_zoned_one, 1},
 	{"until", until, 1},
 	{"valueOf", temporal_value_of, 0},
 	{"with", with, 1},
@@ -74,8 +75,8 @@ apart :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_since: bool
 
 // A time that was rounded up to midnight is on the next day.
 // https://tc39.es/proposal-temporal/#sec-temporal-roundisodatetime
-@(private="file")
-carry :: proc "contextless" (d: Iso_Date, time: i64) -> Iso_Date_Time {
+@(private)
+time_carry :: proc "contextless" (d: Iso_Date, time: i64) -> Iso_Date_Time {
 	return {d, time} if time < NS_PER_DAY else {date = days_date(date_days(d) + 1)}
 }
 
@@ -120,7 +121,7 @@ since :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Va
 round :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	t := this_plain(vm, this, .Plain_Date_Time) or_return
 	unit, increment, mode := round_read(vm, arg(args, 0), TIME_UNITS + {.Day}) or_return
-	return plain_make(vm, .Plain_Date_Time, carry(t.date, time_round(t.time, unit, increment, mode)))
+	return plain_make(vm, .Plain_Date_Time, time_carry(t.date, time_round(t.time, unit, increment, mode)))
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.plaindatetime.prototype.equals
@@ -167,7 +168,7 @@ to_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 	options_check(vm, options) or_return
 	calendar := option_calendar(vm, options) or_return
 	time, shown := shown_read(vm, options, t.time) or_return
-	t = carry(t.date, time)
+	t = time_carry(t.date, time)
 	date_time_check(vm, t) or_return
 	b := builder(vm)
 	put_date_time(&b, t, shown)
@@ -183,4 +184,14 @@ to_json :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 	b := builder(vm)
 	put_date_time(&b, t, DIGITS_AUTO)
 	return builder_done(&b)
+}
+
+// https://tc39.es/proposal-temporal/#sec-temporal.plaindatetime.prototype.tozoneddatetime
+@(private="file")
+to_zoned_one :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	t := this_plain(vm, this, .Plain_Date_Time) or_return
+	zone := to_zone(vm, arg(args, 0)) or_return
+	option_disambiguation(vm, arg(args, 1)) or_return
+	ns := zone_ns(vm, zone, t) or_return
+	return zoned_new(vm, ns, zone)
 }

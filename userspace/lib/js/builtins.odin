@@ -162,7 +162,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	f.proto = vm.protos[.Object]
 	vm.protos[.Function] = f
 	for &p, which in vm.protos {
-		if p == nil && (which < .Buffer || which > .Plain_Month_Day) {
+		if p == nil && (which < .Buffer || which > .Zoned_Date_Time) {
 			above := vm.protos[.Error] if which > .Error else vm.protos[.Object]
 			#partial switch which { // four are what they are for: an empty array, "", 0 and false
 			case .Array: p = object_new(vm, Array, .Array, above)

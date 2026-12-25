@@ -150,7 +150,7 @@ Proto :: enum u8 {
 	Async_Generator_Function,
 	Url,
 	Url_Params,
-	Buffer, // From here to Plain_Month_Day they are made when they are needed: up to Big_Uint64_Array by buffers_ready.
+	Buffer, // From here to Zoned_Date_Time they are made when they are needed: up to Big_Uint64_Array by buffers_ready.
 	Data_View,
 	Text_Encoder,
 	Text_Decoder,
@@ -168,13 +168,14 @@ Proto :: enum u8 {
 	Big_Int64_Array,
 	Big_Uint64_Array,
 	Shared_Buffer, // made by shared_make_all
-	Duration, // made by temporal_make, up to Plain_Month_Day
+	Duration, // made by temporal_make, up to Zoned_Date_Time
 	Instant,
 	Plain_Date, // these in the order of Kind
 	Plain_Time,
 	Plain_Date_Time,
 	Plain_Year_Month,
 	Plain_Month_Day,
+	Zoned_Date_Time,
 	Error,
 	Type_Error,
 	Range_Error,

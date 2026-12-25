@@ -407,6 +407,9 @@ zone_named :: proc "contextless" (vm: ^VM, name: string) -> (zone: Zone, ok: boo
 // https://tc39.es/proposal-temporal/#sec-temporal-totemporaltimezoneidentifier
 @(private)
 to_zone :: proc "contextless" (vm: ^VM, v: Value) -> (zone: Zone, ok: bool) {
+	if is_object(v) && as_object(v).kind == .Zoned_Date_Time {
+		return (^Zoned)(as_object(v)).zone, true
+	}
 	if !is_string(v) {
 		return .None, throw_type(vm, "The time zone is not a string")
 	}
@@ -565,6 +568,23 @@ put_calendar :: proc "contextless" (b: ^Builder, shown: Calendar_Shown) {
 put_offset :: proc "contextless" (b: ^Builder, offset: i64) {
 	put_unit(b, '-' if offset < 0 else '+')
 	put_time(b, abs(offset), DIGITS_MINUTE)
+}
+
+// UTC, or an offset
+@(private)
+put_zone :: proc "contextless" (b: ^Builder, zone: Zone) {
+	if zone == .Utc {
+		put_text(b, "UTC")
+	} else {
+		put_offset(b, zone_offset(zone))
+	}
+}
+
+@(private)
+zone_text :: proc "contextless" (vm: ^VM, zone: Zone) -> (text: Value, ok: bool) {
+	b := builder(vm)
+	put_zone(&b, zone)
+	return builder_done(&b)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-temporaldurationtostring

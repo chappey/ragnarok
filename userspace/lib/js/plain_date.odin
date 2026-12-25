@@ -15,6 +15,7 @@ METHODS := [?]Method {
 	{"toPlainMonthDay", to_month_day, 0},
 	{"toPlainYearMonth", to_year_month, 0},
 	{"toString", to_text, 0},
+	{"toZonedDateTime", to_zoned_one, 1},
 	{"until", until, 1},
 	{"valueOf", temporal_value_of, 0},
 	{"with", with, 1},
@@ -162,4 +163,29 @@ to_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 to_json :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	t := this_plain(vm, this, .Plain_Date) or_return
 	return text_of(vm, t.date, .Auto)
+}
+
+// What it is given is the zone, or an object with that and a time.
+// https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.tozoneddatetime
+@(private="file")
+to_zoned_one :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	t := this_plain(vm, this, .Plain_Date) or_return
+	from, time := arg(args, 0), UNDEFINED
+	has_both: bool
+	if is_object(from) {
+		if v := field_get(vm, from, "timeZone") or_return; v != UNDEFINED {
+			from, has_both = v, true
+		}
+	}
+	zone := to_zone(vm, from) or_return
+	if has_both {
+		time = field_get(vm, arg(args, 0), "plainTime") or_return
+	}
+	if time != UNDEFINED {
+		other := to_plain(vm, time, .Plain_Time) or_return
+		t.time = other.time
+		date_time_check(vm, t) or_return
+	}
+	ns := zone_ns(vm, zone, t) or_return
+	return zoned_new(vm, ns, zone)
 }

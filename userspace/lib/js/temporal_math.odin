@@ -398,7 +398,7 @@ Offset_Use :: enum u8 {
 	Ignore,
 	Use,
 	Prefer, // if it is one that the zone has then
-	Check, // it has to be one
+	Check, // it has to be one, which is called reject
 	Check_Minutes, // the same, but rounded to minutes it fits too
 }
 

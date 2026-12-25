@@ -12,8 +12,9 @@ in temporal_math.odin, what is read and written as text in temporal_text.odin, a
 A type is read into plain numbers before anything else happens, so a script that runs in between, such as a getter among the
 options, can change nothing that is still needed. An exact time and a length of time are whole nanoseconds in an i128.
 
-There is one calendar, iso8601, so no object notes which one it has. A time zone is UTC or a fixed offset. The names of
-others need a table of rules, which the OS does not have.
+There is one calendar, iso8601, so no object notes which one it has. A time zone is UTC or a fixed offset. Others have a
+name, and need a table of what their clocks have shown. There is none yet, so a name is a RangeError: a wrong time would be
+worse.
 */
 
 @(private)
@@ -71,7 +72,7 @@ temporal_make :: proc "contextless" (vm: ^VM) -> (made: Value, ok: bool) {
 	}
 	o := plain_new(vm)
 	(o != nil) or_return
-	for which in Proto.Duration ..= Proto.Plain_Month_Day {
+	for which in Proto.Duration ..= Proto.Zoned_Date_Time {
 		vm.protos[which] = plain_new(vm)
 		(vm.protos[which] != nil) or_return
 	}
@@ -83,6 +84,7 @@ temporal_make :: proc "contextless" (vm: ^VM) -> (made: Value, ok: bool) {
 	plain_date_time_setup(vm, o) or_return
 	plain_year_month_setup(vm, o) or_return
 	plain_month_day_setup(vm, o) or_return
+	zoned_setup(vm, o) or_return
 	vm.names[.Temporal] = object_value(o)
 	return object_value(o), true
 }
@@ -146,6 +148,24 @@ option_overflow :: proc "contextless" (vm: ^VM, options: Value) -> (rejects: boo
 	options_check(vm, options) or_return
 	which := option_text(vm, options, "overflow", {"constrain", "reject"}, 0) or_return
 	return which == 1, true
+}
+
+// Which of two times is meant when the clocks go back, or none when they go forward. Here they never do, so it is only read.
+// https://tc39.es/proposal-temporal/#sec-temporal-gettemporaldisambiguationoption
+@(private)
+option_disambiguation :: proc "contextless" (vm: ^VM, options: Value) -> bool {
+	options_check(vm, options) or_return
+	option_text(vm, options, "disambiguation", {"compatible", "earlier", "later", "reject"}, 0) or_return
+	return true
+}
+
+// https://tc39.es/proposal-temporal/#sec-temporal-gettemporaloffsetoption
+@(private)
+option_offset :: proc "contextless" (vm: ^VM, options: Value, usual: Offset_Use) -> (how: Offset_Use, ok: bool) {
+	@(static, rodata)
+	NAMES := [?]string{"ignore", "use", "prefer", "reject"} // as in Offset_Use
+	which := option_text(vm, options, "offset", NAMES[:], int(usual)) or_return
+	return Offset_Use(which), true
 }
 
 @(private)
@@ -492,7 +512,7 @@ has_calendar :: proc "contextless" (v: Value) -> bool {
 		return false
 	}
 	#partial switch as_object(v).kind {
-	case .Plain_Date, .Plain_Date_Time, .Plain_Year_Month, .Plain_Month_Day: return true
+	case .Plain_Date, .Plain_Date_Time, .Plain_Year_Month, .Plain_Month_Day, .Zoned_Date_Time: return true
 	}
 	return false
 }
@@ -542,6 +562,12 @@ option_relative :: proc "contextless" (vm: ^VM, options: Value) -> (r: Relative,
 		return r, true
 	}
 	r.is_there = true
+	if is_object(v) && as_object(v).kind == .Zoned_Date_Time {
+		z := (^Zoned)(as_object(v))
+		r.zone, r.ns = z.zone, z.ns
+		r.date = zone_date_time(z.zone, z.ns).date
+		return r, true
+	}
 	if t, is_date := plain_as(v, .Plain_Date); is_date {
 		r.date = t.date
 		return r, true

@@ -21,6 +21,7 @@ INSTANT_METHODS := [?]Method {
 	{"toJSON", instant_to_json, 0},
 	{"toLocaleString", instant_to_json, 0},
 	{"toString", instant_to_string, 0},
+	{"toZonedDateTimeISO", instant_to_zoned, 1},
 	{"until", instant_until, 1},
 	{"valueOf", temporal_value_of, 0},
 }
@@ -80,6 +81,9 @@ instant_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 to_instant :: proc "contextless" (vm: ^VM, v: Value) -> (ns: i128, ok: bool) {
 	if is_object(v) && as_object(v).kind == .Instant {
 		return (^Instant)(as_object(v)).ns, true
+	}
+	if is_object(v) && as_object(v).kind == .Zoned_Date_Time {
+		return (^Zoned)(as_object(v)).ns, true
 	}
 	primitive := to_primitive(vm, v, .String) or_return
 	if !is_string(primitive) {
@@ -273,4 +277,12 @@ instant_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 instant_to_json :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	ns := this_instant(vm, this) or_return
 	return instant_text(vm, ns, .None, DIGITS_AUTO)
+}
+
+// https://tc39.es/proposal-temporal/#sec-temporal.instant.prototype.tozoneddatetimeiso
+@(private="file")
+instant_to_zoned :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	ns := this_instant(vm, this) or_return
+	zone := to_zone(vm, arg(args, 0)) or_return
+	return zoned_new(vm, ns, zone)
 }
