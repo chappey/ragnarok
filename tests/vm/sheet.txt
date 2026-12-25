@@ -106,3 +106,11 @@ says 7,
 key control+o
 wait still
 shows yule_feast.sheet
+key q
+wait ended sheet
+# A folder that is typed can be used as well.
+open sheet 1:/sheets
+wait still
+key j
+key enter
+wait window sheet-1.sheet
