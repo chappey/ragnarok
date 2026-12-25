@@ -32,6 +32,7 @@ Pane :: struct {
 	names:      ipc.Names,
 	count:      int,
 	more:       bool, // there are entries that found no room
+	error:      ipc.Fs_Error, // why it could not be read, or not all of it, until it is read again
 	order:      [ENTRIES_MOST]u16, // the entries in the order of the list
 	shown:      [ENTRIES_MOST]u16, // those of them that pass the filter
 	list:       ui.List, // of `shown`
@@ -129,13 +130,10 @@ given_read :: proc "contextless" () {
 }
 #assert(app.FOLDERS_MOST <= ENTRIES_MOST && ENTRIES_MOST <= ipc.NAMES_MOST)
 
-entries_read :: proc "contextless" () {
+entries_read :: proc "contextless" () -> ipc.Fs_Error {
 	folder := &app.g_folders[g.at]
 	g.seen = ipc.fs_watch(&folder.files)
-	if error := ipc.fs_call(&folder.files, .Open, path_now()); error != .None {
-		message_set("Cannot read the folder: ", ipc.fs_error_text(error))
-		return
-	}
+	ipc.fs_call(&folder.files, .Open, path_now()) or_return
 	if g.path_count == 0 {
 		g_given_files[g.at] = !folder.channel.is_directory
 	}
@@ -147,20 +145,15 @@ entries_read :: proc "contextless" () {
 		}
 		g.entries[0] = {name = ipc.names_add(&g.names, root[start:]), size = folder.channel.size, modified = folder.channel.modified}
 		g.count = 1
-		return
+		return .None
 	}
 	for {
-		error := ipc.fs_call(&folder.files, .Next)
-		if error == .Not_Found { // the end of the listing
-			return
-		}
-		if error != .None {
-			message_set("Cannot read the folder: ", ipc.fs_error_text(error))
-			return
+		if error := ipc.fs_call(&folder.files, .Next); error != .None {
+			return .None if error == .Not_Found else error // that is the end of the listing
 		}
 		if g.count == ENTRIES_MOST {
 			g.more = true
-			return
+			return .None
 		}
 		channel := folder.channel
 		if g.path_count == 0 && folder.root_count == 0 && string(channel.name[:min(channel.name_count, NAME_MOST)]) == TRASH {
@@ -184,14 +177,14 @@ folder_read :: proc "contextless" (pick: string, place := 0) {
 	g_choose.moved = false
 	g.count = 0
 	ipc.names_clear(&g.names)
-	g.more = false
+	g.more, g.error = false, .None
 	if g.at == TOP {
 		given_read()
 		for at in 0 ..< app.g_folder_count {
 			room_read(at)
 		}
 	} else {
-		entries_read()
+		g.error = entries_read()
 		room_read(g.at)
 	}
 	entries_order()

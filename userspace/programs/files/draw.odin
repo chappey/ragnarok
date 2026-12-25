@@ -179,7 +179,7 @@ pane_draw :: proc "contextless" (area: draw.Rect, active: bool) -> (click: ui.Cl
 	} else if trash_shown() {
 		ui.label(&g_ui, title, "Trash", color)
 	} else {
-		if title.w >= ui.columns(&g_ui, 40) {
+		if title.w >= ui.columns(&g_ui, 40) && g.error == .None {
 			count: ui.Phrase
 			number := g.list.count if g_choose.on else g.count // some may not be what is asked for
 			ui.phrase_number(&count, u64(number))
@@ -193,8 +193,15 @@ pane_draw :: proc "contextless" (area: draw.Rect, active: bool) -> (click: ui.Cl
 		archive_draw(&area)
 		return
 	}
+	note := draw.Rect{area.x, area.y + area.h / 3, area.w, ui.line_height(&g_ui)}
+	if g.error != .None && g.count == 0 { // an empty list would look like an empty folder
+		text: ui.Phrase
+		ui.phrase_add(&text, "Cannot read it: ", ipc.fs_error_text(g.error))
+		ui.label(&g_ui, note, ui.phrase_text(&text), theme.ERR, .Center)
+		return
+	}
 	if g_choose.on && g.list.count == 0 && g.count > 0 && g.filter.count == 0 {
-		ui.label(&g_ui, {area.x, area.y + area.h / 3, area.w, ui.line_height(&g_ui)}, "No such files here: a shows all", theme.MUTED_HI, .Center)
+		ui.label(&g_ui, note, "No such files here: a shows all", theme.MUTED_HI, .Center)
 		return
 	}
 	if !tiled() {
@@ -331,6 +338,12 @@ list_status_draw :: proc "contextless" (r: draw.Rect) {
 	}
 	if g_split && g.filter.count == 0 && rest.w > ui.columns(&g_ui, 56) {
 		ui.label(&g_ui, draw.split_right(&rest, ui.columns(&g_ui, 34)), "Tab other  c copy there  m move", theme.MUTED_HI, .Right)
+	}
+	if g.error != .None {
+		ui.label_next(&g_ui, &rest, "Not all could be read  " if g.count > 0 else "It could not be read  Ctrl+R tries again", theme.ERR)
+		if g.count == 0 {
+			return
+		}
 	}
 	ui.phrase_number(&place, u64(g.list.picked + 1 if g.list.count > 0 else 0))
 	ui.phrase_add(&place, "/")
