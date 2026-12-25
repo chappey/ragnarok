@@ -258,9 +258,16 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 	mark_block(vm, o.proto)
 	mark_table(vm, &o.table)
 	#partial switch h.kind {
-	case .Array, .Arguments:
+	case .Array:
 		a := (^Array)(h)
 		mark_values(vm, a.items, a.count)
+	case .Arguments:
+		a := (^Arguments)(h)
+		mark_values(vm, a.items, a.count)
+		mark_raw(a.cells)
+		for i in 0 ..< a.mapped {
+			mark_block(vm, a.cells[i])
+		}
 	case .Function:
 		f := (^Function)(h)
 		mark_block(vm, f.code)

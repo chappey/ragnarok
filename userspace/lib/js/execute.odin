@@ -156,18 +156,15 @@ frame_push :: proc "contextless" (vm: ^VM, f: ^Function, count: int, new_target:
 	}
 	burn(vm, 1) or_return
 	params := int(code.params)
-	rest, all: ^Array
+	rest: ^Array
+	all: ^Arguments
 	if .Has_Rest in code.traits {
 		rest = array_of(vm, ..vm.stack[base + min(params, count):base + count])
 		(rest != nil) or_return
 	}
-	// https://262.ecma-international.org/11.0/#sec-arguments-exotic-objects
-	if .Has_Arguments in code.traits { // but never tied to the parameters
-		all = array_of(vm, ..vm.stack[base:base + count])
+	if .Has_Arguments in code.traits {
+		all = arguments_new(vm, f, base, count)
 		(all != nil) or_return
-		all.kind = .Arguments
-		all.proto = vm.protos[.Object]
-		(entry_add(vm, all, vm.names[.Iterator], vm.names[.Array_Values], HIDDEN) != nil) or_return
 	}
 	for i in base + min(count, params) ..< base + int(code.slots) {
 		vm.stack[i] = UNDEFINED
@@ -186,7 +183,7 @@ frame_push :: proc "contextless" (vm: ^VM, f: ^Function, count: int, new_target:
 
 // -- Cells --
 
-@(private="file")
+@(private)
 cell_for :: proc "contextless" (vm: ^VM, at: ^Value) -> ^Cell {
 	before: ^Cell
 	open := vm.open_cells

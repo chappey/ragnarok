@@ -129,6 +129,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	getter_add(vm, vm.protos[.Object], "__proto__", proto_get, proto_set) or_return
 	class_add(vm, "Function", function_make, 1, .Function, FUNCTION_METHODS[:]) or_return
 	class_add(vm, "Boolean", boolean_make, 1, .Boolean, BOOLEAN_METHODS[:]) or_return
+	poison_setup(vm) or_return
 	errors_setup(vm) or_return
 	symbol_setup(vm) or_return
 	array_setup(vm) or_return
@@ -499,8 +500,11 @@ close_object :: proc "contextless" (vm: ^VM, v: Value, frozen: bool) -> bool {
 	if o.kind == .Function {
 		function_fields(vm, (^Function)(o)) or_return
 	}
+	if o.kind == .Arguments {
+		arguments_spill(vm, (^Arguments)(o)) or_return
+	}
 	o.flags += {.Closed}
-	if frozen && is_array_like(o) {
+	if frozen && o.kind == .Array {
 		o.flags += {.Frozen}
 	}
 	for i in 0 ..< o.table.count {
@@ -510,6 +514,10 @@ close_object :: proc "contextless" (vm: ^VM, v: Value, frozen: bool) -> bool {
 		}
 		entry.flags -= {.Configurable}
 		if frozen {
+			if cell := argument_cell(o, entry.key); cell != nil {
+				entry.value = cell.at^
+				argument_untie(o, entry.key)
+			}
 			entry.flags -= {.Writable}
 		}
 	}
@@ -536,7 +544,10 @@ is_closed :: proc "contextless" (v: Value, frozen: bool) -> bool {
 	if .Closed not_in o.flags {
 		return false
 	}
-	if is_array_like(o) && frozen && .Frozen not_in o.flags && (^Array)(o).count > 0 {
+	if o.kind == .Array && frozen && .Frozen not_in o.flags && (^Array)(o).count > 0 {
+		return false
+	}
+	if o.kind == .Arguments && (^Array)(o).count > 0 {
 		return false
 	}
 	for i in 0 ..< o.table.count {

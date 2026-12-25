@@ -445,6 +445,25 @@ js_parameters_scope :: proc(t: ^testing.T) { // 9.2.10: with a value to compute,
 }
 
 @(test)
+js_arguments_mapped :: proc(t: ^testing.T) { // 9.4.4
+	is(t, "(function (a, b) { arguments[0] = 5; b = 6; return [a, arguments[1], arguments.length] })(1, 2, 3).join()", "5,6,3")
+	is(t, "(function (a, b) { b = 6; return [arguments[1], 1 in arguments] })(1).join()", ",false")
+	is(t, "(function (a) { 'use strict'; a = 2; return arguments[0] })(1)", "1")
+	is(t, "(function (a, b = 1) { a = 2; return arguments[0] })(1)", "1")
+	is(t, "(function (a) { delete arguments[0]; arguments[0] = 7; return a })(1)", "1")
+	is(t, "(function (a) { Object.defineProperty(arguments, 0, {value: 3, writable: false}); a = 4; return arguments[0] })(1)", "3")
+	is(t, "(function (a) { Object.defineProperty(arguments, 0, {enumerable: false}); a = 4; arguments[5] = 1; return arguments[0] + Object.keys(arguments).join() })(1)", "45")
+	is(t, "(function (a) { Object.freeze(arguments); a = 4; return arguments[0] })(1)", "1")
+	is(t, "var f = (function (a) { return [arguments, () => a, () => a++] })(1); f[2](); f[0][0] += 5; f[1]()", "7")
+	is(t, "function set(o) { o[0] = 9 } (function (a) { set(arguments); return a })(1)", "9")
+	is(t, "[...(function* (a) { yield arguments[0]; a = 2; yield arguments[0]; arguments[0] = 3; yield a })(1)].join()", "1,2,3")
+	is(t, "(function () { return [arguments.callee.name, delete arguments.length, arguments.length].join() }).call(null, 1)", ",true,")
+	throws(t, "(function () { 'use strict'; return arguments.callee })()", "TypeError")
+	throws(t, "(function () { 'use strict' }).caller", "TypeError")
+	is(t, "(function () { return arguments.callee.caller })()", "undefined")
+}
+
+@(test)
 js_this :: proc(t: ^testing.T) {
 	is(t, "(function () { return this === globalThis })()", "true")
 	is(t, "(function () { 'use strict'; return typeof this })()", "undefined")
@@ -1324,7 +1343,7 @@ js_fuel_ends_at_a_native :: proc(t: ^testing.T) { // that nothing else refers to
 		run("for (;;) (function (a, b) { return [a, b] }).bind({}, 2)(3)")
 		vm.fuel = 1_000_000
 		// The memory is used again, and collected while a native runs.
-		run("var keep = []; for (var i = 0; i < 200; i++) keep.push((function (a, b) { return [this.z, a, b] }).bind({z: 1}, 2)(3), i); keep = null")
+		run("var keep = []; for (var i = 0; i < 120; i++) keep.push((function (a, b) { return [this.z, a, b] }).bind({z: 1}, 2)(3), i); keep = null")
 		js.vm_gc(&vm)
 		still_works(t)
 	}

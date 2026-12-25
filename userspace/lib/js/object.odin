@@ -113,7 +113,18 @@ Found :: struct {
 @(private)
 find_own :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> (found: Found, ok: bool) {
 	#partial switch o.kind {
-	case .Array, .Arguments:
+	case .Arguments:
+		// Behind them are none, but those that have moved to the table.
+		a := (^Arguments)(o)
+		cell := argument_cell(o, key)
+		if is_int(key) && u32(as_int(key)) < a.count && a.items[as_int(key)] != HOLE {
+			return {cell.at^ if cell != nil else a.items[as_int(key)], PLAIN, nil}, true
+		}
+		if cell != nil {
+			entry := table_find(&o.table, key)
+			return {cell.at^, entry.flags if entry != nil else {}, entry}, entry != nil
+		}
+	case .Array:
 		a := (^Array)(o)
 		if is_int(key) {
 			index := u32(as_int(key))
@@ -311,6 +322,9 @@ set_from :: proc "contextless" (vm: ^VM, from: ^Object, this, key, value: Value,
 	if o == from && is_array_like(o) && is_int(key) {
 		if a := (^Array)(o); u32(as_int(key)) < a.count && .Frozen not_in a.flags && a.items[as_int(key)] != HOLE {
 			a.items[as_int(key)] = value
+			if cell := argument_cell(o, key); cell != nil {
+				cell.at^ = value
+			}
 			return true
 		}
 	}
@@ -330,20 +344,22 @@ set_from :: proc "contextless" (vm: ^VM, from: ^Object, this, key, value: Value,
 		if .Writable not_in found.flags {
 			return !strict || throw_type(vm, "Cannot assign to read only property '%s' of object", key_text(key, buffer[:]))
 		}
-		if found.entry != nil && o == from {
-			found.entry.value = value
-			return true
-		}
 		if o != from {
 			found, has = find_own(vm, o, key)
-			if has && found.entry != nil {
-				found.entry.value = value
-				return true
+		}
+		if has && found.entry != nil {
+			found.entry.value = value
+			if cell := argument_cell(o, key); cell != nil {
+				cell.at^ = value
 			}
+			return true
 		}
 	}
-	if is_array_like(o) && (is_int(key) || key == vm.names[.Length]) {
+	if o.kind == .Array && (is_int(key) || key == vm.names[.Length]) {
 		return array_set(vm, (^Array)(o), key, value, strict)
+	}
+	if o.kind == .Arguments && is_int(key) {
+		return define(vm, o, key, value)
 	}
 	if .Closed in o.flags {
 		return !strict || throw_type(vm, "Cannot add property %s, object is not extensible", key_text(key, buffer[:]))
@@ -395,7 +411,10 @@ https://262.ecma-international.org/11.0/#sec-validateandapplypropertydescriptor
 */
 define :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags := PLAIN) -> bool {
 	buffer: [64]u8
-	if is_array_like(o) && (is_int(key) || key == vm.names[.Length]) {
+	if o.kind == .Arguments && is_int(key) {
+		arguments_spill(vm, (^Arguments)(o)) or_return
+	}
+	if o.kind == .Array && (is_int(key) || key == vm.names[.Length]) {
 		if .Accessor in flags {
 			return throw_type(vm, "Cannot define an accessor for the array item %s", key_text(key, buffer[:]))
 		}
@@ -412,6 +431,15 @@ define :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags := P
 			return throw_type(vm, "Cannot redefine property: %s", key_text(key, buffer[:]))
 		}
 		found.entry.value, found.entry.flags = value, flags
+		// https://262.ecma-international.org/11.0/#sec-arguments-exotic-objects-defineownproperty-p-desc
+		if cell := argument_cell(o, key); cell != nil {
+			if .Accessor not_in flags {
+				cell.at^ = value
+			}
+			if .Writable not_in flags {
+				argument_untie(o, key)
+			}
+		}
 		return true
 	}
 	if .Closed in o.flags {
@@ -448,6 +476,7 @@ delete_key :: proc "contextless" (vm: ^VM, o: ^Object, key: Value, strict: bool)
 		buffer: [64]u8
 		return false, !strict || throw_type(vm, "Cannot delete property '%s' of object", key_text(key, buffer[:]))
 	}
+	argument_untie(o, key)
 	if found.entry != nil {
 		table_remove(&o.table, found.entry)
 	} else {
@@ -511,7 +540,7 @@ own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false
 				vm.temps_count = mark
 			}
 		}
-		if what == .All_Strings && (is_array_like(o) || o.kind == .Wrapper) {
+		if what == .All_Strings && (o.kind == .Array || o.kind == .Wrapper) {
 			if _, has := find_own(vm, o, vm.names[.Length]); has {
 				array_push(vm, list, vm.names[.Length]) or_return
 			}

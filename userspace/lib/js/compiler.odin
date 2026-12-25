@@ -230,6 +230,9 @@ Unit :: struct {
 	slot, slots: int,
 	depth, stack: int,
 	captured:   int, // how often an inner function took a variable of this one
+	params:     int, // so many slots at the start are parameters
+	written:    bool, // one of those may be, by this function or a closure
+	leaks:      bool, // `arguments` gets somewhere where it could be written to
 	control:    ^Control,
 	labels:     ^Node, // in front of the statement that comes next
 	result:     int, // slot of the value of a script
@@ -619,6 +622,8 @@ capture :: proc "contextless" (u: ^Unit, name: Value, end: int) -> (index: int, 
 	if l != nil {
 		c.index = l.slot
 		u.parent.captured += 1
+		u.parent.written |= int(l.slot) < u.parent.params
+		u.parent.leaks |= name == u.c.vm.names[.Arguments]
 	} else {
 		index, l = capture(u.parent, name, u.parent.locals)
 		if l == nil {
@@ -640,8 +645,11 @@ load :: proc "contextless" (u: ^Unit, name: Value, maybe := false) {
 	place := resolve(u, name)
 	switch place.found {
 	case .Global: emit_name(u, .Get_Global_Maybe if maybe else .Get_Global, name)
-	case .Local:  emit_checked(u, .Get_Local, .Get_Local_Checked, place, name)
-	case .Cell:   emit_checked(u, .Get_Cell, .Get_Cell_Checked, place, name)
+	case .Local:
+		u.leaks |= name == u.c.vm.names[.Arguments]
+		emit_checked(u, .Get_Local, .Get_Local_Checked, place, name)
+	case .Cell:
+		emit_checked(u, .Get_Cell, .Get_Cell_Checked, place, name)
 	}
 }
 
@@ -682,6 +690,7 @@ store :: proc "contextless" (u: ^Unit, name: Value, begins, pops: bool) {
 		}
 		emit_name(u, .Set_Global, name)
 	case .Local:
+		u.written |= place.index < u.params
 		if pops && !place.checked {
 			emit(u, .Put_Local, place.index)
 			return
@@ -743,6 +752,9 @@ function_compile :: proc "contextless" (c: ^Compiler, parent: ^Unit, node: ^Node
 	code.lines = finish(&u, &u.lines)
 	raw_free(c.vm, u.exits.items)
 	raw_free(c.vm, u.gaps.items)
+	if code.traits & {.Has_Arguments, .Simple_Parameters, .Strict} == {.Has_Arguments, .Simple_Parameters} && (u.written || u.leaks) {
+		code.traits += {.Maps_Arguments}
+	}
 	code.slots, code.stack = u32(u.slots), u32(u.stack)
 	return nil if c.p.failed else code
 }
@@ -783,6 +795,13 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 		code.arity += 0 if has_defaults else 1
 	}
 	slot_new(u, int(code.params))
+	u.params = int(code.params)
+	code.traits += {.Simple_Parameters}
+	for param := node.a; param != nil; param = param.next {
+		if param.kind != .Name {
+			code.traits -= {.Simple_Parameters}
+		}
+	}
 	if .Has_Rest in code.traits {
 		code.rest_slot = u32(slot_new(u))
 	}
@@ -1862,6 +1881,7 @@ word_land :: proc "contextless" (u: ^Unit, at: int) {
 discard :: proc "contextless" (u: ^Unit, n: ^Node) {
 	if n.kind == .Update && n.a.kind == .Name {
 		if place := resolve(u, n.a.value); place.found == .Local && !place.checked && (place.kind == .Var || place.kind == .Let) {
+			u.written |= place.index < u.params
 			emit(u, .Increment_Local if n.token == .Plus_Plus else .Decrement_Local, place.index)
 			return
 		}
@@ -1904,7 +1924,13 @@ chain_emit :: proc "contextless" (u: ^Unit, n: ^Node, short: ^int = nil, last_ca
 	at := chain_begin(u, n)
 	is_method := at.kind == .Call && base_emit(u, at.a)
 	if at.kind != .Call {
+		// Reading an item of `arguments` changes nothing there, unless that is a function that is called with it as `this`.
+		leaks := u.leaks
 		expression(u, at.a)
+		is_called := at.next.kind == .Call if at != n else last_called
+		if at.a.kind == .Name && (at.kind == .Member || at.kind == .Index) && !is_called {
+			u.leaks = leaks
+		}
 	}
 	for !u.c.p.failed {
 		if .Optional in at.flags && short != nil {

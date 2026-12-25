@@ -61,11 +61,11 @@ Name :: enum u8 {
 	Static, Target, This, To_String, Value, Value_Of,
 	Undefined, Null, True, False, Boolean, Number, String, Symbol, Object, Function, // also what typeof says
 	Index, Input, Groups, Last_Index, Raw, Writable, Enumerable, Configurable, To_Json, Then, Resolve, Join, Exec, Flags, Size,
-	Has, Add, Private_Constructor, Throw,
+	Has, Add, Private_Constructor, Throw, Callee,
 	// Symbols
 	Iterator, Async_Iterator, To_Primitive, Has_Instance, To_String_Tag,
 	// Functions
-	Array_Values, Iterator_Next, Generator_Next, Promise_Class, Promise_Then, Regexp_Exec,
+	Array_Values, Poison, Iterator_Next, Generator_Next, Promise_Class, Promise_Then, Regexp_Exec,
 }
 
 @(private="file", rodata)
@@ -79,6 +79,7 @@ NAMES := #partial [Name]string {
 	.Index = "index", .Input = "input", .Groups = "groups", .Last_Index = "lastIndex", .Raw = "raw", .Writable = "writable",
 	.Enumerable = "enumerable", .Configurable = "configurable", .To_Json = "toJSON", .Then = "then", .Resolve = "resolve",
 	.Join = "join", .Exec = "exec", .Flags = "flags", .Size = "size", .Has = "has", .Add = "add", .Private_Constructor = "#constructor", .Throw = "throw",
+	.Callee = "callee",
 	.Iterator = "Symbol.iterator", .Async_Iterator = "Symbol.asyncIterator", .To_Primitive = "Symbol.toPrimitive", .Has_Instance = "Symbol.hasInstance",
 	.To_String_Tag = "Symbol.toStringTag",
 }

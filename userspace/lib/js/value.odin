@@ -262,13 +262,20 @@ Object :: struct {
 	table:        Table,
 }
 
-// Arguments is one too. Items from `count` up to `length` are not there.
+// Items from `count` up to `length` are not there.
 Array :: struct {
 	using object: Object,
 	items:        [^]Value,
 	count:        u32,
 	capacity:     u32,
 	length:       u32,
+}
+
+// arguments.odin
+Arguments :: struct {
+	using array: Array,
+	cells:       [^]^Cell, // of the parameters that the first items are tied to, each of them or nil
+	mapped:      u32, // so many
 }
 
 /*
@@ -416,6 +423,8 @@ Code_Flag :: enum u8 {
 	Has_Initializer, // a constructor of a class with fields, which runs that for each new object
 	Generator,
 	Async,
+	Simple_Parameters, // each is only a name
+	Maps_Arguments, // `arguments` is tied to them
 }
 
 Code :: struct {
