@@ -1254,7 +1254,7 @@ is_plain :: proc "contextless" (n: ^Node) -> bool {
 	return false
 }
 
-@(private="file")
+@(private)
 target_has :: proc "contextless" (target: ^Node, name: Value) -> bool {
 	#partial switch target.kind {
 	case .Name: return target.value == name
@@ -1301,8 +1301,14 @@ is_free :: proc "contextless" (u: ^Unit, name: Value) -> bool {
 
 @(private="file")
 is_lexical_name :: proc "contextless" (u: ^Unit, name: Value) -> bool {
-	for n := u.node.b; n != nil && !u.c.p.failed; n = n.next {
-		if n.kind == .Class && n.value == name {
+	return !u.c.p.failed && declares(u.node.b, name, false)
+}
+
+// Whether one of the statements is a let, const or class of this name, or a function if those of a block count
+@(private)
+declares :: proc "contextless" (statements: ^Node, name: Value, functions: bool) -> bool {
+	for n := statements; n != nil; n = n.next {
+		if (n.kind == .Class || n.kind == .Function && functions) && .Statement in n.flags && n.value == name {
 			return true
 		}
 		if n.kind == .Declare && n.token != .Var {
@@ -1324,13 +1330,11 @@ hoisted_emit :: proc "contextless" (u: ^Unit, name: Value) {
 	}
 	for i := u.c.locals.count - 1; i >= u.locals; i -= 1 {
 		l := u.c.locals.items[i]
-		if l.name != name || l.is_in == .Block {
+		if l.name != name || l.is_in == .Block || l.kind != .Var { // It can only have the name of what is caught around it.
 			continue
 		}
-		if l.kind == .Var {
-			load(u, name)
-			emit(u, .Put_Local, int(l.slot))
-		}
+		load(u, name)
+		emit(u, .Put_Local, int(l.slot))
 		return
 	}
 	if .Program in u.node.traits {

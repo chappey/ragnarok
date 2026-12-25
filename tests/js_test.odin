@@ -240,6 +240,19 @@ js_dead_zone :: proc(t: ^testing.T) {
 js_hoisting :: proc(t: ^testing.T) {
 	is(t, "typeof f + typeof v + f(); function f() { return 1 } var v = 1", "functionundefined1")
 	is(t, "var r = typeof g; { function g() {} } r + typeof g", "undefinedfunction") // B.3.3
+	// Only if a `var` in its place would be no mistake
+	for around in ([]string{
+		"{ { function g() {} } let g }", "{ class g {} { { function g() {} } } }", "for (let g of [1]) { function g() {} }",
+		"for (let {g} = {}; ; ) { { function g() {} } break }", "for (const g in {a: 1}) switch (1) { case 1: function g() {} }",
+		"switch (1) { case 1: { function g() {} } default: let g }", "try { throw {} } catch ({g}) { { function g() {} } }",
+		"{ let g; if (1) function g() {} }",
+	}) {
+		is(t, strings.concatenate({around, " typeof g"}, context.temp_allocator), "undefined")
+		is(t, strings.concatenate({"(function () { ", around, " return typeof g })()"}, context.temp_allocator), "undefined")
+	}
+	is(t, "try { throw 1 } catch (g) { { function g() {} } } typeof g", "function")
+	is(t, "{ { function g() {} } let h } typeof g", "function")
+	is(t, "{ function g() { return 1 } { function g() { return 2 } } } g()", "1")
 	is(t, "function f() { return 1 } function f() { return 2 } f()", "2")
 }
 

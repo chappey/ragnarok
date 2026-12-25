@@ -367,14 +367,15 @@ statement_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 @(private="file")
 block_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	block := node_new(p, .Block)
+	before := p.function.c
 	expect(p, .Open_Brace)
 	statements: List
 	for p.token != .Close_Brace && !p.failed {
-		node := statement_parse(p)
-		hoist(p, node)
-		list_add(&statements, node)
+		list_add(&statements, statement_parse(p))
 	}
 	expect(p, .Close_Brace)
+	hoists_drop(p, before, statements.first)
+	hoist_all(p, statements.first)
 	block.a = statements.first
 	return block
 }
@@ -392,9 +393,48 @@ hoist :: proc "contextless" (p: ^Parser, node: ^Node) {
 	if p.failed {
 		return
 	}
-	name.flags = {.Hoisted}
+	name.flags, name.a = {.Hoisted}, node
 	name.next = p.function.c
 	p.function.c = name
+}
+
+@(private="file")
+hoist_all :: proc "contextless" (p: ^Parser, statements: ^Node) {
+	for node := statements; node != nil && !p.strict; node = node.next {
+		hoist(p, node)
+	}
+}
+
+/*
+But only if a `var` in its place would be no mistake, so not if a block around it declares the same name. This is for the
+functions that were read since `before`: what a block declares in its statements, or in `target` for the whole of it.
+https://262.ecma-international.org/11.0/#sec-web-compat-functiondeclarationinstantiation
+*/
+@(private="file")
+hoists_drop :: proc "contextless" (p: ^Parser, before, statements: ^Node, target: ^Node = nil) {
+	link := &p.function.c
+	if link^ == before || p.failed {
+		return
+	}
+	count := 1
+	for node := statements; node != nil; node = node.next {
+		count += 1
+	}
+	for link^ != before && link^ != nil {
+		name := link^
+		if .Hoisted in name.flags {
+			if !burn(p.vm, 1 + count >> 6) {
+				lexer_fail(p, "")
+				return
+			}
+			if declares(statements, name.value, true) || target != nil && target_has(target, name.value) {
+				name.a.flags -= {.Hoisted}
+				link^ = name.next
+				continue
+			}
+		}
+		link = &name.next
+	}
 }
 
 // What belongs to an `if`. A function there is as if it were in a block.
@@ -555,7 +595,11 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 				node.b = binding_parse(p)
 				expect(p, .Close_Paren)
 			}
+			before := p.function.c
 			node.c = block_parse(p)
+			if node.b != nil && node.b.kind != .Name { // A `var` may have the name of what is caught.
+				hoists_drop(p, before, nil, node.b)
+			}
 		}
 		if take(p, .Finally) {
 			node.d = block_parse(p)
@@ -618,6 +662,7 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 @(private="file")
 switch_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	node := node_new(p, .Switch)
+	before := p.function.c
 	next(p)
 	node.a = parens_parse(p)
 	expect(p, .Open_Brace)
@@ -637,14 +682,18 @@ switch_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		expect(p, .Colon)
 		statements: List
 		for p.token != .Case && p.token != .Default && p.token != .Close_Brace && !p.failed {
-			statement := statement_parse(p)
-			hoist(p, statement)
-			list_add(&statements, statement)
+			list_add(&statements, statement_parse(p))
 		}
 		clause.b = statements.first
 		list_add(&cases, clause)
 	}
 	expect(p, .Close_Brace)
+	for clause := cases.first; clause != nil; clause = clause.next {
+		hoists_drop(p, before, clause.b)
+	}
+	for clause := cases.first; clause != nil; clause = clause.next {
+		hoist_all(p, clause.b)
+	}
 	node.b = cases.first
 	return node
 }
@@ -756,7 +805,11 @@ for_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		}
 	}
 	expect(p, .Close_Paren)
+	before := p.function.c
 	node.d = body_statement_parse(p)
+	if node.a != nil && node.a.kind == .Declare && node.a.token != .Var {
+		hoists_drop(p, before, node.a)
+	}
 	return node
 }
 
