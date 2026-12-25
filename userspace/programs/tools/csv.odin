@@ -53,12 +53,15 @@ csv :: proc "contextless" () {
 	if list, given := long("cols"); given {
 		columns_read(list)
 	}
+	column, sorts := long("sort")
+	if sorts { // before the filter, which takes the first row away unless a column was named
+		c.back = len(column) > 1 && column[0] == '-'
+		c.sort_by = column_find(column[1 if c.back else 0:])
+	}
 	if rule, given := long("filter"); given {
 		rows_filter(rule)
 	}
-	if column, given := long("sort"); given {
-		c.back = len(column) > 1 && column[0] == '-'
-		c.sort_by = column_find(column[1 if c.back else 0:])
+	if sorts {
 		dsa.sort(c.rows[1 if c.header else 0:], row_before)
 	}
 	if _, table := long("table"); table {
