@@ -18,6 +18,8 @@ PIPES_MOST :: INTERFACES_MOST + 1 // our choice: one an interface, and a hub's
 @(private)
 FAILURES_MOST :: 3 // our choice: reports lost in a row before we stop asking
 @(private)
+ROUNDS_MOST :: 5 // our choice: how often the ports are looked at in a row while some still change
+@(private)
 POLL_US :: u64(1_000_000) // our choice: how often a drive without a medium is asked again
 
 // What a device needs until it is unplugged, in one piece. Foundations 1.1
@@ -132,7 +134,10 @@ ports_changed :: proc "contextless" () {
 run :: proc "contextless" () -> ! {
 	thread.sleep_ms(DEBOUNCE_MS) // the reset of the controllers dropped every connection
 	for {
-		for ports_look() {}
+		again := true // a port with a loose contact changes without end, and the rest still needs us
+		for round := 0; again && round < ROUNDS_MOST; round += 1 {
+			again = ports_look()
+		}
 		waiting := false
 		for &d in g_devices {
 			if !d.used {
@@ -143,7 +148,8 @@ run :: proc "contextless" () -> ! {
 			}
 			waiting |= d.storage != nil && storage_poll(d.storage)
 		}
-		thread.wait(&g_changed, arch.tsc_us() + POLL_US if waiting else 0)
+		wait_us := u64(DEBOUNCE_MS * 1000) if again else POLL_US
+		thread.wait(&g_changed, arch.tsc_us() + wait_us if again || waiting else 0)
 	}
 }
 
