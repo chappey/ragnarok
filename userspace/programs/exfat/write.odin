@@ -1,5 +1,6 @@
 package exfat
 
+import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
 import "lib:time"
@@ -76,7 +77,7 @@ change_name :: proc "contextless" (name: string) -> ipc.Fs_Error {
 	n := &g_new
 	n.exists = false
 	ok: bool
-	if n.length, ok = name_utf16(name, &n.name); !ok || !name_allowed(name) {
+	if n.length, ok = fmt.utf16_put(name, n.name[:]); !ok || !name_allowed(name) {
 		return .Refused
 	}
 	units := n.name
@@ -162,8 +163,8 @@ path_leads :: proc "contextless" (to, path: string) -> (there, below: bool) #opt
 			return
 		}
 		one, other: [NAME_UNITS_MOST]u16
-		count, _ := name_utf16(x, &one)
-		length, _ := name_utf16(y, &other)
+		count, _ := fmt.utf16_put(x, one[:])
+		length, _ := fmt.utf16_put(y, other[:])
 		if count != length || name_upper(one[:count]) != name_upper(other[:length]) || one != other {
 			return
 		}

@@ -385,7 +385,7 @@ piece_set :: proc "contextless" (number: int) -> (set: [3 * ENTRY_BYTES]u8) {
 	piece := g_check.repair.pieces[number]
 	buffer: [NAME_ENTRY_UNITS]u8
 	n := &g_new
-	n.length, _ = name_utf16(fmt.bprintf(buffer[:], "piece-%i", number + 1), &n.name)
+	n.length, _ = fmt.utf16_put(fmt.bprintf(buffer[:], "piece-%i", number + 1), n.name[:])
 	upper := n.name
 	n.hash = name_upper(upper[:n.length])
 	made := set_make(ATTR_ARCHIVE)

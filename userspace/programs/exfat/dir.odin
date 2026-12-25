@@ -180,40 +180,19 @@ set_add :: proc "contextless" (set: ^Set, e: ^Entry, raw: []u8) -> bool {
 // The name as UTF-8, cut at a whole character if `into` is too small. What cannot be in a name, and
 // half of a surrogate pair, comes out as '?'.
 name_utf8 :: proc "contextless" (e: ^Entry, into: []u8) -> (count: int) {
-	for i := 0; i < e.length; i += 1 {
-		c := u32(e.units[i])
-		if c >= 0xD800 && c < 0xDC00 && i + 1 < e.length && e.units[i + 1] >= 0xDC00 && e.units[i + 1] <= 0xDFFF {
-			i += 1
-			c = 0x10000 + (c - 0xD800) << 10 + (u32(e.units[i]) - 0xDC00)
-		} else if c < 0x20 || c == '/' || (c >= 0xD800 && c <= 0xDFFF) {
+	for i := 0; i < e.length; {
+		c, taken := fmt.utf16_read(e.units[i:e.length])
+		i += taken
+		if c < 0x20 || c == '/' || (c >= 0xD800 && c <= 0xDFFF) {
 			c = '?'
 		}
-		character, length := fmt.utf8_put(rune(c))
+		character, length := fmt.utf8_put(c)
 		if count + length > len(into) {
 			break
 		}
 		count += copy(into[count:], character[:length])
 	}
 	return
-}
-
-// A name as UTF-16. False if it is too long for any entry.
-name_utf16 :: proc "contextless" (name: string, units: ^[NAME_UNITS_MOST]u16) -> (length: int, ok: bool) {
-	for r in name {
-		c := u32(r)
-		pair := [2]u16{u16(c), 0}
-		count := 1
-		if c >= 0x10000 {
-			c -= 0x10000
-			pair = {u16(0xD800 + c >> 10), u16(0xDC00 + c & 0x3FF)}
-			count = 2
-		}
-		if length + count > NAME_UNITS_MOST {
-			return
-		}
-		length += copy(units[length:], pair[:count])
-	}
-	return length, true
 }
 
 // Turns a name into upper case, as it is looked for, and returns the hash of that.
@@ -256,7 +235,7 @@ open :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	path := path
 	for name in ipc.path_next(&path) {
 		units: [NAME_UNITS_MOST]u16
-		length, ok := name_utf16(name, &units)
+		length, ok := fmt.utf16_put(name, units[:])
 		hash := name_upper(units[:length])
 		if !ok || !dir_find(&g_dir, units[:length], hash) {
 			return .Broken if g_dir.failed else .Not_Found
