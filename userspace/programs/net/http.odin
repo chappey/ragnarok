@@ -719,13 +719,8 @@ ring_grow :: proc "contextless" (_: rawptr, ring: []u8, bytes: int) -> []u8 {
 	if size < bytes || g_rings_bytes + size > RINGS_BYTES_MOST {
 		return nil
 	}
-	region, error := sys.region_new(u64(size / sys.PAGE_BYTES))
-	if error != .None {
-		return nil
-	}
-	defer sys.handle_close(region) // the mapping keeps it
-	at, wrong := sys.region_map(region, {.Read, .Write})
-	if wrong != .None {
+	at := pages_new(u64(size))
+	if at == nil {
 		return nil
 	}
 	more := ([^]u8)(at)[:size]

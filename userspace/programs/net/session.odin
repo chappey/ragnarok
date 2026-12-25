@@ -4,7 +4,6 @@ import "base:intrinsics"
 import "lib:fmt"
 import "lib:h2"
 import "lib:ipc"
-import "lib:sys"
 import "lib:url"
 
 /*
@@ -135,16 +134,10 @@ session_claim :: proc "contextless" (server: ^Server) -> ^Session {
 		return session_claim(server)
 	}
 	if row^ == nil {
-		region, error := sys.region_new((size_of(Session) + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES)
-		if error != .None {
+		row^ = (^Session)(pages_new(size_of(Session)))
+		if row^ == nil {
 			return nil
 		}
-		defer sys.handle_close(region) // the mapping keeps it
-		at, wrong := sys.region_map(region, {.Read, .Write})
-		if wrong != .None {
-			return nil
-		}
-		row^ = (^Session)(at)
 	}
 	s := row^
 	s.state, s.server, s.c, s.users, s.used, s.problem = .Opening, server^, nil, 0, false, ""

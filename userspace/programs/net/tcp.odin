@@ -99,13 +99,8 @@ connection_new :: proc "contextless" () -> (c: ^Connection, problem: string) {
 		return connection_new()
 	}
 	if c.buffers == nil {
-		region, error := sys.region_new(BLOCK * size_of(Buffers) / sys.PAGE_BYTES)
-		if error != .None {
-			return nil, "Not enough memory"
-		}
-		defer sys.handle_close(region) // the mapping keeps it
-		at, wrong := sys.region_map(region, {.Read, .Write})
-		if wrong != .None {
+		at := pages_new(BLOCK * size_of(Buffers))
+		if at == nil {
 			return nil, "Not enough memory"
 		}
 		first := (intrinsics.ptr_sub(c, &g_connections[0])) / BLOCK * BLOCK

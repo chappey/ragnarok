@@ -54,16 +54,10 @@ job_start :: proc "contextless" (client: ^Client, op: ipc.Net_Op) -> bool {
 			continue
 		}
 		if j == nil {
-			region, error := sys.region_new((size_of(Job) + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES)
-			if error != .None {
+			j = (^Job)(pages_new(size_of(Job)))
+			if j == nil {
 				return false
 			}
-			defer sys.handle_close(region) // the mapping keeps it
-			at, wrong := sys.region_map(region, {.Read, .Write})
-			if wrong != .None {
-				return false
-			}
-			j = (^Job)(at)
 		}
 		j.client, j.op, j.until, j.data_count, j.dropped, j.is_public, j.patience = client, op, 0, 0, false, false, 0
 		j.echo = {}
@@ -82,6 +76,17 @@ job_start :: proc "contextless" (client: ^Client, op: ipc.Net_Op) -> bool {
 		return true
 	}
 	return false
+}
+
+// Memory with zeros in it, or nil if there is none left. For what is large and few, as there is no heap.
+pages_new :: proc "contextless" (bytes: u64) -> rawptr {
+	region, error := sys.region_new((bytes + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES)
+	if error != .None {
+		return nil
+	}
+	defer sys.handle_close(region) // the mapping keeps it
+	at, wrong := sys.region_map(region, {.Read, .Write})
+	return at if wrong == .None else nil
 }
 
 jobs_busy :: proc "contextless" () -> bool {
