@@ -189,8 +189,12 @@ client_add :: proc "contextless" (m: ^ipc.Message) {
 			break
 		}
 		c = {channel = channel, id = m.id, region = m.region, peer = m.peer, limited = !bool(m.writable), raw = bool(m.raw), listens = bool(m.listens), routed = bool(m.routed), tunes = bool(m.tunes)}
-		if m.restored && intrinsics.atomic_load(&channel.turn) == .Requested { // it may be what ended us
-			respond(&c, .Failed, copy(channel.data[:], "The network service failed and was started again"))
+		if m.restored {
+			if intrinsics.atomic_load(&channel.turn) == .Requested { // it may be what ended us
+				respond(&c, .Failed, copy(channel.data[:], "The network service failed and was started again"))
+			} else {
+				client_notify(&c) // what it had open is gone, and it may wait for that
+			}
 		}
 		return
 	}

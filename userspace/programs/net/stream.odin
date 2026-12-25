@@ -209,7 +209,7 @@ streams_tell :: proc "contextless" () -> (due: u64) {
 	return
 }
 
-@(private="file")
+// Has it ask again.
 client_notify :: proc "contextless" (c: ^Client) {
 	intrinsics.atomic_add(&c.channel.news, 1)
 	sys.event_raise(c.peer)
