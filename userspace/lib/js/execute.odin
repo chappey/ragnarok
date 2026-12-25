@@ -1843,7 +1843,10 @@ iterator_close :: proc "contextless" (vm: ^VM, iterator: Value, after_throw := f
 	if error > .Thrown {
 		return false
 	}
+	temps := vm.temps_count
+	defer vm.temps_count = temps
 	keep(vm, exception)
+	keep(vm, iterator) // The loop has taken it out of its slot.
 	vm.exception, vm.error = UNDEFINED, .None
 	method, ok := get_name(vm, iterator, .Return)
 	if ok && !is_nullish(method) {
