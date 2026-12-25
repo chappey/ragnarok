@@ -3,7 +3,7 @@ package synth_app
 import "lib:app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:math"
+import "lib:studio"
 import "lib:synth"
 import "lib:theme"
 import "lib:ui"
@@ -12,21 +12,6 @@ import "lib:ui"
 From top to bottom: the sound and what it looks like, the sounds to choose from, how to play them, the loops, all that makes
 up the sound, and the piano.
 */
-
-// The parameters in groups, as they are shown
-Group :: struct {
-	title:  string,
-	params: []synth.Param,
-}
-
-@(rodata)
-g_groups := [?]Group {
-	{"Waves", {.Wave_A, .Wave_B, .Mix, .Tune, .Fine, .Width, .Bend, .Octave}},
-	{"Loudness", {.Attack, .Decay, .Sustain, .Release, .Volume, .Pan, .Solo, .Glide}},
-	{"Filter and tone", {.Filter, .Cutoff, .Resonance, .Sweep, .Follow, .Tone_Attack, .Tone_Decay, .Tone_Sustain}},
-	{"Movement and room", {.Drop, .Drop_Time, .Vibrato, .Vibrato_Rate, .Chorus, .Echo, .Room}},
-}
-GROUP_LINES :: 9 // of the longest, with its title
 
 g_piano: draw.Rect // where it was drawn last
 g_scroll: int // pixels of the middle that are above what is seen
@@ -94,7 +79,7 @@ middle_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 	tools_draw(c, &all)
 	loops_draw(c, &all)
 	app.g_meanwhile()
-	groups_draw(c, &all)
+	g_changed |= studio.knobs_draw(c, &all, &g_patches[g_slot])
 	app.g_meanwhile()
 	needed = all.y - top
 	c.surface, c.pointer, c.pressed_at = surface, pointer, pressed_at
@@ -102,19 +87,13 @@ middle_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 
 AWAY :: [2]int{-1 << 20, -1 << 20}
 
-// A button that has a border also while nobody points at it.
-key_button :: proc "contextless" (c: ^ui.Context, r: draw.Rect, text: string, on := false, color := theme.FG) -> bool {
-	draw.rounded_box(c.surface, r, theme.RADIUS, 1, theme.SURFACE, theme.BORDER)
-	return ui.button(c, r, text, on, color)
-}
-
 status_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	r := ui.status_bar(c, area)
 	switch {
-	case g_wav.runs:
+	case g_wav.wav.runs:
 		text: ui.Phrase
 		ui.phrase_add(&text, "Writing the WAV file: ")
-		ui.phrase_number(&text, u64(min(g_wav.at * 100 / max(g_wav.length, 1), 100)))
+		ui.phrase_number(&text, u64(min(g_wav.wav.at * 100 / max(g_wav.length, 1), 100)))
 		ui.phrase_add(&text, " %")
 		ui.label(c, r, ui.phrase_text(&text), theme.ACCENT)
 	case g_message.count > 0:
@@ -122,7 +101,7 @@ status_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	case:
 		text: ui.Phrase
 		ui.phrase_add(&text, "What you play is heard about ")
-		waits := AHEAD if song_runs() || !synth.is_silent(&g_synth) else 0
+		waits := studio.AHEAD if song_runs() || !synth.is_silent(&g_synth) else 0
 		ui.phrase_number(&text, u64((waits + ipc.MIX_FRAMES + ipc.CARD_FRAMES + synth.DELAY) * 100 / synth.RATE * 10))
 		ui.phrase_add(&text, " ms later")
 		ui.label(c, r, ui.phrase_text(&text), theme.MUTED)
@@ -155,62 +134,16 @@ sound_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		ui.label(c, left, "Shift holds the notes", theme.ACCENT if g_pedal else theme.MUTED)
 	}
 
-	middle := inner.y + inner.h / 2
-	draw.hline(c.surface, inner.x, middle, inner.w, theme.BORDER)
-	s := app.g_sound
-	if s == nil || synth.is_silent(&g_synth) || inner.w < 2 {
-		return
-	}
-	first := max(frame_heard() - synth.RATE / 10, 0)
-	at := first
-	for i in first ..< first + 1600 { // the picture stands still if it always begins where the wave rises
-		if s.frames[i % ipc.STREAM_FRAMES].x < 0 && s.frames[(i + 1) % ipc.STREAM_FRAMES].x >= 0 {
-			at = i
-			break
-		}
-	}
-	loudest := 6000 // our choice: what is softer than that looks so
-	for x in 0 ..< inner.w {
-		frame := s.frames[(at + x * 2) % ipc.STREAM_FRAMES]
-		loudest = max(loudest, abs(int(frame.x) + int(frame.y)))
-	}
-	clipped := draw.clipped(c.surface, inner)
-	last := middle
-	for x in 0 ..< inner.w {
-		frame := s.frames[(at + x * 2) % ipc.STREAM_FRAMES]
-		y := middle - (int(frame.x) + int(frame.y)) * (inner.h - 2) / (2 * loudest)
-		if x > 0 {
-			draw.line(clipped, {inner.x + x - 1, last}, {inner.x + x, y}, theme.ACCENT)
-		}
-		last = y
-	}
-}
-
-// Places things side by side in rows as wide as the area.
-Flow :: struct {
-	row, rest: draw.Rect,
-}
-
-flow_next :: proc "contextless" (c: ^ui.Context, f: ^Flow, area: ^draw.Rect, width: int) -> draw.Rect {
-	if f.row.w == 0 || f.rest.w < width {
-		if f.row.w != 0 {
-			draw.split_top(area, theme.GAP_IN)
-		}
-		f.row = draw.split_top(area, ui.line_height(c) + theme.GAP_IN)
-		f.rest = f.row
-	}
-	r := draw.split_left(&f.rest, width)
-	draw.split_left(&f.rest, theme.GAP_IN)
-	return r
+	studio.scope_draw(c.surface, inner, synth.is_silent(&g_synth))
 }
 
 patches_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	least := ui.columns(c, 16)
 	columns := clamp((area.w + theme.GAP_IN) / (least + theme.GAP_IN), 1, 7)
 	width := (area.w - (columns - 1) * theme.GAP_IN) / columns
-	f: Flow
+	f: studio.Flow
 	for &p, i in g_patches {
-		if key_button(c, flow_next(c, &f, area, width), synth.patch_name(&p), on = i == g_slot) {
+		if studio.key_button(c, studio.flow_next(c, &f, area, width), synth.patch_name(&p), on = i == g_slot) {
 			slot_set(i)
 		}
 	}
@@ -219,21 +152,21 @@ patches_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 
 // How the keys play
 tools_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
-	f: Flow
-	place :: proc "contextless" (c: ^ui.Context, f: ^Flow, area: ^draw.Rect, columns: int) -> draw.Rect {
-		return flow_next(c, f, area, ui.columns(c, columns))
+	f: studio.Flow
+	place :: proc "contextless" (c: ^ui.Context, f: ^studio.Flow, area: ^draw.Rect, columns: int) -> draw.Rect {
+		return studio.flow_next(c, f, area, ui.columns(c, columns))
 	}
 	record := [Recording]string{.Off = "Space: record a loop", .Waits = "Space: waiting...", .On = "Space: end the loop"}
-	if key_button(c, place(c, &f, area, 22), record[g_recording], g_recording != .Off) {
+	if studio.key_button(c, place(c, &f, area, 22), record[g_recording], g_recording != .Off) {
 		record_toggle()
 	}
-	if key_button(c, place(c, &f, area, 14), "`: metronome", g_metronome) {
+	if studio.key_button(c, place(c, &f, area, 14), "`: metronome", g_metronome) {
 		metronome_toggle()
 	}
-	if key_button(c, place(c, &f, area, 19), text_of("Tab: ", g_chord_names[g_chords]), g_chords != .Off) {
+	if studio.key_button(c, place(c, &f, area, 19), text_of("Tab: ", g_chord_names[g_chords]), g_chords != .Off) {
 		chords_step()
 	}
-	if key_button(c, place(c, &f, area, 23), text_of("Enter: ", g_arpeggio_names[g_arpeggio]), g_arpeggio != .Off) {
+	if studio.key_button(c, place(c, &f, area, 23), text_of("Enter: ", g_arpeggio_names[g_arpeggio]), g_arpeggio != .Off) {
 		arpeggio_toggle()
 	}
 	octave := place(c, &f, area, 21)
@@ -260,16 +193,16 @@ tools_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	if slide != .None && !fixed {
 		tempo_set(int(value) + TEMPO_LEAST)
 	}
-	files := flow_next(c, &f, area, 3 * ui.columns(c, 12) + 2 * theme.GAP_IN) // those stay together
-	if key_button(c, draw.split_left(&files, ui.columns(c, 12)), "Ctrl+O open") {
+	files := studio.flow_next(c, &f, area, 3 * ui.columns(c, 12) + 2 * theme.GAP_IN) // those stay together
+	if studio.key_button(c, draw.split_left(&files, ui.columns(c, 12)), "Ctrl+O open") {
 		ask(.Open)
 	}
 	draw.split_left(&files, theme.GAP_IN)
-	if key_button(c, draw.split_left(&files, ui.columns(c, 12)), "Ctrl+S save") {
+	if studio.key_button(c, draw.split_left(&files, ui.columns(c, 12)), "Ctrl+S save") {
 		song_save()
 	}
 	draw.split_left(&files, theme.GAP_IN)
-	if key_button(c, files, "Ctrl+E WAV") {
+	if studio.key_button(c, files, "Ctrl+E WAV") {
 		wav_begin()
 	}
 	draw.split_top(area, theme.GAP_OUT)
@@ -314,7 +247,7 @@ loops_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 			ui.label(c, row, ui.phrase_text(&text), theme.ERR)
 			continue
 		}
-		if key_button(c, draw.split_left(&row, ui.columns(c, 4)), string(digit[:]), !t.muted) {
+		if studio.key_button(c, draw.split_left(&row, ui.columns(c, 4)), string(digit[:]), !t.muted) {
 			track_mute(number)
 		}
 		draw.split_left(&row, theme.GAP_OUT)
@@ -356,83 +289,13 @@ loop_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, t: ^Track, song: 
 	draw.fill(c.surface, {inner.x + at * inner.w / t.length, r.y + 1, 2, r.h - 2}, theme.FG_HI)
 }
 
-groups_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
-	line := ui.line_height(c)
-	columns := clamp(area.w / ui.columns(c, 32), 1, len(g_groups))
-	columns = 2 if columns == 3 else columns
-	width := (area.w - (columns - 1) * 2 * theme.GAP_OUT) / columns
-	seen := c.surface.clip
-	for first := 0; first < len(g_groups); first += columns {
-		band := draw.split_top(area, GROUP_LINES * line)
-		for &g in g_groups[first:min(first + columns, len(g_groups))] {
-			r := draw.split_left(&band, width)
-			draw.split_left(&band, 2 * theme.GAP_OUT)
-			ui.label(c, ui.line_take(c, &r), g.title, theme.MUTED_HI)
-			for param in g.params {
-				if row := ui.line_take(c, &r); row.y < seen.y + seen.h && row.y + row.h > seen.y {
-					param_draw(c, row, param)
-				}
-			}
-		}
-	}
-}
-
-SLIDER_STEPS :: 1000
-
-@(private="file")
-param_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, param: synth.Param) {
-	rest, info, p := r, synth.param_info(param), &g_patches[g_slot]
-	heard := param_heard(p, param)
-	ui.label(c, draw.split_left(&rest, ui.columns(c, 12)), info.label, theme.FG if heard else theme.MUTED)
-	text: [24]u8
-	ui.label(c, draw.split_right(&rest, ui.columns(c, 9)), synth.param_text(p, param, text[:]), theme.FG_HI if heard else theme.MUTED, .Right)
-	draw.split_right(&rest, theme.GAP_OUT)
-	span := f32(info.high - info.low)
-	part := f32(p.values[param] - info.low) / span
-	if info.curved {
-		part = math.cbrt(part)
-	}
-	value, slide := ui.slider(c, rest, u64(part * SLIDER_STEPS + 0.5), SLIDER_STEPS, theme.ACCENT if heard else theme.MUTED)
-	if slide != .None {
-		part = f32(value) / SLIDER_STEPS
-		if info.curved {
-			part = part * part * part
-		}
-		before := p.values[param]
-		synth.param_set(p, param, info.low + i32(part * span + 0.5))
-		g_changed |= p.values[param] != before
-	}
-}
-
-// Whether turning it changes anything, with the others as they are.
-@(private="file")
-param_heard :: proc "contextless" (p: ^synth.Patch, param: synth.Param) -> bool {
-	v := &p.values
-	bends := v[.Bend] > 0 && synth.Wave(v[.Wave_A]) == .Sine
-	#partial switch param {
-	case .Wave_B:       return v[.Mix] > 0
-	case .Tune, .Fine:  return v[.Mix] > 0 || bends
-	case .Width:        return synth.Wave(v[.Wave_A]) == .Pulse && !bends || v[.Mix] > 0 && synth.Wave(v[.Wave_B]) == .Pulse
-	case .Bend:         return synth.Wave(v[.Wave_A]) == .Sine
-	case .Cutoff, .Resonance, .Sweep, .Follow: return synth.Filter(v[.Filter]) != .Off
-	case .Tone_Attack, .Tone_Decay, .Tone_Sustain: return bends || v[.Sweep] != 0 && synth.Filter(v[.Filter]) != .Off
-	case .Drop_Time:    return v[.Drop] != 0
-	case .Vibrato_Rate: return v[.Vibrato] != 0
-	}
-	return true
-}
-
 // -- The piano --
-
-is_black :: proc "contextless" (above: int) -> bool {
-	return u32(0b0101_0100_1010) >> u32(above % 12) & 1 != 0
-}
 
 // White keys on the left of it
 @(private="file")
 whites_before :: proc "contextless" (above: int) -> (count: int) {
 	for i in 0 ..< above {
-		count += int(!is_black(i))
+		count += int(!studio.is_black(i))
 	}
 	return
 }
@@ -441,7 +304,7 @@ piano_rect :: proc "contextless" (above: int) -> draw.Rect {
 	r, all := g_piano, whites_before(PIANO_KEYS)
 	before := whites_before(above)
 	x := before * r.w / all
-	if is_black(above) {
+	if studio.is_black(above) {
 		w := r.w * 6 / (all * 10)
 		return {r.x + x - w / 2, r.y, w, r.h * 6 / 10}
 	}
@@ -478,7 +341,7 @@ piano_draw :: proc "contextless" (c: ^ui.Context) {
 	draw.fill(c.surface, g_piano, theme.BORDER)
 	for of_black in ([2]bool{false, true}) {
 		for i in 0 ..< PIANO_KEYS {
-			if is_black(i) != of_black {
+			if studio.is_black(i) != of_black {
 				continue
 			}
 			r := piano_rect(i)
@@ -489,7 +352,7 @@ piano_draw :: proc "contextless" (c: ^ui.Context) {
 			draw.fill(c.surface, r, ground)
 			color := theme.ON_ACCENT if played[i] || looped[i] else white if of_black else black
 			bottom := draw.Rect{r.x, r.y + r.h - ui.line_height(c), r.w, ui.line_height(c)}
-			for letter in g_letters {
+			for letter in studio.g_letters {
 				if int(letter.above) == i && letter.text != "" {
 					ui.label(c, bottom, letter.text, color, .Center)
 				}

@@ -1491,3 +1491,9 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 - **84.4 Playing:** `player.odin` has 16 channels with their program, volume, expression, place, pedal, modulation wheel, and bend with its range. A note begins up to 1.3 ms too soon, with its block. Pressure on a key, banks of sounds, tuning, and how much echo or room a file wants are left out. Going to another place goes through all events before it, but notes that began there are not heard. Two seconds after the last note the song is over.
 - **84.5 Instruments:** The 128 programs are 29 families made from the patches of `lib:synth` (82.6), and the 47 drums are 15. So a violin and a cello are the same strings, and none of them is more than like its name. Each was made about as loud as the others, by numbers. *(Trade-off: recorded instruments, SoundFont 2, would come closer, but they are files of many megabytes with licenses of their own.)*
 - **84.6 Checked by numbers only:** Times are exact to the frame before they go into blocks. A song with nine channels, drums included, takes 27 % of one core in QEMU without hardware help, with `play` and its spectrum. Files by other programs were not at hand, and nobody has heard any of it.
+
+## 85 What Music Programs Share: `userspace/lib/studio`
+
+- **85.1 When a sound is heard:** `frame_heard` is the frame of the stream that comes out of the loudspeaker now, some 170 ms behind the one that is written (6.3), and `frames_wanted` how many should be written so that no more waits than has to. The picture of the wave goes by it.
+- **85.2 Keys and sliders:** The letter keys as a piano (83.1), and a slider for each number of a patch of `lib:synth`, gray where it makes no difference.
+- **85.3 Files:** A file with text (38) is only taken if it begins with its section and version, and is written whole or not at all. A WAV file is written in parts while the program goes on, and gets its length at the end; one that is given up leaves nothing.

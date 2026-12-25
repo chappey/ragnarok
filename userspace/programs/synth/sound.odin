@@ -1,24 +1,19 @@
 package synth_app
 
-import "base:intrinsics"
 import "lib:app"
 import "lib:ipc"
+import "lib:studio"
 import "lib:synth"
 
 /*
-What is heard: the notes of the keys, the loops, and a metronome, put into the stream just in time. What is written now is
-heard some 170 ms later (Services 6.3), so whatever shows the sound, or asks what a player has listened to, goes by
-`song_heard`.
+What is heard: the notes of the keys, the loops, and a metronome, put into the stream just in time. Whatever shows the song, or
+asks what a player has listened to, goes by `song_heard`.
 */
-
-AHEAD :: 1024 // our choice: frames that wait for the mixer. It takes that many at once, so less would leave gaps
 
 g_synth: synth.Synth
 g_metronome: bool
 g_click: synth.Patch
 g_click_note: synth.Note
-g_taken_us: u64 // when the mixer took something last
-g_taken_count: u64 // and what it had by then
 
 sound_open :: proc "contextless" () {
 	synth.open(&g_synth)
@@ -62,26 +57,9 @@ song_runs :: proc "contextless" () -> bool {
 	return g_round != 0 || g_metronome || g_recording != .Off || arpeggio_holds()
 }
 
-// The frame of the stream that is heard now. The mixer takes 21 ms at once, and in between the clock goes on.
-frame_heard :: proc "contextless" () -> int {
-	if app.g_sound == nil {
-		return 0
-	}
-	taken, now := intrinsics.atomic_load(&app.g_sound.read.count), ipc.now_us()
-	if taken != g_taken_count {
-		g_taken_count, g_taken_us = taken, now
-	}
-	return int(taken) - ipc.MIX_FRAMES - ipc.CARD_FRAMES + int(min((now - g_taken_us) * synth.RATE / 1_000_000, AHEAD))
-}
-
-// How late the sound is behind the keys, in frames
-delay :: proc "contextless" () -> int {
-	return int(app.g_sound.written.count) - frame_heard() + synth.DELAY if app.g_sound != nil else 0
-}
-
 // Where the song is for whoever listens. It is never below 0, as the song begins later than the delay is long.
 song_heard :: proc "contextless" () -> int {
-	return max(g_player.song - delay(), 0)
+	return max(g_player.song - studio.delay(), 0)
 }
 
 // Fills the stream as far as it should be. While all is silent nothing is written, so the first note is heard sooner.
@@ -90,11 +68,11 @@ sound_feed :: proc "contextless" () {
 	if s == nil {
 		return
 	}
-	frame_heard() // sees what was taken
+	studio.frame_heard() // sees what was taken
 	record_check()
 	for song_runs() || !synth.is_silent(&g_synth) {
-		room := AHEAD - int(s.written.count - intrinsics.atomic_load(&s.read.count))
-		if room <= 0 {
+		room := studio.frames_wanted()
+		if room == 0 {
 			return
 		}
 		frames: [256]synth.Frame

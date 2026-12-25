@@ -4,8 +4,8 @@ import "lib:app"
 import "lib:fmt"
 import "lib:ini"
 import "lib:ipc"
+import "lib:studio"
 import "lib:synth"
-import "lib:wave"
 
 /*
 A .synth file has the instruments that were changed and the loops with theirs, as text (Services 38), and is written whole.
@@ -23,16 +23,7 @@ g_wav_asked: bool // the place that the user is asked for is for a WAV file
 g_text: [ini.BYTES_MOST]u8
 
 file_name :: proc "contextless" () -> string {
-	return name_of(string(g_file.root[:g_file.root_count])) if g_file_is_there else "New"
-}
-
-name_of :: proc "contextless" (path: string) -> string {
-	for i := len(path) - 1; i >= 0; i -= 1 {
-		if path[i] == '/' {
-			return path[i + 1:]
-		}
-	}
-	return path
+	return studio.folder_name(&g_file) if g_file_is_there else "New"
 }
 
 file_leave :: proc "contextless" () {
@@ -66,12 +57,7 @@ song_save :: proc "contextless" () {
 		message_set("Not saved: the loops have too many notes for a file", wrong = true)
 		return
 	}
-	failed := ipc.save_begin(&g_save, &g_file.files, "")
-	if failed == .None {
-		ipc.save_put(&g_save, g_text[:w.count])
-		failed = ipc.save_keep(&g_save)
-	}
-	if failed != .None {
+	if failed := studio.text_save(&g_save, &g_file, g_text[:w.count]); failed != .None {
 		message_set("Not saved: ", ipc.fs_error_text(failed), wrong = true)
 		return
 	}
@@ -121,38 +107,21 @@ song_write :: proc "contextless" (w: ^ini.Writer) -> ini.Error {
 // Takes over that file, and leaves what was there if it is none.
 song_open :: proc "contextless" (file: app.Folder) {
 	file := file
-	size: int
-	error := ipc.fs_call(&file.files, .Open)
-	if error == .None {
-		if file.channel.is_directory || file.channel.size > len(g_text) {
-			message_set("Not opened: this is no ", ENDING, " file", wrong = true)
-			ipc.files_leave(&file.files)
-			return
-		}
-		size, error = ipc.fs_load(&file.files, g_text[:])
-	}
-	if error != .None {
-		message_set("Not opened: ", ipc.fs_error_text(error), wrong = true)
-		ipc.files_leave(&file.files)
+	text, failed, error := studio.text_load(&file, g_text[:], "song", VERSION)
+	switch error {
+	case .None:
+	case .Not_Read:
+		message_set("Not opened: ", ipc.fs_error_text(failed), wrong = true)
 		return
-	}
-	if !song_check(string(g_text[:size])) {
+	case .Not_Ours:
 		message_set("Not opened: this is no ", ENDING, " file, or from a later version", wrong = true)
-		ipc.files_leave(&file.files)
 		return
 	}
 	all_reset()
-	song_read(string(g_text[:size]))
+	song_read(text)
 	file_leave()
 	g_file, g_file_is_there = file, true
 	message_set("")
-}
-
-@(private="file")
-song_check :: proc "contextless" (text: string) -> bool {
-	r := ini.reader(text)
-	section, key, value := ini.next(&r) or_return
-	return section == "song" && key == "version" && value == VERSION
 }
 
 // Nothing in it is trusted: what is out of bounds is left out or cut.
@@ -176,9 +145,9 @@ song_read :: proc "contextless" (text: string) {
 			}
 			continue
 		}
-		if i, ok := section_number(section, "instrument ", len(g_patches)); ok {
+		if i, ok := studio.section_number(section, "instrument ", len(g_patches)); ok {
 			synth.patch_read(&g_patches[i], key, value)
-		} else if i, ok = section_number(section, "loop ", TRACKS); ok {
+		} else if i, ok = studio.section_number(section, "loop ", TRACKS); ok {
 			t := &g_tracks[i]
 			switch key {
 			case "length":
@@ -203,16 +172,6 @@ song_read :: proc "contextless" (text: string) {
 	}
 	beat_changed()
 	song_begin()
-}
-
-// "loop 3" is 2.
-@(private="file")
-section_number :: proc "contextless" (section, name: string, most: int) -> (number: int, ok: bool) {
-	if len(section) <= len(name) || section[:len(name)] != name {
-		return
-	}
-	n := ini.parse_i64(section[len(name):]) or_return
-	return int(n) - 1, n >= 1 && n <= i64(most)
 }
 
 // The key, where it begins, and how long it is, with a blank between them
@@ -243,13 +202,11 @@ WAV_MOST      :: 5 * 60 * synth.RATE // our choice: frames in front of the last 
 WAV_TAIL_MOST :: 12 * synth.RATE
 
 g_wav: struct {
-	runs:       bool,
-	file:       app.Folder,
-	synth:      synth.Synth, // of its own, so one can go on playing
-	player:     Player,
-	tracks:     [TRACKS]Track, // as they were
-	at, length: int, // frames
-	save:       ipc.Save,
+	wav:    studio.Wav,
+	synth:  synth.Synth, // of its own, so one can go on playing
+	player: Player,
+	tracks: [TRACKS]Track, // as they were
+	length: int, // frames in front of the last sounds
 }
 
 // Asks where to. As many rounds as it takes until all loops are at their start again.
@@ -258,7 +215,7 @@ wav_begin :: proc "contextless" () {
 		message_set("There is no loop to write yet: Space records one", wrong = true)
 		return
 	}
-	if g_wav.runs {
+	if g_wav.wav.runs {
 		return
 	}
 	g_wav_asked = true
@@ -267,7 +224,7 @@ wav_begin :: proc "contextless" () {
 
 wav_write :: proc "contextless" (file: app.Folder) {
 	w := &g_wav
-	w.file, w.tracks = file, g_tracks
+	w.tracks = g_tracks
 	w.player = {voices = &w.synth}
 	synth.open(&w.synth)
 	synth.echo_set(&w.synth, g_beat * 3 / 4, 45)
@@ -282,72 +239,52 @@ wav_write :: proc "contextless" (file: app.Folder) {
 			rounds, longest = all, max(longest, each)
 		}
 	}
-	w.at, w.length = 0, rounds * g_round
+	w.length = rounds * g_round
 	if w.length > WAV_MOST {
 		w.length = longest * g_round
 	}
-	head: [wave.HEAD_BYTES]u8
-	if error := ipc.save_begin(&w.save, &w.file.files, ""); error != .None {
+	if error := studio.wav_begin(&w.wav, file); error != .None {
 		message_set("Not written: ", ipc.fs_error_text(error), wrong = true)
-		ipc.files_leave(&w.file.files)
-		return
 	}
-	ipc.save_put(&w.save, head[:]) // how long it is comes at the end
-	w.runs = true
 }
 
 // A short part of the work. The last sounds are let fade away.
 wav_step :: proc "contextless" () {
 	w := &g_wav
-	if !w.runs {
+	if !w.wav.runs {
 		return
 	}
 	until := ipc.now_us() + 8000
 	frames: [512]synth.Frame
-	for ipc.now_us() < until && w.save.error == .None {
+	for ipc.now_us() < until {
 		part := frames[:]
-		if w.at < w.length {
-			part = part[:min(len(part), w.length - w.at)]
+		if w.wav.at < w.length {
+			part = part[:min(len(part), w.length - w.wav.at)]
 			player_run(&w.player, &w.tracks, part)
-			if w.at + len(part) == w.length {
+			if w.wav.at + len(part) == w.length {
 				for number in 0 ..< TRACKS {
 					player_hush(&w.player, number)
 				}
 			}
 		} else {
-			if synth.is_silent(&w.synth) || w.at >= w.length + WAV_TAIL_MOST {
+			if synth.is_silent(&w.synth) || w.wav.at >= w.length + WAV_TAIL_MOST {
 				wav_end()
 				return
 			}
 			synth.run(&w.synth, part)
 		}
-		ipc.save_put(&w.save, ([^]u8)(raw_data(part))[:len(part) * size_of(synth.Frame)])
-		w.at += len(part)
-	}
-	if w.save.error != .None {
-		wav_end()
+		if !studio.wav_put(&w.wav, part) {
+			wav_end()
+			return
+		}
 	}
 }
 
 @(private="file")
 wav_end :: proc "contextless" () {
-	w := &g_wav
-	w.runs = false
-	head: [wave.HEAD_BYTES]u8
-	wave.head_make(&head, synth.RATE, 2, w.at)
-	ipc.save_patch(&w.save, 0, head[:])
-	if error := ipc.save_keep(&w.save); error != .None {
+	if error := studio.wav_end(&g_wav.wav); error != .None {
 		message_set("Not written: ", ipc.fs_error_text(error), wrong = true)
 	} else {
-		message_set("Wrote ", name_of(string(w.file.root[:w.file.root_count])))
-	}
-	ipc.files_leave(&w.file.files)
-}
-
-wav_stop :: proc "contextless" () {
-	if g_wav.runs {
-		g_wav.runs = false
-		ipc.save_forget(&g_wav.save)
-		ipc.files_leave(&g_wav.file.files)
+		message_set("Wrote ", studio.folder_name(&g_wav.wav.file))
 	}
 }

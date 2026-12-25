@@ -15,6 +15,7 @@ import "lib:app"
 import "lib:draw"
 import "lib:ipc"
 import "lib:keys"
+import "lib:studio"
 import "lib:synth"
 import "lib:ui"
 
@@ -83,7 +84,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		sound_feed()
 		wav_step()
-		moves := song_runs() || !synth.is_silent(&g_synth) || g_recording != .Off || g_wav.runs
+		moves := song_runs() || !synth.is_silent(&g_synth) || g_recording != .Off || g_wav.wav.runs
 		if due || idle && !moves || moves && ipc.now_us() >= drawn + pause { // woken for nothing: it may have a new size
 			began := ipc.now_us()
 			view_draw()
@@ -92,7 +93,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			pause = max(PICTURE_US, (drawn - began) * 4) // most of the time is for the sound
 		}
 		ipc.window_playing(song_runs())
-		if !g_wav.runs {
+		if !g_wav.wav.runs {
 			app.wait(drawn + pause if moves else 0)
 		}
 	}
@@ -111,7 +112,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> bool {
 			pedal_set(event.down)
 			return true
 		}
-		if above, ok := letter_find(event.code); ok && !g_naming && g_question == .None {
+		if above, ok := studio.letter_find(event.code); ok && !g_naming && g_question == .None {
 			if !event.down {
 				piano_up(event.code)
 				return true
@@ -248,7 +249,7 @@ name_keep :: proc "contextless" () {
 ask :: proc "contextless" (question: Question) {
 	piano_release()
 	g_question = question
-	if !g_changed && !(question == .Quit && g_wav.runs) {
+	if !g_changed && !(question == .Quit && g_wav.wav.runs) {
 		answer_take(.Yes)
 	}
 }
@@ -268,7 +269,7 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 	switch question {
 	case .None:
 	case .Quit:
-		wav_stop()
+		studio.wav_stop(&g_wav.wav)
 		if app.g_sound != nil {
 			ipc.audio_take_back(app.g_sound)
 		}
@@ -326,7 +327,7 @@ piano_at :: proc "contextless" (at: [2]int) -> (above: u8, ok: bool) {
 	}
 	for black in ([2]bool{true, false}) { // those lie on top
 		for i in 0 ..< PIANO_KEYS {
-			if is_black(i) == black && draw.contains(piano_rect(i), at) {
+			if studio.is_black(i) == black && draw.contains(piano_rect(i), at) {
 				return u8(i), true
 			}
 		}
