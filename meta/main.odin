@@ -256,6 +256,13 @@ start :: proc(command: []string) -> os.Process {
 	return p
 }
 
+// How to start a program that lies in our folder. By a relative path Windows may only look beside this program, which can be
+// a copy in build/: NoDefaultCurrentDirectoryInExePath in the environment does that.
+program_path :: proc(path: string) -> string {
+	absolute, err := os.get_absolute_path(path, context.allocator)
+	return absolute if err == nil else path
+}
+
 finish :: proc(p: os.Process) -> bool {
 	state, err := os.process_wait(p)
 	return err == nil && state.exit_code == 0

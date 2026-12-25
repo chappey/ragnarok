@@ -286,7 +286,7 @@ worker_start :: proc(w: ^Worker) {
 		fail("cannot make a pipe")
 	}
 	err: os.Error
-	w.process, err = os.process_start({command = {WORKER, w.run.suite}, stdin = their_input, stdout = their_output, stderr = their_output})
+	w.process, err = os.process_start({command = {program_path(WORKER), w.run.suite}, stdin = their_input, stdout = their_output, stderr = their_output})
 	if err != nil {
 		fail("cannot run %s: %v", WORKER, err)
 	}

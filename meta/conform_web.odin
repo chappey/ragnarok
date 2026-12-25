@@ -81,7 +81,7 @@ conform_web :: proc(args: []string) {
 		if len(files) > 1 {
 			fail("--show draws one test, and %d files have '%s' in their path", len(files), part)
 		}
-		if !finish(start({WPT_PROGRAM, suite, "--show", files[0], WPT_FOLDER})) {
+		if !finish(start({program_path(WPT_PROGRAM), suite, "--show", files[0], WPT_FOLDER})) {
 			fail("%s cannot be drawn", files[0])
 		}
 		fmt.printfln("Drawn into %s", WPT_FOLDER)
@@ -250,7 +250,7 @@ wpt_start :: proc(w: ^Wpt_Worker, suite, behind: string) {
 	}
 	defer os.close(out)
 	defer os.close(err)
-	command := concat({WPT_PROGRAM, suite, w.list}, {behind} if behind != "" else {})
+	command := concat({program_path(WPT_PROGRAM), suite, w.list}, {behind} if behind != "" else {})
 	start_err: os.Error
 	if w.process, start_err = os.process_start({command = command, stdout = out, stderr = err}); start_err != nil {
 		fail("cannot run %s: %v", WPT_PROGRAM, start_err)
