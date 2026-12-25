@@ -7,8 +7,7 @@ https://html.spec.whatwg.org/multipage/parsing.html
 https://html.spec.whatwg.org/multipage/named-characters.html
 
 This is the whole algorithm for a page without scripts. Left out: scripts, so <noscript> counts, shadow trees, parsing
-a part of a page, and the encodings for Chinese, Japanese and Korean. A <template> is an element with children that
-nobody shows.
+a part of a page, and the encodings for Chinese, Japanese and Korean.
 */
 package html
 
@@ -26,6 +25,7 @@ Kind :: enum u8 {
 	Comment,
 	Doctype,
 	Instruction, // <?target data>
+	Fragment, // nodes that are not in the page, such as what is in a <template>
 }
 
 Node :: struct {
@@ -33,7 +33,10 @@ Node :: struct {
 	tag:         Tag,
 	space:       Space,   // it is part of a drawing or a formula
 	parent, first, last, before, next: Id,
-	text:        Span, // of a Text or Comment, or the name of a Doctype or of an element that is Unknown
+	using _: struct #raw_union {
+		text:    Span, // of a Text or Comment, or the name of a Doctype or of an element that is Unknown
+		content: Id, // of a <template>: the Fragment with what is in it, which has the <template> here
+	},
 	attrs:       u32, // the first of them. For a Doctype and an Instruction it is what `pair_of` gives
 	attr_count:  u16,
 	user:        u32, // of whoever reads the tree

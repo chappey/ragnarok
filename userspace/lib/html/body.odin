@@ -132,8 +132,7 @@ body_start :: proc "contextless" (p: ^Parser) -> bool {
 			pop_until(p, .Select)
 		}
 		reconstruct(p)
-		insert_void(p)
-		type, _ := attr(p.d, Id(p.d.node_count - 1), "type")
+		type, _ := attr(p.d, insert_void(p), "type")
 		p.framed |= !same(type, "hidden")
 	case .Param, .Source, .Track: insert_void(p)
 	case .Hr:

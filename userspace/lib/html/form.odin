@@ -94,7 +94,7 @@ File :: #type proc "contextless" (user_ptr: rawptr, id: Id, into: []u8) -> (name
 form_encode :: proc "contextless" (d: ^Document, form, by: Id, value: Value, user_ptr: rawptr, into: []u8, boundary := "", file: File = nil) -> (count: int, ok: bool) {
 	w := Encoder{into = into, ok = true, boundary = boundary}
 	own, _ := attr(d, form, "id")
-	for id := html_next(d, ROOT); id != 0; id = html_next(d, id) {
+	for id := following(d, ROOT); id != 0; id = following(d, id) {
 		kind := control_of(d, id)
 		if name, has := attr(d, id, "form"); has && name != own { // most are told apart without a look through the page
 			continue
@@ -135,10 +135,6 @@ form_encode :: proc "contextless" (d: ^Document, form, by: Id, value: Value, use
 	return w.count, w.ok
 }
 
-@(private)
-html_next :: proc "contextless" (d: ^Document, id: Id) -> Id {
-	return following(d, id, skip = d.nodes[id].tag == .Template)
-}
 
 // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-fe-disabled
 is_disabled :: proc "contextless" (d: ^Document, id: Id) -> bool {

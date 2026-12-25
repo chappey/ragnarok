@@ -101,15 +101,30 @@ tag_at :: proc "contextless" (p: ^Parser, place: int) -> Tag {
 	return n.tag if n.space == .None else .Unknown
 }
 
+// A <template> comes with the Fragment for what is in it.
 @(private)
 node_new :: proc "contextless" (d: ^Document, n: Node) -> Id {
-	if d.node_count == len(d.nodes) {
+	holds := n.kind == .Element && n.tag == .Template && n.space == .None
+	if d.node_count + int(holds) >= len(d.nodes) {
 		d.cut = true
 		return 0
 	}
-	d.nodes[d.node_count] = n
+	id := Id(d.node_count)
+	d.nodes[id] = n
 	d.node_count += 1
-	return Id(d.node_count - 1)
+	if holds {
+		d.nodes[d.node_count] = {kind = .Fragment, content = id}
+		d.nodes[id].content = Id(d.node_count)
+		d.node_count += 1
+	}
+	return id
+}
+
+// Where something goes that is to be in this node
+@(private)
+inside :: proc "contextless" (d: ^Document, id: Id) -> Id {
+	n := &d.nodes[id]
+	return n.content if n.kind == .Element && n.tag == .Template && n.space == .None else id
 }
 
 @(private)
@@ -156,20 +171,20 @@ place_find :: proc "contextless" (p: ^Parser, target: Id) -> (parent, next: Id) 
 	d := p.d
 	n := &d.nodes[target]
 	if !p.foster || n.space != .None {
-		return target, 0
+		return inside(d, target), 0
 	}
 	#partial switch n.tag {
 	case .Table, .Tbody, .Tfoot, .Thead, .Tr:
-	case: return target, 0
+	case: return inside(d, target), 0
 	}
 	for i := p.open_count - 1; i >= 0; i -= 1 {
 		#partial switch tag_at(p, i) {
-		case .Template: return p.open[i], 0
+		case .Template: return inside(d, p.open[i]), 0
 		case .Table:
 			if table := p.open[i]; d.nodes[table].parent != 0 {
 				return d.nodes[table].parent, table
 			}
-			return p.open[max(i - 1, 0)], 0
+			return inside(d, p.open[max(i - 1, 0)]), 0
 		}
 	}
 	return p.open[0], 0
@@ -188,7 +203,7 @@ push :: proc "contextless" (p: ^Parser, id: Id) {
 @(private)
 insert :: proc "contextless" (p: ^Parser, space := Space.None) -> Id {
 	t := &p.token
-	id := node_new(p.d, {kind = .Element, tag = t.tag, space = space, text = t.name, attrs = t.attrs, attr_count = t.attr_count})
+	id := node_new(p.d, {kind = .Element, tag = t.tag, space = space, text = t.name if t.tag == .Unknown else {}, attrs = t.attrs, attr_count = t.attr_count})
 	if id == 0 {
 		p.over = true
 		return ROOT
@@ -244,9 +259,10 @@ insert_as :: proc "contextless" (p: ^Parser, tag: Tag) -> Id {
 }
 
 @(private)
-insert_void :: proc "contextless" (p: ^Parser) {
-	insert(p)
+insert_void :: proc "contextless" (p: ^Parser) -> Id {
+	id := insert(p)
 	pop(p)
+	return id
 }
 
 @(private)

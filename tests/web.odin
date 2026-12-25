@@ -29,7 +29,12 @@ html_tree :: proc(d: ^html.Document, top: html.Id) -> string {
 			strings.write_byte(b, quote)
 			return
 		}
-		strings.write_string(b, html.name_of(d, id))
+		if n.kind == .Fragment {
+			strings.write_byte(b, '#')
+		} else {
+			strings.write_string(b, html.name_of(d, id))
+		}
+		n = &d.nodes[n.content] if n.kind == .Element && n.tag == .Template else n
 		if n.first == 0 {
 			return
 		}
@@ -58,6 +63,7 @@ html_builds_the_tree :: proc(t: ^testing.T) {
 		{"<p>&lt;b&gt; &eacute;&#x41;&#66;&amp", "body(p(\"<b> \u00E9AB&\"))"},
 		{"a<!-- <b>no</b> -->b", `body("a" ! <b>no</b> ! "b")`},
 		{"<!--a--><p><!--b--", `body(p(!b!))`},
+		{"<p><template><td>x</template>y", `body(p(template(td("x")) "y"))`},
 		{"<textarea><p>&amp;</textarea>", `body(textarea("<p>&"))`},
 		{"<div></p><br></br>", `body(div(p br br))`},
 	}) {

@@ -156,7 +156,7 @@ tree_write :: proc(b: ^strings.Builder, d: ^html.Document, top: html.Id, depth: 
 		if n.tag == .Template && n.space == .None {
 			line(b, depth + 1)
 			strings.write_string(b, "content\n")
-			tree_write(b, d, id, depth + 2)
+			tree_write(b, d, n.content, depth + 2)
 			continue
 		}
 		tree_write(b, d, id, depth + 1)
