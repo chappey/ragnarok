@@ -1,5 +1,6 @@
 package meta
 
+import "base:runtime"
 import "core:encoding/base64"
 import "core:encoding/json"
 import "core:fmt"
@@ -21,6 +22,18 @@ ANSWER_LIMIT :: 11 * time.Minute // the longest a call may take is ten
 rpc :: proc(to: Rpc_Target, method, argument, part: string) {
 	params, picture := argument, ""
 	switch {
+	case method == "get" || method == "put":
+		if argument == "" || part == "" {
+			fail("rpc get <there> <here>, or rpc put <here> <there>, where a path there is such as 1:/notes/a.txt")
+		}
+		wire := rpc_open(to)
+		if method == "get" {
+			file_get(&wire, argument, part)
+		} else {
+			file_put(&wire, argument, part)
+		}
+		wire_close(&wire)
+		return
 	case method == "":
 		fail("rpc needs a method; 'rpc describe' lists them")
 	case argument == "-":
@@ -49,6 +62,97 @@ rpc :: proc(to: Rpc_Target, method, argument, part: string) {
 	if !(object["ok"].(json.Boolean) or_else true) {
 		os.exit(1)
 	}
+}
+
+// Brings a file of any size, in parts. It gets its name here once all of it has come.
+file_get :: proc(wire: ^Wire, from, to: string) {
+	began := time.tick_now()
+	new := fmt.tprintf("%s.%d.part", to, os.get_pid())
+	file, err := os.create(new)
+	if err != nil {
+		fail("cannot write %s: %v", new, err)
+	}
+	at, size := 0, -1
+	version := 0
+	stop :: proc(file: ^os.File, new, format: string, args: ..any) -> ! {
+		os.close(file)
+		os.remove(new)
+		fail(format, ..args)
+	}
+	for at != size {
+		memory := runtime.default_temp_allocator_temp_begin()
+		_, object, why := rpc_call(wire, "file_read", fmt.tprintf(`{{"path":%s,"offset":%d}}`, json_text(from), at), ANSWER_LIMIT)
+		if why == "" && !(object["ok"].(json.Boolean) or_else false) {
+			why = fmt.tprint(object["stderr"])
+		}
+		if why != "" {
+			stop(file, new, "%s: %s", from, why)
+		}
+		now := json_int(object["version"])
+		if size < 0 {
+			size, version = json_int(object["size"]), now
+		} else if now != version {
+			stop(file, new, "%s was changed meanwhile", from)
+		}
+		text, _ := object["data"].(json.String)
+		data, base64_err := base64.decode(text)
+		if base64_err != nil || len(data) == 0 && at < size || at + len(data) > size {
+			stop(file, new, "%s: what came at %d of %d bytes is no part of it", from, at, size)
+		}
+		if _, write_err := os.write(file, data); write_err != nil {
+			stop(file, new, "cannot write %s: %v", new, write_err)
+		}
+		at += len(data)
+		part_end(wire, memory)
+	}
+	os.close(file)
+	if rename_err := os.rename(new, to); rename_err != nil {
+		os.remove(new)
+		fail("cannot write %s: %v", to, rename_err)
+	}
+	transfer_tell(to, size, began)
+}
+
+file_put :: proc(wire: ^Wire, from, to: string) {
+	PART :: 11 * 64 * 1024 // the bridge takes whole 64 KiB, and 1 MiB of JSON
+	to := to
+	if strings.has_suffix(to, "/") {
+		to = fmt.tprintf("%s%s", to, from[strings.last_index_any(from, "/\\") + 1:])
+	}
+	began := time.tick_now()
+	file, err := os.open(from)
+	size, size_err := os.file_size(file)
+	if err != nil || size_err != nil {
+		fail("cannot read %s: %v", from, err if err != nil else size_err)
+	}
+	defer os.close(file)
+	part := make([]u8, PART)
+	for at := 0; at == 0 || at < int(size); at += PART {
+		memory := runtime.default_temp_allocator_temp_begin()
+		count := min(PART, int(size) - at)
+		if count > 0 {
+			if _, read_err := os.read_at_least(file, part[:count], count); read_err != nil {
+				fail("cannot read %s: %v", from, read_err)
+			}
+		}
+		data := base64.encode(part[:count])
+		rpc_ask(wire, "file_write", fmt.tprintf(`{{"path":%s,"offset":%d,"last":%v,"data":"%s"}}`, json_text(to), at, at + count == int(size), data))
+		part_end(wire, memory)
+	}
+	transfer_tell(to, int(size), began)
+}
+
+// Nothing else is freed in this program, but a large file has many parts. A link that is encrypted keeps what it has not
+// handed out yet in the same memory.
+part_end :: proc(wire: ^Wire, memory: runtime.Arena_Temp) {
+	if !wire.secret {
+		runtime.default_temp_allocator_temp_end(memory)
+	}
+}
+
+transfer_tell :: proc(path: string, size: int, began: time.Tick) {
+	seconds := time.duration_seconds(time.tick_since(began))
+	fmt.printfln("Saved %s, %s in %.1f s", path, size_text(i64(size)), seconds)
 }
 
 // What came of a screenshot

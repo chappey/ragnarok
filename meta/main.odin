@@ -105,6 +105,9 @@ USAGE :: `Commands:
              network gets no system without it unless you say so. Only what has changed is sent, but with --full all
   rpc screenshot [f.png [x,y,w,h]]
              save what is on its screen, or a part of it
+  rpc get <path there> <path here>
+  rpc put <path here> <path there>
+             bring a file of any size here, or take one there, where a path is such as 1:/notes/a.txt
   mesh <command>
              be part of a mesh of machines that know each other by their keys, with build/mesh/mesh.ini, or
              another folder with --dir=<folder>. A path there begins with a volume, such as 1:/notes

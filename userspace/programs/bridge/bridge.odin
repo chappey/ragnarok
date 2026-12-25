@@ -10,6 +10,7 @@ what the user holds, and passes on to each program it starts only what that requ
   desktop.odin  windows, apps and the picture of the screen
   input.odin    keys, the mouse and the log
   wait.odin     until something is there, or gone
+  files.odin    files of any size, in parts
   deploy.odin   another system in place of this one
   lan.odin      the same over the network, for whoever has the key
   mesh.odin     links to other machines, for a third one of this program, if there is a list of those
@@ -82,6 +83,17 @@ g_methods := [?]Method {
 		{name = "hold_ms"},
 		{name = "down"},
 	}, input},
+	{"file_read", "a file in parts, in base64, with its size. The version is another number once it is another file", {
+		{"path", `"1:/videos/a.mkv"`},
+		{"offset", `0`},
+		{"count", `4194304`},
+	}, file_read},
+	{"file_write", "a file in parts of whole 64 KiB, one after the other from offset 0. It takes the place of an old one with the last", {
+		{"path", `"1:/videos/a.mkv"`},
+		{"offset", `0`},
+		{"data", `"base64"`},
+		{"last", `true`},
+	}, file_write},
 	{"deploy", "bring another system in parts, then finish: it takes the place of this one when the machine stops. Or restart, for at once", {
 		{"begin", `true`},
 		{"finish", `false`},
@@ -183,6 +195,9 @@ collect :: proc "contextless" () {
 		case .Disconnect:
 			for &f in g_files {
 				if f.channel != nil && f.id == m.id {
+					if g_upload.files == &f {
+						g_upload.files = nil
+					}
 					ipc.files_close(&f)
 				}
 			}
@@ -196,6 +211,14 @@ collect :: proc "contextless" () {
 }
 
 wait :: proc "contextless" (deadline_us: u64 = 0) {
+	deadline_us := deadline_us
+	if g_upload.files != nil {
+		if ipc.now_us() >= g_upload.until {
+			upload_forget()
+		} else if deadline_us == 0 || g_upload.until < deadline_us {
+			deadline_us = g_upload.until
+		}
+	}
 	if g_meshed {
 		moved := mesh_move()
 		if !tasks_run_meanwhile() && !moved {
