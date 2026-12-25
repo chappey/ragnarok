@@ -238,6 +238,42 @@ exfat_says_what_is_not_open :: proc(t: ^testing.T) {
 	free_all(context.temp_allocator)
 }
 
+// From wherever a read begins: only its ends need sectors that are fetched alone.
+@(test)
+exfat_reads_from_anywhere :: proc(t: ^testing.T) {
+	ex_make(t)
+	defer ex_delete()
+	SIZE :: 200_000
+	dice: Dice
+	want := make([]u8, SIZE, context.temp_allocator)
+	for &b in want {
+		b = u8(roll(&dice, 256))
+	}
+	c := new(ipc.Fs_Channel, context.temp_allocator)
+	testing.expect_value(t, ex_call(0, c, .Create, "a"), ipc.Fs_Error.None)
+	for done := 0; done < SIZE; {
+		c.count = u32(copy(c.data.bytes[:], want[done:]))
+		done += int(c.count)
+		testing.expect_value(t, ex_call(0, c, .Write), ipc.Fs_Error.None)
+	}
+	testing.expect_value(t, ex_call(0, c, .Keep), ipc.Fs_Error.None)
+	testing.expect_value(t, ex_call(0, c, .Open, "a"), ipc.Fs_Error.None)
+	for round in 0 ..< 1000 {
+		offset := roll(&dice, SIZE)
+		length := ipc.FILE_BYTES if round % 2 == 0 else roll(&dice, ipc.FILE_BYTES)
+		part := want[offset:min(offset + length, SIZE)]
+		c.offset, c.count = u64(offset), 1
+		testing.expect_value(t, ex_call(0, c, .Read), ipc.Fs_Error.None) // it knows the way to there
+		c.offset, c.count = u64(offset), u32(length)
+		g_ex.moves = 0
+		testing.expect_value(t, ex_call(0, c, .Read), ipc.Fs_Error.None)
+		testing.expectf(t, slice.equal(c.data.bytes[:c.count], part), "another part of %d from %d on", length, offset)
+		clusters := (offset % EX_CLUSTER + len(part) + EX_CLUSTER - 1) / EX_CLUSTER
+		testing.expectf(t, g_ex.moves <= clusters + 3 + 2, "%d requests for %d bytes from %d on", g_ex.moves, len(part), offset) // two for the table
+	}
+	free_all(context.temp_allocator)
+}
+
 // A name of 255 units can have three times as many bytes, and is one like all others.
 @(test)
 exfat_takes_the_longest_names :: proc(t: ^testing.T) {

@@ -6,6 +6,7 @@ package fat_service
 
 import "lib:fat"
 import "lib:ipc"
+import "lib:math"
 
 // Where sectors are kept in the memory it shares with the disk, behind what a file is read into
 TABLE_AT  :: ipc.FILE_BYTES
@@ -184,10 +185,15 @@ chain_read :: proc "contextless" (f: ^File, offset: u64, into, length: int) -> (
 		}
 		sector := first + u32(within / sector_size)
 		skip := within % sector_size
-		// Whole sectors go where they belong, if a disk can write there.
-		if skip == 0 && length - count >= sector_size && (into + count) % 512 == 0 {
-			whole := min(length - count, run - within) / sector_size
-			sectors_read(sector, u32(whole), into + count) or_return
+		// A disk can only write at multiples of 512, so behind a part of a sector the rest lands a little further on, where
+		// there still is room, and moves up.
+		to := math.ceil_div(into + count, 512) * 512
+		whole := min(into + length - to, run - within) / sector_size
+		if skip == 0 && whole > 0 {
+			sectors_read(sector, u32(whole), to) or_return
+			if to != into + count {
+				copy(s.data.bytes[into + count:], s.data.bytes[to:][:whole * sector_size])
+			}
 			count += whole * sector_size
 		} else {
 			sectors_read(sector, 1, SECTOR_AT) or_return

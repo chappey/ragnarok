@@ -5,6 +5,7 @@ writes one whole file at a time. Services 3
 package exfat
 
 import "lib:ipc"
+import "lib:math"
 
 // Where sectors are kept in the memory it shares with the disk, behind what a file is read into
 TABLE_AT  :: ipc.FILE_BYTES
@@ -318,7 +319,7 @@ chain_cluster :: proc "contextless" (f: ^File, index: u32) -> (cluster: u32, ok:
 }
 
 // Brings `length` bytes of the file's clusters to `into` in the memory it shares with the disk, less only where the
-// chain ends. What is not a whole, well placed sector passes through SECTOR_AT.
+// chain ends. What is not a whole sector passes through SECTOR_AT.
 chain_read :: proc "contextless" (f: ^File, offset: u64, into, length: int) -> (count: int, ok: bool) {
 	v := &g_volume
 	sector_size := int(v.sector_size)
@@ -335,10 +336,15 @@ chain_read :: proc "contextless" (f: ^File, offset: u64, into, length: int) -> (
 		within := int(at % u64(v.cluster_bytes))
 		sector := cluster_sector(cluster) + u64(within / sector_size)
 		skip := within % sector_size
-		// A disk can only write at multiples of 512.
-		if skip == 0 && length - count >= sector_size && (into + count) % 512 == 0 {
-			whole := min(length - count, int(v.cluster_bytes) - within) / sector_size
-			sectors_read(sector, u32(whole), into + count) or_return
+		// A disk can only write at multiples of 512, so behind a part of a sector the rest lands a little further on, where
+		// there still is room, and moves up.
+		to := math.ceil_div(into + count, 512) * 512
+		whole := min(into + length - to, int(v.cluster_bytes) - within) / sector_size
+		if skip == 0 && whole > 0 {
+			sectors_read(sector, u32(whole), to) or_return
+			if to != into + count {
+				copy(s.data.bytes[into + count:], s.data.bytes[to:][:whole * sector_size])
+			}
 			count += whole * sector_size
 		} else {
 			sectors_read(sector, 1, SECTOR_AT) or_return

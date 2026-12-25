@@ -209,6 +209,26 @@ fat_small_ones_are_read :: proc(t: ^testing.T) {
 		_, failed = list("loop")
 		testing.expect(t, failed)
 
+		// From anywhere on, and with no more requests than there are clusters, but for the ends and the table
+		testing.expect_value(t, fat_service.open("big.bin"), ipc.Fs_Error.None)
+		f := &fat_service.g_dir.file
+		fat_service.read(f, u64(len(big) - 1), 1)
+		for round in 0 ..< 400 {
+			offset := roll(&dice, len(big))
+			length := ipc.FILE_BYTES if round % 2 == 0 else roll(&dice, ipc.FILE_BYTES)
+			want := big[offset:min(offset + length, len(big))]
+			fat_service.read(f, 0, 1) // so that it walks to there anew
+			fat_service.read(f, u64(offset), 1)
+			v.reads = 0
+			got, ok := fat_service.read(f, u64(offset), length)
+			testing.expectf(t, ok && slice.equal(fat_service.s.data.bytes[:got], want), "%v: another part of %d from %d on", size, length, offset)
+			bytes := size.spc * size.sector
+			clusters := (offset % bytes + len(want) + bytes - 1) / bytes
+			table := clusters * 2 / (size.sector * 8 / fat_small_bits(size)) + 3
+			table += clusters / 100 if kind == .Fat12 else 0 // an entry over the end of a sector reads both, and the next one the first again
+			testing.expectf(t, v.reads <= clusters + 3 + table, "%v: %d requests for %d bytes from %d on", size, v.reads, len(want), offset)
+		}
+
 		// To go on in the middle of the root, as after another client
 		testing.expect_value(t, fat_service.open(""), ipc.Fs_Error.None)
 		d := fat_service.g_dir
