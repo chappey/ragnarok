@@ -39,6 +39,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	g_message = "Looking for sound"
 	view_draw()
 	g_message = ""
+	clips_find()
 	queue_begin()
 	app.g_meanwhile = proc "contextless" () { // a picture of a large window takes long
 		sound_feed()
@@ -127,7 +128,10 @@ queue_drop :: proc "contextless" () {
 	g_playing, g_ready, g_message, g_note, g_replaced = false, false, "", {}, true
 	matroska_close()
 	app.dropped_take(keep_last = g_clips != nil)
-	g_clips, g_track_count, g_folder_count, g_names_count = nil, 0, 0, 0
+	if g_clips != nil { // it has moved there
+		g_clips = &app.g_folders[app.g_folder_count - 1].files
+	}
+	g_track_count, g_folder_count, g_names_count = 0, 0, 0
 	g_now, g_place, g_marks, g_looping, g_list = 0, 0, {}, false, {}
 	ipc.window_title("play")
 	queue_begin()

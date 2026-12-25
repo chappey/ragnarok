@@ -40,16 +40,12 @@ path_of :: proc "contextless" (p: ^Path) -> string {
 queue_read :: proc "contextless" () {
 	defer order_make()
 	if name := playlist_name(); name != "" && !g_replaced && app.g_folder_count > 0 {
-		if last := &app.g_folders[app.g_folder_count - 1].files; last.writable && app.g_folder_count > 1 {
-			g_clips = last
-		}
 		playlist_read(name)
 		return
 	}
 	for given in 0 ..< app.g_folder_count {
 		f := &app.g_folders[given].files
-		if f.writable && given == app.g_folder_count - 1 { // all others are only to read
-			g_clips = f
+		if f == g_clips {
 			continue
 		}
 		if error := ipc.fs_call(f, .Open); error != .None {

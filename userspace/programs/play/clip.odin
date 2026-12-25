@@ -1,5 +1,6 @@
 package play
 
+import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:mkv"
@@ -16,7 +17,19 @@ CLIP_US     :: u64(20_000) // our choice: copied between two looks at the keys
 CLIPS_MOST  :: 1000 // our choice: names that are tried
 LOOP_LEAST  :: ipc.AUDIO_RATE / 4 // our choice: each time around is another seek
 
-g_clips: ^ipc.Files // the folder, or nil
+g_clips: ^ipc.Files // the folder, or nil. What was dropped is never that
+
+// Of what the program was started with, it is the last, and the only folder that can be written: all others are given only
+// to read. Services 28.11
+clips_find :: proc "contextless" () {
+	if app.g_folder_count == 0 {
+		return
+	}
+	last := &app.g_folders[app.g_folder_count - 1].files
+	if last.writable && ipc.fs_call(last, .Open) == .None && last.channel.is_directory {
+		g_clips = last
+	}
+}
 
 Mark :: struct {
 	place: u64,
