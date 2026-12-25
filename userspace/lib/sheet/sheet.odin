@@ -465,15 +465,6 @@ input_value :: proc "contextless" (s: ^Sheet, source: string) -> calc.Value {
 	return calc.input_read(source, s.comma)
 }
 
-// The text for a cell that has to hold exactly this one, and no formula
-source_of_text :: proc "contextless" (text: string, into: []u8) -> string {
-	if text == "" || text[0] != '=' && text[0] != '\'' || len(text) + 1 > len(into) {
-		return text
-	}
-	into[0] = '\''
-	return string(into[:1 + copy(into[1:], text)])
-}
-
 // Everything from a row or column of the open sheet on moves by so many. What would fall out must be blank, and there must be
 // room for the rows.
 @(private)

@@ -177,15 +177,6 @@ net_open :: proc "contextless" (m: ^Message) -> Net {
 	return {connect(Net_Channel, m), m.id, m.region, m.peer}
 }
 
-// Lets go of one that init was asked for.
-net_leave :: proc "contextless" (n: ^Net) {
-	id := n.id
-	connection_close(n.channel, size_of(Net_Channel) / sys.PAGE_BYTES, n.region, n.peer)
-	n^ = {}
-	g_start.request.id = id
-	request(.Close)
-}
-
 // Sends a request that is in the channel. The response is there once net_answered says so.
 net_ask :: proc "contextless" (n: ^Net, op: Net_Op, text := "") -> bool {
 	c := n.channel

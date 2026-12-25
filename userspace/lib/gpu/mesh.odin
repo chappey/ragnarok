@@ -105,32 +105,6 @@ mesh_torus :: proc "contextless" (m: ^Mesh, center: Vec3, radius, thick: f32, se
 	mesh_weave(m, first, sides, segments)
 }
 
-// Upright, with both ends closed
-mesh_cylinder :: proc "contextless" (m: ^Mesh, center: Vec3, radius_low, radius_high, half: f32, segments: int, repeats: Vec2 = 1) {
-	first := u32(m.vertex_count)
-	lean := (radius_low - radius_high) / max(2 * half, 1e-6)
-	for row in 0 ..= 1 {
-		radius, y := radius_high if row == 0 else radius_low, half if row == 0 else -half
-		for segment in 0 ..= segments {
-			s, c := math.sincos(math.TAU * f32(segment) / f32(segments))
-			mesh_vertex(m, center + {radius * s, y, radius * c}, unit({s, lean, c}), repeats * {f32(segment) / f32(segments), f32(row)})
-		}
-	}
-	mesh_weave(m, first, 1, segments)
-	for end in 0 ..= 1 {
-		up, radius := f32(1 - 2 * end), radius_high if end == 0 else radius_low
-		middle := mesh_vertex(m, center + {0, half * up, 0}, {0, up, 0}, 0.5)
-		rim := u32(m.vertex_count)
-		for segment in 0 ..= segments {
-			s, c := math.sincos(math.TAU * f32(segment) / f32(segments) * up)
-			mesh_vertex(m, center + {radius * s, half * up, radius * c}, {0, up, 0}, {0.5 + s / 2, 0.5 + c / 2})
-		}
-		for segment in 0 ..< u32(segments) {
-			mesh_triangle(m, middle, rim + segment, rim + segment + 1)
-		}
-	}
-}
-
 // Faces between rows of vertices, each `across` + 1 long, that lie one below the other as they are seen from the front
 mesh_weave :: proc "contextless" (m: ^Mesh, first: u32, down, across: int) {
 	if m.full {

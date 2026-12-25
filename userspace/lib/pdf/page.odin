@@ -184,10 +184,6 @@ page_size :: proc "contextless" (d: ^Document, page: int) -> [2]f32 {
 	return size.yx if p.rotate % 180 == 90 else size
 }
 
-page_rotation :: proc "contextless" (d: ^Document, page: int) -> int {
-	return int(d.pages[page].rotate) if page >= 0 && page < len(d.pages) else 0
-}
-
 // From the coordinates of a page's contents to where that is shown: points from the top left.
 page_matrix :: proc "contextless" (p: Page) -> Matrix {
 	x0, y0, x1, y1 := f64(p.box[0]), f64(p.box[1]), f64(p.box[2]), f64(p.box[3])

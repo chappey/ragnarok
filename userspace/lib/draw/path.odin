@@ -73,16 +73,6 @@ Path_Error :: enum u8 {
 	No_Room, // for the mask of a clip, or in the raster for a picture of that size
 }
 
-path_error_text :: proc "contextless" (error: Path_Error) -> string {
-	switch error {
-	case .None:        return ""
-	case .Too_Long:    return "a path has too many points"
-	case .Too_Complex: return "a path has too many edges"
-	case .No_Room:     return "the picture is too large"
-	}
-	return ""
-}
-
 Path_Op :: enum u8 {
 	Move, // each takes this many points: 1
 	Line, // 1

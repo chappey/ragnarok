@@ -1019,11 +1019,6 @@ document_adopt :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 }
 
 @(private)
-document_has_focus :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return js.TRUE, true
-}
-
-@(private)
 always_true :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	return js.TRUE, true
 }

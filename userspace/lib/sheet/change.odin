@@ -78,11 +78,6 @@ saved_set :: proc "contextless" (s: ^Sheet) {
 	s.saved = s.done
 }
 
-// As if there were changes that are not saved: what is on the disk is not all of this.
-modified_set :: proc "contextless" (s: ^Sheet) {
-	s.saved = -1
-}
-
 // -- Steps --
 
 step_begin :: proc "contextless" (s: ^Sheet, selected: calc.Range) {

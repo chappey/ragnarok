@@ -17,18 +17,6 @@ Outline_Error :: enum u8 {
 	Too_Complex, // or the path is full
 }
 
-outline_error_text :: proc "contextless" (error: Outline_Error) -> string {
-	switch error {
-	case .None:        return ""
-	case .Not_A_Font:  return "not a font"
-	case .No_Outlines: return "a font without outlines of a known kind"
-	case .Damaged:     return "a damaged font"
-	case .No_Glyph:    return "the font has no such glyph"
-	case .Too_Complex: return "a glyph that is too complex"
-	}
-	return ""
-}
-
 Face_Kind :: enum u8 {
 	None,
 	True_Type,

@@ -16,17 +16,6 @@ Woff_Error :: enum u8 {
 	Too_Long, // for the memory there is
 }
 
-woff_error_text :: proc "contextless" (error: Woff_Error) -> string {
-	switch error {
-	case .None:       return ""
-	case .Not_Woff2:  return "not a WOFF2 font"
-	case .Collection: return "a collection of fonts"
-	case .Damaged:    return "a damaged WOFF2 font"
-	case .Too_Long:   return "a font that is too large"
-	}
-	return ""
-}
-
 @(private="file")
 HEADER_BYTES :: 48 // https://www.w3.org/TR/WOFF2/#woff20Header-0
 @(private="file")
