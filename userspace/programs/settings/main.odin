@@ -305,8 +305,11 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 	case .Yes:
 		if asked == .Key_New {
 			remote_make()
-		} else if ipc.request(.Reboot if asked == .Restart else .Halt) != .None {
-			g_message = "The machine refuses that"
+		} else {
+			ipc.g_start.request.id = 0 if asked == .Restart else 1
+			if ipc.request(.Leave) != .None {
+				g_message = "The machine refuses that"
+			}
 		}
 	}
 	g_asks = .None

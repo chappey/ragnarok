@@ -18,6 +18,7 @@ Menu :: enum {
 	Wifi, // see wifi_draw
 	Sound, // see mixer_draw
 	Month, // see month_draw
+	Leave, // see leave_draw
 }
 
 MENU_COLUMNS :: 64
@@ -75,8 +76,13 @@ g_keybinds := [?]string{
 g_power := [3]string{"Lock", "Restart", "Power off"}
 
 menu_fit :: proc "contextless" () {
+	leaves := g_leave
 	menu_close()
 	ipc.buffer_fit(&g_menu_buffer, menu_width() * menu_height(MENU_ROWS))
+	if leaves.op != .None { // on another screen
+		g_leave = leaves
+		menu_show(.Leave)
+	}
 }
 
 menu_width :: proc "contextless" () -> int {
@@ -95,12 +101,16 @@ menu_rows :: proc "contextless" () -> int {
 	case .Notes:     return g_told_count
 	case .Keybinds:  return len(g_keybinds)
 	case .Wifi:      return int(g_air.info.count)
+	case .Leave:     return g_leave.count
 	}
 	return 0
 }
 
 menu_show :: proc "contextless" (menu: Menu) {
 	focus_leave()
+	if menu != .Leave {
+		g_leave = {}
+	}
 	g_menu, g_menu_shown = menu, max(u64)
 	g_menu_list = {count = menu_rows(), plain = menu == .Keybinds, bright = true}
 	room, on := area(g_workspace_under), monitor_rect()
@@ -161,7 +171,7 @@ popover_end :: proc "contextless" (c: ^ui.Context) {
 
 menu_close :: proc "contextless" () {
 	if g_menu != .None {
-		g_menu = .None
+		g_menu, g_leave = .None, {}
 		card_dirty(g_menu_rect)
 		toasts_fit()
 		focus_enter()
@@ -178,6 +188,9 @@ menu_key :: proc "contextless" (key: keys.Key) {
 		return
 	case .Month:
 		month_key(key)
+		return
+	case .Leave:
+		leave_key(key)
 		return
 	}
 	if g_menu == .Switch {
@@ -214,6 +227,9 @@ menu_pointer :: proc "contextless" (event: ipc.Event) {
 	if event.kind == .Button && !g_remote_event && g_events.popped <= g_menu_shown {
 		return // it was made before anybody saw the menu
 	}
+	if g_leave.sent {
+		return
+	}
 	event := event
 	if event.kind != .Wheel {
 		event.x, event.y = i16(g_pointer.x - g_menu_rect.x), i16(g_pointer.y - g_menu_rect.y)
@@ -230,14 +246,18 @@ menu_choose :: proc "contextless" () {
 		switcher_choose()
 		return
 	}
+	if g_menu == .Leave {
+		leave_return()
+		return
+	}
 	menu, at := g_menu, g_menu_list.picked
 	menu_close()
 	#partial switch menu {
 	case .Power:
 		switch at {
 		case 0: lock_begin()
-		case 1: request_add({op = .Reboot})
-		case 2: request_add({op = .Halt})
+		case 1: leave_begin(.Reboot)
+		case 2: leave_begin(.Halt)
 		}
 	case .Clipboard: clip_paste(at)
 	case .Notes:
@@ -262,6 +282,7 @@ menu_draw :: proc "contextless" () -> bool {
 	case .Month:
 		month_draw()
 		return false
+	case .Leave: return leave_draw()
 	}
 	c := &g_menu_ui
 	ui.begin(c, draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h), &g_text)
@@ -269,7 +290,7 @@ menu_draw :: proc "contextless" () -> bool {
 	area := c.surface.clip
 	card_draw(c.surface, area)
 	area = draw.inset(area, 2 * theme.PADDING)
-	@(static, rodata) titles := [Menu]string{.None = "", .Switch = "", .Power = "Power", .Clipboard = "Clipboard", .Notes = "Notifications", .Keybinds = "Keybinds", .Wifi = "", .Sound = "", .Month = ""}
+	@(static, rodata) titles := [Menu]string{.None = "", .Switch = "", .Power = "Power", .Clipboard = "Clipboard", .Notes = "Notifications", .Keybinds = "Keybinds", .Wifi = "", .Sound = "", .Month = "", .Leave = ""}
 	head := ui.line_take(c, &area)
 	if g_menu == .Notes {
 		if ui.button(c, draw.split_right(&head, ui.columns(c, 9)), "Clear c", on = false) {
@@ -295,7 +316,7 @@ menu_draw :: proc "contextless" () -> bool {
 		text: string
 		told: ui.Phrase
 		switch g_menu {
-		case .None, .Switch, .Wifi, .Sound, .Month:
+		case .None, .Switch, .Wifi, .Sound, .Month, .Leave:
 		case .Power:     text = g_power[i]
 		case .Keybinds:  text = g_keybinds[i]
 		case .Clipboard: text = clip_line(i)

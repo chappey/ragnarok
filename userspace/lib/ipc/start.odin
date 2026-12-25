@@ -54,6 +54,7 @@ Message_Kind :: enum u32 {
 	None,
 	Connect, // a new connection, by the number `id`
 	Disconnect, // that one is over. Close its handles
+	Leave, // to the window manager: a program with Power wants the machine to start again, or, with `id` 1, to be switched off, once all windows are closed
 	Ended, // the program with the number `id` that you started. `text` says why if it failed. The window manager also learns of others that failed, see init
 }
 
@@ -123,6 +124,7 @@ Init_Op :: enum u32 {
 	Stop, // end the program `id` that the caller started, or, with Stop_Windows, that has window `id`
 	Reboot, // with Power, and so is Halt
 	Halt,
+	Leave, // the same with Power, but the window manager has all windows closed first, and the user can still go back. `id` 0: Reboot, 1: Halt
 	Clock, // with Clock: the machine was started at `unix_start` of the caller's Start
 	Backdrop, // from the wm: put the picture in `text`, such as "0:/wallpapers/a.png", behind the windows; empty: the usual one
 	Drop, // from the wm: give the files in `text`, which the program with window `id` can use, to the one with window `stages`. With Read_Only only to read. The response is how many in `id`

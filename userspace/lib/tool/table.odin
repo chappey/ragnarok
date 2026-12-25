@@ -619,8 +619,8 @@ tools := [Id]Tool {
 	.Pci     = {name = "pci", about = "list PCI devices", grants = {.Telemetry}},
 	.Disks   = {name = "disks", about = "list disks", grants = {.Telemetry}},
 	.Parts   = {name = "parts", about = "list partitions", grants = {.Telemetry}},
-	.Reboot  = {name = "reboot", about = "reset the machine", grants = {.Power}},
-	.Halt    = {name = "halt", about = "power off", grants = {.Power}},
+	.Reboot  = {name = "reboot", about = "restart at once, without asking open windows", grants = {.Power}},
+	.Halt    = {name = "halt", about = "power off at once, without asking open windows", grants = {.Power}},
 	.Echo = {
 		name  = "echo",
 		about = "print these words",

@@ -26,6 +26,7 @@ Window :: struct {
 	pixels:       int, // that fit there
 	clipboard:    bool, // it can use it by its own keys
 	copies, pastes, saves, notes, drags: u32, // of these we know
+	asked:        bool, // to close, before the machine stops
 	touched:      bool, // got a key or a button since its last copy
 	motion:       ipc.Event, // of the mouse, not sent yet. None: there is none
 	sticks:       [ipc.STICKS]ipc.Event, // of a game pad, the same way
@@ -94,6 +95,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		mixer_look(now)
 		brightness_look(now)
 		month_look()
+		leave_look(now)
 		lock_look(now)
 		pointer_look()
 		bars_look()
@@ -124,6 +126,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		if g_brightness.until_us != 0 {
 			until = min(until, g_brightness.until_us)
+		}
+		if g_leave.until_us != 0 {
+			until = min(until, g_leave.until_us)
 		}
 		if g_menu == .Sound {
 			until = min(until, now + MIXER_LOOK_US)
@@ -188,6 +193,7 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 				window_remove(i)
 			}
 		}
+	case .Leave: leave_begin(.Halt if m.id == 1 else .Reboot)
 	case .Ended:
 		launcher_know()
 		if m.id == g_launcher && !m.failed {
@@ -276,6 +282,7 @@ window_grow :: proc "contextless" (w: ^Window, i: int, m: ^ipc.Message) {
 	ipc.connection_close(w.shared, w.pages, w.region, w.peer)
 	w.shared, w.region, w.peer, w.pages, w.pixels = shared, m.region, m.peer, u64(m.pages), window_pixels(m)
 	w.copies, w.pastes, w.saves, w.notes, w.drags = shared.copies, shared.pastes, shared.saves, shared.notes, shared.drags
+	w.asked = false // that was in the old one
 	send(i, {kind = .Blur})
 	if i == key_window() {
 		focus_enter()
@@ -410,7 +417,9 @@ request_failed :: proc "contextless" (r: Request, error: ipc.Fs_Error) {
 		g_scratch_until_us = 0 // no window comes for it
 		tell(ipc.app_names[ipc.App(r.id)], fmt.bprintf(text[:], "could not open: %s", ipc.start_error_text(error)), true)
 	case .Backdrop:      tell("wallpaper", fmt.bprintf(text[:], "could not open: %s", ipc.fs_error_text(error)), true)
-	case .Reboot, .Halt: tell("", "The machine refuses that", true)
+	case .Reboot, .Halt:
+		menu_close()
+		tell("", "The machine refuses that", true)
 	}
 }
 
@@ -523,8 +532,8 @@ launcher_response :: proc "contextless" (text: string) {
 		}
 	}
 	switch word {
-	case "restart":  request_add({op = .Reboot})
-	case "poweroff": request_add({op = .Halt})
+	case "restart":  leave_begin(.Reboot)
+	case "poweroff": leave_begin(.Halt)
 	case "lock":     lock_begin()
 	case "screenshot": app_open(.Screenshot)
 	case "snip":       snip_begin()

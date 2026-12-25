@@ -136,6 +136,11 @@ request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Er
 		update_finish()
 		log_finish()
 		system_call(.Reboot if op == .Reboot else .Halt)
+	case .Leave:
+		if .Power not_in p.grants || g_wm < 0 || id > 1 {
+			return .Refused
+		}
+		return .None if message_push_spare(g_wm, &{kind = .Leave, id = id}) else .Full
 	case .Update: // Security 3.25
 		if p.kind not_in BRIDGES || id > 2 {
 			return .Refused
