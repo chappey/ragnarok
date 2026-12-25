@@ -313,7 +313,7 @@ stages_end :: proc "contextless" () {
 			wait()
 		}
 	}
-	drain()
+	for drain() {} // it takes a part at a time
 	lent_end()
 	highlight_end()
 	g_stopping = false
@@ -430,7 +430,7 @@ feed_put :: proc "contextless" (data: []u8) {
 	feed(data)
 }
 
-// Takes all that the last program has put out. False if there was nothing.
+// Takes what the last program has put out, or a part of that if it has the screen. False if there was nothing.
 drain :: proc "contextless" () -> (moved: bool) {
 	for _ in 0 ..< 2 { // the ring has two parts at most
 		if g_drain.pipe == nil || g_cancelled {
@@ -445,6 +445,7 @@ drain :: proc "contextless" () -> (moved: bool) {
 		}
 		lent_follow()
 		if g_lent.on {
+			data = data[:min(len(data), LENT_PART)] // a few bytes can be work for a whole row
 			lent_show(data)
 		} else if g_saving {
 			save_put(data)
@@ -457,6 +458,7 @@ drain :: proc "contextless" () -> (moved: bool) {
 		}
 		ipc.pipe_take(&g_drain, len(data))
 		collect()
+		screen_follow()
 		moved = true
 	}
 	return

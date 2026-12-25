@@ -18,6 +18,7 @@ Services 9.14
 LENT       :: u64(1) << 63 // in g_places: the rest is a cell of its screen, and not one of our own characters
 LENT_BYTES :: 2 * size_of(vt.Cell) * CELLS_MOST
 CELLS_MOST :: 48 * 1024 // as lib:font has
+LENT_PART  :: 8 * 1024 // our choice: how much of its output is taken between two looks at the keys
 
 g_lent: struct {
 	on:       bool,

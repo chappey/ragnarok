@@ -10,7 +10,6 @@ prompt could do, and no more. Services 9.3, 70
 */
 
 PENDING_BYTES :: 8 * 1024 // our choice
-DRAW_US       :: u64(33_000) // our choice: how often a loop that never waits shows what it prints
 
 g_shell: shell.Machine
 g_pending: [PENDING_BYTES]u8 // lines that need more behind them
@@ -98,12 +97,8 @@ host_look :: proc "contextless" (_: rawptr, path: string) -> shell.Look {
 }
 
 host_stopped :: proc "contextless" (_: rawptr) -> bool {
-	@(static) drawn_us: u64
 	collect()
-	if now := ipc.now_us(); g_changed && now - drawn_us > DRAW_US {
-		drawn_us = now
-		screen_draw()
-	}
+	screen_follow()
 	return g_cancelled || g_result_full
 }
 

@@ -288,6 +288,17 @@ screen_draw :: proc "contextless" () {
 	}
 }
 
+DRAW_US :: u64(33_000) // our choice: how long whatever never waits goes on before it shows what it prints
+
+// For what may go on without `wait`, which draws otherwise.
+screen_follow :: proc "contextless" () {
+	@(static) drawn_us: u64
+	if g_changed && ipc.now_us() - drawn_us > DRAW_US {
+		screen_draw()
+		drawn_us = ipc.now_us() // so that at least half of the time is left for the rest, however long it took
+	}
+}
+
 // Shows lines in the first rows of the window, `above` rows up from the end if there are so many. Returns how many
 // it is, and how many rows there were to show.
 lines_draw :: proc "contextless" (rows, above: int) -> (least_above, count: int) {
