@@ -14,7 +14,7 @@ up the sound, and the piano.
 */
 
 g_piano: draw.Rect // where it was drawn last
-g_scroll: int // pixels of the middle that are above what is seen
+g_scroll: studio.Scroll // of the middle
 
 view_draw :: proc "contextless" () {
 	c := &g_ui
@@ -50,30 +50,7 @@ title_text :: proc "contextless" () -> string {
 
 // All between the sound and the piano. A low window shows a part of it, and the wheel moves that.
 middle_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
-	@(static) needed: int // the height of all of it, as it was the last time
-	rest := area
-	if needed > area.h {
-		if draw.contains(area, c.pointer) {
-			g_scroll -= c.wheel * 3 * ui.line_height(c)
-		}
-		draw.split_right(&rest, theme.GAP_IN)
-		ui.scrollbar(c, draw.split_right(&rest, theme.GAP_IN), g_scroll, area.h, needed)
-		draw.split_right(&rest, theme.GAP_IN)
-	}
-	g_scroll = clamp(g_scroll, 0, max(needed - area.h, 0))
-
-	// What is hidden is not under the pointer. Pulling a slider goes on outside.
-	surface, pointer, pressed_at := c.surface, c.pointer, c.pressed_at
-	pulls := (c.down || c.released) && draw.contains(area, pressed_at)
-	if !draw.contains(area, pointer) && !pulls {
-		c.pointer = AWAY
-	}
-	if !draw.contains(area, pressed_at) {
-		c.pressed_at = AWAY
-	}
-	c.surface = draw.clipped(surface, area)
-	all := draw.Rect{rest.x, rest.y - g_scroll, rest.w, 1 << 20}
-	top := all.y
+	all := studio.scroll_begin(c, &g_scroll, area)
 	patches_draw(c, &all)
 	app.g_meanwhile()
 	tools_draw(c, &all)
@@ -81,11 +58,8 @@ middle_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 	app.g_meanwhile()
 	g_changed |= studio.knobs_draw(c, &all, &g_patches[g_slot])
 	app.g_meanwhile()
-	needed = all.y - top
-	c.surface, c.pointer, c.pressed_at = surface, pointer, pressed_at
+	studio.scroll_end(c, &g_scroll, all)
 }
-
-AWAY :: [2]int{-1 << 20, -1 << 20}
 
 status_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	r := ui.status_bar(c, area)

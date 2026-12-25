@@ -95,6 +95,51 @@ param_heard :: proc "contextless" (p: ^synth.Patch, param: synth.Param) -> bool 
 	return true
 }
 
+// -- A part of a window that may be higher than there is room --
+
+Scroll :: struct {
+	at:     int, // pixels that are above what is seen
+	needed: int, // the height of all of it, as it was the last time
+	area:   draw.Rect,
+	// as they were before
+	surface:             draw.Surface,
+	pointer, pressed_at: [2]int,
+}
+
+@(private="file")
+AWAY :: [2]int{-1 << 20, -1 << 20}
+
+// Where to draw. What is left of it goes to scroll_end.
+scroll_begin :: proc "contextless" (c: ^ui.Context, s: ^Scroll, area: draw.Rect) -> draw.Rect {
+	rest := area
+	if s.needed > area.h {
+		if draw.contains(area, c.pointer) {
+			s.at -= c.wheel * 3 * ui.line_height(c)
+		}
+		draw.split_right(&rest, theme.GAP_IN)
+		ui.scrollbar(c, draw.split_right(&rest, theme.GAP_IN), s.at, area.h, s.needed)
+		draw.split_right(&rest, theme.GAP_IN)
+	}
+	s.at = clamp(s.at, 0, max(s.needed - area.h, 0))
+
+	// What is hidden is not under the pointer. Pulling a slider goes on outside.
+	s.area, s.surface, s.pointer, s.pressed_at = area, c.surface, c.pointer, c.pressed_at
+	pulls := (c.down || c.released) && draw.contains(area, c.pressed_at)
+	if !draw.contains(area, c.pointer) && !pulls {
+		c.pointer = AWAY
+	}
+	if !draw.contains(area, c.pressed_at) {
+		c.pressed_at = AWAY
+	}
+	c.surface = draw.clipped(c.surface, area)
+	return {rest.x, rest.y - s.at, rest.w, 1 << 20}
+}
+
+scroll_end :: proc "contextless" (c: ^ui.Context, s: ^Scroll, left: draw.Rect) {
+	s.needed = left.y - (s.area.y - s.at)
+	c.surface, c.pointer, c.pressed_at = s.surface, s.pointer, s.pressed_at
+}
+
 // -- Buttons --
 
 // A button that has a border also while nobody points at it.
