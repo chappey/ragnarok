@@ -11,7 +11,6 @@ FACTS_MOST    :: 16
 RULE_COLUMNS  :: 34 // our choice
 NET_US        :: u64(1_000_000) // our choice: to wait for the network service
 SECOND        :: 1_000_000
-PAGES_PER_MIB :: 1024 * 1024 / sys.PAGE_BYTES
 PROGRAMS_MOST :: 4096 // our choice: files looked at in their folder
 
 Kind :: enum u8 {
@@ -80,9 +79,10 @@ facts_find :: proc "contextless" () {
 		if cpu := cpu_name(t); cpu != "" {
 			fact_add("CPU", "%s (%i %s)", cpu, t.cores, "core" if t.cores == 1 else "cores")
 		}
-		used, all := (t.pages_all - min(t.pages_free, t.pages_all)) / PAGES_PER_MIB, t.pages_all / PAGES_PER_MIB
+		used, all := (t.pages_all - min(t.pages_free, t.pages_all)) * sys.PAGE_BYTES, t.pages_all * sys.PAGE_BYTES
 		percent := used * 100 / max(all, 1)
-		fact_add("Memory", "%i / %i MiB (%i%%)", used, all, percent, kind = .Memory).percent = percent
+		text: [2][fmt.SIZE_BYTES]u8
+		fact_add("Memory", "%s / %s (%i%%)", fmt.size_text(text[0][:], used), fmt.size_text(text[1][:], all), percent, kind = .Memory).percent = percent
 	}
 	if count := programs_count(tool.g_looked[0]); count > 0 {
 		fact_add("Packages", "%i", count)

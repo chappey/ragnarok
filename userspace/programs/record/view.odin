@@ -205,13 +205,8 @@ pill_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, now: u64) {
 	parts: [3]ui.Phrase
 	ui.phrase_number(&parts[0], frames_lately(now))
 	ui.phrase_add(&parts[0], " fps")
-	tenths := kept_bytes() * 10 / (1 << 20)
-	ui.phrase_number(&parts[1], tenths / 10)
-	ui.phrase_add(&parts[1], ".")
-	ui.phrase_number(&parts[1], tenths % 10)
-	ui.phrase_add(&parts[1], " of ")
-	ui.phrase_number(&parts[1], RING_BYTES >> 20)
-	ui.phrase_add(&parts[1], " MiB")
+	text: [2][fmt.SIZE_BYTES]u8
+	ui.phrase_add(&parts[1], fmt.size_text(text[0][:], kept_bytes()), " of ", fmt.size_text(text[1][:], RING_BYTES))
 	if g_lost > 0 {
 		ui.phrase_number(&parts[2], g_lost)
 		ui.phrase_add(&parts[2], " lost")
