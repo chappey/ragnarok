@@ -1613,3 +1613,8 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 - **92.3 On this computer:** `odin run meta -- addr --program=<name> <address>` uses the same table of the last build (`build/<name>.names`), and a machine that fails in `test --vm` has its crashes in words at the end of `build/failed-*.txt`.
 - **92.4 `crash`:** Tells each crash in the log of the kernel, or in a file such as `1:/boot.prev.log`: what it was, in which procedure, and who called that. `crash -p browse -a 0x400000001234` names one address, and `crash -p kernel -a <OFF>` one of the screen of a panic, once the machine runs again. *(Trade-off: a log does not say which build it is of, so a log from before an update gets names of the new system, which can be wrong.)*
 - **92.5 What it holds:** The log, or the file that was named, and `symbols/` of the system, all only to read. A table that is damaged gives a wrong name or none.
+
+## 93 Answers as Pages: `userspace/lib/wrap`
+
+- **93.1 What it does:** Makes a page of what a server sent. HTML stays as it is, a feed goes through `lib:feed`, a text comes behind `<plaintext>`, which nothing ends, and a picture gets a page of its own; without a type it looks at the first bytes. `put_html` writes text so that it means nothing else.
+- **93.2 Who may have scripts:** `page_of` says `is_site` only for HTML that a site has sent as HTML. All that is made here can have in it what strangers wrote, such as the entries of a feed, and stands under the address of the site, so it never has scripts, whatever the user has turned on. That goes by where a page comes from and not by what is in it, so no filter has to find each way to write a script. `tests/wrap.odin` has all kinds.
