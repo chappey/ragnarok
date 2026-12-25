@@ -390,7 +390,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	proto-from-ctor-realm-two.js
 	proto-from-ctor-realm-zero.js
 + built-ins/Array/from/
-	items-is-arraybuffer.js
 	not-a-constructor.js
 	proto-from-ctor-realm.js
 - built-ins/Array/fromAsync/
@@ -411,11 +410,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	return-abrupt-from-data-property-using-proxy.js
 - built-ins/Array/prototype/Symbol.iterator/
 + built-ins/Array/prototype/at/
-	coerced-index-resize.js
 	typed-array-resizable-buffer.js
 + built-ins/Array/prototype/concat/
-	Array.prototype.concat_large-typed-array.js
-	Array.prototype.concat_small-typed-array.js
 	arg-length-exceeding-integer-limit.js
 	create-proto-from-ctor-realm-array.js
 	create-proto-from-ctor-realm-non-array.js
@@ -437,7 +433,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	resizable-buffer-shrink-mid-iteration.js
 	resizable-buffer.js
 + built-ins/Array/prototype/every/
-	callbackfn-resize-arraybuffer.js
 	not-a-constructor.js
 	resizable-buffer-grow-mid-iteration.js
 	resizable-buffer-shrink-mid-iteration.js
@@ -447,7 +442,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	resizable-buffer.js
 	typed-array-resize.js
 + built-ins/Array/prototype/filter/
-	callbackfn-resize-arraybuffer.js
 	create-proto-from-ctor-realm-array.js
 	create-proto-from-ctor-realm-non-array.js
 	create-proxy.js
@@ -458,25 +452,21 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	resizable-buffer-shrink-mid-iteration.js
 	resizable-buffer.js
 + built-ins/Array/prototype/find/
-	callbackfn-resize-arraybuffer.js
 	not-a-constructor.js
 	resizable-buffer-grow-mid-iteration.js
 	resizable-buffer-shrink-mid-iteration.js
 	resizable-buffer.js
 + built-ins/Array/prototype/findIndex/
-	callbackfn-resize-arraybuffer.js
 	not-a-constructor.js
 	resizable-buffer-grow-mid-iteration.js
 	resizable-buffer-shrink-mid-iteration.js
 	resizable-buffer.js
 + built-ins/Array/prototype/findLast/
-	callbackfn-resize-arraybuffer.js
 	not-a-constructor.js
 	resizable-buffer-grow-mid-iteration.js
 	resizable-buffer-shrink-mid-iteration.js
 	resizable-buffer.js
 + built-ins/Array/prototype/findLastIndex/
-	callbackfn-resize-arraybuffer.js
 	not-a-constructor.js
 	resizable-buffer-grow-mid-iteration.js
 	resizable-buffer-shrink-mid-iteration.js
@@ -485,12 +475,9 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	not-a-constructor.js
 	proxy-access-count.js
 + built-ins/Array/prototype/flatMap/
-	array-like-objects-nested.js
-	array-like-objects-typedarrays.js
 	not-a-constructor.js
 	proxy-access-count.js
 + built-ins/Array/prototype/forEach/
-	callbackfn-resize-arraybuffer.js
 	not-a-constructor.js
 	resizable-buffer-grow-mid-iteration.js
 	resizable-buffer-shrink-mid-iteration.js
@@ -499,18 +486,14 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	coerced-searchelement-fromindex-resize.js
 	get-prop.js
 	not-a-constructor.js
-	resizable-buffer-special-float-values.js
 	resizable-buffer.js
 + built-ins/Array/prototype/indexOf/
 	calls-only-has-on-prototype-after-length-zeroed.js
 	coerced-searchelement-fromindex-grow.js
 	coerced-searchelement-fromindex-shrink.js
 	not-a-constructor.js
-	resizable-buffer-special-float-values.js
 	resizable-buffer.js
 + built-ins/Array/prototype/join/
-	coerced-separator-grow.js
-	coerced-separator-shrink.js
 	not-a-constructor.js
 	resizable-buffer.js
 + built-ins/Array/prototype/keys/
@@ -525,7 +508,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	not-a-constructor.js
 	resizable-buffer.js
 + built-ins/Array/prototype/map/
-	callbackfn-resize-arraybuffer.js
 	create-proto-from-ctor-realm-array.js
 	create-proto-from-ctor-realm-non-array.js
 	create-proxy.js
@@ -543,13 +525,11 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	set-length-array-is-frozen.js
 	set-length-array-length-is-non-writable.js
 + built-ins/Array/prototype/reduce/
-	callbackfn-resize-arraybuffer.js
 	not-a-constructor.js
 	resizable-buffer-grow-mid-iteration.js
 	resizable-buffer-shrink-mid-iteration.js
 	resizable-buffer.js
 + built-ins/Array/prototype/reduceRight/
-	callbackfn-resize-arraybuffer.js
 	not-a-constructor.js
 	resizable-buffer-grow-mid-iteration.js
 	resizable-buffer-shrink-mid-iteration.js
@@ -573,7 +553,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	not-a-constructor.js
 	resizable-buffer.js
 + built-ins/Array/prototype/some/
-	callbackfn-resize-arraybuffer.js
 	not-a-constructor.js
 	resizable-buffer-grow-mid-iteration.js
 	resizable-buffer-shrink-mid-iteration.js
@@ -622,18 +601,50 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	resizable-buffer.js
 + built-ins/Array/prototype/with/
 	not-a-constructor.js
-+ built-ins/ArrayIteratorPrototype/Symbol.toStringTag/
-+ built-ins/ArrayIteratorPrototype/next/
-	Float32Array.js
-	Float64Array.js
-	Int16Array.js
-	Int32Array.js
-	Int8Array.js
-	Uint16Array.js
-	Uint32Array.js
-	Uint8Array.js
-	Uint8ClampedArray.js
-	detach-typedarray-in-progress.js
++ built-ins/ArrayBuffer/
+	data-allocation-after-object-creation.js
+	is-a-constructor.js
+	newtarget-prototype-is-not-object.js
+	options-maxbytelength-compared-before-object-creation.js
+	options-maxbytelength-data-allocation-after-object-creation.js
+	options-non-object.js
+	proto-from-ctor-realm.js
+	prototype-from-newtarget.js
++ built-ins/ArrayBuffer/isView/
+	not-a-constructor.js
++ built-ins/ArrayBuffer/prototype/byteLength/
+	this-is-sharedarraybuffer.js
++ built-ins/ArrayBuffer/prototype/detached/
+	this-is-sharedarraybuffer-resizable.js
+	this-is-sharedarraybuffer.js
+- built-ins/ArrayBuffer/prototype/immutable/
++ built-ins/ArrayBuffer/prototype/maxByteLength/
+	this-is-sharedarraybuffer.js
++ built-ins/ArrayBuffer/prototype/resizable/
+	this-is-sharedarraybuffer.js
++ built-ins/ArrayBuffer/prototype/resize/
+	nonconstructor.js
+	this-is-immutable-arraybuffer-object.js
+	this-is-not-object.js
+	this-is-sharedarraybuffer.js
++ built-ins/ArrayBuffer/prototype/slice/
+	nonconstructor.js
+	not-a-constructor.js
+	species-returns-immutable-arraybuffer.js
+	this-is-sharedarraybuffer.js
+- built-ins/ArrayBuffer/prototype/sliceToImmutable/
++ built-ins/ArrayBuffer/prototype/transfer/
+	nonconstructor.js
+	this-is-immutable-arraybuffer.js
+	this-is-not-object.js
+	this-is-sharedarraybuffer.js
++ built-ins/ArrayBuffer/prototype/transferToFixedLength/
+	nonconstructor.js
+	this-is-immutable-arraybuffer.js
+	this-is-not-object.js
+	this-is-sharedarraybuffer.js
+- built-ins/ArrayBuffer/prototype/transferToImmutable/
++ built-ins/ArrayIteratorPrototype/
 + built-ins/AsyncFromSyncIteratorPrototype/
 + built-ins/AsyncFunction/
 	is-a-constructor.js
@@ -651,6 +662,101 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/Boolean/prototype/toString/
 	not-a-constructor.js
 + built-ins/Boolean/prototype/valueOf/
+	not-a-constructor.js
+- built-ins/DataView/
+	buffer-does-not-have-arraybuffer-data-throws.js
+	buffer-not-object-throws.js
+	buffer-reference.js
+	byteoffset-is-negative-throws.js
+	constructor.js
+	dataview.js
+	defined-bytelength-and-byteoffset.js
+	defined-byteoffset-undefined-bytelength.js
+	defined-byteoffset.js
+	detached-buffer.js
+	excessive-bytelength-throws.js
+	excessive-byteoffset-throws.js
+	extensibility.js
+	instance-extensibility.js
+	length.js
+	name.js
+	negative-bytelength-throws.js
+	negative-byteoffset-throws.js
+	newtarget-undefined-throws.js
+	proto.js
+	prototype.js
+	return-abrupt-tonumber-bytelength-symbol.js
+	return-abrupt-tonumber-bytelength.js
+	return-abrupt-tonumber-byteoffset-symbol.js
+	return-abrupt-tonumber-byteoffset.js
+	return-instance.js
+	toindex-bytelength.js
+	toindex-byteoffset.js
+- built-ins/DataView/prototype/
+	Symbol.toStringTag.js
++ built-ins/DataView/prototype/buffer/
+	return-buffer-sab.js
+	this-has-no-dataview-internal-sab.js
++ built-ins/DataView/prototype/byteLength/
+	return-bytelength-sab.js
+	this-has-no-dataview-internal-sab.js
++ built-ins/DataView/prototype/byteOffset/
+	return-byteoffset-sab.js
+	this-has-no-dataview-internal-sab.js
++ built-ins/DataView/prototype/getFloat16/
+	not-a-constructor.js
++ built-ins/DataView/prototype/getFloat32/
+	not-a-constructor.js
++ built-ins/DataView/prototype/getFloat64/
+	not-a-constructor.js
++ built-ins/DataView/prototype/getInt16/
+	not-a-constructor.js
++ built-ins/DataView/prototype/getInt32/
+	index-is-out-of-range-sab.js
+	negative-byteoffset-throws-sab.js
+	not-a-constructor.js
+	return-abrupt-from-tonumber-byteoffset-sab.js
+	return-abrupt-from-tonumber-byteoffset-symbol-sab.js
+	return-value-clean-arraybuffer-sab.js
+	return-values-custom-offset-sab.js
+	return-values-sab.js
+	this-has-no-dataview-internal-sab.js
+	to-boolean-littleendian-sab.js
+	toindex-byteoffset-sab.js
++ built-ins/DataView/prototype/getInt8/
+	not-a-constructor.js
++ built-ins/DataView/prototype/getUint16/
+	not-a-constructor.js
++ built-ins/DataView/prototype/getUint32/
+	not-a-constructor.js
++ built-ins/DataView/prototype/getUint8/
+	not-a-constructor.js
++ built-ins/DataView/prototype/setFloat16/
+	immutable-buffer.js
+	not-a-constructor.js
++ built-ins/DataView/prototype/setFloat32/
+	immutable-buffer.js
+	not-a-constructor.js
++ built-ins/DataView/prototype/setFloat64/
+	immutable-buffer.js
+	not-a-constructor.js
++ built-ins/DataView/prototype/setInt16/
+	immutable-buffer.js
+	not-a-constructor.js
++ built-ins/DataView/prototype/setInt32/
+	immutable-buffer.js
+	not-a-constructor.js
++ built-ins/DataView/prototype/setInt8/
+	immutable-buffer.js
+	not-a-constructor.js
++ built-ins/DataView/prototype/setUint16/
+	immutable-buffer.js
+	not-a-constructor.js
++ built-ins/DataView/prototype/setUint32/
+	immutable-buffer.js
+	not-a-constructor.js
++ built-ins/DataView/prototype/setUint8/
+	immutable-buffer.js
 	not-a-constructor.js
 + built-ins/Date/
 	is-a-constructor.js
@@ -940,7 +1046,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	not-a-constructor.js
 + built-ins/Math/expm1/
 	not-a-constructor.js
-- built-ins/Math/f16round/
++ built-ins/Math/f16round/
+	not-a-constructor.js
 + built-ins/Math/floor/
 	not-a-constructor.js
 + built-ins/Math/fround/
@@ -1065,7 +1172,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	proxy-no-ownkeys-returned-keys-order.js
 	proxy-with-defineProperty-handler.js
 	throws-when-false.js
-	typedarray-backed-by-resizable-buffer.js
 + built-ins/Object/fromEntries/
 	not-a-constructor.js
 + built-ins/Object/getOwnPropertyDescriptor/
@@ -1171,21 +1277,10 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	not-a-constructor.js
 	proxy-no-ownkeys-returned-keys-order.js
 	proxy-with-defineProperty-handler.js
-	seal-arraybuffer.js
 	seal-bigint64array.js
 	seal-biguint64array.js
-	seal-dataview.js
-	seal-float32array.js
-	seal-float64array.js
-	seal-int16array.js
-	seal-int32array.js
-	seal-int8array.js
 	seal-proxy.js
 	seal-sharedarraybuffer.js
-	seal-uint16array.js
-	seal-uint32array.js
-	seal-uint8array.js
-	seal-uint8clampedarray.js
 	throws-when-false.js
 + built-ins/Object/setPrototypeOf/
 	bigint.js
@@ -1734,6 +1829,375 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	prop-desc.js
 + built-ins/ThrowTypeError/
 	distinct-cross-realm.js
++ built-ins/TypedArray/
+	out-of-bounds-get-and-set.js
++ built-ins/TypedArray/from/
+	not-a-constructor.js
++ built-ins/TypedArray/of/
+	not-a-constructor.js
+- built-ins/TypedArray/prototype/Symbol.iterator/
+- built-ins/TypedArray/prototype/Symbol.toStringTag/BigInt/
++ built-ins/TypedArray/prototype/at/
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/at/BigInt/
+- built-ins/TypedArray/prototype/buffer/BigInt/
+- built-ins/TypedArray/prototype/byteLength/BigInt/
+- built-ins/TypedArray/prototype/byteOffset/BigInt/
++ built-ins/TypedArray/prototype/copyWithin/
+	coerced-target-start-end-shrink.js
+	coerced-target-start-grow.js
+	immutable-buffer.js
+	not-a-constructor.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/copyWithin/BigInt/
++ built-ins/TypedArray/prototype/entries/
+	not-a-constructor.js
+	resizable-buffer-grow-mid-iteration.js
+	resizable-buffer-shrink-mid-iteration.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/entries/BigInt/
++ built-ins/TypedArray/prototype/every/
+	callbackfn-set-value-during-interaction.js
+	not-a-constructor.js
+	resizable-buffer-grow-mid-iteration.js
+	resizable-buffer-shrink-mid-iteration.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/every/BigInt/
++ built-ins/TypedArray/prototype/fill/
+	coerced-value-start-end-resize.js
+	immutable-buffer.js
+	not-a-constructor.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/fill/BigInt/
++ built-ins/TypedArray/prototype/filter/
+	callbackfn-set-value-during-iteration.js
+	not-a-constructor.js
+	resizable-buffer-grow-mid-iteration.js
+	resizable-buffer-shrink-mid-iteration.js
+	resizable-buffer.js
+	speciesctor-destination-backed-by-immutable-buffer.js
+- built-ins/TypedArray/prototype/filter/BigInt/
++ built-ins/TypedArray/prototype/find/
+	not-a-constructor.js
+	resizable-buffer-grow-mid-iteration.js
+	resizable-buffer-shrink-mid-iteration.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/find/BigInt/
++ built-ins/TypedArray/prototype/findIndex/
+	not-a-constructor.js
+	resizable-buffer-grow-mid-iteration.js
+	resizable-buffer-shrink-mid-iteration.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/findIndex/BigInt/
++ built-ins/TypedArray/prototype/findLast/
+	not-a-constructor.js
+	resizable-buffer-grow-mid-iteration.js
+	resizable-buffer-shrink-mid-iteration.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/findLast/BigInt/
++ built-ins/TypedArray/prototype/findLastIndex/
+	not-a-constructor.js
+	resizable-buffer-grow-mid-iteration.js
+	resizable-buffer-shrink-mid-iteration.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/findLastIndex/BigInt/
++ built-ins/TypedArray/prototype/forEach/
+	callbackfn-set-value-during-interaction.js
+	not-a-constructor.js
+	resizable-buffer-grow-mid-iteration.js
+	resizable-buffer-shrink-mid-iteration.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/forEach/BigInt/
++ built-ins/TypedArray/prototype/includes/
+	coerced-searchelement-fromindex-resize.js
+	not-a-constructor.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/includes/BigInt/
++ built-ins/TypedArray/prototype/indexOf/
+	coerced-searchelement-fromindex-grow.js
+	coerced-searchelement-fromindex-shrink.js
+	not-a-constructor.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/indexOf/BigInt/
++ built-ins/TypedArray/prototype/join/
+	not-a-constructor.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/join/BigInt/
++ built-ins/TypedArray/prototype/keys/
+	not-a-constructor.js
+	resizable-buffer-grow-mid-iteration.js
+	resizable-buffer-shrink-mid-iteration.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/keys/BigInt/
++ built-ins/TypedArray/prototype/lastIndexOf/
+	coerced-position-grow.js
+	coerced-position-shrink.js
+	not-a-constructor.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/lastIndexOf/BigInt/
+- built-ins/TypedArray/prototype/length/BigInt/
++ built-ins/TypedArray/prototype/map/
+	callbackfn-set-value-during-interaction.js
+	not-a-constructor.js
+	resizable-buffer-grow-mid-iteration.js
+	resizable-buffer-shrink-mid-iteration.js
+	resizable-buffer.js
+	speciesctor-destination-backed-by-immutable-buffer.js
+	speciesctor-resizable-buffer-grow.js
+	speciesctor-resizable-buffer-shrink.js
+- built-ins/TypedArray/prototype/map/BigInt/
++ built-ins/TypedArray/prototype/reduce/
+	callbackfn-set-value-during-iteration.js
+	not-a-constructor.js
+	resizable-buffer-grow-mid-iteration.js
+	resizable-buffer-shrink-mid-iteration.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/reduce/BigInt/
++ built-ins/TypedArray/prototype/reduceRight/
+	callbackfn-set-value-during-iteration.js
+	not-a-constructor.js
+	resizable-buffer-grow-mid-iteration.js
+	resizable-buffer-shrink-mid-iteration.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/reduceRight/BigInt/
++ built-ins/TypedArray/prototype/reverse/
+	immutable-buffer.js
+	not-a-constructor.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/reverse/BigInt/
++ built-ins/TypedArray/prototype/set/
+	immutable-buffer.js
+	not-a-constructor.js
+	src-typedarray-big-throws.js
+	target-grow-mid-iteration.js
+	target-grow-source-length-getter.js
+	target-shrink-mid-iteration.js
+	target-shrink-source-length-getter.js
+	this-backed-by-resizable-buffer.js
+	typedarray-arg-set-values-diff-buffer-other-type-conversions-sab.js
+	typedarray-arg-set-values-diff-buffer-other-type-sab.js
+	typedarray-arg-set-values-diff-buffer-same-type-sab.js
+	typedarray-arg-set-values-same-buffer-same-type-sab.js
+	typedarray-arg-src-backed-by-resizable-buffer.js
+- built-ins/TypedArray/prototype/set/BigInt/
++ built-ins/TypedArray/prototype/slice/
+	coerced-start-end-grow.js
+	coerced-start-end-shrink.js
+	not-a-constructor.js
+	resizable-buffer.js
+	speciesctor-destination-backed-by-immutable-buffer.js
+	speciesctor-resize.js
+- built-ins/TypedArray/prototype/slice/BigInt/
++ built-ins/TypedArray/prototype/some/
+	callbackfn-set-value-during-interaction.js
+	not-a-constructor.js
+	resizable-buffer-grow-mid-iteration.js
+	resizable-buffer-shrink-mid-iteration.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/some/BigInt/
++ built-ins/TypedArray/prototype/sort/
+	comparefn-grow.js
+	comparefn-resizable-buffer.js
+	comparefn-shrink.js
+	immutable-buffer.js
+	not-a-constructor.js
+	resizable-buffer-default-comparator.js
+- built-ins/TypedArray/prototype/sort/BigInt/
++ built-ins/TypedArray/prototype/subarray/
+	coerced-begin-end-grow.js
+	coerced-begin-end-shrink.js
+	not-a-constructor.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/subarray/BigInt/
++ built-ins/TypedArray/prototype/toLocaleString/
+	not-a-constructor.js
+	resizable-buffer.js
+	user-provided-tolocalestring-grow.js
+	user-provided-tolocalestring-shrink.js
+- built-ins/TypedArray/prototype/toLocaleString/BigInt/
++ built-ins/TypedArray/prototype/toReversed/
+	not-a-constructor.js
+	this-value-invalid.js
++ built-ins/TypedArray/prototype/toSorted/
+	comparefn-not-a-function.js
+	not-a-constructor.js
+	this-value-invalid.js
+- built-ins/TypedArray/prototype/toString/
+	detached-buffer.js
++ built-ins/TypedArray/prototype/values/
+	not-a-constructor.js
+	resizable-buffer-grow-mid-iteration.js
+	resizable-buffer-shrink-mid-iteration.js
+	resizable-buffer.js
+- built-ins/TypedArray/prototype/values/BigInt/
++ built-ins/TypedArray/prototype/with/
+	not-a-constructor.js
+- built-ins/TypedArray/prototype/with/BigInt/
++ built-ins/TypedArrayConstructors/Float32Array/
+	is-a-constructor.js
++ built-ins/TypedArrayConstructors/Float64Array/
+	is-a-constructor.js
++ built-ins/TypedArrayConstructors/Int16Array/
+	is-a-constructor.js
++ built-ins/TypedArrayConstructors/Int32Array/
+	is-a-constructor.js
++ built-ins/TypedArrayConstructors/Int8Array/
+	is-a-constructor.js
++ built-ins/TypedArrayConstructors/Uint16Array/
+	is-a-constructor.js
++ built-ins/TypedArrayConstructors/Uint32Array/
+	is-a-constructor.js
++ built-ins/TypedArrayConstructors/Uint8Array/
+	is-a-constructor.js
++ built-ins/TypedArrayConstructors/Uint8ClampedArray/
+	is-a-constructor.js
++ built-ins/TypedArrayConstructors/ctors/
+- built-ins/TypedArrayConstructors/ctors/buffer-arg/
+	bufferbyteoffset-throws-from-modulo-element-size.js
+	byteoffset-is-negative-throws.js
+	byteoffset-is-negative-zero.js
+	byteoffset-is-symbol-throws.js
+	byteoffset-throws-from-modulo-element-size.js
+	byteoffset-to-number-detachbuffer.js
+	byteoffset-to-number-throws.js
+	defined-length-and-offset.js
+	defined-length.js
+	defined-negative-length.js
+	defined-offset.js
+	detachedbuffer.js
+	excessive-length-throws.js
+	excessive-offset-throws-resizable-ab.js
+	excessive-offset-throws.js
+	invoked-with-undefined-newtarget.js
+	is-referenced.js
+	length-access-throws.js
+	length-is-symbol-throws.js
+	length-to-number-detachbuffer.js
+	new-instance-extensibility.js
+	resizable-out-of-bounds.js
+	returns-new-instance.js
+	toindex-bytelength.js
+	toindex-byteoffset.js
++ built-ins/TypedArrayConstructors/ctors/length-arg/
+	custom-proto-access-throws.js
+	proto-from-ctor-realm.js
+	use-custom-proto-if-object.js
+	use-default-proto-if-custom-proto-is-not-object.js
+- built-ins/TypedArrayConstructors/ctors/no-args/
+	new-instance-extensibility.js
+	returns-object.js
+	undefined-newtarget-throws.js
++ built-ins/TypedArrayConstructors/ctors/object-arg/
+	custom-proto-access-throws.js
+	proto-from-ctor-realm.js
+	use-custom-proto-if-object.js
+	use-default-proto-if-custom-proto-is-not-object.js
+- built-ins/TypedArrayConstructors/ctors/typedarray-arg/
+	new-instance-extensibility.js
+	other-ctor-returns-new-typedarray.js
+	returns-new-instance.js
+	same-ctor-buffer-ctor-species-null.js
+	same-ctor-buffer-ctor-species-undefined.js
+	same-ctor-returns-new-cloned-typedarray.js
+	undefined-newtarget-throws.js
++ built-ins/TypedArrayConstructors/from/
+	custom-ctor-returns-immutable-arraybuffer.js
+- built-ins/TypedArrayConstructors/from/BigInt/
+- built-ins/TypedArrayConstructors/internals/DefineOwnProperty/
+	conversion-operation-consistent-nan.js
+	conversion-operation.js
+	desc-value-throws.js
+	detached-buffer-throws.js
+	key-is-not-numeric-index-throws.js
+	key-is-numericindex-accessor-desc-throws.js
+	key-is-numericindex-desc-not-configurable-throws.js
+	key-is-numericindex-desc-not-enumerable-throws.js
+	key-is-numericindex-desc-not-writable-throws.js
++ built-ins/TypedArrayConstructors/internals/Delete/
+	detached-buffer-realm.js
+	indexed-value-sab-non-strict.js
+	indexed-value-sab-strict.js
+	key-is-symbol.js
+- built-ins/TypedArrayConstructors/internals/Delete/BigInt/
+	detached-buffer-key-is-symbol.js
++ built-ins/TypedArrayConstructors/internals/Get/
+	detached-buffer-realm.js
+	indexed-value-sab.js
+- built-ins/TypedArrayConstructors/internals/Get/BigInt/
++ built-ins/TypedArrayConstructors/internals/GetOwnProperty/
+	detached-buffer-realm.js
+	immutable-buffer.js
+- built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/
+- built-ins/TypedArrayConstructors/internals/Set/
+	conversion-operation-consistent-nan.js
+	conversion-operation.js
+	detached-buffer.js
+	key-is-not-numeric-index-set-throws.js
+	resized-out-of-bounds-to-in-bounds-index.js
+	tonumber-value-throws.js
++ built-ins/TypedArrayConstructors/of/
+	custom-ctor-returns-immutable-arraybuffer.js
+- built-ins/TypedArrayConstructors/of/BigInt/
+- built-ins/TypedArrayConstructors/prototype/
+	Symbol.iterator.js
+- built-ins/TypedArrayConstructors/prototype/Symbol.toStringTag/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/buffer/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/byteLength/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/byteOffset/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/copyWithin/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/entries/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/every/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/fill/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/filter/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/find/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/findIndex/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/forEach/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/indexOf/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/join/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/keys/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/lastIndexOf/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/length/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/map/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/reduce/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/reduceRight/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/reverse/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/set/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/slice/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/some/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/sort/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/subarray/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/toLocaleString/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/toString/
+	inherited.js
+- built-ins/TypedArrayConstructors/prototype/values/
+	inherited.js
 + built-ins/WeakMap/
 	is-a-constructor.js
 	proto-from-ctor-realm.js
@@ -1794,13 +2258,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	deepEqual-deep.js
 	deepEqual-object.js
 	deepEqual-primitives-bigint.js
-	detachArrayBuffer-host-detachArrayBuffer.js
-	detachArrayBuffer.js
 	isConstructor.js
 	testIntl-getLocaleBaseName.js
-	testTypedArray-conversions-call-error.js
-	testTypedArray-conversions.js
-	testTypedArray.js
 + language/
 + language/arguments-object/
 	10.5-1-s.js
@@ -2124,21 +2583,10 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + language/expressions/class/elements/syntax/valid/
 	grammar-field-accessor.js
 + language/expressions/class/subclass-builtins/
-	subclass-ArrayBuffer.js
 	subclass-BigInt64Array.js
 	subclass-BigUint64Array.js
-	subclass-DataView.js
-	subclass-Float32Array.js
-	subclass-Float64Array.js
 	subclass-Function.js
-	subclass-Int16Array.js
-	subclass-Int32Array.js
-	subclass-Int8Array.js
 	subclass-SharedArrayBuffer.js
-	subclass-Uint16Array.js
-	subclass-Uint32Array.js
-	subclass-Uint8Array.js
-	subclass-Uint8ClampedArray.js
 + language/expressions/coalesce/
 	tco-pos-null.js
 	tco-pos-undefined.js
@@ -2705,23 +3153,11 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + language/statements/class/elements/syntax/valid/
 	grammar-field-accessor.js
 + language/statements/class/subclass-builtins/
-	subclass-ArrayBuffer.js
 	subclass-BigInt64Array.js
 	subclass-BigUint64Array.js
-	subclass-DataView.js
-	subclass-Float32Array.js
-	subclass-Float64Array.js
 	subclass-Function.js
-	subclass-Int16Array.js
-	subclass-Int32Array.js
-	subclass-Int8Array.js
 	subclass-SharedArrayBuffer.js
-	subclass-Uint16Array.js
-	subclass-Uint32Array.js
-	subclass-Uint8Array.js
-	subclass-Uint8ClampedArray.js
 + language/statements/class/subclass/
-	builtins.js
 	default-constructor-spread-override.js
 	derived-class-return-override-catch-super-arrow.js
 	derived-class-return-override-catch-super.js
@@ -2731,10 +3167,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	superclass-async-function.js
 	superclass-async-generator-function.js
 	superclass-generator-function.js
-- language/statements/class/subclass/builtin-objects/ArrayBuffer/
-- language/statements/class/subclass/builtin-objects/DataView/
 - language/statements/class/subclass/builtin-objects/Proxy/
-- language/statements/class/subclass/builtin-objects/TypedArray/
 - language/statements/class/syntax/early-errors/
 	class-definition-evaluation-block-duplicate-binding.js
 + language/statements/const/
@@ -2773,7 +3206,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	labelled-fn-stmt-lhs.js
 	labelled-fn-stmt-var.js
 	let-block-with-newline.js
-	resizable-buffer.js
 + language/statements/for-in/dstr/
 	array-rest-before-elision.js
 	obj-rest-before-comma-invalid.js
@@ -2784,10 +3216,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	cptn-expr-abrupt-empty.js
 	cptn-expr-itr.js
 	cptn-expr-no-itr.js
-	float32array-mutate.js
-	float32array.js
-	float64array-mutate.js
-	float64array.js
 	head-await-using-bound-names-fordecl-tdz.js
 	head-await-using-bound-names-in-stmt.js
 	head-await-using-bound-names-let.js
@@ -2803,12 +3231,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	head-using-escaped.js
 	head-using-fresh-binding-per-iteration.js
 	head-using-init.js
-	int16array-mutate.js
-	int16array.js
-	int32array-mutate.js
-	int32array.js
-	int8array-mutate.js
-	int8array.js
 	iterator-as-proxy.js
 	iterator-next-result-type.js
 	labelled-fn-stmt-const.js
@@ -2821,14 +3243,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	typedarray-backed-by-resizable-buffer-shrink-mid-iteration.js
 	typedarray-backed-by-resizable-buffer-shrink-to-zero-mid-iteration.js
 	typedarray-backed-by-resizable-buffer.js
-	uint16array-mutate.js
-	uint16array.js
-	uint32array-mutate.js
-	uint32array.js
-	uint8array-mutate.js
-	uint8array.js
-	uint8clampedarray-mutate.js
-	uint8clampedarray.js
 + language/statements/for-of/dstr/
 	array-rest-before-elision.js
 	obj-rest-before-comma-invalid.js
@@ -3066,16 +3480,19 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	shift-no-has-trap.js
 	sort-delete-ascending-order.js
 	sort-non-function.js
-	sort-typedarray-with-own-length.js
 	sort_proxy.js
 	species.js
 	to-length.js
 	unscopables.js
 	unshift-with-enumeration.js
 	values.js
++ staging/sm/ArrayBuffer/
+	constructorNotCallable.js
+	slice-species.js
 + staging/sm/AsyncGenerators/
 	create-function-parse-before-getprototype.js
 + staging/sm/Boolean/
++ staging/sm/DataView/
 + staging/sm/Date/
 	constructor-one-Date-argument.js
 	defaultvalue.js
@@ -3106,20 +3523,10 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	parse-mega-huge-array.js
 	parse-with-source.js
 + staging/sm/Map/
-- staging/sm/Math/
-	20.2.2.ToNumber.js
-	asinh-exact.js
-	cbrt-exact.js
-	clz32.js
-	cosh-exact.js
-	exp-exact.js
-	expm1-exact.js
-	expm1-monotonicity.js
-	log10-exact.js
-	log2-exact.js
-	sign.js
-	sinh-exact.js
-	tanh-exact.js
++ staging/sm/Math/
+	acosh-approx.js
+	acosh-exact.js
+	atanh-approx.js
 + staging/sm/Number/
 + staging/sm/PrivateName/
 	lexical-presence.js
@@ -3195,8 +3602,38 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	species.js
 	toPrimitive.js
 	toStringTag.js
-	typed-arrays.js
 	well-known.js
+- staging/sm/TypedArray/
+	constructor-undefined-args.js
+	constructor_bad-args.js
+	detached-array-buffer-checks.js
+	fill-detached.js
+	filter-species.js
+	from_string.js
+	from_typedarray_fastpath_detached.js
+	getter-name.js
+	indexOf-never-returns-negative-zero.js
+	lastIndexOf-never-returns-negative-zero.js
+	map-species.js
+	set-detached.js
+	set-negative-offset.js
+	set-same-buffer-different-source-target-types.js
+	set-tointeger.js
+	set-toobject.js
+	slice-conversion.js
+	slice-detached.js
+	sort_comparators.js
+	sort_compare_nan.js
+	sort_small.js
+	sort_snans.js
+	sort_sorted.js
+	sort_stable.js
+	subarray-species.js
+	toReversed-detached.js
+	toSorted-detached.js
+	uint8clamped-constructor.js
+	with-detached.js
+	with.js
 + staging/sm/WeakMap/
 + staging/sm/async-functions/
 	async-contains-unicode-escape-module.js
@@ -3259,19 +3696,12 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	short-circuit-compound-assignment-anon-fns.js
 	short-circuit-compound-assignment.js
 + staging/sm/extensions/
-	ArrayBuffer-slice-arguments-detaching.js
-	DataView-construct-arguments-detaching.js
-	DataView-set-arguments-detaching.js
-	TypedArray-set-object-funky-length-detaches.js
-	TypedArray-subarray-arguments-detaching.js
 	arguments-property-access-in-function.js
 	array-pop-proxy.js
-	arraybuffer-prototype.js
 	censor-strict-caller.js
 	cross-global-eval-is-indirect.js
 	dataview.js
 	destructure-accessor.js
-	element-setting-ToNumber-detaches.js
 	function-caller-skips-eval-frames.js
 	function-properties.js
 	nested-delete-name-in-evalcode.js
@@ -3279,13 +3709,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	proxy-array-target-length-definition.js
 	proxy-enumeration.js
 	proxy-strict.js
-	reviver-mutates-holder-array-nonnative.js
 	reviver-mutates-holder-array.js
-	reviver-mutates-holder-object-nonnative.js
 	reviver-mutates-holder-object.js
-	typedarray-copyWithin-arguments-detaching.js
-	typedarray-set-detach.js
-	typedarray-subarray-of-subarray.js
 - staging/sm/fields/
 	await-identifier-script.js
 	init-order.js
@@ -3294,7 +3719,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	create-function-parse-before-getprototype.js
 	delegating-yield-7.js
 	iteration.js
-	iterator-next-non-object.js
 	regress-366941.js
 	runtime.js
 	syntax.js
@@ -3342,7 +3766,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	seal-proxy.js
 	setPrototypeOf-cross-realm-cycle.js
 	toPrimitive.js
-	values-entries-typedarray.js
 	values.js
 + staging/sm/regress/
 	regress-1383630.js
@@ -3357,7 +3780,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	regress-554955-3.js
 	regress-554955-6.js
 	regress-569306.js
-	regress-571014.js
 	regress-577648-1.js
 	regress-577648-2.js
 	regress-584355.js
@@ -3370,7 +3792,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	regress-619003-1.js
 	regress-636364.js
 	regress-640075.js
-	regress-665355.js
 	regress-672892.js
 + staging/sm/statements/
 	regress-642975.js
