@@ -11,8 +11,7 @@ import "lib:xml"
 // Texts of office programs. lib:office hands out what is in them, and here it becomes blocks.
 
 // Our choices
-REFERENCES_MOST :: 8192
-ADDRESS_BYTES :: 256 * 1024 // of all links
+
 PLACES_MOST   :: 8192 // that links can lead to
 SIGN_MOST     :: 24 // a picture that is smaller, in 1/96 of an inch, is only an ornament of a line
 ROW_PICTURES  :: 16 // of one row of a table. They come below it
@@ -20,12 +19,6 @@ SPANS_SHOWN   :: 8 // a table with more columns may be a form, whose cells do no
 HELD_MOST     :: 64 * 1024 // letters of one row. One that is longer goes on in another row
 CELLS_MOST    :: 64 // of one row. The last has the rest
 
-Link :: struct { // in a book
-	first, end: u32, // in the text
-	address:    u32, // in Flow.addresses, with its length
-	count:      u32,
-	target:     u32, // the hash of a place, if it leads into the file
-}
 
 @(private = "file")
 Spot :: struct {
@@ -123,12 +116,9 @@ word_read :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64) -> 
 	if error != .None {
 		return error, office.error_text(w, error)
 	}
-	links_at := ([^]Link)(piece_take(d, REFERENCES_MOST * size_of(Link)))
-	addresses_at := piece_take(d, ADDRESS_BYTES)
-	if links_at == nil || addresses_at == nil {
+	if !links_take(d) {
 		return .Damaged, "There is not enough memory for it"
 	}
-	b.links, b.addresses = links_at[:REFERENCES_MOST], addresses_at[:ADDRESS_BYTES]
 	g_place_count = 0
 	r := Reader{d = d, b = b}
 	error = office.document_read(w, &r, piece_put)

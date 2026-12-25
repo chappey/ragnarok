@@ -14,6 +14,8 @@ the file is loaded into, so what is on show stays until the other is ready.
 
 // Our choices. A long novel has 3 MiB
 TEXT_BYTES   :: 8 << 20
+REFERENCES_MOST :: 8192 // links
+ADDRESS_BYTES :: 256 * 1024 // of all of them
 BLOCKS_MOST  :: 256 * 1024
 SPANS_MOST   :: 256 * 1024
 OUTLINE_MOST :: 4096
@@ -193,11 +195,26 @@ book_take :: proc "contextless" (d: ^Document, bytes: int) -> bool {
 	return true
 }
 
+// Room for its links
+links_take :: proc "contextless" (d: ^Document) -> bool {
+	links_at := ([^]Link)(piece_take(d, REFERENCES_MOST * size_of(Link)))
+	addresses_at := piece_take(d, ADDRESS_BYTES)
+	if links_at == nil || addresses_at == nil {
+		return false
+	}
+	d.flow.links, d.flow.addresses = links_at[:REFERENCES_MOST], addresses_at[:ADDRESS_BYTES]
+	return true
+}
+
 // Plain text or Markdown. One byte more than has room shows whether there is more.
 @(private = "file")
 text_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64, name: string) -> bool {
 	most := int(min(size, TEXT_BYTES)) + 1
 	book_take(d, min(most * 2 + 4096, TEXT_BYTES)) or_return // tables get wider, and tabs
+	is_markdown := fmt.ends_fold(name, ".md") || fmt.ends_fold(name, ".markdown")
+	if is_markdown && !links_take(d) {
+		return wrong_set("There is not enough memory for it")
+	}
 	memory := piece_take(d, most)
 	if memory == nil {
 		return wrong_set("There is not enough memory for it")
@@ -214,7 +231,7 @@ text_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64, nam
 	case ipc.has(text, 0):                                   return wrong_set("This is no text")
 	}
 	text = xml.newlines_unify(memory[:len(text)])
-	if fmt.ends_fold(name, ".md") || fmt.ends_fold(name, ".markdown") {
+	if is_markdown {
 		markdown_read(&g_markdown, &d.flow, text)
 	} else {
 		plain_read(&d.flow, text)

@@ -1,6 +1,7 @@
 package read
 
 import "lib:fmt"
+import "lib:parts"
 import "lib:xml"
 
 /*
@@ -73,6 +74,7 @@ markdown_read :: proc "contextless" (m: ^Markdown, b: ^Book, text: string) {
 	}
 	leaf_end(m)
 	b.next, b.keeps_spaces = {}, false
+	names_settle(b)
 }
 
 // -- A line, from left to right --
@@ -574,12 +576,23 @@ inline_flush :: proc "contextless" (m: ^Markdown, base: Style = {}) {
 	m.count = 0
 	inline_mark(m, text)
 	strong, emphasis, links := 0, 0, 0
+	link_from, link_open := 0, 0 // in the book, and in the text
 	for at := 0; at < len(text); {
 		marks := m.marks[at]
 		by := 1 if .On in marks else -1 if .Off in marks else 0
 		strong += by if .Strong in marks else 0
 		emphasis += by if .Emphasis in marks else 0
-		links += by if .Link in marks else 0
+		if .Link in marks && by != 0 {
+			links += by
+			if links == 1 && by == 1 {
+				link_from, link_open = m.b.count, at
+			} else if links == 0 && text[at] == ']' {
+				_, address := target_find(text[at + 1:])
+				link_make(m.b, link_from, address, has_signs = true)
+			} else if links == 0 { // <so>
+				link_make(m.b, link_from, text[link_open + 1:at], has_signs = false)
+			}
+		}
 		if .Break in marks || (text[at] == '\n' && .Hidden not_in marks) {
 			break_put(m.b)
 			at += 1
@@ -595,6 +608,74 @@ inline_flush :: proc "contextless" (m: ^Markdown, base: Style = {}) {
 		style += {.Link} if links > 0 else {}
 		style += {.Code} if .Code in marks else {}
 		letter_put(m.b, xml.char_next(text, &at, .As_Is not_in marks), style)
+	}
+}
+
+// A link from there to the end of the book so far. In an address \ and references stand for other signs. 6.3
+@(private = "file")
+link_make :: proc "contextless" (b: ^Book, from: int, address: string, has_signs: bool) {
+	if address == "" || b.link_count == len(b.links) || b.address_count + len(address) + 4 > len(b.addresses) {
+		return
+	}
+	SIGN :: "│"
+	first := from // behind what came with its first letter
+	for first < b.count && (b.text[first] <= ' ' || xml.begins(string(b.text[first:b.count]), SIGN)) {
+		first += 1 if b.text[first] <= ' ' else len(SIGN)
+	}
+	if first >= b.count {
+		return
+	}
+	link := &b.links[b.link_count]
+	link^ = {first = u32(first), end = u32(b.count), address = u32(b.address_count)}
+	for at := 0; at < len(address); {
+		if has_signs && address[at] == '\\' && at + 1 < len(address) && is_sign(address[at + 1]) {
+			at += 1
+		}
+		bytes, count := fmt.utf8_put(xml.char_next(address, &at, has_signs))
+		if b.address_count + count > len(b.addresses) {
+			break
+		}
+		b.address_count += copy(b.addresses[b.address_count:], bytes[:count])
+	}
+	link.count = u32(b.address_count) - link.address
+	if text := string(b.addresses[link.address:b.address_count]); xml.begins(text, "#") {
+		link.target = max(parts.name_hash(text[1:]), 1)
+	}
+	b.link_count += 1
+}
+
+// Links such as #first-steps lead to the heading "First steps", as on GitHub: blanks become -, and most signs are left out.
+@(private = "file")
+names_settle :: proc "contextless" (b: ^Book) {
+	HEADINGS :: 4096 // our choice, as in the list of them
+	places: [HEADINGS]struct {
+		hash, at: u32,
+	}
+	count := 0
+	for block in b.blocks[:b.block_count] {
+		if block.kind != .Heading || count == HEADINGS {
+			continue
+		}
+		name: [256]u8
+		length := 0
+		for c in b.text[block.first:block.end] {
+			if length < len(name) && (!is_sign(c) || c == '-' || c == '_') {
+				name[length] = '-' if c == ' ' else c
+				length += 1
+			}
+		}
+		places[count] = {max(parts.name_hash(string(name[:length])), 1), block.first}
+		count += 1
+	}
+	for &link in b.links[:b.link_count] {
+		wanted := link.target
+		link.target = 0
+		for place in places[:count if wanted != 0 else 0] {
+			if place.hash == wanted {
+				link.target = place.at + 1
+				break
+			}
+		}
 	}
 }
 
@@ -683,7 +764,7 @@ inline_mark :: proc "contextless" (m: ^Markdown, text: string) {
 			}
 			bracket_count -= 1
 			one := brackets[bracket_count]
-			if end := target_find(rest[1:]); end > 0 {
+			if end, _ := target_find(rest[1:]); end > 0 {
 				style := Marks{.Emphasis} if one.is_image else {.Link}
 				hide(m, one.at, one.at + (2 if one.is_image else 1))
 				hide(m, at, at + 1 + end)
@@ -760,13 +841,13 @@ tag_find :: proc "contextless" (text: string) -> (end: int, is_address: bool) {
 	return 0, false
 }
 
-// The end of (address "title") behind the text of a link, or 0. 6.3
+// The end of (address "title") behind the text of a link, or 0, and the address. 6.3
 @(private = "file")
-target_find :: proc "contextless" (text: string) -> int {
+target_find :: proc "contextless" (text: string) -> (end: int, address: string) {
 	text := text
 	text = text[:min(len(text), TARGET_BYTES)]
 	if !xml.begins(text, "(") {
-		return 0
+		return
 	}
 	spaces_skip :: proc "contextless" (text: string, from: int) -> int {
 		at := from
@@ -776,10 +857,12 @@ target_find :: proc "contextless" (text: string) -> int {
 		return at
 	}
 	at := spaces_skip(text, 1)
+	first := at
 	if at < len(text) && text[at] == '<' {
 		for at < len(text) && text[at] != '>' {
 			at += 1
 		}
+		address = text[first + 1:at]
 		at += 1
 	} else {
 		depth := 0
@@ -794,6 +877,7 @@ target_find :: proc "contextless" (text: string) -> int {
 				depth -= 1
 			}
 		}
+		address = text[first:min(at, len(text))]
 	}
 	behind := spaces_skip(text, at)
 	if behind > at && behind < len(text) && (text[behind] == '"' || text[behind] == '\'' || text[behind] == '(') {
@@ -804,7 +888,7 @@ target_find :: proc "contextless" (text: string) -> int {
 		}
 		behind = spaces_skip(text, at + 1)
 	}
-	return behind + 1 if behind < len(text) && text[behind] == ')' else 0
+	return behind + 1 if behind < len(text) && text[behind] == ')' else 0, address
 }
 
 @(private = "file")

@@ -69,6 +69,13 @@ Book :: struct {
 	cells:        int, // of a table, that wait in the same way
 }
 
+Link :: struct {
+	first, end: u32, // in the text
+	address:    u32, // in Book.addresses, with its length
+	count:      u32,
+	target:     u32, // the place it leads to in the file, and one more, or 0. While it is made: the hash of its name
+}
+
 // -- Making it --
 
 block_end :: proc "contextless" (b: ^Book) {
