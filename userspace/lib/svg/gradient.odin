@@ -336,7 +336,7 @@ gradient_shade :: proc "contextless" (user_ptr: rawptr, x, y: int, colors: []u32
 			t -= 2 * math.floor(t / 2)
 			t = 2 - t if t > 1 else t
 		}
-		part := f32(clamp(t, 0, 1))
+		part := f32(clamp(t, 0, 1)) if t == t else 0 // it is no number if the drawing goes beyond all of them
 		for at < last && part >= g.parts[at + 1] {
 			at += 1
 		}

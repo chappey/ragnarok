@@ -154,7 +154,7 @@ gradient_shade :: proc "contextless" (user_ptr: rawptr, x, y: int, colors: []u32
 			c := p.x * p.x + p.y * p.y - g.from.z * g.from.z
 			t, ok = circle_find(g, a, b, c)
 		}
-		if ok && ((t < 0 && !g.extend[0]) || (t > 1 && !g.extend[1])) {
+		if ok && (t != t || (t < 0 && !g.extend[0]) || (t > 1 && !g.extend[1])) {
 			ok = false
 		}
 		color = g.colors[int(clamp(t, 0, 1) * (GRADIENT_STEPS - 1) + 0.5)] if ok else g.ground

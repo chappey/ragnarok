@@ -1,5 +1,6 @@
 package tests
 
+import "core:slice"
 import "core:testing"
 import "lib:draw"
 
@@ -68,4 +69,37 @@ draw_can_be_stopped :: proc(t: ^testing.T) {
 	asked = {most = 2}
 	testing.expect_value(t, draw.path_fill(r, to, &clip, &p, draw.MAT2D_ONE, .Non_Zero, &paint), draw.Path_Error.Too_Complex)
 	testing.expect_value(t, asked.count, 2)
+}
+
+// The matrix of a damaged file can make a point that is no number. It is left out, and does not count as one far away.
+@(test)
+draw_leaves_out_what_is_no_number :: proc(t: ^testing.T) {
+	SIDE :: 32
+	LARGE :: 1e300
+	r := new(draw.Raster, context.temp_allocator)
+	testing.expect(t, draw.raster_open(r, make([]u8, draw.raster_bytes(SIDE, SIDE, 256), context.temp_allocator), SIDE, SIDE, 256))
+	picture_of :: proc(r: ^draw.Raster, points: [][2]f64) -> []u32 {
+		pixels := make([]u32, SIDE * SIDE, context.temp_allocator)
+		ops: [16]draw.Path_Op
+		room: [16][2]f64
+		p := draw.path_open(ops[:], room[:])
+		for at, i in points {
+			if i == 0 {
+				draw.move_to(&p, at.x, at.y)
+			} else {
+				draw.line_to(&p, at.x, at.y)
+			}
+		}
+		to := draw.surface(raw_data(pixels), SIDE, SIDE, SIDE)
+		clip := draw.clip_open(to.clip, nil)
+		paint := draw.Paint{color = 0xFFFFFF, alpha = 255}
+		draw.path_fill(r, to, &clip, &p, {LARGE, 0, -LARGE, LARGE, 0, 0}, .Non_Zero, &paint)
+		return pixels
+	}
+	a, b, c := [2]f64{8, 4} / LARGE, [2]f64{32, 4} / LARGE, [2]f64{56, 28} / LARGE // (4, 4), (28, 4) and (28, 28)
+	bad := [2]f64{1e10, 1e10} // one infinity less another
+	good := picture_of(r, {a, b, c})
+	testing.expect(t, good[8 * SIDE + 20] == 0xFFFFFF && good[20 * SIDE + 8] == 0)
+	testing.expect(t, slice.equal(picture_of(r, {a, bad, b, c}), good))
+	testing.expect(t, slice.equal(picture_of(r, {a, b, c, bad}), good))
 }

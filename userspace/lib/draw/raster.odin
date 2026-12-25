@@ -207,8 +207,11 @@ edge_add :: proc "contextless" (r: ^Raster, a, b: [2]f64) {
 @(private)
 point_check :: proc "contextless" (p: ^[2]f64) -> bool {
 	FAR :: 1e9
+	if p.x != p.x || p.y != p.y { // first, as what clamp makes of it is a number
+		return false
+	}
 	p^ = {clamp(p.x, -FAR, FAR), clamp(p.y, -FAR, FAR)}
-	return is_finite(p.x) && is_finite(p.y)
+	return true
 }
 
 // Adds a path as it is filled: each subpath closed.
