@@ -49,6 +49,26 @@ toggle_switch :: proc "contextless" (c: ^Context, r: draw.Rect, on: bool, color 
 	return
 }
 
+// The box of a task, as large as `r`, on whatever is there already. Only drawn, as some can be clicked and others not.
+task_box :: proc "contextless" (to: draw.Surface, r: draw.Rect, done: bool) {
+	box := draw.intersect(r, to.clip)
+	if draw.is_empty(box) {
+		return
+	}
+	if done {
+		draw.rounded_rect(to, r, theme.GAP_IN, theme.OK)
+		low := [2]int{r.x + r.w * 2 / 5, r.y + r.h * 7 / 10}
+		for i in 0 ..< 2 { // two pixels thick
+			draw.line(to, {r.x + r.w / 5, r.y + r.h / 2 + i - 1}, low + {0, i - 1}, theme.BG)
+			draw.line(to, low + {0, i - 1}, {r.x + r.w * 4 / 5, r.y + r.h / 4 + i - 1}, theme.BG)
+		}
+		return
+	}
+	ground := to.pixels[(box.y + box.h / 2) * to.pitch + box.x + box.w / 2]
+	draw.rounded_rect(to, r, theme.GAP_IN, theme.MUTED_HI)
+	draw.rounded_rect(to, draw.inset(r, 2), theme.GAP_IN - 2, ground)
+}
+
 // What of `r` a toggle_switch takes, so that a label can follow.
 toggle_place :: proc "contextless" (c: ^Context, r: draw.Rect) -> draw.Rect {
 	height := clamp(c.text.height, 0, max(min(r.h, r.w / 2, 2 * draw.RADIUS_MOST), 0))

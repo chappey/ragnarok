@@ -26,6 +26,10 @@ PROSE_TALL   :: 0.7 // the most of a page that a picture takes, so that a headin
 PROSE_CELLS  :: 16 // a table with more columns is no table here, but lines of text
 PROSE_CELL   :: '│' // stands between two cells of a row
 
+// Markers of tasks
+PROSE_TASK :: "□"
+PROSE_DONE :: "✓"
+
 @(private = "file")
 KEPT_MOST :: 8 // headings one below the other that go to another page together
 @(private = "file")

@@ -9,7 +9,11 @@ import "lib:fmt"
 LEFT_MOST   :: 32 // our choice: columns that a block can be moved in
 TAB_COLUMNS :: 4
 GAP_CHAPTER :: 3 // lines
-BULLET      :: max(u32)
+
+// These stand for a number in front of an item.
+BULLET :: max(u32)
+TASK   :: BULLET - 1
+DONE   :: BULLET - 2 // a task, and its text is struck through
 
 Kind :: enum u8 {
 	Paragraph,
@@ -22,7 +26,7 @@ Kind :: enum u8 {
 
 Block :: struct {
 	first, end:       u32, // in Book.text. A '\n' in there ends a line
-	number:           u32, // in front of the first line, as this is an item of a list: or BULLET, or 0
+	number:           u32, // in front of the first line, as this is an item of a list: or BULLET, TASK, DONE, or 0
 	bars:             u32, // the columns that have a bar, for what is quoted
 	kind:             Kind,
 	level:            u8, // of a heading, from 1

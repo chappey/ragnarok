@@ -142,10 +142,10 @@ block_get :: proc "contextless" (_: rawptr, index: int) -> (to: pdf.Prose_Block)
 		to.marker = "•" if line.column == 2 else mark[:line.column - 1]
 	case .Task:
 		to.left += int(line.column)
-		to.marker = "□"
+		to.marker = pdf.PROSE_TASK
 	case .Done:
 		to.left += int(line.column)
-		to.marker = "✓"
+		to.marker = pdf.PROSE_DONE
 	}
 	return
 }

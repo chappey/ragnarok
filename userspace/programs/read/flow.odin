@@ -3,6 +3,7 @@ package read
 import "lib:draw"
 import "lib:fmt"
 import "lib:theme"
+import "lib:ui"
 import "lib:xml"
 
 /*
@@ -400,6 +401,9 @@ line_draw :: proc "contextless" (d: ^Document, to: draw.Surface, line: Line, pag
 			}
 			pen_x += width
 		}
+		if pass == 1 && block.number == DONE {
+			draw.fill(to, {x, pen_y - g_type[name].ascent * 3 / 10, pen_x >> 6 - x, 1}, theme.MUTED_HI)
+		}
 	}
 	if block.kind == .Heading && block.level <= 2 && line.end == int(block.end) {
 		thick := theme.BORDER_SIZE if block.level == 1 else 1
@@ -414,6 +418,10 @@ marker_draw :: proc "contextless" (to: draw.Surface, block: ^Block, x, y: int) {
 	switch block.number {
 	case 0: text = string(block.marker[:block.marker_count])
 	case BULLET:
+	case TASK, DONE:
+		size := g_type[.Body].ascent * 7 / 8 // our choice, in the middle of the small letters
+		ui.task_box(to, {x - size - (char_width(.Body, ' ', false) >> 6) - 2, y - g_type[.Body].ascent * 36 / 100 - size / 2, size, size}, block.number == DONE)
+		return
 	case:
 		text, has_dot = fmt.format_u64(&digits, u64(block.number)), true
 	}
@@ -438,7 +446,8 @@ marker_draw :: proc "contextless" (to: draw.Surface, block: ^Block, x, y: int) {
 @(private = "file")
 color_of :: proc "contextless" (block: ^Block, style: Style, char: rune) -> u32 {
 	switch {
-	case .Link in style: return theme.ACCENT
+	case .Link in style:       return theme.ACCENT
+	case block.number == DONE: return theme.MUTED_HI
 	case .Code in style: return theme.CODE_STRING
 	case block.kind == .Heading:
 		return theme.FG_HI if block.level > 2 else theme.ACCENT

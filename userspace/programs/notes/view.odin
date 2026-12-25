@@ -385,23 +385,7 @@ mark_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, line: ^Line) {
 		}
 	case .Task, .Done:
 		size := min(2 * c.text.width, c.text.height) * 7 / 8
-		box := draw.intersect(r, {r.x, r.y + (r.h - size) / 2, size, size})
-		if draw.is_empty(box) {
-			return
-		}
-		inside := draw.inset(box, 2)
-		ground := c.surface.pixels[inside.y * c.surface.pitch + inside.x]
-		if line.kind == .Task {
-			draw.rounded_rect(c.surface, box, theme.GAP_IN, theme.MUTED_HI)
-			draw.rounded_rect(c.surface, inside, theme.GAP_IN - 2, ground)
-			return
-		}
-		draw.rounded_rect(c.surface, box, theme.GAP_IN, theme.OK)
-		low := [2]int{box.x + size * 2 / 5, box.y + size * 7 / 10}
-		for i in 0 ..< 2 { // two pixels thick
-			draw.line(c.surface, {box.x + size / 5, box.y + size / 2 + i - 1}, low + {0, i - 1}, theme.BG)
-			draw.line(c.surface, low + {0, i - 1}, {box.x + size * 4 / 5, box.y + size / 4 + i - 1}, theme.BG)
-		}
+		ui.task_box(draw.clipped(c.surface, r), {r.x, r.y + (r.h - size) / 2, size, size}, line.kind == .Done)
 	}
 }
 

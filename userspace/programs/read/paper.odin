@@ -126,6 +126,8 @@ block_get :: proc "contextless" (user_ptr: rawptr, index: int) -> (to: pdf.Prose
 	switch block.number {
 	case 0:      to.marker = string(block.marker[:block.marker_count])
 	case BULLET: to.marker = "•" if block.left <= 3 else "◦"
+	case TASK:   to.marker = pdf.PROSE_TASK
+	case DONE:   to.marker = pdf.PROSE_DONE
 	case:
 		digits: [20]u8
 		count := copy(g_marker[:], fmt.format_u64(&digits, u64(block.number)))
@@ -140,6 +142,9 @@ look_get :: proc "contextless" (user_ptr: rawptr, index, at: int) -> (look: pdf.
 	f := &(^Document)(user_ptr).flow
 	block := &f.blocks[index]
 	place, end := int(block.first) + at, int(block.end)
+	if block.number == DONE && block.kind != .Picture {
+		look.style = {.Struck, .Muted}
+	}
 	if span := span_find(f, place); span < f.span_count {
 		if s := f.spans[span]; int(s.first) > place {
 			end = min(end, int(s.first))

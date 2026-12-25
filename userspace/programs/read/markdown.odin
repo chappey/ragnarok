@@ -6,7 +6,7 @@ import "lib:xml"
 
 /*
 Markdown as in CommonMark 0.31.2, by its appendix "A parsing strategy": first the lines become blocks, then the text of
-each block is looked through for emphasis, code and links. Tables are those of GitHub. Left out: references to links
+each block is looked through for emphasis, code and links. Tables and tasks are those of GitHub. Left out: references to links
 that are defined elsewhere, and footnotes, which all stay as they are written. https://spec.commonmark.org/0.31.2/
 */
 
@@ -252,6 +252,14 @@ line_read :: proc "contextless" (m: ^Markdown) {
 		return
 	}
 	indent := indent_of(&c)
+	if is_new && indent < 4 && b.next.number == BULLET {
+		if done, text := task_read(rest); text != "" {
+			m.stack[m.depth - 1].shape.number = DONE if done else TASK
+			shape_set(m)
+			paragraph_add(m, text)
+			return
+		}
+	}
 	is_leaf := indent < 4 && leaf_starts(rest)
 	if matched < m.depth && (m.count == 0 || is_leaf) { // else it goes on with the paragraph, though it lacks a sign
 		containers_cut(m, matched)
@@ -459,6 +467,24 @@ marker_read :: proc "contextless" (rest: string) -> (sign: u8, width: int, numbe
 		return 0, 0, 0
 	}
 	return sign, digits + 1, number
+}
+
+// What stands behind [ ] or [x] in an item, or nothing. GitHub Flavored Markdown 0.29, 5.3
+@(private = "file")
+task_read :: proc "contextless" (rest: string) -> (done: bool, text: string) {
+	if len(rest) < 5 || rest[0] != '[' || rest[2] != ']' || !xml.is_space(rest[3]) {
+		return
+	}
+	switch rest[1] {
+	case ' ':
+	case 'x', 'X': done = true
+	case:          return
+	}
+	text = rest[4:]
+	for text != "" && xml.is_space(text[0]) {
+		text = text[1:]
+	}
+	return
 }
 
 // -- Tables --
