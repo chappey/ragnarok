@@ -32,6 +32,10 @@ WORK_MOST :: 1 << 22 // our choice: edges looked at for one path. After that eac
 @(private)
 WORK_ALL :: 1 << 24 // and after that nothing more is drawn, so that no path can hold a program up
 @(private)
+WORK_LINE :: 1 // for each line of a path or of its curves, also one that cannot be seen
+@(private)
+WORK_STROKE :: 4 // the same for one that gets sides and a corner
+@(private)
 FULL :: 1 << 25 // the coverage of a whole pixel, in Raster.cells
 @(private)
 RUN_LEAST :: 16 // our choice: fewer pixels of one coverage are not a run of their own
@@ -210,8 +214,9 @@ edges_of_path :: proc "contextless" (r: ^Raster, p: ^Path, m: Mat2D) {
 	flat := Flat{path = p, to = m, size = MAT2D_ONE, high = {f64(r.target.rect.w), f64(r.target.rect.h)}}
 	start, at: [2]f64
 	started := false
-	for !r.is_full {
+	for !r.is_full && r.work <= WORK_ALL {
 		kind, to, _ := flat_next(&flat)
+		r.work += WORK_LINE
 		if kind == .Line {
 			if point_check(&to) {
 				if started {

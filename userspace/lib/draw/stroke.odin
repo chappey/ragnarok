@@ -122,6 +122,7 @@ stroke_subpath :: proc "contextless" (pen: ^Pen, flat: ^Flat) {
 	}
 	if end == flat.op + 1 { // a point alone is nothing
 		flat_next(flat)
+		pen.r.work += WORK_STROKE
 		return
 	}
 	if pen.dash_sum > 0 && pen.dash_count < DASHES_MOST {
@@ -136,6 +137,7 @@ stroke_subpath :: proc "contextless" (pen: ^Pen, flat: ^Flat) {
 	pen_begin(pen, p)
 	for (flat.op < end || flat.left > 0) && pen.r.work <= WORK_ALL {
 		kind, to, inner := flat_next(flat)
+		pen.r.work += WORK_STROKE
 		if kind == .Line {
 			pen_line(pen, to, inner)
 		}
@@ -215,6 +217,7 @@ dashes_draw :: proc "contextless" (pen: ^Pen, flat: ^Flat, end: int, closed: boo
 		} else {
 			kind: Flat_Kind
 			kind, to, inner = flat_next(flat)
+			pen.r.work += 2 * WORK_STROKE
 			if kind != .Line {
 				continue
 			}
@@ -279,6 +282,7 @@ dashes_draw :: proc "contextless" (pen: ^Pen, flat: ^Flat, end: int, closed: boo
 				pen_begin(pen, p)
 			}
 			pen.dash_count += 1
+			pen.r.work += WORK_STROKE
 			if pen.dash_count > DASHES_MOST || pen.r.work > WORK_ALL {
 				pen.dash_left = 1e300
 			}
