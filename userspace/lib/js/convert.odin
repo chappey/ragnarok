@@ -473,6 +473,7 @@ abort :: proc "contextless" (vm: ^VM, error: Error) -> bool {
 	if vm.error <= .Thrown {
 		vm.error = error
 		vm.exception = UNDEFINED
+		vm.error_place = {} // or it would be that of an error before, which was caught
 	}
 	return false
 }

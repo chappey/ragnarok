@@ -153,7 +153,8 @@ error_note :: proc "contextless" (vm: ^VM) {
 		return
 	}
 	frame := &vm.frames[vm.frame_count - 1]
-	vm.error_place = code_place(frame.function.code, frame.pc)
+	place := code_place(frame.function.code, frame.pc)
+	defer vm.error_place = place // at last, as the memory can end here
 	if vm.error != .Thrown || !is_object(vm.exception) || as_object(vm.exception).kind != .Error {
 		return
 	}

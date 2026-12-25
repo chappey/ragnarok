@@ -434,6 +434,35 @@ js_error_place :: proc(t: ^testing.T) {
 	testing.expect(t, vm.error == .None && vm.error_line == 0 && js.vm_error_name(&vm, nil) == "")
 }
 
+// The place of an error that was caught is no longer that of the next one.
+@(test)
+js_error_place_after_another :: proc(t: ^testing.T) {
+	Case :: struct {
+		source: string,
+		error:  js.Error,
+		line:   u32,
+	}
+	for c in ([]Case {
+		{"try {\nnull.a } catch {}\n\nfor (;;)\n;", .Timeout, 5},
+		{"try {\nnull.a } catch {}\n\nvar i = 0;\ndo i++\nwhile (true)", .Timeout, 6},
+		{"try {\nnull.a } catch {}\nvar a = [];\nfor (;;)\na = [a, a]", .Out_Of_Memory, 5},
+		{"try {\nnull.a } catch {}\nvar s = 'ab'.repeat(1e4), t = s + 1;\ns += 1;\nfor (;;) s ===\nt", .Timeout, 5},
+		{"async function f() {\nnull.a }\nf();\nfor (;;)\n;", .Timeout, 5},
+		{"(async () => {\ntry { await Promise.reject(1) } catch {}\nfor (;;) ;\n})()", .Timeout, 3},
+		{"for (var x of {[Symbol.iterator]() { return {next() { return {} }, return() {\nfor (;;) ; } } }})\nthrow 1", .Timeout, 2},
+		{"try {\nthrow 1 } finally {\ntry { throw 2 } catch {} }", .Thrown, 3}, // Nothing knows any more where 1 was thrown.
+		{"try {\nthrow 1 } finally {\n5 }", .Thrown, 2},
+	}) {
+		start(t, 1 << 20)
+		vm.fuel = 300_000
+		_, error := js.vm_eval(&vm, c.source)
+		if error == .None {
+			error = js.vm_drain_microtasks(&vm)
+		}
+		testing.expectf(t, error == c.error && vm.error_line == c.line, "%s: %v %d", c.source, error, vm.error_line)
+	}
+}
+
 @(test)
 js_error_stack :: proc(t: ^testing.T) {
 	start(t)

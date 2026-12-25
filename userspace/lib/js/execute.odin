@@ -313,7 +313,7 @@ unwind :: proc "contextless" (vm: ^VM, first: int) -> bool {
 					vm.top = frame.base + int(code.slots)
 					vm.stack[vm.top] = vm.exception
 					vm.top += 1
-					vm.exception, vm.error = UNDEFINED, .None
+					vm.caught, vm.exception, vm.error = vm.exception, UNDEFINED, .None
 					frame.pc = int(h.target)
 					return true
 				}
@@ -1703,7 +1703,7 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					sp[0] = key
 					sp = sp[1:]
 				case .Throw, .Rethrow:
-					place := vm.error_place
+					place := vm.error_place if vm.caught == below(sp, 1)[0] else {} // another one can have been caught since
 					vm.top = top_of(stack, sp)
 					throw(vm, below(sp, 1)[0])
 					if op == .Rethrow {

@@ -207,7 +207,8 @@ VM :: struct {
 	frames_most:      int,
 	frame_count:      int,
 	depth:            int, // calls from natives
-	error_place:      Place, // of the error, or of what is thrown and not caught yet
+	error_place:      Place, // of the error. It stays after that was caught, as a `finally` throws it again
+	caught:           Value, // what was caught last, which that place is of
 	open_cells:       ^Cell,
 	callee:           ^Function, // the native that runs
 	new_target:       Value, // of that, or UNDEFINED if it was not called with new
@@ -315,7 +316,7 @@ enter :: proc "contextless" (vm: ^VM) {
 	if vm.depth == 0 {
 		here: u8 = ---
 		vm.stack_end = uintptr(&here) - uintptr(vm.stack_bytes)
-		vm.error, vm.exception, vm.error_place, vm.error_line, vm.error_column = .None, UNDEFINED, {}, 0, 0
+		vm.error, vm.exception, vm.caught, vm.error_place, vm.error_line, vm.error_column = .None, UNDEFINED, UNDEFINED, {}, 0, 0
 	}
 }
 
@@ -382,8 +383,9 @@ function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u
 				throw_error(vm, .Syntax_Error, "%s%s'", p.why, key_text(p.why_name, buffer[:]))
 			}
 			if vm.error == .Thrown {
-				vm.error_place = {source, u32(p.why_at)}
-				trace_take(vm, (^Error_Object)(as_object(vm.exception)), vm.error_place)
+				place := Place{source, u32(p.why_at)}
+				trace_take(vm, (^Error_Object)(as_object(vm.exception)), place)
+				vm.error_place = place
 			}
 		}
 		vm.temps_count = temps

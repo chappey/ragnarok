@@ -534,6 +534,7 @@ collect :: proc "contextless" (vm: ^VM) {
 	mark_block(vm, vm.callee)
 	mark(vm, vm.new_target)
 	mark(vm, vm.exception)
+	mark(vm, vm.caught)
 	mark_block(vm, vm.error_place.source)
 	mark_block(vm, vm.jobs)
 	mark_block(vm, vm.rejections)
