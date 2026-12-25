@@ -9,7 +9,7 @@ Icon :: enum u8 {
 	Program,
 	Terminal, Files, Monitor, Settings, Storage, Guide,
 	Calc, Calendar, Clock, Notes, Glyphs, Maps, Browse,
-	Paint, View, Read, Record,
+	Paint, Sheet, View, Read, Record,
 	Doom, Mines, Tetris, Solitaire, Chess, Scene, Gift,
 	Window, Folder, Text, Music, Archive,
 	Moon, Sun, Contrast, Bar_Top, Bar_Bottom, Camera, Crop, Lock, Restart, Power,
@@ -34,6 +34,7 @@ g_shapes := [Icon]string {
 	.Maps       = "M8 14.5c-3-3.5-4.5-6-4.5-8.3a4.5 4.5 0 0 1 9 0c0 2.3-1.5 4.8-4.5 8.3z M9.6 6.2a1.6 1.6 0 1 1-3.2 0a1.6 1.6 0 1 1 3.2 0z",
 	.Browse     = "M14.5 8a6.5 6.5 0 1 1-13 0a6.5 6.5 0 1 1 13 0z M1.5 8h13 M8 1.5c-4 4-4 9 0 13 M8 1.5c4 4 4 9 0 13",
 	.Paint      = "M14 2l-6.5 7 M7.8 9.2a2.6 2.6 0 0 0-3.8 0c-1 1.3-.3 3-2.3 4c2.3 1 5 .8 6.2-.6a2.6 2.6 0 0 0-.1-3.4z",
+	.Sheet      = "M1.5 2.5h13v11h-13z M1.5 6h13 M1.5 9.7h13 M5.8 2.5v11",
 	.View       = "M1.5 2.5h13v11h-13z M1.5 11.5l3.5-4l3 3l2.5-2l4 3.5 M11.5 5.5v0",
 	.Read       = "M8 3.5c-2-1.3-4-1.5-6.5-1.2v10.5c2.5-.3 4.5 0 6.5 1.2c2-1.2 4-1.5 6.5-1.2v-10.5c-2.5-.3-4.5-.1-6.5 1.2z M8 3.5v10.5",
 	.Record     = "M1.5 4h8.5v8h-8.5z M10 7l4.5-2.5v7l-4.5-2.5",
@@ -77,7 +78,7 @@ app_icon :: proc "contextless" (name: string) -> Icon {
 		{"guide", .Guide}, {"calc", .Calc}, {"calendar", .Calendar}, {"clock", .Clock}, {"notes", .Notes}, {"glyphs", .Glyphs},
 		{"maps", .Maps}, {"browse", .Browse}, {"paint", .Paint}, {"view", .View}, {"read", .Read}, {"record", .Record},
 		{"play", .Music}, {"edit", .Text}, {"doom", .Doom}, {"mines", .Mines}, {"tetris", .Tetris}, {"solitaire", .Solitaire},
-		{"chess", .Chess}, {"scene", .Scene}, {"gift", .Gift},
+		{"chess", .Chess}, {"scene", .Scene}, {"gift", .Gift}, {"sheet", .Sheet},
 	}
 	for n in NAMES {
 		if n.name == name {

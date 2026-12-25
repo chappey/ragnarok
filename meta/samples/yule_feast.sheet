@@ -1,0 +1,61 @@
+sheet 1
+freeze 0 1
+chart bars A1:C8
+width A 20
+width E 2
+width F 17
+format D2:D9 percent 0
+format G2:G6 grouped 0
+A1 For the feast
+B1 Planned
+C1 Spent
+D1 Left
+A2 Mead, by the barrel
+A3 Roast boar
+A4 Bread and butter
+A5 Firewood
+A6 Skalds
+A7 Gifts
+A8 A new door
+A9 Together
+B2 40
+B3 35
+B4 12
+B5 9
+B6 15
+B7 30
+B8 8
+B9 =SUM(B2:B8)
+C2 52
+C3 31
+C4 11.5
+C5 9
+C6 5
+C7 24
+C8 16
+C9 =SUM(C2:C8)
+D2 =1-C2/B2
+D3 =1-C3/B3
+D4 =1-C4/B4
+D5 =1-C5/B5
+D6 =1-C6/B6
+D7 =1-C7/B7
+D8 =1-C8/B8
+D9 =1-C9/B9
+F1 Guests
+F2 Warriors
+F3 Skalds
+F4 Gods in disguise
+F5 Ravens
+F6 Together
+F8 Silver a guest
+F9 The feast is on
+F10 Days until then
+G2 34
+G3 3
+G4 2
+G5 2
+G6 =SUM(G2:G5)
+G8 =ROUND(C9/G6,2)
+G9 2027-12-21
+G10 =G9-TODAY()

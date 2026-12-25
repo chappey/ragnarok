@@ -612,6 +612,7 @@ launcher_response :: proc "contextless" (text: string) {
 		case "maps":     app_open(.Maps)
 		case "storage":  app_open(.Storage)
 		case "paint":    app_open(.Paint)
+		case "sheet":    app_open(.Sheet)
 		case "view":     app_open(.View)
 		case "read":     app_open(.Read)
 		case "browse":   app_open(.Browse)

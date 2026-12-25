@@ -10,7 +10,7 @@ A single-user x86-64 desktop operating system written from scratch in [Odin](htt
 
 The kernel has 11 syscalls and about 14,000 lines of code, including its device drivers, which run in Ring 0. Filesystems, networking, audio mixing, and the window manager are separate Ring 3 programs. A program starts with no access to anything and can only use the files, devices, and windows it was explicitly given.
 
-The kernel interface is small; the project is not. As of December 2026 the repository has about 180,000 lines of Odin, most of it in 48 programs and the libraries they share. The web browser and its HTML, CSS, and layout libraries alone are larger than the kernel.
+The kernel interface is small; the project is not. As of December 2026 the repository has about 180,000 lines of Odin, most of it in 50 programs and the libraries they share. The web browser and its HTML, CSS, and layout libraries alone are larger than the kernel.
 
 It already boots to a working desktop with a tiling and floating window manager, terminal, text editor, file browser, PDF and Markdown reader, web browser without JavaScript, screen recorder, image and media tools, music and video player, HTTPS and SSH networking, a sandboxed WebAssembly runner, classic games (including DOOM and chess), a raven that shows you around, and Unix-style text and archive utilities. See [what works today](docs/architecture.md#today) for the full breakdown.
 

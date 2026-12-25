@@ -117,6 +117,15 @@ g_tips := [?]Tips {
 		5 = {"[, ]", "a smaller brush, or a larger one"},
 		6 = {"Ctrl+Z, S", "undo, or save"},
 	}},
+	{"sheet", {
+		0 = {"=", "a formula. Arrows or clicks name cells"},
+		1 = {"F2, F4", "change a cell, or put $ into a name"},
+		2 = {"Alt+=", "the sum of what is above"},
+		3 = {"Ctrl+D, R", "fill down, or to the right"},
+		4 = {"Alt+A, Z", "sort by this column, or from the last"},
+		5 = {"Alt+C", "a chart: bars, then lines, then none"},
+		6 = {"Alt+F", "keep in sight what is above and left"},
+	}},
 	{"terminal", {
 		0 = {"help", "all there is to type"},
 		1 = {"splash", "this machine, beside an emblem"},

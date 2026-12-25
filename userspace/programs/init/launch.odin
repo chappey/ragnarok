@@ -243,6 +243,7 @@ APPS := [ipc.App]App {
 	.Maps       = {kind = .Program, keeps = "maps", online = true},
 	.Storage    = {kind = .Program, grants = {.Launch}, folders = true},
 	.Paint      = {kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
+	.Sheet      = {kind = .Program, grants = {.Clipboard}, keeps = "sheets"},
 	.View       = {kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
 	.Read       = {kind = .Program, grants = {.Clipboard}, keeps = "documents", state = READ_STATE_FILE},
 	.Browse     = {kind = .Program, grants = {.Clipboard, .Launch}, keeps = "downloads", browses = true},
@@ -495,7 +496,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 	case:
 		// The clipboard comes with a name: only these ask for it by their own keys, and
 		// `files`, which starts them, does not have it.
-		grants += {.Clipboard} if name == "edit" || name == "view" || name == "read" || name == "browse" else {}
+		grants += {.Clipboard} if name == "edit" || name == "view" || name == "read" || name == "browse" || name == "sheet" else {}
 		image = image_named(name)
 		recalls = name == "read" // where its documents were left is for it alone, too. Security 3.28
 	}

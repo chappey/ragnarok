@@ -819,6 +819,15 @@ apps := [?]App {
 		alone    = true,
 	},
 	{
+		name     = "sheet",
+		about    = "a spreadsheet with formulas and charts, also for CSV files",
+		category = .Utilities,
+		args     = {{"path", .Path, .Optional, false}},
+		grants   = {.Clipboard},
+		makes    = "sheets",
+		alone    = true,
+	},
+	{
 		name     = "solitaire",
 		about    = "the card game Klondike",
 		category = .Games,

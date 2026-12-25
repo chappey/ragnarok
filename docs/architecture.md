@@ -36,7 +36,7 @@ Three working rules guide the kernel right now:
 | Network | Frames of `virtio_net`, an Intel gigabit card, or an Intel wireless card (`iwm`, with WPA2 in Ring 3) handed to a Ring 3 stack (ARP through HTTPS over IPv4/IPv6 with TLS 1.3) that serves up to 16 requests at once; outbound connections only, unless the machine is set up to be driven from another one (Services 24.12) |
 | Host bridge | Optional virtio-console channel speaking line-delimited JSON so host scripts/tests can inspect windows, capture screenshots, and run tools |
 | Power | Power-off and reset through ACPI, with NVMe disks shut down first; no sleep. Temperature and the state of batteries where the hardware tells (Drivers 18) |
-| Programs | 48 programs, each run as isolated Ring 3 tasks, loaded from `/PROGRAMS/` on the signed boot volume by `init` (`init` and `fat` are embedded in the kernel image). Crashed services restart automatically and keep existing client connections |
+| Programs | 50 programs, each run as isolated Ring 3 tasks, loaded from `/PROGRAMS/` on the signed boot volume by `init` (`init` and `fat` are embedded in the kernel image). Crashed services restart automatically and keep existing client connections |
 
 Boot sequence: `efi_main` (first clears what the firmware wrote on the screen) -> `kernel_main` (`kernel/main.odin`) -> start `init` and service its hardware requests (`kernel/hardware.odin`).
 
@@ -129,6 +129,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `browse` | Web browser without scripts, with tabs, forms, bookmarks and downloads | HTML Living Standard, CSS, RFC 9110, RFC 6265 |
 | `read` | Reader for PDF, Markdown, text, and EPUB books, which follows changes of its file | ISO 32000-1, CommonMark 0.31.2, EPUB 3.3, XML 1.0 |
 | `paint` | Painting program with layers for PNG and JPEG pictures | PNG, JPEG |
+| `sheet` | Spreadsheet with formulas and charts, for CSV and a format of its own | RFC 4180 (CSV) |
 | `wallpaper`, `screenshot` | Isolated wallpaper renderer and screen capture writer | |
 | `bridge` | Host-to-guest JSON-RPC driver over virtio console, or over TCP for whoever has the key; this machine's part in a mesh | RFC 8259, 7748, 8439, 5869 |
 | `update` | Puts a signed system in place of the running one | Microsoft FAT |
@@ -201,7 +202,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 Every user-facing program is either a tool or an app, never a hybrid:
 
 - **Tools** (`ls`, `grep`, `wget`, `mem`, etc.) take arguments or byte streams, emit plain text with no escape sequences, and exit. Because output has no terminal formatting mixed into it, the same command works for a human, a pipe stage, or an external host script over the bridge.
-- **Apps** (`terminal`, `edit`, `files`, `launcher`, `monitor`, `settings`, `view`, `play`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `guide`, `compare`, `inspect`, `maps`, `storage`, `read`, `browse`, `paint`, `record`, `scene`, `gift`) own a window and interact with a person. They never participate in shell pipelines.
+- **Apps** (`terminal`, `edit`, `files`, `launcher`, `monitor`, `settings`, `view`, `play`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `guide`, `compare`, `inspect`, `maps`, `storage`, `read`, `browse`, `paint`, `sheet`, `record`, `scene`, `gift`) own a window and interact with a person. They never participate in shell pipelines.
 
 Both are registered in `lib:tool` with their name, description, options, arguments, and required capabilities. Help text, tab completion, argument validation, and the launcher all read that single table so documentation and dispatch cannot drift apart (Services 22).
 

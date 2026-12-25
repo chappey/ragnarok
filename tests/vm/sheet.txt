@@ -1,0 +1,46 @@
+# A sheet is typed, computed, saved, read again after a restart, and saved as CSV only after a question.
+wait window terminal
+key super+r
+wait window launcher
+wait still
+type sheet
+wait still
+key enter
+wait window sheet
+wait gone launcher
+key n
+wait window sheet-1.sheet
+type ravens
+key tab
+type 2
+key enter
+key left
+type wolves
+key tab
+type 3
+key enter
+key alt+=
+key enter
+key control+s
+wait still
+run cat 1:/sheets/sheet-1.sheet
+says B3 =SUM(B1:B2)
+key f12
+wait still
+key control+u
+type sheet-1.csv
+key enter
+wait still
+key y
+wait window sheet-1.csv
+wait still
+run cat 1:/sheets/sheet-1.csv
+says wolves,3
+says ,5
+restart
+run cat 1:/sheets/sheet-1.sheet
+says A1 ravens
+open sheet 1:/sheets/sheet-1.sheet
+wait window sheet-1.sheet
+key super+c
+wait gone sheet-1

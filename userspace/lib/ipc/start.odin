@@ -182,6 +182,7 @@ App :: enum u32 {
 	Maps,
 	Storage,
 	Paint,
+	Sheet,
 	View,
 	Record,
 	Read,
@@ -197,7 +198,7 @@ app_names := [App]string {
 	.Tetris = "tetris", .Solitaire = "solitaire", .Chess = "chess", .Wallpapers = "launcher", .Screenshot = "screenshot",
 	.Settings = "settings", .Calendar = "calendar", .Calc = "calc", .Clock = "clock", .Notes = "notes", .Glyphs = "glyphs",
 	.Maps = "maps", .Storage = "storage", .Paint = "paint", .View = "view", .Record = "record", .Read = "read",
-	.Browse = "browse", .Guide = "guide", .Sample = "read",
+	.Browse = "browse", .Sheet = "sheet", .Guide = "guide", .Sample = "read",
 }
 
 NETS_MOST   :: 8 // our choice: connections to the network for one program

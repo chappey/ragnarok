@@ -20,7 +20,7 @@ EMPTY_IMAGE   :: "build/empty.img" // for ephemeral machines: only what every ne
 
 // What every new disk has, for something to open in each app. From there on it is the user's.
 samples_tree :: proc() -> []Node {
-	nodes := make([]Node, 4)
+	nodes := make([]Node, 5)
 	nodes[0] = {name = "bookmarks.ini", data = read_file("meta/samples/bookmarks.ini")}
 	nodes[1] = {name = "samples", children = sample_files({
 		"rfc1149_avian_ip.pdf", "voluspa_edda.pdf", "tcpip_field_ref.pdf", "welcome.md", "handbook.epub", "welcome.html", "valknut.jpg", "valknut.gif", "samples.zip",
@@ -29,6 +29,7 @@ samples_tree :: proc() -> []Node {
 	})}
 	nodes[2] = {name = "notes", children = sample_files({"quick_tour.md"})}
 	nodes[3] = {name = "calendar", children = sample_files({"events.txt"})}
+	nodes[4] = {name = "sheets", children = sample_files({"yule_feast.sheet"})}
 	return nodes
 }
 

@@ -51,7 +51,7 @@ kind_of :: proc "contextless" (name: string) -> Kind {
 	}
 	@(static, rodata) ENDINGS := [?]Ending {
 		{"pdf", .Document}, {"epub", .Document}, {"txt", .Document}, {"md", .Document}, {"doc", .Document}, {"docx", .Document}, {"odt", .Document},
-		{"xls", .Document}, {"xlsx", .Document}, {"csv", .Document}, {"ppt", .Document}, {"pptx", .Document}, {"rtf", .Document}, {"log", .Document},
+		{"xls", .Document}, {"xlsx", .Document}, {"csv", .Document}, {"tsv", .Document}, {"sheet", .Document}, {"ppt", .Document}, {"pptx", .Document}, {"rtf", .Document}, {"log", .Document},
 		{"png", .Picture}, {"jpg", .Picture}, {"jpeg", .Picture}, {"gif", .Picture}, {"webp", .Picture}, {"svg", .Picture}, {"ico", .Picture},
 		{"bmp", .Picture}, {"tif", .Picture}, {"tiff", .Picture}, {"heic", .Picture}, {"raw", .Picture}, {"psd", .Picture},
 		{"flac", .Audio}, {"wav", .Audio}, {"mp3", .Audio}, {"ogg", .Audio}, {"opus", .Audio}, {"m4a", .Audio}, {"aac", .Audio}, {"mid", .Audio},

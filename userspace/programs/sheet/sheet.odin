@@ -1,0 +1,813 @@
+/*
+A spreadsheet. lib:sheet has the cells, what they come to and their files; here is what the user does with them. type.odin
+has the cell that is being typed, copy.odin the clipboard, files.odin the list, opening and saving, view.odin the window
+and chart.odin the chart. Services 80
+*/
+package sheet
+
+import "lib:app"
+import "lib:calc"
+import "lib:ipc"
+import "lib:keys"
+import "lib:sheet"
+import "lib:sys"
+import "lib:ui"
+
+Mode :: enum u8 {
+	List, // of the files in the folder
+	Grid,
+	Type, // into a cell
+	Find,
+	Go, // typing the name of a cell
+	Save_As,
+	Format, // choosing one
+}
+
+// What a dialog asks. The window shows the mode behind it
+Question :: enum u8 {
+	None,
+	Quit,
+	Leave, // for the list
+	New,
+	Take, // what was dropped here
+	Loss, // a CSV cannot keep all of it
+}
+
+Whole :: enum u8 { // what is selected goes to the end of the sheet
+	None,
+	Columns,
+	Rows,
+	All,
+}
+
+MINUTE_US   :: 60_000_000
+FROZEN_MOST :: 20 // our choice
+
+g_sheet: sheet.Sheet
+g_mode: Mode
+g_question: Question
+g_cursor: calc.Cell
+g_anchor: calc.Cell // the other corner of what is selected
+g_whole: Whole
+g_first: calc.Cell // at the top left, behind the lines that stay in sight
+g_follows: bool // the next picture has the cursor in it
+g_edits: u32 // so many changes were made
+g_input: ui.Field // for the modes that take a line
+g_found: ui.Field // what was looked for last
+g_note: ui.Phrase // in the status line until the next key or click
+g_note_bad: bool
+g_ui: ui.Context
+g_has_clipboard: bool
+g_next_minute_us: u64 // when what shows the time is computed again, or 0
+
+@(export, link_name="program_main")
+program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	app.open(start, "sheet")
+	app.g_closes = .Later
+	ipc.drop_accept(.Writes)
+	for &m in start.messages.items { // lib:app has taken them, but they are still there
+		g_has_clipboard |= m.kind == .Connect && m.service == .Window && bool(m.clipboard)
+	}
+	if !sheet.make_empty(&g_sheet, {memory_take, memory_drop}) {
+		ipc.exit("There is not enough memory")
+	}
+	now_set()
+	if why := files_open(); why != "" {
+		ipc.exit(why)
+	}
+	view_draw()
+	for {
+		due, idle := false, true
+		for event, key in app.next() {
+			idle = false
+			due |= ui.event(&g_ui, event)
+			due |= event_take(event)
+			if key != 0 {
+				due = true
+				g_note.count = 0
+				key_take(key)
+			}
+			if event.kind == .Button {
+				view_draw()
+				due = false
+			}
+			if app.g_closes == .Wished {
+				app.g_closes = .Later
+				due = true
+				ask(.Quit)
+			}
+		}
+		if g_next_minute_us != 0 && ipc.now_us() >= g_next_minute_us {
+			now_set()
+			g_next_minute_us = ipc.now_us() + MINUTE_US if sheet.now_update(&g_sheet) else 0
+			due = true
+		}
+		if due || idle {
+			view_draw()
+		}
+		if g_drag_next_us != 0 && ipc.now_us() >= g_drag_next_us {
+			drag_scroll()
+			view_draw()
+		}
+		app.wait(min(g_next_minute_us - 1, g_drag_next_us - 1) + 1) // 0 is never, and so the largest here
+	}
+}
+
+// Memory that does not end the program if there is none
+memory_take :: proc "contextless" (bytes: int) -> []u8 {
+	pages := (u64(bytes) + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES
+	r, error := sys.region_new(pages)
+	if error != .None {
+		return nil
+	}
+	at: rawptr
+	at, error = sys.region_map(r, {.Read, .Write})
+	sys.handle_close(r) // the mapping keeps it
+	return ([^]u8)(at)[:bytes] if error == .None else nil
+}
+
+memory_drop :: proc "contextless" (part: []u8) {
+	ipc.memory_free(raw_data(part), len(part))
+}
+
+// The time as clocks here show it, as a number of days
+now_set :: proc "contextless" () {
+	seconds := ipc.now_unix() + i64(ipc.window_preferences().utc_offset_min) * 60
+	g_sheet.now = f64(seconds - seconds % 60) / 86400 - calc.DAY_ZERO
+}
+
+// Says something in the status line. Returns false, for whoever has failed.
+note_set :: proc "contextless" (bad: bool, parts: ..string) -> bool {
+	g_note, g_note_bad = {}, bad
+	ui.phrase_add(&g_note, ..parts)
+	return false
+}
+
+// -- What is selected --
+
+selection :: proc "contextless" () -> calc.Range {
+	r := calc.range_make(g_anchor, g_cursor)
+	if g_whole == .Columns || g_whole == .All {
+		r.first.row, r.last.row = 0, calc.ROWS_MOST - 1
+	}
+	if g_whole == .Rows || g_whole == .All {
+		r.first.column, r.last.column = 0, calc.COLUMNS_MOST - 1
+	}
+	return r
+}
+
+is_single :: proc "contextless" () -> bool {
+	return g_whole == .None && g_anchor == g_cursor
+}
+
+select :: proc "contextless" (r: calc.Range) {
+	g_anchor, g_cursor, g_whole = r.last, r.first, .None
+	if r.first.row == 0 && r.last.row == calc.ROWS_MOST - 1 {
+		g_whole = .All if r.first.column == 0 && r.last.column == calc.COLUMNS_MOST - 1 else .Columns
+	} else if r.first.column == 0 && r.last.column == calc.COLUMNS_MOST - 1 {
+		g_whole = .Rows
+	}
+	if g_whole != .None {
+		if g_whole != .Rows {
+			g_anchor.row = 0
+		}
+		if g_whole != .Columns {
+			g_anchor.column = 0
+		}
+	}
+	g_follows = true
+}
+
+cursor_set :: proc "contextless" (at: calc.Cell, extends := false) {
+	g_cursor = {clamp(at.column, 0, calc.COLUMNS_MOST - 1), clamp(at.row, 0, calc.ROWS_MOST - 1)}
+	if !extends {
+		g_anchor, g_whole = g_cursor, .None
+	}
+	g_follows = true
+}
+
+cursor_move :: proc "contextless" (columns, rows: int, extends := false) {
+	cursor_set({g_cursor.column + i32(columns), g_cursor.row + i32(rows)}, extends)
+}
+
+is_filled :: proc "contextless" (at: calc.Cell) -> bool {
+	c := sheet.cell_find(&g_sheet, at)
+	return c != nil && c.source.count > 0
+}
+
+// To the end of the filled cells in that direction, or to the next one that is filled, or as far as anything is
+edge_find :: proc "contextless" (from: calc.Cell, columns, rows: i32) -> calc.Cell {
+	end := sheet.extent(&g_sheet).last
+	inside :: proc "contextless" (at, end: calc.Cell) -> bool {
+		return at.column >= 0 && at.row >= 0 && at.column <= end.column && at.row <= end.row
+	}
+	at, next := from, calc.Cell{from.column + columns, from.row + rows}
+	if !inside(next, end) {
+		return {clamp(from.column, 0, max(end.column, from.column)), from.row}
+	}
+	runs := is_filled(from) && is_filled(next)
+	for inside(next, end) {
+		if runs && !is_filled(next) {
+			return at
+		}
+		at = next
+		if !runs && is_filled(at) {
+			return at
+		}
+		next = {at.column + columns, at.row + rows}
+	}
+	return at
+}
+
+// The cells around the cursor up to blank rows and columns, for what works on a table without anything selected
+region_find :: proc "contextless" () -> calc.Range {
+	r := calc.Range{g_cursor, g_cursor}
+	has :: proc "contextless" (r: calc.Range) -> bool {
+		if r.first.column < 0 || r.first.row < 0 {
+			return false
+		}
+		walk: calc.Walk
+		_, ok := sheet.cell_next(&g_sheet, r, &walk)
+		return ok
+	}
+	for grows := true; grows; {
+		grows = false
+		if has({{r.first.column, r.last.row + 1}, {r.last.column, r.last.row + 1}}) {
+			r.last.row += 1
+			grows = true
+		}
+		if has({{r.first.column, r.first.row - 1}, {r.last.column, r.first.row - 1}}) {
+			r.first.row -= 1
+			grows = true
+		}
+		if has({{r.last.column + 1, r.first.row}, {r.last.column + 1, r.last.row}}) {
+			r.last.column += 1
+			grows = true
+		}
+		if has({{r.first.column - 1, r.first.row}, {r.first.column - 1, r.last.row}}) {
+			r.first.column -= 1
+			grows = true
+		}
+	}
+	return r
+}
+
+// Whether the first row of a range has names above numbers or dates
+has_names :: proc "contextless" (r: calc.Range) -> bool {
+	if r.last.row == r.first.row {
+		return false
+	}
+	names, values := false, false
+	for column in r.first.column ..= min(r.last.column, i32(g_sheet.column_end)) {
+		c := sheet.cell_find(&g_sheet, {column, r.first.row})
+		if c != nil && c.source.count > 0 {
+			if c.kind != .Text {
+				return false
+			}
+			names = true
+		}
+		below := sheet.cell_find(&g_sheet, {column, r.first.row + 1})
+		values |= below != nil && (below.kind == .Number || below.is_formula)
+	}
+	return names && values
+}
+
+// -- Changes --
+
+step_begin :: proc "contextless" () {
+	sheet.step_begin(&g_sheet, selection())
+}
+
+step_end :: proc "contextless" () -> bool {
+	g_edits += 1
+	if !sheet.step_end(&g_sheet) {
+		return note_set(true, sheet.refusal_text(g_sheet.refusal))
+	}
+	if g_next_minute_us == 0 && sheet.now_update(&g_sheet) {
+		g_next_minute_us = ipc.now_us() + MINUTE_US
+	}
+	return true
+}
+
+// After a change: columns that nobody has set get wide enough for numbers and dates that now would be a row of #. It is
+// undone with that change.
+widths_grow :: proc "contextless" (r: calc.Range) {
+	CELLS_LOOKED :: 5000 // our choice
+	hour_24 := bool(ipc.window_preferences().hour_24)
+	wanted: [calc.COLUMNS_MOST]u8
+	any := false
+	walk: calc.Walk
+	looked := 0
+	for c in sheet.cell_next(&g_sheet, r, &walk) {
+		if looked += 1; looked > CELLS_LOOKED {
+			break
+		}
+		buffer: [sheet.SHOW_BYTES]u8
+		if c.kind != .Number || g_sheet.widths[c.column] != g_fitted[c.column] {
+			continue
+		}
+		if text := sheet.cell_show(&g_sheet, c, sheet.width_of(&g_sheet, int(c.column)), hour_24, &buffer); text == "" || text[0] != '#' {
+			continue
+		}
+		text := sheet.cell_show(&g_sheet, c, sheet.WIDTH_MOST, hour_24, &buffer)
+		wanted[c.column] = max(wanted[c.column], u8(min(ui.text_columns(text), sheet.WIDTH_MOST)))
+		any = true
+	}
+	if !any {
+		return
+	}
+	before := g_sheet.done
+	sheet.step_begin(&g_sheet, r)
+	for width, column in wanted {
+		if width > 0 {
+			sheet.width_set(&g_sheet, column, int(width))
+		}
+	}
+	if sheet.step_end(&g_sheet) && g_sheet.done == before + 1 {
+		sheet.step_join(&g_sheet)
+	}
+}
+
+undo_do :: proc "contextless" (again: bool) {
+	range: calc.Range
+	ok: bool
+	if again {
+		range, ok = sheet.redo(&g_sheet)
+	} else {
+		range, ok = sheet.undo(&g_sheet)
+	}
+	if !ok {
+		if g_sheet.refusal != .None {
+			note_set(true, sheet.refusal_text(g_sheet.refusal))
+		} else {
+			note_set(false, "Nothing to redo" if again else "Nothing to undo")
+		}
+		return
+	}
+	g_edits += 1
+	select(range)
+}
+
+lines_change :: proc "contextless" (inserts: bool) {
+	r := selection()
+	axis := sheet.Axis.Columns if g_whole == .Columns else .Rows
+	if g_whole == .All {
+		note_set(true, "Select rows or columns first")
+		return
+	}
+	columns, rows := calc.range_size(r)
+	at, count := int(r.first.row), rows
+	if axis == .Columns {
+		at, count = int(r.first.column), columns
+	}
+	step_begin()
+	if inserts {
+		sheet.lines_insert(&g_sheet, axis, at, count)
+	} else {
+		sheet.lines_delete(&g_sheet, axis, at, count)
+	}
+	if step_end() {
+		phrase: ui.Phrase
+		ui.phrase_number(&phrase, u64(count))
+		note_set(false, "Inserted " if inserts else "Deleted ", ui.phrase_text(&phrase), " column" if axis == .Columns else " row", "" if count == 1 else "s")
+		if !inserts {
+			cursor_set(r.first)
+		}
+	}
+}
+
+// Down or to the right, from the first line of what is selected or, if that is a single cell, from the one before
+fill_do :: proc "contextless" (axis: sheet.Axis) {
+	r := selection()
+	columns, rows := calc.range_size(r)
+	if axis == .Rows && rows == 1 {
+		if r.first.row == 0 {
+			return
+		}
+		r.first.row -= 1
+	}
+	if axis == .Columns && columns == 1 {
+		if r.first.column == 0 {
+			return
+		}
+		r.first.column -= 1
+	}
+	if r.last.row == calc.ROWS_MOST - 1 || r.last.column == calc.COLUMNS_MOST - 1 {
+		note_set(true, "Select the cells to fill, and not all of a row or column")
+		return
+	}
+	step_begin()
+	sheet.range_fill(&g_sheet, r, axis, 1, series = false)
+	step_end()
+}
+
+// Whether a formula in that row reads several rows above it: the total below a table, which has to stay there.
+adds_up :: proc "contextless" (r: calc.Range, row: i32) -> bool {
+	walk: calc.Walk
+	for c in sheet.cell_next(&g_sheet, {{r.first.column, row}, {r.last.column, row}}, &walk) {
+		if !c.is_formula {
+			continue
+		}
+		text, at := sheet.source_of(&g_sheet, c.at), 0
+		for {
+			ref, _ := calc.reference_next(text, &at) or_break
+			if !ref.is_broken && ref.first.row < ref.last.row && ref.first.row >= r.first.row && ref.last.row <= row {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+sort_do :: proc "contextless" (back: bool) {
+	r := selection()
+	without_total := false
+	column := g_cursor.column
+	if is_single() || g_whole != .None {
+		r = region_find()
+		if g_whole == .Columns {
+			column = min(g_anchor.column, g_cursor.column)
+		}
+		if r.last.row > r.first.row + 1 && adds_up(r, r.last.row) && !adds_up(r, r.last.row - 1) {
+			r.last.row -= 1
+			without_total = true
+		}
+	}
+	if has_names(r) || r.first.row < g_sheet.frozen.row && r.last.row >= g_sheet.frozen.row {
+		r.first.row = max(r.first.row + 1, g_sheet.frozen.row if r.first.row == 0 else 0)
+	}
+	if r.first.row >= r.last.row || column < r.first.column || column > r.last.column {
+		note_set(true, "There is nothing to sort around this cell")
+		return
+	}
+	step_begin()
+	sheet.range_sort(&g_sheet, r, column, back)
+	if step_end() {
+		buffer: [calc.REFERENCE_BYTES]u8
+		name: [2]u8
+		note_set(false, "Sorted ", calc.range_write(&buffer, r), " by column ", string(name[:calc.column_write(name[:], column)]), ", from the last" if back else "", ", without the total" if without_total else "")
+	}
+}
+
+format_now :: proc "contextless" () -> sheet.Format {
+	return sheet.format_of(&g_sheet, g_cursor)
+}
+
+format_do :: proc "contextless" (format: sheet.Format) {
+	step_begin()
+	sheet.format_set(&g_sheet, selection(), format)
+	if step_end() {
+		widths_grow(selection())
+	}
+}
+
+// One decimal more or less
+places_change :: proc "contextless" (by: int) {
+	f := format_now()
+	if f.style not_in sheet.STYLES_WITH_PLACES {
+		// As many as it shows now
+		f.style, f.places = .Number, 0
+		if c := sheet.cell_find(&g_sheet, g_cursor); c != nil && c.kind == .Number {
+			buffer: [calc.FORMAT_BYTES]u8
+			text := calc.number_format(&buffer, c.number)
+			for i in 0 ..< len(text) {
+				if text[i] == '.' {
+					f.places = u8(min(len(text) - i - 1, 4))
+				}
+			}
+		}
+	}
+	f.places = u8(clamp(int(f.places) + by, 0, calc.PLACES_MOST))
+	format_do(f)
+}
+
+freeze_toggle :: proc "contextless" () {
+	settings := g_sheet.settings
+	settings.frozen = g_cursor if settings.frozen == {} else {}
+	if settings.frozen.column > FROZEN_MOST || settings.frozen.row > FROZEN_MOST {
+		note_set(true, "At most 20 rows and columns can stay in sight")
+		return
+	}
+	step_begin()
+	sheet.settings_set(&g_sheet, settings)
+	step_end()
+	g_first = {max(g_first.column, settings.frozen.column), max(g_first.row, settings.frozen.row)}
+	if g_sheet.frozen == {} {
+		note_set(false, "All rows and columns move" if settings == g_sheet.settings else "")
+	} else {
+		note_set(false, "What is above and left of here stays in sight")
+	}
+}
+
+// Bars, then lines, then none, of what is selected
+chart_toggle :: proc "contextless" () {
+	settings := g_sheet.settings
+	r := selection()
+	if is_single() {
+		r = region_find()
+	}
+	end := sheet.extent(&g_sheet).last
+	r.last = {max(min(r.last.column, end.column), r.first.column), max(min(r.last.row, end.row), r.first.row)}
+	if settings.chart != .None && (is_single() || r == settings.chart_range) {
+		settings.chart = .Lines if settings.chart == .Bars else .None
+	} else {
+		settings.chart, settings.chart_range = .Bars, r
+		if r.first == r.last {
+			note_set(true, "Select the numbers for a chart first")
+			return
+		}
+	}
+	if settings.chart == .None {
+		settings.chart_range = {}
+	}
+	step_begin()
+	sheet.settings_set(&g_sheet, settings)
+	if step_end() && settings.chart != .None && !g_chart_fits {
+		note_set(false, "The chart is there, but this window is too small for it")
+	}
+}
+
+// Types the sum of the numbers above, or of those to the left, for the user to look at
+sum_type :: proc "contextless" () {
+	r := selection()
+	columns, rows := calc.range_size(r)
+	if !is_single() && g_whole == .None && (rows > 1 || columns > 1) {
+		// Below each column, or behind the row
+		step_begin()
+		if rows > 1 {
+			for column in r.first.column ..= r.last.column {
+				sum_put({column, r.last.row + 1}, {{column, r.first.row}, {column, r.last.row}})
+			}
+		} else {
+			sum_put({r.last.column + 1, r.last.row}, r)
+		}
+		step_end()
+		return
+	}
+	at := r.first
+	is_number :: proc "contextless" (at: calc.Cell) -> bool {
+		c := sheet.cell_find(&g_sheet, at)
+		return c != nil && c.kind == .Number
+	}
+	above, left := at, at
+	for above.row > 0 && is_number({above.column, above.row - 1}) {
+		above.row -= 1
+	}
+	for left.column > 0 && is_number({left.column - 1, left.row}) {
+		left.column -= 1
+	}
+	from: calc.Range
+	switch {
+	case above != at: from = {above, {at.column, at.row - 1}}
+	case left != at:  from = {left, {at.column - 1, at.row}}
+	case:
+		type_begin("=SUM(")
+		return
+	}
+	text: ui.Phrase
+	buffer: [calc.REFERENCE_BYTES]u8
+	ui.phrase_add(&text, "=SUM(", calc.range_write(&buffer, from), ")")
+	type_begin(ui.phrase_text(&text))
+}
+
+sum_put :: proc "contextless" (at: calc.Cell, from: calc.Range) {
+	text: ui.Phrase
+	buffer: [calc.REFERENCE_BYTES]u8
+	ui.phrase_add(&text, "=SUM(", calc.range_write(&buffer, from), ")")
+	sheet.source_set(&g_sheet, at, ui.phrase_text(&text))
+}
+
+// As wide as the widest cell needs it, for all selected columns
+widths_fit :: proc "contextless" () {
+	r := selection()
+	step_begin()
+	for column in r.first.column ..= min(r.last.column, max(i32(g_sheet.column_end) - 1, r.first.column)) {
+		sheet.width_set(&g_sheet, int(column), width_wanted(int(column), calc.ROWS_MOST, 3))
+	}
+	step_end()
+}
+
+// The characters of the widest cell in the first rows of a column
+width_wanted :: proc "contextless" (column, rows, least: int) -> int {
+	widest := least
+	walk: calc.Walk
+	seen := 0
+	for c in sheet.cell_next(&g_sheet, {{i32(column), 0}, {i32(column), calc.ROWS_MOST - 1}}, &walk) {
+		if seen += 1; seen > rows {
+			break
+		}
+		buffer: [sheet.SHOW_BYTES]u8
+		text := sheet.cell_show(&g_sheet, c, 16 if c.is_formula else sheet.WIDTH_MOST, bool(ipc.window_preferences().hour_24), &buffer)
+		widest = max(widest, ui.text_columns(first_line(text)))
+	}
+	return min(widest, 60) // our choice
+}
+
+first_line :: proc "contextless" (text: string) -> string {
+	for i in 0 ..< len(text) {
+		if text[i] == '\n' || text[i] == '\r' {
+			return text[:i]
+		}
+	}
+	return text
+}
+
+find_do :: proc "contextless" (back: bool) {
+	if g_found.count == 0 {
+		g_mode, g_input = .Find, {}
+		return
+	}
+	text := ui.field_text(&g_found)
+	at, ok := sheet.find_next(&g_sheet, text, g_cursor, back)
+	if !ok {
+		note_set(true, "Not found: ", text)
+		return
+	}
+	cursor_set(at)
+}
+
+go_do :: proc "contextless" () {
+	text := calc.trim(ui.field_text(&g_input))
+	r, ok := calc.reference_read(text)
+	if !ok || r.count != len(text) || r.is_broken {
+		note_set(true, "The name of a cell is such as B12, and of a range B2:D9")
+		return
+	}
+	select(calc.range_make(r.first, r.last))
+}
+
+// -- Keys --
+
+key_take :: proc "contextless" (key: keys.Key) {
+	if g_question != .None {
+		answer_take(ui.dialog_key(key))
+		return
+	}
+	switch g_mode {
+	case .List:   list_key(key)
+	case .Grid:   grid_key(key)
+	case .Type:   type_key(key)
+	case .Format: format_key(key)
+	case .Find, .Go, .Save_As:
+		switch key {
+		case '\n':
+			mode := g_mode
+			g_mode = .Grid
+			#partial switch mode {
+			case .Find:
+				g_found = g_input
+				if g_found.count > 0 {
+					find_do(app.shift_held())
+				}
+			case .Go:      go_do()
+			case .Save_As: save_as()
+			}
+		case keys.ESCAPE: g_mode = .Grid
+		case:             ui.field_key(&g_input, key)
+		}
+	}
+}
+
+grid_key :: proc "contextless" (key: keys.Key) {
+	extends := app.shift_held()
+	page := max(g_rows_fit - 1, 1)
+	switch key {
+	case keys.LEFT, keys.SHIFT | keys.LEFT, keys.ALT | 'h', keys.ALT | 'H':    cursor_move(-1, 0, extends)
+	case keys.RIGHT, keys.SHIFT | keys.RIGHT, keys.ALT | 'l', keys.ALT | 'L':  cursor_move(1, 0, extends)
+	case keys.UP, keys.SHIFT | keys.UP, keys.ALT | 'k', keys.ALT | 'K':        cursor_move(0, -1, extends)
+	case keys.DOWN, keys.SHIFT | keys.DOWN, keys.ALT | 'j', keys.ALT | 'J':    cursor_move(0, 1, extends)
+	case keys.TAB:                                                             cursor_move(-1 if extends else 1, 0)
+	case keys.ENTER:                                                           cursor_move(0, -1 if extends else 1)
+	case keys.PAGE_UP, keys.SHIFT | keys.PAGE_UP:
+		g_first.row = max(g_first.row - i32(page), g_held.row)
+		cursor_move(0, -page, extends)
+	case keys.PAGE_DOWN, keys.SHIFT | keys.PAGE_DOWN:
+		g_first.row = min(g_first.row + i32(page), calc.ROWS_MOST - 1)
+		cursor_move(0, page, extends)
+	case keys.ALT | keys.PAGE_UP:   cursor_move(-max(g_column_count - 1, 1), 0)
+	case keys.ALT | keys.PAGE_DOWN: cursor_move(max(g_column_count - 1, 1), 0)
+	case keys.HOME, keys.SHIFT | keys.HOME: cursor_set({0, g_cursor.row}, extends)
+	case keys.END, keys.SHIFT | keys.END:
+		at := calc.Cell{max(i32(g_sheet.column_end) - 1, 0), g_cursor.row}
+		for at.column > 0 && !is_filled(at) {
+			at.column -= 1
+		}
+		cursor_set(at, extends)
+	case keys.CONTROL | keys.HOME, keys.CONTROL | keys.SHIFT | keys.HOME: cursor_set({} if extends else g_sheet.frozen, extends)
+	case keys.CONTROL | keys.END, keys.CONTROL | keys.SHIFT | keys.END: cursor_set(sheet.extent(&g_sheet).last, extends)
+	case keys.CONTROL | keys.LEFT, keys.CONTROL | keys.SHIFT | keys.LEFT:   cursor_set(edge_find(g_cursor, -1, 0), extends)
+	case keys.CONTROL | keys.RIGHT, keys.CONTROL | keys.SHIFT | keys.RIGHT: cursor_set(edge_find(g_cursor, 1, 0), extends)
+	case keys.CONTROL | keys.UP, keys.CONTROL | keys.SHIFT | keys.UP:       cursor_set(edge_find(g_cursor, 0, -1), extends)
+	case keys.CONTROL | keys.DOWN, keys.CONTROL | keys.SHIFT | keys.DOWN:   cursor_set(edge_find(g_cursor, 0, 1), extends)
+	case keys.CONTROL | 'a':
+		if r := region_find(); is_single() && r.first != r.last {
+			select(r)
+			g_follows = false
+		} else {
+			g_whole = .All
+		}
+	case keys.CONTROL | ' ': g_whole = .All if g_whole == .Rows else .Columns
+	case ' ':
+		if extends {
+			g_whole = .All if g_whole == .Columns else .Rows
+		} else {
+			type_begin(" ")
+		}
+	case keys.ESCAPE:
+		g_copied.marked = false
+		g_anchor, g_whole = g_cursor, .None
+	case keys.F2:                  type_begin(sheet.source_of(&g_sheet, g_cursor), again = true)
+	case keys.BACKSPACE, keys.DELETE:
+		step_begin()
+		sheet.range_clear(&g_sheet, selection(), formats = false)
+		step_end()
+	case keys.CONTROL | 'c':       copy_do(cuts = false)
+	case keys.CONTROL | 'x':       copy_do(cuts = true)
+	case keys.CONTROL | 'v':       paste_ask()
+	case keys.CONTROL | 'z':       undo_do(again = extends)
+	case keys.CONTROL | 'y':       undo_do(again = true)
+	case keys.CONTROL | 'd':       fill_do(.Rows)
+	case keys.CONTROL | 'r':       fill_do(.Columns)
+	case keys.CONTROL | '=', keys.CONTROL | '+': lines_change(inserts = true)
+	case keys.CONTROL | '-':       lines_change(inserts = false)
+	case keys.CONTROL | 'f':       g_mode, g_input = .Find, {}
+	case keys.F3, keys.SHIFT | keys.F3: find_do(extends)
+	case keys.CONTROL | 'g', keys.F5: g_mode, g_input = .Go, {}
+	case keys.F9:
+		now_set()
+		sheet.compute_all(&g_sheet)
+		note_set(false, "All formulas are computed anew")
+	case keys.CONTROL | 's':
+		if extends {
+			save_as_begin()
+		} else {
+			save()
+		}
+	case keys.F12:                 save_as_begin()
+	case keys.CONTROL | 'o':       ask(.Leave)
+	case keys.CONTROL | 'n':       ask(.New)
+	case keys.CONTROL | 'q', keys.CONTROL | 'w': ask(.Quit)
+	case keys.CONTROL | '1':       format_begin()
+	case keys.ALT | '.':           places_change(1)
+	case keys.ALT | ',':           places_change(-1)
+	case keys.ALT | '=':           sum_type()
+	case keys.ALT | 'a':           sort_do(back = false)
+	case keys.ALT | 'z':           sort_do(back = true)
+	case keys.ALT | 'f':           freeze_toggle()
+	case keys.ALT | 'c':           chart_toggle()
+	case keys.ALT | 'w':           widths_fit()
+	case '!' ..= '~':
+		c := [1]u8{u8(key)}
+		type_begin(string(c[:]))
+	}
+}
+
+// -- Leaving --
+
+// Asks first if something would be lost.
+ask :: proc "contextless" (question: Question) {
+	if g_question != .None {
+		return
+	}
+	if g_mode == .Type && !type_end() {
+		return // it says what is wrong with the formula
+	}
+	if question == .Leave && g_folder == nil {
+		note_set(true, "There is no folder with other sheets")
+		return
+	}
+	if g_mode != .List {
+		g_mode = .Grid
+	}
+	g_question = question
+	if g_mode == .List || !sheet.is_modified(&g_sheet) {
+		answer_take(.Yes)
+	}
+}
+
+answer_take :: proc "contextless" (answer: ui.Answer) {
+	question := g_question
+	switch answer {
+	case .None: return
+	case .No:
+		g_question = .None
+		app.dropped_forget()
+		if question == .Loss {
+			name_restore()
+			note_set(false, "Not saved. Ctrl+Shift+S keeps all of it in a .sheet")
+		}
+	case .Yes:
+		g_question = .None
+		switch question {
+		case .None:
+		case .Quit:  ipc.exit()
+		case .Leave: list_show()
+		case .New:   sheet_new()
+		case .Take:  dropped_open()
+		case .Loss:
+			g_loss_told = true
+			save()
+			name_restore()
+		}
+	}
+}
