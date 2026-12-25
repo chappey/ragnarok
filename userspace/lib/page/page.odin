@@ -119,7 +119,7 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files) -> bool {
 	c.styles, c.rares, c.scopes, c.customs = p.styles[:], p.rares[:], p.scopes[:], p.customs[:]
 	l := &p.l
 	l.d, l.c, l.user_ptr = &p.d, &p.c, p
-	l.measure, l.metrics, l.picture_size = measure, metrics, picture_size
+	l.measure, l.metrics, l.picture_size, l.values = measure, metrics, picture_size, values
 	l.boxes, l.items, l.frags, l.outs, l.floats = p.boxes[:], p.items[:], p.frags[:], p.outs[:], p.floats[:]
 	l.columns, l.waiting, l.frames, l.texts = p.columns[:], p.waiting[:], p.frames[:], p.shown[:]
 	return true
@@ -167,6 +167,15 @@ metrics :: proc "contextless" (user_ptr: rawptr, s: ^css.Style) -> (ascent, desc
 	}
 	f := face_of(&(^Page)(user_ptr).type, s)
 	return f.ascent, f.descent
+}
+
+@(private)
+values :: proc "contextless" (user_ptr: rawptr, node: Id) -> (value: string, ok: bool) {
+	p := (^Page)(user_ptr)
+	if p.values == nil {
+		return
+	}
+	return p.values(p.user_ptr, node)
 }
 
 @(private)

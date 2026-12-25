@@ -7,7 +7,6 @@ import "lib:fmt"
 import "lib:html"
 import "lib:ipc"
 import "lib:keys"
-import "lib:layout"
 import "lib:page"
 import "lib:url"
 
@@ -412,16 +411,6 @@ files_open :: proc "contextless" (node: html.Id) {
 	}
 }
 
-// Writes the names of the files that were chosen into the tree of a page that was read again.
-files_show :: proc "contextless" () {
-	e := entry()
-	for &c in g_changes {
-		if e != nil && c.node != 0 && c.entry == e.serial && html.control_of(&g_page.d, c.node) == .File {
-			html.attr_set(&g_page.d, c.node, layout.FILE_ATTR, string(g_kept[c.at:][:c.count]))
-		}
-	}
-}
-
 // For lib:html: what a control for files sends.
 @(private = "file")
 file_sends :: proc "contextless" (_: rawptr, node: html.Id, into: []u8) -> (name, type: string, count: int, ok: bool) {
@@ -479,7 +468,6 @@ option_take :: proc "contextless" () {
 	if html.control_of(&g_page.d, g_choosing) == .File {
 		name := option_label(g_options.picked) if g_options.picked > 0 else ""
 		text_keep(change_make(g_choosing), name)
-		html.attr_set(&g_page.d, g_choosing, layout.FILE_ATTR, name)
 		g_choosing = 0
 		page_now(.Places)
 		return
@@ -642,7 +630,6 @@ control_press :: proc "contextless" (node: html.Id) {
 		for &c in g_changes {
 			if c.node != 0 && e != nil && c.entry == e.serial && html.form_of(d, c.node) == form {
 				if html.control_of(d, c.node) == .File {
-					html.attr_set(d, c.node, layout.FILE_ATTR, "")
 					page_due(.Places)
 				}
 				c = {}

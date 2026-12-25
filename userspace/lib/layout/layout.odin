@@ -189,6 +189,7 @@ Layout :: struct {
 	measure:  Measure,
 	metrics:  Metrics,
 	picture_size: Picture_Size,
+	values:   html.Value, // what the controls hold, or nil
 	user_ptr: rawptr,
 	boxes:    []Box,
 	items:    []Item,
@@ -761,7 +762,11 @@ control_measure :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32) {
 	case .Checkbox, .Radio: return 13, 13
 	case .Area: return attr(l, b.node, "cols", 20) * letter + 4, attr(l, b.node, "rows", 2) * line
 	case .Submit, .Reset, .Button, .Image, .File:
-		return l.measure(l.user_ptr, s, button_label(l.d, b.node)), line
+		file := ""
+		if kind == .File && l.values != nil {
+			file, _ = l.values(l.user_ptr, b.node)
+		}
+		return l.measure(l.user_ptr, s, button_label(l.d, b.node, file)), line
 	case .Select:
 		rows := attr(l, b.node, "size", 1)
 		for id := html.following(l.d, b.node, b.node); id != 0; id = html.following(l.d, id, b.node) {
@@ -776,13 +781,10 @@ control_measure :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32) {
 	return attr(l, b.node, "size", 20) * letter + 4, line
 }
 
-// The name of the file that was chosen, which no page can set, as no name of an attribute in HTML has a / in it.
-FILE_ATTR :: "/file"
-
-button_label :: proc "contextless" (d: ^html.Document, node: Id) -> string {
+// `file` is the name of the one that was chosen, which is not in the tree, as a page could read it there.
+button_label :: proc "contextless" (d: ^html.Document, node: Id, file: string) -> string {
 	if html.control_of(d, node) == .File { // https://html.spec.whatwg.org/multipage/input.html#file-upload-state-(type=file)
-		name, _ := html.attr(d, node, FILE_ATTR)
-		return name if name != "" else "Choose a file"
+		return file if file != "" else "Choose a file"
 	}
 	if value, ok := html.attr(d, node, "value"); ok {
 		return value

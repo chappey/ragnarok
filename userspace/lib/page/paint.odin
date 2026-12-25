@@ -634,7 +634,7 @@ control_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s
 		}
 		return
 	case .Submit, .Reset, .Button, .File, .Image:
-		label := layout.button_label(&p.d, node)
+		label := layout.button_label(&p.d, node, value)
 		wide := text_wide(&p.type, s, label)
 		text_draw(&p.type, to, s, r.x * 64 + max(r.w * 64 - wide, 0) / 2, baseline, label, color)
 	case .Select:
