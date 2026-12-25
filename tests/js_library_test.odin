@@ -172,3 +172,10 @@ js_array_changed_by_callbacks :: proc(t: ^testing.T) {
 	prints(t, "var a = [1, 2, 3, 4], b = {valueOf() { a.length = 1; return 0 }}; log(a.slice(b)); a = [1, 2, 3, 4]; log(a.splice(b, 3, 'x'), a); a = [1, 2, 3, 4]; log(a.copyWithin(b, 2), a.length); a = [1, 2, 3]; log(a.toSpliced(b, 1), a.fill(7, 0, 3))", "1,,,;1,, x,; 1;, 7;")
 	prints(t, "var a = [1, 2, 3, 4], C = function(n) { a.length = 0; return [] }; a.constructor = {[Symbol.species]: C}; log(a.slice(1).length, a.length); var i = [1, 2][Symbol.iterator](), o = {get length() { if (!o.x) { o.x = 1; j.next() } return 3 }, 0: 'a', 1: 'b'}, j = [].values.call(o); log(j.next().value, j.next().value)", "3 0;a b;")
 }
+// -- Numbers and JSON --
+
+@(test)
+js_numbers_converted_once :: proc(t: ^testing.T) {
+	prints(t, "var n = 0, x = {valueOf() { n++; return 3 }}; log(Math.hypot(x, 4), n, Math.hypot(), Math.hypot(-0), Math.hypot(NaN, Infinity), Math.hypot(1, NaN))", "5 1 0 0 Infinity NaN;")
+	prints(t, "log(JSON.stringify([1], null, Object(2)) == '[\\n  1\\n]', JSON.parse('[1,2]', function(k, v) { if (k == 0) Object.defineProperty(this, 1, {configurable: false}); return k == 1 ? 9 : v }))", "true 1,2;")
+}

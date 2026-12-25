@@ -304,7 +304,9 @@ revive :: proc "contextless" (vm: ^VM, holder: ^Object, key, reviver: Value, dep
 			if made == UNDEFINED {
 				delete_key(vm, o, keys.items[i], false) or_return
 			} else {
-				define(vm, o, keys.items[i], made) or_return
+				if !define(vm, o, keys.items[i], made) { // that it cannot be changed is no error here
+					exception_take(vm) or_return
+				}
 			}
 		}
 	}
@@ -543,7 +545,13 @@ json_stringify :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 			burn(vm, int(w.only.count) >> 2) or_return
 		}
 	}
-	if space := unwrap(arg(args, 2)); is_number(space) {
+	space := arg(args, 2)
+	if inside := unwrap(space); is_number(inside) {
+		space = number_value(to_number(vm, space) or_return)
+	} else if is_string(inside) {
+		space = string_value(to_string(vm, space) or_return)
+	}
+	if is_number(space) {
 		count := to_index(vm, space, 0, 10) or_return
 		if count > 0 {
 			blanks := string_static(vm, "          ")

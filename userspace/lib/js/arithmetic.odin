@@ -585,8 +585,9 @@ math_imul :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 math_hypot :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	largest, sum := f64(0), f64(0)
 	is_nan := false
-	for a in args {
+	for &a in args { // which are ours, so each keeps what it was converted to
 		x := to_number(vm, a) or_return
+		a = float_value(x)
 		is_nan |= x != x
 		largest = max(largest, abs(x)) if x == x else largest
 	}
@@ -594,8 +595,7 @@ math_hypot :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 		return number_value(math.NAN if is_nan && largest != math.INF else largest), true
 	}
 	for a in args {
-		x := to_number(vm, a) or_return
-		sum += (x / largest) * (x / largest)
+		sum += (as_number(a) / largest) * (as_number(a) / largest)
 	}
 	return number_value(largest * math.sqrt(sum)), true
 }
