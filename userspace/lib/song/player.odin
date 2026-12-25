@@ -178,7 +178,7 @@ cell_begin :: proc "contextless" (p: ^Player, cell: ^Cell, number: int) {
 		}
 		synth.note_end(p.voices, t.note)
 		t.key, t.volume = t.goal, int(cell.volume) - 1 if cell.volume != 0 else VOLUME_MOST
-		t.note = synth.note_start(p.voices, &p.song.patches[t.instrument], t.key, loudness(t.volume))
+		t.note = synth.note_start(p.voices, &p.song.patches[t.instrument], t.key, loudness(t.volume), &p.song.samples[t.instrument])
 		return
 	}
 	if cell.volume != 0 {

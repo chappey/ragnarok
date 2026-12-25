@@ -11,17 +11,20 @@ only the tracks with something on them:
 
   [pattern 1]
   00 = 1 C-4 i5 v64, 2 OFF, 7 E-3 i11 F06
+
+A song that an older tracker would lose something of says that it is of version 2.
 */
 
 HEAD    :: "tracker" // the first section, which other files do not have (83.5)
 VERSION :: "1"
+VERSION_2 :: "2" // with recordings, or more sounds than lib:synth has
 
 @(private="file")
 CELL_BYTES :: len("16 C#4 i14 v64 FFF, ") // of the longest one
 @(private="file")
 ROW_BYTES :: len("00 = \n") + TRACKS * CELL_BYTES
 @(private="file")
-PATCH_BYTES :: 1024 // more than an instrument takes
+PATCH_BYTES :: 640 // more than an instrument takes
 @(private="file")
 HEAD_BYTES :: 1024 // the same for [tracker], where the order has up to 4 bytes for each place
 
@@ -80,10 +83,29 @@ add :: proc "contextless" (into: []u8, count: ^int, parts: ..string) {
 	}
 }
 
-// All but the patterns. `w` needs room for BYTES_MOST, and that as its `most`.
+@(private="file")
+version_of :: proc "contextless" (s: ^Song) -> string {
+	for i in synth.PRESETS ..< INSTRUMENTS {
+		if s.patches[i] != patch_start(i) {
+			return VERSION_2
+		}
+	}
+	for &pattern in s.patterns {
+		for &row in pattern {
+			for cell in row {
+				if cell.instrument > synth.PRESETS {
+					return VERSION_2
+				}
+			}
+		}
+	}
+	return VERSION_2 if has_recordings(s) else VERSION
+}
+
+// All but the patterns and recordings. `w` needs room for BYTES_MOST, and that as its `most`.
 head_write :: proc "contextless" (s: ^Song, w: ^ini.Writer) -> ini.Error {
 	digits: [20]u8
-	ini.put(w, HEAD, "version", VERSION) or_return
+	ini.put(w, HEAD, "version", version_of(s)) or_return
 	if s.title_count > 0 {
 		ini.put(w, HEAD, "title", title_text(s)) or_return
 	}
@@ -95,9 +117,16 @@ head_write :: proc "contextless" (s: ^Song, w: ^ini.Writer) -> ini.Error {
 		add(line[:], &count, " " if count > 0 else "", fmt.format_u64(&digits, u64(number) + 1))
 	}
 	ini.put(w, HEAD, "order", string(line[:count])) or_return
+	recordings := 0
+	for &sample in s.samples {
+		recordings += 1 if len(sample.frames) > 0 else 0
+	}
+	if recordings > 0 { // so that it is seen if the file was cut off
+		ini.put(w, HEAD, "recordings", fmt.format_u64(&digits, u64(recordings))) or_return
+	}
 	section: [24]u8
 	for &p, i in s.patches {
-		if p != synth.preset(i) {
+		if p != patch_start(i) {
 			synth.patch_write(w, fmt.bprintf(section[:], "instrument %i", i + 1), &p) or_return
 		}
 	}
@@ -140,15 +169,24 @@ pattern_write :: proc "contextless" (s: ^Song, w: ^ini.Writer, number: int) -> i
 	return .None
 }
 
-// Nothing in it is trusted: what is out of bounds is left out. The caller has looked at the version.
-read :: proc "contextless" (s: ^Song, text: string) {
+/*
+Nothing in it is trusted: what is out of bounds is left out. The caller has looked at the version. Recordings need memory, and
+are added to what is there. True if something of them is missing.
+*/
+read :: proc "contextless" (s: ^Song, text: string, recordings: ^Recordings = nil, unpacker: ^Unpacker = nil) -> (damaged: bool) {
 	reset(s)
-	r := ini.reader(text, BYTES_MOST)
+	recorded := Recordings_Reader{to = recordings, u = unpacker}
+	if recordings != nil && unpacker != nil {
+		recordings_begin(&recorded)
+	}
+	promised := 0
+	r := ini.reader(text, RECORDED_BYTES_MOST)
 	for section, key, value in ini.next(&r) {
 		if section == HEAD {
 			number, is_number := ini.parse_i64(value)
 			switch key {
 			case "title": title_set(s, value)
+			case "recordings": promised = int(clamp(number, 0, INSTRUMENTS)) if is_number else 0
 			case "tempo": s.tempo = int(clamp(number, TEMPO_LEAST, TEMPO_MOST)) if is_number else s.tempo
 			case "speed": s.speed = int(clamp(number, 1, SPEED_MOST)) if is_number else s.speed
 			case "order":
@@ -170,8 +208,12 @@ read :: proc "contextless" (s: ^Song, text: string) {
 					cell_read(&s.patterns[i][row], part)
 				}
 			}
+		} else if i, ok = number_behind(section, "recording ", INSTRUMENTS); ok {
+			recording_read(&recorded, s, i, key, value)
 		}
 	}
+	recordings_end(&recorded, s, promised)
+	return recorded.damaged
 }
 
 @(private="file")
@@ -206,7 +248,7 @@ cell_read :: proc "contextless" (row: ^[TRACKS]Cell, text: string) {
 }
 
 // What is in front of the next `end`, without blanks around it. Nothing between two of them is passed over.
-@(private="file")
+@(private)
 word_next :: proc "contextless" (rest: ^string, end: u8) -> (word: string, ok: bool) {
 	for len(rest) > 0 {
 		at := 0

@@ -2,9 +2,10 @@
 /*
 Songs as trackers have them: patterns of notes on 16 tracks, an order in which they are played, and the instruments. Services 88
 
-  song.odin    what a song is
-  text.odin    reading and writing it as text
-  player.odin  from a song to frames
+  song.odin       what a song is
+  text.odin       reading and writing it as text
+  recording.odin  recordings as sounds, and those as text
+  player.odin     from a song to frames
 */
 package song
 
@@ -16,7 +17,7 @@ TRACKS        :: 16
 ROWS          :: 64 // of a pattern
 PATTERNS_MOST :: 64
 ORDER_MOST    :: 128
-INSTRUMENTS   :: synth.PRESETS
+INSTRUMENTS   :: 64 // the first ones begin as those of lib:synth
 VOLUME_MOST   :: 64 // as trackers have it
 TITLE_BYTES   :: 32
 TEMPO_LEAST   :: 32
@@ -58,6 +59,7 @@ Song :: struct {
 	order_count: int, // at least 1
 	patterns:    [PATTERNS_MOST]Pattern,
 	patches:     [INSTRUMENTS]synth.Patch,
+	samples:     [INSTRUMENTS]synth.Sample, // without frames: the instrument has none. See Recordings
 }
 
 // An empty one
@@ -65,8 +67,13 @@ reset :: proc "contextless" (s: ^Song) {
 	s^ = {}
 	s.tempo, s.speed, s.order_count = 125, 6, 1
 	for &p, i in s.patches {
-		p = synth.preset(i)
+		p = patch_start(i)
 	}
+}
+
+// What a sound is before anybody changes it
+patch_start :: proc "contextless" (number: int) -> synth.Patch {
+	return synth.preset(number) if number < synth.PRESETS else synth.patch_default()
 }
 
 title_text :: proc "contextless" (s: ^Song) -> string {
