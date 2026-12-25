@@ -580,6 +580,7 @@ js_pattern_properties :: proc(t: ^testing.T) {
 	prints(t, `log(/^\p{Emoji_Presentation}$/u.test('\u{1F600}'), /\p{Any}/u.test('\ud800'), /\p{Cs}/u.test('\u{1F600}'), /^[^\p{ASCII}\d]+$/u.test('\u00e9\u0661'), /[\p{Nd}\-x]/u.test('\u0661'), /\p{scx=Deva}/u.test('\u0964'), /\p{sc=Deva}/u.test('\u0964'), /\P{Assigned}/u.test('\u0378'))`, "true true false true true true false true;")
 	prints(t, `log('aB\u01c5'.replace(/\p{Lu}/giu, '-'), 'aB1'.replace(/\P{Lu}/giu, '-'), 'aB1'.replace(/[^\P{Lu}]/giu, '-'), /\u{10428}/iu.test('\u{10400}'), /[\u{10400}]/iu.test('\u{10428}'), /\u1e9e/iu.test('\u00df'), /\u1e9e/i.test('\u00df'), /[^x]/iu.test('X'))`, "--- --- aB1 true true true false false;")
 	prints(t, `log(['\\p', '\\p{}', '\\p{lu}', '\\p{Script}', '\\p{Script=}', '\\p{gc=Greek}', '\\p{IsGreek}', '\\p{ L}', '\\p{Block=Thai}', '\\p{InThai}', '\\pL', '\\p{L', '[\\p{L}-z]', '\\p{ASCII=Yes}'].map(p => fails(() => new RegExp(p, 'u'))).join(' ').replace(/SyntaxError/g, 'S'), /\p{Lu}/.test('p{Lu}'))`, "S S S S S S S S S S S S S S true;")
+	prints(t, `log(/^\p{space}$/u.test('\u2003'), /^\p{White_Space}$/u.test('\u2003'), fails(() => new RegExp('\\p{WSpace}', 'u')))`, "true true SyntaxError;")
 
 	// Many large sets in one expression end for want of memory, of words or of fuel.
 	testing.expect(t, js.vm_init(&vm, memory[:], 1))

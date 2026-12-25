@@ -52,6 +52,9 @@ unicode_make :: proc(folder: string) {
 				break
 			}
 		}
+		if name == "White_Space" { // The only one of which ECMA-262 has another short name than the first.
+			names = {"space", name}
+		}
 		item_put(items, .Binary, names, best_base(&u, set, len(u.sets) - 1))
 	}
 	scripts_put(&u, items)
