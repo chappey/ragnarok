@@ -40,6 +40,7 @@ Node_Kind :: enum u8 {
 	Optional_Chain, // a: a chain that ends early if what is before a ?. in it is nothing
 	Spread, // a
 	Hole,
+	Items, // values: so many items, or Property, that are constants
 	Private_Name, // value: of an Index, or in front of `in`
 	Property, // a: the key, b: the value. In a class also value: which hidden variable has the key or the private method
 	Field, // of the Function of a class. a: the key or nil for a static block, b: the value or nil, value: as above
@@ -95,12 +96,16 @@ Node :: struct {
 	from:       u32, // where it began in the source
 	a, b:       ^Node,
 	using _:    struct #raw_union {
-		c:    ^Node,
-		lazy: ^Lazy, // of a Function that is one
+		c:      ^Node,
+		lazy:   ^Lazy, // of a Function that is one
+		values: ^Values, // of Items
 	},
 	using _:    struct #raw_union {
 		d:  ^Node,
 		to: uint, // of a Function: where it ended in the source, or 0 if no script has written it
+		// Of an Array or Object of nothing but constants: twice how many Values it takes, and 1 if there is any inside that
+		// is no Array or Object. A pattern has none of those.
+		constant: uint,
 	},
 	next:       ^Node, // in the same list
 	value:      Value,
@@ -1458,7 +1463,7 @@ pattern_from :: proc "contextless" (p: ^Parser, node: ^Node, declares: bool) -> 
 				if item.next != nil {
 					lexer_fail(p, "Rest element must be last element")
 				}
-			} else if item.flags & {.Getter, .Setter, .Method} != {} {
+			} else if item.kind == .Items || item.flags & {.Getter, .Setter, .Method} != {} {
 				lexer_fail(p, "Invalid destructuring assignment target")
 			} else {
 				item.b = pattern_from(p, item.b, declares)
@@ -1869,17 +1874,19 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		next(p)
 		node.kind = .Array
 		items: List
+		run := run_begin(p, nil, true)
 		for p.token != .Close_Bracket && !p.failed {
 			if p.token == .Comma {
-				list_add(&items, node_new(p, .Hole))
+				run_add(p, &items, &run, node_new(p, .Hole))
 				next(p)
 				continue
 			}
-			list_add(&items, spread_parse(p))
+			run_add(p, &items, &run, spread_parse(p))
 			if p.token != .Close_Bracket {
 				expect(p, .Comma)
 			}
 		}
+		run_end(p, &items, &run, node)
 		node.a = items.first
 		p.no_in = no_in
 	case .Open_Brace:
@@ -1888,12 +1895,14 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		next(p)
 		node.kind = .Object
 		items: List
+		run := run_begin(p, nil, true)
 		for p.token != .Close_Brace && !p.failed {
-			list_add(&items, property_parse(p))
+			run_add(p, &items, &run, property_parse(p))
 			if p.token != .Close_Brace {
 				expect(p, .Comma)
 			}
 		}
+		run_end(p, &items, &run, node)
 		node.a = items.first
 		p.no_in = no_in
 	case .Import:
@@ -1902,6 +1911,150 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	}
 	next(p)
 	return node
+}
+
+/*
+Pages carry their data as literals, of up to a few MiB, whose tree would be 20 to 30 times as large. So constants that
+follow each other in one are put together as Values as soon as there are some.
+*/
+@(private="file")
+Run :: struct {
+	before:   ^Node, // the item in front of it
+	mark:     Tree_Mark,
+	size:     uint, // Values that were not put together yet
+	all:      uint, // and those that were
+	has_some: bool, // that are no Array or Object, which could still turn out to be a pattern
+	had_some: bool,
+	is_alone: bool, // there was nothing but constants so far
+}
+
+@(private="file")
+run_begin :: proc "contextless" (p: ^Parser, before: ^Node, is_alone: bool) -> Run {
+	return {before = before, mark = {p.chunk, p.chunk_used}, is_alone = is_alone}
+}
+
+@(private="file")
+run_add :: proc "contextless" (p: ^Parser, items: ^List, run: ^Run, item: ^Node) {
+	AT_ONCE :: 64 // our choice
+	list_add(items, item)
+	size, is_some := constant_size(p, item)
+	if size == 0 {
+		run^ = run_begin(p, item, false)
+		return
+	}
+	run.size += size
+	run.has_some |= is_some
+	if run.size >= AT_ONCE && run.has_some {
+		run_close(p, items, run)
+	}
+}
+
+@(private="file")
+run_end :: proc "contextless" (p: ^Parser, items: ^List, run: ^Run, node: ^Node) {
+	LEAST :: 12 // our choice: less than that is about as small as instructions
+	if run.size >= LEAST && run.has_some {
+		run_close(p, items, run)
+	}
+	if run.is_alone && !p.failed {
+		node.constant = (2 + run.all + run.size) << 1 | uint(run.has_some || run.had_some)
+	}
+}
+
+// How many Values it takes, or 0 if it is not constant
+@(private="file")
+constant_size :: proc "contextless" (p: ^Parser, node: ^Node) -> (size: uint, is_some: bool) {
+	#partial switch node.kind {
+	case .Number, .String, .Null, .True, .False: return 1, true
+	case .Unary:
+		is_constant := (node.token == .Subtract || node.token == .Not || node.token == .Void) && node.a.kind == .Number
+		return uint(is_constant), is_constant
+	case .Array, .Object: return node.constant >> 1, node.constant & 1 != 0
+	case .Property:
+		if node.flags != {} || node.a.value == p.vm.names[.Proto] {
+			return 0, false
+		}
+		size, is_some = constant_size(p, node.b)
+		return size + 1 if size > 0 else 0, is_some
+	}
+	return 0, false
+}
+
+@(private="file")
+run_close :: proc "contextless" (p: ^Parser, items: ^List, run: ^Run) {
+	if p.failed {
+		return
+	}
+	values := (^Values)(block_new(p.vm, .Values, size_of(Values) + int(run.size) * size_of(Value)))
+	if values == nil {
+		lexer_fail(p, "")
+		return
+	}
+	first := items.first if run.before == nil else run.before.next
+	for item := first; item != nil; item = item.next {
+		constant_put(p, values, item)
+		values.items += 1
+	}
+	burn(p.vm, int(run.size) >> 3)
+	tree_cut(p, run.mark)
+	node := node_new(p, .Items)
+	node.values = values
+	if run.before == nil {
+		items.first = node
+	} else {
+		run.before.next = node
+	}
+	items.last = node
+	run^ = {before = node, mark = {p.chunk, p.chunk_used}, all = run.all + run.size, had_some = true, is_alone = run.is_alone}
+}
+
+@(private)
+values_free :: proc "contextless" (vm: ^VM, values: ^Values) {
+	raw_free(vm, rawptr(uintptr(values) + size_of(Header)))
+}
+
+// It goes as deep as the literal, which was read already.
+@(private="file")
+constant_put :: proc "contextless" (p: ^Parser, to: ^Values, node: ^Node) {
+	put :: #force_inline proc "contextless" (to: ^Values, value: Value) {
+		to.count += 1
+		values_of(to)[to.count - 1] = value
+	}
+	#partial switch node.kind {
+	case .Number, .String: put(to, node.value)
+	case .Null: put(to, NULL)
+	case .True: put(to, TRUE)
+	case .False: put(to, FALSE)
+	case .Unary:
+		number := as_number(node.a.value)
+		#partial switch node.token {
+		case .Subtract: put(to, number_value(-number))
+		case .Not: put(to, TRUE if number == 0 else FALSE)
+		case: put(to, UNDEFINED)
+		}
+	case .Property:
+		key, ok := to_key(p.vm, node.a.value)
+		if !ok {
+			lexer_fail(p, "")
+		}
+		put(to, key)
+		constant_put(p, to, node.b)
+	case .Items:
+		count := node.values.count
+		copy(([^]Value)(uintptr(to) + size_of(Values))[to.count:to.count + count], values_of(node.values))
+		to.count += count
+		values_free(p.vm, node.values)
+		node.values = nil
+	case .Array, .Object:
+		put(to, ARRAY_BEGINS if node.kind == .Array else OBJECT_BEGINS)
+		at := to.count
+		put(to, UNDEFINED)
+		count := u32(0)
+		for item := node.a; item != nil; item = item.next {
+			count += item.values.items if item.kind == .Items else 1
+			constant_put(p, to, item)
+		}
+		values_of(to)[at] = int_value(i32(count))
+	}
 }
 
 // https://262.ecma-international.org/11.0/#sec-object-initializer

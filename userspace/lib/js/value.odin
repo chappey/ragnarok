@@ -32,6 +32,10 @@ FALSE     :: Value(2)
 TRUE      :: Value(3)
 HOLE      :: Value(4) // nothing at all: a variable before its declaration, an item an array lacks, a deleted key
 
+// Only in Values
+ARRAY_BEGINS  :: Value(5)
+OBJECT_BEGINS :: Value(6)
+
 tag_of :: #force_inline proc "contextless" (v: Value) -> u64 {
 	return u64(v) >> TAG_SHIFT
 }
@@ -149,6 +153,7 @@ Kind :: enum u8 {
 	Cell,
 	Accessor,
 	Code,
+	Values,
 	// From here on it is an Object.
 	Object,
 	Array,
@@ -511,6 +516,18 @@ Lazy :: struct {
 	count:    u32, // variables
 	arity:    u16,
 	is_named: bool, // it can call itself by its name
+}
+
+// What a run of constants in an array or object literal is made from, with `count` of them behind this. An array or object in
+// it is ARRAY_BEGINS or OBJECT_BEGINS and how many items it has, and then those. An item of an object is a key and a value.
+Values :: struct {
+	using header: Header,
+	count, items: u32, // Items are those of the literal itself, not of what is in it.
+}
+
+@(private)
+values_of :: #force_inline proc "contextless" (v: ^Values) -> []Value {
+	return ([^]Value)(uintptr(v) + size_of(Values))[:v.count]
 }
 
 Capture :: struct {

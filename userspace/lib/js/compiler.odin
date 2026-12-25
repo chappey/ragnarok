@@ -44,6 +44,7 @@ Op :: enum u8 {
 	New_Object,
 	New_Array, // how many values are on the stack
 	Array_Push, Array_Hole, Array_Spread, // array ... -> array
+	Add_Items, // index of Values: array or object, the same
 	Define_Field, // name: object value -> object
 	Define_Index, // object key value -> object
 	Define_Method, // Method_Flags: object key function -> object
@@ -114,7 +115,7 @@ EFFECT := [Op]i8 {
 	.Define_Var = 0, .Define_Function = -1, .Throw_Constant = 0,
 	.Get_Property = 0, .Get_Method = 1, .Set_Property = -1, .Get_Index = -1, .Get_Index_Method = 0, .Set_Index = -2,
 	.Delete_Property = 0, .Delete_Index = -1, .Get_Super = -1, .Set_Super = -2,
-	.New_Object = 1, .New_Array = 100, .Array_Push = -1, .Array_Hole = 0, .Array_Spread = -1,
+	.New_Object = 1, .New_Array = 100, .Array_Push = -1, .Array_Hole = 0, .Array_Spread = -1, .Add_Items = 0,
 	.Define_Field = -1, .Define_Index = -2, .Define_Method = -2, .Set_Proto = -1,
 	.To_Key = 0, .Set_Home = 0, .New_Private = 1, .Get_Private = -1, .Get_Private_Method = 0, .Set_Private = -2,
 	.Define_Private = -2, .Has_Private = -1,
@@ -2275,7 +2276,7 @@ items_emit :: proc "contextless" (u: ^Unit, first: ^Node) {
 	AT_ONCE :: 32 // our choice: values on the stack
 	count := 0
 	item := first
-	for item != nil && count < AT_ONCE && item.kind != .Hole && item.kind != .Spread {
+	for item != nil && count < AT_ONCE && item.kind != .Hole && item.kind != .Spread && item.kind != .Items {
 		expression(u, item)
 		item = item.next
 		count += 1
@@ -2285,6 +2286,8 @@ items_emit :: proc "contextless" (u: ^Unit, first: ^Node) {
 		#partial switch item.kind {
 		case .Hole:
 			emit(u, .Array_Hole)
+		case .Items:
+			constants_emit(u, item)
 		case .Spread:
 			expression(u, item.a)
 			emit(u, .Array_Spread)
@@ -2295,12 +2298,26 @@ items_emit :: proc "contextless" (u: ^Unit, first: ^Node) {
 	}
 }
 
+@(private="file")
+constants_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
+	if u.scans {
+		values_free(u.c.vm, n.values) // It is read again.
+		n.values = nil
+		return
+	}
+	emit(u, .Add_Items, constant(u, pointer_value(.Internal, n.values)))
+}
+
 // https://262.ecma-international.org/11.0/#sec-object-initializer
 @(private="file")
 object_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	emit(u, .New_Object)
 	for item := n.a; item != nil && !u.c.p.failed; item = item.next {
 		line_set(u, item.line)
+		if item.kind == .Items {
+			constants_emit(u, item)
+			continue
+		}
 		if item.kind == .Spread {
 			expression(u, item.a)
 			emit(u, .Copy_Properties)

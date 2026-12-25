@@ -577,6 +577,52 @@ array_spread :: proc "contextless" (vm: ^VM, into: ^Array, from: Value) -> bool 
 	}
 }
 
+// Makes what Values say and adds it to an array or object. They stay, as constants of the function that runs, and so does
+// what each is added to, as it is in the one around it before it gets its own.
+@(private="file")
+items_add :: proc "contextless" (vm: ^VM, to: ^Object, values: []Value, from: int, count: u32) -> (at: int, ok: bool) {
+	stack_check(vm) or_return
+	at = from
+	is_array := to.kind == .Array
+	if is_array {
+		array := (^Array)(to)
+		array_room(vm, array, int(array.length) + int(count)) or_return
+	}
+	mark := vm.temps_count
+	for _ in 0 ..< count {
+		key: Value
+		if !is_array {
+			key = values[at]
+			at += 1
+		}
+		value := values[at]
+		at += 1
+		inner: ^Object
+		if value == ARRAY_BEGINS {
+			inner = array_new(vm)
+		} else if value == OBJECT_BEGINS {
+			inner = object_new(vm, Object, .Object, vm.protos[.Object])
+		}
+		if value == ARRAY_BEGINS || value == OBJECT_BEGINS {
+			if inner == nil {
+				return
+			}
+			value = object_value(inner)
+		}
+		if is_array {
+			array_push(vm, (^Array)(to), value) or_return
+		} else {
+			define(vm, to, key, value) or_return
+		}
+		vm.temps_count = mark
+		if inner != nil {
+			at = items_add(vm, inner, values, at + 1, u32(as_int(values[at]))) or_return
+			vm.temps_count = mark
+		}
+	}
+	return at, true
+}
+
 @(private="file")
 template_join :: proc "contextless" (vm: ^VM, values: []Value) -> (result: Value, ok: bool) {
 	b := builder(vm)
@@ -1046,6 +1092,15 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					sp = below(sp, 1)
 				case .Array_Hole:
 					(^Array)(as_object(below(sp, 1)[0])).length += 1
+				case .Add_Items:
+					vm.top, vm.temps_count = top_of(stack, sp), temps
+					values := (^Values)(header_value(constants[operand]))
+					if !burn(vm, int(values.count) >> 1) {
+						break failed
+					}
+					if _, ok := items_add(vm, as_object(below(sp, 1)[0]), values_of(values), 0, values.items); !ok {
+						break failed
+					}
 				case .Array_Spread:
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
 					if !array_spread(vm, (^Array)(as_object(below(sp, 2)[0])), below(sp, 1)[0]) {

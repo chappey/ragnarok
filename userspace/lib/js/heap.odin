@@ -283,6 +283,11 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 			}
 		}
 		return
+	case .Values:
+		for v in values_of((^Values)(h)) {
+			mark(vm, v)
+		}
+		return
 	}
 	o := (^Object)(h)
 	mark_block(vm, o.proto)

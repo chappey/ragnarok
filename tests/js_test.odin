@@ -1477,6 +1477,31 @@ js_functions_later :: proc(t: ^testing.T) { // Each is compiled when it is calle
 }
 
 @(test)
+js_constant_literals :: proc(t: ^testing.T) { // They are put together while they are read.
+	is(t, "JSON.stringify([1, -2, 0.5, 'a', null, true, !0, !1, [], {}, [[1], {a: {b: [2, 3]}}], {a: 1, 'b c': 2, 3: 4, 1.5: 5, a: 6}])", `[1,-2,0.5,"a",null,true,true,false,[],{},[[1],{"a":{"b":[2,3]}}],{"3":4,"a":6,"b c":2,"1.5":5}]`)
+	is(t, "var x = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, , void 0, -0]; [x.length, 13 in x, 14 in x, 1 / x[15]].join()", "16,false,true,-Infinity")
+	// Each time they are new ones, with what comes in between in its place.
+	is(t, "function f(x) { return {a: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], b: x, c: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, x, 13], get d() { return 1 }, e: 2} } var y = f(1); y.a[0] = 9; y.c.push(3); JSON.stringify(f(2)) + (f().a !== f().a)", `{"a":[1,2,3,4,5,6,7,8,9,10,11,12],"b":2,"c":[1,2,3,4,5,6,7,8,9,10,11,12,2,13],"d":1,"e":2}true`)
+	is(t, "var o = {a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, __proto__: null, h: 8}; Object.getPrototypeOf(o) === null && Object.keys(o).join()", "a,b,c,d,e,f,g,h")
+	is(t, "Object.prototype.__defineSetter__ && 0; Object.defineProperty(Object.prototype, 'a', {set() { throw 1 }}); ({a: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]}).a.length", "12")
+	// A pattern can have empty ones, but no constants.
+	is(t, "[[], [], [], [], [], [], [], [], {}, {}, {}, {}, [[]]] = [[], [], [], [], [], [], [], [], 1, 1, 1, 1, [[]]]; 7", "7")
+	throws(t, "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] = []", "SyntaxError")
+	throws(t, "({a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: [7, 8, 9]}) => 1", "SyntaxError")
+	// Many, and deep
+	for part in ([][2]string{{"[1,", "]"}, {"{a:1,b:", "}"}, {"[", ",2]"}, {"[[],", "]"}}) {
+		for count in ([]int{30, 20_000}) {
+			start(t)
+			result := run(strings.concatenate({"var x = ", strings.repeat(part[0], count, context.temp_allocator), "0", strings.repeat(part[1], count, context.temp_allocator), "; 5"}, context.temp_allocator))
+			testing.expect(t, result == "5" || count > 30)
+			still_works(t)
+		}
+		free_all(context.temp_allocator)
+	}
+	is(t, strings.concatenate({"var x = [", strings.repeat("{a: 1, b: [2, 'c']}, ", 3000, context.temp_allocator), "]; x.length + x[2999].b[1] + x[1500].a"}, context.temp_allocator), "3000c1")
+}
+
+@(test)
 js_deep_patterns :: proc(t: ^testing.T) { // of regular expressions
 	start(t)
 	run(`new RegExp("(".repeat(1e5) + ")".repeat(1e5))`)
