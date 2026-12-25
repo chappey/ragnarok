@@ -222,7 +222,7 @@ capability_decide :: proc "contextless" (vm: ^VM, c: Capability, state: Promise_
 
 // What happens once it is decided: one of the functions is called, or none if that is undefined, and `derived` gets the
 // result: a Promise, or an array with the two functions that decide about one of another class. A Coroutine in place of that
-// or a Module goes on instead.
+// or a Module goes on instead, and a Function is called as `vm_promise_wait` says.
 // https://262.ecma-international.org/11.0/#sec-performpromisethen
 @(private)
 promise_wait :: proc "contextless" (vm: ^VM, p: ^Promise, fulfilled, rejected: Value, derived: ^Object) -> bool {
@@ -714,6 +714,9 @@ job_run :: proc "contextless" (vm: ^VM, job: Job, a, b, c: Value) -> bool {
 		return from_async_resume(vm, (^From_Async)(as_object(c)), job == .Fulfilled, b)
 	case .Module:
 		return module_settled(vm, (^Module)(as_object(c)), job == .Fulfilled, b)
+	case .Function:
+		_, called := call(vm, c, UNDEFINED, b, bool_value(job == .Fulfilled))
+		return called || uncaught_tell(vm)
 	case:
 		return async_resume(vm, (^Coroutine)(as_object(c)), job == .Fulfilled, b)
 	}

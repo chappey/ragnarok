@@ -1324,6 +1324,31 @@ says :: proc(t: ^testing.T, got, wanted: string, loc := #caller_location) {
 	testing.expectf(t, got == wanted, "\n  says %q\n  not  %q", got, wanted, loc = loc)
 }
 
+// https://streams.spec.whatwg.org/ has no examples with results, and web-platform-tests have all cases, so these are the
+// usual ways to use a stream.
+@(test)
+dom_reads_streams :: proc(t: ^testing.T) {
+	all(t, {
+		{`var log = [], c, s = new ReadableStream({start(x) { c = x; x.enqueue('a'); console.log(this.pull !== undefined, x.desiredSize) }, pull() { console.log('pull') }, cancel(r) { console.log('cancel', r) }}, {highWaterMark: 2}); console.log(s.locked, String(s), String(c))`,
+			"true 1;false [object ReadableStream] [object ReadableStreamDefaultController];pull;"},
+		{`var r = s.getReader(); console.log(s.locked, r instanceof ReadableStreamDefaultReader); try { s.getReader() } catch (e) { console.log(e.name) } r.read().then(x => console.log(JSON.stringify(x))); r.read().then(x => console.log(JSON.stringify(x))); c.enqueue({b: 1})`,
+			"true true;TypeError;pull;pull;{\"value\":\"a\",\"done\":false};{\"value\":{\"b\":1},\"done\":false};"},
+		{`r.read().catch(e => console.log(e.name)); r.releaseLock(); r.closed.catch(e => console.log('closed', e.name)); s.cancel('why').then(x => console.log(x)); s.getReader().read().then(x => console.log(x.done))`,
+			"pull;cancel why;TypeError;closed TypeError;true;undefined;"},
+		{`(async () => { for await (var x of ReadableStream.from([1, Promise.resolve(2)])) console.log(x); var s = new ReadableStream({start(c) { c.enqueue(1); c.enqueue(2) }, cancel() { console.log('ends') }}); for await (var x of s.values({preventCancel: true})) break; console.log(s.locked); for await (var x of s) { console.log(x); break } console.log(s.locked) })()`,
+			"1;2;false;2;ends;false;"},
+		{`var c, s = new ReadableStream({start(x) { c = x }, cancel(r) { console.log('cancel', r.join()) }}), [a, b] = s.tee(); c.enqueue('x'); console.log(s.locked); a.getReader().read().then(x => { console.log(x.value); return b.getReader().read() }).then(x => console.log(x.value))`,
+			"true;x;x;"},
+		{`var [a, b] = ReadableStream.from('xy'.split('')).tee(); a.cancel(1).then(() => console.log('all')); (async () => { for await (var x of b) console.log(x) })()`, "x;y;all;"},
+		{`c.error(new RangeError('no')); s = new ReadableStream({pull() { throw new RangeError('pull') }}); s.getReader().read().catch(e => console.log(e.message)); try { new ReadableStream({start() { throw 5 }}) } catch (e) { console.log(e) }`, "5;pull;"},
+		{`var q = new ByteLengthQueuingStrategy({highWaterMark: 5}), n = new CountQueuingStrategy({highWaterMark: 1}); console.log(q.highWaterMark, q.size(new Uint8Array(3)), n.size(), n.size === new CountQueuingStrategy({highWaterMark: 2}).size); new ReadableStream({start(c) { c.enqueue(new Uint8Array(3)); console.log(c.desiredSize) }}, q)`,
+			"5 3 1 true;2;"},
+		{`for (const f of [() => new ReadableStream(null), () => new ReadableStream({pull: 1}), () => new ReadableStream({}, {highWaterMark: -1}), () => new CountQueuingStrategy({}), () => ReadableStream(), () => new ReadableStreamDefaultController, () => s.getReader({mode: 'byob'}), () => new ReadableStream({type: 'bytes'})]) try { f(); console.log('taken') } catch (e) { console.log(e.name) }`,
+			"TypeError;TypeError;RangeError;TypeError;TypeError;TypeError;TypeError;TypeError;"},
+		{`var sum = 0, i = 0; (async () => { for await (var x of new ReadableStream({pull(c) { i < 3000 ? c.enqueue([i++]) : c.close() }}, {highWaterMark: 200})) sum += x[0]; console.log(sum) })()`, "4498500;"},
+	})
+}
+
 @(test)
 dom_fetches :: proc(t: ^testing.T) {
 	all(t, {

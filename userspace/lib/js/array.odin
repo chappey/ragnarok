@@ -147,7 +147,6 @@ iterator_next_native :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 }
 
 // https://262.ecma-international.org/11.0/#sec-createiterresultobject
-@(private)
 iterator_result :: proc "contextless" (vm: ^VM, value: Value, done: bool) -> (result: Value, ok: bool) {
 	o := plain_new(vm)
 	(o != nil) or_return

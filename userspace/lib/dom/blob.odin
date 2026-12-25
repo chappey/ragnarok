@@ -393,22 +393,22 @@ F_STATE, F_RESULT, F_ERROR, F_SERIAL :: 0, 1, 2, 3
 Read_As :: enum i32 {Buffer, Text, Address, Latin}
 
 @(private)
-reader_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+file_reader_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	proto := proto_for_new(vm) or_return
-	h := record_on(of(vm), proto, .Reader, &RECORD_CLASS, js.int_value(0), js.NULL, js.NULL, js.int_value(0)) or_return
+	h := record_on(of(vm), proto, .File_Reader, &RECORD_CLASS, js.int_value(0), js.NULL, js.NULL, js.int_value(0)) or_return
 	return js.object_value(h), true
 }
 
 @(private)
-reader_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+file_reader_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	what := int(js.as_int(vm.callee.data[0]))
-	_, h := this_record(vm, this, .Reader) or_return
+	_, h := this_record(vm, this, .File_Reader) or_return
 	return slot(h, what)^, true
 }
 
 @(private="file")
-reader_begin :: proc "contextless" (vm: ^VM, this: Value, args: []Value, how: Read_As) -> (result: Value, ok: bool) {
-	d, h := this_record(vm, this, .Reader) or_return
+file_reader_begin :: proc "contextless" (vm: ^VM, this: Value, args: []Value, how: Read_As) -> (result: Value, ok: bool) {
+	d, h := this_record(vm, this, .File_Reader) or_return
 	_, is_blob := host_in(js.arg(args, 0), .Blob)
 	if !is_blob {
 		return js.UNDEFINED, js.throw_type(vm, "Argument 1 is not a Blob")
@@ -418,23 +418,23 @@ reader_begin :: proc "contextless" (vm: ^VM, this: Value, args: []Value, how: Re
 	}
 	serial := js.int_value(i32(int_of(h, F_SERIAL)) + 1)
 	slot(h, F_STATE)^, slot(h, F_RESULT)^, slot(h, F_ERROR)^, slot(h, F_SERIAL)^ = js.int_value(1), js.NULL, js.NULL, serial
-	_ = later(d, reader_run, this, args[0], js.int_value(i32(how)), serial) or_return
+	_ = later(d, file_reader_run, this, args[0], js.int_value(i32(how)), serial) or_return
 	return js.UNDEFINED, true
 }
 
 @(private)
-reader_buffer :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {return reader_begin(vm, this, args, .Buffer)}
+file_reader_buffer :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {return file_reader_begin(vm, this, args, .Buffer)}
 @(private)
-reader_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {return reader_begin(vm, this, args, .Text)}
+file_reader_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {return file_reader_begin(vm, this, args, .Text)}
 @(private)
-reader_address :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {return reader_begin(vm, this, args, .Address)}
+file_reader_address :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {return file_reader_begin(vm, this, args, .Address)}
 @(private)
-reader_latin :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {return reader_begin(vm, this, args, .Latin)}
+file_reader_latin :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {return file_reader_begin(vm, this, args, .Latin)}
 
 @(private)
-reader_run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+file_reader_run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d := of(vm)
-	h, _ := host_in(args[0], .Reader)
+	h, _ := host_in(args[0], .File_Reader)
 	blob, _ := host_in(args[1], .Blob)
 	is_mine :: proc "contextless" (h: ^js.Host, serial: Value) -> bool { // a listener may have given it up, or read another
 		return slot(h, F_SERIAL)^ == serial
@@ -499,8 +499,8 @@ reader_run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 }
 
 @(private)
-reader_abort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	d, h := this_record(vm, this, .Reader) or_return
+file_reader_abort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d, h := this_record(vm, this, .File_Reader) or_return
 	slot(h, F_RESULT)^ = js.NULL
 	if int_of(h, F_STATE) != 1 {
 		return js.UNDEFINED, true
@@ -516,11 +516,11 @@ reader_abort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 }
 
 @(private, rodata)
-READER_METHODS := [?]js.Method {
-	{"abort", reader_abort, 0}, {"readAsArrayBuffer", reader_buffer, 1}, {"readAsBinaryString", reader_latin, 1}, {"readAsDataURL", reader_address, 1},
-	{"readAsText", reader_text, 1},
+FILE_READER_METHODS := [?]js.Method {
+	{"abort", file_reader_abort, 0}, {"readAsArrayBuffer", file_reader_buffer, 1}, {"readAsBinaryString", file_reader_latin, 1}, {"readAsDataURL", file_reader_address, 1},
+	{"readAsText", file_reader_text, 1},
 }
 @(private)
-READER_ROWS := [?]js.Accessor_Row{{"readyState", reader_get, nil, i32(F_STATE)}, {"result", reader_get, nil, i32(F_RESULT)}, {"error", reader_get, nil, i32(F_ERROR)}}
+FILE_READER_ROWS := [?]js.Accessor_Row{{"readyState", file_reader_get, nil, i32(F_STATE)}, {"result", file_reader_get, nil, i32(F_RESULT)}, {"error", file_reader_get, nil, i32(F_ERROR)}}
 @(private, rodata)
-READER_CONSTANTS := [?]js.Constant{{"EMPTY", 0}, {"LOADING", 1}, {"DONE", 2}}
+FILE_READER_CONSTANTS := [?]js.Constant{{"EMPTY", 0}, {"LOADING", 1}, {"DONE", 2}}

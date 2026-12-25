@@ -392,7 +392,7 @@ target_in :: proc "contextless" (d: ^Dom, v: Value) -> ^js.Host {
 		return nil
 	}
 	#partial switch what_of(h) {
-	case .Node, .Target, .Signal, .Names, .Media, .Xhr, .Port, .Reader:
+	case .Node, .Target, .Signal, .Names, .Media, .Xhr, .Port, .File_Reader:
 		js.keep(&d.vm, v)
 		return h
 	}

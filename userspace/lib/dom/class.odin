@@ -26,6 +26,7 @@ Interface :: enum u8 {
 	Abstract_Range, Range, Static_Range, Selection, Node_Iterator, Cdata,
 	Audio_Maker, Option_Maker, File_Reader, Path,
 	Performance_Entry, Performance_Mark, Performance_Measure, Performance_Navigation, Performance_Observer, Performance_List,
+	Readable_Stream, Readable_Reader, Readable_Controller, Readable_Iterator, Count_Strategy, Byte_Strategy,
 }
 
 @(private)
@@ -98,6 +99,8 @@ KINDS := [Interface]Kind {
 	.Performance_Navigation = {"PerformanceNavigationTiming", .Performance_Entry}, .Performance_Observer = {"PerformanceObserver", .None},
 	.Performance_List = {"PerformanceObserverEntryList", .None},
 	.Element_Internals = {"ElementInternals", .None}, .Validity_State = {"ValidityState", .None}, .Custom_State_Set = {"CustomStateSet", .None},
+	.Readable_Stream = {"ReadableStream", .None}, .Readable_Reader = {"ReadableStreamDefaultReader", .None}, .Readable_Controller = {"ReadableStreamDefaultController", .None},
+	.Readable_Iterator = {"ReadableStream AsyncIterator", .None}, .Count_Strategy = {"CountQueuingStrategy", .None}, .Byte_Strategy = {"ByteLengthQueuingStrategy", .None},
 }
 
 // What stands for a node
@@ -349,6 +352,12 @@ classes_fill :: proc "contextless" () {
 	of(.Element_Internals, INTERNALS_METHODS[:], INTERNALS_ROWS[:])
 	of(.Validity_State, {}, VALIDITY_ROWS[:])
 	of(.Custom_State_Set, STATES_METHODS[:], STATES_ROWS[:])
+	of(.Readable_Stream, READABLE_METHODS[:], READABLE_ROWS[:])
+	of(.Readable_Reader, READER_METHODS[:], READER_ROWS[:])
+	of(.Readable_Controller, SOURCE_METHODS[:], SOURCE_ROWS[:])
+	of(.Readable_Iterator, READABLE_ITERATOR_METHODS[:], {})
+	of(.Count_Strategy, {}, COUNT_STRATEGY_ROWS[:])
+	of(.Byte_Strategy, {}, BYTE_STRATEGY_ROWS[:])
 	of(.Named_Node_Map, ATTRS_METHODS[:], ATTRS_ROWS[:])
 	of(.Dom_Exception, {}, ERROR_ROWS[:])
 	of(.Dom_Implementation, IMPLEMENTATION_METHODS[:], {})
@@ -370,7 +379,7 @@ classes_fill :: proc "contextless" () {
 	of(.Performance_Observer, WATCHER_METHODS[:], {})
 	of(.Performance_List, WATCHED_METHODS[:], {})
 	of(.Path, PATH_METHODS[:], {})
-	of(.File_Reader, READER_METHODS[:], READER_ROWS[:])
+	of(.File_Reader, FILE_READER_METHODS[:], FILE_READER_ROWS[:])
 	of(.Message_Channel, {}, CHANNEL_ROWS[:])
 	of(.Message_Port, PORT_METHODS[:], {})
 	of(.Sight_Observer, SIGHT_METHODS[:], SIGHT_ROWS[:])
@@ -425,17 +434,24 @@ classes_fill :: proc "contextless" () {
 	maker(.Image_Maker, image_construct)
 	maker(.Audio_Maker, audio_construct)
 	maker(.Option_Maker, option_construct)
-	maker(.File_Reader, reader_construct)
+	maker(.File_Reader, file_reader_construct)
 	maker(.Path, path_construct)
 	maker(.Performance_Observer, watcher_construct, 1)
 	classes[.Performance_Observer].static_accessors = WATCHER_STATICS[:]
-	classes[.File_Reader].constants = READER_CONSTANTS[:]
+	classes[.File_Reader].constants = FILE_READER_CONSTANTS[:]
 	classes[.Media].constants = PLAYER_CONSTANTS[:]
 	maker(.Comment, comment_construct)
 	maker(.Fragment, fragment_construct)
 	maker(.Dom_Exception, error_construct)
 	maker(.Dom_Parser, parser_construct)
 	maker(.Abort_Controller, controller_construct)
+	maker(.Readable_Stream, readable_construct)
+	maker(.Readable_Reader, reader_construct, 1)
+	maker(.Count_Strategy, strategy_construct, 1)
+	maker(.Byte_Strategy, strategy_construct, 1)
+	classes[.Readable_Stream].statics = READABLE_STATICS[:]
+	classes[.Readable_Stream].iterates_async = "values"
+	classes[.Readable_Iterator].above = .Async_Iterator_Base
 	classes[.Abort_Signal].statics = SIGNAL_STATICS[:]
 	classes[.Response].statics = RESPONSE_STATICS[:]
 	classes[.Xhr].constants = XHR_CONSTANTS[:]
@@ -903,6 +919,28 @@ RESPONSE_ROWS := [?]js.Accessor_Row {
 	{"bodyUsed", response_get, nil, B_USED}, {"headers", response_get, nil, B_HEADERS}, {"ok", response_get, nil, -1}, {"redirected", response_get, nil, S_MOVED},
 	{"status", response_get, nil, S_STATUS}, {"statusText", response_get, nil, S_TEXT}, {"type", response_get, nil, S_TYPE}, {"url", response_get, nil, S_URL},
 }
+@(private)
+READABLE_METHODS := [?]js.Method {
+	{"cancel", readable_cancel_native, 0}, {"getReader", readable_get_reader, 0}, {"tee", readable_tee_native, 0}, {"values", readable_values, 0},
+}
+@(private)
+READABLE_STATICS := [?]js.Method{{"from", readable_from, 1}}
+@(private)
+READABLE_ROWS := [?]js.Accessor_Row{{"locked", readable_locked, nil, 0}}
+@(private)
+READER_METHODS := [?]js.Method{{"cancel", reader_cancel, 0}, {"read", reader_read_native, 0}, {"releaseLock", reader_release_native, 0}}
+@(private)
+READER_ROWS := [?]js.Accessor_Row{{"closed", reader_closed, nil, 0}}
+@(private)
+SOURCE_METHODS := [?]js.Method{{"close", source_close_native, 0}, {"enqueue", source_enqueue_native, 0}, {"error", source_error_native, 0}}
+@(private)
+SOURCE_ROWS := [?]js.Accessor_Row{{"desiredSize", source_get_desired, nil, 0}}
+@(private)
+READABLE_ITERATOR_METHODS := [?]js.Method{{"next", iterator_next_native, 0}, {"return", iterator_return_native, 1}}
+@(private)
+COUNT_STRATEGY_ROWS := [?]js.Accessor_Row{{"highWaterMark", strategy_get, nil, 0}, {"size", strategy_get, nil, 1}}
+@(private)
+BYTE_STRATEGY_ROWS := [?]js.Accessor_Row{{"highWaterMark", strategy_get, nil, 0}, {"size", strategy_get, nil, 2}}
 @(private)
 XHR_METHODS := [?]js.Method {
 	{"abort", xhr_abort, 0}, {"getAllResponseHeaders", xhr_get_headers, 0}, {"getResponseHeader", xhr_get_header, 1}, {"open", xhr_open, 2},

@@ -26,8 +26,7 @@ native_new :: proc "contextless" (vm: ^VM, name: Value, native: Native_Proc, ari
 	return f
 }
 
-// For the library itself: `data` is what it needs besides its arguments.
-@(private)
+// A function without a name. `data` is what it needs besides its arguments, and it finds that in `vm.callee.data`.
 native_with :: proc "contextless" (vm: ^VM, native: Native_Proc, arity: int, first := UNDEFINED, second := UNDEFINED) -> (v: Value, ok: bool) {
 	f := native_new(vm, vm.names[.Empty], native, arity)
 	(f != nil) or_return

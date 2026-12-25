@@ -275,8 +275,8 @@ calls_go_on :: proc "contextless" (vm: ^VM, c: ^Coroutine) -> bool {
 
 // -- Iterators for them --
 
+// `next` is null if it has none, so to call it throws.
 // https://262.ecma-international.org/11.0/#sec-getiterator with the hint async
-@(private="file")
 iterator_open_async :: proc "contextless" (vm: ^VM, from: Value) -> (iterator, next: Value, ok: bool) {
 	method := UNDEFINED if is_nullish(from) else get(vm, from, vm.names[.Async_Iterator]) or_return
 	if is_nullish(method) {

@@ -88,9 +88,15 @@ What :: enum u32 {
 	Validity, // what is wrong with what that holds
 	Range, // or a StaticRange
 	Selection,
-	Reader, // a FileReader
+	File_Reader,
 	Watcher, // a PerformanceObserver
 	Watched, // what one of those is given
+	Strategy, // for the queue of a stream
+	Readable, // a stream
+	Readable_Controller,
+	Reader, // of such a stream
+	Readable_Iterator, // for `for await`
+	Tee, // two streams out of one
 }
 
 Listener :: struct {
@@ -270,6 +276,8 @@ Dom :: struct {
 	observer_serial: u32,
 	observers_due, observers_run: Value, // an array of those that have something, or UNDEFINED, and the native that tells them
 
+	size_functions: [2]Value, // of the two strategies for streams, or UNDEFINED
+
 	asks:      [ASKS_MOST]Asked,
 	ask_serial: u32,
 
@@ -297,7 +305,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.watches, d.is_watched, d.is_changing, d.observer_serial = {}, false, false, 0
 	d.observers_due, d.observers_run = js.UNDEFINED, js.UNDEFINED
 	d.place, d.states, d.state_next, d.scroll_is_mine = 0, {}, 0, false
-	d.protos = {}
+	d.protos, d.size_functions = {}, {js.UNDEFINED, js.UNDEFINED}
 	intrinsics.mem_zero(&d.wrappers, size_of(d.wrappers))
 	intrinsics.mem_zero(&d.fresh, size_of(d.fresh))
 	intrinsics.mem_zero(&d.kin, size_of(d.kin))
@@ -636,6 +644,8 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	sheets_mark(d)
 	shadows_mark(d)
 	js.vm_mark(vm, d.observers_run)
+	js.vm_mark(vm, d.size_functions[0])
+	js.vm_mark(vm, d.size_functions[1])
 	for w in d.watches {
 		if w.observer != nil && html.find(doc(d), w.node) != 0 {
 			js.vm_mark(vm, js.object_value(w.observer))

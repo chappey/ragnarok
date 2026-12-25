@@ -175,6 +175,7 @@ Class :: struct {
 	static_accessors: []Accessor_Row, // of the constructor
 	constants:        []Constant, // of the constructor and the prototype
 	iterates:         string, // the method that for-of asks, or ""
+	iterates_async:   string, // the same for `for await`
 	lists:            enum u8 {
 		None,
 		Items, // for-of goes through it as through an array
@@ -251,6 +252,9 @@ vm_class :: proc "contextless" (vm: ^VM, class: ^Class) -> (constructor: ^Functi
 	}
 	if class.iterates != "" {
 		method_share(vm, proto, class.iterates, proto, vm.names[.Iterator]) or_return
+	}
+	if class.iterates_async != "" {
+		method_share(vm, proto, class.iterates_async, proto, vm.names[.Async_Iterator]) or_return
 	}
 	tag_add(vm, proto, class.name) or_return
 	(entry_add(vm, vm.classes, key, object_value(constructor), {}) != nil) or_return
@@ -395,6 +399,14 @@ vm_queue_microtask :: proc "contextless" (vm: ^VM, f: Value, args: ..Value) -> b
 		list = object_value(a)
 	}
 	return job_add(vm, .Call, f, list, UNDEFINED)
+}
+
+// Calls a function once a promise is decided, with the value and whether it was fulfilled. For a host that goes on with
+// something then, as it needs only one function and no promise of its own for that.
+// https://262.ecma-international.org/11.0/#sec-performpromisethen
+vm_promise_wait :: proc "contextless" (vm: ^VM, p: ^Promise, f: Value) -> bool {
+	callable_check(vm, f) or_return
+	return promise_wait(vm, p, UNDEFINED, UNDEFINED, as_object(f))
 }
 
 @(private="file")

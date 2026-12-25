@@ -75,7 +75,7 @@ window_make :: proc "contextless" (d: ^Dom) -> bool {
 	(d.names != nil) or_return
 	js.vm_set_proto(vm, vm.global, d.names) or_return
 	for &class, which in classes {
-		if class.name != "" && which != .Performance && which != .Css {
+		if class.name != "" && which != .Performance && which != .Css && which != .Readable_Iterator {
 			js.vm_define_class(vm, &class) or_return
 		}
 	}
