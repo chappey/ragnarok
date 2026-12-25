@@ -363,6 +363,22 @@ dom_takes_no_proxy :: proc(t: ^testing.T) {
 	})
 }
 
+// What scripts are told of an address is what `new URL` says of it.
+@(test)
+dom_resolves_as_scripts_do :: proc(t: ^testing.T) {
+	all(t, {
+		{`var a = document.createElement('a'), b = document.createElement('base'); function on(h, base) { a.href = h; b.remove(); if (base !== undefined) { b.href = base; document.head.append(b) } return a.href }
+			for (var h of ['//0x7f.1/x', 'HTTP://EXAMPLE.org:80/a b?ü#ö', '../../q', 'http://u:p@h.org:8/x', '?', '#', 'mailto:a@b.c', '\\\\h.org\\x', ' a\tb ', '%zz', 'data:,x', 'https:x', 'file:///c/../d'])
+				if (on(h) !== new URL(h, document.URL).href) console.log(h, a.href)`, ""},
+		{`for (var base of ['/x/y/', 'http://[::1]:80/a/b', 'http://1.2.3.999/']) { var from; try { from = new URL(base, document.URL).href } catch (e) { from = document.URL } if (on('c', base) !== new URL('c', from).href) console.log(base, a.href) }`, ""},
+		{`b.remove(); a.href = 'http://u:p@h.org:8/x'; console.log(a.host, a.hostname, a.port, a.origin, a.pathname, a.protocol)`, "h.org:8 h.org 8 http://h.org:8 /x http:;"},
+		{`a.href = 'http://a b/'; console.log(a.href, a.host, a.protocol)`, "http://a b/  :;"},
+		{`a.href = 'mailto:x@y.z'; console.log(a.origin, a.host, a.pathname)`, "null  x@y.z;"},
+		{`a.href = 'x'.repeat(5000); console.log(a.href.length)`, "5000;"},
+		{`location = '//0x7f.1:443/'; location = '//0x7f.1:80/'`, "go https://127.0.0.1/;go https://127.0.0.1:80/;"},
+	})
+}
+
 // What is in the content of a <template> counts for how deep the page is.
 @(test)
 dom_is_not_too_deep :: proc(t: ^testing.T) {

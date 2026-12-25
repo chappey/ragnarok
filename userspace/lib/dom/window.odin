@@ -104,7 +104,7 @@ window_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	case .Width:       return js.number_value(f64(d.view.c.width / max(d.view.c.zoom, 0.01))), true
 	case .Height:      return js.number_value(f64(d.view.c.height / max(d.view.c.zoom, 0.01))), true
 	case .Ratio:       return js.number_value(f64(d.view.c.zoom)), true
-	case .Origin:      return text_value(vm, origin_of(d.address))
+	case .Origin:      return address_part(vm, d.address, 8)
 	case .Empty:       return vm.names[.Empty], true
 	}
 	return
@@ -154,7 +154,7 @@ base_of :: proc "contextless" (d: ^Dom, buffer: []u8) -> string {
 		spend(d, 1)
 		if n := &doc.nodes[at]; n.kind == .Element && n.tag == .Base {
 			if href, has := attr_of(d, at, "href"); has {
-				if whole, fine := url.resolve(buffer, d.address, href); fine {
+				if whole, fine := resolve(d, buffer, d.address, href); fine {
 					return whole
 				}
 				break
@@ -164,21 +164,47 @@ base_of :: proc "contextless" (d: ^Dom, buffer: []u8) -> string {
 	return d.address
 }
 
+// The same as a script gets from `new URL`. False as well if it is longer than what we go to. js.address_resolve can need
+// more room than there is here, but not for anything that fits into `buffer`, unless nearly all of it has to be escaped.
+@(private)
+resolve :: proc "contextless" (d: ^Dom, buffer: []u8, base, text: string) -> (whole: string, ok: bool) {
+	href, result := js.address_resolve(text, base, d.whole[:])
+	if result != .Valid || len(href) > len(buffer) {
+		return "", false
+	}
+	return string(buffer[:copy(buffer, href)]), true
+}
+
 // An address as it is written in the page, whole
 @(private)
 address_of :: proc "contextless" (d: ^Dom, buffer: []u8, text: string) -> (whole: string, ok: bool) {
 	base: [url.BYTES_MOST]u8
 	spend(d, (len(text) + 2 * len(d.address)) / 8)
-	return url.resolve(buffer, base_of(d, base[:]), text)
+	return resolve(d, buffer, base_of(d, base[:]), text)
 }
 
+// https://url.spec.whatwg.org/#concept-url-origin
 @(private)
-origin_of :: proc "contextless" (address: string) -> string {
+origin_write :: proc "contextless" (address: string, buffer: []u8) -> string {
 	p := url.split(address)
-	if !p.has_authority {
-		return "null"
+	switch p.scheme {
+	case "http", "https", "ws", "wss", "ftp":
+		at := copy(buffer, p.scheme)
+		at += copy(buffer[at:], "://")
+		return string(buffer[:at + copy(buffer[at:], host_of(p.authority))])
 	}
-	return address[:len(p.scheme) + len("://") + len(p.authority)]
+	return "null"
+}
+
+// Without a name and a password
+@(private)
+host_of :: proc "contextless" (authority: string) -> string {
+	#reverse for c, i in transmute([]u8)authority {
+		if c == '@' {
+			return authority[i + 1:]
+		}
+	}
+	return authority
 }
 
 @(private)
@@ -205,7 +231,8 @@ link_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 @(private)
 address_part :: proc "contextless" (vm: ^VM, a: string, what: i32) -> (result: Value, ok: bool) {
 	p := url.split(a)
-	host, port := p.authority, ""
+	both := host_of(p.authority)
+	host, port := both, ""
 	for at := len(host) - 1; at >= 0 && host[at] != ']'; at -= 1 {
 		if host[at] == ':' {
 			host, port = host[:at], host[at + 1:]
@@ -219,13 +246,15 @@ address_part :: proc "contextless" (vm: ^VM, a: string, what: i32) -> (result: V
 	switch what {
 	case 0: text = a
 	case 1: text = a[:len(p.scheme) + 1]
-	case 2: text = p.authority
+	case 2: text = both
 	case 3: text = host
 	case 4: text = port
-	case 5: text = p.path if p.path != "" else "/"
+	case 5: text = p.path
 	case 6: text = a[search_at:hash_at] if len(p.query) > 0 else ""
 	case 7: text = a[hash_at:] if len(p.fragment) > 0 else ""
-	case 8: text = origin_of(a)
+	case 8:
+		buffer: [url.BYTES_MOST]u8
+		return text_value(vm, origin_write(a, buffer[:]))
 	}
 	return text_value(vm, text)
 }
@@ -811,15 +840,7 @@ document_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 		return single(d, .Location, .Location)
 	case .Cookie, .Referrer: return vm.names[.Empty], true
 	case .Domain:
-		p := url.split(d.address)
-		host := p.authority
-		for c, i in transmute([]u8)host {
-			if c == ':' {
-				host = host[:i]
-				break
-			}
-		}
-		return text_value(vm, host)
+		return address_part(vm, d.address, 3)
 	case .Hidden:     return js.bool_value(!is_main), true
 	case .Visibility: return text_value(vm, "visible" if is_main else "hidden")
 	case .Doctype:

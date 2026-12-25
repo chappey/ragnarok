@@ -32,6 +32,7 @@ import "base:intrinsics"
 import "lib:html"
 import "lib:js"
 import "lib:page"
+import "lib:url"
 
 Id :: html.Id
 VM :: js.VM
@@ -132,6 +133,7 @@ Dom :: struct {
 	telling:   bool, // of an error
 	ended:     js.Error, // .None, or what no script can be run after
 	held:      ^Held,
+	whole:     [6 * url.BYTES_MOST]u8, // where `resolve` works
 
 	protos:    [Interface]^js.Object, // or nil if no such object was made
 	wrappers:  [page.NODES_MOST]^js.Host,
