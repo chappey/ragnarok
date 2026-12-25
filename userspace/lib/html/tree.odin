@@ -44,15 +44,19 @@ Parser :: struct {
 	templates:     [DEPTH_MOST + 1]Mode,
 	template_count: int,
 	form:          Id,
+	head:          Id, // #the-element-pointers
 	host:          Id, // the element that a part of a page is for, or 0
+	script:        Id, // the one that waits to be run, or 0
+	scripts:       bool, // they are run: #scripting-flag
 	framed:        bool, // #frameset-ok-flag, the other way around
 	foster:        bool, // #foster-parent
 	line_skip:     bool, // an end of line at the start of a <pre> does not count
 	over:          bool,
 }
 
-// Reads a page. The document has its memory, and nothing else is set. `charset` is what the server said.
-parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, charset := Charset.Unknown) {
+// Reads a page. The document has its memory, and nothing else is set. `charset` is what the server said. With `scripts`
+// this only gets ready, and `parse_on` reads.
+parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, charset := Charset.Unknown, scripts := false) {
 	d.node_count, d.attr_count, d.used = 2, 0, 0
 	d.nodes[0], d.nodes[ROOT] = {}, {}
 	d.quirks, d.cut = false, false
@@ -63,15 +67,54 @@ parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, charset := Ch
 	names_index(p)
 	input_take(d, data, charset)
 	p.end = d.used
+	d.packed_used, d.packed_attrs = d.used, 0
+	if p.scripts = scripts; scripts {
+		d.serial = 1 // what is made while there is a parser can go as well
+		return
+	}
 	parse_all(p)
 	d.serial = 1
 	d.packed_used, d.packed_attrs = d.used, d.attr_count
 }
 
+/*
+Reads on to the end tag of a <script> and returns that, to be run if it is in the page, or to the end and returns 0.
+https://html.spec.whatwg.org/multipage/parsing.html#scriptEndTag
+
+In between a script can change the tree in any way, but what `held` gives must not be freed until the parser is over.
+*/
+parse_on :: proc "contextless" (p: ^Parser) -> Id {
+	p.script = 0
+	parse_all(p)
+	return p.script
+}
+
+// The nodes from which the parser goes on, one after the other
+held :: proc "contextless" (p: ^Parser, index: int) -> (id: Id, ok: bool) {
+	index := index
+	if p.over || p.d == nil {
+		return
+	}
+	if index < p.open_count {
+		return p.open[index], true
+	}
+	index -= p.open_count
+	if index < p.active_count {
+		return p.active[index], true // or 0, for a marker
+	}
+	index -= p.active_count
+	switch index {
+	case 0: return p.form, true
+	case 1: return p.head, true
+	case 2: return p.script, true
+	}
+	return
+}
+
 @(private)
 parse_all :: proc "contextless" (p: ^Parser) {
 	d := p.d
-	for !p.over {
+	for !p.over && p.script == 0 {
 		p.cdata = p.open_count > 0 && d.nodes[adjusted(p)].space != .None
 		p.nulls = p.cdata && !is_integration(d, adjusted(p))
 		token_next(p)
@@ -161,6 +204,15 @@ push :: proc "contextless" (p: ^Parser, id: Id) {
 	}
 	p.open[p.open_count] = id
 	p.open_count += 1
+}
+
+// Moves a node that was there before. A script may have put the place into that node, and then it stays where it is.
+// https://dom.spec.whatwg.org/#concept-node-ensure-pre-insertion-validity
+@(private)
+move :: proc "contextless" (p: ^Parser, id, parent, next: Id) {
+	if !p.scripts || !is_within(p.d, parent, id) {
+		link(p.d, id, parent, next)
+	}
 }
 
 // #insert-an-html-element
@@ -592,14 +644,14 @@ adopt :: proc "contextless" (p: ^Parser, tag: Tag) {
 			if last == furthest {
 				mark = place + 1
 			}
-			link(d, last, made, 0)
+			move(p, last, made, 0)
 			last = made
 		}
 		foster := p.foster
 		p.foster = true // if the place is in a table
 		parent, next := place_find(p, ancestor)
 		p.foster = foster
-		link(d, last, parent, next)
+		move(p, last, parent, next)
 		made := clone(d, formatting)
 		if made == 0 {
 			p.over = true
@@ -649,7 +701,7 @@ mode_reset :: proc "contextless" (p: ^Parser) {
 			p.mode = .In_Head
 		case .Body:      p.mode = .In_Body
 		case .Frameset:  p.mode = .In_Frameset
-		case .Html:      p.mode = .Before_Head if p.d.head == 0 else .After_Head
+		case .Html:      p.mode = .Before_Head if p.head == 0 else .After_Head
 		case: continue
 		}
 		return
@@ -866,7 +918,8 @@ before_head :: proc "contextless" (p: ^Parser) -> bool {
 			return in_body(p)
 		}
 		if t.tag == .Head {
-			p.d.head = insert(p)
+			p.head = insert(p)
+			p.d.head = p.head
 			p.mode = .In_Head
 			return false
 		}
@@ -875,7 +928,8 @@ before_head :: proc "contextless" (p: ^Parser) -> bool {
 			return false
 		}
 	}
-	p.d.head = insert_as(p, .Head)
+	p.head = insert_as(p, .Head)
+	p.d.head = p.head
 	return go(p, .In_Head)
 }
 
@@ -903,6 +957,10 @@ in_head :: proc "contextless" (p: ^Parser) -> bool {
 			raw_begin(p, .Plain)
 			return false
 		case .Noscript:
+			if p.scripts {
+				raw_begin(p, .Plain)
+				return false
+			}
 			insert(p)
 			p.mode = .In_Head_Noscript
 			return false
@@ -1004,9 +1062,9 @@ after_head :: proc "contextless" (p: ^Parser) -> bool {
 			p.mode = .In_Frameset
 			return false
 		case .Base, .Basefont, .Bgsound, .Link, .Meta, .Noframes, .Script, .Style, .Template, .Title:
-			push(p, p.d.head)
+			push(p, p.head)
 			in_head(p)
-			if at := open_find(p, p.d.head); at >= 0 {
+			if at := open_find(p, p.head); at >= 0 {
 				open_remove(p, at)
 			}
 			return false
@@ -1034,6 +1092,9 @@ in_text :: proc "contextless" (p: ^Parser) -> bool {
 		pop(p)
 		return go(p, p.original)
 	case .End:
+		if p.scripts && current_tag(p) == .Script {
+			p.script = current(p)
+		}
 		pop(p)
 		p.mode = p.original
 	}

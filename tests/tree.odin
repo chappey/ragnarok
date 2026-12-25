@@ -296,6 +296,42 @@ html_reads_and_writes_a_part :: proc(t: ^testing.T) {
 	}
 }
 
+// A page whose scripts do nothing gets the same tree whether the parser stops at them or not.
+// https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-incdata
+@(test)
+html_stops_at_scripts :: proc(t: ^testing.T) {
+	PAGE :: `<!DOCTYPE html><head><script>1</script><title>t</title></head><body><p>a<b><script src=x></script>c</p><table><tr><script>2</script><td>d</table>` +
+		`<select><script>3</script><option>e</select><svg><script>4</script></svg><template><script>5</script></template></b>f<script>6`
+	dice: Dice
+	parser := new(html.Parser)
+	defer free(parser)
+	for round in 0 ..< 2000 {
+		text := make([]u8, len(PAGE), context.temp_allocator)
+		copy(text, PAGE)
+		if round > 0 {
+			damage(&dice, text)
+		}
+		whole, parts := html_read(string(text)), html_read("")
+		stops := 0
+		html.parse(parser, parts, text, .Unknown, scripts = true)
+		for {
+			id := html.parse_on(parser)
+			if id == 0 {
+				break
+			}
+			testing.expect(t, parts.nodes[id].tag == .Script)
+			stops += 1
+		}
+		testing.expect(t, stops == 5 || round > 0) // not in SVG, and not the last, which has no end
+		a, b := html_tree(whole, html.ROOT), html_tree(parts, html.ROOT)
+		if a != b {
+			testing.expectf(t, false, "%s\n%s\n%s", string(text), a, b)
+			return
+		}
+		free_all(context.temp_allocator)
+	}
+}
+
 // A <template> can have children of its own besides its content. https://html.spec.whatwg.org/multipage/scripting.html#the-template-element
 @(test)
 html_frees_all_of_a_template :: proc(t: ^testing.T) {

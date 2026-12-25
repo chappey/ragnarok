@@ -6,7 +6,7 @@ HTML Living Standard, of December 2026
 https://html.spec.whatwg.org/multipage/parsing.html
 https://html.spec.whatwg.org/multipage/named-characters.html
 
-This is the whole algorithm for a page without scripts, and for a part of one. Left out: scripts, so <noscript> counts,
+This is the whole algorithm for a page, with or without scripts, and for a part of one. Left out: `document.write`,
 shadow trees, and the encodings for Chinese, Japanese and Korean.
 */
 package html

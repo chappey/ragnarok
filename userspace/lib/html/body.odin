@@ -163,6 +163,13 @@ body_start :: proc "contextless" (p: ^Parser) -> bool {
 		p.framed = true
 		raw_begin(p, .Plain)
 	case .Noembed: raw_begin(p, .Plain)
+	case .Noscript:
+		if p.scripts {
+			raw_begin(p, .Plain)
+			return false
+		}
+		reconstruct(p)
+		insert(p)
 	case .Select:
 		if host_tag(p) == .Select {
 			return false

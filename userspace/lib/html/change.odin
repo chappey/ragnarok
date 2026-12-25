@@ -95,6 +95,21 @@ text_new :: proc "contextless" (d: ^Document, text: string, kind := Kind.Text) -
 	return node_new(d, {kind = kind, text = s}) if ok else 0
 }
 
+// A Doctype with its name and its two identifiers, or an Instruction, which has no name, with its target and data
+pair_new :: proc "contextless" (d: ^Document, kind: Kind, name, first, second: string) -> Id {
+	if d.attr_count == len(d.attrs) {
+		return 0
+	}
+	spans: [3]Span
+	for text, i in ([3]string{name, first, second}) {
+		ok: bool
+		if spans[i], ok = span_new(d, text); !ok {
+			return 0
+		}
+	}
+	return node_new(d, {kind = kind, text = spans[0], attrs = pair_add(d, spans[1], spans[2])})
+}
+
 text_set :: proc "contextless" (d: ^Document, id: Id, text: string) -> bool {
 	d.nodes[id].text = span_new(d, text) or_return
 	return true
@@ -216,6 +231,23 @@ link :: proc "contextless" (d: ^Document, id, parent, next: Id) {
 		d.nodes[next].before = id
 	} else {
 		d.nodes[parent].last = id
+	}
+}
+
+// Finds the elements anew that all pages have, after a change to the Document or its <html>.
+// https://html.spec.whatwg.org/multipage/dom.html#dom-document-body
+roots_find :: proc "contextless" (d: ^Document) {
+	d.html, d.head, d.body = 0, 0, 0
+	for at := d.nodes[ROOT].first; at != 0 && d.html == 0; at = d.nodes[at].next {
+		d.html = at if d.nodes[at].kind == .Element else 0
+	}
+	for at := d.nodes[d.html].first; at != 0; at = d.nodes[at].next {
+		n := &d.nodes[at]
+		switch {
+		case n.kind != .Element || n.space != .None:
+		case n.tag == .Head && d.head == 0: d.head = at
+		case (n.tag == .Body || n.tag == .Frameset) && d.body == 0: d.body = at
+		}
 	}
 }
 
