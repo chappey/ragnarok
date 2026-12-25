@@ -1673,6 +1673,7 @@ set_char :: proc "contextless" (m: ^Maker) -> (c: rune) {
 	}
 	return char_read(m)
 }
+
 @(private="file")
 flags_read :: proc "contextless" (flags: ^String) -> (how: Regexp_Flags, ok: bool) {
 	for i in 0 ..< int(flags.length) {
