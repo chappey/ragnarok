@@ -345,6 +345,9 @@ jump :: proc "contextless" (p: Place) {
 // The place that is left takes the place of the one gone to, so that both ways work.
 past_go :: proc "contextless" (way: int) {
 	at := g_past_at - 1 if way < 0 else g_past_at
+	if at < 0 && cited_back() {
+		return
+	}
 	if at < 0 || at >= g_past_count {
 		g_message = "There is no place before this" if way < 0 else "There is no place after this"
 		return

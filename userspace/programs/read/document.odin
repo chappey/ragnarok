@@ -150,7 +150,7 @@ document_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, path, name
 			return wrong_set("Cannot open the book: ", error_text(error))
 		}
 	case:
-		text_load(d, files, size, name) or_return
+		text_load(d, files, size, path, name) or_return
 	}
 	b := &d.flow
 	if b.block_count == 0 {
@@ -208,7 +208,7 @@ links_take :: proc "contextless" (d: ^Document) -> bool {
 
 // Plain text or Markdown. One byte more than has room shows whether there is more.
 @(private = "file")
-text_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64, name: string) -> bool {
+text_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64, path, name: string) -> bool {
 	most := int(min(size, TEXT_BYTES)) + 1
 	book_take(d, min(most * 2 + 4096, TEXT_BYTES)) or_return // tables get wider, and tabs
 	is_markdown := fmt.ends_fold(name, ".md") || fmt.ends_fold(name, ".markdown")
@@ -232,6 +232,7 @@ text_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64, nam
 	}
 	text = xml.newlines_unify(memory[:len(text)])
 	if is_markdown {
+		cites_begin(files, path, name, text)
 		markdown_read(&g_markdown, &d.flow, text)
 	} else {
 		plain_read(&d.flow, text)

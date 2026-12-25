@@ -77,3 +77,24 @@ wait still
 shows Not found
 key super+c
 wait gone welcome.md
+# Our documents cite each other, which leads there and back.
+open read 0:/docs
+wait window read
+wait still
+type jjjjjj
+key enter
+wait window SECURITY.MD
+wait still
+type /Services 5.9
+key enter
+wait still
+key escape
+wait still
+click Services 5.9
+wait window services.md
+wait still
+shows 5.9 Clipboard
+key backspace
+wait window security.md
+key super+c
+wait gone security.md

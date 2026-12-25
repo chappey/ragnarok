@@ -601,6 +601,9 @@ inline_flush :: proc "contextless" (m: ^Markdown, base: Style = {}) {
 	text := string(m.paragraph[:m.count])
 	m.count = 0
 	inline_mark(m, text)
+	cites := cites_reader(text)
+	cited, is_cited := cites_next(&cites)
+	cited_from := -1 // in the book, once it has begun
 	strong, emphasis, links := 0, 0, 0
 	link_from, link_open := 0, 0 // in the book, and in the text
 	for at := 0; at < len(text); {
@@ -628,17 +631,29 @@ inline_flush :: proc "contextless" (m: ^Markdown, base: Style = {}) {
 			at += 1
 			continue
 		}
+		if is_cited && at >= cited.from && cited_from < 0 {
+			if at == cited.from && links == 0 && .Code not_in marks {
+				cited_from = m.b.count
+			} else {
+				cited, is_cited = cites_next(&cites)
+			}
+		}
 		style := base
+		style += {.Link} if cited_from >= 0 else {}
 		style += {.Strong} if strong > 0 else {}
 		style += {.Emphasis} if emphasis > 0 else {}
 		style += {.Link} if links > 0 else {}
 		style += {.Code} if .Code in marks else {}
 		letter_put(m.b, xml.char_next(text, &at, .As_Is not_in marks), style)
+		if cited_from >= 0 && at >= cited.to {
+			cites_put(m.b, cited_from, cited)
+			cited, is_cited = cites_next(&cites)
+			cited_from = -1
+		}
 	}
 }
 
 // A link from there to the end of the book so far. In an address \ and references stand for other signs. 6.3
-@(private = "file")
 link_make :: proc "contextless" (b: ^Book, from: int, address: string, has_signs: bool) {
 	if address == "" || b.link_count == len(b.links) || b.address_count + len(address) + 4 > len(b.addresses) {
 		return
@@ -679,19 +694,15 @@ names_settle :: proc "contextless" (b: ^Book) {
 	}
 	count := 0
 	for block in b.blocks[:b.block_count] {
-		if block.kind != .Heading || count == HEADINGS {
-			continue
+		if block.kind == .Heading && count < HEADINGS {
+			places[count] = {heading_hash(b, block), block.first}
+			count += 1
 		}
-		name: [256]u8
-		length := 0
-		for c in b.text[block.first:block.end] {
-			if length < len(name) && (!is_sign(c) || c == '-' || c == '_') {
-				name[length] = '-' if c == ' ' else c
-				length += 1
-			}
+		block := block
+		if number := section_of(b, &block); number != {} && count < HEADINGS {
+			places[count] = {section_hash(number), block.first}
+			count += 1
 		}
-		places[count] = {max(parts.name_hash(string(name[:length])), 1), block.first}
-		count += 1
 	}
 	for &link in b.links[:b.link_count] {
 		wanted := link.target
@@ -703,6 +714,30 @@ names_settle :: proc "contextless" (b: ^Book) {
 			}
 		}
 	}
+}
+
+@(private = "file")
+heading_hash :: proc "contextless" (b: ^Book, block: Block) -> u32 {
+	name: [256]u8
+	length := 0
+	for c in b.text[block.first:block.end] {
+		if length < len(name) && (!is_sign(c) || c == '-' || c == '_') {
+			name[length] = '-' if c == ' ' else c
+			length += 1
+		}
+	}
+	return max(parts.name_hash(string(name[:length])), 1)
+}
+
+// The start of the document if there is none with that name
+heading_find :: proc "contextless" (b: ^Book, name: string) -> Place {
+	wanted := max(parts.name_hash(name), 1)
+	for block, i in b.blocks[:b.block_count] {
+		if block.kind == .Heading && heading_hash(b, block) == wanted {
+			return {i, int(block.first), 0}
+		}
+	}
+	return {}
 }
 
 @(private = "file")

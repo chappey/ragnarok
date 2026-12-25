@@ -103,7 +103,6 @@ is_section :: proc "contextless" (words: string) -> bool {
 
 // Where the section with a number begins: a heading or an entry of the contents, or else a text with it in strong letters
 // at its start. Without one it is the start of the document.
-@(private = "file")
 section_find :: proc "contextless" (d: ^Document, number: string) -> Place {
 	for e, i in d.outline[:d.outline_count] {
 		if e.place.unit >= 0 && has_number(title_text(d, i), number) {

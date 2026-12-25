@@ -18,6 +18,7 @@ Try: run --file /a.pdf read
   type.odin      their letters
   picture.odin   the pictures in them
   paper.odin     saving them as a PDF
+  cited.odin     links between our own documents
   search.odin    the search, and what is selected
   tally.odin     how many matches there are
   state.odin     where each document was left
@@ -281,6 +282,7 @@ file_open :: proc "contextless" (path: string) {
 	ipc.window_title(g_name)
 	document_drop(document())
 	places_forget()
+	cited_forget()
 	tiles_forget()
 	g_failed, g_outline_open, g_overview, g_focus = false, false, false, .Text
 	g_awaits, g_message, g_hover = .Nothing, "", {} // all of the last document
@@ -558,6 +560,9 @@ mouse_take :: proc "contextless" (button: u8, down: bool, at: [2]int) {
 			#partial switch target.kind {
 			case .Page: jump(target_place(target))
 			case .Uri:
+				if cited_open(uri) {
+					break
+				}
 				if !app.address_open(uri) { // or else the user is asked
 					g_link_count = copy(g_link[:], uri)
 					g_message = string(g_link[:g_link_count])

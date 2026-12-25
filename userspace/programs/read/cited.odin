@@ -1,0 +1,202 @@
+package read
+
+import "lib:app"
+import "lib:cite"
+import "lib:fmt"
+import "lib:ipc"
+import "lib:parts"
+
+/*
+Our own documents cite each other, as in "Services 22.13", and here that becomes a link. A document is one of ours if it has
+the name of one, and only sections that it really has are links in it. Those to the others are there if they are in the
+folder that we were given; without a folder nothing else can be opened. Services 50.21
+*/
+
+SECTIONS_MOST :: 4096 // our choice. The longest document has 1400
+TRAIL_MOST    :: 16 // our choice
+
+@(private = "file")
+g_cites: struct {
+	is_ours:  bool,
+	own:      int, // in cite.documents, as the next
+	others:   bit_set[0 ..< len(cite.documents); u16], // that can be opened
+	sections: [SECTIONS_MOST]cite.Number,
+	count:    int,
+}
+@(private = "file")
+g_trail: [TRAIL_MOST]struct { // the documents that led here
+	document: int,
+	place:    Place,
+}
+@(private = "file")
+g_trail_count: int
+@(private = "file")
+g_file: [32]u8
+
+// Before a text becomes a book.
+cites_begin :: proc "contextless" (files: ^ipc.Files, path, name, text: string) {
+	g := &g_cites
+	g.count, g.others = 0, {}
+	g.own, g.is_ours = cite.document_find(name)
+	if g.is_ours &&= fmt.ends_fold(name, ".md"); !g.is_ours {
+		return
+	}
+	fenced := false
+	for at := 0; at < len(text) && g.count < SECTIONS_MOST; at += 1 {
+		first := at
+		for at < len(text) && text[at] != '\n' {
+			at += 1
+		}
+		line := text[first:at]
+		if len(line) >= 3 && line[:3] == "```" {
+			fenced = !fenced
+		}
+		if mark, ok := cite.mark_read(line); ok && !fenced && mark.number != {} {
+			g.sections[g.count] = mark.number
+			g.count += 1
+		}
+	}
+	if !g_picks || files != &app.g_folders[0].files || path != name {
+		return
+	}
+	for _, i in cite.documents {
+		buffer: [32]u8
+		if i != g.own && ipc.fs_call(files, .Open, file_of(i, &buffer)) == .None {
+			g.others += {i}
+		}
+	}
+}
+
+@(private = "file")
+file_of :: proc "contextless" (document: int, buffer: ^[32]u8) -> string {
+	name := fmt.bprintf(buffer[:], "%s.md", cite.documents[document])
+	for &c in buffer[:len(name)] {
+		c = fmt.lower(c)
+	}
+	return name
+}
+
+cites_reader :: proc "contextless" (text: string) -> cite.Reader {
+	return {text = text if g_cites.is_ours else "", has_own = true}
+}
+
+// The next citation that leads somewhere
+cites_next :: proc "contextless" (r: ^cite.Reader) -> (c: cite.Citation, ok: bool) {
+	next: for {
+		c = cite.next(r) or_return
+		if c.document != cite.OWN && c.document != g_cites.own {
+			if c.document in g_cites.others {
+				return c, true
+			}
+			continue
+		}
+		for number in g_cites.sections[:g_cites.count] {
+			if number == c.number {
+				return c, true
+			}
+		}
+	}
+}
+
+// A link from there to the end of the book so far
+cites_put :: proc "contextless" (b: ^Book, from: int, c: cite.Citation) {
+	buffer: [32]u8
+	address: [64]u8
+	name := file_of(g_cites.own if c.document == cite.OWN else c.document, &buffer)
+	text := fmt.bprintf(address[:], "%s#%i", name, c.number.section)
+	if c.number.point > 0 {
+		text = fmt.bprintf(address[:], "%s#%i.%i", name, c.number.section, c.number.point)
+	}
+	count := b.link_count
+	link_make(b, from, text, has_signs = false)
+	if b.link_count > count && (c.document == cite.OWN || c.document == g_cites.own) {
+		b.links[count].target = section_hash(c.number)
+	}
+}
+
+// The number that a block begins with, if it is a heading or if that is in strong letters. Zero if there is none.
+section_of :: proc "contextless" (b: ^Book, block: ^Block) -> (number: cite.Number) {
+	first := int(block.first)
+	text := string(b.text[first:block.end])
+	if text == "" || text[0] < '1' || text[0] > '9' {
+		return
+	}
+	if block.kind != .Heading {
+		span := span_find(b, first)
+		if span == b.span_count || int(b.spans[span].first) > first || .Strong not_in b.spans[span].style {
+			return
+		}
+	}
+	number, _ = cite.number_read(text)
+	if block.kind != .Heading && number.point == 0 {
+		return {}
+	}
+	return
+}
+
+// No heading has a name such as these.
+section_hash :: proc "contextless" (number: cite.Number) -> u32 {
+	buffer: [24]u8
+	return max(parts.name_hash(fmt.bprintf(buffer[:], "\x01%i.%i", number.section, number.point)), 1)
+}
+
+// Follows a link such as services.md#22.13 to another of our documents. False if it is none.
+cited_open :: proc "contextless" (link: string) -> bool {
+	buffer: [256]u8 // it goes with the document
+	address := string(buffer[:copy(buffer[:], link)])
+	file, anchor := address, ""
+	for i in 0 ..< len(address) {
+		if address[i] == '#' {
+			file, anchor = address[:i], address[i + 1:]
+			break
+		}
+	}
+	other, ok := cite.document_find(file)
+	if !ok || !g_cites.is_ours || other not_in g_cites.others || !fmt.ends_fold(file, ".md") {
+		return false
+	}
+	trail, count := g_trail, g_trail_count
+	if count == TRAIL_MOST {
+		copy(trail[:], trail[1:])
+		count -= 1
+	}
+	trail[count] = {g_cites.own, place_aim()}
+	state_end()
+	file_open(file_of(other, &g_file))
+	g_trail, g_trail_count = trail, count + 1
+	d := document()
+	if anchor == "" || d.form != .Lines {
+		return true
+	}
+	place: Place
+	if _, digits := cite.number_read(anchor); digits == len(anchor) {
+		place = section_find(d, anchor)
+	} else {
+		place = heading_find(&d.flow, anchor)
+	}
+	g_note = ""
+	if place == {} {
+		note_set("that section is not there")
+	}
+	place_keep(place)
+	return true
+}
+
+// Back to the document that the last such link was in, where it was. False if there is none.
+cited_back :: proc "contextless" () -> bool {
+	if g_trail_count == 0 {
+		return false
+	}
+	trail, count := g_trail, g_trail_count - 1
+	state_end()
+	file_open(file_of(trail[count].document, &g_file))
+	g_trail, g_trail_count = trail, count
+	g_note = ""
+	place_keep(trail[count].place)
+	return true
+}
+
+// Another document was opened in another way.
+cited_forget :: proc "contextless" () {
+	g_trail_count = 0
+}

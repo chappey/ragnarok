@@ -64,9 +64,20 @@ cite_citations :: proc(t: ^testing.T) {
 		testing.expectf(t, count == len(c.cites), "%d in %s", count, c.text)
 	}
 
+	own := cite.Reader{text = "(5.30) of Services 3 (2, 3.1), (4.1, 4.2 and Security 6.1, 6.2) (7.1 s) (8) 9.1 (9.2", has_own = true}
+	numbers := []cite.Citation{{cite.OWN, {5, 30}, 0, 0}, {7, {3, 0}, 0, 0}, {cite.OWN, {4, 1}, 0, 0}, {cite.OWN, {4, 2}, 0, 0}, {6, {6, 1}, 0, 0}, {6, {6, 2}, 0, 0}}
+	for wanted in numbers {
+		found, ok := cite.next(&own)
+		testing.expect(t, ok)
+		testing.expect_value(t, found.document, wanted.document)
+		testing.expect_value(t, found.number, wanted.number)
+	}
+	_, more := cite.next(&own)
+	testing.expect(t, !more)
+
 	// Whatever a text holds, it ends, and all that is found lies within it, one behind the other.
 	dice: Dice
-	parts := []string{"Services ", "ABI", " ", "3", ".", "12", ", ", " and ", "–", "x", "- **", "**", "#", "\xE2"}
+	parts := []string{"Services ", "ABI", " ", "3", ".", "12", ", ", " and ", "–", "x", "- **", "**", "#", "\xE2", "(", ")"}
 	for _ in 0 ..< 20_000 {
 		text: [64]u8
 		count := 0
@@ -74,7 +85,7 @@ cite_citations :: proc(t: ^testing.T) {
 			count += copy(text[count:], parts[roll(&dice, len(parts))])
 		}
 		cite.mark_read(string(text[:count]))
-		r := cite.Reader{text = string(text[:count])}
+		r := cite.Reader{text = string(text[:count]), has_own = roll(&dice, 2) == 0}
 		last := 0
 		for found in cite.next(&r) {
 			testing.expect(t, found.from >= last && found.to > found.from && found.to <= count && found.number.section > 0)

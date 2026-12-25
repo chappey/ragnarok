@@ -83,24 +83,27 @@ number_read :: proc "contextless" (text: string) -> (number: Number, count: int)
 	return
 }
 
+OWN :: -1 // the document that the text is in
+
 Citation :: struct {
-	document: int, // in documents
+	document: int, // in documents, or OWN
 	number:   Number,
 	from, to: int, // where it is in the text
 }
 
 // Goes through the citations of a text. In "Services 22.2, 22.5 and Security 3" there are three.
 Reader :: struct {
-	text: string,
-	at:   int,
-	last: int, // the document that a number alone belongs to, and 1 more; 0: none
+	text:    string,
+	has_own: bool, // it is from one of our documents, where (22.13) alone is a section of the same one
+	at:      int,
+	last:    int, // the document that a number alone belongs to, and 2 more; 0: none
 }
 
 next :: proc "contextless" (r: ^Reader) -> (c: Citation, ok: bool) {
 	if r.last > 0 {
 		if gap := joint(r.text[r.at:]); gap > 0 {
 			if number, count := number_read(r.text[r.at + gap:]); count > 0 && ends(r.text[r.at + gap + count:], number) {
-				c = {document = r.last - 1, number = number, from = r.at + gap, to = r.at + gap + count}
+				c = {document = r.last - 2, number = number, from = r.at + gap, to = r.at + gap + count}
 				r.at = c.to
 				return c, true
 			}
@@ -110,6 +113,15 @@ next :: proc "contextless" (r: ^Reader) -> (c: Citation, ok: bool) {
 	for r.at < len(r.text) {
 		at := r.at
 		r.at += 1
+		if r.has_own && r.text[at] == '(' {
+			number, count := number_read(r.text[r.at:])
+			if behind := r.text[r.at + count:]; number.point > 0 && (joint(behind) > 0 || behind != "" && behind[0] == ')') {
+				c = {document = OWN, number = number, from = r.at, to = r.at + count}
+				r.at, r.last = c.to, OWN + 2
+				return c, true
+			}
+			continue
+		}
 		if r.text[at] < 'A' || r.text[at] > 'Z' || at > 0 && is_letter(r.text[at - 1]) {
 			continue
 		}
@@ -123,7 +135,7 @@ next :: proc "contextless" (r: ^Reader) -> (c: Citation, ok: bool) {
 				continue
 			}
 			c = {document = i, number = number, from = at, to = at + len(name) + 1 + count}
-			r.at, r.last = c.to, i + 1
+			r.at, r.last = c.to, i + 2
 			return c, true
 		}
 	}
