@@ -185,7 +185,8 @@ key_take :: proc "contextless" (key: keys.Key) {
 		case keys.RIGHT:  octave_set(g_octave + 1)
 		case keys.ESCAPE: sound_page_toggle()
 		case ' ', keys.F2, keys.F3, keys.CONTROL | 'z', keys.CONTROL | 'y', keys.CONTROL | 'n', keys.CONTROL | 'o', keys.CONTROL | 's', keys.CONTROL | 'e',
-		     keys.CONTROL | keys.UP, keys.CONTROL | keys.DOWN, keys.CONTROL | keys.LEFT, keys.CONTROL | keys.RIGHT:
+		     keys.CONTROL | keys.UP, keys.CONTROL | keys.DOWN, keys.CONTROL | keys.LEFT, keys.CONTROL | keys.RIGHT,
+		     keys.CONTROL | keys.SHIFT | keys.UP, keys.CONTROL | keys.SHIFT | keys.DOWN, keys.CONTROL | keys.SHIFT | keys.LEFT, keys.CONTROL | keys.SHIFT | keys.RIGHT:
 			command_take(key)
 		}
 		return
@@ -211,6 +212,10 @@ command_take :: proc "contextless" (key: keys.Key) {
 	case keys.CONTROL | keys.DOWN:        instrument_set(g_instrument + 1)
 	case keys.CONTROL | keys.LEFT:        octave_set(g_octave - 1)
 	case keys.CONTROL | keys.RIGHT:       octave_set(g_octave + 1)
+	case keys.CONTROL | keys.SHIFT | keys.UP:    speeds_step(1, 0)
+	case keys.CONTROL | keys.SHIFT | keys.DOWN:  speeds_step(-1, 0)
+	case keys.CONTROL | keys.SHIFT | keys.LEFT:  speeds_step(0, -1)
+	case keys.CONTROL | keys.SHIFT | keys.RIGHT: speeds_step(0, 1)
 	case keys.CONTROL | keys.PAGE_UP:     place_set(g_place - 1)
 	case keys.CONTROL | keys.PAGE_DOWN:   place_set(g_place + 1)
 	case keys.DELETE:                     field_clear(1)

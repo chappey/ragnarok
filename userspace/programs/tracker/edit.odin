@@ -2,6 +2,7 @@ package tracker
 
 import "lib:song"
 import "lib:synth"
+import "lib:ui"
 
 // Where the cursor is, what the keys write there, and the changes for undo and redo.
 
@@ -224,6 +225,18 @@ place_remove :: proc "contextless" () {
 	change_begin()
 	record_add({kind = .Remove, place = u8(g_place), before = {value = u8(pattern_here())}})
 	place_set(g_place)
+}
+
+// With keys, for a window that has no room for the slider
+speeds_step :: proc "contextless" (tempo, speed: int) {
+	speeds_set(clamp(g_song.tempo + tempo, song.TEMPO_LEAST, song.TEMPO_MOST), clamp(g_song.speed + speed, 1, song.SPEED_MOST))
+	text: ui.Phrase
+	ui.phrase_add(&text, "Tempo ")
+	ui.phrase_number(&text, u64(g_song.tempo))
+	ui.phrase_add(&text, " with Ctrl+Shift+Up and Down, speed ")
+	ui.phrase_number(&text, u64(g_song.speed))
+	ui.phrase_add(&text, " with Left and Right")
+	message_set(ui.phrase_text(&text))
 }
 
 // Many of these in a row are one change.
