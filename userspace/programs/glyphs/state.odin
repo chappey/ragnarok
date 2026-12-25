@@ -3,6 +3,7 @@ package glyphs
 import "lib:app"
 import "lib:ini"
 import "lib:ipc"
+import "lib:keep"
 
 /*
 What stays after the window is closed: the characters that the user keeps, those that were copied last, and the font. All
@@ -49,8 +50,6 @@ g_change_count: int
 g_write_us: u64 // 0: there is nothing new
 @(private = "file")
 g_tries: int
-@(private = "file")
-g_text: [ini.BYTES_MOST]u8
 
 @(private = "file")
 FACE_WORDS :: [Face]string{.Mono = "mono", .Sans = "sans", .Serif = "serif"}
@@ -108,22 +107,12 @@ state_change :: proc "contextless" (change: Change) {
 // Nil if it was not granted.
 @(private = "file")
 state_file :: proc "contextless" () -> ^ipc.Files {
-	for &f in app.g_folders[:app.g_folder_count] {
-		if f.writable && string(f.root[:f.root_count]) == STATE_FILE {
-			return &f.files
-		}
-	}
-	return nil
+	return app.file_find(STATE_FILE)
 }
 
 @(private = "file")
-state_load :: proc "contextless" (file: ^ipc.Files) -> (s: State, error: ipc.Fs_Error) {
-	if error = ipc.fs_call(file, .Open); error != .None {
-		return s, .None if error == .Not_Found else error
-	}
-	count: int
-	count, error = ipc.fs_load(file, g_text[:])
-	r := ini.reader(string(g_text[:count]))
+state_read :: proc "contextless" (text: string) -> (s: State) {
+	r := ini.reader(text)
 	for section, key, value in ini.next(&r) {
 		if section != "glyphs" {
 			continue
@@ -178,40 +167,33 @@ list_put :: proc "contextless" (w: ^ini.Writer, key: string, l: ^List) -> ini.Er
 
 state_begin :: proc "contextless" () {
 	if file := state_file(); file != nil {
-		g_state, _ = state_load(file)
+		text, _ := keep.load(file)
+		g_state = state_read(text)
 	}
 }
 
-// Puts a new file in place of the old one: what is there, and what has changed here. From Create on nobody else can
-// write it.
+// What is there, and what has changed here.
 @(private = "file")
 state_write :: proc "contextless" (file: ^ipc.Files) -> ipc.Fs_Error {
-	ipc.fs_call(file, .Create) or_return
-	s, error := state_load(file)
-	if error == .None {
+	s: State
+	error := keep.change(file, "", proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
+		s := (^State)(data)
+		s^ = state_read(text)
 		for change in g_changes[:g_change_count] {
-			change_make(&s, change)
+			change_make(s, change)
 		}
-		w := ini.Writer{into = g_text[:]}
 		words := FACE_WORDS
-		ini.put_comment(&w, "Written by glyphs: characters by their codes. Services 48")
-		if ini.put(&w, "glyphs", "font", words[s.face]) != .None || list_put(&w, "kept", &s.kept) != .None || list_put(&w, "recent", &s.recent) != .None {
-			error = .Refused
-		} else {
-			#assert(ini.BYTES_MOST <= ipc.FILE_BYTES) // so one Write takes all
-			file.channel.count = u32(copy(file.channel.data.bytes[:], g_text[:w.count]))
-			error = ipc.fs_call(file, .Write)
-		}
-	}
-	end := ipc.fs_call(file, .Keep if error == .None else .Forget)
-	error = end if error == .None else error
+		ini.put_comment(w, "Written by glyphs: characters by their codes. Services 48") or_return
+		ini.put(w, "glyphs", "font", words[s.face]) or_return
+		list_put(w, "kept", &s.kept) or_return
+		return list_put(w, "recent", &s.recent)
+	}, &s)
 	if error == .None {
 		s.face = g_state.face // the one on show stays, whatever another window has chosen
 		g_state, g_change_count = s, 0
 	}
 	return error
 }
-
 // Writes a while after the last change, or with `now` at once. False if that is not possible.
 state_look :: proc "contextless" (now := false) -> bool {
 	file := state_file()
