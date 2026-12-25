@@ -37,6 +37,7 @@ check :: proc(args: []string) {
 	append(&jobs,
 		check_job(KERNEL, {"kernel"}, FLAGS, {vet}),
 		check_job("tests", {"tests", "-no-entry-point"}, TEST_FLAGS),
+		check_job("conform-web", {"meta/conform_web"}, TEST_FLAGS),
 		check_job("meta on Windows", {"meta", "-target:windows_amd64"}, META_FLAGS),
 		check_job("meta on Linux", {"meta", "-target:linux_amd64"}, META_FLAGS),
 	)

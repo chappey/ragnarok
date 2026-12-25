@@ -38,6 +38,11 @@ USAGE :: `Commands:
              run the tests of the libraries in tests/ on this computer, or only some
   test --vm [--rpc=<port>]
              build the system, start it without a window, see whether it works, and turn it off again
+  conform web [<part of a path>] [--failures] [--update]
+             run web-platform-tests, which are not in the repository, against the pages of 'browse', and say what got
+             worse; with a part of a path only those. --failures lists all that do not pass, and --update keeps what
+             came out. --suite=<folder> says where they are, and -j<n> how many programs run them, or 4
+    --show          draw the one test that is named, and its reference, into build/conform-web
   addr <hex> [--base=<hex>]
              say which line of the kernel is at an address: the RIP or OFF of a panic, with its BASE for a RIP
   doctor     look whether this computer has all that the other commands need
@@ -147,6 +152,11 @@ main :: proc() {
 		check(rest)
 	case "test":
 		test(rest)
+	case "conform":
+		switch argument {
+		case "web": conform_web(rest[1:])
+		case:       fail("there is no conform '%s'\n%s", argument, USAGE)
+		}
 	case "doctor":
 		doctor()
 	case "addr":
