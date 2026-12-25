@@ -313,6 +313,15 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	page_show(l, root, owner)
 }
 
+// The color of the page after a change to no more than colors
+ground_color :: proc "contextless" (l: ^Layout) {
+	if l.ground_style != 0 {
+		if color := l.c.styles[l.ground_style].color[.Background_Color]; color >> 24 != 0 {
+			l.ground = color
+		}
+	}
+}
+
 REPEATS_MOST :: 8 // our choice
 
 // Whether a box can be laid out once more, as its place turned out to be another one than was thought. Boxes in each

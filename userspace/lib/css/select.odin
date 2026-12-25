@@ -883,42 +883,6 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 	return false
 }
 
-/*
-Whether a selector could fit something else once a state of one of these elements changes. It looks only at the
-compound that the state stands in, so it can say yes for nothing, but never no for something.
-*/
-state_matters :: proc "contextless" (c: ^Sheets, ids: []Id, states: bit_set[State]) -> bool {
-	c.has_left = HAS_ALL_STEPS_MOST
-	parts := c.parts[:c.part_count]
-	for &s in c.selectors[:c.selector_count] {
-		list := parts[s.first:][:s.count]
-		from := 0
-		for i in 0 ..= len(list) {
-			if i < len(list) && list[i].kind < .Descendant {
-				continue
-			}
-			compound := list[from:i]
-			from = i + 1
-			for &p in compound {
-				if p.kind != .State || p.state not_in states {
-					continue
-				}
-				find: for id in ids {
-					c.steps = 0
-					for &other in compound {
-						if other.kind != .State && other.kind != .Has && !part_fits(c, &other, id) {
-							continue find
-						}
-					}
-					return true
-				}
-				break
-			}
-		}
-	}
-	return false
-}
-
 @(private)
 part_same :: proc "contextless" (a, b: string, folds: bool) -> bool {
 	return a == b || (folds && html.same(a, b))

@@ -55,6 +55,7 @@ Page :: struct {
 	gradient_solid: bool,
 	table_from, table_step: f32,
 	table:    [TABLE_MOST]u32,
+	places_due: bool, // an attribute changed that the layout reads
 	has_page: bool,
 }
 
@@ -76,6 +77,7 @@ Memory :: struct {
 	selectors: [SELECTORS_MOST]css.Selector,
 	parts:     [PARTS_MOST]css.Part,
 	decls:     [DECLS_MOST]css.Decl,
+	restyled:  [2 * ((NODES_MOST + 63) / 64)]u64,
 	styles:    [STYLES_MOST]css.Style,
 	rares:     [RARES_MOST]css.Rare,
 	scopes:    [2048]css.Scope,
@@ -111,6 +113,7 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files) -> bool {
 			}
 		}
 	}
+	css.marks_open(&p.c, p.restyled[:])
 	p.d.nodes, p.d.attrs, p.d.bytes = p.nodes[:], p.attrs[:], p.text[:]
 	if html.compact_bytes(&p.d) > size_of(p.group) {
 		return false
@@ -131,6 +134,7 @@ load :: proc "contextless" (p: ^Page, data: []u8, charset := html.Charset.Unknow
 	p.mark_count, p.pointed = 0, {}
 	p.l.out_count = 0
 	p.scrolls = {}
+	p.c.is_made, p.places_due = false, false
 	html.parse(&p.parser, &p.d, data, charset)
 	p.has_page = true
 }
@@ -165,6 +169,7 @@ lay_again :: proc "contextless" (p: ^Page, top := Id(0)) {
 		html.compact(&p.d, ([^]u8)(&p.group)[:size_of(p.group)], nil if p.parser.over else &p.parser)
 	}
 	layout.page_lay(&p.l, top)
+	p.places_due = false
 	if p.parser.over { // or it can still name some
 		html.places_reuse(&p.d)
 	}

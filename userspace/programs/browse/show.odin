@@ -158,7 +158,13 @@ states_show :: proc "contextless" () {
 		return // that does it as well
 	}
 	kept := anchor_take()
-	if page.restyle(g_page, html.find(&g_page.d, g_top)) {
+	from := ipc.now_us()
+	changed := page.restyle(g_page, html.find(&g_page.d, g_top))
+	cost_note(.Changes, from)
+	if changed != .Nothing {
+		inlines_forget() // a drawing in the page can have other colors
+	}
+	if changed == .Places {
 		selection_clear()
 		if g_find.count > 0 {
 			find_all()
@@ -167,7 +173,7 @@ states_show :: proc "contextless" () {
 		g_scroll = page_clamp(g_scroll)
 		hints_move()
 	}
-	g_view_due = true
+	g_view_due |= changed != .Nothing
 }
 
 // Lays the page out again if there is something new for it, now and then. True if it did.

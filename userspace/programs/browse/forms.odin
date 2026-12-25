@@ -2,7 +2,6 @@ package browse
 
 import "base:intrinsics"
 import "lib:crypto/random"
-import "lib:css"
 import "lib:fmt"
 import "lib:html"
 import "lib:ipc"
@@ -518,8 +517,7 @@ focus_set :: proc "contextless" (node: html.Id, by_keys := false) {
 // Something was typed, or a checkbox pressed.
 @(private = "file")
 value_changed :: proc "contextless" (node: html.Id) {
-	ids := [1]html.Id{node}
-	g_states_due |= css.state_matters(&g_page.c, ids[:], {.Checked, .Placeholder_Shown})
+	g_states_due |= page.value_changed(g_page, node)
 }
 
 // The next control that takes the keyboard, or the one before.
@@ -637,7 +635,6 @@ control_press :: proc "contextless" (node: html.Id) {
 	case .Submit, .Image: form_send(html.form_of(d, node), node)
 	case .Reset:
 		focus_set(0)
-		g_states_due = true
 		form := html.form_of(d, node)
 		e := entry()
 		for &c in g_changes {
@@ -647,6 +644,7 @@ control_press :: proc "contextless" (node: html.Id) {
 					page_due(.Places)
 				}
 				c = {}
+				value_changed(one)
 			}
 		}
 	case .Button: note_set("That button only works with scripts, which there are none of here")

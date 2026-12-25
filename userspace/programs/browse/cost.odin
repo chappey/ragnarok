@@ -15,6 +15,7 @@ Work :: enum u8 {
 	Reading, // from its bytes to a tree
 	Sheets, // from their text to rules
 	Styles, // of all elements
+	Changes, // of those that a change can have an effect on, with their places if that is so
 	Places, // of all boxes and texts
 	Drawing, // of what is in sight
 }
@@ -49,7 +50,7 @@ put_costs :: proc "contextless" (w: ^Text_Writer) {
 	line: [160]u8
 	put(w, fmt.bprintf(line[:], "<h1>Memory and time</h1><p>This window can still get %i KiB of its %i.", memory_left() >> 10, MEMORY_BYTES >> 10))
 	put(w, "<p>The page that was here before:<p><table cellpadding=4><tr><th align=left>Work<th>Times<th>Last, ms<th>Longest, ms")
-	names := [Work]string{.Reading = "Reading HTML", .Sheets = "Reading sheets", .Styles = "Styles", .Places = "Places", .Drawing = "Drawing"}
+	names := [Work]string{.Reading = "Reading HTML", .Sheets = "Reading sheets", .Styles = "Styles", .Changes = "Changes", .Places = "Places", .Drawing = "Drawing"}
 	for c, work in g_costs {
 		put(w, fmt.bprintf(line[:], "<tr><td>%s<td align=right>%i<td align=right>%i.%i<td align=right>%i.%i", names[work], c.count,
 			c.last_us / 1000, c.last_us / 100 % 10, c.most_us / 1000, c.most_us / 100 % 10))

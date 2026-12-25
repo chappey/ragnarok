@@ -3,6 +3,7 @@ package page
 
 import "lib:css"
 import "lib:html"
+import "lib:layout"
 
 // What the pointer and the keyboard change about the looks. https://www.w3.org/TR/selectors-4/#useraction-pseudos
 
@@ -66,7 +67,7 @@ is_state :: proc "contextless" (user_ptr: rawptr, id: Id, state: css.State) -> b
 
 CHAIN_MOST :: 2 * html.DEPTH_MOST
 
-// Takes note of what is under the pointer. True if a sheet has something to say about the change: then call `restyle`.
+// Takes note of what is under the pointer. True if a sheet can have something to say about the change: then call `restyle`.
 point :: proc "contextless" (p: ^Page, to: Id, state: css.State) -> bool {
 	at := &p.hovered if state == .Hover else &p.pressed if state == .Active else &p.focus
 	from := html.find(&p.d, at^)
@@ -78,7 +79,7 @@ point :: proc "contextless" (p: ^Page, to: Id, state: css.State) -> bool {
 	count := 0
 	for pair in ([2][2]Id{{from, to}, {to, from}}) {
 		for id := pair[0]; id != 0 && count < len(changed); id = p.d.nodes[id].parent {
-			if is_in(p, pair[1], id) {
+			if is_in(p, pair[1], id) && (state != .Focus || id != pair[0]) { // :focus is about this one alone
 				break // and so is all around it
 			}
 			if p.d.nodes[id].kind == .Element {
@@ -91,16 +92,38 @@ point :: proc "contextless" (p: ^Page, to: Id, state: css.State) -> bool {
 	if state == .Focus {
 		states += {.Focus_Within, .Focus_Visible}
 	}
-	return css.state_matters(&p.c, changed[:count], states)
+	return css.states_changed(&p.c, changed[:count], states)
 }
 
-// The styles anew. The places are only found again if something about them changed: then it is true.
-restyle :: proc "contextless" (p: ^Page, top: Id) -> bool {
-	before := css.places_hash(&p.c)
-	css.styles_make(&p.c)
-	if css.places_hash(&p.c) == before {
-		return false
+// Something was typed into a control, or it was switched on or off. True as in `point`.
+value_changed :: proc "contextless" (p: ^Page, id: Id) -> bool {
+	ids := [1]Id{id}
+	return css.states_changed(&p.c, ids[:], {.Checked, .Placeholder_Shown})
+}
+
+// An attribute was set or removed. `before` is what it was, or "". True as in `point`.
+attr_changed :: proc "contextless" (p: ^Page, id: Id, name, before: string) -> bool {
+	is_read := true
+	switch name {
+	case "class", "id", "style", "lang", "href", "title": is_read = false
 	}
-	lay_again(p, top)
-	return true
+	if len(name) > 5 && (name[:5] == "data-" || name[:5] == "aria-") {
+		is_read = false
+	}
+	p.places_due |= is_read || p.c.shows_attrs
+	return css.attr_changed(&p.c, id, name, before) || p.places_due
+}
+
+// Shows what changed since the last time, with as little work as that takes. The places are only found again if
+// something about them is another one: then it is Places.
+restyle :: proc "contextless" (p: ^Page, top: Id) -> (changed: css.Changed) {
+	changed = css.styles_update(&p.c)
+	if changed == .Places || p.places_due {
+		lay_again(p, top)
+		return .Places
+	}
+	if changed == .Colors {
+		layout.ground_color(&p.l)
+	}
+	return
 }

@@ -246,6 +246,9 @@ Sheets :: struct {
 	asked_count:  int, // or more
 	buckets:      [BUCKETS]u32,
 	above:        Above, // while styles are made
+	marks:        Marks, // by marks_open: what has to be made again
+	has_letters:  bool, // some element has a ::first-letter
+	shows_attrs:  bool, // the text of some ::before or ::after has an attr()
 	d:            ^html.Document,
 	plain:        bool, // by the caller: what the elements say about their own looks does not count
 	is_visited:   Visited,
@@ -352,7 +355,7 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.zoom = zoom
 	c.used, c.selector_count, c.part_count, c.decl_count, c.style_count = 1, 1, 0, 0, 0
 	c.scope_count, c.custom_count, c.import_count, c.sheet_count = 1, 0, 0, 0
-	c.cut, c.is_made = false, false
+	c.cut, c.is_made, c.shows_attrs = false, false, false
 	c.layer, c.layer_count, c.layers[0], c.nest = 0, 1, {}, {}
 	c.item_name = {}
 	c.query, c.query_count, c.container_count, c.has_near = 0, 1, 1, false

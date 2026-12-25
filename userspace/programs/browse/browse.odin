@@ -622,8 +622,9 @@ node_press :: proc "contextless" (node: html.Id, new_tab: bool, front := false) 
 		link_go(node, new_tab, front)
 	case .Label:   control_press(labeled(node))
 	case .Summary:
+		was, _ := html.attr(&g_page.d, n.parent, "open")
 		html.attr_flip(&g_page.d, n.parent, "open")
-		page_now(.Styles)
+		g_states_due |= page.attr_changed(g_page, n.parent, "open", was)
 	case:          control_press(node)
 	}
 	g_view_due = true

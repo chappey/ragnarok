@@ -2,6 +2,7 @@ package tests
 
 import "core:fmt"
 import "core:reflect"
+import "core:strings"
 import "core:testing"
 import "lib:css"
 import "lib:draw"
@@ -262,4 +263,242 @@ page_keeps_sheets_for_another_window :: proc(t: ^testing.T) {
 		free_all(context.temp_allocator)
 	}
 	testing.expectf(t, kept > 100 && anew > 100, "%d and %d", kept, anew)
+}
+
+// -- Styles after a change --
+
+g_typed_in: map[html.Id]string // what controls hold, for both pages
+
+typed_value :: proc "contextless" (_: rawptr, node: html.Id) -> (value: string, ok: bool) {
+	context = {}
+	return g_typed_in[node]
+}
+
+compound_make :: proc(dice: ^Dice, b: ^strings.Builder, depth: int) {
+	tags := [?]string{"div", "p", "b", "i", "a", "li", "input", "span", "*"}
+	parts := [?]string {
+		".a", ".b", ".c", ".d", ".A", "#x", "#y", "[title]", "[title=u]", "[class~=a]", "[data-k^=v]", ":hover", ":hover", ":focus", ":active", ":focus-within",
+		":checked", ":disabled", ":enabled", ":placeholder-shown", ":lang(de)", ":first-child", ":nth-child(2n)", ":last-of-type", ":empty", ":link", ":root", ":focus-visible",
+	}
+	if roll(dice, 3) != 0 {
+		strings.write_string(b, tags[roll(dice, len(tags))])
+	} else {
+		strings.write_string(b, parts[roll(dice, 6)])
+	}
+	for _ in 0 ..< roll(dice, 3) {
+		if depth < 2 && roll(dice, 5) == 0 {
+			lists := [?]string{":is(", ":not(", ":has(", ":where("}
+			which := roll(dice, len(lists))
+			strings.write_string(b, lists[which])
+			if which == 2 {
+				joints := [?]string{"", "> ", "+ ", "~ "}
+				strings.write_string(b, joints[roll(dice, 4)])
+			}
+			selector_make(dice, b, depth + 1)
+			if roll(dice, 2) == 0 {
+				strings.write_string(b, ", ")
+				selector_make(dice, b, depth + 1)
+			}
+			strings.write_string(b, ")")
+		} else {
+			strings.write_string(b, parts[roll(dice, len(parts))])
+		}
+	}
+}
+
+selector_make :: proc(dice: ^Dice, b: ^strings.Builder, depth := 0) {
+	joints := [?]string{" ", " ", " > ", " + ", " ~ "}
+	compound_make(dice, b, depth)
+	for _ in 0 ..< roll(dice, 3) {
+		strings.write_string(b, joints[roll(dice, len(joints))])
+		compound_make(dice, b, depth)
+	}
+}
+
+style_sheet_make :: proc(dice: ^Dice, rules: int, only_colors, has_letters: bool) -> string {
+	looks := [?]string {
+		"color: red", "color: blue", "color: var(--v)", "border-color: green", "--v: blue", "--v: #123", "color: inherit", "text-decoration: underline",
+		// and in every other sheet also
+		"color: red", "color: var(--v)", "background: #ffe", "font-size: 1.5em", "font-size: 80%", "display: none", "display: block", "display: flex", "display: inline",
+		"--v: blue", "--v: 3px", "--w: var(--v)", "padding: var(--w, 1px)", "border: 1px solid", "border-color: green", "margin: 1rem", "width: 50%", "float: left", "position: relative; top: 3px",
+		"text-decoration: underline", "opacity: 0.5", "visibility: hidden", "color: inherit", "border-width: inherit", "transform: rotate(3deg)", "overflow: hidden; height: 20px",
+		"list-style: square", "counter-increment: n", "quotes: '<' '>'", "outline: 1px solid red", "box-shadow: 1px 1px red", "background-image: url(x.png)", "all-is: unknown", "line-height: 2",
+		"container-type: inline-size", "container: big / inline-size", "width: 10cqw", "font-weight: bold", "background: var(--v)", "border-left: 2px dashed var(--v)", "aspect-ratio: 2",
+	}
+	b := strings.builder_make(context.temp_allocator)
+	for _ in 0 ..< rules {
+		wraps := roll(dice, 12)
+		if wraps == 0 {
+			sizes := [?]string{"(width > 150px)", "(width > 9em)", "big (width > 5em)", "(width < 200px)"}
+			fmt.sbprintf(&b, "@container %s {{ ", sizes[roll(dice, len(sizes))])
+		}
+		selector_make(dice, &b)
+		switch roll(dice, 14) + 2 * int(only_colors) {
+		case 0: strings.write_string(&b, "::before { content: 'b' attr(title); ")
+		case 1: strings.write_string(&b, "::after { content: open-quote counter(n); ")
+		case 13: strings.write_string(&b, "::first-letter { " if has_letters else " { ")
+		case: strings.write_string(&b, " { ")
+		}
+		for _ in 0 ..= roll(dice, 3) {
+			strings.write_string(&b, looks[roll(dice, 8 if only_colors else len(looks))])
+			strings.write_string(&b, " !important; " if roll(dice, 12) == 0 else "; ")
+		}
+		strings.write_string(&b, "} }\n" if wraps == 0 else "}\n")
+	}
+	for extra in ([?]string {
+		"html { background: #eee } body:hover { background: red } html:focus-within { background: blue }\n",
+		"div { container-type: inline-size; font-size: 20px } div:hover { font-size: 15px } .a { container-type: normal !important }\n",
+		"p::first-letter, li::first-letter { font-size: 2em } b:hover, .b { color: red } p:hover, .d { color: green }\n",
+	}) {
+		if roll(dice, 5) == 0 {
+			strings.write_string(&b, extra)
+		}
+	}
+	if roll(dice, 6) == 0 {
+		strings.write_string(&b, ":root:hover, :root:focus-within { font-size: 20px }")
+	}
+	return strings.to_string(b)
+}
+
+tree_make :: proc(dice: ^Dice, elements: int) -> string {
+	tags := [?]string{"div", "p", "b", "i", "a href=q", "li", "input", "span", "input type=checkbox", "input placeholder=t", "ul", "table border=1 cellpadding=3><tr><td", "fieldset", "details open><summary>s</summary", "section"}
+	b := strings.builder_make(context.temp_allocator)
+	open: [dynamic]string
+	open.allocator = context.temp_allocator
+	for i in 0 ..< elements {
+		tag := tags[roll(dice, len(tags))]
+		fmt.sbprintf(&b, "<%s", tag)
+		if tag[len(tag) - 1] != 'y' || tag[0] != 'd' {
+			classes := [?]string{"a", "b", "c", "d", "a b", "b c d", "A"}
+			if roll(dice, 2) == 0 {
+				fmt.sbprintf(&b, " class='%s'", classes[roll(dice, len(classes))])
+			}
+			if roll(dice, 9) == 0 {
+				strings.write_string(&b, " title=u")
+			}
+		}
+		fmt.sbprintf(&b, ">")
+		if tag[:min(len(tag), 5)] == "input" {
+			continue
+		}
+		if roll(dice, 2) == 0 {
+			fmt.sbprintf(&b, "w%d ", i)
+		}
+		name, _, _ := strings.partition(tag, " ")
+		append(&open, name)
+		for len(open) > 0 && roll(dice, 5) < 2 {
+			fmt.sbprintf(&b, "</%s>", pop(&open))
+		}
+	}
+	return strings.to_string(b)
+}
+
+/*
+What `restyle` leaves after random changes has to be what all styles made anew are. One page only gets the changes, and
+another with the same tree and sheets makes everything from the start each time.
+*/
+@(test)
+page_restyles_as_if_anew :: proc(t: ^testing.T) {
+	a, b := page_new(), page_new()
+	defer free(a)
+	defer free(b)
+	defer delete(g_typed_in)
+	a.values, b.values = typed_value, typed_value
+	a.c.styles, a.c.rares = a.c.styles[:900], a.c.rares[:900] // what is replaced fills them soon
+	counts: [css.Changed]int
+	dice: Dice
+	for round in 0 ..< 160 {
+		text, sheet := tree_make(&dice, 10 + roll(&dice, 60)), style_sheet_make(&dice, 4 + roll(&dice, 50), round % 2 == 0, round % 4 > 1)
+		clear(&g_typed_in)
+		page_read(a, text, sheet)
+		page_read(b, text, sheet)
+		for step in 0 ..< 60 {
+			done := strings.builder_make(context.temp_allocator)
+			for _ in 0 ..= roll(&dice, 3) {
+				fmt.sbprintf(&done, "%s; ", change_make(&dice, a, b))
+			}
+			counts[page.restyle(a, 0)] += 1
+			page.lay(b)
+			if what := page_differs(a, b); what != "" {
+				testing.expectf(t, false, "round %d, step %d, after %s%s\n%s\n%s", round, step, strings.to_string(done), what, text, sheet)
+				return
+			}
+		}
+		free_all(context.temp_allocator)
+	}
+	testing.expectf(t, counts[.Nothing] > 100 && counts[.Colors] > 100 && counts[.Places] > 100, "%v", counts)
+}
+
+// Cases that chance does not find soon: a container whose `em` is another one while its size and what is right in it stay,
+// and more selectors about one change than are followed one by one.
+@(test)
+page_restyles_rare_cases :: proc(t: ^testing.T) {
+	a, b := page_new(), page_new()
+	defer free(a)
+	defer free(b)
+	many := strings.builder_make(context.temp_allocator)
+	for i in 0 ..< 40 {
+		fmt.sbprintf(&many, "div:hover .k%d {{ color: red }}\n", i)
+	}
+	sheets := [?]string {
+		"div { container-type: inline-size; width: 200px; font-size: 15px } div:hover { font-size: 30px } p { font-size: 16px } @container (width > 9em) { b { color: red } }",
+		strings.to_string(many),
+	}
+	for sheet in sheets {
+		text := "<div><p><b class='k39'>w</b></p></div>"
+		page_read(a, text, sheet)
+		page_read(b, text, sheet)
+		div := html.Id(0)
+		for id := html.ROOT; id != 0; id = html.following(&a.d, id) {
+			div = id if a.d.nodes[id].tag == .Div else div
+		}
+		for to in ([3]html.Id{div, 0, div}) {
+			testing.expect(t, page.point(a, to, .Hover))
+			b.pointed = a.pointed
+			testing.expect(t, page.restyle(a, 0) != .Nothing)
+			page.lay(b)
+			testing.expect_value(t, page_differs(a, b), "")
+		}
+	}
+}
+
+// One change to both pages. Only the first one is told.
+change_make :: proc(dice: ^Dice, a, b: ^page.Page) -> string {
+	id := html.Id(0)
+	for id == 0 || a.d.nodes[id].kind != .Element {
+		id = html.Id(2 + roll(dice, a.d.node_count - 2))
+	}
+	name := html.name_of(&a.d, id)
+	what := roll(dice, 12)
+	switch what {
+	case 0 ..= 4:
+		states := [?]css.State{.Hover, .Hover, .Hover, .Active, .Focus}
+		to := id if roll(dice, 6) != 0 else 0
+		page.point(a, to, states[what])
+		b.pointed = a.pointed
+		return fmt.tprintf("%v on %d %s", states[what], to, name)
+	case 5:
+		values := [?]string{"", "on", "text"}
+		if _, has := html.attr(&a.d, id, "type"); has || html.control_of(&a.d, id) != .None {
+			g_typed_in[id] = values[roll(dice, 3)]
+			page.value_changed(a, id)
+		}
+		return fmt.tprintf("typing in %d", id)
+	}
+	names := [?]string{"class", "class", "class", "class", "id", "title", "style", "lang", "disabled", "open", "type", "href", "data-k", "width", "border", "cellpadding", "placeholder", "bgcolor"}
+	values := [?]string{"a", "b", "a b", "c", "d A", "", "b c", "x", "y", "u", "color: blue; padding: 2px", "--v: 9px", "de", "vv", "checkbox", "30", "#ff0000", "display: none"}
+	attr := names[roll(dice, roll(dice, len(names)) + 1)] // mostly those that the layout does not read
+	value := values[roll(dice, len(values))]
+	before, _ := html.attr(&a.d, id, attr)
+	before = strings.clone(before, context.temp_allocator)
+	removes := roll(dice, 3) == 0
+	for p in ([2]^page.Page{a, b}) {
+		if removes {
+			html.attr_remove(&p.d, id, attr)
+		} else {
+			html.attr_set(&p.d, id, attr, value)
+		}
+	}
+	page.attr_changed(a, id, attr, before)
+	return fmt.tprintf("%s of %d %s from %q to %q", attr, id, name, before, "-" if removes else value)
 }

@@ -83,6 +83,7 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 	c.style_count = 1
 	c.rares[0], c.rare_count = {}, 1
 	c.root_size = 16 * c.zoom
+	c.has_letters = false
 	c.scopes[0] = {}
 	for &q in c.queries[:c.query_count] {
 		q.seen = 0
@@ -91,7 +92,8 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 		n := &d.nodes[id]
 		hidden := false
 		if n.kind == .Element {
-			n.user = style_make(c, id)
+			n.user = 0
+			style_make(c, id)
 			hidden = n.user == 0 || c.styles[n.user].word[.Display] == .None
 			if id == d.html && n.user != 0 {
 				c.root_size = c.styles[n.user].size
@@ -99,7 +101,9 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 		} else {
 			n.user = 0
 		}
-		if n.first != 0 && !hidden {
+		if hidden {
+			styles_drop(c, id)
+		} else if n.first != 0 {
 			above_note(c, id, true)
 			id = n.first
 			continue
@@ -113,6 +117,7 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 		id = d.nodes[id].next
 	}
 	c.made_count = c.style_count
+	marks_clear(c)
 }
 
 style_of :: #force_inline proc "contextless" (c: ^Sheets, id: Id) -> ^Style {
@@ -199,6 +204,7 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 	declarations_gather(c, id, matched, .None, made, id)
 	style_finish(c, made, above, id)
 	c.decl_count = decl_kept
+	n.user = made // it can be the container of its ::before
 	if pseudos - {.None} != {} && c.styles[made].word[.Display] != .None {
 		for pseudo in Pseudo.Before ..= Pseudo.First_Letter {
 			if pseudo not_in pseudos {
@@ -215,6 +221,7 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 			if pseudo == .First_Letter { // it is in a line or floats, whatever a sheet says
 				s.word[.Display] = .Inline if s.word[.Float] == .None else .Block
 				s.word[.Position] = .Static
+				c.has_letters = true
 				c.styles[made].letter = u8(one - made)
 				continue
 			}
@@ -989,6 +996,7 @@ quote_at :: proc "contextless" (c: ^Sheets, s: ^Style, depth: int, closes: bool)
 // https://www.w3.org/TR/css-values-5/#attr-notation
 @(private)
 attr_show :: proc "contextless" (c: ^Sheets, owner: Id, r: ^Reader, into: []u8) -> int {
+	c.shows_attrs = true
 	from := r.at
 	block_skip(r)
 	inner := Reader{c, from, max(r.at - 1, from)}
@@ -1017,31 +1025,4 @@ attr_show :: proc "contextless" (c: ^Sheets, owner: Id, r: ^Reader, into: []u8) 
 			return copy(into, text_of(c, t.text)) if t.kind == .String else 0
 		}
 	}
-}
-
-// A number that stays the same as long as no style changes in more than its colours.
-places_hash :: proc "contextless" (c: ^Sheets) -> (h: u64) {
-	h = u64(c.style_count) << 32 | u64(c.rare_count)
-	add :: #force_inline proc "contextless" (h: ^u64, words: []u32) {
-		for w in words {
-			h^ = (h^ ~ u64(w)) * 0x9E37_79B9_7F4A_7C15
-			h^ ~= h^ >> 29
-		}
-	}
-	#assert(size_of(Style) % 4 == 0 && size_of(Rare) % 4 == 0)
-	for &s in c.styles[:c.style_count] {
-		words := ([^]u32)(&s)[:size_of(Style) / 4]
-		from := int(offset_of(Style, color)) / 4
-		add(&h, words[:from])
-		add(&h, words[from + len(Colors):])
-		seen := u32(0) // what cannot be seen at all is not laid out
-		for color in s.color {
-			seen = seen << 1 | u32(color >> 24 != 0)
-		}
-		h = (h ~ u64(seen)) * 0x9E37_79B9_7F4A_7C15
-	}
-	for &r in c.rares[:c.rare_count] {
-		add(&h, ([^]u32)(&r)[:size_of(Rare) / 4])
-	}
-	return
 }
