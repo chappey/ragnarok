@@ -44,10 +44,11 @@ save_patch :: proc "contextless" (s: ^Save, offset: u64, data: []u8) -> bool {
 	return s.error == .None
 }
 
-save_keep :: proc "contextless" (s: ^Save) -> Fs_Error {
+// With modified it has that date, as the copy of a file should, and not that of now.
+save_keep :: proc "contextless" (s: ^Save, modified: i64 = 0) -> Fs_Error {
 	save_flush(s)
 	if s.error == .None {
-		s.error = fs_call(s.files, .Keep)
+		s.error = fs_call(s.files, .Keep, modified = modified)
 	} else {
 		save_forget(s)
 	}

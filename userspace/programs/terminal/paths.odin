@@ -206,6 +206,7 @@ Walk :: struct {
 	shown_count:  int,
 	is_directory: bool,
 	size:         u64,
+	modified:     i64, // once it is open to be read
 	// The folders on the way
 	levels:       [FOLDERS_DEEP_MOST]struct {
 		count, shown_count: int,
@@ -319,7 +320,7 @@ walk_open :: proc "contextless" (w: ^Walk) -> bool {
 		return error_write("A folder: ", walk_name(w), "\n")
 	}
 	c := path_open(&w.path) or_return
-	w.size = c.size
+	w.size, w.modified = c.size, c.modified
 	return true
 }
 

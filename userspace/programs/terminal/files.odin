@@ -75,12 +75,13 @@ save_flush :: proc "contextless" () {
 	g_save_error = ipc.fs_call(g_saver, .Write)
 }
 
-// Puts the file in its place, or forgets it if it is not to be kept or could not be written.
-save_end :: proc "contextless" (keep: bool) -> ipc.Fs_Error {
+// Puts the file in its place, or forgets it if it is not to be kept or could not be written. A copy has the date of what
+// it is of.
+save_end :: proc "contextless" (keep: bool, modified: i64 = 0) -> ipc.Fs_Error {
 	if keep && g_save_error == .None {
 		save_flush()
 	}
-	error := ipc.fs_call(g_saver, .Keep if keep && g_save_error == .None else .Forget)
+	error := ipc.fs_call(g_saver, .Keep if keep && g_save_error == .None else .Forget, modified = modified)
 	g_saving = false
 	return g_save_error if g_save_error != .None else error
 }
@@ -282,7 +283,7 @@ file_copy :: proc "contextless" (from: ^Walk, to: ^Path) -> bool {
 		offset += u64(len(data))
 		save_add(data) or_break
 	}
-	return check_status(save_end(good), path_text(to)) && good
+	return check_status(save_end(good, from.modified), path_text(to)) && good
 }
 
 command_rm :: proc "contextless" (args: []string) {

@@ -367,7 +367,7 @@ file_copy :: proc "contextless" (from: ^ipc.Files, source: string, to: ^ipc.File
 	if error := ipc.fs_call(from, .Open, source); error != .None {
 		return job_fail("Cannot read ", error, source)
 	}
-	size := from.channel.size
+	size, modified := from.channel.size, from.channel.modified
 	if error := ipc.fs_call(to, .Create, target); error != .None {
 		return job_fail("Cannot write ", error, target)
 	}
@@ -394,7 +394,7 @@ file_copy :: proc "contextless" (from: ^ipc.Files, source: string, to: ^ipc.File
 		ipc.fs_call(to, .Forget)
 		return job_fail("Cannot copy ", error, source) if error != .None else false
 	}
-	if error = ipc.fs_call(to, .Keep); error != .None {
+	if error = ipc.fs_call(to, .Keep, modified = modified); error != .None {
 		return job_fail("Cannot write ", error, target)
 	}
 	g_job.done += 1
@@ -437,7 +437,7 @@ tree_copy :: proc "contextless" (from: ^ipc.Files, source: string, to: ^ipc.File
 	if !(is_directory(from, source) or_return) {
 		return file_copy(from, source, to, target)
 	}
-	if error := ipc.fs_call(to, .Make_Directory, target); error != .None {
+	if error := ipc.fs_call(to, .Make_Directory, target, modified = from.channel.modified); error != .None {
 		return job_fail("Cannot make the folder ", error, target)
 	}
 	walk_start(from, source)
@@ -449,7 +449,7 @@ tree_copy :: proc "contextless" (from: ^ipc.Files, source: string, to: ^ipc.File
 			file_copy(from, entry.path, to, path_text(&path)) or_return
 			continue
 		}
-		if error := ipc.fs_call(to, .Make_Directory, path_text(&path)); error != .None {
+		if error := ipc.fs_call(to, .Make_Directory, path_text(&path), modified = entry.modified); error != .None {
 			return job_fail("Cannot make the folder ", error, path_text(&path))
 		}
 	}

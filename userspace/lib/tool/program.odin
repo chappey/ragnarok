@@ -405,8 +405,8 @@ save_patch :: proc "contextless" (offset: u64, data: []u8) {
 	save_check()
 }
 
-save_keep :: proc "contextless" () {
-	ipc.save_keep(&g_save)
+save_keep :: proc "contextless" (modified: i64 = 0) {
+	ipc.save_keep(&g_save, modified)
 	save_check()
 }
 

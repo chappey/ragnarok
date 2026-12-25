@@ -200,7 +200,7 @@ volume_call :: proc "contextless" (number: int, op: ipc.Fs_Op, path := "") -> ip
 			return .Broken
 		}
 	}
-	c.op, c.path_count = op, u32(copy(c.path[:], path))
+	c.op, c.path_count, c.modified = op, u32(copy(c.path[:], path)), 0
 	intrinsics.atomic_store(&c.turn, .Requested)
 	sys.event_raise(p.wake)
 	end := ipc.now_us() + CALL_US

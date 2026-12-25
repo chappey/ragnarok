@@ -129,11 +129,11 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 	case .Patch:
 		return patch_chunk(draft, c.offset, c.data.bytes[:min(c.count, ipc.FILE_BYTES)]) if draft != nil else .Not_Open
 	case .Keep, .Forget:
-		return finish(draft, op == .Keep) if draft != nil else .Not_Open
+		return finish(draft, op == .Keep, c.modified) if draft != nil else .Not_Open
 	case .Create:         return create(client, path)
 	case .Remove:         return remove(path)
 	case .Rename:         return rename(path, name)
-	case .Make_Directory: return make_directory(path)
+	case .Make_Directory: return make_directory(path, c.modified)
 	case .Move:           return move(path, name)
 	case .Write_At:       return write_at(path, c.offset, c.data.bytes[:min(c.count, ipc.FILE_BYTES)])
 	case .Truncate:       return truncate(path, c.offset)

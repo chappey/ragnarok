@@ -261,12 +261,12 @@ patch_chunk :: proc "contextless" (d: ^Draft, offset: u64, bytes: []u8) -> (erro
 
 // Ends a file: gives it its name, or forgets it.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#81-recommended-write-ordering
-finish :: proc "contextless" (d: ^Draft, keep: bool) -> ipc.Fs_Error {
+finish :: proc "contextless" (d: ^Draft, keep: bool, modified: i64 = 0) -> ipc.Fs_Error {
 	d.open = false
 	error := ipc.Fs_Error.Broken if keep else .None
 	may_have_name := false
 	if keep && !d.is_broken {
-		error = draft_name(d)
+		error = draft_name(d, modified)
 		may_have_name = error == .None || error == .Broken // if the disk failed then, its clusters stay taken
 	}
 	if !may_have_name && d.file.first != 0 && !clusters_free(d.file) {
@@ -276,7 +276,7 @@ finish :: proc "contextless" (d: ^Draft, keep: bool) -> ipc.Fs_Error {
 }
 
 // The directory is looked at anew, as other changes may have come between.
-draft_name :: proc "contextless" (d: ^Draft) -> ipc.Fs_Error {
+draft_name :: proc "contextless" (d: ^Draft, modified: i64) -> ipc.Fs_Error {
 	n := &g_new
 	if error := file_find(string(d.path[:d.path_count])); error != .None {
 		return error
@@ -288,7 +288,7 @@ draft_name :: proc "contextless" (d: ^Draft) -> ipc.Fs_Error {
 		}
 	}
 	// What the name leads to must be there before it, and so must the room for it.
-	return .None if caches_flush() && file_name(d.file) && (!n.exists || old_free()) else .Broken
+	return .None if caches_flush() && file_name(d.file, modified) && (!n.exists || old_free()) else .Broken
 }
 
 // -- The disk --
@@ -594,13 +594,14 @@ set_read :: proc "contextless" (p: Dir_Slot) -> (set: []u8, ok: bool) {
 }
 
 // Makes the first entries of a set with the name of the change.
-set_make :: proc "contextless" (attributes: u16) -> []u8 {
+set_make :: proc "contextless" (attributes: u16, modified: i64 = 0) -> []u8 {
 	set := g_set[:name_entries() * ENTRY_BYTES]
 	bytes_clear(set)
 	now, now_10ms := date()
+	then, then_10ms := date(modified)
 	(^File_Entry)(&set[0])^ = {
 		type = TYPE_FILE, attributes = attributes,
-		created = now, modified = now, accessed = now, created_10ms = now_10ms, modified_10ms = now_10ms,
+		created = now, modified = then, accessed = now, created_10ms = now_10ms, modified_10ms = then_10ms,
 		created_zone = UTC, modified_zone = UTC, accessed_zone = UTC,
 	}
 	set[ENTRY_BYTES] = TYPE_STREAM
@@ -665,7 +666,7 @@ set_remove :: proc "contextless" (p: Dir_Slot) -> bool {
 }
 
 // Gives the new file its name.
-file_name :: proc "contextless" (contents: File) -> bool {
+file_name :: proc "contextless" (contents: File, modified: i64) -> bool {
 	n := &g_new
 	set: []u8
 	if n.exists { // its name, and what else belongs to it, stay
@@ -673,27 +674,32 @@ file_name :: proc "contextless" (contents: File) -> bool {
 	} else {
 		set = set_make(0)
 	}
-	set_changed(set)
+	set_changed(set, modified)
 	set_contents(set, contents.first, contents.size)
 	return set_write(n.slot, set)
 }
 
-set_changed :: proc "contextless" (set: []u8) {
+set_changed :: proc "contextless" (set: []u8, modified: i64 = 0) {
 	file := (^File_Entry)(&set[0])
 	file.attributes |= ATTR_ARCHIVE
-	file.modified, file.modified_10ms = date()
+	file.modified, file.modified_10ms = date(modified)
 	file.modified_zone = UTC
-	file.accessed, file.accessed_zone = file.modified, UTC
+	file.accessed, _ = date()
+	file.accessed_zone = UTC
 }
 
-// The time in steps of two seconds, and the steps of 10 ms since then.
+// The time in steps of two seconds, and the steps of 10 ms since then. Without one, or one that has no place there, now.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#748-timestamp-fields
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#749-10msincrement-fields
-date :: proc "contextless" () -> (two_seconds: u32, tens: u8) {
-	d := time.date(ipc.now_unix())
+date :: proc "contextless" (unix: i64 = 0) -> (two_seconds: u32, tens: u8) {
+	is_now := unix < DATE_LEAST || unix > DATE_MOST
+	d := time.date(ipc.now_unix() if is_now else unix)
 	two_seconds = (d[0] - 1980) << 25 | d[1] << 21 | d[2] << 16 | d[3] << 11 | d[4] << 5 | d[5] / 2
-	return two_seconds, u8(d[5] % 2 * 100) + u8(ipc.now_us() % 1_000_000 / 10_000)
+	return two_seconds, u8(d[5] % 2 * 100) + (u8(ipc.now_us() % 1_000_000 / 10_000) if is_now else 0)
 }
+
+DATE_LEAST :: i64(315_532_800) // 1980-01-01 00:00:00
+DATE_MOST  :: i64(4_354_819_199) // 2107-12-31 23:59:59
 
 // False if no file may have that name.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#773-filename-field

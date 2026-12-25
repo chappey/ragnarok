@@ -127,7 +127,7 @@ entry_move :: proc "contextless" (old: Dir_Slot, old_name_end: int) -> ipc.Fs_Er
 	return change_end(.None if set_write(n.slot, set) && set_remove(old) else .Broken)
 }
 
-make_directory :: proc "contextless" (path: string) -> ipc.Fs_Error {
+make_directory :: proc "contextless" (path: string, modified: i64) -> ipc.Fs_Error {
 	n := &g_new
 	if draft_there(path) {
 		return .Busy
@@ -153,7 +153,7 @@ make_directory :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	if !cluster_clear(cluster) || !table_set(cluster, ENTRY_END) || !caches_flush() {
 		return change_end(.Broken)
 	}
-	set := set_make(ATTR_DIRECTORY)
+	set := set_make(ATTR_DIRECTORY, modified)
 	set_contents(set, cluster, u64(g_volume.cluster_bytes))
 	return change_end(.None if set_write(n.slot, set) else .Broken)
 }

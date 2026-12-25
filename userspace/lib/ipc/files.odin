@@ -69,7 +69,8 @@ Fs_Channel :: struct #align (4096) {
 	name_count:   u32, // in the response to Next, and for Rename
 	path:         [PATH_BYTES_MOST]u8,
 	name:         [NAME_BYTES_MOST]u8,
-	modified:     i64, // in the response to Open and Next: seconds since 1970 in UTC, or 0 if it is not known
+	// Seconds since 1970 in UTC. In the response to Open and Next 0 is not known; for Keep and Make_Directory it is now.
+	modified:     i64,
 	generation:   u64, // rises when something at or below what the client was given has changed, see fs_watch
 	watches:      b32, // by the client: it wants to be woken then
 	// What the last Open has found, and by which path. They outlive the service, for Reopen.
@@ -166,10 +167,10 @@ One request and its response. A service that ends meanwhile is started again, an
 what was open, so a Read or Next opens that once more and goes on, but only if it is still the same. If not, that is
 Not_Open, and never what an end looks like. Services 3.9
 */
-fs_call :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "") -> Fs_Error {
+fs_call :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "", modified: i64 = 0) -> Fs_Error {
 	c := f.channel
 	if c == nil || (op != .Read && op != .Next) {
-		return fs_call_once(f, op, path, name)
+		return fs_call_once(f, op, path, name, modified)
 	}
 	offset, count := c.offset, c.count // a service that ended in the middle may have written there
 	error := fs_call_once(f, op)
@@ -184,8 +185,8 @@ fs_call :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "") -> 
 }
 
 @(private)
-fs_call_once :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "") -> Fs_Error {
-	fs_begin(f, op, path, name) or_return
+fs_call_once :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "", modified: i64 = 0) -> Fs_Error {
+	fs_begin(f, op, path, name, modified) or_return
 	for fs_busy(f) {
 		sys.event_wait(g_start.wake)
 	}
@@ -323,7 +324,7 @@ fs_truncate :: proc "contextless" (f: ^Files, path: string, size: u64) -> Fs_Err
 }
 
 // The same for whoever cannot wait: fs_begin, and once fs_busy says no, fs_end.
-fs_begin :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "") -> Fs_Error {
+fs_begin :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "", modified: i64 = 0) -> Fs_Error {
 	c := f.channel
 	if c == nil {
 		return .Broken
@@ -333,6 +334,9 @@ fs_begin :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "") ->
 	}
 	c.op = op
 	c.path_count = u32(copy(c.path[:], path))
+	if op == .Keep || op == .Make_Directory {
+		c.modified = modified // or else what the last Open found would still be there
+	}
 	if op == .Rename {
 		c.name_count = u32(copy(c.name[:], name))
 	}
