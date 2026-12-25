@@ -61,9 +61,9 @@ bar_end :: proc "contextless" () {
 	if !b.is_on {
 		return
 	}
-	buffer: [32]u8
+	buffer: [fmt.SIZE_BYTES]u8
 	tool.put("] " if b.columns > 0 else "")
-	tool.put(size_text(buffer[:], b.done))
+	tool.put(fmt.size_text(buffer[:], b.done))
 	tool.put("\n")
 	b.is_on = false
 }
@@ -74,15 +74,4 @@ bar_break :: proc "contextless" () {
 		tool.put("\n")
 		g_bar.is_on = false
 	}
-}
-
-size_text :: proc "contextless" (buffer: []u8, bytes: u64) -> string {
-	if bytes < 1024 {
-		return fmt.bprintf(buffer, "%i bytes", bytes)
-	}
-	unit, name := u64(1024), "KiB"
-	if bytes >= 1 << 20 {
-		unit, name = 1 << 20, "MiB"
-	}
-	return fmt.bprintf(buffer, "%i.%i %s", bytes / unit, bytes % unit * 10 / unit, name)
 }

@@ -193,8 +193,9 @@ archive_draw :: proc "contextless" (area: ^draw.Rect) {
 		line := row
 		packed, size := archive_columns(&line)
 		if !entry.is_folder {
-			ui.number(&g_ui, packed, entry.packed_size, theme.MUTED_HI)
-			ui.number(&g_ui, size, entry.size, theme.MUTED_HI)
+			text: [fmt.SIZE_BYTES]u8
+			ui.label(&g_ui, packed, fmt.size_text(text[:], entry.packed_size), theme.MUTED_HI, .Right)
+			ui.label(&g_ui, size, fmt.size_text(text[:], entry.size), theme.MUTED_HI, .Right)
 			ui.label(&g_ui, line, entry.name)
 			continue
 		}
@@ -239,8 +240,7 @@ archive_status_draw :: proc "contextless" (r: draw.Rect) {
 	ui.phrase_add(&text, "/")
 	ui.phrase_number(&text, u64(g_archive_list.count))
 	ui.phrase_add(&text, " entries, ")
-	ui.phrase_number(&text, (g_archive_bytes + 1023) / 1024)
-	ui.phrase_add(&text, " KiB")
+	size_add(&text, g_archive_bytes)
 	ui.label_next(&g_ui, &rest, ui.phrase_text(&text), theme.MUTED_HI)
 	ui.label(&g_ui, rest, "  h back  q quit" if is_alone() else "  x unpack  h back", theme.MUTED_HI, .Right)
 }

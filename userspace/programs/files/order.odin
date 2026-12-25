@@ -139,25 +139,9 @@ sort_draw :: proc "contextless" () -> (sort: Sort, ok: bool) {
 
 // -- What tells about a file in words --
 
-// 1.4 MiB
 size_add :: proc "contextless" (p: ^ui.Phrase, bytes: u64) {
-	if bytes < 1024 {
-		ui.phrase_number(p, bytes)
-		ui.phrase_add(p, " byte" if bytes == 1 else " bytes")
-		return
-	}
-	@(static, rodata) units := [6]string{" KiB", " MiB", " GiB", " TiB", " PiB", " EiB"}
-	unit, i := u64(1024), 0
-	for i < len(units) - 1 && bytes / unit >= 1024 {
-		unit *= 1024
-		i += 1
-	}
-	ui.phrase_number(p, bytes / unit)
-	if bytes / unit < 100 {
-		ui.phrase_add(p, ".")
-		ui.phrase_number(p, bytes % unit / (unit / 32) * 10 / 32) // in this order it fits in 64 bits
-	}
-	ui.phrase_add(p, units[i])
+	text: [fmt.SIZE_BYTES]u8
+	ui.phrase_add(p, fmt.size_text(text[:], bytes))
 }
 
 kind_text :: proc "contextless" (name: string, is_folder: bool) -> string {

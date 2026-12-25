@@ -2,6 +2,7 @@ package inspect
 
 import "lib:app"
 import "lib:draw"
+import "lib:fmt"
 import "lib:ipc"
 import "lib:theme"
 import "lib:ui"
@@ -203,8 +204,8 @@ title_draw :: proc "contextless" (r: draw.Rect) -> (saves: bool) {
 	if g_format != .None {
 		ui.phrase_add(&text, format_name(g_format), ", ")
 	}
-	size: [32]u8
-	ui.phrase_add(&text, size_write(g_size, size[:]))
+	size: [fmt.SIZE_BYTES]u8
+	ui.phrase_add(&text, fmt.size_text(size[:], u64(g_size)))
 	if wide := ui.columns(c, len(ui.phrase_text(&text)) + 2); rest.w >= 2 * wide {
 		ui.label(c, draw.split_right(&rest, wide), ui.phrase_text(&text), theme.MUTED_HI, .Right)
 	}

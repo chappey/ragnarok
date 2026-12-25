@@ -2,6 +2,7 @@ package view
 
 import "lib:app"
 import "lib:draw"
+import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
 import "lib:theme"
@@ -182,8 +183,8 @@ info_make :: proc "contextless" () -> (r: draw.Rect) {
 	}
 	if file_look(); g_file.size > 0 {
 		p = {}
-		ui.phrase_number(&p, g_file.size / 1024 if g_file.size >= 1024 else g_file.size)
-		ui.phrase_add(&p, " KiB" if g_file.size >= 1024 else " bytes")
+		size: [fmt.SIZE_BYTES]u8
+		ui.phrase_add(&p, fmt.size_text(size[:], g_file.size))
 		line(&area, "File", &p)
 	}
 	if g_file.modified != 0 {

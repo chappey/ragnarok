@@ -2,7 +2,9 @@ package monitor
 
 import "lib:app"
 import "lib:draw"
+import "lib:fmt"
 import "lib:ipc"
+import "lib:sys"
 import "lib:theme"
 import "lib:ui"
 
@@ -270,21 +272,15 @@ percent_draw :: proc "contextless" (r: draw.Rect, label: string, percent: int, a
 
 @(private = "file")
 memory_text :: proc "contextless" () -> (text: ui.Phrase) {
-	ui.phrase_number(&text, g_pages_used / PAGES_PER_MIB)
-	ui.phrase_add(&text, " / ")
-	ui.phrase_number(&text, g_pages_all / PAGES_PER_MIB)
-	ui.phrase_add(&text, " MiB")
+	used, all: [fmt.SIZE_BYTES]u8
+	ui.phrase_add(&text, fmt.size_text(used[:], g_pages_used * sys.PAGE_BYTES), " / ", fmt.size_text(all[:], g_pages_all * sys.PAGE_BYTES))
 	return
 }
 
-// With tenths, as many programs have only a few.
 @(private = "file")
-mebibytes_text :: proc "contextless" (pages: u64) -> (text: ui.Phrase) {
-	tenths := pages * 10 / PAGES_PER_MIB
-	ui.phrase_number(&text, tenths / 10)
-	ui.phrase_add(&text, ".")
-	ui.phrase_number(&text, tenths % 10)
-	ui.phrase_add(&text, " MiB")
+pages_text :: proc "contextless" (pages: u64) -> (text: ui.Phrase) {
+	size: [fmt.SIZE_BYTES]u8
+	ui.phrase_add(&text, fmt.size_text(size[:], pages * sys.PAGE_BYTES))
 	return
 }
 
@@ -382,7 +378,7 @@ threads_draw :: proc "contextless" (r: draw.Rect) -> (again: bool) {
 			ui.label(&g_ui, c.state, states[thread.state], theme.OK if thread.state == .Running else theme.MUTED_HI)
 		}
 		if thread.memory.own != 0 { // a thread of the kernel has none of its own
-			own, shared := mebibytes_text(thread.memory.own), mebibytes_text(thread.memory.shared)
+			own, shared := pages_text(thread.memory.own), pages_text(thread.memory.shared)
 			ui.label(&g_ui, c.memory, ui.phrase_text(&own), theme.FG, .Right)
 			ui.label(&g_ui, c.shared, ui.phrase_text(&shared), theme.MUTED_HI, .Right)
 		}

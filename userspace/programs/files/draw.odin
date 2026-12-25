@@ -2,6 +2,7 @@ package files
 
 import "lib:app"
 import "lib:draw"
+import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
 import "lib:theme"
@@ -255,7 +256,8 @@ entry_draw :: proc "contextless" (row: draw.Rect, entry: ^Entry) {
 			ui.label(&g_ui, date, ui.phrase_text(&text), theme.MUTED_HI, .Right)
 		}
 		if !entry.is_folder {
-			ui.number(&g_ui, size, entry.size, theme.MUTED_HI)
+			text: [fmt.SIZE_BYTES]u8
+			ui.label(&g_ui, size, fmt.size_text(text[:], entry.size), theme.MUTED_HI, .Right)
 		}
 	}
 	if !entry.is_folder {

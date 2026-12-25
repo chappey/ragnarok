@@ -17,7 +17,6 @@ import "lib:keys"
 import "lib:ui"
 
 SECOND        :: 1_000_000
-PAGES_PER_MIB :: 256
 ENTRIES_MOST  :: max(ipc.THREADS_MOST, ipc.VECTORS_MOST)
 CORES_MOST    :: 64 // our choice: the others count only in the sum
 

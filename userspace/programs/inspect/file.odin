@@ -1,7 +1,6 @@
 package inspect
 
 import "lib:app"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
 
@@ -348,13 +347,4 @@ quit :: proc "contextless" (discard: bool) {
 		return
 	}
 	ipc.exit()
-}
-
-// Such as 1.5 MiB
-size_write :: proc "contextless" (size: int, buffer: []u8) -> string {
-	switch {
-	case size < 100_000: return fmt.bprintf(buffer, "%i bytes", size)
-	case size < 1 << 30: return fmt.bprintf(buffer, "%i.%i MiB", size >> 20, size * 10 >> 20 % 10)
-	}
-	return fmt.bprintf(buffer, "%i.%i GiB", size >> 30, size * 10 >> 30 % 10)
 }

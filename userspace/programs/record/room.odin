@@ -1,5 +1,6 @@
 package record
 
+import "lib:fmt"
 import "lib:ipc"
 import "lib:ui"
 
@@ -32,13 +33,8 @@ room_text :: proc "contextless" (now: u64) -> (text: ui.Phrase, warns: bool) {
 	}
 	span := now - min(now, g_frame[g_frame_first % FRAMES_MOST].at_us) if keeping() && g_frame_first < g_frame_end else 0
 	if span < 1_000_000 {
-		tenths := g_room.free * 10 / (1 << 20)
-		big := tenths >= 10240
-		tenths = tenths / 1024 if big else tenths
-		ui.phrase_number(&text, tenths / 10)
-		ui.phrase_add(&text, ".")
-		ui.phrase_number(&text, tenths % 10)
-		ui.phrase_add(&text, " GiB free" if big else " MiB free")
+		size: [fmt.SIZE_BYTES]u8
+		ui.phrase_add(&text, fmt.size_text(size[:], g_room.free), " free")
 		return
 	}
 	a_second := kept_bytes() * 1000 / (span / 1000) + (ipc.AUDIO_RATE * 2 if g_tap != nil else 0)

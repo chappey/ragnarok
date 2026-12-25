@@ -120,13 +120,8 @@ view_draw :: proc "contextless" () {
 	trim := -1
 	rows, click := ui.list(c, inside, &g_clips)
 	for place, i in ui.list_row(&rows) {
-		row, size := place, ui.Phrase{}
-		tenths := g_clip[i].size * 10 / (1 << 20)
-		ui.phrase_number(&size, tenths / 10)
-		ui.phrase_add(&size, ".")
-		ui.phrase_number(&size, tenths % 10)
-		ui.phrase_add(&size, " MiB")
-		ui.label(c, draw.split_right(&row, ui.columns(c, SIZE_COLUMNS)), ui.phrase_text(&size), theme.MUTED_HI, .Right)
+		row, size := place, [fmt.SIZE_BYTES]u8{}
+		ui.label(c, draw.split_right(&row, ui.columns(c, SIZE_COLUMNS)), fmt.size_text(size[:], u64(g_clip[i].size)), theme.MUTED_HI, .Right)
 		ui.label(c, row, name_text(&g_clip[i].name), theme.FG_HI if i == g_clips.picked else theme.FG)
 		if trims.w > 0 && ui.button(c, {trims.x, place.y, trims.w, place.h}, TRIM, color = theme.ACCENT) {
 			trim = i

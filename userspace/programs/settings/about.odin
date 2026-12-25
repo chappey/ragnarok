@@ -2,6 +2,7 @@ package settings
 
 import "lib:app"
 import "lib:draw"
+import "lib:fmt"
 import "lib:ipc"
 import "lib:machine"
 import "lib:sys"
@@ -10,8 +11,7 @@ import "lib:ui"
 
 // The system and the machine, from the same places as `splash` has it. What cannot be found out has no line. Services 68.2
 
-FACTS_MOST    :: 96 // our choice. More are left out
-PAGES_PER_MIB :: 1024 * 1024 / sys.PAGE_BYTES
+FACTS_MOST :: 96 // our choice. More are left out
 
 @(private="file")
 g_facts: [FACTS_MOST]struct {
@@ -50,6 +50,12 @@ count :: proc "contextless" (name: string, value: u64, unit: string) {
 }
 
 @(private="file")
+size :: proc "contextless" (name: string, bytes: u64, more := "") {
+	text: [fmt.SIZE_BYTES]u8
+	fact(name, fmt.size_text(text[:], bytes), more)
+}
+
+@(private="file")
 facts_find :: proc "contextless" () {
 	g_fact_count = 0
 	t, text := g_telemetry, ui.Phrase{}
@@ -80,12 +86,9 @@ facts_find :: proc "contextless" () {
 			fact("CPU", name)
 		}
 		count("Cores", u64(t.cores), "")
-		text = {}
-		ui.phrase_number(&text, (t.pages_all - min(t.pages_free, t.pages_all)) / PAGES_PER_MIB)
-		ui.phrase_add(&text, " of ")
-		ui.phrase_number(&text, t.pages_all / PAGES_PER_MIB)
-		ui.phrase_add(&text, " MiB used")
-		fact("Memory", ui.phrase_text(&text))
+		used, all: [fmt.SIZE_BYTES]u8
+		pages := t.pages_all - min(t.pages_free, t.pages_all)
+		fact("Memory", fmt.size_text(used[:], pages * sys.PAGE_BYTES), " of ", fmt.size_text(all[:], t.pages_all * sys.PAGE_BYTES))
 		title("Disks")
 		for &d, i in t.disks {
 			if d.block_size == 0 {
@@ -94,7 +97,7 @@ facts_find :: proc "contextless" () {
 			name: ui.Phrase
 			ui.phrase_add(&name, ipc.name_text(&d.name), " ")
 			ui.phrase_number(&name, u64(i))
-			count(ui.phrase_text(&name), d.blocks * u64(d.block_size) >> 20, " MiB")
+			size(ui.phrase_text(&name), d.blocks * u64(d.block_size))
 			health: [machine.HEALTH_BYTES]u8
 			if text := machine.disk_health(d.health, health[:]); text != "" {
 				fact("", text)
@@ -111,7 +114,7 @@ facts_find :: proc "contextless" () {
 			name: ui.Phrase
 			ui.phrase_number(&name, u64(i))
 			ui.phrase_add(&name, ":/")
-			count(ui.phrase_text(&name), p.blocks * u64(p.block_size) >> 20, " MiB" if p.writable else " MiB, only to read")
+			size(ui.phrase_text(&name), p.blocks * u64(p.block_size), "" if p.writable else ", only to read")
 			if p.doubt != .None {
 				fact("", ipc.partition_doubt_text(p.doubt))
 			}
