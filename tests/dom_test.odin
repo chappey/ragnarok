@@ -366,6 +366,15 @@ dom_changes_styles :: proc(t: ^testing.T) {
 	})
 }
 
+// What is gone was in front of others, which a rule in a :where() can be about.
+@(test)
+dom_restyles_after_what_is_gone :: proc(t: ^testing.T) {
+	all(t, {
+		{`var i = document.querySelector('i'), b = document.querySelector('b'), color = e => getComputedStyle(e).color; console.log(color(i), color(b)); document.querySelector('u').remove(); console.log(color(i), color(b))`,
+			"rgb(255, 0, 0) rgb(0, 0, 255);rgb(0, 0, 0) rgb(0, 0, 0);"},
+	}, `<!DOCTYPE html><style>i:where(u ~ i) { color: red } b:is(u + b) { color: blue }</style><p><u></u><b></b><i></i></p>`)
+}
+
 @(test)
 dom_sends_events :: proc(t: ^testing.T) {
 	all(t, {

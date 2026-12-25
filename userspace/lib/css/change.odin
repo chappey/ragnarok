@@ -395,6 +395,8 @@ can_ask :: proc "contextless" (c: ^Sheets, p: ^Part, what: ^Subject, depth: int)
 			for &inner in c.parts[s.first:][:s.count] {
 				if inner.kind < .Descendant {
 					can_ask(c, &inner, what, depth + 1) or_return
+				} else if what.order && (inner.kind == .Next || inner.kind == .Later) { // The one in front can be gone.
+					return false
 				}
 			}
 		}
