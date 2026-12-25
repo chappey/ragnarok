@@ -908,6 +908,16 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Padding_Block:  return p == of_length(.Padding_Top) || p == of_length(.Padding_Bottom)
 	case .Padding_Inline: return p == of_length(.Padding_Left) || p == of_length(.Padding_Right)
 	case .Inset:          return in_four(.Top, p)
+	case .Inset_Block:    return p == of_length(.Top) || p == of_length(.Bottom)
+	case .Inset_Inline:   return p == of_length(.Left) || p == of_length(.Right)
+	case .Border_Block:   return covers(.Border_Top, p) || covers(.Border_Bottom, p)
+	case .Border_Inline:  return covers(.Border_Left, p) || covers(.Border_Right, p)
+	case .Border_Block_Width:  return p == of_length(.Border_Top_Width) || p == of_length(.Border_Bottom_Width)
+	case .Border_Inline_Width: return p == of_length(.Border_Left_Width) || p == of_length(.Border_Right_Width)
+	case .Border_Block_Style:  return p == of_word(.Border_Top_Style) || p == of_word(.Border_Bottom_Style)
+	case .Border_Inline_Style: return p == of_word(.Border_Left_Style) || p == of_word(.Border_Right_Style)
+	case .Border_Block_Color:  return p == of_color(.Border_Top_Color) || p == of_color(.Border_Bottom_Color)
+	case .Border_Inline_Color: return p == of_color(.Border_Left_Color) || p == of_color(.Border_Right_Color)
 	case .Border:         return covers(.Border_Width, p) || covers(.Border_Style, p) || covers(.Border_Color, p)
 	case .Border_Top, .Border_Right, .Border_Bottom, .Border_Left:
 		side := Property(short) - Property(Short.Border_Top)
@@ -961,6 +971,13 @@ sides_put :: proc "contextless" (c: ^Sheets, first: Property, pieces: []Piece, s
 	return true
 }
 
+// One value for both ends, or one for each. https://www.w3.org/TR/css-logical-1/#inset-properties
+@(private)
+ends_put :: proc "contextless" (c: ^Sheets, start, end: Property, pieces: []Piece) -> bool {
+	n := len(pieces)
+	return n <= 2 && longhand_read(c, start, pieces[:1]) && longhand_read(c, end, pieces[n - 1:])
+}
+
 @(private)
 shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece) -> bool {
 	n := len(pieces)
@@ -973,10 +990,17 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 	case .Margin_Block:   return sides_put(c, of_length(.Margin_Top), pieces, 2, 2)
 	case .Padding:        return sides_put(c, of_length(.Padding_Top), pieces)
 	case .Padding_Block:  return sides_put(c, of_length(.Padding_Top), pieces, 2, 2)
-	case .Margin_Inline, .Padding_Inline: // left comes last
-		first := of_length(.Margin_Right if short == .Margin_Inline else .Padding_Right)
-		return n <= 2 && longhand_read(c, first + 2, pieces[:1]) && longhand_read(c, first, pieces[n - 1:])
+	case .Margin_Inline:  return ends_put(c, of_length(.Margin_Left), of_length(.Margin_Right), pieces)
+	case .Padding_Inline: return ends_put(c, of_length(.Padding_Left), of_length(.Padding_Right), pieces)
 	case .Inset:          return sides_put(c, of_length(.Top), pieces)
+	case .Inset_Block:    return ends_put(c, of_length(.Top), of_length(.Bottom), pieces)
+	case .Inset_Inline:   return ends_put(c, of_length(.Left), of_length(.Right), pieces)
+	case .Border_Block_Width:  return ends_put(c, of_length(.Border_Top_Width), of_length(.Border_Bottom_Width), pieces)
+	case .Border_Inline_Width: return ends_put(c, of_length(.Border_Left_Width), of_length(.Border_Right_Width), pieces)
+	case .Border_Block_Style:  return ends_put(c, of_word(.Border_Top_Style), of_word(.Border_Bottom_Style), pieces)
+	case .Border_Inline_Style: return ends_put(c, of_word(.Border_Left_Style), of_word(.Border_Right_Style), pieces)
+	case .Border_Block_Color:  return ends_put(c, of_color(.Border_Top_Color), of_color(.Border_Bottom_Color), pieces)
+	case .Border_Inline_Color: return ends_put(c, of_color(.Border_Left_Color), of_color(.Border_Right_Color), pieces)
 	case .Border_Width:   return sides_put(c, of_length(.Border_Top_Width), pieces)
 	case .Border_Style:   return sides_put(c, of_word(.Border_Top_Style), pieces)
 	case .Border_Color:   return sides_put(c, of_color(.Border_Top_Color), pieces)
@@ -1003,7 +1027,7 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 		}
 		put(c, of_word(.Vertical_Align), {kind = .Word, word = .Baseline})
 		return n == 1 && longhand_read(c, of_length(.Vertical_Shift), pieces)
-	case .Border, .Border_Top, .Border_Right, .Border_Bottom, .Border_Left:
+	case .Border, .Border_Top, .Border_Right, .Border_Bottom, .Border_Left, .Border_Block, .Border_Inline:
 		return border_read(c, short, pieces)
 	case .Background_Position: return position_put(c, pieces)
 	case .Outline:
@@ -1093,7 +1117,7 @@ border_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece) ->
 		}
 	}
 	for i in 0 ..< Property(4) {
-		if short != .Border && i != Property(short) - Property(Short.Border_Top) {
+		if !covers(short, of_length(.Border_Top_Width) + i) {
 			continue
 		}
 		put(c, of_length(.Border_Top_Width) + i, width)

@@ -226,6 +226,34 @@ css_calculates :: proc(t: ^testing.T) {
 	testing.expectf(t, abs(m[0]) < 1e-6 && abs(m[1] - 1) < 1e-6, "%v", m)
 }
 
+// Text runs from left to right. https://www.w3.org/TR/css-logical-1/#box
+@(test)
+css_knows_logical_sides :: proc(t: ^testing.T) {
+	for c in ([][2]string{
+		{"inset-block:1px 2px", "top:1px;bottom:2px"}, {"inset-inline:1px 2px", "left:1px;right:2px"}, {"inset-inline:3px", "left:3px;right:3px"},
+		{"max-block-size:9px;min-block-size:8px", "max-height:9px;min-height:8px"}, {"border-block:1px solid red", "border-top:1px solid red;border-bottom:1px solid red"},
+		{"border-inline:1px solid red", "border-left:1px solid red;border-right:1px solid red"},
+		{"border-style:solid;border-inline-width:1px 2px", "border-style:solid;border-left-width:1px;border-right-width:2px"},
+		{"border-block-style:solid dotted;border-block-color:red blue", "border-top:solid red;border-bottom:dotted blue"},
+		{"border-inline-style:solid dotted;border-inline-color:red blue", "border-left:solid red;border-right:dotted blue"},
+		{"border-inline-end-style:solid;border-inline-end-width:4px;border-inline-end-color:red", "border-right:4px solid red"},
+		{"border-block-start-style:solid;border-block-start-width:4px;border-block-start-color:red", "border-top:4px solid red"},
+		{"border-start-start-radius:1px;border-start-end-radius:2px;border-end-end-radius:3px;border-end-start-radius:4px", "border-radius:1px 2px 3px 4px"},
+		{"--w:7px;border-inline:var(--w) solid;inset-block:var(--w)", "border-left:7px solid;border-right:7px solid;top:7px;bottom:7px"},
+	}) {
+		looks: [2]css.Style
+		for text, i in c {
+			looks[i] = css_style(css_read(CSS_PAGE, strings.concatenate({"#two{", text, "}"}, context.temp_allocator)), "two")^
+			looks[i].scope = 0
+		}
+		testing.expectf(t, looks[0] == looks[1], "%s", c[0])
+	}
+	for text in ([]string{"inset-block:1px 2px 3px", "border-block-width:1%"}) {
+		looks := css_style(css_read(CSS_PAGE, strings.concatenate({"#two{border-style:solid;", text, "}"}, context.temp_allocator)), "two")
+		testing.expectf(t, looks.length[.Top].kind == .Auto && looks.length[.Border_Top_Width].px == 3, "%s", text)
+	}
+}
+
 // https://www.w3.org/TR/css-grid-1/#track-sizing
 @(test)
 css_reads_tracks :: proc(t: ^testing.T) {
