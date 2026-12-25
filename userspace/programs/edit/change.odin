@@ -8,7 +8,7 @@ import "lib:keys"
 // What is done with all that is selected. Each of these is one edit, however many selections there are.
 
 g_yanked: struct {
-	bytes: [TEXT_MOST]u8,
+	bytes: []u8, // grows with what is yanked
 	ends:  [RANGES_MOST]int, // of what each selection had
 	count: int, // of those
 }
@@ -57,8 +57,27 @@ put_since :: proc "contextless" (from: int) -> string {
 
 // -- Taking and putting --
 
-yank :: proc "contextless" () {
+// False if there is no memory for it, and then nothing may be deleted.
+yank :: proc "contextless" () -> bool {
 	y := &g_yanked
+	need := 0
+	for r in ranges() {
+		from, to := span(r)
+		need += to - from
+	}
+	if need > len(y.bytes) {
+		STEP :: 64 << 10 // our choice
+		size := (need + STEP - 1) / STEP * STEP
+		memory, error := ipc.memory_try(size)
+		if error != .None {
+			status_set("Not enough memory: what was yanked before is still there")
+			return false
+		}
+		if len(y.bytes) > 0 {
+			ipc.memory_free(raw_data(y.bytes), len(y.bytes))
+		}
+		y.bytes = memory[:size]
+	}
 	y.count = 0
 	at := 0
 	for r in ranges() {
@@ -69,6 +88,7 @@ yank :: proc "contextless" () {
 	}
 	@(static) text: [48]u8
 	status_set("Yanked" if y.count == 1 else fmt.bprintf(text[:], "Yanked %i selections", y.count))
+	return true
 }
 
 yanked :: proc "contextless" () -> Values {
@@ -149,8 +169,8 @@ paste :: proc "contextless" (all: Values, how: Paste, times: int) {
 }
 
 selections_delete :: proc "contextless" (yanks: bool) {
-	if yanks {
-		yank()
+	if yanks && !yank() {
+		return
 	}
 	g.group += 1
 	edit_begin()
@@ -165,8 +185,8 @@ selections_delete :: proc "contextless" (yanks: bool) {
 
 // Takes what is selected away, and types in its place. Whole lines stay a line, with its indentation.
 selections_change :: proc "contextless" (yanks: bool) {
-	if yanks {
-		yank()
+	if yanks && !yank() {
+		return
 	}
 	g.group += 1
 	edit_begin()

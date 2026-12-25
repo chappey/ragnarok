@@ -17,11 +17,14 @@ Rows :: struct {
 	row, column: int, // of the last cell
 }
 
-g_import: sheet.Import
-
 // An error if there is nothing to show, with a text about it.
 workbook_read :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64) -> (error: office.Error, text: string) {
-	m, b := &g_import, &d.flow
+	memory, failed := ipc.memory_try(size_of(sheet.Import))
+	if failed != .None {
+		return .Damaged, "There is not enough memory for it"
+	}
+	defer ipc.memory_free(memory, size_of(sheet.Import))
+	m, b := (^sheet.Import)(memory), &d.flow
 	error = sheet.import_open(m, size, file_read, files, {office_take, office_drop}, office_watch)
 	defer sheet.import_close(m)
 	if error != .None {

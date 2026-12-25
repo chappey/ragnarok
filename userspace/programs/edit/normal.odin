@@ -63,7 +63,7 @@ normal_key :: proc "contextless" (pressed: keys.Key, times: int) {
 	case 'o':     lines_open(above = false)
 	case 'O':     lines_open(above = true)
 	case 'y':
-		yank()
+		_ = yank()
 		g_mode = .Normal
 	case 'd':     selections_delete(yanks = true)
 	case 'c':     selections_change(yanks = true)

@@ -215,7 +215,7 @@ SHOT_SIZE  :: [2]int{320, 180} // our choice
 SHOT_BYTES :: 256 << 10 // more than one of that size takes
 
 @(private="file")
-g_shot: struct {
+g_shot: ^struct { // nil until the page about recording is open
 	encoder: image.Jpeg_Encoder,
 	decoder: image.Jpeg_Decoder,
 	from:    [SHOT_SIZE.x * SHOT_SIZE.y]u32,
@@ -251,7 +251,14 @@ capture_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	if area.w < SHOT_SIZE.x || area.h < SHOT_SIZE.y + ui.line_height(c) {
 		return
 	}
-	s := &g_shot
+	if g_shot == nil {
+		memory, error := ipc.memory_try(size_of(g_shot^))
+		if error != .None {
+			return
+		}
+		g_shot = (type_of(g_shot))(memory)
+	}
+	s := g_shot
 	if s.quality != o.quality || s.theme != theme.g_name {
 		s.quality, s.theme, s.count = o.quality, theme.g_name, 0
 		whole := c.surface

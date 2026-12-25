@@ -68,8 +68,6 @@ g_held: [HELD_MOST]Held
 @(private = "file")
 g_held_count: int
 @(private = "file")
-g_word: office.Document
-@(private = "file")
 g_places: [PLACES_MOST]Spot
 @(private = "file")
 g_place_count: int
@@ -110,7 +108,12 @@ office_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64, n
 
 @(private = "file")
 word_read :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64) -> (error: office.Error, text: string) {
-	w, b := &g_word, &d.flow
+	memory, failed := ipc.memory_try(size_of(office.Document))
+	if failed != .None {
+		return .Damaged, "There is not enough memory for it"
+	}
+	defer ipc.memory_free(memory, size_of(office.Document))
+	w, b := (^office.Document)(memory), &d.flow
 	error = office.document_open(w, size, file_read, files, {office_take, office_drop}, office_watch)
 	defer office.document_close(w)
 	if error != .None {

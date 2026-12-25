@@ -27,7 +27,7 @@ g_watch: struct { // of the workbook that is read
 	since_us: u64, // 0: there is none
 	is_shown: bool, // the window says so
 }
-g_import: sheet.Import
+g_import: ^sheet.Import // nil until the first workbook is opened
 g_compares: bool // what the file says that formulas come to waits for our results
 g_parts: ui.List // the sheets of g_book
 g_book: struct { // the one that is chosen from
@@ -57,7 +57,14 @@ workbook_load :: proc "contextless" (files: ^ipc.Files, name: ui.Field, is_singl
 	@(static) said: ui.Phrase
 	said = {}
 	name := name
-	m := &g_import
+	if g_import == nil {
+		memory := memory_take(size_of(sheet.Import))
+		if memory == nil {
+			return "Not opened: there is not enough memory"
+		}
+		g_import = (^sheet.Import)(raw_data(memory))
+	}
+	m := g_import
 	defer if !g_compares {
 		sheet.import_close(m)
 	}
@@ -185,9 +192,9 @@ workbook_compare :: proc "contextless" () {
 	}
 	g_compares = false
 	if !sheet.is_modified(&g_sheet) {
-		sheet.kept_compare(&g_import, &g_sheet)
+		sheet.kept_compare(g_import, &g_sheet)
 	}
-	sheet.import_close(&g_import)
+	sheet.import_close(g_import)
 	if g_import.losses.differs == 0 {
 		return
 	}
@@ -200,7 +207,7 @@ workbook_compare :: proc "contextless" () {
 workbook_forget :: proc "contextless" () {
 	if g_compares {
 		g_compares = false
-		sheet.import_close(&g_import)
+		sheet.import_close(g_import)
 	}
 	g_report.count = 0
 }
@@ -295,7 +302,7 @@ report_cell :: proc "contextless" (at: calc.Cell, tab: u8) {
 @(private="file")
 report_make :: proc "contextless" () {
 	g_report.count = 0
-	m := &g_import
+	m := g_import
 	l := &m.losses
 	if l.renamed > 0 {
 		report_add("The sheet ", m.sheets[l.renamed_first].name, " is called ", sheet.tab_name(&g_sheet.tabs[l.renamed_first if m.is_whole else 0]), " here, as that name cannot be one")
