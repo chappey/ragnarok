@@ -246,9 +246,9 @@ next :: proc "contextless" (l: ^Lexer) {
 name_read :: proc "contextless" (l: ^Lexer) {
 	start := l.start // with the # of a private name
 	name_skip(l)
-	s: ^String
+	atom: ^String
 	if peek(l) != '\\' {
-		s = string_new(l.vm, l.source[start:l.at])
+		atom = atom_new(l.vm, l.source[start:l.at])
 	} else {
 		b := builder(l.vm)
 		put_text(&b, l.source[start:l.at])
@@ -276,10 +276,9 @@ name_read :: proc "contextless" (l: ^Lexer) {
 			put_rune(&b, r)
 		}
 		if v, ok := builder_done(&b); ok {
-			s = as_string(v)
+			atom = string_atom(l.vm, as_string(v))
 		}
 	}
-	atom := string_atom(l.vm, s) if s != nil else nil
 	if atom == nil {
 		lexer_fail(l, "")
 		return
@@ -393,10 +392,7 @@ string_read :: proc "contextless" (l: ^Lexer, quote: u8) {
 		l.at += 1
 	}
 	if peek(l) == quote {
-		s := string_new(l.vm, l.source[from:l.at])
-		if s != nil {
-			s = string_atom(l.vm, s) // most are used as keys, or more than once
-		}
+		s := atom_new(l.vm, l.source[from:l.at]) // most are used as keys, or more than once
 		if s == nil {
 			lexer_fail(l, "")
 			return

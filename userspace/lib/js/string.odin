@@ -400,6 +400,25 @@ string_atom :: proc "contextless" (vm: ^VM, s: ^String) -> ^String {
 	}
 }
 
+// The atom of a text of a script. Most were there before, so a string is only made if there is none.
+@(private)
+atom_new :: proc "contextless" (vm: ^VM, text: string) -> ^String {
+	if is_ascii(text) && vm.atom_capacity > 0 {
+		s := String{data = raw_data(text), length = u32(len(text))}
+		hash := string_hash(&s)
+		mask := vm.atom_capacity - 1
+		for at := hash & mask; vm.atoms[at] != nil; at = (at + 1) & mask {
+			found := vm.atoms[at]
+			if uintptr(found) != ATOM_DELETED && found.hash == hash && found.length == s.length && units_equal(found, 0, &s) {
+				vm.fuel -= i64(s.length >> 4)
+				return found
+			}
+		}
+	}
+	s := string_new(vm, text)
+	return string_atom(vm, s) if s != nil else nil
+}
+
 @(private="file")
 atoms_grow :: proc "contextless" (vm: ^VM) -> bool {
 	live := u32(0)
