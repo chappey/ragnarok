@@ -133,6 +133,7 @@ telemetry_fill :: proc "contextless" () {
 				blocks     = p.last_block - p.first_block + 1,
 				serial     = p.disk.generation,
 				writable   = b32(block.is_writable(p)),
+				doubt      = ipc.Partition_Doubt(p.doubt),
 			}
 		}
 		intrinsics.volatile_store(&row, now)
@@ -147,4 +148,5 @@ name_of :: proc "contextless" (text: string) -> (name: ipc.Name) {
 	return
 }
 #assert(int(max(thread.State)) == int(max(ipc.Thread_State)) && ipc.DISKS_MOST == block.DISKS_MOST)
+#assert(int(max(block.Partition_Doubt)) == int(max(ipc.Partition_Doubt)))
 #assert(ipc.PINS_MOST == hda.PINS_MOST && ipc.PORTS_MOST == usb.DEVICES_MOST && int(max(usb.Kind)) == int(max(ipc.Port_Kind)))

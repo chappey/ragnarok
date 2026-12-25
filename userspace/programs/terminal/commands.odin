@@ -463,6 +463,9 @@ command_parts :: proc "contextless" (_: []string) {
 		at := 0
 		name, _ := ipc.word_next(p.name[:], &at)
 		out_text(transmute([]u8)name)
+		if p.doubt != .None {
+			out_puts("  (", ipc.partition_doubt_text(p.doubt), ")")
+		}
 		out_putc('\n')
 	}
 }

@@ -95,7 +95,7 @@ read :: proc "contextless" (disk: Disk, lba: u64, count: u32, buf: rawptr) -> bo
 }
 
 // The type of partition that is ours. This decides what may be written to, but for the one that we started from,
-// where init can ask to put a new system.
+// where init can ask to put a new system. Where the table leaves a doubt, nothing is. Drivers 5.6
 OUR_TYPE :: uefi.GUID{0x211EF76E, 0x3128, 0x47EE, {0x8C, 0x92, 0x6C, 0xD7, 0x2A, 0x22, 0x21, 0x31}}
 
 // The partition that the machine started from, or zeroes if it is not known.
@@ -108,7 +108,7 @@ is_writable :: proc "contextless" (p: Partition, system := false) -> bool {
 
 @(private)
 is_ours :: proc "contextless" (p: Partition, system: bool) -> bool {
-	return p.type_guid == OUR_TYPE || (system && g_system != {} && p.guid == g_system)
+	return p.doubt == .None && (p.type_guid == OUR_TYPE || (system && g_system != {} && p.guid == g_system))
 }
 
 // Writes to the partition with that number, if it is still `p` and ours; `first` counts from its start.

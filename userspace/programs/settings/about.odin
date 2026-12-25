@@ -94,6 +94,9 @@ facts_find :: proc "contextless" () {
 			ui.phrase_number(&name, u64(i))
 			ui.phrase_add(&name, ":/")
 			count(ui.phrase_text(&name), p.blocks * u64(p.block_size) >> 20, " MiB" if p.writable else " MiB, only to read")
+			if p.doubt != .None {
+				fact("", ipc.partition_doubt_text(p.doubt))
+			}
 		}
 	}
 	screen, d := ipc.g_start.screen, ipc.desktop_read(g_desktop)

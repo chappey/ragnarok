@@ -400,6 +400,23 @@ Disk_Info :: struct {
 	blocks:     u64,
 }
 
+// Why a partition is never written, whatever its type is. Drivers 5.6
+Partition_Doubt :: enum u32 {
+	None,
+	Backup, // only the copy of the table at the end of the disk says that it is there
+	Overlap, // another one has some of the same blocks
+}
+
+// Why something is only read that could else be written; empty without a doubt.
+partition_doubt_text :: proc "contextless" (doubt: Partition_Doubt) -> string {
+	switch doubt {
+	case .None:
+	case .Backup:  return "the partition table is damaged"
+	case .Overlap: return "it overlaps another partition"
+	}
+	return ""
+}
+
 Partition_Info :: struct {
 	name:       [36]u8,
 	disk:       u32,
@@ -407,5 +424,6 @@ Partition_Info :: struct {
 	first:      u64,
 	blocks:     u64,
 	serial:     u32, // another one means another partition
-	writable:   b32, // it is of our own type
+	writable:   b32, // it is of our own type, and there is no doubt
+	doubt:      Partition_Doubt,
 }

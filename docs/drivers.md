@@ -53,10 +53,11 @@ Split into three decoupled layers; data flows down this table, and controller ca
 ## 5 Partitions
 
 - **5.1 Discovery:** `block` parses the GPT once when a disk registers. Partition numbers stay stable until the disk is removed.
-- **5.2 Validation:** A GPT header and entry array are accepted only if signature, entry sizes, and both CRC-32 checksums match. If the primary GPT fails, the backup GPT at the end of the disk is tried.
+- **5.2 Validation:** A GPT header and entry array are accepted only if signature, entry sizes, and both CRC-32 checksums match. If the primary GPT fails, the backup GPT at the end of the disk is tried, and only for reading (5.6).
 - **5.3 Bounds:** Any partition extending outside the disk or outside the GPT usable LBA range is ignored.
 - **5.4 Read-only parsing:** `block` never writes to disk to repair a damaged GPT copy.
 - **5.5 Removal safety:** Callers hold generational `Disk` handles (Foundations 4.1). Stale handles fail immediately, and a disk's memory is not reclaimed until its last active I/O returns.
+- **5.6 Doubts:** Partitions that only the backup table names, and all that share blocks with another one (also with one that 5.3 ignores), are never written, whatever their type is (13.1): another system may have given the disk a new table and forgotten the backup, and a write to one of two that overlap changes the other. `parts`, `settings` and the report of the machine say so. *(Trade-off: a disk of ours whose first table is damaged can only be read until something repairs it. Where there is still a protective MBR, the firmware of QEMU does so before we start; where there is none, nobody knows what the disk is now.)*
 
 ## 6 USB Mass Storage
 

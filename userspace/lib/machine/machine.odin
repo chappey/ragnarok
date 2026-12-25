@@ -72,7 +72,8 @@ report :: proc "contextless" (m: ^ipc.Telemetry, into: []u8) -> string {
 		line(&t, "  %i  %s, %i MiB\n", i, ipc.name_text(&d.name), d.blocks / 1024 * u64(d.block_size) / 1024)
 		for &p, number in m.partitions {
 			if p.block_size != 0 && int(p.disk) == i {
-				line(&t, "     %i:/  %i MiB, %s\n", number, p.blocks / 1024 * u64(p.block_size) / 1024, "can be written" if p.writable else "only read")
+				line(&t, "     %i:/  %i MiB, %s%s%s\n", number, p.blocks / 1024 * u64(p.block_size) / 1024, "can be written" if p.writable else "only read",
+				     "" if p.doubt == .None else ": ", ipc.partition_doubt_text(p.doubt))
 			}
 		}
 	}

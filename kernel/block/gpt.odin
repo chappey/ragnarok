@@ -20,6 +20,13 @@ GPT_ENTRIES_MOST :: 1024 // our choice; partitioning tools make 128
 @(private)
 GPT_NAME_UNITS :: 36
 
+// Drivers 5.6. The numbers are those of ipc.Partition_Doubt.
+Partition_Doubt :: enum u32 {
+	None,
+	Backup,
+	Overlap,
+}
+
 Partition :: struct {
 	disk:        Disk, // the zero one while the row is free
 	block_size:  u32, // of the disk
@@ -27,6 +34,7 @@ Partition :: struct {
 	guid:        uefi.GUID, // its own
 	first_block: u64,
 	last_block:  u64, // inclusive
+	doubt:       Partition_Doubt,
 	name:        [GPT_NAME_UNITS]u8, // ASCII, ends early at a 0
 }
 
@@ -65,7 +73,10 @@ partitions_add :: proc "contextless" (disk: Disk) {
 	found, skipped, ok := table_read(disk, dev, 1)
 	if !ok {
 		found, skipped, ok = table_read(disk, dev, dev.total_blocks - 1)
-		log.line("WARN" if ok else "INFO", "GPT: bad first table, using the backup" if ok else "GPT: a disk has no usable table")
+		for &p in g_found[:found] {
+			p.doubt = p.doubt if p.doubt != .None else .Backup
+		}
+		log.line("WARN" if ok else "INFO", "GPT: bad first table, using the backup only to read" if ok else "GPT: a disk has no usable table")
 	}
 	if skipped > 0 {
 		log.line("WARN", "GPT: skipped a partition outside its usable range")
@@ -85,6 +96,19 @@ partitions_add :: proc "contextless" (disk: Disk) {
 	if added < found {
 		log.line("WARN", "GPT: no room for all partitions")
 	}
+}
+
+// Marks those that share blocks with another one: a write to the one would change the other. Drivers 5.6
+@(private)
+doubts_find :: proc "contextless" (partitions: []Partition) -> (any: bool) {
+	for &p, i in partitions {
+		for &other in partitions[i + 1:] {
+			if p.first_block <= other.last_block && other.first_block <= p.last_block {
+				p.doubt, other.doubt, any = .Overlap, .Overlap, true
+			}
+		}
+	}
+	return
 }
 
 // Under g_lock.
@@ -128,15 +152,26 @@ table_read :: proc "contextless" (disk: Disk, dev: Device, lba: u64) -> (found, 
 			// Drivers 5.3
 			if p.first_block < h.first_usable || p.last_block > h.last_usable || p.first_block > p.last_block {
 				skipped += 1
-				continue
+			} else {
+				p.disk, p.block_size = disk, dev.block_size
 			}
-			p.disk, p.block_size = disk, dev.block_size
 			g_found[found] = p // no more than entries, which are at most GPT_ENTRIES_MOST
 			found += 1
 		}
 	}
 	if ~crc != h.entries_crc {
 		return 0, 0, false
+	}
+	if doubts_find(g_found[:found]) { // also with those that are skipped
+		log.line("WARN", "GPT: partitions overlap, and those are only read")
+	}
+	all := found
+	found = 0
+	for p in g_found[:all] {
+		if p.disk != {} {
+			g_found[found] = p
+			found += 1
+		}
 	}
 	return found, skipped, true
 }
