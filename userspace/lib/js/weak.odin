@@ -122,31 +122,52 @@ registry_unregister :: proc "contextless" (vm: ^VM, this: Value, args: []Value) 
 	return bool_value(r.count < before), burn(vm, int(before))
 }
 
-// Calls the function of each registry for what is gone. Such a function can do everything to the registry, so nothing of it
-// is remembered over a call.
+// The collector does this too, so it must not allocate.
+@(private)
+registry_queue :: proc "contextless" (vm: ^VM, r: ^Finalization_Registry) {
+	if r.is_queued {
+		return
+	}
+	r.is_queued = true
+	if vm.registries == nil {
+		vm.registries = r
+	} else {
+		vm.registries_last.later = r
+	}
+	vm.registries_last = r
+}
+
+// Calls the function of the first registry that waits, for what is gone. Such a function can do everything to the registry,
+// so nothing of it is remembered over a call.
 // https://262.ecma-international.org/12.0/#sec-cleanup-finalization-registry
 @(private)
 registries_run :: proc "contextless" (vm: ^VM) -> bool {
 	r := vm.registries
+	if r == nil {
+		return true
+	}
 	vm.registries, r.later, r.is_queued = r.later, nil, false
 	keep(vm, object_value(r))
+	left := 0 // Those that a collection finds from here on are queued by it.
+	for cell in r.cells[:r.count] {
+		left += int(cell.target == HOLE)
+	}
+	vm.fuel -= i64(r.count >> 3)
 	mark := vm.temps_count
-	for i := u32(0); i < r.count; {
+	for i := u32(0); i < r.count && left > 0; {
 		vm.temps_count = mark
 		burn(vm, 1) or_return
 		if r.cells[i].target != HOLE {
 			i += 1
 			continue
 		}
+		left -= 1
 		held := keep(vm, r.cells[i].held)
 		r.count -= 1
 		r.cells[i] = r.cells[r.count]
 		vm.job_count += 1
 		if _, ok := call(vm, r.cleanup, UNDEFINED, held); !ok {
-			if !r.is_queued { // for what is left
-				r.is_queued = true
-				r.later, vm.registries = vm.registries, r
-			}
+			registry_queue(vm, r) // for what is left
 			return false
 		}
 	}

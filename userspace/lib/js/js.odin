@@ -148,7 +148,8 @@ VM :: struct {
 	ready:            u32, // entries of a WeakMap whose key was just marked, as `entry_index` counts
 	weak:             ^Weak, // what was marked that refers to something without keeping it
 	job_count:        u32, // which job runs, for WeakRef
-	registries:       ^Finalization_Registry, // that have to call their functions
+	registries:       ^Finalization_Registry, // that have to call their functions, the first one
+	registries_last:  ^Finalization_Registry, // the same, only there if that is
 	used:             u32, // granules that were in use after the last collection
 	collections:      u32,
 	compiling:        int,

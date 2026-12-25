@@ -453,9 +453,22 @@ promise_race :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 @(private)
 jobs_run :: proc "contextless" (vm: ^VM) -> bool {
 	mark := vm.temps_count
-	for vm.jobs_done < vm.jobs.count || vm.registries != nil {
+	cleanups := -1
+	for {
 		vm.temps_count = mark
 		if vm.jobs_done == vm.jobs.count {
+			// Only what was gone by now. Their functions can lead to more that is gone, again and again, and that waits for
+			// the next time, or the page would.
+			if cleanups < 0 {
+				cleanups = 0
+				for r := vm.registries; r != nil; r = r.later {
+					cleanups += 1
+				}
+			}
+			if cleanups == 0 {
+				break
+			}
+			cleanups -= 1
 			registries_run(vm) or_return
 			continue
 		}

@@ -455,9 +455,8 @@ weak_clear :: proc "contextless" (vm: ^VM) {
 				}
 				has_lost |= cell.target == HOLE
 			}
-			if has_lost && !r.is_queued {
-				r.is_queued = true
-				r.later, vm.registries = vm.registries, r
+			if has_lost {
+				registry_queue(vm, r)
 			}
 		}
 	}

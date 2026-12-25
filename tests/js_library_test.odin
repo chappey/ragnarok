@@ -116,20 +116,41 @@ js_weak_ref :: proc(t: ^testing.T) {
 	testing.expect_value(t, run("console.log(lost.deref())"), "undefined;")
 }
 
+// When a collection comes is up to the VM, so this only counts on what has to be so whenever it does.
 @(test)
 js_finalization :: proc(t: ^testing.T) {
 	testing.expect(t, js.vm_init(&vm, memory[:], 1))
-	run("var r = new FinalizationRegistry(held => { console.log(held); r.register({}, 'again') }), o = {}, token = {}; r.register(o, 'o', token); r.register({}, 'a'); r.register({}, 'b', token); r.register({}, 'c')")
+	run("var r = new FinalizationRegistry(held => console.log(held)), o = {}, a = {}, b = {}, c = {}, token = {}; r.register(o, 'o', token); r.register(a, 'a'); r.register(b, 'b', token); r.register(c, 'c')")
 	testing.expect_value(t, run("console.log(r.unregister(token), r.unregister(token))"), "true false;")
+	printed := run("a = null; c = null; o = null; b = null")
 	js.vm_gc(&vm)
-	testing.expect_value(t, run("o = null"), "a;c;")
+	testing.expect_value(t, strings.concatenate({printed, run("")}, context.temp_allocator), "a;c;")
+
+	// One that throws leaves the rest for the next time.
+	errors: [dynamic; 8]string
+	error_note :: proc(errors: ^[dynamic; 8]string, text: string) {
+		if text != "" {
+			append(errors, text)
+		}
+	}
+	error_note(&errors, run("r = new FinalizationRegistry(held => { throw held }); r.register({}, 'x'); r.register({}, 'y')"))
 	js.vm_gc(&vm)
-	testing.expect_value(t, run(""), "again;again;")
-	run("r = new FinalizationRegistry(held => { throw held }); r.register({}, 'x'); r.register({}, 'y')")
+	for _ in 0 ..< 3 {
+		error_note(&errors, run(""))
+	}
+	testing.expect_value(t, strings.join(errors[:], ",", context.temp_allocator), "x,y")
+}
+
+// A function that causes the next call of itself does not hold up the program.
+@(test)
+js_finalization_without_end :: proc(t: ^testing.T) {
+	testing.expect(t, js.vm_init(&vm, memory[:], 1))
+	run("var n = 0, r = new FinalizationRegistry(() => { n++; r.register({}); for (var i = 0; i < 50; i++) new Array(1e4).fill(0) }); r.register({})")
 	js.vm_gc(&vm)
-	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.Thrown) // one is left for the next time
-	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.Thrown)
-	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.None)
+	before := vm.fuel
+	testing.expect_value(t, run(""), "")
+	testing.expect(t, before - vm.fuel < 5_000_000)
+	testing.expect_value(t, run("console.log(n < 9)"), "true;")
 }
 // -- Items of arrays that are not as the others: 9.4.2 --
 
