@@ -16,7 +16,7 @@ Interface :: enum u8 {
 	Optgroup, Option, Output, Paragraph, Param, Picture, Pre, Progress, Quote, Script, Select, Slot, Source, Span, Style, Table, Caption, Cell, Col,
 	Row, Section, Template, Textarea, Time, Title, Track, Ul, Unknown, Video,
 	Node_List, Html_Collection, Dom_Token_List, Dom_String_Map, Named_Node_Map, Dom_Exception, Dom_Implementation, Dom_Parser, Tree_Walker, Node_Filter,
-	Style_Declaration, Css, Image_Maker, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, History, Navigator, Performance, Storage, Mutation_Observer, Mutation_Record,
+	Style_Declaration, Css, Image_Maker, Message_Channel, Message_Port, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, History, Navigator, Performance, Storage, Mutation_Observer, Mutation_Record,
 	Headers, Request, Response, Form_Data, Xhr_Target, Xhr, Xhr_Upload,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Progress_Event, Submit_Event,
@@ -63,6 +63,7 @@ KINDS := [Interface]Kind {
 	.Dom_String_Map = {"DOMStringMap", .None}, .Named_Node_Map = {"NamedNodeMap", .None}, .Dom_Exception = {"DOMException", .None},
 	.Dom_Implementation = {"DOMImplementation", .None}, .Dom_Parser = {"DOMParser", .None}, .Tree_Walker = {"TreeWalker", .None}, .Node_Filter = {"NodeFilter", .None},
 	.Style_Declaration = {"CSSStyleDeclaration", .None}, .Css = {"CSS", .None}, .Image_Maker = {"Image", .Image},
+	.Message_Channel = {"MessageChannel", .None}, .Message_Port = {"MessagePort", .Event_Target},
 	.Abort_Controller = {"AbortController", .None}, .Abort_Signal = {"AbortSignal", .Event_Target}, .Media_Query_List = {"MediaQueryList", .Event_Target},
 	.Window = {"Window", .Event_Target}, .Location = {"Location", .None}, .History = {"History", .None}, .Navigator = {"Navigator", .None}, .Performance = {"Performance", .None},
 	.Storage = {"Storage", .None}, .Mutation_Observer = {"MutationObserver", .None}, .Mutation_Record = {"MutationRecord", .None},
@@ -234,6 +235,7 @@ rows_fill :: proc "contextless" (which: Interface, own: []js.Accessor_Row) {
 			row_add({name, handler_read, handler_write, i32(i)})
 		}
 	case .Abort_Signal: handlers_add("onabort")
+	case .Message_Port: row_add({"onmessage", handler_read, port_handler_write, i32(HANDLERS_USUAL + ONMESSAGE)})
 	case .Xhr_Target:   handlers_add("onabort", "onerror", "onload", "onloadend", "onloadstart", "onprogress", "ontimeout")
 	case .Xhr:          handlers_add("onreadystatechange")
 	}
@@ -309,8 +311,10 @@ classes_fill :: proc "contextless" () {
 	of(.Window, WINDOW_METHODS[:], WINDOW_ROWS[:])
 	of(.Location, LOCATION_METHODS[:], LOCATION_ROWS[:])
 	of(.History, HISTORY_METHODS[:], HISTORY_ROWS[:])
-	of(.Navigator, {}, NAVIGATOR_ROWS[:])
-	of(.Performance, PERFORMANCE_METHODS[:], {})
+	of(.Navigator, NAVIGATOR_METHODS[:], NAVIGATOR_ROWS[:])
+	of(.Performance, PERFORMANCE_METHODS[:], PERFORMANCE_ROWS[:])
+	of(.Message_Channel, {}, CHANNEL_ROWS[:])
+	of(.Message_Port, PORT_METHODS[:], {})
 	of(.Storage, STORAGE_METHODS[:], STORAGE_ROWS[:])
 	of(.Mutation_Observer, OBSERVER_METHODS[:], {})
 	of(.Mutation_Record, {}, RECORD_ROWS[:])
@@ -337,6 +341,7 @@ classes_fill :: proc "contextless" () {
 	}
 	maker(.Mutation_Observer, observer_construct, 1)
 	maker(.Headers, headers_construct)
+	maker(.Message_Channel, channel_construct)
 	maker(.Request, request_construct, 1)
 	maker(.Response, response_construct)
 	maker(.Form_Data, form_construct)
@@ -618,7 +623,7 @@ CONTROLLER_ROWS := [?]js.Accessor_Row{{"signal", controller_signal, nil, 0}}
 @(private)
 SIGNAL_METHODS := [?]js.Method{{"throwIfAborted", signal_throw, 0}}
 @(private)
-SIGNAL_STATICS := [?]js.Method{{"abort", signal_abort, 0}}
+SIGNAL_STATICS := [?]js.Method{{"abort", signal_abort, 0}, {"any", signal_any, 1}, {"timeout", signal_timeout, 1}}
 @(private)
 SIGNAL_ROWS := [?]js.Accessor_Row{{"aborted", signal_get, nil, 0}, {"reason", signal_get, nil, 1}}
 @(private)
@@ -631,6 +636,7 @@ WINDOW_METHODS := [?]js.Method {
 	{"clearInterval", window_clear_timer, 0}, {"clearTimeout", window_clear_timer, 0}, {"fetch", window_fetch, 1}, {"matchMedia", window_match_media, 1},
 	{"queueMicrotask", window_queue_microtask, 1}, {"reportError", window_report, 1}, {"setInterval", window_set_interval, 1},
 	{"setTimeout", window_set_timeout, 1}, {"requestAnimationFrame", window_request_frame, 1}, {"cancelAnimationFrame", window_clear_timer, 1},
+	{"requestIdleCallback", window_request_idle, 1}, {"cancelIdleCallback", window_clear_timer, 1}, {"postMessage", window_post, 1},
 }
 @(private)
 WINDOW_ROWS := [?]js.Accessor_Row {
@@ -638,7 +644,7 @@ WINDOW_ROWS := [?]js.Accessor_Row {
 	{"frames", window_get, window_replace, i32(Window_Get.Self)}, {"parent", window_get, window_replace, i32(Window_Get.Self)},
 	{"top", window_get, nil, i32(Window_Get.Self)}, {"document", window_get, nil, i32(Window_Get.Document)},
 	{"location", window_get, window_set_location, i32(Window_Get.Location)}, {"navigator", window_get, nil, i32(Window_Get.Navigator)},
-	{"history", window_get, nil, i32(Window_Get.History)},
+	{"history", window_get, nil, i32(Window_Get.History)}, {"screen", window_get, window_replace, i32(Window_Get.Screen)},
 	{"clientInformation", window_get, window_replace, i32(Window_Get.Navigator)}, {"opener", window_get, window_replace, i32(Window_Get.Null)},
 	{"frameElement", window_get, nil, i32(Window_Get.Null)}, {"length", window_get, window_replace, i32(Window_Get.Zero)},
 	{"closed", window_get, nil, i32(Window_Get.False)}, {"event", window_get, window_replace, i32(Window_Get.Event)},
@@ -700,7 +706,19 @@ HISTORY_METHODS := [?]js.Method{{"back", history_back, 0}, {"forward", history_f
 @(private)
 HISTORY_ROWS := [?]js.Accessor_Row{{"length", history_get, nil, 0}, {"state", history_get, nil, 1}, {"scrollRestoration", history_get, history_set_scroll, 2}}
 @(private)
-PERFORMANCE_METHODS := [?]js.Method{{"now", performance_now, 0}}
+PERFORMANCE_METHODS := [?]js.Method {
+	{"clearMarks", performance_clear_marks, 0}, {"clearMeasures", performance_clear_measures, 0}, {"getEntries", performance_entries, 0},
+	{"getEntriesByName", performance_by_name, 1}, {"getEntriesByType", performance_by_type, 1}, {"mark", performance_mark, 1}, {"measure", performance_measure, 1},
+	{"now", performance_now, 0},
+}
+@(private)
+PERFORMANCE_ROWS := [?]js.Accessor_Row{{"navigation", performance_get, nil, 2}, {"timeOrigin", performance_get, nil, 0}, {"timing", performance_get, nil, 1}}
+@(private)
+CHANNEL_ROWS := [?]js.Accessor_Row{{"port1", channel_get, nil, 0}, {"port2", channel_get, nil, 1}}
+@(private)
+PORT_METHODS := [?]js.Method{{"close", port_close, 0}, {"postMessage", port_post, 1}, {"start", port_start, 0}}
+@(private)
+NAVIGATOR_METHODS := [?]js.Method{{"sendBeacon", navigator_beacon, 1}}
 
 @(private)
 STORAGE_METHODS := [?]js.Method {

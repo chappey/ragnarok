@@ -73,6 +73,8 @@ What :: enum u32 {
 	Response,
 	Form, // a FormData
 	Xhr, // an XMLHttpRequest
+	Channel, // two ports
+	Port, // one end of a MessageChannel
 	Plain, // an object with nothing in it
 }
 
@@ -169,6 +171,9 @@ Dom :: struct {
 	ended:     js.Error, // .None, or what no script can be run after
 	held:      ^Held,
 	whole:     [6 * url.BYTES_MOST]u8, // where `resolve` works
+	origin_room: [url.BYTES_MOST]u8, // for the target of postMessage
+	marks:     ^js.Array, // of `performance`, or nil
+	times:     [2]f64, // when the page was read, and when all of it was there, or 0
 
 	protos:    [Interface]^js.Object, // or nil if no such object was made
 	wrappers:  [page.NODES_MOST]^js.Host,
@@ -217,6 +222,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.work, d.work_data, d.telling, d.held, d.ended = nil, nil, false, nil, .None
 	d.fresh_count, d.listener_count, d.listener_free, d.listener_serial = 0, 1, 0, 0
 	d.timer_serial, d.timer_depth = 0, 0
+	d.marks, d.times = nil, {}
 	d.watches, d.is_watched, d.is_changing, d.observer_serial = {}, false, false, 0
 	d.observers_due, d.observers_run = js.UNDEFINED, js.UNDEFINED
 	d.place, d.states, d.state_next, d.scroll_is_mine = 0, {}, 0, false
@@ -516,6 +522,9 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	}
 	if d.names != nil {
 		js.vm_mark(vm, js.object_value(d.names))
+	}
+	if d.marks != nil {
+		js.vm_mark(vm, js.object_value(d.marks))
 	}
 	js.vm_mark(vm, d.observers_due)
 	js.vm_mark(vm, d.observers_run)

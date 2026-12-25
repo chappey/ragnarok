@@ -1313,3 +1313,44 @@ dom_has_controls :: proc(t: ^testing.T) {
 		"Send Form 0 0;Ask_Send Form 0 0;Ask_Send Form 0 0;TypeError;Reset Form 0 0;Press A 0 0;Press Label 0 0;")
 	free_all(context.temp_allocator)
 }
+
+@(private="file")
+timers :: proc() -> string {
+	strings.builder_reset(&said)
+	for i := 0; i < 100 && dom.timer_run(the_dom); i += 1 {}
+	return strings.clone(strings.to_string(said), context.temp_allocator)
+}
+
+@(test)
+dom_sends_messages :: proc(t: ^testing.T) {
+	open(`<!DOCTYPE html><body>`)
+	read()
+	says(t, run(`var c = new MessageChannel, q = {a: [1]}; c.port2.onmessage = e => console.log(e.data.a[0], e.type, e.target === c.port2, e.ports.length); c.port1.postMessage(q); q.a[0] = 2; c.port1.postMessage(q); setTimeout(() => console.log('timer')); console.log('sent')`), "sent;")
+	says(t, timers(), "1 message true 0;2 message true 0;timer;")
+	says(t, run(`c.port1.addEventListener('message', e => console.log('one', e.data)); c.port2.postMessage(1); console.log('waits')`), "waits;")
+	says(t, timers(), "")
+	says(t, run(`c.port1.start(); c.port2.postMessage(2)`), "")
+	says(t, timers(), "one 1;one 2;")
+	says(t, run(`c.port1.close(); c.port2.postMessage(3); var d = new MessageChannel; onmessage = e => { console.log(e.data, e.origin, e.source === window, e.ports[0] === d.port2) }; postMessage('w', '*', [d.port2]); postMessage('no', 'https://o.example'); postMessage('yes', location.origin); try { postMessage(1, 'x:') } catch (e) { console.log(e.name) } try { postMessage(() => 1) } catch (e) { console.log(e.name) }`),
+		"DataCloneError;")
+	says(t, timers(), "w https://example.com:8080 true true;yes https://example.com:8080 true false;")
+	says(t, run(`requestIdleCallback(d => console.log(d.didTimeout, d.timeRemaining() > 0)); cancelIdleCallback(requestIdleCallback(() => console.log('no'))); console.log(typeof screen.width, screen.colorDepth)`), "number 24;")
+	says(t, timers(), "false true;")
+	says(t, run(`var a = new AbortController, s = AbortSignal.any([a.signal, AbortSignal.timeout(1e6)]); s.onabort = () => console.log('any', s.reason); console.log(s.aborted); a.abort('why'); console.log(AbortSignal.any([s]).reason); AbortSignal.timeout(0).onabort = e => console.log(e.target.reason.name)`),
+		"false;any why;why;")
+	says(t, timers(), "TimeoutError;")
+	says(t, run(`console.log(navigator.sendBeacon('/b', 'x'), navigator.sendBeacon('/refused'))`),
+		"ask POST https://example.com:8080/b No_Cors Include Follow \"content-type: text/plain;charset=UTF-8\\r\\n\" \"x\";ask POST https://example.com:8080/refused No_Cors Include Follow \"\" \"none\";true false;")
+	says(t, answer(0, {is_there = true, status = 200}), "")
+	free_all(context.temp_allocator)
+}
+
+@(test)
+dom_measures_time :: proc(t: ^testing.T) {
+	all(t, {
+		{`var p = performance, m = p.mark('a', {startTime: 5, detail: 'd'}); p.mark('b', {startTime: 9}); var x = p.measure('m', 'a', 'b'); console.log(m.entryType, m.startTime, m.detail, x.startTime, x.duration, p.measure('n', {start: 2, duration: 3}).duration)`, "mark 5 d 5 4 3;"},
+		{`console.log(p.getEntriesByType('mark').length, p.getEntriesByName('m').length, p.getEntriesByName('m', 'mark').length, p.getEntriesByType('resource').length, p.getEntries().length)`, "2 1 0 0 5;"},
+		{`var n = p.getEntriesByType('navigation')[0]; console.log(n.type, n.name, n.responseStart, p.timing.navigationStart === p.timing.responseStart, typeof p.timeOrigin)`, "navigate https://example.com:8080/a/b.html?q=1#here 0 true number;"},
+		{`try { p.measure('m', 'zz') } catch (e) { console.log(e.name) } p.clearMarks('a'); console.log(p.getEntriesByType('mark').length); p.clearMarks(); p.clearMeasures(); console.log(p.getEntries().length)`, "SyntaxError;1;1;"},
+	})
+}

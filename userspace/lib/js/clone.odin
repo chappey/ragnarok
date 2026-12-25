@@ -22,7 +22,6 @@ Cloner :: struct {
 	open: ^Array, // objects whose copies are still empty, each with its copy
 }
 
-@(private="file")
 structured_clone :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	if len(args) == 0 {
 		return UNDEFINED, throw_type(vm, "structuredClone needs a value")

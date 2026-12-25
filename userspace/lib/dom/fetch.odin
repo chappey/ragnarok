@@ -1124,6 +1124,36 @@ fetch_begin :: proc "contextless" (d: ^Dom, args: []Value, owner: Value) -> bool
 	return ok
 }
 
+// Sends something that nobody waits for. False if it was not even begun. https://www.w3.org/TR/beacon/
+@(private)
+navigator_beacon :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	need(vm, args, 1) or_return
+	d := of(vm)
+	buffer: [url.BYTES_MOST]u8
+	text := js.string_utf8(vm, arg_string(vm, args, 0) or_return) or_return
+	address, fine := address_of(d, buffer[:], text)
+	if p := url.split(address); !fine || p.scheme != "http" && p.scheme != "https" {
+		return js.UNDEFINED, js.throw_type(vm, "That address cannot be asked")
+	}
+	fields := js.array_new(vm)
+	(fields != nil) or_return
+	js.keep(vm, js.object_value(fields))
+	body := js.NULL
+	if v := js.arg(args, 1); !js.is_nullish(v) {
+		type: Value
+		body, type = body_take(d, v) or_return
+		if type != js.UNDEFINED {
+			name := text_value(vm, "content-type") or_return
+			js.array_push_all(vm, fields, name, type) or_return
+		}
+	}
+	if _, sent := ask_send(d, {address = address, method = "POST", mode = .No_Cors, credentials = .Include}, fields, body, js.UNDEFINED, nil); !sent {
+		error_forget(vm)
+		return js.FALSE, vm.error == .None
+	}
+	return js.TRUE, true
+}
+
 // Gives up what was asked for with a signal. In the middle of a script.
 @(private)
 asks_abort :: proc "contextless" (d: ^Dom, signal: ^js.Host, reason: Value) -> bool {
@@ -1181,6 +1211,9 @@ answered :: proc "contextless" (d: ^Dom, serial: u32, answer: ^Answer) {
 answer_take :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 	vm, one := &d.vm, (^Arrived)(data)
 	js.keep(vm, one.owner)
+	if one.owner == js.UNDEFINED {
+		return true
+	}
 	if h, is_host := js.as_host(one.owner); is_host {
 		return xhr_answered(d, h, one.serial, one.answer)
 	}

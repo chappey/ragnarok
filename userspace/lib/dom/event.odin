@@ -66,6 +66,7 @@ FIELDS := [?]Field {
 	{.Error_Event, "error", .Undefined},
 	{.Rejection_Event, "promise", .Undefined}, {.Rejection_Event, "reason", .Undefined},
 	{.Message_Event, "data", .Any}, {.Message_Event, "origin", .Text}, {.Message_Event, "lastEventId", .Text}, {.Message_Event, "source", .Any},
+	{.Message_Event, "ports", .Any},
 	{.Hash_Event, "oldURL", .Text}, {.Hash_Event, "newURL", .Text},
 	{.Pop_Event, "state", .Any},
 	{.Progress_Event, "lengthComputable", .Flag}, {.Progress_Event, "loaded", .Number}, {.Progress_Event, "total", .Number},
@@ -378,7 +379,7 @@ target_in :: proc "contextless" (d: ^Dom, v: Value) -> ^js.Host {
 		return nil
 	}
 	#partial switch what_of(h) {
-	case .Node, .Target, .Signal, .Names, .Media, .Xhr:
+	case .Node, .Target, .Signal, .Names, .Media, .Xhr, .Port:
 		js.keep(&d.vm, v)
 		return h
 	}
@@ -872,6 +873,8 @@ HANDLERS := [?]string {
 @(private)
 HANDLERS_OF_WINDOW :: 16
 @(private)
+ONMESSAGE :: 5 // its place among those
+@(private)
 HANDLERS_USUAL :: len(HANDLERS) - HANDLERS_OF_WINDOW - 4
 
 @(private)
@@ -1043,6 +1046,15 @@ controller_abort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 		return js.UNDEFINED, true
 	}
 	reason := arg_reason(d, args) or_return
+	return js.UNDEFINED, signal_finish(d, signal, reason)
+}
+
+@(private)
+signal_finish :: proc "contextless" (d: ^Dom, signal: ^js.Host, reason: Value) -> bool {
+	vm := &d.vm
+	if signal_is_done(signal) {
+		return true
+	}
 	slot(signal, 0)^, slot(signal, 1)^ = js.TRUE, reason
 	for i in 1 ..< d.listener_count {
 		if l := &d.listeners[i]; l.host != nil && l.signal == signal {
@@ -1054,7 +1066,68 @@ controller_abort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	type := text_value(vm, "abort") or_return
 	e := event_make(d, .Event, type, {.Ready, .Trusted}) or_return
 	_ = dispatch(d, signal, e) or_return
-	return js.UNDEFINED, true
+	return true
+}
+
+// https://dom.spec.whatwg.org/#dom-abortsignal-timeout
+@(private)
+signal_timeout :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+		h, _ := js.as_host(args[0])
+		reason := error_make(of(vm), .Timeout, "It took too long") or_return
+		js.keep(vm, reason)
+		return js.UNDEFINED, signal_finish(of(vm), h, reason)
+	}
+	need(vm, args, 1) or_return
+	d := of(vm)
+	wait := js.to_number(vm, args[0]) or_return
+	if !(wait >= 0) {
+		return js.UNDEFINED, js.throw_type(vm, "That is no time")
+	}
+	h := record_new(d, .Abort_Signal, .Signal, &RECORD_CLASS, js.FALSE, js.UNDEFINED) or_return
+	js.keep(vm, js.object_value(h))
+	id := later(d, run, js.object_value(h)) or_return
+	for &t in d.timers {
+		if t.id == id {
+			t.due += min(wait, 1e12)
+		}
+	}
+	return js.object_value(h), true
+}
+
+// One that ends with the first of these. https://dom.spec.whatwg.org/#dom-abortsignal-any
+@(private)
+signal_any :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+		own, _ := js.as_host(vm.callee.data[0])
+		from, _ := js.as_host(vm.callee.data[1])
+		return js.UNDEFINED, signal_finish(of(vm), own, slot(from, 1)^)
+	}
+	d := of(vm)
+	if !js.is_array(js.arg(args, 0)) {
+		return js.UNDEFINED, js.throw_type(vm, "Argument 1 is not a list")
+	}
+	list := (^js.Array)(js.as_object(args[0]))
+	own := record_new(d, .Abort_Signal, .Signal, &RECORD_CLASS, js.FALSE, js.UNDEFINED) or_return
+	result = js.keep(vm, js.object_value(own))
+	for i := 0; i < int(list.count); i += 1 {
+		one, is_host := js.as_host(list.items[i])
+		if !is_host || what_of(one) != .Signal {
+			return js.UNDEFINED, js.throw_type(vm, "Argument 1 has something in it that is no AbortSignal")
+		}
+		if signal_is_done(one) {
+			slot(own, 0)^, slot(own, 1)^ = js.TRUE, slot(one, 1)^
+			return result, true
+		}
+	}
+	for i := 0; i < int(list.count); i += 1 {
+		f := native_make(d, run) or_return
+		fn := (^js.Function)(js.as_object(f))
+		fn.data = {result, list.items[i]}
+		type := text_value(vm, "abort") or_return
+		_ = target_add(vm, list.items[i], {type, f}) or_return
+	}
+	return result, true
 }
 
 @(private)

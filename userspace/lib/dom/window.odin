@@ -86,7 +86,7 @@ window_make :: proc "contextless" (d: ^Dom) -> bool {
 
 @(private)
 Window_Get :: enum i32 {
-	Self, Document, Location, Navigator, Null, Zero, False, Event, Width, Height, Ratio, Performance, Origin, True, Empty, Css, History,
+	Self, Document, Location, Navigator, Null, Zero, False, Event, Width, Height, Ratio, Performance, Origin, True, Empty, Css, History, Screen,
 }
 
 @(private)
@@ -101,6 +101,21 @@ window_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	case .Css:         return single(d, .Css, .Plain)
 	case .History:     return single(d, .History, .History)
 	case .Null:        return js.NULL, true
+	case .Screen: // which is only told as large as the window: https://drafts.csswg.org/cssom-view/#the-screen-interface
+		h := js.vm_new_object(vm)
+		(h != nil) or_return
+		js.keep(vm, js.object_value(h))
+		zoom := max(d.view.c.zoom, 0.01)
+		for name, i in ([?]string{"width", "availWidth", "height", "availHeight"}) {
+			prop(vm, h, name, js.number_value(f64((d.view.c.width if i < 2 else d.view.c.height) / zoom))) or_return
+		}
+		for name in ([2]string{"availLeft", "availTop"}) {
+			prop(vm, h, name, js.int_value(0)) or_return
+		}
+		for name in ([2]string{"colorDepth", "pixelDepth"}) {
+			prop(vm, h, name, js.int_value(24)) or_return
+		}
+		return js.object_value(h), true
 	case .Zero:        return js.int_value(0), true
 	case .False:       return js.FALSE, true
 	case .True:        return js.TRUE, true
@@ -140,11 +155,6 @@ window_replace :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 window_report :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
 	return js.UNDEFINED, complain(of(vm), {value = args[0]})
-}
-
-@(private)
-performance_now :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return js.number_value(now(of(vm))), true
 }
 
 // -- Location -- https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-location-interface
@@ -786,7 +796,7 @@ script_fail :: proc "contextless" (d: ^Dom, script: html.Ref) {
 // The parser is through. What has `defer` runs after this, and then `read_end` follows.
 // https://html.spec.whatwg.org/multipage/parsing.html#the-end
 read_over :: proc "contextless" (d: ^Dom) {
-	d.is_loading, d.state = false, .Interactive
+	d.is_loading, d.state, d.times[0] = false, .Interactive, now(d)
 	event_send(d, html.ROOT, "readystatechange", {})
 }
 
@@ -800,7 +810,7 @@ read_end :: proc "contextless" (d: ^Dom) {
 
 // And all else that the page needs is there.
 load_end :: proc "contextless" (d: ^Dom) {
-	d.state = .Complete
+	d.state, d.times[1] = .Complete, now(d)
 	event_send(d, html.ROOT, "readystatechange", {})
 	event_send(d, 0, "load", {})
 }
