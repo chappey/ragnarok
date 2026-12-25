@@ -1223,6 +1223,43 @@ dom_history :: proc(t: ^testing.T) {
 	testing.expect_value(t, run(`for (var i = 0; i < 40; i++) history.pushState(i, ''); console.log(history.state)`), "39;")
 }
 @(test)
+dom_has_ranges :: proc(t: ^testing.T) {
+	SAY :: `var a = document.getElementById('a'), b = document.getElementById('b'), i = a.querySelector('i'), r = document.createRange(), s = getSelection();
+		var at = r => (r.startContainer.id || r.startContainer.nodeName) + r.startOffset + ' ' + (r.endContainer.id || r.endContainer.nodeName) + r.endOffset;`
+	HOME :: `<!DOCTYPE html><title>T</title><body><div id=a>one<b id=b>täo<i>three</i>😀x</b>four</div><p id=p>last</p>`
+	for c in ([]Case{
+		{`console.log(at(r), r.collapsed, r instanceof AbstractRange)`, `#document0 #document0 true true;`},
+		{`r.setStart(b.firstChild, 1); r.setEnd(b.lastChild, 2); console.log(r, at(r), r.commonAncestorContainer.id)`, `äothree😀 #text1 #text2 b;`},
+		{`r.setStart(b.firstChild, 1); r.setEnd(a.lastChild, 2); var f = r.extractContents(), d = document.createElement('div'); d.append(f); console.log(a.innerHTML, d.innerHTML, at(r))`,
+			`one<b id="b">t</b>ur <b id="b">äo<i>three</i>😀x</b>fo a2 a2;`},
+		{`r.setStart(i.firstChild, 2); r.setEnd(a, 3); var f = r.cloneContents(); console.log(a.textContent, f.textContent, f.firstChild.outerHTML)`,
+			`onetäothree😀xfour ree😀xfour <b id="b"><i>ree</i>😀x</b>;`},
+		{`r.setStart(a.firstChild, 1); r.setEnd(i.firstChild, 1); r.deleteContents(); console.log(a.innerHTML, at(r))`, `o<b id="b"><i>hree</i>😀x</b>four a1 a1;`},
+		{`r.selectNodeContents(i); r.surroundContents(document.createElement('u')); console.log(b.innerHTML, at(r)); r.setStart(a.firstChild, 1); r.insertNode(document.createElement('hr')); console.log(a.innerHTML.slice(0, 9))`,
+			`täo<i><u>three</u></i>😀x I0 I1;o<hr>ne<b;`},
+		// It goes along with the page.
+		{`r.setStart(b.firstChild, 1); r.setEnd(a, 3); a.prepend('x', 'y'); b.firstChild.insertData(0, 'zz'); console.log(at(r)); b.firstChild.splitText(1); console.log(at(r)); a.normalize(); console.log(at(r)); b.remove(); console.log(at(r))`,
+			`#text3 a5;#text2 a5;#text3 a3;a1 a2;`},
+		{`r.selectNode(i); a.textContent = ''; console.log(at(r))`, `a0 a0;`},
+		{`for (var f of [() => r.setStart(i, 9), () => r.setStart(document.doctype, 0), () => r.selectNode(document), () => r.compareBoundaryPoints(4, r), () => new StaticRange({}), () => s.getRangeAt(0)]) try { f(); console.log('no') } catch (e) { console.log(e.name) }`,
+			`IndexSizeError;InvalidNodeTypeError;InvalidNodeTypeError;NotSupportedError;TypeError;IndexSizeError;`},
+		{`s.selectAllChildren(i); console.log(s, s.type, s.rangeCount); s.setBaseAndExtent(a.lastChild, 2, i.firstChild, 3); console.log(s, s.direction, s.anchorOffset, s.focusOffset, s.containsNode(b, true), s.containsNode(b)); s.collapseToStart(); console.log(s.type, s.anchorOffset); s.empty(); console.log(s.rangeCount, s.anchorNode)`,
+			`three Range 1;ee😀xfo backward 2 3 true false;Caret 3;0 null;`},
+		{`var n = document.createNodeIterator(a, NodeFilter.SHOW_TEXT), o = ''; n.nextNode(); n.nextNode(); b.firstChild.remove(); while (n.nextNode()) o += n.referenceNode.data + ' '; n.previousNode(); console.log(o + n.referenceNode.data, n.pointerBeforeReferenceNode)`,
+			`three 😀x four four true;`},
+		{`var f = r.createContextualFragment('<script>console.log("ran")<\/script><b>x</b>'); console.log(f.childNodes.length); a.append(f)`, `2;ran;`},
+	}) {
+		open(HOME)
+		read()
+		run(SAY)
+		said := run(c.source)
+		testing.expectf(t, said == c.says, `%s\n  says %q\n  not  %q`, c.source, said, c.says)
+	}
+	// More than there is room for, and none of them in use
+	testing.expect_value(t, run(`for (var i = 0; i < 5000; i++) document.createRange(); console.log('done')`), `done;`)
+}
+
+@(test)
 dom_observes_changes :: proc(t: ^testing.T) {
 	SAY :: `var say = l => console.log(l.map(r => r.type[0] + ' ' + (r.target.id || r.target.nodeName) + ' +' + [...r.addedNodes].map(n => n.nodeName) +
 		' -' + [...r.removedNodes].map(n => n.nodeName) + ' ' + (r.previousSibling && r.previousSibling.nodeName) + ' ' + (r.nextSibling && r.nextSibling.nodeName) +

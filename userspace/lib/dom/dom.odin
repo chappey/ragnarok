@@ -64,7 +64,7 @@ What :: enum u32 {
 	Media,
 	Controller, // of an AbortSignal
 	Signal,
-	Walker,
+	Walker, // or a NodeIterator
 	Error,
 	Storage,
 	Observer, // of changes to the tree
@@ -86,6 +86,8 @@ What :: enum u32 {
 	Plain, // an object with nothing in it
 	Internals, // of an element of a script
 	Validity, // what is wrong with what that holds
+	Range, // or a StaticRange
+	Selection,
 }
 
 Listener :: struct {
@@ -220,6 +222,9 @@ Dom :: struct {
 	// Shadow trees, see shadow.odin
 	adoptions: Value, // a list with one of sheets for each tree that a script gave some, or UNDEFINED
 	adoptions_most: int, // when it is time to look for those of trees that are gone
+	lives:       [LIVES_MOST]^js.Host, // ranges and iterators, which go along with the page: range.odin
+	live_count:  int,
+	selection:   ^js.Host, // or nil
 	slots_due, slots_run: Value, // slots that show others now, or UNDEFINED, and the native that tells them
 	trees_due: bool, // some shadow tree is new or has other sheets, so page.trees_give has to run
 	reactions: Value, // a list with REACTION_VALUES for each, or UNDEFINED
@@ -291,6 +296,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	intrinsics.mem_zero(&d.timers, size_of(d.timers))
 	d.sheet_serial = 0
 	shadows_open(d)
+	d.live_count, d.selection = 0, nil
 	pictures_open(d)
 	asks_open(d)
 	modules_open(d)
@@ -602,6 +608,9 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 		js.vm_mark(vm, js.object_value(d.sights))
 	}
 	js.vm_mark(vm, d.sights_run)
+	if d.selection != nil {
+		js.vm_mark(vm, js.object_value(d.selection))
+	}
 	for l in d.listeners[1:max(d.listener_count, 1)] { // nobody else may have the MediaQueryList that a script listens to
 		if l.host != nil && what_of(l.host) == .Media {
 			js.vm_mark(vm, js.object_value(l.host))
@@ -666,6 +675,7 @@ sweep :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 			w = {}
 		}
 	}
+	lives_sweep(d)
 	for id in html.ROOT + 1 ..< Id(doc.node_count) {
 		if d.is_changing {
 			break
@@ -797,6 +807,8 @@ Error :: enum u8 {
 	Invalid_State,
 	Invalid_Character,
 	Index_Size,
+	Invalid_Node_Type,
+	Wrong_Document,
 	Namespace,
 	Abort,
 	No_Modification_Allowed,
@@ -816,7 +828,7 @@ ERROR_NAMES := [Error]string {
 	.Syntax = "SyntaxError",
 	.Invalid_State = "InvalidStateError",
 	.Invalid_Character = "InvalidCharacterError",
-	.Index_Size = "IndexSizeError",
+	.Index_Size = "IndexSizeError", .Invalid_Node_Type = "InvalidNodeTypeError", .Wrong_Document = "WrongDocumentError",
 	.Namespace = "NamespaceError",
 	.Abort = "AbortError",
 	.No_Modification_Allowed = "NoModificationAllowedError",

@@ -322,6 +322,33 @@ byte_at :: proc "contextless" (p: ^Page, out: int, x: f32) -> int {
 	return len(o.text)
 }
 
+// Where the next part of a text is that has some of these of its bytes, as seen from the corner of the page. out is where to
+// go on. If the layout has changed the text, as for its letters or spaces, it is all of the part.
+text_place :: proc "contextless" (p: ^Page, id: Id, from, to: int, out: ^int) -> (r: layout.Rect, ok: bool) {
+	text := html.text_of(&p.d, p.d.nodes[id].text)
+	for ; out^ < p.l.out_count; out^ += 1 {
+		o := &p.outs[out^]
+		if o.kind != .Text || o.node != id {
+			continue
+		}
+		first := int(uintptr(raw_data(o.text)) - uintptr(raw_data(text)))
+		r = rect_of(p, o)
+		out^ += 1
+		if first < 0 || first + len(o.text) > len(text) {
+			return r, true
+		}
+		a, b := clamp(from - first, 0, len(o.text)), clamp(to - first, 0, len(o.text))
+		if a < b || from == to && from >= first && from <= first + len(o.text) {
+			s := &p.styles[o.style]
+			before := measure(p, s, o.text[:a])
+			r.x, r.w = r.x + before, measure(p, s, o.text[a:b])
+			return r, true
+		}
+		out^ -= 1
+	}
+	return {}, false
+}
+
 // The text nearest to a place, for selecting
 text_near :: proc "contextless" (p: ^Page, x, y: f32) -> (out, byte: int, ok: bool) {
 	best := f32(1e30)

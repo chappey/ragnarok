@@ -22,6 +22,7 @@ Interface :: enum u8 {
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Progress_Event, Submit_Event,
 	Element_Internals, Validity_State, Custom_State_Set,
+	Abstract_Range, Range, Static_Range, Selection, Node_Iterator, Cdata,
 }
 
 @(private)
@@ -84,6 +85,8 @@ KINDS := [Interface]Kind {
 	.Focus_Event = {"FocusEvent", .Ui_Event}, .Input_Event = {"InputEvent", .Ui_Event}, .Composition_Event = {"CompositionEvent", .Ui_Event},
 	.Error_Event = {"ErrorEvent", .Event}, .Rejection_Event = {"PromiseRejectionEvent", .Event}, .Message_Event = {"MessageEvent", .Event},
 	.Hash_Event = {"HashChangeEvent", .Event}, .Pop_Event = {"PopStateEvent", .Event}, .Progress_Event = {"ProgressEvent", .Event}, .Submit_Event = {"SubmitEvent", .Event},
+	.Abstract_Range = {"AbstractRange", .None}, .Range = {"Range", .Abstract_Range}, .Static_Range = {"StaticRange", .Abstract_Range},
+	.Selection = {"Selection", .None}, .Node_Iterator = {"NodeIterator", .None}, .Cdata = {"CDATASection", .Text}, // which no page here has
 	.Element_Internals = {"ElementInternals", .None}, .Validity_State = {"ValidityState", .None}, .Custom_State_Set = {"CustomStateSet", .None},
 }
 
@@ -337,6 +340,10 @@ classes_fill :: proc "contextless" () {
 	of(.Dom_Implementation, IMPLEMENTATION_METHODS[:], {})
 	of(.Dom_Parser, PARSER_METHODS[:], {})
 	of(.Tree_Walker, WALKER_METHODS[:], WALKER_ROWS[:])
+	of(.Node_Iterator, ITERATOR_METHODS[:], ITERATOR_ROWS[:])
+	of(.Abstract_Range, {}, RANGE_ROWS[:5])
+	of(.Range, RANGE_METHODS[:], RANGE_ROWS[5:])
+	of(.Selection, SELECTION_METHODS[:], SELECTION_ROWS[:])
 	of(.Abort_Controller, CONTROLLER_METHODS[:], CONTROLLER_ROWS[:])
 	of(.Abort_Signal, SIGNAL_METHODS[:], SIGNAL_ROWS[:])
 	of(.Media_Query_List, MEDIA_METHODS[:], MEDIA_ROWS[:])
@@ -382,6 +389,8 @@ classes_fill :: proc "contextless" () {
 	maker(.Css_Sheet, sheet_construct)
 	maker(.Message_Channel, channel_construct)
 	maker(.Dom_Rect, rect_construct)
+	maker(.Range, range_construct)
+	maker(.Static_Range, static_range_construct, 1)
 	maker(.Sight_Observer, intersection_construct, 1)
 	maker(.Resize_Observer, resize_construct, 1)
 	maker(.Request, request_construct, 1)
@@ -409,6 +418,7 @@ classes_fill :: proc "contextless" () {
 	classes[.Form_Data].iterates = "entries"
 	classes[.Dom_Exception].above = .Error
 	classes[.Node].constants = NODE_CONSTANTS[:]
+	classes[.Range].constants = RANGE_CONSTANTS[:]
 	classes[.Event].constants = EVENT_CONSTANTS[:]
 	classes[.Node_Filter].constants = FILTER_CONSTANTS[:]
 	classes[.Dom_Exception].constants = ERROR_CONSTANTS[:]
@@ -453,6 +463,47 @@ ATTR_ROWS := [?]js.Accessor_Row {
 	{"name", attr_get, nil, 0}, {"localName", attr_get, nil, 0}, {"nodeName", attr_get, nil, 0}, {"value", attr_get, attr_set, 1},
 	{"nodeValue", attr_get, attr_set, 1}, {"textContent", attr_get, attr_set, 1}, {"ownerElement", attr_get, nil, 2}, {"specified", attr_get, nil, 3},
 	{"nodeType", attr_get, nil, 4}, {"prefix", attr_get, nil, 5}, {"namespaceURI", attr_get, nil, 5},
+}
+
+@(private)
+ITERATOR_METHODS := [?]js.Method{{"detach", iterator_detach, 0}, {"nextNode", iterator_next, 0}, {"previousNode", iterator_back, 0}}
+@(private)
+ITERATOR_ROWS := [?]js.Accessor_Row {
+	{"root", iterator_get, nil, 0}, {"whatToShow", iterator_get, nil, 1}, {"filter", iterator_get, nil, 2}, {"referenceNode", iterator_get, nil, 3},
+	{"pointerBeforeReferenceNode", iterator_get, nil, 5},
+}
+@(private)
+RANGE_METHODS := [?]js.Method {
+	{"cloneContents", range_clone_contents, 0}, {"cloneRange", range_clone, 0}, {"collapse", range_collapse, 0},
+	{"compareBoundaryPoints", range_compare, 2}, {"comparePoint", range_compare_point, 2}, {"createContextualFragment", range_markup, 1},
+	{"deleteContents", range_delete, 0}, {"detach", range_detach, 0}, {"extractContents", range_extract, 0},
+	{"getBoundingClientRect", range_get_rect, 0}, {"getClientRects", range_get_rects, 0}, {"insertNode", range_insert_node, 1},
+	{"intersectsNode", range_intersects, 1}, {"isPointInRange", range_has_point, 2}, {"selectNode", range_select_node, 1},
+	{"selectNodeContents", range_select_contents, 1}, {"setEnd", range_set_end, 2}, {"setEndAfter", range_end_after, 1},
+	{"setEndBefore", range_end_before, 1}, {"setStart", range_set_start, 2}, {"setStartAfter", range_start_after, 1},
+	{"setStartBefore", range_start_before, 1}, {"surroundContents", range_surround, 1}, {"toString", range_text, 0},
+}
+@(private)
+RANGE_ROWS := [?]js.Accessor_Row { // the last one is not for a StaticRange
+	{"startContainer", range_get, nil, 0}, {"startOffset", range_get, nil, 1}, {"endContainer", range_get, nil, 2}, {"endOffset", range_get, nil, 3},
+	{"collapsed", range_get, nil, 4}, {"commonAncestorContainer", range_get, nil, 5},
+}
+@(private)
+RANGE_CONSTANTS := [?]js.Constant{{"START_TO_START", 0}, {"START_TO_END", 1}, {"END_TO_END", 2}, {"END_TO_START", 3}}
+@(private)
+SELECTION_METHODS := [?]js.Method {
+	{"addRange", selection_add_range, 1}, {"collapse", selection_collapse, 1}, {"collapseToEnd", selection_to_end, 0},
+	{"collapseToStart", selection_to_start, 0}, {"containsNode", selection_contains, 1}, {"deleteFromDocument", selection_delete, 0},
+	{"empty", selection_clear, 0}, {"extend", selection_extend, 1}, {"getRangeAt", selection_get_range, 1},
+	{"removeAllRanges", selection_clear, 0}, {"removeRange", selection_remove_range, 1}, {"selectAllChildren", selection_select_all, 1},
+	{"setBaseAndExtent", selection_set_both, 4}, {"setPosition", selection_collapse, 1}, {"toString", selection_text, 0},
+}
+@(private)
+SELECTION_ROWS := [?]js.Accessor_Row {
+	{"anchorNode", selection_get, nil, i32(Selection_Get.Anchor)}, {"anchorOffset", selection_get, nil, i32(Selection_Get.Anchor_Offset)},
+	{"focusNode", selection_get, nil, i32(Selection_Get.Focus)}, {"focusOffset", selection_get, nil, i32(Selection_Get.Focus_Offset)},
+	{"isCollapsed", selection_get, nil, i32(Selection_Get.Collapsed)}, {"rangeCount", selection_get, nil, i32(Selection_Get.Count)},
+	{"type", selection_get, nil, i32(Selection_Get.Type)}, {"direction", selection_get, nil, i32(Selection_Get.Direction)},
 }
 
 @(private)
@@ -505,7 +556,8 @@ DOCUMENT_METHODS := [?]js.Method {
 	{"adoptNode", document_adopt, 1}, {"append", node_append, 0}, {"close", nothing, 0}, {"createAttribute", document_create_attribute, 1},
 	{"createComment", document_create_comment, 1}, {"createDocumentFragment", document_create_fragment, 0}, {"createElement", document_create_element, 1},
 	{"createElementNS", document_create_element_ns, 2}, {"createEvent", document_create_event, 1}, {"createTextNode", document_create_text, 1},
-	{"createProcessingInstruction", document_create_instruction, 2}, {"createTreeWalker", document_create_walker, 1}, {"getElementById", node_get_by_id, 1}, {"getElementsByClassName", node_get_by_class, 1},
+	{"createProcessingInstruction", document_create_instruction, 2}, {"createTreeWalker", document_create_walker, 1}, {"createNodeIterator", document_create_iterator, 1},
+	{"createRange", document_create_range, 0}, {"getSelection", document_get_selection, 0}, {"getElementById", node_get_by_id, 1}, {"getElementsByClassName", node_get_by_class, 1},
 	{"getElementsByName", node_get_by_name, 1}, {"getElementsByTagName", node_get_by_tag, 1}, {"getElementsByTagNameNS", node_get_by_tag_ns, 2},
 	{"hasFocus", always_true, 0}, {"importNode", document_import, 1}, {"prepend", node_prepend, 0}, {"querySelector", node_query, 1},
 	{"querySelectorAll", node_query_all, 1}, {"replaceChildren", node_replace_children, 0}, {"elementFromPoint", document_from_point, 2}, {"write", nothing, 0}, {"writeln", nothing, 0},
@@ -758,7 +810,7 @@ WINDOW_METHODS := [?]js.Method {
 	{"queueMicrotask", window_queue_microtask, 1}, {"reportError", window_report, 1}, {"setInterval", window_set_interval, 1},
 	{"setTimeout", window_set_timeout, 1}, {"requestAnimationFrame", window_request_frame, 1}, {"cancelAnimationFrame", window_clear_timer, 1},
 	{"getComputedStyle", window_get_computed, 1}, {"scroll", window_scroll_to, 0}, {"scrollBy", window_scroll_by, 0}, {"scrollTo", window_scroll_to, 0},
-	{"requestIdleCallback", window_request_idle, 1}, {"cancelIdleCallback", window_clear_timer, 1}, {"postMessage", window_post, 1},
+	{"getSelection", document_get_selection, 0}, {"requestIdleCallback", window_request_idle, 1}, {"cancelIdleCallback", window_clear_timer, 1}, {"postMessage", window_post, 1},
 }
 @(private)
 WINDOW_ROWS := [?]js.Accessor_Row {

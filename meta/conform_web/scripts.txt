@@ -397,8 +397,8 @@ custom-elements/reactions/
 6/14 NamedNodeMap.html
 11/14 Node.html
 2/4 ParentNode.html
-0/10 Range.html
-0/1 Selection.html
+4/10 Range.html
+1/1 Selection.html
 0/3 ShadowRoot.html
 
 custom-elements/reactions/customized-builtins/
@@ -662,7 +662,7 @@ dom/
 10/10 historical-mutation-events.html
 80/80 historical.html
 0/1 idlharness.window.js
-22/23 interface-objects.html
+23/23 interface-objects.html
 
 dom/lists/
 6/6 DOMTokenList-Iterable.html
@@ -788,8 +788,8 @@ dom/nodes/
 1/1 MutationObserver-callback-arguments.html
 2/3 MutationObserver-callback-order.window.js
 2/2 MutationObserver-callback-tricky.html
-14/23 MutationObserver-characterData.html
-19/40 MutationObserver-childList.html
+22/23 MutationObserver-characterData.html
+33/40 MutationObserver-childList.html
 0/0 MutationObserver-cross-realm-callback-report-exception.html
 2/2 MutationObserver-disconnect.html
 1/4 MutationObserver-document.html
@@ -823,7 +823,7 @@ dom/nodes/
 0/2 Node-mutation-adoptNode.html
 5/6 Node-nodeName.html
 6/7 Node-nodeValue.html
-0/2 Node-normalize-2.html
+2/2 Node-normalize-2.html
 5/8 Node-normalize.html
 12/12 Node-parentElement.html
 4/5 Node-parentNode.html
@@ -1105,37 +1105,37 @@ dom/observable/tentative/
 0/6 observable-toArray.any.js
 
 dom/ranges/
-0/4 Range-adopt-test.html
+4/4 Range-adopt-test.html
 0/26 Range-attribute-nodes.html
-0/1 Range-attributes.html
-0/9 Range-cloneContents-around-shadow.html
-0/3 Range-cloneContents-around-shadow.tentative.html
-0/4 Range-cloneContents-in-ShadowRoot.html
+1/1 Range-attributes.html
+25/25 Range-cloneContents-around-shadow.html
+2/5 Range-cloneContents-around-shadow.tentative.html
+4/4 Range-cloneContents-in-ShadowRoot.html
 0/0 Range-cloneContents.html
 0/0 Range-cloneRange.html
 0/0 Range-collapse.html
-1/6 Range-commonAncestorContainer-2.html
+6/6 Range-commonAncestorContainer-2.html
 0/0 Range-commonAncestorContainer.html
 0/0 Range-compareBoundaryPoints.html
-0/3 Range-comparePoint-2.html
+3/3 Range-comparePoint-2.html
 0/0 Range-comparePoint.html
-0/1 Range-constructor.html
-0/9 Range-deleteContents-around-shadow.html
+1/1 Range-constructor.html
+27/27 Range-deleteContents-around-shadow.html
 0/2 Range-deleteContents-around-shadow.tentative.html
-0/4 Range-deleteContents-in-ShadowRoot.html
+4/4 Range-deleteContents-in-ShadowRoot.html
 0/0 Range-deleteContents.html
-0/1 Range-detach.html
+1/1 Range-detach.html
 0/13 Range-expand-shadow.tentative.html
-0/9 Range-extractContents-around-shadow.html
-0/3 Range-extractContents-around-shadow.tentative.html
+44/44 Range-extractContents-around-shadow.html
+4/7 Range-extractContents-around-shadow.tentative.html
 0/1 Range-extractContents-dynamic-end.html
-0/4 Range-extractContents-in-ShadowRoot.html
+4/4 Range-extractContents-in-ShadowRoot.html
 0/0 Range-extractContents.html
 0/2 Range-in-shadow-after-the-shadow-removed.html
 0/0 Range-insertNode.html
-0/1 Range-intersectsNode-2.html
-0/1 Range-intersectsNode-binding.html
-0/1 Range-intersectsNode-shadow.html
+1/1 Range-intersectsNode-2.html
+1/1 Range-intersectsNode-binding.html
+1/1 Range-intersectsNode-shadow.html
 0/0 Range-intersectsNode.html
 0/0 Range-isPointInRange.html
 0/0 Range-mutations-appendChild.html
@@ -1144,16 +1144,16 @@ dom/ranges/
 0/0 Range-mutations-deleteData.html
 0/0 Range-mutations-insertBefore.html
 0/0 Range-mutations-insertData.html
-0/6 Range-mutations-normalize.html
+5/6 Range-mutations-normalize.html
 0/0 Range-mutations-removeChild.html
 0/0 Range-mutations-replaceChild.html
 0/0 Range-mutations-replaceData.html
 0/0 Range-mutations-splitText.html
 0/0 Range-selectNode.html
 0/0 Range-set.html
-0/1 Range-stringifier.html
+5/5 Range-stringifier.html
 0/0 Range-surroundContents.html
-0/17 StaticRange-constructor.html
+15/17 StaticRange-constructor.html
 
 dom/ranges/tentative/
 0/17 OpaqueRange-auto-disconnect.html
@@ -1178,7 +1178,7 @@ dom/
 
 dom/traversal/
 1/2 NodeFilter-constants.html
-0/4 NodeIterator-removal-during-filtering.html
+2/4 NodeIterator-removal-during-filtering.html
 0/0 NodeIterator-removal.html
 0/0 NodeIterator.html
 0/1 TreeWalker-acceptNode-filter-cross-realm-null-browsing-context.html
@@ -1224,7 +1224,7 @@ domparsing/
 0/33 XMLSerializer-serializeToString.html
 0/38 all-stream-methods-with-trusted-types-no-policy.html
 0/1 createContextualFragment-external-scripts-async.html
-0/35 createContextualFragment.html
+34/35 createContextualFragment.html
 2/2 domparser-spurious-attributes.html
 9/45 frameless-document-script-already-started.html
 12/66 frameless-document-svg-script-already-started.tentative.html
@@ -1431,7 +1431,7 @@ html/semantics/scripting-1/the-template-element/template-for/
 0/1 template-for-eof.html
 0/6 template-for-foster-parenting.html
 0/1 template-for-gradual-append.html
-2/28 template-for-html-setters.html
+3/28 template-for-html-setters.html
 0/1 template-for-innerHTML-ambiguous.html
 1/1 template-for-innerHTML-outside.html
 0/1 template-for-innerHTML-within.html
@@ -1446,7 +1446,7 @@ html/semantics/scripting-1/the-template-element/template-for/
 0/1 template-for-move-marker-while-appending.html
 0/1 template-for-move-start-while-appending.html
 0/1 template-for-move-while-appending.html
-18/414 template-for-multiple-cases.html
+24/414 template-for-multiple-cases.html
 0/1 template-for-multiple.html
 0/1 template-for-mutation-records.html
 0/3 template-for-namespace-customized-builtin.html
@@ -1521,7 +1521,7 @@ shadow-dom/
 1/4 HighlightRegistry-highlightsFromPoint.html
 0/3 MouseEvent-prototype-offsetX-offsetY.html
 4/4 Node-prototype-cloneNode.html
-0/1 Range-prototype-insertNode.html
+1/1 Range-prototype-insertNode.html
 10/12 ShadowRoot-interface.html
 4/4 Slottable-mixin.html
 1/1 assign-slottables-after-removing-shadow-tree-from-document.html
@@ -1535,7 +1535,7 @@ shadow-dom/declarative/
 654/654 declarative-shadow-dom-attachment.html
 1/1 declarative-shadow-dom-available-to-element-internals.html
 10/22 declarative-shadow-dom-basic.html
-109/120 declarative-shadow-dom-opt-in.html
+110/120 declarative-shadow-dom-opt-in.html
 1/1 declarative-shadow-dom-repeats-2.html
 0/2 declarative-shadow-dom-repeats-slot-assignment.html
 2/3 declarative-shadow-dom-repeats.html
@@ -1544,7 +1544,7 @@ shadow-dom/declarative/
 3/8 declarative-shadow-dom-slot-assignment.html
 0/1 declarative-shadow-dom-write-to-iframe.html
 0/1 declarative-with-disabled-shadow.html
-0/0 gethtml-ordering.html
+3/3 gethtml-ordering.html
 380/6908 gethtml.html
 0/1 innerhtml-before-closing-tag.html
 0/0 innerhtml-on-ordinary-template.html
@@ -1722,7 +1722,7 @@ shadow-dom/untriaged/html-elements-in-shadow-trees/inert-html-elements/
 0/1 test-002.html
 
 shadow-dom/untriaged/shadow-trees/upper-boundary-encapsulation/
-1/14 dom-tree-accessors-001.html
+13/14 dom-tree-accessors-001.html
 3/3 dom-tree-accessors-002.html
 0/6 ownerdocument-001.html
 0/18 ownerdocument-002.html

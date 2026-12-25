@@ -170,7 +170,7 @@ place_check :: proc "contextless" (d: ^Dom, id, parent, next: Id, old := Id(0)) 
 		for at := up.first; at != 0; at = doc.nodes[at].next {
 			spend(d, 1)
 			is_past |= at == next || at == old
-			if at == old || at == id {
+			if at == old {
 				continue
 			}
 			kind := doc.nodes[at].kind
@@ -217,6 +217,7 @@ take_one :: proc "contextless" (d: ^Dom, id, up: Id, was_there: bool) {
 		}
 		slots_look(d, id, up)
 	}
+	lives_removing(d, id)
 	html.unlink(doc(d), id)
 	spend(d, 1)
 	d.version += 1
@@ -266,6 +267,7 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id) {
 		looked := doc(d).work
 		html.link(doc(d), id, parent, next)
 		spend(d, 1 + doc(d).work - looked)
+		lives_added(d, id)
 		defer if doc(d).has_shadows {
 			if slot := doc(d).nodes[id].slot; slot != 0 {
 				slot_changed(d, slot, doc(d).nodes[slot].content == id && html.flat_next(doc(d), id) == 0)
@@ -487,8 +489,11 @@ has_data :: proc "contextless" (n: ^html.Node) -> bool {
 }
 
 @(private)
-data_set :: proc "contextless" (d: ^Dom, id: Id, text: string) -> bool {
+data_set :: proc "contextless" (d: ^Dom, id: Id, text: string, is_part := false) -> bool {
 	doc := doc(d)
+	if d.live_count > 0 && !is_part {
+		lives_edited(d, id, 0, units_in(html.text_of(doc, doc.nodes[id].text)), units_in(text))
+	}
 	change_note(d, {kind = .Data, target = id, old = html.text_of(doc, doc.nodes[id].text), has_old = true})
 	if !html.text_set(doc, id, text) {
 		room_make(d)
@@ -873,10 +878,14 @@ node_normalize :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 					return js.UNDEFINED, no_room(d)
 				}
 			}
-			from := doc.used
+			from, length := doc.used, units_in(html.text_of(doc, n.text)) if d.live_count > 0 else 0
 			doc.used += copy(doc.bytes[doc.used:], html.text_of(doc, n.text))
 			for next := n.next; next != 0 && doc.nodes[next].kind == .Text; next = n.next {
 				doc.used += copy(doc.bytes[doc.used:], html.text_of(doc, doc.nodes[next].text))
+				if d.live_count > 0 {
+					lives_moved(d, next, -1, at, length - 1, gone = next)
+					length += units_in(html.text_of(doc, doc.nodes[next].text))
+				}
 				change_note(d, {kind = .Children, target = n.parent, removed = {next, next}, before = at, next = doc.nodes[next].next})
 				take_one(d, next, n.parent, is_there)
 			}
@@ -1140,7 +1149,10 @@ data_splice :: proc "contextless" (d: ^Dom, id: Id, offset, count: int, by: ^js.
 	end := start + copy(doc.bytes[start:], old[:from])
 	end += copy(doc.bytes[end:], new)
 	end += copy(doc.bytes[end:], old[from + size:])
-	return data_set(d, id, string(doc.bytes[start:end]))
+	if d.live_count > 0 {
+		lives_edited(d, id, offset, units_in(old[from:][:size]), units_in(new))
+	}
+	return data_set(d, id, string(doc.bytes[start:end]), true)
 }
 
 @(private)
@@ -1199,22 +1211,33 @@ data_replace :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 text_split :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
 	d, id := this_data(vm, this) or_return
-	offset := arg_count(vm, args, 0) or_return
+	return wrap(d, split(d, id, arg_count(vm, args, 0) or_return) or_return)
+}
+
+@(private)
+split :: proc "contextless" (d: ^Dom, id: Id, offset: int) -> (made: Id, ok: bool) {
 	doc := doc(d)
-	js.burn(vm, int(doc.nodes[id].text.count) / 16) or_return
+	js.burn(&d.vm, int(doc.nodes[id].text.count) / 16) or_return
 	from, is_in := byte_at(html.text_of(doc, doc.nodes[id].text), offset)
 	if !is_in {
-		return js.UNDEFINED, throw_dom(d, .Index_Size, "The place is behind the end of the text")
+		return 0, throw_dom(d, .Index_Size, "The place is behind the end of the text")
 	}
-	made := text_make(d, "") or_return
+	made = text_make(d, "") or_return
 	n := &doc.nodes[id]
-	doc.nodes[made].text = {n.text.at + u32(from), n.text.count - u32(from)}
-	n.text.count = u32(from)
-	d.version += 1
+	was := n.text
+	doc.nodes[made].text = {was.at + u32(from), was.count - u32(from)}
 	if n.parent != 0 {
 		put_in(d, made, n.parent, n.next)
+		lives_moved(d, id, offset, made, 0)
+		lives_split(d, id)
 	}
-	return wrap(d, made)
+	change_note(d, {kind = .Data, target = id, old = html.text_of(doc, was), has_old = true})
+	n.text.count = u32(from)
+	if n.parent == 0 && d.live_count > 0 {
+		lives_edited(d, id, offset, int(was.count), 0)
+	}
+	d.version += 1
+	return made, true
 }
 
 @(private)

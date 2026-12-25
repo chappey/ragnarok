@@ -1292,21 +1292,27 @@ Step :: enum i32 {
 }
 
 @(private)
-document_create_walker :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+walker_wants :: proc "contextless" (vm: ^VM, args: []Value) -> (show, filter: Value, ok: bool) {
 	need(vm, args, 1) or_return
-	d, _ := this_document(vm, this) or_return
 	arg_node(vm, args, 0) or_return
-	show := i32(-1)
+	show = js.int_value(-1)
 	if js.arg(args, 1) != js.UNDEFINED {
-		show = js.to_int32(vm, args[1]) or_return
+		show = js.int_value(js.to_int32(vm, args[1]) or_return)
 	}
-	filter := js.arg(args, 2)
+	filter = js.arg(args, 2)
 	if js.is_nullish(filter) {
 		filter = js.NULL
 	} else if !js.is_object(filter) {
-		return js.UNDEFINED, js.throw_type(vm, "Argument 3 is not a function or an object")
+		return show, filter, js.throw_type(vm, "Argument 3 is not a function or an object")
 	}
-	h := record_new(d, .Tree_Walker, .Walker, &RECORD_CLASS, args[0], js.int_value(show), filter, args[0], js.FALSE) or_return
+	return show, filter, true
+}
+
+@(private)
+document_create_walker :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d, _ := this_document(vm, this) or_return
+	show, filter := walker_wants(vm, args) or_return
+	h := record_new(d, .Tree_Walker, .Walker, &RECORD_CLASS, args[0], show, filter, args[0], js.FALSE) or_return
 	return js.object_value(h), true
 }
 
