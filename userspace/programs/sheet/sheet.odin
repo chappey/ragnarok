@@ -21,7 +21,6 @@ Mode :: enum u8 {
 	Find,
 	Go, // typing the name of a cell
 	Format, // choosing one
-
 	Parts, // choosing a sheet of a workbook
 	Report, // what did not come along from there
 }
@@ -215,7 +214,6 @@ compute_some :: proc "contextless" () -> bool {
 	if g_next_minute_us == 0 && sheet.uses_now(&g_sheet) {
 		g_next_minute_us = ipc.now_us() + MINUTE_US
 	}
-
 	if g_save_waits {
 		g_save_waits = false
 		save()
@@ -756,7 +754,6 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case .Grid:   grid_key(key)
 	case .Type:   type_key(key)
 	case .Format: format_key(key)
-
 	case .Parts:  parts_key(key)
 	case .Report: report_key(key)
 	case .Find, .Go:

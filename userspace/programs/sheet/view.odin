@@ -216,7 +216,6 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	case .Go:
 		ui.text_input(c, r, "Go to: ", &g_input)
 		return
-
 	}
 	if g_note.count > 0 {
 		ui.label_next(c, &r, ui.phrase_text(&g_note), theme.ERR if g_note_bad else theme.FG)
@@ -233,7 +232,6 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	case .Format:
 		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter take it  Esc leave it", "Enter take it"), theme.MUTED_HI)
 		return
-
 	case .Parts:
 		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter open  h other files  q quit" if g_folder != nil else "", "Enter open  q quit"), theme.MUTED_HI)
 		return
