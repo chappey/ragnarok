@@ -47,6 +47,7 @@ map_setup :: proc "contextless" (vm: ^VM) -> bool {
 	methods_add(vm, map_class, MAP_STATICS[:]) or_return
 	species_add(vm, map_class) or_return
 	species_add(vm, set_class) or_return
+	relations_setup(vm) or_return
 	class_add(vm, "WeakMap", map_make, 0, .Weak_Map, WEAK_MAP_METHODS[:], data = int(Kind.Weak_Map)) or_return
 	class_add(vm, "WeakSet", map_make, 0, .Weak_Set, WEAK_SET_METHODS[:], data = int(Kind.Weak_Set)) or_return
 	for proto in ([2]Proto{.Map, .Set}) {
@@ -65,7 +66,7 @@ map_setup :: proc "contextless" (vm: ^VM) -> bool {
 
 // The entries of what a method was called on. Its data say for which kind of object it is, as Map and Set share procedures
 // but do not take each other.
-@(private="file")
+@(private)
 this_map :: proc "contextless" (vm: ^VM, this: Value) -> (content: ^Table, ok: bool) {
 	if is_object(this) && as_object(this).kind == Kind(as_int(vm.callee.data[0])) {
 		return content_of(as_object(this)), true
@@ -80,7 +81,7 @@ content_of :: proc "contextless" (o: ^Object) -> ^Table {
 
 // In the one form in which two are the same if their bits are
 // https://262.ecma-international.org/11.0/#sec-samevaluezero
-@(private="file")
+@(private)
 map_key :: proc "contextless" (vm: ^VM, v: Value) -> (key: Value, ok: bool) {
 	if is_string(v) {
 		atom := string_atom(vm, as_string(v))
