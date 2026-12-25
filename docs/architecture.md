@@ -195,6 +195,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:json` | Zero-allocation JSON reader and streaming writer | RFC 8259 |
 | `lib:inflate` | DEFLATE, zlib, and gzip decompression/compression | RFC 1950, 1951, 1952 |
 | `lib:brotli` | Brotli decompression | RFC 7932 |
+| `lib:zstd` | Zstandard decompression, without dictionaries. Nothing uses it yet: `net` does not, as servers that have it nearly always have Brotli too, which is smaller | RFC 8878 |
 | `lib:zip` | ZIP archive reader | PKWARE APPNOTE.TXT |
 | `lib:office` | Files of office programs: the cells of a workbook with their formulas and formats, and the paragraphs, lists, tables, notes, and pictures of a text | ECMA-376 |
 | `lib:parts` | Archives whose parts name each other, such as EPUB books: finding, loading, and taking them apart as XML | EPUB 3.3 |
