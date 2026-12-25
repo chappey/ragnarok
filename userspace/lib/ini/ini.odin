@@ -151,7 +151,7 @@ Error :: enum u8 {
 Writer :: struct {
 	into:    []u8, // by the caller
 	count:   int, // bytes that are there
-	section: string,
+	section: string, // as it stands in there, since the caller may put the next title where this one was
 }
 
 // Adds a key, and the title in front of it if it is another section than before. Refuses what `next` would not
@@ -172,15 +172,18 @@ put :: proc "contextless" (w: ^Writer, section, key, value: string) -> Error {
 		return .Bad_Value
 	}
 	before := w.count
-	fits := true
+	fits, written := true, w.section
 	if section != w.section {
-		fits = add(w, "\n[" if w.count > 0 else "[", section, "]\n")
+		if fits = add(w, "\n[" if w.count > 0 else "[", section, "]\n"); fits {
+			end := w.count - len("]\n")
+			written = string(w.into[end - len(section):end])
+		}
 	}
 	if !fits || !add(w, key, " = ", value, "\n") {
 		w.count = before
 		return .Full
 	}
-	w.section = section
+	w.section = written
 	return .None
 }
 

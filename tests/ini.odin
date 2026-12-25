@@ -52,3 +52,16 @@ ini_gives_back_what_it_wrote :: proc(t: ^testing.T) {
 		testing.expect_value(t, [3]string{section, key, value}, wanted)
 	}
 }
+
+// Titles that are made one after the other in the same place are still different ones.
+@(test)
+ini_sections :: proc(t: ^testing.T) {
+	text: [64]u8
+	title := [?]u8{'l', 'o', 'o', 'p', ' ', '1'}
+	w := ini.Writer{into = text[:]}
+	for digit in ([?]u8{'1', '1', '2'}) {
+		title[5] = digit
+		testing.expect_value(t, ini.put(&w, string(title[:]), "a", "b"), ini.Error.None)
+	}
+	testing.expect_value(t, string(text[:w.count]), "[loop 1]\na = b\na = b\n\n[loop 2]\na = b\n")
+}
