@@ -375,7 +375,9 @@ body_send :: proc "contextless" (r: ^Response) -> string {
 	q := &g_job.request
 	left := q.body_bytes - u64(q.part_count)
 	if q.body_bytes > 0 {
-		write(r, string(q.part[:q.part_count]), left == 0)
+		if problem := write(r, string(q.part[:q.part_count]), left == 0); problem != "" {
+			return problem
+		}
 	}
 	// A server that answers now has had enough.
 	for left > 0 && (stream_wants_more(r) if r.stream != nil else r.c.state == .Open && !(tls_has_data() if r.secure else r.c.in_count > 0)) {
@@ -390,22 +392,26 @@ body_send :: proc "contextless" (r: ^Response) -> string {
 		}
 		q.part_count = copy(q.part[:], channel.data[:count])
 		left -= u64(count)
-		write(r, string(q.part[:q.part_count]), left == 0)
+		if problem := write(r, string(q.part[:q.part_count]), left == 0); problem != "" {
+			return problem
+		}
 	}
 	r.stays = left == 0
 	return ""
 }
 
 // last if nothing of the request comes behind it, which only HTTP/2 has to know.
-write :: proc "contextless" (r: ^Response, text: string, last: bool) {
-	// A broken connection shows when we read.
+write :: proc "contextless" (r: ^Response, text: string, last: bool) -> (problem: string) {
 	if r.stream != nil {
-		stream_body_send(r, transmute([]u8)text, last)
-	} else if r.secure {
+		return stream_body_send(r, transmute([]u8)text, last)
+	}
+	// A broken connection shows when we read, and takes nothing more until then.
+	if r.secure {
 		tls_write(transmute([]u8)text)
 	} else {
 		tcp_write(r.c, transmute([]u8)text)
 	}
+	return
 }
 
 // Why there was nothing more to read; empty if the server was done.

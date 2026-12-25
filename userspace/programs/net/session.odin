@@ -395,8 +395,9 @@ stream_why :: proc "contextless" (r: ^Response) -> string {
 	return r.session.problem if r.session.problem != "" else ENDED
 }
 
-// Sends a part of the body. It ends early if the server does not want the rest.
-stream_body_send :: proc "contextless" (r: ^Response, data: []u8, last: bool) {
+// Sends a part of the body. It ends early if the server has answered already. If the server took nothing for too long,
+// the request has to fail: a part is missing, and what came behind it would close the gap.
+stream_body_send :: proc "contextless" (r: ^Response, data: []u8, last: bool) -> (problem: string) {
 	rest := data
 	end := now() + SILENCE_US
 	for !r.stream.sent_all && stream_wants_more(r) {
@@ -406,10 +407,14 @@ stream_body_send :: proc "contextless" (r: ^Response, data: []u8, last: bool) {
 			rest = rest[n:]
 			end = now() + SILENCE_US
 		}
-		if len(rest) == 0 && (!last || r.stream.sent_all) || stream_wait(r, end) != "" {
-			return
+		if len(rest) == 0 && (!last || r.stream.sent_all) {
+			break
+		}
+		if problem = stream_wait(r, end); problem != "" {
+			break
 		}
 	}
+	return
 }
 
 stream_wants_more :: proc "contextless" (r: ^Response) -> bool {
