@@ -171,6 +171,16 @@ next :: proc "contextless" () -> (event: ipc.Event, key: keys.Key, ok: bool) {
 	return
 }
 
+// Finds a file that this program may write by its name at the top of the volume, wherever it is among what was given.
+file_find :: proc "contextless" (name: string) -> ^ipc.Files {
+	for &f in g_folders[:g_folder_count] {
+		if f.writable && string(f.root[:f.root_count]) == name {
+			return &f.files
+		}
+	}
+	return nil
+}
+
 // Puts what was dropped in the place of g_folders, all of them or all but the last, and gives those back.
 dropped_take :: proc "contextless" (keep_last := false) {
 	last: Folder

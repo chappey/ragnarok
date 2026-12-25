@@ -1,14 +1,17 @@
 package mines
 
+import "lib:app"
 import "lib:fmt"
 import "lib:ini"
 import "lib:ipc"
+import "lib:keep"
 
 // The best time of each level that has a name, in milliseconds. 0: it was never won.
 
 TIME_MOST :: 24 * 60 * 60 * 1000 // our choice: nothing in the file that is above it counts
 RETRY_US  :: 2 * SECOND_US // our choice
 
+g_scores_file: ^ipc.Files // of all games, each with a section of its own. nil: it was not given, and what we know lasts as long as the window
 g_best: [len(LEVELS)]int
 g_is_best: bool // the last game was
 g_best_lost: bool // the file could not be written, and trying again soon would not help
@@ -18,9 +21,9 @@ g_best_us: u64 // when to try again to write them. 0: there is nothing to write
 KEYS := [len(LEVELS)]string{"beginner", "intermediate", "expert"}
 
 best_load :: proc "contextless" () {
-	scores_find()
+	g_scores_file = app.file_find("scores.ini")
 	if g_scores_file != nil {
-		text, _ := scores_read()
+		text, _ := keep.load(g_scores_file)
 		best_read(text)
 	}
 }
@@ -62,7 +65,7 @@ best_save :: proc "contextless" () {
 	if g_scores_file == nil {
 		return
 	}
-	error := scores_write("mines", best_put)
+	error := keep.section_change(g_scores_file, "", "mines", best_put)
 	g_best_lost = error != .None && error != .Busy
 	if error == .Busy {
 		g_best_us = ipc.now_us() + RETRY_US
@@ -70,7 +73,7 @@ best_save :: proc "contextless" () {
 }
 
 @(private="file")
-best_put :: proc "contextless" (text: string, w: ^ini.Writer) -> ini.Error {
+best_put :: proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
 	best_read(text)
 	for time, i in g_best {
 		if time > 0 {

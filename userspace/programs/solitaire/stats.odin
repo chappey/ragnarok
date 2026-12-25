@@ -1,9 +1,11 @@
 package solitaire
 
+import "lib:app"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ini"
 import "lib:ipc"
+import "lib:keep"
 import "lib:theme"
 import "lib:ui"
 
@@ -23,6 +25,7 @@ Stats :: struct {
 }
 
 g_stats: Stats
+g_scores_file: ^ipc.Files // of all games, each with a section of its own. nil: it was not given, and what we know lasts as long as the window
 g_ended: [ENDED_MOST]int // the moves of games that the file does not know of, or 0 for one that was lost
 g_ended_count: int
 g_is_begun: bool // a card was moved in the game on the table, also if that was undone
@@ -39,9 +42,9 @@ stat_of :: proc "contextless" (s: ^Stats, key: int) -> ^int {
 }
 
 stats_load :: proc "contextless" () {
-	scores_find()
+	g_scores_file = app.file_find("scores.ini")
 	if g_scores_file != nil {
-		text, _ := scores_read()
+		text, _ := keep.load(g_scores_file)
 		g_stats = stats_read(text)
 	}
 }
@@ -94,7 +97,7 @@ game_count :: proc "contextless" () {
 
 stats_save :: proc "contextless" () {
 	g_stats_us = 0
-	error := scores_write("solitaire", stats_put)
+	error := keep.section_change(g_scores_file, "", "solitaire", stats_put)
 	g_stats_lost = error != .None && error != .Busy
 	#partial switch error {
 	case .None: g_ended_count = 0
@@ -103,7 +106,7 @@ stats_save :: proc "contextless" () {
 }
 
 @(private="file")
-stats_put :: proc "contextless" (text: string, w: ^ini.Writer) -> ini.Error {
+stats_put :: proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
 	s := stats_read(text)
 	for moves in g_ended[:g_ended_count] {
 		stats_add(&s, moves)

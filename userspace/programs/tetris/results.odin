@@ -1,8 +1,10 @@
 package tetris
 
+import "lib:app"
 import "lib:fmt"
 import "lib:ini"
 import "lib:ipc"
+import "lib:keep"
 
 // The best games. One that ends is new until the file has it, so it is not lost if another window writes that just then.
 
@@ -21,15 +23,16 @@ Results :: struct {
 	count: int,
 }
 
+g_scores_file: ^ipc.Files // of all games, each with a section of its own. nil: it was not given, and what we know lasts as long as the window
 g_results: Results
 g_results_error: ipc.Fs_Error
 g_results_us: u64 // when to try again. 0: there is nothing to write
 
 results_load :: proc "contextless" () {
-	scores_find()
+	g_scores_file = app.file_find("scores.ini")
 	if g_scores_file != nil {
 		text: string
-		text, g_results_error = scores_read()
+		text, g_results_error = keep.load(g_scores_file)
 		results_read(&g_results, text)
 	}
 }
@@ -90,7 +93,7 @@ results_save :: proc "contextless" () {
 	if g_scores_file == nil {
 		return
 	}
-	g_results_error = scores_write("tetris", results_put)
+	g_results_error = keep.section_change(g_scores_file, "", "tetris", results_put)
 	if g_results_error == .None {
 		for &r in g_results.list {
 			r.is_new = false
@@ -101,7 +104,7 @@ results_save :: proc "contextless" () {
 }
 
 // What the file has now, and what is new here
-results_put :: proc "contextless" (text: string, w: ^ini.Writer) -> ini.Error {
+results_put :: proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
 	joined: Results
 	results_read(&joined, text)
 	for r in g_results.list[:g_results.count] {
