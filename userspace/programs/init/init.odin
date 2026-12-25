@@ -412,7 +412,7 @@ program_ended :: proc "contextless" (number: int) {
 	if number == g_wm && m.failed {
 		g_wm_end = m // for the next one. It may be the same again, if that did not get to show it
 	} else if !told && g_wm >= 0 && p.name != {} { // the user is told by nobody else
-		message_push(g_wm, &m)
+		message_push_spare(g_wm, &m)
 	}
 	backdrop_ended(number, bool(start.done && !start.failed))
 	program_unmake(number)

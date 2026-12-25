@@ -59,6 +59,15 @@ message_push :: proc "contextless" (to: int, m: ^ipc.Message) -> bool {
 	return sys.event_raise(p.wake) == .None
 }
 
+// As message_push, for what is only good to know: it is left out if the rest of the queue may be needed for connections
+// that end, as a program whose queue is full is stopped.
+message_push_spare :: proc "contextless" (to: int, m: ^ipc.Message) {
+	start := g_programs[to].start
+	if start != nil && int(start.messages.pushed - intrinsics.atomic_load(&start.messages.popped)) + CLIENTS_MOST + 2 <= ipc.MESSAGES_MOST {
+		message_push(to, m)
+	}
+}
+
 hardware_connect :: proc "contextless" (number: int, service: ipc.Service, hardware: ipc.Interface) -> bool {
 	p := &g_programs[number]
 	m := ipc.Message{kind = .Connect, service = service, pages = u32(hardware.pages)}
