@@ -252,3 +252,32 @@ range_summary :: proc "contextless" (s: ^Sheet, range: calc.Range) -> (r: Summar
 	}
 	return
 }
+
+first_line :: proc "contextless" (text: string) -> string {
+	for i in 0 ..< len(text) {
+		if text[i] == '\n' || text[i] == '\r' {
+			return text[:i]
+		}
+	}
+	return text
+}
+
+// Whether the first row of a range has names above numbers or dates
+has_names :: proc "contextless" (s: ^Sheet, r: calc.Range) -> bool {
+	if r.last.row == r.first.row {
+		return false
+	}
+	names, values := false, false
+	for column in r.first.column ..= min(r.last.column, i32(s.column_end)) {
+		c := cell_find(s, {column, r.first.row})
+		if c != nil && c.source.count > 0 {
+			if c.kind != .Text {
+				return false
+			}
+			names = true
+		}
+		below := cell_find(s, {column, r.first.row + 1})
+		values |= below != nil && (below.kind == .Number || below.is_formula)
+	}
+	return names && values
+}

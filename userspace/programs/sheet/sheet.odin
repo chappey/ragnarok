@@ -364,26 +364,6 @@ region_find :: proc "contextless" () -> calc.Range {
 	return r
 }
 
-// Whether the first row of a range has names above numbers or dates
-has_names :: proc "contextless" (r: calc.Range) -> bool {
-	if r.last.row == r.first.row {
-		return false
-	}
-	names, values := false, false
-	for column in r.first.column ..= min(r.last.column, i32(g_sheet.column_end)) {
-		c := sheet.cell_find(&g_sheet, {column, r.first.row})
-		if c != nil && c.source.count > 0 {
-			if c.kind != .Text {
-				return false
-			}
-			names = true
-		}
-		below := sheet.cell_find(&g_sheet, {column, r.first.row + 1})
-		values |= below != nil && (below.kind == .Number || below.is_formula)
-	}
-	return names && values
-}
-
 // -- Changes --
 
 step_begin :: proc "contextless" () {
@@ -551,7 +531,7 @@ sort_do :: proc "contextless" (back: bool) {
 			without_total = true
 		}
 	}
-	if has_names(r) || r.first.row < g_sheet.frozen.row && r.last.row >= g_sheet.frozen.row {
+	if sheet.has_names(&g_sheet, r) || r.first.row < g_sheet.frozen.row && r.last.row >= g_sheet.frozen.row {
 		r.first.row = max(r.first.row + 1, g_sheet.frozen.row if r.first.row == 0 else 0)
 	}
 	if r.first.row >= r.last.row || column < r.first.column || column > r.last.column {
@@ -716,18 +696,9 @@ width_wanted :: proc "contextless" (column, rows, least: int) -> int {
 		}
 		buffer: [sheet.SHOW_BYTES]u8
 		text := sheet.cell_show(&g_sheet, c, 16 if c.is_formula else sheet.WIDTH_MOST, bool(ipc.window_preferences().hour_24), &buffer)
-		widest = max(widest, ui.text_columns(first_line(text)))
+		widest = max(widest, ui.text_columns(sheet.first_line(text)))
 	}
 	return min(widest, 60) // our choice
-}
-
-first_line :: proc "contextless" (text: string) -> string {
-	for i in 0 ..< len(text) {
-		if text[i] == '\n' || text[i] == '\r' {
-			return text[:i]
-		}
-	}
-	return text
 }
 
 find_do :: proc "contextless" (back: bool) {

@@ -230,7 +230,7 @@ file_load :: proc "contextless" (files: ^ipc.Files, name: string, is_single: boo
 			g_fitted[column] = u8(max(width_wanted(column, 200, 4) + 1, 6))
 		}
 		g_sheet.widths = g_fitted
-		if has_names(sheet.extent(&g_sheet)) {
+		if sheet.has_names(&g_sheet, sheet.extent(&g_sheet)) {
 			g_sheet.frozen = {0, 1}
 			g_first.row, g_cursor.row, g_anchor.row = 1, 1, 1
 		}

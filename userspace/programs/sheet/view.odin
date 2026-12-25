@@ -483,7 +483,7 @@ refs_find :: proc "contextless" () {
 			}
 		}
 		if ref.color == 0 {
-			ref.color = series_color(colors % SERIES_MOST)
+			ref.color = series_color(colors % sheet.CHART_SERIES_MOST)
 			colors += 1
 		}
 		g_refs[g_ref_count] = ref
@@ -836,7 +836,7 @@ row_draw :: proc "contextless" (c: ^ui.Context, row: Line, hour_24: bool, select
 		case .Boolean:               align = .Center
 		case .Error:                 color, align = theme.ERR, .Center
 		case .Text, .Blank, .Range:
-			line := first_line(text)
+			line := sheet.first_line(text)
 			more = len(line) < len(text)
 			text = line
 			// Over the cells beside it, as long as they are blank
