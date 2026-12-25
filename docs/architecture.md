@@ -188,11 +188,11 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:zip` | ZIP archive reader | PKWARE APPNOTE.TXT |
 | `lib:office` | Files of office programs: the cells of a workbook with their formulas and formats, and the paragraphs, lists, tables, notes, and pictures of a text | ECMA-376 |
 | `lib:parts` | Archives whose parts name each other, such as EPUB books: finding, loading, and taking them apart as XML | EPUB 3.3 |
-| `lib:pdf` | PDF reader: pages as pictures, text with places, outline, links | ISO 32000-1 |
+| `lib:pdf` | PDF reader: pages as pictures, text with places, outline, links; and a writer of new documents | ISO 32000-1 |
 | `lib:diff` | Myers O(ND) diff and streaming unified patch applier | Myers 1986, POSIX |
 | `lib:draw` | Software 2D rasterizer with linear-light blending, and antialiased paths, strokes, and clips | sRGB, ISO 32000 |
 | `lib:gpu` | 3D pictures from lists of commands, drawn in software in tiles; shadows, light, and models from OBJ and GLB files | glTF 2.0, Wavefront OBJ and MTL |
-| `lib:font` | TrueType outline rasterizer, monospace cell grid, TrueType, CFF, and Type 1 outlines as paths, and unpacking WOFF2 | OpenType, WOFF2, Adobe #5176, #5177, Adobe Type 1 Font Format |
+| `lib:font` | TrueType outline rasterizer, monospace cell grid, TrueType, CFF, and Type 1 outlines as paths, fonts of only some glyphs, and unpacking WOFF2 | OpenType, WOFF2, Adobe #5176, #5177, Adobe Type 1 Font Format |
 | `lib:ui` | Immediate-mode widgets (panels, lists, buttons, sliders, dialogs) | |
 | `lib:shown` | What a picture shows as text, for the bridge | |
 | `lib:app` | Common event loop and window boilerplate for GUI apps | |
