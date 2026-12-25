@@ -226,9 +226,14 @@ html_from_xml :: proc(text: string) -> string {
 				}
 			}
 			tag := rest[:min(end + 1, len(rest))]
+			at += len(tag)
+			for mark in ([]string{"<svg:", "</svg:"}) { // HTML knows SVG by its names, without a prefix
+				if strings.has_prefix(tag, mark) {
+					tag = strings.concatenate({mark[:len(mark) - len("svg:")], tag[len(mark):]}, context.temp_allocator)
+				}
+			}
 			name_end := strings.index_any(tag[1:], " \t\r\n/>")
 			name := tag[1:][:name_end if name_end >= 0 else len(tag) - 1]
-			at += len(tag)
 			switch {
 			case tag[min(1, len(tag) - 1)] == '/': raw = false
 			case strings.has_suffix(tag, "/>"):
