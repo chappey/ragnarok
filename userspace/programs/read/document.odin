@@ -3,6 +3,7 @@ package read
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:office"
 import "lib:ui"
 import "lib:xml"
 
@@ -51,6 +52,8 @@ Document :: struct {
 	mark:          u64, // of all bytes of the file: another file has another
 	version:       u32,
 	is_cut:        bool, // the disk failed before the end
+	is_workbook:   bool,
+	extras:        bit_set[office.Extra], // what a workbook has that is not shown
 	pieces:        [PIECES_MOST]struct { // of memory
 		at:    [^]u8,
 		bytes: int,
@@ -124,7 +127,14 @@ document_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, path, name
 	switch {
 	case fmt.ends_fold(name, ".pdf") || head_has(head, "%PDF-"):
 		return paged_load(d, files, size)
-	case fmt.ends_fold(name, ".epub") || xml.begins(head, "PK\x03\x04"):
+	case !fmt.ends_fold(name, ".epub") && office.is_office(head) && !head_has(head, "application/epub+zip"):
+		d.mark = size * 0x9E37_79B9_7F4A_7C15 ~ u64(modified)
+		if !book_take(d, TEXT_BYTES) {
+			return false
+		}
+		d.is_workbook = true
+		workbook_read(d, files, size) or_return
+	case fmt.ends_fold(name, ".epub"), xml.begins(head, "PK\x03\x04"):
 		d.mark = size * 0x9E37_79B9_7F4A_7C15 ~ u64(modified)
 		if !book_take(d, TEXT_BYTES) {
 			return false
@@ -143,7 +153,7 @@ document_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, path, name
 	}
 	b := &d.flow
 	if b.block_count == 0 {
-		return wrong_set("There is no text in it" if b.missing + b.damaged == 0 else "Nothing in this book can be read")
+		return wrong_set("There is no text in it" if b.missing + b.damaged == 0 else "Nothing in it can be read")
 	}
 	d.form = .Lines
 	tables_find(b)

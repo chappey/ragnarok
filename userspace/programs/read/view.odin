@@ -3,6 +3,7 @@ package read
 import "lib:app"
 import "lib:draw"
 import "lib:ipc"
+import "lib:office"
 import "lib:pdf"
 import "lib:theme"
 import "lib:ui"
@@ -269,13 +270,26 @@ trouble_say :: proc "contextless" (note: ^ui.Phrase) {
 		ui.phrase_add(note, "The disk failed: the end is missing. ")
 	}
 	if b.missing > 0 {
-		ui.phrase_add(note, "Chapters missing: ")
+		ui.phrase_add(note, "Sheets" if d.is_workbook else "Chapters", " missing: ")
 		ui.phrase_number(note, u64(b.missing))
 		ui.phrase_add(note, ". ")
 	}
 	if b.damaged > 0 {
-		ui.phrase_add(note, "Chapters damaged: ")
+		ui.phrase_add(note, "Sheets" if d.is_workbook else "Chapters", " damaged: ")
 		ui.phrase_number(note, u64(b.damaged))
+		ui.phrase_add(note, ". ")
+	}
+	ui.phrase_add(note, "Its macros never run. " if .Macros in d.extras else "")
+	is_first := true
+	OTHERS := [?]struct {
+		extra: office.Extra,
+		name:  string,
+	}{{.Charts, "charts"}, {.Pictures, "pictures"}, {.Comments, "comments"}, {.Objects, "objects"}}
+	for other in OTHERS {
+		if other.extra in d.extras {
+			ui.phrase_add(note, "Not shown: " if is_first else ", ", other.name)
+			is_first = false
+		}
 	}
 }
 

@@ -1,0 +1,93 @@
+package read
+
+import "lib:ipc"
+import "lib:office"
+import "lib:sheet"
+import "lib:xml"
+
+// Workbooks of office programs, only to look at: each sheet is a heading and a table of the results that are in the file.
+
+GAP_CELLS_MOST :: COLUMNS_MOST // our choice: signs between two cells that are far from each other
+
+@(private = "file")
+Rows :: struct {
+	b:           ^Book,
+	m:           ^sheet.Import,
+	hour_24:     bool,
+	row, column: int, // of the last cell
+}
+
+g_import: sheet.Import
+
+// False with g_wrong if there is nothing to show.
+workbook_read :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64) -> bool {
+	m, b := &g_import, &d.flow
+	error := sheet.import_open(m, size, file_read, files, {office_take, office_drop})
+	defer sheet.import_close(m)
+	if error != .None {
+		return wrong_set("Cannot open it: " if error == .Archive else "", office.error_text(m, error))
+	}
+	r := Rows{b = b, m = m, hour_24 = bool(ipc.window_preferences().hour_24)}
+	for one, i in m.sheets[:m.sheet_count] {
+		if b.is_cut {
+			break
+		}
+		gap_want(b, GAP_CHAPTER)
+		b.next = {kind = .Heading, level = 1}
+		text_add(b, one.name)
+		text_add(b, " (hidden)" if one.is_hidden else "")
+		block_end(b)
+		gap_want(b, 1)
+		b.next = {kind = .Row}
+		r.row, r.column = -1, 0
+		error = office.workbook_read(m, i, &r, cell_add)
+		block_end(b)
+		b.damaged += 1 if error != .None && error != .Stopped else 0
+		loading_check()
+	}
+	b.next = {}
+	for count, extra in m.extras {
+		d.extras += {extra} if count > 0 else {}
+	}
+	return true
+}
+
+@(private = "file")
+cell_add :: proc "contextless" (user_ptr: rawptr, c: ^office.Cell) -> bool {
+	r := (^Rows)(user_ptr)
+	if c.row != r.row {
+		block_end(r.b)
+		if c.row % 1024 == 0 {
+			loading_check()
+		}
+		r.row, r.column = c.row, 0
+	}
+	for _ in 0 ..< min(c.column - r.column, GAP_CELLS_MOST) {
+		cell_end(r.b)
+	}
+	r.column = c.column
+	buffer: [sheet.SHOW_BYTES]u8
+	text_add(r.b, sheet.import_show(r.m, c, r.hour_24, &buffer))
+	return !r.b.is_cut
+}
+
+@(private = "file")
+text_add :: proc "contextless" (b: ^Book, text: string) {
+	for at := 0; at < len(text); {
+		letter_put(b, xml.char_next(text, &at, false))
+	}
+}
+
+// Memory only while the file is read
+office_take :: proc "contextless" (bytes: int) -> []u8 {
+	if !memory_fits(bytes) {
+		return nil
+	}
+	g_taken += bytes
+	return ipc.memory_new(bytes)[:bytes]
+}
+
+office_drop :: proc "contextless" (part: []u8) {
+	g_taken -= len(part)
+	ipc.memory_free(raw_data(part), len(part))
+}
