@@ -555,6 +555,11 @@ supports_inside :: proc "contextless" (c: ^Sheets, from, to, depth: int) -> (ok:
 // The same for a sheet that is being read, which leaves out what does not fit. So it takes note of the answer, for `resize`.
 @(private)
 media_asked :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
+	for one in c.asked[:min(c.asked_count, len(c.asked))] {
+		if int(one.media.count) == to - from && text_of(c, one.media) == string(c.bytes[from:to]) {
+			return one.fits
+		}
+	}
 	fits := media_fits(c, from, to)
 	if c.asked_count < len(c.asked) {
 		c.asked[c.asked_count] = {span(from, to), fits}
