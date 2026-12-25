@@ -1106,3 +1106,48 @@ net_hears_of_its_echoes :: proc(t: ^testing.T) {
 		testing.expectf(t, j.echo.result == k.result && (j.echo.ended != 0) == (k.result != .Silent) && (j.echo.by == by) == (k.result != .Silent), "%s: %v", k.packet, j.echo)
 	}
 }
+
+/*
+Somebody waits, and the network that we had or never had is not there: DHCP begins anew instead of waiting on, but not
+all the time, and an address stays until a server says no. https://www.rfc-editor.org/rfc/rfc2131.html#section-3.7
+*/
+@(test)
+net_hurries_for_an_address :: proc(t: ^testing.T) {
+	w := net_wire_begin()
+	defer net_wire_end(w)
+	defer net.g_dhcp = {}
+	FAR :: net.Address{10 = 0xFF, 11 = 0xFF, 12 = 198, 13 = 51, 14 = 100, 15 = 7}
+	net_time_set(w, 100 * net.SECOND)
+
+	// None yet, and the next try is far away
+	net.g_v4 = {}
+	net.g_dhcp = {state = .Selecting, tries = 5, requested = 95 * net.SECOND, due = 150 * net.SECOND}
+	net.route_check(FAR)
+	testing.expect_value(t, net.g_dhcp.due, 150 * net.SECOND) // it was tried just before
+	net_time_set(w, 106 * net.SECOND)
+	net.route_check(FAR)
+	testing.expect(t, net.g_dhcp.due < 107 * net.SECOND && net.g_dhcp.tries == 0)
+	net.dhcp_tick()
+	testing.expect(t, net.g_dhcp.due > 108 * net.SECOND && net.g_dhcp.due < 112 * net.SECOND) // section 4.1
+	due := net.g_dhcp.due
+	net.route_check(FAR)
+	testing.expect_value(t, net.g_dhcp.due, due)
+
+	// One, but the router has gone silent
+	net.g_v4 = {address = {192, 0, 2, 2}, mask = {255, 255, 255, 0}, router = {192, 0, 2, 9}}
+	net.g_dhcp = {state = .Bound, requested = 10 * net.SECOND, due = 1000 * net.SECOND, rebind = 1800 * net.SECOND, end = 2000 * net.SECOND}
+	for second in u64(110) ..= 112 {
+		net_time_set(w, second * net.SECOND)
+		net.route_check(FAR)
+		testing.expect_value(t, net.g_dhcp.due, 1000 * net.SECOND) // it may be one that got lost
+	}
+	net.route_check(SERVER_ADDRESS)
+	testing.expect_value(t, net.g_dhcp.due, 1000 * net.SECOND) // somebody near needs no router
+	net_time_set(w, 113 * net.SECOND)
+	net.route_check(FAR)
+	testing.expect(t, net.g_dhcp.due < 114 * net.SECOND)
+	net.dhcp_tick()
+	testing.expect(t, net.g_dhcp.state == .Renewing && net.g_v4.address != {})
+	frame := w.card.sent_data.slots[(net.g_sent - 1) % ipc.SLOTS][ipc.FRAME_AT:]
+	testing.expect(t, slice.equal(frame[:6], []u8{255, 255, 255, 255, 255, 255}) && frame[23] == net.PROTOCOL_UDP) // to whatever server there is
+}

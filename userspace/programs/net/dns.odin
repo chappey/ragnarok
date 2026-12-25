@@ -220,6 +220,7 @@ name_open :: proc "contextless" (host: string, tries: int) -> (n: ^Name, problem
 		if now() >= end {
 			return nil, "No name server"
 		}
+		dhcp_hurry()
 		pump(end)
 		if client_is_gone() {
 			return nil, GONE

@@ -46,6 +46,7 @@ g_dhcp: struct {
 }
 
 SECOND :: 1_000_000
+HURRY_US :: 10 * SECOND // our choice
 
 // Another network, or none: all that the last one told us is worth nothing.
 network_forget :: proc "contextless" () {
@@ -91,6 +92,22 @@ dhcp_tick :: proc "contextless" () -> (due: u64) {
 		d.tries += 1
 	}
 	return d.due
+}
+
+// Somebody waits for the network, and it is gone: the cable may have been out, or be in another network now. So it begins
+// anew, but not more often than each 10 s, instead of waiting up to a minute. An address that we have is only confirmed,
+// by whatever server there is, and stays until one says no. https://www.rfc-editor.org/rfc/rfc2131.html#section-3.7
+dhcp_hurry :: proc "contextless" () {
+	d := &g_dhcp
+	at := now()
+	if d.state == .Requesting || d.due <= at || at < d.requested + HURRY_US {
+		return
+	}
+	if d.state != .Selecting {
+		d.rebind = min(d.rebind, at)
+	}
+	d.tries, d.due = 0, at
+	g_again = true
 }
 
 dhcp_send :: proc "contextless" (kind: Dhcp_Kind) {

@@ -80,9 +80,16 @@ ROUTE_LOOK_US :: REQUEST_US / 10 // our choice: how often to look
 route_check :: proc "contextless" (to: Address) -> (ready: bool, problem: string) {
 	_, next, ok := route(to)
 	if !ok {
-		return false, "" if is_v4(to) else "No route to that address"
+		if !is_v4(to) {
+			return false, "No route to that address"
+		}
+		dhcp_hurry()
+		return
 	}
 	_, ready = neighbor_mac(next)
+	if n := neighbor_find(next); !ready && next == mapped(g_v4.router) && n != nil && n.requests > REQUESTS_MOST {
+		dhcp_hurry()
+	}
 	return
 }
 
