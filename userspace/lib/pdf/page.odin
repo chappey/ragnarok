@@ -22,6 +22,8 @@ Box :: struct {
 @(private)
 Node :: struct {
 	at:     int, // in its /Kids
+	kids:   Value, // kept, as a node can have thousands and would be read again for each
+	mark:   int, // of the arena, in front of it
 	// What it hands down. 7.7.3.4
 	using page: Page,
 	crop:   [4]f32,
@@ -55,11 +57,13 @@ pages_read :: proc "contextless" (d: ^Document) -> Error {
 	depth := 0
 	if node, is_page, ok := node_read(d, u32(min(root.number, f64(max(u32)))), {box = letter, crop = {0, 0, -1, -1}}); ok && !is_page {
 		stack[0], depth = node, 1
+		kids_take(d, &stack[0]) or_return
 	}
 	for depth > 0 {
 		node := &stack[depth - 1]
-		kid, ok := item_next(d, get(d, object_load(d, node.object), "Kids"), &node.at)
+		kid, ok := item_next(d, node.kids, &node.at)
 		if !ok {
+			d.arena.used = node.mark
 			depth -= 1
 			continue
 		}
@@ -74,6 +78,7 @@ pages_read :: proc "contextless" (d: ^Document) -> Error {
 			if depth < len(stack) {
 				stack[depth] = below
 				depth += 1
+				kids_take(d, &stack[depth - 1]) or_return
 			}
 			continue
 		}
@@ -98,6 +103,14 @@ pages_read :: proc "contextless" (d: ^Document) -> Error {
 		d.pages[i], d.pages[count - 1 - i] = d.pages[count - 1 - i], d.pages[i]
 	}
 	return .None
+}
+
+@(private)
+kids_take :: proc "contextless" (d: ^Document, node: ^Node) -> Error {
+	node.mark = d.arena.used
+	kids := get(d, object_load(d, node.object), "Kids")
+	node.kids = hold(d, kids)
+	return .Too_Large if node.kids.kind == .None && kids.kind != .None else .None
 }
 
 // Looks at a page or a node above pages. Not ok if it is neither, or a node that was there before.

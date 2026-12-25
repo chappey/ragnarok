@@ -134,3 +134,29 @@ pdf_open_counts_its_work :: proc(t: ^testing.T) {
 		testing.expect(t, work_of(d, text, memory) > pdf.SECTIONS_MOST * LONG)
 	}
 }
+
+// All pages in one list, as many programs write them: the work must grow with their number, and not with its square.
+@(test)
+pdf_opens_many_pages :: proc(t: ^testing.T) {
+	PAGES :: 6000
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/MediaBox[0 0 100 200]/Kids[")
+	for i in 0 ..< PAGES {
+		fmt.sbprintf(&b, "%d 0 R ", i + 3)
+	}
+	strings.write_string(&b, "]>>endobj\n")
+	for i in 0 ..< PAGES {
+		fmt.sbprintf(&b, "%d 0 obj<</Type/Page/Rotate %d>>endobj\n", i + 3, i % 4 * 90)
+	}
+	strings.write_string(&b, "trailer<</Root 1 0 R>>")
+	d := new(pdf.Document)
+	memory := make([]u8, pdf.MEMORY_BYTES_LEAST)
+	defer {
+		free(d)
+		delete(memory)
+	}
+	testing.expect_value(t, pdf.open(d, b.buf[:], memory), pdf.Error.None)
+	testing.expect_value(t, pdf.page_count(d), PAGES)
+	testing.expect_value(t, pdf.page_size(d, PAGES - 1), [2]f32{200, 100})
+	testing.expect(t, pdf.WORK_OPEN - d.work < 20 * strings.builder_len(b))
+}
