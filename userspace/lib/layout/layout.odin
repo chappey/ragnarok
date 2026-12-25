@@ -52,6 +52,7 @@ Box :: struct {
 	is_flat: bool, // the margins above and below it are one
 	vague:   bool, // in a flex container: a height in it is a part of another one
 	definite: bool, // there too: it was laid out for the height that it has
+	fixed:   bool, // there too: `flexed` is the last word. Positioned: its area of a grid is (flexed, base, w, h), see areas_give
 	has_columns: bool, // Table: some of its children are columns
 	depth:   u8,
 	columns, rows: u16, // that a cell or a column spans
@@ -65,7 +66,7 @@ Box :: struct {
 	baseline: f32, // of the first line, from the top, or -1
 	last_line: f32, // of the last one
 	flexed, base, floor: f32, // in a flex container: the width it gets, and those that it begins with and stops at
-	fixed:   bool, // and that this is the last word. Positioned: its area of a grid is (flexed, base, w, h), see areas_give
+
 	above, below: f32, // Table: the heights of the captions over and under it
 	item:    u32, // Lines: the first item. Others: the inline element around it, or 0
 	frag_first, frag_count: u32, // Lines: its frags. Grid with a position: those in it that are in Layout.waiting
