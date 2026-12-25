@@ -374,6 +374,14 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 			s.length[Lengths(int(Lengths.Border_Top_Width) + int(side))] = {}
 		}
 	}
+	// What can be moved on one axis can be on the other one. https://www.w3.org/TR/css-overflow-3/#overflow-control
+	scrolls :: proc "contextless" (w: Word) -> bool {
+		return w != .Visible && w != .Clip
+	}
+	if x, y := &s.word[.Overflow_X], &s.word[.Overflow_Y]; scrolls(x^) != scrolls(y^) {
+		other := y if scrolls(x^) else x
+		other^ = .Auto if other^ == .Visible else .Hidden
+	}
 	// https://www.w3.org/TR/css-display-3/#transformations
 	if s.word[.Float] != .None || s.word[.Position] == .Absolute || s.word[.Position] == .Fixed || (id != 0 && id == c.d.html) {
 		if s.word[.Position] == .Absolute || s.word[.Position] == .Fixed {
@@ -451,7 +459,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 		if d.kind == .Word {
 			#partial switch d.word {
 			case .Min_Content: l^ = {kind = .Min_Content}
-			case .Max_Content: l^ = {kind = .Max_Content}
+			case .Max_Content, .Content: l^ = {kind = .Max_Content}
 			case .Fit_Content: l^ = {kind = .Fit_Content}
 			case .None:        l^ = {kind = .None}
 			case:              l^ = {kind = .Auto}

@@ -290,7 +290,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Justify_Content, .Align_Items, .Align_Self, .Align_Content, .Justify_Items, .Justify_Self:
 		#partial switch w {
 		case .Normal, .Stretch, .Start, .End, .Flex_Start, .Flex_End, .Center, .Left, .Right, .Baseline, .Space_Between,
-		     .Space_Around, .Space_Evenly, .Self_Start, .Self_End, .Safe_Center, .Safe_End: return true
+		     .Space_Around, .Space_Evenly, .Self_Start, .Self_End, .Safe_Center, .Safe_End, .Safe_Flex_Start: return true
 		case .Auto: return p == .Align_Self || p == .Justify_Self
 		}
 	case .Table_Layout: return w == .Auto || w == .Fixed

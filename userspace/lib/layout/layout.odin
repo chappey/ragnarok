@@ -50,6 +50,8 @@ Box :: struct {
 	line_wide: bool, // in a line
 	shared:  bool, // its borders collapse with those beside it
 	is_flat: bool, // the margins above and below it are one
+	vague:   bool, // in a flex container: a height in it is a part of another one
+	definite: bool, // there too: it was laid out for the height that it has
 	has_columns: bool, // Table: some of its children are columns
 	depth:   u8,
 	columns, rows: u16, // that a cell or a column spans
@@ -207,6 +209,8 @@ Layout :: struct {
 	// While it runs
 	box_count, item_count, frag_count, float_count, column_count, waiting_count, frame_count, text_used: int,
 	laid, laid_most: int, // boxes and words so far, some more than once, and when that ends: see may_repeat
+	content_h: f32, // how high what is in the last box was, with its borders, whatever height was asked for
+	vague:    int, // heights so far that are a part of another one
 	spaced:   bool, // the text so far ends in a space
 	counters: css.Counters, // at the element that is being built
 	letter:   u32, // the style of the element whose ::first-letter is in the next text, or 0
@@ -497,7 +501,7 @@ width_ratio :: proc "contextless" (l: ^Layout, box: u32, h, height_around, aroun
 		h = height_limit(l, box, h, height_around)
 	}
 	w = width_by(l, box, ratio, h)
-	if s := style(l, box); s.length[.Min_Width].kind == .Auto && s.word[.Overflow_X] == .Visible {
+	if s := style(l, box); s.length[.Min_Width].kind == .Auto && !scrolls(s.word[.Overflow_X]) {
 		widths_find(l, box)
 		edges_make(l, box, around)
 		w = max(w, l.boxes[box].inner)
@@ -505,11 +509,17 @@ width_ratio :: proc "contextless" (l: ^Layout, box: u32, h, height_around, aroun
 	return w, true
 }
 
+// Whether what is in a box can be moved in it, so that the box can be smaller. https://www.w3.org/TR/css-overflow-3/#scroll-container
+@(private)
+scrolls :: #force_inline proc "contextless" (overflow: css.Word) -> bool {
+	return overflow != .Visible && overflow != .Clip
+}
+
 // Whether a height that comes from the ratio gives way to what is in the box
 @(private)
 height_gives :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	s := style(l, box)
-	return s.length[.Min_Height].kind == .Auto && s.word[.Overflow_Y] == .Visible
+	return s.length[.Min_Height].kind == .Auto && !scrolls(s.word[.Overflow_Y])
 }
 
 // The same for the height. `around` is -1 if that is not known.
@@ -517,6 +527,12 @@ height_gives :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 height_from :: proc "contextless" (l: ^Layout, box: u32, p: css.Lengths, around: f32) -> (h: f32, ok: bool) {
 	b := &l.boxes[box]
 	s := style(l, box)
+	if v := s.length[p]; v.kind == .Length && v.part != 0 {
+		l.vague += 1
+		if around < 0 {
+			return
+		}
+	}
 	h = height_of(s.length[p], around) or_return
 	if s.word[.Box_Sizing] == .Border_Box {
 		h = max(h, upright(b.pad))
@@ -585,8 +601,9 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 			extra := across(k.margin)
 			if is_row {
 				between := gap if count > 0 else 0
-				least = max(least, k.least + extra) if wraps else least + k.least + extra + between
-				most += k.most + extra + between
+				lo, hi := flex_widths(l, child)
+				least = max(least, lo + extra) if wraps else least + lo + extra + between
+				most += hi + extra + between
 			} else {
 				least = max(least, k.least + extra)
 				most = max(most, k.most + extra)
@@ -624,7 +641,7 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 		if ratio := ratio_of(l, box); ratio > 0 {
 			h, _ := height_from(l, box, .Height, -1)
 			w := width_by(l, box, ratio, height_limit(l, box, h, -1))
-			if s.length[.Min_Width].kind == .Auto && s.word[.Overflow_X] == .Visible {
+			if s.length[.Min_Width].kind == .Auto && !scrolls(s.word[.Overflow_X]) {
 				w = max(w, least)
 			}
 			least, most = w, w
@@ -654,7 +671,7 @@ shrink :: proc "contextless" (l: ^Layout, box: u32, room: f32) -> f32 {
 // The size of the border box of a picture or a control.
 // https://www.w3.org/TR/CSS22/visudet.html#inline-replaced-width
 @(private)
-picture_measure :: proc "contextless" (l: ^Layout, box: u32, around, height_around: f32) -> (w, h: f32) {
+picture_measure :: proc "contextless" (l: ^Layout, box: u32, around, height_around: f32, free := false) -> (w, h: f32) {
 	b := &l.boxes[box]
 	s := style(l, box)
 	own_w, own_h: f32
@@ -688,7 +705,9 @@ picture_measure :: proc "contextless" (l: ^Layout, box: u32, around, height_arou
 		own_h, ratio = own_w / rare.ratio, true
 	}
 	is_w, is_h: bool
-	w, is_w = width_from(l, box, .Width, around)
+	if !free {
+		w, is_w = width_from(l, box, .Width, around)
+	}
 	h, is_h = height_from(l, box, .Height, height_around)
 	pw, ph := across(b.pad), upright(b.pad)
 	if loose && ratio && !is_w && !is_h { // as wide as there is room: https://www.w3.org/TR/CSS22/visudet.html#inline-replaced-width
@@ -698,14 +717,17 @@ picture_measure :: proc "contextless" (l: ^Layout, box: u32, around, height_arou
 	if !is_w {
 		w = (h - ph) * own_w / own_h + pw if is_h && ratio else own_w + pw
 	}
-	wide := width_limit(l, box, w, around) if around > 0 || s.length[.Max_Width].part == 0 else w
+	limits := !free && (around > 0 || s.length[.Max_Width].part == 0)
+	wide := width_limit(l, box, w, around) if limits else w
 	if !is_h {
 		h = (wide - pw) * own_h / own_w + ph if ratio else own_h + ph
 	}
 	w = wide
 	tall := height_limit(l, box, h, height_around)
 	if tall != h && !is_w && ratio {
-		w = min(w, (tall - ph) * own_w / own_h + pw) if tall < h else w
+		by := (tall - ph) * own_w / own_h + pw
+		w = min(w, by) if tall < h else max(w, by)
+		w = width_limit(l, box, w, around) if limits else w
 	}
 	return w, tall
 }

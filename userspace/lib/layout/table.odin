@@ -749,6 +749,13 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 		}
 	}
 	b.above = y
+	under := f32(0) // the captions there
+	for child := b.first; child != 0 && h >= 0; child = l.boxes[child].next {
+		if k := &l.boxes[child]; k.kind == .Caption && l.c.styles[k.style].word[.Caption_Side] == .Bottom {
+			lay_alone(l, child, b.w, b.w)
+			under += k.h + upright(k.margin)
+		}
+	}
 	y += b.pad[.Top] + g.space_y
 	for i in 0 ..< COLUMNS_MOST {
 		col(&g, .Spanned, i)^ = 0
@@ -838,7 +845,10 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 		l.boxes[group].h = y - g.space_y - l.boxes[group].y
 	}
 	bottom := y + b.pad[.Bottom]
-	known = max(known, h)
+	natural := bottom
+	if h >= 0 { // that of all, with the captions
+		known = max(h - b.above - under, 0)
+	}
 	if spare := known - (bottom - b.above); spare > 0 && row_count == 0 {
 		bottom += spare
 	} else if spare > 0 { // the rows share the rest
@@ -883,6 +893,7 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 		}
 	}
 	b.below = bottom - b.h
+	l.content_h = natural + b.below
 	b.h = bottom
 	_ = s
 }

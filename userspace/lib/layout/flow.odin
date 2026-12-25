@@ -64,7 +64,9 @@ commit :: proc "contextless" (l: ^Layout, f: ^Flow) -> f32 {
 is_apart :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	b := &l.boxes[box]
 	s := style(l, box)
-	return b.kind != .Block && b.kind != .Lines || s.word[.Overflow_X] != .Visible || s.word[.Overflow_Y] != .Visible ||
+	// That of the body is for the window. https://www.w3.org/TR/css-overflow-3/#overflow-propagation
+	is_cut := s.word[.Overflow_X] != .Visible || s.word[.Overflow_Y] != .Visible
+	return b.kind != .Block && b.kind != .Lines || is_cut && (b.node == 0 || b.node != l.d.body) ||
 		s.word[.Display] == .Flow_Root || b.floats || b.out || b.has_legend || contains(l, b) != .None
 }
 
@@ -97,6 +99,7 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 		if h >= 0 {
 			b.h = h
 		}
+		l.content_h = b.h
 		return
 	case .Table:
 		table_lay(l, box, h)
@@ -154,6 +157,7 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	if h < 0 {
 		b.h = height_limit(l, box, b.h, height_around)
 	}
+	l.content_h = bottom + upright(b.pad)
 }
 
 @(private)

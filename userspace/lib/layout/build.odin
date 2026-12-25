@@ -204,7 +204,7 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 			if parent != 0 {
 				parent = box_new(l, parent, anonymous(l, parent, .Table_Cell), .Cell, 0)
 			}
-		} else if in_line || (b.lines != 0 && (floats || out)) {
+		} else if in_line || (b.lines != 0 && (floats || out) && within != .Flex && within != .Grid) {
 			made := box_new(l, 0, n.user, kind, id)
 			if made == 0 {
 				return false
@@ -411,15 +411,16 @@ text_add :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id, text: string, s
 	white := s.word[.White_Space]
 	keeps := white == .Pre || white == .Pre_Wrap || white == .Break_Spaces
 	lines := keeps || white == .Pre_Line
+	items := l.boxes[b.box].kind == .Flex || l.boxes[b.box].kind == .Grid
 	blank := true
 	for c in transmute([]u8)text {
-		if !html.is_space(c) || (keeps && c != '\n') || (lines && c == '\n') {
+		if !html.is_space(c) || !items && ((keeps && c != '\n') || (lines && c == '\n')) {
 			blank = false
 			break
 		}
 	}
-	if blank && !keeps && !lines && b.lines == 0 {
-		return // between two blocks
+	if blank && b.lines == 0 && (items || !keeps && !lines) {
+		return // between two blocks, or items: https://www.w3.org/TR/css-flexbox-1/#flex-items
 	}
 	if b.lines == 0 {
 		lines_open(l, b)

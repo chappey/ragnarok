@@ -330,6 +330,8 @@ layout_ends :: proc(t: ^testing.T) {
 		{`<div style="display:grid;grid-template-columns:auto auto;font-size:.95em"><p style="height:50em"></p>`, `</div>`},
 		{`<div style="display:grid;height:100%">`, `</div>`},
 		{`<div style="display:flex;flex-direction:column;flex-grow:1;min-height:900px">`, `</div>`},
+		{`<div style="display:flex"><div style="display:flex;flex-direction:column;flex:1"><i style="height:100%"></i>`, `</div></div>`},
+		{`<div style="display:flex;flex-flow:column wrap;max-height:900px;height:90%"><p style="height:50%"></p>`, `</div>`},
 		{FLOATS + `<div style="overflow:hidden"><div style="display:grid;height:100%">`, `</div></div>`},
 	}) {
 		for depth in ([]int{4, 18}) {

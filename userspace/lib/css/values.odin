@@ -701,6 +701,7 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 				#partial switch pieces[0].d.word {
 				case .Center: pieces[0].d.word = .Safe_Center
 				case .End, .Flex_End, .Self_End, .Right: pieces[0].d.word = .Safe_End
+				case .Flex_Start: pieces[0].d.word = .Safe_Flex_Start
 				}
 			case "unsafe", "first": pieces = pieces[1:]
 			case "last": // as we do for one that stands alone: https://www.w3.org/TR/css-align-3/#baseline-values

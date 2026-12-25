@@ -320,13 +320,17 @@ item_needs :: proc "contextless" (l: ^Layout, item: u32, which: int) -> Needs {
 	k := &l.boxes[item]
 	if which == 1 {
 		h := k.h + upright(k.margin)
-		return {h, h, h}
+		auto := h
+		if s := style(l, item); k.kind != .Lines && scrolls(s.word[.Overflow_Y]) && s.length[.Min_Height].kind == .Auto && s.length[.Height].kind == .Auto {
+			auto = upright(k.pad) + upright(k.margin)
+		}
+		return {auto = auto, least = h, most = h}
 	}
 	widths_find(l, item)
 	extra := across(k.margin)
 	n := Needs{k.least + extra, k.least + extra, k.most + extra}
 	// https://www.w3.org/TR/css-grid-1/#min-size-auto
-	if s := style(l, item); k.kind != .Lines && s.word[.Overflow_X] != .Visible && s.length[.Min_Width].kind == .Auto && s.length[.Width].kind == .Auto {
+	if s := style(l, item); k.kind != .Lines && scrolls(s.word[.Overflow_X]) && s.length[.Min_Width].kind == .Auto && s.length[.Width].kind == .Auto {
 		n.auto = across(k.pad) + extra
 	}
 	return n
@@ -599,6 +603,8 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 	for item := first; item != 0; item = item_next(l, l.boxes[item].next) {
 		grid_item_lay(l, &p, item, -1)
 	}
+	axis_size(l, &p, 1, -1, false)
+	natural := tracks_sum(rows, rows.tracks[:rows.count])
 	axis_size(l, &p, 1, inside, fills(s.word[.Align_Content]))
 	high := inside
 	if least, ok := height_from(l, box, .Min_Height, height_around); ok && !is_known {
@@ -634,7 +640,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 			case .Center: y = spare / 2
 			case .End, .Flex_End, .Self_End: y = spare
 			case .Normal, .Stretch:
-				if is_box && k.kind != .Picture && k.kind != .Control && ks.length[.Height].kind == .Auto && spare > 0 {
+				if is_box && k.kind != .Picture && k.kind != .Control && ks.length[.Height].kind == .Auto && abs(spare) > 0.01 {
 					flex_stretch(l, item, area_w, height_limit(l, item, k.h + spare, area_h))
 				}
 			}
@@ -664,6 +670,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 	if h < 0 {
 		b.h = height_limit(l, box, b.h, height_around)
 	}
+	l.content_h = (0 if contains(l, b) == .Both else natural) + upright(b.pad)
 	baseline_own(l, b, first)
 	for child := b.first; child != 0; child = l.boxes[child].next {
 		if k := &l.boxes[child]; k.out {
