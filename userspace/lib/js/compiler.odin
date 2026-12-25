@@ -167,6 +167,7 @@ Control :: struct {
 	kind:      Control_Kind,
 	iterates:  bool, // there is an iterator at `slot`, which has to be closed
 	labels:    ^Node,
+	from:      int, // its first instruction
 	slot:      int, // of a Finally: first the value that is thrown or returned, and then which exit it is
 	breaks:    int, // the last of the jumps to its end, or -1. Each has the one before as its operand
 	continues: int, // to its next round, or to the finally block
@@ -178,6 +179,14 @@ Exit :: struct {
 	owner:  ^Control,
 	kind:   Node_Kind,
 	target: ^Control,
+}
+
+// Where a jump out of the statements inside a loop closes its iterator. What that throws is thrown outside of them, though the
+// instructions are in the middle.
+@(private="file")
+Gap :: struct {
+	from, to: int,
+	loop:     int, // `Control.from`
 }
 
 // The hidden variable of a class that has the function for its fields
@@ -206,6 +215,7 @@ Unit :: struct {
 	handlers:   Buffer(Handler),
 	lines:      Buffer(Line),
 	exits:      Buffer(Exit),
+	gaps:       Buffer(Gap),
 	locals:     int, // where its own begin
 	slot, slots: int,
 	depth, stack: int,
@@ -366,7 +376,7 @@ land :: proc "contextless" (u: ^Unit, chain: int) {
 
 @(private="file")
 control_begin :: proc "contextless" (u: ^Unit, c: ^Control, kind: Control_Kind) {
-	c^ = {before = u.control, kind = kind, labels = u.labels, breaks = -1, continues = -1}
+	c^ = {before = u.control, kind = kind, labels = u.labels, from = u.insts.count, breaks = -1, continues = -1}
 	u.labels = nil
 	u.control = c
 }
@@ -403,7 +413,9 @@ leave :: proc "contextless" (u: ^Unit, kind: Node_Kind, target: ^Control) {
 	defer u.depth = depth - (1 if kind == .Return else 0)
 	for c := u.control; c != target; c = c.before {
 		if c.iterates {
+			from := u.insts.count
 			emit(u, .Iter_Close, c.slot)
+			add(u, &u.gaps, Gap{from, u.insts.count, c.from})
 		}
 		if c.kind == .Finally {
 			if kind == .Return {
@@ -695,6 +707,7 @@ function_compile :: proc "contextless" (c: ^Compiler, parent: ^Unit, node: ^Node
 	code.handlers = finish(&u, &u.handlers)
 	code.lines = finish(&u, &u.lines)
 	raw_free(c.vm, u.exits.items)
+	raw_free(c.vm, u.gaps.items)
 	code.slots, code.stack = u32(u.slots), u32(u.stack)
 	return nil if c.p.failed else code
 }
@@ -1165,8 +1178,24 @@ for_each_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 
 @(private="file")
 handler :: proc "contextless" (u: ^Unit, from, to, target, slot: int) {
-	if to > from {
-		add(u, &u.handlers, Handler{u32(from), u32(to), u32(target), u32(slot)})
+	first := u.gaps.count
+	for first > 0 && u.gaps.items[first - 1].from >= from {
+		first -= 1
+	}
+	at := from
+	for i in first ..= u.gaps.count {
+		end, next := to, to
+		if i < u.gaps.count {
+			gap := u.gaps.items[i]
+			if gap.loop >= from {
+				continue
+			}
+			end, next = gap.from, gap.to
+		}
+		if end > at {
+			add(u, &u.handlers, Handler{u32(at), u32(end), u32(target), u32(slot)})
+		}
+		at = next
 	}
 }
 

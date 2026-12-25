@@ -382,6 +382,18 @@ js_error_line :: proc(t: ^testing.T) {
 	testing.expect_value(t, vm.error_line, 2)
 }
 
+@(test)
+js_exceptions_of_loops :: proc(t: ^testing.T) { // An iterator that cannot be closed is a matter of what is around the loop.
+	setup := "var it = {[Symbol.iterator]() { return this }, next: () => ({}), return() { throw 7 }}; "
+	for rest in ([]string{
+		"function f() { for (var x of it) try { return 1 } catch (e) { return 'inside' } } try { f() } catch (e) { 'outside' + e }",
+		"function f() { a: for (;;) for (var x of it) try { continue a } catch (e) { return 'inside' } } try { f() } catch (e) { 'outside' + e }",
+		"function f() { try { for (var x of it) try { try { return 1 } finally { 2 } } catch (e) { return 'inside' } } catch (e) { return 'outside' + e } } f()",
+	}) {
+		is(t, strings.concatenate({setup, rest}, context.temp_allocator), "outside7")
+	}
+}
+
 // -- Functions: 9.2, 14 --
 
 @(test)
