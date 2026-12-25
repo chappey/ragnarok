@@ -1,9 +1,9 @@
 kernel
- 607 hardware
+ 612 hardware
  155 main
  139 panic
  119 screen
- 150 telemetry
+ 152 telemetry
  145 unwind
 kernel/acpi
  382 acpi
@@ -22,7 +22,7 @@ kernel/audio
  67 audio
 kernel/block
  161 block
- 226 gpt
+ 261 gpt
 kernel/card
  96 card
 kernel/display
@@ -97,8 +97,8 @@ kernel/usb
  140 hub
  357 ports
  56 spec
- 382 storage
- 106 storage_spec
+ 416 storage
+ 112 storage_spec
  217 usb
 kernel/virtio
  48 spec
@@ -117,26 +117,29 @@ kernel/xhci
  354 xhci
 meta
  249 addr
- 558 build
+ 564 build
  627 conform_test262
  407 conform_web
  134 deploy
  334 deps
+ 366 disks
  90 doctor
- 272 exfat
- 154 host_linux
- 151 host_windows
+ 296 exfat
+ 157 host_linux
+ 155 host_windows
  267 image
  190 lan
- 494 main
+ 519 main
  794 mesh
  18 mesh_linux
  22 mesh_windows
+ 127 ready
  44 roots
- 244 rpc
+ 269 rpc
  248 samples
+ 351 scenario
  222 sign
- 232 test
+ 409 test
  270 usb
  94 wallpaper
 meta/conform_js
@@ -144,26 +147,30 @@ meta/conform_js
  16 crash_windows
  532 worker
 meta/conform_web
- 562 browser
+ 580 browser
  84 main
  277 pages
  170 trees
 meta/samples
  29 mandel
 tests
+ 204 cookie_test
  329 crypto
  91 exfat
+ 540 exfat_volume
  290 gpu_model_test
  545 gpu_test
  639 h2_test
  54 ini
- 1177 js_test
+ 1512 js_test
  167 pack
  103 pdf
+ 48 shell
+ 24 ssh
  54 tests
  221 volumes
  198 wasm
- 286 web
+ 359 web
 userspace/lib/app
  410 app
  88 image
@@ -175,7 +182,7 @@ userspace/lib/calc
  427 evaluate
  188 format
 userspace/lib/cookie
- 528 cookie
+ 607 cookie
 userspace/lib/crypto/certificate
  152 certificate
  122 der
@@ -210,23 +217,23 @@ userspace/lib/crypto/random
 userspace/lib/crypto/secret
  41 secret
 userspace/lib/css
- 885 cascade
+ 920 cascade
  160 colors
  271 container
  284 counters
- 380 css
+ 391 css
  82 defaults
  535 grid
- 164 ground
+ 194 ground
  286 hints
  246 move
- 313 properties
+ 322 properties
  814 rules
  884 select
  548 shine
  66 source
  369 tokens
- 1255 values
+ 1307 values
  64 words
 userspace/lib/diff
  179 diff
@@ -327,55 +334,59 @@ userspace/lib/ini
  211 ini
 userspace/lib/ipc
  61 audio
- 500 files
- 411 hw
+ 550 files
+ 429 hw
  206 net
  110 record
  69 save
- 523 start
+ 536 start
  149 stream
- 577 window
+ 590 window
 userspace/lib/js
- 628 arithmetic
- 962 array
- 1098 builtins
+ 634 arithmetic
+ 978 array
+ 381 async
+ 1121 builtins
  132 case
- 227 collection
- 1965 compiler
- 429 convert
- 1637 execute
- 380 heap
- 445 js
- 555 json
- 610 lexer
- 412 number
- 730 object
- 1512 parser
- 416 promise
- 1266 regexp
- 571 string
- 1004 text
- 1128 url
- 432 value
+ 231 collection
+ 2317 compiler
+ 444 convert
+ 411 coroutine
+ 858 date
+ 1764 execute
+ 389 heap
+ 459 js
+ 563 json
+ 629 lexer
+ 415 number
+ 744 object
+ 1943 parser
+ 97 private
+ 447 promise
+ 1282 regexp
+ 575 string
+ 1018 text
+ 1136 url
+ 485 value
 userspace/lib/json
  328 read
  150 write
 userspace/lib/keys
  149 keys
 userspace/lib/layout
- 510 build
- 449 flex
- 491 flow
- 732 grid
- 738 layout
- 678 lines
- 395 show
- 578 table
+ 522 build
+ 459 flex
+ 791 flow
+ 797 grid
+ 773 layout
+ 795 lines
+ 490 show
+ 954 table
 userspace/lib/line
  320 line
  89 terminal
 userspace/lib/machine
- 143 machine
+ 144 machine
 userspace/lib/manifest
  46 manifest
 userspace/lib/math
@@ -403,11 +414,11 @@ userspace/lib/opener
 userspace/lib/page
  506 effect
  276 frames
- 301 page
- 638 paint
+ 303 page
+ 701 paint
  95 state
  311 svg
- 266 type
+ 279 type
 userspace/lib/pattern
  529 compile
  253 pattern
@@ -433,7 +444,7 @@ userspace/lib/pdf
 userspace/lib/settings
  300 settings
 userspace/lib/shell
- 994 shell
+ 998 shell
  494 value
 userspace/lib/ssh
  340 exchange
@@ -504,15 +515,16 @@ userspace/lib/zip
 userspace/programs/audio
  227 audio
 userspace/programs/bridge
- 427 bridge
+ 439 bridge
  332 call
  131 deploy
  164 describe
  245 desktop
- 273 input
+ 270 input
  277 lan
  331 mesh
- 496 serve
+ 499 serve
+ 230 wait
 userspace/programs/browse
  629 browse
  356 chrome
@@ -526,7 +538,7 @@ userspace/programs/browse
  293 hints
  442 history
  216 icons
- 748 keep
+ 763 keep
  34 labels
  198 match
  92 memory
@@ -555,7 +567,7 @@ userspace/programs/calc
  373 view
 userspace/programs/calendar
  166 agenda
- 464 calendar
+ 477 calendar
  97 categories
  550 events
  65 reminders
@@ -634,15 +646,15 @@ userspace/programs/edit
  461 view
  367 views
 userspace/programs/exfat
- 160 change
- 265 dir
- 436 exfat
- 176 place
+ 159 change
+ 268 dir
+ 444 exfat
+ 173 place
  146 spec
- 659 write
+ 700 write
 userspace/programs/fat
- 184 dir
- 175 fat
+ 185 dir
+ 180 fat
 userspace/programs/files
  246 archive
  129 drag
@@ -650,7 +662,7 @@ userspace/programs/files
  312 files
  443 folder
  175 info
- 760 job
+ 811 job
  185 order
  160 pane
  330 places
@@ -660,7 +672,7 @@ userspace/programs/files
  248 rename
  292 thumbs
  260 tint
- 205 trash
+ 207 trash
 userspace/programs/find
  237 find
  81 order
@@ -677,7 +689,7 @@ userspace/programs/guide
  315 tour
 userspace/programs/http
  88 bar
- 141 cookies
+ 130 cookies
  392 http
  161 shorthand
 userspace/programs/img
@@ -686,9 +698,9 @@ userspace/programs/img
  130 montage
  152 source
 userspace/programs/init
- 519 init
- 616 launch
- 282 links
+ 523 init
+ 621 launch
+ 283 links
  127 pictures
  96 remote
  73 system
@@ -733,33 +745,34 @@ userspace/programs/maps
  460 view
 userspace/programs/mines
  113 custom
- 395 mines
+ 398 mines
  176 rules
- 97 scores
+ 100 scores
  104 shapes
- 75 times
+ 82 times
 userspace/programs/monitor
  195 graph
  72 hardware
  271 monitor
  435 view
 userspace/programs/net
- 211 dhcp
- 243 dns
- 810 http
+ 144 connect
+ 215 dhcp
+ 499 dns
+ 816 http
  310 ip
- 139 job
+ 138 job
  222 keep
  141 listen
- 119 neighbor
+ 133 neighbor
  372 net
  21 roots
  283 router
- 468 session
+ 473 session
  233 sntp
  144 spec
  87 stream
- 727 tcp
+ 702 tcp
  157 text
  1057 tls
  523 wifi
@@ -767,7 +780,7 @@ userspace/programs/notes
  399 folder
  202 links
  644 markdown
- 490 notes
+ 510 notes
  290 preview
  407 search
  295 text
@@ -798,7 +811,7 @@ userspace/programs/play
  355 play
  187 playlist
  154 queue
- 372 source
+ 365 source
  185 spectrum
  150 stretch
  423 video
@@ -843,9 +856,9 @@ userspace/programs/scene
 userspace/programs/screenshot
  149 screenshot
 userspace/programs/settings
- 177 about
+ 180 about
  132 machine
- 313 main
+ 316 main
  194 network
  167 picture
  329 preview
@@ -856,9 +869,9 @@ userspace/programs/solitaire
  118 float
  150 hint
  179 rules
- 97 scores
+ 100 scores
  702 solitaire
- 146 stats
+ 150 stats
 userspace/programs/splash
  76 art
  100 bench
@@ -866,7 +879,7 @@ userspace/programs/splash
  222 splash
 userspace/programs/ssh
  187 config
- 35 keygen
+ 45 keygen
  270 scp
  510 ssh
 userspace/programs/storage
@@ -880,9 +893,9 @@ userspace/programs/storage
  200 tree
 userspace/programs/terminal
  133 colors
- 578 commands
+ 581 commands
  449 complete
- 307 files
+ 318 files
  179 headless
  128 highlight
  302 history
@@ -898,9 +911,9 @@ userspace/programs/terminal
  400 terminal
  250 wifi
 userspace/programs/tetris
- 117 results
+ 118 results
  382 rules
- 97 scores
+ 100 scores
  108 sound
  119 tetris
  317 view
@@ -952,18 +965,19 @@ userspace/programs/wm
  121 icons
  86 image
  388 keybinds
- 286 lock
- 319 menu
+ 191 leave
+ 324 lock
+ 340 menu
  227 mixer
  119 monitors
  187 month
  136 pictures
  206 pointer
  116 screen
- 107 settings
+ 110 settings
  142 snip
  113 switcher
  345 tiles
  287 toast
  388 wifi
- 713 wm
+ 775 wm

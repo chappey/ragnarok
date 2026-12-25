@@ -11,9 +11,9 @@ lines.txt has the numbers as they were at Christmas 2026.
 
 LINES :: #load("lines.txt", string)
 
-POINTS_MOST   :: 270_000
-BRANCHES_MOST :: 160
-FILES_MOST    :: 900
+POINTS_MOST   :: 360_000
+BRANCHES_MOST :: 200
+FILES_MOST    :: 1200
 PARTS         :: 32 // steps in which a branch grows
 TREE_HIGH     :: 60.0
 
@@ -139,9 +139,9 @@ begins :: proc "contextless" (text, with: string) -> bool {
 
 // Lights of one branch, by when they come: they are sorted into its steps at the end.
 @(private="file")
-g_when: [24_576]u8
+g_when: [32_768]u8
 @(private="file")
-g_sorting: [24_576]Point
+g_sorting: [32_768]Point
 
 @(private="file")
 lights_begin :: proc "contextless" (b: ^Branch) {
