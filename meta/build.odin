@@ -45,7 +45,7 @@ EMBEDDED :: 2
 // not rot, but no system has them, and what is in lib:tool about them counts for nothing. --all builds them all the same.
 AWAY :: []string{}
 
-RECIPE :: "1" // our choice: another one when what is done to a target changes in another way than its commands
+RECIPE :: "2" // our choice: another one when what is done to a target changes in another way than its commands
 
 Profile :: enum u8 {
 	Release, // fast programs
@@ -200,7 +200,7 @@ kernel_job :: proc(s: ^Sources, vet: string, profile: Profile) -> Job {
 			),
 		}),
 		from     = from[:],
-		outputs  = slice.clone([]string{EFI, KERNEL_OBJ, KERNEL_MAP}),
+		outputs  = slice.clone([]string{EFI, KERNEL_OBJ, KERNEL_MAP, symbols_path(KERNEL)}),
 		after    = EMBEDDED,
 	}
 }
@@ -233,7 +233,7 @@ program_job :: proc(s: ^Sources, name, folder, vet: string, o: Build_Options) ->
 		concat({"odin", "build", source, fmt.tprintf("-out:%s", object)}, FLAGS, CODE_FLAGS, {vet}, PROFILE_FLAGS[o.profile], path_flags(o.profile), away_flags(s, source, o)),
 		concat(link, {fmt.tprintf("/out:%s", path), object}),
 	)
-	append(&outputs, path)
+	append(&outputs, path, symbols_path(name))
 	if o.profile == .Debug { // beside it, as the machine would map and check all of that
 		symbols := fmt.tprintf("build/%s.sym", name)
 		append(&commands, concat(link, {"/debug:dwarf", "/ignore:longsections", fmt.tprintf("/out:%s", symbols), object}))
@@ -381,6 +381,7 @@ jobs_run :: proc(s: ^Sources, jobs: []Job, o: Build_Options, tools := "") -> boo
 				copy(image[0x28:][:16], j.name)
 				write_file(j.outputs[0], image)
 			}
+			symbols_write(j)
 			fmt.printfln("  [%2d/%d] %-10s %5.1f s %5d KiB", done, total, j.name, j.seconds, (len(image) + 1023) / 1024)
 			if !strings.contains(j.said, GDB_SCRIPTS) {
 				fmt.eprint(j.said) // a warning
@@ -584,6 +585,10 @@ system_files :: proc(firmware: []Node, o: Build_Options) -> []Node {
 			data = read_file(fmt.tprintf("docs/%s.md", strings.to_lower(name))),
 		})
 	}
+	names: [dynamic]Node
+	for name in concat(programs_of(o), {KERNEL}) {
+		append(&names, Node{name = fmt.tprintf("%s.SYM", strings.to_upper(name)), data = read_file(symbols_path(name))})
+	}
 	tree: [dynamic]Node
 	append(&tree,
 		Node{name = "PROGRAMS", children = programs[:]},
@@ -591,6 +596,7 @@ system_files :: proc(firmware: []Node, o: Build_Options) -> []Node {
 		Node{name = "MUSIC", children = slice.clone(music)},
 		Node{name = "VIDEOS", children = slice.clone(videos)},
 		Node{name = "DOCS", children = documents[:]},
+		Node{name = "SYMBOLS", children = names[:]},
 	)
 	if firmware != nil {
 		append(&tree, Node{name = "FIRMWARE", children = firmware})

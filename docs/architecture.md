@@ -183,6 +183,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:midi` | Standard MIDI Files, and playing them with `lib:synth` | (Services 84.1) |
 | `lib:song` | Songs of patterns on 16 tracks, as text and as sound | (Services 88) |
 | `lib:studio` | What the programs that make music share: when a sound is heard, letter keys as a piano, sliders for a sound, writing WAV and FLAC files | (Services 85) |
+| `lib:symbols` | Names of procedures by their addresses, and the crashes in a log | LEB128 |
 | `lib:synth` | Instruments, from notes to samples | (Services 82) |
 | `lib:wave` | WAV reader, and the head of such a file | RIFF, WAVEFORMATEXTENSIBLE |
 | `lib:mkv` | Streaming Matroska demuxer and muxer | RFC 8794, RFC 9559 |

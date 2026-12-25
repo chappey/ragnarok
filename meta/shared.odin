@@ -37,13 +37,14 @@ shared_path :: proc(name: string) -> string {
 	return fmt.tprintf("%s/%s", folder, name) if folder != "" else ""
 }
 
-// Only what is one file, as nearly all programs are. The kernel has more, and init in it, which differs with the key.
+// Not the kernel, as it has init in it, which differs with the key, nor what is made for a debugger.
 shared_name :: proc(j: Job) -> string {
 	inputs := j.inputs
-	return shared_path(string(hex.encode(inputs[:]))) if j.program && len(j.outputs) == 1 else ""
+	return shared_path(string(hex.encode(inputs[:]))) if j.program && len(j.outputs) == 2 else ""
 }
 
-// Puts the program where it belongs, if somebody has built it. In front of it is its hash, so half of one does not count.
+// Puts a program and its names where they belong, if somebody has built it. In front is the hash of all that follows, so
+// half of one does not count, and in front of each file its length.
 shared_take :: proc(j: Job) -> bool {
 	path := shared_name(j)
 	if path == "" {
@@ -53,20 +54,34 @@ shared_take :: proc(j: Job) -> bool {
 	if err != nil || len(data) < size_of(Digest) {
 		return false
 	}
-	image := data[size_of(Digest):]
-	if digest := digest_of(image); !slice.equal(digest[:], data[:size_of(Digest)]) {
+	rest := data[size_of(Digest):]
+	if digest := digest_of(rest); !slice.equal(digest[:], data[:size_of(Digest)]) {
 		return false
 	}
-	write_file(j.outputs[0], image)
+	for output in j.outputs {
+		if len(rest) < size_of(u64le) || u64((^u64le)(raw_data(rest))^) > u64(len(rest) - size_of(u64le)) {
+			return false
+		}
+		length := int((^u64le)(raw_data(rest))^)
+		rest = rest[size_of(u64le):]
+		write_file(output, rest[:length])
+		rest = rest[length:]
+	}
 	os.change_times(path, time.now(), time.now()) // the oldest go first
 	return true
 }
 
 shared_give :: proc(j: Job) {
 	if path := shared_name(j); path != "" {
-		image := read_file(j.outputs[0])
-		digest := digest_of(image)
-		shared_write(path, slice.concatenate([][]u8{digest[:], image}))
+		body: [dynamic]u8
+		for output in j.outputs {
+			data := read_file(output)
+			length := transmute([size_of(u64le)]u8)u64le(len(data))
+			append(&body, ..length[:])
+			append(&body, ..data)
+		}
+		digest := digest_of(body[:])
+		shared_write(path, slice.concatenate([][]u8{digest[:], body[:]}))
 	}
 }
 

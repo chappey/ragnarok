@@ -456,7 +456,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 
 ## 21 Signed System Manifest: `userspace/lib/manifest`
 
-- **21.1 Format:** `/PROGRAMS/MANIFEST` contains an LMS signature followed by 96-byte `(sha256, path)` records covering `/PROGRAMS/`, `/WALLPAPERS/`, `/MUSIC/`, `/VIDEOS/`, and `/DOCS/`. `init` embeds the matching public key.
+- **21.1 Format:** `/PROGRAMS/MANIFEST` contains an LMS signature followed by 96-byte `(sha256, path)` records covering `/PROGRAMS/`, `/WALLPAPERS/`, `/MUSIC/`, `/VIDEOS/`, `/DOCS/`, and `/SYMBOLS/`. `init` embeds the matching public key.
 - **21.2 Boot volume selection:** `init` scans FAT32 volumes until it finds one with a manifest matching its embedded key, logging rejected volumes on COM1 and waiting for a disk if none matches.
 - **21.3 Verification:** `init` hashes its own RAM copy of each loaded system binary against the manifest so a hostile disk cannot swap data between check and load. Music, pictures, and documents are listed too, but `play`, `wallpaper`, and `read` read them unchecked.
 - **21.4 Wallpaper caveat:** `wallpaper` reads its image independently; a disk swapping bytes between check and read can only affect the isolated `wallpaper` process (Security 3.10).
@@ -1605,3 +1605,9 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 - **90.4 What it holds:** Two pipes and the folder `docs` of the first volume that has one, to read. So whoever uses `call` of `bridge` names `0:/` in `dir`. A system without the documents says so.
 - **90.5 `lib:cite`:** Which section a line begins (`mark_read`), and which sections a text cites (`next`), as in "Services 22.2, 22.5 and Security 3". A number alone counts only behind another one, and one without a point only if no word follows it, as "Services 3.7, 512 bytes" cites one section. It needs no system, so `meta` uses it too: `check` and `ready` fail if anything in the repository cites a section that is not there, if two sections have one number, or if a link between documents leads nowhere. In the documents (22.13) alone is a section of the same one, so for another specification its name is there as well.
 - **90.6 Left out:** Opening `read` from here, as a tool cannot start a program, and sections of other specifications.
+
+## 92 Names of Procedures: `userspace/lib/symbols`, `userspace/programs/crash`
+
+- **92.1 Tables:** `0:/symbols/` has a file for each program and one for the kernel, with every procedure and where it begins, in all builds. `meta` takes them from the object files, as the images have none. All of them together are some 260 KB: a name has only what is different from the one in front of it, and none has the types that a procedure was made for.
+- **92.2 What they cannot say:** A procedure that the compiler has put into its caller has no place of its own, and a release has many such, so often the name is that of a caller further up. Lines are not there: only `-debug` makes them, it makes other code as well, and they would take several MB.
+- **92.3 On this computer:** `odin run meta -- addr --program=<name> <address>` uses the same table of the last build (`build/<name>.names`), and a machine that fails in `test --vm` has its crashes in words at the end of `build/failed-*.txt`.

@@ -113,27 +113,16 @@ addr :: proc(args: []string) {
 	}
 }
 
-PROGRAM_BASE :: 0x4000_0000_0000 // as program_job links them
-
-// The linker keeps the one section of code of a program as it is, so the entry says where all of it went.
 program_addr :: proc(name: string, address: u64) {
-	image := read_file(fmt.tprintf("build/%s.exe", name))
-	entry := u64((^u32le)(&image[int((^u32le)(&image[0x3C])^) + 4 + size_of(Coff_Header) + 16])^)
-	symbols: [dynamic]Symbol
-	append(&symbols, Symbol{"program_main", entry})
-	object_read(&symbols, read_file(fmt.tprintf("build/%s.obj", name)))
-	offset := address - PROGRAM_BASE if address >= PROGRAM_BASE else address
-	code := sections_read(image[:4096])[0]
-	best: Symbol
-	for symbol in symbols {
-		best = symbol if symbol.at <= offset && symbol.at >= best.at else best
+	if !os.exists(symbols_path(name)) {
+		fail("there is no %s to look into; 'build' makes it", symbols_path(name))
 	}
-	if best.name == "" || offset >= u64(code.at) + u64(code.size) {
+	text, ok := program_name_at(name, address)
+	if !ok {
 		fail("no procedure of %s is at 0x%x", name, address)
 	}
-	fmt.printfln("%s + 0x%x", best.name, offset - best.at)
+	fmt.println(text)
 }
-
 address_read :: proc(text: string) -> u64 {
 	digits, _ := strings.remove_all(text, "_")
 	value, ok := strconv.parse_u64(strings.trim_prefix(strings.trim_prefix(digits, "0x"), "0X"), 16)

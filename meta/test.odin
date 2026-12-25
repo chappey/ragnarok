@@ -449,6 +449,10 @@ machine_fail :: proc(m: ^Machine, why: string) -> ! {
 		}
 		more := strings.builder_make()
 		strings.write_bytes(&more, data)
+		if crashes := crashes_text(string(data)); crashes != "" {
+			fmt.eprint(crashes)
+			fmt.sbprintf(&more, "\n-- What ended programs --\n%s", crashes)
+		}
 		errors, _ := os.read_entire_file(m.errors, context.allocator)
 		fmt.sbprintf(&more, "\n-- Why it failed --\n%s\n-- What QEMU wrote to its error output --\n%s\n", why, string(errors))
 		if g_vm.pid != 0 { // where its processors are, as a machine can also stop before it says anything
