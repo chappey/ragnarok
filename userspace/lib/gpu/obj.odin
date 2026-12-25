@@ -25,6 +25,8 @@ Obj_Face :: struct {
 
 @(private)
 NAME_MOST :: 128 // our choice, bytes: a longer name is one that is cut off
+@(private)
+LISTS_MOST :: 64 // our choice: files with materials
 
 @(private)
 Obj_Material :: struct {
@@ -142,6 +144,8 @@ obj_read :: proc "contextless" (b: ^Build, file: []u8) -> Load_Error {
 	materials[0].material = MATERIAL // for what has none
 	materials[0].material.color = {0.75, 0.75, 0.75, 1}
 	material_count := 1
+	lists: [LISTS_MOST]string // the files with materials that were read, by their names in `file`
+	list_count := 0
 	position_count, uv_count, normal_count, face_count = 0, 0, 0, 0
 	material := 0
 
@@ -197,8 +201,19 @@ obj_read :: proc "contextless" (b: ^Build, file: []u8) -> Load_Error {
 				}
 			}
 		case "mtllib":
-			if b.fetch != nil {
-				list := b.fetch(b.user_ptr, name_of(rest))
+			// Some programs name the same one for each object.
+			name, is_known := name_of(rest), false
+			for other in lists[:list_count] {
+				is_known ||= other == name
+			}
+			if b.fetch != nil && !is_known {
+				if list_count == len(lists) {
+					b.model.textures_lost += 1
+					continue
+				}
+				lists[list_count] = name
+				list_count += 1
+				list := b.fetch(b.user_ptr, name)
 				if len(list) == 0 {
 					b.model.textures_lost += 1
 				}

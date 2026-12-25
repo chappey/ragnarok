@@ -154,6 +154,29 @@ gpu_obj :: proc(t: ^testing.T) {
 	testing.expect(t, l.model.part_count >= 2)
 }
 
+// Some programs name the same file with materials in front of each object. Read each time, there was soon no room left
+// for the materials of the next one.
+@(test)
+gpu_obj_reads_each_list_once :: proc(t: ^testing.T) {
+	l := loader_open(t)
+	defer loader_close(l)
+	@(static) fetched: int
+	fetched = 0
+	text := strings.builder_make(context.temp_allocator)
+	for i in 0 ..< 200 {
+		fmt.sbprintf(&text, "mtllib %s\nusemtl %s\nv %d 0 0\nv %d 1 0\nv %d 0 1\nf -3 -2 -1\n", "a.mtl" if i < 199 else "b.mtl", "red" if i < 199 else "blue", i, i, i)
+	}
+	error := load(l, text.buf[:], proc "contextless" (_: rawptr, name: string) -> []u8 {
+		@(static) file: [32]u8
+		fetched += 1
+		return file[:copy(file[:], "newmtl red\nKd 1 0 0\n" if name == "a.mtl" else "newmtl blue\nKd 0 0 1\n")]
+	})
+	testing.expect_value(t, error, gpu.Load_Error.None)
+	testing.expect_value(t, fetched, 2)
+	testing.expect_value(t, l.model.part_count, 2)
+	testing.expect_value(t, l.model.parts[1].material.color, gpu.Vec4{0, 0, 1, 1})
+}
+
 // One triangle, with a node that moves it, and a PNG of one red pixel
 @(private="file")
 glb_make :: proc(json: string, bin: []u8) -> []u8 {
