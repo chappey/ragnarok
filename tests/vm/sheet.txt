@@ -27,7 +27,7 @@ run cat 1:/sheets/sheet-1.sheet
 says B3 =SUM(B1:B2)
 key f12
 wait window files
-wait still
+wait still 500
 key control+u
 type ravens.csv
 key enter
@@ -38,7 +38,7 @@ wait window sheet-1.sheet
 shows Not saved
 key f12
 wait window files
-wait still
+wait still 500
 key control+u
 type ravens.csv
 key enter
@@ -85,13 +85,13 @@ says yule_market.xlsx
 # One from elsewhere is opened by the user's choice, and changed there. Escape changes nothing.
 key control+shift+o
 wait window files
-wait still
+wait still 500
 key escape
 wait gone files
 wait window yule_market.sheet
 key control+shift+o
 wait window files
-wait still
+wait still 500
 key end
 key enter
 wait gone files

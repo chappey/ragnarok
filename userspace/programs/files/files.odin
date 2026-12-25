@@ -70,7 +70,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		due, idle := false, woke
 		for event, key in app.next() {
 			idle = false
-			if (event.kind == .Key && event.down || event.kind == .Button || key != 0) && !choose_is_settled() {
+			if (event.kind == .Key && event.down || event.kind == .Button || key != 0) && key != keys.ESCAPE && !choose_is_settled() { // that can only cancel
 				continue
 			}
 			if g_mode != .List && g_mode not_in MODES_ON_TOP && (event.kind == .Button || event.kind == .Wheel) {

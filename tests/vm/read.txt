@@ -15,14 +15,14 @@ wait still
 shows near.md
 key shift+o
 wait window files
-wait still
+wait still 500
 key escape
 wait gone files
 wait still
 shows near.md
 key control+o
 wait window files
-wait still
+wait still 500
 key control+l
 wait still
 key control+u
@@ -36,7 +36,7 @@ wait still
 shows elsewhere.md
 key shift+f
 wait window files
-wait still
+wait still 500
 shows 1:/far
 key super+c
 wait gone files
