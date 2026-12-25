@@ -1,9 +1,11 @@
 /*
 The GUID Partition Table of a disk, read when the disk is registered. Drivers 5
+One without it is looked at by block/mbr.
 */
 package block
 
 import "kernel:arch"
+import "kernel:block/mbr"
 import "kernel:dsa"
 import "kernel:log"
 import "kernel:thread"
@@ -26,6 +28,7 @@ Partition_Doubt :: enum u32 {
 	Backup,
 	Overlap,
 	Mbr,
+	No_Gpt,
 }
 
 Partition :: struct {
@@ -62,7 +65,8 @@ partition_at :: proc "contextless" (number: u64) -> (p: Partition, ok: bool) {
 	return g_partitions[number], true
 }
 
-// Drivers 5.2: the copy at the end of the disk stands in for a bad first one.
+// Drivers 5.2: the copy at the end of the disk stands in for a bad first one, unless the first block says that the disk
+// got something else since then. 5.7
 @(private)
 partitions_add :: proc "contextless" (disk: Disk) {
 	thread.mutex_lock(&g_mutex)
@@ -72,6 +76,12 @@ partitions_add :: proc "contextless" (disk: Disk) {
 		return
 	}
 	found, skipped, ok := table_read(disk, dev, 1)
+	others := false
+	if !ok {
+		found, skipped = others_read(disk, dev)
+		others = found > 0
+		ok = others
+	}
 	if !ok {
 		found, skipped, ok = table_read(disk, dev, dev.total_blocks - 1)
 		for &p in g_found[:found] {
@@ -79,14 +89,14 @@ partitions_add :: proc "contextless" (disk: Disk) {
 		}
 		log.line("WARN" if ok else "INFO", "GPT: bad first table, using the backup only to read" if ok else "GPT: a disk has no usable table")
 	}
-	if ok && found > 0 && mbr_is_other(disk) {
+	if ok && found > 0 && !others && mbr_is_other(disk) {
 		for &p in g_found[:found] {
 			p.doubt = p.doubt if p.doubt == .Overlap else .Mbr
 		}
 		log.line("WARN", "GPT: the first block has another table, so the partitions are only read")
 	}
 	if skipped > 0 {
-		log.line("WARN", "GPT: skipped a partition outside its usable range")
+		log.line("WARN", "a disk has a partition outside of what is usable, which is skipped")
 	}
 	if !ok {
 		return
@@ -103,6 +113,30 @@ partitions_add :: proc "contextless" (disk: Disk) {
 	if added < found {
 		log.line("WARN", "GPT: no room for all partitions")
 	}
+}
+
+// Puts what a disk without a GPT has into g_found. Nobody may ever write there: it has no type of ours, and the doubt says
+// so once more.
+@(private)
+others_read :: proc "contextless" (disk: Disk, dev: Device) -> (found, skipped: int) {
+	@(static) l: mbr.Layout // under g_mutex
+	disk := disk
+	mbr.look(&l, dev.total_blocks, proc "contextless" (user_ptr: rawptr, lba: u64, sector: ^[512]u8) -> bool {
+		read((^Disk)(user_ptr)^, lba, 1, &g_block) or_return
+		copy(sector[:], g_block[:])
+		return true
+	}, &disk)
+	for range in l.ranges[:l.count] {
+		g_found[found] = {disk = disk, block_size = dev.block_size, first_block = range.first, last_block = range.last, doubt = .No_Gpt}
+		found += 1
+	}
+	if doubts_find(g_found[:found]) {
+		log.line("WARN", "MBR: partitions overlap")
+	}
+	if found > 0 {
+		log.line("INFO", "a disk is one volume, only to read" if l.kind == .Volume else "a disk has an MBR, and is only read")
+	}
+	return found, l.skipped
 }
 
 @(private)

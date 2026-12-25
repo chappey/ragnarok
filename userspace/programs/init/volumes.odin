@@ -41,6 +41,9 @@ volumes_follow :: proc "contextless" () {
 	// each other one, so that they cannot take all channels.
 	for number in u32(0) ..< ipc.PARTITIONS_MOST {
 		p := intrinsics.volatile_load(&g_telemetry.partitions[number])
+		if g_boot < 0 && p.doubt == .No_Gpt { // the system is never on such a disk. Drivers 5.7
+			continue
+		}
 		if p.block_size == 0 || volume_is_known(number) || (!g_began && g_boot < 0 && g_looked_at[number] == p.serial) {
 			continue
 		}

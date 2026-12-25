@@ -29,7 +29,7 @@ Three working rules guide the kernel right now:
 | Cores | All cores run from one shared ready queue; 10 ms round-robin preemption at equal priority |
 | Interrupts | Local APIC in x2APIC mode with one-shot timer alarms (no periodic tick); MSI-X/MSI for PCI devices, IOAPIC for COM1 |
 | Time | TSC, calibrated once at boot against the ACPI PM timer |
-| Storage | NVMe (per-core queue pairs) and USB mass storage; GPT parsing in kernel; Ring 3 services read FAT32 and read/write exFAT, tell their clients of changes, and change files where they are |
+| Storage | NVMe (per-core queue pairs) and USB mass storage; GPT and MBR parsing in kernel; Ring 3 services read FAT32 and read/write exFAT, tell their clients of changes, and change files where they are |
 | Input | USB keyboards and mice via HID report descriptors (with boot-protocol fallback) across xHCI controllers and hubs; game pads; the PS/2 keyboards and pointing devices of laptops; COM1 serial |
 | Screen | Ring 3 tiling window manager over `virtio_gpu` (with live resize, on up to two monitors) or direct UEFI framebuffer fallback |
 | Sound | Single 48 kHz 16-bit stereo HD Audio output on the best analog pin; Ring 3 mixer combines streams from programs |
@@ -72,7 +72,7 @@ The goal of package boundaries is to keep each subsystem understandable on its o
 | `interrupt` | Core list, interrupt vector allocation, IOAPIC | ACPI, 82093AA |
 | `thread` | SMP bring-up, scheduler, events, mutexes, TLB shootdown | AMD64 APM |
 | `pci` | Config space, BARs, MSI-X/MSI, AMD IOMMU | PCI Express, AMD IOMMU |
-| `block` | Block device registry and GPT parser | UEFI ch. 5 |
+| `block` | Block device registry and GPT parser; `block/mbr` for disks without a GPT, which needs no other package | UEFI ch. 5 |
 | `input` | Hardware-independent key and pointer event queue | HID Usage Tables |
 | `audio` | Audio output registry and sample ring | |
 | `nvme` | NVMe storage driver; registers disks with `block` | NVMe |
