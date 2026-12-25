@@ -383,6 +383,22 @@ js_try :: proc(t: ^testing.T) {
 }
 
 @(test)
+js_completion_values :: proc(t: ^testing.T) { // of a script, and of what `eval` runs
+	is(t, "1; if (true) {}", "undefined")
+	is(t, "1; var a; ; {} function f() {}", "1")
+	is(t, "1; do { 2; if (true) break; 3 } while (true)", "undefined")
+	is(t, "1; do { 2; if (true) { 4; break } 3 } while (true)", "4")
+	is(t, "1; for (var i of [2, 3]) { i; continue }", "3")
+	is(t, "1; switch (2) { case 2: 5; case 3: break }", "5")
+	is(t, "1; try { 2; throw 3 } catch {}", "undefined")
+	is(t, "1; try { 2 } finally { 3 }", "2")
+	is(t, "1; a: try { 2 } finally { 3; break a }", "3")
+	is(t, "1; a: try { 2 } finally { break a }", "undefined")
+	is(t, "eval(`1; while (false);`)", "undefined")
+	is(t, "eval(`1; a: { 2; break a }`)", "2")
+}
+
+@(test)
 js_finally_wins :: proc(t: ^testing.T) {
 	is(t, "(() => { try { return 1 } finally { return 2 } })()", "2")
 	is(t, "(() => { try { throw 1 } finally { return 2 } })()", "2")

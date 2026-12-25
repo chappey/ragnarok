@@ -1619,6 +1619,9 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 		return
 	}
 	line_set(u, n.from)
+	#partial switch n.kind {
+	case .If, .For, .For_In, .For_Of, .While, .Do, .With, .Switch, .Try: result_clear(u)
+	}
 	if n.kind != .Labelled && n.kind != .For && n.kind != .For_In && n.kind != .For_Of && n.kind != .While && n.kind != .Do && u.labels != nil {
 		// Only `break` can name the label of anything but a loop
 		// https://262.ecma-international.org/11.0/#sec-labelled-statements
@@ -1683,10 +1686,6 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 		expression(u, n.a)
 		line_set(u, n.from)
 		emit(u, .To_Object)
-		if .Program in u.node.traits { // It gives undefined if what is in it gives nothing.
-			emit(u, .Undefined)
-			emit(u, .Put_Local, u.result)
-		}
 		scope := scope_begin(u)
 		emit(u, .Put_Local, with_declare(u, scope))
 		statement(u, n.d)
@@ -1767,6 +1766,16 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 	}
 	if u.depth != 0 && !u.c.p.failed { // a mistake of ours, which must not get to the interpreter
 		fail(u, "Internal error: operands are left")
+	}
+}
+
+// Statements that have others in them give undefined if none of those gives a value, and not what was there before.
+// https://262.ecma-international.org/11.0/#sec-updateempty
+@(private="file")
+result_clear :: proc "contextless" (u: ^Unit) {
+	if .Program in u.node.traits {
+		emit(u, .Undefined)
+		emit(u, .Put_Local, u.result)
 	}
 }
 
@@ -1973,9 +1982,10 @@ handler :: proc "contextless" (u: ^Unit, from, to, target, slot: int) {
 try_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	scope := scope_begin(u)
 	c: Control
+	is_program := .Program in u.node.traits
 	if n.d != nil {
 		control_begin(u, &c, .Finally)
-		c.slot = slot_new(u, 2)
+		c.slot = slot_new(u, 3 if is_program else 2)
 	}
 	level := u.slot
 	first := u.insts.count
@@ -1987,6 +1997,7 @@ try_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		handler(u, first, to, u.insts.count, level)
 		grow(u, 1)
 		inner := scope_begin(u)
+		result_clear(u)
 		if n.b != nil {
 			declare_names(u, inner, n.b, .Let, false)
 			if n.b.kind == .Name && !u.c.p.failed {
@@ -2015,7 +2026,16 @@ try_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		if u.captured != scope.captures {
 			emit(u, .Close, level)
 		}
+		if is_program { // What it gives counts only if it leads somewhere else.
+			emit(u, .Get_Local, u.result)
+			emit(u, .Put_Local, c.slot + 2)
+			result_clear(u)
+		}
 		block(u, n.d)
+		if is_program {
+			emit(u, .Get_Local, c.slot + 2)
+			emit(u, .Put_Local, u.result)
+		}
 		// Goes on with what was to happen before.
 		is_exit :: proc "contextless" (u: ^Unit, slot, exit: int) -> int {
 			other := -1
