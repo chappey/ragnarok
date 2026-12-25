@@ -22,6 +22,7 @@ UNPACK_LEAST :: 10 << 20
 LISTS_BYTES  :: 8 << 20 // our choice: of OWN_BYTES, what is taken right at the start
 
 g_blocks_most, g_pixels_most: int
+g_pixels_plan: int // what g_pixels_most is without scripts
 g_unpack_most: int // bytes that a picture can take while it is unpacked
 
 // Shares out what is left beside the page and a window as large as the screen, so that no size of it and no

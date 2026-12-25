@@ -487,6 +487,7 @@ option_take :: proc "contextless" () {
 	option := option_at(choosing(), g_options.picked)
 	if _, off := html.attr(&g_page.d, option, "disabled"); option != 0 && !off {
 		change_make(choosing()).choice = html.ref_of(&g_page.d, option)
+		tell_control(choosing(), {.Input, .Change})
 	}
 	g_choosing = {}
 }
@@ -505,6 +506,10 @@ focus_set :: proc "contextless" (node: html.Id, by_keys := false) {
 			text_keep(change_make(old), typing_text(&g_typed))
 		}
 	}
+	if old != 0 && has_text(old) && g_typed_new {
+		tell_control(old, {.Change})
+	}
+	g_typed_new = false
 	g_page.by_keys = by_keys
 	if node != 0 && has_text(node) {
 		text, _ := control_sends(nil, node)
@@ -512,6 +517,16 @@ focus_set :: proc "contextless" (node: html.Id, by_keys := false) {
 		g_page.caret = g_typed.caret
 	}
 	g_states_due |= page.point(g_page, node, .Focus)
+}
+
+@(private = "file")
+g_typed_new: bool // what has the keyboard was changed by the user
+
+@(private = "file")
+text_changed :: proc "contextless" (node: html.Id) {
+	g_typed_new = true
+	value_changed(node)
+	tell_control(node, {.Input})
 }
 
 // Something was typed, or a checkbox pressed.
@@ -553,7 +568,8 @@ focus_next :: proc "contextless" (back: bool) {
 @(private = "file")
 takes_keys :: proc "contextless" (id: html.Id) -> bool {
 	#partial switch html.control_of(&g_page.d, id) {
-	case .None, .Hidden, .Button: return false
+	case .None, .Hidden: return false
+	case .Button:        return g_scripts.state == .On
 	}
 	return !html.is_disabled(&g_page.d, id) && !page.is_inert(g_page, id)
 }
@@ -572,13 +588,18 @@ control_key :: proc "contextless" (key: keys.Key) -> bool {
 			form_enter(node)
 			return true
 		}
+		before := address_hash(typing_text(&g_typed))
 		used := kind == .Area && area_key(node, key) || typing_key(&g_typed, key, kind == .Area)
 		g_page.caret = g_typed.caret
-		value_changed(node)
+		if address_hash(typing_text(&g_typed)) != before {
+			text_changed(node)
+		} else {
+			value_changed(node)
+		}
 		return used
 	case .Checkbox, .Radio:
 		if key == ' ' {
-			control_press(node)
+			control_click(node)
 			return true
 		}
 		if key == keys.ENTER {
@@ -590,9 +611,9 @@ control_key :: proc "contextless" (key: keys.Key) -> bool {
 			options_open(node)
 			return true
 		}
-	case .Submit, .Image, .Reset:
+	case .Submit, .Image, .Reset, .Button:
 		if key == ' ' || key == keys.ENTER {
-			control_press(node)
+			control_click(node)
 			return true
 		}
 	}
@@ -613,6 +634,7 @@ control_press :: proc "contextless" (node: html.Id) {
 		change_make(node).on = !on
 		value_changed(node)
 		focus_set(node)
+		tell_control(node, {.Input, .Change})
 	case .Radio: // https://html.spec.whatwg.org/multipage/input.html#radio-button-group
 		name, _ := html.attr(d, node, "name")
 		form := html.form_of(d, node)
@@ -629,6 +651,7 @@ control_press :: proc "contextless" (node: html.Id) {
 		change_make(node).on = true
 		value_changed(node)
 		focus_set(node)
+		tell_control(node, {.Input, .Change})
 	case .Select, .File:
 		focus_set(node)
 		options_open(node)
@@ -647,7 +670,12 @@ control_press :: proc "contextless" (node: html.Id) {
 				value_changed(one)
 			}
 		}
-	case .Button: note_set("That button only works with scripts, which there are none of here")
+	case .Button:
+		#partial switch g_scripts.state {
+		case .On:  focus_set(node) // and all else is up to the page
+		case .Off: note_set("That button needs scripts, which J turns on for this site")
+		case:      note_set("That button needs scripts, which do not run here")
+		}
 	}
 }
 
@@ -677,7 +705,8 @@ form_enter :: proc "contextless" (node: html.Id) {
 // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm
 @(private = "file")
 form_send :: proc "contextless" (form, by: html.Id) {
-	if form == 0 {
+	form, by := form, by
+	if form == 0 || !told_submit(&form, &by) {
 		return
 	}
 	d := &g_page.d
@@ -810,7 +839,7 @@ control_paste :: proc "contextless" (text: string) {
 	}
 	typing_add(&g_typed, text, html.control_of(&g_page.d, node) == .Area)
 	g_page.caret = g_typed.caret
-	value_changed(node)
+	text_changed(node)
 }
 
 // Copies all of what it holds, and takes it away if `cuts`.
@@ -823,7 +852,7 @@ control_copy :: proc "contextless" (cuts: bool) {
 	if _, fixed := html.attr(&g_page.d, node, "readonly"); cuts && !fixed {
 		typing_set(&g_typed, "")
 		g_page.caret = 0
-		value_changed(node)
+		text_changed(node)
 	}
 }
 

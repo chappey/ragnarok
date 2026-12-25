@@ -2,11 +2,11 @@ package browse
 
 import "base:intrinsics"
 import "lib:app"
-import "lib:feed"
 import "lib:fmt"
 import "lib:html"
 import "lib:ipc"
 import "lib:url"
+import "lib:wrap"
 
 /*
 Tabs, and where each has been. Only the tab in front has its page as a tree; the others only know what they showed, and
@@ -92,7 +92,7 @@ is_shown :: proc "contextless" (index: int) -> bool {
 	if e := entry(); e != nil && e.key.index == index && e.key.serial == g_resources[index].serial {
 		return true
 	}
-	return sheet_uses(index)
+	return sheet_uses(index) || scripts_use(index)
 }
 
 tab_referer :: proc "contextless" (k: Key) -> string {
@@ -430,6 +430,7 @@ navigate :: proc "contextless" (number: int, address, referer: string, post := f
 			entry_add(t, target, e.key)
 			if number == g_tab {
 				fragment_go()
+				scripts_moved()
 			}
 			return
 		}
@@ -608,20 +609,6 @@ is_visited :: proc "contextless" (address: string) -> bool {
 
 // -- From what came to what is shown --
 
-// What it is, also if the server did not say so clearly.
-@(private = "file")
-type_found :: proc "contextless" (r: ^Resource) -> Type {
-	if r.type != .Unknown && r.type != .Xml && r.type != .Css {
-		return r.type
-	}
-	start := resource_bytes(r)
-	start = start[:min(len(start), 4096)]
-	if feed.is_feed(start) {
-		return .Xml
-	}
-	return .Html if r.type != .Css && (fmt.find_fold(string(start), "<html") >= 0 || fmt.find_fold(string(start), "<!doctype html") >= 0) else .Text
-}
-
 /*
 Saves what the server sent for this page, as it came and without its pictures, by the rule for all other files. A page is
 called after its title, as the end of an address seldom says much.
@@ -636,10 +623,10 @@ page_save :: proc "contextless" () {
 	how: [160]u8
 	count := 0
 	ending := ""
-	#partial switch type_found(r) if r.type != .Picture else r.type {
+	#partial switch wrap.type_found(r.type, resource_bytes(r)) {
 	case .Html: ending = ".html"
 	case .Xml:  ending = ".xml"
-	case .Text: // its address has one, or else this says which program is for it
+	case .Text, .Script: // its address has one, or else this says which program is for it
 		ending = ".txt" if !ipc.has(last_name(address_text(&r.url)), '.') else ""
 	}
 	if ending != "" {
@@ -700,42 +687,16 @@ last_name :: proc "contextless" (address: string) -> string {
 	return plain[start:end] if start < end else ""
 }
 
-// The bytes of a page as HTML, whatever it is. They are in g_flat.
-page_bytes :: proc "contextless" (e: ^Entry) -> (data: []u8, charset: html.Charset) {
+// The bytes of a page as HTML, whatever it is. They are in g_flat. `is_site`: it may be asked whether its scripts run, which
+// nothing that is made here ever is.
+page_bytes :: proc "contextless" (e: ^Entry) -> (data: []u8, charset: html.Charset, is_site: bool) {
 	r := resource_of(e.key)
 	if r == nil {
 		w := Text_Writer{into = g_flat}
 		own_page(&w, address_text(&e.address), e.post)
-		return g_flat[:w.count], .Utf8
+		return g_flat[:w.count], .Utf8, false
 	}
-	type := type_found(r) if !e.source else .Text
-	w := Text_Writer{into = g_flat}
-	#partial switch type {
-	case .Xml: // the feed at the end, and the page in front of it
-		from := FLAT_BYTES - r.count
-		if from < r.count {
-			from = FLAT_BYTES / 2 // the rest of it is left out
-		}
-		source := resource_bytes(r, from) if FLAT_BYTES - from >= r.count else nil
-		count, _ := feed.page_make(source, g_flat[:from])
-		return g_flat[:count], r.charset
-	case .Picture:
-		put(&w, "<!DOCTYPE html><title>")
-		put_html(&w, address_text(&r.url))
-		put(&w, "</title><body style=\"margin:0\"><img src=\"")
-		put_html(&w, address_text(&r.url))
-		put(&w, "\">")
-		return g_flat[:w.count], .Utf8
-	case .Text, .Css, .Other:
-		// https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inbody: nothing ends a <plaintext>
-		put(&w, "<!DOCTYPE html><title>", "Source of " if e.source else "")
-		put_html(&w, address_text(&r.url))
-		put(&w, "</title><style>plaintext{white-space:pre-wrap;margin:0}</style><plaintext>")
-		if w.count + r.count > FLAT_BYTES {
-			return g_flat[:w.count], .Utf8
-		}
-		all := resource_bytes(r, w.count)
-		return g_flat[:w.count + len(all)], r.charset
-	}
-	return resource_bytes(r), r.charset
+	address := address_text(&r.url)
+	read :: proc "contextless" (r: rawptr, at: int) -> []u8 {return resource_bytes((^Resource)(r), at)}
+	return wrap.page_of({r.type, r.charset, address, r.count, e.source, is_web(address), read, r}, g_flat)
 }

@@ -18,6 +18,7 @@ Work :: enum u8 {
 	Changes, // of those that a change can have an effect on, with their places if that is so
 	Places, // of all boxes and texts
 	Drawing, // of what is in sight
+	Scripts, // one round of them
 }
 
 Cost :: struct {
@@ -50,12 +51,20 @@ put_costs :: proc "contextless" (w: ^Text_Writer) {
 	line: [160]u8
 	put(w, fmt.bprintf(line[:], "<h1>Memory and time</h1><p>This window can still get %i KiB of its %i.", memory_left() >> 10, MEMORY_BYTES >> 10))
 	put(w, "<p>The page that was here before:<p><table cellpadding=4><tr><th align=left>Work<th>Times<th>Last, ms<th>Longest, ms")
-	names := [Work]string{.Reading = "Reading HTML", .Sheets = "Reading sheets", .Styles = "Styles", .Changes = "Changes", .Places = "Places", .Drawing = "Drawing"}
+	names := [Work]string{.Reading = "Reading HTML", .Sheets = "Reading sheets", .Styles = "Styles", .Changes = "Changes", .Places = "Places", .Drawing = "Drawing", .Scripts = "Scripts"}
 	for c, work in g_costs {
 		put(w, fmt.bprintf(line[:], "<tr><td>%s<td align=right>%i<td align=right>%i.%i<td align=right>%i.%i", names[work], c.count,
 			c.last_us / 1000, c.last_us / 100 % 10, c.most_us / 1000, c.most_us / 100 % 10))
 	}
-	put(w, "</table><p><table cellpadding=4><tr><th align=left>Table<th>Used<th>Of")
+	put(w, "</table>")
+	if m := g_script_memory; m.taken > 0 {
+		put(w, fmt.bprintf(line[:], "<p>The last page with scripts had %i KiB for them, up to %i KiB in use, and %i KiB for their tables.", m.taken >> 10, m.used >> 10, m.tables >> 10))
+		if g_script_wrong_count > 0 {
+			put(w, "<p>The last thing that went wrong in one: ")
+			put_html(w, string(g_script_wrong[:g_script_wrong_count]))
+		}
+	}
+	put(w, "<p><table cellpadding=4><tr><th align=left>Table<th>Used<th>Of")
 	p := g_page
 	Table :: struct {
 		name:     string,

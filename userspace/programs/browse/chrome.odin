@@ -16,6 +16,7 @@ TAB_LEAST   :: 5
 
 g_field: draw.Rect // where the address is typed
 g_menu_place: draw.Rect // the button of the menu
+g_stop_place: draw.Rect // the one that stops what is loading, or a script, or loads again
 @(private = "file")
 DOUBLE_US :: u64(500_000) // our choice: between two clicks that are one
 g_strip: draw.Rect // of the tabs
@@ -201,6 +202,7 @@ bar_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, wish: ^Wish) {
 	}
 	draw.icon(c.surface, inset_square(on, size), .Arrow_Right, theme.FG if t.at + 1 < t.count else theme.BORDER_HI)
 	again := draw.split_left(&rest, side)
+	g_stop_place = again
 	if quiet_button(c, again, "Stop (Esc)" if busy else "Load again (F5)", ground = theme.SURFACE) {
 		wish.what = .Stop if busy else .Reload
 	}
@@ -293,6 +295,19 @@ field_draw :: proc "contextless" (c: ^ui.Context, field: draw.Rect, wish: ^Wish)
 			wish.what, is_field = .Read, false
 		}
 		sign_draw(c.surface, reader, .Book, size, theme.ON_ACCENT if t.reader else theme.MUTED_HI)
+		if g_scripts.state != .None { // the page is one of a site, so it can have scripts
+			tips := #partial [Scripts]string {
+				.Off   = "Run the scripts of this site (J)",
+				.On    = "The scripts of this site run. Turn them off (J)",
+				.Ended = "The scripts of this page were ended (J turns them off)",
+			}
+			on := g_scripts.state == .On
+			scripts := draw.inset(draw.split_right(&inside, field.h + ui.columns(c, 1)), 2)
+			if pill_button(c, scripts, tips[g_scripts.state], on) {
+				wish.what, is_field = .Scripts, false
+			}
+			ui.label(c, scripts, "JS", theme.ON_ACCENT if on else theme.WARN if g_scripts.state == .Ended else theme.MUTED_HI, .Center)
+		}
 	}
 	if is_field && !typing {
 		wish.what = .Type

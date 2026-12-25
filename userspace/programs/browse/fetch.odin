@@ -6,6 +6,7 @@ import "lib:cookie"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:url"
+import "lib:wrap"
 
 /*
 Asking servers, several at once. The network service speaks HTTP; what a browser adds to that is here: cookies, where a
@@ -31,6 +32,7 @@ Connection :: struct {
 	address:  Address,
 	saves:    bool,
 	strayed:  bool, // another site was on the way
+	tainted:  bool, // one that is not of the page has sent it on to yet another one
 }
 
 g_connections: [CONNECTIONS_MOST]Connection
@@ -159,7 +161,7 @@ fetch_step :: proc "contextless" (now: u64) -> (news: bool) {
 		}
 		r := &g_resources[next]
 		r.state = .Asking
-		c.key, c.busy, c.moves, c.sent, c.saves, c.strayed = {next, r.serial}, true, 0, 0, false, false
+		c.key, c.busy, c.moves, c.sent, c.saves, c.strayed, c.tainted = {next, r.serial}, true, 0, 0, false, false, false
 		c.method = .Post if r.post else .Get
 		c.since_us = now
 		address_set(&c.address, address_text(&r.url))
@@ -252,7 +254,7 @@ ask :: proc "contextless" (c: ^Connection) {
 	source, has_source := url.parse(came_from)
 	g_field_count = 0
 	field_add("User-Agent: ", AGENT)
-	field_add("Accept: ", "text/html,application/xhtml+xml,application/atom+xml,application/rss+xml,*/*;q=0.8" if !r.part else "text/css,*/*;q=0.1" if r.type == .Css else "font/woff2,font/ttf,*/*;q=0.1" if r.type == .Font else "image/webp,image/svg+xml,image/png,image/jpeg,image/gif,*/*;q=0.1")
+	field_add("Accept: ", "text/html,application/xhtml+xml,application/atom+xml,application/rss+xml,*/*;q=0.8" if !r.part else "text/css,*/*;q=0.1" if r.type == .Css else "*/*" if r.type == .Script else "font/woff2,font/ttf,*/*;q=0.1" if r.type == .Font else "image/webp,image/svg+xml,image/png,image/jpeg,image/gif,*/*;q=0.1")
 	field_add("Accept-Language: en")
 	// Who asked is told to the same server only. https://www.rfc-editor.org/rfc/rfc9110.html#section-10.1.3
 	if has_source && url.same_origin(source, c.from) {
@@ -266,7 +268,12 @@ ask :: proc "contextless" (c: ^Connection) {
 			field_add("Origin: ", "https://" if source.secure else "http://", source.authority)
 		}
 	}
-	if !r.part || cookie.same_site(page, c.from) { // what other sites put into a page gets none
+	shares := r.mode != .Plain && (c.tainted || !url.same_origin(page, c.from))
+	if shares { // https://fetch.spec.whatwg.org/#append-a-request-origin-header
+		origin: [url.BYTES_MOST]u8
+		field_add("Origin: ", origin_of(c, page, origin[:]))
+	}
+	if !r.part || cookie.same_site(page, c.from) && (!shares || r.mode == .Credentials) { // what other sites put into a page gets none
 		asked := cookie.Asked.Same_Site
 		if !r.part && c.method == .Post && (c.strayed || !has_source || !cookie.same_site(source, c.from)) { // only a page sends forms
 			asked = .Other
@@ -283,7 +290,7 @@ ask :: proc "contextless" (c: ^Connection) {
 		failed(c, "What the form sent is not there any more")
 		return
 	}
-	c.sent, ok = ipc.http_ask(&c.net, c.method, without_fragment(address), string(g_fields[:g_field_count]), body, u64(len(body)), public_only = r.part && !is_near())
+	c.sent, ok = ipc.http_ask(&c.net, c.method, without_fragment(address), string(g_fields[:g_field_count]), body, u64(len(body)), public_only = r.outside)
 	if !ok {
 		failed(c, "That address is too long")
 	}
@@ -295,6 +302,29 @@ is_near :: proc "contextless" () -> bool {
 	e := entry()
 	r := resource_of(e.key) if e != nil else nil
 	return r != nil && r.near
+}
+
+// https://fetch.spec.whatwg.org/#byte-serializing-a-request-origin
+@(private = "file")
+origin_of :: proc "contextless" (c: ^Connection, page: url.Url, into: []u8) -> string {
+	return "null" if c.tainted else fmt.bprintf(into, "%s%s", "https://" if page.secure else "http://", page.authority)
+}
+
+// Whether another server lets the page have what it sent. https://fetch.spec.whatwg.org/#concept-cors-check
+@(private = "file")
+is_shared :: proc "contextless" (c: ^Connection, mode: Mode, page: url.Url, head: string) -> bool {
+	at := 0
+	whose, _ := ipc.http_field(head, "Access-Control-Allow-Origin", &at)
+	if whose == "*" && mode != .Credentials {
+		return true
+	}
+	origin: [url.BYTES_MOST]u8
+	if whose != origin_of(c, page, origin[:]) {
+		return false
+	}
+	at = 0
+	with, _ := ipc.http_field(head, "Access-Control-Allow-Credentials", &at)
+	return mode != .Credentials || with == "true"
 }
 
 @(private = "file")
@@ -356,7 +386,12 @@ answer_take :: proc "contextless" (c: ^Connection) -> (news: bool) {
 @(private = "file")
 head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, status: u32) -> bool {
 	page, _ := url.parse(page_address())
-	if !r.part || cookie.same_site(page, c.from) {
+	shares := r.mode != .Plain && (c.tainted || !url.same_origin(page, c.from))
+	if shares && !is_shared(c, r.mode, page, head) {
+		failed(c, "Its server does not let this page have it")
+		return true
+	}
+	if !r.part || cookie.same_site(page, c.from) && (!shares || r.mode == .Credentials) {
 		at := 0
 		for value in ipc.http_field(head, "Set-Cookie", &at) {
 			cookie.take(g_jar, c.from, value, ipc.now_unix())
@@ -374,7 +409,7 @@ head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, sta
 		next.count = len(text)
 		c.moves += 1
 		to, good := url.parse(text)
-		if !fits || !good || !is_web(text) || c.moves > MOVES_MOST || r.part && c.from.secure && !to.secure {
+		if !fits || !good || !is_web(text) || c.moves > MOVES_MOST || r.part && c.from.secure && !to.secure || r.part && r.type == .Script && !scripts_may_move(c.key, text) {
 			failed(c, "The page keeps moving" if c.moves > MOVES_MOST else "The page moved to where we cannot go")
 			return true
 		}
@@ -383,6 +418,8 @@ head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, sta
 			r.post = false // the answer has an address of its own
 		}
 		c.strayed ||= !cookie.same_site(c.from, to)
+		c.tainted ||= !url.same_origin(c.from, to) && !url.same_origin(page, c.from)
+		r.strayed ||= !url.same_origin(c.from, to)
 		c.address = next
 		address_set(&r.url, without_fragment(text))
 		ask(c) // which ends the answer to the last one
@@ -390,13 +427,19 @@ head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, sta
 	}
 	at = 0
 	value, _ := ipc.http_field(head, "Content-Type", &at)
-	r.type, r.charset = type_read(value)
+	r.type, r.charset = wrap.type_read(value)
 	at = 0
 	size, _ := ipc.http_field(head, "Content-Length", &at)
 	bytes, _ := fmt.parse_u64(size)
 	r.expected = int(min(bytes, 1 << 40))
 	r.status, r.near = status, bool(c.net.channel.near)
 	r.state = .Body
+	at = 0
+	exact, _ := ipc.http_field(head, "X-Content-Type-Options", &at)
+	r.exact = fmt.starts_fold(exact, "nosniff")
+	if !r.part {
+		policy_take(r, head)
+	}
 	if r.part {
 		if status != 200 {
 			failed(c, "Not there")

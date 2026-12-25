@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<title>Policy</title>
+<meta http-equiv=Content-Security-Policy content="script-src 'nonce-raven'">
+<h1 id=head>Nothing ran</h1>
+<script nonce=raven>document.getElementById('head').textContent = 'Only the one with the nonce ran'</script>
+<script>document.body.textContent = 'An inline script ran'</script>
+<script src=now.js onerror="document.body.textContent = 'A handler ran'"></script>
+<p><button onclick="document.body.textContent = 'A handler ran'">Press</button>
+<a href="javascript:document.body.textContent = 'A link ran'">Follow</a></p>

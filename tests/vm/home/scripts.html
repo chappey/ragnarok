@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<title>Scripts</title>
+<h1 id=head>No script ran</h1>
+<noscript><p>Without scripts</p></noscript>
+<p><button onclick="say('pressed, trusted ' + event.isTrusted)">Press</button></p>
+<ul id=said></ul>
+<script>
+function say(text) {
+	var item = document.createElement('li');
+	item.textContent = text;
+	document.getElementById('said').append(item);
+}
+document.getElementById('head').textContent = 'Scripts run';
+addEventListener('load', () => { document.title = 'Loaded'; say('order ' + order) });
+var order = 'inline', rounds = 0;
+document.addEventListener('DOMContentLoaded', () => order += ' ready');
+var timer = setInterval(() => { if (++rounds == 3) { clearInterval(timer); say('three rounds') } }, 50);
+requestAnimationFrame(() => say('a frame'));
+</script>
+<script src=late.js defer></script>
+<script src=now.js></script>
+<script src=now.js integrity="sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="></script>
+<script>order += ' after'; try { eval('order += " evil"') } catch { }</script>

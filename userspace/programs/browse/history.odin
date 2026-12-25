@@ -6,13 +6,13 @@ import "lib:ini"
 import lib_time "lib:time"
 
 /*
-Where the user was, with the titles, and how large each site is shown. Nothing here knows files: keep.odin has them. What
-comes from there is believed as little as what a server says. Services 65.18, Security 3.22
+Where the user was, with the titles, how large each site is shown, and which of them run their scripts. Nothing here knows
+files: keep.odin has them. What comes from there is believed as little as what a server says. Services 65.18, Security 3.22
 */
 
 VISITS_MOST        :: 1500 // our choice: then the oldest goes
 VISIT_ADDRESS_MOST :: 512 // our choice: a longer address is seldom for people, and not kept
-ZOOMS_MOST         :: 100 // our choice: sites with a size of their own
+SITES_MOST         :: 100 // our choice: sites with a size of their own, and as many with scripts
 SITE_BYTES         :: 128
 ZOOM_LEAST         :: 50
 ZOOM_MOST          :: 300
@@ -31,20 +31,29 @@ Visit :: struct {
 	title:         [TITLE_BYTES]u8,
 }
 
-Zoom :: struct {
-	percent:    int, // 100: the file is to forget it
+// What the user has set for a site
+@(private = "file")
+Site :: struct {
+	value:      int, // the usual one: the file is to forget it
 	fresh:      bool,
 	is_there:   bool,
 	site_count: int,
 	site:       [SITE_BYTES]u8,
 }
 
+@(private = "file")
+Sites :: struct {
+	list:  [SITES_MOST]Site, // the last one that was changed first
+	count: int,
+	usual: int, // of all that are not here
+}
+
 g_visits: [^]Visit // the last one first
 g_visit_count: int
 @(private = "file")
-g_zooms: [ZOOMS_MOST]Zoom // the last one that was changed first
+g_zooms := Sites{usual = 100}
 @(private = "file")
-g_zoom_count: int
+g_scripted: Sites // 1: they run
 
 visit_address :: proc "contextless" (v: ^Visit) -> string {
 	return string(v.address[:v.address_count])
@@ -230,39 +239,58 @@ visit_remove :: proc "contextless" (hash: u64) {
 	g_visit_count = left
 }
 
-// All of it, also which sites have a size of their own.
+// All of it, also what is set for sites.
 history_clear :: proc "contextless" () {
-	g_visit_count, g_zoom_count = 0, 0
+	g_visit_count, g_zooms.count, g_scripted.count = 0, 0, 0
 }
 
 @(private = "file")
-zoom_find :: proc "contextless" (site: string) -> (number: int, ok: bool) {
-	for &z, i in g_zooms[:g_zoom_count] {
-		if string(z.site[:z.site_count]) == site {
+site_find :: proc "contextless" (s: ^Sites, site: string) -> (number: int, ok: bool) {
+	for &one, i in s.list[:s.count] {
+		if string(one.site[:one.site_count]) == site {
 			return i, true
 		}
 	}
 	return
 }
 
-zoom_of :: proc "contextless" (site: string) -> int {
-	number, ok := zoom_find(site)
-	return g_zooms[number].percent if ok else 100
+@(private = "file")
+site_value :: proc "contextless" (s: ^Sites, site: string) -> int {
+	number, ok := site_find(s, site)
+	return s.list[number].value if ok else s.usual
 }
 
-zoom_keep :: proc "contextless" (site: string, percent: int) {
-	number, ok := zoom_find(site)
-	if site == "" || !ok && percent == 100 {
+@(private = "file")
+site_keep :: proc "contextless" (s: ^Sites, site: string, value: int) {
+	number, ok := site_find(s, site)
+	if site == "" || !ok && value == s.usual {
 		return
 	}
 	if !ok {
-		number = min(g_zoom_count, ZOOMS_MOST - 1)
-		g_zoom_count = number + 1
+		number = min(s.count, SITES_MOST - 1)
+		s.count = number + 1
 	}
-	copy(g_zooms[1:number + 1], g_zooms[:number])
-	z := &g_zooms[0]
-	z^ = {percent = clamp(percent, ZOOM_LEAST, ZOOM_MOST), fresh = true}
-	z.site_count = copy(z.site[:], site)
+	copy(s.list[1:number + 1], s.list[:number])
+	one := &s.list[0]
+	one^ = {value = value, fresh = true}
+	one.site_count = copy(one.site[:], site)
+}
+
+zoom_of :: proc "contextless" (site: string) -> int {
+	return site_value(&g_zooms, site)
+}
+
+zoom_keep :: proc "contextless" (site: string, percent: int) {
+	site_keep(&g_zooms, site, clamp(percent, ZOOM_LEAST, ZOOM_MOST))
+}
+
+// Whether the user lets this site run its scripts.
+has_scripts :: proc "contextless" (site: string) -> bool {
+	return site_value(&g_scripted, site) != 0
+}
+
+scripts_keep :: proc "contextless" (site: string, on: bool) {
+	site_keep(&g_scripted, site, int(on))
 }
 
 // -- The file --
@@ -275,8 +303,10 @@ history_merge :: proc "contextless" (text: string) {
 	for &v in g_visits[:g_visit_count] {
 		v.is_there = false
 	}
-	for &z in g_zooms[:g_zoom_count] {
-		z.is_there = false
+	for s in ([2]^Sites{&g_zooms, &g_scripted}) {
+		for &one in s.list[:s.count] {
+			one.is_there = false
+		}
 	}
 	for rest := text; rest != ""; { // lib:ini reads no more than so much at once
 		end := len(rest)
@@ -294,7 +324,12 @@ history_merge :: proc "contextless" (text: string) {
 			}
 			switch key {
 			case "visit": visit_read(value)
-			case "zoom":  zoom_read(value)
+			case "zoom":
+				site := value
+				if percent, ok := number_take(&site); ok && percent >= ZOOM_LEAST && percent <= ZOOM_MOST {
+					site_read(&g_zooms, site, int(percent))
+				}
+			case "scripts": site_read(&g_scripted, value, 1)
 			}
 		}
 		rest = rest[end:]
@@ -309,14 +344,18 @@ history_merge :: proc "contextless" (text: string) {
 		}
 	}
 	g_visit_count = left
-	left = 0
-	for z in g_zooms[:g_zoom_count] {
-		if z.percent != 100 && (z.is_there || z.fresh) {
-			g_zooms[left] = z
-			left += 1
+	for s in ([2]^Sites{&g_zooms, &g_scripted}) {
+		left = 0
+		for &one, i in s.list[:s.count] {
+			if one.value != s.usual && (one.is_there || one.fresh) {
+				if left != i {
+					s.list[left] = one
+				}
+				left += 1
+			}
 		}
+		s.count = left
 	}
-	g_zoom_count = left
 	dsa.sort(g_visits[:g_visit_count], proc "contextless" (a, b: ^Visit) -> bool {
 		return a.last > b.last if a.last != b.last else a.hash > b.hash
 	})
@@ -382,29 +421,24 @@ visit_read :: proc "contextless" (value: string) {
 	title_set(v, rest[end:])
 }
 
-// "125 https://example.org"
+// "zoom = 125 https://example.org" and "scripts = https://example.org"
 @(private = "file")
-zoom_read :: proc "contextless" (value: string) {
-	rest := value
-	percent, ok := number_take(&rest)
-	if !ok || percent < ZOOM_LEAST || percent > ZOOM_MOST {
-		return
-	}
+site_read :: proc "contextless" (s: ^Sites, address: string, value: int) {
 	buffer: [SITE_BYTES]u8
-	site := site_of(&buffer, rest)
-	number, is_known := zoom_find(site)
-	if site == "" || !is_known && g_zoom_count == ZOOMS_MOST {
+	site := site_of(&buffer, address)
+	number, is_known := site_find(s, site)
+	if site == "" || !is_known && s.count == SITES_MOST {
 		return
 	}
 	if !is_known {
-		number = g_zoom_count
-		g_zoom_count += 1
-		g_zooms[number] = {site_count = len(site), site = buffer}
+		number = s.count
+		s.count += 1
+		s.list[number] = {site_count = len(site), site = buffer}
 	}
-	z := &g_zooms[number]
-	z.is_there = true
-	if !z.fresh {
-		z.percent = int(percent)
+	one := &s.list[number]
+	one.is_there = true
+	if !one.fresh {
+		one.value = value
 	}
 }
 
@@ -420,9 +454,14 @@ history_write :: proc "contextless" (into: []u8) -> (count: int) {
 	}
 	ini.put_comment(&w, "Where you were with browse, which Ctrl+H shows and can forget")
 	line: [VISIT_ADDRESS_MOST + TITLE_BYTES + 64]u8
-	for &z in g_zooms[:g_zoom_count] {
-		if z.percent != 100 {
-			add(&w, &count, "zoom", fmt.bprintf(line[:], "%i %s", z.percent, string(z.site[:z.site_count])))
+	for &one in g_zooms.list[:g_zooms.count] {
+		if one.value != g_zooms.usual {
+			add(&w, &count, "zoom", fmt.bprintf(line[:], "%i %s", one.value, string(one.site[:one.site_count])))
+		}
+	}
+	for &one in g_scripted.list[:g_scripted.count] {
+		if one.value != g_scripted.usual {
+			add(&w, &count, "scripts", string(one.site[:one.site_count]))
 		}
 	}
 	for &v in g_visits[:g_visit_count] {
@@ -436,7 +475,9 @@ history_settle :: proc "contextless" () {
 	for &v in g_visits[:g_visit_count] {
 		v.fresh, v.renamed = 0, false
 	}
-	for &z in g_zooms[:g_zoom_count] {
-		z.fresh = false
+	for s in ([2]^Sites{&g_zooms, &g_scripted}) {
+		for &one in s.list[:s.count] {
+			one.fresh = false
+		}
 	}
 }

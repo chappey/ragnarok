@@ -1,7 +1,8 @@
 /*
-Shows pages of the web, without scripts: there is no way to run one here, and most of what is made of text does not need
-them. Reading a page is done by lib:html, lib:css, lib:layout and lib:page; all of that, and with it whatever a server
-sends, stays in this program, which has the network, a few places on the disk and nothing else. Services 65
+Shows pages of the web, and runs their scripts only on sites where the user wants that, as most of what is made of text does
+not need them. Reading a page is done by lib:html, lib:css, lib:layout and lib:page, and scripts by lib:js and lib:dom; all
+of that, and with it whatever a server sends, stays in this program, which has the network, a few places on the disk and
+nothing else. Services 65
 */
 package browse
 
@@ -103,6 +104,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if g_note_count > 0 && now >= g_note_until {
 			g_note_count, g_view_due = 0, true
 		}
+		if scripts_step(now) {
+			idle = false
+		}
 		page_step(now)
 		if picture_again() {
 			g_view_due = true
@@ -117,7 +121,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			continue
 		}
 		until := now + 1_000_000 if loading_count() > 0 else max(u64)
-		for due in ([7]u64{moving_due(), page_wait_us(), cookies_due(), history_due(), downloads_due(), glide_due(), g_note_until if g_note_count > 0 else 0}) {
+		for due in ([8]u64{scripts_due(now), moving_due(), page_wait_us(), cookies_due(), history_due(), downloads_due(), glide_due(), g_note_until if g_note_count > 0 else 0}) {
 			until = min(until, due) if due != 0 else until
 		}
 		app.wait(until if until != max(u64) else 0)
@@ -233,6 +237,9 @@ file_open :: proc "contextless" (name: string) {
 event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 	at := [2]int{int(event.x), int(event.y)}
 	#partial switch event.kind {
+	case .Key, .Button, .Wheel, .Paste: g_scripts.touched = true
+	}
+	#partial switch event.kind {
 	case .Paste: paste(string(ipc.clip_pasted()))
 	case .Button:
 		if event.down {
@@ -325,6 +332,13 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 	if ui.event(&g_ui, event) {
 		g_view_due = true
 	}
+	if event.kind == .Key {
+		if event.down && key != 0 {
+			g_usage = event.code
+		} else if !event.down && g_keys == .Page {
+			told_key_up(event.code)
+		}
+	}
 	if key != 0 {
 		key_take(key, repeats = event.kind != .Key)
 		g_view_due = true
@@ -415,6 +429,11 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 		return
 	case .Page:
 	}
+	// Scripts can have any key but these two, which are the way out.
+	is_typed := page.focused(g_page) != 0 && has_text(page.focused(g_page))
+	if whole != keys.ESCAPE && (whole != 'J' || is_typed) && !told_key(key, repeats) {
+		return
+	}
 	if page.focused(g_page) != 0 {
 		switch whole {
 		case keys.ESCAPE:            focus_set(0)
@@ -455,6 +474,7 @@ page_key :: proc "contextless" (key: keys.Key) {
 	case keys.SHIFT | keys.BACKSPACE:           history_go(1)
 	case 'r':                                   reload()
 	case 'R':                                   reader_flip()
+	case 'J':                                   scripts_flip()
 	case 'o':                                   bar_type()
 	case '+', '=':                              zoom_set(g_zoom + 10)
 	case '-':                                   zoom_set(g_zoom - 10)
@@ -524,7 +544,8 @@ node_at :: proc "contextless" (at: [2]int) -> html.Id {
 	}
 	x, y := on_page(at)
 	out, ok := page.out_at(g_page, x, y)
-	return g_page.outs[out].node if ok else 0
+	node := g_page.outs[out].node if ok else 0
+	return node if node != 0 && page.is_there(g_page, node) else 0 // a script can have taken it out since it was drawn
 }
 
 @(private = "file")
@@ -567,6 +588,7 @@ press_begin :: proc "contextless" (at: [2]int) {
 	x, y := on_page(at)
 	out, byte, ok := page.text_near(g_page, x, y)
 	g_press.caret, g_press.has_caret = {out, byte}, ok
+	told_mouse(node_at(at), "mousedown", at)
 }
 
 @(private = "file")
@@ -598,10 +620,21 @@ press_end :: proc "contextless" (at: [2]int) {
 	g_press.is_on = false
 	g_states_due |= page.point(g_page, 0, .Active)
 	hover_look(at)
+	if !g_press.on_bar {
+		told_mouse(node_at(at), "mouseup", at)
+	}
 	if !click {
 		return
 	}
-	if node := node_acts(node_at(at)); node != 0 {
+	pressed := html.ref_of(&g_page.d, node_at(at))
+	if !told_mouse(node_at(at), "click", at) {
+		return
+	}
+	still := html.find(&g_page.d, pressed)
+	if still != 0 && !page.is_there(g_page, still) {
+		return
+	}
+	if node := node_acts(still); node != 0 {
 		had := page.focused(g_page)
 		node_press(node, new_tab = app.control_held(), front = app.shift_held())
 		if page.focused(g_page) == node && has_text(node) {
@@ -613,14 +646,28 @@ press_end :: proc "contextless" (at: [2]int) {
 	}
 }
 
-// A click on what node_acts has found. ront: another tab does not stay behind.
+// The same by a key: scripts hear of it as of a click.
+node_click :: proc "contextless" (node: html.Id, new_tab: bool) {
+	whose := html.ref_of(&g_page.d, node)
+	if !told_mouse(node, "click") {
+		return
+	}
+	if id := html.find(&g_page.d, whose); id != 0 && page.is_there(g_page, id) {
+		node_press(id, new_tab)
+	}
+}
+
+// A click on what node_acts has found. `front`: another tab does not stay behind.
 node_press :: proc "contextless" (node: html.Id, new_tab: bool, front := false) {
 	n := &g_page.d.nodes[node]
 	#partial switch n.tag {
 	case .A:
 		focus_set(0)
 		link_go(node, new_tab, front)
-	case .Label:   control_press(labeled(node))
+	case .Label: // https://html.spec.whatwg.org/multipage/forms.html#the-label-element
+		if control := labeled(node); control != 0 {
+			control_click(control)
+		}
 	case .Summary:
 		was, _ := html.attr(&g_page.d, n.parent, "open")
 		html.attr_flip(&g_page.d, n.parent, "open")

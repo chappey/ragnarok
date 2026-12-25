@@ -214,7 +214,7 @@ address_from :: proc "contextless" (a: ^Address, reference: string) -> bool {
 }
 
 // Finds a part of the page, or asks for it. None if there is no room.
-part_ask :: proc "contextless" (address: string, type: Type) -> (k: Key) {
+part_ask :: proc "contextless" (address: string, type: Type, mode := Mode.Plain) -> (k: Key) {
 	safe: Address
 	text := address
 	// A safe page gets nothing over an open line. https://www.w3.org/TR/mixed-content/#category-upgradeable
@@ -223,7 +223,7 @@ part_ask :: proc "contextless" (address: string, type: Type) -> (k: Key) {
 		text = address_text(&safe)
 	}
 	found: bool
-	if k, found = resource_find(text); found {
+	if k, found = resource_find(text, mode); found {
 		return
 	}
 	if type == .Picture && was_let_go(text) {
@@ -231,14 +231,17 @@ part_ask :: proc "contextless" (address: string, type: Type) -> (k: Key) {
 	}
 	k, found = resource_new(text, part = true)
 	if found {
-		g_resources[k.index].type = type
+		r := &g_resources[k.index]
+		r.type, r.mode, r.by = type, mode, page_key()
 	}
 	return
 }
 
 part_arrived :: proc "contextless" (k: Key) {
 	r := resource_of(k)
-	if sheet_uses(k.index) {
+	if scripts_use(k.index) {
+		return // it runs when it is its turn
+	} else if sheet_uses(k.index) {
 		page_due(.Looks)
 	} else if font_arrived(k) {
 		return
@@ -295,6 +298,30 @@ g_page_stamp: u64 // what was used after that was used by this page
 
 pictures_open :: proc "contextless" () {
 	g_pixels = ([^]u32)(ipc.memory_new(g_pixels_most * 4))
+	g_pixels_plan = g_pixels_most
+}
+
+// Gives the pixels another size, for as long as a page needs the memory for its scripts. All pictures lose theirs, and are
+// unpacked again when they are in sight.
+pixels_resize :: proc "contextless" (most: int) {
+	if most == g_pixels_most {
+		return
+	}
+	moving_drop_all()
+	for i in 1 ..< RESOURCES_MOST + VECTORS_MOST {
+		if p := place_at(i); p != nil {
+			p.size = {}
+		}
+	}
+	if g_pixels != nil {
+		ipc.memory_free(([^]u8)(g_pixels), g_pixels_most * 4)
+	}
+	g_pixel_count, g_pixels, g_pixels_most = 0, nil, 0
+	for left := most; left >= 1 << 16 && g_pixels == nil; left /= 2 { // another program may have taken it meanwhile
+		if g_pixels = ([^]u32)(memory_try(left * 4)); g_pixels != nil {
+			g_pixels_most = left
+		}
+	}
 }
 
 pictures_forget :: proc "contextless" () {

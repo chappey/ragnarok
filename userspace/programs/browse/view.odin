@@ -137,6 +137,7 @@ Wish :: struct {
 		Source,
 		Save,
 		Read,
+		Scripts, // of this site, on or off
 		Keep, // or not any more
 		Bookmark, // that number
 		Bookmark_Behind, // in another tab
@@ -157,7 +158,12 @@ wish_do :: proc "contextless" (w: Wish) {
 	case .None:   return
 	case .Back:   history_go(-1)
 	case .On:     history_go(1)
-	case .Reload: reload()
+	case .Reload:
+		if g_scripts.swallow { // that click has ended a script
+			g_scripts.swallow = false
+			return
+		}
+		reload()
 	case .Stop:   stop()
 	case .Show:   tab_show(w.number)
 	case .Close:  tab_close(w.number)
@@ -186,8 +192,9 @@ wish_do :: proc "contextless" (w: Wish) {
 	case .Zoom_Whole:    zoom_set(100)
 	case .Source:        source_flip()
 	case .Save:          page_save()
-	case .Read: reader_flip()
-	case .Keep: bookmark_flip()
+	case .Read:    reader_flip()
+	case .Scripts: scripts_flip()
+	case .Keep:    bookmark_flip()
 	case .Bookmark, .Bookmark_Behind: bookmark_go(w.number, new_tab = w.what == .Bookmark_Behind)
 	case .Bookmark_Drop: bookmark_remove(w.number)
 	case .Suggestion: suggest_go(w.number, new_tab = false)

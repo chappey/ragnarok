@@ -1,10 +1,10 @@
 package browse
 
 import "base:intrinsics"
-import "lib:fmt"
 import "lib:html"
 import "lib:ipc"
 import "lib:url"
+import "lib:wrap"
 
 /*
 What came from servers, as long as there is room: pages, sheets and pictures. The bytes of each are a chain of blocks,
@@ -30,15 +30,13 @@ State :: enum u8 {
 	Failed,
 }
 
-Type :: enum u8 {
-	Unknown,
-	Html,
-	Xml, // it may be a feed
-	Text,
-	Css,
-	Picture,
-	Font,
-	Other,
+Type :: wrap.Type
+
+// Whether the page may see what is in a part from another server. https://fetch.spec.whatwg.org/#concept-request-mode
+Mode :: enum u8 {
+	Plain, // no: it is only shown, or run
+	Anonymous, // if that server says so, and it gets no cookies
+	Credentials, // the same, with cookies
 }
 
 Resource :: struct {
@@ -52,6 +50,14 @@ Resource :: struct {
 	stale:       bool, // the user wants a new one
 	unkept:      bool, // it stays out of the history
 	near:        bool, // it came from home, so what it asks for can be at home, too
+	outside:     bool, // a page that did not, or its script, has asked for this one, so it must not come from there
+	mode:        Mode,
+	by:          Key, // the page that asked, if it has a mode
+	strayed:     bool, // another server than the first was on the way
+	exact:       bool, // its server wants it to be nothing else than its type
+	policy:      u16, // the block with its Content-Security-Policy, or 0
+	policy_count: int,
+	policy_lost: bool, // it did not fit
 	status:      u32, // of HTTP
 	serial:      u32, // no two have the same
 	first, last: u16, // blocks, 0 for none
@@ -156,7 +162,7 @@ resource_new :: proc "contextless" (address: string, part: bool) -> (k: Key, ok:
 	address_set(&r.asked, plain)
 	g_serial += 1
 	g_stamp += 1
-	r.serial, r.stamp, r.state, r.part = g_serial, g_stamp, .Waiting, part
+	r.serial, r.stamp, r.state, r.part, r.outside = g_serial, g_stamp, .Waiting, part, part && !is_near()
 	return {best, g_serial}, true
 }
 
@@ -177,20 +183,41 @@ blocks_drop :: proc "contextless" (r: ^Resource) {
 		g_block_free = r.first
 	}
 	r.first, r.last, r.count = 0, 0, 0
+	policy_drop(r)
+}
+
+policy_drop :: proc "contextless" (r: ^Resource) {
+	if r.policy != 0 {
+		g_block_next[r.policy] = g_block_free
+		g_block_free = r.policy
+	}
+	r.policy, r.policy_count, r.policy_lost = 0, 0, false
 }
 
 // The newest one from that address, if there is one that will do. What a part of the page on show could not be asked for
 // is not there for it either, only because a page from home had it.
-resource_find :: proc "contextless" (address: string) -> (k: Key, ok: bool) {
+resource_find :: proc "contextless" (address: string, mode := Mode.Plain) -> (k: Key, ok: bool) {
 	plain := without_fragment(address)
 	at_home := is_near()
 	for i in 1 ..< RESOURCES_MOST {
 		r := &g_resources[i]
-		if r.state != .Free && !r.stale && !r.post && (at_home || !r.near) && r.serial > k.serial && (address_text(&r.asked) == plain || address_text(&r.url) == plain) {
-			k, ok = {i, r.serial}, true
+		if r.state == .Free || r.stale || r.post || r.serial < k.serial || address_text(&r.asked) != plain && address_text(&r.url) != plain {
+			continue
 		}
+		if r.near && !at_home || r.state == .Failed && r.outside && (at_home || !r.part) { // who asks now may be allowed to have it
+			continue
+		}
+		if r.mode != mode || mode != .Plain && r.by != page_key() { // another server allows it to one page, and not to all
+			continue
+		}
+		k, ok = {i, r.serial}, true
 	}
 	return
+}
+
+page_key :: proc "contextless" () -> Key {
+	e := entry()
+	return e.key if e != nil else {}
 }
 
 resource_add :: proc "contextless" (r: ^Resource, data: []u8) -> bool {
@@ -215,7 +242,6 @@ resource_add :: proc "contextless" (r: ^Resource, data: []u8) -> bool {
 	return true
 }
 
-@(private = "file")
 block_new :: proc "contextless" (r: ^Resource) -> (block: u16, ok: bool) {
 	for g_block_free == 0 {
 		oldest := 0
@@ -258,27 +284,4 @@ resource_fail :: proc "contextless" (r: ^Resource, why: string) {
 	blocks_drop(r)
 	r.state = .Failed
 	r.wrong_count = copy(r.wrong[:], why)
-}
-
-// What the server says it is. https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3
-type_read :: proc "contextless" (value: string) -> (type: Type, charset: html.Charset) {
-	kind := value
-	for i in 0 ..< len(value) {
-		if value[i] == ';' || value[i] == ' ' {
-			kind = value[:i]
-			break
-		}
-	}
-	charset = html.charset_in(value)
-	switch {
-	case value == "": type = .Unknown
-	case fmt.equal_fold(kind, "text/html"), fmt.equal_fold(kind, "application/xhtml+xml"): type = .Html
-	case fmt.equal_fold(kind, "text/css"): type = .Css
-	case fmt.equal_fold(kind, "image/svg+xml"): type = .Picture
-	case fmt.starts_fold(kind, "image/"): type = .Picture
-	case fmt.ends_fold(kind, "xml"): type = .Xml
-	case fmt.starts_fold(kind, "text/"), fmt.equal_fold(kind, "application/json"), fmt.ends_fold(kind, "javascript"): type = .Text
-	case: type = .Other
-	}
-	return
 }

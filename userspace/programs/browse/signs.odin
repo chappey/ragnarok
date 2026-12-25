@@ -6,7 +6,7 @@ import "lib:svg"
 // The signs that lib:draw has not, lines in a square of 16 by 16 like those there, and the mark of the empty tab.
 
 Sign :: enum u8 {
-	Reload, Lock, Shield, Book, Download, Dots, Plus, Clock, Ribbon, Trash, Code, Save, Star_Bar, Zoom, Keys, Copy, Window, Cross, Back, Forward,
+	Reload, Lock, Shield, Book, Download, Dots, Plus, Clock, Ribbon, Trash, Code, Save, Star_Bar, Zoom, Keys, Copy, Window, Cross, Back, Forward, Script,
 }
 
 @(private = "file")
@@ -35,6 +35,7 @@ g_paths := [Sign]string {
 	.Keys     = "M1.5 4h13v8.2h-13zM4.2 6.7v.1M6.7 6.7v.1M9.3 6.7v.1M11.8 6.7v.1M5 9.7h6",
 	.Copy     = "M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3",
 	.Window   = "M8 3.5H2.5v10h10V8M9.8 2.5h3.7v3.7M13.5 2.5L7.6 8.4",
+	.Script   = "M6 3C4.4 3 4 3.8 4 5v1.4C4 7.4 3.4 8 2.4 8C3.4 8 4 8.6 4 9.6V11c0 1.2.4 2 2 2M10 3c1.6 0 2 .8 2 2v1.4c0 1 .6 1.6 1.6 1.6c-1 0-1.6.6-1.6 1.6V11c0 1.2-.4 2-2 2",
 	.Cross    = "M4 4l8 8M12 4l-8 8",
 	.Back     = "M13 8H3M7 4L3 8l4 4",
 	.Forward  = "M3 8h10M9 4l4 4l-4 4",

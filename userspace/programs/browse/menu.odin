@@ -26,6 +26,7 @@ g_items := [?]Item {
 	{.Star_Bar, "Show bookmarks bar", "Ctrl+Shift+B", {what = .Bar_Flip}},
 	{.Book, "Reader mode", "R", {what = .Read}},
 	{.Zoom, "Zoom", "", {what = .Zoom_Whole}},
+	{.Script, "Run scripts of this site", "J", {what = .Scripts}},
 	{.Code, "View source", "Ctrl+U", {what = .Source}},
 	{.Save, "Save page", "Ctrl+S", {what = .Save}},
 	{.Keys, "Keys", "", {.Drawer, int(Drawer.Keys)}},
@@ -100,6 +101,7 @@ menu_draw :: proc "contextless" (c: ^ui.Context, wish: ^Wish) {
 		#partial switch item.wish.what {
 		case .Bar_Flip: text = "Hide bookmarks bar" if has_shelf() else text
 		case .Read:     text = "Leave reader mode" if tab().reader else text
+		case .Scripts:  text = "Stop scripts of this site" if g_scripts.state == .On || g_scripts.state == .Ended else text
 		}
 		ui.label(c, inside, item.keys, theme.MUTED_HI, .Right)
 		ui.label(c, inside, text, theme.FG_HI if is_picked else theme.FG)

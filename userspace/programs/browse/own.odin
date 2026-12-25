@@ -2,6 +2,7 @@ package browse
 
 import "lib:fmt"
 import "lib:theme"
+import "lib:wrap"
 
 /*
 The pages that come from here: the empty tab, whose document has nothing but a title, and what is said in place of a page.
@@ -12,29 +13,10 @@ START  :: "about:start"
 MEMORY :: "about:memory"
 SOURCE :: "view-source:" // and the address of a page
 LOCAL  :: "file:" // the page from the disk
-Text_Writer :: struct {
-	into:  []u8,
-	count: int,
-}
 
-put :: proc "contextless" (w: ^Text_Writer, texts: ..string) {
-	for text in texts {
-		w.count += copy(w.into[w.count:], text)
-	}
-}
-
-// Text that means nothing else, also in an attribute with double quotes
-put_html :: proc "contextless" (w: ^Text_Writer, text: string) {
-	from := 0
-	for c, i in transmute([]u8)text {
-		name := "&amp;" if c == '&' else "&lt;" if c == '<' else "&quot;" if c == '"' else ""
-		if name != "" {
-			put(w, text[from:i], name)
-			from = i + 1
-		}
-	}
-	put(w, text[from:])
-}
+Text_Writer :: wrap.Writer
+put :: wrap.put
+put_html :: wrap.put_html
 
 // In the colors of the window, so that nobody takes it for a page of the web
 @(private = "file")

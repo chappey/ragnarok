@@ -1,0 +1,17 @@
+# A page from the disk gets nothing from home, and one from home does, also if the other one has asked before.
+run echo "<title>Strange</title><link rel=stylesheet href={home}/near.css><p class=kept>The sheet was kept away<p class=came>The sheet came<style>.came{display:none}</style>" > 1:/strange.html
+open browse 1:/strange.html
+key super+f
+wait window Strange
+shows The sheet was kept away
+wait still 1000
+key control+l
+type {home}/near.html
+key enter
+wait window At home
+shows The sheet came
+# Then it is in memory, but still not for the other one.
+key alt+left
+wait window Strange
+wait still
+shows The sheet was kept away

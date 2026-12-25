@@ -81,6 +81,7 @@ g_keys_table := [?][2]string {
 	{"F3  n  N", "The next one found, or one back"},
 	{"+  -  0", "Larger, smaller, as it was"},
 	{"F9  R", "Only the text, to read"},
+	{"J", "Run the scripts of this site, or not"},
 	{"F5  r  Esc", "Load again, or stop"},
 	{"Ctrl+F5", "Load all of its parts again too"},
 	{"Ctrl+D  Ctrl+B", "Keep this page, show those kept"},

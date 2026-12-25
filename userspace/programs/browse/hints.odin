@@ -258,7 +258,7 @@ hints_key :: proc "contextless" (key: keys.Key, repeats: bool) -> bool {
 				if h.length == g_hints.typed_count {
 					hints_end()
 					if node := html.find(&g_page.d, h.node); node != 0 {
-						node_press(node, g_hints.new_tab)
+						node_click(node, g_hints.new_tab)
 					}
 				} else {
 					badges_place()

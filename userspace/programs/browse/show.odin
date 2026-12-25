@@ -24,7 +24,6 @@ g_base: Address // what the references in the page are relative to
 g_due: Due
 @(private = "file")
 g_due_us: u64
-@(private = "file")
 g_fresh: bool // it was not laid out yet
 g_view_due: bool
 g_zoom := 100
@@ -71,6 +70,7 @@ blank_show :: proc "contextless" () {
 	fonts_drop()
 	found_clear()
 	selection_clear()
+	scripts_open(is_site = false)
 	page.load(g_page, nil)
 	if t := tab(); t.title_count > 0 {
 		ipc.window_title(string(t.title[:t.title_count]))
@@ -105,47 +105,78 @@ page_show :: proc "contextless" () {
 	fonts_drop()
 	found_clear()
 	selection_clear()
-	data, charset := page_bytes(e)
+	data, charset, is_site := page_bytes(e)
 	g_costs = {}
+	runs := scripts_open(is_site)
 	from := ipc.now_us()
-	page.load(g_page, data, charset)
+	page.load(g_page, data, charset, scripts = runs)
 	cost_note(.Reading, from)
-	d := &g_page.d
-
-	address_set(&g_base, page_address())
 	site: [SITE_BYTES]u8
 	g_zoom = zoom_of(site_of(&site, page_address()))
-	// https://html.spec.whatwg.org/multipage/semantics.html#the-base-element
-	title := html.Id(0)
-	has_base := false
-	for id := html.ROOT; id != 0; id = html.following(d, id) {
-		if d.nodes[id].space != .None {
-			continue
-		}
-		#partial switch d.nodes[id].tag {
-		case .Title: title = id if title == 0 else title
-		case .Base:
-			if href, ok := html.attr(d, id, "href"); ok && !has_base && resource_of(e.key) != nil {
-				a: Address
-				if address_from(&a, href) {
-					g_base, has_base = a, true
-				}
-			}
-		}
+	if runs {
+		scripts_start()
 	}
-	text: [512]u8
-	count := html.text_collect(d, title, text[:]) if title != 0 else copy(text[:], address_text(&e.address))
-	t.title_count = copy(t.title[:], title_cut(string(text[:count])))
-	ipc.window_title(string(t.title[:t.title_count]))
-	if r := resource_of(e.key); r != nil && title != 0 && !r.unkept && r.status < 400 && visit_rename(address_text(&e.address), string(t.title[:t.title_count])) {
-		history_touch()
-	}
+	base_take()
+	title_take(is_new = true)
 	sheets_find()
 	icon_find()
 	g_fresh = true
 	g_due, g_due_us = .Looks, ipc.now_us() + (FRESH_US if sheets_waiting() else 0)
 	g_scroll = e.scroll
 	g_view_due = true
+}
+
+// More of the page is there, or other sheets, by its scripts.
+page_grown :: proc "contextless" () {
+	base_take()
+	title_take()
+	pictures_forget() // they are kept by the number of the sheet
+	sheets_find()
+	if tab().icon == 0 {
+		icon_find()
+	}
+	page_due(.Looks)
+}
+
+// What the references in the page are relative to. https://html.spec.whatwg.org/multipage/semantics.html#the-base-element
+base_take :: proc "contextless" () {
+	d := &g_page.d
+	address_set(&g_base, page_address())
+	if e := entry(); e == nil || resource_of(e.key) == nil {
+		return
+	}
+	for id := html.ROOT; id != 0; id = html.following(d, id) {
+		if d.nodes[id].tag != .Base || d.nodes[id].space != .None {
+			continue
+		}
+		if href, ok := html.attr(d, id, "href"); ok {
+			a: Address
+			if address_from(&a, href) {
+				g_base = a
+				return
+			}
+		}
+	}
+}
+
+// Says in the tab and the window what the page is called.
+title_take :: proc "contextless" (is_new := false) {
+	d, t, e := &g_page.d, tab(), entry()
+	title := html.Id(0)
+	for id := html.ROOT; id != 0 && title == 0; id = html.following(d, id) {
+		title = id if d.nodes[id].tag == .Title && d.nodes[id].space == .None else 0
+	}
+	text: [512]u8
+	count := html.text_collect(d, title, text[:]) if title != 0 else copy(text[:], address_text(&e.address))
+	name := title_cut(string(text[:count]))
+	if !is_new && name == string(t.title[:t.title_count]) {
+		return
+	}
+	t.title_count = copy(t.title[:], name)
+	ipc.window_title(string(t.title[:t.title_count]))
+	if r := resource_of(e.key); r != nil && title != 0 && !r.unkept && r.status < 400 && visit_rename(address_text(&e.address), string(t.title[:t.title_count])) {
+		history_touch()
+	}
 }
 
 g_states_due: bool // the pointer or the keyboard changed what a selector fits
@@ -161,6 +192,7 @@ states_show :: proc "contextless" () {
 	from := ipc.now_us()
 	changed := page.restyle(g_page, html.find(&g_page.d, g_top))
 	cost_note(.Changes, from)
+	scripts_looked(ipc.now_us() - from)
 	if changed != .Nothing {
 		inlines_forget() // a drawing in the page can have other colors
 	}
@@ -184,7 +216,7 @@ page_step :: proc "contextless" (now: u64) -> bool {
 	if g_due == .None || g_view.w <= 0 {
 		return false
 	}
-	if now < g_due_us && (g_fresh || loading_count() > 0) && !(g_fresh && !sheets_waiting()) {
+	if now < g_due_us && (g_fresh || g_scripts.state == .On || loading_count() > 0) && !(g_fresh && !sheets_waiting() && !scripts_hold()) {
 		return false
 	}
 	kept := anchor_take() if !g_fresh else Anchor{}
@@ -212,6 +244,7 @@ page_step :: proc "contextless" (now: u64) -> bool {
 	cost_note(.Places, laying)
 	end := ipc.now_us()
 	g_due, g_due_us = .None, end + max(RELAY_US, 4 * (end - now))
+	scripts_looked(end - now)
 	selection_clear()
 	if g_find.count > 0 {
 		find_all()
@@ -220,6 +253,9 @@ page_step :: proc "contextless" (now: u64) -> bool {
 		g_fresh = false
 		if g_scroll == {} {
 			fragment_go()
+		}
+		if g_scripts.reads {
+			g_scroll = {} // until all of it is there: scripts_step
 		}
 	} else {
 		anchor_put(kept)
@@ -422,11 +458,18 @@ link_go :: proc "contextless" (link: html.Id, new_tab: bool, front := false) {
 	if href != "" && href[0] == '#' && !new_tab && resource_of(entry().key) == nil {
 		return
 	}
+	if href != "" && told_link(href) {
+		return
+	}
 	if _, ok := url.parse(target); !ok || !is_web(target) {
 		if address_text(&entry().address) == LOCAL && href != "" && href[0] == '#' {
 			if y, there := page.place_of(g_page, href[1:]); there {
 				scroll_to({0, int(y)})
 			}
+			return
+		}
+		if html.same(target[:min(len(target), 11)], "javascript:") {
+			note_set("That link needs scripts, which J turns on for this site" if g_scripts.state == .Off else "That link needs scripts, which do not run here")
 			return
 		}
 		note_set("That link does not work here: ", target)
