@@ -6,7 +6,7 @@ import "lib:math"
 import "lib:sys"
 
 /*
-Looks over the whole volume, and changes nothing: it follows every name to all of its clusters, and compares those with
+Looks over the whole volume, and changes nothing (that is in repair.odin): it follows every name to all of its clusters, and compares those with
 the allocation bitmap. It goes in short steps, each asked for by the client, and others are served between them. Whoever
 writes meanwhile ends it, as what it knows is old then. Services 3.11
 
@@ -28,6 +28,13 @@ Check_Phase :: enum {
 	Walk, // over all names, noting the clusters
 	Compare, // those with the bitmap
 	Name, // over all names once more, for those that lead to clusters which are not right
+	Link, // for lost clusters: which of them another one leads to
+	Count, // the files that they make
+	// Only for a repair, see repair.odin
+	Cut, // over all names, ending chains where their file does
+	Build, // the folder for lost clusters, which nothing leads to yet
+	Chain, // the clusters of the files in it
+	Enter, // gives it its name
 	Done,
 }
 
@@ -71,6 +78,7 @@ g_check: struct {
 	entry:   int, // the next of them to look at
 	enters:  bool, // the set is of a folder, to go into
 	chain:   Check_Chain,
+	repair:  Repair,
 	// For one step
 	table:   u32, // the cluster whose entry is the first in memory, and 1; 0: none
 	sector:  int, // the entry of the current folder whose sector is in memory, and 1; 0: none
@@ -95,7 +103,7 @@ g_check_memory := proc "contextless" (at: rawptr, bytes: int) -> rawptr {
 	return new
 }
 
-check :: proc "contextless" (client: int, c: ^ipc.Fs_Channel) -> ipc.Fs_Error {
+check :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, repairs: bool) -> ipc.Fs_Error {
 	k := &g_check
 	if k.on && k.client != client {
 		if ipc.now_us() < k.last_us + CHECK_IDLE_US {
@@ -103,23 +111,33 @@ check :: proc "contextless" (client: int, c: ^ipc.Fs_Channel) -> ipc.Fs_Error {
 		}
 		check_end()
 	}
-	if c.count == 1 {
+	if !repairs && c.count == 1 {
 		check_end()
 		return .None
+	}
+	if repairs && !g_volume.writable {
+		return .Refused
+	}
+	if k.on && k.repair.on != repairs {
+		check_end()
 	}
 	if k.on && k.writes != g_writes {
 		k.report.state = .Changed
 	} else {
-		if g_taken.changes > 0 {
-			return .Busy
-		}
 		if !k.on {
+			if g_taken.changes > 0 {
+				return .Busy
+			}
 			check_begin(client) or_return
+			k.repair.on = repairs
 		}
 		if !check_step() {
 			check_end()
 			return .Broken
 		}
+	}
+	if repairs { // nobody else can write
+		k.writes = g_writes
 	}
 	k.last_us = ipc.now_us()
 	(^ipc.Fs_Check)(&c.data)^ = k.report
@@ -135,9 +153,10 @@ check_leave :: proc "contextless" (client: int) {
 	}
 }
 
-@(private="file")
 check_end :: proc "contextless" () {
 	if k := &g_check; k.on {
+		repair_leave()
+		lost_forget()
 		g_check_memory(raw_data(k.seen), len(k.seen) * 8)
 		k.on = false
 	}
@@ -167,17 +186,32 @@ check_begin :: proc "contextless" (client: int) -> ipc.Fs_Error {
 	k.on, k.client, k.writes, k.failures = true, client, g_writes, g_failures
 	k.seen = ([^]u64)(seen)[:words]
 	k.report.is_marked, k.report.unit = b32(marked), u64(v.cluster_bytes)
-	k.report.all = u64(taken) * u64(math.ceil_div(int(v.clusters), words * 64))
+	k.repair.all = u64(taken) * u64(math.ceil_div(int(v.clusters), words * 64))
+	k.report.all = k.repair.all
 	walk_begin()
 	return .None
 }
 
-@(private="file")
 walk_begin :: proc "contextless" () {
 	k := &g_check
 	k.dirs[0] = {file = root_file()}
 	k.level, k.folders, k.entries, k.enters = 0, 0, 0, false
 	k.chain = {file = root_file(), cluster = g_volume.root, left = g_volume.clusters, on = true, to_end = true}
+}
+
+// Has the check begin again, with what a repair has done so far.
+check_again :: proc "contextless" () {
+	k := &g_check
+	lost_forget()
+	intrinsics.mem_zero(raw_data(k.seen), len(k.seen) * 8)
+	r := k.report
+	k.report = {
+		all = k.repair.all, unit = r.unit, is_marked = r.is_marked,
+		made = r.made, made_in = r.made_in, removed_count = r.removed_count, removed = r.removed,
+	}
+	k.wanted, k.phase, k.base, k.at, k.free, k.bitmaps = {}, .Walk, 0, 0, 0, 0
+	k.table, k.sector = 0, 0
+	walk_begin()
 }
 
 @(private="file")
@@ -186,14 +220,18 @@ check_step :: proc "contextless" () -> bool {
 	k.table, k.sector, k.moves, k.steps = 0, 0, 0, 0
 	for k.phase != .Done && k.moves < CHECK_MOVES && k.steps < CHECK_STEP {
 		switch k.phase {
-		case .Walk, .Name:
+		case .Walk, .Name, .Cut:
 			if walk_on() or_return {
 				continue
 			}
-			if k.phase == .Walk {
-				k.phase, k.at = .Compare, 0
-			} else {
-				k.phase = .Done
+			#partial switch k.phase {
+			case .Walk: k.phase, k.at = .Compare, 0
+			case .Name:
+				pairs_find() or_return
+				looked() or_return
+			case .Cut:
+				repair_leave() or_return
+				check_again()
 			}
 		case .Compare:
 			if part_compare() or_return {
@@ -205,22 +243,51 @@ check_step :: proc "contextless" () -> bool {
 				walk_begin()
 				continue
 			}
-			k.phase = .Done
+			names := false
 			for cluster in k.wanted {
-				if cluster != 0 {
-					k.phase = .Name
-				}
+				names ||= cluster != 0
 			}
-			walk_begin()
+			if names {
+				k.phase = .Name
+				walk_begin()
+			} else {
+				looked() or_return
+			}
+		case .Link:  lost_link() or_return
+		case .Count:
+			if !(lost_count() or_return) {
+				k.phase = .Done
+				repair_choose() or_return
+			}
+		case .Build: folder_build() or_return
+		case .Chain: pieces_chain() or_return
+		case .Enter: folder_name() or_return
 		case .Done:
 		}
 	}
-	if k.phase != .Done {
-		return true
+	if k.phase == .Done {
+		k.report.done = k.report.all
+		k.report.state = check_state()
 	}
-	r := &k.report
-	r.done = r.all
-	r.state = .Damaged if r.free + r.shared + r.damaged > 0 else .Lost if r.lost > 0 else .Sound
+	return true
+}
+
+check_state :: proc "contextless" () -> ipc.Fs_Check_State {
+	r := &g_check.report
+	return .Damaged if r.free + r.shared + r.damaged > 0 else .Lost if r.lost > 0 else .Sound
+}
+
+// All is known but what the lost clusters are.
+@(private="file")
+looked :: proc "contextless" () -> bool {
+	k := &g_check
+	k.phase = .Done
+	if check_state() != .Lost {
+		return repair_choose()
+	}
+	if len(k.seen) * 64 < int(g_volume.clusters) || !lost_begin() {
+		k.report.problem = .No_Memory
+	}
 	return true
 }
 
@@ -271,7 +338,6 @@ place_name :: proc "contextless" (p: ^ipc.Fs_Place, which: int) {
 	p.count[which] = u32(copy(p.path[which][:], path[from:count]))
 }
 
-@(private="file")
 set_name_read :: proc "contextless" (into: []u8) -> int {
 	e := &g_entry
 	e.length = int((^Stream_Entry)(&g_set[ENTRY_BYTES]).name_length)
@@ -288,10 +354,15 @@ cluster_see :: proc "contextless" (cluster: u32) {
 	k := &g_check
 	r := &k.report
 	k.steps += 1
+	if k.phase == .Cut {
+		return
+	}
 	if k.phase == .Name {
 		for &p, i in r.places[:r.place_count] {
 			if k.wanted[i] == cluster && (p.count[0] == 0 || p.kind == .Shared && p.count[1] == 0) {
-				place_name(&p, 0 if p.count[0] == 0 else 1)
+				which := 0 if p.count[0] == 0 else 1
+				place_name(&p, which)
+				k.repair.pairs[i][which] = pair_slot(cluster)
 			}
 		}
 		return
@@ -538,6 +609,14 @@ chain_follow :: proc "contextless" () -> bool {
 			c.on = false
 			if c.to_end {
 				damage_add(.Chain) // more clusters than there are: a loop
+			} else if !c.file.contiguous {
+				if next := check_table(c.cluster) or_return; next != ENTRY_END {
+					if k.phase == .Cut {
+						k.moves += 1
+						return table_set(c.cluster, ENTRY_END)
+					}
+					k.report.tails += 1 if k.phase == .Walk && k.base == 0 else 0
+				}
 			}
 			return true
 		}
@@ -561,7 +640,6 @@ chain_follow :: proc "contextless" () -> bool {
 }
 
 // What the table says of a cluster. Many of its sectors are read at once.
-@(private="file")
 check_table :: proc "contextless" (cluster: u32) -> (next: u32, ok: bool) {
 	k, v := &g_check, &g_volume
 	first := cluster / (CHECK_PART / 4) * (CHECK_PART / 4)
@@ -602,10 +680,12 @@ part_compare :: proc "contextless" () -> (more, ok: bool) {
 		at := k.at + u32(i) * 64
 		mask := ~u64(0) if end - at >= 64 else 1 << (end - at) - 1
 		seen := k.seen[at / 64]
-		for lost := word &~ seen & mask; lost != 0; lost &= lost - 1 {
+		kept := word &~ seen & mask
+		for lost := kept; lost != 0; lost &= lost - 1 {
 			cluster := k.base + at + u32(intrinsics.count_trailing_zeros(lost)) + 2
 			if next := check_table(cluster) or_return; next == FAT_BAD {
 				r.bad += 1
+				kept &~= lost & -lost
 			} else {
 				r.lost += 1
 			}
@@ -618,6 +698,7 @@ part_compare :: proc "contextless" () -> (more, ok: bool) {
 			k.free = cluster
 			r.free += 1
 		}
+		k.seen[at / 64] = kept // what was seen is not needed any more, and this may be
 	}
 	k.at += bits
 	return true, true

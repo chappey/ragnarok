@@ -122,11 +122,26 @@ ex_restart :: proc(t: ^testing.T) {
 	exfat.s.block_size, exfat.s.blocks = EX_SECTOR, EX_SECTORS
 	exfat.g_move, ipc.g_start = ex_move, &g_ex.start
 	exfat.g_volume, exfat.g_taken, exfat.g_new, exfat.g_free, exfat.g_looking = {}, {}, {}, {}, -1
+	if exfat.g_check.on {
+		exfat.g_free.is_known = false
+		exfat.lost_forget()
+		exfat.g_check_memory(raw_data(exfat.g_check.seen), 0)
+	}
 	exfat.g_check.on, exfat.g_check_bytes = false, exfat.CHECK_BYTES
 	exfat.g_check_memory = proc "contextless" (at: rawptr, bytes: int) -> rawptr {
-		@(static) memory: [EX_CLUSTERS / 64 + 1]u64
-		memory = {}
-		return &memory if at == nil && bytes <= size_of(memory) else nil
+		@(static) memory: [3][exfat.FOUND_FILES]u64
+		@(static) taken: [3]bool
+		for &one, i in memory {
+			if at == &one {
+				taken[i] = false
+				return nil
+			}
+			if at == nil && !taken[i] && bytes <= size_of(one) {
+				taken[i], one = true, {}
+				return &one
+			}
+		}
+		return nil
 	}
 	mem.zero_item(&exfat.g_drafts)
 	mem.zero_item(&exfat.g_dirs)

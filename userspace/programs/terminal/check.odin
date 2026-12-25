@@ -81,6 +81,7 @@ check_tell :: proc "contextless" (r: ^ipc.Fs_Check, volume: u32) {
 			.Deep   = "too far down to look into",
 			.Free   = "its contents are marked as free, so a new file can take their place",
 			.Shared = "has the same contents as",
+			.Twice  = "is the same file as",
 		}
 		if p.kind > max(ipc.Fs_Place_Kind) {
 			continue
@@ -88,7 +89,7 @@ check_tell :: proc "contextless" (r: ^ipc.Fs_Check, volume: u32) {
 		out_puts("  ")
 		place_tell(&p, 0, volume)
 		out_puts(": ", texts[p.kind])
-		if p.kind == .Shared {
+		if p.kind == .Shared || p.kind == .Twice {
 			out_putc(' ')
 			place_tell(&p, 1, volume)
 		}

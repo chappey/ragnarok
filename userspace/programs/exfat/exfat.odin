@@ -82,6 +82,12 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 	if op != .Next {
 		g_looking = -1
 	}
+	#partial switch op {
+	case .Create, .Remove, .Rename, .Make_Directory, .Move, .Write_At, .Truncate:
+		if repair_holds() {
+			return .Busy
+		}
+	}
 	draft := draft_of(client)
 	switch op {
 	case .None:
@@ -132,7 +138,8 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 	case .Write_At:       return write_at(path, c.offset, c.data.bytes[:min(c.count, ipc.FILE_BYTES)])
 	case .Truncate:       return truncate(path, c.offset)
 	case .Room:           return room(c)
-	case .Check:          return check(client, c)
+	case .Check:          return check(client, c, repairs = false)
+	case .Repair:         return check(client, c, repairs = true)
 	}
 	return .None
 }

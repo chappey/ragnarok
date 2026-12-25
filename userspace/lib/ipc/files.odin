@@ -33,6 +33,7 @@ Fs_Op :: enum u32 {
 	Reopen, // the file or folder at `path`, if it still is what `opened` says, see fs_call
 	Room, // how many bytes the volume has, in `size`, how many are free, in `offset`, and how many it gives at a time, in `count`
 	Check, // goes on with looking over the whole volume for damage, or begins. `data` then has a Fs_Check. With `count` 1: stop
+	Repair, // the same, and then puts right what can be without losing anything
 }
 
 Fs_Error :: enum u32 {
@@ -230,7 +231,7 @@ fs_room :: proc "contextless" (f: ^Files) -> (room: Fs_Room, error: Fs_Error) {
 	return {c.size, min(c.offset, c.size), max(u64(c.count), 1)}, .None
 }
 
-// What was found on a volume so far. Nothing is ever changed for that. Services 3.11
+// What was found on a volume so far, and what Repair has done there. Services 3.11, 3.12
 Fs_Check :: struct {
 	state:       Fs_Check_State,
 	place_count: u32,
@@ -242,12 +243,24 @@ Fs_Check :: struct {
 	free:        u64, // clusters that something leads to, and that are marked as free
 	shared:      u64, // clusters that something led to before
 	damaged:     u64, // folders and files of which not all can be known
+	tails:       u64, // files whose chain of clusters goes on behind their end, which harms nothing
 	is_marked:   b32, // a change to the volume did not come to its end
+	// What Repair would do, or could not:
+	pieces:      u32, // files that it makes of the lost clusters
+	pairs:       u32, // of two names for the same file, one goes. The places say which: Twice
+	problem:     Fs_Problem,
+	// What it did:
+	made:        u32, // files, of lost clusters
+	made_in:     u32, // the folder for them is found-<this>
+	is_cleared:  b32, // the volume is not marked any more
+	removed_count: u32,
+	removed:     [CHECK_PAIRS]Fs_Place,
 	places:      [CHECK_PLACES]Fs_Place,
 }
 #assert(size_of(Fs_Check) <= FILE_BYTES)
 
 CHECK_PLACES :: 16 // our choice: more than anybody reads
+CHECK_PAIRS :: 4 // our choice: one power cut leaves one at most
 CHECK_PATH_BYTES :: 256 // our choice: a longer path is cut at its start
 
 Fs_Check_State :: enum u32 {
@@ -256,6 +269,14 @@ Fs_Check_State :: enum u32 {
 	Lost, // only clusters that nothing leads to
 	Damaged, // more than that, so nobody can be sure which clusters are lost
 	Changed, // somebody wrote to the volume meanwhile, so nothing is known
+}
+
+// Why Repair leaves lost clusters as they are
+Fs_Problem :: enum u32 {
+	None,
+	No_Room, // for the folder
+	Too_Many, // files, or folders of that name
+	No_Memory,
 }
 
 Fs_Place :: struct {
@@ -270,6 +291,7 @@ Fs_Place_Kind :: enum u32 {
 	Deep, // a folder too far down to look into
 	Free, // its clusters are marked as free, so the next file takes them
 	Shared, // two that have the same clusters
+	Twice, // that too, but only the names differ, as when the power goes while a file is moved. The first one stays
 }
 
 // One step of it, after which others get their turn. It is over once `state` is not Going. Only for whoever has a whole
@@ -280,6 +302,15 @@ fs_check :: proc "contextless" (f: ^Files, stop := false) -> (check: ^Fs_Check, 
 	}
 	f.channel.count = 1 if stop else 0
 	fs_call(f, .Check) or_return
+	return (^Fs_Check)(&f.channel.data), .None
+}
+
+// The same, but it changes the volume, and nobody else can until it is over. Ask the user first, with what fs_check says.
+fs_repair :: proc "contextless" (f: ^Files) -> (check: ^Fs_Check, error: Fs_Error) {
+	if f.channel == nil {
+		return nil, .Broken
+	}
+	fs_call(f, .Repair) or_return
 	return (^Fs_Check)(&f.channel.data), .None
 }
 
@@ -475,8 +506,8 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 		if !client.room {
 			return .Refused
 		}
-	case .Check: // tells names from everywhere
-		if client.single || client.root_count > 0 {
+	case .Check, .Repair: // tells names from everywhere
+		if client.single || client.root_count > 0 || op == .Repair && !client.writable {
 			return .Refused
 		}
 	case:
@@ -533,6 +564,8 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 		#partial switch op {
 		case .Create:
 			client.making_count = copy(client.making[:], path[:at])
+		case .Repair:
+			fs_change_tell("") // it can be anywhere
 		case .Keep:
 			fs_change_tell(string(client.making[:client.making_count]))
 		case .Remove, .Make_Directory, .Write_At, .Truncate:
