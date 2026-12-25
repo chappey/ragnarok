@@ -19,7 +19,8 @@ Backdrop :: struct {
 
 g_backdrop, g_backdrop_next: Backdrop // the one on show, and the one that is being drawn
 g_backdrop_program: int // that draws it, or -1
-g_backdrop_screen: ipc.Screen // that it was drawn for
+g_backdrop_screen: ipc.Screen // that one was last drawn for, or was tried
+g_backdrop_shown: ipc.Screen // that the one on show was drawn for
 
 picture_link :: proc "contextless" (client: int, service: ipc.Service) -> bool {
 	bytes := size_of(ipc.Picture) + int(g_screen.width) * int(g_screen.height) * size_of(u32)
@@ -36,8 +37,18 @@ backdrop_connect :: proc "contextless" (number: int, d: Delegation) -> bool {
 	b^ = {}
 	b.count, b.volume, b.serial = copy(b.path[:], d.path), d.volume, g_volumes[d.volume].serial
 	backdrop_drop()
-	g_backdrop_program, g_backdrop_screen = number, g_screen
+	backdrop_tried()
+	g_backdrop_program = number
 	return true
+}
+
+// For each size a picture is drawn once. No size at all: the window manager is new, or another picture was chosen, so
+// that there is none on show.
+backdrop_tried :: proc "contextless" () {
+	if g_backdrop_screen == {} {
+		g_backdrop_shown = {}
+	}
+	g_backdrop_screen = g_screen
 }
 
 // Whatever is being drawn now does not count any more.
@@ -52,10 +63,12 @@ backdrop_ended :: proc "contextless" (number: int, good: bool) {
 	if number == g_backdrop_program {
 		g_backdrop_program = -1
 		if good {
-			g_backdrop = g_backdrop_next
+			g_backdrop, g_backdrop_shown = g_backdrop_next, g_backdrop_screen
 		} else if g_backdrop == g_backdrop_next && string(g_backdrop.path[:g_backdrop.count]) != BACKDROP_DEFAULT {
 			g_backdrop, g_backdrop_screen = {}, {} // it cannot be shown any more, or never could
 			backdrop_default()
+		} else if g_backdrop != g_backdrop_next { // another one stays, which may have been stopped while it was drawn anew
+			g_backdrop_screen = g_backdrop_shown
 		}
 	}
 }
@@ -113,7 +126,7 @@ backdrop_follow :: proc "contextless" () {
 	   g_wm < 0 || g_programs[g_wm].start == nil {
 		return
 	}
-	g_backdrop_screen = g_screen // it is tried once
+	backdrop_tried()
 	b := g_backdrop
 	image := image_named("wallpaper")
 	if v := g_volumes[b.volume]; image == 0 || v.state != .Ready || v.serial != b.serial {
