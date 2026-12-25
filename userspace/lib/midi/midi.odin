@@ -31,7 +31,7 @@ Error :: enum u8 {
 @(rodata)
 g_error_texts := [Error]string {
 	.None      = "",
-	.Not_Midi  = "This is no MIDI file",
+	.Not_Midi  = "Not a MIDI file",
 	.Too_Large = "This MIDI file is too large",
 	.No_Notes  = "There are no notes in it",
 }

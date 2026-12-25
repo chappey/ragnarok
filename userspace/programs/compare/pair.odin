@@ -147,8 +147,8 @@ file_load :: proc "contextless" (file: ^File) -> string {
 	file.measure, error = text_measure(file.bytes)
 	switch error {
 	case .None:
-	case .Binary:   return "It is no text: it has zero bytes"
-	case .Not_Utf8: return "It is no text in UTF-8"
+	case .Binary:   return "Not a text file: it has zero bytes"
+	case .Not_Utf8: return "Not valid UTF-8"
 	}
 	return ""
 }

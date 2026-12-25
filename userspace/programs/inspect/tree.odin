@@ -143,7 +143,7 @@ focus_change :: proc "contextless" () {
 		return
 	}
 	if g_format == .None {
-		status_set("This is no kind of file that has a tree here")
+		status_set("No structure view for this file type")
 		return
 	}
 	g_focus, g_tree_on = .Tree, true

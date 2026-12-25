@@ -271,7 +271,7 @@ location_go :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	buffer: [url.BYTES_MOST]u8
 	whole, fine := address_of(d, buffer[:], text)
 	if !fine {
-		return js.UNDEFINED, throw_dom(d, .Syntax, "This is no address")
+		return js.UNDEFINED, throw_dom(d, .Syntax, "Invalid URL")
 	}
 	if d.hooks.go != nil {
 		d.hooks.go(d.hooks.user_ptr, whole)
@@ -918,7 +918,7 @@ document_create_element :: proc "contextless" (vm: ^VM, this: Value, args: []Val
 	buffer: [256]u8
 	name, fits := name_take(s, &buffer, true)
 	if !fits || !is_element_name(name) {
-		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "This is no name of an element")
+		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid element name")
 	}
 	return wrap(d, element_make(d, name) or_return)
 }
@@ -954,7 +954,7 @@ document_create_element_ns :: proc "contextless" (vm: ^VM, this: Value, args: []
 		}
 	}
 	if !fits || !is_element_name(name) {
-		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "This is no name of an element")
+		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid element name")
 	}
 	return wrap(d, element_make(d, name, space) or_return)
 }
@@ -990,7 +990,7 @@ document_create_attribute :: proc "contextless" (vm: ^VM, this: Value, args: []V
 	buffer: [256]u8
 	name, fits := arg_attr_name(d, args, 0, &buffer) or_return
 	if !fits || !is_attr_name(name) {
-		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "This is no name of an attribute")
+		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid attribute name")
 	}
 	return attr_make(d, js.NULL, name)
 }
@@ -1095,7 +1095,7 @@ implementation_create_doctype :: proc "contextless" (vm: ^VM, this: Value, args:
 	}
 	for c in transmute([]u8)texts[0] { // https://dom.spec.whatwg.org/#valid-doctype-name
 		if html.is_space(c) || c == 0 || c == '>' {
-			return js.UNDEFINED, throw_dom(d, .Invalid_Character, "This is no name of a document type")
+			return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid document type name")
 		}
 	}
 	return wrap(d, pair_make(d, .Doctype, texts[0], texts[1], texts[2], taken) or_return)
@@ -1112,7 +1112,7 @@ document_create_instruction :: proc "contextless" (vm: ^VM, this: Value, args: [
 	target := text_take(d, first, &taken) or_return
 	data := text_take(d, second, &taken) or_return
 	if !is_xml_name(target) || has_text(data, "?>") {
-		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "This is no processing instruction")
+		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid processing instruction")
 	}
 	return wrap(d, pair_make(d, .Instruction, "", target, data, taken) or_return)
 }

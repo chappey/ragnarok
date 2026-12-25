@@ -85,7 +85,7 @@ song_open :: proc "contextless" (file: app.Folder) {
 		message_set("Not opened: ", ipc.fs_error_text(failed), wrong = true)
 		return
 	case .Not_Ours:
-		message_set("Not opened: this is no ", ENDING, " file, or from a later version", wrong = true)
+		message_set("Not opened: not a valid ", ENDING, " file, or from a later version", wrong = true)
 		return
 	}
 

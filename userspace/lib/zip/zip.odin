@@ -63,7 +63,7 @@ error_text :: proc "contextless" (error: Error) -> string {
 	switch error {
 	case .None:           return ""
 	case .Read_Failed:    return "it cannot be read"
-	case .Cut_Off:        return "it breaks off, or is no ZIP file"
+	case .Cut_Off:        return "truncated, or not a ZIP file"
 	case .Zip64:          return "it is a Zip64 archive, which is not known here"
 	case .Split:          return "it is one part of several"
 	case .List_Too_Long:  return "its list of files is too long"

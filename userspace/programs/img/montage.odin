@@ -112,7 +112,7 @@ size_read :: proc "contextless" (word: tool.Word) -> (size: [2]int, bytes: int) 
 	f := word.files // that drawing_open has opened
 	file_bytes := int(f.channel.size)
 	if f.channel.is_directory || file_bytes < 1 || file_bytes > image.FILE_BYTES_MOST {
-		tool.fail(word.text, ": it is no picture, or too large")
+		tool.fail(word.text, ": not a picture, or too large")
 	}
 	file := ipc.memory_new(file_bytes)
 	count, disk := ipc.fs_load(f, file[:file_bytes])

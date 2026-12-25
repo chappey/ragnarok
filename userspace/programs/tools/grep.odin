@@ -72,7 +72,7 @@ grep_file :: proc "contextless" (p: ^pattern.Pattern) -> (count: u64) {
 			return
 		case !is_text:
 			put(file_title())
-			put(": matches, but is no text\n")
+			put(": binary file matches\n")
 			return
 		case:
 			if g_context.on {

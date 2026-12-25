@@ -65,10 +65,10 @@ wait ended edit
 run echo "abc" > 1:/front.txt
 run cat 1:/front.txt 1:/zeros.txt > 1:/both.txt
 open read 1:/both.txt
-shows This is no text
+shows Not a text file
 type Ekoi8-r
 key enter
-shows This is no text
+shows Not a text file
 type Eutf-16
 key enter
 shows hello

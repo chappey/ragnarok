@@ -400,7 +400,7 @@ line_begin :: proc "contextless" (peer: ^mesh.Peer, words: []u8) -> (why: string
 	at := 0
 	for word in ipc.word_next(words, &at) {
 		if word == "" || word[0] != '=' && word != "|" { // anything else would name a file
-			return "Those are no words of a line"
+			return "Invalid arguments"
 		}
 		if !ipc.run_add(word) {
 			return TOO_LONG

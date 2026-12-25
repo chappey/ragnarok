@@ -170,7 +170,7 @@ receive :: proc "contextless" (to: tool.Word) -> (size: u64) {
 	ok: bool
 	size, ok = fmt.parse_u64(digits[:end])
 	if text == "" || text[0] != 'C' || !ok {
-		stop("that is no file" if text != "" && text[0] == 'D' else "the scp there makes no sense")
+		stop("not a file" if text != "" && text[0] == 'D' else "the server sent an invalid scp response")
 	}
 	tool.save_begin(to.files, "", to.text)
 	put_all({0})
@@ -256,7 +256,7 @@ answer_take :: proc "contextless" () {
 
 fault :: proc "contextless" (byte: u8) -> ! {
 	if byte > 2 {
-		stop("the scp there makes no sense")
+		stop("the server sent an invalid scp response")
 	}
 	text: [200]u8
 	count := 0

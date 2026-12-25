@@ -366,7 +366,7 @@ generator_call :: proc "contextless" (vm: ^VM, how: Resume, at: int) -> (pushed:
 	this := vm.stack[at + 1]
 	value := vm.stack[at + 2] if vm.top > at + 2 else UNDEFINED
 	if !is_object(this) || as_object(this).kind != .Generator {
-		return false, throw_type(vm, "next method called on incompatible receiver, which is no generator")
+		return false, throw_type(vm, "next method called on incompatible receiver, which is not a generator")
 	}
 	c := (^Coroutine)(as_object(this))
 	done := generator_begin(vm, c) or_return

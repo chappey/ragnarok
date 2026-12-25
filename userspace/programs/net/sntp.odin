@@ -192,7 +192,7 @@ answer_use :: proc "contextless" (answer: ^Ntp, arrived: u64) -> string {
 	step := start - ipc.g_start.clock.unix_start
 	ipc.g_start.unix_start = start
 	if ipc.request(.Clock) != .None {
-		return "That is no time that can be"
+		return "The server sent an invalid time"
 	}
 	if y.by_user {
 		first = start

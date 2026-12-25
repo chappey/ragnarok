@@ -176,7 +176,7 @@ element_set_attribute :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 	name, fits := arg_attr_name(d, args, 0, &buffer) or_return
 	value := arg_string(vm, args, 1) or_return
 	if !fits || !is_attr_name(name) {
-		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "This is no name of an attribute")
+		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid attribute name")
 	}
 	return js.UNDEFINED, attr_from(d, id, name, js.string_value(value))
 }
@@ -197,7 +197,7 @@ element_toggle_attribute :: proc "contextless" (vm: ^VM, this: Value, args: []Va
 	buffer: [256]u8
 	name, fits := arg_attr_name(d, args, 0, &buffer) or_return
 	if !fits || !is_attr_name(name) {
-		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "This is no name of an attribute")
+		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid attribute name")
 	}
 	_, has := attr_of(d, id, name)
 	force := js.arg(args, 1)
@@ -239,7 +239,7 @@ element_attribute_ns :: proc "contextless" (vm: ^VM, this: Value, args: []Value,
 	}
 	value := arg_string(vm, args, 2) or_return
 	if !fits || !is_attr_name(name) {
-		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "This is no name of an attribute")
+		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid attribute name")
 	}
 	if space == nil || space.length == 0 {
 		for c in transmute([]u8)name {
@@ -722,7 +722,7 @@ arg_beside :: proc "contextless" (d: ^Dom, args: []Value) -> (where_: Beside, ok
 	case "beforeend":   return .Before_End, true
 	case "afterend":    return .After_End, true
 	}
-	return .Before_Begin, throw_dom(d, .Syntax, "This is no place beside an element")
+	return .Before_Begin, throw_dom(d, .Syntax, "Invalid position")
 }
 
 @(private)

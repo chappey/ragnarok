@@ -85,9 +85,9 @@ error_text :: proc "contextless" (f: ^File, error: Error) -> string {
 	case .None:         return ""
 	case .Old:          return "This is encrypted, or of the kind before 2007. Its own program can save it as .xlsx or .docx without a password"
 	case .Archive:      return zip.error_text(f.archive_error)
-	case .Not_Office:   return "This archive is no file of an office program"
+	case .Not_Office:   return "Not an office file"
 	case .Binary:       return "This is a binary workbook. Its own program can save it as .xlsx"
-	case .Not_Workbook: return "This is no workbook, but another kind of document"
+	case .Not_Workbook: return "Not a workbook"
 	case .Not_Document: return "This kind of document is not known here"
 	case .Damaged:      return "The file is damaged"
 	case .Too_Long:     return "There is more in this file than has room here"

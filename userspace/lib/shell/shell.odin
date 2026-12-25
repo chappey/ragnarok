@@ -83,7 +83,7 @@ error_texts := [Error]string {
 	.Unexpected      = "This makes no sense here:",
 	.Name_Invalid    = "This cannot be a name:",
 	.Unknown_Name    = "Nothing is called",
-	.Not_A_Number    = "This is no whole number:",
+	.Not_A_Number    = "Not a whole number:",
 	.Divided_By_Zero = "Divided by zero",
 	.Too_Large       = "More than 18 digits",
 	.Not_In_Loop     = "This is not in a loop:",
@@ -92,7 +92,7 @@ error_texts := [Error]string {
 	.Too_Deep        = "Too much within each other",
 	.Too_Long        = "More text than there is room for",
 	.Too_Many        = "Too many words, parts, variables or procedures",
-	.Broken          = "This is no script, or its end is missing",
+	.Broken          = "Not a script, or its end is missing",
 }
 
 @(private)

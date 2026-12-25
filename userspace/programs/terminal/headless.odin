@@ -102,7 +102,7 @@ line_allowed :: proc "contextless" (stages: [][]string) -> bool {
 	for words in stages {
 		id, known := tool.tool_find(words[0])
 		if tool.app_find(words[0]) != nil {
-			return error_write(words[0], " opens a window, so it is no part of a line\n")
+			return error_write(words[0], " opens a window, so it cannot be part of a pipeline\n")
 		}
 		if !known {
 			continue

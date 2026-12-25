@@ -85,7 +85,7 @@ request_take :: proc "contextless" (j: ^Job, c: ^ipc.Net_Channel) {
 http :: proc "contextless" (text: string) -> string {
 	r := &g_job.request
 	if r.method > max(ipc.Http_Method) {
-		return "That is no method we know"
+		return "Unknown HTTP method"
 	}
 	if r.body_bytes < u64(r.part_count) || (r.body_bytes > 0 && !ipc.http_can_have_body(r.method)) {
 		return "The body does not fit the request"

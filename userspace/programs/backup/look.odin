@@ -132,7 +132,7 @@ contents_list :: proc "contextless" (l: List, folder: string, only_missed: bool)
 		}
 		if l.is_cut {
 			note_begin()
-			tool.put("There was more than it could go through, and nobody knows what\n")
+			tool.put("Too many files to check: some were skipped\n")
 		}
 		if l.is_old {
 			note_begin()
@@ -214,7 +214,7 @@ forget :: proc "contextless" (from: tool.Word, text: string) {
 	change_begin(from)
 	number, _ := fmt.parse_u64(text)
 	if run := run_find(number); run == nil || !run.has_list {
-		tool.fail("there is no run ", text, " that came to its end. `backup list` tells which there are")
+		tool.fail("no completed backup ", text, ". `backup list` shows them")
 	}
 	lists := 0
 	for run in g_runs {

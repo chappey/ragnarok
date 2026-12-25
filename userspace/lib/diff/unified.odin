@@ -158,7 +158,7 @@ Error :: enum u8 {
 error_text :: proc "contextless" (error: Error) -> string {
 	@(static, rodata) texts := [Error]string {
 		.None          = "",
-		.Not_A_Diff    = "that is no unified diff",
+		.Not_A_Diff    = "not a unified diff",
 		.Malformed     = "the patch is malformed",
 		.Cut_Off       = "the patch breaks off",
 		.Several_Files = "the patch is for more than one file",

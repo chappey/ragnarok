@@ -90,7 +90,7 @@ module_read :: proc "contextless" (word: tool.Word) {
 	}
 	size := int(min(f.channel.size, u64(MEMORY_MOST * MIB)))
 	if f.channel.is_directory || size == 0 {
-		tool.fail(word.text, ": that is no module")
+		tool.fail(word.text, ": not a WebAssembly module")
 	}
 	if size > g_bytes_room {
 		if g_bytes_room > 0 {

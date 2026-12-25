@@ -669,7 +669,7 @@ relay_in :: proc "contextless" (n: ^Node, c: ^Conn, id: u32, name: string, now: 
 		return ""
 	}
 	if !n.config.relays || c.peer < 0 {
-		return "This machine is no hub"
+		return "This machine is not a hub"
 	}
 	for &to in n.outer {
 		if to.state != .Open || !to.serves || n.config.peers[to.peer].name != name {

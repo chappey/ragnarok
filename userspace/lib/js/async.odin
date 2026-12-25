@@ -198,7 +198,7 @@ async_generator_call :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 	p := promise_new(vm)
 	(p != nil) or_return
 	if !is_object(this) || as_object(this).kind != .Async_Generator {
-		throw_type(vm, "next method called on incompatible receiver, which is no async generator")
+		throw_type(vm, "next method called on incompatible receiver, which is not an async generator")
 		error := exception_take(vm) or_return
 		return object_value(p), promise_reject(vm, p, error)
 	}

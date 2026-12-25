@@ -157,7 +157,7 @@ frame_begin :: proc "contextless" (r: ^Reader) -> bool {
 	r.header_count = 0
 	switch {
 	case first & 0x70 != 0:
-		return broken(r, .Protocol, "The server uses an extension that nobody asked for")
+		return broken(r, .Protocol, "The server uses an extension that was not requested")
 	case second & 0x80 != 0: // 5.1
 		return broken(r, .Protocol, "The server masks what it sends")
 	case r.left >> 63 != 0 || r.left < least:

@@ -890,7 +890,7 @@ dataset_put :: proc "contextless" (vm: ^VM, h: ^js.Host, key, value: Value) -> (
 		return false, throw_dom(d, .Syntax, "A hyphen cannot be in front of a small letter")
 	}
 	if !fits || !is_attr_name(name) {
-		return false, throw_dom(d, .Invalid_Character, "This is no name of an attribute")
+		return false, throw_dom(d, .Invalid_Character, "Invalid attribute name")
 	}
 	id, _ := node_in(d, slot(h, 0)^)
 	return true, attr_from(d, id, name, js.string_value(s))

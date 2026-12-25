@@ -82,7 +82,7 @@ run_choose :: proc "contextless" (text: string, chosen: bool) -> List {
 		number, _ := fmt.parse_u64(text)
 		run = run_find(number)
 		if run == nil || !run.has_list {
-			tool.fail("there is no run ", text, " that came to its end. `backup list` tells which there are")
+			tool.fail("no completed backup ", text, ". `backup list` shows them")
 		}
 	}
 	if run == nil {

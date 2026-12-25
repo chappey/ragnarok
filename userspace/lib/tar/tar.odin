@@ -34,7 +34,7 @@ Error :: enum u8 {
 error_text :: proc "contextless" (error: Error) -> string {
 	switch error {
 	case .None:             return ""
-	case .Not_Tar:          return "it is no tar archive"
+	case .Not_Tar:          return "not a tar archive"
 	case .Cut_Off:          return "it breaks off"
 	case .Damaged:          return "it is damaged"
 	case .Name_Leads_Out:   return zip.error_text(.Name_Leads_Out)

@@ -28,9 +28,9 @@ deploy :: proc "contextless" (params: []json.Value) -> bool {
 	if finish.kind == .True || restart.kind == .True {
 		if error := update(1 if restart.kind == .True else 0); error != .None {
 			#partial switch error {
-			case .Refused:   return refuse("It is not signed with the key of this system, or not as it was signed")
+			case .Refused:   return refuse("Signature check failed")
 			case .Exists:    return refuse("Another system starts from there too")
-			case .Not_Found: return refuse("A part of it was not brought, and is not here either as it was signed. deploy --full brings all of it")
+			case .Not_Found: return refuse("A file is missing or fails its signature check. Use deploy --full")
 			case .Full:      return refuse("There is no room for it beside the one that is there")
 			}
 			return refuse(ipc.fs_error_text(error))

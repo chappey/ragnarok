@@ -32,7 +32,7 @@ cookies_open :: proc "contextless" () {
 	}
 	size := from.files.channel.size
 	if error == .None && (from.files.channel.is_directory || size > u64(len(g_text))) {
-		tool.fail(from.text, ": that is no file with cookies")
+		tool.fail(from.text, ": not a cookie file")
 	}
 	count := 0
 	for error == .None && u64(count) < size {

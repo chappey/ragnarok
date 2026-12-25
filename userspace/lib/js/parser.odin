@@ -879,7 +879,7 @@ labelled_parse :: #force_no_inline proc "contextless" (p: ^Parser) -> ^Node {
 	}
 	node.a = statement_parse(p)
 	if node.a.kind == .Function && (node.a.traits & {.Generator, .Async} != {} || p.strict) {
-		lexer_fail(p, "Only functions that are no generators or async can have a label, and not in strict mode")
+		lexer_fail(p, "Generators, async functions, and functions in strict mode cannot have a label")
 	} else if node.a.kind == .Class || node.a.kind == .Declare && node.a.token != .Var {
 		lexer_fail(p, "Declarations can not have a label")
 	}

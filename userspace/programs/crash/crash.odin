@@ -39,7 +39,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		for word in tool.option_next("a", &at) {
 			value, count := symbols.hex_read(word.text)
 			if count != len(word.text) || count == 0 {
-				tool.fail(word.text, " is no hexadecimal address")
+				tool.fail(word.text, " is not a hexadecimal address")
 			}
 			address_put(value)
 		}

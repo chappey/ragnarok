@@ -579,7 +579,7 @@ this_helper :: proc "contextless" (vm: ^VM, this: Value, is_wrapped: bool) -> (h
 			return h, true
 		}
 	}
-	return nil, throw_type(vm, "Method called on incompatible receiver, which is no iterator helper")
+	return nil, throw_type(vm, "Method called on incompatible receiver, which is not an iterator helper")
 }
 
 // https://262.ecma-international.org/17.0/#sec-%25iteratorhelperprototype%25.next

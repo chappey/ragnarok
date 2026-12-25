@@ -90,7 +90,7 @@ words_read :: proc "contextless" (words: []tool.Word, only_paths := false) {
 		if !revision_add(words[i].text) {
 			paths_at = i
 			if _, error := find(path_of(words[i].text)); error != .None {
-				tool.fail(words[i].text, " is no revision and no path here. Behind a -- it is a path in any case")
+				tool.fail(words[i].text, ": unknown revision or path. Use -- to separate paths from revisions")
 			}
 			g_path_used = 0
 		}

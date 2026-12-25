@@ -166,13 +166,13 @@ response_check :: proc "contextless" (head, sent, key: string) -> string {
 	}
 	at = 0
 	if _, named := ipc.http_field(head, "Sec-WebSocket-Extensions", &at); named {
-		return "The server uses an extension that nobody asked for"
+		return "The server uses an extension that was not requested"
 	}
 	at = 0
 	if protocol, named := ipc.http_field(head, "Sec-WebSocket-Protocol", &at); named {
 		_, twice = ipc.http_field(head, "Sec-WebSocket-Protocol", &at) // 11.3.4
 		if twice || protocol == "" || !field_lists(sent, "Sec-WebSocket-Protocol", protocol, any_case = false) {
-			return "The server chose a protocol that nobody asked for"
+			return "The server chose a protocol that was not requested"
 		}
 	}
 	return ""

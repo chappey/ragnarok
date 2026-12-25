@@ -327,7 +327,7 @@ table_put :: proc "contextless" () {
 	c := &g_csv
 	if c.picked == 0 {
 		if c.widest > len(c.columns) {
-			fail("more than 256 columns are no table. Pick some with --cols")
+			fail("more than 256 columns. Pick some with --cols")
 		}
 		for i in 0 ..< c.widest {
 			c.columns[i] = i

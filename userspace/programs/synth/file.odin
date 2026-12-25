@@ -141,7 +141,7 @@ song_open :: proc "contextless" (file: app.Folder) {
 			message_set("Not opened: a .song is for tracker. Only its sounds would fit in here", wrong = true)
 			return
 		}
-		message_set("Not opened: this is no ", ENDING, " file, or from a later version", wrong = true)
+		message_set("Not opened: not a valid ", ENDING, " file, or from a later version", wrong = true)
 		return
 	}
 	all_reset()

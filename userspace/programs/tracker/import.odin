@@ -66,7 +66,7 @@ import_open :: proc "contextless" (file: app.Folder) {
 	switch song.module_open(m, bytes) {
 	case .None:
 	case .Unknown:
-		message_set("Not opened: this is no MOD or XM file", wrong = true)
+		message_set("Not opened: not a MOD or XM file", wrong = true)
 		return
 	case .Old_Version:
 		message_set("Not opened: this XM file is older than version 1.04", wrong = true)

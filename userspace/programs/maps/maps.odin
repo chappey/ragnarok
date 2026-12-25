@@ -390,7 +390,7 @@ goal_go :: proc "contextless" (text: string) {
 			return
 		}
 	}
-	g_message, g_message_good = "No pin has that name, and it is no place: 51.5 -0.12", false
+	g_message, g_message_good = "No pin with that name. Coordinates look like 51.5 -0.12", false
 }
 
 answer_take :: proc "contextless" (answer: ui.Answer) {

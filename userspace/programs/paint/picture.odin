@@ -390,7 +390,7 @@ picture_load :: proc "contextless" (path: string) -> string {
 			note_set(true, "There was no memory for what is transparent: it is white now")
 		}
 	case g_single:
-		note_set(true, image.load_error_text(wrong) if wrong != nil else "It is no PNG or JPEG, or not named so: S saves it as another file")
+		note_set(true, image.load_error_text(wrong) if wrong != nil else "Not a PNG or JPEG file: S saves it as another file")
 	case:
 		for i in 1 ..= min(5, len(text)) { // without its ending
 			if text[len(text) - i] == '.' {
