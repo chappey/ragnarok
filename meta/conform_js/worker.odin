@@ -328,15 +328,6 @@ features_missing :: proc(path: string, test: Test) -> []string {
 	if strings.contains(test.source, "$262.agent.") && !supported("agents") {
 		append(&missing, "agents")
 	}
-	// The one name in features.txt is for all of its types, and lib:js gets them in parts.
-	if slice.contains(test.features, "Temporal") && supported("Temporal") {
-		for type in ([]string{"Now", "PlainDate", "PlainDateTime", "PlainMonthDay", "PlainTime", "PlainYearMonth", "ZonedDateTime"}) {
-			name := fmt.tprintf("Temporal.%s", type)
-			if strings.contains(test.source, name) && !supported(name) {
-				append(&missing, name)
-			}
-		}
-	}
 	// INTERPRETING.md, "Implementations without ECMA-402"
 	if (strings.has_prefix(path, "intl402/") || strings.has_prefix(path, "staging/intl402/")) && !supported("Intl") {
 		append(&missing, "Intl")

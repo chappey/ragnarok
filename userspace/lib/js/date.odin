@@ -168,7 +168,13 @@ offset :: proc "contextless" (vm: ^VM) -> f64 {
 
 @(private="file")
 now :: proc "contextless" (vm: ^VM) -> f64 {
-	return time_clip(f64(vm.clock(vm.clock_user_ptr))) if vm.clock != nil else 0
+	return time_clip(f64(clock_read(vm)))
+}
+
+// Milliseconds since 1970, for Date and for Temporal.Now. How exact they are is up to the host.
+@(private)
+clock_read :: proc "contextless" (vm: ^VM) -> i64 {
+	return vm.clock(vm.clock_user_ptr) if vm.clock != nil else 0
 }
 
 // -- The constructor --

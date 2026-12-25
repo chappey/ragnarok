@@ -16,17 +16,23 @@ memory: [4 << 20]u8
 printed: strings.Builder
 
 @(private="file")
+clock_shows: i64
+
+@(private="file")
 print :: proc "contextless" (user_ptr: rawptr, level: js.Console_Level, text: string) {
 	context = runtime.default_context()
 	fmt.sbprintf(&printed, "%s;", text)
 }
 
 @(private="file")
-prints :: proc(t: ^testing.T, source, expected: string, loc := #caller_location) {
+prints :: proc(t: ^testing.T, source, expected: string, offset := 0, now := i64(0), loc := #caller_location) {
 	SETUP :: `var log = (...a) => console.log(a.join(' ')), fails = f => { try { f(); return 'nothing' } catch (e) { return e.name } };
 var churn = () => { for (var i = 0; i < 40; i++) [{i}, 'n' + i] };`
 	testing.expect(t, js.vm_init(&vm, memory[:], 1), loc = loc)
 	vm.console = print
+	vm.utc_offset = offset
+	clock_shows = now
+	vm.clock = proc "contextless" (user_ptr: rawptr) -> i64 { return clock_shows }
 	strings.builder_reset(&printed)
 	_, error := js.vm_eval(&vm, SETUP)
 	if error == .None {
@@ -102,6 +108,16 @@ js_temporal_zoned :: proc(t: ^testing.T) {
 	prints(t, "var z = Temporal.ZonedDateTime.from('2024-02-01T23:30[-03:00]'); log(Temporal.PlainDate.from(z), Temporal.PlainTime.from(z), Temporal.PlainYearMonth.from(z), Temporal.Instant.from(z), Temporal.PlainDate.from(z).toZonedDateTime({timeZone: z, plainTime: '10:00'}), Temporal.PlainDateTime.from(z).toZonedDateTime('UTC'), z.toInstant().toZonedDateTimeISO(z).equals(z), new Temporal.Duration(0, 1).total({unit: 'day', relativeTo: z}))", "2024-02-01 23:30:00 2024-02 2024-02-02T02:30:00Z 2024-02-01T10:00:00-03:00[-03:00] 2024-02-01T23:30:00+00:00[UTC] true 29;")
 	// The names of places have no data yet, and a wrong time would be worse than none. The last day has no end.
 	prints(t, "log(...['2024-06-01[Europe/Vienna]', '2024-06-01[+01:00:30]', '2024-06-01', '2024-06-01T00Z', '-271821-04-19T00:00[UTC]', '+275760-09-13T00:00:00.000000001[UTC]'].map(s => fails(() => Temporal.ZonedDateTime.from(s))), fails(() => new Temporal.ZonedDateTime(0n, '2020-01-01[UTC]')), fails(() => new Temporal.ZonedDateTime(0, 'UTC')), fails(() => Temporal.ZonedDateTime.from('+275760-09-13[UTC]').hoursInDay))", "RangeError RangeError RangeError RangeError RangeError RangeError RangeError TypeError RangeError;")
+}
+
+// It has the clock and the offset of Date, whatever these are.
+@(test)
+js_temporal_now :: proc(t: ^testing.T) {
+	AGREE :: "var n = Temporal.Now, d = new Date(); log(n.timeZoneId(), n.instant(), n.zonedDateTimeISO(), n.plainDateTimeISO('UTC'), n.plainTimeISO().hour == d.getHours() && n.plainTimeISO().minute == d.getMinutes(), n.plainDateISO().day == d.getDate(), n.instant().epochMilliseconds == Date.now(), n)"
+	prints(t, AGREE, "UTC 1970-01-01T00:00:00Z 1970-01-01T00:00:00+00:00[UTC] 1970-01-01T00:00:00 true true true [object Temporal.Now];")
+	prints(t, AGREE, "+05:45 2024-12-31T20:00:00.123Z 2025-01-01T01:45:00.123+05:45[+05:45] 2024-12-31T20:00:00.123 true true true [object Temporal.Now];", offset = 5 * 60 + 45, now = 1735675200123)
+	prints(t, AGREE, "-00:30 1969-12-31T23:59:59.999Z 1969-12-31T23:29:59.999-00:30[-00:30] 1969-12-31T23:59:59.999 true true true [object Temporal.Now];", offset = -30, now = -1)
+	prints(t, "var n = Temporal.Now; log(n.timeZoneId(), n.instant(), fails(() => n.plainDateISO('Europe/Vienna')), fails(() => n.plainDateISO(null)))", "UTC +275760-09-13T00:00:00Z RangeError TypeError;", offset = 24 * 60, now = max(i64))
 }
 
 // What runs while the options are read cannot change what was read before, and nothing is lost in a collection there.

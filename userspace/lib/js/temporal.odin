@@ -85,6 +85,7 @@ temporal_make :: proc "contextless" (vm: ^VM) -> (made: Value, ok: bool) {
 	plain_year_month_setup(vm, o) or_return
 	plain_month_day_setup(vm, o) or_return
 	zoned_setup(vm, o) or_return
+	now_setup(vm, o) or_return
 	vm.names[.Temporal] = object_value(o)
 	return object_value(o), true
 }

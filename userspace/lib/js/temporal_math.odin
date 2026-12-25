@@ -378,6 +378,18 @@ zone_from_minutes :: proc "contextless" (minutes: int) -> Zone {
 	return .Zero + Zone(minutes)
 }
 
+/*
+The zone of the system. The host says how far local time is ahead of UTC, and that is all that is known: neither where the
+user is nor when the clocks there change. So this is the offset itself, which the proposal allows, and not the name of some
+place that has it now: a script would take that for its rules, and get other times than from Date, which has the same offset
+for all dates. Without one, UTC is the honest name. An offset of 24 hours or more is none that a script could give back.
+https://tc39.es/proposal-temporal/#sec-systemtimezoneidentifier
+*/
+@(private)
+zone_system :: proc "contextless" (vm: ^VM) -> Zone {
+	return .Utc if vm.utc_offset == 0 || abs(vm.utc_offset) >= 24 * 60 else zone_from_minutes(vm.utc_offset)
+}
+
 // https://tc39.es/proposal-temporal/#sec-temporal-getisodatetimefor
 @(private)
 zone_date_time :: proc "contextless" (zone: Zone, ns: i128) -> Iso_Date_Time {
