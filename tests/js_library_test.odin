@@ -689,3 +689,11 @@ js_pattern_sets :: proc(t: ^testing.T) {
 	result := run("try { new RegExp('['.repeat(1e5), 'v') } catch (e) { console.log(e.name) }")
 	testing.expect(t, result == "RangeError;", result)
 }
+
+// What a match can begin with, and with it which places of a text are passed over
+@(test)
+js_pattern_firsts :: proc(t: ^testing.T) {
+	prints(t, `log(['-a', 'x-b', '\u212a', '\u017f', '', '\u0436', 'zz9'].map(s => [/a|b/, /k/iu, /s/i, /s/iu, /(?:q|)$/, /[^\x00-\x7f]/, /(?<=z)\d/, /(?:x{0,2}-)+/, /(?!-)\W/, /\b[b-y]?9?$/].map(r => s.search(r)).join()).join('|'))`,
+		"1,-1,-1,-1,2,-1,-1,0,-1,2|2,-1,-1,-1,3,-1,-1,0,-1,2|-1,0,-1,-1,1,0,-1,-1,0,-1|-1,-1,-1,0,1,0,-1,-1,0,-1|-1,-1,-1,-1,0,-1,-1,-1,-1,-1|-1,-1,-1,-1,1,0,-1,-1,0,-1|-1,-1,-1,-1,3,-1,2,-1,-1,3;")
+	prints(t, `log('a\u{1F600}b'.search(/[^a]/u), 'a\u{1F600}b'.search(/\udE00/u), 'a\u{1F600}b'.search(/\ude00/), 'ab\u{1F600}'.replace(/[b\u{1F600}]/gu, '-'), 'aXbx'.replace(/x|\d/gi, '-'), 'abab'.replace(/(?=b)/g, '-'), 'ab'.search(/\1(b)/), 'b.a'.match(/[\q{a|}]/v)[0].length)`, "1 -1 2 a-- a-b- a-ba-b 1 0;")
+}

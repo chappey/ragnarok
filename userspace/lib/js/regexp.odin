@@ -1729,6 +1729,10 @@ regexp_new :: proc "contextless" (vm: ^VM, source, flags: ^String, proto: ^Objec
 	r.source, r.how = string_value(source), how
 	(entry_add(vm, r, vm.names[.Last_Index], int_value(0), {.Writable}) != nil) or_return
 	m := program_make(vm, source, how)
+	length := m.count
+	if m.why == "" {
+		firsts_put(&m)
+	}
 	if m.why != "" {
 		return nil, throw_error(vm, .Syntax_Error, "Invalid regular expression: /%s/: %s", string_text(source, buffer[:]), m.why)
 	}
@@ -1741,7 +1745,7 @@ regexp_new :: proc "contextless" (vm: ^VM, source, flags: ^String, proto: ^Objec
 		raw_free(vm, m.words)
 		m.words = words
 	}
-	r.program, r.length = m.words, u32(m.count)
+	r.program, r.length = m.words, u32(length)
 	r.groups, r.registers, r.names = u32(m.groups), u32(m.registers), m.names
 	return r, burn(vm, 0)
 }
@@ -1760,6 +1764,158 @@ regexp_mistake :: proc "contextless" (vm: ^VM, source, flags: ^String) -> (why: 
 	raw_free(vm, m.words)
 	vm.temps_count = mark
 	return m.why if !m.is_late else ""
+}
+
+// -- What a match can begin with --
+
+/*
+Most places of a text can be ruled out by the character that is there, without the machine. So behind each program are five
+words: a bit for each character of ASCII that a match can begin with, and whether it can with any other. If it may take
+nothing, or if that is not easy to say, all places count.
+*/
+@(private="file")
+FIRSTS_WORDS :: 5
+
+@(private="file")
+Firsts :: struct {
+	bits:   [4]u32,
+	others: bool,
+}
+
+@(private="file")
+firsts_put :: proc "contextless" (m: ^Maker) {
+	f, known := firsts_of(m)
+	for word in f.bits {
+		put(m, word if known else max(u32))
+	}
+	put(m, 2 if !known else u32(f.others)) // 2: all places, the end as well
+}
+
+@(private="file")
+first_add :: proc "contextless" (f: ^Firsts, c: rune, folds, by_unicode: bool) {
+	if !folds {
+		if c < 0x80 {
+			f.bits[c >> 5] |= 1 << uint(c & 31)
+		} else {
+			f.others = true
+		}
+		return
+	}
+	for other in rune(0) ..< 0x80 {
+		if canonical(other, by_unicode) == c {
+			f.bits[other >> 5] |= 1 << uint(other & 31)
+		}
+	}
+	f.others ||= c >= 0x80 || by_unicode && (c == 'k' || c == 's') // which two characters outside of ASCII become
+}
+
+// Goes all ways through the program up to the first character of each. What only looks is taken to match.
+@(private="file")
+firsts_of :: proc "contextless" (m: ^Maker) -> (f: Firsts, known: bool) {
+	STEPS :: 1 << 12 // our choice
+	WAYS  :: 32
+	by_unicode := .Unicode in m.flags
+	ways: [WAYS]int
+	count := 1
+	steps := 0
+	defer m.vm.fuel -= i64(steps)
+	next: for count > 0 {
+		count -= 1
+		pc := ways[count]
+		for {
+			if steps += 1; steps > STEPS {
+				return
+			}
+			word := m.words[pc]
+			inst, operand := Inst(word & 0xFF), int(i32(word) >> 8)
+			pc += 1
+			other := -1 // one more way
+			switch inst {
+			case .Char, .Char_Fold, .Any, .All, .Class, .Class_Not:
+				steps += single_add(m, &f, pc - 1, by_unicode)
+				continue next
+			case .Run:
+				steps += single_add(m, &f, pc + 2, by_unicode)
+				if m.words[pc] > 0 {
+					continue next
+				}
+				pc += 2 + operand
+			case .One_Of:
+				if operand & 2 != 0 {
+					return
+				}
+				length := operand >> 2
+				for i in 0 ..< int(m.words[pc]) {
+					c := rune(m.words[pc + 1 + i * length])
+					if i == 0 || c != rune(m.words[pc + 1 + (i - 1) * length]) {
+						first_add(&f, c, operand & 1 != 0, by_unicode)
+						steps += 16 if operand & 1 != 0 else 1
+					}
+				}
+				continue next
+			case .Jump:                          pc += operand
+			case .Try, .Try_There:               other = pc + operand
+			case .Save, .Count_Start:
+			case .Forget:                        pc += 1
+			case .Count:
+				if m.words[pc] == 0 {
+					other = pc + 4 + int(i32(m.words[pc + 3]))
+				}
+				pc += 4
+			case .Count_Next:                    pc += 2 // after a round that took nothing
+			case .Look, .Look_Not:               pc += 1 + int(i32(m.words[pc]))
+			case .Line_Start, .Line_End, .Text_Start, .Text_End, .Word_Edge, .Word_Inside:
+			case .Match, .Back, .Back_Before, .Step_Back, .Look_End, .Look_Not_End:
+				return
+			}
+			if other >= 0 {
+				if count == WAYS {
+					return
+				}
+				ways[count] = other
+				count += 1
+			}
+		}
+	}
+	return f, true
+}
+
+@(private="file")
+single_add :: proc "contextless" (m: ^Maker, f: ^Firsts, pc: int, by_unicode: bool) -> (steps: int) {
+	word := m.words[pc]
+	c := rune(word >> 8)
+	#partial switch inst := Inst(word & 0xFF); inst {
+	case .Char:
+		first_add(f, c, false, by_unicode)
+	case .Char_Fold:
+		first_add(f, c, true, by_unicode)
+		return 16
+	case .Class, .Class_Not:
+		bits: [4]u32
+		others := false
+		for range in ([^][2]u32)(m.words[pc + 1:])[:int(c)] {
+			for at := range[0]; at < 0x80 && at <= range[1]; at += 1 {
+				bits[at >> 5] |= 1 << (at & 31)
+			}
+			if range[1] >= 0x80 { // and so has any behind it
+				others = true
+				break
+			}
+		}
+		for &b, i in bits {
+			f.bits[i] |= ~b if inst == .Class_Not else b
+		}
+		f.others ||= others || inst == .Class_Not
+		return 16
+	case .Any:
+		f.bits = max(u32)
+		f.bits[0] &~= 1 << '\n' | 1 << '\r'
+		f.others = true
+	case:
+		f.bits = max(u32)
+		f.others = true
+	}
+	return
 }
 
 // Another object for the same expression, as a literal makes one each time
@@ -2194,6 +2350,7 @@ regexp_match :: proc "contextless" (vm: ^VM, r: ^Regexp, text: ^String, start: i
 			only = -1 // It may be the second half of a character.
 		}
 	}
+	firsts := r.program[r.length:][:FIRSTS_WORDS]
 	for at := start; at <= x.length; at += 1 {
 		if only >= 0 && !exactly {
 			begin := at
@@ -2204,6 +2361,21 @@ regexp_match :: proc "contextless" (vm: ^VM, r: ^Regexp, text: ^String, start: i
 				}
 			}
 			x.steps += (at - begin) & 0xFFFF >> 2
+			if at == x.length {
+				break
+			}
+		} else if firsts[4] < 2 && !exactly {
+			begin := at
+			for at < x.length {
+				if c := unit_at(text, at); firsts[c >> 5] >> (c & 31) & 1 != 0 if c < 0x80 else firsts[4] != 0 {
+					break
+				}
+				at += 1
+				if at & 0xFFFF == 0 {
+					burn(vm, 1 << 13) or_return
+				}
+			}
+			x.steps += (at - begin) & 0xFFFF >> 1
 			if at == x.length {
 				break
 			}
