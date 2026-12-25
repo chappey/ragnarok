@@ -33,7 +33,8 @@ USAGE :: `Commands:
     --fast          compile without much optimizing: the whole system in a few seconds. It runs slower
     --release       optimize for speed, which is what they do if nothing is said, but for 'debug'
     --debug         for a debugger: lines in the kernel, and a build/<name>.sym with them for each program
-    -j<n>           compile so many at once, or --jobs=<n>; if not: one less than there are processors, up to 8
+    -j<n>           compile so many at once, or --jobs=<n>; if not: one less than there are processors, up to 8.
+                    With 'ready' and 'test --vm' also so many machines
     --rebuild       build all of it anew, or --force
     --all           also the programs that are put away
   check      have the compiler look at everything, also at this program for Windows and Linux, without building

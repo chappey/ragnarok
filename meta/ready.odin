@@ -40,19 +40,20 @@ ready :: proc(args: []string) {
 	passed_write("tests", tests) // else it would have ended
 	step(&steps, &since, "check, test and build")
 
-	machines := Options{ephemeral = true}
+	machines := Options{ephemeral = true, build = o}
 	files := scenarios_named(nil)
 	vm_test_all(machines, files, max(READY_STARTS, len(files)))
 	step(&steps, &since, "machines")
 
+	jobs := []string{fmt.tprintf("-j%d", o.jobs)} if o.counted else nil
 	// A folder that is not there is no reason to stop, as nobody has to have the suites.
 	if digest, is_due := conform_is_due("web", "meta/conform_web", WPT_RESULTS, WPT_SUITE); is_due {
-		conform_web(nil)
+		conform_web(jobs)
 		passed_write("conform-web", digest)
 		step(&steps, &since, "conform web")
 	}
 	if digest, is_due := conform_is_due("js", "meta/conform_js", JS_RESULTS, JS_SUITE); is_due {
-		conform_js(nil)
+		conform_js(jobs)
 		passed_write("conform-js", digest)
 		step(&steps, &since, "conform js")
 	}

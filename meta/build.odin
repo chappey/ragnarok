@@ -81,6 +81,7 @@ Build_Options :: struct {
 	rebuild: bool, // also what is up to date
 	all:     bool, // also what is put away
 	given:   bool, // one of these was said
+	counted: bool, // and this one was the number of jobs
 }
 
 // Takes the options of a build out of a list, wherever they stand, and leaves the rest.
@@ -95,8 +96,8 @@ build_options_take :: proc(args: []string, profile := Profile.Release) -> (o: Bu
 		case arg == "--debug":                      o.profile = .Debug
 		case arg == "--rebuild", arg == "--force":  o.rebuild = true
 		case arg == "--all":                       o.all = true
-		case name == "--jobs":                      o.jobs = jobs_read(value)
-		case strings.has_prefix(arg, "-j"):         o.jobs = jobs_read(strings.trim_prefix(arg[2:], "="))
+		case name == "--jobs":                      o.jobs, o.counted = jobs_read(value), true
+		case strings.has_prefix(arg, "-j"):         o.jobs, o.counted = jobs_read(strings.trim_prefix(arg[2:], "=")), true
 		case:
 			append(&left, arg)
 			continue

@@ -411,6 +411,7 @@ control_give :: proc(order: [2]string) -> (answer: json.Value, why: string) {
 		}
 	}
 }
+
 // How many bytes the machine has written to a disk that --disk has made, since it is there.
 // https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#command-QMP-block-core.query-blockstats
 disk_written :: proc(port: int, d: Disk_Options) -> (bytes: int, why: string) {

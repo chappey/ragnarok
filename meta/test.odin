@@ -203,7 +203,7 @@ vm_test_all :: proc(o: Options, files: []string, count: int, wanted: []string = 
 		runs:    bool,
 		places:  bool, // it has one
 	}
-	at_once := o.build.jobs if o.build.given else places_count()
+	at_once := o.build.jobs if o.build.counted else places_count()
 	empty_image_make() // once, before all of them want it
 	children := make([]Child, count)
 	began := time.tick_now()
