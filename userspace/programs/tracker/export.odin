@@ -55,8 +55,8 @@ export_write :: proc "contextless" (file: app.Folder) {
 	w.player = {muted = g_player.muted}
 	song.start(&w.player, &w.copied, &w.voices, 0, 0)
 	w.player.once = true
-	if error := studio.export_begin(&w.out, file); error != .None {
-		message_set("Not written: ", ipc.fs_error_text(error), wrong = true)
+	if wrong := studio.export_begin(&w.out, file); wrong != "" {
+		message_set("Not written: ", wrong, wrong = true)
 	}
 }
 

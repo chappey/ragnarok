@@ -320,8 +320,8 @@ export_write :: proc "contextless" (file: app.Folder) {
 	if w.length > EXPORT_MOST {
 		w.length = longest * g_round
 	}
-	if error := studio.export_begin(&w.out, file); error != .None {
-		message_set("Not written: ", ipc.fs_error_text(error), wrong = true)
+	if wrong := studio.export_begin(&w.out, file); wrong != "" {
+		message_set("Not written: ", wrong, wrong = true)
 	}
 }
 

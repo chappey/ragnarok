@@ -3,6 +3,7 @@ package studio
 
 import "lib:app"
 import "lib:flac"
+import "lib:fmt"
 import "lib:ini"
 import "lib:ipc"
 import "lib:synth"
@@ -104,52 +105,62 @@ Export :: struct {
 	file:    app.Folder,
 	save:    ipc.Save,
 	at:      int, // frames that came
-	is_flac: bool,
-	encoder: flac.Encoder,
-	block:   [flac.WRITE_BLOCK]synth.Frame, // those that wait for a whole block, if it is FLAC
+	packer:  ^Packer, // if it is FLAC
 }
 
-// Takes over the file.
-export_begin :: proc "contextless" (e: ^Export, file: app.Folder) -> ipc.Fs_Error {
-	e.file, e.at = file, 0
-	name := folder_name(&e.file)
-	e.is_flac = len(name) > 5 && ends_with_flac(name[len(name) - 5:])
-	e.encoder = {rate = synth.RATE}
-	if error := ipc.save_begin(&e.save, &e.file.files, ""); error != .None {
-		ipc.files_leave(&e.file.files)
-		return error
-	}
-	head: [max(wave.HEAD_BYTES, flac.WRITE_HEAD_BYTES)]u8
-	ipc.save_put(&e.save, head[:flac.WRITE_HEAD_BYTES if e.is_flac else wave.HEAD_BYTES]) // how long it is comes at the end
-	e.runs = true
-	return .None
+// Only there while a FLAC file is written
+@(private="file")
+Packer :: struct {
+	encoder: flac.Encoder,
+	block:   [flac.WRITE_BLOCK]synth.Frame, // those that wait for a whole one
 }
 
 @(private="file")
-ends_with_flac :: proc "contextless" (ending: string) -> bool {
-	wanted := ".flac"
-	for i in 0 ..< len(wanted) {
-		if ending[i] | 0x20 != wanted[i] | 0x20 {
-			return false
-		}
+packer_free :: proc "contextless" (e: ^Export) {
+	if e.packer != nil {
+		ipc.memory_free(([^]u8)(e.packer), size_of(Packer))
+		e.packer = nil
 	}
-	return true
+}
+
+// Takes over the file.
+export_begin :: proc "contextless" (e: ^Export, file: app.Folder) -> (wrong: string) {
+	e.file, e.at = file, 0
+	name := folder_name(&e.file)
+	if fmt.ends_fold(name, ".flac") {
+		at, failed := ipc.memory_try(size_of(Packer))
+		if failed != .None {
+			ipc.files_leave(&e.file.files)
+			return "Not enough memory"
+		}
+		e.packer = (^Packer)(at)
+		e.packer.encoder.rate = synth.RATE
+	}
+	if error := ipc.save_begin(&e.save, &e.file.files, ""); error != .None {
+		ipc.files_leave(&e.file.files)
+		packer_free(e)
+		return ipc.fs_error_text(error)
+	}
+	head: [max(wave.HEAD_BYTES, flac.WRITE_HEAD_BYTES)]u8
+	ipc.save_put(&e.save, head[:flac.WRITE_HEAD_BYTES if e.packer != nil else wave.HEAD_BYTES]) // how long it is comes at the end
+	e.runs = true
+	return ""
 }
 
 // False if it cannot go on. `export_end` says why.
 export_put :: proc "contextless" (e: ^Export, frames: []synth.Frame) -> bool {
-	if !e.is_flac {
+	if e.packer == nil {
 		ipc.save_put(&e.save, ([^]u8)(raw_data(frames))[:len(frames) * size_of(synth.Frame)])
 		e.at += len(frames)
 		return e.save.error == .None
 	}
 	for left := frames; len(left) > 0; {
 		waits := e.at % flac.WRITE_BLOCK
-		count := copy(e.block[waits:], left)
+		count := copy(e.packer.block[waits:], left)
 		left = left[count:]
 		e.at += count
 		if waits + count == flac.WRITE_BLOCK {
-			block_put(e, e.block[:])
+			block_put(e, e.packer.block[:])
 		}
 	}
 	return e.save.error == .None
@@ -158,21 +169,22 @@ export_put :: proc "contextless" (e: ^Export, frames: []synth.Frame) -> bool {
 @(private="file")
 block_put :: proc "contextless" (e: ^Export, frames: []synth.Frame) {
 	into: [flac.WRITE_BYTES_MOST]u8
-	ipc.save_put(&e.save, into[:flac.frame_write(&e.encoder, frames, into[:])])
+	ipc.save_put(&e.save, into[:flac.frame_write(&e.packer.encoder, frames, into[:])])
 }
 
 export_end :: proc "contextless" (e: ^Export) -> ipc.Fs_Error {
 	e.runs = false
-	if e.is_flac {
-		block_put(e, e.block[:e.at % flac.WRITE_BLOCK])
+	if e.packer != nil {
+		block_put(e, e.packer.block[:e.at % flac.WRITE_BLOCK])
 		head: [flac.WRITE_HEAD_BYTES]u8
-		flac.head_write(&e.encoder, &head)
+		flac.head_write(&e.packer.encoder, &head)
 		ipc.save_patch(&e.save, 0, head[:])
 	} else {
 		head: [wave.HEAD_BYTES]u8
 		wave.head_make(&head, synth.RATE, 2, e.at)
 		ipc.save_patch(&e.save, 0, head[:])
 	}
+	packer_free(e)
 	error := ipc.save_keep(&e.save)
 	ipc.files_leave(&e.file.files)
 	return error
@@ -182,6 +194,7 @@ export_end :: proc "contextless" (e: ^Export) -> ipc.Fs_Error {
 export_stop :: proc "contextless" (e: ^Export) {
 	if e.runs {
 		e.runs = false
+		packer_free(e)
 		ipc.save_forget(&e.save)
 		ipc.files_leave(&e.file.files)
 	}
