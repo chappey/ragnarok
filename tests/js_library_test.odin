@@ -704,3 +704,11 @@ js_error_capture :: proc(t: ^testing.T) {
 	prints(t, `class E extends Error { constructor(m) { super(m); this.name = 'E'; Error.captureStackTrace(this, E) } } var e = new E('x'); log(e.stack.split('\n').length, e.stack.startsWith('E: x\n'), Object.keys(e)); e.stack = 'mine'; Error.captureStackTrace(e); log(e.stack.split('\n')[0]); var d = Object.getOwnPropertyDescriptor((Error.captureStackTrace(d = {}), d), 'stack'); log(typeof d.value, d.writable, d.enumerable, d.configurable)`, "2 true name;E: x;string true false true;")
 	prints(t, `log([() => Error.captureStackTrace(), () => Error.captureStackTrace(Object.freeze({})), () => Error.captureStackTrace(Object.freeze(new Error)), () => Error.captureStackTrace({get name() { throw new RangeError }})].map(fails))`, "TypeError,TypeError,TypeError,RangeError;")
 }
+
+// The function is called as all browsers do it, which shows where it is no real order, and whatever it does ends well.
+@(test)
+js_sort_steps :: proc(t: ^testing.T) {
+	prints(t, `var l = [], f = (a, b) => { l.push(a + '<' + b); return a - b }; [1, 2, 3, 4].sort(f); [3, 2, 1].sort(f); log(l); log([3, 1, 2, 5, 4].sort((a, b) => a > b), [1, 2, 3, 4].sort(() => -1), [1, 2, 3].sort(() => NaN))`, "2<1,3<2,4<2,4<3,2<3,1<3,1<2;3,1,2,5,4 4,3,2,1 1,2,3;")
+	prints(t, `var n = 0, up = Array.from({length: 1000}, (_, i) => i), f = (a, b) => { n++; return a - b }; up.slice().sort(f); log(n); n = 0; up.slice().reverse().sort(f); log(n); var bad = 0; for (var length of [2, 15, 16, 17, 33, 100, 1000]) for (var most of [2, 7, 1e9]) { n = 0; var a = Array.from({length}, (_, i) => ({v: Math.floor(Math.sin(i * most) * most), i})), b = a.slice().sort((x, y) => f(x.v, y.v)); bad += b.some((x, i) => i && (b[i - 1].v > x.v || b[i - 1].v == x.v && b[i - 1].i > x.i)) || new Set(b).size != length || n > length * Math.log2(length) * 1.1 + length } log(bad)`, "999;999;0;")
+	prints(t, `var a = Array.from({length: 100}, (_, i) => (i * 37) % 100), k = 0; a.sort((x, y) => { a.length = 0; k++; return x - y }); log(a.length, a[99]); log(fails(() => [3, 2, 1].sort(() => { throw new RangeError }))); log(Array.from({length: 40}, (_, i) => i * 7 % 40).sort().slice(0, 5))`, "100 99;RangeError;0,1,10,11,12;")
+}

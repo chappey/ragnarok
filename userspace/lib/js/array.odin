@@ -1173,9 +1173,9 @@ array_reverse :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 }
 
 /*
-22.1.3.27, as a merge sort from the bottom up, which keeps the order of equal ones. It works on a copy, so whatever the
-function does to the array while it runs does no harm. Without a function each item has its text in front of it. Holes are
-left out, or count as undefined, which comes last and is not in the list either.
+22.1.3.27, which keeps the order of equal ones. It works on a copy, so whatever the function does to the array while it runs
+does no harm. Without a function each item has its text in front of it. Holes are left out, or count as undefined, which comes
+last and is not in the list either.
 */
 @(private)
 sorted :: proc "contextless" (vm: ^VM, o: ^Object, length: int, f: Value, skip_holes: bool) -> (list: ^Array, width, count, undefined: int, ok: bool) {
@@ -1213,39 +1213,115 @@ sorted :: proc "contextless" (vm: ^VM, o: ^Object, length: int, f: Value, skip_h
 			list.items[i * 2], list.items[i * 2 + 1] = string_value(s), v
 		}
 	}
-	into := array_of(vm, ..list.items[:list.count])
-	(into != nil) or_return
-	mark = vm.temps_count
-	for run_length := 1; run_length < count; run_length *= 2 {
-		for start := 0; start < count; start += run_length * 2 {
-			i, j := start, min(start + run_length, count)
-			i_end, j_end := j, min(start + run_length * 2, count)
-			for at in start ..< j_end {
-				vm.temps_count = mark
-				burn(vm, 1) or_return
-				first := j >= j_end
-				if i < i_end && j < j_end {
-					x, y := list.items[i * width], list.items[j * width]
-					if width == 2 {
-						first = string_compare(vm, as_string(x), as_string(y)) <= 0
-					} else {
-						v := call(vm, f, UNDEFINED, x, y) or_return
-						order := to_number(vm, v) or_return
-						first = !(order > 0)
-					}
-				}
-				which := i if first else j
-				copy(into.items[at * width:(at + 1) * width], list.items[which * width:(which + 1) * width])
-				if first {
-					i += 1
-				} else {
-					j += 1
+	runs_sort(vm, f, list, width, count) or_return
+	return list, width, count, undefined, true
+}
+
+// Whether `later` has to come before `earlier`. This is the order in which all browsers give the two to the function, and
+// those of many sites are no real order, so that it shows.
+@(private="file")
+is_before :: #force_inline proc "contextless" (vm: ^VM, f, later, earlier: Value) -> (before: bool, ok: bool) {
+	burn(vm, 1) or_return
+	if f == UNDEFINED {
+		return string_compare(vm, as_string(later), as_string(earlier)) < 0, true
+	}
+	mark := vm.temps_count
+	v := call(vm, f, UNDEFINED, later, earlier) or_return
+	order := to_number(vm, v) or_return
+	vm.temps_count = mark
+	return order < 0, true
+}
+
+/*
+Sorts runs that are there already, or short ones that are made by insertion, and merges two as soon as the left one is less
+than twice as long. So those on `runs` halve in length, which are 32 at most, and n items need about n log n steps. What is
+in order already needs n. The function never sees the list, so nothing moves while it runs.
+*/
+@(private="file")
+runs_sort :: proc "contextless" (vm: ^VM, f: Value, list: ^Array, width, count: int) -> bool {
+	SHORT :: 32 // our choice
+	TINY  :: 16 // with less there is only insertion, with the same steps as in V8
+	items := list.items
+	into: [^]Value // room for the left one of two runs
+	runs: [64]int // where they begin
+	depth := 0
+	for start := 0; start < count; {
+		most := min(start + SHORT, count)
+		end := start + 1
+		if count >= TINY && end < count { // a run that is there
+			falls := is_before(vm, f, items[end * width], items[start * width]) or_return
+			for end += 1; end < count; end += 1 {
+				before := is_before(vm, f, items[end * width], items[(end - 1) * width]) or_return
+				if before != falls {
+					break
 				}
 			}
+			if falls {
+				for i, j := start, end - 1; i < j; i, j = i + 1, j - 1 {
+					item_swap(items, width, i, j)
+				}
+				burn(vm, (end - start) >> 3) or_return
+			}
 		}
-		list, into = into, list
+		for ; end < most; end += 1 {
+			low, high := start, end
+			for low < high {
+				middle := (low + high) >> 1
+				if is_before(vm, f, items[end * width], items[middle * width]) or_return {
+					high = middle
+				} else {
+					low = middle + 1
+				}
+			}
+			for i := end; i > low; i -= 1 {
+				item_swap(items, width, i, i - 1)
+			}
+		}
+		runs[depth] = start
+		depth += 1
+		start = end
+		for depth > 1 && (start == count || runs[depth - 1] - runs[depth - 2] < 2 * (start - runs[depth - 1])) {
+			if into == nil {
+				room := array_of(vm, ..items[:count * width])
+				(room != nil) or_return
+				into = room.items
+			}
+			runs_merge(vm, f, items, into, width, runs[depth - 2], runs[depth - 1], start) or_return
+			depth -= 1
+		}
 	}
-	return list, width, count, undefined, true
+	return true
+}
+
+@(private="file")
+item_swap :: #force_inline proc "contextless" (items: [^]Value, width, a, b: int) {
+	for k in 0 ..< width {
+		items[a * width + k], items[b * width + k] = items[b * width + k], items[a * width + k]
+	}
+}
+
+// Two runs, one behind the other, become one. All values are in one of the two rooms the whole time, which keeps them.
+@(private="file")
+runs_merge :: proc "contextless" (vm: ^VM, f: Value, items, into: [^]Value, width, start, middle, end: int) -> bool {
+	if !(is_before(vm, f, items[middle * width], items[(middle - 1) * width]) or_return) {
+		return true // They are in order.
+	}
+	burn(vm, (middle - start) >> 2) or_return
+	copy(into[start * width:middle * width], items[start * width:middle * width])
+	i, j := start, middle
+	for at := start; i < middle; at += 1 {
+		from, which := into, i
+		if j < end && (is_before(vm, f, items[j * width], into[i * width]) or_return) {
+			from, which = items, j
+			j += 1
+		} else {
+			i += 1
+		}
+		for k in 0 ..< width {
+			items[at * width + k] = from[which * width + k]
+		}
+	}
+	return true
 }
 
 @(private)
