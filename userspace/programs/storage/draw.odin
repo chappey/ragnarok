@@ -20,11 +20,16 @@ Action :: enum {
 	Up,
 	Map,
 	Files,
+	Backup,
 	Delete,
 	Rescan,
 }
 
 view_draw :: proc "contextless" () {
+	if g_backup != nil {
+		backup_draw()
+		return
+	}
 	if !app.frame_begin(&g_ui) {
 		return
 	}
@@ -82,6 +87,7 @@ view_draw :: proc "contextless" () {
 	case .Up:     folder_leave()
 	case .Map:    g_as_map = !g_as_map
 	case .Files:  folder_start()
+	case .Backup: backup_open()
 	case .Rescan: scan_begin()
 	case .Check:  look_begin()
 	case .Delete: g_asks = row_removable()
@@ -304,6 +310,7 @@ status_draw :: proc "contextless" (r: draw.Rect) -> (action: Action) {
 		.Up     = "Up (h)",
 		.Map    = "List (t)" if g_as_map else "Map (t)",
 		.Files  = "Files (o)",
+		.Backup = "Backup (b)",
 		.Delete = "Delete (d)",
 		.Rescan = "Rescan (R)",
 	}

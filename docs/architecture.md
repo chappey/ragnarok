@@ -123,7 +123,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `compare` | Two texts side by side, with what differs, to merge them; or two folders | |
 | `inspect` | Hex editor with the numbers at the cursor and the parts of known formats | |
 | `maps` | Map of the world, from OpenStreetMap or from tiles on the disk | Web Mercator, OSM tile usage policy |
-| `storage` | Disk usage as a list or a treemap | |
+| `storage` | Disk usage as a list or a treemap, and a window for `backup` | |
 | `scene` | Viewer for 3D models in OBJ and GLB files, with three scenes of its own | Wavefront OBJ and MTL, glTF 2.0 |
 | `synth` | An instrument to play on the keyboard, with loops | |
 | `tracker` | Songs, written note by note into patterns | |

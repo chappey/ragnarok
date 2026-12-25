@@ -5,6 +5,7 @@ What takes the space on a disk: every folder with all that is in it, the largest
   kind.odin   what files are for, and the largest    tiles.odin  a map of all that as rectangles
   draw.odin   the window                             map.odin    the map in it
   trash.odin  deleting                               check.odin   looking for damage
+  backup.odin  copies on another disk                backup_draw.odin  the pages of that
 */
 package storage
 
@@ -61,13 +62,14 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				view_draw()
 			}
 		}
+		due |= backup_follow()
 		if g_look.on {
 			idle = false
 			if now := ipc.now_us(); look_step(now + WORK_US) || now >= show_us {
 				due, show_us = true, now + SHOW_US
 			}
 		}
-		if work_is_left() {
+		if work_is_left() && g_backup == nil {
 			idle = false
 			shown := work(ipc.now_us() + WORK_US)
 			if now := ipc.now_us(); shown || now >= show_us || !work_is_left() {
@@ -80,13 +82,17 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if due || idle { // waking for nothing may mean a new size
 			view_draw()
 		}
-		if !work_is_left() && !g_look.on {
+		if (!work_is_left() || g_backup != nil) && !g_look.on {
 			app.wait()
 		}
 	}
 }
 
 key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
+	if g_backup != nil {
+		backup_key(key, repeats)
+		return
+	}
 	if g_asks != .None {
 		if !repeats {
 			answer_take(ui.dialog_key(key))
@@ -113,6 +119,7 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 	case 'h', keys.LEFT, keys.BACKSPACE: folder_leave()
 	case 'R':                            scan_begin()
 	case 'c':                            look_begin()
+	case 'b':                            backup_open()
 	case 't', keys.TAB:                  g_as_map = !g_as_map
 	case 'o':                            folder_start()
 	case 'd', keys.DELETE:               g_asks = row_removable()
