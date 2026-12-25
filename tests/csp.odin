@@ -1,0 +1,87 @@
+package tests
+
+import "core:testing"
+import "lib:csp"
+
+// What a Content-Security-Policy says about scripts. https://www.w3.org/TR/CSP3/#script-src
+@(test)
+csp_scripts :: proc(t: ^testing.T) {
+	PAGE :: "https://example.com/a/b.html"
+	Case :: struct {
+		policy: string,
+		ask:    csp.Ask,
+		fits:   bool,
+	}
+	inline :: proc(text := "alert(1)", nonce := "", kind := csp.Kind.Inline) -> csp.Ask {
+		return {kind = kind, page = PAGE, text = text, nonce = nonce, by_parser = true}
+	}
+	at :: proc(address: string, page := PAGE, nonce := "", by_parser := true, moved := false) -> csp.Ask {
+		return {kind = .Address, page = page, address = address, nonce = nonce, by_parser = by_parser, moved = moved}
+	}
+	// The digests of the text `alert('Hello, world.');` that the standard has in #framework-directive-source-list
+	HELLO :: "alert('Hello, world.');"
+	SHA256 :: "script-src 'sha256-qznLcsROx4GACP2dm0UCKCzCG+HiZ1guq6ZZDob/Tng='"
+	for c in ([]Case{
+		{"", inline(), true},
+		{"img-src 'none'", inline(), true},
+		{"default-src 'self'", inline(), false},
+		{"default-src 'none'; script-src 'unsafe-inline'", inline(), true},
+		{"script-src 'unsafe-inline'; script-src 'none'", inline(), true}, // the first of a name counts
+		{"script-src 'none'; script-src-elem 'unsafe-inline'", inline(), true},
+		{"script-src 'none'; script-src-elem 'unsafe-inline'", inline(kind = .Handler), false},
+		{"SCRIPT-SRC 'UNSAFE-INLINE'", inline(), true},
+		{"script-src 'unsafe-inline', script-src 'self'", inline(), false}, // all of them have to allow it
+		{"script-src", inline(), false},
+		{"script-src 'unsafe-inline' 'nonce-abc'", inline(), false},
+		{"script-src 'unsafe-inline' 'nonce-abc'", inline(nonce = "abc"), true},
+		{"script-src 'unsafe-inline' 'nonce-abc'", inline(nonce = "ABC"), false},
+		{"script-src 'nonce-abc'", inline(nonce = "abc", kind = .Handler), false},
+		{"script-src 'nonce-'", inline(nonce = ""), false},
+		{"script-src 'unsafe-inline' 'strict-dynamic'", inline(), false},
+		{SHA256, inline(HELLO), true},
+		{SHA256, inline(HELLO + " "), false},
+		{SHA256, inline(HELLO, kind = .Handler), false},
+		{SHA256 + " 'unsafe-hashes'", inline(HELLO, kind = .Handler), true},
+		{SHA256 + " 'unsafe-hashes'", inline(HELLO, kind = .Link), true},
+		{"script-src 'sha256-qznLcsROx4GACP2dm0UCKCzCG-HiZ1guq6ZZDob_Tng'", inline(HELLO), true},
+		{"script-src 'sha256-qznLcsROx4GACP2dm0UCKCzCG'", inline(HELLO), false},
+		{"sandbox", inline(), false},
+		{"sandbox allow-forms", at("https://example.com/x.js"), false},
+		{"sandbox allow-scripts", inline(), true},
+
+		{"script-src 'self'", at("https://example.com/x.js"), true},
+		{"script-src 'self'", at("https://example.com:8443/x.js"), false},
+		{"script-src 'self'", at("http://example.com/x.js"), false},
+		{"script-src 'self'", at("https://example.com/x.js", page = "http://example.com/"), true},
+		{"script-src 'self'", at("https://cdn.example.com/x.js"), false},
+		{"script-src 'none'", at("https://example.com/x.js"), false},
+		{"script-src *", at("https://other.example/x.js"), true},
+		{"script-src https:", at("https://other.example/x.js"), true},
+		{"script-src https:", at("http://other.example/x.js"), false},
+		{"script-src http:", at("https://other.example/x.js"), true},
+		{"script-src data:", at("https://other.example/x.js"), false},
+		{"script-src cdn.example.com", at("https://CDN.example.com/x.js"), true},
+		{"script-src cdn.example.com", at("http://cdn.example.com/x.js"), false},
+		{"script-src http://cdn.example.com", at("https://cdn.example.com/x.js"), true},
+		{"script-src *.example.com", at("https://a.b.example.com/x.js"), true},
+		{"script-src *.example.com", at("https://example.com/x.js"), false},
+		{"script-src *.example.com", at("https://badexample.com/x.js"), false},
+		{"script-src cdn.example.com:*", at("https://cdn.example.com:81/x.js"), true},
+		{"script-src cdn.example.com:81", at("https://cdn.example.com/x.js"), false},
+		{"script-src cdn.example.com/js/", at("https://cdn.example.com/js/x.js?v=1"), true},
+		{"script-src cdn.example.com/js/", at("https://cdn.example.com/other/x.js"), false},
+		{"script-src cdn.example.com/js", at("https://cdn.example.com/js/x.js"), false},
+		{"script-src cdn.example.com/js/x.js", at("https://cdn.example.com/js/x.js"), true},
+		{"script-src cdn.example.com/%6As/x.js", at("https://cdn.example.com/js/x.js"), true},
+		{"script-src cdn.example.com/js/x.js", at("https://cdn.example.com/js%2Fx.js"), false},
+		{"script-src cdn.example.com/js/", at("https://cdn.example.com/other/x.js", moved = true), true},
+		{"script-src 'nonce-abc'", at("https://other.example/x.js", nonce = "abc"), true},
+		{"script-src https: 'strict-dynamic' 'nonce-abc'", at("https://other.example/x.js"), false},
+		{"script-src https: 'strict-dynamic' 'nonce-abc'", at("https://other.example/x.js", by_parser = false), true},
+	}) {
+		testing.expectf(t, csp.allows(c.policy, c.ask) == c.fits, "%q and %v", c.policy, c.ask)
+	}
+	// A <meta> is one policy, with commas as part of what stands there, and has no say about a sandbox.
+	testing.expect(t, csp.allows("sandbox", inline(), in_page = true))
+	testing.expect(t, !csp.allows("script-src 'self',", inline(), in_page = true))
+}
