@@ -11,7 +11,6 @@ import "lib:ipc"
 import "lib:keys"
 import "lib:paper"
 import "lib:sheet"
-import "lib:sys"
 import "lib:ui"
 
 Mode :: enum u8 {
@@ -236,15 +235,8 @@ compute_stop :: proc "contextless" () {
 
 // Memory that does not end the program if there is none
 memory_take :: proc "contextless" (bytes: int) -> []u8 {
-	pages := (u64(bytes) + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES
-	r, error := sys.region_new(pages)
-	if error != .None {
-		return nil
-	}
-	at: rawptr
-	at, error = sys.region_map(r, {.Read, .Write})
-	sys.handle_close(r) // the mapping keeps it
-	return ([^]u8)(at)[:bytes] if error == .None else nil
+	at, error := ipc.memory_try(bytes)
+	return at[:bytes] if error == .None else nil
 }
 
 memory_drop :: proc "contextless" (part: []u8) {

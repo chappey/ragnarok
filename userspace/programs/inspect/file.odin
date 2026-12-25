@@ -2,7 +2,6 @@ package inspect
 
 import "lib:app"
 import "lib:ipc"
-import "lib:sys"
 
 // Loading and saving. Only what was changed is written, where it is, and never over a file that somebody else has changed.
 
@@ -20,13 +19,8 @@ g_is_stale: bool // the file is another one now, so nothing more of it can be re
 
 // As ipc.memory_new, but nil if there is none: that would end the program, and with it what is not saved.
 memory_try :: proc "contextless" (bytes: int) -> rawptr {
-	region, error := sys.region_new(u64(bytes + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES)
-	if error != .None {
-		return nil
-	}
-	at, wrong := sys.region_map(region, {.Read, .Write})
-	sys.handle_close(region) // the mapping keeps it
-	return at if wrong == .None else nil
+	at, _ := ipc.memory_try(bytes)
+	return at
 }
 
 memory_drop :: proc "contextless" (at: rawptr, bytes: int) {

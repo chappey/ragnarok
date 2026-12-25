@@ -5,7 +5,6 @@ import "lib:draw"
 import "lib:ipc"
 import "lib:keys"
 import "lib:page"
-import "lib:sys"
 import "lib:theme"
 import "lib:ui"
 
@@ -38,16 +37,10 @@ memory_plan :: proc "contextless" () {
 	}
 }
 
-// As ipc.memory_new, but nil if there is not enough.
+// As ipc.memory_try, but only nil says that there is not enough.
 memory_try :: proc "contextless" (bytes: int) -> [^]u8 {
-	r, error := sys.region_new(u64(bytes + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES)
-	if error != .None {
-		return nil
-	}
-	defer sys.handle_close(r) // the mapping keeps it
-	at: rawptr
-	at, error = sys.region_map(r, {.Read, .Write})
-	return ([^]u8)(at) if error == .None else nil
+	at, _ := ipc.memory_try(bytes)
+	return at
 }
 
 // Whether something else can take that much now.

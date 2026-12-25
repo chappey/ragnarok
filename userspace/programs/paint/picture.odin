@@ -53,14 +53,8 @@ WINDOW_BYTES :: 3840 * 2160 * size_of(u32)
 
 // As ipc.memory_new, but nil if there is none, which does not end the program.
 memory_take :: proc "contextless" (bytes: int) -> [^]u32 {
-	r, error := sys.region_new(u64(bytes + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES)
-	if error != .None {
-		return nil
-	}
-	at: rawptr
-	at, error = sys.region_map(r, {.Read, .Write})
-	sys.handle_close(r) // the mapping keeps it
-	return ([^]u32)(at) if error == .None else nil
+	at, _ := ipc.memory_try(bytes)
+	return ([^]u32)(at)
 }
 
 memory_give :: proc "contextless" (at: [^]u32, bytes: int) {

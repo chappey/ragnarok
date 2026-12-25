@@ -8,7 +8,6 @@ import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
 import "lib:math"
-import "lib:sys"
 import "lib:theme"
 import lib_time "lib:time"
 import "lib:ui"
@@ -145,14 +144,7 @@ table_open :: proc "contextless" () {
 	if g_search.table != nil {
 		return
 	}
-	r, error := sys.region_new(TABLE_BYTES / sys.PAGE_BYTES)
-	if error != .None {
-		return
-	}
-	at: rawptr
-	at, error = sys.region_map(r, {.Read, .Write})
-	sys.handle_close(r) // the mapping keeps it
-	if error == .None {
+	if at, error := ipc.memory_try(TABLE_BYTES); error == .None {
 		g_search.table = ([^]Entry)(at)[:TABLE_BYTES / size_of(Entry)]
 	}
 }
