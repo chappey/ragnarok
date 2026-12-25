@@ -132,7 +132,6 @@ past_write :: proc "contextless" (p: ^Past, fresh: []line.Text, forget: string, 
 
 // -- The file --
 
-@(private="file")
 past_file :: proc "contextless" () -> (first: ^ipc.Files) {
 	for &r in g_files {
 		if r.channel != nil && r.writable && !r.single && r.root_count == 0 && (first == nil || r.volume < first.volume) {

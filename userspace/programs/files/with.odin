@@ -1,0 +1,102 @@
+package files
+
+import "lib:draw"
+import "lib:keys"
+import "lib:opener"
+import "lib:theme"
+import "lib:tool"
+import "lib:ui"
+
+// Opening a file with another app than the usual one, once or from now on. Services 23.21
+
+WITH_MOST :: 24 // our choice
+
+g_with: [WITH_MOST]^tool.App
+g_with_list: ui.List
+
+// Another window, or `settings`, may have changed what the user has chosen.
+with_look :: proc "contextless" () {
+	if first, _ := volume_first(); first != nil {
+		opener.choices_read(&first.files)
+	}
+}
+
+with_ask :: proc "contextless" () {
+	if g.at == TOP || g.list.count == 0 || picked_entry().is_folder {
+		message_set("Pick a file first")
+		return
+	}
+	with_look()
+	name := picked_entry().name
+	now, usual := opener.app_for(ui.field_text(&name)), opener.usual_for(ui.field_text(&name))
+	g_with_list = {}
+	at := 0
+	for a in tool.app_next(&at) {
+		if g_with_list.count == len(g_with) || (!opener.app_takes_file(a) || a.category == .Games) && a.name != usual {
+			continue
+		}
+		if a.name == now {
+			g_with_list.picked = g_with_list.count
+		}
+		g_with[g_with_list.count] = a
+		g_with_list.count += 1
+	}
+	g_mode = .Open_With
+}
+
+with_key :: proc "contextless" (key: keys.Key) {
+	switch key {
+	case '\n', 'a':
+		g_mode = .List
+		name := picked_entry().name
+		program := g_with[g_with_list.picked].name
+		if key == 'a' {
+			first, _ := volume_first()
+			wrong := opener.choice_keep(&first.files, ui.field_text(&name), program) if first != nil else "There is no volume to remember it on"
+			if wrong != "" {
+				message_set(wrong)
+				return
+			}
+		}
+		path, ok := path_join(ui.field_text(&name))
+		switch {
+		case !ok:
+		case program == "files": archive_open(path)
+		case:                    program_start(program, path)
+		}
+	case 'q', keys.ESCAPE: g_mode = .List
+	case: ui.list_key(&g_with_list, key)
+	}
+}
+
+// Returns what a click stands for, as its key, or 0.
+with_draw :: proc "contextless" () -> (key: keys.Key) {
+	c := &g_ui
+	area := popup_begin(60, g_with_list.count + 4)
+	name := picked_entry().name
+	head := ui.line_take(c, &area)
+	ui.label_next(c, &head, "Open with  ", theme.FG_HI)
+	ui.label(c, head, ui.field_text(&name), theme.MUTED_HI, .Tail)
+	foot := draw.split_bottom(&area, ui.line_height(c))
+	ending := opener.ending_of(ui.field_text(&name))
+	if ending != "" {
+		text: ui.Phrase
+		ui.phrase_add(&text, "Always for .", ending, " (a)")
+		if popup_button(&foot, ui.phrase_text(&text)) {
+			key = 'a'
+		}
+	}
+	ui.label(c, foot, "Enter once", theme.MUTED_HI)
+	draw.split_bottom(&area, theme.GAP_IN)
+	now := opener.app_for(ui.field_text(&name))
+	rows, click := ui.list(c, area, &g_with_list)
+	for row, i in ui.list_row(&rows) {
+		row, a := row, g_with[i]
+		ui.label(c, draw.split_left(&row, ui.columns(c, 10)), a.name, theme.ACCENT if a.name == now else theme.FG_HI)
+		ui.label(c, row, a.about, theme.MUTED_HI)
+	}
+	if click == .Again {
+		key = '\n'
+	}
+	return
+}

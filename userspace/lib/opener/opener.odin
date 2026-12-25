@@ -5,6 +5,7 @@ package opener
 import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:settings"
 import "lib:tool"
 
 @(private)
@@ -22,8 +23,63 @@ wrong :: proc "contextless" (parts: ..string) -> string {
 	return string(g_wrong.bytes[:g_wrong.count])
 }
 
-// The app that opens a file of that name.
+@(private)
+g_opens: settings.Opens // what the user has chosen
+
+// Reads what the user has chosen for `app_for`, from the volume that has the settings. Call it before what the user
+// opens, as they may have changed it in another window.
+choices_read :: proc "contextless" (volume: ^ipc.Files) {
+	if s, error := settings.load(volume, ipc.SETTINGS_FILE); error == .None {
+		g_opens = s.opens
+	}
+}
+
+// Has files with the ending of that name open with this app from now on. Returns why not, or "".
+choice_keep :: proc "contextless" (volume: ^ipc.Files, path, program: string) -> string {
+	s, error := settings.load(volume, ipc.SETTINGS_FILE)
+	if error != .None {
+		return ipc.fs_error_text(error)
+	}
+	if !settings.open_set(&s.opens, ending_of(path), "" if usual_for(path) == program else program) {
+		return "Only an ending of up to 12 letters and digits can be remembered, and 32 of them"
+	}
+	if error = settings.save(volume, &s, .Opens, ipc.SETTINGS_FILE); error != .None {
+		return ipc.fs_error_text(error)
+	}
+	g_opens = s.opens
+	return ""
+}
+
+// Without the point, or "".
+ending_of :: proc "contextless" (path: string) -> string {
+	for i := len(path) - 1; i > 0 && path[i] != '/'; i -= 1 {
+		if path[i] == '.' {
+			return path[i + 1:] if path[i - 1] != '/' else ""
+		}
+	}
+	return ""
+}
+
+// Whether an app can be started with one file.
+app_takes_file :: proc "contextless" (a: ^tool.App) -> bool {
+	FILES :: bit_set[tool.Type]{.Path, .Either, .Either_New, .Page}
+	return !a.overlay && len(a.args) > 0 && a.args[0].type in FILES && (len(a.args) == 1 || a.args[1].type not_in FILES)
+}
+
+// The app that opens a file of that name: what the user has chosen, or the usual one.
 app_for :: proc "contextless" (path: string) -> string {
+	ending := ending_of(path)
+	for &o in g_opens.items[:g_opens.count] {
+		if fmt.equal_fold(settings.open_text(o.ending[:]), ending) {
+			if a := tool.app_find(settings.open_text(o.app[:])); a != nil && app_takes_file(a) {
+				return a.name
+			}
+		}
+	}
+	return usual_for(path)
+}
+
+usual_for :: proc "contextless" (path: string) -> string {
 	Ending :: struct {
 		ending, app: string,
 	}

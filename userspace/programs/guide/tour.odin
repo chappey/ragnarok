@@ -106,7 +106,7 @@ g_tips := [?]Tips {
 		3 = {"Space, R", "mark some, and rename them all"},
 		4 = {"c, m", "copy or move to the other side"},
 		5 = {"s, i", "the order, or all about one"},
-		6 = {"/", "show only names with that"},
+		6 = {"/, o", "show only names with that, or open one with another app"},
 	}},
 	{"paint", {
 		0 = {"m", "select a part, to move or turn it"},

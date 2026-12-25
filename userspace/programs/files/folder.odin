@@ -303,10 +303,13 @@ folder_leave :: proc "contextless" () {
 file_open :: proc "contextless" (path, name: string) {
 	if g_choose.on {
 		choose_file(path)
-	} else if fmt.ends_fold(name, ".zip") {
-		archive_open(path)
 	} else {
-		program_start(opener.app_for(name), path)
+		with_look()
+		if program := opener.app_for(name); program == "files" { // an archive
+			archive_open(path)
+		} else {
+			program_start(program, path)
+		}
 	}
 }
 

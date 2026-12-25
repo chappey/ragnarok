@@ -112,6 +112,28 @@ file_save :: proc "contextless" () {
 	ipc.settings_saved()
 }
 
+g_opens: ui.List // apps that the user has chosen in `files`
+
+// Files with that ending open with the usual app again.
+open_forget :: proc "contextless" (index: int) {
+	if index >= g_settings.opens.count {
+		return
+	}
+	s, error := settings.load(g_file)
+	if error == .None {
+		settings.open_set(&s.opens, settings.open_text(g_settings.opens.items[index].ending[:]), "")
+		error = settings.save(g_file, &s, .Opens)
+	}
+	if error != .None {
+		g_message = ipc.fs_error_text(error)
+		return
+	}
+	g_settings, g_saved = s, s
+	if s.opens.count == 0 {
+		g_row = .None
+	}
+}
+
 g_seen: u64 // of the file
 
 // Takes over what somebody else has written. True if that is something new.

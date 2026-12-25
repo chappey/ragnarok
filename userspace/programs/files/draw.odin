@@ -106,6 +106,7 @@ view_draw :: proc "contextless" () {
 			g_sort_list.picked = int(sort)
 			done = '\n'
 		}
+	case .Open_With: done = with_draw()
 	case .Info: done = keys.ESCAPE if info_draw() else 0
 	case .Replace:
 		answer = ui.dialog(&g_ui, "Replace the file that is there?", ui.field_text(&g_choose.name), "Replace (y)")
@@ -272,7 +273,7 @@ entry_draw :: proc "contextless" (row: draw.Rect, entry: ^Entry) {
 
 status_draw :: proc "contextless" (r: draw.Rect) {
 	switch g_mode {
-	case .List, .Remove, .Empty, .Unpack, .Path, .Rename_Many, .Sort, .Info, .Replace: list_status_draw(r)
+	case .List, .Remove, .Empty, .Unpack, .Path, .Rename_Many, .Sort, .Open_With, .Info, .Replace: list_status_draw(r)
 	case .Filter:      ui.text_input(&g_ui, r, "/", &g.filter)
 	case .Make_File:   ui.text_input(&g_ui, r, "New file: ", &g_input)
 	case .Make_Folder: ui.text_input(&g_ui, r, "New folder: ", &g_input)

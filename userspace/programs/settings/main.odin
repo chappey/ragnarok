@@ -24,6 +24,7 @@ Section :: enum {
 	Desktop,
 	Audio,
 	Input,
+	Files,
 	Capture,
 	Browse,
 	Guide,
@@ -49,6 +50,7 @@ Row :: enum {
 	Offset,
 	Hours,
 	Seconds,
+	Opens,
 	Rate,
 	Height,
 	Quality,
@@ -73,6 +75,7 @@ section_names := [Section]string {
 	.Desktop    = "Bar & Desktop",
 	.Audio      = "Audio",
 	.Input      = "Input",
+	.Files      = "Files",
 	.Capture    = "Capture",
 	.Browse     = "Browse",
 	.Guide      = "Guide",
@@ -148,6 +151,7 @@ rows_of :: proc "contextless" (s: Section) -> []Row {
 	@(static, rodata) desktop := [?]Row{.Place, .Floating, .Offset, .Hours, .Seconds}
 	@(static, rodata) audio := [?]Row{.Volume, .Mute, .Chime}
 	@(static, rodata) input := [?]Row{.Repeat_First, .Repeat_Next, .Mouse, .Typing}
+	@(static, rodata) files := [?]Row{.Opens}
 	@(static, rodata) capture := [?]Row{.Rate, .Height, .Quality, .Replay, .Pointer, .Gain, .Countdown}
 	@(static, rodata) browse := [?]Row{.Shelf}
 	@(static, rodata) guide := [?]Row{.Raven, .Tour}
@@ -158,6 +162,7 @@ rows_of :: proc "contextless" (s: Section) -> []Row {
 	case .Desktop:    return desktop[:]
 	case .Audio:      return audio[:] if app.g_sound != nil else nil
 	case .Input:      return input[:]
+	case .Files:      return files[:] if g_settings.opens.count > 0 else nil
 	case .Capture:    return capture[:]
 	case .Browse:     return browse[:]
 	case .Guide:      return guide[:]
@@ -227,6 +232,10 @@ row_move :: proc "contextless" (by: int) {
 		ui.list_move(&g_sections, by)
 		return
 	}
+	if g_row == .Opens { // a list of its own
+		ui.list_move(&g_opens, by)
+		return
+	}
 	rows := rows_of(section())
 	for row, i in rows {
 		if row == g_row {
@@ -291,6 +300,7 @@ step :: proc "contextless" (value, by: int, range: [2]int) -> int {
 row_press :: proc "contextless" (row: Row) {
 	#partial switch row {
 	case .Theme, .Place, .Floating, .Hours, .Seconds, .Mute, .Pointer, .Countdown, .Shelf, .Raven, .Tour, .Remote: row_change(row, 1)
+	case .Opens:               open_forget(g_opens.picked)
 	case .Key_Show:            g_remote.reads = !g_remote.reads
 	case .Chime:               chime_play()
 	case .Restart, .Power_Off: g_asks = row

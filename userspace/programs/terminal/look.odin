@@ -263,6 +263,9 @@ link_open :: proc "contextless" (at: u64) {
 		if look == .None {
 			return
 		}
+		if volume := past_file(); volume != nil {
+			opener.choices_read(volume)
+		}
 		name = "files" if look == .Folder else opener.app_for(text)
 	}
 	args := [1]string{text}

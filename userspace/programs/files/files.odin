@@ -23,12 +23,13 @@ Mode :: enum {
 	Path, // to go to
 	Rename_Many,
 	Sort,
+	Open_With,
 	Info,
 	Replace, // a file that is there, by the one that another program saves
 }
 
 // Those that ask in a window of their own, on top of the list.
-MODES_ON_TOP :: bit_set[Mode]{.Remove, .Empty, .Unpack, .Rename_Many, .Sort, .Info, .Replace}
+MODES_ON_TOP :: bit_set[Mode]{.Remove, .Empty, .Unpack, .Rename_Many, .Sort, .Open_With, .Info, .Replace}
 
 g_mode: Mode
 g_input: Name
@@ -221,6 +222,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case 'P':                            picked_play()
 	case 'B':                            picked_pin()
 	case 's':                            sort_ask()
+	case 'o':                            with_ask()
 	case 'i':                            info_open()
 	case 'R':                            rename_many_ask()
 	case 'x':                            picked_inspect()
@@ -288,6 +290,9 @@ line_key :: proc "contextless" (key: keys.Key) {
 		return
 	case .Sort:
 		sort_key(key)
+		return
+	case .Open_With:
+		with_key(key)
 		return
 	case .Info:
 		info_key(key)

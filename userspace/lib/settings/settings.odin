@@ -28,6 +28,77 @@ Settings :: struct {
 	bookmarks_bar:   bool, // of `browse`, which alone changes it
 	guide:           Guide,
 	lock:            Lock,
+	opens:           Opens,
+}
+
+OPENS_MOST :: 32 // our choice, as are the next two
+OPEN_ENDING_BYTES :: 12
+OPEN_APP_BYTES    :: 16
+
+// Which apps the user has chosen for files with an ending, in place of the usual ones. See lib:opener
+Opens :: struct {
+	items: [OPENS_MOST]Open,
+	count: int,
+}
+
+Open :: struct {
+	ending: [OPEN_ENDING_BYTES]u8, // without its point, in small letters. The rest are zeroes
+	app:    [OPEN_APP_BYTES]u8, // the same way
+}
+
+open_text :: proc "contextless" (bytes: []u8) -> string {
+	count := 0
+	for count < len(bytes) && bytes[count] != 0 {
+		count += 1
+	}
+	return string(bytes[:count])
+}
+
+// Only letters and digits, so that nothing in the file can be taken for something else.
+@(private)
+open_name :: proc "contextless" (into: []u8, text: string) -> bool {
+	if text == "" || len(text) > len(into) {
+		return false
+	}
+	for i in 0 ..< len(text) {
+		c := text[i]
+		c += 'a' - 'A' if c >= 'A' && c <= 'Z' else 0
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
+			return false
+		}
+		into[i] = c
+	}
+	return true
+}
+
+// The app for that ending from now on. "": the usual one. False if it cannot be kept.
+open_set :: proc "contextless" (o: ^Opens, ending, app: string) -> bool {
+	one: Open
+	if !open_name(one.ending[:], ending) || app != "" && !open_name(one.app[:], app) {
+		return false
+	}
+	for &item, i in o.items[:o.count] {
+		if item.ending != one.ending {
+			continue
+		}
+		if app != "" {
+			item = one
+			return true
+		}
+		copy(o.items[i:], o.items[i + 1:o.count])
+		o.count -= 1
+		o.items[o.count] = {}
+		return true
+	}
+	if app == "" {
+		return true
+	}
+	if o.count == len(o.items) {
+		return false
+	}
+	o.items[o.count] = one
+	o.count += 1
+	return true
 }
 
 // What opens the lock of the screen. Only a person changes it, in the file itself.
@@ -139,6 +210,7 @@ read :: proc "contextless" (text: string) -> Settings {
 			case "visible":   s.guide.visible = ini.parse_bool(value) or_else s.guide.visible
 			case "tour_done": s.guide.tour_done = ini.parse_bool(value) or_else s.guide.tour_done
 			}
+		case "open": open_set(&s.opens, key, value)
 		case "lock":
 			switch key {
 			case "passphrase":
@@ -180,15 +252,18 @@ write :: proc "contextless" (s: ^Settings, into: []u8) -> (count: int, error: in
 	ini.put(&w, "browse", "bookmarks_bar", "true" if s.bookmarks_bar else "false") or_return
 	ini.put(&w, "guide", "visible", "true" if s.guide.visible else "false") or_return
 	ini.put(&w, "guide", "tour_done", "true" if s.guide.tour_done else "false") or_return
+	for &o in s.opens.items[:s.opens.count] {
+		ini.put(&w, "open", open_text(o.ending[:]), open_text(o.app[:])) or_return
+	}
 	ini.put(&w, "lock", "passphrase", string(s.lock.passphrase[:s.lock.count])) or_return
 	return w.count, .None
 }
 
 // What the file has, or as without one if it is not there.
-load :: proc "contextless" (file: ^ipc.Files) -> (s: Settings, error: ipc.Fs_Error) {
+load :: proc "contextless" (file: ^ipc.Files, path := "") -> (s: Settings, error: ipc.Fs_Error) {
 	@(static) text: [ini.BYTES_MOST]u8
 	count := 0
-	if error = ipc.fs_call(file, .Open); error == .None {
+	if error = ipc.fs_call(file, .Open, path); error == .None {
 		count, error = ipc.fs_load(file, text[:])
 	}
 	return read(string(text[:count])), .None if error == .Not_Found else error
@@ -198,12 +273,12 @@ load :: proc "contextless" (file: ^ipc.Files) -> (s: Settings, error: ipc.Fs_Err
 Puts a new file in place of the old one, all of it or nothing. Several programs write it, each only its `part`: what the
 others have written meanwhile is read again, and nobody can write it between that and the end.
 */
-save :: proc "contextless" (file: ^ipc.Files, s: ^Settings, part: enum {Desktop, Capture, Browse, Guide}) -> ipc.Fs_Error {
-	ipc.fs_call(file, .Create) or_return
-	there, error := load(file)
+save :: proc "contextless" (file: ^ipc.Files, s: ^Settings, part: enum {Desktop, Capture, Browse, Guide, Opens}, path := "") -> ipc.Fs_Error {
+	ipc.fs_call(file, .Create, path) or_return
+	there, error := load(file, path)
 	if error == .None {
 		switch part {
-		case .Desktop: s.capture, s.bookmarks_bar, s.guide, s.lock = there.capture, there.bookmarks_bar, there.guide, there.lock
+		case .Desktop: s.capture, s.bookmarks_bar, s.guide, s.lock, s.opens = there.capture, there.bookmarks_bar, there.guide, there.lock, there.opens
 		case .Capture:
 			there.capture = s.capture
 			s^ = there
@@ -212,6 +287,9 @@ save :: proc "contextless" (file: ^ipc.Files, s: ^Settings, part: enum {Desktop,
 			s^ = there
 		case .Guide:
 			there.guide = s.guide
+			s^ = there
+		case .Opens:
+			there.opens = s.opens
 			s^ = there
 		}
 		count, wrong := write(s, file.channel.data.bytes[:])

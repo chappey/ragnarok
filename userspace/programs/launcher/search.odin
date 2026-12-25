@@ -89,6 +89,7 @@ home :: proc "contextless" () -> ^app.Folder {
 
 files_begin :: proc "contextless" () {
 	if g_files.hits == nil && home() != nil {
+		opener.choices_read(&home().files)
 		g_files.hits = ([^]Hit)(ipc.memory_new(HITS_MOST * size_of(Hit)))[:HITS_MOST]
 		g_paths = ipc.memory_new(PATHS_BYTES)[:PATHS_BYTES]
 		walk.begin(&g_walk, &home().files, "", ipc.memory_new(WALK_BYTES)[:WALK_BYTES])

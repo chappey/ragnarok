@@ -70,6 +70,7 @@ view_draw :: proc "contextless" () {
 	case .Desktop:    desktop_draw(c, &area)
 	case .Audio:      audio_draw(c, &area)
 	case .Input:      input_draw(c, &area)
+	case .Files:      files_draw(c, &area)
 	case .Capture:    capture_rows_draw(c, &area)
 	case .Browse:     browse_draw(c, &area)
 	case .Guide:      guide_draw(c, &area)
@@ -242,6 +243,33 @@ capture_rows_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	flag_draw(c, area, .Countdown, "Countdown", &o.countdown)
 	note_draw(c, area, "record takes these when it is opened next")
 	capture_draw(c, area)
+}
+
+files_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
+	opens := &g_settings.opens
+	g_opens.count = opens.count
+	if opens.count == 0 {
+		note_draw(c, area, "Every file opens with its usual app")
+		note_draw(c, area, "o in files chooses another one")
+		return
+	}
+	row_draw(c, area, .Opens, "Opens with", alone = true)
+	foot := draw.split_bottom(area, row_height(c))
+	draw.split_bottom(area, theme.GAP_OUT)
+	rows, click := ui.list(c, area^, &g_opens)
+	for place, i in ui.list_row(&rows) {
+		row, o := place, &opens.items[i]
+		ending: ui.Phrase
+		ui.phrase_add(&ending, ".", settings.open_text(o.ending[:]))
+		ui.label(c, draw.split_left(&row, ui.columns(c, 14)), ui.phrase_text(&ending), theme.FG_HI if i == g_opens.picked else theme.FG)
+		ui.label(c, row, settings.open_text(o.app[:]), theme.ACCENT)
+	}
+	if click != .None {
+		g_row = .Opens
+	}
+	if button_draw(c, &foot, "Forget it (Enter)") {
+		open_forget(g_opens.picked)
+	}
 }
 
 browse_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
