@@ -455,6 +455,13 @@ command_disks :: proc "contextless" (_: []string) {
 		out_puts(" MiB in blocks of ")
 		out_u64(u64(d.block_size))
 		out_putc('\n')
+		@(static) text: [machine.HEALTH_BYTES]u8
+		if health := machine.disk_health(d.health, text[:]); health != "" {
+			out_puts("      ", health, "\n")
+		}
+		if advice := ipc.disk_advice(d.health); advice != .None {
+			out_puts("      Warning: ", ipc.disk_advice_text(advice), "\n")
+		}
 	}
 }
 

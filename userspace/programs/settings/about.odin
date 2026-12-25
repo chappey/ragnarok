@@ -3,6 +3,7 @@ package settings
 import "lib:app"
 import "lib:draw"
 import "lib:ipc"
+import "lib:machine"
 import "lib:sys"
 import "lib:theme"
 import "lib:ui"
@@ -85,6 +86,23 @@ facts_find :: proc "contextless" () {
 		ui.phrase_number(&text, t.pages_all / PAGES_PER_MIB)
 		ui.phrase_add(&text, " MiB used")
 		fact("Memory", ui.phrase_text(&text))
+		title("Disks")
+		for &d, i in t.disks {
+			if d.block_size == 0 {
+				continue
+			}
+			name: ui.Phrase
+			ui.phrase_add(&name, ipc.name_text(&d.name), " ")
+			ui.phrase_number(&name, u64(i))
+			count(ui.phrase_text(&name), d.blocks * u64(d.block_size) >> 20, " MiB")
+			health: [machine.HEALTH_BYTES]u8
+			if text := machine.disk_health(d.health, health[:]); text != "" {
+				fact("", text)
+			}
+			if advice := ipc.disk_advice(d.health); advice != .None {
+				fact("", ipc.disk_advice_text(advice))
+			}
+		}
 		title("Volumes")
 		for &p, i in t.partitions {
 			if p.block_size == 0 {

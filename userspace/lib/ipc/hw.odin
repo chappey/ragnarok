@@ -405,8 +405,71 @@ Disk_Info :: struct {
 	name:       Name,
 	block_size: u32, // 0: none
 	blocks:     u64,
+	health:     Disk_Health,
 }
 
+// What the disk tells about itself, over its whole life. Drivers 8.9
+Disk_Health :: struct {
+	is_known:           b32, // or else it cannot be asked
+	warnings:           Disk_Warnings,
+	degrees:            u32, // Celsius; 0: it does not say
+	spare, spare_least: u32, // percent of the blocks that stand in for bad ones, and where that is too little
+	used:               u32, // percent of the wear that its maker reckons with; may be more than 100
+	written:            u64, // bytes
+	hours:              u64,
+	power_cuts:         u64, // it lost its power without having been told
+	errors:             u64, // times that it could not give back what was written
+}
+
+// NVMe Base 2.4, 5.2.13.1.3 (Critical Warning)
+Disk_Warning :: enum u32 {
+	Spare,
+	Temperature,
+	Unreliable,
+	Read_Only,
+	Cache,
+}
+
+Disk_Warnings :: bit_set[Disk_Warning; u32]
+
+// The one thing about a disk that somebody should know most, the worst last.
+Disk_Advice :: enum u32 {
+	None,
+	Temperature,
+	Cache,
+	Worn,
+	Spare,
+	Unreliable,
+	Read_Only,
+}
+
+WORN_PERCENT :: 90 // our choice: so that there is time to get another one
+
+disk_advice :: proc "contextless" (h: Disk_Health) -> Disk_Advice {
+	switch {
+	case !h.is_known:                return .None
+	case .Read_Only in h.warnings:   return .Read_Only
+	case .Unreliable in h.warnings:  return .Unreliable
+	case .Spare in h.warnings:       return .Spare
+	case h.used >= WORN_PERCENT:     return .Worn
+	case .Cache in h.warnings:       return .Cache
+	case .Temperature in h.warnings: return .Temperature
+	}
+	return .None
+}
+
+disk_advice_text :: proc "contextless" (advice: Disk_Advice) -> string {
+	switch advice {
+	case .None:
+	case .Temperature: return "too hot or too cold"
+	case .Cache:       return "a power cut may lose what was just written"
+	case .Worn:        return "nearly worn out, replace it soon"
+	case .Spare:       return "few good blocks left, copy its files now"
+	case .Unreliable:  return "failing, copy its files now"
+	case .Read_Only:   return "takes no more writes, copy its files now"
+	}
+	return ""
+}
 // Why a partition is never written, whatever its type is. Drivers 5.6
 Partition_Doubt :: enum u32 {
 	None,

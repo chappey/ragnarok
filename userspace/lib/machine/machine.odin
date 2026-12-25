@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 /*
 Says what hardware there is and what drives it, as text, for whoever has to find out why something does not work.
 The caller owns the memory; what does not fit is left out. Services 72
@@ -70,6 +71,13 @@ report :: proc "contextless" (m: ^ipc.Telemetry, into: []u8) -> string {
 			continue
 		}
 		line(&t, "  %i  %s, %i MiB\n", i, ipc.name_text(&d.name), d.blocks / 1024 * u64(d.block_size) / 1024)
+		text: [HEALTH_BYTES]u8
+		if health := disk_health(d.health, text[:]); health != "" {
+			line(&t, "     %s\n", health)
+		}
+		if advice := ipc.disk_advice(d.health); advice != .None {
+			line(&t, "     Warning: %s\n", ipc.disk_advice_text(advice))
+		}
 		for &p, number in m.partitions {
 			if p.block_size != 0 && int(p.disk) == i {
 				line(&t, "     %i:/  %i MiB, %s%s%s\n", number, p.blocks / 1024 * u64(p.block_size) / 1024, "can be written" if p.writable else "only read",
@@ -84,6 +92,27 @@ report :: proc "contextless" (m: ^ipc.Telemetry, into: []u8) -> string {
 			line(&t, "  codec %x:%x, pin %i  %s%s\n", u16(p.codec >> 16), u16(p.codec), p.node, pin_name(p.config), ", in use" if p.plays else "")
 		}
 	}
+	return string(t.into[:t.count])
+}
+
+HEALTH_BYTES :: 160 // enough for all that disk_health says
+
+// How a disk is, in one line without its end. Empty if it does not tell.
+disk_health :: proc "contextless" (h: ipc.Disk_Health, into: []u8) -> string {
+	if !h.is_known {
+		return ""
+	}
+	t := Text{into = into}
+	line(&t, "%i%% worn, %i errors, ", h.used, h.errors)
+	if h.spare != 0 || h.spare_least != 0 {
+		line(&t, "%i%% spare, ", h.spare)
+	}
+	if h.degrees != 0 {
+		line(&t, "%i C, ", h.degrees)
+	}
+	in_gb := h.written >= 10_000_000_000
+	line(&t, "%i hours, %i %s written, %i power cuts", h.hours, h.written / (1_000_000_000 if in_gb else 1_000_000),
+	     "GB" if in_gb else "MB", h.power_cuts)
 	return string(t.into[:t.count])
 }
 

@@ -44,6 +44,11 @@ Ctrl :: struct {
 	stop_ms:     u64, // what a normal shutdown may take
 	lost:        bool, // it is out of use for good
 	resets:      int, // since a command last succeeded
+	// Covered by recovery too. Drivers 8.9
+	health:       Health,
+	health_page:  u64, // where the controller writes it
+	health_us:    u64, // when it was asked last
+	health_asked: bool, // and has not answered yet
 }
 
 @(private)
@@ -301,6 +306,9 @@ ctrl_start :: proc "contextless" (c: ^Ctrl, dev: ^pci.Device) -> bool {
 	if !ctrl_enable(c) || !ctrl_identify(c) || !pairs_create(c, table, cores[:want], depth) {
 		return false
 	}
+	c.health_page, c.health_us = pci.dma_push(dev, 1), arch.tsc_us()
+	_, healthy := admin_run(c, health_command(c))
+	health_take(c, healthy)
 	log.line("INFO", "NVMe: queue pairs=", u64(len(c.pairs)), " entries=", u64(depth), " bytes a command=", c.blocks_most * u64(c.block_size))
 	return true
 }

@@ -80,6 +80,7 @@ ctrl_restart :: proc "contextless" (c: ^Ctrl) -> bool {
 	c.restarting = true
 	defer c.restarting = false
 	queue_reset(&c.admin)
+	c.health_asked = false
 	ctrl_enable(c) or_return
 	if pairs_request(c) < len(c.pairs) {
 		return false

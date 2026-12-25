@@ -8,6 +8,7 @@ import "kernel:hda"
 import "kernel:interrupt"
 import "kernel:log"
 import "kernel:memory"
+import "kernel:nvme"
 import "kernel:pci"
 import "kernel:task"
 import "kernel:thread"
@@ -120,7 +121,21 @@ telemetry_fill :: proc "contextless" () {
 	}
 	for &row, i in t.disks {
 		_, d, _ := block.disk_at(u64(i))
-		row = {name_of(d.name), d.block_size, d.total_blocks}
+		row = {name = name_of(d.name), block_size = d.block_size, blocks = d.total_blocks}
+		if h, ours := nvme.health(d.driver_data); ours && h.is_known {
+			row.health = {
+				is_known    = true,
+				warnings    = transmute(ipc.Disk_Warnings)u32(h.warnings),
+				degrees     = h.degrees,
+				spare       = h.spare,
+				spare_least = h.spare_least,
+				used        = h.used,
+				written     = h.written,
+				hours       = h.hours,
+				power_cuts  = h.power_cuts,
+				errors      = h.errors,
+			}
+		}
 	}
 	for &row, i in t.partitions {
 		now: ipc.Partition_Info // whole before it is there: init takes an empty row for a disk that was pulled out
