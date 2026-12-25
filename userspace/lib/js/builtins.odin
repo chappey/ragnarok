@@ -136,6 +136,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	number_setup(vm) or_return
 	map_setup(vm) or_return
 	generator_setup(vm) or_return
+	async_setup(vm) or_return
 	promise_setup(vm) or_return
 	date_setup(vm) or_return
 	json_setup(vm) or_return
@@ -719,8 +720,12 @@ FUNCTION_METHODS := [?]Method {
 @(private)
 function_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	b := builder(vm)
-	is_generator := vm.callee.data[0] == TRUE
-	put_text(&b, "(function* anonymous(" if is_generator else "(function anonymous(")
+	traits: bit_set[Code_Flag; u16] // of those that only have a constructor of their own
+	if data := vm.callee.data[0]; data != UNDEFINED {
+		traits = transmute(bit_set[Code_Flag; u16])u16(as_int(data))
+	}
+	put_text(&b, "(async function" if .Async in traits else "(function")
+	put_text(&b, "* anonymous(" if .Generator in traits else " anonymous(")
 	for a, i in args {
 		s := to_string(vm, a) or_return
 		if i == len(args) - 1 {

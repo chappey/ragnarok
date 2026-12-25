@@ -4,7 +4,7 @@ package js
 From tokens to a tree: ES2020, 12 to 15. A pattern looks like a literal until what follows is `=` or `=>`, so it is read
 as one and then turned into a pattern, which the specification calls a cover grammar.
 
-Left out, with a SyntaxError that says so: async functions, modules, `with`, and tagged templates.
+Left out, with a SyntaxError that says so: async generators, modules, `with`, and tagged templates.
 */
 
 Node_Kind :: enum u8 {
@@ -20,6 +20,7 @@ Node_Kind :: enum u8 {
 	Function, // value: its name, a: parameters, b: statements or an expression, c: the names of its variables
 	Class, // value: its name, a: what it extends, b: the constructor, c: Property, d: Class_Private or nil
 	Class_Private, // a, b: a Function for each object and one for the class itself, or nil, c: a Name for each private one
+	Await, // a
 	Yield, Yield_All, // a: or nil
 	Unary, // token, a
 	Update, // token, a. Prefix: ++a
@@ -112,7 +113,8 @@ Parser :: struct {
 	functions:   int, // so many were read
 	cover:       bool, // there was a {a = 1}, which has to become a pattern
 	in_method:   bool, // so there is a `super`
-	stops:       int, // how many `yield` were in this function up to here
+	stops:       int, // how many `yield` and `await` were in this function up to here
+	awaits:      int, // how often `await` was a name in this function up to here
 }
 
 @(private)
@@ -258,8 +260,11 @@ is_use_strict :: proc "contextless" (p: ^Parser) -> bool {
 is_name :: proc "contextless" (p: ^Parser) -> bool {
 	#partial switch p.token {
 	case .Name:        return true
-	case .Let, .Await: return !p.strict
+	case .Let:         return !p.strict
 	case .Yield:       return !p.strict && .Generator not_in p.function.traits
+	case .Await: // which only modules reserve
+		p.awaits += 1
+		return .Async not_in p.function.traits
 	}
 	return false
 }
@@ -306,7 +311,7 @@ block_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 // B.3.3: outside of strict mode a function in a block is a variable of the whole function too.
 @(private="file")
 hoist :: proc "contextless" (p: ^Parser, node: ^Node) {
-	if p.strict || node.kind != .Function || .Statement not_in node.flags || .Generator in node.traits || p.failed {
+	if p.strict || node.kind != .Function || .Statement not_in node.flags || node.traits & {.Generator, .Async} != {} || p.failed {
 		return
 	}
 	node.flags += {.Hoisted}
@@ -328,11 +333,11 @@ branch_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		unexpected(p)
 	}
 	node := statement_parse(p)
+	if node.kind == .Function && node.traits & {.Generator, .Async} != {} {
+		lexer_fail(p, "Generators and async functions can only be declared at top level or in a block")
+	}
 	if !is_function {
 		return node
-	}
-	if .Generator in node.traits {
-		lexer_fail(p, "Generators can only be declared at top level or in a block")
 	}
 	hoist(p, node)
 	block := node_new(p, .Block)
@@ -367,7 +372,7 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 		semicolon(p)
 		return node
 	case .Function:
-		node := function_parse(p, true)
+		node := function_parse(p, true, {})
 		node.flags += {.Statement}
 		return node
 	case .Class:
@@ -467,18 +472,26 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 		lexer_fail(p, "'with' is not supported")
 	case .Import, .Export:
 		lexer_fail(p, "Modules are not supported")
-	case .Name:
-		if name_is(p, .Async) {
-			if ahead := ahead_is(p); ahead.token == .Function && !ahead.newline {
-				lexer_fail(p, "Async functions are not supported")
-			}
+	case .Name, .Await, .Yield:
+		ahead := ahead_is(p)
+		if name_is(p, .Async) && ahead.token == .Function && !ahead.newline {
+			next(p)
+			node := function_parse(p, true, {.Async})
+			node.flags += {.Statement}
+			return node
 		}
-		if ahead := ahead_is(p); ahead.token == .Colon {
+		if ahead.token == .Colon {
+			if !is_name(p) {
+				unexpected(p)
+			}
 			node := node_new(p, .Labelled)
 			node.value = p.value
 			next(p)
 			next(p)
 			node.a = statement_parse(p)
+			if node.a.kind == .Function && node.a.traits & {.Generator, .Async} != {} {
+				lexer_fail(p, "Generators and async functions can not have a label")
+			}
 			return node
 		}
 	}
@@ -587,8 +600,8 @@ for_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	p.no_in = false
 	if p.token == .In || name_is(p, .Of) {
 		node.kind = .For_In if p.token == .In else .For_Of
-		if node.a == nil {
-			unexpected(p)
+		if node.a == nil || node.kind == .For_Of && node.a.kind == .Name && node.a.value == p.vm.names[.Async] && .Parens not_in node.a.flags {
+			unexpected(p) // `for (async of` would be the start of an arrow function: https://262.ecma-international.org/12.0/#sec-for-in-and-for-of-statements
 		} else if node.a.kind == .Declare {
 			if d := node.a.a; d == nil || d.next != nil || d.b != nil {
 				lexer_fail(p, "Invalid left-hand side in for-loop")
@@ -682,7 +695,7 @@ params_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 @(private="file")
 stops_check :: proc "contextless" (p: ^Parser, stops: int) {
 	if p.stops != stops {
-		lexer_fail(p, "Yield expression not allowed in formal parameter")
+		lexer_fail(p, "Yield and await expressions are not allowed in formal parameters")
 	}
 }
 
@@ -691,12 +704,12 @@ Outside :: struct {
 	function:             ^Node,
 	strict, no_in, cover: bool,
 	in_method:            bool,
-	stops:                int,
+	stops, awaits:        int,
 }
 
 @(private="file")
 function_begin :: proc "contextless" (p: ^Parser, node: ^Node) -> Outside {
-	outside := Outside{p.function, p.strict, p.no_in, p.cover, p.in_method, p.stops}
+	outside := Outside{p.function, p.strict, p.no_in, p.cover, p.in_method, p.stops, p.awaits}
 	if .Arrow not_in node.traits {
 		p.in_method = .Method in node.traits
 	}
@@ -713,7 +726,7 @@ function_end :: proc "contextless" (p: ^Parser, outside: Outside) {
 	}
 	params_check(p, p.function)
 	p.function, p.strict, p.no_in, p.cover = outside.function, outside.strict, outside.no_in, outside.cover
-	p.in_method, p.stops = outside.in_method, outside.stops
+	p.in_method, p.stops, p.awaits = outside.in_method, outside.stops, outside.awaits
 }
 
 // 14.1.2 and 14.2.1: two of the same name are for old functions only.
@@ -763,15 +776,19 @@ function_rest_parse :: proc "contextless" (p: ^Parser, node: ^Node) {
 }
 
 @(private="file")
-function_parse :: proc "contextless" (p: ^Parser, is_statement: bool) -> ^Node {
+function_parse :: proc "contextless" (p: ^Parser, is_statement: bool, traits: bit_set[Code_Flag; u16]) -> ^Node {
 	node := node_new(p, .Function)
+	node.traits = traits
 	next(p)
 	if take(p, .Multiply) {
-		node.traits = {.Generator}
+		if .Async in traits {
+			lexer_fail(p, "Async generators are not supported")
+		}
+		node.traits += {.Generator}
 	}
 	// The name of a declaration belongs to what is around it, and that of an expression to the function itself.
-	is_free := !is_statement && !p.strict && p.token == .Yield
-	if is_free && .Generator in node.traits {
+	is_free := !is_statement && (!p.strict && p.token == .Yield || p.token == .Await)
+	if is_free && (.Generator if p.token == .Yield else .Async) in node.traits {
 		unexpected(p)
 	}
 	if is_free || is_name(p) {
@@ -792,9 +809,9 @@ method_parse :: proc "contextless" (p: ^Parser, traits: bit_set[Code_Flag; u16])
 
 // From the arrow on
 @(private="file")
-arrow_parse :: proc "contextless" (p: ^Parser, params: ^Node) -> ^Node {
+arrow_parse :: proc "contextless" (p: ^Parser, params: ^Node, traits: bit_set[Code_Flag; u16] = {}) -> ^Node {
 	node := node_new(p, .Function)
-	node.traits = {.Arrow}
+	node.traits = traits + {.Arrow}
 	node.a = params
 	no_in := p.no_in
 	outside := function_begin(p, node)
@@ -1018,7 +1035,11 @@ static_block_parse :: proc "contextless" (p: ^Parser, f: ^Class_Fields) {
 	block.traits, block.flags = {.Arrow}, {.Static_Block}
 	around := function_begin(p, block)
 	next(p)
+	awaits := p.awaits
 	block.b = body_parse(p, .Close_Brace)
+	if p.awaits != awaits {
+		lexer_fail(p, "'await' is not allowed in a static initialization block")
+	}
 	function_end(p, around)
 	function_end(p, outside)
 	arguments_check(p, f.functions[1])
@@ -1070,7 +1091,7 @@ default_constructor :: proc "contextless" (p: ^Parser, is_derived: bool) -> ^Nod
 	return node
 }
 
-// `get`, `set` or `*` in front of a name, unless it is the name
+// `get`, `set`, `async` or `*` in front of a name, unless it is the name
 @(private="file")
 accessor_read :: proc "contextless" (p: ^Parser, member: ^Node) -> (traits: bit_set[Code_Flag; u16]) {
 	if take(p, .Multiply) {
@@ -1084,10 +1105,15 @@ accessor_read :: proc "contextless" (p: ^Parser, member: ^Node) -> (traits: bit_
 		return
 	}
 	#partial switch ahead.token {
-	case .Open_Paren, .Comma, .Colon, .Close_Brace, .Assign, .Semicolon, .Multiply:
+	case .Open_Paren, .Comma, .Colon, .Close_Brace, .Assign, .Semicolon:
+	case .Multiply:
+		if name_is(p, .Async) {
+			lexer_fail(p, "Async generators are not supported")
+		}
 	case:
 		if name_is(p, .Async) {
-			lexer_fail(p, "Async functions are not supported")
+			next(p)
+			return {.Async}
 		}
 		member.flags += {.Getter if name_is(p, .Get) else .Setter}
 		next(p)
@@ -1239,6 +1265,9 @@ pattern_from :: proc "contextless" (p: ^Parser, node: ^Node, declares: bool) -> 
 		}
 	case .Default, .Rest:
 		node.a = pattern_from(p, node.a, declares)
+		if node.kind == .Rest && node.a.kind == .Default {
+			break
+		}
 		return node
 	case .Array, .Array_Pattern:
 		if .Parens in node.flags {
@@ -1334,7 +1363,7 @@ binary_parse :: proc "contextless" (p: ^Parser, least: int) -> ^Node {
 		}
 		node := node_new(p, .Logical if p.token >= .And else .Binary)
 		node.token = p.token
-		if node.token == .Power && left.kind == .Unary && .Parens not_in left.flags {
+		if node.token == .Power && (left.kind == .Unary || left.kind == .Await) && .Parens not_in left.flags {
 			lexer_fail(p, "Unary operator used immediately before exponentiation expression")
 		}
 		next(p)
@@ -1353,9 +1382,12 @@ binary_parse :: proc "contextless" (p: ^Parser, least: int) -> ^Node {
 
 @(private="file")
 unary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
+	is_operator := false
 	#partial switch p.token {
-	case .Not, .Bit_Not, .Add, .Subtract, .Typeof, .Void, .Delete, .Plus_Plus, .Minus_Minus:
-	case:
+	case .Not, .Bit_Not, .Add, .Subtract, .Typeof, .Void, .Delete, .Plus_Plus, .Minus_Minus: is_operator = true
+	case .Await: is_operator = .Async in p.function.traits
+	}
+	if !is_operator {
 		node := postfix_parse(p, primary_parse(p))
 		if (p.token == .Plus_Plus || p.token == .Minus_Minus) && !p.newline && !is_arrow(node) {
 			update := node_new(p, .Update)
@@ -1370,6 +1402,16 @@ unary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	}
 	if !nested(p) {
 		return node_new(p, .Null)
+	}
+	if p.token == .Await {
+		node := node_new(p, .Await)
+		if p.escaped {
+			unexpected(p)
+		}
+		next(p)
+		p.stops += 1
+		node.a = unary_parse(p)
+		return node
 	}
 	node := node_new(p, .Unary)
 	node.token = p.token
@@ -1436,8 +1478,22 @@ postfix_parse :: proc "contextless" (p: ^Parser, first: ^Node) -> ^Node {
 		link: ^Node
 		#partial switch p.token {
 		case .Open_Paren:
+			// The parameters of an async arrow function look like arguments until the arrow comes.
+			may_be_params := node == first && node.kind == .Name && node.value == p.vm.names[.Async] && .Parens not_in node.flags && !p.newline && !is_optional
+			cover, stops, awaits := p.cover, p.stops, p.awaits
 			link = node_new(p, .Call)
 			link.b = arguments_parse(p)
+			if may_be_params && p.token == .Arrow && !p.newline {
+				params := node_new(p, .Array)
+				params.a = link.b
+				params = pattern_from(p, params, true)
+				stops_check(p, stops)
+				if p.awaits != awaits {
+					lexer_fail(p, "'await' is not allowed in the parameters of an async function")
+				}
+				p.cover = cover
+				return arrow_parse(p, params.a, {.Async})
+			}
 		case .Open_Bracket:
 			link = index_parse(p)
 		case .Dot:
@@ -1555,9 +1611,24 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		if !is_name(p) {
 			unexpected(p)
 		}
-		if name_is(p, .Async) {
-			if ahead := ahead_is(p); !ahead.newline && (ahead.token == .Function || ahead.token == .Name) {
-				lexer_fail(p, "Async functions are not supported")
+		if p.token == .Name && p.value == p.vm.names[.Async] {
+			ahead := ahead_is(p)
+			if p.escaped {
+				node.flags += {.Parens} // so it is only a name
+			} else if !ahead.newline && ahead.token == .Function {
+				next(p)
+				return function_parse(p, false, {.Async})
+			} else if !ahead.newline && (ahead.token == .Name || ahead.token >= .Break) {
+				next(&ahead)
+				if ahead.token == .Arrow && !ahead.newline { // async x => ...
+					next(p)
+					node.kind, node.value = .Name, p.value
+					if p.token == .Await || !is_name(p) {
+						unexpected(p)
+					}
+					next(p)
+					return arrow_parse(p, node, {.Async})
+				}
 			}
 		}
 		node.kind = .Name
@@ -1591,7 +1662,7 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 			node.b.value = string_value(s)
 		}
 	case .Function:
-		return function_parse(p, false)
+		return function_parse(p, false, {})
 	case .Class:
 		return class_parse(p)
 	case .New:
@@ -1669,11 +1740,15 @@ property_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	}
 	member := node_new(p, .Property)
 	traits := accessor_read(p, member)
+	awaits := p.awaits
 	may_be_short := is_name(p) && traits == {}
 	if p.token == .Private_Name {
 		unexpected(p)
 	}
 	member.a = key_parse(p, member)
+	if p.token == .Colon || p.token == .Open_Paren {
+		p.awaits = awaits // It was no name of a variable.
+	}
 	if member.flags & {.Getter, .Setter} != {} {
 		member.b = method_parse(p, {})
 		return member

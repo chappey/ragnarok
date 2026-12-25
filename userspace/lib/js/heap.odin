@@ -289,8 +289,9 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		mark_block(vm, p.reactions)
 	case .Iterator:
 		mark(vm, (^Iterator)(h).target)
-	case .Generator:
+	case .Generator, .Coroutine:
 		c := (^Coroutine)(h)
+		mark_block(vm, c.waiting)
 		mark_block(vm, c.function)
 		mark_values(vm, c.values, c.count)
 		for cell := c.cells; cell != nil; cell = cell.next {

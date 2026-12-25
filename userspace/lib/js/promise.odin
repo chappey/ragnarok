@@ -29,11 +29,12 @@ JOB_VALUES :: 4
 
 @(private)
 promise_setup :: proc "contextless" (vm: ^VM) -> bool {
-	class_add(vm, "Promise", promise_make, 1, .Promise, PROMISE_METHODS[:], PROMISE_STATICS[:]) or_return
+	class := class_add(vm, "Promise", promise_make, 1, .Promise, PROMISE_METHODS[:], PROMISE_STATICS[:]) or_return
+	vm.names[.Promise_Class] = object_value(class)
 	return tag_add(vm, vm.protos[.Promise], "Promise")
 }
 
-@(private="file")
+@(private)
 promise_new :: proc "contextless" (vm: ^VM, proto: ^Object = nil) -> ^Promise {
 	return object_new(vm, Promise, .Promise, proto if proto != nil else vm.protos[.Promise])
 }
@@ -153,17 +154,24 @@ then_add :: proc "contextless" (vm: ^VM, p: ^Promise, on_fulfilled, on_rejected:
 	(derived != nil) or_return
 	fulfilled := on_fulfilled if is_callable(on_fulfilled) else UNDEFINED
 	rejected := on_rejected if is_callable(on_rejected) else UNDEFINED
+	return derived, promise_wait(vm, p, fulfilled, rejected, derived)
+}
+
+// What happens once it is decided: one of the functions is called, or none if that is undefined, and `derived` gets the
+// result. A Coroutine in place of that goes on instead.
+@(private)
+promise_wait :: proc "contextless" (vm: ^VM, p: ^Promise, fulfilled, rejected: Value, derived: ^Object) -> bool {
 	switch p.state {
 	case .Pending:
 		if p.reactions == nil {
 			p.reactions = array_new(vm)
 			(p.reactions != nil) or_return
 		}
-		array_push_all(vm, p.reactions, fulfilled, rejected, object_value(derived)) or_return
-	case .Fulfilled: job_add(vm, .Fulfilled, fulfilled, p.value, object_value(derived)) or_return
-	case .Rejected:  job_add(vm, .Rejected, rejected, p.value, object_value(derived)) or_return
+		return array_push_all(vm, p.reactions, fulfilled, rejected, object_value(derived))
+	case .Fulfilled: return job_add(vm, .Fulfilled, fulfilled, p.value, object_value(derived))
+	case .Rejected:  return job_add(vm, .Rejected, rejected, p.value, object_value(derived))
 	}
-	return derived, true
+	return false
 }
 
 @(private="file")
@@ -215,11 +223,14 @@ same_again :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	return v, vm.callee.data[1] != TRUE || throw(vm, v)
 }
 
-// 25.6.4.6.1
-@(private="file")
-promise_from :: proc "contextless" (vm: ^VM, v: Value) -> (p: ^Promise, ok: bool) {
+// https://262.ecma-international.org/11.0/#sec-promise-resolve, where a class made from Promise gets its own back as well
+@(private)
+promise_from :: proc "contextless" (vm: ^VM, v: Value, class := UNDEFINED) -> (p: ^Promise, ok: bool) {
 	if known, is_one := as_promise(v); is_one {
-		return known, true
+		constructor := get_name(vm, v, .Constructor) or_return
+		if constructor == vm.names[.Promise_Class] || class != UNDEFINED && constructor == class {
+			return known, true
+		}
 	}
 	p = promise_new(vm)
 	(p != nil) or_return
@@ -228,7 +239,7 @@ promise_from :: proc "contextless" (vm: ^VM, v: Value) -> (p: ^Promise, ok: bool
 
 @(private="file")
 promise_resolve_static :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	p := promise_from(vm, arg(args, 0)) or_return
+	p := promise_from(vm, arg(args, 0), this) or_return
 	return object_value(p), true
 }
 
@@ -404,7 +415,10 @@ job_run :: proc "contextless" (vm: ^VM, job: Job, a, b, c: Value) -> bool {
 		}
 		return true
 	}
-	derived, _ := as_promise(c)
+	derived, is_promise := as_promise(c)
+	if !is_promise {
+		return async_resume(vm, (^Coroutine)(as_object(c)), job == .Fulfilled, b)
+	}
 	if a == UNDEFINED { // nothing was said for this case, so it goes on to the next one
 		if job == .Rejected {
 			return settle(vm, derived, .Rejected, b)

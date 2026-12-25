@@ -87,6 +87,7 @@ Op :: enum u8 {
 	Inner_Call, // slot, and a word: where to return if the iterator cannot. value -> what the iterator says to it
 	Inner_Result, // slot, and two words: where it goes on when the iterator is done, and where it returns. object -> object or value
 	Finish, // Return, but for these
+	Await, // value -> value. A Throw is behind it, for the case that it has to throw that
 }
 
 // What an Op does to the number of operands. Those with 100 differ, and say it themselves.
@@ -115,7 +116,7 @@ EFFECT := [Op]i8 {
 	.Jump_If_False_Keep ..= .Jump_If_Defined_Keep = -1, .Jump_If_Value = 0,
 	.Iter_Open = -1, .Iter_Next = 1, .Iter_Step = 1, .Iter_Rest = 1, .Iter_Close = 0, .Iter_Abandon = 0,
 	.For_In_Open = -1, .For_In_Next = 1, .Throw = -1, .Rethrow = -1,
-	.Start_Generator = 0, .Yield = 0, .Yield_Inner = 0, .Inner_Call = 0, .Inner_Result = 0, .Finish = -1,
+	.Start_Generator = 0, .Yield = 0, .Yield_Inner = 0, .Inner_Call = 0, .Inner_Result = 0, .Finish = -1, .Await = 0,
 }
 
 @(private)
@@ -402,7 +403,7 @@ exit_add :: proc "contextless" (u: ^Unit, exit: Exit) -> int {
 
 @(private="file")
 return_emit :: proc "contextless" (u: ^Unit) {
-	emit(u, .Finish if .Generator in u.node.traits else .Return)
+	emit(u, .Finish if u.node.traits & {.Generator, .Async} != {} else .Return)
 }
 
 // Leads out of all statements up to the target, or out of the function if that is nil. Then the value that is returned
@@ -1550,6 +1551,10 @@ expression :: proc "contextless" (u: ^Unit, n: ^Node, name := UNDEFINED) {
 		call_emit(u, n.b, .New, .New_Spread)
 	case .Super_Call:
 		super_call(u, n)
+	case .Await:
+		expression(u, n.a)
+		line_set(u, n.line)
+		await_emit(u)
 	case .Yield, .Yield_All:
 		yield_emit(u, n)
 	case .Private_Name:
@@ -1613,6 +1618,13 @@ yield_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	word_land(u, done + 1)
 	yield_return(u)
 	word_land(u, done)
+}
+
+@(private="file")
+await_emit :: proc "contextless" (u: ^Unit) {
+	emit(u, .Await)
+	emit(u, .Throw)
+	grow(u, 1)
 }
 
 @(private="file")

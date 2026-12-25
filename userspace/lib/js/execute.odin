@@ -226,9 +226,9 @@ closure_new :: proc "contextless" (vm: ^VM, code: ^Code, frame: ^Frame) -> ^Func
 	}
 	f.name, f.arity = code.name, code.arity
 	f.is_class = .Class in code.traits
-	f.is_maker = code.traits & {.Arrow, .Method, .Generator} == {}
-	if .Generator in code.traits {
-		f.proto = vm.protos[.Generator_Function]
+	f.is_maker = code.traits & {.Arrow, .Method, .Generator, .Async} == {}
+	if code.traits & {.Generator, .Async} != {} {
+		f.proto = vm.protos[.Generator_Function if .Generator in code.traits else .Async_Function]
 	}
 	if frame != nil && .Arrow in code.traits {
 		f.home = frame.function.home
@@ -300,7 +300,8 @@ line_of :: proc "contextless" (code: ^Code, pc: int) -> (line: u32) {
 	return
 }
 
-// Finds what catches the error in the frames from `first` on, and leaves those that do not. 13.15
+// Finds what catches the error in the frames from `first` on, and leaves those that do not. 13.15. An async function catches
+// all: it returns then.
 @(private="file")
 unwind :: proc "contextless" (vm: ^VM, first: int) -> bool {
 	for vm.frame_count >= first {
@@ -326,7 +327,12 @@ unwind :: proc "contextless" (vm: ^VM, first: int) -> bool {
 		}
 		cells_close(vm, frame.base - 1)
 		vm.frame_count -= 1
-		if .Generator in code.traits {
+		if code.traits & {.Generator, .Async} != {} {
+			if result, ok := async_catch(vm, frame); ok {
+				vm.top = frame.base - 1
+				vm.stack[vm.top - 1] = result
+				return true
+			}
 			coroutine_end(vm, frame, vm.frame_count < first)
 		}
 		vm.top = frame.base - 2
@@ -1621,7 +1627,7 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					}
 					break failed
 
-				case .Start_Generator, .Yield, .Yield_Inner, .Inner_Call, .Inner_Result, .Finish:
+				case .Start_Generator, .Yield, .Yield_Inner, .Inner_Call, .Inner_Result, .Finish, .Await:
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
 					if !coroutine_step(vm, frame, op, operand, first) {
 						break failed
@@ -1638,6 +1644,9 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 		vm.temps_count = temps
 		if !unwind(vm, first) {
 			return false
+		}
+		if vm.frame_count < first {
+			return true
 		}
 	}
 }

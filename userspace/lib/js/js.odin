@@ -8,7 +8,7 @@ code is made: Security 4.1. Everything a script has is in memory that the caller
 collector inside (heap.odin). A script is hostile: `VM.fuel` ends it when it runs too long, and there are limits for how
 deep it can go.
 
-Left out are async functions, modules, `with`, `eval`, tagged templates, BigInt, typed arrays, WeakMap, Proxy and Reflect. A script that uses one gets an error. The items of an array are plain values, without getters or attributes.
+Left out are async generators, `for await`, modules, `with`, `eval`, tagged templates, BigInt, typed arrays, WeakMap, Proxy and Reflect. A script that uses one gets an error. The items of an array are plain values, without getters or attributes.
 */
 package js
 
@@ -64,7 +64,7 @@ Name :: enum u8 {
 	// Symbols
 	Iterator, To_Primitive, Has_Instance, To_String_Tag,
 	// Functions
-	Array_Values, Iterator_Next, Generator_Next, Promise_Then, Regexp_Exec,
+	Array_Values, Iterator_Next, Generator_Next, Promise_Class, Promise_Then, Regexp_Exec,
 }
 
 @(private="file", rodata)
@@ -100,6 +100,7 @@ Proto :: enum u8 {
 	Iterator_Base, // of all iterators
 	Generator,
 	Generator_Function,
+	Async_Function,
 	Url,
 	Url_Params,
 	Error,

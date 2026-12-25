@@ -163,6 +163,7 @@ Kind :: enum u8 {
 	Promise,
 	Iterator,
 	Generator,
+	Coroutine, // an async function that waits. No script ever has it
 	Host,
 	Url,
 	Url_Params,
@@ -349,6 +350,7 @@ Coroutine_State :: enum u8 {
 	Start, // nothing but its parameters was evaluated yet
 	Suspended,
 	Running,
+	Awaiting,
 	Done,
 }
 
@@ -362,6 +364,7 @@ Coroutine :: struct {
 	function:     ^Function,
 	values:       [^]Value, // `this`, its slots and its operands, with room for as many as there can be
 	cells:        ^Cell, // from the top down, as `VM.open_cells`
+	waiting:      ^Object, // for what it gives in the end: the Promise of an async function
 	count:        u32, // of the values, or 0 while it runs
 	pc:           u32, // the instruction where it stopped
 	state:        Coroutine_State,
@@ -408,6 +411,7 @@ Code_Flag :: enum u8 {
 	Program,
 	Has_Initializer, // a constructor of a class with fields, which runs that for each new object
 	Generator,
+	Async,
 }
 
 Code :: struct {

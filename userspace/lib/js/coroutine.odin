@@ -4,7 +4,8 @@ package js
 import "base:intrinsics"
 
 /*
-Functions that stop in the middle: generators, https://262.ecma-international.org/11.0/#sec-generator-objects
+Functions that stop in the middle: here are generators, https://262.ecma-international.org/11.0/#sec-generator-objects, and
+what they share with async functions, which are in async.odin.
 
 Such a function has a frame like any other while it runs. When it stops, all that it has on the stack goes to a Coroutine, and
 back when it goes on. The room for that is made once, so nothing can fail while it stops, and a generator that is dropped is
@@ -45,7 +46,7 @@ coroutine_of :: proc "contextless" (vm: ^VM, frame: ^Frame) -> ^Coroutine {
 
 // Takes the frame on top away, without the instruction at `pc` being done. What is on the stack up to `vm.top` comes back
 // later. The result for the caller is put where the function was by whoever calls this.
-@(private="file")
+@(private)
 coroutine_stop :: proc "contextless" (vm: ^VM, c: ^Coroutine, frame: ^Frame, pc: int, state: Coroutine_State) {
 	from := frame.base - 1
 	count := vm.top - from
@@ -97,6 +98,8 @@ coroutine_push :: proc "contextless" (vm: ^VM, c: ^Coroutine, at: int, how: Resu
 		pc += 1
 	case .Yield:
 		pc = int(insts[pc + 1]) if how == .Next else pc + 2 if how == .Throw else pc + 3
+	case .Await:
+		pc += 2 if how == .Next else 1
 	case .Yield_Inner:
 		vm.stack[base + int(inst >> 8) + 2] = int_value(i32(how))
 		pc = int(insts[pc + 1])
@@ -105,7 +108,8 @@ coroutine_push :: proc "contextless" (vm: ^VM, c: ^Coroutine, at: int, how: Resu
 		vm.stack[vm.top] = value
 		vm.top += 1
 	}
-	vm.frames[vm.frame_count] = {c.function, pc, base, UNDEFINED, false}
+	// The `new.target` of an arrow function is with it, as in begin_call.
+	vm.frames[vm.frame_count] = {c.function, pc, base, c.function.data[0] if .Arrow in c.function.code.traits else UNDEFINED, false}
 	vm.frame_count += 1
 	return true
 }
@@ -122,7 +126,7 @@ coroutine_end :: proc "contextless" (vm: ^VM, frame: ^Frame, is_last: bool) {
 	}
 }
 
-@(private="file")
+@(private)
 coroutine_free :: proc "contextless" (vm: ^VM, c: ^Coroutine) {
 	c.state = .Done
 	if c.cells == nil { // or they still have their values there
@@ -175,6 +179,9 @@ coroutine_step :: proc "contextless" (vm: ^VM, frame: ^Frame, op: Op, operand, f
 		}
 
 	case .Finish:
+		if .Async in frame.function.code.traits {
+			return async_step(vm, frame, op, operand)
+		}
 		c := coroutine_of(vm, frame)
 		value := top^
 		if !c.flat {
@@ -209,6 +216,9 @@ coroutine_step :: proc "contextless" (vm: ^VM, frame: ^Frame, op: Op, operand, f
 		}
 		top^ = get_name(vm, top^, .Value) or_return
 		frame.pc = int(insts[pc + 1 if how != .Return else pc + 2])
+
+	case:
+		return async_step(vm, frame, op, operand)
 	}
 	return true
 }
@@ -299,18 +309,18 @@ generator_setup :: proc "contextless" (vm: ^VM) -> bool {
 		}
 	}
 	tag_add(vm, proto, "Generator") or_return
-	return function_kind_add(vm, "GeneratorFunction", .Generator_Function, .Generator, TRUE)
+	return function_kind_add(vm, "GeneratorFunction", .Generator_Function, .Generator, {.Generator})
 }
 
 // https://262.ecma-international.org/11.0/#sec-generatorfunction-objects. A script only finds the constructor through a
 // function of the kind.
 @(private)
-function_kind_add :: proc "contextless" (vm: ^VM, name: string, proto, instances: Proto, data: Value) -> bool {
+function_kind_add :: proc "contextless" (vm: ^VM, name: string, proto, instances: Proto, traits: bit_set[Code_Flag; u16]) -> bool {
 	o := vm.protos[proto]
 	o.proto = vm.protos[.Function]
 	f := native_new(vm, key_of(vm, name) or_return, function_make, 1)
 	(f != nil) or_return
-	f.is_maker, f.data[0] = true, data
+	f.is_maker, f.data[0] = true, int_value(i32(transmute(u16)traits))
 	if above := table_find(&vm.protos[.Function].table, vm.names[.Constructor]); above != nil {
 		f.proto = as_object(above.value)
 	}

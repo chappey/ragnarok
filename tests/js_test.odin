@@ -641,6 +641,55 @@ js_generators_limits :: proc(t: ^testing.T) {
 	testing.expect_value(t, run("var a = []; function* f() { var b = [1, 2, 3]; yield b } for (;;) { var g = f(); g.next(); a.push(g) }"), "Out_Of_Memory")
 }
 
+// -- Async functions: 25.7 --
+
+@(test)
+js_async :: proc(t: ^testing.T) {
+	later(t, "async function f(x) { log.push('in'); x += await 1; log.push(x); return x + await {then(f) { f(2) }} } f(5).then(v => log.push(v)); log.push('out')", "in,out,6,8")
+	later(t, "async function f() { try { await Promise.reject(1) } catch (e) { log.push('c' + e) } finally { log.push(await 'f') } throw 2 } f().catch(e => log.push(e))", "c1,f,2")
+	later(t, "var o = {k: 1, async m(a) { await 0; return this.k + a + arguments.length }, async: 2, await: 3}; class A { #p = 4; async get() { return this.#p } static async s() { return super.toString === Function.prototype.toString } async #q() { return 5 } q() { return this.#q() } } o.m(1, 2).then(v => log.push(v, o.async, o.await)); new A().get().then(v => log.push(v)); A.s().then(v => log.push(v)); new A().q().then(v => log.push(v))", "4,true,5,4,2,3")
+	later(t, "var f = async (x, {y} = {y: 2}, ...z) => x + y + z.length, g = async x => { await 0; return x }, h = async async => async; f(1, undefined, 3).then(v => log.push(v)); g(5).then(v => log.push(v)); h(6).then(v => log.push(v))", "4,6,5")
+	later(t, "var async = x => x; log.push(async(1), async (2)); async = 3; var {async} = {async}; log.push(async); async\nfunction f() { return 4 } log.push(f())", "1,2,3,4")
+	later(t, "function N() { return (async () => { await 0; return [new.target === N, this instanceof N, arguments[0]].join() })() } class B {} class D extends B { constructor() { (async () => { await super(); log.push(this instanceof D) })() } } new D; N.call = 0; new N(7).then(v => log.push(v))", "true,true,true,7")
+	later(t, "async function f({x}) {} f().catch(e => log.push(e.name)); async function g() { await null; nothing() } g().catch(e => log.push(e.name))", "TypeError,ReferenceError") // nothing is thrown at the caller
+	later(t, "async function f() { let all = []; for (let i = 0; i < 3; i++) { all.push(() => i++); await all[i % 1]() } return all.map(g => g()) } f().then(v => log.push(...v))", "2,2")
+	is(t, "async function f() {} [typeof f.prototype, f.constructor.name, Object.prototype.toString.call(f), f() instanceof Promise, new f.constructor('a', 'await a').length].join()", "undefined,AsyncFunction,[object AsyncFunction],true,1")
+	throws(t, "async function f() {} new f", "TypeError")
+	for source in ([]string{"async function f() { var await }", "async function f(x = await 1) {}", "async (x = await 1) => 1", "async (x = await) => 1", "async await => 1", "(async function await() {})", "async function f() { (x = await 1) => 1 }", "async function f() { aw\\u0061it 1 }", "\\u0061sync function f() {}", "if (1) async function f() {}", "a: async function f() {}", "async (x)\n=> 1", "class A { async constructor() {} }", "({async x: 1})", "({async get x() {}})", "async function f() { await 1 ** 2 }", "function f() { await 1 }", "async function f() { () => await 1 }", "async function f() { ++await 1 }", "async (x, x) => 1", "async (...x, y) => 1", "async ({a = 1})", "class A { static { await } }", "for (async of []);"}) {
+		throws(t, source, "SyntaxError")
+	}
+	is(t, "'use strict'; var await = 1; async function f() { return (await 1) ** 2 + -await 1 } class A { static { () => await; async () => await 1 } } for (async of => 1; 0;); await: await", "1")
+}
+
+@(test)
+js_async_order :: proc(t: ^testing.T) { // 6.2.3.1: an await takes one turn, and a promise that is returned takes three.
+	ticks := "var n = 0; (function tick() { if (n < 8) { log.push(n++); Promise.resolve().then(tick) } })(); "
+	with :: proc(setup, rest: string) -> string { return strings.concatenate({setup, rest}, context.temp_allocator) }
+	later(t, with(ticks, "(async () => { await 0; log.push('a'); await Promise.resolve(); log.push('b'); await {then(f) { f() }}; log.push('c') })()"), "0,1,a,2,b,3,4,c,5,6,7")
+	later(t, with(ticks, "(async () => 1)().then(() => log.push('a')); (async () => Promise.resolve())().then(() => log.push('b'))"), "0,1,a,2,3,b,4,5,6,7")
+	later(t, "var p = Promise.resolve(); Object.defineProperty(p, 'constructor', {get() { log.push('asked'); throw 1 }}); (async () => { try { await p } catch (e) { log.push(e) } })()", "asked,1") // 25.6.4.6.1
+	later(t, "class P extends Promise {} var p = new P(f => f(1)); log.push(P.resolve(p) === p, Promise.resolve(p) === p)", "true,false")
+}
+
+@(test)
+js_async_limits :: proc(t: ^testing.T) {
+	start(t, js.MEMORY_BYTES_LEAST)
+	// Thousands that wait for what never comes
+	run("var kept = [], never = () => new Promise(() => {}); async function f(i) { var o = {i}; if (i % 500 == 0) kept.push(() => o.i++ + i); await never(); kept = 0 } for (var i = 0; i < 20000; i++) f(i)")
+	testing.expect_value(t, vm.error, js.Error.None)
+	testing.expect_value(t, run("kept.map(g => { g(); return g() }).slice(0, 3).join()"), "1,1001,2001")
+	run("async function deep(n) { await deep(n + 1) } deep(0)")
+	testing.expect_value(t, vm.error, js.Error.Stack_Overflow)
+	run("var n = 0; async function forever() { for (;;) { await 0; n++ } } forever()")
+	testing.expect_value(t, vm.error, js.Error.None)
+	vm.fuel = 100_000
+	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.Timeout)
+	vm.fuel = js.FUEL
+	testing.expect_value(t, run("n > 1000"), "true")
+	run("var all = []; async function hold() { var b = [1, 2, 3]; await never(); b } for (;;) all.push(hold())")
+	testing.expect_value(t, vm.error, js.Error.Out_Of_Memory)
+}
+
 // -- Array: 22.1 --
 
 @(test)
@@ -1221,6 +1270,7 @@ js_deep_source :: proc(t: ^testing.T) {
 		{"function f(){", "", "}"}, {"[a=", "1", "]=[]"}, {"a?", "1", ":2"}, {"f(", "", ")"}, {"1**", "1", ""}, {"new ", "f", ""}, {"class A extends ", "f", "{}"},
 		{"a:", ";", ""}, {"", "a", ".b"}, {"", "1", "+1"}, {"", "a", "()"}, {"", "a", "?.b"}, {"(", "1", ""}, {"for(;;)", "break", ""}, {"try{", "", "}catch{}"}, {"{for(", "", ""},
 		{"function*f(){yield ", "", "}"}, {"(function*(){yield yield* yield ", "1", "})"},
+		{"async function f(){await ", "", "}"}, {"async()=>", "1", ""}, {"async(", "", ")"}, {"async(a=", "1", ")=>1"},
 	}) {
 		for count in ([]int{20, 50_000}) {
 			start(t)
@@ -1342,6 +1392,8 @@ outer: for (let i = 0; i < 5; i++) { for (let j = 0; j < 5; j++) { if (j == 3) c
 var made = (x => { switch (x) { case 1: return "one"; default: return ` + "`${x} many ${fib(8)}`" + ` } })(d.length);
 try { null.x } catch ({name}) { made += name } finally { made += rest?.f?.g }
 Promise.all([1, 2]).then(v => { made += v });
+var waits = async ({n}, ...rest) => { try { for (const x of walk(n)) made += await x; await Promise.reject(rest) } catch (e) { return await e } finally { await null } };
+waits({n: 3}, 5).then(v => { made += v });
 var q = new Queue(3, 1, 2); q.sort((x, y) => x - y);
 var sorted = [...counts].sort(([x, m], [y, n]) => n - m || (x < y ? -1 : 1)).map(([w, n]) => w + n);
 JSON.stringify({sorted, c, d, q: q.first, u: new URL("../x?y#z", "http://a/b/c/").href, r: made.replace(/(\d+)/g, "<$1>")})
@@ -1355,7 +1407,7 @@ js_program :: proc(t: ^testing.T) {
 @(test)
 js_damaged_source :: proc(t: ^testing.T) { // Whatever the text is, it ends, and the next one works.
 	d: Dice
-	PIECES := []string{"(", ")", "[", "]", "{", "}", "=>", "...", "`", "${", "/", "'", "\"", "\\", "class ", "super", "return ", "let ", "function ", "?.", "\xff", "\x00", "for(", "try{", "}finally{", "function*", "yield ", "yield*", "new ", "=", ","}
+	PIECES := []string{"(", ")", "[", "]", "{", "}", "=>", "...", "`", "${", "/", "'", "\"", "\\", "class ", "super", "return ", "let ", "function ", "?.", "\xff", "\x00", "for(", "try{", "}finally{", "function*", "yield ", "yield*", "async ", "await ", "new ", "=", ","}
 	for _ in 0 ..< 1500 {
 		source := make([dynamic]u8, context.temp_allocator)
 		append(&source, PROGRAM)
