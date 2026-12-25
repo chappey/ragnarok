@@ -261,8 +261,11 @@ read_step :: proc "contextless" (t: ^Task, files: ^ipc.Files, below: string) -> 
 		return false, false, .Busy
 	}
 	data := ipc.fs_read(files, t.offset, min(room, ipc.FILE_BYTES)) or_return
+	if len(data) == 0 && t.offset < t.size { // it was cut since we opened it, so this is not its end
+		return false, false, .Busy
+	}
 	t.offset += u64(mesh.stream_put(&g_node, t.stream, data))
-	return true, t.offset >= t.size || len(data) == 0, .None
+	return true, t.offset >= t.size, .None
 }
 
 write_step :: proc "contextless" (t: ^Task, files: ^ipc.Files, below: string) -> (moved, done: bool, error: ipc.Fs_Error) {
