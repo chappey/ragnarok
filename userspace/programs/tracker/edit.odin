@@ -1,6 +1,7 @@
 package tracker
 
 import "lib:song"
+import "lib:synth"
 
 // Where the cursor is, what the keys write there, and the changes for undo and redo.
 
@@ -239,6 +240,41 @@ speeds_set :: proc "contextless" (tempo, speed: int) {
 	record_add({kind = .Speeds, before = {value = u8(g_song.tempo), effect = u8(g_song.speed)}, after = now})
 }
 
+// Sets what is different in the sound that is picked. As long as the mouse holds a slider, all of it is one change.
+sound_set :: proc "contextless" (values: [synth.Param]i32, together: bool) {
+	goes_on := together && g_done > g_oldest && g_done == g_newest && g_records[(g_done - 1) % RECORDS_MOST].change == g_pull.change &&
+		g_pull.press == g_ui.pressed_event && g_pull.instrument == g_instrument
+	if !goes_on {
+		change_begin()
+		g_pull = {g_change, g_ui.pressed_event, g_instrument}
+	}
+	for value, param in values {
+		now := g_song.patches[g_instrument].values[param]
+		if value == now {
+			continue
+		}
+		last: ^Record
+		for i := g_done; i > g_oldest && g_records[(i - 1) % RECORDS_MOST].change == g_change; i -= 1 {
+			if r := &g_records[(i - 1) % RECORDS_MOST]; r.row == u8(param) {
+				last = r
+			}
+		}
+		if goes_on && last != nil {
+			last.is = value
+			record_apply(last^, {})
+		} else {
+			record_add({kind = .Sound, place = u8(g_instrument), row = u8(param), was = now, is = value})
+		}
+	}
+}
+
+@(private="file")
+g_pull: struct {
+	change:     u32,
+	press:      u64, // of the mouse
+	instrument: int,
+}
+
 // -- Undo and redo --
 
 RECORDS_MOST :: 16 * 1024 // our choice. A change has at most one for each cell of a pattern, and one more
@@ -250,9 +286,11 @@ Record :: struct {
 		Insert, // into the order: the pattern is `after.value`
 		Remove, // `before.value`
 		Speeds, // tempo and speed as `value` and `effect`
+		Sound, // the parameter `row` of the instrument `place`, as `was` and `is`
 	},
 	place, row, track: u8, // `place` is the pattern of a cell
 	before, after: song.Cell,
+	was, is: i32,
 }
 
 g_records: [RECORDS_MOST]Record // a ring. The numbers only rise
@@ -315,6 +353,7 @@ record_apply :: proc "contextless" (r: Record, cell: song.Cell, back := false) {
 		if g_plays {
 			g_player.tempo, g_player.speed = s.tempo, s.speed
 		}
+	case .Sound: synth.param_set(&s.patches[r.place], synth.Param(r.row), r.was if back else r.is)
 	}
 	g_changed = true
 }
@@ -356,6 +395,7 @@ record_show :: proc "contextless" (r: Record) {
 			g_place, g_row, g_track = pattern_at, int(r.row), int(r.track)
 		}
 	case .Insert, .Remove: g_place = int(r.place)
+	case .Sound:           g_instrument = int(r.place)
 	}
 	place_set(g_place)
 }

@@ -14,6 +14,7 @@ import "lib:ui"
 
 CELL_COLUMNS   :: 14 // "C-4 05 64 F06", and one free
 SOUNDS_COLUMNS :: 20
+LOW_LINES      :: 20 // our choice
 
 // Where the digits of each field stand in a cell, and how many
 @(private="file", rodata)
@@ -33,16 +34,25 @@ view_draw :: proc "contextless" () {
 	}
 	area := draw.inset(c.surface.clip, theme.PADDING)
 	status_draw(c, &area)
-	song_draw(c, draw.split_top(&area, 3 * ui.line_height(c) + 2 * theme.PADDING))
+	is_low := area.h < LOW_LINES * ui.line_height(c) // then the pattern is worth more than what has keys as well
+	song_draw(c, draw.split_top(&area, (1 if is_low else 3) * ui.line_height(c) + 2 * theme.PADDING))
 	draw.split_top(&area, theme.GAP_OUT)
-	order_draw(c, &area)
-	tools_draw(c, &area)
+	if !g_shows_sound {
+		order_draw(c, &area)
+		if !is_low {
+			tools_draw(c, &area)
+		}
+	}
 	app.g_meanwhile()
 	if area.w >= ui.columns(c, 4 * CELL_COLUMNS + SOUNDS_COLUMNS) {
 		sounds_draw(c, draw.split_right(&area, ui.columns(c, SOUNDS_COLUMNS)))
 		draw.split_right(&area, theme.GAP_OUT)
 	}
-	pattern_draw(c, area)
+	if g_shows_sound {
+		sound_page_draw(c, area)
+	} else {
+		pattern_draw(c, area)
+	}
 
 	if g_question != .None {
 		answer_take(ui.dialog(c, "Lose what is not saved?", file_name(), "Lose it (y)"))
@@ -63,10 +73,14 @@ status_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 		ui.label(c, r, ui.phrase_text(&g_message), theme.ERR if g_message_wrong else theme.FG)
 		return
 	}
+	if g_shows_sound {
+		ui.label(c, r, "Letters play it. Pull the points of the curves and the sliders", theme.MUTED)
+		return
+	}
 	text := ""
 	cell := cell_here()
 	switch g_field {
-	case .Note:                         text = "Letters are notes, 1 ends one, Delete clears. Right goes to the sound, volume and effect"
+	case .Note:                         text = "Letters are notes, 1 ends one, Space plays, F3 makes sounds. Right goes to the sound, volume and effect"
 	case .Instrument_10, .Instrument_1: text = "The number of the sound"
 	case .Volume_10, .Volume_1:         text = "The volume, up to 64"
 	case .Effect, .Value_16, .Value_1:  text = effect_text(cell)
@@ -92,7 +106,6 @@ effect_text :: proc "contextless" (cell: song.Cell) -> string {
 	return "There is no such effect"
 }
 
-@(private="file")
 number_of :: proc "contextless" (value: int, least := 1) -> string {
 	@(static) text: ui.Phrase
 	text = {}
@@ -110,7 +123,7 @@ song_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	if g_naming {
 		ui.text_input(c, name, "Name: ", &g_name)
 	} else {
-		title := song.title_text(&g_song)
+		title := synth.patch_name(&g_song.patches[g_instrument]) if g_shows_sound else song.title_text(&g_song)
 		ui.label(c, name, title if title != "" else "No name yet", theme.FG_HI if title != "" else theme.MUTED)
 	}
 	ui.label(c, ui.line_take(c, &left), "Enter keeps it" if g_naming else "F2 gives it another name", theme.MUTED)
@@ -155,6 +168,9 @@ tools_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	if studio.key_button(c, place(c, &f, area, 16), "Enter: pattern", g_plays && g_player.stays) {
 		play_toggle(stays = true)
 	}
+	if studio.key_button(c, place(c, &f, area, 10), "F3 sound") {
+		sound_page_toggle()
+	}
 	if studio.key_button(c, place(c, &f, area, 8), "F6 new") {
 		pattern_new()
 	}
@@ -195,7 +211,6 @@ tools_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 }
 
 // -1 or 1 if one of the arrows is pressed
-@(private="file")
 arrows_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, name, value: string) -> (by: int) {
 	r := r
 	draw.rounded_box(c.surface, r, theme.RADIUS, 1, theme.SURFACE, theme.BORDER)

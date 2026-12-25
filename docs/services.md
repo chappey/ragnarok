@@ -1515,7 +1515,7 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 ## 85 What Music Programs Share: `userspace/lib/studio`
 
 - **85.1 When a sound is heard:** `frame_heard` is the frame of the stream that comes out of the loudspeaker now, some 170 ms behind the one that is written (6.3), and `frames_wanted` how many should be written so that no more waits than has to. The picture of the wave goes by it.
-- **85.2 Keys and sliders:** The letter keys as a piano (83.1), and a slider for each number of a patch of `lib:synth`, gray where it makes no difference.
+- **85.2 Keys and sliders:** The letter keys as a piano (83.1), and a slider for each number of a patch of `lib:synth`, gray where it makes no difference. `envelopes_draw` shows both envelopes as curves with points to pull, and `scroll_begin` and `scroll_end` move what is higher than the window.
 - **85.3 Files:** A file with text (38) is only taken if it begins with its section and version, and is written whole or not at all. Meanwhile 0.34 s of sound wait instead of 21 ms, as one step can take 150 ms, so a key that is pressed right then is heard that much later. A WAV file is written in parts while the program goes on, and gets its length at the end; one that is given up leaves nothing.
 
 ## 86 Backup: `userspace/programs/backup`
@@ -1572,10 +1572,12 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 
 ## 89 Writing Songs: `userspace/programs/tracker`
 
-- **89.1 What is there so far:** Writing and playing. An editor for the sounds, recordings as sounds, WAV and FLAC files of a song, and MOD and XM files are still to come. It opens with a song of ours, so that `Space` has something to play.
+- **89.1 What is there so far:** Writing, playing, and making the sounds. Recordings as sounds, WAV and FLAC files of a song, and MOD and XM files are still to come. It opens with a song of ours, so that `Space` has something to play.
 - **89.2 Writing:** The letters are a piano as in `synth` (83.1), and write the note where the cursor is, with the sound that is picked. `1` ends a note. To the right of the note are the sound, the volume and the effect, as digits. After each the cursor goes down by as many rows as `F4` says. `Ctrl+C`, `Ctrl+X` and `Ctrl+V` take a whole track of a pattern.
 - **89.3 The order:** `F6` puts a new pattern behind this place, `F7` the same one again, `F8` a copy to change, and `F9` takes the place out. `Ctrl+Page Up` and `Page Down` go through them.
 - **89.4 Playing:** `Space` plays from this place of the order on, and at the end from the start again; `Enter` repeats this pattern. The cursor goes with the row that is heard, not with the one that is made 170 ms before it (6.3), so a note that is played meanwhile is written where it was meant, in the nearest row before it. `Ctrl+F` lets the cursor stay. `Ctrl+M`, or a click on the name of a track, turns it off; that is not saved.
-- **89.5 Undo:** `Ctrl+Z` and `Ctrl+Y` go through all changes of notes, order, speed and tempo, 16384 cells back. The name is not among them.
+- **89.5 Undo:** `Ctrl+Z` and `Ctrl+Y` go through all changes of notes, order, speed, tempo and sounds, 16384 cells back. All that the mouse does to a sound between press and release is one change. Names are not among them.
 - **89.6 Files:** `Ctrl+S` and `Ctrl+O` as in `synth` (83.5): only where the user says, whole or not at all, and it is asked before anything unsaved is lost. The largest song takes about 1 s in QEMU without hardware help, to open as well as to save, and the song that plays goes on while it is saved. On a PC that was fully loaded 2 of 20 times took more than 2 s, with a gap of 0.2 and 0.4 s in the sound.
-- **89.7 What it costs:** The first song takes some 40 % of one core in QEMU without hardware help, and 17 % while the window is out of sight. Most of the rest is the picture, so there are at most ten in a second and one for each new row. Nobody has heard any of it.
+- **89.7 Sounds:** `F3` shows the sound that is picked instead of the pattern: its two envelopes with points to pull, and all sliders of `synth` (85.2). The letters only play there, and `F2` names the sound. A song that plays has each change at once. The song has its own copy of the 14 sounds, so no other song changes.
+- **89.8 Low windows:** Below 20 lines the buttons that have keys as well are left out, so that rows of the pattern stay in sight.
+- **89.9 What it costs:** The first song takes some 40 % of one core in QEMU without hardware help, and 17 % while the window is out of sight. Most of the rest is the picture, so there are at most ten in a second and one for each new row. Nobody has heard any of it.

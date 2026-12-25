@@ -5,7 +5,8 @@ for a patch of lib:synth, .synth files, and writing WAV files. Services 85
 
   clock.odin    what is heard now
   letters.odin  from the keys of the keyboard to notes
-  knobs.odin    sliders for all that makes up a sound, and buttons in rows
+  knobs.odin    sliders for all that makes up a sound, scrolling, and buttons in rows
+  envelope.odin the envelopes of a sound, to pull
   file.odin     what programs write and read
 */
 package studio

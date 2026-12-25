@@ -3,7 +3,8 @@ A music studio in one window: notes are written into patterns, row by row on 16 
 lib:song has the song and plays it with lib:synth. Services 89
 
   tracker.odin  the window, the keys, and what is asked before something is lost
-  edit.odin     the cursor, writing into a pattern and into the order, undo
+  edit.odin     the cursor, writing into a pattern and into the order, changing a sound, undo
+  sounds.odin   the page where a sound is made
   sound.odin    what goes to the mixer, and which row is heard
   file.odin     files with songs
   view.odin     the picture
@@ -105,8 +106,8 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> bool {
 	case .Key:
 		if !event.down {
 			heard_end(event.code)
-		} else if g_field == .Note && !app.control_held() && !g_naming && g_question == .None {
-			if event.code == KEY_ONE {
+		} else if (g_field == .Note || g_shows_sound) && !app.control_held() && !g_naming && g_question == .None {
+			if event.code == KEY_ONE && !g_shows_sound {
 				note_write(song.KEY_OFF)
 				return true
 			}
@@ -114,7 +115,9 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> bool {
 				note := (g_octave + 1) * 12 + int(above)
 				if note <= song.KEY_MOST {
 					heard_begin(event.code, u8(note))
-					note_write(u8(note))
+					if !g_shows_sound {
+						note_write(u8(note))
+					}
 					sound_feed()
 				}
 				return true
@@ -141,7 +144,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> bool {
 		return false
 	}
 	if event.kind != .Key && !g_naming { // a held key writes no more notes, and does not start and stop the song
-		if key == ' ' || key == keys.ENTER || g_field == .Note && key > ' ' && key < 0x80 {
+		if key == ' ' || key == keys.ENTER || (g_field == .Note || g_shows_sound) && key > ' ' && key < 0x80 {
 			return false
 		}
 	}
@@ -158,13 +161,35 @@ key_take :: proc "contextless" (key: keys.Key) {
 		switch key {
 		case keys.ENTER:
 			g_naming = false
-			song.title_set(&g_song, ui.field_text(&g_name))
+			if g_shows_sound {
+				synth.patch_name_set(&g_song.patches[g_instrument], ui.field_text(&g_name))
+			} else {
+				song.title_set(&g_song, ui.field_text(&g_name))
+			}
 			g_changed = true
 		case keys.ESCAPE: g_naming = false
 		case:             ui.field_key(&g_name, key)
 		}
 		return
 	}
+	if g_shows_sound {
+		switch key { // the others that write into the pattern do nothing here
+		case keys.UP:     instrument_set(g_instrument - 1)
+		case keys.DOWN:   instrument_set(g_instrument + 1)
+		case keys.LEFT:   octave_set(g_octave - 1)
+		case keys.RIGHT:  octave_set(g_octave + 1)
+		case keys.ESCAPE: sound_page_toggle()
+		case ' ', keys.F2, keys.F3, keys.CONTROL | 'z', keys.CONTROL | 'y', keys.CONTROL | 'n', keys.CONTROL | 'o', keys.CONTROL | 's',
+		     keys.CONTROL | keys.UP, keys.CONTROL | keys.DOWN, keys.CONTROL | keys.LEFT, keys.CONTROL | keys.RIGHT:
+			command_take(key)
+		}
+		return
+	}
+	command_take(key)
+}
+
+@(private="file")
+command_take :: proc "contextless" (key: keys.Key) {
 	switch key {
 	case ' ':                             play_toggle(stays = false)
 	case keys.ENTER:                      play_toggle(stays = true)
@@ -186,6 +211,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case keys.DELETE:                     field_clear(1)
 	case keys.BACKSPACE:                  field_clear(-1)
 	case keys.F2:                         name_begin()
+	case keys.F3:                         sound_page_toggle()
 	case keys.F4:                         step_next()
 	case keys.F6:                         pattern_new()
 	case keys.F7:                         pattern_again()
@@ -224,7 +250,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 name_begin :: proc "contextless" () {
 	heard_end_all()
 	g_naming = true
-	ui.field_set(&g_name, song.title_text(&g_song))
+	ui.field_set(&g_name, synth.patch_name(&g_song.patches[g_instrument]) if g_shows_sound else song.title_text(&g_song))
 }
 
 // -- What could lose something --
