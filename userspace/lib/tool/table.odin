@@ -621,7 +621,7 @@ tools := [Id]Tool {
 	.Irq     = {name = "irq", about = "count the interrupts", grants = {.Telemetry}},
 	.Perf    = {name = "perf", about = "count what the picture and its windows cost", grants = {.Telemetry}},
 	.Threads = {name = "threads", about = "list the threads", grants = {.Telemetry}},
-	.Mem     = {name = "mem", about = "print physical memory use", grants = {.Telemetry}},
+	.Mem     = {name = "mem", about = "print how much memory is used, and by which program", grants = {.Telemetry}},
 	.Hw      = {name = "hw", about = "tell what hardware there is and what drives it", grants = {.Telemetry}},
 	.Pci     = {name = "pci", about = "list PCI devices", grants = {.Telemetry}},
 	.Disks   = {name = "disks", about = "list disks", grants = {.Telemetry}},

@@ -277,6 +277,17 @@ memory_text :: proc "contextless" () -> (text: ui.Phrase) {
 	return
 }
 
+// With tenths, as many programs have only a few.
+@(private = "file")
+mebibytes_text :: proc "contextless" (pages: u64) -> (text: ui.Phrase) {
+	tenths := pages * 10 / PAGES_PER_MIB
+	ui.phrase_number(&text, tenths / 10)
+	ui.phrase_add(&text, ".")
+	ui.phrase_number(&text, tenths % 10)
+	ui.phrase_add(&text, " MiB")
+	return
+}
+
 @(private = "file")
 uptime_text :: proc "contextless" () -> (text: ui.Phrase) {
 	seconds := g_now_us / SECOND
@@ -314,7 +325,7 @@ table_begin :: proc "contextless" (r: draw.Rect, page: Page, count: int) -> (hea
 
 @(private = "file")
 Thread_Columns :: struct {
-	name, core, state, time, load, spark: draw.Rect,
+	name, core, state, memory, shared, time, load, spark: draw.Rect,
 }
 
 @(private = "file")
@@ -322,6 +333,10 @@ thread_columns :: proc "contextless" (row: draw.Rect) -> (c: Thread_Columns) {
 	c.name = row
 	c.load = column_take(&c.name, 7)
 	c.time = column_take(&c.name, 11)
+	c.memory = column_take(&c.name, 11)
+	if c.name.w >= ui.columns(&g_ui, 60) { // the least that anybody asks for
+		c.shared = column_take(&c.name, 11)
+	}
 	c.state = column_take(&c.name, 9)
 	c.core = column_take(&c.name, 7)
 	if c.name.w >= ui.columns(&g_ui, SPARK_COLUMNS + 24) {
@@ -349,6 +364,8 @@ threads_draw :: proc "contextless" (r: draw.Rect) -> (again: bool) {
 	again |= head(c.name, "Thread", .Name, .Left)
 	again |= head(c.core, "core", .Core, .Right)
 	again |= head(c.state, "state", .State, .Left)
+	again |= head(c.memory, "memory", .Memory, .Right)
+	ui.label(&g_ui, c.shared, "shared", theme.MUTED_HI, .Right)
 	again |= head(c.time, "time", .Time, .Right)
 	again |= head(c.load, "load", .Load, .Right)
 
@@ -363,6 +380,11 @@ threads_draw :: proc "contextless" (r: draw.Rect) -> (again: bool) {
 		ui.number(&g_ui, c.core, u64(thread.core), theme.MUTED_HI)
 		if thread.state <= max(ipc.Thread_State) {
 			ui.label(&g_ui, c.state, states[thread.state], theme.OK if thread.state == .Running else theme.MUTED_HI)
+		}
+		if thread.memory.own != 0 { // a thread of the kernel has none of its own
+			own, shared := mebibytes_text(thread.memory.own), mebibytes_text(thread.memory.shared)
+			ui.label(&g_ui, c.memory, ui.phrase_text(&own), theme.FG, .Right)
+			ui.label(&g_ui, c.shared, ui.phrase_text(&shared), theme.MUTED_HI, .Right)
 		}
 		// Minutes, seconds and tenths.
 		time: ui.Phrase

@@ -27,6 +27,7 @@ Order :: enum {
 	Name,
 	Core,
 	State,
+	Memory,
 }
 
 // A thread or an interrupt, copied so that keys can sort and draw between two readings.
@@ -37,6 +38,7 @@ Entry :: struct {
 	slot:  int, // its index in the telemetry
 	total: u64, // microseconds of processor time, or interrupts
 	rate:  u64, // how much that grew in the last second
+	memory: ipc.Task_Memory,
 }
 
 // Indexed like the telemetry, to find the reading before.
@@ -186,7 +188,7 @@ reading_take :: proc "contextless" (t: ^ipc.Telemetry, d: ^ipc.Desktop) {
 	desktop_take(d, span)
 
 	for &thread, i in t.threads {
-		entry := Entry{name = thread.name, state = thread.state, core = thread.core, slot = i, total = thread.ran_us}
+		entry := Entry{name = thread.name, state = thread.state, core = thread.core, slot = i, total = thread.ran_us, memory = thread.memory}
 		entry_rate(&entry, &g_thread_slots[i], span)
 	}
 	threads_list()
@@ -260,6 +262,7 @@ thread_comes_first :: proc "contextless" (a, b: ^Entry) -> bool {
 	case .Time:  return a.total > b.total
 	case .Name:  return ipc.name_text(&a.name) < ipc.name_text(&b.name)
 	case .Core:  return a.core < b.core
+	case .Memory: return a.memory.own > b.memory.own
 	case .State: return a.state == .Running && b.state != .Running || a.state == .Ready && b.state == .Waiting
 	}
 	return false

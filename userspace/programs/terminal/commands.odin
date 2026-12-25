@@ -407,7 +407,15 @@ command_mem :: proc "contextless" (_: []string) {
 	out_u64(t.pages_free * sys.PAGE_BYTES / 1024)
 	out_puts(" KiB of ")
 	out_u64(t.pages_all * sys.PAGE_BYTES / (1024 * 1024))
-	out_puts(" MiB\n")
+	out_puts(" MiB\n   own KiB  shared KiB  at most KiB\n")
+	for &row in t.threads {
+		if m := row.memory; m.own != 0 {
+			out_u64(m.own * sys.PAGE_BYTES / 1024, 10)
+			out_u64(m.shared * sys.PAGE_BYTES / 1024, 12)
+			out_u64(m.most * sys.PAGE_BYTES / 1024, 13)
+			out_puts("  ", ipc.name_text(&row.name), "\n")
+		}
+	}
 }
 
 command_hw :: proc "contextless" (_: []string) {

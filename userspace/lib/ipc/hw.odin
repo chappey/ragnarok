@@ -350,6 +350,13 @@ Thread_Info :: struct {
 	state:  Thread_State,
 	core:   u32,
 	ran_us: u64,
+	memory: Task_Memory, // of its program; none for a thread of the kernel
+}
+
+// In pages. Memory counts for who made it: that of windows and pipes for init, and it is shared for those who use it.
+Task_Memory :: struct {
+	own, most: u64, // with the page tables, and what the program may have
+	shared:    u64, // of others, but not of the kernel
 }
 
 Vector_Info :: struct {

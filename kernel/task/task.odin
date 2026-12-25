@@ -10,6 +10,7 @@ import "kernel:interrupt"
 import "kernel:log"
 import "kernel:memory"
 import "kernel:thread"
+import "lib:ipc"
 
 TASKS_MOST :: 64 // our choice
 MAPPINGS_MOST :: 64 // our choice, for each task
@@ -70,6 +71,24 @@ count :: proc "contextless" () -> (tasks: u32) {
 	defer arch.unlock(&g_lock, interrupts)
 	for &row in g_tasks {
 		tasks += 1 if row.used && !row.gone else 0
+	}
+	return
+}
+
+// What the program of a thread has. Zero for a thread without one.
+memory_of :: proc "contextless" (id: thread.Id) -> (m: ipc.Task_Memory) {
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
+	for &t, i in g_tasks {
+		if t.thread_id != id || id == 0 {
+			continue
+		}
+		m.own, m.most = t.pages + t.vspace.tables, t.pages_most
+		for mapping in t.mappings { // it may change them meanwhile, but the rows of regions stay
+			if r := mapping.region; r != nil && r.owned && (r.owner != u32(i) || r.owner_generation != t.generation) {
+				m.shared += mapping.pages
+			}
+		}
 	}
 	return
 }
