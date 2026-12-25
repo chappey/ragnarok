@@ -520,7 +520,7 @@ run_do :: proc "contextless" (r: ^Run) {
 		encoding = part.charset
 		if encoding == .Unknown {
 			named, _ := html.attr(&g_page.d, node, "charset")
-			encoding = html.charset_in(named)
+			encoding = charset.find(named, .Unknown)
 		}
 		if encoding == .Unknown {
 			encoding = g_page.d.charset
