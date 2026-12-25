@@ -205,6 +205,9 @@ Kind :: enum u8 {
 	Relative_Time_Format,
 	Locale,
 	Display_Names,
+	Segmenter,
+	Segments,
+	Segment_Iterator,
 }
 
 Flag :: enum u16 {

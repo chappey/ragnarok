@@ -366,7 +366,8 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		}
 	case .Wrapper, .Date:
 		mark(vm, (^Wrapper)(h).primitive)
-	case .Number_Format, .Plural_Rules, .Collator, .Date_Time_Format, .List_Format, .Relative_Time_Format, .Locale, .Display_Names:
+	case .Number_Format, .Plural_Rules, .Collator, .Date_Time_Format, .List_Format, .Relative_Time_Format, .Locale, .Display_Names,
+	     .Segmenter, .Segments, .Segment_Iterator:
 		mark(vm, (^Intl_Service)(h).locale)
 		mark(vm, (^Intl_Service)(h).bound)
 	case .Proxy:

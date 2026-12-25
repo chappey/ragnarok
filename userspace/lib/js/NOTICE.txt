@@ -11,6 +11,10 @@ intl_order.odin has the order of characters from
 common/uca/allkeys_CLDR.txt of the same release:
 https://github.com/unicode-org/cldr/tree/release-48
 
+intl_break_data.odin has classes of characters from the Unicode Character
+Database, version 17:
+https://www.unicode.org/Public/17.0.0/ucd/
+
 UNICODE LICENSE V3
 
 COPYRIGHT AND PERMISSION NOTICE

@@ -38,12 +38,13 @@ intl_make :: proc "contextless" (vm: ^VM) -> (made: Value, ok: bool) {
 	relative_time_format_setup(vm, o) or_return
 	locale_setup(vm, o) or_return
 	display_names_setup(vm, o) or_return
+	segmenter_setup(vm, o) or_return
 	vm.names[.Intl] = object_value(o)
 	return object_value(o), true
 }
 
 @(private) INTL_FIRST :: Proto.Number_Format
-@(private) INTL_LAST  :: Proto.Display_Names
+@(private) INTL_LAST  :: Proto.Segment_Iterator
 
 @(private="file", rodata)
 INTL_METHODS := [?]Method{{"getCanonicalLocales", intl_canonical_locales, 1}}

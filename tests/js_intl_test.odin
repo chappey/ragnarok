@@ -188,3 +188,16 @@ js_intl_display_names :: proc(t: ^testing.T) {
 	prints(t, NAMES + "n({type: 'script'}, 'cyrl', 'Qaaa', 'La1n'); n({type: 'currency'}, 'usd', 'EUR', 'XYZ', 'U$D'); n({type: 'calendar'}, 'gregory', 'foo-bar', 'foo-'); n({type: 'dateTimeField', style: 'short'}, 'year', 'timeZoneName', 'years'); n({type: 'region', fallback: 'none'}, 'QX', 'DE'); console.log(e(() => new Intl.DisplayNames('en')), e(() => new Intl.DisplayNames('en', {})), e(() => new Intl.DisplayNames('en', {type: 'x'})), JSON.stringify(new Intl.DisplayNames('en', {type: 'language'}).resolvedOptions()))",
 		"Cyrillic|Qaaa|RangeError;US Dollar|Euro|XYZ|RangeError;Gregorian Calendar|foo-bar|RangeError;yr.|zone|RangeError;undefined|Germany;TypeError TypeError RangeError {\"locale\":\"en\",\"style\":\"long\",\"type\":\"language\",\"fallback\":\"code\",\"languageDisplay\":\"dialect\"};")
 }
+
+@(test)
+js_intl_segmenter :: proc(t: ^testing.T) {
+	SHOW :: "var show = (granularity, s) => console.log([...new Intl.Segmenter('en', {granularity}).segment(s)].map(x => x.segment + (x.isWordLike ? '+' : '')).join('|')); "
+	prints(t, SHOW + "show('grapheme', 'e\\u0301\\r\\na\\u{1F468}\\u200D\\u{1F469}\\u200D\\u{1F467}\\u{1F1E9}\\u{1F1EA}\\u{1F1EB}\\u{1F1F7}\\uD55C\\u0915\\u094D\\u0937!')",
+		"e\u0301|\r\n|a|\U0001F468\u200D\U0001F469\u200D\U0001F467|\U0001F1E9\U0001F1EA|\U0001F1EB\U0001F1F7|\uD55C|\u0915\u094D\u0937|!;")
+	prints(t, SHOW + "show('word', \"Hello, world! 3.14 can't  1,000 1,, \\u6F22\\u5B57 \\u30AB\\u30BF _\")",
+		"Hello+|,| |world+|!| |3.14+| |can't+|  |1,000+| |1+|,|,| |\u6F22+|\u5B57+| |\u30AB\u30BF+| |_;")
+	prints(t, SHOW + "show('sentence', 'Hello. World! \"Yes.\" (no.) etc. and Mr. Smith 3.5 U.S. a.b x.  Next\\nline'); show('sentence', '\\u4F60\\u3002\\u597D')",
+		"Hello. |World! |\"Yes.\" (no.) etc. and Mr. |Smith 3.5 U.S. a.b x.  |Next\n|line;\u4F60\u3002|\u597D;")
+	prints(t, "var s = new Intl.Segmenter('en', {granularity: 'word'}), x = s.segment('ab cd'), i = x[Symbol.iterator](); console.log(JSON.stringify([x.containing(4), x.containing(1.9), x.containing(5), x.containing(-1)]), JSON.stringify(s.resolvedOptions()), String(i), i.next().value.segment, i[Symbol.iterator]() === i, [...i].length, i.next().done); try { new Intl.Segmenter('en', {granularity: 'line'}) } catch (e) { console.log(e.name) }",
+		"[{\"segment\":\"cd\",\"index\":3,\"input\":\"ab cd\",\"isWordLike\":true},{\"segment\":\"ab\",\"index\":0,\"input\":\"ab cd\",\"isWordLike\":true},null,null] {\"locale\":\"en\",\"granularity\":\"word\"} [object Segmenter String Iterator] ab true 2 true;RangeError;")
+}
