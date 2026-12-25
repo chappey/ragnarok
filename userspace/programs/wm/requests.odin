@@ -18,6 +18,7 @@ REQUEST_AGAIN_US :: u64(10_000) // init is at it right now
 
 // These wait for no disk, or not for that of a start.
 REQUESTS_SHORT :: bit_set[ipc.Init_Op]{.Stop, .Drop, .Choose, .Reboot, .Halt}
+
 Request :: struct {
 	op:   ipc.Init_Op,
 	id:   u32, // Stop: a window. App: which
