@@ -61,11 +61,15 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 	arch.interrupts_init()
 	arch.core_load(&arch.g_first_core)
 	arch.g_locks_on = true
+	acpi.button_open()
 
 	if acpi.g_ready {
 		log.line("INFO", "ACPI PM1a_CNT=", log.Hex(acpi.g_pm1a_cnt), " SLP_TYPa=", u64(acpi.g_slp_typa))
 	} else {
 		log.line("WARN", "ACPI FADT/S5 unavailable (using fallback poweroff ports)")
+	}
+	if !acpi.g_hears_button {
+		log.line("INFO", "Power button: not one that is heard here, only held for four seconds")
 	}
 
 	log.line("INFO", "ImageBase=", log.Hex(g_image.base), " size=", g_image.size, " tsc=", arch.g_tsc_khz / 1000, " MHz", "" if arch.tsc_is_invariant() else " (not said to be invariant)")
@@ -111,6 +115,17 @@ kernel_main :: proc "c" () -> ! {
 	task.init()
 	if log.g_serial_present && interrupt.line_route(4, thread.vector_claim("COM1", &g_console_wake)) {
 		log.serial_interrupts_on()
+	}
+	if acpi.g_hears_button {
+		vector := interrupt.vector_claim("ACPI", proc "contextless" (_: rawptr) {
+			if !acpi.button_interrupt() {
+				interrupt.line_close()
+			}
+			thread.raise(&g_console_wake)
+		})
+		if !interrupt.line_route(acpi.g_sci, vector, shared = true) {
+			log.line("WARN", "Power button: its interrupt cannot be routed")
+		}
 	}
 	log.line("INFO", "Cores running=", u64(thread.g_running), " of ", u64(len(interrupt.g_cores)))
 

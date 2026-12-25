@@ -162,6 +162,9 @@ parse_fadt :: proc "contextless" (table: dsa.Reader) {
 	if r.failed {
 		return
 	}
+	r.at = 46
+	g_sci, g_smi_port = dsa.reader_read(&r, u16), u16(dsa.reader_read(&r, u32))
+	g_smi_enable = dsa.reader_read(&r, u8) // ACPI_ENABLE
 	g_timer_port = timer
 	// Tables before version 3 have no IAPC_BOOT_ARCH, and the machines with those all have one.
 	r.at = 109
@@ -169,7 +172,9 @@ parse_fadt :: proc "contextless" (table: dsa.Reader) {
 	g_has_8042 = r.failed || table.data[8] < 3 || flags & (1 << 1) != 0
 	r.failed = false
 	r.at = 112
-	if dsa.reader_read(&r, u32) & (1 << 10) != 0 { // RESET_REG_SUP
+	features := dsa.reader_read(&r, u32)
+	g_has_button = !r.failed && features & (1 << 4 | 1 << 20) == 0 // PWR_BUTTON, that it is no fixed one, and HW_REDUCED_ACPI
+	if features & (1 << 10) != 0 { // RESET_REG_SUP
 		as_port := r
 		g_reset_port = read_port(&as_port)
 		if dsa.reader_read(&r, u8) == 0 { // in memory
@@ -293,6 +298,9 @@ events_clear :: proc "contextless" () {
 		case b.port == 0 || b.bytes < 2:
 		case i < 2: // PM1: ones clear, and what the firmware lets wake it stays
 			arch.outw(b.port, arch.inw(b.port))
+			if g_wakes[i] != 0 {
+				arch.outw(b.port + b.bytes / 2, g_wakes[i])
+			}
 		case:
 			half := b.bytes / 2
 			for at in b.port ..< b.port + half {

@@ -32,6 +32,7 @@ KEY_F6            :: 0x3F
 KEY_COMMA         :: 0x36
 KEY_PERIOD        :: 0x37
 KEY_SLASH         :: 0x38
+KEY_POWER         :: 0x66 // that of a keyboard, or the button of the machine
 KEY_MODIFIERS     :: 0xE0 // control, shift, alt and GUI, first left, then right
 CONTROL :: u8(0x11)
 SHIFT   :: u8(0x22)
@@ -46,6 +47,12 @@ handle :: proc "contextless" (event: ipc.Event) {
 	event := event
 	#partial switch event.kind {
 	case .Key:
+		if event.code == KEY_POWER { // no program hears of it. Services 5.29
+			if event.down {
+				leave_begin(.Halt)
+			}
+			return
+		}
 		if g_lock.on { // nothing gets past it, and no keybind works
 			lock_key(keys.take(&g_typing, event.code, event.down, ipc.now_us()))
 			return

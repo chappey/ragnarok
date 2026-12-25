@@ -229,6 +229,8 @@ g_serial:         ^ipc.Serial
 g_input_arrived:  thread.Event
 g_serial_arrived: thread.Event
 
+KEY_POWER :: 0x66
+
 console_run :: proc "contextless" () -> ! {
 	typed, put := u64(0), u64(0)
 	for {
@@ -236,6 +238,11 @@ console_run :: proc "contextless" () -> ! {
 		news := false
 		for event in input.pop() {
 			ipc.event_push(&g_input.events, input_event(event))
+			news = true
+		}
+		if acpi.button_take() { // as the key for it on a keyboard. HID Usage Tables 1.7, 10
+			ipc.event_push(&g_input.events, {kind = .Key, code = KEY_POWER, down = true})
+			ipc.event_push(&g_input.events, {kind = .Key, code = KEY_POWER})
 			news = true
 		}
 		if news {

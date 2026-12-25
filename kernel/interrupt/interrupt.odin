@@ -133,9 +133,11 @@ vectors_free :: proc "contextless" () -> int {
 	return int(arch.VECTOR_SPURIOUS - g_next)
 }
 
-// Sends one of the 16 lines of the original PC to a vector on this core.
-line_route :: proc "contextless" (line: u8, vector: u8) -> bool {
-	// A line has the global number it always had, active high and by edge, unless overridden.
+// Sends one of the 16 lines of the original PC to a vector on this core. `shared` is for the one of ACPI, which may have any
+// global number, and which line_close can end.
+line_route :: proc "contextless" (line: u16, vector: u8, shared := false) -> bool {
+	// A line has the global number it always had, active high and by edge, unless overridden. That of ACPI is active low
+	// and by level. ACPI 6.6, table 5.9 (SCI_INT)
 	// https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#interrupt-source-override-structure
 	global, flags := u32(line), u16(0)
 	table := acpi.g_madt
@@ -148,15 +150,15 @@ line_route :: proc "contextless" (line: u8, vector: u8) -> bool {
 		source := dsa.reader_read(&body, u8)
 		target := dsa.reader_read(&body, u32)
 		how := dsa.reader_read(&body, u16)
-		if !body.failed && source == line {
+		if !body.failed && u16(source) == line {
 			global, flags = target, how
 		}
 	}
 	entry := u32(vector)
-	if flags & 3 == 3 {
+	if flags & 3 == 3 || flags & 3 == 0 && shared {
 		entry |= 1 << 13 // active low
 	}
-	if (flags >> 2) & 3 == 3 {
+	if (flags >> 2) & 3 == 3 || (flags >> 2) & 3 == 0 && shared {
 		entry |= 1 << 15 // by level
 	}
 
@@ -174,9 +176,21 @@ line_route :: proc "contextless" (line: u8, vector: u8) -> bool {
 		ioapic_write(io, pin, IOAPIC_MASKED)
 		ioapic_write(io, pin + 1, arch.apic_id() << 24)
 		ioapic_write(io, pin, entry) // 82093AA, 3.2.4
+		if shared {
+			g_shared, g_shared_pin = io, pin
+		}
 		return true
 	}
 	return false
+}
+
+@(private)
+g_shared: IOAPIC // where the shared line is
+@(private)
+g_shared_pin: u32
+
+line_close :: proc "contextless" () {
+	ioapic_write(g_shared, g_shared_pin, IOAPIC_MASKED)
 }
 
 // What a device must write, and where, to raise the vector on a core: edge, fixed delivery. The
