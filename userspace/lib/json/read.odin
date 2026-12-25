@@ -123,10 +123,18 @@ g_base64 := [256]u8 { // what each letter stands for
 // The bytes that a string has in base64, written to `into`: with padding, and without anything else between.
 // https://www.rfc-editor.org/rfc/rfc4648.html#section-4
 base64_read :: proc "contextless" (v: Value, into: []u8) -> (bytes: []u8, ok: bool) {
-	if v.kind != .Text || (len(v.text) - 2) % 4 != 0 {
+	if v.kind != .Text {
 		return
 	}
-	letters := v.text[1:len(v.text) - 1]
+	return base64_bytes(string(v.text[1:len(v.text) - 1]), into)
+}
+
+// The same for letters that are in no JSON
+base64_bytes :: proc "contextless" (text: string, into: []u8) -> (bytes: []u8, ok: bool) {
+	if len(text) % 4 != 0 {
+		return
+	}
+	letters := transmute([]u8)text
 	for _ in 0 ..< 2 {
 		if len(letters) > 0 && letters[len(letters) - 1] == '=' {
 			letters = letters[:len(letters) - 1]
