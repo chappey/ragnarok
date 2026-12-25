@@ -1,6 +1,6 @@
 /*
 The graphics card, for programs that draw in 3D. It alone gives the card its work, and takes orders from all of them in turn.
-A machine whose card has no 3D has no such service, and programs then draw by themselves. Services 97
+A machine whose card has no 3D has no such service, and programs then draw by themselves. Services 96
 
   gpu.odin      connections, and whose turn it is
   orders.odin   what each program has, and what it may do with it

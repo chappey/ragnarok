@@ -16,7 +16,7 @@ Three working rules guide the kernel right now:
 
 **The QEMU caveat.** So far, Ragnarök has only ever booted and run under QEMU (software emulation, TCG), and the drivers for a real wireless card and for the network chip of real laptops have never met one. Writing against hardware standards keeps us from baking QEMU assumptions in on purpose, but it proves nothing about real machines. Real firmware, real ACPI tables, Intel IOMMUs, and misbehaving NVMe/xHCI/HDA controllers will turn up bugs that QEMU simply does not model. Until this boots on actual x86-64 hardware, treat every driver as tested in emulation and unverified on silicon.
 
-**Out of scope for now:** POSIX compatibility, a scripting language for the system itself (`lib:js` is only for web pages), multi-user accounts, BIOS boot, 32-bit code, and drivers for real graphics cards (huge, with vendor firmware blobs). `lib:gpu` draws 3D on the processor (Services 77), or on the card of the computer that runs the machine, by way of QEMU's virtio card (Services 97).
+**Out of scope for now:** POSIX compatibility, a scripting language for the system itself (`lib:js` is only for web pages), multi-user accounts, BIOS boot, 32-bit code, and drivers for real graphics cards (huge, with vendor firmware blobs). `lib:gpu` draws 3D on the processor (Services 77), or on the card of the computer that runs the machine, by way of QEMU's virtio card (Services 96).
 
 ## Today
 

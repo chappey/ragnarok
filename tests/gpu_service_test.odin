@@ -11,7 +11,7 @@ import service "../userspace/programs/gpu"
 /*
 The service with the graphics card, against a model of one. The model does what the kernel does with each command, and checks
 of all words that nothing is named that is not there. A resource begins with the color DIRTY, for what somebody else has left
-there, and it is what a Get brings back until it is cleared. Services 97
+there, and it is what a Get brings back until it is cleared. Services 96
 */
 
 @(private="file")
