@@ -7,7 +7,7 @@ shows Without scripts
 type J
 wait window Loaded
 shows Scripts run
-shows order inline now after late interactive ready
+shows order inline now after text late interactive ready
 shows three rounds
 shows In KOI8-R: привет
 shows a frame
