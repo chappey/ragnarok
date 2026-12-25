@@ -163,32 +163,10 @@ number_to_exponential :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 	return rounded(vm, this, digits, 0, 100, .Exponential)
 }
 
-// The specification leaves it to us: as in English, with at most three digits behind the point
-// https://262.ecma-international.org/11.0/#sec-number.prototype.tolocalestring
+// https://402.ecma-international.org/12.0/#sup-number.prototype.tolocalestring
 @(private="file")
 number_to_locale_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	number := this_number(vm, this) or_return
-	buffer: [NUMBER_TEXT]u8
-	if math.is_inf(number) || number != number || abs(number) >= 1e21 {
-		return number_string(vm, number_value(number))
-	}
-	text := number_rounded(buffer[:], abs(number), 3, .Fixed)
-	point := len(text) - 4
-	end := len(text)
-	for end > point && (text[end - 1] == '0' || text[end - 1] == '.') {
-		end -= 1
-	}
-	b := builder(vm)
-	if number < 0 && text != "0.000" {
-		put_unit(&b, '-')
-	}
-	for i in 0 ..< max(end, point) {
-		if i > 0 && i < point && (point - i) % 3 == 0 {
-			put_unit(&b, ',')
-		}
-		put_unit(&b, u16(text[i]))
-	}
-	return builder_done(&b)
+	return number_locale_text(vm, number_value(this_number(vm, this) or_return), args)
 }
 
 @(private="file")

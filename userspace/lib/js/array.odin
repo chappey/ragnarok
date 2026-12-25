@@ -771,16 +771,17 @@ array_join :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 }
 
 // https://262.ecma-international.org/11.0/#sec-array.prototype.sort
+// https://402.ecma-international.org/12.0/#sup-array.prototype.tolocalestring
 @(private="file")
 array_to_locale_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return joined(vm, this, nil, true)
+	return joined(vm, this, args, true)
 }
 
 @(private="file")
 joined :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_locale: bool) -> (result: Value, ok: bool) {
 	o, length := span_of(vm, this) or_return
 	separator := vm.characters[',']
-	if arg(args, 0) != UNDEFINED {
+	if !is_locale && arg(args, 0) != UNDEFINED {
 		separator = to_string(vm, args[0]) or_return
 	}
 	for j := vm.joins; j != nil; j = j.before {
@@ -804,7 +805,7 @@ joined :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_locale: bo
 			if is_locale {
 				key := key_of(vm, "toLocaleString") or_return
 				method := get(vm, v, key) or_return
-				v = call(vm, method, v) or_return
+				v = call(vm, method, v, arg(args, 0), arg(args, 1)) or_return
 			}
 			s := to_string(vm, v) or_return
 			put_string(&b, s)

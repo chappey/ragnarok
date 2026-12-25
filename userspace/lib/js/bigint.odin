@@ -972,23 +972,10 @@ big_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	return string_value(s), true
 }
 
-// As in English, like that of a Number
-// https://262.ecma-international.org/11.0/#sec-bigint.prototype.tolocalestring
+// https://402.ecma-international.org/12.0/#sup-bigint.prototype.tolocalestring
 @(private="file")
 big_to_locale_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	v := big_value_of(vm, this, nil) or_return
-	s := big_text(vm, as_big(v)) or_return
-	length := int(s.length)
-	burn(vm, length >> 3) or_return
-	b := builder(vm, length + length / 3)
-	first := int(is_negative(as_big(v)))
-	for i in 0 ..< length {
-		if i > first && (length - i) % 3 == 0 {
-			put_unit(&b, ',')
-		}
-		put_unit(&b, unit_at(s, i))
-	}
-	return builder_done(&b)
+	return number_locale_text(vm, big_value_of(vm, this, nil) or_return, args)
 }
 
 /*

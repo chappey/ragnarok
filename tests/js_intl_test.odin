@@ -83,8 +83,15 @@ js_intl_number_class :: proc(t: ^testing.T) {
 		"true 5.0 Symbol(IntlLegacyConstructedSymbol);true 1,000;TypeError;")
 }
 
+@(test)
+js_intl_to_locale_string :: proc(t: ^testing.T) {
+	prints(t, "console.log((1234.5).toLocaleString(), (-0).toLocaleString(), (1e21).toLocaleString(), Infinity.toLocaleString(), (0.5).toLocaleString('de', {style: 'percent'}), (12345n).toLocaleString('en', {notation: 'compact'}), (10n ** 21n).toLocaleString(), [1.5, 1e3, null, 5n].toLocaleString('en', {minimumFractionDigits: 2}), new Float32Array([1.5, 1e3]).toLocaleString('en', {style: 'currency', currency: 'USD'}))",
+		"1,234.5 -0 1,000,000,000,000,000,000,000 ∞ 50% 12K 1,000,000,000,000,000,000,000 1.50,1,000.00,,5.00 $1.50,$1,000.00;")
+	prints(t, "try { (1).toLocaleString('en_US') } catch (e) { console.log(e.name) }; Intl.NumberFormat = null; console.log((1e3).toLocaleString('en', {}))", "RangeError;1,000;")
+}
+
 // A long number costs what it takes.
 @(test)
 js_intl_limits :: proc(t: ^testing.T) {
-	prints(t, "var s = '1' + '23'.repeat(200000), n = new Intl.NumberFormat('en', {maximumSignificantDigits: 3}); console.log(n.format('1' + '2'.repeat(300)).length, new Intl.NumberFormat('en', {minimumFractionDigits: 100}).format(0.1).length); for (;;) n.format(s)", "401 102;Timeout")
+	prints(t, "var s = '1' + '23'.repeat(200000), n = new Intl.NumberFormat('en', {maximumSignificantDigits: 3}); console.log(n.format('1' + '2'.repeat(300)).length, (0.1).toLocaleString('en', {minimumFractionDigits: 100}).length); for (;;) n.format(s)", "401 102;Timeout")
 }
