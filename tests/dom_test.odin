@@ -10,6 +10,7 @@ import "lib:css"
 import "lib:dom"
 import "lib:html"
 import "lib:js"
+import "lib:layout"
 import "lib:page"
 
 // lib:dom with a page and the engine as `browse` has them. What a script says with console.log is compared.
@@ -39,6 +40,9 @@ policy: string // of the page, for lib:csp
 
 @(private="file")
 place: u32
+
+@(private="file")
+scrolled_to: [2]f32
 
 @(private="file")
 place_text: [512]u8
@@ -109,6 +113,28 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 			fmt.sbprintf(&said, "ask %s %s %v %v %v %q %q;", c.method, c.address, c.mode, c.credentials, c.redirect, c.fields, string(c.body) if c.has_body else "none")
 			return !strings.has_suffix(c.address, "/refused")
 		},
+		look     = proc "contextless" (user_ptr: rawptr) -> bool {
+			if !the_page.c.is_made {
+				page.style_begin(the_page, 800, 600)
+				for id := html.ROOT; id != 0; id = html.following(&the_page.d, id) {
+					if the_page.d.nodes[id].tag == .Style {
+						css.sheet_add(&the_page.c, html.text_of(&the_page.d, the_page.d.nodes[the_page.d.nodes[id].first].text))
+					}
+				}
+			}
+			if !page.is_laid(the_page) {
+				page.restyle(the_page, 0)
+			}
+			page.look(the_page, {scrolled_to.x, scrolled_to.y, 800, 600})
+			return true
+		},
+		scroll   = proc "contextless" (user_ptr: rawptr, id: html.Id, to: [2]f32) {
+			if id == 0 {
+				scrolled_to = {clamp(to.x, 0, max(the_page.l.page_width - 800, 0)), clamp(to.y, 0, max(the_page.l.page_height - 600, 0))}
+			} else if box, _ := layout.box_of(&the_page.l, id); box != 0 {
+				page.scroll_box(the_page, box, to)
+			}
+		},
 		ask_stop = proc "contextless" (user_ptr: rawptr, serial: u32) {
 			context = runtime.default_context()
 			fmt.sbprintf(&said, "stop %d;", serial)
@@ -122,7 +148,7 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 		},
 	}
 	strings.builder_reset(&said)
-	clock, place = 0, 1
+	clock, place, scrolled_to = 0, 1, {}
 	clear(&asked)
 	clear(&calls)
 	page.load(the_page, transmute([]u8)text, scripts = true)
@@ -1353,4 +1379,71 @@ dom_measures_time :: proc(t: ^testing.T) {
 		{`var n = p.getEntriesByType('navigation')[0]; console.log(n.type, n.name, n.responseStart, p.timing.navigationStart === p.timing.responseStart, typeof p.timeOrigin)`, "navigate https://example.com:8080/a/b.html?q=1#here 0 true number;"},
 		{`try { p.measure('m', 'zz') } catch (e) { console.log(e.name) } p.clearMarks('a'); console.log(p.getEntriesByType('mark').length); p.clearMarks(); p.clearMeasures(); console.log(p.getEntries().length)`, "SyntaxError;1;1;"},
 	})
+}
+
+@(private="file")
+SIZES :: `<!DOCTYPE html><style>body { margin: 8px; font: 16px/20px serif } #a { width: 200px; height: 50px; padding: 5px 10px; border: 3px solid red; margin: 0 0 12px }
+#r { position: relative; left: 7px; border: 2px solid; width: 100px } #i { position: absolute; top: 4px; left: 6px; width: 10px; height: 10px }
+#s { width: 100px; height: 40px; overflow: auto } #s div { height: 300px } #f { height: 0; overflow: hidden } #f p { height: 70px; margin: 10px 0 }
+#z { opacity: 0; width: 30px; height: 30px } #n { display: none } #t { transform: scale(2); width: 10px; height: 10px; transform-origin: 0 0 }
+#w { height: 2000px; --gap: 4px }</style><body><div id=a></div><div id=r><div id=i></div>x</div><div id=s><div id=d></div></div><div id=f><p>1</p><p>2</p></div><div id=z></div><div id=n></div><div id=t></div><p id=l><b id=b>bold <i id=j>both</i></b> rest</p><div id=w></div>`
+
+@(test)
+dom_tells_sizes :: proc(t: ^testing.T) {
+	all(t, {
+		{`var $ = i => document.getElementById(i), R = i => { var r = $(i).getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(' ') }; console.log(R('a'), R('i'), R('z'), R('n'), R('t'))`,
+			"8 8 226 66 23 92 10 10 8 150 30 30 0 0 0 0 8 180 20 20;"},
+		{`var a = $('a'); console.log(a.offsetWidth, a.offsetHeight, a.clientWidth, a.clientHeight, a.clientLeft, a.offsetTop, a.offsetParent.tagName)`, "226 66 220 60 3 8 BODY;"},
+		{`console.log($('i').offsetTop, $('i').offsetLeft, $('i').offsetParent.id, $('t').offsetWidth, $('n').offsetParent, $('n').offsetWidth)`, "4 6 r 10 null 0;"},
+		{`console.log($('s').scrollHeight, $('s').clientHeight, $('f').scrollHeight, $('f').offsetHeight)`, "300 40 170 0;"},
+		{`$('s').scrollTop = 1000; console.log($('s').scrollTop, $('d').getBoundingClientRect().y - $('s').getBoundingClientRect().y); $('s').scrollTo(0, 10); $('s').scrollBy({top: 5}); console.log($('s').scrollTop)`, "260 -260;15;"},
+		{`a.style.height = '100px'; console.log(a.offsetHeight); a.style.display = 'none'; console.log(a.offsetHeight, R('r')); a.style.cssText = ''`, "116;0 15 8 104 24;"},
+		{`var b = $('b').getBoundingClientRect(), j = $('j').getBoundingClientRect(); console.log(b.x, b.width > j.width, Math.abs(b.right - j.right) < 1, b.height > 15 && b.height < 22, $('b').getClientRects().length, $('b').clientWidth)`,
+			"8 true true true 1 0;"},
+		{`scrollTo(0, 50); console.log(scrollY, pageYOffset, document.scrollingElement.scrollTop, R('a')); scrollBy(0, 1e9); console.log(scrollY + innerHeight === document.documentElement.scrollHeight); $('w').scrollIntoView(); console.log($('w').getBoundingClientRect().top); scrollTo({top: 0}); console.log(scrollY)`,
+			"50 50 50 8 -42 226 66;true;0;0;"},
+		{`console.log(document.elementFromPoint(20, 20).id, document.elementFromPoint(-1, 0), document.documentElement.clientHeight, new DOMRect(1, 2, 3, 4).bottom)`, "a null 600 6;"},
+	}, SIZES)
+}
+
+@(test)
+dom_tells_styles :: proc(t: ^testing.T) {
+	all(t, {
+		{`var $ = i => document.getElementById(i), g = getComputedStyle($('a')); console.log(g.width, g.height, g.paddingLeft, g.margin, g.borderTopWidth, g.borderColor, g.display, g.color)`,
+			"200px 50px 10px 0px 0px 12px 3px rgb(255, 0, 0) block rgb(0, 0, 0);"},
+		{`console.log(g.getPropertyValue('font-size'), g.lineHeight, g.transitionDuration, g.opacity, g.zIndex, g.overflow, g.position, g.backgroundColor)`, "16px 20px 0s 1 auto visible static rgba(0, 0, 0, 0);"},
+		{`console.log(getComputedStyle($('w')).getPropertyValue('--gap'), g.nothing, 'width' in g, getComputedStyle($('n')).display, getComputedStyle($('n')).width, getComputedStyle($('t')).transform)`, "4px undefined true none auto matrix(2, 0, 0, 2, 0, 0);"},
+		{`$('a').style.color = 'rgba(1, 2, 3, .5)'; console.log(g.color); try { g.color = 'red' } catch (e) { console.log(e.name) } console.log(getComputedStyle(document.createElement('p')).color === '')`, "rgba(1, 2, 3, 0.5);NoModificationAllowedError;true;"},
+	}, strings.concatenate({SIZES[:len(SIZES)]}, context.temp_allocator))
+}
+
+@(test)
+dom_sees_places :: proc(t: ^testing.T) {
+	open(SIZES)
+	read()
+	told :: proc() -> string {
+		strings.builder_reset(&said)
+		the_dom.hooks.look(nil)
+		if dom.sights_due(the_dom) {
+			dom.sights_tell(the_dom)
+		}
+		return strings.clone(strings.to_string(said), context.temp_allocator)
+	}
+	says(t, run(`var $ = i => document.getElementById(i), o = new IntersectionObserver((l, o) => l.forEach(e => console.log(e.target.id, e.isIntersecting, e.intersectionRatio)), {threshold: [1, 0]}); o.observe($('a')); o.observe($('n')); o.observe($('d'));
+		var z = new ResizeObserver(l => l.forEach(e => console.log(e.target.id, e.contentRect.width, e.contentRect.x, e.borderBoxSize[0].blockSize))); z.observe($('a')); console.log(o.thresholds.join(), o.root)`), "0,1 null;")
+	says(t, told(), "a true 1;n false 0;d true 0.13333333333333333;a 200 10 66;")
+	says(t, told(), "")
+	says(t, run(`scrollTo(0, 41)`), "")
+	says(t, told(), "a true 0.5;")
+	says(t, run(`scrollTo(0, 900); $('a').style.width = '90px'`), "")
+	says(t, told(), "a false 0;d false 0;a 90 10 66;")
+	says(t, run(`o.unobserve($('a')); z.disconnect(); scrollTo(0, 0); $('a').style.width = ''`), "")
+	says(t, told(), "d true 0.13333333333333333;")
+	says(t, run(`o.disconnect(); new IntersectionObserver(l => console.log('far', l[0].isIntersecting), {rootMargin: '100px 0px 9000px'}).observe($('w')); try { new IntersectionObserver(() => 0, {rootMargin: '1em'}) } catch (e) { console.log(e.name) } matchMedia('(max-width: 500px)').addEventListener('change', e => console.log(e.matches, e.media))`), "SyntaxError;")
+	says(t, told(), "far true;")
+	page.resize(the_page, 400, 600)
+	page.lay(the_page)
+	dom.sights_tell(the_dom)
+	says(t, strings.to_string(said), "far true;true (max-width: 500px);")
+	free_all(context.temp_allocator)
 }

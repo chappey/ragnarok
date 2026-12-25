@@ -335,8 +335,18 @@ navigator_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 window_match_media :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
 	s := arg_string(vm, args, 0) or_return
-	h := record_new(of(vm), .Media_Query_List, .Media, &RECORD_CLASS, js.string_value(s)) or_return
-	return js.object_value(h), true
+	js.keep(vm, js.string_value(s))
+	h := record_new(of(vm), .Media_Query_List, .Media, &RECORD_CLASS, js.string_value(s), js.FALSE) or_return // and what was told last
+	result = js.keep(vm, js.object_value(h))
+	slot(h, 1)^ = media_fits(of(vm), h) or_return
+	return result, true
+}
+
+@(private)
+media_fits :: proc "contextless" (d: ^Dom, h: ^js.Host) -> (fits: Value, ok: bool) {
+	taken := 0
+	text := text_take(d, js.as_string(slot(h, 0)^), &taken) or_return
+	return js.bool_value(css.media_matches(&d.view.c, text)), js.burn(&d.vm, len(text))
 }
 
 @(private)
@@ -346,9 +356,7 @@ media_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 	if what == 0 {
 		return slot(h, 0)^, true
 	}
-	taken := 0
-	text := text_take(d, js.as_string(slot(h, 0)^), &taken) or_return
-	return js.bool_value(css.media_matches(&d.view.c, text)), js.burn(vm, len(text))
+	return media_fits(d, h)
 }
 
 // `addListener`, which came before `addEventListener`
@@ -758,6 +766,7 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 		id := page.read_on(d.view)
 		d.version += 1
 		d.pictures_due = true
+		d.sheets_due = true // a script in the middle of the page can ask for sizes
 		if id == 0 {
 			return
 		}
@@ -820,7 +829,7 @@ load_end :: proc "contextless" (d: ^Dom) {
 @(private)
 Document_Get :: enum i32 {
 	Element, Head, Body, Title, Url, Compat, Charset, Type, Ready, Script, Window, Referrer, Domain, Hidden, Visibility, Doctype, Active,
-	Implementation, Null, Location,
+	Implementation, Null, Location, Scrolling,
 }
 
 @(private)
@@ -877,6 +886,7 @@ document_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 		load_of(d, title) // for what it costs
 		return text_value(vm, string(buffer[:html.text_collect(doc, title, buffer[:])]) if title != 0 else "")
 	case .Url:     return text_value(vm, d.address if is_main else "about:blank")
+	case .Scrolling: return wrap(d, (doc.body if doc.quirks else doc.html) if is_main else 0) // https://drafts.csswg.org/cssom-view/#dom-document-scrollingelement
 	case .Compat:  return text_value(vm, "BackCompat" if doc.quirks && is_main else "CSS1Compat")
 	case .Charset: return text_value(vm, charset.names[doc.charset if is_main && doc.charset != .Unknown else .Utf8])
 	case .Type:    return text_value(vm, "text/html")

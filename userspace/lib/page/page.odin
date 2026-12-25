@@ -47,6 +47,8 @@ Page :: struct {
 	marks:    [MARKS_MOST]Mark, // what is selected or found
 	mark_count: int,
 	view:     layout.Rect, // the part of the page in the window
+	looks:    int, // how often something can have got to another place
+	rolled:   html.Ref, // the last box that was scrolled, for whoever tells a script and takes it out
 	scrolls:  [SCROLLS_MOST]Scroll,
 	corner_count: int,
 	in_group: bool,
@@ -200,6 +202,7 @@ lay_again :: proc "contextless" (p: ^Page, top := Id(0)) {
 		html.places_reuse(&p.d)
 	}
 	p.mark_count = 0
+	p.looks += 1
 	look(p, p.view)
 }
 

@@ -1,0 +1,22 @@
+# A script asks where things are, also in the middle of its changes, and hears when they get to another place.
+key super+r
+wait window launcher
+type browse
+key enter
+wait window New tab
+key control+l
+type {home}/sizes.html
+key enter
+wait window Sizes
+shows No script ran
+type J
+shows Seen: 212x42, 200px, fold 44, now 200
+key f2
+shows now 200, items 10
+key f2
+shows items 10, items 15
+key f4
+shows items 15, now 80
+key f8
+shows now 80, far
+shows Far below

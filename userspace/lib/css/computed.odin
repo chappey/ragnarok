@@ -1,0 +1,354 @@
+#+vet !unused-procedures
+package css
+
+import "lib:fmt"
+
+/*
+The value that a property has for an element, as a script reads it. https://drafts.csswg.org/cssom/#resolved-values
+What depends on the layout is for the caller: width, height, margins and paddings. Left out: properties that we only keep
+as they are in the sheet are given like that, and most shorthands are empty.
+*/
+
+// What pages ask for that is not known here has the value that it begins with, as scripts take it apart. In the order of
+// how often they do.
+@(private = "file", rodata)
+CONSTANT := [?][2]string {
+	{"transition-duration", "0s"}, {"transition-delay", "0s"}, {"transition-property", "all"}, {"transition-timing-function", "ease"},
+	{"transition", "all"}, {"direction", "ltr"}, {"writing-mode", "horizontal-tb"}, {"filter", "none"}, {"backdrop-filter", "none"},
+	{"will-change", "auto"}, {"perspective", "none"}, {"contain", "none"}, {"cursor", "auto"}, {"user-select", "auto"}, {"resize", "none"},
+	{"touch-action", "auto"}, {"scroll-behavior", "auto"}, {"scroll-snap-type", "none"}, {"scroll-padding-top", "auto"}, {"scroll-margin-top", "0px"},
+	{"mix-blend-mode", "normal"}, {"isolation", "auto"}, {"appearance", "none"}, {"unicode-bidi", "normal"}, {"tab-size", "8"},
+	{"animation-timing-function", "ease"}, {"font-variant", "normal"}, {"font-stretch", "100%"}, {"font-kerning", "auto"}, {"color-scheme", "normal"},
+	{"content-visibility", "visible"}, {"overflow-anchor", "auto"}, {"zoom", "1"},
+}
+
+@(private = "file")
+Text :: struct {
+	into:  []u8,
+	count: int,
+	zoom:  f32,
+}
+
+@(private = "file")
+put :: proc "contextless" (t: ^Text, text: string) {
+	t.count += copy(t.into[t.count:], text)
+}
+
+// At most three digits after the point
+@(private = "file")
+number_put :: proc "contextless" (t: ^Text, value: f32) {
+	value := value
+	if value < 0 {
+		value = -value
+		if value >= 0.0005 {
+			put(t, "-")
+		}
+	}
+	thousands := u64(min(f64(value), 1e15) * 1000 + 0.5)
+	digits: [20]u8
+	put(t, fmt.format_u64(&digits, thousands / 1000))
+	if rest := thousands % 1000; rest != 0 {
+		point := [4]u8{'.', '0' + u8(rest / 100), '0' + u8(rest / 10 % 10), '0' + u8(rest % 10)}
+		end := 4
+		for point[end - 1] == '0' {
+			end -= 1
+		}
+		put(t, string(point[:end]))
+	}
+}
+
+@(private = "file")
+pixels_put :: proc "contextless" (t: ^Text, pixels: f32) {
+	number_put(t, pixels / t.zoom)
+	put(t, "px")
+}
+
+// Pixels of the window as a script reads them
+pixels_text :: proc "contextless" (c: ^Sheets, pixels: f32, into: []u8) -> string {
+	t := Text{into = into, zoom = max(c.zoom, 0.01)}
+	pixels_put(&t, pixels)
+	return string(into[:t.count])
+}
+
+@(private = "file")
+length_put :: proc "contextless" (t: ^Text, v: Len) {
+	switch v.kind {
+	case .Auto:        put(t, "auto")
+	case .None:        put(t, "none")
+	case .Min_Content: put(t, "min-content")
+	case .Max_Content: put(t, "max-content")
+	case .Fit_Content: put(t, "fit-content")
+	case .Length:
+		if v.part == 0 {
+			pixels_put(t, v.px)
+			return
+		}
+		if v.px != 0 {
+			put(t, "calc(")
+		}
+		number_put(t, f32(v.part) / 100)
+		put(t, "%")
+		if v.px != 0 {
+			put(t, " + ")
+			pixels_put(t, v.px)
+			put(t, ")")
+		}
+	}
+}
+
+// https://drafts.csswg.org/css-color/#serializing-sRGB-values
+@(private = "file")
+color_put :: proc "contextless" (t: ^Text, color: u32) {
+	alpha := color >> 24
+	put(t, "rgb(" if alpha == 255 else "rgba(")
+	for shift in ([3]u32{16, 8, 0}) {
+		number_put(t, f32(color >> shift & 255))
+		if shift != 0 || alpha != 255 {
+			put(t, ", ")
+		}
+	}
+	if alpha != 255 { // two digits, or three if those are not enough to tell which one it was
+		part := f32(int(f32(alpha) * 100 / 255 + 0.5)) / 100
+		number_put(t, part if u32(part * 255 + 0.5) == alpha else f32(alpha) / 255)
+	}
+	put(t, ")")
+}
+
+@(private = "file")
+span_put :: proc "contextless" (c: ^Sheets, t: ^Text, s: Span, other: string) {
+	text := fmt.trim(text_of(c, s))
+	put(t, text if text != "" else other)
+}
+
+@(private = "file")
+SIDES :: [Side]string{.Top = "top", .Right = "right", .Bottom = "bottom", .Left = "left"}
+
+// `w` and `h` are those of the border box, for a transform. Not `known`: no property has that name, and it is as if it was
+// not asked for.
+computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, into: []u8) -> (text: string, known: bool) {
+	t := Text{into = into, zoom = max(c.zoom, 0.01)}
+	if len(name) > 2 && name[:2] == "--" {
+		c.find_left = FIND_STEPS_MOST
+		value, _, _ := custom_find(c, name, s.scope, true)
+		return fmt.trim(text_of(c, value)), true
+	}
+	p, short, ok := property_find(name)
+	if !ok {
+		for one in CONSTANT {
+			if one[0] == name {
+				return one[1], true
+			}
+		}
+		return
+	}
+	#partial switch short {
+	case .None: property_put(c, s, &t, p, w, h)
+	case .Margin:        sides_put(c, s, &t, int(Lengths.Margin_Top))
+	case .Padding:       sides_put(c, s, &t, int(Lengths.Padding_Top))
+	case .Inset:         sides_put(c, s, &t, int(Lengths.Top))
+	case .Border_Width:  sides_put(c, s, &t, int(Lengths.Border_Top_Width))
+	case .Border_Radius: sides_put(c, s, &t, int(Lengths.Radius_Top_Left))
+	case .Border_Style:  sides_put(c, s, &t, P_WORDS + int(Words.Border_Top_Style))
+	case .Border_Color:  sides_put(c, s, &t, P_COLORS + int(Colors.Border_Top_Color))
+	case .Border, .Border_Top, .Border_Right, .Border_Bottom, .Border_Left:
+		side := 0 if short == .Border else int(short) - int(Short.Border_Top)
+		if short == .Border {
+			for i in 1 ..< 4 {
+				if s.length[Lengths(int(Lengths.Border_Top_Width) + i)] != s.length[.Border_Top_Width] || s.word[Words(int(Words.Border_Top_Style) + i)] != s.word[.Border_Top_Style] ||
+				   s.color[Colors(int(Colors.Border_Top_Color) + i)] != s.color[.Border_Top_Color] {
+					return "", true
+				}
+			}
+		}
+		pixels_put(&t, s.length[Lengths(int(Lengths.Border_Top_Width) + side)].px)
+		put(&t, " ")
+		put(&t, word_names[s.word[Words(int(Words.Border_Top_Style) + side)]])
+		put(&t, " ")
+		color_put(&t, s.color[Colors(int(Colors.Border_Top_Color) + side)])
+	case .Overflow: pair_put(c, s, &t, P_WORDS + int(Words.Overflow_X), P_WORDS + int(Words.Overflow_Y))
+	case .Gap:      pair_put(c, s, &t, int(Lengths.Row_Gap), int(Lengths.Column_Gap))
+	case .Text_Decoration: property_put(c, s, &t, Property(P_OTHERS + int(Others.Decoration)), w, h)
+	case .Vertical_Align:
+		if s.word[.Vertical_Align] == .Baseline && s.length[.Vertical_Shift] != {} {
+			length_put(&t, s.length[.Vertical_Shift])
+		} else {
+			put(&t, word_names[s.word[.Vertical_Align]])
+		}
+	}
+	return string(into[:t.count]), true
+}
+
+@(private = "file")
+sides_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, first: int) {
+	starts: [5]int
+	starts[0] = t.count
+	for i in 0 ..< 4 {
+		property_put(c, s, t, Property(first + i), 0, 0)
+		put(t, " ")
+		starts[i + 1] = t.count
+	}
+	part :: proc "contextless" (t: ^Text, starts: ^[5]int, i: int) -> string {
+		return string(t.into[starts[i]:max(starts[i + 1] - 1, starts[i])])
+	}
+	count := 4
+	if part(t, &starts, 3) == part(t, &starts, 1) {
+		count = 3
+		if part(t, &starts, 2) == part(t, &starts, 0) {
+			count = 2 if part(t, &starts, 1) != part(t, &starts, 0) else 1
+		}
+	}
+	t.count = max(starts[count] - 1, starts[0])
+}
+
+@(private = "file")
+pair_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, first, second: int) {
+	property_put(c, s, t, Property(first), 0, 0)
+	middle := t.count
+	put(t, " ")
+	property_put(c, s, t, Property(second), 0, 0)
+	if middle < t.count && string(t.into[:middle]) == string(t.into[middle + 1:t.count]) {
+		t.count = middle
+	}
+}
+
+@(private = "file")
+property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property, w, h: f32) {
+	at := int(p)
+	if at < P_WORDS {
+		v := s.length[Lengths(at)]
+		if (Lengths(at) == .Letter_Spacing || Lengths(at) == .Row_Gap || Lengths(at) == .Column_Gap) && v == {} {
+			put(t, "normal")
+		} else {
+			length_put(t, v)
+		}
+		return
+	}
+	if at < P_COLORS {
+		word := s.word[Words(at - P_WORDS)]
+		put(t, word_names[word] if word != .None_Such else "none")
+		return
+	}
+	if at < P_OTHERS {
+		color_put(t, s.color[Colors(at - P_COLORS)])
+		return
+	}
+	rare := rare_of(c, s)
+	switch Others(at - P_OTHERS) {
+	case .Font_Size:   pixels_put(t, s.size)
+	case .Font_Weight: number_put(t, f32(s.weight))
+	case .Font_Family:
+		switch s.family {
+		case .Sans, .Icons: put(t, "sans-serif")
+		case .Serif:        put(t, "serif")
+		case .Mono:         put(t, "monospace")
+		}
+	case .Line_Height:
+		switch {
+		case s.line_factor == LINE_NORMAL: put(t, "normal")
+		case s.line_factor != 0:           pixels_put(t, s.line_factor * s.size)
+		case:                              pixels_put(t, s.line)
+		}
+	case .Flex_Grow:   number_put(t, s.grow)
+	case .Flex_Shrink: number_put(t, s.shrink)
+	case .Order:       number_put(t, f32(s.order))
+	case .Opacity:     number_put(t, s.opacity)
+	case .Z_Index:
+		if s.z_auto {
+			put(t, "auto")
+		} else {
+			number_put(t, f32(s.z))
+		}
+	case .Decoration:
+		names := [Decoration]string{.Underline = "underline", .Overline = "overline", .Through = "line-through"}
+		from := t.count
+		for name, line in names {
+			if line in s.decoration {
+				put(t, " " if t.count > from else "")
+				put(t, name)
+			}
+		}
+		put(t, "none" if t.count == from else "")
+	case .Decoration_Color: color_put(t, s.look.color if s.look.has_color else s.color[.Color])
+	case .Decoration_Style: put(t, "solid")
+	case .Decoration_Thickness, .Underline_Offset: put(t, "auto")
+	case .Background_Image: span_put(c, t, s.picture, "none")
+	case .Mask:             span_put(c, t, rare.mask, "none")
+	case .Content:          span_put(c, t, s.content, "normal")
+	case .Grid_Columns:     span_put(c, t, rare.columns, "none")
+	case .Grid_Rows:        span_put(c, t, rare.rows, "none")
+	case .Grid_Auto_Columns: span_put(c, t, rare.auto_columns, "auto")
+	case .Grid_Auto_Rows:   span_put(c, t, rare.auto_rows, "auto")
+	case .Grid_Areas:       span_put(c, t, rare.areas, "none")
+	case .Column_Start:     span_put(c, t, rare.lines[0], "auto")
+	case .Column_End:       span_put(c, t, rare.lines[1], "auto")
+	case .Row_Start:        span_put(c, t, rare.lines[2], "auto")
+	case .Row_End:          span_put(c, t, rare.lines[3], "auto")
+	case .Background_Size:  span_put(c, t, rare.ground_size, "auto")
+	case .Mask_Size:        span_put(c, t, rare.mask_size, "auto")
+	case .Mask_Position:    span_put(c, t, rare.mask_at, "0% 0%")
+	case .Mask_Repeat:      span_put(c, t, rare.mask_repeat, "repeat")
+	case .Fill:             span_put(c, t, rare.fill, "rgb(0, 0, 0)")
+	case .Stroke:           span_put(c, t, rare.stroke, "none")
+	case .Stroke_Width:     span_put(c, t, rare.stroke_width, "1px")
+	case .Transform: // https://drafts.csswg.org/css-transforms-1/#serialization-of-the-computed-value
+		if rare.transform.count == 0 {
+			put(t, "none")
+			return
+		}
+		put(t, "matrix(")
+		for one, i in transform_of(c, s, w, h) {
+			put(t, ", " if i > 0 else "")
+			number_put(t, one if i < 4 else one / t.zoom)
+		}
+		put(t, ")")
+	case .Translate: span_put(c, t, rare.translate, "none")
+	case .Rotate:    span_put(c, t, rare.rotate, "none")
+	case .Scale:     span_put(c, t, rare.scale, "none")
+	case .Transform_Origin:
+		point := origin_of(c, s, w, h)
+		pixels_put(t, point.x)
+		put(t, " ")
+		pixels_put(t, point.y)
+	case .Box_Shadow:        span_put(c, t, rare.shadow, "none")
+	case .Text_Shadow:       span_put(c, t, s.text_shadow, "none")
+	case .Object_Fit:        span_put(c, t, rare.fit, "fill")
+	case .Object_Position:   span_put(c, t, rare.fit_at, "50% 50%")
+	case .Background_Origin: span_put(c, t, rare.ground_origin, "padding-box")
+	case .Background_Clip:   span_put(c, t, rare.ground_clip, "border-box")
+	case .Container_Type:    put(t, "normal" if rare.contains == .None else "size" if rare.contains == .Both else "inline-size")
+	case .Container_Name:    span_put(c, t, rare.container_name, "none")
+	case .Aspect_Ratio:
+		if rare.ratio == 0 {
+			put(t, "auto")
+		} else {
+			put(t, "auto " if rare.ratio_auto else "")
+			number_put(t, rare.ratio)
+			put(t, " / 1")
+		}
+	case .Counter_Reset:     span_put(c, t, rare.counter_reset, "none")
+	case .Counter_Increment: span_put(c, t, rare.counter_increment, "none")
+	case .Counter_Set:       span_put(c, t, rare.counter_set, "none")
+	case .Outline_Style:     put(t, word_names[rare.outline.style] if rare.outline.style != .None_Such else "none")
+	case .Outline_Width:     pixels_put(t, rare.outline.width)
+	case .Outline_Offset:    pixels_put(t, rare.outline.offset)
+	case .Outline_Color:     color_put(t, rare.outline.color)
+	case .Quotes:            put(t, "auto")
+	// Of an animation only the end is shown, so it is over: animate.odin
+	case .Animation_Name, .Animation_Fill: put(t, "none")
+	case .Animation_Duration, .Animation_Delay: put(t, "0s")
+	case .Animation_Count:     put(t, "1")
+	case .Animation_Direction: put(t, "normal")
+	case .Animation_Play:      put(t, "running")
+	case .Line_Clamp:
+		if s.clamp == 0 {
+			put(t, "none")
+		} else {
+			number_put(t, f32(s.clamp))
+		}
+	}
+}
+
+// Whether some style is still to be made anew
+is_marked :: proc "contextless" (c: ^Sheets) -> bool {
+	return c.marks.any
+}

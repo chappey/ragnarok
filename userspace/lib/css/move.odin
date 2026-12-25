@@ -43,8 +43,31 @@ moved :: proc "contextless" (c: ^Sheets, s: ^Style, w, h: f32) -> Matrix {
 	single_apply(c, .Scale, r.scale, &sizes, w, h, &m)
 	single_apply(c, .Rotate, r.rotate, &sizes, w, h, &m)
 	single_apply(c, .Translate, r.translate, &sizes, w, h, &m)
-	// https://www.w3.org/TR/css-transforms-1/#transform-origin-property
-	at := [2]f32{w / 2, h / 2}
+	at := origin_of(c, s, w, h)
+	m = matrix_join(matrix_join({1, 0, 0, 1, -at.x, -at.y}, m), {1, 0, 0, 1, at.x, at.y})
+	for v in m {
+		if !(abs(v) < 1e6) { // also what is no number
+			return MATRIX_ONE
+		}
+	}
+	return m
+}
+
+// `transform` alone, as if all of it was around the corner of the box
+@(private)
+transform_of :: proc "contextless" (c: ^Sheets, s: ^Style, w, h: f32) -> Matrix {
+	sizes := sizes_of(c, s)
+	m := MATRIX_ONE
+	list_apply(c, rare_of(c, s).transform, &sizes, w, h, &m)
+	return m
+}
+
+// The point of a box that stays where it is. https://www.w3.org/TR/css-transforms-1/#transform-origin-property
+@(private)
+origin_of :: proc "contextless" (c: ^Sheets, s: ^Style, w, h: f32) -> (at: [2]f32) {
+	r := rare_of(c, s)
+	sizes := sizes_of(c, s)
+	at = {w / 2, h / 2}
 	pieces: [PIECES_MOST]Piece
 	if r.origin.count > 0 {
 		if count, ok := pieces_read(c, int(r.origin.at), int(r.origin.at + r.origin.count), &sizes, &pieces); ok {
@@ -56,13 +79,7 @@ moved :: proc "contextless" (c: ^Sheets, s: ^Style, w, h: f32) -> Matrix {
 			}
 		}
 	}
-	m = matrix_join(matrix_join({1, 0, 0, 1, -at.x, -at.y}, m), {1, 0, 0, 1, at.x, at.y})
-	for v in m {
-		if !(abs(v) < 1e6) { // also what is no number
-			return MATRIX_ONE
-		}
-	}
-	return m
+	return
 }
 
 // Keeps the text if it is a good one, and nothing for `none`.

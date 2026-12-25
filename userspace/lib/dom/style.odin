@@ -92,16 +92,26 @@ style_write :: proc "contextless" (d: ^Dom, id: Id, b: ^css.Block, taken: int) -
 }
 
 // `backgroundColor` or `background-color` as the latter, if there is such a property here.
-// https://drafts.csswg.org/cssom/#idl-attribute-to-css-property
 @(private = "file")
 property_of :: proc "contextless" (key: Value, buffer: ^[256]u8) -> (name: string, ok: bool) {
+	name = property_name(key, buffer)
+	return name, name != "" && css.is_property(name)
+}
+
+// The same whether we know it or not, or nothing if no property could have that name.
+// https://drafts.csswg.org/cssom/#idl-attribute-to-css-property
+@(private)
+property_name :: proc "contextless" (key: Value, buffer: ^[256]u8) -> (name: string) {
 	if !js.is_string(key) {
 		return
 	}
 	called: [256]u8
-	text := name_take(js.as_string(key), &called, false) or_return
+	text, fits := name_take(js.as_string(key), &called, false)
+	if !fits {
+		return
+	}
 	if text == "cssFloat" {
-		return "float", true
+		return "float"
 	}
 	count := 0
 	if len(text) > 6 && text[:6] == "webkit" && text[6] >= 'A' && text[6] <= 'Z' {
@@ -123,8 +133,7 @@ property_of :: proc "contextless" (key: Value, buffer: ^[256]u8) -> (name: strin
 		buffer[count] = html.lower(c)
 		count += 1
 	}
-	name = string(buffer[:count])
-	return name, css.is_property(name)
+	return string(buffer[:count])
 }
 
 @(private)
@@ -198,6 +207,9 @@ style_change :: proc "contextless" (d: ^Dom, h: ^js.Host, name: string, value: V
 @(private)
 style_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	what := Style_Row(js.as_int(vm.callee.data[0]))
+	if _, is_computed := host_in(this, .Computed); is_computed {
+		return vm.names[.Empty] if what == .Css_Text else js.int_value(0) if what == .Length else js.NULL, true
+	}
 	d, h := this_record(vm, this, .Style) or_return
 	b: css.Block
 	switch what {
@@ -225,6 +237,16 @@ style_set_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 @(private = "file")
 style_ask :: proc "contextless" (vm: ^VM, this: Value, args: []Value, priority: bool) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
+	if h, is_computed := host_in(this, .Computed); is_computed {
+		called: [256]u8
+		into: [1024]u8
+		name, _ := name_take(arg_string(vm, args, 0) or_return, &called, false)
+		text := ""
+		if !priority {
+			text, _ = computed_text(of(vm), h, name, into[:])
+		}
+		return text_value(vm, text)
+	}
 	d, h := this_record(vm, this, .Style) or_return
 	s := arg_string(vm, args, 0) or_return
 	buffer: [256]u8

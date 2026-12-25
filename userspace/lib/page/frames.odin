@@ -43,6 +43,7 @@ shifted :: #force_inline proc "contextless" (r: layout.Rect, by: [2]f32) -> layo
 
 // Says which part of the page is in the window, and finds out where everything is then.
 look :: proc "contextless" (p: ^Page, view: layout.Rect) {
+	p.looks += int(p.view != view)
 	p.view = view
 	p.seen[0] = {clip = FAR, view = view}
 	for i in 1 ..< max(p.l.frame_count, 1) {
@@ -53,6 +54,10 @@ look :: proc "contextless" (p: ^Page, view: layout.Rect) {
 			s.clip = cut(s.clip, shifted(f.rect, s.shift))
 			if is_rounded(&p.styles[f.style]) {
 				s.effect = u16(i)
+			}
+			if one := scroll_of(p, f.node, false); one != nil { // by a script
+				one.at = {clamp(one.at.x, 0, max(f.all_w - f.w, 0)), clamp(one.at.y, 0, max(f.all_h - f.h, 0))}
+				s.shift -= one.at
 			}
 		case .Scroll:
 			s.view = shifted(f.rect, s.shift)
@@ -222,6 +227,8 @@ scroll_by :: proc "contextless" (p: ^Page, frame: u16, by: [2]f32) -> bool {
 	if one.at == was {
 		return false
 	}
+	p.looks += 1
+	p.rolled = one.node
 	look(p, p.view)
 	return true
 }

@@ -71,6 +71,7 @@ Box :: struct {
 	item:    u32, // Lines: the first item. Others: the inline element around it, or 0
 	frag_first, frag_count: u32, // Lines: its frags. Grid with a position: those in it that are in Layout.waiting
 	frame:   u16, // of what is in it
+	is_shown: bool, // `frame` is known
 	edges:   [css.Side]u8, // the widths of the borders that it shares, a half of which is in `pad`
 }
 
@@ -165,7 +166,7 @@ Frame :: struct {
 	node:    Id,
 	style:   u32,
 	using rect: Rect, // Cut and Scroll: the padding box. Sticky and Moved: the border box
-	all_w, all_h: f32, // Scroll: how large it is inside
+	all_w, all_h: f32, // Cut and Scroll: how large it is inside
 	limit:   Rect, // Sticky: where it can be
 	m:       css.Matrix, // Moved
 }
@@ -215,6 +216,7 @@ Layout :: struct {
 	vague:    int, // heights so far that are a part of another one
 	spaced:   bool, // the text so far ends in a space
 	counters: css.Counters, // at the element that is being built
+	last_found: u32, // the box that box_of found the last time
 	letter:   u32, // the style of the element whose ::first-letter is in the next text, or 0
 	clamp:    Clamp, // of the box around what is laid out
 }

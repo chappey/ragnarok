@@ -224,14 +224,14 @@ states_show :: proc "contextless" () {
 }
 
 // Lays the page out again if there is something new for it, now and then. True if it did.
-page_step :: proc "contextless" (now: u64) -> bool {
+page_step :: proc "contextless" (now: u64, at_once := false) -> bool {
 	if g_states_due && !g_fresh && g_view.w > 0 {
 		states_show()
 	}
 	if g_due == .None || g_view.w <= 0 {
 		return false
 	}
-	if now < g_due_us && (g_fresh || g_scripts.state == .On || loading_count() > 0) && !(g_fresh && !sheets_waiting() && !scripts_hold()) {
+	if !at_once && now < g_due_us && (g_fresh || g_scripts.state == .On || loading_count() > 0) && !(g_fresh && !sheets_waiting() && !scripts_hold()) {
 		return false
 	}
 	kept := anchor_take() if !g_fresh else Anchor{}
@@ -283,6 +283,47 @@ page_step :: proc "contextless" (now: u64) -> bool {
 	hints_move()
 	g_view_due = true
 	return true
+}
+
+/*
+Brings all places up to date, for a script that asks for one while it runs. The VM is in the middle of that, so none of
+this may use it. A page that is not to be seen yet stays so: it is laid out with the sheets that are there, and once more
+when it is shown. False if there is no window for it.
+*/
+places_now :: proc "contextless" () -> bool {
+	if g_view.w <= 0 {
+		return false
+	}
+	scripts_grown()
+	switch {
+	case !g_fresh && g_due != .None: page_step(ipc.now_us(), at_once = true)
+	case !g_fresh && !page.is_laid(g_page): states_show()
+	case g_due >= .Styles:
+		if g_due == .Looks {
+			sheets_give()
+		}
+		page.style(g_page)
+		if page.lacks_rules(g_page) {
+			sheets_give()
+			page.style(g_page)
+		}
+		page.lay_again(g_page)
+		g_due = .Places
+	case !page.is_laid(g_page):
+		page.restyle(g_page, 0)
+		if page.lacks_rules(g_page) {
+			g_due = .Looks
+			return places_now()
+		}
+	}
+	view_sync()
+	return true
+}
+
+view_sync :: proc "contextless" () {
+	if view := (layout.Rect{f32(g_scroll.x), f32(g_scroll.y), f32(g_view.w), f32(g_view.h)}); g_page.view != view {
+		page.look(g_page, view)
+	}
 }
 
 // Lays it out at once, for something that the user did.

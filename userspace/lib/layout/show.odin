@@ -118,6 +118,8 @@ extent_note :: proc "contextless" (l: ^Layout, frame: u16, r: Rect) {
 		f := &l.frames[at]
 		switch f.kind {
 		case .Cut:
+			f.all_w = max(f.all_w, r.x + r.w - f.x)
+			f.all_h = max(f.all_h, r.y + r.h - f.y)
 			right, bottom := min(r.x + r.w, f.x + f.w), min(r.y + r.h, f.y + f.h)
 			r.x, r.y = max(r.x, f.x), max(r.y, f.y)
 			r.w, r.h = right - r.x, bottom - r.y
@@ -172,11 +174,11 @@ box_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, box: u
 	if now {
 		sh.back = l.out_count
 	}
+	b := &l.boxes[box]
+	b.frame, b.is_shown = place.frame, ok || b.kind == .Picture || b.kind == .Control
 	if !ok {
 		return
 	}
-	b := &l.boxes[box]
-	b.frame = place.frame
 	if b.kind == .Lines {
 		for i in 0 ..< b.frag_count {
 			if inner := frag_show(l, b.frag_first + i, &place); inner != 0 {
@@ -320,6 +322,9 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		}
 	}
 	own = place.frame
+	if b.w > 0 && b.h > 0 && b.node != l.d.html && b.node != l.d.body { // also if there is nothing of it to see
+		extent_note(l, own, {x, y, b.w, b.h})
+	}
 	if s.word[.Visibility] == .Visible {
 		is_row := b.kind == .Row || b.kind == .Group
 		if b.kind == .Cell {

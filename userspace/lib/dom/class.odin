@@ -16,7 +16,7 @@ Interface :: enum u8 {
 	Optgroup, Option, Output, Paragraph, Param, Picture, Pre, Progress, Quote, Script, Select, Slot, Source, Span, Style, Table, Caption, Cell, Col,
 	Row, Section, Template, Textarea, Time, Title, Track, Ul, Unknown, Video,
 	Node_List, Html_Collection, Dom_Token_List, Dom_String_Map, Named_Node_Map, Dom_Exception, Dom_Implementation, Dom_Parser, Tree_Walker, Node_Filter,
-	Style_Declaration, Css, Image_Maker, Message_Channel, Message_Port, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, History, Navigator, Performance, Storage, Mutation_Observer, Mutation_Record,
+	Style_Declaration, Css, Image_Maker, Message_Channel, Message_Port, Dom_Rect, Sight_Observer, Seen_Entry, Resize_Observer, Resized_Entry, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, History, Navigator, Performance, Storage, Mutation_Observer, Mutation_Record,
 	Headers, Request, Response, Form_Data, Xhr_Target, Xhr, Xhr_Upload,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Progress_Event, Submit_Event,
@@ -64,6 +64,8 @@ KINDS := [Interface]Kind {
 	.Dom_Implementation = {"DOMImplementation", .None}, .Dom_Parser = {"DOMParser", .None}, .Tree_Walker = {"TreeWalker", .None}, .Node_Filter = {"NodeFilter", .None},
 	.Style_Declaration = {"CSSStyleDeclaration", .None}, .Css = {"CSS", .None}, .Image_Maker = {"Image", .Image},
 	.Message_Channel = {"MessageChannel", .None}, .Message_Port = {"MessagePort", .Event_Target},
+	.Dom_Rect = {"DOMRect", .None}, .Sight_Observer = {"IntersectionObserver", .None}, .Seen_Entry = {"IntersectionObserverEntry", .None},
+	.Resize_Observer = {"ResizeObserver", .None}, .Resized_Entry = {"ResizeObserverEntry", .None},
 	.Abort_Controller = {"AbortController", .None}, .Abort_Signal = {"AbortSignal", .Event_Target}, .Media_Query_List = {"MediaQueryList", .Event_Target},
 	.Window = {"Window", .Event_Target}, .Location = {"Location", .None}, .History = {"History", .None}, .Navigator = {"Navigator", .None}, .Performance = {"Performance", .None},
 	.Storage = {"Storage", .None}, .Mutation_Observer = {"MutationObserver", .None}, .Mutation_Record = {"MutationRecord", .None},
@@ -315,6 +317,10 @@ classes_fill :: proc "contextless" () {
 	of(.Performance, PERFORMANCE_METHODS[:], PERFORMANCE_ROWS[:])
 	of(.Message_Channel, {}, CHANNEL_ROWS[:])
 	of(.Message_Port, PORT_METHODS[:], {})
+	of(.Sight_Observer, SIGHT_METHODS[:], SIGHT_ROWS[:])
+	of(.Seen_Entry, {}, SEEN_ROWS[:])
+	of(.Resize_Observer, SIGHT_METHODS[:3], {})
+	of(.Resized_Entry, {}, RESIZED_ROWS[:])
 	of(.Storage, STORAGE_METHODS[:], STORAGE_ROWS[:])
 	of(.Mutation_Observer, OBSERVER_METHODS[:], {})
 	of(.Mutation_Record, {}, RECORD_ROWS[:])
@@ -342,6 +348,9 @@ classes_fill :: proc "contextless" () {
 	maker(.Mutation_Observer, observer_construct, 1)
 	maker(.Headers, headers_construct)
 	maker(.Message_Channel, channel_construct)
+	maker(.Dom_Rect, rect_construct)
+	maker(.Sight_Observer, intersection_construct, 1)
+	maker(.Resize_Observer, resize_construct, 1)
 	maker(.Request, request_construct, 1)
 	maker(.Response, response_construct)
 	maker(.Form_Data, form_construct)
@@ -448,7 +457,7 @@ DOCUMENT_METHODS := [?]js.Method {
 	{"createProcessingInstruction", document_create_instruction, 2}, {"createTreeWalker", document_create_walker, 1}, {"getElementById", node_get_by_id, 1}, {"getElementsByClassName", node_get_by_class, 1},
 	{"getElementsByName", node_get_by_name, 1}, {"getElementsByTagName", node_get_by_tag, 1}, {"getElementsByTagNameNS", node_get_by_tag_ns, 2},
 	{"hasFocus", always_true, 0}, {"importNode", document_import, 1}, {"prepend", node_prepend, 0}, {"querySelector", node_query, 1},
-	{"querySelectorAll", node_query_all, 1}, {"replaceChildren", node_replace_children, 0}, {"write", nothing, 0}, {"writeln", nothing, 0},
+	{"querySelectorAll", node_query_all, 1}, {"replaceChildren", node_replace_children, 0}, {"elementFromPoint", document_from_point, 2}, {"write", nothing, 0}, {"writeln", nothing, 0},
 }
 @(private)
 DOCUMENT_ROWS := [?]js.Accessor_Row {
@@ -468,7 +477,7 @@ DOCUMENT_ROWS := [?]js.Accessor_Row {
 	{"links", node_get_list, nil, i32(List.Links)}, {"location", document_get, document_set, i32(Document_Get.Location)},
 	{"plugins", node_get_list, nil, i32(List.Embeds)}, {"readyState", document_get, nil, i32(Document_Get.Ready)},
 	{"referrer", document_get, nil, i32(Document_Get.Referrer)}, {"scripts", node_get_list, nil, i32(List.Scripts)},
-	{"title", document_get, document_set, i32(Document_Get.Title)}, {"visibilityState", document_get, nil, i32(Document_Get.Visibility)},
+	{"scrollingElement", document_get, nil, i32(Document_Get.Scrolling)}, {"title", document_get, document_set, i32(Document_Get.Title)}, {"visibilityState", document_get, nil, i32(Document_Get.Visibility)},
 }
 
 @(private)
@@ -483,6 +492,8 @@ ELEMENT_METHODS := [?]js.Method {
 	{"removeAttributeNS", element_remove_attribute_ns, 2}, {"removeAttributeNode", element_remove_attribute_node, 1},
 	{"replaceChildren", node_replace_children, 0}, {"replaceWith", node_replace_with, 0}, {"setAttribute", element_set_attribute, 2},
 	{"setAttributeNS", element_set_attribute_ns, 3}, {"setAttributeNode", element_set_attribute_node, 1},
+	{"getBoundingClientRect", element_get_rect, 0}, {"getClientRects", element_get_rects, 0}, {"scroll", element_scroll_to, 0},
+	{"scrollBy", element_scroll_by, 0}, {"scrollIntoView", element_scroll_into_view, 0}, {"scrollTo", element_scroll_to, 0},
 	{"toggleAttribute", element_toggle_attribute, 1}, {"webkitMatchesSelector", element_matches, 1},
 }
 @(private)
@@ -493,11 +504,18 @@ ELEMENT_ROWS := [?]js.Accessor_Row {
 	{"childElementCount", node_get, nil, i32(Node_Get.Element_Count)}, {"children", node_get, nil, i32(Node_Get.Children)},
 	{"firstElementChild", node_get, nil, i32(Node_Get.First_Element)}, {"lastElementChild", node_get, nil, i32(Node_Get.Last_Element)},
 	{"nextElementSibling", node_get, nil, i32(Node_Get.Next_Element)}, {"previousElementSibling", node_get, nil, i32(Node_Get.Before_Element)},
+	{"clientLeft", size_get, nil, i32(Size_Get.Client_Left)}, {"clientTop", size_get, nil, i32(Size_Get.Client_Top)},
+	{"clientWidth", size_get, nil, i32(Size_Get.Client_Width)}, {"clientHeight", size_get, nil, i32(Size_Get.Client_Height)},
+	{"scrollWidth", size_get, nil, i32(Size_Get.Scroll_Width)}, {"scrollHeight", size_get, nil, i32(Size_Get.Scroll_Height)},
+	{"scrollLeft", size_get, size_set, i32(Size_Get.Scroll_Left)}, {"scrollTop", size_get, size_set, i32(Size_Get.Scroll_Top)},
 }
 @(private)
 HTML_METHODS := [?]js.Method{{"blur", element_blur, 0}, {"click", element_click, 0}, {"focus", element_focus, 0}}
 @(private)
 HTML_ROWS := [?]js.Accessor_Row {
+	{"offsetLeft", size_get, nil, i32(Size_Get.Offset_Left)}, {"offsetTop", size_get, nil, i32(Size_Get.Offset_Top)},
+	{"offsetWidth", size_get, nil, i32(Size_Get.Offset_Width)}, {"offsetHeight", size_get, nil, i32(Size_Get.Offset_Height)},
+	{"offsetParent", size_get, nil, i32(Size_Get.Offset_Parent)},
 	{"dataset", element_get_dataset, nil, 0}, {"innerText", element_get_inner_text, element_set_inner_text, 0},
 	{"outerText", element_get_inner_text, nil, 0}, {"style", element_get_style, element_set_style, 0}, {"tabIndex", element_get, element_set, 4},
 }
@@ -636,6 +654,7 @@ WINDOW_METHODS := [?]js.Method {
 	{"clearInterval", window_clear_timer, 0}, {"clearTimeout", window_clear_timer, 0}, {"fetch", window_fetch, 1}, {"matchMedia", window_match_media, 1},
 	{"queueMicrotask", window_queue_microtask, 1}, {"reportError", window_report, 1}, {"setInterval", window_set_interval, 1},
 	{"setTimeout", window_set_timeout, 1}, {"requestAnimationFrame", window_request_frame, 1}, {"cancelAnimationFrame", window_clear_timer, 1},
+	{"getComputedStyle", window_get_computed, 1}, {"scroll", window_scroll_to, 0}, {"scrollBy", window_scroll_by, 0}, {"scrollTo", window_scroll_to, 0},
 	{"requestIdleCallback", window_request_idle, 1}, {"cancelIdleCallback", window_clear_timer, 1}, {"postMessage", window_post, 1},
 }
 @(private)
@@ -648,6 +667,8 @@ WINDOW_ROWS := [?]js.Accessor_Row {
 	{"clientInformation", window_get, window_replace, i32(Window_Get.Navigator)}, {"opener", window_get, window_replace, i32(Window_Get.Null)},
 	{"frameElement", window_get, nil, i32(Window_Get.Null)}, {"length", window_get, window_replace, i32(Window_Get.Zero)},
 	{"closed", window_get, nil, i32(Window_Get.False)}, {"event", window_get, window_replace, i32(Window_Get.Event)},
+	{"scrollX", window_get_scroll, window_replace, 0}, {"scrollY", window_get_scroll, window_replace, 1},
+	{"pageXOffset", window_get_scroll, window_replace, 0}, {"pageYOffset", window_get_scroll, window_replace, 1},
 	{"innerWidth", window_get, window_replace, i32(Window_Get.Width)}, {"innerHeight", window_get, window_replace, i32(Window_Get.Height)},
 	{"outerWidth", window_get, window_replace, i32(Window_Get.Width)}, {"outerHeight", window_get, window_replace, i32(Window_Get.Height)},
 	{"devicePixelRatio", window_get, window_replace, i32(Window_Get.Ratio)}, {"performance", window_get, window_replace, i32(Window_Get.Performance)},
@@ -655,6 +676,10 @@ WINDOW_ROWS := [?]js.Accessor_Row {
 	{"status", window_get, window_replace, i32(Window_Get.Empty)}, {"CSS", window_get, window_replace, i32(Window_Get.Css)},
 	{"localStorage", window_get_storage, nil, 1}, {"sessionStorage", window_get_storage, nil, 0},
 }
+@(private)
+SIGHT_METHODS := [?]js.Method{{"disconnect", sight_disconnect, 0}, {"observe", sight_observe, 1}, {"unobserve", sight_unobserve, 1}, {"takeRecords", sight_take, 0}}
+@(private)
+SIGHT_ROWS := [?]js.Accessor_Row{{"root", sight_get, nil, S_ROOT}, {"rootMargin", sight_get, nil, S_MARGIN}, {"thresholds", sight_get, nil, S_LIMITS}}
 @(private)
 OBSERVER_METHODS := [?]js.Method{{"disconnect", observer_disconnect, 0}, {"observe", observer_observe, 1}, {"takeRecords", observer_take, 0}}
 @(private)

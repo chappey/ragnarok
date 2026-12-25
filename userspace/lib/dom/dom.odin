@@ -75,6 +75,10 @@ What :: enum u32 {
 	Xhr, // an XMLHttpRequest
 	Channel, // two ports
 	Port, // one end of a MessageChannel
+	Computed, // the styles that an element has
+	Sees, // an IntersectionObserver
+	Resizes, // a ResizeObserver
+	Entry, // what one of those two tells
 	Plain, // an object with nothing in it
 }
 
@@ -138,6 +142,10 @@ Hooks :: struct {
 	choice:    proc "contextless" (user_ptr: rawptr, list: Id) -> Id, // the <option> that counts in a <select>, or 0
 	caret:     proc "contextless" (user_ptr: rawptr, id: Id) -> (from, to: int, ok: bool), // the bytes picked in the control with the keyboard
 	act:       proc "contextless" (user_ptr: rawptr, id: Id, a: Action), // see Act. It must not run a script
+	// Brings the places of the page up to date, also in the middle of a script: `restyle`, and `look` for where it is scrolled
+	// to. False if there is no window for it.
+	look:      proc "contextless" (user_ptr: rawptr) -> bool,
+	scroll:    proc "contextless" (user_ptr: rawptr, id: Id, to: [2]f32), // the box of an element, or the page if it is 0. In its pixels
 	// Something that nobody caught, for the console
 	complain:  proc "contextless" (user_ptr: rawptr, text: string),
 }
@@ -173,6 +181,11 @@ Dom :: struct {
 	whole:     [6 * url.BYTES_MOST]u8, // where `resolve` works
 	origin_room: [url.BYTES_MOST]u8, // for the target of postMessage
 	marks:     ^js.Array, // of `performance`, or nil
+	sights:    ^js.Array, // observers of places and sizes that look at something, or nil. See sight.odin
+	sights_run: Value,
+	sights_new: bool, // one of them looks at something new
+	looks:     int, // Page.looks at the last time that they were told
+	size:      [3]f32, // the window and the zoom at that time
 	times:     [2]f64, // when the page was read, and when all of it was there, or 0
 
 	protos:    [Interface]^js.Object, // or nil if no such object was made
@@ -223,6 +236,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.fresh_count, d.listener_count, d.listener_free, d.listener_serial = 0, 1, 0, 0
 	d.timer_serial, d.timer_depth = 0, 0
 	d.marks, d.times = nil, {}
+	d.sights, d.sights_run, d.sights_new, d.looks, d.size = nil, js.UNDEFINED, false, 0, {}
 	d.watches, d.is_watched, d.is_changing, d.observer_serial = {}, false, false, 0
 	d.observers_due, d.observers_run = js.UNDEFINED, js.UNDEFINED
 	d.place, d.states, d.state_next, d.scroll_is_mine = 0, {}, 0, false
@@ -525,6 +539,15 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	}
 	if d.marks != nil {
 		js.vm_mark(vm, js.object_value(d.marks))
+	}
+	if d.sights != nil {
+		js.vm_mark(vm, js.object_value(d.sights))
+	}
+	js.vm_mark(vm, d.sights_run)
+	for l in d.listeners[1:max(d.listener_count, 1)] { // nobody else may have the MediaQueryList that a script listens to
+		if l.host != nil && what_of(l.host) == .Media {
+			js.vm_mark(vm, js.object_value(l.host))
+		}
 	}
 	js.vm_mark(vm, d.observers_due)
 	js.vm_mark(vm, d.observers_run)

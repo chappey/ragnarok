@@ -10,6 +10,7 @@ import "lib:fmt"
 import "lib:html"
 import "lib:ipc"
 import "lib:js"
+import "lib:layout"
 import "lib:page"
 import "lib:time"
 import "lib:url"
@@ -179,6 +180,14 @@ scripts_start :: proc "contextless" () {
 		choice = control_choice,
 		caret = control_caret,
 		act = control_act,
+		look = proc "contextless" (_: rawptr) -> bool {return places_now()},
+		scroll = proc "contextless" (_: rawptr, id: html.Id, to: [2]f32) {
+			if id == 0 {
+				scroll_to({int(clamp(to.x, 0, 1e8) + 0.5), int(clamp(to.y, 0, 1e8) + 0.5)})
+			} else if box, _ := layout.box_of(&g_page.l, id); box != 0 && page.scroll_box(g_page, box, to) {
+				view_due()
+			}
+		},
 		complain = proc "contextless" (_: rawptr, text: string) {
 			wrong_add(text)
 		},
@@ -320,10 +329,7 @@ scripts_step :: proc "contextless" (now: u64) -> (did: bool) {
 			s.swallow = swallow
 			return true
 		}
-		if s.grown || s.dom.sheets_due {
-			s.grown, s.dom.sheets_due = false, false
-			page_grown()
-		}
+		scripts_grown()
 		if s.version != s.dom.version {
 			s.version, s.look_due = s.dom.version, true
 			title_take()
@@ -359,6 +365,22 @@ scripts_step :: proc "contextless" (now: u64) -> (did: bool) {
 	return
 }
 
+// Looks for sheets and more in what has come into the page by its scripts, or while it is read.
+scripts_grown :: proc "contextless" () {
+	s := &g_scripts
+	if s.dom != nil && (s.grown || s.dom.sheets_due) {
+		s.grown, s.dom.sheets_due = false, false
+		page_grown()
+	}
+}
+
+// Whether those who look at places can be told of them: all that changed is laid out.
+@(private = "file")
+sights_ready :: proc "contextless" () -> bool {
+	s := &g_scripts
+	return !g_fresh && g_due == .None && !g_states_due && !s.look_due && s.version == s.dom.version && page.is_laid(g_page) && dom.sights_due(s.dom)
+}
+
 // Something of the page was laid out again, which took that long. `is_change`: not because more of it came.
 scripts_looked :: proc "contextless" (took_us: u64, is_change: bool) {
 	s := &g_scripts
@@ -377,6 +399,9 @@ scripts_due :: proc "contextless" (now: u64) -> (due: u64) {
 	}
 	if s.look_due && !g_fresh {
 		due = max(s.look_us, 1)
+	}
+	if sights_ready() {
+		due = 1
 	}
 	if at := calls_due(); at != 0 {
 		due = min(due, at) if due != 0 else at
@@ -414,6 +439,12 @@ work_one :: proc "contextless" (now: u64) -> bool {
 	}
 	if dom.pictures_tell(d) {
 		return true
+	}
+	if sights_ready() {
+		view_sync()
+		if dom.sights_tell(d) {
+			return true
+		}
 	}
 	if s.reads {
 		blocking := run_next(.Blocking)

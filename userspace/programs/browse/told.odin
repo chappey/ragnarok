@@ -82,6 +82,10 @@ told_send :: proc "contextless" () -> bool {
 		g_told_scroll = g_scroll
 		tell(html.ref_of(&g_page.d, html.ROOT), .Scroll)
 	}
+	if g_page.rolled != {} {
+		tell(g_page.rolled, .Scroll)
+		g_page.rolled = {}
+	}
 	if g_told_count == 0 {
 		return false
 	}
@@ -106,7 +110,8 @@ told_send :: proc "contextless" () -> bool {
 	case .Send, .Ask_Send:
 		is_form := g_page.d.nodes[id].tag == .Form
 		form_send(id if is_form else html.form_of(&g_page.d, id), 0 if is_form else id, asks = one.what == .Ask_Send)
-	case .Input, .Change, .Scroll: dom.event_send(g_scripts.dom, id, names[one.what], {.Bubbles})
+	case .Input, .Change: dom.event_send(g_scripts.dom, id, names[one.what], {.Bubbles})
+	case .Scroll: dom.event_send(g_scripts.dom, id, names[one.what], {.Bubbles} if id == html.ROOT else {})
 	case:                          dom.event_send(g_scripts.dom, id, names[one.what], {})
 	}
 	return true
