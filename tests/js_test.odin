@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:strings"
 import "core:testing"
 import "lib:js"
+import "lib:url"
 
 /*
 What a script gives, as String() writes it, is what ECMA-262 (https://262.ecma-international.org/11.0/) says and what V8
@@ -1314,6 +1315,24 @@ js_url :: proc(t: ^testing.T) { // https://url.spec.whatwg.org/
 	is(t, "var u = new URL('http://a/b'); u.pathname = '/x y'; u.search = 'z=1'; u.port = '99'; u.hash = 'q'; u.host = 'c.d'; u + ''", "http://c.d:99/x%20y?z=1#q")
 	throws(t, "new URL('/a')", "TypeError")
 	throws(t, "new URL('http://a b/')", "TypeError")
+}
+
+// What a script makes of a host goes to the network as text, and lib:url has to see the same address in it.
+@(test)
+js_url_hosts :: proc(t: ^testing.T) {
+	start(t)
+	for c in ([][2]string {
+			{"127.0.0.1", "127.0.0.1"}, {"0x7f.1", "127.0.0.1"}, {"010.0.0.1", "8.0.0.1"}, {"2130706433", "127.0.0.1"}, {"127.0.0.1.", "127.0.0.1"},
+			{"%30x7f.1", "127.0.0.1"}, {"192.168.257", "192.168.1.1"}, {"a.0x7g", "a.0x7g"}, {"A.example.", "a.example."}, {"[::1]", "[::1]"},
+			{"1.2.3.256", ""}, {"1.2.3.4.5", ""}, {"a.1", ""}, {"a.09", ""}, {"1.2.3.09", ""}, {"a.0x", ""}, {"1..2", ""}, {"4294967296", ""}, {"[1.2.3.4]", ""},
+		}) {
+		host := strings.clone(run(fmt.tprintf("try {{ new URL('http://%s/').hostname }} catch (e) {{ '' }}", c[0])), context.temp_allocator)
+		testing.expectf(t, host == c[1], "%s is %q and not %q", c[0], host, c[1])
+		if host != "" {
+			at, ok := url.parse(fmt.tprintf("http://%s/", host))
+			testing.expectf(t, ok && at.host == strings.trim(host, "[]"), "%q is %q to lib:url", host, at.host)
+		}
+	}
 }
 
 @(test)

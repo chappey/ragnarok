@@ -406,7 +406,11 @@ address_check :: proc "contextless" (b: ^Builder, start: int) -> bool {
 			last = i + 1
 		}
 	}
-	if _, size := number_read(text[last:]); size == 0 {
+	is_number := last < len(text)
+	for c in transmute([]u8)text[last:] {
+		is_number &&= c >= '0' && c <= '9' // 09 too, which is none below
+	}
+	if _, size := number_read(text[last:]); size == 0 && !is_number {
 		return true
 	}
 	parts: [4]u64
