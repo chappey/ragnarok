@@ -36,15 +36,20 @@ choices_read :: proc "contextless" (volume: ^ipc.Files) {
 
 // Has files with the ending of that name open with this app from now on. Returns why not, or "".
 choice_keep :: proc "contextless" (volume: ^ipc.Files, path, program: string) -> string {
-	s, error := settings.load(volume, ipc.SETTINGS_FILE)
+	Choice :: struct {
+		ending, app: string,
+		fits:        bool,
+	}
+	choice := Choice{ending_of(path), "" if usual_for(path) == program else program, false}
+	s, error := settings.change(volume, ipc.SETTINGS_FILE, proc "contextless" (s: ^settings.Settings, data: rawptr) {
+		c := (^Choice)(data)
+		c.fits = settings.open_set(&s.opens, c.ending, c.app)
+	}, &choice)
 	if error != .None {
 		return ipc.fs_error_text(error)
 	}
-	if !settings.open_set(&s.opens, ending_of(path), "" if usual_for(path) == program else program) {
+	if !choice.fits {
 		return "Only an ending of up to 12 letters and digits can be remembered, and 32 of them"
-	}
-	if error = settings.save(volume, &s, .Opens, ipc.SETTINGS_FILE); error != .None {
-		return ipc.fs_error_text(error)
 	}
 	g_opens = s.opens
 	return ""

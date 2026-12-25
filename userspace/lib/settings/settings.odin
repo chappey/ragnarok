@@ -308,7 +308,7 @@ merge :: proc "contextless" (s: ^Settings, old: string, w: ^ini.Writer) -> ini.E
 }
 
 // Only one part of `s`, which becomes what the file has then.
-save :: proc "contextless" (file: ^ipc.Files, s: ^Settings, part: enum u8 {Desktop, Capture, Browse, Guide, Opens}, path := "") -> (error: ipc.Fs_Error) {
+save :: proc "contextless" (file: ^ipc.Files, s: ^Settings, part: enum u8 {Desktop, Capture, Browse, Guide}, path := "") -> (error: ipc.Fs_Error) {
 	Part :: struct {
 		s:    ^Settings,
 		part: type_of(part),
@@ -325,7 +325,6 @@ save :: proc "contextless" (file: ^ipc.Files, s: ^Settings, part: enum u8 {Deskt
 		case .Capture: there.capture = p.s.capture
 		case .Browse:  there.bookmarks_bar = p.s.bookmarks_bar
 		case .Guide:   there.guide = p.s.guide
-		case .Opens:   there.opens = p.s.opens
 		}
 	}, &data)
 	if error == .None {
