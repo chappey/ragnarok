@@ -60,9 +60,16 @@ find :: proc "contextless" (p: ^Package, path: string) -> (entry: zip.Entry, ok:
 
 // Unpacks a part and unifies the ends of its lines. If it is cut, the start of it is there.
 load :: proc "contextless" (p: ^Package, path: string, room: []u8) -> (text: string, state: State) {
+	bytes: []u8
+	bytes, state = load_bytes(p, path, room)
+	return xml.newlines_unify(bytes), state
+}
+
+// The same for a part that is no text, such as a picture.
+load_bytes :: proc "contextless" (p: ^Package, path: string, room: []u8) -> (bytes: []u8, state: State) {
 	entry, ok := find(p, path)
 	if !ok {
-		return "", .Missing
+		return nil, .Missing
 	}
 	Sink :: struct {
 		room:  []u8,
@@ -76,7 +83,7 @@ load :: proc "contextless" (p: ^Package, path: string, room: []u8) -> (text: str
 		return count == len(bytes)
 	}, &sink)
 	p.left -= sink.count
-	return xml.newlines_unify(room[:sink.count]), state_of(error)
+	return room[:sink.count], state_of(error)
 }
 
 // Takes the next token. False to stop.

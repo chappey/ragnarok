@@ -1,7 +1,8 @@
 #+vet !unused-procedures
 /*
 Reads files of office programs, Office Open XML by ECMA-376, 5th edition. Part 2 of it has the package: a ZIP archive in
-which each part can have another beside it that names the parts it needs (6.5). xlsx.odin has the workbooks.
+which each part can have another beside it that names the parts it needs (6.5). xlsx.odin has the workbooks, and docx.odin the
+texts.
 
 The files are from strangers. Nothing outside of the archive is ever looked for, macros and embedded objects are only
 counted, and all sizes are bounded for the whole file. No system calls: memory and bytes come from the caller.
@@ -34,6 +35,7 @@ Error :: enum u8 {
 	Not_Office,
 	Binary, // .xlsb
 	Not_Workbook, // but another kind of document
+	Not_Document, // for reading as text
 	Damaged,
 	Too_Long, // a part, or all that is unpacked
 	Too_Many, // sheets
@@ -63,6 +65,7 @@ error_text :: proc "contextless" (f: ^File, error: Error) -> string {
 	case .Not_Office:   return "This archive is no file of an office program"
 	case .Binary:       return "This is a binary workbook. Its own program can save it as .xlsx"
 	case .Not_Workbook: return "This is no workbook, but another kind of document"
+	case .Not_Document: return "This kind of document is not known here"
 	case .Damaged:      return "The file is damaged"
 	case .Too_Long:     return "There is more in this file than has room here"
 	case .Too_Many:     return "It has more than 256 sheets"

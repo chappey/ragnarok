@@ -58,6 +58,12 @@ Extra :: enum u8 {
 	Hidden_Columns,
 	Rules, // that color cells by their value
 	Checks, // of what may be typed
+
+	// Of texts only
+	Changes, // that somebody was to look at. The text is as if all were taken
+	Equations, // which are written in one line
+	Foreign, // parts that are files of another kind
+	Headers, // and footers
 }
 
 Workbook :: struct {

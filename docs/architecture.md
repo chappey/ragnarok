@@ -180,7 +180,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:inflate` | DEFLATE, zlib, and gzip decompression/compression | RFC 1950, 1951, 1952 |
 | `lib:brotli` | Brotli decompression | RFC 7932 |
 | `lib:zip` | ZIP archive reader | PKWARE APPNOTE.TXT |
-| `lib:office` | Files of office programs: the cells of a workbook with their formulas and formats | ECMA-376 |
+| `lib:office` | Files of office programs: the cells of a workbook with their formulas and formats, and the paragraphs, lists, tables, notes, and pictures of a text | ECMA-376 |
 | `lib:parts` | Archives whose parts name each other, such as EPUB books: finding, loading, and taking them apart as XML | EPUB 3.3 |
 | `lib:pdf` | PDF reader: pages as pictures, text with places, outline, links | ISO 32000-1 |
 | `lib:diff` | Myers O(ND) diff and streaming unified patch applier | Myers 1986, POSIX |
