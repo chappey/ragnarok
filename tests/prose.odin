@@ -293,6 +293,16 @@ prose_takes_lines_of_blanks :: proc(t: ^testing.T) {
 }
 
 @(test)
+prose_shows_the_marker_of_an_empty_item :: proc(t: ^testing.T) {
+	r := test_make()
+	defer test_free(r)
+	if test_write(t, r, {{marker = "□", left = 3, text = "a"}, {marker = "□", left = 3, text = " "}, {marker = "✓", left = 3}, {text = "b"}}, pdf.PAPER_A4, "markers") {
+		words := words_read(t, r, pdf.PAPER_A4)
+		testing.expectf(t, len(words) == 5 && words[2].word == "□" && words[3].word == "✓" && words[3].box[1] > words[2].box[1] + 10, "%v", words)
+	}
+}
+
+@(test)
 prose_takes_anything :: proc(t: ^testing.T) {
 	r := test_make()
 	defer test_free(r)

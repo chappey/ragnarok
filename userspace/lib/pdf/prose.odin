@@ -472,6 +472,9 @@ least_of :: proc "contextless" (t: ^Prose, index: int, block: ^Prose_Block) -> f
 	case .Paragraph, .Code:
 	}
 	lines := lines_count(t, index, block, text_begin(block), 4)
+	if lines == 0 && block.marker != "" {
+		lines = 1
+	}
 	return f64(lines if lines <= 3 else 2) * base.line
 }
 
@@ -541,6 +544,11 @@ lines_put :: proc "contextless" (t: ^Prose, index: int, block: ^Prose_Block) {
 	left := left_of(t, block)
 	x, room := PROSE_EDGE + left, t.size.x - 2 * PROSE_EDGE - left
 	begin := text_begin(block)
+	if begin >= len(block.text) && block.marker != "" { // an item with nothing in it
+		bars_draw(t, block, block.bars, t.y, base.line)
+		marker_draw(t, block, x, t.y, base)
+		t.y += base.line
+	}
 	for at := begin; at < len(block.text); {
 		fits := max(int((bottom_of(t) - t.y + 0.01) / base.line), 0)
 		count := lines_count(t, index, block, at, fits + 2)
@@ -561,12 +569,8 @@ lines_put :: proc "contextless" (t: ^Prose, index: int, block: ^Prose_Block) {
 		if block.kind == .Code && draws(t) {
 			paper_rect(t.p, x - PROSE_PAD, t.y - PROSE_PAD / 2, room + 2 * PROSE_PAD, height + PROSE_PAD, look_light().surface)
 		}
-		if at == begin && block.marker != "" && draws(t) {
-			width := 0.0
-			for i := 0; i < len(block.marker); {
-				width += letter_width(t, .Sans, xml.char_next(block.marker, &i)) * PROSE_BODY
-			}
-			paper_text(t.p, t.fonts[.Sans], PROSE_BODY, max(x - width - PROSE_BODY * 0.5, 2), t.y + base.line / 2 + PROSE_BODY * 0.36, look_light().muted_hi, block.marker)
+		if at == begin {
+			marker_draw(t, block, x, t.y, base)
 		}
 		for _ in 0 ..< count {
 			end, next, _ := line_fit(t, index, block.text, at, len(block.text), room, base)
@@ -575,6 +579,19 @@ lines_put :: proc "contextless" (t: ^Prose, index: int, block: ^Prose_Block) {
 			t.y += base.line
 		}
 	}
+}
+
+// The marker ends in front of the text, which begins at `x`.
+@(private = "file")
+marker_draw :: proc "contextless" (t: ^Prose, block: ^Prose_Block, x, y: f64, base: Base) {
+	if block.marker == "" || !draws(t) {
+		return
+	}
+	width := 0.0
+	for i := 0; i < len(block.marker); {
+		width += letter_width(t, .Sans, xml.char_next(block.marker, &i)) * PROSE_BODY
+	}
+	paper_text(t.p, t.fonts[.Sans], PROSE_BODY, max(x - width - PROSE_BODY * 0.5, 2), y + base.line / 2 + PROSE_BODY * 0.36, look_light().muted_hi, block.marker)
 }
 
 @(private = "file")
