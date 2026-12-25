@@ -17,6 +17,15 @@ KEYFRAMES_MOST :: 256 // our choice: names, of which GitHub has some 100
 @(private)
 ANIMATIONS_MOST :: 16 // our choice: of one element
 
+// Our choices, as each element walks through its list and its keyframes. What is above the first two is not valid, and what
+// comes behind the last one stays as it is without its animations.
+@(private)
+ANIMATION_BYTES_MOST :: 1024 // of one list
+@(private)
+STEPS_OF_ONE_MOST    :: 256 // keyframes of one name
+@(private)
+ANIMATE_STEPS_MOST   :: 8_000_000 // of all elements together
+
 // The keyframes of one name. Each stands in Sheets.selectors, in no bucket: its `specificity` is where it is, in 1/1000 of
 // a percent, and `next` is the one behind it.
 @(private)
@@ -70,6 +79,7 @@ keyframes_read :: proc "contextless" (c: ^Sheets, name_from, name_to, from, to: 
 	}
 	set := Keyframes{name = name.text, layer = c.layer}
 	last := u32(0)
+	count := 0
 	r = {c, from, to}
 	for {
 		begins := r.at
@@ -108,10 +118,14 @@ keyframes_read :: proc "contextless" (c: ^Sheets, name_from, name_to, from, to: 
 			if t.kind == .Comma {
 				continue
 			}
+			if count == STEPS_OF_ONE_MOST {
+				return
+			}
 			if c.selector_count == len(c.selectors) {
 				c.cut = true
 				break
 			}
+			count += 1
 			offset, _ := offset_of_token(c, &t)
 			c.selectors[c.selector_count] = {
 				specificity = offset, decl_first = u32(decl_first), decl_count = u32(c.decl_count - decl_first),
@@ -170,7 +184,12 @@ offsets_fit :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
 // The last ones of a name count, by layers first. https://www.w3.org/TR/css-animations-1/#keyframes
 @(private)
 keyframes_find :: proc "contextless" (c: ^Sheets, name: string) -> (set: ^Keyframes) {
+	c.animate_left -= c.keyframes_count
 	for &one in c.keyframes[:c.keyframes_count] {
+		if int(one.name.count) != len(name) {
+			continue
+		}
+		c.animate_left -= len(name) / 16
 		if (set == nil || c.layers[one.layer].rank >= c.layers[set.layer].rank) && text_of(c, one.name) == name {
 			set = &one
 		}
@@ -191,9 +210,13 @@ word, so that it is taken apart for the one that is asked for. https://www.w3.or
 */
 @(private)
 animation_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, from, to: int) -> bool {
-	for i in 0 ..< ANIMATIONS_MOST {
+	if to - from > ANIMATION_BYTES_MOST {
+		return false
+	}
+	r := Reader{c, from, to}
+	for _ in 0 ..< ANIMATIONS_MOST {
 		one: Animation
-		is_last := animation_part(c, property, short == .Animation, span(from, to), i, &one) or_return
+		is_last := animation_part(&r, property, short == .Animation, &one) or_return
 		if is_last {
 			break
 		}
@@ -208,22 +231,15 @@ animation_read :: proc "contextless" (c: ^Sheets, property: Property, short: Sho
 	return true
 }
 
-// Reads the part with that number of a list into the field of a property, or into all of them. `is_last` says that no
-// other one is behind it.
+// Reads the next part of a list into the field of a property, or into all of them. `is_last` says that no other one is
+// behind it.
 @(private)
-animation_part :: proc "contextless" (c: ^Sheets, property: Property, whole: bool, list: Span, number: int, one: ^Animation) -> (is_last, ok: bool) {
-	r := Reader{c, int(list.at), int(list.at + list.count)}
-	for skipped := 0; skipped < number; {
-		#partial switch next(&r).kind {
-		case .Comma: skipped += 1
-		case .Function, .Open: block_skip(&r)
-		case .End: return true, false
-		}
-	}
+animation_part :: proc "contextless" (r: ^Reader, property: Property, whole: bool, one: ^Animation) -> (is_last, ok: bool) {
+	c := r.c
 	times, count := 0, 0
 	seen: bit_set[enum u8 {Name, Timing, Count, Direction, Fill, Play}; u8]
 	for {
-		t := next_solid(&r)
+		t := next_solid(r)
 		if t.kind == .Comma || t.kind == .End {
 			return t.kind == .End, count > 0 && (whole || count == 1)
 		}
@@ -237,7 +253,7 @@ animation_part :: proc "contextless" (c: ^Sheets, property: Property, whole: boo
 			time = t.number * (0.001 if html.same(unit, "ms") else 1)
 			is_time = html.same(unit, "s") || html.same(unit, "ms")
 		case .Function:
-			block_skip(&r)
+			block_skip(r)
 			time, is_time = 1, math_is(word) // how long does not matter much here
 		case .Ident: is_time = html.same(word, "auto") && (whole && times == 0 || property == of_other(.Animation_Duration))
 		}
@@ -380,45 +396,40 @@ animations_apply :: proc "contextless" (c: ^Sheets, made: u32, important: int) {
 	if c.winners[of_other(.Animation_Name)] == nil {
 		return
 	}
-	lists: [int(Others.Animation_Play) - int(Others.Animation_Name) + 1]Decl
-	for &list, i in lists {
+	parts: [int(Others.Animation_Play) - int(Others.Animation_Name) + 1][ANIMATIONS_MOST]Animation
+	counts: [len(parts)]int
+	for i in 0 ..< len(parts) {
 		p := of_other(.Animation_Name) + Property(i)
 		d := c.winners[p]
 		if d != nil && d.kind == .Raw {
 			d = expand(c, d, p, nil)
 		}
-		list = d^ if d != nil else {}
+		if d == nil || d.kind != .Text {
+			continue
+		}
+		c.animate_left -= 1 + int(d.span.count) / 16
+		r := Reader{c, int(d.span.at), int(d.span.at + d.span.count)}
+		for is_last := false; !is_last && counts[i] < ANIMATIONS_MOST; counts[i] += 1 {
+			parts[i][counts[i]].count = 1
+			is_last, _ = animation_part(&r, p, d.word == .All, &parts[i][counts[i]])
+		}
 	}
-	if lists[0].kind != .Text {
+	if c.animate_left < 0 {
 		return
 	}
 	custom_from := c.custom_count
 	endless: [ANIMATIONS_MOST]^Keyframes
 	endless_count := 0
-	for number in 0 ..< ANIMATIONS_MOST {
+	for number in 0 ..< counts[0] {
 		one := Animation{count = 1}
-		is_last := false
-		for list, i in lists {
-			if list.kind != .Text {
+		for i in 0 ..< len(parts) {
+			if counts[i] == 0 {
 				continue
 			}
-			read := Animation{count = 1}
-			p := of_other(.Animation_Name) + Property(i)
-			last, ok := animation_part(c, p, list.word == .All, list.span, number, &read)
-			if !ok { // the list begins again: https://www.w3.org/TR/css-animations-1/#animation-name
-				length := 1
-				for length < number {
-					end, _ := animation_part(c, p, list.word == .All, list.span, length - 1, &read)
-					if end {
-						break
-					}
-					length += 1
-				}
-				read = {count = 1}
-				animation_part(c, p, list.word == .All, list.span, number % length, &read)
-			}
-			#partial switch Others(int(p) - P_OTHERS) {
-			case .Animation_Name:      one.name, is_last = read.name, last
+			// A list that is shorter begins again. https://www.w3.org/TR/css-animations-1/#animation-name
+			read := &parts[i][number % counts[i]]
+			#partial switch Others(int(Others.Animation_Name) + i) {
+			case .Animation_Name:      one.name = read.name
 			case .Animation_Duration:  one.duration = read.duration
 			case .Animation_Delay:     one.delay = read.delay
 			case .Animation_Count:     one.count, one.endless = read.count, read.endless
@@ -436,9 +447,6 @@ animations_apply :: proc "contextless" (c: ^Sheets, made: u32, important: int) {
 				endless[endless_count] = set
 				endless_count += 1
 			}
-		}
-		if is_last {
-			break
 		}
 	}
 	for p in ([2]Property{of_other(.Opacity), of_word(.Visibility)}) {
@@ -475,6 +483,10 @@ hides :: proc "contextless" (c: ^Sheets, p: Property, d: ^Decl) -> bool {
 keyframe_seen :: proc "contextless" (c: ^Sheets, set: ^Keyframes, p: Property) -> (at: u32, ok: bool) {
 	for number := set.first; number != 0; number = c.selectors[number].next {
 		s := &c.selectors[number]
+		c.animate_left -= 1 + int(s.decl_count)
+		if c.animate_left < 0 {
+			break
+		}
 		if ok && s.specificity >= at {
 			continue
 		}
@@ -497,6 +509,7 @@ keyframe_take :: proc "contextless" (c: ^Sheets, set: ^Keyframes, at: u32, impor
 	if at != 0 && at != WHOLE {
 		nearest = WHOLE if away(at, WHOLE) < at else 0
 		for number := set.first; number != 0; number = c.selectors[number].next {
+			c.animate_left -= 1
 			if offset := c.selectors[number].specificity; away(offset, at) < away(nearest, at) {
 				nearest = offset
 			}
@@ -504,8 +517,13 @@ keyframe_take :: proc "contextless" (c: ^Sheets, set: ^Keyframes, at: u32, impor
 	}
 	for number := set.first; number != 0; number = c.selectors[number].next {
 		s := &c.selectors[number]
+		c.animate_left -= 1
 		if s.specificity != nearest {
 			continue
+		}
+		c.animate_left -= int(s.decl_count)
+		if c.animate_left < 0 {
+			break
 		}
 		decls: for &d in c.decls[s.decl_first:][:s.decl_count] {
 			if d.important {
@@ -521,6 +539,7 @@ keyframe_take :: proc "contextless" (c: ^Sheets, set: ^Keyframes, at: u32, impor
 				continue
 			}
 			is_short := d.kind == .Raw && d.short != .None
+			c.animate_left -= PROPERTIES / 8 if is_short else 0
 			for p in (Property(0) if is_short else d.property) ..< (Property(PROPERTIES) if is_short else d.property + 1) {
 				if (!is_short || covers(d.short, p)) && !animation_is(p) && (c.winners[p] == nil || !c.winners[p].important) {
 					c.winners[p] = &d

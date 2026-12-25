@@ -273,6 +273,7 @@ Sheets :: struct {
 	all_steps:    int,
 	work:         int, // grows with all that is looked at for selectors, so that a caller can say what something cost
 	has_left:     int, // how much more :has() can look at
+	animate_left: int, // and how much more animations can
 	anchor:       Id, // the element that a :has() is looked at for
 	is_made:      bool, // the styles were, since `begin`
 	sheets_used, sheets_decls: int, // `used` and `decl_count` before that
@@ -395,6 +396,7 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.quotes_count, c.asked_count, c.registered_count = 2, 0, 0
 	c.keyframes_count = 0
 	c.in_has, c.anchor, c.has_left = false, 0, HAS_ALL_STEPS_MOST
+	c.animate_left = ANIMATE_STEPS_MOST
 	c.buckets = {}
 	c.width, c.height = width, height
 	c.origin = .Browser

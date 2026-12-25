@@ -519,7 +519,7 @@ styles_update :: proc "contextless" (c: ^Sheets) -> (changed: Changed) {
 		styles_make(c)
 		return .Places
 	}
-	c.all_steps, c.has_left = 0, HAS_ALL_STEPS_MOST
+	c.all_steps, c.has_left, c.animate_left = 0, HAS_ALL_STEPS_MOST, ANIMATE_STEPS_MOST
 	c.above = {}
 	for &q in c.queries[:c.query_count] {
 		q.seen = 0

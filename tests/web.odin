@@ -118,7 +118,7 @@ html_survives_damage :: proc(t: ^testing.T) {
 css_read :: proc(page, sheet: string) -> ^css.Sheets {
 	c := new(css.Sheets, context.temp_allocator)
 	c.bytes = make([]u8, 1 << 14, context.temp_allocator)
-	c.selectors = make([]css.Selector, 256, context.temp_allocator)
+	c.selectors = make([]css.Selector, 1024, context.temp_allocator)
 	c.parts = make([]css.Part, 1024, context.temp_allocator)
 	c.decls = make([]css.Decl, 1024, context.temp_allocator)
 	c.styles = make([]css.Style, 256, context.temp_allocator)
@@ -281,6 +281,14 @@ css_rests_animations :: proc(t: ^testing.T) {
 	testing.expect(t, css_style(css_read(CSS_PAGE, strings.concatenate({FRAMES, many}, context.temp_allocator)), "two").opacity == 0)
 	many = strings.concatenate({FRAMES, strings.repeat("@keyframes b{to{top:0}}", 300, context.temp_allocator)}, context.temp_allocator)
 	testing.expect(t, css_read(CSS_PAGE, many).cut)
+	long := strings.concatenate({"in 1s cubic-bezier(", strings.repeat("1,", 600, context.temp_allocator), "1) forwards"}, context.temp_allocator)
+	for sheet in ([][2]string{{"p{opacity:0;animation:", "}"}, {"p{opacity:0;--a:", ";animation:var(--a)}"}}) {
+		testing.expect(t, css_style(css_read(CSS_PAGE, strings.concatenate({FRAMES, sheet[0], long, sheet[1]}, context.temp_allocator)), "two").opacity == 0)
+	}
+	for steps in ([]int{100, 200}) { // of two places each, and too many of them are none
+		many = strings.concatenate({"p{opacity:0;animation:b 1s forwards} @keyframes b{", strings.repeat("1%,to{opacity:1}", steps, context.temp_allocator), "}"}, context.temp_allocator)
+		testing.expect(t, css_style(css_read(CSS_PAGE, many), "two").opacity == (1 if steps == 100 else 0))
+	}
 }
 
 // https://www.w3.org/TR/css-values-4/#calc-notation
