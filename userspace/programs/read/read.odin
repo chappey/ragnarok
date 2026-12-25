@@ -451,6 +451,12 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> (due: bool
 	case .Chosen:
 		chosen_open()
 		return true
+	case .Paste:
+		if g_focus == .Search || g_focus == .Number {
+			ui.field_paste(&g_field, ipc.clip_pasted())
+			prompt_changed()
+		}
+		return true
 	}
 	due = ui.event(&g_ui, event)
 	at := [2]int{int(event.x), int(event.y)}
@@ -689,11 +695,16 @@ prompt_key :: proc "contextless" (key: keys.Key) {
 		}
 		g_focus = .Text
 	case:
-		if ui.field_key(&g_field, key) && g_focus == .Search {
-			if !search_begin(g_search_from) {
-				height_glide(place_height(g_search_from))
-			}
+		if ui.field_key(&g_field, key) {
+			prompt_changed()
 		}
+	}
+}
+
+// What is searched for goes with what is typed or pasted.
+prompt_changed :: proc "contextless" () {
+	if g_focus == .Search && !search_begin(g_search_from) {
+		height_glide(place_height(g_search_from))
 	}
 }
 
