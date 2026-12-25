@@ -14,6 +14,8 @@ MAP_METHODS := [?]Method {
 	{"entries", map_entries, 0},
 	{"forEach", map_for_each, 1},
 	{"get", map_get, 1},
+	{"getOrInsert", map_get_or_insert, 2}, // 17th edition
+	{"getOrInsertComputed", map_get_or_compute, 2},
 	{"has", map_has, 1},
 	{"keys", map_keys, 0},
 	{"set", map_set, 2},
@@ -35,7 +37,14 @@ SET_METHODS := [?]Method {
 MAP_STATICS := [?]Method{{"groupBy", map_group_by, 2}} // 15th edition
 
 @(private="file", rodata)
-WEAK_MAP_METHODS := [?]Method{{"delete", map_delete, 1}, {"get", map_get, 1}, {"has", map_has, 1}, {"set", map_set, 2}}
+WEAK_MAP_METHODS := [?]Method {
+	{"delete", map_delete, 1},
+	{"get", map_get, 1},
+	{"getOrInsert", map_get_or_insert, 2},
+	{"getOrInsertComputed", map_get_or_compute, 2},
+	{"has", map_has, 1},
+	{"set", map_set, 2},
+}
 
 @(private="file", rodata)
 WEAK_SET_METHODS := [?]Method{{"add", set_add, 1}, {"delete", map_delete, 1}, {"has", map_has, 1}}
@@ -208,6 +217,49 @@ map_has :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 map_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	this_map(vm, this) or_return
 	return this, map_put(vm, as_object(this), arg(args, 0), arg(args, 1))
+}
+
+// https://262.ecma-international.org/17.0/#sec-map.prototype.getorinsert
+// https://262.ecma-international.org/17.0/#sec-weakmap.prototype.getorinsert
+@(private="file")
+map_get_or_insert :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	entry := entry_or_check(vm, this, arg(args, 0)) or_return
+	if entry != nil {
+		return entry.value, true
+	}
+	return arg(args, 1), map_put(vm, as_object(this), arg(args, 0), arg(args, 1))
+}
+
+// What the function did to the map in the meantime counts less than what it returned.
+// https://262.ecma-international.org/17.0/#sec-map.prototype.getorinsertcomputed
+// https://262.ecma-international.org/17.0/#sec-weakmap.prototype.getorinsertcomputed
+@(private="file")
+map_get_or_compute :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	entry := entry_or_check(vm, this, arg(args, 0)) or_return
+	if !is_callable(arg(args, 1)) {
+		return UNDEFINED, throw_type(vm, "The second argument is not a function")
+	}
+	if entry != nil {
+		return entry.value, true
+	}
+	key := arg(args, 0)
+	if is_number(key) {
+		key = number_value(as_number(key) + 0) // -0 + 0 is 0
+	}
+	value := call(vm, args[1], UNDEFINED, key) or_return
+	keep(vm, value)
+	return value, map_put(vm, as_object(this), key, value)
+}
+
+// The entry for a key, or nil if there is none but could be
+@(private="file")
+entry_or_check :: proc "contextless" (vm: ^VM, this, v: Value) -> (entry: ^Entry, ok: bool) {
+	content := this_map(vm, this) or_return
+	if as_object(this).kind == .Weak_Map && !can_be_weak(v) {
+		return nil, throw_type(vm, "Invalid value used as weak key")
+	}
+	key := map_key(vm, content, v) or_return
+	return table_find(content, key), true
 }
 
 @(private="file")

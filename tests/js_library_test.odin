@@ -597,3 +597,10 @@ js_sum_precise :: proc(t: ^testing.T) {
 	prints(t, "log(Math.sumPrecise([1e20, 0.1, -1e20]), Math.sumPrecise([1e308, 1e308, -1e308]), Math.sumPrecise([1e308, 1e308]), Math.sumPrecise([5e-324, 5e-324]), Math.sumPrecise([1, 2 ** -53]), Math.sumPrecise([1, 2 ** -53, 5e-324]), Math.sumPrecise([-1, 1e-320, 1]))", "0.1 1e+308 Infinity 1e-323 1 1.0000000000000002 1e-320;")
 	prints(t, "log([[], [-0], [-0, 0], [1, -1], [Infinity, 1], [Infinity, -Infinity], [NaN, 1]].map(l => 1 / Math.sumPrecise(l))); var closed = 0; log(fails(() => Math.sumPrecise({[Symbol.iterator]: () => ({next: () => ({value: '1'}), return() { closed++; return {} }})})), closed, fails(() => Math.sumPrecise()), fails(() => Math.sumPrecise([1n])), Math.sumPrecise((function*() { yield 1; yield 2 })()))", "-Infinity,-Infinity,Infinity,Infinity,0,NaN,NaN;TypeError 1 TypeError TypeError 3;")
 }
+
+@(test)
+js_get_or_insert :: proc(t: ^testing.T) {
+	prints(t, "var m = new Map([['a', 1]]); log(m.getOrInsert('a', 2), m.getOrInsert('b', 2), m.getOrInsertComputed('a', () => 9), m.getOrInsertComputed('c' + 1, k => k + '!'), [...m], fails(() => m.getOrInsertComputed('a', 1)))", "1 2 1 c1! a,1,b,2,c1,c1! TypeError;")
+	prints(t, "var m = new Map(); log(m.getOrInsertComputed(-0, k => Object.is(k, 0)), m.getOrInsertComputed('x', k => { m.set('x', 1); m.set('y', 2); return 3 }), [...m], m.getOrInsertComputed(5n, k => { m.clear(); m.set(5n, 0); return k }), [...m], fails(() => m.getOrInsertComputed(1, () => { throw new RangeError })), m.size)", "true 3 0,true,x,3,y,2 5 5,5 RangeError 1;")
+	prints(t, "var w = new WeakMap, o = {}; log(w.getOrInsert(o, 1), w.getOrInsert(o, 2), w.getOrInsertComputed({}, k => typeof k), fails(() => w.getOrInsert(1, 1)), fails(() => w.getOrInsertComputed('', () => log('no'))), fails(() => Map.prototype.getOrInsert.call(w, o, 1)), typeof Set.prototype.getOrInsert)", "1 1 object TypeError TypeError TypeError undefined;")
+}
