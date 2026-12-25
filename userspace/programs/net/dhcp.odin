@@ -153,7 +153,9 @@ dhcp_in :: proc "contextless" (from, to: Address, datagram: []u8) {
 			lease.mask = 255
 		}
 		address_set(lease)
-		d.server = offer.server
+		if offer.server != {} { // it has to say who it is, but some do not, and we still know whom we asked
+			d.server = offer.server
+		}
 		d.state = .Bound
 		d.due = d.requested + (offer.renew if offer.renew != 0 && offer.renew < seconds else seconds / 2)
 		d.rebind = d.requested + (offer.rebind if offer.rebind != 0 && offer.rebind < seconds else seconds / 8 * 7)
