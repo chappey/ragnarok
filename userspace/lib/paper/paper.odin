@@ -50,6 +50,9 @@ Pages :: struct {
 	waits:   proc "contextless" (into: ^ui.Phrase) -> (done, all: int, waits: bool),
 	// Adds what there is to say about the file besides its pages.
 	about:   proc "contextless" (into: ^ui.Phrase),
+	// What a line that takes less of it is called, such as "Only Costs", or nothing. The user turns it on and off, and it is off
+	// whenever the papers are shown. `begin` gets only that part then, as is_part says.
+	part:    string,
 }
 
 g_note: ui.Phrase // what there is to say after a call, or nothing
@@ -77,6 +80,7 @@ Panel :: enum u8 {
 @(private)
 Work :: enum u8 {
 	None,
+	Begin, // counting all anew
 	Count, // the pages of a paper, for the list
 	Wait, // for the program
 	Count_Again, // before it is written, as the text may have changed since
@@ -94,6 +98,10 @@ g_list: ui.List // of papers
 g_every: int // so many of g_papers are one line of it, of which it has the first
 @(private)
 g_pages: [len(g_papers)]int // by line. -1: not known yet
+@(private)
+g_part: ui.Phrase
+@(private)
+g_is_part: bool
 @(private)
 g_file: struct { // what the text comes from, as of the last question
 	bytes: [2 * ipc.PATH_BYTES_MOST]u8,
@@ -178,6 +186,12 @@ ask :: proc "contextless" (source: Source, file: string) {
 		paper += 1 if pages.is_wide(g_papers[paper].size) else 0
 	}
 	g_pages = -1
+	g_part, g_is_part = {}, false
+	if pages, ok := source.(Pages); ok {
+		if pages.part != "" {
+			ui.phrase_add(&g_part, pages.part, " (o)")
+		}
+	}
 	g_file.count = copy(g_file.bytes[:], file)
 	g_list = {count = len(g_papers) / g_every, picked = paper / g_every}
 	g_panel = .List
@@ -193,6 +207,20 @@ is_open :: proc "contextless" () -> bool {
 
 is_working :: proc "contextless" () -> bool {
 	return g_work.kind != .None
+}
+
+// Whether the user wants only what `Pages.part` names
+is_part :: proc "contextless" () -> bool {
+	return g_is_part
+}
+
+@(private)
+part_change :: proc "contextless" () {
+	if g_part.count > 0 {
+		work_drop()
+		g_is_part, g_pages = !g_is_part, -1
+		g_work.kind = .Begin
+	}
 }
 
 // Whether there is a file that is not there yet
@@ -249,6 +277,7 @@ key :: proc "contextless" (key: keys.Key) {
 		}
 		switch key {
 		case '\n':                                 paper_pick()
+		case 'o':                                  part_change()
 		case keys.ESCAPE, 'q', keys.CONTROL | 'p': stop()
 		}
 	}
@@ -357,6 +386,7 @@ work_step :: proc "contextless" (source: Source) {
 	w := &g_work
 	switch w.kind {
 	case .None:
+	case .Begin: count_begin(source, .Count, g_list.picked)
 	case .Count:
 		if !pages_step(source) {
 			return
@@ -517,7 +547,7 @@ panel_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> bool {
 	c.input = c.kept
 	line := ui.line_height(c)
 	w := min(ui.columns(c, 36) + 2 * theme.PADDING, r.w)
-	lines := g_list.count
+	lines := g_list.count + (1 if g_part.count > 0 else 0)
 	trouble := ui.phrase_text(&g_trouble)
 	columns := max((w - 2 * theme.PADDING) / c.text.width, 1)
 	#partial switch g_panel {
@@ -571,6 +601,12 @@ panel_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> bool {
 		if c.pressed && !draw.contains(place, c.pointer) {
 			stop()
 			return true
+		}
+		if g_part.count > 0 {
+			if ui.button(c, draw.split_bottom(&area, line), ui.phrase_text(&g_part), on = g_is_part) {
+				part_change()
+				return true
+			}
 		}
 		rows, click := ui.list(c, area, &g_list)
 		for row, i in ui.list_row(&rows) {

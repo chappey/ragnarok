@@ -8,9 +8,9 @@ import "lib:pdf"
 import "lib:theme"
 
 /*
-A sheet on paper. Columns that have no room go to further pages, after all rows of those before them, and what stays in sight
-in the window is on each page. Pages with nothing on them are left out. The chart has a page of its own at the end. It is
-always light, whatever the window looks like. All sizes are points, and our choice.
+Sheets on paper, each beginning a page. Columns that have no room go to further pages, after all rows of those before them,
+and what stays in sight in the window is on each page. Pages with nothing on them are left out. The chart has a page of its
+own at the end. It is always light, whatever the window looks like. All sizes are points, and our choice.
 */
 
 PAGE_EDGE   :: 42.5 // 15 mm
@@ -20,9 +20,9 @@ PAGE_SMALL  :: 8
 PAGE_LINE   :: 14.5
 PAGE_COLUMN :: 0.5562 * PAGE_TEXT // a digit of the font, as the width of a column is so many of them
 PAGE_GAP    :: 3
-PAGE_PLACES :: 1 << 20 // pages, blank ones too, that are looked at
+PAGE_PLACES :: 1 << 20 // pages of one sheet, blank ones too, that are looked at
 
-
+// The first fields are of one sheet, `tab`.
 Page_Plan :: struct {
 	size:       [2]f64,
 	held:       calc.Cell, // so many columns and rows are on each page
@@ -33,10 +33,13 @@ Page_Plan :: struct {
 	parts:      int,
 	used:       [PAGE_PLACES / 64]u64, // which pages have something on them, by part and then downward
 	cells:      int, // pages with cells
-	pages:      int, // all
-	is_too_long: bool, // and then there are none
+	has_chart:  bool, // which has one more
 	next:       int, // the place that pages_step looks at first
-	made:       int, // pages, so far
+	made_here:  int, // pages, so far
+	tab:        int, // its place in the list
+	pages:      int, // of all sheets
+	is_too_long: bool, // and then there are none
+	made:       int, // pages of all, so far
 	cut:        int, // texts on those that are not there as a whole
 }
 
@@ -61,9 +64,42 @@ page_bit :: proc "contextless" (plan: ^Page_Plan, part, down: int) -> (word: ^u6
 	return &plan.used[index / 64], 1 << uint(index % 64)
 }
 
-// Finds out what goes on which page of that size.
-pages_plan :: proc "contextless" (s: ^Sheet, plan: ^Page_Plan, size: [2]f64) {
-	plan^ = {size = size}
+// Counts the pages of that size, of all sheets or of `only` one, and gets ready for the first one.
+pages_plan :: proc "contextless" (s: ^Sheet, plan: ^Page_Plan, size: [2]f64, only: ^Tab = nil) {
+	pages, first := 0, -1
+	for place in 0 ..< s.list.count {
+		if only != nil && tab_at(s, place) != only {
+			continue
+		}
+		if !tab_plan(s, plan, size, place) || pages + pages_here(plan) > pdf.PAPER_PAGES_MOST {
+			plan.is_too_long, plan.pages, plan.made, plan.cut = true, 0, 0, 0
+			return
+		}
+		pages += pages_here(plan)
+		first = place if first < 0 && pages > 0 else first
+	}
+	if first >= 0 && plan.tab != first {
+		tab_plan(s, plan, size, first)
+	}
+	plan.is_too_long, plan.pages, plan.made, plan.cut = false, pages, 0, 0
+}
+
+@(private="file")
+pages_here :: proc "contextless" (plan: ^Page_Plan) -> int {
+	return plan.cells + (1 if plan.has_chart else 0)
+}
+
+// Finds out what of a sheet goes on which page. False if there are too many places for pages.
+@(private="file")
+tab_plan :: proc "contextless" (s: ^Sheet, plan: ^Page_Plan, size: [2]f64, place: int) -> bool {
+	open := s.tab
+	defer s.tab = open
+	s.tab = tab_at(s, place)
+	plan^ = {size = size, tab = place, pages = plan.pages, made = plan.made, cut = plan.cut}
+	plan.has_chart = s.chart != .None
+	if s.filled == 0 {
+		return true
+	}
 	end := calc.Cell{i32(s.column_end), i32(s.row_end)}
 	room := size - 2 * PAGE_EDGE - {0, 2 * PAGE_HEAD}
 
@@ -97,8 +133,7 @@ pages_plan :: proc "contextless" (s: ^Sheet, plan: ^Page_Plan, size: [2]f64) {
 	}
 	plan.starts[plan.parts] = max(end.column, plan.held.column)
 	if plan.parts * plan.down > PAGE_PLACES {
-		plan.is_too_long = true
-		return
+		return false
 	}
 
 	part_of: [calc.COLUMNS_MOST]u16
@@ -114,10 +149,7 @@ pages_plan :: proc "contextless" (s: ^Sheet, plan: ^Page_Plan, size: [2]f64) {
 			word^ |= bit
 		}
 	}
-	plan.pages = plan.cells + (1 if s.chart != .None else 0)
-	if plan.pages > pdf.PAPER_PAGES_MOST {
-		plan.is_too_long, plan.pages = true, 0
-	}
+	return true
 }
 
 // Puts the next page of a plan into a document. True if that was the last one. All has to be computed, and the sheet as it
@@ -126,8 +158,14 @@ pages_step :: proc "contextless" (s: ^Sheet, plan: ^Page_Plan, chart: ^Chart_Dat
 	if plan.made == plan.pages || p.error != .None {
 		return true
 	}
-	page_begin(p, plan, fonts, name, plan.made + 1)
-	if plan.made < plan.cells {
+	for plan.made_here == pages_here(plan) {
+		tab_plan(s, plan, plan.size, plan.tab + 1)
+	}
+	open := s.tab
+	defer s.tab = open
+	s.tab = tab_at(s, plan.tab)
+	page_begin(p, plan, fonts, name, "" if is_only(s) else tab_name(s.tab))
+	if plan.made_here < plan.cells {
 		for { // to a place with something on it
 			word, bit := page_bit(plan, plan.next / plan.down, plan.next % plan.down)
 			if word^ & bit != 0 {
@@ -141,22 +179,33 @@ pages_step :: proc "contextless" (s: ^Sheet, plan: ^Page_Plan, chart: ^Chart_Dat
 		page_chart(s, plan, chart, p, fonts)
 	}
 	pdf.paper_page_end(p)
+	plan.made_here += 1
 	plan.made += 1
 	return plan.made == plan.pages
 }
 
 @(private="file")
-page_begin :: proc "contextless" (p: ^pdf.Paper, plan: ^Page_Plan, fonts: Page_Fonts, name: string, number: int) {
+page_begin :: proc "contextless" (p: ^pdf.Paper, plan: ^Page_Plan, fonts: Page_Fonts, name, tab: string) {
 	pdf.paper_page(p, plan.size.x, plan.size.y)
 	buffer: [512]u8
-	title, _ := text_fit(p, fonts.text, PAGE_SMALL, name, plan.size.x - 2 * PAGE_EDGE, &buffer)
-	pdf.paper_text(p, fonts.text, PAGE_SMALL, PAGE_EDGE, PAGE_EDGE + PAGE_SMALL, look().muted_hi, title)
+	x, room := f64(PAGE_EDGE), plan.size.x - 2 * PAGE_EDGE
+	if tab != "" {
+		if plan.made_here == 0 {
+			pdf.paper_entry(p, 0, tab, PAGE_EDGE)
+		}
+		title, _ := text_fit(p, fonts.strong, PAGE_SMALL, tab, room / 2, &buffer)
+		pdf.paper_text(p, fonts.strong, PAGE_SMALL, x, PAGE_EDGE + PAGE_SMALL, look().fg, title)
+		wide := pdf.paper_text_width(p, fonts.strong, PAGE_SMALL, title) + PAGE_SMALL
+		x, room = x + wide, room - wide
+	}
+	title, _ := text_fit(p, fonts.text, PAGE_SMALL, name, room, &buffer)
+	pdf.paper_text(p, fonts.text, PAGE_SMALL, x, PAGE_EDGE + PAGE_SMALL, look().muted_hi, title)
 	inner: [calc.FORMAT_BYTES]u8
-	count := copy(buffer[:], calc.number_format(&inner, f64(number)))
+	count := copy(buffer[:], calc.number_format(&inner, f64(plan.made + 1)))
 	count += copy(buffer[count:], " / ")
 	count += copy(buffer[count:], calc.number_format(&inner, f64(plan.pages)))
 	text := string(buffer[:count])
-	x := plan.size.x - PAGE_EDGE - pdf.paper_text_width(p, fonts.text, PAGE_SMALL, text)
+	x = plan.size.x - PAGE_EDGE - pdf.paper_text_width(p, fonts.text, PAGE_SMALL, text)
 	pdf.paper_text(p, fonts.text, PAGE_SMALL, x, plan.size.y - PAGE_EDGE, look().muted_hi, text)
 }
 

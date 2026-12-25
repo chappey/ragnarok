@@ -21,6 +21,7 @@ Chart_Point :: struct {
 Chart_Data :: struct {
 	range:     calc.Range, // that this is from, as of `revision`
 	revision:  u64,
+	tab:       u8, // its sheet
 	across:    bool, // each row is a series
 	data:      calc.Range, // the values
 	names:     bool, // of series, before them
@@ -47,7 +48,7 @@ chart_cell :: proc "contextless" (g: ^Chart_Data, series, i: int) -> calc.Cell {
 
 // Looks at the cells again, if they have changed.
 chart_make :: proc "contextless" (s: ^Sheet, g: ^Chart_Data) {
-	if g.revision == s.revision && g.range == s.chart_range {
+	if g.revision == s.revision && g.tab == s.tab.index && g.range == s.chart_range {
 		return
 	}
 	range := s.chart_range
@@ -55,7 +56,7 @@ chart_make :: proc "contextless" (s: ^Sheet, g: ^Chart_Data) {
 	if g.is_waiting {
 		return
 	}
-	g.revision, g.range = s.revision, range
+	g.revision, g.tab, g.range = s.revision, s.tab.index, range
 	end := extent(s).last
 	range.last = {min(range.last.column, end.column), min(range.last.row, end.row)}
 	g.shown, g.left_out, g.count = 0, 0, 0

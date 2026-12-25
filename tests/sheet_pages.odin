@@ -194,6 +194,37 @@ sheet_pages_show_what_the_window_does :: proc(t: ^testing.T) {
 }
 
 @(test)
+sheet_pages_are_of_all_sheets :: proc(t: ^testing.T) {
+	s, r := sheet_make(), sheet_pages_make()
+	defer sheet_free(s)
+	defer sheet_pages_free(r)
+	file := strings.builder_make(context.temp_allocator)
+	strings.write_string(&file, "sheet 2\nshow Two\ntab blank\ntab One\nfreeze 0 1\nA1 name\n")
+	for row in 2 ..= 60 {
+		fmt.sbprintf(&file, "A%d %d\n", row, row)
+	}
+	strings.write_string(&file, "tab also blank\ntab Two\nchart bars A1:A2\nA1 =One!A2\nA2 5\ntab end\nchart lines A1:A3\nA1 1\nA2 =Two!A2\nA3 9\n")
+	error, _ := sheet.file_read(s, transmute([]u8)strings.to_string(file))
+	testing.expect_value(t, error, sheet.Read_Error.None)
+	if sheet_pages_write(t, s, r, pdf.PAPER_A4, "all.sheet") && testing.expect_value(t, r.plan.pages, 6) {
+		for wanted, page in ([6]string{"One|all.sheet|1 / 6|name|2|3|", "One|all.sheet|2 / 6|name|50|", "Two|all.sheet|3 / 6|2|5", "Two|all.sheet|4 / 6|", "end|all.sheet|5 / 6|1|5|9", "end|all.sheet|6 / 6|"}) {
+			words, _ := sheet_pages_words(t, r, page)
+			all := strings.join(words[:], "|", context.temp_allocator)
+			testing.expectf(t, strings.has_prefix(all, wanted), "page %d: %s", page, all)
+		}
+		outline := pdf.outline_begin(&r.reader)
+		for wanted in ([3]string{"One 0", "Two 2", "end 4"}) {
+			buffer: [64]u8
+			entry, _ := pdf.outline_next(&r.reader, &outline, buffer[:])
+			testing.expect_value(t, fmt.tprintf("%s %d", entry.title, entry.target.page), wanted)
+		}
+	}
+	testing.expect_value(t, sheet.tab_name(s.tab), "Two")
+	sheet.pages_plan(s, &r.plan, pdf.PAPER_A4, s.tab)
+	testing.expect_value(t, r.plan.pages, 2)
+}
+
+@(test)
 sheet_pages_leave_out_what_is_blank :: proc(t: ^testing.T) {
 	s, r := sheet_make(), sheet_pages_make()
 	defer sheet_free(s)

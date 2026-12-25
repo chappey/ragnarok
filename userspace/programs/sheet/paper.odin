@@ -17,12 +17,18 @@ g_paper: struct {
 	fonts:   sheet.Page_Fonts,
 	title:   string,
 	hour_24: bool,
+	tab:     ^sheet.Tab, // that was open when the papers were shown, for who wants only that
+	part:    ui.Phrase,
 }
 
 // Shows the papers.
 paper_ask :: proc "contextless" () {
 	g_drag, g_drag_next_us = .None, 0
 	path: [2 * ipc.PATH_BYTES_MOST]u8
+	g_paper.tab, g_paper.part = g_sheet.tab, {}
+	if g_sheet.list.count > 1 {
+		ui.phrase_add(&g_paper.part, "Only ", sheet.tab_name(g_sheet.tab))
+	}
 	paper.ask(paper_source(), path_of(path[:]))
 	paper_say()
 }
@@ -73,13 +79,20 @@ paper_say :: proc "contextless" () {
 
 @(private = "file")
 paper_source :: proc "contextless" () -> paper.Pages {
-	return {pages_begin, pages_step, is_wide, computes, cut_say}
+	return paper.Pages{pages_begin, pages_step, is_wide, computes, cut_say, ui.phrase_text(&g_paper.part)}
+}
+
+// The one sheet that the pages are of, or nil for all
+@(private = "file")
+tab_wanted :: proc "contextless" () -> ^sheet.Tab {
+	return g_paper.tab if paper.is_part() else nil
 }
 
 @(private = "file")
 pages_begin :: proc "contextless" (p: ^pdf.Paper, size: [2]f64, fonts: pdf.Prose_Fonts, title: string, pages: int) {
-	sheet.pages_plan(&g_sheet, &g_plan, size)
-	g_paper = {p if pages > 0 else nil, {fonts.sans, fonts.strong}, title, bool(ipc.window_preferences().hour_24)}
+	sheet.pages_plan(&g_sheet, &g_plan, size, tab_wanted())
+	g_paper.p, g_paper.fonts, g_paper.title = p if pages > 0 else nil, {fonts.sans, fonts.strong}, title
+	g_paper.hour_24 = bool(ipc.window_preferences().hour_24)
 }
 
 @(private = "file")
@@ -97,9 +110,9 @@ pages_step :: proc "contextless" () -> (page: int, done: bool) {
 // Whether fewer pages stand beside each other then
 @(private = "file")
 is_wide :: proc "contextless" (size: [2]f64) -> bool {
-	sheet.pages_plan(&g_sheet, &g_plan, size)
+	sheet.pages_plan(&g_sheet, &g_plan, size, g_sheet.tab)
 	parts := g_plan.parts
-	sheet.pages_plan(&g_sheet, &g_plan, size.yx)
+	sheet.pages_plan(&g_sheet, &g_plan, size.yx, g_sheet.tab)
 	return g_plan.parts < parts
 }
 
