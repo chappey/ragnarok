@@ -154,13 +154,8 @@ session_release :: proc "contextless" (s: ^Session) {
 
 // Takes over the connection that this job has made secure, and is for the server whose certificate that was.
 session_begin :: proc "contextless" (s: ^Session, c: ^Connection) {
-	ours := g_tls
-	g_tls = &s.tls
-	defer g_tls = ours
-	s.server = ours.server
-	tls_again(c, &s.server)
-	s.tls.live, s.tls.steady = ours.live, true
-	intrinsics.mem_zero_volatile(&ours.live, size_of(Live))
+	s.server = g_tls.server
+	tls_move(&s.tls)
 	c.job = nil
 	s.c, s.state, s.heard, s.until = c, .Open, now(), now() + IDLE_US
 	h2.begin(&s.h2)

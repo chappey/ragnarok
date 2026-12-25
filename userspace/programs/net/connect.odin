@@ -1,5 +1,7 @@
 package net
 
+import "lib:ipc"
+
 /*
 Connects to a host by what answers first, IPv6 or IPv4, while the name server may still be telling the addresses. An
 address where nobody is costs a moment, not the 15 seconds until TCP gives up. Services 4.25
@@ -18,6 +20,27 @@ Attempt :: struct {
 	to:    Address,
 	from:  u64, // when it began
 	c:     ^Connection,
+}
+
+// Connects to a server, and with TLS if that is what it is for. It may have forgotten its ticket, and then all is new the
+// second time. `protocols` as for tls_open.
+server_connect :: proc "contextless" (server: ^Server, protocols: string) -> (c: ^Connection, problem: string) {
+	for tickets in ([2]bool{true, false}) {
+		if c, problem = host_connect(string(server.host[:server.count]), server.port); problem != "" {
+			return
+		}
+		if !server.secure {
+			break
+		}
+		if problem = tls_open(c, server, ipc.now_unix(), tickets, protocols); problem == "" {
+			break
+		}
+		tcp_close(c)
+		if !g_tls.offered || client_is_gone() {
+			return nil, problem
+		}
+	}
+	return
 }
 
 host_connect :: proc "contextless" (host: string, port: u16) -> (c: ^Connection, problem: string) {

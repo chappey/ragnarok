@@ -20,7 +20,7 @@ Net_Op :: enum u32 {
 	Sync, // set the clock by the time server in `text`, or by the usual one
 	Http, // the same as Get for a program: see `method`. First comes a Head, whatever the status is
 	// One connection, which lasts until Tcp_Close or another Tcp_Open. The last three never wait.
-	Tcp_Open, // to `port` of the host in `text`
+	Tcp_Open, // to `port` of the host in `text`, with TLS if it is to be `secure`
 	Tcp_Send, // `data`. The response is an End, with how much of it was `taken`
 	Tcp_Recv, // the response is a Body, with nothing in it if there is nothing now, or an End if there never will be
 	Tcp_Close,
@@ -136,6 +136,7 @@ Net_Channel :: struct #align (4096) {
 	taken:      u32,
 	news:       u32, // rises when a Tcp_Recv that found nothing would find something, or there is room after a Tcp_Send that had too little
 	port:       u32, // from the client
+	secure:     b32, // from the client, for Tcp_Open: the certificate has to be for that host, and all goes through TLS 1.3
 	routed:     b32, // from the client, for Tcp_Listen: hosts beyond our link can connect, too. Only for those that may. Security 3.31
 	text:       [NET_TEXT_BYTES_MOST]u8,
 	data:       [NET_DATA_BYTES]u8,

@@ -270,22 +270,10 @@ connection_use :: proc "contextless" (r: ^Response, from: url.Url, address: stri
 	defer if session == nil {
 		session_release(row)
 	}
-	for tickets in ([2]bool{true, false}) {
-		if r.c, problem = host_connect(from.host, from.port); problem != "" {
-			return
-		}
-		g_kept.connections += 1
-		if !from.secure {
-			break
-		}
-		if problem = tls_open(r.c, &r.server, ipc.now_unix(), tickets, row != nil); problem == "" {
-			break
-		}
-		tcp_close(r.c)
-		if !g_tls.offered || client_is_gone() {
-			return
-		}
+	if r.c, problem = server_connect(&r.server, HTTP_2_OR_1 if row != nil else HTTP_1); problem != "" {
+		return
 	}
+	g_kept.connections += 1
 	if row != nil {
 		if g_tls.multiplexed {
 			session_begin(row, r.c)

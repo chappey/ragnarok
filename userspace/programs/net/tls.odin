@@ -9,7 +9,7 @@ import "lib:crypto/kem"
 import "lib:crypto/secret"
 import "lib:fmt"
 
-// TLS 1.3 for a client, one server for each job. RFC 8446, with X25519, alone and with
+// TLS 1.3 for a client, one server for each job, session or stream. RFC 8446, with X25519, alone and with
 // ML-KEM-768 (RFC 10024), P-256, P-384, AES-GCM and ChaCha20-Poly1305. No earlier version, no early data. Services 10
 
 RECORD_BYTES_MOST  :: 16384 // https://www.rfc-editor.org/rfc/rfc8446.html#section-5.1
@@ -502,10 +502,20 @@ tls_is_quiet :: proc "contextless" () -> bool {
 	return t.problem == "" && !t.over && t.at == t.count && t.message_used == t.message_count
 }
 
-// Makes a connection secure, with a ticket if there is one and it may be used. `now` is in seconds since 1970. With
-// `shares` the server can choose HTTP/2, and then `multiplexed` says so.
+// Moves the connection that this job has made secure to where the main loop looks after it, and nothing can wait.
+tls_move :: proc "contextless" (into: ^Tls) {
+	ours := g_tls
+	g_tls = into
+	defer g_tls = ours
+	tls_again(ours.c, &ours.server)
+	into.live, into.steady = ours.live, true
+	intrinsics.mem_zero_volatile(&ours.live, size_of(Live))
+}
+
+// Makes a connection secure, with a ticket if there is one and it may be used. `now` is in seconds since 1970. The server
+// can choose one of the `protocols`, if there are any, and `multiplexed` says if that is HTTP/2.
 // https://www.rfc-editor.org/rfc/rfc8446.html#section-2
-tls_open :: proc "contextless" (c: ^Connection, server: ^Server, now: i64, tickets, shares: bool) -> string {
+tls_open :: proc "contextless" (c: ^Connection, server: ^Server, now: i64, tickets: bool, protocols: string) -> string {
 	t := g_tls
 	tls_again(c, server)
 	t.live = {}
@@ -514,7 +524,7 @@ tls_open :: proc "contextless" (c: ^Connection, server: ^Server, now: i64, ticke
 		ticket_drop(&t.ticket)
 	}
 	transcript_begin()
-	if !handshake(string(t.server.host[:t.server.count]), now, shares) && t.problem == "" {
+	if !handshake(string(t.server.host[:t.server.count]), now, protocols) && t.problem == "" {
 		t.problem = t.c.problem if t.c.problem != "" else "The server ends TLS"
 	}
 	return t.problem
@@ -524,11 +534,11 @@ random_bytes :: proc "contextless" () -> [32]u8 {
 	return transmute([32]u8)[4]u64{random(), random(), random(), random()}
 }
 
-handshake :: proc "contextless" (name: string, unix: i64, shares: bool) -> bool {
+handshake :: proc "contextless" (name: string, unix: i64, protocols: string) -> bool {
 	t := g_tls
 	exchange_begin()
 	// Only the best share goes out at once: a server without it says which other one it wants.
-	hello := Hello{random = random_bytes(), session = random_bytes(), group = &groups[0], shares = shares}
+	hello := Hello{random = random_bytes(), session = random_bytes(), group = &groups[0], protocols = protocols}
 	hello.ticket = t.offered
 	hello_send(name, &hello) or_return
 	share, retry := hello_in(&hello, false) or_return
@@ -547,7 +557,7 @@ handshake :: proc "contextless" (name: string, unix: i64, shares: bool) -> bool 
 	traffic_start(&t.in_, in_secret)
 	stage = secret_next(&stage, whole(&zero))
 
-	extensions_in(shares) or_return
+	extensions_in(protocols) or_return
 	requested := false
 	if !hello.resumed { // or else only who had the ticket's secret could answer. RFC 8446, 2.2
 		key: certificate.Public_Key
@@ -596,7 +606,7 @@ Hello :: struct {
 	group:   ^Group, // of the share
 	cookie:  []u8, // what the server wants back, in the second one only
 	ticket:  bool, // it has the one of the connection
-	shares:  bool, // it offers HTTP/2
+	protocols: string, // what will be spoken, the best first, each behind its length
 	resumed: bool, // and the server took it
 }
 
@@ -634,12 +644,12 @@ hello_send :: proc "contextless" (name: string, hello: ^Hello) -> bool {
 	}
 	add(&at, {0, 13, 0, len(SIGNATURE_ALGORITHMS) + 2, 0, len(SIGNATURE_ALGORITHMS)})
 	add(&at, SIGNATURE_ALGORITHMS[:])
-	// What will be spoken, the best first. https://www.rfc-editor.org/rfc/rfc7301.html#section-3.1
-	protocols := PROTOCOLS if hello.shares else PROTOCOLS[len("\x02h2"):]
-	add(&at, {0, 16})
-	add_number(&at, len(protocols) + 2)
-	add_number(&at, len(protocols))
-	add(&at, transmute([]u8)protocols)
+	if hello.protocols != "" { // https://www.rfc-editor.org/rfc/rfc7301.html#section-3.1
+		add(&at, {0, 16})
+		add_number(&at, len(hello.protocols) + 2)
+		add_number(&at, len(hello.protocols))
+		add(&at, transmute([]u8)hello.protocols)
+	}
 	if len(hello.cookie) > 0 { // https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.2
 		add(&at, {0, 44})
 		add_number(&at, len(hello.cookie) + 2)
@@ -897,10 +907,12 @@ suite_choose :: proc "contextless" (number: int) -> bool {
 	return false
 }
 
-PROTOCOLS :: "\x02h2\x08http/1.1"
+// https://www.rfc-editor.org/rfc/rfc7301.html#section-6
+HTTP_1      :: "\x08http/1.1"
+HTTP_2_OR_1 :: "\x02h2" + HTTP_1
 
 // https://www.rfc-editor.org/rfc/rfc8446.html#section-4.3.1
-extensions_in :: proc "contextless" (shares: bool) -> bool {
+extensions_in :: proc "contextless" (protocols: string) -> bool {
 	body := message_want(.Encrypted_Extensions) or_return
 	extensions := Reader{data = take_sized(&body, 2)}
 	for len(extensions.data) > 0 && !extensions.failed {
@@ -915,7 +927,11 @@ extensions_in :: proc "contextless" (shares: bool) -> bool {
 			if !read_whole(&list) || !read_whole(&value) {
 				return tls_fail(.Decode_Error, MALFORMED)
 			}
-			if name != "http/1.1" && !(shares && name == "h2") {
+			offered := false
+			for rest := protocols; rest != ""; rest = rest[1 + int(rest[0]):] {
+				offered ||= rest[1:][:int(rest[0])] == name
+			}
+			if !offered {
 				return tls_fail(.Illegal, "The server chose something that we did not offer")
 			}
 			g_tls.multiplexed = name == "h2"

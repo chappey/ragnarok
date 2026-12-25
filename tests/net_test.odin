@@ -81,6 +81,17 @@ net_server_takes :: proc(w: ^Net_World, most: int, into: ^[dynamic]u8) {
 	}
 }
 
+// Gives both sides the same keys, as after a handshake.
+@(private="file")
+net_keys_share :: proc(t: ^testing.T, dice: ^Dice, ours, server: ^net.Live) {
+	from_server, to_server := roll_bytes(dice, 32), roll_bytes(dice, 32)
+	for side in ([]^net.Traffic{&ours.out, &ours.in_, &server.out, &server.in_}) {
+		theirs := side == &ours.in_ || side == &server.out
+		testing.expect(t, cipher.key_set(&side.key, .Aes_256_Gcm, from_server if theirs else to_server))
+		side.iv, side.on = u8(theirs), true
+	}
+}
+
 /*
 A body over HTTP/2, larger than all that lies on its way, to a server that takes it slowly and stops now and then. The main
 loop sends most of it, where there is no job. All of it has to arrive, in order.
@@ -98,12 +109,7 @@ net_uploads_over_http2 :: proc(t: ^testing.T) {
 	s.state, s.c, s.users = .Open, w.c, 1
 	s.tls.c = w.c
 	server: net.Live
-	from_server, to_server := roll_bytes(&dice, 32), roll_bytes(&dice, 32)
-	for side in ([]^net.Traffic{&s.tls.out, &s.tls.in_, &server.out, &server.in_}) {
-		theirs := side == &s.tls.in_ || side == &server.out
-		testing.expect(t, cipher.key_set(&side.key, .Aes_256_Gcm, from_server if theirs else to_server))
-		side.iv, side.on = u8(theirs), true
-	}
+	net_keys_share(t, &dice, &s.tls, &server)
 	h2.begin(&s.h2)
 	up := h2.stream_open(&s.h2, {method = "PUT", authority = "example.com", path = "/", ends = false}, make([]u8, 1024, context.temp_allocator), make([]u8, h2.WINDOW_BYTES, context.temp_allocator))
 	testing.expect(t, up != nil)
@@ -411,5 +417,112 @@ net_keeps_only_clear_connections :: proc(t: ^testing.T) {
 			i = {}
 		}
 		testing.expectf(t, kept == c.kept, "HTTP/%s, %s: kept %v", c.version, c.fields, kept)
+	}
+}
+
+/*
+A secure stream while its client asks for what there is: only whole records are opened, whatever pieces they come in, and
+the client is told only of what it can have, or it would ask for ever. The other side has to say that it is done, as
+anybody on the way can cut the connection. https://www.rfc-editor.org/rfc/rfc8446.html#section-6.1
+*/
+@(test)
+net_streams_are_secure :: proc(t: ^testing.T) {
+	dice: Dice
+	End :: enum {Said, Cut, Changed, Too_Long}
+	for how in End {
+		w := net_begin()
+		defer net_end(w)
+		tls := new(net.Tls)
+		defer free(tls)
+		server: net.Live
+		net_keys_share(t, &dice, tls, &server)
+		tls.c, tls.steady = w.c, true
+		client := net.Client{stream = w.c, tls = tls}
+		into := make([]u8, 1500, context.temp_allocator)
+		sealed := make([]u8, net.RECORD_BYTES_MOST + 22, context.temp_allocator)
+
+		// What the server says, in pieces of any size, some records empty
+		said, heard := make([dynamic]u8, context.temp_allocator), make([dynamic]u8, context.temp_allocator)
+		for _ in 0 ..< 60 {
+			data := roll_bytes(&dice, roll(&dice, 6000) if roll(&dice, 5) > 0 else 0)
+			append(&said, ..data)
+			for rest := net.record_seal(&server, sealed, .Data, data); len(rest) > 0; {
+				n := min(len(rest), 1 + roll(&dice, 1400))
+				net_server_says(w, 65535, rest[:n])
+				rest = rest[n:]
+				for {
+					news := net.stream_has_news(&client)
+					count, end := net.stream_take(&client, into)
+					append(&heard, ..into[:count])
+					testing.expect(t, end == .None && (news || count == 0))
+					if count == 0 {
+						break
+					}
+				}
+				testing.expect(t, !net.stream_has_news(&client))
+			}
+		}
+		testing.expect(t, slice.equal(said[:], heard[:]) && len(said) > 100_000)
+
+		// What the client says, as much as fits, which leaves room for TLS itself
+		data, got := roll_bytes(&dice, 100_000), make([dynamic]u8, context.temp_allocator)
+		out := make([dynamic]u8, context.temp_allocator)
+		full := false
+		for sent := 0; len(got) < len(data); {
+			sent += net.stream_put(&client, data[sent:])
+			testing.expect(t, net.OUT_BYTES - w.c.out_count >= net.REPLY_BYTES)
+			if sent < len(data) && !full { // a record that may want an answer waits until there is room, and nobody is told
+				full = true
+				before := w.c.out_count
+				w.c.out_count = net.OUT_BYTES - net.REPLY_BYTES + 1
+				net_server_says(w, 65535, net.record_seal(&server, sealed, .Data, {7}))
+				testing.expect(t, !net.stream_has_news(&client))
+				count, end := net.stream_take(&client, into)
+				testing.expect(t, count == 0 && end == .None)
+				w.c.out_count = before
+				testing.expect(t, net.stream_has_news(&client))
+				count, _ = net.stream_take(&client, into)
+				testing.expect(t, count == 1 && into[0] == 7)
+			}
+			net_server_takes(w, 5000, &out)
+			net_server_says(w, 65535)
+			for len(out) >= 5 {
+				length := int(out[3]) << 8 | int(out[4])
+				if len(out) < 5 + length {
+					break
+				}
+				tag: [16]u8
+				copy(tag[:], out[5 + length - 16:])
+				testing.expect(t, cipher.open(&server.in_.key, net.nonce_next(&server.in_), out[:5], out[5:][:length - 16], tag))
+				testing.expect(t, out[5 + length - 17] == u8(net.Content.Data))
+				append(&got, ..out[5:][:length - 17])
+				remove_range(&out, 0, 5 + length)
+			}
+		}
+		testing.expect(t, full && slice.equal(data, got[:]))
+
+		// The end, behind some last words
+		net_server_says(w, 65535, net.record_seal(&server, sealed, .Data, {1, 2, 3}))
+		switch how {
+		case .Said:
+			net_server_says(w, 65535, net.record_seal(&server, sealed, .Alert, {1, 0}))
+		case .Cut: // in the middle of a record
+			net_server_says(w, 65535, net.record_seal(&server, sealed, .Data, {4, 5, 6})[:10])
+			w.c.peer_finished = true
+		case .Changed:
+			record := net.record_seal(&server, sealed, .Data, {4, 5, 6})
+			record[6] ~= 1
+			net_server_says(w, 65535, record)
+		case .Too_Long:
+			net_server_says(w, 65535, {23, 3, 3, 0xFF, 0xFF})
+		}
+		testing.expect(t, net.stream_has_news(&client))
+		count, end := net.stream_take(&client, into)
+		testing.expect(t, count == 3 && end == .None)
+		for _ in 0 ..< 2 { // and it stays so
+			testing.expect(t, net.stream_has_news(&client))
+			count, end = net.stream_take(&client, into)
+			testing.expectf(t, count == 0 && end == (.Done if how == .Said else .Broken) && (tls.problem == "") == (how == .Said), "%v: %v, %s", how, end, tls.problem)
+		}
 	}
 }

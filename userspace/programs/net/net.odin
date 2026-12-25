@@ -28,6 +28,7 @@ Client :: struct {
 	far:     bool, // it has asked for that there
 	job:     ^Job, // that serves its request, or nil
 	stream:  ^Connection, // from Tcp_Open, or nil
+	tls:     ^Tls, // of the stream if it is secure, or nil
 	starved: bool, // its last Tcp_Recv found nothing
 	stuffed: bool, // its last Tcp_Send had not enough room
 }
