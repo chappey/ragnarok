@@ -24,7 +24,6 @@ THUMB_FILE   :: 8 << 20 // larger files,
 THUMB_PIXELS :: 24 << 20 // and pictures that take more bytes, get none
 DECODER_BYTES :: 1 << 20 // more than any decoder takes for itself
 OWN_BYTES    :: 20 << 20 // more than this program and its globals take
-TASK_BYTES   :: 128 << 20 // PAGES_MOST of init
 
 Thumb :: struct {
 	key:           u64, // 0: none
@@ -302,5 +301,5 @@ memory_fits :: proc "contextless" (bytes: int) -> bool {
 	taken += ipc.names_memory(&g_plan.old_names) + ipc.names_memory(&g_plan.new_names) if g_plan != nil else 0
 	taken += MEMORY_BYTES if g_archive_memory != nil else 0
 	taken += LOOK_WIDTH * LOOK_HEIGHT * size_of(u32) if g_look.pixels != nil else 0
-	return taken + bytes <= TASK_BYTES
+	return taken + bytes <= ipc.memory_most()
 }

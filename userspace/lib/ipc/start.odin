@@ -16,6 +16,7 @@ ARGS_BYTES_MOST   :: 2048
 STATUS_BYTES_MOST :: 160
 MESSAGES_MOST     :: 104
 TEXT_BYTES_MOST   :: PATH_BYTES_MOST + 32
+MEMORY_LEAST      :: 128 << 20 // our choice: every program may have so much, if the machine has it
 
 Start :: struct #align (4096) {
 	wake:             sys.Handle, // to the program: something changed, in any memory it has a part in
@@ -44,6 +45,7 @@ Start :: struct #align (4096) {
 	desktop:          sys.Handle, // with `telemetry`: a Desktop. 0 without a screen
 	// By the window manager, whose next run finds it there again if it fails
 	lock:             Lock,
+	memory_bytes:     u64, // by init: the most that the program may have, with its image and stack
 }
 
 // Whether the screen is locked. No other value than these is ever taken for Open, so memory that was damaged does not
@@ -346,6 +348,14 @@ connection_close :: proc "contextless" (at: rawptr, pages: u64, region, peer: sy
 	sys.region_unmap(at, pages)
 	sys.handle_close(region)
 	sys.handle_close(peer)
+}
+
+// The most that this program may have, for whoever shares it out: never less than MEMORY_LEAST, which they are built for.
+memory_most :: proc "contextless" () -> int {
+	if g_start.memory_bytes < MEMORY_LEAST {
+		exit("This program was given too little memory")
+	}
+	return int(g_start.memory_bytes)
 }
 
 // Whole pages of zeroes, or the end of the program. Each call takes one of the 64 mappings a task can have.

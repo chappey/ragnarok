@@ -21,7 +21,7 @@ import "lib:sys"
 
 PROGRAMS_MOST :: 56 // our choice
 PROGRAMS_LEFT :: 6 // our choice: of these, for tools in a line and what is only there for a moment, so that nobody loses them with too many windows
-PAGES_MOST    :: 32 * 1024 // our choice: 128 MiB for any one program
+MEMORY_PART   :: 8 // our choice: any one program may have one of so many parts of the machine's memory, or ipc.MEMORY_LEAST
 TICK_US       :: u64(2_000_000) // our choice: how soon a window manager that hangs is noticed
 LOG_US        :: u64(60_000_000) // our choice: how long what the kernel says is asked for with every tick, and
 LOG_LATER_US  :: u64(30_000_000) // how often after that
@@ -337,7 +337,8 @@ program_make :: proc "contextless" (number: int, image: sys.Handle, args: []u8) 
 		return false
 	}
 	p.start_region, p.start, p.stopped = region, (^ipc.Start)(at), false
-	if p.task, error = sys.task_new(image, region, PAGES_MOST); error != .None {
+	p.start.memory_bytes = max(g_telemetry.pages_all * sys.PAGE_BYTES / MEMORY_PART, ipc.MEMORY_LEAST)
+	if p.task, error = sys.task_new(image, region, p.start.memory_bytes / sys.PAGE_BYTES); error != .None {
 		start_error_know(error)
 		p.task = 0
 		program_unmake(number)

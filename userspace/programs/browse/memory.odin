@@ -13,8 +13,7 @@ Memory that the machine may not have, as all programs together can want more tha
 program then, and nobody would see why the window is gone. Services 65.4
 */
 
-// Our choices: what a program may have (PAGES_MOST of init), and what this one takes for itself and its lists
-MEMORY_BYTES :: 128 << 20
+// Our choices: what this program takes for itself and its lists
 OWN_BYTES    :: 20 << 20
 UNPACK_LEAST :: 10 << 20
 @(private = "file")
@@ -28,7 +27,7 @@ g_unpack_most: int // bytes that a picture can take while it is unpacked
 // picture can end the program.
 memory_plan :: proc "contextless" () {
 	window := ipc.window_pixels_most() * size_of(u32)
-	left := MEMORY_BYTES - OWN_BYTES - size_of(page.Page) - FLAT_BYTES - window
+	left := ipc.memory_most() - OWN_BYTES - size_of(page.Page) - FLAT_BYTES - window
 	kept := clamp((left - UNPACK_LEAST) / 2, 2 << 20, BLOCKS_MOST * BLOCK_BYTES)
 	g_blocks_most, g_pixels_most = kept / BLOCK_BYTES, min(kept / size_of(u32), PIXELS_MOST)
 	g_unpack_most = max(left - 2 * kept - 1 << 20, 0) // less its decoder

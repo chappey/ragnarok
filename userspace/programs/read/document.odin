@@ -23,8 +23,8 @@ OUTLINE_MOST :: 4096
 TITLE_BYTES  :: 256 * 1024 // of the outline of a PDF
 PIECES_MOST  :: 8 + STORES_MOST
 
-// What we may take of the 128 MiB of a program: the rest is for what is not counted here.
-MEMORY_MOST :: 112 << 20
+// What we leave of the memory of a program, for what is not counted here.
+BESIDE_BYTES :: 16 << 20
 
 Form :: enum u8 {
 	None,
@@ -89,7 +89,7 @@ wrong_set :: proc "contextless" (parts: ..string) -> bool {
 
 memory_fits :: proc "contextless" (bytes: int) -> bool {
 	screen := app_pixels() * size_of(u32)
-	return g_taken + screen + bytes <= MEMORY_MOST
+	return g_taken + screen + bytes <= ipc.memory_most() - BESIDE_BYTES
 }
 
 // Nil if there is no room.
@@ -97,7 +97,10 @@ piece_take :: proc "contextless" (d: ^Document, bytes: int) -> [^]u8 {
 	if d.piece_count == PIECES_MOST || !memory_fits(bytes) {
 		return nil
 	}
-	at := ipc.memory_new(max(bytes, 1))
+	at, error := ipc.memory_try(max(bytes, 1))
+	if error != .None {
+		return nil
+	}
 	d.pieces[d.piece_count] = {at, max(bytes, 1)}
 	d.piece_count += 1
 	g_taken += max(bytes, 1)

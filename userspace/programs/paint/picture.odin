@@ -43,13 +43,12 @@ g_row: [SIDE_MOST]u32
 g_told_flat: bool // that a file has no layers
 
 /*
-The 128 MiB of a task: the picture of the window before it is shown (up to a 4K screen), the mask, all else that is
+The memory of a task, at least ipc.MEMORY_LEAST: the picture of the window before it is shown (up to a 4K screen), the mask, all else that is
 fixed, and the rest is for tiles. Those are only taken as they are needed.
 */
-TASK_BYTES   :: 128 << 20
 FIXED_BYTES  :: 8 << 20 // globals, stack, page tables, and some to spare
 WINDOW_BYTES :: 3840 * 2160 * size_of(u32)
-#assert((TASK_BYTES - FIXED_BYTES - WINDOW_BYTES - PIXELS_MOST) / (TILE_PIXELS * size_of(u32)) >= TILES_MOST)
+#assert((ipc.MEMORY_LEAST - FIXED_BYTES - WINDOW_BYTES - PIXELS_MOST) / (TILE_PIXELS * size_of(u32)) >= TILES_MOST)
 
 // As ipc.memory_new, but nil if there is none, which does not end the program.
 memory_take :: proc "contextless" (bytes: int) -> [^]u32 {
@@ -212,7 +211,7 @@ canvas_open :: proc "contextless" (width, height: int) -> bool {
 	}
 	g_width, g_height = width, height
 	window := max(ipc.window_pixels_most() * size_of(u32), WINDOW_BYTES)
-	pool_open((TASK_BYTES - FIXED_BYTES - window - width * height) / (TILE_PIXELS * size_of(u32)))
+	pool_open((ipc.memory_most() - FIXED_BYTES - window - width * height) / (TILE_PIXELS * size_of(u32)))
 	layers_reset()
 	return true
 }

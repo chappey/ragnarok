@@ -39,7 +39,7 @@ cost_note :: proc "contextless" (work: Work, from_us: u64) {
 // The largest piece of memory that this program can still get. It tries, as no call says it.
 @(private = "file")
 memory_left :: proc "contextless" () -> (bytes: int) {
-	for step := MEMORY_BYTES / 2; step >= 64 << 10; step /= 2 {
+	for step := ipc.memory_most() / 2; step >= 64 << 10; step /= 2 {
 		if memory_is_there(bytes + step) {
 			bytes += step
 		}
@@ -49,7 +49,7 @@ memory_left :: proc "contextless" () -> (bytes: int) {
 
 put_costs :: proc "contextless" (w: ^Text_Writer) {
 	line: [160]u8
-	put(w, fmt.bprintf(line[:], "<h1>Memory and time</h1><p>This window can still get %i KiB of its %i.", memory_left() >> 10, MEMORY_BYTES >> 10))
+	put(w, fmt.bprintf(line[:], "<h1>Memory and time</h1><p>This window can still get %i KiB of its %i.", memory_left() >> 10, ipc.memory_most() >> 10))
 	put(w, "<p>The page that was here before:<p><table cellpadding=4><tr><th align=left>Work<th>Times<th>Last, ms<th>Longest, ms")
 	names := [Work]string{.Reading = "Reading HTML", .Sheets = "Reading sheets", .Styles = "Styles", .Changes = "Changes", .Places = "Places", .Drawing = "Drawing", .Scripts = "Scripts"}
 	for c, work in g_costs {

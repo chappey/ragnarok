@@ -14,7 +14,7 @@ GAP            :: 8 // our choice, as are the next ones
 GAP_MOST       :: 1000
 MONTAGE_PIXELS :: 8_000_000 // of the whole, if no picture needs the room itself
 MONTAGE_LEAST  :: 1_000_000
-ROOM_BYTES     :: 116 << 20 // for the whole and the largest picture, of our 128 MiB
+BESIDE_BYTES   :: 12 << 20 // of our memory, what is not for the whole and the largest picture
 PARTS          :: 1 << 16 // sizes get smaller by so many parts of 1
 
 // Where the columns and rows begin, and as the last one how large the whole is.
@@ -48,7 +48,7 @@ montage :: proc "contextless" () {
 		}
 		return cells, {cells[columns].x - gap, cells[rows].y - gap}
 	}
-	room := clamp((ROOM_BYTES - largest) / size_of(u32), MONTAGE_LEAST, MONTAGE_PIXELS)
+	room := clamp((ipc.memory_most() - BESIDE_BYTES - largest) / size_of(u32), MONTAGE_LEAST, MONTAGE_PIXELS)
 	low, high := 0, PARTS + 1 // the largest part that fits is from the first up to the second
 	for high - low > 1 {
 		middle := PARTS if high > PARTS else (low + high) / 2

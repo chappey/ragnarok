@@ -76,7 +76,7 @@ g_text: [SHEET_CHARS * 4]u8 // the letters of a page for a search
 paged_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64) -> bool {
 	SMALL :: 8 << 20 // our choice: files up to that size try with half of the memory
 	p := &d.paged
-	if size > MEMORY_MOST {
+	if size > u64(ipc.memory_most()) {
 		return wrong_set("The file is too large")
 	}
 	need := int(size) + pdf.MEMORY_BYTES_GOOD

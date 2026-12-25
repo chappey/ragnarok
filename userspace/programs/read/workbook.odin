@@ -89,8 +89,12 @@ office_take :: proc "contextless" (bytes: int) -> []u8 {
 	if !memory_fits(bytes) {
 		return nil
 	}
+	at, error := ipc.memory_try(bytes)
+	if error != .None {
+		return nil
+	}
 	g_taken += bytes
-	return ipc.memory_new(bytes)[:bytes]
+	return at[:bytes]
 }
 
 office_drop :: proc "contextless" (part: []u8) {
