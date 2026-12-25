@@ -206,13 +206,15 @@ row_end :: proc "contextless" (w: ^Writer) -> Write_Error {
 	return w.error
 }
 
+NO_DATE :: (1 << 5 | 1) << 16 // 1980-01-01, the first there is: from those who know no other
+
 // The time in the lower 16 bits and the date above, in UTC as we have no other. 4.4.6 only names the format; its
 // fields are in https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-dosdatetimetofiletime
 @(private)
 date_packed :: proc "contextless" (unix: i64) -> u32 {
 	d := time.date(unix)
 	if unix <= 0 || d[0] < 1980 || d[0] > 2107 {
-		return (1 << 5 | 1) << 16 // 1980-01-01, the first there is
+		return NO_DATE
 	}
 	return ((d[0] - 1980) << 9 | d[1] << 5 | d[2]) << 16 | d[3] << 11 | d[4] << 5 | d[5] / 2
 }

@@ -7,9 +7,11 @@ import "lib:tool"
 
 /*
 One file there or back. The program `scp` at the other end does its half, and is told so by -t (to) or -f (from), as
-the scp of BSD did over rsh. Nobody ever wrote that down as a standard: one line with C, the rights, the size and the
-name, then the file, and a zero byte from each side when it is content. Newer programs use SFTP instead, but every
-server that has scp knows this too. Services 59.5
+the scp of BSD did over rsh. Nobody ever wrote that down as a standard: a line with T, the date of the last change, a
+zero, that of the last use and a zero; one with C, the rights, the size and the name; then the file, and a zero byte from
+each side when it is content. With -f the dates only come if -p asks for them, and with -t it takes them anyway, while -p
+would also change the rights of a file that is there. Newer programs use SFTP instead, but every server that has scp knows
+this too. Services 59.5
 */
 
 PIECE :: ssh.DATA_MOST
@@ -34,11 +36,12 @@ copy_run :: proc "contextless" (from, to: tool.Word) -> ! {
 		}
 	}
 	command: [ipc.ARGS_BYTES_MOST + 16]u8
-	path, ok := path_quoted(far[colon + 1:], command[len("scp -t "):])
+	start := string("scp -pf " if far_from else "scp -t ")
+	path, ok := path_quoted(far[colon + 1:], command[len(start):])
 	if !ok {
 		stop("that path cannot be sent")
 	}
-	copy(command[:], "scp -f " if far_from else "scp -t ")
+	copy(command[:], start)
 	if far_to {
 		if error := ipc.fs_call(from.files, .Open); error != .None {
 			stop(from.text, ": ", ipc.fs_error_text(error))
@@ -49,7 +52,7 @@ copy_run :: proc "contextless" (from, to: tool.Word) -> ! {
 	}
 	connect(far[:colon])
 	screen_set(false)
-	ssh.run(g_client, string(command[:len("scp -t ") + path]))
+	ssh.run(g_client, string(command[:len(start) + path]))
 	for {
 		e := event_next()
 		if e.kind == .Started {
@@ -105,6 +108,7 @@ path_quoted :: proc "contextless" (path: string, into: []u8) -> (count: int, ok:
 
 send :: proc "contextless" (from: tool.Word) -> (size: u64) {
 	size = from.files.channel.size
+	modified := from.files.channel.modified
 	name := from.text
 	for i in 0 ..< len(from.text) {
 		if from.text[i] == '/' || from.text[i] == ':' {
@@ -113,6 +117,10 @@ send :: proc "contextless" (from: tool.Word) -> (size: u64) {
 	}
 	answer_take()
 	line: [ipc.PATH_BYTES_MOST + 64]u8
+	if modified > 0 {
+		put_all(transmute([]u8)fmt.bprintf(line[:], "T%i 0 %i 0\n", modified, modified))
+		answer_take()
+	}
 	put_all(transmute([]u8)fmt.bprintf(line[:], "C0644 %i %s\n", size, name))
 	answer_take()
 	for at := u64(0); at < size; {
@@ -133,9 +141,17 @@ receive :: proc "contextless" (to: tool.Word) -> (size: u64) {
 	put_all({0})
 	line: [1024]u8
 	text: string
+	modified := i64(0)
 	for {
 		text = line_take(line[:])
-		if text != "" && text[0] == 'T' { // times, only if they are asked for
+		if text != "" && text[0] == 'T' {
+			end := 1
+			for end < len(text) && text[end] != ' ' {
+				end += 1
+			}
+			if seconds, ok := fmt.parse_u64(text[1:end]); ok && seconds <= u64(max(i64)) {
+				modified = i64(seconds)
+			}
 			put_all({0})
 			continue
 		}
@@ -172,7 +188,7 @@ receive :: proc "contextless" (to: tool.Word) -> (size: u64) {
 		tool.save_forget()
 		fault(byte)
 	}
-	tool.save_keep()
+	tool.save_keep(modified)
 	put_all({0})
 	return
 }

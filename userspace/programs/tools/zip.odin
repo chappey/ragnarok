@@ -221,7 +221,7 @@ unzip :: proc "contextless" () {
 
 	for at := 0; at < len(g_archive.list); {
 		e := entry_next(&at)
-		folders_make(folder, e.name if e.is_folder else name_above(e.name))
+		folders_make(folder, e.name if e.is_folder else name_above(e.name), e.modified if e.is_folder else 0)
 		if !e.is_folder {
 			if ipc.fs_call(folder, .Open, e.name) != .Not_Found { // the volume knows more letters that are the same
 				archive_fail("there is one already: ", e.name)
@@ -231,7 +231,7 @@ unzip :: proc "contextless" () {
 				save_put(bytes)
 				return true
 			}), e.name)
-			save_keep()
+			save_keep(e.modified)
 		}
 		put(e.name)
 		put("/\n" if e.is_folder else "\n")
@@ -259,10 +259,11 @@ folders_check :: proc "contextless" (folder: ^ipc.Files, e: ^Entry) {
 	}
 }
 
-folders_make :: proc "contextless" (f: ^ipc.Files, path: string) {
+// The last one of a path has the date.
+folders_make :: proc "contextless" (f: ^ipc.Files, path: string, modified: i64) {
 	for end in 1 ..= len(path) {
 		if end == len(path) || path[end] == '/' {
-			if error := ipc.fs_call(f, .Make_Directory, path[:end]); error != .None && error != .Exists {
+			if error := ipc.fs_call(f, .Make_Directory, path[:end], modified = modified if end == len(path) else 0); error != .None && error != .Exists {
 				archive_fail(path[:end], ": ", ipc.fs_error_text(error))
 			}
 		}

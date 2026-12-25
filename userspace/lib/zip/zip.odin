@@ -14,6 +14,7 @@ package zip
 
 import "lib:inflate"
 import "lib:ipc"
+import "lib:time"
 
 LOCAL_HEADER   :: 0x04034B50 // 4.3.7
 DESCRIPTOR     :: 0x08074B50 // 4.3.9
@@ -105,6 +106,7 @@ Entry :: struct {
 	crc:               u32,
 	packed_size, size: u64,
 	header_at:         u64, // the local one
+	modified:          i64, // seconds since 1970, or 0 if it does not say. Taken for UTC, as nothing tells the zone
 	is_folder:         bool,
 }
 
@@ -222,6 +224,9 @@ entry_next :: proc "contextless" (a: ^Archive, at: ^int) -> (e: Entry, error: Er
 		packed_size = u64(number_load(row[20:], 4)),
 		size        = u64(number_load(row[24:], 4)),
 		header_at   = u64(number_load(row[42:], 4)),
+	}
+	if packed := number_load(row[12:], 4); packed != NO_DATE {
+		e.modified = time.from_packed(packed)
 	}
 	if e.is_folder = name_size > 0 && e.name[name_size - 1] == '/'; e.is_folder {
 		e.name = e.name[:name_size - 1]
