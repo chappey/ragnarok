@@ -186,12 +186,13 @@ save :: proc "contextless" () {
 			continue
 		}
 		if !file.files.writable {
-			g_copied = side
 			start := len(file.name)
 			for start > 0 && file.name[start - 1] != '/' {
 				start -= 1
 			}
-			app.choose_save(file.name[start:])
+			if app.choose_save(file.name[start:]) {
+				g_copied = side
+			}
 			return
 		}
 		waits += 1

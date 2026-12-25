@@ -67,14 +67,15 @@ song_save :: proc "contextless" () {
 }
 
 song_save_as :: proc "contextless" () {
-	g_wav_asked = false
 	name := "my sounds" + ENDING
 	if g_file_is_there {
 		name = file_name()
 	} else if g_mixed.root_count > 0 {
 		name = "my sounds 2" + ENDING
 	}
-	app.choose_save(name, ENDING)
+	if app.choose_save(name, ENDING) {
+		g_wav_asked = false
+	}
 }
 
 // Whether that is the file that still has more in it than could be read.
@@ -293,8 +294,9 @@ wav_begin :: proc "contextless" () {
 	if g_wav.wav.runs {
 		return
 	}
-	g_wav_asked = true
-	app.choose_save("my loops.wav", ".wav")
+	if app.choose_save("my loops.wav", ".wav") {
+		g_wav_asked = true
+	}
 }
 
 wav_write :: proc "contextless" (file: app.Folder) {

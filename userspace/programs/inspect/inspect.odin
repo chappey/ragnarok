@@ -89,9 +89,10 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 					due = true
 				}
 			case .Chosen:
-				app.messages_read()
-				chosen_take()
-				due = true
+				if app.chosen_counts(event) {
+					chosen_take()
+					due = true
+				}
 			case .Button:
 				if event.code == 1 && event.down {
 					press({int(event.x), int(event.y)})

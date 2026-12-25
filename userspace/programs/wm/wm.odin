@@ -31,6 +31,7 @@ Window :: struct {
 	touched_us:   u64, // when it last did
 	motion:       ipc.Event, // of the mouse, not sent yet. None: there is none
 	sticks:       [ipc.STICKS]ipc.Event, // of a game pad, the same way
+	chosen:       ipc.Event, // what the user has chosen, the same way: it is waited for
 }
 
 g_text: font.Renderer
@@ -338,7 +339,7 @@ windows_return :: proc "contextless" () {
 			shown = g_where[i] if k.shown && g_where[i] < WORKSPACES else shown
 		}
 		if w.choices != 0 { // it may still wait for an answer that only the run before us knew of
-			send(i, {kind = .Chosen})
+			choice_tell(&w)
 		}
 	}
 	if shown >= 0 {
@@ -361,7 +362,7 @@ window_grow :: proc "contextless" (w: ^Window, i: int, m: ^ipc.Message) {
 	ipc.connection_close(w.shared, w.pages, w.region, w.peer)
 	w.shared, w.region, w.peer, w.pages, w.pixels = shared, m.region, m.peer, u64(m.pages), window_pixels(m)
 	w.copies, w.pastes, w.saves, w.notes, w.drags = shared.copies, shared.pastes, shared.saves, shared.notes, shared.drags
-	w.choices, w.picks, w.leads, w.begins = shared.choices, shared.picks, shared.leads, shared.begins
+	w.choices, w.picks, w.leads, w.begins = 0, shared.picks, shared.leads, shared.begins // what it has asked in it is new
 	w.asked = false // that was in the old one
 	send(i, {kind = .Blur})
 	if i == key_window() {
@@ -756,6 +757,11 @@ send_to :: proc "contextless" (to: ^Window, event: ipc.Event) {
 		}
 		return
 	}
+	if event.kind == .Chosen {
+		to.chosen = event
+		motion_send(to, 0)
+		return
+	}
 	motion_send(to, 1) // it came first, but does not take the last place
 	to.touched |= event.down // of a key or button
 	if event.kind == .Key || event.kind == .Button {
@@ -770,6 +776,10 @@ send_to :: proc "contextless" (to: ^Window, event: ipc.Event) {
 motion_send :: proc "contextless" (w: ^Window, keep: u64) {
 	if w.motion.kind != .None && ipc.event_push(&w.shared.events, w.motion, keep) {
 		w.motion = {}
+		sys.event_raise(w.peer)
+	}
+	if w.chosen.kind != .None && ipc.event_push(&w.shared.events, w.chosen) {
+		w.chosen = {}
 		sys.event_raise(w.peer)
 	}
 	for &stick in w.sticks {

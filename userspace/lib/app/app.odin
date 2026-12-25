@@ -107,7 +107,11 @@ messages_read :: proc "contextless" () {
 			continue
 		}
 		#partial switch m.service {
-		case .Window: ipc.window_open(m)
+		case .Window:
+			ipc.window_open(m)
+			if g_choice_is_out { // the answer may be in the memory that the window had before, or the question
+				ipc.choice_ask(.Asked, g_choice_number)
+			}
 		case .Audio:  g_sound, g_sound_peer = ipc.connect(ipc.Audio_Stream, m), m.peer
 		case .Net:    g_net, g_net_peer = ipc.connect(ipc.Net_Channel, m), m.peer
 		case .Image:  g_image = {ipc.connect(ipc.Picture, m), m.id, m.region, m.peer, m.pages}
@@ -166,7 +170,11 @@ next :: proc "contextless" () -> (event: ipc.Event, key: keys.Key, ok: bool) {
 			ipc.exit()
 		}
 		g_closes = .Wished
-	case .Drop, .Chosen: messages_read() // it is there by now
+	case .Drop: messages_read() // it is there by now
+	case .Chosen:
+		if !chosen_counts(event) {
+			event = {} // as if it had not come
+		}
 	}
 	return
 }

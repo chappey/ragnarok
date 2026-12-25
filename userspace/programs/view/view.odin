@@ -63,11 +63,18 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	picture_load()
 	for {
 		events, idle := 0, 0
+		given_take() // what came while a picture was loaded, before a key asks for something else
 		for event, key in app.next() {
 			events += 1
 			#partial switch event.kind {
 			case .Key, .None: key_take(key) // the second if it repeats
-			case .Drop, .Chosen: g_given = true
+			case .Drop: g_given = true
+			case .Chosen: // at once, as the next key may ask for another one
+				if app.g_choosing == .Save {
+					chosen_save()
+				} else {
+					g_given |= app.chosen_drop()
+				}
 			case .Button, .Motion:
 				x, y := int(event.x), int(event.y)
 				if event.kind == .Button && event.code == 1 {
@@ -90,10 +97,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				}
 			}
 		}
-		for g_given { // again if one comes while a picture is loaded
-			g_given = false
-			files_take()
-		}
+		given_take()
 		if g_slides && ipc.now_us() >= g_slide_us {
 			g_steps += 1
 			slides_wait()
@@ -118,13 +122,25 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 }
 
-// Shows what was dropped or chosen, or saves where the user has chosen.
+given_take :: proc "contextless" () {
+	for g_given { // again if one comes while a picture is loaded
+		g_given = false
+		files_take()
+	}
+}
+
+// Saves where the user has chosen.
+chosen_save :: proc "contextless" () {
+	if file, ok := app.chosen_take(); ok {
+		copy_save_as(&file)
+		ipc.files_leave(&file)
+	}
+}
+
+// Shows what was dropped or chosen, or saves if that came while a picture was loaded.
 files_take :: proc "contextless" () {
 	if app.g_choosing == .Save {
-		if file, ok := app.chosen_take(); ok {
-			copy_save_as(&file)
-			ipc.files_leave(&file)
-		}
+		chosen_save()
 	} else {
 		app.chosen_drop()
 	}

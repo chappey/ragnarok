@@ -25,7 +25,7 @@ Event_Kind :: enum u8 {
 	Stick, // of a game pad, 0 the left and 1 the right one. x and y tell where it is, right and down up to 32704
 	Drop, // the user lets files go here, to which there are connections by now: x and y as with a Button
 	Point, // from a Remote, to the window manager: the pointer goes to x, y on the screen
-	Chosen, // the answer to a Choice: `code` files, to which there are connections by now. 0: the user gave none
+	Chosen, // the answer to the Choice with the number `x`: `code` files, to which there are connections by now. 0: none
 }
 
 // By where they are, as every maker prints something else on them. All pads together are one.
@@ -111,6 +111,7 @@ Choice_Kind :: enum u32 {
 	Open,
 	Open_Many, // up to DROPS_MOST
 	Save, // it need not be there yet, and the user knows if it is
+	Asked, // the one before, in memory that the window has no more. It only wants the answer to that
 }
 
 ENDINGS_BYTES :: 128 // our choice
@@ -237,6 +238,7 @@ Window :: struct #align (4096) {
 	lead:          Lead,
 	begins:        u32, // by the launcher: rises when it starts what the user has chosen. For all others it does nothing
 	begun:         u32, // the run, if it has asked init itself, or 0: what its status says when it ends
+	choice_number: i16, // by the program: of `choice`, for the answer
 }
 
 // What the pictures of a program cost it, as it says itself.
@@ -649,10 +651,13 @@ picks_show :: proc "contextless" () {
 	sys.event_raise(g_window_peer)
 }
 
-// Asks the user for a file. The answer is always a Chosen, unless the window manager fails meanwhile. It counts as one
-// without a file unless the window has the keys and the user has just pressed one or clicked there. Security 3.32
-choice_ask :: proc "contextless" (kind: Choice_Kind, endings := "", name := "", writes := false) {
+// Asks the user for a file. The answer is always a Chosen with that number, and nothing more can be asked before it. It
+// counts as one without a file unless the window has the keys and the user has just pressed one or clicked there. It can
+// come twice if the window manager starts again or the window gets larger memory, so each wish needs another number, and
+// after larger memory the program asks for the answer with .Asked and the same one. Security 3.32
+choice_ask :: proc "contextless" (kind: Choice_Kind, number: i16, endings := "", name := "", writes := false) {
 	c := &g_window.choice
+	g_window.choice_number = number
 	c.kind, c.writes = kind, b32(writes)
 	c.endings_count, c.name_count = u32(copy(c.endings[:], endings)), u32(copy(c.name[:], name))
 	intrinsics.atomic_add(&g_window.choices, 1)

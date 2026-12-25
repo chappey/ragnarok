@@ -427,12 +427,12 @@ choose_save :: proc "contextless" () {
 			}
 		}
 	}
-	g_saves = g
-	app.choose_save(name)
+	if app.choose_save(name) {
+		g_saves = g
+	}
 }
 
 chosen_take :: proc "contextless" () {
-	app.messages_read()
 	g_dirty = true
 	for f in app.chosen_take() {
 		f := f

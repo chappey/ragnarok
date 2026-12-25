@@ -121,6 +121,21 @@ run pdf text 1:/feast.pdf
 says 7
 run pdf info 1:/feast.pdf
 says ravens.csv
+# A second wish before the window for the first is there changes nothing: a .sheet gets a sheet. Its keys can come to that
+# window as well, which then waits again, hence 1000.
+key control+shift+s
+key control+p
+key enter
+wait window files
+wait still 1000
+key control+u
+type both.sheet
+key enter
+wait gone files
+shows Saved both.sheet
+run head -n 1 1:/both.sheet
+says sheet 1
+key escape
 key control+o
 wait still
 shows yule_feast.sheet

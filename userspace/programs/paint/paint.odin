@@ -193,7 +193,9 @@ event_take :: proc "contextless" (event: ipc.Event) -> bool {
 		leave(.Take)
 		return true
 	case .Chosen:
-		app.messages_read()
+		if !app.chosen_counts(event) {
+			return false
+		}
 		if app.g_choosing == .Save {
 			if file, ok := app.chosen_take(); ok {
 				save_chosen(file)

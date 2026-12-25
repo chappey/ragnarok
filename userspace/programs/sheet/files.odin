@@ -447,8 +447,14 @@ csv_forget :: proc "contextless" () {
 	}
 }
 
+ASKED :: "First choose the file that was asked for before"
+
 // Asks where to save. If a CSV would lose something, it offers the ending that keeps everything.
 save_ask :: proc "contextless" () {
+	if app.is_choosing() {
+		note_set(true, ASKED)
+		return
+	}
 	csv_forget()
 	name := g_name
 	text := ui.field_text(&name)
@@ -456,8 +462,9 @@ save_ask :: proc "contextless" () {
 		name.count -= len(".csv")
 		ui.field_put(&name, ".sheet")
 	}
-	app.choose_save(ui.field_text(&name), ENDINGS_SAVED)
-	g_paper_asked = false
+	if app.choose_save(ui.field_text(&name), ENDINGS_SAVED) {
+		g_paper_asked = false
+	}
 }
 
 // Saves the sheet as the file that the user has chosen, which it is from then on.

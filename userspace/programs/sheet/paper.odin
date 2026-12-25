@@ -81,7 +81,10 @@ paper_pick :: proc "contextless" () {
 	}
 	ui.field_set(&name, ipc.name_cut(text, ipc.NAME_UNITS_MOST - 4))
 	ui.field_put(&name, ".pdf")
-	app.choose_save(ui.field_text(&name), ".pdf")
+	if !app.choose_save(ui.field_text(&name), ".pdf") {
+		note_set(true, ASKED)
+		return
+	}
 	g_paper_asked = true
 }
 

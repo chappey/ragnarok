@@ -137,7 +137,10 @@ handle :: proc "contextless" (event: ipc.Event) {
 		}
 		g_dirty = true
 	case .Drop:   files_drop()
-	case .Chosen: chosen_take()
+	case .Chosen:
+		if app.chosen_counts(event) {
+			chosen_take()
+		}
 	case .Paste:
 		text := string(ipc.clip_pasted())
 		if g_mode in PROMPTS || g_mode == .Pick {

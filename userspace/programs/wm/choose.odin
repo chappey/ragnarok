@@ -23,6 +23,7 @@ g_choice: struct {
 	asker:   u32, // a window, as is
 	chooser: u32,
 	wish:    ipc.Choice, // our copy, so that it cannot change while the user looks
+	number:  i16, // of it
 	coming:  bool, // init has not answered yet. A chooser that still comes is for the wish before, which may be over
 }
 
@@ -31,13 +32,15 @@ choice_look :: proc "contextless" (w: ^Window, i: int) {
 	c := &g_choice
 	if choices := intrinsics.atomic_load(&w.shared.choices); choices != w.choices {
 		w.choices = choices
-		if c.step == .None && !c.coming && w.touched && ipc.now_us() - w.touched_us <= CHOICE_US && choice_is_above(w.id) {
+		if is_known := intrinsics.volatile_load(&w.shared.choice.kind) == .Asked; is_known && c.step != .None && c.asker == w.id {
+			// The user is at it
+		} else if !is_known && c.step == .None && !c.coming && w.touched && ipc.now_us() - w.touched_us <= CHOICE_US && choice_is_above(w.id) {
 			w.touched = false
 			c.step, c.asker, c.chooser, c.coming = .Asked, w.id, 0, true
-			c.wish = intrinsics.volatile_load(&w.shared.choice)
+			c.wish, c.number = intrinsics.volatile_load(&w.shared.choice), w.shared.choice_number
 			request_add({op = .App, id = u32(ipc.App.Chooser)})
 		} else {
-			send(i, {kind = .Chosen})
+			choice_tell(w)
 		}
 	}
 	if picks := intrinsics.atomic_load(&w.shared.picks); picks != w.picks && !g_drop.is_out {
@@ -47,6 +50,16 @@ choice_look :: proc "contextless" (w: ^Window, i: int) {
 			files_send(w.id, c.asker, &w.shared.drag, c.wish.kind != .Save && !c.wish.writes, .Chosen)
 		}
 	}
+}
+
+// Says that there is no file for what a window has asked last.
+choice_tell :: proc "contextless" (w: ^Window) {
+	choice_send(w, w.shared.choice_number, 0)
+}
+
+// It is waited for, so it comes even if the program has not read its events for so long that there is no room now.
+choice_send :: proc "contextless" (w: ^Window, number: i16, count: u32) {
+	send_to(w, {kind = .Chosen, code = u8(count), x = number})
 }
 
 // Whether the window with that number has the keys, and the user is at nothing else.
@@ -126,10 +139,10 @@ choice_end :: proc "contextless" (count: u32) {
 	if c.step == .None {
 		return
 	}
-	for &w, i in g_windows {
+	for &w in g_windows {
 		if w.shared != nil && w.id == c.asker {
 			w.touched = false // what the user did since was for the chooser
-			send(i, {kind = .Chosen, code = u8(count)})
+			choice_send(&w, c.number, count)
 		}
 	}
 	if g_overlay >= 0 && c.chooser != 0 && g_windows[g_overlay].id == c.chooser {
