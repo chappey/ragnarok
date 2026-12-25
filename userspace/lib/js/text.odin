@@ -36,8 +36,8 @@ STRING_METHODS := [?]Method {
 	{"startsWith", string_starts_with, 1},
 	{"substr", string_substr, 2}, // https://262.ecma-international.org/11.0/#sec-string.prototype.substr
 	{"substring", string_substring, 2},
-	{"toLocaleLowerCase", string_lower, 0},
-	{"toLocaleUpperCase", string_upper, 0},
+	{"toLocaleLowerCase", string_locale_lower, 0},
+	{"toLocaleUpperCase", string_locale_upper, 0},
 	{"toLowerCase", string_lower, 0},
 	{"toString", string_value_of, 0},
 	{"toUpperCase", string_upper, 0},
@@ -533,25 +533,27 @@ string_upper :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	return case_change(vm, this, true)
 }
 
-// The specification leaves the order to us: letters first without regard to case, then small ones before large ones.
-// https://262.ecma-international.org/11.0/#sec-string.prototype.localecompare
+// English has the same cases as everybody, so the locales only have to be ones. Turkish and Lithuanian have others.
+// https://402.ecma-international.org/12.0/#sup-string.prototype.tolocalelowercase
 @(private="file")
-string_locale_compare :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	a := this_string(vm, this) or_return
-	b := to_string(vm, arg(args, 0)) or_return
-	a = as_string(text_normalize(vm, a, true, false) or_return) // What is the same to a reader is equal.
-	b = as_string(text_normalize(vm, b, true, false) or_return)
-	burn(vm, int(min(a.length, b.length)) >> 4) or_return
-	for i in 0 ..< int(min(a.length, b.length)) {
-		x, y := unicode.lower_of(rune(unit_at(a, i))), unicode.lower_of(rune(unit_at(b, i)))
-		if x != y {
-			return int_value(-1 if x < y else 1), true
-		}
+string_locale_lower :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	result = string_lower(vm, this, nil) or_return
+	return result, locales_check(vm, arg(args, 0))
+}
+
+// https://402.ecma-international.org/12.0/#sup-string.prototype.tolocaleuppercase
+@(private="file")
+string_locale_upper :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	result = string_upper(vm, this, nil) or_return
+	return result, locales_check(vm, arg(args, 0))
+}
+
+@(private="file")
+locales_check :: proc "contextless" (vm: ^VM, locales: Value) -> bool {
+	if locales != UNDEFINED {
+		locales_read(vm, locales) or_return
 	}
-	if a.length != b.length {
-		return int_value(-1 if a.length < b.length else 1), true
-	}
-	return int_value(i32(-string_compare(vm, a, b))), true
+	return true
 }
 
 // -- Looking for something --

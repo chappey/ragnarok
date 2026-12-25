@@ -32,12 +32,13 @@ intl_make :: proc "contextless" (vm: ^VM) -> (made: Value, ok: bool) {
 	vm.names[.Intl_Fallback] = symbol_new(vm, string_value(description)) or_return
 	number_format_setup(vm, o) or_return
 	plural_rules_setup(vm, o) or_return
+	collator_setup(vm, o) or_return
 	vm.names[.Intl] = object_value(o)
 	return object_value(o), true
 }
 
 @(private) INTL_FIRST :: Proto.Number_Format
-@(private) INTL_LAST  :: Proto.Plural_Rules
+@(private) INTL_LAST  :: Proto.Collator
 
 @(private="file", rodata)
 INTL_METHODS := [?]Method{{"getCanonicalLocales", intl_canonical_locales, 1}}
@@ -74,6 +75,14 @@ service_begin :: proc "contextless" (vm: ^VM, proto: Proto, name: string, locale
 	keep(vm, object_value(o))
 	list = locales_read(vm, locales) or_return
 	return o, list, true
+}
+
+@(private)
+service_new :: proc "contextless" (vm: ^VM, $T: typeid, kind: Kind, proto: ^Object) -> (s: ^T, ok: bool) {
+	s = object_new(vm, T, kind, proto)
+	(s != nil) or_return
+	s.locale, s.bound = UNDEFINED, UNDEFINED
+	return s, true
 }
 
 @(private)

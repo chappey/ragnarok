@@ -38,8 +38,7 @@ plural_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	digits.is_long = option_is(vm, options, "compactDisplay", COMPACT_DISPLAYS) or_return
 	digit_rules_read(vm, options, &digits, 0, 3) or_return
 
-	p := object_new(vm, Plural_Rules, .Plural_Rules, proto)
-	(p != nil) or_return
+	p := service_new(vm, Plural_Rules, .Plural_Rules, proto) or_return
 	p.digits, p.is_ordinal = digits, is_ordinal
 	found, _ := locale_find(list, is_lookup)
 	p.locale = locale_name(vm, found) or_return

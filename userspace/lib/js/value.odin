@@ -199,6 +199,7 @@ Kind :: enum u8 {
 	Zoned_Date_Time,
 	Number_Format, // of Intl, from here on: intl_number.odin
 	Plural_Rules,
+	Collator,
 }
 
 Flag :: enum u16 {

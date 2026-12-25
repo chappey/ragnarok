@@ -2,6 +2,10 @@ intl_data.odin has names and symbols of currencies and units in American English
 from the Unicode Common Locale Data Repository (CLDR), release 48:
 https://github.com/unicode-org/cldr-json/tree/48.0.0
 
+intl_order.odin has the order of characters from
+common/uca/allkeys_CLDR.txt of the same release:
+https://github.com/unicode-org/cldr/tree/release-48
+
 UNICODE LICENSE V3
 
 COPYRIGHT AND PERMISSION NOTICE

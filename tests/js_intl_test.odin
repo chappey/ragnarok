@@ -107,3 +107,18 @@ js_intl_plural_rules :: proc(t: ^testing.T) {
 	prints(t, SELECT + "console.log(e(() => Intl.PluralRules()), e(() => new Intl.PluralRules('en', {type: 'x'})), e(() => Intl.PluralRules.prototype.select.call({}, 1)), String(new Intl.PluralRules()), JSON.stringify(new Intl.PluralRules('de', {type: 'ordinal'}).resolvedOptions()))",
 		"TypeError RangeError TypeError [object Intl.PluralRules] {\"locale\":\"en-US\",\"type\":\"ordinal\",\"notation\":\"standard\",\"minimumIntegerDigits\":1,\"minimumFractionDigits\":0,\"maximumFractionDigits\":3,\"pluralCategories\":[\"one\",\"two\",\"few\",\"other\"],\"roundingIncrement\":1,\"roundingMode\":\"halfExpand\",\"roundingPriority\":\"auto\",\"trailingZeroDisplay\":\"auto\"};")
 }
+
+@(test)
+js_intl_collator :: proc(t: ^testing.T) {
+	SORT :: "var s = (o, ...v) => console.log(v.sort(new Intl.Collator('en', o).compare).join()); "
+	prints(t, SORT + "s({}, 'b', 'A', 'a', '\\u00e1', 'z', '\\u00c1', 'ab', '10', '2', '_', '$', '\\u00f8', 'p', 'o', '\\u03b1', '\\u4e00', '\\u2192', 'a b'); s({caseFirst: 'upper'}, 'a', 'A', 'b', 'B'); s({numeric: true}, 'a10', 'a2', 'a02', 'a1.5', 'a')",
+		"_,\u2192,$,10,2,a,A,\u00e1,\u00c1,a b,ab,b,o,\u00f8,p,z,\u03b1,\u4e00;A,a,B,b;a,a1.5,a2,a02,a10;")
+	prints(t, "for (var sensitivity of ['base', 'accent', 'case', 'variant']) { var c = new Intl.Collator('en', {sensitivity}).compare; console.log(c('a', 'A'), c('a', '\\u00e1'), c('a', 'b'), c('\\u00e1', 'a\\u0301')) }",
+		"0 0 -1 0;0 -1 -1 0;-1 0 -1 0;-1 -1 -1 0;")
+	prints(t, "var c = new Intl.Collator('en-u-kn-kf-upper', {caseFirst: 'lower', ignorePunctuation: true, usage: 'search'}); console.log(c.compare('co-op', 'coop'), c.compare === c.compare, c.compare.length, String(c), JSON.stringify(c.resolvedOptions()))",
+		"0 true 2 [object Intl.Collator] {\"locale\":\"en-u-kn\",\"usage\":\"search\",\"sensitivity\":\"variant\",\"ignorePunctuation\":true,\"collation\":\"default\",\"numeric\":true,\"caseFirst\":\"lower\"};")
+	prints(t, "var e = f => { try { return f() } catch (e) { return e.name } }; console.log('a'.localeCompare('B'), 'a'.localeCompare('A', 'en', {sensitivity: 'base'}), '2'.localeCompare('10', undefined, {numeric: true}), e(() => 'a'.localeCompare('b', 'x-')), e(() => 'a'.toLocaleUpperCase('x-')), 'a'.toLocaleUpperCase('en'), e(() => new Intl.Collator('en', {sensitivity: 'x'})))",
+		"-1 0 -1 RangeError RangeError A RangeError;")
+	// Zeros that count for nothing, and a long text that is only looked at as far as it matters
+	prints(t, "console.log(new Intl.Collator('en', {numeric: true}).compare('0'.repeat(1e5) + '1', '1'), 'x'.repeat(1e5).localeCompare('x'.repeat(1e5) + '\\u00e9'))", "0 -1;")
+}

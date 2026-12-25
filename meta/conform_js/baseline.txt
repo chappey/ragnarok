@@ -523,6 +523,13 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + intl402/Array/prototype/toLocaleString/
 + intl402/BigInt/prototype/toLocaleString/
 	de-DE.js
++ intl402/Collator/
+	proto-from-ctor-realm.js
+	this-value-ignored.js
+	usage-de.js
++ intl402/Collator/prototype/resolvedOptions/
+	ignorePunctuation-default.js
+	resolved-collation-unicode-extensions-and-options.js
 + intl402/Intl/
 + intl402/Intl/getCanonicalLocales/
 	Locale-object.js
@@ -593,6 +600,12 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	plural-categories-order.js
 + intl402/PluralRules/prototype/select/
 	notation.js
++ intl402/String/prototype/localeCompare/
+- intl402/String/prototype/toLocaleLowerCase/
+	capital_I_with_dot.js
+	validates-all-locale-identifiers.js
+- intl402/String/prototype/toLocaleUpperCase/
+	validates-all-locale-identifiers.js
 + intl402/TypedArray/prototype/toLocaleString/
 + language/eval-code/indirect/
 	realm.js
