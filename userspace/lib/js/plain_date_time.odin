@@ -1,8 +1,6 @@
 #+vet !unused-procedures
 package js
 
-import "lib:math"
-
 // Temporal.PlainDateTime: https://tc39.es/proposal-temporal/#sec-temporal-plaindatetime-objects
 
 @(private="file", rodata)
@@ -56,7 +54,7 @@ move :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_minus: bool)
 	rejects := option_overflow(vm, arg(args, 1)) or_return
 	s := parts_span_24(parts_negate(parts) if is_minus else parts)
 	s.time += i128(t.time)
-	days := math.floor_div(s.time, i128(NS_PER_DAY))
+	days := ns_floor(s.time, i128(NS_PER_DAY))
 	s.date.days = int(days)
 	date_span_check(vm, s.date) or_return
 	date := date_add(vm, t.date, s.date, rejects) or_return

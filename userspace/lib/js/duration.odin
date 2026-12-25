@@ -1,8 +1,6 @@
 #+vet !unused-procedures
 package js
 
-import "lib:math"
-
 // Temporal.Duration: https://tc39.es/proposal-temporal/#sec-temporal-duration-objects
 
 // Whole numbers, none of them -0, and all with the same sign
@@ -124,10 +122,10 @@ parts_largest :: proc "contextless" (parts: Duration_Parts) -> Unit {
 @(private)
 span_parts :: proc "contextless" (s: Span, largest: Unit) -> (parts: Duration_Parts) {
 	parts[.Year], parts[.Month], parts[.Week] = f64(s.date.years), f64(s.date.months), f64(s.date.weeks)
-	rest := s.time
+	count, rest := i128(0), s.time
 	for u in max(largest, .Day) ..= Unit.Nanosecond {
-		parts[u] = f64(rest / i128(UNIT_NS[u]))
-		rest %= i128(UNIT_NS[u])
+		count, rest = ns_split(rest, i128(UNIT_NS[u]))
+		parts[u] = f64(count)
 	}
 	parts[.Day] += f64(s.date.days)
 	return parts
@@ -328,7 +326,7 @@ duration_subtract :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 @(private="file")
 date_time_after :: proc "contextless" (vm: ^VM, from: Iso_Date, parts: Duration_Parts) -> (end: Iso_Date_Time, ok: bool) {
 	s := parts_span_24(parts)
-	days := math.floor_div(s.time, i128(NS_PER_DAY))
+	days := ns_floor(s.time, i128(NS_PER_DAY))
 	s.date.days = int(days)
 	date_span_check(vm, s.date) or_return
 	end.date = date_add(vm, from, s.date) or_return

@@ -52,7 +52,8 @@ move :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_minus: bool)
 	parts := to_duration(vm, arg(args, 0)) or_return
 	rejects := option_overflow(vm, arg(args, 1)) or_return
 	s := parts_span_24(parts_negate(parts) if is_minus else parts)
-	s.date.days = int(s.time / NS_PER_DAY)
+	days, _ := ns_split(s.time, NS_PER_DAY)
+	s.date.days = int(days)
 	date := date_add(vm, t.date, s.date, rejects) or_return
 	return plain_make(vm, .Plain_Date, {date = date})
 }

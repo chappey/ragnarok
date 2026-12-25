@@ -623,8 +623,9 @@ duration_text :: proc "contextless" (vm: ^VM, parts: Duration_Parts, shown: int)
 		if !has_time {
 			put_unit(&b, 'T')
 		}
-		put_whole(&b, u64(ns / 1_000_000_000))
-		put_fraction(&b, u64(ns % 1_000_000_000), shown)
+		whole, rest := ns_split(ns, 1_000_000_000)
+		put_whole(&b, u64(whole))
+		put_fraction(&b, u64(rest), shown)
 		put_unit(&b, 'S')
 	}
 	return builder_done(&b)

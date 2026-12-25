@@ -16,6 +16,8 @@ var order = 'inline', rounds = 0;
 document.addEventListener('DOMContentLoaded', () => order += ' ready');
 var timer = setInterval(() => { if (++rounds == 3) { clearInterval(timer); say('three rounds') } }, 50);
 requestAnimationFrame(() => say('a frame'));
+// Divides in 128 bits, which the tests cannot show to be right here: they are programs of another target.
+say(`30 hours later ${Temporal.Instant.from('2026-07-10T12:34:56.789Z').add({ hours: 30 })}`);
 </script>
 <script src=late.js defer></script>
 <script src=now.js></script>

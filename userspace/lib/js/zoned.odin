@@ -1,7 +1,6 @@
 #+vet !unused-procedures
 package js
 
-import "lib:math"
 import "lib:time"
 
 // Temporal.ZonedDateTime: https://tc39.es/proposal-temporal/#sec-temporal-zoneddatetime-objects
@@ -211,7 +210,7 @@ get_zone :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 @(private="file")
 get_milliseconds :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	z := this_zoned(vm, this) or_return
-	return number_value(f64(math.floor_div(z.ns, 1_000_000))), true
+	return number_value(f64(ns_floor(z.ns, 1_000_000))), true
 }
 
 // https://tc39.es/proposal-temporal/#sec-get-temporal.zoneddatetime.prototype.epochnanoseconds
@@ -395,9 +394,9 @@ transition :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	at: i64
 	found: bool
 	if way == 0 {
-		at, found = time.zone_next(index, i64(math.floor_div(z.ns, second)))
+		at, found = time.zone_next(index, i64(ns_floor(z.ns, second)))
 	} else {
-		at, found = time.zone_previous(index, i64(-math.floor_div(-z.ns, second))) // Within a second, its beginning is before this.
+		at, found = time.zone_previous(index, i64(-ns_floor(-z.ns, second))) // Within a second, its beginning is before this.
 	}
 	if ns := i128(at) * second; found && abs(ns) <= INSTANT_MOST {
 		return zoned_new(vm, ns, z.zone)

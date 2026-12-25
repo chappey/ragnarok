@@ -1,8 +1,6 @@
 #+vet !unused-procedures
 package js
 
-import "lib:math"
-
 // Temporal.PlainTime: https://tc39.es/proposal-temporal/#sec-temporal-plaintime-objects
 
 @(private="file", rodata)
@@ -48,7 +46,7 @@ move :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_minus: bool)
 	t := this_plain(vm, this, .Plain_Time) or_return
 	parts := to_duration(vm, arg(args, 0)) or_return
 	time := parts_time(parts_negate(parts) if is_minus else parts) + i128(t.time)
-	return plain_make(vm, .Plain_Time, {time = i64(time - math.floor_div(time, i128(NS_PER_DAY)) * NS_PER_DAY)})
+	return plain_make(vm, .Plain_Time, {time = i64(time - ns_floor(time, i128(NS_PER_DAY)) * NS_PER_DAY)})
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-differencetemporalplaintime

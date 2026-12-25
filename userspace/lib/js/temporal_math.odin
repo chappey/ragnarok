@@ -2,6 +2,7 @@
 package js
 
 import "base:intrinsics"
+import "base:runtime"
 import "lib:math"
 import "lib:time"
 
@@ -12,6 +13,26 @@ import "lib:time"
 
 // https://tc39.es/proposal-temporal/#sec-temporal-internal-duration-records
 @(private) SPAN_MOST :: i128(1 << 53) * 1_000_000_000 - 1
+
+// -- Division --
+
+// No i128 or u128 is divided with an operator in Temporal. LLVM makes a call of that and takes the result from XMM0, as on
+// Windows, but for the target of our programs the procedures of Odin's runtime leave it in RAX and RDX. Called by name they
+// are right, as Odin makes both sides then.
+
+// How many of y are in it, toward 0, and what is left with the sign of ns
+@(private)
+ns_split :: proc "contextless" (ns, by: i128) -> (count, rest: i128) {
+	count = runtime.divti3(ns, by)
+	return count, ns - count * by
+}
+
+// Down, for y above 0
+@(private)
+ns_floor :: proc "contextless" (ns, by: i128) -> i128 {
+	count, rest := ns_split(ns, by)
+	return count - 1 if rest < 0 else count
+}
 
 // -- Rounding --
 
@@ -74,7 +95,7 @@ rounds_out :: proc "contextless" (mode: Round_Mode, is_negative: bool, near, far
 ns_round :: proc "contextless" (ns, step: i128, mode: Round_Mode, as_positive := false) -> i128 {
 	is_negative := ns < 0 && !as_positive
 	size := -ns if is_negative else ns
-	count := math.floor_div(size, step)
+	count := ns_floor(size, step)
 	near := size - count * step
 	if rounds_out(mode, is_negative, near, step - near, count & 1 != 0) {
 		count += 1
@@ -106,15 +127,14 @@ ratio :: proc "contextless" (above, below: i128) -> f64 {
 	a, b := u128(abs(above)), u128(abs(below))
 	shift := intrinsics.count_leading_zeros(a)
 	a <<= shift
-	quotient := a / b // of 28 bits at least, and then the ones below it follow
-	rest := a % b
+	rest: u128
+	quotient := runtime.udivmod128(a, b, &rest) // of 28 bits at least, and then the ones below it follow
 	extra: int
 	for quotient >> 64 == 0 {
 		// There is room for another 27 bits, as the rest is less than b.
 		step := uint(min(intrinsics.count_leading_zeros(b), 27))
 		rest <<= step
-		quotient = quotient << step | rest / b
-		rest %= b
+		quotient = quotient << step | runtime.udivmod128(rest, b, &rest)
 		extra += int(step)
 	}
 	if rest != 0 {
@@ -194,7 +214,7 @@ date_time_ns :: proc "contextless" (t: Iso_Date_Time) -> i128 {
 // https://tc39.es/proposal-temporal/#sec-temporal-getisopartsfromepoch
 @(private)
 ns_date_time :: proc "contextless" (ns: i128) -> Iso_Date_Time {
-	days := math.floor_div(ns, i128(NS_PER_DAY))
+	days := ns_floor(ns, i128(NS_PER_DAY))
 	return {days_date(int(days)), i64(ns - days * NS_PER_DAY)}
 }
 
@@ -374,7 +394,7 @@ Zone :: enum i16 {
 @(private)
 zone_offset :: proc "contextless" (zone: Zone, ns: i128) -> i64 {
 	switch {
-	case zone >= .Named: return time.zone_offset(int(zone - .Named), i64(math.floor_div(ns, i128(UNIT_NS[.Second])))) * UNIT_NS[.Second]
+	case zone >= .Named: return time.zone_offset(int(zone - .Named), i64(ns_floor(ns, i128(UNIT_NS[.Second])))) * UNIT_NS[.Second]
 	case zone <= .Utc:   return 0
 	}
 	return i64(zone - .Zero) * UNIT_NS[.Minute]
@@ -460,7 +480,7 @@ zone_ns :: proc "contextless" (vm: ^VM, zone: Zone, t: Iso_Date_Time, which := W
 	if zone == .None {
 		return local, true
 	}
-	second := math.floor_div(local, i128(UNIT_NS[.Second]))
+	second := ns_floor(local, i128(UNIT_NS[.Second]))
 	w := zone_when(zone, i64(second))
 	if w.count != 1 && which == .Reject {
 		return 0, throw_range(vm, "The clocks of the time zone show that time twice or not at all")
@@ -504,7 +524,7 @@ zoned_ns :: proc "contextless" (vm: ^VM, t: Iso_Date_Time, has_time: bool, how: 
 	case .Prefer, .Check, .Check_Minutes:
 	}
 	instant_check(vm, i128(date_days(t.date)) * NS_PER_DAY) or_return
-	second := i64(math.floor_div(local, i128(UNIT_NS[.Second])))
+	second := i64(ns_floor(local, i128(UNIT_NS[.Second])))
 	w := zone_when(zone, second)
 	for at, i in ([2]i64{w.first, w.last}) {
 		if i >= w.count {
@@ -746,8 +766,9 @@ nudge_zoned :: proc "contextless" (vm: ^VM, sign: int, s: Span, start: Iso_Date_
 nudge_time :: proc "contextless" (vm: ^VM, s: Span, end: i128, d: Difference) -> (n: Nudged, ok: bool) {
 	time := s.time + i128(s.date.days) * NS_PER_DAY
 	rounded := span_round(vm, time, i128(UNIT_NS[d.smallest]) * i128(d.increment), d.mode) or_return
-	days := rounded / NS_PER_DAY
-	n.expanded = sign_of(days - time / NS_PER_DAY) == sign_of(time)
+	days, _ := ns_split(rounded, NS_PER_DAY)
+	before, _ := ns_split(time, NS_PER_DAY)
+	n.expanded = sign_of(days - before) == sign_of(time)
 	n.ns = end + rounded - time
 	n.span = {s.date, rounded}
 	n.span.date.days = 0

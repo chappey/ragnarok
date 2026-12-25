@@ -158,7 +158,7 @@ this_instant :: proc "contextless" (vm: ^VM, this: Value) -> (ns: i128, ok: bool
 @(private="file")
 instant_milliseconds :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	ns := this_instant(vm, this) or_return
-	return number_value(f64(math.floor_div(ns, 1_000_000))), true
+	return number_value(f64(ns_floor(ns, 1_000_000))), true
 }
 
 // https://tc39.es/proposal-temporal/#sec-get-temporal.instant.prototype.epochnanoseconds

@@ -10,6 +10,7 @@ shows Scripts run
 shows order inline now after late interactive ready
 shows three rounds
 shows a frame
+shows 30 hours later 2026-07-11T18:34:56.789Z
 click Press
 shows pressed, trusted true
 key control+l
