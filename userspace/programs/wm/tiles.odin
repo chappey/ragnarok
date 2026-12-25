@@ -199,8 +199,12 @@ arrange :: proc "contextless" () {
 	}
 	if g_overlay >= 0 {
 		on := monitor_rect()
-		width := min(MENU_COLUMNS * g_text.width, on.w * 9 / 10)
-		height := min(MENU_ROWS * g_text.height, on.h * 8 / 10)
+		columns, rows := MENU_COLUMNS, MENU_ROWS
+		if is_chooser(&g_windows[g_overlay]) {
+			columns, rows = CHOOSER_COLUMNS, CHOOSER_ROWS
+		}
+		width := min(columns * g_text.width, on.w * 9 / 10)
+		height := min(rows * g_text.height, on.h * 8 / 10)
 		g_rect[g_overlay] = {on.x + (on.w - width) / 2, on.y + (on.h - height) / 2, width, height}
 	}
 	for r, i in g_rect {

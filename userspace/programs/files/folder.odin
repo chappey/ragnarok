@@ -180,6 +180,7 @@ entries_read :: proc "contextless" () {
 folder_read :: proc "contextless" (pick: string, place := 0) {
 	// A copy, as it may be of an entry that is about to be overwritten.
 	kept := name_of(pick)
+	g_choose.moved = false
 	g.count = 0
 	g.more = false
 	if g.at == TOP {
@@ -244,7 +245,7 @@ filter_apply :: proc "contextless" () {
 	was := int(g.shown[g.list.picked]) if g.list.picked < g.list.count else -1
 	g.list = {picked = g.list.picked}
 	for index in g.order[:g.count] {
-		if fmt.find_fold(ui.field_text(&g.entries[index].name), part) >= 0 {
+		if fmt.find_fold(ui.field_text(&g.entries[index].name), part) >= 0 && choose_shows(&g.entries[index]) {
 			if int(index) == was {
 				g.list.picked = g.list.count
 			}
@@ -300,7 +301,9 @@ folder_leave :: proc "contextless" () {
 }
 
 file_open :: proc "contextless" (path, name: string) {
-	if fmt.ends_fold(name, ".zip") {
+	if g_choose.on {
+		choose_file(path)
+	} else if fmt.ends_fold(name, ".zip") {
 		archive_open(path)
 	} else {
 		program_start(opener.app_for(name), path)

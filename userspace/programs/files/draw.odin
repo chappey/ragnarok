@@ -2,6 +2,7 @@ package files
 
 import "lib:app"
 import "lib:draw"
+import "lib:ipc"
 import "lib:keys"
 import "lib:theme"
 import "lib:time"
@@ -28,6 +29,11 @@ view_draw :: proc "contextless" () {
 	wants_forget()
 	area := draw.inset(g_ui.surface.clip, theme.PADDING)
 	status_draw(ui.status_bar(&g_ui, &area))
+	button: Choose_Button
+	if g_choose.on {
+		choose_head_draw(&area)
+		button = choose_foot_draw(&area)
+	}
 	click: ui.Click
 	before: int
 	keep := g // a job draws while it has the other one
@@ -101,8 +107,18 @@ view_draw :: proc "contextless" () {
 			done = '\n'
 		}
 	case .Info: done = keys.ESCAPE if info_draw() else 0
+	case .Replace:
+		answer = ui.dialog(&g_ui, "Replace the file that is there?", ui.field_text(&g_choose.name), "Replace (y)")
 	}
 	app.frame_end(&g_ui)
+	if g_choose.on && g_choose.shown_us == 0 {
+		g_choose.shown_us = ipc.now_us()
+	}
+	if button != .None && g_mode == .List {
+		choose_click(button)
+		view_draw()
+		return
+	}
 	if done != 0 { // as its key
 		line_key(done)
 		view_draw()
@@ -129,9 +145,13 @@ view_draw :: proc "contextless" () {
 	}
 	if click != .None && g_job.what == "" {
 		g_message_count, g_told.count = 0, 0
-		if !mark_click(before) {
+		if g_choose.on {
+			choose_name()
+		}
+		if g_choose.on && !g_choose.many || !mark_click(before) {
 			marked := g.marks[g.shown[g.list.picked]]
-			press_begin(opens = click == .Again && g.mark_count == 0, unmarks = marked)
+			press_begin(opens = click == .Again && g.mark_count == 0 && (!g_choose.on || g_choose.moved), unmarks = marked)
+			g_choose.moved = true
 			if !marked {
 				marks_clear()
 			}
@@ -247,7 +267,7 @@ entry_draw :: proc "contextless" (row: draw.Rect, entry: ^Entry) {
 
 status_draw :: proc "contextless" (r: draw.Rect) {
 	switch g_mode {
-	case .List, .Remove, .Empty, .Unpack, .Path, .Rename_Many, .Sort, .Info: list_status_draw(r)
+	case .List, .Remove, .Empty, .Unpack, .Path, .Rename_Many, .Sort, .Info, .Replace: list_status_draw(r)
 	case .Filter:      ui.text_input(&g_ui, r, "/", &g.filter)
 	case .Make_File:   ui.text_input(&g_ui, r, "New file: ", &g_input)
 	case .Make_Folder: ui.text_input(&g_ui, r, "New folder: ", &g_input)
@@ -259,6 +279,10 @@ status_draw :: proc "contextless" (r: draw.Rect) {
 list_status_draw :: proc "contextless" (r: draw.Rect) {
 	if g_message_count > 0 {
 		ui.label(&g_ui, r, string(g_message[:g_message_count]), theme.ERR)
+		return
+	}
+	if g_choose.on {
+		choose_status_draw(r)
 		return
 	}
 	if g_archive_memory != nil {

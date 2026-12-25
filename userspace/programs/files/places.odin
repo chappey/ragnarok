@@ -121,7 +121,7 @@ view_read :: proc "contextless" (only_pins: bool) -> bool {
 	error := ipc.fs_call(&f.files, .Open, VIEW_FILE)
 	if error == .Not_Found {
 		if only_pins {
-			g_pin_count = 0
+			g_pin_count, g_chosen_count = 0, 0
 		}
 		return true
 	}
@@ -132,7 +132,7 @@ view_read :: proc "contextless" (only_pins: bool) -> bool {
 	if count, error = ipc.fs_load(&f.files, g_view_text[:]); error != .None {
 		return false
 	}
-	g_pin_count = 0
+	g_pin_count, g_chosen_count = 0, 0
 	r := ini.reader(string(g_view_text[:count]))
 	for section, key, value in ini.next(&r) {
 		switch section {
@@ -140,6 +140,11 @@ view_read :: proc "contextless" (only_pins: bool) -> bool {
 			if key == "pin" && len(value) <= NAME_MOST && pin_find(value) < 0 && g_pin_count < PINS_MOST {
 				g_pins[g_pin_count] = name_of(value)
 				g_pin_count += 1
+			}
+		case "chosen":
+			if len(key) <= NAME_MOST && len(value) <= NAME_MOST && g_chosen_count < CHOSEN_MOST {
+				g_chosen[g_chosen_count] = {name_of(key), name_of(value)}
+				g_chosen_count += 1
 			}
 		case "view":
 			if only_pins {
@@ -167,7 +172,6 @@ view_read :: proc "contextless" (only_pins: bool) -> bool {
 }
 
 // Writes all of it. Without a volume it is only kept until the end.
-@(private="file")
 view_write :: proc "contextless" () {
 	f, _ := volume_first()
 	if f == nil {
@@ -181,7 +185,10 @@ view_write :: proc "contextless" () {
 	for &pin in g_pins[:g_pin_count] {
 		ini.put(&w, "pins", "pin", ui.field_text(&pin))
 	}
-	#assert(PINS_MOST * (NAME_MOST + 16) + 1024 < ipc.FILE_BYTES)
+	for &last in g_chosen[:g_chosen_count] {
+		ini.put(&w, "chosen", ui.field_text(&last.who), ui.field_text(&last.path))
+	}
+	#assert(PINS_MOST * (NAME_MOST + 16) + CHOSEN_MOST * (2 * NAME_MOST + 16) + 1024 < ipc.FILE_BYTES)
 	if error := file_write(&f.files, VIEW_FILE, string(w.into[:w.count])); error != .None {
 		message_set("Cannot write ", VIEW_FILE, ": ", ipc.fs_error_text(error))
 	}

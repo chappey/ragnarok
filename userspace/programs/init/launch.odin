@@ -66,8 +66,8 @@ request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Er
 			}
 		}
 		return .None if found else .Not_Found
-	case .Drop:
-		return drop(p, r) if p.kind == .Wm else .Refused
+	case .Drop, .Choose:
+		return files_give(r, .Dropped if op == .Drop else .Chosen) if p.kind == .Wm else .Refused
 	case .Image:
 		if .Clipboard not_in p.grants || g_wm < 0 || id == 0 || id > ipc.IMAGE_BYTES {
 			return .Refused
@@ -162,9 +162,14 @@ request_handle :: proc "contextless" (number: int, r: ^ipc.Request) -> ipc.Fs_Er
 	return .None
 }
 
-// The user has dragged files from one window to another. What they are is what the first program said, and it can
-// only name what it has itself; that it was the user, and to where, is what the window manager says. Security 3.19
-drop :: proc "contextless" (wm: ^Program, r: ^ipc.Request) -> ipc.Fs_Error {
+// Our choice: files and folders that one program has been given while it runs. It gives back what it is done with. So
+// one that never does cannot take all the connections that a volume can have.
+GIVEN_MOST :: 2 * ipc.DROPS_MOST
+
+// The user has dragged files from one window to another, or has chosen them there for it. What they are is what the first
+// program said, and it can only name what it has itself; that it was the user, and to where, is what the window manager
+// says. A file need not be there yet: the other one can make it then, and nothing beside it. Security 3.19, 3.32
+files_give :: proc "contextless" (r: ^ipc.Request, how: ipc.Given) -> ipc.Fs_Error {
 	from, to := -1, -1
 	for link in g_links {
 		if link.id != 0 && link.service == .Window {
@@ -179,6 +184,10 @@ drop :: proc "contextless" (wm: ^Program, r: ^ipc.Request) -> ipc.Fs_Error {
 	path: [ipc.PATH_BYTES_MOST]u8
 	count := copy(text[:], r.text[:min(intrinsics.volatile_load(&r.text_count), ipc.DRAG_BYTES)])
 	reads := .Read_Only in intrinsics.volatile_load(&r.flags)
+	has := 0
+	for link in g_links {
+		has += 1 if link.id != 0 && link.client == to && link.given != .No else 0
+	}
 	given := u32(0)
 	defer r.id = given
 	for at := 0; at < count && given < ipc.DROPS_MOST; {
@@ -187,8 +196,8 @@ drop :: proc "contextless" (wm: ^Program, r: ^ipc.Request) -> ipc.Fs_Error {
 			return .Refused
 		}
 		d := delegation_find(from, word, path[:]) or_return
-		want := Link{volume = d.volume, single = d.single, writable = d.writable && !reads, dropped = true}
-		if link_new(to, g_volumes[d.volume].program, .Files, size_of(ipc.Fs_Channel), want, d.path) == nil {
+		want := Link{volume = d.volume, single = d.single, writable = d.writable && !reads, given = how}
+		if has + int(given) >= GIVEN_MOST || link_new(to, g_volumes[d.volume].program, .Files, size_of(ipc.Fs_Channel), want, d.path) == nil {
 			return .Full
 		}
 		given += 1
@@ -250,6 +259,7 @@ APPS := [ipc.App]App {
 	.Record     = {kind = .Program, grants = {.Launch, .Audio}, keeps = "videos", records = true},
 	.Guide      = {kind = .Program, corner = true},
 	.Sample     = {kind = .Program, grants = {.Clipboard}, shows = ipc.SAMPLE_FILE},
+	.Chooser    = {kind = .Program, folders = true, overlay = true},
 }
 
 app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id: u32, error: ipc.Fs_Error) {

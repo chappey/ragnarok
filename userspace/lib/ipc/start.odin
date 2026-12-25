@@ -119,11 +119,18 @@ Message :: struct {
 	listens:    b32, // the same: others can connect to it
 	routed:     b32, // the same: also from beyond our link, if it asks for that. To the client as well
 	tunes:      b32, // the same: it can say which wireless network this machine is in
-	dropped:    b32, // Files, to the client: the user has let it go over its window
+	given:      Given, // Files, to the client
 	stage:      u32, // Ended: which of the programs in a row
 	name:       Name, // Ended: of the file of the program
 	text_count: u32, // Files, to the service: what the client is confined to. To the client: a name. Window, to the window manager: the program's name
 	text:       [TEXT_BYTES_MOST]u8,
+}
+
+// How a program that runs already came to a file
+Given :: enum u32 {
+	No,
+	Dropped, // the user has let it go over its window
+	Chosen, // the user has chosen it, as the program asked for one
 }
 
 // -- Requests to init, one at a time --
@@ -146,6 +153,7 @@ Init_Op :: enum u32 {
 	Update, // from a bridge, with what is in UPDATE_FOLDER. `id` 0: check it, and put it in place of the system when the machine stops. 1: do that now. 2: start again
 	Remote, // with Remote: whether this machine can be driven over the network. `id` is one of those below, and the key is in `text`. The response is 1 in `id` if it can, and the key in `text` if there is one
 	Font, // from anyone: the Font_Name `id`, to read. The response is a handle in `id`, and its bytes in `text_count`
+	Choose, // from the wm, as Drop: what the user has chosen in window `id` for the one that asked
 }
 
 REMOTE_ASK :: 0
@@ -189,6 +197,7 @@ App :: enum u32 {
 	Browse,
 	Guide,
 	Sample, // a document that came with the system, in `read`
+	Chooser, // `files`, for a program that asks for a file
 }
 
 // The program that each of them is, as a name in /PROGRAMS/.
@@ -198,7 +207,7 @@ app_names := [App]string {
 	.Tetris = "tetris", .Solitaire = "solitaire", .Chess = "chess", .Wallpapers = "launcher", .Screenshot = "screenshot",
 	.Settings = "settings", .Calendar = "calendar", .Calc = "calc", .Clock = "clock", .Notes = "notes", .Glyphs = "glyphs",
 	.Maps = "maps", .Storage = "storage", .Paint = "paint", .View = "view", .Record = "record", .Read = "read",
-	.Browse = "browse", .Sheet = "sheet", .Guide = "guide", .Sample = "read",
+	.Browse = "browse", .Sheet = "sheet", .Guide = "guide", .Sample = "read", .Chooser = "files",
 }
 
 NETS_MOST   :: 8 // our choice: connections to the network for one program

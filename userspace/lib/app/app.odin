@@ -74,6 +74,12 @@ open :: proc "contextless" (start: ^ipc.Start, title: string) {
 	for ipc.g_window.text_size == 0 { // until it has a place on the screen
 		ipc.wake_wait()
 		messages_read() // the place may be told in larger memory
+		e := &ipc.g_window.events
+		for i := e.popped; i != intrinsics.atomic_load(&e.pushed); i += 1 {
+			if e.items[i % ipc.EVENTS_MOST].kind == .Close { // it was not wanted any more, and never gets one
+				ipc.exit()
+			}
+		}
 	}
 	settings.follow(&g_typing)
 	g_grid.padding = theme.PADDING
@@ -109,13 +115,17 @@ messages_read :: proc "contextless" () {
 		case .Input:  ipc.pipe_open(&g_drain, m)
 		case .Files:
 			f: ^Folder
-			if m.dropped && g_dropped_count < len(g_dropped) {
+			switch {
+			case m.given == .Dropped && g_dropped_count < len(g_dropped):
 				f = &g_dropped[g_dropped_count]
 				g_dropped_count += 1
-			} else if !m.dropped && g_folder_count < len(g_folders) {
+			case m.given == .Chosen && g_chosen_count < len(g_chosen):
+				f = &g_chosen[g_chosen_count]
+				g_chosen_count += 1
+			case m.given == .No && g_folder_count < len(g_folders):
 				f = &g_folders[g_folder_count]
 				g_folder_count += 1
-			} else {
+			case:
 				unwanted := ipc.files_open(m)
 				ipc.files_leave(&unwanted)
 				continue
@@ -155,7 +165,7 @@ next :: proc "contextless" () -> (event: ipc.Event, key: keys.Key, ok: bool) {
 			ipc.exit()
 		}
 		g_closes = .Wished
-	case .Drop: messages_read() // it is there by now
+	case .Drop, .Chosen: messages_read() // it is there by now
 	}
 	return
 }

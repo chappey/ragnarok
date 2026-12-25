@@ -25,9 +25,10 @@ Window :: struct {
 	pages:        u64,
 	pixels:       int, // that fit there
 	clipboard:    bool, // it can use it by its own keys
-	copies, pastes, saves, notes, drags: u32, // of these we know
+	copies, pastes, saves, notes, drags, choices, picks: u32, // of these we know
 	asked:        bool, // to close, before the machine stops
 	touched:      bool, // got a key or a button since its last copy
+	touched_us:   u64, // when it last did
 	motion:       ipc.Event, // of the mouse, not sent yet. None: there is none
 	sticks:       [ipc.STICKS]ipc.Event, // of a game pad, the same way
 }
@@ -93,6 +94,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				window_look(&w, i)
 			}
 		}
+		choice_follow()
 		corner_look(now)
 		g_toast_next_us = toasts_look(now)
 		wifi_look(now)
@@ -242,9 +244,15 @@ window_add :: proc "contextless" (m: ^ipc.Message) {
 			saves     = shared.saves,
 			notes     = shared.notes,
 			drags     = shared.drags,
+			choices   = shared.choices,
+			picks     = shared.picks,
 		}
 		copy(w.name[:len(w.name) - 1], m.text[:min(m.text_count, len(m.text))])
 		if m.overlay {
+			if is_chooser(&w) && (m.restored || !chooser_take(&w)) {
+				send(i, {kind = .Close})
+				return
+			}
 			overlay_close()
 			focus_leave()
 			g_overlay = i
@@ -314,6 +322,9 @@ windows_return :: proc "contextless" () {
 			g_focus[g_where[i]] = i if k.focused else g_focus[g_where[i]]
 			shown = g_where[i] if k.shown && g_where[i] < WORKSPACES else shown
 		}
+		if w.choices != 0 { // it may still wait for an answer that only the run before us knew of
+			send(i, {kind = .Chosen})
+		}
 	}
 	if shown >= 0 {
 		workspace_switch(shown)
@@ -335,6 +346,7 @@ window_grow :: proc "contextless" (w: ^Window, i: int, m: ^ipc.Message) {
 	ipc.connection_close(w.shared, w.pages, w.region, w.peer)
 	w.shared, w.region, w.peer, w.pages, w.pixels = shared, m.region, m.peer, u64(m.pages), window_pixels(m)
 	w.copies, w.pastes, w.saves, w.notes, w.drags = shared.copies, shared.pastes, shared.saves, shared.notes, shared.drags
+	w.choices, w.picks = shared.choices, shared.picks
 	w.asked = false // that was in the old one
 	send(i, {kind = .Blur})
 	if i == key_window() {
@@ -402,6 +414,7 @@ window_look :: proc "contextless" (w: ^Window, i: int) {
 	}
 	notes_look(w)
 	carry_look(w, i)
+	choice_look(w, i)
 	kept_write(w, i)
 }
 
@@ -460,6 +473,10 @@ request_add :: proc "contextless" (r: Request) {
 		g_request_count += 1
 	} else {
 		request_failed(r, .Full)
+		if r.op == .App && ipc.App(r.id) == .Chooser { // it never goes out, so nobody answers
+			g_choice.coming = false
+			choice_end(0)
+		}
 	}
 }
 
@@ -471,6 +488,11 @@ request_failed :: proc "contextless" (r: Request, error: ipc.Fs_Error) {
 		g_scratch_until_us = 0 // no window comes for it
 		tell(ipc.app_names[ipc.App(r.id)], fmt.bprintf(text[:], "could not open: %s", ipc.start_error_text(error)), true)
 	case .Backdrop:      tell("wallpaper", fmt.bprintf(text[:], "could not open: %s", ipc.fs_error_text(error)), true)
+	case .Drop, .Choose:
+		if !g_drop.sent { // it never went out
+			g_drop.is_out = false
+			choice_end(0)
+		}
 	case .Reboot, .Halt:
 		menu_close()
 		tell("", "The machine refuses that", true)
@@ -484,6 +506,9 @@ request_know :: proc "contextless" () {
 	}
 	r := g_request_sent
 	g_request_sent = {}
+	defer if r.op == .App && ipc.App(r.id) == .Chooser {
+		chooser_know()
+	}
 	if error := ipc.g_start.request.error; error != .None {
 		request_failed(r, error)
 	}
@@ -498,13 +523,18 @@ requests_send :: proc "contextless" () {
 	r := g_requests[0]
 	g_request_count -= 1
 	copy(g_requests[:], g_requests[1:])
+	if r.op == .App && ipc.App(r.id) == .Chooser && g_choice.step != .Asked { // who asked is gone
+		g_choice.coming = false
+		requests_send()
+		return
+	}
 	g_request_sent = r
 	drop_know()
 	font_know()
 	ipc.g_start.request.id = r.id
-	if r.op == .Drop {
+	if r.op == .Drop || r.op == .Choose {
 		drop_ask()
-		ipc.request_begin(.Drop)
+		ipc.request_begin(r.op)
 		return
 	}
 	ipc.run_begin({})
@@ -514,6 +544,9 @@ requests_send :: proc "contextless" () {
 	}
 	if r.op == .App && ipc.App(r.id) == .Wallpapers {
 		ipc.run_add("wallpapers")
+	}
+	if r.op == .App && ipc.App(r.id) == .Chooser {
+		choice_ask()
 	}
 	if r.about != "" {
 		ipc.run_add(r.about)
@@ -687,6 +720,9 @@ send_to :: proc "contextless" (to: ^Window, event: ipc.Event) {
 	}
 	motion_send(to, 1) // it came first, but does not take the last place
 	to.touched |= event.down // of a key or button
+	if event.kind == .Key || event.kind == .Button {
+		to.touched_us = ipc.now_us()
+	}
 	ipc.event_push(&to.shared.events, event)
 	sys.event_raise(to.peer)
 }

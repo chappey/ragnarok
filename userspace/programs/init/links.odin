@@ -28,7 +28,7 @@ Link :: struct {
 	corner:         bool, // Window
 	clipboard:      bool, // Window
 	cells:          [2]u16, // Window
-	dropped:        bool, // Files
+	given:          ipc.Given, // Files
 	raw:            bool, // Net: it can open connections of any kind
 	listens:        bool, // Net: others can connect to it
 	routed:         bool, // Net: also from beyond our link
@@ -138,7 +138,7 @@ link_tell :: proc "contextless" (link: ^Link, server: bool, restored := false) -
 	m := ipc.Message{
 		kind = .Connect, service = link.service, id = link.id, pages = link.pages,
 		writable = b32(link.writable), single = b32(link.single), restored = b32(restored),
-		overlay = b32(link.overlay), corner = b32(link.corner), clipboard = b32(link.clipboard), dropped = b32(link.dropped),
+		overlay = b32(link.overlay), corner = b32(link.corner), clipboard = b32(link.clipboard), given = link.given,
 		raw = b32(link.raw), listens = b32(link.listens), routed = b32(link.routed), tunes = b32(link.tunes),
 	}
 	if link.service == .Files {

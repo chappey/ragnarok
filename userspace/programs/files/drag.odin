@@ -53,7 +53,7 @@ press_event :: proc "contextless" (event: ipc.Event) -> bool {
 
 @(private = "file")
 picks_drag :: proc "contextless" () {
-	if g.at == TOP || trash_shown() || g_archive_memory != nil || g.list.count == 0 {
+	if g.at == TOP || trash_shown() || g_archive_memory != nil || g.list.count == 0 || g_choose.on {
 		return
 	}
 	about: ui.Phrase

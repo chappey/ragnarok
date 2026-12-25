@@ -24,10 +24,11 @@ Mode :: enum {
 	Rename_Many,
 	Sort,
 	Info,
+	Replace, // a file that is there, by the one that another program saves
 }
 
 // Those that ask in a window of their own, on top of the list.
-MODES_ON_TOP :: bit_set[Mode]{.Remove, .Empty, .Unpack, .Rename_Many, .Sort, .Info}
+MODES_ON_TOP :: bit_set[Mode]{.Remove, .Empty, .Unpack, .Rename_Many, .Sort, .Info, .Replace}
 
 g_mode: Mode
 g_input: Name
@@ -36,7 +37,9 @@ g_ui: ui.Context
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "files")
-	ipc.drop_accept(.Reads)
+	if !choose_open() {
+		ipc.drop_accept(.Reads)
+	}
 	g = &g_panes[0]
 	g.entries = entries_new()
 	g.at = 0 if app.g_folder_count == 1 else TOP
@@ -49,6 +52,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	if app.g_folder_count == 1 && g.list.count > 0 && fmt.ends_fold(ui.field_text(&picked_entry().name), ".zip") {
 		alone_open()
 	}
+	if g_choose.on {
+		choose_begin()
+	}
 	if app.g_folder_count == 0 {
 		message_set("Nothing to browse: start it with --dir and a folder")
 	}
@@ -57,6 +63,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		due, idle := false, woke
 		for event, key in app.next() {
 			idle = false
+			if (event.kind == .Key && event.down || event.kind == .Button || key != 0) && !choose_is_settled() {
+				continue
+			}
 			if g_mode != .List && g_mode not_in MODES_ON_TOP && (event.kind == .Button || event.kind == .Wheel) {
 				continue // what is typed is about the entry that is picked now
 			}
@@ -71,10 +80,16 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				due = true
 			}
 			if event.kind == .Key && event.down {
-				key_take(key)
+				if g_choose.on {
+					choose_key(key)
+				} else {
+					key_take(key)
+				}
 			} else if key != 0 && g_mode == .List { // it repeats: only moving does
 				if g_side_on {
 					ui.list_key(&g_side_list, key)
+				} else if g_choose.typing {
+					ui.field_key(&g_choose.name, key)
 				} else if !move_key(key) {
 					look_key_take(key)
 				}
@@ -259,7 +274,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 
 line_key :: proc "contextless" (key: keys.Key) {
 	#partial switch g_mode {
-	case .Remove, .Empty, .Unpack:
+	case .Remove, .Empty, .Unpack, .Replace:
 		dialog_answer(ui.dialog_key(key))
 		return
 	case .Rename_Many:
@@ -307,6 +322,7 @@ dialog_answer :: proc "contextless" (answer: ui.Answer) {
 		case .Unpack: unpack_begin()
 		case .Empty:  trash_empty()
 		case .Remove: picks_delete()
+		case .Replace: choose_save_take()
 		}
 	}
 }

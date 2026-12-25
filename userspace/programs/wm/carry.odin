@@ -31,6 +31,16 @@ g_drop: struct { // init is asked to
 	text:         [ipc.DRAG_BYTES]u8,
 	text_count:   int,
 	reads:        bool,
+	how:          ipc.Given,
+}
+
+// Has init give the files that one window has named to another.
+files_send :: proc "contextless" (from, to: u32, what: ^ipc.Drag, reads: bool, how: ipc.Given) {
+	d := &g_drop
+	d.from, d.to, d.at, d.reads, d.how = from, to, g_pointer, reads, how
+	d.text_count = copy(d.text[:], what.text[:min(intrinsics.volatile_load(&what.text_count), ipc.DRAG_BYTES)])
+	d.is_out, d.sent = true, false
+	request_add({op = .Choose if how == .Chosen else .Drop, id = from})
 }
 
 // Takes a new wish of a window to begin. Only of the one where the button is down.
@@ -115,7 +125,7 @@ carry_end :: proc "contextless" (drops: bool) {
 			g_drop.from, g_drop.to, g_drop.at = c.from, t.id, g_pointer
 			g_drop.text_count = copy(g_drop.text[:], c.text[:c.text_count])
 			g_drop.reads = intrinsics.volatile_load(&t.shared.accepts) != .Writes
-			g_drop.is_out, g_drop.sent = true, false
+			g_drop.is_out, g_drop.sent, g_drop.how = true, false, .Dropped
 			request_add({op = .Drop, id = c.from})
 			focus_go(w)
 		}
@@ -145,7 +155,15 @@ drop_know :: proc "contextless" () {
 	given, error := ipc.g_start.request.id, ipc.g_start.request.error
 	d.is_out, d.sent = false, false
 	if error != .None {
-		tell("", "There are too many files open to drop them all" if error == .Full else "These files cannot be given to that window", true)
+		name := ""
+		for &w in g_windows {
+			name = ipc.name_text(&w.name) if w.shared != nil && w.id == d.to else name
+		}
+		tell(name, "has too many files open for this" if error == .Full else "cannot get these files", true)
+	}
+	if d.how == .Chosen {
+		choice_end(given)
+		return
 	}
 	if given == 0 {
 		return

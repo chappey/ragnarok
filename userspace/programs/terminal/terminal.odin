@@ -277,7 +277,7 @@ message :: proc "contextless" (m: ^ipc.Message) {
 			g_records = true
 			ipc.connection_drop(m)
 		case .Files:
-			if m.dropped {
+			if m.given != .No {
 				path_drop(m)
 				return
 			}

@@ -25,6 +25,7 @@ Event_Kind :: enum u8 {
 	Stick, // of a game pad, 0 the left and 1 the right one. x and y tell where it is, right and down up to 32704
 	Drop, // the user lets files go here, to which there are connections by now: x and y as with a Button
 	Point, // from a Remote, to the window manager: the pointer goes to x, y on the screen
+	Chosen, // the answer to a Choice: `code` files, to which there are connections by now. 0: the user gave none
 }
 
 // By where they are, as every maker prints something else on them. All pads together are one.
@@ -95,6 +96,24 @@ Drag :: struct {
 	label_count: u32,
 	label:       [48]u8, // ASCII, for beside the pointer
 }
+
+// A file that a program asks the user for, by way of the window manager. Services 5.30
+Choice :: struct {
+	kind:          Choice_Kind,
+	writes:        b32, // Open: it wants to change them as well
+	endings_count: u32,
+	endings:       [ENDINGS_BYTES]u8, // of the files that fit, with a space between, such as ".png .jpg". None: all do
+	name_count:    u32,
+	name:          [NAME_BYTES_MOST]u8, // Save: one that the user may take
+}
+
+Choice_Kind :: enum u32 {
+	Open,
+	Open_Many, // up to DROPS_MOST
+	Save, // it need not be there yet, and the user knows if it is
+}
+
+ENDINGS_BYTES :: 128 // our choice
 
 // What a window does with files that are let go over it
 Accepts :: enum u32 {
@@ -168,9 +187,12 @@ Window :: struct #align (4096) {
 	plays:         b32, // there is sound from it, and the title says what
 	corner:        Corner, // if it is there: its pixels are 0xAARRGGBB then, and their number is up to the program
 	using cost:    Cost, // see window_drawn
-	// By the window manager again, at the end so that programs from before it still fit
-	kept:          Kept,
+	// What came later is at the end, so that programs from before it still fit
+	kept:          Kept, // by the window manager
 	shown:         Shown, // by both
+	choices:       u32, // rises when the program asks for what is in `choice`
+	choice:        Choice,
+	picks:         u32, // by the program that the window manager has the user choose with: rises when that is in `drag`
 }
 
 // What the pictures of a program cost it, as it says itself.
@@ -569,6 +591,23 @@ drag_give :: proc "contextless" (f: ^Files, path: string, folder: bool) -> bool 
 
 drag_show :: proc "contextless" () {
 	intrinsics.atomic_add(&g_window.drags, 1)
+	sys.event_raise(g_window_peer)
+}
+
+// Says that the files put together by drag_begin and drag_give are what the user has chosen. Only the window manager's
+// own chooser is heard.
+picks_show :: proc "contextless" () {
+	intrinsics.atomic_add(&g_window.picks, 1)
+	sys.event_raise(g_window_peer)
+}
+
+// Asks the user for a file. The answer is always a Chosen, unless the window manager fails meanwhile. It counts as one
+// without a file unless the window has the keys and the user has just pressed one or clicked there. Security 3.32
+choice_ask :: proc "contextless" (kind: Choice_Kind, endings := "", name := "", writes := false) {
+	c := &g_window.choice
+	c.kind, c.writes = kind, b32(writes)
+	c.endings_count, c.name_count = u32(copy(c.endings[:], endings)), u32(copy(c.name[:], name))
+	intrinsics.atomic_add(&g_window.choices, 1)
 	sys.event_raise(g_window_peer)
 }
 
