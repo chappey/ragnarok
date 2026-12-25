@@ -132,3 +132,35 @@ midi_plays :: proc(t: ^testing.T) {
 	testing.expect_value(t, peak_of(24000, 24000), loud)
 	testing.expect(t, peak_of(48000 + midi.TAIL - 4800, 4800) < loud / 100)
 }
+
+// Any number of messages at one moment changes a channel only once, and what the last of them say counts.
+@(test)
+midi_many :: proc(t: ^testing.T) {
+	track := make([dynamic]u8, context.temp_allocator)
+	append(&track, 0, 0x90, 60, 100)
+	for i in 0 ..< 4000 {
+		value := u8(i & 127)
+		append(&track, 0, 0xB0, 7, value, 0, 0xE0, value, 64, 0, 0xC0, value, 0, 0xB0, 123, 0)
+	}
+	append(&track, 0, 0xB0, 7, 90, 0, 0xE0, 0, 64, 0, 0xC0, 5, 96, 0x90, 69, 100, 96, 69, 0)
+	testing.expect_value(t, midi.open(&g_player, file_of(0, 96, track[:])), midi.Error.None)
+	before := g_player.settled
+	midi.run(&g_player, g_part[:midi.BLOCK])
+	testing.expect_value(t, g_player.settled - before, 3) // the bend as the note ends, then the instrument and the bend
+	before = g_player.settled
+	midi.seek(&g_player, g_player.total)
+	testing.expect(t, g_player.settled - before <= 2 * 16)
+
+	// From there on it is as if only the last ones had been there.
+	parts: [2][4096]synth.Frame
+	for &part, i in parts {
+		if i == 1 {
+			few := file_of(0, 96, {0, 0xB0, 7, 90, 0, 0xC0, 5, 96, 0x90, 69, 100, 96, 69, 0})
+			testing.expect_value(t, midi.open(&g_player, few), midi.Error.None)
+		}
+		midi.seek(&g_player, 24000)
+		midi.run(&g_player, part[:])
+	}
+	testing.expect(t, parts[0] != {})
+	testing.expect(t, parts[0] == parts[1])
+}

@@ -9,8 +9,13 @@ STARTS_MOST :: 64 // our choice: notes that begin in one block. The synth has 32
 SOUND_MOST  :: 64 // notes that are followed
 DRUMS       :: 9 // the channel whose keys are drums, in General MIDI
 
+/*
+A file can have any number of messages at one moment, so what they set is only kept, and the work it makes is done once: before
+a note of the channel begins or ends, or at the end of the block. All else that goes through the notes does so only if there are any.
+*/
 Channel :: struct {
-	program:    u8,
+	program:    u8, // that the file wants
+	made:       u8, // that `patch` is
 	volume, expression, pan, wheel: u8,
 	bend:       f32, // -1 to 1
 	range:      f32, // of that, in half tones
@@ -18,6 +23,11 @@ Channel :: struct {
 	parameter:  [2]u8, // the one that Data Entry means
 	patches:    [2]synth.Patch, // the second one is for the next program, while notes of the first still fade
 	patch:      int,
+	patch_old:  bool, // it is not yet as the controllers want it
+	bend_old:   bool, // nor are its notes
+	keys:       bit_set[0 ..< 128; u128], // that are down and have a note
+	holds:      bool, // the pedal holds a note
+	sounds:     bool, // a note has begun since all were cut off
 }
 
 // A note that somebody has to end
@@ -38,6 +48,7 @@ Player :: struct {
 	at:       int, // the frame that comes next
 	total:    int, // frames of the whole song
 	starts:   int, // notes that have begun in this block
+	settled:  int, // how often a channel was put in order
 }
 
 // Gets ready to play the file, whose bytes have to stay.
@@ -75,6 +86,7 @@ seek :: proc "contextless" (p: ^Player, frame: int) {
 		}
 		p.next, p.has_next = song_next(&p.song)
 	}
+	channels_settle(p)
 }
 
 // The next frames, a multiple of BLOCK of them. Behind the end there is silence.
@@ -86,6 +98,7 @@ run :: proc "contextless" (p: ^Player, frames: []synth.Frame) {
 			event_take(p, p.next)
 			p.next, p.has_next = song_next(&p.song)
 		}
+		channels_settle(p)
 		if !p.has_next && p.at + TAIL >= p.total { // whatever nobody has ended
 			synth.notes_end(&p.voices)
 		}
@@ -97,9 +110,8 @@ run :: proc "contextless" (p: ^Player, frames: []synth.Frame) {
 @(private="file")
 channels_reset :: proc "contextless" (p: ^Player) {
 	for &c in p.channels {
-		c = {volume = 100, range = 2, pan = 64}
+		c = {volume = 100, range = 2, pan = 64, patch_old = true}
 		controllers_reset(&c)
-		program_set(p, &c, 0)
 	}
 }
 
@@ -109,16 +121,47 @@ controllers_reset :: proc "contextless" (c: ^Channel) {
 }
 
 @(private="file")
-program_set :: proc "contextless" (p: ^Player, c: ^Channel, program: u8) {
-	c.patch ~= 1
-	synth.notes_end(&p.voices, &c.patches[c.patch], now = true) // from two programs ago
-	c.program = program
-	patch_update(c)
+channels_settle :: proc "contextless" (p: ^Player) {
+	for channel in u8(0) ..< 16 {
+		channel_settle(p, channel)
+	}
 }
 
-// What the controllers do to the instrument. Notes that sound follow it.
+// Does what the messages since the last time have asked for. Notes that sound follow it.
 @(private="file")
-patch_update :: proc "contextless" (c: ^Channel) {
+channel_settle :: proc "contextless" (p: ^Player, channel: u8) {
+	c := &p.channels[channel]
+	if c.patch_old {
+		if c.program != c.made {
+			c.patch ~= 1
+			synth.notes_end(&p.voices, &c.patches[c.patch], now = true) // from two programs ago
+			c.made = c.program
+		}
+		patch_settle(c)
+		c.patch_old = false
+		p.settled += 1
+	}
+	bend_settle(p, channel)
+}
+
+@(private="file")
+bend_settle :: proc "contextless" (p: ^Player, channel: u8) {
+	c := &p.channels[channel]
+	if !c.bend_old {
+		return
+	}
+	for &s in p.sounds {
+		if s.note != 0 && s.channel == channel {
+			synth.note_tune(&p.voices, s.note, f32(s.key) + c.bend * c.range)
+		}
+	}
+	c.bend_old = false
+	p.settled += 1
+}
+
+// The instrument as the controllers want it
+@(private="file")
+patch_settle :: proc "contextless" (c: ^Channel) {
 	base := &c.patches[c.patch]
 	base^ = instrument(c.program)
 	// The loudness is the square of all of these, as it is of the volume of a patch.
@@ -134,10 +177,14 @@ event_take :: proc "contextless" (p: ^Player, e: Event) {
 	case .Note_On:
 		note_begin(p, e)
 	case .Note_Off:
+		if int(e.a) not_in c.keys {
+			return
+		}
+		c.keys -= {int(e.a)}
 		for &s in p.sounds {
 			if s.note != 0 && !s.held && s.channel == e.channel && s.key == e.a {
 				if c.pedal {
-					s.held = true
+					s.held, c.holds = true, true
 				} else {
 					sound_end(p, &s)
 				}
@@ -145,12 +192,12 @@ event_take :: proc "contextless" (p: ^Player, e: Event) {
 			}
 		}
 	case .Program:
-		if c.program != e.a && e.channel != DRUMS {
-			program_set(p, c, e.a)
+		if e.channel != DRUMS {
+			c.program, c.patch_old = e.a, c.patch_old || e.a != c.made
 		}
 	case .Bend:
 		c.bend = (f32(int(e.b) << 7 | int(e.a)) - 8192) / 8192
-		bend_update(p, e.channel)
+		c.bend_old = true
 	case .Controller:
 		controller_take(p, e)
 	case .Key_Pressure, .Pressure: // not heard
@@ -158,17 +205,8 @@ event_take :: proc "contextless" (p: ^Player, e: Event) {
 }
 
 @(private="file")
-bend_update :: proc "contextless" (p: ^Player, channel: u8) {
-	c := &p.channels[channel]
-	for &s in p.sounds {
-		if s.note != 0 && s.channel == channel {
-			synth.note_tune(&p.voices, s.note, f32(s.key) + c.bend * c.range)
-		}
-	}
-}
-
-@(private="file")
 sound_end :: proc "contextless" (p: ^Player, s: ^Sound) {
+	bend_settle(p, s.channel) // it fades with the bend that it has now
 	synth.note_end(&p.voices, s.note)
 	s^ = {}
 }
@@ -194,6 +232,7 @@ note_begin :: proc "contextless" (p: ^Player, e: Event) {
 		}
 		return
 	}
+	channel_settle(p, e.channel)
 	free: ^Sound
 	for &s in p.sounds {
 		if s.note != 0 && s.channel == e.channel && s.key == e.a { // the same key once more
@@ -206,6 +245,11 @@ note_begin :: proc "contextless" (p: ^Player, e: Event) {
 	if free == nil { // cannot be, as there are more rows than voices
 		return
 	}
+	if free.note != 0 && !free.held { // it was cut off for another one
+		p.channels[free.channel].keys -= {int(free.key)}
+	}
+	c.keys += {int(e.a)}
+	c.sounds = true
 	free^ = {note = synth.note_start(&p.voices, &c.patches[c.patch], f32(e.a) + c.bend * c.range, loud), channel = e.channel, key = e.a}
 }
 
@@ -216,21 +260,21 @@ controller_take :: proc "contextless" (p: ^Player, e: Event) {
 	switch e.a {
 	case 1:
 		c.wheel = e.b
-		patch_update(c)
+		c.patch_old = true
 	case 6: // Data Entry
 		if c.parameter == {0, 0} { // how far a bend goes
 			c.range = f32(min(e.b, 24))
-			bend_update(p, e.channel)
+			c.bend_old = true
 		}
 	case 7:
 		c.volume = e.b
-		patch_update(c)
+		c.patch_old = true
 	case 10:
 		c.pan = e.b
-		patch_update(c)
+		c.patch_old = true
 	case 11:
 		c.expression = e.b
-		patch_update(c)
+		c.patch_old = true
 	case 64:
 		c.pedal = e.b >= 64
 		if !c.pedal {
@@ -241,27 +285,34 @@ controller_take :: proc "contextless" (p: ^Player, e: Event) {
 	case 100: c.parameter[1] = e.b
 	case 101: c.parameter[0] = e.b
 	case 120, 123 ..= 127: // all sound off, or all notes
-		for &s in p.sounds {
-			if s.note != 0 && s.channel == e.channel {
-				sound_end(p, &s)
+		if c.keys != {} || c.holds {
+			for &s in p.sounds {
+				if s.note != 0 && s.channel == e.channel {
+					sound_end(p, &s)
+				}
 			}
+			c.keys, c.holds = {}, false
 		}
-		if e.a == 120 {
+		if e.a == 120 && c.sounds {
 			synth.notes_end(&p.voices, &c.patches[c.patch], now = true)
+			c.sounds = false
 		}
 	case 121:
 		controllers_reset(c)
 		pedal_lift(p, e.channel)
-		patch_update(c)
-		bend_update(p, e.channel)
+		c.patch_old = true
+		c.bend_old = true
 	}
 }
 
 @(private="file")
 pedal_lift :: proc "contextless" (p: ^Player, channel: u8) {
-	for &s in p.sounds {
-		if s.note != 0 && s.held && s.channel == channel {
-			sound_end(p, &s)
+	if c := &p.channels[channel]; c.holds {
+		for &s in p.sounds {
+			if s.note != 0 && s.held && s.channel == channel {
+				sound_end(p, &s)
+			}
 		}
+		c.holds = false
 	}
 }
