@@ -483,26 +483,32 @@ session :: proc "contextless" (command: string, terminal: bool) -> ! {
 				sleep()
 				continue
 			}
-			if terminal {
-				if wide, high := tool.screen_size(); wide != columns || high != rows {
-					columns, rows = wide, high
-					ssh.resize(g_client, columns, rows)
-					continue
-				}
+		}
+		if !started {
+			continue
+		}
+		// After each piece that comes too, or a server that never stops would keep Ctrl+C from ever getting there.
+		if terminal {
+			if wide, high := tool.screen_size(); wide != columns || high != rows {
+				columns, rows = wide, high
+				ssh.resize(g_client, columns, rows)
+				continue
 			}
-			if !ended {
-				data, over := input_look()
-				taken := ssh.put(g_client, data)
-				if taken > 0 {
-					ipc.pipe_take(&g_in, taken)
-					continue
-				}
-				if over {
-					ended = true
-					ssh.end(g_client)
-					continue
-				}
+		}
+		if !ended {
+			data, over := input_look()
+			taken := ssh.put(g_client, data)
+			if taken > 0 {
+				ipc.pipe_take(&g_in, taken)
+				continue
 			}
+			if over {
+				ended = true
+				ssh.end(g_client)
+				continue
+			}
+		}
+		if e.kind == .None {
 			sleep(also = true)
 		}
 	}
