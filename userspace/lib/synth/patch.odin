@@ -106,9 +106,9 @@ patch_name :: proc "contextless" (p: ^Patch) -> string {
 	return string(p.name[:clamp(p.name_count, 0, NAME_BYTES)])
 }
 
-// What does not fit is cut off between two characters.
+// As it can stand in a file
 patch_name_set :: proc "contextless" (p: ^Patch, name: string) {
-	p.name_count = len(fmt.bprintf(p.name[:], "%s", name))
+	p.name_count = copy(p.name[:], ini.value_fit(name, len(p.name)))
 }
 
 param_set :: proc "contextless" (p: ^Patch, param: Param, value: i32) {

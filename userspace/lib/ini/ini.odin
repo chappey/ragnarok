@@ -212,6 +212,16 @@ put :: proc "contextless" (w: ^Writer, section, key, value: string) -> Error {
 	return .None
 }
 
+// What can be put of a line that somebody typed: without blanks at its ends, and cut off between two characters.
+value_fit :: proc "contextless" (text: string, most: int) -> string {
+	whole := trim(text)
+	count := min(len(whole), most)
+	for count > 0 && count < len(whole) && whole[count] & 0xC0 == 0x80 {
+		count -= 1
+	}
+	return trim(whole[:count])
+}
+
 // A line for people.
 put_comment :: proc "contextless" (w: ^Writer, text: string) -> Error {
 	if !is_text(text) {

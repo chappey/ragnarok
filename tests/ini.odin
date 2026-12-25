@@ -53,6 +53,15 @@ ini_gives_back_what_it_wrote :: proc(t: ^testing.T) {
 	}
 }
 
+// What somebody typed as a name can always be saved.
+@(test)
+ini_value_fit :: proc(t: ^testing.T) {
+	testing.expect_value(t, ini.value_fit(" \tBig bass ", 32), "Big bass")
+	testing.expect_value(t, ini.value_fit("Big bass", 4), "Big")
+	testing.expect_value(t, ini.value_fit("Snö", 3), "Sn")
+	testing.expect_value(t, ini.value_fit("  ", 32), "")
+}
+
 // Titles that are made one after the other in the same place are still different ones.
 @(test)
 ini_sections :: proc(t: ^testing.T) {

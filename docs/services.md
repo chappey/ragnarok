@@ -765,7 +765,7 @@ mux_end       :: proc(m: ^Muxer, end_ms: u64) -> Mux_Error
 - **38.3 Sections:** `[title]`, without brackets inside. They do not nest. Keys above the first title are in the section `""`.
 - **38.4 Keys:** `key = value`, split at the first `=`. The value is what stands there: no quotes, no escapes, and it may be empty. If a key is there twice, the last one counts. Callers ignore what they do not know.
 - **38.5 Damage:** A line that is none of these, has control characters, or is not UTF-8 is passed over. Below a title that cannot be read all keys are passed over up to the next title, as nobody knows whose they are.
-- **38.6 Writing:** `put` refuses whatever `next` would not give back exactly as it was, such as a value with spaces at its ends.
+- **38.6 Writing:** `put` refuses whatever `next` would not give back exactly as it was, such as a value with spaces at its ends. `value_fit` makes of a name that somebody typed one that it takes.
 - **38.7 Files that several programs write:** `keep.change` (`userspace/lib/keep`) takes the right to write the file with `Create` (3.3), and only then reads it, so nobody loses what another has written in between. It waits up to 0.1 s for whoever is writing there, and writes nothing if nothing is new. `ini.put_merged` changes values in a text and leaves all other lines as they are; `ini.put_others` leaves out one section, which the program then writes behind the others. A file of more than 64 KiB is never written over.
 
 ```
