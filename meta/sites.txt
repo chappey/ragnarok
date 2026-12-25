@@ -6,7 +6,6 @@ github        https://github.com/odin-lang/Odin                          Odin Pr
 github_issue  https://github.com/odin-lang/Odin/issues                   opened
 github_login  https://github.com/login                                   Password
 gitlab        https://gitlab.com/explore                                 Explore projects
-stackoverflow https://stackoverflow.com/questions/11227809               sorted array
 mdn           https://developer.mozilla.org/en-US/docs/Web/HTML          HyperText Markup Language
 odin          https://odin-lang.org/docs/overview/                       Hellope
 pkg_odin      https://pkg.odin-lang.org/core/fmt/                        println
@@ -42,7 +41,6 @@ mastodon      https://mastodon.social/explore                            Trendin
 
 # Every day
 duckduckgo    https://duckduckgo.com/?q=odin+language                    odin-lang.org
-google        https://www.google.com/search?q=odin+language              odin-lang.org
 bbc           https://www.bbc.com/news                                   Sport
 cnn           https://www.cnn.com/                                       Politics
 amazon        https://www.amazon.com/                                    Customer Service
@@ -54,3 +52,5 @@ weather       https://www.weather.gov/                                   Nationa
 #npm          https://www.npmjs.com/package/react                        Weekly Downloads
 #claude       https://claude.ai/login                                    Continue with
 #ebay         https://www.ebay.com/                                      Shop by category
+#stackoverflow https://stackoverflow.com/questions/11227809              sorted array
+#google       https://www.google.com/search?q=odin+language              odin-lang.org
