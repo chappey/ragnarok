@@ -411,6 +411,7 @@ Disk_Info :: struct {
 // What the disk tells about itself, over its whole life. Drivers 8.9
 Disk_Health :: struct {
 	is_known:           b32, // or else it cannot be asked
+	is_lost:            b32, // it did not answer any more, and is out of use until the next start. Drivers 8.6
 	warnings:           Disk_Warnings,
 	degrees:            u32, // Celsius; 0: it does not say
 	spare, spare_least: u32, // percent of the blocks that stand in for bad ones, and where that is too little
@@ -441,12 +442,14 @@ Disk_Advice :: enum u32 {
 	Spare,
 	Unreliable,
 	Read_Only,
+	Lost,
 }
 
 WORN_PERCENT :: 90 // our choice: so that there is time to get another one
 
 disk_advice :: proc "contextless" (h: Disk_Health) -> Disk_Advice {
 	switch {
+	case h.is_lost:                  return .Lost
 	case !h.is_known:                return .None
 	case .Read_Only in h.warnings:   return .Read_Only
 	case .Unreliable in h.warnings:  return .Unreliable
@@ -467,6 +470,7 @@ disk_advice_text :: proc "contextless" (advice: Disk_Advice) -> string {
 	case .Spare:       return "few good blocks left, copy its files now"
 	case .Unreliable:  return "failing, copy its files now"
 	case .Read_Only:   return "takes no more writes, copy its files now"
+	case .Lost:        return "does not answer, and is out of use until a restart"
 	}
 	return ""
 }

@@ -122,9 +122,10 @@ telemetry_fill :: proc "contextless" () {
 	for &row, i in t.disks {
 		_, d, _ := block.disk_at(u64(i))
 		row = {name = name_of(d.name), block_size = d.block_size, blocks = d.total_blocks}
-		if h, ours := nvme.health(d.driver_data); ours && h.is_known {
+		if h, ours := nvme.health(d.driver_data); ours {
 			row.health = {
-				is_known    = true,
+				is_known    = b32(h.is_known),
+				is_lost     = b32(h.is_lost),
 				warnings    = transmute(ipc.Disk_Warnings)u32(h.warnings),
 				degrees     = h.degrees,
 				spare       = h.spare,

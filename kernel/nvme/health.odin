@@ -12,6 +12,7 @@ HEALTH_US :: u64(60_000_000) // our choice: the wear changes once an hour at mos
 
 Health :: struct {
 	is_known:           bool,
+	is_lost:            bool, // it was given up. Drivers 8.6
 	warnings:           u8, // the bits of Critical Warning. NVMe Base 2.4, 5.2.13.1.3
 	degrees:            u32, // Celsius; 0: it does not say
 	spare, spare_least: u32, // percent
@@ -76,7 +77,7 @@ health_look :: proc "contextless" (c: ^Ctrl) {
 	thread.mutex_lock(&c.recovery) // a reset uses the same queue
 	defer thread.mutex_unlock(&c.recovery)
 	if c.lost || intrinsics.atomic_load(&c.stopping) {
-		c.health = {}
+		c.health = {is_lost = c.lost}
 		return
 	}
 	now := arch.tsc_us()
