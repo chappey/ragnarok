@@ -586,3 +586,8 @@ js_pattern_properties :: proc(t: ^testing.T) {
 	result := run("try { new RegExp('[\\\\p{L}\\\\P{Lu}]'.repeat(20000), 'iu'); console.log('made') } catch (e) { console.log(e.name) }")
 	testing.expect(t, result == "SyntaxError;" || result == "Timeout" || result == "Out of memory", result)
 }
+
+@(test)
+js_error_is_error :: proc(t: ^testing.T) {
+	prints(t, "class E extends TypeError {} log([new Error, new E, new AggregateError([]), Object.create(Error.prototype), {stack: ''}, 1, undefined, Error].map(Error.isError), Error.isError.length); try { null.x } catch (e) { log(Error.isError(e)) }", "true,true,true,false,false,false,false,false 1;true;")
+}

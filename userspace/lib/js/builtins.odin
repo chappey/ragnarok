@@ -1478,6 +1478,9 @@ symbol_text :: proc "contextless" (vm: ^VM, v: Value) -> (result: Value, ok: boo
 @(private="file", rodata)
 ERROR_METHODS := [?]Method{{"toString", error_to_string, 0}}
 
+@(private="file", rodata)
+ERROR_STATICS := [?]Method{{"isError", error_is_error, 1}}
+
 @(private="file")
 errors_setup :: proc "contextless" (vm: ^VM) -> bool {
 	NAMES := [?]struct {
@@ -1489,7 +1492,7 @@ errors_setup :: proc "contextless" (vm: ^VM) -> bool {
 	}
 	base: ^Function
 	for n in NAMES {
-		f := class_add(vm, n.name, error_make, 2 if n.proto == .Aggregate_Error else 1, n.proto, ERROR_METHODS[:] if n.proto == .Error else nil) or_return
+		f := class_add(vm, n.name, error_make, 2 if n.proto == .Aggregate_Error else 1, n.proto, ERROR_METHODS[:] if n.proto == .Error else nil, ERROR_STATICS[:] if n.proto == .Error else nil) or_return
 		f.data[0] = int_value(i32(n.proto))
 		if base == nil {
 			base = f
@@ -1500,6 +1503,13 @@ errors_setup :: proc "contextless" (vm: ^VM) -> bool {
 		(entry_add(vm, vm.protos[n.proto], vm.names[.Message], vm.names[.Empty], HIDDEN) != nil) or_return
 	}
 	return getter_add(vm, vm.protos[.Error], "stack", error_stack, error_stack_set)
+}
+
+// https://262.ecma-international.org/17.0/#sec-error.iserror
+@(private="file")
+error_is_error :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	v := arg(args, 0)
+	return bool_value(is_object(v) && as_object(v).kind == .Error), true
 }
 
 @(private="file")
