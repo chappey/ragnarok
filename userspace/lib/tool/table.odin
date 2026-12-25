@@ -41,6 +41,7 @@ Id :: enum u8 {
 	Backup,
 	Doc,
 	Crash,
+	Git,
 	Wasm,
 	Splash,
 	// The network
@@ -84,6 +85,7 @@ COLOR_NEVER  :: Flag{name = "color=never", about = "without colors"}
 IMG_QUALITY :: Flag{name = "quality", about = "of a JPEG, 1 to 100", value = "percent", type = .Number}
 IMG_OUT     :: Flag{name = "o", about = "the new picture", value = "file", type = .Output, needed = true}
 PDF_OUT     :: Flag{name = "o", about = "the new PDF", value = "file", type = .Output, needed = true}
+GIT_NAMES   :: Flag{name = "name-status", about = "only which files, and whether they are new (A), gone (D) or changed (M)"}
 BACKUP_TABS :: Flag{name = "tabs", about = "for programs: a line for each thing, with tabs between"}
 VID_IN      :: Arg{name = "in", type = .Path, given = true}
 VID_OUT     :: Flag{name = "o", about = "the new video", value = "file", type = .Output, needed = true}
@@ -616,6 +618,48 @@ tools := [Id]Tool {
 		program = "crash",
 		grants  = {.Read, .Telemetry},
 		looks   = {"symbols"},
+	},
+	.Git = {
+		name    = "git",
+		about   = "what a repository of git has, and what has changed in it. It changes nothing",
+		flags   = {{name = "C", about = "begin at this folder, and not at the current one", value = "folder", type = .Near}},
+		verbs   = {
+			{
+				name  = "status",
+				about = "what has changed since the last commit, and what is new",
+				args  = {{name = "path", type = .Text, count = .Any}},
+			},
+			{
+				name  = "log",
+				about = "the commits that led here, or to other revisions, the newest first",
+				args  = {{name = "revision or path", type = .Text, count = .Any}},
+				flags = {
+					{name = "n", about = "only so many", value = "count", type = .Number},
+					{name = "oneline", about = "a line for each"},
+					{name = "p", about = "with what each has changed, as a patch"},
+					GIT_NAMES,
+				},
+			},
+			{
+				name  = "show",
+				about = "a commit and what it changed, a tag, or a file or folder as it was, such as HEAD~3:docs",
+				args  = {{name = "revision", type = .Text, count = .Any}},
+				flags = {GIT_NAMES},
+			},
+			{
+				name  = "diff",
+				about = "how the working files differ from the index or a commit, or two commits from each other",
+				args  = {{name = "revision or path", type = .Text, count = .Any}},
+				flags = {{name = "cached", about = "the index in place of the working files"}, GIT_NAMES},
+			},
+			{name = "branch", about = "the branches", flags = {{name = "a", about = "also those of other places"}}},
+			{name = "tag", about = "the tags"},
+		},
+		kind    = .Stream,
+		program = "git",
+		grants  = {.Read},
+		near    = ".git",
+		colors  = true,
 	},
 	.Wasm = {
 		name    = "wasm",
