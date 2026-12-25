@@ -188,6 +188,8 @@ Kind :: enum u8 {
 	Data_View,
 	Text_Encoder,
 	Text_Decoder,
+	Duration, // of Temporal, and so is the next one
+	Instant,
 }
 
 Flag :: enum u16 {

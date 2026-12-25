@@ -1,0 +1,92 @@
+package tests
+
+import "base:runtime"
+import "core:fmt"
+import "core:strings"
+import "core:testing"
+import "lib:js"
+
+// Temporal of lib:js. test262 has the details, so this is about what it cannot see, and what V8 was compared with.
+
+@(private="file")
+vm: js.VM
+@(private="file")
+memory: [4 << 20]u8
+@(private="file")
+printed: strings.Builder
+
+@(private="file")
+print :: proc "contextless" (user_ptr: rawptr, level: js.Console_Level, text: string) {
+	context = runtime.default_context()
+	fmt.sbprintf(&printed, "%s;", text)
+}
+
+@(private="file")
+prints :: proc(t: ^testing.T, source, expected: string, loc := #caller_location) {
+	SETUP :: `var log = (...a) => console.log(a.join(' ')), fails = f => { try { f(); return 'nothing' } catch (e) { return e.name } };
+var churn = () => { for (var i = 0; i < 40; i++) [{i}, 'n' + i] };`
+	testing.expect(t, js.vm_init(&vm, memory[:], 1), loc = loc)
+	vm.console = print
+	strings.builder_reset(&printed)
+	_, error := js.vm_eval(&vm, SETUP)
+	if error == .None {
+		_, error = js.vm_eval(&vm, source)
+	}
+	if error != .None {
+		text := js.vm_error_text(&vm, make([]u8, 256, context.temp_allocator))
+		fmt.sbprint(&printed, text if error == .Thrown else fmt.tprint(error))
+	}
+	testing.expectf(t, strings.to_string(printed) == expected, "%s\n  gave %q\n  not  %q", source, strings.to_string(printed), expected, loc = loc)
+}
+
+// It is made when a script asks for it, and only once, whichever way it is reached first.
+@(test)
+js_temporal_first_use :: proc(t: ^testing.T) {
+	prints(t, "log('Temporal' in globalThis, Temporal === Temporal, Temporal, Object.keys(Temporal).length)", "true true [object Temporal] 0;")
+	prints(t, "var i = new Date(5).toTemporalInstant(); log(i instanceof Temporal.Instant, i.constructor === Temporal.Instant, i)", "true true 1970-01-01T00:00:00.005Z;")
+	prints(t, "Temporal = 7; log(Temporal, new Date(0).toTemporalInstant())", "7 1970-01-01T00:00:00Z;")
+	prints(t, "log(fails(() => new Date(NaN).toTemporalInstant()), fails(() => Date.prototype.toTemporalInstant.call({})))", "RangeError TypeError;")
+
+	testing.expect(t, js.vm_init(&vm, memory[:], 1))
+	js.vm_gc(&vm)
+	before := int(vm.used)
+	_, _ = js.vm_eval(&vm, "typeof Temporal")
+	js.vm_gc(&vm)
+	testing.expectf(t, int(vm.used) - before > 0 && (int(vm.used) - before) * 16 < 32 << 10, "Temporal takes %d bytes", (int(vm.used) - before) * 16)
+}
+
+@(test)
+js_temporal_duration :: proc(t: ^testing.T) {
+	prints(t, "log(new Temporal.Duration(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), Temporal.Duration.from('-pt1,5h'), Temporal.Duration.from({hours: -0}).hours)", "P1Y2M3W4DT5H6M7.00800901S -PT1H30M 0;")
+	prints(t, "var d = Temporal.Duration.from('PT130H20M'); log(d.round({largestUnit: 'day'}), d.round('hour'), d.total('days'))", "P5DT10H20M PT130H 5.430555555555555;")
+	prints(t, "var d = new Temporal.Duration(0, 1, 0, 30); log(d.round({largestUnit: 'year', relativeTo: '2020-01-31'}), d.total({unit: 'month', relativeTo: '2020-01-31'}))", "P1M30D 1.967741935483871;")
+	prints(t, "log(Temporal.Duration.from({months: 1}).total({unit: 'hours', relativeTo: {year: 2024, month: 2, day: 1, timeZone: '+05:30'}}), Temporal.Duration.compare('P1M', 'P30D', {relativeTo: '2024-02-01[UTC]'}))", "696 -1;")
+	prints(t, "log(...['P1Y1Y', 'PT', 'P', 'P1.5D', 'PT1.5H1M', 'PT1S1M', 'P1é', 'PT0.0000000001S', 'P1YT', 'P4294967296Y', 'PT99999999999999999999999999999999999999999999H'].map(s => fails(() => Temporal.Duration.from(s))))", strings.concatenate({strings.repeat("RangeError ", 10, context.temp_allocator), "RangeError;"}, context.temp_allocator))
+	prints(t, "log(fails(() => new Temporal.Duration(1, -1)), fails(() => Temporal.Duration.from({})), fails(() => Temporal.Duration.from({day: 1})), fails(() => new Temporal.Duration() + 1))", "RangeError TypeError TypeError TypeError;")
+	// The nearest number of microseconds, not the sum of what fits in one
+	prints(t, "log(new Temporal.Duration(0, 0, 0, 0, 0, 0, 8692288669465520, 0, 373761).total('microseconds'))", "8.692288669465521e+21;")
+}
+
+@(test)
+js_temporal_instant :: proc(t: ^testing.T) {
+	prints(t, "var i = Temporal.Instant.from('1969-12-31T23:59:59.999999999-01:00'); log(i, i.epochNanoseconds, i.epochMilliseconds, i.toString({timeZone: '-08:00', smallestUnit: 'minute'}))", "1970-01-01T00:59:59.999999999Z 3599999999999 3599999 1969-12-31T16:59-08:00;")
+	prints(t, "var i = new Temporal.Instant(-1n); log(i.epochMilliseconds, i.round('second'), i.round({smallestUnit: 'second', roundingMode: 'trunc'}), i.toString({fractionalSecondDigits: 3}))", "-1 1970-01-01T00:00:00Z 1969-12-31T23:59:59Z 1969-12-31T23:59:59.999Z;")
+	prints(t, "var m = 8640000000000000000000n; log(new Temporal.Instant(m), new Temporal.Instant(-m), fails(() => new Temporal.Instant(m + 1n)), fails(() => new Temporal.Instant(1n << 200n)), fails(() => new Temporal.Instant(5)))", "+275760-09-13T00:00:00Z -271821-04-20T00:00:00Z RangeError RangeError TypeError;")
+	prints(t, "var a = Temporal.Instant.from('2020-01-01T00Z'), b = Temporal.Instant.from('2020-01-02T01:01:01.5Z'); log(a.until(b), a.since(b, {largestUnit: 'hour', smallestUnit: 'minute', roundingMode: 'expand'}), b.subtract('PT25H1M1.5S').equals(a), Temporal.Instant.compare(a, b))", "PT90061.5S -PT25H2M true -1;")
+	prints(t, "log(Temporal.Instant.from('20200101T0000+0530[u-ca=iso8601][foo=bar]'), fails(() => Temporal.Instant.from('2020-01-01T00:00')), fails(() => Temporal.Instant.from('2020-01-01T00:00Z[!foo=bar]')), fails(() => Temporal.Instant.from('2021-02-29T00Z')))", "2019-12-31T18:30:00Z RangeError RangeError RangeError;")
+	// Part of a text with wide characters is as good as any other.
+	prints(t, "var s = 'é2020-01-01T00:00:00Zdays', d = 'éhours'; log(Temporal.Instant.from(s.slice(1, 21)), new Temporal.Duration(0, 0, 0, 1).total(d.slice(1)), new Temporal.Instant(0n).until(new Temporal.Instant(1n), {roundingMode: 'éexpand'.slice(1), smallestUnit: 'hour'}))", "2020-01-01T00:00:00Z 24 PT1H;")
+}
+
+// What runs while the options are read cannot change what was read before, and nothing is lost in a collection there.
+@(test)
+js_temporal_hostile :: proc(t: ^testing.T) {
+	prints(t, `var seen = [], bag = o => new Proxy(o, {get(o, k) { seen.push(String(k)); churn(); var v = o[k]; return v === undefined ? v : typeof v == 'object' ? v : {toString() { churn(); return String(v) }, valueOf() { churn(); return v }} }});
+var d = Temporal.Duration.from(bag({hours: 30, minutes: 90}));
+log(d.round(bag({smallestUnit: 'hour', largestUnit: 'day', roundingMode: 'ceil', roundingIncrement: 1, relativeTo: bag({year: 2020, monthCode: 'M02', day: 28, offset: '+01:00', timeZone: undefined})})));
+log(seen.join())`, "P1DT8H;days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years,largestUnit,relativeTo,calendar,day,hour,microsecond,millisecond,minute,month,monthCode,nanosecond,offset,second,timeZone,year,roundingIncrement,roundingMode,smallestUnit;")
+	prints(t, `class D extends Temporal.Duration { constructor(...a) { super(...a); churn() } }
+var d = Reflect.construct(D, [1, 2], new Proxy(D, {get(t, k) { churn(); return t[k] }})); churn(); log(d instanceof D, d, d.negated() instanceof D)`, "true P1Y2M false;")
+	prints(t, "log(fails(() => { new Temporal.Duration(1, {valueOf() { throw new EvalError }}) }), fails(() => Temporal.Instant.from({toString() { throw new URIError }})), fails(() => Object.create(Temporal.Duration.prototype).years))", "EvalError URIError TypeError;")
+	prints(t, "log(fails(() => Temporal.Instant.from('9'.repeat(1e6))), fails(() => Temporal.Duration.from('P' + '1'.repeat(1e6) + 'D')))", "RangeError RangeError;")
+}

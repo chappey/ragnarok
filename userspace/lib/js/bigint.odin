@@ -97,6 +97,30 @@ big_from_u64 :: proc "contextless" (vm: ^VM, size: u64, negative := false) -> (v
 	return big_done(vm, b, negative)
 }
 
+// A time of Temporal has more bits than 64.
+@(private)
+big_from_i128 :: proc "contextless" (vm: ^VM, number: i128) -> (v: Value, ok: bool) {
+	b := big_new(vm, 4) or_return
+	size := u128(abs(number))
+	for &digit in digits_of(b) {
+		digit = u32(size)
+		size >>= 32
+	}
+	return big_done(vm, b, number < 0)
+}
+
+// False if it has 97 bits or more.
+@(private)
+big_i128 :: proc "contextless" (b: ^Big_Int) -> (number: i128, ok: bool) {
+	if b.digit_count > 3 {
+		return
+	}
+	#reverse for digit in digits_of(b) {
+		number = number << 32 | i128(digit)
+	}
+	return -number if .Negative in b.flags else number, true
+}
+
 // -- Digits --
 
 // Without the zeroes in front

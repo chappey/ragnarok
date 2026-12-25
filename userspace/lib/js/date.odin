@@ -46,6 +46,7 @@ DATE_METHODS := [?]Method {
 	{"setYear", date_set_year, 1},
 	{"toISOString", date_to_iso_string, 0},
 	{"toJSON", date_to_json, 1},
+	{"toTemporalInstant", date_to_instant, 0}, // instant.odin
 
 	{"valueOf", date_value_of, 0},
 }

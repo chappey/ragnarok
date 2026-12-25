@@ -162,7 +162,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	f.proto = vm.protos[.Object]
 	vm.protos[.Function] = f
 	for &p, which in vm.protos {
-		if p == nil && (which < .Buffer || which > .Shared_Buffer) {
+		if p == nil && (which < .Buffer || which > .Instant) {
 			above := vm.protos[.Error] if which > .Error else vm.protos[.Object]
 			#partial switch which { // four are what they are for: an empty array, "", 0 and false
 			case .Array: p = object_new(vm, Array, .Array, above)
@@ -209,6 +209,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	encoding_setup(vm) or_return
 	buffers_announce(vm) or_return
 	family_add(vm, "Atomics", atomics_make) or_return
+	family_add(vm, "Temporal", temporal_make) or_return
 	url_setup(vm) or_return
 	proxy_setup(vm) or_return
 	namespace_add(vm, "console", CONSOLE_METHODS[:]) or_return
