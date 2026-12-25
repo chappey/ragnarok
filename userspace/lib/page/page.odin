@@ -140,8 +140,13 @@ style_begin :: proc "contextless" (p: ^Page, width, height: int, zoom := f32(1))
 }
 
 lay :: proc "contextless" (p: ^Page, top := Id(0)) {
-	css.styles_make(&p.c)
+	style(p)
 	lay_again(p, top)
+}
+
+// All of the looks, but not where anything is
+style :: proc "contextless" (p: ^Page) {
+	css.styles_make(&p.c)
 }
 
 // Only the places anew, for pictures that have come

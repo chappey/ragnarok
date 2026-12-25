@@ -71,7 +71,9 @@ view_draw :: proc "contextless" () {
 		marks_make()
 		g_painting = true
 		vectors_begin()
+		from := ipc.now_us()
 		page.paint(g_page, c.surface, g_scroll.x, g_scroll.y)
+		cost_note(.Drawing, from)
 		ahead := glide_goal().y
 		pictures_ahead(ahead - area.h / 2, ahead + 2 * area.h)
 		g_painting = false

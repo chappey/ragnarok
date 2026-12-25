@@ -9,6 +9,7 @@ Addresses are the words of others, so all of them go through put_html. Everythin
 */
 
 START  :: "about:start"
+MEMORY :: "about:memory"
 SOURCE :: "view-source:" // and the address of a page
 LOCAL  :: "file:" // the page from the disk
 Text_Writer :: struct {
@@ -61,6 +62,12 @@ own_page :: proc "contextless" (w: ^Text_Writer, address: string, post: bool) {
 	put(w, "<!DOCTYPE html>")
 	if address == START || address == "" {
 		put(w, "<title>New tab</title>")
+		return
+	}
+	if address == MEMORY {
+		put(w, "<title>Memory</title>")
+		put_look(w)
+		put_costs(w)
 		return
 	}
 	title, about := "", ""

@@ -103,7 +103,11 @@ page_show :: proc "contextless" () {
 	fonts_drop()
 	found_clear()
 	selection_clear()
-	page.load(g_page, page_bytes(e))
+	data, charset := page_bytes(e)
+	g_costs = {}
+	from := ipc.now_us()
+	page.load(g_page, data, charset)
+	cost_note(.Reading, from)
 	d := &g_page.d
 
 	address_set(&g_base, page_address())
@@ -178,13 +182,17 @@ page_step :: proc "contextless" (now: u64) -> bool {
 	kept := anchor_take() if !g_fresh else Anchor{}
 	if g_due == .Looks {
 		sheets_give()
+		cost_note(.Sheets, now)
 		inlines_forget()
 		sources_forget()
 		g_top = reader_top() if tab().reader else 0
-		page.lay(g_page, g_top)
-	} else {
-		page.lay_again(g_page, g_top)
+		from := ipc.now_us()
+		page.style(g_page)
+		cost_note(.Styles, from)
 	}
+	laying := ipc.now_us()
+	page.lay_again(g_page, g_top)
+	cost_note(.Places, laying)
 	end := ipc.now_us()
 	g_due, g_due_us = .None, end + max(RELAY_US, 4 * (end - now))
 	selection_clear()
