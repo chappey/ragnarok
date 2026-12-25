@@ -338,8 +338,8 @@ free_name :: proc "contextless" (files: ^ipc.Files, folder, name: string, into: 
 	return job_fail("There are too many files with the name ", .Exists, name)
 }
 
-// Whether all that a file had when it was opened was read. If another program has put a new one in its place or cut it
-// meanwhile, a read finds the end early and no error. Services 3.3
+// Whether all that a file had when it was opened was read, so an early end is never taken for that of the file. One that
+// another program replaced meanwhile is an error of the read itself. Services 3.9
 is_whole :: proc "contextless" (read, size: u64, path: string) -> bool {
 	return read >= size || job_changed("It changed while it was read, so try again: ", path)
 }
