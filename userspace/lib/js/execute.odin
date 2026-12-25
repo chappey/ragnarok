@@ -192,12 +192,18 @@ frame_push :: proc "contextless" (vm: ^VM, f: ^Function, count: int, new_target:
 // -- Cells --
 
 @(private)
-cell_for :: proc "contextless" (vm: ^VM, at: ^Value) -> ^Cell {
+cell_for :: proc "contextless" (vm: ^VM, at: ^Value, last: ^Cell = nil) -> ^Cell {
 	before: ^Cell
 	open := vm.open_cells
+	if last != nil && uintptr(last.at) > uintptr(at) { // So many of them in a row are found without beginning again.
+		before, open = last, last.next
+	}
+	steps := 0
 	for open != nil && uintptr(open.at) > uintptr(at) {
 		before, open = open, open.next
+		steps += 1
 	}
+	vm.fuel -= i64(steps >> 3)
 	if open != nil && open.at == at {
 		return open
 	}
@@ -248,11 +254,14 @@ closure_new :: proc "contextless" (vm: ^VM, code: ^Code, frame: ^Frame) -> ^Func
 		if cells == nil {
 			return nil
 		}
+		last: ^Cell
+		vm.fuel -= i64(code.capture_count >> 2)
 		for i in 0 ..< code.capture_count {
 			c := code.captures[i]
 			if c.is_local {
-				cells[i] = cell_for(vm, &vm.stack[frame.base + int(c.index)])
-				if cells[i] == nil {
+				last = cell_for(vm, &vm.stack[frame.base + int(c.index)], last)
+				cells[i] = last
+				if last == nil {
 					return nil
 				}
 			} else {
