@@ -2,6 +2,7 @@ package clock
 
 import "lib:draw"
 import "lib:ipc"
+import "lib:math"
 import "lib:theme"
 import "lib:time"
 import "lib:ui"
@@ -13,7 +14,7 @@ DAY_UNTIL    :: 18
 MARK         :: 8 // pixels
 
 // The cities on show, in the order of the table
-shown_find :: proc "contextless" (into: ^[len(cities)]int) -> (count: int) {
+shown_find :: proc "contextless" (into: ^[len(time.CITIES)]int) -> (count: int) {
 	for shows, i in g_shown {
 		if shows {
 			into[count] = i
@@ -37,7 +38,7 @@ world_draw :: proc "contextless" (c: ^ui.Context, area, head, foot: draw.Rect) -
 	if g_choosing {
 		return choice_draw(c, area, foot, unix) if action == .None else action
 	}
-	order: [len(cities)]int
+	order: [len(time.CITIES)]int
 	shown := order[:shown_find(&order)]
 	alone := area.h < 7 * line || len(shown) == 0 // no room for others
 	r := ui.panel(c, draw.split_top(&area, area.h if alone else max(area.h * 4 / 10, 3 * line)))
@@ -76,7 +77,7 @@ world_draw :: proc "contextless" (c: ^ui.Context, area, head, foot: draw.Rect) -
 	}
 	for city, i in shown {
 		at := [2]int{i % columns, i / columns} * size
-		card_draw(c, {area.x + at.x, area.y + at.y, size.x - theme.GAP_OUT, size.y - theme.GAP_OUT}, cities[city], unix, here)
+		card_draw(c, {area.x + at.x, area.y + at.y, size.x - theme.GAP_OUT, size.y - theme.GAP_OUT}, time.CITIES[city], unix, here)
 	}
 	hints_draw(c, foot, "Tab next view", "c cities", "q quit")
 	return
@@ -90,7 +91,7 @@ choice_draw :: proc "contextless" (c: ^ui.Context, area, foot: draw.Rect, unix: 
 		return .City
 	}
 	for place, i in ui.list_row(&rows) {
-		r, offset := place, city_offset(cities[i], unix)
+		r, offset := place, time.city_offset(time.CITIES[i], unix)
 		box := draw.split_left(&r, c.text.height)
 		box = {box.x, box.y + (box.h - box.w) / 2 + 2, box.w - 4, box.w - 4}
 		draw.rounded_rect(c.surface, box, 3, theme.ACCENT if g_shown[i] else theme.MUTED)
@@ -105,7 +106,7 @@ choice_draw :: proc "contextless" (c: ^ui.Context, area, foot: draw.Rect, unix: 
 		if r.w >= ui.columns(c, len("Buenos Aires") + 8) {
 			ui.label(c, draw.split_right(&r, ui.columns(c, 8)), ui.phrase_text(&zone), theme.MUTED_HI, .Right)
 		}
-		ui.label(c, r, cities[i].name, theme.FG_HI if g_shown[i] else theme.FG)
+		ui.label(c, r, time.CITIES[i].name, theme.FG_HI if g_shown[i] else theme.FG)
 	}
 	return
 }
@@ -118,8 +119,8 @@ mark_draw :: proc "contextless" (c: ^ui.Context, r: ^draw.Rect, hour: u32) {
 }
 
 // The digits stand below the name if there is room for that, and otherwise beside it.
-card_draw :: proc "contextless" (c: ^ui.Context, place: draw.Rect, city: City, unix: i64, here: int) {
-	line, offset := ui.line_height(c), city_offset(city, unix)
+card_draw :: proc "contextless" (c: ^ui.Context, place: draw.Rect, city: time.City, unix: i64, here: int) {
+	line, offset := ui.line_height(c), time.city_offset(city, unix)
 	d := time.date_with_offset(unix, offset)
 	date, clock, zone: ui.Phrase
 	date_add(&date, d, short = true)
@@ -154,8 +155,8 @@ list_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, unix: i64, her
 	g_cities.count = len(shown)
 	rows, _ := ui.list(c, ui.panel(c, area), &g_cities)
 	for place, i in ui.list_row(&rows) {
-		r, city := place, cities[shown[i]]
-		offset := city_offset(city, unix)
+		r, city := place, time.CITIES[shown[i]]
+		offset := time.city_offset(city, unix)
 		d := time.date_with_offset(unix, offset)
 		clock, zone: ui.Phrase
 		clock_add(&clock, d)
@@ -198,4 +199,10 @@ day_text :: proc "contextless" (unix: i64, there, here: int) -> string {
 	case -1: return "-1 d"
 	}
 	return ""
+}
+
+// How many days later the date is at one offset than at another: -1, 0 or 1.
+day_difference :: proc "contextless" (unix: i64, there_min, here_min: int) -> int {
+	there := math.floor_div(unix + i64(there_min) * 60, time.DAY)
+	return int(there - math.floor_div(unix + i64(here_min) * 60, time.DAY))
 }

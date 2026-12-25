@@ -4,7 +4,6 @@ World clocks, a stopwatch and timers. Services 44
   clock.odin   the loop, the keys, and when to wake
   view.odin    the window, the stopwatch, and the timers
   world.odin   the time here and in the cities, and which ones
-  zones.odin   the cities and their daylight saving time
   timers.odin  how the stopwatch and the timers count
   face.odin    a face with hands
   digits.odin  digits of any size
@@ -15,6 +14,7 @@ package clock
 import "lib:app"
 import "lib:ipc"
 import "lib:keys"
+import "lib:time"
 import "lib:ui"
 
 Tab :: enum {
@@ -63,6 +63,8 @@ STEP_US    :: i64(10 * SECOND)
 TIMERS_MOST :: 8 // our choice
 
 @(rodata)
+CITIES_AT_FIRST := [?]string{"Los Angeles", "Chicago", "New York", "Sao Paulo", "UTC", "London", "Berlin", "Dubai", "Kolkata", "Shanghai", "Tokyo", "Sydney"} // our choice
+@(rodata)
 presets_us := [3]u64{5 * MINUTE, 15 * MINUTE, 25 * MINUTE}
 
 g_ui: ui.Context
@@ -76,17 +78,19 @@ g_typing: Typing
 g_typed: ui.Field
 g_message: string // why it cannot be so, until the next key
 g_laps := ui.List{plain = true}
-g_shown: [len(cities)]bool // these cities
+g_shown: [len(time.CITIES)]bool // these cities
 g_cities := ui.List{plain = true} // of those
 g_choosing: bool
-g_choice := ui.List{count = len(cities)} // of all
+g_choice := ui.List{count = len(time.CITIES)} // of all
 g_now_us: u64 // the time that the last picture shows
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "clock")
-	for city, i in cities {
-		g_shown[i] = city.shown
+	for name in CITIES_AT_FIRST {
+		if at, ok := time.city_find(name); ok {
+			g_shown[at] = true
+		}
 	}
 	for {
 		stale, idle := false, true

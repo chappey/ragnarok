@@ -21,3 +21,30 @@ times_in_words :: proc(t: ^testing.T) {
 	testing.expect_value(t, time.offset_text(buffer[:], -570), "-09:30")
 	testing.expect_value(t, time.offset_text(buffer[:], 0), "+00:00")
 }
+
+// One second before and at each change of the clock. Worked out by hand from the rules.
+@(test)
+summer_time :: proc(t: ^testing.T) {
+	Case :: struct {
+		city:          string,
+		at:            [6]u32, // UTC
+		before, after: int, // minutes
+	}
+	for c in ([]Case {
+		{"Berlin", {2026, 3, 29, 1, 0, 0}, 60, 120},
+		{"berlin", {2026, 10, 25, 1, 0, 0}, 120, 60},
+		{"New York", {2026, 3, 8, 7, 0, 0}, -300, -240},
+		{"New York", {2026, 11, 1, 6, 0, 0}, -240, -300},
+		{"Sydney", {2026, 4, 4, 16, 0, 0}, 660, 600},
+		{"Auckland", {2026, 9, 26, 14, 0, 0}, 720, 780},
+		{"Kolkata", {2026, 3, 29, 1, 0, 0}, 330, 330},
+	}) {
+		at, found := time.city_find(c.city)
+		testing.expect(t, found)
+		unix, _ := time.from_date(c.at)
+		testing.expect_value(t, time.city_offset(time.CITIES[at], unix - 1), c.before)
+		testing.expect_value(t, time.city_offset(time.CITIES[at], unix), c.after)
+	}
+	_, found := time.city_find("Atlantis")
+	testing.expect(t, !found)
+}
