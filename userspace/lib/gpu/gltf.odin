@@ -36,7 +36,9 @@ Glb :: struct {
 	views:     []View,
 	accessors: []Accessor,
 	nodes:     []Gltf_Node,
+	meshes:    []json.Value,
 	materials: []Gltf_Material,
+	material_count: int, // in the file, which can have more than we take
 	textures:  json.Value,
 	images:    json.Value,
 	draws:     []Gltf_Draw,
@@ -147,6 +149,13 @@ glb_read :: proc "contextless" (b: ^Build, whole: []u8) -> Load_Error {
 	g.textures, g.images = member(g.root, "textures"), member(g.root, "images")
 	materials_read(g) or_return
 
+	// Finding one of these in the text goes through all in front of it, so it is done once for each.
+	meshes := member(g.root, "meshes")
+	g.meshes = work_make(b, json.Value, items_count(meshes)) or_return
+	each_mesh := json.each(meshes)
+	for &mesh in g.meshes {
+		_, mesh, _ = json.next(&each_mesh)
+	}
 	nodes := member(g.root, "nodes")
 	g.nodes = work_make(b, Gltf_Node, items_count(nodes)) or_return
 	each := json.each(nodes)
@@ -161,8 +170,7 @@ glb_read :: proc "contextless" (b: ^Build, whole: []u8) -> Load_Error {
 		roots := member(item_at(scenes, number), "nodes")
 		nodes_walk(g, roots) or_return
 	} else if len(g.nodes) == 0 {
-		meshes := member(g.root, "meshes")
-		for i in 0 ..< items_count(meshes) {
+		for i in 0 ..< len(g.meshes) {
 			mesh_read(g, i, Mat4(1)) or_return
 		}
 	}
@@ -499,11 +507,10 @@ node_place :: proc "contextless" (node: json.Value) -> (place: Mat4, error: Load
 // Notes what there is to draw of a mesh. 3.7.2
 @(private)
 mesh_read :: proc "contextless" (g: ^Glb, number: int, place: Mat4) -> Load_Error {
-	mesh := item_at(member(g.root, "meshes"), number)
-	if mesh.kind != .Object {
+	if number < 0 || number >= len(g.meshes) || g.meshes[number].kind != .Object {
 		return .Bad_Index
 	}
-	each := json.each(member(mesh, "primitives"))
+	each := json.each(member(g.meshes[number], "primitives"))
 	for _, primitive in json.next(&each) {
 		d := Gltf_Draw{place = place}
 		d.mode = number_of(member(primitive, "mode"), 4) or_return
@@ -520,7 +527,7 @@ mesh_read :: proc "contextless" (g: ^Glb, number: int, place: Mat4) -> Load_Erro
 		if d.positions < 0 {
 			continue
 		}
-		if material >= items_count(member(g.root, "materials")) {
+		if material >= g.material_count {
 			return .Bad_Index
 		}
 		d.material = material + 1 if material + 1 < len(g.materials) else 0 // 0 is for those without, and beyond our limit
@@ -628,7 +635,8 @@ draw_build :: proc "contextless" (g: ^Glb, d: ^Gltf_Draw) -> Load_Error {
 @(private)
 materials_read :: proc "contextless" (g: ^Glb) -> Load_Error {
 	list := member(g.root, "materials")
-	g.materials = work_make(g.b, Gltf_Material, min(items_count(list), MATERIALS_MOST) + 1) or_return
+	g.material_count = items_count(list)
+	g.materials = work_make(g.b, Gltf_Material, min(g.material_count, MATERIALS_MOST) + 1) or_return
 	each := json.each(list)
 	for &m, i in g.materials {
 		m.material = MATERIAL
