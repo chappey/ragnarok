@@ -441,117 +441,57 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	prop-desc.js
 - built-ins/Symbol/unscopables/
 	prop-desc.js
-- built-ins/Temporal/
-	keys.js
-	prop-desc.js
-+ built-ins/Temporal/Duration/
++ built-ins/Temporal/
+	getOwnPropertyNames.js
 + built-ins/Temporal/Duration/compare/
-	basic.js
 	blank-duration.js
-	calendar-possibly-required.js
 	calendar-temporal-object.js
-	duration-out-of-range-added-to-relativeto.js
 	exhaustive.js
 	order-of-operations.js
-	relativeto-hour.js
-	relativeto-month.js
-	relativeto-plaindate-add24hourdaystonormalizedtimeduration-out-of-range.js
-	relativeto-year.js
 	relativeto-zoneddatetime-negative-epochnanoseconds.js
 	throws-when-target-zoned-date-time-outside-valid-limits.js
 + built-ins/Temporal/Duration/prototype/round/
-	balances-days-up-to-both-years-and-months.js
-	balances-up-to-next-unit-after-rounding.js
-	balances-up-to-weeks.js
 	blank-duration.js
-	bubble-time-unit.js
-	calendar-possibly-required.js
 	calendar-temporal-object.js
 	case-where-relativeto-affects-rounding-mode-half-even.js
-	does-not-balance-up-to-weeks-if-largest-unit-is-larger-than-weeks.js
-	durations-do-not-balance-beyond-largest-unit.js
-	end-of-month-round-up.js
-	exact-multiple-of-larger-unit-plaindate.js
 	exact-multiple-of-larger-unit-zoned.js
-	february-leap-year.js
-	half-expand-is-default.js
-	invalid-increments.js
-	largestunit-plurals-accepted.js
-	largestunit-smallestunit-default.js
-	largestunit-smallestunit-mismatch.js
 	next-day-out-of-range.js
 	order-of-operations.js
-	out-of-range-nudged-epochns.js
-	relativeto-balances-down-differently-depending-on-relative-date.js
-	relativeto-balances-up-differently-depending-on-relative-date.js
-	relativeto-days-24-hours-relative-to-plain-date.js
 	relativeto-days-24-hours-relative-to-zoned-date-time.js
-	relativeto-duration-out-of-range-added-to-relative-date.js
 	relativeto-largestunit-smallestunit-combinations.js
-	relativeto-plaindate-large-time-component-out-of-range.js
 	relativeto-propertybag-calendar-wrong-type.js
 	relativeto-propertybag-timezone-large-time-component-out-of-range.js
-	relativeto-rounding-date.js
-	relativeto-rounding-near-minimum-date.js
 	relativeto-wrong-type.js
 	relativeto-zoneddatetime-at-limits.js
 	relativeto-zoneddatetime-large-time-component-out-of-range.js
 	relativeto-zoneddatetime-negative-epochnanoseconds.js
 	relativeto-zoneddatetime-slots.js
-	round-and-balance-calendar-units-with-increment-disallowed.js
-	round-cross-unit-boundary.js
 	rounding-increment-relativeto.js
 	rounding-increments.js
 	rounding-is-noop.js
-	rounding-window.js
 	roundingincrement-days-large.js
-	roundingincrement-non-integer.js
-	roundingincrement-out-of-range.js
-	roundingmode-ceil.js
-	roundingmode-expand.js
-	roundingmode-floor.js
-	roundingmode-halfCeil.js
-	roundingmode-halfEven.js
-	roundingmode-halfExpand.js
-	roundingmode-halfFloor.js
-	roundingmode-halfTrunc.js
-	roundingmode-trunc.js
-	singular-units.js
-	smallestunit-plurals-accepted.js
 	total-duration-nanoseconds-too-large-with-zoned-datetime.js
-	valid-increments.js
 	zero-duration.js
 + built-ins/Temporal/Duration/prototype/toString/
 	smallestunit-plurals-accepted.js
 + built-ins/Temporal/Duration/prototype/total/
-	balances-days-up-to-both-years-and-months.js
 	blank-duration.js
-	calendar-possibly-required.js
 	calendar-temporal-object.js
 	no-dst-day-length.js
 	order-of-operations.js
-	relativeto-calendar-units-depend-on-relative-date.js
-	relativeto-duration-out-of-range-added-to-relative-date.js
-	relativeto-plaindate-add24hourdaystonormalizedtimeduration-out-of-range.js
-	relativeto-plaindate-large-time-component-out-of-range.js
-	relativeto-plaindatetime.js
 	relativeto-propertybag-calendar-wrong-type.js
 	relativeto-propertybag-timezone-large-time-component-out-of-range.js
 	relativeto-total-of-each-unit.js
-	relativeto-unit-weeks-balances-hours-into-days.js
 	relativeto-wrong-type.js
 	relativeto-zoneddatetime-at-limits.js
 	relativeto-zoneddatetime-large-time-component-out-of-range.js
 	relativeto-zoneddatetime-negative-epochnanoseconds.js
 	relativeto-zoneddatetime-with-fractional-days.js
-	rounding-window.js
-	throws-if-date-time-invalid-with-plaindate-relative.js
 	throws-if-date-time-invalid-with-zoneddatetime-relative.js
 	throws-if-target-nanoseconds-outside-valid-limits.js
 	unit-plurals-accepted-string.js
 	unit-plurals-accepted.js
 	zero-duration.js
-+ built-ins/Temporal/Instant/
 + built-ins/Temporal/Instant/compare/
 	argument-zoneddatetime.js
 + built-ins/Temporal/Instant/from/
@@ -566,7 +506,117 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	timezone-missing.js
 + built-ins/Temporal/Instant/prototype/until/
 	argument-zoneddatetime.js
-+ built-ins/Temporal/toStringTag/
+- built-ins/Temporal/Now/
++ built-ins/Temporal/PlainDate/compare/
+	argument-zoneddatetime-slots.js
+	argument-zoneddatetime.js
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainDate/from/
+	argument-zoneddatetime-slots.js
+	argument-zoneddatetime.js
+	calendar-temporal-object.js
+	options-wrong-type.js
+	order-of-operations.js
+	overflow-invalid-string.js
+	roundtrip-from-iso.js
+	roundtrip-from-property-bag.js
+	roundtrip-from-string.js
++ built-ins/Temporal/PlainDate/prototype/equals/
+	argument-zoneddatetime-slots.js
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainDate/prototype/since/
+	argument-zoneddatetime-slots.js
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainDate/prototype/toPlainDateTime/
+	argument-zoneddatetime-balance-negative-time-units.js
+	argument-zoneddatetime-negative-epochnanoseconds.js
+	basic.js
+- built-ins/Temporal/PlainDate/prototype/toZonedDateTime/
+	argument-number.js
+	argument-object-timezone-wrong-type.js
++ built-ins/Temporal/PlainDate/prototype/until/
+	argument-zoneddatetime-slots.js
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainDate/prototype/with/
+	constrain-day.js
+	plaindatelike-invalid.js
++ built-ins/Temporal/PlainDate/prototype/withCalendar/
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainDateTime/compare/
+	argument-zoneddatetime-negative-epochnanoseconds.js
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainDateTime/from/
+	argument-zoneddatetime-balance-negative-time-units.js
+	argument-zoneddatetime-negative-epochnanoseconds.js
+	calendar-temporal-object.js
+	options-wrong-type.js
+	order-of-operations.js
+	overflow-invalid-string.js
+	roundtrip-from-property-bag.js
+	roundtrip-from-string.js
++ built-ins/Temporal/PlainDateTime/prototype/equals/
+	argument-zoneddatetime-balance-negative-time-units.js
+	argument-zoneddatetime-negative-epochnanoseconds.js
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainDateTime/prototype/since/
+	argument-zoneddatetime-balance-negative-time-units.js
+	argument-zoneddatetime-negative-epochnanoseconds.js
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainDateTime/prototype/toString/
+	smallestunit-plurals-accepted.js
+- built-ins/Temporal/PlainDateTime/prototype/toZonedDateTime/
+	options-wrong-type.js
++ built-ins/Temporal/PlainDateTime/prototype/until/
+	argument-zoneddatetime-balance-negative-time-units.js
+	argument-zoneddatetime-negative-epochnanoseconds.js
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainDateTime/prototype/with/
+	calendar-temporal-object-throws.js
+	constrain-day.js
++ built-ins/Temporal/PlainDateTime/prototype/withCalendar/
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainDateTime/prototype/withPlainTime/
+	argument-zoneddatetime-balance-negative-time-units.js
+	argument-zoneddatetime-negative-epochnanoseconds.js
++ built-ins/Temporal/PlainMonthDay/from/
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainMonthDay/prototype/equals/
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainMonthDay/prototype/with/
+	monthdaylike-invalid.js
++ built-ins/Temporal/PlainTime/compare/
+	argument-zoneddatetime-negative-epochnanoseconds.js
++ built-ins/Temporal/PlainTime/from/
+	argument-zoneddatetime-balance-negative-time-units.js
+	argument-zoneddatetime-negative-epochnanoseconds.js
+	options-wrong-type.js
+	order-of-operations.js
++ built-ins/Temporal/PlainTime/prototype/equals/
+	argument-zoneddatetime-balance-negative-time-units.js
+	argument-zoneddatetime-negative-epochnanoseconds.js
++ built-ins/Temporal/PlainTime/prototype/since/
+	argument-zoneddatetime-balance-negative-time-units.js
+	argument-zoneddatetime-negative-epochnanoseconds.js
++ built-ins/Temporal/PlainTime/prototype/toString/
+	smallestunit-plurals-accepted.js
++ built-ins/Temporal/PlainTime/prototype/until/
+	argument-zoneddatetime-balance-negative-time-units.js
+	argument-zoneddatetime-negative-epochnanoseconds.js
++ built-ins/Temporal/PlainTime/prototype/with/
+	plaintimelike-invalid.js
++ built-ins/Temporal/PlainYearMonth/compare/
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainYearMonth/from/
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainYearMonth/prototype/equals/
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainYearMonth/prototype/since/
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainYearMonth/prototype/until/
+	calendar-temporal-object.js
++ built-ins/Temporal/PlainYearMonth/prototype/with/
+	yearmonthlike-invalid.js
+- built-ins/Temporal/ZonedDateTime/
 + built-ins/ThrowTypeError/
 	distinct-cross-realm.js
 + built-ins/TypedArray/prototype/copyWithin/
@@ -1156,6 +1206,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	mongolian-vowel-separator-eval.js
 	mongolian-vowel-separator.js
 - staging/Temporal/
++ staging/Temporal/v8/
 - staging/decorators/
 - staging/explicit-resource-management/
 + staging/sm/Array/
