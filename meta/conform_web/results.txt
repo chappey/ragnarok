@@ -1,8 +1,8 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 7187
-fail 2940
-blank 28
+pass 7393
+fail 2733
+blank 29
 crash 0
 hang 0
 skip 2371
@@ -15,15 +15,7 @@ fail abspos-containing-block-initial-004d.xht
 fail abspos-containing-block-initial-009b.xht
 
 css/CSS2/backgrounds/
-fail background-applies-to-005.xht
-fail background-applies-to-006.xht
-fail background-attachment-applies-to-005.xht
-fail background-attachment-applies-to-006.xht
-fail background-color-applies-to-005.xht
-fail background-color-applies-to-006.xht
 fail background-image-005.xht
-fail background-image-applies-to-005.xht
-fail background-image-applies-to-006.xht
 fail background-intrinsic-001.xht
 fail background-intrinsic-002.xht
 fail background-intrinsic-003.xht
@@ -32,12 +24,7 @@ fail background-intrinsic-005.xht
 fail background-intrinsic-006.xht
 fail background-position-001.xht
 fail background-position-002.xht
-fail background-position-applies-to-005.xht
-fail background-position-applies-to-005a.xht
-fail background-position-applies-to-006.xht
 fail background-position-applies-to-006a.xht
-fail background-repeat-applies-to-005.xht
-fail background-repeat-applies-to-006.xht
 
 css/CSS2/
 fail bidi-005.xht
@@ -81,8 +68,6 @@ fail bidi-inline-001.xht
 fail bidi-inline-002.xht
 fail direction-002.xht
 fail direction-003.xht
-fail direction-applies-to-005.xht
-fail direction-applies-to-006.xht
 fail direction-applies-to-007.xht
 fail direction-applies-to-008.xht
 fail direction-applies-to-009.xht
@@ -106,114 +91,21 @@ fail unicode-bidi-applies-to-015.xht
 css/CSS2/borders/
 fail border-001.xht
 fail border-003.xht
-fail border-applies-to-001.xht
-fail border-applies-to-002.xht
-fail border-applies-to-003.xht
-fail border-applies-to-004.xht
-fail border-applies-to-005.xht
-fail border-applies-to-006.xht
-fail border-applies-to-007.xht
-fail border-bottom-applies-to-001.xht
-fail border-bottom-applies-to-002.xht
-fail border-bottom-applies-to-003.xht
-fail border-bottom-applies-to-004.xht
-fail border-bottom-applies-to-005.xht
-fail border-bottom-applies-to-006.xht
-fail border-bottom-color-applies-to-001.xht
-fail border-bottom-color-applies-to-002.xht
-fail border-bottom-color-applies-to-003.xht
-fail border-bottom-color-applies-to-004.xht
-fail border-bottom-color-applies-to-005.xht
-fail border-bottom-color-applies-to-006.xht
 fail border-bottom-width-080.xht
 fail border-bottom-width-083.xht
 fail border-bottom-width-084.xht
-fail border-bottom-width-applies-to-001.xht
-fail border-bottom-width-applies-to-002.xht
-fail border-bottom-width-applies-to-003.xht
-fail border-bottom-width-applies-to-004.xht
-fail border-bottom-width-applies-to-005.xht
-fail border-bottom-width-applies-to-006.xht
 fail border-color-011.xht
 fail border-color-012.xht
-fail border-color-applies-to-001.xht
-fail border-color-applies-to-002.xht
-fail border-color-applies-to-003.xht
-fail border-color-applies-to-004.xht
-fail border-color-applies-to-005.xht
-fail border-color-applies-to-006.xht
-fail border-color-applies-to-007.xht
-fail border-conflict-style-101.xht
-fail border-conflict-style-102.xht
-fail border-conflict-style-103.xht
-fail border-conflict-style-104.xht
-fail border-conflict-style-105.xht
-fail border-conflict-style-106.xht
-fail border-conflict-style-107.html
-fail border-left-applies-to-001.xht
-fail border-left-applies-to-002.xht
-fail border-left-applies-to-003.xht
-fail border-left-applies-to-004.xht
-fail border-left-applies-to-005.xht
-fail border-left-applies-to-006.xht
-fail border-left-color-applies-to-001.xht
-fail border-left-color-applies-to-002.xht
-fail border-left-color-applies-to-003.xht
-fail border-left-color-applies-to-004.xht
-fail border-left-color-applies-to-005.xht
-fail border-left-color-applies-to-006.xht
 fail border-left-width-080.xht
 fail border-left-width-083.xht
 fail border-left-width-084.xht
-fail border-left-width-applies-to-001.xht
-fail border-left-width-applies-to-002.xht
-fail border-left-width-applies-to-003.xht
-fail border-left-width-applies-to-004.xht
-fail border-left-width-applies-to-005.xht
-fail border-left-width-applies-to-006.xht
-fail border-right-applies-to-001.xht
-fail border-right-applies-to-002.xht
-fail border-right-applies-to-003.xht
-fail border-right-applies-to-004.xht
-fail border-right-applies-to-005.xht
-fail border-right-applies-to-006.xht
-fail border-right-color-applies-to-001.xht
-fail border-right-color-applies-to-002.xht
-fail border-right-color-applies-to-003.xht
-fail border-right-color-applies-to-004.xht
-fail border-right-color-applies-to-005.xht
-fail border-right-color-applies-to-006.xht
 fail border-right-width-080.xht
 fail border-right-width-083.xht
 fail border-right-width-084.xht
 fail border-right-width-095.xht
-fail border-right-width-applies-to-001.xht
-fail border-right-width-applies-to-002.xht
-fail border-right-width-applies-to-003.xht
-fail border-right-width-applies-to-004.xht
-fail border-right-width-applies-to-005.xht
-fail border-right-width-applies-to-006.xht
-fail border-top-applies-to-001.xht
-fail border-top-applies-to-002.xht
-fail border-top-applies-to-003.xht
-fail border-top-applies-to-004.xht
-fail border-top-applies-to-005.xht
-fail border-top-applies-to-006.xht
-fail border-top-color-applies-to-001.xht
-fail border-top-color-applies-to-002.xht
-fail border-top-color-applies-to-003.xht
-fail border-top-color-applies-to-004.xht
-fail border-top-color-applies-to-005.xht
-fail border-top-color-applies-to-006.xht
 fail border-top-width-080.xht
 fail border-top-width-083.xht
 fail border-top-width-084.xht
-fail border-top-width-applies-to-001.xht
-fail border-top-width-applies-to-002.xht
-fail border-top-width-applies-to-003.xht
-fail border-top-width-applies-to-004.xht
-fail border-top-width-applies-to-005.xht
-fail border-top-width-applies-to-006.xht
 fail border-width-011.xht
 fail border-width-012.xht
 fail shand-border-001.xht
@@ -225,9 +117,6 @@ fail block-in-inline-zero-height-margin-collapse.html
 fail box-generation-002.xht
 fail containing-block-020.xht
 fail containing-block-022.xht
-fail containing-block-029.xht
-fail display-012.xht
-fail display-013.xht
 fail root-box-002.xht
 blank root-box-003.xht
 fail root-canvas-001.xht
@@ -256,7 +145,6 @@ fail specificity-008.xht
 
 css/CSS2/css1/
 fail c25-pseudo-elmnt-000.xht
-fail c414-flt-fit-000.xht
 fail c44-ln-box-002.xht
 fail c526-font-sz-002.xht
 fail c541-word-sp-000.xht
@@ -451,10 +339,8 @@ fail line-height-083.xht
 fail line-height-084.xht
 fail vertical-align-091.xht
 fail vertical-align-092.xht
-fail vertical-align-121.xht
 fail vertical-align-122.xht
 fail vertical-align-applies-to-007.xht
-fail vertical-align-baseline-003.xht
 fail vertical-align-baseline-004a.xht
 fail vertical-align-baseline-005a.xht
 fail vertical-align-middle-001.html
@@ -503,7 +389,6 @@ fail margin-collapse-021.xht
 fail margin-collapse-039.xht
 fail margin-collapse-040.xht
 fail margin-collapse-041.xht
-fail margin-collapse-131.xht
 fail margin-collapse-137.xht
 fail margin-collapse-138.xht
 fail margin-collapse-min-height-001.xht
@@ -537,7 +422,6 @@ fail padding-top-083.xht
 fail padding-top-084.xht
 
 css/CSS2/normal-flow/
-fail block-formatting-contexts-003.xht
 fail block-in-inline-align-last-001.html
 fail block-in-inline-empty-002.xht
 fail block-in-inline-empty-004.xht
@@ -550,7 +434,6 @@ fail block-replaced-height-005.xht
 fail block-replaced-height-006.xht
 fail block-replaced-height-007.xht
 fail block-replaced-width-002.xht
-fail blocks-025.xht
 fail float-percentage-resolution-quirks-mode.html
 fail height-080.xht
 fail height-083.xht
@@ -585,8 +468,6 @@ fail margin-collapse-through-zero-height-block.html
 fail max-height-080.xht
 fail max-height-083.xht
 fail max-height-084.xht
-fail max-height-applies-to-005.xht
-fail max-height-applies-to-006.xht
 fail max-height-applies-to-013.xht
 fail max-height-applies-to-014.xht
 fail max-height-separates-margin-min-content.html
@@ -617,7 +498,6 @@ fail table-in-inline-001.xht
 fail width-080.xht
 fail width-083.xht
 fail width-084.xht
-fail width-applies-to-006.xht
 
 css/CSS2/positioning/
 fail absolute-non-replaced-width-002.xht
@@ -695,8 +575,6 @@ css/CSS2/selectors/
 fail attribute-value-selector-007.html
 fail attribute-value-selector-010.html
 fail before-first-letter-selector-001.xht
-fail default-attribute-selector-003.xht
-fail default-attribute-selector-004.xht
 fail first-letter-001.xht
 fail first-letter-abspos.html
 fail first-letter-nested-001.xht
@@ -1201,78 +1079,10 @@ fail border-collapse-empty-row.html
 fail border-collapse-offset-002.xht
 fail border-collapse-visibility-collapse-001.tentative.html
 fail border-collapse-visibility-collapse-002.tentative.html
-fail border-conflict-element-001a.xht
-fail border-conflict-element-001c.xht
 fail border-conflict-element-001d.xht
 fail border-conflict-element-001e.xht
-fail caption-position-001.xht
-fail collapsing-border-model-001.xht
-fail collapsing-border-model-003.xht
-fail collapsing-border-model-004.xht
-fail collapsing-border-model-009.xht
-fail collapsing-border-model-010a.xht
-fail collapsing-border-model-010b.xht
-fail collapsing-border-model-011.html
-fail collapsing-border-model-012.html
-fail collapsing-border-model-013.html
-fail collapsing-border-model-014.html
 fail column-visibility-004.xht
 fail empty-cells-applies-to-014.xht
-fail fixed-table-layout-002a.xht
-fail fixed-table-layout-003a01.xht
-fail fixed-table-layout-003a02.xht
-fail fixed-table-layout-003a03.xht
-fail fixed-table-layout-003a04.xht
-fail fixed-table-layout-003a05.xht
-fail fixed-table-layout-003a06.xht
-fail fixed-table-layout-003d01.xht
-fail fixed-table-layout-003d02.xht
-fail fixed-table-layout-003d03.xht
-fail fixed-table-layout-003d04.xht
-fail fixed-table-layout-003d05.xht
-fail fixed-table-layout-003d06.xht
-fail fixed-table-layout-003e07.xht
-fail fixed-table-layout-003e08.xht
-fail fixed-table-layout-003e09.xht
-fail fixed-table-layout-003e10.xht
-fail fixed-table-layout-003e11.xht
-fail fixed-table-layout-003e12.xht
-fail fixed-table-layout-003f03.xht
-fail fixed-table-layout-003f04.xht
-fail fixed-table-layout-003f05.xht
-fail fixed-table-layout-003f06.xht
-fail fixed-table-layout-003f07.xht
-fail fixed-table-layout-003f08.xht
-fail fixed-table-layout-017.xht
-fail fixed-table-layout-018.xht
-fail fixed-table-layout-019.xht
-fail fixed-table-layout-020.xht
-fail fixed-table-layout-021.xht
-fail fixed-table-layout-022.xht
-fail fixed-table-layout-023.xht
-fail fixed-table-layout-025.xht
-fail fixed-table-layout-026.xht
-fail fixed-table-layout-027.xht
-fail fixed-table-layout-028.xht
-fail fixed-table-layout-029.xht
-fail fixed-table-layout-030.xht
-fail fixed-table-layout-031.xht
-fail height-width-inline-table-001.xht
-fail height-width-inline-table-001a.xht
-fail height-width-inline-table-001b.xht
-fail height-width-inline-table-001c.xht
-fail height-width-inline-table-001d.xht
-fail height-width-inline-table-001e.xht
-fail height-width-table-001.xht
-fail height-width-table-001a.xht
-fail height-width-table-001b.xht
-fail height-width-table-001c.xht
-fail height-width-table-001d.xht
-fail height-width-table-001e.xht
-fail row-visibility-001.xht
-fail row-visibility-002.xht
-fail separated-border-model-004c.xht
-fail separated-border-model-004d.xht
 fail table-anonymous-objects-079.xht
 fail table-anonymous-objects-080.xht
 fail table-anonymous-objects-081.xht
@@ -1301,17 +1111,9 @@ fail table-anonymous-objects-191.xht
 fail table-anonymous-objects-192.xht
 fail table-anonymous-objects-211.xht
 fail table-anonymous-objects-213.xht
-fail table-backgrounds-bc-cell-001.xht
-fail table-backgrounds-bc-colgroup-001.xht
 fail table-backgrounds-bc-column-001.xht
-fail table-backgrounds-bc-row-001.xht
-fail table-backgrounds-bc-rowgroup-001.xht
 fail table-backgrounds-bc-table-001.xht
-fail table-backgrounds-bs-colgroup-001.xht
 fail table-backgrounds-bs-column-001.xht
-fail table-backgrounds-bs-row-001.xht
-fail table-backgrounds-bs-rowgroup-001.xht
-fail table-visual-layout-018.xht
 
 css/CSS2/text/
 fail bidi-span-003.html
@@ -1422,9 +1224,6 @@ fail outline-width-082.xht
 fail outline-width-089.xht
 fail outline-width-090.xht
 fail outline-width-091.xht
-fail overflow-applies-to-007.xht
-fail overflow-applies-to-013.xht
-fail overflow-applies-to-014.xht
 
 css/CSS2/values/
 fail numbers-units-012.xht
@@ -1466,7 +1265,6 @@ fail clip-088.xht
 fail clip-091.xht
 fail clip-092.xht
 fail clip-097.xht
-fail overflow-applies-to-001.xht
 
 css/CSS2/visuren/
 fail emptyspan-2.html
@@ -1776,7 +1574,6 @@ fail flexbox_align-content-stretch-2.html
 fail flexbox_align-content-stretch.html
 fail flexbox_align-items-stretch-3.html
 blank flexbox_block.html
-fail flexbox_flex-formatting-interop.html
 fail flexbox_flow-column-reverse-wrap-reverse.html
 fail flexbox_flow-column-reverse-wrap.html
 fail flexbox_flow-column-wrap-reverse.html
@@ -1801,7 +1598,7 @@ blank flexbox_stf-table-cell.html
 blank flexbox_stf-table-row-group.html
 blank flexbox_stf-table-row.html
 blank flexbox_stf-table.html
-fail flexbox_table-fixed-layout.html
+blank flexbox_table-fixed-layout.html
 fail flexbox_visibility-collapse-line-wrapping.html
 fail flexbox_visibility-collapse.html
 blank flexbox_width-overflow.html
@@ -1883,12 +1680,9 @@ fail table-as-item-fixed-min-width.html
 fail table-as-item-flex-cross-size.html
 fail table-as-item-inflexible-in-column-1.html
 fail table-as-item-inflexible-in-column-2.html
-fail table-as-item-inflexible-in-row-1.html
-fail table-as-item-inflexible-in-row-2.html
 fail table-as-item-narrow-content-2.html
 fail table-as-item-specified-height-003.html
 fail table-as-item-specified-height.html
-fail table-as-item-specified-width.html
 fail table-as-item-stretch-cross-size-2.html
 fail table-as-item-stretch-cross-size.html
 fail table-as-item-wide-content.html

@@ -219,6 +219,9 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 		return false
 	}
 	l.boxes[made].floats, l.boxes[made].out, l.boxes[made].item = floats, out, b.above
+	if kind == .Column {
+		l.boxes[parent].has_columns = true
+	}
 	if kind == .Cell || kind == .Column { // https://html.spec.whatwg.org/multipage/tables.html#attr-tdth-colspan
 		value, _ := html.attr(d, id, "colspan" if kind == .Cell else "span")
 		l.boxes[made].columns = u16(clamp(html_number(value, 1), 1, 1000))
@@ -267,6 +270,9 @@ node_leave :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) {
 table_place :: proc "contextless" (l: ^Layout, b: ^Builder, kind: Kind) -> u32 {
 	at := b.box
 	have := l.boxes[at].kind
+	if have == .Column { // https://www.w3.org/TR/CSS22/tables.html#columns
+		return at if kind == .Column else 0
+	}
 	if have != .Table && have != .Group && have != .Row {
 		if b.table == 0 {
 			lines_close(l, b)

@@ -299,12 +299,21 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 	}
 	own = place.frame
 	if s.word[.Visibility] == .Visible {
-		out := Out{kind = .Back, ends = {.Left, .Right}, frame = own, style = b.style, node = b.node, x = x, y = y + b.above, w = b.w, h = b.h - b.above}
+		is_row := b.kind == .Row || b.kind == .Group
+		if b.kind == .Cell {
+			cell_grounds(l, place.box, px, py, x, y, own)
+		}
+		out := Out{kind = .Back, ends = {.Left, .Right}, frame = own, style = b.style, node = b.node, x = x, y = y + b.above, w = b.w, h = b.h - b.above - b.below}
+		if b.shared || is_row {
+			out.ends += {.Shared} if b.kind == .Cell else {.Bare}
+		}
 		if b.has_legend {
 			k := &l.boxes[b.first]
 			out.gap_x, out.gap_w = x + k.x, k.w
 		}
-		if (is_seen(s) || s.shadowed) && b.style != sh.owner || (b.style == sh.owner && border_seen(s)) {
+		if is_row && (!has_ground(s) || is_spaced(l, table_of(l, place.box))) {
+			// its borders are for the cells, and so is its background if there is something between them
+		} else if (is_seen(s) || s.shadowed) && b.style != sh.owner || (b.style == sh.owner && border_seen(s)) {
 			out_add(l, out)
 		} else if b.node == l.d.html || b.node == l.d.body {
 			l.page_height = max(l.page_height, min(out.y + out.h, 1e6))
@@ -324,7 +333,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 	}
 	// https://www.w3.org/TR/css-overflow-3/#overflow-control. That of the page itself is the one of the window.
 	across_, down := s.word[.Overflow_X], s.word[.Overflow_Y]
-	if across_ == .Visible && down == .Visible || b.node == l.d.html || b.node == l.d.body {
+	if across_ == .Visible && down == .Visible || b.node == l.d.html || b.node == l.d.body || b.kind == .Row || b.kind == .Group {
 		return own, true
 	}
 	wide := s.length[.Border_Left_Width].px
@@ -334,6 +343,67 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 	place.frame = frame_add(l, frame)
 	return own, true
 }
+
+// -- Backgrounds in tables: https://www.w3.org/TR/CSS22/tables.html#table-layers --
+
+@(private)
+has_ground :: #force_inline proc "contextless" (s: ^css.Style) -> bool {
+	return s.color[.Background_Color] >> 24 != 0 || s.picture.count > 0
+}
+
+@(private)
+is_spaced :: proc "contextless" (l: ^Layout, table: u32) -> bool {
+	s := style(l, table)
+	return s.word[.Border_Collapse] != .Collapse && (s.length[.Spacing_X].px > 0 || s.length[.Spacing_Y].px > 0)
+}
+
+// The table that a row or a group is in
+@(private)
+table_of :: proc "contextless" (l: ^Layout, box: u32) -> u32 {
+	parent := l.boxes[box].parent
+	return l.boxes[parent].parent if l.boxes[parent].kind == .Group else parent
+}
+
+// What a cell shows of its column and row and of the groups around them. `row_x` and `row_y` are where its row is.
+@(private)
+cell_grounds :: proc "contextless" (l: ^Layout, cell: u32, row_x, row_y, x, y: f32, frame: u16) {
+	row := l.boxes[cell].parent
+	table := table_of(l, row)
+	around := l.boxes[row].parent
+	group := around if around != table else 0
+	group_x, group_y := row_x - l.boxes[row].x, row_y - l.boxes[row].y
+	table_x, table_y := group_x, group_y
+	if group != 0 {
+		table_x, table_y = group_x - l.boxes[group].x, group_y - l.boxes[group].y
+	}
+	if l.boxes[table].has_columns {
+		if column := column_at(l, table, int(l.boxes[cell].column)); column != 0 {
+			if above := column_group(l, table, column); above != 0 {
+				part_show(l, above, cell, table_x, table_y, x, y, frame)
+			}
+			part_show(l, column, cell, table_x, table_y, x, y, frame)
+		}
+	}
+	if is_spaced(l, table) {
+		if group != 0 {
+			part_show(l, group, cell, table_x, table_y, x, y, frame)
+		}
+		part_show(l, row, cell, group_x, group_y, x, y, frame)
+	}
+}
+
+@(private)
+part_show :: proc "contextless" (l: ^Layout, box, cell: u32, around_x, around_y, x, y: f32, frame: u16) {
+	b := &l.boxes[box]
+	if s := style(l, box); !has_ground(s) || s.word[.Visibility] != .Visible {
+		return
+	}
+	out_add(l, {
+		kind = .Back, ends = {.Part}, frame = frame, style = b.style, node = b.node, x = x, y = y, w = l.boxes[cell].w, h = l.boxes[cell].h,
+		gap_x = around_x + b.x, baseline = around_y + b.y, gap_w = b.w, gap_h = b.h,
+	})
+}
+
 @(private)
 border_seen :: proc "contextless" (s: ^css.Style) -> bool {
 	return s.length[.Border_Top_Width].px + s.length[.Border_Right_Width].px + s.length[.Border_Bottom_Width].px + s.length[.Border_Left_Width].px > 0

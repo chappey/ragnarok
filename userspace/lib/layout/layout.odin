@@ -48,6 +48,8 @@ Box :: struct {
 	has_legend: bool, // and that is the first child
 	sized:   bool, // `least` and `most` are known
 	line_wide: bool, // in a line
+	shared:  bool, // its borders collapse with those beside it
+	has_columns: bool, // Table: some of its children are columns
 	depth:   u8,
 	columns, rows: u16, // that a cell or a column spans
 	column, row: u16, // where a cell or an item of a grid begins
@@ -61,10 +63,11 @@ Box :: struct {
 	last_line: f32, // of the last one
 	flexed, base, floor: f32, // in a flex container: the width it gets, and those that it begins with and stops at
 	fixed:   bool, // and that this is the last word. Positioned: its area of a grid is (flexed, base, w, h), see areas_give
-	above:   f32, // Table: the height of what is over it
+	above, below: f32, // Table: the heights of the captions over and under it
 	item:    u32, // Lines: the first item. Others: the inline element around it, or 0
 	frag_first, frag_count: u32,
 	frame:   u16, // of what is in it
+	edges:   [css.Side]u8, // the widths of the borders that it shares, a half of which is in `pad`
 }
 
 Item_Kind :: enum u8 {
@@ -109,6 +112,9 @@ End :: enum u8 { // of the box of an inline element: which ends are in this line
 	Right,
 	To_Top, // a box hangs from the top of the line, or stands on its bottom
 	To_Bottom,
+	Bare, // Back: the borders are not to be seen here, as in a row or a table whose cells draw them
+	Shared, // Back: a half of each border is outside of the box
+	Part, // Back: only what a cell shows of the background of a larger box, see `gap_x`
 }
 
 Out_Kind :: enum u8 {
@@ -129,8 +135,9 @@ Out :: struct {
 	style:    u32,
 	node:     Id,
 	x, y, w, h: f32,
-	baseline: f32, // from y
-	gap_x, gap_w: f32, // Back: where a legend breaks its upper border
+	baseline: f32, // from y. Part: the y of the larger box
+	gap_x, gap_w: f32, // Back: where a legend breaks its upper border. Part: the larger box
+	gap_h:    f32,
 	text:     string,
 }
 
@@ -356,21 +363,23 @@ edges_make :: proc "contextless" (l: ^Layout, box: u32, around: f32) {
 	if b.kind == .Lines {
 		return
 	}
+	is_collapsed := b.kind == .Table && s.word[.Border_Collapse] == .Collapse
+	if is_collapsed && !b.shared {
+		edges_share(l, box)
+	}
 	for side in css.Side {
-		b.pad[side] = max(length(s.length[css.Lengths(int(css.Lengths.Padding_Top) + int(side))], around), 0) +
-			length(s.length[css.Lengths(int(css.Lengths.Border_Top_Width) + int(side))], 0)
+		border := length(s.length[css.Lengths(int(css.Lengths.Border_Top_Width) + int(side))], 0)
+		b.pad[side] = max(length(s.length[css.Lengths(int(css.Lengths.Padding_Top) + int(side))], around), 0) + (border if !b.shared else f32(b.edges[side]) / 2)
 		b.margin[side] = length(s.length[css.Lengths(int(css.Lengths.Margin_Top) + int(side))], around)
 	}
 	if b.kind == .Cell || b.kind == .Row || b.kind == .Group {
 		b.margin = {}
 	}
-	if b.kind == .Row || b.kind == .Group || (b.kind == .Table && s.word[.Border_Collapse] == .Collapse) {
-		if b.kind == .Table {
-			for side in css.Side {
-				b.pad[side] = length(s.length[css.Lengths(int(css.Lengths.Border_Top_Width) + int(side))], 0)
-			}
-		} else {
-			b.pad = {}
+	if b.kind == .Row || b.kind == .Group {
+		b.pad = {}
+	} else if is_collapsed { // it has no padding
+		for side in css.Side {
+			b.pad[side] = f32(b.edges[side]) / 2
 		}
 	}
 }

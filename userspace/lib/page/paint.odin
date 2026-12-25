@@ -100,6 +100,10 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 	if o.kind == .Back && p.styles[o.style].shadowed {
 		reach += css.shadow_reach(&p.c, &p.styles[o.style])
 	}
+	s := &p.styles[o.style]
+	if .Shared in o.ends {
+		reach += max(s.length[.Border_Top_Width].px, s.length[.Border_Bottom_Width].px) / 2
+	}
 	if top := f32(y + seen.y - area.y); o.y + o.h + reach < top || o.y - reach > top + f32(seen.h) {
 		return
 	}
@@ -108,18 +112,33 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 	r: draw.Rect
 	r.x, r.y = at_pixel(o.x, x, area.x), at_pixel(o.y, y, area.y)
 	r.w, r.h = at_pixel(o.x + o.w, x, area.x) - r.x, at_pixel(o.y + o.h, y, area.y) - r.y
-	s := &p.styles[o.style]
 	switch o.kind {
 	case .Back:
-		if o.gap_w > 0 && o.gap_x > o.x { // twice, on both sides of the legend, whose own part has no border
+		if o.gap_w > 0 && o.gap_x > o.x && .Part not_in o.ends { // twice, on both sides of the legend, whose own part has no border
 			thick := int(s.length[.Border_Top_Width].px) + 1
 			from, to_ := at_pixel(o.gap_x, x, area.x), at_pixel(o.gap_x + o.gap_w, x, area.x)
 			for part in ([3]draw.Rect{{r.x, r.y, from - r.x, thick}, {to_, r.y, r.x + r.w - to_, thick}, {r.x, r.y + thick, r.w, r.h - thick}}) {
-				back_paint(p, draw.clipped(into, part), r, s, o.ends)
+				back_paint(p, draw.clipped(into, part), r, r, s, o.ends)
 			}
 			return
 		}
-		back_paint(p, into, r, s, o.ends)
+		around := r
+		if .Part in o.ends {
+			ground: draw.Rect
+			ground.x, ground.y = at_pixel(o.gap_x, x, area.x), at_pixel(o.baseline, y, area.y)
+			ground.w = at_pixel(o.gap_x + o.gap_w, x, area.x) - ground.x
+			ground.h = at_pixel(o.baseline + o.gap_h, y, area.y) - ground.y
+			fill(into, r, s.color[.Background_Color])
+			ground_picture(p, draw.clipped(into, r), ground, s)
+			return
+		}
+		if .Shared in o.ends {
+			left, top := o.x - s.length[.Border_Left_Width].px / 2, o.y - s.length[.Border_Top_Width].px / 2
+			around.x, around.y = at_pixel(left, x, area.x), at_pixel(top, y, area.y)
+			around.w = at_pixel(o.x + o.w + s.length[.Border_Right_Width].px / 2, x, area.x) - around.x
+			around.h = at_pixel(o.y + o.h + s.length[.Border_Bottom_Width].px / 2, y, area.y) - around.y
+		}
+		back_paint(p, into, r, around, s, o.ends)
 	case .Text:
 		for mark^ < p.mark_count && p.marks[mark^].out < u32(i) {
 			mark^ += 1
@@ -181,15 +200,19 @@ fill :: proc "contextless" (to: draw.Surface, r: draw.Rect, color: u32) {
 	}
 }
 
+// The background of a box, and its borders on the inside of `around`
 @(private)
-back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, ends: bit_set[layout.End; u8]) {
-	if r.w <= 0 || r.h <= 0 {
+back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Rect, s: ^css.Style, ends: bit_set[layout.End; u8]) {
+	if around.w <= 0 || around.h <= 0 {
 		return
 	}
 	border: [css.Side]int
 	for side in css.Side {
 		wide := s.length[css.Lengths(int(css.Lengths.Border_Top_Width) + int(side))].px
 		border[side] = max(int(wide + 0.5), 1) if wide > 0 else 0
+	}
+	if .Bare in ends {
+		border = {}
 	}
 	if .Left not_in ends {
 		border[.Left] = 0
@@ -224,7 +247,7 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^
 		p.text_ground.is_on, p.text_ground.rect, p.text_ground.style = true, r, s
 		return
 	}
-	inner := draw.Rect{r.x + border[.Left], r.y + border[.Top], r.w - border[.Left] - border[.Right], r.h - border[.Top] - border[.Bottom]}
+	inner := draw.Rect{around.x + border[.Left], around.y + border[.Top], around.w - border[.Left] - border[.Right], around.h - border[.Top] - border[.Bottom]}
 	if (color >> 24 > 0 || s.picture.count > 0) && s != &p.styles[p.l.ground_style] { // that one is there already
 		origin, clip := css.ground_boxes(&p.c, s)
 		within := ground_box(r, inner, s, clip)
@@ -235,7 +258,7 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^
 		inside := radii_inside(radii, f32(border[.Top]), f32(border[.Right]), f32(border[.Bottom]), f32(border[.Left]))
 		shadows_paint(p, to, inner, &inside, s, true)
 	}
-	zones := border_corners(to, r, &radii, border, s)
+	zones := border_corners(to, around, &radii, border, s)
 	for side in css.Side {
 		w := border[side]
 		if w == 0 {
@@ -245,10 +268,10 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^
 		ink := border_ink(s, side)
 		line: draw.Rect
 		switch side {
-		case .Top:    line = {r.x + zones[0].x, r.y, r.w - zones[0].x - zones[1].x, w}
-		case .Bottom: line = {r.x + zones[3].x, r.y + r.h - w, r.w - zones[3].x - zones[2].x, w}
-		case .Left:   line = {r.x, r.y + zones[0].y, w, r.h - zones[0].y - zones[3].y}
-		case .Right:  line = {r.x + r.w - w, r.y + zones[1].y, w, r.h - zones[1].y - zones[2].y}
+		case .Top:    line = {around.x + zones[0].x, around.y, around.w - zones[0].x - zones[1].x, w}
+		case .Bottom: line = {around.x + zones[3].x, around.y + around.h - w, around.w - zones[3].x - zones[2].x, w}
+		case .Left:   line = {around.x, around.y + zones[0].y, w, around.h - zones[0].y - zones[3].y}
+		case .Right:  line = {around.x + around.w - w, around.y + zones[1].y, w, around.h - zones[1].y - zones[2].y}
 		}
 		#partial switch style {
 		case .Dotted, .Dashed:
