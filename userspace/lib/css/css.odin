@@ -242,6 +242,8 @@ Sheets :: struct {
 	in_has:       bool, // a :has() is being read
 	item_name:    Span, // of the counter of list items, if a sheet asks for that
 	passed_over:  bool, // a value had something in it that is not known here
+	asked:        [ASKED_MOST]Asked, // the media queries that the sheets have, and what came out
+	asked_count:  int, // or more
 	buckets:      [BUCKETS]u32,
 	above:        Above, // while styles are made
 	d:            ^html.Document,
@@ -268,10 +270,17 @@ QUOTES_MOST :: 32 // our choice
 Visited :: #type proc "contextless" (user_ptr: rawptr, id: Id) -> bool
 
 IMPORTS_MOST :: 32 // our choice
+ASKED_MOST   :: 1024 // our choice: with more, a window of another size reads all sheets again
 LAYERS_MOST  :: 128 // our choice. Those beyond count as the layer around them
 SHEETS_MOST  :: 128 // our choice: whose pictures are found. There can be more
 @(private)
 BUCKETS      :: 1024
+
+@(private)
+Asked :: struct {
+	media: Span,
+	fits:  bool,
+}
 
 @(private)
 Sheet_End :: struct {
@@ -347,7 +356,7 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.layer, c.layer_count, c.layers[0], c.nest = 0, 1, {}, {}
 	c.item_name = {}
 	c.query, c.query_count, c.container_count, c.has_near = 0, 1, 1, false
-	c.quotes_count = 2
+	c.quotes_count, c.asked_count = 2, 0
 	c.in_has, c.anchor, c.has_left = false, 0, HAS_ALL_STEPS_MOST
 	c.buckets = {}
 	c.width, c.height = width, height
@@ -358,6 +367,27 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 		sheet_read(c, DEFAULTS_QUIRKS, 0)
 	}
 	c.origin = .Author
+}
+
+/*
+Another size of the window or of all that is in it. False if the sheets have to be read again, from `begin` on, as another
+part of them counts now. If not, it is enough to make the styles.
+*/
+resize :: proc "contextless" (c: ^Sheets, width, height: f32, zoom := f32(1)) -> bool {
+	if c.width == width && c.height == height && c.zoom == zoom {
+		return true
+	}
+	if c.asked_count > len(c.asked) {
+		return false
+	}
+	c.width, c.height, c.zoom = width, height, zoom
+	for one in c.asked[:c.asked_count] {
+		if media_fits(c, int(one.media.at), int(one.media.at + one.media.count)) != one.fits {
+			return false
+		}
+	}
+	c.container_count = 1 // how large they are now is not known
+	return true
 }
 
 // Adds a sheet of the page, behind the others. `number` is only for its imports and pictures, and `layer` for a sheet
@@ -389,6 +419,12 @@ sheet_of :: proc "contextless" (c: ^Sheets, s: Span) -> int {
 		}
 	}
 	return 0
+}
+
+// Whether a sheet with that attribute `media` counts now. Ask it when that is to be added.
+sheet_fits :: proc "contextless" (c: ^Sheets, media: string) -> bool {
+	kept := keep(c, media)
+	return media_asked(c, int(kept.at), int(kept.at + kept.count))
 }
 
 // Whether a list of media queries, as an attribute has it, fits this window.

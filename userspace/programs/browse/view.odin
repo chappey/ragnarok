@@ -55,7 +55,7 @@ view_draw :: proc "contextless" () {
 	if area != g_view {
 		hints_end()
 		if area.w != g_view.w {
-			page_now(.Looks)
+			page_now(.Styles)
 		}
 		g_view = area
 		scroll_to(g_scroll)

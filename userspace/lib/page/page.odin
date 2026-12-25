@@ -141,6 +141,13 @@ style_begin :: proc "contextless" (p: ^Page, width, height: int, zoom := f32(1))
 	p.l.width, p.l.height = f32(width), f32(height)
 }
 
+// For a window or a zoom that is another one. False if the sheets have to be given again, from `style_begin` on.
+resize :: proc "contextless" (p: ^Page, width, height: int, zoom := f32(1)) -> bool {
+	css.resize(&p.c, f32(width), f32(height), zoom) or_return
+	p.l.width, p.l.height = f32(width), f32(height)
+	return true
+}
+
 lay :: proc "contextless" (p: ^Page, top := Id(0)) {
 	style(p)
 	lay_again(p, top)

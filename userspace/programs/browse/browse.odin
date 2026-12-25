@@ -206,7 +206,7 @@ zoom_set :: proc "contextless" (percent: int) {
 	history_touch()
 	digits: [20]u8
 	note_set("Zoom ", fmt.format_u64(&digits, u64(g_zoom)), "%")
-	page_now(.Looks)
+	page_now(.Styles)
 }
 
 // Opens the last file that was saved, with the program that is for it.
@@ -623,7 +623,7 @@ node_press :: proc "contextless" (node: html.Id, new_tab: bool, front := false) 
 	case .Label:   control_press(labeled(node))
 	case .Summary:
 		html.attr_flip(&g_page.d, n.parent, "open")
-		page_now(.Looks)
+		page_now(.Styles)
 	case:          control_press(node)
 	}
 	g_view_due = true

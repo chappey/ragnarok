@@ -20,7 +20,7 @@ Contain :: enum u8 {
 // An element that others can ask for its size. They stay the same as long as the page does, whatever the styles are.
 @(private)
 Container :: struct {
-	id:      Id,
+	node:    html.Ref,
 	is_known: bool,
 	w, h:    f32, // without its padding
 }
@@ -188,15 +188,16 @@ condition_fits :: proc "contextless" (r: ^Reader, around: ^Around, depth: int) -
 // The place of an element in Sheets.containers, or 0 if there is no room
 @(private)
 container_of :: proc "contextless" (c: ^Sheets, id: Id) -> u16 {
+	whose := html.ref_of(c.d, id)
 	for i in 1 ..< c.container_count {
-		if c.containers[i].id == id {
+		if c.containers[i].node == whose {
 			return u16(i)
 		}
 	}
 	if c.container_count == CONTAINERS_MOST {
 		return 0
 	}
-	c.containers[c.container_count] = {id = id}
+	c.containers[c.container_count] = {node = whose}
 	c.container_count += 1
 	return u16(c.container_count - 1)
 }

@@ -326,7 +326,7 @@ sheets_give :: proc() {
 		page.style_begin(g_page, WIDTH, HEIGHT)
 		for s, i in g_sheets {
 			media, limited := html.attr(d, s.node, "media")
-			if s.parent == 0 && limited && media != "" && !css.media_matches(c, media) {
+			if s.parent == 0 && limited && media != "" && !css.sheet_fits(c, media) {
 				continue
 			}
 			known := c.import_count

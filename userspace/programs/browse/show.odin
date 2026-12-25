@@ -15,6 +15,7 @@ FRESH_US :: u64(400_000) // our choice: how long a new page waits for its sheets
 Due :: enum u8 {
 	None,
 	Places,
+	Styles, // of the same sheets, unless the window has another size for which other parts of them count
 	Looks,
 }
 
@@ -153,7 +154,7 @@ g_states_due: bool // the pointer or the keyboard changed what a selector fits
 @(private = "file")
 states_show :: proc "contextless" () {
 	g_states_due = false
-	if g_due == .Looks {
+	if g_due >= .Styles {
 		return // that does it as well
 	}
 	kept := anchor_take()
@@ -184,9 +185,15 @@ page_step :: proc "contextless" (now: u64) -> bool {
 	if had := page.focused(g_page); had != 0 && !page.is_there(g_page, had) {
 		focus_set(0) // https://html.spec.whatwg.org/multipage/interaction.html#focused-area-of-the-document
 	}
+	if g_due == .Styles && !page.resize(g_page, g_view.w, g_view.h, f32(g_zoom) / 100) {
+		g_due = .Looks
+	}
 	if g_due == .Looks {
+		reading := ipc.now_us()
 		sheets_give()
-		cost_note(.Sheets, now)
+		cost_note(.Sheets, reading)
+	}
+	if g_due >= .Styles {
 		inlines_forget()
 		sources_forget()
 		g_top = html.ref_of(&g_page.d, reader_top()) if tab().reader else {}

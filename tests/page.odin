@@ -1,5 +1,7 @@
 package tests
 
+import "core:fmt"
+import "core:reflect"
 import "core:testing"
 import "lib:css"
 import "lib:draw"
@@ -113,4 +115,151 @@ page_forgets_what_was_freed :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, !d.cut)
 	free_all(context.temp_allocator)
+}
+
+// -- Two ways to the same looks --
+
+// What two pages with the same tree show has to be the same, but not the numbers of their tables. Says what is not.
+page_differs :: proc(a, b: ^page.Page) -> string {
+	for id := html.ROOT; id != 0; id = html.following(&a.d, id) {
+		one, other := a.d.nodes[id].user, b.d.nodes[id].user
+		if (one == 0) != (other == 0) {
+			return fmt.tprintf("node %d %s has a style in one only: %d and %d", id, html.name_of(&a.d, id), one, other)
+		}
+		if what := style_differs(&a.c, &b.c, one, other); what != "" {
+			return fmt.tprintf("node %d %s: %s", id, html.name_of(&a.d, id), what)
+		}
+	}
+	if a.l.box_count != b.l.box_count || a.l.out_count != b.l.out_count || a.l.frame_count != b.l.frame_count || a.l.page_height != b.l.page_height || a.l.ground != b.l.ground {
+		return fmt.tprintf("%d boxes, %d outs and %f high, or %d, %d and %f", a.l.box_count, a.l.out_count, a.l.page_height, b.l.box_count, b.l.out_count, b.l.page_height)
+	}
+	for i in 1 ..< a.l.box_count {
+		one, other := a.boxes[i], b.boxes[i]
+		one.style, other.style = 0, 0
+		if one != other {
+			return fmt.tprintf("box %d of node %d", i, one.node)
+		}
+	}
+	for i in 0 ..< a.l.out_count {
+		one, other := a.outs[i], b.outs[i]
+		if what := style_differs(&a.c, &b.c, one.style, other.style); what != "" {
+			return fmt.tprintf("what is drawn at %d, of node %d: %s", i, one.node, what)
+		}
+		one.style, other.style = 0, 0
+		if one != other {
+			return fmt.tprintf("what is drawn at %d, of node %d", i, one.node)
+		}
+	}
+	return ""
+}
+
+style_differs :: proc(a, b: ^css.Sheets, one, other: u32) -> string {
+	if one == 0 || other == 0 {
+		return "" if one == other else "one of them has none"
+	}
+	s, t := a.styles[one], b.styles[other]
+	if s.letter != 0 && t.letter != 0 {
+		if what := style_differs(a, b, one + u32(s.letter), other + u32(t.letter)); what != "" {
+			return fmt.tprintf("letter: %s", what)
+		}
+	}
+	if (s.letter != 0) != (t.letter != 0) {
+		return "letter"
+	}
+	for pair in ([2][2]u32{{s.before, t.before}, {s.after, t.after}}) {
+		if what := style_differs(a, b, pair[0], pair[1]); what != "" {
+			return fmt.tprintf("before or after: %s", what)
+		}
+	}
+	for i in 0 ..< 2 {
+		if (s.near[i] != 0) != (t.near[i] != 0) || s.near[i] != 0 && a.containers[s.near[i]].node != b.containers[t.near[i]].node {
+			return "near"
+		}
+	}
+	if s.quotes > 1 && t.quotes > 1 {
+		if css.text_of(a, a.quotes[s.quotes]) != css.text_of(b, b.quotes[t.quotes]) {
+			return "quotes"
+		}
+		s.quotes, t.quotes = 0, 0
+	}
+	if (s.rare != 0) != (t.rare != 0) {
+		return "rare"
+	}
+	r, u := a.rares[s.rare], b.rares[t.rare]
+	r.container, u.container = 0, 0
+	if what := fields_differ(a, b, &r, &u); what != "" {
+		return what
+	}
+	s.near, t.near, s.before, t.before, s.after, t.after, s.letter, t.letter = {}, {}, 0, 0, 0, 0, 0, 0
+	s.scope, t.scope, s.rare, t.rare = 0, 0, 0, 0
+	return fields_differ(a, b, &s, &t)
+}
+
+// Compares two structures of lib:css, and what is a place in a sheet by its text.
+fields_differ :: proc(a, b: ^css.Sheets, one, other: ^$T) -> string {
+	for field in reflect.struct_fields_zipped(T) {
+		x := any{rawptr(uintptr(one) + field.offset), field.type.id}
+		y := any{rawptr(uintptr(other) + field.offset), field.type.id}
+		same := false
+		if spans := (^css.Span)(x.data); field.type.id == css.Span {
+			same = css.text_of(a, spans^) == css.text_of(b, (^css.Span)(y.data)^)
+		} else if field.type.id == [4]css.Span {
+			same = true
+			for i in 0 ..< 4 {
+				same &&= css.text_of(a, ([^]css.Span)(x.data)[i]) == css.text_of(b, ([^]css.Span)(y.data)[i])
+			}
+		} else {
+			same = reflect.equal(x, y, true)
+		}
+		if !same {
+			return fmt.tprintf("%s: %v and %v", field.name, x, y)
+		}
+	}
+	return ""
+}
+
+// A window of another size reads the sheets again only if another part of them counts, and looks as if it always did.
+// https://www.w3.org/TR/mediaqueries-4/#mq-list
+@(test)
+page_keeps_sheets_for_another_window :: proc(t: ^testing.T) {
+	SHEET :: `
+		p { margin: 1em; width: 50vw; border: 2px solid; font-size: 3vh }
+		@media (max-width: 300px) { p { color: red; padding: 1px } @media (max-height: 200px) { p { padding: 9px } } }
+		@media (min-width: 30em) { b { color: blue } }
+		div { container-type: inline-size; width: 80% } @container (width > 200px) { i { font-size: 2em; width: 10cqw } }
+		p::before { content: 'x'; margin-left: 1vmax }`
+	TEXT :: "<p>one<b>two</b></p><div><i>three</i><p>four</div>"
+	a, b := page_new(), page_new()
+	defer free(a)
+	defer free(b)
+	read :: proc(p: ^page.Page, w, h: int, zoom: f32) {
+		page.style_begin(p, w, h, zoom)
+		if css.sheet_fits(&p.c, "(min-width: 100px)") {
+			css.sheet_add(&p.c, SHEET)
+		}
+	}
+	page.load(a, transmute([]u8)string(TEXT))
+	page.load(b, transmute([]u8)string(TEXT))
+	read(a, 320, 240, 1)
+	dice: Dice
+	kept, anew := 0, 0
+	for _ in 0 ..< 600 {
+		w, h, zoom := 60 + roll(&dice, 600), 100 + roll(&dice, 300), f32(1 + roll(&dice, 3)) / 2
+		if page.resize(a, w, h, zoom) {
+			kept += 1
+		} else {
+			read(a, w, h, zoom)
+			anew += 1
+		}
+		page.lay(a)
+		read(b, w, h, zoom)
+		page.lay(b)
+		what := page_differs(a, b)
+		if what != "" {
+			testing.expectf(t, false, "%d x %d at %f: %s", w, h, zoom, what)
+			return
+		}
+		free_all(context.temp_allocator)
+	}
+	testing.expectf(t, kept > 100 && anew > 100, "%d and %d", kept, anew)
 }

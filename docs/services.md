@@ -1145,6 +1145,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **62.10 Fonts of icons:** A text in "Material Icons" or "Material Symbols" is the name of a picture in a font that we do not get. It is not shown, but takes the place of one letter.
 - **62.11 Clips:** `clip` and `clip-path` only count when they leave nothing, which is how pages keep a text for those who hear it.
 - **62.12 `@container`:** How large a container is comes out of the layout, so a page that asks is styled and laid out again with the answer, up to 4 times where containers stand in one another. Its width is that of an empty box, so this cannot go back and forth. *(Trade-off: such a page costs at least two layouts. One without containers pays nothing.)*
+- **62.13 Another window:** What an `@media` leaves out is not kept, but which ones a sheet has and what came out is. So for a window of another size, or another zoom, `resize` says whether the same rules still count, and only if not are the sheets read again.
 
 ## 63 Places on pages: `userspace/lib/layout`
 

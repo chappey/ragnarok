@@ -225,7 +225,7 @@ at_rule_read :: proc "contextless" (r: ^Reader, name: string, number: u32, depth
 			enters := false
 			switch {
 			case depth >= DEPTH_MOST:
-			case html.same(name, "media"):    enters = media_fits(c, from, to)
+			case html.same(name, "media"):    enters = media_asked(c, from, to)
 			case html.same(name, "supports"): enters = supports_fits(c, from, to, 0)
 			case html.same(name, "container"):
 				c.query = query_add(c, from, to)
@@ -279,7 +279,7 @@ import_read :: proc "contextless" (c: ^Sheets, from, to: int, number: u32) {
 		}
 		at = r.at
 	}
-	if media_fits(c, at, to) {
+	if media_asked(c, at, to) {
 		if one.layered { // it has its place from here on
 			layer_of(c, int(one.layer.at), int(one.layer.at + one.layer.count))
 		}
@@ -454,6 +454,17 @@ supports_inside :: proc "contextless" (c: ^Sheets, from, to, depth: int) -> (ok:
 	c.decl_count, c.used = decl_count, used
 	return
 }
+// The same for a sheet that is being read, which leaves out what does not fit. So it takes note of the answer, for `resize`.
+@(private)
+media_asked :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
+	fits := media_fits(c, from, to)
+	if c.asked_count < len(c.asked) {
+		c.asked[c.asked_count] = {span(from, to), fits}
+	}
+	c.asked_count += 1 // even if it was not noted
+	return fits
+}
+
 // Whether a list of media queries fits this window. https://www.w3.org/TR/mediaqueries-4/#mq-list
 media_fits :: proc "contextless" (c: ^Sheets, from, to: int, depth := 0) -> bool {
 	if depth > DEPTH_MOST {

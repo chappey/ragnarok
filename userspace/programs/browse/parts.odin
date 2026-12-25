@@ -109,7 +109,7 @@ sheets_give :: proc "contextless" () {
 				continue
 			}
 			media, limited := html.attr(d, node, "media")
-			if s.parent == 0 && limited && media != "" && !css.media_matches(c, media) {
+			if s.parent == 0 && limited && media != "" && !css.sheet_fits(c, media) {
 				continue
 			}
 			known := c.import_count
