@@ -70,6 +70,7 @@ Name :: struct {
 	used:      u64,
 	users:     int, // jobs that look at it now
 	questions: [Family]Question,
+	best:      Maybe(Family), // that connected first the last time
 }
 
 g_names: [NAMES]Name
@@ -197,6 +198,7 @@ name_open :: proc "contextless" (host: string, tries: int) -> (n: ^Name, problem
 			q = {result = .None}
 		case n.used >= q.until:
 			question_begin(&q, tries)
+			n.best = nil // what was wrong with the other may be over
 		}
 	}
 	return
@@ -205,6 +207,7 @@ name_open :: proc "contextless" (host: string, tries: int) -> (n: ^Name, problem
 // What the last network said may be wrong in this one.
 names_forget :: proc "contextless" () {
 	for &n in g_names {
+		n.best = nil
 		for &q in n.questions {
 			q.until = 0
 			if q.result == .Waiting {

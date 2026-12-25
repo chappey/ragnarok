@@ -119,23 +119,6 @@ connection_new :: proc "contextless" () -> (c: ^Connection, problem: string) {
 }
 #assert(size_of(Buffers) % sys.PAGE_BYTES == 0 && CONNECTIONS % BLOCK == 0)
 
-// Finds a host, and connects to the first of its addresses that answers.
-host_connect :: proc "contextless" (host: string, port: u16) -> (c: ^Connection, problem: string) {
-	to: [2]Address
-	if problem = host_find(host, &to); problem != "" {
-		return
-	}
-	for address in to {
-		if address != {} {
-			c, problem = tcp_connect(address, port)
-			if problem == "" {
-				break
-			}
-		}
-	}
-	return
-}
-
 // Whether a comes after b. https://www.rfc-editor.org/rfc/rfc9293.html#section-3.4
 after :: proc "contextless" (a, b: u32) -> bool {
 	return i32(a - b) > 0
@@ -152,23 +135,6 @@ port_next :: proc "contextless" () -> u16 {
 	}
 	at = (at + 1 + u32(random() % STEP_MOST)) % (65536 - PORTS_FROM)
 	return u16(PORTS_FROM + at)
-}
-
-tcp_connect :: proc "contextless" (to: Address, peer: u16) -> (c: ^Connection, problem: string) {
-	if problem = route_ready(to); problem != "" {
-		return
-	}
-	if c, problem = tcp_open(to, peer); problem != "" {
-		return
-	}
-	for c.state == .Opening {
-		pump(0)
-		if client_is_gone() {
-			c.problem = GONE
-			tcp_abort(c)
-		}
-	}
-	return c, c.problem
 }
 
 // Begins to connect, for the job that runs. The state tells how it goes. Packets have to be able to go there: route_check
