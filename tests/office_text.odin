@@ -311,6 +311,16 @@ docx_writes_long_numbers :: proc(t: ^testing.T) {
 	free_all(context.temp_allocator)
 }
 
+// A cell without a row opens the table all the same, so that nobody takes it for one of the table around it.
+@(test)
+docx_opens_tables_for_lone_cells :: proc(t: ^testing.T) {
+	w := word_make()
+	defer word_free(w)
+	word_expect(t, w, `<w:tbl><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid><w:tr><w:tc>` + P + `a` + END + `</w:tc><w:tc><w:tbl><w:tblGrid><w:gridCol/></w:tblGrid><w:tc>` + P + `in` + END + `</w:tc></w:tbl></w:tc></w:tr></w:tbl>`,
+		"<2[0:a\n1:<1[0:in\n]>]>")
+	free_all(context.temp_allocator)
+}
+
 @(test)
 docx_survives_damage :: proc(t: ^testing.T) {
 	w := word_make()

@@ -844,6 +844,17 @@ paragraph_end :: proc "contextless" (d: ^Document) -> Error {
 }
 
 @(private = "file")
+table_begin :: proc "contextless" (d: ^Document, table: ^Table) -> Error {
+	if table.is_open {
+		return .None
+	}
+	table.is_open = true
+	d.paragraph.is_joined = false
+	paragraph_end(d) or_return
+	return hand(d, {kind = .Table, number = table.columns})
+}
+
+@(private = "file")
 table_end :: proc "contextless" (d: ^Document) -> Error {
 	if d.tables_deeper > 0 {
 		d.tables_deeper -= 1
@@ -1360,18 +1371,14 @@ element_open :: proc "contextless" (d: ^Document, t: ^xml.Token) -> Error {
 		if table != nil {
 			row_end(d) or_return
 			table.row_goes, table.span = false, 0
-			if !table.is_open {
-				table.is_open = true
-				p.is_joined = false
-				paragraph_end(d) or_return
-				return hand(d, {kind = .Table, number = table.columns})
-			}
+			return table_begin(d, table)
 		}
 	case "trPr": d.properties = .Row
 	case "tcPr": d.properties = .Cell
 	case "tc":
 		if table != nil {
 			if !table.row_is_open {
+				table_begin(d, table) or_return // a cell can be there without its row
 				table.row_is_open = true
 				hand(d, {kind = .Row}) or_return
 			}
