@@ -27,6 +27,7 @@ g_ended: [ENDED_MOST]int // the moves of games that the file does not know of, o
 g_ended_count: int
 g_is_begun: bool // a card was moved in the game on the table, also if that was undone
 g_is_counted: bool
+g_stats_lost: bool // the file could not be written, and trying again soon would not help
 g_stats_us: u64 // when to try again to write them. 0: there is nothing to write
 
 @(private="file", rodata)
@@ -93,23 +94,26 @@ game_count :: proc "contextless" () {
 
 stats_save :: proc "contextless" () {
 	g_stats_us = 0
-	#partial switch scores_write("solitaire", stats_put) {
+	error := scores_write("solitaire", stats_put)
+	g_stats_lost = error != .None && error != .Busy
+	#partial switch error {
 	case .None: g_ended_count = 0
 	case .Busy: g_stats_us = ipc.now_us() + RETRY_US
 	}
 }
 
 @(private="file")
-stats_put :: proc "contextless" (text: string, w: ^ini.Writer) {
+stats_put :: proc "contextless" (text: string, w: ^ini.Writer) -> ini.Error {
 	s := stats_read(text)
 	for moves in g_ended[:g_ended_count] {
 		stats_add(&s, moves)
 	}
+	g_stats = s
 	for name, i in KEYS {
 		digits: [20]u8
-		ini.put(w, "solitaire", name, fmt.format_u64(&digits, u64(stat_of(&s, i)^)))
+		ini.put(w, "solitaire", name, fmt.format_u64(&digits, u64(stat_of(&s, i)^))) or_return
 	}
-	g_stats = s
+	return .None
 }
 
 // Over the table, until the next key or click. Returns where.
@@ -120,7 +124,7 @@ stats_draw :: proc "contextless" (area: draw.Rect) -> (r: draw.Rect) {
 	r = {area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h}
 	inside := ui.panel(c, r, theme.SURFACE, theme.BORDER_HI)
 	if h >= 5 * line + 2 * theme.PADDING {
-		ui.label(c, ui.line_take(c, &inside), "Statistics", theme.FG_HI, .Center)
+		ui.label(c, ui.line_take(c, &inside), "Statistics, not saved" if g_stats_lost else "Statistics", theme.FG_HI, .Center)
 	}
 	s := &g_stats
 	@(static, rodata) NAMES := [4]string{"Won", "Streak", "Longest streak", "Fewest moves"}

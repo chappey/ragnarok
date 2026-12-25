@@ -42,16 +42,19 @@ scores_read :: proc "contextless" () -> (text: string, error: ipc.Fs_Error) {
 
 // Puts a new file in place of the old one. `put` reads its section in the old text, joins that with what is new, and
 // writes it. From Create on nobody else can write the file, so nothing of another window is lost.
-scores_write :: proc "contextless" (own: string, put: proc "contextless" (text: string, w: ^ini.Writer)) -> ipc.Fs_Error {
+scores_write :: proc "contextless" (own: string, put: proc "contextless" (text: string, w: ^ini.Writer) -> ini.Error) -> ipc.Fs_Error {
 	file := g_scores_file
 	ipc.fs_call(file, .Create) or_return
 	text, error := scores_read()
 	if error == .None {
 		w := ini.Writer{into = g_scores_new[:]}
 		w.count = others_copy(w.into, text, own)
-		put(text, &w)
-		file.channel.count = u32(copy(file.channel.data.bytes[:], g_scores_new[:w.count]))
-		error = ipc.fs_call(file, .Write)
+		if put(text, &w) == .None {
+			file.channel.count = u32(copy(file.channel.data.bytes[:], g_scores_new[:w.count]))
+			error = ipc.fs_call(file, .Write)
+		} else {
+			error = .Full // the old file stays, as in the new one something would be missing
+		}
 	}
 	end := ipc.fs_call(file, .Keep if error == .None else .Forget)
 	return end if error == .None else error

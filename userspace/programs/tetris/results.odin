@@ -101,7 +101,7 @@ results_save :: proc "contextless" () {
 }
 
 // What the file has now, and what is new here
-results_put :: proc "contextless" (text: string, w: ^ini.Writer) {
+results_put :: proc "contextless" (text: string, w: ^ini.Writer) -> ini.Error {
 	joined: Results
 	results_read(&joined, text)
 	for r in g_results.list[:g_results.count] {
@@ -109,9 +109,10 @@ results_put :: proc "contextless" (text: string, w: ^ini.Writer) {
 			result_add(&joined, r)
 		}
 	}
+	g_results = joined
 	for r in joined.list[:joined.count] {
 		line: [64]u8
-		ini.put(w, "tetris", "best", fmt.bprintf(line[:], "%i %i %i", r.score, r.lines, r.level))
+		ini.put(w, "tetris", "best", fmt.bprintf(line[:], "%i %i %i", r.score, r.lines, r.level)) or_return
 	}
-	g_results = joined
+	return .None
 }

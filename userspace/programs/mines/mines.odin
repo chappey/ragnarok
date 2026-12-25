@@ -265,6 +265,9 @@ parts_draw :: proc "contextless" () -> (again: bool) {
 		best: ui.Phrase
 		ui.phrase_add(&best, "Best ")
 		time_add(&best, g_best[g_level])
+		if g_best_lost {
+			ui.phrase_add(&best, ", not saved")
+		}
 		if ui.columns(c, best.count) <= foot.w {
 			ui.label_next(c, &foot, ui.phrase_text(&best), theme.FG)
 			draw.split_left(&foot, 2 * theme.GAP_OUT)

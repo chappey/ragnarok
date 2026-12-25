@@ -11,6 +11,7 @@ RETRY_US  :: 2 * SECOND_US // our choice
 
 g_best: [len(LEVELS)]int
 g_is_best: bool // the last game was
+g_best_lost: bool // the file could not be written, and trying again soon would not help
 g_best_us: u64 // when to try again to write them. 0: there is nothing to write
 
 @(private="file", rodata)
@@ -58,18 +59,24 @@ best_keep :: proc "contextless" () {
 
 best_save :: proc "contextless" () {
 	g_best_us = 0
-	if g_scores_file != nil && scores_write("mines", best_put) == .Busy {
+	if g_scores_file == nil {
+		return
+	}
+	error := scores_write("mines", best_put)
+	g_best_lost = error != .None && error != .Busy
+	if error == .Busy {
 		g_best_us = ipc.now_us() + RETRY_US
 	}
 }
 
 @(private="file")
-best_put :: proc "contextless" (text: string, w: ^ini.Writer) {
+best_put :: proc "contextless" (text: string, w: ^ini.Writer) -> ini.Error {
 	best_read(text)
 	for time, i in g_best {
 		if time > 0 {
 			digits: [20]u8
-			ini.put(w, "mines", KEYS[i], fmt.format_u64(&digits, u64(time)))
+			ini.put(w, "mines", KEYS[i], fmt.format_u64(&digits, u64(time))) or_return
 		}
 	}
+	return .None
 }
