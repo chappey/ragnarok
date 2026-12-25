@@ -28,8 +28,7 @@ address_open :: proc "contextless" (address: string) -> bool {
 		bytes[count], bytes[count + 1], bytes[count + 2] = '%', HEX[c >> 4], HEX[c & 15]
 		count += 3
 	}
-	host, ok := ipc.address_read(string(bytes[:count]))
-	return ok && !ipc.has(host, '%') && ipc.lead(.Address, string(bytes[:count]))
+	return ipc.lead(.Address, string(bytes[:count]))
 }
 
 @(private = "file", rodata)

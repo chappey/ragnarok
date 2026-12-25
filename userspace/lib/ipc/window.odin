@@ -152,7 +152,7 @@ address_read :: proc "contextless" (text: string) -> (host: string, ok: bool) {
 		}
 	}
 	host = rest[:end]
-	return host, host != "" && host[0] != ':' && !has(host, '@')
+	return host, host != "" && host[0] != ':' && !has(host, '@') && !has(host, '%')
 }
 
 // What a window does with files that are let go over it
