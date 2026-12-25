@@ -18,7 +18,7 @@ g_longs: [OPTIONS_MOST]struct { // those with longer names, by their place in th
 	given: bool,
 	value: string,
 }
-g_entry: ^tool.Tool
+g_entry: ^tool.Entry // of a tool with verbs, that of the verb
 g_words: [2]string
 g_usage: [128]u8
 
@@ -43,6 +43,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	case .Gunzip: gunzip()
 	case .Zip:    zip()
 	case .Unzip:  unzip()
+	case .Tar:    tar()
 	case .Json:   json_pick()
 	case .Csv:    csv()
 	case:         fail("no such tool")
@@ -59,35 +60,35 @@ args_read :: proc "contextless" () -> (id: tool.Id) {
 	if id, known = tool.tool_find(name); !known {
 		fail("no such tool")
 	}
-	entry := &tool.tools[id]
-	g_entry = entry
-	reader := tool.Reader{entry = entry}
+	g_entry = &tool.tools[id]
+	reader := tool.Reader{entry = g_entry}
 	value: ^string // of the option that came last
 	words := 0
 	for word in ipc.arg_next(&at) {
 		kind, _ := tool.word_read(&reader, word)
+		g_entry = reader.entry
 		switch kind {
 		case .Value:            value^ = word
-		case .Option, .Unknown: value = option_read(entry, word)
+		case .Option, .Unknown: value = option_read(g_entry, word)
 		case .Operand:
 			if words < len(g_words) {
 				g_words[words] = word
 				words += 1
 			}
-		case .Verb: // none here has any
+		case .Verb:
 		}
 	}
 	if reader.pending != nil {
 		fail("a value is missing at the end")
 	}
-	if words < tool.args_least(entry, told = true) {
-		fail("needs ", tool.usage(entry, g_usage[:]))
+	if words < tool.args_least(g_entry, told = true) || len(g_entry.verbs) > 0 {
+		fail("needs ", tool.usage(g_entry, g_usage[:]))
 	}
 	return
 }
 
 // Returns where a value in the next word goes.
-option_read :: proc "contextless" (entry: ^tool.Tool, word: string) -> (value: ^string) {
+option_read :: proc "contextless" (entry: ^tool.Entry, word: string) -> (value: ^string) {
 	if word == "--" {
 		return
 	}

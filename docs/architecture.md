@@ -139,7 +139,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `img` | Crop, resize, turn, annotate, and convert pictures | PNG, ITU-T T.81 |
 | `record`, `rec` | Records the screen and its sound, and gives orders for that | RFC 9559, ITU-T T.81 |
 | `vid` | Cut, join, resize, and assemble Matroska videos | RFC 9559 |
-| `tools` | Single binary providing `grep`, `sed`, `diff`, `gzip`, `zip`, etc. | POSIX (subset) |
+| `tools` | Single binary providing `grep`, `sed`, `diff`, `gzip`, `zip`, `tar`, etc. | POSIX (subset) |
 | `pdf` | Prints the text, contents, and properties of a PDF, and draws its pages | ISO 32000-1 |
 | `find` | Files below a folder by name, content, or kind | |
 | `backup` | Copies of a folder on another disk, and files as they were | |
@@ -195,8 +195,9 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:json` | Zero-allocation JSON reader and streaming writer | RFC 8259 |
 | `lib:inflate` | DEFLATE, zlib, and gzip decompression/compression | RFC 1950, 1951, 1952 |
 | `lib:brotli` | Brotli decompression | RFC 7932 |
-| `lib:zstd` | Zstandard decompression, without dictionaries. Nothing uses it yet: `net` does not, as servers that have it nearly always have Brotli too, which is smaller | RFC 8878 |
+| `lib:zstd` | Zstandard decompression, without dictionaries, for `tar`. `net` does not use it, as servers that have it nearly always have Brotli too, which is smaller | RFC 8878 |
 | `lib:zip` | ZIP archive reader | PKWARE APPNOTE.TXT |
+| `lib:tar` | tar archives, reading and writing | POSIX.1-2017, pax |
 | `lib:office` | Files of office programs: the cells of a workbook with their formulas and formats, and the paragraphs, lists, tables, notes, and pictures of a text | ECMA-376 |
 | `lib:parts` | Archives whose parts name each other, such as EPUB books: finding, loading, and taking them apart as XML | EPUB 3.3 |
 | `lib:pdf` | PDF reader: pages as pictures, text with places, outline, links; and a writer of new documents | ISO 32000-1 |

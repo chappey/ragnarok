@@ -2,5 +2,10 @@
 run echo "two ravens" > 1:/ravens.txt
 run cat 1:/ravens.txt | sed "s/two/three/"
 says three ravens
+run mkdir 1:/nest
+run tar c 1:/ravens.txt | gzip > 1:/ravens.tar.gz
+run tar x 1:/ravens.tar.gz 1:/nest
+run cat 1:/nest/ravens.txt
+says two ravens
 run ls 0:/
 says PROGRAMS

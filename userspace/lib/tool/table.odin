@@ -30,6 +30,7 @@ Id :: enum u8 {
 	Gunzip,
 	Zip,
 	Unzip,
+	Tar,
 	Json,
 	Csv,
 	Img, // the first in a program of its own
@@ -290,6 +291,17 @@ tools := [Id]Tool {
 			{name = "folder", type = .Output_Folder, count = .Optional},
 		},
 		flags  = {{name = "l", about = "only list what is in it"}},
+		kind   = .Stream,
+		grants = {.Read, .Write},
+	},
+	.Tar = {
+		name   = "tar",
+		about  = "archives as other systems have them, also packed: .tar.gz, .tgz and .tar.zst",
+		verbs  = {
+			{name = "x", about = "unpack one into a folder, but over no file", args = {{name = "file", type = .Path, given = true}, {name = "folder", type = .Output_Folder, count = .Optional}}},
+			{name = "t", about = "only list what is in it", args = {{name = "file", type = .Path, given = true}}},
+			{name = "c", about = "make one of a file or a folder, for | gzip > and a path", args = {{name = "path", type = .Either_New, given = true}}},
+		},
 		kind   = .Stream,
 		grants = {.Read, .Write},
 	},
