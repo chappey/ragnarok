@@ -3,6 +3,7 @@ package meta
 import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
+import "core:path/slashpath"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
@@ -63,6 +64,15 @@ KERNEL_FLAGS := [Profile][]string {
 	.Release = {"-o:speed"}, // -debug would make other and larger code
 	.Fast    = {"-o:minimal", "-debug"},
 	.Debug   = {"-debug"},
+}
+
+// Programs name their sources from the repository on, so nobody can tell from one where that was or who built it, and all
+// worktrees make the same. A debugger has to find the sources, so a build for it says where they are.
+path_flags :: proc(profile: Profile) -> []string {
+	if profile == .Debug {
+		return nil
+	}
+	return slice.clone([]string{"-path-prefix-map:.=.", fmt.tprintf("-path-prefix-map:%s=odin", slashpath.dir(base_folder()))})
 }
 
 Build_Options :: struct {
@@ -178,11 +188,11 @@ kernel_job :: proc(s: ^Sources, vet: string, profile: Profile) -> Job {
 		name     = KERNEL,
 		commands = slice.clone([][]string{
 			slice.clone([]string{NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", "build/arch.obj"}),
-			concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, CODE_FLAGS, {vet}, KERNEL_FLAGS[profile]),
+			concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, CODE_FLAGS, {vet}, KERNEL_FLAGS[profile], path_flags(profile)),
 			concat(
 				{LLD_LINK, "/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib"},
 				// The compiler only makes DWARF for this target, so a .pdb has nothing but names.
-				{"/debug", "/pdb:build/kernel.pdb"} if profile == .Release else {"/debug:dwarf", "/ignore:longsections"},
+				{"/debug", "/pdb:build/kernel.pdb", "/pdbaltpath:kernel.pdb"} if profile == .Release else {"/debug:dwarf", "/ignore:longsections"},
 				{"/map:" + KERNEL_MAP, "/out:" + EFI, KERNEL_OBJ, "build/arch.obj"},
 			),
 		}),
@@ -203,7 +213,7 @@ program_job :: proc(s: ^Sources, name, folder, vet: string, o: Build_Options) ->
 	commands: [dynamic][]string
 	outputs: [dynamic]string
 	append(&commands,
-		concat({"odin", "build", source, fmt.tprintf("-out:%s", object)}, FLAGS, CODE_FLAGS, {vet}, PROFILE_FLAGS[o.profile], away_flags(s, source, o)),
+		concat({"odin", "build", source, fmt.tprintf("-out:%s", object)}, FLAGS, CODE_FLAGS, {vet}, PROFILE_FLAGS[o.profile], path_flags(o.profile), away_flags(s, source, o)),
 		concat(link, {fmt.tprintf("/out:%s", path), object}),
 	)
 	append(&outputs, path)
