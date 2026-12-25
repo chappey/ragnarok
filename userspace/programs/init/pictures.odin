@@ -35,8 +35,17 @@ backdrop_connect :: proc "contextless" (number: int, d: Delegation) -> bool {
 	b := &g_backdrop_next
 	b^ = {}
 	b.count, b.volume, b.serial = copy(b.path[:], d.path), d.volume, g_volumes[d.volume].serial
+	backdrop_drop()
 	g_backdrop_program, g_backdrop_screen = number, g_screen
 	return true
+}
+
+// Whatever is being drawn now does not count any more.
+backdrop_drop :: proc "contextless" () {
+	if g_backdrop_program >= 0 {
+		program_stop(g_backdrop_program)
+		g_backdrop_program = -1
+	}
 }
 
 backdrop_ended :: proc "contextless" (number: int, good: bool) {
@@ -51,6 +60,7 @@ backdrop_ended :: proc "contextless" (number: int, good: bool) {
 	}
 }
 
+BACKDROP_US      :: 30_000_000 // our choice: a picture that takes longer to draw never comes
 BACKDROP_DEFAULT :: "WALLPAPERS/VALKNUT.SVG"
 
 // What the window manager read in the settings: a picture in the folder for them on any volume, or nothing for the
@@ -78,7 +88,7 @@ backdrop_choose :: proc "contextless" (text: string) -> ipc.Fs_Error {
 		}
 	}
 	g_backdrop, g_backdrop_screen = b, {}
-	g_backdrop_program = -1 // whatever is being drawn now does not count any more
+	backdrop_drop()
 	backdrop_default()
 	return .None
 }
@@ -93,7 +103,13 @@ backdrop_default :: proc "contextless" () {
 
 // Has it drawn at the start, and again when the screen has another size, or the window manager has started again.
 backdrop_follow :: proc "contextless" () {
-	if g_backdrop_program >= 0 || g_backdrop.count == 0 || g_backdrop_screen == g_screen ||
+	if g_backdrop_program >= 0 { // the one from before stays until it is done, and if it hangs, which the user is told
+		if p := g_programs[g_backdrop_program]; ipc.now_us() > p.began_us + BACKDROP_US {
+			sys.task_stop(p.task)
+		}
+		return
+	}
+	if g_backdrop.count == 0 || g_backdrop_screen == g_screen ||
 	   g_wm < 0 || g_programs[g_wm].start == nil {
 		return
 	}
