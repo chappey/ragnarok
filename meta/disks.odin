@@ -36,6 +36,7 @@ Disk_Options :: struct {
 	free:    int, // bytes that are left on each of ours, or -1: nothing is on it
 	rate:    int, // bytes in a second, or 0 for as many as go
 	nvme:    bool, // or USB, which can be pulled out
+	warns:   u64, // the bits of Critical Warning that one on NVMe tells of. NVMe Base 2.4, 5.2.13.1.3
 }
 
 MEMORY     :: 512 << 20
@@ -150,6 +151,12 @@ disk_read :: proc(text: string) -> Disk_Options {
 		}
 		switch name {
 		case "nvme": d.nvme = true
+		case "warns":
+			bits, ok := strconv.parse_u64(value)
+			if !ok || bits > 0x1F {
+				fail("warns= takes a number up to 31, and not '%s'", value)
+			}
+			d.nvme, d.warns = true, bits
 		case "size": d.size = size_read(value)
 		case "free": d.free = size_read(value)
 		case "rate": d.rate = size_read(value)
@@ -163,7 +170,7 @@ disk_read :: proc(text: string) -> Disk_Options {
 				}
 			}
 		case:
-			fail("a disk takes size=, volumes=, free=, rate= and nvme, and not '%s'", word)
+			fail("a disk takes size=, volumes=, free=, rate=, warns= and nvme, and not '%s'", word)
 		}
 	}
 	if len(d.volumes) == 0 {
@@ -273,7 +280,7 @@ disk_nodes :: proc(d: Disk_Options, path: string) -> []string {
 disk_device :: proc(d: Disk_Options) -> string {
 	drive := fmt.tprintf("%s-%s", d.name, "slow" if d.rate != 0 else "file")
 	if d.nvme {
-		return fmt.tprintf(`{{"driver":"nvme","id":"%s","serial":"%s","drive":"%s"}}`, d.name, d.name, drive)
+		return fmt.tprintf(`{{"driver":"nvme","id":"%s","serial":"%s","drive":"%s","smart_critical_warning":%d}}`, d.name, d.name, drive, d.warns)
 	}
 	return fmt.tprintf(`{{"driver":"usb-storage","bus":"xhci.0","id":"%s","serial":"%s","drive":"%s"}}`, d.name, d.name, drive)
 }

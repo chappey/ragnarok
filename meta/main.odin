@@ -82,10 +82,11 @@ USAGE :: `Commands:
     --cores=<n>     if not 4
     --screens=<n>   monitors, or their sizes, such as 1920x1080+1024x768
     --no-net        no network card
-    --disk=<name>[,size=64M][,volumes=ours+exfat+fat][,free=<size>][,rate=<size>][,nvme]
+    --disk=<name>[,size=64M][,volumes=ours+exfat+fat][,free=<size>][,rate=<size>][,nvme][,warns=<n>]
                     one more disk on USB, up to 4, made for this machine only: with these volumes side by side, of
                     which only ours can be written to; with a file on those that leaves only so much free; and no
-                    faster than so many bytes a second
+                    faster than so many bytes a second. One with warns= is on NVMe and says that it is ill: 1 no spare
+                    blocks, 2 too hot, 4 failing, 8 takes no writes, 16 a cache without power
     --disk=<path>[,rate=<size>][,nvme]
                     a disk that is there. It is written to, or copied first with --ephemeral
              Behind run only:
