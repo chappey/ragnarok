@@ -1169,3 +1169,63 @@ net_wants_parts_unpacked :: proc(t: ^testing.T) {
 		testing.expectf(t, strings.contains(string(j.response.out[:count]), wanted), "%q: %q", c[0], string(j.response.out[:count]))
 	}
 }
+
+// All addresses of a host, up to the most that are kept, as long as the first of them ends.
+// https://www.rfc-editor.org/rfc/rfc1035.html#section-4.1.3 and https://www.rfc-editor.org/rfc/rfc2181.html#section-5.2
+@(test)
+net_keeps_several_addresses :: proc(t: ^testing.T) {
+	w := net_begin()
+	defer net_end(w)
+	n := &net.g_names[0]
+	defer n^ = {}
+	QUESTION :: "\x01h\x07example\x00\x00\x01\x00\x01"
+	A :: "\xC0\x0C\x00\x01\x00\x01\x00\x00\x00" // behind it the lowest byte of the time to live, the length and the address
+	Case :: struct {
+		answers, flags: u16be,
+		records:        string,
+		hosts:          []u8, // the last byte of each address
+		seconds:        u64,
+		truncated:      bool,
+	}
+	for c in ([]Case {
+		{1, 0x8180, A + "\x3C\x00\x04\xC6\x33\x64\x01", {1}, 60, false},
+		{3, 0x8180, A + "\x3C\x00\x04\xC6\x33\x64\x01" + A + "\x1E\x00\x04\xC6\x33\x64\x02" + A + "\x78\x00\x04\xC6\x33\x64\x03", {1, 2, 3}, 30, false},
+		{5, 0x8180, A + "\x3C\x00\x04\xC6\x33\x64\x01" + A + "\x3C\x00\x04\xC6\x33\x64\x02" + A + "\x3C\x00\x04\xC6\x33\x64\x03" + A + "\x3C\x00\x04\xC6\x33\x64\x04" + A + "\x05\x00\x04\xC6\x33\x64\x05", {1, 2, 3, 4}, 60, false},
+		{2, 0x8180, A + "\x3C\x00\x04\xC6\x33\x64\x01" + "\x03www\xC0\x0C\x00\x01\x00\x01\x00\x00\x00\x3C\x00\x04\xC6\x33\x64\x09", {1}, 60, false}, // of another host
+		{2, 0x8180, A + "\x3C\x00\x04\xC6\x33\x64\x01" + A + "\x3C\x00\x04\xC6", {1}, 60, false}, // cut
+		{2, 0x8380, A + "\x3C\x00\x04\xC6\x33\x64\x01" + A + "\x3C\x00\x04\xC6\x33\x64\x02", {1, 2}, 0, true},
+	}) {
+		n^ = {users = 1}
+		n.count = copy(n.text[:], "h.example")
+		q := &n.questions[.V4]
+		q^ = {result = .Waiting, asked = SERVER_ADDRESS, port = 50000, id = 7}
+		header := net.Dns{id = 7, flags = c.flags, questions = 1, answers = c.answers}
+		data := slice.concatenate([][]u8{slice.bytes_from_ptr(&header, size_of(header)), transmute([]u8)string(QUESTION), transmute([]u8)c.records}, context.temp_allocator)
+		net.dns_in(SERVER_ADDRESS, net.DNS_PORT, 50000, data)
+		testing.expectf(t, q.count == len(c.hosts) && q.truncated == c.truncated && (q.result == .Found) == !c.truncated, "%q: %v", c.records, q^)
+		for host, i in c.hosts {
+			testing.expect(t, q.found[i] == net.mapped({198, 51, 100, host}))
+		}
+		testing.expect(t, c.truncated || q.until == q.found_at + c.seconds * net.SECOND)
+	}
+}
+
+// A host with many addresses must leave a connection for every job.
+@(test)
+net_spares_connections :: proc(t: ^testing.T) {
+	w := net_begin()
+	defer net_end(w)
+	defer for &c in net.g_connections {
+		c = {}
+	}
+	for i in 1 ..< net.CONNECTIONS {
+		used := i // with the one of net_begin
+		testing.expect(t, net.connection_spare() == (net.CONNECTIONS - used > net.JOBS))
+		net.g_connections[i].state = .Opening
+	}
+	testing.expect(t, !net.connection_spare())
+	for &c in net.g_connections[:net.JOBS + 1] { // these only linger
+		c.state, c.finished = .Open, true
+	}
+	testing.expect(t, net.connection_spare())
+}

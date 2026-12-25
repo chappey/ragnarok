@@ -182,7 +182,7 @@ net_survives_damaged_packets :: proc(t: ^testing.T) {
 		case .Arp:         good = net.g_neighbors[2].known
 		case .Echo, .Echo_6: good = kind == .Echo && net.g_sent > w.card.sent_read.count || kind == .Echo_6
 		case .Too_Far:     good = j.echo.result == .Too_Far
-		case .Dns:         good = n.questions[.V4].found == net.mapped({198, 51, 100, 7})
+		case .Dns:         good = n.questions[.V4].count == 1 && n.questions[.V4].found[0] == net.mapped({198, 51, 100, 7})
 		case .Dns_6:       good = n.questions[.V6].result == .None && n.questions[.V6].until > 0
 		case .Dhcp:        good = net.g_dhcp.state == .Requesting
 		case .Sntp:        good = !net.g_sync.waiting

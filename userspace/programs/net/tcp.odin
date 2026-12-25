@@ -119,6 +119,15 @@ connection_new :: proc "contextless" () -> (c: ^Connection, problem: string) {
 }
 #assert(size_of(Buffers) % sys.PAGE_BYTES == 0 && CONNECTIONS % BLOCK == 0)
 
+// Whether there is one that nobody will miss: each job could still begin one, without ending any that is kept.
+connection_spare :: proc "contextless" () -> bool {
+	free := 0
+	for &c in g_connections {
+		free += int(c.state == .Free || c.finished)
+	}
+	return free > JOBS
+}
+
 // Whether a comes after b. https://www.rfc-editor.org/rfc/rfc9293.html#section-3.4
 after :: proc "contextless" (a, b: u32) -> bool {
 	return i32(a - b) > 0

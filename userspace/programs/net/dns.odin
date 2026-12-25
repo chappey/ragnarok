@@ -12,6 +12,7 @@ DNS_TRIES :: 3
 DNS_TCP_US :: 5 * SECOND // our choice, for all of it: others wait for the same name
 DNS_TCP_BYTES_MOST :: 4096 // our choice: we want one address, and that is near the start
 NAME_BYTES_MOST :: 253 // as text, https://www.rfc-editor.org/rfc/rfc1035.html#section-2.3.4
+ADDRESSES     :: 4 // our choice, of each kind: a host with more has them for the load, and not as some may be dead
 RESOLUTION_US :: 50_000 // how long one address waits for the other. https://www.rfc-editor.org/rfc/rfc8305.html#section-8
 NAMES :: 64 // our choice: more than the jobs, so there is always a row that nobody uses
 #assert(NAMES > JOBS)
@@ -50,7 +51,9 @@ FAMILY_TYPES := [Family]Dns_Type{.V4 = .A, .V6 = .Aaaa}
 // One question. Only the answer to its last try counts.
 Question :: struct {
 	result:     Dns_Result,
-	found:      Address,
+	found:      [ADDRESSES]Address, // in the order of the server
+	count:      int, // of those
+	best:       int, // the one that connected the last time
 	found_at:   u64,
 	until:      u64, // how long the result may be used
 	asked:      Address, // the server
@@ -113,7 +116,7 @@ host_find :: proc "contextless" (host: string, to: ^[2]Address, tries := DNS_TRI
 	first := family_first()
 	for family in ([2]Family{first, family_other(first)}) {
 		if n.questions[family].result == .Found {
-			to[at] = n.questions[family].found
+			to[at] = n.questions[family].found[n.questions[family].best]
 			at += 1
 		}
 	}
@@ -159,7 +162,10 @@ host_show :: proc "contextless" (host: string) -> string {
 		switch q.result {
 		case .Found:
 			is_found = true
-			put_address(q.found)
+			for k in 0 ..< q.count {
+				put(", " if k > 0 else "")
+				put_address(q.found[k])
+			}
 		case .None:             put("none")
 		case .Failed, .Waiting: put("no answer")
 		}
@@ -350,7 +356,7 @@ question_over_tcp :: proc "contextless" (n: ^Name, family: Family) {
 		answer_read(n, family, data[2:][:count], true)
 	}
 	if q.result == .Waiting && !client_is_gone() { // or else another job that wants the name asks
-		q.result = .Found if q.found != {} else .Failed
+		q.result = .Found if q.count > 0 else .Failed
 	}
 }
 
@@ -438,6 +444,8 @@ answer_read :: proc "contextless" (n: ^Name, family: Family, data: []u8, over_tc
 		return .Foreign
 	}
 	names: [2][NAME_BYTES_MOST + 2]u8
+	found: [ADDRESSES]Address
+	count := 0
 	at := size_of(Dns)
 	question, ok := name_read(data, &at, &names[0])
 	if !ok || !fmt.equal_fold(question, string(n.text[:n.count])) || len(data) - at < 4 ||
@@ -459,8 +467,14 @@ answer_read :: proc "contextless" (n: ^Name, family: Family, data: []u8, over_tc
 	seconds := u32(FOUND_SECONDS_MOST)
 	none := u32(0) // how long it stays without an address: not at all if there is no SOA
 	for i in 0 ..< int(header.answers) + int(header.authorities) {
+		if count == len(found) || count > 0 && i >= int(header.answers) {
+			break
+		}
 		owner, whole := name_read(data, &at, &names[spare])
 		if !whole || len(data) - at < 10 {
+			if count > 0 { // what came before is enough
+				break
+			}
 			return .Foreign
 		}
 		type, class := (^Dns_Type)(raw_data(data[at:]))^, (^u16be)(raw_data(data[at + 2:]))^
@@ -471,6 +485,9 @@ answer_read :: proc "contextless" (n: ^Name, family: Family, data: []u8, over_tc
 		length := int((^u16be)(raw_data(data[at + 8:]))^)
 		at += 10
 		if len(data) - at < length {
+			if count > 0 {
+				break
+			}
 			return .Foreign
 		}
 		value := data[at:][:length]
@@ -481,16 +498,16 @@ answer_read :: proc "contextless" (n: ^Name, family: Family, data: []u8, over_tc
 				break
 			}
 		} else if code == 0 && class == 1 && fmt.equal_fold(owner, wanted) {
-			found: Address
+			address: Address
 			switch {
 			case type == asked && asked == .A && length == 4:
-				found = mapped({value[0], value[1], value[2], value[3]})
+				address = mapped({value[0], value[1], value[2], value[3]})
 			case type == asked && asked == .Aaaa && length == 16:
-				copy(found[:], value)
-				if is_v4(found) {
-					found = {}
+				copy(address[:], value)
+				if is_v4(address) {
+					address = {}
 				}
-			case type == .Cname:
+			case type == .Cname && count == 0:
 				alias := at
 				if name, read := name_read(data, &alias, &names[spare]); read {
 					wanted = name
@@ -498,23 +515,28 @@ answer_read :: proc "contextless" (n: ^Name, family: Family, data: []u8, over_tc
 					seconds = min(seconds, life)
 				}
 			}
-			if found != {} {
-				q.found, q.found_at = found, now()
-				if header.flags & 0x0200 != 0 && !over_tcp {
-					return .Truncated
-				}
-				q.result, q.until = .Found, q.found_at + u64(min(seconds, life)) * SECOND
-				return .Taken
+			if address != {} {
+				found[count] = address
+				count += 1
+				seconds = min(seconds, life)
 			}
 		}
 		at += length
 	}
+	if count > 0 {
+		q.found, q.count, q.best, q.found_at = found, count, 0, now()
+	}
 	if header.flags & 0x0200 != 0 && !over_tcp {
 		return .Truncated
 	}
-	q.found, q.result, q.until = {}, .None, now() + u64(min(none, seconds)) * SECOND
+	if count > 0 {
+		q.result, q.until = .Found, q.found_at + u64(seconds) * SECOND
+		return .Taken
+	}
+	q.count, q.result, q.until = 0, .None, now() + u64(min(none, seconds)) * SECOND
 	return .Taken
 }
+
 // Reads a name, which may go on earlier in the message, and moves `at` behind it.
 // https://www.rfc-editor.org/rfc/rfc1035.html#section-4.1.4
 name_read :: proc "contextless" (data: []u8, at: ^int, into: ^[NAME_BYTES_MOST + 2]u8) -> (name: string, ok: bool) {
