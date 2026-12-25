@@ -369,7 +369,7 @@ value_source :: proc "contextless" (m: ^Import, c: ^office.Cell, format: Format)
 			}
 			text = text[:end]
 		}
-		if input_value(s, text).kind == .Text && text[0] != '=' && text[0] != '\'' {
+		if text == "" || input_value(s, text).kind == .Text && text[0] != '=' && text[0] != '\'' {
 			return text
 		}
 		s.made[0] = '\''

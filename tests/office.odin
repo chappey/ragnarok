@@ -192,6 +192,17 @@ xlsx_says_what_differs :: proc(t: ^testing.T) {
 }
 
 @(test)
+xlsx_keeps_results_without_text :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	m := import_make(t, workbook_file("", `<row r="1"><c r="A1" t="str"><f>NOBODY(1)</f><v></v></c><c r="B1" t="str"><f>NOBODY(2)</f></c><c r="C1"><v>3</v></c></row>`), s)
+	testing.expect_value(t, m.losses.unknown, 2)
+	cells_expect(t, s, {"C1", "3"})
+	import_free(m)
+	free_all(context.temp_allocator)
+}
+
+@(test)
 xlsx_counts_from_1904 :: proc(t: ^testing.T) {
 	s := sheet_make()
 	defer sheet_free(s)
