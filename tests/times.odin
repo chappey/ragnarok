@@ -48,3 +48,52 @@ summer_time :: proc(t: ^testing.T) {
 	_, found := time.city_find("Atlantis")
 	testing.expect(t, !found)
 }
+
+// `odin run meta -- zones` checks every change of every zone, so this is about names and what a table cannot say.
+@(test)
+time_zones :: proc(t: ^testing.T) {
+	zone :: proc(t: ^testing.T, name: string) -> int {
+		index, found := time.zone_find(name)
+		testing.expectf(t, found, "there is no %s", name)
+		return index
+	}
+	at :: proc(d: [6]u32) -> i64 {
+		seconds, _ := time.from_date(d)
+		return seconds
+	}
+	HOUR :: 3600
+
+	// Any case is right, and a link keeps its name. Two countries are two places, though the clocks are the same.
+	testing.expect_value(t, time.zone_name(zone(t, "EUROPE/kiev")), "Europe/Kiev")
+	testing.expect_value(t, time.zone_primary(zone(t, "Europe/Kiev")), zone(t, "Europe/Kyiv"))
+	testing.expect_value(t, time.zone_primary(zone(t, "Europe/Amsterdam")), zone(t, "Europe/Amsterdam"))
+	testing.expect_value(t, time.zone_primary(zone(t, "Atlantic/Jan_Mayen")), zone(t, "Arctic/Longyearbyen"))
+	testing.expect_value(t, time.zone_primary(zone(t, "Etc/Greenwich")), zone(t, "UTC"))
+	for name in ([]string{"", "Europe", "Europe/Kyivx", "Europe/Kyi", "Mars/Olympus_Mons", "+01:00"}) {
+		_, found := time.zone_find(name)
+		testing.expectf(t, !found, "%s is a time zone", name)
+	}
+
+	// The sign of these is the other way around: https://data.iana.org/time-zones/tzdb/etcetera
+	testing.expect_value(t, time.zone_offset(zone(t, "Etc/GMT+5"), 0), -5 * HOUR)
+	testing.expect_value(t, time.zone_offset(zone(t, "Etc/GMT-14"), 0), 14 * HOUR)
+	testing.expect_value(t, time.zone_offset(zone(t, "Asia/Kathmandu"), at({2026, 1, 1, 0, 0, 0})), 5 * HOUR + 45 * 60)
+	testing.expect_value(t, time.zone_offset(zone(t, "Africa/Monrovia"), 0), -(44 * 60 + 30))
+	// Before 1970 it is as then, in the year 2500 as by the last rule, and no time is too far away.
+	berlin := zone(t, "Europe/Berlin")
+	testing.expect_value(t, time.zone_offset(berlin, -1e9), HOUR)
+	testing.expect_value(t, time.zone_offset(berlin, at({2500, 7, 1, 0, 0, 0})), 2 * HOUR)
+	testing.expect_value(t, time.zone_offset(berlin, min(i64)), HOUR)
+	_ = time.zone_offset(berlin, max(i64))
+	_, more := time.zone_next(berlin, max(i64))
+	testing.expect(t, !more)
+	_, less := time.zone_previous(berlin, 0)
+	testing.expect(t, !less)
+
+	// A time that is left out, one that is there twice, and a day that Samoa never had
+	spring, autumn := time.zone_when(berlin, at({2026, 3, 29, 2, 30, 0})), time.zone_when(berlin, at({2026, 10, 25, 2, 30, 0}))
+	testing.expect_value(t, spring, time.Zone_Times{0, at({2026, 3, 29, 0, 30, 0}), at({2026, 3, 29, 1, 30, 0}), at({2026, 3, 29, 1, 0, 0})})
+	testing.expect_value(t, autumn, time.Zone_Times{2, at({2026, 10, 25, 0, 30, 0}), at({2026, 10, 25, 1, 30, 0}), 0})
+	testing.expect_value(t, time.zone_when(zone(t, "Pacific/Apia"), at({2011, 12, 30, 12, 0, 0})).count, 0)
+	testing.expect_value(t, time.zone_when(zone(t, "Pacific/Apia"), at({2011, 12, 31, 0, 0, 0})).first, at({2011, 12, 30, 10, 0, 0}))
+}
