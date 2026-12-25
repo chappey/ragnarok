@@ -246,6 +246,8 @@ VM :: struct {
 	frames_most:      int,
 	frame_count:      int,
 	depth:            int, // calls from natives
+	missing:          Value, // the name of the last method that was not there. It is only compared and shown while its code runs,
+	missing_at:       int, // and this is where on the stack it should be
 	error_place:      Place, // of the error. It stays after that was caught, as a `finally` throws it again
 	caught:           Value, // what was caught last, which that place is of
 	open_cells:       ^Cell,

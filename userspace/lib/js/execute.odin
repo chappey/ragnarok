@@ -62,6 +62,9 @@ begin_call :: proc "contextless" (vm: ^VM, count: int) -> (pushed: bool, ok: boo
 	v := vm.stack[at]
 	if !is_callable(v) {
 		buffer: [64]u8
+		if v == UNDEFINED && vm.missing_at == at && is_string(vm.missing) { // which method it was says more
+			return false, throw_type(vm, "%s is not a function", key_text(vm.missing, buffer[:]))
+		}
 		return false, throw_type(vm, "%s is not a function", value_text(v, buffer[:]))
 	}
 	f := (^Function)(as_object(v))
@@ -1098,6 +1101,9 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					}
 					at[0] = value
 					if op == .Get_Method {
+						if value == UNDEFINED {
+							vm.missing, vm.missing_at = key, top_of(stack, sp) - 1
+						}
 						sp[0] = from
 						sp = sp[1:]
 					}
