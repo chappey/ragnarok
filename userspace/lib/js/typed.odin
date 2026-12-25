@@ -111,6 +111,10 @@ buffers_ready :: proc "contextless" (vm: ^VM) -> bool {
 	for name, item in TYPED_NAMES {
 		f := class_make(vm, name, typed_make, 3, item_proto(item), nil, nil, int(item)) or_return
 		f.proto = base
+		if item == .Uint8 { // base64.odin
+			methods_add(vm, f, BYTES_STATICS[:]) or_return
+			methods_add(vm, vm.protos[item_proto(item)], BYTES_METHODS[:]) or_return
+		}
 		vm.names[Name(int(Name.Int8_Class) + int(item))] = object_value(f)
 		size := int_value(1 << ITEM_SHIFTS[item])
 		value_add(vm, f, "BYTES_PER_ELEMENT", size) or_return

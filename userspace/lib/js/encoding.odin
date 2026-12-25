@@ -293,7 +293,7 @@ decoder_wrong :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, b: ^Builder) -> 
 @(private="file", rodata)
 BASE64_METHODS := [?]Method{{"atob", base64_decode, 1}, {"btoa", base64_encode, 1}}
 
-@(private="file")
+@(private)
 BASE64 :: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 @(private)
