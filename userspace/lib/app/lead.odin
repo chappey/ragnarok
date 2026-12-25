@@ -34,19 +34,28 @@ address_open :: proc "contextless" (address: string) -> bool {
 @(private = "file", rodata)
 HEX := "0123456789ABCDEF"
 
-// Shows a file or folder in `files`, by its path below one of g_folders. "": that itself
-place_show :: proc "contextless" (files: ^ipc.Files, path := "") -> bool {
+// Shows a file or folder in `files`, by its path below what we were given or have taken with chosen_take. "": that itself
+place_show :: proc {
+	folder_show,
+	files_show,
+}
+
+folder_show :: proc "contextless" (f: ^Folder, path := "") -> bool {
+	bytes: [2 * ipc.PATH_BYTES_MOST + 24]u8
+	count := len(folder_path(f, bytes[:]))
+	if path != "" && f.root_count > 0 {
+		count += copy(bytes[count:], "/")
+	}
+	count += copy(bytes[count:], path)
+	return ipc.lead(.Place, string(bytes[:count]))
+}
+
+// The same by the connection of one of g_folders
+files_show :: proc "contextless" (files: ^ipc.Files, path := "") -> bool {
 	for &f in g_folders[:g_folder_count] {
-		if &f.files != files {
-			continue
+		if &f.files == files {
+			return folder_show(&f, path)
 		}
-		bytes: [2 * ipc.PATH_BYTES_MOST + 24]u8
-		count := len(folder_path(&f, bytes[:]))
-		if path != "" && f.root_count > 0 {
-			count += copy(bytes[count:], "/")
-		}
-		count += copy(bytes[count:], path)
-		return ipc.lead(.Place, string(bytes[:count]))
 	}
 	return false
 }

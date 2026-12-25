@@ -212,16 +212,6 @@ chosen_open :: proc "contextless" () {
 	file_open("")
 }
 
-// Shows where the file is.
-@(private = "file")
-place_show :: proc "contextless" () {
-	if g_chosen.channel == nil {
-		app.place_show(&app.g_folders[0].files, string(g_path[:g_path_count]))
-		return
-	}
-	buffer: [ipc.PATH_BYTES_MOST + 24]u8
-	ipc.lead(.Place, app.folder_path(&g_chosen, buffer[:]))
-}
 
 // Opens what we were given: a file, or the list of a folder.
 @(private = "file")
@@ -627,7 +617,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case 'r':                                        reload(true)
 	case 'o':                                        picker_show()
 	case 'O', keys.CONTROL | 'o':                    file_ask()
-	case 'F':                                        place_show()
+	case 'F':                                        app.place_show(given(), string(g_path[:g_path_count]))
 	case 'n':                                        search(true, place_aim())
 	case 'N':                                        search(false, place_aim())
 	case keys.TAB:                                   outline_toggle()
