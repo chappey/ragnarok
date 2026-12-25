@@ -230,7 +230,7 @@ paste :: proc "contextless" (text: string) {
 }
 
 setup :: proc "contextless" () -> calc.Setup {
-	return {g_mode, g_width, g_signed, g_pages[g_mode].ans}
+	return {mode = g_mode, width = g_width, signed = g_signed, ans = g_pages[g_mode].ans}
 }
 
 // What a line comes to.
@@ -315,7 +315,7 @@ enter :: proc "contextless" () {
 	result, entry.number_count = outcome_format(&entry.result, o, g_base if g_base != .Bin else .Hex)
 	entry.result_count = len(result)
 	page.list = {count = count + 1, top = count, plain = true}
-	page.ans, page.is_new = {value.number, calc.bits_extend(value.bits, g_width, g_signed)}, true
+	page.ans, page.is_new = {number = value.number, bits = calc.bits_extend(value.bits, g_width, g_signed)}, true
 	line_clear()
 }
 
@@ -396,7 +396,7 @@ recall_by :: proc "contextless" (by: int) {
 value_shown :: proc "contextless" () -> Outcome {
 	if g_field.count == 0 {
 		ans := g_pages[g_mode].ans
-		return {value = {ans.number, ans.bits & calc.mask(g_width)}}
+		return {value = {number = ans.number, bits = ans.bits & calc.mask(g_width)}}
 	}
 	return line_evaluate(ui.field_text(&g_field))
 }

@@ -70,7 +70,7 @@ number_from_decimal :: proc "contextless" (digits: u64, exponent: int) -> f64 {
 }
 
 // The first digits of a finite number above 0, rounded: number = digits / 10^(DIGITS_MOST - 1) * 10^exponent
-@(private="file")
+@(private)
 number_to_decimal :: proc "contextless" (number: f64) -> (digits: u64, exponent: int) {
 	fraction, power := math.frexp(number)
 	w := wide_make(u128(u64(fraction * (1 << 53))), power - 53)

@@ -5,7 +5,8 @@ import "lib:fmt"
 import "lib:math"
 
 // What a line of text comes to. It knows nothing of a window, and any text is safe: its length and how deep it
-// nests are bounded, and what has no result is an Error with its place. Services 43
+// nests are bounded, and what has no result is an Error with its place. With cells it is a formula of a spreadsheet, of
+// which cells.odin has the rest. Services 43
 
 TEXT_MOST  :: 255 // characters, as many as ui.Field takes
 DEPTH_MOST :: 64 // our choice: parentheses, signs and powers inside of each other
@@ -17,8 +18,9 @@ Mode :: enum u8 {
 
 // Only the one of the mode counts.
 Value :: struct {
-	number: f64, // always finite
-	bits:   u64, // none are set above the width
+	number:      f64, // always finite
+	bits:        u64, // none are set above the width
+	using sheet: Sheet_Value, // all 0 without cells
 }
 
 Setup :: struct {
@@ -26,6 +28,7 @@ Setup :: struct {
 	width:  uint, // bits, Programmer only: 8, 16, 32 or 64
 	signed: bool, // the same
 	ans:    Value,
+	cells:  ^Cells, // of a spreadsheet, for Standard only. There is no `ans` then
 }
 
 Error :: enum u8 {
@@ -42,6 +45,16 @@ Error :: enum u8 {
 	Zero_Division,
 	Not_Real, // such as the root of -1
 	Negative_Shift,
+	// Only with cells
+	Arguments, // too many of them, or too few
+	Not_Number, // a text, where only a number makes sense
+	Range_Here, // several cells, where only one makes sense
+	Range_Missing, // the other way around
+	No_Cell, // it was deleted, or is outside of the sheet
+	Not_Found,
+	Not_Date,
+	Exact, // a search for something close
+	Circle, // said by whoever has the cells: one needs its own result
 }
 
 Function :: enum u8 {
@@ -56,23 +69,25 @@ FUNCTIONS := [Function]string {
 
 Operator :: enum u8 {
 	None, Add, Subtract, Multiply, Divide, Remainder, Or, Xor, And, Shift_Left, Shift_Right,
+	Join, Equal, Unequal, Less, Less_Equal, Greater, Greater_Equal, // only with cells
 }
 
 LEVEL_LEAST :: 1 // of an operator: the higher ones are done first
 
-@(private="file")
+@(private)
 Parser :: struct {
 	using setup: Setup,
 	text:        string,
 	at, depth:   int,
 	error:       Error,
 	error_at:    int,
+	idle:        int, // above 0 it is only read, as nobody needs the result: the other side of an IF
 }
 
 // `at` is where the error is in the text, at most at its end.
 evaluate :: proc "contextless" (text: string, setup: Setup) -> (value: Value, error: Error, at: int) {
-	if len(text) > TEXT_MOST {
-		return {}, .Too_Long, TEXT_MOST
+	if most := TEXT_MOST if setup.cells == nil else FORMULA_MOST; len(text) > most {
+		return {}, .Too_Long, most
 	}
 	p := Parser{setup = setup, text = text}
 	ok: bool
@@ -80,17 +95,32 @@ evaluate :: proc "contextless" (text: string, setup: Setup) -> (value: Value, er
 	if ok && next(&p) != 0 {
 		fail(&p, .Unexpected, p.at)
 	}
+	if p.error == .None && value.kind == .Range {
+		value = error_value(.Range_Here)
+	}
+	if p.error == .None && value.kind == .Error {
+		return value, value.error, 0
+	}
 	return value if p.error == .None else {}, p.error, p.error_at
 }
 
-@(private="file")
+@(private)
 fail :: proc "contextless" (p: ^Parser, error: Error, at: int) -> bool {
 	p.error, p.error_at = error, at
 	return false
 }
 
+// For what the text allows and the numbers do not. A formula goes on, as there can be an IFERROR around this.
+@(private)
+refuse :: proc "contextless" (p: ^Parser, error: Error, at: int) -> (value: Value, ok: bool) {
+	if p.cells == nil {
+		return {}, fail(p, error, at)
+	}
+	return error_value(error), true
+}
+
 // The next character that is no space, or 0 at the end. A 0 in the text is taken for a character that nobody knows.
-@(private="file")
+@(private)
 next :: proc "contextless" (p: ^Parser) -> u8 {
 	for p.at < len(p.text) && p.text[p.at] == ' ' {
 		p.at += 1
@@ -105,6 +135,9 @@ next :: proc "contextless" (p: ^Parser) -> u8 {
 @(private="file")
 operator_next :: proc "contextless" (p: ^Parser) -> (operator: Operator, level, length: int) {
 	c := next(p)
+	if p.cells != nil && c != '+' && c != '-' && c != '*' && c != '/' {
+		return cells_operator_next(p, c)
+	}
 	switch c {
 	case '+': return .Add, 5, 1
 	case '-': return .Subtract, 5, 1
@@ -127,7 +160,7 @@ operator_next :: proc "contextless" (p: ^Parser) -> (operator: Operator, level, 
 }
 
 // Precedence climbing: reads as long as the operators are of this level or a higher one.
-@(private="file")
+@(private)
 binary_read :: proc "contextless" (p: ^Parser, least: int) -> (left: Value, ok: bool) {
 	left = unary_read(p) or_return
 	for {
@@ -138,7 +171,9 @@ binary_read :: proc "contextless" (p: ^Parser, least: int) -> (left: Value, ok: 
 		at := p.at
 		p.at += length
 		right := binary_read(p, level + 1) or_return
-		if p.mode == .Standard {
+		if p.cells != nil {
+			left = cells_combine(p, operator, left, right, at) or_return
+		} else if p.mode == .Standard {
 			left = numbers_combine(p, operator, left.number, right.number, at) or_return
 		} else {
 			left = bits_combine(p, operator, left.bits, right.bits, at) or_return
@@ -147,7 +182,7 @@ binary_read :: proc "contextless" (p: ^Parser, least: int) -> (left: Value, ok: 
 }
 
 // Whatever nests comes through here, so this bounds the stack.
-@(private="file")
+@(private)
 unary_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 	c := next(p)
 	if p.depth == DEPTH_MOST {
@@ -159,8 +194,11 @@ unary_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 	case c == '+' || c == '-' || c == '~' && p.mode == .Programmer:
 		p.at += 1
 		value = unary_read(p) or_return
+		if p.cells != nil {
+			return cells_sign(value, c == '-'), true
+		}
 		switch c {
-		case '-': value = {-value.number, -value.bits & mask(p.width)}
+		case '-': value = {number = -value.number, bits = -value.bits & mask(p.width)}
 		case '~': value.bits = ~value.bits & mask(p.width)
 		}
 		return value, true
@@ -172,14 +210,23 @@ unary_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 @(private="file")
 power_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 	value = value_read(p) or_return
+	for p.cells != nil && next(p) == '%' {
+		value = cells_combine(p, .Divide, value, {number = 100}, p.at) or_return
+		p.at += 1
+	}
 	if p.mode != .Standard || next(p) != '^' {
 		return value, true
 	}
 	at := p.at
 	p.at += 1
 	exponent := unary_read(p) or_return
+	if p.cells != nil {
+		if error := numbers_take(&value, &exponent); error != nil || p.idle > 0 {
+			return error^ if p.idle == 0 else {}, true
+		}
+	}
 	if value.number == 0 && exponent.number < 0 {
-		return {}, fail(p, .Zero_Division, at)
+		return refuse(p, .Zero_Division, at)
 	}
 	return number_check(p, math.pow(value.number, exponent.number), at)
 }
@@ -187,6 +234,9 @@ power_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 @(private="file")
 value_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 	c := next(p)
+	if p.cells != nil && c != 0 && c != '(' && c != '.' && (c < '0' || c > '9') {
+		return cells_value_read(p, c)
+	}
 	switch c {
 	case 0: return {}, fail(p, .Unfinished, p.at)
 	case '(': return parentheses_read(p)
@@ -196,7 +246,7 @@ value_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 	return {}, fail(p, .Unexpected, p.at)
 }
 
-@(private="file")
+@(private)
 parentheses_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 	at := p.at
 	p.at += 1
@@ -218,7 +268,7 @@ name_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 	}
 	name := p.text[at:p.at]
 	if fmt.equal_fold(name, "ans") {
-		return {p.ans.number, p.ans.bits & mask(p.width)}, true
+		return {number = p.ans.number, bits = p.ans.bits & mask(p.width)}, true
 	}
 	if p.mode == .Standard {
 		switch {
@@ -239,7 +289,7 @@ name_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 }
 
 // What has no result comes back as NaN.
-@(private="file")
+@(private)
 function_apply :: proc "contextless" (function: Function, x: f64) -> f64 {
 	switch function {
 	case .Sin:   return math.sin(x)
@@ -256,16 +306,16 @@ function_apply :: proc "contextless" (function: Function, x: f64) -> f64 {
 	return math.NAN
 }
 
-@(private="file")
+@(private)
 number_check :: proc "contextless" (p: ^Parser, number: f64, at: int) -> (value: Value, ok: bool) {
 	switch {
-	case math.is_nan(number): return {}, fail(p, .Not_Real, at)
-	case math.is_inf(number): return {}, fail(p, .Too_Large, at)
+	case math.is_nan(number): return refuse(p, .Not_Real, at)
+	case math.is_inf(number): return refuse(p, .Too_Large, at)
 	}
 	return {number = number}, true
 }
 
-@(private="file")
+@(private)
 numbers_combine :: proc "contextless" (p: ^Parser, operator: Operator, a, b: f64, at: int) -> (value: Value, ok: bool) {
 	result: f64
 	#partial switch operator {
@@ -274,7 +324,7 @@ numbers_combine :: proc "contextless" (p: ^Parser, operator: Operator, a, b: f64
 	case .Multiply: result = a * b
 	case .Divide, .Remainder:
 		if b == 0 {
-			return {}, fail(p, .Zero_Division, at)
+			return refuse(p, .Zero_Division, at)
 		}
 		result = a / b if operator == .Divide else math.mod(a, b)
 	}
@@ -301,8 +351,7 @@ bits_extend :: proc "contextless" (bits: u64, width: uint, signed: bool) -> u64 
 bits_combine :: proc "contextless" (p: ^Parser, operator: Operator, a, b: u64, at: int) -> (value: Value, ok: bool) {
 	a_negative, b_negative := is_negative(a, p.width, p.signed), is_negative(b, p.width, p.signed)
 	result: u64
-	switch operator {
-	case .None:
+	#partial switch operator {
 	case .Add:      result = a + b
 	case .Subtract: result = a - b
 	case .Multiply: result = a * b
@@ -366,7 +415,7 @@ literal_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 	if p.at == first {
 		return {}, fail(p, .Unfinished if p.at == len(p.text) else .Unexpected, p.at)
 	}
-	return {f64(bits), bits & mask(p.width)}, true
+	return {number = f64(bits), bits = bits & mask(p.width)}, true
 }
 
 // Digits, of which some may be behind a point, and an e with an exponent if digits follow it
@@ -422,6 +471,15 @@ error_text :: proc "contextless" (error: Error) -> string {
 	case .Zero_Division:  return "Division by zero"
 	case .Not_Real:       return "No real number"
 	case .Negative_Shift: return "Shift by less than 0"
+	case .Arguments:      return "Too many arguments, or too few"
+	case .Not_Number:     return "A text is no number"
+	case .Range_Here:     return "Several cells cannot stand here"
+	case .Range_Missing:  return "A range such as A1:A9 has to stand here"
+	case .No_Cell:        return "The cell is not there any more"
+	case .Not_Found:      return "Nothing there is equal to it"
+	case .Not_Date:       return "No such date"
+	case .Exact:          return "It only finds what is equal: FALSE or 0 has to stand here"
+	case .Circle:         return "It needs its own result"
 	}
 	return ""
 }

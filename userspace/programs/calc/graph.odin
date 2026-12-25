@@ -147,8 +147,7 @@ function_set :: proc "contextless" (f: ^Function, typed: string) {
 	f.places[f.count] = u8(len(typed))
 	// Errors that only some x have, such as a division by 0, are gaps.
 	_, error, place := calc.evaluate(string(f.text[:f.count]), {ans = {number = 0.7390851}})
-	switch error {
-	case .None, .Too_Large, .Zero_Division, .Not_Real, .Negative_Shift:
+	#partial switch error { // the others depend on x
 	case .Too_Long, .Too_Deep, .Unfinished, .Unexpected, .Unclosed, .Unknown_Name, .No_Argument, .Fraction:
 		f.error, f.error_at = error, int(f.places[clamp(place, 0, f.count)])
 	}
