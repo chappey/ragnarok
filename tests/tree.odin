@@ -1,0 +1,241 @@
+package tests
+
+import "core:fmt"
+import "core:testing"
+import "lib:html"
+
+/*
+Changes to the tree of a page: random ones are made to a tree and to a plain model of it, which have to stay the same. The
+tables are so small that they get full all the time, and what cannot be done must change nothing.
+*/
+
+Twin :: struct { // a node of the model
+	ref:      html.Ref,
+	name:     string, // or "" for a text
+	text:     string,
+	attrs:    [dynamic][2]string,
+	above:    int, // -1: nowhere
+	below:    [dynamic]int,
+	is_gone:  bool,
+}
+
+Forest :: struct {
+	d:    ^html.Document,
+	all:  [dynamic]Twin,
+}
+
+twin_add :: proc(f: ^Forest, id: html.Id, name, text: string) -> int {
+	append(&f.all, Twin{ref = html.ref_of(f.d, id), name = name, text = text, above = -1})
+	return len(f.all) - 1
+}
+
+twin_within :: proc(f: ^Forest, one, top: int) -> bool {
+	for at := one; at >= 0; at = f.all[at].above {
+		if at == top {
+			return true
+		}
+	}
+	return false
+}
+
+twin_unlink :: proc(f: ^Forest, one: int) {
+	if above := f.all[one].above; above >= 0 {
+		for child, i in f.all[above].below {
+			if child == one {
+				ordered_remove(&f.all[above].below, i)
+				break
+			}
+		}
+	}
+	f.all[one].above = -1
+}
+
+twin_free :: proc(f: ^Forest, one: int) {
+	f.all[one].is_gone = true
+	for child in f.all[one].below {
+		twin_free(f, child)
+	}
+}
+
+// The model of a copy, by the numbers that its nodes got
+twin_copy :: proc(f: ^Forest, from: int, id: html.Id) -> int {
+	old := f.all[from]
+	made := twin_add(f, id, old.name, old.text)
+	for a in old.attrs {
+		append(&f.all[made].attrs, a)
+	}
+	at := f.d.nodes[html.inside(f.d, id)].first
+	for child in old.below {
+		if at == 0 {
+			break // seen by twin_same
+		}
+		copied := twin_copy(f, child, at)
+		f.all[copied].above = made
+		append(&f.all[made].below, copied)
+		at = f.d.nodes[at].next
+	}
+	return made
+}
+
+twin_same :: proc(f: ^Forest, one: int) -> bool {
+	d, w := f.d, &f.all[one]
+	id := html.find(d, w.ref)
+	if w.is_gone {
+		return id == 0
+	}
+	n := &d.nodes[id]
+	if id == 0 || w.name != "" && html.name_of(d, id) != w.name || w.name == "" && html.text_of(d, n.text) != w.text || int(n.attr_count) != len(w.attrs) {
+		return false
+	}
+	for a, i in d.attrs[n.attrs:][:n.attr_count] {
+		if html.text_of(d, a.name) != w.attrs[i][0] || html.text_of(d, a.value) != w.attrs[i][1] {
+			return false
+		}
+	}
+	if up := html.around(d, id); up != (html.find(d, f.all[w.above].ref) if w.above >= 0 else 0) {
+		return false
+	}
+	before := html.Id(0)
+	at := d.nodes[html.inside(d, id)].first
+	for child in w.below {
+		if at == 0 || at != html.find(d, f.all[child].ref) || d.nodes[at].before != before {
+			return false
+		}
+		before, at = at, d.nodes[at].next
+	}
+	return at == 0 && d.nodes[html.inside(d, id)].last == before
+}
+
+@(test)
+html_changes_like_a_model :: proc(t: ^testing.T) {
+	context.allocator = context.temp_allocator
+	names := [?]string{"p", "b", "template", "x-card", "td", "another-name-that-is-long"}
+	keys := [?]string{"id", "class", "data-x", "href"}
+	dots := "...................."
+	dice: Dice
+	failed := 0
+	for round in 0 ..< 60 {
+		f := Forest{d = new(html.Document)}
+		d := f.d
+		d.nodes, d.attrs, d.bytes = make([]html.Node, 90), make([]html.Attr, 60), make([]u8, 1500)
+		html.parse(new(html.Parser), d, transmute([]u8)string("<p>a"))
+		memory := make([]u8, html.compact_bytes(d) + 1)
+		for step in 0 ..< 1200 {
+			alive: [dynamic]int
+			for w, i in f.all {
+				if !w.is_gone {
+					append(&alive, i)
+				}
+			}
+			one := alive[roll(&dice, len(alive))] if len(alive) > 0 else -1
+			id := html.find(d, f.all[one].ref) if one >= 0 else 0
+			text := fmt.aprintf("%d:%s", step, dots[:roll(&dice, 20)])
+			what := roll(&dice, 12) if one >= 0 else 0
+			switch what {
+			case 0, 1:
+				if name := names[roll(&dice, len(names))]; what == 0 {
+					if made := html.element_new(d, name); made != 0 {
+						twin_add(&f, made, name, "")
+					} else {
+						failed += 1
+					}
+				} else if made := html.text_new(d, text, .Text if step % 2 == 0 else .Comment); made != 0 {
+					twin_add(&f, made, "", text)
+				} else {
+					failed += 1
+				}
+			case 2, 3, 4:
+				into := alive[roll(&dice, len(alive))]
+				up := html.find(d, f.all[into].ref)
+				within := twin_within(&f, into, one)
+				testing.expect(t, html.is_within(d, up, id) == within)
+				if within || f.all[into].name == "" {
+					continue
+				}
+				twin_unlink(&f, one)
+				below := &f.all[into].below
+				place := roll(&dice, len(below) + 1)
+				next := html.find(d, f.all[below[place]].ref) if place < len(below) else 0
+				html.link(d, id, html.inside(d, up), next)
+				inject_at(below, place, one)
+				f.all[one].above = into
+			case 5:
+				html.unlink(d, id)
+				twin_unlink(&f, one)
+			case 6:
+				twin_unlink(&f, one)
+				twin_free(&f, one)
+				html.tree_free(d, id)
+			case 7, 8:
+				key := keys[roll(&dice, len(keys))]
+				if f.all[one].name == "" {
+					if html.text_set(d, id, text) {
+						f.all[one].text = text
+					}
+				} else if html.attr_set(d, id, key, text) {
+					found := false
+					for &a in f.all[one].attrs {
+						if a[0] == key {
+							a[1], found = text, true
+						}
+					}
+					if !found {
+						append(&f.all[one].attrs, [2]string{key, text})
+					}
+				} else {
+					failed += 1
+				}
+			case 9:
+				key := keys[roll(&dice, len(keys))]
+				if f.all[one].name != "" && html.attr_remove(d, id, key) {
+					for a, i in f.all[one].attrs {
+						if a[0] == key {
+							ordered_remove(&f.all[one].attrs, i)
+							break
+						}
+					}
+				}
+			case 10:
+				if made := html.clone(d, id, true); made != 0 {
+					twin_copy(&f, one, made)
+				} else {
+					failed += 1
+				}
+			case 11:
+				if step % 2 == 0 {
+					html.places_reuse(d)
+				} else {
+					html.compact(d, memory[step % 2:])
+				}
+			}
+			for _, i in f.all {
+				if !twin_same(&f, i) {
+					testing.expectf(t, false, "round %d, step %d: %d differs after %d", round, step, i, what)
+					return
+				}
+			}
+			if len(f.all) > 400 { // most are gone by then
+				break
+			}
+		}
+	}
+	testing.expect(t, failed > 100)
+	free_all(context.temp_allocator)
+}
+
+// A number that comes back too often would let an old name find a new node.
+@(test)
+html_uses_no_number_twice :: proc(t: ^testing.T) {
+	d := html_read("<p>")
+	first := html.Ref{}
+	for i in 0 ..< 70_000 {
+		id := html.element_new(d, "b")
+		if i == 0 {
+			first = html.ref_of(d, id)
+		} else {
+			testing.expect(t, html.find(d, first) == 0)
+		}
+		html.tree_free(d, id)
+		html.places_reuse(d)
+	}
+}

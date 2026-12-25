@@ -26,12 +26,14 @@ Kind :: enum u8 {
 	Doctype,
 	Instruction, // <?target data>
 	Fragment, // nodes that are not in the page, such as what is in a <template>
+	Free, // none at all. Those that can be used again are in a list through `next`
 }
 
 Node :: struct {
 	kind:        Kind,
 	tag:         Tag,
 	space:       Space,   // it is part of a drawing or a formula
+	shares:      bool, // another node may have the same attributes, so none of them is changed in its place
 	parent, first, last, before, next: Id,
 	using _: struct #raw_union {
 		text:    Span, // of a Text or Comment, or the name of a Doctype or of an element that is Unknown
@@ -39,6 +41,7 @@ Node :: struct {
 	},
 	attrs:       u32, // the first of them. For a Doctype and an Instruction it is what `pair_of` gives
 	attr_count:  u16,
+	serial:      u16, // of what has this number: one more each time that a node is freed
 	user:        u32, // of whoever reads the tree
 }
 
@@ -64,6 +67,8 @@ Document :: struct {
 	quirks:     bool, // https://dom.spec.whatwg.org/#concept-document-quirks
 	cut:        bool, // there was no room for all of it
 	html, head, body: Id,
+	free, dead: Id, // of the lists of what can be used again, now and later
+	packed_used, packed_attrs: int, // how much there was after the last `compact`
 }
 
 ROOT :: Id(1) // the Document itself
@@ -124,49 +129,6 @@ attr :: proc "contextless" (d: ^Document, id: Id, name: string) -> (value: strin
 		}
 	}
 	return
-}
-
-// Sets an attribute without a value, or takes it away: `open` of <details>. False if there is no room.
-attr_flip :: proc "contextless" (d: ^Document, id: Id, name: string) -> bool {
-	n := &d.nodes[id]
-	own := d.attrs[n.attrs:][:n.attr_count]
-	for &a in own {
-		if text_of(d, a.name) == name {
-			a = own[len(own) - 1]
-			n.attr_count -= 1
-			return true
-		}
-	}
-	// One more, so they move to the end together.
-	if d.attr_count + len(own) + 1 > len(d.attrs) || d.used + len(name) > len(d.bytes) {
-		return false
-	}
-	first := d.attr_count
-	copy(d.attrs[first:], own)
-	d.attrs[first + len(own)] = {name = {u32(d.used), u32(len(name))}}
-	copy(d.bytes[d.used:], name)
-	d.used += len(name)
-	d.attr_count += len(own) + 1
-	n.attrs = u32(first)
-	n.attr_count += 1
-	return true
-}
-
-// Gives an attribute another value, or one that was not there. False if there is no room.
-attr_set :: proc "contextless" (d: ^Document, id: Id, name, value: string) -> bool {
-	if _, has := attr(d, id, name); !has {
-		attr_flip(d, id, name) or_return
-	}
-	if d.used + len(value) > len(d.bytes) {
-		return false
-	}
-	for &a in d.attrs[d.nodes[id].attrs:][:d.nodes[id].attr_count] {
-		if text_of(d, a.name) == name {
-			a.value = {u32(d.used), u32(len(value))}
-		}
-	}
-	d.used += copy(d.bytes[d.used:], value)
-	return true
 }
 
 // The next node in the order of the page, within `top`, or 0. `skip`: not the ones in this one.

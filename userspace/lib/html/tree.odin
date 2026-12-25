@@ -56,6 +56,7 @@ parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, charset := Ch
 	d.nodes[0], d.nodes[ROOT] = {}, {}
 	d.quirks, d.cut = false, false
 	d.html, d.head, d.body = 0, 0, 0
+	d.free, d.dead = 0, 0
 	p^ = {}
 	p.d = d
 	names_index(p)
@@ -77,6 +78,7 @@ parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, charset := Ch
 		}
 		for token_do(p) {} // it returns true to have it done again, in another mode
 	}
+	d.packed_used, d.packed_attrs = d.used, d.attr_count
 }
 
 // -- Nodes --
@@ -101,68 +103,10 @@ tag_at :: proc "contextless" (p: ^Parser, place: int) -> Tag {
 	return n.tag if n.space == .None else .Unknown
 }
 
-// A <template> comes with the Fragment for what is in it.
-@(private)
-node_new :: proc "contextless" (d: ^Document, n: Node) -> Id {
-	holds := n.kind == .Element && n.tag == .Template && n.space == .None
-	if d.node_count + int(holds) >= len(d.nodes) {
-		d.cut = true
-		return 0
-	}
-	id := Id(d.node_count)
-	d.nodes[id] = n
-	d.node_count += 1
-	if holds {
-		d.nodes[d.node_count] = {kind = .Fragment, content = id}
-		d.nodes[id].content = Id(d.node_count)
-		d.node_count += 1
-	}
-	return id
-}
-
 // Where something goes that is to be in this node
-@(private)
 inside :: proc "contextless" (d: ^Document, id: Id) -> Id {
 	n := &d.nodes[id]
 	return n.content if n.kind == .Element && n.tag == .Template && n.space == .None else id
-}
-
-@(private)
-unlink :: proc "contextless" (d: ^Document, id: Id) {
-	n := &d.nodes[id]
-	if n.parent == 0 {
-		return
-	}
-	if n.before != 0 {
-		d.nodes[n.before].next = n.next
-	} else {
-		d.nodes[n.parent].first = n.next
-	}
-	if n.next != 0 {
-		d.nodes[n.next].before = n.before
-	} else {
-		d.nodes[n.parent].last = n.before
-	}
-	n.parent, n.before, n.next = 0, 0, 0
-}
-
-// Puts a node in front of another, or behind all others if that is 0.
-@(private)
-link :: proc "contextless" (d: ^Document, id, parent, next: Id) {
-	unlink(d, id)
-	n := &d.nodes[id]
-	n.parent, n.next = parent, next
-	n.before = d.nodes[next].before if next != 0 else d.nodes[parent].last
-	if n.before != 0 {
-		d.nodes[n.before].next = id
-	} else {
-		d.nodes[parent].first = id
-	}
-	if next != 0 {
-		d.nodes[next].before = id
-	} else {
-		d.nodes[parent].last = id
-	}
 }
 
 // #appropriate-place-for-inserting-a-node
@@ -541,15 +485,6 @@ marker_clear :: proc "contextless" (p: ^Parser) {
 	}
 }
 
-// Another element of the same name and attributes, that is nowhere yet.
-@(private)
-clone :: proc "contextless" (p: ^Parser, id: Id) -> Id {
-	n := p.d.nodes[id]
-	made := node_new(p.d, {kind = .Element, tag = n.tag, text = n.text, attrs = n.attrs, attr_count = n.attr_count})
-	p.over |= made == 0
-	return made
-}
-
 // #reconstruct-the-active-formatting-elements
 @(private)
 reconstruct :: proc "contextless" (p: ^Parser) {
@@ -561,8 +496,9 @@ reconstruct :: proc "contextless" (p: ^Parser) {
 		i -= 1
 	}
 	for ; i < p.active_count; i += 1 {
-		made := clone(p, p.active[i])
+		made := clone(p.d, p.active[i])
 		if made == 0 {
+			p.over = true
 			return
 		}
 		if p.open_count == DEPTH_MOST {
@@ -627,8 +563,9 @@ adopt :: proc "contextless" (p: ^Parser, tag: Tag) {
 				open_remove(p, i)
 				continue
 			}
-			made := clone(p, node)
+			made := clone(d, node)
 			if made == 0 {
+				p.over = true
 				return
 			}
 			p.active[place], p.open[i] = made, made
@@ -643,8 +580,9 @@ adopt :: proc "contextless" (p: ^Parser, tag: Tag) {
 		parent, next := place_find(p, ancestor)
 		p.foster = foster
 		link(d, last, parent, next)
-		made := clone(p, formatting)
+		made := clone(d, formatting)
 		if made == 0 {
+			p.over = true
 			return
 		}
 		for d.nodes[furthest].first != 0 {
