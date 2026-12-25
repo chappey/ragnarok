@@ -22,15 +22,15 @@ WPT_JOBS    :: 4 // our choice: the computer is still there for other things
 
 // What is tested, and what these need beside them
 @(rodata)
-WPT_TESTED := []string{"css/CSS2", "css/css-flexbox", "css/css-grid", "html/syntax/parsing"}
+WPT_TESTED := []string{"css/CSS2", "css/css-flexbox", "css/css-grid", "css/css-shadow", "html/syntax/parsing"}
 // The same for `conform dom` (meta/conform_dom.odin)
 @(rodata)
 WPT_SCRIPTED := []string{
-	"css/cssom", "dom", "domparsing", "html/dom", "html/semantics/scripting-1/the-template-element", "html/webappapis/microtask-queuing",
-	"html/webappapis/timers",
+	"css/cssom", "custom-elements", "dom", "domparsing", "html/dom", "html/semantics/scripting-1/the-template-element", "html/webappapis/microtask-queuing",
+	"html/webappapis/timers", "shadow-dom",
 }
-WPT_NEEDED :: "css/CSS2 css/css-flexbox css/css-grid css/cssom css/reference css/support common fonts html/syntax/parsing resources dom domparsing " +
-	"html/dom/elements/global-attributes html/resources html/semantics/scripting-1/the-template-element html/webappapis/microtask-queuing html/webappapis/timers"
+WPT_NEEDED :: "css/CSS2 css/css-flexbox css/css-grid css/css-shadow css/cssom css/reference css/support common fonts html/syntax/parsing resources custom-elements dom domparsing " +
+	"html/dom/elements/global-attributes html/resources html/semantics/scripting-1/the-template-element html/webappapis/microtask-queuing html/webappapis/timers shadow-dom"
 
 Wpt_Status :: enum {
 	None, // no test

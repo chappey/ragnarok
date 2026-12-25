@@ -37,15 +37,15 @@ css/cssom/
 10/10 CSSStyleRule.html
 0/3 CSSStyleSheet-constructable-baseURL.html
 0/1 CSSStyleSheet-constructable-cssRules.html
-0/1 CSSStyleSheet-constructable-disabled-regular-sheet-insertion.html
+1/1 CSSStyleSheet-constructable-disabled-regular-sheet-insertion.html
 1/4 CSSStyleSheet-constructable-disallow-import.tentative.html
-2/4 CSSStyleSheet-constructable-duplicate.html
-1/3 CSSStyleSheet-constructable-invalidation.html
+4/4 CSSStyleSheet-constructable-duplicate.html
+3/3 CSSStyleSheet-constructable-invalidation.html
 0/2 CSSStyleSheet-constructable-replace-cssRules.html
 0/3 CSSStyleSheet-constructable-replace-on-regular-sheet.html
 1/1 CSSStyleSheet-constructable-replace-thenable.html
 5/5 CSSStyleSheet-constructable-replaceSync-detached.html
-0/0 CSSStyleSheet-constructable.html
+18/32 CSSStyleSheet-constructable.html
 1/1 CSSStyleSheet-insertRule-computed.html
 0/2 CSSStyleSheet-modify-after-removal.html
 0/4 CSSStyleSheet-replace-detach-old-rules.html
@@ -66,15 +66,15 @@ css/cssom/
 0/1 MediaList.html
 1/2 MutationObserver-style.html
 13/35 StyleSheet-properties.html
-0/1 StyleSheetList-constructable-shadow-with-style-recalc.html
-0/1 StyleSheetList-constructable-shadow.html
+1/1 StyleSheetList-constructable-shadow-with-style-recalc.html
+1/1 StyleSheetList-constructable-shadow.html
 1/1 StyleSheetList-constructable-with-style-recalc.html
 1/1 StyleSheetList-constructable.html
 0/1 StyleSheetList.html
-10/13 adoptedstylesheets-cascade-order.html
+13/13 adoptedstylesheets-cascade-order.html
 3/3 adoptedstylesheets-modify-array-and-sheet.html
-0/0 adoptedstylesheets-observablearray-removal.html
-0/0 adoptedstylesheets-observablearray.html
+12/12 adoptedstylesheets-observablearray-removal.html
+2/5 adoptedstylesheets-observablearray.html
 0/1 at-namespace.html
 0/3 base-uri.html
 0/3 border-shorthand-serialization.html
@@ -83,7 +83,7 @@ css/cssom/
 0/2 caretPositionFromPoint-svg-text-scaled.html
 0/4 caretPositionFromPoint-textarea.html
 0/1 caretPositionFromPoint-with-transformation.html
-0/7 caretPositionFromPoint.html
+1/7 caretPositionFromPoint.html
 0/1 caretRangeFromPoint-replace-document.tentative.html
 0/2 caretRangeFromPoint-textarea-transform.tentative.html
 0/8 caretRangeFromPoint.tentative.html
@@ -188,8 +188,8 @@ css/cssom/
 1/1 getComputedStyle-root-variables.html
 1/1 getComputedStyle-root.html
 4/5 getComputedStyle-ruby-width-height.html
-0/1 getComputedStyle-shadow-host.html
-0/0 getComputedStyle-shadow-inherit.html
+1/1 getComputedStyle-shadow-host.html
+2/2 getComputedStyle-shadow-inherit.html
 0/1 getComputedStyle-sticky-pos-percent.html
 4/4 getComputedStyle-style-element-updates.html
 2/2 getComputedStyle-visibility-nominal-case.html
@@ -227,7 +227,7 @@ css/cssom/
 2/2 resolved-border-width.html
 0/2 rule-restrictions.html
 14/23 selectorSerialize.html
-0/0 selectorText-modification-restyle-002.html
+2/2 selectorText-modification-restyle-002.html
 4/4 serialization-CSSDeclaration-with-important.html
 1/2 serialize-all-longhands.html
 20/20 serialize-custom-props.html
@@ -240,7 +240,7 @@ css/cssom/
 1/1 set-selector-text-attachment.html
 5/5 setproperty-custom-property-override-important.html
 4/4 setproperty-null-undefined.html
-0/3 shadow-dom-style-sheet.html
+3/3 shadow-dom-style-sheet.html
 7/7 shorthand-serialization.html
 14/20 shorthand-values.html
 14/16 style-attr-stray-braces.tentative.html
@@ -275,6 +275,247 @@ css/cssom/
 0/6 ttwf-cssom-doc-ext-load-tree-order.html
 1/1 ttwf-cssom-document-extension.html
 4/6 variable-names.html
+
+custom-elements/
+4/5 CustomElementRegistry-constructor-and-callbacks-are-held-strongly.html
+2/4 CustomElementRegistry-getName.html
+30/46 CustomElementRegistry.html
+1/4 Document-createElement-customized-builtins.html
+9/36 Document-createElement.html
+1/3 Document-createElementNS-customized-builtins.html
+0/3 Document-createElementNS-prefix-timing.html
+2/4 Document-createElementNS.html
+0/0 ElementInternals-accessibility-values.html
+0/0 ElementInternals-accessibility.html
+0/0 ElementInternals-accessibility.tentative.html
+0/4 HTMLElement-attachInternals.html
+0/2 HTMLElement-constructor-customized-builtins.html
+9/12 HTMLElement-constructor.html
+2/71 adopted-callback.html
+0/1 append-children-to-new-parent-cycle.html
+9/13 attribute-changed-callback.html
+149/444 builtin-coverage.html
+0/1 connected-callback-before-insertion-steps.html
+5/8 connected-callbacks-html-fragment-parsing.html
+1/1 connected-callbacks-template.html
+13/40 connected-callbacks.html
+2/2 createElement-reentrant-construction.window.js
+0/0 cross-realm-callback-report-exception.html
+0/6 custom-element-reaction-queue.html
+0/5 customized-built-in-constructor-exceptions.html
+13/40 disconnected-callbacks.html
+0/7 element-internals-aria-element-reflection-shadow-including-root.tentative.html
+6/18 element-internals-behaviors.tentative.html
+0/7 element-internals-shadowroot.html
+0/8 enqueue-custom-element-callback-reactions-inside-another-callback.html
+
+custom-elements/form-associated/
+0/1 ElementInternals-NotSupportedError.html
+0/0 ElementInternals-form.html
+0/3 ElementInternals-labels.html
+0/0 ElementInternals-setFormValue-nullish-value.html
+0/55 ElementInternals-setFormValue.html
+0/2 ElementInternals-setValidity-normalize-newlines.html
+0/3 ElementInternals-submit-behavior-default-invalidation.tentative.html
+0/0 ElementInternals-submit-behavior-dialog.tentative.html
+0/1 ElementInternals-target-element-is-held-strongly.html
+0/14 ElementInternals-validation.html
+0/0 disabled-delegatesFocus.html
+0/1 fieldset-elements-after-upgrade.html
+0/1 fieldset-elements-during-construction.html
+0/1 fieldset-elements.html
+0/1 focusability.html
+0/3 form-associated-callback-form-attribute-removal.html
+0/3 form-associated-callback-order-move.html
+0/6 form-associated-callback-order.html
+0/0 form-associated-callback.html
+1/10 form-disabled-callback.html
+0/6 form-disabled-legend.html
+0/3 form-elements-namedItem.html
+0/3 form-reset-callback.html
+0/6 form-upgrade-reactions.html
+0/5 upgrade-pseudo-class-invalidation.html
+
+custom-elements/
+3/3 historical.html
+
+custom-elements/htmlconstructor/
+0/10 newtarget-customized-builtins.html
+0/10 newtarget.html
+
+custom-elements/
+4/5 microtasks-and-constructors.html
+0/4 overwritten-customElements-global.html
+
+custom-elements/parser/
+1/2 parser-constructs-custom-element-in-document-write.html
+0/1 parser-constructs-custom-element-synchronously.html
+2/2 parser-constructs-custom-elements-with-is.html
+2/2 parser-constructs-custom-elements.html
+1/1 parser-custom-element-in-foreign-content.html
+0/4 parser-fallsback-to-unknown-element.html
+1/3 parser-sets-attributes-after-autonomous-constructor.html
+0/9 parser-sets-attributes-after-built-in-constructor.html
+0/7 parser-sets-attributes-after-built-in-html-script-constructor.html
+2/5 parser-sets-attributes-and-children.html
+0/0 parser-uses-constructed-element.html
+0/1 parser-uses-registry-of-owner-document.html
+1/3 serializing-html-fragments-customized-builtins.html
+
+custom-elements/
+0/2 perform-microtask-checkpoint-before-construction.html
+0/0 pseudo-class-defined-customized-builtins.html
+1/1 pseudo-class-defined.html
+0/2 range-and-constructors.html
+0/1 reaction-enqueued-after-nested-reactions-customized-builtins.html
+0/1 reaction-order-with-nested-reactions.html
+3/3 reaction-timing.html
+
+custom-elements/reactions/
+0/3 Animation.html
+0/16 AriaMixin-element-attributes.html
+0/80 AriaMixin-string-attributes.html
+0/8 AriaMixin-string-attributes.tentative.html
+2/2 Attr.html
+20/30 CSSStyleDeclaration.html
+4/7 ChildNode.html
+4/8 DOMStringMap.html
+19/19 DOMTokenList.html
+0/12 Document.html
+41/47 Element.html
+0/2 ElementContentEditable.html
+0/1 HTMLAnchorElement.html
+13/22 HTMLElement.html
+0/2 HTMLOptionElement.html
+0/6 HTMLOptionsCollection.html
+0/2 HTMLOutputElement.html
+0/7 HTMLSelectElement.html
+0/10 HTMLTableElement.html
+0/1 HTMLTableRowElement.html
+0/2 HTMLTableSectionElement.html
+0/1 HTMLTitleElement.html
+6/14 NamedNodeMap.html
+11/14 Node.html
+2/4 ParentNode.html
+0/10 Range.html
+0/1 Selection.html
+0/3 ShadowRoot.html
+
+custom-elements/reactions/customized-builtins/
+0/16 HTMLAreaElement.html
+0/4 HTMLBaseElement.html
+0/20 HTMLButtonElement.html
+0/4 HTMLCanvasElement.html
+0/2 HTMLDataElement.html
+0/2 HTMLDetailsElement.html
+0/8 HTMLEmbedElement.html
+0/4 HTMLFieldSetElement.html
+0/22 HTMLImageElement.html
+1/1 HTMLInputElement.html
+0/6 HTMLLIElement.html
+0/2 HTMLLabelElement.html
+0/2 HTMLMapElement.html
+0/28 HTMLMediaElement.html
+0/6 HTMLMetaElement.html
+0/12 HTMLMeterElement.html
+0/8 HTMLModElement.html
+0/6 HTMLOListElement.html
+0/4 HTMLOptGroupElement.html
+0/4 HTMLParamElement.html
+0/4 HTMLProgressElement.html
+0/4 HTMLQuoteElement.html
+0/2 HTMLSlotElement.html
+0/10 HTMLSourceElement.html
+0/2 HTMLStyleElement.html
+0/16 HTMLTableCellElement.html
+0/2 HTMLTableColElement.html
+0/2 HTMLTimeElement.html
+
+custom-elements/reactions/
+0/1 with-exceptions.html
+
+custom-elements/registries/
+0/3 Construct.html
+0/3 CustomElementRegistry-define.html
+0/13 CustomElementRegistry-initialize.html
+0/2 CustomElementRegistry-multi-register.html
+0/0 CustomElementRegistry-upgrade.html
+0/0 Document-createElement.html
+0/0 Document-createElementNS.html
+0/4 Document-customElementRegistry.html
+0/15 Document-importNode-cross-document.window.js
+0/4 Document-importNode-explicit-registry.window.js
+0/0 Document-importNode.html
+0/7 Element-attachShadow-disabled-shadow.window.js
+0/3 Element-customElementRegistry-exceptions.html
+0/11 Element-customElementRegistry.html
+0/12 Element-innerHTML.html
+0/2 Node-cloneNode.html
+0/13 ShadowRoot-init-customElementRegistry.html
+0/3 ShadowRoot-init-declarative.html
+0/4 ShadowRoot-innerHTML.html
+0/5 adoption-before-upgrade.window.js
+0/17 adoption-global-registry.window.js
+0/14 adoption-inherited-scoped-registry.window.js
+0/3 adoption-null-registry-element.window.js
+0/7 adoption-null-registry-shadow-root.window.js
+0/36 adoption.window.js
+0/2 constructor-direct-call-fallback-registry.window.js
+0/3 constructor-from-another-window.window.js
+0/4 constructor-reentry-createElement.window.js
+0/4 constructor-reentry-with-different-definition.html
+0/0 define-customized-builtins.html
+0/0 define.html
+0/2 element-mutation-null-registry-removal.html
+0/15 element-mutation.html
+0/16 global-registry-access-timing.window.js
+0/5 global.window.js
+0/4 initial-about-blank.window.js
+0/3 parser-scoped-registry-will-execute-script.html
+0/4 per-document.html
+0/3 pseudo-class-defined.window.js
+0/19 scoped-custom-element-registry-customelementregistry-attribute-keep-null.html
+0/23 scoped-custom-element-registry-customelementregistry-attribute.html
+4/25 scoped-custom-element-registry-serialization.html
+0/26 scoped-custom-element-registry-xml-serialization.html
+0/17 scoped-registry-append.html
+1/14 scoped-registry-define-upgrade-criteria.html
+0/7 scoped-registry-define-upgrade-order.html
+0/0 scoped-registry-effective-global-registry.html
+0/7 scoped-registry-foreign-elements.window.js
+0/12 scoped-registry-initialize-upgrades.html
+0/0 scoped-registry-initialize.html
+0/7 scoped-registry-registry-define-get-etc.html
+1/10 template.window.js
+4/5 upgrade.html
+2371/2371 valid-custom-element-names.html
+
+custom-elements/
+1/2 shadow-descendant-lifecycle-order.html
+
+custom-elements/state/
+0/4 ElementInternals-states.html
+0/0 custom-state-set-strong-ref.html
+0/6 state-css-selector-invalidation.html
+0/0 state-css-selector-nth-of.html
+0/0 state-css-selector-shadow-dom.html
+0/0 state-css-selector.html
+2/8 state-pseudo-class.html
+
+custom-elements/
+0/11 throw-on-dynamic-markup-insertion-counter-construct.html
+0/24 throw-on-dynamic-markup-insertion-counter-cross-document.html
+0/11 throw-on-dynamic-markup-insertion-counter-reactions.html
+9/28 upgrading.html
+
+custom-elements/upgrading/
+0/2 Document-importNode-customized-builtins.html
+0/2 Document-importNode.html
+0/1 Node-cloneNode-customized-builtins.html
+8/13 Node-cloneNode.html
+0/4 upgrade-custom-element-error-event.html
+0/5 upgrading-enqueue-reactions.html
+6/6 upgrading-parser-created-element.html
 
 dom/abort/
 2/2 AbortSignal.any.js
@@ -323,7 +564,7 @@ dom/events/
 2/2 Event-dispatch-detached-click.html
 4/12 Event-dispatch-detached-input-and-change.html
 1/1 Event-dispatch-handlers-changed.html
-0/1 Event-dispatch-listener-order.window.js
+1/1 Event-dispatch-listener-order.window.js
 1/1 Event-dispatch-multiple-cancelBubble.html
 1/1 Event-dispatch-multiple-stopPropagation.html
 1/1 Event-dispatch-omitted-capture.html
@@ -374,7 +615,7 @@ dom/events/
 0/1 event-global-is-still-set-when-reporting-exception-onerror.html
 2/2 event-global-replaceable.html
 1/1 event-global-set-before-handleEvent-lookup.window.js
-4/8 event-global.html
+5/8 event-global.html
 2/2 event-handler-attribute-replace-preserves-passive.html
 0/5 event-listener-not-fully-active-adopted-node.html
 0/4 event-listener-not-fully-active-callback.html
@@ -393,7 +634,7 @@ dom/events/
 1/2 passive-by-default-non-node.html
 100/100 passive-by-default.html
 0/1 preventDefault-during-activation-behavior.html
-0/0 relatedTarget.window.js
+1/6 relatedTarget.window.js
 2/2 remove-all-listeners.html
 
 dom/events/scrolling/
@@ -409,7 +650,7 @@ dom/events/scrolling/
 0/1 scrollend-with-snap-on-fractional-offset.html
 
 dom/events/
-0/0 shadow-relatedTarget.html
+0/2 shadow-relatedTarget.html
 0/13 webkit-animation-end-event.html
 0/13 webkit-animation-iteration-event.html
 0/13 webkit-animation-start-event.html
@@ -452,7 +693,7 @@ dom/nodes/
 13/13 DOMImplementation-createHTMLDocument.html
 137/137 DOMImplementation-hasFeature.html
 0/1 Document-URL.html
-2/7 Document-adoptNode-DocumentFragment-with-host.window.js
+3/7 Document-adoptNode-DocumentFragment-with-host.window.js
 2/7 Document-adoptNode.html
 0/2 Document-base-url-not-live.window.js
 0/315 Document-characterSet-normalization-1.html
@@ -501,7 +742,7 @@ dom/nodes/
 1/2 Document-implementation.html
 1/7 Document-importNode.html
 2/2 DocumentFragment-constructor.html
-5/6 DocumentFragment-getElementById.html
+6/6 DocumentFragment-getElementById.html
 1/1 DocumentFragment-querySelectorAll-after-modification.html
 1/1 DocumentType-literal.html
 4/4 DocumentType-remove.html
@@ -574,7 +815,7 @@ dom/nodes/
 8/8 Node-constants.html
 0/0 Node-contains.html
 39/40 Node-insertBefore.html
-0/2 Node-isConnected-shadow-dom.html
+2/2 Node-isConnected-shadow-dom.html
 1/2 Node-isConnected.html
 7/9 Node-isEqualNode.html
 8/9 Node-isSameNode.html
@@ -632,7 +873,7 @@ dom/nodes/
 1/1 ParentNode-querySelector-parent-context.html
 1/1 ParentNode-querySelector-scope-in-not.html
 4/4 ParentNode-querySelector-scope.html
-0/1 ParentNode-querySelector-shadowroot-nth-child.html
+1/1 ParentNode-querySelector-shadowroot-nth-child.html
 1/1 ParentNode-querySelector-svg-not-root.html
 6/6 ParentNode-querySelector-tag-case.html
 0/3 ParentNode-querySelector-xml-capitalization.window.js
@@ -653,7 +894,7 @@ dom/nodes/
 15/16 Text-constructor.html
 6/6 Text-splitText.html
 1/1 Text-wholeText.html
-1/6 adoption.window.js
+2/6 adoption.window.js
 0/5 append-on-Document.html
 0/0 attach-shadow-realm-after-adoption.html
 2/3 attr-identity-preserved-across-gc.html
@@ -773,12 +1014,12 @@ dom/nodes/moveBefore/
 0/1 moveBefore-old-parent-removed-recalc.html
 0/3 moveBefore-optgroup.html
 0/1 moveBefore-option-recalc-style.html
-0/3 moveBefore-parent-slot-changed-detach.html
+3/3 moveBefore-parent-slot-changed-detach.html
 0/9 moveBefore-radio-groups.html
 0/1 moveBefore-scroll-marker.html
 0/2 moveBefore-scroll-offset-preserve.html
 0/1 moveBefore-selector-matching.html
-0/0 moveBefore-shadow-boundary-id-change.html
+0/2 moveBefore-shadow-boundary-id-change.html
 0/4 moveBefore-shadow-host-id-map.html
 0/1 moveBefore-shadow-inside.html
 0/5 moveBefore-shadow-root.html
@@ -810,7 +1051,7 @@ dom/nodes/
 0/5 node-realm-preserved-across-adoption.html
 0/4 node-realm-preserved-across-frameless-adoption.html
 0/2 node-realm-preserved-across-gc.html
-0/1 post-connection-steps-shadow-tree.html
+1/1 post-connection-steps-shadow-tree.html
 0/5 prepend-on-Document.html
 0/136 processing-instruction-attributes-clone-and-range.html
 0/21 processing-instruction-attributes-greater-than.html
@@ -823,7 +1064,7 @@ dom/nodes/
 0/1 remove-and-adopt-thcrash.html
 1/1 remove-next-sibling-during-replace-with.html
 0/6 remove-unscopable.html
-4/5 rootNode.html
+5/5 rootNode.html
 3/3 svg-template-querySelector.html
 
 dom/observable/tentative/crashtests/
@@ -1002,11 +1243,11 @@ domparsing/
 5/5 outerhtml-02.html
 3/4 outerhtml-03.html
 4/7 parsed-document-origin.window.js
-0/91 positional-html-into-script-safe.html
+1/91 positional-html-into-script-safe.html
 0/0 positional-methods-with-parser-options.html
 0/0 positional-methods-with-trusted-types-no-createParserOptions.html
 0/0 positional-methods-with-trusted-types.html
-6/480 positional-methods.html
+7/480 positional-methods.html
 0/6 positional-template-child.html
 0/14 stream-append-html-unsafe.html
 0/17 stream-append-html.html
@@ -1051,7 +1292,7 @@ domparsing/
 0/49 stream-tokenizer-context.html
 4/4 style_attribute_html.html
 2/2 svg-template.html
-1/4 unclosed-script-already-started.html
+2/4 unclosed-script-already-started.html
 0/0 unsafe-and-trusted-types-external-scripts-async.html
 0/2 xml-parse-serialize-roundtrip.html
 0/1 xmldomparser.html
@@ -1088,7 +1329,7 @@ html/dom/elements/global-attributes/
 5/5 id-name-specialcase.html
 1/1 id-name.html
 0/1 lang-attribute-document-element-replacement.html
-0/6 lang-attribute-shadow.window.js
+4/6 lang-attribute-shadow.window.js
 0/1 lang-attribute.window.js
 1/1 mapped-attribute-adopt-001.html
 1/1 the-lang-attribute-001.html
@@ -1181,7 +1422,7 @@ html/semantics/scripting-1/the-template-element/template-for/
 0/8 template-for-body-scope.html
 0/1 template-for-case-sensitive-dom-inserted.html
 0/1 template-for-case-sensitive.html
-0/3 template-for-complexity.html
+1/3 template-for-complexity.html
 0/17 template-for-cross-document-dynamic-markup-insertion.html
 0/5 template-for-cross-document-pagehide-parser-document.html
 0/6 template-for-duplicate-scope-and-mutations.html
@@ -1231,10 +1472,10 @@ html/semantics/scripting-1/the-template-element/template-for/
 0/1 template-for-shadow-nested.html
 0/2 template-for-shadow-root.html
 0/1 template-for-shadow.html
-0/8 template-for-shadowrootmode-not-attached.html
+1/8 template-for-shadowrootmode-not-attached.html
 0/1 template-for-style-in-head.html
 0/1 template-for-style.html
-0/1 template-for-superseded-by-shadowrootmode.html
+1/1 template-for-superseded-by-shadowrootmode.html
 0/1 template-for-supersedes-invalid-shadowrootmode.html
 0/1 template-for-title.html
 0/10 template-for-unclosed-content.html
@@ -1264,3 +1505,251 @@ html/webappapis/timers/
 1/1 type-long-setinterval.any.js
 1/1 type-long-settimeout.any.js
 1/1 zero-settimeout.any.js
+
+shadow-dom/
+0/1 Document-caretPositionFromPoint-input-type-change.tentative.html
+1/14 Document-caretPositionFromPoint.tentative.html
+2/2 Document-prototype-adoptNode.html
+3/8 Document-prototype-currentScript.html
+2/2 Document-prototype-importNode.html
+6/41 DocumentOrShadowRoot-prototype-elementFromPoint.html
+4/6 Element-interface-attachShadow-custom-element.html
+6/6 Element-interface-attachShadow.html
+3/3 Element-interface-shadowRoot-attribute.html
+16/16 Extensions-to-Event-Interface.html
+18/18 HTMLSlotElement-interface.html
+1/4 HighlightRegistry-highlightsFromPoint.html
+0/3 MouseEvent-prototype-offsetX-offsetY.html
+4/4 Node-prototype-cloneNode.html
+0/1 Range-prototype-insertNode.html
+10/12 ShadowRoot-interface.html
+4/4 Slottable-mixin.html
+1/1 assign-slottables-after-removing-shadow-tree-from-document.html
+114/304 attach-shadow-non-html-namespace.html
+0/1 build-deep-detached-shadow-then-append-text.html
+5/5 capturing-and-bubbling-event-listeners-across-shadow-trees.html
+
+shadow-dom/declarative/
+0/1 declarative-after-attachshadow.html
+1/1 declarative-parser-interaction.html
+654/654 declarative-shadow-dom-attachment.html
+0/0 declarative-shadow-dom-available-to-element-internals.html
+10/22 declarative-shadow-dom-basic.html
+109/120 declarative-shadow-dom-opt-in.html
+1/1 declarative-shadow-dom-repeats-2.html
+0/2 declarative-shadow-dom-repeats-slot-assignment.html
+2/3 declarative-shadow-dom-repeats.html
+0/2 declarative-shadow-dom-serialization.html
+0/3 declarative-shadow-dom-slot-assignment-serialization.html
+3/8 declarative-shadow-dom-slot-assignment.html
+0/1 declarative-shadow-dom-write-to-iframe.html
+0/1 declarative-with-disabled-shadow.html
+0/0 gethtml-ordering.html
+380/6908 gethtml.html
+0/1 innerhtml-before-closing-tag.html
+0/0 innerhtml-on-ordinary-template.html
+2/3 move-template-before-closing-tag.html
+1/2 script-access.html
+
+shadow-dom/declarative/tentative/shadowrootadoptedstylesheets/
+0/1 shadowrootadoptedstylesheets-async-fetch-disconnect-iframe.html
+0/1 shadowrootadoptedstylesheets-async-fetch-disconnect.html
+0/1 shadowrootadoptedstylesheets-async-fetch-duplicate-bare-specifier.html
+0/1 shadowrootadoptedstylesheets-async-fetch-duplicate-importmap.html
+0/1 shadowrootadoptedstylesheets-async-fetch-duplicate.html
+0/1 shadowrootadoptedstylesheets-async-fetch-failure.html
+0/1 shadowrootadoptedstylesheets-async-fetch-mutation-clear.html
+0/1 shadowrootadoptedstylesheets-async-fetch-mutation-insertrule.html
+0/1 shadowrootadoptedstylesheets-async-fetch-mutation-reinsert-same.html
+0/1 shadowrootadoptedstylesheets-async-fetch-mutation-reinsert-swap.html
+0/1 shadowrootadoptedstylesheets-async-fetch-mutation-remove-middle.html
+0/1 shadowrootadoptedstylesheets-async-fetch-mutation-replacesync.html
+0/1 shadowrootadoptedstylesheets-async-fetch-ordering.html
+0/1 shadowrootadoptedstylesheets-async-fetch-shared.html
+0/1 shadowrootadoptedstylesheets-async-fetch.html
+0/2 shadowrootadoptedstylesheets-basic.html
+0/1 shadowrootadoptedstylesheets-clonenode-async-fetch.html
+0/13 shadowrootadoptedstylesheets-clonenode.html
+0/0 shadowrootadoptedstylesheets-fetched-module.html
+1/2 shadowrootadoptedstylesheets-idl-absent-and-empty.html
+0/1 shadowrootadoptedstylesheets-idl-feature-detection.html
+0/2 shadowrootadoptedstylesheets-idl-reflection.html
+1/2 shadowrootadoptedstylesheets-invalid-specifier.html
+0/1 shadowrootadoptedstylesheets-modulepreload-async.html
+0/1 shadowrootadoptedstylesheets-modulepreload-basic.html
+0/2 shadowrootadoptedstylesheets-modulepreload-failure.html
+0/1 shadowrootadoptedstylesheets-modulepreload-identity.html
+0/1 shadowrootadoptedstylesheets-modulepreload-nested.html
+0/1 shadowrootadoptedstylesheets-modulepreload-ordering.html
+0/1 shadowrootadoptedstylesheets-modulepreload-shared.html
+0/2 shadowrootadoptedstylesheets-multiple.html
+0/1 shadowrootadoptedstylesheets-nested-async.html
+0/1 shadowrootadoptedstylesheets-nested-sync.html
+0/1 shadowrootadoptedstylesheets-placeholder-identity.html
+0/0 shadowrootadoptedstylesheets-same-document.html
+1/4 shadowrootadoptedstylesheets-serialization.html
+0/2 shadowrootadoptedstylesheets-svg-use.html
+
+shadow-dom/
+0/2 event-composed-path-after-dom-mutation.html
+13/13 event-composed-path-with-related-target.html
+11/11 event-composed-path.html
+9/9 event-composed.html
+1/1 event-dispatch-order.tentative.html
+12/12 event-inside-shadow-tree.html
+20/20 event-inside-slotted-node.html
+3/3 event-post-dispatch-listenerless.html
+5/5 event-post-dispatch-no-listeners.html
+14/16 event-post-dispatch.html
+0/8 event-target-during-activation-behavior.html
+18/18 event-with-related-target.html
+
+shadow-dom/focus-navigation/tentative/
+0/1 focus-scroller-layout-update.html
+
+shadow-dom/
+0/1 focus-within-shadow.html
+
+shadow-dom/focus/
+3/3 ShadowRoot-delegatesFocus.html
+0/1 delegatesFocus-tabindex-change.html
+0/1 focus-preserved-on-slot-reorder.html
+0/20 focus-pseudo-matches-on-shadow-host.html
+0/12 focus-selector-delegatesFocus.html
+0/2 focus-shadowhost-display-none.html
+
+shadow-dom/
+3/3 form-control-form-attribute.html
+1/1 getElementById-dynamic-001.html
+1/1 getElementById-dynamic-002.html
+5/5 historical.html
+1/2 imperative-slot-api-cross-shadow-root.html
+0/1 imperative-slot-api-disconnected.html
+3/13 imperative-slot-api-slotchange.html
+0/16 imperative-slot-api.html
+2/2 imperative-slot-fallback-clear.html
+2/2 imperative-slot-initial-fallback.html
+2/4 imperative-slot-removed-slot-focused-host-removal.html
+0/1 imperative-slot-reorder-after-removal.html
+0/2 input-element-list.html
+0/1 input-type-radio.html
+1/1 inserting-fragment-under-shadow-host.html
+
+shadow-dom/leaktests/
+4/5 get-elements.html
+7/9 html-collection.html
+0/1 window-frames.html
+
+shadow-dom/
+0/1 manual-slot-assignment-with-details.html
+16/22 offsetParent-across-shadow-boundaries.html
+3/3 offsetTop-offsetLeft-across-shadow-boundaries.html
+
+shadow-dom/reference-target/tentative/
+0/12 event-path.html
+0/4 gethtml-serialization.html
+0/18 label-descendant-dynamic-updates.html
+0/3 label-lifetime.html
+0/5 shadowrootreferencetarget-idl-reflection.html
+
+shadow-dom/
+0/6 retarget-cross-document-shadow-root.html
+0/1 scroll-restore-shadow.html
+4/10 scroll-to-the-fragment-in-shadow-tree.html
+4/6 shadow-root-clonable.html
+1/1 slot-assignment-node-moved-by-script-during-insertion.html
+1/3 slot-moved-across-documents-style-recalc.html
+1/1 slot-reconciliation-at-node-removal.html
+1/1 slotchange-customelements.html
+32/32 slotchange-event.html
+14/17 slotchange.html
+2/2 slots-fallback-in-document.html
+13/13 slots-fallback.html
+1/1 slots-outside-shadow-dom.html
+26/26 slots.html
+
+shadow-dom/untriaged/elements-and-dom-objects/extensions-to-element-interface/attributes/
+1/1 test-006.html
+
+shadow-dom/untriaged/elements-and-dom-objects/extensions-to-element-interface/methods/
+1/1 test-001.html
+0/1 test-002.html
+
+shadow-dom/untriaged/elements-and-dom-objects/shadowroot-object/shadowroot-attributes/
+0/3 activeElement-confirm-return-null.html
+0/1 test-007.html
+0/1 test-009.html
+0/2 test-010.html
+0/2 test-011.html
+0/1 test-012.html
+0/1 test-013.html
+
+shadow-dom/untriaged/elements-and-dom-objects/shadowroot-object/shadowroot-methods/
+2/2 test-001.html
+0/1 test-004.html
+2/2 test-006.html
+2/2 test-007.html
+0/1 test-010.html
+
+shadow-dom/untriaged/events/event-dispatch/
+0/1 test-002.html
+0/1 test-003.html
+
+shadow-dom/untriaged/events/event-retargeting/
+0/2 test-001.html
+0/1 test-003.html
+
+shadow-dom/untriaged/events/retargeting-focus-events/
+0/6 test-001.html
+0/1 test-002.html
+0/1 test-003.html
+
+shadow-dom/untriaged/events/retargeting-relatedtarget/
+0/1 test-001.html
+0/1 test-002.html
+0/1 test-003.html
+
+shadow-dom/untriaged/events/
+0/1 test-001.html
+
+shadow-dom/untriaged/html-elements-in-shadow-trees/html-forms/
+2/2 test-001.html
+3/3 test-002.html
+0/1 test-003.html
+
+shadow-dom/untriaged/html-elements-in-shadow-trees/inert-html-elements/
+0/1 test-001.html
+0/1 test-002.html
+
+shadow-dom/untriaged/shadow-trees/upper-boundary-encapsulation/
+1/14 dom-tree-accessors-001.html
+3/3 dom-tree-accessors-002.html
+0/6 ownerdocument-001.html
+0/18 ownerdocument-002.html
+2/2 selectors-api-001.html
+2/2 selectors-api-002.html
+4/4 shadow-root-001.html
+1/2 test-005.html
+1/2 test-007.html
+14/14 test-009.html
+0/1 test-011.html
+1/1 window-named-properties-001.html
+8/8 window-named-properties-002.html
+111/111 window-named-properties-003.html
+
+shadow-dom/untriaged/styles/
+0/2 test-001.html
+0/3 test-003.html
+0/1 test-005.html
+0/1 test-008.html
+
+shadow-dom/untriaged/user-interaction/active-element/
+0/1 test-001.html
+0/1 test-002.html
+
+shadow-dom/untriaged/user-interaction/editing/
+0/3 inheritance-of-content-editable-001.html
+
+shadow-dom/untriaged/user-interaction/ranges-and-selections/
+0/2 test-001.html
+0/2 test-002.html

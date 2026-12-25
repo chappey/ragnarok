@@ -1,11 +1,11 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 8698
-fail 1844
-blank 29
+pass 8717
+fail 1861
+blank 30
 crash 0
 hang 0
-skip 1955
+skip 2134
 
 css/CSS2/abspos/
 fail abspos-containing-block-initial-004a.xht
@@ -2064,6 +2064,30 @@ fail subgrid-no-items-on-edges-002.html
 fail subgrid-stretch.html
 fail writing-directions-001.html
 fail writing-directions-003.html
+
+css/css-shadow/
+fail has-slotted-001.html
+fail has-slotted-003.html
+fail has-slotted-flattened-001.html
+fail has-slotted-flattened-003.html
+fail has-slotted-functional-001.tentative.html
+fail has-slotted-functional-004.tentative.html
+fail has-slotted-functional-006.tentative.html
+fail has-slotted-functional-007.tentative.html
+fail has-slotted-functional-flattened-001.tentative.html
+fail has-slotted-functional-flattened-004.tentative.html
+fail has-slotted-functional-flattened-006.tentative.html
+fail host-has-internal-001.html
+fail host-has-internal-002.html
+fail host-has-internal-003.html
+fail host-has-internal-004.html
+blank host-in-document-descendant.html
+
+css/css-shadow/part/
+fail exportparts-layered.html
+
+css/css-shadow/
+fail scoped-reference-animation-001.html
 
 html/syntax/parsing/resources/
 fail plain-text-unsafe.dat#19
