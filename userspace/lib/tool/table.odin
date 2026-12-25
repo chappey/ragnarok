@@ -788,7 +788,7 @@ apps := [?]App {
 	},
 	{
 		name     = "clock",
-		about    = "world clocks, a stopwatch and a timer",
+		about    = "world clocks, alarms, a stopwatch and timers",
 		category = .Utilities,
 		grants   = {.Audio, .Clipboard},
 		alone    = true,

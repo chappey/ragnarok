@@ -1,9 +1,10 @@
 /*
-World clocks, a stopwatch and timers. Services 44
+World clocks, alarms, a stopwatch and timers. Services 44
 
   clock.odin   the loop, the keys, and when to wake
   view.odin    the window, the stopwatch, and the timers
   world.odin   the time here and in the cities, and which ones
+  alarms.odin  the alarms, and what is kept of the timers once the window is closed
   timers.odin  how the stopwatch and the timers count
   face.odin    a face with hands
   digits.odin  digits of any size
@@ -19,6 +20,7 @@ import "lib:ui"
 
 Tab :: enum {
 	World,
+	Alarm,
 	Stopwatch,
 	Timer,
 }
@@ -27,9 +29,10 @@ Tab :: enum {
 Action :: enum {
 	None,
 	World,
+	Alarm,
 	Stopwatch,
 	Timer,
-	Toggle, // start or pause, whichever of the two is on show
+	Toggle, // start or pause, whichever of the two is on show, or an alarm on or off
 	Lap,
 	Reset,
 	Preset_1,
@@ -55,6 +58,8 @@ Typing :: enum {
 	None,
 	New,
 	Change,
+	New_Alarm,
+	Change_Alarm,
 }
 
 PICTURE_US :: u64(1_000_000 / 30) // our choice: of a stopwatch that runs
@@ -86,7 +91,9 @@ g_now_us: u64 // the time that the last picture shows
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
+	app.g_closes = .Later
 	app.open(start, "clock")
+	alarms_open()
 	for name in CITIES_AT_FIRST {
 		if at, ok := time.city_find(name); ok {
 			g_shown[at] = true
@@ -114,6 +121,10 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				stale = true
 			}
 		}
+		if app.g_closes == .Wished {
+			leave()
+		}
+		stale |= alarms_look()
 		rang := rings_any()
 		for &t, i in timers_now() {
 			if timer_look(&t, ipc.now_us()) {
@@ -135,7 +146,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 // When the picture will be another one by itself, or the timer is over. 0: never
 next_us :: proc "contextless" () -> (next: u64) {
 	switch g_tab {
-	case .World: next = (g_now_us / SECOND + 1) * SECOND // all clocks change with this one, see ipc.now_unix
+	case .World, .Alarm: next = (g_now_us / SECOND + 1) * SECOND // all clocks change with this one, see ipc.now_unix
 	case .Stopwatch:
 		if g_stopwatch.runs {
 			next = g_now_us + PICTURE_US
@@ -246,7 +257,7 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 		case 'l', keys.RIGHT:        act(.Seconds_More)
 		case 'h', keys.LEFT:         act(.Seconds_Less)
 		}
-	} else if g_tab != .Timer && ui.list_key(&g_laps if g_tab == .Stopwatch else &g_cities, key) {
+	} else if ui.list_key(&g_laps if g_tab == .Stopwatch else &g_alarm_list if g_tab == .Alarm else &g_cities, key) {
 		return
 	}
 	if repeats {
@@ -255,6 +266,7 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 	switch key {
 	case keys.TAB:              act(Action(int(Action.World) + (int(g_tab) + (len(Tab) - 1 if app.shift_held() else 1)) % len(Tab)))
 	case 'w':              act(.World)
+	case 'a':              act(.Alarm)
 	case 's':              act(.Stopwatch)
 	case 't':              act(.Timer)
 	case ' ', keys.ENTER:  act(.Toggle)
@@ -268,7 +280,14 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 		if g_tab == .World {
 			act(.Cities)
 		}
-	case 'q', keys.ESCAPE: ipc.exit()
+	case 'q', keys.ESCAPE: leave()
+	}
+	if g_tab == .Alarm {
+		switch key {
+		case 'n':              act(.New)
+		case 'e':              act(.Change)
+		case 'd', keys.DELETE: act(.Delete)
+		}
 	}
 	if g_tab == .Timer {
 		switch key {
@@ -287,10 +306,12 @@ act :: proc "contextless" (action: Action) {
 	switch action {
 	case .None:
 	case .World:     g_tab = .World
+	case .Alarm:     g_tab = .Alarm
 	case .Stopwatch: g_tab = .Stopwatch
 	case .Timer:     g_tab = .Timer
 	case .Toggle:
 		#partial switch g_tab {
+		case .Alarm:     alarm_toggle()
 		case .Stopwatch: stopwatch_toggle(&g_stopwatch, now)
 		case .Timer:
 			if t.pomodoro && t.state == .Over { // nobody came at the end of this round
@@ -331,15 +352,27 @@ act :: proc "contextless" (action: Action) {
 		}
 		timer_add(pomodoro_make())
 	case .New:
+		if g_tab == .Alarm {
+			alarm_begin(.New_Alarm)
+			return
+		}
 		if g_timer_list.count == TIMERS_MOST {
 			g_message = "8 timers at most: d deletes one"
 			return
 		}
 		g_typed, g_typing = {}, .New
 	case .Change:
+		if g_tab == .Alarm {
+			alarm_begin(.Change_Alarm)
+			return
+		}
 		g_typed, g_typing = {}, .Change
 		ui.field_set(&g_typed, timer_name(t))
 	case .Delete:
+		if g_tab == .Alarm {
+			alarm_delete()
+			return
+		}
 		if g_timer_list.count == 1 { // there is always one
 			g_timers[0] = {total_us = presets_us[0]}
 			return
@@ -354,7 +387,12 @@ act :: proc "contextless" (action: Action) {
 	case .Cities:   g_choosing = !g_choosing
 	case .City:     g_shown[g_choice.picked] = !g_shown[g_choice.picked]
 	case .Cancel:   g_typing = .None
-	case .Save:     typing_save(now)
+	case .Save:
+		if g_typing == .New_Alarm || g_typing == .Change_Alarm {
+			alarm_save()
+		} else {
+			typing_save(now)
+		}
 	}
 }
 

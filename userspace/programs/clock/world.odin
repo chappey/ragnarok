@@ -83,6 +83,17 @@ world_draw :: proc "contextless" (c: ^ui.Context, area, head, foot: draw.Rect) -
 	return
 }
 
+// A box that is full or empty, at the left of a row
+box_draw :: proc "contextless" (c: ^ui.Context, place: draw.Rect, on: bool) {
+	box := draw.Rect{place.x, place.y + (place.h - place.w) / 2 + 2, place.w - 4, place.w - 4}
+	draw.rounded_rect(c.surface, box, 3, theme.ACCENT if on else theme.MUTED)
+	if on {
+		draw.rounded_rect(c.surface, draw.inset(box, 4), 2, theme.ON_ACCENT)
+	} else {
+		draw.rounded_rect(c.surface, draw.inset(box, 1), 2, theme.BG)
+	}
+}
+
 // All cities, to choose from
 choice_draw :: proc "contextless" (c: ^ui.Context, area, foot: draw.Rect, unix: i64) -> (action: Action) {
 	hints_draw(c, foot, "Space show or hide", "j k move", "c done")
@@ -92,14 +103,7 @@ choice_draw :: proc "contextless" (c: ^ui.Context, area, foot: draw.Rect, unix: 
 	}
 	for place, i in ui.list_row(&rows) {
 		r, offset := place, time.city_offset(time.CITIES[i], unix)
-		box := draw.split_left(&r, c.text.height)
-		box = {box.x, box.y + (box.h - box.w) / 2 + 2, box.w - 4, box.w - 4}
-		draw.rounded_rect(c.surface, box, 3, theme.ACCENT if g_shown[i] else theme.MUTED)
-		if !g_shown[i] {
-			draw.rounded_rect(c.surface, draw.inset(box, 1), 2, theme.BG)
-		} else {
-			draw.rounded_rect(c.surface, draw.inset(box, 4), 2, theme.ON_ACCENT)
-		}
+		box_draw(c, draw.split_left(&r, c.text.height), g_shown[i])
 		draw.split_left(&r, theme.GAP_IN)
 		zone: ui.Phrase
 		offset_add(&zone, offset)

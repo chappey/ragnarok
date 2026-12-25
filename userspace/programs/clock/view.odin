@@ -8,7 +8,7 @@ import "lib:time"
 import "lib:ui"
 
 @(rodata)
-tab_names := [Tab]string{.World = "World", .Stopwatch = "Stopwatch", .Timer = "Timer"}
+tab_names := [Tab]string{.World = "World", .Alarm = "Alarms", .Stopwatch = "Stopwatch", .Timer = "Timer"}
 
 TABLE_COLUMNS :: 64 // our choice: laps are hard to read if they are wider
 TIMERS_WIDE   :: 76 // our choice: columns from which on the timers stand beside the one on show
@@ -29,7 +29,7 @@ view_draw :: proc "contextless" () -> (action: Action) {
 	head := draw.split_top(&area, ui.line_height(c) + theme.GAP_IN)
 	draw.split_top(&area, theme.GAP_OUT)
 	foot := ui.status_bar(c, &area)
-	narrow := head.w < ui.columns(c, 33) // that all three take
+	narrow := head.w < ui.columns(c, 43) // that all four take
 	for name, tab in tab_names {
 		name := "Watch" if narrow && tab == .Stopwatch else name
 		r := draw.split_left(&head, ui.columns(c, len(name) + (2 if narrow else 4)))
@@ -51,6 +51,7 @@ view_draw :: proc "contextless" () -> (action: Action) {
 	chosen: Action
 	switch g_tab {
 	case .World:     chosen = world_draw(c, area, head, foot)
+	case .Alarm:     chosen = alarm_draw(c, area, foot)
 	case .Stopwatch: chosen = stopwatch_draw(c, area, foot)
 	case .Timer:     chosen = timer_draw(c, area, foot)
 	}
