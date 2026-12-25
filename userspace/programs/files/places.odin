@@ -5,6 +5,7 @@ import "lib:draw"
 import "lib:fmt"
 import "lib:ini"
 import "lib:ipc"
+import "lib:keep"
 import "lib:keys"
 import "lib:theme"
 import "lib:ui"
@@ -100,31 +101,19 @@ places_follow :: proc "contextless" () -> (new: bool, due_us: u64) {
 
 // -- What is kept --
 
-@(private="file")
-g_view_text: [ini.BYTES_MOST]u8
-
-// Not ok if there is a file that cannot be read, so it is not to be written over.
-view_read :: proc "contextless" (only_pins: bool) -> bool {
-	f, _ := app.volume_first()
-	if f == nil {
-		return true
-	}
-	error := ipc.fs_call(&f.files, .Open, VIEW_FILE)
-	if error == .Not_Found {
-		if only_pins {
-			g_pin_count, g_chosen_count = 0, 0
+// What is there. A file that cannot be read says nothing.
+view_read :: proc "contextless" (only_pins: bool) {
+	if f, _ := app.volume_first(); f != nil {
+		if text, error := keep.load(&f.files, VIEW_FILE); error == .None {
+			view_take(text, only_pins)
 		}
-		return true
 	}
-	if error != .None || f.channel.is_directory || f.channel.size > ini.BYTES_MOST {
-		return false
-	}
-	count: int
-	if count, error = ipc.fs_load(&f.files, g_view_text[:]); error != .None {
-		return false
-	}
+}
+
+@(private="file")
+view_take :: proc "contextless" (text: string, only_pins: bool) {
 	g_pin_count, g_chosen_count = 0, 0
-	r := ini.reader(string(g_view_text[:count]))
+	r := ini.reader(text)
 	for section, key, value in ini.next(&r) {
 		switch section {
 		case "pins":
@@ -159,37 +148,51 @@ view_read :: proc "contextless" (only_pins: bool) -> bool {
 			}
 		}
 	}
-	return true
 }
 
-// Writes all of it. Without a volume it is only kept until the end.
-view_write :: proc "contextless" () {
-	f, _ := app.volume_first()
-	if f == nil {
-		return
-	}
-	w := ini.Writer{into = g_view_text[:ipc.FILE_BYTES - 1]} // one chunk
-	ini.put(&w, "view", "preview", LOOK_NAMES[g_view.look])
-	ini.put(&w, "view", "places", "false" if g_view.no_side else "true")
-	ini.put(&w, "view", "sort", SORT_NAMES[g_view.sort])
-	ini.put(&w, "view", "descending", "true" if g_view.descending else "false")
+@(private="file")
+view_put :: proc "contextless" (w: ^ini.Writer) -> ini.Error {
+	ini.put(w, "view", "preview", LOOK_NAMES[g_view.look]) or_return
+	ini.put(w, "view", "places", "false" if g_view.no_side else "true") or_return
+	ini.put(w, "view", "sort", SORT_NAMES[g_view.sort]) or_return
+	ini.put(w, "view", "descending", "true" if g_view.descending else "false") or_return
 	for &pin in g_pins[:g_pin_count] {
-		ini.put(&w, "pins", "pin", ui.field_text(&pin))
+		ini.put(w, "pins", "pin", ui.field_text(&pin)) or_return
 	}
 	for &last in g_chosen[:g_chosen_count] {
-		ini.put(&w, "chosen", ui.field_text(&last.who), ui.field_text(&last.path))
+		ini.put(w, "chosen", ui.field_text(&last.who), ui.field_text(&last.path)) or_return
 	}
-	#assert(PINS_MOST * (NAME_MOST + 16) + CHOSEN_MOST * (2 * NAME_MOST + 16) + 1024 < ipc.FILE_BYTES)
-	if error := file_write(&f.files, VIEW_FILE, string(w.into[:w.count])); error != .None {
+	return .None
+}
+#assert(PINS_MOST * (NAME_MOST + 16) + CHOSEN_MOST * (2 * NAME_MOST + 16) + 1024 < ini.BYTES_MOST)
+
+// Keeps the looks, and what `edit` changes of the pins and the chosen folders, which are read again before, as another
+// window may have changed them. Without a volume it is only kept until the end. False if it cannot be written.
+view_keep :: proc "contextless" (edit: proc "contextless" (data: rawptr) = nil, data: rawptr = nil) -> bool {
+	Work :: struct {
+		edit: type_of(edit),
+		data: rawptr,
+	}
+	f, _ := app.volume_first()
+	if f == nil {
+		if edit != nil {
+			edit(data)
+		}
+		return true
+	}
+	work := Work{edit, data}
+	error := keep.change(&f.files, VIEW_FILE, proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
+		work := (^Work)(data)
+		view_take(text, only_pins = true)
+		if work.edit != nil {
+			work.edit(work.data)
+		}
+		return view_put(w)
+	}, &work)
+	if error != .None {
 		message_set("Cannot write ", VIEW_FILE, ": ", ipc.fs_error_text(error))
 	}
-}
-
-// Keeps the looks. Another window may have changed the pins meanwhile, so these are read again.
-view_keep :: proc "contextless" () {
-	if view_read(only_pins = true) {
-		view_write()
-	}
+	return error == .None
 }
 
 @(private="file")
@@ -204,31 +207,37 @@ pin_find :: proc "contextless" (path: string) -> int {
 
 // Pins a folder, or takes its pin away.
 pin_toggle :: proc "contextless" (path: string) {
-	if !view_read(only_pins = true) {
-		message_set("Cannot read ", VIEW_FILE)
+	Toggle :: struct {
+		path: Name, // it may be of a place that goes
+		did:  enum {Nothing, Pinned, Gone},
+	}
+	toggle := Toggle{path = name_of(path)}
+	text := ui.field_text(&toggle.path)
+	probe: [NAME_MOST + 64]u8
+	w := ini.Writer{into = probe[:]}
+	if ini.put(&w, "pins", "pin", text) != .None {
+		message_set("A folder with such a name cannot be pinned")
 		return
 	}
-	path := name_of(path) // it may be of a place that goes
-	text := ui.field_text(&path)
-	if at := pin_find(text); at >= 0 {
-		copy(g_pins[at:], g_pins[at + 1:g_pin_count])
-		g_pin_count -= 1
-		told_text("No longer pinned: ", text)
-	} else if g_pin_count == PINS_MOST {
-		message_set("There is no room for more pins")
-		return
-	} else {
-		probe: [NAME_MOST + 64]u8
-		w := ini.Writer{into = probe[:]}
-		if ini.put(&w, "pins", "pin", text) != .None {
-			message_set("A folder with such a name cannot be pinned")
-			return
+	kept := view_keep(proc "contextless" (data: rawptr) {
+		t := (^Toggle)(data)
+		if at := pin_find(ui.field_text(&t.path)); at >= 0 {
+			copy(g_pins[at:], g_pins[at + 1:g_pin_count])
+			g_pin_count -= 1
+			t.did = .Gone
+		} else if g_pin_count < PINS_MOST {
+			g_pins[g_pin_count] = t.path
+			g_pin_count += 1
+			t.did = .Pinned
 		}
-		g_pins[g_pin_count] = path
-		g_pin_count += 1
-		told_text("Pinned: ", text)
+	}, &toggle)
+	if kept {
+		switch toggle.did {
+		case .Nothing: message_set("There is no room for more pins")
+		case .Pinned:  told_text("Pinned: ", text)
+		case .Gone:    told_text("No longer pinned: ", text)
+		}
 	}
-	view_write()
 	places_read()
 }
 

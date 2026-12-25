@@ -416,21 +416,16 @@ chosen_keep :: proc "contextless" () {
 		return
 	}
 	kept := name_of(path)
-	if !view_read(only_pins = true) {
-		return
-	}
-	at := 0
-	for at < g_chosen_count && ui.field_text(&g_chosen[at].who) != ui.field_text(&c.who) {
-		at += 1
-	}
-	if at < g_chosen_count && ui.field_text(&g_chosen[at].path) == ui.field_text(&kept) {
-		return
-	}
-	at = min(at, CHOSEN_MOST - 1)
-	copy(g_chosen[1:at + 1], g_chosen[:at]) // the last one is first
-	g_chosen[0] = {c.who, kept}
-	g_chosen_count = max(g_chosen_count, at + 1)
-	view_write()
+	view_keep(proc "contextless" (data: rawptr) {
+		who, at := g_choose.who, 0
+		for at < g_chosen_count && ui.field_text(&g_chosen[at].who) != ui.field_text(&who) {
+			at += 1
+		}
+		at = min(at, CHOSEN_MOST - 1)
+		copy(g_chosen[1:at + 1], g_chosen[:at]) // the last one is first
+		g_chosen[0] = {who, (^Name)(data)^}
+		g_chosen_count = max(g_chosen_count, at + 1)
+	}, &kept)
 }
 
 // -- The picture --
