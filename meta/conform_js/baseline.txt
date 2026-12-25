@@ -345,36 +345,20 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + built-ins/Proxy/setPrototypeOf/
 	trap-is-not-callable-realm.js
 + built-ins/RegExp/
-	duplicate-flags.js
 	proto-from-ctor-realm.js
-- built-ins/RegExp/CharacterClassEscapes/
 - built-ins/RegExp/buffer-boundaries/
 + built-ins/RegExp/escape/
 	cross-realm.js
-- built-ins/RegExp/match-indices/
-+ built-ins/RegExp/named-groups/
-	duplicate-names-match-indices.js
 + built-ins/RegExp/property-escapes/generated/
 	White_Space.js
-- built-ins/RegExp/property-escapes/generated/strings/
 + built-ins/RegExp/prototype/Symbol.split/
 	splitter-proto-from-ctor-realm.js
 + built-ins/RegExp/prototype/dotAll/
 	cross-realm.js
-+ built-ins/RegExp/prototype/exec/
-	duplicate-named-indices-groups-properties.js
-	regexp-builtin-exec-v-u-flag.js
-	u-lastindex-mid-surrogate-indices.js
-	v-lastindex-mid-surrogate-indices.js
-+ built-ins/RegExp/prototype/flags/
-	coercion-hasIndices.js
-	get-order.js
-	rethrow.js
-	return-order.js
-	this-val-regexp.js
 + built-ins/RegExp/prototype/global/
 	cross-realm.js
-- built-ins/RegExp/prototype/hasIndices/
++ built-ins/RegExp/prototype/hasIndices/
+	cross-realm.js
 + built-ins/RegExp/prototype/ignoreCase/
 	cross-realm.js
 + built-ins/RegExp/prototype/multiline/
@@ -385,8 +369,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	cross-realm.js
 + built-ins/RegExp/prototype/unicode/
 	cross-realm.js
-- built-ins/RegExp/prototype/unicodeSets/
-- built-ins/RegExp/unicodeSets/
++ built-ins/RegExp/prototype/unicodeSets/
+	cross-realm.js
 + built-ins/Set/
 	proto-from-ctor-realm.js
 - built-ins/ShadowRealm/
@@ -394,16 +378,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	proto-from-ctor-realm.js
 + built-ins/String/
 	proto-from-ctor-realm.js
-+ built-ins/String/prototype/match/
-	duplicate-named-indices-groups-properties.js
-	regexp-prototype-match-v-u-flag.js
-+ built-ins/String/prototype/matchAll/
-	regexp-prototype-matchAll-v-u-flag.js
-+ built-ins/String/prototype/replace/
-	regexp-prototype-replace-v-u-flag.js
-+ built-ins/String/prototype/search/
-	regexp-prototype-search-v-flag.js
-	regexp-prototype-search-v-u-flag.js
 + built-ins/String/prototype/toString/
 	non-generic-realm.js
 + built-ins/String/prototype/valueOf/
@@ -1278,9 +1252,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	constructor-regexp.js
 	cross-compartment-getter.js
 	escape.js
-	flags.js
 	prototype-different-global.js
-	prototype.js
 	unicode-braced.js
 	unicode-class-braced.js
 	unicode-class-raw.js
