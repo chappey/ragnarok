@@ -415,6 +415,14 @@ js_host_puts :: proc(t: ^testing.T) {
 	prints(t, "Object.setPrototypeOf(boxes, boxes[0].notes); boxes[0].notes.up = 1; log(boxes.up, fails(() => Object.setPrototypeOf(boxes[0].notes, null))); var o = Object.create(boxes[0].notes); o.up = 2; log(o.up, boxes[0].notes.up)", "1 no error;2 1;")
 }
 
+// What a Proxy stands for is none of the host: only the script sees through it.
+@(test)
+js_host_behind_a_proxy :: proc(t: ^testing.T) {
+	prints(t, "var p = new Proxy(boxes[0], {}), n = new Proxy(boxes[0].notes, {}), l = new Proxy(boxes, {}); log(fails(() => p.name), fails(() => p.shout('x')), fails(() => Object.getOwnPropertyDescriptor(Box.prototype, 'index').get.call(p)), p instanceof Box, Reflect.get(boxes[0], 'name', boxes[1]), new Proxy(boxes[0], {get: (t, k) => t[k]}).name); n.a = 1; log(n.a === '1', boxes[0].notes.a, 'a' in n, Object.keys(n), delete n.a, boxes[0].notes.a); log(l[1].name, 9 in l, l.beta === boxes[1], Object.keys(l), fails(() => { 'use strict'; l[0] = 1 }), Reflect.set(boxes, 0, 1), Reflect.defineProperty(boxes, 0, {value: 1}), Reflect.deleteProperty(boxes, 0), Reflect.preventExtensions(boxes), fails(() => Object.freeze(l)))", "TypeError TypeError TypeError true beta alpha;true 1 true a true undefined;beta false true 0,1,2,3 TypeError false false false false TypeError;")
+	prints(t, "Object.setPrototypeOf(boxes, new Proxy({}, {has: () => { throw 'asked' }, getOwnPropertyDescriptor: () => { throw 'asked' }, get: (t, k) => 'up ' + String(k)})); log(boxes.beta.name, boxes[0].name, boxes.other, Object.keys(boxes))", "beta alpha up other 0,1,2,3;")
+	prints(t, "class Mine extends new Proxy(Box, {}) {} log(new Mine().index, new Mine instanceof Box, Object.getPrototypeOf(new Mine) === Mine.prototype)", "7 true true;")
+}
+
 @(test)
 js_host_names_of_the_page :: proc(t: ^testing.T) {
 	prints(t, "log(typeof beta, beta.name, window = 1, typeof nothing, fails(() => nothing), globalThis.beta === beta, 'beta' in globalThis, globalThis.hasOwnProperty('beta')); beta = 5; log(beta, boxes.beta.name); var alpha; log(alpha)", "object beta 1 undefined ReferenceError true true false;5 beta;undefined;")

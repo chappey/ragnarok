@@ -236,5 +236,11 @@ error_stack_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 	if !is_object(this) || this == object_value(vm.protos[.Error]) {
 		return UNDEFINED, throw_type(vm, "Cannot set the stack of this value")
 	}
-	return UNDEFINED, define(vm, as_object(this), key_of(vm, "stack") or_return, arg(args, 0))
+	key := key_of(vm, "stack") or_return
+	_, has := find_own(vm, as_object(this), key)
+	(vm.error == .None) or_return
+	if has {
+		return UNDEFINED, set(vm, this, key, arg(args, 0))
+	}
+	return UNDEFINED, define(vm, as_object(this), key, arg(args, 0))
 }

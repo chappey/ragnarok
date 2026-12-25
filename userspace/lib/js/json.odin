@@ -302,17 +302,23 @@ revive :: proc "contextless" (vm: ^VM, holder: ^Object, key, reviver: Value, dep
 	v := get(vm, object_value(holder), key) or_return
 	if is_object(v) {
 		o := as_object(v)
-		keys := own_keys(vm, o, .Strings, true) or_return
+		keys: ^Array // or nil if it is an array
+		count: int
+		if is_list(vm, v) or_return {
+			count = length_of(vm, v) or_return
+		} else {
+			keys = own_keys(vm, o, .Strings, true) or_return
+			count = int(keys.count)
+		}
 		mark := vm.temps_count
-		for i in 0 ..< keys.count {
+		for i in 0 ..< count {
 			vm.temps_count = mark
-			made := revive(vm, o, keys.items[i], reviver, depth + 1) or_return
+			each := keys.items[i] if keys != nil else index_key(vm, i) or_return
+			made := revive(vm, o, each, reviver, depth + 1) or_return
 			if made == UNDEFINED {
-				delete_key(vm, o, keys.items[i], false) or_return
+				delete_key(vm, o, each, false) or_return
 			} else {
-				if !define(vm, o, keys.items[i], made) { // that it cannot be changed is no error here
-					exception_take(vm) or_return
-				}
+				_ = define_own(vm, o, each, made, PLAIN, false) or_return // that it cannot be changed is no error here
 			}
 		}
 	}
@@ -487,10 +493,10 @@ object_put :: proc "contextless" (w: ^Writer, o: ^Object) -> bool {
 	keep(vm, object_value(o))
 	w.open[w.depth] = o
 	w.depth += 1
-	is_list := o.kind == .Array
-	put_unit(&w.b, '[' if is_list else '{')
+	is_array := is_list(vm, object_value(o)) or_return
+	put_unit(&w.b, '[' if is_array else '{')
 	count := 0
-	if is_list {
+	if is_array {
 		length := length_of(vm, object_value(o)) or_return
 		mark := vm.temps_count
 		for i in 0 ..< length {
@@ -524,7 +530,7 @@ object_put :: proc "contextless" (w: ^Writer, o: ^Object) -> bool {
 	if count > 0 {
 		line_put(w)
 	}
-	put_unit(&w.b, ']' if is_list else '}')
+	put_unit(&w.b, ']' if is_array else '}')
 	return !w.b.failed
 }
 
@@ -534,7 +540,7 @@ json_stringify :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	w := Writer{vm = vm}
 	if replacer := arg(args, 1); is_callable(replacer) {
 		w.function = replacer
-	} else if is_array(replacer) {
+	} else if is_list(vm, replacer) or_return {
 		w.only = array_new(vm)
 		(w.only != nil) or_return
 		length := length_of(vm, replacer) or_return

@@ -8,7 +8,7 @@ code is made: Security 4.1. Everything a script has is in memory that the caller
 collector inside (heap.odin). A script is hostile: `VM.fuel` ends it when it runs too long, and there are limits for how
 deep it can go.
 
-Left out are modules, `with`, BigInt, typed arrays, Proxy and Reflect. A script that uses one gets an error. `eval` and
+Left out are modules, `with` and BigInt. A script that uses one gets an error. `eval` and
 `new Function` are there, but the host has to allow them (`VM.can_evaluate`), and `eval` sees no variables of functions.
 */
 package js
@@ -74,6 +74,9 @@ Name :: enum u8 {
 	Undefined, Null, True, False, Boolean, Number, String, Symbol, Object, Function, // also what typeof says
 	Index, Input, Groups, Last_Index, Raw, Writable, Enumerable, Configurable, To_Json, Then, Resolve, Join, Exec, Flags, Size,
 	Has, Add, Private_Constructor, Throw, Callee,
+	// With Get, Set and Has the traps of a Proxy
+	Apply, Construct, Define_Property, Delete_Property, Get_Own_Property_Descriptor, Get_Prototype_Of, Is_Extensible, Own_Keys,
+	Prevent_Extensions, Set_Prototype_Of,
 	// Symbols
 	Iterator, Async_Iterator, To_Primitive, Has_Instance, To_String_Tag, Species, Is_Concat_Spreadable, Unscopables,
 	// Functions
@@ -94,6 +97,9 @@ NAMES := #partial [Name]string {
 	.Enumerable = "enumerable", .Configurable = "configurable", .To_Json = "toJSON", .Then = "then", .Resolve = "resolve",
 	.Join = "join", .Exec = "exec", .Flags = "flags", .Size = "size", .Has = "has", .Add = "add", .Private_Constructor = "#constructor", .Throw = "throw",
 	.Callee = "callee",
+	.Apply = "apply", .Construct = "construct", .Define_Property = "defineProperty", .Delete_Property = "deleteProperty",
+	.Get_Own_Property_Descriptor = "getOwnPropertyDescriptor", .Get_Prototype_Of = "getPrototypeOf", .Is_Extensible = "isExtensible",
+	.Own_Keys = "ownKeys", .Prevent_Extensions = "preventExtensions", .Set_Prototype_Of = "setPrototypeOf",
 	.Iterator = "Symbol.iterator", .Async_Iterator = "Symbol.asyncIterator", .To_Primitive = "Symbol.toPrimitive", .Has_Instance = "Symbol.hasInstance",
 	.To_String_Tag = "Symbol.toStringTag", .Species = "Symbol.species", .Is_Concat_Spreadable = "Symbol.isConcatSpreadable",
 	.Unscopables = "Symbol.unscopables",

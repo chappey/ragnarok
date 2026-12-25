@@ -400,13 +400,16 @@ has_instance :: proc "contextless" (vm: ^VM, class, v: Value) -> (is: bool, ok: 
 	if !is_object(proto) {
 		return false, throw_type(vm, "Function has non-object prototype in instanceof check")
 	}
-	for o := as_object(v).proto; o != nil; o = o.proto {
-		if o == as_object(proto) {
-			return true, true
+	mark := vm.temps_count
+	o := as_object(v)
+	for {
+		vm.temps_count = mark
+		burn(vm, 1) or_return
+		o = proto_own(vm, o) or_return
+		if o == nil || o == as_object(proto) {
+			return o != nil, true
 		}
-		vm.fuel -= 1
 	}
-	return false, true
 }
 
 // -- Errors --

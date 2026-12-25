@@ -128,7 +128,12 @@ proto_for :: proc "contextless" (vm: ^VM, new_target: Value, usual: Proto) -> (p
 		return vm.protos[usual], true
 	}
 	v := get_name(vm, new_target, .Prototype) or_return
-	return as_object(v) if is_object(v) else vm.protos[usual], true
+	if is_object(v) {
+		return as_object(v), true
+	}
+	// https://262.ecma-international.org/11.0/#sec-getfunctionrealm: there is one realm, but none behind what is revoked by now.
+	_ = proxy_end(vm, as_object(new_target), "construct") or_return
+	return vm.protos[usual], true
 }
 
 @(private="file")
@@ -506,7 +511,7 @@ global_set :: proc "contextless" (vm: ^VM, name, value: Value, strict: bool) -> 
 	if strict && !has_key(vm, vm.global, name) {
 		return throw_error(vm, .Reference_Error, "%s is not defined", key_text(name, buffer[:]))
 	}
-	return set_from(vm, vm.global, object_value(vm.global), name, value, strict)
+	return set(vm, object_value(vm.global), name, value, strict)
 }
 
 // https://262.ecma-international.org/11.0/#sec-globaldeclarationinstantiation
@@ -532,7 +537,7 @@ global_define :: proc "contextless" (vm: ^VM, op: Op, name, value: Value) -> boo
 		return entry_add(vm, vm.global, name, value, {.Writable, .Enumerable}) != nil
 	}
 	if op == .Define_Function {
-		return set_from(vm, vm.global, object_value(vm.global), name, value, true)
+		return set(vm, object_value(vm.global), name, value)
 	}
 	return true
 }
@@ -637,23 +642,44 @@ for_in_open :: proc "contextless" (vm: ^VM, from: Value) -> (list: Value, ok: bo
 	}
 	first := to_object(vm, from) or_return
 	keys.items[0] = object_value(first)
+	chain := array_new(vm) // what was gone through, as the next time a Proxy may say something else
+	(chain != nil) or_return
+	seen: ^Object // the keys of all proxies among them, which are not asked for each key again
 	mark := vm.temps_count
-	depth := 0
-	for o := first; o != nil; o = o.proto {
+	for o := first; o != nil; {
 		vm.temps_count = mark
-		more := own_keys(vm, o, .Strings, true) or_return
-		burn(vm, 1 + int(more.count) * (depth + 1)) or_return
-		next: for i in 0 ..< more.count {
-			// A property further down hides this one, also if it is not enumerable itself.
-			for below := first; below != o && below != nil; below = below.proto {
-				if _, has := find_own(vm, below, more.items[i]); has {
-					continue next
-				}
-				(vm.error == .None) or_return
-			}
-			array_push(vm, keys, more.items[i]) or_return
+		keep_block(vm, o) // A Proxy can take itself out of the chain when it is asked.
+		is_proxy := .Proxy in o.flags
+		if is_proxy && seen == nil {
+			seen = object_new(vm, Object, .Object, nil)
+			(seen != nil) or_return
+			mark = vm.temps_count
 		}
-		depth += 1
+		// Those of a Proxy that are not enumerable hide others as well, and are left out by for_in_next.
+		more := own_keys(vm, o, .All_Strings if is_proxy else .Strings, true) or_return
+		burn(vm, 1 + int(more.count) * int(chain.count + 1)) or_return
+		next: for key in more.items[:more.count] {
+			// A property further down hides this one, also if it is not enumerable itself.
+			if seen != nil {
+				if table_find(&seen.table, key) != nil {
+					continue
+				}
+				if is_proxy {
+					(table_add(vm, &seen.table, key, UNDEFINED) != nil) or_return
+				}
+			}
+			for v in chain.items[:chain.count] {
+				if below := as_object(v); .Proxy not_in below.flags {
+					if _, has := find_own(vm, below, key); has {
+						continue next
+					}
+					(vm.error == .None) or_return
+				}
+			}
+			array_push(vm, keys, key) or_return
+		}
+		array_push(vm, chain, object_value(o)) or_return
+		o = proto_own(vm, o) or_return
 	}
 	return object_value(keys), true
 }
@@ -669,7 +695,10 @@ for_in_next :: proc "contextless" (vm: ^VM, list: Value, at: ^Value) -> (key: Va
 		}
 		key = keys.items[index]
 		// It may be gone by now, or not enumerable any more.
-		for o := as_object(keys.items[0]); o != nil; o = o.proto {
+		mark := vm.temps_count
+		for o := as_object(keys.items[0]); o != nil; o = proto_own(vm, o) or_return {
+			vm.temps_count = mark
+			keep_block(vm, o) // as in for_in_open
 			burn(vm, 1) or_return
 			found, has := find_own(vm, o, key)
 			if has {
@@ -1065,7 +1094,7 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					}
 					home := frame.function.home
 					from := home.proto if home != nil && home.proto != nil else vm.protos[.Object]
-					if !set_from(vm, from, at[0], key, at[2], true) {
+					if _, done := set_from(vm, from, at[0], key, at[2], true); !done {
 						break failed
 					}
 					at[0] = at[2]
@@ -1111,8 +1140,8 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 						break failed
 					}
 					sp = below(sp, 1)
-				case .Define_Field:
-					vm.top, vm.temps_count = top_of(stack, sp), temps
+				case .Define_Field: // A class above can have given a Proxy as `this`, which runs a script.
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
 					if !define(vm, as_object(below(sp, 2)[0]), constants[operand], below(sp, 1)[0]) {
 						break failed
 					}

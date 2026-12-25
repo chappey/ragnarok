@@ -283,7 +283,8 @@ array_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 
 @(private="file")
 array_is :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return bool_value(is_array(arg(args, 0))), true
+	is := is_list(vm, arg(args, 0)) or_return
+	return bool_value(is), true
 }
 
 // What a method makes as its result, whose length is not set yet if it is a plain array. In any other one a script can have
@@ -312,7 +313,7 @@ array_by :: proc "contextless" (vm: ^VM, class: Value, args: []Value, length: in
 @(private="file")
 array_species :: proc "contextless" (vm: ^VM, o: ^Object, length: int) -> (made: Made, ok: bool) {
 	class := UNDEFINED
-	if o.kind == .Array {
+	if is_list(vm, object_value(o)) or_return {
 		class = get_name(vm, object_value(o), .Constructor) or_return
 		if is_object(class) {
 			class = get_name(vm, class, .Species) or_return
@@ -487,10 +488,12 @@ walk_next :: proc "contextless" (vm: ^VM, w: ^Walk) -> (result: Value, more: boo
 		burn(vm, 1) or_return
 		w.index = w.at
 		w.at += 1
-		has: bool
-		w.value, has = item_at(vm, w.o, w.index) or_return
-		if !has && !w.is_holey {
-			continue
+		if w.is_holey {
+			w.value = get_index(vm, object_value(w.o), w.index) or_return
+		} else {
+			has: bool
+			w.value, has = item_at(vm, w.o, w.index) or_return
+			has or_continue
 		}
 		result = call(vm, w.f, w.this_arg, w.value, count_value(w.index), object_value(w.o)) or_return
 		return result, true, true
@@ -626,7 +629,7 @@ array_flat_map :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 		if !more {
 			return object_value(made.o), true
 		}
-		if is_array(v) {
+		if is_list(vm, v) or_return {
 			count = items_append(vm, made, count, v, false) or_return
 		} else {
 			item_define(vm, made, count, v) or_return
@@ -1037,7 +1040,10 @@ is_spreadable :: proc "contextless" (vm: ^VM, v: Value) -> (spreadable: bool, ok
 		return false, true
 	}
 	how := get_name(vm, v, .Is_Concat_Spreadable) or_return
-	return to_boolean(how) if how != UNDEFINED else is_array(v), true
+	if how != UNDEFINED {
+		return to_boolean(how), true
+	}
+	return is_list(vm, v)
 }
 
 @(private="file")
@@ -1088,7 +1094,7 @@ array_flat :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 		if !has {
 			continue
 		}
-		if is_array(v) && int(open.count) / 3 <= deepest {
+		if int(open.count) / 3 <= deepest && (is_list(vm, v) or_return) {
 			inner := length_of(vm, v) or_return
 			array_push_all(vm, open, v, int_value(0), count_value(inner)) or_return
 		} else {
@@ -1165,9 +1171,13 @@ sorted :: proc "contextless" (vm: ^VM, o: ^Object, length: int, f: Value, skip_h
 	for i in 0 ..< length {
 		vm.temps_count = mark
 		burn(vm, 1) or_return
-		v, has := item_at(vm, o, i) or_return
-		if !has && skip_holes {
-			continue
+		v: Value
+		if skip_holes {
+			has: bool
+			v, has = item_at(vm, o, i) or_return
+			has or_continue
+		} else {
+			v = get_index(vm, object_value(o), i) or_return // A Proxy is not asked whether it has it.
 		}
 		if v == UNDEFINED {
 			undefined += 1

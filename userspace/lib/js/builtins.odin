@@ -188,6 +188,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	encoding_setup(vm) or_return
 	buffers_announce(vm) or_return
 	url_setup(vm) or_return
+	proxy_setup(vm) or_return
 	namespace_add(vm, "console", CONSOLE_METHODS[:]) or_return
 	vm.temps_count = 0
 	return true
@@ -339,11 +340,22 @@ object_define_setter :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 half_find :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (accessor: Accessor, ok: bool) {
 	o := to_object(vm, this) or_return
 	key := to_key(vm, arg(args, 0)) or_return
-	found, _, _ := find_above(vm, o, key)
-	if .Accessor in found.flags {
-		accessor = (^Accessor)(as_pointer(found.value))^
+	mark := vm.temps_count
+	for o != nil {
+		vm.temps_count = mark
+		keep_block(vm, o) // One that is a Proxy can take itself out of the chain when it is asked.
+		burn(vm, 1) or_return
+		found, has := find_own(vm, o, key)
+		(vm.error == .None) or_return
+		if has {
+			if .Accessor in found.flags {
+				accessor = (^Accessor)(as_pointer(found.value))^
+			}
+			break
+		}
+		o = proto_own(vm, o) or_return
 	}
-	return accessor, vm.error == .None
+	return accessor, true
 }
 
 @(private="file")
@@ -364,13 +376,16 @@ object_is_prototype_of :: proc "contextless" (vm: ^VM, this: Value, args: []Valu
 		return FALSE, true
 	}
 	o := to_object(vm, this) or_return
-	for p := as_object(args[0]).proto; p != nil; p = p.proto {
-		if p == o {
-			return TRUE, true
+	mark := vm.temps_count
+	p := as_object(args[0])
+	for {
+		vm.temps_count = mark
+		burn(vm, 1) or_return
+		p = proto_own(vm, p) or_return
+		if p == nil || p == o {
+			return bool_value(p != nil), true
 		}
-		vm.fuel -= 1
 	}
-	return FALSE, true
 }
 
 @(private="file")
@@ -388,6 +403,7 @@ object_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	case NULL:      name = "Null"
 	case:
 		o := to_object(vm, this) or_return
+		is_array := is_list(vm, object_value(o)) or_return
 		tag := get(vm, object_value(o), vm.names[.To_String_Tag]) or_return
 		if is_string(tag) {
 			b := builder(vm)
@@ -396,7 +412,7 @@ object_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 			put_unit(&b, ']')
 			return builder_done(&b)
 		}
-		#partial switch o.kind {
+		#partial switch o.kind if !is_array else .Array {
 		case .Array:     name = "Array"
 		case .Arguments: name = "Arguments"
 		case .Function:  name = "Function"
@@ -421,14 +437,10 @@ object_value_of :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 }
 
 @(private="file")
-proto_value :: proc "contextless" (o: ^Object) -> Value {
-	return object_value(o.proto) if o.proto != nil else NULL
-}
-
-@(private="file")
 proto_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	o := to_object(vm, this) or_return
-	return proto_value(o), true
+	proto := proto_own(vm, o) or_return
+	return object_value(proto) if proto != nil else NULL, true
 }
 
 @(private="file")
@@ -520,13 +532,16 @@ object_entries :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 
 @(private="file")
 own_values :: proc "contextless" (vm: ^VM, args: []Value, with_keys: bool) -> (result: Value, ok: bool) {
-	o, keys := keys_of(vm, args, .Strings, true) or_return
+	o, keys := keys_of(vm, args, .Everything, true) or_return
 	list := array_new(vm)
 	(list != nil) or_return
 	mark := vm.temps_count
 	for i in 0 ..< keys.count {
 		vm.temps_count = mark
 		key := keys.items[i]
+		if is_symbol(key) {
+			continue
+		}
 		if found, has := find_own(vm, o, key); !has || .Enumerable not_in found.flags { // a getter before changed it
 			(vm.error == .None) or_return
 			continue
@@ -624,18 +639,18 @@ object_is :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 object_prevent_extensions :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	v := arg(args, 0)
 	if is_object(v) {
-		if host_changes(as_object(v)) || view_changes(as_object(v)) {
-			return UNDEFINED, throw_type(vm, "Cannot prevent extensions of this object")
-		}
-		as_object(v).flags += {.Closed}
+		_ = extensions_prevent(vm, as_object(v), true) or_return
 	}
 	return v, true
 }
 
 @(private="file")
 object_is_extensible :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	v := arg(args, 0)
-	return bool_value(is_object(v) && .Closed not_in as_object(v).flags), true
+	if !is_object(arg(args, 0)) {
+		return FALSE, true
+	}
+	is := is_extensible(vm, as_object(args[0])) or_return
+	return bool_value(is), true
 }
 
 // https://262.ecma-international.org/11.0/#sec-setintegritylevel
@@ -645,6 +660,25 @@ close_object :: proc "contextless" (vm: ^VM, v: Value, frozen: bool) -> bool {
 		return true
 	}
 	o := as_object(v)
+	if .Proxy in o.flags {
+		_ = extensions_prevent(vm, o, true) or_return
+		keys := own_keys(vm, o, .All, true) or_return
+		mark := vm.temps_count
+		for i in 0 ..< keys.count {
+			vm.temps_count = mark
+			d := Descriptor{given = {.Configurable}}
+			if frozen {
+				found, has := find_own(vm, o, keys.items[i])
+				(vm.error == .None) or_return
+				if !has {
+					continue
+				}
+				d.given += {.Writable} if .Accessor not_in found.flags else {}
+			}
+			_ = descriptor_apply(vm, o, keys.items[i], d, true) or_return
+		}
+		return true
+	}
 	// The items of a typed array can always be written: https://262.ecma-international.org/16.0/#sec-typedarray-defineownproperty
 	if host_changes(o) || view_changes(o) || o.kind == .View && (^View)(o).length > 0 {
 		return throw_type(vm, "Cannot freeze or seal this object")
@@ -688,11 +722,32 @@ object_seal :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 
 // https://262.ecma-international.org/11.0/#sec-testintegritylevel
 @(private="file")
-is_closed :: proc "contextless" (v: Value, frozen: bool) -> bool {
+is_closed :: proc "contextless" (vm: ^VM, v: Value, frozen: bool) -> (is: bool, ok: bool) {
 	if !is_object(v) {
-		return true
+		return true, true
 	}
 	o := as_object(v)
+	if .Proxy not_in o.flags {
+		return is_closed_ordinary(o, frozen), true
+	}
+	if is_extensible(vm, o) or_return {
+		return false, true
+	}
+	keys := own_keys(vm, o, .All, true) or_return
+	mark := vm.temps_count
+	for i in 0 ..< keys.count {
+		vm.temps_count = mark
+		found, has := find_own(vm, o, keys.items[i])
+		(vm.error == .None) or_return
+		if has && (.Configurable in found.flags || frozen && .Writable in found.flags) {
+			return false, true
+		}
+	}
+	return true, true
+}
+
+@(private="file")
+is_closed_ordinary :: proc "contextless" (o: ^Object, frozen: bool) -> bool {
 	if .Closed not_in o.flags {
 		return false
 	}
@@ -728,30 +783,14 @@ is_closed :: proc "contextless" (v: Value, frozen: bool) -> bool {
 
 @(private="file")
 object_is_frozen :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return bool_value(is_closed(arg(args, 0), true)), true
+	is := is_closed(vm, arg(args, 0), true) or_return
+	return bool_value(is), true
 }
 
 @(private="file")
 object_is_sealed :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return bool_value(is_closed(arg(args, 0), false)), true
-}
-
-// https://262.ecma-international.org/11.0/#sec-frompropertydescriptor
-@(private="file")
-descriptor_new :: proc "contextless" (vm: ^VM, found: Found) -> (v: Value, ok: bool) {
-	o := plain_new(vm)
-	(o != nil) or_return
-	if .Accessor in found.flags {
-		a := (^Accessor)(as_pointer(found.value))
-		(entry_add(vm, o, vm.names[.Get], a.get, PLAIN) != nil) or_return
-		(entry_add(vm, o, vm.names[.Set], a.set, PLAIN) != nil) or_return
-	} else {
-		(entry_add(vm, o, vm.names[.Value], found.value, PLAIN) != nil) or_return
-		(entry_add(vm, o, vm.names[.Writable], bool_value(.Writable in found.flags), PLAIN) != nil) or_return
-	}
-	(entry_add(vm, o, vm.names[.Enumerable], bool_value(.Enumerable in found.flags), PLAIN) != nil) or_return
-	(entry_add(vm, o, vm.names[.Configurable], bool_value(.Configurable in found.flags), PLAIN) != nil) or_return
-	return object_value(o), true
+	is := is_closed(vm, arg(args, 0), false) or_return
+	return bool_value(is), true
 }
 
 @(private="file")
@@ -760,35 +799,33 @@ object_descriptor :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 	if !has {
 		return UNDEFINED, true
 	}
-	return descriptor_new(vm, found)
+	return found_object(vm, found)
 }
 
 @(private="file")
 object_descriptors :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	o, keys := keys_of(vm, args, .All_Strings, true) or_return
-	symbols := own_keys(vm, o, .Symbols) or_return
+	o, keys := keys_of(vm, args, .All, true) or_return
 	all := plain_new(vm)
 	(all != nil) or_return
 	mark := vm.temps_count
-	for list in ([2]^Array{keys, symbols}) {
-		for i in 0 ..< list.count {
-			vm.temps_count = mark
-			if found, has := find_own(vm, o, list.items[i]); has {
-				d := descriptor_new(vm, found) or_return
-				define(vm, all, list.items[i], d) or_return
-			}
+	for i in 0 ..< keys.count {
+		vm.temps_count = mark
+		if found, has := find_own(vm, o, keys.items[i]); has {
+			d := found_object(vm, found) or_return
+			define(vm, all, keys.items[i], d) or_return
 		}
+		(vm.error == .None) or_return
 	}
-	return object_value(all), vm.error == .None
+	return object_value(all), burn(vm, int(keys.count))
 }
-
 @(private="file")
 object_define_property :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	if !is_object(arg(args, 0)) {
 		return UNDEFINED, throw_type(vm, "Object.defineProperty called on non-object")
 	}
 	key := to_key(vm, arg(args, 1)) or_return
-	property_define(vm, as_object(args[0]), key, arg(args, 2)) or_return
+	d := descriptor_read(vm, arg(args, 2)) or_return
+	_ = descriptor_apply(vm, as_object(args[0]), key, d, true) or_return
 	return args[0], true
 }
 
@@ -801,97 +838,213 @@ object_define_properties :: proc "contextless" (vm: ^VM, this: Value, args: []Va
 	return args[0], true
 }
 
+// All descriptors are read before the first is used.
+// https://262.ecma-international.org/11.0/#sec-objectdefineproperties
 @(private="file")
 properties_define :: proc "contextless" (vm: ^VM, o: ^Object, from: Value) -> bool {
+	PARTS :: 5 // of each: its key, `given` and `flags`, and three values
 	source := to_object(vm, from) or_return
 	keys := own_keys(vm, source, .Everything, true) or_return
+	list := array_new(vm, int(keys.count) * PARTS)
+	(list != nil) or_return
 	mark := vm.temps_count
 	for i in 0 ..< keys.count {
 		vm.temps_count = mark
-		d := get(vm, object_value(source), keys.items[i]) or_return
-		property_define(vm, o, keys.items[i], d) or_return
+		if found, has := find_own(vm, source, keys.items[i]); !has || .Enumerable not_in found.flags {
+			(vm.error == .None) or_return
+			continue
+		}
+		v := get(vm, object_value(source), keys.items[i]) or_return
+		d := descriptor_read(vm, v) or_return
+		how := int_value(i32(transmute(u8)d.given) << 8 | i32(transmute(u32)d.flags))
+		array_push_all(vm, list, keys.items[i], how, d.value, d.getter, d.setter) or_return
+	}
+	for i := 0; i < int(list.count); i += PARTS {
+		vm.temps_count = mark
+		parts := list.items[i:i + PARTS]
+		how := as_int(parts[1])
+		d := Descriptor{transmute(bit_set[Field; u8])u8(how >> 8), transmute(Property_Flags)u32(how & 0xFF), parts[2], parts[3], parts[4]}
+		_ = descriptor_apply(vm, o, parts[0], d, true) or_return
+	}
+	return burn(vm, int(keys.count))
+}
+
+@(private="file")
+Field :: enum u8 { // the first three as Property_Flag
+	Writable,
+	Enumerable,
+	Configurable,
+	Value,
+	Get,
+	Set,
+}
+
+// What is to become of a property, with only some of it said
+// https://262.ecma-international.org/11.0/#sec-property-descriptor-specification-type
+@(private)
+Descriptor :: struct {
+	given:                 bit_set[Field; u8],
+	flags:                 Property_Flags, // those that are true
+	value, getter, setter: Value,
+}
+
+// https://262.ecma-international.org/11.0/#sec-topropertydescriptor
+@(private)
+descriptor_read :: proc "contextless" (vm: ^VM, v: Value) -> (d: Descriptor, ok: bool) {
+	if !is_object(v) {
+		return d, throw_type(vm, "Property description must be an object")
+	}
+	field :: proc "contextless" (vm: ^VM, v: Value, name: Name, d: ^Descriptor, which: Field) -> (value: Value, ok: bool) {
+		if !has_key(vm, as_object(v), vm.names[name]) {
+			return UNDEFINED, vm.error == .None
+		}
+		d.given += {which}
+		return get_name(vm, v, name)
+	}
+	for name, i in ([3]Name{.Enumerable, .Configurable, .Value}) {
+		value := field(vm, v, name, &d, Field(i + 1)) or_return
+		if name == .Value {
+			d.value = value
+		} else if to_boolean(value) {
+			d.flags += {Property_Flag(i + 1)}
+		}
+	}
+	if to_boolean(field(vm, v, .Writable, &d, .Writable) or_return) {
+		d.flags += {.Writable}
+	}
+	d.getter = field(vm, v, .Get, &d, .Get) or_return
+	if d.getter != UNDEFINED && !is_callable(d.getter) {
+		return d, throw_type(vm, "Getter must be a function")
+	}
+	d.setter = field(vm, v, .Set, &d, .Set) or_return
+	if d.setter != UNDEFINED && !is_callable(d.setter) {
+		return d, throw_type(vm, "Setter must be a function")
+	}
+	if d.given & {.Get, .Set} != {} && d.given & {.Value, .Writable} != {} {
+		return d, throw_type(vm, "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute")
+	}
+	return d, true
+}
+
+// https://262.ecma-international.org/11.0/#sec-frompropertydescriptor
+@(private)
+descriptor_object :: proc "contextless" (vm: ^VM, d: Descriptor) -> (v: Value, ok: bool) {
+	o := plain_new(vm)
+	(o != nil) or_return
+	for which in ([6]Field{.Value, .Writable, .Get, .Set, .Enumerable, .Configurable}) {
+		if which not_in d.given {
+			continue
+		}
+		name: Name
+		value: Value
+		switch which {
+		case .Value:        name, value = .Value, d.value
+		case .Writable:     name, value = .Writable, bool_value(.Writable in d.flags)
+		case .Get:          name, value = .Get, d.getter
+		case .Set:          name, value = .Set, d.setter
+		case .Enumerable:   name, value = .Enumerable, bool_value(.Enumerable in d.flags)
+		case .Configurable: name, value = .Configurable, bool_value(.Configurable in d.flags)
+		}
+		(entry_add(vm, o, vm.names[name], value, PLAIN) != nil) or_return
+	}
+	return object_value(o), true
+}
+
+// The same of a property that is there
+@(private)
+found_object :: proc "contextless" (vm: ^VM, found: Found) -> (v: Value, ok: bool) {
+	d := Descriptor{given = {.Value, .Writable, .Enumerable, .Configurable}, flags = found.flags, value = found.value}
+	if .Accessor in found.flags {
+		a := (^Accessor)(as_pointer(found.value))
+		d.given = {.Get, .Set, .Enumerable, .Configurable}
+		d.getter, d.setter = a.get, a.set
+	}
+	return descriptor_object(vm, d)
+}
+
+// Whether that could be done to a property, or to none if not `has`
+// https://262.ecma-international.org/16.0/#sec-iscompatiblepropertydescriptor
+@(private)
+descriptor_fits :: proc "contextless" (vm: ^VM, extensible: bool, d: Descriptor, current: Found, has: bool) -> bool {
+	if !has {
+		return extensible
+	}
+	if .Configurable in current.flags {
+		return true
+	}
+	is_accessor := d.given & {.Get, .Set} != {}
+	switch {
+	case .Configurable in d.flags, .Enumerable in d.given && (.Enumerable in d.flags) != (.Enumerable in current.flags):
+		return false
+	case d.given & {.Get, .Set, .Value, .Writable} == {}:
+		return true
+	case is_accessor != (.Accessor in current.flags):
+		return false
+	case is_accessor:
+		a := (^Accessor)(as_pointer(current.value))
+		return (.Get not_in d.given || d.getter == a.get) && (.Set not_in d.given || d.setter == a.set)
+	case .Writable not_in current.flags:
+		return .Writable not_in d.flags && (.Value not_in d.given || same_value(vm, d.value, current.value))
 	}
 	return true
 }
 
-// https://262.ecma-international.org/11.0/#sec-topropertydescriptor
 // https://262.ecma-international.org/11.0/#sec-validateandapplypropertydescriptor
 @(private)
-property_define :: proc "contextless" (vm: ^VM, o: ^Object, key, descriptor: Value) -> bool {
-	if !is_object(descriptor) {
-		return throw_type(vm, "Property description must be an object")
-	}
-	d := as_object(descriptor)
-	field :: proc "contextless" (vm: ^VM, d: ^Object, name: Name) -> (v: Value, has: bool, ok: bool) {
-		if !has_key(vm, d, vm.names[name]) {
-			return UNDEFINED, false, vm.error == .None
-		}
-		v = get_name(vm, object_value(d), name) or_return
-		return v, true, true
-	}
-	given, wanted: Property_Flags
-	for name, i in ([3]Name{.Writable, .Enumerable, .Configurable}) {
-		v, has := field(vm, d, name) or_return
-		if has {
-			given += {Property_Flag(i)}
-			if to_boolean(v) {
-				wanted += {Property_Flag(i)}
-			}
+descriptor_apply :: proc "contextless" (vm: ^VM, to: ^Object, key: Value, d: Descriptor, strict: bool) -> (done: bool, ok: bool) {
+	o := to
+	if .Proxy in o.flags {
+		is_done: bool
+		o, is_done, done = proxy_define(vm, o, key, d, strict) or_return
+		if is_done {
+			return done, true
 		}
 	}
-	value, has_value := field(vm, d, .Value) or_return
-	getter, has_getter := field(vm, d, .Get) or_return
-	setter, has_setter := field(vm, d, .Set) or_return
-	if has_getter && getter != UNDEFINED && !is_callable(getter) || has_setter && setter != UNDEFINED && !is_callable(setter) {
-		return throw_type(vm, "Getter and setter must be functions")
+	d := d
+	if .Value in d.given && key == vm.names[.Length] && o.kind == .Array { // converted before anything is looked at
+		length := to_array_length(vm, d.value) or_return
+		d.value = count_value(int(length))
 	}
-	is_accessor := has_getter || has_setter
-	if is_accessor && (has_value || .Writable in given) {
-		return throw_type(vm, "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute")
-	}
-	if has_value && key == vm.names[.Length] && o.kind == .Array { // converted before anything is looked at
-		length := to_array_length(vm, value) or_return
-		value = count_value(int(length))
-
-	}
+	is_accessor := d.given & {.Get, .Set} != {}
 	found, has := find_own(vm, o, key)
 	(vm.error == .None) or_return
 	if has { // what is not said stays as it is
-		wanted += found.flags & (PLAIN - given)
-		if .Accessor in found.flags && (has_value || .Writable in given) && .Writable not_in given {
-			wanted -= {.Writable}
+		given := transmute(Property_Flags)u32(transmute(u8)(d.given & {.Writable, .Enumerable, .Configurable}))
+		is_data := d.given & {.Value, .Writable} != {}
+		d.flags += found.flags & (PLAIN - given)
+		if .Accessor in found.flags && is_data && .Writable not_in d.given {
+			d.flags -= {.Writable}
 		}
-		if .Accessor in found.flags && !is_accessor && !has_value && .Writable not_in given {
+		if .Accessor in found.flags && !is_data {
 			is_accessor = true
 		}
-		if !has_value && .Accessor not_in found.flags {
-			value = found.value
+		if .Value not_in d.given && .Accessor not_in found.flags {
+			d.value = found.value
 		}
 	}
 	if is_accessor {
 		if has && .Accessor in found.flags {
 			old := (^Accessor)(as_pointer(found.value))
-			getter = getter if has_getter else old.get
-			setter = setter if has_setter else old.set
-			if .Configurable not_in found.flags && getter == old.get && setter == old.set && wanted - {.Writable} == found.flags & {.Enumerable, .Configurable} {
-				return true
+			getter := d.getter if .Get in d.given else old.get
+			setter := d.setter if .Set in d.given else old.set
+			if .Configurable not_in found.flags && getter == old.get && setter == old.set && d.flags - {.Writable} == found.flags & {.Enumerable, .Configurable} {
+				return true, true
 			}
-			// A new one, or define_accessor would keep the half that is to be undefined.
-			accessor := (^Accessor)(block_new(vm, .Accessor, size_of(Accessor)))
-			(accessor != nil) or_return
-			accessor.get, accessor.set = getter, setter
-			return define(vm, o, key, pointer_value(.Internal, accessor), wanted - {.Writable} + {.Accessor})
+			d.getter, d.setter = getter, setter
 		}
-		return define_accessor(vm, o, key, getter, setter, wanted)
+		// A new one, as nobody else may see the change.
+		accessor := (^Accessor)(block_new(vm, .Accessor, size_of(Accessor)))
+		(accessor != nil) or_return
+		accessor.get, accessor.set = d.getter, d.setter
+		return define_own(vm, o, key, pointer_value(.Internal, accessor), d.flags - {.Writable} + {.Accessor}, strict)
 	}
 	if has && .Configurable not_in found.flags && .Writable not_in found.flags && .Accessor not_in found.flags {
-		if same_value(vm, value, found.value) && wanted == found.flags {
-			return true
+		if same_value(vm, d.value, found.value) && d.flags == found.flags {
+			return true, true
 		}
 	}
-	return define(vm, o, key, value, wanted)
+	return define_own(vm, o, key, d.value, d.flags, strict)
 }
-
 // -- Function --
 // https://262.ecma-international.org/11.0/#sec-function-objects
 

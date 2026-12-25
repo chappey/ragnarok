@@ -143,6 +143,11 @@ Found :: struct {
 	entry: ^Entry, // nil if it is in none, such as the items of an array
 }
 
+/*
+Of the things that an object can be asked here, a Proxy answers none itself: it runs a script. For all others nothing is run
+by `find_own`, `find_above`, `own_keys`, `define` and `delete_key`, so what they give stays as it is until something else runs.
+Whoever may have a Proxy has to look again after each of them.
+*/
 @(private)
 find_own :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> (found: Found, ok: bool) {
 	#partial switch o.kind {
@@ -181,7 +186,12 @@ find_own :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> (found: Foun
 			value, has := view_load((^View)(o), index)
 			return {value = value, flags = PLAIN}, has
 		}
+	case .Proxy:
+		return proxy_find(vm, o, key)
 	case .Function:
+		if .Proxy in o.flags {
+			return proxy_find(vm, o, key)
+		}
 		if .Has_Fields not_in o.flags && (key == vm.names[.Name] || key == vm.names[.Length] || key == vm.names[.Prototype]) {
 			function_fields(vm, (^Function)(o)) or_return
 		}
@@ -322,7 +332,7 @@ get :: proc "contextless" (vm: ^VM, from: Value, key: Value) -> (value: Value, o
 // The same, beginning at an object, for a getter that sees `this`
 @(private)
 get_from :: proc "contextless" (vm: ^VM, from: ^Object, key, this: Value) -> (value: Value, ok: bool) {
-	for o := from; o != nil; o = o.proto {
+	for o := from; o != nil; {
 		if o.kind == .Object || o.kind == .Error { // nothing special about them
 			entry := table_find(&o.table, key)
 			if entry == nil {
@@ -330,6 +340,7 @@ get_from :: proc "contextless" (vm: ^VM, from: ^Object, key, this: Value) -> (va
 				if vm.fuel <= 0 && !fuel_more(vm) {
 					return
 				}
+				o = o.proto
 				continue
 			}
 			if .Lazy in entry.flags {
@@ -339,6 +350,14 @@ get_from :: proc "contextless" (vm: ^VM, from: ^Object, key, this: Value) -> (va
 				return keep(vm, entry.value), true
 			}
 			return accessor_get(vm, entry.value, this)
+		}
+		if .Proxy in o.flags {
+			is_done: bool
+			o, value, is_done = proxy_get(vm, o, key, this) or_return
+			if is_done {
+				return value, true
+			}
+			continue
 		}
 		found, has := find_own(vm, o, key)
 		if has {
@@ -356,6 +375,7 @@ get_from :: proc "contextless" (vm: ^VM, from: ^Object, key, this: Value) -> (va
 			}
 		}
 		burn(vm, 1) or_return
+		o = o.proto
 	}
 	return UNDEFINED, true
 }
@@ -391,98 +411,121 @@ index_key :: proc "contextless" (vm: ^VM, index: int) -> (key: Value, ok: bool) 
 	return to_key(vm, float_value(f64(index)))
 }
 
+// What cannot be done to an object. Code in strict mode gets a TypeError for it, and other code nothing, but it can ask:
+// `done` is false.
+@(private)
+refuse :: proc "contextless" (vm: ^VM, strict: bool, format: string, args: ..any) -> (done: bool, ok: bool) {
+	return false, !strict || throw_type(vm, format, ..args)
+}
+
 /*
 https://262.ecma-international.org/11.0/#sec-ordinarysetwithowndescriptor
 When it cannot be done, code in strict mode gets a TypeError and other code nothing, as its PutValue says:
 https://262.ecma-international.org/11.0/#sec-putvalue
 */
 set :: proc "contextless" (vm: ^VM, to: Value, key, value: Value, strict := true) -> bool {
-	buffer: [64]u8
-	if !is_object(to) {
-		proto := proto_of(vm, to)
-		if proto == nil {
-			return throw_type(vm, "Cannot set properties of %s (setting '%s')", "null" if to == NULL else "undefined", key_text(key, buffer[:]))
-		}
-		found, has, is_end := find_above(vm, proto, key)
-		if has && .Accessor in found.flags {
-			return accessor_set(vm, found.value, to, key, value, strict)
-		}
-		(vm.error == .None) or_return
-		if is_end {
-			return true
-		}
-		return !strict || throw_type(vm, "Cannot create property '%s' on a primitive value", key_text(key, buffer[:]))
+	o := proto_of(vm, to)
+	if o == nil {
+		buffer: [64]u8
+		return throw_type(vm, "Cannot set properties of %s (setting '%s')", "null" if to == NULL else "undefined", key_text(key, buffer[:]))
 	}
-	return set_from(vm, as_object(to), to, key, value, strict)
+	_, ok := set_from(vm, o, to, key, value, strict)
+	return ok
 }
 
+// The same, beginning at an object, with the one that gets the value as `this`
 @(private)
-set_from :: proc "contextless" (vm: ^VM, from: ^Object, this, key, value: Value, strict: bool) -> bool {
+set_from :: proc "contextless" (vm: ^VM, begin: ^Object, this, key, value: Value, strict: bool) -> (done: bool, ok: bool) {
 	buffer: [64]u8
-	if !is_object(this) {
-		return !strict || throw_type(vm, "Cannot create property '%s' on a primitive value", key_text(key, buffer[:]))
-	}
-	o := as_object(this)
+	from := begin
+	o := as_object(this) if is_object(this) else nil
 	if o == from && is_array_like(o) && is_int(key) {
 		if a := (^Array)(o); u32(as_int(key)) < a.count && .Frozen not_in a.flags && a.items[as_int(key)] != HOLE {
 			a.items[as_int(key)] = value
 			if cell := argument_cell(o, key); cell != nil {
 				cell.at^ = value
 			}
-			return true
+			return true, true
 		}
 	}
-	if o == from && o.kind == .Host {
-		taken := host_put(vm, o, key, value) or_return
-		if taken {
-			return true
-		}
-	}
-	if from.kind == .View {
-		if index, is_number := view_key(vm, key); is_number {
-			if o == from {
-				return view_store(vm, (^View)(o), index, value)
-			}
-			if _, has := view_load((^View)(from), index); !has {
-				return true
+	found: Found
+	has: bool
+	for {
+		if .Proxy in from.flags {
+			is_done: bool
+			from, is_done, done = proxy_set(vm, from, this, key, value, strict) or_return
+			if is_done {
+				return done, true
 			}
 		}
-	}
-	found, has := find_own(vm, from, key)
-	if has && found.entry == nil && o == from && o.kind == .Host { // The host has it and did not take the new value.
-		found.flags -= {.Writable}
-	}
-	if !has {
+		if o == from && o.kind == .Host {
+			taken := host_put(vm, o, key, value) or_return
+			if taken {
+				return true, true
+			}
+		}
+		if from.kind == .View {
+			if index, is_number := view_key(vm, key); is_number {
+				if o == from {
+					return true, view_store(vm, (^View)(o), index, value)
+				}
+				if _, is_there := view_load((^View)(from), index); !is_there {
+					return true, true
+				}
+			}
+		}
+		found, has = find_own(vm, from, key)
+		if has {
+			if found.entry == nil && o == from && o.kind == .Host { // The host has it and did not take the new value.
+				found.flags -= {.Writable}
+			}
+			break
+		}
 		(vm.error == .None) or_return
 		is_end: bool
-		found, has, is_end = find_above(vm, from.proto, key)
+		behind: ^Object
+		found, has, is_end, behind = find_above(vm, from.proto, key)
 		(vm.error == .None) or_return
 		if is_end {
-			return true
+			return true, true
 		}
-		found.entry = nil
+		if behind == nil {
+			found.entry = nil
+			break
+		}
+		from = behind
 	}
 	if has {
 		if .Accessor in found.flags {
 			return accessor_set(vm, found.value, this, key, value, strict)
 		}
 		if .Writable not_in found.flags {
-			return !strict || throw_type(vm, "Cannot assign to read only property '%s' of object", key_text(key, buffer[:]))
+			return refuse(vm, strict, "Cannot assign to read only property '%s' of object", key_text(key, buffer[:]))
 		}
-		if o != from {
-			found, has = find_own(vm, o, key)
-			(vm.error == .None) or_return
-			if has && (.Accessor in found.flags || .Writable not_in found.flags) {
-				return !strict || throw_type(vm, "Cannot assign to read only property '%s' of object", key_text(key, buffer[:]))
-			}
+	}
+	if o == nil {
+		return refuse(vm, strict, "Cannot create property '%s' on a primitive value", key_text(key, buffer[:]))
+	}
+	is_proxy := .Proxy in o.flags
+	if o != from {
+		found, has = find_own(vm, o, key)
+		(vm.error == .None) or_return
+		if has && (.Accessor in found.flags || .Writable not_in found.flags) {
+			return refuse(vm, strict, "Cannot assign to read only property '%s' of object", key_text(key, buffer[:]))
 		}
-		if has && found.entry != nil {
-			found.entry.value = value
-			if cell := argument_cell(o, key); cell != nil {
-				cell.at^ = value
-			}
-			return true
+	}
+	if is_proxy {
+		if has {
+			return descriptor_apply(vm, o, key, {given = {.Value}, value = value}, strict)
 		}
+		return define_own(vm, o, key, value, PLAIN, strict)
+	}
+	if has && found.entry != nil {
+		found.entry.value = value
+		if cell := argument_cell(o, key); cell != nil {
+			cell.at^ = value
+		}
+		return true, true
 	}
 	index, is_index := u32(0), false
 	if o.kind == .Array {
@@ -493,59 +536,66 @@ set_from :: proc "contextless" (vm: ^VM, from: ^Object, this, key, value: Value,
 		index, is_index = array_index(key)
 		if is_index && index < a.count && a.items[index] != HOLE {
 			a.items[index] = value
-			return true
+			return true, true
 		}
 	}
 	if (o.kind == .Host || o.kind == .View) && o != from {
-		return define(vm, o, key, value)
+		return define_own(vm, o, key, value, PLAIN, strict)
 	}
 	if o.kind == .Arguments && is_int(key) && (.Closed not_in o.flags || o != from && has) {
-		return define(vm, o, key, value)
+		return define_own(vm, o, key, value, PLAIN, strict)
 	}
 	if .Closed in o.flags || is_index && .Fixed_Length in o.flags && index >= (^Array)(o).length {
-		return !strict || throw_type(vm, "Cannot add property %s, object is not extensible", key_text(key, buffer[:]))
+		return refuse(vm, strict, "Cannot add property %s, object is not extensible", key_text(key, buffer[:]))
 	}
 	if is_index {
-		return array_put(vm, (^Array)(o), int(index), value)
+		return true, array_put(vm, (^Array)(o), int(index), value)
 	}
 	if o.kind == .Function {
 		function_fields(vm, (^Function)(o)) or_return // they come first
 	}
-	return entry_add(vm, o, key, value, PLAIN) != nil}
+	return true, entry_add(vm, o, key, value, PLAIN) != nil
+}
 
 @(private)
 is_array_like :: #force_inline proc "contextless" (o: ^Object) -> bool {
 	return o.kind == .Array || o.kind == .Arguments
 }
 
-// What the objects from there up have under a key. At the end of the search are typed arrays, for keys that are numbers: what
-// they do not have is not there, and is not put anywhere either.
+/*
+What the objects from there up have under a key. At the end of the search are typed arrays, for keys that are numbers: what
+they do not have is not there, and is not put anywhere either. A Proxy ends it too: it is `behind`, and has to be asked for
+what the caller wants to do.
+*/
 @(private)
-find_above :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> (found: Found, has, is_end: bool) {
+find_above :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> (found: Found, has, is_end: bool, behind: ^Object) {
 	for o := from; o != nil; o = o.proto {
+		if .Proxy in o.flags {
+			return {}, false, false, o
+		}
 		if found, has = find_own(vm, o, key); has || vm.error != .None {
 			return
 		}
 		if o.kind == .View {
 			if _, is_number := view_key(vm, key); is_number {
-				return {}, false, true
+				return {}, false, true, nil
 			}
 		}
+		burn(vm, 1) or_break // which has set VM.error
 	}
 	return
 }
 
 @(private="file")
-accessor_set :: proc "contextless" (vm: ^VM, accessor, this, key, value: Value, strict: bool) -> bool {
+accessor_set :: proc "contextless" (vm: ^VM, accessor, this, key, value: Value, strict: bool) -> (done: bool, ok: bool) {
 	setter := (^Accessor)(as_pointer(accessor)).set
 	if setter == UNDEFINED {
 		buffer: [64]u8
-		return !strict || throw_type(vm, "Cannot set property %s of object which has only a getter", key_text(key, buffer[:]))
+		return refuse(vm, strict, "Cannot set property %s of object which has only a getter", key_text(key, buffer[:]))
 	}
-	_, ok := call(vm, setter, this, value)
-	return ok
+	call(vm, setter, this, value) or_return
+	return true, true
 }
-
 set_name :: proc "contextless" (vm: ^VM, to: Value, name: Name, value: Value) -> bool {
 	return set(vm, to, vm.names[name], value)
 }
@@ -561,29 +611,45 @@ replaced if it may be, where an attribute that is not given is the one of `flags
 https://262.ecma-international.org/11.0/#sec-validateandapplypropertydescriptor
 */
 define :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags := PLAIN) -> bool {
+	_, ok := define_own(vm, o, key, value, flags, true)
+	return ok
+}
+
+@(private)
+define_own :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags: Property_Flags, strict: bool) -> (done: bool, ok: bool) {
 	buffer: [64]u8
+	if .Proxy in o.flags {
+		d := Descriptor{given = {.Enumerable, .Configurable}, flags = flags & PLAIN}
+		if .Accessor in flags {
+			a := (^Accessor)(as_pointer(value))
+			d.given += {.Get, .Set}
+			d.getter, d.setter = a.get, a.set
+		} else {
+			d.given += {.Writable, .Value}
+			d.value = value
+		}
+		return descriptor_apply(vm, o, key, d, strict)
+	}
 	if o.kind == .Host && .Accessor not_in flags {
 		taken := host_put(vm, o, key, value) or_return
 		if taken {
-			return true
+			return true, true
 		}
 	}
 	if o.kind == .View {
 		// https://262.ecma-international.org/16.0/#sec-typedarray-defineownproperty
 		if index, is_number := view_key(vm, key); is_number {
 			if count, _ := view_count((^View)(o)); index < 0 || index >= count || flags != PLAIN {
-				return throw_type(vm, "Cannot define property: %s", key_text(key, buffer[:]))
+				return refuse(vm, strict, "Cannot define property: %s", key_text(key, buffer[:]))
 			}
-			return view_store(vm, (^View)(o), index, value)
+			return true, view_store(vm, (^View)(o), index, value)
 		}
 	}
 	if o.kind == .Arguments && is_int(key) {
 		arguments_spill(vm, (^Arguments)(o)) or_return
 	}
 	found, has := find_own(vm, o, key)
-	if vm.error != .None {
-		return false
-	}
+	(vm.error == .None) or_return
 	is_list := o.kind == .Array
 	index, is_index := array_index(key)
 	is_index &&= is_list
@@ -591,7 +657,7 @@ define :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags := P
 		same := value == found.value && flags == found.flags
 		only_value := .Writable in found.flags && .Accessor not_in flags && flags - {.Writable} == found.flags - {.Writable}
 		if .Configurable not_in found.flags && !same && !only_value {
-			return throw_type(vm, "Cannot redefine property: %s", key_text(key, buffer[:]))
+			return refuse(vm, strict, "Cannot redefine property: %s", key_text(key, buffer[:]))
 		}
 		switch {
 		case found.entry != nil:
@@ -612,21 +678,23 @@ define :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags := P
 			(^Array)(o).items[index] = HOLE
 			o.flags += {.Sparse}
 		case is_list:
-			is_set := array_length_set(vm, (^Array)(o), value, true)
-			if .Writable not_in flags && (is_set || vm.error == .Thrown) {
+			done, ok = array_length_set(vm, (^Array)(o), value, strict)
+			if .Writable not_in flags && vm.error <= .Thrown {
 				o.flags += {.Fixed_Length} // even if an item that cannot be deleted was in the way
 			}
-			return is_set
+			return
 		case: // a character of a String or its length, or what a host has
-			return same || throw_type(vm, "Cannot redefine property: %s", key_text(key, buffer[:]))
+			if !same {
+				return refuse(vm, strict, "Cannot redefine property: %s", key_text(key, buffer[:]))
+			}
 		}
-		return true
+		return true, true
 	}
 	if .Closed in o.flags || is_index && .Fixed_Length in o.flags && index >= (^Array)(o).length {
-		return throw_type(vm, "Cannot define property %s, object is not extensible", key_text(key, buffer[:]))
+		return refuse(vm, strict, "Cannot define property %s, object is not extensible", key_text(key, buffer[:]))
 	}
 	if is_index && flags == PLAIN {
-		return array_put(vm, (^Array)(o), int(index), value)
+		return true, array_put(vm, (^Array)(o), int(index), value)
 	}
 	if o.kind == .Function {
 		function_fields(vm, (^Function)(o)) or_return
@@ -636,11 +704,18 @@ define :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags := P
 		o.flags += {.Sparse}
 		(^Array)(o).length = max((^Array)(o).length, index + 1)
 	}
-	return true
+	return true, true
 }
 
 // Puts a getter or setter there, or both. One that is there already, and is not given, stays.
 define_accessor :: proc "contextless" (vm: ^VM, o: ^Object, key: Value, getter, setter: Value, flags := HIDDEN) -> bool {
+	if .Proxy in o.flags {
+		d := Descriptor{given = {.Enumerable, .Configurable}, flags = flags & PLAIN, getter = getter, setter = setter}
+		d.given += {.Get} if getter != UNDEFINED else {}
+		d.given += {.Set} if setter != UNDEFINED else {}
+		_, ok := descriptor_apply(vm, o, key, d, true)
+		return ok
+	}
 	accessor := (^Accessor)(block_new(vm, .Accessor, size_of(Accessor)))
 	if accessor == nil {
 		return false
@@ -655,7 +730,15 @@ define_accessor :: proc "contextless" (vm: ^VM, o: ^Object, key: Value, getter, 
 }
 
 // https://262.ecma-international.org/11.0/#sec-ordinarydelete
-delete_key :: proc "contextless" (vm: ^VM, o: ^Object, key: Value, strict: bool) -> (deleted: bool, ok: bool) {
+delete_key :: proc "contextless" (vm: ^VM, from: ^Object, key: Value, strict: bool) -> (deleted: bool, ok: bool) {
+	o := from
+	if .Proxy in o.flags {
+		is_done: bool
+		o, is_done, deleted = proxy_delete(vm, o, key, strict) or_return
+		if is_done {
+			return deleted, true
+		}
+	}
 	taken: bool
 	taken, deleted = host_remove(vm, o, key) or_return
 	if deleted {
@@ -681,9 +764,16 @@ delete_key :: proc "contextless" (vm: ^VM, o: ^Object, key: Value, strict: bool)
 	return true, true
 }
 
-// False, with an error in the VM, if a host cannot say.
+// False, with an error in the VM, if a host or a Proxy cannot say.
 has_key :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> bool {
 	for o := from; o != nil; o = o.proto {
+		if .Proxy in o.flags {
+			is_done, has, ok: bool
+			o, is_done, has, ok = proxy_has(vm, o, key)
+			if !ok || is_done {
+				return has
+			}
+		}
 		if _, has := find_own(vm, o, key); has || vm.error != .None {
 			return has
 		}
@@ -703,8 +793,9 @@ has_key :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> bool {
 Own :: enum u8 {
 	Strings, // that are enumerable
 	All_Strings,
-	Everything, // that is enumerable, symbols too
+	Everything, // that is enumerable, symbols too. A Proxy also gives the others: whoever wants these looks at each of them
 	Symbols,
+	All,
 }
 
 // The keys of the object itself, whole numbers first and in order. Whole numbers are strings unless
@@ -712,6 +803,10 @@ Own :: enum u8 {
 // https://262.ecma-international.org/11.0/#sec-ordinaryownpropertykeys
 @(private)
 own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false) -> (list: ^Array, ok: bool) {
+	if .Proxy in o.flags {
+		return proxy_keys(vm, o, what, as_keys)
+	}
+	is_all := what == .All_Strings || what == .All
 	list = array_new(vm)
 	(list != nil) or_return
 	if o.kind == .Function && what != .Strings {
@@ -719,7 +814,7 @@ own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false
 	}
 	mark := vm.temps_count
 	if what != .Symbols {
-		theirs := host_keys(vm, o, what == .All_Strings) or_return
+		theirs := host_keys(vm, o, is_all) or_return
 		mark = vm.temps_count
 		if theirs != nil {
 			for v in theirs.items[:theirs.count] {
@@ -745,7 +840,7 @@ own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false
 		burn(vm, int(o.table.count) >> 2) or_return // They can all be deleted.
 		numbers := 0 if .Sparse in o.flags else list.count
 		for i in 0 ..< o.table.count {
-			if entry := &o.table.entries[i]; is_int(entry.key) && (what == .All_Strings || .Enumerable in entry.flags) {
+			if entry := &o.table.entries[i]; is_int(entry.key) && (is_all || .Enumerable in entry.flags) {
 				array_push(vm, list, entry.key) or_return
 			}
 		}
@@ -769,20 +864,20 @@ own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false
 				}
 			}
 		}
-		if what == .All_Strings && (o.kind == .Array || o.kind == .Wrapper) {
+		if is_all && (o.kind == .Array || o.kind == .Wrapper) {
 			if _, has := find_own(vm, o, vm.names[.Length]); has {
 				array_push(vm, list, vm.names[.Length]) or_return
 			}
 		}
 		for i in 0 ..< o.table.count {
-			if entry := &o.table.entries[i]; is_string(entry.key) && (what == .All_Strings || .Enumerable in entry.flags) {
+			if entry := &o.table.entries[i]; is_string(entry.key) && (is_all || .Enumerable in entry.flags) {
 				array_push(vm, list, entry.key) or_return
 			}
 		}
 	}
-	if what == .Symbols || what == .Everything {
+	if what == .Symbols || what == .Everything || what == .All {
 		for i in 0 ..< o.table.count {
-			if entry := &o.table.entries[i]; is_symbol(entry.key) && !is_private(entry.key) && (what == .Symbols || .Enumerable in entry.flags) {
+			if entry := &o.table.entries[i]; is_symbol(entry.key) && !is_private(entry.key) && (what != .Everything || .Enumerable in entry.flags) {
 				array_push(vm, list, entry.key) or_return
 			}
 		}
@@ -859,20 +954,76 @@ copy_properties :: proc "contextless" (vm: ^VM, into: ^Object, from: Value, exce
 // https://262.ecma-international.org/11.0/#sec-ordinarysetprototypeof
 @(private)
 set_proto :: proc "contextless" (vm: ^VM, o, proto: ^Object) -> bool {
+	_, ok := proto_set_own(vm, o, proto, true)
+	return ok
+}
+
+@(private)
+proto_set_own :: proc "contextless" (vm: ^VM, from, proto: ^Object, strict: bool) -> (done: bool, ok: bool) {
+	o := from
+	if .Proxy in o.flags {
+		is_done: bool
+		o, is_done, done = proxy_proto_set(vm, o, proto, strict) or_return
+		if is_done {
+			return done, true
+		}
+	}
 	if o.proto == proto {
-		return true
+		return true, true
 	}
 	if .Closed in o.flags {
-		return throw_type(vm, "Cannot set the prototype of an object that is not extensible")
+		return refuse(vm, strict, "Cannot set the prototype of an object that is not extensible")
 	}
+	// Behind a Proxy nobody looks, so there can be a circle through one. All that goes up from an object pays for each step.
 	for p := proto; p != nil; p = p.proto {
 		if p == o {
-			return throw_type(vm, "Cyclic __proto__ value")
+			return refuse(vm, strict, "Cyclic __proto__ value")
 		}
-		vm.fuel -= 1
+		burn(vm, 1) or_return
 	}
 	o.proto = proto
-	return true
+	return true, true
+}
+
+// https://262.ecma-international.org/11.0/#sec-ordinarygetprototypeof
+@(private)
+proto_own :: proc "contextless" (vm: ^VM, o: ^Object) -> (proto: ^Object, ok: bool) {
+	if .Proxy in o.flags {
+		proto = proxy_proto(vm, o) or_return
+	} else {
+		proto = o.proto
+	}
+	if proto != nil {
+		keep_block(vm, proto)
+	}
+	return proto, true
+}
+
+// https://262.ecma-international.org/11.0/#sec-ordinaryisextensible
+@(private)
+is_extensible :: proc "contextless" (vm: ^VM, o: ^Object) -> (is: bool, ok: bool) {
+	if .Proxy in o.flags {
+		return proxy_is_extensible(vm, o)
+	}
+	return .Closed not_in o.flags, true
+}
+
+// https://262.ecma-international.org/11.0/#sec-ordinarypreventextensions
+@(private)
+extensions_prevent :: proc "contextless" (vm: ^VM, from: ^Object, strict: bool) -> (done: bool, ok: bool) {
+	o := from
+	if .Proxy in o.flags {
+		is_done: bool
+		o, is_done, done = proxy_close(vm, o, strict) or_return
+		if is_done {
+			return done, true
+		}
+	}
+	if host_changes(o) || view_changes(o) {
+		return refuse(vm, strict, "Cannot prevent extensions of this object")
+	}
+	o.flags += {.Closed}
+	return true, true
 }
 
 // For a message: a name, or what a symbol says about itself
@@ -1009,11 +1160,11 @@ to_array_length :: proc "contextless" (vm: ^VM, v: Value) -> (length: u32, ok: b
 
 // https://262.ecma-international.org/11.0/#sec-arraysetlength
 @(private)
-array_length_set :: proc "contextless" (vm: ^VM, a: ^Array, value: Value, strict: bool) -> bool {
+array_length_set :: proc "contextless" (vm: ^VM, a: ^Array, value: Value, strict: bool) -> (done: bool, ok: bool) {
 	length := to_array_length(vm, value) or_return
 
 	if length != a.length && .Fixed_Length in a.flags { // looked at again: the conversion may have run anything
-		return !strict || throw_type(vm, "Cannot assign to read only property 'length' of object")
+		return refuse(vm, strict, "Cannot assign to read only property 'length' of object")
 	}
 	least := length // behind the last item that has to stay
 	if length < a.length && .Sparse in a.flags {
@@ -1039,7 +1190,10 @@ array_length_set :: proc "contextless" (vm: ^VM, a: ^Array, value: Value, strict
 	}
 	a.length = least
 	a.count = min(a.count, least)
-	return least == length || !strict || throw_type(vm, "Cannot delete property '%d' of object", least - 1)
+	if least != length {
+		return refuse(vm, strict, "Cannot delete property '%d' of object", least - 1)
+	}
+	return true, true
 }
 array_of :: proc "contextless" (vm: ^VM, values: ..Value) -> ^Array {
 	a := array_new(vm, len(values))

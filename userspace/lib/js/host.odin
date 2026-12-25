@@ -16,7 +16,7 @@ static, and an object without one is as any other. A key is a whole number, as I
 `to_key` makes them. Symbols are never asked for.
 
 For a number the host comes first. For a name the object's own table does: a name is only there if `put` did not take it.
-A Proxy has to go by the same places: `find_own`, `set_from`, `define`, `delete_key`, `own_keys` and `mark_inside`.
+A Proxy of such an object is none itself: `as_host` says no, and what the script asks of the Proxy comes here through its target.
 */
 Host_Class :: struct {
 	// Writable is for what `put` takes. This one must not run a script: whoever asks holds on to what it looks at.
@@ -75,7 +75,7 @@ host_hides :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> bool {
 	if !(^Host)(o).class.names_behind || is_int(key) {
 		return false
 	}
-	for p := o.proto; p != nil; p = p.proto {
+	for p := o.proto; p != nil && (.Proxy not_in p.flags); p = p.proto { // A Proxy would run a script, so it hides nothing.
 		if !burn(vm, 1) {
 			return true
 		}

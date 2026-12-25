@@ -477,3 +477,46 @@ js_address_resolve :: proc(t: ^testing.T) {
 	href, result := js.address_resolve("b", "http://a/", buffer[:])
 	testing.expect(t, result == .Valid && href == "http://a/b")
 }
+
+// -- Proxy and Reflect --
+
+@(test)
+js_proxy_traps :: proc(t: ^testing.T) {
+	prints(t, "var said = [], h = {}; for (let k of Reflect.ownKeys(Reflect).filter(k => typeof k == 'string')) h[k] = (...a) => { said.push(k); return Reflect[k](...a) }; var p = new Proxy({a: 1}, h), show = f => { said = []; var r = f(); log(said, '=', r) }; show(() => p.a); show(() => p.b = 2); show(() => 'a' in p); show(() => delete p.b); show(() => Object.keys(p)); show(() => { var r = []; for (var k in p) r.push(k); return r }); show(() => Object.getPrototypeOf(p) === Object.prototype); show(() => Object.isFrozen(Object.freeze(p)))", "get = 1;set,getOwnPropertyDescriptor,defineProperty = 2;has = true;deleteProperty = true;ownKeys,getOwnPropertyDescriptor = a;ownKeys,getPrototypeOf,getOwnPropertyDescriptor = a;getPrototypeOf = true;preventExtensions,ownKeys,getOwnPropertyDescriptor,defineProperty,isExtensible,ownKeys,getOwnPropertyDescriptor = true;")
+	prints(t, "var f = new Proxy(function (a) { this.a = a }, {apply: (t, self, args) => [self, ...args].join(), construct: (t, args, n) => ({made: args.length, same: n === f})}); log(typeof f, f.call(1, 2, 3), new f(1, 2).made, new f().same, f.name, f instanceof Function); var plain = new Proxy(class A { constructor(a) { this.a = a } }, {}); log(new plain(4).a, new plain(1) instanceof plain, new (class extends plain {})(5).a, fails(() => plain()), typeof new Proxy({}, {}), fails(() => new Proxy({}, {})()), fails(() => new (new Proxy(() => 1, {}))))", "function 1,2,3 2 true  true;4 true 5 TypeError object TypeError TypeError;")
+	prints(t, "var a = new Proxy([1, 2, 3], {}); a.push(4); a.length = 3; log(Array.isArray(a), JSON.stringify(a), JSON.stringify({a}), [0].concat(a), [[a]].flat(2), a.map(x => x * 2), Array.isArray(a.slice()), Object.prototype.toString.call(a), [...a], a.sort((x, y) => y - x))", "true [1,2,3] {\"a\":[1,2,3]} 0,1,2,3 1,2,3 2,4,6 true [object Array] 1,2,3 3,2,1;")
+	prints(t, "var up = new Proxy({}, {get: (t, k, r) => typeof k == 'string' ? k + (r === o) : 0, set: (t, k, v, r) => { log('set', k, v, r === o); return true }, has: (t, k) => k == 'x'}), o = Object.create(up); log(o.q, 'x' in o, 'y' in o, Object.keys(o)); o.z = 1; o[7] = 2; log(o[3], Object.keys(o))", "qtrue true false ;set z 1 true;set 7 2 true;3true ;")
+	prints(t, "class B { #x = 1; static has(o) { return #x in o } } class C extends function (o) { return o } { #y = 2; static y(o) { return o.#y } } var p = new Proxy(new B, {get: () => 9}); log(B.has(p)); new C(p); log(C.y(p), Reflect.ownKeys(p))", "false;2 ;")
+}
+
+// What a trap may not say: https://262.ecma-international.org/16.0/#sec-proxy-object-internal-methods-and-internal-slots
+@(test)
+js_proxy_invariants :: proc(t: ^testing.T) {
+	prints(t, "var fixed = Object.freeze({a: 1}), p = h => new Proxy(fixed, h), no = () => false, yes = () => true; log([() => p({get: () => 2}).a, () => p({get: () => 1}).a, () => { 'use strict'; p({set: yes}).a = 2 }, () => 'a' in p({has: no}), () => 'b' in p({has: no}), () => delete p({deleteProperty: yes}).a, () => Object.defineProperty(p({defineProperty: yes}), 'b', {value: 1}), () => Reflect.ownKeys(p({ownKeys: () => []})), () => Reflect.ownKeys(p({ownKeys: () => ['a', 'b']})), () => Reflect.ownKeys(p({ownKeys: () => ['a', 'a']})), () => Reflect.ownKeys(p({ownKeys: () => [1]})), () => Object.getPrototypeOf(p({getPrototypeOf: () => null})), () => Object.isExtensible(p({isExtensible: yes})), () => Object.setPrototypeOf(p({setPrototypeOf: yes}), null)].map(fails))", "TypeError,nothing,TypeError,TypeError,nothing,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError;")
+	prints(t, "var p = h => new Proxy({a: 1}, h), d = v => () => Object.getOwnPropertyDescriptor(p({getOwnPropertyDescriptor: () => v}), 'a'); log([d(1), d({value: 1}), d({value: 1, configurable: true}), d(undefined), () => Object.preventExtensions(p({preventExtensions: () => true})), () => Object.preventExtensions(p({preventExtensions: () => false})), () => p({get: 1}).a, () => p({get: null}).a, () => new (new Proxy(class {}, {construct: () => 1})), () => { 'use strict'; p({set: () => false}).a = 1 }, () => { p({set: () => false}).a = 1 }].map(fails), Reflect.set(p({set: () => false}), 'a', 1), JSON.stringify(d({get: undefined, configurable: true})()))", "TypeError,TypeError,nothing,nothing,TypeError,TypeError,TypeError,nothing,TypeError,TypeError,nothing false {\"enumerable\":false,\"configurable\":true};")
+	prints(t, "var {proxy, revoke} = Proxy.revocable({}, {}), f = Proxy.revocable(class {}, {}); proxy.a = 1; log(proxy.a, revoke(), revoke()); f.revoke(); log([() => proxy.a, () => proxy.a = 1, () => 'a' in proxy, () => delete proxy.a, () => Object.keys(proxy), () => Array.isArray(proxy), () => f.proxy(), () => new f.proxy, () => new Proxy(proxy, {}).a, () => JSON.stringify(proxy), () => { for (var k in proxy); }].map(fails), typeof proxy, typeof f.proxy, fails(() => new Proxy(proxy, {})), fails(() => Proxy({}, {})), fails(() => new Proxy(1, {})))", "1  ;TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError object function nothing TypeError TypeError;")
+	prints(t, "var h = {get(t, k, r) { revoke(); for (var i = 0; i < 100; i++) [i]; return Reflect.get(t, k, r) }, ownKeys: t => { revoke(); return Reflect.ownKeys(t) }}, proxy, revoke; ({proxy, revoke} = Proxy.revocable({a: 'kept'}, h)); log(proxy.a, fails(() => proxy.a)); ({proxy, revoke} = Proxy.revocable({a: 1}, h)); log(Reflect.ownKeys(proxy), fails(() => Reflect.ownKeys(proxy)))", "kept TypeError;a TypeError;")
+}
+
+// Neither a chain of proxies nor one that leads back to itself takes the stack of the program.
+@(test)
+js_proxy_chains :: proc(t: ^testing.T) {
+	prints(t, "var o = {}, f = () => 7; for (var i = 0; i < 5000; i++) { o = new Proxy(o, {}); f = new Proxy(f, {}) } o.x = 1; log(o.x, 'x' in o, Object.keys(o), delete o.x, Object.isExtensible(o), Object.getPrototypeOf(o) === Object.prototype, f(), Array.isArray(o), JSON.stringify(o)); for (i = 0; i < 5000; i++) o = new Proxy(o, {get: Reflect.get, ownKeys: Reflect.ownKeys, getPrototypeOf: Reflect.getPrototypeOf}); log(fails(() => o.x), fails(() => Object.keys(o)), fails(() => o instanceof Object)); o = {}; for (i = 0; i < 5000; i++) o = new Proxy({}, o); log(fails(() => o.x), 1)", "1 true x true true true 7 false {};RangeError RangeError RangeError;RangeError 1;")
+	// Each takes itself out of the chain in its own trap, and nothing else has it: for a build that collects at every allocation.
+	prints(t, "var x, free = trap => { x = Object.setPrototypeOf({own: 1}, new Proxy(Object.setPrototypeOf({mid: 1}, {get far() { return 1 }}), {[trap](...a) { Object.setPrototypeOf(x, null); for (var i = 0; i < 9; i++) 'q'.repeat(i); return Reflect[trap](...a) }})); return x }; for (var trap of ['getOwnPropertyDescriptor', 'ownKeys', 'getPrototypeOf', 'has', 'get']) { var s = ''; for (var k in free(trap)) s += k; log(s, typeof free(trap).__lookupGetter__('far'), 'far' in free(trap), free(trap).far, free(trap) instanceof Object) }", "ownmid function true 1 true;own function true 1 true;own function true 1 true;ownmidfar function true 1 true;ownmidfar undefined true 1 true;")
+	for source in ([]string{"o.x", "'x' in o", "o.x = 1", "for (var k in o);", "o instanceof Map"}) {
+		testing.expect(t, js.vm_init(&vm, memory[:], 1))
+		run("var o = {}; Object.setPrototypeOf(o, new Proxy(o, {}))")
+		vm.fuel = 100_000
+		testing.expect_value(t, run(source), "Timeout")
+		vm.fuel = 100_000
+		testing.expect_value(t, run("console.log(1)"), "1;")
+	}
+}
+
+@(test)
+js_reflect :: proc(t: ^testing.T) {
+	prints(t, "var o = {get a() { return this.b }, b: 1, set c(v) { this.d = v }, 2: 0, [Symbol.iterator]: 0}; log(Reflect.get(o, 'a', {b: 5}), Reflect.set(o, 'c', 3, o), o.d, Reflect.ownKeys(o).map(String), Reflect.has(o, 'toString'), Reflect.apply(Math.max, null, [1, 3]), Reflect.construct(Date, [0], Array) instanceof Array, Reflect, Object.keys(Reflect).length)", "5 true 3 2,a,b,c,d,Symbol(Symbol.iterator) true 3 true [object Reflect] 0;")
+	prints(t, "var o = Object.freeze({a: 1}), r = {}; Object.defineProperty(r, 'q', {value: 1, configurable: true}); log(Reflect.set(o, 'a', 2), Reflect.set(o, 'b', 2), Reflect.defineProperty(o, 'b', {value: 1}), Reflect.deleteProperty(o, 'a'), Reflect.setPrototypeOf(o, null), Reflect.preventExtensions(o), Reflect.isExtensible({}), Reflect.set({}, 'q', 2, r), Reflect.set({}, 'n', 2, r), r.n, Reflect.set({}, 'n', 2, 1), Object.keys(r)); log(fails(() => Reflect.get(1, 'a')), fails(() => Reflect.apply(1)), fails(() => Reflect.construct(() => 1, [])), fails(() => Reflect.setPrototypeOf({}, 1)), fails(() => Reflect.defineProperty({}, 'a', 1)))", "false false false false false true true false true 2 false n;TypeError TypeError TypeError TypeError TypeError;")
+	prints(t, "class A { set(k, v) { super[k] = v; return Object.keys(this).join() } } var a = new A; a.x = 1; log(a.set('x', 2), a.x, a.set('y', 3)); Object.defineProperties(a, {get p() { a.first = Object.keys(a).length; return {value: 1} }, z: {value: 2}})", "x 2 x,y;")
+}

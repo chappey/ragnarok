@@ -350,6 +350,9 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		}
 	case .Wrapper, .Date:
 		mark(vm, (^Wrapper)(h).primitive)
+	case .Proxy:
+		mark(vm, (^Proxy)(h).ends[0])
+		mark(vm, (^Proxy)(h).ends[1])
 	case .Map, .Set:
 		mark_table(vm, &(^Map)(h).content)
 	case .Weak_Map, .Weak_Set, .Weak_Ref, .Finalization_Registry:

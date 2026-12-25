@@ -162,6 +162,7 @@ Kind :: enum u8 {
 	Function,
 	Error,
 	Wrapper,
+	Proxy, // proxy.odin. One that can be called is a Function
 	Date, // a Wrapper around its time
 	Map,
 	Set,
@@ -198,6 +199,7 @@ Flag :: enum u16 {
 	Private, // Symbol: a #name, which only code in its class can use as a key
 	Registered, // Symbol: of Symbol.for, which anyone can ask for again
 	Held_Weakly, // Object: is or was the key or target of something weak
+	Proxy, // Object: what is asked of it runs a script. See proxy.odin
 	Awaited, // while collecting: `link` leads to the entries of WeakMaps that have it as their key
 }
 
