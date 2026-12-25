@@ -159,7 +159,7 @@ wire_receive :: proc(w: ^Wire, chunk: []u8) -> (count: int, in_time: bool) {
 		wire_read(w, record) or_return
 		nonce := nonce_next(&w.from)
 		if !chacha20poly1305.open(&w.from.key, record[:length], nonce[:], head[:], record[:length], record[length:]) {
-			w.broken = "somebody has changed what the machine said"
+			w.broken = "message authentication failed"
 			return 0, false
 		}
 		w.rest = record[:length]

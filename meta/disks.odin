@@ -116,7 +116,7 @@ screens_read :: proc(text: string) -> [][2]int {
 			width, x_good := strconv.parse_int(x, 10)
 			height, y_good := strconv.parse_int(y, 10)
 			if !x_good || !y_good || width < 320 || height < 200 || width > 16384 || height > 16384 {
-				fail("'%s' is no size of a monitor, such as 1920x1080", part)
+				fail("invalid screen size '%s', expected e.g. 1920x1080", part)
 			}
 			append(&sizes, [2]int{width, height})
 		}
@@ -142,7 +142,7 @@ size_read :: proc(text: string) -> int {
 	}
 	count, ok := strconv.parse_int(digits, 10)
 	if !ok || count < 0 || count > 1 << 40 >> shift {
-		fail("'%s' is no size, such as 64K, 256M or 2G", text)
+		fail("invalid size '%s', expected e.g. 64K, 256M or 2G", text)
 	}
 	return count << shift
 }

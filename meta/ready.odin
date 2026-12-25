@@ -63,7 +63,7 @@ ready :: proc(args: []string) {
 		passed_write("conform-js", digest)
 		step(&steps, &since, "conform js")
 	}
-	fmt.printfln("Ready for a commit after %.1fs: %s", time.duration_seconds(time.tick_since(began)), strings.join(steps[:], ", "))
+	fmt.printfln("  ready   %s  [%.1fs]", strings.join(steps[:], ", "), time.duration_seconds(time.tick_since(began)))
 }
 
 /*

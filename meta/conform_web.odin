@@ -136,7 +136,7 @@ wpt_suite_check :: proc(suite: string, folders: []string) {
 	}
 	commit, ok := git("-C", suite, "rev-parse", "HEAD")
 	if !ok {
-		fail("%s is no checkout of web-platform-tests. %s", suite, get)
+		fail("%s is not a checkout of web-platform-tests. %s", suite, get)
 	}
 	if commit != WPT_COMMIT {
 		fail("%s is at %s, and the results are for %s. %s", suite, commit, WPT_COMMIT, get)

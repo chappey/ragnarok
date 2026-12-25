@@ -48,7 +48,7 @@ check :: proc(args: []string) {
 		jobs_fail(jobs[:])
 	}
 	docs_fail(faults)
-	fmt.printfln("Checked %d targets in %.1fs", len(jobs), time.duration_seconds(time.tick_since(began)))
+	fmt.printfln("  check   %d targets  [%.1fs]", len(jobs), time.duration_seconds(time.tick_since(began)))
 }
 
 // What a build of the system does not look at.
@@ -103,7 +103,7 @@ test :: proc(args: []string) {
 	if !finish(start(command[:])) {
 		fail("the tests failed")
 	}
-	fmt.printfln("All good in %.1fs", time.duration_seconds(time.tick_since(began)))
+	fmt.printfln("  test    passed  [%.1fs]", time.duration_seconds(time.tick_since(began)))
 }
 
 // One thread: the libraries make their tables when they are first used, as each program of the system has only one.
@@ -254,7 +254,7 @@ vm_test_all :: proc(o: Options, files: []string, count: int, wanted: []string = 
 					c.began = time.tick_now() // so that its time is without that
 					if !told {
 						told = true
-						fmt.printfln("  Some wait: this computer has places for %d machines that are tested, and only so much memory", places_count())
+						fmt.printfln(PLACE_WAITS + " (%d VM slots on this host)", places_count())
 					}
 				}
 				delete(said)
@@ -272,9 +272,9 @@ vm_test_all :: proc(o: Options, files: []string, count: int, wanted: []string = 
 	}
 	os.remove_all(vm_folder())
 	if failed > 0 {
-		fail("%d of %d machines failed", failed, count)
+		fail("%d of %d VMs failed", failed, count)
 	}
-	fmt.printfln("Good: %d machines, up to %d at once, started, worked and turned themselves off in %.1fs", count, min(count, at_once), time.duration_seconds(time.tick_since(began)))
+	fmt.printfln("  vm      %d passed, %d parallel  [%.1fs]", count, min(count, at_once), time.duration_seconds(time.tick_since(began)))
 }
 
 vm_test_one :: proc(o: Options, file: string, wanted: []string) {
@@ -293,13 +293,13 @@ vm_test_one :: proc(o: Options, file: string, wanted: []string) {
 	machine_start(&m, o)
 	fmt.printfln(PLACE_HAS + " %d (port %d)", g_vm.pid, m.port)
 	machine_ready(&m)
-	fmt.printfln("  The desktop is there after %.1fs", time.duration_seconds(time.tick_since(m.began)))
+	fmt.printfln("  boot    desktop ready  [%.1fs]", time.duration_seconds(time.tick_since(m.began)))
 	for step in steps {
 		scenario_step(&m, file, step)
 	}
-	fmt.printfln("  All %d steps of %s work", len(steps), file)
+	fmt.printfln("  steps   %d passed (%s)", len(steps), file)
 	machine_halt(&m)
-	fmt.printfln("Good: it started, worked and turned itself off in %.1fs", time.duration_seconds(time.tick_since(m.began)))
+	fmt.printfln("  vm      passed  [%.1fs]", time.duration_seconds(time.tick_since(m.began)))
 }
 
 machine_start :: proc(m: ^Machine, o: Options) {
@@ -421,7 +421,7 @@ said_wrong :: proc(log: string) -> string {
 // https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/596a1078-e883-4972-9bbc-49e60bebca55
 ended_text :: proc(m: ^Machine, state: os.Process_State, err: os.Error) -> string {
 	if err != nil {
-		return fmt.tprintf("QEMU ended, and nobody knows how: %v", err)
+		return fmt.tprintf("QEMU exited, status unknown: %v", err)
 	}
 	code := u32(state.exit_code)
 	status := fmt.tprintf(" (0x%08X)", code) if code >= 0x8000_0000 else ""

@@ -111,7 +111,7 @@ build_options_take :: proc(args: []string, profile := Profile.Release) -> (o: Bu
 jobs_read :: proc(text: string) -> int {
 	count, ok := strconv.parse_int(text, 10)
 	if !ok || count < 1 || count > 256 {
-		fail("'%s' is no number of jobs, from 1 to 256, as in -j4", text)
+		fail("invalid job count '%s': 1 to 256, as in -j4", text)
 	}
 	return count
 }
@@ -534,7 +534,7 @@ build_image :: proc(key: ^Signing_Key, key_path: string, o: Build_Options) {
 	NEW :: SYSTEM_IMAGE + ".new"
 	write_image(NEW, system_sign(files, key, key_path))
 	if err := os.rename(NEW, SYSTEM_IMAGE); err != nil {
-		fail("cannot replace %s, perhaps because something has it open: %v", SYSTEM_IMAGE, err)
+		fail("cannot replace %s: %v (is it open?)", SYSTEM_IMAGE, err)
 	}
 	stamp_write(STAMP, inputs, {SYSTEM_IMAGE})
 	fmt.printfln("  image   %s  [%.1fs]", SYSTEM_IMAGE, time.duration_seconds(time.tick_since(began)))

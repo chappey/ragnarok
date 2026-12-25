@@ -97,7 +97,7 @@ file_get :: proc(wire: ^Wire, from, to: string) {
 		text, _ := object["data"].(json.String)
 		data, base64_err := base64.decode(text)
 		if base64_err != nil || len(data) == 0 && at < size || at + len(data) > size {
-			stop(file, new, "%s: what came at %d of %d bytes is no part of it", from, at, size)
+			stop(file, new, "%s: invalid data at byte %d of %d", from, at, size)
 		}
 		if _, write_err := os.write(file, data); write_err != nil {
 			stop(file, new, "cannot write %s: %v", new, write_err)
@@ -382,7 +382,7 @@ rpc_receive :: proc(wire: ^Wire, id: string, kind := "", patience: ^Patience = n
 			}
 			// The firmware talks here too, and one who asked whether the machine is ready can have left before the answer
 			if strings.has_prefix(text, "{") && !strings.has_prefix(text, ours) && !strings.contains(text[:min(len(text), 64)], "-ready\",") {
-				fmt.eprintfln("Warning: dropped a response that nobody waited for: %s", text[:min(len(text), 200)])
+				fmt.eprintfln("warning: dropped an unexpected response: %s", text[:min(len(text), 200)])
 			}
 			strings.builder_reset(&line)
 			paid = 0

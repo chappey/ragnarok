@@ -142,7 +142,7 @@ mesh_keygen :: proc(o: Mesh_Options) {
 			fail("say what the machine is called, with --name=<name>: 1 to 32 small letters, digits or -")
 		}
 		write_file(list, transmute([]u8)fmt.tprintf("[node]\nname = %s\n", name))
-		fmt.eprintfln("Made %s, which knows nobody yet", list)
+		fmt.eprintfln("created %s (empty)", list)
 	} else if name == "" {
 		name = mesh_list_read(list).name
 	}
@@ -436,7 +436,7 @@ mesh_dial :: proc(m: ^Mesh, to: string, key: mesh.Public_Key, limit: time.Durati
 	}
 	host, port, ok := mesh.address_read(to)
 	if !ok || host == "" {
-		fail("'%s' is no host and port", to)
+		fail("'%s' is not host:port", to)
 	}
 	// A thread, as nothing here can end an attempt to connect. One that takes too long is left behind.
 	d, _ := new(Dial, runtime.heap_allocator())
