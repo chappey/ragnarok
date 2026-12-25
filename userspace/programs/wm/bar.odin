@@ -468,6 +468,7 @@ load_read :: proc "contextless" () {
 		g_load.version, g_load.now_us, g_load.idle_us = version, t.now_us, t.idle_us
 		g_load.degrees = t.degrees
 		batteries_read()
+		disks_look()
 	}
 	ipc.telemetry_request()
 }
