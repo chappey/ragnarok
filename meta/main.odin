@@ -136,6 +136,8 @@ USAGE :: `Commands:
   keygen     make the signing key that stays, build/lms.key: for 'usb', 'deploy' and --sign. All else is
              signed with a key for just that build, as this one has only 1024 signatures
   roots <f>  remake the list of trusted authorities from a PEM bundle
+  unicode <folder>
+             remake what lib:js knows of characters from files of the Unicode Character Database
   clean      delete all in build/ but the keys, the firmware and files.img
   --reset-files
              delete build/files.img WITH ALL FILES ON IT, and make a new one with the samples
@@ -208,6 +210,8 @@ main :: proc() {
 		key_make()
 	case "roots":
 		roots_make(argument)
+	case "unicode":
+		unicode_make(argument)
 	case "clean":
 		clean()
 	case "help":

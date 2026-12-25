@@ -9,7 +9,7 @@ Regular expressions: https://262.ecma-international.org/11.0/#sec-regexp-regular
 A pattern becomes a program of 32-bit words for a machine that goes back when it cannot go on. What it needs to go back is on the unused end of the stack of values, which nothing else uses meanwhile, so it is
 as deep as that and no deeper. Each step costs fuel, as there are patterns that take forever.
 
-Left out, with a SyntaxError: looking behind ((?<=), and properties of characters (\p).
+Left out, with a SyntaxError: looking behind ((?<=).
 */
 
 Regexp_Flag :: enum u8 {
@@ -45,8 +45,6 @@ Inst :: enum u8 {
 	All,
 	Class, // how many ranges, each of two words
 	Class_Not,
-	Class_Fold,
-	Class_Not_Fold,
 	Run, // words of the one instruction that follows, and two words: least, most. As often as it can
 	Jump, // by
 	Try, // by: goes on, and there if that fails
@@ -302,7 +300,7 @@ decimal_read :: proc "contextless" (m: ^Maker) -> (number: u32, digits: int) {
 @(private="file")
 is_single :: proc "contextless" (word: u32) -> bool {
 	inst := Inst(word & 0xFF)
-	return inst >= .Char && inst <= .Class_Not_Fold
+	return inst >= .Char && inst <= .Class_Not
 }
 
 @(private="file")
@@ -415,8 +413,7 @@ char_read :: proc "contextless" (m: ^Maker) -> rune {
 @(private="file")
 char_make :: proc "contextless" (m: ^Maker, c: rune) {
 	if .Ignore_Case in m.flags {
-		folded := canonical(c, .Unicode in m.flags)
-		if folded != c || lower_of(c) != c {
+		if folded := canonical(c, .Unicode in m.flags); c >= 0x80 || folded != c || lower_of(c) != c || upper_of(c) != c {
 			emit(m, .Char_Fold, int(folded))
 			return
 		}
@@ -424,12 +421,12 @@ char_make :: proc "contextless" (m: ^Maker, c: rune) {
 	emit(m, .Char, int(c))
 }
 
-// With /u it is case folding, which is this for nearly all characters.
+// With /u it is case folding, and otherwise upper case, but no character becomes one of ASCII by that.
 // https://262.ecma-international.org/11.0/#sec-runtime-semantics-canonicalize-ch
 @(private="file")
 canonical :: proc "contextless" (c: rune, unicode: bool) -> rune {
 	if unicode {
-		return lower_of(upper_of(c))
+		return fold_of(c)
 	}
 	upper := upper_of(c)
 	return c if c >= 0x80 && upper < 0x80 else upper
@@ -540,11 +537,20 @@ escape_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool
 		return true, false
 	case 'd', 'D', 's', 'S', 'w', 'W':
 		m.at += 1
-		set := Set{m = m, start = m.count + 1}
+		start := m.count + 1
 		put(m, 0)
-		class_add(&set, u8(c))
-		set_done(&set, false)
+		class_add(m, u8(c))
+		set_done(m, start, false)
 		return false, true
+	case 'p', 'P':
+		if .Unicode in m.flags {
+			m.at += 1
+			start := m.count + 1
+			put(m, 0)
+			property_add(m, c == 'P')
+			set_done(m, start, false)
+			return false, true
+		}
 	case '1' ..= '9':
 		start := m.at
 		group, _ := decimal_read(m)
@@ -681,11 +687,6 @@ char_escape :: proc "contextless" (m: ^Maker, in_class: bool) -> (r: rune, ok: b
 		}
 		m.at = start
 		return rune(c), !unicode
-	case 'p', 'P':
-		if unicode {
-			m.why = "Unicode property escapes are not supported"
-			return
-		}
 	}
 	if unicode { // only what has a meaning of its own needs an escape
 		switch c {
@@ -715,23 +716,20 @@ hex_take :: proc "contextless" (m: ^Maker, digits: int) -> (r: rune, ok: bool) {
 
 // -- Sets of characters --
 
-// Its ranges are the last words of the program while it is made.
-@(private="file")
-Set :: struct {
-	m:     ^Maker,
-	start: int,
-}
+// A set is some ranges at the end of the program, from `start` on, while it is made: two words each, the first character and
+// the last. A class has them behind its instruction.
 
 @(private="file")
-range_add :: proc "contextless" (set: ^Set, low, high: rune) {
-	put(set.m, u32(low))
-	put(set.m, u32(high))
+range_add :: proc "contextless" (m: ^Maker, low, high: rune) {
+	put(m, u32(low))
+	put(m, u32(high))
 }
 
+// https://262.ecma-international.org/16.0/#sec-compiletocharset
 @(private="file")
-class_add :: proc "contextless" (set: ^Set, letter: u8) {
+class_add :: proc "contextless" (m: ^Maker, letter: u8) {
 	@(static, rodata) DIGITS := [?][2]rune{{'0', '9'}}
-	@(static, rodata) WORDS := [?][2]rune{{'0', '9'}, {'A', 'Z'}, {'_', '_'}, {'a', 'z'}}
+	@(static, rodata) WORDS := [?][2]rune{{'0', '9'}, {'A', 'Z'}, {'_', '_'}, {'a', 'z'}, {0x17F, 0x17F}, {0x212A, 0x212A}}
 	@(static, rodata) SPACES := [?][2]rune {
 		{9, 13}, {' ', ' '}, {0xA0, 0xA0}, {0x1680, 0x1680}, {0x2000, 0x200A}, {0x2028, 0x2029}, {0x202F, 0x202F},
 		{0x205F, 0x205F}, {0x3000, 0x3000}, {0xFEFF, 0xFEFF},
@@ -739,38 +737,108 @@ class_add :: proc "contextless" (set: ^Set, letter: u8) {
 	ranges := DIGITS[:]
 	switch letter | 32 {
 	case 's': ranges = SPACES[:]
-	case 'w': ranges = WORDS[:]
-	}
-	if letter >= 'a' {
-		for r in ranges {
-			range_add(set, r[0], r[1])
+	case 'w':
+		ranges = WORDS[:]
+		if m.flags & {.Ignore_Case, .Unicode} != {.Ignore_Case, .Unicode} {
+			ranges = ranges[:4] // The two others are an s and a k only by folding.
 		}
-		return
 	}
-	from := rune(0)
+	start := m.count
 	for r in ranges {
-		if r[0] > from {
-			range_add(set, from, r[0] - 1)
-		}
-		from = r[1] + 1
+		range_add(m, r[0], r[1])
 	}
-	range_add(set, from, 0x10FFFF)
+	if letter < 'a' {
+		set_invert(m, start)
+	}
 }
 
-// Sorts the ranges, joins those that touch, and writes the instruction in front of them.
+// UnicodePropertyValueExpression, behind the p
+// https://262.ecma-international.org/16.0/#sec-patterns
 @(private="file")
-set_done :: proc "contextless" (set: ^Set, is_not: bool) {
-	m := set.m
+property_add :: proc "contextless" (m: ^Maker, is_not: bool) {
+	texts: [2][64]u8
+	lengths: [2]int
+	which := 0
+	has := accept(m, '{')
+	for has && more(m) && unit(m) != '}' {
+		c := unit(m)
+		m.at += 1
+		switch c {
+		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '_':
+			has = lengths[which] < len(texts[0])
+			if has {
+				texts[which][lengths[which]] = u8(c)
+				lengths[which] += 1
+			}
+		case '=':
+			has = which == 0
+			which = 1
+		case: has = false
+		}
+	}
+	p: Property
+	if has && accept(m, '}') {
+		p, has = property_find(string(texts[0][:lengths[0]]), string(texts[1][:lengths[1]]), which == 1)
+	} else {
+		has = false
+	}
+	if !has {
+		mistake(m, "Invalid property name")
+		return
+	}
+	start := m.count
+	property_ends(p, m, proc "contextless" (data: rawptr, end: u32) {
+		put((^Maker)(data), end)
+	})
 	if m.why != "" {
 		return
 	}
-	ranges := ([^][2]u32)(m.words[set.start:])[:(m.count - set.start) / 2]
-	if len(ranges) > 1 {
-		dsa.sort(ranges, proc "contextless" (a, b: ^[2]u32) -> bool {
-			return a[0] < b[0]
-		})
+	// Two at the same place are none, and then they are the first character of a range and the one behind it.
+	ends := m.words[start:m.count]
+	m.vm.fuel -= i64(len(ends)) + 100
+	words_sort(m, ends)
+	count := 0
+	for end in ends {
+		if count > 0 && ends[count - 1] == end {
+			count -= 1
+		} else {
+			ends[count] = end
+			count += 1
+		}
 	}
-	m.vm.fuel -= i64(len(ranges) * 2)
+	for i := 1; i < count; i += 2 {
+		ends[i] -= 1
+	}
+	m.count = start + count
+	if is_not {
+		set_invert(m, start)
+	}
+}
+
+@(private="file")
+words_sort :: proc "contextless" (m: ^Maker, words: []u32) {
+	for i in 1 ..< len(words) {
+		if words[i] < words[i - 1] {
+			m.vm.fuel -= i64(len(words)) * 4
+			dsa.sort(words, proc "contextless" (a, b: ^u32) -> bool { return a^ < b^ })
+			return
+		}
+	}
+}
+
+// Sorts the ranges and joins those that touch.
+@(private="file")
+set_sort :: proc "contextless" (m: ^Maker, start: int) {
+	ranges := ([^][2]u32)(m.words[start:])[:(m.count - start) / 2]
+	is_sorted := true
+	for i in 1 ..< len(ranges) {
+		is_sorted &&= ranges[i][0] >= ranges[i - 1][0]
+	}
+	m.vm.fuel -= i64(len(ranges))
+	if !is_sorted {
+		m.vm.fuel -= i64(len(ranges)) * 4
+		dsa.sort(ranges, proc "contextless" (a, b: ^[2]u32) -> bool { return a[0] < b[0] })
+	}
 	count := 0
 	for r in ranges {
 		if count > 0 && r[0] <= ranges[count - 1][1] + 1 {
@@ -780,19 +848,144 @@ set_done :: proc "contextless" (set: ^Set, is_not: bool) {
 			count += 1
 		}
 	}
-	m.count = set.start + count * 2
-	inst := Inst.Class_Not if is_not else .Class
-	if .Ignore_Case in m.flags {
-		inst = .Class_Not_Fold if is_not else .Class_Fold
+	m.count = start + count * 2
+}
+
+// All characters that are not in the set
+@(private="file")
+set_invert :: proc "contextless" (m: ^Maker, start: int) {
+	if m.why != "" {
+		return
 	}
-	m.words[set.start - 1] = encode(inst, count)
+	set_sort(m, start)
+	ranges := ([^][2]u32)(m.words[start:])[:(m.count - start) / 2]
+	count := 0
+	from := u32(0)
+	for r in ranges {
+		if r[0] > from {
+			ranges[count] = {from, r[0] - 1}
+			count += 1
+		}
+		from = r[1] + 1
+	}
+	m.count = start + count * 2
+	if from <= 0x10FFFF {
+		range_add(m, rune(from), 0x10FFFF)
+	}
+}
+
+// Whether none of these characters is in the ranges, and whether they are all in one of them
+@(private="file")
+ranges_meet :: proc "contextless" (ranges: [][2]u32, low, high: rune) -> (is_apart, is_inside: bool) {
+	from, to := 0, len(ranges) // the first that does not end before them
+	for from < to {
+		middle := (from + to) / 2
+		if ranges[middle][1] < u32(low) {
+			from = middle + 1
+		} else {
+			to = middle
+		}
+	}
+	if from == len(ranges) || ranges[from][0] > u32(high) {
+		return true, false
+	}
+	return false, ranges[from][0] <= u32(low) && ranges[from][1] >= u32(high)
+}
+
+/*
+Adds all characters that are the same as one in the set but for their case, so that nothing has to be folded when the set
+is asked. With upper case instead of folding, no character counts as one of ASCII.
+https://262.ecma-international.org/16.0/#sec-runtime-semantics-canonicalize-ch
+*/
+@(private="file")
+set_fold :: proc "contextless" (m: ^Maker, start: int) {
+	unicode := .Unicode in m.flags
+	set_sort(m, start)
+	if m.count == start || m.why != "" {
+		return
+	}
+	if m.words[m.count - 1] < 0x80 { // as nearly all of them are
+		for i := (m.count - start) / 2 - 1; i >= 0; i -= 1 {
+			low, high := rune(m.words[start + i * 2]), rune(m.words[start + i * 2 + 1])
+			if from, to := max(low, 'A'), min(high, 'Z'); from <= to {
+				range_add(m, from + 32, to + 32)
+			}
+			if from, to := max(low, 'a'), min(high, 'z'); from <= to {
+				range_add(m, from - 32, to - 32)
+			}
+			for pair in ([2][2]rune{{'k', 0x212A}, {'s', 0x17F}}) {
+				if unicode && (low <= pair[0] && pair[0] <= high || low <= pair[0] - 32 && pair[0] - 32 <= high) {
+					range_add(m, pair[1], pair[1])
+				}
+			}
+		}
+		set_sort(m, start)
+		return
+	}
+	// First what they become, and then all that become one of those.
+	for backwards in ([2]bool{false, true}) {
+		count := (m.count - start) / 2
+		w := Case_Walk{unicode = unicode}
+		for m.why == "" {
+			c, other := case_next(&w) or_break
+			if !unicode && other < 0x80 {
+				continue
+			}
+			m.vm.fuel -= 1
+			from, to := (other if backwards else c), (c if backwards else other)
+			ranges := ([^][2]u32)(m.words[start:])
+			if c == w.run.first && w.run.stride < w.run.last - c { // Most runs change nothing.
+				length := w.run.last - c
+				is_apart, _ := ranges_meet(ranges[:count], from, from + length)
+				_, is_inside := ranges_meet(ranges[:count], to, to + length)
+				if is_apart || is_inside {
+					w.next = w.run.last + 1
+					continue
+				}
+			}
+			if in_ranges(ranges, count, from) && !in_ranges(ranges, count, to) {
+				range_add(m, to, to)
+			}
+		}
+		if !backwards { // ASCII is in no table.
+			for i in 0 ..< count {
+				low, high := rune(m.words[start + i * 2]), rune(m.words[start + i * 2 + 1])
+				if from, to := max(low, 'A'), min(high, 'Z'); from <= to {
+					range_add(m, from + 32, to + 32)
+				}
+				if from, to := max(low, 'a'), min(high, 'z'); from <= to {
+					range_add(m, from - 32, to - 32)
+				}
+			}
+		}
+		if m.why != "" {
+			return
+		}
+		set_sort(m, start)
+	}
+}
+
+// Writes the instruction in front of the ranges.
+@(private="file")
+set_done :: proc "contextless" (m: ^Maker, start: int, is_not: bool) {
+	if m.why != "" {
+		return
+	}
+	if .Ignore_Case in m.flags {
+		set_fold(m, start)
+	} else {
+		set_sort(m, start)
+	}
+	if m.why == "" {
+		m.words[start - 1] = encode(.Class_Not if is_not else .Class, (m.count - start) / 2)
+	}
 }
 
 // CharacterClass, behind the bracket
 // https://262.ecma-international.org/11.0/#sec-patterns
 @(private="file")
 class_make :: proc "contextless" (m: ^Maker) {
-	set := Set{m = m, start = m.count + 1}
+	start := m.count + 1
 	put(m, 0)
 	is_not := accept(m, '^')
 	for {
@@ -803,18 +996,18 @@ class_make :: proc "contextless" (m: ^Maker) {
 		if accept(m, ']') {
 			break
 		}
-		low, low_is_set := class_atom(m, &set)
+		low, low_is_set := class_atom(m)
 		if m.why != "" {
 			return
 		}
 		if !(more(m) && unit(m) == '-' && unit(m, 1) != ']' && m.at + 1 < int(m.source.length)) {
 			if !low_is_set {
-				range_add(&set, low, low)
+				range_add(m, low, low)
 			}
 			continue
 		}
 		m.at += 1
-		high, high_is_set := class_atom(m, &set)
+		high, high_is_set := class_atom(m)
 		if m.why != "" {
 			return
 		}
@@ -824,12 +1017,12 @@ class_make :: proc "contextless" (m: ^Maker) {
 				mistake(m, "Invalid character class")
 				return
 			}
-			range_add(&set, '-', '-')
+			range_add(m, '-', '-')
 			if !low_is_set {
-				range_add(&set, low, low)
+				range_add(m, low, low)
 			}
 			if !high_is_set {
-				range_add(&set, high, high)
+				range_add(m, high, high)
 			}
 			continue
 		}
@@ -837,13 +1030,14 @@ class_make :: proc "contextless" (m: ^Maker) {
 			mistake(m, "Range out of order in character class")
 			return
 		}
-		range_add(&set, low, high)
+		range_add(m, low, high)
 	}
-	set_done(&set, is_not)
+	set_done(m, start, is_not)
 }
 
+// One character, or a set that is added already
 @(private="file")
-class_atom :: proc "contextless" (m: ^Maker, set: ^Set) -> (c: rune, is_set: bool) {
+class_atom :: proc "contextless" (m: ^Maker) -> (c: rune, is_set: bool) {
 	if !accept(m, '\\') {
 		return char_read(m), false
 	}
@@ -854,8 +1048,14 @@ class_atom :: proc "contextless" (m: ^Maker, set: ^Set) -> (c: rune, is_set: boo
 	switch letter := unit(m); letter {
 	case 'd', 'D', 's', 'S', 'w', 'W':
 		m.at += 1
-		class_add(set, u8(letter))
+		class_add(m, u8(letter))
 		return 0, true
+	case 'p', 'P':
+		if .Unicode in m.flags {
+			m.at += 1
+			property_add(m, letter == 'P')
+			return 0, true
+		}
 	}
 	ok: bool
 	c, ok = char_escape(m, true)
@@ -903,6 +1103,15 @@ regexp_new :: proc "contextless" (vm: ^VM, source, flags: ^String, proto: ^Objec
 	if m.why != "" {
 		buffer: [100]u8
 		return nil, throw_error(vm, .Syntax_Error, "Invalid regular expression: /%s/: %s", string_text(source, buffer[:]), m.why)
+	}
+	if m.capacity - m.count >= 64 { // Large sets need more on the way.
+		words := raw_new(vm, u32, m.count)
+		if words == nil {
+			return nil, false
+		}
+		copy(words[:m.count], m.words[:m.count])
+		raw_free(vm, m.words)
+		m.words = words
 	}
 	r.program, r.length = m.words, u32(m.count)
 	r.groups, r.registers, r.names = u32(m.groups), u32(m.registers), m.names
@@ -1022,11 +1231,6 @@ single_match :: proc "contextless" (x: ^Machine, pc, at: int) -> int {
 	case .All:       matches = true
 	case .Class:     matches = in_ranges(([^][2]u32)(x.words[pc + 1:]), int(word >> 8), c)
 	case .Class_Not: matches = !in_ranges(([^][2]u32)(x.words[pc + 1:]), int(word >> 8), c)
-	case .Class_Fold, .Class_Not_Fold:
-		ranges, count := ([^][2]u32)(x.words[pc + 1:]), int(word >> 8)
-		folded := canonical(c, x.unicode)
-		matches = in_ranges(ranges, count, c) || in_ranges(ranges, count, folded) || in_ranges(ranges, count, lower_of(folded)) || in_ranges(ranges, count, upper_of(folded))
-		matches = matches == (Inst(word & 0xFF) == .Class_Fold)
 	}
 	return units if matches else 0
 }
@@ -1064,7 +1268,7 @@ match_at :: proc "contextless" (x: ^Machine, start: int) -> bool {
 		switch Inst(word & 0xFF) {
 		case .Match:
 			return true
-		case .Char, .Char_Fold, .Any, .All, .Class, .Class_Not, .Class_Fold, .Class_Not_Fold:
+		case .Char, .Char_Fold, .Any, .All, .Class, .Class_Not:
 			units := single_match(x, pc - 1, at)
 			at += units
 			pc += single_words(word) - 1
