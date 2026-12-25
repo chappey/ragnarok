@@ -18,6 +18,7 @@ Kind :: enum u8 {
 	Handler, // an attribute like `onclick`
 	Link, // `javascript:`
 	Address, // of a <script src>
+	Eval, // text that a script has made itself, whatever it is: `eval` and `new Function`
 }
 
 Ask :: struct {
@@ -108,6 +109,9 @@ allows_one :: proc "contextless" (policy: string, ask: Ask, in_page: bool) -> bo
 			return false
 		}
 		for one, i in names {
+			if i == 0 && ask.kind == .Eval { // https://www.w3.org/TR/CSP3/#can-compile-strings
+				continue
+			}
 			if i < best && fmt.equal_fold(name, one) { // of two with one name the first counts, as `i` is no less then
 				list, has, best = words, true, i
 			}
@@ -116,7 +120,11 @@ allows_one :: proc "contextless" (policy: string, ask: Ask, in_page: bool) -> bo
 	if !has {
 		return true
 	}
-	return allows_address(list, ask) if ask.kind == .Address else allows_text(list, ask)
+	#partial switch ask.kind {
+	case .Address: return allows_address(list, ask)
+	case .Eval:    return has_word(list, "'unsafe-eval'")
+	}
+	return allows_text(list, ask)
 }
 
 // https://www.w3.org/TR/CSP3/#match-element-to-source-list

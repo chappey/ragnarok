@@ -45,6 +45,10 @@ csp_scripts :: proc(t: ^testing.T) {
 		{SHA256 + " 'unsafe-hashes'", inline(HELLO, kind = .Link), true},
 		{"script-src 'sha256-qznLcsROx4GACP2dm0UCKCzCG-HiZ1guq6ZZDob_Tng'", inline(HELLO), true},
 		{"script-src 'sha256-qznLcsROx4GACP2dm0UCKCzCG'", inline(HELLO), false},
+		{"script-src 'self' 'unsafe-inline'", inline(kind = .Eval), false},
+		{"script-src 'self' 'UNSAFE-EVAL'", inline(kind = .Eval), true},
+		{"default-src 'unsafe-eval'; script-src-elem 'none'", inline(kind = .Eval), true},
+		{"script-src-elem 'none'", inline(kind = .Eval), true}, // which has no say about it
 		{"sandbox", inline(), false},
 		{"sandbox allow-forms", at("https://example.com/x.js"), false},
 		{"sandbox allow-scripts", inline(), true},

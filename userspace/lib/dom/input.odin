@@ -65,6 +65,7 @@ sent :: proc "contextless" (d: ^Dom, s: Sent) -> bool {
 	}
 	s := s
 	s.is_fine = true
+	eval_look(d)
 	as_native(d, send, rawptr(&s))
 	jobs_run(d)
 	return s.is_fine
@@ -145,6 +146,12 @@ submit_send :: proc "contextless" (d: ^Dom, form, by: Id) -> (is_fine: bool) {
 	}
 	by := by
 	return sent(d, {id = form, which = .Submit_Event, type = "submit", flags = {.Bubbles, .Cancelable}, fill = fill, data = rawptr(&by)})
+}
+
+// Before each script that the page starts, as a <meta> with a policy may have come since the last one.
+@(private)
+eval_look :: proc "contextless" (d: ^Dom) {
+	d.vm.can_evaluate = is_allowed(d, .Eval, 0, "")
 }
 
 // What `Hooks.allows` says, or yes without it

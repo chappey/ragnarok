@@ -368,9 +368,12 @@ timer_make :: proc "contextless" (vm: ^VM, args: []Value, repeats: bool) -> (res
 	d.timer_serial += 1
 	id := d.timer_serial
 	if !js.is_callable(f) {
-		// A text would have to be compiled, which only a page that may do that can ask for.
-		js.to_string(vm, f) or_return
-		return js.int_value(i32(id)), true
+		f = js.string_value(js.to_string(vm, f) or_return)
+		if !vm.can_evaluate {
+			say(d, "The site does not allow a timer with a text as its script")
+			return js.int_value(i32(id)), true
+		}
+		js.keep(vm, f)
 	}
 	depth := d.timer_depth + 1
 	if depth > 5 {
@@ -489,8 +492,12 @@ timer_run :: proc "contextless" (d: ^Dom, frames := true) -> (ran: bool) {
 		args = time[:]
 	}
 	d.timer_depth = t.depth
-	_, caught, threw, ok := js.vm_call_guarded(vm, t.callback, js.vm_global(vm), ..args)
-	if ok && threw {
+	eval_look(d)
+	if js.is_string(t.callback) {
+		if text, ok := js.string_utf8(vm, js.as_string(t.callback)); ok {
+			script_do(d, 0, text, d.address)
+		}
+	} else if _, caught, threw, ok := js.vm_call_guarded(vm, t.callback, js.vm_global(vm), ..args); ok && threw {
 		complain(d, caught)
 	}
 	d.timer_depth = 0
@@ -726,6 +733,7 @@ script_do :: proc "contextless" (d: ^Dom, id: Id, text, name: string) -> bool {
 		return error == .None
 	}
 	source := [2]string{text, name}
+	eval_look(d)
 	caught, threw := guarded(d, eval, rawptr(&source)) or_return
 	return !threw || complain(d, caught)
 }

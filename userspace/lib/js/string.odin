@@ -151,7 +151,6 @@ string_text :: proc "contextless" (s: ^String, buffer: []u8, halves := false) ->
 }
 
 // The same in memory of the VM, which is noted, so it stays until the native returns.
-@(private)
 string_utf8 :: proc "contextless" (vm: ^VM, s: ^String, halves := false) -> (text: string, ok: bool) {
 	keep(vm, string_value(s))
 	if .Wide not_in s.flags {

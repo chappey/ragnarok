@@ -877,13 +877,16 @@ dom_follows_the_policy :: proc(t: ^testing.T) {
 		a.setAttribute('onclick', "console.log('attribute')"); document.body.append(a); a.click();
 		b.textContent = "console.log('made')"; document.body.append(b);
 		c.innerHTML = "<p onclick=\"console.log('inner')\"></p>"; document.body.append(c); c.firstChild.click();
-		console.log(document.body.onclick === null); a.click(); setTimeout("console.log('text')", 0)</script>`
+		console.log(document.body.onclick === null); a.click(); setTimeout("console.log('text')", 0);
+		try { console.log(eval('1 + 1'), new Function('return 3')()) } catch (e) { console.log(e.name) }</script>`
 	REFUSED :: "The site does not allow a script that stands in this page;"
 	HANDLER :: "The site does not allow a handler in an attribute;"
+	TIMER :: "The site does not allow a timer with a text as its script;EvalError;"
 	for c in ([][2]string{
-		{"", "inline;attribute;body;made;inner;body;false;attribute;body;link;"},
-		{"script-src 'nonce-n'", REFUSED + HANDLER + HANDLER + REFUSED + HANDLER + "true;"},
-		{"script-src-attr 'none'", "inline;" + HANDLER + HANDLER + "made;" + HANDLER + "true;link;"},
+		{"", "inline;attribute;body;made;inner;body;false;attribute;body;2 3;text;link;"},
+		{"script-src 'nonce-n'", REFUSED + HANDLER + HANDLER + REFUSED + HANDLER + "true;" + TIMER},
+		{"script-src 'nonce-n' 'unsafe-eval'", REFUSED + HANDLER + HANDLER + REFUSED + HANDLER + "true;2 3;text;"},
+		{"script-src-attr 'none'", "inline;" + HANDLER + HANDLER + "made;" + HANDLER + "true;2 3;text;link;"},
 		{"script-src 'none'", REFUSED + REFUSED},
 	}) {
 		policy = c[0]
