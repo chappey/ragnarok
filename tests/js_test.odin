@@ -574,6 +574,13 @@ js_prototypes :: proc(t: ^testing.T) {
 }
 
 @(test)
+js_keys_once :: proc(t: ^testing.T) { // 12.3.3: the key of `o[k] += 1` is converted before the value is read, and only then.
+	is(t, "var n = 0, k = {toString() { n++; return 'a' }}, o = {a: 1}; o[k] += 1; o[k]++; --o[k]; o[k] ||= 9; o[k] &&= 5; o[k] ??= 1; [n, o.a].join()", "6,5")
+	is(t, "var l = [], k = {toString() { l.push('key'); return 'a' }}; try { null[k] += 1 } catch (e) { l.push(e.name) } l.join()", "TypeError")
+	is(t, "var a = [1, 2]; a[0] += 5; a[1.0]++; a['0']++; a[-1] = 1; a[-1] += 1; [a, a[-1]].join()", "7,3,2")
+}
+
+@(test)
 js_early_errors :: proc(t: ^testing.T) { // 12.1.1, 13, 14.1.2, 14.2.1
 	for source in ([]string{
 		"function f({a}) { 'use strict' }", "async (...a) => { 'use strict' }", "'use strict'; function f(a = 1, [b, {c: a}]) {}", "({a}, a) => 1", "function f(a, {a}) {}",

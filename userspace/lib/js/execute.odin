@@ -1062,6 +1062,9 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 						o.proto = as_object(sp[0]) if is_object(sp[0]) else nil // nothing can lead to it yet
 					}
 				case .To_Key:
+					if operand == 1 && (!is_object(below(sp, 1)[0]) || is_nullish(below(sp, 2)[0])) {
+						continue // With null or undefined in front, that is the mistake to report.
+					}
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
 					key, ok := to_key(vm, below(sp, 1)[0])
 					if !ok {

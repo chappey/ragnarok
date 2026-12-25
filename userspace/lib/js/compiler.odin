@@ -42,7 +42,7 @@ Op :: enum u8 {
 	Define_Index, // object key value -> object
 	Define_Method, // Method_Flags: object key function -> object
 	Set_Proto, // object value -> object
-	To_Key, // value -> key
+	To_Key, // 1 if only an object, as others can be converted twice. value -> key
 	Set_Home, // n: the function on top belongs to the object below n others
 	New_Private, // description -> name
 	Get_Private, Get_Private_Method, // object name -> value, and a word for a hint. Method: -> function object
@@ -2185,6 +2185,9 @@ place_load :: proc "contextless" (u: ^Unit, n: ^Node) -> (below: int) {
 	case .Index:
 		expression(u, n.a)
 		expression(u, n.b)
+		if n.b.kind != .Number && n.b.kind != .String && n.b.kind != .Private_Name {
+			emit(u, .To_Key, 1)
+		}
 		emit(u, .Dup_2)
 		emit_index(u, n, .Get_Index)
 		return 2
