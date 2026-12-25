@@ -99,6 +99,9 @@ begin_construct :: proc "contextless" (vm: ^VM, count: int, new_target: Value) -
 	v := vm.stack[at]
 	if !is_constructor(v) {
 		buffer: [64]u8
+		if v == UNDEFINED && vm.missing_at == at && is_string(vm.missing) {
+			return false, throw_type(vm, "%s is not a constructor", key_text(vm.missing, buffer[:]))
+		}
 		return false, throw_type(vm, "%s is not a constructor", value_text(v, buffer[:]))
 	}
 	f := (^Function)(as_object(v))
@@ -1103,10 +1106,10 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 						value = v
 					}
 					at[0] = value
+					if value == UNDEFINED {
+						vm.missing, vm.missing_at = key, top_of(stack, sp) - 1
+					}
 					if op == .Get_Method {
-						if value == UNDEFINED {
-							vm.missing, vm.missing_at = key, top_of(stack, sp) - 1
-						}
 						sp[0] = from
 						sp = sp[1:]
 					}

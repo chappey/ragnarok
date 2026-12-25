@@ -528,6 +528,9 @@ js_errors :: proc(t: ^testing.T) {
 	is(t, "Object.keys(new Error('a')).length", "0")
 	is(t, "class E extends Error { constructor(m) { super(m); this.name = 'E' } } var e = new E('m'); e + (e instanceof E) + (e instanceof Error)", "E: mtruetrue")
 	is(t, "Error.prototype.toString.call({name: 'N', message: ''})", "N")
+	// A class that is not there is named, as that is what most errors of a page are about
+	is(t, "(() => { var o = {}; try { new o.Thing(1) } catch (e) { return e.message } })()", "Thing is not a constructor")
+	is(t, "(() => { var o = {a: 1}; try { new o.a } catch (e) { return e.message } })()", "1 is not a constructor")
 }
 
 @(test)
