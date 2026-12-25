@@ -20,6 +20,8 @@ two. There are no variables, conditions or loops on purpose: what needs them is 
   type <text>                 with the keys of a US keyboard
   key <key>                   such as enter, control+s or super+shift+m
   click <x> <y>               within the window that has the keys, from its corner
+  click <text>                on the first place there that shows it
+  shows <text>                that window has this in one line, or gets it within the time of a step. Spaces count as one
   wait window <text>          until there is a window with that in its title
   wait gone <text>            until there is none
   wait ended <program>        until no program of that name runs
@@ -146,13 +148,8 @@ step_check :: proc(s: Step, m: Machine_Options) -> string {
 		case "plug":   return "" if len(words) == 1 else "it takes only a disk"
 		}
 		return "" if len(words) >= 3 else "it needs the name of a file, and what is in it"
-	case "run", "begin", "says", "open", "type", "key", "picture":
+	case "run", "begin", "says", "open", "type", "key", "picture", "click", "shows":
 		return "it needs something behind it" if s.rest == "" else ""
-	case "click":
-		x, _, y := strings.partition(s.rest, " ")
-		_, x_good := strconv.parse_uint(x, 10)
-		_, y_good := strconv.parse_uint(y, 10)
-		return "" if x_good && y_good else "it needs two numbers"
 	case "wait":
 		what, _, text := strings.partition(s.rest, " ")
 		switch what {
@@ -236,8 +233,15 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 	case "key":
 		keys := strings.split(s.rest, "+")
 		ask(m, path, s, "input", fmt.tprintf(`{{"key":%s,"modifiers":%s}}`, json_text(keys[len(keys) - 1]), json_list(keys[:len(keys) - 1])))
+	case "shows":
+		words_wait(m, path, s, ask, stop)
 	case "click":
 		x, _, y := strings.partition(s.rest, " ")
+		dx, x_good := strconv.parse_int(x, 10)
+		dy, y_good := strconv.parse_int(y, 10)
+		if !x_good || !y_good {
+			dx, dy = words_wait(m, path, s, ask, stop)
+		}
 		screen := ask(m, path, s, "windows", "{}")
 		windows, _ := screen["windows"].(json.Array)
 		for value in windows {
@@ -246,8 +250,6 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 				continue
 			}
 			left, top := json_int(w["x"]), json_int(w["y"])
-			dx, _ := strconv.parse_int(x, 10)
-			dy, _ := strconv.parse_int(y, 10)
 			ask(m, path, s, "input", fmt.tprintf(`{{"mouse_move":[%d,%d],"mouse_button":"left"}}`, left + dx, top + dy))
 			return
 		}
@@ -284,6 +286,57 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 		_, _, text := strings.partition(strings.trim_space(s.rest[len(words[0]):]), " ")
 		d := disk_named(m.options, words[0])^
 		disk_make(d, disk_path(d, true), {{name = words[1], data = transmute([]u8)strings.concatenate({text, "\n"})}})
+	}
+}
+
+// Waits until the window with the keys shows the words of a step, and returns the middle of their place there.
+words_wait :: proc(
+	m: ^Machine, path: string, s: Step,
+	ask: proc(m: ^Machine, path: string, s: Step, method, params: string) -> json.Object,
+	stop: proc(m: ^Machine, path: string, s: Step, why: string) -> !,
+) -> (x, y: int) {
+	AGAIN :: 100 * time.Millisecond // our choice
+	wanted := strings.join(strings.fields(s.rest), " ")
+	began := time.tick_now()
+	for {
+		lines: [dynamic]string
+		line := strings.builder_make()
+		pieces, _ := ask(m, path, s, "text", "{}")["pieces"].(json.Array)
+		ends: [dynamic][2]int // of each piece so far in this line: where it is in the text, and its number
+		for value, i in pieces {
+			piece := value.(json.Object) or_else nil
+			if (piece["new_line"].(json.Boolean) or_else false) && i > 0 {
+				append(&lines, strings.to_string(line))
+				line = strings.builder_make()
+				clear(&ends)
+			}
+			if strings.builder_len(line) > 0 {
+				strings.write_byte(&line, ' ')
+			}
+			strings.write_string(&line, piece["text"].(json.String) or_else "")
+			append(&ends, [2]int{strings.builder_len(line), i})
+			at := strings.index(strings.to_string(line), wanted)
+			if at < 0 {
+				continue
+			}
+			for end in ends { // the piece in which the words begin
+				if at < end[0] {
+					first := pieces[end[1]].(json.Object)
+					said := first["text"].(json.String) or_else ""
+					letters := max(strings.rune_count(said), 1)
+					start := at - (end[0] - len(said))
+					before := strings.rune_count(said[:start])
+					within := strings.rune_count(said[start:min(start + len(wanted), len(said))])
+					width := json_int(first["width"])
+					return json_int(first["x"]) + (2 * before + within) * width / (2 * letters), json_int(first["y"]) + json_int(first["height"]) / 2
+				}
+			}
+		}
+		append(&lines, strings.to_string(line))
+		if time.tick_since(began) > STEP_MS * time.Millisecond {
+			stop(m, path, s, fmt.tprintf("it shows:\n%s", strings.join(lines[:], "\n")))
+		}
+		time.sleep(AGAIN)
 	}
 }
 
