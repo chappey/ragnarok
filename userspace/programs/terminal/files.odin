@@ -245,9 +245,19 @@ files_copy :: proc "contextless" (args: []string, move: bool) {
 				return
 			}
 		}
-		if !file_copy(w, &g_to) || (move && !check_status(change(&w.path, .Remove), walk_name(w))) {
+		if !file_copy(w, &g_to) || move && !source_remove(w) {
 			return
 		}
+	}
+}
+
+// Removes what was copied, but only if it is that still: any program can save there at any time, and nobody has a copy of
+// that. Services 3.9
+source_remove :: proc "contextless" (from: ^Walk) -> bool {
+	#partial switch error := change(&from.path, .Reopen); error {
+	case .None:     return check_status(change(&from.path, .Remove), walk_name(from))
+	case .Not_Open: return error_write("It changed while it was moved, so the old one stays too: ", walk_name(from), "\n")
+	case:           return check_status(error, walk_name(from))
 	}
 }
 
