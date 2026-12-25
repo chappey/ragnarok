@@ -71,13 +71,18 @@ temporal_make :: proc "contextless" (vm: ^VM) -> (made: Value, ok: bool) {
 	}
 	o := plain_new(vm)
 	(o != nil) or_return
-	for which in Proto.Duration ..= Proto.Instant {
+	for which in Proto.Duration ..= Proto.Plain_Month_Day {
 		vm.protos[which] = plain_new(vm)
 		(vm.protos[which] != nil) or_return
 	}
 	tag_add(vm, o, "Temporal") or_return
 	instant_setup(vm, o) or_return
 	duration_setup(vm, o) or_return
+	plain_date_setup(vm, o) or_return
+	plain_time_setup(vm, o) or_return
+	plain_date_time_setup(vm, o) or_return
+	plain_year_month_setup(vm, o) or_return
+	plain_month_day_setup(vm, o) or_return
 	vm.names[.Temporal] = object_value(o)
 	return object_value(o), true
 }
@@ -132,6 +137,30 @@ option_text :: proc "contextless" (vm: ^VM, options: Value, name: string, texts:
 	s := to_string(vm, v) or_return
 	which = text_index(string_value(s), texts)
 	return which, which >= 0 || throw_range(vm, "Invalid value for the option %s", name)
+}
+
+// Whether a date that does not exist is an error, and not the closest one that does.
+// https://tc39.es/proposal-temporal/#sec-temporal-gettemporaloverflowoption
+@(private)
+option_overflow :: proc "contextless" (vm: ^VM, options: Value) -> (rejects: bool, ok: bool) {
+	options_check(vm, options) or_return
+	which := option_text(vm, options, "overflow", {"constrain", "reject"}, 0) or_return
+	return which == 1, true
+}
+
+@(private)
+Calendar_Shown :: enum u8 {
+	Auto, // which is never, as iso8601 is the usual one
+	Always,
+	Never,
+	Critical,
+}
+
+// https://tc39.es/proposal-temporal/#sec-temporal-gettemporalshowcalendarnameoption
+@(private)
+option_calendar :: proc "contextless" (vm: ^VM, options: Value) -> (shown: Calendar_Shown, ok: bool) {
+	which := option_text(vm, options, "calendarName", {"auto", "always", "never", "critical"}, 0) or_return
+	return Calendar_Shown(which), true
 }
 
 @(private)
@@ -278,7 +307,7 @@ difference_read :: proc "contextless" (vm: ^VM, options: Value, is_since: bool, 
 // -- Numbers --
 
 // Of a size that no date or time has, a larger one is as good as this.
-@(private="file") WHOLE_MOST :: 1e15
+@(private="file") WHOLE_MOST :: 1 << 53
 
 // https://tc39.es/proposal-temporal/#sec-tointegerwithtruncation
 @(private)
@@ -456,9 +485,24 @@ calendar_check :: proc "contextless" (vm: ^VM, id: string) -> bool {
 	return id == "" || calendar_is_iso(id) || throw_range(vm, "The only calendar is iso8601")
 }
 
+// An object of Temporal that has one, which is not asked for it.
+@(private="file")
+has_calendar :: proc "contextless" (v: Value) -> bool {
+	if !is_object(v) {
+		return false
+	}
+	#partial switch as_object(v).kind {
+	case .Plain_Date, .Plain_Date_Time, .Plain_Year_Month, .Plain_Month_Day: return true
+	}
+	return false
+}
+
 // https://tc39.es/proposal-temporal/#sec-temporal-totemporalcalendaridentifier
 @(private)
 to_calendar :: proc "contextless" (vm: ^VM, v: Value) -> bool {
+	if has_calendar(v) {
+		return true
+	}
 	if !is_string(v) {
 		return throw_type(vm, "The calendar is not a string")
 	}
@@ -473,6 +517,9 @@ to_calendar :: proc "contextless" (vm: ^VM, v: Value) -> bool {
 // https://tc39.es/proposal-temporal/#sec-temporal-gettemporalcalendarslotvaluewithisodefault
 @(private)
 calendar_read :: proc "contextless" (vm: ^VM, from: Value) -> bool {
+	if has_calendar(from) {
+		return true
+	}
 	v := field_get(vm, from, "calendar") or_return
 	return v == UNDEFINED || to_calendar(vm, v)
 }
@@ -495,6 +542,10 @@ option_relative :: proc "contextless" (vm: ^VM, options: Value) -> (r: Relative,
 		return r, true
 	}
 	r.is_there = true
+	if t, is_date := plain_as(v, .Plain_Date); is_date {
+		r.date = t.date
+		return r, true
+	}
 	time, offset: i64
 	how: Offset_Use
 	has_time := true

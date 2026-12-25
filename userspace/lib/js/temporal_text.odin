@@ -551,6 +551,15 @@ put_date_time :: proc "contextless" (b: ^Builder, t: Iso_Date_Time, shown: int) 
 	put_time(b, t.time, shown)
 }
 
+// https://tc39.es/proposal-temporal/#sec-temporal-formatcalendarannotation
+@(private)
+put_calendar :: proc "contextless" (b: ^Builder, shown: Calendar_Shown) {
+	#partial switch shown {
+	case .Always:   put_text(b, "[u-ca=iso8601]")
+	case .Critical: put_text(b, "[!u-ca=iso8601]")
+	}
+}
+
 // https://tc39.es/proposal-temporal/#sec-temporal-formatoffsettimezoneidentifier
 @(private)
 put_offset :: proc "contextless" (b: ^Builder, offset: i64) {

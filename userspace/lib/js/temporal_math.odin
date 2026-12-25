@@ -81,6 +81,14 @@ ns_round :: proc "contextless" (ns, step: i128, mode: Round_Mode, as_positive :=
 	return -count * step if is_negative else count * step
 }
 
+// A time of day. What is rounded is only the part below the next larger unit, which matters to Half_Even. Up to a whole day.
+// https://tc39.es/proposal-temporal/#sec-temporal-roundtime
+@(private)
+time_round :: proc "contextless" (time: i64, unit: Unit, increment: int, mode: Round_Mode) -> i64 {
+	part := time % UNIT_NS[Unit(int(unit) - 1)] if unit > .Hour else time
+	return time - part + i64(ns_round(i128(part), i128(UNIT_NS[unit]) * i128(increment), mode))
+}
+
 // https://tc39.es/proposal-temporal/#sec-temporal-roundtimedurationtoincrement
 @(private)
 span_round :: proc "contextless" (vm: ^VM, ns, step: i128, mode: Round_Mode) -> (rounded: i128, ok: bool) {
@@ -443,6 +451,21 @@ date_time_difference :: proc "contextless" (vm: ^VM, one, two: Iso_Date_Time, d:
 		return s, true
 	}
 	return span_round_from(vm, s, date_time_ns(one), date_time_ns(two), one, .None, d)
+}
+
+// Between two dates, or two months by their first days. Midnight of the first date that there is is out of range, so this
+// does not ask for that.
+// https://tc39.es/proposal-temporal/#sec-temporal-differencetemporalplaindate
+@(private)
+date_difference :: proc "contextless" (vm: ^VM, one, two: Iso_Date, d: Difference, exact: Unit) -> (s: Span, ok: bool) {
+	if one == two {
+		return s, true
+	}
+	s.date = date_until(one, two, d.largest)
+	if d.smallest == exact && d.increment == 1 {
+		return s, true
+	}
+	return span_round_from(vm, s, date_time_ns({date = one}), date_time_ns({date = two}), {date = one}, .None, d)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-differenceplaindatetimewithtotal

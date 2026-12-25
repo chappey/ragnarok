@@ -188,8 +188,13 @@ Kind :: enum u8 {
 	Data_View,
 	Text_Encoder,
 	Text_Decoder,
-	Duration, // of Temporal, and so is the next one
+	Duration, // of Temporal, up to Plain_Month_Day
 	Instant,
+	Plain_Date,
+	Plain_Time,
+	Plain_Date_Time,
+	Plain_Year_Month,
+	Plain_Month_Day,
 }
 
 Flag :: enum u16 {

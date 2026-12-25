@@ -78,6 +78,19 @@ js_temporal_instant :: proc(t: ^testing.T) {
 	prints(t, "var s = 'é2020-01-01T00:00:00Zdays', d = 'éhours'; log(Temporal.Instant.from(s.slice(1, 21)), new Temporal.Duration(0, 0, 0, 1).total(d.slice(1)), new Temporal.Instant(0n).until(new Temporal.Instant(1n), {roundingMode: 'éexpand'.slice(1), smallestUnit: 'hour'}))", "2020-01-01T00:00:00Z 24 PT1H;")
 }
 
+@(test)
+js_temporal_plain :: proc(t: ^testing.T) {
+	prints(t, "var d = Temporal.PlainDate.from('2020-12-31'); log(d, d.dayOfWeek, d.dayOfYear, d.weekOfYear, d.yearOfWeek, d.daysInYear, d.era, d.with({month: 2}), d.add({months: 2, hours: 47}), d.toPlainYearMonth(), d.toPlainMonthDay())", "2020-12-31 4 366 53 2020 366  2020-02-29 2021-03-01 2020-12 12-31;")
+	prints(t, "log(new Temporal.PlainTime(23, 59, 59, 1, 2, 3).add('PT2S'), Temporal.PlainTime.from('T1230').until('09:15'), Temporal.PlainTime.from('12:34:56.5').round('minute'), Temporal.PlainTime.from({hour: 99}))", "00:00:01.001002003 -PT3H15M 12:35:00 23:00:00;")
+	prints(t, "var t = Temporal.PlainDateTime.from('2024-02-29T23:59:59.9'); log(t.round('second'), t.toString({smallestUnit: 'minute', calendarName: 'critical'}), t.until('2025-02-28', {largestUnit: 'year'}), t.withPlainTime(), t.toPlainTime())", "2024-03-01T00:00:00 2024-02-29T23:59[!u-ca=iso8601] P11M29DT0.1S 2024-02-29T00:00:00 23:59:59.9;")
+	prints(t, "var m = Temporal.PlainYearMonth.from('2020-02'); log(m.add({months: 11}), m.until('2021-05'), m.toPlainDate({day: 31}), m.toString({calendarName: 'always'}), Temporal.PlainMonthDay.from({month: 2, day: 30}), Temporal.PlainMonthDay.from('02-29').toPlainDate({year: 2023}))", "2021-01 P1Y3M 2020-02-29 2020-02-01[u-ca=iso8601] 02-29 2023-02-28;")
+	// The first and the last of each, and what a date has that a time on it does not
+	prints(t, "var d = Temporal.PlainDate.from('-271821-04-19'); log(d, fails(() => d.toPlainDateTime()), d.toPlainDateTime('00:00:00.000000001'), fails(() => d.subtract('P1D')), d.toPlainYearMonth(), fails(() => d.toPlainYearMonth().add('P1M')), fails(() => Temporal.PlainYearMonth.from('+275760-10')))", "-271821-04-19 RangeError -271821-04-19T00:00:00.000000001 RangeError -271821-04 RangeError RangeError;")
+	// Weeks after whole months begin where the months end, and not at the origin.
+	prints(t, "log(Temporal.PlainDate.from('2012-01-01').until('2012-02-01', {largestUnit: 'months', smallestUnit: 'weeks', roundingMode: 'ceil'}), new Temporal.Duration(0, 1).total({unit: 'days', relativeTo: Temporal.PlainDate.from('2024-02-01')}))", "P1M 29;")
+	prints(t, "log(fails(() => Temporal.PlainDate.from('2021-02-29')), fails(() => new Temporal.PlainDate(2021, 2, 29)), fails(() => Temporal.PlainDate.from({year: 2021, day: 1})), fails(() => Temporal.PlainDate.from({year: 2021, month: 2, day: 29}, {overflow: 'reject'})), fails(() => Temporal.PlainDate.from('2020-01-01Z')), fails(() => Temporal.PlainTime.from('1130')), fails(() => Temporal.PlainDate.prototype.add.call(new Temporal.PlainDateTime(1, 1, 1), 'P1D')))", "RangeError RangeError TypeError RangeError RangeError RangeError TypeError;")
+}
+
 // What runs while the options are read cannot change what was read before, and nothing is lost in a collection there.
 @(test)
 js_temporal_hostile :: proc(t: ^testing.T) {
@@ -87,6 +100,12 @@ log(d.round(bag({smallestUnit: 'hour', largestUnit: 'day', roundingMode: 'ceil',
 log(seen.join())`, "P1DT8H;days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years,largestUnit,relativeTo,calendar,day,hour,microsecond,millisecond,minute,month,monthCode,nanosecond,offset,second,timeZone,year,roundingIncrement,roundingMode,smallestUnit;")
 	prints(t, `class D extends Temporal.Duration { constructor(...a) { super(...a); churn() } }
 var d = Reflect.construct(D, [1, 2], new Proxy(D, {get(t, k) { churn(); return t[k] }})); churn(); log(d instanceof D, d, d.negated() instanceof D)`, "true P1Y2M false;")
+	prints(t, `var seen = [], bag = o => new Proxy(o, {get(o, k) { seen.push(String(k)); churn(); var v = o[k]; return v === undefined ? v : {toString() { churn(); return String(v) }, valueOf() { churn(); return v }} }});
+var d = Temporal.PlainDateTime.from(bag({year: 2021, monthCode: 'M02', day: 31, hour: 25}), bag({overflow: 'constrain'}));
+log(d.with(bag({month: 4}), bag({})), d.add(bag({months: 1}), bag({overflow: 'reject'})), Temporal.PlainDateTime.prototype.toString.call(d, bag({smallestUnit: 'second', calendarName: 'always'})));
+class E extends Temporal.PlainDate { constructor(...a) { super(...a); churn() } }
+var e = Reflect.construct(E, [2020, {valueOf() { churn(); return 2 }}, 3], new Proxy(E, {get(t, k) { churn(); return t[k] }})); churn(); log(e instanceof E, e, e.add('P1D') instanceof E);
+log(seen.slice(0, 13).join())`, "2021-04-28T23:00:00 2021-03-28T23:00:00 2021-02-28T23:00:00[u-ca=iso8601];true 2020-02-03 false;calendar,day,hour,microsecond,millisecond,minute,month,monthCode,nanosecond,second,year,overflow,calendar;")
 	prints(t, "log(fails(() => { new Temporal.Duration(1, {valueOf() { throw new EvalError }}) }), fails(() => Temporal.Instant.from({toString() { throw new URIError }})), fails(() => Object.create(Temporal.Duration.prototype).years))", "EvalError URIError TypeError;")
 	prints(t, "log(fails(() => Temporal.Instant.from('9'.repeat(1e6))), fails(() => Temporal.Duration.from('P' + '1'.repeat(1e6) + 'D')))", "RangeError RangeError;")
 }

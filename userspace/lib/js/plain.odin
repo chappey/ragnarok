@@ -1,0 +1,510 @@
+#+vet !unused-procedures
+package js
+
+import "lib:math"
+
+/*
+What the types of Temporal without a time zone share: PlainDate, PlainTime, PlainDateTime, PlainYearMonth and PlainMonthDay.
+All of them are one struct, and their kind says which parts of it count. A year and month is its first day, and a month and
+day is in 1972, a leap year, unless a script asks the constructor for another.
+*/
+
+@(private)
+Plain :: struct {
+	using object: Object,
+	t:            Iso_Date_Time,
+}
+
+@(private="file") PLAINS :: bit_set[Kind; u64]{.Plain_Date, .Plain_Time, .Plain_Date_Time, .Plain_Year_Month, .Plain_Month_Day}
+
+@(private) REFERENCE_YEAR :: 1972
+
+// Of the kinds from Plain_Date on
+@(private, rodata)
+PLAIN_NAMES := #partial [Kind]string {
+	.Plain_Date = "PlainDate", .Plain_Time = "PlainTime", .Plain_Date_Time = "PlainDateTime", .Plain_Year_Month = "PlainYearMonth",
+	.Plain_Month_Day = "PlainMonthDay",
+}
+
+@(private="file", rodata)
+PLAIN_TAGS := #partial [Kind]string {
+	.Plain_Date = "Temporal.PlainDate", .Plain_Time = "Temporal.PlainTime", .Plain_Date_Time = "Temporal.PlainDateTime",
+	.Plain_Year_Month = "Temporal.PlainYearMonth", .Plain_Month_Day = "Temporal.PlainMonthDay",
+}
+
+// What each is read from
+@(private="file", rodata)
+PLAIN_FIELDS := #partial [Kind]Field_Set {
+	.Plain_Date = DATE_FIELDS, .Plain_Time = TIME_FIELDS, .Plain_Date_Time = DATE_FIELDS + TIME_FIELDS,
+	.Plain_Year_Month = DATE_FIELDS - {.Day}, .Plain_Month_Day = DATE_FIELDS,
+}
+
+@(private="file", rodata)
+PLAIN_GOALS := #partial [Kind]Iso_Goal {
+	.Plain_Date = .Date_Time, .Plain_Time = .Time, .Plain_Date_Time = .Date_Time, .Plain_Year_Month = .Year_Month,
+	.Plain_Month_Day = .Month_Day,
+}
+
+// -- Getters --
+
+@(private="file")
+Part :: enum u8 {
+	Calendar_Id,
+	Era,
+	Era_Year,
+	Year,
+	Month,
+	Month_Code,
+	Day,
+	Day_Of_Week,
+	Day_Of_Year,
+	Week_Of_Year,
+	Year_Of_Week,
+	Days_In_Week,
+	Days_In_Month,
+	Days_In_Year,
+	Months_In_Year,
+	In_Leap_Year,
+	Hour,
+	Minute,
+	Second,
+	Millisecond,
+	Microsecond,
+	Nanosecond,
+}
+
+@(private="file") YEAR_PARTS :: bit_set[Part]{.Calendar_Id, .Era, .Era_Year, .Year, .Month, .Month_Code, .Days_In_Month, .Days_In_Year, .Months_In_Year, .In_Leap_Year}
+@(private="file") DATE_PARTS :: YEAR_PARTS + {.Day, .Day_Of_Week, .Day_Of_Year, .Week_Of_Year, .Year_Of_Week, .Days_In_Week}
+@(private="file") TIME_PARTS :: bit_set[Part]{.Hour, .Minute, .Second, .Millisecond, .Microsecond, .Nanosecond}
+
+@(private="file", rodata)
+PART_NAMES := [Part]string {
+	.Calendar_Id = "calendarId", .Era = "era", .Era_Year = "eraYear", .Year = "year", .Month = "month", .Month_Code = "monthCode",
+	.Day = "day", .Day_Of_Week = "dayOfWeek", .Day_Of_Year = "dayOfYear", .Week_Of_Year = "weekOfYear", .Year_Of_Week = "yearOfWeek",
+	.Days_In_Week = "daysInWeek", .Days_In_Month = "daysInMonth", .Days_In_Year = "daysInYear", .Months_In_Year = "monthsInYear",
+	.In_Leap_Year = "inLeapYear", .Hour = "hour", .Minute = "minute", .Second = "second", .Millisecond = "millisecond",
+	.Microsecond = "microsecond", .Nanosecond = "nanosecond",
+}
+
+@(private="file", rodata)
+PLAIN_PARTS := #partial [Kind]bit_set[Part] {
+	.Plain_Date = DATE_PARTS, .Plain_Time = TIME_PARTS, .Plain_Date_Time = DATE_PARTS + TIME_PARTS, .Plain_Year_Month = YEAR_PARTS,
+	.Plain_Month_Day = {.Calendar_Id, .Month_Code, .Day},
+}
+
+// The class of a kind, with its getters
+@(private)
+plain_class :: proc "contextless" (vm: ^VM, temporal: ^Object, kind: Kind, native: Native_Proc, arity: int, methods, statics: []Method) -> bool {
+	which := plain_proto(kind)
+	f := class_make(vm, PLAIN_NAMES[kind], native, arity, which, methods, statics) or_return
+	for part in PLAIN_PARTS[kind] {
+		getter_add(vm, vm.protos[which], PART_NAMES[part], plain_get, data = int(kind) << 8 | int(part)) or_return
+	}
+	tag_add(vm, vm.protos[which], PLAIN_TAGS[kind]) or_return
+	return value_add(vm, temporal, PLAIN_NAMES[kind], object_value(f), HIDDEN)
+}
+
+@(private="file")
+plain_proto :: proc "contextless" (kind: Kind) -> Proto {
+	return Proto(int(Proto.Plain_Date) + int(kind) - int(Kind.Plain_Date))
+}
+
+// https://tc39.es/proposal-temporal/#sec-get-temporal.plaindate.prototype.calendarid and those after it, and the same of the
+// other types. What a year is made of is in https://tc39.es/proposal-temporal/#sec-temporal-calendarisotodate
+@(private="file")
+plain_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	data := as_int(vm.callee.data[0])
+	t := this_plain(vm, this, Kind(data >> 8)) or_return
+	number: int
+	switch Part(data & 0xFF) {
+	case .Calendar_Id:
+		s := string_static(vm, "iso8601")
+		return string_value(s) if s != nil else UNDEFINED, s != nil
+	case .Era, .Era_Year: return UNDEFINED, true // iso8601 has none
+	case .Month_Code:
+		b := builder(vm)
+		put_unit(&b, 'M')
+		put_whole(&b, u64(t.date.month), 2)
+		return builder_done(&b)
+	case .In_Leap_Year:   return bool_value(is_leap_year(t.date.year)), true
+	case .Year:           number = t.date.year
+	case .Month:          number = t.date.month
+	case .Day:            number = t.date.day
+	case .Day_Of_Week:    number = week_day(t.date)
+	case .Day_Of_Year:    number = year_day(t.date)
+	case .Week_Of_Year:   number, _ = week_of_year(t.date)
+	case .Year_Of_Week:   _, number = week_of_year(t.date)
+	case .Days_In_Week:   number = 7
+	case .Days_In_Month:  number = month_days(t.date.year, t.date.month)
+	case .Days_In_Year:   number = 366 if is_leap_year(t.date.year) else 365
+	case .Months_In_Year: number = 12
+	case .Hour:           number = int(t.time / UNIT_NS[.Hour])
+	case .Minute:         number = int(t.time / UNIT_NS[.Minute] % 60)
+	case .Second:         number = int(t.time / UNIT_NS[.Second] % 60)
+	case .Millisecond:    number = int(t.time / UNIT_NS[.Millisecond] % 1000)
+	case .Microsecond:    number = int(t.time / UNIT_NS[.Microsecond] % 1000)
+	case .Nanosecond:     number = int(t.time % 1000)
+	}
+	return int_value(i32(number)), true
+}
+
+// From 1 for a Monday to 7
+@(private="file")
+week_day :: proc "contextless" (d: Iso_Date) -> int {
+	days := date_days(d) + 3 // 1970 began with a Thursday
+	return days - math.floor_div(days, 7) * 7 + 1
+}
+
+// From 1
+@(private="file")
+year_day :: proc "contextless" (d: Iso_Date) -> int {
+	return date_days(d) - date_days({d.year, 1, 1}) + 1
+}
+
+// A week is in the year in which its Thursday is.
+// https://tc39.es/proposal-temporal/#sec-temporal-isoweekofyear
+@(private="file")
+week_of_year :: proc "contextless" (d: Iso_Date) -> (week, year: int) {
+	thursday := days_date(date_days(d) + 4 - week_day(d))
+	return (year_day(thursday) - 1) / 7 + 1, thursday.year
+}
+
+// -- Making one --
+
+// https://tc39.es/proposal-temporal/#sec-temporal-isoyearmonthwithinlimits
+@(private="file")
+year_month_check :: proc "contextless" (vm: ^VM, d: Iso_Date) -> bool {
+	months := d.year * 12 + d.month
+	return months >= -271_821 * 12 + 4 && months <= 275_760 * 12 + 9 || throw_range(vm, "The month is out of range")
+}
+
+@(private)
+plain_check :: proc "contextless" (vm: ^VM, kind: Kind, t: Iso_Date_Time) -> bool {
+	#partial switch kind {
+	case .Plain_Time:       return true
+	case .Plain_Date_Time:  return date_time_check(vm, t)
+	case .Plain_Year_Month: return year_month_check(vm, t.date)
+	}
+	return date_check(vm, t.date)
+}
+
+// https://tc39.es/proposal-temporal/#sec-temporal-createtemporaldate and the same of the other types
+@(private)
+plain_make :: proc "contextless" (vm: ^VM, kind: Kind, t: Iso_Date_Time, new_target := UNDEFINED) -> (v: Value, ok: bool) {
+	plain_check(vm, kind, t) or_return
+	proto := proto_for(vm, new_target, plain_proto(kind)) or_return
+	plain := object_new(vm, Plain, kind, proto)
+	(plain != nil) or_return
+	plain.t = t
+	return object_value(plain), true
+}
+
+// The numbers that a constructor was given. Those from `needed` on may be left out.
+@(private)
+numbers_read :: proc "contextless" (vm: ^VM, args: []Value, needed: int, numbers: []int) -> bool {
+	for &number, i in numbers {
+		if v := arg(args, i); i < needed || v != UNDEFINED {
+			number = to_whole_finite(vm, v) or_return
+		}
+	}
+	return true
+}
+
+// A constructor takes only the name itself, and not a text with a calendar in it.
+@(private)
+calendar_argument :: proc "contextless" (vm: ^VM, v: Value) -> bool {
+	if v == UNDEFINED {
+		return true
+	}
+	if !is_string(v) {
+		return throw_type(vm, "The calendar is not a string")
+	}
+	text := ascii_text(vm, as_string(v)) or_return
+	return calendar_is_iso(text) || throw_range(vm, "The only calendar is iso8601")
+}
+
+// Hours and what is below them
+@(private)
+numbers_time :: proc "contextless" (vm: ^VM, numbers: []int) -> (time: i64, ok: bool) {
+	f: Fields
+	fields_time_set(&f, numbers)
+	return fields_time(vm, &f, true)
+}
+
+@(private="file")
+fields_time_set :: proc "contextless" (f: ^Fields, numbers: []int) {
+	@(static, rodata)
+	ORDER := [?]Field{.Hour, .Minute, .Second, .Millisecond, .Microsecond, .Nanosecond}
+	for field, i in ORDER {
+		f.numbers[field] = numbers[i]
+	}
+}
+
+// -- Reading one --
+
+@(private)
+this_plain :: proc "contextless" (vm: ^VM, this: Value, kind: Kind) -> (t: Iso_Date_Time, ok: bool) {
+	if !is_object(this) || as_object(this).kind != kind {
+		return t, throw_type(vm, "Receiver is not a %s", PLAIN_TAGS[kind])
+	}
+	return (^Plain)(as_object(this)).t, true
+}
+
+// What an object of Temporal is as another kind, if it has all that this needs
+@(private)
+plain_as :: proc "contextless" (v: Value, kind: Kind) -> (t: Iso_Date_Time, ok: bool) {
+	if !is_object(v) {
+		return
+	}
+	from := as_object(v).kind
+	#partial switch kind {
+	case .Plain_Date:      ok = from == .Plain_Date || from == .Plain_Date_Time
+	case .Plain_Time:      ok = from == .Plain_Time || from == .Plain_Date_Time
+	case .Plain_Date_Time: ok = from == .Plain_Date_Time || from == .Plain_Date
+	case:                  ok = from == kind
+	}
+	if ok {
+		t = (^Plain)(as_object(v)).t
+		#partial switch kind {
+		case .Plain_Date: t.time = 0
+		case .Plain_Time: t.date = {}
+		}
+	}
+	return t, ok
+}
+
+// https://tc39.es/proposal-temporal/#sec-temporal-totemporaldate
+// https://tc39.es/proposal-temporal/#sec-temporal-totemporaltime
+// https://tc39.es/proposal-temporal/#sec-temporal-totemporaldatetime
+// https://tc39.es/proposal-temporal/#sec-temporal-totemporalyearmonth
+// https://tc39.es/proposal-temporal/#sec-temporal-totemporalmonthday
+@(private)
+to_plain :: proc "contextless" (vm: ^VM, v: Value, kind: Kind, options := UNDEFINED) -> (t: Iso_Date_Time, ok: bool) {
+	if is_object(v) {
+		is_plain: bool
+		if t, is_plain = plain_as(v, kind); is_plain {
+			option_overflow(vm, options) or_return
+			return t, plain_check(vm, kind, t) // midnight of the first date there is is out of range
+		}
+		if kind != .Plain_Time {
+			calendar_read(vm, v) or_return
+		}
+		f := fields_read(vm, v, PLAIN_FIELDS[kind]) or_return
+		if kind == .Plain_Time && f.has == {} {
+			return t, throw_type(vm, "The object has no part of a time")
+		}
+		rejects := option_overflow(vm, options) or_return
+		return fields_plain(vm, kind, &f, rejects)
+	}
+	if !is_string(v) {
+		return t, throw_type(vm, "What should be a %s is neither an object nor a string", PLAIN_TAGS[kind])
+	}
+	text := ascii_text(vm, as_string(v)) or_return
+	p, is_right := iso_parse(text, {PLAIN_GOALS[kind]})
+	if !is_right {
+		return t, throw_range(vm, "The string is not a %s", PLAIN_TAGS[kind])
+	}
+	if kind != .Plain_Time {
+		calendar_check(vm, p.calendar) or_return
+	}
+	option_overflow(vm, options) or_return
+	#partial switch kind {
+	case .Plain_Date:       t.date = p.date
+	case .Plain_Time:       t.time = p.time
+	case .Plain_Date_Time:  t = {p.date, p.time}
+	case .Plain_Year_Month: t.date = {p.date.year, p.date.month, 1}
+	case .Plain_Month_Day:  t.date = {REFERENCE_YEAR, p.date.month, p.date.day}
+	}
+	return t, plain_check(vm, kind, t)
+}
+
+// https://tc39.es/proposal-temporal/#sec-temporal-calendaryearmonthfromfields
+// https://tc39.es/proposal-temporal/#sec-temporal-calendarmonthdayfromfields
+@(private="file")
+fields_plain :: proc "contextless" (vm: ^VM, kind: Kind, f: ^Fields, rejects: bool) -> (t: Iso_Date_Time, ok: bool) {
+	#partial switch kind {
+	case .Plain_Date, .Plain_Date_Time: t.date = fields_date(vm, f, rejects) or_return
+	case .Plain_Year_Month:
+		fields_resolve(vm, f, {.Year}) or_return
+		t.date = date_regulate(vm, f.numbers[.Year], f.numbers[.Month], 1, rejects) or_return
+	case .Plain_Month_Day: // The year only says whether there is a 29th of February.
+		fields_resolve(vm, f, {.Day}) or_return
+		year := f.numbers[.Year] if .Year in f.has else REFERENCE_YEAR
+		t.date = date_regulate(vm, year, f.numbers[.Month], f.numbers[.Day], rejects) or_return
+		t.date.year = REFERENCE_YEAR
+	}
+	if kind == .Plain_Time || kind == .Plain_Date_Time {
+		t.time = fields_time(vm, f, rejects) or_return
+	}
+	return t, plain_check(vm, kind, t)
+}
+
+// The fields that one has, with those of `others` in place of its own.
+// https://tc39.es/proposal-temporal/#sec-temporal-isodatetofields
+// https://tc39.es/proposal-temporal/#sec-temporal-calendarmergefields
+@(private="file")
+fields_merge :: proc "contextless" (kind: Kind, t: Iso_Date_Time, others: Fields) -> (f: Fields) {
+	f.has = PLAIN_FIELDS[kind] - {.Month}
+	if kind == .Plain_Month_Day {
+		f.has -= {.Year}
+	}
+	f.numbers[.Year], f.numbers[.Month_Code], f.numbers[.Day] = t.date.year, t.date.month, t.date.day
+	rest := t.time
+	numbers: [6]int
+	for &number, i in numbers {
+		length := UNIT_NS[Unit(int(Unit.Hour) + i)]
+		number = int(rest / length)
+		rest %= length
+	}
+	fields_time_set(&f, numbers[:])
+	if others.has & {.Month, .Month_Code} != {} {
+		f.has -= {.Month_Code}
+	}
+	for field in others.has {
+		f.numbers[field] = others.numbers[field]
+	}
+	f.has += others.has
+	f.is_leap = others.is_leap
+	return f
+}
+
+// https://tc39.es/proposal-temporal/#sec-temporal-ispartialtemporalobject
+@(private="file")
+partial_check :: proc "contextless" (vm: ^VM, v: Value) -> bool {
+	if !is_object(v) || as_object(v).kind in PLAINS {
+		return throw_type(vm, "What to change is not a plain object")
+	}
+	for name in ([?]string{"calendar", "timeZone"}) {
+		if other := field_get(vm, v, name) or_return; other != UNDEFINED {
+			return throw_type(vm, "The property %s cannot be changed", name)
+		}
+	}
+	return true
+}
+
+// https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.with and the same of the other types
+@(private)
+plain_with :: proc "contextless" (vm: ^VM, this: Value, args: []Value, kind: Kind) -> (result: Value, ok: bool) {
+	t := this_plain(vm, this, kind) or_return
+	partial_check(vm, arg(args, 0)) or_return
+	others := fields_read(vm, arg(args, 0), PLAIN_FIELDS[kind]) or_return
+	if others.has == {} {
+		return UNDEFINED, throw_type(vm, "The object has nothing to change")
+	}
+	rejects := option_overflow(vm, arg(args, 1)) or_return
+	f := fields_merge(kind, t, others)
+	t = fields_plain(vm, kind, &f, rejects) or_return
+	return plain_make(vm, kind, t)
+}
+
+// A date from a part of one and the field that it lacks.
+// https://tc39.es/proposal-temporal/#sec-temporal.plainyearmonth.prototype.toplaindate
+// https://tc39.es/proposal-temporal/#sec-temporal.plainmonthday.prototype.toplaindate
+@(private)
+plain_complete :: proc "contextless" (vm: ^VM, this: Value, args: []Value, kind: Kind, lacks: Field) -> (result: Value, ok: bool) {
+	t := this_plain(vm, this, kind) or_return
+	if !is_object(arg(args, 0)) {
+		return UNDEFINED, throw_type(vm, "The rest of the date is not an object")
+	}
+	others := fields_read(vm, arg(args, 0), {lacks}) or_return
+	f := fields_merge(kind, t, others)
+	date := fields_date(vm, &f, false) or_return
+	return plain_make(vm, .Plain_Date, {date = date})
+}
+
+// -- Methods that are the same for all --
+
+@(private)
+plain_from :: proc "contextless" (vm: ^VM, args: []Value, kind: Kind) -> (result: Value, ok: bool) {
+	t := to_plain(vm, arg(args, 0), kind, arg(args, 1)) or_return
+	return plain_make(vm, kind, t)
+}
+
+// https://tc39.es/proposal-temporal/#sec-temporal-compareisodatetime
+@(private)
+plain_order :: proc "contextless" (vm: ^VM, args: []Value, kind: Kind) -> (result: Value, ok: bool) {
+	one := to_plain(vm, arg(args, 0), kind) or_return
+	two := to_plain(vm, arg(args, 1), kind) or_return
+	order := date_order(one.date, two.date)
+	return int_value(i32(order if order != 0 else sign_of(one.time - two.time))), true
+}
+
+@(private)
+plain_equals :: proc "contextless" (vm: ^VM, this: Value, args: []Value, kind: Kind) -> (result: Value, ok: bool) {
+	t := this_plain(vm, this, kind) or_return
+	other := to_plain(vm, arg(args, 0), kind) or_return
+	return bool_value(t == other), true
+}
+
+// To another kind that needs nothing more
+@(private)
+plain_convert :: proc "contextless" (vm: ^VM, this: Value, from, to: Kind) -> (result: Value, ok: bool) {
+	t := this_plain(vm, this, from) or_return
+	#partial switch to {
+	case .Plain_Date:       t.time = 0
+	case .Plain_Time:       t.date = {}
+	case .Plain_Year_Month: t = {date = {t.date.year, t.date.month, 1}}
+	case .Plain_Month_Day:  t = {date = {REFERENCE_YEAR, t.date.month, t.date.day}}
+	}
+	return plain_make(vm, to, t)
+}
+
+// There is no other calendar to change to, but what is asked for is still checked.
+// https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.withcalendar
+// https://tc39.es/proposal-temporal/#sec-temporal.plaindatetime.prototype.withcalendar
+@(private)
+plain_with_calendar :: proc "contextless" (vm: ^VM, this: Value, args: []Value, kind: Kind) -> (result: Value, ok: bool) {
+	t := this_plain(vm, this, kind) or_return
+	to_calendar(vm, arg(args, 0)) or_return
+	return plain_make(vm, kind, t)
+}
+
+// With another time, or midnight if there is none.
+// https://tc39.es/proposal-temporal/#sec-temporal.plaindate.prototype.toplaindatetime
+// https://tc39.es/proposal-temporal/#sec-temporal.plaindatetime.prototype.withplaintime
+@(private)
+plain_with_time :: proc "contextless" (vm: ^VM, this: Value, args: []Value, kind: Kind) -> (result: Value, ok: bool) {
+	t := this_plain(vm, this, kind) or_return
+	t.time = 0
+	if v := arg(args, 0); v != UNDEFINED {
+		other := to_plain(vm, v, .Plain_Time) or_return
+		t.time = other.time
+	}
+	return plain_make(vm, .Plain_Date_Time, t)
+}
+
+// The result of until and since
+@(private)
+plain_apart :: proc "contextless" (vm: ^VM, s: Span, largest: Unit, is_since: bool) -> (result: Value, ok: bool) {
+	parts := span_parts(s, largest)
+	return duration_new(vm, parts_negate(parts) if is_since else parts)
+}
+
+// What round was asked for
+@(private)
+round_read :: proc "contextless" (vm: ^VM, options: Value, allowed: bit_set[Unit; u16]) -> (unit: Unit, increment: int, mode: Round_Mode, ok: bool) {
+	options_check_short(vm, options) or_return
+	increment = option_increment(vm, options) or_return
+	mode = option_rounding(vm, options, .Half_Expand) or_return
+	choice: Choice
+	unit, choice = option_unit(vm, options, "smallestUnit", true) or_return
+	unit_check(vm, unit, choice, allowed) or_return
+	if unit == .Day {
+		increment_check(vm, increment, 1, true) or_return
+	} else {
+		increment_check(vm, increment, UNIT_MOST[unit]) or_return
+	}
+	return unit, increment, mode, true
+}
+
+// The rounding that toString was asked for, of a time of day: up to a whole day
+@(private)
+shown_read :: proc "contextless" (vm: ^VM, options: Value, time: i64) -> (rounded: i64, shown: int, ok: bool) {
+	digits := option_digits(vm, options) or_return
+	mode := option_rounding(vm, options, .Trunc) or_return
+	unit, choice := option_unit(vm, options, "smallestUnit") or_return
+	unit_check(vm, unit, choice, TIME_UNITS - {.Hour}) or_return
+	step: i64
+	shown, step = digits_of_second(unit, choice, digits)
+	return i64(ns_round(i128(time), i128(step), mode)), shown, true
+}
