@@ -8,7 +8,7 @@ package ini
 
 import "../fmt"
 
-BYTES_MOST :: 64 * 1024 // our choice: of a whole file
+BYTES_MOST :: 64 * 1024 // our choice: of a whole file, unless the caller has another limit
 
 // -- Reading --
 
@@ -20,8 +20,8 @@ Reader :: struct {
 }
 
 // Nothing is read of a text that is too large.
-reader :: proc "contextless" (text: string) -> Reader {
-	return {text = text if len(text) <= BYTES_MOST else ""}
+reader :: proc "contextless" (text: string, most := BYTES_MOST) -> Reader {
+	return {text = text if len(text) <= most else ""}
 }
 
 // The next key and its value, with the section they are in, which is "" above the first title. A key that is
@@ -175,6 +175,7 @@ Error :: enum u8 {
 
 Writer :: struct {
 	into:    []u8, // by the caller
+	most:    int, // of bytes, for a file that may be larger than BYTES_MOST. 0 is that
 	count:   int, // bytes that are there
 	section: string, // as it stands in there, since the caller may put the next title where this one was
 }
@@ -237,9 +238,9 @@ is_whole :: proc "contextless" (text: string) -> bool {
 
 @(private)
 add :: proc "contextless" (w: ^Writer, parts: ..string) -> bool {
-	at := w.count
+	at, most := w.count, min(len(w.into), w.most if w.most > 0 else BYTES_MOST)
 	for part in parts {
-		if len(part) > min(len(w.into), BYTES_MOST) - at {
+		if len(part) > most - at {
 			return false
 		}
 		at += copy(w.into[at:], part)

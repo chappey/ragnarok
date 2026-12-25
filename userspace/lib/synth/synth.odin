@@ -15,6 +15,8 @@ package synth
 
 RATE        :: 48_000 // samples in a second, as they are played
 VOICES_MOST :: 32 // our choice: notes at once
+@(private)
+LOUD        :: 0.3 // our choice: of the loudest note, so that about four sound at once before the limiter has to do anything
 DELAY       :: 2 * LIMITER_FRAMES // frames that everything is late, for the limiter
 @(private)
 VOICES_SPARE :: 8 // more, in which those fade away that had to stop for another
@@ -107,7 +109,7 @@ note_start :: proc "contextless" (s: ^Synth, patch: ^Patch, key: f32, loud: f32 
 		key    = clamp(key, 0, 127),
 		slid   = from,
 		fallen = 1 if patch.values[.Drop] != 0 else 0,
-		loud   = clamp(loud, 0, 1) * 0.3, // our choice: about four at once before the limiter has to do anything
+		loud   = clamp(loud, 0, 1) * LOUD,
 		level  = {stage = .Attack},
 		tone   = {stage = .Attack},
 		noise  = u32(s.last) * 0x9E3779B9 | 1,
@@ -149,6 +151,13 @@ note_end :: proc "contextless" (s: ^Synth, note: Note) {
 note_tune :: proc "contextless" (s: ^Synth, note: Note, key: f32) {
 	if v := voice_of(s, note); v != nil {
 		v.key = clamp(key, 0, 127)
+	}
+}
+
+// How loud it is from now on, 0 to 1 as in `note_start`.
+note_loud :: proc "contextless" (s: ^Synth, note: Note, loud: f32) {
+	if v := voice_of(s, note); v != nil {
+		v.loud = clamp(loud, 0, 1) * LOUD
 	}
 }
 

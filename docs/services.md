@@ -760,7 +760,7 @@ mux_end       :: proc(m: ^Muxer, end_ms: u64) -> Mux_Error
 
 ## 38 INI Files: `userspace/lib/ini`
 
-- **38.1 Text:** UTF-8 of at most 64 KiB; a larger text reads as empty. Lines end with LF or CRLF. Spaces and tabs at both ends of a line, a title, a key, and a value do not count.
+- **38.1 Text:** UTF-8 of at most 64 KiB, or what the caller allows, as `lib:song` does (88.4); a larger text reads as empty. Lines end with LF or CRLF. Spaces and tabs at both ends of a line, a title, a key, and a value do not count.
 - **38.2 Comments:** Only whole lines, with `#` as the first character. There are none behind a value, so a color such as `#89b4fa` needs no quotes.
 - **38.3 Sections:** `[title]`, without brackets inside. They do not nest. Keys above the first title are in the section `""`.
 - **38.4 Keys:** `key = value`, split at the first `=`. The value is what stands there: no quotes, no escapes, and it may be empty. If a key is there twice, the last one counts. Callers ignore what they do not know.
@@ -1528,3 +1528,11 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 - **86.10 Isolation:** `save` can only read the source, `restore`, `list` and `check` only read the backup. No network. What is saved is not encrypted (Security 3.37).
 - **86.11 Left out:** `.trash`; attributes such as read-only; files and folders called `.backup-part`, which are named; and volumes that this system does not write to, so a stick for backups has to be one of ours. *(Trade-offs: a file or folder with another name, also if only the case of a letter differs, is copied anew. Each change of a large file takes its whole size again. With both folders on one volume it helps against mistakes, but not if the disk fails, and `save` says so; it cannot tell two volumes of one disk.)*
 - **86.12 Cost:** In QEMU, the first run with 3000 files of 1.6 KiB takes 139 s to a USB disk, as each of them is flushed several times, where `unzip` needs 107 s to write them to NVMe. A run without changes takes 2.7 s, and one with a file deleted 1.2 s.
+
+## 88 Songs: `userspace/lib/song`
+
+- **88.1 What a song is:** Up to 64 patterns of 64 rows on 16 tracks, an order of up to 128 places that says which pattern comes when, a tempo, and the 14 patches of `lib:synth` (82.6), which a song can change. A cell has a note, the number of its sound, a volume up to 64, and an effect with its value. Without a number it is the sound of the note before it on the track.
+- **88.2 Time:** A row is `speed` ticks, 6 at first, and a tick is 2.5 s divided by the tempo, so 125 are 50 ticks a second. A note begins at the frame of its row, and the same song gives the same samples each time. A track has one note at once; the one before it fades away as its sound says.
+- **88.3 Effects:** They have the numbers and letters that trackers are used to: `0` arpeggio, `1` and `2` slide up and down, `3` slides to the note beside it, `A` changes the volume, `B` jumps in the order, `D` goes on with the next pattern, `F` sets speed or tempo. Slides count in sixteenths of a half tone each tick, and values are hexadecimal, also that of `D`. Vibrato and the others are not there yet. What these do is our own choice, and no other format is read yet, so nothing is cited here.
+- **88.4 As text:** A `.song` file is an INI file (38) that begins with `[tracker]`. A row is a line, such as `00 = 1 C-4 i5 v64, 2 OFF, 7 E-3 i11 F06`, and has only the tracks with something on them, so two versions of a song can be compared line by line. Nothing in it is trusted: what is out of bounds is left out. Every song can be saved: with all cells full it is 1.3 MB of text, and that is the most that is read of a file.
+- **88.5 Checked:** `tests/song.odin` reads back what was written, compares the frame of each row with what the song says, and plays random cells.
