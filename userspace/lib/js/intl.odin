@@ -31,12 +31,13 @@ intl_make :: proc "contextless" (vm: ^VM) -> (made: Value, ok: bool) {
 	(description != nil) or_return
 	vm.names[.Intl_Fallback] = symbol_new(vm, string_value(description)) or_return
 	number_format_setup(vm, o) or_return
+	plural_rules_setup(vm, o) or_return
 	vm.names[.Intl] = object_value(o)
 	return object_value(o), true
 }
 
 @(private) INTL_FIRST :: Proto.Number_Format
-@(private) INTL_LAST  :: Proto.Number_Format
+@(private) INTL_LAST  :: Proto.Plural_Rules
 
 @(private="file", rodata)
 INTL_METHODS := [?]Method{{"getCanonicalLocales", intl_canonical_locales, 1}}
@@ -57,6 +58,30 @@ Intl_Service :: struct {
 	using object: Object,
 	locale:       Value, // the tag
 	bound:        Value, // the function that `format` or `compare` gave, or UNDEFINED
+}
+
+/*
+What the constructors of all services begin with that came after those: they need `new`. The prototype is kept, as reading the
+options may take it from what it was found in.
+*/
+@(private)
+service_begin :: proc "contextless" (vm: ^VM, proto: Proto, name: string, locales: Value) -> (o: ^Object, list: ^Array, ok: bool) {
+	new_target := vm.new_target
+	if new_target == UNDEFINED {
+		return nil, nil, throw_type(vm, "Constructor Intl.%s requires 'new'", name)
+	}
+	o = proto_for(vm, new_target, proto) or_return
+	keep(vm, object_value(o))
+	list = locales_read(vm, locales) or_return
+	return o, list, true
+}
+
+@(private)
+service_this :: proc "contextless" (vm: ^VM, $T: typeid, this: Value, kind: Kind, name: string) -> (s: ^T, ok: bool) {
+	if is_object(this) && as_object(this).kind == kind {
+		return (^T)(as_object(this)), true
+	}
+	return nil, throw_type(vm, "This is not an Intl.%s", name)
 }
 
 /*

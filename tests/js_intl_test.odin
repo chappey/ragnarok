@@ -95,3 +95,15 @@ js_intl_to_locale_string :: proc(t: ^testing.T) {
 js_intl_limits :: proc(t: ^testing.T) {
 	prints(t, "var s = '1' + '23'.repeat(200000), n = new Intl.NumberFormat('en', {maximumSignificantDigits: 3}); console.log(n.format('1' + '2'.repeat(300)).length, (0.1).toLocaleString('en', {minimumFractionDigits: 100}).length); for (;;) n.format(s)", "401 102;Timeout")
 }
+
+@(test)
+js_intl_plural_rules :: proc(t: ^testing.T) {
+	SELECT :: "var e = f => { try { return f() } catch (e) { return e.name } }, s = (o, ...v) => { var p = new Intl.PluralRules('en', o); console.log(v.map(x => e(() => Array.isArray(x) ? p.selectRange(...x) : p.select(x))).join()) }; "
+	prints(t, SELECT + "s({}, 0, 1, -1, 1.5, 2, NaN, 1e21, '1', '1.0000000000000000001', 1n); s({minimumFractionDigits: 1}, 1); s({maximumFractionDigits: 0}, 1.4); s({type: 'ordinal'}, 0, 1, 2, 3, 4, 11, 12, 13, 21, 102, 113, 1003, 1.5, -1, 30, 1e3); s({type: 'ordinal', notation: 'compact'}, 1001)",
+		"other,one,one,other,other,other,other,one,one,one;other;one;other,one,two,few,other,other,other,other,one,two,other,few,other,one,other,other;other;")
+	// The specification wants the form of the number if both are the same, where V8 says "other".
+	prints(t, SELECT + "s({}, [1, 1], [0, 1], [1, 1.0001], [1, NaN], [undefined, 1], [1, Infinity]); s({type: 'ordinal'}, [2, 2], [1, 2])",
+		"one,other,one,RangeError,TypeError,other;two,other;")
+	prints(t, SELECT + "console.log(e(() => Intl.PluralRules()), e(() => new Intl.PluralRules('en', {type: 'x'})), e(() => Intl.PluralRules.prototype.select.call({}, 1)), String(new Intl.PluralRules()), JSON.stringify(new Intl.PluralRules('de', {type: 'ordinal'}).resolvedOptions()))",
+		"TypeError RangeError TypeError [object Intl.PluralRules] {\"locale\":\"en-US\",\"type\":\"ordinal\",\"notation\":\"standard\",\"minimumIntegerDigits\":1,\"minimumFractionDigits\":0,\"maximumFractionDigits\":3,\"pluralCategories\":[\"one\",\"two\",\"few\",\"other\"],\"roundingIncrement\":1,\"roundingMode\":\"halfExpand\",\"roundingPriority\":\"auto\",\"trailingZeroDisplay\":\"auto\"};")
+}

@@ -402,7 +402,7 @@ Exact :: struct {
 	near:        [24 + 2 * SPARE]u8,
 }
 
-@(private="file")
+@(private)
 exact_digits :: proc "contextless" (e: ^Exact) -> [^]u8 {
 	return e.far if e.far != nil else raw_data(e.near[:])
 }
@@ -683,7 +683,7 @@ number_round :: proc "contextless" (vm: ^VM, d: ^Digit_Rules, e: ^Exact) -> (lea
 // -- Writing --
 
 // A number that is ready to be written with these rules
-@(private="file")
+@(private)
 Written :: struct {
 	using exact: Exact,
 	least:       int, // digits behind the point
@@ -947,9 +947,18 @@ unit_name :: proc "contextless" (unit: u8) -> string {
 
 // If English has the form for one, such as "1 meter"
 // https://www.unicode.org/reports/tr35/tr35-numbers.html#Language_Plural_Rules, and "en" of cldr-core/supplemental/plurals.json
-@(private="file")
+@(private)
 is_one :: proc "contextless" (w: ^Written) -> bool {
 	return w.kind == .Finite && w.count == 1 && w.point == 1 && exact_digits(&w.exact)[w.from] == '1' && w.least == 0 && w.exponent == 0
+}
+
+// If both look the same but for their signs
+@(private)
+has_same_digits :: proc "contextless" (a, b: ^Written) -> bool {
+	if a.kind != b.kind || a.exponent != b.exponent || a.count != b.count || a.point != b.point {
+		return false
+	}
+	return string(exact_digits(&a.exact)[a.from:][:a.count]) == string(exact_digits(&b.exact)[b.from:][:b.count])
 }
 
 // https://402.ecma-international.org/12.0/#sec-partitionnumberpattern
@@ -977,11 +986,7 @@ range_write :: proc "contextless" (vm: ^VM, r: ^Number_Rules, a, b: ^Written, wa
 	}
 	number_ready(vm, r, a) or_return
 	number_ready(vm, r, b) or_return
-	is_same := a.kind == b.kind && a.sign == b.sign && a.exponent == b.exponent && a.count == b.count
-	if is_same && a.kind == .Finite {
-		from, other := exact_digits(&a.exact)[a.from:][:a.count], exact_digits(&b.exact)[b.from:][:b.count]
-		is_same = a.point == b.point && string(from) == string(other)
-	}
+	is_same := a.sign == b.sign && has_same_digits(a, b)
 	t := parts_begin(vm, wants_parts) or_return
 	t.source = .Shared
 	if is_same {

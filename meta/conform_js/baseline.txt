@@ -586,6 +586,13 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	unit-ja-JP.js
 	unit-ko-KR.js
 	unit-zh-TW.js
++ intl402/PluralRules/
+	proto-from-ctor-realm.js
+	undefined-newtarget-throws.js
++ intl402/PluralRules/prototype/resolvedOptions/
+	plural-categories-order.js
++ intl402/PluralRules/prototype/select/
+	notation.js
 + intl402/TypedArray/prototype/toLocaleString/
 + language/eval-code/indirect/
 	realm.js
