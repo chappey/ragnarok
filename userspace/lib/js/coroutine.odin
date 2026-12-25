@@ -101,7 +101,14 @@ coroutine_push :: proc "contextless" (vm: ^VM, c: ^Coroutine, at: int, how: Resu
 	case .Await:
 		pc += 2 if how == .Next else 1
 	case .Yield_Inner:
+		if how == .Return && c.kind == .Async_Generator {
+			pc += 2 // It awaits the value first.
+			break
+		}
 		vm.stack[base + int(inst >> 8) + 2] = int_value(i32(how))
+		pc = int(insts[pc + 1])
+	case .Await_Inner:
+		vm.stack[base + int(inst >> 8) + 2] = int_value(i32(Resume.Return if how == .Next else Resume.Throw))
 		pc = int(insts[pc + 1])
 	}
 	if Op(inst & 0xFF) != .Start_Generator {
@@ -146,13 +153,17 @@ coroutine_step :: proc "contextless" (vm: ^VM, frame: ^Frame, op: Op, operand, f
 	top := &vm.stack[vm.top - 1]
 	#partial switch op {
 	case .Start_Generator:
-		proto := proto_for(vm, object_value(frame.function), .Generator) or_return
-		c := coroutine_new(vm, frame, .Generator, proto)
+		is_async := .Async in frame.function.code.traits
+		proto := proto_for(vm, object_value(frame.function), .Async_Generator if is_async else .Generator) or_return
+		c := coroutine_new(vm, frame, .Async_Generator if is_async else .Generator, proto)
 		(c != nil) or_return
 		coroutine_stop(vm, c, frame, pc, .Start)
 		vm.stack[vm.top - 1] = object_value(c)
 
 	case .Yield, .Yield_Inner:
+		if .Async in frame.function.code.traits {
+			return async_step(vm, frame, op, operand)
+		}
 		c := coroutine_of(vm, frame)
 		value := top^
 		if op == .Yield && !c.flat {

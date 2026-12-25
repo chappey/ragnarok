@@ -672,6 +672,34 @@ js_async_order :: proc(t: ^testing.T) { // 6.2.3.1: an await takes one turn, and
 }
 
 @(test)
+js_async_generators :: proc(t: ^testing.T) { // 25.5
+	calls := "var tell = (n, p) => p.then(r => log.push(n + JSON.stringify(r)), e => log.push(n + '!' + (e && e.name || e))); "
+	with :: proc(setup, rest: string) -> string { return strings.concatenate({setup, rest}, context.temp_allocator) }
+	later(t, with(calls, "async function* f() { var x = yield Promise.resolve(1); log.push(x); try { yield 2 } catch (e) { log.push('c' + e) } finally { yield await 3 } return Promise.resolve(4) } var g = f(); tell('a', g.next()); tell('b', g.next('x')); tell('c', g.throw('T')); tell('d', g.next()); tell('e', g.next())"), `x,a{"value":1,"done":false},cT,b{"value":2,"done":false},c{"value":3,"done":false},d{"value":4,"done":true},e{"done":true}`)
+	later(t, with(calls, "async function* f() { yield 1 } var g = f(); tell('a', g.return(Promise.resolve(5))); tell('b', g.return(Promise.reject(6))); tell('c', g.throw(7)); tell('d', f().next.call({}))"), `d!TypeError,a{"value":5,"done":true},b!6,c!7`)
+	later(t, with(calls, "async function* f() { yield Promise.reject(1) } var g = f(); tell('a', g.next()); tell('b', g.next()); async function* h({x}) {} try { h() } catch (e) { log.push(e.name) }"), `TypeError,a!1,b{"done":true}`)
+	later(t, "var o = {async *m() { yield this === o }, async *[Symbol.asyncIterator]() { yield 2 }}; class A { static async *s() { yield 3 } async *#p() { yield 4 } async *q() { yield* this.#p() } } (async () => { for (var i of [o.m(), o, A.s(), new A().q()]) for await (var x of i) log.push(x) })()", "true,2,3,4")
+	later(t, "async function* f() { log.push(yield* g()); yield* [Promise.resolve(3), 4]; yield* function* () { yield 5 }() } async function* g() { yield 1; return 2 } (async () => { for await (var x of f()) log.push(x) })()", "1,2,3,4,5")
+	later(t, with(calls, "var it = {[Symbol.asyncIterator]() { return this }, next: v => ({value: v}), return(v) { log.push('r' + v); return {value: v, done: true} }}; async function* f() { yield* it } var g = f(); g.next(); tell('a', g.next(1)); tell('b', g.return(Promise.resolve(2))); g = f(); g.next(); tell('c', g.throw(3))"), `rundefined,a{"value":1,"done":false},r2,c!TypeError,b{"value":2,"done":true}`)
+	is(t, "async function* f() {} [f.constructor.name, Object.getPrototypeOf(f.prototype).constructor === Object.getPrototypeOf(f), Object.prototype.toString.call(f()), f()[Symbol.asyncIterator]() !== f(), new f.constructor('yield 1').name].join()", "AsyncGeneratorFunction,true,[object AsyncGenerator],true,anonymous")
+	for source in ([]string{"async function* f(x = yield) {}", "async function* f(x = await 1) {}", "(async function* await() {})", "(async function* yield() {})", "class A { async *constructor() {} }", "({async\n*x() {}})", "for await (x of []);", "async function f() { for await (x in []); }", "async function f() { for await (;;); }", "async function f() { for await (var x = 1 of []); }", "if (1) async function* f() {}"}) {
+		throws(t, source, "SyntaxError")
+	}
+}
+
+@(test)
+js_for_await :: proc(t: ^testing.T) { // 13.7.5
+	setup := "var it = close => ({[Symbol.asyncIterator]() { return this }, next: async () => ({value: Promise}), return() { log.push('closed'); return close() }}), good = () => ({}), bad = () => Promise.reject('bad'); async function f() { "
+	with :: proc(setup, rest: string) -> string { return strings.concatenate({setup, rest}, context.temp_allocator) }
+	later(t, with(setup, "for await (var x of [1, Promise.resolve(2), {then(f) { f(3) }}]) log.push(x); for await (let {length: n} of ['abc']) log.push(n) } f()"), "1,2,3,3")
+	later(t, with(setup, "for await (var x of it(good)) break; for await (var x of it(good)) return x === Promise } f().then(v => log.push(v))"), "closed,closed,true") // It is not awaited again.
+	later(t, with(setup, "try { for await (var x of it(bad)) try { return 1 } catch (e) { log.push('inside') } } catch (e) { log.push(e) } try { for await (var x of it(() => 5)) break } catch (e) { log.push(e.name) } } f()"), "closed,bad,closed,TypeError")
+	later(t, with(setup, "try { for await (var x of it(bad)) throw 'body' } catch (e) { log.push(e) } try { for await (var x of it(() => 5)) throw 'body' } catch (e) { log.push(e) } } f()"), "closed,body,closed,body")
+	later(t, with(setup, "a: for (var i of [1, 2]) for await (var x of it(good)) continue a; try { for await (var x of {}); } catch (e) { log.push(e.name) } } f()"), "closed,closed,TypeError")
+	later(t, with(setup, "try { for await (var x of function* () { try { yield Promise.reject(1) } finally { log.push('end') } }()); } catch (e) { log.push(e) } } f()"), "end,1") // since the 16th edition
+}
+
+@(test)
 js_async_limits :: proc(t: ^testing.T) {
 	start(t, js.MEMORY_BYTES_LEAST)
 	// Thousands that wait for what never comes
@@ -686,8 +714,14 @@ js_async_limits :: proc(t: ^testing.T) {
 	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.Timeout)
 	vm.fuel = js.FUEL
 	testing.expect_value(t, run("n > 1000"), "true")
+	run("async function* down() { yield* down() } down().next()")
+	testing.expect_value(t, vm.error, js.Error.Stack_Overflow)
 	run("var all = []; async function hold() { var b = [1, 2, 3]; await never(); b } for (;;) all.push(hold())")
 	testing.expect_value(t, vm.error, js.Error.Out_Of_Memory)
+	start(t)
+	run("var got = 0; async function* gen() { for (;;) yield 1 } var g = gen(); for (var i = 0; i < 1000; i++) g.next().then(() => got++)")
+	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.None)
+	testing.expect_value(t, run("got"), "1000")
 }
 
 // -- Array: 22.1 --
@@ -1394,6 +1428,8 @@ try { null.x } catch ({name}) { made += name } finally { made += rest?.f?.g }
 Promise.all([1, 2]).then(v => { made += v });
 var waits = async ({n}, ...rest) => { try { for (const x of walk(n)) made += await x; await Promise.reject(rest) } catch (e) { return await e } finally { await null } };
 waits({n: 3}, 5).then(v => { made += v });
+async function* flows(from) { try { for await (const x of from) yield x } finally { made += await 1 } }
+flows(flows([1, Promise.resolve(2)])).next().then(({value}) => { made += value });
 var q = new Queue(3, 1, 2); q.sort((x, y) => x - y);
 var sorted = [...counts].sort(([x, m], [y, n]) => n - m || (x < y ? -1 : 1)).map(([w, n]) => w + n);
 JSON.stringify({sorted, c, d, q: q.first, u: new URL("../x?y#z", "http://a/b/c/").href, r: made.replace(/(\d+)/g, "<$1>")})
@@ -1407,7 +1443,7 @@ js_program :: proc(t: ^testing.T) {
 @(test)
 js_damaged_source :: proc(t: ^testing.T) { // Whatever the text is, it ends, and the next one works.
 	d: Dice
-	PIECES := []string{"(", ")", "[", "]", "{", "}", "=>", "...", "`", "${", "/", "'", "\"", "\\", "class ", "super", "return ", "let ", "function ", "?.", "\xff", "\x00", "for(", "try{", "}finally{", "function*", "yield ", "yield*", "async ", "await ", "new ", "=", ","}
+	PIECES := []string{"(", ")", "[", "]", "{", "}", "=>", "...", "`", "${", "/", "'", "\"", "\\", "class ", "super", "return ", "let ", "function ", "?.", "\xff", "\x00", "for(", "try{", "}finally{", "function*", "yield ", "yield*", "async ", "await ", "async function*", "for await(", "new ", "=", ","}
 	for _ in 0 ..< 1500 {
 		source := make([dynamic]u8, context.temp_allocator)
 		append(&source, PROGRAM)

@@ -228,7 +228,7 @@ closure_new :: proc "contextless" (vm: ^VM, code: ^Code, frame: ^Frame) -> ^Func
 	f.is_class = .Class in code.traits
 	f.is_maker = code.traits & {.Arrow, .Method, .Generator, .Async} == {}
 	if code.traits & {.Generator, .Async} != {} {
-		f.proto = vm.protos[.Generator_Function if .Generator in code.traits else .Async_Function]
+		f.proto = vm.protos[.Async_Function if .Generator not_in code.traits else .Async_Generator_Function if .Async in code.traits else .Generator_Function]
 	}
 	if frame != nil && .Arrow in code.traits {
 		f.home = frame.function.home
@@ -1627,7 +1627,8 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					}
 					break failed
 
-				case .Start_Generator, .Yield, .Yield_Inner, .Inner_Call, .Inner_Result, .Finish, .Await:
+				case .Start_Generator, .Yield, .Yield_Inner, .Inner_Call, .Inner_Result, .Finish, .Await, .Await_Inner,
+				     .Iter_Open_Async, .Iter_Call, .Iter_Result, .Iter_Close_Async, .Iter_Closed:
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
 					if !coroutine_step(vm, frame, op, operand, first) {
 						break failed

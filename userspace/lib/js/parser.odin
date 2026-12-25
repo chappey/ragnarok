@@ -4,7 +4,7 @@ package js
 From tokens to a tree: ES2020, 12 to 15. A pattern looks like a literal until what follows is `=` or `=>`, so it is read
 as one and then turned into a pattern, which the specification calls a cover grammar.
 
-Left out, with a SyntaxError that says so: async generators, modules, `with`, and tagged templates.
+Left out, with a SyntaxError that says so: modules, `with`, and tagged templates.
 */
 
 Node_Kind :: enum u8 {
@@ -81,6 +81,7 @@ Node_Flag :: enum u8 {
 	Closures, // of a For: there are functions in its condition or update
 	Hoisted, // a function in a block, or its name: it is a variable of the function around it as well
 	Static_Block, // the function of one: there is no `return`
+	Awaits, // for await
 }
 
 Node :: struct {
@@ -587,8 +588,10 @@ vars_add :: proc "contextless" (p: ^Parser, target: ^Node) {
 for_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	node := node_new(p, .For)
 	next(p)
-	if p.token == .Await {
-		lexer_fail(p, "Async functions are not supported")
+	if p.token == .Await && .Async in p.function.traits {
+		node.flags += {.Awaits}
+		p.stops += 1
+		next(p)
 	}
 	expect(p, .Open_Paren)
 	p.no_in = true
@@ -600,7 +603,7 @@ for_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	p.no_in = false
 	if p.token == .In || name_is(p, .Of) {
 		node.kind = .For_In if p.token == .In else .For_Of
-		if node.a == nil || node.kind == .For_Of && node.a.kind == .Name && node.a.value == p.vm.names[.Async] && .Parens not_in node.a.flags {
+		if node.a == nil || node.kind == .For_In && .Awaits in node.flags || node.kind == .For_Of && .Awaits not_in node.flags && node.a.kind == .Name && node.a.value == p.vm.names[.Async] && .Parens not_in node.a.flags {
 			unexpected(p) // `for (async of` would be the start of an arrow function: https://262.ecma-international.org/12.0/#sec-for-in-and-for-of-statements
 		} else if node.a.kind == .Declare {
 			if d := node.a.a; d == nil || d.next != nil || d.b != nil {
@@ -613,6 +616,9 @@ for_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		next(p)
 		node.b = expression_parse(p) if node.kind == .For_In else assign_parse(p)
 	} else {
+		if .Awaits in node.flags {
+			unexpected(p)
+		}
 		if node.a != nil && node.a.kind == .Declare {
 			for d := node.a.a; d != nil && !p.failed; d = d.next {
 				if d.b == nil && (node.a.token == .Const || d.a.kind != .Name) {
@@ -781,9 +787,6 @@ function_parse :: proc "contextless" (p: ^Parser, is_statement: bool, traits: bi
 	node.traits = traits
 	next(p)
 	if take(p, .Multiply) {
-		if .Async in traits {
-			lexer_fail(p, "Async generators are not supported")
-		}
 		node.traits += {.Generator}
 	}
 	// The name of a declaration belongs to what is around it, and that of an expression to the function itself.
@@ -1106,14 +1109,13 @@ accessor_read :: proc "contextless" (p: ^Parser, member: ^Node) -> (traits: bit_
 	}
 	#partial switch ahead.token {
 	case .Open_Paren, .Comma, .Colon, .Close_Brace, .Assign, .Semicolon:
-	case .Multiply:
-		if name_is(p, .Async) {
-			lexer_fail(p, "Async generators are not supported")
-		}
 	case:
 		if name_is(p, .Async) {
 			next(p)
-			return {.Async}
+			return {.Async, .Generator} if take(p, .Multiply) else {.Async}
+		}
+		if ahead.token == .Multiply {
+			return
 		}
 		member.flags += {.Getter if name_is(p, .Get) else .Setter}
 		next(p)

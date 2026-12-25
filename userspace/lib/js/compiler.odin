@@ -87,6 +87,12 @@ Op :: enum u8 {
 	Inner_Call, // slot, and a word: where to return if the iterator cannot. value -> what the iterator says to it
 	Inner_Result, // slot, and two words: where it goes on when the iterator is done, and where it returns. object -> object or value
 	Finish, // Return, but for these
+	Await_Inner, // slot, and a word: where it goes on. value ->: that is what the inner iterator is told to return
+	Iter_Open_Async, // slot. value ->
+	Iter_Call, // slot. -> what `next` of the iterator gives
+	Iter_Result, // slot, and a word: where to go when it is done. object -> value
+	Iter_Close_Async, // slot, and a word: where to go if there is nothing to call. -> what `return` of the iterator gives
+	Iter_Closed, // object ->
 	Await, // value -> value. A Throw is behind it, for the case that it has to throw that
 }
 
@@ -117,6 +123,7 @@ EFFECT := [Op]i8 {
 	.Iter_Open = -1, .Iter_Next = 1, .Iter_Step = 1, .Iter_Rest = 1, .Iter_Close = 0, .Iter_Abandon = 0,
 	.For_In_Open = -1, .For_In_Next = 1, .Throw = -1, .Rethrow = -1,
 	.Start_Generator = 0, .Yield = 0, .Yield_Inner = 0, .Inner_Call = 0, .Inner_Result = 0, .Finish = -1, .Await = 0,
+	.Await_Inner = 0, .Iter_Open_Async = -1, .Iter_Call = 1, .Iter_Result = 0, .Iter_Close_Async = 1, .Iter_Closed = -1,
 }
 
 @(private)
@@ -167,6 +174,7 @@ Control :: struct {
 	before:    ^Control,
 	kind:      Control_Kind,
 	iterates:  bool, // there is an iterator at `slot`, which has to be closed
+	awaits:    bool, // and it is an async one
 	labels:    ^Node,
 	from:      int, // its first instruction
 	slot:      int, // of a Finally: first the value that is thrown or returned, and then which exit it is
@@ -415,7 +423,7 @@ leave :: proc "contextless" (u: ^Unit, kind: Node_Kind, target: ^Control) {
 	for c := u.control; c != target; c = c.before {
 		if c.iterates {
 			from := u.insts.count
-			emit(u, .Iter_Close, c.slot)
+			iterator_close_emit(u, c.slot, c.awaits)
 			add(u, &u.gaps, Gap{from, u.insts.count, c.from})
 		}
 		if c.kind == .Finally {
@@ -433,6 +441,30 @@ leave :: proc "contextless" (u: ^Unit, kind: Node_Kind, target: ^Control) {
 	} else {
 		jump(u, .Jump, &target.breaks if kind == .Break else &target.continues)
 	}
+}
+
+@(private="file")
+iterator_close_emit :: proc "contextless" (u: ^Unit, slot: int, awaits: bool) {
+	if !awaits {
+		emit(u, .Iter_Close, slot)
+		return
+	}
+	nothing := async_close_emit(u, slot)
+	emit(u, .Iter_Closed)
+	word_land(u, nothing)
+}
+
+// https://262.ecma-international.org/11.0/#sec-asynciteratorclose up to the result. Gives the word for the case that there is
+// nothing to call.
+@(private="file")
+async_close_emit :: proc "contextless" (u: ^Unit, slot: int) -> int {
+	grow(u, 2) // for the call
+	grow(u, -2)
+	emit(u, .Iter_Close_Async, slot)
+	nothing := u.insts.count
+	word(u, 0)
+	await_emit(u)
+	return nothing
 }
 
 // -- Variables --
@@ -979,6 +1011,9 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 			emit(u, .Undefined)
 		} else {
 			expression(u, n.a)
+			if u.node.traits & {.Generator, .Async} == {.Generator, .Async} {
+				await_emit(u)
+			}
 		}
 		leave(u, .Return, nil)
 	case .Throw:
@@ -1125,14 +1160,21 @@ for_each_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	}
 	is_of := n.kind == .For_Of
 	slot := slot_new(u, 2)
-	emit(u, .Iter_Open if is_of else .For_In_Open, slot)
+	is_async := .Awaits in n.flags
+	emit(u, .Iter_Open_Async if is_async else .Iter_Open if is_of else .For_In_Open, slot)
 	u.labels = labels
 	c: Control
 	control_begin(u, &c, .Loop)
 	c.slot = slot
 	round := scope_begin(u)
 	top := u.insts.count
-	emit(u, .Iter_Next if is_of else .For_In_Next, slot)
+	if is_async {
+		grow(u, 2) // for the call
+		grow(u, -2)
+		emit(u, .Iter_Call, slot)
+		await_emit(u)
+	}
+	emit(u, .Iter_Result if is_async else .Iter_Next if is_of else .For_In_Next, slot)
 	done := u.insts.count
 	word(u, 0)
 	from := u.insts.count
@@ -1144,6 +1186,7 @@ for_each_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 			word(u, u.slot - first)
 		}
 	}
+	c.awaits = is_async
 	c.iterates = is_of // only the body can leave it while it runs
 	pattern(u, target, is_lexical)
 	statement(u, n.d)
@@ -1156,7 +1199,7 @@ for_each_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		if c.breaks >= 0 {
 			control_end(u)
 			close_captured(u, round)
-			emit(u, .Iter_Close, slot)
+			iterator_close_emit(u, slot, is_async)
 			c.breaks = -1
 			jump(u, .Jump, &c.breaks)
 		} else {
@@ -1164,7 +1207,22 @@ for_each_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		}
 		handler(u, from, to, u.insts.count, round.slot)
 		grow(u, 1)
-		emit(u, .Iter_Abandon, slot)
+		if is_async { // What was thrown counts, and not what closing throws.
+			thrown := slot_new(u)
+			emit(u, .Put_Local, thrown)
+			closing := u.insts.count
+			nothing := async_close_emit(u, slot)
+			after := -1
+			end := u.insts.count
+			jump(u, .Jump, &after)
+			handler(u, closing, end, u.insts.count, u.slot)
+			land(u, after)
+			emit(u, .Pop)
+			word_land(u, nothing)
+			emit(u, .Get_Local, thrown)
+		} else {
+			emit(u, .Iter_Abandon, slot)
+		}
 		emit(u, .Rethrow)
 		land(u, c.breaks)
 	} else {
@@ -1585,12 +1643,19 @@ yield_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		emit(u, .Undefined)
 	}
 	line_set(u, line)
+	is_async := .Async in u.node.traits
 	if n.kind == .Yield {
+		if is_async {
+			await_emit(u)
+		}
 		emit(u, .Yield)
 		on := u.insts.count
 		word(u, 0)
 		emit(u, .Throw)
 		grow(u, 1)
+		if is_async { // what the generator is told to return
+			await_emit(u)
+		}
 		yield_return(u)
 		word_land(u, on)
 		return
@@ -1598,7 +1663,7 @@ yield_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	slot := u.slot
 	slot_new(u, 3) // an iterator, and with what the generator goes on: a Resume
 	defer u.slot = slot
-	emit(u, .Iter_Open, slot)
+	emit(u, .Iter_Open_Async if is_async else .Iter_Open, slot)
 	emit(u, .Int, int(Resume.Next))
 	emit(u, .Put_Local, slot + 2)
 	emit(u, .Undefined)
@@ -1608,13 +1673,23 @@ yield_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	emit(u, .Inner_Call, slot)
 	cannot := u.insts.count
 	word(u, 0)
+	if is_async {
+		await_emit(u)
+	}
 	emit(u, .Inner_Result, slot)
 	done := u.insts.count
 	word(u, 0)
 	word(u, 0)
 	emit(u, .Yield_Inner, slot)
 	word(u, top)
+	if is_async {
+		emit(u, .Await_Inner, slot)
+		word(u, top)
+	}
 	word_land(u, cannot)
+	if is_async {
+		await_emit(u)
+	}
 	word_land(u, done + 1)
 	yield_return(u)
 	word_land(u, done)

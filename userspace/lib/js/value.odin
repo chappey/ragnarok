@@ -163,6 +163,7 @@ Kind :: enum u8 {
 	Promise,
 	Iterator,
 	Generator,
+	Async_Generator,
 	Coroutine, // an async function that waits. No script ever has it
 	Host,
 	Url,
@@ -351,6 +352,7 @@ Coroutine_State :: enum u8 {
 	Suspended,
 	Running,
 	Awaiting,
+	Ending, // an async generator that is done, but for what a return gives, which is awaited
 	Done,
 }
 
@@ -364,7 +366,8 @@ Coroutine :: struct {
 	function:     ^Function,
 	values:       [^]Value, // `this`, its slots and its operands, with room for as many as there can be
 	cells:        ^Cell, // from the top down, as `VM.open_cells`
-	waiting:      ^Object, // for what it gives in the end: the Promise of an async function
+	waiting:      ^Object, // for what it gives: the Promise of an async function, or an Array of all calls of an async generator
+	first:        u32, // of those calls that was not answered
 	count:        u32, // of the values, or 0 while it runs
 	pc:           u32, // the instruction where it stopped
 	state:        Coroutine_State,
