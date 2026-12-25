@@ -30,7 +30,7 @@ call_with :: proc "contextless" (vm: ^VM, f, this: Value, args: []Value, new_tar
 	top, temps := vm.top, vm.temps_count
 	stack_check(vm) or_return
 	if top + len(args) + 2 > vm.stack_size {
-		return UNDEFINED, abort(vm, .Stack_Overflow)
+		return UNDEFINED, throw_too_deep(vm)
 	}
 	vm.stack[top], vm.stack[top + 1] = f, this
 	copy(vm.stack[top + 2:vm.stack_size], args)
@@ -152,7 +152,7 @@ frame_push :: proc "contextless" (vm: ^VM, f: ^Function, count: int, new_target:
 	code := f.code
 	base := vm.top - count
 	if vm.frame_count >= vm.frames_most || base + int(code.slots + code.stack) > vm.stack_size {
-		return abort(vm, .Stack_Overflow)
+		return throw_too_deep(vm)
 	}
 	burn(vm, 1) or_return
 	params := int(code.params)
@@ -1190,7 +1190,7 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					count := int(list.count)
 					vm.top -= 1
 					if vm.top + count > vm.stack_size {
-						abort(vm, .Stack_Overflow)
+						throw_too_deep(vm)
 						break failed
 					}
 					for i in 0 ..< count {

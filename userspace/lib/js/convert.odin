@@ -434,7 +434,14 @@ abort :: proc "contextless" (vm: ^VM, error: Error) -> bool {
 @(private)
 stack_check :: #force_inline proc "contextless" (vm: ^VM) -> bool {
 	here: u8 = ---
-	return uintptr(&here) > vm.stack_end || abort(vm, .Stack_Overflow)
+	return uintptr(&here) > vm.stack_end || throw_too_deep(vm)
+}
+
+// Scripts do this on purpose and catch it, so it is an error like others, as in browsers. Making it takes more of the
+// stack, and so does a native that calls nothing: up to 6 KiB were seen, and VM.stack_bytes leaves 16 KiB for that.
+@(private)
+throw_too_deep :: #force_no_inline proc "contextless" (vm: ^VM) -> bool {
+	return throw_range(vm, "Maximum call stack size exceeded")
 }
 
 // For work that takes longer the more there is: about as much as so many instructions

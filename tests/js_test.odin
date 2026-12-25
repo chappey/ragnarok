@@ -699,7 +699,7 @@ js_generators_limits :: proc(t: ^testing.T) {
 	start(t, js.MEMORY_BYTES_LEAST)
 	// Thousands that nobody finishes, some with variables that closures have for longer
 	testing.expect_value(t, run("var kept = []; function* f(i) { var o = {i}; if (i % 500 == 0) kept.push(() => o.i++ + i); try { yield o } finally { kept = 0 } } for (var i = 0; i < 20000; i++) f(i).next(); kept.map(g => { g(); return g() }).slice(0, 3).join()"), "1,1001,2001")
-	testing.expect_value(t, run("function* deep(n) { yield* deep(n + 1) } deep(0).next()"), "Stack_Overflow")
+	testing.expect_value(t, run("function* deep(n) { yield* deep(n + 1) } deep(0).next()"), "RangeError: Maximum call stack size exceeded")
 	testing.expect_value(t, run("function* f() { for (;;) yield } for (var x of f());"), "Timeout")
 	vm.fuel = 1000
 	testing.expect_value(t, run("function* loop() { yield 1; for (;;); } var g = loop(); g.next(); g.next()"), "Timeout")
@@ -776,16 +776,18 @@ js_async_limits :: proc(t: ^testing.T) {
 	run("var kept = [], never = () => new Promise(() => {}); async function f(i) { var o = {i}; if (i % 500 == 0) kept.push(() => o.i++ + i); await never(); kept = 0 } for (var i = 0; i < 20000; i++) f(i)")
 	testing.expect_value(t, vm.error, js.Error.None)
 	testing.expect_value(t, run("kept.map(g => { g(); return g() }).slice(0, 3).join()"), "1,1001,2001")
-	run("async function deep(n) { await deep(n + 1) } deep(0)")
-	testing.expect_value(t, vm.error, js.Error.Stack_Overflow)
+	run("var why; async function deep(n) { await deep(n + 1) } deep(0).catch(e => why = e.name)")
+	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.None)
+	testing.expect_value(t, run("why"), "RangeError")
 	run("var n = 0; async function forever() { for (;;) { await 0; n++ } } forever()")
 	testing.expect_value(t, vm.error, js.Error.None)
 	vm.fuel = 100_000
 	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.Timeout)
 	vm.fuel = js.FUEL
 	testing.expect_value(t, run("n > 1000"), "true")
-	run("async function* down() { yield* down() } down().next()")
-	testing.expect_value(t, vm.error, js.Error.Stack_Overflow)
+	run("async function* down() { yield* down() } down().next().catch(e => why = e.message)")
+	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.None)
+	testing.expect_value(t, run("why"), "Maximum call stack size exceeded")
 	run("var all = []; async function hold() { var b = [1, 2, 3]; await never(); b } for (;;) all.push(hold())")
 	testing.expect_value(t, vm.error, js.Error.Out_Of_Memory)
 	start(t)
@@ -1353,7 +1355,7 @@ js_fuel_ends_at_a_native :: proc(t: ^testing.T) { // that nothing else refers to
 js_recursion_ends :: proc(t: ^testing.T) {
 	for source in ([]string {
 		"function f() { f() } f()",
-		"function f() { try { f() } catch (e) { return 1 } } f()", // which it cannot catch
+		"function f() { try { return f() } catch (e) { return e } } throw f()",
 		"var f = () => [1].map(f); f()",
 		"var o = {toString() { return '' + this }}; o + ''",
 		"var o = {get a() { return this.a }}; o.a",
@@ -1368,7 +1370,7 @@ js_recursion_ends :: proc(t: ^testing.T) {
 	}) {
 		start(t)
 		error := run(source)
-		testing.expectf(t, error == "Stack_Overflow" || strings.has_prefix(error, "RangeError") || strings.has_prefix(error, "SyntaxError"), "%s gave %s", source, error)
+		testing.expectf(t, strings.has_prefix(error, "RangeError") || strings.has_prefix(error, "SyntaxError"), "%s gave %s", source, error)
 		still_works(t)
 	}
 }

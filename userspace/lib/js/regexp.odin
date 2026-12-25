@@ -1226,7 +1226,7 @@ regexp_match :: proc "contextless" (vm: ^VM, r: ^Regexp, text: ^String, start: i
 	from := vm.top + 1
 	room := vm.stack_size - from - cells
 	if room < 64 {
-		return nil, false, abort(vm, .Stack_Overflow)
+		return nil, false, throw_too_deep(vm)
 	}
 	x := Machine {
 		text           = text,

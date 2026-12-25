@@ -73,7 +73,7 @@ coroutine_stop :: proc "contextless" (vm: ^VM, c: ^Coroutine, frame: ^Frame, pc:
 coroutine_push :: proc "contextless" (vm: ^VM, c: ^Coroutine, at: int, how: Resume, value: Value, flat: bool) -> bool {
 	base := at + 2
 	if vm.frame_count >= vm.frames_most || at + 1 + code_values(c.function.code) > vm.stack_size {
-		return abort(vm, .Stack_Overflow)
+		return throw_too_deep(vm)
 	}
 	burn(vm, 1 + int(c.count >> 4)) or_return
 	vm.stack[at] = object_value(c)

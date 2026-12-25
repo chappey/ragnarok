@@ -25,7 +25,6 @@ Error :: enum u8 {
 	Thrown, // `VM.exception` is what, and a script can catch it
 	// No script can catch these.
 	Timeout,
-	Stack_Overflow,
 	Out_Of_Memory,
 }
 
@@ -34,7 +33,6 @@ error_text :: proc "contextless" (error: Error) -> string {
 		.None           = "",
 		.Thrown         = "Uncaught exception",
 		.Timeout        = "Script ran for too long",
-		.Stack_Overflow = "Maximum call stack size exceeded",
 		.Out_Of_Memory  = "Out of memory",
 	}
 	return texts[error]
@@ -120,7 +118,7 @@ Proto :: enum u8 {
 VM :: struct {
 	// For the caller to set at any time between two calls
 	fuel:             i64, // goes down while a script runs, which ends at 0
-	stack_bytes:      int, // how much of the program's own stack a script may take, but for a few KiB
+	stack_bytes:      int, // how much of the program's own stack a script may take: at least 16 KiB less than there is
 	console:          Console_Proc, // or nil
 	console_user_ptr: rawptr,
 	clock:            Clock_Proc, // or nil: then it is always 1970
