@@ -143,7 +143,7 @@ revision_add :: proc "contextless" (text: string) -> bool {
 	}
 	if at := fmt.find_fold(text, ".."); at >= 0 && text != ".." && !git.begins(text, "../") {
 		if git.begins(text[at:], "...") {
-			tool.fail("it does not know what is between three points, only between two: ", text)
+			tool.fail("three dots are not supported, only two: ", text)
 		}
 		if !add(text[:at], true) {
 			return false

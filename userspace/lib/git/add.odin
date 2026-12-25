@@ -52,7 +52,7 @@ add :: proc "contextless" (a: ^Adding, s: ^Store, paths: []string, now: i64) -> 
 		if path != "" && !is_known(st, path) {
 			a.path = path
 			_, wrong := s.host.find(path)
-			a.why = "there is nothing in it to add, or .gitignore leaves it out" if wrong == .None else ""
+			a.why = "nothing to add there, or .gitignore excludes it" if wrong == .None else ""
 			return .Refused if wrong == .None else wrong
 		}
 	}
@@ -91,12 +91,12 @@ file_look :: proc "contextless" (a: ^Adding, path: string, mode: u32, old: ^Id) 
 	s, buffer := a.status.store, a.status.buffer
 	a.path = path
 	if !path_is_safe(path) {
-		a.why = "other systems could take that name for .git"
+		a.why = "other systems could mistake that name for .git"
 		return .Refused
 	}
 	rule := attributes_of(s, &a.attributes, path) or_return
 	if rule.filter || rule.code || rule.ident || rule.macro {
-		a.why = ".gitattributes asks for something that is not done here, such as a filter"
+		a.why = ".gitattributes asks for a filter or encoding, which is not supported"
 		return .Refused
 	}
 	found, wrong := s.host.find(path)

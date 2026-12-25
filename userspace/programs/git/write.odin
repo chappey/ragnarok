@@ -16,7 +16,7 @@ init_put :: proc "contextless" () {
 	g_store.host, g_store.writer = {find, load, list, take, give}, g_writer
 	made, error := git.init(&g_store)
 	check(error, ".git")
-	put("An empty repository, on the branch main\n" if made else "It is a repository already. Nothing was changed\n")
+	put("Created an empty repository on branch main\n" if made else "This is already a repository. Nothing was changed\n")
 }
 
 add_put :: proc "contextless" () {
@@ -25,7 +25,7 @@ add_put :: proc "contextless" () {
 	changes_check(error)
 	for u in g_adding.status.untracked[:g_adding.status.untracked_count] {
 		if u.is_folder {
-			put("Left out, as it is a repository of its own: ")
+			put("Skipped, because it is a separate repository: ")
 			path_put("", u.path)
 			put("\n")
 		}
@@ -54,7 +54,7 @@ commit_make :: proc "contextless" () {
 	}
 	c := git.Committing{time = ipc.now_unix(), message = git.message_clean(string(text[:count]), message[:])}
 	if c.message == "" {
-		tool.fail("the message is empty")
+		tool.fail("the commit message is empty")
 	}
 
 	config: [16 << 10]u8
@@ -66,7 +66,7 @@ commit_make :: proc "contextless" () {
 		}
 	}
 	if !known {
-		tool.fail("it does not know who you are. Put this into 1:/.gitconfig:\n\n[user]\n\tname = Your Name\n\temail = you@example.com")
+		tool.fail("no author is set. Add this to 1:/.gitconfig:\n\n[user]\n\tname = Your Name\n\temail = you@example.com")
 	}
 	if file := tool.g_looked[1]; file != nil {
 		if s, error := settings.load(file); error == .None {
@@ -77,10 +77,10 @@ commit_make :: proc "contextless" () {
 	g_store.writer = g_writer
 	error := git.commit(&g_store, &c)
 	if error == .Nothing {
-		tool.fail("there is nothing to commit. Use git add for files that have changed")
+		tool.fail("nothing to commit. Use git add for changed files first")
 	}
 	if error == .Unfinished {
-		tool.fail(git.error_text(error), ", which only another git can finish")
+		tool.fail(git.error_text(error), ". Finish it with another git")
 	}
 	check(error, c.path if c.path != "" else c.branch if c.branch != "" else "HEAD")
 	put("[")
@@ -112,7 +112,7 @@ changes_check :: proc "contextless" (error: git.Error) {
 			tool.fail(git.text_clean(about, buffer[:]), ": ", a.why, ". Nothing was changed")
 		}
 	case .Locked:
-		tool.fail("another git holds the index, or was cut off. If none is at work, remove ", git.INDEX_LOCK)
+		tool.fail("the index is locked by another git, or one that was interrupted. If none is running, remove ", git.INDEX_LOCK)
 	}
 	check(error, about)
 }

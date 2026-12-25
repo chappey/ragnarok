@@ -4,7 +4,7 @@ run echo "one raven" > 1:/saga/ravens.txt
 run mkdir 1:/saga/nest
 run echo "an egg" > 1:/saga/nest/egg.txt
 run git init 1:/saga
-says An empty repository
+says Created an empty repository
 run git -C 1:/saga status
 says ?? nest/
 run git -C 1:/saga add ravens.txt nest

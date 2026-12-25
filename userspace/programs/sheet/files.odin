@@ -487,7 +487,7 @@ waiting_save_drop :: proc "contextless" () {
 	}
 }
 
-ASKED :: "First choose the file that was asked for before"
+ASKED :: "Finish choosing the other file first"
 
 // Asks where to save. If the kind of file that it is would lose something, it offers the ending that keeps everything.
 save_ask :: proc "contextless" () {
