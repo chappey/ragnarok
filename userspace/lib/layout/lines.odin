@@ -327,7 +327,8 @@ open_draw :: proc "contextless" (l: ^Layout, box, number: u32, line: ^Line, arou
 	item := &l.items[number]
 	s := &l.c.styles[item.style]
 	item.frag = 0
-	seen := is_seen(s) || s.word[.Position] != .Static // what is positioned in it needs its place
+	// What is positioned in it needs its place.
+	seen := is_seen(s) || s.word[.Position] != .Static || s.rare != 0 && css.rare_of(l.c, s).outline.style != .None
 	if l.d.quirks && !seen { // https://quirks.spec.whatwg.org/#the-line-height-calculation-quirk
 		return
 	}
