@@ -61,7 +61,7 @@ key enter
 wait window yule_market.sheet
 key enter
 key control+s
-wait still
+shows Saved yule_market.sheet
 run cat 1:/sheets/yule_market.sheet
 says C13 =SUM(C2:C11)
 says D2 4.5
