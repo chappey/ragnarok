@@ -12,6 +12,7 @@ Id :: enum u8 {
 	Rm,
 	Mkdir,
 	Check,
+	Repair,
 	Wallpaper,
 	// Text, from bytes to bytes
 	Grep,
@@ -126,6 +127,13 @@ tools := [Id]Tool {
 		about  = "look over a volume for damage, and change nothing",
 		args   = {{"volume", .Path, .Optional, false}},
 		grants = {.Read},
+	},
+	.Repair = {
+		name   = "repair",
+		about  = "say what could be put right on a volume, and with --yes do it",
+		args   = {{"volume", .Path, .One, false}},
+		flags  = {{name = "yes", about = "do it, and not only say it"}},
+		grants = {.Read, .Write},
 	},
 	.Wallpaper = {
 		name   = "wallpaper",

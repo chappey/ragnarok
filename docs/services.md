@@ -226,6 +226,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **9.20 Looking through it:** `Ctrl+R` in a window lists the lines that have what is typed, in this order but with gaps. Enter runs one, `Tab` or a click puts it at the prompt, Delete takes it out of the file, and Escape leaves.
 - **9.21 Selecting by keys:** `Ctrl+Shift+M`, or `v` while finding, gives a cursor in all that was printed. It moves as in Vim (`h j k l`, `w b`, `0 $`, `g G`), `[`/`]` go from prompt to prompt, `v` and `V` select characters and lines, `y` copies, and Escape leaves.
 - **9.22 `check`:** `check [volume]` has the service of an exFAT volume look over all of it (3.11), and tells what it found: how many files there are, whether a change was cut short, how much room is lost, and which files and folders are damaged. It changes nothing, and fails if anything is wrong. If somebody writes there meanwhile it begins again, up to 5 times. Ctrl+C stops it.
+- **9.23 `repair`:** `repair <volume>` checks it as 9.22 does, and says what could be put right (3.12) and why the rest cannot; it writes nothing. `repair --yes <volume>` does it, and tells the names that it took away and the folder it made. It fails if anything is still wrong then.
 
 ## 10 TLS 1.3: `userspace/programs/net/tls.odin`
 

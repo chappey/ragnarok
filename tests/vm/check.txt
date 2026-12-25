@@ -1,5 +1,5 @@
 # The power goes in the middle of a copy to a slow disk: the volume says so, the files that were there are whole, and the
-# check of all of it finds no damage.
+# check of all of it finds no damage. A repair is only done with --yes, and then all is as it should be.
 machine --memory=256M --cores=2 --disk=slow,volumes=ours,rate=200K
 wait volume 2:/
 run check 2:/
@@ -11,5 +11,15 @@ wait volume 2:/
 run check 2:/
 says A change to it did not come to its end
 says 2:/ has 1 file and 0 folders
+begin repair 2:/
+says look over all again, and take away the mark
+begin check 2:/
+says A change to it did not come to its end
+run repair --yes 2:/
+says Took away the mark that a change was cut short
+restart
+wait volume 2:/
+run check 2:/
+says All of it is as it should be
 begin check 0:/
 says Only an exFAT volume can be checked
