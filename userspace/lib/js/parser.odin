@@ -111,7 +111,7 @@ Node :: struct {
 	value:      Value,
 }
 
-CHUNK_NODES :: 126 // our choice
+CHUNK_NODES :: 62 // our choice: a piece of 4 KiB
 
 @(private="file")
 Chunk :: struct {
