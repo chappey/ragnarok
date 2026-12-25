@@ -1,5 +1,6 @@
 package tests
 
+import "core:strings"
 import "core:testing"
 import "lib:cookie"
 import "lib:url"
@@ -42,6 +43,51 @@ cookie_goes_where_it_belongs :: proc(t: ^testing.T) { // 3.1, 5.1.3, 5.1.4
 	testing.expect_value(t, sent(jar, "https://othersite.example/"), "")
 	testing.expect(t, !cookie.take(jar, address("https://www.site.example/"), "a=1; Domain=other.example", COOKIE_NOW))
 	testing.expect(t, !cookie.take(jar, address("https://www.site.example/"), "a=1; Domain=example", COOKIE_NOW))
+}
+
+@(test)
+cookie_of_an_address_is_for_it_alone :: proc(t: ^testing.T) { // 5.1.3, 5.7
+	for c in ([][3]string {
+			{"http://10.0.3.4/", "a=1; Domain=3.4", ""}, {"http://10.0.3.4/", "a=1; Domain=10.0.3.4", "a=1"},
+			{"http://[::1]/", "a=1; Domain=::1", "a=1"}, {"http://[1::1]/", "a=1; Domain=:1", ""},
+		}) {
+		jar := jar_new()
+		cookie.take(jar, address(c[0]), c[1], COOKIE_NOW)
+		testing.expectf(t, sent(jar, c[0]) == c[2], "%v", c)
+		for one in jar.cookies {
+			testing.expect(t, !one.is_there || one.host_only)
+		}
+	}
+}
+
+@(test)
+cookie_without_a_path_is_for_the_folder :: proc(t: ^testing.T) { // 5.1.4
+	for c in ([][3]string{{"/a/b", "/a", "/ab"}, {"/a/b/", "/a/b/c", "/a"}, {"/a", "/b", ""}, {"/a/b?c/d/e", "/a/x", "/"}, {"", "/b", ""}, {"?a/b/c", "/b", ""}}) {
+		jar := jar_new()
+		cookie.take(jar, address(strings.concatenate({"http://a.example", c[0]}, context.temp_allocator)), "a=1", COOKIE_NOW)
+		testing.expectf(t, sent(jar, strings.concatenate({"http://a.example", c[1]}, context.temp_allocator)) == "a=1", "%v", c)
+		if c[2] != "" {
+			testing.expectf(t, sent(jar, strings.concatenate({"http://a.example", c[2]}, context.temp_allocator)) == "", "%v", c)
+		}
+	}
+}
+
+// Many of these are from https://github.com/abarth/http-state/tree/master/tests/data/dates
+@(test)
+cookie_dates :: proc(t: ^testing.T) { // 5.1.1
+	for c in ([]struct {text: string, unix: i64} { // -1: none
+			{"Sat, 15-Apr-17 21:01:22 GMT", 1492290082}, {"Thu, 19/Apr\\2007 16:00:00 GMT", 1176998400},
+			{"Partyday, 18- April-07 22:50:12", 1176936612}, {"\"Sat, 15-Apr-17\\\"21:01:22\\\"GMT\"", 1492290082},
+			{"Sat, 15-Apr-17 ::00 21:01:22 11:22:33 -0400", 1492290082}, {"15-Sat, Apr 21:01:22 GMT 17", 1492290082},
+			{"2017 April 15 21:01:22", 1492290082}, {"Thu, 10 Dec 2009 13:57:2 GMT", 1260453422}, {"1 Jan 70 00:00:00", 0},
+			{"1 Jan 69 00:00:00", 3124224000}, {"1 Jan 1969 00:00:00", 1}, {"29 Feb 2028 00:00:00", 1835395200},
+			{"29 Feb 2027 00:00:00", -1}, {"31 Apr 2027 00:00:00", -1}, {"1 Jan 1600 00:00:00", -1}, {"1 Jan 2027 24:00:00", -1},
+			{"1 Jan 2027 00:60:00", -1}, {"1 Jan 2027 00:00:60", -1}, {"98 April 17 21:01:22", -1}, {"Thu, 012-Aug-2008 20:49:07 GMT", -1},
+			{"Thu, 12-Aug-31841 20:49:07 GMT", -1}, {"Mon, 01-Jan-2011 00: 00:00 GMT", -1}, {"IAintNoDateFool", -1}, {"", -1},
+		}) {
+		unix, ok := cookie.date_read(c.text)
+		testing.expectf(t, ok == (c.unix >= 0) && (!ok || unix == c.unix), "%q is %v", c.text, unix)
+	}
 }
 
 @(test)
