@@ -157,7 +157,8 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `wasm` | Runs a WebAssembly program, once or each time a file changes | WASI preview 1 |
 | `splash` | System information next to a logo | |
 | `lib:walk` | Recursive directory traversal | |
-| `lib:calc` | Expression evaluation and number formatting | |
+| `lib:calc` | Expression evaluation and number formatting; with cells, the formulas of a spreadsheet | |
+| `lib:sheet` | Sheets of cells: what depends on what, changes that can be undone, and their files | RFC 4180 |
 | `lib:opener` | File type associations and launching | |
 | `lib:pattern` | Linear-time regular expressions | POSIX.1-2024 ERE |
 | `lib:crypto` | Hashes, AEAD ciphers, X25519/ECDSA/RSA, ML-KEM-768, X.509, LMS | FIPS / RFCs |

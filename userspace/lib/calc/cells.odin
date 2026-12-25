@@ -365,7 +365,6 @@ cells_sign :: proc "contextless" (value: Value, minus: bool) -> Value {
 }
 
 // What is left of two numbers that should have been equal is noise of the last digits, and becomes 0.
-@(private="file")
 noise_drop :: proc "contextless" (sum, largest: f64) -> f64 {
 	return 0 if abs(sum) < largest * 1e-15 && math.trunc(sum) != sum else sum
 }
@@ -412,7 +411,7 @@ cells_combine :: proc "contextless" (p: ^Parser, operator: Operator, a, b: Value
 	value, ok = numbers_combine(p, operator, a.number, b.number, at)
 	if value.kind == .Number && (operator == .Add || operator == .Subtract) {
 		value.number = noise_drop(value.number, max(abs(a.number), abs(b.number)))
-		value.look = look
+		value.look = .Moment if look == .Date && math.trunc(value.number) != value.number else look
 	}
 	return
 }

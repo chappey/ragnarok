@@ -54,7 +54,8 @@ Error :: enum u8 {
 	Not_Found,
 	Not_Date,
 	Exact, // a search for something close
-	Circle, // said by whoever has the cells: one needs its own result
+	Circle, // said by whoever has the cells, as the next one: one needs its own result
+	No_Memory,
 }
 
 Function :: enum u8 {
@@ -480,6 +481,7 @@ error_text :: proc "contextless" (error: Error) -> string {
 	case .Not_Date:       return "No such date"
 	case .Exact:          return "It only finds what is equal: FALSE or 0 has to stand here"
 	case .Circle:         return "It needs its own result"
+	case .No_Memory:      return "There is not enough memory to compute it"
 	}
 	return ""
 }

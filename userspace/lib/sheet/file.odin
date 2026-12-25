@@ -1,0 +1,256 @@
+#+vet !unused-procedures
+package lib_sheet
+
+import "lib:calc"
+import "lib:fmt"
+
+/*
+The file of a sheet with all that it has. A line for each thing, in an order that only depends on the sheet, so that two
+of them can be compared line by line:
+
+	sheet 1
+	decimal comma
+	freeze 0 1
+	chart bars A1:B12
+	width A 24
+	format B2:B14 dollar 2
+	A1 Rent
+	B1 1200
+	B2 =B1*1.05
+
+Behind the name of a cell comes what was typed into it, with \n for a line break, \r, and \\ for a \.
+*/
+
+FILE_HEAD :: "sheet 1"
+
+is_sheet :: proc "contextless" (data: []u8) -> bool {
+	head := len(FILE_HEAD)
+	return len(data) >= head && string(data[:head]) == FILE_HEAD && (len(data) == head || data[head] == '\n' || data[head] == '\r')
+}
+
+file_write :: proc "contextless" (s: ^Sheet, o: ^Output) -> bool {
+	line: [128]u8
+	names: [2][calc.REFERENCE_BYTES]u8
+	output_put(o, FILE_HEAD + "\n")
+	if s.comma {
+		output_put(o, "decimal comma\n")
+	}
+	if s.frozen != {} {
+		output_put(o, fmt.bprintf(line[:], "freeze %i %i\n", s.frozen.column, s.frozen.row))
+	}
+	if s.chart != .None {
+		output_put(o, fmt.bprintf(line[:], "chart %s %s\n", "bars" if s.chart == .Bars else "lines", calc.range_write(&names[0], s.chart_range)))
+	}
+	for width, column in s.widths {
+		if width > 0 {
+			count := calc.column_write(names[0][:], i32(column))
+			output_put(o, fmt.bprintf(line[:], "width %s %i\n", string(names[0][:count]), width))
+		}
+	}
+	formats_write(s, o)
+	walk: calc.Walk
+	for c in cell_next(s, extent(s), &walk) {
+		count := calc.cell_write(names[0][:], c.at)
+		names[0][count] = ' '
+		output_put(o, string(names[0][:count + 1]))
+		text, first := text_of(s, c.source), 0
+		for i in 0 ..< len(text) {
+			if escape := "\\n" if text[i] == '\n' else "\\r" if text[i] == '\r' else "\\\\" if text[i] == '\\' else ""; escape != "" {
+				output_put(o, text[first:i])
+				output_put(o, escape)
+				first = i + 1
+			}
+		}
+		output_put(o, text[first:])
+		output_put(o, "\n")
+	}
+	return output_flush(o)
+}
+
+// Column by column, and cells below each other with the same format together
+@(private="file")
+formats_write :: proc "contextless" (s: ^Sheet, o: ^Output) {
+	first, end := calc.Cell{max(i32), max(i32)}, calc.Cell{} // blank cells can have one too
+	for &c in s.cells.items[:s.cells.count] {
+		if c.row >= 0 && c.format != {} {
+			first = {min(first.column, c.column), min(first.row, c.row)}
+			end = {max(end.column, c.column + 1), max(end.row, c.row + 1)}
+		}
+	}
+	for column in first.column ..< end.column {
+		open, from := Format{}, i32(0)
+		for row in first.row ..= end.row {
+			format := format_of(s, {column, row}) if row < end.row else {}
+			if format == open {
+				continue
+			}
+			if open != {} {
+				line: [128]u8
+				name: [calc.REFERENCE_BYTES]u8
+				range := calc.range_write(&name, {{column, from}, {column, row - 1}})
+				if open.style in STYLES_WITH_PLACES {
+					output_put(o, fmt.bprintf(line[:], "format %s %s %i\n", range, STYLE_NAMES[open.style], open.places))
+				} else {
+					output_put(o, fmt.bprintf(line[:], "format %s %s\n", range, STYLE_NAMES[open.style]))
+				}
+			}
+			open, from = format, row
+		}
+	}
+}
+
+file_read :: proc "contextless" (s: ^Sheet, data: []u8) -> (error: Read_Error, line: int) {
+	clear(s)
+	if !is_sheet(data) {
+		return .Not_Sheet, 1
+	}
+	defer if error != .None {
+		clear_failed(s)
+	}
+	graph_stale(s) // it is made once all are there
+	text := string(data)
+	for at := 0; at < len(text); {
+		first := at
+		for at < len(text) && text[at] != '\n' {
+			if text[at] == 0 {
+				return .Not_Text, line + 1
+			}
+			at += 1
+		}
+		end := at
+		at += 1
+		line += 1
+		if end > first && text[end - 1] == '\r' {
+			end -= 1
+		}
+		if line == 1 || end == first {
+			continue
+		}
+		line_error := line_read(s, text[first:end])
+		if line_error != .None {
+			return line_error, line
+		}
+	}
+	if !graph_make(s) {
+		return .No_Room, line
+	}
+	compute(s, all = true)
+	history_clear(s)
+	return .None, 0
+}
+
+@(private="file")
+word_next :: proc "contextless" (rest: ^string) -> string {
+	end := 0
+	for end < len(rest) && rest[end] != ' ' {
+		end += 1
+	}
+	word := rest[:end]
+	rest^ = rest[min(end + 1, len(rest)):]
+	return word
+}
+
+@(private="file")
+line_read :: proc "contextless" (s: ^Sheet, line: string) -> Read_Error {
+	rest := line
+	first := word_next(&rest)
+	if first == "" {
+		return .Bad_Line
+	}
+	if first[0] >= 'A' && first[0] <= 'Z' {
+		r, ok := calc.reference_read(first)
+		if !ok || r.is_range || r.is_broken || r.count != len(first) || rest == "" {
+			return .Bad_Line
+		}
+		count := 0
+		for i := 0; i < len(rest); i += 1 {
+			c := rest[i]
+			if c == '\\' {
+				if i += 1; i == len(rest) {
+					return .Bad_Line
+				}
+				switch rest[i] {
+				case 'n':  c = '\n'
+				case 'r':  c = '\r'
+				case '\\':
+				case: return .Bad_Line
+				}
+			}
+			if count < len(s.made) {
+				s.made[count] = c
+				count += 1
+			}
+		}
+		return .None if cell_put(s, r.first, string(s.made[:count]), format_of(s, r.first)) else .No_Room
+	}
+	word := word_next(&rest)
+	switch first {
+	case "decimal":
+		s.comma = word == "comma"
+		return .None if s.comma && s.filled == 0 else .Bad_Line
+	case "freeze":
+		column, column_ok := fmt.parse_u64(word)
+		row, row_ok := fmt.parse_u64(word_next(&rest))
+		if !column_ok || !row_ok || column >= calc.COLUMNS_MOST || row >= calc.ROWS_MOST || rest != "" {
+			return .Bad_Line
+		}
+		s.frozen = {i32(column), i32(row)}
+		return .None
+	case "width":
+		name: [2]u8
+		column := -1
+		for i in 0 ..< calc.COLUMNS_MOST {
+			if string(name[:calc.column_write(name[:], i32(i))]) == word {
+				column = i
+			}
+		}
+		width, ok := fmt.parse_u64(rest)
+		if column < 0 || !ok || width < 1 || width > WIDTH_MOST {
+			return .Bad_Line
+		}
+		s.widths[column] = u8(width)
+		return .None
+	case "chart":
+		r, ok := calc.reference_read(rest)
+		if !ok || r.is_broken || r.count != len(rest) || word != "bars" && word != "lines" {
+			return .Bad_Line
+		}
+		s.chart = .Bars if word == "bars" else .Lines
+		s.chart_range = calc.range_make(r.first, r.last)
+		return .None
+	case "format":
+		r, ok := calc.reference_read(word)
+		style := word_next(&rest)
+		if !ok || r.is_broken || r.is_columns || r.count != len(word) {
+			return .Bad_Line
+		}
+		format: Format
+		for name, known in STYLE_NAMES {
+			if name == style {
+				format.style = known
+			}
+		}
+		if format.style == .Auto {
+			return .Bad_Line
+		}
+		if format.style in STYLES_WITH_PLACES {
+			places, places_ok := fmt.parse_u64(rest)
+			if !places_ok || places > calc.PLACES_MOST {
+				return .Bad_Line
+			}
+			format.places = u8(places)
+		} else if rest != "" {
+			return .Bad_Line
+		}
+		range := calc.range_make(r.first, r.last)
+		for row in range.first.row ..= range.last.row {
+			for column in range.first.column ..= range.last.column {
+				if !cell_put(s, {column, row}, source_of(s, {column, row}), format) {
+					return .No_Room
+				}
+			}
+		}
+		return .None
+	}
+	return .Bad_Line
+}
