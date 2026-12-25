@@ -123,8 +123,8 @@ Job :: struct {
 	said:     string,
 }
 
-// Builds these targets, or all of them if there is no name.
-build_targets :: proc(o: Build_Options, only: []string = nil) {
+// Builds these targets, or all of them if there is no name, and meanwhile does `also`, whose jobs have no outputs.
+build_targets :: proc(o: Build_Options, only: []string = nil, also: []Job = nil) {
 	began := time.tick_now()
 	host_check_build()
 	if !os.exists(PUBLIC_FILE) {
@@ -148,6 +148,7 @@ build_targets :: proc(o: Build_Options, only: []string = nil) {
 	if has_kernel {
 		append(&jobs, kernel_job(&s, vet, o.profile))
 	}
+	append(&jobs, ..also)
 	targets_run(&s, jobs[:], o, began)
 }
 
@@ -229,7 +230,12 @@ targets_run :: proc(s: ^Sources, jobs: []Job, o: Build_Options, began: time.Tick
 	// A file that changed after we looked at it is in there or not, and nobody knows. So that one gets no stamp.
 	now: Sources
 	built: [dynamic]string
+	targets := 0
 	for &j in jobs {
+		if len(j.outputs) == 0 {
+			continue
+		}
+		targets += 1
 		if j.stage != .Done || j.was_there {
 			continue
 		}
@@ -246,7 +252,7 @@ targets_run :: proc(s: ^Sources, jobs: []Job, o: Build_Options, began: time.Tick
 	}
 	FEW :: 6 // our choice
 	which := fmt.tprintf(" (%s)", strings.join(built[:], ", ")) if len(built) > 0 && len(built) <= FEW else ""
-	fmt.printfln("Up to date: %d %s, rebuilt %d%s in %.1f s", len(jobs) - len(built), "target" if len(jobs) - len(built) == 1 else "targets", len(built), which, time.duration_seconds(time.tick_since(began)))
+	fmt.printfln("Up to date: %d %s, rebuilt %d%s in %.1f s", targets - len(built), "target" if targets - len(built) == 1 else "targets", len(built), which, time.duration_seconds(time.tick_since(began)))
 }
 
 job_digest :: proc(s: ^Sources, j: Job, tools: string) -> Digest {
@@ -458,10 +464,10 @@ app_build :: proc(args: []string) {
 }
 
 // Builds the whole system, and packs it.
-system_build :: proc(o: Build_Options, signs: bool) {
+system_build :: proc(o: Build_Options, signs: bool, also: []Job = nil) {
 	key_path := KEY_FILE if signs else BUILD_KEY_FILE
 	key := key_open(key_path)
-	build_targets(o)
+	build_targets(o, also = also)
 	build_image(&key, key_path, o)
 }
 

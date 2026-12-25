@@ -5,6 +5,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:net"
 import "core:os"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
@@ -37,19 +38,24 @@ check :: proc(args: []string) {
 		folder := fmt.tprintf("userspace/programs/%s", name)
 		append(&jobs, check_job(name, {folder}, FLAGS, {vet}, away_flags(&s, folder, o)))
 	}
-	append(&jobs,
-		check_job(KERNEL, {"kernel"}, FLAGS, {vet}),
+	append(&jobs, check_job(KERNEL, {"kernel"}, FLAGS, {vet}))
+	append(&jobs, ..host_checks())
+	if !jobs_run(&s, jobs[:], o) {
+		jobs_fail(jobs[:])
+	}
+	fmt.printfln("Checked %d targets in %.1f s", len(jobs), time.duration_seconds(time.tick_since(began)))
+}
+
+// What a build of the system does not look at.
+host_checks :: proc() -> []Job {
+	return slice.clone([]Job{
 		check_job("tests", {"tests", "-no-entry-point"}, TEST_FLAGS),
 		check_job("conform-web", {"meta/conform_web"}, TEST_FLAGS),
 		check_job("conform-js on Windows", {"meta/conform_js", "-target:windows_amd64"}, TEST_FLAGS),
 		check_job("conform-js on Linux", {"meta/conform_js", "-target:linux_amd64"}, TEST_FLAGS),
 		check_job("meta on Windows", {"meta", "-target:windows_amd64"}, META_FLAGS),
 		check_job("meta on Linux", {"meta", "-target:linux_amd64"}, META_FLAGS),
-	)
-	if !jobs_run(&s, jobs[:], o) {
-		jobs_fail(jobs[:])
-	}
-	fmt.printfln("Checked %d targets in %.1f s", len(jobs), time.duration_seconds(time.tick_since(began)))
+	})
 }
 
 check_job :: proc(name: string, flags: ..[]string) -> Job {
@@ -79,10 +85,8 @@ test :: proc(args: []string) {
 	if len(rest) > 1 || len(rest) == 1 && strings.has_prefix(rest[0], "-") {
 		fail("test takes a part of a name, or --vm\n%s", USAGE)
 	}
-	// One thread: the libraries make their tables when they are first used, as each program of the system has only one.
 	command: [dynamic]string
-	append(&command, "odin", "test", "tests", "-out:build/tests.exe", "-define:ODIN_TEST_FANCY=false", "-define:ODIN_TEST_THREADS=1", "-define:ODIN_TEST_LOG_LEVEL=warning")
-	append(&command, ..TEST_FLAGS)
+	append(&command, ..test_command())
 	if len(rest) == 1 {
 		names := tests_named(rest[0])
 		if len(names) == 0 {
@@ -95,6 +99,13 @@ test :: proc(args: []string) {
 		fail("the tests failed")
 	}
 	fmt.printfln("All good in %.1f s", time.duration_seconds(time.tick_since(began)))
+}
+
+// One thread: the libraries make their tables when they are first used, as each program of the system has only one.
+test_command :: proc() -> []string {
+	return concat({
+		"odin", "test", "tests", "-out:build/tests.exe", "-define:ODIN_TEST_FANCY=false", "-define:ODIN_TEST_THREADS=1", "-define:ODIN_TEST_LOG_LEVEL=warning",
+	}, TEST_FLAGS)
 }
 
 // The tests with that in their name, or in the name of their file, as core:testing wants them.

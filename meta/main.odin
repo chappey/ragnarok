@@ -43,6 +43,8 @@ USAGE :: `Commands:
              path of such a file, wherever it is, or a part of the name of one of ours; meta/scenario.odin says what
              can stand in one. --times starts that many machines, which share the scenarios out. --rpc is the port of
              the first, and the others have those behind it
+  ready      all that a commit needs: check, test, build, start four machines at once with the scenarios, and run the
+             suites of conform whose subject is another one than on master, if they are there
   conform web [<part of a path>] [--failures] [--update]
              run web-platform-tests, which are not in the repository, against the pages of 'browse', and say what got
              worse; with a part of a path only those. --failures lists all that do not pass, and --update keeps what
@@ -163,6 +165,8 @@ main :: proc() {
 		check(rest)
 	case "test":
 		test(rest)
+	case "ready":
+		ready(rest)
 	case "conform":
 		switch argument {
 		case "web": conform_web(rest[1:])
