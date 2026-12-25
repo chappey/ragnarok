@@ -28,11 +28,13 @@ two. There are no variables, conditions or loops on purpose: what needs them is 
   wait log <text>             until the kernel has said that, since the start
   wait volume <path>          until there is one that begins so, such as 2:/, and volume_gone until there is none
   wait still [<ms>]           until no window has drawn for that long, or 300 ms
+  wait written <disk> <size>  so much, such as 64K, went to that disk since the last `begin`. It goes on meanwhile, for a cut or
+                              unplug in the middle of it, which a time cannot be sure of on a computer that is busy
   picture <name>              save the screen as build/<name>.png, to look at
   restart                     the machine, with the same disks
   begin <line>                as run, but the next step does not wait for it if it is one of those below. Any other one
                               waits, and it may have failed: `says` has what it put out, and what it complained of
-  cut [<ms>]                  the power, after so long, and start again. What was written to a disk is there
+  cut [<ms>]                  the power, after so long at least, and start again. What was written to a disk is there
   unplug <disk> [<ms>]        one that --disk has made, after so long
   plug <disk>                 the same one again
   change <disk> <name> <text> while it is out, as another computer would: it has only that file on its first volume then
@@ -157,11 +159,17 @@ step_check :: proc(s: Step, m: Machine_Options) -> string {
 		switch what {
 		case "window", "gone", "ended", "log", "volume", "volume_gone":
 			return "it needs something to wait for" if text == "" else ""
+		case "written":
+			if len(words) != 3 || disk_named(m, words[1]) == nil {
+				return "it needs a disk that is at the top, and a size"
+			}
+			size_read(words[2])
+			return ""
 		case "still":
 			_, good := strconv.parse_uint(text, 10)
 			return "" if good || text == "" else "that is not a number of milliseconds"
 		}
-		return "it waits for window, gone, ended, log, volume, volume_gone or still"
+		return "it waits for window, gone, ended, log, volume, volume_gone, written or still"
 	}
 	return "there is no such step; meta/scenario.odin has all of them"
 }
@@ -234,6 +242,10 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 		}
 		if s.verb == "begin" {
 			begun_end(m, path, s)
+			for &d in m.options.disks {
+				d.written, _ = disk_written(m.options.control, d)
+			}
+			m.midway = false
 			m.begun = rpc_begin(&m.wire, "call", params)
 			return
 		}
@@ -280,6 +292,24 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 		stop(m, path, s, "no window has the keys")
 	case "wait":
 		what, _, text := strings.partition(s.rest, " ")
+		if what == "written" {
+			d := disk_named(m.options, words[1])
+			p := patience_begin(m, STEP_LIMIT)
+			for {
+				now, wrong := disk_written(m.options.control, d^)
+				if wrong != "" {
+					stop(m, path, s, wrong)
+				}
+				if now - d.written >= int(size_read(words[2])) {
+					m.midway = m.begun != ""
+					return
+				}
+				if end := patience_end(m, &p); end != "" {
+					stop(m, path, s, fmt.tprintf("it is %d bytes; %s", now - d.written, end))
+				}
+				time.sleep(5 * time.Millisecond)
+			}
+		}
 		if what == "still" {
 			ms := strconv.parse_int(text, 10) or_else 300
 			wait(m, path, s, fmt.tprintf(`{{"still_ms":%d,"timeout_ms":%d}}`, ms, ASK_MS + ms))
@@ -296,6 +326,9 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 		machine_restart(m)
 	case "cut":
 		after(words)
+		if m.midway && rpc_is_there(&m.wire, m.begun) {
+			stop(m, path, s, "what was begun had come to its end already, so there is nothing to cut")
+		}
 		machine_cut(m)
 	case "unplug":
 		after(words[1:])

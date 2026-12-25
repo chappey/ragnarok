@@ -44,6 +44,7 @@ Disk_Options :: struct {
 	free:    int, // bytes that are left on each of ours, or -1: nothing is on it
 	rate:    int, // bytes in a second, or 0 for as many as go
 	nvme:    bool, // or USB, which can be pulled out
+	written: int, // bytes, when a scenario last began something
 	warns:   u64, // the bits of Critical Warning that one on NVMe tells of. NVMe Base 2.4, 5.2.13.1.3
 }
 
@@ -410,6 +411,24 @@ control_give :: proc(order: [2]string) -> (answer: json.Value, why: string) {
 		}
 	}
 }
+// How many bytes the machine has written to a disk that --disk has made, since it is there.
+// https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#command-QMP-block-core.query-blockstats
+disk_written :: proc(port: int, d: Disk_Options) -> (bytes: int, why: string) {
+	answer: json.Value
+	if answer, why = control_ask(port, {"query-blockstats", "{}"}); why != "" {
+		return
+	}
+	for value in answer.(json.Array) or_else nil {
+		device := value.(json.Object) or_else nil
+		path, _ := device["qdev"].(json.String)
+		if path == d.name || strings.contains(path, fmt.tprintf("/%s/", d.name)) {
+			stats := device["stats"].(json.Object) or_else nil
+			return json_int(stats["wr_bytes"]), ""
+		}
+	}
+	return 0, "there is no such disk now"
+}
+
 disk_unplug :: proc(port: int, d: Disk_Options) -> string {
 	if why := control(port, {"device_del", fmt.tprintf(`{{"id":"%s"}}`, d.name)}); why != "" {
 		return why

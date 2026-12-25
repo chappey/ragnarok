@@ -145,6 +145,7 @@ Machine :: struct {
 	wire:    Wire,
 	options: Machine_Options,
 	begun:   string, // the request that nobody has waited for yet, or ""
+	midway:  bool, // a scenario has seen that it is under way, and counts on that
 	output:  string, // of the last line of tools
 	starts:  int,
 	began:   time.Tick,

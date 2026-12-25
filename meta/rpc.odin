@@ -263,6 +263,13 @@ rpc_end :: proc(wire: ^Wire, id: string, limit: time.Duration) -> (result: strin
 	return
 }
 
+// Whether the response has come by now. It takes it, so rpc_end finds none.
+rpc_is_there :: proc(wire: ^Wire, id: string) -> bool {
+	rpc_wait(wire^, time.Millisecond)
+	_, in_time := rpc_receive(wire, id)
+	return in_time
+}
+
 // The params as one line, which is what ends a request. A line break between two values means nothing and is
 // left out. In a string it has to be written as \n, as RFC 8259, 7 has it for all control characters.
 params_line :: proc(params: string) -> string {
