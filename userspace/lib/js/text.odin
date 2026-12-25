@@ -43,7 +43,7 @@ STRING_METHODS := [?]Method {
 }
 
 @(private="file", rodata)
-STRING_STATICS := [?]Method{{"fromCharCode", string_from_char_code, 1}, {"fromCodePoint", string_from_code_point, 1}}
+STRING_STATICS := [?]Method{{"fromCharCode", string_from_char_code, 1}, {"fromCodePoint", string_from_code_point, 1}, {"raw", string_raw, 1}}
 
 @(private="file", rodata)
 REGEXP_METHODS := [?]Method{{"exec", regexp_exec, 1}, {"test", regexp_test, 1}, {"toString", regexp_to_string, 0}}
@@ -131,6 +131,28 @@ string_from_code_point :: proc "contextless" (vm: ^VM, this: Value, args: []Valu
 			return UNDEFINED, throw_range(vm, "Invalid code point")
 		}
 		put_rune(&b, rune(f))
+	}
+	return builder_done(&b)
+}
+
+// https://262.ecma-international.org/11.0/#sec-string.raw
+@(private="file")
+string_raw :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	cooked := to_object(vm, arg(args, 0)) or_return
+	keep(vm, object_value(cooked))
+	raw := to_object(vm, get_name(vm, object_value(cooked), .Raw) or_return) or_return
+	keep(vm, object_value(raw))
+	length := length_of(vm, object_value(raw)) or_return
+	b := builder(vm)
+	mark := vm.temps_count
+	for i in 0 ..< length {
+		vm.temps_count = mark
+		burn(vm, 1) or_return
+		item := get_index(vm, object_value(raw), i) or_return
+		put_string(&b, to_string(vm, item) or_return)
+		if i + 1 < length && i + 1 < len(args) {
+			put_string(&b, to_string(vm, args[i + 1]) or_return)
+		}
 	}
 	return builder_done(&b)
 }

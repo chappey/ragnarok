@@ -481,6 +481,7 @@ js_tagged_templates :: proc(t: ^testing.T) { // 12.3.11
 	is(t, "function f(s) { return s } var g = () => f`a${1}`; [g() === g(), f`a` === f`a`, Object.isFrozen(g()), Object.isFrozen(g().raw), 'raw' in Object.keys(g())].join()", "true,false,true,true,false")
 	is(t, "((s) => s[0] + s.raw[0] + s[1])`\\u{zz \\xg \\08 \\u${1}\\u0041`", "undefined\\u{zz \\xg \\08 \\uA")
 	is(t, "function F() { this.a = 1 } var tag = () => F; new tag`x`().a + (s => s.raw[0])`\\n`", "1\\n")
+	is(t, "String.raw`\\n${7}\\u{`+ String.raw({raw: 'abc'}, 1, 2, 3)", "\\n7\\u{a1b2c")
 	throws(t, "`\\u{zz`", "SyntaxError")
 	throws(t, "a?.b`c`", "SyntaxError")
 	throws(t, "'use strict'; (s => { s[0] = 1 })`a`", "TypeError")
