@@ -202,8 +202,18 @@ g_first_bookmarks := [4][2]string {
 	{LOCAL, "Welcome to Ragnarök (works offline)"},
 }
 
+// Also before each change, as another window can have written the file since.
 @(private = "file")
 bookmarks_load :: proc "contextless" () {
+	text, error := file_text(g_bookmarks_file)
+	g_bookmarks_unread = error != .None
+	if g_bookmarks_unread {
+		note_set("The bookmarks cannot be read: ", ipc.fs_error_text(error))
+		if g_bookmark_count > 0 {
+			return // those from before are better than none
+		}
+	}
+	g_bookmark_count = 0
 	is_empty := false // because the user has removed all. A file that says nothing, or none at all, does not mean that
 	defer if g_bookmark_count == 0 && !is_empty {
 		for first in g_first_bookmarks {
@@ -213,11 +223,6 @@ bookmarks_load :: proc "contextless" () {
 				g_bookmark_count += 1
 			}
 		}
-	}
-	text, error := file_text(g_bookmarks_file)
-	if error != .None {
-		g_bookmarks_unread = true
-		note_set("The bookmarks cannot be read: ", ipc.fs_error_text(error))
 	}
 	g_left = {into = g_left_text[:]}
 	is_left := false // the one that the next title is for
@@ -287,6 +292,11 @@ bookmark_flip :: proc "contextless" () {
 		note_set("Only a page on the web can be a bookmark")
 		return
 	}
+	bookmarks_load()
+	if _, there := bookmark_find(here); there { // since then, by another window
+		note_set("Bookmark added")
+		return
+	}
 	if g_bookmark_count == BOOKMARKS_MOST {
 		note_set("There is no room for more bookmarks")
 		return
@@ -315,10 +325,12 @@ bookmark_remove :: proc "contextless" (number: int) {
 		note_set("Bookmarks need browse to be opened with Super+R")
 		return
 	}
-	for at in number ..< g_bookmark_count - 1 {
-		g_bookmarks[at] = g_bookmarks[at + 1]
+	address := g_bookmarks[number].address
+	bookmarks_load()
+	if at, there := bookmark_find(address_text(&address)); there { // or another window was faster
+		copy(g_bookmarks[at:g_bookmark_count], g_bookmarks[at + 1:g_bookmark_count])
+		g_bookmark_count -= 1
 	}
-	g_bookmark_count -= 1
 	bookmarks_save("Bookmark removed")
 }
 
