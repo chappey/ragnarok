@@ -222,8 +222,23 @@ host_byte :: proc "contextless" (deadline_us: u64 = 0) -> (c: u8, ok: bool) {
 	return g_host.received_data.bytes[g_read % ipc.HOST_BYTES], true
 }
 
-host_byte_take :: proc "contextless" () {
-	g_read += 1
+// As many as there are in one run up to the end of a line, once the first of them is there. They are only taken by
+// host_take.
+host_run :: proc "contextless" () -> []u8 {
+	host_byte()
+	at := int(g_read % ipc.HOST_BYTES)
+	there := int(intrinsics.atomic_load(&g_host.received.count) - g_read)
+	run := g_host.received_data.bytes[at:][:min(there, ipc.HOST_BYTES - at, TOLD_BYTES - at % TOLD_BYTES)]
+	for c, i in run {
+		if c == '\n' {
+			return run[:i + 1]
+		}
+	}
+	return run
+}
+
+host_take :: proc "contextless" (count: int) {
+	g_read += u64(count)
 	if at := g_read; at % TOLD_BYTES == 0 || at == intrinsics.atomic_load(&g_host.received.count) {
 		intrinsics.atomic_store(&g_host.received_read.count, at)
 		sys.event_raise(g_host_peer)
@@ -241,8 +256,15 @@ frame_read :: proc "contextless" () -> []u8 {
 				count = 0
 			}
 		} else {
-			c, _ = host_byte()
-			host_byte_take()
+			run := host_run()
+			if n := len(run) - int(run[len(run) - 1] == '\n'); n > 0 { // most of a large request
+				copy(g_frame[min(count, len(g_frame)):], run[:n])
+				count += n
+				host_take(n)
+				continue
+			}
+			c = '\n'
+			host_take(1)
 		}
 		if c != '\n' {
 			if count < len(g_frame) {
@@ -281,7 +303,7 @@ host_put :: proc "contextless" (bytes: []u8) {
 				g_lost = true
 				return
 			}
-			host_byte_take()
+			host_take(1)
 			g_unpaid = 0
 		}
 		room := ipc.HOST_BYTES - int(g_sent - intrinsics.atomic_load(&g_host.sent_read.count))
