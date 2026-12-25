@@ -21,14 +21,10 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 - annexB/built-ins/String/prototype/split/
 - annexB/built-ins/TypedArrayConstructors/from/
 - annexB/language/expressions/
-- annexB/language/expressions/template-literal/
-	legacy-octal-escape-sequence-non-strict.js
-+ annexB/language/global-code/
-	script-decl-lex-collision.js
++ annexB/language/expressions/assignmenttargettype/
++ annexB/language/expressions/template-literal/
 - annexB/language/statements/
 + annexB/language/statements/for-in/
-	bare-initializer.js
-	nonstrict-initializer.js
 + annexB/language/statements/labeled/
 + annexB/language/statements/try/
 - built-ins/AbstractModuleSource/
@@ -521,69 +517,11 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	asyncHelpers-asyncTest-without-async-flag-module.js
 	asyncHelpers-throwsAsync-same-realm.js
 - intl402/
-- language/block-scope/syntax/redeclaration/
-	async-function-name-redeclaration-attempt-with-class.js
-	async-function-name-redeclaration-attempt-with-const.js
-	async-function-name-redeclaration-attempt-with-let.js
-	async-generator-name-redeclaration-attempt-with-class.js
-	async-generator-name-redeclaration-attempt-with-const.js
-	async-generator-name-redeclaration-attempt-with-let.js
-	class-name-redeclaration-attempt-with-async-function.js
-	class-name-redeclaration-attempt-with-async-generator.js
-	class-name-redeclaration-attempt-with-class.js
-	class-name-redeclaration-attempt-with-const.js
-	class-name-redeclaration-attempt-with-function.js
-	class-name-redeclaration-attempt-with-generator.js
-	class-name-redeclaration-attempt-with-let.js
-	const-name-redeclaration-attempt-with-async-function.js
-	const-name-redeclaration-attempt-with-async-generator.js
-	const-name-redeclaration-attempt-with-class.js
-	const-name-redeclaration-attempt-with-const.js
-	const-name-redeclaration-attempt-with-function.js
-	const-name-redeclaration-attempt-with-generator.js
-	const-name-redeclaration-attempt-with-let.js
-	fn-scope-var-name-redeclaration-attempt-with-var.js
-	function-name-redeclaration-attempt-with-class.js
-	function-name-redeclaration-attempt-with-const.js
-	function-name-redeclaration-attempt-with-let.js
-	generator-name-redeclaration-attempt-with-class.js
-	generator-name-redeclaration-attempt-with-const.js
-	generator-name-redeclaration-attempt-with-let.js
-	inner-block-var-name-redeclaration-attempt-with-var.js
-	let-name-redeclaration-attempt-with-async-function.js
-	let-name-redeclaration-attempt-with-async-generator.js
-	let-name-redeclaration-attempt-with-class.js
-	let-name-redeclaration-attempt-with-const.js
-	let-name-redeclaration-attempt-with-function.js
-	let-name-redeclaration-attempt-with-generator.js
-	let-name-redeclaration-attempt-with-let.js
-	var-name-redeclaration-attempt-with-var.js
 + language/comments/hashbang/
 	module.js
-+ language/computed-property-names/class/static/
-	method-number-order.js
-	method-string-order.js
-	method-symbol-order.js
-+ language/directive-prologue/
-	10.1.1-11-s.js
-	10.1.1-14-s.js
-	10.1.1-2gs.js
-	10.1.1-30-s.js
-	10.1.1-5-s.js
-	10.1.1-5gs.js
-	10.1.1-8-s.js
-	10.1.1-8gs.js
-	func-decl-inside-func-decl-parse.js
-	func-decl-no-semi-parse.js
-	func-decl-parse.js
-	func-expr-inside-func-decl-parse.js
-	func-expr-no-semi-parse.js
-	func-expr-parse.js
 + language/eval-code/direct/
 	export.js
 	import.js
-	strict-caller-function-context.js
-	strict-caller-global.js
 + language/eval-code/indirect/
 	export.js
 	import.js
@@ -591,30 +529,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 - language/export/
 + language/expressions/
 	tco-pos.js
-+ language/expressions/arrow-function/dstr/
-	syntax-error-ident-ref-implements-escaped.js
-	syntax-error-ident-ref-interface-escaped.js
-	syntax-error-ident-ref-package-escaped.js
-	syntax-error-ident-ref-private-escaped.js
-	syntax-error-ident-ref-protected-escaped.js
-	syntax-error-ident-ref-public-escaped.js
-	syntax-error-ident-ref-static-escaped.js
-+ language/expressions/arrow-function/syntax/early-errors/
-	arrowparameters-bindingidentifier-identifier-strict-futurereservedword.js
-+ language/expressions/assignment/
-	fn-name-lhs-cover.js
-	target-super-computed-reference-null.js
-	target-super-identifier-reference-null.js
-+ language/expressions/assignment/dstr/
-	array-rest-before-elision.js
-	obj-rest-before-comma-invalid.js
-	syntax-error-ident-ref-implements-escaped.js
-	syntax-error-ident-ref-interface-escaped.js
-	syntax-error-ident-ref-package-escaped.js
-	syntax-error-ident-ref-private-escaped.js
-	syntax-error-ident-ref-protected-escaped.js
-	syntax-error-ident-ref-public-escaped.js
-	syntax-error-ident-ref-static-escaped.js
 + language/expressions/assignmenttargettype/
 	direct-importcall-defer.js
 	direct-importcall-source.js
@@ -626,7 +540,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	eval-body-proto-realm.js
 + language/expressions/call/
 	eval-realm-indirect.js
-	eval-strictness-inherit-strict.js
 	tco-call-args.js
 	tco-member-args.js
 	tco-non-eval-function-dynamic.js
@@ -636,13 +549,10 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + language/expressions/class/
 	class-name-ident-await-escaped-module.js
 	class-name-ident-await-module.js
-	class-name-ident-static-escaped.js
-	class-name-ident-static.js
 	cpn-class-expr-accessors-computed-property-name-from-await-expression.js
 	cpn-class-expr-computed-property-name-from-await-expression.js
 	cpn-class-expr-fields-computed-property-name-from-await-expression.js
 	cpn-class-expr-fields-methods-computed-property-name-from-await-expression.js
-	getter-param-dflt.js
 	private-getter-brand-check-multiple-evaluations-of-class-realm-function-ctor.js
 	private-getter-brand-check-multiple-evaluations-of-class-realm.js
 	private-method-brand-check-multiple-evaluations-of-class-realm-function-ctor.js
@@ -657,11 +567,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + language/expressions/class/elements/
 	class-name-static-initializer-default-export.js
 	field-definition-accessor-no-line-terminator.js
-+ language/expressions/class/elements/syntax/early-errors/
-	grammar-field-identifier-invalid-zwj-error.js
-	grammar-field-identifier-invalid-zwnj-error.js
-	grammar-privatename-identifier-invalid-zwj-error.js
-	grammar-privatename-identifier-invalid-zwnj-error.js
 + language/expressions/class/elements/syntax/valid/
 	grammar-field-accessor.js
 + language/expressions/coalesce/
@@ -672,11 +577,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + language/expressions/conditional/
 	tco-cond.js
 	tco-pos.js
-+ language/expressions/delete/
-	super-property-method.js
-	super-property-null-base.js
-	super-property-topropertykey.js
-	super-property.js
 - language/expressions/dynamic-import/
 + language/expressions/generators/
 	eval-body-proto-realm.js
@@ -685,121 +585,24 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	tco-right.js
 + language/expressions/logical-or/
 	tco-right.js
-+ language/expressions/new.target/
-	escaped-new.js
 + language/expressions/new/
 	non-ctor-err-realm.js
 + language/expressions/object/
-	__proto__-duplicate.js
-	__proto__-fn-name.js
-	computed-property-name-topropertykey-before-value-evaluation.js
 	cpn-obj-lit-computed-property-name-from-await-expression.js
-	fn-name-arrow.js
-	fn-name-class.js
-	fn-name-cover.js
-	fn-name-fn.js
-	fn-name-gen.js
-	getter-body-strict-inside.js
-	getter-body-strict-outside.js
-	getter-param-dflt.js
-	identifier-shorthand-implements-invalid-strict-mode.js
-	identifier-shorthand-interface-invalid-strict-mode.js
-	identifier-shorthand-package-invalid-strict-mode.js
-	identifier-shorthand-private-invalid-strict-mode.js
-	identifier-shorthand-protected-invalid-strict-mode.js
-	identifier-shorthand-public-invalid-strict-mode.js
-	identifier-shorthand-static-invalid-strict-mode.js
-	setter-body-strict-inside.js
-	setter-body-strict-outside.js
 + language/expressions/super/
-	call-proto-not-ctor.js
-	prop-dot-cls-null-proto.js
-	prop-dot-obj-null-proto.js
-	prop-dot-obj-ref-non-strict.js
-	prop-expr-cls-null-proto.js
-	prop-expr-getsuperbase-before-topropertykey-getvalue.js
-	prop-expr-getsuperbase-before-topropertykey-putvalue-compound-assign.js
-	prop-expr-getsuperbase-before-topropertykey-putvalue-increment.js
-	prop-expr-getsuperbase-before-topropertykey-putvalue.js
-	prop-expr-obj-null-proto.js
-	prop-expr-obj-ref-non-strict.js
 	realm.js
 + language/expressions/tagged-template/
 	cache-realm.js
 	tco-call.js
 	tco-member.js
-+ language/future-reserved-words/
-	implements-strict-escaped.js
-	implements-strict.js
-	interface-strict-escaped.js
-	interface-strict.js
-	package-strict-escaped.js
-	package-strict.js
-	private-strict-escaped.js
-	private-strict.js
-	protected-strict-escaped.js
-	protected-strict.js
-	public-strict-escaped.js
-	public-strict.js
-	static-strict-escaped.js
-	static-strict.js
-+ language/global-code/
-	script-decl-func-err-non-configurable.js
-	script-decl-func-err-non-extensible.js
-	script-decl-lex-lex.js
-	script-decl-lex-restricted-global.js
-	script-decl-lex-var.js
-	script-decl-var-collision.js
-	script-decl-var-err.js
 + language/identifier-resolution/
 	assign-to-global-undefined.js
-+ language/identifiers/
-	start-zwj-escaped.js
-	start-zwnj-escaped.js
-	vertical-tilde-continue-escaped.js
-	vertical-tilde-continue.js
-	vertical-tilde-start-escaped.js
-	vertical-tilde-start.js
 - language/import/
-+ language/line-terminators/
-	S7.3_A6_T3.js
-	S7.3_A6_T4.js
-- language/literals/boolean/
-	S7.8.2_A1_T1.js
-	S7.8.2_A1_T2.js
-+ language/literals/null/
-	null-with-unicode.js
-+ language/literals/numeric/numeric-separators/
-	numeric-separator-literal-bil-bd-nsl-bd-err.js
-	numeric-separator-literal-dil-dot-dds-nsl-ep-dd-err.js
-	numeric-separator-literal-dot-dds-nsl-ep-err.js
-	numeric-separator-literal-lol-00-err.js
-	numeric-separator-literal-lol-01-err.js
-	numeric-separator-literal-lol-07-err.js
-	numeric-separator-literal-nonoctal-08-err.js
-	numeric-separator-literal-nonoctal-09-err.js
 + language/literals/regexp/
 	S7.8.5_A1.1_T2.js
 	S7.8.5_A1.4_T2.js
 	S7.8.5_A2.1_T2.js
 	S7.8.5_A2.4_T2.js
-+ language/literals/string/
-	S7.8.4_A4.3_T1.js
-	S7.8.4_A4.3_T2.js
-	legacy-non-octal-escape-sequence-1-strict-explicit-pragma.js
-	legacy-non-octal-escape-sequence-2-strict-explicit-pragma.js
-	legacy-non-octal-escape-sequence-3-strict-explicit-pragma.js
-	legacy-non-octal-escape-sequence-4-strict-explicit-pragma.js
-	legacy-non-octal-escape-sequence-5-strict-explicit-pragma.js
-	legacy-non-octal-escape-sequence-6-strict-explicit-pragma.js
-	legacy-non-octal-escape-sequence-7-strict-explicit-pragma.js
-	legacy-non-octal-escape-sequence-8-strict-explicit-pragma.js
-	legacy-non-octal-escape-sequence-8-strict.js
-	legacy-non-octal-escape-sequence-9-strict-explicit-pragma.js
-	legacy-non-octal-escape-sequence-9-strict.js
-	legacy-non-octal-escape-sequence-strict.js
-	legacy-octal-escape-sequence-prologue-strict.js
-	legacy-octal-escape-sequence-strict.js
 - language/module-code/
 + language/reserved-words/
 	await-module.js
@@ -810,215 +613,61 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + language/statements/class/
 	class-name-ident-await-escaped-module.js
 	class-name-ident-await-module.js
-	class-name-ident-static-escaped.js
-	class-name-ident-static.js
 	cpn-class-decl-accessors-computed-property-name-from-await-expression.js
 	cpn-class-decl-computed-property-name-from-await-expression.js
 	cpn-class-decl-fields-computed-property-name-from-await-expression.js
 	cpn-class-decl-fields-methods-computed-property-name-from-await-expression.js
-	getter-param-dflt.js
-	static-init-invalid-label-dup.js
 - language/statements/class/decorator/syntax/
-+ language/statements/class/definition/
-	fn-length-static-precedence-order.js
-	fn-name-static-precedence-order.js
 + language/statements/class/elements/
 	field-definition-accessor-no-line-terminator.js
-	private-class-field-on-nonextensible-objects.js
-+ language/statements/class/elements/syntax/early-errors/
-	grammar-field-identifier-invalid-zwj-error.js
-	grammar-field-identifier-invalid-zwnj-error.js
-	grammar-privatename-identifier-invalid-zwj-error.js
-	grammar-privatename-identifier-invalid-zwnj-error.js
 + language/statements/class/elements/syntax/valid/
 	grammar-field-accessor.js
-+ language/statements/class/subclass/
-	default-constructor-spread-override.js
-	derived-class-return-override-catch-super-arrow.js
-	derived-class-return-override-catch-super.js
-	derived-class-return-override-catch.js
-	private-class-field-on-nonextensible-return-override.js
-- language/statements/class/syntax/early-errors/
-	class-definition-evaluation-block-duplicate-binding.js
-+ language/statements/const/
-	redeclaration-error-from-within-strict-mode-function-const.js
-+ language/statements/const/syntax/
-	const-declaring-let-split-across-two-lines.js
-	with-initializer-label-statement.js
 + language/statements/do-while/
-	cptn-abrupt-empty.js
-	cptn-normal.js
 	tco-body.js
 + language/statements/for-await-of/
 	head-await-using-init.js
 	head-using-init.js
-+ language/statements/for-in/
-	cptn-decl-abrupt-empty.js
-	cptn-decl-itr.js
-	cptn-decl-skip-itr.js
-	cptn-decl-zero-itr.js
-	cptn-expr-abrupt-empty.js
-	cptn-expr-itr.js
-	cptn-expr-skip-itr.js
-	cptn-expr-zero-itr.js
-	head-const-bound-names-in-stmt.js
-	head-const-bound-names-let.js
-	head-let-bound-names-in-stmt.js
-	head-let-bound-names-let.js
-	head-lhs-let.js
-	identifier-let-allowed-as-lefthandside-expression-not-strict.js
-+ language/statements/for-in/dstr/
-	array-rest-before-elision.js
-	obj-rest-before-comma-invalid.js
 + language/statements/for-of/
-	cptn-decl-abrupt-empty.js
-	cptn-decl-itr.js
-	cptn-decl-no-itr.js
-	cptn-expr-abrupt-empty.js
-	cptn-expr-itr.js
-	cptn-expr-no-itr.js
 	head-await-using-bound-names-fordecl-tdz.js
 	head-await-using-bound-names-in-stmt.js
 	head-await-using-bound-names-let.js
 	head-await-using-fresh-binding-per-iteration.js
 	head-await-using-init.js
-	head-const-bound-names-in-stmt.js
-	head-const-bound-names-let.js
-	head-let-bound-names-in-stmt.js
-	head-let-bound-names-let.js
 	head-using-bound-names-fordecl-tdz.js
 	head-using-bound-names-in-stmt.js
 	head-using-bound-names-let.js
 	head-using-escaped.js
 	head-using-fresh-binding-per-iteration.js
 	head-using-init.js
-+ language/statements/for-of/dstr/
-	array-rest-before-elision.js
-	obj-rest-before-comma-invalid.js
 + language/statements/for/
-	cptn-decl-expr-iter.js
-	cptn-decl-expr-no-iter.js
-	cptn-expr-expr-iter.js
-	cptn-expr-expr-no-iter.js
-	head-const-bound-names-in-stmt.js
-	head-init-expr-check-empty-inc-empty-completion.js
-	head-init-var-check-empty-inc-empty-completion.js
-	head-let-bound-names-in-stmt.js
-	head-lhs-let.js
 	head-using-escaped.js
-	scope-body-lex-open.js
 	tco-const-body.js
 	tco-let-body.js
 	tco-lhs-body.js
 	tco-var-body.js
 + language/statements/if/
-	cptn-else-false-abrupt-empty.js
-	cptn-else-false-nrml.js
-	cptn-else-true-abrupt-empty.js
-	cptn-else-true-nrml.js
-	cptn-no-else-false.js
-	cptn-no-else-true-abrupt-empty.js
-	cptn-no-else-true-nrml.js
 	tco-else-body.js
 	tco-if-body.js
 + language/statements/labeled/
-	decl-cls.js
-	decl-const.js
-	decl-fun-strict.js
-	decl-let.js
-	let-array-with-newline.js
-	let-block-with-newline.js
 	tco.js
 	value-await-module-escaped.js
 	value-await-module.js
-+ language/statements/let/
-	redeclaration-error-from-within-strict-mode-function.js
-+ language/statements/let/syntax/
-	escaped-let.js
-	identifier-let-disallowed-as-boundname.js
-	let-let-declaration-split-across-two-lines.js
-	let-let-declaration-with-initializer-split-across-two-lines.js
-	with-initialisers-in-statement-positions-label-statement.js
-	without-initialisers-in-statement-positions-label-statement.js
 + language/statements/return/
 	tco.js
 + language/statements/switch/
-	cptn-a-abrupt-empty.js
-	cptn-abrupt-empty.js
-	cptn-b-abrupt-empty.js
-	cptn-b-final.js
-	cptn-dflt-abrupt-empty.js
-	cptn-dflt-b-abrupt-empty.js
-	cptn-dflt-b-final.js
-	cptn-dflt-final.js
-	cptn-no-dflt-match-abrupt-empty.js
-	cptn-no-dflt-match-final.js
-	cptn-no-dflt-no-match.js
 	tco-case-body-dflt.js
 	tco-case-body.js
 	tco-dftl-body.js
-+ language/statements/switch/syntax/redeclaration/
-	async-function-name-redeclaration-attempt-with-async-function.js
-	async-function-name-redeclaration-attempt-with-async-generator.js
-	async-function-name-redeclaration-attempt-with-function.js
-	async-function-name-redeclaration-attempt-with-generator.js
-	async-function-name-redeclaration-attempt-with-var.js
-	async-generator-name-redeclaration-attempt-with-async-function.js
-	async-generator-name-redeclaration-attempt-with-async-generator.js
-	async-generator-name-redeclaration-attempt-with-function.js
-	async-generator-name-redeclaration-attempt-with-generator.js
-	async-generator-name-redeclaration-attempt-with-var.js
-	class-name-redeclaration-attempt-with-var.js
-	const-name-redeclaration-attempt-with-var.js
-	function-name-redeclaration-attempt-with-async-function.js
-	function-name-redeclaration-attempt-with-async-generator.js
-	function-name-redeclaration-attempt-with-function.js
-	function-name-redeclaration-attempt-with-generator.js
-	function-name-redeclaration-attempt-with-var.js
-	generator-name-redeclaration-attempt-with-async-function.js
-	generator-name-redeclaration-attempt-with-async-generator.js
-	generator-name-redeclaration-attempt-with-function.js
-	generator-name-redeclaration-attempt-with-generator.js
-	generator-name-redeclaration-attempt-with-var.js
-	let-name-redeclaration-attempt-with-var.js
-	var-name-redeclaration-attempt-with-async-function.js
-	var-name-redeclaration-attempt-with-async-generator.js
-	var-name-redeclaration-attempt-with-class.js
-	var-name-redeclaration-attempt-with-const.js
-	var-name-redeclaration-attempt-with-function.js
-	var-name-redeclaration-attempt-with-generator.js
-	var-name-redeclaration-attempt-with-let.js
 + language/statements/try/
-	completion-values.js
-	cptn-catch-empty-break.js
-	cptn-catch-empty-continue.js
-	cptn-catch-finally-empty-break.js
-	cptn-catch-finally-empty-continue.js
-	cptn-catch.js
-	cptn-finally-empty-break.js
-	cptn-finally-empty-continue.js
-	cptn-finally-from-catch.js
-	cptn-finally-skip-catch.js
-	cptn-finally-wo-catch.js
-	cptn-try.js
-	early-catch-function.js
-	early-catch-lex.js
 	tco-catch-finally.js
 	tco-catch.js
 	tco-finally.js
 - language/statements/using/
 + language/statements/while/
-	cptn-abrupt-empty.js
-	cptn-iter.js
-	cptn-no-iter.js
 	tco-body.js
 + language/types/reference/
 	get-value-prop-base-primitive-realm.js
 	put-value-prop-base-primitive-realm.js
-+ language/white-space/
-	S7.2_A5_T5.js
-	mongolian-vowel-separator-eval.js
-	mongolian-vowel-separator.js
 - staging/decorators/
 - staging/explicit-resource-management/
 + staging/sm/Array/
@@ -1031,8 +680,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	slice-species.js
 - staging/sm/Atomics/
 	detached-buffers.js
-+ staging/sm/BigInt/
-	property-name.js
 + staging/sm/Date/
 	constructor-one-Date-argument.js
 	defaultvalue.js
@@ -1041,11 +688,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + staging/sm/Function/
 	arguments-iterator.js
 	function-caller-restrictions.js
-	function-name-assignment.js
-	function-name-computed-01.js
-	function-name-computed-02.js
-	function-name-for.js
-	function-name-property.js
 + staging/sm/Iterator/from/
 	wrap-functions-on-other-global.js
 	wrap-new-global.js
@@ -1072,8 +714,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + staging/sm/JSON/
 	parse-mega-huge-array.js
 	parse-with-source.js
-+ staging/sm/PrivateName/
-	modify-non-extensible.js
 + staging/sm/Promise/
 	bug-1289040.js
 + staging/sm/Proxy/
@@ -1139,51 +779,33 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	async-contains-unicode-escape-module.js
 	async-function-declaration-in-modules.js
 + staging/sm/class/
-	defaultConstructorDerivedSpread.js
 	derivedConstructorArrowEvalNestedSuperCall.js
 	extendBuiltinConstructors.js
 	newTargetCCW.js
 	strictExecution.js
-	superCallOrder.js
-	superElemDelete.js
-	superPropDelete.js
-	superPropOrdering.js
 	superPropProxies.js
-	superPropStrictAssign.js
 + staging/sm/expressions/
 	nullish-coalescing.js
-	object-literal-__proto__.js
-	object-literal-accessor-arguments.js
-	object-literal-computed-property-evaluation.js
 	optional-chain-first-expression-module.js
-	optional-chain.js
-	short-circuit-compound-assignment-anon-fns.js
 + staging/sm/extensions/
 	arguments-property-access-in-function.js
 	censor-strict-caller.js
 	cross-global-eval-is-indirect.js
 	dataview.js
-	destructure-accessor.js
 	function-caller-skips-eval-frames.js
 	function-properties.js
 	new-cross-compartment.js
-- staging/sm/fields/
-	await-identifier-script.js
-	bug1587574.js
-	init-order.js
-	scopes.js
++ staging/sm/fields/
+	await-identifier-module-1.js
+	await-identifier-module-2.js
+	await-identifier-module-3.js
 + staging/sm/generators/
-	syntax.js
 	yield-star-throw-htmldda.js
 + staging/sm/lexical-environment/
 	block-scoped-functions-annex-b-label.js
 	block-scoped-functions-deprecated-redecl.js
-	for-loop.js
-+ staging/sm/misc/
-	future-reserved-words.js
 - staging/sm/module/
 + staging/sm/object/
-	accessor-arguments-rest.js
 	setPrototypeOf-cross-realm-cycle.js
 + staging/sm/regress/
 	regress-577648-1.js
@@ -1194,20 +816,11 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	regress-586482-3.js
 	regress-586482-4.js
 	regress-610026.js
-	regress-619003-1.js
 	regress-636364.js
 + staging/sm/statements/
 	regress-642975.js
-	try-completion.js
-+ staging/sm/strict/
-	B.1.2.js
-	deprecated-octal-noctal-tokens.js
-	directive-prologue-01.js
-	strict-function-statements.js
 + staging/sm/syntax/
-	declaration-forbidden-in-label.js
 	escaped-let-static-identifier.js
-	keyword-unescaped-requirement.js
 	yield-as-identifier.js
 - staging/source-phase-imports/
 - staging/top-level-await/
