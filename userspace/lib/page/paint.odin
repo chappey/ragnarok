@@ -261,8 +261,19 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Re
 	if (color >> 24 > 0 || s.picture.count > 0) && s != &p.styles[p.l.ground_style] { // that one is there already
 		origin, clip := css.ground_boxes(&p.c, s)
 		within := ground_box(r, inner, s, clip)
+		// One that ends inside of the border is round as the border is there. https://www.w3.org/TR/css-backgrounds-3/#corner-shaping
+		is_less := round && within != r
+		less: Radii
+		left: Corners
+		if is_less {
+			less = radii_inside(radii, f32(within.y - r.y), f32(r.x + r.w - within.x - within.w), f32(r.y + r.h - within.y - within.h), f32(within.x - r.x))
+			left = corners_keep(p, to, within, &less)
+		}
 		fill(to, within, color)
 		ground_picture(p, draw.clipped(to, within), ground_box(r, inner, s, origin), s)
+		if is_less {
+			corners_put(p, to, within, &less, &left)
+		}
 	}
 	if s.shadowed {
 		inside := radii_inside(radii, f32(border[.Top]), f32(border[.Right]), f32(border[.Bottom]), f32(border[.Left]))
