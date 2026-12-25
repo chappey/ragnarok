@@ -114,7 +114,7 @@ word_read :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64) -> 
 	}
 	defer ipc.memory_free(memory, size_of(office.Document))
 	w, b := (^office.Document)(memory), &d.flow
-	error = office.document_open(w, size, file_read, files, {office_take, office_drop}, office_watch)
+	error = office.document_open(w, size, ipc.fs_fill, files, {office_take, office_drop}, office_watch)
 	defer office.document_close(w)
 	if error != .None {
 		return error, office.error_text(w, error)

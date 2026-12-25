@@ -23,6 +23,16 @@ text_columns :: proc "contextless" (text: string) -> (count: int) {
 	return
 }
 
+// The first of some texts that has room, or nothing.
+fitting :: proc "contextless" (c: ^Context, width: int, texts: ..string) -> string {
+	for text in texts {
+		if text != "" && columns(c, text_columns(text)) <= width {
+			return text
+		}
+	}
+	return ""
+}
+
 // Returns the pixel after the text. What has no room gives way to one character that says so.
 label :: proc "contextless" (c: ^Context, r: draw.Rect, text: string, color := theme.FG, align := Align.Left) -> int {
 	to := draw.clipped(c.surface, r)

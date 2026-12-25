@@ -237,7 +237,7 @@ tiles_paint :: proc "contextless" (r: ^Render, w: ^Walk, s: ^State, ink: ^Ink) {
 	n, box: [6]f64
 	m := w.base
 	if numbers_get(d, get(d, pattern, "Matrix"), n[:]) == 6 {
-		m = matrix_concat({n[0], n[1], n[2], n[3], n[4], n[5]}, m)
+		m = draw.mat2d_concat({n[0], n[1], n[2], n[3], n[4], n[5]}, m)
 	}
 	step := [2]f64{abs(get(d, pattern, "XStep").number), abs(get(d, pattern, "YStep").number)}
 	back, ok := draw.mat2d_invert(m)
@@ -270,7 +270,7 @@ tiles_paint :: proc "contextless" (r: ^Render, w: ^Walk, s: ^State, ink: ^Ink) {
 				if !charge(w.d, 64) {
 					return
 				}
-				state.ctm = matrix_concat({1, 0, 0, 1, (first.x + f64(column)) * step.x, (first.y + f64(row)) * step.y}, m)
+				state.ctm = draw.mat2d_concat({1, 0, 0, 1, (first.x + f64(column)) * step.x, (first.y + f64(row)) * step.y}, m)
 				w.base = state.ctm
 				inner_walk(w, state, pattern, resources, box, is_stencil)
 			}
@@ -314,7 +314,7 @@ tiles_paint :: proc "contextless" (r: ^Render, w: ^Walk, s: ^State, ink: ^Ink) {
 	}
 	r.to = to
 	r.tile = tile
-	r.tile.back = matrix_concat(back, {1 / step.x, 0, 0, 1 / step.y, -low.x / step.x, -low.y / step.y})
+	r.tile.back = draw.mat2d_concat(back, {1 / step.x, 0, 0, 1 / step.y, -low.x / step.x, -low.y / step.y})
 	paint := draw.Paint{alpha = u8(ink.alpha * s.group * 255 + 0.5), shade = tile_shade, user_ptr = &r.tile}
 	blend_add(r, s, &paint)
 	draw.path_clear(&r.glyph)

@@ -111,16 +111,6 @@ key_short :: proc "contextless" (name: string) -> string {
 	return name[:min(len(name), 3)]
 }
 
-// The first of some texts that has room, or nothing
-fitting :: proc "contextless" (c: ^ui.Context, width: int, texts: ..string) -> string {
-	for text in texts {
-		if ui.columns(c, len(text)) <= width {
-			return text
-		}
-	}
-	return ""
-}
-
 status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, click: ^Click) {
 	r := r
 	if ui.button(c, draw.split_right(&r, ui.columns(c, 6)), "Copy", color = theme.ACCENT) {
@@ -134,15 +124,15 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, click: ^Click) 
 	text: string
 	switch {
 	case g_graph_on:
-		text = fitting(c, r.w,
+		text = ui.fitting(c, r.w,
 			"Up/Down function  Left/Right move  PgUp/PgDn zoom  Home  Ctrl+T hide  Tab mode",
 			"Up/Down function  PgUp/PgDn zoom  Home  Tab mode", "PgUp/PgDn zoom  Tab mode", "Tab mode")
 	case g_mode == .Standard:
-		text = fitting(c, r.w,
+		text = ui.fitting(c, r.w,
 			"Enter result  Up/Down recall  5 km to mi  Tab mode  Ctrl+Y copy  Esc clear, quit",
 			"Up/Down recall  Tab mode  Ctrl+Y copy  Esc quit", "Tab mode  Ctrl+Y copy  Esc quit", "Tab mode")
 	case:
-		text = fitting(c, r.w,
+		text = ui.fitting(c, r.w,
 			"Up/Down recall  Tab mode  Ctrl+W width  Ctrl+T sign  Ctrl+B base  Ctrl+Y copy  Esc clear, quit",
 			"Tab mode  Ctrl+W width  Ctrl+T sign  Ctrl+B base  Ctrl+Y copy", "Ctrl+W width  Ctrl+T sign  Ctrl+B base", "Tab mode")
 	}
@@ -166,7 +156,7 @@ head_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, click: ^Click
 		}
 	}
 	if g_mode == .Standard || g_graph_on {
-		ui.label(c, row, fitting(c, row.w - theme.GAP_OUT, "Angles in radians", "Radians"), theme.MUTED, .Right)
+		ui.label(c, row, ui.fitting(c, row.w - theme.GAP_OUT, "Angles in radians", "Radians"), theme.MUTED, .Right)
 		return
 	}
 	if row.w < ui.columns(c, SETUP_COLUMNS) + theme.GAP_OUT {
@@ -192,7 +182,7 @@ history_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, click: ^Cli
 	page := &g_pages[g_mode]
 	if page.list.count == 0 {
 		example := "Try 2 * (3 + 4) or 5 km to mi" if g_mode == .Standard else "Try 0xff & ~0b1010 and Enter"
-		ui.label(c, area, fitting(c, area.w, example), theme.MUTED, .Center)
+		ui.label(c, area, ui.fitting(c, area.w, example), theme.MUTED, .Center)
 		return
 	}
 	if c.wheel != 0 && draw.contains(area, c.pointer) {
@@ -365,7 +355,7 @@ pad_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, click: ^Click) 
 			}
 			draw.rounded_rect(c.surface, r, theme.RADIUS, theme.BORDER)
 			draw.rounded_rect(c.surface, draw.inset(r, 1), theme.RADIUS - 1, theme.SURFACE)
-			if ui.button(c, r, fitting(c, r.w, key.name, key_short(key.name)), key.look == .Enter, color) {
+			if ui.button(c, r, ui.fitting(c, r.w, key.name, key_short(key.name)), key.look == .Enter, color) {
 				click^ = {kind = .Type, text = key.types}
 			}
 		}

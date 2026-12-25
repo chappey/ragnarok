@@ -103,7 +103,7 @@ picks_trash :: proc "contextless" () {
 			break
 		}
 		job_name(name)
-		if error := file_write(files, path_text(&note), path_text(&source)); error != .None {
+		if error := ipc.fs_save(files, path_text(&note), path_text(&source)); error != .None {
 			job_fail("Cannot write to the trash: ", error)
 			break
 		}
@@ -119,16 +119,6 @@ picks_trash :: proc "contextless" () {
 	if done > 0 && g_message_count == 0 {
 		told_set(done, " in the trash: T shows it")
 	}
-}
-
-file_write :: proc "contextless" (files: ^ipc.Files, path, text: string) -> ipc.Fs_Error {
-	ipc.fs_call(files, .Create, path) or_return
-	files.channel.count = u32(copy(files.channel.data.bytes[:], text))
-	if error := ipc.fs_call(files, .Write); error != .None {
-		ipc.fs_call(files, .Forget)
-		return error
-	}
-	return ipc.fs_call(files, .Keep)
 }
 
 // Where something in the trash was. Nothing if that is not known.

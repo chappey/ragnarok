@@ -75,7 +75,7 @@ workbook_load :: proc "contextless" (files: ^ipc.Files, name: ui.Field, is_singl
 	if files.channel.size > WORKBOOK_LONG {
 		watch_draw()
 	}
-	error := sheet.import_open(m, files.channel.size, file_read, files, {memory_take, memory_drop}, reading_watch)
+	error := sheet.import_open(m, files.channel.size, ipc.fs_fill, files, {memory_take, memory_drop}, reading_watch)
 	if error == .Stopped {
 		return STOPPED
 	}
@@ -171,18 +171,6 @@ reading_watch :: proc "contextless" (_: rawptr) -> bool {
 watch_draw :: proc "contextless" () {
 	g_watch.is_shown = true
 	view_draw()
-}
-
-@(private="file")
-file_read :: proc "contextless" (user_ptr: rawptr, offset: u64, into: []u8) -> bool {
-	for done := 0; done < len(into); {
-		data, error := ipc.fs_read((^ipc.Files)(user_ptr), offset + u64(done), min(len(into) - done, ipc.FILE_BYTES))
-		if error != .None || len(data) == 0 {
-			return false
-		}
-		done += copy(into[done:], data)
-	}
-	return true
 }
 
 // Once all is computed: looks whether it is what the file says, unless something was changed meanwhile.

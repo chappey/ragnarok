@@ -115,16 +115,6 @@ list_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) -> (key: keys.
 	return '\n' if click == .Again else 0
 }
 
-// The first of some texts that has room, or nothing
-fitting :: proc "contextless" (c: ^ui.Context, width: int, texts: ..string) -> string {
-	for text in texts {
-		if text != "" && ui.columns(c, ui.text_columns(text)) <= width {
-			return text
-		}
-	}
-	return ""
-}
-
 status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	r := r
 	#partial switch g_mode {
@@ -144,7 +134,7 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		return
 	}
 	if g_width == 0 {
-		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter open  O open from elsewhere  q quit", "j/k choose  Enter open  q quit", "Enter open  q quit"), theme.MUTED_HI)
+		ui.label(c, r, ui.fitting(c, r.w, "j/k choose  Enter open  O open from elsewhere  q quit", "j/k choose  Enter open  q quit", "Enter open  q quit"), theme.MUTED_HI)
 		return
 	}
 	place: ui.Phrase
@@ -165,13 +155,13 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	ui.label(c, r, ui.phrase_text(&place), theme.FG, .Right)
 	draw.split_right(&r, ui.columns(c, 34 if !draw.is_empty(g_state.selection) else 25)) // with room for the largest, so that nothing else moves
 	if g_tool == .Select {
-		ui.label(c, r, fitting(c, r.w,
+		ui.label(c, r, ui.fitting(c, r.w,
 			"drag inside moves  arrows nudge  H V flip  < > turn  ^X ^C ^V  Delete clears  ^D or Esc none  ^A all",
 			"drag inside moves  H V flip  < > turn  ^X ^C ^V  Esc none",
 			"H V flip  < > turn  Esc none"), theme.MUTED_HI)
 		return
 	}
-	ui.label(c, r, fitting(c, r.w,
+	ui.label(c, r, ui.fitting(c, r.w,
 		"1-9 a t m tools  [ ] size  , . # color  x swap  +/- zoom  Tab layers  u undo  Ctrl+S save  S save as  O open  o list  q quit" if has_folder() else "",
 		"1-9 a t m tools  [ ] size  , . # color  x swap  +/- zoom  Tab layers  u undo  Ctrl+S save  S save as  O open  q quit",
 		"1-9 a t m tools  [ ] size  +/- zoom  Tab layers  u undo  Ctrl+S save",

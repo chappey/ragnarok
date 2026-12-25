@@ -244,7 +244,7 @@ soft_mask :: proc "contextless" (user_ptr: rawptr, w: ^Walk, mask: Value) {
 	n: [6]f64
 	m := s.ctm
 	if numbers_get(d, get(d, form, "Matrix"), n[:]) == 6 {
-		m = matrix_concat({n[0], n[1], n[2], n[3], n[4], n[5]}, m)
+		m = draw.mat2d_concat({n[0], n[1], n[2], n[3], n[4], n[5]}, m)
 	}
 	next := s.clip
 	ground := [2]u32{0, 0xFFFFFF}
@@ -412,7 +412,7 @@ ink_paint :: proc "contextless" (r: ^Render, w: ^Walk, s: ^State, ink: ^Ink, pai
 		if numbers_get(r.d, get(r.d, pattern, "Matrix"), n[:]) == 6 {
 			m = {n[0], n[1], n[2], n[3], n[4], n[5]}
 		}
-		if !gradient_make(r, w, find(r.d, pattern, "Shading"), matrix_concat(m, w.base), true) {
+		if !gradient_make(r, w, find(r.d, pattern, "Shading"), draw.mat2d_concat(m, w.base), true) {
 			return .Nothing
 		}
 		paint.shade, paint.user_ptr = gradient_shade, &r.gradient
@@ -557,7 +557,7 @@ glyph_draw :: proc "contextless" (user_ptr: rawptr, g: ^Glyph) {
 	if !ok || r.glyph.op_count == 0 {
 		return
 	}
-	m = matrix_concat(to_unit, m)
+	m = draw.mat2d_concat(to_unit, m)
 	switch s.mode {
 	case 0, 4: shape_paint(r, w, s, &s.fill, &r.glyph, m, .Non_Zero)
 	}
@@ -613,7 +613,7 @@ cell_draw :: proc "contextless" (r: ^Render, s: ^State, look: ^Look, g: ^Glyph, 
 	if cell.key.serial == 0 {
 		draw.path_clear(&r.glyph)
 		to_unit, ok := look_outline(r, look, g, &r.glyph)
-		place := matrix_concat(to_unit, Matrix{m.a, m.b, m.c, m.d, f64(key.step.x) / CELL_STEPS, f64(key.step.y) / CELL_STEPS})
+		place := draw.mat2d_concat(to_unit, Matrix{m.a, m.b, m.c, m.d, f64(key.step.x) / CELL_STEPS, f64(key.step.y) / CELL_STEPS})
 		box: draw.Rect
 		if ok && r.glyph.op_count > 0 {
 			box, _ = draw.path_bounds(&r.glyph, place)

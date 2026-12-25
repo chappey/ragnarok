@@ -71,6 +71,15 @@ set :: proc "contextless" (name: Name) {
 	CODE_NAME, CODE_CONSTANT, CODE_DIRECTIVE = p.code_name, p.code_constant, p.code_directive
 }
 
+// `part` of 255 of a color over the ground. draw.blend is right for the edges of shapes, but mixes light: over a dark
+// ground little of a color would already be much, and over a light one much would be little.
+tint :: proc "contextless" (color, part: u32) -> (mixed: u32) {
+	for shift := u32(0); shift < 24; shift += 8 {
+		mixed |= ((BG >> shift & 0xFF) * (255 - part) + (color >> shift & 0xFF) * part + 127) / 255 << shift
+	}
+	return
+}
+
 GAP_IN      :: 4 // pixels
 GAP_OUT     :: 8
 BORDER_SIZE :: 2

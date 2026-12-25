@@ -394,7 +394,7 @@ grid_load :: proc "contextless" (r: ^Render, w: ^Walk, g: ^Grid, rows: ^Rows, m,
 		}
 	}
 	used^ += len(pixels)
-	g.back = matrix_concat(back, {width * f64(to.x) / f64(from.x), 0, 0, height * f64(to.y) / f64(from.y), -f64(x0) * f64(to.x) / f64(from.x), -f64(y0) * f64(to.y) / f64(from.y)})
+	g.back = draw.mat2d_concat(back, {width * f64(to.x) / f64(from.x), 0, 0, height * f64(to.y) / f64(from.y), -f64(x0) * f64(to.x) / f64(from.x), -f64(y0) * f64(to.y) / f64(from.y)})
 	return true
 }
 
@@ -403,7 +403,7 @@ picture_draw :: proc "contextless" (user_ptr: rawptr, w: ^Walk, dict: Value, dat
 	r := (^Render)(user_ptr)
 	d := r.d
 	s := &w.states[w.depth]
-	m := matrix_concat({1, 0, 0, -1, 0, 1}, s.ctm) // from its top left on
+	m := draw.mat2d_concat({1, 0, 0, -1, 0, 1}, s.ctm) // from its top left on
 	// One that stands straight goes to whole pixels, so that it is sharp, and stripes of one picture meet.
 	snap :: proc "contextless" (at, size: ^f64) {
 		low, high := math.floor(min(at^, at^ + size^) + 0.5), math.floor(max(at^, at^ + size^) + 0.5)

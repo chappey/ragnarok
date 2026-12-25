@@ -163,8 +163,8 @@ graph_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, click: ^Click) {
 	case f.error != .None && f.count + g_lines[g_function].count > 0:
 		error_draw(c, note, calc.error_text(f.error), f.error_at, &g_lines[g_function], len(GRAPH_PROMPT))
 	case g_lines[g_function].count == 0:
-		ui.label(c, note, fitting(c, note.w, "Try sin(x) * x, and Enter for another one", "Try sin(x) * x"), theme.MUTED)
-	case f.is_hidden: ui.label(c, note, fitting(c, note.w, "Hidden: Ctrl+T shows it", "Hidden"), theme.MUTED)
+		ui.label(c, note, ui.fitting(c, note.w, "Try sin(x) * x, and Enter for another one", "Try sin(x) * x"), theme.MUTED)
+	case f.is_hidden: ui.label(c, note, ui.fitting(c, note.w, "Hidden: Ctrl+T shows it", "Hidden"), theme.MUTED)
 	case g_traces && draw.contains(g_plot, c.pointer):
 		x := column_x(&g_graph, c.pointer.x - g_plot.x - g_graph.x)
 		number: [calc.FORMAT_BYTES]u8

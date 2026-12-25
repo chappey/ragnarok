@@ -35,7 +35,7 @@ letter_end :: proc "contextless" (text: string) -> (end: int, ok: bool) {
 	return
 }
 
-@(private)
+// The next character of a text that is UTF-8 throughout, as html makes it.
 char_next :: proc "contextless" (text: string, at: ^int) -> (c: rune) {
 	first := text[at^]
 	at^ += 1

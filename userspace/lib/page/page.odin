@@ -300,7 +300,7 @@ byte_at :: proc "contextless" (p: ^Page, out: int, x: f32) -> int {
 	letter, space := gaps_of(f, s)
 	for at := 0; at < len(o.text); {
 		from := at
-		c := rune_next(o.text, &at)
+		c := layout.char_next(o.text, &at)
 		wide := char_width(&p.type, f, c) + (space if is_gap(c) else letter)
 		if pen + wide / 2 > want {
 			return from

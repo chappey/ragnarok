@@ -153,7 +153,7 @@ page_walk :: proc "contextless" (d: ^Document, page: int, device: Device, to := 
 	p := &d.pages[page]
 	w.d, w.device, w.page = d, device, p^
 	w.text, w.line = MATRIX_ONE, MATRIX_ONE
-	w.base = matrix_concat(page_matrix(p^), to)
+	w.base = draw.mat2d_concat(page_matrix(p^), to)
 	w.next_stop = work - STOP_WORK
 	w.states[0] = state_new(w.base, clip)
 	resources := hold(d, page_resources(d, p))
@@ -413,7 +413,7 @@ content_walk :: proc "contextless" (w: ^Walk, contents, resources: Value) {
 			} else if w.depth > bottom {
 				w.depth -= 1
 			}
-		case "cm": s.ctm = matrix_concat(operand_matrix(r), s.ctm)
+		case "cm": s.ctm = draw.mat2d_concat(operand_matrix(r), s.ctm)
 		case "gs":
 			settings_take(w, s, get_named(d, get(d, resources, "ExtGState"), operand_last(r)))
 		case "BI":
@@ -746,7 +746,7 @@ form_walk :: proc "contextless" (w: ^Walk, v, resources: Value) {
 	state := w.states[w.depth]
 	n: [6]f64
 	if numbers_get(d, get(d, form, "Matrix"), n[:]) == 6 {
-		state.ctm = matrix_concat({n[0], n[1], n[2], n[3], n[4], n[5]}, state.ctm)
+		state.ctm = draw.mat2d_concat({n[0], n[1], n[2], n[3], n[4], n[5]}, state.ctm)
 	}
 	has_box := numbers_get(d, get(d, form, "BBox"), n[:4]) == 4
 	box := n[:4] if has_box else nil
@@ -840,7 +840,7 @@ annotations_walk :: proc "contextless" (w: ^Walk, page: u32, clip: draw.Clip) {
 		}
 		fit := Matrix{width / f64(box.x1 - box.x0), 0, 0, height / f64(box.y1 - box.y0), 0, 0}
 		fit.e, fit.f = x - f64(box.x0) * fit.a, y - f64(box.y0) * fit.d
-		w.states[0] = state_new(matrix_concat(fit, base), clip)
+		w.states[0] = state_new(draw.mat2d_concat(fit, base), clip)
 		form_walk(w, look, {})
 	}
 }
@@ -849,7 +849,7 @@ annotations_walk :: proc "contextless" (w: ^Walk, page: u32, clip: draw.Clip) {
 
 @(private)
 line_move :: proc "contextless" (w: ^Walk, x, y: f64) {
-	w.line = matrix_concat({1, 0, 0, 1, x, y}, w.line)
+	w.line = draw.mat2d_concat({1, 0, 0, 1, x, y}, w.line)
 	w.text = w.line
 }
 
@@ -892,7 +892,7 @@ text_show :: proc "contextless" (w: ^Walk, text: Value) {
 			to_text.f -= font.hang * s.size
 		}
 		if w.device.glyph != nil {
-			g.matrix_ = matrix_concat(to_text, matrix_concat(w.text, s.ctm))
+			g.matrix_ = draw.mat2d_concat(to_text, draw.mat2d_concat(w.text, s.ctm))
 			g.letters = letters_of(font, code)
 			w.device.glyph(w.device.user_ptr, &g)
 			if font.is_type3 && w.device.path != nil && s.mode != 3 {
@@ -942,7 +942,7 @@ type3_walk :: proc "contextless" (w: ^Walk, s: ^State, g: ^Glyph) {
 		return
 	}
 	state := s^
-	state.ctm = matrix_concat({n[0], n[1], n[2], n[3], n[4], n[5]}, g.matrix_)
+	state.ctm = draw.mat2d_concat({n[0], n[1], n[2], n[3], n[4], n[5]}, g.matrix_)
 	state.stroke = state.fill
 	inner_walk(w, &state, look, hold(d, own) if own.kind != .None else w.resources, nil, w.is_stencil)
 }

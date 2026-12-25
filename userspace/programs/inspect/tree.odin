@@ -193,14 +193,6 @@ node_color :: proc "contextless" (index: u32) -> u32 {
 	return colors[node_get(index).color % COLORS]
 }
 
-// draw.blend mixes light, which is right for edges, but a little of a color over a dark ground would be much.
-tint :: proc "contextless" (color, part: u32) -> (mixed: u32) {
-	for shift := u32(0); shift < 24; shift += 8 {
-		mixed |= ((theme.BG >> shift & 0xFF) * (255 - part) + (color >> shift & 0xFF) * part + 127) / 255 << shift
-	}
-	return
-}
-
 tree_draw :: proc "contextless" (r: draw.Rect) {
 	c := &g_ui
 	if !c.pressed { // a press is for the rows that were there

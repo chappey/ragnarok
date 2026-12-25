@@ -71,17 +71,6 @@ Matrix :: draw.Mat2D // x' = a x + c y + e, y' = b x + d y + f. 8.3.3
 
 MATRIX_ONE :: Matrix{1, 0, 0, 1, 0, 0}
 
-matrix_concat :: proc "contextless" (first, then: Matrix) -> Matrix {
-	return {
-		first.a * then.a + first.b * then.c,
-		first.a * then.b + first.b * then.d,
-		first.c * then.a + first.d * then.c,
-		first.c * then.b + first.d * then.d,
-		first.e * then.a + first.f * then.c + then.e,
-		first.e * then.b + first.f * then.d + then.f,
-	}
-}
-
 matrix_point :: proc "contextless" (m: Matrix, x, y: f64) -> [2]f64 {
 	return {m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f}
 }

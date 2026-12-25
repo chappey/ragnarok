@@ -3,6 +3,7 @@ package page
 import "lib:css"
 import "lib:draw"
 import "lib:font"
+import "lib:layout"
 
 // Letters in all sizes that a page asks for, each drawn once and then kept.
 
@@ -136,22 +137,6 @@ char_width :: proc "contextless" (t: ^Type, f: ^Face, char: rune) -> int {
 	return int(width)
 }
 
-@(private)
-rune_next :: proc "contextless" (text: string, at: ^int) -> (c: rune) {
-	first := text[at^]
-	at^ += 1
-	more := 0 if first < 0xC0 else 1 if first < 0xE0 else 2 if first < 0xF0 else 3
-	c = rune(first) if more == 0 else rune(first & (0x3F >> uint(more)))
-	for _ in 0 ..< more {
-		if at^ >= len(text) {
-			return 0xFFFD
-		}
-		c = c << 6 | rune(text[at^] & 0x3F)
-		at^ += 1
-	}
-	return
-}
-
 // A size of 0 is how some pages keep a text for those who hear it.
 @(private)
 is_hidden :: #force_inline proc "contextless" (s: ^css.Style) -> bool {
@@ -170,7 +155,7 @@ text_wide :: proc "contextless" (t: ^Type, s: ^css.Style, text: string) -> (sum:
 	f := face_of(t, s)
 	letter, space := gaps_of(f, s)
 	for at := 0; at < len(text); {
-		c := rune_next(text, &at)
+		c := layout.char_next(text, &at)
 		if c == 0x200B {
 			continue
 		}
@@ -234,7 +219,7 @@ text_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, x, y
 	letter, space := gaps_of(f, s)
 	pen := x
 	for at := 0; at < len(text); {
-		c := rune_next(text, &at)
+		c := layout.char_next(text, &at)
 		if c == 0x200B {
 			continue
 		}

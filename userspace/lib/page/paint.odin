@@ -663,7 +663,7 @@ row_end :: proc "contextless" (p: ^Page, s: ^css.Style, text: string, from, room
 			return at, at + 1
 		}
 		before := at
-		c := rune_next(text, &at)
+		c := layout.char_next(text, &at)
 		wide += char_width(&p.type, f, c)
 		if wide > room * 64 && before > from {
 			end = space if space > from else before

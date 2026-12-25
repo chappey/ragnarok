@@ -319,9 +319,9 @@ row_draw :: proc "contextless" (r: draw.Rect, first: int, cover: []u32, mark: ^i
 		has_ground := true
 		switch {
 		case mark^ >= 0 && at >= mark^: ground = theme.FOUND
-		case is_patched:                ground = tint(theme.WARN, STRONG)
+		case is_patched:                ground = theme.tint(theme.WARN, STRONG)
 		case cover[i] > ROOT:
-			ground = tint(node_color(cover[i]), STRONG if is_picked(cover[i]) else SOFT)
+			ground = theme.tint(node_color(cover[i]), STRONG if is_picked(cover[i]) else SOFT)
 		case: has_ground = false
 		}
 		if has_ground {

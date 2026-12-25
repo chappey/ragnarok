@@ -151,7 +151,7 @@ document_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, path, name
 			return wrong_set("There is not enough memory for it")
 		}
 		memory := ipc.memory_new(EPUB_BYTES)
-		error := epub_read(&g_epub, &d.flow, size, file_read, files, memory[:EPUB_BYTES], loading_check)
+		error := epub_read(&g_epub, &d.flow, size, ipc.fs_fill, files, memory[:EPUB_BYTES], loading_check)
 		ipc.memory_free(memory, EPUB_BYTES)
 		if error != nil {
 			return wrong_set("Cannot open the book: ", error_text(error))
@@ -280,17 +280,6 @@ bytes_mark :: proc "contextless" (bytes: []u8) -> u64 {
 		mark = (mark ~ u64(bytes[at])) * 0x100_0000_01B3
 	}
 	return mark ~ u64(len(bytes))
-}
-
-file_read :: proc "contextless" (user_ptr: rawptr, offset: u64, into: []u8) -> bool {
-	for done := 0; done < len(into); {
-		data, error := ipc.fs_read((^ipc.Files)(user_ptr), offset + u64(done), min(len(into) - done, ipc.FILE_BYTES))
-		if error != .None || len(data) == 0 {
-			return false
-		}
-		done += copy(into[done:], data)
-	}
-	return true
 }
 
 title_text :: proc "contextless" (d: ^Document, index: int) -> string {

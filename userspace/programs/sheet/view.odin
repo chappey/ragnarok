@@ -203,16 +203,6 @@ list_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) -> (key: keys.
 	return '\n' if click == .Again else 0
 }
 
-// The first of some texts that has room, or nothing
-fitting :: proc "contextless" (c: ^ui.Context, width: int, texts: ..string) -> string {
-	for text in texts {
-		if text != "" && ui.columns(c, ui.text_columns(text)) <= width {
-			return text
-		}
-	}
-	return ""
-}
-
 // -- The status line --
 
 status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
@@ -247,16 +237,16 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	}
 	#partial switch g_mode {
 	case .List:
-		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter open  n new  O open from elsewhere  q quit", "j/k choose  Enter open  n new  q quit", "Enter open  q quit"), theme.MUTED_HI)
+		ui.label(c, r, ui.fitting(c, r.w, "j/k choose  Enter open  n new  O open from elsewhere  q quit", "j/k choose  Enter open  n new  q quit", "Enter open  q quit"), theme.MUTED_HI)
 		return
 	case .Format:
-		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter take it  Esc leave it", "Enter take it"), theme.MUTED_HI)
+		ui.label(c, r, ui.fitting(c, r.w, "j/k choose  Enter take it  Esc leave it", "Enter take it"), theme.MUTED_HI)
 		return
 	case .Parts:
-		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter open  h other files  q quit" if g_folder != nil else "", "Enter open  q quit"), theme.MUTED_HI)
+		ui.label(c, r, ui.fitting(c, r.w, "j/k choose  Enter open  h other files  q quit" if g_folder != nil else "", "Enter open  q quit"), theme.MUTED_HI)
 		return
 	case .Report:
-		ui.label(c, r, fitting(c, r.w, "Enter shows the sheet  Alt+O comes back here", "Enter shows the sheet"), theme.MUTED_HI)
+		ui.label(c, r, ui.fitting(c, r.w, "Enter shows the sheet  Alt+O comes back here", "Enter shows the sheet"), theme.MUTED_HI)
 		return
 	case .Type:
 		offered, count := name_offered()
@@ -269,9 +259,9 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 			ui.label_next(c, &r, name, theme.ACCENT)
 			ui.label(c, r, about, theme.FG)
 		} else if can_point() || g_type.points {
-			ui.label(c, r, fitting(c, r.w, "Arrows or a click name a cell, with Shift a range  F4 puts $ before it  Enter done  Esc drop", "Arrows or a click name a cell  Enter done", "Enter done"), theme.MUTED_HI)
+			ui.label(c, r, ui.fitting(c, r.w, "Arrows or a click name a cell, with Shift a range  F4 puts $ before it  Enter done  Esc drop", "Arrows or a click name a cell  Enter done", "Enter done"), theme.MUTED_HI)
 		} else {
-			ui.label(c, r, fitting(c, r.w, "Enter done  Tab done, to the right  Alt+Enter new line  Esc drop", "Enter done  Esc drop"), theme.MUTED_HI)
+			ui.label(c, r, ui.fitting(c, r.w, "Enter done  Tab done, to the right  Alt+Enter new line  Esc drop", "Enter done  Esc drop"), theme.MUTED_HI)
 		}
 		return
 	}
@@ -288,7 +278,7 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		return
 	}
 	if range.first == range.last {
-		ui.label(c, r, fitting(c, r.w,
+		ui.label(c, r, ui.fitting(c, r.w,
 			"Type to fill  = formula  F2 change  Shift+arrows select  Ctrl+C/X/V  Ctrl+D fill down  Ctrl+F find  Ctrl+S save  Ctrl+Q quit",
 			"Type to fill  = formula  F2 change  Ctrl+D fill down  Ctrl+F find  Ctrl+S save  Ctrl+Q quit",
 			"Type to fill  = formula  F2 change  Ctrl+S save  Ctrl+Q quit",

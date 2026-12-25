@@ -47,17 +47,6 @@ trash_there :: proc "contextless" () -> bool {
 	return app.g_folders[g_folders[g_open].given].root_count == 0 && !in_trash(folder_path(g_open, &path))
 }
 
-@(private = "file")
-file_write :: proc "contextless" (files: ^ipc.Files, path, text: string) -> ipc.Fs_Error {
-	ipc.fs_call(files, .Create, path) or_return
-	files.channel.count = u32(copy(files.channel.data.bytes[:], text))
-	if error := ipc.fs_call(files, .Write); error != .None {
-		ipc.fs_call(files, .Forget)
-		return error
-	}
-	return ipc.fs_call(files, .Keep)
-}
-
 // A name that is not taken in the trash, with a number behind it if it has to be.
 @(private = "file")
 free_name :: proc "contextless" (files: ^ipc.Files, name: string, target, note: ^Path) -> bool {
@@ -89,7 +78,7 @@ trash_put :: proc "contextless" (files: ^ipc.Files, path, name: string) -> bool 
 	}
 	@(static) target, note: Path
 	free_name(files, name, &target, &note) or_return
-	if error := file_write(files, path_text(&note), path); error != .None {
+	if error := ipc.fs_save(files, path_text(&note), path); error != .None {
 		message_set("Cannot write to the trash: ", ipc.fs_error_text(error))
 		return false
 	}

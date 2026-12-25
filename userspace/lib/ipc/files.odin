@@ -512,6 +512,29 @@ fs_load :: proc "contextless" (f: ^Files, into: []u8) -> (count: int, error: Fs_
 	return
 }
 
+// Reads all of `into` from the file that is open, from `offset` on, or fails. It is what the readers of `.zip`, `.docx` and
+// `.xlsx` call for their bytes, so the ^Files comes as a rawptr.
+fs_fill :: proc "contextless" (files: rawptr, offset: u64, into: []u8) -> bool {
+	for done := 0; done < len(into); {
+		data, error := fs_read((^Files)(files), offset + u64(done), min(len(into) - done, FILE_BYTES))
+		if error != .None || len(data) == 0 {
+			return false
+		}
+		done += copy(into[done:], data)
+	}
+	return true
+}
+
+// Saves a file of at most FILE_BYTES as a whole, or leaves what was there.
+fs_save :: proc "contextless" (f: ^Files, path, text: string) -> Fs_Error {
+	fs_call(f, .Create, path) or_return
+	f.channel.count = u32(copy(f.channel.data.bytes[:], text))
+	if error := fs_call(f, .Write); error != .None {
+		fs_call(f, .Forget)
+		return error
+	}
+	return fs_call(f, .Keep)
+}
 // Has the service wake this program when the file changes, or something in the folder. `seen` is for fs_changed.
 fs_watch :: proc "contextless" (f: ^Files) -> (seen: u64) {
 	if f.channel == nil {

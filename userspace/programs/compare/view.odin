@@ -301,15 +301,6 @@ side_color :: proc "contextless" (side: int) -> u32 {
 	return theme.ERR if side == 0 else theme.OK
 }
 
-// `part` of 255 of a color over the ground. draw.blend is right for the edges of shapes, but mixes light: over a dark
-// ground little of a color would already be much, and over a light one much would be little.
-tint :: proc "contextless" (color, part: u32) -> (mixed: u32) {
-	for shift := u32(0); shift < 24; shift += 8 {
-		mixed |= ((theme.BG >> shift & 0xFF) * (255 - part) + (color >> shift & 0xFF) * part + 127) / 255 << shift
-	}
-	return
-}
-
 // One row of one side, or of the unified view, whose side is 0.
 row_draw :: proc "contextless" (r: draw.Rect, row: Row, side, numbers, digits: int) {
 	c, r, side := &g_ui, r, side
@@ -327,7 +318,7 @@ row_draw :: proc "contextless" (r: draw.Rect, row: Row, side, numbers, digits: i
 		sign = ">" if g_merge.hunks[row.hunk].from == .Old else "<"
 	}
 	if number == NONE { // the other side has more lines here, or what was copied is that there are none
-		draw.fill(c.surface, r, tint(color, SOFT) if row.kind == .Copied else theme.SURFACE)
+		draw.fill(c.surface, r, theme.tint(color, SOFT) if row.kind == .Copied else theme.SURFACE)
 		if row.kind == .Copied {
 			ui.label(c, r, "nothing", theme.MUTED_HI, .Center)
 		}
@@ -335,7 +326,7 @@ row_draw :: proc "contextless" (r: draw.Rect, row: Row, side, numbers, digits: i
 		return
 	}
 	changed := row.kind != .Equal
-	ground := tint(color, SOFT) if changed else theme.BG
+	ground := theme.tint(color, SOFT) if changed else theme.BG
 	draw.fill(c.surface, r, ground)
 	here_draw(r, here)
 	if numbers > 0 {
@@ -381,7 +372,7 @@ line_draw :: proc "contextless" (r: draw.Rect, line: []u8, marks: []Mark, note: 
 	surface := draw.clipped(c.surface, r)
 	width := c.text.width
 	last := g_left + r.w / max(width, 1) + 1
-	middle, strong := tint(color, MIDDLE), tint(color, STRONG)
+	middle, strong := theme.tint(color, MIDDLE), theme.tint(color, STRONG)
 	column := 0
 	for inked in 0 ..< 2 { // first all of the ground, as characters reach over the ends of theirs
 		column = 0
