@@ -146,7 +146,7 @@ prose_run :: proc "contextless" (t: ^Prose, p: ^Paper, source: Prose_Source, siz
 		if p.error != .None || t.page > PAPER_PAGES_MOST {
 			return
 		}
-		block := source.block(source.user_ptr, i)
+		block := block_get(t, i)
 		block_put(t, i, &block)
 	}
 	page_close(t)
@@ -310,11 +310,12 @@ letter_next :: proc "contextless" (t: ^Prose, pen: ^Pen) -> (letter: rune, width
 }
 
 // How much of a text goes into one line, and where the next one begins. It ends behind a word, or a dash between two, and
-// in one only if that is wider than the line. With no room at all it has one word.
+// in one only if that is wider than the line. With no room at all it has one word. If there are only blanks up to the end or
+// a '\n', and they do not stay, it is empty.
 @(private = "file")
 line_fit :: proc "contextless" (t: ^Prose, index: int, text: string, from, to: int, room: f64, base: Base) -> (end, next: int, width: f64) {
 	pen := Pen{index = index, text = text[:to], base = base, at = from}
-	good_end, good_next, good_width := -1, -1, 0.0
+	good_end, good_next, good_width := from, -1, 0.0
 	x := 0.0
 	before, last: rune // letters
 	has_letter := false
@@ -333,7 +334,7 @@ line_fit :: proc "contextless" (t: ^Prose, index: int, text: string, from, to: i
 			if last != ' ' && last != 0 {
 				good_end, good_width = pen.first, x
 			}
-			good_next = pen.at if last != 0 else good_next
+			good_next = pen.at
 		} else {
 			if base.blanks && last == ' ' && letter != ' ' && has_letter { // after them, as none may get lost
 				good_end, good_next, good_width = pen.first, pen.first, x
@@ -353,6 +354,9 @@ line_fit :: proc "contextless" (t: ^Prose, index: int, text: string, from, to: i
 		}
 		x += wide
 		before, last = last, letter
+	}
+	if last == ' ' && good_next == to {
+		return good_end, to, good_width
 	}
 	return to, to, x
 }
@@ -399,6 +403,30 @@ line_draw :: proc "contextless" (t: ^Prose, index: int, text: string, from, to: 
 
 // -- Blocks --
 
+// A block without the blanks and empty lines at the end of its text. Only code keeps them.
+@(private = "file")
+block_get :: proc "contextless" (t: ^Prose, index: int) -> Prose_Block {
+	block := t.source.block(t.source.user_ptr, index)
+	for block.kind != .Code && block.text != "" && is_blank(block.text[len(block.text) - 1]) {
+		block.text = block.text[:len(block.text) - 1]
+	}
+	return block
+}
+
+// Where its first line begins, in the same way
+@(private = "file")
+text_begin :: proc "contextless" (block: ^Prose_Block) -> (at: int) {
+	for block.kind != .Code && at < len(block.text) && is_blank(block.text[at]) {
+		at += 1
+	}
+	return
+}
+
+@(private = "file")
+is_blank :: proc "contextless" (c: u8) -> bool {
+	return c == ' ' || c == '\n'
+}
+
 @(private = "file")
 left_of :: proc "contextless" (t: ^Prose, block: ^Prose_Block) -> f64 {
 	return min(f64(block.left) * PROSE_COLUMN, (t.size.x - 2 * PROSE_EDGE) / 3)
@@ -429,21 +457,21 @@ lines_count :: proc "contextless" (t: ^Prose, index: int, block: ^Prose_Block, f
 least_of :: proc "contextless" (t: ^Prose, index: int, block: ^Prose_Block) -> f64 {
 	base := base_of(block)
 	switch block.kind {
-	case .Heading: return f64(lines_count(t, index, block, 0, 64)) * base.line
+	case .Heading: return f64(lines_count(t, index, block, text_begin(block), 64)) * base.line
 	case .Rule:    return base.line
 	case .Picture: return picture_size(t, block).y + PROSE_PAD
 	case .Row:
 		if table_find(t, index, block); t.columns > 0 {
 			height := row_height(t, index, block)
 			if index == t.table && index + 1 < t.table_end { // the names of the columns, most likely
-				next := t.source.block(t.source.user_ptr, index + 1)
+				next := block_get(t, index + 1)
 				height += row_height(t, index + 1, &next)
 			}
 			return height
 		}
 	case .Paragraph, .Code:
 	}
-	lines := lines_count(t, index, block, 0, 4)
+	lines := lines_count(t, index, block, text_begin(block), 4)
 	return f64(lines if lines <= 3 else 2) * base.line
 }
 
@@ -457,7 +485,7 @@ block_put :: proc "contextless" (t: ^Prose, index: int, block: ^Prose_Block) {
 		need := gap + least_of(t, index, block)
 		if block.kind == .Heading { // and with it what it stands above
 			for i in index + 1 ..< min(index + KEPT_MOST, t.source.count) {
-				next := t.source.block(t.source.user_ptr, i)
+				next := block_get(t, i)
 				if next.opens_page {
 					break
 				}
@@ -466,7 +494,7 @@ block_put :: proc "contextless" (t: ^Prose, index: int, block: ^Prose_Block) {
 					break
 				}
 			}
-			block^ = t.source.block(t.source.user_ptr, index) // its text may have gone
+			block^ = block_get(t, index) // its text may have gone
 		}
 		if t.y + need > bottom_of(t) + 0.01 {
 			page_close(t)
@@ -512,7 +540,8 @@ lines_put :: proc "contextless" (t: ^Prose, index: int, block: ^Prose_Block) {
 	base := base_of(block)
 	left := left_of(t, block)
 	x, room := PROSE_EDGE + left, t.size.x - 2 * PROSE_EDGE - left
-	for at := 0; at < len(block.text); {
+	begin := text_begin(block)
+	for at := begin; at < len(block.text); {
 		fits := max(int((bottom_of(t) - t.y + 0.01) / base.line), 0)
 		count := lines_count(t, index, block, at, fits + 2)
 		if count > fits { // never one line alone, neither here nor on the next page
@@ -532,7 +561,7 @@ lines_put :: proc "contextless" (t: ^Prose, index: int, block: ^Prose_Block) {
 		if block.kind == .Code && draws(t) {
 			paper_rect(t.p, x - PROSE_PAD, t.y - PROSE_PAD / 2, room + 2 * PROSE_PAD, height + PROSE_PAD, look_light().surface)
 		}
-		if at == 0 && block.marker != "" && draws(t) {
+		if at == begin && block.marker != "" && draws(t) {
 			width := 0.0
 			for i := 0; i < len(block.marker); {
 				width += letter_width(t, .Sans, xml.char_next(block.marker, &i)) * PROSE_BODY
@@ -608,7 +637,7 @@ table_find :: proc "contextless" (t: ^Prose, index: int, block: ^Prose_Block) {
 	room := t.size.x - 2 * PROSE_EDGE - left_of(t, block)
 	is_wide := false
 	for i in index ..< t.source.count {
-		row := t.source.block(t.source.user_ptr, i)
+		row := block_get(t, i)
 		if i > index && (row.kind != .Row || row.table != block.table || row.table == 0) {
 			break
 		}
@@ -633,7 +662,7 @@ table_find :: proc "contextless" (t: ^Prose, index: int, block: ^Prose_Block) {
 		}
 		t.columns = max(t.columns, column)
 	}
-	block^ = t.source.block(t.source.user_ptr, index)
+	block^ = block_get(t, index)
 	if is_wide {
 		t.columns = 0
 		return

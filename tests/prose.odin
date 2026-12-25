@@ -126,6 +126,7 @@ words_read :: proc(t: ^testing.T, r: ^Prose_Test, size: [2]f64) -> (words: [dyna
 // Random texts on pages of many sizes. Each word names its block, so what stands where can be told from what is read.
 @(test)
 prose_breaks_well :: proc(t: ^testing.T) {
+	BLANKS := []string{" ", "   ", "\n", "\n  ", " \n", "\n  \n", "\n \n", "  \n   \n\n    "}
 	r := test_make()
 	defer test_free(r)
 	state := rand.create(24)
@@ -134,10 +135,12 @@ prose_breaks_well :: proc(t: ^testing.T) {
 		size := [2]f64{300 + rand.float64() * 400, 350 + rand.float64() * 500}
 		blocks := make([dynamic]pdf.Prose_Block, context.temp_allocator)
 		wanted := make([dynamic]string, context.temp_allocator)
+		blanks := make([dynamic]bool, context.temp_allocator) // it can have lines that are not seen
 		for index in 0 ..< 40 + rand.int_max(60) {
 			block := pdf.Prose_Block{gap = rand.int_max(3)}
 			words := 1 + rand.int_max(120)
-			switch rand.int_max(8) {
+			has_blanks := rand.int_max(3) == 0
+			switch rand.int_max(10) {
 			case 0, 1:
 				block.kind, block.level, block.gap = .Heading, 1 + rand.int_max(4), 1
 				block.is_entry = true
@@ -145,16 +148,33 @@ prose_breaks_well :: proc(t: ^testing.T) {
 			case 2: block.kind, block.gap = .Code, 1
 			case 3: block.left, block.marker, block.gap = 3 * (1 + rand.int_max(3)), "•", 0
 			case 4: block.left, block.bars, block.gap = 2, 1, 1
+			case 5, 6:
+				block.kind, block.table, block.gap = .Row, 1 + index / 4, 0
+				words = 1 + rand.int_max(12)
 			}
 			b := strings.builder_make(context.temp_allocator)
+			if has_blanks {
+				strings.write_string(&b, rand.choice(BLANKS))
+			}
 			for word in 0 ..< words {
 				text := fmt.tprintf("%da%d", index, word)
 				append(&wanted, text)
+				between := "\n" if block.kind == .Code && word % 5 == 0 else " "
+				if has_blanks && rand.int_max(4) == 0 {
+					between = rand.choice(BLANKS)
+				}
+				if block.kind == .Row && word % 4 == 0 {
+					between = fmt.tprintf("%s│%s", between, between)
+				}
 				// a part of a word that looks different does not end it
-				fmt.sbprintf(&b, "%s%s%s", "" if word == 0 else "\n" if block.kind == .Code && word % 5 == 0 else " ", "*" if rand.int_max(9) == 0 else "_" if rand.int_max(9) == 0 else "", text)
+				fmt.sbprintf(&b, "%s%s%s", "" if word == 0 else between, "*" if rand.int_max(9) == 0 else "_" if rand.int_max(9) == 0 else "", text)
+			}
+			if has_blanks {
+				strings.write_string(&b, rand.choice(BLANKS))
 			}
 			block.text = strings.to_string(b)
 			append(&blocks, block)
+			append(&blanks, has_blanks)
 		}
 		if !test_write(t, r, blocks[:], size, fmt.tprintf("round %d", round)) {
 			return
@@ -198,7 +218,7 @@ prose_breaks_well :: proc(t: ^testing.T) {
 					testing.expectf(t, lines[index + 1][0].x == last, "round %d: heading %d stands alone at the end of page %v", round, index, last + 1)
 				}
 			}
-			if first == last {
+			if first == last || blanks[index] {
 				continue
 			}
 			at_start, at_end := 0, 0
@@ -252,6 +272,24 @@ prose_lays_out_tables :: proc(t: ^testing.T) {
 	testing.expect_value(t, remarks, 60)
 	testing.expect_value(t, short, 4000)
 	testing.expect(t, letters >= 390, "a part of the long word is missing")
+}
+
+// Lines that begin with blanks, or have nothing else, are lines like the others.
+@(test)
+prose_takes_lines_of_blanks :: proc(t: ^testing.T) {
+	r := test_make()
+	defer test_free(r)
+	texts := []string{"a\n  \nb", "  \na\nb", "a\nb\n  ", "a\n \n   b  ", "  a\n\n  b", "a\nb", "\n\na b"}
+	for text in texts {
+		for kind in ([]pdf.Prose_Kind{.Paragraph, .Code, .Heading, .Row}) {
+			row := fmt.tprintf("a │ %s", text)
+			if !test_write(t, r, {{kind = kind, level = 1, table = 1, text = row if kind == .Row else text}}, pdf.PAPER_A4, "blanks") {
+				return
+			}
+			words := words_read(t, r, pdf.PAPER_A4)
+			testing.expectf(t, len(words) == (3 if kind == .Row else 2), "%v %q: %v", kind, text, words)
+		}
+	}
 }
 
 @(test)
