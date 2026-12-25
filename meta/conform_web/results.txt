@@ -1,7 +1,7 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 8119
-fail 2007
+pass 8155
+fail 1971
 blank 29
 crash 0
 hang 0
@@ -1025,30 +1025,17 @@ fail positioned-grid-items-023.html
 
 css/css-grid/alignment/
 fail grid-align-baseline-005.html
-fail grid-align-baseline-explicit-placement.html
-fail grid-baseline-align-001.html
 fail grid-baseline-justify-001.html
 fail grid-container-baseline-inline-block-first-001.html
 fail grid-container-baseline-item-without-baseline-001.html
 fail grid-content-distribution-029.html
-fail grid-gutters-009.html
-fail grid-gutters-010.html
-fail grid-gutters-014.html
-fail grid-gutters-015.html
-fail grid-gutters-016.html
-fail grid-item-no-aspect-ratio-stretch-1.html
 fail grid-item-self-baseline-001.html
 fail grid-justify-baseline-001.html
 fail grid-self-alignment-stretch-input-range.html
 fail replaced-alignment-with-aspect-ratio-001.html
 fail replaced-alignment-with-aspect-ratio-002.html
 fail replaced-alignment-with-aspect-ratio-003.tentative.html
-fail replaced-alignment-with-aspect-ratio-004.html
-fail replaced-alignment-with-aspect-ratio-005.html
 fail replaced-alignment-with-aspect-ratio-006.html
-fail replaced-alignment-with-aspect-ratio-007.html
-fail replaced-alignment-with-aspect-ratio-008.html
-fail replaced-alignment-with-aspect-ratio-009.html
 
 css/css-grid/alignment/self-baseline/
 fail grid-self-baseline-001.html
@@ -1060,33 +1047,24 @@ fail grid-self-baseline-005.html
 fail grid-self-baseline-006.html
 fail grid-self-baseline-007.html
 fail grid-self-baseline-008.html
-fail grid-self-baseline-changes-grid-area-size-001.html
 fail grid-self-baseline-changes-grid-area-size-002.html
-fail grid-self-baseline-changes-grid-area-size-003.html
-fail grid-self-baseline-changes-grid-area-size-004.html
-fail grid-self-baseline-changes-grid-area-size-005.html
-fail grid-self-baseline-changes-grid-area-size-006.html
 fail grid-self-baseline-changes-grid-area-size-007.html
 fail grid-self-baseline-changes-grid-area-size-008.html
 fail grid-self-baseline-changes-grid-area-size-009.html
 fail grid-self-baseline-changes-grid-area-size-010.html
 fail grid-self-baseline-changes-grid-area-size-011.html
 fail grid-self-baseline-changes-grid-area-size-012.html
-fail grid-self-baseline-horiz-001.html
 fail grid-self-baseline-horiz-002.html
-fail grid-self-baseline-horiz-003.html
 fail grid-self-baseline-horiz-004.html
 fail grid-self-baseline-horiz-005.html
 fail grid-self-baseline-horiz-006.html
 fail grid-self-baseline-horiz-007.html
-fail grid-self-baseline-vertical-lr-001.html
 fail grid-self-baseline-vertical-lr-002.html
 fail grid-self-baseline-vertical-lr-003.html
 fail grid-self-baseline-vertical-lr-004.html
 fail grid-self-baseline-vertical-lr-005.html
 fail grid-self-baseline-vertical-lr-006.html
 fail grid-self-baseline-vertical-lr-007.html
-fail grid-self-baseline-vertical-rl-001.html
 fail grid-self-baseline-vertical-rl-002.html
 fail grid-self-baseline-vertical-rl-003.html
 fail grid-self-baseline-vertical-rl-004.html
@@ -1096,7 +1074,6 @@ fail grid-self-baseline-vertical-rl-007.html
 
 css/css-grid/
 fail firefox-bug-1881495.html
-fail grid-child-percent-basis-resize-1.html
 
 css/css-grid/grid-definition/
 fail fr-unit-with-percentage.html
@@ -1107,7 +1084,6 @@ fail grid-auto-fit-with-calc.html
 fail grid-auto-repeat-aspect-ratio-001.html
 fail grid-auto-repeat-aspect-ratio-002.html
 fail grid-auto-repeat-minmax.html
-fail grid-item-grid-container-percentage-rows-002.html
 fail grid-template-columns-fit-content-001.html
 fail grid-template-rows-fit-content-001.html
 
@@ -1124,8 +1100,6 @@ fail grid-item-inline-contribution-002.html
 fail grid-item-inline-contribution-003.html
 fail grid-item-inline-contribution-004.html
 fail grid-item-inline-contribution-005.html
-fail grid-item-minmax-img-001.html
-fail grid-item-minmax-img-002.html
 fail grid-item-percentage-sizes-001.html
 fail grid-item-percentage-sizes-002.html
 fail grid-item-percentage-sizes-003.html
@@ -1139,14 +1113,10 @@ fail grid-items-relative-positioned-containing-block-004.html
 fail grid-items-relative-positioned-containing-block-005.html
 fail grid-items-relative-positioned-containing-block-006.html
 fail grid-items-sizing-alignment-001.html
-fail grid-minimum-size-grid-items-017.html
 fail grid-size-with-orthogonal-child-001.html
 fail grid-size-with-orthogonal-child-002.html
 fail percentage-block-size-transfer-through-item-001.html
 fail percentage-size-indefinite-replaced.html
-fail percentage-size-replaced-subitems-001.html
-fail percentage-size-subitems-001.html
-fail percentage-size-subitems-002.html
 fail replaced-element-011.html
 fail replaced-element-012.html
 fail replaced-element-013.html
@@ -2069,6 +2039,7 @@ fail column-track-sizing-004.html
 fail column-track-sizing-005.html
 fail grid-lanes-flex-sizing-rows-min-max-height-001.html
 fail grid-lanes-fr-rows-indefinite-001.html
+fail grid-lanes-percentage-rows-indefinite-height-001.html
 fail grid-lanes-percentage-rows-indefinite-height-002.html
 fail grid-lanes-percentage-rows-indefinite-height-003.html
 fail grid-lanes-percentage-rows-indefinite-height-004.html
@@ -2100,11 +2071,6 @@ fail grid-with-aspect-ratio-uses-content-box-height-for-track-sizing.html
 fail grid-with-orthogonal-child-within-flexbox.html
 
 css/css-grid/layout-algorithm/
-fail flex-and-intrinsic-sizes-002.html
-fail flex-sizing-rows-indefinite-height-002.html
-fail flex-sizing-rows-indefinite-height-explicit-columns.html
-fail flex-sizing-rows-indefinite-height-row-gap.html
-fail flex-sizing-rows-indefinite-height.html
 fail grid-fit-content-width-percent-height-aspect-ratio-001.html
 fail grid-float-intrinsic-width-percent-height-aspect-ratio-001.html
 fail grid-inline-grid-intrinsic-width-percent-height-aspect-ratio-001.html
@@ -2112,8 +2078,6 @@ fail grid-intrinsic-track-sizes-min-size-001.html
 fail grid-item-margin-auto-columns-rows-vertical-rtl-001.html
 fail grid-max-content-width-percent-height-aspect-ratio-001.html
 fail grid-min-content-width-percent-height-aspect-ratio-001.html
-fail grid-percent-rows-filled-shrinkwrap-001.html
-fail grid-template-flexible-rerun-track-sizing.html
 fail grid-track-ignores-max-size-002.html
 fail grid-track-ignores-max-size-explicit-columns.html
 

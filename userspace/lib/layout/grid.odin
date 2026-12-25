@@ -19,10 +19,11 @@ Axis :: struct {
 
 @(private)
 Plan :: struct {
-	box:   u32,
-	axis:  [2]Axis, // columns and rows
-	taken: [][4]u32, // for each row, a bit for each column
-	kept:  int, // of Layout.columns
+	narrow: bool, // only to find the least width
+	box:    u32,
+	axis:   [2]Axis, // columns and rows
+	taken:  [][4]u32, // for each row, a bit for each column
+	kept:   int, // of Layout.columns
 }
 
 @(private)
@@ -312,6 +313,7 @@ tracks_sum :: proc "contextless" (a: ^Axis, tracks: []css.Track) -> (sum: f32) {
 @(private)
 Needs :: struct {
 	auto, least, most: f32,
+	bare: f32, // if the item can be smaller than what is in it
 }
 
 // What an item wants of its tracks. The heights are those that it has when its width is known.
@@ -319,19 +321,21 @@ Needs :: struct {
 item_needs :: proc "contextless" (l: ^Layout, item: u32, which: int) -> Needs {
 	k := &l.boxes[item]
 	if which == 1 {
-		h := k.h + upright(k.margin)
-		auto := h
-		if s := style(l, item); k.kind != .Lines && scrolls(s.word[.Overflow_Y]) && s.length[.Min_Height].kind == .Auto && s.length[.Height].kind == .Auto {
-			auto = upright(k.pad) + upright(k.margin)
+		h := k.h + upright(k.margin) + k.base
+		n := Needs{h, h, h, h}
+		if s := style(l, item); k.kind != .Lines && s.length[.Min_Height].kind == .Auto && s.length[.Height].kind == .Auto {
+			n.bare = upright(k.pad) + upright(k.margin)
+			n.auto = n.bare if scrolls(s.word[.Overflow_Y]) else h
 		}
-		return {auto = auto, least = h, most = h}
+		return n
 	}
 	widths_find(l, item)
 	extra := across(k.margin)
-	n := Needs{k.least + extra, k.least + extra, k.most + extra}
+	n := Needs{k.least + extra, k.least + extra, k.most + extra, k.least + extra}
 	// https://www.w3.org/TR/css-grid-1/#min-size-auto
-	if s := style(l, item); k.kind != .Lines && scrolls(s.word[.Overflow_X]) && s.length[.Min_Width].kind == .Auto && s.length[.Width].kind == .Auto {
-		n.auto = across(k.pad) + extra
+	if s := style(l, item); k.kind != .Lines && s.length[.Min_Width].kind == .Auto && s.length[.Width].kind == .Auto {
+		n.bare = across(k.pad) + extra
+		n.auto = n.bare if scrolls(s.word[.Overflow_X]) else n.auto
 	}
 	return n
 }
@@ -377,6 +381,9 @@ axis_size :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, room: f32, fi
 				t := &mine[0]
 				if !is_fixed(t.least, room) {
 					want := needs.least if t.least.kind == .Min_Content else needs.most if t.least.kind == .Max_Content else needs.auto
+					if t.least.kind == .Auto && is_fixed(t.most, room) {
+						want = max(min(want, t.limit), needs.bare)
+					}
 					t.base = max(t.base, want)
 				}
 				if t.most.kind != .Fr && !is_fixed(t.most, room) {
@@ -395,7 +402,7 @@ axis_size :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, room: f32, fi
 			grows, limits := 0, 0
 			weight := f32(0)
 			have := tracks_sum(a, mine)
-			want := needs.auto
+			want := needs.bare if has_fr && !p.narrow else needs.auto // https://www.w3.org/TR/css-grid-1/#min-size-auto
 			for t in mine {
 				if !is_fixed(t.least, room) && !t.gone && (!has_fr || t.most.kind == .Fr) {
 					grows += 1
@@ -537,7 +544,9 @@ grid_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) {
 	}
 	defer plan_close(l, &p)
 	a := &p.axis[0]
+	p.narrow = true
 	axis_size(l, &p, 0, 0, false) // with no room at all, each has what it cannot do without
+	p.narrow = false
 	least = tracks_sum(a, a.tracks[:a.count])
 	axis_size(l, &p, 0, -1, false)
 	return least, max(tracks_sum(a, a.tracks[:a.count]), least)
@@ -603,18 +612,17 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 	for item := first; item != 0; item = item_next(l, l.boxes[item].next) {
 		grid_item_lay(l, &p, item, -1)
 	}
+	baselines_share(l, &p)
 	axis_size(l, &p, 1, -1, false)
 	natural := tracks_sum(rows, rows.tracks[:rows.count])
-	axis_size(l, &p, 1, inside, fills(s.word[.Align_Content]))
 	high := inside
-	if least, ok := height_from(l, box, .Min_Height, height_around); ok && !is_known {
-		least -= upright(b.pad)
-		if tracks_sum(rows, rows.tracks[:rows.count]) < least {
-			high = least
-			axis_size(l, &p, 1, high, fills(s.word[.Align_Content]))
-		}
+	if inside < 0 { // Then the parts are of what follows without them: https://www.w3.org/TR/css-grid-1/#algo-overview
+		high = max(height_limit(l, box, natural + upright(b.pad), height_around) - upright(b.pad), 0)
+		rows.gap = length(s.length[.Row_Gap], high)
 	}
-	bottom := max(tracks_place(rows, high, s.word[.Align_Content]), high)
+	axis_size(l, &p, 1, high, fills(s.word[.Align_Content]))
+	bottom := tracks_place(rows, high, s.word[.Align_Content])
+	bottom = max(bottom, high) if is_known else high
 	b.baseline, b.last_line = -1, -1
 	for item := first; item != 0; item = item_next(l, l.boxes[item].next) {
 		k := &l.boxes[item]
@@ -622,6 +630,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 		area_y, area_h := area_of(rows, k, 1)
 		ks := style(l, item)
 		is_box := k.kind != .Lines
+		vague := is_box && k.vague
 		if is_box && (ks.length[.Height].part != 0 || ks.length[.Max_Height].part != 0) && may_repeat(l) {
 			grid_item_lay(l, &p, item, area_h)
 		}
@@ -637,11 +646,18 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 				align = .Start
 			}
 			#partial switch aligned(align, spare) {
+			case .Baseline: y = k.base
 			case .Center: y = spare / 2
 			case .End, .Flex_End, .Self_End: y = spare
 			case .Normal, .Stretch:
-				if is_box && k.kind != .Picture && k.kind != .Control && ks.length[.Height].kind == .Auto && abs(spare) > 0.01 {
-					flex_stretch(l, item, area_w, height_limit(l, item, k.h + spare, area_h))
+				if is_box && k.kind != .Picture && k.kind != .Control && ks.length[.Height].kind == .Auto && (abs(spare) > 0.01 || vague) {
+					flex_stretch(l, item, area_w, height_limit(l, item, k.h + spare, area_h), vague)
+				}
+				if align == .Stretch && k.kind == .Picture && ks.length[.Height].kind == .Auto {
+					k.h = height_limit(l, item, k.h + spare, area_h)
+					if ratio := picture_ratio(l, item); ratio > 0 && ks.length[.Width].kind == .Auto && justify_of(l, box, item) != .Stretch {
+						k.w = width_limit(l, item, max(k.h - upright(k.pad), 0) * ratio + across(k.pad), area_w)
+					}
 				}
 			}
 		}
@@ -765,6 +781,32 @@ justify_of :: proc "contextless" (l: ^Layout, box, item: u32) -> css.Word {
 	return style(l, box).word[.Justify_Items]
 }
 
+// How far down the items of a row go, so that their first lines stand on one: Box.base.
+// https://www.w3.org/TR/css-grid-1/#algo-baseline-shims
+@(private)
+baselines_share :: proc "contextless" (l: ^Layout, p: ^Plan) {
+	rows := p.axis[1].tracks[:p.axis[1].count]
+	for &t in rows {
+		t.base = 0 // the lowest one, until axis_size begins
+	}
+	for placing in 0 ..< 2 {
+		for item := item_next(l, l.boxes[p.box].first); item != 0; item = item_next(l, l.boxes[item].next) {
+			k := &l.boxes[item]
+			k.base = 0
+			if align_of(l, p.box, item) != .Baseline || k.kind != .Lines && style(l, item).length[.Height].part != 0 {
+				continue // the height of the row would depend on itself: https://www.w3.org/TR/css-align-3/#baseline-align-self
+			}
+			row, _ := item_tracks(k, 1)
+			line := k.margin[.Top] + (k.baseline if k.baseline >= 0 else k.h)
+			if placing == 0 {
+				rows[row].base = max(rows[row].base, line)
+			} else {
+				k.base = rows[row].base - line
+			}
+		}
+	}
+}
+
 // https://www.w3.org/TR/css-grid-1/#grid-item-sizing
 @(private)
 grid_item_lay :: proc "contextless" (l: ^Layout, p: ^Plan, item: u32, high: f32) {
@@ -799,6 +841,17 @@ grid_item_lay :: proc "contextless" (l: ^Layout, p: ^Plan, item: u32, high: f32)
 		}
 		w = width_limit(l, item, w, room)
 		edges_make(l, item, room)
+	} else if ks := style(l, item); k.kind == .Picture && justify_of(l, p.box, item) == .Stretch && ks.length[.Width].kind == .Auto &&
+	   ks.length[.Margin_Left].kind != .Auto && ks.length[.Margin_Right].kind != .Auto {
+		w = width_limit(l, item, room - across(k.margin), room)
+		lay_alone(l, item, room, w, height_around = high)
+		k.w = w
+		if ratio := picture_ratio(l, item); ratio > 0 && ks.length[.Height].kind == .Auto {
+			k.h = height_limit(l, item, max(w - across(k.pad), 0) / ratio + upright(k.pad), high)
+		}
+		return
 	}
+	vague := l.vague
 	lay_alone(l, item, room, w, height_around = high)
+	k.vague = l.vague != vague
 }

@@ -581,9 +581,9 @@ flex_across :: proc "contextless" (l: ^Layout, f: ^Flex, line: ^Flex_Line, item:
 // Makes an item of a grid higher. What is in one that is a container itself moves with it, for which it is laid out
 // again. As each level doubles that, there is a limit.
 @(private)
-flex_stretch :: proc "contextless" (l: ^Layout, item: u32, room, h: f32) {
+flex_stretch :: proc "contextless" (l: ^Layout, item: u32, room, h: f32, vague := false) {
 	k := &l.boxes[item]
-	if (k.kind == .Flex || k.kind == .Grid) && may_repeat(l) {
+	if (vague || k.kind == .Flex || k.kind == .Grid) && may_repeat(l) {
 		x, margins := k.x, k.margin
 		lay_alone(l, item, room, k.w, h)
 		k.x, k.margin = x, margins
