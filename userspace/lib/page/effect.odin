@@ -485,11 +485,18 @@ group_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [2]
 }
 
 BAR_WIDE :: 6 // our choice
+BAR_THIN :: 4
 
 // How far a box is scrolled, at its edges
 @(private)
 bars_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, frame: u16) {
 	f := &p.frames[frame]
+	// https://www.w3.org/TR/css-scrollbars-1/#scrollbar-width
+	width := p.styles[f.style].word[.Scrollbar_Width]
+	if width == .None {
+		return
+	}
+	wide := BAR_THIN if width == .Thin else BAR_WIDE
 	at: [2]f32
 	if one := scroll_of(p, f.node, false); one != nil {
 		at = one.at
@@ -497,10 +504,10 @@ bars_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, fram
 	COLOR :: 0x90_808080
 	if scrolls_so(p, f, 1) {
 		length := max(int(f32(r.h) * f.h / f.all_h), min(16, r.h))
-		fill(to, {r.x + r.w - BAR_WIDE, r.y + int(f32(r.h - length) * at.y / (f.all_h - f.h)), BAR_WIDE - 1, length}, COLOR)
+		fill(to, {r.x + r.w - wide, r.y + int(f32(r.h - length) * at.y / (f.all_h - f.h)), wide - 1, length}, COLOR)
 	}
 	if scrolls_so(p, f, 0) {
 		length := max(int(f32(r.w) * f.w / f.all_w), min(16, r.w))
-		fill(to, {r.x + int(f32(r.w - length) * at.x / (f.all_w - f.w)), r.y + r.h - BAR_WIDE, length, BAR_WIDE - 1}, COLOR)
+		fill(to, {r.x + int(f32(r.w - length) * at.x / (f.all_w - f.w)), r.y + r.h - wide, length, wide - 1}, COLOR)
 	}
 }

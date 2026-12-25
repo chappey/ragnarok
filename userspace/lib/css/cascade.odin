@@ -64,7 +64,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Caption_Side: return .Top
 	case .Text_Overflow: return .Clip
 	case .Box_Orient: return .Horizontal
-	case .Pointer_Events: return .Auto
+	case .Pointer_Events, .Scrollbar_Width: return .Auto
 	}
 	return .None
 }
@@ -211,8 +211,8 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 	c.decl_count = decl_kept
 	n.user = made // it can be the container of its ::before
 	if pseudos - {.None} != {} && c.styles[made].word[.Display] != .None {
-		for pseudo in Pseudo.Before ..= Pseudo.First_Letter {
-			if pseudo not_in pseudos {
+		for pseudo in Pseudo.Before ..= Pseudo.Scroll_Bar {
+			if pseudo not_in pseudos || pseudo == .Scroll_Bar && !has_bars(&c.styles[made]) {
 				continue
 			}
 			one := style_add(c, made) or_else 0
@@ -230,6 +230,13 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 				c.styles[made].letter = u8(one - made)
 				continue
 			}
+			if pseudo == .Scroll_Bar {
+				if is_no_bar(s) {
+					c.styles[made].word[.Scrollbar_Width] = .None
+				}
+				c.style_count -= 1
+				continue
+			}
 			if s.content == NONE || s.word[.Display] == .None {
 				c.style_count -= 1
 				continue
@@ -242,6 +249,21 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 		}
 	}
 	return made
+}
+
+// Whether a sheet can still say with ::-webkit-scrollbar that there are none. The property goes before it, as in other
+// browsers. https://www.w3.org/TR/css-scrollbars-1/#scrollbar-width
+@(private)
+has_bars :: proc "contextless" (s: ^Style) -> bool {
+	return s.word[.Scrollbar_Width] == .Auto && (s.word[.Overflow_X] != .Visible || s.word[.Overflow_Y] != .Visible)
+}
+
+// How pages say it: none, or without a size. One size alone can be meant for one of the two bars.
+@(private)
+is_no_bar :: proc "contextless" (s: ^Style) -> bool {
+	wide, high := s.length[.Width], s.length[.Height]
+	no_wide, no_high := wide == Len{}, high == Len{}
+	return s.word[.Display] == .None || no_wide && (no_high || high.kind == .Auto) || no_high && wide.kind == .Auto
 }
 
 // A style with all that is inherited. https://www.w3.org/TR/css-cascade-4/#inheriting

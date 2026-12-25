@@ -81,6 +81,7 @@ Words :: enum u8 {
 	Text_Overflow,
 	Box_Orient, // of a -webkit-box, vertical or horizontal
 	Pointer_Events, // none if it lets the pointer through
+	Scrollbar_Width,
 }
 WORDS_INHERITED :: bit_set[Words; u64] {
 	.Visibility, .Font_Style, .Text_Align, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .List_Style_Type,

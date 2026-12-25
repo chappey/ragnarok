@@ -246,6 +246,7 @@ KNOWN := [?]Known {
 	{"rotate", Property(P_OTHERS + int(Others.Rotate)), .None},
 	{"row-gap", Property(Lengths.Row_Gap), .None},
 	{"scale", Property(P_OTHERS + int(Others.Scale)), .None},
+	{"scrollbar-width", Property(P_WORDS + int(Words.Scrollbar_Width)), .None},
 	{"stroke", Property(P_OTHERS + int(Others.Stroke)), .None},
 	{"stroke-width", Property(P_OTHERS + int(Others.Stroke_Width)), .None},
 	{"table-layout", Property(P_WORDS + int(Words.Table_Layout)), .None},
@@ -371,6 +372,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Text_Overflow: return w == .Clip || w == .Ellipsis
 	case .Box_Orient: return w == .Horizontal || w == .Vertical || w == .Inline_Axis || w == .Block_Axis
 	case .Pointer_Events: return w == .Auto || w == .None || w == .All // the others are for drawings
+	case .Scrollbar_Width: return w == .Auto || w == .Thin || w == .None
 	}
 	return false
 }

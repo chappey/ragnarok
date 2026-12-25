@@ -2,6 +2,7 @@ package tests
 
 import "core:fmt"
 import "core:reflect"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import "lib:css"
@@ -353,7 +354,7 @@ style_sheet_make :: proc(dice: ^Dice, rules: int, only_colors, has_letters: bool
 		"color: red", "color: var(--v)", "background: #ffe", "font-size: 1.5em", "font-size: 80%", "display: none", "display: block", "display: flex", "display: inline",
 		"--v: blue", "--v: 3px", "--w: var(--v)", "padding: var(--w, 1px)", "border: 1px solid", "border-color: green", "margin: 1rem", "width: 50%", "float: left", "position: relative; top: 3px",
 		"text-decoration: underline", "opacity: 0.5", "visibility: hidden", "color: inherit", "border-width: inherit", "transform: rotate(3deg)", "overflow: hidden; height: 20px",
-		"list-style: square", "counter-increment: n", "quotes: '<' '>'", "outline: 1px solid red", "box-shadow: 1px 1px red", "background-image: url(x.png)", "all-is: unknown", "line-height: 2",
+		"scrollbar-width: none", "list-style: square", "counter-increment: n", "quotes: '<' '>'", "outline: 1px solid red", "box-shadow: 1px 1px red", "background-image: url(x.png)", "all-is: unknown", "line-height: 2",
 		"container-type: inline-size", "container: big / inline-size", "width: 10cqw", "font-weight: bold", "background: var(--v)", "border-left: 2px dashed var(--v)", "aspect-ratio: 2",
 		"animation: a 1s forwards", "animation: b 1s infinite", "animation: a 1s 2 alternate both, b 1s forwards", "animation-fill-mode: none", "opacity: 0", "pointer-events: none", "overflow: hidden; width: 40px; white-space: nowrap; text-overflow: ellipsis", "display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1",
 	}
@@ -382,6 +383,7 @@ style_sheet_make :: proc(dice: ^Dice, rules: int, only_colors, has_letters: bool
 		"html { background: #eee } body:hover { background: red } html:focus-within { background: blue }\n",
 		"div { container-type: inline-size; font-size: 20px } div:hover { font-size: 15px } .a { container-type: normal !important }\n",
 		"p::first-letter, li::first-letter { font-size: 2em } b:hover, .b { color: red } p:hover, .d { color: green }\n",
+		"::-webkit-scrollbar { display: none } .b:hover::-webkit-scrollbar { display: block !important }\n",
 		"@property --v { syntax: '*'; inherits: false; initial-value: green } @property --w { syntax: '*'; inherits: false }\n",
 	}) {
 		if roll(dice, 5) == 0 {
@@ -547,6 +549,36 @@ page_sifts_what_does_not_count :: proc(t: ^testing.T) {
 			return
 		}
 		free_all(context.temp_allocator)
+	}
+}
+
+// https://www.w3.org/TR/css-scrollbars-1/#scrollbar-width
+@(test)
+page_hides_bars :: proc(t: ^testing.T) {
+	p := page_new()
+	defer free(p)
+	pixels := make([]u32, PAGE_WIDE * PAGE_HIGH, context.temp_allocator)
+	for c in ([]struct{sheet: string, wide: int}{
+		{"", 5}, {"#a{scrollbar-width:thin}", 3}, {"#a{scrollbar-width:none}", 0}, {"#a{scrollbar-width:some}", 5}, {"body{scrollbar-width:none}", 5},
+		{"#a::-webkit-scrollbar{display:none}", 0}, {"::-webkit-scrollbar{width:0;height:0}", 0}, {"#a::-webkit-scrollbar{width:0}", 0},
+		{"#a::-webkit-scrollbar{width:8px;height:0}", 5}, {"#a::-webkit-scrollbar{background:red}", 5}, {"#b::-webkit-scrollbar{display:none}", 5},
+		{"#a{scrollbar-width:thin}#a::-webkit-scrollbar{display:none}", 3}, {"#a:hover{scrollbar-width:none}", 5},
+	}) {
+		page_read(p, "<div id=a><div id=b>w</div></div>", fmt.tprintf("body{{margin:0}}#a{{width:50px;height:50px;overflow:auto}}#b{{padding-top:200px}}%s", c.sheet))
+		look :: proc(p: ^page.Page, pixels: []u32) -> (wide: int) {
+			slice.fill(pixels, 0xFF_FFFFFF)
+			page.paint(p, draw.surface(raw_data(pixels), PAGE_WIDE, PAGE_WIDE, PAGE_HIGH), 0, 0)
+			for pixel in pixels[4 * PAGE_WIDE:][:60] {
+				wide += int(pixel & 0xFF_FFFF != 0xFF_FFFF)
+			}
+			return
+		}
+		testing.expect_value(t, look(p, pixels), c.wide)
+		if strings.contains(c.sheet, ":hover") {
+			page.point(p, html.named(&p.d, "a"), .Hover)
+			testing.expect(t, page.restyle(p, 0) == .Colors)
+			testing.expect_value(t, look(p, pixels), 0)
+		}
 	}
 }
 
