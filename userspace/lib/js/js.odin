@@ -8,7 +8,8 @@ code is made: Security 4.1. Everything a script has is in memory that the caller
 collector inside (heap.odin). A script is hostile: `VM.fuel` ends it when it runs too long, and there are limits for how
 deep it can go.
 
-Left out are modules, `with`, `eval`, BigInt, typed arrays, Proxy and Reflect. A script that uses one gets an error.
+Left out are modules, `with`, BigInt, typed arrays, Proxy and Reflect. A script that uses one gets an error. `eval` and
+`new Function` are there, but the host has to allow them (`VM.can_evaluate`), and `eval` sees no variables of functions.
 */
 package js
 
@@ -149,6 +150,7 @@ VM :: struct {
 	host_sweep:       proc "contextless" (vm: ^VM, user_ptr: rawptr),
 	on_uncaught:      proc "contextless" (vm: ^VM, user_ptr: rawptr, caught: Caught), // from a job. Without it, vm_drain_microtasks ends with it
 	host_user_ptr:    rawptr, // for all three
+	can_evaluate:     bool, // text that a script has made itself, with `eval` and `new Function`. Off at first
 
 	// Of what went wrong, until the next call
 	error:            Error,
@@ -325,9 +327,18 @@ vm_eval :: proc "contextless" (vm: ^VM, source: string, name := "", line: u32 = 
 	return leave(vm, temps, result)
 }
 
-// A script as a function, or nil if something is wrong with it, which was thrown then
+// What a text is
 @(private)
-function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u32) -> ^Function {
+Goal :: enum u8 {
+	Script,
+	Eval, // https://262.ecma-international.org/11.0/#sec-performeval
+	Function, // one in parentheses, and nothing else
+}
+
+// A script as a function, or nil if something is wrong with it, which was thrown then. A Function has its body behind
+// `brace`: whatever else the text is, it is none if there are others or it ends earlier.
+@(private)
+function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u32, goal := Goal.Script, brace := 0) -> ^Function {
 	if len(text) >= 1 << 31 {
 		abort(vm, .Out_Of_Memory)
 		return nil
@@ -337,7 +348,7 @@ function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u
 	if source == nil {
 		return nil
 	}
-	p := Parser{vm = vm, source = source_text(source)}
+	p := Parser{vm = vm, source = source_text(source), goal = goal, brace = brace}
 	code := compile(vm, &p, source)
 	if code == nil {
 		if vm.error == .None {
@@ -358,6 +369,30 @@ function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u
 	vm.temps_count = temps
 	keep(vm, pointer_value(.Internal, code))
 	return closure_new(vm, code, nil)
+}
+
+/*
+Makes a function from its body, as for `onclick="..."` in a page. This is for text of the page, so it does not need
+`can_evaluate`. `name` and `params` are names that the host has chosen, but nothing that is in the body can get out of it.
+`source_name` and `line` say where the body begins, for errors.
+
+Not done: the element, its form and the document are no scope of it, as HTML has it, so they are only reached through
+`this` and `document`. https://html.spec.whatwg.org/#getting-the-current-value-of-the-event-handler
+*/
+vm_function :: proc "contextless" (vm: ^VM, name: string, params: []string, body: string, source_name := "", line: u32 = 1) -> (result: Value, error: Error) {
+	enter(vm)
+	temps := vm.temps_count
+	list := builder(vm)
+	for param, i in params {
+		put_text(&list, "," if i > 0 else "")
+		put_text(&list, param)
+	}
+	if head, ok := builder_done(&list); ok {
+		if text := string_new(vm, body); text != nil {
+			result, _ = function_from_text(vm, {}, name, as_string(head), text, source_name, line - 2) // which can wrap
+		}
+	}
+	return leave(vm, temps, result)
 }
 
 // Calls a function of a script from outside. A native uses `call`.

@@ -134,6 +134,8 @@ Parser :: struct {
 	supers:      int, // how many calls of `super` were read
 	called_at:   int, // 1 + where a function would begin that is called at once
 	compiler:    ^Compiler,
+	goal:        Goal,
+	brace:       int, // where the body of the first function has to begin, or 0
 }
 
 @(private)
@@ -257,6 +259,17 @@ parse_program :: proc "contextless" (p: ^Parser) -> ^Node {
 	p.function = program
 	next(p)
 	program.b = body_parse(p, .End)
+	if p.goal == .Function && !p.failed {
+		only := program.b
+		if only == nil || only.next != nil || only.kind != .Expression || only.a.kind != .Function || int(only.a.to) != len(p.source) - 1 {
+			lexer_fail(p, "Unexpected token '}'")
+			if only != nil && only.kind == .Expression && only.a.kind == .Function {
+				p.why_at = int(only.a.to) - 1
+			}
+			return program
+		}
+		only.a.flags += {.Statement} // Its name is no variable in it.
+	}
 	return program
 }
 
@@ -861,7 +874,12 @@ name_check :: proc "contextless" (p: ^Parser, name: Value) {
 function_rest_parse :: proc "contextless" (p: ^Parser, node: ^Node, stays := false) {
 	start := function_start(p, node)
 	outside := function_begin(p, node)
+	brace := p.brace
+	p.brace = 0
 	node.a = params_parse(p)
+	if brace != 0 && p.start != brace {
+		unexpected(p)
+	}
 	expect(p, .Open_Brace)
 	node.b = body_parse(p, .Close_Brace)
 	function_end(p, outside)

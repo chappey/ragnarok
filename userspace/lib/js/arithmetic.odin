@@ -35,6 +35,7 @@ GLOBAL_METHODS := [?]Method {
 	{"encodeURI", encode_uri, 1},
 	{"encodeURIComponent", encode_uri_component, 1},
 	{"escape", escape, 1},
+	{"eval", global_eval, 1},
 	{"isFinite", global_is_finite, 1},
 	{"isNaN", global_is_nan, 1},
 	{"parseFloat", parse_float, 1},

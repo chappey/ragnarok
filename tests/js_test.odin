@@ -27,6 +27,7 @@ print :: proc "contextless" (user_ptr: rawptr, level: js.Console_Level, text: st
 @(private="file")
 start :: proc(t: ^testing.T, bytes := len(memory), loc := #caller_location) {
 	testing.expect(t, js.vm_init(&vm, memory[:bytes], 1), loc = loc)
+	vm.can_evaluate = true
 }
 
 @(private="file")
@@ -413,6 +414,7 @@ js_error_place :: proc(t: ^testing.T) {
 		{"function f() {\n\tthrow new Error }\n\nf()", 6, 2},
 		{"var a;\nlet a;", 6, 5},
 		{"var a = `\n\n` + ;", 7, 5},
+		{"new Function('a', 'b;\\n}')", 5, 1},
 		{"for (;;) {\n\t}", 5, 10},
 	}) {
 		start(t)
@@ -449,6 +451,49 @@ js_error_stack :: proc(t: ^testing.T) {
 	expect(t, "made.stack = 5; [made.stack, thrown.stack.length > 9, new Error().stack.length > 5].join()", "5,true,true")
 	expect(t, "var e = new Error('a'); e.message = 'b'; e.stack.slice(0, 8) + structuredClone(e).stack.slice(0, 8)", "Error: bError: b")
 	expect(t, "try { Error.prototype.stack = 1 } catch (e) { e.name }", "TypeError")
+}
+
+@(test)
+js_functions_of_text :: proc(t: ^testing.T) {
+	is(t, "Function('a, b', 'c', 'return a + b + c')(1, 2, 3)", "6")
+	is(t, "[typeof Function('return typeof anonymous')(), Function('return typeof anonymous')(), Function('return () => typeof anonymous')()()].join()", "string,undefined,undefined")
+	is(t, "Function('--> a').length", "0") // a comment of old pages
+	for source in ([]string {
+		"Function('}); hit = 1; (function () {')", "Function('}, hit = 1, function () {')", "Function('a) { }, function (b', '')", "Function('a) { hit = 1 }) (function (b', '')",
+		"Function('/*', '*/) {')", "Function('-->', '')", "Function('}')", "Function('{')", "Function('}) //')", "Function('}) /*')", "Function('a = function () {', '}')",
+		"Function('a = 1) { hit = 1; } + function (', '')", "Function('} => {')", "(async () => {}).constructor('}); hit = 1; (async function () {')",
+	}) {
+		throws(t, source, "SyntaxError")
+		testing.expect_value(t, run("typeof hit"), "undefined")
+	}
+	// `eval` sees what is global, and keeps what it declares with `let`.
+	is(t, "eval('var a = 1; let b = 2; function c() { return b } class D {}; a + c()') + [typeof a, typeof b, typeof c, typeof D, c(), eval(5), eval()].join()", "3number,undefined,function,undefined,2,5,")
+	is(t, "eval('\"use strict\"; var a = 1; function c() { return a } c()') + typeof a + typeof c", "1undefinedundefined")
+	// Only if the host allows it
+	start(t)
+	vm.can_evaluate = false
+	for source in ([]string{"Function('a')", "new Function", "eval('1')", "(0, eval)('')", "(function* () {}).constructor('a')", "(async () => {}).constructor('a')"}) {
+		testing.expect_value(t, run(source), "EvalError: Evaluating a string as JavaScript is not allowed here")
+	}
+	testing.expect_value(t, run("try { Function('return this')() } catch (e) { eval(7) }"), "7")
+}
+
+@(test)
+js_function_from_the_host :: proc(t: ^testing.T) {
+	start(t)
+	f, error := js.vm_function(&vm, "onclick", {"event"}, "é = this.a + event; // no end\nif (event > 5)\n\tthrow new Error(typeof onclick)", "a.html", 20)
+	testing.expect_value(t, error, js.Error.None)
+	this, _ := js.vm_eval(&vm, "({a: 1})")
+	_, error = js.vm_call(&vm, f, this, js.int_value(2))
+	testing.expect(t, error == .None && run("é") == "3")
+	slot := js.vm_retain(&vm, f)
+	js.vm_gc(&vm)
+	_, error = js.vm_call(&vm, js.vm_retained(&vm, slot), this, js.int_value(6))
+	testing.expectf(t, error == .Thrown && vm.error_line == 22 && vm.error_column == 2, "%v %d:%d", error, vm.error_line, vm.error_column)
+	testing.expect_value(t, js.vm_error_text(&vm, make([]u8, 100, context.temp_allocator)), "Error: undefined")
+	f, error = js.vm_function(&vm, "onclick", {"event", "b"}, "}); hit = 1; (function () {", "a.html", 20)
+	testing.expectf(t, error == .Thrown && f == js.UNDEFINED && vm.error_line == 20, "%v %d:%d", error, vm.error_line, vm.error_column)
+	testing.expect_value(t, run("typeof hit"), "undefined")
 }
 
 @(test)

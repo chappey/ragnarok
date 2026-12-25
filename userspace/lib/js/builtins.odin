@@ -909,26 +909,68 @@ function_has_instance :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 // https://262.ecma-international.org/11.0/#sec-function-p1-p2-pn-body
 @(private)
 function_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	b := builder(vm)
+	may_evaluate(vm) or_return
 	traits: bit_set[Code_Flag; u16] // of those that only have a constructor of their own
 	if data := vm.callee.data[0]; data != UNDEFINED {
 		traits = transmute(bit_set[Code_Flag; u16])u16(as_int(data))
 	}
-	put_text(&b, "(async function" if .Async in traits else "(function")
-	put_text(&b, "* anonymous(" if .Generator in traits else " anonymous(")
+	b := builder(vm)
+	body := as_string(vm.names[.Empty])
 	for a, i in args {
 		s := to_string(vm, a) or_return
 		if i == len(args) - 1 {
-			put_text(&b, "\n) {\n")
-		} else if i > 0 {
+			body = s
+			break
+		}
+		if i > 0 {
 			put_unit(&b, ',')
 		}
 		put_string(&b, s)
 	}
-	put_text(&b, "\n) {\n})" if len(args) == 0 else "\n})")
+	params := builder_done(&b) or_return
+	return function_from_text(vm, traits, "anonymous", as_string(params), body, "", 1)
+}
+
+// A page is safer when what it got from others cannot become a script, so the host decides. Browsers have such an error for
+// pages with a policy, and libraries are ready for it: https://www.w3.org/TR/CSP3/#can-compile-strings
+@(private="file")
+may_evaluate :: proc "contextless" (vm: ^VM) -> bool {
+	return vm.can_evaluate || throw_error(vm, .Eval_Error, "Evaluating a string as JavaScript is not allowed here")
+}
+
+// `line` is that of the function itself, whose body begins two lines after it.
+// https://262.ecma-international.org/11.0/#sec-createdynamicfunction
+@(private)
+function_from_text :: proc "contextless" (vm: ^VM, traits: bit_set[Code_Flag; u16], name: string, params, body: ^String, source_name: string, line: u32) -> (result: Value, ok: bool) {
+	b := builder(vm)
+	put_text(&b, "(async function" if .Async in traits else "(function")
+	put_text(&b, "* " if .Generator in traits else " ")
+	put_text(&b, name)
+	put_unit(&b, '(')
+	put_string(&b, params)
+	put_text(&b, "\n) {\n")
+	put_string(&b, body)
+	END :: "\n})"
+	put_text(&b, END)
 	source := builder_done(&b) or_return
 	text := string_utf8(vm, as_string(source)) or_return
-	f := function_from_source(vm, text, "", 1)
+	size := string_bytes(body) if .Wide in body.flags else int(body.length)
+	f := function_from_source(vm, text, source_name, line, .Function, len(text) - len(END) - size - len("{\n"))
+	(f != nil) or_return
+	return call(vm, object_value(f), object_value(vm.global))
+}
+
+// Only as if it was called by another name than `eval`: what it runs sees the global variables, not those of a function
+// around the call.
+// https://262.ecma-international.org/11.0/#sec-eval-x
+@(private)
+global_eval :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	if !is_string(arg(args, 0)) {
+		return arg(args, 0), true
+	}
+	may_evaluate(vm) or_return
+	text := string_utf8(vm, as_string(args[0])) or_return
+	f := function_from_source(vm, text, "", 1, .Eval)
 	(f != nil) or_return
 	return call(vm, object_value(f), object_value(vm.global))
 }

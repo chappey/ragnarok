@@ -371,7 +371,7 @@ vm_start :: proc() -> bool {
 		slice.zero(g_memory[:min(used, len(g_memory))])
 	}
 	js.vm_init(&g_vm, g_memory, 1) or_return
-	g_vm.fuel = FUEL
+	g_vm.fuel, g_vm.can_evaluate = FUEL, true
 	return true
 }
 

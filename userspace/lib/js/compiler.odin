@@ -243,6 +243,7 @@ Unit :: struct {
 	labels:     ^Node, // in front of the statement that comes next
 	result:     int, // slot of the value of a script
 	is_global:  bool, // what is declared now is outside of all functions and blocks
+	is_eval:    bool, // but not what `let`, `const` and `class` declare
 	scans:      bool, // for mistakes and names only: nothing is made
 	around:     []Local, // of a function that is compiled later: what it needs of those around it
 }
@@ -564,7 +565,7 @@ declare_names :: proc "contextless" (u: ^Unit, s: Scope, target: ^Node, kind: Lo
 	#partial switch target.kind {
 	case .Name:
 		u.c.from = target.from
-		if u.is_global {
+		if u.is_global && !u.is_eval {
 			line_set(u, target.from)
 			emit_name(u, .Define_Constant if kind == .Const else .Define_Lexical, target.value)
 		} else {
@@ -989,13 +990,17 @@ code_compile :: proc "contextless" (vm: ^VM, code: ^Code) -> bool {
 @(private="file")
 program_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 	u.result = slot_new(u)
+	scope := scope_begin(u)
+	u.is_eval = u.c.p.goal == .Eval
+	u.is_global = !u.is_eval || .Strict not_in code.traits
 	for name := u.node.c; name != nil; name = name.next {
-		if .Hoisted not_in name.flags || is_free(u, name.value) {
+		if !u.is_global {
+			declare(u, scope, name.value, .Var)
+		} else if .Hoisted not_in name.flags || is_free(u, name.value) {
 			emit_name(u, .Define_Var, name.value)
 		}
 	}
-	u.is_global = true
-	declare_block(u, scope_begin(u), u.node.b)
+	declare_block(u, scope, u.node.b)
 	u.is_global = false
 	statements(u, u.node.b)
 	emit(u, .Get_Local, u.result)
