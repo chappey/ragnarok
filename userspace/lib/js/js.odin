@@ -63,6 +63,9 @@ called for.
 */
 Fuel_Proc :: #type proc "contextless" (user_ptr: rawptr) -> i64
 
+// Fills all of it with bytes that nobody can guess, or returns false.
+Random_Proc :: #type proc "contextless" (user_ptr: rawptr, into: []u8) -> bool
+
 // Keys and other values that are used by the engine itself
 Name :: enum u8 {
 	Empty,
@@ -162,6 +165,8 @@ VM :: struct {
 	console_user_ptr: rawptr,
 	clock:            Clock_Proc, // or nil: then it is always 1970
 	clock_user_ptr:   rawptr,
+	random_bytes:     Random_Proc, // or nil: then crypto throws
+	random_user_ptr:  rawptr,
 	utc_offset:       int, // minutes that local time is ahead of UTC, for Date
 	host_roots:       proc "contextless" (vm: ^VM, user_ptr: rawptr), // or nil, as the next two. host.odin
 	host_sweep:       proc "contextless" (vm: ^VM, user_ptr: rawptr),

@@ -364,3 +364,22 @@ js_base64 :: proc(t: ^testing.T) {
 	prints(t, "log(btoa(''), btoa('a'), btoa('ab'), btoa('abc'), btoa('\\u00ff\\u00fe'), btoa(12), fails(() => btoa('\\u20ac')), fails(() => btoa()))", " YQ== YWI= YWJj //4= MTI= InvalidCharacterError TypeError;")
 	prints(t, "log(atob('YQ=='), atob('YQ'), atob(' Y W\\nJj '), atob('//4=').charCodeAt(0), atob('').length, ['YQ=', 'Y', '=', '====', 'YQ===', 'Y=Q=', 'YW-j', 'YWJj=', 'YR=='].map(x => fails(() => atob(x))))", "a a abc 255 0 InvalidCharacterError,InvalidCharacterError,InvalidCharacterError,InvalidCharacterError,InvalidCharacterError,InvalidCharacterError,InvalidCharacterError,InvalidCharacterError,nothing;")
 }
+
+@(private="file")
+count_up :: proc "contextless" (user_ptr: rawptr, into: []u8) -> bool {
+	from := (^u8)(user_ptr)
+	for &byte in into {
+		byte = from^
+		from^ += 17
+	}
+	return true
+}
+
+@(test)
+js_random_bytes :: proc(t: ^testing.T) {
+	prints(t, "var v = new Uint8Array(4).fill(9); log(fails(() => crypto.getRandomValues(v)), v, fails(() => crypto.randomUUID()))", "OperationError 0,0,0,0 OperationError;")
+	from := u8(1)
+	vm.random_bytes, vm.random_user_ptr = count_up, &from
+	testing.expect_value(t, run("log(crypto.getRandomValues(v) === v, v, crypto.getRandomValues(new Uint16Array(1)), crypto.randomUUID(), crypto)"), "true 1,18,35,52 22085 6778899a-abbc-4dde-af00-112233445566 [object Crypto];")
+	testing.expect_value(t, run("log(fails(() => crypto.getRandomValues(new Float32Array(1))), fails(() => crypto.getRandomValues(new Uint8Array(65537))), fails(() => crypto.getRandomValues([1])), new Set([1, 2, 3].map(() => crypto.randomUUID())).size)"), "TypeMismatchError QuotaExceededError TypeError 3;")
+}

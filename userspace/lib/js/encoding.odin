@@ -3,7 +3,8 @@ package js
 import "base:intrinsics"
 import "lib:fmt"
 
-// Text as bytes and bytes as text: https://encoding.spec.whatwg.org/, and atob and btoa.
+// Text as bytes and bytes as text, and random ones: https://encoding.spec.whatwg.org/, atob and btoa, and what of
+// https://w3c.github.io/webcrypto/ gives random bytes.
 
 // -- TextEncoder and TextDecoder --
 
@@ -362,4 +363,66 @@ base64_decode :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		}
 	}
 	return builder_done(&b)
+}
+
+// -- Random bytes --
+
+@(private="file", rodata)
+CRYPTO_METHODS := [?]Method{{"getRandomValues", crypto_values, 1}, {"randomUUID", crypto_uuid, 0}}
+
+@(private)
+crypto_new :: proc "contextless" (vm: ^VM) -> (o: ^Object, ok: bool) {
+	o = plain_new(vm)
+	(o != nil) or_return
+	methods_add(vm, o, CRYPTO_METHODS[:], usual = PLAIN) or_return
+	return o, tag_add(vm, o, "Crypto")
+}
+
+// Keys and tokens are made of these, so there is nothing to put in their place. Math.random is no such source.
+@(private="file")
+random_fill :: proc "contextless" (vm: ^VM, bytes: []u8) -> bool {
+	if len(bytes) == 0 || vm.random_bytes != nil && vm.random_bytes(vm.random_user_ptr, bytes) {
+		return true
+	}
+	intrinsics.mem_zero(raw_data(bytes), len(bytes))
+	return throw_named(vm, "OperationError", "There is no source of random bytes")
+}
+
+// https://w3c.github.io/webcrypto/#Crypto-method-getRandomValues
+@(private="file")
+crypto_values :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	v := arg(args, 0)
+	if !is_object(v) || as_object(v).kind != .View && as_object(v).kind != .Data_View {
+		return UNDEFINED, throw_type(vm, "The argument is not a view of an ArrayBuffer")
+	}
+	if as_object(v).kind == .Data_View || (^View)(as_object(v)).item >= .Float16 {
+		return UNDEFINED, throw_named(vm, "TypeMismatchError", "The array does not have whole numbers")
+	}
+	bytes := view_bytes((^View)(as_object(v)))
+	if len(bytes) > 65536 {
+		return UNDEFINED, throw_named(vm, "QuotaExceededError", "More than 65536 random bytes were asked for at once")
+	}
+	return v, random_fill(vm, bytes)
+}
+
+// https://w3c.github.io/webcrypto/#Crypto-method-randomUUID
+@(private="file")
+crypto_uuid :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	bytes: [16]u8
+	random_fill(vm, bytes[:]) or_return
+	bytes[6] = bytes[6] & 0xF | 0x40
+	bytes[8] = bytes[8] & 0x3F | 0x80
+	digits := "0123456789abcdef"
+	text: [36]u8
+	at := 0
+	for byte, i in bytes {
+		if i == 4 || i == 6 || i == 8 || i == 10 {
+			text[at] = '-'
+			at += 1
+		}
+		text[at], text[at + 1] = digits[byte >> 4], digits[byte & 0xF]
+		at += 2
+	}
+	s := string_new(vm, string(text[:]))
+	return string_value(s), s != nil
 }

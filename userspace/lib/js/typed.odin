@@ -59,7 +59,7 @@ once all of it was.
 */
 @(private, rodata)
 BUFFER_NAMES := [?]string {
-	"ArrayBuffer", "DataView", "TextEncoder", "TextDecoder",
+	"ArrayBuffer", "DataView", "TextEncoder", "TextDecoder", "crypto",
 	"Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float16Array", "Float32Array",
 	"Float64Array",
 }
@@ -95,6 +95,7 @@ buffers_ready :: proc "contextless" (vm: ^VM) -> bool {
 	made[1] = data_view_setup(vm) or_return
 	made[2] = encoder_setup(vm) or_return
 	made[3] = decoder_setup(vm) or_return
+	made[4] = crypto_new(vm) or_return
 	base := class_make(vm, "TypedArray", typed_refuse, 0, .Typed_Array, TYPED_METHODS[:], TYPED_STATICS[:]) or_return
 	proto := vm.protos[.Typed_Array]
 	species_add(vm, base) or_return
@@ -114,7 +115,7 @@ buffers_ready :: proc "contextless" (vm: ^VM) -> bool {
 		size := int_value(1 << ITEM_SHIFTS[item])
 		value_add(vm, f, "BYTES_PER_ELEMENT", size) or_return
 		value_add(vm, vm.protos[item_proto(item)], "BYTES_PER_ELEMENT", size) or_return
-		made[4 + int(item)] = f
+		made[5 + int(item)] = f
 	}
 	entries: [len(BUFFER_NAMES)]^Entry
 	for name, i in BUFFER_NAMES {
