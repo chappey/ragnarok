@@ -117,6 +117,9 @@ Hooks :: struct {
 	now:       proc "contextless" (user_ptr: rawptr) -> f64, // milliseconds since the page began
 	// A script that has an address is in the page now. It is run with `script_run` when it is there.
 	fetch:     proc "contextless" (user_ptr: rawptr, script: html.Ref),
+	// The text of a module at that address, for which `module_came` is called later. `script` is the <script> that wants it, or {}.
+	// With `shares` it is asked for with the cookies of its site, also if that is another one.
+	module:    proc "contextless" (user_ptr: rawptr, module: int, address: string, script: html.Ref, by_parser, shares: bool) -> Module_Answer,
 	// Whether the page may have this script, which is not one with an address. It must not use the VM. `node` is the element
 	// that it stands in, or {}.
 	allows:    proc "contextless" (user_ptr: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool,
@@ -181,6 +184,15 @@ Dom :: struct {
 	whole:     [6 * url.BYTES_MOST]u8, // where `resolve` works
 	origin_room: [url.BYTES_MOST]u8, // for the target of postMessage
 	marks:     ^js.Array, // of `performance`, or nil
+	// Modules, see module.odin. The first one is none.
+	modules:   [MODULES_MOST]Module,
+	links:     [LINKS_MOST]Module_Link,
+	roots:     [ROOTS_MOST]Module_Root,
+	module_walk: [MODULES_MOST]u16, // where `module_reach` works
+	module_count, link_count: int,
+	module_stamp: u32,
+	waits_for_text: bool, // some may be .Wanted
+	module_names, imports, import_map: Value, // lists, or UNDEFINED
 	sights:    ^js.Array, // observers of places and sizes that look at something, or nil. See sight.odin
 	sights_run: Value,
 	sights_new: bool, // one of them looks at something new
@@ -247,10 +259,12 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	intrinsics.mem_zero(&d.timers, size_of(d.timers))
 	pictures_open(d)
 	asks_open(d)
+	modules_open(d)
 	classes_fill()
 	js.vm_init(&d.vm, memory, seed) or_return
 	vm := &d.vm
 	vm.host_user_ptr, vm.host_roots, vm.host_sweep, vm.on_uncaught = d, roots, sweep, uncaught
+	vm.on_import, vm.import_user_ptr = import_asked, d
 	return window_make(d)
 }
 
@@ -550,6 +564,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 		}
 	}
 	js.vm_mark(vm, d.observers_due)
+	modules_mark(d)
 	js.vm_mark(vm, d.observers_run)
 	for w in d.watches {
 		if w.observer != nil && html.find(doc(d), w.node) != 0 {

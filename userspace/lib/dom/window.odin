@@ -687,7 +687,11 @@ scripts_start :: proc "contextless" (d: ^Dom, first, last: Id) -> bool {
 	}
 	for i in 0 ..< int(list.count) {
 		id, _ := node_in(d, list.items[i])
-		if !is_in_page(d, id) || !bit(d.fresh[:], id) || !is_script_type(d, id) {
+		if !is_in_page(d, id) || !bit(d.fresh[:], id) {
+			continue
+		}
+		kind := script_kind(d, id)
+		if kind == .None {
 			continue
 		}
 		_, has := attr_of(d, id, "src")
@@ -695,7 +699,11 @@ scripts_start :: proc "contextless" (d: ^Dom, first, last: Id) -> bool {
 			continue
 		}
 		fresh_clear(d, id)
-		if has {
+		if kind == .Import_Map {
+			import_map_take(d, id) or_return
+			continue
+		}
+		if has || kind == .Module {
 			if d.hooks.fetch != nil {
 				d.hooks.fetch(d.hooks.user_ptr, html.ref_of(doc, id))
 			}
@@ -774,10 +782,16 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 			fresh_set(d, id)
 			continue
 		}
-		if !is_script_type(d, id) {
+		kind := script_kind(d, id)
+		if kind == .None {
 			continue
 		}
-		if _, has := attr_of(d, id, "src"); has {
+		if kind == .Import_Map {
+			import_map_take(d, id)
+			jobs_run(d)
+			continue
+		}
+		if _, has := attr_of(d, id, "src"); has || kind == .Module {
 			return html.ref_of(doc(d), id), true
 		}
 		script_inline(d, id)

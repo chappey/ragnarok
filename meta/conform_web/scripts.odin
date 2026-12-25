@@ -4,9 +4,11 @@ import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:time"
+import "lib:css"
 import "lib:dom"
 import "lib:html"
 import "lib:js"
+import "lib:layout"
 import "lib:page"
 
 /*
@@ -111,10 +113,13 @@ page_run :: proc(name, text: string) {
 		page_open(false)
 		g_script_page = g_page
 		g_dom, g_heap = new(dom.Dom), make([]u8, SCRIPT_HEAP)
-		g_asked = make([dynamic]html.Ref)
+		g_asked, g_wanted, g_modules = make([dynamic]html.Ref), make([dynamic]Wanted), make([dynamic]int)
 	}
 	p := g_script_page
 	clear(&g_asked)
+	clear(&g_wanted)
+	clear(&g_modules)
+	g_scroll, g_version = {}, 0
 	g_right, g_whole, g_is_reported, g_said, g_clock, g_began = 0, 0, false, "", 0, time.tick_now()
 	page.load(p, transmute([]u8)text, scripts = true)
 	page.style_begin(p, WIDTH, HEIGHT)
@@ -124,6 +129,24 @@ page_run :: proc(name, text: string) {
 		fetch    = proc "contextless" (_: rawptr, script: html.Ref) {
 			context = g_context
 			append(&g_asked, script)
+		},
+		module   = proc "contextless" (_: rawptr, module: int, address: string, script: html.Ref, by_parser, shares: bool) -> dom.Module_Answer {
+			context = g_context
+			append(&g_wanted, Wanted{module, strings.clone(address, context.temp_allocator)})
+			return .Asked
+		},
+		look     = proc "contextless" (_: rawptr) -> bool {
+			context = g_context
+			places_now()
+			return true
+		},
+		scroll   = proc "contextless" (_: rawptr, id: html.Id, to: [2]f32) {
+			p := g_script_page
+			if id == 0 {
+				g_scroll = {clamp(to.x, 0, max(p.l.page_width - WIDTH, 0)), clamp(to.y, 0, max(p.l.page_height - HEIGHT, 0))}
+			} else if box, _ := layout.box_of(&p.l, id); box != 0 {
+				page.scroll_box(p, box, to)
+			}
 		},
 		complain = proc "contextless" (_: rawptr, text: string) {
 			context = runtime.default_context()
@@ -159,17 +182,25 @@ page_run :: proc(name, text: string) {
 		asked_run(base)
 	}
 	asked_run(base)
+	modules_run()
 	dom.read_end(g_dom)
 	dom.load_end(g_dom)
 	for !g_is_reported && g_dom.ended == .None {
 		asked_run(base)
+		did := modules_run()
+		places_now()
+		if dom.sights_due(g_dom) {
+			did |= dom.sights_tell(g_dom)
+		}
 		due, has := dom.timer_due(g_dom)
 		if !has {
+			if did {
+				continue
+			}
 			break
 		}
 		g_clock = max(g_clock, due)
 		dom.timer_run(g_dom)
-		page.restyle(p, 0)
 	}
 	if g_dom.ended != .None {
 		g_said = js.error_text(g_dom.ended)
@@ -177,6 +208,58 @@ page_run :: proc(name, text: string) {
 }
 
 g_random: u64
+
+Wanted :: struct {
+	module:  int,
+	address: string,
+}
+g_wanted: [dynamic]Wanted // texts of modules
+g_modules: [dynamic]int // those that did not run yet, as lib:dom calls them
+g_scroll: [2]f32
+g_version: u32 // of the tree that was last laid out
+
+// What browse does for a script that asks for sizes
+places_now :: proc() {
+	p := g_script_page
+	if g_dom.sheets_due || g_version == 0 {
+		g_dom.sheets_due = false
+		page.style_begin(p, WIDTH, HEIGHT)
+		for id := html.ROOT; id != 0; id = html.following(&p.d, id) {
+			if n := &p.d.nodes[id]; n.tag == .Style && n.kind == .Element {
+				for text := n.first; text != 0; text = p.d.nodes[text].next {
+					css.sheet_add(&p.c, html.text_of(&p.d, p.d.nodes[text].text))
+				}
+			}
+		}
+		page.restyle(p, 0)
+	} else if !page.is_laid(p) {
+		page.restyle(p, 0)
+	}
+	g_version = g_dom.version
+	page.look(p, {g_scroll.x, g_scroll.y, WIDTH, HEIGHT})
+}
+
+modules_run :: proc() -> (did: bool) {
+	for again := true; again && g_dom.ended == .None; did |= again {
+		again = dom.modules_step(g_dom)
+		for len(g_wanted) > 0 && g_dom.ended == .None {
+			one := pop(&g_wanted)
+			path, _, _ := strings.partition(one.address, "?")
+			data, ok := ([]u8)(nil), false
+			if strings.has_prefix(path, SITE) {
+				data, ok = file_read(path[len(SITE):])
+			}
+			dom.module_came(g_dom, one.module, string(data), one.address, ok)
+			again = true
+		}
+		if len(g_modules) > 0 && dom.module_ready(g_dom, g_modules[0]) {
+			dom.module_run(g_dom, g_modules[0])
+			ordered_remove(&g_modules, 0)
+			again = true
+		}
+	}
+	return
+}
 
 report :: proc "contextless" (vm: ^js.VM, this: js.Value, args: []js.Value) -> (result: js.Value, ok: bool) {
 	context = g_context
@@ -201,6 +284,12 @@ asked_run :: proc(base: string) {
 file_run :: proc(script: html.Ref, base: string) {
 	id := html.find(&g_script_page.d, script)
 	if id == 0 {
+		return
+	}
+	if dom.script_kind(g_dom, id) == .Module {
+		if root := dom.module_begin(g_dom, script, true); root >= 0 {
+			append(&g_modules, root)
+		}
 		return
 	}
 	src, _ := html.attr(&g_script_page.d, id, "src")

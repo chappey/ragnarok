@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<title>Modules</title>
+<p id=said>No script ran</p>
+<p id=wrong></p>
+<script>
+const say = text => { const p = document.getElementById('said'); p.textContent = (p.textContent.startsWith('No') ? 'Said:' : p.textContent) + ' ' + text }
+</script>
+<script type=importmap>{"imports": {"words": "./module_words.js"}}</script>
+<script type=module>
+import {greeting} from 'words'
+import count from './module_count.js'
+say(greeting + count())
+addEventListener('keydown', async e => {
+	if (e.key != 'F2') return
+	const late = await import('./module_late.js')
+	say(late.default)
+	import('./module_none.js').catch(e => say(e.name))
+})
+</script>
+<script nomodule>say('old')</script>
+<script type=module src=module_none.js onerror="document.getElementById('wrong').textContent = 'One did not come'"></script>
+<script type=module src=module_last.js></script>
+<script>say('first')</script>

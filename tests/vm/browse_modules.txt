@@ -1,0 +1,16 @@
+# Modules come from the server, each once, and run after the page was read. import() brings one later.
+key super+r
+wait window launcher
+type browse
+key enter
+wait window New tab
+key control+l
+type {home}/modules.html
+key enter
+wait window Modules
+shows No script ran
+type J
+shows Said: first hello12 last3/module_last.js
+shows One did not come
+key f2
+shows last.js late hello1 TypeError

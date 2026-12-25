@@ -69,6 +69,11 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 			context = runtime.default_context()
 			append(&asked, script)
 		},
+		module   = proc "contextless" (user_ptr: rawptr, module: int, address: string, script: html.Ref, by_parser, shares: bool) -> dom.Module_Answer {
+			context = runtime.default_context()
+			append(&wanted, Wanted{module, strings.clone(address, context.temp_allocator)})
+			return .Asked
+		},
 		go       = proc "contextless" (user_ptr: rawptr, address: string) {
 			context = runtime.default_context()
 			fmt.sbprintf(&said, "go %s;", address)
@@ -150,6 +155,7 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 	strings.builder_reset(&said)
 	clock, place, scrolled_to = 0, 1, {}
 	clear(&asked)
+	clear(&wanted)
 	clear(&calls)
 	page.load(the_page, transmute([]u8)text, scripts = true)
 	is_open := dom.open(the_dom, the_page, memory[:size], "https://example.com:8080/a/b.html?q=1#here", hooks, seed)
@@ -176,6 +182,10 @@ read :: proc() {
 			break
 		}
 		src, _ := html.attr(&the_page.d, html.find(&the_page.d, script), "src")
+		if dom.script_kind(the_dom, html.find(&the_page.d, script)) == .Module {
+			append(&asked, script)
+			continue
+		}
 		dom.script_run(the_dom, script, fmt.tprintf("console.log('%s')", src), src)
 	}
 	dom.read_end(the_dom)
@@ -398,7 +408,7 @@ dom_runs_scripts_in_order :: proc(t: ^testing.T) {
 	testing.expectf(t, got == "SCRIPT ;one;1 s loading;micro;content;load complete;", "%q", got)
 	got = run(`var s = document.createElement('script'); s.textContent = 'console.log("now", document.currentScript === s)'; document.body.append(s); console.log('after');
 		document.body.append(s); var x = document.createElement('script'); x.src = 'far'; document.body.append(x)`)
-	testing.expectf(t, got == "now true;after;" && len(asked) == 1, "%q", got)
+	testing.expectf(t, got == "now true;after;" && len(asked) == 2, "%q", got) // the module and this one
 }
 
 // Those in a <template> wait until a copy of them is put into the page, and what `innerHTML` makes never runs.
@@ -1445,5 +1455,85 @@ dom_sees_places :: proc(t: ^testing.T) {
 	page.lay(the_page)
 	dom.sights_tell(the_dom)
 	says(t, strings.to_string(said), "far true;true (max-width: 500px);")
+	free_all(context.temp_allocator)
+}
+
+@(private="file")
+Wanted :: struct {
+	module:  int,
+	address: string,
+}
+@(private="file")
+wanted: [dynamic; 64]Wanted
+
+@(private="file")
+File :: struct {
+	path, text: string, // of https://example.com:8080
+}
+
+// Does for modules what a program does, until nothing is left. The first letter of what was fetched goes to `said`.
+@(private="file")
+load :: proc(files: []File) -> string {
+	strings.builder_reset(&said)
+	roots: [dynamic; 16]int
+	for script in asked {
+		append(&roots, dom.module_begin(the_dom, script, true))
+	}
+	clear(&asked)
+	for round := 0; round < 100; round += 1 {
+		did := dom.modules_step(the_dom)
+		for len(wanted) > 0 {
+			one := pop(&wanted)
+			found := false
+			for f in files {
+				if strings.concatenate({"https://example.com:8080", f.path}, context.temp_allocator) == one.address {
+					found = true
+					dom.module_came(the_dom, one.module, f.text, one.address, true)
+				}
+			}
+			if !found {
+				dom.module_came(the_dom, one.module, "", "", false)
+			}
+			did = true
+		}
+		if len(roots) > 0 && dom.module_ready(the_dom, roots[0]) {
+			dom.module_run(the_dom, roots[0])
+			ordered_remove(&roots, 0)
+			did = true
+		}
+		if !did {
+			break
+		}
+	}
+	return strings.clone(strings.to_string(said), context.temp_allocator)
+}
+
+@(test)
+dom_runs_modules :: proc(t: ^testing.T) {
+	open(`<!DOCTYPE html><script type=importmap>{"imports": {"lib": "/lib.js", "dir/": "./d/", "gone": null, "/moved.js": "/lib.js"}, "scopes": {"/deep/": {"lib": "/other.js"}}}</script>
+		<script type=module id=m>import {x} from './x.js'; import l from 'lib'; import d from 'dir/y.js'; console.log(x, l, d, import.meta.url, document.currentScript, this)</script>
+		<script nomodule>console.log('old')</script><script>console.log('first')</script><script type=module src=/deep/z.js onload="console.log('load')" onerror="console.log('error')"></script>
+		<script type=module src=none.js onerror="console.log('none')"></script><script type=module src=bad.js onerror="console.log('no')" onload="console.log('ran')"></script><script type=module src=/deep/z.js></script>`)
+	strings.builder_reset(&said)
+	read()
+	says(t, strings.to_string(said), "first;")
+	says(t, load({{"/a/x.js", "import './../a/x.js'; export let x = 'x'; console.log('once')"}, {"/lib.js", "export default 'lib'"}, {"/other.js", "export default 'other'"},
+		{"/a/d/y.js", "export default 'y'"}, {"/deep/z.js", "import a from 'lib'; import b from '/moved.js'; console.log(a, b, import.meta.url)"}, {"/a/bad.js", "\nlet a = ;"}}),
+		"once;x lib y https://example.com:8080/a/b.html?q=1#here null undefined;other lib https://example.com:8080/deep/z.js;load;none;Uncaught SyntaxError: Unexpected token ';' (https://example.com:8080/a/bad.js:2);ran;")
+	files := []File{{"/a/m.js", "console.log('m'); export let v = await 3; export const u = import.meta.url"}, {"/a/n.js", "import {q} from './m.js'"}, {"/a/c1.js", "import './c2.js'; export default 1"}, {"/a/c2.js", "import './c1.js'; console.log('c2')"}, {"/a/t.js", "throw new Error('t')"}}
+	says(t, run(`import('./m.js').then(m => console.log(m.v, m.u)); import('./m.js').then(m => console.log('again')); import('./no.js').catch(e => console.log(e.name)); import('bare').catch(e => console.log(e.name)); import('gone').catch(e => console.log(e.name)); console.log('sync')`), "sync;")
+	got := load(files)
+	for part in ([]string{"m;3 https://example.com:8080/a/m.js;", "again;", "TypeError;"}) {
+		testing.expectf(t, strings.contains(got, part), "%q has no %q", got, part)
+	}
+	testing.expect_value(t, strings.count(got, "TypeError;"), 3)
+	testing.expect_value(t, strings.count(got, "m;"), 1)
+	says(t, run(`import('./c1.js').then(m => console.log(m.default)); import('./n.js').catch(e => console.log(e.name)); import('./t.js').catch(e => console.log(e.message))`), "")
+	got = load(files)
+	for part in ([]string{"c2;", "1;", "SyntaxError;", "t;"}) {
+		testing.expectf(t, strings.contains(got, part), "%q has no %q", got, part)
+	}
+	says(t, run(`var s = document.createElement('script'); s.type = 'module'; s.textContent = 'console.log("late"); throw 5'; document.body.append(s); console.log('before')`), "before;")
+	says(t, load(files), "late;Uncaught 5 (https://example.com:8080/a/b.html?q=1#here:0);")
 	free_all(context.temp_allocator)
 }

@@ -846,7 +846,6 @@ Own :: enum u8 {
 // The keys of the object itself, whole numbers first and in order. Whole numbers are strings unless
 // `as_keys`.
 // https://262.ecma-international.org/11.0/#sec-ordinaryownpropertykeys
-@(private)
 own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false) -> (list: ^Array, ok: bool) {
 	if .Proxy in o.flags {
 		return proxy_keys(vm, o, what, as_keys)

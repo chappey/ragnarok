@@ -60,8 +60,23 @@ Run :: struct {
 	key:       Key,
 	turn:      Turn,
 	by_parser: bool,
+	module:    enum u8 {No, New, Begun}, // a module, for which lib:dom knows what it waits for: `root`
+	root:      int,
 	serial:    u32,
 }
+
+// The text of a module that is on its way
+@(private = "file")
+Module_Part :: struct {
+	module:    int, // of lib:dom, or 0 if this one is free
+	key:       Key,
+	node:      html.Ref,
+	by_parser: bool,
+}
+@(private = "file")
+MODULE_PARTS_MOST :: 32 // our choice
+@(private = "file")
+g_module_parts: [MODULE_PARTS_MOST]Module_Part
 
 g_scripts: struct {
 	state:     Scripts,
@@ -167,6 +182,7 @@ scripts_start :: proc "contextless" () {
 		},
 		places = proc "contextless" (_: rawptr) -> int {return tab().count},
 		fetch = proc "contextless" (_: rawptr, script: html.Ref) {run_add(script, .Soon, by_parser = false)},
+		module = module_ask,
 		picture = proc "contextless" (_: rawptr, img: html.Ref, asks: bool) -> dom.Picture {return picture_state(img, asks)},
 		allows = proc "contextless" (_: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool {
 			return policy_allows({kind = kind, text = text}, node)
@@ -238,7 +254,7 @@ scripts_close :: proc "contextless" () {
 		ipc.memory_free(raw_data(s.heap), len(s.heap))
 	}
 	intrinsics.mem_zero(s, size_of(g_scripts))
-	g_runs = {}
+	g_runs, g_module_parts = {}, {}
 	told_clear()
 }
 
@@ -446,6 +462,18 @@ work_one :: proc "contextless" (now: u64) -> bool {
 			return true
 		}
 	}
+	for &r in g_runs {
+		if r.turn != .Free && r.module == .New {
+			r.root, r.module = dom.module_begin(d, r.node, r.by_parser), .Begun
+			if r.root < 0 {
+				r = {}
+			}
+			return true
+		}
+	}
+	if modules_take() || dom.modules_step(d) {
+		return true
+	}
 	if s.reads {
 		blocking := run_next(.Blocking)
 		if blocking == nil {
@@ -455,6 +483,7 @@ work_one :: proc "contextless" (now: u64) -> bool {
 				node := html.find(&g_page.d, script)
 				_, soon := html.attr(&g_page.d, node, "async")
 				_, late := html.attr(&g_page.d, node, "defer")
+				late ||= dom.script_kind(d, node) == .Module
 				run_add(script, .Soon if soon else .Deferred if late else .Blocking, by_parser = true)
 			} else {
 				s.reads = false
@@ -520,6 +549,10 @@ run_add :: proc "contextless" (script: html.Ref, turn: Turn, by_parser: bool) {
 	}
 	g_run_serial += 1
 	r^ = {node = script, turn = turn, by_parser = by_parser, serial = g_run_serial}
+	if dom.script_kind(g_scripts.dom, html.find(&g_page.d, script)) == .Module {
+		r.module = .New
+		return
+	}
 	base_take()
 	src, _ := html.attr(&g_page.d, html.find(&g_page.d, script), "src")
 	if 6 * g_base.count + 4 * len(src) + 64 > len(g_whole) {
@@ -545,13 +578,71 @@ run_next :: proc "contextless" (turn: Turn) -> (first: ^Run) {
 
 @(private = "file")
 is_ready :: proc "contextless" (r: ^Run) -> bool {
+	if r.module != .No {
+		return r.module == .Begun && dom.module_ready(g_scripts.dom, r.root)
+	}
 	part := resource_of(r.key)
 	return part == nil || part.state == .Done || part.state == .Failed
+}
+
+// Hooks.module. This can not be in the middle of a script.
+@(private = "file")
+module_ask :: proc "contextless" (_: rawptr, module: int, address: string, script: html.Ref, by_parser, shares: bool) -> dom.Module_Answer {
+	if len(address) > url.BYTES_MOST || !is_web(address) || !policy_allows({kind = .Address, address = address, by_parser = by_parser}, script) {
+		return .Refused
+	}
+	busy := 0
+	for &m in g_module_parts {
+		if m.module != 0 {
+			busy += 1
+			continue
+		}
+		key := part_ask(without_fragment(address), .Script, .Credentials if shares else .Anonymous)
+		if key == {} {
+			break
+		}
+		m = {module, key, script, by_parser}
+		return .Asked
+	}
+	return .Later if busy > 0 else .Refused
+}
+
+// Gives one of the texts that came to lib:dom.
+// https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-single-module-script
+@(private = "file")
+modules_take :: proc "contextless" () -> bool {
+	for &m in g_module_parts {
+		part := resource_of(m.key)
+		if m.module == 0 || part != nil && part.state != .Done && part.state != .Failed {
+			continue
+		}
+		one := m
+		m = {}
+		if part == nil || part.state != .Done || part.type != .Script || part.status >= 400 || part.count > FLAT_BYTES / 2 {
+			dom.module_came(g_scripts.dom, one.module, "", "", false)
+			return true
+		}
+		asked, came := address_text(&part.asked), address_text(&part.url)
+		is_fine := policy_allows({kind = .Address, address = came, by_parser = one.by_parser, moved = asked != came}, one.node)
+		data := resource_bytes(part, FLAT_BYTES / 2)
+		_, skip := charset.marked(data)
+		count, _ := charset.decode(g_flat[:FLAT_BYTES / 2], data[skip:], .Utf8) // whatever its server says
+		name: Address
+		address_set(&name, came)
+		dom.module_came(g_scripts.dom, one.module, string(g_flat[:count]), address_text(&name), is_fine)
+		return true
+	}
+	return false
 }
 
 scripts_use :: proc "contextless" (index: int) -> bool {
 	for r in g_runs {
 		if r.turn != .Free && r.key.index == index && r.key.serial == g_resources[index].serial {
+			return true
+		}
+	}
+	for m in g_module_parts {
+		if m.module != 0 && m.key.index == index && m.key.serial == g_resources[index].serial {
 			return true
 		}
 	}
@@ -565,6 +656,11 @@ scripts_may_move :: proc "contextless" (k: Key, address: string) -> bool {
 			return true
 		}
 	}
+	for m in g_module_parts {
+		if m.module != 0 && m.key == k && policy_allows({kind = .Address, address = address, by_parser = m.by_parser, moved = true}, m.node) {
+			return true
+		}
+	}
 	return false
 }
 
@@ -573,6 +669,10 @@ run_do :: proc "contextless" (r: ^Run) {
 	run := r^
 	r^ = {}
 	d := g_scripts.dom
+	if run.module != .No {
+		dom.module_run(d, run.root)
+		return
+	}
 	node := html.find(&g_page.d, run.node)
 	part := resource_of(run.key)
 	if node == 0 {
