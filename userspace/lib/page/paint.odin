@@ -33,6 +33,7 @@ paint :: proc "contextless" (p: ^Page, to: draw.Surface, x, y: int) {
 	look(p, {f32(x), f32(y), f32(area.w), f32(area.h)})
 	draw.fill(to, area, p.l.ground & 0xFFFFFF if p.has_page else 0xFFFFFF)
 	p.corner_count, p.in_group, p.text_ground, p.window = 0, false, {}, area
+	p.spread, p.shadows = 0, {}
 	if p.has_page && p.l.ground_style != 0 {
 		ground_picture(p, to, pixels_of(p.l.ground_at, {x, y}, {area.x, area.y}), &p.styles[p.l.ground_style])
 	}
@@ -103,7 +104,7 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 	}
 	s := &p.styles[o.style]
 	if o.kind == .Text {
-		reach += text_reach(s)
+		reach += text_reach(p, s)
 	}
 	if .Shared in o.ends {
 		reach += max(s.length[.Border_Top_Width].px, s.length[.Border_Bottom_Width].px) / 2
@@ -156,6 +157,9 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 		}
 		baseline := at_pixel(o.y + o.baseline, y, area.y)
 		color := s.color[.Color]
+		if s.text_shadow.count > 0 {
+			text_shadows_paint(p, into, r, s, int((o.x - f32(x)) * 64) + area.x * 64, baseline, x - area.x, o.text)
+		}
 		// https://www.w3.org/TR/css-text-decor-4/#painting-order
 		lines_paint(into, r, baseline, x - area.x, s, s.look.color, {.Underline, .Overline})
 		if color >> 24 == 0 && p.text_ground.is_on && draw.intersect(r, p.text_ground.rect).w > 0 {
@@ -183,10 +187,13 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 
 // How far what is drawn for a text can reach out of its box
 @(private)
-text_reach :: proc "contextless" (s: ^css.Style) -> (reach: f32) {
+text_reach :: proc "contextless" (p: ^Page, s: ^css.Style) -> (reach: f32) {
 	if s.decoration != {} {
 		reach = (0 if .Thick in s.look.is_auto else 3 * s.look.thick) + (0 if .Offset in s.look.is_auto else abs(s.look.offset))
 		reach += abs(s.look.up) + (s.look.size if s.look.size != s.size else 0)
+	}
+	if s.text_shadow.count > 0 {
+		reach += shadows_find(p, s).reach
 	}
 	return
 }

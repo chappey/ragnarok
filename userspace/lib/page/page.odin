@@ -50,6 +50,8 @@ Page :: struct {
 	scrolls:  [SCROLLS_MOST]Scroll,
 	corner_count: int,
 	in_group: bool,
+	spread:   int, // pixels that were blurred for shadows of text in this painting
+	shadows:  Text_Shadows,
 	text_ground: Text_Ground,
 	window:   draw.Rect, // what is drawn into
 	gradient: css.Gradient, // the one in `table`

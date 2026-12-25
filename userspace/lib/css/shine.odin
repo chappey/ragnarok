@@ -393,7 +393,16 @@ Shadow :: struct {
 
 // Those of a box, the topmost one first
 shadows_of :: proc "contextless" (c: ^Sheets, s: ^Style, all: ^[SHADOWS_MOST]Shadow) -> (count: int) {
-	text := rare_of(c, s).shadow
+	return shadows_read(c, s, rare_of(c, s).shadow, all)
+}
+
+// Those of a text, which have no spread. https://www.w3.org/TR/css-text-decor-4/#text-shadow-property
+text_shadows_of :: proc "contextless" (c: ^Sheets, s: ^Style, all: ^[SHADOWS_MOST]Shadow) -> (count: int) {
+	return shadows_read(c, s, s.text_shadow, all) if s.text_shadow.count > 0 else 0
+}
+
+@(private = "file")
+shadows_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, all: ^[SHADOWS_MOST]Shadow) -> (count: int) {
 	pieces: [PIECES_MOST]Piece
 	sizes := sizes_of(c, s)
 	number, ok := pieces_read(c, int(text.at), int(text.at + text.count), &sizes, &pieces)
@@ -432,10 +441,10 @@ shadows_of :: proc "contextless" (c: ^Sheets, s: ^Style, all: ^[SHADOWS_MOST]Sha
 	return
 }
 
-// How far they reach out of the box
-shadow_reach :: proc "contextless" (c: ^Sheets, s: ^Style) -> (reach: f32) {
+// How far they reach out of the box, or those of a text out of that
+shadow_reach :: proc "contextless" (c: ^Sheets, s: ^Style, of_text := false) -> (reach: f32) {
 	all: [SHADOWS_MOST]Shadow
-	for one in all[:shadows_of(c, s, &all)] {
+	for one in all[:text_shadows_of(c, s, &all) if of_text else shadows_of(c, s, &all)] {
 		if !one.inset {
 			reach = max(reach, max(abs(one.x), abs(one.y)) + one.blur * 1.5 + one.spread)
 		}

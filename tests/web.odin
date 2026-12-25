@@ -529,6 +529,12 @@ css_reads_lines_at_text :: proc(t: ^testing.T) {
 		s := css_style(css_read(CSS_PAGE, one.sheet), "box")
 		testing.expectf(t, s.decoration == one.lines && s.look == one.look && s.under == one.under, "%s: %v %v %v", one.sheet, s.decoration, s.look, s.under)
 	}
+	c := css_read(CSS_PAGE, "body{text-shadow:1px 2px 3px red,-1px 0 currentcolor}#box{color:blue}")
+	all: [css.SHADOWS_MOST]css.Shadow
+	count := css.text_shadows_of(c, css_style(c, "box"), &all)
+	testing.expect(t, count == 2 && all[0] == {color = 0xFFFF0000, x = 1, y = 2, blur = 3} && all[1] == {color = 0xFF0000FF, x = -1})
+	c = css_read(CSS_PAGE, "body{text-shadow:1px 2px red}#box{text-shadow:none}")
+	testing.expect(t, css.text_shadows_of(c, css_style(c, "box"), &all) == 0)
 }
 
 @(test)

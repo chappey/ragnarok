@@ -18,7 +18,7 @@ ground_is :: proc "contextless" (property: Property, short: Short) -> bool {
 	if short != .None {
 		return short == .Mask
 	}
-	return property == of_other(.Mask) || property >= of_other(.Box_Shadow) && property <= of_other(.Background_Clip) || property >= of_other(.Background_Size) && property <= of_other(.Stroke_Width)
+	return property == of_other(.Mask) || property == of_other(.Text_Shadow) || property >= of_other(.Box_Shadow) && property <= of_other(.Background_Clip) || property >= of_other(.Background_Size) && property <= of_other(.Stroke_Width)
 }
 
 @(private)
@@ -91,14 +91,14 @@ ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short,
 		r = {c, from, end}
 		text(c, p, next_solid(&r).text)
 		return true
-	case .Box_Shadow, .Object_Fit, .Object_Position:
+	case .Box_Shadow, .Text_Shadow, .Object_Fit, .Object_Position:
 		pieces: [PIECES_MOST]Piece
 		sizes := Sizes{font = 16, root = 16, line = 18}
 		count, ok := pieces_read(c, from, to, &sizes, &pieces)
 		if !ok || (count != 1 && p == .Object_Fit) {
 			return false
 		}
-		if word := word_find(text_of(c, span(from, to))); word == .None && p == .Box_Shadow {
+		if word := word_find(text_of(c, span(from, to))); word == .None && (p == .Box_Shadow || p == .Text_Shadow) {
 			end = from
 		}
 	case .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat: // up to the next layer

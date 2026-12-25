@@ -106,6 +106,7 @@ Others :: enum u8 {
 	Quotes,
 	Animation_Name, Animation_Duration, Animation_Delay, Animation_Count, Animation_Direction, Animation_Fill, Animation_Play, // see animate.odin
 	Line_Clamp,
+	Text_Shadow,
 }
 
 // All of them in one row
@@ -194,6 +195,7 @@ Style :: struct {
 	letter:      u8, // how much further on the style of its ::first-letter is, or 0
 	picture:     Span, // all layers of the background, for grounds_of
 	shadowed:    bool,
+	text_shadow: Span, // for text_shadows_of
 	masked:      bool, // the background is only to be seen through a picture, that of Rare.mask
 	content:     Span, // for ::before and ::after, with \" \" around texts, as it stands in the sheet
 	before, after: u32, // the styles of those two, or 0

@@ -304,6 +304,114 @@ text_ground_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rec
 
 // -- Shadows --
 
+@(private)
+TEXT_BLUR_MOST :: 60 // our choice, in pixels
+@(private)
+SPREAD_MOST    :: 3 << 20 // our choice: pixels in one painting. Each costs six steps
+
+// The shadows that were read last, as most texts have those of the one before
+@(private)
+Text_Shadows :: struct {
+	of:    css.Style, // only what they depend on
+	all:   [css.SHADOWS_MOST]css.Shadow,
+	count: int,
+	reach: f32,
+}
+
+@(private)
+shadows_find :: proc "contextless" (p: ^Page, s: ^css.Style) -> ^Text_Shadows {
+	m := &p.shadows
+	if m.of.text_shadow != s.text_shadow || m.of.size != s.size || m.of.color[.Color] != s.color[.Color] || m.of.near != s.near || m.of.line != s.line || m.of.line_factor != s.line_factor {
+		m.of.text_shadow, m.of.size, m.of.color[.Color], m.of.near = s.text_shadow, s.size, s.color[.Color], s.near
+		m.of.line, m.of.line_factor = s.line, s.line_factor
+		m.count = css.text_shadows_of(&p.c, s, &m.all)
+		m.reach = css.shadow_reach(&p.c, s, true)
+	}
+	return m
+}
+
+/*
+Draws those of a text with its lines, the last one first. A blurred one is drawn aside, a pixel for each byte of cover, and
+then spread three times, which comes near to the curve that is asked for. What is too large for that, or in something that is
+drawn aside itself, or comes when enough was blurred for one painting, is not blurred but pale.
+https://www.w3.org/TR/css-text-decor-4/#text-shadow-property https://www.w3.org/TR/css-backgrounds-3/#shadow-blur
+*/
+@(private)
+text_shadows_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, pen, baseline, scroll: int, text: string) {
+	shadows := shadows_find(p, s)
+	for i := shadows.count - 1; i >= 0; i -= 1 {
+		one := &shadows.all[i]
+		x, y := int(math.floor(one.x + 0.5)), int(math.floor(one.y + 0.5))
+		over := draw.Rect{r.x + x, r.y + y, r.w, r.h}
+		color := one.color
+		if one.blur < 0.5 {
+			text_draw(&p.type, to, s, pen + x * 64, baseline + y, text, color)
+			lines_paint(to, over, baseline + y, scroll, s, color)
+			continue
+		}
+		// https://www.w3.org/TR/filter-effects-1/#feGaussianBlurElement
+		deviation := min(one.blur, TEXT_BLUR_MOST) / 2
+		wide := max(int(deviation * 3 * 2.5066283 / 4 + 0.5), 1) | 1
+		reach := 3 * (wide / 2) + 1
+		slack := int(s.size / 2) + 2 // letters can hang out of their box
+		seen := draw.intersect({over.x - reach - slack, over.y - reach - slack, over.w + 2 * (reach + slack), over.h + 2 * (reach + slack)}, to.clip)
+		if seen.w <= 0 || seen.h <= 0 {
+			continue
+		}
+		// What is not seen itself still shines into what is
+		w, h := seen.w + 2 * reach, seen.h + 2 * reach
+		if p.in_group || w * h > GROUP_PIXELS || p.spread + w * h > SPREAD_MOST {
+			text_draw(&p.type, to, s, pen + x * 64, baseline + y, text, color & 0xFFFFFF | color >> 25 << 24)
+			continue
+		}
+		p.spread += w * h
+		aside := draw.surface(&p.group[0][0], w, w, h)
+		draw.fill(aside, aside.clip, 0)
+		left, top := seen.x - reach, seen.y - reach
+		text_draw(&p.type, aside, s, pen + (x - left) * 64, baseline + y - top, text, 0xFF_FFFFFF)
+		lines_paint(aside, {over.x - left, over.y - top, over.w, over.h}, baseline + y - top, scroll + left, s, 0xFF_FFFFFF)
+		cover := p.group[0][:w * h]
+		for &pixel in cover {
+			pixel = (pixel & 255) << 16 // a fraction, so that nothing is lost on the way
+		}
+		for _ in 0 ..< 3 {
+			for row in 0 ..< h {
+				line_spread(cover[row * w:], p.group[1][:w], w, 1, wide)
+			}
+			for column in 0 ..< w {
+				line_spread(cover[column:], p.group[1][:h], h, w, wide)
+			}
+		}
+		alpha := color >> 24
+		for row in 0 ..< seen.h {
+			for column in 0 ..< seen.w {
+				if part := (cover[(row + reach) * w + column + reach] >> 8) * alpha / 255 >> 8; part > 0 {
+					pixel := &to.pixels[(seen.y + row) * to.pitch + seen.x + column]
+					pixel^ = draw.blend_plain(pixel^, color & 0xFFFFFF, part)
+				}
+			}
+		}
+	}
+}
+
+// Makes each of `count` numbers, a `step` from one to the next, the mean of the `wide` ones around it.
+@(private)
+line_spread :: proc "contextless" (line, aside: []u32, count, step, wide: int) {
+	half := wide / 2
+	sum := u32(0) // of at most 57 numbers below 2^24
+	for i in 0 ..< count {
+		aside[i] = line[i * step]
+	}
+	for i in 0 ..< min(half, count) {
+		sum += aside[i]
+	}
+	for i in 0 ..< count {
+		sum += aside[i + half] if i + half < count else 0
+		line[i * step] = sum / u32(wide)
+		sum -= aside[i - half] if i >= half else 0
+	}
+}
+
 /*
 Draws those outside of a box, or those inside of it. How dark a pixel is comes from its distance to the edge of the
 shape, as if that were straight there: at the end of a blurred corner it is a little off, which one cannot see.
@@ -427,7 +535,7 @@ group_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [2]
 		if o.kind == .Back && p.styles[o.style].shadowed {
 			reach += css.shadow_reach(&p.c, &p.styles[o.style])
 		} else if o.kind == .Text {
-			reach += text_reach(&p.styles[o.style])
+			reach += text_reach(p, &p.styles[o.style])
 		}
 		r := layout.Rect{o.x + s.shift.x - reach, o.y + s.shift.y - reach, o.w + 2 * reach, o.h + 2 * reach}
 		if s.space == effect {

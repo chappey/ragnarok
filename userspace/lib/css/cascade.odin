@@ -289,7 +289,7 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 	}
 	s.color[.Color] = from.color[.Color]
 	s.size, s.line, s.line_factor, s.weight, s.family, s.scope = from.size, from.line, from.line_factor, from.weight, from.family, from.scope
-	s.quotes, s.under = from.quotes, from.under
+	s.quotes, s.under, s.text_shadow = from.quotes, from.under, from.text_shadow
 	s.near = from.near
 	if r := rare_of(c, from); from.rare != 0 && r.contains != .None {
 		s.near[0] = r.container
@@ -612,7 +612,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 	case at < P_OTHERS: inherited = Colors(at - P_COLORS) == .Color
 	case:
 		#partial switch Others(at - P_OTHERS) {
-		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Quotes, .Underline_Offset: inherited = true
+		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Quotes, .Underline_Offset, .Text_Shadow: inherited = true
 		}
 	}
 	if kind == .Unset {
@@ -782,6 +782,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 		s.look.thick = from.look.thick
 		s.look.is_auto = from.look.is_auto & {.Thick}
 	case .Underline_Offset: s.under = from.under
+	case .Text_Shadow: s.text_shadow = from.text_shadow
 	case .Background_Image: s.picture = from.picture
 	case .Content:     s.content = from.content
 	case .Quotes:      s.quotes = from.quotes
@@ -870,6 +871,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 		s.look.thick = clamp(part_of_font(c, s, d, sizes), 0, 200) // our choice
 	case .Underline_Offset: s.under = UNDER_AUTO if d.kind == .Word else clamp(part_of_font(c, s, d, sizes), -1000, 1000) // our choice
 	case .Background_Image: s.picture = d.span
+	case .Text_Shadow: s.text_shadow = d.span
 	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color: outline_put(c, s, p, d, sizes)
 	case .Container_Type: contain_put(c, s, Contain(clamp(int(d.number), 0, len(Contain) - 1)))
 	case .Aspect_Ratio: ratio_put(c, s, d.number, d.word == .Auto)

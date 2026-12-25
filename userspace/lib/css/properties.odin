@@ -258,6 +258,7 @@ KNOWN := [?]Known {
 	{"text-decoration-thickness", Property(P_OTHERS + int(Others.Decoration_Thickness)), .None},
 	{"text-indent", Property(Lengths.Text_Indent), .None},
 	{"text-overflow", Property(P_WORDS + int(Words.Text_Overflow)), .None},
+	{"text-shadow", Property(P_OTHERS + int(Others.Text_Shadow)), .None},
 	{"text-transform", Property(P_WORDS + int(Words.Text_Transform)), .None},
 	{"text-underline-offset", Property(P_OTHERS + int(Others.Underline_Offset)), .None},
 	{"top", Property(Lengths.Top), .None},

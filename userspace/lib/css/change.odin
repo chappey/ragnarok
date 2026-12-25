@@ -660,6 +660,7 @@ style_compare :: proc "contextless" (c: ^Sheets, old, new: u32) -> Changed {
 	}
 	same(c, &a.picture, &b.picture)
 	same(c, &a.content, &b.content)
+	same(c, &a.text_shadow, &b.text_shadow)
 	if a.quotes != b.quotes && min(a.quotes, b.quotes) > 1 && text_of(c, c.quotes[a.quotes]) == text_of(c, c.quotes[b.quotes]) {
 		b.quotes = a.quotes
 	}
@@ -689,6 +690,7 @@ style_compare :: proc "contextless" (c: ^Sheets, old, new: u32) -> Changed {
 		}
 	}
 	a.color, a.decoration, a.look, a.under = b.color, b.decoration, b.look, b.under // only painting reads these, and the pointer the next one
+	a.text_shadow = b.text_shadow
 	a.word[.Pointer_Events], a.word[.Scrollbar_Width] = b.word[.Pointer_Events], b.word[.Scrollbar_Width]
 	return .Colors if a == b else .Places
 }
