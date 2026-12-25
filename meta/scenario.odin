@@ -12,6 +12,8 @@ import "core:time"
 Files that say what a machine has to do, one step in each line, for `test --vm`. Each step is a request to the bridge, or
 two. There are no variables, conditions or loops on purpose: what needs them is a program that calls `rpc`.
 
+{home} in a step is the address of a web server for the files in tests/vm/home; home.odin.
+
   # why                       nothing
   machine <options>           before all steps: what `run` calls --memory, --cores, --screens, --no-net and --disk
   run <line>                  a line of tools as at the prompt, with |, > and "words with spaces". It has to succeed
@@ -238,6 +240,8 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 		}
 	}
 
+	s := s
+	s.rest = home_put(m, s.rest)
 	words := strings.fields(s.rest)
 	switch s.verb {
 	case "run", "begin":
