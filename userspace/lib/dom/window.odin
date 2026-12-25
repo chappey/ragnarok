@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package dom
 
+import "lib:charset"
 import "lib:css"
 import "lib:html"
 import "lib:js"
@@ -846,7 +847,7 @@ document_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 		return text_value(vm, string(buffer[:html.text_collect(doc, title, buffer[:])]) if title != 0 else "")
 	case .Url:     return text_value(vm, d.address if is_main else "about:blank")
 	case .Compat:  return text_value(vm, "BackCompat" if doc.quirks && is_main else "CSS1Compat")
-	case .Charset: return text_value(vm, "UTF-8" if doc.charset == .Utf8 || !is_main else "windows-1252")
+	case .Charset: return text_value(vm, charset.names[doc.charset if is_main && doc.charset != .Unknown else .Utf8])
 	case .Type:    return text_value(vm, "text/html")
 	case .Ready:   return text_value(vm, "complete" if d.state == .Complete || !is_main else "loading" if d.state == .Loading else "interactive")
 	case .Script:  return d.script if is_main else js.NULL, true

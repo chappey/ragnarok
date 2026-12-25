@@ -288,6 +288,19 @@ dom_sends_events :: proc(t: ^testing.T) {
 	})
 }
 
+// https://dom.spec.whatwg.org/#dom-document-characterset
+@(test)
+dom_names_the_encoding :: proc(t: ^testing.T) {
+	SOURCE :: "console.log(document.characterSet, document.charset, document.implementation.createHTMLDocument('x').characterSet)"
+	for c in ([]Case{{"<meta charset=koi8-r><p>", "KOI8-R KOI8-R UTF-8;"}, {"<meta charset=latin1><p>", "windows-1252 windows-1252 UTF-8;"}, {"<meta charset=utf-8><p>", "UTF-8 UTF-8 UTF-8;"}}) {
+		open(c.source)
+		read()
+		got := run(SOURCE)
+		testing.expectf(t, got == c.says, "%s: %q", c.source, got)
+	}
+	free_all(context.temp_allocator)
+}
+
 @(test)
 dom_runs_scripts_in_order :: proc(t: ^testing.T) {
 	open(`<body><script>console.log(document.body.lastChild.nodeName, document.currentScript.id)</script><p>1</p><script src=one></script>
