@@ -20,7 +20,10 @@ FIRMWARE :: []string{
 }
 
 // There a program that runs can be replaced.
-host_step_aside :: proc() {}
+host_step_aside :: proc() -> string {
+	own, _ := os.get_executable_path(context.allocator)
+	return own
+}
 
 // QEMU has locks on the disks that it writes to.
 host_is_written :: proc(path: string) -> bool {

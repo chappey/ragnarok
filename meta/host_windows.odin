@@ -15,11 +15,14 @@ host_check_build :: proc() {}
 
 // Nobody can write to a program that runs, so while a machine runs, the next `odin run meta` could not put
 // its own one there. A program can be renamed, though. What those that have ended left is deleted: the
-// number in its name is that of the process.
-host_step_aside :: proc() {
+// number in its name is that of the process. Returns where this program is from now on.
+host_step_aside :: proc() -> string {
 	own, err := os.get_executable_path(context.allocator)
 	if here, _ := os.get_absolute_path("meta.exe", context.allocator); err == nil && strings.equal_fold(own, here) {
-		os.rename("meta.exe", fmt.tprintf("build/meta-%d.exe", os.get_pid()))
+		aside := fmt.tprintf("build/meta-%d.exe", os.get_pid())
+		if os.rename("meta.exe", aside) == nil {
+			own = aside
+		}
 	}
 	files, _ := os.read_all_directory_by_path("build", context.allocator)
 	for file in files {
@@ -29,6 +32,7 @@ host_step_aside :: proc() {
 			os.remove_all(file.fullpath) // which cannot be if QEMU goes on without us
 		}
 	}
+	return own
 }
 
 process_runs :: proc(pid: u32) -> bool {

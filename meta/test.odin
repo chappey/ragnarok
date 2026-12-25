@@ -1,14 +1,16 @@
 package meta
 
+import "core:encoding/base64"
 import "core:encoding/json"
 import "core:fmt"
 import "core:net"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:time"
 
 // Finds mistakes without a machine: `check` has the compiler look at everything, and `test` runs tests/ on this computer.
-// `test --vm` starts a machine, and sees whether it works.
+// `test --vm` starts machines, and has each do what a file in tests/vm/ says. scenario.odin
 
 TEST_FLAGS :: []string{"-collection:lib=userspace/lib", "-vet", "-strict-style"}
 
@@ -120,81 +122,202 @@ tests_named :: proc(part: string) -> []string {
 BOOT_LIMIT :: 90 * time.Second // our choice: several times what a slow computer takes
 HALT_LIMIT :: 15 * time.Second
 
-// Builds the system, starts it without a window, has it do a few things, and turns it off again.
+// One without a window, which a scenario drives.
+Machine :: struct {
+	port:    int,
+	log:     string, // the file with what it says over COM1
+	said:    ^os.File,
+	keys:    ^os.File, // to COM1
+	wire:    Wire,
+	starts:  int,
+	began:   time.Tick,
+	name:    string, // of the scenario, for the files that say why it failed
+}
+
+// Builds the system, and has a machine go through each scenario. Nothing that they write stays.
 vm_test :: proc(args: []string) {
-	o := options_read(args)
-	if o.ephemeral || o.headless || o.forward != 0 || o.files != "" {
-		fail("test --vm only takes --rpc=<port>, --sign, and the options of a build")
+	rest, names: [dynamic]string
+	times := 0
+	for arg in args {
+		name, value := option_split(arg)
+		if name == "--times" {
+			ok: bool
+			if times, ok = strconv.parse_int(value, 10); !ok || times < 1 || times > 64 {
+				fail("--times is how many machines start, from 1 to 64")
+			}
+		} else if strings.has_prefix(arg, "-") {
+			append(&rest, arg)
+		} else {
+			append(&names, arg)
+		}
 	}
+	o := options_read(rest[:])
+	if o.headless || o.forward != 0 || o.files != "" {
+		fail("test --vm only takes --rpc=<port>, --times=<n>, --sign, --ephemeral, names of scenarios, and the options of a build")
+	}
+	files := scenarios_named(names[:])
+	if !o.ephemeral {
+		system_build(o.build, o.sign)
+	}
+	o.ephemeral = true
+	if len(files) == 1 && times <= 1 {
+		vm_test_one(o, files[0])
+		return
+	}
+	vm_test_all(o, files, max(times, len(files)))
+}
+
+/*
+Starts so many machines at once, which share the scenarios out and begin again at the first. Each belongs to a process of
+its own, so that one that fails takes no other with it, and all of them are counted.
+*/
+vm_test_all :: proc(o: Options, files: []string, count: int) {
+	Child :: struct {
+		process: os.Process,
+		file:    string,
+		said:    string,
+		began:   time.Tick,
+		runs:    bool,
+	}
+	at_once := o.build.jobs if o.build.given else clamp(os.get_processor_core_count() / 4, 2, 8) // each has four busy threads while it starts
+	empty_image_make() // once, before all of them want it
+	children := make([]Child, count)
+	began := time.tick_now()
+	started, running, failed := 0, 0, 0
+	for started < count || running > 0 {
+		for started < count && running < at_once {
+			c := &children[started]
+			c.file, c.began, c.runs = files[started % len(files)], time.tick_now(), true
+			c.said = fmt.tprintf("%s/said%d.txt", vm_folder(), started)
+			said, err := os.open(c.said, {.Write, .Create, .Trunc, .Inheritable})
+			if err != nil {
+				fail("cannot write %s: %v", c.said, err)
+			}
+			command: [dynamic]string
+			append(&command, g_own_path, "test", "--vm", "--ephemeral", c.file)
+			if o.rpc != 0 {
+				append(&command, fmt.tprintf("--rpc=%d", o.rpc + started))
+			}
+			c.process, err = os.process_start({command = command[:], stdout = said, stderr = said})
+			os.close(said)
+			if err != nil {
+				fail("cannot run %s: %v", command[0], err)
+			}
+			started += 1
+			running += 1
+		}
+		time.sleep(10 * time.Millisecond)
+		for &c, i in children[:started] {
+			if !c.runs {
+				continue
+			}
+			state, err := os.process_wait(c.process, 0)
+			if err == .Timeout {
+				continue
+			}
+			c.runs = false
+			running -= 1
+			good := err == nil && state.exit_code == 0
+			fmt.printfln("  %s %2d %-24s %5.1f s", "ok    " if good else "FAILED", i + 1, scenario_name(c.file), time.duration_seconds(time.tick_since(c.began)))
+			if !good {
+				failed += 1
+				fmt.eprint(string(read_file(c.said)))
+			}
+		}
+	}
+	os.remove_all(vm_folder())
+	if failed > 0 {
+		fail("%d of %d machines failed", failed, count)
+	}
+	fmt.printfln("Good: %d machines, up to %d at once, started, worked and turned themselves off in %.1f s", count, min(count, at_once), time.duration_seconds(time.tick_since(began)))
+}
+
+vm_test_one :: proc(o: Options, file: string) {
+	o := o
+	steps := scenario_read(file)
 	if o.rpc == 0 {
 		o.rpc = port_free()
 	}
-	system_build(o.build, o.sign)
-	o.ephemeral = true // nothing that it writes stays
+	m := Machine{port = o.rpc, name = scenario_name(file)}
+	machine_start(&m, o)
+	fmt.printfln("QEMU is process %d, at port %d", g_vm.pid, m.port)
+	machine_ready(&m)
+	fmt.printfln("  The desktop is there after %.1f s", time.duration_seconds(time.tick_since(m.began)))
+	for step in steps {
+		scenario_step(&m, file, step)
+	}
+	fmt.printfln("  All %d steps of %s work", len(steps), file)
+	machine_halt(&m)
+	fmt.printfln("Good: it started, worked and turned itself off in %.1f s", time.duration_seconds(time.tick_since(m.began)))
+}
 
+machine_start :: proc(m: ^Machine, o: Options) {
 	command := concat(prepare_vm(o), HEADLESS)
-	log_path := fmt.tprintf("%s/com1.txt", vm_folder())
-	log, log_err := os.open(log_path, {.Write, .Create, .Trunc, .Inheritable})
-	keys, typed, pipe_err := os.pipe()
+	m.log = fmt.tprintf("%s/com1.txt", vm_folder())
+	typed, keys, pipe_err := os.pipe()
+	log_err: os.Error
+	m.said, log_err = os.open(m.log, {.Write, .Create, .Trunc, .Inheritable})
 	if log_err != nil || pipe_err != nil {
 		fail("cannot make a place for COM1")
 	}
-	began := time.tick_now()
-	vm_start(command, keys, log)
-	fmt.printfln("QEMU is process %d, at port %d", g_vm.pid, o.rpc)
-
-	// The firmware talks on the same channel until the kernel begins, so nobody listens before that.
-	wire := Wire{broken = "the kernel does not start"}
-	for wire.broken != "" {
-		if _, err := os.process_wait(g_vm, 0); err != .Timeout {
-			vm_test_fail(log_path, "QEMU ended")
-		}
-		if time.tick_since(began) > BOOT_LIMIT {
-			vm_test_fail(log_path, wire.broken)
-		}
-		time.sleep(100 * time.Millisecond)
-		if strings.contains(string(read_file(log_path)), "=== Ragnarok ===") {
-			wire_close(&wire)
-			wire = rpc_try({port = o.rpc}, 1)
-		}
-	}	result, screen := rpc_ask(&wire, "windows", "{}")
-	if _, has_windows := screen["windows"].(json.Array); !has_windows {
-		vm_test_fail(log_path, fmt.tprintf("the window manager makes no sense: %s", result))
-	}
-	fmt.printfln("  The desktop is there after %.1f s", time.duration_seconds(time.tick_since(began)))
-
-	// Over the files disk and back, through three programs and two pipes
-	tool_test(&wire, log_path, `{"tools":[["sort"]],"stdin":"two\none\ntwo\n","dir":["1:/"],"save":"1:/meta-test.txt"}`, "")
-	tool_test(&wire, log_path, `{"tools":[["grep","-n","t","1:/meta-test.txt"],["sort","-r"]],"dir":["1:/"]}`, "3:two\n2:two\n")
-	tool_test(&wire, log_path, `{"tools":[["ls","0:/"]],"dir":["0:/"]}`, "PROGRAMS")
-	fmt.println("  Tools, pipes and both disks work")
-	wire_close(&wire)
-
-	os.write(typed, transmute([]u8)string("halt\n"))
-	state, err := os.process_wait(g_vm, HALT_LIMIT)
-	if err != nil {
-		vm_test_fail(log_path, "it does not turn itself off")
-	}
-	g_vm = {}
-	os.close(log)
-	said := string(read_file(log_path))
-	bad := said_wrong(said)
-	os.remove_all(vm_folder())
-	if state.exit_code != 0 || bad != "" {
-		fmt.eprint(said)
-		fail("QEMU ended with %d; %s", state.exit_code, bad)
-	}
-	fmt.printfln("Good: it started, worked and turned itself off in %.1f s", time.duration_seconds(time.tick_since(began)))
+	m.keys, m.began = keys, time.tick_now()
+	vm_start(command, typed, m.said)
 }
 
-// Runs a line of tools that has to put out this, or something with this in it if that is not the end of a line.
-tool_test :: proc(wire: ^Wire, log_path, params, wanted: string) {
-	result, object := rpc_ask(wire, "call", params)
-	out, _ := object["stdout"].(json.String)
-	same := out == wanted if wanted == "" || strings.has_suffix(wanted, "\n") else strings.contains(out, wanted)
-	if !(object["ok"].(json.Boolean) or_else false) || !same {
-		vm_test_fail(log_path, fmt.tprintf("call %s gave %s", params, result))
+// Waits until the machine has started once more, and its desktop is there.
+machine_ready :: proc(m: ^Machine) {
+	m.starts += 1
+	began := time.tick_now()
+	// The firmware talks on the same channel until the kernel begins, so nobody listens before that.
+	for strings.count(string(read_file(m.log)), "=== Ragnarok ===") < m.starts {
+		machine_wait(m, began, "the kernel does not start")
 	}
+	for {
+		m.wire = rpc_try({port = m.port}, 4)
+		if m.wire.broken == "" {
+			_, screen, why := rpc_call(&m.wire, "windows", "{}", BOOT_LIMIT)
+			if _, has_windows := screen["windows"].(json.Array); !has_windows {
+				machine_fail(m, fmt.tprintf("the window manager makes no sense: %s", why))
+			}
+			return
+		}
+		why := m.wire.broken
+		wire_close(&m.wire)
+		machine_wait(m, began, why)
+	}
+}
+
+machine_wait :: proc(m: ^Machine, began: time.Tick, why: string) {
+	if _, err := os.process_wait(g_vm, 0); err != .Timeout {
+		machine_fail(m, "QEMU ended")
+	}
+	if time.tick_since(began) > BOOT_LIMIT {
+		machine_fail(m, why)
+	}
+	time.sleep(20 * time.Millisecond)
+}
+
+// What a person would do who has only COM1, as nothing there can be called to do it.
+machine_restart :: proc(m: ^Machine) {
+	wire_close(&m.wire)
+	os.write(m.keys, transmute([]u8)string("reboot\n"))
+	machine_ready(m)
+}
+
+machine_halt :: proc(m: ^Machine) {
+	wire_close(&m.wire)
+	os.write(m.keys, transmute([]u8)string("halt\n"))
+	state, err := os.process_wait(g_vm, HALT_LIMIT)
+	if err != nil {
+		machine_fail(m, "it does not turn itself off")
+	}
+	g_vm = {}
+	os.close(m.said)
+	bad := said_wrong(string(read_file(m.log)))
+	if state.exit_code != 0 || bad != "" {
+		machine_fail(m, fmt.tprintf("QEMU ended with %d; %s", state.exit_code, bad))
+	}
+	os.remove_all(vm_folder())
 }
 
 // The first line of the kernel's log that says that something ended which should not have.
@@ -210,13 +333,32 @@ said_wrong :: proc(log: string) -> string {
 	return ""
 }
 
-vm_test_fail :: proc(log_path, why: string) -> ! {
-	if data, err := os.read_entire_file(log_path, context.allocator); err == nil {
-		fmt.eprint(string(data))
+// Shows the end of what the machine said, and keeps all of it, with a picture of the screen if there still is one.
+machine_fail :: proc(m: ^Machine, why: string) -> ! {
+	LINES :: 30 // our choice
+	kept := fmt.tprintf("build/failed-%s-%d", m.name, os.get_pid())
+	if data, err := os.read_entire_file(m.log, context.allocator); err == nil {
+		lines := strings.split_lines(strings.trim_space(string(data)))
+		for line in lines[max(len(lines) - LINES, 0):] {
+			fmt.eprintln(line)
+		}
+		if os.write_entire_file(fmt.tprintf("%s.txt", kept), data) == nil {
+			fmt.eprintfln("All of that is in %s.txt", kept)
+		}
+	}
+	if m.wire.socket != 0 && m.wire.broken == "" {
+		if _, object, broken := rpc_call(&m.wire, "screenshot", "{}", 20 * time.Second); broken == "" {
+			text, _ := object["png"].(json.String)
+			if png, err := base64.decode(text); err == nil && os.write_entire_file(fmt.tprintf("%s.png", kept), png) == nil {
+				fmt.eprintfln("Its screen is in %s.png", kept)
+			}
+		}
+	}
+	if g_vm.pid == 0 { // else `fail` still needs to know where to clean
+		os.remove_all(vm_folder())
 	}
 	fail("%s", why)
 }
-
 // A port that nobody listens at. Another program could take it before we do, but hardly will.
 port_free :: proc() -> int {
 	socket, err := net.listen_tcp({net.IP4_Loopback, 0})

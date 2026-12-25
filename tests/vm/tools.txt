@@ -1,0 +1,6 @@
+# Tools, pipes and both disks work.
+run echo "two ravens" > 1:/ravens.txt
+run cat 1:/ravens.txt | sed "s/two/three/"
+says three ravens
+run ls 0:/
+says PROGRAMS

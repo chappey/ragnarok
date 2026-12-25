@@ -37,8 +37,12 @@ USAGE :: `Commands:
   check      have the compiler look at everything, also at this program for Windows and Linux, without building
   test [<part of a name>]
              run the tests of the libraries in tests/ on this computer, or only some
-  test --vm [--rpc=<port>]
-             build the system, start it without a window, see whether it works, and turn it off again
+  test --vm [<scenario>...] [--times=<n>] [--rpc=<port>] [--ephemeral]
+             build the system, or with --ephemeral take what was built last, and start a machine without a window for
+             each file in tests/vm/, all at once. Each does what its file says, and turns itself off. A scenario is the
+             path of such a file, wherever it is, or a part of the name of one of ours; meta/scenario.odin says what
+             can stand in one. --times starts that many machines, which share the scenarios out. --rpc is the port of
+             the first, and the others have those behind it
   conform web [<part of a path>] [--failures] [--update]
              run web-platform-tests, which are not in the repository, against the pages of 'browse', and say what got
              worse; with a part of a path only those. --failures lists all that do not pass, and --update keeps what
@@ -113,13 +117,15 @@ USAGE :: `Commands:
              delete build/files.img WITH ALL FILES ON IT, and make a new one with the samples
 `
 
+g_own_path: string // of this program, to start it once more
+
 main :: proc() {
 	context.allocator = context.temp_allocator // short-lived process: never free
 	if err := os.set_working_directory(#directory + "/.."); err != nil {
 		fail("cannot enter the repository root: %v", err)
 	}
 	os.make_directory_all("build")
-	host_step_aside()
+	g_own_path = host_step_aside()
 
 	command := os.args[1] if len(os.args) > 1 else "build"
 	argument := os.args[2] if len(os.args) > 2 else ""

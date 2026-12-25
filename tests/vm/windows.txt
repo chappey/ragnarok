@@ -1,0 +1,17 @@
+# Windows open, take keys, and close.
+wait window terminal
+key super+r
+wait window launcher
+type calc
+wait still
+key enter
+wait window calc
+wait gone launcher
+key super+c
+wait gone calc
+open files 1:/
+wait window files
+wait still
+key super+c
+wait gone files
+wait ended files

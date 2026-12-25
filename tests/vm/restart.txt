@@ -1,0 +1,13 @@
+# What was saved is still there after a restart.
+run echo kept > 1:/kept.txt
+open edit 1:/kept.txt
+wait still
+type ihuginn
+key space
+key escape
+key control+s
+key super+c
+wait gone edit
+restart
+run cat 1:/kept.txt
+says huginn kept
