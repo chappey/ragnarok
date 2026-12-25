@@ -154,7 +154,7 @@ unit_find :: proc "contextless" (name: string) -> (found: ^Unit) {
 word_first :: proc "contextless" (text: string) -> (word, rest: string) {
 	for i in 0 ..< len(text) {
 		if text[i] == ' ' {
-			return text[:i], trim(text[i:])
+			return text[:i], fmt.trim_controls(text[i:])
 		}
 	}
 	return text, ""
@@ -162,10 +162,10 @@ word_first :: proc "contextless" (text: string) -> (word, rest: string) {
 
 @(private = "file")
 word_last :: proc "contextless" (text: string) -> (rest, word: string) {
-	whole := trim(text)
+	whole := fmt.trim_controls(text)
 	for i := len(whole) - 1; i >= 0; i -= 1 {
 		if whole[i] == ' ' {
-			return trim(whole[:i]), whole[i + 1:]
+			return fmt.trim_controls(whole[:i]), whole[i + 1:]
 		}
 	}
 	return "", whole
@@ -264,7 +264,7 @@ units_convert :: proc "contextless" (from, name: string) {
 			continue
 		}
 		if unit = unit_find(from[i:]); unit != nil {
-			number = trim(from[:i])
+			number = fmt.trim_controls(from[:i])
 			break
 		}
 	}

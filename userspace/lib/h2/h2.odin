@@ -255,7 +255,7 @@ line_write :: proc "contextless" (c: ^Connection, w: ^Writer, line: string) {
 	if colon == len(line) || colon == 0 || colon > len(c.text) {
 		return
 	}
-	name, value := name_lower(c.text[:], line[:colon]), trim(line[colon + 1:])
+	name, value := name_lower(c.text[:], line[:colon]), fmt.trim(line[colon + 1:])
 	switch name {
 	case "cookie": // one by one, so that a new one does not send all again. RFC 9113, 8.2.3
 		for value != "" {
@@ -263,7 +263,7 @@ line_write :: proc "contextless" (c: ^Connection, w: ^Writer, line: string) {
 			for end < len(value) && value[end] != ';' {
 				end += 1
 			}
-			if one := trim(value[:end]); one != "" {
+			if one := fmt.trim(value[:end]); one != "" {
 				field_write(&c.encoder, w, {name, one}, .Yes if len(one) >= SECRET_LEAST else .Never)
 			}
 			value = value[min(end + 1, len(value)):]
@@ -275,18 +275,6 @@ line_write :: proc "contextless" (c: ^Connection, w: ^Writer, line: string) {
 	case:
 		field_write(&c.encoder, w, {name, value}, .Yes)
 	}
-}
-
-@(private)
-trim :: proc "contextless" (text: string) -> string {
-	first, end := 0, len(text)
-	for first < end && (text[first] == ' ' || text[first] == '\t') {
-		first += 1
-	}
-	for end > first && (text[end - 1] == ' ' || text[end - 1] == '\t') {
-		end -= 1
-	}
-	return text[first:end]
 }
 
 // Sends as much of the body as both windows and `out` have room for. With `ends`, all of `data` is the last of it.
@@ -633,7 +621,7 @@ field_good :: proc "contextless" (f: Field) -> bool {
 			return false
 		}
 	}
-	return len(trim(f.value)) == len(f.value)
+	return len(fmt.trim(f.value)) == len(f.value)
 }
 
 // https://www.rfc-editor.org/rfc/rfc9113.html#section-6.5

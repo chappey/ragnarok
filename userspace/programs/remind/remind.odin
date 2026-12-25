@@ -279,7 +279,7 @@ today_find :: proc "contextless" (date: events.Date) {
 	number, days := events.day_number(date), events.days_in(date)
 	count := 0
 	for at := 0; at < g_text_count && count < len(found); {
-		line, end := events.line_at(text_now(), at)
+		line, end := fmt.line_at(text_now(), at)
 		if e, error := events.line_parse(line); error == .None && events.falls_on(e, date, number, days) {
 			e.line = i32(at)
 			found[count] = e
@@ -322,7 +322,7 @@ month_find :: proc "contextless" (year, month: int) -> (found: u32) {
 	first := events.Date{year, month, 1}
 	number, days := events.day_number(first), events.days_in(first)
 	for at := 0; at < g_text_count; {
-		line, end := events.line_at(text_now(), at)
+		line, end := fmt.line_at(text_now(), at)
 		if e, error := events.line_parse(line); error == .None && e.first < number + i32(days) && e.last >= number {
 			for day in 0 ..< days {
 				if events.falls_on(e, {year, month, day + 1}, number + i32(day), days) {

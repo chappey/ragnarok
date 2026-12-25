@@ -29,7 +29,7 @@ Half :: struct {
 }
 
 goal_parse :: proc "contextless" (text: string) -> (goal: Goal, ok: bool) {
-	rest := trim(text)
+	rest := fmt.trim(text)
 	goal.level = -1
 	if at := text_find(rest, "map="); at >= 0 { // the end of an address of openstreetmap.org
 		rest = rest[at + len("map="):]
@@ -80,7 +80,7 @@ level_parse :: proc "contextless" (text: string) -> (goal: Goal, ok: bool) {
 			if count == len(parts) {
 				return
 			}
-			parts[count] = trim(text[from:i])
+			parts[count] = fmt.trim(text[from:i])
 			count, from = count + 1, i + 1
 		}
 	}

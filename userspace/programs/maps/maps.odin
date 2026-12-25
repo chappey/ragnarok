@@ -17,6 +17,7 @@ package maps
 
 import "lib:app"
 import "lib:draw"
+import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
 import "lib:math"
@@ -345,10 +346,10 @@ typing_key :: proc "contextless" (key: keys.Key) {
 	case keys.ESCAPE: g_typing = .None
 	case keys.ENTER:
 		if g_typing == .Goal {
-			goal_go(trim(ui.field_text(&g_typed)))
+			goal_go(fmt.trim(ui.field_text(&g_typed)))
 			return
 		}
-		name := trim(ui.field_text(&g_typed))
+		name := fmt.trim(ui.field_text(&g_typed))
 		if name == "" {
 			g_message, g_message_good = "A pin needs a name", false
 			return

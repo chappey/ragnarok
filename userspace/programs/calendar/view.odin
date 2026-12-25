@@ -3,6 +3,7 @@ package calendar
 import "lib:app"
 import "lib:draw"
 import "lib:events"
+import "lib:fmt"
 import "lib:ipc"
 import "lib:theme"
 import "lib:time"
@@ -453,7 +454,7 @@ text_wrapped :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, text: stri
 			end = len(text)
 		}
 		ui.label(c, ui.line_take(c, area), text[:end], color)
-		text = events.trim(text[end:])
+		text = fmt.trim(text[end:])
 	}
 }
 

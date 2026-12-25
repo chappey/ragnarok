@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package lib_events
 
+import "lib:fmt"
+
 /*
 Categories are words like `#work` in the titles, as in notes, so the file needs no list of them and older ones have
 the same meaning as before. A name has its color from its letters, so that stays when other events come and go; only
@@ -44,7 +46,7 @@ category_find :: proc "contextless" (title: string) -> string {
 title_short :: proc "contextless" (title: string) -> string {
 	name := category_find(title)
 	if end := len(title) - len(name) - 1; name != "" && title[end + 1:] == name && end > 0 {
-		return trim(title[:end])
+		return fmt.trim(title[:end])
 	}
 	return title
 }

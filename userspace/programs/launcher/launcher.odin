@@ -197,7 +197,7 @@ tab_now :: proc "contextless" () -> Tab {
 // What was typed, without a > in front.
 item_query :: proc "contextless" () -> string {
 	text := ui.field_text(&g_query)
-	return trim(text[1:]) if !g_wallpapers && text != "" && text[0] == '>' else trim(text)
+	return fmt.trim_controls(text[1:]) if !g_wallpapers && text != "" && text[0] == '>' else fmt.trim_controls(text)
 }
 
 matches_find :: proc "contextless" () {

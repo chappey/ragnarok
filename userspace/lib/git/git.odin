@@ -11,6 +11,7 @@ gitrepository-layout(5), gitrevisions(7) and gitignore(5).
 package git
 
 import "lib:crypto/hash"
+import "lib:fmt"
 
 DIR :: ".git"
 
@@ -200,8 +201,8 @@ id_read :: proc "contextless" (text: string) -> (id: Id, ok: bool) {
 		return
 	}
 	for i in 0 ..< ID_DIGITS {
-		digit := hex_digit(text[i])
-		if digit < 0 {
+		digit := fmt.hex_digit(text[i])
+		if digit > 15 {
 			return {}, false
 		}
 		id[i / 2] = id[i / 2] << 4 | u8(digit)
@@ -215,16 +216,6 @@ id_write :: proc "contextless" (id: Id, text: ^[ID_DIGITS]u8) -> string {
 		text[2 * i], text[2 * i + 1] = digits[b >> 4], digits[b & 15]
 	}
 	return string(text[:])
-}
-
-@(private)
-hex_digit :: proc "contextless" (c: u8) -> int {
-	switch c {
-	case '0' ..= '9': return int(c - '0')
-	case 'a' ..= 'f': return int(c - 'a') + 10
-	case 'A' ..= 'F': return int(c - 'A') + 10
-	}
-	return -1
 }
 
 // As their bytes are sorted
@@ -312,30 +303,12 @@ is_path :: proc "contextless" (path: string) -> bool {
 			continue
 		}
 		name := path[start:end]
-		if name == "" || name == "." || name == ".." || same_fold(name, DIR) {
+		if name == "" || name == "." || name == ".." || fmt.equal_fold(name, DIR) {
 			return false
 		}
 		start = end + 1
 	}
 	return len(path) <= PATH_BYTES_MOST
-}
-
-@(private)
-same_fold :: proc "contextless" (a, b: string) -> bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i in 0 ..< len(a) {
-		if lower(a[i]) != lower(b[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-@(private)
-lower :: proc "contextless" (c: u8) -> u8 {
-	return c + 32 if c >= 'A' && c <= 'Z' else c
 }
 
 // -- What the repository says about itself --
@@ -368,25 +341,25 @@ settings_read :: proc "contextless" (s: ^Store) -> Error {
 			}
 		}
 		key = trim(key)
-		yes := same_fold(value, "true") || same_fold(value, "yes") || same_fold(value, "on") || value == "1"
-		if same_fold(section, "core") {
+		yes := fmt.equal_fold(value, "true") || fmt.equal_fold(value, "yes") || fmt.equal_fold(value, "on") || value == "1"
+		if fmt.equal_fold(section, "core") {
 			switch {
-			case same_fold(key, "filemode"):   s.settings.file_mode = yes
-			case same_fold(key, "ignorecase"): s.settings.ignore_case = yes
-			case same_fold(key, "autocrlf"):   s.settings.line_ends = .Changed if yes else .Kept
-			case same_fold(key, "repositoryformatversion"):
+			case fmt.equal_fold(key, "filemode"):   s.settings.file_mode = yes
+			case fmt.equal_fold(key, "ignorecase"): s.settings.ignore_case = yes
+			case fmt.equal_fold(key, "autocrlf"):   s.settings.line_ends = .Changed if yes else .Kept
+			case fmt.equal_fold(key, "repositoryformatversion"):
 				ok: bool
 				version, ok = number_read(value)
 				strange |= !ok
 			}
-		} else if same_fold(section, "extensions") {
+		} else if fmt.equal_fold(section, "extensions") {
 			// Those that change nothing for whoever only reads what we read
 			known := false
 			for name in ([?]string{"noop", "preciousobjects", "partialclone", "worktreeconfig", "relativeworktrees"}) {
-				known |= same_fold(key, name)
+				known |= fmt.equal_fold(key, name)
 			}
-			known |= same_fold(key, "objectformat") && same_fold(value, "sha1")
-			known |= same_fold(key, "refstorage") && same_fold(value, "files")
+			known |= fmt.equal_fold(key, "objectformat") && fmt.equal_fold(value, "sha1")
+			known |= fmt.equal_fold(key, "refstorage") && fmt.equal_fold(value, "files")
 			strange |= !known
 		}
 	}

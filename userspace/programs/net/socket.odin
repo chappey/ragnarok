@@ -186,7 +186,7 @@ field_lists :: proc "contextless" (fields, name, wanted: string, any_case: bool)
 	for value in ipc.http_field(fields, name, &at) {
 		for rest := value; rest != ""; {
 			end := find(rest, ',')
-			item := trim(rest[:end] if end >= 0 else rest)
+			item := fmt.trim(rest[:end] if end >= 0 else rest)
 			if item == wanted || any_case && fmt.equal_fold(item, wanted) {
 				return true
 			}

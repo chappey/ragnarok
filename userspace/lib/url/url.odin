@@ -178,11 +178,11 @@ resolve :: proc "contextless" (into: []u8, base, reference: string) -> (text: st
 
 // The same with another way to such a name, for a program that is too small to carry the tables: Services 57.4
 resolve_with :: proc "contextless" (into: []u8, base, reference: string, host_reader: Host_Reader) -> (text: string, ok: bool) {
-	b, r := split(base), split(trim(reference))
+	b, r := split(base), split(fmt.trim_controls(reference))
 	bytes: [BYTES_MOST]u8
 	if len(reference) <= len(bytes) { // of the web, a longer one fits nowhere
 		w := Writer{into = bytes[:], plain = true}
-		write(&w, trim(reference))
+		write(&w, fmt.trim_controls(reference))
 		r = split(string(bytes[:w.count]))
 		if web_scheme(r.scheme if r.has_scheme else b.scheme) {
 			for &c in bytes[:w.count] {
@@ -384,16 +384,4 @@ find :: proc "contextless" (text, any_of: string) -> int {
 		}
 	}
 	return -1
-}
-
-@(private)
-trim :: proc "contextless" (text: string) -> string {
-	first, end := 0, len(text)
-	for first < end && text[first] <= ' ' {
-		first += 1
-	}
-	for end > first && text[end - 1] <= ' ' {
-		end -= 1
-	}
-	return text[first:end]
 }

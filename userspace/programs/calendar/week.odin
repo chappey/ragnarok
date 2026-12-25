@@ -2,6 +2,7 @@ package calendar
 
 import "lib:draw"
 import "lib:events"
+import "lib:fmt"
 import "lib:ipc"
 import "lib:theme"
 import "lib:time"
@@ -306,7 +307,7 @@ week_event_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, day: ^Week_
 					end += 1
 				}
 				ui.label(c, draw.split_top(&area, c.text.height), title[:end], theme.FG_HI if picked else theme.FG)
-				title = events.trim(title[end:])
+				title = fmt.trim(title[end:])
 			}
 		}
 	}

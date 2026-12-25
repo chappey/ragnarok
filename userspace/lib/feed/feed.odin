@@ -13,6 +13,7 @@ no scripts.
 */
 package feed
 
+import "lib:fmt"
 import "lib:xml"
 
 // The parts of an entry, or of the whole feed
@@ -114,11 +115,11 @@ page_make :: proc "contextless" (data: []u8, into: []u8) -> (count: int, ok: boo
 		if parts[part].text == "" {
 			parts[part], kinds[part] = content, type
 			if part == .Link && links == "" {
-				links = trim(content.text)
+				links = fmt.trim_controls(content.text)
 			}
 			if part == .Guid && links == "" { // https://www.rssboard.org/rss-specification#ltguidgtSubelementOfLtitemgt
-				if permanent, _ := xml.attribute(t.attributes, "isPermaLink"); permanent != "false" && xml.begins(trim(content.text), "http") {
-					links = trim(content.text)
+				if permanent, _ := xml.attribute(t.attributes, "isPermaLink"); permanent != "false" && xml.begins(fmt.trim_controls(content.text), "http") {
+					links = fmt.trim_controls(content.text)
 				}
 			}
 		}
@@ -324,7 +325,7 @@ inside :: proc "contextless" (s: ^xml.Scanner, open: xml.Token) -> (content: Con
 				return
 			}
 		case .Text:
-			if depth == 1 && trim(content.text) == "" {
+			if depth == 1 && fmt.trim_controls(content.text) == "" {
 				content.text = t.text
 			}
 		}
@@ -332,18 +333,6 @@ inside :: proc "contextless" (s: ^xml.Scanner, open: xml.Token) -> (content: Con
 }
 
 // -- Helpers --
-
-@(private)
-trim :: proc "contextless" (text: string) -> string {
-	first, end := 0, len(text)
-	for first < end && text[first] <= ' ' {
-		first += 1
-	}
-	for end > first && text[end - 1] <= ' ' {
-		end -= 1
-	}
-	return text[first:end]
-}
 
 @(private)
 byte_put :: proc "contextless" (w: ^Writer, c: u8) {

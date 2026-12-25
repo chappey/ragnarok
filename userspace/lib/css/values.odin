@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package css
 
+import "lib:fmt"
 import "lib:html"
 
 // Values of properties. https://www.w3.org/TR/css-values-4/
@@ -150,8 +151,8 @@ color_hex :: proc "contextless" (text: string) -> (color: u32, ok: bool) {
 		return
 	}
 	for i in 0 ..< n {
-		digit := hex_digit(text[i])
-		if digit < 0 {
+		digit := fmt.hex_digit(text[i])
+		if digit > 15 {
 			return
 		}
 		digits[i] = u32(digit)
@@ -188,7 +189,8 @@ color_legacy :: proc "contextless" (text: string) -> (color: u32, ok: bool) {
 	digits: [128]u32
 	n := min(len(name), len(digits))
 	for i in 0 ..< n {
-		digits[i] = u32(max(hex_digit(name[i]), 0))
+		digit := fmt.hex_digit(name[i])
+		digits[i] = u32(digit) if digit < 16 else 0
 	}
 	size := max((n + 2) / 3, 1)
 	skip := max(size - 8, 0)

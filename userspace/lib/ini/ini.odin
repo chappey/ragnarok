@@ -60,7 +60,7 @@ line_next :: proc "contextless" (r: ^Reader) -> (l: Line, ok: bool) {
 	}
 	if line[0] == '[' {
 		end := max(len(line) - 1, 1)
-		name := trim(line[1:end])
+		name := fmt.trim(line[1:end])
 		r.lost = line[end:] != "]" || !is_name(name)
 		r.section = name
 		l.kind = .Title
@@ -68,7 +68,7 @@ line_next :: proc "contextless" (r: ^Reader) -> (l: Line, ok: bool) {
 	}
 	for i in 0 ..< len(line) {
 		if line[i] == '=' {
-			l.key, l.value = trim(line[:i]), trim(line[i + 1:])
+			l.key, l.value = fmt.trim(line[:i]), fmt.trim(line[i + 1:])
 			break
 		}
 	}
@@ -89,24 +89,12 @@ line_take :: proc "contextless" (r: ^Reader) -> string {
 	if len(line) > 0 && line[len(line) - 1] == '\r' {
 		line = line[:len(line) - 1]
 	}
-	return trim(line)
+	return fmt.trim(line)
 }
 
 @(private)
 is_space :: proc "contextless" (c: u8) -> bool {
 	return c == ' ' || c == '\t'
-}
-
-@(private)
-trim :: proc "contextless" (text: string) -> string {
-	first, end := 0, len(text)
-	for first < end && is_space(text[first]) {
-		first += 1
-	}
-	for end > first && is_space(text[end - 1]) {
-		end -= 1
-	}
-	return text[first:end]
 }
 
 // Whether it is UTF-8 without control characters, but for tabs.
@@ -215,12 +203,12 @@ put :: proc "contextless" (w: ^Writer, section, key, value: string) -> Error {
 
 // What can be put of a line that somebody typed: without blanks at its ends, and cut off between two characters.
 value_fit :: proc "contextless" (text: string, most: int) -> string {
-	whole := trim(text)
+	whole := fmt.trim(text)
 	count := min(len(whole), most)
 	for count > 0 && count < len(whole) && whole[count] & 0xC0 == 0x80 {
 		count -= 1
 	}
-	return trim(whole[:count])
+	return fmt.trim(whole[:count])
 }
 
 // A line for people.
@@ -233,7 +221,7 @@ put_comment :: proc "contextless" (w: ^Writer, text: string) -> Error {
 
 @(private)
 is_whole :: proc "contextless" (text: string) -> bool {
-	return trim(text) == text && is_text(text)
+	return fmt.trim(text) == text && is_text(text)
 }
 
 @(private)

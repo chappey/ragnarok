@@ -3,6 +3,7 @@ package tests
 import "core:strings"
 import "core:testing"
 import "../userspace/lib/events"
+import "lib:fmt"
 
 @(private="file")
 DAYS :: `# a comment
@@ -66,12 +67,12 @@ events_change :: proc(t: ^testing.T) {
 	testing.expect_value(t, error, events.Error.Title)
 
 	into: [256]u8
-	count, ok := events.text_add("# all\r\nx", line, into[:])
+	count, ok := fmt.line_add("# all\r\nx", line, into[:])
 	testing.expect(t, ok)
 	testing.expect_value(t, string(into[:count]), "# all\r\nx\r\n2027-01-04/2week/2027-06-30 07:05 0 Bins\r\n")
-	testing.expect_value(t, events.line_find("a\nb\na\n", "a", 4), 4)
-	testing.expect_value(t, events.line_find("a\nb\na\n", "a", 2), 0)
-	count = events.text_remove("a\nb\nc\n", 2, into[:])
+	testing.expect_value(t, fmt.line_find("a\nb\na\n", "a", 4), 4)
+	testing.expect_value(t, fmt.line_find("a\nb\na\n", "a", 2), 0)
+	count = fmt.line_remove("a\nb\nc\n", 2, into[:])
 	testing.expect_value(t, string(into[:count]), "a\nc\n")
 	count, ok = events.text_replace("a\nb\r\nc\n", 2, "new", into[:])
 	testing.expect(t, ok)

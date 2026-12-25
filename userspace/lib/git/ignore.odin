@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package git
 
+import "lib:fmt"
+
 // Which files nobody wants to hear of: the lines of .gitignore in each folder, and of .git/info/exclude. gitignore(5)
 
 @(private)
@@ -144,7 +146,7 @@ glob_fits :: proc "contextless" (pattern, path: string, ignore_case := false) ->
 @(private)
 one_fits :: proc "contextless" (pattern: string, at: int, c: u8, ignore_case: bool) -> (fits: bool, next: int) {
 	same :: proc "contextless" (a, b: u8, ignore_case: bool) -> bool {
-		return a == b || (ignore_case && lower(a) == lower(b))
+		return a == b || (ignore_case && fmt.lower(a) == fmt.lower(b))
 	}
 	switch pattern[at] {
 	case '?':
@@ -185,7 +187,7 @@ one_fits :: proc "contextless" (pattern: string, at: int, c: u8, ignore_case: bo
 				}
 			}
 			fits |= c >= low && c <= high
-			fits |= ignore_case && (lower(c) >= low && lower(c) <= high || upper(c) >= low && upper(c) <= high)
+			fits |= ignore_case && (fmt.lower(c) >= low && fmt.lower(c) <= high || upper(c) >= low && upper(c) <= high)
 		}
 		if i >= len(pattern) {
 			return false, at // it has no end
@@ -213,7 +215,7 @@ class_has :: proc "contextless" (name: string, c: u8) -> bool {
 	case "space":  return c == ' ' || (c >= 9 && c <= 13)
 	case "blank":  return c == ' ' || c == '\t'
 	case "punct":  return c > ' ' && c < 0x7F && !is_small && !is_big && !is_digit
-	case "xdigit": return hex_digit(c) >= 0
+	case "xdigit": return fmt.hex_digit(c) < 16
 	case "print":  return c >= ' ' && c < 0x7F
 	case "graph":  return c > ' ' && c < 0x7F
 	case "cntrl":  return c < ' ' || c == 0x7F

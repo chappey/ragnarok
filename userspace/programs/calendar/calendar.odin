@@ -11,6 +11,7 @@ package calendar
 
 import "lib:app"
 import "lib:events"
+import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
 import "lib:time"
@@ -106,7 +107,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		if app.g_closes == .Wished { // what is being typed is saved, or the window stays and says why not
 			app.g_closes = .Later
-			if g_mode == .Type && events.trim(ui.field_text(&g_typed)) != "" {
+			if g_mode == .Type && fmt.trim(ui.field_text(&g_typed)) != "" {
 				typing_save()
 			} else {
 				g_mode = .Look
@@ -336,7 +337,7 @@ change_begin :: proc "contextless" () {
 	} else if e.unit != .None {
 		ok = ui.field_put(&field, date[len("YYYY-MM-DD"):]) && ui.field_put(&field, " ")
 	}
-	if !ok || !ui.field_put(&field, events.trim(events.line_rest(line))) {
+	if !ok || !ui.field_put(&field, fmt.trim(events.line_rest(line))) {
 		g_message, g_message_good = "Too long to change here: use edit", false
 		return
 	}

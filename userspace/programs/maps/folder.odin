@@ -87,8 +87,8 @@ folder_load :: proc "contextless" () {
 	defer g_streams = g_fetch_count > 0 && (g_attribution_count == 0 || fmt.find_fold(string(g_attribution[:g_attribution_count]), "openstreetmap") >= 0)
 	if ipc.fs_call(f, .Open, ATTRIBUTION_FILE) == .None && !f.channel.is_directory {
 		if data, error := ipc.fs_read(f, 0, LINE_BYTES_MOST); error == .None {
-			line, _ := line_at(string(data), 0)
-			g_attribution_count = copy(g_attribution[:], text_cut(trim(line), LINE_SHOWN_BYTES))
+			line, _ := fmt.line_at(string(data), 0)
+			g_attribution_count = copy(g_attribution[:], text_cut(fmt.trim(line), LINE_SHOWN_BYTES))
 		}
 	}
 }
@@ -434,7 +434,7 @@ pin_add :: proc "contextless" (place: Place, name: string) -> Pins_Error {
 	}
 	pins_take() or_return
 	line: [LINE_BYTES_MOST]u8
-	count, ok := text_add(string(g_text[:g_text_count]), pin_write(&line, place, name), g_next[:])
+	count, ok := fmt.line_add(string(g_text[:g_text_count]), pin_write(&line, place, name), g_next[:])
 	if !ok {
 		pins_leave()
 		return .Full
@@ -450,12 +450,12 @@ pin_remove :: proc "contextless" (pin: Pin) -> Pins_Error {
 	buffer: [LINE_BYTES_MOST]u8 // the text is read again
 	line := string(buffer[:copy(buffer[:], g_text[pin.line:][:pin.line_count])])
 	pins_take() or_return
-	at := line_find(string(g_text[:g_text_count]), line, int(pin.line))
+	at := fmt.line_find(string(g_text[:g_text_count]), line, int(pin.line))
 	if at < 0 {
 		pins_leave()
 		return .Gone
 	}
-	return pins_save(text_remove(string(g_text[:g_text_count]), at, g_next[:]))
+	return pins_save(fmt.line_remove(string(g_text[:g_text_count]), at, g_next[:]))
 }
 
 // Puts the first bytes of g_next in place of the file, all of them or nothing.

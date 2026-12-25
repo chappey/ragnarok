@@ -537,7 +537,7 @@ head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) 
 				r.stays = false
 				continue
 			}
-			if name := trim(line[:colon]); len(name) < colon { // https://www.rfc-editor.org/rfc/rfc9112.html#section-5.1
+			if name := fmt.trim(line[:colon]); len(name) < colon { // https://www.rfc-editor.org/rfc/rfc9112.html#section-5.1
 				r.stays = false
 				line = line[:len(name) + copy(r.line[len(name):], line[colon:])]
 			}
@@ -561,7 +561,7 @@ field_in :: proc "contextless" (r: ^Response, head: ^Head, line: string) -> (pro
 	if colon <= 0 {
 		return BROKEN
 	}
-	name, value := line[:colon], trim(line[colon + 1:])
+	name, value := line[:colon], fmt.trim(line[colon + 1:])
 	switch {
 	case fmt.equal_fold(name, "Content-Length"):
 		number, digits := number_parse(value, 10)
@@ -580,7 +580,7 @@ field_in :: proc "contextless" (r: ^Response, head: ^Head, line: string) -> (pro
 	case fmt.equal_fold(name, "Connection"): // https://www.rfc-editor.org/rfc/rfc9112.html#section-9.6
 		for rest := value; rest != ""; {
 			end := find(rest, ',')
-			r.stays &&= !fmt.equal_fold(trim(rest[:end] if end >= 0 else rest), "close")
+			r.stays &&= !fmt.equal_fold(fmt.trim(rest[:end] if end >= 0 else rest), "close")
 			rest = rest[end + 1:] if end >= 0 else ""
 		}
 	case fmt.equal_fold(name, "Content-Encoding"): // https://www.rfc-editor.org/rfc/rfc9110.html#section-8.4
@@ -804,15 +804,4 @@ page_put :: proc "contextless" (bytes: []u8) -> bool {
 		}
 	}
 	return true
-}
-
-trim :: proc "contextless" (text: string) -> string {
-	first, end := 0, len(text)
-	for first < end && (text[first] == ' ' || text[first] == '\t') {
-		first += 1
-	}
-	for end > first && (text[end - 1] == ' ' || text[end - 1] == '\t') {
-		end -= 1
-	}
-	return text[first:end]
 }

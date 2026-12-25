@@ -41,6 +41,32 @@ hex_digit :: proc "contextless" (c: u8) -> u8 {
 	return 255
 }
 
+// -- Parts of a text --
+
+// Without the spaces and tabs around it
+trim :: proc "contextless" (text: string) -> string {
+	first, end := 0, len(text)
+	for first < end && (text[first] == ' ' || text[first] == '\t') {
+		first += 1
+	}
+	for end > first && (text[end - 1] == ' ' || text[end - 1] == '\t') {
+		end -= 1
+	}
+	return text[first:end]
+}
+
+// Without the spaces, ends of lines and other control characters around it
+trim_controls :: proc "contextless" (text: string) -> string {
+	first, end := 0, len(text)
+	for first < end && text[first] <= ' ' {
+		first += 1
+	}
+	for end > first && text[end - 1] <= ' ' {
+		end -= 1
+	}
+	return text[first:end]
+}
+
 // -- Without regard to case, of ASCII letters only --
 
 lower :: proc "contextless" (c: u8) -> u8 {

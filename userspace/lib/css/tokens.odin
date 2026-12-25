@@ -1,5 +1,6 @@
 package css
 
+import "lib:fmt"
 import "lib:html"
 
 // Takes a style sheet apart. https://www.w3.org/TR/css-syntax-3/#tokenization
@@ -182,7 +183,7 @@ name_take :: proc "contextless" (r: ^Reader) -> Span {
 		if c == '\\' && peek(r, 1) != '\n' {
 			escaped = true
 			digits := r.at + 1
-			for r.at += 1; r.at < r.end && r.at < digits + 6 && hex_digit(r.c.bytes[r.at]) >= 0; r.at += 1 {}
+			for r.at += 1; r.at < r.end && r.at < digits + 6 && fmt.hex_digit(r.c.bytes[r.at]) < 16; r.at += 1 {}
 			if r.at == digits {
 				r.at = min(r.at + 1, r.end)
 			} else {
@@ -266,8 +267,8 @@ unescaped :: proc "contextless" (c: ^Sheets, from, to: int) -> Span {
 		}
 		value, digits := rune(0), 0
 		for at < to && digits < 6 {
-			digit := hex_digit(c.bytes[at])
-			if digit < 0 {
+			digit := fmt.hex_digit(c.bytes[at])
+			if digit > 15 {
 				break
 			}
 			value = value << 4 | rune(digit)
@@ -317,16 +318,6 @@ rune_write :: proc "contextless" (into: []u8, c: rune) -> int {
 	}
 	into[0], into[1], into[2], into[3] = u8(0xF0 | c >> 18), u8(0x80 | c >> 12 & 0x3F), u8(0x80 | c >> 6 & 0x3F), u8(0x80 | c & 0x3F)
 	return 4
-}
-
-@(private)
-hex_digit :: proc "contextless" (c: u8) -> int {
-	switch c {
-	case '0' ..= '9': return int(c - '0')
-	case 'a' ..= 'f': return int(c - 'a') + 10
-	case 'A' ..= 'F': return int(c - 'A') + 10
-	}
-	return -1
 }
 
 // https://www.w3.org/TR/css-syntax-3/#consume-number

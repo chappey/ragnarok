@@ -98,7 +98,7 @@ receive :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64
 	if at < 0 { // https://www.rfc-editor.org/rfc/rfc6265.html#section-5.2
 		return false
 	}
-	name, value = trim(pair[:at]), trim(pair[at + 1:])
+	name, value = fmt.trim(pair[:at]), fmt.trim(pair[at + 1:])
 	if name == "" || len(name) + len(value) > PAIR_MOST || !is_plain(field) {
 		return false
 	}
@@ -109,9 +109,9 @@ receive :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64
 	for rest != "" {
 		part: string
 		part, rest = cut(rest, ';')
-		key, content := trim(part), ""
+		key, content := fmt.trim(part), ""
 		if at = index(part, '='); at >= 0 {
-			key, content = trim(part[:at]), trim(part[at + 1:])
+			key, content = fmt.trim(part[:at]), fmt.trim(part[at + 1:])
 		}
 		if len(content) > VALUE_MOST {
 			continue
@@ -560,18 +560,6 @@ index :: proc "contextless" (text: string, wanted: u8) -> int {
 		}
 	}
 	return -1
-}
-
-@(private)
-trim :: proc "contextless" (text: string) -> string {
-	first, end := 0, len(text)
-	for first < end && (text[first] == ' ' || text[first] == '\t') {
-		first += 1
-	}
-	for end > first && (text[end - 1] == ' ' || text[end - 1] == '\t') {
-		end -= 1
-	}
-	return text[first:end]
 }
 
 @(private)

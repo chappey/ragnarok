@@ -62,19 +62,8 @@ search :: proc "contextless" () -> Search {
 	return .None
 }
 
-trim :: proc "contextless" (text: string) -> string {
-	text := text
-	for len(text) > 0 && text[0] <= ' ' {
-		text = text[1:]
-	}
-	for len(text) > 0 && text[len(text) - 1] <= ' ' {
-		text = text[:len(text) - 1]
-	}
-	return text
-}
-
 search_text :: proc "contextless" () -> string {
-	return trim(ui.field_text(&g_query)[1:])
+	return fmt.trim_controls(ui.field_text(&g_query)[1:])
 }
 
 // The user's volume, or nil if none can be written.
@@ -230,7 +219,7 @@ note_line :: proc "contextless" (hit: ^Hit, text: string) -> string {
 	for to < len(text) && text[to] != '\n' {
 		to += 1
 	}
-	return trim(text[from:to])
+	return fmt.trim_controls(text[from:to])
 }
 
 // False if there is nothing to choose, or if it does not start.

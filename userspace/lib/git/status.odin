@@ -2,6 +2,7 @@
 package git
 
 import "lib:crypto/hash"
+import "lib:fmt"
 
 /*
 What differs between the commit that HEAD has, the index, and the working files. A file with the size and time
@@ -138,7 +139,7 @@ folder_scan :: proc "contextless" (st: ^Status, folder: Folder, paths: []string,
 		if st.entry_count += 1; st.entry_count > ENTRIES_MOST {
 			return .Too_Many
 		}
-		if same_fold(found.name, DIR) {
+		if fmt.equal_fold(found.name, DIR) {
 			is_other = folder.path != ""
 			continue
 		}
