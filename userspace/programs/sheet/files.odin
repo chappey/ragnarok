@@ -36,6 +36,7 @@ g_stamp: struct {
 g_overwrites: bool // the user was told that somebody else has changed the file
 g_csv := sheet.Csv{separator = ',', crlf = true}
 g_loss_told: bool // the user knows what this CSV does not keep
+g_save_waits: bool // a CSV is saved once all is computed
 g_before: struct { // what the last five were before Save as
 	is_set:       bool,
 	name:         ui.Field,
@@ -190,7 +191,8 @@ file_load :: proc "contextless" (files: ^ipc.Files, name: string, is_single: boo
 			g_files, g_single = g_folder, false
 		}
 	}
-	g_next_minute_us = ipc.now_us() + MINUTE_US if sheet.now_update(&g_sheet) else 0
+	g_next_minute_us, g_save_waits, g_before.is_set = 0, false, false
+	compute_wanted()
 	return ""
 }
 
@@ -208,6 +210,7 @@ sheet_new :: proc "contextless" () {
 	g_csv = {separator = ',', crlf = true}
 	g_files, g_single, g_kept, g_overwrites, g_loss_told = g_folder, false, false, false, false
 	name_find("sheet", plain = false)
+	g_computes, g_stopped, g_save_waits, g_before.is_set = false, false, false, false
 	view_reset()
 }
 
@@ -248,6 +251,7 @@ list_show :: proc "contextless" () {
 		return
 	}
 	g_mode = .List
+	g_computes, g_save_waits = false, false
 	error := ipc.fs_call(g_folder, .Open)
 	for left := ENTRIES_MOST; left > 0 && error == .None; left -= 1 {
 		if error = ipc.fs_call(g_folder, .Next); error != .None {
@@ -318,6 +322,11 @@ save :: proc "contextless" () {
 			note_set(true, "Not saved: a CSV with all places up to the last cell would have ", ui.phrase_text(&megabytes), " MiB, and 32 is the most")
 			return
 		}
+		if sheet.is_computing(&g_sheet) { // it has the results and nothing else
+			compute_wanted()
+			g_save_waits = true
+			return
+		}
 	}
 	if save_to(g_files, name, g_single, is_new = !g_kept) {
 		g_kept = true
@@ -341,8 +350,21 @@ loss_text :: proc "contextless" () -> (text: ui.Phrase) {
 	return
 }
 
+is_unsaved :: proc "contextless" () -> bool {
+	return g_save_waits || sheet.is_modified(&g_sheet)
+}
+
+// Does not save what was to be saved once all is computed.
+save_forget :: proc "contextless" () {
+	if g_save_waits {
+		g_save_waits = false
+		name_restore()
+	}
+}
+
 // Offers the name with the ending that keeps everything.
 save_as_begin :: proc "contextless" () {
+	save_forget()
 	if g_folder == nil {
 		note_set(true, "There is no folder to save in")
 		return
@@ -375,7 +397,7 @@ save_as :: proc "contextless" () {
 		g_csv = {separator = '\t' if fmt.ends_fold(text, ".tsv") else ';' if g_sheet.comma else ',', crlf = true}
 	}
 	save()
-	if g_question == .None {
+	if g_question == .None && !g_save_waits {
 		name_restore()
 	}
 }

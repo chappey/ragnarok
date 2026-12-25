@@ -43,14 +43,17 @@ copy_do :: proc "contextless" (cuts: bool) {
 	if !g_has_clipboard {
 		return
 	}
+	is_waiting := sheet.range_waiting(&g_sheet, r)
 	o := sheet.Output{buffer = g_clip[:], flush = proc "contextless" (_: rawptr, _: []u8) -> bool {return false}}
-	sheet.range_write(&g_sheet, r, '\t', quotes = false, o = &o)
+	if !is_waiting {
+		sheet.range_write(&g_sheet, r, '\t', quotes = false, o = &o)
+	}
 	count := o.count
-	if o.failed {
+	if o.failed || is_waiting {
 		text: ui.Phrase
-		ui.phrase_add(&text, name, " of a sheet, which is too large for the clipboard")
+		ui.phrase_add(&text, name, " of a sheet, which ", "was still being computed" if is_waiting else "is too large for the clipboard")
 		count = copy(g_clip[:], ui.phrase_text(&text))
-		note_set(true, "Copied ", name, " only for this window: it is too large for others")
+		note_set(true, "Copied ", name, " only for this window: ", "others need the results" if is_waiting else "it is too large for others")
 	}
 	ipc.clip_copy(g_clip[:count])
 	g_copied.count = count

@@ -32,6 +32,7 @@ g_chart: struct {
 	points:    [SERIES_MOST][POINTS_MOST]Point,
 	series:    [SERIES_MOST]i32, // the column or row
 	shown:     int,
+	is_waiting: bool, // some of it is still being computed
 	left_out:  int, // series that are too many
 	low, high: f64,
 	format:    sheet.Format, // of the numbers beside the axis
@@ -80,6 +81,10 @@ chart_make :: proc "contextless" () {
 		return
 	}
 	range := g_sheet.chart_range
+	g.is_waiting = sheet.range_waiting(&g_sheet, range)
+	if g.is_waiting {
+		return
+	}
 	g.revision, g.range = g_sheet.revision, range
 	end := sheet.extent(&g_sheet).last
 	range.last = {min(range.last.column, end.column), min(range.last.row, end.row)}
@@ -175,6 +180,10 @@ chart_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		}
 	}
 	g_plot, g_plot_over = {}, -1
+	if g.is_waiting {
+		ui.label(c, area, "The results for this are still to come", theme.MUTED_HI, .Center)
+		return
+	}
 	if g.shown == 0 {
 		ui.label(c, area, "There are no numbers in this range", theme.MUTED_HI, .Center)
 		return

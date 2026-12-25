@@ -43,11 +43,16 @@ MONTHS := [12]string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Se
 
 SHOW_BYTES :: calc.FORMAT_BYTES + 32
 
+WAITING :: "…" // stands in cells whose result is still to come
+
 // The text of a cell in a column of that many characters. A number that does not fit becomes a row of #, since one
 // without its end would be another number; a text is as long as it is.
 cell_show :: proc "contextless" (s: ^Sheet, c: ^Record, columns: int, hour_24: bool, buffer: ^[SHOW_BYTES]u8) -> string {
 	if c == nil {
 		return ""
+	}
+	if is_waiting(s, c) {
+		return WAITING
 	}
 	switch c.kind {
 	case .Blank, .Range: return ""
@@ -210,15 +215,18 @@ find_next :: proc "contextless" (s: ^Sheet, text: string, from: calc.Cell, back:
 Summary :: struct {
 	sum, average:   f64,
 	numbers, filled: int,
-	look:           calc.Look, // of the average, if all have the same
+	look:            calc.Look, // of the average, if all have the same
 	error:          calc.Error,
 }
 
 range_summary :: proc "contextless" (s: ^Sheet, range: calc.Range) -> (r: Summary) {
 	lower, largest := f64(0), f64(0)
 	mixed := false
-	walk: calc.Walk
-	for c in cell_next(s, range, &walk) {
+	each: Each
+	for c in cell_each(s, range, &each) {
+		if c.source.count == 0 {
+			continue
+		}
 		r.filled += 1
 		if c.kind == .Error {
 			r.error = c.error if r.error == .None else r.error

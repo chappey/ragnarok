@@ -1,0 +1,47 @@
+# While a sheet computes for minutes it still takes keys, saves, and closes at once, but for a CSV, which waits.
+wait window terminal
+key super+r
+wait window launcher
+wait still
+type sheet
+wait still
+key enter
+wait window sheet
+wait gone launcher
+key n
+wait window sheet-1.sheet
+type 3
+key tab
+type =SUM(A$1:A1)
+key tab
+type =COUNTIF(A$1:A$20000,"<"&B1)
+key enter
+key control+g
+type A1:C20000
+key enter
+key control+d
+key control+home
+type 41
+key enter
+key page_down
+key page_down
+key control+s
+wait gone sheet-1.sheet [+]
+run grep -c "=SUM" 1:/sheets/sheet-1.sheet
+says 20000
+run head -n 2 1:/sheets/sheet-1.sheet
+says A1 41
+key f12
+key control+u
+type sheet-1.csv
+key enter
+key y
+wait window sheet-1.csv [+]
+key super+c
+wait window sheet-1.csv [+]
+key n
+key escape
+wait gone sheet-1.csv
+wait window sheet-1.sheet
+key super+c
+wait gone sheet-1

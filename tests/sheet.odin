@@ -37,7 +37,17 @@ sheet_make :: proc() -> ^Sheet_Test {
 			mem.free_bytes(part)
 		},
 	})
+	s.work_at_once = max(int)
 	return s
+}
+
+// Computes with so little work at a time, and returns how often that was needed.
+@(private="file")
+compute_in_parts :: proc(s: ^Sheet_Test, work: int) -> (parts: int) {
+	for parts = 1; !sheet.compute_go(s, work); {
+		parts += 1
+	}
+	return
 }
 
 @(private="file")
@@ -45,12 +55,14 @@ sheet_free :: proc(s: ^Sheet_Test) {
 	drop :: proc(items: []$T) {
 		mem.free_bytes(mem.slice_to_bytes(items), runtime.default_allocator())
 	}
+	sheet.graph_clear(s)
 	drop(s.cells.items)
 	drop(s.table.items)
 	drop(s.texts.items)
 	drop(s.rows.items)
 	drop(s.graph.edges.items)
 	drop(s.graph.blocks.items)
+	drop(s.graph.slots.items)
 	drop(s.graph.changed.items)
 	drop(s.graph.order.items)
 	drop(s.graph.ready.items)
@@ -406,7 +418,7 @@ sheet_survives_random_edits :: proc(t: ^testing.T) {
 	}
 	source_random :: proc(dice: ^Dice) -> string {
 		a, b, c := name_random(dice), name_random(dice), name_random(dice)
-		switch roll(dice, 14) {
+		switch roll(dice, 19) {
 		case 0:  return ""
 		case 1:  return fmt.tprint("text", roll(dice, 9))
 		case 2:  return "2026-12-24"
@@ -418,6 +430,11 @@ sheet_survives_random_edits :: proc(t: ^testing.T) {
 		case 8:  return fmt.tprintf("=IFERROR(MAX(%s:%s), 0)*0.1", a, b)
 		case 9:  return fmt.tprintf("=COUNT(B:D)+%s", a)
 		case 10: return fmt.tprintf("=SUM(%s", a)
+		case 11: return fmt.tprintf("=MEDIAN(%s:%s, 3)", a, b)
+		case 12: return fmt.tprintf("=LEN(CONCAT(%s:%s, %s))&CONCAT(%s:%s)", a, b, c, b, c)
+		case 13: return fmt.tprintf("=IFERROR(MATCH(%s, A:A, 0), MATCH(%s, B$2:B$40, 0))", a, b)
+		case 14: return fmt.tprintf("=VLOOKUP(%s, A$1:D$30, 3, 0)&SUM(A$1:%s)", a, b)
+		case 15: return fmt.tprintf("=COUNTIF(%s:%s, \">1\")+SUMIF(A:B, %s, C:D)", a, b, c)
 		}
 		return fmt.tprintf("%d.%d", roll(dice, 100), roll(dice, 10))
 	}
@@ -426,7 +443,9 @@ sheet_survives_random_edits :: proc(t: ^testing.T) {
 		return {style, u8(roll(dice, 4)) if style in sheet.STYLES_WITH_PLACES else 0}
 	}
 
-	for round in 0 ..< 12 {
+	for round in 0 ..< 24 {
+		is_sliced := round % 2 != 0 // computing is never waited for, but for a look now and then
+		s.work_at_once = max(int)
 		sheet.clear(s)
 		for _ in 0 ..< 60 {
 			at := at_random(&dice)
@@ -436,8 +455,9 @@ sheet_survives_random_edits :: proc(t: ^testing.T) {
 		}
 		sheet.history_clear(s)
 		start := sheet_state(s)
-		circles := 0
+		circles, waited := 0, 0
 		for edit in 0 ..< 250 {
+			s.work_at_once = 1 + roll(&dice, 400) if is_sliced else max(int)
 			sheet.step_begin(s, {})
 			kind := roll(&dice, 16)
 			switch kind {
@@ -471,12 +491,33 @@ sheet_survives_random_edits :: proc(t: ^testing.T) {
 					sheet.redo(s)
 				}
 			}
-			state := sheet_state(s)
 			error, line := sheet.file_read(fresh, transmute([]u8)file_text(s))
 			if error != .None {
 				testing.expectf(t, false, "round %d, edit %d: %v in line %d of\n%s", round, edit, error, line, file_text(s))
 				return
 			}
+			if is_sliced {
+				sheet.compute_go(s, 1 + roll(&dice, 1000))
+				// Whatever is not said to be still to come has to be right
+				each: calc.Walk
+				for c in sheet.cell_next(s, sheet.extent(s), &each) {
+					buffers: [2][sheet.SHOW_BYTES]u8
+					if sheet.is_waiting(s, c) {
+						waited += 1
+						continue
+					}
+					now, right := sheet.cell_show(s, c, 100, true, &buffers[0]), sheet.cell_show(fresh, sheet.cell_find(fresh, c.at), 100, true, &buffers[1])
+					if now != right {
+						testing.expectf(t, false, "round %d, edit %d of kind %d: %v shows %q, not %q", round, edit, kind, c.at, now, right)
+						return
+					}
+				}
+				if roll(&dice, 4) != 0 {
+					continue
+				}
+				compute_in_parts(s, 1 + roll(&dice, 30))
+			}
+			state := sheet_state(s)
 			if again := sheet_state(fresh); again != state {
 				testing.expectf(t, false, "round %d, edit %d of kind %d: step by step\n%s\nfrom nothing\n%s", round, edit, kind, state, again)
 				return
@@ -486,7 +527,9 @@ sheet_survives_random_edits :: proc(t: ^testing.T) {
 				circles += 1 if c.is_circle else 0
 			}
 		}
-		testing.expect(t, circles > 0)
+		testing.expect(t, circles > 0 && (waited > 0) == is_sliced)
+		s.work_at_once = max(int)
+		sheet.compute_go(s, max(int))
 		end := sheet_state(s)
 		steps := 0
 		for {
@@ -588,6 +631,124 @@ sheet_computes_long_chains_and_wide_sums :: proc(t: ^testing.T) {
 	expect(t, s, {"A777", "#CIRCLE!"}, {"B1", "#CIRCLE!"})
 	sheet.undo(s)
 	expect(t, s, {"B1", "1250075000"})
+}
+
+// Work is counted here and not time: how often computing has to go on with 1000 cells at a time.
+@(test)
+sheet_computes_usual_cases_with_little_work :: proc(t: ^testing.T) {
+	COUNT :: 10000
+	s := sheet_make()
+	defer sheet_free(s)
+	file: strings.Builder
+	defer strings.builder_destroy(&file)
+	strings.write_string(&file, "sheet 1\n")
+	for row in 1 ..= COUNT {
+		fmt.sbprintf(&file, "A%d %d.%d\nB%d =SUM(A$1:A%d)\nC%d =AVERAGE(A$1:A%d)\nD%d =A%d/SUM(A$1:A$%d)\n", row, row % 97, row % 10, row, row, row, row, row, row, COUNT)
+	}
+	s.work_at_once = 1
+	error, _ := sheet.file_read(s, transmute([]u8)strings.to_string(file))
+	testing.expect_value(t, error, sheet.Read_Error.None)
+	testing.expect(t, sheet.is_computing(s))
+	expect(t, s, {"B1", "…"}, {"A2", "2.2"})
+	parts := compute_in_parts(s, 1000)
+	testing.expectf(t, parts < 5000, "%d times 1000 cells for running totals", parts)
+	// The same numbers one after the other, to the last bit
+	sum, lower := 0.0, 0.0
+	for row in 0 ..< COUNT {
+		number := sheet.cell_find(s, {0, i32(row)}).number
+		upper := sum + number
+		lower += (sum - upper) + number if abs(sum) >= abs(number) else (number - upper) + sum
+		sum = upper
+		if got := sheet.cell_find(s, {1, i32(row)}).number; got != sum + lower {
+			testing.expectf(t, false, "row %d is %v, not %v", row + 1, got, sum + lower)
+			return
+		}
+	}
+
+	// Searches in a column with numbers that differ in the last digit, texts in either case, and some twice
+	strings.builder_reset(&file)
+	strings.write_string(&file, "sheet 1\n")
+	for row in 1 ..= COUNT {
+		switch row % 4 {
+		case 0: fmt.sbprintf(&file, "A%d Name %d\n", row, row % 3000)
+		case 1: fmt.sbprintf(&file, "A%d =%d/10+0.2\n", row, row % 3000)
+		case 2: fmt.sbprintf(&file, "A%d %d\n", row, row)
+		}
+		fmt.sbprintf(&file, "B%d row %d\nC%d =VLOOKUP(%s%d%s, A$1:B$%d, 2, FALSE)\n", row, row, row, "\"NAME " if row % 4 == 0 else "", row % 3500, "\"" if row % 4 == 0 else "", COUNT)
+	}
+	sheet.file_read(s, transmute([]u8)strings.to_string(file))
+	parts = compute_in_parts(s, 1000)
+	testing.expectf(t, parts < 1000, "%d times 1000 cells for searches", parts)
+	for row := 0; row < COUNT; row += 11 {
+		wanted := calc.Value{number = f64((row + 1) % 3500)}
+		buffer: [32]u8
+		if (row + 1) % 4 == 0 {
+			wanted = {sheet = {kind = .Text, text = fmt.bprintf(buffer[:], "name %d", (row + 1) % 3500)}}
+		}
+		found := "#N/A"
+		for k in 0 ..< COUNT {
+			if c := sheet.cell_find(s, {0, i32(k)}); c != nil && calc.lookup_equal(wanted, sheet.value_of(s, c)) {
+				found = fmt.tprintf("row %d", k + 1)
+				break
+			}
+		}
+		at := fmt.tprintf("C%d", row + 1)
+		if shown(s, at) != found {
+			testing.expectf(t, false, "%s shows %q, not %q", at, shown(s, at), found)
+			return
+		}
+	}
+}
+
+// One formula alone can be long. It has to go on where it was, also after a change of something that it does not read.
+@(test)
+sheet_goes_on_within_a_formula :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	s.work_at_once = 1
+	sheet.step_begin(s, {})
+	for row in 0 ..< 3000 {
+		buffer: [32]u8
+		sheet.source_set(s, {0, i32(row)}, fmt.bprintf(buffer[:], "%d", (row * 7919) % 3001))
+	}
+	sheet.step_end(s)
+	formulas := [?][2]string {
+		{"=MEDIAN(A1:A3000)", ""}, {"=MEDIAN(A1:A2999, 5, A7:A900)", ""}, {"=LEN(CONCAT(A1:A3000))", ""},
+		{"=SUM(A1:A3000)-SUM(A2:A3000)+COUNTIF(A1:A3000, \">1500\")", ""}, {"=IFERROR(MATCH(9999, A1:A3000, 0), 7)", ""},
+		{"=SUMIF(A1:A3000, \"<10\", A2:A3001)+IFERROR(CONCAT(A1:A3000)*1, MAX(A1:A2000))", ""},
+	}
+	parts: [len(formulas)]int
+	for &f, i in formulas { // in one go
+		s.work_at_once = 1
+		type(s, fmt.tprintf("C1 %s", f[0]))
+		testing.expect_value(t, shown(s, "C1"), "…")
+		s.work_at_once = max(int)
+		parts[i] = compute_in_parts(s, 100)
+		f[1] = strings.clone(shown(s, "C1"), context.temp_allocator)
+		testing.expectf(t, f[1][0] != '#' && parts[i] > 10, "%s is %s in %d parts", f[0], f[1], parts[i])
+	}
+	for f, i in formulas {
+		s.work_at_once = 1
+		type(s, fmt.tprintf("C1 %s", f[0]))
+		count := 0
+		for ; !sheet.compute_go(s, 100); count += 1 {
+			if count % 5 == 0 {
+				type(s, fmt.tprintf("E1 %d", count), "E2 =E1+1")
+			}
+		}
+		testing.expect_value(t, shown(s, "C1"), f[1])
+		testing.expectf(t, count < 2 * parts[i] + 20, "%s in %d parts, not %d", f[0], count, parts[i])
+		// And after one of something that it reads it is another result
+		type(s, fmt.tprintf("C1 %s", f[0]))
+		sheet.compute_go(s, 2000)
+		type(s, "A1500 9000")
+		compute_in_parts(s, 100)
+		changed := strings.clone(shown(s, "C1"), context.temp_allocator)
+		s.work_at_once = max(int)
+		sheet.compute_all(s)
+		testing.expect_value(t, shown(s, "C1"), changed)
+		sheet.undo(s)
+	}
 }
 
 // Files that would take hours to read, or gigabytes to write

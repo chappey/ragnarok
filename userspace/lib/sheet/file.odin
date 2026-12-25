@@ -143,7 +143,7 @@ file_read :: proc "contextless" (s: ^Sheet, data: []u8) -> (error: Read_Error, l
 	if !graph_make(s) {
 		return .No_Room, line
 	}
-	compute(s, all = true)
+	compute_all(s)
 	history_clear(s)
 	return .None, 0
 }

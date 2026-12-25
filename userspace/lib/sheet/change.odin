@@ -152,13 +152,15 @@ finish :: proc "contextless" (s: ^Sheet) {
 	if s.graph.is_stale && !graph_make(s) { // better no result than an old one
 		for &c in s.cells.items[:s.cells.count] {
 			if c.row >= 0 && c.is_formula {
-				c.kind, c.error = .Error, .No_Memory
+				c.kind, c.error, c.is_pending = .Error, .No_Memory, false
 			}
 		}
+		compute_forget(s)
 		s.revision += 1
 		return
 	}
-	compute(s, all)
+	compute_begin(s, all)
+	compute_go(s, s.work_at_once)
 }
 
 // Drops the oldest steps.
@@ -361,14 +363,14 @@ format_set :: proc "contextless" (s: ^Sheet, range: calc.Range, format: Format) 
 }
 
 // All cells of a range, also those with only a format. Cells may change or go meanwhile.
-@(private="file")
+@(private)
 Each :: struct {
 	at:      int, // in the range, row by row, or in the store
 	started: bool,
 	by_cell: bool,
 }
 
-@(private="file")
+@(private)
 cell_each :: proc "contextless" (s: ^Sheet, range: calc.Range, each: ^Each) -> (c: ^Record, ok: bool) {
 	columns, rows := calc.range_size(range)
 	if !each.started {
@@ -796,6 +798,10 @@ range_sort :: proc "contextless" (s: ^Sheet, range: calc.Range, column: i32, bac
 	if s.has_failed || range.last.row <= range.first.row {
 		return !s.has_failed
 	}
+	if range_waiting(s, {{column, range.first.row}, {column, range.last.row}}) {
+		s.has_failed = true
+		return refuse(s, .Waiting)
+	}
 	rows: Room(Sort_Row)
 	defer room_drop(s, &rows)
 	_, count := calc.range_size(range)
@@ -845,21 +851,34 @@ range_sort :: proc "contextless" (s: ^Sheet, range: calc.Range, column: i32, bac
 	return true
 }
 
-// Computes what shows the time, after `now` was set. True if there is any.
-now_update :: proc "contextless" (s: ^Sheet) -> (any: bool) {
+// Whether anything shows the time, as far as it was computed
+uses_now :: proc "contextless" (s: ^Sheet) -> bool {
 	for &c in s.cells.items[:s.cells.count] {
 		if c.row >= 0 && c.uses_now {
-			any = true
+			return true
+		}
+	}
+	return false
+}
+
+// Computes what shows the time, after `now` was set. Not while something else is still computed: a formula that takes more
+// than a minute would begin again and again.
+now_update :: proc "contextless" (s: ^Sheet) {
+	if is_computing(s) || !uses_now(s) {
+		return
+	}
+	for &c in s.cells.items[:s.cells.count] {
+		if c.row >= 0 && c.uses_now {
 			changed_add(s, c.at)
 		}
 	}
-	if any {
-		compute(s, all = false)
-	}
-	return
+	compute_begin(s, all = s.needs_all)
+	s.needs_all = false
+	compute_go(s, s.work_at_once)
 }
 
 // Computes everything from nothing.
 compute_all :: proc "contextless" (s: ^Sheet) {
-	compute(s, all = true)
+	compute_begin(s, all = true)
+	compute_go(s, s.work_at_once)
 }

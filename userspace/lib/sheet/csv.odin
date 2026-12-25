@@ -143,7 +143,7 @@ csv_read :: proc "contextless" (s: ^Sheet, data: []u8, separator: u8 = 0) -> (ho
 		}
 	}
 	graph_make(s)
-	compute(s, all = true)
+	compute_all(s)
 	history_clear(s)
 	return how, .None, 0
 }

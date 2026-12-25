@@ -41,7 +41,11 @@ Whole :: enum u8 { // what is selected goes to the end of the sheet
 }
 
 MINUTE_US   :: 60_000_000
-FROZEN_MOST :: 20 // our choice
+FROZEN_MOST :: 20 // our choice, as the next ones
+FIRST_US    :: 60_000 // to compute after a change before it is shown, as most are done by then
+SLICE_US    :: 10_000 // and later, before it looks for keys again
+SHOWN_US    :: 250_000 // between pictures of how far it is
+SLICE_WORK  :: 2000 // cells between two looks at the clock
 
 g_sheet: sheet.Sheet
 g_mode: Mode
@@ -59,7 +63,15 @@ g_note_bad: bool
 g_ui: ui.Context
 g_has_clipboard: bool
 g_next_minute_us: u64 // when what shows the time is computed again, or 0
-
+g_computes: bool // something is still to come
+g_stopped: bool // the user has stopped that
+g_fresh: bool // nothing of it was shown yet
+g_shown_us: u64 // when it was
+g_grow: struct { // what widths_grow looks at once more when all is computed
+	is_set: bool,
+	range:  calc.Range,
+	done:   int, // steps, as of then
+}
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "sheet")
@@ -99,17 +111,76 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		if g_next_minute_us != 0 && ipc.now_us() >= g_next_minute_us {
 			now_set()
-			g_next_minute_us = ipc.now_us() + MINUTE_US if sheet.now_update(&g_sheet) else 0
+			if !sheet.is_computing(&g_sheet) {
+				sheet.now_update(&g_sheet)
+				compute_wanted()
+			}
+			g_next_minute_us = ipc.now_us() + MINUTE_US if g_computes || g_stopped || sheet.uses_now(&g_sheet) else 0
 			due = true
 		}
-		if due || idle {
+		due |= compute_some()
+		if due || idle && !g_computes {
 			view_draw()
 		}
 		if g_drag_next_us != 0 && ipc.now_us() >= g_drag_next_us {
 			drag_scroll()
 			view_draw()
 		}
-		app.wait(min(g_next_minute_us - 1, g_drag_next_us - 1) + 1) // 0 is never, and so the largest here
+		app.wait(1 if g_computes else min(g_next_minute_us - 1, g_drag_next_us - 1) + 1) // 0 is never, and so the largest here
+	}
+}
+
+// -- Computing --
+
+// After any change: what it did not compute at once is computed between the keys of the user.
+compute_wanted :: proc "contextless" () {
+	g_computes, g_stopped, g_fresh = true, false, true
+}
+
+// Computes for a moment. True if there is something new to show.
+compute_some :: proc "contextless" () -> bool {
+	if !g_computes {
+		return false
+	}
+	end_us := ipc.now_us() + (FIRST_US if g_fresh else SLICE_US)
+	is_first := g_fresh
+	g_fresh = false
+	for !sheet.compute_go(&g_sheet, SLICE_WORK) {
+		now_us := ipc.now_us()
+		if now_us < end_us {
+			continue
+		}
+		if !is_first && now_us - g_shown_us < SHOWN_US {
+			return false
+		}
+		g_shown_us = now_us
+		return true
+	}
+	if g_grow.is_set {
+		g_grow.is_set = false
+		if g_grow.done == g_sheet.done && sheet.is_modified(&g_sheet) { // no change after it was saved
+			widths_grow(g_grow.range)
+		}
+	}
+	g_computes = false
+	if g_next_minute_us == 0 && sheet.uses_now(&g_sheet) {
+		g_next_minute_us = ipc.now_us() + MINUTE_US
+	}
+	if g_save_waits {
+		g_save_waits = false
+		save()
+		if g_question != .Loss {
+			name_restore()
+		}
+	}
+	return true
+}
+
+compute_stop :: proc "contextless" () {
+	g_computes, g_stopped = false, true
+	if g_save_waits {
+		save_forget()
+		note_set(true, "Not saved, as a CSV needs all results. F9 goes on with them")
 	}
 }
 
@@ -222,6 +293,7 @@ edge_find :: proc "contextless" (from: calc.Cell, columns, rows: i32) -> calc.Ce
 // The cells around the cursor up to blank rows and columns, for what works on a table without anything selected
 region_find :: proc "contextless" () -> calc.Range {
 	r := calc.Range{g_cursor, g_cursor}
+	// Each side goes as far as it can before the next one is looked at, as looking along a long side takes long
 	has :: proc "contextless" (r: calc.Range) -> bool {
 		if r.first.column < 0 || r.first.row < 0 {
 			return false
@@ -232,19 +304,19 @@ region_find :: proc "contextless" () -> calc.Range {
 	}
 	for grows := true; grows; {
 		grows = false
-		if has({{r.first.column, r.last.row + 1}, {r.last.column, r.last.row + 1}}) {
+		for has({{r.first.column, r.last.row + 1}, {r.last.column, r.last.row + 1}}) {
 			r.last.row += 1
 			grows = true
 		}
-		if has({{r.first.column, r.first.row - 1}, {r.last.column, r.first.row - 1}}) {
+		for has({{r.first.column, r.first.row - 1}, {r.last.column, r.first.row - 1}}) {
 			r.first.row -= 1
 			grows = true
 		}
-		if has({{r.last.column + 1, r.first.row}, {r.last.column + 1, r.last.row}}) {
+		for has({{r.last.column + 1, r.first.row}, {r.last.column + 1, r.last.row}}) {
 			r.last.column += 1
 			grows = true
 		}
-		if has({{r.first.column - 1, r.first.row}, {r.first.column - 1, r.last.row}}) {
+		for has({{r.first.column - 1, r.first.row}, {r.first.column - 1, r.last.row}}) {
 			r.first.column -= 1
 			grows = true
 		}
@@ -280,19 +352,23 @@ step_begin :: proc "contextless" () {
 
 step_end :: proc "contextless" () -> bool {
 	g_edits += 1
-	if !sheet.step_end(&g_sheet) {
-		return note_set(true, sheet.refusal_text(g_sheet.refusal))
-	}
-	if g_next_minute_us == 0 && sheet.now_update(&g_sheet) {
-		g_next_minute_us = ipc.now_us() + MINUTE_US
-	}
-	return true
+	ok := sheet.step_end(&g_sheet)
+	compute_wanted()
+	return ok || note_set(true, sheet.refusal_text(g_sheet.refusal))
 }
 
 // After a change: columns that nobody has set get wide enough for numbers and dates that now would be a row of #. It is
 // undone with that change.
 widths_grow :: proc "contextless" (r: calc.Range) {
 	CELLS_LOOKED :: 5000 // our choice
+	defer g_grow.done = g_sheet.done
+	if sheet.is_computing(&g_sheet) {
+		g_grow.range = {
+			{min(r.first.column, g_grow.range.first.column), min(r.first.row, g_grow.range.first.row)},
+			{max(r.last.column, g_grow.range.last.column), max(r.last.row, g_grow.range.last.row)},
+		} if g_grow.is_set else r
+		g_grow.is_set = true
+	}
 	hour_24 := bool(ipc.window_preferences().hour_24)
 	wanted: [calc.COLUMNS_MOST]u8
 	any := false
@@ -303,7 +379,7 @@ widths_grow :: proc "contextless" (r: calc.Range) {
 			break
 		}
 		buffer: [sheet.SHOW_BYTES]u8
-		if c.kind != .Number || g_sheet.widths[c.column] != g_fitted[c.column] {
+		if c.kind != .Number || sheet.is_waiting(&g_sheet, c) || g_sheet.widths[c.column] != g_fitted[c.column] {
 			continue
 		}
 		if text := sheet.cell_show(&g_sheet, c, sheet.width_of(&g_sheet, int(c.column)), hour_24, &buffer); text == "" || text[0] != '#' {
@@ -326,6 +402,7 @@ widths_grow :: proc "contextless" (r: calc.Range) {
 	if sheet.step_end(&g_sheet) && g_sheet.done == before + 1 {
 		sheet.step_join(&g_sheet)
 	}
+	compute_wanted()
 }
 
 undo_do :: proc "contextless" (again: bool) {
@@ -336,6 +413,7 @@ undo_do :: proc "contextless" (again: bool) {
 	} else {
 		range, ok = sheet.undo(&g_sheet)
 	}
+	compute_wanted()
 	if !ok {
 		if g_sheet.refusal != .None {
 			note_set(true, sheet.refusal_text(g_sheet.refusal))
@@ -547,7 +625,7 @@ sum_type :: proc "contextless" () {
 	at := r.first
 	is_number :: proc "contextless" (at: calc.Cell) -> bool {
 		c := sheet.cell_find(&g_sheet, at)
-		return c != nil && c.kind == .Number
+		return c != nil && (c.kind == .Number || sheet.is_waiting(&g_sheet, c))
 	}
 	above, left := at, at
 	for above.row > 0 && is_number({above.column, above.row - 1}) {
@@ -714,6 +792,10 @@ grid_key :: proc "contextless" (key: keys.Key) {
 			type_begin(" ")
 		}
 	case keys.ESCAPE:
+		if g_computes {
+			compute_stop()
+			return
+		}
 		g_copied.marked = false
 		g_anchor, g_whole = g_cursor, .None
 	case keys.F2:                  type_begin(sheet.source_of(&g_sheet, g_cursor), again = true)
@@ -735,8 +817,11 @@ grid_key :: proc "contextless" (key: keys.Key) {
 	case keys.CONTROL | 'g', keys.F5: g_mode, g_input = .Go, {}
 	case keys.F9:
 		now_set()
-		sheet.compute_all(&g_sheet)
-		note_set(false, "All formulas are computed anew")
+		if !sheet.is_computing(&g_sheet) {
+			sheet.compute_all(&g_sheet)
+			note_set(false, "All formulas are computed anew")
+		}
+		compute_wanted()
 	case keys.CONTROL | 's':
 		if extends {
 			save_as_begin()
@@ -780,7 +865,7 @@ ask :: proc "contextless" (question: Question) {
 		g_mode = .Grid
 	}
 	g_question = question
-	if g_mode == .List || !sheet.is_modified(&g_sheet) {
+	if g_mode == .List || !is_unsaved() {
 		answer_take(.Yes)
 	}
 }
@@ -807,7 +892,9 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 		case .Loss:
 			g_loss_told = true
 			save()
-			name_restore()
+			if !g_save_waits {
+				name_restore()
+			}
 		}
 	}
 }

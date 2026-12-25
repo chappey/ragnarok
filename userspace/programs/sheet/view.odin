@@ -118,12 +118,15 @@ view_draw :: proc "contextless" () {
 			text := loss_text()
 			ui.field_set(&about, ui.phrase_text(&text))
 		}
+		if g_save_waits && g_question != .Loss {
+			question, yes = "The CSV is not saved before all is computed. Go on without it?", "Go on (y)"
+		}
 		answer = ui.dialog(c, question, ui.field_text(&about), yes)
 	}
 	app.frame_end(c)
 	title: [80]u8
 	name := ui.field_text(&g_name) if g_mode != .List else "sheet"
-	ipc.window_title(fmt.bprintf(title[:], "%s%s", name, " [+]" if g_mode != .List && sheet.is_modified(&g_sheet) else ""))
+	ipc.window_title(fmt.bprintf(title[:], "%s%s", name, " [+]" if g_mode != .List && is_unsaved() else ""))
 	if answer != .None {
 		answer_take(answer)
 	}
@@ -187,7 +190,11 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		return
 	}
 	if g_note.count > 0 {
-		ui.label(c, r, ui.phrase_text(&g_note), theme.ERR if g_note_bad else theme.FG)
+		ui.label_next(c, &r, ui.phrase_text(&g_note), theme.ERR if g_note_bad else theme.FG)
+		if sheet.is_computing(&g_sheet) && !g_stopped {
+			ui.label_next(c, &r, "   ")
+			progress_draw(c, r)
+		}
 		return
 	}
 	#partial switch g_mode {
@@ -217,10 +224,16 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	range := selection()
 	if range.first == range.last {
 		at := sheet.cell_find(&g_sheet, g_cursor)
-		if at != nil && at.kind == .Error {
+		if at != nil && at.kind == .Error && !sheet.is_waiting(&g_sheet, at) {
 			error_draw(c, r, at.error)
 			return
 		}
+	}
+	if sheet.is_computing(&g_sheet) {
+		progress_draw(c, r)
+		return
+	}
+	if range.first == range.last {
 		ui.label(c, r, fitting(c, r.w,
 			"Type to fill  = formula  F2 change  Shift+arrows select  Ctrl+C/X/V  Ctrl+D fill down  Ctrl+F find  Ctrl+S save  Ctrl+Q quit",
 			"Type to fill  = formula  F2 change  Ctrl+D fill down  Ctrl+F find  Ctrl+S save  Ctrl+Q quit",
@@ -296,21 +309,57 @@ short_show :: proc "contextless" (number: f64, format: sheet.Format, hour_24: bo
 	return text
 }
 
+@(private="file")
+progress_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
+	r := r
+	done, all := sheet.compute_progress(&g_sheet)
+	text: ui.Phrase
+	if all > 0 {
+		ui.phrase_add(&text, "Stopped after " if g_stopped else "Computed ")
+		ui.phrase_number(&text, u64(done))
+		ui.phrase_add(&text, " of ")
+		ui.phrase_number(&text, u64(all))
+		ui.phrase_add(&text, " formulas")
+	} else {
+		ui.phrase_add(&text, "Stopped" if g_stopped else "Looking for what has to be computed")
+	}
+	ui.label_next(c, &r, ui.phrase_text(&text), theme.WARN if g_stopped else theme.FG)
+	if g_save_waits {
+		ui.label_next(c, &r, ", then the CSV is saved", theme.FG)
+	}
+	ui.label(c, r, "  F9 goes on" if g_stopped else "  Esc stops it", theme.MUTED_HI)
+}
+
 // Why there is an error in the cell, and where it comes from
 @(private="file")
 error_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, error: calc.Error) {
-	r := r
-	ui.label_next(c, &r, calc.error_text(error), theme.ERR)
-	buffer: [96]u8
-	if error == .Circle {
-		if text := sheet.circle_text(&g_sheet, g_cursor, buffer[:]); text != "" {
-			ui.label_next(c, &r, ": ", theme.ERR)
-			ui.label(c, r, text, theme.FG)
-			return
+	// Looking for it can take longer than all of the picture
+	Reason :: struct {
+		is_set:   bool,
+		at:       calc.Cell,
+		revision: u64,
+		circle:   [96]u8,
+		count:    int, // of it
+		from:     calc.Cell,
+	}
+	@(static) reason: Reason
+	if !reason.is_set || reason.at != g_cursor || reason.revision != g_sheet.revision {
+		reason = {is_set = true, at = g_cursor, revision = g_sheet.revision, from = g_cursor}
+		if error == .Circle {
+			reason.count = len(sheet.circle_text(&g_sheet, g_cursor, reason.circle[:]))
+		}
+		if reason.count == 0 {
+			reason.from = sheet.error_origin(&g_sheet, g_cursor)
 		}
 	}
-	if from := sheet.error_origin(&g_sheet, g_cursor); from != g_cursor {
-		count := calc.cell_write(buffer[:], from)
+	r := r
+	ui.label_next(c, &r, calc.error_text(error), theme.ERR)
+	if reason.count > 0 {
+		ui.label_next(c, &r, ": ", theme.ERR)
+		ui.label(c, r, string(reason.circle[:reason.count]), theme.FG)
+	} else if reason.from != g_cursor {
+		buffer: [calc.REFERENCE_BYTES]u8
+		count := calc.cell_write(buffer[:], reason.from)
 		ui.label_next(c, &r, ", from ", theme.MUTED_HI)
 		ui.label(c, r, string(buffer[:count]), theme.FG_HI)
 	}
@@ -359,7 +408,7 @@ head_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, key: ^keys.Key) {
 		}
 	}
 	draw.split_right(&r, theme.GAP_OUT)
-	if sheet.is_modified(&g_sheet) {
+	if is_unsaved() {
 		ui.label_next(c, &r, "* ", theme.WARN)
 	}
 	ui.label(c, r, ui.field_text(&g_name), theme.FG_HI, .Tail)
@@ -754,6 +803,10 @@ row_draw :: proc "contextless" (c: ^ui.Context, row: Line, hour_24: bool, select
 		place := draw.Rect{x + theme.GAP_IN, row.at, column.size - 1 - 2 * theme.GAP_IN, row.size - 1}
 		color, align := theme.FG, ui.Align.Left
 		more := false // lines below the first one
+		if sheet.is_waiting(&g_sheet, record) {
+			ui.label(c, place, text, theme.MUTED_HI, .Center)
+			continue
+		}
 		switch record.kind {
 		case .Number:                align = .Right
 		case .Boolean:               align = .Center

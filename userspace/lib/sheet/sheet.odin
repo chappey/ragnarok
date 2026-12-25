@@ -16,9 +16,11 @@ undoes, show.odin what a cell looks like, csv.odin and file.odin the two formats
 
 CELLS_MOST     :: 1 << 18 // our choice, as all of these. They are what fits into the 128 MiB of a program
 TEXTS_MOST     :: 24 << 20 // bytes, of all cells together
+TEXTS_SPARE    :: 1 << 20 // more, so that a full sheet is not copied for each change
 CELL_TEXT_MOST :: 32767 // of one, as elsewhere
 WIDTH          :: 10 // characters of a column that nobody has set
 WIDTH_MOST     :: 120
+WORK_AT_ONCE   :: 20_000
 
 // All memory of a sheet comes from here. `take` gives zeroes, or nil if there is none.
 Memory :: struct {
@@ -42,6 +44,7 @@ Refusal :: enum u8 {
 	References, // too many of them in all formulas
 	Outside, // it would leave the sheet
 	History, // too much to be taken back
+	Waiting, // it needs results that are still to come
 }
 
 Text :: struct {
@@ -60,6 +63,7 @@ Record :: struct {
 	is_formula:    bool,
 	uses_now:      bool,
 	is_circle:     bool, // it is on one, and does not only depend on one
+	is_pending:    bool, // its result is an old one, and the new one is still to come
 	first_edge:    u32, // of what the formula reads. One more than the index, as all of these: 0 is none
 	round:         u32, // the last one that it was computed in
 	waiting:       u32, // while computing: how many it depends on are still to come
@@ -101,11 +105,12 @@ Sheet :: struct {
 	refusal:        Refusal, // why the last change was not made
 	scratch:        Block, // for what moves within the sheet
 	sorting:        [2]Room(u32), // cells in the order of a file
+	work_at_once:   int, // cells that may be read for a change before others compute the rest with compute_go
 	made:           [CELL_TEXT_MOST + 1]u8, // texts of formulas, and formulas that are rewritten
 }
 
 make_empty :: proc "contextless" (s: ^Sheet, memory: Memory) -> bool {
-	s.memory = memory
+	s.memory, s.work_at_once = memory, WORK_AT_ONCE
 	return room_make(s, &s.table, 1024, 1024) && room_make(s, &s.rows, calc.ROWS_MOST, calc.ROWS_MOST)
 }
 
@@ -221,7 +226,7 @@ texts_room :: proc "contextless" (s: ^Sheet, extra: int, text := "") -> bool {
 			return refuse(s, .Texts)
 		}
 		bytes: []u8
-		for size in ([2]int{clamp(2 * need, 1 << 16, TEXTS_MOST), need}) {
+		for size in ([2]int{clamp(2 * need, 1 << 16, TEXTS_MOST + TEXTS_SPARE), need}) {
 			if bytes = s.memory.take(size); bytes != nil {
 				break
 			}
@@ -404,17 +409,18 @@ cell_put :: proc "contextless" (s: ^Sheet, at: calc.Cell, source: string, format
 		return false
 	}
 	put := text_put(s, source) or_return
+	was_filled := false
 	if c = cell_find(s, at); c == nil {
 		c = cell_new(s, at)
 	} else {
-		if c.source.count > 0 {
-			counts_change(s, at, -1)
-		}
+		was_filled = c.source.count > 0
 		s.formulas -= 1 if c.is_formula else 0
 		edges_remove(s, index_of(s, c))
 		c^ = {at = at}
 	}
-	counts_change(s, at, 1)
+	if !was_filled {
+		counts_change(s, at, 1)
+	}
 	c.source, c.format, c.is_formula = put, format, is_formula
 	if is_formula {
 		s.formulas += 1
@@ -520,18 +526,33 @@ format_of :: proc "contextless" (s: ^Sheet, at: calc.Cell) -> Format {
 
 // The next cell in a range with something in it, row by row
 cell_next :: proc "contextless" (s: ^Sheet, range: calc.Range, walk: ^calc.Walk) -> (c: ^Record, ok: bool) {
+	left := max(int)
+	c, _ = cell_step(s, range, walk, &left)
+	return c, c != nil
+}
+
+// The same, but it stops once it has looked at so many places, and can go on there later.
+cell_step :: proc "contextless" (s: ^Sheet, range: calc.Range, walk: ^calc.Walk, left: ^int) -> (c: ^Record, stopped: bool) {
 	if !walk.started {
 		walk.at, walk.started = range.first, true
 	}
 	row_end, column_end := min(int(range.last.row) + 1, s.row_end), min(int(range.last.column) + 1, s.column_end)
 	for int(walk.row) < row_end {
+		if left^ <= 0 {
+			return nil, true
+		}
+		left^ -= 1
 		if s.rows.items[walk.row] > 0 {
 			for int(walk.column) < column_end {
+				if left^ <= 0 {
+					return nil, true
+				}
 				at := walk.at
 				walk.column += 1
 				if s.columns[at.column] > 0 {
+					left^ -= 1
 					if c = cell_find(s, at); c != nil && c.source.count > 0 {
-						return c, true
+						return c, false
 					}
 				}
 			}
@@ -596,6 +617,7 @@ refusal_text :: proc "contextless" (why: Refusal) -> string {
 	case .References: return "The formulas would read too many ranges"
 	case .Outside:    return "That would leave the sheet, which ends at ZZ262144"
 	case .History:    return "That is too much for one change"
+	case .Waiting:    return "This needs results that are still being computed"
 	}
 	return ""
 }
