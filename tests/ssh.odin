@@ -202,6 +202,7 @@ Seen :: struct {
 Wrong :: enum {
 	Nothing,
 	Signature,
+	Long_Signature,
 	Zero_Point,
 	Short_Point,
 	Early_Ignore,
@@ -518,6 +519,8 @@ exchange :: proc(s: ^Server) -> (ok: bool) {
 	_, signature := host_sign(s, digest)
 	if s.wrong == .Signature {
 		signature[len(signature) - 1] ~= 1
+	} else if s.wrong == .Long_Signature { // right but for a byte more
+		signature = message("ssh-ed25519", message(raw(signature[4 + 11 + 4:]), u8(0)))
 	}
 	if first {
 		s.session = digest
@@ -774,6 +777,7 @@ ssh_bad_hosts :: proc(t: ^testing.T) {
 	ERRORS := [Wrong]ssh.Error {
 		.Nothing        = .None,
 		.Signature      = .Bad_Signature,
+		.Long_Signature = .Bad_Signature, // https://www.rfc-editor.org/rfc/rfc8709.html#section-6: 64 bytes
 		.Zero_Point     = .Bad_Exchange,
 		.Short_Point    = .Bad_Exchange,
 		.Early_Ignore   = .Out_Of_Turn, // https://datatracker.ietf.org/doc/html/draft-ietf-sshm-strict-kex-03#section-3.2
