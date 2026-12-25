@@ -124,11 +124,12 @@ net_uploads_over_http2 :: proc(t: ^testing.T) {
 	up := h2.stream_open(&s.h2, {method = "PUT", authority = "example.com", path = "/", ends = false}, make([]u8, 1024, context.temp_allocator), make([]u8, h2.WINDOW_BYTES, context.temp_allocator))
 	testing.expect(t, up != nil)
 
-	body := roll_bytes(&dice, 400_000)
+	body := roll_bytes(&dice, 600_000)
 	arrived := make([dynamic]u8, context.temp_allocator) // of the body
 	sealed, plain := make([dynamic]u8, context.temp_allocator), make([dynamic]u8, context.temp_allocator)
 	written, full, ended := 0, 0, false
 	allowed := 65535 // https://www.rfc-editor.org/rfc/rfc9113.html#section-6.9.2
+	MORE :: 2 * net.OUT_BYTES // or that would be all that ever waits here
 	greeted := false
 	for step in 0 ..< 4000 {
 		if ended {
@@ -189,7 +190,13 @@ net_uploads_over_http2 :: proc(t: ^testing.T) {
 		testing.expect(t, len(arrived) <= allowed, "more than the window allows")
 		if step == 0 || more > 0 && !ended {
 			allowed += more
-			said := h2_frame(.Settings, 0, 0, nil) if step == 0 else nil
+			said: []u8
+			if step == 0 {
+				allowed += MORE
+				all, add := u32be(65535 + MORE), u32be(MORE)
+				settings := slice.concatenate([][]u8{{0, 4}, slice.bytes_from_ptr(&all, 4)}, context.temp_allocator) // section 6.5.2
+				said = slice.concatenate([][]u8{h2_frame(.Settings, 0, 0, settings), h2_frame(.Window_Update, 0, 0, slice.bytes_from_ptr(&add, 4))}, context.temp_allocator)
+			}
 			if more > 0 {
 				add := []u8{u8(more >> 24), u8(more >> 16), u8(more >> 8), u8(more)}
 				said = slice.concatenate([][]u8{said, h2_frame(.Window_Update, 0, 0, add), h2_frame(.Window_Update, 0, 1, add)}, context.temp_allocator)
@@ -474,7 +481,7 @@ net_streams_are_secure :: proc(t: ^testing.T) {
 		testing.expect(t, slice.equal(said[:], heard[:]) && len(said) > 100_000)
 
 		// What the client says, as much as fits, which leaves room for TLS itself
-		data, got := roll_bytes(&dice, 100_000), make([dynamic]u8, context.temp_allocator)
+		data, got := roll_bytes(&dice, 3 * net.OUT_BYTES), make([dynamic]u8, context.temp_allocator)
 		out := make([dynamic]u8, context.temp_allocator)
 		full := false
 		for sent := 0; len(got) < len(data); {
@@ -712,7 +719,7 @@ net_socket_carries_messages :: proc(t: ^testing.T) {
 
 	// The other way
 	clear(&out)
-	body := roll_bytes(&dice, 100_000)
+	body := roll_bytes(&dice, 3 * net.OUT_BYTES)
 	written, waited := 0, 0
 	for _ in 0 ..< 5000 {
 		if written < len(body) {

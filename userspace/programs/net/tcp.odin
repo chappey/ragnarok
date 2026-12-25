@@ -8,12 +8,13 @@ import "lib:sys"
 
 CONNECTIONS :: 32 // our choice: more than can be in use, as those that are over stay for a while
 IN_BYTES    :: 256 * 1024 // our choice: a power of two. How much can be on its way to us
-OUT_BYTES   :: 32 * 1024
+OUT_BYTES   :: 128 * 1024 // our choice: 50 Mbit/s to a host that is 20 ms away. More would fill the queue of a router
 BLOCK       :: 4 // our choice: connections that get their memory together
 IN_SCALE    :: 3 // https://www.rfc-editor.org/rfc/rfc7323.html#section-2
 TRIES_MOST  :: 8 // our choice, two minutes; https://www.rfc-editor.org/rfc/rfc9293.html#section-3.8.3
 OPEN_TRIES_MOST :: 3 // our choice, 15 seconds
 SILENCE_US  :: 20 * SECOND // our choice: the longest that a reader waits for the next bytes
+SLOWEST     :: 4 * 1024 // our choice: bytes each second, for what still has to go out before a reader can get any
 HELD_US     :: 1000 // our choice: until the card is asked again
 LINGER_US   :: 60 * SECOND // our choice: for the other side to finish too, and for old segments to die out
 
@@ -49,6 +50,7 @@ Connection :: struct {
 	window_seq, window_ack: u32, // of the segment that said so
 	scale:             u8,
 	congestion, slow:  u32, // cwnd and ssthresh
+	sent_at:           u64, // when the last new segment went out
 	repeats:           int, // of the same acknowledgment
 	// Of recovery.odin
 	sacks:             bool, // both sides know selective acknowledgments
@@ -189,12 +191,17 @@ tcp_queue :: proc "contextless" (c: ^Connection, data: []u8) -> (taken: int) {
 	return
 }
 
+// Until when a reader waits. Nobody can reply to what a slow line has not taken yet.
+silence_end :: proc "contextless" (c: ^Connection, patience: u64) -> u64 {
+	return now() + patience + u64(c.out_count) * SECOND / SLOWEST
+}
+
 // Waits for data, and returns how much there was: 0 when there will be no more. Then state says why.
 tcp_read :: proc "contextless" (c: ^Connection, into: []u8) -> int {
 	if c.in_count > 0 { // sessions_run gets no further, as there is no job that could wait
 		return tcp_take(c, into)
 	}
-	end := now() + (g_job.patience if g_job.patience > 0 else SILENCE_US)
+	end := silence_end(c, g_job.patience if g_job.patience > 0 else SILENCE_US)
 	for c.in_count == 0 && c.state == .Open && !c.peer_finished {
 		if gone := client_is_gone(); gone || now() >= end {
 			c.problem = GONE if gone else "The host has gone silent"
@@ -338,6 +345,9 @@ data_send :: proc "contextless" (c: ^Connection, force: bool) -> bool {
 			c.next = r.to
 		}
 	}
+	if c.high == c.una && now() - c.sent_at > c.timeout { // nothing is known about the way any more. RFC 5681, 4.1
+		c.congestion = min(c.congestion, window_first(c))
+	}
 	sent := c.next - c.una
 	if c.finish_acked || sent > c.out_count {
 		return false // even the end has gone out
@@ -374,6 +384,7 @@ data_send :: proc "contextless" (c: ^Connection, force: bool) -> bool {
 // Sends the segment at `next`, and goes on behind it.
 segment_next :: proc "contextless" (c: ^Connection, length: u32, flags: u8) {
 	segment_send(c, c.next, length, flags)
+	c.sent_at = now()
 	if c.next == c.high && !c.timing {
 		c.timing, c.timed, c.timed_at = true, c.next, now()
 	}
@@ -660,8 +671,13 @@ options_take :: proc "contextless" (c: ^Connection, options: []u8) {
 	}
 	// What every IPv6 link carries, so that no packet of ours is ever too big. RFC 8200, 5
 	c.mss = clamp(most, 64, 1460 if is_v4(c.to) else 1220)
-	c.congestion = min(4 * c.mss, max(2 * c.mss, 4380)) // https://www.rfc-editor.org/rfc/rfc5681.html#section-3.1
+	c.congestion = window_first(c)
 	c.slow = max(u32)
+}
+
+// https://www.rfc-editor.org/rfc/rfc5681.html#section-3.1
+window_first :: proc "contextless" (c: ^Connection) -> u32 {
+	return min(4 * c.mss, max(2 * c.mss, 4380))
 }
 
 acked :: proc "contextless" (c: ^Connection, ack: u32) {

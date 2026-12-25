@@ -414,7 +414,7 @@ stream_wants_more :: proc "contextless" (r: ^Response) -> bool {
 // Waits for the header, whose fields are in `head` then, one in each line.
 stream_head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) {
 	head.length = -1
-	end := now() + SILENCE_US
+	end := silence_end(r.session.c, SILENCE_US)
 	for r.stream.status == 0 {
 		if problem = stream_wait(r, end); problem != "" {
 			return
