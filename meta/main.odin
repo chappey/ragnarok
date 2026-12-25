@@ -12,10 +12,11 @@ EFI        :: "build/BOOTX64.EFI"
 KERNEL_OBJ :: "build/kernel.obj"
 KERNEL_MAP :: "build/kernel.map"
 
-// A window, and a sound card without a microphone that plays on the host's default output.
+// A window, and a sound card without a microphone that plays on the host's default output. QEMU empties the card's buffer
+// every millisecond and not every 10, or it throws much of the sound away. Drivers 9.5
 WINDOW :: []string{
 	"-display", "sdl,gl=off",
-	"-audiodev", "sdl,id=sound,out.frequency=48000", "-device", "intel-hda", "-device", "hda-output,audiodev=sound",
+	"-audiodev", "sdl,id=sound,out.frequency=48000,timer-period=1000", "-device", "intel-hda", "-device", "hda-output,audiodev=sound",
 }
 
 // The card is there all the same, so that programs find what they do on other machines.
