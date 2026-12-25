@@ -555,3 +555,8 @@ js_pattern_changes :: proc(t: ^testing.T) {
 		testing.expect_value(t, run(source), "Timeout")
 	}
 }
+
+@(test)
+js_regexp_escape :: proc(t: ^testing.T) {
+	prints(t, "var t = '^$.*+?()[]{}|/\\\\,-=<>#&!%:;@~\\'`\" \\n\\t\\v\\f\\r\\u00a0\\u2028\\u3000_\\u00e9\\ud83d\\ude00\\ud800'; log(RegExp.escape(t)); log(new RegExp('^' + RegExp.escape(t) + '$', 'u').test(t), ['a1', '1a', '_a', 'Z', '-', ''].map(RegExp.escape), fails(() => RegExp.escape(1)), RegExp.escape.length)", "\\^\\$\\.\\*\\+\\?\\(\\)\\[\\]\\{\\}\\|\\/\\\\\\x2c\\x2d\\x3d\\x3c\\x3e\\x23\\x26\\x21\\x25\\x3a\\x3b\\x40\\x7e\\x27\\x60\\x22\\x20\\n\\t\\v\\f\\r\\xa0\\u2028\\u3000_é😀\\ud800;true \\x611,\\x31a,_a,\\x5a,\\x2d, TypeError 1;")
+}

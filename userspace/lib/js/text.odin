@@ -100,7 +100,7 @@ string_setup :: proc "contextless" (vm: ^VM) -> bool {
 	(itself != nil) or_return
 	(entry_add(vm, vm.protos[.String], vm.names[.Iterator], object_value(itself), HIDDEN) != nil) or_return
 
-	class := class_add(vm, "RegExp", regexp_make, 2, .Regexp, REGEXP_METHODS[:]) or_return
+	class := class_add(vm, "RegExp", regexp_make, 2, .Regexp, REGEXP_METHODS[:], REGEXP_STATICS[:]) or_return
 	vm.names[.Regexp_Class] = object_value(class)
 	species_add(vm, class) or_return
 	proto := vm.protos[.Regexp]
