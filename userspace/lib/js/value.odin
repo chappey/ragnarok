@@ -205,6 +205,7 @@ Flag :: enum u16 {
 	Held_Weakly, // Object: is or was the key or target of something weak
 	Proxy, // Object: what is asked of it runs a script. See proxy.odin
 	Negative, // Big_Int: below 0
+	Variables, // Object: those that an `eval` has declared, which no script may get
 	Awaited, // while collecting: `link` leads to the entries of WeakMaps that have it as their key
 }
 
@@ -508,6 +509,19 @@ Code_Flag :: enum u8 {
 	Simple_Parameters, // each is only a name
 	Maps_Arguments, // `arguments` is tied to them
 	Lazy, // not compiled yet: there is only what `Lazy` has
+	Has_Eval, // calls `eval` directly, in itself or in an arrow function of it
+	Eval_Vars, // and that can give it new variables: they are in an object, as for a `with` around all but its name. A Program with it is one itself
+}
+
+// Where in the source something is, for what a function that is compiled later, or the text of an `eval`, may contain
+Around_Flag :: enum u8 {
+	Eval, // there is a direct `eval` in it, so it needs all variables around it
+	In_Function, // so there is new.target
+	In_Method, // so there is `super`
+	In_Derived, // and it can be called
+	Has_Initializer, // and gives fields to the object then
+	In_Field, // of a class, where `arguments` is a mistake
+	In_Parameters, // whose names an `eval` cannot declare again
 }
 
 Code :: struct {
@@ -539,6 +553,8 @@ Lazy :: struct {
 	arity:    u16,
 	is_named: bool, // it can call itself by its name
 	withs:    u8, // so many are around it
+	vars:     u8, // of the text of an `eval`: which of those has the new variables of the function, or 0 for global ones
+	around:   bit_set[Around_Flag; u8],
 }
 
 // What a run of constants in an array or object literal is made from, with `count` of them behind this. An array or object in

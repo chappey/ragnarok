@@ -1157,8 +1157,7 @@ function_from_text :: proc "contextless" (vm: ^VM, traits: bit_set[Code_Flag; u1
 	return call(vm, object_value(f), object_value(vm.global), ..scopes)
 }
 
-// Only as if it was called by another name than `eval`: what it runs sees the global variables, not those of a function
-// around the call.
+// What it runs only sees the global variables. A call by the name `eval` runs `direct_eval` instead.
 // https://262.ecma-international.org/11.0/#sec-eval-x
 @(private)
 global_eval :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
@@ -1170,6 +1169,22 @@ global_eval :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	f := function_from_source(vm, text, "", 1, .Eval)
 	(f != nil) or_return
 	return call(vm, object_value(f), object_value(vm.global))
+}
+
+// For a call by the name `eval`, once its arguments are there: what is called in its place, which is the same if it is another
+// `eval` or there is no text. `scope` is what `eval_scope_emit` has made.
+// https://262.ecma-international.org/11.0/#sec-function-calls-runtime-semantics-evaluation
+@(private)
+direct_eval :: proc "contextless" (vm: ^VM, called, text: Value, scope: ^Function) -> (f: Value, ok: bool) {
+	if !is_callable(called) || !is_string(text) {
+		return called, true
+	}
+	if o := as_object(called); o.kind != .Function || (^Function)(o).code != nil || (^Function)(o).native != global_eval {
+		return called, true
+	}
+	may_evaluate(vm) or_return
+	made := function_from_source(vm, string_utf8(vm, as_string(text)) or_return, "", 1, .Eval, around = scope)
+	return object_value(made), made != nil
 }
 
 @(private="file")

@@ -11,8 +11,8 @@ deep it can go.
 SharedArrayBuffer is only there if the host says so, with `vm_define_shared_buffer`, as threads that share one make a precise
 clock. `Atomics.wait` throws unless the host can wait (`VM.on_wait`), as a page must not hold up its window.
 
-Left out are modules. A script that uses one gets an error. `eval` and
-`new Function` are there, but the host has to allow them (`VM.can_evaluate`), and `eval` sees no variables of functions.
+Left out are modules. A script that uses one gets an error. `eval` and `new Function` are there, but the host has to allow
+them (`VM.can_evaluate`).
 */
 package js
 
@@ -384,20 +384,28 @@ Goal :: enum u8 {
 	Function, // one in parentheses, and nothing else
 }
 
-// A script as a function, or nil if something is wrong with it, which was thrown then. A Function has its body behind
-// `brace`: whatever else the text is, it is none if there are others or it ends earlier.
+// A script as a function, or nil if something is wrong with it, which was thrown then. A Function has its
+// body behind `brace`: whatever else the text is, it is none if there are others or it ends earlier. `around` is what a direct
+// `eval` is in.
 @(private)
-function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u32, goal := Goal.Script, brace := 0, scopes := 0) -> ^Function {
+function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u32, goal := Goal.Script, brace := 0, scopes := 0, around: ^Function = nil) -> ^Function {
 	if len(text) >= 1 << 31 {
 		abort(vm, .Out_Of_Memory)
 		return nil
 	}
 	temps := vm.temps_count
+	compile_room(vm, len(text))
 	source := source_new(vm, text, name, line)
 	if source == nil {
 		return nil
 	}
 	p := Parser{vm = vm, source = source_text(source), goal = goal, brace = brace, withs = scopes}
+	if around != nil {
+		lazy := around.code.lazy
+		p.withs, p.vars, p.around, p.names = int(lazy.withs), int(lazy.vars), lazy.around, lazy_names(lazy)
+		p.state = lazy.around & {.In_Function, .In_Method, .In_Field}
+		p.strict = .Strict in around.code.traits
+	}
 	code := compile(vm, &p, source)
 	if code == nil {
 		if vm.error == .None {
@@ -418,7 +426,21 @@ function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u
 	}
 	vm.temps_count = temps
 	keep(vm, pointer_value(.Internal, code))
-	return closure_new(vm, code, nil)
+	f := closure_new(vm, code, nil)
+	if f == nil || around == nil {
+		return f
+	}
+	// It finds its variables where the function around it would.
+	count := int(around.code.capture_count)
+	cells := raw_new(vm, ^Cell, count)
+	if cells == nil {
+		return nil
+	}
+	copy(cells[:count], around.cells[:count])
+	vm.fuel -= i64(count >> 3)
+	f.cells, f.home, f.data[0] = cells, around.home, around.data[0]
+	code.capture_count = around.code.capture_count // So many are marked. It is the only function with this code.
+	return f
 }
 
 /*

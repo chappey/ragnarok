@@ -556,6 +556,11 @@ js_text_never_becomes_code :: proc(t: ^testing.T) {
 		"(async function () {}).constructor(text)()",
 		"(async () => {}).constructor(text)()",
 		"(async function* () {}).constructor(text)().next()",
+		"(function (a) { return eval('a = 1') })()",
+		"(() => eval(...[text]))()",
+		"(eval)(text)",
+		"new (class { constructor() { eval(text) } })",
+		"(function (a = eval(text)) {})()",
 		"Reflect.construct(Function, [text])()",
 		"Reflect.construct(Function, [text], class {})()",
 		"Reflect.apply(Function, null, [text])()",
@@ -576,6 +581,8 @@ js_text_never_becomes_code :: proc(t: ^testing.T) {
 	}) {
 		testing.expectf(t, run(source) == REFUSED && run("hit") == "0", "%s: %s", source, run(source))
 	}
+	// A refused `eval` has changed nothing.
+	testing.expect_value(t, run("(function (a) { try { eval('var a = 2, b = 3; function c() {} let d') } catch (e) { return [e.name, a, typeof b, typeof c].join() } })(1)"), "EvalError,1,undefined,undefined")
 	// These take text and only ever give data, or something that runs no code of a script.
 	for source in ([]string{
 		"JSON.parse('{\"__proto__\": {\"toString\": \"hit = 1\"}}')",
@@ -663,6 +670,52 @@ js_scopes_of_a_handler :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, handler(t, "return where + typeof inForm", false), "docundefined")
 	testing.expect_value(t, run("where"), "global")
+}
+
+// The text of a call by the name `eval` sees and changes what is around the call.
+// https://262.ecma-international.org/11.0/#sec-performeval
+@(test)
+js_direct_eval :: proc(t: ^testing.T) {
+	for c in ([][2]string{
+		{"function f(a) { let b = 2; const c = 3; eval('a = b + c'); return a + arguments[0] } f(1)", "10"},
+		{"function f() { eval('var x = 3; function g() { return x + 1 } let y = 5'); x++; return [x, g(), typeof y, delete x, typeof x].join() } f()", "4,5,undefined,true,undefined"},
+		{"function f() { 'use strict'; eval('var x = 3'); return typeof x } f()", "undefined"},
+		{"function f() { return (0, eval)('typeof a') + eval('typeof a'); var a = 1 } f()", "undefinedundefined"},
+		{"var x = 1; function f() { function g() { return () => x } var h = g(); eval('var x = 2'); return [h(), x, (0, eval)('x')].join() } f()", "2,2,1"},
+		{"function f() { eval('eval(\"var x = 9\")'); return x } f()", "9"},
+		{"function f() { return (() => eval('this.q + arguments[0] + typeof new.target'))() } f.call({q: 1}, 2)", "3undefined"},
+		{"class A { constructor() { this.a = 1 } m() { return 2 } } class B extends A { #p = 3; q = 4; constructor() { eval('super()') } m() { return eval('super.m() + this.#p + this.q + this.a') } } new B().m()", "10"},
+		{"class A { constructor() { return () => eval('new.target === A') } } new A()()", "true"},
+		{"var r = []; for (let i = 0; i < 3; i++) eval('r.push(() => i)'); r.map(f => f()).join()", "0,1,2"},
+		{"function f(a = eval('var b = 1; 2'), c = () => b) { return a + b + c() } f()", "4"},
+		{"var f = (a = eval('var b = 42'), c = () => b) => c() + b; f()", "84"},
+		{"function* g() { eval('var v = 3'); yield v; yield eval('v + 1') } [...g()].join()", "3,4"},
+		{"function f() { var eval = x => x + '!'; return eval('a') } f() + eval(5) + eval(...['1 + 1', 3]) + typeof eval()", "a!52undefined"},
+		{"function f() { try { throw 1 } catch (e) { eval('var e = 2'); return e } } f()", "2"},
+		{"function f() { eval('{ function k() { return 8 } }'); return k() } f()", "8"},
+		{"function f() { { let k = 1; eval('{ function k() {} }'); } return typeof k } f()", "undefined"},
+		{"function f() { eval('var g = function () { return this }'); return g() === globalThis && g() !== undefined } f()", "true"},
+		{"function f() { eval('function g() { \"use strict\"; return this }'); return g() } f()", "undefined"},
+		{"eval('var a = 1; let b = 2; function c() { return b }'); [typeof b, c(), delete a, typeof a].join()", "undefined,2,true,undefined"},
+		{"function f() { let a = 1; { let b = 2; return eval('(() => eval(\"a + b\"))()') } } f()", "3"},
+		{"var o = {a: 1}; (function () { with (o) { eval('a = 5; var a = 6, z = 7'); return z } })() + o.a", "13"},
+		{"function f(n) { return n ? eval('f(n - 1) + n') : 0 } f(20)", "210"},
+	}) {
+		is(t, c[0], c[1])
+	}
+	// Nothing of it is declared if one name cannot be.
+	for source in ([]string{
+		"function f() { let x; eval('var y = 1; var x') } f()", "function f() { { let x; { eval('var x') } } } f()",
+		"function f(a = eval('var a')) {} f()", "function f() { eval('let x; var x') } f()", "let x; eval('var x')", "{ let x; eval('var x') }",
+		"class C { p = eval('arguments') } new C", "function f() { eval('super.x') } f()", "eval('new.target')", "eval('#p in {}')",
+		"'use strict'; (() => { eval('with ({}) ;') })()", "function f() { eval('return 1') } f()",
+	}) {
+		throws(t, source, "SyntaxError")
+	}
+	// What each leaves is collected.
+	start(t, 1 << 20)
+	testing.expect_value(t, run("function f(a) { var s = 0; for (var i = 0; i < 2e4; i++) s += eval('var q = a; i + q'); return s } f(1)"), "200010000")
+	testing.expect(t, vm.collections > 0)
 }
 
 // https://262.ecma-international.org/11.0/#sec-with-statement

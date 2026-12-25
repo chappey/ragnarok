@@ -74,7 +74,12 @@ Op :: enum u8 {
 	Regexp, // index of the pattern, and two words: of the flags, and of the last object that it made
 	Check_Object, // for a pattern: nothing has no properties
 	To_Object,
+	Eval, // so many arguments, or -1 if they are in an array: f, this, arguments, scope -> f, this, arguments. A call follows
+	Can_Define, // name, whether it is a function: throws if it cannot be a global variable
+	Define_Inside, // name, cell of the object that has it, whether it is a function on the stack: a variable of an `eval`
+	Delete_Global, // name
 	With_Find, // name: object -> the object if a `with` for it has that name, or undefined
+	With_This, // object -> it, or undefined if it is what an `eval` has its variables in
 	With_Check, // name, how many are above the object: asks it for the name again. Strict code throws if it has lost that
 	Jump, Loop, // target
 	Jump_If_False, Jump_If_True, Loop_If_True, // these take the value away
@@ -127,7 +132,7 @@ EFFECT := [Op]i8 {
 	.Super_Class = 2, .Super_Call = 100, .Super_Call_Spread = -2, .Set_This = 0, .Set_This_Cell = 0,
 	.New_Target = 1, .Callee = 1, .Return = -1,
 	.Negate ..= .Typeof = 0, .Increment_Local = 0, .Decrement_Local = 0,
-	.Template = 100, .Regexp = 1, .Check_Object = 0, .To_Object = 0, .With_Find = 0, .With_Check = 0,
+	.Template = 100, .Regexp = 1, .Check_Object = 0, .To_Object = 0, .With_Find = 0, .With_Check = 0, .With_This = 0, .Eval = -1, .Can_Define = 0, .Define_Inside = 100, .Delete_Global = 1,
 	.Jump = 0, .Loop = 0, .Jump_If_False = -1, .Jump_If_True = -1, .Loop_If_True = -1,
 	.Jump_If_False_Keep ..= .Jump_If_Defined_Keep = -1, .Jump_If_Value = 0,
 	.Iter_Open = -1, .Iter_Next = 1, .Iter_Step = 1, .Iter_Rest = 1, .Iter_Close = 0, .Iter_Abandon = 0,
@@ -175,6 +180,7 @@ Local_In :: enum u8 {
 	None,
 	Switch, // which can jump over a declaration
 	Block, // a function of one
+	Caught, // the lone name behind a `catch`, which a `var` may share
 }
 
 #assert(size_of(Local) == 16) // Each function that waits to be compiled has some.
@@ -258,6 +264,8 @@ Unit :: struct {
 	is_eval:    bool, // but not what `let`, `const` and `class` declare
 	scans:      bool, // for mistakes and names only: nothing is made
 	around:     []Local, // of a function that is compiled later: what it needs of those around it
+	vars:       int, // which `with` has the variables that an `eval` in it declares. 0: they are global
+	in_params:  bool, // its parameters are compiled now
 }
 
 Compiler :: struct {
@@ -268,6 +276,7 @@ Compiler :: struct {
 	source: ^Source,
 	from:   u32, // where in it is what is compiled
 	withs:  int, // so many `with` are around that, also in the functions outside
+	evals:  bool, // there is a direct `eval` in the function that is scanned
 }
 
 @(private="file")
@@ -596,7 +605,7 @@ declare_names :: proc "contextless" (u: ^Unit, s: Scope, target: ^Node, kind: Lo
 // Let, const, class and the functions of a block. All of them are there from its beginning.
 // https://262.ecma-international.org/11.0/#sec-blockdeclarationinstantiation
 @(private="file")
-declare_block :: proc "contextless" (u: ^Unit, s: Scope, statements: ^Node, in_switch := false) {
+declare_block :: proc "contextless" (u: ^Unit, s: Scope, statements: ^Node, in_switch := false, is_body := false) {
 	first := u.slot
 	for n := statements; n != nil; n = n.next {
 		if n.kind == .Declare && n.token != .Var {
@@ -614,13 +623,15 @@ declare_block :: proc "contextless" (u: ^Unit, s: Scope, statements: ^Node, in_s
 	}
 	for n := statements; n != nil; n = n.next {
 		if n.kind == .Function && .Statement in n.flags && !u.is_global {
-			declare(u, s, n.value, .Var).is_in = .Block if .Hoisted in n.flags else .None
+			declare(u, s, n.value, .Var).is_in = .None if is_body else .Block
 		}
 	}
 	for n := statements; n != nil; n = n.next {
 		if n.kind == .Function && .Statement in n.flags {
 			function_emit(u, n, n.value)
-			if u.is_global {
+			if u.is_global && u.is_eval {
+				eval_var_emit(u, n.value, true)
+			} else if u.is_global {
 				emit_name(u, .Define_Function, n.value)
 			} else {
 				store(u, n.value, false, true)
@@ -642,13 +653,14 @@ Place :: struct {
 	index:   int,
 	checked: bool, // it may be before its declaration
 	kind:    Local_Kind,
+	is_in:   Local_In,
 	withs:   int, // as in Local
 }
 
 @(private="file")
 resolve :: proc "contextless" (u: ^Unit, name: Value) -> (p: Place) {
 	if l := local_find(u, name, u.locals, u.c.locals.count); l != nil {
-		return {.Local, int(l.slot), !l.ready || l.is_in == .Switch, l.kind, int(l.withs)}
+		return {.Local, int(l.slot), !l.ready || l.is_in == .Switch, l.kind, l.is_in, int(l.withs)}
 	}
 	index, l := capture(u, name, u.locals)
 	if l == nil {
@@ -657,16 +669,17 @@ resolve :: proc "contextless" (u: ^Unit, name: Value) -> (p: Place) {
 		}
 		return
 	}
-	return {.Cell, index, !l.ready || l.is_in == .Switch, l.kind, int(l.withs)}
+	return {.Cell, index, !l.ready || l.is_in == .Switch, l.kind, l.is_in, int(l.withs)}
 }
 
 // A variable of a function around this one, whose locals end where those of this one begin
 @(private="file")
 capture :: proc "contextless" (u: ^Unit, name: Value, end: int) -> (index: int, l: ^Local) {
 	if u.parent == nil {
-		for &known, i in u.around {
+		u.c.vm.fuel -= i64(len(u.around) >> 6)
+		for &known in u.around {
 			if known.name == name {
-				return i, &known
+				return int(known.slot), &known
 			}
 		}
 		return
@@ -883,7 +896,7 @@ function_compile :: proc "contextless" (c: ^Compiler, parent: ^Unit, node: ^Node
 		lexer_fail(c.p, "")
 		return nil
 	}
-	u := Unit{c = c, parent = parent, node = node}
+	u := Unit{c = c, parent = parent, node = node, around = c.p.names if parent == nil else {}}
 	code.name = name
 	code.source, code.from, code.to = c.source, node.from, u32(node.to)
 	unit_run(&u, code)
@@ -894,10 +907,14 @@ function_compile :: proc "contextless" (c: ^Compiler, parent: ^Unit, node: ^Node
 @(private="file")
 unit_run :: proc "contextless" (u: ^Unit, code: ^Code) {
 	c, node := u.c, u.node
+	withs := c.withs
+	defer c.withs = withs
 	u.locals = c.locals.count
 	code.traits = node.traits
 	if .Arrow in node.traits {
 		code.traits -= {.Has_Arguments}
+	} else if node.traits & {.Has_Eval, .Program} == {.Has_Eval} {
+		code.traits += {.Has_Arguments}
 	}
 	line_set(u, node.from)
 	if .Arrow not_in node.traits {
@@ -939,7 +956,7 @@ lazy_names :: proc "contextless" (lazy: ^Lazy) -> []Local {
 @(private)
 function_scan :: proc "contextless" (p: ^Parser, node: ^Node) -> ^Lazy {
 	c := p.compiler
-	c.locals.count, c.needed.count, c.withs = 0, 0, p.withs
+	c.locals.count, c.needed.count, c.withs, c.evals = 0, 0, p.withs, false
 	code: Code
 	u := Unit{c = c, node = node, scans = true}
 	unit_run(&u, &code)
@@ -953,6 +970,7 @@ function_scan :: proc "contextless" (p: ^Parser, node: ^Node) -> ^Lazy {
 	}
 	lazy := (^Lazy)(bytes)
 	lazy.count, lazy.arity, lazy.withs = u32(c.needed.count), code.arity, u8(p.withs)
+	lazy.around = p.state + ({.Eval} if c.evals else {})
 	copy(lazy_names(lazy), c.needed.items[:c.needed.count])
 	return lazy
 }
@@ -985,6 +1003,13 @@ needed_add :: proc "contextless" (u: ^Unit, name: Value) {
 	add(u, needed, Local{name = name})
 }
 
+@(private="file")
+private_check :: proc "contextless" (u: ^Unit, name: Value) {
+	if is_string(name) && as_string(name).length > 0 && unit_at(as_string(name), 0) == '#' {
+		fail(u, "Private field must be declared in an enclosing class: '", name)
+	}
+}
+
 // Looks for what a function needs that is scanned already. What is found nowhere is global.
 @(private="file")
 around_find :: proc "contextless" (u: ^Unit, node: ^Node) -> (inner: Unit) {
@@ -994,13 +1019,20 @@ around_find :: proc "contextless" (u: ^Unit, node: ^Node) -> (inner: Unit) {
 		names[len(names) - 1].name = INITIALIZER
 	}
 	inner = Unit{c = u.c, parent = u, node = node, locals = u.c.locals.count, scans = u.scans}
+	if .Eval in node.lazy.around {
+		if !u.scans {
+			around_all(&inner, node)
+			return
+		}
+		u.c.evals = true
+	}
 	count := u32(0)
 	names := lazy_names(node.lazy)
 	for l in names {
 		place := resolve(&inner, l.name)
 		if place.found == .Global {
-			if !u.scans && is_string(l.name) && as_string(l.name).length > 0 && unit_at(as_string(l.name), 0) == '#' {
-				fail(u, "Private field must be declared in an enclosing class: '", l.name)
+			if !u.scans {
+				private_check(u, l.name)
 			}
 			continue
 		}
@@ -1013,6 +1045,100 @@ around_find :: proc "contextless" (u: ^Unit, node: ^Node) -> (inner: Unit) {
 		node.lazy = nil
 	}
 	return
+}
+
+// The same for a function with a direct `eval`, whose text can name any variable.
+@(private="file")
+around_all :: proc "contextless" (inner: ^Unit, node: ^Node) {
+	c := inner.c
+	for l in lazy_names(node.lazy) {
+		if resolve(inner, l.name).found == .Global {
+			private_check(inner, l.name)
+		}
+	}
+	names: Buffer(Local)
+	root := inner
+	for i := inner.locals - 1; i >= 0; i -= 1 {
+		around_add(inner, &names, c.locals.items[i].name)
+	}
+	for root.parent != nil {
+		root = root.parent
+	}
+	for l in root.around {
+		around_add(inner, &names, l.name)
+	}
+	bytes := raw_new(c.vm, u8, size_of(Lazy) + names.count * size_of(Local))
+	if bytes == nil {
+		fail(inner, "")
+		return
+	}
+	lazy := (^Lazy)(bytes)
+	lazy^ = node.lazy^
+	lazy.count = u32(names.count)
+	copy(lazy_names(lazy), names.items[:names.count])
+	raw_free(c.vm, names.items)
+	raw_free(c.vm, node.lazy)
+	node.lazy = lazy
+}
+
+@(private="file")
+around_add :: proc "contextless" (inner: ^Unit, names: ^Buffer(Local), name: Value) {
+	for l in names.items[:names.count] {
+		if l.name == name {
+			return
+		}
+	}
+	if !burn(inner.c.vm, names.count >> 6) {
+		fail(inner, "")
+	}
+	if inner.c.p.failed {
+		return
+	}
+	if place := resolve(inner, name); place.found != .Global {
+		add(inner, names, Local{name, i32(place.index), place.kind, !place.checked, place.is_in, u8(place.withs)})
+	}
+}
+
+/*
+What a direct `eval` needs to compile its text: a function that is never called, with all variables that there are at the
+call. The text is compiled as if it was inside of that. `state` is from `eval_note`.
+https://262.ecma-international.org/11.0/#sec-performeval
+*/
+@(private="file")
+eval_scope_emit :: proc "contextless" (u: ^Unit, state: Value) {
+	c := u.c
+	c.evals = true
+	if u.scans {
+		grow(u, 1)
+		return
+	}
+	lazy := (^Lazy)(raw_new(c.vm, Lazy, 1))
+	if lazy == nil {
+		fail(u, "")
+		return
+	}
+	lazy.withs, lazy.vars = u8(c.withs), u8(u.vars)
+	lazy.around = transmute(bit_set[Around_Flag; u8])u8(as_int(state)) + {.Eval}
+	if u.in_params {
+		lazy.around += {.In_Parameters}
+	}
+	around := u
+	for around.parent != nil && (.Arrow in around.node.traits) {
+		around = around.parent
+	}
+	if .Derived in around.node.traits {
+		lazy.around += {.In_Derived}
+	}
+	if .Has_Initializer in around.node.traits {
+		lazy.around += {.Has_Initializer}
+	}
+	node := Node{kind = .Function, value = UNDEFINED, from = c.from, lazy = lazy}
+	node.traits = {.Arrow, .Lazy} + u.node.traits & {.Strict}
+	code := function_later(u, &node, c.vm.names[.Empty])
+	if code == nil {
+		return
+	}
+	emit(u, .Closure, constant(u, pointer_value(.Internal, code)))
 }
 
 // The Code of a function that is compiled when it is called
@@ -1033,6 +1159,15 @@ function_later :: proc "contextless" (u: ^Unit, node: ^Node, name: Value) -> ^Co
 	return nil if u.c.p.failed else code
 }
 
+// There is no collection while something is compiled, so it is due before that if there may not be enough for so many bytes of
+// source. All that is needed has to be held.
+@(private)
+compile_room :: proc "contextless" (vm: ^VM, bytes: int) {
+	if need := u32(bytes + 1024) / GRANULE * 12; vm.frontier + need > vm.limit && vm.compiling == 0 && vm.temps_count <= TEMPS_MOST {
+		collect(vm)
+	}
+}
+
 // Compiles a function that is called for the first time. It was right when it was read with the script, so this only fails
 // for lack of memory, fuel or stack. Then it stays as it is.
 @(private)
@@ -1040,10 +1175,7 @@ code_compile :: proc "contextless" (vm: ^VM, code: ^Code) -> bool {
 	lazy := code.lazy
 	span := int(code.to) - int(lazy.at)
 	burn(vm, 1 + span >> 1) or_return
-	// There is no collection while it is compiled.
-	if need := u32(span + 1024) / GRANULE * 12; vm.frontier + need > vm.limit && vm.compiling == 0 && vm.temps_count <= TEMPS_MOST {
-		collect(vm)
-	}
+	compile_room(vm, span)
 	temps := vm.temps_count
 	vm.compiling += 1
 	defer {
@@ -1053,19 +1185,27 @@ code_compile :: proc "contextless" (vm: ^VM, code: ^Code) -> bool {
 	p := Parser{vm = vm, source = source_text(code.source)[:code.to]}
 	c := Compiler{vm = vm, p = &p, source = code.source}
 	p.compiler = &c
-	p.at, p.begun, p.withs, p.strict, p.in_method = int(lazy.at), true, int(lazy.withs), .Strict in code.traits, true
+	p.at, p.begun, p.withs, p.strict, p.state = int(lazy.at), true, int(lazy.withs), .Strict in code.traits, lazy.around & {.In_Function, .In_Method, .In_Field}
 	outside := Node{kind = .Function}
 	p.function = &outside
-	next(&p)
 	node: ^Node
-	p.called_at = p.start + 1
-	if .Arrow in code.traits {
-		node = assign_parse(&p)
-	} else {
-		node = node_new(&p, .Function)
-		node.traits = code.traits - {.Lazy}
-		node.value = code.name if lazy.is_named else UNDEFINED
-		function_rest_parse(&p, node, true)
+	begun := p
+	for {
+		if .Eval_Vars in code.traits {
+			eval_add(&p, code.from)
+			p.again = false
+		}
+		next(&p)
+		p.called_at = p.start + 1
+		if .Arrow in code.traits {
+			node = assign_parse(&p)
+		} else {
+			node = node_new(&p, .Function)
+			node.traits = code.traits - {.Lazy}
+			node.value = code.name if lazy.is_named else UNDEFINED
+			function_rest_parse(&p, node, true)
+		}
+		parse_again(&p, &begun) or_break
 	}
 	made: Code
 	if !p.failed {
@@ -1093,26 +1233,106 @@ code_compile :: proc "contextless" (vm: ^VM, code: ^Code) -> bool {
 
 @(private="file")
 program_body :: proc "contextless" (u: ^Unit, code: ^Code) {
-	for _ in 0 ..< u.c.p.withs { // objects that the host gives as arguments
-		with_declare(u, scope_begin(u))
-		code.params += 1
+	u.is_eval = u.c.p.goal == .Eval
+	u.is_global = !u.is_eval || .Strict not_in code.traits
+	if u.is_eval {
+		u.vars = u.c.p.vars
+	} else {
+		for _ in 0 ..< u.c.p.withs { // objects that the host gives as arguments
+			with_declare(u, scope_begin(u))
+			code.params += 1
+		}
 	}
 	u.result = slot_new(u)
 	scope := scope_begin(u)
-	u.is_eval = u.c.p.goal == .Eval
-	u.is_global = !u.is_eval || .Strict not_in code.traits
+	if u.is_eval && u.is_global {
+		eval_vars_check(u)
+	}
 	for name := u.node.c; name != nil; name = name.next {
 		if !u.is_global {
 			declare(u, scope, name.value, .Var)
+		} else if u.is_eval {
+			if .Hoisted not_in name.flags || eval_can_hoist(u, name.value) {
+				eval_var_emit(u, name.value, false)
+			}
 		} else if .Hoisted not_in name.flags || is_free(u, name.value) {
 			emit_name(u, .Define_Var, name.value)
 		}
 	}
-	declare_block(u, scope, u.node.b)
+	declare_block(u, scope, u.node.b, is_body = true)
 	u.is_global = false
 	statements(u, u.node.b)
 	emit(u, .Get_Local, u.result)
 	emit(u, .Return)
+}
+
+// What a `var` of the text of a sloppy `eval` meets on its way out to the function or script that it belongs to
+@(private="file")
+eval_meets :: proc "contextless" (u: ^Unit, name: Value) -> (l: ^Local, is_mistake: bool) {
+	for &known in u.around {
+		if known.name == name && int(known.withs) >= u.vars && (u.vars > 0 || known.kind != .Function_Name) {
+			is_lexical := (known.kind != .Var || known.is_in == .Block) && known.is_in != .Caught
+			return &known, is_lexical || .In_Parameters in u.c.p.around
+		}
+	}
+	return
+}
+
+// https://262.ecma-international.org/11.0/#sec-evaldeclarationinstantiation steps 3 to 13, before anything is declared
+@(private="file")
+eval_vars_check :: proc "contextless" (u: ^Unit) {
+	check :: proc "contextless" (u: ^Unit, name: Value, function: bool) {
+		if !burn(u.c.vm, 1 + len(u.around) >> 6) {
+			fail(u, "")
+			return
+		}
+		if _, is_mistake := eval_meets(u, name); is_mistake || is_lexical_name(u, name) {
+			fail(u, "Identifier has already been declared: '", name)
+		} else if u.vars == 0 {
+			emit_name(u, .Can_Define, name)
+			word(u, int(function))
+		}
+	}
+	for n := u.node.b; n != nil && !u.c.p.failed; n = n.next {
+		if n.kind == .Function && .Statement in n.flags {
+			u.c.from = n.from
+			check(u, n.value, true)
+		}
+	}
+	for name := u.node.c; name != nil && !u.c.p.failed; name = name.next {
+		if .Hoisted not_in name.flags {
+			u.c.from = name.from
+			check(u, name.value, false)
+		}
+	}
+}
+
+// A function of a block is only declared outside of it if that is no mistake.
+@(private="file")
+eval_can_hoist :: proc "contextless" (u: ^Unit, name: Value) -> bool {
+	_, is_mistake := eval_meets(u, name)
+	return !is_mistake && is_free(u, name)
+}
+
+// Declares a variable that was checked, with the function on the stack as its value if it is one.
+@(private="file")
+eval_var_emit :: proc "contextless" (u: ^Unit, name: Value, function: bool) {
+	if l, _ := eval_meets(u, name); l != nil && l.is_in != .Caught {
+		if function {
+			index, _ := capture(u, name, u.locals)
+			emit(u, .Set_Cell, index)
+			emit(u, .Pop)
+		}
+		return
+	}
+	if u.vars == 0 {
+		emit_name(u, .Define_Function if function else .Define_Var, name)
+		return
+	}
+	emit_effect(u, .Define_Inside, constant(u, name), -1 if function else 0)
+	index, _ := capture(u, with_name(u.vars), u.locals)
+	word(u, index)
+	word(u, int(function))
 }
 
 @(private="file")
@@ -1150,6 +1370,11 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 		emit(u, .Callee)
 		emit(u, .Put_Local, u.slot - 1)
 	}
+	if .Eval_Vars in node.traits {
+		with_declare(u, scope_begin(u))
+		u.vars = u.c.withs
+	}
+	u.in_params = true
 	body := scope_begin(u)
 	// From the first parameter on that something is computed for, they are only there one after the other. Until then their
 	// variables are empty, so they are not where the caller has put the values.
@@ -1200,6 +1425,7 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 		}
 		index += 1
 	}
+	u.in_params = false
 	if is_scoped {
 		// Closures among the parameters do not see the variables of the body, so those are others: step 28.
 		// https://262.ecma-international.org/11.0/#sec-functiondeclarationinstantiation
@@ -1226,7 +1452,7 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 			declare(u, body, name.value, .Var)
 		}
 	}
-	declare_block(u, body, node.b)
+	declare_block(u, body, node.b, is_body = true)
 	statements(u, node.b)
 	emit(u, .Undefined)
 	return_emit(u)
@@ -1343,7 +1569,17 @@ hoisted_emit :: proc "contextless" (u: ^Unit, name: Value) {
 		emit(u, .Put_Local, int(l.slot))
 		return
 	}
-	if .Program in u.node.traits {
+	if .Program in u.node.traits && u.is_eval {
+		if eval_can_hoist(u, name) {
+			load(u, name)
+			if l, _ := eval_meets(u, name); l == nil && u.vars == 0 {
+				emit_name(u, .Set_Global, name)
+				emit(u, .Pop)
+			} else {
+				eval_var_emit(u, name, true)
+			}
+		}
+	} else if .Program in u.node.traits {
 		load(u, name)
 		emit_name(u, .Set_Global, name)
 		emit(u, .Pop)
@@ -1753,6 +1989,9 @@ try_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		inner := scope_begin(u)
 		if n.b != nil {
 			declare_names(u, inner, n.b, .Let, false)
+			if n.b.kind == .Name && !u.c.p.failed {
+				u.c.locals.items[u.c.locals.count - 1].is_in = .Caught
+			}
 			pattern(u, n.b, true)
 		} else {
 			emit(u, .Pop)
@@ -2334,7 +2573,7 @@ chain_emit :: proc "contextless" (u: ^Unit, n: ^Node, short: ^int = nil, last_ca
 			if !is_method {
 				emit(u, .Undefined)
 			}
-			call_emit(u, at.b, at.from, .Call, .Call_Spread)
+			call_emit(u, at.b, at.from, .Call, .Call_Spread, at.value)
 		}
 		if at == n {
 			return
@@ -2367,6 +2606,7 @@ base_emit :: proc "contextless" (u: ^Unit, n: ^Node) -> bool {
 		land(u, found)
 		with_check(u, n.value, 0)
 		emit_name(u, .Get_Method, n.value)
+		emit(u, .With_This)
 		land(u, done)
 		return true
 	}
@@ -2430,7 +2670,7 @@ template_object :: proc "contextless" (u: ^Unit, n: ^Node) -> Value {
 // The arguments, behind a function and its `this`, and the call. With `...` in them they go into an array first.
 // `from` is where it says that it goes wrong: its arguments can have calls in them, and be on other lines.
 @(private="file")
-call_emit :: proc "contextless" (u: ^Unit, first: ^Node, from: u32, plain, spread: Op) {
+call_emit :: proc "contextless" (u: ^Unit, first: ^Node, from: u32, plain, spread: Op, eval_state := UNDEFINED) {
 	count := 0
 	has_spread := false
 	for a := first; a != nil; a = a.next {
@@ -2440,6 +2680,10 @@ call_emit :: proc "contextless" (u: ^Unit, first: ^Node, from: u32, plain, sprea
 	if has_spread {
 		items_emit(u, first)
 		line_set(u, from)
+		if is_int(eval_state) {
+			eval_scope_emit(u, eval_state)
+			emit(u, .Eval, -1)
+		}
 		emit(u, spread)
 		return
 	}
@@ -2447,6 +2691,10 @@ call_emit :: proc "contextless" (u: ^Unit, first: ^Node, from: u32, plain, sprea
 		expression(u, a)
 	}
 	line_set(u, from)
+	if is_int(eval_state) {
+		eval_scope_emit(u, eval_state)
+		emit(u, .Eval, count)
+	}
 	emit_effect(u, plain, count, -1 - count)
 }
 
@@ -2688,7 +2936,9 @@ super_call :: proc "contextless" (u: ^Unit, n: ^Node) {
 	for around.parent != nil && (.Arrow in around.node.traits) {
 		around = around.parent
 	}
-	if .Derived not_in around.node.traits {
+	p := u.c.p
+	is_eval := .In_Derived in p.around && .Program in around.node.traits // in the text of one
+	if .Derived not_in around.node.traits && !is_eval {
 		fail(u, "'super' keyword unexpected here")
 		return
 	}
@@ -2696,8 +2946,17 @@ super_call :: proc "contextless" (u: ^Unit, n: ^Node) {
 	call_emit(u, n.b, n.from, .Super_Call, .Super_Call_Spread)
 	place := resolve(u, u.c.vm.names[.This])
 	emit(u, .Set_This if place.found == .Local else .Set_This_Cell, place.index)
-	if .Has_Initializer in around.node.traits {
+	if .Has_Initializer in (p.around if is_eval else {}) || .Has_Initializer in around.node.traits {
 		initializer_emit(u)
+	}
+}
+
+@(private="file")
+name_delete :: proc "contextless" (u: ^Unit, name: Value) {
+	if resolve(u, name).found == .Global {
+		emit_name(u, .Delete_Global, name)
+	} else {
+		emit(u, .False)
 	}
 }
 
@@ -2738,13 +2997,13 @@ unary_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		}
 		if target.kind == .Name { // only a property of the global object can go, or one of a `with`
 			if !is_in_with(u, target.value) {
-				emit(u, .False)
+				name_delete(u, target.value)
 				return
 			}
 			with_find(u, target.value)
 			found, done := -1, -1
 			jump(u, .Jump_If_Defined_Keep, &found)
-			emit(u, .False)
+			name_delete(u, target.value)
 			jump(u, .Jump, &done)
 			land(u, found)
 			emit_name(u, .Delete_Property, target.value)
@@ -2927,10 +3186,14 @@ compile :: proc "contextless" (vm: ^VM, p: ^Parser, source: ^Source) -> ^Code {
 	temps := vm.temps_count
 	c := Compiler{vm = vm, p = p, source = source}
 	p.compiler = &c
+	begun := p^
 	program := parse_program(p)
+	for parse_again(p, &begun) {
+		program = parse_program(p)
+	}
 	code: ^Code
 	if !p.failed {
-		c.locals.count, c.withs = 0, 0
+		c.locals.count, c.withs = 0, p.withs if p.goal == .Eval else 0
 		code = function_compile(&c, nil, program, vm.names[.Empty])
 	}
 	raw_free(vm, c.locals.items)

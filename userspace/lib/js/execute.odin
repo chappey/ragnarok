@@ -541,7 +541,7 @@ global_set :: proc "contextless" (vm: ^VM, name, value: Value, strict: bool) -> 
 
 // https://262.ecma-international.org/11.0/#sec-globaldeclarationinstantiation
 @(private="file")
-global_define :: proc "contextless" (vm: ^VM, op: Op, name, value: Value) -> bool {
+global_define :: proc "contextless" (vm: ^VM, op: Op, name, value: Value, code: ^Code) -> bool {
 	buffer: [64]u8
 	lexical := table_find(&vm.lexicals, name)
 	own := table_find(&vm.global.table, name)
@@ -558,13 +558,50 @@ global_define :: proc "contextless" (vm: ^VM, op: Op, name, value: Value) -> boo
 	if lexical != nil {
 		return throw_error(vm, .Syntax_Error, "Identifier '%s' has already been declared", key_text(name, buffer[:]))
 	}
-	if own == nil {
-		return entry_add(vm, vm.global, name, value, {.Writable, .Enumerable}) != nil
+	if own == nil { // What an `eval` declares can be deleted.
+		return entry_add(vm, vm.global, name, value, PLAIN if .Eval_Vars in code.traits else {.Writable, .Enumerable}) != nil
 	}
 	if op == .Define_Function {
+		// https://262.ecma-international.org/11.0/#sec-createglobalfunctionbinding
+		if .Configurable in own.flags {
+			return define(vm, vm.global, name, value, PLAIN if .Eval_Vars in code.traits else {.Writable, .Enumerable})
+		}
 		return set(vm, object_value(vm.global), name, value)
 	}
 	return true
+}
+
+// Whether a script can have a global variable of this name. If not, nothing of its variables is declared.
+// https://262.ecma-international.org/11.0/#sec-candeclareglobalfunction
+@(private="file")
+global_can_define :: proc "contextless" (vm: ^VM, name: Value, is_function: bool) -> bool {
+	buffer: [64]u8
+	if table_find(&vm.lexicals, name) != nil {
+		return throw_error(vm, .Syntax_Error, "Identifier '%s' has already been declared", key_text(name, buffer[:]))
+	}
+	own := table_find(&vm.global.table, name)
+	can := own != nil || .Closed not_in vm.global.flags
+	if own != nil && is_function && .Configurable not_in own.flags {
+		can = own.flags & {.Accessor, .Writable, .Enumerable} == {.Writable, .Enumerable}
+	}
+	return can || throw_type(vm, "Cannot define global variable '%s'", key_text(name, buffer[:]))
+}
+
+// A variable of a function that an `eval` in it declares. The object for them is made with the first one, and has no prototype,
+// so no other names are found in it.
+@(private="file")
+inside_define :: proc "contextless" (vm: ^VM, cell: ^Cell, name, value: Value, is_function: bool) -> bool {
+	if !is_object(cell.at^) {
+		o := object_new(vm, Object, .Object, nil)
+		(o != nil) or_return
+		o.flags += {.Variables}
+		cell.at^ = object_value(o)
+	}
+	o := as_object(cell.at^)
+	if !is_function && table_find(&o.table, name) != nil {
+		return true
+	}
+	return define(vm, o, name, value)
 }
 
 // -- Parts of objects and arrays --
@@ -937,15 +974,60 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					}
 				case .Define_Lexical, .Define_Constant, .Define_Var:
 					vm.top, vm.temps_count = top_of(stack, sp), temps
-					if !global_define(vm, op, constants[operand], UNDEFINED) {
+					if !global_define(vm, op, constants[operand], UNDEFINED, code) {
 						break failed
 					}
 				case .Define_Function:
 					vm.top, vm.temps_count = top_of(stack, sp), temps
-					if !global_define(vm, op, constants[operand], below(sp, 1)[0]) {
+					if !global_define(vm, op, constants[operand], below(sp, 1)[0], code) {
 						break failed
 					}
 					sp = below(sp, 1)
+				case .Can_Define:
+					is_function := insts[pc] != 0
+					pc += 1
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					if !global_can_define(vm, constants[operand], is_function) {
+						break failed
+					}
+				case .Define_Inside:
+					cell, is_function := frame.function.cells[insts[pc]], insts[pc + 1] != 0
+					pc += 2
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					if !inside_define(vm, cell, constants[operand], below(sp, 1)[0] if is_function else UNDEFINED, is_function) {
+						break failed
+					}
+					sp = below(sp, 1 if is_function else 0)
+				case .Delete_Global:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					deleted := table_find(&vm.lexicals, constants[operand]) == nil
+					if deleted {
+						ok: bool
+						deleted, ok = delete_key(vm, vm.global, constants[operand], false)
+						if !ok {
+							break failed
+						}
+					}
+					sp[0] = bool_value(deleted)
+					sp = sp[1:]
+				case .Eval:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					scope := (^Function)(as_object(below(sp, 1)[0]))
+					sp = below(sp, 1)
+					text := UNDEFINED
+					f := below(sp, abs(operand) + 2)
+					if operand > 0 {
+						text = below(sp, operand)[0]
+					} else if operand < 0 {
+						if list := (^Array)(as_object(below(sp, 1)[0])); list.count > 0 {
+							text = list.items[0]
+						}
+					}
+					called, ok := direct_eval(vm, f[0], text, scope)
+					if !ok {
+						break failed
+					}
+					f[0] = called
 				case .Put_Lexical:
 					sp = below(sp, 1)
 					if entry := table_find(&vm.lexicals, constants[operand]); entry != nil {
@@ -1644,6 +1726,10 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 						break failed
 					}
 					if !has {
+						below(sp, 1)[0] = UNDEFINED
+					}
+				case .With_This:
+					if .Variables in as_object(below(sp, 1)[0]).flags {
 						below(sp, 1)[0] = UNDEFINED
 					}
 				case .With_Check:

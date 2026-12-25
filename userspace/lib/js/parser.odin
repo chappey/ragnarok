@@ -129,7 +129,6 @@ Parser :: struct {
 	no_in:       bool, // `in` ends the expression, as in the head of a for
 	functions:   int, // so many were read
 	cover:       bool, // there was a {a = 1}, which has to become a pattern
-	in_method:   bool, // so there is a `super`
 	stops:       int, // how many `yield` and `await` were in this function up to here
 	awaits:      int, // how often `await` was a name in this function up to here
 	supers:      int, // how many calls of `super` were read
@@ -138,6 +137,94 @@ Parser :: struct {
 	withs:       int, // so many `with` are around what is read. Those of the host are there from the start
 	goal:        Goal,
 	brace:       int, // where the body of the first function has to begin, or 0
+	state:       bit_set[Around_Flag; u8], // In_Function, In_Method and In_Field of what is read
+	evals:       Evals,
+	again:       bool, // there is a function that has to be in `evals` and was not
+	eval_at:     int, // the last direct `eval`
+	names:       []Local, // of the text of a direct `eval`: what is around it
+	vars:        int, // these are the same as in Lazy
+	around:      bit_set[Around_Flag; u8],
+}
+
+/*
+Where the functions begin that call `eval` directly outside of strict mode. Such a function has an object for the variables
+that this can declare, which all functions inside have to know of. But the call can come after them. So a source with one is
+read again from its start with what is known then. No other is.
+*/
+@(private)
+Evals :: struct {
+	items:           [^]u32, // sorted
+	count, capacity: int,
+}
+
+@(private="file")
+eval_find :: proc "contextless" (p: ^Parser, from: u32) -> (at: int, found: bool) {
+	low, high := 0, p.evals.count
+	for low < high {
+		middle := (low + high) / 2
+		if p.evals.items[middle] < from {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	return low, low < p.evals.count && p.evals.items[low] == from
+}
+
+@(private)
+eval_add :: proc "contextless" (p: ^Parser, from: u32) {
+	e := &p.evals
+	at, found := eval_find(p, from)
+	if found {
+		return
+	}
+	if e.count == e.capacity {
+		capacity := max(e.capacity * 2, 16)
+		items := raw_new(p.vm, u32, capacity)
+		if items == nil {
+			lexer_fail(p, "")
+			return
+		}
+		copy(items[:e.count], e.items[:e.count])
+		raw_free(p.vm, e.items)
+		e.items, e.capacity = items, capacity
+	}
+	if !burn(p.vm, (e.count - at) >> 6) {
+		lexer_fail(p, "")
+		return
+	}
+	copy(e.items[at + 1:e.count + 1], e.items[at:e.count]) // Nearly always it is the last.
+	e.items[at] = from
+	e.count += 1
+	p.again = true
+}
+
+// After a function or a program was read: whether that has to be done once more. The parser is as it began then.
+@(private)
+parse_again :: proc "contextless" (p: ^Parser, begun: ^Parser) -> bool {
+	if !p.again || p.failed {
+		return false
+	}
+	evals := p.evals
+	p.evals = {}
+	parser_free(p)
+	p^ = begun^
+	p.evals = evals
+	return true
+}
+
+// What the call is in, which its Node has as its value
+@(private="file")
+eval_note :: proc "contextless" (p: ^Parser, call: ^Node) {
+	call.value = int_value(i32(transmute(u8)p.state))
+	p.eval_at = int(call.from) + 1
+	p.function.traits += {.Has_Eval}
+	if .In_Method in p.state { // It may call `super`.
+		p.supers += 1
+	}
+	if !p.strict && .Program not_in p.function.traits && .Eval_Vars not_in p.function.traits {
+		eval_add(p, p.function.from)
+	}
 }
 
 @(private)
@@ -184,6 +271,8 @@ parser_free :: proc "contextless" (p: ^Parser) {
 		raw_free(p.vm, p.chunk)
 		p.chunk = before
 	}
+	raw_free(p.vm, p.evals.items)
+	p.evals = {}
 }
 
 // Nodes in the order in which they are added
@@ -258,6 +347,12 @@ parse_program :: proc "contextless" (p: ^Parser) -> ^Node {
 	}
 	program := node_new(p, .Function)
 	program.traits = {.Program}
+	if p.goal == .Eval {
+		program.traits += {.Eval_Vars}
+	}
+	if .Eval in p.around { // What `this` and `arguments` are is known around it.
+		program.traits += {.Arrow}
+	}
 	p.function = program
 	next(p)
 	program.b = body_parse(p, .End)
@@ -298,6 +393,9 @@ body_parse :: proc "contextless" (p: ^Parser, end: Token) -> ^Node {
 	}
 	if p.strict {
 		p.function.traits += {.Strict}
+	}
+	if .In_Field in p.state && .Program in p.function.traits && .Has_Arguments in p.function.traits {
+		lexer_fail(p, "'arguments' is not allowed in class field initializer or static initialization block")
 	}
 	return statements.first
 }
@@ -880,15 +978,24 @@ stops_check :: proc "contextless" (p: ^Parser, stops: int) {
 Outside :: struct {
 	function:             ^Node,
 	strict, no_in, cover: bool,
-	in_method:            bool,
+	state:                bit_set[Around_Flag; u8],
 	stops, awaits:        int,
 }
 
 @(private="file")
 function_begin :: proc "contextless" (p: ^Parser, node: ^Node) -> Outside {
-	outside := Outside{p.function, p.strict, p.no_in, p.cover, p.in_method, p.stops, p.awaits}
+	outside := Outside{p.function, p.strict, p.no_in, p.cover, p.state, p.stops, p.awaits}
 	if .Arrow not_in node.traits {
-		p.in_method = node.traits & {.Method, .Class} != {}
+		p.state = {.In_Function, .In_Method} if node.traits & {.Method, .Class} != {} else {.In_Function}
+	}
+	if _, has_vars := eval_find(p, node.from); has_vars {
+		node.traits += {.Eval_Vars}
+	}
+	if .Eval_Vars in node.traits {
+		p.withs += 1
+		if p.withs > WITHS_MOST {
+			lexer_fail(p, "Too many functions with 'eval' in each other")
+		}
 	}
 	p.function, p.no_in, p.cover = node, false, false
 	p.functions += 1
@@ -901,12 +1008,18 @@ function_end :: proc "contextless" (p: ^Parser, outside: Outside) {
 	if .Arrow in p.function.traits && .Has_Arguments in p.function.traits {
 		outside.function.traits += {.Has_Arguments}
 	}
+	if .Arrow in p.function.traits && .Has_Eval in p.function.traits {
+		outside.function.traits += {.Has_Eval}
+	}
+	if .Eval_Vars in p.function.traits {
+		p.withs -= 1
+	}
 	params_check(p, p.function)
 	if p.function.traits & {.Method, .Class, .Arrow} == {} && p.function.value != UNDEFINED {
 		name_check(p, p.function.value)
 	}
 	p.function, p.strict, p.no_in, p.cover = outside.function, outside.strict, outside.no_in, outside.cover
-	p.in_method, p.stops, p.awaits = outside.in_method, outside.stops, outside.awaits
+	p.state, p.stops, p.awaits = outside.state, outside.stops, outside.awaits
 }
 
 // Two of the same name are for old functions only.
@@ -1064,6 +1177,12 @@ arrow_parse :: proc "contextless" (p: ^Parser, params: ^Node, from: u32, traits:
 	start := function_start(p, node)
 	start.at = from
 	outside := function_begin(p, node)
+	if p.eval_at > int(from) { // among the parameters, which were read as if they were none
+		node.traits += {.Has_Eval}
+		if !p.strict && .Eval_Vars not_in node.traits {
+			eval_add(p, from)
+		}
+	}
 	next(p)
 	if take(p, .Open_Brace) {
 		node.b = body_parse(p, .Close_Brace)
@@ -1266,6 +1385,7 @@ field_parse :: proc "contextless" (p: ^Parser, f: ^Class_Fields, member: ^Node) 
 	if p.token == .Assign && !p.failed {
 		function := f.functions[int(.Static in member.flags)]
 		outside := function_begin(p, function)
+		p.state += {.In_Field}
 		next(p)
 		node.b = assign_parse(p)
 		if p.cover {
@@ -1295,6 +1415,7 @@ static_block_parse :: proc "contextless" (p: ^Parser, f: ^Class_Fields) {
 		return
 	}
 	outside := function_begin(p, f.functions[1])
+	p.state += {.In_Field}
 	block := node_new(p, .Function)
 	block.traits, block.flags = {.Arrow}, {.Static_Block}
 	around := function_begin(p, block)
@@ -1766,7 +1887,14 @@ postfix_parse :: proc "contextless" (p: ^Parser, first: ^Node) -> ^Node {
 			cover, stops, awaits := p.cover, p.stops, p.awaits
 			link = node_new(p, .Call)
 			link.from = node.from
+			_, has_vars := eval_find(p, first.from)
+			vars := int(may_be_params && has_vars)
+			p.withs += vars
 			link.b = arguments_parse(p)
+			p.withs -= vars
+			if node.kind == .Name && node.value == p.vm.names[.Eval] && !is_optional {
+				eval_note(p, link)
+			}
 			if may_be_params && p.token == .Arrow && !p.newline {
 				params := node_new(p, .Array)
 				params.a = link.b
@@ -1856,7 +1984,7 @@ new_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	}
 	next(p)
 	if take(p, .Dot) {
-		if !name_is(p, .Target) || .Program in p.function.traits {
+		if !name_is(p, .Target) || .In_Function not_in p.state {
 			unexpected(p)
 		}
 		next(p)
@@ -1958,7 +2086,7 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	case .New:
 		return new_parse(p)
 	case .Super:
-		if !p.in_method {
+		if .In_Method not_in p.state {
 			lexer_fail(p, "'super' keyword unexpected here")
 		}
 		next(p)
@@ -2234,6 +2362,8 @@ group_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	stops, from, called_at := p.stops, u32(p.start), p.called_at
 	next(p)
 	p.called_at = p.start + 1
+	_, has_vars := eval_find(p, from)
+	p.withs += int(has_vars)
 	items: List
 	only_params := false
 	for p.token != .Close_Paren && !p.failed {
@@ -2253,6 +2383,7 @@ group_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	}
 	only_params |= items.first == nil
 	expect(p, .Close_Paren)
+	p.withs -= int(has_vars)
 	p.no_in = no_in
 	if p.token == .Arrow && !p.newline {
 		params := node_new(p, .Array)
