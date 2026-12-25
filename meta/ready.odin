@@ -26,6 +26,7 @@ ready :: proc(args: []string) {
 		since^ = time.tick_now()
 	}
 
+	docs_fail(docs_check())
 	// A build has the compiler look at the system with the same flags as `check` does, so only the rest is checked.
 	also: [dynamic]Job
 	append(&also, ..host_checks())

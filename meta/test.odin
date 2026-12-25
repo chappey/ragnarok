@@ -28,6 +28,7 @@ check :: proc(args: []string) {
 	if !os.exists(PUBLIC_FILE) {
 		key_open(BUILD_KEY_FILE)
 	}
+	faults := docs_check()
 	names := concat(PROGRAMS, AWAY)
 	for name in names[:EMBEDDED] {
 		if path := fmt.tprintf("build/%s.exe", name); !os.exists(path) {
@@ -46,6 +47,7 @@ check :: proc(args: []string) {
 	if !jobs_run(&s, jobs[:], o) {
 		jobs_fail(jobs[:])
 	}
+	docs_fail(faults)
 	fmt.printfln("Checked %d targets in %.1f s", len(jobs), time.duration_seconds(time.tick_since(began)))
 }
 
