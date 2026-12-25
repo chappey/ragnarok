@@ -524,6 +524,7 @@ promise_race :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 // Until there are none, or one ends the script, which can only be for lack of fuel, stack or memory
 @(private)
 jobs_run :: proc "contextless" (vm: ^VM) -> bool {
+	waiters_expire(vm) or_return
 	mark := vm.temps_count
 	cleanups := -1
 	for {

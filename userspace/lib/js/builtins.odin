@@ -208,6 +208,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	clone_setup(vm) or_return
 	encoding_setup(vm) or_return
 	buffers_announce(vm) or_return
+	family_add(vm, "Atomics", atomics_make) or_return
 	url_setup(vm) or_return
 	proxy_setup(vm) or_return
 	namespace_add(vm, "console", CONSOLE_METHODS[:]) or_return

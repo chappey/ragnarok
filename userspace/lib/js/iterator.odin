@@ -302,7 +302,7 @@ iterator_drop :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	return helper_by_limit(vm, this, args, .Drop)
 }
 
-@(private="file")
+@(private)
 is_whole :: proc "contextless" (v: Value) -> bool {
 	return is_int(v) || is_number(v) && abs(as_number(v)) < math.INF && math.trunc(as_number(v)) == as_number(v)
 }

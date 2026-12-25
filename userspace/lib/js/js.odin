@@ -9,7 +9,7 @@ collector inside (heap.odin). A script is hostile: `VM.fuel` ends it when it run
 deep it can go.
 
 SharedArrayBuffer is only there if the host says so, with `vm_define_shared_buffer`, as threads that share one make a precise
-clock.
+clock. `Atomics.wait` throws unless the host can wait (`VM.on_wait`), as a page must not hold up its window.
 
 Left out are modules. A script that uses one gets an error. `eval` and
 `new Function` are there, but the host has to allow them (`VM.can_evaluate`), and `eval` sees no variables of functions.
@@ -68,6 +68,10 @@ Fuel_Proc :: #type proc "contextless" (user_ptr: rawptr) -> i64
 
 // Fills all of it with bytes that nobody can guess, or returns false.
 Random_Proc :: #type proc "contextless" (user_ptr: rawptr, into: []u8) -> bool
+
+// Waits that long, for Atomics.wait, and nothing else of the program goes on: no other thread can end it before. So a host
+// with a window has none. False ends the script, as if it had run too long.
+Wait_Proc :: #type proc "contextless" (user_ptr: rawptr, milliseconds: f64) -> bool
 
 // Keys and other values that are used by the engine itself
 Name :: enum u8 {
@@ -182,6 +186,8 @@ VM :: struct {
 	clock_user_ptr:   rawptr,
 	random_bytes:     Random_Proc, // or nil: then crypto throws
 	random_user_ptr:  rawptr,
+	on_wait:          Wait_Proc, // or nil: then Atomics.wait throws
+	wait_user_ptr:    rawptr,
 	utc_offset:       int, // minutes that local time is ahead of UTC, for Date
 	host_roots:       proc "contextless" (vm: ^VM, user_ptr: rawptr), // or nil, as the next two. host.odin
 	host_sweep:       proc "contextless" (vm: ^VM, user_ptr: rawptr),
@@ -241,6 +247,7 @@ VM :: struct {
 	jobs:             ^Array, // that wait for vm_drain_microtasks
 	jobs_done:        u32, // of those
 	rejections:       ^Array, // promises for vm_rejection_next
+	waiters:          ^Array, // of Atomics.waitAsync, or nil. atomics.odin
 	retained:         ^Array, // by the host
 	classes:          ^Object, // the constructor of each Class that is made, or nil
 	has_buffers:      bool, // buffers_ready is through
