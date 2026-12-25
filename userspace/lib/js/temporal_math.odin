@@ -533,7 +533,8 @@ Window :: struct {
 	first, last: Date_Span,
 }
 
-// The two multiples of a unit that the end of the span may be between.
+// The two multiples of a unit that the end of the span may be between. The proposal takes the origin for the first one if that
+// is 0 units, even if whole months lie before it. test262 does not (exact-multiple-of-larger-unit.js), and neither does this.
 // https://tc39.es/proposal-temporal/#sec-temporal-computenudgewindow
 @(private="file")
 window_make :: proc "contextless" (vm: ^VM, sign: int, s: Span, origin: i128, start: Iso_Date_Time, zone: Zone, increment: int, unit: Unit, shifts: bool) -> (w: Window, ok: bool) {
@@ -553,7 +554,7 @@ window_make :: proc "contextless" (vm: ^VM, sign: int, s: Span, origin: i128, st
 	w.from = origin
 	for span, i in ([2]Date_Span{w.first, w.last}) {
 		date_span_check(vm, span) or_return
-		if i == 0 && w.count == 0 {
+		if span == {} {
 			continue
 		}
 		date := date_add(vm, start.date, span) or_return
