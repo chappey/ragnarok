@@ -5,6 +5,8 @@ package virtio_gpu
 
 TYPE :: 16 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3660001
 
+FEATURE_VIRGL :: 1 << 0 // it draws in 3D. https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3680003
+
 // The numbers of the queues and their sizes, which are our choice. https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3670002
 CONTROL :: 0
 CURSOR :: 1

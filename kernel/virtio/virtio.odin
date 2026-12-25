@@ -20,6 +20,7 @@ Device :: struct {
 	config:     u64, // what only its type has
 	notify:     u64,
 	multiplier: u64,
+	features:   u32, // the first 32 that both sides know
 }
 
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-430005
@@ -86,10 +87,10 @@ structure_find :: proc "contextless" (dev: ^pci.Device, kind: Structure, bytes: 
 
 /*
 Starts a device up to where its queues can be opened; `ready` or `fail` has to follow. It has to offer
-all the features that are wanted. All its interrupts raise `arrived`; those for a change of its
+all the features that are `wanted`; those that are `liked` are taken if it has them. All its interrupts raise `arrived`; those for a change of its
 configuration only if `watch`. https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-1080001 (the order of steps)
 */
-start :: proc "contextless" (dev: ^pci.Device, config_bytes: u64, wanted: u32, name: string, arrived: ^thread.Event, watch := false) -> (d: Device, ok: bool) {
+start :: proc "contextless" (dev: ^pci.Device, config_bytes: u64, wanted: u32, name: string, arrived: ^thread.Event, watch := false, liked: u32 = 0) -> (d: Device, ok: bool) {
 	d.pci = dev
 	d.common, _ = structure_find(dev, .Common, COMMON_BYTES)
 	d.notify, d.multiplier = structure_find(dev, .Notify, 2)
@@ -110,8 +111,12 @@ start :: proc "contextless" (dev: ^pci.Device, config_bytes: u64, wanted: u32, n
 		if offered & want != want {
 			return
 		}
+		taken := want | offered & (liked if word == 0 else FEATURE_ACCESS_PLATFORM)
 		arch.mmio_write32(d.common + DRIVER_FEATURE_SELECT, u32(word))
-		arch.mmio_write32(d.common + DRIVER_FEATURE, want | (offered & FEATURE_ACCESS_PLATFORM if word == 1 else 0))
+		arch.mmio_write32(d.common + DRIVER_FEATURE, taken)
+		if word == 0 {
+			d.features = taken
+		}
 	}
 	arch.mmio_write8(d.common + STATUS, ACKNOWLEDGE | DRIVER | FEATURES_OK)
 	if arch.mmio_read8(d.common + STATUS) & FEATURES_OK == 0 {

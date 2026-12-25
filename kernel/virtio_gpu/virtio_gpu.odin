@@ -112,7 +112,7 @@ is_there :: proc "contextless" () -> bool {
 @(private)
 card_start :: proc "contextless" (dev: ^pci.Device, pointer: u64) -> (ok: bool) {
 	POINTER_BYTES :: POINTER_SIZE * POINTER_SIZE * size_of(u32)
-	g_device = virtio.start(dev, CONFIG_BYTES, 0, "screen", g_arrived, watch = true) or_return
+	g_device = virtio.start(dev, CONFIG_BYTES, 0, "screen", g_arrived, watch = true, liked = FEATURE_VIRGL) or_return
 	defer if !ok {
 		g_on = false
 		virtio.fail(&g_device)
@@ -316,7 +316,12 @@ request :: proc "contextless" ($T: typeid, type: Command) -> ^T {
 	r := (^T)(&g_buffers.requests[i])
 	r^ = {}
 	header := (^Header)(r)
-	header.type, header.flags = type, FLAG_FENCE
+	header.type = type
+	// One that draws in 3D goes on while it responds, but it has read the picture by then. With a fence it would only
+	// respond once a timer of QEMU finds all of its work done, which takes some 24 ms for each request.
+	if g_device.features & FEATURE_VIRGL == 0 {
+		header.flags = FLAG_FENCE
+	}
 	response := &g_buffers.responses[i]
 	response^ = {}
 	g_control.descriptors[2 * i] = {u64(uintptr(r)), size_of(T), virtio.DESCRIPTOR_NEXT, u16(2 * i + 1)}
