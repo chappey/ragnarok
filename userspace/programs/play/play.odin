@@ -219,7 +219,7 @@ place_heard :: proc "contextless" () -> u64 {
 
 // The frame of the stream that is heard now, or the first one of this track.
 count_heard :: proc "contextless" () -> u64 {
-	return max(sound_heard(), g_begun)
+	return max(ipc.audio_heard(app.g_sound), g_begun)
 }
 
 // How long the track is, or 0 if nobody knows.

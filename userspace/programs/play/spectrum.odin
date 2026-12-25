@@ -44,7 +44,7 @@ bars_update :: proc "contextless" (count: int) {
 	if fresh {
 		f := &g_fourier
 		fourier_open(f, count, ipc.AUDIO_RATE)
-		stream, heard := app.g_sound, sound_heard()
+		stream, heard := app.g_sound, ipc.audio_heard(app.g_sound)
 		for &point, i in f.points {
 			frame := stream.frames[(heard + ipc.STREAM_FRAMES - FFT_SIZE / 2 + u64(i)) % ipc.STREAM_FRAMES]
 			point = [2]f32{f32(frame.x), f32(frame.y)} * (f.window[i] / 0x8000)

@@ -227,8 +227,8 @@ PORTION :: 8 // our choice: chunks between two looks at the keys
 
 // Frames that wait at most. The rest of the stream keeps what is heard just now, for the spectrum, and has the room
 // for the end of a stretched track.
-STREAM_MOST :: ipc.STREAM_FRAMES - 8192
-#assert(8192 >= ipc.MIX_FRAMES + FFT_SIZE / 2 + CHUNK && HOP <= CHUNK)
+STREAM_MOST :: ipc.STREAM_FRAMES - 12288
+#assert(12288 >= ipc.MIX_FRAMES + ipc.CARD_FRAMES + FFT_SIZE / 2 + CHUNK && HOP <= CHUNK)
 
 g_clock: Clock
 g_stretch: Stretch
@@ -374,19 +374,13 @@ sound_low :: proc "contextless" () -> bool {
 	return sound_waiting() < ipc.AUDIO_RATE / 4
 }
 
-// The frame of the stream that is heard now, as the mixer is ahead of the card.
-sound_heard :: proc "contextless" () -> u64 {
-	read := intrinsics.atomic_load(&app.g_sound.read.count)
-	return read - min(read, ipc.MIX_FRAMES)
-}
-
 // The loudest of what is heard in the next 50 ms, left and right, of 32768.
 level_now :: proc "contextless" () -> (level: [2]int) {
 	stream := app.g_sound
 	if stream == nil || !g_playing {
 		return
 	}
-	heard, written := sound_heard(), stream.written.count
+	heard, written := ipc.audio_heard(stream), stream.written.count
 	for at := heard; at < min(written, heard + ipc.AUDIO_RATE / 20); at += 1 {
 		for sample, side in stream.frames[at % ipc.STREAM_FRAMES] {
 			level[side] = max(level[side], abs(int(sample)))

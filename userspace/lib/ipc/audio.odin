@@ -10,6 +10,7 @@ Sound: each program that plays has a stream of its own, and the service adds the
 
 STREAM_FRAMES :: 65536 // our choice: 1.4 s, in which a program can get the memory for a large window
 MIX_FRAMES    :: 4096 // our choice: what the mixer takes at most at once, 85 ms
+CARD_FRAMES   :: 3072 // what the driver takes at most before it is heard: three of its four periods of 21 ms
 
 Audio_Stream :: struct #align (4096) {
 	written: Count, // by the program
@@ -44,6 +45,13 @@ audio_write :: proc "contextless" (s: ^Audio_Stream, peer: sys.Handle, frames: [
 	intrinsics.atomic_store(&s.written.count, at + u64(count))
 	sys.event_raise(peer)
 	return
+}
+
+// The frame of the stream that is heard now, or is at most 21 ms away, for a program that shows what is heard. The mixer
+// and the driver are ahead of the card. Services 6.3
+audio_heard :: proc "contextless" (s: ^Audio_Stream) -> u64 {
+	read := intrinsics.atomic_load(&s.read.count)
+	return read - min(read, MIX_FRAMES + CARD_FRAMES)
 }
 
 // Takes back what waits, so that what is written next is heard soon. The mixer may be taking the first of it
