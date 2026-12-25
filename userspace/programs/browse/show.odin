@@ -96,6 +96,10 @@ page_show :: proc "contextless" () {
 	if address_text(&e.address) == LOCAL && resource_of(e.key) == nil && g_local != nil {
 		local_load(e)
 	}
+	reading_begin(e)
+	if e.pushed { // what is there was sent for another address
+		e.key, e.pushed = {}, false
+	}
 	if resource_of(e.key) == nil && !e.post && is_web(address_text(&e.address)) && t.wrong_count == 0 && resource_of(t.pending) == nil {
 		whole := e.address
 		navigate(g_tab, address_text(&whole), "", to = t.at) // it had to make room

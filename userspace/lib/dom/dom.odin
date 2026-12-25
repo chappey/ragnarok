@@ -59,6 +59,7 @@ What :: enum u32 {
 	Attr,
 	Names, // what a name means that is no variable. For events it also stands for the window
 	Location,
+	History,
 	Media,
 	Controller, // of an AbortSignal
 	Signal,
@@ -116,6 +117,11 @@ Hooks :: struct {
 	cookie_set: proc "contextless" (user_ptr: rawptr, text: string),
 	// An address that a script wants to go to
 	go:        proc "contextless" (user_ptr: rawptr, address: string),
+	// The page is at another address from now on, though it stays the same, and `push` if one can go back to where it was. It
+	// has to set `Dom.address`. What it returns stands for that place, and is not 0.
+	move:      proc "contextless" (user_ptr: rawptr, address: string, push: bool) -> (place: u32),
+	walk:      proc "contextless" (user_ptr: rawptr, by: int), // by so many pages, when the script is over. 0 is this one again
+	places:    proc "contextless" (user_ptr: rawptr) -> int, // how many there are to go to, with this one
 	// Something that nobody caught, for the console
 	complain:  proc "contextless" (user_ptr: rawptr, text: string),
 }
@@ -170,6 +176,11 @@ Dom :: struct {
 	timers:    [TIMERS_MOST]Timer,
 	timer_serial: u32,
 	timer_depth: u32,
+
+	place:     u32, // where the page is, as Hooks.move said, or 0 at first
+	states:    [STATES_MOST]State,
+	state_next: int,
+	scroll_is_mine: bool, // `history.scrollRestoration` is "manual"
 }
 
 /*
@@ -183,6 +194,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.work, d.work_data, d.telling, d.held, d.ended = nil, nil, false, nil, .None
 	d.fresh_count, d.listener_count, d.listener_free, d.listener_serial = 0, 1, 0, 0
 	d.timer_serial, d.timer_depth = 0, 0
+	d.place, d.states, d.state_next, d.scroll_is_mine = 0, {}, 0, false
 	d.protos = {}
 	intrinsics.mem_zero(&d.wrappers, size_of(d.wrappers))
 	intrinsics.mem_zero(&d.fresh, size_of(d.fresh))
@@ -478,6 +490,11 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	}
 	if d.names != nil {
 		js.vm_mark(vm, js.object_value(d.names))
+	}
+	for s in d.states {
+		if s.is_there {
+			js.vm_mark(vm, s.value)
+		}
 	}
 	js.vm_mark(vm, d.event)
 	js.vm_mark(vm, d.script)

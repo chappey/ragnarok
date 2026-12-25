@@ -212,6 +212,15 @@ change_of :: proc "contextless" (node: html.Id) -> ^Change {
 	return nil
 }
 
+// The same page has another entry now, and what was typed goes with it.
+forms_follow :: proc "contextless" (from, to: u32) {
+	for &c in g_changes {
+		if c.node != {} && c.entry == from {
+			c.entry = to
+		}
+	}
+}
+
 @(private = "file")
 change_make :: proc "contextless" (node: html.Id) -> ^Change {
 	if c := change_of(node); c != nil {

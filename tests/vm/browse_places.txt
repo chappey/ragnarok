@@ -1,0 +1,35 @@
+# A script gives its page new addresses, and one goes back and on between them without the page being read again.
+key super+r
+wait window launcher
+type browse
+key enter
+wait window New tab
+key control+l
+type {home}/places.html
+key enter
+wait window Places
+shows No script ran
+type J
+shows At the start with null of
+key f2
+shows At ?n=1 with {"n":1} of
+key f2
+shows At ?n=2 with {"n":2} of
+key alt+left
+shows Log: back
+shows At ?n=1 with {"n":1} of
+key alt+right
+shows Log: back back
+shows At ?n=2 with {"n":2} of
+key f4
+shows Log: back back back
+shows At ?n=1 with {"n":1} of
+# From another page it is read again, from the address that the script made
+key control+l
+type {home}/keeps.html
+key enter
+wait window Keeps
+shows Before: 0 for good
+key alt+left
+wait window Places
+shows At ?n=1 with null of

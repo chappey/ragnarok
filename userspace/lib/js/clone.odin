@@ -27,13 +27,18 @@ structured_clone :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	if len(args) == 0 {
 		return UNDEFINED, throw_type(vm, "structuredClone needs a value")
 	}
+	return clone(vm, args[0], arg(args, 1))
+}
+
+// For the host, in a native: the copy is noted, so it stays until that returns.
+clone :: proc "contextless" (vm: ^VM, v: Value, options := UNDEFINED) -> (result: Value, ok: bool) {
 	c := Cloner{vm = vm}
 	c.seen = plain_new(vm)
 	(c.seen != nil) or_return
 	c.open = array_new(vm)
 	(c.open != nil) or_return
-	moved := transfers_read(&c, arg(args, 1)) or_return
-	result = value_clone(&c, args[0]) or_return
+	moved := transfers_read(&c, options) or_return
+	result = value_clone(&c, v) or_return
 	mark := vm.temps_count
 	for c.open.count > 0 {
 		vm.temps_count = mark

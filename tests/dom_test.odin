@@ -38,6 +38,12 @@ cookie_text: [64]u8
 policy: string // of the page, for lib:csp
 
 @(private="file")
+place: u32
+
+@(private="file")
+place_text: [512]u8
+
+@(private="file")
 log :: proc "contextless" (user_ptr: rawptr, level: js.Console_Level, text: string) {
 	context = runtime.default_context()
 	fmt.sbprintf(&said, "%s;", text)
@@ -60,6 +66,16 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 			context = runtime.default_context()
 			fmt.sbprintf(&said, "go %s;", address)
 		},
+		move     = proc "contextless" (user_ptr: rawptr, address: string, push: bool) -> u32 {
+			place += 1 if push else 0
+			the_dom.address = string(place_text[:copy(place_text[:], address)])
+			return place
+		},
+		walk     = proc "contextless" (user_ptr: rawptr, by: int) {
+			context = runtime.default_context()
+			fmt.sbprintf(&said, "walk %d;", by)
+		},
+		places   = proc "contextless" (user_ptr: rawptr) -> int {return int(place)},
 		picture  = proc "contextless" (user_ptr: rawptr, img: html.Ref, asks: bool) -> (p: dom.Picture) {
 			src, _ := html.attr(&the_page.d, html.find(&the_page.d, img), "src")
 			switch src {
@@ -90,7 +106,7 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 		},
 	}
 	strings.builder_reset(&said)
-	clock = 0
+	clock, place = 0, 1
 	clear(&asked)
 	page.load(the_page, transmute([]u8)text, scripts = true)
 	is_open := dom.open(the_dom, the_page, memory[:size], "https://example.com:8080/a/b.html?q=1#here", hooks, seed)
@@ -1030,4 +1046,35 @@ dom_cookie :: proc(t: ^testing.T) {
 	read()
 	testing.expect_value(t, run("console.log(document.cookie === '', navigator.cookieEnabled); document.cookie = 'a=b; Path=/'; console.log(document.cookie)"), "true true;a=b; Path=/;")
 	testing.expect_value(t, run("console.log(document.implementation.createHTMLDocument('').cookie === '')"), "true;")
+}
+@(test)
+dom_history :: proc(t: ^testing.T) {
+	open(`<!DOCTYPE html><title>T</title><body>`)
+	read()
+	for c in ([]Case{
+		{`console.log(history.length, history.state, history.scrollRestoration, history === window.history, history instanceof History)`, "1 null auto true true;"},
+		{`var s = {a: [1]}; history.pushState(s, '', 'c?d#e'); s.a[0] = 2; console.log(location.href, history.length, history.state.a[0], history.state === history.state)`,
+			"https://example.com:8080/a/c?d#e 2 1 true;"},
+		{`history.replaceState(3, ''); console.log(location.pathname, history.length, history.state); history.pushState(4, '', null); console.log(location.hash, history.length)`,
+			"/a/c 2 3;#e 3;"},
+		{`for (var a of ['https://example.com/', 'http://example.com:8080/', '//other.example:8080/', 'https://a@example.com:8080/', 'data:,x', 'https://['])
+			try { history.pushState(0, '', a); console.log('taken', a) } catch (e) { console.log(e.name) }`, strings.repeat("SecurityError;", 6, context.temp_allocator)},
+		{`try { history.pushState(() => 1, '', '/no') } catch (e) { console.log(e.name, location.pathname, history.state) }`, "DataCloneError /a/c 4;"},
+		{`try { history.pushState(1) } catch (e) { console.log(e.name) }`, "TypeError;"},
+		{`history.back(); history.forward(); history.go(-2); history.go()`, "walk -1;walk 1;walk -2;walk 0;"},
+		{`history.scrollRestoration = 'manual'; history.scrollRestoration = 'x'; console.log(history.scrollRestoration)`, "manual;"},
+		{`onpopstate = e => console.log('pop', e.state, history.state, location.hash); addEventListener('hashchange', e => console.log(e.oldURL, e.newURL))`, ""},
+	}) {
+		said := run(c.source)
+		testing.expectf(t, said == c.says, "%s\n  says %q\n  not  %q", c.source, said, c.says)
+	}
+	strings.builder_reset(&said)
+	was := strings.clone(the_dom.address, context.temp_allocator)
+	dom.moved(the_dom, was, 2)
+	the_dom.address = "https://example.com:8080/a/c?d#f"
+	js.vm_gc(&the_dom.vm)
+	dom.moved(the_dom, was, 9)
+	testing.expect_value(t, strings.to_string(said), "pop 3 3 #e;pop null null #f;https://example.com:8080/a/c?d#e https://example.com:8080/a/c?d#f;")
+	// More of them than are kept
+	testing.expect_value(t, run(`for (var i = 0; i < 40; i++) history.pushState(i, ''); console.log(history.state)`), "39;")
 }

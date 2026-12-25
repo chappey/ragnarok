@@ -21,7 +21,7 @@ News :: enum u8 {
 	Change,
 	Scroll,
 	Resize,
-	Hashchange,
+	Moved,
 }
 
 @(private = "file")
@@ -87,8 +87,9 @@ told_send :: proc "contextless" () -> bool {
 	if id == 0 && one.node != {} {
 		return true
 	}
-	names := [News]string{.Input = "input", .Change = "change", .Scroll = "scroll", .Resize = "resize", .Hashchange = "hashchange"}
+	names := [News]string{.Input = "input", .Change = "change", .Scroll = "scroll", .Resize = "resize", .Moved = ""}
 	#partial switch one.what {
+	case .Moved:                   place_send()
 	case .Input, .Change, .Scroll: dom.event_send(g_scripts.dom, id, names[one.what], {.Bubbles})
 	case:                          dom.event_send(g_scripts.dom, id, names[one.what], {})
 	}

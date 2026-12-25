@@ -86,7 +86,7 @@ window_make :: proc "contextless" (d: ^Dom) -> bool {
 
 @(private)
 Window_Get :: enum i32 {
-	Self, Document, Location, Navigator, Null, Zero, False, Event, Width, Height, Ratio, Performance, Origin, True, Empty, Css,
+	Self, Document, Location, Navigator, Null, Zero, False, Event, Width, Height, Ratio, Performance, Origin, True, Empty, Css, History,
 }
 
 @(private)
@@ -99,6 +99,7 @@ window_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	case .Navigator:   return single(d, .Navigator, .Plain)
 	case .Performance: return single(d, .Performance, .Plain)
 	case .Css:         return single(d, .Css, .Plain)
+	case .History:     return single(d, .History, .History)
 	case .Null:        return js.NULL, true
 	case .Zero:        return js.int_value(0), true
 	case .False:       return js.FALSE, true

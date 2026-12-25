@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<title>Places</title>
+<input id=text autofocus>
+<button accesskey=n onclick="next()">Next</button>
+<p id=now>No script ran</p>
+<p id=log>Log:</p>
+<script>
+let read = Math.random(), n = 0
+function show() {
+	document.getElementById('now').textContent = 'At ' + (location.search || 'the start') + ' with ' + JSON.stringify(history.state) + ' of ' + history.length
+}
+function next() {
+	n++
+	history.pushState({n}, '', '?n=' + n)
+	show()
+}
+addEventListener('popstate', () => {
+	document.getElementById('log').textContent += ' back'
+	show()
+})
+addEventListener('keydown', e => { if (e.key == 'F2') next(); if (e.key == 'F4') history.back() })
+show()
+</script>

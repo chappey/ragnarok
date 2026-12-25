@@ -66,6 +66,9 @@ home_answer :: proc(socket: net.TCP_Socket) {
 	}
 	words := strings.fields(string(asked[:count]), context.temp_allocator)
 	name := words[1] if len(words) > 1 else "/"
+	if query := strings.index_byte(name, '?'); query >= 0 {
+		name = name[:query]
+	}
 	name = name[strings.last_index_byte(name, '/') + 1:]
 	data, err := os.read_entire_file(fmt.tprintf("%s/%s", HOME, name), context.temp_allocator)
 	type := "text/plain"

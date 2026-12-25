@@ -34,6 +34,8 @@ Entry :: struct {
 	post:    bool, // the answer to a form: it has no address of its own
 	source:  bool, // its bytes are shown as text
 	serial:  u32, // no two have the same
+	reading: u32, // those of one page that was read once have the same, so it can go from one to the other as it is
+	pushed:  bool, // a script made up the address, so what came from there is something else
 }
 
 Tab :: struct {
@@ -85,7 +87,7 @@ page_address :: proc "contextless" () -> string {
 	if e == nil {
 		return ""
 	}
-	if r := resource_of(e.key); r != nil {
+	if r := resource_of(e.key); r != nil && !e.pushed {
 		return address_text(&r.url)
 	}
 	return without_fragment(address_text(&e.address))
@@ -302,7 +304,43 @@ entry_add :: proc "contextless" (t: ^Tab, address: string, k: Key, post := false
 	e := &t.entries[t.at]
 	g_entry_serial += 1
 	e.key, e.scroll, e.post, e.source, e.serial = k, {}, post, false, g_entry_serial
+	e.reading, e.pushed = 0, false
 	address_set(&e.address, address)
+}
+
+// Another place of the page on show, which goes on as it is.
+@(private = "file")
+entry_add_place :: proc "contextless" (t: ^Tab, address: string) {
+	was := t.entries[t.at]
+	entry_add(t, address, was.key, was.post)
+	e := &t.entries[t.at]
+	e.reading, e.pushed = was.reading, was.pushed
+	forms_follow(was.serial, e.serial)
+}
+
+// The page of a script gets another address. One that the user has not touched adds nothing to go back to, or it could
+// keep the user from leaving.
+place_move :: proc "contextless" (address: string, push: bool) -> (serial: u32) {
+	t, e := tab(), entry()
+	if push && g_scripts.touched {
+		scroll_keep()
+		entry_add_place(t, address)
+		e = entry()
+	} else {
+		address_set(&e.address, address)
+	}
+	r := resource_of(e.key)
+	e.pushed = r == nil || without_fragment(address) != address_text(&r.url)
+	e.post &&= !e.pushed
+	base_take()
+	g_view_due = true
+	return e.serial
+}
+
+// So that nothing takes its entry for one of the page that was there before.
+reading_begin :: proc "contextless" (e: ^Entry) {
+	g_entry_serial += 1
+	e.reading = g_entry_serial
 }
 
 // Shows the file that this program was started with. In a tab behind this one it is read once that is looked at.
@@ -447,9 +485,11 @@ navigate :: proc "contextless" (number: int, address, referer: string, post := f
 	if !post && to < 0 && t.count > 0 && len(without_fragment(target)) < len(target) { // a place on the same page
 		e := &t.entries[t.at]
 		r := resource_of(e.key)
-		if without_fragment(target) == without_fragment(address_text(&e.address)) || r != nil && without_fragment(target) == address_text(&r.url) {
-			scroll_keep()
-			entry_add(t, target, e.key)
+		if without_fragment(target) == without_fragment(address_text(&e.address)) || r != nil && !e.pushed && without_fragment(target) == address_text(&r.url) {
+			if number == g_tab {
+				scroll_keep()
+			}
+			entry_add_place(t, target)
 			if number == g_tab {
 				fragment_go()
 				scripts_moved()
@@ -503,13 +543,29 @@ history_go :: proc "contextless" (by: int) {
 	if t.count == 0 || to < 0 || to >= t.count {
 		return
 	}
-	page_leave()
+	from, e := entry(), &t.entries[to]
+	stays := e != from && e.reading != 0 && e.reading == from.reading
+	if stays {
+		scroll_keep()
+		forms_follow(from.serial, e.serial)
+	} else {
+		page_leave()
+	}
 	if resource_of(t.pending) != nil {
 		resource_stop(t.pending.index)
 	}
 	t.pending = {}
 	t.at = to
-	page_show()
+	if !stays {
+		page_show()
+		return
+	}
+	base_take()
+	if g_scripts.dom == nil || !g_scripts.dom.scroll_is_mine {
+		scroll_to(e.scroll)
+	}
+	g_view_due = true
+	scripts_moved()
 }
 
 // Something that was asked for is there, or never will be.
@@ -545,7 +601,7 @@ arrived :: proc "contextless" (index: int) {
 		is_again := t.pending_to >= 0 && t.pending_to < t.count
 		if is_again {
 			e := &t.entries[t.pending_to]
-			e.key, e.address = k, whole
+			e.key, e.address, e.pushed = k, whole, false
 		} else {
 			entry_add(&t, address_text(&whole), k, r.post)
 		}

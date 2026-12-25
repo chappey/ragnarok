@@ -88,6 +88,8 @@ g_scripts: struct {
 	by_user:   bool, // who has ended it, and
 	swallow:   bool, // the click that did is still on its way
 	going:     Address, // where a script wants to go
+	walks:     bool, // or by how many pages back or on
+	walk:      int,
 }
 g_script_wrong: [4096]u8 // what nobody has caught, each once and with an end of line, for cost.odin
 g_script_wrong_count: int
@@ -153,6 +155,16 @@ scripts_start :: proc "contextless" () {
 		agent = AGENT,
 		now   = proc "contextless" (_: rawptr) -> f64 {return f64(ipc.now_us() - g_scripts.began_us) / 1000},
 		go    = proc "contextless" (_: rawptr, address: string) {address_set(&g_scripts.going, address)},
+		move  = proc "contextless" (_: rawptr, address: string, push: bool) -> u32 {
+			s := &g_scripts
+			address_set(&s.address, address)
+			s.dom.address = address_text(&s.address)
+			return place_move(address, push)
+		},
+		walk = proc "contextless" (_: rawptr, by: int) {
+			g_scripts.walk, g_scripts.walks = by, true
+		},
+		places = proc "contextless" (_: rawptr) -> int {return tab().count},
 		fetch = proc "contextless" (_: rawptr, script: html.Ref) {run_add(script, .Soon, by_parser = false)},
 		picture = proc "contextless" (_: rawptr, img: html.Ref, asks: bool) -> dom.Picture {return picture_state(img, asks)},
 		allows = proc "contextless" (_: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool {
@@ -282,7 +294,7 @@ scripts_step :: proc "contextless" (now: u64) -> (did: bool) {
 	}
 	if s.state == .On && s.dom != nil {
 		e := &ipc.g_window.events
-		for s.dom.ended == .None && s.going.count == 0 && work_one(now) {
+		for s.dom.ended == .None && s.going.count == 0 && !s.walks && work_one(now) {
 			did = true
 			if ipc.now_us() - now > ROUND_US || e.popped != intrinsics.atomic_load(&e.pushed) {
 				break
@@ -316,6 +328,15 @@ scripts_step :: proc "contextless" (now: u64) -> (did: bool) {
 		}
 		if s.going.count > 0 {
 			go()
+			return true
+		}
+		if s.walks { // https://html.spec.whatwg.org/multipage/nav-history-apis.html#delta-traverse
+			s.walks = false
+			if s.walk == 0 {
+				reload()
+			} else {
+				history_go(s.walk)
+			}
 			return true
 		}
 	}
@@ -665,7 +686,14 @@ scripts_moved :: proc "contextless" () {
 	if s.state != .On || s.dom == nil {
 		return
 	}
-	address_set(&s.address, address_text(&entry().address))
+	tell({}, .Moved)
+}
+
+// Tells them, once they get to it.
+place_send :: proc "contextless" () {
+	s, e := &g_scripts, entry()
+	was := s.address
+	address_set(&s.address, address_text(&e.address))
 	s.dom.address = address_text(&s.address)
-	tell({}, .Hashchange)
+	dom.moved(s.dom, address_text(&was), e.serial)
 }
