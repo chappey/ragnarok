@@ -172,12 +172,19 @@ picks_text :: proc "contextless" (text: ^ui.Phrase) {
 // -- The job --
 
 job_begin :: proc "contextless" (what: string) {
-	g_message_count = 0
+	g_message_count, app.g_closes = 0, .Later // a window that closes does not leave half of it
 	now := ipc.now_us()
 	g_job = {what = what, began_us = now, look_us = now + JOB_LOOK_US}
 }
 
 job_end :: proc "contextless" () {
+	if app.g_closes == .Wished {
+		if g_job.failed {
+			ipc.exit(string(g_message[:g_message_count]))
+		}
+		ipc.exit()
+	}
+	app.g_closes = .At_Once
 	if g_job.stopped {
 		message_set("Stopped")
 	}
@@ -267,7 +274,9 @@ job_draw :: proc "contextless" (area: draw.Rect) {
 			ui.phrase_add(&about, "/s")
 		}
 	}
-	progress_draw(area, j.what, ui.field_text(&j.name), ui.phrase_text(&about), part, whole)
+	what: ui.Phrase
+	ui.phrase_add(&what, j.what, ", then it closes" if app.g_closes == .Wished else "")
+	progress_draw(area, ui.phrase_text(&what), ui.field_text(&j.name), ui.phrase_text(&about), part, whole)
 }
 
 // Notes why it cannot go on. Returns false, for the caller to do as well.
