@@ -360,3 +360,37 @@ song_recording_pitch :: proc(t: ^testing.T) {
 		testing.expectf(t, abs(rises - wanted) <= 5, "%v rises at %v, not %v", rises, key, wanted)
 	}
 }
+
+// The effects that happen in some ticks do so in those, and what swings comes back.
+@(test)
+song_ticks :: proc(t: ^testing.T) {
+	s := &g_song
+	song.reset(s)
+	s.patches[8].values[.Sustain] = 100
+	s.patterns[0][0][0] = {60, 9, 0, 0xE, 0xD2} // begins in the third tick
+	s.patterns[0][1][0] = {effect = 0x4, value = 0x82} // a turn in 8 ticks, 2/16 up and down
+	s.patterns[0][2][0] = {effect = 0xE, value = 0x92} // again after 2 and 4 ticks
+	s.patterns[0][3][0] = {effect = 0xE, value = 0x14}
+	s.patterns[0][4][0] = {effect = 0xE, value = 0xB9}
+	s.patterns[0][5][0] = {effect = 0xE, value = 0xC3}
+	p: song.Player
+	synth.open(&g_voices)
+	song.start(&p, s, &g_voices, 0, 0)
+	tick: [960]synth.Frame
+	began, last := 0, synth.Note(0)
+	for number in 0 ..< 36 {
+		song.run(&p, tick[:])
+		track := &p.tracks[0]
+		if track.note != last {
+			testing.expect(t, number == 2 || number == 14 || number == 16)
+			began, last = began + 1, track.note
+		}
+		switch number {
+		case 12:     testing.expect_value(t, track.key, 60) // the vibrato leaves it where it was
+		case 18, 23: testing.expect_value(t, track.key, 60.25)
+		case 24, 32: testing.expect_value(t, track.volume, 55)
+		case 33:     testing.expect_value(t, track.volume, 0)
+		}
+	}
+	testing.expect_value(t, began, 3)
+}

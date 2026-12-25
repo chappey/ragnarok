@@ -99,13 +99,19 @@ status_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 @(private="file")
 effect_text :: proc "contextless" (cell: song.Cell) -> string {
 	if cell.effect == 0 && cell.value == 0 {
-		return "0 arpeggio, 1 up, 2 down, 3 to the note, A volume, B place in the order, D next pattern, F speed"
+		return "0 arpeggio, 1 up, 2 down, 3 to the note, 4 vibrato, 7 tremolo, 9 offset, A volume, B place, D next, E more, F speed"
 	}
 	#partial switch song.Effect(cell.effect) {
 	case .Arpeggio:     return "0: two more notes, so many half tones above"
 	case .Slide_Up:     return "1: slides up, in sixteenths of a half tone each tick"
 	case .Slide_Down:   return "2: slides down, in sixteenths of a half tone each tick"
 	case .Slide_To:     return "3: slides to the note beside it, in sixteenths of a half tone each tick"
+	case .Vibrato:      return "4: vibrato, how fast and how far"
+	case .Slide_To_And_Volume: return "5: goes on sliding to the note, with the volume as A"
+	case .Vibrato_And_Volume:  return "6: goes on with the vibrato, with the volume as A"
+	case .Tremolo:      return "7: the volume swings, how fast and how far"
+	case .Offset:       return "9: the recording begins so many times 256 frames later"
+	case .Extended:     return "E1 E2 a bit up or down, E9 again and again, EA EB volume, EC cut, ED later, in ticks"
 	case .Volume_Slide: return "A: louder by the first digit each tick, or softer by the second one"
 	case .Order_Jump:   return "B: goes on at that place of the order, from 00"
 	case .Break:        return "D: goes on with the next pattern, at that row"

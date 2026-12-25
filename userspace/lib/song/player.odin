@@ -15,6 +15,9 @@ Track :: struct {
 	key, goal:  f32,
 	instrument: int, // from 0
 	volume:     int,
+	slide:      int, // of the last Slide_To
+	swing:      u8, // speed and depth of the last Vibrato
+	turn:       int, // of it, 64 are a whole one
 }
 
 Row_Start :: struct {
@@ -120,7 +123,7 @@ tick_take :: proc "contextless" (p: ^Player) {
 		}
 	}
 	for cell, number in row {
-		cell_tick(p, cell, &p.tracks[number])
+		cell_tick(p, cell, number)
 	}
 	p.tick += 1
 	if p.tick < p.speed {
@@ -164,6 +167,15 @@ cell_begin :: proc "contextless" (p: ^Player, cell: ^Cell, number: int) {
 			p.speed = int(cell.value)
 		}
 	}
+	if Effect(cell.effect) != .Extended || Extended(cell.value >> 4) != .Delay || cell.value & 15 == 0 {
+		note_take(p, cell^, number)
+	}
+}
+
+// What a cell says about its note
+@(private="file")
+note_take :: proc "contextless" (p: ^Player, cell: Cell, number: int) {
+	t := &p.tracks[number]
 	if number in p.muted {
 		return
 	}
@@ -173,49 +185,91 @@ cell_begin :: proc "contextless" (p: ^Player, cell: ^Cell, number: int) {
 		t.note = 0
 	case cell.key >= KEY_LEAST:
 		t.goal = f32(cell.key)
-		if Effect(cell.effect) == .Slide_To && synth.note_is_there(p.voices, t.note) {
+		if effect := Effect(cell.effect); (effect == .Slide_To || effect == .Slide_To_And_Volume) && synth.note_is_there(p.voices, t.note) {
 			break
 		}
-		synth.note_end(p.voices, t.note)
-		t.key, t.volume = t.goal, int(cell.volume) - 1 if cell.volume != 0 else VOLUME_MOST
-		t.note = synth.note_start(p.voices, &p.song.patches[t.instrument], t.key, loudness(t.volume), &p.song.samples[t.instrument])
+		t.key, t.volume, t.turn = t.goal, int(cell.volume) - 1 if cell.volume != 0 else VOLUME_MOST, 0
+		note_begin(p, t, int(cell.value) * 256 if Effect(cell.effect) == .Offset else 0)
 		return
 	}
 	if cell.volume != 0 {
 		t.volume = int(cell.volume) - 1
-		synth.note_loud(p.voices, t.note, loudness(t.volume))
 	}
 }
 
 @(private="file")
-cell_tick :: proc "contextless" (p: ^Player, cell: Cell, t: ^Track) {
+note_begin :: proc "contextless" (p: ^Player, t: ^Track, from: int) {
+	synth.note_end(p.voices, t.note)
+	t.note = synth.note_start(p.voices, &p.song.patches[t.instrument], t.key, loudness(t.volume), &p.song.samples[t.instrument], from)
+}
+
+@(private="file")
+cell_tick :: proc "contextless" (p: ^Player, cell: Cell, number: int) {
+	t := &p.tracks[number]
+	effect, low := Effect(cell.effect), int(cell.value & 15)
+	if effect == .Extended && Extended(cell.value >> 4) == .Delay && low == p.tick && low > 0 {
+		note_take(p, cell, number)
+	}
 	if t.note == 0 {
 		return
 	}
-	above := 0
 	step := f32(cell.value) / 16
 	later := p.tick > 0
-	#partial switch Effect(cell.effect) {
+	if later && (effect == .Volume_Slide || effect == .Slide_To_And_Volume || effect == .Vibrato_And_Volume) {
+		up := int(cell.value >> 4)
+		t.volume += up if up != 0 else -low
+	}
+	above, louder := f32(0), 0
+	#partial switch effect {
 	case .Arpeggio:
 		switch p.tick % 3 {
-		case 1: above = int(cell.value >> 4)
-		case 2: above = int(cell.value & 15)
+		case 1: above = f32(cell.value >> 4)
+		case 2: above = f32(low)
 		}
 	case .Slide_Up:   t.key += step if later else 0
 	case .Slide_Down: t.key -= step if later else 0
-	case .Slide_To:
-		if later {
-			t.key = min(t.key + step, t.goal) if t.key < t.goal else max(t.key - step, t.goal)
+	case .Slide_To, .Slide_To_And_Volume:
+		if effect == .Slide_To && cell.value != 0 {
+			t.slide = int(cell.value)
 		}
-	case .Volume_Slide:
-		if later {
-			up, down := int(cell.value >> 4), int(cell.value & 15)
-			t.volume = clamp(t.volume + (up if up != 0 else -down), 0, VOLUME_MOST)
-			synth.note_loud(p.voices, t.note, loudness(t.volume))
+		if by := f32(t.slide) / 16; later {
+			t.key = min(t.key + by, t.goal) if t.key < t.goal else max(t.key - by, t.goal)
+		}
+	case .Vibrato, .Vibrato_And_Volume, .Tremolo:
+		if effect != .Vibrato_And_Volume && cell.value != 0 {
+			t.swing = cell.value
+		}
+		swing := wave_at(t.turn) * f32(t.swing & 15)
+		if effect == .Tremolo {
+			louder = int(swing * 4)
+		} else {
+			above = swing / 16
+		}
+		t.turn += int(t.swing >> 4) if later else 0
+	case .Extended:
+		#partial switch Extended(cell.value >> 4) {
+		case .Fine_Up:     t.key += f32(low) / 16 if !later else 0
+		case .Fine_Down:   t.key -= f32(low) / 16 if !later else 0
+		case .Volume_Up:   t.volume += low if !later else 0
+		case .Volume_Down: t.volume -= low if !later else 0
+		case .Cut:         t.volume = 0 if p.tick == low else t.volume
+		case .Again:
+			if later && low > 0 && p.tick % low == 0 {
+				note_begin(p, t, 0)
+			}
 		}
 	}
-	t.key = clamp(t.key, 0, KEY_MOST)
-	synth.note_tune(p.voices, t.note, t.key + f32(above))
+	t.key, t.volume = clamp(t.key, 0, KEY_MOST), clamp(t.volume, 0, VOLUME_MOST)
+	synth.note_tune(p.voices, t.note, t.key + above)
+	synth.note_loud(p.voices, t.note, loudness(clamp(t.volume + louder, 0, VOLUME_MOST)))
+}
+
+// Nearly a sine: each half of it is a parabola.
+@(private="file")
+wave_at :: proc "contextless" (turn: int) -> f32 {
+	x := f32(turn % 32)
+	half := x * (32 - x) / 256
+	return half if turn / 32 % 2 == 0 else -half
 }
 
 @(private="file")

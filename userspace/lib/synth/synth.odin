@@ -61,10 +61,11 @@ room_set :: proc "contextless" (s: ^Synth, seconds: f32) {
 
 /*
 Begins a note. `key` is that of a piano, 69 the A of 440 Hz, and may lie between two; `loud` is 0 to 1. The patch and the
-sample stay with the caller and must be there as long as the note sounds. If an instrument is `Solo`, its last note ends.
+sample stay with the caller and must be there as long as the note sounds. If an instrument is `Solo`, its last note ends. `from`: the frame
+of the sample that it begins with.
 */
-note_start :: proc "contextless" (s: ^Synth, patch: ^Patch, key: f32, loud: f32 = 1, sample: ^Sample = nil) -> Note {
-	from := clamp(key, 0, 127)
+note_start :: proc "contextless" (s: ^Synth, patch: ^Patch, key: f32, loud: f32 = 1, sample: ^Sample = nil, from := 0) -> Note {
+	slid := clamp(key, 0, 127)
 	latest: ^Voice
 	sounding := 0
 	for &v in s.voices {
@@ -77,7 +78,7 @@ note_start :: proc "contextless" (s: ^Synth, patch: ^Patch, key: f32, loud: f32 
 		}
 	}
 	if latest != nil && patch.values[.Glide] > 0 {
-		from = latest.slid
+		slid = latest.slid
 	}
 	if patch.values[.Solo] != 0 {
 		for &v in s.voices {
@@ -107,9 +108,10 @@ note_start :: proc "contextless" (s: ^Synth, patch: ^Patch, key: f32, loud: f32 
 		patch  = patch,
 		sample = sample if sample != nil && len(sample.frames) > 0 else nil,
 		key    = clamp(key, 0, 127),
-		slid   = from,
+		slid   = slid,
 		fallen = 1 if patch.values[.Drop] != 0 else 0,
 		loud   = clamp(loud, 0, 1) * LOUD,
+		sample_at = u64(max(from, 0)) << 32,
 		level  = {stage = .Attack},
 		tone   = {stage = .Attack},
 		noise  = u32(s.last) * 0x9E3779B9 | 1,

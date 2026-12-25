@@ -41,11 +41,27 @@ Effect :: enum u8 {
 	Arpeggio     = 0x0, // two more notes, so many half tones above it, each a third of the time
 	Slide_Up     = 0x1, // sixteenths of a half tone in each tick but the first
 	Slide_Down   = 0x2,
-	Slide_To     = 0x3, // the same, to the note beside it, which does not begin anew
+	Slide_To     = 0x3, // the same, to the note beside it, which does not begin anew. 0: as fast as the last time, also for the next two
+	Vibrato      = 0x4, // 64ths of a turn in each tick, and how far, in sixteenths of a half tone
+	Slide_To_And_Volume = 0x5, // as fast as the last time, with a volume slide
+	Vibrato_And_Volume  = 0x6,
+	Tremolo      = 0x7, // the same as vibrato for the volume, up to 60
+	Offset       = 0x9, // the recording begins so many times 256 frames later
 	Volume_Slide = 0xA, // up by the first digit in each tick but the first, or down by the second one
 	Order_Jump   = 0xB, // goes on there in the order, from 0
 	Break        = 0xD, // goes on with the next pattern, in that row
+	Extended     = 0xE, // the first digit says which, see `Extended`
 	Speed        = 0xF, // ticks in a row up to 31, and above that the tempo
+}
+
+Extended :: enum u8 {
+	Fine_Up     = 0x1, // slides, only in the first tick
+	Fine_Down   = 0x2,
+	Again       = 0x9, // the note begins again after each so many ticks
+	Volume_Up   = 0xA, // only in the first tick
+	Volume_Down = 0xB,
+	Cut         = 0xC, // silent from that tick on
+	Delay       = 0xD, // all of the note begins in that tick
 }
 
 Pattern :: [ROWS][TRACKS]Cell
