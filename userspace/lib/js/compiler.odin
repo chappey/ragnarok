@@ -1707,6 +1707,8 @@ expression :: proc "contextless" (u: ^Unit, n: ^Node, name := UNDEFINED) {
 			return
 		}
 		emit_effect(u, .Template, count, 1 - count)
+	case .Template_Object:
+		emit(u, .Constant, constant(u, template_object(u, n)))
 	case .Regexp:
 		emit(u, .Regexp, constant(u, n.value))
 		word(u, constant(u, n.b.value))
@@ -2013,6 +2015,25 @@ short_emit :: proc "contextless" (u: ^Unit, count: int, short: ^int) {
 	jump(u, .Jump, short)
 	grow(u, count)
 	land(u, go_on)
+}
+
+// The strings of a tagged template. It is made only once, so a function can keep what it made of it.
+// https://262.ecma-international.org/11.0/#sec-gettemplateobject
+@(private="file")
+template_object :: proc "contextless" (u: ^Unit, n: ^Node) -> Value {
+	vm := u.c.vm
+	cooked, raw := array_new(vm), array_new(vm)
+	ok := cooked != nil && raw != nil
+	for part := n.a; part != nil && ok; part = part.next {
+		ok = array_push(vm, cooked, part.value) && array_push(vm, raw, part.a.value)
+	}
+	if !ok || entry_add(vm, cooked, vm.names[.Raw], object_value(raw), {}) == nil {
+		fail(u, "")
+		return UNDEFINED
+	}
+	cooked.flags += {.Closed, .Frozen}
+	raw.flags += {.Closed, .Frozen}
+	return object_value(cooked)
 }
 
 // The arguments, behind a function and its `this`, and the call. With `...` in them they go into an array first.

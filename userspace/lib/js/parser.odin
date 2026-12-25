@@ -4,7 +4,7 @@ package js
 From tokens to a tree: ES2020, 12 to 15. A pattern looks like a literal until what follows is `=` or `=>`, so it is read
 as one and then turned into a pattern, which the specification calls a cover grammar.
 
-Left out, with a SyntaxError that says so: modules, `with`, and tagged templates.
+Left out, with a SyntaxError that says so: modules, and `with`.
 */
 
 Node_Kind :: enum u8 {
@@ -12,6 +12,7 @@ Node_Kind :: enum u8 {
 	// Expressions
 	Number, String, // value
 	Template, // a: strings and expressions in turn
+	Template_Object, // a: String, or undefined, each with an `a` that is the String as it was written
 	Regexp, // value: the pattern, b: its flags as a String
 	Name, // value
 	This, Null, True, False, New_Target,
@@ -1593,8 +1594,11 @@ postfix_parse :: proc "contextless" (p: ^Parser, first: ^Node) -> ^Node {
 			next(p)
 			link = member_parse(p)
 		case .Template:
-			lexer_fail(p, "Tagged templates are not supported")
-			break loop
+			if optional {
+				lexer_fail(p, "Invalid tagged template on optional chain")
+				break loop
+			}
+			link = tagged_parse(p)
 		case:
 			if !is_optional {
 				break loop
@@ -1674,6 +1678,7 @@ new_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 			next(p)
 			link = member_parse(p)
 		case .Open_Bracket: link = index_parse(p)
+		case .Template:     link = tagged_parse(p)
 		case .Optional_Dot:
 			lexer_fail(p, "Invalid optional chain from new expression")
 			break loop
@@ -1742,7 +1747,9 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	case .True:  node.kind = .True
 	case .False: node.kind = .False
 	case .Template:
-		return template_parse(p)
+		node.kind = .Template
+		node.a, _ = template_parse(p, false)
+		return node
 	case .Divide, .Divide_Assign:
 		regexp_read(p)
 		node.kind = .Regexp
@@ -1926,28 +1933,43 @@ group_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	return node
 }
 
+// A call of what is in front, with the strings as an object and all that is between them
+// https://262.ecma-international.org/11.0/#sec-tagged-templates
 @(private="file")
-template_parse :: proc "contextless" (p: ^Parser) -> ^Node {
-	node := node_new(p, .Template)
-	parts: List
+tagged_parse :: proc "contextless" (p: ^Parser) -> ^Node {
+	call := node_new(p, .Call)
+	call.b = node_new(p, .Template_Object)
+	call.b.a, call.b.next = template_parse(p, true)
+	return call
+}
+
+// All parts in turn, or the strings by themselves
+@(private="file")
+template_parse :: proc "contextless" (p: ^Parser, tagged: bool) -> (first, values: ^Node) {
+	parts, between: List
 	no_in := p.no_in
 	p.no_in = false
 	for !p.failed {
 		part := node_new(p, .String)
 		part.value = p.value
 		list_add(&parts, part)
+		if tagged {
+			part.a = node_new(p, .String)
+			part.a.value = template_raw(p)
+		} else if p.value == UNDEFINED {
+			lexer_fail(p, "Invalid escape sequence in template")
+		}
 		if p.last {
 			break
 		}
 		next(p)
-		list_add(&parts, expression_parse(p))
+		list_add(&between if tagged else &parts, expression_parse(p))
 		if p.token != .Close_Brace {
 			unexpected(p)
 		}
 		template_read(p)
 	}
 	p.no_in = no_in
-	node.a = parts.first
 	next(p)
-	return node
+	return parts.first, between.first
 }

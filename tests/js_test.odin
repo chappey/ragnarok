@@ -475,6 +475,18 @@ js_function_source :: proc(t: ^testing.T) { // 19.2.3.5
 }
 
 @(test)
+js_tagged_templates :: proc(t: ^testing.T) { // 12.3.11
+	is(t, "((s, ...v) => JSON.stringify([s, s.raw, v]))`a\\n${1}b\r\n${2}`", `[["a\n","b\n",""],["a\\n","b\n",""],[1,2]]`)
+	is(t, "var o = {x: 2, f(s) { return this.x + s[0] }}; [o.f`a`, o['f']`b`, (0, o.f).call({x: 3}, ['c']), (() => s => s[0])```d`].join()", "2a,2b,3c,d")
+	is(t, "function f(s) { return s } var g = () => f`a${1}`; [g() === g(), f`a` === f`a`, Object.isFrozen(g()), Object.isFrozen(g().raw), 'raw' in Object.keys(g())].join()", "true,false,true,true,false")
+	is(t, "((s) => s[0] + s.raw[0] + s[1])`\\u{zz \\xg \\08 \\u${1}\\u0041`", "undefined\\u{zz \\xg \\08 \\uA")
+	is(t, "function F() { this.a = 1 } var tag = () => F; new tag`x`().a + (s => s.raw[0])`\\n`", "1\\n")
+	throws(t, "`\\u{zz`", "SyntaxError")
+	throws(t, "a?.b`c`", "SyntaxError")
+	throws(t, "'use strict'; (s => { s[0] = 1 })`a`", "TypeError")
+}
+
+@(test)
 js_this :: proc(t: ^testing.T) {
 	is(t, "(function () { return this === globalThis })()", "true")
 	is(t, "(function () { 'use strict'; return typeof this })()", "undefined")

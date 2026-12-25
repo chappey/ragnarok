@@ -64,6 +64,7 @@ Lexer :: struct {
 	escaped: bool, // the name was written with an escape, or the string with an old octal one
 	last:    bool, // the part of a template is its last
 	value:   Value, // of a Name the atom, of a Private_Name too, with the #, of a String or Template the text, of a Number the number
+	raw:     string, // of a Template: how it is written. Its value is undefined if it has an escape that is none.
 	flags:   string, // of a Regexp. Its value is the pattern.
 	failed:  bool,
 	why:     string,
@@ -477,6 +478,12 @@ escape_read :: proc "contextless" (l: ^Lexer, b: ^Builder, in_template: bool) ->
 			l.at += 1
 		}
 		put_unit(b, number)
+	case '8', '9':
+		if in_template {
+			return false
+		}
+		l.escaped = true
+		put_unit(b, u16(c))
 	case:
 		l.at -= 1
 		if l.at >= len(l.source) {
@@ -499,6 +506,7 @@ template_read :: proc "contextless" (l: ^Lexer) {
 		return
 	}
 	l.token = .Template
+	start, has_mistake := l.at, false
 	b := builder(l.vm)
 	for {
 		if l.at >= len(l.source) {
@@ -517,9 +525,10 @@ template_read :: proc "contextless" (l: ^Lexer) {
 			l.last = false
 			l.at += 1
 		case '\\':
-			if !escape_read(l, &b, true) {
-				lexer_fail(l, "Invalid escape sequence in template")
-				return
+			// What is wrong with it matters only if there is no function to read it.
+			if escape := l.at; !escape_read(l, &b, true) {
+				has_mistake = true
+				l.at = escape + 2
 			}
 			continue
 		case '\r': // the end of a line is always one \n
@@ -537,6 +546,7 @@ template_read :: proc "contextless" (l: ^Lexer) {
 			l.at = len(l.source) - len(rest)
 			continue
 		}
+		l.raw = l.source[start:l.at - (0 if l.last else 1)]
 		l.at += 1
 		break
 	}
@@ -544,7 +554,29 @@ template_read :: proc "contextless" (l: ^Lexer) {
 	if !ok {
 		lexer_fail(l, "")
 	}
-	l.value = s
+	l.value = UNDEFINED if has_mistake else s
+}
+
+// How a part of a template is written, but with one \n for the end of each line
+// https://262.ecma-international.org/11.0/#sec-static-semantics-tv-and-trv
+@(private)
+template_raw :: proc "contextless" (l: ^Lexer) -> Value {
+	b := builder(l.vm)
+	for rest := l.raw; len(rest) > 0; {
+		r := rune_next(&rest)
+		if r == '\r' {
+			if len(rest) > 0 && rest[0] == '\n' {
+				continue
+			}
+			r = '\n'
+		}
+		put_rune(&b, r)
+	}
+	s, ok := builder_done(&b)
+	if !ok {
+		lexer_fail(l, "")
+	}
+	return s
 }
 
 // The token was / or /=, and is a regular expression
