@@ -873,6 +873,15 @@ apps := [?]App {
 		overlay  = true, // it needs what only the window manager can ask for
 	},
 	{
+		name     = "synth",
+		about    = "play on the keyboard, make sounds and loops",
+		category = .Media,
+		args     = {{"path", .Path, .Optional, false}},
+		grants   = {.Audio},
+		alone    = true,
+		direct   = true,
+	},
+	{
 		name     = "scene",
 		about    = "show 3D models and scenes of its own",
 		category = .Media,

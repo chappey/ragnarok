@@ -264,6 +264,14 @@ g_tips := [?]Tips {
 		3 = {"s", "the best games"},
 		4 = {"p", "pause"},
 	}},
+	{"synth", {
+		0 = {"z to m, q to ]", "the white keys of a piano, with the black ones above"},
+		1 = {"Space", "record a loop, and let it repeat"},
+		2 = {"Up, Down", "another sound"},
+		3 = {"Tab, Enter", "chords, and one note after the other"},
+		4 = {"Shift", "let the notes sound on"},
+		5 = {"Ctrl+E", "the loops as a WAV file"},
+	}},
 	{"chess", {
 		0 = {"Enter", "pick a piece, and put it down"},
 		1 = {"d", "Casual, Club or Hard"},
