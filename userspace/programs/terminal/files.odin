@@ -89,9 +89,10 @@ save_put :: proc "contextless" (data: []u8) {
 	g_failed |= !save_add(data)
 }
 
-// The end of a line that saves what it printed.
+// The end of a line that saves what it printed. All that it does ends early once nobody wants its result, so then it is
+// not whole either.
 save_finish :: proc "contextless" (name: string, quiet := false) {
-	keep := (!g_failed || (g_errors_out && g_save_error == .None)) && !g_cancelled
+	keep := (!g_failed || (g_errors_out && g_save_error == .None)) && !g_cancelled && !g_result_full
 	if check_status(save_end(keep), name) && keep {
 		if quiet {
 			return

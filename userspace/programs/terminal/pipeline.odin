@@ -132,7 +132,7 @@ save_open :: proc "contextless" (into: string, behind: bool) -> bool {
 		offset += u64(len(data))
 		save_put(data)
 	}
-	if g_failed || g_cancelled { // rather that than half of what was there
+	if g_failed || g_cancelled || g_result_full { // rather that than half of what was there
 		save_end(false)
 		return false
 	}
