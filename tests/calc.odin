@@ -2,6 +2,7 @@ package tests
 
 import "core:fmt"
 import "core:math"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import "lib:calc"
@@ -249,4 +250,309 @@ calc_finds_the_references_in_a_formula :: proc(t: ^testing.T) {
 		found += 1
 	}
 	testing.expect_value(t, found, 7)
+}
+
+// -- Anything --
+
+@(private="file")
+Dialect :: struct {
+	d:      Dice,
+	b:      strings.Builder,
+	mode:   calc.Mode,
+	width:  uint,
+	signed: bool,
+	error:  calc.Error, // the first one that the text comes to
+}
+
+// The number that the lower bits of x are
+@(private="file")
+wrapped :: proc(g: ^Dialect, x: i128) -> i128 {
+	low := x & (1 << g.width - 1)
+	return low - 1 << g.width if g.signed && low >> (g.width - 1) != 0 else low
+}
+
+// Writes an expression, with only the parentheses that it needs, and works it out as the compiler does the same.
+@(private="file")
+expression_write :: proc(g: ^Dialect, depth, least: int) -> (whole: i128, number: f64) {
+	Known :: struct {
+		text:  string,
+		level: int,
+	}
+	@(static, rodata) STANDARD := []Known{{"+", 5}, {"-", 5}, {"*", 6}, {"/", 6}, {"%", 6}}
+	@(static, rodata) PROGRAMMER := []Known{{"+", 5}, {"-", 5}, {"*", 6}, {"/", 6}, {"%", 6}, {"|", 1}, {"^", 2}, {"&", 3}, {"<<", 4}, {">>", 4}}
+	gap :: proc(g: ^Dialect) {
+		strings.write_string(&g.b, " " if roll(&g.d, 3) == 0 else "")
+	}
+	gap(g)
+	defer gap(g)
+	what := roll(&g.d, 8) if depth > 0 else 0
+	switch {
+	case what < 2:
+		if g.mode == .Standard {
+			digits := roll(&g.d, 1000)
+			fmt.sbprintf(&g.b, "%d.%d", digits / 10, digits % 10)
+			return 0, f64(digits) / 10
+		}
+		small := roll(&g.d, 3) > 0
+		bits := u64(roll(&g.d, 12)) if small else u64(roll(&g.d, 1 << 31)) << 32 ~ u64(roll(&g.d, 1 << 31)) << uint(roll(&g.d, 34))
+		formats := []string{"%d", "0x%x", "0b%b", "0o%o", "0X%X"}
+		fmt.sbprintf(&g.b, formats[roll(&g.d, len(formats))], bits)
+		return wrapped(g, i128(bits)), 0
+	case what == 2:
+		sign := roll(&g.d, 3 if g.mode == .Programmer else 2)
+		signs := "-+~"
+		strings.write_byte(&g.b, signs[sign])
+		whole, number = expression_write(g, depth - 1, 7)
+		switch sign {
+		case 0: return wrapped(g, -whole), -number
+		case 2: return wrapped(g, ~whole), 0
+		}
+		return
+	}
+	known := STANDARD if g.mode == .Standard else PROGRAMMER
+	operator := known[roll(&g.d, len(known))]
+	is_open := operator.level < least || roll(&g.d, 6) == 0
+	strings.write_string(&g.b, "(" if is_open else "")
+	defer strings.write_string(&g.b, ")" if is_open else "")
+	a, x := expression_write(g, depth - 1, operator.level)
+	strings.write_string(&g.b, operator.text)
+	b, y := expression_write(g, depth - 1, operator.level + 1)
+	if g.error != .None {
+		return
+	}
+	if g.mode == .Standard {
+		switch operator.text {
+		case "+": number = x + y
+		case "-": number = x - y
+		case "*": number = x * y
+		case "/": number = x / y
+		case "%": number = math.mod(x, y)
+		}
+		g.error = .Zero_Division if y == 0 && operator.level == 6 && operator.text != "*" else .Too_Large if math.is_inf(number) else .None
+		return
+	}
+	switch operator.text {
+	case "+": whole = a + b
+	case "-": whole = a - b
+	case "*": whole = a * b
+	case "|": whole = a | b
+	case "^": whole = a ~ b
+	case "&": whole = a & b
+	case "/", "%":
+		if b == 0 {
+			g.error = .Zero_Division
+			return
+		}
+		whole = a / b if operator.text == "/" else a % b
+	case "<<", ">>":
+		if b < 0 {
+			g.error = .Negative_Shift
+			return
+		}
+		if operator.text == "<<" {
+			whole = a << uint(b) if b < i128(g.width) else 0
+		} else {
+			whole = a >> uint(min(b, 100))
+		}
+	}
+	return wrapped(g, whole), 0
+}
+
+// The same as the numbers of the compiler give, for all operators, widths and signs
+@(test)
+calc_agrees_with_the_compiler :: proc(t: ^testing.T) {
+	g: Dialect
+	g.b = strings.builder_make(context.temp_allocator)
+	for round in 0 ..< #config(CALC_ROUNDS, 6000) {
+		strings.builder_reset(&g.b)
+		g.mode, g.width, g.signed, g.error = .Programmer if round % 3 > 0 else .Standard, uint(8) << uint(roll(&g.d, 4)), roll(&g.d, 2) == 0, .None
+		whole, number := expression_write(&g, 1 + roll(&g.d, 4), 0)
+		text := strings.to_string(g.b)
+		if len(text) > calc.TEXT_MOST {
+			continue
+		}
+		value, error, at := calc.evaluate(text, {mode = g.mode, width = g.width, signed = g.signed})
+		good := error == g.error && at <= len(text)
+		if good && error == .None {
+			good = value.number == number if g.mode == .Standard else value.bits == u64(whole & (1 << g.width - 1))
+		}
+		testing.expectf(t, good, "%q of %d bits, signed %v: %v %v, not %v %v %v", text, g.width, g.signed, error, value, g.error, whole, number)
+		if g.mode == .Programmer && error == .None { // and what is shown is the same again
+			buffer: [calc.FORMAT_BYTES]u8
+			shown := calc.bits_format(&buffer, value.bits, g.width, g.signed, calc.Base(round % len(calc.Base)))
+			again, wrong, _ := calc.evaluate(shown, {mode = g.mode, width = g.width, signed = g.signed})
+			testing.expectf(t, wrong == .None && again.bits == value.bits, "%q is shown as %s", text, shown)
+		}
+	}
+}
+
+// The first 15 digits of any f64 are those that core has, and with them it is read again.
+@(test)
+calc_numbers_keep_their_digits :: proc(t: ^testing.T) {
+	d: Dice
+	buffer: [calc.FORMAT_BYTES]u8
+	for round in 0 ..< #config(CALC_ROUNDS, 6000) {
+		bits := u64(roll(&d, 1 << 31)) << 33 ~ u64(roll(&d, 1 << 31)) << 11 ~ u64(roll(&d, 1 << 11))
+		number := transmute(f64)bits
+		if round % 2 == 0 {
+			number = f64(roll(&d, 1 << 31) - 1 << 30) / f64(1 + roll(&d, 1000))
+		}
+		if math.is_nan(number) || math.is_inf(number) || abs(number) > 1.797693134862314e308 || abs(number) < 1e-300 && number != 0 {
+			continue
+		}
+		shown := calc.number_format(&buffer, number)
+		value, error, _ := calc.evaluate(shown, {})
+		wanted := fmt.tprintf("%.14e", number)
+		again := fmt.tprintf("%.14e", value.number)
+		testing.expectf(t, error == .None && again == wanted, "%v is shown as %s, which is %s and not %s", number, shown, again, wanted)
+		free_all(context.temp_allocator)
+	}
+}
+
+// Ranges of a sheet with numbers, texts and gaps, as a plain loop has them. Also if they are stopped again and again.
+@(test)
+calc_totals_of_any_range :: proc(t: ^testing.T) {
+	d: Dice
+	Stopping_Cells :: struct {
+		using few: Few_Cells,
+		plain:     proc "contextless" (cells: ^calc.Cells, r: calc.Range, walk: ^calc.Walk) -> (value: calc.Value, at: calc.Cell, ok: bool),
+		left:      int, // cells until it stops
+	}
+	f := new(Stopping_Cells, context.temp_allocator)
+	few_cells_make(f, {})
+	f.plain = f.next
+	f.next = proc "contextless" (cells: ^calc.Cells, r: calc.Range, walk: ^calc.Walk) -> (value: calc.Value, at: calc.Cell, ok: bool) {
+		f := (^Stopping_Cells)(cells)
+		f.left -= 1
+		if cells.can_stop && f.left < 0 {
+			cells.stopped = true
+			return
+		}
+		return f.plain(cells, r, walk)
+	}
+	progress := new(calc.Progress, context.temp_allocator)
+	names := []string{"SUM", "COUNT", "COUNTA", "MIN", "MAX", "AVERAGE", "MEDIAN", "STDEV", "COUNTIF", "SUMIF", "MATCH"}
+	for round in 0 ..< #config(CALC_ROUNDS, 6000) / 3 {
+		if round % 40 == 0 {
+			for &row in f.values {
+				for &value in row {
+					switch roll(&d, 5) {
+					case 0:  value = {sheet = {kind = .Blank}}
+					case 1:  value = calc.input_read("a")
+					case 2:  value = calc.boolean_value(roll(&d, 2) == 0)
+					case:    value = {number = f64(roll(&d, 41) - 20) / 4}
+					}
+				}
+			}
+			calc.prefixes_clear(progress)
+		}
+		first := calc.Cell{i32(roll(&d, FEW_COLUMNS)), i32(roll(&d, 2))}
+		last := calc.Cell{min(first.column + i32(roll(&d, 4)), FEW_COLUMNS - 1), i32(2 + roll(&d, FEW_ROWS - 2))}
+		function, limit := names[roll(&d, len(names))], f64(roll(&d, 9) - 4) / 4
+		if function == "MATCH" {
+			last.column = first.column
+		}
+		numbers := make([dynamic]f64, context.temp_allocator)
+		filled, found, place, above := 0, 0, 0, 0.0
+		for row in first.row ..= last.row {
+			for column in first.column ..= last.column {
+				v := f.values[row][column]
+				filled += 0 if v.kind == .Blank else 1
+				if v.kind == .Number {
+					append(&numbers, v.number)
+					found += 1 if v.number > limit else 0
+					above += v.number if v.number > limit else 0
+					place = int(row - first.row) + 1 if place == 0 && v.number == limit else place
+				}
+			}
+		}
+		slice.sort(numbers[:])
+		count := len(numbers)
+		sum := math.sum(numbers[:])
+		wanted, error := 0.0, calc.Error.None
+		switch function {
+		case "SUM":     wanted = sum
+		case "COUNT":   wanted = f64(count)
+		case "COUNTA":  wanted = f64(filled)
+		case "MIN":     wanted = numbers[0] if count > 0 else 0
+		case "MAX":     wanted = numbers[count - 1] if count > 0 else 0
+		case "COUNTIF": wanted = f64(found)
+		case "SUMIF":   wanted = above
+		case "AVERAGE":
+			wanted, error = sum / f64(max(count, 1)), .None if count > 0 else .Zero_Division
+		case "MEDIAN":
+			if count > 0 {
+				wanted = (numbers[(count - 1) / 2] + numbers[count / 2]) / 2
+			}
+			error = .None if count > 0 else .Zero_Division
+		case "STDEV":
+			squares := 0.0
+			for x in numbers {
+				squares += (x - sum / f64(count)) * (x - sum / f64(count))
+			}
+			wanted, error = math.sqrt(squares / f64(max(count - 1, 1))), .None if count > 1 else .Zero_Division
+		case "MATCH":
+			wanted, error = f64(place), .None if place > 0 else .Not_Found
+		}
+		buffer: [calc.REFERENCE_BYTES]u8
+		where_ := calc.range_write(&buffer, {first, last})
+		text := fmt.tprintf("%s(%s)", function, where_)
+		switch function {
+		case "COUNTIF", "SUMIF": text = fmt.tprintf("%s(%s, \">%v\")", function, where_, limit)
+		case "MATCH":            text = fmt.tprintf("MATCH(%v, %s, 0)", limit, where_)
+		}
+		f.progress = progress if round % 4 > 0 else nil
+		calc.progress_clear(progress)
+		value: calc.Value
+		wrong := calc.Error.Stopped
+		for tries := 0; wrong == .Stopped && tries < 5000; tries += 1 {
+			f.used, f.stopped, f.left, progress.at = 0, false, 1 + roll(&d, 30), 0
+			value, wrong, _ = calc.evaluate(text, {cells = f})
+		}
+		testing.expectf(t, wrong == error && (error != .None || abs(value.number - wanted) < 1e-12), "%s is %v %v, not %v %v", text, value.number, wrong, wanted, error)
+	}
+}
+
+// Whatever is typed ends, with a finite number or with an error that has a place.
+@(test)
+calc_reads_anything :: proc(t: ^testing.T) {
+	d: Dice
+	f := new(Few_Cells, context.temp_allocator)
+	few_cells_make(f, {"1|10|apple|2026-01-31|0.1|TRUE", "1e308|1.7e308|-1e308|1e-308|!|", "-1.7e308|x y||14:30|-0.6|0"})
+	f.progress = new(calc.Progress, context.temp_allocator)
+	parts := []string{
+		"1", "0", "2.5", "1e308", "1.7e308", "1e-308", "-1", "9999999999", "A1", "B2", "C2", "A1:F6", "A2:B3", "$B$2", "C:C", "#REF!", "\"a\"", "\"é b\"", "\">0\"", "\"\"", "TRUE",
+		"+", "-", "*", "/", "%", "^", "&", "=", "<>", "<", ">=", "(", ")", ")", ",", ",", ";", " ", "@", "e", "ans", "pi", "0x1f", "~", "<<", "|", "\x00", "\xff",
+	}
+	setups := []calc.Setup{{}, {mode = .Programmer, width = 32, signed = true}, {cells = f}, {cells = f}, {cells = f}}
+	for round in 0 ..< #config(CALC_ROUNDS, 6000) * 3 {
+		b := strings.builder_make(context.temp_allocator)
+		if round % 2 == 0 { // a function with as many arguments as it may want
+			name, _, there := calc.function_name(roll(&d, 60))
+			name = name if there else "MEDIAN"
+			strings.write_string(&b, name)
+			strings.write_string(&b, "(")
+			for i in 0 ..< roll(&d, 5) {
+				strings.write_string(&b, "," if i > 0 else "")
+				strings.write_string(&b, parts[roll(&d, 21)])
+			}
+			strings.write_string(&b, ")")
+		} else {
+			for _ in 0 ..= roll(&d, 12) {
+				strings.write_string(&b, parts[roll(&d, len(parts))])
+			}
+		}
+		text := strings.to_string(b)
+		setup := setups[roll(&d, len(setups))]
+		f.used = 0
+		calc.progress_clear(f.progress)
+		calc.prefixes_clear(f.progress)
+		value, error, at := calc.evaluate(text, setup)
+		testing.expectf(t, at >= 0 && at <= len(text) && !math.is_nan(value.number) && !math.is_inf(value.number), "%q is %v %v at %d", text, value, error, at)
+		if setup.cells != nil && value.kind != .Text {
+			buffer: [calc.FORMAT_BYTES]u8
+			calc.value_text(&buffer, value)
+			calc.number_fit(&buffer, value.number, roll(&d, 20))
+		}
+	}
 }
