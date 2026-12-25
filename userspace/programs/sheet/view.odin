@@ -115,6 +115,8 @@ view_draw :: proc "contextless" () {
 		head_draw(c, head, &key) // last, for what it says about a button
 		if g_mode == .Format {
 			format_draw(c, area)
+		} else if g_mode == .Paper {
+			paper_draw(c, area)
 		}
 	}
 	answer: ui.Answer
@@ -130,8 +132,8 @@ view_draw :: proc "contextless" () {
 			text := loss_text()
 			ui.field_set(&about, ui.phrase_text(&text))
 		}
-		if g_save_waits && g_question != .Loss {
-			question, yes = "The CSV is not saved before all is computed. Go on without it?", "Go on (y)"
+		if (g_save_waits || paper_waits()) && g_question != .Loss {
+			question, yes = "Go on without the PDF?" if paper_waits() else "Go on without the CSV?", "Go on (y)"
 		}
 		answer = ui.dialog(c, question, ui.field_text(&about), yes)
 	}
@@ -218,6 +220,9 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		return
 	case .Format:
 		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter take it  Esc leave it", "Enter take it"), theme.MUTED_HI)
+		return
+	case .Paper:
+		ui.label(c, r, fitting(c, r.w, "Pages for a PDF:  j/k choose  Enter where to save  Esc leave it", "Enter where to save"), theme.MUTED_HI)
 		return
 	case .Parts:
 		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter open  h other files  q quit" if g_folder != nil else "", "Enter open  q quit"), theme.MUTED_HI)
@@ -345,8 +350,8 @@ progress_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		ui.phrase_add(&text, "Stopped" if g_stopped else "Looking for what has to be computed")
 	}
 	ui.label_next(c, &r, ui.phrase_text(&text), theme.WARN if g_stopped else theme.FG)
-	if g_save_waits {
-		ui.label_next(c, &r, ", then the CSV is saved", theme.FG)
+	if g_save_waits || paper_waits() {
+		ui.label_next(c, &r, ", then the PDF is saved" if paper_waits() else ", then the CSV is saved", theme.FG)
 	}
 	ui.label(c, r, "  F9 goes on" if g_stopped else "  Esc stops it", theme.MUTED_HI)
 }
@@ -398,6 +403,7 @@ head_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, key: ^keys.Key) {
 		{"Open", "A file from anywhere, Ctrl+Shift+O", keys.CONTROL | keys.SHIFT | 'o', 5},
 		{"Save", "Ctrl+S", keys.CONTROL | 's', 1},
 		{"Save as", "Anywhere, and by another name, Ctrl+Shift+S", keys.CONTROL | keys.SHIFT | 's', 6},
+		{"PDF", "Pages to print or to give away, Ctrl+P", keys.CONTROL | 'p', 5},
 		{"Sum", "The sum of what is above, Alt+=", keys.ALT | '=', 3},
 		{"Format", "How numbers look, Ctrl+1", keys.CONTROL | '1', 2},
 		{"Sort", "Rows by this column, Alt+A. From the last: Alt+Z", keys.ALT | 'a', 5},
@@ -677,7 +683,7 @@ grid_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		g_cells = {}
 		return
 	}
-	if c.wheel != 0 && draw.contains(g_cells, c.pointer) && g_mode != .Format {
+	if c.wheel != 0 && draw.contains(g_cells, c.pointer) && g_mode != .Format && g_mode != .Paper {
 		if app.shift_held() {
 			g_first.column -= i32(clamp(c.wheel, -20, 20))
 		} else {

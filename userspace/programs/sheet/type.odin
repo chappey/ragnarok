@@ -200,7 +200,7 @@ type_key :: proc "contextless" (key: keys.Key) {
 		} else if type_end() {
 			cursor_move(-1 if shift else 1, 0)
 		}
-	case keys.CONTROL | 's':
+	case keys.CONTROL | 's', keys.CONTROL | 'p':
 		if type_end() {
 			grid_key(key)
 		}

@@ -247,6 +247,7 @@ file_load :: proc "contextless" (files: ^ipc.Files, name: string, is_single: boo
 	if g_files != &g_chosen.files {
 		chosen_drop()
 	}
+	paper_forget()
 	g_next_minute_us, g_save_waits = 0, false
 	compute_wanted()
 	return ""
@@ -430,11 +431,16 @@ loss_text :: proc "contextless" () -> (text: ui.Phrase) {
 }
 
 is_unsaved :: proc "contextless" () -> bool {
-	return g_save_waits || sheet.is_modified(&g_sheet)
+	return g_save_waits || paper_waits() || sheet.is_modified(&g_sheet)
 }
 
 // Does not save what was to be saved once all is computed.
 save_forget :: proc "contextless" () {
+	paper_forget()
+	csv_forget()
+}
+
+csv_forget :: proc "contextless" () {
 	if g_save_waits {
 		g_save_waits = false
 		name_restore()
@@ -443,7 +449,7 @@ save_forget :: proc "contextless" () {
 
 // Asks where to save. If a CSV would lose something, it offers the ending that keeps everything.
 save_ask :: proc "contextless" () {
-	save_forget()
+	csv_forget()
 	name := g_name
 	text := ui.field_text(&name)
 	if loss := sheet.csv_loss(&g_sheet); is_csv_name(text) && (loss.formulas > 0 || loss.formats || loss.chart) {
@@ -451,6 +457,7 @@ save_ask :: proc "contextless" () {
 		ui.field_put(&name, ".sheet")
 	}
 	app.choose_save(ui.field_text(&name), ENDINGS_SAVED)
+	g_paper_asked = false
 }
 
 // Saves the sheet as the file that the user has chosen, which it is from then on.

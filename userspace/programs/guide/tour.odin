@@ -120,7 +120,7 @@ g_tips := [?]Tips {
 	{"sheet", {
 		0 = {"=", "a formula. Arrows or clicks name cells"},
 		1 = {"F2, F4", "change a cell, or put $ into a name"},
-		2 = {"Alt+=", "the sum of what is above"},
+		2 = {"Ctrl+P", "pages as a PDF, to print or to send"},
 		3 = {"Ctrl+D, R", "fill down, or to the right"},
 		4 = {"Alt+A, Z", "sort by this column, or from the last"},
 		5 = {"Alt+C", "a chart: bars, then lines, then none"},

@@ -103,6 +103,23 @@ key control+s
 shows Saved ravens.csv
 run cat 1:/ravens.csv
 says 7,
+# Its pages, for others
+key control+p
+wait still
+shows A4 across
+key j
+key enter
+wait window files
+wait still
+key control+u
+type feast.pdf
+key enter
+wait gone files
+shows Saved feast.pdf, 1 page
+run pdf text 1:/feast.pdf
+says 7
+run pdf info 1:/feast.pdf
+says ravens.csv
 key control+o
 wait still
 shows yule_feast.sheet

@@ -69,6 +69,8 @@ event_take :: proc "contextless" (e: ipc.Event) -> bool {
 			if file, ok := app.chosen_take(); ok {
 				if g_question != .None || is_listing() || g_mode == .Type && !type_end() {
 					ipc.files_leave(&file.files)
+				} else if g_paper_asked {
+					paper_chosen(file)
 				} else {
 					save_chosen(file)
 				}
@@ -83,8 +85,8 @@ event_take :: proc "contextless" (e: ipc.Event) -> bool {
 		return true
 	case .Button:
 		g_pointer = {int(e.x), int(e.y)}
-		if e.code != 1 || g_question != .None || is_listing() || g_mode == .Format || g_mode == .Report {
-			if g_mode == .Format && e.code == 1 && e.down && g_question == .None {
+		if e.code != 1 || g_question != .None || is_listing() || g_mode == .Format || g_mode == .Paper || g_mode == .Report {
+			if (g_mode == .Format || g_mode == .Paper) && e.code == 1 && e.down && g_question == .None {
 				return true // for the list
 			}
 			g_drag, g_drag_next_us = .None, 0

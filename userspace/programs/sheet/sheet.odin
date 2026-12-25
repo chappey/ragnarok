@@ -1,7 +1,7 @@
 /*
 A spreadsheet. lib:sheet has the cells, what they come to and their files; here is what the user does with them. type.odin
 has the cell that is being typed, copy.odin the clipboard, files.odin the list, opening and saving, view.odin the window
-and chart.odin the chart. Services 80
+paper.odin saving as a PDF, and chart.odin the chart. Services 80
 */
 package sheet
 
@@ -20,6 +20,7 @@ Mode :: enum u8 {
 	Find,
 	Go, // typing the name of a cell
 	Format, // choosing one
+	Paper, // the same, for a PDF
 	Parts, // choosing a sheet of a workbook
 	Report, // what did not come along from there
 }
@@ -206,6 +207,9 @@ compute_some :: proc "contextless" () -> bool {
 	if g_next_minute_us == 0 && sheet.uses_now(&g_sheet) {
 		g_next_minute_us = ipc.now_us() + MINUTE_US
 	}
+	if paper_waits() {
+		paper_save()
+	}
 	if g_save_waits {
 		g_save_waits = false
 		save()
@@ -218,9 +222,9 @@ compute_some :: proc "contextless" () -> bool {
 
 compute_stop :: proc "contextless" () {
 	g_computes, g_stopped = false, true
-	if g_save_waits {
+	if g_save_waits || paper_waits() {
+		note_set(true, "Not saved, as a ", "PDF" if paper_waits() else "CSV", " needs all results. F9 goes on with them")
 		save_forget()
-		note_set(true, "Not saved, as a CSV needs all results. F9 goes on with them")
 	}
 }
 
@@ -737,6 +741,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case .Grid:   grid_key(key)
 	case .Type:   type_key(key)
 	case .Format: format_key(key)
+	case .Paper:  paper_key(key)
 	case .Parts:  parts_key(key)
 	case .Report: report_key(key)
 	case .Find, .Go:
@@ -851,6 +856,7 @@ grid_key :: proc "contextless" (key: keys.Key) {
 	case keys.CONTROL | 'n':       ask(.New)
 	case keys.CONTROL | 'q', keys.CONTROL | 'w': ask(.Quit)
 	case keys.CONTROL | '1':       format_begin()
+	case keys.CONTROL | 'p':       paper_begin()
 	case keys.ALT | '.':           places_change(1)
 	case keys.ALT | ',':           places_change(-1)
 	case keys.ALT | '=':           sum_type()

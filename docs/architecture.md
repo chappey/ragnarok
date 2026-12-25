@@ -130,7 +130,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `browse` | Web browser without scripts, with tabs, forms, bookmarks and downloads | HTML Living Standard, CSS, RFC 9110, RFC 6265 |
 | `read` | Reader for PDF, Markdown, text, EPUB books, and office files, which follows changes of its file | ISO 32000-1, CommonMark 0.31.2, EPUB 3.3, XML 1.0, ECMA-376 |
 | `paint` | Painting program with layers for PNG and JPEG pictures | PNG, JPEG |
-| `sheet` | Spreadsheet with formulas and charts, for CSV and a format of its own | RFC 4180 (CSV) |
+| `sheet` | Spreadsheet with formulas and charts, for CSV and a format of its own, and saved as a PDF | RFC 4180 (CSV) |
 | `wallpaper`, `screenshot` | Isolated wallpaper renderer and screen capture writer | |
 | `bridge` | Host-to-guest JSON-RPC driver over virtio console, or over TCP for whoever has the key; this machine's part in a mesh | RFC 8259, 7748, 8439, 5869 |
 | `update` | Puts a signed system in place of the running one | Microsoft FAT |
@@ -162,7 +162,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `splash` | System information next to a logo | |
 | `lib:walk` | Recursive directory traversal | |
 | `lib:calc` | Expression evaluation and number formatting; with cells, the formulas of a spreadsheet | |
-| `lib:sheet` | Sheets of cells: what depends on what, changes that can be undone, and their files | RFC 4180 |
+| `lib:sheet` | Sheets of cells: what depends on what, changes that can be undone, their files, and their pages on paper | RFC 4180 |
 | `lib:opener` | File type associations and launching | |
 | `lib:pattern` | Linear-time regular expressions | POSIX.1-2024 ERE |
 | `lib:crypto` | Hashes, AEAD ciphers, X25519/ECDSA/RSA, ML-KEM-768, X.509, LMS | FIPS / RFCs |

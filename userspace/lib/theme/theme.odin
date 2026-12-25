@@ -19,7 +19,8 @@ Palette :: struct {
 	code_keyword, code_string, code_number, code_name, code_constant, code_directive: u32,
 }
 
-@(private, rodata)
+// Pages for paper take theirs from .Light, whatever the screen has.
+@(rodata)
 palettes := [Name]Palette {
 	.Dark = {
 		bg = 0x161920, hover = 0x282D38, surface = 0x20242C, border = 0x313744, border_hi = 0x4A5366, selected = 0x2A4166,
