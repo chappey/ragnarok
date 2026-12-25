@@ -32,17 +32,25 @@ run grep -c "=SUM" 1:/sheets/sheet-1.sheet
 says 20000
 run head -n 2 1:/sheets/sheet-1.sheet
 says A1 41
-key f12
-key control+u
-type sheet-1.csv
-key enter
-key y
-wait window sheet-1.csv [+]
-key super+c
-wait window sheet-1.csv [+]
-key n
-key escape
-wait gone sheet-1.csv
-wait window sheet-1.sheet
 key super+c
 wait gone sheet-1
+# What is called a CSV and is a sheet keeps its formulas until it is saved.
+run cp 1:/sheets/sheet-1.sheet 1:/sheets/sheet-2.csv
+open sheet 1:/sheets/sheet-2.csv
+wait window sheet-2.csv
+type 42
+key enter
+key control+s
+shows would be lost
+key y
+wait window sheet-2.csv [+]
+key super+c
+wait window sheet-2.csv [+]
+key n
+key escape
+shows Not saved, as a CSV needs all results
+run head -n 2 1:/sheets/sheet-2.csv
+says A1 41
+key super+c
+key y
+wait gone sheet-2

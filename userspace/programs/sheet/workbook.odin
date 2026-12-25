@@ -69,7 +69,7 @@ workbook_load :: proc "contextless" (files: ^ipc.Files, name: ui.Field, is_singl
 			g_parts.picked += 1
 		}
 		g_mode = .Parts
-		g_computes, g_save_waits = false, false
+		g_computes = false
 		return ""
 	}
 	now_set()
@@ -90,7 +90,7 @@ workbook_load :: proc "contextless" (files: ^ipc.Files, name: ui.Field, is_singl
 	}
 	office.workbook_close(m) // the results in it stay
 	g_csv = {separator = ',', crlf = true}
-	g_kept, g_overwrites, g_loss_told = false, false, false
+	g_overwrites, g_loss_told = false, false
 	g_fitted = {}
 	for column in 0 ..< g_sheet.column_end {
 		if g_sheet.widths[column] == 0 {
@@ -99,9 +99,9 @@ workbook_load :: proc "contextless" (files: ^ipc.Files, name: ui.Field, is_singl
 		}
 	}
 	view_reset()
-	name_find(ui.field_text(&name), plain = true)
-	g_files, g_single = g_folder, false
-	g_next_minute_us, g_save_waits, g_before.is_set = 0, false, false
+	copy_begin(ui.field_text(&name), is_single)
+	chosen_drop()
+	g_next_minute_us, g_save_waits = 0, false
 	g_compares = true
 	report_make()
 	if g_report.count > 0 {
@@ -168,7 +168,8 @@ parts_key :: proc "contextless" (key: keys.Key) {
 		if why != "" {
 			note_set(true, why)
 		}
-	case 'h', keys.LEFT, keys.CONTROL | 'o':
+	case 'O', keys.CONTROL | 'o': open_ask()
+	case 'h', keys.LEFT:
 		if g_folder != nil {
 			list_show()
 		}

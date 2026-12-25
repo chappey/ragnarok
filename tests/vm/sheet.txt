@@ -1,4 +1,4 @@
-# A sheet is typed, computed, saved, read again after a restart, and saved as CSV only after a question.
+# A sheet is typed, computed, saved, read again after a restart, and saved elsewhere as CSV only after a question.
 wait window terminal
 key super+r
 wait window launcher
@@ -26,17 +26,32 @@ shows Saved sheet-1.sheet
 run cat 1:/sheets/sheet-1.sheet
 says B3 =SUM(B1:B2)
 key f12
+wait window files
 wait still
 key control+u
-type sheet-1.csv
+type ravens.csv
 key enter
+wait gone files
+wait still
+key n
+wait window sheet-1.sheet
+shows Not saved
+key f12
+wait window files
+wait still
+key control+u
+type ravens.csv
+key enter
+wait gone files
 wait still
 key y
-wait window sheet-1.csv
-shows Saved sheet-1.csv
-run cat 1:/sheets/sheet-1.csv
+wait window ravens.csv
+shows Saved ravens.csv
+run cat 1:/ravens.csv
 says wolves,3
 says ,5
+key super+c
+wait gone ravens.csv
 restart
 run cat 1:/sheets/sheet-1.sheet
 says A1 ravens
@@ -67,3 +82,27 @@ says C13 =SUM(C2:C11)
 says D2 4.5
 run ls 1:/sheets
 says yule_market.xlsx
+# One from elsewhere is opened by the user's choice, and changed there. Escape changes nothing.
+key control+shift+o
+wait window files
+wait still
+key escape
+wait gone files
+wait window yule_market.sheet
+key control+shift+o
+wait window files
+wait still
+key end
+key enter
+wait gone files
+wait window ravens.csv
+wait still
+type 7
+key enter
+key control+s
+shows Saved ravens.csv
+run cat 1:/ravens.csv
+says 7,
+key control+o
+wait still
+shows yule_feast.sheet

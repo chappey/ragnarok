@@ -122,7 +122,7 @@ view_draw :: proc "contextless" () {
 		#partial switch g_question {
 		case .Leave: question = "Go to the list and lose the changes?"
 		case .New:   question = "Begin a new sheet and lose the changes?"
-		case .Take:  question = "Open what was dropped and lose the changes?"
+		case .Take:  question = "Open the other file and lose the changes?"
 		case .Loss:
 			question, yes = "A CSV only has the values. Save it all the same?", "Save it (y)"
 			text := loss_text()
@@ -200,9 +200,7 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	case .Go:
 		ui.text_input(c, r, "Go to: ", &g_input)
 		return
-	case .Save_As:
-		ui.text_input(c, r, "Save as: ", &g_input)
-		return
+
 	}
 	if g_note.count > 0 {
 		ui.label_next(c, &r, ui.phrase_text(&g_note), theme.ERR if g_note_bad else theme.FG)
@@ -214,7 +212,7 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	}
 	#partial switch g_mode {
 	case .List:
-		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter open  n new  q quit", "Enter open  q quit"), theme.MUTED_HI)
+		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter open  n new  O open from elsewhere  q quit", "j/k choose  Enter open  n new  q quit", "Enter open  q quit"), theme.MUTED_HI)
 		return
 	case .Format:
 		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter take it  Esc leave it", "Enter take it"), theme.MUTED_HI)
@@ -395,7 +393,9 @@ head_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, key: ^keys.Key) {
 	r := r
 	buttons := [?]Button {
 		{"Sheets", "The list of sheets, Ctrl+O", keys.CONTROL | 'o', 4},
-		{"Save", "Ctrl+S, and Ctrl+Shift+S as another", keys.CONTROL | 's', 1},
+		{"Open", "A file from anywhere, Ctrl+Shift+O", keys.CONTROL | keys.SHIFT | 'o', 5},
+		{"Save", "Ctrl+S", keys.CONTROL | 's', 1},
+		{"Save as", "Anywhere, and by another name, Ctrl+Shift+S", keys.CONTROL | keys.SHIFT | 's', 6},
 		{"Sum", "The sum of what is above, Alt+=", keys.ALT | '=', 3},
 		{"Format", "How numbers look, Ctrl+1", keys.CONTROL | '1', 2},
 		{"Sort", "Rows by this column, Alt+A. From the last: Alt+Z", keys.ALT | 'a', 5},

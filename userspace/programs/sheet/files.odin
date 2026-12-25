@@ -11,9 +11,12 @@ import "lib:sheet"
 import "lib:ui"
 
 /*
-Files: one that was given by itself, and the folder for sheets, where new ones go. The list and the line for a name are all
-that chooses files here, so that something better can take their place: they end in file_load and save_to.
+Files: one that was given by itself, the folder for sheets, where new ones go, and any that the user chooses. All of them
+end in file_load and save_to.
 */
+
+ENDINGS_READ  :: ".sheet .csv .tsv .xlsx .xlsm .xltx .xltm .txt"
+ENDINGS_SAVED :: ".sheet .csv .tsv"
 
 FILE_MOST     :: 32 << 20 // our choice, as the others. More does not fit beside the cells
 TEXT_LONG     :: 2 << 20 // from here on the window says that it reads
@@ -27,9 +30,10 @@ Entry :: struct {
 	at, count: u32, // of its name in g_names
 }
 
-g_folder: ^ipc.Files // nil: there is nowhere for new sheets
-g_files: ^ipc.Files // where the sheet is: that folder, or the file itself
-g_single: bool // the latter
+g_folder: ^ipc.Files // nil: there is none for new sheets
+g_files: ^ipc.Files // where the sheet is: that folder, or the file itself. nil: nowhere before the user has chosen
+g_single: bool // the file itself
+g_chosen: app.Folder // the last one that the user has chosen
 g_name: ui.Field
 g_kept: bool // the file is there and is this sheet, so saving replaces it
 g_stamp: struct {
@@ -40,12 +44,14 @@ g_overwrites: bool // the user was told that somebody else has changed the file
 g_csv := sheet.Csv{separator = ',', crlf = true}
 g_loss_told: bool // the user knows what this CSV does not keep
 g_save_waits: bool // a CSV is saved once all is computed
-g_before: struct { // what the last five were before Save as
+g_before: struct { // what the file was before the user chose another to save in
 	is_set:       bool,
 	name:         ui.Field,
 	files:        ^ipc.Files,
 	single, kept: bool,
 	told:         bool,
+	csv:          sheet.Csv,
+	chosen:       app.Folder,
 }
 g_fitted: [calc.COLUMNS_MOST]u8 // the widths of columns that the user has not set. 0 is the usual one
 g_names: [NAMES_BYTES]u8
@@ -84,24 +90,30 @@ files_open :: proc "contextless" () -> string {
 		}
 		return ""
 	}
-	path := string(single.root[:single.root_count])
-	start := len(path)
-	for start > 0 && path[start - 1] != '/' {
-		start -= 1
-	}
+	name := name_of(single)
 	if error == .Not_Found { // a new one of that name
-		if !is_sheet_name(path) {
+		if !is_sheet_name(name) {
 			return "The name of a new sheet has to end with .sheet or .csv"
 		}
 		sheet_new()
 		g_files, g_single = &single.files, true
-		ui.field_set(&g_name, path[start:])
+		ui.field_set(&g_name, name)
 		return ""
 	}
 	if error != .None {
 		return ipc.fs_error_text(error)
 	}
-	return file_load(&single.files, path[start:], is_single = true)
+	return file_load(&single.files, name, is_single = true)
+}
+
+// Of a file that was given by itself
+name_of :: proc "contextless" (given: ^app.Folder) -> string {
+	path := string(given.root[:given.root_count])
+	start := len(path)
+	for start > 0 && path[start - 1] != '/' {
+		start -= 1
+	}
+	return path[start:]
 }
 
 // What was let go over the window
@@ -109,15 +121,45 @@ dropped_open :: proc "contextless" () {
 	if app.g_dropped_count == 0 {
 		return
 	}
+	save_forget()
+	chosen_drop()
 	app.dropped_take(keep_last = g_folder != nil && app.g_folder_count > 1)
 	g_folder, g_files = nil, nil
 	if why := files_open(); why != "" {
-		list_show()
-		if g_folder == nil {
-			sheet_new()
-		}
-		note_set(true, why)
+		refused_show(why)
 	}
+}
+
+// What the user has chosen takes the place of the sheet. The folder stays.
+chosen_open :: proc "contextless" (file: app.Folder) {
+	save_forget()
+	chosen_drop()
+	g_chosen = file
+	why := ipc.fs_error_text(ipc.fs_call(&g_chosen.files, .Open))
+	if why == "" {
+		why = file_load(&g_chosen.files, name_of(&g_chosen), is_single = true)
+	}
+	if why != "" {
+		refused_show(why)
+	}
+}
+
+// Gives back what the user has chosen, once something else is on show.
+chosen_drop :: proc "contextless" () {
+	if g_chosen.channel != nil {
+		ipc.files_leave(&g_chosen.files)
+	}
+}
+
+// A file could not be read, and the sheet before it is gone.
+@(private="file")
+refused_show :: proc "contextless" (why: string) {
+	if g_folder != nil {
+		list_show()
+	} else {
+		sheet_new()
+	}
+	note_set(true, why)
 }
 
 // Reads a sheet or a CSV, whatever it is called. Returns why it cannot, or "". What was open is gone then.
@@ -198,13 +240,22 @@ file_load :: proc "contextless" (files: ^ipc.Files, name: string, is_single: boo
 		}
 		if !is_csv_name(name) { // written over it would be something else
 			g_kept = false
-			name_find(name, plain = true)
-			g_files, g_single = g_folder, false
+			copy_begin(name, is_single)
 		}
 	}
-	g_next_minute_us, g_save_waits, g_before.is_set = 0, false, false
+	if g_files != &g_chosen.files {
+		chosen_drop()
+	}
+	g_next_minute_us, g_save_waits = 0, false
 	compute_wanted()
 	return ""
+}
+
+// What was read is not to be written over, so it gets a name of its own: beside the file if that is in the folder, and
+// where the user says if it is from elsewhere.
+copy_begin :: proc "contextless" (name: string, is_single: bool) {
+	g_files, g_single, g_kept = nil if is_single else g_folder, false, false
+	name_find(name, plain = true)
 }
 
 // The window says what it does before something that takes longer than a moment, as it answers nothing meanwhile.
@@ -224,17 +275,19 @@ view_reset :: proc "contextless" () {
 }
 
 sheet_new :: proc "contextless" () {
+	save_forget()
 	workbook_forget()
+	chosen_drop()
 	sheet.clear(&g_sheet)
 	g_fitted = {}
 	g_csv = {separator = ',', crlf = true}
 	g_files, g_single, g_kept, g_overwrites, g_loss_told = g_folder, false, false, false, false
 	name_find("sheet", plain = false)
-	g_computes, g_stopped, g_save_waits, g_before.is_set = false, false, false, false
+	g_computes, g_stopped = false, false
 	view_reset()
 }
 
-// The first of <base>-1.sheet, <base>-2.sheet and so on that is not there, or <base>.sheet if `plain` and that is not.
+// The first of <base>-1.sheet, <base>-2.sheet and so on that is not in g_files, or <base>.sheet if `plain` and that is not.
 name_find :: proc "contextless" (name: string, plain: bool) {
 	base := name
 	for i in 1 ..= min(6, len(name)) { // without its ending
@@ -252,7 +305,7 @@ name_find :: proc "contextless" (name: string, plain: bool) {
 			field.count = len(fmt.bprintf(field.bytes[:], "%s-%i.sheet", base, number))
 		}
 		g_name = field
-		if g_folder == nil || ipc.fs_call(g_folder, .Open, ui.field_text(&field)) != .None {
+		if g_files == nil || ipc.fs_call(g_files, .Open, ui.field_text(&field)) != .None {
 			return
 		}
 	}
@@ -269,8 +322,11 @@ list_show :: proc "contextless" () {
 	if g_folder == nil {
 		return
 	}
+	save_forget()
+	chosen_drop()
+	g_files, g_single = g_folder, false
 	g_mode = .List
-	g_computes, g_save_waits = false, false
+	g_computes = false
 	error := ipc.fs_call(g_folder, .Open)
 	for left := ENTRIES_MOST; left > 0 && error == .None; left -= 1 {
 		if error = ipc.fs_call(g_folder, .Next); error != .None {
@@ -306,6 +362,7 @@ list_key :: proc "contextless" (key: keys.Key) {
 	switch key {
 	case '\n', 'l', keys.RIGHT:                   list_open()
 	case 'n', keys.CONTROL | 'n':                 sheet_new()
+	case 'O', keys.CONTROL | 'o':                 open_ask()
 	case 'q', keys.ESCAPE, keys.CONTROL | 'q', keys.CONTROL | 'w': ask(.Quit)
 	}
 }
@@ -320,12 +377,16 @@ list_open :: proc "contextless" () {
 	}
 }
 
+open_ask :: proc "contextless" () {
+	app.choose_open(ENDINGS_READ, writes = true)
+}
+
 // -- Saving --
 
 save :: proc "contextless" () {
 	name := ui.field_text(&g_name)
 	if g_files == nil {
-		note_set(true, "There is no folder to save in")
+		save_ask()
 		return
 	}
 	if is_csv_name(name) && !g_loss_told {
@@ -381,39 +442,28 @@ save_forget :: proc "contextless" () {
 	}
 }
 
-// Offers the name with the ending that keeps everything.
-save_as_begin :: proc "contextless" () {
+// Asks where to save. If a CSV would lose something, it offers the ending that keeps everything.
+save_ask :: proc "contextless" () {
 	save_forget()
-	if g_folder == nil {
-		note_set(true, "There is no folder to save in")
-		return
+	name := g_name
+	text := ui.field_text(&name)
+	if loss := sheet.csv_loss(&g_sheet); is_csv_name(text) && (loss.formulas > 0 || loss.formats || loss.chart) {
+		name.count -= len(".csv")
+		ui.field_put(&name, ".sheet")
 	}
-	g_mode = .Save_As
-	kept := g_name
-	if is_csv_name(ui.field_text(&kept)) {
-		name_find(ui.field_text(&kept), plain = true)
-	}
-	g_input, g_name = g_name, kept
-	g_input.after = 0
+	app.choose_save(ui.field_text(&name), ENDINGS_SAVED)
 }
 
-save_as :: proc "contextless" () {
-	name := g_input
-	text := ui.field_text(&name)
-	if !is_sheet_name(text) {
-		if !ui.field_put(&name, ".sheet") {
-			note_set(true, "This name is too long")
-			return
-		}
-		text = ui.field_text(&name)
-	}
-	same := !g_single && g_kept && fmt.equal_fold(text, ui.field_text(&g_name))
+// Saves the sheet as the file that the user has chosen, which it is from then on.
+save_chosen :: proc "contextless" (file: app.Folder) {
 	was_csv := is_csv_name(ui.field_text(&g_name))
-	g_before = {true, g_name, g_files, g_single, g_kept, g_loss_told}
-	g_name, g_files, g_single, g_kept = name, g_folder, false, same
-	g_loss_told = g_loss_told && same
-	if is_csv_name(text) && !was_csv {
-		g_csv = {separator = '\t' if fmt.ends_fold(text, ".tsv") else ';' if g_sheet.comma else ',', crlf = true}
+	g_before = {true, g_name, g_files, g_single, g_kept, g_loss_told, g_csv, g_chosen}
+	g_chosen = file
+	ui.field_set(&g_name, name_of(&g_chosen))
+	g_files, g_single, g_kept, g_loss_told = &g_chosen.files, true, false, false
+	name := ui.field_text(&g_name)
+	if is_csv_name(name) && (!was_csv || fmt.ends_fold(name, ".tsv")) {
+		g_csv = {separator = '\t' if fmt.ends_fold(name, ".tsv") else ';' if g_sheet.comma else ',', crlf = true}
 	}
 	save()
 	if g_question == .None && !g_save_waits {
@@ -421,13 +471,19 @@ save_as :: proc "contextless" () {
 	}
 }
 
-// After Save as: if nothing was saved, it still is the file that it was.
+// After that: if nothing was saved, it still is the file that it was.
 name_restore :: proc "contextless" () {
 	b := &g_before
-	if b.is_set && !g_kept {
-		g_name, g_files, g_single, g_kept, g_loss_told = b.name, b.files, b.single, b.kept, b.told
+	if !b.is_set {
+		return
 	}
 	b.is_set = false
+	if !g_kept {
+		chosen_drop()
+		g_name, g_files, g_single, g_kept, g_loss_told, g_csv, g_chosen = b.name, b.files, b.single, b.kept, b.told, b.csv, b.chosen
+	} else if b.chosen.channel != nil {
+		ipc.files_leave(&b.chosen.files)
+	}
 }
 
 // Writes the sheet in the format that the name asks for. The file on the disk stays as it was until the new one is whole.
@@ -435,6 +491,9 @@ save_to :: proc "contextless" (files: ^ipc.Files, name: string, is_single, is_ne
 	path := "" if is_single else name
 	error := ipc.fs_call(files, .Open, path)
 	switch {
+	case error == .None && files.channel.is_directory:
+		return note_set(true, "Not saved: ", name, " is a folder")
+	case error == .None && is_new && g_before.is_set: // the user knows that it is there
 	case error == .None && is_new && !(is_single && files.channel.size == 0):
 		return note_set(true, "Not saved: there already is a ", name, ". Ctrl+Shift+S takes another name")
 	case error == .None && !is_new && !g_overwrites && g_stamp != {files.channel.size, files.channel.modified}:

@@ -59,7 +59,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `glyphs` | `glyphs.ini` on one volume + clipboard |
 | `maps` | network + `maps/` on one volume (3.30) |
 | `paint` | `pictures/` on one volume + clipboard, and what the user chooses for it (3.32) (from `files`: that single file (read/write), and no clipboard) |
-| `sheet` | `sheets/` on one volume + clipboard (from `files`: that single file (read/write) too) |
+| `sheet` | `sheets/` on one volume + clipboard, and what the user chooses for it (3.32) (from `files`: that single file (read/write) too) |
 | `play` | One read-only file or folder (for a playlist, the folder it is in), and what the user chooses for it, read-only (3.32) + audio + `videos/` on one volume, for clips, if whoever starts it can write to all of that volume |
 | `record` | Pictures of the screen, what is heard (3.18), `videos/` and `settings.ini` on one volume, `Launch` + audio to pass on to `play` |
 | `compare` | The two files or folders that are typed, writable where the volume is, to save what was merged; what is dropped on it or chosen for it, read-only, and where the user chooses to save (3.32) |

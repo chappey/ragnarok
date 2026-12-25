@@ -50,7 +50,33 @@ event_take :: proc "contextless" (e: ipc.Event) -> bool {
 		paste_take()
 		return true
 	case .Drop:
+		if g_question != .None && g_question != .Take {
+			app.dropped_forget()
+			break
+		}
+		if g_question == .Take { // what comes last is what the user wants
+			app.dropped_forget(g_offered)
+			app.chosen_forget()
+		}
+		g_offered = app.g_dropped_count
 		ask(.Take)
+		return true
+	case .Chosen:
+		app.messages_read()
+		if g_question != .None && g_question != .Take {
+			app.chosen_forget()
+		} else if app.g_choosing == .Save {
+			if file, ok := app.chosen_take(); ok {
+				if g_question != .None || is_listing() || g_mode == .Type && !type_end() {
+					ipc.files_leave(&file.files)
+				} else {
+					save_chosen(file)
+				}
+			}
+		} else if app.g_chosen_count > 0 {
+			app.dropped_forget()
+			ask(.Take)
+		}
 		return true
 	case .Blur:
 		g_drag, g_drag_next_us = .None, 0

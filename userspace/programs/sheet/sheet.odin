@@ -19,7 +19,6 @@ Mode :: enum u8 {
 	Type, // into a cell
 	Find,
 	Go, // typing the name of a cell
-	Save_As,
 	Format, // choosing one
 	Parts, // choosing a sheet of a workbook
 	Report, // what did not come along from there
@@ -31,7 +30,7 @@ Question :: enum u8 {
 	Quit,
 	Leave, // for the list
 	New,
-	Take, // what was dropped here
+	Take, // what was dropped here or chosen
 	Loss, // a CSV cannot keep all of it
 }
 
@@ -62,6 +61,7 @@ g_input: ui.Field // for the modes that take a line
 g_found: ui.Field // what was looked for last
 g_note: ui.Phrase // in the status line until the next key or click
 g_note_bad: bool
+g_offered: int // of app.g_dropped, those that are there since the last drop
 g_ui: ui.Context
 g_has_clipboard: bool
 g_next_minute_us: u64 // when what shows the time is computed again, or 0
@@ -736,7 +736,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case .Format: format_key(key)
 	case .Parts:  parts_key(key)
 	case .Report: report_key(key)
-	case .Find, .Go, .Save_As:
+	case .Find, .Go:
 		switch key {
 		case '\n':
 			mode := g_mode
@@ -747,8 +747,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 				if g_found.count > 0 {
 					find_do(app.shift_held())
 				}
-			case .Go:      go_do()
-			case .Save_As: save_as()
+			case .Go: go_do()
 			}
 		case keys.ESCAPE: g_mode = .Grid
 		case:             ui.field_key(&g_input, key)
@@ -834,12 +833,18 @@ grid_key :: proc "contextless" (key: keys.Key) {
 		compute_wanted()
 	case keys.CONTROL | 's':
 		if extends {
-			save_as_begin()
+			save_ask()
 		} else {
 			save()
 		}
-	case keys.F12:                 save_as_begin()
-	case keys.CONTROL | 'o':       ask(.Leave)
+	case keys.F12, keys.CONTROL | keys.SHIFT | 's': save_ask()
+	case keys.CONTROL | 'o':
+		if extends || g_folder == nil {
+			open_ask()
+		} else {
+			ask(.Leave)
+		}
+	case keys.CONTROL | keys.SHIFT | 'o': open_ask()
 	case keys.CONTROL | 'n':       ask(.New)
 	case keys.CONTROL | 'q', keys.CONTROL | 'w': ask(.Quit)
 	case keys.CONTROL | '1':       format_begin()
@@ -869,11 +874,9 @@ ask :: proc "contextless" (question: Question) {
 		return
 	}
 	if g_mode == .Type && !type_end() {
+		app.dropped_forget()
+		app.chosen_forget()
 		return // it says what is wrong with the formula
-	}
-	if question == .Leave && g_folder == nil {
-		note_set(true, "There is no folder with other sheets")
-		return
 	}
 	if !is_listing() {
 		g_mode = .Grid
@@ -891,6 +894,7 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 	case .No:
 		g_question = .None
 		app.dropped_forget()
+		app.chosen_forget()
 		if question == .Loss {
 			name_restore()
 			note_set(false, "Not saved. Ctrl+Shift+S keeps all of it in a .sheet")
@@ -902,7 +906,12 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 		case .Quit:  ipc.exit()
 		case .Leave: list_show()
 		case .New:   sheet_new()
-		case .Take:  dropped_open()
+		case .Take:
+			if file, ok := app.chosen_take(); ok {
+				chosen_open(file)
+			} else {
+				dropped_open()
+			}
 		case .Loss:
 			g_loss_told = true
 			save()

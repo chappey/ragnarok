@@ -124,7 +124,7 @@ g_tips := [?]Tips {
 		3 = {"Ctrl+D, R", "fill down, or to the right"},
 		4 = {"Alt+A, Z", "sort by this column, or from the last"},
 		5 = {"Alt+C", "a chart: bars, then lines, then none"},
-		6 = {"Alt+F", "keep in sight what is above and left"},
+		6 = {"Ctrl+Shift+S, O", "save elsewhere, or open from there"},
 	}},
 	{"terminal", {
 		0 = {"help", "all there is to type"},
