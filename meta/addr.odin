@@ -56,10 +56,12 @@ Symbol :: struct {
 addr :: proc(args: []string) {
 	base, address: u64
 	given := false
+	program := ""
 	for arg in args {
 		name, value := option_split(arg)
 		switch {
 		case name == "--base":              base = address_read(value)
+		case name == "--program":           program = value
 		case strings.has_prefix(arg, "--"): fail("unknown option '%s'\n%s", arg, USAGE)
 		case given:                         fail("addr takes one address")
 		case:                               address, given = address_read(arg), true
@@ -67,6 +69,10 @@ addr :: proc(args: []string) {
 	}
 	if !given {
 		fail("addr needs an address, such as the OFF of a panic")
+	}
+	if program != "" {
+		program_addr(program, address)
+		return
 	}
 	if !os.exists(EFI) {
 		fail("there is no %s to look into; 'build' makes it", EFI)
@@ -105,6 +111,27 @@ addr :: proc(args: []string) {
 	if place := procedure_find(symbol.name); place != "" {
 		fmt.printfln("%s, where it begins. A kernel built with --fast knows the lines", place)
 	}
+}
+
+PROGRAM_BASE :: 0x4000_0000_0000 // as program_job links them
+
+// The linker keeps the one section of code of a program as it is, so the entry says where all of it went.
+program_addr :: proc(name: string, address: u64) {
+	image := read_file(fmt.tprintf("build/%s.exe", name))
+	entry := u64((^u32le)(&image[int((^u32le)(&image[0x3C])^) + 4 + size_of(Coff_Header) + 16])^)
+	symbols: [dynamic]Symbol
+	append(&symbols, Symbol{"program_main", entry})
+	object_read(&symbols, read_file(fmt.tprintf("build/%s.obj", name)))
+	offset := address - PROGRAM_BASE if address >= PROGRAM_BASE else address
+	code := sections_read(image[:4096])[0]
+	best: Symbol
+	for symbol in symbols {
+		best = symbol if symbol.at <= offset && symbol.at >= best.at else best
+	}
+	if best.name == "" || offset >= u64(code.at) + u64(code.size) {
+		fail("no procedure of %s is at 0x%x", name, address)
+	}
+	fmt.printfln("%s + 0x%x", best.name, offset - best.at)
 }
 
 address_read :: proc(text: string) -> u64 {
@@ -168,7 +195,6 @@ kernel_symbols :: proc() -> []Symbol {
 
 // The object has places within its one section of code, and the map says where the linker has put one of those.
 object_read :: proc(symbols: ^[dynamic]Symbol, data: []u8) {
-	KNOWN :: "efi_main"
 	if len(data) < size_of(Coff_Header) {
 		fail("%s is damaged", KERNEL_OBJ)
 	}
@@ -200,7 +226,7 @@ object_read :: proc(symbols: ^[dynamic]Symbol, data: []u8) {
 	}
 	for known in symbols[:] {
 		for s in own {
-			if known.name == KNOWN && s.name == KNOWN {
+			if known.name == s.name && (s.name == "efi_main" || s.name == "program_main") {
 				for other in own {
 					append(symbols, Symbol{other.name, known.at - s.at + other.at})
 				}

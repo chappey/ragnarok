@@ -55,8 +55,9 @@ USAGE :: `Commands:
              run test262, the tests of ECMAScript, in lib:js, or only some of them, and say what got worse since
              meta/conform_js/baseline.txt; --update writes that anew. The suite has to be in
              ../../thirdparty/test262 or that folder, and 4 run at once if nothing is said
-  addr <hex> [--base=<hex>]
-             say which line of the kernel is at an address: the RIP or OFF of a panic, with its BASE for a RIP
+  addr <hex> [--base=<hex> | --program=<name>]
+             say which line of the kernel is at an address: the RIP or OFF of a panic, with its BASE for a RIP; or
+             which procedure of that program, from the RIP or the callers in the log
   doctor     look whether this computer has all that the other commands need
   usb        make build/usb.img, to be written to a USB stick as it is; it has the system and a
              disk for files, and a machine that starts from it leaves its own disks alone
