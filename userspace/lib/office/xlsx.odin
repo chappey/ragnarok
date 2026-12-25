@@ -89,6 +89,8 @@ Workbook :: struct {
 	string_count:   int,
 	is_1904:        bool, // days are counted from 1904 on. 18.17.4.1
 	computes_anew:  bool, // the results in it are not to be believed
+	open:           int, // the `order` of the sheet that was open
+	wants_blank:    bool, // whoever reads it takes cells that have a format and nothing else, too
 	extras:         [Extra]int, // the macros and links of the workbook, and the rest of the sheets that were read
 	widths:         [WIDTHS_MOST]f32, // of the columns of the last sheet, in characters. 0 if the file does not say
 	frozen:         [2]int, // its columns and rows that stay in sight
@@ -98,7 +100,7 @@ Workbook :: struct {
 
 // 18.18.11
 Cell_Kind :: enum u8 {
-	Blank, // only for a formula without a result
+	Blank, // for a formula without a result, and with `wants_blank` for a format alone
 	Number,
 	Text,
 	Boolean,
@@ -131,7 +133,7 @@ Cell_Take :: proc "contextless" (user_ptr: rawptr, c: ^Cell) -> bool
 workbook_open :: proc "contextless" (w: ^Workbook, size: u64, read: zip.Read, user_ptr: rawptr, memory: Memory, watch: Watch = nil) -> Error {
 	w.sheet_count, w.name_count, w.format_count, w.style_count, w.kept_count = 0, 0, 0, 0, 0
 	w.strings, w.ends, w.strings_used, w.string_count, w.strings_path = nil, nil, 0, 0, ""
-	w.is_1904, w.computes_anew, w.extras = false, false, {}
+	w.is_1904, w.computes_anew, w.wants_blank, w.open, w.extras = false, false, false, 0, {}
 	file_open(w, size, read, user_ptr, memory, watch) or_return
 	main := main_path(w)
 	if fmt.ends_fold(main, ".bin") {
@@ -226,6 +228,10 @@ main_read :: proc "contextless" (w: ^Workbook) -> Error {
 		}
 		switch t.name {
 		case "workbookPr": w.is_1904 = is_on(t.attributes, "date1904") // 18.2.28
+		case "workbookView": // 18.2.30. Of several windows the first counts
+			if w.open == 0 {
+				w.open, _ = number_of(t.attributes, "activeTab")
+			}
 		case "calcPr":     w.computes_anew = is_on(t.attributes, "fullCalcOnLoad") // 18.2.2
 		case "sheet": // 18.2.19
 			defer order += 1
@@ -547,7 +553,10 @@ token_take :: proc "contextless" (r: ^Reader, t: ^xml.Token) -> Error {
 			r.type = known if type == known else r.type
 		}
 		r.value, r.formula, r.hints, r.into = 0, 0, false, .Nothing
-		r.in_cell = !t.is_empty
+		r.in_cell = !t.is_empty || w.wants_blank
+		if t.is_empty && r.in_cell {
+			return cell_end(r)
+		}
 	case "v": r.into = .Value if r.in_cell && !t.is_empty else .Nothing
 	case "t": r.into = .Value if r.in_cell && !t.is_empty && !r.hints else .Nothing // 18.3.1.53
 	case "rPh": r.hints = !t.is_empty
@@ -638,7 +647,12 @@ cell_end :: proc "contextless" (r: ^Reader) -> Error {
 	if c.formula_kind != .None && c.formula == "" && c.group < 0 {
 		c.formula_kind = .None
 	}
-	if c.kind == .Blank && c.formula_kind == .None || c.kind == .Text && c.text == "" && c.formula_kind == .None {
+	if c.kind == .Blank && c.formula_kind == .None {
+		if !w.wants_blank || c.style >= w.style_count || w.styles[c.style] == 0 {
+			return .None
+		}
+	}
+	if c.kind == .Text && c.text == "" && c.formula_kind == .None {
 		return .None
 	}
 	return .None if r.take(r.user_ptr, c) else .Stopped

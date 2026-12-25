@@ -44,6 +44,7 @@ Losses :: struct {
 	renamed:       int, // sheets whose name cannot be one
 	renamed_first: int, // of those in the workbook
 	hidden:        int, // sheets that can be seen here
+	blank:         int, // cells with a format and nothing else, for which there was no room
 }
 
 @(private)
@@ -65,6 +66,8 @@ Import :: struct {
 	losses:     Losses,
 	index:      int, // of the sheet that is read
 	is_whole:   bool, // the others are too, each into the Tab with the number that it has in the workbook
+	has_blank:  bool, // some cells have a format and nothing else
+	drops_blank: bool, // there is no room for them
 	into:       ^Sheet,
 	line:       int,
 	translated: [calc.FORMULA_MOST]u8,
@@ -252,6 +255,18 @@ format_of_code :: proc "contextless" (code: string) -> (format: Format, is_near:
 // Reads one into `s`, or all if `index` is below 0. `s` forgets what it had. The kinds of error exclude each other. `row` is
 // where it was, from 1, of the sheet `m.index`.
 import_read :: proc "contextless" (m: ^Import, index: int, s: ^Sheet) -> (error: office.Error, refusal: Refusal, row: int) {
+	extras := m.extras
+	m.wants_blank, m.has_blank, m.drops_blank = true, false, false
+	defer m.wants_blank = false
+	if error, refusal, row = sheets_read(m, index, s); refusal == .Cells && m.has_blank { // they are the first to go
+		m.drops_blank, m.extras = true, extras
+		error, refusal, row = sheets_read(m, index, s)
+	}
+	return
+}
+
+@(private="file")
+sheets_read :: proc "contextless" (m: ^Import, index: int, s: ^Sheet) -> (error: office.Error, refusal: Refusal, row: int) {
 	clear(s)
 	m.into, m.losses, m.line, m.is_whole = s, {}, 0, index < 0
 	kept_drop(m)
@@ -300,10 +315,10 @@ import_read :: proc "contextless" (m: ^Import, index: int, s: ^Sheet) -> (error:
 		return
 	}
 	s.tab = tab_at(s, 0)
-	for i in first ..< end { // the first one that is not hidden there
-		if !m.sheets[i].is_hidden {
-			s.tab = &s.tabs[i - first]
-			break
+	found := false
+	for i in first ..< end { // the one that was open there, or else the first one that is not hidden
+		if !m.sheets[i].is_hidden && (!found || m.sheets[i].order == m.open) {
+			s.tab, found = &s.tabs[i - first], true
 		}
 	}
 	compute_all(s)
@@ -351,11 +366,22 @@ cell_take :: proc "contextless" (user_ptr: rawptr, c: ^office.Cell) -> bool {
 	s := m.into
 	m.line = c.row + 1
 	if c.column >= calc.COLUMNS_MOST || c.row >= calc.ROWS_MOST {
-		m.losses.outside += 1
+		m.losses.outside += 1 if c.kind != .Blank || c.formula_kind != .None else 0
 		return true
 	}
 	at := calc.Cell{i32(c.column), i32(c.row)}
 	format, is_near := import_format(m, c.style)
+	if c.kind == .Blank && c.formula_kind == .None {
+		if format == {} {
+			return true
+		}
+		if m.drops_blank {
+			m.losses.blank += 1
+			return true
+		}
+		m.has_blank = true
+		return cell_put(s, at, "", format)
+	}
 	m.losses.looks += 1 if is_near && (c.kind == .Number || c.formula_kind != .None) else 0
 	value_shift(m, c, format)
 	if c.formula_kind != .None {
