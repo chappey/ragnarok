@@ -2,6 +2,7 @@ package calendar
 
 import "lib:app"
 import "lib:draw"
+import "lib:events"
 import "lib:ipc"
 import "lib:theme"
 import "lib:time"
@@ -78,7 +79,7 @@ view_draw :: proc "contextless" () -> (changed: bool) {
 	if g_mode == .Ask {
 		e := g_day_events[g_list.picked]
 		question := "Delete this event?" if e.unit == .None else "Delete this event on all of its days?"
-		answer := ui.dialog(c, question, title_text(text_now(), e), "Delete (y)")
+		answer := ui.dialog(c, question, events.title_text(text_now(), e), "Delete (y)")
 		answer_take(answer)
 		changed |= answer != .None
 	}
@@ -119,7 +120,7 @@ page_turn :: proc "contextless" (by: int) {
 }
 
 // The name of the month, and buttons to others and to the views.
-head_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, now: Date) -> (changed: bool) {
+head_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, now: events.Date) -> (changed: bool) {
 	r := r
 	if button_draw(c, draw.split_left(&r, ui.columns(c, 3)), "<") {
 		page_turn(-1)
@@ -152,7 +153,7 @@ head_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, now: Date) -> (ch
 	ui.label_next(c, &r, ui.phrase_text(&name), theme.FG_HI)
 	if g_only_number > 0 { // a click shows all again
 		only: ui.Phrase
-		ui.phrase_add(&only, "#", category_name(g_only_number))
+		ui.phrase_add(&only, "#", events.category_name(&g_categories, g_only_number))
 		draw.split_left(&r, theme.GAP_OUT)
 		place := draw.split_left(&r, ui.columns(c, len(ui.phrase_text(&only)) + 2))
 		if button_draw(c, place, ui.phrase_text(&only), category_color(g_only_number)) {
@@ -168,7 +169,7 @@ button_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, text: string, c
 	return ui.button(c, r, text, color = color)
 }
 
-month_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: Date) -> (changed: bool) {
+month_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: events.Date) -> (changed: bool) {
 	area := area
 	names := ui.line_take(c, &area)
 	short := 3 if area.w / 7 >= ui.columns(c, 4) else 1
@@ -181,7 +182,7 @@ month_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: Date) ->
 		return true
 	}
 	GAP :: 2
-	weeks := (weekday_of({g_day.year, g_day.month, 1}) + days_in(g_day) + 6) / 7
+	weeks := (events.weekday_of({g_day.year, g_day.month, 1}) + events.days_in(g_day) + 6) / 7
 	// All of its weeks, or in a low window those around the day.
 	rows := clamp(area.h / (c.text.height + 2 * theme.GAP_IN + GAP), 1, weeks)
 	chosen := 0
@@ -200,7 +201,7 @@ month_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: Date) ->
 	return
 }
 
-cell_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, cell: ^Cell, now: Date) -> bool {
+cell_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, cell: ^Cell, now: events.Date) -> bool {
 	inside, chosen := cell.date.month == g_day.month, cell.date == g_day
 	if inside {
 		draw.rounded_rect(c.surface, r, theme.GAP_IN, theme.SURFACE)
@@ -241,7 +242,7 @@ cell_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, cell: ^Cell, now:
 		row := draw.split_top(&area, c.text.height)
 		draw.fill(c.surface, {row.x, row.y + 2, 3, row.h - 4}, event_color(e))
 		draw.split_left(&row, theme.GAP_OUT)
-		ui.label(c, row, title_short(title_text(text_now(), e)), theme.FG if inside else theme.MUTED)
+		ui.label(c, row, events.title_short(events.title_text(text_now(), e)), theme.FG if inside else theme.MUTED)
 	}
 	if named < cell.count {
 		more: ui.Phrase
@@ -253,7 +254,7 @@ cell_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, cell: ^Cell, now:
 	return clicked
 }
 
-event_color :: proc "contextless" (e: Event) -> u32 {
+event_color :: proc "contextless" (e: events.Event) -> u32 {
 	if e.category > 0 {
 		return category_color(e.category)
 	}
@@ -261,7 +262,7 @@ event_color :: proc "contextless" (e: Event) -> u32 {
 }
 
 category_color :: proc "contextless" (number: u8) -> u32 {
-	switch g_categories[number - 1].color {
+	switch g_categories.items[number - 1].color {
 	case 0: return theme.OK
 	case 1: return theme.WARN
 	case 2: return theme.ERR
@@ -272,7 +273,7 @@ category_color :: proc "contextless" (number: u8) -> u32 {
 }
 
 // The chosen day: its events and all about the picked one, or a line to type a new one.
-day_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: Date) -> (changed: bool) {
+day_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: events.Date) -> (changed: bool) {
 	area := area
 	line := ui.line_height(c)
 	text: [time.TEXT_BYTES]u8
@@ -331,17 +332,17 @@ day_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: Date) -> (
 		time_add(&at, int(e.begin))
 		draw.fill(c.surface, {row.x - theme.GAP_IN, row.y + 4, 3, row.h - 8}, event_color(e))
 		draw.split_left(&row, theme.GAP_IN)
-		ui.label(c, draw.split_left(&row, time_width(c)), ui.phrase_text(&at) if e.begin != ALL_DAY else "all day", theme.MUTED_HI)
+		ui.label(c, draw.split_left(&row, time_width(c)), ui.phrase_text(&at) if e.begin != events.ALL_DAY else "all day", theme.MUTED_HI)
 		draw.split_left(&row, theme.GAP_IN)
-		ui.label(c, row, title_text(text_now(), e), theme.FG_HI if i == g_list.picked else theme.FG)
+		ui.label(c, row, events.title_text(text_now(), e), theme.FG_HI if i == g_list.picked else theme.FG)
 	}
 	e := g_day_events[g_list.picked]
-	repeat := Repeat{unit = e.unit, every = int(e.every)}
+	repeat := events.Repeat{unit = e.unit, every = int(e.every)}
 	if e.last != max(i32) {
 		d := time.date(i64(e.last) * time.DAY)
 		repeat.last = {int(d[0]), int(d[1]), int(d[2])}
 	}
-	what_draw(c, &detail, {repeat, int(e.begin), int(e.minutes), title_text(text_now(), e)}, int(e.day))
+	what_draw(c, &detail, {repeat, int(e.begin), int(e.minutes), events.title_text(text_now(), e)}, int(e.day))
 	return
 }
 
@@ -355,7 +356,7 @@ typing_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 		text_wrapped(c, area, g_message, theme.ERR, 3)
 		return
 	}
-	if what, error := input_parse(ui.field_text(&g_typed)); error == .None {
+	if what, error := events.input_parse(ui.field_text(&g_typed)); error == .None {
 		what_draw(c, area, what, g_day.day) // what it would be
 		return
 	}
@@ -372,12 +373,12 @@ typing_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 }
 
 // When, how long and how often, and the whole title.
-what_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, what: What, day: int) {
+what_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, what: events.What, day: int) {
 	at: ui.Phrase
 	time_add(&at, what.begin)
 	if what.minutes > 0 {
 		ui.phrase_add(&at, " to ")
-		time_add(&at, (what.begin + what.minutes) % MINUTES_MOST)
+		time_add(&at, (what.begin + what.minutes) % events.MINUTES_MOST)
 	}
 	text_wrapped(c, area, ui.phrase_text(&at), theme.FG_HI, 1)
 	about: ui.Phrase
@@ -398,7 +399,7 @@ what_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, what: What, d
 
 // In words. `day` is the first one, of its month.
 @(private = "file")
-repeat_add :: proc "contextless" (p: ^ui.Phrase, repeat: Repeat, day: int) {
+repeat_add :: proc "contextless" (p: ^ui.Phrase, repeat: events.Repeat, day: int) {
 	unit := "year"
 	#partial switch repeat.unit {
 	case .None:  return
@@ -452,7 +453,7 @@ text_wrapped :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, text: stri
 			end = len(text)
 		}
 		ui.label(c, ui.line_take(c, area), text[:end], color)
-		text = trim(text[end:])
+		text = events.trim(text[end:])
 	}
 }
 

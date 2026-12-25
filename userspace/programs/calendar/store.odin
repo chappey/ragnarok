@@ -1,6 +1,7 @@
 package calendar
 
 import "lib:app"
+import "lib:events"
 import "lib:ipc"
 
 // The one file. Each change reads it again first, so what somebody else has written there meanwhile stays.
@@ -18,11 +19,12 @@ Store_Error :: enum u8 {
 }
 
 g_files_error: ipc.Fs_Error
-g_text: [TEXT_BYTES_MOST]u8 // the file
+g_text: [events.TEXT_BYTES_MOST]u8 // the file
 g_text_count: int
-g_next: [TEXT_BYTES_MOST]u8 // what is to come in its place
-g_events: [EVENTS_MOST]Event
+g_next: [events.TEXT_BYTES_MOST]u8 // what is to come in its place
+g_events: [events.EVENTS_MOST]events.Event
 g_event_count: int
+g_categories: events.Categories // in them
 g_placed: int // where the line begins that was written last
 g_strange, g_strange_first: int // lines that we do not understand, and the number of the first
 
@@ -30,7 +32,7 @@ text_now :: proc "contextless" () -> string {
 	return string(g_text[:g_text_count])
 }
 
-events_now :: proc "contextless" () -> []Event {
+events_now :: proc "contextless" () -> []events.Event {
 	return g_events[:g_event_count]
 }
 
@@ -47,7 +49,7 @@ store_error_text :: proc "contextless" (error: Store_Error) -> string {
 }
 
 store_load :: proc "contextless" () -> Store_Error {
-	g_text_count, g_event_count, g_strange, g_category_count = 0, 0, 0, 0
+	g_text_count, g_event_count, g_strange, g_categories.count = 0, 0, 0, 0
 	if app.g_folder_count == 0 {
 		return .No_Folder
 	}
@@ -64,7 +66,7 @@ store_load :: proc "contextless" () -> Store_Error {
 		return .Files
 	}
 	size := f.channel.size
-	if size > TEXT_BYTES_MOST {
+	if size > events.TEXT_BYTES_MOST {
 		return .Too_Large
 	}
 	count: int
@@ -81,8 +83,8 @@ store_load :: proc "contextless" () -> Store_Error {
 
 @(private)
 text_take :: proc "contextless" (count: int) {
-	g_text_count, g_category_count = count, 0
-	g_event_count, g_strange, g_strange_first = text_read(text_now(), g_events[:])
+	g_text_count = count
+	g_event_count, g_strange, g_strange_first = events.text_read(text_now(), g_events[:], &g_categories)
 }
 
 // Reads the file while nobody else can write it, which lasts until store_save or store_leave.
@@ -108,7 +110,7 @@ store_leave :: proc "contextless" () {
 
 store_add :: proc "contextless" (line: string) -> Store_Error {
 	store_take() or_return
-	count, ok := text_add(text_now(), line, g_next[:])
+	count, ok := events.text_add(text_now(), line, g_next[:])
 	if !ok {
 		store_leave()
 		return .Full
@@ -121,12 +123,12 @@ store_add :: proc "contextless" (line: string) -> Store_Error {
 // Writes another line in place of one that was `at` there when the user saw it.
 store_change :: proc "contextless" (old: string, at: int, line: string) -> Store_Error {
 	store_take() or_return
-	place := line_find(text_now(), old, at)
+	place := events.line_find(text_now(), old, at)
 	if place < 0 {
 		store_leave()
 		return .Gone
 	}
-	count, ok := text_replace(text_now(), place, line, g_next[:])
+	count, ok := events.text_replace(text_now(), place, line, g_next[:])
 	if !ok {
 		store_leave()
 		return .Full
@@ -139,12 +141,12 @@ store_change :: proc "contextless" (old: string, at: int, line: string) -> Store
 // `at` is where the line was when the user saw it.
 store_remove :: proc "contextless" (line: string, at: int) -> Store_Error {
 	store_take() or_return
-	place := line_find(text_now(), line, at)
+	place := events.line_find(text_now(), line, at)
 	if place < 0 {
 		store_leave()
 		return .Gone
 	}
-	return store_save(text_remove(text_now(), place, g_next[:]))
+	return store_save(events.text_remove(text_now(), place, g_next[:]))
 }
 
 // Puts the first bytes of g_next in place of the file, all of them or nothing.

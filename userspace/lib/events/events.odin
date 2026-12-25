@@ -1,4 +1,4 @@
-package calendar
+package lib_events
 
 import "lib:dsa"
 import "lib:fmt"
@@ -249,14 +249,20 @@ date_take :: proc "contextless" (text: ^string) -> (date: Date, error: Error) {
 }
 
 // Finds the events of a text, and how many lines are neither one, nor empty, nor a comment with `#`.
-text_read :: proc "contextless" (text: string, events: []Event) -> (count, strange, strange_first: int) {
+// The categories are counted anew, for who wants them.
+text_read :: proc "contextless" (text: string, events: []Event, categories: ^Categories = nil) -> (count, strange, strange_first: int) {
 	number := 0
+	if categories != nil {
+		categories.count = 0
+	}
 	for at := 0; at < len(text); {
 		line, end := line_at(text, at)
 		number += 1
 		if e, error := line_parse(line); error == .None && count < len(events) {
 			e.line = i32(at)
-			e.category = category_of(category_find(line[e.title:]))
+			if categories != nil {
+				e.category = category_of(categories, category_find(line[e.title:]))
+			}
 			events[count] = e
 			count += 1
 		} else if word := trim(line); word != "" && word[0] != '#' {
@@ -304,6 +310,7 @@ is_space :: proc "contextless" (c: u8) -> bool {
 	return c == ' ' || c == '\t'
 }
 
+// Without the spaces around it
 trim :: proc "contextless" (text: string) -> string {
 	first, end := 0, len(text)
 	for first < end && is_space(text[first]) {

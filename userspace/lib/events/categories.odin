@@ -1,4 +1,4 @@
-package calendar
+package lib_events
 
 /*
 Categories are words like `#work` in the titles, as in notes, so the file needs no list of them and older ones have
@@ -8,7 +8,7 @@ if two would have the same one, the later name takes the next that is free. Serv
 
 CATEGORIES_MOST      :: 32 // our choice. Events of others have none
 CATEGORY_BYTES_MOST  :: 32
-CATEGORY_COLORS      :: 6 // see category_color
+CATEGORY_COLORS      :: 6 // as many as calendar has
 
 Category :: struct {
 	bytes: [CATEGORY_BYTES_MOST]u8, // in small letters
@@ -16,8 +16,11 @@ Category :: struct {
 	color: int,
 }
 
-g_categories: [CATEGORIES_MOST]Category
-g_category_count: int
+// Those of one text, in the order in which it has them
+Categories :: struct {
+	items: [CATEGORIES_MOST]Category,
+	count: int,
+}
 
 // The name of the first `#word` in a title, without the `#`. One of digits alone is a number: `Meeting #3`.
 category_find :: proc "contextless" (title: string) -> string {
@@ -46,7 +49,7 @@ title_short :: proc "contextless" (title: string) -> string {
 }
 
 // Its number from 1 on, which is new if the name is. 0 for none, or if there are too many.
-category_of :: proc "contextless" (name: string) -> u8 {
+category_of :: proc "contextless" (all: ^Categories, name: string) -> u8 {
 	if name == "" {
 		return 0
 	}
@@ -59,13 +62,13 @@ category_of :: proc "contextless" (name: string) -> u8 {
 		hash = (hash ~ u32(new.bytes[i])) * 16777619
 	}
 	taken: [CATEGORY_COLORS]bool
-	for &old, i in g_categories[:g_category_count] {
+	for &old, i in all.items[:all.count] {
 		if old.count == new.count && old.bytes == new.bytes {
 			return u8(i + 1)
 		}
 		taken[old.color] = true
 	}
-	if g_category_count == CATEGORIES_MOST {
+	if all.count == CATEGORIES_MOST {
 		return 0
 	}
 	new.color = int((hash >> 8) % CATEGORY_COLORS)
@@ -75,16 +78,16 @@ category_of :: proc "contextless" (name: string) -> u8 {
 			break
 		}
 	}
-	g_categories[g_category_count] = new
-	g_category_count += 1
-	return u8(g_category_count)
+	all.items[all.count] = new
+	all.count += 1
+	return u8(all.count)
 }
 
-category_name :: proc "contextless" (number: u8) -> string {
-	if number == 0 || int(number) > g_category_count {
+category_name :: proc "contextless" (all: ^Categories, number: u8) -> string {
+	if number == 0 || int(number) > all.count {
 		return ""
 	}
-	c := &g_categories[number - 1]
+	c := &all.items[number - 1]
 	return string(c.bytes[:c.count])
 }
 
