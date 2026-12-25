@@ -670,6 +670,9 @@ cursor_save :: proc "contextless" (t: ^Terminal) {
 cursor_restore :: proc "contextless" (t: ^Terminal) {
 	s := &t.saved
 	t.at, t.pen, t.graphics, t.shift, t.origin = s.at, s.pen, s.graphics, s.shift, s.origin
+	if t.origin { // the rows that scroll can be others by now
+		t.at.row = clamp(t.at.row, t.top, t.bottom - 1)
+	}
 }
 
 @(private)
