@@ -647,3 +647,13 @@ js_pattern_names :: proc(t: ^testing.T) {
 	prints(t, `log(/(?<\u{61}\u0062>x)/.exec('x').groups.ab, /(?<\u03c0>x)\k<\u03c0>/u.exec('xx').groups['\u03c0'], /(?<$_1>x)/.exec('x').groups.$_1, /(?<\ud835\udc9c>x)/.exec('x').groups['\u{1d49c}'], /(?<\u{1d49c}>x)/u.exec('x').groups['\u{1d49c}'])`, "x x x x x;")
 	prints(t, `log(['(?<a>x)(?<a>y)', '(?<a>x|(?<a>y))', '(?:(?<a>x)|y)(?<a>z)', '(?<1>x)', '(?<>x)', '(?<a b>x)', '(?<\\u0020>x)', '(?<a>x)\\k<b>', '(?<a>x)\\k'].map(p => fails(() => new RegExp(p))).join(' ').replace(/SyntaxError/g, 'S'), /\k<a>/.test('k<a>'))`, "S S S S S S S S S true;")
 }
+
+@(test)
+js_pattern_literals :: proc(t: ^testing.T) {
+	for source in ([]string{"if (0) /(/", "if (0) /a/gg", "if (0) /a/x", "if (0) /[b-a]/", "() => /\\1(?<a>)\\k<b>/", "if (0) /a**/", "if (0) /\\u{110000}/u", "if (0) /a\\\n/"}) {
+		testing.expect(t, js.vm_init(&vm, memory[:], 1))
+		result := run(source)
+		testing.expectf(t, strings.has_prefix(result, "SyntaxError"), "%s gave %q", source, result)
+	}
+	prints(t, `log(fails(() => { eval }), /[/\]]+/.exec('a/]')[0], (() => /a/gimsuy.flags)(), /\//.source, 4 / 2 / 1)`, "nothing /] gimsuy \\/ 2;")
+}

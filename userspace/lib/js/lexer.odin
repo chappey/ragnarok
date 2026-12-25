@@ -600,8 +600,9 @@ regexp_read :: proc "contextless" (l: ^Lexer) {
 		case '[': in_class = true
 		case ']': in_class = false
 		case '\\':
-			if peek(l, 1) != '\n' && peek(l, 1) != '\r' {
-				l.at += 1
+			l.at += 1
+			if peek(l) == '\n' || peek(l) == '\r' || is_separator(l) {
+				continue // for the check above
 			}
 		}
 		l.at += 1
@@ -615,6 +616,10 @@ regexp_read :: proc "contextless" (l: ^Lexer) {
 	from := l.at
 	name_skip(l)
 	l.token, l.value, l.flags = .Regexp, string_value(s), l.source[from:l.at]
+	flags := string_new(l.vm, l.flags)
+	if flags == nil || !regexp_check(l.vm, s, flags) {
+		lexer_fail(l, "Invalid regular expression '", string_value(s))
+	}
 }
 
 @(private="file")

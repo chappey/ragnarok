@@ -1208,11 +1208,8 @@ class_atom :: proc "contextless" (m: ^Maker) -> (c: rune, is_set: bool) {
 	return
 }
 
-// Without flags of its own the caller gives none, or an empty string.
-// https://262.ecma-international.org/11.0/#sec-regexpinitialize
-@(private)
-regexp_new :: proc "contextless" (vm: ^VM, source, flags: ^String, proto: ^Object) -> (r: ^Regexp, ok: bool) {
-	how: Regexp_Flags
+@(private="file")
+flags_read :: proc "contextless" (flags: ^String) -> (how: Regexp_Flags, ok: bool) {
 	for i in 0 ..< int(flags.length) {
 		c := unit_at(flags, i)
 		known := false
@@ -1222,10 +1219,50 @@ regexp_new :: proc "contextless" (vm: ^VM, source, flags: ^String, proto: ^Objec
 				known = true
 			}
 		}
-		if !known {
-			buffer: [32]u8
-			return nil, throw_error(vm, .Syntax_Error, "Invalid regular expression flags '%s'", string_text(flags, buffer[:]))
-		}
+		known or_return
+	}
+	return how, true
+}
+
+// The program for a pattern, or `why` there is none
+@(private="file")
+program_make :: proc "contextless" (vm: ^VM, source: ^String, how: Regexp_Flags) -> (m: Maker) {
+	m = {vm = vm, source = source, flags = how, groups = 1}
+	groups_count(&m)
+	if m.why != "" {
+		return
+	}
+	emit(&m, .Save, 0)
+	choices_make(&m)
+	if more(&m) {
+		mistake(&m, "Unmatched ')'")
+	}
+	emit(&m, .Save, 1)
+	emit(&m, .Match)
+	vm.fuel -= i64(10 + m.count >> 4 + int(source.length) >> 2)
+	return
+}
+
+// Whether a literal is right, which has to be known before anything of a script runs
+// https://262.ecma-international.org/16.0/#sec-primary-expression-regular-expression-literals-static-semantics-early-errors
+@(private)
+regexp_check :: proc "contextless" (vm: ^VM, source, flags: ^String) -> bool {
+	how := flags_read(flags) or_return
+	mark := vm.temps_count
+	m := program_make(vm, source, how)
+	raw_free(vm, m.words)
+	vm.temps_count = mark
+	return m.why == ""
+}
+
+// Without flags of its own the caller gives none, or an empty string.
+// https://262.ecma-international.org/16.0/#sec-regexpinitialize
+@(private)
+regexp_new :: proc "contextless" (vm: ^VM, source, flags: ^String, proto: ^Object) -> (r: ^Regexp, ok: bool) {
+	buffer: [100]u8
+	how, known := flags_read(flags)
+	if !known {
+		return nil, throw_error(vm, .Syntax_Error, "Invalid regular expression flags '%s'", string_text(flags, buffer[:32]))
 	}
 	r = object_new(vm, Regexp, .Regexp, proto)
 	(r != nil) or_return
@@ -1234,17 +1271,8 @@ regexp_new :: proc "contextless" (vm: ^VM, source, flags: ^String, proto: ^Objec
 	}
 	r.source, r.how = string_value(source), how
 	(entry_add(vm, r, vm.names[.Last_Index], int_value(0), {.Writable}) != nil) or_return
-	m := Maker{vm = vm, source = source, flags = how, groups = 1}
-	groups_count(&m)
-	emit(&m, .Save, 0)
-	choices_make(&m)
-	if more(&m) {
-		mistake(&m, "Unmatched ')'")
-	}
-	emit(&m, .Save, 1)
-	emit(&m, .Match)
+	m := program_make(vm, source, how)
 	if m.why != "" {
-		buffer: [100]u8
 		return nil, throw_error(vm, .Syntax_Error, "Invalid regular expression: /%s/: %s", string_text(source, buffer[:]), m.why)
 	}
 	if m.capacity - m.count >= 64 { // Large sets need more on the way.
@@ -1258,7 +1286,7 @@ regexp_new :: proc "contextless" (vm: ^VM, source, flags: ^String, proto: ^Objec
 	}
 	r.program, r.length = m.words, u32(m.count)
 	r.groups, r.registers, r.names = u32(m.groups), u32(m.registers), m.names
-	return r, burn(vm, 10 + m.count >> 4 + int(source.length) >> 2)
+	return r, burn(vm, 0)
 }
 
 // Another object for the same expression, as a literal makes one each time
