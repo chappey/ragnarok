@@ -49,8 +49,8 @@ number_setup :: proc "contextless" (vm: ^VM) -> bool {
 	value_add(vm, vm.global, "Infinity", float_value(math.INF)) or_return
 	f := class_add(vm, "Number", number_make, 1, .Number, NUMBER_METHODS[:], NUMBER_STATICS[:]) or_return
 	for name in ([2]string{"parseFloat", "parseInt"}) {
-		key := key_of(vm, name) or_return
-		(entry_add(vm, f, key, table_find(&vm.global.table, key).value, HIDDEN) != nil) or_return
+		method_share(vm, f, name, vm.global, key_of(vm, name) or_return) or_return
+
 	}
 	CONSTANTS := [?]struct {
 		name:  string,
@@ -476,21 +476,21 @@ Math_Op :: enum u8 {
 }
 
 @(private="file", rodata)
-MATH_NAMES := [Math_Op]string {
-	.Abs = "abs", .Acos = "acos", .Acosh = "acosh", .Asin = "asin", .Asinh = "asinh", .Atan = "atan", .Atanh = "atanh",
-	.Cbrt = "cbrt", .Ceil = "ceil", .Clz32 = "clz32", .Cos = "cos", .Cosh = "cosh", .Exp = "exp", .Expm1 = "expm1",
-	.Floor = "floor", .Fround = "fround", .Log = "log", .Log10 = "log10", .Log1p = "log1p", .Log2 = "log2", .Round = "round",
-	.Sign = "sign", .Sin = "sin", .Sinh = "sinh", .Sqrt = "sqrt", .Tan = "tan", .Tanh = "tanh", .Trunc = "trunc",
+MATH_ONE := [Math_Op]Method {
+	.Abs = {"abs", math_one, 1}, .Acos = {"acos", math_one, 1}, .Acosh = {"acosh", math_one, 1}, .Asin = {"asin", math_one, 1},
+	.Asinh = {"asinh", math_one, 1}, .Atan = {"atan", math_one, 1}, .Atanh = {"atanh", math_one, 1}, .Cbrt = {"cbrt", math_one, 1},
+	.Ceil = {"ceil", math_one, 1}, .Clz32 = {"clz32", math_one, 1}, .Cos = {"cos", math_one, 1}, .Cosh = {"cosh", math_one, 1},
+	.Exp = {"exp", math_one, 1}, .Expm1 = {"expm1", math_one, 1}, .Floor = {"floor", math_one, 1}, .Fround = {"fround", math_one, 1},
+	.Log = {"log", math_one, 1}, .Log10 = {"log10", math_one, 1}, .Log1p = {"log1p", math_one, 1}, .Log2 = {"log2", math_one, 1},
+	.Round = {"round", math_one, 1}, .Sign = {"sign", math_one, 1}, .Sin = {"sin", math_one, 1}, .Sinh = {"sinh", math_one, 1},
+	.Sqrt = {"sqrt", math_one, 1}, .Tan = {"tan", math_one, 1}, .Tanh = {"tanh", math_one, 1}, .Trunc = {"trunc", math_one, 1},
 }
 
 @(private="file")
 math_setup :: proc "contextless" (vm: ^VM) -> bool {
 	o := namespace_add(vm, "Math", MATH_METHODS[:]) or_return
-	mark := vm.temps_count
-	for name, op in MATH_NAMES {
-		methods_add(vm, o, {{name, math_one, 1}}) or_return
-		(^Function)(as_object(o.table.entries[o.table.count - 1].value)).data[0] = int_value(i32(op))
-		vm.temps_count = mark
+	for op in Math_Op {
+		methods_add(vm, o, ([^]Method)(&MATH_ONE[op])[:1], int(op)) or_return
 	}
 	CONSTANTS := [?]struct {
 		name:  string,

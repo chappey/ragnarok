@@ -74,8 +74,8 @@ url_setup :: proc "contextless" (vm: ^VM) -> bool {
 	params := vm.protos[.Url_Params]
 	tag_add(vm, params, "URLSearchParams") or_return
 	getter_add(vm, params, "size", params_size) or_return
-	key := key_of(vm, "entries") or_return
-	return entry_add(vm, params, vm.names[.Iterator], table_find(&params.table, key).value, HIDDEN) != nil
+	return method_share(vm, params, "entries", params, vm.names[.Iterator])
+
 }
 
 // -- Reading an address --

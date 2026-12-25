@@ -156,7 +156,29 @@ find_own :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> (found: Foun
 	if entry == nil {
 		return
 	}
+	if .Lazy in entry.flags {
+		method_make(vm, entry) or_return
+	}
 	return {entry.value, entry.flags, entry}, true
+}
+
+/*
+Makes the function for an entry of `methods_add`. Few scripts need more than some of the library, and each function that
+nobody asks for would take 128 bytes. The flag Accessor is there as well, so whatever takes a shortcut leaves such an
+entry to `find_own` and `get_from`, which come here.
+*/
+@(private)
+method_make :: proc "contextless" (vm: ^VM, entry: ^Entry) -> bool {
+	m := (^Method)(uintptr(entry.value))
+	f := native_new(vm, entry.key, m.native, int(m.arity))
+	(f != nil) or_return
+	bits := transmute(u32)entry.flags
+	if data := bits >> METHOD_DATA_SHIFT; data != 0 {
+		f.data[0] = int_value(i32(data - 1))
+	}
+	entry.value = object_value(f)
+	entry.flags = transmute(Property_Flags)(bits & (1 << METHOD_DATA_SHIFT - 1)) - {.Accessor, .Lazy}
+	return true
 }
 
 // Most functions are never asked for their name, length and prototype, so these are only made when they are.
@@ -241,6 +263,9 @@ get_from :: proc "contextless" (vm: ^VM, from: ^Object, key, this: Value) -> (va
 				vm.fuel -= 1
 				continue
 			}
+			if .Lazy in entry.flags {
+				method_make(vm, entry) or_return
+			}
 			if .Accessor not_in entry.flags {
 				return keep(vm, entry.value), true
 			}
@@ -307,6 +332,7 @@ set :: proc "contextless" (vm: ^VM, to: Value, key, value: Value, strict := true
 		if entry := entry_above(vm, proto, key); entry != nil && .Accessor in entry.flags {
 			return accessor_set(vm, entry.value, to, key, value, strict)
 		}
+		(vm.error == .None) or_return
 		return !strict || throw_type(vm, "Cannot create property '%s' on a primitive value", key_text(key, buffer[:]))
 	}
 	return set_from(vm, as_object(to), to, key, value, strict)
@@ -336,6 +362,7 @@ set_from :: proc "contextless" (vm: ^VM, from: ^Object, this, key, value: Value,
 		if entry := entry_above(vm, from.proto, key); entry != nil {
 			found, has = {entry.value, entry.flags, nil}, true
 		}
+		(vm.error == .None) or_return
 	}
 	if has {
 		if .Accessor in found.flags {
@@ -377,6 +404,9 @@ is_array_like :: #force_inline proc "contextless" (o: ^Object) -> bool {
 entry_above :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> ^Entry {
 	for o := from; o != nil; o = o.proto {
 		if entry := table_find(&o.table, key); entry != nil {
+			if .Lazy in entry.flags && !method_make(vm, entry) {
+				return nil
+			}
 			return entry
 		}
 		vm.fuel -= 1

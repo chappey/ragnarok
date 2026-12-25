@@ -38,11 +38,9 @@ map_setup :: proc "contextless" (vm: ^VM) -> bool {
 		o := vm.protos[proto]
 		getter_add(vm, o, "size", map_size) or_return
 		tag_add(vm, o, "Map" if proto == .Map else "Set") or_return
-		key := key_of(vm, "entries" if proto == .Map else "values") or_return
-		all := table_find(&o.table, key).value
-		(entry_add(vm, o, vm.names[.Iterator], all, HIDDEN) != nil) or_return
+		method_share(vm, o, "entries" if proto == .Map else "values", o, vm.names[.Iterator]) or_return
 		if proto == .Set { // the same function: https://262.ecma-international.org/11.0/#sec-set.prototype.keys
-			value_add(vm, o, "keys", all, HIDDEN) or_return
+			method_share(vm, o, "values", o, key_of(vm, "keys") or_return) or_return
 		}
 	}
 	return true

@@ -16,7 +16,7 @@ package js
 import "base:intrinsics"
 import "lib:math"
 
-MEMORY_BYTES_LEAST :: 256 * 1024 // what is there from the start takes about a third of it
+MEMORY_BYTES_LEAST :: 256 * 1024 // what is there from the start takes about a quarter of it
 FUEL               :: 50_000_000 // our choice, for a start: roughly one for each call and round of a loop
 STACK_BYTES        :: 128 * 1024 // our choice, for a start: half of what a program has
 

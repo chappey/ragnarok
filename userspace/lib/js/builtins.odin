@@ -6,12 +6,16 @@ import "lib:fmt"
 // What a global object has, and the parts of the library that belong to no other file: Object, Function, Symbol,
 // Boolean, Error and console. ES2020, 18 and 19
 
+// One of the library, which has to stay where it is: an entry points to it
 @(private)
 Method :: struct {
 	name:   string,
 	native: Native_Proc,
 	arity:  u8,
 }
+
+@(private)
+METHOD_DATA_SHIFT :: 16 // above it in the flags of an entry that is Lazy is what the function gets as its data, + 1
 
 @(private)
 native_new :: proc "contextless" (vm: ^VM, name: Value, native: Native_Proc, arity: int) -> ^Function {
@@ -31,20 +35,29 @@ native_with :: proc "contextless" (vm: ^VM, native: Native_Proc, arity: int, fir
 	return object_value(f), true
 }
 
+// `data` is a number that all of them find in `vm.callee.data[0]`, for natives that are more than one function.
 @(private)
-methods_add :: proc "contextless" (vm: ^VM, on: ^Object, methods: []Method) -> bool {
+methods_add :: proc "contextless" (vm: ^VM, on: ^Object, methods: []Method, data := -1) -> bool {
 	mark := vm.temps_count
-	for m in methods {
+	flags := transmute(Property_Flags)(transmute(u32)(HIDDEN + {.Accessor, .Lazy}) | u32(data + 1) << METHOD_DATA_SHIFT)
+	for &m in methods {
 		s := string_static(vm, m.name)
 		(s != nil) or_return
 		atom := string_atom(vm, s)
 		(atom != nil) or_return
-		f := native_new(vm, string_value(atom), m.native, int(m.arity))
-		(f != nil) or_return
-		(entry_add(vm, on, string_value(atom), object_value(f), HIDDEN) != nil) or_return
+		(entry_add(vm, on, string_value(atom), Value(uintptr(&m)), flags) != nil) or_return
 		vm.temps_count = mark
 	}
 	return true
+}
+
+// The same function under another key
+@(private)
+method_share :: proc "contextless" (vm: ^VM, on: ^Object, name: string, from: ^Object, key: Value) -> bool {
+	mark := vm.temps_count
+	defer vm.temps_count = mark
+	found, has := find_own(vm, from, key_of(vm, name) or_return)
+	return has && entry_add(vm, on, key, found.value, HIDDEN) != nil
 }
 
 @(private)
@@ -554,7 +567,7 @@ is_closed :: proc "contextless" (v: Value, frozen: bool) -> bool {
 	}
 	for i in 0 ..< o.table.count {
 		entry := &o.table.entries[i]
-		if entry.key != HOLE && !is_private(entry.key) && (.Configurable in entry.flags || frozen && .Accessor not_in entry.flags && .Writable in entry.flags) {
+		if entry.key != HOLE && !is_private(entry.key) && (.Configurable in entry.flags || frozen && .Writable in entry.flags) {
 			return false
 		}
 	}
@@ -934,8 +947,9 @@ symbol_setup :: proc "contextless" (vm: ^VM) -> bool {
 		value_add(vm, f, n.text, vm.names[n.name]) or_return
 	}
 	for text in ([2]string{"for", "keyFor"}) {
-		key := key_of(vm, text) or_return
-		(^Function)(as_object(table_find(&f.table, key).value)).data[0] = f.data[0]
+		found, has := find_own(vm, f, key_of(vm, text) or_return)
+		has or_return
+		(^Function)(as_object(found.value)).data[0] = f.data[0]
 	}
 	return true
 }

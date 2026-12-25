@@ -46,55 +46,44 @@ DATE_METHODS := [?]Method {
 	{"setYear", date_set_year, 1},
 	{"toISOString", date_to_iso_string, 0},
 	{"toJSON", date_to_json, 1},
-	{"toString", date_to_string, 0},
-	{"toDateString", date_to_string, 0},
-	{"toTimeString", date_to_string, 0},
-	{"toLocaleString", date_to_string, 0},
-	{"toLocaleDateString", date_to_string, 0},
-	{"toLocaleTimeString", date_to_string, 0},
-	{"toUTCString", date_to_string, 0},
+
 	{"valueOf", date_value_of, 0},
 }
 
 @(private="file", rodata)
 DATE_STATICS := [?]Method{{"now", date_now, 0}, {"parse", date_parse, 1}, {"UTC", date_utc, 7}}
 
-// A getter and a setter for local time, and as many for UTC. A setter takes up to `most` parts, from this one on.
+// A getter and a setter for local time, and as many for UTC. A setter takes several parts, from this one on.
 @(private="file", rodata)
-DATE_PARTS := [Part]struct {
-	get, get_utc, set, set_utc: string,
-	most:                       u8,
-} {
-	.Year    = {"getFullYear", "getUTCFullYear", "setFullYear", "setUTCFullYear", 3},
-	.Month   = {"getMonth", "getUTCMonth", "setMonth", "setUTCMonth", 2},
-	.Day     = {"getDate", "getUTCDate", "setDate", "setUTCDate", 1},
-	.Hours   = {"getHours", "getUTCHours", "setHours", "setUTCHours", 4},
-	.Minutes = {"getMinutes", "getUTCMinutes", "setMinutes", "setUTCMinutes", 3},
-	.Seconds = {"getSeconds", "getUTCSeconds", "setSeconds", "setUTCSeconds", 2},
-	.Ms      = {"getMilliseconds", "getUTCMilliseconds", "setMilliseconds", "setUTCMilliseconds", 1},
-	.Weekday = {"getDay", "getUTCDay", "", "", 0},
+DATE_PARTS := [Part][4]Method {
+	.Year    = {{"getFullYear", date_get, 0}, {"getUTCFullYear", date_get, 0}, {"setFullYear", date_set, 3}, {"setUTCFullYear", date_set, 3}},
+	.Month   = {{"getMonth", date_get, 0}, {"getUTCMonth", date_get, 0}, {"setMonth", date_set, 2}, {"setUTCMonth", date_set, 2}},
+	.Day     = {{"getDate", date_get, 0}, {"getUTCDate", date_get, 0}, {"setDate", date_set, 1}, {"setUTCDate", date_set, 1}},
+	.Hours   = {{"getHours", date_get, 0}, {"getUTCHours", date_get, 0}, {"setHours", date_set, 4}, {"setUTCHours", date_set, 4}},
+	.Minutes = {{"getMinutes", date_get, 0}, {"getUTCMinutes", date_get, 0}, {"setMinutes", date_set, 3}, {"setUTCMinutes", date_set, 3}},
+	.Seconds = {{"getSeconds", date_get, 0}, {"getUTCSeconds", date_get, 0}, {"setSeconds", date_set, 2}, {"setUTCSeconds", date_set, 2}},
+	.Ms      = {
+		{"getMilliseconds", date_get, 0}, {"getUTCMilliseconds", date_get, 0}, {"setMilliseconds", date_set, 1}, {"setUTCMilliseconds", date_set, 1},
+	},
+	.Weekday = {{"getDay", date_get, 0}, {"getUTCDay", date_get, 0}, {}, {}},
 }
 
+@(private="file")
+IS_UTC :: 1 << 4 // with the Part in the data of such a function
 @(private)
 date_setup :: proc "contextless" (vm: ^VM) -> bool {
 	class_add(vm, "Date", date_make, 7, .Date, DATE_METHODS[:], DATE_STATICS[:]) or_return
 	p := vm.protos[.Date]
-	for names, part in DATE_PARTS {
-		for m, i in ([4]Method{{names.get, date_get, 0}, {names.get_utc, date_get, 0}, {names.set, date_set, names.most}, {names.set_utc, date_set, names.most}}) {
-			if m.name != "" {
-				methods_add(vm, p, {m}) or_return
-				f := (^Function)(as_object(p.table.entries[p.table.count - 1].value))
-				f.data = {int_value(i32(part)), bool_value(i % 2 == 1)}
-			}
+	for part in Part {
+		for i in 0 ..< (2 if part == .Weekday else 4) {
+			methods_add(vm, p, DATE_PARTS[part][i:i + 1], int(part) | (IS_UTC if i % 2 == 1 else 0)) or_return
 		}
 	}
 	for form in Date_Form {
-		key := key_of(vm, FORM_NAMES[form]) or_return
-		(^Function)(as_object(table_find(&p.table, key).value)).data[0] = int_value(i32(form))
+		methods_add(vm, p, ([^]Method)(&DATE_FORMS[form])[:1], int(form)) or_return
 	}
 	// https://262.ecma-international.org/11.0/#sec-date.prototype.togmtstring
-	key := key_of(vm, "toUTCString") or_return
-	value_add(vm, p, "toGMTString", table_find(&p.table, key).value, HIDDEN) or_return
+	method_share(vm, p, "toUTCString", p, key_of(vm, "toGMTString") or_return) or_return
 	name := string_static(vm, "[Symbol.toPrimitive]")
 	(name != nil) or_return
 	f := native_new(vm, string_value(name), date_to_primitive, 1)
@@ -275,8 +264,9 @@ date_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	if t != t {
 		return number_value(t), true
 	}
-	p := parts_of(t if vm.callee.data[1] == TRUE else t + offset(vm))
-	return number_value(p[Part(as_int(vm.callee.data[0]))]), true
+	how := as_int(vm.callee.data[0])
+	p := parts_of(t if how & IS_UTC != 0 else t + offset(vm))
+	return number_value(p[Part(how &~ IS_UTC)]), true
 }
 
 // https://262.ecma-international.org/11.0/#sec-date.prototype.gettimezoneoffset
@@ -314,12 +304,13 @@ https://262.ecma-international.org/11.0/#sec-date.prototype.setfullyear
 */
 @(private="file")
 date_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	first, ahead := Part(as_int(vm.callee.data[0])), 0 if vm.callee.data[1] == TRUE else offset(vm)
+	how := as_int(vm.callee.data[0])
+	first, ahead := Part(how &~ IS_UTC), 0 if how & IS_UTC != 0 else offset(vm)
 	d, t := this_date(vm, this) or_return
 	is_date := t == t
 	p := parts_of(t + ahead if is_date else 0)
 	given := args if len(args) > 0 else {UNDEFINED}
-	parts_read(vm, given, first, int(DATE_PARTS[first].most), &p) or_return
+	parts_read(vm, given, first, int(DATE_PARTS[first][2].arity), &p) or_return
 	if !is_date && first != .Year {
 		return number_value(math.NAN), true
 	}
@@ -364,14 +355,14 @@ Date_Form :: enum u8 {
 }
 
 @(private="file", rodata)
-FORM_NAMES := [Date_Form]string {
-	.Full        = "toString",
-	.Day         = "toDateString",
-	.Time        = "toTimeString",
-	.Utc         = "toUTCString",
-	.Locale      = "toLocaleString",
-	.Locale_Day  = "toLocaleDateString",
-	.Locale_Time = "toLocaleTimeString",
+DATE_FORMS := [Date_Form]Method {
+	.Full        = {"toString", date_to_string, 0},
+	.Day         = {"toDateString", date_to_string, 0},
+	.Time        = {"toTimeString", date_to_string, 0},
+	.Utc         = {"toUTCString", date_to_string, 0},
+	.Locale      = {"toLocaleString", date_to_string, 0},
+	.Locale_Day  = {"toLocaleDateString", date_to_string, 0},
+	.Locale_Time = {"toLocaleTimeString", date_to_string, 0},
 }
 
 @(private="file")
