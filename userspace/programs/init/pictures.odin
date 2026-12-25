@@ -1,5 +1,6 @@
 package init
 
+import "base:intrinsics"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
@@ -124,6 +125,11 @@ backdrop_follow :: proc "contextless" () {
 	}
 	if g_backdrop.count == 0 || g_backdrop_screen == g_screen ||
 	   g_wm < 0 || g_programs[g_wm].start == nil {
+		return
+	}
+	// Once it has read what it was given, it has the memory for its bars and menus. Before that the picture could take what is
+	// left, and it would end and start again, and the picture with it.
+	if m := &g_programs[g_wm].start.messages; intrinsics.atomic_load(&m.popped) != m.pushed {
 		return
 	}
 	before := g_backdrop_screen
