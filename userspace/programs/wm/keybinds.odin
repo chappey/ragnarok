@@ -50,7 +50,11 @@ handle :: proc "contextless" (event: ipc.Event) {
 			lock_key(keys.take(&g_typing, event.code, event.down, ipc.now_us()))
 			return
 		}
-		if event.code >= KEY_MODIFIERS && event.code < KEY_MODIFIERS + 8 {
+		is_modifier := event.code >= KEY_MODIFIERS && event.code < KEY_MODIFIERS + 8
+		if event.down && (g_typing.modifiers & SUPER != 0 || is_modifier && SUPER & (1 << (event.code - KEY_MODIFIERS)) != 0) {
+			hold_end(spent = false)
+		}
+		if is_modifier {
 			g_repeat_us = 0
 		} else if !event.down && event.code == g_repeat_key {
 			g_repeat_us = 0
@@ -72,7 +76,7 @@ handle :: proc "contextless" (event: ipc.Event) {
 		}
 		if g_typing.modifiers & SUPER != 0 {
 			g_engaged = -1
-		} else if event.down && g_menu == .None {
+		} else if event.down && g_menu == .None && !holds() {
 			g_engaged = key_window()
 		}
 		if g_menu == .Switch && alt && g_typing.modifiers & ALT == 0 {
@@ -88,9 +92,9 @@ handle :: proc "contextless" (event: ipc.Event) {
 			carry_end(false)
 			return
 		}
-		send(key_window(), event)
+		key_send(event)
 	case .Pad, .Stick:
-		if !g_lock.on {
+		if !g_lock.on && !holds() {
 			send(key_window(), event)
 		}
 	case .Motion, .Point:
@@ -141,6 +145,9 @@ handle :: proc "contextless" (event: ipc.Event) {
 		if g_lock.on {
 			lock_pointer(event)
 			return
+		}
+		if event.down {
+			hold_end(spent = false)
 		}
 		if g_snip != .Off {
 			snip_button(event)

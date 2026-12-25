@@ -72,6 +72,8 @@ Bar :: struct {
 	playing:     [PLAYING_MOST]u8, // what a window plays
 	playing_count: int,
 	player:      u32, // its number
+	hold:        Hold_Sign, // at the monitor with the keys
+	opening:     string, // the app, one of ipc.app_names
 	net, audio:  ipc.Name,
 	arcs:        int, // of the icon for the network; -1: it has a cable
 	time:        i64, // of the last full minute, or second if those are shown
@@ -153,7 +155,11 @@ bar_draw :: proc "contextless" (s: ^Strip, workspace, monitor: int) -> bool {
 	tray_draw(s, &area, &b)
 	tabs_draw(s, &area, &b)
 	load_draw(s, &area, &b)
-	playing_draw(s, area, &b)
+	if b.hold != .None {
+		hold_draw(s, area, &b)
+	} else {
+		playing_draw(s, area, &b)
+	}
 	for &part in s.parts {
 		part.x, part.y = part.x + s.rect.x, part.y + s.rect.y
 	}
@@ -216,6 +222,9 @@ bar_read :: proc "contextless" (workspace, monitor: int) -> Bar {
 			b.player = w.id
 			break
 		}
+	}
+	if b.has_keys {
+		b.hold, b.opening = hold_sign()
 	}
 	if g_menu == .None && g_snip == .Off && g_held == 0 && g_carry.from == 0 && captor() < 0 && monitor == monitor_at(g_pointer) {
 		b.over, b.over_tab = part_at(g_pointer)

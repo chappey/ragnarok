@@ -25,7 +25,7 @@ Window :: struct {
 	pages:        u64,
 	pixels:       int, // that fit there
 	clipboard:    bool, // it can use it by its own keys
-	copies, pastes, saves, notes, drags, choices, picks, leads: u32, // of these we know
+	copies, pastes, saves, notes, drags, choices, picks, leads, begins: u32, // of these we know
 	asked:        bool, // to close, before the machine stops
 	touched:      bool, // got a key or a button since its last copy
 	touched_us:   u64, // when it last did
@@ -96,6 +96,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		choice_follow()
 		lead_follow()
+		hold_look(now)
 		corner_look(now)
 		g_toast_next_us = toasts_look(now)
 		wifi_look(now)
@@ -128,6 +129,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		if g_settings_wish && g_settings_file.channel != nil && g_settings_step == .Idle {
 			until = min(until, g_settings_next_us)
+		}
+		if next := hold_next_us(now); next != 0 {
+			until = min(until, next)
 		}
 		if g_menu == .Wifi {
 			until = min(until, g_air.next_us)
@@ -204,6 +208,12 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 	case .Leave: leave_begin(.Halt if m.id == 1 else .Reboot)
 	case .Ended:
 		launcher_know()
+		if m.id == g_launcher {
+			launcher_look()
+		}
+		defer if m.id == g_launcher {
+			launcher_left()
+		}
 		if m.id == g_launcher && !m.failed {
 			launcher_response(string(m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)]))
 		} else if m.text_count > 0 {
@@ -248,6 +258,7 @@ window_add :: proc "contextless" (m: ^ipc.Message) {
 			choices   = shared.choices,
 			picks     = shared.picks,
 			leads     = shared.leads,
+			begins    = shared.begins,
 		}
 		copy(w.name[:len(w.name) - 1], m.text[:min(m.text_count, len(m.text))])
 		if m.overlay {
@@ -281,6 +292,7 @@ window_add :: proc "contextless" (m: ^ipc.Message) {
 			if g_floats[i] {
 				deed_know(.Float)
 			}
+			g_hold.came = w.id
 			tile_add(i, workspace)
 			workspace_switch(workspace)
 		}
@@ -348,7 +360,7 @@ window_grow :: proc "contextless" (w: ^Window, i: int, m: ^ipc.Message) {
 	ipc.connection_close(w.shared, w.pages, w.region, w.peer)
 	w.shared, w.region, w.peer, w.pages, w.pixels = shared, m.region, m.peer, u64(m.pages), window_pixels(m)
 	w.copies, w.pastes, w.saves, w.notes, w.drags = shared.copies, shared.pastes, shared.saves, shared.notes, shared.drags
-	w.choices, w.picks, w.leads = shared.choices, shared.picks, shared.leads
+	w.choices, w.picks, w.leads, w.begins = shared.choices, shared.picks, shared.leads, shared.begins
 	w.asked = false // that was in the old one
 	send(i, {kind = .Blur})
 	if i == key_window() {
@@ -458,6 +470,7 @@ Request :: struct {
 	id:   u32, // Stop: a window. App: which
 	part: Rect, // of the screen, for a Screenshot. Empty: all
 	about: string, // an argument for an App, or ""
+	hold:  u32, // the keys wait for its window, see hold_begin
 }
 
 g_requests: [8]Request
@@ -465,7 +478,9 @@ g_request_count: int
 g_request_sent: Request // the last one. None: its response was seen
 
 request_add :: proc "contextless" (r: Request) {
+	r := r
 	if r.op == .App {
+		r.hold = hold_begin(ipc.App(r.id))
 		#partial switch ipc.App(r.id) {
 		case .Launcher:   deed_know(.Launcher)
 		case .Screenshot: deed_know(.Picture)
@@ -488,6 +503,7 @@ request_failed :: proc "contextless" (r: Request, error: ipc.Fs_Error) {
 	text: [ipc.NOTE_BYTES]u8
 	#partial switch r.op {
 	case .App:
+		hold_failed(r.hold)
 		g_scratch_until_us = 0 // no window comes for it
 		if ipc.App(r.id) == .Record && order_waits() {
 			order_end(fmt.bprintf(text[:], "record could not open: %s", ipc.start_error_text(error)), nil)
@@ -518,6 +534,8 @@ request_know :: proc "contextless" () {
 	}
 	if error := ipc.g_start.request.error; error != .None {
 		request_failed(r, error)
+	} else if r.hold != 0 {
+		hold_know(r.hold, ipc.g_start.request.id)
 	}
 }
 
@@ -790,6 +808,7 @@ focus :: proc "contextless" (w: int) {
 	if old == w && g_focus[g_workspace] == w {
 		return
 	}
+	hold_end(spent = false)
 	focus_leave()
 	g_focus[g_workspace] = w
 	use_know(w)
@@ -808,13 +827,17 @@ focus_leave :: proc "contextless" () {
 }
 
 focus_enter :: proc "contextless" () {
-	if g_menu != .None || g_snip != .Off || g_lock.on { // that has the keys until it ends
+	if g_menu != .None || g_snip != .Off || g_lock.on || holds() { // that has the keys until it ends
 		return
 	}
-	send(key_window(), {kind = .Focus, code = keys.locks(g_typing)})
+	focus_tell(key_window(), g_typing)
+}
+
+focus_tell :: proc "contextless" (w: int, typing: keys.State) {
+	send(w, {kind = .Focus, code = keys.locks(typing)})
 	for i in u8(0) ..< 8 {
-		if g_typing.modifiers & (1 << i) != 0 {
-			send(key_window(), {kind = .Key, code = KEY_MODIFIERS + i, down = true})
+		if typing.modifiers & (1 << i) != 0 {
+			send(w, {kind = .Key, code = KEY_MODIFIERS + i, down = true})
 		}
 	}
 }

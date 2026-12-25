@@ -47,12 +47,12 @@ SHIFT_BITS   :: 0x22
 @(private) ALT_BITS     :: 0x44
 
 // HID Usage Tables 1.7, 10
-@(private) KEY_CAPS_LOCK :: 0x39
+KEY_CAPS_LOCK :: 0x39
 @(private) KEY_F1        :: 0x3A // from here to F12 without a gap
 @(private) KEY_F12       :: 0x45
 @(private) KEY_HOME      :: 0x4A // from here to the arrow up they come in the order of HOME to UP
 @(private) KEY_UP        :: 0x52
-@(private) KEY_NUM_LOCK  :: 0x53
+KEY_NUM_LOCK  :: 0x53
 @(private) KEY_PAD       :: 0x54 // from here to its dot without a gap
 @(private) KEY_PAD_END   :: 0x63
 @(private) KEY_EUROPE_1  :: 0x32 // beside Enter

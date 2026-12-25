@@ -259,5 +259,9 @@ search_choose :: proc "contextless" () -> bool {
 			g_wrong = opener.start(app, files, hit.path)
 		}
 	}
-	return g_wrong == ""
+	if g_wrong != "" {
+		return false
+	}
+	ipc.begins_tell(ipc.g_start.request.id)
+	return true
 }

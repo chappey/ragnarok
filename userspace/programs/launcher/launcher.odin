@@ -361,8 +361,10 @@ item_open :: proc "contextless" (item: ^Item) {
 				if g_wrong != "" {
 					return
 				}
+				ipc.begins_tell(ipc.g_start.request.id)
 				break
 			}
+			ipc.begins_tell()
 			ipc.status_set("open ", name)
 			break
 		}
@@ -382,6 +384,7 @@ item_open :: proc "contextless" (item: ^Item) {
 		if g_wallpapers {
 			return // it stays, to try another one
 		}
+		ipc.begins_tell(ipc.g_start.request.id)
 	case .Windows:
 		text: [20]u8
 		ipc.status_set(fmt.bprintf(text[:], "window %i", item.number))

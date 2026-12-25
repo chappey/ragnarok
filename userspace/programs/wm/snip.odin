@@ -34,6 +34,7 @@ snip_begin :: proc "contextless" (records := false) {
 		return
 	}
 	snip_end()
+	hold_end(spent = false)
 	focus_leave()
 	g_snip_records = records
 	g_snip, g_snip_rect = .Ready, {}

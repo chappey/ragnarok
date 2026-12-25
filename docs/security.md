@@ -114,6 +114,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
   - *Changing it afterwards:* `wm` takes a copy, shows that, and passes on that. If the program ends, the card goes.
 
   A place on a disk needs no question: `files` shows it to the user, and the program learns nothing, not even whether it is there. *(Trade-off: a user who agrees to an address with data in it has sent it. A program can say something in how it writes the address of a harmless page, which nobody would notice.)*
+- **3.36 Keys that wait for a window:** What is typed while a program is opening can be a command or a passphrase, so `wm` gives it only to the window with the number that `init` has named for this start, and only while nothing has come between the user and that window (Services 5.32). Otherwise nobody gets it. Only what the user opens through `wm` or the launcher begins it: a program that writes the same words into its `Window` as the launcher does has no effect, as `wm` looks for them only in the run that it has started as the launcher. The launcher says from which key on, but the keys themselves are a copy that `wm` kept, and the run that it names has to be younger than itself. That copy is zeroed as soon as it is handed over or dropped, and nothing about it goes to the log or the bar, not even how many there are. *(Trade-off: a launcher that is taken over could send these keys to any program it starts, but it gets all that is typed into it anyway.)*
 
 ## 4 Memory Protections
 

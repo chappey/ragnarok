@@ -235,6 +235,8 @@ Window :: struct #align (4096) {
 	picks:         u32, // by the program that the window manager has the user choose with: rises when that is in `drag`
 	leads:         u32, // rises when the program wants the user to see what is in `lead`
 	lead:          Lead,
+	begins:        u32, // by the launcher: rises when it starts what the user has chosen. For all others it does nothing
+	begun:         u32, // the run, if it has asked init itself, or 0: what its status says when it ends
 }
 
 // What the pictures of a program cost it, as it says itself.
@@ -665,6 +667,14 @@ lead :: proc "contextless" (kind: Lead_Kind, text: string) -> bool {
 	intrinsics.atomic_add(&g_window.leads, 1)
 	sys.event_raise(g_window_peer)
 	return true
+}
+
+// From the launcher: what the user types from here on is for the window of that run, or of what our status names if it is 0.
+// Take no more events after that. Services 5.32
+begins_tell :: proc "contextless" (run: u32 = 0) {
+	g_window.begun = run
+	intrinsics.atomic_add(&g_window.begins, 1)
+	sys.event_raise(g_window_peer)
 }
 
 // Offers text to the clipboard.

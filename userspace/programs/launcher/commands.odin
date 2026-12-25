@@ -1,5 +1,6 @@
 package launcher
 
+import "lib:fmt"
 import "lib:ini"
 import "lib:ipc"
 import "lib:settings"
@@ -58,6 +59,9 @@ commands_add :: proc "contextless" () {
 // Ends the program unless it stays, to try another one, or says in g_wrong why it did not work.
 command_do :: proc "contextless" (command: Command) {
 	if status := g_commands[command].status; status != "" {
+		if fmt.starts_fold(status, "open ") {
+			ipc.begins_tell()
+		}
 		ipc.status_set(status)
 		ipc.exit()
 	}

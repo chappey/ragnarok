@@ -108,6 +108,7 @@ menu_rows :: proc "contextless" () -> int {
 }
 
 menu_show :: proc "contextless" (menu: Menu) {
+	hold_end(spent = menu == .Lead || menu == .Leave) // those can come by themselves
 	focus_leave()
 	if menu != .Leave {
 		g_leave = {}

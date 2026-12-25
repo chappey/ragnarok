@@ -78,6 +78,7 @@ lock_begin :: proc "contextless" () {
 	}
 	menu_close()
 	snip_end()
+	hold_end(spent = false)
 	if g_carry.from != 0 {
 		carry_end(false)
 	}
