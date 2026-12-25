@@ -33,6 +33,7 @@ number_at :: #force_inline proc "contextless" (at, bytes: int) -> (number: int) 
 section_at :: #force_inline proc "contextless" (section: Section) -> (from, to: int) {
 	return section_in(DATA, int(section))
 }
+
 // -- Upper and lower case --
 
 // Only those that become one other character are here. https://www.unicode.org/reports/tr44/#Casemapping

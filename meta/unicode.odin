@@ -99,7 +99,8 @@ unicode_make :: proc(folder: string) {
 }
 
 @(private="file")
-sections_write :: proc(path: string, out: [$E][dynamic]u8) {	whole: [dynamic]u8
+sections_write :: proc(path: string, out: [$E][dynamic]u8) {
+	whole: [dynamic]u8
 	at := (len(E) + 1) * 4
 	for section in out {
 		number_put(&whole, at, 4)
