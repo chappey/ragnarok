@@ -169,7 +169,9 @@ keep :: proc "contextless" (vm: ^VM, v: Value) -> Value {
 	return v
 }
 
-// Room for `count` items that belong to some other block
+// Room for `count` items that belong to some other block. Until then only `vm.temps` keeps it alive. If such a block grows,
+// the new one has to take the place of the old one there, as in `builder_room`. Behind it, it goes when somebody sets
+// `temps_count` back to what it was before, though it is still in use.
 @(private)
 raw_new :: proc "contextless" (vm: ^VM, $T: typeid, count: int) -> [^]T {
 	h := block_new(vm, .Raw, size_of(Header) + count * size_of(T))

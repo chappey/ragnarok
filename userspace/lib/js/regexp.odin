@@ -9,7 +9,7 @@ Regular expressions: https://262.ecma-international.org/11.0/#sec-regexp-regular
 A pattern becomes a program of 32-bit words for a machine that goes back when it cannot go on. What it needs to go back is on the unused end of the stack of values, which nothing else uses meanwhile, so it is
 as deep as that and no deeper. Each step costs fuel, as there are patterns that take forever.
 
-All of the 16th edition is there but the flag v.
+All of the 16th edition is there.
 */
 
 Regexp_Flag :: enum u8 { // in the order of `flags`
@@ -19,13 +19,19 @@ Regexp_Flag :: enum u8 { // in the order of `flags`
 	Multiline,
 	Dot_All,
 	Unicode,
+	Unicode_Sets, // which makes it one of Unicode as well: see `is_unicode`
 	Sticky,
 }
 
 Regexp_Flags :: bit_set[Regexp_Flag; u8]
 
 @(private, rodata)
-REGEXP_LETTERS := [Regexp_Flag]u8{.Has_Indices = 'd', .Global = 'g', .Ignore_Case = 'i', .Multiline = 'm', .Dot_All = 's', .Unicode = 'u', .Sticky = 'y'}
+REGEXP_LETTERS := [Regexp_Flag]u8{.Has_Indices = 'd', .Global = 'g', .Ignore_Case = 'i', .Multiline = 'm', .Dot_All = 's', .Unicode = 'u', .Unicode_Sets = 'v', .Sticky = 'y'}
+
+@(private)
+is_unicode :: #force_inline proc "contextless" (how: Regexp_Flags) -> bool {
+	return how & {.Unicode, .Unicode_Sets} != {}
+}
 
 @(private)
 WORDS_MOST  :: 1 << 20 // our choice: of one program
@@ -46,6 +52,7 @@ Inst :: enum u8 {
 	All,
 	Class, // how many ranges, each of two words
 	Class_Not,
+	One_Of, // length * 4, 2 if they end here, 1 if case does not matter, and words: how many strings of so many characters, and these in order
 	Run, // words of the one instruction that follows, and two words: least, most. As often as it can
 	Jump, // by
 	Try, // by: goes on, and there if that fails
@@ -76,6 +83,7 @@ Maker :: struct {
 	at:         int,
 	flags:      Regexp_Flags,
 	words:      [^]u32,
+	temp:       int, // where the program is in `vm.temps`: see `put`
 	count:      int,
 	capacity:   int,
 	groups:     int, // that are open or closed already, with the whole match
@@ -103,6 +111,9 @@ put :: proc "contextless" (m: ^Maker, word: u32) {
 			mistake(m, "Regular expression too large")
 			return
 		}
+		if m.words == nil {
+			m.temp = m.vm.temps_count
+		}
 		capacity := max(m.capacity * 2, 32)
 		words := raw_new(m.vm, u32, capacity)
 		if words == nil {
@@ -111,6 +122,9 @@ put :: proc "contextless" (m: ^Maker, word: u32) {
 		}
 		copy(words[:m.count], m.words[:m.count])
 		raw_free(m.vm, m.words)
+		if m.temp < TEMPS_MOST { // It stays when `temps_count` is set back to what it was before it grew.
+			m.vm.temps[m.temp] = header_of(words)
+		}
 		m.words, m.capacity = words, capacity
 	}
 	m.words[m.count] = word
@@ -179,15 +193,15 @@ accept_text :: proc "contextless" (m: ^Maker, text: string) -> bool {
 // https://262.ecma-international.org/16.0/#sec-countleftcapturingparenswithin
 @(private="file")
 groups_count :: proc "contextless" (m: ^Maker) {
-	in_class := false
+	depth := 0 // of classes
 	m.groups_all = 1
 	for ; more(m); m.at += 1 {
 		switch unit(m) {
 		case '\\': m.at += 1
-		case '[':  in_class = true
-		case ']':  in_class = false
+		case '[':  depth = depth + 1 if .Unicode_Sets in m.flags else 1
+		case ']':  depth = max(depth - 1, 0) if .Unicode_Sets in m.flags else 0
 		case '(':
-			if in_class {
+			if depth > 0 {
 				continue
 			}
 			if m.at + 1 < int(m.source.length) && unit(m, 1) == '?' {
@@ -418,6 +432,9 @@ term_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool) 
 		return false, true
 	case '[':
 		m.at += 1
+		if .Unicode_Sets in m.flags {
+			return sets_make(m, class_read), true
+		}
 		step_back(m)
 		class_make(m)
 		step_back(m)
@@ -696,6 +713,9 @@ escape_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool
 		step_back(m)
 		return false, true
 	case 'p', 'P':
+		if .Unicode_Sets in m.flags {
+			return sets_make(m, class_escape), true
+		}
 		if .Unicode in m.flags {
 			m.at += 1
 			step_back(m)
@@ -892,14 +912,24 @@ class_add :: proc "contextless" (m: ^Maker, letter: u8) {
 		range_add(m, r[0], r[1])
 	}
 	if letter < 'a' {
-		set_invert(m, start)
+		set_not(m, start)
 	}
 }
 
-// UnicodePropertyValueExpression, behind the p
+// All other characters. With the flag v no two characters that are the same but for their case are treated differently.
+// https://262.ecma-international.org/16.0/#sec-maybesimplecasefolding
+@(private="file")
+set_not :: proc "contextless" (m: ^Maker, start: int) {
+	if m.flags & {.Unicode_Sets, .Ignore_Case} == {.Unicode_Sets, .Ignore_Case} {
+		set_fold(m, start)
+	}
+	set_invert(m, start)
+}
+
+// UnicodePropertyValueExpression, behind the p. It gives back the strings, if the property has any.
 // https://262.ecma-international.org/16.0/#sec-patterns
 @(private="file")
-property_add :: proc "contextless" (m: ^Maker, is_not: bool) {
+property_add :: proc "contextless" (m: ^Maker, is_not: bool) -> (strings: ^Object) {
 	texts: [2][64]u8
 	lengths: [2]int
 	which := 0
@@ -922,7 +952,14 @@ property_add :: proc "contextless" (m: ^Maker, is_not: bool) {
 	}
 	p: Property
 	if has && accept(m, '}') {
-		p, has = property_find(string(texts[0][:lengths[0]]), string(texts[1][:lengths[1]]), which == 1)
+		name, value := string(texts[0][:lengths[0]]), string(texts[1][:lengths[1]])
+		p, has = property_find(name, value, which == 1)
+		if !has && .Unicode_Sets in m.flags && which == 0 && !is_not {
+			p, has = property_find(name, "", false, true)
+			if has {
+				return strings_add(m, p)
+			}
+		}
 	} else {
 		has = false
 	}
@@ -955,8 +992,9 @@ property_add :: proc "contextless" (m: ^Maker, is_not: bool) {
 	}
 	m.count = start + count
 	if is_not {
-		set_invert(m, start)
+		set_not(m, start)
 	}
+	return
 }
 
 @(private="file")
@@ -1209,6 +1247,423 @@ class_atom :: proc "contextless" (m: ^Maker) -> (c: rune, is_set: bool) {
 	return
 }
 
+// -- Sets of characters and strings --
+
+/*
+With the flag v a class is made of others by adding, taking away and what is in both, and may have strings. Those are the
+keys of an object, or nil if there cannot be any; the characters are the end of the program, as above.
+https://262.ecma-international.org/16.0/#prod-ClassSetExpression
+*/
+@(private="file")
+Set_Proc :: #type proc "contextless" (m: ^Maker) -> (strings: ^Object, is_not: bool)
+
+// Strings come before single characters, longer ones first, and nothing at all comes last.
+// https://262.ecma-international.org/16.0/#sec-compileatom
+@(private="file")
+sets_make :: proc "contextless" (m: ^Maker, set_read: Set_Proc) -> (may_be_empty: bool) {
+	mark := m.vm.temps_count
+	block := m.count
+	step_back(m)
+	start := m.count + 1
+	put(m, 0)
+	strings, is_not := set_read(m)
+	set_done(m, start, is_not)
+	step_back(m)
+	if m.why != "" || strings == nil || strings.table.live == 0 {
+		m.vm.temps_count = mark
+		return
+	}
+	list := raw_new(m.vm, ^String, int(strings.table.live))
+	if list == nil {
+		mistake(m, "Out of memory")
+		return
+	}
+	count := 0
+	size := 0 // of what is put in front of the class
+	for entry in strings.table.entries[:strings.table.count] {
+		if entry.key != HOLE {
+			list[count] = as_string(entry.key)
+			size += chars_count(list[count])
+			m.vm.fuel -= 1 + i64(list[count].length >> 2)
+			count += 1
+		}
+	}
+	m.vm.fuel -= i64(count) * 4 + i64(size) * 2
+	dsa.sort(list[:count], proc "contextless" (a, b: ^^String) -> bool {
+		long, other := chars_count(a^), chars_count(b^)
+		if long != other {
+			return long > other
+		}
+		return chars_compare(a^, b^) < 0
+	})
+	if chars_count(list[count - 1]) == 0 {
+		may_be_empty = true
+		count -= 1
+		insert(m, block, encode(.Try, m.count - block))
+	}
+	for i in 0 ..< count {
+		if i == 0 || chars_count(list[i]) != chars_count(list[i - 1]) {
+			size += 4
+		}
+	}
+	class_size := m.count - block
+	for _ in 0 ..< size {
+		put(m, 0)
+	}
+	if m.why != "" {
+		return
+	}
+	copy(m.words[block + size:m.count], m.words[block:block + class_size])
+	at := block
+	for i := 0; i < count; {
+		length := chars_count(list[i])
+		same := i
+		for same < count && chars_count(list[same]) == length {
+			same += 1
+		}
+		words := (same - i) * length
+		m.words[at] = encode(.Try, words + 3)
+		m.words[at + 1] = encode(.One_Of, length * 4 + int(m.backwards) * 2 + int(.Ignore_Case in m.flags))
+		m.words[at + 2] = u32(same - i)
+		at += 3
+		for s in list[i:same] {
+			for unit := 0; unit < int(s.length); at += 1 {
+				c, units := rune_at(s, unit)
+				m.words[at] = u32(c)
+				unit += units
+			}
+		}
+		at += 1
+		m.words[at - 1] = encode(.Jump, m.count - at)
+		i = same
+	}
+	raw_free(m.vm, list)
+	m.vm.temps_count = mark
+	return
+}
+
+@(private="file")
+chars_count :: proc "contextless" (s: ^String) -> (count: int) {
+	for at := 0; at < int(s.length); count += 1 {
+		_, units := rune_at(s, at)
+		at += units
+	}
+	return
+}
+
+@(private="file")
+chars_compare :: proc "contextless" (a, b: ^String) -> int {
+	i, k := 0, 0
+	for i < int(a.length) && k < int(b.length) {
+		x, units := rune_at(a, i)
+		y, more_units := rune_at(b, k)
+		if x != y {
+			return int(x) - int(y)
+		}
+		i += units
+		k += more_units
+	}
+	return (int(a.length) - i) - (int(b.length) - k)
+}
+
+// One string of a set, which was in memory before its builder. A single character is one of the characters.
+@(private="file")
+string_add :: proc "contextless" (m: ^Maker, strings: ^Object, chars: ^Builder) -> bool {
+	v, ok := builder_done(chars)
+	if ok {
+		s := as_string(v)
+		if s.length > 0 && chars_count(s) == 1 {
+			c, _ := rune_at(s, 0)
+			range_add(m, c, c)
+			m.vm.temps_count = chars.temp
+			return true
+		}
+		atom := string_atom(m.vm, s)
+		if ok = atom != nil; ok && table_find(&strings.table, string_value(atom)) == nil {
+			ok = entry_add(m.vm, strings, string_value(atom), TRUE, PLAIN) != nil
+		}
+	}
+	if !ok {
+		mistake(m, "Out of memory")
+	}
+	m.vm.temps_count = chars.temp
+	return ok
+}
+
+@(private="file")
+strings_new :: proc "contextless" (m: ^Maker) -> ^Object {
+	o := object_new(m.vm, Object, .Object, nil)
+	if o == nil {
+		mistake(m, "Out of memory")
+	}
+	return o
+}
+
+@(private="file")
+strings_add :: proc "contextless" (m: ^Maker, p: Property) -> ^Object {
+	Into :: struct {
+		m:       ^Maker,
+		strings: ^Object,
+	}
+	into := Into{m, strings_new(m)}
+	if into.strings == nil {
+		return nil
+	}
+	property_strings(p, &into, proc "contextless" (data: rawptr, chars: []rune) -> bool {
+		into := (^Into)(data)
+		vm := into.m.vm
+		vm.fuel -= 4
+		b := builder(vm, 32)
+		for c in chars {
+			put_rune(&b, canonical(c, true) if .Ignore_Case in into.m.flags else c)
+		}
+		return string_add(into.m, into.strings, &b) && vm.fuel > 0
+	})
+	return into.strings
+}
+
+// \d, \w and the like, and \p, from its letter on
+@(private="file")
+class_escape :: proc "contextless" (m: ^Maker) -> (strings: ^Object, is_not: bool) {
+	letter := unit(m)
+	m.at += 1
+	if letter == 'p' || letter == 'P' {
+		return property_add(m, letter == 'P'), false
+	}
+	class_add(m, u8(letter))
+	return
+}
+
+// ClassContents, behind the bracket
+// https://262.ecma-international.org/16.0/#prod-ClassUnion
+@(private="file")
+class_read :: proc "contextless" (m: ^Maker) -> (strings: ^Object, is_not: bool) {
+	if !stack_check(m.vm) {
+		mistake(m, "Regular expression too large")
+		return
+	}
+	start := m.count
+	is_not = accept(m, '^')
+	for count := 0; m.why == ""; count += 1 {
+		if accept(m, ']') {
+			break
+		}
+		if !more(m) {
+			mistake(m, "Unterminated character class")
+			return
+		}
+		c, is_char, more_strings := operand_read(m)
+		if m.why != "" {
+			return
+		}
+		if is_char {
+			high := c
+			if unit(m) == '-' && unit(m, 1) != '-' {
+				m.at += 1
+				if high, is_char, _ = operand_read(m); !is_char || high < c {
+					mistake(m, "Invalid range in character class")
+					return
+				}
+				count += 1 // Nothing can be taken from it.
+			}
+			range_add(m, c, high)
+		}
+		strings = strings_join(m, strings, more_strings)
+		if count == 0 && (unit(m) == '&' && unit(m, 1) == '&' || unit(m) == '-' && unit(m, 1) == '-') {
+			strings = operations_read(m, start, strings, unit(m))
+			break
+		}
+	}
+	if is_not && strings != nil {
+		mistake(m, "Negated character class may contain strings")
+	}
+	return
+}
+
+@(private="file")
+strings_join :: proc "contextless" (m: ^Maker, a, b: ^Object) -> ^Object {
+	if a == nil || b == nil {
+		return a if b == nil else b
+	}
+	for i in 0 ..< b.table.count {
+		key := b.table.entries[i].key
+		if key != HOLE && table_find(&a.table, key) == nil && entry_add(m.vm, a, key, TRUE, PLAIN) == nil {
+			mistake(m, "Out of memory")
+			break
+		}
+	}
+	m.vm.fuel -= i64(b.table.count)
+	return a
+}
+
+// All && or all --, up to the bracket
+// https://262.ecma-international.org/16.0/#prod-ClassIntersection
+// https://262.ecma-international.org/16.0/#prod-ClassSubtraction
+@(private="file")
+operations_read :: proc "contextless" (m: ^Maker, start: int, first: ^Object, sign: u16) -> (strings: ^Object) {
+	strings = first
+	for m.why == "" && !accept(m, ']') {
+		if unit(m) != sign || unit(m, 1) != sign || sign == '&' && unit(m, 2) == '&' {
+			mistake(m, "Invalid set operation in character class")
+			return
+		}
+		m.at += 2
+		set_ready(m, start)
+		middle := m.count
+		c, is_char, others := operand_read(m)
+		if is_char {
+			range_add(m, c, c)
+		}
+		if m.why != "" {
+			return
+		}
+		if sign == '-' {
+			set_not(m, middle)
+		} else {
+			set_ready(m, middle)
+		}
+		sets_cut(m, start, middle)
+		if strings == nil {
+			continue
+		}
+		if others == nil {
+			if sign == '&' {
+				strings = nil
+			}
+			continue
+		}
+		for i in 0 ..< strings.table.count {
+			entry := &strings.table.entries[i]
+			if entry.key != HOLE && (table_find(&others.table, entry.key) != nil) != (sign == '&') {
+				table_remove(&strings.table, entry)
+			}
+		}
+		m.vm.fuel -= i64(strings.table.count)
+	}
+	return
+}
+
+@(private="file")
+set_ready :: proc "contextless" (m: ^Maker, start: int) {
+	if .Ignore_Case in m.flags {
+		set_fold(m, start)
+	} else {
+		set_sort(m, start)
+	}
+}
+
+// Leaves what is in both sets, of which the second begins where the first ends.
+@(private="file")
+sets_cut :: proc "contextless" (m: ^Maker, start, middle: int) {
+	end := m.count
+	for i, k := start, middle; i < middle && k < end && m.why == ""; {
+		low, high := max(m.words[i], m.words[k]), min(m.words[i + 1], m.words[k + 1])
+		if low <= high {
+			range_add(m, rune(low), rune(high))
+		}
+		if m.words[i + 1] < m.words[k + 1] {
+			i += 2
+		} else {
+			k += 2
+		}
+	}
+	if m.why != "" {
+		return
+	}
+	m.vm.fuel -= i64(m.count - start) >> 2
+	copy(m.words[start:m.count], m.words[end:m.count])
+	m.count = start + m.count - end
+}
+
+// ClassSetOperand. A set is added already, but one character is not, as it may begin a range.
+// https://262.ecma-international.org/16.0/#prod-ClassSetOperand
+@(private="file")
+operand_read :: proc "contextless" (m: ^Maker) -> (c: rune, is_char: bool, strings: ^Object) {
+	start := m.count
+	if accept(m, '[') {
+		is_not: bool
+		strings, is_not = class_read(m)
+		if is_not && m.why == "" {
+			set_not(m, start)
+		}
+		return
+	}
+	if unit(m) == '\\' {
+		switch unit(m, 1) {
+		case 'd', 'D', 's', 'S', 'w', 'W', 'p', 'P':
+			m.at += 1
+			strings, _ = class_escape(m)
+			return
+		case 'q':
+			m.at += 2
+			strings = quoted_read(m)
+			return
+		}
+	}
+	return set_char(m), true, nil
+}
+
+// ClassStringDisjunction, behind the q
+// https://262.ecma-international.org/16.0/#prod-ClassStringDisjunction
+@(private="file")
+quoted_read :: proc "contextless" (m: ^Maker) -> (strings: ^Object) {
+	if !accept(m, '{') {
+		mistake(m, "Invalid escape")
+		return
+	}
+	made := strings_new(m)
+	for m.why == "" {
+		b := builder(m.vm, 32)
+		count := 0
+		for more(m) && unit(m) != '|' && unit(m) != '}' && m.why == "" {
+			c := set_char(m)
+			put_rune(&b, canonical(c, true) if .Ignore_Case in m.flags else c)
+			count += 1
+		}
+		if count != 1 {
+			strings = made
+		}
+		if m.why != "" || !string_add(m, made, &b) || accept(m, '}') {
+			break
+		}
+		if !accept(m, '|') {
+			mistake(m, "Invalid escape")
+		}
+	}
+	return
+}
+
+// ClassSetCharacter
+// https://262.ecma-international.org/16.0/#prod-ClassSetCharacter
+@(private="file")
+set_char :: proc "contextless" (m: ^Maker) -> (c: rune) {
+	if accept(m, '\\') {
+		switch unit(m) {
+		case '&', '-', '!', '#', '%', ',', ':', ';', '<', '=', '>', '@', '`', '~':
+			m.at += 1
+			return rune(unit_at(m.source, m.at - 1))
+		}
+		ok := more(m)
+		if ok {
+			c, ok = char_escape(m, true)
+		}
+		if !ok {
+			mistake(m, "Invalid escape")
+		}
+		return
+	}
+	switch first := unit(m); first {
+	case '(', ')', '[', ']', '{', '}', '/', '-', '|':
+		mistake(m, "Invalid character in character class")
+		return
+	case '&', '!', '#', '$', '%', '*', '+', ',', '.', ':', ';', '<', '=', '>', '?', '@', '^', '`', '~':
+		if unit(m, 1) == first {
+			mistake(m, "Invalid set operation in character class")
+			return
+		}
+	}
+	return char_read(m)
+}
 @(private="file")
 flags_read :: proc "contextless" (flags: ^String) -> (how: Regexp_Flags, ok: bool) {
 	for i in 0 ..< int(flags.length) {
@@ -1222,13 +1677,16 @@ flags_read :: proc "contextless" (flags: ^String) -> (how: Regexp_Flags, ok: boo
 		}
 		known or_return
 	}
-	return how, true
+	return how, how & {.Unicode, .Unicode_Sets} != {.Unicode, .Unicode_Sets}
 }
 
 // The program for a pattern, or `why` there is none
 @(private="file")
 program_make :: proc "contextless" (vm: ^VM, source: ^String, how: Regexp_Flags) -> (m: Maker) {
 	m = {vm = vm, source = source, flags = how, groups = 1}
+	if is_unicode(how) {
+		m.flags += {.Unicode}
+	}
 	groups_count(&m)
 	if m.why != "" {
 		return
@@ -1423,6 +1881,52 @@ is_word_at :: proc "contextless" (x: ^Machine, at: int, has_more: bool) -> bool 
 	return false
 }
 
+@(private="file")
+char_before :: proc "contextless" (x: ^Machine, at: int) -> (before: int, fails: bool) {
+	if at == 0 {
+		return 0, true
+	}
+	if x.unicode && at > 1 {
+		if _, units := rune_at(x.text, at - 2); units == 2 {
+			return at - 2, false
+		}
+	}
+	return at - 1, false
+}
+
+// Whether one of those strings, which are in order and equally long, is at that position, and how many units it takes
+@(private="file")
+one_of :: proc "contextless" (x: ^Machine, at, length, count, rows: int, folds: bool) -> (units: int, matches: bool) {
+	low, high := 0, count
+	for low < high {
+		middle := (low + high) / 2
+		row := x.words[rows + middle * length:][:length]
+		order := 0
+		here := at
+		for wanted in row {
+			if here >= x.length {
+				order = -1
+				break
+			}
+			c, n := char_at(x, here)
+			if folds {
+				c = canonical(c, x.unicode)
+			}
+			here += n
+			if order = int(c) - int(wanted); order != 0 {
+				break
+			}
+		}
+		x.steps += 1 + length >> 2
+		switch {
+		case order == 0: return here - at, true
+		case order < 0:  high = middle
+		case:            low = middle + 1
+		}
+	}
+	return
+}
+
 // Whether it matches at exactly that position. What it captured is in the cells then.
 @(private="file")
 match_at :: proc "contextless" (x: ^Machine, start: int) -> bool {
@@ -1445,6 +1949,20 @@ match_at :: proc "contextless" (x: ^Machine, start: int) -> bool {
 			at += units
 			pc += single_words(word) - 1
 			fails = units == 0
+		case .One_Of:
+			length := operand >> 2
+			for i := 0; operand & 2 != 0 && i < length && !fails; i += 1 {
+				at, fails = char_before(x, at)
+			}
+			if !fails {
+				units, matches := one_of(x, at, length, int(x.words[pc]), pc + 1, operand & 1 != 0)
+				fails = !matches
+				at += units if operand & 2 == 0 else 0
+			}
+			pc += 1 + length * int(x.words[pc])
+			if x.steps >= STEPS_MOST && !steps_burn(x) {
+				return false
+			}
 		case .Run:
 			least, most := int(x.words[pc]), int(x.words[pc + 1])
 			pc += 2
@@ -1554,13 +2072,7 @@ match_at :: proc "contextless" (x: ^Machine, start: int) -> bool {
 				at += to - from
 			}
 		case .Step_Back:
-			fails = at == 0
-			at -= 1
-			if x.unicode && at > 0 {
-				if _, units := rune_at(x.text, at - 1); units == 2 {
-					at -= 1
-				}
-			}
+			at, fails = char_before(x, at)
 		case .Look, .Look_Not:
 			by := int(x.words[pc])
 			pc += 1
@@ -1646,7 +2158,7 @@ regexp_match :: proc "contextless" (vm: ^VM, r: ^Regexp, text: ^String, start: i
 		text           = text,
 		length         = int(text.length),
 		words          = r.program,
-		unicode        = .Unicode in r.how,
+		unicode        = is_unicode(r.how),
 		cells          = ([^]i32)(vm.stack[from:]),
 		first_register = int(r.groups) * 2,
 		undo           = ([^]Undo)(vm.stack[from + (cells + 1) / 2:]),

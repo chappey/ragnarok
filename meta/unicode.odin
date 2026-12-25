@@ -10,7 +10,8 @@ UNICODE :: "userspace/lib/js/unicode.bin"
 /*
 Makes what lib:js knows of the characters of Unicode from files of the Unicode Character Database. They lie side by side in
 one folder, though the site has some of them in folders of their own: https://www.unicode.org/Public/17.0.0/ucd/, extracted/
-and emoji/ in it. userspace/lib/js/unicode.odin reads what comes out and says what is in it.
+and emoji/ in it, and https://www.unicode.org/Public/17.0.0/emoji/ for the two with sequences. userspace/lib/js/unicode.odin
+reads what comes out and says what is in it.
 
 A set of characters is a list of the places where it begins or ends, in order. The one of a property is given by what is
 different from another set, which is the general categories that are most like it or an earlier property, whichever takes
@@ -53,6 +54,7 @@ unicode_make :: proc(folder: string) {
 		item_put(items, .Binary, names, best_base(&u, set, len(u.sets) - 1))
 	}
 	scripts_put(&u, items)
+	emoji_put(&u, items)
 	append(items, 0xFF)
 
 	fold, lower, upper: map[int]int
@@ -129,6 +131,7 @@ Item_Kind :: enum u8 { // as there
 	Binary,
 	Script,
 	Extensions, // of the script before
+	Strings,
 }
 
 @(private="file")
@@ -492,4 +495,141 @@ pairs_put :: proc(pairs: map[int]int, out: ^[dynamic]u8) {
 		}
 		number_put(out, first | (stride - 1) << 21 | (last - first) << 22 | (delta & 0x3FFFF) << 30, 6)
 	}
+}
+
+// Properties of strings: https://www.unicode.org/reports/tr51/#Emoji_Sets
+@(private="file")
+EMOJI := [?]string {
+	"Basic_Emoji", "Emoji_Keycap_Sequence", "RGI_Emoji_Modifier_Sequence", "RGI_Emoji_Flag_Sequence", "RGI_Emoji_Tag_Sequence",
+	"RGI_Emoji_ZWJ_Sequence",
+}
+
+// Characters that take one byte, as in unicode.odin of lib:js. The first two are one of the five colours of skin, and one that
+// is not that of the first.
+@(private="file")
+OFTEN := [?]int{0, 0, 0x200D, 0xFE0F, 0x20E3, 0x1F468, 0x1F469, 0x1F9D1, 0x2640, 0x2642, 0x2764, 0x1F91D, 0x1F48B, 0x1F466, 0x1F467, 0x27A1}
+
+/*
+What follows the names of such an item are records. The first byte says what it is: 0, one of its characters, with a set;
+from 1 on, one string of so many; from 0x40 on, each character of a set with the one behind it whose number in OFTEN is that
+less 0x40. A set has how many bytes it takes in front of it. RGI_Emoji, which is all the others together, has no records.
+*/
+@(private="file")
+emoji_put :: proc(u: ^Unicode, out: ^[dynamic]u8) {
+	lines: [dynamic][]string
+	append(&lines, ..lines_read(u, "emoji-sequences.txt"))
+	append(&lines, ..lines_read(u, "emoji-zwj-sequences.txt"))
+	for name in EMOJI {
+		data: [dynamic]u8
+		single: [dynamic]int
+		followed: [len(OFTEN)][dynamic]int
+		groups: map[string][dynamic]string // by what they are without their colours: those that there are
+		order: [dynamic]string
+		for line in lines {
+			if line[1] != name {
+				continue
+			}
+			codes := strings.fields(line[0])
+			if len(codes) == 1 {
+				first, last := range_read(codes[0])
+				range_add(&single, first, last)
+				continue
+			}
+			pattern, colours: strings.Builder
+			for code in codes {
+				if c := code_read(code); c >= 0x1F3FB && c <= 0x1F3FF {
+					strings.write_string(&pattern, "T ")
+					strings.write_int(&colours, c - 0x1F3FB)
+				} else {
+					fmt.sbprintf(&pattern, "%X ", c)
+				}
+			}
+			key := strings.to_string(pattern)
+			if key not_in groups {
+				groups[key] = {}
+				append(&order, key)
+			}
+			append(&groups[key], strings.to_string(colours))
+		}
+		for key in order {
+			parts := strings.fields(key)
+			found := groups[key]
+			colours := strings.count(key, "T")
+			unequal := true
+			for f in found {
+				unequal &&= len(f) == 2 && f[0] != f[1]
+			}
+			all := [3]int{1, 5, 25}
+			switch {
+			case colours > 2 || len(found) != (20 if unequal else all[colours]):
+				fail("%s has %d colours", key, len(found))
+			case len(parts) == 2 && (parts[1] == "T" || parts[1] == "FE0F"):
+				c := code_read(parts[0])
+				range_add(&followed[0 if parts[1] == "T" else 3], c, c)
+				continue
+			}
+			append(&data, u8(len(parts)))
+			seen := false
+			for part in parts {
+				if part == "T" {
+					append(&data, 1 if seen && unequal else 0)
+					seen = true
+				} else {
+					element_put(&data, code_read(part))
+				}
+			}
+		}
+		if len(single) > 0 {
+			record_put(&data, 0, set_done(single[:]))
+		}
+		for &set, i in followed {
+			if len(set) > 0 {
+				record_put(&data, u8(0x40 + i), set_done(set[:]))
+			}
+		}
+		strings_put(out, name, data[:])
+	}
+	strings_put(out, "RGI_Emoji", nil)
+}
+
+@(private="file")
+strings_put :: proc(out: ^[dynamic]u8, name: string, data: []u8) {
+	append(out, u8(Item_Kind.Strings), u8(len(name)))
+	append(out, name)
+	varint_put(out, len(data))
+	append(out, ..data)
+}
+
+@(private="file")
+record_put :: proc(out: ^[dynamic]u8, kind: u8, set: Set) {
+	append(out, kind)
+	varint_put(out, set_size(set))
+	last := 0
+	for end in set {
+		varint_put(out, end - last)
+		last = end
+	}
+}
+
+// A byte below 16 for one of OFTEN, from 0x80 on for a letter of a flag, and otherwise two: 16 and the upper bits, and the
+// lower ones, where the characters from U+1F000 on have what is behind U+4000, and the tags what is behind U+5000.
+@(private="file")
+element_put :: proc(out: ^[dynamic]u8, c: int) {
+	for often, i in OFTEN[2:] {
+		if often == c {
+			append(out, u8(i + 2))
+			return
+		}
+	}
+	n := c
+	switch c {
+	case 0 ..< 0x4000:
+	case 0x1F1E6 ..= 0x1F1FF:
+		append(out, u8(0x80 + c - 0x1F1E6))
+		return
+	case 0x1F000 ..< 0x20000: n = c - 0x1F000 + 0x4000
+	case 0xE0000 ..< 0xE0080: n = c - 0xE0000 + 0x5000
+	case: fail("%X in a string", c)
+	}
+	append(out, u8(16 + n >> 8), u8(n))
 }

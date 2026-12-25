@@ -151,6 +151,7 @@ Item_Kind :: enum u8 {
 	Binary,
 	Script,
 	Extensions, // what is different in the Script_Extensions of the script before
+	Strings, // Its set is not one: see `property_strings`
 }
 
 @(private="file")
@@ -209,12 +210,12 @@ https://262.ecma-international.org/16.0/#sec-runtime-semantics-unicodematchprope
 https://262.ecma-international.org/16.0/#sec-runtime-semantics-unicodematchpropertyvalue-p-v
 */
 @(private)
-property_find :: proc "contextless" (name, value: string, has_value: bool) -> (p: Property, ok: bool) {
+property_find :: proc "contextless" (name, value: string, has_value: bool, of_strings := false) -> (p: Property, ok: bool) {
 	wanted: bit_set[Item_Kind]
 	extended := false
 	what := value
 	switch {
-	case !has_value: wanted, what = {.Category, .Binary}, name
+	case !has_value: wanted, what = {.Strings} if of_strings else {.Category, .Binary}, name
 	case name == "General_Category" || name == "gc": wanted = {.Category}
 	case name == "Script" || name == "sc": wanted = {.Script}
 	case name == "Script_Extensions" || name == "scx": wanted, extended = {.Script}, true
@@ -343,4 +344,123 @@ has_property :: proc "contextless" (c: rune, p: Property) -> bool {
 		asked.is ~= end <= asked.c
 	})
 	return asked.is
+}
+
+// -- Properties of strings --
+
+// Characters that take one byte in a string. The first two are one of the five colours of skin, and one that is not that of
+// the first.
+@(private="file", rodata)
+OFTEN := [16]rune{0, 0, 0x200D, 0xFE0F, 0x20E3, 0x1F468, 0x1F469, 0x1F9D1, 0x2640, 0x2642, 0x2764, 0x1F91D, 0x1F48B, 0x1F466, 0x1F467, 0x27A1}
+
+@(private)
+CHARS_MOST :: 32 // of one string: more than any has
+
+/*
+Gives each string that has a property of strings: https://www.unicode.org/reports/tr51/#Emoji_Sets. The item has records. The
+first byte says what it is: 0, one of its characters, with a set; from 1 on, one string of so many; from 0x40 on, each
+character of a set with the one behind it whose number in OFTEN is that less 0x40. A set has how many bytes it takes in front
+of it. An item without any is all those before it.
+*/
+@(private)
+property_strings :: proc "contextless" (p: Property, data: rawptr, string_put: proc "contextless" (data: rawptr, chars: []rune) -> bool) -> bool {
+	item, _ := item_read(int(p))
+	if item.at < item.end {
+		return records_put(item, data, string_put)
+	}
+	from, _ := section_at(.Items)
+	for at := from; at < int(p); {
+		other, _ := item_read(at)
+		if other.kind == .Strings {
+			records_put(other, data, string_put) or_return
+		}
+		at = other.next
+	}
+	return true
+}
+
+@(private="file")
+records_put :: proc "contextless" (item: Item, data: rawptr, string_put: proc "contextless" (data: rawptr, chars: []rune) -> bool) -> bool {
+	chars: [CHARS_MOST]rune
+	for at := item.at; at < item.end; {
+		what := int(DATA[at])
+		at += 1
+		if what > 0 && what < 0x40 {
+			for i in 0 ..< what {
+				chars[i] = element_read(&at)
+			}
+			colours_put(chars[:what], data, string_put) or_return
+			continue
+		}
+		size := varint_read(&at)
+		end := at + size
+		place := 0
+		for at < end {
+			place += varint_read(&at)
+			first := place
+			place += varint_read(&at)
+			for c in first ..< place {
+				chars[0] = rune(c)
+				count := 1
+				if what > 0 {
+					chars[1] = OFTEN[what & 15]
+					count = 2
+				}
+				colours_put(chars[:count], data, string_put) or_return
+			}
+		}
+	}
+	return true
+}
+
+// A byte below 16 is one of OFTEN, and from 0x80 on a letter of a flag. Two bytes are 16 and the upper bits, and the lower
+// ones, where the characters from U+1F000 on have what is behind U+4000, and the tags what is behind U+5000.
+@(private="file")
+element_read :: proc "contextless" (at: ^int) -> rune {
+	b := rune(DATA[at^])
+	at^ += 1
+	if b < 16 {
+		return OFTEN[b] if b > 1 else -1 - b
+	}
+	if b >= 0x80 {
+		return 0x1F1E6 + b - 0x80
+	}
+	c := (b - 16) << 8 | rune(DATA[at^])
+	at^ += 1
+	return c if c < 0x4000 else c - 0x4000 + 0x1F000 if c < 0x5000 else c - 0x5000 + 0xE0000
+}
+
+@(private="file")
+colours_put :: proc "contextless" (pattern: []rune, data: rawptr, string_put: proc "contextless" (data: rawptr, chars: []rune) -> bool) -> bool {
+	COLOURS :: 5
+	places: [2]int
+	count := 0
+	is_other := false
+	for c, i in pattern {
+		if c <= 0 && count < 2 {
+			places[count] = i
+			count += 1
+			is_other = c == -2
+		}
+	}
+	if count == 0 {
+		return string_put(data, pattern)
+	}
+	chars: [CHARS_MOST]rune
+	copy(chars[:], pattern)
+	for first in 0 ..< rune(COLOURS) {
+		chars[places[0]] = 0x1F3FB + first
+		if count == 1 {
+			string_put(data, chars[:len(pattern)]) or_return
+			continue
+		}
+		for second in 0 ..< rune(COLOURS) {
+			if is_other && first == second {
+				continue
+			}
+			chars[places[1]] = 0x1F3FB + second
+			string_put(data, chars[:len(pattern)]) or_return
+		}
+	}
+	return true
 }

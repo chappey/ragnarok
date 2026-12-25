@@ -80,7 +80,8 @@ PATTERN_METHODS := [?]Method {
 REGEXP_ROWS := [?]Accessor_Row {
 	{"flags", regexp_flags, nil, 0}, {"hasIndices", regexp_flag, nil, 0}, {"global", regexp_flag, nil, 1},
 	{"ignoreCase", regexp_flag, nil, 2}, {"multiline", regexp_flag, nil, 3}, {"dotAll", regexp_flag, nil, 4},
-	{"unicode", regexp_flag, nil, 5}, {"sticky", regexp_flag, nil, 6}, {"source", regexp_source, nil, 0},
+	{"unicode", regexp_flag, nil, 5}, {"unicodeSets", regexp_flag, nil, 6}, {"sticky", regexp_flag, nil, 7},
+	{"source", regexp_source, nil, 0},
 }
 
 // Where those that `is_plain` asks for are in the table of RegExp.prototype
@@ -1024,6 +1025,11 @@ has_flag :: proc "contextless" (flags: ^String, letter: u16) -> bool {
 	return false
 }
 
+@(private="file")
+has_unicode :: proc "contextless" (flags: ^String) -> bool {
+	return has_flag(flags, 'u') || has_flag(flags, 'v')
+}
+
 // The text of a match, and `lastIndex` goes on if that is empty, as it would be found forever
 @(private="file")
 match_text :: proc "contextless" (vm: ^VM, this, match: Value, s: ^String, by_runes: bool) -> (text: ^String, ok: bool) {
@@ -1058,7 +1064,7 @@ regexp_match_native :: proc "contextless" (vm: ^VM, this: Value, args: []Value) 
 	(a != nil) or_return
 	mark := vm.temps_count
 	if !plain {
-		by_runes := has_flag(flags, 'u')
+		by_runes := has_unicode(flags)
 		for {
 			vm.temps_count = mark
 			match := regexp_apply(vm, this, s) or_return
@@ -1108,7 +1114,7 @@ regexp_match_all :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	if has_flag(flags, 'g') {
 		how += {.Global}
 	}
-	if has_flag(flags, 'u') {
+	if has_unicode(flags) {
 		how += {.By_Runes}
 	}
 	it.target, it.source, it.order = object_value(pair), .Regexp_Iterator, transmute(u32)how
@@ -1173,7 +1179,7 @@ regexp_search :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 // https://262.ecma-international.org/11.0/#sec-advancestringindex
 @(private="file")
 next_start :: proc "contextless" (r: ^Regexp, s: ^String, from, to: int) -> int {
-	return to if from != to else index_advance(s, to, .Unicode in r.how)
+	return to if from != to else index_advance(s, to, is_unicode(r.how))
 }
 
 @(private="file")
@@ -1335,7 +1341,7 @@ regexp_replace :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 @(private="file")
 regexp_replace_slowly :: proc "contextless" (vm: ^VM, this: Value, s: ^String, with: Value) -> (result: Value, ok: bool) {
 	flags := flags_of(vm, this) or_return
-	is_global, by_runes := has_flag(flags, 'g'), has_flag(flags, 'u')
+	is_global, by_runes := has_flag(flags, 'g'), has_unicode(flags)
 	if is_global {
 		last_index_set(vm, this, 0) or_return
 	}
@@ -1607,7 +1613,7 @@ regexp_split :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	}
 	class := species_of(vm, this, vm.names[.Regexp_Class]) or_return
 	flags := flags_of(vm, this) or_return
-	by_runes := has_flag(flags, 'u')
+	by_runes := has_unicode(flags)
 	if !has_flag(flags, 'y') {
 		b := builder(vm, 16)
 		put_string(&b, flags)

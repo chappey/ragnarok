@@ -678,3 +678,13 @@ js_pattern_indices :: proc(t: ^testing.T) {
 	prints(t, `log(/a/dgimsuy.flags, /a/d.hasIndices, /a/.hasIndices, RegExp.prototype.hasIndices, fails(() => new RegExp('a', 'dd')), Object.getOwnPropertyDescriptor(RegExp.prototype, 'hasIndices').get.name); var r = /(?<a>.)/dg; log([...'xy'.matchAll(r)].map(m => m.indices.groups.a).join('|'), Object.keys(/a/d.exec('a')))`, "dgimsuy true false  SyntaxError get hasIndices;0,1|1,2 0,index,input,groups,indices;")
 	prints(t, `var m = /\u{1F600}(.)/du.exec('a\u{1F600}b'); log(m.indices.join('|')); Object.defineProperty(Array.prototype, 0, {set() { log('asked') }, configurable: true}); log(/a/d.exec('a').indices[0].length); delete Array.prototype[0]`, "1,4|3,4;2;")
 }
+
+@(test)
+js_pattern_sets :: proc(t: ^testing.T) {
+	prints(t, `log('a1b2'.replace(/[\w--\d]/gv, '-'), 'a1b2'.replace(/[\w&&\d]/gv, '-'), 'abc'.replace(/[[a-c]--[b]]/gv, '-'), 'abc'.replace(/[^[a-c]--b]/gv, '-'), 'xabcab'.match(/[\q{ab|abc|x}]/gv), /^[\q{a|}b]$/v.test(''), /[\p{L}--[a-z]]/v.exec('ab\u00e9')[0], /a/v.flags, /a/v.unicodeSets, /a/v.unicode, /a/u.unicodeSets)`, "-1-2 a-b- -b- a-c x,abc,ab true \u00e9 v true false false;")
+	prints(t, `log('x\u{1F1E9}\u{1F1EA}y'.replace(/\p{RGI_Emoji}/gv, '-'), /^\p{RGI_Emoji}$/v.test('\u{1F469}\u{1F3FB}\u200d\u{1F91D}\u200d\u{1F469}\u{1F3FF}'), /^\p{Emoji_Keycap_Sequence}$/v.test('1\ufe0f\u20e3'), /(?<=[\q{ab|b}])$/v.exec('ab').index, /[\q{AB}]/iv.exec('xaB')[0], '\u{1F600}'.match(/./gv).length, 'aB'.replace(/[^\P{Lu}]/giv, '-'), 'aB'.replace(/\P{Lu}/giv, '-'))`, "x-y true true 2 aB 1 -- aB;")
+	prints(t, `log(['[a--b&&c]', '[a&&&b]', '[(]', '[a-z--b]', '[^\\q{ab}]', '\\P{RGI_Emoji}', '[^\\p{RGI_Emoji}]', '[a&&]', '[a-]', '[!!]', '[[a]', '\\q{a}', '[\\q{a]'].map(p => fails(() => new RegExp(p, 'v'))).join(' ').replace(/SyntaxError/g, 'S'), fails(() => new RegExp('a', 'uv')), fails(() => new RegExp('\\p{RGI_Emoji}', 'u')), fails(() => new RegExp('[^\\q{ab}&&a]', 'v')))`, "S S S S S S S S S S S S S SyntaxError SyntaxError nothing;")
+	testing.expect(t, js.vm_init(&vm, memory[:], 1))
+	result := run("try { new RegExp('['.repeat(1e5), 'v') } catch (e) { console.log(e.name) }")
+	testing.expect(t, result == "RangeError;", result)
+}
