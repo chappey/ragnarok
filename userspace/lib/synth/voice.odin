@@ -184,7 +184,8 @@ wave_run :: proc "contextless" (v: ^Voice, which: int, out: []i32, step: u32, wa
 A sine that another one bends, as in the FM chip. Its sidebands are as far apart as the pitch of the other one. How loud the
 nth of them is with a bend of r radians is the Bessel function of the first kind Jn(r), which is below 1/1000 from about
 n = 3 + 1.5 r on. So the bend is made smaller where those before that would not fit below half of RATE.
-*/@(private="file")
+*/
+@(private="file")
 bent_run :: proc "contextless" (v: ^Voice, out: []i32, step, step_b: u32, bend: i32) {
 	RADIANS :: 8 // our choice
 	amount := f32(bend) / 100

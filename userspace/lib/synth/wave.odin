@@ -115,6 +115,7 @@ log2_near :: proc "contextless" (x: f32) -> f32 {
 	z := (m - 1.4142135) / (m + 1.4142135)
 	return f32(i32(bits >> 23) - 127) + 0.5 + z * (TWICE + z * z * (TWICE / 3 + z * z * (TWICE / 5)))
 }
+
 // The tangent of what is below 1.35, which is as much as a filter needs, to 1 in 70
 @(private)
 tan_near :: proc "contextless" (x: f32) -> f32 {

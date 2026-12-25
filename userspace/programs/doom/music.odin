@@ -23,7 +23,6 @@ Mus_Header :: struct #packed {
 }
 #assert(size_of(Mus_Header) == 16)
 
-
 Instrument_Voice :: struct #packed {
 	using patch: synth.Fm_Patch,
 	_:           u8,
