@@ -102,6 +102,39 @@ vt_shown :: proc(terminal: ^vt.Terminal) -> string {
 	return strings.to_string(b)
 }
 
+// A window that changes its size: what was on the screen, and what left it at the top. Nothing is lost between them.
+@(test)
+vt_resizes :: proc(t: ^testing.T) {
+	terminal := new(vt.Terminal, context.temp_allocator)
+	cells := make([]vt.Cell, 2 * 200, context.temp_allocator)
+	left :: proc "contextless" (user_ptr: rawptr, row: []vt.Cell) {
+		context = {}
+		b := (^strings.Builder)(user_ptr)
+		for cell in row {
+			if cell.character != 0 && b.buf != nil && len(b.buf) < cap(b.buf) {
+				append(&b.buf, u8(cell.character))
+			}
+		}
+	}
+	FULL :: "a\r\nb\r\nc\r\nd"
+	for c in ([]struct {before: string, columns, rows: int, after, shown, left: string} {
+			{"0123456789", 12, 4, "x", "0123456789x|||", ""}, // the last column was full, and is no longer the last
+			{"0123456789", 10, 5, "x", "0123456789|x|||", ""},
+			{"0123456789", 6, 4, "", "012345|||", ""},
+			{FULL, 10, 2, "x", "c|dx", "ab"},
+			{FULL + "\x1B[H", 10, 2, "x", "x|b", ""},
+			{FULL + "\x1B[2;3r\x1B[4;1H", 10, 2, "x", "c|x", "ab"}, // whichever rows scroll
+		}) {
+		b := strings.builder_make(0, 64, context.temp_allocator)
+		vt.open(terminal, cells, 10, 4, left, &b)
+		vt.write(terminal, transmute([]u8)c.before)
+		vt.resize(terminal, c.columns, c.rows)
+		vt.write(terminal, transmute([]u8)c.after)
+		shown := vt_shown(terminal)
+		testing.expectf(t, shown == c.shown && strings.to_string(b) == c.left, "%q in %d x %d, then %q: %q after %q, and not %q after %q", c.before, c.columns, c.rows, c.after, shown, strings.to_string(b), c.shown, c.left)
+	}
+}
+
 @(test)
 vt_colors :: proc(t: ^testing.T) {
 	terminal := new(vt.Terminal, context.temp_allocator)

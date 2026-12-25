@@ -135,13 +135,7 @@ resize :: proc "contextless" (t: ^Terminal, wide, high: int) {
 	if columns == t.columns && rows == t.rows {
 		return
 	}
-	if over := t.at.row - (rows - 1); over > 0 && t.rows > 0 {
-		top, bottom := t.top, t.bottom
-		t.top, t.bottom = 0, t.rows
-		rows_up(t, over)
-		t.top, t.bottom = top, bottom
-		t.at.row -= over
-	}
+	sight_keep(t, &t.at, rows)
 	for screen in ([2][]Cell{t.cells, t.other}) {
 		both := min(columns, t.columns)
 		kept := min(rows, t.rows)
@@ -162,11 +156,28 @@ resize :: proc "contextless" (t: ^Terminal, wide, high: int) {
 			}
 		}
 	}
+	for at in ([3]^Place{&t.at, &t.saved.at, &t.saved_other.at}) {
+		if at.wraps && columns > t.columns { // what was the last column is not any more
+			at.column += 1
+		}
+		at^ = {clamp(at.row, 0, rows - 1), min(at.column, columns - 1), at.wraps && columns == t.columns}
+	}
 	t.columns, t.rows = columns, rows
 	t.top, t.bottom = 0, rows
-	for at in ([3]^Place{&t.at, &t.saved.at, &t.saved_other.at}) {
-		at^ = {clamp(at.row, 0, rows - 1), min(at.column, columns - 1), false}
+}
+
+// Before there are fewer rows: this place moves up to where it is still in sight, and all that is above it.
+@(private)
+sight_keep :: proc "contextless" (t: ^Terminal, at: ^Place, rows: int) {
+	over := at.row - (rows - 1)
+	if over <= 0 || t.rows == 0 {
+		return
 	}
+	top, bottom, wraps := t.top, t.bottom, t.at.wraps
+	t.top, t.bottom = 0, t.rows
+	rows_up(t, over)
+	t.top, t.bottom, t.at.wraps = top, bottom, wraps
+	at.row -= over
 }
 
 row :: proc "contextless" (t: ^Terminal, number: int) -> []Cell {
