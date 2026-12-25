@@ -3,6 +3,7 @@ package dom
 
 import "lib:charset"
 import "lib:css"
+import "lib:fmt"
 import "lib:html"
 import "lib:js"
 import "lib:math"
@@ -607,6 +608,10 @@ rejection_tell :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 ended_note :: proc "contextless" (d: ^Dom) -> bool {
 	if d.vm.error > .Thrown {
 		d.ended = d.vm.error
+		if d.vm.error_line > 0 {
+			name: [160]u8
+			d.ended_at_count = len(fmt.bprintf(d.ended_at[:], "%s:%i:%i", js.vm_error_name(&d.vm, name[:]), d.vm.error_line, d.vm.error_column))
+		}
 	}
 	return d.ended != .None
 }

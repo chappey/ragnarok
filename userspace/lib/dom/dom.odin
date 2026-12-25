@@ -188,6 +188,8 @@ Dom :: struct {
 	work_data: rawptr, // and with what
 	telling:   bool, // of an error
 	ended:     js.Error, // .None, or what no script can be run after
+	ended_at:  [200]u8, // and where that was, as `address:line:column`
+	ended_at_count: int,
 	held:      ^Held,
 	whole:     [6 * url.BYTES_MOST]u8, // where `resolve` works
 	origin_room: [url.BYTES_MOST]u8, // for the target of postMessage
@@ -274,7 +276,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.version, d.sheets_due, d.is_loading, d.state = 1, false, true, .Loading
 	d.names, d.event, d.script, d.runner = nil, js.UNDEFINED, js.NULL, js.UNDEFINED
 	d.sheet_list, d.adopted, d.styled = js.UNDEFINED, js.UNDEFINED, {}
-	d.work, d.work_data, d.telling, d.held, d.ended = nil, nil, false, nil, .None
+	d.work, d.work_data, d.telling, d.held, d.ended, d.ended_at_count = nil, nil, false, nil, .None, 0
 	d.fresh_count, d.listener_count, d.listener_free, d.listener_serial = 0, 1, 0, 0
 	d.timer_serial, d.timer_depth = 0, 0
 	d.marks, d.times = nil, {}

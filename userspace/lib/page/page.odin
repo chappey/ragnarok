@@ -14,11 +14,11 @@ import "lib:layout"
 
 Id :: html.Id
 
-// Our choices: how much a page can have. Some 60 MiB of memory together. The standard of HTML in one
+// Our choices: how much a page can have. Some 66 MiB of memory together. The standard of HTML in one
 // page of 887 KB of text takes 15,000 styles and shows 300 KB
 NODES_MOST     :: 120_000
 ATTRS_MOST     :: 160_000
-TEXT_BYTES     :: 6 << 20
+TEXT_BYTES     :: 12 << 20
 SHOWN_BYTES    :: 2 << 20
 SHEET_BYTES    :: 2560 << 10 // the largest that was found took 1400 KiB of it: cnn.com, with its sheets of 3000 KiB
 SELECTORS_MOST :: 24_000

@@ -13,8 +13,11 @@ as nobody knows at first how many there will be. What was not used for the longe
 
 RESOURCES_MOST :: 384 // our choice
 BLOCK_BYTES    :: 16 * 1024 // our choice
+PIECE_BLOCKS   :: 512 // our choice: as many come at a time, 8 MiB, as each piece takes one of the 64 mappings of a program
+PIECES_MOST    :: 8 // our choice, 64 MiB, for a page that uses all of it. What nothing uses goes from g_blocks_most on
 BLOCKS_MOST    :: 1024 // our choice: 16 MiB, or fewer for a large screen: memory_plan
-FLAT_BYTES     :: 6 << 20 // our choice: the most that one can have
+ONE_BYTES      :: 24 << 20 // our choice: the most that one can have. The script of a large site is 10 MiB
+FLAT_BYTES     :: 6 << 20 // our choice: what g_flat has at first
 
 Address :: struct {
 	bytes: [url.BYTES_MOST]u8,
@@ -92,10 +95,14 @@ Key :: struct {
 }
 
 g_resources: [^]Resource // 0 is none
-g_blocks: [^][BLOCK_BYTES]u8
-g_block_next: [BLOCKS_MOST]u16
+@(private = "file")
+g_pieces: [PIECES_MOST]^[PIECE_BLOCKS][BLOCK_BYTES]u8
+@(private = "file")
+g_piece_count: int
+@(private = "file")
+g_block_next: [PIECES_MOST * PIECE_BLOCKS]u16
 g_block_free: u16
-g_flat: []u8 // one of them as a whole, for whoever reads it next
+g_flat: []u8 // one of them as a whole, for whoever reads it next: at least FLAT_BYTES, and at least as much as any of them has
 g_serial: u32
 g_stamp: u64
 
@@ -124,12 +131,58 @@ without_fragment :: proc "contextless" (address: string) -> string {
 
 resources_open :: proc "contextless" () {
 	g_resources = ([^]Resource)(ipc.memory_new(RESOURCES_MOST * size_of(Resource)))
-	g_blocks = ([^][BLOCK_BYTES]u8)(ipc.memory_new(g_blocks_most * BLOCK_BYTES))
 	g_flat = ipc.memory_new(FLAT_BYTES)[:FLAT_BYTES]
-	for i in 1 ..< g_blocks_most {
-		g_block_next[i] = u16(i + 1) if i + 1 < g_blocks_most else 0
+	if !piece_add() {
+		ipc.exit("Not enough memory")
 	}
-	g_block_free = 1
+}
+
+// More room for what comes. False if there is none, or if too little would be left to unpack pictures.
+@(private = "file")
+piece_add :: proc "contextless" () -> bool {
+	BYTES :: PIECE_BLOCKS * BLOCK_BYTES
+	if g_piece_count == PIECES_MOST {
+		return false
+	}
+	at := memory_try(BYTES)
+	if at == nil {
+		return false
+	}
+	if g_piece_count > 0 && !memory_is_there(UNPACK_LEAST) {
+		ipc.memory_free(at, BYTES)
+		return false
+	}
+	g_pieces[g_piece_count] = (^[PIECE_BLOCKS][BLOCK_BYTES]u8)(at)
+	first := g_piece_count * PIECE_BLOCKS
+	g_piece_count += 1
+	for i in max(first, 1) ..< first + PIECE_BLOCKS { // 0 is none
+		g_block_next[i] = g_block_free
+		g_block_free = u16(i)
+	}
+	return true
+}
+
+block_at :: proc "contextless" (block: u16) -> ^[BLOCK_BYTES]u8 {
+	return &g_pieces[block / PIECE_BLOCKS][block % PIECE_BLOCKS]
+}
+
+// Makes g_flat at least that large, which can lose what is in it. False if there is not enough memory.
+flat_fit :: proc "contextless" (bytes: int) -> bool {
+	if bytes <= len(g_flat) {
+		return true
+	}
+	size := max(bytes, 2 * len(g_flat))
+	at := memory_try(size)
+	if at == nil {
+		size = bytes
+		at = memory_try(size)
+	}
+	if at == nil {
+		return false
+	}
+	ipc.memory_free(raw_data(g_flat), len(g_flat))
+	g_flat = at[:size]
+	return true
 }
 
 resource_of :: proc "contextless" (k: Key) -> ^Resource {
@@ -223,7 +276,7 @@ page_key :: proc "contextless" () -> Key {
 }
 
 resource_add :: proc "contextless" (r: ^Resource, data: []u8) -> bool {
-	if r.count + len(data) > FLAT_BYTES {
+	if r.count + len(data) > ONE_BYTES || !flat_fit(r.count + len(data)) {
 		return false
 	}
 	for done := 0; done < len(data); {
@@ -237,7 +290,7 @@ resource_add :: proc "contextless" (r: ^Resource, data: []u8) -> bool {
 			}
 			r.last = block
 		}
-		n := copy(g_blocks[r.last][used:], data[done:])
+		n := copy(block_at(r.last)[used:], data[done:])
 		done += n
 		r.count += n
 	}
@@ -246,6 +299,9 @@ resource_add :: proc "contextless" (r: ^Resource, data: []u8) -> bool {
 
 block_new :: proc "contextless" (r: ^Resource) -> (block: u16, ok: bool) {
 	for g_block_free == 0 {
+		if g_piece_count * PIECE_BLOCKS < g_blocks_most && piece_add() {
+			break
+		}
 		oldest := 0
 		for i in 1 ..< RESOURCES_MOST {
 			if g_resources[i].first != 0 && can_go(i) && (oldest == 0 || goes_first(&g_resources[i], &g_resources[oldest])) {
@@ -253,7 +309,8 @@ block_new :: proc "contextless" (r: ^Resource) -> (block: u16, ok: bool) {
 			}
 		}
 		if oldest == 0 {
-			return
+			piece_add() or_return
+			break
 		}
 		if r.part && r.type == .Picture && !is_seen(r) && is_seen(&g_resources[oldest]) {
 			part_let_go(intrinsics.ptr_sub(r, &g_resources[0]))
@@ -268,12 +325,15 @@ block_new :: proc "contextless" (r: ^Resource) -> (block: u16, ok: bool) {
 	return block, true
 }
 
-// All of its bytes in a row, in g_flat from `at` on, until that is used for something else.
+// All of its bytes in a row, in g_flat from `at` on, until that is used for something else. Nothing if they do not fit there.
 resource_bytes :: proc "contextless" (r: ^Resource, at := 0) -> []u8 {
+	if !flat_fit(at + r.count) {
+		return nil
+	}
 	count := at
 	left := r.count
 	for block := r.first; block != 0 && left > 0; block = g_block_next[block] {
-		n := copy(g_flat[count:], g_blocks[block][:min(left, BLOCK_BYTES)])
+		n := copy(g_flat[count:], block_at(block)[:min(left, BLOCK_BYTES)])
 		count += n
 		left -= n
 	}

@@ -29,14 +29,15 @@ https://html.spec.whatwg.org/multipage/webappapis.html#event-loop-processing-mod
 
 // Our choices
 ROUND_US     :: u64(8_000) // for scripts, until the window gets a turn
-RUN_US       :: u64(5_000_000) // for one script, or for all that one event leads to
+BEGIN_RUN_US :: u64(30_000_000) // for one script while the page is loaded, as the first one of a large site takes 10 s in QEMU,
+RUN_US       :: u64(12_000_000) // and after that for all that one event leads to
 LOOKS_US     :: u64(2_000_000) // to show what a script has changed: more of that a second time and it is too much
 HIDDEN_US    :: u64(1_000_000) // between two rounds of timers while nobody can see the window
 FUEL_PART    :: 100_000
 RUNS_MOST    :: 128 // scripts that wait
 POLICY_BYTES :: BLOCK_BYTES // a longer one allows nothing
 @(private = "file", rodata)
-g_heaps := [?]int{64 << 20, 48 << 20, 32 << 20, 24 << 20, 16 << 20, 12 << 20, 8 << 20, 4 << 20} // the first one that there is room for
+g_heaps := [?]int{112 << 20, 96 << 20, 80 << 20, 64 << 20, 48 << 20, 32 << 20, 24 << 20, 16 << 20, 12 << 20, 8 << 20, 4 << 20} // the first one that there is room for
 
 Scripts :: enum u8 {
 	None, // the page can have none
@@ -226,7 +227,7 @@ scripts_start :: proc "contextless" () {
 
 wrong_add :: proc "contextless" (text: string) {
 	g_script_wrongs += 1
-	line, _ := fmt.line_at(text[:min(len(text), 200)], 0)
+	line, _ := fmt.line_at(text[:min(len(text), 300)], 0)
 	known := string(g_script_wrong[:g_script_wrong_count])
 	for at := 0; at < len(known); {
 		same, end := fmt.line_at(known, at)
@@ -264,11 +265,18 @@ scripts_close :: proc "contextless" () {
 @(private = "file")
 scripts_end :: proc "contextless" (why: string) {
 	reads, scroll, place_due, touched := g_scripts.reads, g_scripts.scroll, g_scripts.place_due, g_scripts.touched
+	ended_at: [size_of(g_scripts.dom.ended_at)]u8
+	count := 0
+	if g_scripts.dom != nil {
+		ended_at, count = g_scripts.dom.ended_at, g_scripts.dom.ended_at_count
+	}
 	scripts_close()
 	for reads && page.read_on(g_page) != 0 {}
 	s := &g_scripts
 	s.state, s.scroll, s.place_due, s.touched = .Ended, scroll, place_due, touched
 	note_set(why)
+	line: [400]u8
+	wrong_add(fmt.bprintf(line[:], "%s, at %s", why, string(ended_at[:count])) if count > 0 else why)
 	page_grown()
 	g_states_due = true
 }
@@ -294,7 +302,7 @@ scripts_flip :: proc "contextless" () {
 // -- One step after the other --
 
 run_begin :: proc "contextless" () {
-	g_scripts.until_us = ipc.now_us() + RUN_US
+	g_scripts.until_us = ipc.now_us() + (RUN_US if g_scripts.is_loaded else BEGIN_RUN_US)
 }
 
 /*
@@ -687,18 +695,18 @@ modules_take :: proc "contextless" () -> bool {
 		}
 		one := m
 		m = {}
-		if part == nil || part.state != .Done || part.type != .Script || part.status >= 400 || part.count > FLAT_BYTES / 2 {
+		if part == nil || part.state != .Done || part.type != .Script || part.status >= 400 {
 			dom.module_came(g_scripts.dom, one.module, "", "", false)
 			return true
 		}
 		asked, came := address_text(&part.asked), address_text(&part.url)
 		is_fine := policy_allows({kind = .Address, address = came, by_parser = one.by_parser, moved = asked != came}, one.node)
-		data := resource_bytes(part, FLAT_BYTES / 2)
+		data := resource_bytes(part)
 		_, skip := charset.marked(data)
-		count, _ := charset.decode(g_flat[:FLAT_BYTES / 2], data[skip:], .Utf8) // whatever its server says
+		text, fits := script_text(part, data, skip, .Utf8) // whatever its server says
 		name: Address
 		address_set(&name, came)
-		dom.module_came(g_scripts.dom, one.module, string(g_flat[:count]), address_text(&name), is_fine)
+		dom.module_came(g_scripts.dom, one.module, text, address_text(&name), is_fine && fits)
 		return true
 	}
 	return false
@@ -747,13 +755,13 @@ run_do :: proc "contextless" (r: ^Run) {
 	if node == 0 {
 		return
 	}
-	if part == nil || part.state != .Done || !is_script(part) || part.count > FLAT_BYTES / 2 {
-		dom.script_fail(d, run.node)
+	if part == nil || part.state != .Done || !is_script(part) {
+		script_missing(run.node, "it did not come" if part == nil || part.state != .Done else "its server says that it is none")
 		return
 	}
 	// It may have come for another page that allows more.
 	asked, came := address_text(&part.asked), address_text(&part.url)
-	data := resource_bytes(part, FLAT_BYTES / 2)
+	data := resource_bytes(part)
 	is_fine := policy_allows({kind = .Address, address = came, by_parser = run.by_parser, moved = asked != came}, run.node)
 	if integrity, _ := html.attr(&g_page.d, node, "integrity"); integrity != "" {
 		// Else a page could find out what another server says to this user. https://fetch.spec.whatwg.org/#main-fetch
@@ -762,7 +770,7 @@ run_do :: proc "contextless" (r: ^Run) {
 		is_fine &&= (part.mode != .Plain || !part.strayed && url.same_origin(page, from)) && csp.is_intact(integrity, data)
 	}
 	if !is_fine {
-		dom.script_fail(d, run.node)
+		script_missing(run.node, "the page does not allow it")
 		return
 	}
 	// https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-classic-script
@@ -777,10 +785,37 @@ run_do :: proc "contextless" (r: ^Run) {
 			encoding = g_page.d.charset
 		}
 	}
-	count, _ := charset.decode(g_flat[:FLAT_BYTES / 2], data[skip:], encoding)
+	text, fits := script_text(part, data, skip, encoding)
+	if !fits {
+		script_missing(run.node, "there is not enough memory")
+		return
+	}
 	name: Address // the part can be gone before the script is through
 	address_set(&name, came)
-	dom.script_run(d, run.node, string(g_flat[:count]), address_text(&name))
+	dom.script_run(d, run.node, text, address_text(&name))
+}
+
+// A part as a script reads it, in g_flat, where `data` is. One in UTF-8 never gets longer, so that can be done in its place.
+@(private = "file")
+script_text :: proc "contextless" (part: ^Resource, data: []u8, skip: int, encoding: charset.Encoding) -> (text: string, fits: bool) {
+	data, before := data, 0
+	(len(data) == part.count) or_return
+	if encoding != .Utf8 || !charset.is_utf8(data[skip:]) {
+		before = 2 * part.count // as a byte can become three
+		data = resource_bytes(part, before)
+		(len(data) == part.count) or_return
+	}
+	count, _ := charset.decode(g_flat[:before + part.count], data[skip:], encoding)
+	return string(g_flat[:count]), true
+}
+
+// It will not run, which about:memory says too, as a page without one of its scripts often stays empty.
+@(private = "file")
+script_missing :: proc "contextless" (script: html.Ref, why: string) {
+	src, _ := html.attr(&g_page.d, html.find(&g_page.d, script), "src")
+	line: [200]u8
+	wrong_add(fmt.bprintf(line[:], "No script from %s: %s", src[:min(len(src), 140)], why))
+	dom.script_fail(g_scripts.dom, script)
 }
 
 /*
@@ -813,7 +848,7 @@ policy_take :: proc "contextless" (r: ^Resource, head: string) {
 				return
 			}
 		}
-		count, fits := csp.needed(g_blocks[r.policy][r.policy_count:POLICY_BYTES], value)
+		count, fits := csp.needed(block_at(r.policy)[r.policy_count:POLICY_BYTES], value)
 		if !fits {
 			r.policy_lost = true
 			return
@@ -834,7 +869,7 @@ policy_allows :: proc "contextless" (ask: csp.Ask, node: html.Ref) -> bool {
 	if id := html.find(d, node); id != 0 {
 		ask.nonce, _ = html.attr(d, id, "nonce")
 	}
-	if r.policy != 0 && !csp.allows(string(g_blocks[r.policy][:r.policy_count]), ask) {
+	if r.policy != 0 && !csp.allows(string(block_at(r.policy)[:r.policy_count]), ask) {
 		return false
 	}
 	// https://html.spec.whatwg.org/multipage/semantics.html#attr-meta-http-equiv-content-security-policy
