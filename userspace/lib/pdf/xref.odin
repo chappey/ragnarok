@@ -163,6 +163,9 @@ xref_stream_read :: proc "contextless" (d: ^Document, at: int, is_newest: bool) 
 			return
 		}
 	}
+	if int(widths[0]) + int(widths[1]) + int(widths[2]) == 0 { // then there could be any number of entries
+		return
+	}
 	stream := stream_open(d, v) or_return
 	in_ := Input{source = stream.source, document = d}
 	index := find(d, v, "Index")

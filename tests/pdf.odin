@@ -101,3 +101,23 @@ pdf_survives_damage :: proc(t: ^testing.T) {
 		free_all(context.temp_allocator)
 	}
 }
+
+// Files that make `open` pass over the same bytes again and again. All of that has to count, as the sum is what ends it.
+@(test)
+pdf_open_counts_its_work :: proc(t: ^testing.T) {
+	d := new(pdf.Document)
+	memory := make([]u8, pdf.MEMORY_BYTES_LEAST)
+	defer {
+		free(d)
+		delete(memory)
+	}
+	START :: "%PDF-1.5\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 0/Kids[]>>endobj\n"
+	work_of :: proc(d: ^pdf.Document, text: string, memory: []u8) -> int {
+		pdf.open(d, transmute([]u8)text, memory)
+		return pdf.WORK_OPEN - d.work
+	}
+
+	// Entries of no bytes. 7.5.8.2
+	text := fmt.tprintf("%s9 0 obj<</Type/XRef/Size 10/Root 1 0 R/W[0 0 0]/Index[0 4000000000000000]/Length 3>>stream\nabc\nendstream endobj\nstartxref\n%d\n%%%%EOF", START, len(START))
+	testing.expect(t, work_of(d, text, memory) < 100_000)
+}
