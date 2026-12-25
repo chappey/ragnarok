@@ -22,6 +22,8 @@ DEPTH         :: 24 // our choice: bits of a sample that comes out, of which the
 @(private)
 WALK_MOST :: 16 << 20 // our choice: bytes in which one seek looks for headers. In QEMU without hardware help that takes 1 to 2 s
 @(private)
+WARM_BYTES_MOST :: 1 << 20 // our choice: bytes behind that in which it decodes. All frames that it needs have far less
+@(private)
 WARM_LOW, WARM_HIGH :: 88, 11 // frames that one can depend on: it reaches back 255 bytes in frames that have 3 of their own, or 511 in those that have 58, and a granule sounds on in the two behind it
 @(private)
 INDEX_MOST :: 1024 // our choice
@@ -340,7 +342,11 @@ seek :: proc "contextless" (d: ^Decoder, sample: u64) -> (at, count: int, status
 	from := wanted - min(wanted, warm)
 	sound_forget(d)
 	go_to(d, from)
+	until := d.place + WARM_BYTES_MOST
 	for _ in 0 ..< 4 * warm { // some may be damaged
+		if d.place >= until { // there is more rubbish than sound
+			break
+		}
 		h, place, found := frame_next(d)
 		if found == .End {
 			d.sample = max(sample_of(d, d.frame), to)
