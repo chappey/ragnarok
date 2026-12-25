@@ -81,6 +81,7 @@ COLOR_NEVER  :: Flag{name = "color=never", about = "without colors"}
 IMG_QUALITY :: Flag{name = "quality", about = "of a JPEG, 1 to 100", value = "percent", type = .Number}
 IMG_OUT     :: Flag{name = "o", about = "the new picture", value = "file", type = .Output, needed = true}
 PDF_OUT     :: Flag{name = "o", about = "the new PDF", value = "file", type = .Output, needed = true}
+BACKUP_TABS :: Flag{name = "tabs", about = "for programs: a line for each thing, with tabs between"}
 VID_IN      :: Arg{name = "in", type = .Path, given = true}
 VID_OUT     :: Flag{name = "o", about = "the new video", value = "file", type = .Output, needed = true}
 
@@ -512,6 +513,7 @@ tools := [Id]Tool {
 				flags = {
 					{name = "full", about = "read all files, and not only those with another date or size"},
 					{name = "from-other", about = "go on with a backup that was made of another folder"},
+					BACKUP_TABS,
 				},
 			},
 			{
@@ -521,9 +523,20 @@ tools := [Id]Tool {
 				flags = {
 					{name = "at", about = "as they were at this run", value = "run", type = .Number},
 					{name = "over", about = "also in place of files that are different"},
+					BACKUP_TABS,
 				},
 			},
-			{name = "list", about = "which runs there are", args = {{name = "from", type = .Folder, given = true}}},
+			{
+				name  = "list",
+				about = "which runs there are, or what one has in a folder",
+				args  = {{name = "from", type = .Folder, given = true}},
+				flags = {
+					{name = "at", about = "what this run has", value = "run", type = .Number},
+					{name = "in", about = "in this folder of it", value = "path", type = .Text},
+					{name = "missed", about = "only what it could not save"},
+					BACKUP_TABS,
+				},
+			},
 			{name = "check", about = "read every copy, and compare it with what was saved", args = {{name = "from", type = .Folder, given = true}}},
 			{name = "forget", about = "delete all that only runs before this one need", args = {{name = "from", type = .Output_Twice}, {name = "run", type = .Number}}},
 		},

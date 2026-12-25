@@ -33,8 +33,9 @@ restore :: proc "contextless" (from, to: tool.Word, paths: []tool.Word) {
 	runs_read(from.files, from.text)
 	l := run_choose(at.text, chosen)
 	text, date: [96]u8
+	note_begin()
 	tool.put(fmt.bprintf(text[:], "Run %i of %s, made of ", l.run, date_text(date[:], l.date)))
-	tool.put(l.folder)
+	path_put(l.folder)
 	tool.put("\n")
 	versions_read(l.run)
 	restore_room_check(l, paths)
@@ -42,22 +43,35 @@ restore :: proc "contextless" (from, to: tool.Word, paths: []tool.Word) {
 	counts: [Restored]int
 	found: [tool.OPERANDS_MOST]bool
 	g_doing = "Got back"
+	named := u64(0)
 	rest := l.entries
 	for line in line_next(&rest) {
 		if !is_wanted(line.path, paths, found[:]) {
 			continue
 		}
-		if line.is_folder {
+		if line.missed != .No {
+			named += 1
+			problem(line.path, "that run could not save it, as ", missed_text(line.missed), ". If it is there now, that is an older copy")
+		} else if line.is_folder {
 			folder_restore(line)
 		} else {
 			counts[file_restore(line, over)] += 1
 		}
+	}
+	lack: [128]u8
+	switch lacks := lack_text(lack[:], l); {
+	case l.is_cut || l.missed > named && len(paths) == 0:
+		problem("That run", "it is ", lacks)
+	case l.is_old:
+		note_begin()
+		tool.put("That run was made before it was noted what could not be saved, so it may lack something\n")
 	}
 	for path, i in paths {
 		if !found[i] {
 			problem(path.text, "that run has nothing of that name")
 		}
 	}
+	note_begin()
 	tool.put(fmt.bprintf(text[:], "Got back %i, %i were as they should be already\n", counts[.Done], counts[.Same]))
 }
 
@@ -141,7 +155,7 @@ restore_room_check :: proc "contextless" (l: List, paths: []tool.Word) {
 	found: [tool.OPERANDS_MOST]bool
 	rest := l.entries
 	for line in line_next(&rest) {
-		if !line.is_folder && is_wanted(line.path, paths, found[:]) {
+		if line.missed == .No && !line.is_folder && is_wanted(line.path, paths, found[:]) {
 			g_to_read += line.size
 			if ipc.fs_call(g_target, .Open, line.path) == .Not_Found {
 				needed += math.ceil_div(line.size, room.unit) * room.unit
@@ -184,7 +198,11 @@ file_restore :: proc "contextless" (line: Line, over: bool) -> Restored {
 			}
 		}
 		if !over {
-			problem(line.path, "there is another one now, which stays. --over puts the saved one in its place")
+			if g_tabs {
+				fields_put("different", line.path)
+			} else {
+				problem(line.path, "there is another one now, which stays. --over puts the saved one in its place")
+			}
 			return .Not
 		}
 	case error != .Not_Found:

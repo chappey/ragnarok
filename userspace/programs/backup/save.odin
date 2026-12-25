@@ -19,6 +19,9 @@ CLOCK_STEP :: 2 // seconds: the steps in which FAT and exFAT count the time of a
 g_source: ^ipc.Files
 g_table: Table
 g_put_aside: Table // paths that runs without a list have put aside: what is in now/ is not what the last list says
+g_missed: Table // what this run could not save, as far as the names fit in a list
+g_missed_count: u64 // all of it that is known
+g_is_cut: bool // there is more at the source than the walk had room for
 g_run: u64
 g_begun: i64 // when this run began
 g_counts: struct {
@@ -55,9 +58,11 @@ save :: proc "contextless" (from, to: tool.Word) {
 		target_check(folders_make(g_files, folder), folder)
 	}
 	if from.files.volume == to.files.volume {
+		note_begin()
 		tool.put("Both are on one volume: that helps if a file is deleted or changed, but not if the disk fails\n")
 	}
 	if len(g_runs) == 0 {
+		note_begin()
 		tool.put("What is saved is not encrypted, and keys and passwords can be among it: whoever has the disk can read all of it\n")
 	}
 
@@ -67,6 +72,7 @@ save :: proc "contextless" (from, to: tool.Word) {
 	work, bytes := changes_count()
 	if work == 0 && last != nil && last == &g_runs[len(g_runs) - 1] && list_is_same(last.number) {
 		text: [96]u8
+		note_begin()
 		tool.put(fmt.bprintf(text[:], "Nothing has changed since run %i\n", last.number))
 		return
 	}
@@ -96,6 +102,7 @@ save :: proc "contextless" (from, to: tool.Word) {
 run_report :: proc "contextless" (files, all: u64) {
 	c := &g_counts
 	text, copied, size: [128]u8
+	note_begin()
 	tool.put(fmt.bprintf(text[:], "Run %i: %i new, %i changed, %i deleted, %i as before. ", g_run, c.new, c.changed, c.deleted, max(int(files) - c.new - c.changed, 0)))
 	tool.put(fmt.bprintf(text[:], "Copied %s. The backup has %i file%s, %s\n", size_text(copied[:], c.bytes), files, "" if files == 1 else "s", size_text(size[:], all)))
 }
@@ -122,6 +129,7 @@ now_read :: proc "contextless" (folder: string, from_other: bool) -> (last: ^Run
 	for run in g_runs {
 		if run.number > after {
 			text: [96]u8
+			note_begin()
 			tool.put(fmt.bprintf(text[:], "Run %i was cut off. This one goes on with what it has\n", run.number))
 		}
 		if run.number > after && run.has_older {
@@ -134,6 +142,7 @@ now_read :: proc "contextless" (folder: string, from_other: bool) -> (last: ^Run
 	l, text, ok := list_load(last.number)
 	if !ok {
 		path := list_path(last.number)
+		note_begin()
 		tool.put(path)
 		tool.put(" is damaged, so all copies are read again\n")
 		return
@@ -143,7 +152,7 @@ now_read :: proc "contextless" (folder: string, from_other: bool) -> (last: ^Run
 	}
 	for line in line_next(&l.entries) {
 		e := find(&g_table, line.path)
-		if e != nil && !e.is_folder && !line.is_folder && e.size == line.size && find(&g_put_aside, line.path) == nil {
+		if e != nil && line.missed == .No && !e.is_folder && !line.is_folder && e.size == line.size && find(&g_put_aside, line.path) == nil {
 			// From here on the date is that of the source, which the disk with the copy may not be able to say.
 			e.digest, e.has_digest, e.read = line.digest, date_is_kept(line.modified, e.modified), line.read
 			e.modified, e.is_listed = line.modified, true
@@ -183,13 +192,26 @@ source_read :: proc "contextless" () {
 			g_walk.used -= 2 + len(entry.path) // the last that was put there: nobody goes into it
 		}
 		if why != "" {
-			problem(entry.path, why, ", and neither can what is in it" if entry.is_folder else "")
+			miss(.Name, entry.path, why, ", and neither can what is in it" if entry.is_folder else "")
 		}
 	}
-	g_counts.is_whole = g_walk.failed == 0 && !g_walk.is_cut
+	g_is_cut = g_walk.is_cut
+	g_counts.is_whole = g_walk.failed == 0 && !g_is_cut
 	if !g_counts.is_whole {
 		text: [160]u8
-		problem("What is to be saved", fmt.bprintf(text[:], "%i folders could not be read%s. So nothing counts as deleted this time", g_walk.failed, ", and there is more than it can go through" if g_walk.is_cut else ""))
+		g_missed_count += u64(g_walk.failed)
+		failed := fmt.bprintf(text[:], "%i folder%s could not be read", g_walk.failed, "" if g_walk.failed == 1 else "s") if g_walk.failed > 0 else ""
+		problem("What is to be saved", failed, ", and " if failed != "" && g_is_cut else "", "there is more than it can go through" if g_is_cut else "", ". So nothing counts as deleted this time")
+	}
+}
+
+// Something that this run cannot save, which its list then says.
+@(private="file")
+miss :: proc "contextless" (why: Missed, path: string, parts: ..string) {
+	problem(path, ..parts)
+	g_missed_count += 1
+	if path_is_good(path) && find(&g_missed, path) == nil {
+		add(&g_missed, path).missed = why
 	}
 }
 
@@ -266,7 +288,8 @@ contents_compare :: proc "contextless" (e: ^Entry, reads_copy: bool) {
 			e.copies = true
 			if known && saved == digest { // it is the copy that is wrong
 				e.is_bad = true
-				tool.put(e.path)
+				note_begin()
+				path_put(e.path)
 				tool.put(": the copy was damaged, and is made again\n")
 			}
 			return
@@ -319,8 +342,17 @@ list_is_same :: proc "contextless" (run: u64) -> bool {
 		return false
 	}
 	defer list_free(text)
+	if l.is_old || l.is_cut != g_is_cut || l.missed != g_missed_count {
+		return false
+	}
 	count := 0
 	for line in line_next(&l.entries) {
+		if line.missed != .No {
+			if e := find(&g_missed, line.path); e == nil || e.missed != line.missed {
+				return false
+			}
+			continue
+		}
 		e := find(&g_table, line.path)
 		if e == nil || !e.has_copy || e.is_folder != line.is_folder || !line.is_folder && (!e.has_digest || e.digest != line.digest || e.size != line.size) {
 			return false
@@ -356,13 +388,13 @@ leaves_move :: proc "contextless" () {
 @(private="file")
 folder_copy :: proc "contextless" (e: ^Entry) {
 	if parent := find(&g_table, path_above(e.path)); parent != nil && !parent.has_copy {
-		problem(e.path, "the folder that it is in is not there")
+		miss(.Name, e.path, "the folder that it is in is not there")
 		return
 	}
 	path := now_path(0, e.path)
 	error := ipc.fs_call(g_files, .Make_Directory, path, modified = e.source_modified)
 	if error == .Refused || error == .Exists {
-		problem(e.path, "that folder cannot be made on the disk with the backup: ", ipc.fs_error_text(error))
+		miss(.Name, e.path, "that folder cannot be made on the disk with the backup: ", ipc.fs_error_text(error))
 		return
 	}
 	target_check(error, path)
@@ -374,7 +406,7 @@ file_copy :: proc "contextless" (e: ^Entry) {
 	@(static) buffer: [ipc.PATH_BYTES_MOST]u8
 	above := path_above(e.path)
 	if parent := find(&g_table, above); parent != nil && !parent.has_copy {
-		problem(e.path, "the folder that it is in is not there")
+		miss(.Name, e.path, "the folder that it is in is not there")
 		return
 	}
 	staged := fmt.bprintf(buffer[:], "%s/%s%s%s", NOW, above, "/" if above != "" else "", STAGED)
@@ -406,7 +438,7 @@ file_copy :: proc "contextless" (e: ^Entry) {
 		name := e.path[len(above) + 1 if above != "" else 0:]
 		if error = ipc.fs_call(g_files, .Rename, staged, name); error == .Refused || error == .Exists {
 			ipc.fs_call(g_files, .Remove, staged)
-			problem(e.path, "it cannot have that name on the disk with the backup: ", ipc.fs_error_text(error))
+			miss(.Name, e.path, "it cannot have that name on the disk with the backup: ", ipc.fs_error_text(error))
 			return
 		}
 		target_check(error, e.path)
@@ -417,7 +449,7 @@ file_copy :: proc "contextless" (e: ^Entry) {
 		e.digest, e.size, e.modified, e.read = digest, size, modified, g_begun
 		return
 	}
-	problem(e.path, "it changes all the time, so it was not saved", ". The older copy stays" if e.has_copy else "")
+	miss(.Changing, e.path, "it changes all the time, so it was not saved", ". The older copy stays" if e.has_copy else "")
 }
 
 // Copies a file of the source to where nothing knows of it yet. Not_Open: it is another one by now.
@@ -462,11 +494,16 @@ file_stage :: proc "contextless" (path, staged: string) -> (digest: [32]u8, size
 // A file that cannot be read. If nothing can, the disk is gone, and there is no use in going on.
 @(private="file")
 source_problem :: proc "contextless" (e: ^Entry, error: ipc.Fs_Error) {
-	if error == .Not_Found || error == .Not_Open {
-		problem(e.path, "it was deleted or changed meanwhile", ". The older copy stays" if e.has_copy else "")
+	older := ". The older copy stays" if e.has_copy else ""
+	if error == .Not_Found {
+		problem(e.path, "it was deleted meanwhile", older)
 		return
 	}
-	problem(e.path, ipc.fs_error_text(error), ". The older copy stays" if e.has_copy else "")
+	if error == .Not_Open {
+		miss(.Changing, e.path, "it changed meanwhile", older)
+		return
+	}
+	miss(.Unread, e.path, ipc.fs_error_text(error), older)
 	if again := ipc.fs_call(g_source, .Open); again != .None {
 		tool.fail("it stopped, as what it saves cannot be read any more: ", ipc.fs_error_text(again), ". What was saved before is still there, and the next run goes on")
 	}
@@ -500,7 +537,7 @@ list_write :: proc "contextless" (folder: string) -> (files, bytes: u64) {
 			path := now_path(0, e.path)
 			error: ipc.Fs_Error
 			if e.digest, _, error = digest_file(g_files, path); error != .None {
-				problem(path, ipc.fs_error_text(error))
+				miss(.Unread, e.path, "its copy cannot be read: ", ipc.fs_error_text(error))
 				e.has_copy = false
 				continue
 			}
@@ -514,14 +551,16 @@ list_write :: proc "contextless" (folder: string) -> (files, bytes: u64) {
 	target_check(ipc.save_begin(&tool.g_save, g_files, path), path)
 	hash.sha256_begin(&g_sum)
 	list_put(HEADER)
-	list_put(fmt.bprintf(text[:], "run %i\ndate %i\nfiles %i\nbytes %i\n", g_run, max(g_begun, 0), files, bytes))
-	list_put("folder ")
+	list_put(fmt.bprintf(text[:], "run %i\ndate %i\nfiles %i\nbytes %i\nmissed %i%s\nfolder ", g_run, max(g_begun, 0), files, bytes, g_missed_count, AND_MORE if g_is_cut else ""))
 	list_put(folder)
 	list_put("\n")
 	for e := g_table.first; e != nil; e = e.next {
 		if e.has_copy {
 			list_put(line_text(&text, {is_folder = e.is_folder, digest = e.digest, size = e.size, modified = e.modified, read = e.read, path = e.path}))
 		}
+	}
+	for e := g_missed.first; e != nil; e = e.next {
+		list_put(line_text(&text, {missed = e.missed, path = e.path}))
 	}
 	digits: [64]u8
 	list_put(fmt.bprintf(text[:], "end %s\n", digest_text(&digits, hash.sha256_end(&g_sum))))

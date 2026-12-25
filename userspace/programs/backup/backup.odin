@@ -56,15 +56,20 @@ g_run_memory: []Run
 g_problems: int
 g_walk: walk.Walk
 g_walk_memory: []u8
-g_shows: bool // there is a screen for how far it is
+g_tabs: bool // the output is for a program
+g_shows: bool // somebody sees how far it is
 g_shown_us: u64
 
 // tests/ has other programs in it too, and only one can have that name.
 @(export, link_name="program_main" when ODIN_OS == .Freestanding else "backup_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	_, verb, words := tool.open(start)
-	columns, _ := tool.screen_size()
-	g_shows = columns > 0
+	if _, g_tabs = tool.option("tabs"); g_tabs {
+		g_shows = true
+	} else {
+		columns, _ := tool.screen_size()
+		g_shows = columns > 0
+	}
 	g_shown_us = ipc.now_us()
 	g_walk_memory = ipc.memory_new(WALK_BYTES)[:WALK_BYTES]
 	g_run_memory = ([^]Run)(ipc.memory_new(RUNS_MOST * size_of(Run)))[:RUNS_MOST]
@@ -77,7 +82,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 	if g_problems > PROBLEMS_SHOWN {
 		text: [48]u8
+		note_begin()
 		tool.put(fmt.bprintf(text[:], "and %i more\n", g_problems - PROBLEMS_SHOWN))
+	}
+	if g_problems > 0 && g_tabs {
+		tool.finish(2)
 	}
 	if g_problems > 0 {
 		text: [96]u8
@@ -86,13 +95,50 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	tool.finish()
 }
 
+/*
+-- What is told --
+
+With --tabs the first word of each line says what it is, and the others follow with a tab in front, as no path has one:
+
+  note <text>                                  as people read it
+  problem <text>                               one file or folder that went wrong
+  different <path>                             restore: another file is there, and stays without --over
+  progress <done> <all> <what>                 bytes. all is 0 if that is not known
+  run <number> <date> <files> <bytes> <missed> <folder>    list: `date` in seconds since 1970. `missed` is a number,
+                                               with a + if there was more than it could go through, or ? if nobody knows
+  cut <number>                                 a run without a list
+  damaged <number>                             one whose list is
+  folder <name>, file <size> <date> <name>     list --at: what the run has in that folder, in no order
+  missing <why> <name>                         what it could not save. An older copy has a line of its own as well
+
+Code 2 means that something went wrong with a file, and any other failure comes with a word on it.
+*/
+fields_put :: proc "contextless" (fields: ..string) {
+	for field, i in fields {
+		if i > 0 {
+			tool.put("\t")
+		}
+		tool.put(field)
+	}
+	tool.put("\n")
+}
+
+note_begin :: proc "contextless" () {
+	if g_tabs {
+		tool.put("note\t")
+	}
+}
+
 // -- What goes wrong --
 
 // One file or folder, after which the rest goes on.
 problem :: proc "contextless" (path: string, parts: ..string) {
 	g_problems += 1
 	if g_problems <= PROBLEMS_SHOWN {
-		tool.put(path)
+		if g_tabs {
+			tool.put("problem\t")
+		}
+		path_put(path)
 		tool.put(": ")
 		for part in parts {
 			tool.put(part)
@@ -100,6 +146,19 @@ problem :: proc "contextless" (path: string, parts: ..string) {
 		tool.put("\n")
 		tool.flush()
 	}
+}
+
+// A name from a disk can have anything in it, which could make another line of it.
+path_put :: proc "contextless" (path: string) {
+	from := 0
+	for c, i in transmute([]u8)path {
+		if c < ' ' || c == 0x7F {
+			tool.put(path[from:i])
+			tool.put("?")
+			from = i + 1
+		}
+	}
+	tool.put(path[from:])
 }
 
 // Ends the program if the disk with the backup failed, or has no room.
@@ -123,12 +182,14 @@ backup_check :: proc "contextless" (error: ipc.Fs_Error) {
 // Now and then how far it is, if anybody can see it.
 progress :: proc "contextless" (what: string, done, all: u64) {
 	now := ipc.now_us()
-	if !g_shows || now - g_shown_us < 5_000_000 {
+	if !g_shows || now - g_shown_us < (100_000 if g_tabs else 5_000_000) {
 		return
 	}
 	g_shown_us = now
 	text, one, two: [64]u8
-	if all > 0 {
+	if g_tabs {
+		tool.put(fmt.bprintf(text[:], "progress\t%i\t%i\t%s\n", done, all, what))
+	} else if all > 0 {
 		tool.put(fmt.bprintf(text[:], "%s %s of %s\n", what, size_text(one[:], done), size_text(two[:], all)))
 	} else {
 		tool.put(fmt.bprintf(text[:], "%s %s\n", what, size_text(one[:], done)))

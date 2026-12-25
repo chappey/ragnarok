@@ -6,8 +6,8 @@ import "core:testing"
 import "../userspace/programs/backup"
 
 // A list of a backup. The digest is made here, by the library that crypto.odin tests, so a forged list has the right one.
-bk_list :: proc(entries: string, files, bytes: int, run := "7") -> string {
-	text := fmt.tprintf("%srun %s\ndate 1800000000\nfiles %d\nbytes %d\nfolder 1:/my files\n%s", backup.HEADER, run, files, bytes, entries)
+bk_list :: proc(entries: string, files, bytes: int, run := "7", missed := "missed 0\n", header := backup.HEADER) -> string {
+	text := fmt.tprintf("%srun %s\ndate 1800000000\nfiles %d\nbytes %d\n%sfolder 1:/my files\n%s", header, run, files, bytes, missed, entries)
 	digits: [64]u8
 	return fmt.tprintf("%send %s\n", text, backup.digest_text(&digits, backup.digest_of(text)))
 }
@@ -19,15 +19,17 @@ backup_lists_come_back :: proc(t: ^testing.T) {
 		{digest = unhex_32("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"), size = 12, modified = 0, read = 1_800_000_000, path = "a folder/ two  blanks "},
 		{size = 1 << 40, modified = 1, read = 2, path = "naïve ᚱ.txt"},
 		{path = "end"},
+		{missed = .Changing, path = "a folder/ two  blanks "},
+		{missed = .Name, path = "no name"},
 	}
 	entries := ""
 	for line in lines {
 		into: [backup.LINE_BYTES]u8
 		entries = fmt.tprintf("%s%s", entries, backup.line_text(&into, line))
 	}
-	text := bk_list(entries, 3, 1 << 40 + 12)
+	text := bk_list(entries, 3, 1 << 40 + 12, missed = "missed 3\n")
 	l, ok := backup.list_read(text)
-	testing.expect(t, ok && l.run == 7 && l.date == 1_800_000_000 && l.files == 3 && l.bytes == 1 << 40 + 12 && l.folder == "1:/my files")
+	testing.expect(t, ok && l.run == 7 && l.date == 1_800_000_000 && l.files == 3 && l.bytes == 1 << 40 + 12 && l.missed == 3 && l.folder == "1:/my files")
 	rest := l.entries
 	for want in lines {
 		line, there := backup.line_next(&rest)
@@ -52,6 +54,37 @@ backup_lists_come_back :: proc(t: ^testing.T) {
 	free_all(context.temp_allocator)
 }
 
+// What a run could not save is known, or known to be more, or, in lists of the first format, not known at all. Nothing of
+// that may pass for a complete run.
+@(test)
+backup_lists_say_what_is_missing :: proc(t: ^testing.T) {
+	Case :: struct {
+		header, missed: string,
+		ok, is_old, is_cut, lacks: bool,
+		count: u64,
+	}
+	for c in ([]Case {
+		{backup.HEADER, "missed 0\n", true, false, false, false, 0},
+		{backup.HEADER, "missed 5\n", true, false, false, true, 5},
+		{backup.HEADER, "missed 0 and more\n", true, false, true, true, 0},
+		{backup.HEADER, "missed 5 and more\n", true, false, true, true, 5},
+		{backup.HEADER_OLD, "", true, true, false, true, 0},
+		{header = backup.HEADER, missed = ""},
+		{header = backup.HEADER, missed = "missed \n"},
+		{header = backup.HEADER, missed = "missed  and more\n"},
+		{header = backup.HEADER, missed = "missed 5 and\n"},
+		{header = backup.HEADER_OLD, missed = "missed 0\n"},
+	}) {
+		l, ok := backup.list_read(bk_list("", 0, 0, missed = c.missed, header = c.header))
+		into: [128]u8
+		testing.expectf(t, ok == c.ok, "%q", c.missed)
+		if ok {
+			testing.expectf(t, l.is_old == c.is_old && l.is_cut == c.is_cut && l.missed == c.count && (backup.lack_text(into[:], l) != "") == c.lacks, "%q: %v", c.missed, l)
+		}
+	}
+	free_all(context.temp_allocator)
+}
+
 // A digest proves nothing about who made a list, so what it says is not trusted: no path leads out of the folder that
 // files are restored to.
 @(test)
@@ -72,7 +105,7 @@ backup_lists_cannot_lead_out :: proc(t: ^testing.T) {
 	}
 	for text in ([]string {
 		bk_list(file("a"), 2, 0), bk_list(file("a"), 1, 5), bk_list(file("a"), 1, 0, "0"), bk_list(file("a"), 1, 0, ""), bk_list(file("a"), 1, 0, "-1"),
-		bk_list(file("a", "9223372036854775808"), 1, 0), bk_list("file 00 0 1 1 a\n", 1, 0), bk_list("link a b\n", 0, 0), bk_list("folder 1 a", 0, 0),
+		bk_list(file("a", "9223372036854775808"), 1, 0), bk_list("file 00 0 1 1 a\n", 1, 0), bk_list("link a b\n", 0, 0), bk_list("missing name a\n", 0, 0), bk_list("missing no a\n", 0, 0, missed = "missed 1\n"), bk_list("missing name ../a\n", 0, 0, missed = "missed 1\n"), bk_list("folder 1 a", 0, 0),
 	}) {
 		_, ok := backup.list_read(text)
 		testing.expectf(t, !ok, "%q", text)

@@ -10,10 +10,20 @@ import "lib:walk"
 
 list :: proc "contextless" (from: tool.Word) {
 	runs_read(from.files, from.text)
-	if len(g_runs) == 0 {
+	inside, _ := tool.option("in")
+	_, only_missed := tool.option("missed")
+	if at, chosen := tool.option("at"); chosen || only_missed || inside.text != "" {
+		contents_list(run_choose(at.text, chosen), inside.text, only_missed)
+		return
+	}
+	if len(g_runs) == 0 && !g_tabs {
 		tool.put("No run yet\n")
 	}
 	for run in g_runs {
+		if g_tabs {
+			run_put(run)
+			continue
+		}
 		tool.put_number(run.number, 5)
 		tool.put("  ")
 		if !run.has_list {
@@ -28,9 +38,106 @@ list :: proc "contextless" (from: tool.Word) {
 		}
 		line, date, size: [96]u8
 		tool.put(fmt.bprintf(line[:], "%s  %i file%s, %s, of ", date_text(date[:], l.date), l.files, "" if l.files == 1 else "s", size_text(size[:], l.bytes)))
-		tool.put(l.folder)
+		path_put(l.folder)
+		lack: [128]u8
+		if lacks := lack_text(lack[:], l); lacks != "" {
+			tool.put(", ")
+			tool.put(lacks)
+		}
 		tool.put("\n")
 		list_free(text)
+	}
+}
+
+@(private="file")
+run_put :: proc "contextless" (run: Run) {
+	line: [128]u8
+	if !run.has_list {
+		tool.put(fmt.bprintf(line[:], "cut\t%i\n", run.number))
+		return
+	}
+	l, text, ok := list_load(run.number)
+	if !ok {
+		tool.put(fmt.bprintf(line[:], "damaged\t%i\n", run.number))
+		return
+	}
+	tool.put(fmt.bprintf(line[:], "run\t%i\t%i\t%i\t%i\t", l.run, l.date, l.files, l.bytes))
+	tool.put("?\t" if l.is_old else fmt.bprintf(line[:], "%i%s\t", l.missed, "+" if l.is_cut else ""))
+	path_put(l.folder)
+	tool.put("\n")
+	list_free(text)
+}
+
+// What a run has right in one folder of it, "" for the top, or all below it that could not be saved, with whole paths.
+@(private="file")
+contents_list :: proc "contextless" (l: List, folder: string, only_missed: bool) {
+	folder := folder
+	for folder != "" && folder[0] == '/' {
+		folder = folder[1:]
+	}
+	for folder != "" && folder[len(folder) - 1] == '/' {
+		folder = folder[:len(folder) - 1]
+	}
+	there := folder == ""
+	named := u64(0)
+	rest := l.entries
+	for line in line_next(&rest) {
+		there ||= line.path == folder && line.is_folder
+		name := line.path
+		if only_missed {
+			if line.missed == .No || folder != "" && !is_within(line.path, folder) {
+				continue
+			}
+			named += 1
+		} else {
+			if path_above(line.path) != folder {
+				continue
+			}
+			name = name[len(folder) + 1 if folder != "" else 0:]
+		}
+		date, text: [96]u8
+		switch {
+		case line.missed != .No && g_tabs: fields_put("missing", missed_words[line.missed], name)
+		case line.missed != .No:
+			path_put(name)
+			tool.put(": could not be saved, as ")
+			tool.put(missed_text(line.missed))
+			tool.put("\n")
+		case line.is_folder && g_tabs: fields_put("folder", name)
+		case line.is_folder:
+			tool.put(name)
+			tool.put("/\n")
+		case g_tabs:
+			tool.put(fmt.bprintf(text[:], "file\t%i\t%i\t", line.size, line.modified))
+			tool.put(name)
+			tool.put("\n")
+		case:
+			tool.put(name)
+			tool.put(fmt.bprintf(text[:], "  %s", size_text(date[:], line.size)))
+			if line.modified != 0 {
+				tool.put("  ")
+				tool.put(date_text(date[:], line.modified))
+			}
+			tool.put("\n")
+		}
+	}
+	if !there {
+		tool.fail("that run has no folder ", folder)
+	}
+	if only_missed {
+		text: [128]u8
+		if folder == "" && l.missed > named {
+			note_begin()
+			tool.put(fmt.bprintf(text[:], "%i more, which were folders that could not be read, or have names that do not fit in a list\n", l.missed - named))
+		}
+		if l.is_cut {
+			note_begin()
+			tool.put("There was more than it could go through, and nobody knows what\n")
+		}
+		if l.is_old {
+			note_begin()
+			tool.put("That run was made before it was noted what could not be saved\n")
+		}
 	}
 }
 
@@ -61,7 +168,9 @@ check :: proc "contextless" (from: tool.Word) {
 		before := g_problems
 		rest := l.entries
 		for line in line_next(&rest) {
-			version_check(line, run.number)
+			if line.missed == .No {
+				version_check(line, run.number)
+			}
 		}
 		good += 1 if before == g_problems else 0
 		list_free(text)

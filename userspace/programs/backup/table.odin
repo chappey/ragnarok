@@ -27,6 +27,7 @@ Entry :: struct {
 	leaves:    bool, // the copy has to leave now/
 	left:      bool, // it has, alone or with the folder that it is in
 	copies:    bool, // the source is to be copied
+	missed:    Missed, // in g_missed: why it could not be saved
 	is_bad:    bool, // the copy is damaged, and the source still has what it was
 
 	// For restore and check: other copies of the same path, from the first run that put one aside to what is in now/
