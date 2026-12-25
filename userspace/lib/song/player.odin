@@ -7,6 +7,9 @@ import "lib:synth"
 
 HEARD_ROWS :: 64 // our choice: the longest delay of the sound (Services 6.3) is some 20 of the shortest rows
 
+// Of a song that is played once, as no row comes twice then: 5.5 hours
+FRAMES_MOST :: ORDER_MOST * ROWS * SPEED_MOST * (synth.RATE * 5 / (2 * TEMPO_LEAST))
+
 Track :: struct {
 	note:       synth.Note, // 0: none
 	key, goal:  f32,
@@ -28,6 +31,9 @@ Player :: struct {
 	left:   int, // frames until then
 	tempo, speed: int, // effects change them
 	stays:  bool, // plays this pattern over and over
+	once:   bool, // ends instead of coming to a row again, by its effects or as the order is over. Set it after start
+	ended:  bool, // what sounds then fades away
+	seen:   [ORDER_MOST]u64, // a bit for each row
 	muted:  bit_set[0 ..< TRACKS; u16],
 	tracks: [TRACKS]Track,
 	jump:   struct {
@@ -98,6 +104,14 @@ tick_take :: proc "contextless" (p: ^Player) {
 	p.place = clamp(p.place, 0, p.song.order_count - 1) // somebody may have changed the order
 	row := &p.song.patterns[p.song.order[p.place]][p.row]
 	if p.tick == 0 {
+		if p.once && p.seen[p.place] & (1 << uint(p.row)) != 0 {
+			p.ended = true
+			stop(p)
+		}
+		if p.ended {
+			return
+		}
+		p.seen[p.place] |= 1 << uint(p.row)
 		p.starts[p.rows % HEARD_ROWS] = {p.at, p.place, p.row}
 		p.rows += 1
 		p.jump = {}

@@ -160,3 +160,23 @@ song_effects :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// A song that is played once ends where it would play a row again: behind the last one, or where it jumps back to.
+@(test)
+song_once :: proc(t: ^testing.T) {
+	s, frames := &g_song, [960]synth.Frame{}
+	for jumps in ([]bool{false, true}) {
+		song.reset(s)
+		s.order_count, s.order[1], s.speed = 2, 1, 1
+		s.patterns[1][9][2] = {effect = 0xB, value = 1} if jumps else {}
+		synth.open(&g_voices)
+		p: song.Player
+		song.start(&p, s, &g_voices, 0, 0)
+		p.once = true
+		for _ in 0 ..< 200 {
+			song.run(&p, frames[:])
+		}
+		testing.expect(t, p.ended)
+		testing.expect_value(t, p.rows, song.ROWS + 10 if jumps else 2 * song.ROWS)
+	}
+}

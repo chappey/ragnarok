@@ -7,6 +7,7 @@ lib:song has the song and plays it with lib:synth. Services 89
   sounds.odin   the page where a sound is made
   sound.odin    what goes to the mixer, and which row is heard
   file.odin     files with songs
+  wav.odin      the song as a WAV file
   view.odin     the picture
 */
 package tracker
@@ -82,7 +83,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		sound_feed()
 		due |= row_follow()
-		moves := g_plays || !synth.is_silent(&g_voices)
+		wav_step()
+		sound_feed()
+		moves := g_plays || g_wav.wav.runs || !synth.is_silent(&g_voices)
 		if due || idle && !moves || moves && ipc.now_us() >= drawn + pause { // woken for nothing: it may have a new size
 			began := ipc.now_us()
 			view_draw()
@@ -91,7 +94,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			pause = max(PICTURE_US, (drawn - began) * 4) // most of the time is for the sound
 		}
 		ipc.window_playing(g_plays)
-		app.wait(drawn + pause if moves else 0)
+		if !g_wav.wav.runs {
+			app.wait(drawn + pause if moves else 0)
+		}
 	}
 }
 
@@ -179,7 +184,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 		case keys.LEFT:   octave_set(g_octave - 1)
 		case keys.RIGHT:  octave_set(g_octave + 1)
 		case keys.ESCAPE: sound_page_toggle()
-		case ' ', keys.F2, keys.F3, keys.CONTROL | 'z', keys.CONTROL | 'y', keys.CONTROL | 'n', keys.CONTROL | 'o', keys.CONTROL | 's',
+		case ' ', keys.F2, keys.F3, keys.CONTROL | 'z', keys.CONTROL | 'y', keys.CONTROL | 'n', keys.CONTROL | 'o', keys.CONTROL | 's', keys.CONTROL | 'e',
 		     keys.CONTROL | keys.UP, keys.CONTROL | keys.DOWN, keys.CONTROL | keys.LEFT, keys.CONTROL | keys.RIGHT:
 			command_take(key)
 		}
@@ -228,6 +233,7 @@ command_take :: proc "contextless" (key: keys.Key) {
 	case keys.CONTROL | 'y':              redo()
 	case keys.CONTROL | 'n':              ask(.New)
 	case keys.CONTROL | 'o':              ask(.Open)
+	case keys.CONTROL | 'e':              wav_begin()
 	case keys.CONTROL | 's':
 		if app.shift_held() {
 			song_save_as()
@@ -258,7 +264,7 @@ name_begin :: proc "contextless" () {
 ask :: proc "contextless" (question: Question) {
 	heard_end_all()
 	g_question = question
-	if !g_changed {
+	if !g_changed && !(question == .Quit && g_wav.wav.runs) {
 		answer_take(.Yes)
 	}
 }
@@ -281,6 +287,7 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 		if app.g_sound != nil {
 			ipc.audio_take_back(app.g_sound)
 		}
+		studio.wav_stop(&g_wav.wav)
 		ipc.exit()
 	case .New:
 		song_leave()
@@ -308,6 +315,10 @@ choice_take :: proc "contextless" () {
 	}
 	if app.g_choosing != .Save {
 		song_open(file)
+		return
+	}
+	if g_wav_asked {
+		wav_write(file)
 		return
 	}
 	file_leave()

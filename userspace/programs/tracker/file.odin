@@ -93,5 +93,7 @@ song_save :: proc "contextless" () {
 }
 
 song_save_as :: proc "contextless" () {
-	app.choose_save(file_name() if g_file_is_there else "my song" + ENDING, ENDING)
+	if app.choose_save(file_name() if g_file_is_there else "my song" + ENDING, ENDING) {
+		g_wav_asked = false
+	}
 }
