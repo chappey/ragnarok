@@ -288,30 +288,6 @@ origin_clamp :: proc "contextless" (at: f64) -> int {
 	return int(math.round(clamp(at, -ORIGIN_MOST, ORIGIN_MOST)))
 }
 
-// The distance of lines in the grid: 1, 2 or 5 times a power of ten, and at least that long.
-Step :: struct {
-	digit, exponent: int,
-	size:            f64,
-}
-
-step_find :: proc "contextless" (least: f64) -> Step {
-	exponent := int(math.floor(math.log10(least))) - 1
-	for {
-		for digit in ([3]int{1, 2, 5}) {
-			if size := calc.number_from_decimal(u64(digit), exponent); size >= least {
-				return {digit, exponent, size}
-			}
-		}
-		exponent += 1
-	}
-}
-
-// The number at a line of the grid, without what adding up steps would lose.
-step_text :: proc "contextless" (buffer: ^[calc.FORMAT_BYTES]u8, s: Step, line: int) -> string {
-	number := calc.number_from_decimal(u64(abs(line) * s.digit), s.exponent)
-	return calc.number_format(buffer, -number if line < 0 else number)
-}
-
 // A number as short as one looks at it: 6 digits.
 number_short :: proc "contextless" (buffer: ^[calc.FORMAT_BYTES]u8, number: f64) -> string {
 	if number == 0 || math.is_nan(number) || math.is_inf(number) {

@@ -276,7 +276,7 @@ plot_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 
 grid_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	g := &g_graph
-	step_x, step_y := step_find(GRID_X * g.scale), step_find(GRID_Y * g.scale)
+	step_x, step_y := calc.step_find(GRID_X * g.scale), calc.step_find(GRID_Y * g.scale)
 	buffer: [calc.FORMAT_BYTES]u8
 	// Lines first, so that no number is behind one
 	for pass in 0 ..< 2 {
@@ -287,7 +287,7 @@ grid_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 				draw.fill(c.surface, {x, r.y, 1, r.h}, theme.MUTED if i == 0 else theme.BORDER)
 			} else {
 				y := r.y + clamp(g.y + 1, 0, max(r.h - c.text.height, 0))
-				ui.label(c, {x + 3, y, GRID_X, c.text.height}, step_text(&buffer, step_x, i), theme.MUTED_HI)
+				ui.label(c, {x + 3, y, GRID_X, c.text.height}, calc.step_text(&buffer, step_x, i), theme.MUTED_HI)
 			}
 		}
 		first = int(math.ceil(f64(g.y - r.h) * g.scale / step_y.size))
@@ -296,7 +296,7 @@ grid_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 			if pass == 0 {
 				draw.fill(c.surface, {r.x, y, r.w, 1}, theme.MUTED if i == 0 else theme.BORDER)
 			} else if i != 0 {
-				text := step_text(&buffer, step_y, i)
+				text := calc.step_text(&buffer, step_y, i)
 				x := r.x + clamp(g.x + 3, 0, max(r.w - ui.columns(c, len(text)), 0))
 				ui.label(c, {x, y + 1, ui.columns(c, len(text)), c.text.height}, text, theme.MUTED_HI)
 			}
