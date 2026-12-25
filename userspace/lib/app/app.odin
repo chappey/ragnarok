@@ -159,6 +159,7 @@ next :: proc "contextless" () -> (event: ipc.Event, key: keys.Key, ok: bool) {
 	}
 	#partial switch event.kind {
 	case .Key:   key = keys.take(&g_typing, event.code, event.down, ipc.now_us())
+	case .Focus: keys.locks_set(&g_typing, event.code)
 	case .Blur:  keys.release(&g_typing)
 	case .Close:
 		if g_closes == .At_Once {

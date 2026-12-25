@@ -17,7 +17,7 @@ Event_Kind :: enum u8 {
 	Motion, // to where the pointer is now
 	Motion_Relative, // by that much, while the window holds the mouse, see mouse_capture
 	Wheel, // y lines up
-	Focus, // the keys come here from now on
+	Focus, // the keys come here from now on. `code` has Caps Lock and Num Lock, see keys.locks
 	Blur, // the keys go elsewhere now, so none is down any more
 	Close, // the user asks for the end
 	Paste, // the user gives the text in `clip`

@@ -85,6 +85,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				if pressed := keys.take(&g_typing, event.code, event.down, ipc.now_us()); pressed != 0 {
 					key_take(pressed)
 				}
+			case .Focus:  keys.locks_set(&g_typing, event.code)
 			case .Blur:   keys.release(&g_typing)
 			case .Close:  quit(discard = false)
 			case .Button:

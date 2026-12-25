@@ -106,6 +106,7 @@ handle :: proc "contextless" (event: ipc.Event) {
 		if pressed := keys.take(&g_typing, event.code, event.down, ipc.now_us()); pressed != 0 {
 			key(pressed)
 		}
+	case .Focus: keys.locks_set(&g_typing, event.code)
 	case .Blur:
 		keys.release(&g_typing)
 		g_mouse.is_down = false

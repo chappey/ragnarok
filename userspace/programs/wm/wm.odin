@@ -802,7 +802,7 @@ focus_enter :: proc "contextless" () {
 	if g_menu != .None || g_snip != .Off || g_lock.on { // that has the keys until it ends
 		return
 	}
-	send(key_window(), {kind = .Focus})
+	send(key_window(), {kind = .Focus, code = keys.locks(g_typing)})
 	for i in u8(0) ..< 8 {
 		if g_typing.modifiers & (1 << i) != 0 {
 			send(key_window(), {kind = .Key, code = KEY_MODIFIERS + i, down = true})

@@ -320,6 +320,7 @@ handle :: proc "contextless" (event: ipc.Event) {
 			return
 		}
 		key_add(key)
+	case .Focus: keys.locks_set(&g_typing, event.code)
 	case .Blur:
 		keys.release(&g_typing)
 		screen_drag(event, false)

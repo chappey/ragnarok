@@ -126,6 +126,16 @@ release :: proc "contextless" (state: ^State) {
 	state.modifiers, state.held, state.repeat_us = 0, 0, 0
 }
 
+// Caps Lock and Num Lock as one number, for a program that gets the keys now and has missed those before. 0 is what a new
+// State has.
+locks :: proc "contextless" (state: State) -> u8 {
+	return (1 if state.caps_lock else 0) | (2 if state.pad_moves else 0)
+}
+
+locks_set :: proc "contextless" (state: ^State, locks: u8) {
+	state.caps_lock, state.pad_moves = locks & 1 != 0, locks & 2 != 0
+}
+
 // The key that is held down, if it is time for it again, or 0.
 take_repeat :: proc "contextless" (state: ^State, now_us: u64) -> Key {
 	if state.repeat_us == 0 || now_us < state.repeat_us {

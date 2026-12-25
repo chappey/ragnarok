@@ -35,7 +35,7 @@ Split into three decoupled layers; data flows down this table, and controller ca
 
 - **3.1 Events:** Key down/up, mouse button down/up, relative pointer delta, scroll wheel lines, and the buttons and sticks of game pads. Keys use raw HID usage codes so keyboard layouts stay out of the kernel.
 - **3.2 Queue:** Single `Ring` shared across all input devices; if it fills, new events are dropped.
-- **3.3 Key mapping:** Translating HID usages plus modifier state into characters belongs to userspace (`userspace/lib/keys`). Num Lock is on at the start, so the number pad types numbers; without it, or with Shift, its keys move. The two keys that only European keyboards have type `\` and `|` as long as there is one layout. *(Left out: the lamps of the keyboard, which the drivers never light, so they do not show Caps Lock or Num Lock.)*
+- **3.3 Key mapping:** Translating HID usages plus modifier state into characters belongs to userspace (`userspace/lib/keys`). Num Lock is on at the start, so the number pad types numbers; without it, or with Shift, its keys move. The two keys that only European keyboards have type `\` and `|` as long as there is one layout. Each window follows its own keys, so `wm` tells it with `Focus` whether Caps Lock and Num Lock are on. *(Left out: the lamps of the keyboard, which the drivers never light, so they do not show Caps Lock or Num Lock.)*
 - **3.4 Forwarding:** One kernel thread drains the ring into the window manager's shared input interface (Kernel ABI 6).
 
 ## 4 Display
