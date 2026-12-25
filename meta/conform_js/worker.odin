@@ -7,6 +7,7 @@ import "core:mem/virtual"
 import "core:os"
 import "core:slice"
 import "core:strings"
+import "core:time"
 import "lib:js"
 
 /*
@@ -242,8 +243,9 @@ A test is not run without all its features, as many of them pass for the wrong r
 field gives the SyntaxError that thousands of tests for wrong class fields expect.
 */
 PROBES :: []Probe {
-	// The host has no second realm, no agents and nothing like document.all, and must not block its only thread.
-	{"cross-realm", ""}, {"IsHTMLDDA", ""}, {"CanBlockIsTrue", ""},
+	// The host has no second realm, no agents and nothing like document.all.
+	{"cross-realm", ""}, {"IsHTMLDDA", ""}, {"agents", ""},
+	{"CanBlockIsTrue", "typeof Atomics == 'object'"},
 	// lib:js has no call for a module yet. `module` is the flag of the test.
 	{"module", ""}, {"top-level-await", ""}, {"arbitrary-module-namespace-names", ""},
 	{"import.meta", ""}, {"import-attributes", ""}, {"json-modules", ""}, {"source-phase-imports-module-source", ""},
@@ -322,6 +324,10 @@ features_missing :: proc(path: string, test: Test) -> []string {
 			append(&missing, flag)
 		}
 	}
+	// These start a second thread, and what they need of it has no name in features.txt.
+	if strings.contains(test.source, "$262.agent.") && !supported("agents") {
+		append(&missing, "agents")
+	}
 	// INTERPRETING.md, "Implementations without ECMA-402"
 	if (strings.has_prefix(path, "intl402/") || strings.has_prefix(path, "staging/intl402/")) && !supported("Intl") {
 		append(&missing, "Intl")
@@ -372,13 +378,16 @@ vm_start :: proc() -> bool {
 	}
 	js.vm_init(&g_vm, g_memory, 1) or_return
 	g_vm.fuel, g_vm.can_evaluate = FUEL, true
-	return true
+	return js.vm_define_shared_buffer(&g_vm)
 }
 
 // Why the test fails in this mode, or "" if it passes.
 mode_run :: proc(test: Test, mode: Mode) -> (why: string, timed_out: bool) {
 	if !vm_start() || !host_define() {
 		return "no memory for a VM", false
+	}
+	if has(test, "CanBlockIsTrue") {
+		g_vm.on_wait = wait
 	}
 	if mode != .Raw {
 		names := make([dynamic]string, context.temp_allocator)
@@ -475,6 +484,16 @@ exception_type :: proc() -> string {
 }
 
 // -- Host-defined functions --
+
+wait :: proc "contextless" (user_ptr: rawptr, milliseconds: f64) -> bool {
+	context = runtime.default_context()
+	MOST :: 5000 // our choice: well below what a file may take
+	if milliseconds > MOST {
+		return false
+	}
+	time.sleep(time.Duration(milliseconds * f64(time.Millisecond)))
+	return true
+}
 
 // INTERPRETING.md, "Host-Defined Functions"
 host_define :: proc() -> bool {
