@@ -73,11 +73,16 @@ Random_Proc :: #type proc "contextless" (user_ptr: rawptr, into: []u8) -> bool
 // with a window has none. False ends the script, as if it had run too long.
 Wait_Proc :: #type proc "contextless" (user_ptr: rawptr, milliseconds: f64) -> bool
 
+// A script asks for a module with `import()`. The host notes that, and does nothing else with the VM before it has returned: later it
+// calls `vm_import_run` or `vm_import_fail` with the promise, which it has to keep by `vm_retain`. `from` is the name of the script.
+// False only if there is no memory for the note.
+Import_Proc :: #type proc "contextless" (vm: ^VM, user_ptr: rawptr, from, specifier: Value, promise: Value) -> (ok: bool)
+
 // Keys and other values that are used by the engine itself
 Name :: enum u8 {
 	Empty,
 	Args, Arguments, Async, Constructor, Default, Done, Eval, Get, Length, Message, Name, Next, Of, Proto, Prototype, Return, Set,
-	Static, Target, This, To_String, Value, Value_Of,
+	Static, Target, Meta, This, To_String, Value, Value_Of,
 	Undefined, Null, True, False, Boolean, Number, String, Symbol, Object, Function, Big_Int, // also what typeof says
 	Index, Input, Groups, Last_Index, Source, Raw, Writable, Enumerable, Configurable, To_Json, Then, Resolve, Join, Exec, Flags, Size,
 	Has, Add, Private_Constructor, Throw, Callee, As, From, Default_Export, Stack_Trace_Limit,
@@ -100,7 +105,7 @@ Name :: enum u8 {
 NAMES := #partial [Name]string {
 	.Empty = "", .Args = "args", .Arguments = "arguments", .Async = "async", .Constructor = "constructor", .Default = "default",
 	.Done = "done", .Eval = "eval", .Get = "get", .Length = "length", .Message = "message", .Name = "name", .Next = "next", .Of = "of",
-	.Proto = "__proto__", .Prototype = "prototype", .Return = "return", .Set = "set", .Static = "static", .Target = "target",
+	.Proto = "__proto__", .Prototype = "prototype", .Return = "return", .Set = "set", .Static = "static", .Target = "target", .Meta = "meta",
 	.This = "this", .To_String = "toString", .Value = "value", .Value_Of = "valueOf",
 	.Undefined = "undefined", .Null = "null", .True = "true", .False = "false", .Boolean = "boolean", .Number = "number",
 	.String = "string", .Symbol = "symbol", .Object = "object", .Function = "function", .Big_Int = "bigint",
@@ -202,6 +207,8 @@ VM :: struct {
 	clock_user_ptr:   rawptr,
 	random_bytes:     Random_Proc, // or nil: then crypto throws
 	random_user_ptr:  rawptr,
+	on_import:        Import_Proc, // or nil: then every import() fails
+	import_user_ptr:  rawptr,
 	on_wait:          Wait_Proc, // or nil: then Atomics.wait throws
 	wait_user_ptr:    rawptr,
 	utc_offset:       int, // minutes that local time is ahead of UTC, for all dates, if there is no zone

@@ -1,5 +1,6 @@
 package tests
 
+import "base:runtime"
 import "core:fmt"
 import "core:testing"
 import "lib:js"
@@ -392,4 +393,79 @@ js_module_no_room :: proc(t: ^testing.T) { // or no fuel, at any point: it ends,
 	}
 	testing.expectf(t, ends > 100 && tried > 10, "%d %d", ends, tried)
 	free_all(context.temp_allocator)
+}
+
+@(private="file")
+Asked :: struct {
+	from, what: string,
+	promise:    u32,
+}
+@(private="file")
+asked: [dynamic]Asked
+
+// Runs a script, or the first page as a module, and gives it the others by import(), after which `log` has what happened.
+@(private="file")
+gives_later :: proc(t: ^testing.T, script, expected: string, pages: ..Page, loc := #caller_location) {
+	start(t, loc = loc)
+	asked = make([dynamic]Asked, context.temp_allocator)
+	vm.on_import = proc "contextless" (vm: ^js.VM, user_ptr: rawptr, from, specifier: js.Value, promise: js.Value) -> bool {
+		context = the_context
+		text :: proc(v: js.Value) -> string {
+			return js.string_text(js.as_string(v), make([]u8, 256, context.temp_allocator))
+		}
+		append(&asked, Asked{text(from), text(specifier), js.vm_retain(vm, promise)})
+		return true
+	}
+	the_context = context
+	ids, error := read(pages)
+	testing.expect_value(t, error, js.Error.None, loc = loc)
+	if script == "" {
+		js.vm_module_run(&vm, ids[0])
+	} else if _, error = js.vm_eval(&vm, script, "main"); error != .None {
+		testing.expectf(t, false, "%s", js.vm_error_text(&vm, make([]u8, 256, context.temp_allocator)), loc = loc)
+	}
+	js.vm_drain_microtasks(&vm)
+	for len(asked) > 0 {
+		one := pop_front(&asked)
+		promise := js.vm_retained(&vm, one.promise)
+		found := false
+		for page, i in pages {
+			if page.name == one.what {
+				found = true
+				js.vm_import_run(&vm, ids[i], promise)
+			}
+		}
+		if !found {
+			js.vm_import_fail(&vm, promise)
+		}
+		js.vm_release(&vm, one.promise)
+		js.vm_gc(&vm)
+		js.vm_drain_microtasks(&vm)
+	}
+	testing.expect_value(t, eval("log.join()"), expected, loc = loc)
+}
+@(private="file")
+the_context: runtime.Context
+
+@(test)
+js_import_call :: proc(t: ^testing.T) {
+	gives_later(t, "import('b').then(n => log.push(n.x, Object.keys(n).join('+'))); log.push('first')", "first,b,1,default+x", {"b", "log.push('b'); export let x = 1; export default 2"})
+	gives_later(t, "(async () => { try { await import('none') } catch (e) { log.push(e.name) } let a = await import('b'), b = await import('b'); log.push(a === b) })()", "TypeError,b,true", {"b", "log.push('b')"})
+	gives_later(t, "import('b').catch(e => log.push('caught ' + e))", "caught 5", {"b", "throw 5"})
+	gives_later(t, "import('b').catch(e => log.push(e.name))", "SyntaxError", {"b", "import {no} from 'c'"}, {"c", ""})
+	gives_later(t, "import('b').then(n => log.push(n.v))", "7", {"b", "export let v = await 7"})
+	gives_later(t, "import({toString() { throw 1 }}).catch(e => log.push(e)); import('b', 5).catch(e => log.push(e.name)); import('b', {with: {type: 'json'}}).catch(e => log.push(e.name)); import('b', {},).then(() => log.push('ok'))", "1,TypeError,TypeError,ok", {"b", ""})
+	gives_later(t, "var f = () => import('b'); if (0) import('c'); f().then(n => log.push(n.default()))", "in b", {"b", "export default () => 'in b'"}, {"c", "log.push('c')"})
+	gives_later(t, "", "a,b,2", {"a", "import('b').then(n => log.push(n.x)); log.push('a')"}, {"b", "log.push('b'); export const x = 2"})
+	gives_later(t, "", "a,true,c", {"a", "log.push(import.meta.url, import.meta === (() => import.meta)()); import 'c'"}, {"c", "Promise.resolve().then(() => log.push(import.meta.url))"})
+
+	start(t)
+	testing.expect_value(t, eval("var r = 0; import('x').catch(e => { r = e.message }); 1"), "1") // no host for it
+	js.vm_drain_microtasks(&vm)
+	testing.expect_value(t, eval("r"), "import() is not possible here")
+	for text in ([]string{"import.meta", "new import('a')", "import()", "import(...a)", "import('a', 'b', 'c')", "import('a') = 1", "import.other", "import 'a'", "() => { import 'a' }"}) {
+		testing.expectf(t, eval(text)[:min(len(eval(text)), 11)] == "SyntaxError", "%s", text)
+	}
+	wrong(t, "import.meta = 1")
+	wrong(t, "eval; import.meta.x; import.no")
 }

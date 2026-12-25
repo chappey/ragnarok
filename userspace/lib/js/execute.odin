@@ -1492,6 +1492,23 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 				case .New_Target:
 					sp[0] = frame.new_target
 					sp = sp[1:]
+				case .Import_Meta:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					meta := import_meta(vm, frame.function.code.source)
+					if meta == nil {
+						break failed
+					}
+					sp[0] = object_value(meta)
+					sp = sp[1:]
+				case .Import:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					at := below(sp, 2)
+					p := import_begin(vm, frame.function.code.source, at[0], at[1])
+					if p == nil {
+						break failed
+					}
+					at[0] = object_value(p)
+					sp = at[1:]
 				case .Callee:
 					sp[0] = object_value(frame.function)
 					sp = sp[1:]

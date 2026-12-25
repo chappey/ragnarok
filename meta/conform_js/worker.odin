@@ -252,7 +252,7 @@ PROBES :: []Probe {
 	{"cross-realm", ""}, {"IsHTMLDDA", ""}, {"agents", ""},
 	{"CanBlockIsTrue", "typeof Atomics == 'object'"},
 	// Modules
-	{"import.meta", ""}, {"import-attributes", ""}, {"json-modules", ""}, {"source-phase-imports-module-source", ""},
+	{"import-attributes", ""}, {"json-modules", ""}, {"source-phase-imports-module-source", ""},
 	{"dynamic-import", "() => import(''); true"},
 	{"source-phase-imports", "() => import.source(''); true"},
 	{"import-defer", "() => import.defer(''); true"},
@@ -404,6 +404,8 @@ vm_start :: proc() -> bool {
 	}
 	js.vm_init(&g_vm, g_memory, 1) or_return
 	g_vm.fuel, g_vm.can_evaluate = FUEL, true
+	g_vm.on_import = import_asked
+	g_loaded, g_asked = make([dynamic]Loaded, context.temp_allocator), make([dynamic]Asked, context.temp_allocator)
 	return js.vm_define_shared_buffer(&g_vm)
 }
 
@@ -444,10 +446,10 @@ mode_run :: proc(test: Test, mode: Mode) -> (why: string, timed_out: bool) {
 	if mode == .Module {
 		error, phase = module_run(test)
 	} else {
-		_, error = js.vm_eval(&g_vm, source)
+		_, error = js.vm_eval(&g_vm, source, test.path)
 		phase = .Runtime if g_vm.frames[0].function != nil else .Parse
 		if error == .None && (has(test, "async") || test.phase == .None) {
-			error = js.vm_drain_microtasks(&g_vm)
+			error = jobs_run()
 		}
 	}
 	if error == .Timeout {
@@ -481,52 +483,121 @@ mode_run :: proc(test: Test, mode: Mode) -> (why: string, timed_out: bool) {
 	return "", false
 }
 
-// Runs a test as a module, with all that it asks for: files, by their path from the one that does.
-module_run :: proc(test: Test) -> (error: js.Error, phase: Phase) {
-	Loaded :: struct {
-		path: string,
-		id:   js.Module_Id,
+Loaded :: struct {
+	path: string,
+	id:   js.Module_Id,
+}
+g_loaded: [dynamic]Loaded // of the test that runs
+
+// What `import()` has asked for
+Asked :: struct {
+	path:    string,
+	promise: u32, // a slot of vm_retain
+}
+g_asked: [dynamic]Asked
+
+path_from :: proc(from, specifier: string) -> string {
+	folder, _ := os.split_path(from)
+	path, _ := os.join_path({folder, specifier}, context.temp_allocator)
+	path, _ = strings.replace_all(path, "\\", "/", context.temp_allocator)
+	return path
+}
+
+import_asked :: proc "contextless" (vm: ^js.VM, user_ptr: rawptr, from, specifier: js.Value, promise: js.Value) -> bool {
+	context = runtime.default_context()
+	buffers := make([]u8, 1024, context.temp_allocator)
+	path := path_from(js.string_text(js.as_string(from), buffers[:512]), js.string_text(js.as_string(specifier), buffers[512:]))
+	append(&g_asked, Asked{path, js.vm_retain(vm, promise)})
+	return true
+}
+
+// Runs jobs and loads what they ask for, until there is no more of either.
+jobs_run :: proc() -> js.Error {
+	for {
+		js.vm_drain_microtasks(&g_vm) or_return
+		if len(g_asked) == 0 {
+			return .None
+		}
+		asked := pop_front(&g_asked)
+		promise := js.vm_retained(&g_vm, asked.promise)
+		id, error := module_load(asked.path)
+		#partial switch error {
+		case .None:   error = js.vm_import_run(&g_vm, id, promise)
+		case .Thrown:
+			reason, _ := js.exception_take(&g_vm)
+			error = js.vm_import_fail(&g_vm, promise, reason)
+		}
+		js.vm_release(&g_vm, asked.promise)
+		if error != .None {
+			return error
+		}
 	}
-	loaded := make([dynamic]Loaded, context.temp_allocator)
-	first: js.Module_Id
-	first, error = js.vm_module_read(&g_vm, test.source, test.path)
-	if error != .None {
-		return error, .Parse
+}
+
+// Reads a module and all that it asks for, if they are not there yet: files, by their path from the one that does.
+module_load :: proc(path: string, text := "") -> (id: js.Module_Id, error: js.Error) {
+	find :: proc(path: string) -> js.Module_Id {
+		for each in g_loaded {
+			if each.path == path {
+				return each.id
+			}
+		}
+		return 0
 	}
-	append(&loaded, Loaded{test.path, first})
-	for i := 0; i < len(loaded); i += 1 {
-		from := loaded[i]
-		next: for at in 0 ..< js.vm_module_request_count(&g_vm, from.id) {
+	if id = find(path); id != 0 {
+		return
+	}
+	text := text
+	if text == "" {
+		data, err := os.read_entire_file(fmt.tprintf("%s/test/%s", g_suite, path), context.temp_allocator)
+		if err != nil {
+			js.throw_type(&g_vm, "There is no such file")
+			return 0, .Thrown
+		}
+		text = string(data)
+	}
+	begin := len(g_loaded)
+	id = js.vm_module_read(&g_vm, text, path) or_return
+	append(&g_loaded, Loaded{path, id})
+	for i := begin; i < len(g_loaded); i += 1 {
+		from := g_loaded[i]
+		for at in 0 ..< js.vm_module_request_count(&g_vm, from.id) {
 			buffer: [512]u8
 			request := js.vm_module_request(&g_vm, from.id, at)
-			folder, _ := os.split_path(from.path)
-			parts := []string{folder, js.string_text(js.as_string(request.specifier), buffer[:])}
-			path, _ := os.join_path(parts, context.temp_allocator)
-			path, _ = strings.replace_all(path, "\\", "/", context.temp_allocator)
-			for each in loaded {
-				if each.path == path {
-					js.vm_module_set_request(&g_vm, from.id, at, each.id)
-					continue next
+			next := path_from(from.path, js.string_text(js.as_string(request.specifier), buffer[:]))
+			other := find(next)
+			if other == 0 {
+				data, err := os.read_entire_file(fmt.tprintf("%s/test/%s", g_suite, next), context.temp_allocator)
+				if err != nil {
+					continue // which the engine notices
 				}
+				if other, error = js.vm_module_read(&g_vm, string(data), next); error != .None {
+					resize(&g_loaded, begin) // so that they are not taken for good ones
+					return 0, error
+				}
+				append(&g_loaded, Loaded{next, other})
 			}
-			data, err := os.read_entire_file(fmt.tprintf("%s/test/%s", g_suite, path), context.temp_allocator)
-			if err != nil {
-				continue // which the engine notices
-			}
-			id: js.Module_Id
-			if id, error = js.vm_module_read(&g_vm, string(data), path); error != .None {
-				return error, .Resolution
-			}
-			append(&loaded, Loaded{path, id})
-			js.vm_module_set_request(&g_vm, from.id, at, id)
+			js.vm_module_set_request(&g_vm, from.id, at, other)
 		}
+	}
+	return
+}
+
+module_run :: proc(test: Test) -> (error: js.Error, phase: Phase) {
+	first: js.Module_Id
+	if first, error = js.vm_module_read(&g_vm, test.source, test.path); error != .None {
+		return error, .Parse
+	}
+	js.vm_module_release(&g_vm, first)
+	if first, error = module_load(test.path, test.source); error != .None {
+		return error, .Resolution
 	}
 	promise: js.Value
 	if promise, error = js.vm_module_run(&g_vm, first); error != .None {
 		return error, .Runtime
 	}
 	js.vm_retain(&g_vm, promise)
-	error = js.vm_drain_microtasks(&g_vm)
+	error = jobs_run()
 	phase = .Runtime if g_vm.frames[0].function != nil else .Resolution
 	if state, value := js.vm_promise_look(&g_vm, promise); state == .Rejected && error == .None {
 		g_vm.error, g_vm.exception = .Thrown, value
@@ -537,7 +608,6 @@ module_run :: proc(test: Test) -> (error: js.Error, phase: Phase) {
 	}
 	return
 }
-
 harness_read :: proc(name: string) -> (source: string, ok: bool) {
 	if source, ok = g_harness[name]; ok {
 		return

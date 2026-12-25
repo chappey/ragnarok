@@ -63,6 +63,7 @@ Module :: struct {
 	fatal:         Error, // instead of that, if it was ended
 	error:         Value,
 	promise:       ^Promise, // for whoever runs it
+	meta:          ^Object, // `import.meta`, or nil until it is asked for
 	// While modules are gone through
 	above:         ^Module, // the one that led here
 	later:         ^Module, // the next one in a list
@@ -191,6 +192,114 @@ vm_module_run :: proc "contextless" (vm: ^VM, module: Module_Id) -> (promise: Va
 		}
 	}
 	return leave(vm, temps, object_value(p) if p != nil else UNDEFINED)
+}
+
+/*
+Runs a module that a script has asked for with `import()`, and all that it needs. The promise that the script has gets its namespace
+object, or what was thrown.
+https://262.ecma-international.org/16.0/#sec-ContinueDynamicImport
+*/
+vm_import_run :: proc "contextless" (vm: ^VM, module: Module_Id, promise: Value) -> (error: Error) {
+	enter(vm)
+	temps := vm.temps_count
+	keep(vm, promise)
+	if m := module_at(vm, module); m != nil {
+		keep(vm, object_value(m))
+		if made := module_begin(vm, m); made != nil {
+			keep(vm, object_value(made))
+			if done, ok := native_with(vm, import_done, 1, object_value(m)); ok {
+				promise_wait(vm, made, done, UNDEFINED, as_object(promise))
+			}
+		}
+	}
+	_, error = leave(vm, temps)
+	return
+}
+
+// It could not be fetched or read. Without a reason it says that alone.
+vm_import_fail :: proc "contextless" (vm: ^VM, promise: Value, reason := UNDEFINED) -> (error: Error) {
+	enter(vm)
+	temps := vm.temps_count
+	keep(vm, promise)
+	keep(vm, reason)
+	reason := reason
+	if reason == UNDEFINED {
+		throw_type(vm, "Failed to fetch dynamically imported module")
+		reason, _ = exception_take(vm)
+	}
+	if vm.error == .None {
+		promise_reject(vm, (^Promise)(as_object(promise)), reason)
+	}
+	_, error = leave(vm, temps)
+	return
+}
+
+@(private="file")
+import_done :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	result = vm.callee.data[0]
+	m := (^Module)(as_object(result))
+	if !m.is_named {
+		l := linker_make(vm) or_return
+		names_make(&l, m) or_return
+	}
+	return result, true
+}
+
+// https://262.ecma-international.org/16.0/#sec-evaluate-import-call. nil if it throws, which only what ends the script does.
+@(private)
+import_begin :: proc "contextless" (vm: ^VM, source: ^Source, specifier, options: Value) -> ^Promise {
+	p := promise_new(vm)
+	if p == nil {
+		return nil
+	}
+	ask :: proc "contextless" (vm: ^VM, source: ^Source, p: ^Promise, specifier, options: Value) -> bool {
+		s := to_string(vm, specifier) or_return
+		keep(vm, string_value(s))
+		if options != UNDEFINED {
+			if !is_object(options) {
+				return throw_type(vm, "The second argument of import() must be an object")
+			}
+			with := get(vm, options, key_of(vm, "with") or_return) or_return
+			if with != UNDEFINED {
+				if !is_object(with) {
+					return throw_type(vm, "The 'with' of import() must be an object")
+				}
+				keys := own_keys(vm, as_object(with), .Strings) or_return
+				if keys.count > 0 { // our choice: no module here is anything but a script
+					return throw_type(vm, "Import attributes are not supported")
+				}
+			}
+		}
+		if vm.on_import == nil {
+			return throw_type(vm, "import() is not possible here")
+		}
+		return vm.on_import(vm, vm.import_user_ptr, source.name, string_value(s), object_value(p))
+	}
+	if !ask(vm, source, p, specifier, options) {
+		error, ok := exception_take(vm)
+		if !ok || !promise_reject(vm, p, error) {
+			return nil
+		}
+	}
+	return p
+}
+
+// https://262.ecma-international.org/16.0/#sec-meta-properties-runtime-semantics-evaluation, with
+// https://html.spec.whatwg.org/multipage/webappapis.html#hostgetimportmetaproperties: `url` is the name that the host gave.
+@(private)
+import_meta :: proc "contextless" (vm: ^VM, source: ^Source) -> ^Object {
+	m := source.module
+	if m.meta == nil {
+		o := object_new(vm, Object, .Object, nil)
+		if o == nil {
+			return nil
+		}
+		if key, ok := key_of(vm, "url"); !ok || entry_add(vm, o, key, source.name, PLAIN) == nil {
+			return nil
+		}
+		m.meta = o
+	}
+	return m.meta
 }
 
 // The host does not need it any more.

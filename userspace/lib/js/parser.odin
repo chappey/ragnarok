@@ -15,7 +15,8 @@ Node_Kind :: enum u8 {
 	Template_Object, // a: String, or undefined, each with an `a` that is the String as it was written
 	Regexp, // value: the pattern, b: its flags as a String
 	Name, // value
-	This, Null, True, False, New_Target,
+	This, Null, True, False, New_Target, Import_Meta,
+	Import_Call, // a: what is asked for, b: options, or nil
 	Array, // a: items, also Hole and Spread
 	Object, // a: Property, or Spread
 	Function, // value: its name, a: parameters, b: statements or an expression, c: the names of its variables
@@ -417,7 +418,7 @@ body_parse :: proc "contextless" (p: ^Parser, end: Token) -> ^Node {
 			}
 			has_octal |= p.escaped
 		}
-		is_item := (p.token == .Import || p.token == .Export) && p.goal == .Module && .Program in p.function.traits
+		is_item := (p.token == .Import && !import_is_expression(p) || p.token == .Export) && p.goal == .Module && .Program in p.function.traits
 		list_add(&statements, module_item_parse(p) if is_item else statement_parse(p))
 	}
 	if p.strict {
@@ -468,6 +469,12 @@ ahead_is :: proc "contextless" (p: ^Parser) -> Lexer {
 	ahead := p.lexer
 	next(&ahead)
 	return ahead
+}
+
+@(private="file")
+import_is_expression :: #force_no_inline proc "contextless" (p: ^Parser) -> bool {
+	token := ahead_is(p).token
+	return token == .Open_Paren || token == .Dot
 }
 
 // Whether `let` declares nothing. It never does where only a statement can be, but `let [` is a mistake there. A procedure of
@@ -836,7 +843,9 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 		p.withs -= 1
 		return node
 	case .Import, .Export:
-		lexer_fail(p, "Cannot use import and export statements outside a module, or inside of others")
+		if p.token == .Export || !import_is_expression(p) {
+			lexer_fail(p, "Cannot use import and export statements outside a module, or inside of others")
+		}
 	case .Name, .Await, .Yield:
 		#partial switch what_follows(p) {
 		case .Function:
@@ -2186,6 +2195,9 @@ new_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		return node
 	}
 	class := new_parse(p) if p.token == .New else primary_parse(p)
+	if class.kind == .Import_Call {
+		lexer_fail(p, "Cannot use new with import")
+	}
 	loop: for !p.failed {
 		link: ^Node
 		#partial switch p.token {
@@ -2252,11 +2264,42 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		return group_parse(p)
 	case .Open_Bracket, .Open_Brace: literal_parse(p, node)
 	case .Import:
-		lexer_fail(p, "import() and import.meta are not supported")
+		import_call_parse(p, node)
+		return node
 	case: unexpected(p)
 	}
 	next(p)
 	return node
+}
+
+// https://262.ecma-international.org/16.0/#prod-ImportCall https://262.ecma-international.org/16.0/#prod-ImportMeta
+@(private="file")
+import_call_parse :: #force_no_inline proc "contextless" (p: ^Parser, node: ^Node) {
+	if p.escaped {
+		unexpected(p)
+	}
+	next(p)
+	if take(p, .Dot) {
+		if !name_is(p, .Meta) {
+			unexpected(p)
+		} else if p.goal != .Module && !p.is_module {
+			lexer_fail(p, "Cannot use 'import.meta' outside a module")
+		}
+		next(p)
+		node.kind = .Import_Meta
+		return
+	}
+	node.kind = .Import_Call
+	no_in := p.no_in
+	p.no_in = false
+	expect(p, .Open_Paren)
+	node.a = assign_parse(p)
+	if take(p, .Comma) && p.token != .Close_Paren {
+		node.b = assign_parse(p)
+		take(p, .Comma)
+	}
+	expect(p, .Close_Paren)
+	p.no_in = no_in
 }
 
 // Up to the last bracket. It is no part of `primary_parse`, which has functions in each other on the stack.

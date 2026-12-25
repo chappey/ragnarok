@@ -68,7 +68,8 @@ Op :: enum u8 {
 	Super_Call, Super_Call_Spread,
 	Set_This, // slot of this, checked to be empty
 	Set_This_Cell,
-	New_Target, Callee,
+	New_Target, Callee, Import_Meta,
+	Import, // what is asked for, and options or undefined -> promise
 	Return,
 	Negate, To_Number, Not, Bit_Not, Increment, Decrement, Typeof,
 	Increment_Local, Decrement_Local, // slot
@@ -134,7 +135,7 @@ EFFECT := [Op]i8 {
 	.Copy_Properties = -1, .Object_Rest = -1,
 	.Closure = 1, .New_Class = 100, .Call = 100, .New = 100, .Call_Spread = -2, .New_Spread = -2,
 	.Super_Class = 2, .Super_Call = 100, .Super_Call_Spread = -2, .Set_This = 0, .Set_This_Cell = 0,
-	.New_Target = 1, .Callee = 1, .Return = -1,
+	.New_Target = 1, .Callee = 1, .Import_Meta = 1, .Import = -1, .Return = -1,
 	.Negate ..= .Typeof = 0, .Increment_Local = 0, .Decrement_Local = 0,
 	.Template = 100, .Regexp = 1, .Check_Object = 0, .To_Object = 0, .With_Find = 0, .With_Check = 0, .With_This = 0, .Eval = -1, .Can_Define = 0, .Define_Inside = 100, .Delete_Global = 1,
 	.Jump = 0, .Loop = 0, .Jump_If_False = -1, .Jump_If_True = -1, .Loop_If_True = -1,
@@ -2734,6 +2735,15 @@ expression :: proc "contextless" (u: ^Unit, n: ^Node, name := UNDEFINED) {
 	case .True:  emit(u, .True)
 	case .False: emit(u, .False)
 	case .New_Target: emit(u, .New_Target)
+	case .Import_Meta: emit(u, .Import_Meta)
+	case .Import_Call:
+		expression(u, n.a)
+		if n.b != nil {
+			expression(u, n.b)
+		} else {
+			emit(u, .Undefined)
+		}
+		emit(u, .Import)
 	case .Template:
 		count := 0
 		for part := n.a; part != nil; part = part.next {

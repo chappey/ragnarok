@@ -421,6 +421,7 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		mark_block(vm, m.body)
 		mark_block(vm, m.itself)
 		mark_block(vm, m.promise)
+		mark_block(vm, m.meta)
 		mark_block(vm, m.root)
 		mark_block(vm, m.later)
 		mark_block(vm, m.parents)
