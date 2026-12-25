@@ -31,6 +31,13 @@ between :: proc "contextless" (x, a, b: u32) -> u32 {
 	return 0 - ((a - 1 - x) & (x - b - 1)) >> 31 // both wrap below zero, and only then
 }
 
+// All ones if `yes` is 1, or 0 if it is 0, to choose with & and ~. It takes a way that the compiler does not see through:
+// one that knows that there are only these two can make a jump of the choice.
+mask :: #force_inline proc "contextless" (yes: u64) -> u64 {
+	hidden := -yes
+	return intrinsics.volatile_load(&hidden)
+}
+
 // Looks at all bytes, wherever the first difference is.
 equal :: proc "contextless" (a, b: [$N]u8) -> bool {
 	differs: u8

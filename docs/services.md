@@ -269,7 +269,7 @@ prf_sha1     :: proc(key: []u8, label: string, data, out: []u8)
 ## 12 AEAD Ciphers: `userspace/lib/crypto/cipher`
 
 - **12.1 Algorithms:** In-place AES-128-GCM, AES-256-GCM, and ChaCha20-Poly1305 with 16-byte authentication tags.
-- **12.2 Side-channel discipline:** AES and GHASH use AES-NI / PCLMULQDQ instructions; no secret-dependent table lookups or branches here or in 13.1.
+- **12.2 Side-channel discipline:** AES and GHASH use AES-NI / PCLMULQDQ instructions; no secret-dependent table lookups or branches here or in 13.1 and 13.5.
 - **12.3 Atomic verification:** `open` compares tags in constant time and leaves the data as it was, still encrypted, on failure.
 - **12.4 For Wi-Fi:** `ccm_seal` and `ccm_open` are AES-128-CCM with a tag of 8 bytes and lengths of 2, and `key_unwrap` is the AES key wrap. `ccm_open` has to decrypt before it can tell, so after a failure the data is worth nothing.
 - **12.5 CBC:** `cbc_begin` and `cbc_open` decrypt AES-128 and AES-256 in CBC mode, for encrypted PDF files. CBC has no authentication, so nothing on the network uses it.
@@ -293,12 +293,15 @@ random.fill :: proc(into: []u8) -> bool
 ## 13 Public Key Crypto: `userspace/lib/crypto/curve`
 
 - **13.1 Key agreement:** Constant-time X25519; rejects all-zero shared secrets.
+- **13.5 ECDH:** P-256 and P-384 in constant time, by the ladder of Montgomery over formulas that have no exceptions ([Renes, Costello, Batina](https://eprint.iacr.org/2015/1060)), which the check of ECDSA signatures shares. That made such a check about a third slower: 0.4 ms for P-256. A point must be uncompressed, with both coordinates below p, and on the curve ([RFC 8446, 4.2.8.2](https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.8.2)); the secret is x with its leading zeroes ([7.4.2](https://www.rfc-editor.org/rfc/rfc8446.html#section-7.4.2)). `secret.mask` makes the masks for this and for X25519, as the compiler turned some into jumps on the secret.
 - **13.2 Signature verification:** ECDSA (P-256, P-384) and RSA (PKCS #1 v1.5 and PSS, 2048–4096 bits, PSS salt length equal to digest length, odd public exponents from 3 to 2^32 - 1). Verification operates solely on public inputs.
 
 ```
 x25519        :: proc(scalar, point: [32]u8) -> (shared: [32]u8, ok: bool)
 x25519_public :: proc(scalar: [32]u8) -> [32]u8
 Curve :: enum u8 {P256, P384}
+ecdh_public   :: proc(curve: Curve, number, public: []u8) -> bool // false: another random number is needed
+ecdh_shared   :: proc(curve: Curve, number, public, shared: []u8) -> bool
 ecdsa_verify  :: proc(curve: Curve, public, digest, r, s: []u8) -> bool // uncompressed 0x04-prefixed point
 rsa_verify    :: proc(modulus, exponent: []u8, digest: hash.Kind, value, signature: []u8, pss: bool) -> bool
 ed25519_public :: proc(secret: [32]u8) -> [32]u8

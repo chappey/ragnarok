@@ -1,10 +1,12 @@
 /*
-Arithmetic modulo an odd number, on 64 bit limbs, least significant first, for the signature checks.
-It handles nothing secret and takes its time as the values have it. Services 13.2
+Arithmetic modulo an odd number, on 64 bit limbs, least significant first, for signatures and ecdh.odin. mod_mul, mod_add
+and mod_sub take the same time whatever the values are, as some are secret there; mod_power does for any base, and not
+for any exponent. All else is for numbers that everybody may know. Services 13.2
 */
 package curve
 
 import "base:intrinsics"
+import "../secret"
 
 LIMBS_MOST :: 4096 / 64
 
@@ -36,7 +38,10 @@ is below len(n) + 2, and a, b and r have len(n) limbs as all numbers here do.
 */
 mod_mul :: proc "contextless" (m: Modulus, r, a, b: []u64) #no_bounds_check {
 	count := len(m.n)
-	t: [LIMBS_MOST + 2]u64
+	t: [LIMBS_MOST + 2]u64 = ---
+	for i in 0 ..< count + 2 {
+		t[i] = 0
+	}
 	for i in 0 ..< count {
 		carry: u64
 		for j in 0 ..< count {
@@ -56,26 +61,21 @@ mod_mul :: proc "contextless" (m: Modulus, r, a, b: []u64) #no_bounds_check {
 		top = u128(t[count]) + u128(carry)
 		t[count - 1], t[count] = u64(top), t[count + 1] + u64(top >> 64)
 	}
-	// What is left is below 2n.
-	if t[count] != 0 || !big_less(t[:count], m.n) {
-		big_sub(r, t[:count], m.n)
-	} else {
-		copy(r, t[:count])
-	}
+	// What is left is below 2n, and t[count] is 0 or 1.
+	borrow := big_sub(r, t[:count], m.n)
+	big_add_if(r, m.n, borrow &~ t[count])
 }
 
 // r = a + b mod n, for a and b below n
 mod_add :: proc "contextless" (m: Modulus, r, a, b: []u64) {
-	if big_add(r, a, b) != 0 || !big_less(r, m.n) {
-		big_sub(r, r, m.n)
-	}
+	carry := big_add(r, a, b)
+	borrow := big_sub(r, r, m.n)
+	big_add_if(r, m.n, borrow &~ carry)
 }
 
 // r = a - b mod n, for a and b below n
 mod_sub :: proc "contextless" (m: Modulus, r, a, b: []u64) {
-	if big_sub(r, a, b) != 0 {
-		big_add(r, r, m.n)
-	}
+	big_add_if(r, m.n, big_sub(r, a, b))
 }
 
 // r = R^2 mod n: a product with it takes a number into Montgomery form.
@@ -120,6 +120,16 @@ big_add :: proc "contextless" (r, a, b: []u64) -> (carry: u64) {
 		r[i], carry = u64(sum), u64(sum >> 64)
 	}
 	return
+}
+
+// r += a if `yes` is 1, and not if it is 0, in the same time. What does not fit r is dropped.
+big_add_if :: proc "contextless" (r, a: []u64, yes: u64) {
+	carry: u64
+	mask := secret.mask(yes)
+	for i in 0 ..< len(r) {
+		sum := u128(r[i]) + u128(a[i] & mask) + u128(carry)
+		r[i], carry = u64(sum), u64(sum >> 64)
+	}
 }
 
 big_sub :: proc "contextless" (r, a, b: []u64) -> (borrow: u64) {

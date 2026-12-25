@@ -80,7 +80,7 @@ fe_invert :: proc "contextless" (z: Fe) -> Fe {
 
 // Swaps a and b if bit is 1. RFC 7748, 5
 fe_swap :: proc "contextless" (a, b: ^Fe, bit: u64) {
-	mask := 0 - bit
+	mask := secret.mask(bit)
 	for i in 0 ..< 5 {
 		change := mask & (a[i] ~ b[i])
 		a[i] ~= change
