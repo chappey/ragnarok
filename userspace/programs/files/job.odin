@@ -756,6 +756,7 @@ pack_file :: proc "contextless" (path, name: string, modified: i64) -> bool {
 		if error != .None {
 			return job_fail("Cannot read ", error, path)
 		}
+		is_whole(u64(count), size, path) or_return
 		zip_checked(zip.write_whole(&z.writer, name, modified, z.bytes[:count], z.room)) or_return
 		g_job.bytes += u64(count)
 		g_job.done += 1
@@ -777,6 +778,7 @@ pack_file :: proc "contextless" (path, name: string, modified: i64) -> bool {
 		zip_checked(zip.write_data(&z.writer, z.bytes[:count])) or_return
 		job_breathe() or_return
 	}
+	is_whole(offset, size, path) or_return
 	g_job.done += 1
 	return zip_checked(zip.write_file_end(&z.writer))
 }
