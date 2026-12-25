@@ -343,6 +343,13 @@ answer_take :: proc "contextless" (c: ^Connection) -> (news: bool) {
 				return true
 			}
 			news = true
+		} else if !r.part && r.type == .Html && r.count + len(data) > FLAT_BYTES { // what is there is better than nothing
+			r.short = true
+			_ = resource_add(r, data[:FLAT_BYTES - r.count])
+			r.state = .Done
+			arrived(c.key.index)
+			connection_leave(c)
+			return true
 		} else if !resource_add(r, data) {
 			index := c.key.index
 			failed(c, "That is more than fits here")

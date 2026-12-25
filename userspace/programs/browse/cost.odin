@@ -88,9 +88,9 @@ put_costs :: proc "contextless" (w: ^Text_Writer) {
 		}
 	}
 	put(w, "</table><p>")
-	if d.cut || c.cut || l.cut {
+	if g_page_short || d.cut || c.cut || l.cut {
 		put(w, "<b>There was no room for all of this page.</b> What is missing: ")
-		put(w, "some of its text and elements. " if d.cut else "", "some of its looks. " if c.cut else "", "some of what it shows. " if l.cut else "")
+		put(w, "the end of its file. " if g_page_short else "", "some of its text and elements. " if d.cut else "", "some of its looks. " if c.cut else "", "some of what it shows. " if l.cut else "")
 		put(w, "" if full > 0 else "Something did not fit into what was left of a table. ")
 	} else {
 		put(w, "There was room for all of this page. ")

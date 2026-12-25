@@ -58,6 +58,7 @@ Resource :: struct {
 	policy:      u16, // the block with its Content-Security-Policy, or 0
 	policy_count: int,
 	policy_lost: bool, // it did not fit
+	short:       bool, // its end did not fit
 	status:      u32, // of HTTP
 	serial:      u32, // no two have the same
 	first, last: u16, // blocks, 0 for none

@@ -72,6 +72,7 @@ blank_show :: proc "contextless" () {
 	selection_clear()
 	scripts_open(is_site = false)
 	page.load(g_page, nil)
+	g_page_short = false
 	if t := tab(); t.title_count > 0 {
 		ipc.window_title(string(t.title[:t.title_count]))
 	}
@@ -111,6 +112,11 @@ page_show :: proc "contextless" () {
 	from := ipc.now_us()
 	page.load(g_page, data, charset, scripts = runs)
 	cost_note(.Reading, from)
+	r := resource_of(e.key)
+	g_page_short = r != nil && r.short
+	if g_page_short {
+		note_set("This page is longer than 6 MiB, and its end is missing")
+	}
 	site: [SITE_BYTES]u8
 	g_zoom = zoom_of(site_of(&site, page_address()))
 	if runs {
@@ -179,6 +185,7 @@ title_take :: proc "contextless" (is_new := false) {
 	}
 }
 
+g_page_short: bool // the end of its file did not fit
 g_states_due: bool // the pointer or the keyboard changed what a selector fits
 
 // Shows that at once. It costs a new layout only if more than colours changed.
