@@ -9,6 +9,7 @@ import "lib:html"
 import "lib:ipc"
 import "lib:js"
 import "lib:page"
+import "lib:time"
 import "lib:url"
 
 /*
@@ -165,7 +166,11 @@ scripts_start :: proc "contextless" () {
 	vm.fuel, vm.on_fuel = FUEL_PART, fuel_more
 	vm.clock = proc "contextless" (_: rawptr) -> i64 {return g_scripts.began_unix_ms + i64(ipc.now_us() - g_scripts.began_us) / 1000}
 	vm.random_bytes = proc "contextless" (_: rawptr, into: []u8) -> bool {return random.fill(into)}
-	vm.utc_offset = int(ipc.window_preferences().utc_offset_min)
+	preferences := ipc.window_preferences()
+	vm.utc_offset = int(preferences.utc_offset_min)
+	if city := int(preferences.city); city > 0 && city <= len(time.CITIES) {
+		js.zone_set(vm, time.CITIES[city - 1].zone) // the zone alone, as other browsers tell it: Security 3.22
+	}
 }
 
 // Gives back all that the scripts had. Not from within one.
