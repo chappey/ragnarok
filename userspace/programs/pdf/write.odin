@@ -1,6 +1,5 @@
 package pdf
 
-import "lib:fmt"
 import "lib:ipc"
 import "lib:pdf"
 import "lib:tool"
@@ -22,9 +21,7 @@ UNSEEN           :: u32(0)
 LEFT_OUT         :: max(u32) // a page that nobody wants. What refers to it refers to nothing
 
 g_writer: struct {
-	at:          u64, // bytes so far
-	count:       u32, // numbers that are given away
-	offsets:     []u32, // by new numbers
+	out:         pdf.Output,
 	numbers:     []u32, // of the file that is read: the new one for each old one
 	queue:       []u32, // old numbers that are yet to be written
 	first, last: int, // of it
@@ -74,14 +71,17 @@ writer_begin :: proc "contextless" () {
 	new_ :: proc "contextless" (count: int) -> []u32 {
 		return ([^]u32)(ipc.memory_new(count * size_of(u32)))[:count]
 	}
-	w.offsets, w.numbers, w.queue, w.pages = new_(pdf.OBJECTS_MOST), new_(pdf.OBJECTS_MOST), new_(pdf.OBJECTS_MOST), new_(OUT_PAGES_MOST)
-	w.count, w.version = PAGES_NUMBER, {'1', '.', '0'}
+	w.numbers, w.queue, w.pages = new_(pdf.OBJECTS_MOST), new_(pdf.OBJECTS_MOST), new_(OUT_PAGES_MOST)
+	w.version = {'1', '.', '0'}
 	out, _ := tool.option("o")
 	tool.save_begin(out.files, "", out.text)
-	put("%PDF-1.0\n%\xE2\xE3\xCF\xD3\n") // 7.5.2. The version comes at the end
+	w.out.write = proc "contextless" (user_ptr: rawptr, bytes: []u8) -> bool {
+		tool.save_put(bytes) // which ends the program if it fails
+		return true
+	}
+	pdf.out_begin(&w.out, new_(pdf.OBJECTS_MOST), "1.0", PAGES_NUMBER) // the version comes at the end
 }
 
-// What the tables need, 7.5.4 and 7.5.5.
 writer_end :: proc "contextless" () {
 	w := &g_writer
 	object_begin(PAGES_NUMBER)
@@ -103,33 +103,8 @@ writer_end :: proc "contextless" () {
 	}
 	put(">>")
 	object_end()
-
-	table := w.at
-	put("xref\n0 ")
-	put_number(u64(w.count) + 1)
-	put("\n0000000000 65535 f \n") // each line has 20 bytes
-	for offset in w.offsets[1:][:w.count] {
-		line := [20]u8{0 ..< 20 = '0'}
-		n := offset
-		for i := 9; n > 0; i -= 1 {
-			line[i] = '0' + u8(n % 10)
-			n /= 10
-		}
-		copy(line[10:], " 00000 n \n")
-		put(string(line[:]))
-	}
-	put("trailer\n<</Size ")
-	put_number(u64(w.count) + 1)
-	put("/Root ")
-	reference_put(CATALOG_NUMBER)
-	if w.info != 0 {
-		put("/Info ")
-		reference_put(w.info)
-	}
-	put(">>\nstartxref\n")
-	put_number(table)
-	put("\n%%EOF\n")
-	tool.save_patch(5, w.version[:])
+	pdf.out_end(&w.out, CATALOG_NUMBER, w.info)
+	tool.save_patch(pdf.OUT_HEAD_VERSION, w.version[:])
 	tool.save_keep()
 }
 
@@ -332,13 +307,12 @@ layers_put :: proc "contextless" () {
 // -- Numbers of objects --
 
 number_new :: proc "contextless" () -> u32 {
-	w := &g_writer
-	if w.count + 1 >= u32(len(w.offsets)) {
+	number := pdf.out_new(&g_writer.out)
+	if number == 0 {
 		tool.save_forget()
 		tool.fail("that is more than a million objects")
 	}
-	w.count += 1
-	return w.count
+	return number
 }
 
 // The new number of what a reference means, or 0 if it is not there.
@@ -365,13 +339,15 @@ work_begin :: proc "contextless" () {
 }
 
 object_begin :: proc "contextless" (number: u32) {
-	g_writer.offsets[number] = u32(g_writer.at) // all files together are smaller than 4 GiB
-	put_number(u64(number))
-	put(" 0 obj\n")
+	pdf.out_object(&g_writer.out, number)
+	if g_writer.out.is_failed {
+		tool.save_forget()
+		tool.fail("that is more than 4 GiB")
+	}
 }
 
 object_end :: proc "contextless" () {
-	put("\nendobj\n")
+	pdf.out_object_end(&g_writer.out)
 	if g_document.work <= 0 && g_document.bytes != nil { // then some of it may be missing
 		tool.save_forget()
 		tool.fail(g_name, ": ", pdf.error_text(.Too_Complex))
@@ -490,31 +466,17 @@ is_whole :: proc "contextless" (data: []u8) -> bool {
 }
 
 reference_put :: proc "contextless" (number: u32) {
-	put_number(u64(number))
-	put(" 0 R")
+	pdf.out_reference(&g_writer.out, number)
 }
 
-// Up to 6 digits behind the point, as no exponent is allowed. 7.3.3
 real_put :: proc "contextless" (value: f64) {
-	put(" -" if value < 0 else " ")
-	millionths := u64(min(abs(value), 1e12) * 1e6 + 0.5)
-	put_number(millionths / 1_000_000)
-	if rest := millionths % 1_000_000; rest != 0 {
-		text := [7]u8{0 = '.', 1 ..< 7 = '0'}
-		for i := 6; rest > 0; i -= 1 {
-			text[i] = '0' + u8(rest % 10)
-			rest /= 10
-		}
-		put(string(text[:]))
-	}
+	pdf.out_real(&g_writer.out, value)
 }
 
 put_number :: proc "contextless" (value: u64) {
-	digits: [20]u8
-	put(fmt.format_u64(&digits, value))
+	pdf.out_number(&g_writer.out, value)
 }
 
 put :: proc "contextless" (text: string) {
-	tool.save_put(transmute([]u8)text) // which ends the program if it fails
-	g_writer.at += u64(len(text))
+	pdf.out_text(&g_writer.out, text)
 }
