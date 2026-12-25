@@ -218,7 +218,7 @@ Layout :: struct {
 	letter:   u32, // the style of the element whose ::first-letter is in the next text, or 0
 }
 
-DEPTH_MOST :: 140 // our choice, for a stack of 256 KiB: boxes in boxes. What is deeper stands right in the last one
+DEPTH_MOST :: 140 // our choice, for the stack that meta/build.odin gives browse: boxes in boxes. What is deeper stands right in the last one
 
 ROUNDS_MOST :: 4 // our choice: how often containers in containers can change what is in them
 

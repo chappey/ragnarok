@@ -203,13 +203,27 @@ kernel_job :: proc(s: ^Sources, vet: string, profile: Profile) -> Job {
 	}
 }
 
-// The address is the first that is not the kernel's, and the stack is all it will ever have.
+// All that a program will ever have, in bytes
+STACK :: 256 << 10
+/*
+The layout of a page calls itself for each box in a box, up to lib:layout's DEPTH_MOST. The deepest pages that we could
+make took 213 KiB for that, and 355 KiB with --fast. A script of the page can ask for a layout while it has used all of
+its own part, which is lib:js's STACK_BYTES and 16 KiB for a native: 340 and 487 KiB for both.
+*/
+STACK_SCRIPT :: 144 << 10
+STACK_BROWSE :: 496 << 10 + STACK_SCRIPT
+
+stack_of :: proc(program: string) -> int {
+	return STACK_BROWSE if program == "browse" else STACK
+}
+
+// The address is the first that is not the kernel's.
 program_job :: proc(s: ^Sources, name, folder, vet: string, o: Build_Options) -> Job {
 	object, path := fmt.tprintf("build/%s.obj", name), fmt.tprintf("build/%s.exe", name)
 	source := fmt.tprintf("%s/%s", folder, name)
 	link := concat({
 		LLD_LINK, "/subsystem:native", "/entry:program_main", "/nodefaultlib", "/fixed",
-		"/base:0x400000000000", "/stack:0x40000",
+		"/base:0x400000000000", fmt.tprintf("/stack:%d", stack_of(name)),
 	})
 	commands: [dynamic][]string
 	outputs: [dynamic]string

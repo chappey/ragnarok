@@ -146,8 +146,8 @@ wpt_build :: proc() {
 		name     = "conform-web",
 		commands = one_command(concat(
 			{"odin", "build", "meta/conform_web", "-out:" + WPT_PROGRAM, "-o:speed"},
-			// As much stack as a program of the system has, so that what does not fit there does not fit here
-			{"-extra-linker-flags:/stack:0x40000"} when ODIN_OS == .Windows else {},
+			// What browse has for a page while a script waits, so that what does not fit there does not fit here
+			{fmt.tprintf("-extra-linker-flags:/stack:%d", STACK_BROWSE - STACK_SCRIPT)} when ODIN_OS == .Windows else {},
 			TEST_FLAGS,
 		)),
 		from     = package_files(&s, "meta/conform_web"),
