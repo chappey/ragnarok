@@ -1,7 +1,7 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 7393
-fail 2733
+pass 7441
+fail 2685
 blank 29
 crash 0
 hang 0
@@ -102,7 +102,6 @@ fail border-left-width-084.xht
 fail border-right-width-080.xht
 fail border-right-width-083.xht
 fail border-right-width-084.xht
-fail border-right-width-095.xht
 fail border-top-width-080.xht
 fail border-top-width-083.xht
 fail border-top-width-084.xht
@@ -112,8 +111,6 @@ fail shand-border-001.xht
 
 css/CSS2/box-display/
 fail block-in-inline-007.xht
-fail block-in-inline-self-collapsing-only-child.html
-fail block-in-inline-zero-height-margin-collapse.html
 fail box-generation-002.xht
 fail containing-block-020.xht
 fail containing-block-022.xht
@@ -171,7 +168,6 @@ fail c5509-ipadn-l-003.xht
 fail c5509-ipadn-l-004.xht
 fail c5510-ipadn-000.xht
 fail c5525-fltmrgn-000.xht
-fail c5525-fltmult-000.xht
 fail c561-list-displ-000.xht
 fail c61-ex-len-000.xht
 fail c61-rel-len-000.xht
@@ -190,13 +186,6 @@ fail abspos-non-replaced-width-margin-000.xht
 fail abspos-replaced-width-margin-000.xht
 
 css/CSS2/floats-clear/
-fail adjoining-float-before-clearance.html
-fail adjoining-float-nested-forced-clearance-003.html
-fail adjoining-float-nested-forced-clearance.html
-fail adjoining-float-new-fc.html
-fail clear-float-003.xht
-fail clear-on-parent-with-margins-no-clearance.html
-fail clear-on-parent-with-margins.html
 fail clear-on-replaced-element.html
 fail float-replaced-height-004.xht
 fail float-replaced-height-005.xht
@@ -205,25 +194,12 @@ fail float-replaced-height-007.xht
 fail float-replaced-width-007.xht
 fail float-replaced-width-008.xht
 fail float-replaced-width-009.xht
-fail floats-bfc-003.html
-fail margin-collapse-033.xht
-fail margin-collapse-034.xht
-fail margin-collapse-035.xht
-fail margin-collapse-125.xht
 fail margin-collapse-134.xht
-fail margin-collapse-142.xht
-fail margin-collapse-157.xht
-fail margin-collapse-clear-012.xht
-fail margin-collapse-clear-013.xht
-fail margin-collapse-clear-015.xht
-fail negative-clearance-after-adjoining-float.html
 fail no-clearance-due-to-large-margin-after-left-right.html
-fail table-among-floats-001.html
 
 css/CSS2/floats/
 fail float-after-wrapped-out-of-flow-box.html
 fail float-avoider-next-to-float-with-empty-margin-box.html
-fail float-avoids-float-with-margin-012.html
 fail float-nowrap-7.html
 fail float-nowrap-8.html
 fail float-nowrap-9.html
@@ -236,25 +212,9 @@ fail floats-rule7-outside-right-001.xht
 fail floats-wrap-bfc-006.xht
 fail floats-wrap-bfc-with-margin-008.tentative.html
 fail floats-wrap-bfc-with-margin-009.tentative.html
-fail floats-wrap-bfc-with-margin-010.html
-fail floats-wrap-top-below-bfc-001l.xht
-fail floats-wrap-top-below-bfc-001r.xht
-fail floats-wrap-top-below-bfc-002l.xht
-fail floats-wrap-top-below-bfc-002r.xht
-fail floats-wrap-top-below-bfc-003l.xht
-fail floats-wrap-top-below-bfc-003r.xht
-fail floats-wrap-top-below-inline-001l.xht
-fail floats-wrap-top-below-inline-001r.xht
-fail floats-wrap-top-below-inline-002l.xht
-fail floats-wrap-top-below-inline-002r.xht
-fail floats-wrap-top-below-inline-003l.xht
-fail floats-wrap-top-below-inline-003r.xht
 fail floats-zero-height-wrap-002.xht
 fail new-fc-beside-adjoining-float-2.html
 fail new-fc-beside-adjoining-float.html
-fail new-fc-beside-float-with-margin.html
-fail new-fc-separates-from-float-2.html
-fail new-fc-separates-from-float-3.html
 fail table-sizing-with-adjacent-floats.html
 fail zero-width-floats-positioning.tentative.html
 
@@ -382,15 +342,8 @@ fail margin-bottom-applies-to-013.xht
 fail margin-bottom-applies-to-014.xht
 fail margin-bottom-applies-to-015.xht
 fail margin-collapse-004.xht
-fail margin-collapse-016.xht
-fail margin-collapse-019.xht
 fail margin-collapse-020.xht
 fail margin-collapse-021.xht
-fail margin-collapse-039.xht
-fail margin-collapse-040.xht
-fail margin-collapse-041.xht
-fail margin-collapse-137.xht
-fail margin-collapse-138.xht
 fail margin-collapse-min-height-001.xht
 fail margin-em-inherit-001.xht
 fail margin-left-091.xht
@@ -464,7 +417,6 @@ fail inline-table-002b.xht
 fail inline-table-zorder-001.xht
 fail inline-table-zorder-002.xht
 fail intrinsic-size-with-anonymous-block.html
-fail margin-collapse-through-zero-height-block.html
 fail max-height-080.xht
 fail max-height-083.xht
 fail max-height-084.xht

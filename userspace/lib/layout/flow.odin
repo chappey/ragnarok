@@ -14,6 +14,11 @@ Flow :: struct {
 	at:         f32, // where
 	floats:     int, // the first of its floats
 	width:      f32,
+	is_placed:  bool, // no margin that comes later can move the box whose content this is
+	is_loose:   bool, // but it can move the floats from `loose` on, which were put at `loose_y`
+	loose:      int,
+	loose_y:    f32,
+	holds:      bool, // the margins since then went through a box with clearance, so they stay in the box around it
 }
 
 // https://www.w3.org/TR/CSS22/box.html#collapsing-margins
@@ -26,10 +31,28 @@ margin_add :: proc "contextless" (f: ^Flow, margin: f32) {
 	}
 }
 
+// Moves the floats in boxes that have no place yet to where these begin now. Such a box begins where the margins
+// collapse to, also those of what comes behind the floats.
 @(private)
-commit :: proc "contextless" (f: ^Flow) -> f32 {
+floats_settle :: proc "contextless" (l: ^Layout, f: ^Flow, y: f32) {
+	if !f.is_loose || y == f.loose_y {
+		return
+	}
+	by := y - f.loose_y
+	f.loose_y = y
+	for &one in l.floats[min(f.loose, l.float_count):l.float_count] {
+		one.y0 += by
+		one.y1 += by
+		l.boxes[one.box].y += by
+	}
+}
+
+@(private)
+commit :: proc "contextless" (l: ^Layout, f: ^Flow) -> f32 {
 	f.y += f.more + f.less
 	f.more, f.less = 0, 0
+	floats_settle(l, f, f.y)
+	f.is_placed, f.is_loose, f.holds = true, false, false
 	if !f.committed {
 		f.committed, f.at = true, f.y
 	}
@@ -109,13 +132,13 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 			b.pad[.Top] += k.h - border
 		}
 	}
-	f := Flow{floats = l.float_count, width = w - across(b.pad)}
+	f := Flow{floats = l.float_count, width = w - across(b.pad), is_placed = true}
 	inside := max(known - upright(b.pad), 0) if is_known else f32(-1)
 	if b.node == l.d.html && b.node != 0 {
 		inside = l.height // https://www.w3.org/TR/CSS22/visudet.html#containing-block-details
 	}
 	children_lay(l, box, &f, 0, f.width, inside, true)
-	commit(&f)
+	commit(l, &f)
 	bottom := f.y
 	for one in l.floats[f.floats:l.float_count] { // https://www.w3.org/TR/CSS22/visudet.html#root-height
 		bottom = max(bottom, one.y1)
@@ -162,7 +185,7 @@ children_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, w, inside
 				k.x, k.y, k.w, k.h = b.pad[.Left], f.y + f.more + f.less, w, 0
 				continue
 			}
-			k.y = commit(f)
+			k.y = commit(l, f)
 			lines_lay(l, child, f, x, w, inside)
 			k.x = b.pad[.Left]
 			f.y = k.y + k.h
@@ -200,18 +223,26 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	b := &l.boxes[box]
 	s := style(l, box)
 	edges_make(l, box, around)
-	if clear := s.word[.Clear]; clear == .None || !clear_pass(l, f, clear, b.margin[.Top]) {
-		margin_add(f, b.margin[.Top])
+	more, less := f.more, f.less // without that of the box
+	cleared := false
+	if clear := s.word[.Clear]; clear != .None {
+		ahead := Flow{}
+		margins_ahead(l, &ahead, box, around)
+		cleared = clear_pass(l, f, clear, max(f.more, ahead.more) + min(f.less, ahead.less))
+		if cleared { // so that it begins there once its margins have collapsed
+			f.y -= ahead.more + ahead.less
+		}
 	}
+	margin_add(f, b.margin[.Top])
 	apart := is_apart(l, box)
 	w, sized := width_from(l, box, .Width, around)
 	if !sized {
 		w, sized = width_ratio(l, box, -1, height_around, around)
 	}
 	place_x, room := x, around
+	is_beside := false
+	least := f32(0)
 	if apart { // it stands beside floats. https://www.w3.org/TR/CSS22/visuren.html#bfc-next-to-float
-		y := commit(f)
-		least := f32(0)
 		if sized {
 			least = width_limit(l, box, w, around)
 		} else if b.kind == .Table || b.kind == .Flex || b.kind == .Grid || b.kind == .Picture || b.kind == .Control {
@@ -219,19 +250,20 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 			edges_make(l, box, around)
 			least = b.least
 		}
-		for {
-			left, right, until := beside(l, f, y, y + 1, x, x + around)
-			place_x, room = left, right - left
-			if least + across(b.margin) <= room || until <= y || (left <= x && right >= x + around) {
-				break
+		if f.is_loose && !cleared {
+			// If it does not fit beside a float in the same margins, that is like clearance: the float keeps its place.
+			y := f.y + f.more + f.less
+			floats_settle(l, f, y)
+			if _, _, _, fits := gap_find(l, f, b, y, 1, least, sized, x, around); !fits {
+				f.more, f.less = more, less
 			}
-			y = until
 		}
+		y := commit(l, f)
+		place_x, room, y, is_beside = gap_take(l, f, b, y, 1, least, sized, x, around)
 		f.y = y
-		f.at = y if f.at == y else f.at
 	}
 	if !sized {
-		w = room - across(b.margin)
+		w = room - (across(b.margin) if !is_beside else 0)
 		if b.kind == .Table || b.kind == .Picture || b.kind == .Control {
 			w = shrink(l, box, w)
 			edges_make(l, box, around)
@@ -242,7 +274,7 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	} else {
 		w = width_limit(l, box, w, around)
 	}
-	spare := around - w - across(b.margin)
+	spare := (room if is_beside else around) - w - across(b.margin)
 	left_auto, right_auto := s.length[.Margin_Left].kind == .Auto, s.length[.Margin_Right].kind == .Auto
 	above := l.boxes[b.parent]
 	centered := above.kind != .Flex && above.kind != .Grid && above.node != 0 && l.c.styles[above.style].word[.Text_Align] == .Center && is_centering(l, above.node)
@@ -251,20 +283,36 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	} else if centered && !right_auto && spare > 0 && b.margin[.Left] == 0 && b.margin[.Right] == 0 {
 		b.margin[.Left] = spare / 2
 	}
-	b.x = place_x + b.margin[.Left]
+	b.x = place_x + (b.margin[.Left] if !is_beside || left_auto || centered else 0)
 	if apart {
-		b.y = f.y
 		lay_alone(l, box, around, w, height_around = height_around)
+		for tries := 0; tries < 8 && l.float_count > f.floats; tries += 1 { // our choice. A float further down can be in its way
+			left, room_now, y, narrow := gap_take(l, f, b, f.y, b.h, w if sized else least, sized, x, around)
+			if y == f.y && (!narrow || left <= b.x && left + room_now >= b.x + b.w) {
+				break
+			}
+			f.y = y
+			b.x = left + (b.margin[.Left] if !narrow else 0)
+			if left_auto && narrow {
+				b.x = left + max(room_now - w - (b.margin[.Right] if !right_auto else 0), 0) / (2 if right_auto else 1)
+			}
+			if !sized && b.kind == .Block {
+				w = width_limit(l, box, room_now - (across(b.margin) if !narrow else 0), around)
+				lay_alone(l, box, around, w, height_around = height_around)
+			}
+		}
+		b.y = f.y
 		b.margin[.Left] = b.x - place_x
 		f.y += b.h
 		margin_add(f, b.margin[.Bottom])
 		return
 	}
 	b.w = w
-	outer_committed, outer_at := f.committed, f.at
-	f.committed = false
+	outer_committed, outer_at, outer_placed := f.committed, f.at, f.is_placed
+	outer_holds := f.holds
+	f.committed, f.is_placed, f.holds = false, false, false
 	if b.pad[.Top] > 0 {
-		commit(f)
+		commit(l, f)
 		f.y += b.pad[.Top]
 	}
 	known, is_known := height_from(l, box, .Height, height_around)
@@ -279,17 +327,25 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		known = max(known, f.y + b.pad[.Bottom] - f.at)
 	}
 	least_height := height_limit(l, box, upright(b.pad), height_around)
-	if is_known || b.pad[.Bottom] > 0 {
-		commit(f)
+	is_flat := is_known && known <= 0 && least_height <= 0 && !f.committed // margins go through it all the same
+	if is_known && !is_flat || b.pad[.Bottom] > 0 || f.holds {
+		commit(l, f)
 	} else if least_height > upright(b.pad) {
 		if !f.committed {
-			commit(f)
+			commit(l, f)
 		} else if f.y - f.at < least_height { // the last margin ends in the empty part of the box
 			f.more, f.less = 0, 0
 		}
 	}
 	top := f.at if f.committed else f.y + f.more + f.less
-	if is_known {
+	if !f.committed && outer_placed {
+		floats_settle(l, f, top)
+		f.is_loose = false
+	}
+	f.is_placed |= outer_placed
+	if is_flat {
+		b.h = 0
+	} else if is_known {
 		known = height_limit(l, box, known, height_around)
 		b.h = known
 		f.y = top + b.h
@@ -300,8 +356,18 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		b.h = 0
 	}
 	b.y = top
+	b.is_flat = !f.committed && !cleared
+	f.holds |= outer_holds || cleared && !f.committed
+	is_first := b.pad[.Top] == 0
 	for child := b.first; child != 0; child = l.boxes[child].next {
-		l.boxes[child].y -= top
+		k := &l.boxes[child]
+		if is_first && !k.out && !k.floats && (k.kind != .Lines || k.solid) {
+			is_first = k.is_flat
+			if is_first { // its margins went through it and are those of this box
+				k.y = top
+			}
+		}
+		k.y -= top
 	}
 	if b.baseline >= 0 {
 		b.baseline -= top
@@ -354,19 +420,96 @@ beside :: proc "contextless" (l: ^Layout, f: ^Flow, y0, y1, x0, x1: f32) -> (lef
 	return
 }
 
+// The place beside the floats at `y` for a box that is `least` wide and `h` high. Its border must not touch them, but
+// its margins can lie under them.
+@(private)
+gap_find :: proc "contextless" (l: ^Layout, f: ^Flow, b: ^Box, y, h, least: f32, sized: bool, x, around: f32) -> (left, right, until: f32, fits: bool) {
+	left, right, until = beside(l, f, y, y + max(h, 1), x, x + around)
+	if left <= x && right >= x + around {
+		return left, right, until, true
+	}
+	inner := x + around - b.margin[.Right]
+	left = max(left, x + b.margin[.Left]) if left > x else x + b.margin[.Left]
+	right = min(right, inner) if right < x + around else max(inner, x + around) if sized else inner
+	return left, right, until, left + least <= right + 0.01
+}
+
+// The first such place from `y` on, and whether that is beside a float. Then the margins are already in it.
+@(private)
+gap_take :: proc "contextless" (l: ^Layout, f: ^Flow, b: ^Box, y, h, least: f32, sized: bool, x, around: f32) -> (left, room, at: f32, is_beside: bool) {
+	at = y
+	for {
+		right, until: f32
+		fits: bool
+		left, right, until, fits = gap_find(l, f, b, at, h, least, sized, x, around)
+		if fits || until <= at {
+			return left, max(right - left, 0), at, until > at
+		}
+		at = until
+	}
+}
+
+// The next box in the flow from a child on, or 0
+@(private)
+flow_next :: proc "contextless" (l: ^Layout, child: u32) -> u32 {
+	for at := child; at != 0; at = l.boxes[at].next {
+		if k := &l.boxes[at]; !k.out && !k.floats && (k.kind != .Lines || k.solid) {
+			return at
+		}
+	}
+	return 0
+}
+
+// The margins that collapse with the upper one of a box: its own and those of the first boxes in it
+@(private)
+margins_ahead :: proc "contextless" (l: ^Layout, f: ^Flow, box: u32, around: f32) {
+	at := box
+	for {
+		if at != box {
+			edges_make(l, at, around)
+		}
+		margin_add(f, l.boxes[at].margin[.Top])
+		if l.boxes[at].pad[.Top] > 0 || is_apart(l, at) {
+			return
+		}
+		next := flow_next(l, l.boxes[at].first)
+		for next == 0 { // nothing is in it: does it keep the margins above and below it apart?
+			b := &l.boxes[at]
+			least := max(height_limit(l, at, 0, -1), height_of(style(l, at).length[.Height], -1) or_else 0)
+			if at == box || b.pad[.Bottom] > 0 || least > 0 {
+				return
+			}
+			margin_add(f, b.margin[.Bottom])
+			next = flow_next(l, b.next)
+			at = b.parent
+		}
+		if l.boxes[next].kind == .Lines || style(l, next).word[.Clear] != .None {
+			return
+		}
+		at = next
+	}
+}
+// Whether a box has to go below floats, and then it does. `margin` is what the margins at its top collapse to.
 // https://www.w3.org/TR/CSS22/visuren.html#propdef-clear
 @(private)
-clear_pass :: proc "contextless" (l: ^Layout, f: ^Flow, clear: css.Word, margin := f32(0)) -> bool {
+clear_pass :: proc "contextless" (l: ^Layout, f: ^Flow, clear: css.Word, margin: f32) -> bool {
 	bottom := f32(-1e9)
+	for one, i in l.floats[f.floats:l.float_count] {
+		if clear == .Both || (clear == .Left) == one.left {
+			moved := f.y + margin - f.loose_y if f.is_loose && f.floats + i >= f.loose else 0
+			bottom = max(bottom, one.y1 + moved)
+		}
+	}
+	if bottom <= f.y + margin {
+		return false
+	}
+	commit(l, f) // the box around begins where it would have
+	bottom = -1e9
 	for one in l.floats[f.floats:l.float_count] {
 		if clear == .Both || (clear == .Left) == one.left {
 			bottom = max(bottom, one.y1)
 		}
 	}
-	if bottom <= f.y + max(f.more, margin) + min(f.less, margin) {
-		return false
-	}
-	commit(f) // the box around begins where it would have
 	f.y = max(f.y, bottom)
 	return true
 }
@@ -378,6 +521,13 @@ float_place :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, y:
 	s := style(l, box)
 	is_left := s.word[.Float] == .Left
 	y := y
+	if !f.is_placed {
+		if f.is_loose {
+			floats_settle(l, f, f.y + f.more + f.less)
+		} else {
+			f.is_loose, f.loose, f.loose_y = true, l.float_count, f.y + f.more + f.less
+		}
+	}
 	for one in l.floats[f.floats:l.float_count] {
 		y = max(y, one.y0)
 		if clear := s.word[.Clear]; clear == .Both || (clear == .Left && one.left) || (clear == .Right && !one.left) {
@@ -400,7 +550,7 @@ float_place :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, y:
 		l.cut = true
 		return
 	}
-	l.floats[l.float_count] = {is_left, at, at + w, y, y + h}
+	l.floats[l.float_count] = {is_left, box, at, at + w, y, y + h}
 	l.float_count += 1
 }
 

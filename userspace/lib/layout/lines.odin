@@ -556,14 +556,21 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 				finish(l, box, f, &line, x, around, top, least_height, above, false)
 				room = line.right - line.left
 			}
+			tall := max(least_height, k.h + upright(k.margin))
+			if !line.filled && tall > least_height && l.float_count > f.floats { // a float further down can be in its way
+				kept := line.x
+				line_begin(l, f, &line, x, around, top, tall)
+				line.x = kept
+				room = line.right - line.left
+			}
 			for !line.filled && wide > room + 0.01 && room < around {
-				_, _, until := beside(l, f, top + line.y, top + line.y + least_height, x, x + around)
+				_, _, until := beside(l, f, top + line.y, top + line.y + tall, x, x + around)
 				if until <= top + line.y {
 					break
 				}
 				line.y = until - top if until - top > line.y else line.y + 1 // it can round to nothing
 				kept := line.x
-				line_begin(l, f, &line, x, around, top, least_height)
+				line_begin(l, f, &line, x, around, top, tall)
 				line.x = kept
 				room = line.right - line.left
 			}
@@ -601,7 +608,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 			mark = {}
 			if clear := s.word[.Clear]; clear != .None {
 				inner := Flow{y = top + line.y, floats = f.floats}
-				clear_pass(l, &inner, clear)
+				clear_pass(l, &inner, clear, 0)
 				line.y = inner.y - top
 				line_begin(l, f, &line, x, around, top, least_height)
 			}

@@ -49,6 +49,7 @@ Box :: struct {
 	sized:   bool, // `least` and `most` are known
 	line_wide: bool, // in a line
 	shared:  bool, // its borders collapse with those beside it
+	is_flat: bool, // the margins above and below it are one
 	has_columns: bool, // Table: some of its children are columns
 	depth:   u8,
 	columns, rows: u16, // that a cell or a column spans
@@ -167,6 +168,7 @@ Frame :: struct {
 
 Float :: struct {
 	left:   bool,
+	box:    u32,
 	x0, x1, y0, y1: f32, // with margins
 }
 
