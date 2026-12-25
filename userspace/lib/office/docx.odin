@@ -26,8 +26,9 @@ LISTS_MOST     :: 1024
 NUMBERS_MOST   :: 4096 // lists that share the look of another
 NUMBER_IDS     :: 1 << 16 // a list with another id has no numbers
 NOTES_MOST     :: 4096
-MARKER_BYTES   :: 64
-LABEL_BYTES    :: 24 // of the text around the numbers of a level
+MARKER_BYTES   :: 1024 // all numbers of the longest label
+LABEL_BYTES    :: 64 // of the text around the numbers of a level. A longer one is left out, as half a number is another one
+NOTE_BYTES     :: 16 // the longest number of a note, mmmdccclxxxviii, and one more for whoever puts a dot behind it
 ADDRESS_BYTES  :: 2048
 FIELDS_MOST    :: 16 // within each other, as the next two
 BOXES_MOST     :: 8
@@ -608,8 +609,7 @@ lists_read :: proc "contextless" (d: ^Document, path: string) -> Error {
 		case "lvlText":
 			count := 0
 			text := xml.Token{text = value_of(&t)}
-			text_put(level.label[:], &count, &text)
-			level.label_count = u8(count)
+			level.label_count = u8(count) if text_put(level.label[:], &count, &text) else 0
 		}
 	}
 	for &one in d.lists[:d.list_count] {
@@ -1000,7 +1000,7 @@ note_hand :: proc "contextless" (d: ^Document, id: int, is_end: bool, kind: Piec
 		note^ = {id, is_end, d.note_totals[int(is_end)]}
 		d.note_count += 1
 	}
-	buffer: [32]u8
+	buffer: [NOTE_BYTES]u8
 	return hand(d, {kind = kind, text = string(buffer[:number_write(buffer[:], note.number, .Roman_Small if is_end else .Decimal)]), is_raw = true})
 }
 

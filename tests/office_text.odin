@@ -103,6 +103,11 @@ word_file :: proc(body: string, more: ..[2]string) -> ^Office_File {
 		}
 	}
 	append(&parts, ..more)
+	for m in more {
+		if m[0] == parts[2][0] { // the first of two of the same name counts
+			parts[2] = m
+		}
+	}
 	return office_file(..parts[:])
 }
 
@@ -266,6 +271,43 @@ docx_from_elsewhere_is_refused_with_a_reason :: proc(t: ^testing.T) {
 	testing.expect_value(t, error, office.Error.None)
 	testing.expect_value(t, strings.count(text, "<"), strings.count(text, ">"))
 	testing.expect_value(t, strings.count(text, "["), strings.count(text, "]"))
+	free_all(context.temp_allocator)
+}
+
+// The numbers of notes and lists come whole, however long they are.
+@(test)
+docx_writes_long_numbers :: proc(t: ^testing.T) {
+	w := word_make()
+	defer word_free(w)
+	NOTES :: 3888
+	body, notes := strings.builder_make(context.temp_allocator), strings.builder_make(context.temp_allocator)
+	strings.write_string(&body, `<w:p><w:r>`)
+	strings.write_string(&notes, `<w:endnotes>`)
+	for i in 1 ..= NOTES { // named from the last to the first
+		fmt.sbprintf(&body, `<w:endnoteReference w:id="%d"/>`, NOTES + 1 - i)
+		fmt.sbprintf(&notes, `<w:endnote w:id="%d">%s%d%s</w:endnote>`, i, P, i, END)
+	}
+	strings.write_string(&body, `</w:r></w:p>`)
+	strings.write_string(&notes, `</w:endnotes>`)
+	text, error := word_read(t, w, word_file(strings.to_string(body), {"word/endnotes.xml", strings.to_string(notes)}))
+	testing.expect_value(t, error, office.Error.None)
+	for wanted in ([?]string{"[^i][^ii]", "[^lxxxviii][^lxxxix]", "[^mmmdccclxxxviii]\n", "\nlxxxviii: 3801\n", "\nmmmdccclxxxviii: 1\n", "\ni: 3888\n"}) {
+		testing.expect(t, strings.contains(text, wanted), wanted)
+	}
+	testing.expect(t, len("mmmdccclxxxviii") < office.NOTE_BYTES)
+
+	// A label with all levels, each a long number, and one that is too long, which is left out
+	lists := strings.builder_make(context.temp_allocator)
+	long := strings.repeat("x", 63, context.temp_allocator)
+	for label, i in ([2]string{"%1/%1/%1/%1/%1/%1/%1/%1/%1/%1/%1/%1/%1/%1/%1/%1/%1/%1/%1/%1/%1", fmt.tprintf("%s%%1", long)}) {
+		fmt.sbprintf(&lists, `<w:abstractNum w:abstractNumId="%d"><w:lvl w:ilvl="0"><w:start w:val="3888"/><w:numFmt w:val="upperRoman"/><w:lvlText w:val="%s"/></w:lvl></w:abstractNum>`, i, label)
+	}
+	numbering := fmt.tprintf(`<w:numbering>%s<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/><w:abstractNumId w:val="0"/></w:num></w:numbering>`, strings.to_string(lists))
+	item :: `<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="`
+	text, error = word_read(t, w, word_file(item + `1"/></w:numPr></w:pPr></w:p>` + item + `2"/></w:numPr></w:pPr></w:p>`, {"word/numbering.xml", numbering}))
+	testing.expect_value(t, error, office.Error.None)
+	number := strings.repeat("MMMDCCCLXXXVIII/", 21, context.temp_allocator)
+	testing.expect_value(t, text, fmt.tprintf("{{1 %s}}\n\n", number[:len(number) - 1]))
 	free_all(context.temp_allocator)
 }
 

@@ -63,7 +63,7 @@ Reader :: struct {
 	is_strong:   bool, // a heading in a cell
 	is_quote:    bool,
 	in_link:     bool,
-	note:        [8]u8, // the number that the next paragraph gets
+	note:        [office.NOTE_BYTES]u8, // the number that the next paragraph gets, with a dot
 	note_count:  int,
 	has_notes:   bool,
 	waiting:     [ROW_PICTURES]u32,
@@ -369,30 +369,28 @@ piece_put :: proc "contextless" (user_ptr: rawptr, p: ^office.Piece) -> bool {
 		}
 		block_end(b)
 		put(r, {kind = .Place, value = note_hash(p.text)})
-		r.note_count = copy(r.note[:], p.text)
+		r.note_count = copy(r.note[:len(r.note) - 1], p.text)
+		r.note_count += copy(r.note[r.note_count:], ".")
 	case .Picture: picture_put(r, p)
 	}
 	return !b.is_cut
 }
-
 
 @(private = "file")
 paragraph_begin :: proc "contextless" (r: ^Reader, p: ^office.Piece) {
 	b := r.b
 	boundary(r)
 	r.is_strong, r.is_quote = r.in_row && p.level > 0, false
+	note := string(r.note[:r.note_count])
+	r.note_count = 0
 	if r.in_row {
+		marker_put(r, note)
 		marker_put(r, "•" if p.number == office.BULLET else p.marker)
 		return
 	}
 	b.next = {}
-	left := p.left
-	if r.note_count > 0 {
-		marker := r.note[:r.note_count + 1]
-		marker[r.note_count] = '.'
-		b.next.marker_count = u8(copy(b.next.marker[:], marker))
-		left, r.note_count = 1, 0
-	}
+	left := p.left if p.left > 0 || note == "" else 1
+	marker := "" // for the text, as it has no room in front, or that is taken
 	if p.is_apart && !(left > 0 && r.left > 0) || (left > 0) != (r.left > 0) {
 		gap_want(b, 1)
 	}
@@ -401,7 +399,7 @@ paragraph_begin :: proc "contextless" (r: ^Reader, p: ^office.Piece) {
 	case p.level > 0:
 		b.next.kind, b.next.level = .Heading, u8(min(p.level, 6))
 		gap_want(b, 1)
-		marker_put(r, "" if p.number == office.BULLET else p.marker)
+		marker = "" if p.number == office.BULLET else p.marker
 		r.left = 0
 	case p.number == office.BULLET:
 		b.next.number = BULLET
@@ -412,13 +410,20 @@ paragraph_begin :: proc "contextless" (r: ^Reader, p: ^office.Piece) {
 		if len(p.marker) <= len(b.next.marker) {
 			b.next.marker_count = u8(copy(b.next.marker[:], p.marker))
 		} else {
-			marker_put(r, p.marker)
+			marker = p.marker
 		}
-	case left > 0: b.next.left = 4
+	case left > 0: // of a note
+		b.next.left = 4
+		if len(note) <= len(b.next.marker) { // never a part of it, which would be another number
+			b.next.marker_count = u8(copy(b.next.marker[:], note))
+			note = ""
+		}
 	}
 	if p.is_quote {
 		quote_shape(&b.next)
 	}
+	marker_put(r, note)
+	marker_put(r, marker)
 }
 
 // Into the text, where it can be found and copied
@@ -470,7 +475,8 @@ text_hash :: proc "contextless" (text: string, is_raw: bool) -> u32 {
 // Of a note. No bookmark can have such a name.
 @(private = "file")
 note_hash :: proc "contextless" (number: string) -> u32 {
-	name := [16]u8{0 = 1, 1 ..= 15 = 0}
+	name: [1 + office.NOTE_BYTES]u8
+	name[0] = 1
 	return max(parts.name_hash(string(name[:1 + copy(name[1:], number)])), 1)
 }
 
