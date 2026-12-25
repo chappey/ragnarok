@@ -1,8 +1,8 @@
 #+vet !unused-procedures
 package js
 
-// Promise, and the jobs that wait for one. The host runs the jobs with `vm_drain_microtasks`. What
-// `then` makes has the prototype of what it was called on: there is no @@species.
+// Promise, and the jobs that wait for one. The host runs the jobs with `vm_drain_microtasks`. A class of a script that extends
+// it gets its own back from all of these.
 // https://262.ecma-international.org/11.0/#sec-promise-objects
 // https://262.ecma-international.org/11.0/#sec-jobs
 
@@ -24,7 +24,7 @@ PROMISE_STATICS := [?]Method {
 // Each job is four values in `vm.jobs`: which one it is, and what it needs.
 @(private)
 Job :: enum i32 {
-	Fulfilled, // a function or undefined, its argument, the promise of its result
+	Fulfilled, // a function or undefined, its argument, and what gets the result, as `promise_wait` has it
 	Rejected, // the same
 	// https://262.ecma-international.org/11.0/#sec-newpromiseresolvethenablejob
 	Then, // a promise, an object, and the `then` of that, which decides about the promise
@@ -158,18 +158,69 @@ promise_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	return object_value(p), true
 }
 
-// https://262.ecma-international.org/11.0/#sec-performpromisethen
+// A promise of any class, with the functions that decide about it. Those are undefined for one that is only a Promise, as
+// `capability_decide` needs none.
+// https://262.ecma-international.org/11.0/#sec-promisecapability-records
 @(private="file")
-then_add :: proc "contextless" (vm: ^VM, p: ^Promise, on_fulfilled, on_rejected: Value) -> (derived: ^Promise, ok: bool) {
-	derived = promise_new(vm, p.proto)
-	(derived != nil) or_return
-	fulfilled := on_fulfilled if is_callable(on_fulfilled) else UNDEFINED
-	rejected := on_rejected if is_callable(on_rejected) else UNDEFINED
-	return derived, promise_wait(vm, p, fulfilled, rejected, derived)
+Capability :: struct {
+	promise, resolve, reject: Value,
+}
+
+// https://262.ecma-international.org/11.0/#sec-newpromisecapability
+@(private="file")
+capability_new :: proc "contextless" (vm: ^VM, class: Value) -> (c: Capability, ok: bool) {
+	if class == vm.names[.Promise_Class] {
+		p := promise_new(vm)
+		return {promise = object_value(p)}, p != nil
+	}
+	if !is_constructor(class) {
+		buffer: [64]u8
+		return c, throw_type(vm, "%s is not a constructor", value_text(class, buffer[:]))
+	}
+	box := array_of(vm, UNDEFINED, UNDEFINED)
+	(box != nil) or_return
+	executor := native_with(vm, capability_take, 2, object_value(box)) or_return
+	c.promise = construct(vm, class, {executor}, class) or_return
+	c.resolve, c.reject = keep(vm, box.items[0]), keep(vm, box.items[1])
+	callable_check(vm, c.resolve) or_return
+	callable_check(vm, c.reject) or_return
+	return c, true
+}
+
+@(private="file")
+capability_take :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	box := (^Array)(as_object(vm.callee.data[0]))
+	if box.items[0] != UNDEFINED || box.items[1] != UNDEFINED {
+		return UNDEFINED, throw_type(vm, "Promise executor has already been invoked with non-undefined arguments")
+	}
+	box.items[0], box.items[1] = arg(args, 0), arg(args, 1)
+	return UNDEFINED, true
+}
+
+// Makes the functions if there are none, for a script to have or to be sure that only the first call counts.
+@(private="file")
+capability_functions :: proc "contextless" (vm: ^VM, c: ^Capability) -> bool {
+	if c.resolve == UNDEFINED {
+		p, _ := as_promise(c.promise)
+		c.resolve, c.reject = deciders_new(vm, p) or_return
+	}
+	return true
+}
+
+@(private="file")
+capability_decide :: proc "contextless" (vm: ^VM, c: Capability, state: Promise_State, value: Value) -> bool {
+	if c.resolve == UNDEFINED {
+		p, _ := as_promise(c.promise)
+		return promise_resolve(vm, p, value) if state == .Fulfilled else settle(vm, p, .Rejected, value)
+	}
+	call(vm, c.resolve if state == .Fulfilled else c.reject, UNDEFINED, value) or_return
+	return true
 }
 
 // What happens once it is decided: one of the functions is called, or none if that is undefined, and `derived` gets the
-// result. A Coroutine in place of that goes on instead.
+// result: a Promise, or an array with the two functions that decide about one of another class. A Coroutine in place of that
+// goes on instead.
+// https://262.ecma-international.org/11.0/#sec-performpromisethen
 @(private)
 promise_wait :: proc "contextless" (vm: ^VM, p: ^Promise, fulfilled, rejected: Value, derived: ^Object) -> bool {
 	was_handled := p.is_handled
@@ -196,14 +247,22 @@ promise_then :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	if !is_one {
 		return UNDEFINED, throw_type(vm, "Promise.prototype.then called on incompatible receiver")
 	}
-	derived := then_add(vm, p, arg(args, 0), arg(args, 1)) or_return
-	return object_value(derived), true
+	class := species_of(vm, this, vm.names[.Promise_Class]) or_return
+	c := capability_new(vm, class) or_return
+	derived := as_object(c.promise)
+	if c.resolve != UNDEFINED {
+		derived = array_of(vm, c.resolve, c.reject)
+		(derived != nil) or_return
+	}
+	on_fulfilled := arg(args, 0) if is_callable(arg(args, 0)) else UNDEFINED
+	on_rejected := arg(args, 1) if is_callable(arg(args, 1)) else UNDEFINED
+	return c.promise, promise_wait(vm, p, on_fulfilled, on_rejected, derived)
 }
 
 @(private="file")
-then_call :: proc "contextless" (vm: ^VM, this, on_fulfilled, on_rejected: Value) -> (result: Value, ok: bool) {
+then_call :: proc "contextless" (vm: ^VM, this: Value, both: ..Value) -> (result: Value, ok: bool) {
 	then := get_name(vm, this, .Then) or_return
-	return call(vm, then, this, on_fulfilled, on_rejected)
+	return call(vm, then, this, ..both)
 }
 
 @(private="file")
@@ -214,23 +273,29 @@ promise_catch :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 // https://262.ecma-international.org/11.0/#sec-promise.prototype.finally
 @(private="file")
 promise_finally :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	if !is_object(this) {
+		return UNDEFINED, throw_type(vm, "Promise.prototype.finally called on a non-object")
+	}
+	class := species_of(vm, this, vm.names[.Promise_Class]) or_return
 	f := arg(args, 0)
 	if !is_callable(f) {
 		return then_call(vm, this, f, f)
 	}
-	on_fulfilled := native_with(vm, finally_call, 1, f, FALSE) or_return
-	on_rejected := native_with(vm, finally_call, 1, f, TRUE) or_return
+	both := array_of(vm, f, class)
+	(both != nil) or_return
+	on_fulfilled := native_with(vm, finally_call, 1, object_value(both), FALSE) or_return
+	on_rejected := native_with(vm, finally_call, 1, object_value(both), TRUE) or_return
 	return then_call(vm, this, on_fulfilled, on_rejected)
 }
 
 // Calls the function, waits for what it returns, and goes on with what was there before.
 @(private="file")
 finally_call :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	f, throws := vm.callee.data[0], vm.callee.data[1]
-	v := call(vm, f, UNDEFINED) or_return
-	p := promise_from(vm, v) or_return
+	both, throws := (^Array)(as_object(vm.callee.data[0])), vm.callee.data[1]
+	v := call(vm, both.items[0], UNDEFINED) or_return
+	p := promise_resolved(vm, both.items[1], v) or_return
 	same := native_with(vm, same_again, 0, arg(args, 0), throws) or_return
-	return then_call(vm, object_value(p), same, UNDEFINED)
+	return then_call(vm, p, same)
 }
 
 @(private="file")
@@ -239,31 +304,41 @@ same_again :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	return v, vm.callee.data[1] != TRUE || throw(vm, v)
 }
 
-// https://262.ecma-international.org/11.0/#sec-promise-resolve, where a class made from Promise gets its own back as well
-@(private)
-promise_from :: proc "contextless" (vm: ^VM, v: Value, class := UNDEFINED) -> (p: ^Promise, ok: bool) {
-	if known, is_one := as_promise(v); is_one {
+// https://262.ecma-international.org/11.0/#sec-promise-resolve
+@(private="file")
+promise_resolved :: proc "contextless" (vm: ^VM, class, v: Value) -> (p: Value, ok: bool) {
+	if _, is_one := as_promise(v); is_one {
 		constructor := get_name(vm, v, .Constructor) or_return
-		if constructor == vm.names[.Promise_Class] || class != UNDEFINED && constructor == class {
-			return known, true
+		if constructor == class {
+			return v, true
 		}
 	}
-	p = promise_new(vm)
-	(p != nil) or_return
-	return p, promise_resolve(vm, p, v)
+	c := capability_new(vm, class) or_return
+	return c.promise, capability_decide(vm, c, .Fulfilled, v)
+}
+
+// The same with Promise itself, for `await`
+@(private)
+promise_from :: proc "contextless" (vm: ^VM, v: Value) -> (p: ^Promise, ok: bool) {
+	made := promise_resolved(vm, vm.names[.Promise_Class], v) or_return
+	return as_promise(made)
+}
+
+@(private="file")
+class_check :: proc "contextless" (vm: ^VM, class: Value) -> bool {
+	return is_object(class) || throw_type(vm, "PromiseResolve called on non-object")
 }
 
 @(private="file")
 promise_resolve_static :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	p := promise_from(vm, arg(args, 0), this) or_return
-	return object_value(p), true
+	class_check(vm, this) or_return
+	return promise_resolved(vm, this, arg(args, 0))
 }
 
 @(private="file")
 promise_reject_static :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	p := promise_new(vm)
-	(p != nil) or_return
-	return object_value(p), settle(vm, p, .Rejected, arg(args, 0))
+	c := capability_new(vm, this) or_return
+	return c.promise, capability_decide(vm, c, .Rejected, arg(args, 0))
 }
 
 // -- Several at once --
@@ -284,25 +359,22 @@ Several :: enum i32 {
 // missing. For `any` that are the errors, and the end is that all of them failed.
 @(private="file")
 several :: proc "contextless" (vm: ^VM, class, from: Value, how: Several) -> (result: Value, ok: bool) {
-	p := promise_new(vm)
-	(p != nil) or_return
-	if !several_begin(vm, p, class, from, how) {
+	c := capability_new(vm, class) or_return
+	capability_functions(vm, &c) or_return
+	if !several_begin(vm, c, class, from, how) {
 		error := exception_take(vm) or_return
-		promise_reject(vm, p, error) or_return
+		call(vm, c.reject, UNDEFINED, error) or_return
 	}
-	return object_value(p), true
+	return c.promise, true
 }
 
-
 @(private="file")
-several_begin :: proc "contextless" (vm: ^VM, p: ^Promise, class, from: Value, how: Several) -> bool {
-	resolve, reject := deciders_new(vm, p) or_return
+several_begin :: proc "contextless" (vm: ^VM, c: Capability, class, from: Value, how: Several) -> bool {
 	values := array_new(vm)
 	(values != nil) or_return
-	shared := array_of(vm, reject if how == .Any else resolve, object_value(values), int_value(1), bool_value(how == .Any))
+	shared := array_of(vm, c.reject if how == .Any else c.resolve, object_value(values), int_value(1), bool_value(how == .Any))
 	(shared != nil) or_return
 	// https://262.ecma-international.org/12.0/#sec-getpromiseresolve: a script can have a `resolve` of its own.
-	class := class if is_object(class) else vm.names[.Promise_Class]
 	turn := get_name(vm, class, .Resolve) or_return
 	callable_check(vm, turn) or_return
 	iterator, next := iterator_open(vm, from) or_return
@@ -313,7 +385,7 @@ several_begin :: proc "contextless" (vm: ^VM, p: ^Promise, class, from: Value, h
 		if done {
 			break
 		}
-		if !several_add(vm, shared, class, turn, item, how, index, resolve, reject) {
+		if !several_add(vm, shared, class, turn, item, how, index, c.resolve, c.reject) {
 			iterator_close(vm, iterator, true)
 			return false
 		}
@@ -411,28 +483,27 @@ promise_any :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 // https://262.ecma-international.org/15.0/#sec-promise.withResolvers
 @(private="file")
 promise_with_resolvers :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	p := promise_new(vm)
-	(p != nil) or_return
-	resolve, reject := deciders_new(vm, p) or_return
+	c := capability_new(vm, this) or_return
+	capability_functions(vm, &c) or_return
 	o := plain_new(vm)
 	(o != nil) or_return
-	(entry_add(vm, o, key_of(vm, "promise") or_return, object_value(p), PLAIN) != nil) or_return
-	(entry_add(vm, o, vm.names[.Resolve], resolve, PLAIN) != nil) or_return
-	return object_value(o), entry_add(vm, o, key_of(vm, "reject") or_return, reject, PLAIN) != nil
+	(entry_add(vm, o, key_of(vm, "promise") or_return, c.promise, PLAIN) != nil) or_return
+	(entry_add(vm, o, vm.names[.Resolve], c.resolve, PLAIN) != nil) or_return
+	return object_value(o), entry_add(vm, o, key_of(vm, "reject") or_return, c.reject, PLAIN) != nil
 }
 
 // https://262.ecma-international.org/16.0/#sec-promise.try
 @(private="file")
 promise_try :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	p := promise_new(vm)
-	(p != nil) or_return
+	class_check(vm, this) or_return
 	v, called := call(vm, arg(args, 0), UNDEFINED, ..args[min(len(args), 1):])
-	if !called {
-		error := exception_take(vm) or_return
-		return object_value(p), promise_reject(vm, p, error)
+	if called { // A promise of that class is not wrapped, which is newer than the 16th edition and what test262 wants.
+		return promise_resolved(vm, this, v)
 	}
-	return object_value(p), promise_resolve(vm, p, v)
+	error := exception_take(vm) or_return
+	return promise_reject_static(vm, this, {error})
 }
+
 @(private="file")
 promise_all :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	return several(vm, this, arg(args, 0), .All)
@@ -569,20 +640,22 @@ job_run :: proc "contextless" (vm: ^VM, job: Job, a, b, c: Value) -> bool {
 		}
 		return true
 	}
-	derived, is_promise := as_promise(c)
-	if !is_promise {
+	derived := Capability{promise = c}
+	#partial switch as_object(c).kind {
+	case .Promise:
+	case .Array:
+		both := (^Array)(as_object(c))
+		derived.resolve, derived.reject = both.items[0], both.items[1]
+	case:
 		return async_resume(vm, (^Coroutine)(as_object(c)), job == .Fulfilled, b)
 	}
-	if a == UNDEFINED { // nothing was said for this case, so it goes on to the next one
-		if job == .Rejected {
-			return settle(vm, derived, .Rejected, b)
+	state, v := Promise_State.Fulfilled if job == .Fulfilled else .Rejected, b // which go on to the next one if nothing was said
+	if a != UNDEFINED {
+		result, ok := call(vm, a, UNDEFINED, b)
+		if !ok {
+			result = exception_take(vm) or_return
 		}
-		return promise_resolve(vm, derived, b)
+		state, v = .Fulfilled if ok else .Rejected, result
 	}
-	v, ok := call(vm, a, UNDEFINED, b)
-	if !ok {
-		error := exception_take(vm) or_return
-		return settle(vm, derived, .Rejected, error)
-	}
-	return promise_resolve(vm, derived, v)
+	return capability_decide(vm, derived, state, v) || uncaught_tell(vm)
 }

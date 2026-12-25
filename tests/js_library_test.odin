@@ -478,7 +478,7 @@ js_address_resolve :: proc(t: ^testing.T) {
 	testing.expect(t, result == .Valid && href == "http://a/b")
 }
 
-// -- Proxy and Reflect --
+// -- Proxy, Reflect and classes that extend Promise --
 
 @(test)
 js_proxy_traps :: proc(t: ^testing.T) {
@@ -518,5 +518,11 @@ js_proxy_chains :: proc(t: ^testing.T) {
 js_reflect :: proc(t: ^testing.T) {
 	prints(t, "var o = {get a() { return this.b }, b: 1, set c(v) { this.d = v }, 2: 0, [Symbol.iterator]: 0}; log(Reflect.get(o, 'a', {b: 5}), Reflect.set(o, 'c', 3, o), o.d, Reflect.ownKeys(o).map(String), Reflect.has(o, 'toString'), Reflect.apply(Math.max, null, [1, 3]), Reflect.construct(Date, [0], Array) instanceof Array, Reflect, Object.keys(Reflect).length)", "5 true 3 2,a,b,c,d,Symbol(Symbol.iterator) true 3 true [object Reflect] 0;")
 	prints(t, "var o = Object.freeze({a: 1}), r = {}; Object.defineProperty(r, 'q', {value: 1, configurable: true}); log(Reflect.set(o, 'a', 2), Reflect.set(o, 'b', 2), Reflect.defineProperty(o, 'b', {value: 1}), Reflect.deleteProperty(o, 'a'), Reflect.setPrototypeOf(o, null), Reflect.preventExtensions(o), Reflect.isExtensible({}), Reflect.set({}, 'q', 2, r), Reflect.set({}, 'n', 2, r), r.n, Reflect.set({}, 'n', 2, 1), Object.keys(r)); log(fails(() => Reflect.get(1, 'a')), fails(() => Reflect.apply(1)), fails(() => Reflect.construct(() => 1, [])), fails(() => Reflect.setPrototypeOf({}, 1)), fails(() => Reflect.defineProperty({}, 'a', 1)))", "false false false false false true true false true 2 false n;TypeError TypeError TypeError TypeError TypeError;")
-	prints(t, "class A { set(k, v) { super[k] = v; return Object.keys(this).join() } } var a = new A; a.x = 1; log(a.set('x', 2), a.x, a.set('y', 3)); Object.defineProperties(a, {get p() { a.first = Object.keys(a).length; return {value: 1} }, z: {value: 2}})", "x 2 x,y;")
+	prints(t, "class A { set(k, v) { super[k] = v; return Object.keys(this).join() } } var a = new A; a.x = 1; log(a.set('x', 2), a.x, a.set('y', 3)); class B extends A { static s() {} } log(Object.getPrototypeOf(B.bind()) === A); Object.defineProperties(a, {get p() { a.first = Object.keys(a).length; return {value: 1} }, z: {value: 2}})", "x 2 x,y;true;")
+}
+
+@(test)
+js_promise_classes :: proc(t: ^testing.T) {
+	prints(t, "class P extends Promise {} var p = P.resolve(1); log(p instanceof P, p.then() instanceof P, p.catch() instanceof P, p.finally(() => 1) instanceof P, P.all([]) instanceof P, P.reject(1).catch(() => 1) instanceof P, P.resolve(p) === p, Promise.resolve(p) === p, P.withResolvers().promise instanceof P); P.all([p, 2, P.resolve(3)]).then(v => log(v)); P.any([P.reject(1)]).catch(e => log(e.name, e.errors)); (async () => { log(await p, await p.then(v => { throw v + 1 }).catch(v => v + 1), await p.finally(() => 9)) })()", "true true true true true true true false true;1,2,3;AggregateError 1;1 3 1;")
+	prints(t, "class Q extends Promise { static get [Symbol.species]() { return Promise } } log(Q.resolve(1).then() instanceof Q, Q.resolve(1) instanceof Q); var count = 0; class T { constructor(f) { count++; f(v => log('got', v), v => log('not', v)) } } Promise.resolve.call(T, 5); Promise.reject.call(T, 6); var p = Promise.resolve(7); p.constructor = {[Symbol.species]: T}; p.then(v => v + 1); p.then(() => { throw 8 }); log(count, fails(() => Promise.resolve.call(1, 1)), fails(() => Promise.all.call(undefined, [])), fails(() => Promise.reject.call(function (f) { f(1, 1) })), fails(() => Promise.reject.call(function (f) { f(() => 1, () => 1); f(1, 1) })))", "false true;got 5;not 6;4 TypeError TypeError TypeError TypeError;got 8;not 8;")
 }

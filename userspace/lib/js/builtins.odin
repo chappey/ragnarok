@@ -1095,7 +1095,15 @@ function_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		put_string(&b, s)
 	}
 	params := builder_done(&b) or_return
-	return function_from_text(vm, traits, "anonymous", as_string(params), body, "", 1)
+	result = function_from_text(vm, traits, "anonymous", as_string(params), body, "", 1) or_return
+	if vm.new_target != UNDEFINED && vm.new_target != object_value(vm.callee) { // super() in a class
+		usual := Proto.Function
+		if traits != {} {
+			usual = .Async_Function if .Generator not_in traits else .Async_Generator_Function if .Async in traits else .Generator_Function
+		}
+		as_object(result).proto = proto_for(vm, vm.new_target, usual) or_return
+	}
+	return result, true
 }
 
 // A page is safer when what it got from others cannot become a script, so the host decides. Browsers have such an error for
@@ -1190,6 +1198,7 @@ length_of :: proc "contextless" (vm: ^VM, v: Value) -> (length: int, ok: bool) {
 function_bind :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	callable_check(vm, this) or_return
 	target := (^Function)(as_object(this))
+	proto := proto_own(vm, target) or_return
 	length := f64(0)
 	if _, has := find_own(vm, target, vm.names[.Length]); has {
 		if v := get_name(vm, this, .Length) or_return; is_number(v) && as_number(v) == as_number(v) {
@@ -1213,6 +1222,7 @@ function_bind :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	(f != nil) or_return
 	f.data = {this, object_value(given)}
 	f.is_maker = target.is_maker
+	f.proto = proto
 	if length > f64(max(u16)) { // where only a test gets to
 		return object_value(f), define(vm, f, vm.names[.Length], number_value(length), {.Configurable})
 	}
