@@ -12,6 +12,7 @@ import "lib:sys"
 
 TAKE_US      :: u64(5_000_000) // our choice: for the window manager to take what there is
 HOLD_MS_MOST :: 10_000 // our choice
+TYPE_US      :: u64(20_000_000) // our choice: for all of a text, if the program takes it slowly
 INPUT_BYTES  :: 4096 // our choice: text of one request
 
 g_input_text: [INPUT_BYTES]u8
@@ -39,6 +40,7 @@ g_named_keys := [?]Named_Key {
 }
 
 SHIFT_USAGE :: 0xE1
+SUPER_USAGE :: 0xE3
 
 // One step: the pointer first, then a button, a key or the wheel with modifiers around it, and then text.
 input :: proc "contextless" (params: []json.Value) -> bool {
@@ -143,6 +145,17 @@ input :: proc "contextless" (params: []json.Value) -> bool {
 		return refuse("down is true or false, for only one half of a press")
 	}
 
+	// A window that hangs can still be closed: keys with Super are for the window manager.
+	super := usage == SUPER_USAGE || g_down[0][SUPER_USAGE / 64] >> (SUPER_USAGE % 64) & 1 != 0
+	for code in held[:held_count] {
+		super ||= code == SUPER_USAGE
+	}
+	if key.kind != .None && down.kind != .False && !super {
+		if why := room_wait(u64(2 + 2 * held_count), ipc.now_us() + TAKE_US); why != "" {
+			return refuse(why)
+		}
+	}
+
 	good := true
 	if place.kind != .None {
 		good &&= event_give({kind = .Point, x = x, y = y})
@@ -178,8 +191,16 @@ input :: proc "contextless" (params: []json.Value) -> bool {
 			good &&= event_give({kind = .Key, code = held[i]})
 		}
 	}
+	count, why := 0, ""
+	end := ipc.now_us() + TYPE_US
 	for c in transmute([]u8)typed {
+		if !good {
+			break
+		}
 		code, shift, _ := keys.usage_of(c)
+		if why = room_wait(4 if shift else 2, min(end, ipc.now_us() + TAKE_US)); why != "" {
+			break
+		}
 		if shift {
 			good &&= event_give({kind = .Key, code = SHIFT_USAGE, down = true})
 		}
@@ -188,11 +209,18 @@ input :: proc "contextless" (params: []json.Value) -> bool {
 		if shift {
 			good &&= event_give({kind = .Key, code = SHIFT_USAGE})
 		}
+		count += int(good)
 	}
 	good &&= events_wait()
+	if !good {
+		why = "The window manager does not take it"
+	}
 	result_begin()
-	bool_put("ok", good)
-	text_put("stderr", "" if good else "The window manager does not take it")
+	bool_put("ok", why == "")
+	if text.kind != .None {
+		number_put("typed", u64(count))
+	}
+	text_put("stderr", why)
 	return true
 }
 
@@ -211,6 +239,27 @@ key_usage :: proc "contextless" (name: string) -> (usage: u8, shift, ok: bool) {
 		}
 	}
 	return 0, false, refuse("There is no such key. One is a character, or a name such as enter, escape, page_up, left, f5, pad_7 or super")
+}
+
+// Until the window that gets the keys has room for that many events, as what does not fit is lost. Returns why it has
+// none, or "".
+room_wait :: proc "contextless" (events, end: u64) -> string {
+	for g_remote != nil {
+		told := intrinsics.atomic_load(&g_remote.room)
+		room := told & ipc.ROOM_NEVER
+		if room == ipc.ROOM_NEVER {
+			return "What was typed was dropped, as the window that it was for did not come"
+		}
+		if room >= g_remote.events.pushed - told >> ipc.ROOM_BITS + events {
+			return ""
+		}
+		if ipc.now_us() >= end {
+			return "The window does not read its keys, or not fast enough"
+		}
+		sys.event_raise(g_remote_peer)
+		wait(ipc.now_us() + 5000)
+	}
+	return "There is no screen"
 }
 
 // False if the window manager takes nothing any more.

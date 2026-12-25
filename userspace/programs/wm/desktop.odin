@@ -1,5 +1,6 @@
 package wm
 
+import "base:intrinsics"
 import "lib:ipc"
 import "lib:sys"
 
@@ -17,6 +18,27 @@ Remote :: struct {
 	shared:       ^ipc.Remote, // nil: a free row
 	region, peer: sys.Handle,
 	told:         ipc.Desktop_State,
+}
+
+ROOM_KEEP :: ipc.EVENTS_MOST - HOLD_KEYS // for what else comes, and so that all the rest can be held
+
+// Tells whoever types from outside how much the window with the keys can take, as they are much faster than a person.
+room_tell :: proc "contextless" () {
+	room := u64(ipc.EVENTS_MOST - ROOM_KEEP)
+	switch w := key_window(); {
+	case g_hold.step == .Spent:         room = ipc.ROOM_NEVER
+	case holds():                       room = u64(HOLD_KEYS - g_hold.count)
+	case g_menu != .None || g_lock.on:  // they are for us
+	case w >= 0:
+		e := &g_windows[w].shared.events
+		used := intrinsics.atomic_load(&e.pushed) - intrinsics.atomic_load(&e.popped)
+		room -= min(used, room)
+	}
+	for r in g_remotes {
+		if r.shared != nil {
+			intrinsics.atomic_store(&r.shared.room, r.shared.events.popped << ipc.ROOM_BITS | room)
+		}
+	}
 }
 
 desktop_tell :: proc "contextless" () {

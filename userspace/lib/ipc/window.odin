@@ -353,8 +353,12 @@ Desktop_Window :: struct {
 Remote :: struct #align (4096) {
 	desktop: Desktop, // by the window manager
 	events:  Events, // to it, as if they came from a keyboard and a mouse
+	room:    u64, // by the window manager: how many keys the window that gets them has room for, and above ROOM_BITS how many of `events` it had taken by then
 	shown:   Remote_Shown,
 }
+
+ROOM_BITS  :: 16
+ROOM_NEVER :: 1 << ROOM_BITS - 1 // in place of the room: what was typed was dropped, and so is what follows it
 
 Workspace :: enum u32 { // below these: its number, from 0
 	Scratchpad = 10,

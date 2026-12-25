@@ -110,6 +110,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		screen_show()
 		capture_look()
 		orders_look(now)
+		room_tell()
 		desktop_tell()
 		shown_look()
 		drop_know()
