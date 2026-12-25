@@ -77,6 +77,7 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 	}
 	c.is_made, c.sheets_used, c.sheets_decls = true, c.used, c.decl_count
 	c.scope_count, c.custom_count = 1, 0
+	c.above = {}
 	c.styles[0] = INITIAL()
 	c.styles[0].size *= c.zoom
 	c.style_count = 1
@@ -98,7 +99,18 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 		} else {
 			n.user = 0
 		}
-		id = html.following(d, id, skip = hidden)
+		if n.first != 0 && !hidden {
+			above_note(c, id, true)
+			id = n.first
+			continue
+		}
+		for id != 0 && d.nodes[id].next == 0 {
+			id = d.nodes[id].parent
+			if id != 0 {
+				above_note(c, id, false)
+			}
+		}
+		id = d.nodes[id].next
 	}
 	c.made_count = c.style_count
 }
@@ -116,8 +128,13 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 	n := &d.nodes[id]
 	pseudos: bit_set[Pseudo]
 	add :: proc "contextless" (c: ^Sheets, id: Id, at: u32, matches: ^[MATCHES_MOST]Match, count: ^int, pseudos: ^bit_set[Pseudo]) {
-		for number := c.buckets[at]; number != 0; number = c.selectors[number].next {
+		search: for number := c.buckets[at]; number != 0; number = c.selectors[number].next {
 			s := &c.selectors[number]
+			for has in s.above {
+				if has != 0 && c.above[has] == 0 {
+					continue search
+				}
+			}
 			if s.pseudo == .Other || !fits(c, number, id) || count^ == MATCHES_MOST {
 				continue
 			}

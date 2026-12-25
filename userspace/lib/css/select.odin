@@ -77,14 +77,15 @@ Pseudo :: enum u8 {
 Selector :: struct {
 	first:       u32, // of its parts, the rightmost compound first
 	count:       u16,
-	pseudo:      Pseudo,
-	top:         bool, // it is not in another one
-	origin:      Origin,
 	layer:       u16,
 	query:       u16, // the @container around it, or 0
+	above:       [3]u16, // what some elements around the one that it fits have, or 0: see Above
 	specificity: u32,
 	decl_first, decl_count: u32,
 	next:        u32, // in its bucket, or in the list of :is() or :has()
+	pseudo:      Pseudo,
+	top:         bool, // it is not in another one
+	origin:      Origin,
 }
 
 @(private)
@@ -551,8 +552,80 @@ bucket_add :: proc "contextless" (c: ^Sheets, number: u32) {
 	case .Named, .Class: at = hash(best.kind, text_of(c, best.name))
 	case .Tag: at = hash(.Tag, html.tag_names[best.tag]) if best.tag != .Unknown else at
 	}
+	above_find(c, s)
 	s.next = c.buckets[at]
 	c.buckets[at] = number
+}
+
+/*
+How often each name, id and class is found in what is around the element that gets its style, by a hash of them. Most
+rules such as `.menu a` are for another part of the page, and this says so without a walk up the tree: a Bloom filter
+that can forget. https://en.wikipedia.org/wiki/Counting_Bloom_filter
+*/
+Above :: [4096]u16
+
+@(private)
+above_hash :: proc "contextless" (kind: Part_Kind, tag: html.Tag, text: string) -> u16 {
+	h := 0x811C_9DC5 ~ u32(kind)
+	if tag != .Unknown {
+		h = (h ~ u32(tag)) * 0x0100_0193
+	} else {
+		for c in transmute([]u8)text {
+			h = (h ~ u32(html.lower(c))) * 0x0100_0193 // Where capitals count, others can be found too, which does no harm.
+		}
+	}
+	return u16(max((h ~ h >> 13) % len(Above), 1))
+}
+
+// Notes what an element has when the styles of what is in it are next, and takes it back after them.
+@(private)
+above_note :: proc "contextless" (c: ^Sheets, id: Id, enters: bool) {
+	add :: proc "contextless" (c: ^Sheets, at: u16, enters: bool) {
+		if n := &c.above[at]; n^ < max(u16) { // or it would have forgotten how often, so it stays
+			n^ += 1 if enters else max(u16)
+		}
+	}
+	d := c.d
+	n := &d.nodes[id]
+	if n.kind != .Element {
+		return
+	}
+	add(c, above_hash(.Tag, n.tag, html.name_of(d, id)), enters)
+	for a in d.attrs[n.attrs:][:n.attr_count] {
+		value := html.text_of(d, a.value)
+		switch html.text_of(d, a.name) {
+		case "id": add(c, above_hash(.Named, .Unknown, value), enters)
+		case "class":
+			for at := 0; at < len(value); at += 1 {
+				from := at
+				for at < len(value) && !html.is_space(value[at]) {
+					at += 1
+				}
+				if at > from {
+					add(c, above_hash(.Class, .Unknown, value[from:at]), enters)
+				}
+			}
+		}
+	}
+}
+
+// What of a selector `above_note` can say something about: the names, ids and classes behind a space or a `>`. What is
+// before a `+` or `~` stands beside, and what is around that is around both.
+@(private)
+above_find :: proc "contextless" (c: ^Sheets, s: ^Selector) {
+	count := 0
+	is_above := false
+	for &p in c.parts[s.first:][:s.count] {
+		#partial switch p.kind {
+		case .Descendant, .Child: is_above = true
+		case .Next, .Later: is_above = false
+		case .Tag, .Named, .Class:
+			if is_above && count < len(s.above) {
+				s.above[count] = above_hash(p.kind, p.tag if p.kind == .Tag else .Unknown, text_of(c, p.name))
+				count += 1
+			}
+		}
+	}
 }
 
 // Our choices, so that no sheet can hold up everything: how often parts of selectors are held against one element, and

@@ -243,6 +243,7 @@ Sheets :: struct {
 	item_name:    Span, // of the counter of list items, if a sheet asks for that
 	passed_over:  bool, // a value had something in it that is not known here
 	buckets:      [BUCKETS]u32,
+	above:        Above, // while styles are made
 	d:            ^html.Document,
 	plain:        bool, // by the caller: what the elements say about their own looks does not count
 	is_visited:   Visited,
