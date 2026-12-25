@@ -204,6 +204,7 @@ Kind :: enum u8 {
 	List_Format,
 	Relative_Time_Format,
 	Locale,
+	Display_Names,
 }
 
 Flag :: enum u16 {

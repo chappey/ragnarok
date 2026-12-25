@@ -82,13 +82,13 @@ locale_text :: proc "contextless" (l: ^Intl_Service) -> string {
 
 // -- What a tag is made of --
 
-@(private="file")
+@(private)
 Tag_Parts :: struct {
 	base, language, script, region, variants: string, // "" if there is none
 	rest:                                     string, // the extensions, with a `-` in front
 }
 
-@(private="file")
+@(private)
 tag_split :: proc "contextless" (tag: string) -> (p: Tag_Parts) {
 	size, first := 0, -1 // `first` is where the first variant is.
 	for rest := tag; rest != ""; {
@@ -143,7 +143,7 @@ tag_done :: proc "contextless" (vm: ^VM, t: ^Tag_Text) -> (v: Value, ok: bool) {
 	return tag_canonical(vm, s)
 }
 
-@(private="file")
+@(private)
 tag_canonical :: proc "contextless" (vm: ^VM, s: ^String) -> (v: Value, ok: bool) {
 	burn(vm, 16) or_return
 	t: Language_Tag

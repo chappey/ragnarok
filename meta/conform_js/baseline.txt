@@ -578,7 +578,8 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	hourCycle-default.js
 	hourCycle-timeStyle.js
 	hourCycle.js
-- intl402/DisplayNames/
++ intl402/DisplayNames/
+	proto-from-ctor-realm.js
 - intl402/DurationFormat/
 - intl402/FallbackSymbol/
 	description.js

@@ -127,7 +127,7 @@ RULES_USUAL := Number_Rules {
 
 // -- Reading the options --
 
-@(private="file")
+@(private)
 is_currency :: proc "contextless" (s: ^String) -> bool {
 	for i in 0 ..< int(s.length) {
 		if c := unit_at(s, i) | 32; c < 'a' || c > 'z' {
