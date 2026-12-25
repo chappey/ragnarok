@@ -339,6 +339,7 @@ vm_global :: proc "contextless" (vm: ^VM) -> Value {
 vm_get_prop :: proc "contextless" (vm: ^VM, from: Value, name: string) -> (value: Value, error: Error) {
 	enter(vm)
 	temps := vm.temps_count
+	keep(vm, from) // It may be the exception, which nothing else has any more.
 	if key, ok := key_of(vm, name); ok {
 		value, _ = get(vm, from, key)
 	}
