@@ -24,15 +24,21 @@ key_make :: proc "contextless" () -> ! {
 	check: [4]u8
 	random_fill(nil, check[:])
 	key := ssh.key_new(secret)
-	bytes: [2048]u8
+	name := comment.text if given else "ragnarok"
+	bytes, line_bytes: [2048]u8
+	file := ssh.key_write(key, name, transmute(u32)check, bytes[:])
+	line := ssh.key_line(key, name, line_bytes[:])
+	if file == nil || line == nil {
+		stop("that comment is too long, so no key was made")
+	}
 	tool.save_begin(tool.g_made, KEY, KEY)
-	tool.save_put(ssh.key_write(key, comment.text if given else "ragnarok", transmute(u32)check, bytes[:]))
+	tool.save_put(file)
 	tool.save_keep()
-	line := ssh.key_line(key, comment.text if given else "ragnarok", bytes[:])
 	tool.save_begin(tool.g_made, KEY + ".pub", KEY + ".pub")
 	tool.save_put(line)
 	tool.save_keep()
 	intrinsics.mem_zero_volatile(&secret, size_of(secret))
+	intrinsics.mem_zero_volatile(&bytes, size_of(bytes))
 	tool.put("This line goes into ~/.ssh/authorized_keys wherever you want in. It is in 1:/.ssh/" + KEY + ".pub too.\n")
 	tool.put(line)
 	tool.finish()
