@@ -56,6 +56,7 @@ Inside the terminal, run `help` to see all available tools and apps. Your own fi
 ```
 splash
 edit notes.txt
+doc services 22.13
 play 0:/music
 play 0:/videos/gotterdammerung.mkv
 view 0:/wallpapers/aurora.png

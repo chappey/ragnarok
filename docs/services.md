@@ -456,9 +456,9 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 
 ## 21 Signed System Manifest: `userspace/lib/manifest`
 
-- **21.1 Format:** `/PROGRAMS/MANIFEST` contains an LMS signature followed by 96-byte `(sha256, path)` records covering `/PROGRAMS/`, `/WALLPAPERS/`, `/MUSIC/`, and `/VIDEOS/`. `init` embeds the matching public key.
+- **21.1 Format:** `/PROGRAMS/MANIFEST` contains an LMS signature followed by 96-byte `(sha256, path)` records covering `/PROGRAMS/`, `/WALLPAPERS/`, `/MUSIC/`, `/VIDEOS/`, and `/DOCS/`. `init` embeds the matching public key.
 - **21.2 Boot volume selection:** `init` scans FAT32 volumes until it finds one with a manifest matching its embedded key, logging rejected volumes on COM1 and waiting for a disk if none matches.
-- **21.3 Verification:** `init` hashes its own RAM copy of each loaded system binary against the manifest so a hostile disk cannot swap data between check and load. Music and pictures are listed too, but `play` and `wallpaper` read them unchecked.
+- **21.3 Verification:** `init` hashes its own RAM copy of each loaded system binary against the manifest so a hostile disk cannot swap data between check and load. Music, pictures, and documents are listed too, but `play`, `wallpaper`, and `read` read them unchecked.
 - **21.4 Wallpaper caveat:** `wallpaper` reads its image independently; a disk swapping bytes between check and read can only affect the isolated `wallpaper` process (Security 3.10).
 - **21.5 Third-party volumes:** Programs on other volumes are unsigned and run under normal explicit capability grants (Security 3).
 - **21.6 Build keys:** Local builds (`build`, `run`, `debug`, `log`) sign with `build/build.key` (`LMS_SHA256_M32_H5`, `LMOTS_SHA256_N32_W4`), which has 32 signatures. After those there is a new one by itself. *(Trade-off: a key for each build would never be on the disk, but its public half is in `init` and `update`, and `init` is in the kernel, so all three would be built anew each time. Whoever can read this key can sign for a system that was built here with it, and nothing else: what goes to other machines has the key of 21.7.)*
@@ -1584,3 +1584,24 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 - **89.8 Low windows:** Below 20 lines the buttons that have keys as well are left out, so that rows of the pattern stay in sight.
 - **89.9 The song as sound:** `Ctrl+E` writes a WAV file, or a FLAC file if its name ends so, while one goes on, and gives it up if it is pressed again. It begins with the first place of the order, whatever the cursor is on, and ends where the song would play a row again, by an effect or as the order is over. Tracks that are off are left out. The samples are those that are heard.
 - **89.10 What it costs:** The first song takes some 40 % of one core in QEMU without hardware help, and 17 % while the window is out of sight. Most of the rest is the picture, so there are at most ten in a second and one for each new row. Nobody has heard any of it.
+
+## 90 These Documents: `userspace/programs/doc`, `userspace/lib/cite`
+
+- **90.1 Where they are:** Every system has the files of `docs/` in `0:/docs/`, some 560 KB, and `read` opens them as it does any Markdown. How to set up an editor on another computer is not among them.
+- **90.2 `doc`:** What is asked for comes by its section, as a comment or another document names it, or by words:
+
+| At a prompt | What it shows |
+|---|---|
+| `doc` | The documents |
+| `doc services` | The headings of one, with their numbers |
+| `doc services 22.13`, `doc abi 4` | That point, or all of that section |
+| `doc style naming lexicon` | The section with that title, for those without a number |
+| `doc 22.13` | Which documents have that number |
+| `doc tcp_listen`, `doc wallpaper picture` | Where all of the words are in one paragraph: a line for each, with its section, first those that have them in their title |
+| `doc services wallpaper` | The same in one document |
+| `doc -f security handle` | The same with the name of a document among the words |
+
+- **90.3 On a screen** (22.13) long lines break between words, and headings, code, and what was found have colors. Through a pipe or into a file, each paragraph is one line, for `grep` and the like.
+- **90.4 What it holds:** Two pipes and the folder `docs` of the first volume that has one, to read. So whoever uses `call` of `bridge` names `0:/` in `dir`. A system without the documents says so.
+- **90.5 `lib:cite`:** Which section a line begins (`mark_read`), and which sections a text cites (`next`), as in "Services 22.2, 22.5 and Security 3". A number alone counts only behind another one, and one without a point only if no word follows it, as "Services 3.7, 512 bytes" cites one section. It needs no system, so `meta` uses it too.
+- **90.6 Left out:** Opening `read` from here, as a tool cannot start a program, and sections of other specifications.

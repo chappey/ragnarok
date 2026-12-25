@@ -8,6 +8,7 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
+import "../userspace/lib/cite"
 
 // Compiles the kernel and the programs, and packs them into a system. Only what has changed, see deps.odin.
 
@@ -38,7 +39,7 @@ CODE_FLAGS :: []string{
 KERNEL :: "kernel"
 // The first two are in the kernel's image, which has nothing else to start from; the others are on the
 // disk.
-PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "img", "vid", "rec", "pdf", "find", "backup", "http", "ssh", "wasm", "splash", "launcher", "files", "view", "play", "synth", "tracker", "monitor", "settings", "doom", "mines", "tetris", "solitaire", "chess", "calendar", "calc", "clock", "notes", "glyphs", "guide", "compare", "inspect", "maps", "storage", "read", "browse", "paint", "sheet", "wallpaper", "screenshot", "record", "scene", "gift", "bridge", "update"}
+PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "wm", "terminal", "edit", "tools", "img", "vid", "rec", "pdf", "find", "backup", "doc", "http", "ssh", "wasm", "splash", "launcher", "files", "view", "play", "synth", "tracker", "monitor", "settings", "doom", "mines", "tetris", "solitaire", "chess", "calendar", "calc", "clock", "notes", "glyphs", "guide", "compare", "inspect", "maps", "storage", "read", "browse", "paint", "sheet", "wallpaper", "screenshot", "record", "scene", "gift", "bridge", "update"}
 EMBEDDED :: 2
 // Programs that are put away, each with its name moved here from PROGRAMS: 'check' still looks at them, so that they do
 // not rot, but no system has them, and what is in lib:tool about them counts for nothing. --all builds them all the same.
@@ -576,12 +577,20 @@ system_files :: proc(firmware: []Node, o: Build_Options) -> []Node {
 	videos := []Node{
 		{name = "GOTTERDAMMERUNG.MKV", data = read_file("meta/samples/gotterdammerung.mkv")},
 	}
+	documents: [dynamic]Node
+	for name in cite.documents {
+		append(&documents, Node{
+			name = fmt.tprintf("%s.MD", strings.to_upper(name)),
+			data = read_file(fmt.tprintf("docs/%s.md", strings.to_lower(name))),
+		})
+	}
 	tree: [dynamic]Node
 	append(&tree,
 		Node{name = "PROGRAMS", children = programs[:]},
 		Node{name = "WALLPAPERS", children = slice.clone(wallpapers)},
 		Node{name = "MUSIC", children = slice.clone(music)},
 		Node{name = "VIDEOS", children = slice.clone(videos)},
+		Node{name = "DOCS", children = documents[:]},
 	)
 	if firmware != nil {
 		append(&tree, Node{name = "FIRMWARE", children = firmware})

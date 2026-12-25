@@ -38,6 +38,7 @@ Id :: enum u8 {
 	Pdf,
 	Find,
 	Backup,
+	Doc,
 	Wasm,
 	Splash,
 	// The network
@@ -579,6 +580,16 @@ tools := [Id]Tool {
 		about  = "get a page, and save it if there is a path",
 		args   = {{"url", .Url, .One, false}, {"path", .Path, .Optional, false}},
 		grants = {.Net, .Write},
+	},
+	.Doc = {
+		name    = "doc",
+		about   = "what the documents say: of a section by its number, or where some words are",
+		args    = {{name = "about", type = .Text, count = .Any}},
+		flags   = {{name = "f", about = "only look for the words, also if the first is the name of a document"}},
+		kind    = .Stream,
+		program = "doc",
+		looks   = {"docs"},
+		colors  = true,
 	},
 	.Wasm = {
 		name    = "wasm",

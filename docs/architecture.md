@@ -142,6 +142,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `pdf` | Prints the text, contents, and properties of a PDF, and draws its pages | ISO 32000-1 |
 | `find` | Files below a folder by name, content, or kind | |
 | `backup` | Copies of a folder on another disk, and files as they were | |
+| `doc` | What these documents say, by section or by words | |
 | `http` | HTTP client with method, headers, and body | RFC 9110 |
 | `lib:vt` | Terminal emulation: escape sequences to a screen of cells | ECMA-48, xterm |
 | `ssh` | SSH client: `ssh`, `scp`, `ssh-keygen` | RFC 4251 to 4254 |
@@ -156,6 +157,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:page` | Web page rendering and hit testing | |
 | `lib:js` | JavaScript for web pages: compiler, interpreter, and garbage collector within memory of a fixed size; not in `browse` yet. Numbers in an `ArrayBuffer` have their lowest byte first, unless a `DataView` is asked for the other order, and of a NaN only that it is one is kept. A `Proxy` of an object of the host is not that object to the host, as in browsers. A BigInt has 2^20 bits at most, as the time to multiply or print one grows with the square of its size: that takes up to 2 seconds. The case and the properties of characters are those of Unicode 17.0.0, in 25 KB (`unicode.bin`) | ECMA-262, 11th edition, and later ones for the parts of classes and some of the library; URL, Encoding and Web Cryptography (random bytes) Standards; UAX #44 and UTS #51. *(Trade-off: a function is compiled when it is first called. Libraries load in 3.6 to 11 times the size of their source instead of 14 to 37 times, but those that call many functions at once take 17 to 48 % longer: vue 11.5 ms instead of 8.6.)* |
 | `lib:dom` | What scripts see of a page: nodes, events, timers and the window, between `lib:js` and `lib:page`; not in `browse` yet | DOM, HTML, and DOM Parsing Standards |
+| `lib:cite` | Sections of these documents, and what cites them | |
 | `lib:cookie` | Cookie storage and matching | RFC 6265, draft-ietf-httpbis-rfc6265bis-22 |
 | `lib:csp` | Which scripts the policy of a page allows | CSP Level 3 |
 | `lib:feed` | Converts RSS and Atom feeds to a page | RSS 2.0, Atom (RFC 4287) |
