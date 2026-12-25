@@ -615,7 +615,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 		area_y, area_h := area_of(rows, k, 1)
 		ks := style(l, item)
 		is_box := k.kind != .Lines
-		if is_box && (ks.length[.Height].part != 0 || ks.length[.Max_Height].part != 0) && l.laid < 8 * l.box_count { // as flex_stretch
+		if is_box && (ks.length[.Height].part != 0 || ks.length[.Max_Height].part != 0) && may_repeat(l) {
 			grid_item_lay(l, &p, item, area_h)
 		}
 		// https://www.w3.org/TR/css-grid-1/#alignment

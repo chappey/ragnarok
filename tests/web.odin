@@ -5,6 +5,7 @@ import "core:strings"
 import "core:testing"
 import "lib:css"
 import "lib:html"
+import "lib:layout"
 
 // Pages and their styles
 
@@ -282,5 +283,77 @@ css_survives_damage :: proc(t: ^testing.T) {
 		count, _ := css.tracks_read(c, s, css.rare_of(c, s).columns, 350, 10, tracks[:])
 		testing.expect(t, count <= len(tracks) && c.style_count <= len(c.styles))
 		free_all(context.temp_allocator)
+	}
+}
+
+// Every letter is 8 pixels wide and 16 high.
+layout_read :: proc(text: string) -> ^layout.Layout {
+	allocator := context.temp_allocator
+	l := new(layout.Layout, allocator)
+	l.c = css_read(text, "p{margin:0} b{display:block}")
+	l.d = l.c.d
+	l.measure = proc "contextless" (_: rawptr, _: ^css.Style, text: string) -> f32 {
+		return f32(8 * len(text))
+	}
+	l.metrics = proc "contextless" (_: rawptr, _: ^css.Style) -> (ascent, descent: f32) {
+		return 12, 4
+	}
+	l.picture_size = proc "contextless" (_: rawptr, _: html.Id) -> (w, h: f32, loose, ok: bool) {
+		return
+	}
+	l.boxes = make([]layout.Box, 2048, allocator)
+	l.items = make([]layout.Item, 2048, allocator)
+	l.frags = make([]layout.Frag, 1 << 14, allocator)
+	l.outs = make([]layout.Out, 1 << 14, allocator)
+	l.floats = make([]layout.Float, 1024, allocator)
+	l.columns = make([]f32, 1 << 18, allocator)
+	l.waiting = make([]u32, 256, allocator)
+	l.frames = make([]layout.Frame, 256, allocator)
+	l.texts = make([]u8, 1 << 14, allocator)
+	l.width, l.height = 800, 600
+	layout.page_lay(l)
+	return l
+}
+
+// Boxes in each other that each want to be laid out again: twice as much with each level, if nothing ends it. It is the
+// work that is counted. 18 levels without an end still are done after a moment, and fail.
+@(test)
+layout_ends :: proc(t: ^testing.T) {
+	Nest :: struct {
+		open, close: string,
+	}
+	FLOATS :: `<i style="float:left;width:1px;height:5px"></i><i style="float:left;clear:left;width:3px;height:900px"></i>`
+	for nest in ([]Nest{
+		{FLOATS + `<div style="overflow:hidden">`, `</div>`},
+		{FLOATS + `<div style="overflow:hidden"><b><b>`, `</b></b></div>`},
+		{`<div style="display:flex;font-size:.95em"><p style="height:50em"></p>`, `</div>`},
+		{`<div style="display:grid;grid-template-columns:auto auto;font-size:.95em"><p style="height:50em"></p>`, `</div>`},
+		{`<div style="display:grid;height:100%">`, `</div>`},
+		{`<div style="display:flex;flex-direction:column;flex-grow:1;min-height:900px">`, `</div>`},
+		{FLOATS + `<div style="overflow:hidden"><div style="display:grid;height:100%">`, `</div></div>`},
+	}) {
+		for depth in ([]int{4, 18}) {
+			page := strings.concatenate({
+				"<!DOCTYPE html>", strings.repeat(nest.open, depth, context.temp_allocator), "some words in the middle",
+				strings.repeat(nest.close, depth, context.temp_allocator),
+			}, context.temp_allocator)
+			l := layout_read(page)
+			once := l.box_count + l.item_count + l.text_used
+			testing.expectf(t, !l.cut && l.laid >= depth, "%s: only %d of %d", nest.open, l.laid, l.box_count)
+			testing.expectf(t, l.laid <= (layout.REPEATS_MOST + 2) * once, "%s, %d deep: %d for a page of %d", nest.open, depth, l.laid, once)
+			free_all(context.temp_allocator)
+		}
+	}
+}
+
+// https://www.w3.org/TR/CSS22/visuren.html#bfc-next-to-float
+@(test)
+layout_goes_beside_floats :: proc(t: ^testing.T) {
+	// The second float is further down than the box begins, and is in its way all the same.
+	l := layout_read(`<!DOCTYPE html><body style="margin:0"><i style="float:left;width:10px;height:5px"></i><i style="float:left;clear:left;width:30px;height:90px"></i><div id=box style="overflow:hidden;height:50px"></div>`)
+	for b in l.boxes[1:l.box_count] {
+		if value, ok := html.attr(l.d, b.node, "id"); ok && value == "box" {
+			testing.expectf(t, b.x == 30 && b.y == 0 && b.w == 770, "%v %v %v", b.x, b.y, b.w)
+		}
 	}
 }

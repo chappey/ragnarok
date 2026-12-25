@@ -206,7 +206,7 @@ Layout :: struct {
 	cut:      bool, // there was no room for all of it
 	// While it runs
 	box_count, item_count, frag_count, float_count, column_count, waiting_count, frame_count, text_used: int,
-	laid:     int, // boxes so far, some more than once
+	laid, laid_most: int, // boxes and words so far, some more than once, and when that ends: see may_repeat
 	spaced:   bool, // the text so far ends in a space
 	counters: css.Counters, // at the element that is being built
 }
@@ -257,7 +257,7 @@ contains :: proc "contextless" (l: ^Layout, b: ^Box) -> css.Contain {
 once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.box_count, l.item_count, l.frag_count, l.float_count, l.column_count = 1, 1, 1, 0, 0
 	l.waiting_count, l.frame_count, l.text_used, l.out_count = 0, 1, 0, 0
-	l.cut, l.laid = false, 0
+	l.cut, l.laid, l.laid_most = false, 0, 0
 	l.frames[0] = {rect = {-1e7, -1e7, 2e7, 2e7}}
 	l.page_width, l.page_height = l.width, 0
 	top := top if top != 0 else l.d.html
@@ -273,6 +273,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	css.counters_enter(l.c, &l.counters, style(l, root), top, l.d.nodes[top].parent)
 	children_build(l, root, top)
 	l.c.used = used
+	l.laid_most = REPEATS_MOST * (l.box_count + l.item_count + l.text_used / 4) // about as many words as that
 	lay_alone(l, root, l.width, height_around = l.height)
 	l.boxes[root].x = l.boxes[root].margin[.Left]
 	if s := style(l, root); is_auto(s.length[.Margin_Left]) && is_auto(s.length[.Margin_Right]) {
@@ -302,6 +303,17 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 		l.ground_at = {b.x + left, b.y + top, b.w - left - s.length[.Border_Right_Width].px, b.h - top - s.length[.Border_Bottom_Width].px}
 	}
 	page_show(l, root, owner)
+}
+
+REPEATS_MOST :: 8 // our choice
+
+// Whether a box can be laid out once more, as its place turned out to be another one than was thought. Boxes in each
+// other that all want that double the time with each level. So it is one budget for the page, counted in the work that
+// it costs, whichever box it is for: once it is spent, each box keeps what it has, and what is left is laid out once.
+// A limit for each box would not do, as those multiply.
+@(private)
+may_repeat :: #force_inline proc "contextless" (l: ^Layout) -> bool {
+	return l.laid < l.laid_most
 }
 
 @(private)

@@ -614,6 +614,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		number = l.items[number].next
 		at = 0
 	}
+	l.laid += 1 + budget
 	if line.filled {
 		line_end(l, box, &line, true, above)
 	} else {

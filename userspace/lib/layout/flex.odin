@@ -222,11 +222,11 @@ flex_rows :: proc "contextless" (l: ^Layout, box: u32, room, inside: f32, backwa
 }
 
 // Makes an item higher. What is in one that is a container itself moves with it, for which it is laid out again. As
-// each level doubles that, it ends once the page has been laid out some times over.
+// each level doubles that, there is a limit.
 @(private)
 flex_stretch :: proc "contextless" (l: ^Layout, item: u32, room, h: f32) {
 	k := &l.boxes[item]
-	if (k.kind == .Flex || k.kind == .Grid) && l.laid < 8 * l.box_count { // our choice
+	if (k.kind == .Flex || k.kind == .Grid) && may_repeat(l) {
 		x, margins := k.x, k.margin
 		lay_alone(l, item, room, k.w, h)
 		k.x, k.margin = x, margins

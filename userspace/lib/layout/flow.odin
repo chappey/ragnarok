@@ -285,19 +285,28 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	}
 	b.x = place_x + (b.margin[.Left] if !is_beside || left_auto || centered else 0)
 	if apart {
+		frags := l.frag_count
 		lay_alone(l, box, around, w, height_around = height_around)
 		for tries := 0; tries < 8 && l.float_count > f.floats; tries += 1 { // our choice. A float further down can be in its way
 			left, room_now, y, narrow := gap_take(l, f, b, f.y, b.h, w if sized else least, sized, x, around)
 			if y == f.y && (!narrow || left <= b.x && left + room_now >= b.x + b.w) {
 				break
 			}
+			wide := w
+			if !sized && b.kind == .Block {
+				wide = width_limit(l, box, room_now - (across(b.margin) if !narrow else 0), around)
+				if wide != w && !may_repeat(l) {
+					break
+				}
+			}
 			f.y = y
 			b.x = left + (b.margin[.Left] if !narrow else 0)
 			if left_auto && narrow {
 				b.x = left + max(room_now - w - (b.margin[.Right] if !right_auto else 0), 0) / (2 if right_auto else 1)
 			}
-			if !sized && b.kind == .Block {
-				w = width_limit(l, box, room_now - (across(b.margin) if !narrow else 0), around)
+			if wide != w {
+				w = wide
+				l.frag_count = frags // those since then are all of this box
 				lay_alone(l, box, around, w, height_around = height_around)
 			}
 		}
@@ -308,6 +317,7 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		return
 	}
 	b.w = w
+	l.laid += 1
 	outer_committed, outer_at, outer_placed := f.committed, f.at, f.is_placed
 	outer_holds := f.holds
 	f.committed, f.is_placed, f.holds = false, false, false
