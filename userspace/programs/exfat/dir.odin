@@ -12,6 +12,13 @@ Dir :: struct {
 	done:   bool,
 	failed: bool, // something was damaged: entries may be missing, or the directory ended early
 	is_open: bool, // by a client. All else is zero for an empty file too
+	place:  Place, // of what is open
+}
+
+// Where the entry set of a file or directory is, which also tells empty ones apart.
+Place :: struct {
+	folder: u32, // its first cluster; 0: this is of the root itself
+	index:  int,
 }
 
 // An entry set, by the directory that has it.
@@ -19,6 +26,10 @@ Dir_Slot :: struct {
 	parent:  File,
 	index:   int,
 	entries: int, // 0: none
+}
+
+place_of :: proc "contextless" (p: Dir_Slot) -> Place {
+	return {p.parent.first, p.index}
 }
 
 // What dir_next found.

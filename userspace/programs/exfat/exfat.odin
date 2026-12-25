@@ -99,7 +99,7 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 		contents := u64(f.modified_10ms) << 32 | u64(f.first)
 		ipc.fs_opened(c, op, {file_size(f), f.modified, contents}, f.is_directory) or_return
 		d^ = g_dir
-		d.is_open = true
+		d.is_open, d.place = true, place_of(g_above)
 	case .Next:
 		if !d.is_open {
 			return .Not_Open
@@ -144,14 +144,20 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 	return .None
 }
 
-// Whoever has a file open that is gone now cannot read on: its clusters may be another's.
-readers_forget :: proc "contextless" (old: File) {
-	if old.first == 0 {
-		return
-	}
+// Whoever has a file open that is gone now cannot read on: its clusters may be another's, and its place too.
+readers_forget :: proc "contextless" (old: File, slot: Dir_Slot) {
 	for &d in g_dirs {
-		if d.file.first == old.first {
+		if d.is_open && (d.place == place_of(slot) || old.first != 0 && d.file.first == old.first) {
 			d = {}
+		}
+	}
+}
+
+// Whoever has a file or directory open goes along with it to another place.
+readers_move :: proc "contextless" (from, to: Dir_Slot) {
+	for &d in g_dirs {
+		if d.is_open && d.place == place_of(from) {
+			d.place = place_of(to)
 		}
 	}
 }

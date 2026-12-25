@@ -431,7 +431,7 @@ clusters_free :: proc "contextless" (file: File, kept: u64 = 0) -> bool {
 // Frees the clusters of what the change took away, unless another name in the directory has them too:
 // a power cut in the middle of a change of name leaves both.
 old_free :: proc "contextless" () -> bool {
-	readers_forget(g_new.old)
+	readers_forget(g_new.old, g_new.slot)
 	shared := old_shared() or_return
 	return shared || clusters_free(g_new.old)
 }

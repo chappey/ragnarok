@@ -28,6 +28,7 @@ remove :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	if !change_begin() {
 		return .Broken
 	}
+	readers_forget(n.old, n.slot) // also if the disk fails: something else may get the place
 	return change_end(.None if set_remove(n.slot) && old_free() else .Broken)
 }
 
@@ -127,7 +128,11 @@ entry_move :: proc "contextless" (old: Dir_Slot, old_name_end: int) -> ipc.Fs_Er
 	copy(g_set[name_entries() * ENTRY_BYTES:], set[old_name_end * ENTRY_BYTES:])
 	set = g_set[:n.entries * ENTRY_BYTES]
 	set_name(set)
-	return change_end(.None if set_write(n.slot, set) && set_remove(old) else .Broken)
+	if !set_write(n.slot, set) {
+		return change_end(.Broken)
+	}
+	readers_move(old, n.slot)
+	return change_end(.None if set_remove(old) else .Broken)
 }
 
 make_directory :: proc "contextless" (path: string, modified: i64) -> ipc.Fs_Error {

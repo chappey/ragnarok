@@ -808,6 +808,70 @@ exfat_reads_no_other_file :: proc(t: ^testing.T) {
 	}
 }
 
+// An empty file has no clusters to know it by, but whoever has it open sees what is added, wherever it goes meanwhile.
+@(test)
+exfat_adds_to_an_open_empty_file :: proc(t: ^testing.T) {
+	ex_make(t)
+	defer ex_delete()
+	reader, other, writer := new(ipc.Fs_Channel, context.temp_allocator), new(ipc.Fs_Channel, context.temp_allocator), new(ipc.Fs_Channel, context.temp_allocator)
+	sees :: proc(t: ^testing.T, client: int, c: ^ipc.Fs_Channel, letter: u8, count: int, wanted := ipc.Fs_Error.None, loc := #caller_location) {
+		c.offset, c.count = 0, 1000
+		testing.expect_value(t, ex_call(client, c, .Read), wanted, loc)
+		if wanted == .None && testing.expect_value(t, int(c.count), count, loc) {
+			for b in c.data.bytes[:count] {
+				testing.expect_value(t, b, letter, loc)
+			}
+		}
+	}
+	put :: proc(t: ^testing.T, c: ^ipc.Fs_Channel, path: string, letter: u8, count: int, loc := #caller_location) {
+		c.offset, c.count = 0, u32(count)
+		slice.fill(c.data.bytes[:count], letter)
+		testing.expect_value(t, ex_call(0, c, .Write_At, path), ipc.Fs_Error.None, loc)
+	}
+	call :: proc(t: ^testing.T, client: int, c: ^ipc.Fs_Channel, op: ipc.Fs_Op, path: string, name := "", loc := #caller_location) {
+		testing.expect_value(t, ex_call(client, c, op, path, name), ipc.Fs_Error.None, loc)
+	}
+	call(t, 0, writer, .Make_Directory, "folder")
+	call(t, 0, writer, .Make_Directory, "twin")
+	for name in ([]string{"a", "b", "folder/a", "twin/a"}) {
+		ex_write(t, 0, name, 0, 0)
+	}
+	call(t, 1, reader, .Open, "folder/a")
+	call(t, 2, other, .Open, "twin/a") // at the same number in its folder
+	put(t, writer, "folder/a", 'f', 700)
+	sees(t, 1, reader, 'f', 700)
+	sees(t, 2, other, 0, 0)
+
+	// Cut to nothing, and begun again
+	writer.offset = 0
+	call(t, 0, writer, .Truncate, "folder/a")
+	sees(t, 1, reader, 0, 0)
+	call(t, 0, writer, .Rename, "folder/a", "much longer than before, so that it takes another place")
+	call(t, 0, writer, .Move, "folder/much longer than before, so that it takes another place", "c")
+	call(t, 0, writer, .Rename, "c", "C")
+	ex_write(t, 0, "folder/a", 0, 0) // where it was
+	put(t, writer, "folder/a", 'x', 20)
+	sees(t, 1, reader, 0, 0)
+	put(t, writer, "c", 'c', 900)
+	sees(t, 1, reader, 'c', 900)
+	sees(t, 2, other, 0, 0)
+
+	// One that is gone or replaced is not open, whatever comes to its place.
+	call(t, 1, reader, .Open, "a")
+	call(t, 2, other, .Open, "b")
+	call(t, 0, writer, .Remove, "a")
+	ex_write(t, 0, "d", 'd', 10)
+	put(t, writer, "d", 'e', 10)
+	ex_write(t, 0, "b", 0, 0)
+	put(t, writer, "b", 'b', 10)
+	sees(t, 1, reader, 0, 0, .Not_Open)
+	sees(t, 2, other, 0, 0, .Not_Open)
+	call(t, 1, reader, .Open, "")
+	call(t, 0, writer, .Remove, "d")
+	call(t, 1, reader, .Next, "")
+	free_all(context.temp_allocator)
+}
+
 // -- Power cuts --
 
 Ex_Cut :: struct {

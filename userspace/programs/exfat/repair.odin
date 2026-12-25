@@ -177,6 +177,7 @@ pair_part :: proc "contextless" () -> bool {
 	if !change_begin() {
 		return false
 	}
+	readers_move(k.repair.pairs[0][1], k.repair.pairs[0][0])
 	if change_end(.None if set_remove(k.repair.pairs[0][1]) else .Broken) != .None {
 		return false
 	}

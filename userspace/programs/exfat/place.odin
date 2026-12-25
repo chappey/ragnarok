@@ -162,11 +162,9 @@ place_keep :: proc "contextless" (f: ^File) -> bool {
 	}
 	set_write(n.slot, set) or_return
 	f.at_cluster = 0
-	if n.old.first != 0 {
-		for &d in g_dirs {
-			if d.file.first == n.old.first {
-				d.file = f^
-			}
+	for &d in g_dirs {
+		if d.is_open && d.place == place_of(n.slot) && d.file.first == n.old.first {
+			d.file = f^
 		}
 	}
 	return true
