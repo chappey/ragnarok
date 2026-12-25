@@ -248,7 +248,7 @@ containers_tell :: proc "contextless" (l: ^Layout) -> (changed: bool) {
 			changed |= css.container_size(l.c, css.rare_of(l.c, &l.c.styles[b.style]).container, w, h if type == .Both else 0)
 		}
 	}
-	return
+	return css.containers_end(l.c) || changed
 }
 
 // Whether the size of a box has nothing to do with what is in it. https://www.w3.org/TR/css-contain-3/#containment-types

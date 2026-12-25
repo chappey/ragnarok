@@ -22,6 +22,7 @@ Contain :: enum u8 {
 Container :: struct {
 	node:    html.Ref,
 	is_known: bool,
+	is_seen:  bool, // by the layout that was just made
 	w, h:    f32, // without its padding
 }
 
@@ -205,11 +206,24 @@ container_of :: proc "contextless" (c: ^Sheets, id: Id) -> u16 {
 // Says how large a container is inside. True if some style depends on it that was made with another size.
 container_size :: proc "contextless" (c: ^Sheets, number: u16, w, h: f32) -> bool {
 	one := &c.containers[number]
+	one.is_seen = true
 	if number == 0 || one.is_known && abs(one.w - w) < 0.01 && abs(one.h - h) < 0.01 {
 		return false
 	}
 	one.w, one.h, one.is_known = w, h, true
 	return c.query_count > 1 || c.has_near
+}
+
+// After `container_size` was called for all that have a box: any other one has no size any more.
+containers_end :: proc "contextless" (c: ^Sheets) -> (changed: bool) {
+	for &one in c.containers[1:c.container_count] {
+		if one.is_known && !one.is_seen {
+			one.is_known = false
+			changed = c.query_count > 1 || c.has_near
+		}
+		one.is_seen = false
+	}
+	return
 }
 
 // Behind the name of a property that is set apart from the others by a / : container: a b / inline-size

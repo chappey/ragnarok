@@ -523,6 +523,29 @@ style_text :: proc(p: ^page.Page, id: html.Id) -> string {
 	return fmt.tprint(p.c.styles[p.d.nodes[id].user])
 }
 
+// A container that has no box any more has no size either, whatever it had before.
+// https://www.w3.org/TR/css-contain-3/#container-queries
+@(test)
+page_forgets_a_container_without_a_box :: proc(t: ^testing.T) {
+	p := page_new()
+	defer free(p)
+	page_read(p, "<p><b>w</b></p>", "p { container-type: inline-size } .x { display: inline } @container (width > 9px) { b { color: red } }")
+	red :: proc(p: ^page.Page) -> bool {
+		for id := html.ROOT; id != 0; id = html.following(&p.d, id) {
+			if p.d.nodes[id].tag == .B {
+				return p.c.styles[p.d.nodes[id].user].color[.Color] == 0xFFFF0000
+			}
+		}
+		return false
+	}
+	testing.expect(t, red(p))
+	above := p.d.nodes[p.d.body].first
+	html.attr_set(&p.d, above, "class", "x")
+	page.attr_changed(p, above, "class", "")
+	page.restyle(p, 0)
+	testing.expect(t, !red(p))
+}
+
 // One change to both pages. Only the first one is told.
 change_make :: proc(dice: ^Dice, a, b: ^page.Page) -> string {
 	id := html.Id(0)
