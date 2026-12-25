@@ -1663,3 +1663,24 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 
 - **93.1 What it does:** Makes a page of what a server sent. HTML stays as it is, a feed goes through `lib:feed`, a text comes behind `<plaintext>`, which nothing ends, and a picture gets a page of its own; without a type it looks at the first bytes. `put_html` writes text so that it means nothing else.
 - **93.2 Who may have scripts:** `page_of` says `is_site` only for HTML that a site has sent as HTML. All that is made here can have in it what strangers wrote, such as the entries of a feed, and stands under the address of the site, so it never has scripts, whatever the user has turned on. That goes by where a page comes from and not by what is in it, so no filter has to find each way to write a script. `tests/wrap.odin` has all kinds.
+
+## 94 Git: `userspace/lib/git`, `userspace/programs/git`
+
+- **94.1 What it is for:** Looking at the history of a source tree, and at what has changed in it, without another system. It only reads: nothing here writes to `.git` or to the working files.
+
+| At a prompt | What it shows |
+|---|---|
+| `git status [path...]` | The branch, then what differs between the last commit, the index, and the files, in the two letters of git, and what is new (`??`) |
+| `git log [-n 5] [--oneline] [-p] [--name-status] [revision...] [path...]` | Commits, the newest first. `main..HEAD` and `^main` rule out what is in `main` |
+| `git show [revision...]` | A commit with its patch, a tag, a folder, or with `HEAD~3:docs/abi.md` a file as it was. A merge is shown against its first parent |
+| `git diff [--cached] [--name-status] [revision...] [path...]` | The files against the index, the index against a commit (`--cached`), the files against a commit, or two commits |
+| `git branch [-a]`, `git tag` | Their names |
+
+- **94.2 Revisions:** Names of branches, tags, and remote branches, the start of an id (4 digits or more), `HEAD`, and behind any of them `~3`, `^2`, `^{tree}` and `:path` (gitrevisions(7)). `@{...}`, `:/text`, and `a...b` are not read. A word that is no revision is a path, and behind `--` all are.
+- **94.3 What it holds:** The folder with `.git`, only to read, and nothing else (22.13). In a window it says so if there is none. The bridge gives it what `call` names in `dir`.
+- **94.4 Strangers' repositories:** What a repository holds is never run: no hook, filter, alias, or pager, and of `config` only the format, `core.filemode`, `core.ignorecase` and `core.autocrlf` count. An object is used only if its content has the SHA-1 that is its name. Paths with `..`, `.git`, or nothing between two `/` are damage. On a screen, control characters show as `?`, so that a commit can neither clear it nor set colors; into a file or a pipe they go as they are, as with git.
+- **94.5 Limits:** An object has at most 40 MiB, a file that is compared 12 MiB, the index and `packed-refs` 24 MiB. Then there are 256 packs, deltas on 4095 others, folders 128 deep, refs that name another ref 5 times, a million commits and a million files, and 4 GiB that may be unpacked for one object. Each ends in a message.
+- **94.6 `lib:git`:** Knows no system: files and memory come through five procedures of a `Host`. Packs and their indexes are read in blocks of 64 KiB, of which 48 stay, so a large repository needs no more memory than a small one; only the list of commits, the index, and names of files grow with it.
+- **94.7 `status`:** A file whose size and time are those in the index is not read, as in git, unless it was changed in the same second in which the index was written. FAT and exFAT have no right to run a file, so that is looked at only if `core.filemode` asks for it. With `core.autocrlf` on or not set, a file that differs only by `\r\n` is unchanged. *(Trade-off: git shows such a file as changed if `core.autocrlf` is not set. After a repository was carried here from another system, every file would be.)* `.gitignore` files and `.git/info/exclude` count (gitignore(5)).
+- **94.8 Patches:** `git apply` takes them. They have as few lines as is possible, but where git has a choice, it can take another one: the lines are the same, or as many, at another place. `lib:diff` moves a change to where it reads best (26).
+- **94.9 Left out:** Writing of any kind; names of files that were moved (they are gone and new); patches of a merge against all of its parents; `--graph`; how far a branch is from its remote; the reflog; `.gitattributes`; the ignore file of a user; repositories with SHA-256, refs in `reftable`, indexes that are split or sparse, packs whose index has version 1, objects of another repository (`alternates`), and a working folder whose `.git` is a file. What cannot be read right is refused and not guessed.
