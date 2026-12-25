@@ -609,7 +609,7 @@ entry_put :: proc "contextless" (vm: ^VM, o: ^Object, pair: Value) -> bool {
 
 @(private="file")
 object_is :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return bool_value(same_value(arg(args, 0), arg(args, 1))), true
+	return bool_value(same_value(vm, arg(args, 0), arg(args, 1))), true
 }
 
 @(private="file")
@@ -871,7 +871,7 @@ property_define :: proc "contextless" (vm: ^VM, o: ^Object, key, descriptor: Val
 		return define_accessor(vm, o, key, getter, setter, wanted)
 	}
 	if has && .Configurable not_in found.flags && .Writable not_in found.flags && .Accessor not_in found.flags {
-		if same_value(value, found.value) && wanted == found.flags {
+		if same_value(vm, value, found.value) && wanted == found.flags {
 			return true
 		}
 	}

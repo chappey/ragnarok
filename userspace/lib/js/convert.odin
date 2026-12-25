@@ -90,7 +90,7 @@ is_space :: proc "contextless" (c: u16) -> bool {
 
 // Where a string without the space around it begins and ends
 @(private)
-trimmed :: proc "contextless" (s: ^String) -> (from, to: int) {
+trimmed :: proc "contextless" (vm: ^VM, s: ^String) -> (from, to: int) {
 	to = int(s.length)
 	for from < to && is_space(unit_at(s, from)) {
 		from += 1
@@ -98,13 +98,14 @@ trimmed :: proc "contextless" (s: ^String) -> (from, to: int) {
 	for to > from && is_space(unit_at(s, to - 1)) {
 		to -= 1
 	}
+	vm.fuel -= i64((int(s.length) - (to - from)) >> 4)
 	return
 }
 
 // https://262.ecma-international.org/11.0/#sec-tonumber-applied-to-the-string-type
 @(private)
 string_number :: proc "contextless" (vm: ^VM, s: ^String) -> f64 {
-	from, to := trimmed(s)
+	from, to := trimmed(vm, s)
 	if from == to {
 		return 0
 	}
@@ -128,6 +129,7 @@ string_number :: proc "contextless" (vm: ^VM, s: ^String) -> f64 {
 		number, size = radix_parse(text[2:], radix)
 		size += 2 if size > 0 else 0
 	} else {
+		vm.fuel -= i64(number_parse_cost(text))
 		number, size = decimal_parse(text)
 	}
 	return number if size == len(text) else math.NAN
@@ -193,10 +195,34 @@ to_place :: proc "contextless" (vm: ^VM, v: Value, length, missing: int) -> (at:
 	return at + length if at < 0 else at, true
 }
 
+// Fuel for its digits, which take up to 20 microseconds for the largest and the smallest numbers
+@(private)
+number_text_cost :: proc "contextless" (number: f64) -> int {
+	exponent := int(transmute(u64)number >> 52 & 0x7FF) - 1023
+	return 4 + abs(exponent) >> 1
+}
+
+// The same the other way round: up to 4 microseconds
+@(private)
+number_parse_cost :: proc "contextless" (text: string) -> int {
+	if len(text) > 17 {
+		return 40 + len(text) >> 5
+	}
+	for c in transmute([]u8)text {
+		if c | 32 == 'e' {
+			return 40
+		}
+	}
+	return 1
+}
+
 @(private)
 number_string :: proc "contextless" (vm: ^VM, v: Value) -> (s: Value, ok: bool) {
 	if is_int(v) && as_int(v) >= 0 && as_int(v) < 10 {
 		return string_value(vm.characters['0' + as_int(v)]), true
+	}
+	if !is_int(v) {
+		burn(vm, number_text_cost(as_number(v))) or_return
 	}
 	buffer: [NUMBER_TEXT]u8
 	made := string_new(vm, integer_text(buffer[:], i64(as_int(v))) if is_int(v) else number_text(buffer[:], as_number(v)))
@@ -284,7 +310,7 @@ type_name :: proc "contextless" (v: Value) -> Name {
 }
 
 // https://262.ecma-international.org/11.0/#sec-strict-equality-comparison
-strict_equal :: proc "contextless" (a, b: Value) -> bool {
+strict_equal :: proc "contextless" (vm: ^VM, a, b: Value) -> bool {
 	if is_number(a) && is_number(b) {
 		if is_int(a) && is_int(b) {
 			return a == b
@@ -294,7 +320,7 @@ strict_equal :: proc "contextless" (a, b: Value) -> bool {
 	if a == b {
 		return true
 	}
-	return is_string(a) && is_string(b) && string_equal(as_string(a), as_string(b))
+	return is_string(a) && is_string(b) && string_equal(vm, as_string(a), as_string(b))
 }
 
 // https://262.ecma-international.org/11.0/#sec-abstract-equality-comparison
@@ -305,7 +331,7 @@ loose_equal :: proc "contextless" (vm: ^VM, first, second: Value) -> (equal: boo
 		case is_nullish(a) || is_nullish(b):
 			return is_nullish(a) && is_nullish(b), true
 		case is_number(a) && is_number(b), tag_of(a) == tag_of(b) && tag_of(a) != u64(Tag.Special):
-			return strict_equal(a, b), true
+			return strict_equal(vm, a, b), true
 		case is_bool(a) && is_bool(b):
 			return a == b, true
 		case is_bool(a): a = int_value(i32(a == TRUE))
@@ -325,8 +351,8 @@ loose_equal :: proc "contextless" (vm: ^VM, first, second: Value) -> (equal: boo
 // As includes, Map and Set compare: like ===, but NaN is itself
 // https://262.ecma-international.org/11.0/#sec-samevaluezero
 @(private)
-same_value_zero :: proc "contextless" (a, b: Value) -> bool {
-	if strict_equal(a, b) {
+same_value_zero :: proc "contextless" (vm: ^VM, a, b: Value) -> bool {
+	if strict_equal(vm, a, b) {
 		return true
 	}
 	return is_number(a) && is_number(b) && as_number(a) != as_number(a) && as_number(b) != as_number(b)
@@ -335,11 +361,11 @@ same_value_zero :: proc "contextless" (a, b: Value) -> bool {
 // Is it NaN where the other is, and -0 where the other is
 // https://262.ecma-international.org/11.0/#sec-samevalue
 @(private)
-same_value :: proc "contextless" (a, b: Value) -> bool {
+same_value :: proc "contextless" (vm: ^VM, a, b: Value) -> bool {
 	if is_number(a) && is_number(b) {
 		return number_value(as_number(a)) == number_value(as_number(b))
 	}
-	return strict_equal(a, b)
+	return strict_equal(vm, a, b)
 }
 
 // https://262.ecma-international.org/11.0/#sec-instanceofoperator
@@ -397,6 +423,7 @@ throw :: proc "contextless" (vm: ^VM, v: Value) -> bool {
 
 @(private)
 error_new :: proc "contextless" (vm: ^VM, proto: Proto, message: string) -> ^Object {
+	vm.fuel -= 5
 	e := object_new(vm, Object, .Error, vm.protos[proto])
 	if e == nil {
 		return nil
@@ -456,5 +483,23 @@ throw_too_deep :: #force_no_inline proc "contextless" (vm: ^VM) -> bool {
 // For work that takes longer the more there is: about as much as so many instructions
 burn :: proc "contextless" (vm: ^VM, count: int) -> bool {
 	vm.fuel -= i64(count)
-	return vm.fuel > 0 || abort(vm, .Timeout)
+	return vm.fuel > 0 || fuel_more(vm)
+}
+
+// The host may let the script go on.
+@(private)
+fuel_more :: #force_no_inline proc "contextless" (vm: ^VM) -> bool {
+	if vm.error > .Thrown {
+		return false // It has ended already.
+	}
+	if vm.phase != .None {
+		return true // What marks things for the host may count, but nobody is asked before the collection is through.
+	}
+	if vm.on_fuel != nil {
+		if more := vm.on_fuel(vm.fuel_user_ptr); more > 0 {
+			vm.fuel = more
+			return true
+		}
+	}
+	return abort(vm, .Timeout)
 }

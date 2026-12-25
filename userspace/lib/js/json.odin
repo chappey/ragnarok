@@ -46,6 +46,8 @@ peek :: #force_inline proc "contextless" (r: ^Reader) -> u16 {
 
 @(private="file")
 blanks_skip :: proc "contextless" (r: ^Reader) {
+	start := r.at
+	defer r.vm.fuel -= i64((r.at - start) >> 5)
 	for r.at < int(r.s.length) {
 		switch unit_at(r.s, r.at) {
 		case ' ', '\t', '\n', '\r': r.at += 1
@@ -191,6 +193,9 @@ string_read :: proc "contextless" (r: ^Reader) -> (s: ^String, ok: bool) {
 			v := builder_done(&b) or_return
 			return as_string(v), true
 		}
+		if r.at & 0xFFF == 0 {
+			burn(vm, 1 << 9) or_return
+		}
 		if c != '\\' {
 			put_unit(&b, c)
 			continue
@@ -252,6 +257,7 @@ number_read :: proc "contextless" (r: ^Reader) -> (value: Value, ok: bool) {
 		}
 		digits(r) or_return
 	}
+	r.vm.fuel -= i64(5 + (r.at - start) >> 5 + (40 if r.at - start > 17 else 0))
 	number: f64
 	if .Wide in r.s.flags {
 		buffer: [400]u8 // enough for any that anybody writes
@@ -375,6 +381,7 @@ text_put :: proc "contextless" (b: ^Builder, s: ^String) {
 	}
 	put_part(b, s, from, int(s.length))
 	put_unit(b, '"')
+	b.vm.fuel -= i64(s.length >> 3)
 }
 
 @(private="file")
@@ -455,6 +462,7 @@ value_put :: proc "contextless" (w: ^Writer, holder: ^Object, key, given: Value,
 	case is_number(v):
 		buffer: [NUMBER_TEXT]u8
 		if number := as_number(v); abs(number) < math.INF {
+			burn(vm, number_text_cost(number)) or_return
 			put_text(&w.b, number_text(buffer[:], number))
 		} else {
 			put_text(&w.b, "null")

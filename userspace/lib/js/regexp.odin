@@ -138,7 +138,7 @@ insert :: proc "contextless" (m: ^Maker, at: int, words: ..u32) -> bool {
 	}
 	copy(m.words[at + len(words):m.count], m.words[at:m.count - len(words)])
 	copy(m.words[at:at + len(words)], words)
-	m.vm.fuel -= i64((m.count - at) >> 6)
+	m.vm.fuel -= i64((m.count - at) >> 3)
 	return true
 }
 
@@ -770,7 +770,7 @@ set_done :: proc "contextless" (set: ^Set, is_not: bool) {
 			return a[0] < b[0]
 		})
 	}
-	m.vm.fuel -= i64(len(ranges) >> 2)
+	m.vm.fuel -= i64(len(ranges) * 2)
 	count := 0
 	for r in ranges {
 		if count > 0 && r[0] <= ranges[count - 1][1] + 1 {
@@ -906,7 +906,7 @@ regexp_new :: proc "contextless" (vm: ^VM, source, flags: ^String, proto: ^Objec
 	}
 	r.program, r.length = m.words, u32(m.count)
 	r.groups, r.registers, r.names = u32(m.groups), u32(m.registers), m.names
-	return r, burn(vm, 1 + m.count >> 4)
+	return r, burn(vm, 10 + m.count >> 4 + int(source.length) >> 2)
 }
 
 // Another object for the same expression, as a literal makes one each time
@@ -949,12 +949,23 @@ Machine :: struct {
 	cells:    [^]i32, // both ends of each group, and behind them the registers
 	first_register: int,
 	fold:     bool,
-	fuel:     ^i64,
+	vm:       ^VM,
+	ended:    bool, // for lack of fuel
 	undo:     [^]Undo,
 	count:    int, // of undo
 	most:     int,
 	full:     bool,
 	steps:    int,
+}
+
+STEPS_MOST :: 1 << 12 // that are done before they are paid for
+
+@(private="file")
+steps_burn :: proc "contextless" (x: ^Machine) -> bool {
+	steps := x.steps
+	x.steps = 0
+	x.ended = !burn(x.vm, steps >> 2)
+	return !x.ended
 }
 
 @(private="file")
@@ -1043,6 +1054,9 @@ match_at :: proc "contextless" (x: ^Machine, start: int) -> bool {
 	x.count = 0
 	for {
 		x.steps += 1
+		if x.steps >= STEPS_MOST && !steps_burn(x) {
+			return false
+		}
 		word := x.words[pc]
 		operand := int(i32(word) >> 8)
 		pc += 1
@@ -1070,8 +1084,13 @@ match_at :: proc "contextless" (x: ^Machine, start: int) -> bool {
 				if count == least {
 					lowest = at
 				}
+				if count & 15 == 0 {
+					x.steps += 8
+					if x.steps >= STEPS_MOST && !steps_burn(x) {
+						return false
+					}
+				}
 			}
-			x.steps += count >> 1
 			fails = count < least
 			pc += operand
 			if !fails && at > lowest {
@@ -1141,8 +1160,13 @@ match_at :: proc "contextless" (x: ^Machine, start: int) -> bool {
 			for i := 0; !fails && i < to - from; i += 1 {
 				a, b := rune(unit_at(x.text, from + i)), rune(unit_at(x.text, at + i))
 				fails = a != b && (!x.fold || canonical(a, x.unicode) != canonical(b, x.unicode))
+				if i & 15 == 15 {
+					x.steps += 4
+					if x.steps >= STEPS_MOST && !steps_burn(x) {
+						return false
+					}
+				}
 			}
-			x.steps += (to - from) >> 2
 			at += to - from
 		case .Look, .Look_Not:
 			by := int(x.words[pc])
@@ -1205,9 +1229,6 @@ match_at :: proc "contextless" (x: ^Machine, start: int) -> bool {
 				break back
 			}
 		}
-		if x.steps > 1 << 12 && x.fuel^ - i64(x.steps >> 2) <= 0 {
-			return false
-		}
 	}
 }
 
@@ -1238,7 +1259,7 @@ regexp_match :: proc "contextless" (vm: ^VM, r: ^Regexp, text: ^String, start: i
 		first_register = int(r.groups) * 2,
 		undo           = ([^]Undo)(vm.stack[from + (cells + 1) / 2:]),
 		most           = room / 2,
-		fuel           = &vm.fuel,
+		vm             = vm,
 	}
 	for &cell in x.cells[:cells] {
 		cell = -1
@@ -1253,8 +1274,11 @@ regexp_match :: proc "contextless" (vm: ^VM, r: ^Regexp, text: ^String, start: i
 			begin := at
 			for at < x.length && int(unit_at(text, at)) != only {
 				at += 1
+				if at & 0xFFFF == 0 {
+					burn(vm, 1 << 12) or_return
+				}
 			}
-			x.steps += (at - begin) >> 2
+			x.steps += (at - begin) & 0xFFFF >> 2
 			if at == x.length {
 				break
 			}
@@ -1263,15 +1287,14 @@ regexp_match :: proc "contextless" (vm: ^VM, r: ^Regexp, text: ^String, start: i
 			burn(vm, x.steps >> 2 + 1) or_return
 			return x.cells, true, true
 		}
+		if x.ended {
+			return
+		}
 		if x.full {
 			return nil, false, throw_range(vm, "Regular expression needs too much memory")
 		}
 		if exactly {
 			break
-		}
-		if x.steps >= 1 << 12 {
-			burn(vm, x.steps >> 2) or_return
-			x.steps &= 3
 		}
 		if x.unicode && at < x.length {
 			_, units := rune_at(text, at)

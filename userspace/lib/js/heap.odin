@@ -138,6 +138,10 @@ block_new :: proc "contextless" (vm: ^VM, kind: Kind, bytes: int) -> ^Header {
 	intrinsics.mem_zero(rawptr(uintptr(h) + GRANULE), int(granules - 1) * GRANULE)
 	vm.fuel -= i64(granules >> 4)
 	keep_block(vm, h)
+	// Whoever asks has to handle nil, so a script that has nothing left can end here. The host still gets what it asks for.
+	if vm.fuel <= 0 && (vm.depth > 0 || vm.compiling > 0) && !fuel_more(vm) {
+		return nil
+	}
 	return h
 }
 

@@ -519,8 +519,12 @@ scope_end :: proc "contextless" (u: ^Unit, s: Scope) {
 local_find :: proc "contextless" (u: ^Unit, name: Value, from: int, to: int) -> ^Local {
 	for i := to - 1; i >= from; i -= 1 {
 		if l := &u.c.locals.items[i]; l.name == name {
+			u.c.vm.fuel -= i64((to - i) >> 6)
 			return l
 		}
+	}
+	if !burn(u.c.vm, max(to - from, 0) >> 6) {
+		fail(u, "")
 	}
 	return nil
 }
@@ -657,6 +661,7 @@ capture :: proc "contextless" (u: ^Unit, name: Value, end: int) -> (index: int, 
 	if u.scans {
 		return 0, l
 	}
+	u.c.vm.fuel -= i64(u.captures.count >> 6)
 	for i in 0 ..< u.captures.count {
 		if u.captures.items[i] == c {
 			return i, l

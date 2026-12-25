@@ -322,6 +322,9 @@ get_from :: proc "contextless" (vm: ^VM, from: ^Object, key, this: Value) -> (va
 			entry := table_find(&o.table, key)
 			if entry == nil {
 				vm.fuel -= 1
+				if vm.fuel <= 0 && !fuel_more(vm) {
+					return
+				}
 				continue
 			}
 			if .Lazy in entry.flags {
@@ -342,7 +345,7 @@ get_from :: proc "contextless" (vm: ^VM, from: ^Object, key, this: Value) -> (va
 		if vm.error != .None {
 			return
 		}
-		vm.fuel -= 1
+		burn(vm, 1) or_return
 	}
 	return UNDEFINED, true
 }
@@ -641,7 +644,9 @@ has_key :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> bool {
 		if _, has := find_own(vm, o, key); has || vm.error != .None {
 			return has
 		}
-		vm.fuel -= 1
+		if !burn(vm, 1) { // which has set VM.error
+			break
+		}
 	}
 	return false
 }
@@ -687,6 +692,7 @@ own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false
 			}
 			array_push(vm, list, int_value(i32(i))) or_return
 		}
+		burn(vm, int(o.table.count) >> 2) or_return // They can all be deleted.
 		numbers := 0 if .Sparse in o.flags else list.count
 		for i in 0 ..< o.table.count {
 			if entry := &o.table.entries[i]; is_int(entry.key) && (what == .All_Strings || .Enumerable in entry.flags) {
@@ -694,6 +700,7 @@ own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false
 			}
 		}
 		numbers_sort(list.items[numbers:list.count])
+		burn(vm, int(list.count - numbers) >> 1) or_return
 		if !as_keys {
 			for i in 0 ..< list.count {
 				list.items[i] = number_string(vm, list.items[i]) or_return

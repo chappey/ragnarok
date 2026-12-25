@@ -1379,6 +1379,60 @@ js_microtasks_run_out :: proc(t: ^testing.T) {
 }
 
 @(test)
+js_fuel_from_the_host :: proc(t: ^testing.T) {
+	Looks :: struct {
+		left, count: int,
+	}
+	look :: proc "contextless" (user_ptr: rawptr) -> i64 {
+		looks := (^Looks)(user_ptr)
+		looks.count += 1
+		looks.left -= 1
+		return 1000 if looks.left > 0 else 0
+	}
+	// What ends goes on as if nothing had been, and what does not is ended, wherever it is.
+	for source, i in ([]string {
+		"var n = 0; for (var i = 0; i < 1e4; i++) n += i; n",
+		"for (;;) ;",
+		"/(a+)+c/.test('a'.repeat(40))",
+		"/^a*$/.test('a'.repeat(1e6)); for (;;) /b$/.test('a'.repeat(1e5))",
+		"var a = []; for (var i = 0; i < 1e4; i++) a.push(i * 7919 % 10007); for (;;) a.slice().sort()",
+		"var s = 'a'.repeat(1e5); for (;;) s.indexOf('a'.repeat(5e4) + 'b')",
+		"for (;;) JSON.parse('[' + '1,'.repeat(1000) + '1]')",
+		"var s = 'a'.repeat(1e5), t = s + 1; for (;;) s + 2 < t",
+		"var f = Function('return function () {' + 'a = b + c;'.repeat(3000) + '}'); for (;;) try { f()() } catch (e) {}",
+		"var o = {}; for (var i = 0; i < 1e4; i++) o = Object.create(o); for (;;) o.a",
+	}) {
+		start(t)
+		looks := Looks{left = 200}
+		vm.fuel, vm.on_fuel, vm.fuel_user_ptr = 1000, look, &looks
+		result := run(source)
+		testing.expectf(t, result == ("49995000" if i == 0 else "Timeout"), "%s: %s", source, result)
+		testing.expectf(t, looks.count > 5 && (i == 0 || looks.count == 200), "%s: %d", source, looks.count)
+		vm.on_fuel = nil
+		still_works(t)
+	}
+}
+
+@(test)
+js_no_fuel_while_collecting :: proc(t: ^testing.T) {
+	@(static) asked_then: bool
+	start(t)
+	vm.on_fuel = proc "contextless" (user_ptr: rawptr) -> i64 {
+		asked_then |= vm.phase != .None
+		return 1000
+	}
+	vm.host_roots = proc "contextless" (vm: ^js.VM, user_ptr: rawptr) {
+		js.burn(vm, 5000)
+	}
+	vm.host_sweep = vm.host_roots
+	vm.fuel = 1000
+	testing.expect_value(t, run("var a = []; for (var i = 0; i < 1e5; i++) a = [i, a[0]]; a.length"), "2")
+	js.vm_gc(&vm)
+	testing.expect(t, vm.collections > 1 && !asked_then && vm.error == .None)
+	still_works(t)
+}
+
+@(test)
 js_any_fuel :: proc(t: ^testing.T) { // It can end anywhere, and what is there then still holds.
 	for fuel in 0 ..< i64(400) {
 		start(t, 300_000)

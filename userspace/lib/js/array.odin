@@ -647,7 +647,7 @@ array_includes :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 		vm.temps_count = mark
 		burn(vm, 1) or_return
 		v := get_index(vm, object_value(o), i) or_return
-		if same_value_zero(v, arg(args, 0)) {
+		if same_value_zero(vm, v, arg(args, 0)) {
 			return TRUE, true
 		}
 	}
@@ -666,7 +666,7 @@ array_index_of :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 		vm.temps_count = mark
 		burn(vm, 1) or_return
 		v, has := item_at(vm, o, i) or_return
-		if has && strict_equal(v, arg(args, 0)) {
+		if has && strict_equal(vm, v, arg(args, 0)) {
 			return count_value(i), true
 		}
 	}
@@ -689,7 +689,7 @@ array_last_index_of :: proc "contextless" (vm: ^VM, this: Value, args: []Value) 
 		vm.temps_count = mark
 		burn(vm, 1) or_return
 		v, has := item_at(vm, o, i) or_return
-		if has && strict_equal(v, arg(args, 0)) {
+		if has && strict_equal(vm, v, arg(args, 0)) {
 			return count_value(i), true
 		}
 	}
@@ -1148,7 +1148,7 @@ sorted :: proc "contextless" (vm: ^VM, o: ^Object, length: int, f: Value, skip_h
 				if i < i_end && j < j_end {
 					x, y := list.items[i * width], list.items[j * width]
 					if width == 2 {
-						first = string_compare(as_string(x), as_string(y)) <= 0
+						first = string_compare(vm, as_string(x), as_string(y)) <= 0
 					} else {
 						v := call(vm, f, UNDEFINED, x, y) or_return
 						order := to_number(vm, v) or_return

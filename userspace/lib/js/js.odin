@@ -51,6 +51,17 @@ Console_Proc :: #type proc "contextless" (user_ptr: rawptr, level: Console_Level
 // The time in milliseconds since 1970, in UTC
 Clock_Proc :: #type proc "contextless" (user_ptr: rawptr) -> i64
 
+/*
+Is asked when a script has used up its fuel, and returns more of it, or 0 to end the script. It can happen in the middle of
+anything, so the VM must not be used in it, nor what is on its heap.
+
+A host that gives portions of 200,000 and looks at the clock here can stay usable while a script runs an endless loop. With
+17 MiB of memory most portions take 1 to 30 ms, whatever a script does, and the worst that were found 65. Two things are
+done at one go: a collection, which takes longer with more memory (up to 0.15 s in 64 MiB), and what the host itself is
+called for.
+*/
+Fuel_Proc :: #type proc "contextless" (user_ptr: rawptr) -> i64
+
 // Keys and other values that are used by the engine itself
 Name :: enum u8 {
 	Empty,
@@ -125,7 +136,9 @@ Proto :: enum u8 {
 
 VM :: struct {
 	// For the caller to set at any time between two calls
-	fuel:             i64, // goes down while a script runs, which ends at 0
+	fuel:             i64, // goes down while a script runs, which ends at 0, unless on_fuel gives more
+	on_fuel:          Fuel_Proc, // or nil
+	fuel_user_ptr:    rawptr,
 	stack_bytes:      int, // how much of the program's own stack a script may take: at least 16 KiB less than there is
 	console:          Console_Proc, // or nil
 	console_user_ptr: rawptr,

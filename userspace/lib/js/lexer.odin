@@ -135,6 +135,9 @@ space_skip :: proc "contextless" (l: ^Lexer) {
 					}
 					l.newline |= l.source[l.at] == '\r' || is_separator(l)
 					l.at += 1
+					if l.at & 0xFFFF == 0 {
+						burn(l.vm, 1 << 12) // Whoever needs memory next ends if there is none left.
+					}
 				}
 			} else {
 				return

@@ -157,7 +157,7 @@ frame_push :: proc "contextless" (vm: ^VM, f: ^Function, count: int, new_target:
 	if vm.frame_count >= vm.frames_most || base + int(code.slots + code.stack) > vm.stack_size {
 		return throw_too_deep(vm)
 	}
-	burn(vm, 1) or_return
+	burn(vm, 1 + int(code.inst_count) >> 5) or_return
 	params := int(code.params)
 	rest: ^Array
 	all: ^Arguments
@@ -311,6 +311,7 @@ line_of :: proc "contextless" (code: ^Code, pc: int) -> (line: u32) {
 @(private="file")
 unwind :: proc "contextless" (vm: ^VM, first: int) -> bool {
 	for vm.frame_count >= first {
+		vm.fuel -= 2
 		frame := &vm.frames[vm.frame_count - 1]
 		code := frame.function.code
 		at := frame.pc - 1
@@ -370,7 +371,8 @@ binary_slow :: proc "contextless" (vm: ^VM, op: Op, first, second: Value) -> (re
 		a = to_primitive(vm, a, .Number) or_return
 		b = to_primitive(vm, b, .Number) or_return
 		if is_string(a) && is_string(b) {
-			order := string_compare(as_string(a), as_string(b))
+			order := string_compare(vm, as_string(a), as_string(b))
+			burn(vm, 0) or_return
 			#partial switch op {
 			case .Less:       return bool_value(order < 0), true
 			case .Greater:    return bool_value(order > 0), true
@@ -380,9 +382,10 @@ binary_slow :: proc "contextless" (vm: ^VM, op: Op, first, second: Value) -> (re
 		}
 	case .Equal, .Not_Equal:
 		equal := loose_equal(vm, a, b) or_return
+		burn(vm, 0) or_return
 		return bool_value(equal == (op == .Equal)), true
-	case .Strict_Equal:     return bool_value(strict_equal(a, b)), true
-	case .Strict_Not_Equal: return bool_value(!strict_equal(a, b)), true
+	case .Strict_Equal:     return bool_value(strict_equal(vm, a, b)), true
+	case .Strict_Not_Equal: return bool_value(!strict_equal(vm, a, b)), true
 	case .In: // https://262.ecma-international.org/11.0/#sec-relational-operators-runtime-semantics-evaluation
 		if !is_object(b) {
 			return UNDEFINED, throw_type(vm, "Cannot use 'in' operator to search in a primitive value")
@@ -401,8 +404,8 @@ binary_slow :: proc "contextless" (vm: ^VM, op: Op, first, second: Value) -> (re
 	case .Subtract:  return number_value(x - y), true
 	case .Multiply:  return number_value(x * y), true
 	case .Divide:    return number_value(x / y), true
-	case .Remainder: return number_value(remainder(x, y)), true
-	case .Power:     return number_value(power(x, y)), true
+	case .Remainder: return number_value(remainder(x, y)), burn(vm, 30 if abs(x) > 1e15 * abs(y) else 1)
+	case .Power:     return number_value(power(x, y)), burn(vm, 5)
 	case .Less:          return bool_value(x < y), true
 	case .Greater:       return bool_value(x > y), true
 	case .Less_Equal:    return bool_value(x <= y), true
@@ -1449,7 +1452,12 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					at[0] = v
 				case .Strict_Equal, .Strict_Not_Equal:
 					at := below(sp, 2)
-					at[0] = bool_value(strict_equal(at[0], at[1]) == (op == .Strict_Equal))
+					is_text := is_string(at[0]) // which can be long
+					at[0] = bool_value(strict_equal(vm, at[0], at[1]) == (op == .Strict_Equal))
+					if is_text && vm.fuel <= 0 && !fuel_more(vm) {
+						vm.top = top_of(stack, sp)
+						break failed
+					}
 					sp = at[1:]
 				case .Divide, .Power, .Equal, .Not_Equal, .In, .Instance_Of:
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
@@ -1548,9 +1556,8 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 				case .Jump:
 					pc = operand
 				case .Loop:
-					vm.fuel -= 1
-					if vm.fuel <= 0 {
-						abort(vm, .Timeout)
+					vm.fuel -= 1 + i64((pc - operand) >> 5) // A round can be long without calling anything.
+					if vm.fuel <= 0 && !fuel_more(vm) {
 						break failed
 					}
 					pc = operand
@@ -1567,10 +1574,9 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 				case .Loop_If_True:
 					sp = below(sp, 1)
 					if v := sp[0]; v == TRUE || v != FALSE && to_boolean(v) {
-						vm.fuel -= 1
-						if vm.fuel <= 0 {
+						vm.fuel -= 1 + i64((pc - operand) >> 5)
+						if vm.fuel <= 0 && !fuel_more(vm) {
 							vm.top = top_of(stack, sp)
-							abort(vm, .Timeout)
 							break failed
 						}
 						pc = operand

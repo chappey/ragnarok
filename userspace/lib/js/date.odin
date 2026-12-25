@@ -333,8 +333,8 @@ date_to_primitive :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 		return UNDEFINED, throw_type(vm, "Date.prototype[Symbol.toPrimitive] called on non-object")
 	}
 	hint := arg(args, 0)
-	is_number := strict_equal(hint, vm.names[.Number])
-	if !is_number && !strict_equal(hint, vm.names[.String]) && !strict_equal(hint, vm.names[.Default]) {
+	is_number := strict_equal(vm, hint, vm.names[.Number])
+	if !is_number && !strict_equal(vm, hint, vm.names[.String]) && !strict_equal(vm, hint, vm.names[.Default]) {
 		return UNDEFINED, throw_type(vm, "Invalid hint")
 	}
 	return ordinary_to_primitive(vm, this, .Number if is_number else .String)

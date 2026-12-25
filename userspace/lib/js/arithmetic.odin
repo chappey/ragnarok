@@ -105,6 +105,7 @@ number_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	if radix == 10 || number != number || math.is_inf(number) {
 		return number_string(vm, number_value(number))
 	}
+	burn(vm, 10 + number_text_cost(number) * 8) or_return // up to a thousand digits
 	b := builder(vm)
 	number_radix(&b, number, radix)
 	return builder_done(&b)
@@ -113,6 +114,7 @@ number_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 @(private="file")
 rounded :: proc "contextless" (vm: ^VM, this: Value, digits: Value, least, most: int, how: Rounding) -> (result: Value, ok: bool) {
 	number := this_number(vm, this) or_return
+	burn(vm, 40 + number_text_cost(number)) or_return
 	count := to_index(vm, digits, -1, 1000) or_return
 	buffer: [NUMBER_TEXT]u8
 	text: string
@@ -146,6 +148,7 @@ number_to_exponential :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 	digits := arg(args, 0)
 	if digits == UNDEFINED { // as many as it needs
 		number := this_number(vm, this) or_return
+		burn(vm, 400 + 17 * number_text_cost(number)) or_return
 		buffer: [NUMBER_TEXT]u8
 		for count in 0 ..= 16 {
 			text := number_rounded(buffer[:], number, count, .Exponential)
@@ -228,7 +231,7 @@ global_is_nan :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 @(private="file")
 number_part :: proc "contextless" (vm: ^VM, v: Value, buffer: []u8) -> (text: string, ok: bool) {
 	s := to_string(vm, v) or_return
-	from, to := trimmed(s)
+	from, to := trimmed(vm, s)
 	if .Wide not_in s.flags {
 		return string(narrow(s)[from:to]), true
 	}
@@ -251,8 +254,9 @@ parse_float :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	}
 	buffer: [400]u8
 	text := number_part(vm, arg(args, 0), buffer[:]) or_return
+	burn(vm, number_parse_cost(text)) or_return
 	number, size := decimal_parse(text)
-	return number_value(number if size > 0 else math.NAN), burn(vm, len(text) >> 6)
+	return number_value(number if size > 0 else math.NAN), burn(vm, len(text) >> 4)
 }
 
 // https://262.ecma-international.org/11.0/#sec-parseint-string-radix
@@ -265,7 +269,7 @@ parse_int :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 	text := number_part(vm, arg(args, 0), buffer[:]) or_return
 	number := to_int32(vm, arg(args, 1)) or_return
 	radix := int(number)
-	burn(vm, len(text) >> 6) or_return
+	burn(vm, len(text) >> 4) or_return
 	negative := false
 	if text != "" && (text[0] == '-' || text[0] == '+') {
 		negative = text[0] == '-'

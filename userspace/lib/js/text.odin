@@ -416,7 +416,7 @@ string_pad_end :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 @(private="file")
 trim :: proc "contextless" (vm: ^VM, this: Value, start, end: bool) -> (result: Value, ok: bool) {
 	s := this_string(vm, this) or_return
-	from, to := trimmed(s)
+	from, to := trimmed(vm, s)
 	part := string_slice(vm, s, from if start else 0, to if end else int(s.length))
 	return string_value(part), part != nil
 }
@@ -514,7 +514,7 @@ string_locale_compare :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 	if a.length != b.length {
 		return int_value(-1 if a.length < b.length else 1), true
 	}
-	return int_value(i32(-string_compare(a, b))), true
+	return int_value(i32(-string_compare(vm, a, b))), true
 }
 
 // -- Looking for something --
@@ -534,7 +534,8 @@ string_index_of :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 	s := this_string(vm, this) or_return
 	part := to_string(vm, arg(args, 0)) or_return
 	from := to_index(vm, arg(args, 1), 0, int(s.length)) or_return
-	return count_value(string_find(vm, s, part, from)), true
+	at := string_find(vm, s, part, from) or_return
+	return count_value(at), true
 }
 
 @(private="file")
@@ -547,11 +548,12 @@ string_last_index_of :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 		last = min(last, int(clamp(f, 0, f64(s.length))))
 	}
 	for at := last; at >= 0; at -= 1 {
-		if units_equal(s, at, part) {
-			return count_value(at), burn(vm, (last - at) >> 4)
+		if units_equal(vm, s, at, part) {
+			return count_value(at), true
 		}
+		burn(vm, 1) or_return
 	}
-	return int_value(-1), burn(vm, max(last, 0) >> 4)
+	return int_value(-1), true
 }
 
 @(private="file")
@@ -559,7 +561,8 @@ string_includes :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 	s := this_string(vm, this) or_return
 	part := part_string(vm, arg(args, 0)) or_return
 	from := to_index(vm, arg(args, 1), 0, int(s.length)) or_return
-	return bool_value(string_find(vm, s, part, from) >= 0), true
+	at := string_find(vm, s, part, from) or_return
+	return bool_value(at >= 0), true
 }
 
 @(private="file")
@@ -567,7 +570,7 @@ string_starts_with :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 	s := this_string(vm, this) or_return
 	part := part_string(vm, arg(args, 0)) or_return
 	from := to_index(vm, arg(args, 1), 0, int(s.length)) or_return
-	return bool_value(from + int(part.length) <= int(s.length) && units_equal(s, from, part)), true
+	return bool_value(from + int(part.length) <= int(s.length) && units_equal(vm, s, from, part)), true
 }
 
 @(private="file")
@@ -576,7 +579,7 @@ string_ends_with :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	part := part_string(vm, arg(args, 0)) or_return
 	from := to_index(vm, arg(args, 1), 0, int(s.length), int(s.length)) or_return
 	from -= int(part.length)
-	return bool_value(from >= 0 && units_equal(s, from, part)), true
+	return bool_value(from >= 0 && units_equal(vm, s, from, part)), true
 }
 
 // -- RegExp --
@@ -976,7 +979,7 @@ replace :: proc "contextless" (vm: ^VM, this: Value, args: []Value, all: bool) -
 		b := builder(vm, max(int(s.length), 16))
 		from := 0
 		mark := vm.temps_count
-		for at := string_find(vm, s, part, 0); at >= 0; {
+		for at := string_find(vm, s, part, 0) or_return; at >= 0; {
 			vm.temps_count = mark
 			burn(vm, 1) or_return
 			put_part(&b, s, from, at)
@@ -988,7 +991,7 @@ replace :: proc "contextless" (vm: ^VM, this: Value, args: []Value, all: bool) -
 				break
 			}
 			next := max(from, at + 1)
-			at = string_find(vm, s, part, next) if next <= int(s.length) else -1
+			at = string_find(vm, s, part, next) or_return if next <= int(s.length) else -1
 		}
 		put_part(&b, s, from, int(s.length))
 		return builder_done(&b)
@@ -1096,7 +1099,7 @@ string_split :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 		for {
 			vm.temps_count = mark
 			burn(vm, 1) or_return
-			at := string_find(vm, s, separator, from) if from <= length else -1
+			at := string_find(vm, s, separator, from) or_return if from <= length else -1
 			part := string_slice(vm, s, from, at if at >= 0 else length)
 			(part != nil) or_return
 			array_push(vm, a, string_value(part)) or_return

@@ -731,6 +731,7 @@ digits_size :: proc "contextless" (text: string) -> int {
 
 @(private="file")
 pieces_join :: proc "contextless" (vm: ^VM, p: Pieces, changed: Part, strange: string) -> (href: Value, parts: Url_Parts, valid: bool, ok: bool) {
+	burn(vm, (len(p.path) + len(p.query) + len(p.fragment)) >> 3) or_return
 	b := builder(vm, 128)
 	piece :: proc "contextless" (b: ^Builder, text: string, is_changed: bool, strange: string) {
 		if is_changed && strange != "" {
@@ -987,7 +988,7 @@ remove_from :: proc "contextless" (vm: ^VM, p: ^Url_Params, name: ^String, from:
 	list := p.list
 	count := from
 	for i := from; i < int(list.count); i += 2 {
-		if !string_equal(as_string(list.items[i]), name) {
+		if !string_equal(vm, as_string(list.items[i]), name) {
 			list.items[count], list.items[count + 1] = list.items[i], list.items[i + 1]
 			count += 2
 		}
@@ -1000,7 +1001,7 @@ remove_from :: proc "contextless" (vm: ^VM, p: ^Url_Params, name: ^String, from:
 params_find :: proc "contextless" (vm: ^VM, p: ^Url_Params, name: ^String) -> int {
 	vm.fuel -= i64(p.list.count >> 1)
 	for i := 0; i < int(p.list.count); i += 2 {
-		if string_equal(as_string(p.list.items[i]), name) {
+		if string_equal(vm, as_string(p.list.items[i]), name) {
 			return i
 		}
 	}
@@ -1029,7 +1030,7 @@ params_get_all :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	a := array_new(vm)
 	(a != nil) or_return
 	for i := 0; i < int(p.list.count); i += 2 {
-		if string_equal(as_string(p.list.items[i]), name) {
+		if string_equal(vm, as_string(p.list.items[i]), name) {
 			array_push(vm, a, p.list.items[i + 1]) or_return
 		}
 	}
@@ -1058,7 +1059,7 @@ params_sort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	for i in 1 ..< len(pairs) {
 		pair := pairs[i]
 		at := i
-		for at > 0 && string_compare(as_string(pairs[at - 1][0]), as_string(pair[0])) > 0 {
+		for at > 0 && string_compare(vm, as_string(pairs[at - 1][0]), as_string(pair[0])) > 0 {
 			pairs[at] = pairs[at - 1]
 			at -= 1
 		}

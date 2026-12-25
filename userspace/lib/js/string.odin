@@ -290,61 +290,70 @@ string_adopt :: proc "contextless" (vm: ^VM, raw: rawptr, length: int, is_wide: 
 	return s
 }
 
-string_equal :: proc "contextless" (a, b: ^String) -> bool {
+string_equal :: proc "contextless" (vm: ^VM, a, b: ^String) -> bool {
 	if a == b {
 		return true
 	}
 	if a.length != b.length || a.atom != nil && b.atom != nil {
 		return a.atom == b.atom && a.atom != nil
 	}
-	return units_equal(a, 0, b)
+	return units_equal(vm, a, 0, b)
 }
 
 // If b stands in a at that place, which has room for it
 @(private)
-units_equal :: proc "contextless" (a: ^String, at: int, b: ^String) -> bool {
+units_equal :: proc "contextless" (vm: ^VM, a: ^String, at: int, b: ^String) -> bool {
 	count := int(b.length)
 	if a.flags & {.Wide} == b.flags & {.Wide} {
+		vm.fuel -= i64(count >> 8)
 		size := 2 if .Wide in a.flags else 1
 		return runtime.memory_equal(rawptr(uintptr(a.data) + uintptr(at * size)), b.data, count * size)
 	}
 	for i in 0 ..< count {
 		if unit_at(a, at + i) != unit_at(b, i) {
+			vm.fuel -= i64(i >> 5)
 			return false
 		}
 	}
+	vm.fuel -= i64(count >> 5)
 	return true
 }
 
 // By their units, as the language orders them: -1, 0 or 1
 // https://262.ecma-international.org/11.0/#sec-abstract-relational-comparison
 @(private)
-string_compare :: proc "contextless" (a, b: ^String) -> int {
+string_compare :: proc "contextless" (vm: ^VM, a, b: ^String) -> int {
 	for i in 0 ..< int(min(a.length, b.length)) {
 		x, y := unit_at(a, i), unit_at(b, i)
 		if x != y {
+			vm.fuel -= i64(i >> 5)
 			return -1 if x < y else 1
 		}
 	}
+	vm.fuel -= i64(min(a.length, b.length) >> 5)
 	return int(a.length > b.length) - int(a.length < b.length)
 }
 
-// Where a string is in another, from there on, or -1
+// Where a string is in another, from there on, or -1. For parts that nearly are there it takes long.
 @(private)
-string_find :: proc "contextless" (vm: ^VM, text, part: ^String, from: int) -> int {
+string_find :: proc "contextless" (vm: ^VM, text, part: ^String, from: int) -> (at: int, ok: bool) {
 	last := int(text.length) - int(part.length)
 	if part.length == 0 {
-		return from if from <= last else -1
+		return from if from <= last else -1, true
 	}
 	first := unit_at(part, 0)
-	for at in from ..= last {
-		if unit_at(text, at) == first && units_equal(text, at, part) {
-			vm.fuel -= i64((at - from) >> 5)
-			return at
+	for i in from ..= last {
+		if unit_at(text, i) == first {
+			if units_equal(vm, text, i, part) {
+				return i, burn(vm, (i - from) & 0xFFFF >> 5)
+			}
+			burn(vm, 1) or_return
+		}
+		if (i - from) & 0xFFFF == 0xFFFF {
+			burn(vm, 1 << 11) or_return
 		}
 	}
-	vm.fuel -= i64(max(last - from, 0) >> 5)
-	return -1
+	return -1, burn(vm, max(last - from, 0) & 0xFFFF >> 5)
 }
 
 @(private)
@@ -393,7 +402,7 @@ string_atom :: proc "contextless" (vm: ^VM, s: ^String) -> ^String {
 			if free < 0 {
 				free = int(at)
 			}
-		} else if found.hash == hash && found.length == s.length && units_equal(found, 0, s) {
+		} else if found.hash == hash && found.length == s.length && units_equal(vm, found, 0, s) {
 			s.atom = found
 			return found
 		}
@@ -409,7 +418,7 @@ atom_new :: proc "contextless" (vm: ^VM, text: string) -> ^String {
 		mask := vm.atom_capacity - 1
 		for at := hash & mask; vm.atoms[at] != nil; at = (at + 1) & mask {
 			found := vm.atoms[at]
-			if uintptr(found) != ATOM_DELETED && found.hash == hash && found.length == s.length && units_equal(found, 0, &s) {
+			if uintptr(found) != ATOM_DELETED && found.hash == hash && found.length == s.length && units_equal(vm, found, 0, &s) {
 				vm.fuel -= i64(s.length >> 4)
 				return found
 			}
