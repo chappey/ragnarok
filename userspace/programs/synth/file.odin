@@ -127,6 +127,10 @@ song_open :: proc "contextless" (file: app.Folder) {
 		message_set("Not opened: ", ipc.fs_error_text(failed), wrong = true)
 		return
 	case .Not_Ours:
+		if fmt.ends_fold(studio.folder_name(&file), ".song") { // for its patterns and recordings there is no place here
+			message_set("Not opened: a .song is for tracker. Only its sounds would fit in here", wrong = true)
+			return
+		}
 		message_set("Not opened: this is no ", ENDING, " file, or from a later version", wrong = true)
 		return
 	}

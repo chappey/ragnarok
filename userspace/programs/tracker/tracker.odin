@@ -2,13 +2,14 @@
 A music studio in one window: notes are written into patterns, row by row on 16 tracks, and the patterns are put in an order.
 lib:song has the song and plays it with lib:synth. Services 89
 
-  tracker.odin  the window, the keys, and what is asked before something is lost
-  edit.odin     the cursor, writing into a pattern and into the order, changing a sound, undo
-  sounds.odin   the page where a sound is made
-  sound.odin    what goes to the mixer, and which row is heard
-  file.odin     files with songs
-  export.odin   the song as a WAV or FLAC file
-  view.odin     the picture
+  tracker.odin    the window, the keys, and what is asked before something is lost
+  edit.odin       the cursor, writing into a pattern and into the order, changing a sound, undo
+  sounds.odin     the page where a sound is made
+  recording.odin  recordings as sounds
+  sound.odin      what goes to the mixer, and which row is heard
+  file.odin       files with songs
+  export.odin     the song as a WAV or FLAC file
+  view.odin       the picture
 */
 package tracker
 
@@ -56,6 +57,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		app.g_folder_count = 0
 		if ipc.fs_call(&first.files, .Open) == .None && first.channel.is_directory { // the one that a shell is in
 			ipc.files_leave(&first.files)
+		} else if is_recording(studio.folder_name(&first)) {
+			recording_load(first)
 		} else {
 			song_open(first)
 		}
@@ -135,7 +138,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> bool {
 			return true
 		}
 	case .Drop:
-		if g_changed {
+		if g_changed && !all_recordings(app.g_dropped[:app.g_dropped_count]) {
 			ask(.Take)
 		} else {
 			drop_take()
@@ -184,7 +187,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 		case keys.LEFT:   octave_set(g_octave - 1)
 		case keys.RIGHT:  octave_set(g_octave + 1)
 		case keys.ESCAPE: sound_page_toggle()
-		case ' ', keys.F2, keys.F3, keys.CONTROL | 'z', keys.CONTROL | 'y', keys.CONTROL | 'n', keys.CONTROL | 'o', keys.CONTROL | 's', keys.CONTROL | 'e',
+		case ' ', keys.F2, keys.F3, keys.CONTROL | 'z', keys.CONTROL | 'y', keys.CONTROL | 'n', keys.CONTROL | 'o', keys.CONTROL | 's', keys.CONTROL | 'e', keys.CONTROL | 'r',
 		     keys.CONTROL | keys.UP, keys.CONTROL | keys.DOWN, keys.CONTROL | keys.LEFT, keys.CONTROL | keys.RIGHT,
 		     keys.CONTROL | keys.SHIFT | keys.UP, keys.CONTROL | keys.SHIFT | keys.DOWN, keys.CONTROL | keys.SHIFT | keys.LEFT, keys.CONTROL | keys.SHIFT | keys.RIGHT:
 			command_take(key)
@@ -239,6 +242,7 @@ command_take :: proc "contextless" (key: keys.Key) {
 	case keys.CONTROL | 'n':              ask(.New)
 	case keys.CONTROL | 'o':              ask(.Open)
 	case keys.CONTROL | 'e':              export_begin()
+	case keys.CONTROL | 'r':              app.choose_open(RECORDING_ENDINGS)
 	case keys.CONTROL | 's':
 		if app.shift_held() {
 			song_save_as()
@@ -295,6 +299,9 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 		studio.export_stop(&g_export.out)
 		ipc.exit()
 	case .New:
+		if recordings_are_held() {
+			return
+		}
 		song_leave()
 		song.reset(&g_song)
 		message_set("An empty song")
@@ -303,8 +310,26 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 	}
 }
 
+all_recordings :: proc "contextless" (files: []app.Folder) -> bool {
+	for &f in files {
+		if !is_recording(studio.folder_name(&f)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Recordings become sounds of this song, and a song takes its place.
 drop_take :: proc "contextless" () {
-	if app.g_dropped_count > 0 {
+	if all_recordings(app.g_dropped[:app.g_dropped_count]) {
+		for file in app.g_dropped[:app.g_dropped_count] {
+			recording_load(file)
+			if g_shows_sound && app.g_dropped_count > 1 { // the next one gets a place of its own
+				sound_page_toggle()
+			}
+		}
+		app.g_dropped_count = 0
+	} else if app.g_dropped_count > 0 {
 		file := app.g_dropped[0]
 		copy(app.g_dropped[:], app.g_dropped[1:app.g_dropped_count])
 		app.g_dropped_count -= 1
@@ -319,7 +344,11 @@ choice_take :: proc "contextless" () {
 		return
 	}
 	if app.g_choosing != .Save {
-		song_open(file)
+		if is_recording(studio.folder_name(&file)) {
+			recording_load(file)
+		} else {
+			song_open(file)
+		}
 		return
 	}
 	if g_export_asked {

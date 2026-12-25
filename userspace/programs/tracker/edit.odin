@@ -255,28 +255,122 @@ speeds_set :: proc "contextless" (tempo, speed: int) {
 
 // Sets what is different in the sound that is picked. As long as the mouse holds a slider, all of it is one change.
 sound_set :: proc "contextless" (values: [synth.Param]i32, together: bool) {
-	goes_on := together && g_done > g_oldest && g_done == g_newest && g_records[(g_done - 1) % RECORDS_MOST].change == g_pull.change &&
+	goes_on := pull_begin(together)
+	for value, param in values {
+		sound_value_set(goes_on, int(param), value)
+	}
+}
+
+// The same for its recording. A new take comes first, as the loop has to fit into it.
+recorded_set :: proc "contextless" (values: [Recorded]i32, together: bool) {
+	goes_on := pull_begin(together)
+	for value, which in values {
+		sound_value_set(goes_on, RECORDED_ROW + int(which), value)
+	}
+}
+
+// A sound is a patch, and what a record has as rows behind the parameters of that
+Recorded :: enum u8 {
+	Take, // from 1 on, or 0 if there is none
+	Key, // it was played at, in hundredths
+	Loop_Start,
+	Loop_End, // 0: none
+}
+
+RECORDED_ROW :: len(synth.Param)
+
+recorded_values :: proc "contextless" (number: int) -> [Recorded]i32 {
+	s := g_song.samples[number]
+	return {.Take = i32(song.take_of(g_recordings, s) + 1), .Key = i32(s.key * 100 + 0.5), .Loop_Start = i32(s.loop_start), .Loop_End = i32(s.loop_end)}
+}
+
+@(private="file")
+sound_value :: proc "contextless" (number, row: int) -> i32 {
+	return g_song.patches[number].values[synth.Param(row)] if row < RECORDED_ROW else recorded_values(number)[Recorded(row - RECORDED_ROW)]
+}
+
+@(private="file")
+sound_value_apply :: proc "contextless" (number, row: int, value: i32) {
+	if row < RECORDED_ROW {
+		synth.param_set(&g_song.patches[number], synth.Param(row), value)
+		return
+	}
+	s := &g_song.samples[number]
+	switch Recorded(row - RECORDED_ROW) {
+	case .Take:
+		take := song.take_sample(g_recordings, int(value) - 1) if value > 0 && g_recordings != nil else {}
+		s.frames, s.rate = take.frames, take.rate
+	case .Key:        s.key = f32(value) / 100
+	case .Loop_Start: s.loop_start = int(value)
+	case .Loop_End:   s.loop_end = int(value)
+	}
+}
+
+// Whether what follows still belongs to the change before
+@(private="file")
+pull_begin :: proc "contextless" (together: bool) -> (goes_on: bool) {
+	goes_on = together && g_done > g_oldest && g_done == g_newest && g_records[(g_done - 1) % RECORDS_MOST].change == g_pull.change &&
 		g_pull.press == g_ui.pressed_event && g_pull.instrument == g_instrument
 	if !goes_on {
 		change_begin()
 		g_pull = {g_change, g_ui.pressed_event, g_instrument}
 	}
-	for value, param in values {
-		now := g_song.patches[g_instrument].values[param]
-		if value == now {
-			continue
-		}
-		last: ^Record
+	return
+}
+
+@(private="file")
+sound_value_set :: proc "contextless" (goes_on: bool, row: int, value: i32) {
+	now := sound_value(g_instrument, row)
+	if value == now {
+		return
+	}
+	if goes_on {
 		for i := g_done; i > g_oldest && g_records[(i - 1) % RECORDS_MOST].change == g_change; i -= 1 {
-			if r := &g_records[(i - 1) % RECORDS_MOST]; r.row == u8(param) {
-				last = r
+			if r := &g_records[(i - 1) % RECORDS_MOST]; r.row == u8(row) {
+				r.after = value_cell(value)
+				record_apply(r^, r.after)
+				return
 			}
 		}
-		if goes_on && last != nil {
-			last.is = value
-			record_apply(last^, {})
-		} else {
-			record_add({kind = .Sound, place = u8(g_instrument), row = u8(param), was = now, is = value})
+	}
+	record_add({kind = .Sound, place = u8(g_instrument), row = u8(row), before = value_cell(now), after = value_cell(value)})
+}
+
+// A number in the place of a cell, so that a record needs no room for both
+@(private="file")
+value_cell :: proc "contextless" (value: i32) -> song.Cell {
+	b := transmute([4]u8)value
+	return {b[0], b[1], b[2], b[3], 0}
+}
+
+@(private="file")
+cell_value :: proc "contextless" (cell: song.Cell) -> i32 {
+	return transmute(i32)[4]u8{cell.key, cell.instrument, cell.volume, cell.effect}
+}
+
+// The takes that undo or redo can bring back
+takes_in_history :: proc "contextless" () -> (takes: bit_set[0 ..< song.TAKES_MOST; u128]) {
+	for i in g_oldest ..< g_newest {
+		if r := &g_records[i % RECORDS_MOST]; r.kind == .Sound && int(r.row) == RECORDED_ROW {
+			for cell in ([2]song.Cell{r.before, r.after}) {
+				if take := cell_value(cell); take > 0 {
+					takes += {int(take) - 1}
+				}
+			}
+		}
+	}
+	return
+}
+
+// Those have other numbers now.
+history_takes_move :: proc "contextless" (moved: [song.TAKES_MOST]u8) {
+	for i in g_oldest ..< g_newest {
+		if r := &g_records[i % RECORDS_MOST]; r.kind == .Sound && int(r.row) == RECORDED_ROW {
+			for cell in ([2]^song.Cell{&r.before, &r.after}) {
+				if take := cell_value(cell^); take > 0 {
+					cell^ = value_cell(i32(moved[take - 1]) + 1)
+				}
+			}
 		}
 	}
 }
@@ -299,11 +393,10 @@ Record :: struct {
 		Insert, // into the order: the pattern is `after.value`
 		Remove, // `before.value`
 		Speeds, // tempo and speed as `value` and `effect`
-		Sound, // the parameter `row` of the instrument `place`, as `was` and `is`
+		Sound, // of the instrument `place` the value `row`, see Recorded and value_cell
 	},
 	place, row, track: u8, // `place` is the pattern of a cell
 	before, after: song.Cell,
-	was, is: i32,
 }
 
 g_records: [RECORDS_MOST]Record // a ring. The numbers only rise
@@ -366,7 +459,7 @@ record_apply :: proc "contextless" (r: Record, cell: song.Cell, back := false) {
 		if g_plays {
 			g_player.tempo, g_player.speed = s.tempo, s.speed
 		}
-	case .Sound: synth.param_set(&s.patches[r.place], synth.Param(r.row), r.was if back else r.is)
+	case .Sound: sound_value_apply(int(r.place), int(r.row), cell_value(cell))
 	}
 	g_changed = true
 }

@@ -218,6 +218,9 @@ tools_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	if studio.key_button(c, place(c, &f, area, 15), "Ctrl+E export", g_export.out.runs) {
 		export_begin()
 	}
+	if studio.key_button(c, place(c, &f, area, 18), "Ctrl+R recording") {
+		app.choose_open(RECORDING_ENDINGS)
+	}
 	draw.split_top(area, theme.GAP_OUT)
 }
 
@@ -241,11 +244,11 @@ arrows_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, name, value: st
 sounds_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	rest := r
 	ui.label(c, ui.line_take(c, &rest), "Ctrl+Up, Ctrl+Down", theme.MUTED_HI)
-	for &p, i in g_song.patches {
+	rows := clamp(rest.h / ui.line_height(c), 1, song.INSTRUMENTS)
+	first := clamp(g_instrument - rows / 2, 0, song.INSTRUMENTS - rows)
+	for &p, n in g_song.patches[first:][:rows] {
+		i := first + n
 		row := ui.line_take(c, &rest)
-		if row.h < ui.line_height(c) {
-			return
-		}
 		text: ui.Phrase
 		ui.phrase_number(&text, u64(i + 1), 2)
 		ui.phrase_add(&text, " ", synth.patch_name(&p))
@@ -254,7 +257,8 @@ sounds_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 			instrument_set(i)
 		}
 		draw.split_left(&row, ui.columns(c, 1) / 2)
-		ui.label(c, row, ui.phrase_text(&text), theme.ON_ACCENT if is_picked else theme.FG)
+		is_untouched := i >= synth.PRESETS && p == song.patch_start(i) && len(g_song.samples[i].frames) == 0
+		ui.label(c, row, ui.phrase_text(&text), theme.ON_ACCENT if is_picked else theme.MUTED if is_untouched else theme.FG)
 	}
 }
 

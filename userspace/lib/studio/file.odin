@@ -39,7 +39,7 @@ meanwhile :: proc "contextless" () {
 }
 
 // The text of a file that has to begin with that section and version. It stays open only if all is well.
-text_load :: proc "contextless" (file: ^app.Folder, into: []u8, section, version: string) -> (text: string, failed: ipc.Fs_Error, error: Load_Error) {
+text_load :: proc "contextless" (file: ^app.Folder, into: []u8, section: string, versions: ..string) -> (text: string, failed: ipc.Fs_Error, error: Load_Error) {
 	size: int
 	failed = ipc.fs_call(&file.files, .Open)
 	if failed == .None {
@@ -47,9 +47,8 @@ text_load :: proc "contextless" (file: ^app.Folder, into: []u8, section, version
 			ipc.files_leave(&file.files)
 			return "", .None, .Not_Ours
 		}
-		g_ahead = AHEAD_FILE
-		defer g_ahead = AHEAD
-		meanwhile()
+		work_begin()
+		defer work_end()
 		for size < int(file.channel.size) {
 			data: []u8
 			data, failed = ipc.fs_read(&file.files, u64(size), min(len(into) - size, ipc.FILE_BYTES))
@@ -66,24 +65,55 @@ text_load :: proc "contextless" (file: ^app.Folder, into: []u8, section, version
 	}
 	text = string(into[:size])
 	r := ini.reader(text, len(into))
-	if first, key, value, ok := ini.next(&r); !ok || first != section || key != "version" || value != version {
-		ipc.files_leave(&file.files)
-		return "", .None, .Not_Ours
+	first, key, value, ok := ini.next(&r)
+	if ok && first == section && key == "version" {
+		for version in versions {
+			if value == version {
+				return
+			}
+		}
 	}
-	return
+	ipc.files_leave(&file.files)
+	return "", .None, .Not_Ours
 }
 
 // Writes it whole, or leaves the file as it was.
 text_save :: proc "contextless" (save: ^ipc.Save, file: ^app.Folder, text: []u8) -> ipc.Fs_Error {
-	g_ahead = AHEAD_FILE
-	defer g_ahead = AHEAD
-	meanwhile()
-	ipc.save_begin(save, &file.files, "") or_return
+	text_begin(save, file) or_return
+	text_put(save, text)
+	return text_keep(save)
+}
+
+// The same for a text that comes in parts, so that nobody needs room for all of it. After an error the parts go nowhere, and
+// text_keep says it.
+text_begin :: proc "contextless" (save: ^ipc.Save, file: ^app.Folder) -> (error: ipc.Fs_Error) {
+	work_begin()
+	if error = ipc.save_begin(save, &file.files, ""); error != .None {
+		work_end()
+	}
+	return
+}
+
+text_put :: proc "contextless" (save: ^ipc.Save, text: []u8) {
 	for at := 0; at < len(text); at += ipc.FILE_BYTES {
 		ipc.save_put(save, text[at:min(at + ipc.FILE_BYTES, len(text))])
 		meanwhile()
 	}
+}
+
+text_keep :: proc "contextless" (save: ^ipc.Save) -> ipc.Fs_Error {
+	defer work_end()
 	return ipc.save_keep(save)
+}
+
+// While a large file is read or written, more of the sound waits.
+work_begin :: proc "contextless" () {
+	g_ahead = AHEAD_FILE
+	meanwhile()
+}
+
+work_end :: proc "contextless" () {
+	g_ahead = AHEAD
 }
 
 // "loop 3" is 2.

@@ -91,7 +91,7 @@ heard_begin :: proc "contextless" (usage, key: u8) {
 	heard_end(usage)
 	for &h in g_heard {
 		if h.usage == 0 {
-			h = {usage, synth.note_start(&g_voices, &g_song.patches[g_instrument], f32(key))}
+			h = {usage, synth.note_start(&g_voices, &g_song.patches[g_instrument], f32(key), 1, &g_song.samples[g_instrument])}
 			return
 		}
 	}
