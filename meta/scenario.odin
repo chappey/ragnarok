@@ -220,7 +220,7 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 		}
 		object := ask(m, path, s, "call", params)
 		m.output, _ = object["stdout"].(json.String)
-		if code, _ := object["code"].(json.Float); code != 0 {
+		if code := json_int(object["code"]); code != 0 {
 			stop(m, path, s, fmt.tprintf("it ended with %v: %v%v", code, m.output, object["stderr"]))
 		}
 	case "says":
@@ -245,7 +245,7 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 			if !(w["focused"].(json.Boolean) or_else false) {
 				continue
 			}
-			left, top := int(w["x"].(json.Float) or_else 0), int(w["y"].(json.Float) or_else 0)
+			left, top := json_int(w["x"]), json_int(w["y"])
 			dx, _ := strconv.parse_int(x, 10)
 			dy, _ := strconv.parse_int(y, 10)
 			ask(m, path, s, "input", fmt.tprintf(`{{"mouse_move":[%d,%d],"mouse_button":"left"}}`, left + dx, top + dy))

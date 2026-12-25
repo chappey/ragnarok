@@ -209,6 +209,11 @@ rpc_wait :: proc(wire: Wire, limit: time.Duration) {
 	}
 }
 
+// A whole number, or 0 for anything else.
+json_int :: proc(value: json.Value) -> int {
+	return int(value.(json.Integer) or_else 0)
+}
+
 json_text :: proc(text: string) -> string {
 	data, err := json.marshal(text)
 	if err != nil {
