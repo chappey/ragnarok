@@ -797,9 +797,10 @@ apps := [?]App {
 		name     = "play",
 		about    = "play an MP3, FLAC, WAV or MKV file, a playlist, or all in a folder",
 		category = .Media,
-		args     = {{"path", .Either, .One, false}},
+		args     = {{"path", .Either, .Optional, false}},
 		grants   = {.Audio},
 		makes    = "videos",
+		alone    = true,
 		reads    = true,
 	},
 	{

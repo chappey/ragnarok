@@ -56,7 +56,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				key_take(key)
 				due = true
 			}
-			if event.kind == .Drop {
+			if event.kind == .Drop || event.kind == .Chosen && app.chosen_drop() {
 				queue_drop()
 			}
 			if event.kind == .Button {
@@ -107,6 +107,9 @@ queue_begin :: proc "contextless" () {
 	queue_read()
 	if g_track_count > 0 {
 		track_start(int(g_order[0]), 1, playing = true)
+	} else if app.g_folder_count - (1 if g_clips != nil else 0) == 0 {
+		g_note = {}
+		ui.phrase_add(&g_note, "O opens music and videos")
 	} else if g_message == "" {
 		g_message = "There are no MP3, FLAC, WAV or MKV files here"
 	}
@@ -157,6 +160,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case 'z':             shuffle_toggle()
 	case 'l':             repeat_step()
 	case keys.TAB:        g_queue_shown = Queue_Shown((int(g_queue_shown) + 1) % len(Queue_Shown))
+	case 'O', keys.CONTROL | 'o': app.choose_open(ENDINGS, many = true)
 	case 'v':             g_spectrum_hidden = !g_spectrum_hidden
 	case keys.LEFT:       place_move(-1)
 	case keys.RIGHT:      place_move(1)

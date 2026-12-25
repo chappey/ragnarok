@@ -261,6 +261,7 @@ APPS := [ipc.App]App {
 	.Sample     = {kind = .Program, grants = {.Clipboard}, shows = ipc.SAMPLE_FILE},
 	.Chooser    = {kind = .Program, folders = true, overlay = true},
 	.Edit       = {kind = .Program, grants = {.Clipboard}},
+	.Play       = {kind = .Program, grants = {.Audio}, keeps = "videos"}, // for clips
 }
 
 app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id: u32, error: ipc.Fs_Error) {

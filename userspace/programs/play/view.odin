@@ -274,7 +274,7 @@ bar_draw :: proc "contextless" (r: draw.Rect) -> (action: keys.Key) {
 	for b in ([?]Button{
 		{"p prev", 'p', false}, {"Pause" if narrow && g_playing else "Play" if narrow else "Space pause" if g_playing else "Space play ", ' ', false}, {"n next", 'n', false},
 		{"b loop" if g_marks[0].set || g_marks[1].set else "", 'b', g_looping}, {ui.phrase_text(&speed) if g_speed != SPEED_NORMAL else "", keys.BACKSPACE, true},
-		{"z shuffled" if g_shuffled else "z in order", 'z', false}, {REPEATS[g_repeat], 'l', false},
+		{"z shuffled" if g_shuffled else "z in order", 'z', false}, {REPEATS[g_repeat], 'l', false}, {"O open", 'O', false},
 	}) {
 		if b.text == "" || r.w < ui.columns(c, len(b.text) + 2) {
 			continue

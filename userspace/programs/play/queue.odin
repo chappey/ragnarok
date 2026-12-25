@@ -11,6 +11,7 @@ TRACKS_MOST  :: 2048 // our choice, as the others
 FOLDERS_MOST :: 512
 ENTRIES_MOST :: 1 << 16 // that are looked at, in all folders together
 NAMES_BYTES  :: 512 * 1024
+ENDINGS      :: ".mp3 .flac .wav .mkv"
 
 Path :: struct {
 	at, count: u32, // its path, in g_names
@@ -30,7 +31,7 @@ g_folder_count: int
 g_names: [NAMES_BYTES]u8
 g_names_count: int
 g_list: ui.List
-g_replaced: bool // by what was dropped, so the arguments do not count any more
+g_replaced: bool // by what was dropped or chosen, so the arguments do not count any more
 
 path_of :: proc "contextless" (p: ^Path) -> string {
 	return string(g_names[p.at:][:p.count])
@@ -47,7 +48,7 @@ queue_read :: proc "contextless" () {
 	}
 	for given in 0 ..< app.g_folder_count {
 		f := &app.g_folders[given].files
-		if f.writable && given > 0 && given == app.g_folder_count - 1 { // all others are only to read
+		if f.writable && given == app.g_folder_count - 1 { // all others are only to read
 			g_clips = f
 			continue
 		}
