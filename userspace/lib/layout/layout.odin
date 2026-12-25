@@ -60,7 +60,7 @@ Box :: struct {
 	baseline: f32, // of the first line, from the top, or -1
 	last_line: f32, // of the last one
 	flexed, base, floor: f32, // in a flex container: the width it gets, and those that it begins with and stops at
-	fixed:   bool, // and that this is the last word
+	fixed:   bool, // and that this is the last word. Positioned: its area of a grid is (flexed, base, w, h), see areas_give
 	above:   f32, // Table: the height of what is over it
 	item:    u32, // Lines: the first item. Others: the inline element around it, or 0
 	frag_first, frag_count: u32,
@@ -261,7 +261,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	css.counters_enter(l.c, &l.counters, style(l, root), top, l.d.nodes[top].parent)
 	children_build(l, root, top)
 	l.c.used = used
-	lay_alone(l, root, l.width)
+	lay_alone(l, root, l.width, height_around = l.height)
 	l.boxes[root].x = l.boxes[root].margin[.Left]
 	if s := style(l, root); is_auto(s.length[.Margin_Left]) && is_auto(s.length[.Margin_Right]) {
 		l.boxes[root].x = max((l.width - l.boxes[root].w) / 2, 0) // https://www.w3.org/TR/CSS22/visudet.html#blockwidth

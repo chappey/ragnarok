@@ -5,8 +5,7 @@ import "lib:css"
 /*
 Grid containers. https://www.w3.org/TR/css-grid-1/#layout-algorithm
 Tracks take what their items need, then grow to their limits, and those in fr share what is left. An item that spans
-several gives each of those that can grow the same part. Left out: subgrids, items that share a baseline, and
-positioned boxes that name lines.
+several gives each of those that can grow the same part. Left out: subgrids, and items that share a baseline.
 */
 
 @(private)
@@ -550,8 +549,10 @@ tracks_place :: proc "contextless" (a: ^Axis, room: f32, word: css.Word) -> (end
 	}
 	at, between := f32(0), f32(0)
 	if room >= 0 {
-		at, between = justify(.End if word == .Flex_End else word, room - tracks_sum(a, tracks), count, false)
-		at = max(at, 0) if word != .Center && word != .End && word != .Flex_End && word != .Right else at
+		spare := room - tracks_sum(a, tracks)
+		to := aligned(.End if word == .Flex_End else word, spare)
+		at, between = justify(to, spare, count, false)
+		at = max(at, 0) if to != .Center && to != .End && to != .Right else at
 	}
 	for &t in tracks {
 		t.at = at
@@ -628,7 +629,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 			if align == .Normal && ratio_of(l, item) > 0 { // https://www.w3.org/TR/css-grid-1/#grid-item-sizing
 				align = .Start
 			}
-			#partial switch align {
+			#partial switch aligned(align, spare) {
 			case .Center: y = spare / 2
 			case .End, .Flex_End, .Self_End: y = spare
 			case .Normal, .Stretch:
@@ -643,7 +644,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 		if left || right {
 			x = max(spare, 0) / (2 if left && right else 1) if left else 0
 		} else {
-			#partial switch justify_of(l, box, item) {
+			#partial switch aligned(justify_of(l, box, item), spare) {
 			case .Center: x = spare / 2
 			case .End, .Flex_End, .Self_End, .Right: x = spare
 			}
@@ -669,7 +670,67 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 			wait(l, child)
 		}
 	}
+	if css.moves(l.c, s) || s.word[.Position] != .Static {
+		areas_give(l, &p)
+	}
 	return true
+}
+
+// Tells the positioned boxes that have this grid as their holder what area of it is theirs.
+// https://www.w3.org/TR/css-grid-1/#abspos-items
+@(private)
+areas_give :: proc "contextless" (l: ^Layout, p: ^Plan) {
+	b, s := &l.boxes[p.box], style(l, p.box)
+	for box in l.waiting[:l.waiting_count] {
+		if css.rare_of(l.c, style(l, box)).lines == {} {
+			continue
+		}
+		if holder, item := holder_of(l, box); holder != p.box || item != 0 {
+			continue
+		}
+		k := &l.boxes[box]
+		x0, x1 := area_named(l, p, box, 0, b.pad[.Left], s.length[.Border_Left_Width].px, b.w - s.length[.Border_Right_Width].px)
+		y0, y1 := area_named(l, p, box, 1, b.pad[.Top], s.length[.Border_Top_Width].px, b.h - s.length[.Border_Bottom_Width].px)
+		// From the corner of the padding box, as Rect in waiting_lay
+		k.flexed, k.base = x0 - s.length[.Border_Left_Width].px, y0 - s.length[.Border_Top_Width].px
+		k.w, k.h, k.fixed = max(x1 - x0, 0), max(y1 - y0, 0), true
+	}
+}
+
+// From one line to another, where a line that is not there is the edge of the padding.
+@(private)
+area_named :: proc "contextless" (l: ^Layout, p: ^Plan, box: u32, which: int, start, low, high: f32) -> (from, to: f32) {
+	a := &p.axis[which]
+	rare := css.rare_of(l.c, style(l, box))
+	at: [2]int
+	spans: [2]int
+	for i in 0 ..< 2 {
+		line, _ := css.line_read(l.c, rare.lines[which * 2 + i])
+		at[i] = -1
+		switch {
+		case line.spans: spans[i] = max(line.number, 1)
+		case line.name.count > 0: at[i] = a.before + line_named(l, p, which, line, i == 1, 0)
+		case line.number > 0: at[i] = a.before + line.number - 1
+		case line.number < 0: at[i] = a.before + a.explicit + 1 + line.number
+		}
+	}
+	if at[0] >= 0 && spans[1] > 0 {
+		at[1] = at[0] + spans[1]
+	} else if at[1] >= 0 && spans[0] > 0 {
+		at[0] = at[1] - spans[0]
+	} else if at[0] >= 0 && at[0] == at[1] {
+		at[1] = -1
+	} else if at[0] >= 0 && at[1] >= 0 && at[0] > at[1] {
+		at[0], at[1] = at[1], at[0]
+	}
+	from, to = low, high
+	if at[0] >= 0 && at[0] <= a.count {
+		from = start + (a.tracks[at[0]].at if at[0] < a.count else a.tracks[at[0] - 1].at + a.tracks[at[0] - 1].base if at[0] > 0 else 0)
+	}
+	if at[1] >= 0 && at[1] <= a.count {
+		to = start + (a.tracks[at[1] - 1].at + a.tracks[at[1] - 1].base if at[1] > 0 else a.tracks[0].at)
+	}
+	return
 }
 
 // Without text in it, a container stands on the bottom of its first item. https://www.w3.org/TR/css-grid-1/#grid-baselines

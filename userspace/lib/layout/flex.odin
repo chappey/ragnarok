@@ -198,7 +198,7 @@ flex_rows :: proc "contextless" (l: ^Layout, box: u32, room, inside: f32, backwa
 			// https://www.w3.org/TR/css-flexbox-1/#cross-alignment
 			space := tall - k.h - upright(k.margin)
 			offset := f32(0)
-			#partial switch align_of(l, box, item) {
+			#partial switch aligned(align_of(l, box, item), space) {
 			case .Center: offset = space / 2
 			case .End, .Flex_End, .Self_End: offset = space
 			case .Baseline:
@@ -244,6 +244,16 @@ flex_text :: proc "contextless" (l: ^Layout, box: u32, w: f32) {
 	l.float_count = f.floats
 }
 
+// What a word comes to: with `safe`, nothing goes beyond the start. https://www.w3.org/TR/css-align-3/#overflow-values
+@(private)
+aligned :: proc "contextless" (word: css.Word, spare: f32) -> css.Word {
+	#partial switch word {
+	case .Safe_Center: return .Center if spare >= 0 else .Start
+	case .Safe_End:    return .End if spare >= 0 else .Start
+	}
+	return word
+}
+
 @(private)
 align_of :: proc "contextless" (l: ^Layout, box, item: u32) -> css.Word {
 	k := &l.boxes[item]
@@ -261,7 +271,7 @@ align_of :: proc "contextless" (l: ^Layout, box, item: u32) -> css.Word {
 justify :: proc "contextless" (word: css.Word, spare: f32, count: int, backwards: bool) -> (start, between: f32) {
 	room := max(spare, 0)
 	n := f32(count)
-	#partial switch word {
+	#partial switch aligned(word, spare) {
 	case .Center: return spare / 2, 0
 	case .End, .Right: return 0 if backwards else spare, 0
 	case .Start, .Left: return spare if backwards else 0, 0
@@ -398,7 +408,7 @@ flex_column :: proc "contextless" (l: ^Layout, box: u32, room, inside: f32, is_k
 			if left || right {
 				offset = max(spare, 0) / 2 if left && right else max(spare, 0) if left else 0
 			} else {
-				#partial switch align {
+				#partial switch aligned(align, spare) {
 				case .Center: offset = spare / 2
 				case .End, .Flex_End, .Self_End: offset = spare
 				}

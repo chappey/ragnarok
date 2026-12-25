@@ -95,6 +95,9 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 		known, is_known = height_by(l, box, ratio, w), true
 		gives = height_gives(l, box)
 	}
+	if is_known && h < 0 {
+		known = height_limit(l, box, known, height_around)
+	}
 	if b.has_legend { // https://html.spec.whatwg.org/multipage/rendering.html#the-fieldset-and-legend-elements
 		legend := b.first
 		k := &l.boxes[legend]
@@ -270,7 +273,7 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		known, is_known = height_by(l, box, ratio, w), true
 		gives = height_gives(l, box)
 	}
-	inside := max(known - upright(b.pad), 0) if is_known else f32(-1)
+	inside := max(height_limit(l, box, known, height_around) - upright(b.pad), 0) if is_known else f32(-1)
 	children_lay(l, box, f, b.x + b.pad[.Left], w - across(b.pad), inside)
 	if gives && f.committed {
 		known = max(known, f.y + b.pad[.Bottom] - f.at)
@@ -406,6 +409,7 @@ float_place :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, y:
 // Its place is now where it would have stood; the rest has to wait until all others are done.
 @(private)
 wait :: proc "contextless" (l: ^Layout, box: u32) {
+	l.boxes[box].fixed = false
 	if l.waiting_count < len(l.waiting) && !l.boxes[box].waits { // a box can be laid out more than once
 		l.boxes[box].waits = true
 		l.waiting[l.waiting_count] = box
@@ -502,37 +506,126 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 		area.w = h.w - left - hs.length[.Border_Right_Width].px
 		area.h = h.h - top - hs.length[.Border_Bottom_Width].px
 	}
-	left, right, top, bottom := s.length[.Left], s.length[.Right], s.length[.Top], s.length[.Bottom]
+	parent := &l.boxes[b.parent]
+	static := Rect{px + b.x, py + b.y, 0, 0}
+	word := [2]css.Word{.Start, .Start} // how it stands in there
+	if parent.kind == .Grid || parent.kind == .Flex {
+		static = {px + parent.pad[.Left], py + parent.pad[.Top], parent.w - across(parent.pad), parent.h - upright(parent.pad)}
+		word = static_words(l, b.parent, box)
+	}
+	if b.fixed { // the holder is a grid: see areas_give
+		area = {area.x + b.flexed, area.y + b.base, b.w, b.h}
+		static = area if holder == b.parent else static
+	}
 	edges_make(l, box, area.w)
-	w, h := f32(-1), f32(-1)
-	if is_auto(s.length[.Width]) && !is_auto(left) && !is_auto(right) && b.kind != .Picture && b.kind != .Control {
-		w = width_limit(l, box, max(area.w - length(left, area.w) - length(right, area.w) - across(b.margin), 0), area.w)
+	own := [2]css.Word{s.word[.Justify_Self], s.word[.Align_Self]}
+	brings := b.kind == .Picture || b.kind == .Control
+	size := [2]f32{-1, -1}
+	insets := [2][2]css.Len{{s.length[.Left], s.length[.Right]}, {s.length[.Top], s.length[.Bottom]}}
+	stretches: [2]bool
+	for i in 0 ..< 2 {
+		first, last := css.Lengths.Margin_Left if i == 0 else .Margin_Top, css.Lengths.Margin_Right if i == 0 else .Margin_Bottom
+		held := !is_auto(insets[i][0]) && !is_auto(insets[i][1])
+		normal := own[i] == .Auto || own[i] == .Normal
+		stretches[i] = held && !brings && b.kind != .Table && (normal || own[i] == .Stretch && !is_auto(s.length[first]) && !is_auto(s.length[last]))
 	}
+	x0, x1 := area.x + length(insets[0][0], area.w), area.x + area.w - length(insets[0][1], area.w)
+	y0, y1 := area.y + length(insets[1][0], area.h), area.y + area.h - length(insets[1][1], area.h)
+	// https://www.w3.org/TR/css-position-3/#abspos-auto-size
 	ratio := ratio_of(l, box)
-	if _, ok := height_from(l, box, .Height, area.h); ok && ratio > 0 {
-		w = -1 // it follows from the height
-	}
-	if is_auto(s.length[.Height]) && !is_auto(top) && !is_auto(bottom) && b.kind != .Picture && b.kind != .Control {
-		if ratio == 0 || w < 0 && is_auto(s.length[.Width]) { // else it follows from the width
-			h = max(area.h - length(top, area.h) - length(bottom, area.h) - upright(b.margin), 0)
+	_, by_height := height_from(l, box, .Height, area.h)
+	by_height &&= ratio > 0 // the width follows from it
+	if is_auto(s.length[.Width]) && !brings && !by_height {
+		if stretches[0] {
+			size[0] = width_limit(l, box, max(x1 - x0 - across(b.margin), 0), area.w)
+		} else if s.length[.Width].kind == .Auto {
+			room := x1 - x0
+			if is_auto(insets[0][0]) && is_auto(insets[0][1]) { // from where it stands to the edge
+				#partial switch word[0] {
+				case .Center, .Safe_Center: room = 2 * min(static.x + static.w / 2 - area.x, area.x + area.w - static.x - static.w / 2)
+				case .End, .Safe_End: room = static.x + static.w - area.x
+				case:         room = area.x + area.w - static.x
+				}
+			}
+			if ratio == 0 || is_auto(s.length[.Height]) && !stretches[1] {
+				size[0] = shrink(l, box, max(room - across(b.margin), 0))
+				edges_make(l, box, area.w)
+				size[0] = width_limit(l, box, size[0], area.w)
+			}
 		}
 	}
-	lay_alone(l, box, area.w, w, h, area.h)
-	if !is_auto(left) {
-		b.x = area.x + length(left, area.w) + b.margin[.Left] - px
-		if !is_auto(right) && s.length[.Margin_Left].kind == .Auto && s.length[.Margin_Right].kind == .Auto {
-			b.x += max(area.w - length(left, area.w) - length(right, area.w) - b.w, 0) / 2
+	if is_auto(s.length[.Height]) && stretches[1] && (ratio == 0 || size[0] < 0 && is_auto(s.length[.Width])) {
+		size[1] = height_limit(l, box, max(y1 - y0 - upright(b.margin), 0), area.h)
+	}
+	lay_alone(l, box, area.w, size[0], size[1], area.h)
+	x := abs_place(insets[0], {x0, x1}, {static.x, static.x + static.w}, b.w, own[0], word[0], s.length[.Margin_Left], s.length[.Margin_Right], &b.margin[.Left], &b.margin[.Right])
+	y := abs_place(insets[1], {y0, y1}, {static.y, static.y + static.h}, b.h, own[1], word[1], s.length[.Margin_Top], s.length[.Margin_Bottom], &b.margin[.Top], &b.margin[.Bottom], true)
+	b.x, b.y = x - px, y - py
+}
+
+// Where the border box begins in one direction, between `room` or in the place that it would have had.
+// https://www.w3.org/TR/css-position-3/#abspos-margins https://www.w3.org/TR/css-position-3/#abspos-alignment
+@(private)
+abs_place :: proc "contextless" (inset: [2]css.Len, room, static: [2]f32, size: f32, own, word: css.Word, before, after: css.Len, margin, margin_after: ^f32, down := false) -> f32 {
+	left, right := !is_auto(inset[0]), !is_auto(inset[1])
+	if !left && !right {
+		spare := static[1] - static[0] - size - margin^ - margin_after^
+		to := aligned(word, spare)
+		return static[0] + margin^ + (spare / 2 if to == .Center else spare if to == .End else 0)
+	}
+	if !left {
+		return room[1] - margin_after^ - size
+	}
+	if !right {
+		return room[0] + margin^
+	}
+	spare := room[1] - room[0] - size - margin^ - margin_after^
+	switch {
+	case is_auto(before) && is_auto(after): margin^ = spare / 2 if spare > 0 || down else 0
+	case is_auto(before): margin^ = spare
+	case is_auto(after):
+	case:
+		#partial switch aligned(own, spare) {
+		case .Center: return room[0] + margin^ + max(spare, 0) / 2
+		case .End, .Flex_End, .Self_End, .Right: return room[0] + margin^ + max(spare, 0)
 		}
-	} else if !is_auto(right) {
-		b.x = area.x + area.w - length(right, area.w) - b.margin[.Right] - b.w - px
-	} else {
-		b.x += b.margin[.Left]
 	}
-	if !is_auto(top) {
-		b.y = area.y + length(top, area.h) + b.margin[.Top] - py
-	} else if !is_auto(bottom) {
-		b.y = area.y + area.h - length(bottom, area.h) - b.margin[.Bottom] - b.h - py
-	} else {
-		b.y += b.margin[.Top]
+	return room[0] + margin^
+}
+
+// How a positioned box would stand in a container if it was its only item: at the start, the middle or the end.
+// https://www.w3.org/TR/css-flexbox-1/#abspos-items https://www.w3.org/TR/css-grid-1/#abspos-items
+@(private)
+static_words :: proc "contextless" (l: ^Layout, parent, box: u32) -> (words: [2]css.Word) {
+	s := style(l, parent)
+	cross := align_of(l, parent, box)
+	main := justify_of(l, parent, box)
+	is_flex := l.boxes[parent].kind == .Flex
+	direction := s.word[.Flex_Direction]
+	backwards := is_flex && (direction == .Row_Reverse || direction == .Column_Reverse)
+	if is_flex {
+		main = s.word[.Justify_Content]
+		#partial switch main {
+		case .Space_Around, .Space_Evenly: main = .Center
+		case .Space_Between, .Stretch, .Normal: main = .Flex_Start
+		case .Left, .Right: main = .Start if main == .Left || direction == .Column || direction == .Column_Reverse else .End
+		}
+		if s.word[.Flex_Wrap] == .Wrap_Reverse {
+			cross = .Flex_End if cross == .Flex_Start || cross == .Normal || cross == .Stretch else .Flex_Start if cross == .Flex_End else cross
+		}
 	}
+	one :: proc "contextless" (word: css.Word, backwards: bool) -> css.Word {
+		#partial switch word {
+		case .Center, .Safe_Center, .Safe_End: return word
+		case .End, .Self_End, .Right: return .End
+		case .Flex_End:   return .Start if backwards else .End
+		case .Flex_Start: return .End if backwards else .Start
+		}
+		return .Start
+	}
+	words = {one(main, backwards), one(cross, false)}
+	if is_flex && (direction == .Column || direction == .Column_Reverse) {
+		words = {words[1], words[0]}
+	}
+	return
 }

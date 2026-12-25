@@ -694,12 +694,25 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 		#partial switch Words(at - P_WORDS) {
 		case .Justify_Content, .Align_Items, .Align_Self, .Align_Content, .Justify_Items, .Justify_Self:
 			switch text_of(c, pieces[0].name) {
-			case "safe", "unsafe", "first": pieces = pieces[1:]
+			case "safe":
+				pieces = pieces[1:]
+				#partial switch pieces[0].d.word {
+				case .Center: pieces[0].d.word = .Safe_Center
+				case .End, .Flex_End, .Self_End, .Right: pieces[0].d.word = .Safe_End
+				}
+			case "unsafe", "first": pieces = pieces[1:]
+			case "last": // as we do for one that stands alone: https://www.w3.org/TR/css-align-3/#baseline-values
+				if pieces[1].d.word == .Baseline {
+					pieces = pieces[1:]
+					pieces[0].d.word = .Self_End
+				}
 			}
 		}
 	}
-	first := &pieces[0]
-	d := first.d
+	if at >= P_WORDS && at < P_OTHERS && len(pieces) != 1 {
+		return false
+	}
+	d := pieces[0].d
 	switch {
 	case at < P_WORDS:
 		if len(pieces) != 1 {

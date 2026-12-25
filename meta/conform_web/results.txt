@@ -1,7 +1,7 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 7034
-fail 3093
+pass 7123
+fail 3004
 blank 28
 crash 0
 hang 0
@@ -12,9 +12,7 @@ fail abspos-containing-block-initial-004a.xht
 fail abspos-containing-block-initial-004b.xht
 fail abspos-containing-block-initial-004c.xht
 fail abspos-containing-block-initial-004d.xht
-fail abspos-containing-block-initial-009a.xht
 fail abspos-containing-block-initial-009b.xht
-fail abspos-containing-block-initial-009f.xht
 
 css/CSS2/backgrounds/
 fail background-043.xht
@@ -616,7 +614,6 @@ fail float-percentage-resolution-quirks-mode.html
 fail height-080.xht
 fail height-083.xht
 fail height-084.xht
-fail height-percentage-003.xht
 fail inline-block-replaced-height-004.xht
 fail inline-block-replaced-height-005.xht
 fail inline-block-replaced-height-006.xht
@@ -651,7 +648,6 @@ fail max-height-applies-to-005.xht
 fail max-height-applies-to-006.xht
 fail max-height-applies-to-013.xht
 fail max-height-applies-to-014.xht
-fail max-height-applies-to-017.html
 fail max-height-separates-margin-min-content.html
 fail max-height-separates-margin.html
 fail max-width-080.xht
@@ -683,24 +679,13 @@ fail width-084.xht
 fail width-applies-to-006.xht
 
 css/CSS2/positioning/
-fail absolute-non-replaced-height-003.xht
-fail absolute-non-replaced-height-004.xht
-fail absolute-non-replaced-height-013.html
-fail absolute-non-replaced-max-001.html
-fail absolute-non-replaced-max-height-003.xht
-fail absolute-non-replaced-max-height-004.xht
-fail absolute-non-replaced-max-height-011.xht
-fail absolute-non-replaced-min-001.html
 fail absolute-non-replaced-width-002.xht
 fail absolute-non-replaced-width-005.xht
-fail absolute-non-replaced-width-007.xht
-fail absolute-non-replaced-width-008.xht
 fail absolute-non-replaced-width-012.xht
 fail absolute-non-replaced-width-021.xht
 fail absolute-non-replaced-width-022.xht
 fail absolute-non-replaced-width-023.xht
 fail absolute-non-replaced-width-024.xht
-fail absolute-non-replaced-width-026.xht
 fail absolute-replaced-height-004.xht
 fail absolute-replaced-height-005.xht
 fail absolute-replaced-height-006.xht
@@ -716,7 +701,6 @@ fail absolute-replaced-height-027.xht
 fail absolute-replaced-height-032.xht
 fail absolute-replaced-height-033.xht
 fail absolute-replaced-height-034.xht
-fail absolute-replaced-height-036.xht
 fail absolute-replaced-width-002.xht
 fail absolute-replaced-width-003.xht
 fail absolute-replaced-width-004.xht
@@ -744,8 +728,6 @@ fail absolute-replaced-width-067.xht
 fail absolute-replaced-width-071.xht
 fail absolute-replaced-width-076.xht
 fail abspos-024.xht
-fail abspos-containing-block-005.xht
-fail abspos-containing-block-006.xht
 fail abspos-negative-margin-001.html
 fail bottom-091.xht
 fail bottom-092.xht
@@ -753,7 +735,6 @@ fail left-091.xht
 fail left-092.xht
 fail left-offset-003.xht
 fail left-offset-percentage-001.xht
-fail position-006.xht
 fail position-absolute-007.xht
 fail position-relative-010.xht
 fail position-relative-035.xht
@@ -1260,10 +1241,8 @@ fail escaped-url-001.xht
 fail escapes-001.xht
 fail escapes-007.xht
 fail escapes-013.xht
-fail escapes-015.xht
 fail ident-003.xht
 fail ident-008.xht
-fail ignored-rules-004.xht
 fail ignored-rules-006.xht
 fail import-000.xht
 fail import-001.xht
@@ -1572,12 +1551,8 @@ fail z-index-020.xht
 css/css-flexbox/abspos/
 fail flex-abspos-align-self-safe-outer-cb-001.tentative.html
 fail flex-abspos-align-self-safe-outer-cb-002.tentative.html
-fail flex-abspos-staticpos-fallback-justify-content-001.html
-fail flex-abspos-staticpos-margin-002.html
-fail flex-abspos-staticpos-margin-003.html
+fail flex-abspos-align-self-safe-outer-cb-003.tentative.html
 blank flexbox_inline-abspos.html
-fail position-absolute-containing-block-001.html
-fail position-absolute-containing-block-002.html
 
 css/css-flexbox/
 fail align-baseline.html
@@ -1699,7 +1674,6 @@ fail flex-item-max-height-min-content.html
 fail flex-item-min-height-min-content.html
 fail flex-item-min-width-min-content-max-width.html
 fail flex-item-percentage-in-nested-flex-bsize-001.html
-fail flex-item-percentage-in-nested-flex-bsize-002.html
 fail flex-item-transferred-sizes-padding-border-sizing.html
 fail flex-item-transferred-sizes-padding-content-sizing.html
 
@@ -1829,7 +1803,6 @@ fail flexbox-overflow-vert-005.html
 fail flexbox-paint-ordering-003.html
 fail flexbox-root-node-001a.html
 fail flexbox-root-node-001b.html
-fail flexbox-safe-overflow-position-001.html
 fail flexbox-safe-overflow-position-003.html
 fail flexbox-safe-overflow-position-006.html
 fail flexbox-single-line-clamp-1.html
@@ -1865,7 +1838,6 @@ fail flexbox_align-content-stretch-2.html
 fail flexbox_align-content-stretch.html
 fail flexbox_align-items-stretch-3.html
 blank flexbox_block.html
-fail flexbox_display.html
 fail flexbox_flex-formatting-interop.html
 fail flexbox_flow-column-reverse-wrap-reverse.html
 fail flexbox_flow-column-reverse-wrap.html
@@ -1950,7 +1922,6 @@ fail percentage-heights-023.html
 fail percentage-heights-024.html
 fail percentage-max-height-002.html
 fail percentage-max-height-003.html
-fail percentage-max-height-005.html
 fail percentage-size-quirks-003.html
 fail percentage-size-subitems-001.html
 fail position-relative-percentage-top-002.html
@@ -1991,28 +1962,8 @@ fail descendant-static-position-001.html
 fail descendant-static-position-002.html
 fail descendant-static-position-003.html
 fail descendant-static-position-004.html
-fail grid-abspos-staticpos-align-items-center-large-border-padding.html
-fail grid-abspos-staticpos-align-items-center.html
-fail grid-abspos-staticpos-align-items-end-large-border-padding.html
-fail grid-abspos-staticpos-align-items-end.html
-fail grid-abspos-staticpos-align-items-flex-end-large-border-padding.html
-fail grid-abspos-staticpos-align-items-flex-end.html
-fail grid-abspos-staticpos-align-items-self-end-large-border-padding.html
-fail grid-abspos-staticpos-align-items-self-end.html
-fail grid-abspos-staticpos-align-self-001.html
-fail grid-abspos-staticpos-align-self-002.html
-fail grid-abspos-staticpos-align-self-center-large-border-padding.html
-fail grid-abspos-staticpos-align-self-center.html
-fail grid-abspos-staticpos-align-self-end-large-border-padding.html
-fail grid-abspos-staticpos-align-self-end.html
-fail grid-abspos-staticpos-align-self-flex-end-large-border-padding.html
-fail grid-abspos-staticpos-align-self-flex-end.html
 fail grid-abspos-staticpos-align-self-img-001.html
 fail grid-abspos-staticpos-align-self-img-002.html
-fail grid-abspos-staticpos-align-self-img-last-baseline-001.html
-fail grid-abspos-staticpos-align-self-img-last-baseline-002.html
-fail grid-abspos-staticpos-align-self-last-baseline-001.html
-fail grid-abspos-staticpos-align-self-last-baseline-002.html
 fail grid-abspos-staticpos-align-self-rtl-001.html
 fail grid-abspos-staticpos-align-self-rtl-002.html
 fail grid-abspos-staticpos-align-self-rtl-003.html
@@ -2021,30 +1972,25 @@ fail grid-abspos-staticpos-align-self-rtl-last-baseline-001.html
 fail grid-abspos-staticpos-align-self-rtl-last-baseline-002.html
 fail grid-abspos-staticpos-align-self-rtl-last-baseline-003.html
 fail grid-abspos-staticpos-align-self-rtl-last-baseline-004.html
+fail grid-abspos-staticpos-align-self-safe-001.html
 fail grid-abspos-staticpos-align-self-safe-outer-cb-001.tentative.html
 fail grid-abspos-staticpos-align-self-safe-outer-cb-003.tentative.html
-fail grid-abspos-staticpos-align-self-self-end-large-border-padding.html
-fail grid-abspos-staticpos-align-self-self-end.html
 fail grid-abspos-staticpos-align-self-vertWM-001.html
 fail grid-abspos-staticpos-align-self-vertWM-002.html
 fail grid-abspos-staticpos-align-self-vertWM-003.html
 fail grid-abspos-staticpos-align-self-vertWM-004.html
 fail grid-abspos-staticpos-align-self-vertWM-last-baseline-001.html
 fail grid-abspos-staticpos-align-self-vertWM-last-baseline-002.html
-fail grid-abspos-staticpos-justify-self-001.html
-fail grid-abspos-staticpos-justify-self-002.html
-fail grid-abspos-staticpos-justify-self-img-001.html
-fail grid-abspos-staticpos-justify-self-img-002.html
-fail grid-abspos-staticpos-justify-self-img-last-baseline-001.html
-fail grid-abspos-staticpos-justify-self-img-last-baseline-002.html
-fail grid-abspos-staticpos-justify-self-last-baseline-001.html
-fail grid-abspos-staticpos-justify-self-last-baseline-002.html
+fail grid-abspos-staticpos-align-self-vertWM-last-baseline-003.html
+fail grid-abspos-staticpos-align-self-vertWM-last-baseline-004.html
 fail grid-abspos-staticpos-justify-self-rtl-001.html
 fail grid-abspos-staticpos-justify-self-rtl-002.html
 fail grid-abspos-staticpos-justify-self-rtl-003.html
 fail grid-abspos-staticpos-justify-self-rtl-004.html
 fail grid-abspos-staticpos-justify-self-rtl-last-baseline-001.html
 fail grid-abspos-staticpos-justify-self-rtl-last-baseline-002.html
+fail grid-abspos-staticpos-justify-self-rtl-last-baseline-003.html
+fail grid-abspos-staticpos-justify-self-rtl-last-baseline-004.html
 fail grid-abspos-staticpos-justify-self-vertWM-001.html
 fail grid-abspos-staticpos-justify-self-vertWM-002.html
 fail grid-abspos-staticpos-justify-self-vertWM-003.html
@@ -2053,56 +1999,10 @@ fail grid-abspos-staticpos-justify-self-vertWM-last-baseline-001.html
 fail grid-abspos-staticpos-justify-self-vertWM-last-baseline-002.html
 fail grid-abspos-staticpos-justify-self-vertWM-last-baseline-003.html
 fail grid-abspos-staticpos-justify-self-vertWM-last-baseline-004.html
-fail grid-paint-positioned-children-001.html
 fail grid-positioned-children-writing-modes-001.html
-fail grid-positioned-items-background-001.html
 fail grid-positioned-items-background-rtl-001.html
-fail orthogonal-positioned-grid-items-001.html
-fail orthogonal-positioned-grid-items-002.html
-fail orthogonal-positioned-grid-items-003.html
-fail orthogonal-positioned-grid-items-004.html
-fail orthogonal-positioned-grid-items-005.html
-fail orthogonal-positioned-grid-items-006.html
-fail orthogonal-positioned-grid-items-007.html
-fail orthogonal-positioned-grid-items-008.html
-fail orthogonal-positioned-grid-items-009.html
-fail orthogonal-positioned-grid-items-010.html
-fail orthogonal-positioned-grid-items-011.html
-fail orthogonal-positioned-grid-items-012.html
-fail orthogonal-positioned-grid-items-013.html
-fail orthogonal-positioned-grid-items-014.html
-fail orthogonal-positioned-grid-items-015.html
-fail orthogonal-positioned-grid-items-016.html
-fail orthogonal-positioned-grid-items-017.html
-fail positioned-grid-descendant-containing-block-009.html
-fail positioned-grid-descendant-containing-block-010.html
-fail positioned-grid-descendant-containing-block-013.html
-fail positioned-grid-descendant-containing-block-014.html
-fail positioned-grid-descendant-containing-block-015.html
 fail positioned-grid-descendants-017.html
-fail positioned-grid-items-001.html
-fail positioned-grid-items-002.html
-fail positioned-grid-items-003.html
-fail positioned-grid-items-004.html
-fail positioned-grid-items-005.html
-fail positioned-grid-items-006.html
-fail positioned-grid-items-007.html
-fail positioned-grid-items-008.html
-fail positioned-grid-items-009.html
-fail positioned-grid-items-010.html
-fail positioned-grid-items-011.html
-fail positioned-grid-items-012.html
-fail positioned-grid-items-013.html
-fail positioned-grid-items-014.html
-fail positioned-grid-items-015.html
-fail positioned-grid-items-016.html
-fail positioned-grid-items-017.html
-fail positioned-grid-items-022.html
 fail positioned-grid-items-023.html
-fail positioned-grid-items-025.html
-fail positioned-grid-items-negative-indices-001.html
-fail positioned-grid-items-negative-indices-003.html
-fail positioned-grid-items-sizing-001.html
 
 css/css-grid/alignment/
 fail grid-align-baseline-005.html
@@ -2120,8 +2020,6 @@ fail grid-gutters-016.html
 fail grid-item-no-aspect-ratio-stretch-1.html
 fail grid-item-self-baseline-001.html
 fail grid-justify-baseline-001.html
-fail grid-self-alignment-baseline-with-grid-003.html
-fail grid-self-alignment-baseline-with-grid-004.html
 fail grid-self-alignment-stretch-input-range.html
 fail replaced-alignment-with-aspect-ratio-001.html
 fail replaced-alignment-with-aspect-ratio-002.html
@@ -2184,9 +2082,7 @@ fail grid-child-percent-basis-resize-1.html
 css/css-grid/grid-definition/
 fail fr-unit-with-percentage.html
 fail fr-unit.html
-fail grid-auto-fit-collapsed-out-of-flow-001.html
 fail grid-auto-fit-collapsed-out-of-flow-002.html
-fail grid-auto-fit-collapsed-out-of-flow-003.html
 fail grid-auto-fit-intrinsic-collapsed-001.html
 fail grid-auto-fit-with-calc.html
 fail grid-auto-repeat-aspect-ratio-001.html
@@ -2260,6 +2156,7 @@ fail column-grid-lanes-oof-track-reverse-001.tentative.html
 fail column-grid-lanes-oof-track-reverse-002.tentative.html
 fail column-grid-lanes-oof-track-reverse-003.tentative.html
 fail column-grid-lanes-oof-track-reverse-rtl-001.tentative.html
+fail column-grid-lanes-out-of-flow-001.html
 fail column-grid-lanes-out-of-flow-002.html
 fail column-grid-lanes-out-of-flow-003.html
 fail grid-lanes-stretch-oof-container-query.html
@@ -2274,6 +2171,7 @@ fail row-grid-lanes-oof-track-reverse-001.tentative.html
 fail row-grid-lanes-oof-track-reverse-002.tentative.html
 fail row-grid-lanes-oof-track-reverse-003.tentative.html
 fail row-grid-lanes-oof-track-reverse-rtl-001.tentative.html
+fail row-grid-lanes-out-of-flow-001.html
 fail row-grid-lanes-out-of-flow-002.html
 fail row-grid-lanes-out-of-flow-003.html
 
@@ -2327,6 +2225,10 @@ fail column-fill-reverse-justify-items-indefinite-size-002.tentative.html
 fail column-fill-reverse-justify-self-001.tentative.html
 fail column-fill-reverse-justify-self-indefinite-size-001.tentative.html
 fail column-fill-reverse-stacking-alignment-indefinite-size-001.tentative.html
+fail column-grid-lanes-alignment-positioned-items-001.html
+fail column-grid-lanes-alignment-positioned-items-002.html
+fail column-grid-lanes-alignment-positioned-items-003.html
+fail column-grid-lanes-alignment-positioned-items-004.html
 fail column-grid-lanes-justify-self-001.html
 fail column-grid-lanes-justify-self-002.html
 fail column-grid-lanes-justify-self-003.html
@@ -2375,6 +2277,10 @@ fail row-fill-reverse-justify-content-safe-001.tentative.html
 fail row-grid-lanes-align-self-001.html
 fail row-grid-lanes-align-self-002.html
 fail row-grid-lanes-align-self-003.html
+fail row-grid-lanes-alignment-positioned-items-001.html
+fail row-grid-lanes-alignment-positioned-items-002.html
+fail row-grid-lanes-alignment-positioned-items-003.html
+fail row-grid-lanes-alignment-positioned-items-004.html
 fail row-justify-items-001.html
 fail row-justify-items-002.html
 fail row-justify-items-003.html
@@ -2815,6 +2721,7 @@ css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/baseline/
 fail column-grid-lanes-container-baseline-subgrid-001.html
 fail column-grid-lanes-item-baseline-nested-subgrid-001.html
 fail column-grid-lanes-item-baseline-nested-subgrid-002.html
+fail column-grid-lanes-item-baseline-subgrid-002.html
 fail column-grid-lanes-item-baseline-subgrid-006.html
 fail row-grid-lanes-container-baseline-subgrid-001.html
 fail row-grid-lanes-item-baseline-nested-subgrid-001.html
@@ -2885,6 +2792,7 @@ blank column-line-names-002.html
 blank column-line-names-003.html
 fail column-line-names-006.html
 fail column-line-names-007.html
+fail column-line-names-008.html
 fail column-line-names-009.html
 fail column-line-names-010.html
 fail column-line-names-011.html
@@ -2895,6 +2803,7 @@ blank column-line-names-018.html
 fail row-line-names-002.html
 blank row-line-names-003.html
 fail row-line-names-007.html
+fail row-line-names-008.html
 fail row-line-names-013.html
 fail row-line-names-014.html
 fail row-line-names-016.html
@@ -3244,6 +3153,8 @@ fail item-percentage-height-001.html
 blank line-names-002.html
 blank line-names-003.html
 fail line-names-006.html
+fail line-names-007.html
+fail line-names-008.html
 fail line-names-009.html
 fail line-names-010.html
 fail line-names-011.html
