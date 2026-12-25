@@ -46,6 +46,7 @@ Focus :: enum u8 {
 }
 
 g_ui: ui.Context
+g_chosen: app.Folder // the last file that the user has chosen, or nothing
 g_name: string // of the file
 g_path: [ipc.PATH_BYTES_MOST]u8 // in what we were given
 g_path_count: int
@@ -91,7 +92,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	g_found.unit = -1
 	state_find()
 	if given_count() == 0 {
-		wrong_set("Start it with a file: read <file>")
+		wrong_set("Press O to choose a file")
 	} else {
 		note_set("")
 		wrong_set("Loading")
@@ -184,6 +185,44 @@ leave :: proc "contextless" () -> ! {
 	ipc.exit()
 }
 
+// The file to read, or its folder: what the user has chosen since comes before what we were started with.
+given :: proc "contextless" () -> ^app.Folder {
+	return &g_chosen if g_chosen.channel != nil else &app.g_folders[0]
+}
+
+// Gives back what the user has chosen, once nothing of it is on show.
+chosen_drop :: proc "contextless" () {
+	if g_chosen.channel != nil {
+		ipc.files_leave(&g_chosen.files)
+	}
+}
+
+// What the user has chosen takes the place of the document. The folder stays.
+@(private = "file")
+chosen_open :: proc "contextless" () {
+	file, ok := app.chosen_take()
+	if !ok {
+		return
+	}
+	state_end()
+	document_drop(document())
+	chosen_drop()
+	g_chosen = file
+	g_name = name_of(string(g_chosen.root[:g_chosen.root_count]))
+	file_open("")
+}
+
+// Shows where the file is.
+@(private = "file")
+place_show :: proc "contextless" () {
+	if g_chosen.channel == nil {
+		app.place_show(&app.g_folders[0].files, string(g_path[:g_path_count]))
+		return
+	}
+	buffer: [ipc.PATH_BYTES_MOST + 24]u8
+	ipc.lead(.Place, app.folder_path(&g_chosen, buffer[:]))
+}
+
 // Opens what we were given: a file, or the list of a folder.
 @(private = "file")
 begin :: proc "contextless" () {
@@ -222,7 +261,7 @@ file_open :: proc "contextless" (path: string) {
 	tiles_forget()
 	g_failed, g_outline_open, g_overview, g_focus = false, false, false, .Text
 	g_awaits, g_message, g_hover = .Nothing, "", {} // all of the last document
-	files := &app.g_folders[0].files
+	files := &given().files
 	g_seen = ipc.fs_watch(files)
 	g_reload_us = 0
 	d := document()
@@ -254,7 +293,7 @@ reload_look :: proc "contextless" (now: u64) -> (shows: bool) {
 		}
 		return false
 	}
-	files := &app.g_folders[0].files
+	files := &given().files
 	if ipc.fs_changed(files, &g_seen) {
 		g_reload_us, g_tries = now + SETTLE_US, 0
 	}
@@ -273,7 +312,7 @@ reload :: proc "contextless" (wished: bool) -> bool {
 	}
 	new := &g_documents[1 - g_shown]
 	text := g_wrong
-	ok := document_load(new, &app.g_folders[0].files, string(g_path[:g_path_count]), g_name)
+	ok := document_load(new, &given().files, string(g_path[:g_path_count]), g_name)
 	if !ok || new.is_cut && !old.is_cut {
 		document_drop(new)
 		g_wrong = text
@@ -413,10 +452,14 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> (due: bool
 			state_end()
 			document_drop(document())
 			places_forget()
+			chosen_drop()
 			app.dropped_take(keep_last = g_has_state)
 			g_name, g_picks, g_reload_us = "", false, 0
 			begin()
 		}
+		return true
+	case .Chosen:
+		chosen_open()
 		return true
 	}
 	due = ui.event(&g_ui, event)
@@ -479,8 +522,10 @@ mouse_take :: proc "contextless" (button: u8, down: bool, at: [2]int) {
 			#partial switch target.kind {
 			case .Page: jump(target_place(target))
 			case .Uri:
-				g_link_count = copy(g_link[:], uri)
-				g_message = string(g_link[:g_link_count])
+				if !app.address_open(uri) { // or else the user is asked
+					g_link_count = copy(g_link[:], uri)
+					g_message = string(g_link[:g_link_count])
+				}
 			case:       g_message = "That link leads out of the file"
 			}
 		}
@@ -523,9 +568,13 @@ key_take :: proc "contextless" (key: keys.Key) {
 	}
 	if document().form == .None {
 		switch key {
-		case 'q', keys.ESCAPE: quit()
-		case 'r':              reload(true)
-		case 'o':              picker_show()
+		case 'q', keys.ESCAPE:        quit()
+		case 'o':                     picker_show()
+		case 'O', keys.CONTROL | 'o': file_ask()
+		case 'r':
+			if g_name != "" {
+				reload(true)
+			}
 		}
 		return
 	}
@@ -577,6 +626,8 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case 'i':                                        g_dark = !g_dark
 	case 'r':                                        reload(true)
 	case 'o':                                        picker_show()
+	case 'O', keys.CONTROL | 'o':                    file_ask()
+	case 'F':                                        place_show()
 	case 'n':                                        search(true, place_aim())
 	case 'N':                                        search(false, place_aim())
 	case keys.TAB:                                   outline_toggle()

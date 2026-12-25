@@ -45,7 +45,7 @@ Security is a set of concrete boundaries and trade-offs, not a perfection claim.
 | `inspect` | What the user chooses for it (3.32), without the clipboard (from `files`: that single file (read/write) as well) |
 | `view` | `pictures/` on one volume + clipboard, and what the user chooses for it (3.32) (from `files`: that single file and the folder it is in, writable if the volume is, as copies are saved there) |
 | `browse` | network + `downloads/`, `bookmarks.ini`, `cookies.ini`, `history.ini` and `settings.ini` on one volume + clipboard + starting programs (from a terminal: network + that single file, read-only; from `files`: only the file) |
-| `read` | `documents/` and `read_state.ini` on one volume + clipboard (from `files`: that single file, read-only, and `read_state.ini`) |
+| `read` | `documents/` and `read_state.ini` on one volume + clipboard, and what the user chooses for it, read-only (3.32) (from `files`: that single file, read-only, and `read_state.ini`) |
 | `read` (from the tour) | One sample document, read-only + clipboard |
 | `guide` | `settings.ini` on one volume (3.27) |
 | `doom` | The WAD + one save folder + audio (from launcher: `/doom` on one volume; from `files`: the WAD's folder) |

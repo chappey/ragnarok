@@ -1,0 +1,50 @@
+# A document from elsewhere is read by the user's choice, and the list of the folder is still there.
+run mkdir 1:/documents
+run cp 1:/samples/welcome.md 1:/documents/near.md
+run mkdir 1:/far
+run cp 1:/samples/welcome.md 1:/far/elsewhere.md
+key super+r
+wait window launcher
+wait still
+type read
+wait still
+key enter
+wait window read
+wait gone launcher
+wait still
+shows near.md
+key shift+o
+wait window files
+wait still
+key escape
+wait gone files
+wait still
+shows near.md
+key control+o
+wait window files
+wait still
+key control+l
+wait still
+key control+u
+type 1:/far
+key enter
+wait still
+key end
+key enter
+wait gone files
+wait still
+shows elsewhere.md
+key shift+f
+wait window files
+wait still
+shows 1:/far
+key super+c
+wait gone files
+key o
+wait still
+shows near.md
+key enter
+wait still
+shows [1/
+key super+c
+wait ended read

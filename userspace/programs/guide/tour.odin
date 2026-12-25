@@ -88,7 +88,7 @@ g_tips := [?]Tips {
 		3 = {"m, '", "set a mark, or go to it, with a letter"},
 		4 = {"i", "dark pages, or light ones"},
 		5 = {"/", "find, then n and N"},
-		6 = {"r", "read it again. It also follows changes"},
+		6 = {"o, O", "another file, here or from elsewhere"},
 	}},
 	{"edit", {
 		0 = {"i, Escape", "type (INS), and back (NOR)"},

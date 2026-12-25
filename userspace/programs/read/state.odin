@@ -72,7 +72,7 @@ state_file :: proc "contextless" () -> ^app.Folder {
 // The whole path of the document, such as 1:/documents/a.pdf. Empty if it is too long, or that file itself.
 @(private = "file")
 document_path :: proc "contextless" (into: []u8) -> string {
-	folder := &app.g_folders[0]
+	folder := given()
 	path := app.folder_path(folder, into)
 	below := string(g_path[:g_path_count])
 	if below != "" {

@@ -8,7 +8,10 @@ import "lib:keys"
 import "lib:theme"
 import "lib:ui"
 
-// The files of the folder that the launcher gives, to choose one from.
+// The files of the folder that the launcher gives, to choose one from, and those that are elsewhere.
+
+@(private = "file")
+ENDINGS :: ".pdf .md .markdown .txt .epub .docx .docm .xlsx .xlsm .log .ini"
 
 PICKS_MOST   :: 1024 // our choice
 ENTRIES_MOST :: 4096 // our choice: looked at, as a damaged folder may have no end
@@ -17,18 +20,38 @@ g_picks: bool // we were given a folder
 g_picker: ui.List
 g_pick: [PICKS_MOST]ui.Field
 
+file_ask :: proc "contextless" () {
+	app.choose_open(ENDINGS)
+}
+
+@(private = "file")
+is_known :: proc "contextless" (name: string) -> bool {
+	endings := ENDINGS
+	first := 0
+	for i in 0 ..= len(endings) {
+		if i == len(endings) || endings[i] == ' ' {
+			if fmt.ends_fold(name, endings[first:i]) {
+				return true
+			}
+			first = i + 1
+		}
+	}
+	return false
+}
+
 is_picking :: proc "contextless" () -> bool {
 	return g_picks && g_name == ""
 }
 
 picker_show :: proc "contextless" () {
 	if !g_picks {
-		g_message = "There is only this one file"
+		g_message = "There is no folder here. O opens another file"
 		return
 	}
 	state_end()
 	document_drop(document())
 	tiles_drop()
+	chosen_drop()
 	g_overview, g_awaits = false, .Nothing
 	g_name = ""
 	ipc.window_title("read")
@@ -48,11 +71,7 @@ picker_read :: proc "contextless" () {
 		}
 		c := files.channel
 		name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
-		is_known := false
-		for ending in ([11]string{".pdf", ".md", ".markdown", ".txt", ".epub", ".docx", ".docm", ".xlsx", ".xlsm", ".log", ".ini"}) {
-			is_known ||= fmt.ends_fold(name, ending)
-		}
-		if c.is_directory || !is_known || len(name) > ui.FIELD_BYTES {
+		if c.is_directory || !is_known(name) || len(name) > ui.FIELD_BYTES {
 			continue
 		}
 		at := g_picker.count
@@ -77,15 +96,16 @@ picker_key :: proc "contextless" (key: keys.Key) {
 		return
 	}
 	switch key {
-	case '\n', 'l':        picker_open()
-	case 'q', keys.ESCAPE: ipc.exit()
+	case '\n', 'l':               picker_open()
+	case 'O', keys.CONTROL | 'o': file_ask()
+	case 'q', keys.ESCAPE:        ipc.exit()
 	}
 }
 
 // True if one was clicked.
 picker_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> bool {
 	area := r
-	ui.label(c, ui.status_bar(c, &area), "Enter read it  q quit" if g_picker.count > 0 else "q quit", theme.MUTED_HI)
+	ui.label(c, ui.status_bar(c, &area), "Enter read it  O open from elsewhere  q quit" if g_picker.count > 0 else "O open from elsewhere  q quit", theme.MUTED_HI)
 	inside := ui.panel(c, area)
 	if g_picker.count == 0 {
 		ui.label(c, ui.line_take(c, &inside), "Put PDF, Markdown, text, EPUB, .docx, and .xlsx files into the folder documents", theme.MUTED_HI)
