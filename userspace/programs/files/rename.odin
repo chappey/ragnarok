@@ -27,7 +27,7 @@ RULE_HINTS := [Rule_Part]string {
 	.Number  = "such as -001, and it counts up",
 }
 
-g_plan: ^Rename_Plan // 2.4 MiB, from the first time that it is needed
+g_plan: ^Rename_Plan // 6.5 MiB, from the first time that it is needed
 g_rule: Rule
 g_rule_part: Rule_Part // that is typed
 g_rule_list: ui.List // of what would become of them

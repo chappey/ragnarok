@@ -17,7 +17,7 @@ import "lib:ui"
 
 ENTRIES_MOST :: 100 // our choice: in the history of each mode. The oldest one goes first
 WHOLE_MOST   :: f64(1 << 53) // up to here an f64 has every whole number
-#assert(calc.TEXT_MOST == ui.FIELD_BYTES)
+#assert(calc.TEXT_MOST <= ui.FIELD_BYTES)
 
 Entry :: struct {
 	text:         [calc.TEXT_MOST]u8,

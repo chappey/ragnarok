@@ -229,7 +229,7 @@ name_find :: proc "contextless" (name: string, plain: bool) {
 			break
 		}
 	}
-	base = base[:min(len(base), ui.FIELD_BYTES - 12)]
+	base = ipc.name_cut(base, ipc.NAME_UNITS_MOST - 12)
 	for number in (0 if plain else 1) ..= NUMBER_MOST {
 		field: ui.Field
 		if number == 0 {

@@ -8,7 +8,7 @@ import "lib:math"
 // nests are bounded, and what has no result is an Error with its place. With cells it is a formula of a spreadsheet, of
 // which cells.odin has the rest. Services 43
 
-TEXT_MOST  :: 255 // characters, as many as ui.Field takes
+TEXT_MOST  :: 255 // characters, our choice
 DEPTH_MOST :: 64 // our choice: parentheses, signs and powers inside of each other
 
 Mode :: enum u8 {

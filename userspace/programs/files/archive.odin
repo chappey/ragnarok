@@ -93,8 +93,8 @@ unpack_ask :: proc "contextless" () {
 		name = "unpacked"
 	}
 	for number in 1 ..= FOLDERS_TRIED {
-		text: [ipc.NAME_BYTES_MOST + 8]u8
-		g_unpack_name = name_of(name if number == 1 else fmt.bprintf(text[:], "%s-%i", name, number))
+		text: [ipc.NAME_BYTES_MOST]u8
+		g_unpack_name = name_of(name if number == 1 else fmt.bprintf(text[:], "%s-%i", ipc.name_cut(name, ipc.NAME_UNITS_MOST - 8), number))
 		path, ok := path_join(ui.field_text(&g_unpack_name))
 		if !ok {
 			return

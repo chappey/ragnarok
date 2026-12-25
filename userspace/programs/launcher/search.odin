@@ -161,11 +161,9 @@ notes_read :: proc "contextless" () {
 		g_notes.count += 1
 	}
 	end := ipc.now_us() + NOTES_US
-	path: ui.Phrase
+	path: [len("notes/") + ipc.NAME_BYTES_MOST]u8
 	for &note in g_notes.hits[:g_notes.count] {
-		path.count = 0
-		ui.phrase_add(&path, "notes/", note.name)
-		if path.count < len("notes/") + len(note.name) || ipc.fs_call(files, .Open, ui.phrase_text(&path)) != .None {
+		if ipc.fs_call(files, .Open, fmt.bprintf(path[:], "notes/%s", note.name)) != .None {
 			continue
 		}
 		size := files.channel.size

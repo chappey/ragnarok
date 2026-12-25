@@ -17,6 +17,7 @@ part of its clusters.
 CHECK_BYTES :: 32 * 1024 * 1024 // our choice, and only as much as the volume needs: the bits for 1 TiB in clusters of 4 KiB
 CHECK_BYTES_LEAST :: 64 * 1024 // our choice
 CHECK_DEEP  :: 64 // our choice: folders in each other
+CHECK_PATH  :: 16 * 1024 // our choice: of their names, which may be more than we can open
 CHECK_PART  :: ipc.FILE_BYTES / 2 // the bitmap is read to the first half of what a file is read into, the table to the second
 CHECK_MOVES :: 32 // our choice: reads in one step
 CHECK_STEP  :: 1 << 18 // our choice: clusters in one step
@@ -73,7 +74,7 @@ g_check: struct {
 	dirs:    [CHECK_DEEP]Check_Dir,
 	level:   int,
 	folders: u32, // entered in this walk: more than there are clusters cannot be
-	path:    [ipc.PATH_BYTES_MOST]u8,
+	path:    [CHECK_PATH]u8,
 	entries: int, // of the set in g_set, which nobody else uses without writing
 	entry:   int, // the next of them to look at
 	enters:  bool, // the set is of a folder, to go into
@@ -322,7 +323,7 @@ damage_add :: proc "contextless" (kind: ipc.Fs_Place_Kind) {
 @(private="file")
 place_name :: proc "contextless" (p: ^ipc.Fs_Place, which: int) {
 	k := &g_check
-	path: [ipc.PATH_BYTES_MOST + ipc.NAME_BYTES_MOST]u8
+	@(static) path: [CHECK_PATH + ipc.NAME_BYTES_MOST]u8
 	count := copy(path[:], k.path[:k.dirs[k.level].path_count])
 	if k.entries > 0 && p.kind != .Entry {
 		if g_set[0] == TYPE_FILE {

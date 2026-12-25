@@ -3,6 +3,7 @@ package compare
 import "lib:app"
 import "lib:draw"
 import "lib:fmt"
+import "lib:ipc"
 import "lib:keys"
 import "lib:theme"
 import "lib:ui"
@@ -241,7 +242,7 @@ entry_draw :: proc "contextless" (r: draw.Rect, e: ^Entry, picked: bool) {
 			ui.number(c, draw.split_right(&pane, ui.columns(c, 12)), e.sizes[side], theme.MUTED_HI)
 		}
 		if e.is_folder {
-			name: [256]u8
+			name: [ipc.NAME_BYTES_MOST + 1]u8
 			ui.label(c, pane, fmt.bprintf(name[:], "%s/", entry_name(e)), text)
 		} else {
 			ui.label(c, pane, entry_name(e), text)

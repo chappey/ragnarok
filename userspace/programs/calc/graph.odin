@@ -84,6 +84,10 @@ part_add :: proc "contextless" (f: ^Function, text: string, at: int) -> bool {
 function_set :: proc "contextless" (f: ^Function, typed: string) {
 	f.version += 1
 	f.count, f.error, f.error_at = 0, .None, 0
+	if len(typed) > calc.TEXT_MOST {
+		f.error, f.error_at = .Too_Long, calc.TEXT_MOST
+		return
+	}
 	start := 0
 	for i in 0 ..< len(typed) {
 		if typed[i] == '=' {

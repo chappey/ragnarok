@@ -13,7 +13,7 @@ import "lib:keys"
 import "lib:theme"
 
 SPOTS_MOST  :: 64 // our choice: parts that look different with the pointer on them
-FIELD_BYTES :: 255 // as long as the name of a file
+FIELD_BYTES :: 765 // as long as the name of a file
 
 Context :: struct {
 	surface:            draw.Surface, // with the clip of now

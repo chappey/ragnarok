@@ -26,7 +26,7 @@ State :: enum u8 {
 
 Entry :: struct {
 	name_at:                   u32,
-	name_count:                u8,
+	name_count:                u16,
 	depth:                     u8,
 	is_folder, is_open:        bool,
 	has:                       [2]bool, // the sides that have it
@@ -45,7 +45,7 @@ g_opened: u32 // the entry whose texts are on show
 @(private="file")
 Found :: struct {
 	name_at:    u32,
-	name_count: u8,
+	name_count: u16,
 	side:       u8,
 	is_folder:  bool,
 	size:       u64,
@@ -303,7 +303,7 @@ found_take :: proc "contextless" (c: ^ipc.Fs_Channel) -> bool {
 	}
 	found := Found {
 		name_at    = u32(g_names_count),
-		name_count = u8(len(name)),
+		name_count = u16(len(name)),
 		side       = u8(g_step.side),
 		is_folder  = bool(c.is_directory),
 		size       = c.size,

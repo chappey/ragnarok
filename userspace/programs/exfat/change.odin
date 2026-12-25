@@ -41,6 +41,9 @@ rename :: proc "contextless" (path, name: string) -> ipc.Fs_Error {
 	}
 	count := copy(target[:], path[:above])
 	count += copy(target[count:], name)
+	if count > ipc.PATH_BYTES_MOST { // nobody could say its path to give it another one
+		return .Refused
+	}
 	if draft_within(path) || draft_there(string(target[:count])) {
 		return .Busy
 	}

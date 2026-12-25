@@ -11,7 +11,8 @@ service keeps what the client has open. Services 3
 */
 
 PATH_BYTES_MOST :: 1024 // our choice
-NAME_BYTES_MOST :: 255 // UTF-8; a longer name is cut at a whole character when listed
+NAME_UNITS_MOST :: 255 // of UTF-16, on FAT32 and exFAT
+NAME_BYTES_MOST :: 3 * NAME_UNITS_MOST // of UTF-8: what takes four bytes there is two units
 FILE_BYTES      :: 64 * 1024 // what one Read or Write moves
 
 Fs_Op :: enum u32 {
@@ -130,6 +131,45 @@ path_next :: proc "contextless" (path: ^string) -> (name: string, ok: bool) {
 	}
 	path^ = rest[min(end + 1, len(rest)):]
 	return rest[:end], true
+}
+
+// How long a name is on a volume, which is what counts against NAME_UNITS_MOST.
+name_units :: proc "contextless" (name: string) -> (count: int) {
+	for c in name {
+		count += 1 if c < 0x10000 else 2
+	}
+	return
+}
+
+// The start of a name that has so many units at most, up to a whole character.
+name_cut :: proc "contextless" (name: string, units: int) -> string {
+	left := units
+	for c, at in name {
+		left -= 1 if c < 0x10000 else 2
+		if left < 0 {
+			return name[:at]
+		}
+	}
+	return name
+}
+
+// A name for what may not take the place of something: "a-2.txt" is the second for "a.txt". The part in front of the
+// number is cut if the volume could not take the name otherwise, with `room` for more units behind it.
+name_numbered :: proc "contextless" (into: ^[NAME_BYTES_MOST]u8, name: string, number: int, room := 0) -> string {
+	dot := len(name)
+	for i := len(name) - 1; i > 0; i -= 1 {
+		if name[i] == '.' {
+			dot = i
+			break
+		}
+	}
+	digits: [16]u8
+	behind := fmt.bprintf(digits[:], "-%i", number) if number > 1 else ""
+	left := NAME_UNITS_MOST - room - len(behind)
+	if name_units(name[dot:]) >= left { // that is no ending of a file
+		dot = len(name)
+	}
+	return fmt.bprintf(into[:], "%s%s%s", name_cut(name[:dot], left - name_units(name[dot:])), behind, name[dot:])
 }
 
 // -- The client --

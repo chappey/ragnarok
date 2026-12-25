@@ -96,7 +96,7 @@ picks_trash :: proc "contextless" () {
 	@(static) source, target, note: Path_Text
 	at := 0
 	for name in picks_next(&g_picks, &at) {
-		if !job_breathe() || !path_make(&source, path_now(), name) || !free_name(files, TRASH_FILES, name, &target) {
+		if !job_breathe() || !path_make(&source, path_now(), name) || !free_name(files, TRASH_FILES, name, &target, len(NOTE_ENDING)) {
 			break
 		}
 		if !note_path(&note, path_text(&target)[len(TRASH_FILES) + 1:]) {

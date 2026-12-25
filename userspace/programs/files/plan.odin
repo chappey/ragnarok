@@ -1,6 +1,7 @@
 package files
 
 import "lib:fmt"
+import "lib:ipc"
 import "lib:ui"
 
 /*
@@ -139,7 +140,7 @@ name_good :: proc "contextless" (name: string) -> bool {
 			return false
 		}
 	}
-	return name != "" && name != "." && name != ".."
+	return name != "" && name != "." && name != ".." && ipc.name_units(name) <= ipc.NAME_UNITS_MOST
 }
 
 // Finds all new names, and what is wrong with them. `entries` is all that is in the folder.

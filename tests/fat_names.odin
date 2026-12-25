@@ -111,8 +111,8 @@ short_of :: proc(text: string) -> (short: [11]u8) {
 fat_names_are_as_they_are :: proc(t: ^testing.T) {
 	f := fat_names_make()
 	defer fat_names_delete(&f)
-	han := strings.repeat("漢", 100, context.temp_allocator) // 300 bytes, more than a name can have here
-	longest := strings.repeat("a", 255, context.temp_allocator)
+	han := strings.repeat("漢", 100, context.temp_allocator) // 300 bytes
+	longest := strings.repeat("漢", 255, context.temp_allocator) // 765 bytes
 	Case :: struct {
 		short: string,
 		units: []u16,
@@ -131,7 +131,7 @@ fat_names_are_as_they_are :: proc(t: ^testing.T) {
 		{"SLASH~1    ", {'a', '/', 'b'}, "SLASH~1"},
 		{"BELL~1     ", {'a', 7, 'b'}, "BELL~1"},
 		{"DOTS~1     ", {'.', '.'}, "DOTS~1"},
-		{"HAN~1   TXT", units_of(han), "HAN~1.TXT"},
+		{"HAN~1   TXT", units_of(han), han},
 		{"AAAAAA~1   ", units_of(longest), longest},
 		{"PLAIN   TXT", nil, "PLAIN.TXT"},
 		{"\x81BER    TXT", nil, "üBER.TXT"},
@@ -159,7 +159,7 @@ fat_names_are_as_they_are :: proc(t: ^testing.T) {
 	}
 	for one in ([]struct {path: string, file: int} {
 		{"MÜLLER.DOCX", 1}, {"mller~2.doc", 2}, {"ПРИВЕТ МИР.TXT", 3}, {han, 13}, {"M?ller.docx", 0}, {"Mller.docx", 0},
-		{"a\uFFFDb", 0}, {"?", 0}, {"..", 0}, {"Muller.docx", 0}, {strings.concatenate({longest, "a"}, context.temp_allocator), 0}, {"LOWER.TXT", 20},
+		{"a\uFFFDb", 0}, {"?", 0}, {"..", 0}, {"Muller.docx", 0}, {strings.concatenate({longest, "a"}, context.temp_allocator), 0}, {"HAN~1.TXT", 13}, {"LOWER.TXT", 20},
 	}) {
 		testing.expectf(t, fat_name_open(one.path) == one.file, "%s leads to file %d and not %d", one.path, fat_name_open(one.path), one.file)
 	}

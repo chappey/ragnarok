@@ -359,7 +359,7 @@ note_undo :: proc "contextless" () {
 note_make :: proc "contextless" (text: string) -> bool {
 	name := name_of(text)
 	if !is_note(text) {
-		if len(text) + 3 > ipc.NAME_BYTES_MOST {
+		if ipc.name_units(text) + 3 > ipc.NAME_UNITS_MOST {
 			message_set("The name is too long")
 			return false
 		}

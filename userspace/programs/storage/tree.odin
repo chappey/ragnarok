@@ -21,7 +21,7 @@ Folder :: struct {
 	count:      i32,
 	name_at:    u32, // in g_names
 	path_count: u16, // bytes of its path, below the folder that was given
-	name_count: u8,
+	name_count: u16,
 	given:      u8, // which of the folders that were given it is in
 	is_listed:  bool, // or it was tried
 	is_removed: bool,
@@ -83,7 +83,7 @@ folders_in :: proc "contextless" (at: int) -> (first, end: int) {
 folder_add :: proc "contextless" (parent: int, name: string) {
 	before := int(g_folders[parent].path_count)
 	path_count := before + (1 if before > 0 else 0) + len(name)
-	fits := len(name) <= min(NAMES_BYTES - g_names_used, int(max(u8))) && path_count <= PATH_MOST
+	fits := len(name) <= min(NAMES_BYTES - g_names_used, int(max(u16))) && path_count <= PATH_MOST
 	if !fits || g_folder_count == FOLDERS_MOST {
 		missed_add(parent)
 		return
@@ -99,7 +99,7 @@ folder_add :: proc "contextless" (parent: int, name: string) {
 	g_folders[g_folder_count] = {
 		parent     = i32(parent),
 		name_at    = u32(g_names_used),
-		name_count = u8(len(name)),
+		name_count = u16(len(name)),
 		path_count = u16(path_count),
 		given      = p.given,
 	}

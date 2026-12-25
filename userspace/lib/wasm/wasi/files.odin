@@ -448,7 +448,7 @@ path_read :: proc "contextless" (w: ^Wasi, fd, at, count: u64, p: ^Path) -> Errn
 				p.count -= 1
 			}
 		case:
-			if len(name) > ipc.NAME_BYTES_MOST || p.count + 1 + len(name) > len(p.bytes) {
+			if ipc.name_units(string(name)) > ipc.NAME_UNITS_MOST || p.count + 1 + len(name) > len(p.bytes) {
 				return .Nametoolong
 			}
 			if p.count > 0 {

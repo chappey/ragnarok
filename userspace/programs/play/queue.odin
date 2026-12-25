@@ -74,7 +74,9 @@ queue_read :: proc "contextless" () {
 			continue
 		}
 		for ; left > 0 && ipc.fs_call(f, .Next) == .None; left -= 1 {
-			entry_add(&folder, f.channel)
+			if !entry_add(&folder, f.channel) {
+				g_message = "Not all files found room, or their paths are too long"
+			}
 		}
 	}
 	if left == 0 || g_folder_count == FOLDERS_MOST || g_track_count == TRACKS_MOST {
@@ -94,15 +96,16 @@ queue_read :: proc "contextless" () {
 	g_list.count = g_track_count
 }
 
-entry_add :: proc "contextless" (folder: ^Path, c: ^ipc.Fs_Channel) {
+// False if there is no room for it.
+entry_add :: proc "contextless" (folder: ^Path, c: ^ipc.Fs_Channel) -> bool {
 	name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
 	is_folder := bool(c.is_directory)
 	if !is_folder && !fmt.ends_fold(name, ".mp3") && !fmt.ends_fold(name, ".flac") && !fmt.ends_fold(name, ".wav") && !fmt.ends_fold(name, ".mkv") {
-		return
+		return true
 	}
 	count := int(folder.count) + 1 + len(name)
 	if count > ipc.PATH_BYTES_MOST || g_names_count + count > len(g_names) {
-		return
+		return false
 	}
 	place := Path{at = u32(g_names_count), given = folder.given}
 	if folder.count > 0 {
@@ -119,6 +122,7 @@ entry_add :: proc "contextless" (folder: ^Path, c: ^ipc.Fs_Channel) {
 		g_tracks[g_track_count] = {place = place}
 		g_track_count += 1
 	}
+	return true
 }
 
 // By path, so that a folder stays together, without regard to case, and with 2 in front of 10.

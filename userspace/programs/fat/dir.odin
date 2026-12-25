@@ -14,8 +14,8 @@ Dir :: struct {
 	is_open: bool, // by a client. All else is zero for an empty file too
 }
 
-// Microsoft FAT 1.03, "Name Limits and Character Sets"
-NAME_UNITS_MOST :: 255
+NAME_UNITS_MOST :: 255 // Microsoft FAT 1.03, "Name Limits and Character Sets"
+#assert(NAME_UNITS_MOST <= ipc.NAME_UNITS_MOST)
 
 // What dir_next found. Drivers 10.3
 Entry :: struct {
@@ -175,10 +175,8 @@ entry_fill :: proc "contextless" (e: ^Entry, short: ^fat.Dir_Entry, set: Long_Se
 		e.short_count = 0
 	}
 	if e.long_count > 0 {
-		whole: bool
-		if e.name_count, whole = name_utf8(e.long[:e.long_count], e.name_bytes[:]); whole || e.short_count == 0 {
-			return
-		}
+		e.name_count = name_utf8(e.long[:e.long_count], e.name_bytes[:])
+		return
 	}
 	shown := e.short
 	for i, at := 0, u8(CASE_LOWER_STEM); i < e.short_count; i += 1 {
@@ -188,7 +186,7 @@ entry_fill :: proc "contextless" (e: ^Entry, short: ^fat.Dir_Entry, set: Long_Se
 			shown[i] += 'a' - 'A'
 		}
 	}
-	e.name_count, _ = name_utf8(shown[:e.short_count], e.name_bytes[:])
+	e.name_count = name_utf8(shown[:e.short_count], e.name_bytes[:])
 	if e.short_count == 0 { // a damaged one, that no path leads to
 		e.name_count = copy(e.name_bytes[:], "?")
 	}
@@ -214,18 +212,14 @@ name_is_good :: proc "contextless" (units: []u16) -> bool {
 	return true
 }
 
-// Cut at a whole character if there is no room for all of it.
-name_utf8 :: proc "contextless" (units: []u16, into: []u8) -> (count: int, whole: bool) {
+name_utf8 :: proc "contextless" (units: []u16, into: []u8) -> (count: int) {
 	for i := 0; i < len(units); {
 		c, taken := fmt.utf16_read(units[i:])
 		bytes, size := fmt.utf8_put(c)
-		if count + size > len(into) {
-			return count, false
-		}
 		count += copy(into[count:], bytes[:size])
 		i += taken
 	}
-	return count, true
+	return
 }
 
 // Whether a name that somebody asks for is this one.

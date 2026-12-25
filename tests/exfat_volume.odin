@@ -4,6 +4,7 @@ import "core:mem"
 import "core:slice"
 import "core:strings"
 import "core:testing"
+import "core:unicode/utf8"
 import "../userspace/lib/ipc"
 import "../userspace/programs/exfat"
 
@@ -234,6 +235,84 @@ exfat_says_what_is_not_open :: proc(t: ^testing.T) {
 	expect(t, n, error, 0, .None)
 	testing.expect_value(t, ex_call(1, c, .Open, "folder"), ipc.Fs_Error.None)
 	testing.expect_value(t, ex_call(1, c, .Next), ipc.Fs_Error.Not_Found)
+	free_all(context.temp_allocator)
+}
+
+// A name of 255 units can have three times as many bytes, and is one like all others.
+@(test)
+exfat_takes_the_longest_names :: proc(t: ^testing.T) {
+	ex_make(t)
+	defer ex_delete()
+	c := new(ipc.Fs_Channel, context.temp_allocator)
+	han := strings.repeat("漢", 255, context.temp_allocator)
+	trees := strings.concatenate({strings.repeat("🎄", 127, context.temp_allocator), "a"}, context.temp_allocator) // two units each
+	ex_write(t, 0, han, 'h', 100)
+	testing.expect_value(t, ex_call(0, c, .Make_Directory, trees), ipc.Fs_Error.None)
+	inside := strings.concatenate({trees, "/a"}, context.temp_allocator)
+	ex_write(t, 0, inside, 't', 200)
+	testing.expect_value(t, ex_call(0, c, .Rename, inside, han), ipc.Fs_Error.Refused) // its path would have 1275 bytes
+	testing.expect_value(t, ex_call(0, c, .Rename, inside, han[:3 * 100]), ipc.Fs_Error.None)
+	for too_long in ([]string{strings.concatenate({han, "a"}, context.temp_allocator), strings.concatenate({trees, "a"}, context.temp_allocator)}) {
+		testing.expect_value(t, ex_call(0, c, .Create, too_long), ipc.Fs_Error.Refused)
+		testing.expect_value(t, ex_call(0, c, .Rename, han, too_long), ipc.Fs_Error.Refused)
+		testing.expect_value(t, ex_call(0, c, .Open, too_long), ipc.Fs_Error.Not_Found)
+	}
+	other := strings.concatenate({strings.repeat("字", 254, context.temp_allocator), "b"}, context.temp_allocator)
+	testing.expect_value(t, ex_call(0, c, .Rename, han, other), ipc.Fs_Error.None)
+
+	testing.expect_value(t, ex_call(0, c, .Open), ipc.Fs_Error.None)
+	for wanted in ([]string{trees, other}) {
+		testing.expect_value(t, ex_call(0, c, .Next), ipc.Fs_Error.None)
+		name := strings.clone(string(c.name[:c.name_count]), context.temp_allocator)
+		testing.expect_value(t, name, wanted)
+		offset := c.offset
+		testing.expect_value(t, ex_call(0, new(ipc.Fs_Channel, context.temp_allocator), .Open, name), ipc.Fs_Error.None)
+		testing.expect_value(t, ex_call(0, c, .Open), ipc.Fs_Error.None)
+		c.offset = offset
+	}
+	testing.expect_value(t, ex_call(0, c, .Next), ipc.Fs_Error.Not_Found)
+
+	// Folders within each other whose path nobody here could say are still looked through.
+	deep := trees
+	for _ in 0 ..< 3 {
+		deep = strings.concatenate({deep, "/", trees}, context.temp_allocator)
+		testing.expect_value(t, ex_call(0, c, .Make_Directory, deep), ipc.Fs_Error.None)
+	}
+	r, _ := ck_run(t, g_ex.bytes)
+	testing.expect_value(t, r.damaged, 0)
+	testing.expect_value(t, r.lost, 0)
+	free_all(context.temp_allocator)
+}
+
+@(test)
+names_are_cut_by_units :: proc(t: ^testing.T) {
+	into: [ipc.NAME_BYTES_MOST]u8
+	testing.expect_value(t, ipc.name_numbered(&into, "a.txt", 1), "a.txt")
+	testing.expect_value(t, ipc.name_numbered(&into, "a.b.txt", 12), "a.b-12.txt")
+	testing.expect_value(t, ipc.name_numbered(&into, ".hidden", 2), ".hidden-2")
+	testing.expect_value(t, ipc.name_cut("a🎄b", 2), "a") // never half of one
+	testing.expect_value(t, ipc.name_cut("a🎄b", 3), "a🎄")
+	texts := []string{"a", "漢", "🎄", "é"}
+	for letter in texts {
+		for ending in ([]string{"", ".txt", ".漢"}) {
+			for count in 100 ..= 260 {
+				if count * ipc.name_units(letter) + ipc.name_units(ending) > ipc.NAME_UNITS_MOST {
+					break
+				}
+				name := strings.concatenate({strings.repeat(letter, count, context.temp_allocator), ending}, context.temp_allocator)
+				for room in ([]int{0, 4}) {
+					for number in ([]int{1, 2, 999}) {
+						got := ipc.name_numbered(&into, name, number, room)
+						units := ipc.name_units(got) + room
+						testing.expectf(t, units <= ipc.NAME_UNITS_MOST && utf8.valid_string(got) && strings.has_suffix(got, ending), "%q", got)
+						testing.expect(t, units >= min(ipc.NAME_UNITS_MOST - 1, ipc.name_units(name) + room)) // no more than has to be
+					}
+				}
+			}
+		}
+	}
+	long := strings.concatenate({".", strings.repeat("x", 254, context.temp_allocator)}, context.temp_allocator)
+	testing.expect_value(t, ipc.name_units(ipc.name_numbered(&into, strings.concatenate({"a", long[:254]}, context.temp_allocator), 2)), 255)
 	free_all(context.temp_allocator)
 }
 

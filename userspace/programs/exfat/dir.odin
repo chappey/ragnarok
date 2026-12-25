@@ -31,6 +31,7 @@ Entry :: struct {
 	entries:    int, // in the set
 	attributes: u16,
 }
+#assert(NAME_UNITS_MOST <= ipc.NAME_UNITS_MOST)
 
 // How far an entry set has been taken in.
 Set :: struct {

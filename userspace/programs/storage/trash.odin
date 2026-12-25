@@ -61,16 +61,9 @@ file_write :: proc "contextless" (files: ^ipc.Files, path, text: string) -> ipc.
 // A name that is not taken in the trash, with a number behind it if it has to be.
 @(private = "file")
 free_name :: proc "contextless" (files: ^ipc.Files, name: string, target, note: ^Path) -> bool {
-	dot := len(name)
-	for i := len(name) - 1; i > 0; i -= 1 {
-		if name[i] == '.' {
-			dot = i
-			break
-		}
-	}
 	for number in 1 ..= NAMES_TRIED {
-		text: [NAME_MOST + 8]u8
-		tried := name if number == 1 else fmt.bprintf(text[:], "%s-%i%s", name[:dot], number, name[dot:])
+		text: [NAME_MOST]u8
+		tried := ipc.name_numbered(&text, name, number, len(".txt"))
 		path_set(target, TRASH_FILES, "/", tried) or_return
 		error := ipc.fs_call(files, .Open, path_text(target))
 		if error == .Not_Found {

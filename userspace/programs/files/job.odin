@@ -13,7 +13,7 @@ import "lib:zip"
 // job_breathe looks at the window now and then, so that the user can stop it. Services 23.7
 
 // Our choices
-JOB_BYTES     :: 2 << 20 // for the names of what it is done with
+JOB_BYTES     :: 4 << 20 // for the names of what it is done with
 JOB_WALK      :: 1 << 20
 JOB_LIST      :: 4 << 20 // the central directory of an archive
 JOB_FILE      :: 4 << 20 // a file up to here is packed in memory
@@ -324,18 +324,12 @@ path_make :: proc "contextless" (into: ^Path_Text, parts: ..string) -> bool {
 	return true
 }
 
-// Finds a name in a folder that nothing has yet: the wanted one, or with a number in front of its ending.
-free_name :: proc "contextless" (files: ^ipc.Files, folder, name: string, into: ^Path_Text) -> bool {
-	dot := len(name)
-	for i := len(name) - 1; i > 0; i -= 1 {
-		if name[i] == '.' {
-			dot = i
-			break
-		}
-	}
+// Finds a name in a folder that nothing has yet: the wanted one, or with a number in front of its ending. It leaves
+// room for so many characters behind it.
+free_name :: proc "contextless" (files: ^ipc.Files, folder, name: string, into: ^Path_Text, room := 0) -> bool {
 	for number in 1 ..= NAMES_TRIED {
-		text: [NAME_MOST + 8]u8
-		tried := name if number == 1 else fmt.bprintf(text[:], "%s-%i%s", name[:dot], number, name[dot:])
+		text: [NAME_MOST]u8
+		tried := ipc.name_numbered(&text, name, number, room)
 		path_make(into, folder, tried) or_return
 		error := ipc.fs_call(files, .Open, path_text(into))
 		if error == .Not_Found {

@@ -183,7 +183,7 @@ name_set :: proc "contextless" (name: string) {
 
 // The first of <base>-1.png, <base>-2.png and so on that is not there, or <base>.png if `plain` and that is not.
 name_find :: proc "contextless" (base: string, plain: bool) {
-	short := base[:min(len(base), ui.FIELD_BYTES - 10)]
+	short := ipc.name_cut(base, ipc.NAME_UNITS_MOST - 10)
 	first := 0 if plain else 1
 	for number in first ..= NUMBER_MOST {
 		name: ui.Field
