@@ -1,7 +1,7 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 7496
-fail 2630
+pass 7534
+fail 2592
 blank 29
 crash 0
 hang 0
@@ -89,8 +89,6 @@ fail unicode-bidi-applies-to-012.xht
 fail unicode-bidi-applies-to-015.xht
 
 css/CSS2/borders/
-fail border-001.xht
-fail border-003.xht
 fail border-bottom-width-080.xht
 fail border-bottom-width-083.xht
 fail border-bottom-width-084.xht
@@ -145,7 +143,6 @@ fail c25-pseudo-elmnt-000.xht
 fail c44-ln-box-002.xht
 fail c526-font-sz-002.xht
 fail c541-word-sp-000.xht
-fail c541-word-sp-001.xht
 fail c542-letter-sp-000.xht
 fail c542-letter-sp-001.xht
 fail c544-valgn-001.xht
@@ -1079,43 +1076,8 @@ fail white-space-pre-001.xht
 fail white-space-pre-005.xht
 fail white-space-pre-006.xht
 fail white-space-processing-054.xht
-fail word-spacing-007.xht
-fail word-spacing-008.xht
-fail word-spacing-019.xht
-fail word-spacing-020.xht
-fail word-spacing-031.xht
-fail word-spacing-032.xht
-fail word-spacing-043.xht
-fail word-spacing-044.xht
-fail word-spacing-055.xht
-fail word-spacing-056.xht
-fail word-spacing-067.xht
-fail word-spacing-068.xht
-fail word-spacing-079.xht
-fail word-spacing-080.xht
-fail word-spacing-091.xht
-fail word-spacing-092.xht
-fail word-spacing-101.xht
-fail word-spacing-applies-to-001.xht
-fail word-spacing-applies-to-002.xht
-fail word-spacing-applies-to-003.xht
-fail word-spacing-applies-to-005.xht
-fail word-spacing-applies-to-006.xht
-fail word-spacing-applies-to-007.xht
-fail word-spacing-applies-to-008.xht
-fail word-spacing-applies-to-009.xht
-fail word-spacing-applies-to-010.xht
-fail word-spacing-applies-to-011.xht
-fail word-spacing-applies-to-014.xht
-fail word-spacing-applies-to-015.xht
 fail word-spacing-characters-001.xht
 fail word-spacing-justify-001.xht
-fail word-spacing-remove-space-001.xht
-fail word-spacing-remove-space-002.xht
-fail word-spacing-remove-space-003.xht
-fail word-spacing-remove-space-004.xht
-fail word-spacing-remove-space-005.xht
-fail word-spacing-remove-space-006.xht
 
 css/CSS2/ui/
 fail outline-applies-to-016.xht

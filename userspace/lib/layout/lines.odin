@@ -98,13 +98,9 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 		switch item.kind {
 		case .Text:
 			w := wrap_of(s)
-			spacing := s.length[.Letter_Spacing].px
 			for at := 0; at < len(item.text); {
 				solid, end, breaks, ends := word_next(item.text, at, w)
 				wide := l.measure(l.user_ptr, s, item.text[at:solid])
-				if spacing != 0 {
-					wide += spacing * f32(solid - at)
-				}
 				if w.all || (w.breaks && s.word[.Overflow_Wrap] == .Anywhere) {
 					least = max(least, l.measure(l.user_ptr, s, "M"))
 				} else {
@@ -437,7 +433,6 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 			wrap := wrap_of(s)
 			ascent, descent := l.metrics(l.user_ptr, s)
 			up, apart := raised(l, &line, box, item.above)
-			spacing := s.length[.Letter_Spacing].px
 			frag := u32(0)
 			for at < len(item.text) {
 				budget += 1
@@ -451,7 +446,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 					continue
 				}
 				solid, end, breaks, ends_line := word_next(item.text, at, wrap)
-				wide := l.measure(l.user_ptr, s, item.text[at:solid]) + spacing * f32(solid - at)
+				wide := l.measure(l.user_ptr, s, item.text[at:solid])
 				room = line.right - line.left
 				if line.x + wide > room + 0.01 && solid > at && (line.filled || room < around) {
 					if mark.item != 0 && wrap.wraps || (mark.item != 0 && mark.item != number) {
@@ -495,7 +490,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 						c := item.text[cut]
 						size := 1 if c < 0x80 else 2 if c < 0xE0 else 3 if c < 0xF0 else 4
 						to := min(cut + size, solid)
-						more := l.measure(l.user_ptr, s, item.text[at:to]) + spacing * f32(to - at)
+						more := l.measure(l.user_ptr, s, item.text[at:to])
 						if line.x + more > room && (cut > at || line.filled) {
 							break
 						}
@@ -530,7 +525,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 					continue
 				}
 				if end > at {
-					blank := l.measure(l.user_ptr, s, item.text[at:end]) + spacing * f32(end - at)
+					blank := l.measure(l.user_ptr, s, item.text[at:end])
 					if wrap.keeps && line.x + blank <= room || !wrap.keeps {
 						line.spaces, line.gap = blank, line.x
 						line.x += blank

@@ -65,9 +65,9 @@ Lengths :: enum u8 {
 	Flex_Basis, Row_Gap, Column_Gap,
 	Background_X, Background_Y,
 	Vertical_Shift, // with the word baseline
-	Text_Indent, Letter_Spacing, Spacing_X, Spacing_Y, // the last two: border-spacing
+	Text_Indent, Letter_Spacing, Word_Spacing, Spacing_X, Spacing_Y, // the last two: border-spacing
 }
-LENGTHS_INHERITED :: bit_set[Lengths; u64]{.Text_Indent, .Letter_Spacing, .Spacing_X, .Spacing_Y}
+LENGTHS_INHERITED :: bit_set[Lengths; u64]{.Text_Indent, .Letter_Spacing, .Word_Spacing, .Spacing_X, .Spacing_Y}
 
 Words :: enum u8 {
 	Display, Position, Float, Clear, Overflow_X, Overflow_Y, Box_Sizing,

@@ -213,6 +213,7 @@ KNOWN := [?]Known {
 	{"white-space", Property(P_WORDS + int(Words.White_Space)), .None},
 	{"width", Property(Lengths.Width), .None},
 	{"word-break", Property(P_WORDS + int(Words.Word_Break)), .None},
+	{"word-spacing", Property(Lengths.Word_Spacing), .None},
 	{"word-wrap", Property(P_WORDS + int(Words.Overflow_Wrap)), .None},
 	{"z-index", Property(P_OTHERS + int(Others.Z_Index)), .None},
 }

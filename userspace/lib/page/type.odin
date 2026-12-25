@@ -101,6 +101,19 @@ font_of :: #force_inline proc "contextless" (t: ^Type, f: ^Face, which: css.Fami
 	return &t.bold[which] if f.strong && which == f.family else &t.fonts[which]
 }
 
+// What comes behind each letter, and more behind a space, in 1/64 of a pixel.
+// https://www.w3.org/TR/css-text-3/#letter-spacing-property https://www.w3.org/TR/css-text-3/#word-spacing-property
+@(private)
+gaps_of :: #force_inline proc "contextless" (f: ^Face, s: ^css.Style) -> (letter, space: int) {
+	letter = strong_more(f, s) + int(s.length[.Letter_Spacing].px * 64)
+	return letter, letter + int(s.length[.Word_Spacing].px * 64)
+}
+
+@(private)
+is_gap :: #force_inline proc "contextless" (c: rune) -> bool {
+	return c == ' ' || c == 0xA0
+}
+
 // The font that has a letter: that with the fixed width knows more signs.
 @(private)
 glyph_of :: proc "contextless" (t: ^Type, f: ^Face, char: rune) -> (which: css.Family, glyph: u16) {
@@ -155,13 +168,13 @@ text_wide :: proc "contextless" (t: ^Type, s: ^css.Style, text: string) -> (sum:
 		return int(s.size * 64) if text != "" && text[0] > ' ' else 0
 	}
 	f := face_of(t, s)
-	more := strong_more(f, s)
+	letter, space := gaps_of(f, s)
 	for at := 0; at < len(text); {
 		c := rune_next(text, &at)
 		if c == 0x200B {
 			continue
 		}
-		sum += char_width(t, f, c) + more
+		sum += char_width(t, f, c) + (space if is_gap(c) else letter)
 	}
 	return
 }
@@ -218,7 +231,7 @@ text_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, x, y
 	}
 	f := face_of(t, s)
 	strong, leans := is_strong(s) && !f.strong, s.word[.Font_Style] != .Normal
-	more := strong_more(f, s) + int(s.length[.Letter_Spacing].px * 64)
+	letter, space := gaps_of(f, s)
 	pen := x
 	for at := 0; at < len(text); {
 		c := rune_next(text, &at)
@@ -234,7 +247,7 @@ text_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, x, y
 				}
 			}
 		}
-		pen += char_width(t, f, c) + more
+		pen += char_width(t, f, c) + (space if is_gap(c) else letter)
 	}
 }
 
