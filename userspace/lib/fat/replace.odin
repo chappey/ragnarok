@@ -232,6 +232,7 @@ root_make :: proc "contextless" (r: ^Replacer, root: ^[ROOT_ENTRIES]Dir_Entry) -
 	}
 	old := (^[ROOT_ENTRIES]Dir_Entry)(&r.buffer)^
 	count, set := 0, 0 // entries of a long name in front of the next one
+	long: Long_Name
 	ended := false
 	for entry, i in old {
 		if entry.name[0] == NAME_END {
@@ -240,17 +241,19 @@ root_make :: proc "contextless" (r: ^Replacer, root: ^[ROOT_ENTRIES]Dir_Entry) -
 		}
 		if entry.name[0] == NAME_DELETED {
 			set = 0
+			long_forget(&long)
 			continue
 		}
 		if entry.attributes & ATTR_LONG_NAME_MASK == ATTR_LONG_NAME {
 			set += 1
+			long_add(&long, (^Long_Entry)(&old[i]))
 			continue
 		}
-		name: [ROOT_ENTRIES * LONG_UNITS]u8
-		length := name_read(old[i - set:i], entry, name[:])
+		text: [NAME_UNITS_MOST]u8
+		name := name_ascii(&long, entry.name, &text)
 		replaced := false
 		for &n in r.nodes[:r.count] {
-			replaced ||= entry.attributes & ATTR_VOLUME_ID == 0 && n.parent < 0 && name_same(string(n.name[:n.name_count]), string(name[:length]))
+			replaced ||= entry.attributes & ATTR_VOLUME_ID == 0 && n.parent < 0 && name_same(string(n.name[:n.name_count]), name)
 		}
 		if !replaced {
 			count += copy(root[count:], old[i - set:i + 1])
@@ -278,42 +281,6 @@ root_make :: proc "contextless" (r: ^Replacer, root: ^[ROOT_ENTRIES]Dir_Entry) -
 		count += copy(root[count:], set[:length])
 	}
 	return .None
-}
-
-// The name of an entry, the long one if there is one.
-@(private)
-name_read :: proc "contextless" (long: []Dir_Entry, short: Dir_Entry, into: []u8) -> (length: int) {
-	if len(long) > 0 {
-		for i := len(long) - 1; i >= 0; i -= 1 { // the start of the name comes last
-			l := transmute(Long_Entry)long[i]
-			units: [LONG_UNITS]u16
-			name1, name2, name3 := l.name1, l.name2, l.name3
-			copy(units[0:5], name1[:])
-			copy(units[5:11], name2[:])
-			copy(units[11:13], name3[:])
-			for unit in units {
-				if unit == 0 || length == len(into) {
-					return
-				}
-				into[length] = u8(unit) if unit < 0x80 else '?'
-				length += 1
-			}
-		}
-		return
-	}
-	name := short.name
-	for part, i in ([2][]u8{name[:8], name[8:]}) {
-		size := len(part)
-		for size > 0 && part[size - 1] == ' ' {
-			size -= 1
-		}
-		if i == 1 && size > 0 {
-			into[length] = '.'
-			length += 1
-		}
-		length += copy(into[length:], part[:size])
-	}
-	return
 }
 
 // -- Folders --
@@ -416,10 +383,7 @@ entry_make :: proc "contextless" (n: ^Node, row: int, into: []Dir_Entry) -> (cou
 		for c, i in transmute([]u8)ext[:min(len(ext), 3)] {
 			short[8 + i] = upper(c)
 		}
-		sum := u8(0)
-		for c in short {
-			sum = (sum >> 1 | sum << 7) + c
-		}
+		sum := short_sum(short)
 		most := (len(name) + LONG_UNITS - 1) / LONG_UNITS
 		for order := most; order > 0; order -= 1 {
 			units: [LONG_UNITS]u16

@@ -4,6 +4,7 @@ import "core:crypto"
 import "core:fmt"
 import "core:hash"
 import "core:strings"
+import "../userspace/lib/fat"
 
 // Writes GPT disk images and FAT32 volumes, entirely in memory.
 
@@ -266,10 +267,9 @@ long_entries :: proc(name: string) -> int {
 
 // Microsoft FAT 1.03, "FAT Long Directory Entries": the end of the name comes first.
 put_long_name :: proc(buf: []u8, pos: ^int, name, short: string) {
-	checksum := u8(0)
-	for c in transmute([]u8)short {
-		checksum = (checksum << 7 | checksum >> 1) + c
-	}
+	raw: [11]u8
+	copy(raw[:], short)
+	checksum := fat.short_sum(raw)
 	count := long_entries(name)
 	for number := count; number > 0; number -= 1 {
 		e := buf[pos^:][:32]

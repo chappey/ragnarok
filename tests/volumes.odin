@@ -179,6 +179,47 @@ fat_replaces_all_at_once :: proc(t: ^testing.T) {
 	testing.expect(t, slice.equal(disk[first:][:FAT_SECTORS * fat.SECTOR], disk[first + FAT_SECTORS * fat.SECTOR:][:FAT_SECTORS * fat.SECTOR]))
 }
 
+// A long name counts only for the entry that it was written for (Microsoft FAT 1.03, "FAT Long Directory Entries"). One that
+// a system without them has left behind must not get a folder of the user replaced.
+@(test)
+fat_replaces_only_what_has_the_name :: proc(t: ^testing.T) {
+	long_entry :: proc(name: string, sum: u8) -> fat.Dir_Entry { // of up to 5 letters
+		l := fat.Long_Entry{order = 1 | fat.ORDER_LAST, attributes = fat.ATTR_LONG_NAME, checksum = sum}
+		name1: [5]u16 = 0xFFFF
+		for i in 0 ..= min(len(name), 4) {
+			name1[i] = u16(name[i]) if i < len(name) else 0
+		}
+		l.name1, l.name2, l.name3 = name1, 0xFFFF, 0xFFFF
+		return transmute(fat.Dir_Entry)l
+	}
+	sum_of :: proc(name: string) -> (sum: u8) { // as the specification has it: a shift by one bit around, and the next letter
+		for c in transmute([]u8)name {
+			sum = ((sum & 1) << 7) + (sum >> 1) + c
+		}
+		return
+	}
+	KEEP, OTHER :: "KEEP       ", "OTHER~1    "
+	for is_right in ([]bool{false, true}) {
+		d := disk_make()
+		defer disk_delete(d)
+		root := slice.reinterpret([]fat.Dir_Entry, d.bytes[(FAT_RESERVED + 2 * FAT_SECTORS) * fat.SECTOR:][:fat.SECTOR])
+		root[0] = long_entry("sys", sum_of(KEEP) if is_right else sum_of(KEEP) + 1)
+		root[1] = {attributes = fat.ATTR_DIRECTORY}
+		copy(root[1].name[:], KEEP)
+		root[2] = long_entry("Oth r", sum_of(OTHER))
+		root[3] = {attributes = fat.ATTR_DIRECTORY}
+		copy(root[3].name[:], OTHER)
+		before := slice.clone(root[:4], context.temp_allocator)
+
+		fat_install(t, d, 'n', {10, 20})
+		testing.expect(t, fat_has(d.bytes, 'n', {10, 20}))
+		_, kept := fat_find(d.bytes, 2, KEEP)
+		testing.expect_value(t, kept, !is_right)
+		first := 2 if is_right else 0
+		testing.expect(t, slice.equal(slice.to_bytes(root[:4 - first]), slice.to_bytes(before[first:])), "what stays is as it was")
+	}
+}
+
 @(test)
 fat_refuses_paths :: proc(t: ^testing.T) {
 	d := disk_make()

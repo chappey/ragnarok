@@ -88,8 +88,7 @@ running_find :: proc "contextless" (path: string) -> (s: Source, error: ipc.Fs_E
 // The entry of a name in the folder that begins at a cluster.
 entry_find :: proc "contextless" (folder: u32, name: string) -> (found: fat.Dir_Entry, error: ipc.Fs_Error) {
 	cluster_bytes := int(g_replacer.volume.cluster_sectors) * fat.SECTOR
-	long: [ipc.NAME_BYTES_MOST + fat.LONG_UNITS]u8
-	length, checksum := 0, u8(0) // of the long name in front of the next entry; 0: there is none
+	long: fat.Long_Name // in front of the next entry
 	at := folder
 	for seen := 0; seen < fat.DIR_ENTRIES_MOST && at < fat.ENTRY_BAD; {
 		if !cluster_is_good(at) {
@@ -98,40 +97,21 @@ entry_find :: proc "contextless" (folder: u32, name: string) -> (found: fat.Dir_
 		if !move(nil, false, cluster_sector(at), g_folder[:cluster_bytes]) {
 			return {}, .Broken
 		}
-		for entry in ([^]fat.Dir_Entry)(&g_folder)[:cluster_bytes / size_of(fat.Dir_Entry)] {
+		for &entry in ([^]fat.Dir_Entry)(&g_folder)[:cluster_bytes / size_of(fat.Dir_Entry)] {
 			seen += 1
 			if entry.name[0] == fat.NAME_END {
 				return {}, .Not_Found
 			}
 			if entry.name[0] == fat.NAME_DELETED {
-				length = 0
+				fat.long_forget(&long)
 				continue
 			}
 			if entry.attributes & fat.ATTR_LONG_NAME_MASK == fat.ATTR_LONG_NAME {
-				part := transmute(fat.Long_Entry)entry
-				order := int(part.order &~ fat.ORDER_LAST)
-				if part.order & fat.ORDER_LAST != 0 {
-					length, checksum = order * fat.LONG_UNITS, part.checksum
-				}
-				if order == 0 || length > len(long) || order * fat.LONG_UNITS > length {
-					length = 0
-					continue
-				}
-				units_copy(long[(order - 1) * fat.LONG_UNITS:][:fat.LONG_UNITS], &part)
+				fat.long_add(&long, (^fat.Long_Entry)(&entry))
 				continue
 			}
-			short: [12]u8
-			has := short_name(entry, &short)
-			if length > 0 && checksum == short_checksum(entry) {
-				has = string(long[:length])
-				for c, i in long[:length] {
-					if c == 0 {
-						has = string(long[:i])
-						break
-					}
-				}
-			}
-			length = 0
+			text: [fat.NAME_UNITS_MOST]u8
+			has := fat.name_ascii(&long, entry.name, &text)
 			if entry.attributes & fat.ATTR_VOLUME_ID == 0 && fmt.equal_fold(has, name) {
 				return entry, .None
 			}
@@ -139,41 +119,6 @@ entry_find :: proc "contextless" (folder: u32, name: string) -> (found: fat.Dir_
 		at = g_replacer.table[at] & fat.ENTRY_MASK
 	}
 	return {}, .Not_Found
-}
-
-units_copy :: proc "contextless" (into: []u8, part: ^fat.Long_Entry) {
-	units: [fat.LONG_UNITS]u16
-	name1, name2, name3 := part.name1, part.name2, part.name3
-	copy(units[0:5], name1[:])
-	copy(units[5:11], name2[:])
-	copy(units[11:13], name3[:])
-	for unit, i in units {
-		into[i] = u8(unit) if unit < 0x80 else '?' // no name in the list has any other
-	}
-}
-
-short_name :: proc "contextless" (entry: fat.Dir_Entry, into: ^[12]u8) -> string {
-	name := entry.name
-	length := 0
-	for part, i in ([2][]u8{name[:8], name[8:]}) {
-		size := len(part)
-		for size > 0 && part[size - 1] == ' ' {
-			size -= 1
-		}
-		if i == 1 && size > 0 {
-			into[length] = '.'
-			length += 1
-		}
-		length += copy(into[length:], part[:size])
-	}
-	return string(into[:length])
-}
-
-short_checksum :: proc "contextless" (entry: fat.Dir_Entry) -> (sum: u8) {
-	for c in entry.name {
-		sum = (sum >> 1 | sum << 7) + c
-	}
-	return
 }
 
 // Whole clusters each time, but for the last one, and as many at once as lie behind each other.

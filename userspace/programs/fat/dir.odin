@@ -14,25 +14,17 @@ Dir :: struct {
 	is_open: bool, // by a client. All else is zero for an empty file too
 }
 
-NAME_UNITS_MOST :: 255 // Microsoft FAT 1.03, "Name Limits and Character Sets"
-#assert(NAME_UNITS_MOST <= ipc.NAME_UNITS_MOST)
+#assert(fat.NAME_UNITS_MOST <= ipc.NAME_UNITS_MOST)
 
 // What dir_next found. Drivers 10.3
 Entry :: struct {
 	file:        File,
 	name_bytes:  [ipc.NAME_BYTES_MOST]u8, // what to call it, which open finds: the long name, or else the short one
 	name_count:  int,
-	long:        [NAME_UNITS_MOST]u16, // UTF-16
+	long:        fat.Long_Name,
 	long_count:  int, // 0: it has none that can be a name
 	short:       [12]u16, // 8.3
 	short_count: int, // 0: the same
-}
-
-// How far a set of long name entries has been put together.
-Long_Set :: struct {
-	next:     int, // the order that must come next, counting down; 0 after the set's last on the disk
-	length:   int, // of the name; 0: there is no set
-	checksum: u8,
 }
 
 entry_name :: proc "contextless" (e: ^Entry) -> string {
@@ -57,7 +49,7 @@ dir_seek :: proc "contextless" (d: ^Dir, index: u64) -> bool {
 // The next file or directory, without "." and "..". False at the end, or with d.failed set.
 // Microsoft FAT 1.03, "FAT Directory Structure"
 dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
-	set: Long_Set
+	fat.long_forget(&e.long)
 	for !d.done && d.file.is_directory {
 		offset := u64(d.index) * size_of(fat.Dir_Entry)
 		at := int(offset % u64(g_volume.sector_size))
@@ -82,13 +74,13 @@ dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 		case short.name[0] == fat.NAME_END:
 			d.done = true
 		case short.name[0] == fat.NAME_DELETED:
-			set = {}
+			fat.long_forget(&e.long)
 		case short.attributes & fat.ATTR_LONG_NAME_MASK == fat.ATTR_LONG_NAME:
-			long_add(&set, (^fat.Long_Entry)(short), e)
+			fat.long_add(&e.long, (^fat.Long_Entry)(short))
 		case short.attributes & fat.ATTR_VOLUME_ID != 0 || short.name[0] == '.': // the label, "." and ".."
-			set = {}
+			fat.long_forget(&e.long)
 		case:
-			entry_fill(e, short, set)
+			entry_fill(e, short)
 			return true
 		}
 	}
@@ -96,44 +88,7 @@ dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 	return false
 }
 
-// Takes one long entry into e.long, or drops the set if it does not continue it.
-// Microsoft FAT 1.03, "FAT Long Directory Entries"
-long_add :: proc "contextless" (set: ^Long_Set, l: ^fat.Long_Entry, e: ^Entry) {
-	order := int(l.order &~ fat.ORDER_LAST)
-	last := l.order & fat.ORDER_LAST != 0
-	if last {
-		set^ = {next = order, checksum = l.checksum}
-	}
-	if order == 0 || order != set.next || l.checksum != set.checksum || l.type != 0 || l.cluster != 0 {
-		set^ = {}
-		return
-	}
-	units: [fat.LONG_UNITS]u16
-	name1, name2, name3 := l.name1, l.name2, l.name3
-	copy(units[0:5], name1[:])
-	copy(units[5:11], name2[:])
-	copy(units[11:13], name3[:])
-
-	start := (order - 1) * fat.LONG_UNITS
-	used := 0
-	for unit in units {
-		if unit == 0 && last { // the name ends here, and 0xFFFF fills the rest
-			break
-		}
-		if unit == 0 || unit == 0xFFFF || start + used >= NAME_UNITS_MOST {
-			set^ = {}
-			return
-		}
-		e.long[start + used] = unit
-		used += 1
-	}
-	if last {
-		set.length = start + used
-	}
-	set.next -= 1
-}
-
-entry_fill :: proc "contextless" (e: ^Entry, short: ^fat.Dir_Entry, set: Long_Set) {
+entry_fill :: proc "contextless" (e: ^Entry, short: ^fat.Dir_Entry) {
 	directory := short.attributes & fat.ATTR_DIRECTORY != 0
 	e.file = {
 		first        = u32(short.cluster_low),
@@ -146,43 +101,23 @@ entry_fill :: proc "contextless" (e: ^Entry, short: ^fat.Dir_Entry, set: Long_Se
 		e.file.first |= u32(short.cluster_high) << 16
 	}
 
-	// Microsoft FAT 1.03, "FAT 32 Byte Directory Entry Structure": 8 and 3, padded with spaces.
-	name := short.name
-	if name[0] == fat.NAME_E5 {
-		name[0] = 0xE5
-	}
-	e.short_count = 0
+	text: [12]u8
+	e.short_count = fat.short_text(short.name, &text)
 	good := true
-	for part, i in ([2][]u8{name[:8], name[8:]}) {
-		length := len(part)
-		for length > 0 && part[length - 1] == ' ' {
-			length -= 1
-		}
-		if i == 1 && length > 0 {
-			e.short[e.short_count] = '.'
-			e.short_count += 1
-		}
-		for c in part[:length] {
-			good &&= c >= 0x20 && c != 0x7F && c != '/'
-			e.short[e.short_count] = u16(c) if c < 0x80 else g_page_437[c - 0x80]
-			e.short_count += 1
-		}
+	for c, i in text[:e.short_count] {
+		good &&= c >= 0x20 && c != 0x7F && c != '/'
+		e.short[i] = u16(c) if c < 0x80 else g_page_437[c - 0x80]
 	}
 
-	// Microsoft FAT 1.03, "FAT Long Directory Entries": the set must be whole and name this entry.
-	sum := u8(0)
-	for c in short.name {
-		sum = (sum >> 1 | sum << 7) + c
-	}
-	e.long_count = set.length if set.next == 0 && set.checksum == sum else 0
-	if !name_is_good(e.long[:e.long_count]) {
+	e.long_count = fat.long_end(&e.long, short.name)
+	if !name_is_good(e.long.units[:e.long_count]) {
 		e.long_count = 0
 	}
 	if !good || !name_is_good(e.short[:e.short_count]) {
 		e.short_count = 0
 	}
 	if e.long_count > 0 {
-		e.name_count = name_utf8(e.long[:e.long_count], e.name_bytes[:])
+		e.name_count = name_utf8(e.long.units[:e.long_count], e.name_bytes[:])
 		return
 	}
 	shown := e.short
@@ -243,7 +178,7 @@ name_matches :: proc "contextless" (e: ^Entry, name: []u16) -> bool {
 		return true
 	}
 	// Which letters the bytes of a short name stand for is a guess, so what is upper case for them would be one too.
-	return same(name, e.long[:e.long_count], false) || same(name, e.short[:e.short_count], true)
+	return same(name, e.long.units[:e.long_count], false) || same(name, e.short[:e.short_count], true)
 }
 
 // Upper case of the letters of Latin-1, Latin Extended-A, Greek and Cyrillic, which are in runs. Others only match
@@ -288,7 +223,7 @@ open :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	g_dir.file = root_file()
 	path := path
 	for name in ipc.path_next(&path) {
-		units: [NAME_UNITS_MOST]u16
+		units: [fat.NAME_UNITS_MOST]u16
 		length, fits := fmt.utf16_put(name, units[:])
 		if !fits {
 			return .Not_Found
