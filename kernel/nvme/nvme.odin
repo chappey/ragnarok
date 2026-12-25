@@ -66,18 +66,39 @@ g_looks: int // the controllers whose disk is given to block, or was
 
 // Runs one admin command. Its completions interrupt through message 0, as pair 0 does. During a reset the
 // threads of pair 0 still need that event, so then it only looks from time to time.
+// One that fails runs again if that may help, as the whole disk would be missing for one passing error. All that we send
+// allows it: a queue that was refused is not there, and only the first success sets the number of queues. One without an
+// answer never does: it may still be under way. Drivers 8.5; NVMe Base 2.4, 4.2.3 and 5.2.30.1.5
 @(private)
 admin_run :: proc "contextless" (c: ^Ctrl, cmd: SQE) -> (dw0: u32, ok: bool) {
+	began := arch.tsc_us()
+	for tries := 1; ; tries += 1 {
+		cqe := admin_once(c, cmd) or_return
+		status := cqe.status >> 1
+		if status == 0 {
+			return cqe.dw0, true
+		}
+		again := is_worth_again(cmd.opcode, status, tries, began)
+		log.line("WARN", "NVMe: admin command ", log.Hex_Byte(cmd.opcode), " failed: status ", u64(status >> 8 & 7), " ", log.Hex_Byte(status & 0xFF), ", and runs again" if again else "")
+		if !again {
+			return
+		}
+		thread.sleep_ms(100) // our choice
+	}
+}
+
+@(private)
+admin_once :: proc "contextless" (c: ^Ctrl, cmd: SQE) -> (CQE, bool) {
 	cmd := cmd
 	queue_push(&c.admin, &cmd)
 	end := arch.tsc_us() + COMMAND_MS * 1000
 	for {
 		if cqe, done := queue_pop(&c.admin); done {
-			return cqe.dw0, cqe.status >> 1 == 0
+			return cqe, true
 		}
 		if arch.tsc_us() >= end {
 			log.line("WARN", "Timeout: NVMe admin command")
-			return
+			return {}, false
 		}
 		if c.restarting {
 			thread.sleep_ms(1)

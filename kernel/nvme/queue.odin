@@ -272,6 +272,7 @@ AGAIN_MS :: u64(1_000) // our choice: after so long no other try begins, as a di
 // NVMe Base 2.4, 4.2.3 (DNR). We do not enable retry delays (5.2.30.1.15), so CRD says nothing.
 @(private)
 is_worth_again :: proc "contextless" (opcode: u8, status: u16, tries: int, began: u64) -> bool {
+	#assert(IO_FLUSH == 0) // no admin command that we send, which also ask here
 	return opcode != IO_FLUSH && status & STATUS_NO_RETRY == 0 && tries < TRIES_MOST && arch.tsc_us() < began + AGAIN_MS * 1000
 }
 
