@@ -53,12 +53,12 @@ body_start :: proc "contextless" (p: ^Parser) -> bool {
 		insert(p)
 		p.line_skip, p.framed = true, true
 	case .Form:
-		if p.form != 0 && !is_open(p, .Template) {
+		if p.form != 0 && p.template_count == 0 {
 			return false
 		}
 		p_close(p)
 		made := insert(p)
-		if !is_open(p, .Template) {
+		if p.template_count == 0 {
 			p.form = made
 		}
 	case .Li, .Dd, .Dt:
@@ -128,6 +128,9 @@ body_start :: proc "contextless" (p: ^Parser) -> bool {
 		insert_void(p)
 		p.framed = true
 	case .Input:
+		if host_tag(p) == .Select {
+			return false
+		}
 		if has(p, .Any, .Select) {
 			pop_until(p, .Select)
 		}
@@ -161,6 +164,9 @@ body_start :: proc "contextless" (p: ^Parser) -> bool {
 		raw_begin(p, .Plain)
 	case .Noembed: raw_begin(p, .Plain)
 	case .Select:
+		if host_tag(p) == .Select {
+			return false
+		}
 		if has(p, .Any, .Select) {
 			pop_until(p, .Select)
 			return false
@@ -225,7 +231,7 @@ body_end :: proc "contextless" (p: ^Parser) -> bool {
 			pop_until(p, tag)
 		}
 	case .Form:
-		if is_open(p, .Template) {
+		if p.template_count > 0 {
 			if has(p, .Any, .Form) {
 				implied_end(p)
 				pop_until(p, .Form)
@@ -359,7 +365,7 @@ in_table :: proc "contextless" (p: ^Parser) -> bool {
 				return false
 			}
 		case .Form:
-			if in_template := is_open(p, .Template); in_template || p.form == 0 {
+			if in_template := p.template_count > 0; in_template || p.form == 0 {
 				made := insert(p)
 				p.form = p.form if in_template else made
 				pop(p)
@@ -624,7 +630,7 @@ after_body :: proc "contextless" (p: ^Parser) -> bool {
 		}
 	case .End:
 		if p.token.tag == .Html {
-			p.mode = .After_After_Body
+			p.mode = .After_After_Body if p.host == 0 else p.mode
 			return false
 		}
 	}
@@ -647,7 +653,7 @@ in_frameset :: proc "contextless" (p: ^Parser) -> bool {
 	case .End:
 		if p.token.tag == .Frameset && p.open_count > 1 {
 			pop(p)
-			if current_tag(p) != .Frameset {
+			if current_tag(p) != .Frameset && p.host == 0 {
 				p.mode = .After_Frameset
 			}
 		}
@@ -716,7 +722,7 @@ is_html_point :: proc "contextless" (d: ^Document, id: Id) -> bool {
 // #tree-construction-dispatcher
 @(private)
 is_foreign_token :: proc "contextless" (p: ^Parser) -> bool {
-	id := current(p)
+	id := adjusted(p)
 	t := &p.token
 	if t.kind == .Finish {
 		return false
@@ -754,7 +760,7 @@ in_foreign :: proc "contextless" (p: ^Parser) -> bool {
 			foreign_leave(p)
 			return mode_do(p, p.mode)
 		}
-		insert(p, d.nodes[current(p)].space)
+		insert(p, d.nodes[adjusted(p)].space)
 		if t.closes {
 			pop(p)
 		}

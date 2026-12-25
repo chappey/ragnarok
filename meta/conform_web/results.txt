@@ -1,11 +1,11 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 8477
+pass 8683
 fail 1859
 blank 29
 crash 0
 hang 0
-skip 2161
+skip 1955
 
 css/CSS2/abspos/
 fail abspos-containing-block-initial-004a.xht

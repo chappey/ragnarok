@@ -12,6 +12,7 @@ https://github.com/html5lib/html5lib-tests/blob/master/tree-construction/README.
 
 Tree_Case :: struct {
 	data, tree: string,
+	host:   string, // what a part of a page is for: a name, and in front of it what is no HTML
 	reason:     string, // why it is left out
 }
 
@@ -43,9 +44,18 @@ trees_test :: proc(name, behind: string) {
 			end(id, {.Skip, c.reason})
 			continue
 		}
-		html.parse(g_parser, g_tree, transmute([]u8)c.data)
+		top := html.ROOT
+		if c.host == "" {
+			html.parse(g_parser, g_tree, transmute([]u8)c.data)
+		} else {
+			html.parse(g_parser, g_tree, transmute([]u8)string("<!DOCTYPE html>"))
+			space, _, called := strings.partition(c.host, " ")
+			kind := html.Space.Svg if space == "svg" && called != "" else .Math if space == "math" && called != "" else .None
+			around := html.element_new(g_tree, strings.to_lower(called if kind != .None else c.host, context.temp_allocator), kind)
+			top = html.fragment_read(g_parser, g_tree, around, c.data)
+		}
 		b := strings.builder_make(context.temp_allocator)
-		tree_write(&b, g_tree, html.ROOT, 0)
+		tree_write(&b, g_tree, top, 0)
 		got := strings.to_string(b)
 		end(id, {.Pass, ""} if got == c.tree else {.Fail, tree_difference(got, c.tree)})
 	}
@@ -84,9 +94,8 @@ tree_case_next :: proc(text: ^string) -> (c: Tree_Case, ok: bool) {
 			if section != "#data" || line == "#errors" {
 				section = line
 				ok |= line == "#data"
-				switch line {
-				case "#script-on":         c.reason = "runs scripts"
-				case "#document-fragment": c.reason = "parses a part of a page"
+				if line == "#script-on" {
+					c.reason = "runs scripts"
 				}
 				continue
 			}
@@ -94,6 +103,7 @@ tree_case_next :: proc(text: ^string) -> (c: Tree_Case, ok: bool) {
 		switch section {
 		case "#data":     append(&data, line)
 		case "#document": append(&tree, line)
+		case "#document-fragment": c.host = line
 		}
 	}
 	for len(tree) > 0 && tree[len(tree) - 1] == "" {

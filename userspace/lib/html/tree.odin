@@ -44,6 +44,7 @@ Parser :: struct {
 	templates:     [DEPTH_MOST + 1]Mode,
 	template_count: int,
 	form:          Id,
+	host:          Id, // the element that a part of a page is for, or 0
 	framed:        bool, // #frameset-ok-flag, the other way around
 	foster:        bool, // #foster-parent
 	line_skip:     bool, // an end of line at the start of a <pre> does not count
@@ -62,9 +63,16 @@ parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, charset := Ch
 	names_index(p)
 	input_take(d, data, charset)
 	p.end = d.used
+	parse_all(p)
+	d.packed_used, d.packed_attrs = d.used, d.attr_count
+}
+
+@(private)
+parse_all :: proc "contextless" (p: ^Parser) {
+	d := p.d
 	for !p.over {
-		p.cdata = p.open_count > 0 && d.nodes[current(p)].space != .None
-		p.nulls = p.cdata && !is_integration(d, current(p))
+		p.cdata = p.open_count > 0 && d.nodes[adjusted(p)].space != .None
+		p.nulls = p.cdata && !is_integration(d, adjusted(p))
 		token_next(p)
 		if p.line_skip {
 			p.line_skip = false
@@ -78,7 +86,6 @@ parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, charset := Ch
 		}
 		for token_do(p) {} // it returns true to have it done again, in another mode
 	}
-	d.packed_used, d.packed_attrs = d.used, d.attr_count
 }
 
 // -- Nodes --
@@ -86,6 +93,18 @@ parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, charset := Ch
 @(private)
 current :: proc "contextless" (p: ^Parser) -> Id {
 	return p.open[p.open_count - 1] if p.open_count > 0 else ROOT
+}
+
+// #adjusted-current-node
+@(private)
+adjusted :: proc "contextless" (p: ^Parser) -> Id {
+	return p.host if p.open_count == 1 && p.host != 0 else current(p)
+}
+
+@(private)
+host_tag :: proc "contextless" (p: ^Parser) -> Tag {
+	n := &p.d.nodes[p.host]
+	return n.tag if n.space == .None else .Unknown
 }
 
 @(private)
@@ -607,15 +626,26 @@ adopt :: proc "contextless" (p: ^Parser, tag: Tag) {
 @(private)
 mode_reset :: proc "contextless" (p: ^Parser) {
 	for i := p.open_count - 1; i >= 0; i -= 1 {
-		#partial switch tag_at(p, i) {
-		case .Td, .Th:   p.mode = .In_Cell
+		tag := tag_at(p, i)
+		is_last := i == 0 && p.host != 0
+		tag = host_tag(p) if is_last else tag
+		#partial switch tag {
+		case .Td, .Th:
+			if is_last {
+				continue
+			}
+			p.mode = .In_Cell
 		case .Tr:        p.mode = .In_Row
 		case .Tbody, .Thead, .Tfoot: p.mode = .In_Table_Body
 		case .Caption:   p.mode = .In_Caption
 		case .Colgroup:  p.mode = .In_Column_Group
 		case .Table:     p.mode = .In_Table
 		case .Template:  p.mode = p.templates[max(p.template_count - 1, 0)]
-		case .Head:      p.mode = .In_Head
+		case .Head:
+			if is_last {
+				continue
+			}
+			p.mode = .In_Head
 		case .Body:      p.mode = .In_Body
 		case .Frameset:  p.mode = .In_Frameset
 		case .Html:      p.mode = .Before_Head if p.d.head == 0 else .After_Head
@@ -646,7 +676,7 @@ token_do :: proc "contextless" (p: ^Parser) -> (again: bool) {
 		insert_aside(p)
 		return false
 	}
-	if p.open_count > 0 && p.d.nodes[current(p)].space != .None && is_foreign_token(p) {
+	if p.open_count > 0 && p.d.nodes[adjusted(p)].space != .None && is_foreign_token(p) {
 		return in_foreign(p)
 	}
 	return mode_do(p, p.mode)

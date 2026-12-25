@@ -43,7 +43,7 @@ Tokens :: struct {
 	end:    int, // of the page in d.bytes
 	at:     int,
 	raw:    Raw,
-	raw_name: string, // that ends it
+	raw_name: string, // that ends it, or "" if nothing does
 	cdata:  bool, // <![CDATA[ is text here
 	nulls:  bool, // a byte that is 0 becomes U+FFFD here, and is left out elsewhere
 	token:  Token,
@@ -389,7 +389,7 @@ attr_add :: proc "contextless" (d: ^Document, token: ^Token, a: Attr) {
 // Where the end tag is that ends this kind of text, or the end of the page.
 @(private)
 raw_end :: proc "contextless" (t: ^Tokens) -> int {
-	if t.raw == .Rest {
+	if t.raw == .Rest || t.raw_name == "" {
 		return t.end
 	}
 	b := t.d.bytes

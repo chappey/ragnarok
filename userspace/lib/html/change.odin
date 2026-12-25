@@ -135,7 +135,7 @@ clone :: proc "contextless" (d: ^Document, id: Id, deep := false) -> Id {
 			continue
 		}
 		for from != id && d.nodes[from].next == 0 { // up
-			from, to = around(d, from), around(d, to)
+			from, to = around_in(d, from, id), around_in(d, to, made)
 		}
 		if from == id {
 			return made
@@ -154,6 +154,12 @@ clone :: proc "contextless" (d: ^Document, id: Id, deep := false) -> Id {
 around :: proc "contextless" (d: ^Document, id: Id) -> Id {
 	up := d.nodes[id].parent
 	return d.nodes[up].content if up != 0 && d.nodes[up].kind == .Fragment && d.nodes[up].content != 0 else up
+}
+
+// The same on the way up to `top`, which can be the Fragment of a <template> itself.
+@(private)
+around_in :: proc "contextless" (d: ^Document, id, top: Id) -> Id {
+	return top if d.nodes[id].parent == top else around(d, id)
 }
 
 // Whether a node is `top` or somewhere in it, also in a <template> there: then `top` cannot go into that node.
@@ -214,7 +220,7 @@ tree_free :: proc "contextless" (d: ^Document, top: Id) {
 			at = first
 			continue
 		}
-		up := around(d, at) if at != top else 0
+		up := around_in(d, at, top) if at != top else 0
 		if holder := inside(d, at); holder != at {
 			place_free(d, holder)
 		}

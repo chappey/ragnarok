@@ -239,3 +239,59 @@ html_uses_no_number_twice :: proc(t: ^testing.T) {
 		html.places_reuse(d)
 	}
 }
+
+// https://html.spec.whatwg.org/multipage/parsing.html#serialising-html-fragments
+@(test)
+html_reads_and_writes_a_part :: proc(t: ^testing.T) {
+	parser := new(html.Parser, context.temp_allocator)
+	for c in ([][3]string{
+		{"div", "<p>a<p>b", "<p>a</p><p>b</p>"},
+		{"tr", "<td>1<td>2</tr>", "<td>1</td><td>2</td>"},
+		{"div", "<tr><td>1", "1"},
+		{"title", "<b>&amp;</title>", "&lt;b&gt;&amp;&lt;/title&gt;"},
+		{"style", "a>b{}</style>", "a>b{}</style>"},
+		{"div", "<br>&nbsp;<a href='?a&b=\"1\"'>x<!--c--><img></a>", "<br>&nbsp;<a href=\"?a&amp;b=&quot;1&quot;\">x<!--c--><img></a>"},
+		{"template", "<td><template><i>x</template>y", "<td><template><i>x</i></template>y</td>"},
+		{"div", "<svg VIEWBOX='0 0 1 1'><foreignobject><br></foreignobject><path/></svg>", `<svg viewBox="0 0 1 1"><foreignObject><br></foreignObject><path></path></svg>`},
+	}) {
+		d := html_read("<p>page")
+		buffer: [256]u8
+		around := html.element_new(d, c[0])
+		body := d.body
+		part := html.fragment_read(parser, d, around, c[1])
+		testing.expect(t, d.body == body && d.nodes[part].parent == 0)
+		text := string(buffer[:html.serialize(d, part, buffer[:])])
+		testing.expectf(t, text == c[2] || c[0] == "style", "%q in %s: %s", c[1], c[0], text)
+		if html.inside(d, around) == around { // and again as what is in the element
+			for d.nodes[part].first != 0 {
+				html.link(d, d.nodes[part].first, around, 0)
+			}
+			text = string(buffer[:html.serialize(d, around, buffer[:], itself = true)])
+			testing.expectf(t, text == fmt.tprintf("<%s>%s</%s>", c[0], c[2], c[0]), "%s", text)
+		}
+	}
+	PART :: `<td>1<b>x<i>y</b></i><table><tr>z</table><svg><desc><p></svg><template><form><p></template><select><option>o</select></td><!--c--><?a b?>`
+	dice: Dice
+	names := [?]string{"div", "td", "table", "template", "select", "title", "html", "form"}
+	for _ in 0 ..< 3000 {
+		text := make([]u8, len(PART), context.temp_allocator)
+		copy(text, PART)
+		damage(&dice, text)
+		d := html_read("<p>page")
+		d.nodes = d.nodes[:roll(&dice, 60) + 12]
+		around := html.element_new(d, names[roll(&dice, len(names))])
+		if part := html.fragment_read(parser, d, around, string(text)); part != 0 {
+			whole := html.serialize(d, part, nil)
+			into := make([]u8, whole, context.temp_allocator)
+			testing.expect(t, html.serialize(d, part, into) == whole)
+			html.tree_free(d, part)
+		}
+		used := 0
+		for id := html.Id(1); int(id) < d.node_count; id += 1 { // nothing is left over
+			used += int(d.nodes[id].kind != .Free)
+		}
+		testing.expect(t, used == 7 + int(html.inside(d, around) != around))
+		free_all(context.temp_allocator)
+		parser = new(html.Parser, context.temp_allocator)
+	}
+}
