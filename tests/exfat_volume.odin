@@ -238,6 +238,47 @@ exfat_says_what_is_not_open :: proc(t: ^testing.T) {
 	free_all(context.temp_allocator)
 }
 
+// A main boot sector that cannot be read is like a damaged one: its backup is good enough to read the files.
+@(test)
+exfat_opens_by_its_backup :: proc(t: ^testing.T) {
+	ex_make(t)
+	defer ex_delete()
+	ex_write(t, 0, "a", 'a', 3000)
+	unreadable :: proc() -> ipc.Fs_Error {
+		g_ex.moves, g_ex.bad_from, g_ex.bad_to = 0, 0, 1
+		exfat.g_volume = {}
+		return exfat.volume_open()
+	}
+	testing.expect_value(t, unreadable(), ipc.Fs_Error.None)
+	c := new(ipc.Fs_Channel, context.temp_allocator)
+	testing.expect_value(t, ex_call(0, c, .Open, "a"), ipc.Fs_Error.None)
+	c.count = ipc.FILE_BYTES
+	testing.expect_value(t, ex_call(0, c, .Read), ipc.Fs_Error.None)
+	testing.expect(t, c.count == 3000 && c.data.bytes[0] == 'a' && c.data.bytes[2999] == 'a')
+	before := slice.clone(g_ex.bytes, context.temp_allocator)
+	testing.expect_value(t, ex_call(0, c, .Create, "b"), ipc.Fs_Error.Refused)
+	testing.expect_value(t, ex_call(0, c, .Remove, "a"), ipc.Fs_Error.Refused)
+	testing.expect(t, slice.equal(before, g_ex.bytes), "nothing is written")
+
+	// With two tables only the main sector says which one counts.
+	b := (^exfat.Boot_Sector)(raw_data(g_ex.bytes))
+	b.fats, b.clusters, b.fat_length = 2, 1000, 8
+	sum := u32(0)
+	for byte, i in g_ex.bytes[:11 * EX_SECTOR] {
+		if i != 106 && i != 107 && i != 112 {
+			sum = exfat.sum_32(sum, byte)
+		}
+	}
+	slice.fill(slice.reinterpret([]u32, g_ex.bytes[11 * EX_SECTOR:][:EX_SECTOR]), sum)
+	copy(g_ex.bytes[12 * EX_SECTOR:], g_ex.bytes[:12 * EX_SECTOR])
+	testing.expect_value(t, unreadable(), ipc.Fs_Error.Broken)
+	testing.expect_value(t, exfat.volume_open(), ipc.Fs_Error.None) // when it can be read
+	slice.fill(g_ex.bytes[:24 * EX_SECTOR], 0)
+	testing.expect_value(t, unreadable(), ipc.Fs_Error.Broken) // nobody knows what it is
+	testing.expect_value(t, exfat.volume_open(), ipc.Fs_Error.No_Volume)
+	free_all(context.temp_allocator)
+}
+
 // From wherever a read begins: only its ends need sectors that are fetched alone.
 @(test)
 exfat_reads_from_anywhere :: proc(t: ^testing.T) {

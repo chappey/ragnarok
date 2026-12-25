@@ -164,17 +164,15 @@ sectors_read :: proc "contextless" (first: u64, count: u32, into: int) -> bool {
 	return disk_move(.Read, first * u64(per), count * per, into)
 }
 
-// Finds the layout of the volume: from the main boot region, or if that is damaged from the backup.
+// Finds the layout of the volume: from the main boot region, or if that is damaged or cannot be read from the backup.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#3-main-and-backup-boot-regions
 volume_open :: proc "contextless" () -> ipc.Fs_Error {
 	if s.block_size < 512 || s.block_size > ipc.SECTOR_BYTES_MOST || s.block_size & (s.block_size - 1) != 0 || s.blocks == 0 {
 		return .No_Volume
 	}
-	if !g_move(.Read, 0, 1, 0) {
-		return .Broken
-	}
-	main := (^Boot_Sector)(&s.data.bytes[0])
-	named := string(main.name[:]) == FILE_SYSTEM_NAME
+	there := g_move(.Read, 0, 1, 0)
+	main := (^Boot_Sector)(&s.data.bytes[0]) // and then the backup
+	named := there && string(main.name[:]) == FILE_SYSTEM_NAME
 	// Only the main sector's flags are current, even if the rest of its region is damaged.
 	second := named && main.flags & FLAGS_ACTIVE_FAT != 0
 	one := main.fats == 1 // with two, only the transactions of another specification may write
@@ -184,10 +182,11 @@ volume_open :: proc "contextless" () -> ipc.Fs_Error {
 	}
 	for shift in u8(9) ..= 12 { // the backup's place depends on the sector size, which is in doubt
 		if region_check(BACKUP_REGION_AT, shift, second) {
-			return .None
+			// Which of two tables is in use, only the main sector knows. The other one may lead to the wrong clusters.
+			return .None if there || main.fats == 1 else .Broken
 		}
 	}
-	return .Broken if named else .No_Volume
+	return .Broken if named || !there else .No_Volume
 }
 
 // Reads the boot region at sector `first`, with sectors of 1 << shift bytes, and fills in g_volume
