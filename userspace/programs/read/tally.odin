@@ -41,7 +41,7 @@ tally_step :: proc "contextless" () -> (worked, shows: bool) {
 	}
 	began := ipc.now_us()
 	until := began + SLICE_US
-	for t.state == .Counting && ipc.now_us() < until {
+	for t.state == .Counting && !g_letters_stopped && ipc.now_us() < until {
 		if d.form == .Pages {
 			page_count(d)
 		} else {
@@ -68,7 +68,10 @@ page_count :: proc "contextless" (d: ^Document) {
 		return
 	}
 	t.places[t.at] = u32(t.count)
-	matches := page_matches(d, t.at)
+	matches, ok := page_matches(d, t.at)
+	if !ok {
+		return
+	}
 	t.count += len(matches)
 	t.is_short ||= len(matches) == MATCHES_MOST
 	t.at += 1

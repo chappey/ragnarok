@@ -28,13 +28,28 @@ Collector :: struct {
 	along:       [2]f64, // the way it went, of length 1
 	letter_size: f64,
 	last:        Box,
+	stop:        proc "contextless" (user_ptr: rawptr) -> bool,
+	user_ptr:    rawptr,
+	is_stopped:  bool,
 }
 
-// Fills `chars`, and says how many there are. With .Full and .Too_Complex they are the first ones.
-page_text :: proc "contextless" (d: ^Document, page: int, chars: []Char) -> (count: int, error: Error) {
-	c := Collector{chars = chars, size = page_size(d, page)}
-	error = page_walk(d, page, {user_ptr = rawptr(&c), glyph = glyph_collect})
+// Fills `chars`, and says how many there are. With .Full, .Too_Complex and .Stopped they are the first ones. `stop` is
+// as for page_render.
+page_text :: proc "contextless" (d: ^Document, page: int, chars: []Char, stop: proc "contextless" (user_ptr: rawptr) -> bool = nil, user_ptr: rawptr = nil) -> (count: int, error: Error) {
+	c := Collector{chars = chars, size = page_size(d, page), stop = stop, user_ptr = user_ptr}
+	device := Device{user_ptr = rawptr(&c), glyph = glyph_collect}
+	if stop != nil {
+		device.stop = proc "contextless" (user_ptr: rawptr) -> bool {
+			c := (^Collector)(user_ptr)
+			c.is_stopped ||= c.stop(c.user_ptr)
+			return c.is_stopped
+		}
+	}
+	error = page_walk(d, page, device)
 	right_to_left(chars[:c.count])
+	if c.is_stopped {
+		return c.count, .Stopped
+	}
 	if error == .None && c.is_full {
 		error = .Full
 	}

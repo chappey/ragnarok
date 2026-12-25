@@ -31,6 +31,8 @@ g_seeking: struct { // in the pages
 	is_on:   bool,
 	forward: bool,
 	page:    int,
+	is_new:  bool, // `from` is still to be found: it is the first letter below `part`
+	part:    f32, // of the page, as in Place
 	from:    int, // the letter behind which it goes on, or before which
 	left:    int, // pages
 	more:    int, // times that it goes on from what it finds, for keys that came meanwhile
@@ -79,18 +81,13 @@ search :: proc "contextless" (forward: bool, start: Place) {
 		g_seeking.more += 1
 		return
 	}
-	page, from := start.unit, -1
+	page, from, is_new := start.unit, -1, false
 	if found_is_in_sight() {
 		page, from = g_found.unit, g_found.at
 	} else {
-		for c, i in page_chars(d, page) {
-			if c.box.y0 >= start.part {
-				from = i - 1
-				break
-			}
-		}
+		is_new = true // reading the letters can take long, so not here
 	}
-	g_seeking = {true, forward, page, from, p.count + 1, 0}
+	g_seeking = {true, forward, page, is_new, start.part, from, p.count + 1, 0}
 }
 
 // Looks through some pages. False if there is nothing to do.
@@ -98,7 +95,7 @@ search_step :: proc "contextless" () -> bool {
 	if !g_seeking.is_on || document().form != .Pages {
 		return false
 	}
-	for until := ipc.now_us() + SLICE_US; g_seeking.is_on && ipc.now_us() < until; {
+	for until := ipc.now_us() + SLICE_US; g_seeking.is_on && !g_letters_stopped && ipc.now_us() < until; {
 		page_search()
 	}
 	return true
@@ -107,7 +104,23 @@ search_step :: proc "contextless" () -> bool {
 @(private = "file")
 page_search :: proc "contextless" () {
 	s, d := &g_seeking, document()
-	matches := page_matches(d, s.page)
+	if s.is_new {
+		chars := page_chars(d, s.page)
+		if g_letters_stopped {
+			return
+		}
+		s.is_new = false
+		for c, i in chars {
+			if c.box.y0 >= s.part {
+				s.from = i - 1
+				break
+			}
+		}
+	}
+	matches, ok := page_matches(d, s.page)
+	if !ok {
+		return
+	}
 	chosen := -1
 	for m, i in matches {
 		if s.forward && m[0] > s.from {

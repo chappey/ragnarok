@@ -69,6 +69,33 @@ pdf_reads_pages :: proc(t: ^testing.T) {
 	testing.expect_value(t, pdf.open(d, nil, memory), pdf.Error.Not_Pdf)
 }
 
+// A page can take seconds, so whoever reads its letters is asked meanwhile, and can end it.
+@(test)
+pdf_text_can_be_stopped :: proc(t: ^testing.T) {
+	d := new(pdf.Document)
+	memory := make([]u8, pdf.MEMORY_BYTES_LEAST)
+	defer {
+		free(d)
+		delete(memory)
+	}
+	contents := strings.concatenate({"BT /F1 9 Tf (Odin) Tj ", strings.repeat(" ", 2 << 20, context.temp_allocator), "(Thor) Tj ET"}, context.temp_allocator)
+	file := fmt.tprintf("%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1/Resources<</Font<</F1 4 0 R>>>>>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/Contents 5 0 R>>endobj\n4 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n5 0 obj<</Length %d>>stream\n%s\nendstream endobj\ntrailer<</Size 6/Root 1 0 R>>\n", len(contents), contents)
+	testing.expect_value(t, pdf.open(d, transmute([]u8)file, memory), pdf.Error.None)
+	chars: [64]pdf.Char
+	left := max(int)
+	stop :: proc "contextless" (left: rawptr) -> bool {
+		(^int)(left)^ -= 1
+		return (^int)(left)^ <= 0
+	}
+	count, error := pdf.page_text(d, 0, chars[:], stop, &left)
+	testing.expect(t, count >= 8 && left < max(int) - 2)
+	testing.expect_value(t, error, pdf.Error.None)
+	left = 1
+	count, error = pdf.page_text(d, 0, chars[:], stop, &left)
+	testing.expect_value(t, count, 4)
+	testing.expect_value(t, error, pdf.Error.Stopped)
+}
+
 // Without its table of objects a file is searched for them. What is left of a page is shown.
 @(test)
 pdf_survives_damage :: proc(t: ^testing.T) {

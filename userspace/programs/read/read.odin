@@ -111,6 +111,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if app.g_closes == .Wished {
 			leave()
 		}
+		// From here on no key is taken out of its turn, so whatever reads the letters of a page can stop for one.
+		g_letters_wait, g_letters_stopped = true, false
+		defer g_letters_wait = false
 		now := ipc.now_us()
 		due |= reload_look(now) | glide_step(now) | search_step()
 		if g_note != "" && now >= g_note_until {
@@ -146,6 +149,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				due = shows
 				continue
 			}
+		}
+		if g_waiting_count > 0 { // the mouse was moved while letters were read
+			continue
 		}
 		until := max(u64)
 		if g_glide_us != 0 {
@@ -326,6 +332,18 @@ note_set :: proc "contextless" (text: string) {
 
 // -- While something takes long --
 
+// While the letters of a page are read. Moving the mouse does not end that, and only its last place counts.
+letters_stop :: proc "contextless" (_: rawptr) -> bool {
+	stops := app.g_closes == .Wished
+	for event, key in app.next() {
+		waiting_add(event, key)
+	}
+	for w in g_waiting[:g_waiting_count] {
+		stops ||= w.event.kind != .Motion || g_selecting
+	}
+	return stops || app.g_closes == .Wished
+}
+
 // Between two chapters of a book, so that the window can be closed meanwhile.
 loading_check :: proc "contextless" () {
 	for event, key in app.next() {
@@ -341,6 +359,9 @@ loading_check :: proc "contextless" () {
 
 @(private = "file")
 waiting_add :: proc "contextless" (event: ipc.Event, key: keys.Key) {
+	if event.kind == .Motion && g_waiting_count > 0 && g_waiting[g_waiting_count - 1].event.kind == .Motion {
+		g_waiting_count -= 1
+	}
 	if g_waiting_count < len(g_waiting) {
 		g_waiting[g_waiting_count] = {event, key}
 		g_waiting_count += 1

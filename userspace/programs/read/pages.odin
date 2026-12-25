@@ -67,6 +67,8 @@ Sheet :: struct {
 }
 
 g_sheet: [SHEETS_MOST]Sheet
+g_letters_wait: bool // for the keys: reading the letters of a page ends when one comes
+g_letters_stopped: bool // so that has happened
 g_text: [SHEET_CHARS * 4]u8 // the letters of a page for a search
 
 // -- Loading --
@@ -279,7 +281,12 @@ sheet_fill :: proc "contextless" (d: ^Document, s: ^Sheet, page: int) -> bool {
 		s.chars = ([^]pdf.Char)(ipc.memory_new(bytes))[:SHEET_CHARS]
 	}
 	s.version, s.page, s.link_count, s.marked, s.match_count = d.version, page, 0, 0, 0
-	s.count, _ = pdf.page_text(&d.paged.document, page, s.chars) // what there is of it
+	error: pdf.Error // of others, what there is of it counts
+	s.count, error = pdf.page_text(&d.paged.document, page, s.chars, letters_stop if g_letters_wait else nil)
+	if error == .Stopped {
+		s.version, g_letters_stopped = 0, true
+		return false
+	}
 	return true
 }
 
@@ -321,7 +328,7 @@ sheets_step :: proc "contextless" () -> bool {
 	for page in first ..= last {
 		s := sheet_find(d, page)
 		if s == nil {
-			return sheet_get(d, page) != nil
+			return sheet_get(d, page) != nil || g_letters_stopped
 		}
 		if g_marking && s.marked != g_pattern_number {
 			sheet_mark(s)
@@ -363,19 +370,19 @@ sheet_mark :: proc "contextless" (s: ^Sheet) {
 	}
 }
 
-// All matches of any page.
-page_matches :: proc "contextless" (d: ^Document, page: int) -> [][2]int {
+// All matches of any page. Not ok: the user wants something else first, so ask again.
+page_matches :: proc "contextless" (d: ^Document, page: int) -> (matches: [][2]int, ok: bool) {
 	s := sheet_find(d, page)
 	if s == nil {
 		s = &g_sheet[0]
 		if (s.version != d.version || s.page != page) && !sheet_fill(d, s, page) {
-			return nil
+			return nil, !g_letters_stopped
 		}
 	}
 	if s.marked != g_pattern_number {
 		sheet_mark(s)
 	}
-	return s.matches[:s.match_count]
+	return s.matches[:s.match_count], true
 }
 
 // Its letters, wherever they are kept.
