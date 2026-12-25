@@ -344,7 +344,10 @@ key_receive :: #force_no_inline proc "contextless" (s: ^Station, padded: []u8, i
 		if s.is_agreed && !is_sealed {
 			return
 		}
-		s.nonce = nonce_make(s)
+		// If this comes again, the access point may still take our answer to the first one, so the nonce stays the same.
+		if !s.pending {
+			s.nonce = nonce_make(s)
+		}
 		s.fresh = pair_keys(&s.master, s.network.bssid, s.mac, m.nonce, s.nonce)
 		s.pending = true
 		key_send(s, &s.fresh, KEY_VERSION | KEY_PAIR | KEY_MIC, replay, &s.nonce, OUR_RSN[:], is_sealed) // 12.7.6.3

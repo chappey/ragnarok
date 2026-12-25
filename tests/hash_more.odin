@@ -161,35 +161,36 @@ ccm_is_that_of_core :: proc(t: ^testing.T) {
 	}
 }
 
-// Wrapped here with single blocks of core. https://www.rfc-editor.org/rfc/rfc3394.html#section-2.2.1
+// The AES key wrap, with single blocks of core. https://www.rfc-editor.org/rfc/rfc3394.html#section-2.2.1
+key_wrap_of_core :: proc(secret, key: []u8) -> []u8 {
+	c: aes.Context_ECB
+	aes.init_ecb(&c, secret)
+	out := slice.concatenate([][]u8{slice.repeat([]u8{0xA6}, 8, context.temp_allocator), key}, context.temp_allocator)
+	n := len(key) / 8
+	for j in 0 ..< 6 {
+		for i in 1 ..= n {
+			b: [16]u8
+			copy(b[:], out[:8])
+			copy(b[8:], out[8 * i:][:8])
+			aes.encrypt_ecb(&c, b[:], b[:])
+			b[7] ~= u8(n * j + i) // below 256 for these keys
+			copy(out, b[:8])
+			copy(out[8 * i:], b[8:])
+		}
+	}
+	return out
+}
+
 @(test)
 key_unwraps :: proc(t: ^testing.T) {
-	wrap :: proc(secret, key: []u8) -> []u8 {
-		c: aes.Context_ECB
-		aes.init_ecb(&c, secret)
-		out := slice.concatenate([][]u8{slice.repeat([]u8{0xA6}, 8, context.temp_allocator), key}, context.temp_allocator)
-		n := len(key) / 8
-		for j in 0 ..< 6 {
-			for i in 1 ..= n {
-				b: [16]u8
-				copy(b[:], out[:8])
-				copy(b[8:], out[8 * i:][:8])
-				aes.encrypt_ecb(&c, b[:], b[:])
-				b[7] ~= u8(n * j + i) // below 256 for these keys
-				copy(out, b[:8])
-				copy(out[8 * i:], b[8:])
-			}
-		}
-		return out
-	}
 	// https://www.rfc-editor.org/rfc/rfc3394.html#section-4.1
-	testing.expect(t, slice.equal(wrap(unhex("000102030405060708090a0b0c0d0e0f"), unhex("00112233445566778899aabbccddeeff")), unhex("1fa68b0a8112b447aef34bd8fb5a7b829d3e862371d2cfe5")))
+	testing.expect(t, slice.equal(key_wrap_of_core(unhex("000102030405060708090a0b0c0d0e0f"), unhex("00112233445566778899aabbccddeeff")), unhex("1fa68b0a8112b447aef34bd8fb5a7b829d3e862371d2cfe5")))
 	dice: Dice
 	for size := 16; size <= 256; size += 8 {
 		secret, key := roll_bytes(&dice, 16), roll_bytes(&dice, size)
 		k: cipher.Key
 		testing.expect(t, cipher.key_set(&k, .Aes_128_Gcm, secret))
-		wrapped := wrap(secret, key)
+		wrapped := key_wrap_of_core(secret, key)
 		bad := slice.clone(wrapped, context.temp_allocator)
 		bad[roll(&dice, len(bad))] ~= 1 << uint(roll(&dice, 8))
 		_, ok := cipher.key_unwrap(&k, bad)
