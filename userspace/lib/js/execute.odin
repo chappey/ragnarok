@@ -1805,12 +1805,7 @@ iterator_open :: proc "contextless" (vm: ^VM, from: Value, how := UNDEFINED) -> 
 		throw_type(vm, "Result of the Symbol.iterator method is not an object")
 		return
 	}
-	next = get_name(vm, iterator, .Next) or_return
-	if iterator_is_own(iterator, next) {
-		next = UNDEFINED
-	} else if next == UNDEFINED {
-		next = NULL // a mistake only when it is called
-	}
+	next = iterator_direct(vm, iterator) or_return
 	return iterator, next, true
 }
 
@@ -1821,6 +1816,9 @@ iterator_next :: proc "contextless" (vm: ^VM, iterator, next: Value) -> (value: 
 	}
 	if next == vm.names[.Generator_Next] && as_object(iterator).kind == .Generator {
 		return generator_next(vm, (^Coroutine)(as_object(iterator)))
+	}
+	if next == vm.names[.Helper_Next] && as_object(iterator).kind == .Iterator_Helper && (^Iterator_Helper)(as_object(iterator)).what != .Wrapped {
+		return helper_step(vm, (^Iterator_Helper)(as_object(iterator)))
 	}
 	result := call(vm, next, iterator) or_return
 	if !is_object(result) {

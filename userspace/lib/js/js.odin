@@ -80,7 +80,7 @@ Name :: enum u8 {
 	// Symbols
 	Iterator, Async_Iterator, To_Primitive, Has_Instance, To_String_Tag, Species, Is_Concat_Spreadable, Unscopables,
 	// Functions
-	Array_Values, Array_Class, Poison, Generator_Next, Promise_Class, Promise_Then, Regexp_Exec, Buffer_Class,
+	Array_Values, Array_Class, Poison, Generator_Next, Iterator_Class, Helper_Next, Promise_Class, Promise_Then, Regexp_Exec, Buffer_Class,
 	Int8_Class, Uint8_Class, Uint8_Clamped_Class, Int16_Class, Uint16_Class, Int32_Class, Uint32_Class, Float16_Class, Float32_Class,
 	Float64_Class, // in the order of View_Item
 }
@@ -128,6 +128,8 @@ Proto :: enum u8 {
 	Set_Iterator,
 	String_Iterator,
 	Iterator_Base, // of all iterators
+	Iterator_Helper,
+	Iterator_Wrap,
 	Generator,
 	Generator_Function,
 	Async_Function,

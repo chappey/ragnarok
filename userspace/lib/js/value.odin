@@ -173,6 +173,7 @@ Kind :: enum u8 {
 	Regexp,
 	Promise,
 	Iterator,
+	Iterator_Helper, // iterator.odin
 	Generator,
 	Async_Generator,
 	Coroutine, // an async function that waits. No script ever has it

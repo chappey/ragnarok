@@ -368,6 +368,14 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		mark_block(vm, p.reactions)
 	case .Iterator:
 		mark(vm, (^Iterator)(h).target)
+	case .Iterator_Helper:
+		i := (^Iterator_Helper)(h)
+		for v in ([?]Value{i.iterator, i.next, i.inner, i.inner_next, i.function}) {
+			mark(vm, v)
+		}
+		for list in ([?]^Array{i.items, i.padding, i.keys}) {
+			mark_block(vm, list)
+		}
 	case .Generator, .Async_Generator, .Coroutine:
 		c := (^Coroutine)(h)
 		mark_block(vm, c.waiting)

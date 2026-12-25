@@ -179,6 +179,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	number_setup(vm) or_return
 	map_setup(vm) or_return
 	weak_setup(vm) or_return
+	iterator_setup(vm) or_return
 	generator_setup(vm) or_return
 	async_setup(vm) or_return
 	promise_setup(vm) or_return
