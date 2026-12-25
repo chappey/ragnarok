@@ -40,6 +40,9 @@ Error :: enum u8 {
 	Bad_Handle,
 	Bad_Index, // it points behind the vertices
 	Bad_Order, // of commands: a draw outside of a pass, or a pass within another
+	Bad_Number, // one that is none, or without end. Only from a card, as are the next two
+	Not_Written, // a buffer or texture of which a part was never given
+	No_Card, // it is gone, and will not come back: see soften
 }
 
 Backend :: enum u8 {

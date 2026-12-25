@@ -259,8 +259,8 @@ SCORES_FILE     :: "scores.ini" // which the games share. Services 35.8
 @(rodata)
 APPS := [ipc.App]App {
 	.Terminal   = {kind = .Terminal},
-	.Files      = {kind = .Program, grants = {.Launch, .Audio, .Clipboard}, folders = true},
-	.Launcher   = {kind = .Program, grants = {.Launch, .Audio, .Clipboard}, folders = true, folder = ipc.PROGRAMS_FOLDER, overlay = true, finds = true},
+	.Files      = {kind = .Program, grants = {.Launch, .Audio, .Clipboard, .Gpu}, folders = true},
+	.Launcher   = {kind = .Program, grants = {.Launch, .Audio, .Clipboard, .Gpu}, folders = true, folder = ipc.PROGRAMS_FOLDER, overlay = true, finds = true},
 	.Monitor    = {kind = .Program, grants = {.Telemetry, .Clipboard}},
 	.Doom       = {kind = .Program, grants = {.Audio}, keeps = "doom"},
 	.Mines      = {kind = .Program, state = SCORES_FILE},
@@ -529,7 +529,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 	if !there || name == "" {
 		return -1, .Refused
 	}
-	kind, grants := Kind.Program, flags & {.Telemetry, .Launch, .Clipboard, .Record}
+	kind, grants := Kind.Program, flags & {.Telemetry, .Launch, .Clipboard, .Record, .Gpu}
 	recalls := false
 	image: sys.Handle
 	switch {
@@ -616,6 +616,9 @@ stage_connect :: proc "contextless" (number: int, delegations: []Delegation, fla
 		if files_link(number, d.volume, d.path, d.single, d.writable && .Read_Only not_in flags) == nil {
 			return false
 		}
+	}
+	if .Gpu in flags {
+		gpu_link(number)
 	}
 	return (.Pipes in flags || window_link(number)) &&
 	       (flags & {.Net, .Tcp} == {} || net_link(number, raw = .Tcp in flags) != nil) &&

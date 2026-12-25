@@ -94,6 +94,8 @@ Service :: enum u32 {
 	Recorder, // a Recorder, by the same
 	Image, // a Picture of 0xAARRGGBB for the clipboard or from it. To the window manager `code` is the window
 	Agenda, // an Agenda, by the window manager
+	Renderer, // a Gpu_Card
+	Gpu, // a Channel of lib:gpu, of GPU_LINK_BYTES
 }
 
 Message :: struct {
@@ -230,6 +232,8 @@ is_started_from :: proc "contextless" (path: string) -> bool {
 	return fmt.equal_fold(name, SYSTEM_FOLDER) || fmt.equal_fold(name, PROGRAMS_FOLDER)
 }
 
+GPU_LINK_BYTES :: 9 << 20 // our choice. See lib:gpu, which nothing here has to know
+
 NETS_MOST   :: 8 // our choice: connections to the network for one program
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes
 
@@ -247,6 +251,7 @@ Run_Flag :: enum u32 {
 	Screen, // a picture of all that is on the screen
 	Record, // it can give orders to the program that records. What that writes goes to its own folder
 	Read_Only, // nothing more: it cannot change the files that it is given, even if the caller can
+	Gpu, // the service that draws in 3D, if there is one. Without it nothing fails, as a program can also draw by itself
 	// From init to programs of the system, and never in a Run: nobody can pass these on. Security 3.14
 	Stop_Windows, // it can end the program behind any window
 	Clock, // it says what time it is

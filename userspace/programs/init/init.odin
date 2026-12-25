@@ -32,6 +32,7 @@ Kind :: enum {
 	Volume,
 	Net,
 	Audio,
+	Gpu,
 	Wm,
 	Terminal, // the user's own hands: it is given all volumes, the network and sound. Security 3.7
 	Program, // it has what it was started with
@@ -62,8 +63,8 @@ Program :: struct {
 
 BRIDGES :: bit_set[Kind]{.Bridge, .Puppet, .Mesh} // all the same program
 
-TERMINAL_GRANTS :: ipc.Run_Flags{.Telemetry, .Launch, .Clipboard, .Wallpaper, .Power, .Record}
-BRIDGE_GRANTS   :: ipc.Run_Flags{.Telemetry, .Launch, .Screen, .Stop_Windows, .Record}
+TERMINAL_GRANTS :: ipc.Run_Flags{.Telemetry, .Launch, .Clipboard, .Wallpaper, .Power, .Record, .Gpu}
+BRIDGE_GRANTS   :: ipc.Run_Flags{.Telemetry, .Launch, .Screen, .Stop_Windows, .Record, .Gpu}
 WM_GRANTS       :: ipc.Run_Flags{.Stop_Windows, .Power}
 NET_GRANTS      :: ipc.Run_Flags{.Clock}
 NEVER_PASSED    :: ipc.Run_Flags{.Stop_Windows, .Clock, .Power, .Remote} // on to another program. Security 3.14
@@ -77,7 +78,7 @@ g_fonts: [ipc.Font_Name]Font_File
 g_wm_end: ipc.Message // that the window manager has failed, for the one that comes after it. None: it has not
 g_wm_lock := ipc.Lock.Open // as the last run of the window manager has left it
 g_desktop: sys.Handle // what the window manager counts, for whoever has the telemetry
-g_wm, g_net, g_audio, g_serial, g_bridge, g_puppet, g_mesh: int // programs, or -1
+g_wm, g_net, g_audio, g_gpu, g_serial, g_bridge, g_puppet, g_mesh: int // programs, or -1
 // Our choice: no clock is right outside of 2026 to 2099.
 UNIX_LEAST :: i64(1_767_225_600)
 UNIX_MOST  :: i64(4_102_444_799)
@@ -98,7 +99,7 @@ program_main :: proc "c" (memory: ^ipc.System) -> ! {
 		sys.task_exit() // the kernel says so and stops. Services 2.7
 	}
 	g_telemetry, g_input = (^ipc.Telemetry)(telemetry), (^ipc.Input)(input)
-	g_boot, g_wm, g_net, g_audio, g_serial, g_bridge, g_puppet, g_mesh, g_backdrop_program, g_loaded_for = -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
+	g_boot, g_wm, g_net, g_audio, g_gpu, g_serial, g_bridge, g_puppet, g_mesh, g_backdrop_program, g_loaded_for = -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
 
 	others_us: u64 // until when the services wait for volumes, to have all from the start
 	volumes_follow()
@@ -125,6 +126,9 @@ services_start :: proc "contextless" () {
 	}
 	if s.audio.region != 0 {
 		g_audio = service_new(.Audio)
+	}
+	if s.gpu.region != 0 {
+		g_gpu = service_new(.Gpu)
 	}
 	g_screen = s.screen
 	if s.display.region != 0 {
@@ -479,7 +483,7 @@ program_ended :: proc "contextless" (number: int) {
 
 is_service :: proc "contextless" (number: int) -> bool {
 	p := g_programs[number]
-	return number == g_wm || number == g_net || number == g_audio || number == g_serial || number == g_bridge || number == g_puppet || number == g_mesh ||
+	return number == g_wm || number == g_net || number == g_audio || number == g_gpu || number == g_serial || number == g_bridge || number == g_puppet || number == g_mesh ||
 	       (p.kind == .Volume && g_volumes[p.volume].state == .Ready && g_volumes[p.volume].program == number)
 }
 
@@ -495,7 +499,7 @@ service_new :: proc "contextless" (kind: Kind) -> int {
 // run, and is tried again a second later.
 service_start :: proc "contextless" (number: int) -> bool {
 	p := &g_programs[number]
-	@(static, rodata) names := #partial [Kind]string{.Volume = "exfat", .Net = "net", .Audio = "audio", .Wm = "wm", .Terminal = "terminal", .Bridge = "bridge", .Puppet = "bridge", .Mesh = "bridge"}
+	@(static, rodata) names := #partial [Kind]string{.Volume = "exfat", .Net = "net", .Audio = "audio", .Gpu = "gpu", .Wm = "wm", .Terminal = "terminal", .Bridge = "bridge", .Puppet = "bridge", .Mesh = "bridge"}
 	image := s.fat if p.kind == .Volume && g_volumes[p.volume].is_fat else image_named(names[p.kind])
 	name_set(number, "fat" if image == s.fat else names[p.kind])
 	good := image != 0 && program_make(number, image, nil)
@@ -520,6 +524,7 @@ service_connect :: proc "contextless" (number: int) -> bool {
 		hardware_connect(number, .Card, s.net) or_return
 		own_link(number, ipc.WIFI_FILE, writable = true)
 	case .Audio:  hardware_connect(number, .Speaker, s.audio) or_return
+	case .Gpu:    hardware_connect(number, .Renderer, s.gpu) or_return
 	case .Wm:
 		p.grants, p.start.lock = WM_GRANTS, g_wm_lock
 		font_grant(number) or_return

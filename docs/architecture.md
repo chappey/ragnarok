@@ -16,7 +16,7 @@ Three working rules guide the kernel right now:
 
 **The QEMU caveat.** So far, Ragnarök has only ever booted and run under QEMU (software emulation, TCG), and the drivers for a real wireless card and for the network chip of real laptops have never met one. Writing against hardware standards keeps us from baking QEMU assumptions in on purpose, but it proves nothing about real machines. Real firmware, real ACPI tables, Intel IOMMUs, and misbehaving NVMe/xHCI/HDA controllers will turn up bugs that QEMU simply does not model. Until this boots on actual x86-64 hardware, treat every driver as tested in emulation and unverified on silicon.
 
-**Out of scope for now:** POSIX compatibility, a scripting language for the system itself (`lib:js` is only for web pages), multi-user accounts, BIOS boot, 32-bit code, and GPU 3D acceleration (a huge driver, with vendor firmware blobs). `lib:gpu` draws 3D, but computes every pixel on the processor: it needs no driver, and is not a step towards one (Services 77).
+**Out of scope for now:** POSIX compatibility, a scripting language for the system itself (`lib:js` is only for web pages), multi-user accounts, BIOS boot, 32-bit code, and drivers for real graphics cards (huge, with vendor firmware blobs). `lib:gpu` draws 3D on the processor (Services 77), or on the card of the computer that runs the machine, by way of QEMU's virtio card (Services 97).
 
 ## Today
 
@@ -103,6 +103,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `exfat` | Read/write exFAT filesystem service | Microsoft exFAT |
 | `net` | Full userspace network stack from Ethernet frames to HTTPS | Cited RFCs |
 | `audio` | Mixes per-program audio streams into the kernel sound ring | |
+| `gpu` | Draws in 3D on the graphics card for all programs that may; only there if the card can | TGSI, virgl |
 | `wm` | Tiling window manager, bar, clipboard, keyboard/mouse routing | HID Usage Tables |
 | `terminal` | Interactive shell prompt, pipelines, network commands, launching | ECMA-48 |
 | `edit` | Modal text editor | |
@@ -208,7 +209,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:diff` | Myers O(ND) diff and streaming unified patch applier | Myers 1986, POSIX |
 | `lib:git` | Reads repositories of git: objects, packs, refs, history, the index, and the state of the working files | gitformat-pack(5), gitformat-loose(5), gitformat-index(5), gitignore(5) |
 | `lib:draw` | Software 2D rasterizer with linear-light blending, and antialiased paths, strokes, and clips | sRGB, ISO 32000 |
-| `lib:gpu` | 3D pictures from lists of commands, drawn in software in tiles; shadows, light, and models from OBJ and GLB files | glTF 2.0, Wavefront OBJ and MTL |
+| `lib:gpu` | 3D pictures from lists of commands, drawn in software in tiles or by the service `gpu`; shadows, light, and models from OBJ and GLB files | glTF 2.0, Wavefront OBJ and MTL |
 | `lib:font` | TrueType outline rasterizer, monospace cell grid, TrueType, CFF, and Type 1 outlines as paths, fonts of only some glyphs, and unpacking WOFF2 | OpenType, WOFF2, Adobe #5176, #5177, Adobe Type 1 Font Format |
 | `lib:ui` | Immediate-mode widgets (panels, lists, buttons, sliders, dialogs) | |
 | `lib:shown` | What a picture shows as text, for the bridge | |

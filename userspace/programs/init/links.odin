@@ -241,6 +241,11 @@ recorder_link :: proc "contextless" (client: int) -> bool {
 
 KINDS_LOUD :: bit_set[Kind]{.Terminal, .Wm} // they can set the volume of all
 
+// A program draws by itself if this cannot be, so nobody has to know.
+gpu_link :: proc "contextless" (client: int) {
+	link_new(client, g_gpu, .Gpu, ipc.GPU_LINK_BYTES)
+}
+
 audio_link :: proc "contextless" (client: int, loud := false) -> bool {
 	return link_new(client, g_audio, .Audio, size_of(ipc.Audio_Stream), {writable = loud || g_programs[client].kind in KINDS_LOUD}) != nil
 }
