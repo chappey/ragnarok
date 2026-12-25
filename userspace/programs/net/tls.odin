@@ -243,7 +243,8 @@ record_read :: proc "contextless" () -> (content: Content, data: []u8, ok: bool)
 			continue
 		}
 		if !t.in_.on {
-			return content, data, length > 0
+			ok = length > 0 || tls_fail(.Unexpected, NOT_ALLOWED) // https://www.rfc-editor.org/rfc/rfc8446.html#section-5.1
+			return content, data, ok
 		}
 		tag: [16]u8
 		if content != .Data || length < 17 {

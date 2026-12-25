@@ -32,7 +32,6 @@ Net_World :: struct {
 }
 
 // One connection that is open, with the network up or not
-@(private="file")
 net_begin :: proc(up := true) -> ^Net_World {
 	w := new(Net_World)
 	w.start.clock.khz = 1_000_000_000 // so fast that the time almost stands still, however long the test is held up
@@ -49,20 +48,17 @@ net_begin :: proc(up := true) -> ^Net_World {
 	return w
 }
 
-@(private="file")
 net_end :: proc(w: ^Net_World) {
 	w.c^ = {}
 	ipc.g_start, net.g_card, net.g_up, net.g_sent = nil, nil, false, 0
 	free(w)
 }
 
-@(private="file")
 net_time_set :: proc(w: ^Net_World, us: u64) {
 	w.start.clock.start = u64(intrinsics.read_cycle_counter()) - us * (w.start.clock.khz / 1000)
 }
 
 // The server acknowledges all up to `taken` and says how much it takes after that, maybe with data.
-@(private="file")
 net_server_says :: proc(w: ^Net_World, window: u16, data: []u8 = nil) {
 	segment := make([]u8, size_of(net.Tcp) + len(data), context.temp_allocator)
 	(^net.Tcp)(raw_data(segment))^ = {
