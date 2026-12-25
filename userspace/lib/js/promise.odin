@@ -646,6 +646,8 @@ job_run :: proc "contextless" (vm: ^VM, job: Job, a, b, c: Value) -> bool {
 	case .Array:
 		both := (^Array)(as_object(c))
 		derived.resolve, derived.reject = both.items[0], both.items[1]
+	case .From_Async:
+		return from_async_resume(vm, (^From_Async)(as_object(c)), job == .Fulfilled, b)
 	case:
 		return async_resume(vm, (^Coroutine)(as_object(c)), job == .Fulfilled, b)
 	}

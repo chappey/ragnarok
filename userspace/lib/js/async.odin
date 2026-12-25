@@ -296,7 +296,7 @@ As no script ever has one, it is an object with functions of its own. That an it
 rejected, or when it has no `throw`, is from the 16th edition:
 https://262.ecma-international.org/16.0/#sec-asyncfromsynciteratorcontinuation
 */
-@(private="file")
+@(private)
 async_from_sync :: proc "contextless" (vm: ^VM, iterator, next: Value) -> (result, method: Value, ok: bool) {
 	shared := array_of(vm, iterator, next)
 	(shared != nil) or_return

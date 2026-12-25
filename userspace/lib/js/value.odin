@@ -174,6 +174,7 @@ Kind :: enum u8 {
 	Promise,
 	Iterator,
 	Iterator_Helper, // iterator.odin
+	From_Async, // from_async.odin. No script ever has it
 	Generator,
 	Async_Generator,
 	Coroutine, // an async function that waits. No script ever has it

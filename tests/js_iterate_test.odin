@@ -6,7 +6,7 @@ import "core:strings"
 import "core:testing"
 import "lib:js"
 
-// What lib:js has around iterators: their own methods, and the ones of Set that take another one. What is
+// What lib:js has around iterators: their own methods, the ones of Set that take another one, and Array.fromAsync. What is
 // expected follows the steps of ECMA-262, 17th edition, and of the proposals that iterator.odin names.
 
 @(private="file")
@@ -78,6 +78,7 @@ js_iterator_keeps :: proc(t: ^testing.T) {
 	prints(t, "var n = 300, it = Iterator.zip([upto(n).map(i => (churn(), 'a' + i)), upto(n).flatMap(i => (churn(), ['b' + i])), upto(n).chunks(1).map(c => (churn(), 'c' + c))]); var bad = 0, i = 0; for (var [a, b, c] of it) { i++; churn(); if (a != 'a' + i || b != 'b' + i || c != 'c' + i) bad++ } log(i, bad)", "closed it;closed it;300 0;")
 	prints(t, "log(upto(400).reduce((s, x) => (churn(), 'r' + (s.length + x)), ''), upto(300).windows(3).map(w => (churn(), w.join(''))).toArray()[297], upto(200).map(x => (churn(), {toString: () => (churn(), 'q' + x)})).join('').length)", "r404 298299300 692;")
 	prints(t, "var s = new Set(upto(200).map(x => 'k' + x)), o = {size: 1e9, has: x => (s.delete(x), churn(), true), keys: () => upto(200).map(x => (churn(), 'k' + x))}; var i = s.intersection(o); log(s.size, i.size, [...i][199]); s = new Set(['k1', 'z']); o.size = 0; log([...s.union(o)].length, [...s.symmetricDifference(o)].length, [...s.difference(o)], s.isDisjointFrom(o))", "0 200 k200;closed it;201 200 z false;")
+	prints(t, "async function f() { var it = upto(300).map(x => (churn(), Promise.resolve('p' + x))); var a = await Array.fromAsync(it, async x => (churn(), x + '!')); log(a.length, a[299], a.every((x, i) => x == 'p' + (i + 1) + '!')) } f()", "300 p300! true;")
 }
 
 @(test)
@@ -86,4 +87,10 @@ js_set_relations :: proc(t: ^testing.T) {
 	prints(t, "var a = new Set([1, -0]); log(fails(() => a.union([1])), fails(() => a.union({size: -1})), fails(() => a.union({size: 1})), fails(() => Set.prototype.union.call(new Map, a)), Object.is([...a.union(new Map([[2, 3]]))][1], 0), [...a.union(new Map([[2, 3]]))])", "TypeError RangeError TypeError TypeError true 1,0,2;")
 	// Ones that change it while it is looked at
 	prints(t, "var s = new Set([1, 2, 3]), other = {size: 9, has(x) { if (s.has(2)) { s.clear(); s.add(7).add(1) } return true }, keys() {}}; log([...s.intersection(other)], [...s]); s = new Set([1, 2]); log(s.isSubsetOf({size: 9, has: x => (x < 50 && s.add(x + 1), x < 50), keys() {}}), s.size)", "1,7 7,1;false 50;")
+}
+
+@(test)
+js_array_from_async :: proc(t: ^testing.T) {
+	prints(t, "Array.fromAsync([1, Promise.resolve(2)]).then(a => log('sync', a)); Array.fromAsync({length: 2, 0: Promise.resolve('x'), 1: 'y'}, (v, i) => v + i).then(a => log('like', a)); (async () => log('async', await Array.fromAsync((async function* () { yield 1; yield 2 })(), async x => x * 2)))()", "like x0,y1;sync 1,2;async 2,4;")
+	prints(t, "Array.fromAsync(upto(3), () => { throw 'no' }).catch(e => log(e)); Array.fromAsync(null).catch(e => log(e.name)); Array.fromAsync([], 1).catch(e => log(e.name)); Array.fromAsync([Promise.reject('r')]).catch(e => log(e))", "TypeError;TypeError;closed it;r;no;")
 }

@@ -47,7 +47,7 @@ ARRAY_METHODS := [?]Method {
 }
 
 @(private="file", rodata)
-ARRAY_STATICS := [?]Method{{"from", array_from, 1}, {"isArray", array_is, 1}, {"of", array_make_of, 0}}
+ARRAY_STATICS := [?]Method{{"from", array_from, 1}, {"fromAsync", array_from_async, 1}, {"isArray", array_is, 1}, {"of", array_make_of, 0}}
 
 @(private="file", rodata)
 ITERATOR_METHODS := [?]Method{{"next", iterator_next_native, 0}}
@@ -289,14 +289,14 @@ array_is :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 
 // What a method makes as its result, whose length is not set yet if it is a plain array. In any other one a script can have
 // changed everything whenever it runs, and it may be no array at all, so items are put there with `item_define`.
-@(private="file")
+@(private)
 Made :: struct {
 	using o:  ^Object,
 	is_plain: bool,
 }
 
 // Made by that constructor, with those arguments, or a plain array if it is undefined or Array itself.
-@(private="file")
+@(private)
 array_by :: proc "contextless" (vm: ^VM, class: Value, args: []Value, length: int) -> (made: Made, ok: bool) {
 	if class == UNDEFINED || class == vm.names[.Array_Class] {
 		if length > LENGTH_MOST {
@@ -324,7 +324,7 @@ array_species :: proc "contextless" (vm: ^VM, o: ^Object, length: int) -> (made:
 }
 
 // https://262.ecma-international.org/11.0/#sec-createdatapropertyorthrow
-@(private="file")
+@(private)
 item_define :: proc "contextless" (vm: ^VM, made: Made, index: int, v: Value) -> bool {
 	if made.is_plain && index == int((^Array)(made.o).length) {
 		return array_push(vm, (^Array)(made.o), v)
@@ -855,7 +855,7 @@ item_delete :: proc "contextless" (vm: ^VM, o: ^Object, index: int) -> bool {
 	return true
 }
 
-@(private="file")
+@(private)
 length_set :: proc "contextless" (vm: ^VM, o: ^Object, length: int) -> bool {
 	return set_name(vm, object_value(o), .Length, count_value(length))
 }
