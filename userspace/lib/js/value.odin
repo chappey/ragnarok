@@ -208,6 +208,7 @@ Kind :: enum u8 {
 	Segmenter,
 	Segments,
 	Segment_Iterator,
+	Duration_Format,
 }
 
 Flag :: enum u16 {

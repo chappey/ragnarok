@@ -201,3 +201,15 @@ js_intl_segmenter :: proc(t: ^testing.T) {
 	prints(t, "var s = new Intl.Segmenter('en', {granularity: 'word'}), x = s.segment('ab cd'), i = x[Symbol.iterator](); console.log(JSON.stringify([x.containing(4), x.containing(1.9), x.containing(5), x.containing(-1)]), JSON.stringify(s.resolvedOptions()), String(i), i.next().value.segment, i[Symbol.iterator]() === i, [...i].length, i.next().done); try { new Intl.Segmenter('en', {granularity: 'line'}) } catch (e) { console.log(e.name) }",
 		"[{\"segment\":\"cd\",\"index\":3,\"input\":\"ab cd\",\"isWordLike\":true},{\"segment\":\"ab\",\"index\":0,\"input\":\"ab cd\",\"isWordLike\":true},null,null] {\"locale\":\"en\",\"granularity\":\"word\"} [object Segmenter String Iterator] ab true 2 true;RangeError;")
 }
+
+@(test)
+js_intl_duration_format :: proc(t: ^testing.T) {
+	ALL :: "var all = {years: 1, months: 2, weeks: 3, days: 4, hours: 5, minutes: 6, seconds: 7, milliseconds: 8, microseconds: 9, nanoseconds: 10}, show = (o, ...d) => console.log(d.map(d => new Intl.DurationFormat('en', o).format(d)).join(' | ')); "
+	prints(t, ALL + "show({}, {hours: 1, minutes: 30}, {}.x ?? 'P1DT2H'); for (var style of ['long', 'short', 'narrow', 'digital']) show({style}, all)",
+		"1 hr, 30 min | 1 day, 2 hr;1 year, 2 months, 3 weeks, 4 days, 5 hours, 6 minutes, 7 seconds, 8 milliseconds, 9 microseconds, 10 nanoseconds;1 yr, 2 mths, 3 wks, 4 days, 5 hr, 6 min, 7 sec, 8 ms, 9 \u03BCs, 10 ns;1y 2m 3w 4d 5h 6m 7s 8ms 9\u03BCs 10ns;1 yr, 2 mths, 3 wks, 4 days, 5:06:07.00800901;")
+	// The sign is written once, even in front of 0, and minutes stay between hours and seconds.
+	prints(t, ALL + "show({style: 'digital'}, {minutes: -5}, {hours: 1, seconds: 3}, {milliseconds: -5}); show({style: 'digital', fractionalDigits: 2, hoursDisplay: 'auto'}, {seconds: 59, milliseconds: 999}); show({hours: 'numeric', secondsDisplay: 'auto'}, {hours: 1, seconds: 3}, {minutes: 2}); show({milliseconds: 'numeric'}, {seconds: 9007199254740991, nanoseconds: 999999999})",
+		"-0:05:00 | 1:00:03 | -0:00:00.005;00:59.99;1:00:03 | 0:02;9,007,199,254,740,991.999999999 sec;")
+	prints(t, "var e = f => { try { return f() } catch (e) { return e.name } }, d = new Intl.DurationFormat('en', {style: 'digital', fractionalDigits: 3}); console.log(d.formatToParts({days: 1, hours: 2, seconds: 3}).map(p => p.type + ':' + p.value + (p.unit ? '@' + p.unit : '')).join('|')); console.log([{}, {hours: 1.5}, {hours: 1, minutes: -1}, 'x', 5].map(v => e(() => d.format(v))), e(() => new Intl.DurationFormat('en', {hours: 'numeric', minutes: 'long'})), Temporal.Duration.from('PT2H').toLocaleString('en', {style: 'long'}));  var r = d.resolvedOptions(); console.log(r.style, r.days, r.daysDisplay, r.hours, r.minutes, r.milliseconds, r.fractionalDigits)",
+		"integer:1@day|literal: @day|unit:day@day|literal:, |integer:2@hour|literal::|integer:00@minute|literal::|integer:03@second|decimal:.@second|fraction:000@second;TypeError,RangeError,RangeError,RangeError,TypeError RangeError 2 hours;digital short auto numeric 2-digit numeric 3;")
+}

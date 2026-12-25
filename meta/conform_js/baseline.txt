@@ -580,7 +580,11 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	hourCycle.js
 + intl402/DisplayNames/
 	proto-from-ctor-realm.js
-- intl402/DurationFormat/
++ intl402/DurationFormat/
+	constructor-locales-valid.js
+	constructor-options-numberingSystem-valid.js
++ intl402/DurationFormat/supportedLocalesOf/
+	locales-specific.js
 - intl402/FallbackSymbol/
 	description.js
 + intl402/Intl/getCanonicalLocales/
@@ -699,7 +703,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	validates-all-locale-identifiers.js
 - intl402/String/prototype/toLocaleUpperCase/
 	validates-all-locale-identifiers.js
-- intl402/Temporal/
 + intl402/Temporal/Duration/compare/
 	relativeto-sub-minute-offset.js
 + intl402/Temporal/Duration/prototype/round/
@@ -708,11 +711,10 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + intl402/Temporal/Duration/prototype/total/
 	relativeto-infinity-throws-rangeerror.js
 	relativeto-sub-minute-offset.js
-+ intl402/Temporal/Instant/prototype/
 + intl402/Temporal/Instant/prototype/toLocaleString/
 	basic.js
 	dateStyle.js
-+ intl402/Temporal/Now/
+- intl402/Temporal/PlainDate/
 - intl402/Temporal/PlainDate/from/
 	calendar-intl-objects.js
 	calendar-invalid-era-with-era-year.js
@@ -724,6 +726,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	dst-skipped-cross-midnight.js
 - intl402/Temporal/PlainDate/prototype/withCalendar/
 	calendar-intl-objects.js
+- intl402/Temporal/PlainDateTime/
 - intl402/Temporal/PlainDateTime/from/
 	calendar-intl-objects.js
 	calendar-invalid-era-with-era-year.js
@@ -735,6 +738,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 + intl402/Temporal/PlainDateTime/prototype/toZonedDateTime/
 - intl402/Temporal/PlainDateTime/prototype/withCalendar/
 	calendar-intl-objects.js
+- intl402/Temporal/PlainMonthDay/
 - intl402/Temporal/PlainMonthDay/from/
 	calendar-intl-objects.js
 - intl402/Temporal/PlainMonthDay/prototype/toLocaleString/
@@ -742,6 +746,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	lone-options-accepted.js
 + intl402/Temporal/PlainTime/prototype/toLocaleString/
 	basic.js
+- intl402/Temporal/PlainYearMonth/
 - intl402/Temporal/PlainYearMonth/from/
 	calendar-intl-objects.js
 - intl402/Temporal/PlainYearMonth/prototype/toLocaleString/

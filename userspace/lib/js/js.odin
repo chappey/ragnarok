@@ -158,7 +158,7 @@ Proto :: enum u8 {
 	Async_Generator_Function,
 	Url,
 	Url_Params,
-	Buffer, // From here to Segment_Iterator they are made when they are needed: up to Big_Uint64_Array by buffers_ready.
+	Buffer, // From here to Duration_Format they are made when they are needed: up to Big_Uint64_Array by buffers_ready.
 	Data_View,
 	Text_Encoder,
 	Text_Decoder,
@@ -184,7 +184,7 @@ Proto :: enum u8 {
 	Plain_Year_Month,
 	Plain_Month_Day,
 	Zoned_Date_Time,
-	Number_Format, // made by intl_make, up to Segment_Iterator
+	Number_Format, // made by intl_make, up to Duration_Format
 	Plural_Rules,
 	Collator,
 	Date_Time_Format,
@@ -195,6 +195,7 @@ Proto :: enum u8 {
 	Segmenter,
 	Segments,
 	Segment_Iterator,
+	Duration_Format,
 	Error,
 	Type_Error,
 	Range_Error,

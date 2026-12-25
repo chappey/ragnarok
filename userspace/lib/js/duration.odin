@@ -21,7 +21,7 @@ DURATION_METHODS := [?]Method {
 	{"round", duration_round, 1},
 	{"subtract", duration_subtract, 1},
 	{"toJSON", duration_to_json, 0},
-	{"toLocaleString", duration_to_json, 0},
+	{"toLocaleString", duration_to_locale_text, 0},
 	{"toString", duration_to_string, 0},
 	{"total", duration_total, 1},
 	{"valueOf", temporal_value_of, 0},
@@ -430,9 +430,15 @@ duration_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.duration.prototype.tojson
-// https://tc39.es/proposal-temporal/#sec-temporal.duration.prototype.tolocalestring
 @(private="file")
 duration_to_json :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d := this_duration(vm, this) or_return
 	return duration_text(vm, d.parts, DIGITS_AUTO)
+}
+
+// https://tc39.es/proposal-temporal/#sup-temporal.duration.prototype.tolocalestring
+@(private="file")
+duration_to_locale_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d := this_duration(vm, this) or_return
+	return duration_locale_text(vm, d.parts, arg(args, 0), arg(args, 1))
 }

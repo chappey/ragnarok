@@ -415,7 +415,7 @@ Exact :: struct {
 	far:         [^]u8, // where they are if there are many, or nil
 	from, count: int, // The digits are characters.
 	point:       int,
-	near:        [24 + 2 * SPARE]u8,
+	near:        [32 + 2 * SPARE]u8,
 }
 
 @(private)
@@ -517,6 +517,20 @@ exact_from_number :: proc "contextless" (number: f64) -> (e: Exact) {
 		}
 	}
 	e.point += -power if is_below else power
+	exact_trim(&e)
+	return
+}
+
+// A whole number with its point moved to the left. It can have 28 digits.
+@(private)
+exact_from_whole :: proc "contextless" (number: i128, places: int) -> (e: Exact) {
+	e.is_negative = number < 0
+	e.from, e.count, e.point = SPARE, 28, 28 - places
+	rest, digit := abs(number), i128(0)
+	#reverse for &c in e.near[SPARE:][:28] {
+		rest, digit = ns_split(rest, 10)
+		c = '0' + u8(digit)
+	}
 	exact_trim(&e)
 	return
 }
