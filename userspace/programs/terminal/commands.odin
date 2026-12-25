@@ -172,7 +172,7 @@ word_add :: proc "contextless" (word: string) -> bool {
 run_start :: proc "contextless" () {
 	ipc.run_end()
 	if error := ipc.request(.Run); error != .None {
-		error_write("It cannot be started: ", ipc.fs_error_text(error), "\n")
+		error_write("It could not open: ", ipc.start_error_text(error), "\n")
 	}
 }
 

@@ -100,6 +100,24 @@ toast_drop :: proc "contextless" (index: int) {
 	toasts_place()
 }
 
+// Has memory for as many as there can be, before it is short: that is when they are needed most.
+toasts_reserve :: proc "contextless" () {
+	w, h := toast_size(TOAST_ROWS)
+	for &toast in g_toasts {
+		ipc.buffer_fit(&toast.buffer, w * h)
+	}
+}
+
+@(private = "file")
+toast_size :: proc "contextless" (rows: int) -> (w, h: int) {
+	return toast_columns() * g_text.width + 4 * theme.PADDING, (rows + 1) * (g_text.height + theme.GAP_IN / 2) + 4 * theme.PADDING
+}
+
+@(private = "file")
+toast_columns :: proc "contextless" () -> int {
+	return clamp(monitor_rect().w / 2 / g_text.width - 4, 8, TOAST_COLUMNS)
+}
+
 // For another size of the screen or of the text, or other colors.
 toasts_fit :: proc "contextless" () {
 	for &toast in g_toasts[:g_toast_count] {
@@ -191,7 +209,7 @@ toasts_draw :: proc "contextless" (to: draw.Surface) {
 @(private = "file")
 toast_paint :: proc "contextless" (toast: ^Toast) {
 	t := &toast.told
-	columns := clamp(monitor_rect().w / 2 / g_text.width - 4, 8, TOAST_COLUMNS)
+	columns := toast_columns()
 	lines: [TOAST_ROWS]string
 	count := 0
 	for rest := string(t.text[:t.count]); len(rest) > 0 && count < TOAST_ROWS; count += 1 {
@@ -210,7 +228,7 @@ toast_paint :: proc "contextless" (toast: ^Toast) {
 	line := g_text.height + theme.GAP_IN / 2
 	pad := 2 * theme.PADDING
 	card_dirty(toast.rect)
-	w, h := columns * g_text.width + 2 * pad, (count + 1) * line + 2 * pad
+	w, h := toast_size(count)
 	toast.rect.w, toast.rect.h = w, h
 	ipc.buffer_fit(&toast.buffer, w * h)
 

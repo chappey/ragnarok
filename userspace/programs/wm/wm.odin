@@ -385,6 +385,7 @@ Request :: struct {
 
 g_requests: [8]Request
 g_request_count: int
+g_request_sent: Request // the last one. None: its response was seen
 
 request_add :: proc "contextless" (r: Request) {
 	if r.op == .App {
@@ -396,17 +397,45 @@ request_add :: proc "contextless" (r: Request) {
 	if g_request_count < len(g_requests) {
 		g_requests[g_request_count] = r
 		g_request_count += 1
+	} else {
+		request_failed(r, .Full)
+	}
+}
+
+// The user has asked for something, and nothing else shows that it did not come.
+request_failed :: proc "contextless" (r: Request, error: ipc.Fs_Error) {
+	text: [ipc.NOTE_BYTES]u8
+	#partial switch r.op {
+	case .App:
+		g_scratch_until_us = 0 // no window comes for it
+		tell(ipc.app_names[ipc.App(r.id)], fmt.bprintf(text[:], "could not open: %s", ipc.start_error_text(error)), true)
+	case .Backdrop:      tell("wallpaper", fmt.bprintf(text[:], "could not open: %s", ipc.fs_error_text(error)), true)
+	case .Reboot, .Halt: tell("", "The machine refuses that", true)
+	}
+}
+
+// Looks at the response to the last request, once.
+request_know :: proc "contextless" () {
+	if g_request_sent.op == .None || ipc.request_busy() {
+		return
+	}
+	r := g_request_sent
+	g_request_sent = {}
+	if error := ipc.g_start.request.error; error != .None {
+		request_failed(r, error)
 	}
 }
 
 requests_send :: proc "contextless" () {
+	launcher_know()
+	request_know()
 	if g_request_count == 0 || ipc.request_busy() {
 		return
 	}
 	r := g_requests[0]
 	g_request_count -= 1
 	copy(g_requests[:], g_requests[1:])
-	launcher_know()
+	g_request_sent = r
 	drop_know()
 	font_know()
 	ipc.g_start.request.id = r.id
@@ -481,7 +510,7 @@ windows_add :: proc "contextless" () {
 // Its number is in the response to the request, which the next one takes away.
 launcher_know :: proc "contextless" () {
 	if g_launching && !ipc.request_busy() {
-		g_launcher, g_launching = ipc.g_start.request.id, false
+		g_launcher, g_launching = ipc.g_start.request.id if ipc.g_start.request.error == .None else 0, false
 	}
 }
 

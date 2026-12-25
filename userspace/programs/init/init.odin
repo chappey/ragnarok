@@ -277,6 +277,7 @@ name_set :: proc "contextless" (number: int, path: string) {
 // A program with nothing but its Start, before it runs. -1 if that is not possible. `args` have
 // a 0 behind each.
 program_new :: proc "contextless" (kind: Kind, image: sys.Handle, args: []u8, parent: int) -> int {
+	g_start_error = .Full
 	number := program_row(kind, parent)
 	if number >= 0 && !program_make(number, image, args) {
 		program_forget(number)
@@ -289,6 +290,7 @@ program_make :: proc "contextless" (number: int, image: sys.Handle, args: []u8) 
 	p := &g_programs[number]
 	region, error := sys.region_new(START_PAGES)
 	if error != .None {
+		start_error_know(error)
 		return false
 	}
 	at: rawptr
@@ -298,6 +300,7 @@ program_make :: proc "contextless" (number: int, image: sys.Handle, args: []u8) 
 	}
 	p.start_region, p.start, p.stopped = region, (^ipc.Start)(at), false
 	if p.task, error = sys.task_new(image, region, PAGES_MOST); error != .None {
+		start_error_know(error)
 		p.task = 0
 		program_unmake(number)
 		return false
@@ -309,6 +312,14 @@ program_make :: proc "contextless" (number: int, image: sys.Handle, args: []u8) 
 		return false
 	}
 	return true
+}
+
+// For a program that does not start: what the kernel says, if it is no table that is full.
+start_error_know :: proc "contextless" (error: sys.Error) {
+	#partial switch error {
+	case .No_Memory: g_start_error = .No_Memory
+	case .Bad_Image: g_start_error = .Broken
+	}
 }
 
 // Takes back what program_make did, and the connections it was given since. The program itself is over,

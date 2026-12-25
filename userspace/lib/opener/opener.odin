@@ -87,9 +87,13 @@ start :: proc "contextless" (program: string, files: ^ipc.Files, path: string, f
 		return "The path is too long"
 	}
 	ipc.run_end()
-	if error := ipc.request(.Run); error != .None {
-		// The general words for .Refused are about files.
-		return wrong("Cannot start ", program, ": ", "not allowed to start programs (run --launch)" if error == .Refused else ipc.fs_error_text(error))
+	return refusal(program, ipc.request(.Run))
+}
+
+// What to tell the user about the response to a Run, until the next call. "" if the program has started.
+refusal :: proc "contextless" (program: string, error: ipc.Fs_Error) -> string {
+	if error == .None {
+		return ""
 	}
-	return ""
+	return wrong(program, " could not open: ", "this program may not start others (run --launch)" if error == .Refused else ipc.start_error_text(error))
 }

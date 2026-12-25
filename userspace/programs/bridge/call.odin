@@ -92,8 +92,8 @@ call :: proc "contextless" (params: []json.Value) -> bool {
 	output, notes := 0, 0
 	truncated := false
 	if error := run_begin(); error != .None {
-		notes = copy(g_notes[:], "It cannot be started: ")
-		notes += copy(g_notes[notes:], ipc.fs_error_text(error))
+		notes = copy(g_notes[:], "It could not start: ")
+		notes += copy(g_notes[notes:], ipc.start_error_text(error))
 	} else {
 		output, notes, truncated, status = run_watch(transmute([]u8)input, ipc.now_us() + timeout * 1000)
 	}

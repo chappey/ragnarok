@@ -97,6 +97,7 @@ link_new :: proc "contextless" (client, server: int, service: ipc.Service, bytes
 		pages := pages_of(u64(bytes))
 		region, error := sys.region_new(pages)
 		if error != .None {
+			start_error_know(error)
 			return nil
 		}
 		link = want

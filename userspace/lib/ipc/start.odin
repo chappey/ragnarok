@@ -175,6 +175,16 @@ App :: enum u32 {
 	Sample, // a document that came with the system, in `read`
 }
 
+// The program that each of them is, as a name in /PROGRAMS/.
+@(rodata)
+app_names := [App]string {
+	.Terminal = "terminal", .Files = "files", .Launcher = "launcher", .Monitor = "monitor", .Doom = "doom", .Mines = "mines",
+	.Tetris = "tetris", .Solitaire = "solitaire", .Chess = "chess", .Wallpapers = "launcher", .Screenshot = "screenshot",
+	.Settings = "settings", .Calendar = "calendar", .Calc = "calc", .Clock = "clock", .Notes = "notes", .Glyphs = "glyphs",
+	.Maps = "maps", .Storage = "storage", .Paint = "paint", .View = "view", .Record = "record", .Read = "read",
+	.Browse = "browse", .Guide = "guide", .Sample = "read",
+}
+
 NETS_MOST   :: 8 // our choice: connections to the network for one program
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes
 
@@ -468,6 +478,19 @@ run_end :: proc "contextless" () {
 	r.text[r.text_count] = 0
 	r.text_count += 1
 	r.stages += 1
+}
+
+// Why a program did not start, to go behind its name and "could not open: ". The words of fs_error_text are about files.
+start_error_text :: proc "contextless" (error: Fs_Error) -> string {
+	#partial switch error {
+	case .None:      return ""
+	case .No_Memory: return "not enough memory"
+	case .Full:      return "too many programs are open"
+	case .Not_Found: return "its file is missing"
+	case .Broken:    return "its file is damaged, or no program"
+	case .Refused:   return "that is not allowed"
+	}
+	return "it was not possible"
 }
 
 // Leaves a word for whoever started the program.

@@ -298,7 +298,7 @@ log_save :: proc "contextless" () {
 		if volume_call(own, .Create, LOG_PATH) == .None && volume_call(own, .Keep) == .None {
 			at.size = 0
 		}
-	case .No_Volume, .Broken, .Refused, .Exists, .Not_Empty, .Full, .Busy:
+	case .No_Volume, .Broken, .Refused, .Exists, .Not_Empty, .Full, .Busy, .No_Memory:
 	}
 }
 
@@ -316,16 +316,16 @@ pages_of :: proc "contextless" (bytes: u64) -> u64 {
 // it was signed. It is checked where nobody can change it any more. Security 5.1
 file_load :: proc "contextless" (volume: int, path: string) -> (region: sys.Handle, size: u64) {
 	bytes: []u8
+	g_start_error = .Not_Found
 	region, bytes = file_read(volume, path)
 	if region == 0 {
-		g_load_error = .Not_Found
 		return
 	}
 	good := volume != g_boot || manifest.check(g_signed, path, bytes)
 	sys.region_unmap(raw_data(bytes), pages_of(u64(len(bytes))))
 	if !good {
 		sys.handle_close(region)
-		g_load_error = .Broken
+		g_start_error = .Broken
 		serial_write(path, " is not as it was signed, and is not used")
 		return 0, 0
 	}
@@ -340,6 +340,7 @@ file_read :: proc "contextless" (volume: int, path: string) -> (region: sys.Hand
 	FILE_BYTES_MOST :: 32 * 1024 * 1024 // our choice
 	for _ in 0 ..< 2 { // once more, if the service ended meanwhile
 		if error := volume_call(volume, .Open, path); error == .Broken {
+			g_start_error = .Broken
 			continue
 		} else if error != .None {
 			return
@@ -352,6 +353,7 @@ file_read :: proc "contextless" (volume: int, path: string) -> (region: sys.Hand
 		pages := pages_of(size)
 		error: sys.Error
 		if region, error = sys.region_new(pages); error != .None {
+			start_error_know(error)
 			return 0, nil
 		}
 		at: rawptr
@@ -456,7 +458,7 @@ image_at :: proc "contextless" (volume: int, path: string) -> sys.Handle {
 
 // By a name in /PROGRAMS/, of letters, digits, - and _, so that it cannot lead anywhere else.
 image_named :: proc "contextless" (name: string) -> sys.Handle {
-	g_load_error = .Not_Found
+	g_start_error = .Not_Found
 	if len(name) > len(g_images[0].name) {
 		return 0
 	}

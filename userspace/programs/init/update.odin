@@ -19,23 +19,23 @@ update_run :: proc "contextless" (writes: bool) -> ipc.Fs_Error {
 	}
 	image := image_named("update")
 	if image == 0 {
-		return g_load_error
+		return g_start_error
 	}
 	if !efi_is_ours(boot) { // also for one that waits: later there is nobody to tell
 		return .Exists
 	}
 	number := program_new(.Program, image, nil, -1)
 	if number < 0 {
-		return .Full
+		return g_start_error
 	}
 	if files_link(number, own, ipc.UPDATE_FOLDER, single = false, writable = false) == nil {
 		program_discard(number)
-		return .Full
+		return g_start_error
 	}
 	// What was not brought is as it is here. One that writes reads that by itself.
 	if !writes && files_link(number, boot, "", single = false, writable = false) == nil {
 		program_discard(number)
-		return .Full
+		return g_start_error
 	}
 	if writes {
 		partition := g_volumes[boot].number

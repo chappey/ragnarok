@@ -254,7 +254,7 @@ stages_begin :: proc "contextless" () -> bool {
 	error := ipc.request(.Run)
 	if error != .None {
 		g_stage_count = 0
-		return error_write("It cannot be started: ", ipc.fs_error_text(error), "\n")
+		return error_write("It could not start: ", ipc.start_error_text(error), "\n")
 	}
 	g_run_id = ipc.g_start.request.id
 	collect()

@@ -5,6 +5,7 @@ import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
+import "lib:opener"
 import "lib:theme"
 import "lib:ui"
 import "lib:zip"
@@ -125,8 +126,8 @@ unpack_begin :: proc "contextless" () {
 	if !folder_change(.Make_Directory, ui.field_text(&g_unpack_name), "", "Cannot make the folder: ") {
 		return
 	}
-	if error := ipc.request(.Run); error != .None {
-		message_set("Cannot start unzip: ", "not allowed to start programs (run --launch)" if error == .Refused else ipc.fs_error_text(error))
+	if wrong := opener.refusal("unzip", ipc.request(.Run)); wrong != "" {
+		message_set(wrong)
 		folder_change(.Remove, ui.field_text(&g_unpack_name), "", "Cannot remove: ")
 		return
 	}

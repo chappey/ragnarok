@@ -42,6 +42,7 @@ Fs_Error :: enum u32 {
 	Not_Empty,
 	Full,
 	Busy, // that file is being written, or the client already writes one, or too many are being written there
+	No_Memory, // from init: for what was to be started or connected
 }
 
 Fs_Channel :: struct #align (4096) {
@@ -78,6 +79,7 @@ fs_error_text :: proc "contextless" (error: Fs_Error) -> string {
 		.Not_Empty = "The folder is not empty",
 		.Full      = "There is no room left",
 		.Busy      = "Another program is writing that, or too many files at once",
+		.No_Memory = "Not enough memory",
 	}
 	return texts[error] if error <= max(Fs_Error) else texts[.Broken] // it may come from outside
 }

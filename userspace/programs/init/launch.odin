@@ -193,8 +193,8 @@ drop :: proc "contextless" (wm: ^Program, r: ^ipc.Request) -> ipc.Fs_Error {
 
 // -- Programs of the system that the window manager opens. This table is all it can ask for --
 
+// What each gets. Its program is in ipc.app_names
 App :: struct {
-	name:    string,
 	kind:    Kind,
 	grants:  ipc.Run_Flags, // .Audio: if the machine has a sound card
 	folders: bool, // it gets `folder` of every volume, first the one that the machine started from
@@ -218,51 +218,51 @@ SCORES_FILE     :: "scores.ini" // which the games share. Services 35.8
 
 @(rodata)
 APPS := [ipc.App]App {
-	.Terminal   = {name = "terminal", kind = .Terminal},
-	.Files      = {name = "files", kind = .Program, grants = {.Launch, .Audio}, folders = true},
-	.Launcher   = {name = "launcher", kind = .Program, grants = {.Launch, .Audio}, folders = true, folder = "programs", overlay = true, finds = true},
-	.Monitor    = {name = "monitor", kind = .Program, grants = {.Telemetry}},
-	.Doom       = {name = "doom", kind = .Program, grants = {.Audio}, keeps = "doom"},
-	.Mines      = {name = "mines", kind = .Program, state = SCORES_FILE},
-	.Tetris     = {name = "tetris", kind = .Program, grants = {.Audio}, state = SCORES_FILE},
-	.Solitaire  = {name = "solitaire", kind = .Program, state = SCORES_FILE},
-	.Chess      = {name = "chess", kind = .Program, grants = {.Clipboard, .Audio}},
-	.Wallpapers = {name = "launcher", kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
-	.Screenshot = {name = "screenshot", kind = .Program, grants = {.Clipboard}, keeps = "screenshots", screen = true},
-	.Settings   = {name = "settings", kind = .Program, cells = {92, 34}, grants = {.Telemetry, .Power, .Remote, .Clipboard}, chooses = true},
-	.Calendar   = {name = "calendar", kind = .Program, keeps = "calendar"},
-	.Calc       = {name = "calc", kind = .Program, cells = {56, 26}, grants = {.Clipboard}},
-	.Clock      = {name = "clock", kind = .Program, cells = {64, 26}, grants = {.Audio}},
-	.Notes      = {name = "notes", kind = .Program, grants = {.Launch}, keeps = "notes"},
-	.Glyphs     = {name = "glyphs", kind = .Program, cells = {92, 34}, grants = {.Clipboard}, state = "glyphs.ini"},
-	.Maps       = {name = "maps", kind = .Program, keeps = "maps", online = true},
-	.Storage    = {name = "storage", kind = .Program, grants = {.Launch}, folders = true},
-	.Paint      = {name = "paint", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
-	.View       = {name = "view", kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
-	.Read       = {name = "read", kind = .Program, grants = {.Clipboard}, keeps = "documents", state = READ_STATE_FILE},
-	.Browse     = {name = "browse", kind = .Program, grants = {.Clipboard, .Launch}, keeps = "downloads", browses = true},
-	.Record     = {name = "record", kind = .Program, grants = {.Launch, .Audio}, keeps = "videos", records = true},
-	.Guide      = {name = "guide", kind = .Program, corner = true},
-	.Sample     = {name = "read", kind = .Program, grants = {.Clipboard}, shows = ipc.SAMPLE_FILE},
+	.Terminal   = {kind = .Terminal},
+	.Files      = {kind = .Program, grants = {.Launch, .Audio}, folders = true},
+	.Launcher   = {kind = .Program, grants = {.Launch, .Audio}, folders = true, folder = "programs", overlay = true, finds = true},
+	.Monitor    = {kind = .Program, grants = {.Telemetry}},
+	.Doom       = {kind = .Program, grants = {.Audio}, keeps = "doom"},
+	.Mines      = {kind = .Program, state = SCORES_FILE},
+	.Tetris     = {kind = .Program, grants = {.Audio}, state = SCORES_FILE},
+	.Solitaire  = {kind = .Program, state = SCORES_FILE},
+	.Chess      = {kind = .Program, grants = {.Clipboard, .Audio}},
+	.Wallpapers = {kind = .Program, grants = {.Launch, .Wallpaper}, folders = true, folder = "wallpapers", overlay = true},
+	.Screenshot = {kind = .Program, grants = {.Clipboard}, keeps = "screenshots", screen = true},
+	.Settings   = {kind = .Program, cells = {92, 34}, grants = {.Telemetry, .Power, .Remote, .Clipboard}, chooses = true},
+	.Calendar   = {kind = .Program, keeps = "calendar"},
+	.Calc       = {kind = .Program, cells = {56, 26}, grants = {.Clipboard}},
+	.Clock      = {kind = .Program, cells = {64, 26}, grants = {.Audio}},
+	.Notes      = {kind = .Program, grants = {.Launch}, keeps = "notes"},
+	.Glyphs     = {kind = .Program, cells = {92, 34}, grants = {.Clipboard}, state = "glyphs.ini"},
+	.Maps       = {kind = .Program, keeps = "maps", online = true},
+	.Storage    = {kind = .Program, grants = {.Launch}, folders = true},
+	.Paint      = {kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
+	.View       = {kind = .Program, grants = {.Clipboard}, keeps = "pictures"},
+	.Read       = {kind = .Program, grants = {.Clipboard}, keeps = "documents", state = READ_STATE_FILE},
+	.Browse     = {kind = .Program, grants = {.Clipboard, .Launch}, keeps = "downloads", browses = true},
+	.Record     = {kind = .Program, grants = {.Launch, .Audio}, keeps = "videos", records = true},
+	.Guide      = {kind = .Program, corner = true},
+	.Sample     = {kind = .Program, grants = {.Clipboard}, shows = ipc.SAMPLE_FILE},
 }
 
 app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id: u32, error: ipc.Fs_Error) {
-	app := &APPS[which]
-	image := image_named(app.name)
+	app, name := &APPS[which], ipc.app_names[which]
+	image := image_named(name)
 	if image == 0 {
-		return 0, g_load_error
+		return 0, g_start_error
 	}
 	number := program_new(app.kind, image, args, parent)
 	if number < 0 {
-		return 0, .Full
+		return 0, g_start_error
 	}
 	g_next_id += 1
 	id = g_next_id
 	g_programs[number].run = id
-	name_set(number, app.name)
+	name_set(number, name)
 	if !app_connect(number, app) {
 		program_discard(number)
-		return 0, .Full
+		return 0, g_start_error
 	}
 	program_start(number)
 	return id, .None
@@ -446,7 +446,7 @@ run :: proc "contextless" (parent: int, r: ^ipc.Request) -> ipc.Fs_Error {
 		have += 1
 	}
 	if error == .None && .Pipes in flags && !pipes_connect(parent, id, made[:have]) {
-		error = .Full
+		error = g_start_error
 	}
 	for number in made[:have] {
 		if error == .None {
@@ -495,7 +495,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 		recalls = name == "read" // where its documents were left is for it alone, too. Security 3.28
 	}
 	if image == 0 {
-		return -1, g_load_error
+		return -1, g_start_error
 	}
 
 	delegations: [FILES_MOST]Delegation
@@ -505,13 +505,13 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 	}
 	number = program_new(kind, image, args[:used], parent)
 	if number < 0 {
-		return -1, .Full
+		return -1, g_start_error
 	}
 	g_programs[number].run, g_programs[number].grants = id, grants
 	name_set(number, name)
 	if !stage_connect(number, delegations[:count], flags) || (recalls && !first_link(number, READ_STATE_FILE, writable = true)) {
 		program_discard(number)
-		return -1, .Full
+		return -1, g_start_error
 	}
 	return number, .None
 }

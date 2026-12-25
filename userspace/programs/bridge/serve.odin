@@ -407,7 +407,7 @@ line_begin :: proc "contextless" (peer: ^mesh.Peer, words: []u8) -> (why: string
 		return TOO_LONG
 	}
 	if error := run_begin(); error != .None {
-		return ipc.fs_error_text(error)
+		return ipc.start_error_text(error)
 	}
 	if g_to.pipe == nil || g_from.pipe == nil {
 		run_stop()

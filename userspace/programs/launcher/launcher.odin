@@ -19,6 +19,7 @@ import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
+import "lib:opener"
 import "lib:tool"
 import "lib:ui"
 
@@ -355,9 +356,8 @@ item_open :: proc "contextless" (item: ^Item) {
 				ipc.run_begin({})
 				ipc.run_add(name)
 				ipc.run_end()
-				error := ipc.request(.Run)
-				g_wrong = ipc.fs_error_text(error)
-				if error != .None {
+				g_wrong = opener.refusal(name, ipc.request(.Run))
+				if g_wrong != "" {
 					return
 				}
 				break
@@ -374,9 +374,8 @@ item_open :: proc "contextless" (item: ^Item) {
 		}
 		ipc.run_give(&app.g_folders[item.folder].files, string(file[:count]))
 		ipc.run_end()
-		error := ipc.request(.Run)
-		g_wrong = ipc.fs_error_text(error)
-		if error != .None {
+		g_wrong = opener.refusal(name, ipc.request(.Run))
+		if g_wrong != "" {
 			return
 		}
 		if g_wallpapers {

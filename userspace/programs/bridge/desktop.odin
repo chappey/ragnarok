@@ -142,7 +142,7 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 	if window != nil {
 		window_put(window)
 	} else if error != .None {
-		text_put("stderr", ipc.fs_error_text(error))
+		text_put("stderr", ipc.start_error_text(error))
 	} else {
 		number_put("id", u64(g_run.id))
 		text_put("stderr", string(g_run.text[:g_run.text_count]) if g_run.ended else "It has no window yet")
@@ -213,7 +213,7 @@ screenshot :: proc "contextless" (params: []json.Value) -> bool {
 		}
 	}
 	if error := run_begin(); error != .None {
-		return refuse("It cannot be started: ", ipc.fs_error_text(error))
+		return refuse("It could not start: ", ipc.start_error_text(error))
 	}
 	result_begin()
 	json.name(&g_out, "png")

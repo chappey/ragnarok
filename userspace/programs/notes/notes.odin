@@ -17,6 +17,7 @@ import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
+import "lib:opener"
 import "lib:tool"
 import "lib:ui"
 
@@ -486,10 +487,8 @@ edit_start :: proc "contextless" () {
 		return
 	}
 	ipc.run_end()
-	if error := ipc.request(.Run); error != .None {
-		// The general words for .Refused are about files.
-		why := "not allowed to start programs (run --launch)" if error == .Refused else ipc.fs_error_text(error)
-		message_set("Cannot start edit: ", why)
+	if wrong := opener.refusal("edit", ipc.request(.Run)); wrong != "" {
+		message_set(wrong)
 		return
 	}
 	g_edits += 1
