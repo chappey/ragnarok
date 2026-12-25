@@ -66,6 +66,8 @@ What :: enum u32 {
 	Walker,
 	Error,
 	Storage,
+	Observer, // of changes to the tree
+	Mutation, // one such change
 	Plain, // an object with nothing in it
 }
 
@@ -177,6 +179,12 @@ Dom :: struct {
 	timer_serial: u32,
 	timer_depth: u32,
 
+	watches:   [WATCHES_MOST]Watch,
+	is_watched: bool, // there is one
+	is_changing: bool, // the tree, so no node is freed now
+	observer_serial: u32,
+	observers_due, observers_run: Value, // an array of those that have something, or UNDEFINED, and the native that tells them
+
 	place:     u32, // where the page is, as Hooks.move said, or 0 at first
 	states:    [STATES_MOST]State,
 	state_next: int,
@@ -194,6 +202,8 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.work, d.work_data, d.telling, d.held, d.ended = nil, nil, false, nil, .None
 	d.fresh_count, d.listener_count, d.listener_free, d.listener_serial = 0, 1, 0, 0
 	d.timer_serial, d.timer_depth = 0, 0
+	d.watches, d.is_watched, d.is_changing, d.observer_serial = {}, false, false, 0
+	d.observers_due, d.observers_run = js.UNDEFINED, js.UNDEFINED
 	d.place, d.states, d.state_next, d.scroll_is_mine = 0, {}, 0, false
 	d.protos = {}
 	intrinsics.mem_zero(&d.wrappers, size_of(d.wrappers))
@@ -491,6 +501,14 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	if d.names != nil {
 		js.vm_mark(vm, js.object_value(d.names))
 	}
+	js.vm_mark(vm, d.observers_due)
+	js.vm_mark(vm, d.observers_run)
+	for w in d.watches {
+		if w.observer != nil && html.find(doc(d), w.node) != 0 {
+			js.vm_mark(vm, js.object_value(w.observer))
+			js.vm_mark(vm, w.filter)
+		}
+	}
 	for s in d.states {
 		if s.is_there {
 			js.vm_mark(vm, s.value)
@@ -532,7 +550,15 @@ sweep :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 			h = nil
 		}
 	}
+	for &w in d.watches {
+		if is_gone(vm, w.observer) {
+			w = {}
+		}
+	}
 	for id in html.ROOT + 1 ..< Id(doc.node_count) {
+		if d.is_changing {
+			break
+		}
 		if n := &doc.nodes[id]; n.kind != .Free && above(doc, id) == 0 && !bit(d.kept[:], id) {
 			html.tree_free(doc, id)
 		}

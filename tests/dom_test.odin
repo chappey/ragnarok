@@ -1078,3 +1078,53 @@ dom_history :: proc(t: ^testing.T) {
 	// More of them than are kept
 	testing.expect_value(t, run(`for (var i = 0; i < 40; i++) history.pushState(i, ''); console.log(history.state)`), "39;")
 }
+@(test)
+dom_observes_changes :: proc(t: ^testing.T) {
+	SAY :: `var say = l => console.log(l.map(r => r.type[0] + ' ' + (r.target.id || r.target.nodeName) + ' +' + [...r.addedNodes].map(n => n.nodeName) +
+		' -' + [...r.removedNodes].map(n => n.nodeName) + ' ' + (r.previousSibling && r.previousSibling.nodeName) + ' ' + (r.nextSibling && r.nextSibling.nodeName) +
+		(r.attributeName ? ' ' + r.attributeName : '') + ' ' + r.oldValue).join('|')), a = document.getElementById('a'), b = document.getElementById('b'), o = new MutationObserver(say);`
+	open(`<!DOCTYPE html><title>T</title><body><div id=a class="x y"><p>one</p><p id=b>two</p></div>`)
+	read()
+	run(SAY)
+	for c in ([]Case{
+		{`o.observe(a, {childList: true}); a.append('x'); console.log('after'); b.append('not seen')`, "after;c a +#text - P null null;"},
+		{`a.insertBefore(document.createElement('i'), b); a.lastChild.remove()`, "c a +I - P P null|c a + -#text P null null;"},
+		{`a.append(b, 'z')`, "c a + -P I null null|c a +P,#text - I null null;"},
+		{`a.append(a.lastChild)`, "c a + -#text P null null|c a +#text - P null null;"},
+		{`a.innerHTML = '<b></b><u></u>'; console.log(a.childNodes.length)`, "2;c a + -P,I,P,#text null null null|c a +B,U - null null null;"},
+		{`a.textContent = ''; a.textContent = ''; `, "c a + -B,U null null null;"},
+		{`a.replaceChildren('q'); a.firstChild.replaceWith('r', 's')`, "c a +#text - null null null|c a + -#text null null null|c a +#text,#text - null null null;"},
+		{`a.normalize(); console.log(a.childNodes.length)`, "1;c a + -#text #text null null;"},
+		{`a.append('n'); console.log(o.takeRecords().length, o.takeRecords().length)`, "1 0;"},
+		{`a.append('n'); o.disconnect(); a.append('n')`, ""},
+		{`o.observe(a, {attributes: true, attributeOldValue: true}); a.id = 'a'; a.title = 't'; a.classList.add('z'); a.removeAttribute('title'); a.removeAttribute('title')`,
+			"a a + - null null id a|a a + - null null title null|a a + - null null class x y|a a + - null null title t;"},
+		{`o.observe(a, {attributeFilter: ['title']}); a.title = 'u'; a.lang = 'x'`, "a a + - null null title null;"},
+		{`o.observe(document, {characterData: true, subtree: true, characterDataOldValue: true}); a.firstChild.data = 'new'; a.title = 'v'`,
+			"c #text + - null null rs|a a + - null null title null;"},
+		// Seen from two places, with one that wants the old value: one record
+		{`o.disconnect(); o.observe(a, {attributes: true}); o.observe(document, {attributes: true, subtree: true, attributeOldValue: true}); a.title = 'w'`,
+			"a a + - null null title v;"},
+		// What an observer changes comes in the next round, and one that throws does not stop the others.
+		{`o.disconnect(); var n = 0, p = new MutationObserver(() => { throw new Error('mine') }), q = new MutationObserver((l, me) => { console.log(me === q, l.length); if (n++ < 2) a.title = n });
+			q.observe(a, {attributes: true}); p.observe(a, {attributes: true}); a.title = 's'; a.title = 's'`,
+			"Uncaught Error: mine (test:1);true 2;Uncaught Error: mine (test:1);true 1;Uncaught Error: mine (test:1);true 1;"},
+		{`p.disconnect(); q.disconnect(); for (var x of [undefined, {}, {subtree: true}, {attributes: false, attributeOldValue: true}, {characterData: false, characterDataOldValue: true, childList: true}, 3])
+			try { o.observe(a, x); console.log('taken') } catch (e) { console.log(e.name) }`, strings.repeat("TypeError;", 6, context.temp_allocator)},
+		{`try { new MutationObserver() } catch (e) { console.log(e.name) }; try { o.observe({}, {childList: true}) } catch (e) { console.log(e.name) }`, "TypeError;TypeError;"},
+	}) {
+		said := run(c.source)
+		testing.expectf(t, said == c.says, "%s\n  says %q\n  not  %q", c.source, said, c.says)
+	}
+	// Collections in the middle of all that, which is when a node hangs on nothing
+	open(`<!DOCTYPE html><title>T</title><body><div id=a></div>`, size = 3 << 20)
+	read()
+	run(SAY + `o = new MutationObserver(l => n += l.length); var n = 0; o.observe(document, {childList: true, subtree: true})`)
+	testing.expect_value(t, run(`for (var i = 0; i < 3000; i++) { a.innerHTML = '<p>' + i + '<b>x</b></p>'; a.firstChild.replaceWith('t' + i, document.createElement('u')); a.prepend(a.lastChild);
+		if (a.textContent != 't' + i || a.childNodes.length != 2) throw new Error('wrong at ' + i); if (i % 50 == 0) o.takeRecords() }; console.log('done')`), "done;")
+	// An observer that nobody holds but its watch
+	run(`(() => { new MutationObserver(() => console.log('still here')).observe(a, {attributes: true}) })()`)
+	js.vm_gc(&the_dom.vm)
+	testing.expect_value(t, run(`a.title = 1`), "still here;")
+	run(`for (var i = 0; i < 1000; i++) new MutationObserver(() => 0).observe(document.createElement('p'), {attributes: true}); console.log('many')`)
+}

@@ -68,7 +68,8 @@ is_attr_name :: proc "contextless" (name: string) -> bool {
 
 // All that follows from a change to an attribute. `before` is what it was, or "".
 @(private)
-attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string) {
+attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := true) {
+	change_note(d, {kind = .Attributes, target = id, name = name, old = before, has_old = had})
 	d.version += 1
 	tag := doc(d).nodes[id].tag
 	if is_in_page(d, id) {
@@ -90,12 +91,12 @@ attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string) {
 attr_put :: proc "contextless" (d: ^Dom, id: Id, name, value: string, taken := 0) -> bool {
 	spend(d, len(value) / 64)
 	for again in 0 ..< 2 {
-		before, _ := attr_of(d, id, name)
+		before, had := attr_of(d, id, name)
 		all := tail_close(d, taken)
 		is_set := html.attr_set(doc(d), id, name, value)
 		tail_open(d, all)
 		if is_set {
-			attr_told(d, id, name, before)
+			attr_told(d, id, name, before, had)
 			return true
 		}
 		if again == 0 {

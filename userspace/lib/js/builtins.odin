@@ -1213,7 +1213,6 @@ function_apply :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 
 // The items of anything with a length, as an array without holes
 // https://262.ecma-international.org/11.0/#sec-createlistfromarraylike
-@(private)
 list_from :: proc "contextless" (vm: ^VM, v: Value) -> (list: ^Array, ok: bool) {
 	if !is_object(v) {
 		return nil, throw_type(vm, "CreateListFromArrayLike called on non-object")

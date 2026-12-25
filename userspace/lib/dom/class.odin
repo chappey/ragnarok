@@ -16,7 +16,7 @@ Interface :: enum u8 {
 	Optgroup, Option, Output, Paragraph, Param, Picture, Pre, Progress, Quote, Script, Select, Slot, Source, Span, Style, Table, Caption, Cell, Col,
 	Row, Section, Template, Textarea, Time, Title, Track, Ul, Unknown, Video,
 	Node_List, Html_Collection, Dom_Token_List, Dom_String_Map, Named_Node_Map, Dom_Exception, Dom_Implementation, Dom_Parser, Tree_Walker, Node_Filter,
-	Style_Declaration, Css, Image_Maker, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, History, Navigator, Performance, Storage,
+	Style_Declaration, Css, Image_Maker, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, History, Navigator, Performance, Storage, Mutation_Observer, Mutation_Record,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Submit_Event,
 }
@@ -64,7 +64,7 @@ KINDS := [Interface]Kind {
 	.Style_Declaration = {"CSSStyleDeclaration", .None}, .Css = {"CSS", .None}, .Image_Maker = {"Image", .Image},
 	.Abort_Controller = {"AbortController", .None}, .Abort_Signal = {"AbortSignal", .Event_Target}, .Media_Query_List = {"MediaQueryList", .Event_Target},
 	.Window = {"Window", .Event_Target}, .Location = {"Location", .None}, .History = {"History", .None}, .Navigator = {"Navigator", .None}, .Performance = {"Performance", .None},
-	.Storage = {"Storage", .None},
+	.Storage = {"Storage", .None}, .Mutation_Observer = {"MutationObserver", .None}, .Mutation_Record = {"MutationRecord", .None},
 	.Event = {"Event", .None}, .Custom_Event = {"CustomEvent", .Event}, .Ui_Event = {"UIEvent", .Event}, .Mouse_Event = {"MouseEvent", .Ui_Event},
 	.Wheel_Event = {"WheelEvent", .Mouse_Event}, .Pointer_Event = {"PointerEvent", .Mouse_Event}, .Keyboard_Event = {"KeyboardEvent", .Ui_Event},
 	.Focus_Event = {"FocusEvent", .Ui_Event}, .Input_Event = {"InputEvent", .Ui_Event}, .Composition_Event = {"CompositionEvent", .Ui_Event},
@@ -293,6 +293,8 @@ classes_fill :: proc "contextless" () {
 	of(.Navigator, {}, NAVIGATOR_ROWS[:])
 	of(.Performance, PERFORMANCE_METHODS[:], {})
 	of(.Storage, STORAGE_METHODS[:], STORAGE_ROWS[:])
+	of(.Mutation_Observer, OBSERVER_METHODS[:], {})
+	of(.Mutation_Record, {}, RECORD_ROWS[:])
 	of(.Event, EVENT_METHODS[:], EVENT_ROWS[:])
 	for which in Interface.Custom_Event ..= Interface.Submit_Event {
 		methods := EVENT_MORE_METHODS[:]
@@ -308,6 +310,7 @@ classes_fill :: proc "contextless" () {
 	for which in Interface.Event ..= Interface.Submit_Event {
 		maker(which, event_construct, 1)
 	}
+	maker(.Mutation_Observer, observer_construct, 1)
 	maker(.Event_Target, target_construct)
 	maker(.Document, document_construct)
 	maker(.Text, text_construct)
@@ -582,6 +585,8 @@ WINDOW_ROWS := [?]js.Accessor_Row {
 	{"status", window_get, window_replace, i32(Window_Get.Empty)}, {"CSS", window_get, window_replace, i32(Window_Get.Css)},
 	{"localStorage", window_get_storage, nil, 1}, {"sessionStorage", window_get_storage, nil, 0},
 }
+@(private)
+OBSERVER_METHODS := [?]js.Method{{"disconnect", observer_disconnect, 0}, {"observe", observer_observe, 1}, {"takeRecords", observer_take, 0}}
 @(private)
 HISTORY_METHODS := [?]js.Method{{"back", history_back, 0}, {"forward", history_forward, 0}, {"go", history_go, 0}, {"pushState", history_push, 2}, {"replaceState", history_replace, 2}}
 @(private)

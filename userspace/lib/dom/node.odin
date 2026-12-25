@@ -189,6 +189,7 @@ take_out :: proc "contextless" (d: ^Dom, id: Id) {
 		return
 	}
 	was_there := is_in_page(d, up)
+	change_note(d, {kind = .Children, target = up, removed = {id, id}, before = doc.nodes[id].before, next = doc.nodes[id].next})
 	take_one(d, id, up, was_there)
 	roots_find(d, up, was_there)
 }
@@ -234,12 +235,22 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id) {
 	}
 	is_there := is_in_page(d, parent)
 	d.version += 1
+	last := doc.nodes[parent].last if next == 0 else doc.nodes[next].before
+	defer {
+		first := doc.nodes[parent].first if last == 0 else doc.nodes[last].next
+		if first != next {
+			change_note(d, {
+				kind = .Children, target = parent, added = {first, doc.nodes[parent].last if next == 0 else doc.nodes[next].before}, before = last, next = next,
+			})
+		}
+	}
 	if doc.nodes[id].kind == .Fragment {
 		for doc.nodes[id].first != 0 {
 			one(d, doc.nodes[id].first, parent, next, is_there)
 		}
 	} else {
 		take_out(d, id)
+		last = doc.nodes[parent].last if next == 0 else doc.nodes[next].before // which it may have been itself
 		one(d, id, parent, next, is_there)
 	}
 	roots_find(d, parent, is_there)
@@ -265,6 +276,12 @@ insert :: proc "contextless" (d: ^Dom, id, parent, next: Id) -> bool {
 replace_all :: proc "contextless" (d: ^Dom, up, by: Id) -> bool {
 	doc := doc(d)
 	was_there := is_in_page(d, up)
+	was := d.is_changing
+	d.is_changing = true // nothing holds `by` yet
+	if n := doc.nodes[up]; n.first != 0 {
+		change_note(d, {kind = .Children, target = up, removed = {n.first, n.last}})
+	}
+	d.is_changing = was
 	for doc.nodes[up].first != 0 {
 		take_one(d, doc.nodes[up].first, up, was_there)
 	}
@@ -412,6 +429,7 @@ has_data :: proc "contextless" (n: ^html.Node) -> bool {
 @(private)
 data_set :: proc "contextless" (d: ^Dom, id: Id, text: string) -> bool {
 	doc := doc(d)
+	change_note(d, {kind = .Data, target = id, old = html.text_of(doc, doc.nodes[id].text), has_old = true})
 	if !html.text_set(doc, id, text) {
 		room_make(d)
 		if !html.text_set(doc, id, text) {
@@ -757,6 +775,7 @@ node_normalize :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 		}
 		if n.text.count == 0 {
 			next := html.following(doc, at, top)
+			change_note(d, {kind = .Children, target = n.parent, removed = {at, at}, before = n.before, next = n.next})
 			take_one(d, at, n.parent, is_there)
 			at = next
 			continue
@@ -779,6 +798,7 @@ node_normalize :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 			doc.used += copy(doc.bytes[doc.used:], html.text_of(doc, n.text))
 			for next := n.next; next != 0 && doc.nodes[next].kind == .Text; next = n.next {
 				doc.used += copy(doc.bytes[doc.used:], html.text_of(doc, doc.nodes[next].text))
+				change_note(d, {kind = .Children, target = n.parent, removed = {next, next}, before = at, next = doc.nodes[next].next})
 				take_one(d, next, n.parent, is_there)
 			}
 			n.text = {u32(from), u32(size)}
