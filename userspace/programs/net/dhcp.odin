@@ -52,6 +52,7 @@ network_forget :: proc "contextless" () {
 	address_set({})
 	g_dhcp, g_v6 = {}, {}
 	g_neighbors = {}
+	names_forget()
 }
 
 dhcp_tick :: proc "contextless" () -> (due: u64) {
@@ -200,6 +201,9 @@ dhcp_options_read :: proc "contextless" (data: []u8) -> (offer: Dhcp_Offer, ok: 
 // Takes on an address, or none, and shows it as the status of the service.
 @(private="file")
 address_set :: proc "contextless" (lease: V4) {
+	if lease.address != g_v4.address || lease.dns != g_v4.dns {
+		names_forget()
+	}
 	g_v4 = lease
 	if lease.address == {} {
 		ipc.status_set("")

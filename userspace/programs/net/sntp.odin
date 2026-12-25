@@ -100,7 +100,7 @@ sync_begin :: proc "contextless" (host: string, by_user: bool) -> string {
 		if !by_user && g_v4.dns == {} && g_v6.dns == {} {
 			return "No name server"
 		}
-		if problem := host_find(host if host != "" else NTP_HOST, &to, DNS_TRIES if by_user else 1); problem != "" {
+		if problem := host_find(host if host != "" else NTP_HOST, &to, DNS_TRIES if by_user else 2); problem != "" {
 			return problem
 		}
 	}

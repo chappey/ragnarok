@@ -72,24 +72,38 @@ neighbor_learn :: proc "contextless" (address: Address, mac: [6]u8) {
 	}
 }
 
+ROUTE_US      :: (REQUESTS_MOST + 1) * REQUEST_US // until nobody on the way will answer any more
+ROUTE_LOOK_US :: REQUEST_US / 10 // our choice: how often to look
+
+// Whether packets to the address can go out now. If not, it asks for what is missing, unless there is a problem that
+// does not go away.
+route_check :: proc "contextless" (to: Address) -> (ready: bool, problem: string) {
+	_, next, ok := route(to)
+	if !ok {
+		return false, "" if is_v4(to) else "No route to that address"
+	}
+	_, ready = neighbor_mac(next)
+	return
+}
+
+// What to say when that took ROUTE_US.
+route_problem :: proc "contextless" (to: Address) -> string {
+	_, _, ok := route(to)
+	return "The next host on the way does not answer" if ok else "No network address yet"
+}
+
 // Waits until packets to the address can go out.
 route_ready :: proc "contextless" (to: Address) -> string {
-	end := now() + (REQUESTS_MOST + 1) * REQUEST_US
+	end := now() + ROUTE_US
 	for {
-		_, next, ok := route(to)
-		if !ok && !is_v4(to) {
-			return "No route to that address"
-		}
-		if ok {
-			if _, known := neighbor_mac(next); known {
-				return ""
-			}
+		if ready, problem := route_check(to); ready || problem != "" {
+			return problem
 		}
 		at := now()
 		if at >= end {
-			return "The next host on the way does not answer" if ok else "No network address yet"
+			return route_problem(to)
 		}
-		pump(min(at + REQUEST_US / 10, end))
+		pump(min(at + ROUTE_LOOK_US, end))
 	}
 }
 

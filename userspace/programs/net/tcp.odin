@@ -153,10 +153,26 @@ port_next :: proc "contextless" () -> u16 {
 	at = (at + 1 + u32(random() % STEP_MOST)) % (65536 - PORTS_FROM)
 	return u16(PORTS_FROM + at)
 }
+
 tcp_connect :: proc "contextless" (to: Address, peer: u16) -> (c: ^Connection, problem: string) {
 	if problem = route_ready(to); problem != "" {
 		return
 	}
+	if c, problem = tcp_open(to, peer); problem != "" {
+		return
+	}
+	for c.state == .Opening {
+		pump(0)
+		if client_is_gone() {
+			c.problem = GONE
+			tcp_abort(c)
+		}
+	}
+	return c, c.problem
+}
+
+// Begins to connect, for the job that runs. The state tells how it goes. Packets have to be able to go there: route_check
+tcp_open :: proc "contextless" (to: Address, peer: u16) -> (c: ^Connection, problem: string) {
 	if c, problem = connection_new(); problem != "" {
 		return
 	}
@@ -169,14 +185,7 @@ tcp_connect :: proc "contextless" (to: Address, peer: u16) -> (c: ^Connection, p
 	c.state = .Opening
 	c.timeout = SECOND
 	tcp_output(c)
-	for c.state == .Opening {
-		pump(0)
-		if client_is_gone() {
-			c.problem = GONE
-			tcp_abort(c)
-		}
-	}
-	return c, c.problem
+	return
 }
 
 // Queues all the bytes. False if the connection broke.

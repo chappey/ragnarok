@@ -2,36 +2,77 @@ package net
 
 import "lib:fmt"
 
-// Asks the configured servers for the address of a host. https://www.rfc-editor.org/rfc/rfc1035.html
+/*
+Asks the configured servers for the addresses of hosts, and keeps the answers for as long as they say. A name has one
+row, and all who want it share its two questions. https://www.rfc-editor.org/rfc/rfc1035.html, Services 4.24
+*/
 
 DNS_PORT :: 53
-DNS_US   :: 2 * SECOND // our choice, for one try
 DNS_TRIES :: 3
+DNS_TCP_US :: 3 * SECOND // our choice, to connect, and then for each part of the answer
+DNS_TCP_BYTES_MOST :: 4096 // our choice: we want one address, and that is near the start
 NAME_BYTES_MOST :: 253 // as text, https://www.rfc-editor.org/rfc/rfc1035.html#section-2.3.4
+RESOLUTION_US :: 50_000 // how long one address waits for the other. https://www.rfc-editor.org/rfc/rfc8305.html#section-8
+NAMES :: 64 // our choice: more than the jobs, so there is always a row that nobody uses
+#assert(NAMES > JOBS)
+
+// Our choice. https://www.rfc-editor.org/rfc/rfc2181.html#section-8 lets us set a bound, and
+// https://www.rfc-editor.org/rfc/rfc2308.html#section-5 wants one for names that do not exist.
+FOUND_SECONDS_MOST :: 3600
+NONE_SECONDS_MOST  :: 600
+
+// How long to wait for the first try, the second and so on. Our choice: one lost packet should not be felt for long.
+@(rodata)
+DNS_WAITS := [DNS_TRIES]u64{1 * SECOND, 2 * SECOND, 3 * SECOND}
 
 Dns_Type :: enum u16be {
 	A     = 1,
 	Cname = 5,
+	Soa   = 6,
 	Aaaa  = 28, // https://www.rfc-editor.org/rfc/rfc3596.html#section-2.1
 }
 
 Dns_Result :: enum u8 {
+	Failed, // the server could not say, or nobody has asked yet
 	Waiting,
 	Found,
 	None, // no such name, or it has no address of that kind
-	Failed, // the server could not say
 }
 
-// One question
-Dns_Query :: struct {
-	server: Address,
-	port:   u16,
-	id:     u16be,
-	name:   string,
-	type:   Dns_Type,
-	result: Dns_Result,
-	found:  Address,
+Family :: enum u8 {
+	V4,
+	V6,
 }
+
+@(rodata)
+FAMILY_TYPES := [Family]Dns_Type{.V4 = .A, .V6 = .Aaaa}
+
+// One question. Only the answer to its last try counts.
+Question :: struct {
+	result:     Dns_Result,
+	found:      Address,
+	found_at:   u64,
+	until:      u64, // how long the result may be used
+	asked:      Address, // the server
+	port:       u16,
+	id:         u16be,
+	tries:      int,
+	tries_most: int,
+	due:        u64, // when to try again
+	unready:    u64, // since when there is no way to the server, or 0
+	truncated:  bool, // the answer was too long for a datagram
+	over_tcp:   bool, // a job is asking it again
+}
+
+Name :: struct {
+	text:      [NAME_BYTES_MOST]u8,
+	count:     int,
+	used:      u64,
+	users:     int, // jobs that look at it now
+	questions: [Family]Question,
+}
+
+g_names: [NAMES]Name
 
 // Finds up to two addresses, the one to try first in front.
 host_find :: proc "contextless" (host: string, to: ^[2]Address, tries := DNS_TRIES) -> string {
@@ -39,27 +80,62 @@ host_find :: proc "contextless" (host: string, to: ^[2]Address, tries := DNS_TRI
 		to[0] = address
 		return ""
 	}
-	if !name_ok(host) {
-		return "That is not the name of a host"
+	n, problem := name_open(host, tries)
+	if problem != "" {
+		return problem
 	}
-	for end := now() + 10 * SECOND; g_v4.dns == {} && g_v6.dns == {}; {
-		if now() >= end {
-			return "No name server"
+	defer n.users -= 1
+	for {
+		due := sooner(question_step(n, .V6), question_step(n, .V4))
+		waits := false
+		for q in n.questions {
+			waits |= q.result == .Waiting
 		}
-		pump(end)
+		if !waits {
+			break
+		}
+		for q in n.questions {
+			if q.result == .Found {
+				due = sooner(due, q.found_at + RESOLUTION_US)
+				waits &= now() < q.found_at + RESOLUTION_US
+			}
+		}
+		if !waits {
+			break
+		}
+		pump(due)
+		if client_is_gone() {
+			return GONE
+		}
 	}
-	v4, v4_problem := lookup(host, .A, tries)
-	v6: Address
-	if g_v6.address != {} {
-		v6, _ = lookup(host, .Aaaa, tries)
+	at := 0
+	first := family_first()
+	for family in ([2]Family{first, family_other(first)}) {
+		if n.questions[family].result == .Found {
+			to[at] = n.questions[family].found
+			at += 1
+		}
 	}
-	// https://www.rfc-editor.org/rfc/rfc6724.html#section-5: IPv6 first, if our address reaches as far
-	if v6 != {} && (v4 == {} || g_v6.address[0] & 0xE0 == 0x20) {
-		to^ = {v6, v4}
-	} else {
-		to^ = {v4, v6}
+	return name_problem(n) if at == 0 else ""
+}
+
+// https://www.rfc-editor.org/rfc/rfc6724.html#section-5: IPv6 first, if our address reaches as far
+family_first :: proc "contextless" () -> Family {
+	return .V6 if g_v6.address[0] & 0xE0 == 0x20 else .V4
+}
+
+family_other :: proc "contextless" (family: Family) -> Family {
+	return .V4 if family == .V6 else .V6
+}
+
+// Why there is no address.
+name_problem :: proc "contextless" (n: ^Name) -> string {
+	for q in n.questions {
+		if q.result == .Failed {
+			return "The name server does not answer"
+		}
 	}
-	return v4_problem if to[0] == {} else ""
+	return "No such host"
 }
 
 name_ok :: proc "contextless" (name: string) -> bool {
@@ -83,121 +159,298 @@ name_ok :: proc "contextless" (name: string) -> bool {
 	return len(name) <= NAME_BYTES_MOST && label > 0
 }
 
-lookup :: proc "contextless" (name: string, type: Dns_Type, tries: int) -> (found: Address, problem: string) {
-	d := &g_job.dns
-	defer d.result = .Failed // so that late responses are ignored
-	for try in 0 ..< tries {
-		server := g_v4.dns if try % 2 == 0 && g_v4.dns != {} || g_v6.dns == {} else g_v6.dns
-		if problem = route_ready(server); problem != "" {
-			continue
+// The row of a name, with questions for what is not known or too old. Whoever gets it counts among its users, and
+// calls question_step until there are results.
+name_open :: proc "contextless" (host: string, tries: int) -> (n: ^Name, problem: string) {
+	if !name_ok(host) {
+		return nil, "That is not the name of a host"
+	}
+	for end := now() + 10 * SECOND; g_v4.dns == {} && g_v6.dns == {}; {
+		if now() >= end {
+			return nil, "No name server"
 		}
-		// Both are hard to guess for whoever would like to respond in the server's place.
-		d^ = {server = server, port = u16(49152 + random() % 16384), id = u16be(random()), name = name, type = type}
-		dns_send(d)
-		for end := now() + DNS_US; d.result == .Waiting && now() < end; {
-			pump(end)
+		pump(end)
+		if client_is_gone() {
+			return nil, GONE
 		}
-		#partial switch d.result {
-		case .Found: return d.found, ""
-		case .None:  return {}, "No such host"
+	}
+	for &other in g_names {
+		if other.count > 0 && fmt.equal_fold(string(other.text[:other.count]), host) {
+			n = &other
+			break
 		}
-		problem = "The name server does not answer"
+		if other.users == 0 && (n == nil || other.used < n.used) {
+			n = &other
+		}
+	}
+	if !fmt.equal_fold(string(n.text[:n.count]), host) {
+		n^ = {}
+		n.count = copy(n.text[:], host)
+	}
+	n.used = now()
+	n.users += 1
+	for &q, family in n.questions {
+		switch {
+		case q.result == .Waiting:
+			q.tries_most = max(q.tries_most, tries)
+		case family == .V6 && g_v6.address == {}:
+			q = {result = .None}
+		case n.used >= q.until:
+			question_begin(&q, tries)
+		}
 	}
 	return
 }
 
-dns_send :: proc "contextless" (d: ^Dns_Query) {
-	p: Packet
-	if !packet_begin(&p, d.server, PROTOCOL_UDP) {
-		return
-	}
-	data := udp_begin(&p, d.port, DNS_PORT)
-	(^Dns)(raw_data(data))^ = {id = d.id, flags = 0x0100, questions = 1} // recursion desired
-	at := size_of(Dns)
-	start := 0
-	for i in 0 ..= len(d.name) {
-		if i == len(d.name) || d.name[i] == '.' {
-			data[at] = u8(i - start)
-			at += 1 + copy(data[at + 1:], d.name[start:i])
-			start = i + 1
-		}
-	}
-	type := transmute([2]u8)d.type
-	at += copy(data[at:], []u8{0, type[0], type[1], 0, 1})
-	udp_send(&p, at)
-}
-
-dns_in :: proc "contextless" (from: Address, port_from, port_to: u16, data: []u8) {
-	for j in g_jobs {
-		if j != nil && j.sp != 0 {
-			answer_in(&j.dns, from, port_from, port_to, data)
+// What the last network said may be wrong in this one.
+names_forget :: proc "contextless" () {
+	for &n in g_names {
+		for &q in n.questions {
+			q.until = 0
+			if q.result == .Waiting {
+				question_begin(&q, q.tries_most)
+			}
 		}
 	}
 }
 
 @(private="file")
-answer_in :: proc "contextless" (d: ^Dns_Query, from: Address, port_from, port_to: u16, data: []u8) {
-	if d.result != .Waiting || from != d.server || port_from != DNS_PORT || port_to != d.port || len(data) < size_of(Dns) {
+question_begin :: proc "contextless" (q: ^Question, tries: int) {
+	q^ = {result = .Waiting, tries_most = tries}
+}
+
+// Goes on with a question, for all who wait for it. Returns when to come back at the latest.
+question_step :: proc "contextless" (n: ^Name, family: Family) -> (due: u64) {
+	q := &n.questions[family]
+	if q.result == .Waiting && q.truncated && !q.over_tcp {
+		question_over_tcp(n, family)
+	}
+	if q.result != .Waiting || q.truncated {
+		return 0
+	}
+	at := now()
+	if at < q.due {
+		return q.due
+	}
+	if q.tries >= q.tries_most {
+		q.result = .Failed
+		g_again = true
+		return 0
+	}
+	server := g_v4.dns if q.tries % 2 == 0 && g_v4.dns != {} || g_v6.dns == {} else g_v6.dns
+	if ready, problem := route_check(server); !ready {
+		if q.unready == 0 {
+			q.unready = at
+		}
+		q.due = at + ROUTE_LOOK_US
+		if problem != "" || at - q.unready >= ROUTE_US {
+			q.tries += 1
+			q.unready = 0
+		}
+		return q.due
+	}
+	// Both are hard to guess for whoever would like to respond in the server's place, and other ones for each try, as what
+	// lost the last may do it again to the same port. https://www.rfc-editor.org/rfc/rfc5452.html#section-9.2
+	q.asked, q.port, q.id = server, u16(49152 + random() % 16384), u16be(random())
+	p: Packet
+	if packet_begin(&p, server, PROTOCOL_UDP) {
+		udp_send(&p, question_write(udp_begin(&p, q.port, DNS_PORT), n, family))
+	}
+	q.due = at + DNS_WAITS[min(q.tries, DNS_TRIES - 1)]
+	q.tries += 1
+	return q.due
+}
+
+@(private="file")
+question_write :: proc "contextless" (data: []u8, n: ^Name, family: Family) -> (count: int) {
+	(^Dns)(raw_data(data))^ = {id = n.questions[family].id, flags = 0x0100, questions = 1} // recursion desired
+	at := size_of(Dns)
+	start := 0
+	for i in 0 ..= n.count {
+		if i == n.count || n.text[i] == '.' {
+			data[at] = u8(i - start)
+			at += 1 + copy(data[at + 1:], n.text[start:i])
+			start = i + 1
+		}
+	}
+	type := transmute([2]u8)FAMILY_TYPES[family]
+	return at + copy(data[at:], []u8{0, type[0], type[1], 0, 1})
+}
+
+// https://www.rfc-editor.org/rfc/rfc2181.html#section-9: the whole answer comes over TCP. If that cannot be had, an
+// address from the part that did come serves this once.
+@(private="file")
+question_over_tcp :: proc "contextless" (n: ^Name, family: Family) {
+	q := &n.questions[family]
+	id := q.id
+	q.over_tcp = true
+	data: [2 + DNS_TCP_BYTES_MOST]u8
+	count := tcp_exchange(q.asked, data[:], question_write(data[2:], n, family))
+	if q.id != id || q.result != .Waiting { // the network is another now, and so is the question
 		return
 	}
-	header := (^Dns)(raw_data(data))
-	if header.id != d.id || header.flags & 0x8000 == 0 || header.questions != 1 {
+	q.over_tcp = false
+	g_again = true
+	if count > 0 {
+		answer_read(n, family, data[2:][:count], true)
+	}
+	if q.result == .Waiting && !client_is_gone() { // or else another job that wants the name asks
+		q.result = .Found if q.found != {} else .Failed
+	}
+}
+
+// Sends `count` bytes after the first two of `data`, and gets the answer to the same place, or as much as there is room for.
+// https://www.rfc-editor.org/rfc/rfc7766.html#section-8
+@(private="file")
+tcp_exchange :: proc "contextless" (server: Address, data: []u8, count: int) -> (got: int) {
+	c, problem := tcp_open(server, DNS_PORT)
+	if problem != "" {
+		return 0
+	}
+	for end := now() + DNS_TCP_US; c.state == .Opening && now() < end && !client_is_gone(); {
+		pump(end)
+	}
+	if c.state != .Open {
+		tcp_abort(c)
+		c.job = nil
+		return 0
+	}
+	patience := g_job.patience
+	g_job.patience = DNS_TCP_US
+	defer {
+		g_job.patience = patience
+		tcp_close(c)
+	}
+	data[0], data[1] = u8(count >> 8), u8(count)
+	if !tcp_write(c, data[:2 + count]) {
+		return 0
+	}
+	most := 2
+	for got < most {
+		n := tcp_read(c, data[got:most])
+		if n == 0 {
+			return 0
+		}
+		got += n
+		if got == 2 && most == 2 {
+			most = min(2 + int(data[0]) << 8 + int(data[1]), len(data))
+		}
+	}
+	return got - 2
+}
+
+// https://www.rfc-editor.org/rfc/rfc5452.html#section-9.1: what does not fit to a question of ours is as if it had not come.
+dns_in :: proc "contextless" (from: Address, port_from, port_to: u16, data: []u8) {
+	if port_from != DNS_PORT {
 		return
+	}
+	for &n in g_names {
+		for &q, family in n.questions {
+			if q.result != .Waiting || q.truncated || q.port != port_to || from != q.asked {
+				continue
+			}
+			if answer_read(&n, family, data, false) == .Truncated {
+				q.truncated = true
+			}
+		}
+	}
+}
+
+@(private="file")
+Answer :: enum u8 {
+	Taken,
+	Foreign, // not to this question, or broken
+	Truncated,
+}
+
+@(private="file")
+answer_read :: proc "contextless" (n: ^Name, family: Family, data: []u8, over_tcp: bool) -> Answer {
+	q, asked := &n.questions[family], FAMILY_TYPES[family]
+	if len(data) < size_of(Dns) {
+		return .Foreign
+	}
+	header := (^Dns)(raw_data(data))
+	if header.id != q.id || header.flags & 0x8000 == 0 || header.questions != 1 {
+		return .Foreign
 	}
 	names: [2][NAME_BYTES_MOST + 2]u8
 	at := size_of(Dns)
 	question, ok := name_read(data, &at, &names[0])
-	if !ok || !fmt.equal_fold(question, d.name) || len(data) - at < 4 || (^Dns_Type)(raw_data(data[at:]))^ != d.type {
-		return
+	if !ok || !fmt.equal_fold(question, string(n.text[:n.count])) || len(data) - at < 4 ||
+	   (^Dns_Type)(raw_data(data[at:]))^ != asked || (^u16be)(raw_data(data[at + 2:]))^ != 1 {
+		return .Foreign
 	}
 	at += 4
-	switch header.flags & 15 {
-	case 0:
-	case 3:
-		d.result = .None
-		return
-	case:
-		d.result = .Failed
-		return
+	code := header.flags & 15
+	if code != 0 && code != 3 {
+		q.due = 0 // the next try can be another server
+		if over_tcp {
+			q.result = .Failed
+		}
+		return .Taken
 	}
 
 	// An alias comes before what it stands for. https://www.rfc-editor.org/rfc/rfc1035.html#section-4.1.3
 	wanted, spare := question, 1
-	d.result = .None
-	for _ in 0 ..< int(header.answers) {
-		owner := name_read(data, &at, &names[spare]) or_break
-		if len(data) - at < 10 {
-			break
+	seconds := u32(FOUND_SECONDS_MOST)
+	none := u32(0) // how long it stays without an address: not at all if there is no SOA
+	for i in 0 ..< int(header.answers) + int(header.authorities) {
+		owner, whole := name_read(data, &at, &names[spare])
+		if !whole || len(data) - at < 10 {
+			return .Foreign
 		}
-		type := (^Dns_Type)(raw_data(data[at:]))^
+		type, class := (^Dns_Type)(raw_data(data[at:]))^, (^u16be)(raw_data(data[at + 2:]))^
+		life := u32((^u32be)(raw_data(data[at + 4:]))^)
+		if life >> 31 != 0 { // https://www.rfc-editor.org/rfc/rfc2181.html#section-8
+			life = 0
+		}
 		length := int((^u16be)(raw_data(data[at + 8:]))^)
 		at += 10
 		if len(data) - at < length {
-			break
+			return .Foreign
 		}
 		value := data[at:][:length]
-		if fmt.equal_fold(owner, wanted) {
+		if i >= int(header.answers) {
+			// https://www.rfc-editor.org/rfc/rfc2308.html#section-5. The last field is MINIMUM
+			if type == .Soa && class == 1 && length >= 22 {
+				none = min(life, u32((^u32be)(raw_data(value[length - 4:]))^), NONE_SECONDS_MOST)
+				break
+			}
+		} else if code == 0 && class == 1 && fmt.equal_fold(owner, wanted) {
+			found: Address
 			switch {
-			case type == .A && d.type == .A && length == 4:
-				d.found = mapped({value[0], value[1], value[2], value[3]})
-				d.result = .Found
-				return
-			case type == .Aaaa && d.type == .Aaaa && length == 16:
-				copy(d.found[:], value)
-				d.result = .Found if !is_v4(d.found) else .None
-				return
+			case type == asked && asked == .A && length == 4:
+				found = mapped({value[0], value[1], value[2], value[3]})
+			case type == asked && asked == .Aaaa && length == 16:
+				copy(found[:], value)
+				if is_v4(found) {
+					found = {}
+				}
 			case type == .Cname:
 				alias := at
 				if name, read := name_read(data, &alias, &names[spare]); read {
 					wanted = name
 					spare ~= 1
+					seconds = min(seconds, life)
 				}
+			}
+			if found != {} {
+				q.found, q.found_at = found, now()
+				if header.flags & 0x0200 != 0 && !over_tcp {
+					return .Truncated
+				}
+				q.result, q.until = .Found, q.found_at + u64(min(seconds, life)) * SECOND
+				return .Taken
 			}
 		}
 		at += length
 	}
+	if header.flags & 0x0200 != 0 && !over_tcp {
+		return .Truncated
+	}
+	q.found, q.result, q.until = {}, .None, now() + u64(min(none, seconds)) * SECOND
+	return .Taken
 }
-
 // Reads a name, which may go on earlier in the message, and moves `at` behind it.
 // https://www.rfc-editor.org/rfc/rfc1035.html#section-4.1.4
 name_read :: proc "contextless" (data: []u8, at: ^int, into: ^[NAME_BYTES_MOST + 2]u8) -> (name: string, ok: bool) {
