@@ -124,30 +124,36 @@ clone :: proc "contextless" (d: ^Document, id: Id, deep := false) -> Id {
 		return made
 	}
 	from, to := id, made
+	is_through := false // with what is in the content of `from`
 	for {
-		if first := d.nodes[inside(d, from)].first; first != 0 { // down
-			copied := one(d, first)
-			if copied == 0 {
-				tree_free(d, made)
-				return 0
+		next, up := d.nodes[inside(d, from)].first, inside(d, to)
+		if inside(d, from) != from && (next == 0 || is_through) { // a <template> can have children of its own as well
+			next, up = d.nodes[from].first, to
+		}
+		is_through = false
+		for next == 0 {
+			if from == id {
+				return made
 			}
-			link(d, copied, inside(d, to), 0)
-			from, to = first, copied
+			if next, up = d.nodes[from].next, d.nodes[to].parent; next == 0 {
+				above := d.nodes[from].parent
+				from, to = around_in(d, from, id), around_in(d, to, made)
+				if from != above && d.nodes[from].first != 0 {
+					is_through = true
+					break
+				}
+			}
+		}
+		if is_through {
 			continue
 		}
-		for from != id && d.nodes[from].next == 0 { // up
-			from, to = around_in(d, from, id), around_in(d, to, made)
-		}
-		if from == id {
-			return made
-		}
-		copied := one(d, d.nodes[from].next)
+		copied := one(d, next)
 		if copied == 0 {
 			tree_free(d, made)
 			return 0
 		}
-		link(d, copied, d.nodes[to].parent, 0)
-		from, to = d.nodes[from].next, copied
+		link(d, copied, up, 0)
+		from, to = next, copied
 	}
 }
 
@@ -217,14 +223,18 @@ link :: proc "contextless" (d: ^Document, id, parent, next: Id) {
 tree_free :: proc "contextless" (d: ^Document, top: Id) {
 	unlink(d, top)
 	for at := top; at != 0; {
-		if first := d.nodes[inside(d, at)].first; first != 0 {
+		if first := d.nodes[at].first; first != 0 {
 			at = first
 			continue
 		}
-		up := around_in(d, at, top) if at != top else 0
-		if holder := inside(d, at); holder != at {
+		if holder := inside(d, at); holder != at { // of a <template>, which can have both
+			if first := d.nodes[holder].first; first != 0 {
+				at = first
+				continue
+			}
 			place_free(d, holder)
 		}
+		up := around_in(d, at, top) if at != top else 0
 		unlink(d, at)
 		place_free(d, at)
 		at = up

@@ -295,3 +295,29 @@ html_reads_and_writes_a_part :: proc(t: ^testing.T) {
 		parser = new(html.Parser, context.temp_allocator)
 	}
 }
+
+// A <template> can have children of its own besides its content. https://html.spec.whatwg.org/multipage/scripting.html#the-template-element
+@(test)
+html_frees_all_of_a_template :: proc(t: ^testing.T) {
+	d := html_read("<template><i>x</i></template>")
+	one := html.Id(0)
+	for id := html.ROOT; id != 0; id = html.following(d, id) {
+		one = id if d.nodes[id].tag == .Template else one
+	}
+	html.link(d, html.element_new(d, "b"), one, 0)
+	before := 0
+	count :: proc(d: ^html.Document) -> (count: int) {
+		for id := html.Id(1); int(id) < d.node_count; id += 1 {
+			count += int(d.nodes[id].kind != .Free)
+		}
+		return
+	}
+	before = count(d)
+	made := html.clone(d, one, true)
+	testing.expect(t, d.nodes[made].first != 0 && d.nodes[d.nodes[made].first].tag == .B && d.nodes[html.inside(d, made)].first != 0)
+	testing.expect(t, count(d) == before + 5)
+	html.tree_free(d, made)
+	testing.expect(t, count(d) == before)
+	html.tree_free(d, one)
+	testing.expect(t, count(d) == before - 5)
+}
