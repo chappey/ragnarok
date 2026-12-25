@@ -735,9 +735,9 @@ picks_pack :: proc "contextless" () {
 			}
 		}
 	}
-	made := name_of(path_text(&target)[g.path_count + (1 if g.path_count > 0 else 0):])
 	job_end()
-	if ok {
+	if ok { // or there may be no name for it at all, where the path is too long
+		made := name_of(path_text(&target)[g.path_count + (1 if g.path_count > 0 else 0):])
 		picked_find(ui.field_text(&made))
 		ipc.window_note("Packed into ", ui.field_text(&made))
 	}
