@@ -526,3 +526,25 @@ net_streams_are_secure :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// An answer that says that there is nothing ends with its header, and nobody waits for a page behind it.
+// https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3
+@(test)
+net_knows_when_there_is_no_page :: proc(t: ^testing.T) {
+	w := net_begin()
+	defer net_end(w)
+	j := new(net.Job)
+	defer free(j)
+	net.g_job, net.g_tls = j, &j.tls
+	defer net.g_job, net.g_tls = nil, nil
+	r := &j.response
+	net.server_set(&r.server, "h.example", 80, false)
+	to, _ := url.parse("http://h.example/")
+	for fields in ([?]string{"", "Content-Length: 5\r\n"}) {
+		r.c = w.c
+		net_server_says(w, 65535, transmute([]u8)strings.concatenate({"HTTP/1.1 204 No Content\r\n", fields, "\r\n"}, context.temp_allocator))
+		problem, _, status := net.exchange(r, to, "http://h.example/", true)
+		testing.expectf(t, problem == "" && status == 204 && net.g_idle[0].c == w.c, "%d, %s: %s", status, fields, problem)
+		net.g_idle[0] = {}
+	}
+}

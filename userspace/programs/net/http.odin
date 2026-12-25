@@ -482,8 +482,14 @@ response_read :: proc "contextless" (r: ^Response, address: string, notes: bool)
 			return "", head.location, status
 		}
 	}
+	// https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3, 1
+	is_bare := g_job.request.method == .Head || status == 204 || status == 304
 	if notes {
-		return body_read(r, &head) if status / 100 == 2 else head.reason, "", status
+		if status / 100 != 2 {
+			return head.reason, "", status
+		}
+		r.read = is_bare
+		return "" if is_bare else body_read(r, &head), "", status
 	}
 	channel := g_job.client.channel
 	channel.status, channel.near = u32(status), b32(r.near)
@@ -492,8 +498,7 @@ response_read :: proc "contextless" (r: ^Response, address: string, notes: bool)
 	if !chunk_send(.Head) {
 		return
 	}
-	// https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3, 1
-	if g_job.request.method == .Head || status == 204 || status == 304 {
+	if is_bare {
 		r.read = true
 		return
 	}
