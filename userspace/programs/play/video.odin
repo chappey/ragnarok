@@ -103,7 +103,7 @@ track_sound_open :: proc "contextless" (t: ^mkv.Track) -> (wrong: string) {
 	s := &g_source
 	if t.codec == .Flac {
 		d := &s.decoder
-		if error := flac.open_header(d, packet_read(t.private_at, t.private_size), &g_samples); error != .None {
+		if error := flac.open_header(d, packet_read(t.private_at, t.private_size), g_samples); error != .None {
 			return flac.error_text(error)
 		}
 		s.rate, s.channels, s.depth, s.stride = d.rate, d.channels, d.depth, len(flac.channel_samples(d, 0))

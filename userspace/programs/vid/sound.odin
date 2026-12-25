@@ -28,10 +28,18 @@ Voice :: struct {
 }
 
 g_voice: Voice
-g_samples: [flac.SAMPLES_MOST]i64
+g_samples: ^[flac.SAMPLES_MOST]i64 // samples_get
 g_flac: flac.Decoder
 g_wave: wave.Wave
 g_resampler: flac.Resampler
+
+// Memory for a block of sound, 4 MiB, which most of what vid does never needs.
+samples_get :: proc "contextless" () -> ^[flac.SAMPLES_MOST]i64 {
+	if g_samples == nil {
+		g_samples = (^[flac.SAMPLES_MOST]i64)(ipc.memory_new(size_of(g_samples^)))
+	}
+	return g_samples
+}
 
 voice_open :: proc "contextless" (word: tool.Word) {
 	v := &g_voice
@@ -50,20 +58,20 @@ voice_open :: proc "contextless" (word: tool.Word) {
 		t := &i.demuxer.tracks[i.sound]
 		v.rate, v.channels, v.depth, v.stride = t.rate, t.channels, t.depth, wave.BLOCK
 		if t.codec == .Flac {
-			if error := flac.open_header(&g_flac, bytes_load(i, t.private_at, t.private_size), &g_samples); error != .None {
+			if error := flac.open_header(&g_flac, bytes_load(i, t.private_at, t.private_size), samples_get()); error != .None {
 				tool.fail(word.text, ": ", flac.error_text(error))
 			}
 			v.stride = len(flac.channel_samples(&g_flac, 0))
 		}
 	case string(head[:]) == "RIFF":
 		v.kind = .Wave
-		if wrong := wave.open(&g_wave, input_read, i, i.size, &g_samples); wrong != "" {
+		if wrong := wave.open(&g_wave, input_read, i, i.size, samples_get()); wrong != "" {
 			tool.fail(word.text, ": ", wrong)
 		}
 		v.rate, v.channels, v.depth, v.stride = g_wave.rate, g_wave.channels, g_wave.depth, wave.BLOCK
 	case:
 		v.kind = .Flac
-		if error := flac.open(&g_flac, input_read, i, i.size, &g_samples); error != .None {
+		if error := flac.open(&g_flac, input_read, i, i.size, samples_get()); error != .None {
 			tool.fail(word.text, ": ", flac.error_text(error))
 		}
 		v.rate, v.channels, v.depth, v.stride = g_flac.rate, g_flac.channels, g_flac.depth, len(flac.channel_samples(&g_flac, 0))

@@ -154,7 +154,7 @@ ending_us :: proc "contextless" (e: ^Ending, i: ^Input) -> (end: u64) {
 		samples := int(e.sound.size) * 8 / max(t.channels * t.depth, 1)
 		if t.codec == .Flac {
 			samples = 0
-			if flac.open_header(&g_flac, bytes_load(i, t.private_at, t.private_size), &g_samples) == .None {
+			if flac.open_header(&g_flac, bytes_load(i, t.private_at, t.private_size), samples_get()) == .None {
 				samples, _ = flac.decode_packet(&g_flac, bytes_load(i, e.sound.file_offset, e.sound.size))
 			}
 		}

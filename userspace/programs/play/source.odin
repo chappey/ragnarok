@@ -40,7 +40,7 @@ Source :: struct {
 }
 
 g_source: Source
-g_samples: [flac.SAMPLES_MOST]i64
+g_samples: ^[flac.SAMPLES_MOST]i64 // 4 MiB, once something is played
 #assert(flac.SAMPLES_MOST >= mp3.SAMPLES_MOST)
 
 // Notes in the place of sound. Most never play such a file, so there is memory for it once one is opened.
@@ -68,6 +68,9 @@ source_read :: proc "contextless" (track: rawptr, offset: u64, into: []u8) -> in
 source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
 	s := &g_source
 	matroska_close()
+	if g_samples == nil {
+		g_samples = (^[flac.SAMPLES_MOST]i64)(ipc.memory_new(size_of(g_samples^)))
+	}
 	s.track, s.total = t, 0
 	f := file_of(t)
 	if error := ipc.fs_call(f, .Open, path_of(t)); error != .None {
@@ -86,7 +89,7 @@ source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
 		}
 	} else if string(head[:]) == "RIFF" {
 		s.format = .Wave
-		if wrong = wave.open(&s.wave, source_read, t, size, &g_samples); wrong != "" {
+		if wrong = wave.open(&s.wave, source_read, t, size, g_samples); wrong != "" {
 			return
 		}
 		s.rate, s.channels, s.depth, s.total = s.wave.rate, s.wave.channels, s.wave.depth, s.wave.total
@@ -101,7 +104,7 @@ source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
 	} else if string(head[:]) != "fLaC" && !fmt.ends_fold(track_name(t), ".flac") {
 		s.format = .Mp3
 		d := &s.mp3
-		if error := mp3.open(d, source_read, t, size, (^[mp3.SAMPLES_MOST]i64)(&g_samples)); error != .None {
+		if error := mp3.open(d, source_read, t, size, (^[mp3.SAMPLES_MOST]i64)(g_samples)); error != .None {
 			return mp3.error_text(error)
 		}
 		s.rate, s.channels, s.depth, s.total = d.rate, d.channels, mp3.DEPTH, d.total
@@ -109,7 +112,7 @@ source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
 	} else { // also one with a tag in front of it
 		s.format = .Flac
 		d := &s.decoder
-		if error := flac.open(d, source_read, t, size, &g_samples); error != .None {
+		if error := flac.open(d, source_read, t, size, g_samples); error != .None {
 			return flac.error_text(error)
 		}
 		s.rate, s.channels, s.depth, s.total = d.rate, d.channels, d.depth, d.total
