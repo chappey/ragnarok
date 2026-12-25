@@ -132,6 +132,19 @@ step_end :: proc "contextless" (s: ^Sheet) -> bool {
 	return true
 }
 
+// Makes one of the last two steps, for something that belongs to what the user did but could only be known after it.
+step_join :: proc "contextless" (s: ^Sheet) {
+	if s.done < 2 || s.done != s.steps.count {
+		return
+	}
+	first, last := &s.steps.items[s.done - 2], s.steps.items[s.done - 1]
+	(^Entry)(&s.log.items[last.first]).back = last.first - first.last
+	first.end, first.last = last.end, last.last
+	s.steps.count -= 1
+	s.done -= 1
+	s.saved = s.done if s.saved == s.done + 1 else -1 if s.saved == s.done else s.saved
+}
+
 @(private="file")
 finish :: proc "contextless" (s: ^Sheet) {
 	all := s.graph.is_stale || s.needs_all

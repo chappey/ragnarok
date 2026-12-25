@@ -456,7 +456,11 @@ sheet_survives_random_edits :: proc(t: ^testing.T) {
 			case 12: sheet.lines_insert(s, .Rows, 3, calc.ROWS_MOST) // cannot be done, and must leave nothing behind
 			case:    sheet.source_set(s, at_random(&dice), source_random(&dice))
 			}
+			before := s.done
 			sheet.step_end(s)
+			if roll(&dice, 8) == 0 && s.done == before + 1 && s.done >= 2 {
+				sheet.step_join(s)
+			}
 			if roll(&dice, 6) == 0 {
 				for _ in 0 ..< roll(&dice, 4) {
 					sheet.undo(s)

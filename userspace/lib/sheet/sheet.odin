@@ -11,7 +11,7 @@ Only cells with something in them take room. A table finds each by its place, an
 it. All changes go through change.odin, which can take them back, also halfway if there is no room for the rest of one.
 
 Files: this one has the store, graph.odin the order in which formulas are computed, change.odin what a user does and
-undoes, show.odin what a cell looks like, csv.odin and file.odin the two formats of files. Services 79
+undoes, show.odin what a cell looks like, csv.odin and file.odin the two formats of files. Services 80
 */
 
 CELLS_MOST     :: 1 << 18 // our choice, as all of these. They are what fits into the 128 MiB of a program
