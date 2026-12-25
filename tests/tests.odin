@@ -4,6 +4,7 @@
 package tests
 
 import "core:encoding/hex"
+import "core:slice"
 
 // From digits as a specification has them, blanks and all.
 unhex :: proc(text: string) -> []u8 {
@@ -51,4 +52,16 @@ damage :: proc(d: ^Dice, bytes: []u8) {
 	for _ in 0 ..= roll(d, 4) {
 		bytes[roll(d, len(bytes))] = u8(roll(d, 256))
 	}
+}
+
+// One element of DER, as certificates and signatures have it. https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1
+der :: proc(tag: u8, parts: ..[]u8) -> []u8 {
+	body := slice.concatenate(parts, context.temp_allocator)
+	n := len(body)
+	header := [][]u8{{tag, u8(n)}, {tag, 0x81, u8(n)}, {tag, 0x82, u8(n >> 8), u8(n)}}
+	return slice.concatenate([][]u8{header[0 if n < 0x80 else 1 if n < 0x100 else 2], body}, context.temp_allocator)
+}
+
+der_text :: proc(tag: u8, text: string) -> []u8 {
+	return der(tag, transmute([]u8)text)
 }
