@@ -4,6 +4,7 @@ import "core:slice"
 import "core:fmt"
 import "core:strings"
 import "core:testing"
+import "lib:charset"
 import "lib:css"
 import "lib:html"
 import "lib:layout"
@@ -516,9 +517,9 @@ html_reads_old_encodings :: proc(t: ^testing.T) {
 		{"utf-16", "a\x00\r\x00\n\x00\x3D\xD8\x00\xDE\x00\xD8z", "a\n\U0001F600\uFFFD\uFFFD"}, {"utf-16be", "\x00a\x00\r\x00\n\x20\xAC", "a\n\u20AC"},
 	}) {
 		into: [64]u8
-		count, cut := html.decode(into[:], transmute([]u8)c.bytes, html.charset_find(c.label))
+		count, cut := charset.decode(into[:], transmute([]u8)c.bytes, charset.find(c.label))
 		testing.expectf(t, string(into[:count]) == c.text && !cut, "%s: %q", c.label, string(into[:count]))
-		count, cut = html.decode(into[:1], transmute([]u8)c.bytes, html.charset_find(c.label))
+		count, cut = charset.decode(into[:1], transmute([]u8)c.bytes, charset.find(c.label))
 		testing.expectf(t, count <= 1 && cut, "%s: there is no room", c.label)
 	}
 }

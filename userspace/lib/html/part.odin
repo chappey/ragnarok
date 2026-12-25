@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package html
 
+import "lib:charset"
+
 // A part of a page: read into the tree of that page, and written as text again.
 
 /*
@@ -21,7 +23,7 @@ fragment_read :: proc "contextless" (p: ^Parser, d: ^Document, host: Id, text: s
 	fragment, root := fragment_new(d), element_new(d, "html")
 	from := d.used
 	count: int
-	count, d.cut = decode(d.bytes[from:], transmute([]u8)text, .Utf8)
+	count, d.cut = charset.decode(d.bytes[from:], transmute([]u8)text, .Utf8)
 	if fragment == 0 || root == 0 || d.cut {
 		tree_free(d, fragment)
 		tree_free(d, root)

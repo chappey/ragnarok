@@ -2,8 +2,8 @@ package browse
 
 import "base:intrinsics"
 import "lib:app"
+import "lib:charset"
 import "lib:fmt"
-import "lib:html"
 import "lib:ipc"
 import "lib:url"
 import "lib:wrap"
@@ -703,7 +703,7 @@ last_name :: proc "contextless" (address: string) -> string {
 
 // The bytes of a page as HTML, whatever it is. They are in g_flat. `is_site`: it may be asked whether its scripts run, which
 // nothing that is made here ever is.
-page_bytes :: proc "contextless" (e: ^Entry) -> (data: []u8, charset: html.Charset, is_site: bool) {
+page_bytes :: proc "contextless" (e: ^Entry) -> (data: []u8, said: charset.Encoding, is_site: bool) {
 	r := resource_of(e.key)
 	if r == nil {
 		w := Text_Writer{into = g_flat}

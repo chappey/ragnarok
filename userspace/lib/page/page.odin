@@ -5,6 +5,7 @@ It has no network and no files; what it needs from there comes from the program 
 */
 package page
 
+import "lib:charset"
 import "lib:css"
 import "lib:font"
 import "lib:draw"
@@ -136,14 +137,14 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files, sifts := false) -> boo
 }
 
 // With `scripts` it is `read_on` that reads.
-load :: proc "contextless" (p: ^Page, data: []u8, charset := html.Charset.Unknown, scripts := false) {
+load :: proc "contextless" (p: ^Page, data: []u8, said := charset.Encoding.Unknown, scripts := false) {
 	p.mark_count, p.pointed = 0, {}
 	p.l.out_count = 0
 	p.scrolls = {}
 	p.places_due = false
 	p.c.scripts = scripts
 	css.empty(&p.c, &p.d) // of what the page before had, as a script can ask for selectors before there are styles
-	html.parse(&p.parser, &p.d, data, charset, scripts)
+	html.parse(&p.parser, &p.d, data, said, scripts)
 	p.has_page = true
 }
 

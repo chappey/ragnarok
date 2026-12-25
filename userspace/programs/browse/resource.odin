@@ -1,7 +1,7 @@
 package browse
 
 import "base:intrinsics"
-import "lib:html"
+import "lib:charset"
 import "lib:ipc"
 import "lib:url"
 import "lib:wrap"
@@ -44,7 +44,7 @@ Resource :: struct {
 	asked:       Address, // the same when it was asked for
 	state:       State,
 	type:        Type,
-	charset:     html.Charset,
+	charset:     charset.Encoding,
 	part:        bool, // of a page, and no page
 	post:        bool, // the answer to a form
 	stale:       bool, // the user wants a new one

@@ -3,6 +3,7 @@ package conform_web
 import "base:runtime"
 import "core:fmt"
 import "core:strings"
+import "lib:charset"
 import "lib:css"
 import "lib:draw"
 import "lib:html"
@@ -24,7 +25,7 @@ Sheet :: struct {
 	text:       string,
 	layer:      string,
 	layered:    bool,
-	charset:    html.Charset,
+	charset:    charset.Encoding,
 }
 
 Picture :: struct {

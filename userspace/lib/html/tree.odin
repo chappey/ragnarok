@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package html
 
+import "lib:charset"
+
 // Makes the tree. https://html.spec.whatwg.org/multipage/parsing.html#tree-construction
 // The names behind # here are places on that page.
 
@@ -54,9 +56,9 @@ Parser :: struct {
 	over:          bool,
 }
 
-// Reads a page. The document has its memory, and nothing else is set. `charset` is what the server said. With `scripts`
+// Reads a page. The document has its memory, and nothing else is set. `said` is what the server says it is encoded in. With `scripts`
 // this only gets ready, and `parse_on` reads.
-parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, charset := Charset.Unknown, scripts := false) {
+parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, said := charset.Encoding.Unknown, scripts := false) {
 	d.node_count, d.attr_count, d.used = 2, 0, 0
 	d.nodes[0], d.nodes[ROOT] = {}, {}
 	d.quirks, d.cut = false, false
@@ -64,7 +66,7 @@ parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, charset := Ch
 	d.free, d.dead, d.serial = 0, 0, 0
 	p^ = {}
 	p.d = d
-	input_take(d, data, charset)
+	input_take(d, data, said)
 	p.end = d.used
 	d.packed_used, d.packed_attrs = d.used, 0
 	if p.scripts = scripts; scripts {

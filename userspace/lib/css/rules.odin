@@ -1,5 +1,6 @@
 package css
 
+import "lib:charset"
 import "lib:html"
 
 // From a style sheet to rules. https://www.w3.org/TR/css-syntax-3/#parse-stylesheet
@@ -7,9 +8,9 @@ import "lib:html"
 DEPTH_MOST :: 8 // our choice: of rules and @media in one another
 
 @(private)
-sheet_read :: proc "contextless" (c: ^Sheets, text: string, number: u32, charset := html.Charset.Utf8) {
+sheet_read :: proc "contextless" (c: ^Sheets, text: string, number: u32, said := charset.Encoding.Utf8) {
 	at := c.used
-	if kind, skip := charset_of(c, text, charset); kind == .Utf8 {
+	if kind, skip := encoding_of(c, text, said); kind == .Utf8 {
 		skip := skip
 		c.sifts = len(c.names) > 0 && c.origin == .Author
 		if c.sifts {
@@ -18,7 +19,7 @@ sheet_read :: proc "contextless" (c: ^Sheets, text: string, number: u32, charset
 		}
 		keep(c, text[skip:])
 	} else {
-		count, cut := html.decode(c.bytes[at:], transmute([]u8)text[skip:], kind)
+		count, cut := charset.decode(c.bytes[at:], transmute([]u8)text[skip:], kind)
 		c.used += count
 		c.cut |= cut
 	}
@@ -29,8 +30,8 @@ sheet_read :: proc "contextless" (c: ^Sheets, text: string, number: u32, charset
 
 // How a sheet is encoded, and how many bytes in front only say that. https://www.w3.org/TR/css-syntax-3/#input-byte-stream
 @(private)
-charset_of :: proc "contextless" (c: ^Sheets, text: string, server: html.Charset) -> (charset: html.Charset, skip: int) {
-	if charset, skip = html.charset_marked(transmute([]u8)text); skip > 0 {
+encoding_of :: proc "contextless" (c: ^Sheets, text: string, server: charset.Encoding) -> (encoding: charset.Encoding, skip: int) {
+	if encoding, skip = charset.marked(transmute([]u8)text); skip > 0 {
 		return
 	}
 	if server != .Unknown {
@@ -40,11 +41,11 @@ charset_of :: proc "contextless" (c: ^Sheets, text: string, server: html.Charset
 	if len(text) > len(RULE) && text[:len(RULE)] == RULE {
 		for i in len(RULE) ..< min(len(text), 1024) {
 			if text[i] == '"' {
-				charset = html.charset_find(text[len(RULE):i])
+				encoding = charset.find(text[len(RULE):i])
 				break
 			}
 		}
-		#partial switch charset {
+		#partial switch encoding {
 		case .Unknown:
 		case .Utf16_Le, .Utf16_Be: return .Utf8, 0 // it could be read as it is
 		case: return

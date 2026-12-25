@@ -107,11 +107,11 @@ page_show :: proc "contextless" () {
 	fonts_drop()
 	found_clear()
 	selection_clear()
-	data, charset, is_site := page_bytes(e)
+	data, said, is_site := page_bytes(e)
 	g_costs = {}
 	runs := scripts_open(is_site)
 	from := ipc.now_us()
-	page.load(g_page, data, charset, scripts = runs)
+	page.load(g_page, data, said, scripts = runs)
 	cost_note(.Reading, from)
 	r := resource_of(e.key)
 	g_page_short = r != nil && r.short

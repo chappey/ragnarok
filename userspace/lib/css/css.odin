@@ -26,6 +26,7 @@ stood there before it counts.
 */
 package css
 
+import "lib:charset"
 import "lib:html"
 
 Span :: html.Span // of Sheets.bytes
@@ -445,9 +446,9 @@ resize :: proc "contextless" (c: ^Sheets, width, height: f32, zoom := f32(1)) ->
 }
 
 // Adds a sheet of the page, behind the others. `number` is only for its imports and pictures, and `layer` for a sheet
-// that was imported into one. For one with a file of its own `charset` is what the server says about it, or .Unknown.
+// that was imported into one. For one with a file of its own `said` is what the server says about it, or .Unknown.
 // `comes_again`: the same one follows once more, in the same layer, so that all of its rules win over those of this one.
-sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0, layer := "", layered := false, charset := html.Charset.Utf8, comes_again := false) {
+sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0, layer := "", layered := false, said := charset.Encoding.Utf8, comes_again := false) {
 	if c.sheet_count == 0 {
 		c.sheet_ends[0] = {u32(c.used), 0} // our own
 		c.sheet_count = 1
@@ -458,7 +459,7 @@ sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0, layer :=
 		c.layer = layer_of(c, at, at + int(name.count))
 	}
 	c.repeats = comes_again
-	sheet_read(c, text, u32(number), charset)
+	sheet_read(c, text, u32(number), said)
 	c.repeats = false
 	c.layer = 0
 	if c.sheet_count < SHEETS_MOST {

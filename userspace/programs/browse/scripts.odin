@@ -1,6 +1,7 @@
 package browse
 
 import "base:intrinsics"
+import "lib:charset"
 import "lib:csp"
 import "lib:crypto/random"
 import "lib:dom"
@@ -514,18 +515,18 @@ run_do :: proc "contextless" (r: ^Run) {
 		return
 	}
 	// https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-classic-script
-	charset, skip := html.charset_marked(data)
+	encoding, skip := charset.marked(data)
 	if skip == 0 {
-		charset = part.charset
-		if charset == .Unknown {
+		encoding = part.charset
+		if encoding == .Unknown {
 			named, _ := html.attr(&g_page.d, node, "charset")
-			charset = html.charset_in(named)
+			encoding = html.charset_in(named)
 		}
-		if charset == .Unknown {
-			charset = g_page.d.charset
+		if encoding == .Unknown {
+			encoding = g_page.d.charset
 		}
 	}
-	count, _ := html.decode(g_flat[:FLAT_BYTES / 2], data[skip:], charset)
+	count, _ := charset.decode(g_flat[:FLAT_BYTES / 2], data[skip:], encoding)
 	name: Address // the part can be gone before the script is through
 	address_set(&name, came)
 	dom.script_run(d, run.node, string(g_flat[:count]), address_text(&name))

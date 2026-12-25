@@ -154,6 +154,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:websocket` | WebSocket frames and handshake values for a client, without input or output | RFC 6455 |
 | `lib:url` | URL parsing, reference resolution, and names of sites in all languages | RFC 3986, UTS #46, RFC 3492 |
 | `lib:xml` | XML tokenizer | XML 1.0 |
+| `lib:charset` | Texts in older encodings and UTF-16: finding out which, and their characters | WHATWG Encoding Standard |
 | `lib:html` | HTML parser, DOM tree, and form submission | HTML Living Standard |
 | `lib:css` | CSS parser, selector matching, and cascade | CSS Syntax 3, Selectors 4, Cascade 4, Containment 3 |
 | `lib:layout` | Layout: block, inline, float, table, flex, and grid | CSS 2.2, Flexible Box Layout 1 |

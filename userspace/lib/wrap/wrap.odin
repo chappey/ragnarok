@@ -8,6 +8,7 @@ has to find them. Services 93
 */
 package wrap
 
+import "lib:charset"
 import "lib:feed"
 import "lib:fmt"
 import "lib:html"
@@ -49,7 +50,7 @@ put_html :: proc "contextless" (w: ^Writer, text: string) {
 }
 
 // What the server says it is. https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3
-type_read :: proc "contextless" (value: string) -> (type: Type, charset: html.Charset) {
+type_read :: proc "contextless" (value: string) -> (type: Type, said: charset.Encoding) {
 	kind := value
 	for i in 0 ..< len(value) {
 		if value[i] == ';' || value[i] == ' ' {
@@ -57,7 +58,7 @@ type_read :: proc "contextless" (value: string) -> (type: Type, charset: html.Ch
 			break
 		}
 	}
-	charset = html.charset_in(value)
+	said = html.charset_in(value)
 	switch {
 	case value == "": type = .Unknown
 	case fmt.equal_fold(kind, "text/html"), fmt.equal_fold(kind, "application/xhtml+xml"): type = .Html
@@ -86,7 +87,7 @@ type_found :: proc "contextless" (type: Type, start: []u8) -> Type {
 // An answer of a server, or a file
 Answer :: struct {
 	type:      Type, // as the server said
-	charset:   html.Charset,
+	charset:   charset.Encoding,
 	address:   string, // where it is from
 	count:     int, // bytes
 	is_source: bool, // it is to be shown as a text
@@ -102,7 +103,7 @@ The bytes of the page, in `into`.
 `is_site`: a site has sent exactly these as HTML, so the user may let its scripts run. Not what only looks like HTML, and not
 a file from the disk: that has no site to keep a choice for, and nobody can say who wrote it. Security 3.22
 */
-page_of :: proc "contextless" (a: Answer, into: []u8) -> (data: []u8, charset: html.Charset, is_site: bool) {
+page_of :: proc "contextless" (a: Answer, into: []u8) -> (data: []u8, said: charset.Encoding, is_site: bool) {
 	type := a.type if !a.is_source else .Text
 	if type != .Text && a.count <= len(into) {
 		type = type_found(type, a.read(a.user_ptr, 0))

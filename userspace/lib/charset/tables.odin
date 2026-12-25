@@ -1,9 +1,9 @@
-package html
+package charset
 
 // The encodings that have one byte for each character: https://encoding.spec.whatwg.org/#legacy-single-byte-encodings
 // Those for Chinese, Japanese and Korean need tables a hundred times as large, and are left out.
 
-Charset :: enum u8 {
+Encoding :: enum u8 {
 	Unknown,
 	Utf8,
 	Utf16_Le,
@@ -30,7 +30,7 @@ Charset :: enum u8 {
 
 // https://encoding.spec.whatwg.org/#names-and-labels
 @(private, rodata)
-charset_labels := [Charset]string {
+g_labels := [Encoding]string {
 	.Unknown = "",
 	.Utf8 = "unicode-1-1-utf-8 unicode11utf8 unicode20utf8 utf-8 utf8 x-unicode20utf8",
 	.Utf16_Le = "csunicode iso-10646-ucs-2 ucs-2 unicode unicodefeff utf-16 utf-16le",
@@ -58,7 +58,7 @@ charset_labels := [Charset]string {
 // The characters from 0x80 to 0xFF, by https://encoding.spec.whatwg.org/index-windows-1252.txt and its like. That of Windows-1252
 // is also the table of https://html.spec.whatwg.org/multipage/parsing.html#numeric-character-reference-end-state
 @(private, rodata)
-charset_tables := [Charset][128]u16 {
+g_tables := [Encoding][128]u16 {
 	.Unknown = {},
 	.Utf8 = {},
 	.Utf16_Le = {},
