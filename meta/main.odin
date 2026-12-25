@@ -82,7 +82,7 @@ USAGE :: `Commands:
     --cores=<n>     if not 4
     --screens=<n>   monitors, or their sizes, such as 1920x1080+1024x768
     --no-net        no network card
-    --disk=<name>[,size=64M][,volumes=ours+exfat+fat][,free=<size>][,rate=<size>][,nvme][,warns=<n>]
+    --disk=<name>[,size=64M][,volumes=ours+exfat+fat][,table=mbr][,free=<size>][,rate=<size>][,nvme][,warns=<n>]
                     one more disk on USB, up to 4, made for this machine only: with these volumes side by side, of
                     which only ours can be written to; with a file on those that leaves only so much free; and no
                     faster than so many bytes a second. One with warns= is on NVMe and says that it is ill: 1 no spare

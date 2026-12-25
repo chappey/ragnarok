@@ -171,6 +171,39 @@ write_gpt :: proc(img: []u8, partitions: []^Partition, disk: [16]u8) {
 	header(img, total - 1, 1, total - 1 - GPT_ENTRIES_SECTORS, part_end, disk, entries)
 }
 
+// The same with an MBR, as other systems do it on sticks and cards: three partitions, and from the fourth on drives in an
+// extended one, each with a table in front of it.
+// https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2003/cc739412(v=ws.10)
+write_mbr :: proc(img: []u8, partitions: []^Partition) {
+	PRIMARY :: 3
+	entry :: proc(img: []u8, table, row, type, start, count: int) {
+		put(img, table * SECTOR + 446 + row * 16 + 4, u8(type))
+		put(img, table * SECTOR + 446 + row * 16 + 8, [2]u32{u32(start), u32(count)})
+		put(img, table * SECTOR + 510, u16(0xAA55))
+	}
+	at, extended, table := PART_START, 0, 0
+	for p, row in partitions {
+		sectors := p.size / SECTOR
+		switch {
+		case row < PRIMARY:
+			entry(img, 0, row, 0x07, at, sectors)
+		case row == PRIMARY:
+			extended, table = at, at
+			entry(img, 0, PRIMARY, 0x0F, extended, len(img) / SECTOR - extended)
+		case:
+			entry(img, table, 1, 0x05, at - extended, sectors)
+			table = at
+		}
+		if row >= PRIMARY { // the table comes out of the room of its drive
+			at += 8
+			sectors -= 8
+			entry(img, table, 0, 0x07, at - table, sectors)
+		}
+		p.start, p.bytes = at, img[at * SECTOR:][:sectors * SECTOR]
+		at += sectors
+	}
+}
+
 // Reserves a cluster chain and returns its first cluster and contents.
 alloc_chain :: proc(vol: ^Volume, size: int) -> (first: u32, buf: []u8) {
 	count := u32((size + SECTOR - 1) / SECTOR)

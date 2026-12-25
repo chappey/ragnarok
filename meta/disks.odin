@@ -4,6 +4,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:net"
 import "core:os"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
@@ -28,11 +29,18 @@ Volume_Kind :: enum {
 	Fat,
 }
 
+Table_Kind :: enum {
+	Gpt,
+	Mbr, // as most sticks and cards have. Drivers 5.7
+	None, // one volume is the whole disk
+}
+
 Disk_Options :: struct {
 	name:    string,
 	path:    string, // "" if it is made
 	size:    int, // of all of it, in bytes
 	volumes: [dynamic]Volume_Kind,
+	table:   Table_Kind,
 	free:    int, // bytes that are left on each of ours, or -1: nothing is on it
 	rate:    int, // bytes in a second, or 0 for as many as go
 	nvme:    bool, // or USB, which can be pulled out
@@ -146,7 +154,7 @@ disk_read :: proc(text: string) -> Disk_Options {
 	}
 	for word in words[1:] {
 		name, value := option_split(word)
-		if d.path != "" && (name == "size" || name == "volumes" || name == "free") {
+		if d.path != "" && (name == "size" || name == "volumes" || name == "free" || name == "table") {
 			fail("%s is as it is, so it takes no %s", d.path, name)
 		}
 		switch name {
@@ -160,6 +168,13 @@ disk_read :: proc(text: string) -> Disk_Options {
 		case "size": d.size = size_read(value)
 		case "free": d.free = size_read(value)
 		case "rate": d.rate = size_read(value)
+		case "table":
+			switch value {
+			case "gpt":  d.table = .Gpt
+			case "mbr":  d.table = .Mbr
+			case "none": d.table = .None
+			case:        fail("a table is gpt, mbr or none, and not '%s'", value)
+			}
 		case "volumes":
 			for kind in strings.split(value, "+") {
 				switch kind {
@@ -170,11 +185,17 @@ disk_read :: proc(text: string) -> Disk_Options {
 				}
 			}
 		case:
-			fail("a disk takes size=, volumes=, free=, rate=, warns= and nvme, and not '%s'", word)
+			fail("a disk takes size=, volumes=, table=, free=, rate=, warns= and nvme, and not '%s'", word)
 		}
 	}
 	if len(d.volumes) == 0 {
 		append(&d.volumes, Volume_Kind.Ours)
+	}
+	if d.table != .Gpt && slice.contains(d.volumes[:], Volume_Kind.Ours) {
+		fail("a volume that is ours needs a GPT, as only that can say so")
+	}
+	if d.table == .None && len(d.volumes) > 1 {
+		fail("a disk without a table has one volume")
 	}
 	if d.path == "" && (d.size < 4 << 20 || d.size > 2 << 30 || d.size % (1 << 20) != 0) {
 		fail("a disk has 4M to 2G, in whole MiB")
@@ -206,7 +227,11 @@ disk_make :: proc(d: Disk_Options, path: string, nodes: []Node) {
 	}
 	disk: [16]u8
 	copy(disk[:], name[:])
-	write_gpt(img, pointers, disk)
+	switch d.table {
+	case .Gpt:  write_gpt(img, pointers, disk)
+	case .Mbr:  write_mbr(img, pointers)
+	case .None: parts[0].bytes, parts[0].size = img, len(img)
+	}
 	for kind, i in d.volumes {
 		files := nodes if i == 0 else {}
 		if kind == .Fat {
