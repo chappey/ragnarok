@@ -29,7 +29,11 @@ g_paper_plans: [len(g_papers)]struct {
 	pages, parts: int, // 0: too many
 }
 g_paper_asked: bool // the last question where to save was for a PDF
-g_paper_file: app.Folder // that waits until all is computed, if it has a channel
+g_paper_size: [2]f64 // for that one
+g_paper: struct { // that is written, or waits until all is computed if the file has a channel
+	file: app.Folder,
+	size: [2]f64,
+}
 g_plan: sheet.Page_Plan
 
 paper_begin :: proc "contextless" () {
@@ -85,14 +89,14 @@ paper_pick :: proc "contextless" () {
 		note_set(true, ASKED)
 		return
 	}
-	g_paper_asked = true
+	g_paper_asked, g_paper_size = true, g_papers[g_paper_list.picked].size
 }
 
 // Takes the file that the user has chosen for it.
 paper_chosen :: proc "contextless" (file: app.Folder) {
 	g_paper_asked = false
 	paper_forget()
-	g_paper_file = file
+	g_paper = {file, g_paper_size}
 	if sheet.is_computing(&g_sheet) {
 		compute_wanted()
 		return
@@ -101,13 +105,13 @@ paper_chosen :: proc "contextless" (file: app.Folder) {
 }
 
 paper_waits :: proc "contextless" () -> bool {
-	return g_paper_file.channel != nil
+	return g_paper.file.channel != nil
 }
 
 paper_forget :: proc "contextless" () {
 	if paper_waits() {
-		ipc.files_leave(&g_paper_file.files)
-		g_paper_file = {}
+		ipc.files_leave(&g_paper.file.files)
+		g_paper = {}
 	}
 }
 
@@ -115,8 +119,8 @@ paper_forget :: proc "contextless" () {
 paper_save :: proc "contextless" () {
 	defer paper_forget()
 	name: ui.Field
-	ui.field_set(&name, name_of(&g_paper_file))
-	sheet.pages_plan(&g_sheet, &g_plan, g_papers[g_paper_list.picked].size)
+	ui.field_set(&name, name_of(&g_paper.file))
+	sheet.pages_plan(&g_sheet, &g_plan, g_paper.size)
 	if g_plan.pages == 0 {
 		note_set(true, "Not saved: that would be more than 16384 pages" if g_plan.is_too_long else "Not saved: there is nothing on this sheet any more")
 		return
@@ -133,7 +137,7 @@ paper_save :: proc "contextless" () {
 		return
 	}
 	defer memory_drop(memory)
-	if error := ipc.save_begin(&g_save, &g_paper_file.files, ""); error != .None {
+	if error := ipc.save_begin(&g_save, &g_paper.file.files, ""); error != .None {
 		note_set(true, "Not saved: ", ipc.fs_error_text(error))
 		return
 	}
