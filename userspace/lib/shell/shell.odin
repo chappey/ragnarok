@@ -261,8 +261,9 @@ fail :: proc "contextless" (m: ^Machine, error: Error, word := "") -> bool {
 		return false
 	}
 	m.over = true
-	m.error = error
-	if error == .Incomplete && m.script == "" {
+	// Nobody can add to a script, and commands before it have run already.
+	m.error = .Broken if error == .Incomplete && m.script != "" else error
+	if m.error == .Incomplete {
 		return false
 	}
 	line := 0
@@ -272,7 +273,7 @@ fail :: proc "contextless" (m: ^Machine, error: Error, word := "") -> bool {
 			line += 1 if c == '\n' else 0
 		}
 	}
-	m.host.fail(m.host.user_ptr, m.script, line, .Broken if error == .Incomplete else error, word)
+	m.host.fail(m.host.user_ptr, m.script, line, m.error, word)
 	return false
 }
 
