@@ -6,6 +6,7 @@ import "lib:fmt"
 import "lib:ini"
 import "lib:ipc"
 import "lib:keys"
+import "lib:opener"
 import "lib:theme"
 import "lib:ui"
 
@@ -75,10 +76,12 @@ choose_open :: proc "contextless" () -> bool {
 // Goes to where that program has chosen last, or else to where such files usually are.
 choose_begin :: proc "contextless" () {
 	c := &g_choose
-	are_pictures := false
+	are_pictures, usual := false, "documents"
 	at := 0
 	for ending in ending_next(&at) {
-		are_pictures ||= picture_named(fmt.bprintf(g_ending[:], "a%s", ending))
+		name := fmt.bprintf(g_ending[:], "a%s", ending)
+		are_pictures ||= picture_named(name)
+		usual = "music" if opener.app_for(name) == "play" else usual
 	}
 	g.tiles = are_pictures
 	for &last in g_chosen[:g_chosen_count] {
@@ -88,7 +91,7 @@ choose_begin :: proc "contextless" () {
 	}
 	if g.at == TOP {
 		if _, i := volume_first(); app.g_folder_count > 0 {
-			path_show(path_full(i, "pictures" if are_pictures else "documents"))
+			path_show(path_full(i, "pictures" if are_pictures else usual))
 			if g.at == TOP {
 				path_show(path_full(i, ""))
 			}

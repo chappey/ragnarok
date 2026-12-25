@@ -179,8 +179,9 @@ pane_draw :: proc "contextless" (area: draw.Rect, active: bool) -> (click: ui.Cl
 	} else {
 		if title.w >= ui.columns(&g_ui, 40) {
 			count: ui.Phrase
-			ui.phrase_number(&count, u64(g.count))
-			ui.phrase_add(&count, " entry" if g.count == 1 else " entries")
+			number := g.list.count if g_choose.on else g.count // some may not be what is asked for
+			ui.phrase_number(&count, u64(number))
+			ui.phrase_add(&count, " entry" if number == 1 else " entries")
 			ui.label(&g_ui, draw.split_right(&title, ui.columns(&g_ui, count.count + 1)), ui.phrase_text(&count), theme.MUTED, .Right)
 		}
 		ui.label(&g_ui, title, path_full(g.at, path_now()), color, .Tail)
@@ -188,6 +189,10 @@ pane_draw :: proc "contextless" (area: draw.Rect, active: bool) -> (click: ui.Cl
 	draw.split_top(&area, theme.GAP_OUT)
 	if active && g_archive_memory != nil {
 		archive_draw(&area)
+		return
+	}
+	if g_choose.on && g.list.count == 0 && g.count > 0 && g.filter.count == 0 {
+		ui.label(&g_ui, {area.x, area.y + area.h / 3, area.w, ui.line_height(&g_ui)}, "No such files here: a shows all", theme.MUTED_HI, .Center)
 		return
 	}
 	if !tiled() {
