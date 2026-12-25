@@ -95,7 +95,7 @@ USAGE :: `Commands:
     --files=<path>  use that disk instead of build/files.img, and make it if there is none
     --sign          sign with build/lms.key, so that 'deploy' can replace the system in that machine
              And, also with test --vm and at the top of a scenario:
-    --memory=<size> such as 256M or 2G, if not 512M
+    --memory=<size> such as 256M or 4G. If not said, run has 2G and tests have 512M
     --cores=<n>     if not 4
     --screens=<n>   monitors, or their sizes, such as 1920x1080+1024x768
     --no-net        no network card
@@ -480,6 +480,8 @@ prepare_vm :: proc(o: Options) -> []string {
 }
 
 vm :: proc(o: Options, extra: ..[]string) {
+	o := o
+	o.machine.memory = o.machine.memory if o.machine.memory != 0 else MEMORY_RUN
 	vm_run(concat(prepare_vm(o), concat(..extra)))
 }
 

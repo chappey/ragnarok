@@ -15,12 +15,11 @@ no test that a commit has to pass: it shows what to do next. build/sites/ has a 
 SITES        :: "meta/sites.txt"
 SITES_FOLDER :: "build/sites"
 // Our choices
-SITE_MEMORY  :: 1 << 30
 SITE_STILL   :: 2 * time.Second // without anything new, a page is there
 SITE_LIMIT   :: 60 * time.Second // and one that never stops is looked at then
 SITE_AGAIN   :: 500 * time.Millisecond
 BARS_HEIGHT   :: 76 // of `browse`, in pixels
-SITE_PARALLEL :: 6 // sites are not to be asked for more at once, and the times are to mean something
+SITE_PARALLEL :: 4 // the times are to mean something, and each machine takes more than 2 GiB
 
 Site :: struct {
 	name, address, words: string,
@@ -100,6 +99,9 @@ sites :: proc(args: []string) {
 			}
 			command: [dynamic]string
 			append(&command, g_own_path, "sites", "--ephemeral", fmt.tprintf("--one=%s", c.site.name))
+			if o.machine.memory != 0 {
+				append(&command, fmt.tprintf("--memory=%dM", o.machine.memory >> 20))
+			}
 			if !scripts {
 				append(&command, "--no-scripts")
 			}
@@ -162,7 +164,9 @@ window_text :: proc(m: ^Machine) -> string {
 site_open :: proc(o: Options, s: Site, all: []Site, scripts: bool) {
 	o := o
 	o.ephemeral = true
-	o.machine = {memory = SITE_MEMORY}
+	if o.machine.memory == 0 {
+		o.machine.memory = MEMORY_RUN
+	}
 	place_take(o.machine)
 	o.machine.control, o.rpc = port_free(), port_free()
 	m := Machine{options = o.machine, port = o.rpc, name = fmt.tprintf("site-%s", s.name)}

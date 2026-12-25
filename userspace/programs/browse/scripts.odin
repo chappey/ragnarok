@@ -36,7 +36,7 @@ FUEL_PART    :: 100_000
 RUNS_MOST    :: 128 // scripts that wait
 POLICY_BYTES :: BLOCK_BYTES // a longer one allows nothing
 @(private = "file", rodata)
-g_heaps := [?]int{16 << 20, 12 << 20, 8 << 20, 4 << 20} // the first one that there is room for
+g_heaps := [?]int{64 << 20, 48 << 20, 32 << 20, 24 << 20, 16 << 20, 12 << 20, 8 << 20, 4 << 20} // the first one that there is room for
 
 Scripts :: enum u8 {
 	None, // the page can have none
@@ -140,7 +140,7 @@ scripts_open :: proc "contextless" (is_site: bool) -> bool {
 	if s.dom != nil {
 		for bytes, i in g_heaps {
 			at := memory_try(bytes)
-			if at != nil && (i == len(g_heaps) - 1 || memory_is_there(UNPACK_LEAST)) {
+			if at != nil && (i == len(g_heaps) - 1 || memory_is_there(max(UNPACK_LEAST, bytes / 2))) { // the rest is for pictures
 				s.heap = at[:bytes]
 				break
 			}

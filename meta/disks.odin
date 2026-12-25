@@ -50,7 +50,8 @@ Disk_Options :: struct {
 	warns:   u64, // the bits of Critical Warning that one on NVMe tells of. NVMe Base 2.4, 5.2.13.1.3
 }
 
-MEMORY     :: 512 << 20
+MEMORY     :: 512 << 20 // of a machine for tests: what works there works on small ones
+MEMORY_RUN :: 2 << 30 // our choice, for one that somebody works with: large sites need it (Services 65.4)
 CORES      :: 4
 DISKS_MOST :: 4 // our choice: there are ports for no more
 GUID_DATA  :: [16]u8{0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44, 0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7} // what other systems give a volume with files
