@@ -365,15 +365,15 @@ paper_has_letter :: proc "contextless" (p: ^Paper, font_: int, letter: rune) -> 
 	return font_ >= 1 && font_ <= p.font_count && letter_glyph(&p.fonts[font_ - 1].font, letter) != 0
 }
 
-// One line, from `x` on, with `y` where its letters stand. 9.4
-paper_text :: proc "contextless" (p: ^Paper, font_: int, size, x, y: f64, color: u32, text: string) {
+// One line, from `x` on, with `y` where its letters stand. For a font without leaning letters they can be made to lean. 9.4
+paper_text :: proc "contextless" (p: ^Paper, font_: int, size, x, y: f64, color: u32, text: string, leans := false) {
 	if paper_failed(p) || !p.is_page || font_ < 1 || font_ > p.font_count || text == "" {
 		return
 	}
 	fill_color(p, color)
-	stream_text(p, "BT")
+	stream_text(p, "BT 1 0 .2 1" if leans else "BT") // our choice: a fifth of the height, as `read` does
 	stream_point(p, x, y)
-	stream_text(p, " Td")
+	stream_text(p, " Tm" if leans else " Td") // 9.4.2
 	is_open := false
 	for letter in text {
 		which := letter_font(p, font_, letter)
