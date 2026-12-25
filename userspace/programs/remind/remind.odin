@@ -220,6 +220,7 @@ events_due :: proc "contextless" (after, upto: int) {
 		}
 	}
 }
+
 clock_text :: proc "contextless" (into: []u8, minute: int) -> string {
 	return time.clock_text(into, {3 = u32(minute / 60), 4 = u32(minute % 60)}, bool(intrinsics.volatile_load(&g_agenda.preferences.hour_24)))
 }
