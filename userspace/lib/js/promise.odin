@@ -261,10 +261,10 @@ Several :: enum i32 {
 
 // What the functions for the items of one call share is in an array: the promise, the values, and how many are missing.
 @(private="file")
-several :: proc "contextless" (vm: ^VM, from: Value, how: Several) -> (result: Value, ok: bool) {
+several :: proc "contextless" (vm: ^VM, class, from: Value, how: Several) -> (result: Value, ok: bool) {
 	p := promise_new(vm)
 	(p != nil) or_return
-	if !several_begin(vm, p, from, how) {
+	if !several_begin(vm, p, class, from, how) {
 		error := exception_take(vm) or_return
 		promise_reject(vm, p, error) or_return
 	}
@@ -275,12 +275,16 @@ several :: proc "contextless" (vm: ^VM, from: Value, how: Several) -> (result: V
 REJECTED :: 1 << 30 // in an index: the function is for the other case
 
 @(private="file")
-several_begin :: proc "contextless" (vm: ^VM, p: ^Promise, from: Value, how: Several) -> bool {
+several_begin :: proc "contextless" (vm: ^VM, p: ^Promise, class, from: Value, how: Several) -> bool {
 	resolve, reject := deciders_new(vm, p) or_return
 	values := array_new(vm)
 	(values != nil) or_return
 	shared := array_of(vm, resolve, object_value(values), int_value(1))
 	(shared != nil) or_return
+	// https://262.ecma-international.org/12.0/#sec-getpromiseresolve: a script can have a `resolve` of its own.
+	class := class if is_object(class) else vm.names[.Promise_Class]
+	turn := get_name(vm, class, .Resolve) or_return
+	callable_check(vm, turn) or_return
 	iterator, next := iterator_open(vm, from) or_return
 	mark := vm.temps_count
 	for index := i32(0); index < REJECTED; index += 1 {
@@ -289,7 +293,7 @@ several_begin :: proc "contextless" (vm: ^VM, p: ^Promise, from: Value, how: Sev
 		if done {
 			break
 		}
-		if !several_add(vm, shared, item, how, index, resolve, reject) {
+		if !several_add(vm, shared, class, turn, item, how, index, resolve, reject) {
 			iterator_close(vm, iterator, true)
 			return false
 		}
@@ -298,10 +302,10 @@ several_begin :: proc "contextless" (vm: ^VM, p: ^Promise, from: Value, how: Sev
 }
 
 @(private="file")
-several_add :: proc "contextless" (vm: ^VM, shared: ^Array, item: Value, how: Several, index: i32, resolve, reject: Value) -> bool {
-	each := promise_from(vm, item) or_return
+several_add :: proc "contextless" (vm: ^VM, shared: ^Array, class, turn, item: Value, how: Several, index: i32, resolve, reject: Value) -> bool {
+	each := call(vm, turn, class, item) or_return
 	if how == .Race {
-		then_call(vm, object_value(each), resolve, reject) or_return
+		then_call(vm, each, resolve, reject) or_return
 		return true
 	}
 	array_push(vm, (^Array)(as_object(shared.items[1])), UNDEFINED) or_return
@@ -311,7 +315,7 @@ several_add :: proc "contextless" (vm: ^VM, shared: ^Array, item: Value, how: Se
 	if how == .All_Settled {
 		on_rejected = native_with(vm, several_settled, 1, object_value(shared), int_value(index | REJECTED)) or_return
 	}
-	then_call(vm, object_value(each), on_fulfilled, on_rejected) or_return
+	then_call(vm, each, on_fulfilled, on_rejected) or_return
 	return true
 }
 
@@ -364,17 +368,17 @@ several_settled :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 
 @(private="file")
 promise_all :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return several(vm, arg(args, 0), .All)
+	return several(vm, this, arg(args, 0), .All)
 }
 
 @(private="file")
 promise_all_settled :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return several(vm, arg(args, 0), .All_Settled)
+	return several(vm, this, arg(args, 0), .All_Settled)
 }
 
 @(private="file")
 promise_race :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return several(vm, arg(args, 0), .Race)
+	return several(vm, this, arg(args, 0), .Race)
 }
 
 // -- Jobs --

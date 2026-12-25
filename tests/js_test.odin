@@ -1072,6 +1072,12 @@ js_promise_many :: proc(t: ^testing.T) {
 }
 
 @(test)
+js_promise_resolve_of_a_script :: proc(t: ^testing.T) { // 25.6.4.1.1: it is asked for each item, and can end an iterator that never ends.
+	later(t, "Promise.resolve = () => { throw 1 }; var it = {[Symbol.iterator]() { return this }, next: () => ({}), return() { log.push('closed'); return {} }}; for (var how of ['all', 'allSettled', 'race']) Promise[how](it).catch(e => log.push(e))", "closed,closed,closed,1,1,1")
+	later(t, "Promise.resolve = 0; Promise.all([]).catch(e => log.push(e.name)); Promise.resolve = v => { log.push(v); return {then(f) { f(v * 2) }} }; Promise.all([1, 2]).then(v => log.push(...v))", "1,2,TypeError,2,4")
+}
+
+@(test)
 js_promise_then_of_a_script :: proc(t: ^testing.T) { // It can call both functions of an item, one of them late.
 	later(t, `
 		var keep, p = Promise.resolve(1);
