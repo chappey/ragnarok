@@ -8,7 +8,7 @@ package ipc
 
 import "lib:sys"
 
-// -- The hardware interfaces, which init gets from the kernel: six, and `host` on some machines. Kernel ABI 6 --
+// -- The hardware interfaces, which init gets from the kernel: six, and `host` and `gpu` on some machines. Kernel ABI 6 --
 
 // The first thing init sees. Its own events are raised by the kernel, the others by init.
 System :: struct #align (4096) {
@@ -24,6 +24,7 @@ System :: struct #align (4096) {
 	audio:             Interface, // an Audio_Ring
 	serial:            Interface, // a Serial
 	host:              Interface, // a Host_Channel, only if whoever runs the machine attached one
+	gpu:               Interface, // a Gpu_Card, only if the graphics card draws in 3D
 	firmware:          sys.Handle, // where to put FIRMWARE_FILE, if there is a card that needs it, and room for
 	firmware_pages:    u64,
 	pixels:            sys.Handle, // of the screen
@@ -282,6 +283,96 @@ Host_Channel :: struct #align (4096) {
 // Aligned, so that the device gets to these bytes and no others.
 Host_Data :: struct #align (4096) {
 	bytes: [HOST_BYTES]u8,
+}
+
+// -- gpu: the program lists what the card is to do, and has its turn again when that is done --
+
+GPU_COMMANDS_MOST     :: 64 // our choice, in one turn
+GPU_WORDS_MOST        :: 64 * 1024 // our choice
+GPU_RESOURCES_MOST    :: 1024 // our choice
+GPU_RESOURCE_FIRST    :: 16 // those before it are the kernel's
+GPU_SIDE_MOST         :: 8192 // our choice, pixels
+GPU_BUFFER_BYTES_MOST :: 16 << 20 // our choice
+
+Gpu_Card :: struct #align (4096) {
+	turn:       Turn,
+	count:      u32,
+	ok:         b32, // if not, only Reset helps
+	data_bytes: u64, // by the kernel: how many there are
+	commands:   [GPU_COMMANDS_MOST]Gpu_Command,
+	words:      Gpu_Words,
+	data:       Gpu_Data,
+}
+
+Gpu_Op :: enum u32 {
+	None,
+	Reset, // all resources are gone, and so is what was set by words
+	Create,
+	Release,
+	Submit, // the card gets `count` words from `at` on. It draws after this has ended, but all that follows sees it
+	Put, // from `data` into a resource
+	Get, // the other way, once all is drawn
+}
+
+// How the card counts them, as in Gallium, which its words are made for
+Gpu_Shape :: enum u32 {
+	Buffer  = 0,
+	Picture = 2,
+	Cube    = 4,
+}
+
+// virgl_hw.h of virglrenderer. The names have the order in memory, and those without Float are from 0 to 1.
+Gpu_Format :: enum u32 {
+	Bgra8            = 1,
+	Bgrx8            = 2,
+	Depth32          = 18,
+	Depth24_Stencil8 = 19,
+	R8               = 64,
+	Rgba8            = 67,
+	Rgba_Float16     = 94,
+	Bgra8_Srgb       = 100,
+	Rgba8_Srgb       = 104,
+	Rgb_Float11      = 124,
+}
+
+// What a resource is for
+Gpu_Bind :: enum u32 {
+	Depth    = 0,
+	Target   = 1,
+	Texture  = 3,
+	Vertices = 4,
+	Indices  = 5,
+	Uniforms = 6,
+}
+Gpu_Binds :: bit_set[Gpu_Bind; u32]
+GPU_BINDS_ALL :: Gpu_Binds{.Depth, .Target, .Texture, .Vertices, .Indices, .Uniforms}
+
+Gpu_Command :: struct {
+	op:                   Gpu_Op,
+	resource:             u32, // from GPU_RESOURCE_FIRST on, and the program chooses it
+	at:                   u64, // Submit: words. Put and Get: bytes from the start of `data`
+	count:                u32,
+	// Create; a buffer has a width in bytes and is R8, 1 high
+	shape:                Gpu_Shape,
+	format:               Gpu_Format,
+	binds:                Gpu_Binds,
+	layers:               u32,
+	levels:               u32, // of smaller copies
+	samples:              u32, // of each pixel, or 0
+	// Create, Put and Get
+	width, height, depth: u32,
+	// Put and Get: the part, and how many bytes there are from one row or layer in `data` to the next
+	x, y, z, level:       u32,
+	pitch, layer_pitch:   u32,
+}
+
+// Aligned, so that the card gets to these and no others.
+Gpu_Words :: struct #align (4096) {
+	words: [GPU_WORDS_MOST]u32,
+}
+
+Gpu_Data :: struct #align (4096) {
+	first: [4096]u8, // and the rest behind it
 }
 
 // -- telemetry: what the kernel knows of the machine --

@@ -13,6 +13,7 @@ import "lib:ipc"
 // picture; without one the pixels are the firmware's framebuffer. Kernel ABI 6.3, Drivers 4
 
 SCREEN_PIXELS_MOST :: 3840 * 2160 // our choice
+GPU_DATA_MOST :: 40 << 20 // our choice: a picture of that size, and what goes to the card meanwhile
 
 #assert(ipc.PARTS_MOST == virtio_gpu.PARTS_MOST && ipc.POINTER_SIZE == virtio_gpu.POINTER_SIZE)
 #assert(size_of(ipc.Part) == size_of(virtio_gpu.Rect) && ipc.MONITORS_MOST == virtio_gpu.MONITORS_MOST)
@@ -20,6 +21,8 @@ SCREEN_PIXELS_MOST :: 3840 * 2160 // our choice
 g_display:         ^ipc.Display
 g_display_wake:    thread.Event // by the card, or the program
 g_display_arrived: thread.Event // for the program
+g_gpu:            ^ipc.Gpu_Card // nil: the card has no 3D
+g_gpu_arrived:    thread.Event
 
 screen_start :: proc "contextless" (init: ^task.Task, s: ^ipc.System) {
 	d := shared_new(ipc.Display)
@@ -31,6 +34,11 @@ screen_start :: proc "contextless" (init: ^task.Task, s: ^ipc.System) {
 			bytes := int(pages * memory.PAGE_SIZE)
 			s.pixels, s.pixels_pages = region_grant(init, rawptr(uintptr(pixels)), bytes, {.Read, .Write, .Grant}), pages
 			s.display = interface(init, d, size_of(ipc.Display), &g_display_arrived, &g_display_wake)
+			if virtio_gpu.is_renderer() {
+				card, card_pages := virtio_gpu.render_open(min(GPU_DATA_MOST, memory.g_pages_free / 16 * memory.PAGE_SIZE)) // our choice
+				g_gpu = card
+				s.gpu = interface(init, card, int(card_pages * memory.PAGE_SIZE), &g_gpu_arrived, &g_display_wake)
+			}
 			thread.start("screen", screen_run)
 			return
 		}
@@ -105,6 +113,12 @@ screen_run :: proc "contextless" () -> ! {
 			shown = given
 			intrinsics.atomic_store(&d.shown.count, shown)
 			thread.raise(&g_display_arrived)
+		}
+		if g_gpu != nil && intrinsics.atomic_load(&g_gpu.turn) == .Requested {
+			busy = true
+			g_gpu.ok = b32(virtio_gpu.render())
+			intrinsics.atomic_store(&g_gpu.turn, .Responded)
+			thread.raise(&g_gpu_arrived)
 		}
 		if !busy {
 			thread.wait(&g_display_wake)

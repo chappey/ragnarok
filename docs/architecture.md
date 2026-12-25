@@ -86,7 +86,7 @@ The goal of package boundaries is to keep each subsystem understandable on its o
 | `e1000e` | Intel gigabit network cards | 82574 and I217 datasheets |
 | `iwm` | Intel wireless cards, with firmware that `meta` packs and never has in the repository | OpenBSD's `iwm` (no datasheet), IEEE 802.11-2020 |
 | `virtio_console` | Virtio console channel to the host | Virtio 1.2 |
-| `virtio_gpu` | Virtio 2D display and cursor driver | Virtio 1.2 |
+| `virtio_gpu` | Virtio display and cursor driver, and work in 3D for one program | Virtio 1.2, virglrenderer |
 | `display` | Framebuffer console for panics, screen handover, and clock | |
 | `task` | Ring 3 tasks, handle tables, memory limits, and syscall dispatch ([abi.md](abi.md)) | AMD64 APM, PE |
 | `kernel` | Boot sequence, hardware-to-userspace glue, panic handler | |

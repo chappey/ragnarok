@@ -84,7 +84,7 @@ This interface is small because the kernel delegates almost everything to usersp
 
 ## 6 Hardware Interfaces
 
-- **6.1** `init` boots with one `System` region containing the embedded `fat` image, kernel telemetry, clock parameters, the framebuffer region, and six hardware interfaces (plus a seventh, `host`, only when QEMU attaches a virtio console). Each interface consists of a shared `Region` and two `Event`s (kernel-to-user and user-to-kernel). Layouts live in `userspace/lib/ipc/hw.odin`.
+- **6.1** `init` boots with one `System` region containing the embedded `fat` image, kernel telemetry, clock parameters, the framebuffer region, and six hardware interfaces (plus `host`, only when QEMU attaches a virtio console, and `gpu`, only with a graphics card that draws in 3D). Each interface consists of a shared `Region` and two `Event`s (kernel-to-user and user-to-kernel). Layouts live in `userspace/lib/ipc/hw.odin`.
 
 | Interface | Shared region contents | Kernel raises event on | Program raises event on |
 |---|---|---|---|
@@ -102,3 +102,4 @@ This interface is small because the kernel delegates almost everything to usersp
 - **6.5 `host`:** Byte stream to the host runner when a virtio console is attached (Drivers 14). Absent on bare metal or without `--rpc`: no region, no kernel thread, nothing listening.
 - **6.6 Trust boundary:** The kernel maintains private shadow counters and queues for every hardware interface except `input` (where a misbehaving consumer can only drop its own input events). Malformed shared-memory writes can break the offending program, never the kernel or another task.
 - **6.7 Wireless cards:** `net` then carries frames of 802.11, and also tells the state of the radio and takes one request at a time (scan, join, associated, leave). `system` has a region for the card's firmware until `init` has filled it (Drivers 16.2, 16.4).
+- **6.8 `gpu`:** Work for a graphics card that draws in 3D (Drivers 4.11). One program lists up to 64 commands in its turn: make or release a resource, move pixels and vertices between it and the shared memory behind the page, and submit words for the card. The kernel copies each command before it checks it, chooses every address that the card sees, and keeps count of the card's memory. It does not read the words. They only reach resources of their own context, which the picture on the screen is not, and what is wrong in them is not reported. `Reset` takes back everything, also what an earlier program has left. A machine without such a card has no such interface, and nothing may depend on it.

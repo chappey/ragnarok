@@ -1,7 +1,7 @@
 #+private
 package virtio_gpu
 
-// Structures and commands of the 2D part of the GPU device, Virtio 1.2, 5.7.
+// Structures and commands of the GPU device, Virtio 1.2, 5.7.
 
 TYPE :: 16 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3660001
 
@@ -30,6 +30,14 @@ Command :: enum u32 {
 	Resource_Flush,
 	Transfer_To_Host_2D,
 	Resource_Attach_Backing,
+	Context_Create = 0x0200,
+	Context_Destroy,
+	Context_Attach_Resource,
+	Context_Detach_Resource,
+	Resource_Create_3D,
+	Transfer_To_Host_3D,
+	Transfer_From_Host_3D,
+	Submit_3D,
 	Update_Cursor = 0x0300,
 	Move_Cursor,
 	Ok_No_Data = 0x1100,
@@ -116,3 +124,49 @@ Cursor :: struct {
 	_:            u32,
 }
 #assert(size_of(Cursor) == 56)
+
+// The commands for 3D. Virtio 1.2 has only their numbers and leaves the structures to the header of Linux.
+// https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/virtio_gpu.h
+Context_Create :: struct {
+	using header: Header,
+	name_length:  u32,
+	kind:         u32, // 0: virgl
+	name:         [64]u8,
+}
+#assert(size_of(Context_Create) == 96)
+
+Context_Resource :: struct {
+	using header: Header,
+	resource:     u32,
+	_:            u32,
+}
+#assert(size_of(Context_Resource) == 32)
+
+Create_3D :: struct {
+	using header:         Header,
+	resource:             u32,
+	target, format, bind: u32,
+	width, height, depth: u32,
+	layers:               u32,
+	levels:               u32, // the last one: 0 if there is only the picture itself
+	samples:              u32,
+	_:                    [2]u32,
+}
+#assert(size_of(Create_3D) == 72)
+
+Transfer_3D :: struct {
+	using header:         Header,
+	x, y, z:              u32,
+	width, height, depth: u32,
+	offset:               u64,
+	resource, level:      u32,
+	pitch, layer_pitch:   u32, // bytes
+}
+#assert(size_of(Transfer_3D) == 72)
+
+Submit :: struct {
+	using header: Header,
+	bytes:        u32, // of words, which follow in a descriptor of their own
+	_:            u32,
+}
+#assert(size_of(Submit) == 32)

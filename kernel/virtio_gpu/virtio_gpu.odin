@@ -1,6 +1,6 @@
 /*
-The virtio graphics card: shows pictures that lie in memory, and a pointer above them, without 3D. The
-card has its own copy of the picture, and nothing on the screen changes before a new part is complete.
+The virtio graphics card: shows pictures that lie in memory, and a pointer above them. Some also draw in
+3D, see render.odin. The card has its own copy of the picture, and nothing on the screen changes before a new part is complete.
 Each monitor shows another part of the same picture.
 Follows Virtio 1.2. One thread calls everything here except stop. Drivers 4
 */
@@ -8,6 +8,7 @@ package virtio_gpu
 
 import "kernel:arch"
 import "kernel:log"
+import "kernel:memory"
 import "kernel:pci"
 import "kernel:thread"
 import "kernel:virtio"
@@ -18,6 +19,8 @@ POINTER_SIZE :: 64 // pixels each way. https://docs.oasis-open.org/virtio/virtio
 
 @(private)
 REQUESTS_MOST :: 2 * PARTS_MOST + 4 // with all that a new size takes
+@(private)
+REQUEST_BYTES :: 96 // the longest one
 @(private)
 MOVES_MOST :: 8 // our choice: of the pointer, on their way
 @(private)
@@ -42,13 +45,12 @@ Monitors :: struct {
 // What the card reads and writes besides pixels
 @(private)
 Buffers :: struct {
-	requests:  [REQUESTS_MOST][64]u8,
+	requests:  [REQUESTS_MOST][REQUEST_BYTES]u8,
 	responses: [REQUESTS_MOST]Header,
 	info:      Display_Info,
 	moves:     [MOVES_MOST]Cursor,
 }
-#assert(size_of(Buffers) <= 4096)
-#assert(2 * REQUESTS_MOST <= CONTROL_SIZE && MOVES_MOST <= CURSOR_SIZE)
+#assert(2 * REQUESTS_MOST < CONTROL_SIZE && MOVES_MOST <= CURSOR_SIZE)
 
 @(private)
 Resource :: enum u32 {
@@ -119,7 +121,7 @@ card_start :: proc "contextless" (dev: ^pci.Device, pointer: u64) -> (ok: bool) 
 	}
 	pci.dma_allow(dev, g_pixels, g_pixels_most * size_of(u32))
 	pci.dma_allow(dev, pointer, POINTER_BYTES)
-	g_buffers = (^Buffers)(uintptr(pci.dma_push(dev, 1)))
+	g_buffers = (^Buffers)(uintptr(pci.dma_push(dev, int(memory.pages_of(size_of(Buffers))))))
 	g_control = virtio.queue_open(&g_device, CONTROL, CONTROL_SIZE) or_return
 	g_cursor = virtio.queue_open(&g_device, CURSOR, CURSOR_SIZE) or_return
 	for &move, i in g_buffers.moves {
@@ -310,7 +312,7 @@ pointer_send :: proc "contextless" (command: Command, scanout, x, y: u32, image:
 
 @(private)
 request :: proc "contextless" ($T: typeid, type: Command) -> ^T {
-	#assert(size_of(T) <= 64)
+	#assert(size_of(T) <= REQUEST_BYTES)
 	i := g_requests
 	g_requests += 1
 	r := (^T)(&g_buffers.requests[i])
@@ -335,7 +337,7 @@ request :: proc "contextless" ($T: typeid, type: Command) -> ^T {
 
 // False if one of them failed. A card that does not respond is not used again, as it may still write.
 @(private)
-requests_send :: proc "contextless" () -> bool {
+requests_send :: proc "contextless" (limit_us := u64(RESPONSE_US)) -> bool {
 	count := g_requests
 	g_requests = 0
 	if !g_on {
@@ -345,7 +347,7 @@ requests_send :: proc "contextless" () -> bool {
 		virtio.queue_submit(&g_control, u16(2 * i))
 	}
 	virtio.notify(&g_control)
-	end := arch.tsc_us() + RESPONSE_US
+	end := arch.tsc_us() + limit_us
 	for done := 0; done < count; {
 		if _, _, ok := virtio.queue_reap(&g_control); ok {
 			done += 1
