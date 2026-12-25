@@ -8,6 +8,9 @@ code is made: Security 4.1. Everything a script has is in memory that the caller
 collector inside (heap.odin). A script is hostile: `VM.fuel` ends it when it runs too long, and there are limits for how
 deep it can go.
 
+SharedArrayBuffer is only there if the host says so, with `vm_define_shared_buffer`, as threads that share one make a precise
+clock.
+
 Left out are modules. A script that uses one gets an error. `eval` and
 `new Function` are there, but the host has to allow them (`VM.can_evaluate`), and `eval` sees no variables of functions.
 */
@@ -80,7 +83,7 @@ Name :: enum u8 {
 	// Symbols
 	Iterator, Async_Iterator, To_Primitive, Has_Instance, To_String_Tag, Species, Is_Concat_Spreadable, Unscopables,
 	// Functions
-	Array_Values, Array_Class, Poison, Generator_Next, Iterator_Class, Helper_Next, Promise_Class, Promise_Then, Regexp_Exec, Buffer_Class,
+	Array_Values, Array_Class, Poison, Generator_Next, Iterator_Class, Helper_Next, Promise_Class, Promise_Then, Regexp_Exec, Buffer_Class, Shared_Class,
 	Int8_Class, Uint8_Class, Uint8_Clamped_Class, Int16_Class, Uint16_Class, Int32_Class, Uint32_Class, Float16_Class, Float32_Class,
 	Float64_Class, Big_Int64_Class, Big_Uint64_Class, // in the order of View_Item
 }
@@ -139,7 +142,7 @@ Proto :: enum u8 {
 	Async_Generator_Function,
 	Url,
 	Url_Params,
-	Buffer, // From here to Big_Uint64_Array they are made by buffers_ready.
+	Buffer, // From here to Shared_Buffer they are made when they are needed: up to Big_Uint64_Array by buffers_ready.
 	Data_View,
 	Text_Encoder,
 	Text_Decoder,
@@ -156,6 +159,7 @@ Proto :: enum u8 {
 	Float64_Array,
 	Big_Int64_Array,
 	Big_Uint64_Array,
+	Shared_Buffer, // made by shared_make_all
 	Error,
 	Type_Error,
 	Range_Error,

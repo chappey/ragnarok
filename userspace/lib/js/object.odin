@@ -242,7 +242,7 @@ entry to `find_own` and `get_from`, which come here.
 */
 @(private)
 method_make :: proc "contextless" (vm: ^VM, entry: ^Entry) -> bool {
-	if entry.flags & {.Class, .Row, .Bytes} != {} {
+	if entry.flags & {.Class, .Row, .Bytes, .Family} != {} {
 		return lazy_make(vm, entry)
 	}
 	m := (^Method)(uintptr(entry.value))

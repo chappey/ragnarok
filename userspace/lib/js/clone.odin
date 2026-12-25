@@ -156,6 +156,13 @@ value_clone :: proc "contextless" (c: ^Cloner, v: Value) -> (copy: Value, ok: bo
 		if b.is_detached {
 			return UNDEFINED, clone_refuse(vm, "A detached ArrayBuffer")
 		}
+		if b.is_shared {
+			made = shared_again(vm, b)
+			if made == nil && vm.error == .None {
+				return UNDEFINED, clone_refuse(vm, "A SharedArrayBuffer that can grow")
+			}
+			break
+		}
 		into := buffer_new(vm, int(b.length), int(b.most) if b.is_resizable else -1) or_return
 		burn(vm, int(b.length) >> 8) or_return
 		intrinsics.mem_copy_non_overlapping(into.bytes, b.bytes, int(b.length))

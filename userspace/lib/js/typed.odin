@@ -408,7 +408,7 @@ view_key :: proc "contextless" (vm: ^VM, key: Value) -> (index: int, is_number: 
 // https://262.ecma-international.org/16.0/#sec-istypedarrayfixedlength
 @(private)
 view_changes :: proc "contextless" (o: ^Object) -> bool {
-	return o.kind == .View && ((^View)(o).is_tracking || (^View)(o).buffer.is_resizable)
+	return o.kind == .View && ((^View)(o).is_tracking || (^View)(o).buffer.is_resizable && !(^View)(o).buffer.is_shared)
 }
 
 // -- Moving numbers --

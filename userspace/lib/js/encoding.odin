@@ -416,6 +416,9 @@ crypto_values :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	if !is_object(v) || as_object(v).kind != .View && as_object(v).kind != .Data_View {
 		return UNDEFINED, throw_type(vm, "The argument is not a view of an ArrayBuffer")
 	}
+	if (^View)(as_object(v)).buffer.is_shared { // Web IDL: a view of one needs [AllowShared]
+		return UNDEFINED, throw_type(vm, "The array shows a SharedArrayBuffer")
+	}
 	item := (^View)(as_object(v)).item
 	if as_object(v).kind == .Data_View || item >= .Float16 && item <= .Float64 {
 		return UNDEFINED, throw_named(vm, "TypeMismatchError", "The array does not have whole numbers")

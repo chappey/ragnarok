@@ -277,6 +277,11 @@ lazy_make :: proc "contextless" (vm: ^VM, entry: ^Entry) -> bool {
 	if .Bytes in entry.flags {
 		return buffers_ready(vm) // which writes to the entry
 	}
+	if .Family in entry.flags {
+		entry.value = (transmute(Family_Proc)uintptr(entry.value))(vm) or_return
+		entry.flags = HIDDEN
+		return true
+	}
 	if .Class in entry.flags {
 		f, _ := vm_class(vm, (^Class)(uintptr(entry.value))) or_return
 		entry.value = object_value(f)

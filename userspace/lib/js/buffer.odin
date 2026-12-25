@@ -27,6 +27,7 @@ Buffer :: struct {
 	most:         u32, // that it can be resized to
 	is_resizable: bool,
 	is_detached:  bool, // its bytes are now those of another one
+	is_shared:    bool, // a SharedArrayBuffer: shared.odin. It never loses its bytes nor gets smaller
 }
 
 // An array of numbers or BigInts in a buffer, or a DataView
@@ -115,7 +116,7 @@ vm_detach :: proc "contextless" (v: Value) -> bool {
 
 @(private)
 is_buffer :: proc "contextless" (v: Value) -> bool {
-	return is_object(v) && as_object(v).kind == .Buffer
+	return is_object(v) && as_object(v).kind == .Buffer && !(^Buffer)(as_object(v)).is_shared
 }
 
 @(private)
@@ -183,7 +184,7 @@ to_size :: proc "contextless" (vm: ^VM, v: Value, what: string) -> (size: int, o
 
 @(private="file", rodata)
 BUFFER_METHODS := [?]Method {
-	{"resize", buffer_resize, 1}, // 15th edition, with the next two
+	{"resize", buffer_resize, 1}, // 15th edition, with the two that transfer
 	{"slice", buffer_slice, 2},
 	{"transfer", buffer_transfer, 0},
 	{"transferToFixedLength", buffer_transfer_fixed, 0},
@@ -229,6 +230,20 @@ attached_check :: proc "contextless" (vm: ^VM, b: ^Buffer) -> bool {
 	return !b.is_detached || throw_type(vm, "Cannot perform this on a detached ArrayBuffer")
 }
 
+// How long it may become, or -1 if that is not said
+// https://262.ecma-international.org/16.0/#sec-getarraybuffermaxbytelengthoption
+@(private)
+most_read :: proc "contextless" (vm: ^VM, options: Value) -> (most: int, ok: bool) {
+	if !is_object(options) {
+		return -1, true
+	}
+	v := get(vm, options, key_of(vm, BUFFER_FIELDS[.Max_Byte_Length]) or_return) or_return
+	if v == UNDEFINED {
+		return -1, true
+	}
+	return to_size(vm, v, "array buffer max length")
+}
+
 // https://262.ecma-international.org/16.0/#sec-arraybuffer-length
 @(private="file")
 buffer_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
@@ -236,13 +251,7 @@ buffer_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 		return UNDEFINED, throw_type(vm, "Constructor ArrayBuffer requires 'new'")
 	}
 	length := to_size(vm, arg(args, 0), "array buffer length") or_return
-	most := -1
-	if options := arg(args, 1); is_object(options) {
-		v := get(vm, options, key_of(vm, BUFFER_FIELDS[.Max_Byte_Length]) or_return) or_return
-		if v != UNDEFINED {
-			most = to_size(vm, v, "array buffer max length") or_return
-		}
-	}
+	most := most_read(vm, arg(args, 1)) or_return
 	proto := proto_for(vm, vm.new_target, .Buffer) or_return
 	if most >= 0 && length > most {
 		return UNDEFINED, throw_range(vm, "Invalid array buffer max length")
@@ -586,7 +595,7 @@ data_view_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	if vm.new_target == UNDEFINED {
 		return UNDEFINED, throw_type(vm, "Constructor DataView requires 'new'")
 	}
-	if !is_buffer(arg(args, 0)) {
+	if !is_object(arg(args, 0)) || as_object(args[0]).kind != .Buffer {
 		return UNDEFINED, throw_type(vm, "First argument to DataView constructor must be an ArrayBuffer")
 	}
 	b := (^Buffer)(as_object(args[0]))

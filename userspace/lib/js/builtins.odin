@@ -124,6 +124,25 @@ namespace_add :: proc "contextless" (vm: ^VM, name: string, methods: []Method, t
 	return o, methods_add(vm, o, methods)
 }
 
+// Makes what a global name stands for, with all that belongs to it, and adds nothing to the global object.
+@(private)
+Family_Proc :: #type proc "contextless" (vm: ^VM) -> (made: Value, ok: bool)
+
+// A name whose value is made once a script asks for it, for what most scripts do not use
+@(private)
+family_add :: proc "contextless" (vm: ^VM, name: string, make: Family_Proc) -> bool {
+	mark := vm.temps_count
+	defer vm.temps_count = mark
+	s := string_static(vm, name)
+	(s != nil) or_return
+	atom := string_atom(vm, s)
+	(atom != nil) or_return
+	if table_find(&vm.global.table, string_value(atom)) != nil {
+		return true
+	}
+	return entry_add(vm, vm.global, string_value(atom), Value(transmute(uintptr)make), HIDDEN + {.Accessor, .Lazy, .Family}) != nil
+}
+
 // What Object.prototype.toString says
 @(private)
 tag_add :: proc "contextless" (vm: ^VM, on: ^Object, name: string) -> bool {
@@ -143,7 +162,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	f.proto = vm.protos[.Object]
 	vm.protos[.Function] = f
 	for &p, which in vm.protos {
-		if p == nil && (which < .Buffer || which > .Big_Uint64_Array) {
+		if p == nil && (which < .Buffer || which > .Shared_Buffer) {
 			above := vm.protos[.Error] if which > .Error else vm.protos[.Object]
 			#partial switch which { // four are what they are for: an empty array, "", 0 and false
 			case .Array: p = object_new(vm, Array, .Array, above)

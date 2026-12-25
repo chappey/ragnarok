@@ -266,6 +266,7 @@ Property_Flag :: enum u32 {
 	Class, // with Lazy: to a Class
 	Row, // with Lazy: to an Accessor_Row
 	Bytes, // with Lazy: it is among BUFFER_NAMES
+	Family, // with Lazy: to a Family_Proc
 }
 
 Property_Flags :: bit_set[Property_Flag; u32]
