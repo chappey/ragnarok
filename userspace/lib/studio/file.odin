@@ -113,7 +113,7 @@ work_begin :: proc "contextless" () {
 }
 
 work_end :: proc "contextless" () {
-	g_ahead = AHEAD
+	g_ahead = AHEAD_FILE if g_exports else AHEAD
 }
 
 // "loop 3" is 2.
@@ -153,6 +153,9 @@ packer_free :: proc "contextless" (e: ^Export) {
 	}
 }
 
+@(private="file")
+g_exports: bool // more of the sound waits then too, as each step takes time from it
+
 // Takes over the file.
 export_begin :: proc "contextless" (e: ^Export, file: app.Folder) -> (wrong: string) {
 	e.file, e.at = file, 0
@@ -173,7 +176,8 @@ export_begin :: proc "contextless" (e: ^Export, file: app.Folder) -> (wrong: str
 	}
 	head: [max(wave.HEAD_BYTES, flac.WRITE_HEAD_BYTES)]u8
 	ipc.save_put(&e.save, head[:flac.WRITE_HEAD_BYTES if e.packer != nil else wave.HEAD_BYTES]) // how long it is comes at the end
-	e.runs = true
+	e.runs, g_exports = true, true
+	work_begin()
 	return ""
 }
 
@@ -203,7 +207,8 @@ block_put :: proc "contextless" (e: ^Export, frames: []synth.Frame) {
 }
 
 export_end :: proc "contextless" (e: ^Export) -> ipc.Fs_Error {
-	e.runs = false
+	e.runs, g_exports = false, false
+	defer work_end()
 	if e.packer != nil {
 		block_put(e, e.packer.block[:e.at % flac.WRITE_BLOCK])
 		head: [flac.WRITE_HEAD_BYTES]u8
@@ -223,7 +228,8 @@ export_end :: proc "contextless" (e: ^Export) -> ipc.Fs_Error {
 // Leaves no file.
 export_stop :: proc "contextless" (e: ^Export) {
 	if e.runs {
-		e.runs = false
+		e.runs, g_exports = false, false
+		defer work_end()
 		packer_free(e)
 		ipc.save_forget(&e.save)
 		ipc.files_leave(&e.file.files)
