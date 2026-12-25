@@ -41,6 +41,8 @@ small, sub, sup { font-size: smaller }
 sub { vertical-align: sub }
 sup { vertical-align: super }
 mark { background: yellow; color: black }
+q::before { content: open-quote }
+q::after { content: close-quote }
 s, strike, del { text-decoration: line-through }
 u, ins { text-decoration: underline }
 abbr[title], acronym[title] { text-decoration: underline }

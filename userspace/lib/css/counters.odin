@@ -11,6 +11,7 @@ COUNTERS_MOST :: 128 // our choice: at one place of a page
 // The counters at the element that a page is read up to, the innermost last. The caller goes through the page in its
 // order and calls counters_enter and counters_leave for each element that has a box.
 Counters :: struct {
+	quoted: int, // how many quotes are open. https://www.w3.org/TR/css-content-3/#quotes
 	list:  [COUNTERS_MOST]Counter,
 	count: int,
 }
@@ -137,19 +138,13 @@ counters_enter :: proc "contextless" (c: ^Sheets, all: ^Counters, s: ^Style, own
 	each(c, all, r.counter_set, .Counter_Set, owner, around)
 }
 
-// At the end of an element. What was made in it is gone, and what it made itself stays for those behind it, unless there
-// is one of that name around them already. https://www.w3.org/TR/css-lists-3/#inheriting-counters
+// At the end of an element. What was made in it is gone, and what it made itself stays for those behind it, also if there
+// is one of that name around them. https://drafts.csswg.org/css-lists-3/#inheriting-counters
 counters_leave :: proc "contextless" (c: ^Sheets, all: ^Counters, owner: Id) {
 	kept := 0
 	for i in 0 ..< all.count {
 		one := all.list[i]
-		gone := one.around == owner
-		if one.owner == owner {
-			for other in all.list[:kept] {
-				gone |= text_of(c, other.name) == text_of(c, one.name)
-			}
-		}
-		if !gone {
+		if one.around != owner {
 			all.list[kept] = one
 			kept += 1
 		}

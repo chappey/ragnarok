@@ -553,7 +553,10 @@ generated_add :: proc "contextless" (l: ^Layout, b: ^Builder, number: u32, id: I
 	if within := l.boxes[b.box].kind; within == .Table || within == .Group || within == .Row {
 		return
 	}
-	in_line := display == .Inline_Block || display == .Inline_Flex || display == .Inline_Grid || b.lines != 0 && (s.word[.Float] != .None || out)
+	if display == .Table_Column || display == .Table_Column_Group { // it says how cells look, and shows nothing itself
+		return
+	}
+	in_line := display == .Inline_Block || display == .Inline_Table || display == .Inline_Flex || display == .Inline_Grid || b.lines != 0 && (s.word[.Float] != .None || out)
 	if !in_line {
 		lines_close(l, b)
 	} else if b.lines == 0 {

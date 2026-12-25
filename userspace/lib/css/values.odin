@@ -619,6 +619,21 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 					c.item_name = span(at, at + len(LIST_ITEM))
 				}
 			}
+			if !content_fits(c, from, to) {
+				return false
+			}
+			put(c, property, {kind = .Text, span = span(from, to)})
+			return true
+		}
+		if property == of_other(.Quotes) {
+			marks := 0
+			for piece in pieces[:count] {
+				marks += int(piece.d.kind == .Text && piece.d.unit == .Q)
+			}
+			is_word := count == 1 && pieces[0].d.kind == .Word && (pieces[0].d.word == .None || pieces[0].d.word == .Auto)
+			if !is_word && (count == 0 || count % 2 == 1 || marks != count) {
+				return false
+			}
 			put(c, property, {kind = .Text, span = span(from, to)})
 			return true
 		}
@@ -632,6 +647,43 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 		return background_read(c, pieces[:count], span(from, to))
 	}
 	return shorthand_read(c, short, pieces[:count])
+}
+
+// Whether counter() and counters() have in them what they can have. https://www.w3.org/TR/css-lists-3/#counter-functions
+@(private)
+content_fits :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
+	r := Reader{c, from, to}
+	for {
+		t := next_solid(&r)
+		if t.kind == .End {
+			return true
+		}
+		if t.kind != .Function || !counter_function_is(text_of(c, t.text)) {
+			continue
+		}
+		begins := r.at
+		block_skip(&r)
+		inner := Reader{c, begins, max(r.at - 1, begins)}
+		if next_solid(&inner).kind != .Ident {
+			return false
+		}
+		after := next_solid(&inner)
+		if t.text.count == len("counters") {
+			if after.kind != .Comma || next_solid(&inner).kind != .String {
+				return false
+			}
+			after = next_solid(&inner)
+		}
+		if after.kind == .Comma {
+			if style := next_solid(&inner); style.kind != .Ident && style.kind != .String && style.kind != .Function {
+				return false
+			}
+			after = next_solid(&inner)
+		}
+		if after.kind != .End {
+			return false
+		}
+	}
 }
 
 /*
@@ -878,7 +930,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	case .Content, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End,
 	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
-	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name:
+	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes:
 		return false // see value_read
 	}
 	put(c, of_other(p), d)

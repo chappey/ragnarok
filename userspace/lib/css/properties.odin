@@ -192,6 +192,7 @@ KNOWN := [?]Known {
 	{"place-items", 0, .Place_Items},
 	{"place-self", 0, .Place_Self},
 	{"position", Property(P_WORDS + int(Words.Position)), .None},
+	{"quotes", Property(P_OTHERS + int(Others.Quotes)), .None},
 	{"right", Property(Lengths.Right), .None},
 	{"rotate", Property(P_OTHERS + int(Others.Rotate)), .None},
 	{"row-gap", Property(Lengths.Row_Gap), .None},

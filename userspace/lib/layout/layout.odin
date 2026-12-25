@@ -274,7 +274,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.boxes[0] = {}
 	l.items[0], l.frags[0] = {}, {}
 	root := box_new(l, 0, l.d.nodes[top].user, .Block, top)
-	l.counters.count, l.letter = 0, 0
+	l.counters.count, l.counters.quoted, l.letter = 0, 0, 0
 	used := l.c.used // names of counters can take some
 	css.counters_enter(l.c, &l.counters, style(l, root), top, l.d.nodes[top].parent)
 	children_build(l, root, top)

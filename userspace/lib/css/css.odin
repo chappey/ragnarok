@@ -96,6 +96,7 @@ Others :: enum u8 {
 	Box_Shadow, Object_Fit, Object_Position, Background_Origin, Background_Clip,
 	Container_Type, Container_Name, Aspect_Ratio, Counter_Reset, Counter_Increment, Counter_Set,
 	Outline_Style, Outline_Width, Outline_Offset, Outline_Color, // the style is worked out first
+	Quotes,
 }
 
 // All of them in one row
@@ -154,6 +155,7 @@ Style :: struct {
 	grow, shrink, opacity: f32,
 	order, z:    i16,
 	z_auto:      bool,
+	quotes:      u8, // its place in Sheets.quotes, or 0
 	letter:      u8, // how much further on the style of its ::first-letter is, or 0
 	picture:     Span, // all layers of the background, for grounds_of
 	shadowed:    bool,
@@ -234,6 +236,8 @@ Sheets :: struct {
 	query:        u16, // the @container around the rule that is being read, or 0
 	containers:   [CONTAINERS_MOST]Container, // from 1 on
 	container_count: int,
+	quotes:       [QUOTES_MOST]Span, // the marks for each depth in turn; 0 is for ours, and 1 is without any
+	quotes_count: int,
 	has_near:     bool, // a length is a part of one of them
 	in_has:       bool, // a :has() is being read
 	item_name:    Span, // of the counter of list items, if a sheet asks for that
@@ -258,6 +262,8 @@ Sheets :: struct {
 }
 
 Is_State :: #type proc "contextless" (user_ptr: rawptr, id: Id, state: State) -> bool
+QUOTES_MOST :: 32 // our choice
+
 Visited :: #type proc "contextless" (user_ptr: rawptr, id: Id) -> bool
 
 IMPORTS_MOST :: 32 // our choice
@@ -340,6 +346,7 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.layer, c.layer_count, c.layers[0], c.nest = 0, 1, {}, {}
 	c.item_name = {}
 	c.query, c.query_count, c.container_count, c.has_near = 0, 1, 1, false
+	c.quotes_count = 2
 	c.in_has, c.anchor, c.has_left = false, 0, HAS_ALL_STEPS_MOST
 	c.buckets = {}
 	c.width, c.height = width, height

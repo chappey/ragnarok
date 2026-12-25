@@ -348,6 +348,19 @@ layout_ends :: proc(t: ^testing.T) {
 	}
 }
 
+// https://www.w3.org/TR/css-content-3/#quotes and https://drafts.csswg.org/css-lists-3/#inheriting-counters
+@(test)
+layout_writes_quotes_and_counters :: proc(t: ^testing.T) {
+	SHEET :: `q{quotes:"<" ">" "(" ")"} q.auto{quotes:auto} q.none{quotes:none} i{counter-increment:c} i::before{content:counter(c)} u::before{content:counters(c,".")}`
+	for c in ([][2]string{
+		{"<q>a<q>b<q>c</q></q></q><q>d</q>", "<a(b(c))><d>"}, {"<q class=auto>a<q class=auto>b</q></q>", "\u201Ca\u2018b\u2019\u201D"}, {"<q class=none>a</q>", "a"},
+		{"<p><i></i><i></i><i style=counter-reset:c></i><i></i></p><i></i>", "12121"}, {"<div style=counter-reset:c><div style=counter-reset:c><u></u></div><u></u></div>", "0.00.0"},
+	}) {
+		l := layout_read(c[0], SHEET)
+		testing.expectf(t, string(l.texts[:l.text_used]) == c[1], "%s: %q", c[0], string(l.texts[:l.text_used]))
+	}
+}
+
 // https://encoding.spec.whatwg.org/#names-and-labels
 @(test)
 html_reads_old_encodings :: proc(t: ^testing.T) {

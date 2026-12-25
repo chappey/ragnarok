@@ -1,7 +1,7 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 8193
-fail 1933
+pass 8223
+fail 1903
 blank 29
 crash 0
 hang 0
@@ -231,9 +231,6 @@ fail fonts-013.xht
 
 css/CSS2/generated-content/
 fail after-content-display-003.xht
-fail after-content-display-007.xht
-fail after-content-display-012.xht
-fail after-content-display-013.xht
 fail before-after-001.xht
 fail before-after-011.xht
 fail before-after-display-types-001.xht
@@ -242,9 +239,6 @@ fail before-after-positioned-001.xht
 fail before-after-table-parts-001.xht
 fail before-after-table-whitespace-001.xht
 fail before-content-display-003.xht
-fail before-content-display-007.xht
-fail before-content-display-012.xht
-fail before-content-display-013.xht
 fail bidi-generated-content-001.xht
 fail bidi-generated-content-002.xht
 fail content-004.xht
@@ -253,36 +247,16 @@ fail content-017.xht
 fail content-032.xht
 fail content-033.xht
 fail content-081.xht
-fail content-156.xht
-fail content-157.xht
-fail content-158.xht
-fail content-159.xht
 fail content-173.xht
 fail content-175.xht
 fail content-177.xht
 fail content-attr-case-002.xht
 fail content-counter-001.xht
 fail content-counter-004.xht
-fail content-counter-006.xht
-fail content-counter-007.xht
-fail content-counter-008.xht
 fail content-counter-009.xht
 fail content-counter-010.xht
 fail content-counter-016.xht
-fail quotes-035.xht
-fail quotes-035a.xht
 fail quotes-036.xht
-fail quotes-applies-to-001.xht
-fail quotes-applies-to-002.xht
-fail quotes-applies-to-003.xht
-fail quotes-applies-to-004.xht
-fail quotes-applies-to-007.xht
-fail quotes-applies-to-008.xht
-fail quotes-applies-to-009.xht
-fail quotes-applies-to-012.xht
-fail quotes-applies-to-013.xht
-fail quotes-applies-to-014.xht
-fail quotes-applies-to-015.xht
 
 css/CSS2/linebox/
 fail baseline-block-with-overflow-001.html
@@ -517,8 +491,6 @@ fail first-line-000.xht
 css/CSS2/selectors/
 fail attribute-value-selector-007.html
 fail attribute-value-selector-010.html
-fail first-letter-quote-002.xht
-fail first-letter-quote-003.xht
 fail first-line-001.xht
 fail first-line-floats-002.xht
 blank first-line-inherit-001.xht
@@ -575,8 +547,6 @@ fail charset-attr-001.xht
 fail colors-004.xht
 fail content-type-000.xht
 fail content-type-001.xht
-fail counters-002.xht
-fail counters-010.xht
 fail declarations-009.xht
 fail escaped-ident-spaces-001.xht
 fail escaped-ident-spaces-002.xht

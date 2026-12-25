@@ -236,6 +236,7 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 	}
 	s.color[.Color] = from.color[.Color]
 	s.size, s.line, s.line_factor, s.weight, s.family, s.scope = from.size, from.line, from.line_factor, from.weight, from.family, from.scope
+	s.quotes = from.quotes
 	s.near = from.near
 	if r := rare_of(c, from); from.rare != 0 && r.contains != .None {
 		s.near[0] = r.container
@@ -437,7 +438,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 	case at < P_OTHERS: inherited = Colors(at - P_COLORS) == .Color
 	case:
 		#partial switch Others(at - P_OTHERS) {
-		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height: inherited = true
+		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Quotes: inherited = true
 		}
 	}
 	if kind == .Unset {
@@ -597,6 +598,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	case .Decoration:  s.decoration = from.decoration
 	case .Background_Image: s.picture = from.picture
 	case .Content:     s.content = from.content
+	case .Quotes:      s.quotes = from.quotes
 	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color:
 		o := rare_of(c, from).outline if from.rare != 0 else {width = 3 * c.zoom, color = s.color[.Color]}
 		if s.rare == 0 && (p != .Outline_Style || o.style == .None) {
@@ -688,6 +690,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name:
 		rare_put(c, s, p, d.span)
+	case .Quotes: s.quotes = quotes_keep(c, d.span)
 	case .Content:
 		s.content = d.span
 		if word := word_find(text_of(c, d.span)); word == .None || word == .Normal {
@@ -909,11 +912,60 @@ content_read :: proc "contextless" (c: ^Sheets, s: ^Style, into: []u8, counters:
 				r.at = r.end
 			}
 		case .Ident:
-			if word := word_find(text_of(c, t.text)); word == .Open_Quote || word == .Close_Quote {
-				count += copy(into[count:], "\u201C" if word == .Open_Quote else "\u201D")
+			if word := word_find(text_of(c, t.text)); counters != nil {
+				#partial switch word {
+				case .Open_Quote: count += copy(into[count:], quote_at(c, s, counters.quoted, false))
+				case .Close_Quote: count += copy(into[count:], quote_at(c, s, counters.quoted - 1, true)) if counters.quoted > 0 else 0
+				}
+				#partial switch word {
+				case .Open_Quote, .No_Open_Quote: counters.quoted += 1
+				case .Close_Quote, .No_Close_Quote: counters.quoted = max(counters.quoted - 1, 0)
+				}
 			}
 		}
 	}
+}
+
+// The place of a list of marks in Sheets.quotes. If that is full, ours are used.
+@(private)
+quotes_keep :: proc "contextless" (c: ^Sheets, list: Span) -> u8 {
+	#partial switch word_find(text_of(c, list)) {
+	case .Auto: return 0
+	case .None: return 1
+	}
+	for one, i in c.quotes[2:c.quotes_count] {
+		if one == list {
+			return u8(i + 2)
+		}
+	}
+	if c.quotes_count == len(c.quotes) {
+		return 0
+	}
+	c.quotes[c.quotes_count] = list
+	c.quotes_count += 1
+	return u8(c.quotes_count - 1)
+}
+
+// The mark that begins or ends a quote in `depth` others: https://www.w3.org/TR/css-content-3/#quotes-property. Ours are
+// those of English.
+@(private)
+quote_at :: proc "contextless" (c: ^Sheets, s: ^Style, depth: int, closes: bool) -> string {
+	if s.quotes == 0 {
+		return ("\u201D" if closes else "\u201C") if depth == 0 else "\u2019" if closes else "\u2018"
+	}
+	list := c.quotes[s.quotes]
+	r := Reader{c, int(list.at), int(list.at + list.count)}
+	mark := ""
+	for i := 0; i < 2 * (depth + 1); i += 1 {
+		t := next_solid(&r)
+		if t.kind != .String {
+			break // deeper than the list, whose last ones are used then
+		}
+		if closes == (i % 2 == 1) {
+			mark = text_of(c, t.text)
+		}
+	}
+	return mark
 }
 
 // Behind the ( of attr(): the value of an attribute, or else what stands behind the comma.
