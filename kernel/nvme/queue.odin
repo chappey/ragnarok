@@ -35,7 +35,7 @@ Slot_State :: enum u8 {
 Slot :: struct {
 	done:  thread.Event,
 	state: Slot_State,
-	ok:    bool,
+	status: u16, // what the controller says of it; 0: all went well
 	ended: bool, // by a reset, and not by the controller
 }
 
@@ -201,7 +201,7 @@ pair_reap :: proc "contextless" (p: ^Pair, own: int) {
 			continue // not a command of ours
 		}
 		slot := &p.slots[id]
-		slot.state, slot.ok = .Done, cqe.status >> 1 == 0
+		slot.state, slot.status = .Done, cqe.status >> 1
 		if id == own {
 			continue
 		}
@@ -220,7 +220,7 @@ every completion is handed out. `ended` if a reset came first, and then the buff
 as well. Drivers 8.2
 */
 @(private)
-pair_wait :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) -> (ok, ended: bool) {
+pair_wait :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) -> (status: u16, ended: bool) {
 	slot := &p.slots[id]
 	end := arch.tsc_us() + COMMAND_MS * 1000
 	for {
@@ -232,7 +232,7 @@ pair_wait :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) -> (ok, ended: boo
 			continue
 		}
 		if slot.state == .Done {
-			ok, ended = slot.ok, slot.ended
+			status, ended = slot.status, slot.ended
 			slot.state = .Free
 			if p.queued > 0 {
 				thread.raise(&p.freed)
@@ -260,17 +260,43 @@ pair_wait :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) -> (ok, ended: boo
 	}
 }
 
-// Runs one command. One that a reset has ended runs once more, on the new queues. Drivers 8.5
+@(private)
+TRIES_MOST :: 3 // our choice
+@(private)
+AGAIN_MS :: u64(1_000) // our choice: after so long no other try begins, as a disk that takes this long has tried for itself
+
+// Whether a command that failed may succeed when it runs again. Reading does no harm, and nobody else writes to the same
+// blocks while the caller waits, so the same data may go there twice. A flush runs only once: the disk may have dropped
+// what it could not write, and then a second one succeeds without it.
+// NVMe Base 2.4, 4.2.3 (DNR). We do not enable retry delays (5.2.30.1.15), so CRD says nothing.
+@(private)
+is_worth_again :: proc "contextless" (opcode: u8, status: u16, tries: int, began: u64) -> bool {
+	return opcode != IO_FLUSH && status & STATUS_NO_RETRY == 0 && tries < TRIES_MOST && arch.tsc_us() < began + AGAIN_MS * 1000
+}
+
+// Runs one command, again if that may help. One that a reset has ended runs once more, on the new queues. Drivers 8.5
 @(private)
 pair_run :: proc "contextless" (c: ^Ctrl, p: ^Pair, opcode: u8, lba, blocks, address, bytes: u64) -> bool {
+	began := arch.tsc_us()
+	tries := 0
 	for runs := 0; runs < 2; {
 		if id, begun := pair_submit(p, opcode, lba, blocks, address, bytes); begun {
-			ok, ended := pair_wait(c, p, id)
+			status, ended := pair_wait(c, p, id)
 			if !ended {
-				if ok && intrinsics.atomic_load(&c.resets) != 0 {
-					intrinsics.atomic_store(&c.resets, 0)
+				if status == 0 {
+					if intrinsics.atomic_load(&c.resets) != 0 {
+						intrinsics.atomic_store(&c.resets, 0)
+					}
+					return true
 				}
-				return ok
+				tries += 1
+				if !is_worth_again(opcode, status, tries, began) {
+					return false
+				}
+				if tries > 1 {
+					thread.sleep_ms(100) // our choice
+				}
+				continue
 			}
 			runs += 1
 		}

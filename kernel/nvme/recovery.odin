@@ -60,13 +60,13 @@ pair_end :: proc "contextless" (p: ^Pair) {
 	for _ in 0 ..< p.queue.depth { // what it had finished before it stopped
 		cqe := queue_take(&p.queue) or_break
 		if id := int(cqe.cid); id < len(p.slots) && p.slots[id].state == .Pending {
-			p.slots[id].state, p.slots[id].ok = .Done, cqe.status >> 1 == 0
+			p.slots[id].state, p.slots[id].status = .Done, cqe.status >> 1
 			thread.raise(&p.slots[id].done)
 		}
 	}
 	for &slot in p.slots {
 		if slot.state == .Pending {
-			slot.state, slot.ok, slot.ended = .Done, false, true
+			slot.state, slot.ended = .Done, true
 			thread.raise(&slot.done)
 		}
 	}

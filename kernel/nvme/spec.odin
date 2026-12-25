@@ -84,7 +84,9 @@ CQE :: struct #packed {
 	sq_hd:  u16,
 	sq_id:  u16,
 	cid:    u16,
-	status: u16, // bit 0 = Phase Tag (P), bits 1..15 = Status Code
+	status: u16, // bit 0 = Phase Tag (P), bits 1..15 = Status
 }
+
+STATUS_NO_RETRY :: u16(1 << 14) // DNR, in the Status without the tag. NVMe Base 2.4, 4.2.3
 #assert(size_of(CQE) == 16)
 #assert(offset_of(CQE, status) == 14)
