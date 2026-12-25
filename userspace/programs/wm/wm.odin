@@ -25,7 +25,7 @@ Window :: struct {
 	pages:        u64,
 	pixels:       int, // that fit there
 	clipboard:    bool, // it can use it by its own keys
-	copies, pastes, saves, notes, drags, choices, picks: u32, // of these we know
+	copies, pastes, saves, notes, drags, choices, picks, leads: u32, // of these we know
 	asked:        bool, // to close, before the machine stops
 	touched:      bool, // got a key or a button since its last copy
 	touched_us:   u64, // when it last did
@@ -95,6 +95,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			}
 		}
 		choice_follow()
+		lead_follow()
 		corner_look(now)
 		g_toast_next_us = toasts_look(now)
 		wifi_look(now)
@@ -246,6 +247,7 @@ window_add :: proc "contextless" (m: ^ipc.Message) {
 			drags     = shared.drags,
 			choices   = shared.choices,
 			picks     = shared.picks,
+			leads     = shared.leads,
 		}
 		copy(w.name[:len(w.name) - 1], m.text[:min(m.text_count, len(m.text))])
 		if m.overlay {
@@ -346,7 +348,7 @@ window_grow :: proc "contextless" (w: ^Window, i: int, m: ^ipc.Message) {
 	ipc.connection_close(w.shared, w.pages, w.region, w.peer)
 	w.shared, w.region, w.peer, w.pages, w.pixels = shared, m.region, m.peer, u64(m.pages), window_pixels(m)
 	w.copies, w.pastes, w.saves, w.notes, w.drags = shared.copies, shared.pastes, shared.saves, shared.notes, shared.drags
-	w.choices, w.picks = shared.choices, shared.picks
+	w.choices, w.picks, w.leads = shared.choices, shared.picks, shared.leads
 	w.asked = false // that was in the old one
 	send(i, {kind = .Blur})
 	if i == key_window() {
@@ -415,6 +417,7 @@ window_look :: proc "contextless" (w: ^Window, i: int) {
 	notes_look(w)
 	carry_look(w, i)
 	choice_look(w, i)
+	lead_look(w)
 	kept_write(w, i)
 }
 
@@ -551,6 +554,9 @@ requests_send :: proc "contextless" () {
 	}
 	if r.op == .App && ipc.App(r.id) == .Chooser {
 		choice_ask()
+	}
+	if r.op == .App && ipc.App(r.id) == .Files && r.about != "" {
+		ipc.run_add("show")
 	}
 	if r.about != "" {
 		ipc.run_add(r.about)

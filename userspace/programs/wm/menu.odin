@@ -19,6 +19,7 @@ Menu :: enum {
 	Sound, // see mixer_draw
 	Month, // see month_draw
 	Leave, // see leave_draw
+	Lead, // see lead_draw
 }
 
 MENU_COLUMNS :: 64
@@ -95,7 +96,7 @@ menu_height :: proc "contextless" (rows: int) -> int {
 
 menu_rows :: proc "contextless" () -> int {
 	switch g_menu {
-	case .None, .Switch, .Sound, .Month:
+	case .None, .Switch, .Sound, .Month, .Lead:
 	case .Power:     return len(g_power)
 	case .Clipboard: return g_clip_count
 	case .Notes:     return g_told_count
@@ -192,6 +193,9 @@ menu_key :: proc "contextless" (key: keys.Key) {
 	case .Leave:
 		leave_key(key)
 		return
+	case .Lead:
+		lead_key(key)
+		return
 	}
 	if g_menu == .Switch {
 		switch key {
@@ -283,6 +287,9 @@ menu_draw :: proc "contextless" () -> bool {
 		month_draw()
 		return false
 	case .Leave: return leave_draw()
+	case .Lead:
+		lead_draw()
+		return false
 	}
 	c := &g_menu_ui
 	ui.begin(c, draw.surface(g_menu_buffer.pixels, g_menu_rect.w, g_menu_rect.w, g_menu_rect.h), &g_text)
@@ -290,7 +297,7 @@ menu_draw :: proc "contextless" () -> bool {
 	area := c.surface.clip
 	card_draw(c.surface, area)
 	area = draw.inset(area, 2 * theme.PADDING)
-	@(static, rodata) titles := [Menu]string{.None = "", .Switch = "", .Power = "Power", .Clipboard = "Clipboard", .Notes = "Notifications", .Keybinds = "Keybinds", .Wifi = "", .Sound = "", .Month = "", .Leave = ""}
+	@(static, rodata) titles := [Menu]string{.None = "", .Switch = "", .Power = "Power", .Clipboard = "Clipboard", .Notes = "Notifications", .Keybinds = "Keybinds", .Wifi = "", .Sound = "", .Month = "", .Leave = "", .Lead = ""}
 	head := ui.line_take(c, &area)
 	if g_menu == .Notes {
 		if ui.button(c, draw.split_right(&head, ui.columns(c, 9)), "Clear c", on = false) {
@@ -316,7 +323,7 @@ menu_draw :: proc "contextless" () -> bool {
 		text: string
 		told: ui.Phrase
 		switch g_menu {
-		case .None, .Switch, .Wifi, .Sound, .Month, .Leave:
+		case .None, .Switch, .Wifi, .Sound, .Month, .Leave, .Lead:
 		case .Power:     text = g_power[i]
 		case .Keybinds:  text = g_keybinds[i]
 		case .Clipboard: text = clip_line(i)

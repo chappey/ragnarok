@@ -50,7 +50,6 @@ choice_look :: proc "contextless" (w: ^Window, i: int) {
 }
 
 // Whether the window with that number has the keys, and the user is at nothing else.
-@(private = "file")
 choice_is_above :: proc "contextless" (id: u32) -> bool {
 	i := key_window()
 	return i >= 0 && i != g_overlay && g_windows[i].id == id && g_menu == .None && g_snip == .Off && !g_lock.on &&

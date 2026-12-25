@@ -115,6 +115,46 @@ Choice_Kind :: enum u32 {
 
 ENDINGS_BYTES :: 128 // our choice
 
+LEAD_BYTES :: 1024 // our choice: so that a card on the screen has room for all of it
+
+// Something outside of a program that it leads the user to, by way of the window manager. Services 5.31
+Lead :: struct {
+	kind:  Lead_Kind,
+	count: u32,
+	text:  [LEAD_BYTES]u8,
+}
+
+Lead_Kind :: enum u32 {
+	Address, // of the web. The user sees all of it before `browse` opens it
+	Place, // a file or a folder, such as 1:/notes/a.md, which `files` shows
+}
+
+// Whether that is an address of the web that shows as what it is, and which part of it is the host. Only characters that
+// one can see, and nothing in front of the host that could be taken for it. A browser reads \ as /, as this does not.
+// https://url.spec.whatwg.org/#invalid-reverse-solidus
+address_read :: proc "contextless" (text: string) -> (host: string, ok: bool) {
+	rest := ""
+	switch {
+	case fmt.starts_fold(text, "https://"): rest = text[len("https://"):]
+	case fmt.starts_fold(text, "http://"):  rest = text[len("http://"):]
+	}
+	if rest == "" || len(text) > LEAD_BYTES {
+		return
+	}
+	end := len(rest)
+	for i in 0 ..< len(rest) {
+		c := rest[i]
+		if c <= ' ' || c > '~' || c == '\\' {
+			return
+		}
+		if end == len(rest) && (c == '/' || c == '?' || c == '#') {
+			end = i
+		}
+	}
+	host = rest[:end]
+	return host, host != "" && host[0] != ':' && !has(host, '@')
+}
+
 // What a window does with files that are let go over it
 Accepts :: enum u32 {
 	None,
@@ -193,6 +233,8 @@ Window :: struct #align (4096) {
 	choices:       u32, // rises when the program asks for what is in `choice`
 	choice:        Choice,
 	picks:         u32, // by the program that the window manager has the user choose with: rises when that is in `drag`
+	leads:         u32, // rises when the program wants the user to see what is in `lead`
+	lead:          Lead,
 }
 
 // What the pictures of a program cost it, as it says itself.
@@ -609,6 +651,20 @@ choice_ask :: proc "contextless" (kind: Choice_Kind, endings := "", name := "", 
 	c.endings_count, c.name_count = u32(copy(c.endings[:], endings)), u32(copy(c.name[:], name))
 	intrinsics.atomic_add(&g_window.choices, 1)
 	sys.event_raise(g_window_peer)
+}
+
+// Leads the user to an address of the web, which they see and have to agree to, or to a file or folder in `files`. The
+// program does not learn what comes of it. False if it cannot be shown. As with a choice, it counts only if the window
+// has the keys and the user has just pressed one or clicked there. Security 3.35
+lead :: proc "contextless" (kind: Lead_Kind, text: string) -> bool {
+	l := &g_window.lead
+	if _, ok := address_read(text); len(text) > len(l.text) || kind == .Address && !ok {
+		return false
+	}
+	l.kind, l.count = kind, u32(copy(l.text[:], text))
+	intrinsics.atomic_add(&g_window.leads, 1)
+	sys.event_raise(g_window_peer)
+	return true
 }
 
 // Offers text to the clipboard.

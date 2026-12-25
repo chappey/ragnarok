@@ -54,6 +54,12 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 	if g_choose.on {
 		choose_begin()
+	} else {
+		at := 0
+		first, _ := ipc.arg_next(&at)
+		if path, shows := ipc.arg_next(&at); first == "show" && shows { // from the window manager. Services 5.31
+			path_show(path)
+		}
 	}
 	if app.g_folder_count == 0 {
 		message_set("Nothing to browse: start it with --dir and a folder")

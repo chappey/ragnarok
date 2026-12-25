@@ -1,0 +1,53 @@
+#+vet !unused-procedures
+package app
+
+import "lib:ipc"
+
+/*
+Leading the user to something outside of the program, for which it needs no right: an address of the web, which they see
+and agree to before `browse` opens it, or a file or folder, which `files` shows. The program does not learn what comes of
+it. Only right after a key or a click in the window, as with choose_open. Services 5.31, Security 3.35
+*/
+
+// False if it is no address of the web, is too long, or would not show as what it is. What is not ASCII is written as
+// %XX, but not in the name of a host.
+address_open :: proc "contextless" (address: string) -> bool {
+	bytes: [ipc.LEAD_BYTES]u8
+	count := 0
+	for i in 0 ..< len(address) {
+		c := address[i]
+		coded := c <= ' ' || c > '~' || ipc.has("\"<>\\^`{|}", c)
+		if count + (3 if coded else 1) > len(bytes) {
+			return false
+		}
+		if !coded {
+			bytes[count] = c
+			count += 1
+			continue
+		}
+		bytes[count], bytes[count + 1], bytes[count + 2] = '%', HEX[c >> 4], HEX[c & 15]
+		count += 3
+	}
+	host, ok := ipc.address_read(string(bytes[:count]))
+	return ok && !ipc.has(host, '%') && ipc.lead(.Address, string(bytes[:count]))
+}
+
+@(private = "file", rodata)
+HEX := "0123456789ABCDEF"
+
+// Shows a file or folder in `files`, by its path below one of g_folders. "": that itself
+place_show :: proc "contextless" (files: ^ipc.Files, path := "") -> bool {
+	for &f in g_folders[:g_folder_count] {
+		if &f.files != files {
+			continue
+		}
+		bytes: [2 * ipc.PATH_BYTES_MOST + 24]u8
+		count := len(folder_path(&f, bytes[:]))
+		if path != "" && f.root_count > 0 {
+			count += copy(bytes[count:], "/")
+		}
+		count += copy(bytes[count:], path)
+		return ipc.lead(.Place, string(bytes[:count]))
+	}
+	return false
+}
