@@ -75,16 +75,12 @@ trail_back :: proc "contextless" () {
 // The note of today, by the user's clock. It is made if it is not there yet.
 daily_open :: proc "contextless" () {
 	now := ipc.now_unix()
-	d := time.date_with_offset(now, int(ipc.window_preferences().utc_offset_min))
-	name: ui.Phrase
-	for part, i in d[:3] {
-		ui.phrase_add(&name, "-" if i > 0 else "")
-		ui.phrase_number(&name, u64(part), 2)
-	}
-	if index := note_find(ui.phrase_text(&name)); index >= 0 {
+	text: [time.TEXT_BYTES]u8
+	name := time.date_text(text[:], time.date_with_offset(now, int(ipc.window_preferences().utc_offset_min)))
+	if index := note_find(name); index >= 0 {
 		note_show(index)
 	} else if folder_can_change() {
-		note_make(ui.phrase_text(&name))
+		note_make(name)
 	}
 }
 

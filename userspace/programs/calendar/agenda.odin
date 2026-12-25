@@ -2,6 +2,7 @@ package calendar
 
 import "lib:draw"
 import "lib:theme"
+import "lib:time"
 import "lib:ui"
 
 // What comes next, from a day on, as one list.
@@ -128,10 +129,10 @@ agenda_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: Date) -
 			}
 			day: ui.Phrase
 			if wide {
-				ui.phrase_add(&day, weekday_names[weekday_of(e.date)][:3], " ")
+				ui.phrase_add(&day, time.WEEKDAYS[weekday_of(e.date)][:time.SHORT], " ")
 			}
 			ui.phrase_number(&day, u64(e.date.day), 2)
-			ui.phrase_add(&day, " ", month_names[e.date.month - 1][:3])
+			ui.phrase_add(&day, " ", time.MONTHS[e.date.month - 1][:time.SHORT])
 			ui.label(c, row, ui.phrase_text(&day), theme.ACCENT if e.date == now else theme.FG_HI)
 		}
 		draw.split_left(&row, ui.columns(c, 11 if wide else 7))
@@ -143,9 +144,9 @@ agenda_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: Date) -
 			text := ui.phrase_text(&when_)
 			ui.label(c, draw.split_right(&row, ui.columns(c, len(text) + 1)), text, theme.MUTED, .Right)
 		}
-		time: ui.Phrase
-		time_add(&time, int(e.event.begin))
-		ui.label(c, draw.split_left(&row, time_width(c)), ui.phrase_text(&time) if e.event.begin != ALL_DAY else "all day", theme.MUTED_HI)
+		begin: ui.Phrase
+		time_add(&begin, int(e.event.begin))
+		ui.label(c, draw.split_left(&row, time_width(c)), ui.phrase_text(&begin) if e.event.begin != ALL_DAY else "all day", theme.MUTED_HI)
 		draw.split_left(&row, theme.GAP_IN)
 		ui.label(c, row, title_short(title_text(text_now(), e.event)), theme.FG)
 	}

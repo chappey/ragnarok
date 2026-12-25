@@ -11,7 +11,7 @@ import "lib:ui"
 
 // Characters
 SIZE_WIDTH :: 13
-DATE_WIDTH :: 18
+DATE_WIDTH :: 21
 NAME_LEAST :: 20 // the others give way to it
 SIDE_LEAST :: 24 // our choice: with less for each side only one is shown
 
@@ -224,7 +224,7 @@ folder_draw :: proc "contextless" (area: ^draw.Rect) -> ui.Click {
 		}
 		g_head = .Name if sort_head_draw(head, "Name", .Name) else g_head
 		g_head = .Size if sort_head_draw(size, "Size", .Size, .Right) else g_head
-		g_head = .Modified if sort_head_draw(date, "Changed (UTC)", .Modified, .Right) else g_head
+		g_head = .Modified if sort_head_draw(date, "Changed", .Modified, .Right) else g_head
 	}
 	return click
 }
@@ -246,14 +246,8 @@ entry_draw :: proc "contextless" (row: draw.Rect, entry: ^Entry) {
 	if g.at != TOP {
 		size, date := columns_split(&row)
 		if entry.modified != 0 {
-			d := time.date(entry.modified)
-			text: ui.Phrase
-			@(static, rodata) signs := [5]string{"", "-", "-", " ", ":"}
-			for sign, i in signs {
-				ui.phrase_add(&text, sign)
-				ui.phrase_number(&text, u64(d[i]), 2)
-			}
-			ui.label(&g_ui, date, ui.phrase_text(&text), theme.MUTED_HI, .Right)
+			text: [time.TEXT_BYTES]u8
+			ui.label(&g_ui, date, moment_text(text[:], entry.modified, aligned = true), theme.MUTED_HI, .Right)
 		}
 		if !entry.is_folder {
 			text: [fmt.SIZE_BYTES]u8

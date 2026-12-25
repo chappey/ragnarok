@@ -501,13 +501,13 @@ value_text :: proc "contextless" (n: ^Node, buffer: []u8) -> string {
 		return fmt.bprintf(buffer, "%i, %i", bytes[0] >> 4, bytes[0] & 15) if count == 1 else ""
 	case .Unix_Le:
 		value, ok := number_read(bytes, 4, false)
-		return date_write(time.date(i64(value)), buffer) if ok else ""
+		return time.moment_text(buffer, time.date(i64(value)), hour_24 = true, seconds = true) if ok else ""
 	case .Dos_Time:
 		value, ok := number_read(bytes, 4, false)
-		return date_write(time.date(time.from_packed(u32(value))), buffer) if ok else ""
+		return time.moment_text(buffer, time.date(time.from_packed(u32(value))), hour_24 = true, seconds = true) if ok else ""
 	case .Ebml_Date: // in 1/1,000,000,000 seconds since 2001. RFC 8794, 7.6
 		value, ok := number_read(bytes, 8, true)
-		return date_write(time.date(978_307_200 + i64(value) / 1_000_000_000), buffer) if ok && count == 8 else ""
+		return time.moment_text(buffer, time.date(978_307_200 + i64(value) / 1_000_000_000), hour_24 = true, seconds = true) if ok && count == 8 else ""
 	case .Range:
 		if count < 8 {
 			return ""
@@ -532,15 +532,6 @@ value_text :: proc "contextless" (n: ^Node, buffer: []u8) -> string {
 		return fmt.bprintf(buffer, "%i bytes%s", max(n.size - PNG_AROUND, 0), check)
 	}
 	return ""
-}
-
-@(private="file")
-date_write :: proc "contextless" (d: [6]u32, buffer: []u8) -> string {
-	two :: proc "contextless" (value: u32) -> [2]u8 {
-		return {'0' + u8(value / 10 % 10), '0' + u8(value % 10)}
-	}
-	month, day, hour, minute, second := two(d[1]), two(d[2]), two(d[3]), two(d[4]), two(d[5])
-	return fmt.bprintf(buffer, "%i-%s-%s %s:%s:%s", d[0], string(month[:]), string(day[:]), string(hour[:]), string(minute[:]), string(second[:]))
 }
 
 // Text of the file up to its first zero, with dots for what is none.

@@ -168,11 +168,12 @@ date_add :: proc "contextless" (p: ^ui.Phrase, modified: i64) {
 		ui.phrase_add(p, "not known")
 		return
 	}
-	d := time.date(modified)
-	@(static, rodata) signs := [5]string{"", "-", "-", " ", ":"}
-	for sign, i in signs {
-		ui.phrase_add(p, sign)
-		ui.phrase_number(p, u64(d[i]), 2)
-	}
-	ui.phrase_add(p, " UTC")
+	text: [time.TEXT_BYTES]u8
+	ui.phrase_add(p, moment_text(text[:], modified))
+}
+
+// As the clock of the user had it
+moment_text :: proc "contextless" (buffer: []u8, unix: i64, aligned := false) -> string {
+	wish := ipc.window_preferences()
+	return time.moment_text(buffer, time.date_with_offset(unix, int(wish.utc_offset_min)), bool(wish.hour_24), aligned = aligned)
 }

@@ -11,11 +11,6 @@ import "lib:ui"
 
 MONTH_WEEKS :: 6 // always, so that it does not change its height
 
-@(private = "file", rodata)
-g_month_names := [12]string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}
-@(private = "file", rodata)
-g_day_names := [7]string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
-
 g_month: struct {
 	year, month: u32, // on show
 	today:       [3]u32,
@@ -80,9 +75,8 @@ month_key :: proc "contextless" (key: keys.Key) {
 
 // Such as "Thursday, 24 December"
 date_phrase :: proc "contextless" (text: ^ui.Phrase, date: [3]u32) {
-	ui.phrase_add(text, g_day_names[time.weekday(date[0], date[1], date[2])], ", ")
-	ui.phrase_number(text, u64(date[2]))
-	ui.phrase_add(text, " ", g_month_names[date[1] - 1])
+	buffer: [time.TEXT_BYTES]u8
+	ui.phrase_add(text, time.day_text(buffer[:], {date[0], date[1], date[2], 0, 0, 0}))
 }
 
 // To the calendar or the clock that is open, or a new one.
@@ -144,14 +138,14 @@ month_paint :: proc "contextless" () -> (changed, opens: bool, to: ipc.App) {
 		}
 	}
 	name: ui.Phrase
-	ui.phrase_add(&name, g_month_names[m.month - 1], " ")
+	ui.phrase_add(&name, time.MONTHS[m.month - 1], " ")
 	ui.phrase_number(&name, u64(m.year))
 	ui.label(c, head, ui.phrase_text(&name), theme.FG_HI)
 	draw.split_top(&area, theme.GAP_OUT)
 
 	cell := cell_size()
 	names := draw.split_top(&area, cell.y)
-	for day in g_day_names {
+	for day in time.WEEKDAYS {
 		ui.label(c, draw.split_left(&names, cell.x), day[:2], theme.MUTED_HI, .Center)
 	}
 	days := draw.split_top(&area, MONTH_WEEKS * cell.y)

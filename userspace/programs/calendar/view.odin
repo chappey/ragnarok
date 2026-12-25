@@ -19,10 +19,6 @@ DOT            :: 6 // pixels
 DOTS_MOST      :: 3
 
 @(rodata)
-month_names := [12]string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}
-@(rodata)
-weekday_names := [7]string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
-@(rodata)
 look_hints := [View][]string {
 	.Month = {"w week", "a agenda", "n new", "e change", "d delete", "t today", "c category", "[ ] month", "Tab next event", "{ } year", "q quit"},
 	.Week = {"m month", "a agenda", "n new", "e change", "d delete", "t today", "c category", "J K hours", "Tab next event", "q quit"},
@@ -151,7 +147,7 @@ head_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, now: Date) -> (ch
 		changed = true
 	}
 	name: ui.Phrase
-	ui.phrase_add(&name, month_names[g_day.month - 1], " ")
+	ui.phrase_add(&name, time.MONTHS[g_day.month - 1], " ")
 	ui.phrase_number(&name, u64(g_day.year))
 	ui.label_next(c, &r, ui.phrase_text(&name), theme.FG_HI)
 	if g_only_number > 0 { // a click shows all again
@@ -176,7 +172,7 @@ month_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: Date) ->
 	area := area
 	names := ui.line_take(c, &area)
 	short := 3 if area.w / 7 >= ui.columns(c, 4) else 1
-	for name, i in weekday_names {
+	for name, i in time.WEEKDAYS {
 		x := area.w * i / 7
 		ui.label(c, {names.x + x, names.y, area.w * (i + 1) / 7 - x, names.h}, name[:short], theme.MUTED_HI, .Center)
 	}
@@ -279,12 +275,10 @@ category_color :: proc "contextless" (number: u8) -> u32 {
 day_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: Date) -> (changed: bool) {
 	area := area
 	line := ui.line_height(c)
-	title: ui.Phrase
-	ui.phrase_add(&title, weekday_names[weekday_of(g_day)], " ")
-	ui.phrase_number(&title, u64(g_day.day))
-	ui.phrase_add(&title, " ", month_names[g_day.month - 1])
+	text: [time.TEXT_BYTES]u8
+	title := time.day_text(text[:], {u32(g_day.year), u32(g_day.month), u32(g_day.day), 0, 0, 0})
 	head := ui.line_take(c, &area)
-	ui.label_next(c, &head, ui.phrase_text(&title), theme.FG_HI)
+	ui.label_next(c, &head, title, theme.FG_HI)
 	if g_day == now {
 		ui.label(c, head, " today", theme.ACCENT)
 	}
@@ -472,11 +466,6 @@ time_add :: proc "contextless" (p: ^ui.Phrase, minutes: int) {
 		ui.phrase_add(p, "All day")
 		return
 	}
-	hour, whole := u64(minutes / 60), bool(ipc.window_preferences().hour_24)
-	ui.phrase_number(p, hour if whole else (hour + 11) % 12 + 1, 2 if whole else 1)
-	ui.phrase_add(p, ":")
-	ui.phrase_number(p, u64(minutes % 60), 2)
-	if !whole {
-		ui.phrase_add(p, " AM" if hour < 12 else " PM")
-	}
+	text: [time.TEXT_BYTES]u8
+	ui.phrase_add(p, time.clock_text(text[:], {3 = u32(minutes / 60), 4 = u32(minutes % 60)}, bool(ipc.window_preferences().hour_24)))
 }

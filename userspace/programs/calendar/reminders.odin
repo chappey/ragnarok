@@ -50,9 +50,7 @@ reminders_look :: proc "contextless" () -> (seconds: i64) {
 remind :: proc "contextless" (when_: string, e: Event, more: int) {
 	about: ui.Phrase
 	if e.begin != ALL_DAY {
-		ui.phrase_number(&about, u64(e.begin / 60), 2)
-		ui.phrase_add(&about, ":")
-		ui.phrase_number(&about, u64(e.begin % 60), 2)
+		time_add(&about, int(e.begin))
 		ui.phrase_add(&about, " ")
 	}
 	rest: ui.Phrase

@@ -9,14 +9,6 @@ import "lib:ui"
 
 @(rodata)
 tab_names := [Tab]string{.World = "World", .Stopwatch = "Stopwatch", .Timer = "Timer"}
-@(rodata)
-weekdays := [7]string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
-@(rodata)
-months := [12]string{
-	"January", "February", "March", "April", "May", "June",
-	"July", "August", "September", "October", "November", "December",
-}
-SHORT :: 3 // letters of these
 
 TABLE_COLUMNS :: 64 // our choice: laps are hard to read if they are wider
 TIMERS_WIDE   :: 76 // our choice: columns from which on the timers stand beside the one on show

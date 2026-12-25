@@ -174,38 +174,22 @@ list_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, unix: i64, her
 
 // "14:05", or "2:05" for clocks of 12 hours, which half_of_day belongs to
 clock_add :: proc "contextless" (p: ^ui.Phrase, d: [6]u32, seconds := false) {
-	if ipc.window_preferences().hour_24 {
-		ui.phrase_number(p, u64(d[3]), 2)
-	} else {
-		ui.phrase_number(p, u64((d[3] + 11) % 12 + 1))
-	}
-	ui.phrase_add(p, ":")
-	ui.phrase_number(p, u64(d[4]), 2)
-	if seconds {
-		ui.phrase_add(p, ":")
-		ui.phrase_number(p, u64(d[5]), 2)
-	}
+	text: [time.TEXT_BYTES]u8
+	ui.phrase_add(p, time.digits_text(text[:], d, bool(ipc.window_preferences().hour_24), seconds))
 }
 
 half_of_day :: proc "contextless" (d: [6]u32) -> string {
-	if ipc.window_preferences().hour_24 {
-		return ""
-	}
-	return " AM" if d[3] < 12 else " PM"
+	return time.half_of_day(d[3], bool(ipc.window_preferences().hour_24))
 }
 
 date_add :: proc "contextless" (p: ^ui.Phrase, d: [6]u32, short: bool) {
-	day, month := weekdays[time.weekday(d[0], d[1], d[2])], months[d[1] - 1]
-	ui.phrase_add(p, day[:SHORT] if short else day, " ")
-	ui.phrase_number(p, u64(d[2]))
-	ui.phrase_add(p, " ", month[:SHORT] if short else month)
+	text: [time.TEXT_BYTES]u8
+	ui.phrase_add(p, time.day_text(text[:], d, short))
 }
 
 offset_add :: proc "contextless" (p: ^ui.Phrase, offset_min: int) {
-	ui.phrase_add(p, "-" if offset_min < 0 else "+")
-	ui.phrase_number(p, u64(abs(offset_min) / 60), 2)
-	ui.phrase_add(p, ":")
-	ui.phrase_number(p, u64(abs(offset_min) % 60), 2)
+	text: [time.TEXT_BYTES]u8
+	ui.phrase_add(p, time.offset_text(text[:], offset_min))
 }
 
 day_text :: proc "contextless" (unix: i64, there, here: int) -> string {

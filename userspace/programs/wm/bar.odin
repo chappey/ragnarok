@@ -433,17 +433,8 @@ clock_draw :: proc "contextless" (s: ^Strip, area: ^Rect, b: ^Bar) {
 	c := &s.ui
 	clock: ui.Phrase
 	date := time.date_with_offset(b.time, g_settings.utc_offset_min)
-	hour := u64(date[3])
-	ui.phrase_number(&clock, hour if g_settings.hour_24 else (hour + 11) % 12 + 1, 2 if g_settings.hour_24 else 1)
-	ui.phrase_add(&clock, ":")
-	ui.phrase_number(&clock, u64(date[4]), 2)
-	if g_settings.seconds {
-		ui.phrase_add(&clock, ":")
-		ui.phrase_number(&clock, u64(date[5]), 2)
-	}
-	if !g_settings.hour_24 {
-		ui.phrase_add(&clock, " AM" if hour < 12 else " PM")
-	}
+	text: [time.TEXT_BYTES]u8
+	ui.phrase_add(&clock, time.clock_text(text[:], date, g_settings.hour_24, g_settings.seconds))
 	size, gap := icon_size(), g_text.width
 	r := draw.split_right(area, ui.columns(c, clock.count) + size + 3 * gap)
 	draw.split_right(area, theme.GAP_OUT)

@@ -198,10 +198,8 @@ desktop_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	}
 	flag_draw(c, area, .Floating, "Small apps float", &s.small_float)
 	offset: ui.Phrase
-	ui.phrase_add(&offset, "UTC", "-" if s.utc_offset_min < 0 else "+")
-	ui.phrase_number(&offset, u64(abs(s.utc_offset_min) / 60), 2)
-	ui.phrase_add(&offset, ":")
-	ui.phrase_number(&offset, u64(abs(s.utc_offset_min) % 60), 2)
+	zone: [time.TEXT_BYTES]u8
+	ui.phrase_add(&offset, "UTC", time.offset_text(zone[:], s.utc_offset_min))
 	slider_draw(c, area, .Offset, "Zone", &s.utc_offset_min, settings.UTC_OFFSET, OFFSET_STEP, &offset)
 	flag_draw(c, area, .Hours, "24 hours", &s.hour_24)
 	flag_draw(c, area, .Seconds, "Seconds in the bar", &s.seconds)
@@ -432,30 +430,13 @@ fact_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, name, text: s
 
 clock_add :: proc "contextless" (p: ^ui.Phrase) { // as the bar has it
 	s := &g_settings
-	d := time.date_with_offset(ipc.now_unix(), s.utc_offset_min)
-	hour := d[3]
-	ui.phrase_number(p, u64(hour if s.hour_24 else (hour + 11) % 12 + 1), 2 if s.hour_24 else 1)
-	for part in d[4:6 if s.seconds else 5] {
-		ui.phrase_add(p, ":")
-		ui.phrase_number(p, u64(part), 2)
-	}
-	if !s.hour_24 {
-		ui.phrase_add(p, " AM" if hour < 12 else " PM")
-	}
+	text: [time.TEXT_BYTES]u8
+	ui.phrase_add(p, time.clock_text(text[:], time.date_with_offset(ipc.now_unix(), s.utc_offset_min), s.hour_24, s.seconds))
 }
 
 time_add :: proc "contextless" (p: ^ui.Phrase, offset_min: int, hour_24: bool) {
-	d := time.date_with_offset(ipc.now_unix(), offset_min)
-	hour := d[3]
-	d[3] = hour if hour_24 else (hour + 11) % 12 + 1
-	@(static, rodata) before := [6]string{"", "-", "-", " ", ":", ":"}
-	for part, i in d {
-		ui.phrase_add(p, before[i])
-		ui.phrase_number(p, u64(part), 4 if i == 0 else 2)
-	}
-	if !hour_24 {
-		ui.phrase_add(p, " AM" if hour < 12 else " PM")
-	}
+	text: [time.TEXT_BYTES]u8
+	ui.phrase_add(p, time.moment_text(text[:], time.date_with_offset(ipc.now_unix(), offset_min), hour_24, seconds = true))
 }
 
 hex_add :: proc "contextless" (p: ^ui.Phrase, value: u16) {

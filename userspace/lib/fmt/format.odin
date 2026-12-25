@@ -51,14 +51,13 @@ bprintf :: proc "contextless" (buffer: []u8, format: string, args: ..any) -> str
 	return string(buffer[:o.count])
 }
 
-@(private)
+// A text that grows. What has no more room is left out.
 Output :: struct {
 	bytes:  []u8,
 	count:  int,
 	is_cut: bool, // it was full, and takes no more
 }
 
-@(private)
 byte_put :: proc "contextless" (o: ^Output, byte: u8) {
 	if o.is_cut || o.count == len(o.bytes) {
 		o.is_cut = true
@@ -68,14 +67,12 @@ byte_put :: proc "contextless" (o: ^Output, byte: u8) {
 	o.count += 1
 }
 
-@(private)
 string_put :: proc "contextless" (o: ^Output, text: string) {
 	for i in 0 ..< len(text) {
 		byte_put(o, text[i])
 	}
 }
 
-@(private)
 number_put :: proc "contextless" (o: ^Output, value: u64, least := 1) {
 	buffer: [20]u8
 	digits := format_u64(&buffer, value)

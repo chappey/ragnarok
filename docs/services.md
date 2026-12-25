@@ -9,7 +9,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **1.3 Single wake event:** Each program has one wake event (aside from hardware interfaces). On wakeup, it inspects all its active channels.
 - **1.4 Coordination primitives:** Request/response channels alternate ownership with a `Turn` field. Streaming rings use monotonic producer/consumer counters indexed modulo ring capacity.
 - **1.5 Restart resilience:** Globals start zero or constant; when a crashed service restarts, `init` re-attaches its existing shared regions and the new instance resumes from the counters already in memory.
-- **1.6 Core helpers:** `lib:fmt` provides non-allocating `bprintf` (adapted from Micro-fmt), integer/UTF-8 conversion, and case-insensitive name matching; `lib:time` converts Unix timestamps to calendar dates and back, also at an offset from UTC, and knows weekdays and the lengths of months. All programs show sizes as `fmt.size_text` writes them: `640 bytes`, `1.4 MiB`, `250 GiB`.
+- **1.6 Core helpers:** `lib:fmt` provides non-allocating `bprintf` (adapted from Micro-fmt), integer/UTF-8 conversion, and case-insensitive name matching; `lib:time` converts Unix timestamps to calendar dates and back, also at an offset from UTC, knows weekdays and the lengths of months, and writes days and times as all programs show them (39.6). `fmt.size_text` does that for sizes: `640 bytes`, `1.4 MiB`, `250 GiB`.
 
 ## 2 Process Manager: `init`
 
@@ -486,7 +486,7 @@ finish     :: proc(code: u32 = 0) -> !
 
 ## 23 File Browser: `userspace/programs/files`
 
-- **23.1 Listing:** Displays one folder at a time (folders first, with size and UTC mtime), up to 4096 entries, in an order that the user chooses (23.14). Their names lie one after another in memory (`Names` in `lib:ipc`), so a list takes 0.3 MiB and not the 3 MiB that names of the greatest length would need.
+- **23.1 Listing:** Displays one folder at a time (folders first, with size and time of the last change), up to 4096 entries, in an order that the user chooses (23.14). Their names lie one after another in memory (`Names` in `lib:ipc`), so a list takes 0.3 MiB and not the 3 MiB that names of the greatest length would need.
 - **23.2 Navigation:** `j k G`, arrows, Home/End, Page Up/Down, `l`/Enter to open, `h` parent directory, `Ctrl+R` refresh, `q` quit, `P` play audio, `v` read a file in `read`, `e` edit: a `.png` in `paint`, any other file in `edit`. Opens files into (`lib:opener`, the same table as for the launcher) `edit`, `read` (`.pdf`, `.md`, `.txt`, `.epub`), `view` (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.ico`, `.svg`), `play` (`.mp3`, `.flac`, `.wav`, `.mid`, `.midi`, `.mkv`, `.m3u`, `.m3u8`), `browse` (`.html`, `.htm`, without the network), `sheet` (`.csv`, `.tsv`, `.sheet`), `scene` (`.obj`, `.glb`), `synth` (`.synth`), or `doom` with single-file confinement, and with `x` any file into `inspect` (46) in the same way; `doom` and `view` also get the folder that the file is in, to save games and to go on to the next picture, and `scene` gets it to read the materials and pictures that an `.obj` names.
 - **23.3 Live filter:** `/` filters case-insensitively while typing; Enter locks filter, Escape clears.
 - **23.4 Mutations:** `n` new file, `N` new folder, `r` rename, `d` or Delete to the trash (23.9), `D` or Shift+Delete for good, folders with all in them, after a question (19.7). Nothing here ever overwrites an existing entry: what comes to a name that is taken gets a number behind it.
@@ -813,7 +813,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **39.3 No waiting:** `wm` sends its requests with `fs_begin` and looks at the response when it wakes for it, so a slow disk never stops the desktop.
 - **39.4 Programs:** `wm` writes `Preferences` (theme, key repeat, UTC offset, 12 or 24 hours) into each `Window` before its first size, and again when they change. `settings.follow` takes them over. Font scale works through the text size that every window is told.
 - **39.5 Wallpaper:** `wm` hands the path to `init` (`Backdrop`), which has it drawn as any other (17.4). It takes only paths in `/wallpapers/`.
-- **39.6 Time:** The offset is for the eyes only. Files, the network, and all that programs tell each other stay in UTC. There is no daylight saving time.
+- **39.6 Time:** The offset is for the eyes only. Files, the network, and all that programs tell each other stay in UTC, and so do names of files with a time in them, what tools print, and dates inside of a file in `inspect`. Lists show `2026-12-25 14:05` or `2026-12-25 2:05 PM`, titles `Friday, 25 December`. There is no daylight saving time.
 
 ## 40 Settings App: `userspace/programs/settings`
 

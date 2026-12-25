@@ -237,18 +237,15 @@ face_paint :: proc "contextless" (now: u64) {
 	}
 	l.minute = ipc.now_unix() / 60
 	date := time.date_with_offset(l.minute * 60, g_settings.utc_offset_min)
-	hour := u64(date[3])
-	clock, day: ui.Phrase
-	ui.phrase_number(&clock, hour if g_settings.hour_24 else (hour + 11) % 12 + 1, 2 if g_settings.hour_24 else 1)
-	ui.phrase_add(&clock, ":")
-	ui.phrase_number(&clock, u64(date[4]), 2)
-	half := "" if g_settings.hour_24 else " AM" if hour < 12 else " PM"
-	date_phrase(&day, {date[0], date[1], date[2]})
+	digits, words: [time.TEXT_BYTES]u8
+	clock := time.digits_text(digits[:], date, g_settings.hour_24)
+	half := time.half_of_day(date[3], g_settings.hour_24)
+	day := time.day_text(words[:], date)
 
 	large, small := min(on.h / 6, font.SIZE_MOST), min(on.h / 26, font.SIZE_MOST) // our choice
-	wide := text_cover(f, large, ui.phrase_text(&clock), 0, 0, false)
+	wide := text_cover(f, large, clock, 0, 0, false)
 	wide_half := text_cover(f, small, half, 0, 0, false)
-	wide_day := text_cover(f, small, ui.phrase_text(&day), 0, 0, false)
+	wide_day := text_cover(f, small, day, 0, 0, false)
 	margin := small / 2
 	w := min(max(wide + 2 * wide_half, wide_day) + 2 * margin, on.w)
 	h := large + 2 * small + margin
@@ -258,9 +255,9 @@ face_paint :: proc "contextless" (now: u64) {
 		pixel = 0
 	}
 	x := (w - wide) / 2 // the digits are in the middle, whatever stands beside them
-	text_cover(f, large, ui.phrase_text(&clock), x, large, true)
+	text_cover(f, large, clock, x, large, true)
 	text_cover(f, small, half, x + wide, large, true)
-	text_cover(f, small, ui.phrase_text(&day), (w - wide_day) / 2, large + small + margin, true)
+	text_cover(f, small, day, (w - wide_day) / 2, large + small + margin, true)
 	dirty_add(l.face)
 }
 

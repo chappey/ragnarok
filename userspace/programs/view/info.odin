@@ -189,11 +189,9 @@ info_make :: proc "contextless" () -> (r: draw.Rect) {
 	}
 	if g_file.modified != 0 {
 		p = {}
-		d := time.date_with_offset(g_file.modified, int(ipc.window_preferences().utc_offset_min))
-		for part, i in d[:5] {
-			ui.phrase_add(&p, "" if i == 0 else " " if i == 3 else ":" if i == 4 else "-")
-			ui.phrase_number(&p, u64(part), 2)
-		}
+		wish := ipc.window_preferences()
+		text: [time.TEXT_BYTES]u8
+		ui.phrase_add(&p, time.moment_text(text[:], time.date_with_offset(g_file.modified, int(wish.utc_offset_min)), bool(wish.hour_24)))
 		line(&area, "Changed", &p)
 	}
 	for end, i in ([2]u32{shown[0][0] + shown[1][0] + shown[2][0], shown[0][255] + shown[1][255] + shown[2][255]}) {

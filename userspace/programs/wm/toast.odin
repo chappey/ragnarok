@@ -257,11 +257,8 @@ told_title :: proc "contextless" (t: ^Told) -> string {
 told_line :: proc "contextless" (index: int, line: ^ui.Phrase) {
 	t := &g_told[index]
 	date := time.date_with_offset(t.unix, g_settings.utc_offset_min)
-	hour := u64(date[3])
-	ui.phrase_number(line, hour if g_settings.hour_24 else (hour + 11) % 12 + 1, 2)
-	ui.phrase_add(line, ":")
-	ui.phrase_number(line, u64(date[4]), 2)
-	ui.phrase_add(line, "  " if g_settings.hour_24 else " AM  " if hour < 12 else " PM  ")
+	text: [time.TEXT_BYTES]u8
+	ui.phrase_add(line, time.clock_text(text[:], date, g_settings.hour_24, aligned = true), "  ")
 	if t.title_count > 0 {
 		ui.phrase_add(line, string(t.title[:t.title_count]), ": ")
 	}

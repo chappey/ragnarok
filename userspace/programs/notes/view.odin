@@ -249,13 +249,9 @@ list_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> ui.Click {
 		note := &g_notes[g_shown[index]]
 		row := place
 		if note.modified != 0 && row.w >= ui.columns(c, NAME_LEAST + DATE_COLUMNS) {
-			d := time.date_with_offset(note.modified, offset)
-			date: ui.Phrase
-			for part, i in d[:3] {
-				ui.phrase_add(&date, "-" if i > 0 else "")
-				ui.phrase_number(&date, u64(part), 2)
-			}
-			ui.label(c, draw.split_right(&row, ui.columns(c, DATE_COLUMNS)), ui.phrase_text(&date), theme.MUTED_HI, .Right)
+			text: [time.TEXT_BYTES]u8
+			date := time.date_text(text[:], time.date_with_offset(note.modified, offset))
+			ui.label(c, draw.split_right(&row, ui.columns(c, DATE_COLUMNS)), date, theme.MUTED_HI, .Right)
 		}
 		name := note.name
 		if ui.columns(c, ui.text_columns(name)) > row.w {

@@ -149,7 +149,7 @@ week_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: Date) -> 
 		name: ui.Phrase
 		short := 3 if r.w >= ui.columns(c, 6) else 1
 		if r.w >= ui.columns(c, 4) {
-			ui.phrase_add(&name, weekday_names[i][:short], " ")
+			ui.phrase_add(&name, time.WEEKDAYS[i][:short], " ")
 		}
 		ui.phrase_number(&name, u64(day.date.day))
 		if ui.button(c, r, ui.phrase_text(&name), color = theme.ACCENT if day.date == now else theme.FG if day.date == g_day else theme.MUTED_HI) {
@@ -215,7 +215,7 @@ week_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: Date) -> 
 			ui.phrase_add(&text, ":00" if wide else "")
 		} else {
 			ui.phrase_number(&text, u64((hour + 11) % 12 + 1))
-			ui.phrase_add(&text, " AM" if hour < 12 else " PM")
+			ui.phrase_add(&text, time.half_of_day(u32(hour), whole))
 		}
 		ui.label(c, {area.x, y, hours_width, c.text.height}, ui.phrase_text(&text), theme.MUTED)
 	}
