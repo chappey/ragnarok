@@ -270,6 +270,27 @@ after all. nil: only sleep. Services 3.14
 */
 g_fs_wait: proc "contextless" (since_us: u64) -> bool
 
+// Whether nothing on the volume changes by it, so that it can be given up.
+fs_only_reads :: proc "contextless" (op: Fs_Op) -> bool {
+	return op == .Open || op == .Reopen || op == .Next || op == .Read || op == .Room
+}
+
+/*
+Busy until a request that was given up has its response, which is thrown away here. Until then the service may still write
+to the channel. So whoever puts something there before fs_begin asks this first: else a late response could take the place
+of the path that a file is moved to, or of the bytes that go into it.
+*/
+fs_free :: proc "contextless" (f: ^Files) -> Fs_Error {
+	if f.channel == nil {
+		return .Broken
+	}
+	#partial switch intrinsics.atomic_load(&f.channel.turn) {
+	case .Requested: return .Busy
+	case .Responded: intrinsics.atomic_compare_exchange_strong(&f.channel.turn, Turn.Responded, Turn.Idle)
+	}
+	return .None
+}
+
 @(private)
 fs_call_once :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "", modified: i64 = 0) -> Fs_Error {
 	fs_begin(f, op, path, name, modified) or_return
@@ -277,7 +298,7 @@ fs_call_once :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := ""
 	for fs_busy(f) {
 		if g_fs_wait == nil {
 			sys.event_wait(g_start.wake)
-		} else if !g_fs_wait(since) && (op == .Open || op == .Reopen || op == .Next || op == .Read) && fs_busy(f) {
+		} else if !g_fs_wait(since) && fs_only_reads(op) && fs_busy(f) {
 			sys.event_raise(g_start.wake)
 			return .Busy
 		}
@@ -291,6 +312,7 @@ fs_move :: proc "contextless" (f: ^Files, from, to: string) -> Fs_Error {
 	if f.channel == nil || len(to) > PATH_BYTES_MOST {
 		return .Refused
 	}
+	fs_free(f) or_return
 	f.channel.count = u32(copy(f.channel.data.bytes[:], to))
 	return fs_call(f, .Move, from)
 }
@@ -298,9 +320,7 @@ fs_move :: proc "contextless" (f: ^Files, from, to: string) -> Fs_Error {
 // Writes over a part of a file, or on at its end. It is no whole new file as with Create: if the power goes in the
 // middle, a part of it is there. Services 3.8
 fs_write_at :: proc "contextless" (f: ^Files, path: string, offset: u64, bytes: []u8) -> Fs_Error {
-	if f.channel == nil {
-		return .Broken
-	}
+	fs_free(f) or_return
 	for done := 0; done < len(bytes); {
 		count := copy(f.channel.data.bytes[:], bytes[done:])
 		f.channel.offset, f.channel.count = offset + u64(done), u32(count)
@@ -390,9 +410,7 @@ Fs_Place_Kind :: enum u32 {
 // One step of it, after which others get their turn. It is over once `state` is not Going. Only for whoever has a whole
 // volume. Busy while a file is being written there, or if another program is looking.
 fs_check :: proc "contextless" (f: ^Files, stop := false) -> (check: ^Fs_Check, error: Fs_Error) {
-	if f.channel == nil {
-		return nil, .Broken
-	}
+	fs_free(f) or_return
 	f.channel.count = 1 if stop else 0
 	fs_call(f, .Check) or_return
 	return (^Fs_Check)(&f.channel.data), .None
@@ -408,9 +426,7 @@ fs_repair :: proc "contextless" (f: ^Files) -> (check: ^Fs_Check, error: Fs_Erro
 }
 
 fs_truncate :: proc "contextless" (f: ^Files, path: string, size: u64) -> Fs_Error {
-	if f.channel == nil {
-		return .Broken
-	}
+	fs_free(f) or_return
 	f.channel.offset = size
 	return fs_call(f, .Truncate, path)
 }
@@ -424,10 +440,7 @@ fs_begin :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "", mo
 	if len(path) > PATH_BYTES_MOST || len(name) > NAME_BYTES_MOST {
 		return .Refused
 	}
-	#partial switch intrinsics.atomic_load(&c.turn) { // of one that was given up, see g_fs_wait
-	case .Requested: return .Busy
-	case .Responded: intrinsics.atomic_compare_exchange_strong(&c.turn, Turn.Responded, Turn.Idle)
-	}
+	fs_free(f) or_return
 	c.op = op
 	c.path_count = u32(copy(c.path[:], path))
 	if op == .Keep || op == .Make_Directory {
@@ -459,10 +472,8 @@ fs_end :: proc "contextless" (f: ^Files) -> Fs_Error {
 
 // The next chunk of the open file, from `offset` on; empty at its end. It stays until the next call.
 fs_read :: proc "contextless" (f: ^Files, offset: u64, bytes := FILE_BYTES) -> (data: []u8, error: Fs_Error) {
+	fs_free(f) or_return
 	c := f.channel
-	if c == nil {
-		return nil, .Broken
-	}
 	c.offset, c.count = offset, u32(bytes)
 	error = fs_call(f, .Read)
 	return c.data.bytes[:min(c.count, FILE_BYTES)] if error == .None else nil, error
