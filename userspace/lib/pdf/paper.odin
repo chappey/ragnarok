@@ -378,19 +378,30 @@ paper_text :: proc "contextless" (p: ^Paper, font_: int, size, x, y: f64, color:
 	for letter in text {
 		which := letter_font(p, font_, letter)
 		if p.pen.font != which || p.pen.size != size {
-			stream_text(p, ">Tj/F" if is_open else "/F")
+			stream_text(p, ")Tj/F" if is_open else "/F")
 			stream_number(p, u64(which))
 			stream_real(p, size)
 			stream_text(p, " Tf")
 			p.pen.font, p.pen.size, is_open = which, size, false
 		}
 		if !is_open {
-			stream_text(p, "<")
+			stream_text(p, "(")
 			is_open = true
 		}
-		stream_hex(p, letter_code(p, &p.fonts[which - 1], letter))
+		code := letter_code(p, &p.fonts[which - 1], letter)
+		piece: [4]u8
+		count := 0
+		for b in ([2]u8{u8(code >> 8), u8(code)}) { // 7.3.4.2, which is half as long as hexadecimal digits
+			if b == '(' || b == ')' || b == '\\' || b == '\r' {
+				piece[count] = '\\'
+				count += 1
+			}
+			piece[count] = b if b != '\r' else 'r'
+			count += 1
+		}
+		stream_bytes_put(p, piece[:count])
 	}
-	stream_text(p, ">Tj ET\n")
+	stream_text(p, ")Tj ET\n")
 }
 
 paper_line :: proc "contextless" (p: ^Paper, x0, y0, x1, y1, width: f64, color: u32) {
