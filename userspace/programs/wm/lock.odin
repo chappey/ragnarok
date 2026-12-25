@@ -188,6 +188,11 @@ font_sent :: proc "contextless" () {
 	g_sans.asked = true
 }
 
+// Another request goes first.
+font_cancelled :: proc "contextless" () {
+	g_sans.asked = false
+}
+
 // The handle is in the response to the request, which the next one takes away.
 font_know :: proc "contextless" () {
 	if !g_sans.asked || ipc.request_busy() {

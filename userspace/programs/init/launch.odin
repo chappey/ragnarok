@@ -13,8 +13,12 @@ FILES_MOST :: 16 // our choice: files and folders that one program is started wi
 // Handles all that are there. False if there were none, or only such that wait.
 requests_handle :: proc "contextless" () -> (any: bool) {
 	for &p, i in g_programs {
-		if p.start == nil || intrinsics.atomic_load(&p.start.request.turn) != .Requested {
-			images_forget(i) // it may have taken its request back
+		requested := false
+		if p.start != nil {
+			_, requested = intrinsics.atomic_compare_exchange_strong(&p.start.request.turn, ipc.Turn.Requested, ipc.Turn.Handled)
+		}
+		if !requested {
+			images_forget(i) // it may have cancelled its request
 			continue
 		}
 		op := intrinsics.volatile_load(&p.start.request.op)
@@ -22,7 +26,10 @@ requests_handle :: proc "contextless" () -> (any: bool) {
 		error := request_handle(i, op, &p.start.request)
 		waits := g_waits
 		g_can_wait, g_waits = false, false
-		if waits { // for a disk. It is done anew once there is news
+		if waits { // for a disk. It is done anew once there is news, or cancelled
+			if p.start != nil {
+				intrinsics.atomic_store(&p.start.request.turn, .Requested)
+			}
 			continue
 		}
 		any = true

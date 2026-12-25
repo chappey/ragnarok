@@ -478,7 +478,14 @@ request_begin :: proc "contextless" (op: Init_Op) {
 }
 
 request_busy :: proc "contextless" () -> bool {
-	return intrinsics.atomic_load(&g_start.request.turn) == .Requested
+	turn := intrinsics.atomic_load(&g_start.request.turn)
+	return turn == .Requested || turn == .Handled
+}
+
+// Gives up a request that waits for a disk, so that another can go first. False if init is at it, or done with it.
+request_cancel :: proc "contextless" () -> bool {
+	_, waited := intrinsics.atomic_compare_exchange_strong(&g_start.request.turn, Turn.Requested, Turn.Idle)
+	return waited
 }
 
 // Puts the programs of a Run together: a file, its arguments, then run_end; and so on.

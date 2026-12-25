@@ -32,10 +32,8 @@ lead_look :: proc "contextless" (w: ^Window) {
 	if !w.touched || ipc.now_us() - w.touched_us > CHOICE_US || !choice_is_above(w.id) || g_choice.step != .None {
 		return
 	}
-	for r in g_requests[:g_request_count] {
-		if r.op == .App && raw_data(r.about) == &g_lead.text[0] { // the one before has not gone out
-			return
-		}
+	if request_has(raw_data(g_lead.text[:])) { // the one before has not gone out
+		return
 	}
 	w.touched = false
 	l := &g_lead

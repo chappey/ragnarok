@@ -119,8 +119,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if g_carry.from != 0 && carry_target() != g_carry.over { // the windows have moved, and not the pointer
 			carry_move()
 		}
-		requests_send()
+		requests_us := requests_send(now)
 		until := min((now / 1_000_000 + 1) * 1_000_000, g_toast_next_us)
+		if requests_us != 0 {
+			until = min(until, requests_us)
+		}
 		if g_repeat_us != 0 {
 			until = min(until, g_repeat_us)
 		}

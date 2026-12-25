@@ -65,6 +65,7 @@ Turn :: enum u32 {
 	Requested, // the server's
 	Responded, // the client's
 	Closed, // by init: nobody responds any more
+	Handled, // the server's, which is at it. Only in a Start: before that the client can cancel what it has requested
 }
 
 Clock :: struct {
