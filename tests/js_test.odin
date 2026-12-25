@@ -279,6 +279,15 @@ js_destructure_objects :: proc(t: ^testing.T) {
 }
 
 @(test)
+js_destructure_order :: proc(t: ^testing.T) { // where something goes is found before its value
+	LOG :: "var log = []; function at(x) { log.push(x); return log }"
+	is(t, LOG + "[at(1)[at(2) && 'k'], ...at(3).x] = {[Symbol.iterator]() { var n = 0; return {next() { at('next'); return {done: n++ > 1} }} }}; log.join()", "1,2,next,3,next,next")
+	is(t, LOG + "({[at(1) && 'a']: at(2).x = at(4), b: at(5).y} = {get a() { at(3) }, get b() { at(6) }}); log.join()", "1,2,3,4,5,6")
+	is(t, LOG + "var n = 0; ({[{toString() { n++; return 'a' }}]: at(1).x, ...at(2).y} = {a: 1, b: 2}); n + JSON.stringify(log.y) + log.x", "1{\"b\":2}1")
+	is(t, "class A { set x(v) { this.y = v } } class B extends A { constructor() { super(); [super.x] = [5] } } new B().y", "5")
+}
+
+@(test)
 js_destructure_closes :: proc(t: ^testing.T) { // the iterator: 7.4.6
 	is(t, "var s = ''; var it = {[Symbol.iterator]: () => ({next: () => ({value: 1, done: false}), return() { s += 'r'; return {} }})}; var [a, b] = it; s + a + b", "r11")
 	is(t, "var s = ''; var it = {[Symbol.iterator]: () => ({next: () => ({done: false}), return() { s += 'r'; return {} }})}; try { var [a = (() => { throw 'e' })()] = it } catch (e) { s += e } s", "re")

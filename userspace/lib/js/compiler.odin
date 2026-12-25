@@ -19,6 +19,7 @@ Op :: enum u8 {
 	Pop, Dup,
 	Dup_2, // the upper two
 	Roll, // n: takes the one below n others to the top
+	Pick, // n: puts a copy of the one below n others on top
 	Insert, // n: puts a copy of the top below n others
 	Nip, // n: drops n from below the top
 	Get_Local, Get_Local_Checked, Set_Local, Set_Local_Checked, Put_Local, // slot. Put takes the value away, Set does not. Checked ones have the name in a word
@@ -101,7 +102,7 @@ Op :: enum u8 {
 EFFECT := [Op]i8 {
 	.Add ..= .Instance_Of = -1,
 	.Constant ..= .False = 1,
-	.Pop = -1, .Dup = 1, .Dup_2 = 2, .Roll = 0, .Insert = 1, .Nip = 100,
+	.Pop = -1, .Dup = 1, .Dup_2 = 2, .Roll = 0, .Pick = 1, .Insert = 1, .Nip = 100,
 	.Get_Local = 1, .Get_Local_Checked = 1, .Set_Local = 0, .Set_Local_Checked = 0, .Put_Local = -1, .Holes = 0,
 	.Get_Cell = 1, .Get_Cell_Checked = 1, .Set_Cell = 0, .Set_Cell_Checked = 0, .Close = 0,
 	.Get_Global = 1, .Get_Global_Maybe = 1, .Set_Global = 0, .Define_Lexical = 0, .Define_Constant = 0, .Put_Lexical = -1,
@@ -1438,11 +1439,13 @@ pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 				emit(u, .Iter_Step, slot)
 				emit(u, .Pop)
 			case .Rest:
+				below := member_begin(u, item.a)
 				emit(u, .Iter_Rest, slot)
-				pattern(u, item.a, begins)
+				part_store(u, item.a, begins, below)
 			case:
+				below := member_begin(u, item)
 				emit(u, .Iter_Step, slot)
-				pattern(u, item, begins)
+				part_store(u, item, begins, below)
 			}
 		}
 		to := u.insts.count
@@ -1462,6 +1465,40 @@ pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 	}
 }
 
+// What says where a part of a pattern goes, if that is a member. It is found before the value is, and stays below that.
+// https://262.ecma-international.org/11.0/#sec-runtime-semantics-keyeddestructuringassignmentevaluation, step 1
+@(private="file")
+member_begin :: proc "contextless" (u: ^Unit, part: ^Node) -> (below: int) {
+	target := part.a if part.kind == .Default else part
+	#partial switch target.kind {
+	case .Member:
+		expression(u, target.a)
+		return 1
+	case .Index:
+		expression(u, target.a)
+		expression(u, target.b)
+		return 2
+	case .Super_Member, .Super_Index:
+		super_place(u, target)
+		return 2
+	}
+	return 0
+}
+
+// Takes the value of the part from the stack, and what member_begin put there.
+@(private="file")
+part_store :: proc "contextless" (u: ^Unit, part: ^Node, begins: bool, below: int) {
+	if below == 0 {
+		pattern(u, part, begins)
+		return
+	}
+	if part.kind == .Default {
+		default_emit(u, part)
+	}
+	place_store(u, part.a if part.kind == .Default else part)
+	emit(u, .Pop)
+}
+
 @(private="file")
 object_pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 	emit(u, .Check_Object)
@@ -1473,6 +1510,8 @@ object_pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 	first := u.slot
 	for item := target.a; item != nil; item = item.next {
 		if item.kind == .Rest {
+			below := member_begin(u, item.a)
+			emit(u, .Pick, below)
 			at := first
 			count := 0
 			for taken := target.a; taken != item; taken = taken.next {
@@ -1486,20 +1525,29 @@ object_pattern :: proc "contextless" (u: ^Unit, target: ^Node, begins: bool) {
 			}
 			emit_effect(u, .New_Array, count, 1 - count)
 			emit(u, .Object_Rest)
-			pattern(u, item.a, begins)
-			return
+			part_store(u, item.a, begins, below)
+			break
 		}
-		emit(u, .Dup)
+		// The key is found first, then where the value goes, and then the value.
+		// https://262.ecma-international.org/11.0/#sec-runtime-semantics-propertydestructuringassignmentevaluation
 		if .Computed in item.flags {
 			expression(u, item.a)
+			emit(u, .To_Key)
 			if has_rest {
 				emit(u, .Set_Local, slot_new(u))
 			}
+			below := member_begin(u, item.b)
+			emit(u, .Pick, below + 1)
+			emit(u, .Pick, below + 1)
 			emit(u, .Get_Index)
+			part_store(u, item.b, begins, below)
+			emit(u, .Pop)
 		} else {
+			below := member_begin(u, item.b)
+			emit(u, .Pick, below)
 			key_get(u, item.a)
+			part_store(u, item.b, begins, below)
 		}
-		pattern(u, item.b, begins)
 	}
 	emit(u, .Pop)
 }

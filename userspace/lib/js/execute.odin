@@ -738,6 +738,9 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 						from[i] = from[i + 1]
 					}
 					from[operand] = v
+				case .Pick:
+					sp[0] = below(sp, operand + 1)[0]
+					sp = sp[1:]
 				case .Insert:
 					to := below(sp, operand + 1)
 					v := below(sp, 1)[0]
