@@ -573,6 +573,18 @@ js_prototypes :: proc(t: ^testing.T) {
 	throws(t, "Object.create(1)", "TypeError")
 }
 
+@(test)
+js_early_errors :: proc(t: ^testing.T) { // 12.1.1, 13, 14.1.2, 14.2.1
+	for source in ([]string{
+		"function f({a}) { 'use strict' }", "async (...a) => { 'use strict' }", "'use strict'; function f(a = 1, [b, {c: a}]) {}", "({a}, a) => 1", "function f(a, {a}) {}",
+		"'use strict'; function eval() {}", "'use strict'; (arguments) => 1", "'use strict'; [eval] = []", "'use strict'; arguments++", "function f(eval) { 'use strict' }", "class A { f(arguments) {} }",
+		"class A extends async () => {} {}", "1 + x => 1", "async (...a,) => 1", "[...a = 1] = []", "while (0) function f() {}", "for (;0;) class A {}", "do let a; while (0)", "a: async function f() {}",
+	}) {
+		throws(t, source, "SyntaxError")
+	}
+	is(t, "function f(a, a) { return a } var {eval: x, arguments: y} = {eval: 1, arguments: 2}; [f(1, 2), x, y, (1, z => z)(3)].join() + (() => 1 + (() => 2)())()", "2,1,2,33")
+}
+
 // -- Generators: 25.4 --
 
 @(test)

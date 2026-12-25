@@ -56,7 +56,7 @@ Clock_Proc :: #type proc "contextless" (user_ptr: rawptr) -> i64
 // Keys and other values that are used by the engine itself
 Name :: enum u8 {
 	Empty,
-	Args, Arguments, Async, Constructor, Default, Done, Get, Length, Message, Name, Next, Of, Proto, Prototype, Return, Set,
+	Args, Arguments, Async, Constructor, Default, Done, Eval, Get, Length, Message, Name, Next, Of, Proto, Prototype, Return, Set,
 	Static, Target, This, To_String, Value, Value_Of,
 	Undefined, Null, True, False, Boolean, Number, String, Symbol, Object, Function, // also what typeof says
 	Index, Input, Groups, Last_Index, Raw, Writable, Enumerable, Configurable, To_Json, Then, Resolve, Join, Exec, Flags, Size,
@@ -70,7 +70,7 @@ Name :: enum u8 {
 @(private="file", rodata)
 NAMES := #partial [Name]string {
 	.Empty = "", .Args = "args", .Arguments = "arguments", .Async = "async", .Constructor = "constructor", .Default = "default",
-	.Done = "done", .Get = "get", .Length = "length", .Message = "message", .Name = "name", .Next = "next", .Of = "of",
+	.Done = "done", .Eval = "eval", .Get = "get", .Length = "length", .Message = "message", .Name = "name", .Next = "next", .Of = "of",
 	.Proto = "__proto__", .Prototype = "prototype", .Return = "return", .Set = "set", .Static = "static", .Target = "target",
 	.This = "this", .To_String = "toString", .Value = "value", .Value_Of = "valueOf",
 	.Undefined = "undefined", .Null = "null", .True = "true", .False = "false", .Boolean = "boolean", .Number = "number",

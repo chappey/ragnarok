@@ -82,6 +82,7 @@ Node_Flag :: enum u8 {
 	Hoisted, // a function in a block, or its name: it is a variable of the function around it as well
 	Static_Block, // the function of one: there is no `return`
 	Awaits, // for await
+	Trailing_Comma, // behind a Spread, which cannot be a parameter then
 }
 
 Node :: struct {
@@ -234,6 +235,11 @@ body_parse :: proc "contextless" (p: ^Parser, end: Token) -> ^Node {
 	for p.token != end && !p.failed {
 		if prologue {
 			if p.token == .String && is_use_strict(p) {
+				for param := p.function.a; param != nil; param = param.next {
+					if param.kind != .Name {
+						lexer_fail(p, "Illegal 'use strict' directive in function with non-simple parameter list")
+					}
+				}
 				p.strict = true
 			} else if p.token != .String {
 				prologue = false
@@ -346,6 +352,19 @@ branch_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	return block
 }
 
+// What a loop repeats is no declaration: https://262.ecma-international.org/11.0/#prod-Statement
+@(private="file")
+body_statement_parse :: proc "contextless" (p: ^Parser) -> ^Node {
+	ahead := ahead_is(p)
+	is_only_a_name := p.token == .Let && !p.strict && ahead.newline && ahead.token != .Open_Bracket
+	node := statement_parse(p)
+	is_lexical := node.kind == .Declare && node.token != .Var && !is_only_a_name
+	if is_lexical || (node.kind == .Function || node.kind == .Class) && .Statement in node.flags {
+		lexer_fail(p, "Declarations are not allowed in a single-statement context")
+	}
+	return node
+}
+
 @(private="file")
 parens_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	expect(p, .Open_Paren)
@@ -408,12 +427,12 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 		node := node_new(p, .While)
 		next(p)
 		node.a = parens_parse(p)
-		node.d = statement_parse(p)
+		node.d = body_statement_parse(p)
 		return node
 	case .Do:
 		node := node_new(p, .Do)
 		next(p)
-		node.d = statement_parse(p)
+		node.d = body_statement_parse(p)
 		expect(p, .While)
 		node.a = parens_parse(p)
 		take(p, .Semicolon) // 11.9.1: not needed here, even without a new line
@@ -640,7 +659,7 @@ for_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		}
 	}
 	expect(p, .Close_Paren)
-	node.d = statement_parse(p)
+	node.d = body_statement_parse(p)
 	return node
 }
 
@@ -652,6 +671,7 @@ binding_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	if is_name(p) {
 		node := node_new(p, .Name)
 		node.value = p.value
+		name_check(p, p.value)
 		next(p)
 		return node
 	}
@@ -731,6 +751,9 @@ function_end :: proc "contextless" (p: ^Parser, outside: Outside) {
 		outside.function.traits += {.Has_Arguments}
 	}
 	params_check(p, p.function)
+	if .Method not_in p.function.traits && .Arrow not_in p.function.traits && p.function.value != UNDEFINED {
+		name_check(p, p.function.value)
+	}
 	p.function, p.strict, p.no_in, p.cover = outside.function, outside.strict, outside.no_in, outside.cover
 	p.in_method, p.stops, p.awaits = outside.in_method, outside.stops, outside.awaits
 }
@@ -751,22 +774,44 @@ params_check :: proc "contextless" (p: ^Parser, function: ^Node) {
 	}
 	names: [CHECKED]Value
 	count := 0
-	for param := function.a; param != nil && count < CHECKED; param = param.next {
-		target := param
-		for target.kind == .Default || target.kind == .Rest {
-			target = target.a
-		}
-		if target.kind != .Name {
-			continue
-		}
-		for name in names[:count] {
+	for param := function.a; param != nil; param = param.next {
+		names_check(p, param, names[:], &count)
+	}
+}
+
+// All names in a parameter
+@(private="file")
+names_check :: proc "contextless" (p: ^Parser, target: ^Node, names: []Value, count: ^int) {
+	if target == nil || p.failed {
+		return
+	}
+	#partial switch target.kind {
+	case .Name:
+		name_check(p, target.value)
+		for name in names[:count^] {
 			if name == target.value {
 				lexer_fail(p, "Duplicate parameter name not allowed in this context")
 				return
 			}
 		}
-		names[count] = target.value
-		count += 1
+		if count^ < len(names) {
+			names[count^] = target.value
+			count^ += 1
+		}
+	case .Default, .Rest: names_check(p, target.a, names, count)
+	case .Property: names_check(p, target.b, names, count)
+	case .Object_Pattern, .Array_Pattern:
+		for item := target.a; item != nil; item = item.next {
+			names_check(p, item, names, count)
+		}
+	}
+}
+
+// Of what is declared or gets a value: https://262.ecma-international.org/11.0/#sec-identifiers-static-semantics-early-errors
+@(private="file")
+name_check :: proc "contextless" (p: ^Parser, name: Value) {
+	if p.strict && (name == p.vm.names[.Eval] || name == p.vm.names[.Arguments]) {
+		lexer_fail(p, "Unexpected eval or arguments in strict mode")
 	}
 }
 
@@ -849,6 +894,9 @@ class_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	}
 	if take(p, .Extends) {
 		node.a = postfix_parse(p, primary_parse(p))
+		if is_arrow(node.a) {
+			lexer_fail(p, "Unexpected arrow function")
+		}
 	}
 	expect(p, .Open_Brace)
 	members: List
@@ -1209,7 +1257,9 @@ assign_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	if p.token == .Assign && (left.kind == .Object || left.kind == .Array) && .Parens not_in left.flags {
 		left = pattern_from(p, left, false)
 		p.cover = false
-	} else if left.kind != .Name && !is_place(left) {
+	} else if left.kind == .Name {
+		name_check(p, left.value)
+	} else if !is_place(left) {
 		lexer_fail(p, "Invalid left-hand side in assignment")
 	}
 	next(p)
@@ -1254,6 +1304,7 @@ pattern_from :: proc "contextless" (p: ^Parser, node: ^Node, declares: bool) -> 
 	}
 	#partial switch node.kind {
 	case .Name:
+		name_check(p, node.value)
 		return node
 	case .Member, .Index, .Super_Member, .Super_Index:
 		if !declares {
@@ -1267,7 +1318,7 @@ pattern_from :: proc "contextless" (p: ^Parser, node: ^Node, declares: bool) -> 
 		}
 	case .Default, .Rest:
 		node.a = pattern_from(p, node.a, declares)
-		if node.kind == .Rest && node.a.kind == .Default {
+		if node.kind == .Rest && (node.a.kind == .Default || .Trailing_Comma in node.flags) {
 			break
 		}
 		return node
@@ -1371,6 +1422,9 @@ binary_parse :: proc "contextless" (p: ^Parser, least: int) -> ^Node {
 		next(p)
 		node.a = left
 		node.b = binary_parse(p, level if node.token == .Power else level + 1)
+		if is_arrow(node.b) {
+			lexer_fail(p, "Unexpected arrow function")
+		}
 		if node.token == .Nullish || node.token == .Or || node.token == .And { // 12.13: no ?? next to || or && without parentheses
 			for side in ([2]^Node{node.a, node.b}) {
 				if side.kind == .Logical && .Parens not_in side.flags && (side.token == .Nullish) != (node.token == .Nullish) {
@@ -1396,6 +1450,8 @@ unary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 			update.token, update.a = p.token, node
 			if node.kind != .Name && !is_place(node) {
 				lexer_fail(p, "Invalid left-hand side expression in postfix operation")
+			} else if node.kind == .Name {
+				name_check(p, node.value)
 			}
 			next(p)
 			return update
@@ -1424,6 +1480,8 @@ unary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		node.flags += {.Prefix}
 		if node.a.kind != .Name && !is_place(node.a) {
 			lexer_fail(p, "Invalid left-hand side expression in prefix operation")
+		} else if node.a.kind == .Name {
+			name_check(p, node.a.value)
 		}
 	}
 	if target := node.a.a if node.a.kind == .Optional_Chain else node.a; node.token == .Delete && has_private_name(target) {
@@ -1445,6 +1503,9 @@ arguments_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		list_add(&items, spread_parse(p))
 		if !take(p, .Comma) {
 			break
+		}
+		if p.token == .Close_Paren && items.last.kind == .Spread {
+			items.last.flags += {.Trailing_Comma}
 		}
 	}
 	expect(p, .Close_Paren)
