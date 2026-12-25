@@ -68,6 +68,10 @@ USAGE :: `Commands:
              run test262, the tests of ECMAScript, in lib:js, or only some of them, and say what got worse since
              meta/conform_js/baseline.txt; --update writes that anew. The suite has to be in
              ../../thirdparty/test262 or that folder, and 4 run at once if nothing is said
+  sites [<part of a name>...] [--no-scripts]
+             open the real sites of meta/sites.txt in 'browse', each in a machine of its own, and say which show what they
+             should, after how long, and with how many errors in their scripts. It needs the internet, and is no test:
+             it shows what to do next. build/sites has pictures and reports
   addr <hex> [--base=<hex> | --program=<name>]
              say which line of the kernel is at an address: the RIP or OFF of a panic, with its BASE for a RIP; or
              which procedure of that program, from the RIP or the callers in the log
@@ -206,6 +210,8 @@ main :: proc() {
 		test(rest)
 	case "ready":
 		ready(rest)
+	case "sites":
+		sites(rest)
 	case "conform":
 		switch argument {
 		case "web": conform_web(rest[1:])

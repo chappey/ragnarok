@@ -50,6 +50,17 @@ memory_left :: proc "contextless" () -> (bytes: int) {
 put_costs :: proc "contextless" (w: ^Text_Writer) {
 	line: [160]u8
 	put(w, fmt.bprintf(line[:], "<h1>Memory and time</h1><p>This window can still get %i KiB of its %i.", memory_left() >> 10, ipc.memory_most() >> 10))
+	if g_script_wrongs > 0 {
+		put(w, fmt.bprintf(line[:], "<p>%i errors in scripts:<ul>", g_script_wrongs))
+		known := string(g_script_wrong[:g_script_wrong_count])
+		for at := 0; at < len(known); {
+			text, end := fmt.line_at(known, at)
+			put(w, "<li>")
+			put_html(w, text)
+			at = end
+		}
+		put(w, "</ul>")
+	}
 	put(w, "<p>The page that was here before:<p><table cellpadding=4><tr><th align=left>Work<th>Times<th>Last, ms<th>Longest, ms")
 	names := [Work]string{.Reading = "Reading HTML", .Sheets = "Reading sheets", .Styles = "Styles", .Changes = "Changes", .Places = "Places", .Drawing = "Drawing", .Scripts = "Scripts"}
 	for c, work in g_costs {
@@ -59,10 +70,6 @@ put_costs :: proc "contextless" (w: ^Text_Writer) {
 	put(w, "</table>")
 	if m := g_script_memory; m.taken > 0 {
 		put(w, fmt.bprintf(line[:], "<p>The last page with scripts had %i KiB for them, up to %i KiB in use, and %i KiB for their tables.", m.taken >> 10, m.used >> 10, m.tables >> 10))
-		if g_script_wrong_count > 0 {
-			put(w, fmt.bprintf(line[:], "<p>%i things went wrong in them, and this first: ", g_script_wrongs))
-			put_html(w, string(g_script_wrong[:g_script_wrong_count]))
-		}
 	}
 	put(w, "<p><table cellpadding=4><tr><th align=left>Table<th>Used<th>Of")
 	p := g_page

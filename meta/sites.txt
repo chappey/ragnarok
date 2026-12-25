@@ -1,0 +1,53 @@
+# Sites that `odin run meta -- sites` opens in `browse`: a name, an address, and words that a page that works shows.
+# What it takes to log in is tried by hand, as no password belongs in here.
+
+# Code and documents
+github        https://github.com/odin-lang/Odin                          Odin Programming Language
+github_issue  https://github.com/odin-lang/Odin/issues                   opened
+github_login  https://github.com/login                                   Password
+gitlab        https://gitlab.com/explore                                 Explore projects
+stackoverflow https://stackoverflow.com/questions/11227809               sorted array
+mdn           https://developer.mozilla.org/en-US/docs/Web/HTML          HyperText Markup Language
+odin          https://odin-lang.org/docs/overview/                       Hellope
+pkg_odin      https://pkg.odin-lang.org/core/fmt/                        println
+rust_doc      https://doc.rust-lang.org/book/                            The Rust Programming Language
+python_doc    https://docs.python.org/3/library/json.html                JSON encoder and decoder
+npm           https://www.npmjs.com/package/react                        Weekly Downloads
+hackernews    https://news.ycombinator.com/                              comments
+lobsters      https://lobste.rs/                                         comments
+arxiv         https://arxiv.org/abs/1706.03762                           Attention Is All You Need
+
+# School
+canvas        https://canvas.instructure.com/login/canvas                Password
+microsoft     https://login.microsoftonline.com/                         Sign in
+google_login  https://accounts.google.com/                               Email or phone
+quizlet       https://quizlet.com/                                       Flashcards
+khan          https://www.khanacademy.org/                               Learners
+overleaf      https://www.overleaf.com/login                             Password
+wikipedia     https://en.wikipedia.org/wiki/Ragnar%C3%B6k                Norse mythology
+wolfram       https://www.wolframalpha.com/                              Examples
+
+# AI chat
+claude        https://claude.ai/login                                    Continue with
+chatgpt       https://chatgpt.com/                                       Log in
+gemini        https://gemini.google.com/app                              Sign in
+perplexity    https://www.perplexity.ai/                                 Ask anything
+
+# Video and social
+youtube       https://www.youtube.com/watch?v=aqz-KE-bpKQ                Big Buck Bunny
+reddit        https://www.reddit.com/r/programming/                      Members
+reddit_old    https://old.reddit.com/r/programming/                      comments
+discord       https://discord.com/login                                  Password
+twitch        https://www.twitch.tv/directory                            Categories
+bluesky       https://bsky.app/                                          Discover
+mastodon      https://mastodon.social/explore                            Trending
+
+# Every day
+duckduckgo    https://duckduckgo.com/?q=odin+language                    odin-lang.org
+google        https://www.google.com/search?q=odin+language              odin-lang.org
+bbc           https://www.bbc.com/news                                   Sport
+cnn           https://www.cnn.com/                                       Politics
+amazon        https://www.amazon.com/                                    Customer Service
+ebay          https://www.ebay.com/                                      Shop by category
+openstreetmap https://www.openstreetmap.org/                             GPS Traces
+weather       https://www.weather.gov/                                   National Weather Service

@@ -6,6 +6,7 @@ import "lib:csp"
 import "lib:crypto/random"
 import "lib:dom"
 import "lib:draw"
+import "lib:fmt"
 import "lib:html"
 import "lib:ipc"
 import "lib:js"
@@ -88,7 +89,7 @@ g_scripts: struct {
 	swallow:   bool, // the click that did is still on its way
 	going:     Address, // where a script wants to go
 }
-g_script_wrong: [200]u8 // the first thing that nobody has caught, for cost.odin
+g_script_wrong: [4096]u8 // what nobody has caught, each once and with an end of line, for cost.odin
 g_script_wrong_count: int
 g_script_wrongs: int // how many there were
 @(private = "file")
@@ -158,10 +159,7 @@ scripts_start :: proc "contextless" () {
 			return policy_allows({kind = kind, text = text}, node)
 		},
 		complain = proc "contextless" (_: rawptr, text: string) {
-			if g_script_wrongs == 0 {
-				g_script_wrong_count = copy(g_script_wrong[:], text)
-			}
-			g_script_wrongs += 1
+			wrong_add(text)
 		},
 	}
 	if !dom.open(s.dom, g_page, s.heap, address_text(&s.address), hooks, seed) {
@@ -176,6 +174,25 @@ scripts_start :: proc "contextless" () {
 	vm.utc_offset = int(preferences.utc_offset_min)
 	if city := int(preferences.city); city > 0 && city <= len(time.CITIES) {
 		js.zone_set(vm, time.CITIES[city - 1].zone) // the zone alone, as other browsers tell it: Security 3.22
+	}
+}
+
+@(private = "file")
+wrong_add :: proc "contextless" (text: string) {
+	g_script_wrongs += 1
+	line, _ := fmt.line_at(text[:min(len(text), 200)], 0)
+	known := string(g_script_wrong[:g_script_wrong_count])
+	for at := 0; at < len(known); {
+		same, end := fmt.line_at(known, at)
+		if same == line {
+			return
+		}
+		at = end
+	}
+	if g_script_wrong_count + len(line) + 1 <= len(g_script_wrong) {
+		g_script_wrong_count += copy(g_script_wrong[g_script_wrong_count:], line)
+		g_script_wrong[g_script_wrong_count] = '\n'
+		g_script_wrong_count += 1
 	}
 }
 
