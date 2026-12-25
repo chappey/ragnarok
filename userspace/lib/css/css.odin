@@ -95,6 +95,7 @@ Colors :: enum u8 {
 
 Others :: enum u8 {
 	Font_Size, Font_Weight, Font_Family, Line_Height, Flex_Grow, Flex_Shrink, Order, Opacity, Z_Index, Decoration,
+	Decoration_Color, Decoration_Style, Decoration_Thickness, Underline_Offset,
 	Background_Image, Mask, Content,
 	Grid_Columns, Grid_Rows, Grid_Auto_Columns, Grid_Auto_Rows, Grid_Areas, Column_Start, Column_End, Row_Start, Row_End,
 	Background_Size, Mask_Size, Mask_Position, Mask_Repeat, Fill, Stroke, Stroke_Width,
@@ -149,6 +150,29 @@ Decoration :: enum u8 {
 	Through,
 }
 
+// How the lines at a text look: as the element says that they are from. https://www.w3.org/TR/css-text-decor-4/#line-decoration
+Line_Look :: struct {
+	color:         u32,
+	has_color:     bool, // else it is that of the text, until the style is done
+	style:         Line_Style,
+	is_auto:       bit_set[Line_Measure; u8],
+	thick, offset: f32, // in pixels, the latter from the baseline down
+	size, up:      f32, // of the font of that element, and how far the text stands above its baseline
+}
+
+Line_Style :: enum u8 {
+	Solid,
+	Double,
+	Dotted,
+	Dashed,
+	Wavy,
+}
+
+Line_Measure :: enum u8 {
+	Thick,
+	Offset,
+}
+
 // How one element looks
 Style :: struct {
 	length:      [Lengths]Len,
@@ -160,6 +184,8 @@ Style :: struct {
 	weight:      u16,
 	family:      Family,
 	decoration:  bit_set[Decoration; u8],
+	look:        Line_Look, // of those lines
+	under:       f32, // text-underline-offset for the lines of this element and those in it, or UNDER_AUTO
 	grow, shrink, opacity: f32,
 	order, z:    i16,
 	z_auto:      bool,
@@ -177,6 +203,7 @@ Style :: struct {
 }
 
 LINE_NORMAL :: f32(-1) // the height of a line is what the font wants
+UNDER_AUTO  :: f32(-1e6) // a line under a text is where the font wants it
 
 // What few elements have. All of it is as in a sheet, and empty if that says nothing.
 Rare :: struct {

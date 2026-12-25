@@ -514,6 +514,23 @@ css_makes_colors_of_others :: proc(t: ^testing.T) {
 	}
 }
 
+// https://www.w3.org/TR/css-text-decor-4/#line-decoration
+@(test)
+css_reads_lines_at_text :: proc(t: ^testing.T) {
+	LINES :: css.Decoration
+	for one in ([]struct{sheet: string, lines: bit_set[LINES; u8], look: css.Line_Look, under: f32}{
+		{"#box{color:red;text-decoration:underline}", {.Underline}, {color = 0xFFFF0000, is_auto = {.Thick, .Offset}, offset = css.UNDER_AUTO, size = 16}, css.UNDER_AUTO},
+		{"#box{text-decoration:3px wavy #00f overline line-through}", {.Overline, .Through}, {color = 0xFF0000FF, has_color = true, style = .Wavy, thick = 3, is_auto = {.Offset}, offset = css.UNDER_AUTO, size = 16}, css.UNDER_AUTO},
+		{"body{text-underline-offset:4px}#box{font-size:20px;text-decoration-line:underline;text-decoration-thickness:10%}", {.Underline}, {color = 0xFF000000, thick = 2, offset = 4, size = 20}, 4},
+		{"body{text-decoration:underline;font-size:30px}#box{display:inline;font-size:10px;vertical-align:super}", {.Underline}, {color = 0xFF000000, is_auto = {.Thick, .Offset}, offset = css.UNDER_AUTO, size = 30, up = 10}, css.UNDER_AUTO},
+		{"body{color:red;text-decoration:underline dotted}#box{color:blue}", {.Underline}, {color = 0xFFFF0000, style = .Dotted, is_auto = {.Thick, .Offset}, offset = css.UNDER_AUTO, size = 16}, css.UNDER_AUTO},
+		{"#box{text-decoration:underline;text-decoration:underline underlined;text-decoration-color:transparent;text-decoration-style:round}", {.Underline}, {color = 0, has_color = true, is_auto = {.Thick, .Offset}, offset = css.UNDER_AUTO, size = 16}, css.UNDER_AUTO},
+	}) {
+		s := css_style(css_read(CSS_PAGE, one.sheet), "box")
+		testing.expectf(t, s.decoration == one.lines && s.look == one.look && s.under == one.under, "%s: %v %v %v", one.sheet, s.decoration, s.look, s.under)
+	}
+}
+
 @(test)
 css_survives_damage :: proc(t: ^testing.T) {
 	SHEET :: `@media (min-width:1px){.x,p:not(#a):nth-child(2n+1){margin:calc(1px + 2%) auto;color:rgb(1 2 3)}} @layer a{div:has(>p){--v:1px;width:var(--v)}} ` +

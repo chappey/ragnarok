@@ -426,6 +426,8 @@ group_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [2]
 		reach := f32(1)
 		if o.kind == .Back && p.styles[o.style].shadowed {
 			reach += css.shadow_reach(&p.c, &p.styles[o.style])
+		} else if o.kind == .Text {
+			reach += text_reach(&p.styles[o.style])
 		}
 		r := layout.Rect{o.x + s.shift.x - reach, o.y + s.shift.y - reach, o.w + 2 * reach, o.h + 2 * reach}
 		if s.space == effect {

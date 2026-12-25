@@ -1,7 +1,7 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 8697
-fail 1845
+pass 8698
+fail 1844
 blank 29
 crash 0
 hang 0
@@ -167,7 +167,6 @@ fail c5525-fltmrgn-000.xht
 fail c561-list-displ-000.xht
 fail c61-ex-len-000.xht
 fail c61-rel-len-000.xht
-fail c71-fwd-parsing-003.xht
 
 css/CSS2/css21-errata/
 fail s-11-1-1b-001.html

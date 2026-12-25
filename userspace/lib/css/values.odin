@@ -677,6 +677,16 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 			return false
 		}
 		d = {kind = .Number, number = f32(transmute(u8)bits)}
+	case .Decoration_Color:
+		if len(pieces) != 1 || d.kind != .Color && d.kind != .Current {
+			return false
+		}
+	case .Decoration_Style:
+		if _, known := line_style_of(d.word); len(pieces) != 1 || !known {
+			return false
+		}
+	case .Decoration_Thickness, .Underline_Offset:
+		return len(pieces) == 1 && line_measure_read(c, p, &pieces[0])
 	case .Background_Image:
 		if d.kind == .Word && d.word == .None || d.kind == .Nothing {
 			d = {kind = .Text}
@@ -697,6 +707,78 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		return false // see value_read
 	}
 	put(c, of_other(p), d)
+	return true
+}
+
+// https://www.w3.org/TR/css-text-decor-3/#text-decoration-style-property
+@(private)
+line_style_of :: proc "contextless" (word: Word) -> (style: Line_Style, ok: bool) {
+	#partial switch word {
+	case .Solid:  return .Solid, true
+	case .Double: return .Double, true
+	case .Dotted: return .Dotted, true
+	case .Dashed: return .Dashed, true
+	case .Wavy:   return .Wavy, true
+	}
+	return
+}
+
+// What a font says about it is what we take as `auto`.
+// https://www.w3.org/TR/css-text-decor-4/#text-decoration-thickness-property and #underline-offset
+@(private)
+line_measure_read :: proc "contextless" (c: ^Sheets, p: Others, piece: ^Piece) -> bool {
+	d := piece.d
+	#partial switch d.kind {
+	case .Word:
+		if d.word != .Auto && !(p == .Decoration_Thickness && html.same(text_of(c, piece.name), "from-font")) {
+			return false
+		}
+	case .Number:
+		if d.number != 0 {
+			return false
+		}
+		d.kind = .Length
+	case .Length, .Percent:
+	case: return false
+	}
+	put(c, of_other(p), d)
+	return true
+}
+
+// Its parts in any order. https://www.w3.org/TR/css-text-decor-4/#text-decoration-property
+@(private)
+text_decoration_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
+	bits: bit_set[Decoration; u8]
+	has: bit_set[Others; u128]
+	put(c, of_other(.Decoration_Color), {kind = .Current})
+	put(c, of_other(.Decoration_Style), {kind = .Word, word = .Solid})
+	put(c, of_other(.Decoration_Thickness), {kind = .Word, word = .Auto})
+	for &piece in pieces {
+		of := Others.Decoration
+		#partial switch piece.d.kind {
+		case .Color, .Current: of = .Decoration_Color
+		case .Word:
+			#partial switch piece.d.word {
+			case .Underline:    bits += {.Underline}
+			case .Overline:     bits += {.Overline}
+			case .Line_Through: bits += {.Through}
+			case .None, .Blink:
+			case .Solid, .Double, .Dotted, .Dashed, .Wavy: of = .Decoration_Style
+			case: of = .Decoration_Thickness
+			}
+		case: of = .Decoration_Thickness
+		}
+		if of == .Decoration {
+			continue
+		}
+		if of in has {
+			return false
+		}
+		has += {of}
+		single := [1]Piece{piece}
+		other_read(c, of, single[:]) or_return
+	}
+	put(c, of_other(.Decoration), {kind = .Number, number = f32(transmute(u8)bits)})
 	return true
 }
 
@@ -825,7 +907,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Flex_Flow:      return p == of_word(.Flex_Direction) || p == of_word(.Flex_Wrap)
 	case .Gap:            return p == of_length(.Row_Gap) || p == of_length(.Column_Gap)
 	case .Overflow:       return p == of_word(.Overflow_X) || p == of_word(.Overflow_Y)
-	case .Text_Decoration: return p == of_other(.Decoration)
+	case .Text_Decoration: return p >= of_other(.Decoration) && p <= of_other(.Decoration_Thickness)
 	case .Vertical_Align: return p == of_word(.Vertical_Align) || p == of_length(.Vertical_Shift)
 	case .Place_Items:    return p == of_word(.Align_Items) || p == of_word(.Justify_Items)
 	case .Place_Self:     return p == of_word(.Align_Self) || p == of_word(.Justify_Self)
@@ -906,7 +988,7 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 	case .Gap:            return n <= 2 && longhand_read(c, of_length(.Row_Gap), pieces[:1]) && longhand_read(c, of_length(.Column_Gap), pieces[n - 1:])
 	case .Overflow:       return n <= 2 && longhand_read(c, of_word(.Overflow_X), pieces[:1]) && longhand_read(c, of_word(.Overflow_Y), pieces[n - 1:])
 	case .Place_Content:  return n <= 2 && longhand_read(c, of_word(.Align_Content), pieces[:1]) && longhand_read(c, of_word(.Justify_Content), pieces[n - 1:])
-	case .Text_Decoration: return other_read(c, .Decoration, pieces)
+	case .Text_Decoration: return text_decoration_read(c, pieces)
 	case .Vertical_Align:
 		d := pieces[0].d
 		if d.kind == .Word {

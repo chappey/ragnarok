@@ -36,6 +36,8 @@ INITIAL :: proc "contextless" () -> (s: Style) {
 	}
 	s.size, s.weight, s.shrink, s.opacity, s.z_auto = 16, 400, 1, 1, true
 	s.line_factor = LINE_NORMAL
+	s.look.is_auto = {.Thick}
+	s.under = UNDER_AUTO
 	return
 }
 
@@ -287,7 +289,7 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 	}
 	s.color[.Color] = from.color[.Color]
 	s.size, s.line, s.line_factor, s.weight, s.family, s.scope = from.size, from.line, from.line_factor, from.weight, from.family, from.scope
-	s.quotes = from.quotes
+	s.quotes, s.under = from.quotes, from.under
 	s.near = from.near
 	if r := rare_of(c, from); from.rare != 0 && r.contains != .None {
 		s.near[0] = r.container
@@ -545,14 +547,36 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		blockify(s)
 		s.word[.Float] = .None
 	}
+	s.look.color = s.look.color if s.look.has_color else s.color[.Color]
+	s.look.offset, s.look.size = s.under, s.size
+	if s.under == UNDER_AUTO {
+		s.look.is_auto += {.Offset}
+	}
 	// A line under a text goes under all that is in it. https://www.w3.org/TR/css-text-decor-3/#line-decoration
 	if s.word[.Float] == .None && s.word[.Position] != .Absolute && s.word[.Display] != .Inline_Block && s.word[.Display] != .Inline_Table {
-		s.decoration += from.decoration
+		look_take(s, from)
 	}
 	s.opacity = clamp(s.opacity, 0, 1)
 	if r := rare_of(c, s); id != 0 && s.rare != 0 && r.contains != .None {
 		r.container = container_of(c, id)
 	}
+}
+
+// Adds the lines of what is around it. There is one look for all of them, that of the innermost element with a line. They
+// stay where they are if a part of the text is moved up or down. https://www.w3.org/TR/css-text-decor-4/#text-line-constancy
+@(private)
+look_take :: proc "contextless" (s, from: ^Style) {
+	if s.decoration == {} && from.decoration != {} {
+		s.look = from.look
+		if s.word[.Display] == .Inline {
+			#partial switch s.word[.Vertical_Align] { // the others are only known with the line
+			case .Sub:      s.look.up -= from.size / 5
+			case .Super:    s.look.up += from.size / 3
+			case .Baseline: s.look.up += s.length[.Vertical_Shift].px + f32(s.length[.Vertical_Shift].part) * line_of(s) / 10000
+			}
+		}
+	}
+	s.decoration += from.decoration
 }
 
 @(private)
@@ -588,7 +612,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 	case at < P_OTHERS: inherited = Colors(at - P_COLORS) == .Color
 	case:
 		#partial switch Others(at - P_OTHERS) {
-		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Quotes: inherited = true
+		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Quotes, .Underline_Offset: inherited = true
 		}
 	}
 	if kind == .Unset {
@@ -625,6 +649,12 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 	case:
 		other_apply(c, s, from, Others(at - P_OTHERS), d, sizes)
 	}
+}
+
+// A length whose percentage is of the size of the font
+@(private)
+part_of_font :: proc "contextless" (c: ^Sheets, s: ^Style, d: ^Decl, sizes: ^Sizes) -> f32 {
+	return s.size * d.number / 100 + transmute(f32)d.color if d.kind == .Percent else in_pixels(c, d.number, d.unit, sizes)
 }
 
 @(private)
@@ -746,6 +776,12 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	case .Opacity:     s.opacity = from.opacity
 	case .Z_Index:     s.z, s.z_auto = from.z, from.z_auto
 	case .Decoration:  s.decoration = from.decoration
+	case .Decoration_Color: s.look.color, s.look.has_color = from.look.color, from.look.has_color
+	case .Decoration_Style: s.look.style = from.look.style
+	case .Decoration_Thickness:
+		s.look.thick = from.look.thick
+		s.look.is_auto = from.look.is_auto & {.Thick}
+	case .Underline_Offset: s.under = from.under
 	case .Background_Image: s.picture = from.picture
 	case .Content:     s.content = from.content
 	case .Quotes:      s.quotes = from.quotes
@@ -827,6 +863,12 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Opacity:     s.opacity = d.number
 	case .Z_Index:     s.z, s.z_auto = i16(clamp(d.number, -32000, 32000)), d.kind == .Word
 	case .Decoration:  s.decoration = transmute(bit_set[Decoration; u8])u8(d.number)
+	case .Decoration_Color: s.look.color, s.look.has_color = d.color, d.kind == .Color
+	case .Decoration_Style: s.look.style = line_style_of(d.word) or_else .Solid
+	case .Decoration_Thickness:
+		s.look.is_auto = {.Thick} if d.kind == .Word else {}
+		s.look.thick = clamp(part_of_font(c, s, d, sizes), 0, 200) // our choice
+	case .Underline_Offset: s.under = UNDER_AUTO if d.kind == .Word else clamp(part_of_font(c, s, d, sizes), -1000, 1000) // our choice
 	case .Background_Image: s.picture = d.span
 	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color: outline_put(c, s, p, d, sizes)
 	case .Container_Type: contain_put(c, s, Contain(clamp(int(d.number), 0, len(Contain) - 1)))
@@ -1035,7 +1077,7 @@ style_anonymous :: proc "contextless" (c: ^Sheets, above: u32, display: Word) ->
 	made := style_add(c, above) or_else 0
 	if made != 0 {
 		c.styles[made].word[.Display] = display
-		c.styles[made].decoration = c.styles[above].decoration
+		look_take(&c.styles[made], &c.styles[above])
 		for p in Lengths.Border_Top_Width ..= Lengths.Border_Left_Width {
 			c.styles[made].length[p] = {}
 		}
@@ -1078,7 +1120,7 @@ style_letter :: proc "contextless" (c: ^Sheets, owner, within: u32) -> u32 {
 	to.weight = near.weight if from.weight == above.weight else from.weight
 	to.family = near.family if from.family == above.family else from.family
 	if from.word[.Float] == .None {
-		to.decoration += c.styles[within].decoration
+		look_take(to, &c.styles[within])
 	}
 	return made
 }

@@ -4,6 +4,7 @@ import "lib:css"
 import "lib:draw"
 import "lib:html"
 import "lib:layout"
+import "lib:math"
 
 // What there is of a picture. Its pixels have 0xAARRGGBB, and can be fewer than it has itself; none: only its size is
 // known.
@@ -101,6 +102,9 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 		reach += css.shadow_reach(&p.c, &p.styles[o.style])
 	}
 	s := &p.styles[o.style]
+	if o.kind == .Text {
+		reach += text_reach(s)
+	}
 	if .Shared in o.ends {
 		reach += max(s.length[.Border_Top_Width].px, s.length[.Border_Bottom_Width].px) / 2
 	}
@@ -152,23 +156,14 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 		}
 		baseline := at_pixel(o.y + o.baseline, y, area.y)
 		color := s.color[.Color]
+		// https://www.w3.org/TR/css-text-decor-4/#painting-order
+		lines_paint(into, r, baseline, x - area.x, s, s.look.color, {.Underline, .Overline})
 		if color >> 24 == 0 && p.text_ground.is_on && draw.intersect(r, p.text_ground.rect).w > 0 {
 			text_ground_paint(p, into, r, s, int((o.x - f32(x)) * 64) + area.x * 64, baseline, o.text)
 		} else {
 			text_draw(&p.type, into, s, int((o.x - f32(x)) * 64) + area.x * 64, baseline, o.text, color)
 		}
-		if s.decoration != {} && color >> 24 > 40 {
-			thick := max(int(s.size / 14), 1)
-			if .Underline in s.decoration {
-				draw.fill(into, {r.x, baseline + max(int(s.size / 10), 1), r.w, thick}, color & 0xFFFFFF)
-			}
-			if .Through in s.decoration {
-				draw.fill(into, {r.x, baseline - int(s.size * 0.28), r.w, thick}, color & 0xFFFFFF)
-			}
-			if .Overline in s.decoration {
-				draw.fill(into, {r.x, r.y, r.w, thick}, color & 0xFFFFFF)
-			}
-		}
+		lines_paint(into, r, baseline, x - area.x, s, s.look.color, {.Through})
 	case .Picture: picture_paint(p, into, r, s, o.node)
 	case .Control: control_paint(p, into, r, s, o.node)
 	case .Marker: marker_paint(p, into, r, s, o, x, area.x)
@@ -182,6 +177,71 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 		}
 		for place, side in sides {
 			side_paint(into, place, side, w, line.style, ink_of(line.color, line.style, side))
+		}
+	}
+}
+
+// How far what is drawn for a text can reach out of its box
+@(private)
+text_reach :: proc "contextless" (s: ^css.Style) -> (reach: f32) {
+	if s.decoration != {} {
+		reach = (0 if .Thick in s.look.is_auto else 3 * s.look.thick) + (0 if .Offset in s.look.is_auto else abs(s.look.offset))
+		reach += abs(s.look.up) + (s.look.size if s.look.size != s.size else 0)
+	}
+	return
+}
+
+/*
+The lines at a text that has its left end at r.x, all in one color. `scroll` is where the page is at 0, so that the
+pieces of a pattern under one text and the next go on. https://www.w3.org/TR/css-text-decor-4/#line-decoration
+*/
+@(private)
+lines_paint :: proc "contextless" (to: draw.Surface, r: draw.Rect, baseline, scroll: int, s: ^css.Style, color: u32, which := bit_set[css.Decoration; u8]{.Underline, .Overline, .Through}) {
+	if s.decoration & which == {} {
+		return
+	}
+	look := &s.look
+	base := baseline + int(math.floor(look.up + 0.5))
+	thick := max(int(look.size / 14) if .Thick in look.is_auto else int(look.thick + 0.5), 1)
+	for line in s.decoration & which {
+		y: int
+		switch line {
+		case .Underline: y = base + (max(int(look.size / 10), 1) if .Offset in look.is_auto else int(math.floor(look.offset + 0.5)))
+		case .Through:   y = base - int(look.size * 0.28) - (0 if .Thick in look.is_auto else thick / 2)
+		case .Overline:  y = r.y if look.up == 0 && look.size == s.size else base - int(f32(baseline - r.y) * look.size / max(s.size, 1))
+		}
+		switch look.style {
+		case .Solid: fill(to, {r.x, y, r.w, thick}, color)
+		case .Double:
+			fill(to, {r.x, y, r.w, thick}, color)
+			fill(to, {r.x, y - 2 * thick if line == .Overline else y + 2 * thick, r.w, thick}, color)
+		case .Dotted, .Dashed:
+			step := thick * (2 if look.style == .Dotted else 5)
+			on := thick * (1 if look.style == .Dotted else 3)
+			seen := draw.intersect({r.x, y, r.w, thick}, to.clip)
+			for at := seen.x - (seen.x + scroll) %% step; at < seen.x + seen.w && seen.h > 0; at += step {
+				fill(to, draw.intersect(seen, {at, y, on, thick}), color)
+			}
+		case .Wavy: wave_paint(to, {r.x, y, r.w, 3 * thick}, thick, scroll, color)
+		}
+	}
+}
+
+// A wave of that thickness, three times as high
+@(private)
+wave_paint :: proc "contextless" (to: draw.Surface, r: draw.Rect, thick, scroll: int, color: u32) {
+	seen := draw.intersect(r, to.clip)
+	half := f32(thick) / 2
+	turn := math.TAU / f32(6 * thick)
+	for x in seen.x ..< seen.x + seen.w {
+		sine, cosine := math.sincos((f32((x + scroll) %% (6 * thick)) + 0.5) * turn)
+		middle := f32(r.y) + 3 * half + sine * f32(thick)
+		slope := cosine * f32(thick) * turn
+		tall := half * math.sqrt(1 + slope * slope) // where it is steep, more of it is above each other
+		for y in seen.y ..< seen.y + seen.h {
+			part := clamp(tall + 0.5 - abs(f32(y) + 0.5 - middle), 0, 1)
+			pixel := &to.pixels[y * to.pitch + x]
+			pixel^ = draw.blend_plain(pixel^, color & 0xFFFFFF, u32(part * f32(color >> 24) + 0.5))
 		}
 	}
 }
