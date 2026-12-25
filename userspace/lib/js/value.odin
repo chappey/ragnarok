@@ -191,6 +191,7 @@ Flag :: enum u16 {
 	Has_Fields, // Function: name, length and prototype are among its properties
 	Private, // Symbol: a #name, which only code in its class can use as a key
 	Registered, // Symbol: of Symbol.for, which anyone can ask for again
+	Held_Weakly, // Object: is or was the key or target of something weak
 	Awaited, // while collecting: `link` leads to the entries of WeakMaps that have it as their key
 }
 
@@ -200,7 +201,10 @@ Header :: struct {
 	link:  u32, // the next gray block while collecting, the next free one if it is free
 	kind:  Kind,
 	flags: bit_set[Flag; u16],
-	extra: u32, // String: which keyword it is. Raw: the bytes that strings use of it
+	using _: struct #raw_union {
+		extra: u32, // String: which keyword it is. Raw: the bytes that strings use of it
+		tag:   u32, // Host: for the host
+	},
 }
 
 #assert(size_of(Header) == GRANULE)
@@ -449,7 +453,7 @@ Coroutine :: struct {
 Host :: struct {
 	using object: Object,
 	user_data:    rawptr,
-	tag:          u32,
+	class:        ^Host_Class, // or nil. host.odin
 }
 
 Url :: struct {

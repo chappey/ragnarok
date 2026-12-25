@@ -39,6 +39,7 @@ weak_ref_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	r := object_new(vm, Weak_Ref, .Weak_Ref, proto)
 	(r != nil) or_return
 	r.target, r.job = target, vm.job_count
+	header_value(target).flags += {.Held_Weakly}
 	return object_value(r), true
 }
 
@@ -99,6 +100,10 @@ registry_register :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 		r.cells, r.capacity = cells, capacity
 	}
 	r.cells[r.count] = {target, token, held}
+	header_value(target).flags += {.Held_Weakly}
+	if token != UNDEFINED {
+		header_value(token).flags += {.Held_Weakly}
+	}
 	r.count += 1
 	return UNDEFINED, true
 }

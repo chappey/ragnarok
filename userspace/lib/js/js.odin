@@ -132,8 +132,10 @@ VM :: struct {
 	clock:            Clock_Proc, // or nil: then it is always 1970
 	clock_user_ptr:   rawptr,
 	utc_offset:       int, // minutes that local time is ahead of UTC, for Date
+	host_roots:       proc "contextless" (vm: ^VM, user_ptr: rawptr), // or nil, as the next two. host.odin
+	host_sweep:       proc "contextless" (vm: ^VM, user_ptr: rawptr),
 	on_uncaught:      proc "contextless" (vm: ^VM, user_ptr: rawptr, caught: Caught), // from a job. Without it, vm_drain_microtasks ends with it
-	host_user_ptr:    rawptr, // for it
+	host_user_ptr:    rawptr, // for all three
 
 	// Of what went wrong, until the next call
 	error:            Error,
@@ -154,6 +156,7 @@ VM :: struct {
 	registries_last:  ^Finalization_Registry, // the same, only there if that is
 	used:             u32, // granules that were in use after the last collection
 	collections:      u32,
+	phase:            Phase, // of a collection that runs
 	compiling:        int,
 	temps:            [TEMPS_MOST]^Header,
 	temps_count:      int,
@@ -268,6 +271,7 @@ array_keep :: proc "contextless" (vm: ^VM, v: Value) -> bool {
 // Ready for a call from the host. What went wrong before does not matter any more.
 @(private)
 enter :: proc "contextless" (vm: ^VM) {
+	no_collection(vm)
 	if vm.depth == 0 {
 		here: u8 = ---
 		vm.stack_end = uintptr(&here) - uintptr(vm.stack_bytes)
@@ -414,23 +418,6 @@ vm_define_accessor :: proc "contextless" (vm: ^VM, on: ^Object, name: string, ge
 		}
 	}
 	return define_accessor(vm, on, key, values[0], values[1], HIDDEN + {.Enumerable})
-}
-
-// An object that stands for something of the host. Nil if there is no memory.
-vm_new_object :: proc "contextless" (vm: ^VM, proto: ^Object = nil, user_data: rawptr = nil, tag: u32 = 0) -> ^Host {
-	h := object_new(vm, Host, .Host, proto if proto != nil else vm.protos[.Object])
-	if h != nil {
-		h.user_data, h.tag = user_data, tag
-	}
-	return h
-}
-
-// The one that a value is, if it is one
-as_host :: proc "contextless" (v: Value) -> (h: ^Host, ok: bool) {
-	if !is_object(v) || as_object(v).kind != .Host {
-		return
-	}
-	return (^Host)(as_object(v)), true
 }
 
 // Keeps a value until `vm_release` gets what is returned here, or 0 if there is no memory.

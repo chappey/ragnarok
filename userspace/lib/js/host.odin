@@ -1,12 +1,150 @@
 package js
 
+import "base:intrinsics"
+
 /*
-What a program that has scripts gives them, beyond single functions: classes, calls that go
-on after a listener threw, and jobs. A page needs all of it: https://webidl.spec.whatwg.org/#javascript-binding
+What a program that has scripts gives them, beyond single functions: objects whose properties are its own data, classes
+of them, and a say in what the collector keeps. A page needs all of it: https://webidl.spec.whatwg.org/#javascript-binding
 
 A script is hostile, and most of what is here can run one: a setter that the host calls can run listeners. So no pointer
 into data of the host or of the VM may be held over a call that can.
 */
+
+/*
+What is asked for the properties of an object itself, besides those that scripts put there. All of it may be nil. It is
+static, and an object without one is as any other. A key is a whole number, as Int, or a string that is an atom, as
+`to_key` makes them. Symbols are never asked for.
+
+For a number the host comes first. For a name the object's own table does: a name is only there if `put` did not take it.
+A Proxy has to go by the same places: `find_own`, `set_from`, `define`, `delete_key`, `own_keys` and `mark_inside`.
+*/
+Host_Class :: struct {
+	// Writable is for what `put` takes. This one must not run a script: whoever asks holds on to what it looks at.
+	find:         proc "contextless" (vm: ^VM, h: ^Host, key: Value) -> (value: Value, flags: Property_Flags, has: bool, ok: bool),
+	// By assignment and Object.defineProperty. What it does not take becomes a property like others, unless `find` has it.
+	put:          proc "contextless" (vm: ^VM, h: ^Host, key, value: Value) -> (taken: bool, ok: bool),
+	remove:       proc "contextless" (vm: ^VM, h: ^Host, key: Value) -> (taken, deleted: bool, ok: bool),
+	// Adds them to the list with `array_push`. Those that are not enumerable only belong there if `all`.
+	keys:         proc "contextless" (vm: ^VM, h: ^Host, list: ^Array, all: bool) -> bool,
+	// While collecting, once for each of these that is kept: what it keeps gets `vm_mark`.
+	trace:        proc "contextless" (vm: ^VM, h: ^Host),
+	// A name that the object has from above, such as a method, hides that of `find`. As Web IDL has it without
+	// LegacyOverrideBuiltIns: https://webidl.spec.whatwg.org/#dfn-named-property-visibility
+	names_behind: bool,
+}
+
+#assert(size_of(Host) == 64) // what it was before there were classes
+
+// An object that stands for something of the host. Nil if there is no memory.
+vm_new_object :: proc "contextless" (vm: ^VM, proto: ^Object = nil, user_data: rawptr = nil, tag: u32 = 0, class: ^Host_Class = nil) -> ^Host {
+	h := object_new(vm, Host, .Host, proto if proto != nil else vm.protos[.Object])
+	if h != nil {
+		h.user_data, h.tag, h.class = user_data, tag, class
+	}
+	return h
+}
+
+// The one that a value is, if it is one
+as_host :: proc "contextless" (v: Value) -> (h: ^Host, ok: bool) {
+	if !is_object(v) || as_object(v).kind != .Host {
+		return
+	}
+	return (^Host)(as_object(v)), true
+}
+
+// Throws if that would be a circle.
+vm_set_proto :: proc "contextless" (vm: ^VM, o, proto: ^Object) -> bool {
+	return set_proto(vm, o, proto)
+}
+
+// -- What the objects ask --
+
+// Whether the host may be asked for this key. For a name it is not if the table has it.
+@(private="file")
+class_for :: proc "contextless" (o: ^Object, key: Value) -> ^Host_Class {
+	class := (^Host)(o).class if o.kind == .Host else nil
+	if class == nil || !is_int(key) && (!is_string(key) || table_find(&o.table, key) != nil) {
+		return nil
+	}
+	return class
+}
+
+// Whether what is above the object is in front of a name that the host has. Also true if that cannot be said.
+@(private)
+host_hides :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> bool {
+	if !(^Host)(o).class.names_behind || is_int(key) {
+		return false
+	}
+	for p := o.proto; p != nil; p = p.proto {
+		if !burn(vm, 1) {
+			return true
+		}
+		if p.kind == .Host { // Its own names do not count, and to ask for them could take time without end.
+			if table_find(&p.table, key) != nil {
+				return true
+			}
+		} else if _, has := find_own(vm, p, key); has || vm.error != .None {
+			return true
+		}
+	}
+	return false
+}
+
+@(private)
+host_find :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> (found: Found, ok: bool) {
+	class := class_for(o, key)
+	if class == nil || class.find == nil {
+		return
+	}
+	if host_hides(vm, o, key) || vm.error != .None {
+		return
+	}
+	value, flags, has, fine := class.find(vm, (^Host)(o), key)
+	if !has || !fine || vm.error != .None {
+		return
+	}
+	return {keep(vm, value), flags & PLAIN, nil}, true
+}
+
+@(private)
+host_put :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value) -> (taken: bool, ok: bool) {
+	class := class_for(o, key)
+	if class == nil || class.put == nil {
+		return false, true
+	}
+	taken = class.put(vm, (^Host)(o), key, value) or_return
+	return taken, vm.error == .None
+}
+
+@(private)
+host_remove :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> (taken, deleted: bool, ok: bool) {
+	class := class_for(o, key)
+	if class == nil || class.remove == nil {
+		return false, false, true
+	}
+	taken, deleted = class.remove(vm, (^Host)(o), key) or_return
+	return taken, deleted, vm.error == .None
+}
+
+// Its keys, or nil if it has none of its own
+@(private)
+host_keys :: proc "contextless" (vm: ^VM, o: ^Object, all: bool) -> (list: ^Array, ok: bool) {
+	class := (^Host)(o).class if o.kind == .Host else nil
+	if class == nil || class.keys == nil {
+		return nil, true
+	}
+	list = array_new(vm)
+	(list != nil) or_return
+	class.keys(vm, (^Host)(o), list, all) or_return
+	return list, vm.error == .None && burn(vm, int(list.count))
+}
+
+// Such an object cannot promise that it stays as it is.
+// https://webidl.spec.whatwg.org/#legacy-platform-object-preventextensions
+@(private)
+host_changes :: proc "contextless" (o: ^Object) -> bool {
+	return o.kind == .Host && (^Host)(o).class != nil && (^Host)(o).class.find != nil
+}
 
 // -- Classes --
 
@@ -161,6 +299,39 @@ lazy_make :: proc "contextless" (vm: ^VM, entry: ^Entry) -> bool {
 	entry.value = pointer_value(.Internal, a)
 	entry.flags -= {.Lazy, .Row}
 	return true
+}
+
+// -- Collecting --
+
+/*
+A page has one object in the script for each element that a script has seen, and a script must not notice if that goes
+and comes again. So the host keeps those with which it could: that is what `vm_would_miss` says. What it does:
+
+`VM.host_roots` is called once at the start, and marks what the host itself still needs. After that `trace` is called for
+each object that is kept, so an element can mark what belongs to its document. It should do so only for the first of them
+in each collection: `VM.collections` is another number each time. This takes no more time than there are objects.
+
+`VM.host_sweep` is called once at the end, before anything is freed. There the host forgets what is not marked.
+
+None of the three may make anything or run anything in the VM. The program ends if it does.
+*/
+Phase :: enum u8 {
+	None,
+	Marking,
+	Sweeping,
+}
+
+// Whether a script could tell if this object was replaced by a new one for the same thing: it has properties of its own or
+// another prototype, takes no new ones, or something that is weak refers to it.
+vm_would_miss :: proc "contextless" (h: ^Host, usual_proto: ^Object) -> bool {
+	return h.table.live > 0 || h.proto != usual_proto || h.flags & {.Closed, .Held_Weakly} != {}
+}
+
+@(private)
+no_collection :: #force_inline proc "contextless" (vm: ^VM) {
+	if vm.phase != .None {
+		intrinsics.trap() // a mistake of the host, and to go on would free what is in use
+	}
 }
 
 // -- Calls --

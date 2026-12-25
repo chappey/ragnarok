@@ -104,6 +104,9 @@ map_put :: proc "contextless" (vm: ^VM, o: ^Object, v, value: Value) -> bool {
 		return true
 	}
 	keep(vm, key)
+	if o.kind == .Weak_Map || o.kind == .Weak_Set {
+		header_value(key).flags += {.Held_Weakly}
+	}
 	entry := table_add(vm, content, key, value)
 	(entry != nil) or_return
 	content.order += 1

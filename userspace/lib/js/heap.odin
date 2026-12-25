@@ -115,6 +115,7 @@ block_new :: proc "contextless" (vm: ^VM, kind: Kind, bytes: int) -> ^Header {
 		abort(vm, .Out_Of_Memory)
 		return nil
 	}
+	no_collection(vm)
 	granules := u32((bytes + GRANULE - 1) / GRANULE)
 	when COLLECT_EVERY > 0 {
 		collect_turn += 1
@@ -169,6 +170,7 @@ raw_free :: proc "contextless" (vm: ^VM, raw: rawptr) {
 	if raw == nil {
 		return
 	}
+	no_collection(vm)
 	h := header_of(raw)
 	at := block_index(vm, h)
 	when COLLECT_EVERY > 0 {
@@ -341,6 +343,10 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		for cell := c.cells; cell != nil; cell = cell.next {
 			mark_block(vm, cell)
 		}
+	case .Host:
+		if class := (^Host)(h).class; class != nil && class.trace != nil {
+			class.trace(vm, (^Host)(h))
+		}
 	case .Url:
 		u := (^Url)(h)
 		mark(vm, u.href)
@@ -467,6 +473,8 @@ weak_clear :: proc "contextless" (vm: ^VM) {
 // place of a stack, so that no structure is too deep for it.
 @(private)
 collect :: proc "contextless" (vm: ^VM) {
+	no_collection(vm)
+	vm.phase = .Marking
 	for i in 0 ..< vm.top {
 		mark(vm, vm.stack[i])
 	}
@@ -502,6 +510,9 @@ collect :: proc "contextless" (vm: ^VM) {
 	for r := vm.registries; r != nil; r = r.later {
 		mark_block(vm, r)
 	}
+	if vm.host_roots != nil {
+		vm.host_roots(vm, vm.host_user_ptr)
+	}
 	for {
 		if vm.gray != 0 {
 			h := block_at(vm, vm.gray)
@@ -516,6 +527,10 @@ collect :: proc "contextless" (vm: ^VM) {
 			break
 		}
 	}
+	vm.phase = .Sweeping
+	if vm.host_sweep != nil {
+		vm.host_sweep(vm, vm.host_user_ptr)
+	}
 	weak_clear(vm)
 	// A key that nothing has any more is forgotten.
 	for i in 0 ..< vm.atom_capacity {
@@ -528,6 +543,24 @@ collect :: proc "contextless" (vm: ^VM) {
 	// would be all over it, with no room for anything large in between.
 	vm.limit = min(max(vm.used * 2 + vm.granules / 8, vm.frontier + vm.granules / 32), vm.granules)
 	vm.collections += 1
+	vm.phase = .None
+}
+
+// Keeps a value. Only for what the host does while marking: host.odin.
+vm_mark :: proc "contextless" (vm: ^VM, v: Value) {
+	if vm.phase != .Marking {
+		intrinsics.trap()
+	}
+	mark(vm, v)
+}
+
+// Whether it is kept, which is only certain once all is marked. Only while collecting
+vm_is_marked :: proc "contextless" (vm: ^VM, v: Value) -> bool {
+	if vm.phase == .None {
+		intrinsics.trap()
+	}
+	tag := tag_of(v)
+	return tag < u64(Tag.Object) || tag > u64(Tag.Internal) || is_marked(v)
 }
 
 @(private="file")

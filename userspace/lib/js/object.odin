@@ -170,6 +170,12 @@ find_own :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> (found: Foun
 		} else if key == vm.names[.Length] {
 			return {count_value(int(a.length)), {} if .Fixed_Length in a.flags else {.Writable}, nil}, true
 		}
+	case .Host:
+		if (^Host)(o).class != nil {
+			if found, ok = host_find(vm, o, key); ok || vm.error != .None {
+				return
+			}
+		}
 	case .Function:
 		if .Has_Fields not_in o.flags && (key == vm.names[.Name] || key == vm.names[.Length] || key == vm.names[.Prototype]) {
 			function_fields(vm, (^Function)(o)) or_return
@@ -409,7 +415,16 @@ set_from :: proc "contextless" (vm: ^VM, from: ^Object, this, key, value: Value,
 			return true
 		}
 	}
+	if o == from && o.kind == .Host {
+		taken := host_put(vm, o, key, value) or_return
+		if taken {
+			return true
+		}
+	}
 	found, has := find_own(vm, from, key)
+	if has && found.entry == nil && o == from && o.kind == .Host { // The host has it and did not take the new value.
+		found.flags -= {.Writable}
+	}
 	if !has {
 		(vm.error == .None) or_return
 		found, has = find_above(vm, from.proto, key)
@@ -450,6 +465,9 @@ set_from :: proc "contextless" (vm: ^VM, from: ^Object, this, key, value: Value,
 			return true
 		}
 	}
+	if o.kind == .Host && o != from {
+		return define(vm, o, key, value)
+	}
 	if o.kind == .Arguments && is_int(key) && (.Closed not_in o.flags || o != from && has) {
 		return define(vm, o, key, value)
 	}
@@ -473,8 +491,9 @@ is_array_like :: #force_inline proc "contextless" (o: ^Object) -> bool {
 @(private)
 find_above :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> (found: Found, has: bool) {
 	for o := from; o != nil; o = o.proto {
-		found = find_own(vm, o, key) or_continue
-		return found, true
+		if found, has = find_own(vm, o, key); has || vm.error != .None {
+			return
+		}
 	}
 	return
 }
@@ -506,6 +525,12 @@ https://262.ecma-international.org/11.0/#sec-validateandapplypropertydescriptor
 */
 define :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags := PLAIN) -> bool {
 	buffer: [64]u8
+	if o.kind == .Host && .Accessor not_in flags {
+		taken := host_put(vm, o, key, value) or_return
+		if taken {
+			return true
+		}
+	}
 	if o.kind == .Arguments && is_int(key) {
 		arguments_spill(vm, (^Arguments)(o)) or_return
 	}
@@ -546,7 +571,7 @@ define :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags := P
 				o.flags += {.Fixed_Length} // even if an item that cannot be deleted was in the way
 			}
 			return is_set
-		case: // a character of a String, or its length
+		case: // a character of a String or its length, or what a host has
 			return same || throw_type(vm, "Cannot redefine property: %s", key_text(key, buffer[:]))
 		}
 		return true
@@ -585,6 +610,11 @@ define_accessor :: proc "contextless" (vm: ^VM, o: ^Object, key: Value, getter, 
 
 // https://262.ecma-international.org/11.0/#sec-ordinarydelete
 delete_key :: proc "contextless" (vm: ^VM, o: ^Object, key: Value, strict: bool) -> (deleted: bool, ok: bool) {
+	taken: bool
+	taken, deleted = host_remove(vm, o, key) or_return
+	if deleted {
+		return true, true
+	}
 	found, has := find_own(vm, o, key)
 	if vm.error != .None {
 		return
@@ -592,7 +622,7 @@ delete_key :: proc "contextless" (vm: ^VM, o: ^Object, key: Value, strict: bool)
 	if !has {
 		return true, true
 	}
-	if .Configurable not_in found.flags {
+	if taken || .Configurable not_in found.flags || found.entry == nil && !is_array_like(o) {
 		buffer: [64]u8
 		return false, !strict || throw_type(vm, "Cannot delete property '%s' of object", key_text(key, buffer[:]))
 	}
@@ -605,10 +635,11 @@ delete_key :: proc "contextless" (vm: ^VM, o: ^Object, key: Value, strict: bool)
 	return true, true
 }
 
+// False, with an error in the VM, if a host cannot say.
 has_key :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> bool {
 	for o := from; o != nil; o = o.proto {
-		if _, has := find_own(vm, o, key); has {
-			return true
+		if _, has := find_own(vm, o, key); has || vm.error != .None {
+			return has
 		}
 		vm.fuel -= 1
 	}
@@ -635,6 +666,15 @@ own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false
 	}
 	mark := vm.temps_count
 	if what != .Symbols {
+		theirs := host_keys(vm, o, what == .All_Strings) or_return
+		mark = vm.temps_count
+		if theirs != nil {
+			for v in theirs.items[:theirs.count] {
+				if is_int(v) {
+					array_push(vm, list, v) or_return
+				}
+			}
+		}
 		items := 0
 		if is_array_like(o) {
 			items = int((^Array)(o).count)
@@ -658,6 +698,18 @@ own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false
 			for i in 0 ..< list.count {
 				list.items[i] = number_string(vm, list.items[i]) or_return
 				vm.temps_count = mark
+			}
+		}
+		if theirs != nil {
+			for i in 0 ..< theirs.count {
+				if v := theirs.items[i]; is_string(v) {
+					vm.temps_count = mark
+					key := to_key(vm, v) or_return // an atom, as all others
+					if is_string(key) && table_find(&o.table, key) == nil && !host_hides(vm, o, key) {
+						array_push(vm, list, key) or_return
+					}
+					(vm.error == .None) or_return
+				}
 			}
 		}
 		if what == .All_Strings && (o.kind == .Array || o.kind == .Wrapper) {

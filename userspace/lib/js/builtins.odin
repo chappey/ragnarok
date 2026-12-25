@@ -616,6 +616,9 @@ object_is :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 object_prevent_extensions :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	v := arg(args, 0)
 	if is_object(v) {
+		if host_changes(as_object(v)) {
+			return UNDEFINED, throw_type(vm, "Cannot prevent extensions of this object")
+		}
 		as_object(v).flags += {.Closed}
 	}
 	return v, true
@@ -634,6 +637,9 @@ close_object :: proc "contextless" (vm: ^VM, v: Value, frozen: bool) -> bool {
 		return true
 	}
 	o := as_object(v)
+	if host_changes(o) {
+		return throw_type(vm, "Cannot freeze or seal this object")
+	}
 	if o.kind == .Function {
 		function_fields(vm, (^Function)(o)) or_return
 	}
