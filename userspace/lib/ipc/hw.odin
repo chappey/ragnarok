@@ -470,6 +470,7 @@ disk_advice_text :: proc "contextless" (advice: Disk_Advice) -> string {
 	}
 	return ""
 }
+
 // Why a partition is never written, whatever its type is. Drivers 5.6
 Partition_Doubt :: enum u32 {
 	None,
