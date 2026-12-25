@@ -191,12 +191,13 @@ name_open :: proc "contextless" (host: string, tries: int) -> (n: ^Name, problem
 	n.used = now()
 	n.users += 1
 	for &q, family in n.questions {
+		is_left := n.users == 1 && (q.truncated || n.used >= q.due) // nobody has gone on with it, so its tries say nothing now
 		switch {
-		case q.result == .Waiting:
+		case q.result == .Waiting && !is_left:
 			q.tries_most = max(q.tries_most, tries)
 		case family == .V6 && g_v6.address == {}:
 			q = {result = .None}
-		case n.used >= q.until:
+		case q.result == .Waiting || n.used >= q.until:
 			question_begin(&q, tries)
 			n.best = nil // what was wrong with the other may be over
 		}
@@ -347,8 +348,12 @@ dns_in :: proc "contextless" (from: Address, port_from, port_to: u16, data: []u8
 	if port_from != DNS_PORT {
 		return
 	}
+	at := now()
 	for &n in g_names {
 		for &q, family in n.questions {
+			if n.users == 0 && at >= q.due { // left, and too late
+				continue
+			}
 			if q.result != .Waiting || q.truncated || q.port != port_to || from != q.asked {
 				continue
 			}
