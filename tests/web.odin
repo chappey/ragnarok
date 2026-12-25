@@ -287,10 +287,10 @@ css_survives_damage :: proc(t: ^testing.T) {
 }
 
 // Every letter is 8 pixels wide and 16 high.
-layout_read :: proc(text: string) -> ^layout.Layout {
+layout_read :: proc(text: string, sheet := "") -> ^layout.Layout {
 	allocator := context.temp_allocator
 	l := new(layout.Layout, allocator)
-	l.c = css_read(text, "p{margin:0} b{display:block}")
+	l.c = css_read(text, strings.concatenate({"p{margin:0;display:block} div,html,body{display:block} table{display:table} td{display:table-cell} ", sheet}, allocator))
 	l.d = l.c.d
 	l.measure = proc "contextless" (_: rawptr, _: ^css.Style, text: string) -> f32 {
 		return f32(8 * len(text))
@@ -325,7 +325,7 @@ layout_ends :: proc(t: ^testing.T) {
 	FLOATS :: `<i style="float:left;width:1px;height:5px"></i><i style="float:left;clear:left;width:3px;height:900px"></i>`
 	for nest in ([]Nest{
 		{FLOATS + `<div style="overflow:hidden">`, `</div>`},
-		{FLOATS + `<div style="overflow:hidden"><b><b>`, `</b></b></div>`},
+		{FLOATS + `<div style="overflow:hidden"><div><div>`, `</div></div></div>`},
 		{`<div style="display:flex;font-size:.95em"><p style="height:50em"></p>`, `</div>`},
 		{`<div style="display:grid;grid-template-columns:auto auto;font-size:.95em"><p style="height:50em"></p>`, `</div>`},
 		{`<div style="display:grid;height:100%">`, `</div>`},
@@ -355,6 +355,25 @@ layout_keeps_no_styles :: proc(t: ^testing.T) {
 		layout.page_lay(l)
 	}
 	testing.expectf(t, l.c.style_count == count && count > l.c.made_count, "%d, then %d", count, l.c.style_count)
+}
+
+// https://www.w3.org/TR/css-pseudo-4/#first-letter-pattern
+@(test)
+layout_finds_first_letters :: proc(t: ^testing.T) {
+	for c in ([][2]string{
+		{"word", "w"}, {"(w)ord", "(w)"}, {"-w-ord", "-w"}, {"\u00ABword", "\u00ABw"}, {"e\u0301t\u00E9", "e\u0301"}, {"<b>word</b>", "w"},
+		{"\"<b>w</b>ord", "\"w"}, {"<br>word", ""}, {"<img alt=x>word", ""}, {"<i style=float:left>x</i>word", "w"}, {"<p>word</p>", "w"},
+		{"<div style=display:inline-block>x</div>word", ""}, {"<p></p>word", "w"}, {"<table><td>word</table>", ""},
+	}) {
+		l := layout_read(strings.concatenate({"<!DOCTYPE html><div id=box>", c[0], "</div>"}, context.temp_allocator), "#box::first-letter{color:#123456}")
+		found := strings.builder_make(context.temp_allocator)
+		for out in l.outs[:l.out_count] {
+			if out.kind == .Text && l.c.styles[out.style].color[.Color] == 0xFF123456 {
+				strings.write_string(&found, out.text)
+			}
+		}
+		testing.expectf(t, strings.to_string(found) == c[1], "%s: %q", c[0], strings.to_string(found))
+	}
 }
 
 // https://www.w3.org/TR/CSS22/visuren.html#bfc-next-to-float

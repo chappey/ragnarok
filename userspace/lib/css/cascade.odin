@@ -114,8 +114,8 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 	count := 0
 	c.steps = 0
 	n := &d.nodes[id]
-	has_pseudo := false
-	add :: proc "contextless" (c: ^Sheets, id: Id, at: u32, matches: ^[MATCHES_MOST]Match, count: ^int, has_pseudo: ^bool) {
+	pseudos: bit_set[Pseudo]
+	add :: proc "contextless" (c: ^Sheets, id: Id, at: u32, matches: ^[MATCHES_MOST]Match, count: ^int, pseudos: ^bit_set[Pseudo]) {
 		for number := c.buckets[at]; number != 0; number = c.selectors[number].next {
 			s := &c.selectors[number]
 			if s.pseudo == .Other || !fits(c, number, id) || count^ == MATCHES_MOST {
@@ -125,7 +125,7 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 			if s.query != 0 && s.pseudo == .None && !query_fits(c, s.query, c.d.nodes[id].parent) {
 				continue
 			}
-			has_pseudo^ |= s.pseudo != .None
+			pseudos^ += {s.pseudo}
 			order := u64(s.origin) << (GROUP_BITS + 12) | u64(c.layers[s.layer].rank) << GROUP_BITS |
 				u64(min(s.specificity, 1 << 30 - 1)) << 20 | u64(number)
 			at := count^
@@ -137,12 +137,12 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 			count^ += 1
 		}
 	}
-	add(c, id, hash(.Universal, ""), &matches, &count, &has_pseudo)
+	add(c, id, hash(.Universal, ""), &matches, &count, &pseudos)
 	if n.tag != .Unknown {
-		add(c, id, hash(.Tag, html.tag_names[n.tag]), &matches, &count, &has_pseudo)
+		add(c, id, hash(.Tag, html.tag_names[n.tag]), &matches, &count, &pseudos)
 	}
 	if name, ok := html.attr(d, id, "id"); ok {
-		add(c, id, hash(.Named, name), &matches, &count, &has_pseudo)
+		add(c, id, hash(.Named, name), &matches, &count, &pseudos)
 	}
 	if list, ok := html.attr(d, id, "class"); ok {
 		seen: [32]u32 // two classes of one bucket would find its rules twice
@@ -168,7 +168,7 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 				seen[seen_count] = bucket
 				seen_count += 1
 			}
-			add(c, id, bucket, &matches, &count, &has_pseudo)
+			add(c, id, bucket, &matches, &count, &pseudos)
 		}
 	}
 	parent := d.nodes[id].parent
@@ -182,8 +182,11 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 	declarations_gather(c, id, matched, .None, made, id)
 	style_finish(c, made, above, id)
 	c.decl_count = decl_kept
-	if has_pseudo && c.styles[made].word[.Display] != .None {
-		for pseudo in ([2]Pseudo{.Before, .After}) {
+	if pseudos - {.None} != {} && c.styles[made].word[.Display] != .None {
+		for pseudo in Pseudo.Before ..= Pseudo.First_Letter {
+			if pseudo not_in pseudos {
+				continue
+			}
 			one := style_add(c, made) or_else 0
 			if one == 0 {
 				break
@@ -192,6 +195,12 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 			style_finish(c, one, made, 0)
 			c.decl_count = decl_kept
 			s := &c.styles[one]
+			if pseudo == .First_Letter { // it is in a line or floats, whatever a sheet says
+				s.word[.Display] = .Inline if s.word[.Float] == .None else .Block
+				s.word[.Position] = .Static
+				c.styles[made].letter = u8(one - made)
+				continue
+			}
 			if s.content == NONE || s.word[.Display] == .None {
 				c.style_count -= 1
 				continue
@@ -823,6 +832,46 @@ style_anonymous :: proc "contextless" (c: ^Sheets, above: u32, display: Word) ->
 		for p in Lengths.Border_Top_Width ..= Lengths.Border_Left_Width {
 			c.styles[made].length[p] = {}
 		}
+	}
+	return made
+}
+
+// The style of the ::first-letter of an element where it stands in others that are in a line, such as a link: what it
+// has from the element it has from those then. https://www.w3.org/TR/css-pseudo-4/#first-letter-tree
+style_letter :: proc "contextless" (c: ^Sheets, owner, within: u32) -> u32 {
+	letter := owner + u32(c.styles[owner].letter)
+	if within == owner {
+		return letter
+	}
+	made := style_add(c, within) or_else 0
+	if made == 0 {
+		return letter
+	}
+	from, to := &c.styles[letter], &c.styles[made]
+	above, near := &c.styles[owner], to^
+	to^ = from^
+	for p in LENGTHS_INHERITED {
+		to.length[p] = near.length[p] if from.length[p] == above.length[p] else from.length[p]
+	}
+	for p in WORDS_INHERITED {
+		to.word[p] = near.word[p] if from.word[p] == above.word[p] else from.word[p]
+	}
+	if from.color[.Color] == above.color[.Color] {
+		for p in Colors.Border_Top_Color ..= Colors.Border_Left_Color {
+			to.color[p] = near.color[.Color] if from.color[p] == from.color[.Color] else from.color[p]
+		}
+		to.color[.Color] = near.color[.Color]
+	}
+	if from.size == above.size {
+		to.size = near.size
+	}
+	if from.line == above.line && from.line_factor == above.line_factor {
+		to.line, to.line_factor = near.line, near.line_factor
+	}
+	to.weight = near.weight if from.weight == above.weight else from.weight
+	to.family = near.family if from.family == above.family else from.family
+	if from.word[.Float] == .None {
+		to.decoration += c.styles[within].decoration
 	}
 	return made
 }

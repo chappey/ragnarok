@@ -154,6 +154,7 @@ Style :: struct {
 	grow, shrink, opacity: f32,
 	order, z:    i16,
 	z_auto:      bool,
+	letter:      u8, // how much further on the style of its ::first-letter is, or 0
 	picture:     Span, // all layers of the background, for grounds_of
 	shadowed:    bool,
 	masked:      bool, // the background is only to be seen through a picture, that of Rare.mask

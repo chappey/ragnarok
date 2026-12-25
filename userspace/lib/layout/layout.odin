@@ -209,6 +209,7 @@ Layout :: struct {
 	laid, laid_most: int, // boxes and words so far, some more than once, and when that ends: see may_repeat
 	spaced:   bool, // the text so far ends in a space
 	counters: css.Counters, // at the element that is being built
+	letter:   u32, // the style of the element whose ::first-letter is in the next text, or 0
 }
 
 DEPTH_MOST :: 140 // our choice, for a stack of 256 KiB: boxes in boxes. What is deeper stands right in the last one
@@ -269,7 +270,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.boxes[0] = {}
 	l.items[0], l.frags[0] = {}, {}
 	root := box_new(l, 0, l.d.nodes[top].user, .Block, top)
-	l.counters.count = 0
+	l.counters.count, l.letter = 0, 0
 	used := l.c.used // names of counters can take some
 	css.counters_enter(l.c, &l.counters, style(l, root), top, l.d.nodes[top].parent)
 	children_build(l, root, top)

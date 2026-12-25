@@ -19,12 +19,19 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 	b := Builder{box = box}
 	d := l.d
 	s := &l.c.styles[l.boxes[box].style]
+	outer := l.letter // of a box that begins with this one
+	l.letter = 0
 	if marker_is_text(s) {
 		mark: [8]u8
 		count := css.number_write(s.word[.List_Style_Type], 0, mark[:])
 		count += copy(mark[count:], " ")
 		text_add(l, &b, top, string(mark[:count]), s, l.boxes[box].style)
 	}
+	own := u32(0)
+	if kind := l.boxes[box].kind; s.letter != 0 && (kind == .Block || kind == .Cell || kind == .Caption) {
+		own = l.boxes[box].style
+	}
+	l.letter = own if own != 0 else outer
 	if s.before != 0 {
 		generated_add(l, &b, s.before, top)
 	}
@@ -57,6 +64,9 @@ children_build :: proc "contextless" (l: ^Layout, box: u32, top: Id) {
 		generated_add(l, &b, s.after, top)
 	}
 	lines_close(l, &b)
+	if own != 0 {
+		l.letter = outer if l.letter == own else 0
+	}
 	if kind := l.boxes[box].kind; kind == .Flex || kind == .Grid {
 		order_sort(l, box)
 	}
@@ -133,6 +143,7 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 	}
 	if n.tag == .Br && n.space == .None {
 		item_add(l, b, {kind = .Break, node = id, style = n.user})
+		l.letter = 0
 		return false
 	}
 	if n.tag == .Wbr {
@@ -234,11 +245,30 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 
 @(private)
 inner_build :: proc "contextless" (l: ^Layout, made: u32, id: Id) {
+	letter, passed := letter_leave(l, made)
 	if kind := l.boxes[made].kind; kind != .Picture && kind != .Control {
 		spaced := l.spaced
 		children_build(l, made, id)
 		l.spaced = spaced
 	}
+	if !passed {
+		l.letter = letter
+	}
+}
+
+// Only a block in the flow can begin with the first letter of the one around it. What is out of the flow does not
+// count, and anything else stands before the letter, which is none then: `after` is what to go on with.
+// https://www.w3.org/TR/css-pseudo-4/#first-letter-application
+@(private)
+letter_leave :: proc "contextless" (l: ^Layout, box: u32) -> (after: u32, passed: bool) {
+	b := &l.boxes[box]
+	if b.floats || b.out {
+		after = l.letter
+	} else if b.kind == .Block && !b.line_wide {
+		return 0, true
+	}
+	l.letter = 0
+	return
 }
 
 @(private)
@@ -451,8 +481,46 @@ text_add :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id, text: string, s
 	shown := string(l.texts[start:l.text_used])
 	if !blank {
 		l.boxes[b.lines].solid = true
+		if l.letter != 0 {
+			end, is_whole := letter_end(shown)
+			if end > 0 {
+				letter_add(l, b, css.style_letter(l.c, l.letter, style_number), id, shown[:end])
+				shown = shown[end:]
+			}
+			if is_whole { // or there are only signs so far, and the letter is in the next text
+				l.letter = 0
+			}
+		}
 	}
-	item_add(l, b, {kind = .Text, node = id, style = style_number, text = shown})
+	if shown != "" {
+		item_add(l, b, {kind = .Text, node = id, style = style_number, text = shown})
+	}
+}
+
+// https://www.w3.org/TR/css-pseudo-4/#first-letter-styling
+@(private)
+letter_add :: proc "contextless" (l: ^Layout, b: ^Builder, number: u32, id: Id, text: string) {
+	kept := b.above
+	if l.c.styles[number].word[.Float] == .None {
+		item_add(l, b, {kind = .Open, style = number})
+		b.above = b.last
+		item_add(l, b, {kind = .Text, node = id, style = number, text = text})
+		item_add(l, b, {kind = .Close, style = number, above = kept})
+		b.above = kept
+		return
+	}
+	made := box_new(l, 0, number, .Block, 0)
+	if made == 0 {
+		return
+	}
+	k := &l.boxes[made]
+	k.parent, k.item, k.floats, k.line_wide = b.lines, kept, true, true
+	item_add(l, b, {kind = .Float, style = number, box = made})
+	spaced := l.spaced
+	inner := Builder{box = made}
+	item_add(l, &inner, {kind = .Text, node = id, style = number, text = text})
+	l.boxes[inner.lines].solid = true
+	l.spaced = spaced
 }
 
 // ::before and ::after. https://www.w3.org/TR/css-pseudo-4/#generated-content
@@ -499,10 +567,14 @@ generated_add :: proc "contextless" (l: ^Layout, b: ^Builder, number: u32, id: I
 		l.boxes[made].parent, l.boxes[made].line_wide = b.lines, true
 		item_add(l, b, {kind = .Out if out else .Float if s.word[.Float] != .None else .Atom, style = number, box = made})
 	}
+	letter, passed := letter_leave(l, made)
 	if shown != "" {
 		inner := Builder{box = made}
 		text_add(l, &inner, id, shown, s, number)
 		l.spaced = true
+	}
+	if !passed {
+		l.letter = letter
 	}
 }
 

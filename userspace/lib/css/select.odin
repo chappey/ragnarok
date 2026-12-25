@@ -70,6 +70,7 @@ Pseudo :: enum u8 {
 	None,
 	Before,
 	After,
+	First_Letter,
 	Other, // one that is not drawn here
 }
 
@@ -346,7 +347,7 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 			return
 		}
 		s.specificity += 1
-		s.pseudo = .Before if is_before else .After if is_after else .Other
+		s.pseudo = .Before if is_before else .After if is_after else .First_Letter if html.same(name, "first-letter") else .Other
 		return {}, true
 	}
 	if t.kind == .Ident {
