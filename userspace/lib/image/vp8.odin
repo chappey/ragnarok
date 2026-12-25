@@ -105,11 +105,20 @@ Vp8_Bits :: struct {
 	have:  int,
 	range: u32,
 	over:  int, // bytes behind the end that were asked for. They are 0
+	is_cut: bool, // the file has less of them than it says
 }
 
 @(private)
-vp8_begin :: proc "contextless" (b: ^Vp8_Bits, data: []u8) {
-	b^ = {data = data, range = 255}
+vp8_begin :: proc "contextless" (b: ^Vp8_Bits, data: []u8, is_cut := false) {
+	b^ = {data = data, range = 255, is_cut = is_cut}
+}
+
+// Whether something came from bits that are not in the file. An encoder may leave out zeroes at the end, so those count
+// only once they are used up. But if there was more, they may not be zeroes, and each bit is told from the next eight.
+@(private)
+vp8_is_over :: proc "contextless" (b: ^Vp8_Bits) -> bool {
+	left := b.have + (len(b.data) - b.at - b.over) * 8
+	return left < (8 if b.is_cut else 0)
 }
 
 @(private)
@@ -180,7 +189,7 @@ vp8_signed :: proc "contextless" (b: ^Vp8_Bits, bits: int) -> int {
 // -- The header (9) --
 
 @(private)
-vp8_open :: proc "contextless" (d: ^Vp8_Decoder, data: []u8) -> Error {
+vp8_open :: proc "contextless" (d: ^Vp8_Decoder, data: []u8, is_cut: bool) -> Error {
 	first := (int(data[0]) | int(data[1]) << 8 | int(data[2]) << 16) >> 5
 	rest := data[10:]
 	if first > len(rest) {
@@ -238,11 +247,13 @@ vp8_open :: proc "contextless" (d: ^Vp8_Decoder, data: []u8) -> Error {
 	}
 	from := rest[sizes:]
 	for i in 0 ..< d.part_count {
-		size := len(from)
+		size, part_is_cut := len(from), is_cut
 		if i < d.part_count - 1 {
-			size = min(size, u16_le(rest[i * 3:]) | int(rest[i * 3 + 2]) << 16)
+			size = u16_le(rest[i * 3:]) | int(rest[i * 3 + 2]) << 16
+			part_is_cut = size > len(from)
+			size = min(size, len(from))
 		}
-		vp8_begin(&d.parts[i], from[:size])
+		vp8_begin(&d.parts[i], from[:size], part_is_cut)
 		from = from[size:]
 	}
 
@@ -287,7 +298,7 @@ vp8_open :: proc "contextless" (d: ^Vp8_Decoder, data: []u8) -> Error {
 	}
 	d.can_skip = vp8_flag(b) // 9.11
 	d.skip_chance = u8(vp8_number(b, 8)) if d.can_skip else 0
-	return .Truncated if b.over > 8 else .None
+	return .Truncated if vp8_is_over(b) else .None
 }
 
 // -- Modes (10, 11) --
@@ -886,9 +897,16 @@ vp8_block_smooth :: proc "contextless" ($SIZE: int, p: ^Vp8_Plane, x, y, large, 
 
 // -- All together --
 
+/*
+What a missing row of blocks would still have changed above it: the filter reaches three samples over an edge (15.3),
+which for the colors are six rows of the picture, and one more has its color from both sides (vp8_colors).
+*/
 @(private)
-vp8_decode :: proc "contextless" (d: ^Vp8_Decoder, p: ^Picture, data, work: []u8, check: Check, user_ptr: rawptr) -> Error {
-	vp8_open(d, data) or_return
+VP8_REACH :: 7
+
+@(private)
+vp8_decode :: proc "contextless" (d: ^Vp8_Decoder, p: ^Picture, data: []u8, is_cut: bool, work: []u8, check: Check, user_ptr: rawptr) -> Error {
+	vp8_open(d, data, is_cut) or_return
 	d.across, d.down = (p.width + 15) / 16, (p.height + 15) / 16
 	if len(work) < vp8_bytes(p.width, p.height) {
 		return .Too_Large
@@ -944,13 +962,13 @@ vp8_decode :: proc "contextless" (d: ^Vp8_Decoder, p: ^Picture, data, work: []u8
 			level := d.levels[m.segment] + (d.small_more if m.y == .Small else 0)
 			d.filters[y * d.across + x] = {u8(clamp(level, 0, 63)), any || m.y == .Small}
 		}
-		if part.over > 8 || d.head.over > 8 {
+		if vp8_is_over(part) || vp8_is_over(&d.head) {
 			rows = y
 			break
 		}
 	}
 	vp8_smooth(d, rows, check, user_ptr)
-	p.rows = min(rows * 16, p.height)
+	p.rows = p.height if rows == d.down else max(rows * 16 - VP8_REACH, 0)
 	vp8_colors(d, p)
 	return .None if rows == d.down else .Truncated
 }

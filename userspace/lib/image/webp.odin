@@ -33,6 +33,7 @@ WEBP_GROUPS     :: 4 << 20 // our choice: bytes for the prefix codes of one pict
 Webp_Parts :: struct {
 	picture, alpha: []u8, // chunks without their heads
 	is_lossless:    bool,
+	is_cut:         bool, // `picture` has less than the file says
 }
 
 is_webp :: proc "contextless" (data: []u8) -> bool {
@@ -55,7 +56,7 @@ webp_parts :: proc "contextless" (data: []u8) -> (parts: Webp_Parts, error: Erro
 		case "ALPH":
 			parts.alpha = body
 		case "VP8 ":
-			parts.picture = body
+			parts.picture, parts.is_cut = body, len(body) < size
 			return
 		case "VP8L":
 			parts.picture, parts.alpha, parts.is_lossless = body, nil, true
@@ -122,7 +123,7 @@ webp_decode :: proc "contextless" (d: ^Webp_Decoder, p: ^Picture, data, work: []
 		p.rows = p.height
 		return .None
 	}
-	error := vp8_decode(&d.vp8, p, parts.picture, work, check, user_ptr)
+	error := vp8_decode(&d.vp8, p, parts.picture, parts.is_cut, work, check, user_ptr)
 	if len(parts.alpha) == 0 || p.rows == 0 {
 		if p.alpha != nil {
 			for i in 0 ..< size {

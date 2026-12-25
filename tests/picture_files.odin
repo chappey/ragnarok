@@ -8,7 +8,8 @@ import "lib:image"
 /*
 Files of each kind that lib:image reads, made here from pixels that are known, then cut at every length and damaged.
 What it says about real files was compared with other decoders elsewhere, as core:image cannot be in one program with a
-package of the same name. Only the JPEG files come from there: core:image/jpeg wrote them from picture_color.
+package of the same name. Only the JPEG and lossy WebP files come from elsewhere, though the pictures are ours:
+core:image/jpeg and libwebp wrote them from picture_color.
 */
 
 @(private = "file")
@@ -678,6 +679,31 @@ ico_reads_every_kind :: proc(t: ^testing.T) {
 				return
 			}
 		}
+	}
+}
+
+// -- WebP with loss. RFC 6386 --
+
+@(test)
+webp_reads_with_loss :: proc(t: ^testing.T) {
+	d := new(Decoders)
+	defer free(d)
+	dice: Dice
+	want := picture_make(JPEG_WIDTH, JPEG_HEIGHT)
+	// 7.3: this one leaves out the zeroes at its end, as some encoders do
+	pixels_check(t, d, #load("pictures/lossy.webp"), JPEG_WIDTH, JPEG_HEIGHT, want, 9)
+	for &w, i in want {
+		if x, y := i % JPEG_WIDTH, i / JPEG_WIDTH; x >= 20 && y >= 20 {
+			w.a = 128
+		}
+	}
+	clear_file: []u8 = #load("pictures/lossy_alpha.webp")
+	pixels_check(t, d, clear_file, JPEG_WIDTH, JPEG_HEIGHT, want, 9)
+	// The last has six rows of blocks at a low quality, so the filter changes much
+	for file in ([][]u8{#load("pictures/lossy.webp"), clear_file, #load("pictures/lossy_rough.webp")}) {
+		cuts_check(t, d, file, 4)
+		damage_check(t, d, &dice, file)
+		free_all(context.temp_allocator)
 	}
 }
 
