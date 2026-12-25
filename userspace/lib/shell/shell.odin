@@ -864,6 +864,10 @@ chain :: proc "contextless" (m: ^Machine) -> bool {
 		}
 		m.at += 2
 		goes_on(m) or_return
+		if run && m.host.stopped(m.host.user_ptr) { // what was before it may have ended early, with nothing wrong
+			m.over = true
+			return false
+		}
 		m.run = run && (m.status == 0) == both
 		pipeline(m) or_return
 	}
