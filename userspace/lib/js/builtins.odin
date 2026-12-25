@@ -224,7 +224,6 @@ nothing :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 }
 
 // An error that a script can catch, taken out of the VM. False if it is of the other sort, or there is none.
-@(private)
 exception_take :: proc "contextless" (vm: ^VM) -> (v: Value, ok: bool) {
 	if vm.error != .Thrown {
 		return

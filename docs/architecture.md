@@ -165,7 +165,8 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:dom` | What scripts see of a page: nodes, events, timers and the window, between `lib:js` and `lib:page` | DOM, HTML, and DOM Parsing Standards |
 | `lib:cite` | Sections of these documents, and what cites them | |
 | `lib:cookie` | Cookie storage and matching | RFC 6265, draft-ietf-httpbis-rfc6265bis-22 |
-| `lib:csp` | Which scripts the policy of a page allows | CSP Level 3 |
+| `lib:csp` | Which scripts the policy of a page allows, and whom they may ask | CSP Level 3 |
+| `lib:cors` | What a page may send to other servers, and see of their answers | Fetch Standard |
 | `lib:wrap` | What a server sent as a page for `browse`, and whether that may have scripts | |
 | `lib:feed` | Converts RSS and Atom feeds to a page | RSS 2.0, Atom (RFC 4287) |
 | `lib:wasm` | WebAssembly validator and interpreter | WebAssembly Core 2.0 |

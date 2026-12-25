@@ -53,6 +53,7 @@ Resource :: struct {
 	outside:     bool, // a page that did not, or its script, has asked for this one, so it must not come from there
 	mode:        Mode,
 	by:          Key, // the page that asked, if it has a mode
+	call:        u16, // what a script of the page has asked for, see calls.odin, or 0
 	strayed:     bool, // another server than the first was on the way
 	exact:       bool, // its server wants it to be nothing else than its type
 	policy:      u16, // the block with its Content-Security-Policy, or 0
@@ -202,7 +203,7 @@ resource_find :: proc "contextless" (address: string, mode := Mode.Plain) -> (k:
 	at_home := is_near()
 	for i in 1 ..< RESOURCES_MOST {
 		r := &g_resources[i]
-		if r.state == .Free || r.stale || r.post || r.serial < k.serial || address_text(&r.asked) != plain && address_text(&r.url) != plain {
+		if r.state == .Free || r.stale || r.post || r.call != 0 || r.serial < k.serial || address_text(&r.asked) != plain && address_text(&r.url) != plain {
 			continue
 		}
 		if r.near && !at_home || r.state == .Failed && r.outside && (at_home || !r.part) { // who asks now may be allowed to have it

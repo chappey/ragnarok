@@ -173,6 +173,9 @@ scripts_start :: proc "contextless" () {
 		store = store_of_page,
 		cookies = cookies_of_page,
 		cookie_set = cookie_of_page,
+		ask = call_begin,
+		ask_stop = call_stop,
+		sends = control_sends,
 		complain = proc "contextless" (_: rawptr, text: string) {
 			wrong_add(text)
 		},
@@ -192,7 +195,6 @@ scripts_start :: proc "contextless" () {
 	}
 }
 
-@(private = "file")
 wrong_add :: proc "contextless" (text: string) {
 	g_script_wrongs += 1
 	line, _ := fmt.line_at(text[:min(len(text), 200)], 0)
@@ -218,6 +220,7 @@ scripts_close :: proc "contextless" () {
 		g_script_memory = {len(s.heap), js.vm_used(&s.dom.vm) if s.heap != nil else 0, size_of(dom.Dom)}
 		ipc.memory_free(([^]u8)(s.dom), size_of(dom.Dom))
 	}
+	calls_drop()
 	kept_close()
 	if s.heap != nil {
 		ipc.memory_free(raw_data(s.heap), len(s.heap))
@@ -372,6 +375,9 @@ scripts_due :: proc "contextless" (now: u64) -> (due: u64) {
 	if s.look_due && !g_fresh {
 		due = max(s.look_us, 1)
 	}
+	if at := calls_due(); at != 0 {
+		due = min(due, at) if due != 0 else at
+	}
 	if at, has := dom.timer_due(s.dom, frames = g_sight_ok); has {
 		at_us := s.began_us + u64(max(at, 0) * 1000)
 		if !g_sight_ok && at_us > s.round_us {
@@ -392,7 +398,7 @@ work_one :: proc "contextless" (now: u64) -> bool {
 	s := &g_scripts
 	d := s.dom
 	run_begin()
-	if told_send() {
+	if told_send() || calls_tell(d, now) {
 		return true
 	}
 	if d.pictures_due {
@@ -614,7 +620,6 @@ policy_take :: proc "contextless" (r: ^Resource, head: string) {
 	}
 }
 
-@(private = "file")
 policy_allows :: proc "contextless" (ask: csp.Ask, node: html.Ref) -> bool {
 	e := entry()
 	r := resource_of(e.key) if e != nil else nil

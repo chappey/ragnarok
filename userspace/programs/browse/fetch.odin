@@ -3,6 +3,7 @@ package browse
 import "base:intrinsics"
 import "lib:app"
 import "lib:cookie"
+import "lib:cors"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:url"
@@ -46,9 +47,7 @@ g_post_type: [128]u8 // of that. https://www.rfc-editor.org/rfc/rfc9110.html#sec
 g_post_type_count: int
 @(private = "file")
 g_post_own: []u8 // for forms without files
-@(private = "file")
 g_fields: [ipc.NET_HEAD_BYTES_MOST]u8
-@(private = "file")
 g_field_count: int
 g_jar: ^cookie.Jar
 
@@ -148,7 +147,7 @@ fetch_step :: proc "contextless" (now: u64) -> (news: bool) {
 			c.since_us = now
 			news |= answer_take(&c)
 		}
-		if c.busy && !c.leaving && now > c.since_us + WAIT_US {
+		if c.busy && !c.leaving && now > c.since_us + (CALL_WAIT_US if g_resources[c.key.index].call != 0 else WAIT_US) {
 			failed(&c, "The server does not answer")
 			news = true
 		}
@@ -164,7 +163,7 @@ fetch_step :: proc "contextless" (now: u64) -> (news: bool) {
 		r := &g_resources[next]
 		r.state = .Asking
 		c.key, c.busy, c.moves, c.sent, c.saves, c.strayed, c.tainted = {next, r.serial}, true, 0, 0, false, false, false
-		c.method = .Post if r.post else .Get
+		c.method = call_of(r).method if r.call != 0 else .Post if r.post else .Get
 		c.since_us = now
 		address_set(&c.address, address_text(&r.url))
 		ask(&c)
@@ -213,7 +212,6 @@ resource_stop :: proc "contextless" (index: int) {
 	resource_drop(index)
 }
 
-@(private = "file")
 failed :: proc "contextless" (c: ^Connection, why: string) {
 	if c.saves {
 		save_end(why)
@@ -226,7 +224,6 @@ failed :: proc "contextless" (c: ^Connection, why: string) {
 	connection_leave(c)
 }
 
-@(private = "file")
 field_add :: proc "contextless" (parts: ..string) {
 	count := 0
 	for part in parts {
@@ -241,7 +238,6 @@ field_add :: proc "contextless" (parts: ..string) {
 	g_field_count += copy(g_fields[g_field_count:], "\r\n")
 }
 
-@(private = "file")
 ask :: proc "contextless" (c: ^Connection) {
 	r := resource_of(c.key)
 	address := address_text(&c.address)
@@ -249,6 +245,10 @@ ask :: proc "contextless" (c: ^Connection) {
 	c.from, ok = url.parse(address)
 	if !ok {
 		failed(c, "Invalid URL")
+		return
+	}
+	if r.call != 0 {
+		call_ask(c, r, call_of(r))
 		return
 	}
 	page, _ := url.parse(page_address())
@@ -326,26 +326,8 @@ is_near :: proc "contextless" () -> bool {
 }
 
 // https://fetch.spec.whatwg.org/#byte-serializing-a-request-origin
-@(private = "file")
 origin_of :: proc "contextless" (c: ^Connection, page: url.Url, into: []u8) -> string {
 	return "null" if c.tainted else fmt.bprintf(into, "%s%s", "https://" if page.secure else "http://", page.authority)
-}
-
-// Whether another server lets the page have what it sent. https://fetch.spec.whatwg.org/#concept-cors-check
-@(private = "file")
-is_shared :: proc "contextless" (c: ^Connection, mode: Mode, page: url.Url, head: string) -> bool {
-	at := 0
-	whose, _ := ipc.http_field(head, "Access-Control-Allow-Origin", &at)
-	if whose == "*" && mode != .Credentials {
-		return true
-	}
-	origin: [url.BYTES_MOST]u8
-	if whose != origin_of(c, page, origin[:]) {
-		return false
-	}
-	at = 0
-	with, _ := ipc.http_field(head, "Access-Control-Allow-Credentials", &at)
-	return mode != .Credentials || with == "true"
 }
 
 @(private = "file")
@@ -380,7 +362,8 @@ answer_take :: proc "contextless" (c: ^Connection) -> (news: bool) {
 			return true
 		}
 	case .Want:
-		count := copy(c.net.channel.data[:], g_post[c.sent:g_post_count]) if g_post_key == c.key else 0
+		body := call_of(r).body if r.call != 0 else g_post[:g_post_count] if g_post_key == c.key else nil
+		count := copy(c.net.channel.data[:], body[min(c.sent, len(body)):])
 		c.net.channel.data_count = u32(count)
 		c.sent += count
 	case .End:
@@ -413,9 +396,13 @@ answer_take :: proc "contextless" (c: ^Connection) -> (news: bool) {
 // True if this connection does something else now.
 @(private = "file")
 head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, status: u32) -> bool {
+	if r.call != 0 {
+		return call_head_take(c, r, call_of(r), head, status)
+	}
 	page, _ := url.parse(page_address())
 	shares := r.mode != .Plain && (c.tainted || !url.same_origin(page, c.from))
-	if shares && !is_shared(c, r.mode, page, head) {
+	origin: [url.BYTES_MOST]u8
+	if shares && !cors.allows(head, origin_of(c, page, origin[:]), r.mode == .Credentials) {
 		failed(c, "Its server does not let this page have it")
 		return true
 	}

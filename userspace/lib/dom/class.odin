@@ -17,8 +17,9 @@ Interface :: enum u8 {
 	Row, Section, Template, Textarea, Time, Title, Track, Ul, Unknown, Video,
 	Node_List, Html_Collection, Dom_Token_List, Dom_String_Map, Named_Node_Map, Dom_Exception, Dom_Implementation, Dom_Parser, Tree_Walker, Node_Filter,
 	Style_Declaration, Css, Image_Maker, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, History, Navigator, Performance, Storage, Mutation_Observer, Mutation_Record,
+	Headers, Request, Response, Form_Data, Xhr_Target, Xhr, Xhr_Upload,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
-	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Submit_Event,
+	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Progress_Event, Submit_Event,
 }
 
 @(private)
@@ -65,11 +66,13 @@ KINDS := [Interface]Kind {
 	.Abort_Controller = {"AbortController", .None}, .Abort_Signal = {"AbortSignal", .Event_Target}, .Media_Query_List = {"MediaQueryList", .Event_Target},
 	.Window = {"Window", .Event_Target}, .Location = {"Location", .None}, .History = {"History", .None}, .Navigator = {"Navigator", .None}, .Performance = {"Performance", .None},
 	.Storage = {"Storage", .None}, .Mutation_Observer = {"MutationObserver", .None}, .Mutation_Record = {"MutationRecord", .None},
+	.Headers = {"Headers", .None}, .Request = {"Request", .None}, .Response = {"Response", .None}, .Form_Data = {"FormData", .None},
+	.Xhr_Target = {"XMLHttpRequestEventTarget", .Event_Target}, .Xhr = {"XMLHttpRequest", .Xhr_Target}, .Xhr_Upload = {"XMLHttpRequestUpload", .Xhr_Target},
 	.Event = {"Event", .None}, .Custom_Event = {"CustomEvent", .Event}, .Ui_Event = {"UIEvent", .Event}, .Mouse_Event = {"MouseEvent", .Ui_Event},
 	.Wheel_Event = {"WheelEvent", .Mouse_Event}, .Pointer_Event = {"PointerEvent", .Mouse_Event}, .Keyboard_Event = {"KeyboardEvent", .Ui_Event},
 	.Focus_Event = {"FocusEvent", .Ui_Event}, .Input_Event = {"InputEvent", .Ui_Event}, .Composition_Event = {"CompositionEvent", .Ui_Event},
 	.Error_Event = {"ErrorEvent", .Event}, .Rejection_Event = {"PromiseRejectionEvent", .Event}, .Message_Event = {"MessageEvent", .Event},
-	.Hash_Event = {"HashChangeEvent", .Event}, .Pop_Event = {"PopStateEvent", .Event}, .Submit_Event = {"SubmitEvent", .Event},
+	.Hash_Event = {"HashChangeEvent", .Event}, .Pop_Event = {"PopStateEvent", .Event}, .Progress_Event = {"ProgressEvent", .Event}, .Submit_Event = {"SubmitEvent", .Event},
 }
 
 // What stands for a node
@@ -198,6 +201,17 @@ row_add :: proc "contextless" (row: js.Accessor_Row) {
 }
 
 @(private)
+handlers_add :: proc "contextless" (names: ..string) {
+	for name in names {
+		for one, i in HANDLERS {
+			if one == name {
+				row_add({name, handler_read, handler_write, i32(i)})
+			}
+		}
+	}
+}
+
+@(private)
 rows_fill :: proc "contextless" (which: Interface, own: []js.Accessor_Row) {
 	from := row_count
 	for row in own {
@@ -216,11 +230,12 @@ rows_fill :: proc "contextless" (which: Interface, own: []js.Accessor_Row) {
 	}
 	#partial switch which {
 	case .Html_Element, .Svg_Element, .Document, .Window:
-		for name, i in HANDLERS[:len(HANDLERS) if which == .Window else len(HANDLERS) - HANDLERS_OF_WINDOW] {
+		for name, i in HANDLERS[:HANDLERS_USUAL + (HANDLERS_OF_WINDOW if which == .Window else 0)] {
 			row_add({name, handler_read, handler_write, i32(i)})
 		}
-	case .Abort_Signal:
-		row_add({"onabort", handler_read, handler_write, 0})
+	case .Abort_Signal: handlers_add("onabort")
+	case .Xhr_Target:   handlers_add("onabort", "onerror", "onload", "onloadend", "onloadstart", "onprogress", "ontimeout")
+	case .Xhr:          handlers_add("onreadystatechange")
 	}
 	classes[which].accessors = rows[from:row_count]
 }
@@ -295,6 +310,12 @@ classes_fill :: proc "contextless" () {
 	of(.Storage, STORAGE_METHODS[:], STORAGE_ROWS[:])
 	of(.Mutation_Observer, OBSERVER_METHODS[:], {})
 	of(.Mutation_Record, {}, RECORD_ROWS[:])
+	of(.Headers, HEADERS_METHODS[:], {})
+	of(.Request, REQUEST_METHODS[:], REQUEST_ROWS[:])
+	of(.Response, RESPONSE_METHODS[:], RESPONSE_ROWS[:])
+	of(.Form_Data, FORM_DATA_METHODS[:], {})
+	of(.Xhr_Target, {}, {})
+	of(.Xhr, XHR_METHODS[:], XHR_ROWS[:])
 	of(.Event, EVENT_METHODS[:], EVENT_ROWS[:])
 	for which in Interface.Custom_Event ..= Interface.Submit_Event {
 		methods := EVENT_MORE_METHODS[:]
@@ -311,6 +332,11 @@ classes_fill :: proc "contextless" () {
 		maker(which, event_construct, 1)
 	}
 	maker(.Mutation_Observer, observer_construct, 1)
+	maker(.Headers, headers_construct)
+	maker(.Request, request_construct, 1)
+	maker(.Response, response_construct)
+	maker(.Form_Data, form_construct)
+	maker(.Xhr, xhr_construct)
 	maker(.Event_Target, target_construct)
 	maker(.Document, document_construct)
 	maker(.Text, text_construct)
@@ -321,6 +347,10 @@ classes_fill :: proc "contextless" () {
 	maker(.Dom_Parser, parser_construct)
 	maker(.Abort_Controller, controller_construct)
 	classes[.Abort_Signal].statics = SIGNAL_STATICS[:]
+	classes[.Response].statics = RESPONSE_STATICS[:]
+	classes[.Xhr].constants = XHR_CONSTANTS[:]
+	classes[.Headers].iterates = "entries"
+	classes[.Form_Data].iterates = "entries"
 	classes[.Dom_Exception].above = .Error
 	classes[.Node].constants = NODE_CONSTANTS[:]
 	classes[.Event].constants = EVENT_CONSTANTS[:]
@@ -564,7 +594,7 @@ MEDIA_ROWS := [?]js.Accessor_Row{{"matches", media_get, nil, 1}, {"media", media
 
 @(private)
 WINDOW_METHODS := [?]js.Method {
-	{"clearInterval", window_clear_timer, 0}, {"clearTimeout", window_clear_timer, 0}, {"matchMedia", window_match_media, 1},
+	{"clearInterval", window_clear_timer, 0}, {"clearTimeout", window_clear_timer, 0}, {"fetch", window_fetch, 1}, {"matchMedia", window_match_media, 1},
 	{"queueMicrotask", window_queue_microtask, 1}, {"reportError", window_report, 1}, {"setInterval", window_set_interval, 1},
 	{"setTimeout", window_set_timeout, 1}, {"requestAnimationFrame", window_request_frame, 1}, {"cancelAnimationFrame", window_clear_timer, 1},
 }
@@ -587,6 +617,50 @@ WINDOW_ROWS := [?]js.Accessor_Row {
 }
 @(private)
 OBSERVER_METHODS := [?]js.Method{{"disconnect", observer_disconnect, 0}, {"observe", observer_observe, 1}, {"takeRecords", observer_take, 0}}
+@(private)
+HEADERS_METHODS := [?]js.Method {
+	{"append", headers_append, 2}, {"delete", headers_delete, 1}, {"entries", headers_entries, 0}, {"forEach", headers_each, 1}, {"get", headers_get, 1},
+	{"has", headers_has, 1}, {"keys", headers_keys, 0}, {"set", headers_set, 2}, {"values", headers_values, 0},
+}
+@(private)
+FORM_DATA_METHODS := [?]js.Method {
+	{"append", form_append, 2}, {"delete", form_delete, 1}, {"entries", form_entries, 0}, {"forEach", form_each, 1}, {"get", form_get, 1},
+	{"getAll", form_get_all, 1}, {"has", form_has, 1}, {"keys", form_keys, 0}, {"set", form_set, 2}, {"values", form_values, 0},
+}
+@(private)
+REQUEST_METHODS := [?]js.Method {
+	{"arrayBuffer", body_buffer, 0}, {"bytes", body_view, 0}, {"clone", request_clone, 0}, {"json", body_json, 0}, {"text", body_text, 0},
+}
+@(private)
+REQUEST_ROWS := [?]js.Accessor_Row {
+	{"bodyUsed", request_get, nil, B_USED}, {"headers", request_get, nil, B_HEADERS}, {"url", request_get, nil, R_URL}, {"method", request_get, nil, R_METHOD},
+	{"mode", request_get, nil, R_MODE}, {"credentials", request_get, nil, R_CREDENTIALS}, {"redirect", request_get, nil, R_REDIRECT},
+	{"cache", request_get, nil, R_CACHE}, {"signal", request_get, nil, R_SIGNAL},
+}
+@(private)
+RESPONSE_METHODS := [?]js.Method {
+	{"arrayBuffer", body_buffer, 0}, {"bytes", body_view, 0}, {"clone", response_clone, 0}, {"json", body_json, 0}, {"text", body_text, 0},
+}
+@(private)
+RESPONSE_STATICS := [?]js.Method{{"error", response_error, 0}, {"json", response_json, 1}}
+@(private)
+RESPONSE_ROWS := [?]js.Accessor_Row {
+	{"bodyUsed", response_get, nil, B_USED}, {"headers", response_get, nil, B_HEADERS}, {"ok", response_get, nil, -1}, {"redirected", response_get, nil, S_MOVED},
+	{"status", response_get, nil, S_STATUS}, {"statusText", response_get, nil, S_TEXT}, {"type", response_get, nil, S_TYPE}, {"url", response_get, nil, S_URL},
+}
+@(private)
+XHR_METHODS := [?]js.Method {
+	{"abort", xhr_abort, 0}, {"getAllResponseHeaders", xhr_get_headers, 0}, {"getResponseHeader", xhr_get_header, 1}, {"open", xhr_open, 2},
+	{"overrideMimeType", xhr_mime, 1}, {"send", xhr_send, 0}, {"setRequestHeader", xhr_set_header, 2},
+}
+@(private)
+XHR_ROWS := [?]js.Accessor_Row {
+	{"readyState", xhr_get, nil, X_STATE}, {"response", xhr_get_response, nil, 0}, {"responseText", xhr_get_text, nil, 0},
+	{"responseType", xhr_get, xhr_set, X_TYPE}, {"responseURL", xhr_get, nil, X_FINAL}, {"responseXML", xhr_get_xml, nil, 0}, {"status", xhr_get, nil, X_STATUS},
+	{"statusText", xhr_get_words, nil, 0}, {"timeout", xhr_get, xhr_set, X_TIMEOUT}, {"upload", xhr_get, nil, X_UPLOAD}, {"withCredentials", xhr_get, xhr_set, X_WITH},
+}
+@(private)
+XHR_CONSTANTS := [?]js.Constant{{"UNSENT", 0}, {"OPENED", 1}, {"HEADERS_RECEIVED", 2}, {"LOADING", 3}, {"DONE", 4}}
 @(private)
 HISTORY_METHODS := [?]js.Method{{"back", history_back, 0}, {"forward", history_forward, 0}, {"go", history_go, 0}, {"pushState", history_push, 2}, {"replaceState", history_replace, 2}}
 @(private)

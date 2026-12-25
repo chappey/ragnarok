@@ -68,6 +68,7 @@ FIELDS := [?]Field {
 	{.Message_Event, "data", .Any}, {.Message_Event, "origin", .Text}, {.Message_Event, "lastEventId", .Text}, {.Message_Event, "source", .Any},
 	{.Hash_Event, "oldURL", .Text}, {.Hash_Event, "newURL", .Text},
 	{.Pop_Event, "state", .Any},
+	{.Progress_Event, "lengthComputable", .Flag}, {.Progress_Event, "loaded", .Number}, {.Progress_Event, "total", .Number},
 	{.Submit_Event, "submitter", .Any},
 }
 
@@ -377,7 +378,7 @@ target_in :: proc "contextless" (d: ^Dom, v: Value) -> ^js.Host {
 		return nil
 	}
 	#partial switch what_of(h) {
-	case .Node, .Target, .Signal, .Names, .Media:
+	case .Node, .Target, .Signal, .Names, .Media, .Xhr:
 		js.keep(&d.vm, v)
 		return h
 	}
@@ -858,10 +859,14 @@ HANDLERS := [?]string {
 	// Only of the window, from here on
 	"onafterprint", "onbeforeprint", "onbeforeunload", "onhashchange", "onlanguagechange", "onmessage", "onmessageerror", "onoffline", "ononline",
 	"onpagehide", "onpageshow", "onpopstate", "onrejectionhandled", "onstorage", "onunhandledrejection", "onunload",
+	// Only of an XMLHttpRequest
+	"onloadend", "onloadstart", "onreadystatechange", "ontimeout",
 }
 
 @(private)
 HANDLERS_OF_WINDOW :: 16
+@(private)
+HANDLERS_USUAL :: len(HANDLERS) - HANDLERS_OF_WINDOW - 4
 
 @(private)
 handler_target :: proc "contextless" (vm: ^VM, this: Value) -> (d: ^Dom, h: ^js.Host, type: Value, ok: bool) {
@@ -1039,6 +1044,7 @@ controller_abort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 		}
 		js.burn(vm, i & 1) or_return
 	}
+	asks_abort(d, signal, reason) or_return
 	type := text_value(vm, "abort") or_return
 	e := event_make(d, .Event, type, {.Ready, .Trusted}) or_return
 	_ = dispatch(d, signal, e) or_return

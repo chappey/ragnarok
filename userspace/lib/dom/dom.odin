@@ -68,6 +68,11 @@ What :: enum u32 {
 	Storage,
 	Observer, // of changes to the tree
 	Mutation, // one such change
+	Headers,
+	Request,
+	Response,
+	Form, // a FormData
+	Xhr, // an XMLHttpRequest
 	Plain, // an object with nothing in it
 }
 
@@ -124,6 +129,10 @@ Hooks :: struct {
 	move:      proc "contextless" (user_ptr: rawptr, address: string, push: bool) -> (place: u32),
 	walk:      proc "contextless" (user_ptr: rawptr, by: int), // by so many pages, when the script is over. 0 is this one again
 	places:    proc "contextless" (user_ptr: rawptr) -> int, // how many there are to go to, with this one
+	// Asks a server for a script, and `answered` is called later. False if it may not, or nothing more can be asked now.
+	ask:       proc "contextless" (user_ptr: rawptr, call: ^Call) -> bool,
+	ask_stop:  proc "contextless" (user_ptr: rawptr, serial: u32), // nobody waits for that any more
+	sends:     html.Value, // what a control of a form sends as the user has left it, for FormData
 	// Something that nobody caught, for the console
 	complain:  proc "contextless" (user_ptr: rawptr, text: string),
 }
@@ -185,6 +194,9 @@ Dom :: struct {
 	observer_serial: u32,
 	observers_due, observers_run: Value, // an array of those that have something, or UNDEFINED, and the native that tells them
 
+	asks:      [ASKS_MOST]Asked,
+	ask_serial: u32,
+
 	place:     u32, // where the page is, as Hooks.move said, or 0 at first
 	states:    [STATES_MOST]State,
 	state_next: int,
@@ -211,6 +223,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	intrinsics.mem_zero(&d.kin, size_of(d.kin))
 	intrinsics.mem_zero(&d.timers, size_of(d.timers))
 	pictures_open(d)
+	asks_open(d)
 	classes_fill()
 	js.vm_init(&d.vm, memory, seed) or_return
 	vm := &d.vm
@@ -514,6 +527,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 			js.vm_mark(vm, s.value)
 		}
 	}
+	asks_mark(d)
 	js.vm_mark(vm, d.event)
 	js.vm_mark(vm, d.script)
 	js.vm_mark(vm, d.runner)
@@ -684,6 +698,8 @@ Error :: enum u8 {
 	No_Modification_Allowed,
 	Security,
 	Quota_Exceeded,
+	Network,
+	Timeout,
 }
 
 @(private, rodata)
@@ -701,6 +717,8 @@ ERROR_NAMES := [Error]string {
 	.No_Modification_Allowed = "NoModificationAllowedError",
 	.Security = "SecurityError",
 	.Quota_Exceeded = "QuotaExceededError",
+	.Network = "NetworkError",
+	.Timeout = "TimeoutError",
 }
 
 @(private)

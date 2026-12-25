@@ -19,13 +19,14 @@ Kind :: enum u8 {
 	Link, // `javascript:`
 	Address, // of a <script src>
 	Eval, // text that a script has made itself, whatever it is: `eval` and `new Function`
+	Connect, // the address that a script asks for something, as with `fetch`
 }
 
 Ask :: struct {
 	kind:      Kind,
 	page:      string, // the address that the policy came from
 	text:      string, // what would run, for all but Address
-	address:   string, // only for that, whole
+	address:   string, // only for that and for Connect, whole
 	nonce:     string, // of the element, or ""
 	by_parser: bool, // the element stands in the page as it was sent, and no script has put it there
 	moved:     bool, // the server of the script has sent us on to `address`
@@ -98,6 +99,9 @@ is_intact :: proc "contextless" (integrity: string, data: []u8) -> bool {
 @(private)
 allows_one :: proc "contextless" (policy: string, ask: Ask, in_page: bool) -> bool {
 	names := [3]string{"script-src-attr" if ask.kind == .Handler else "script-src-elem", "script-src", "default-src"}
+	if ask.kind == .Connect { // https://www.w3.org/TR/CSP3/#directive-connect-src
+		names = {"connect-src", "default-src", "default-src"}
+	}
 	list, has := "", false
 	best := len(names)
 	rest := policy
@@ -123,6 +127,7 @@ allows_one :: proc "contextless" (policy: string, ask: Ask, in_page: bool) -> bo
 	#partial switch ask.kind {
 	case .Address: return allows_address(list, ask)
 	case .Eval:    return has_word(list, "'unsafe-eval'")
+	case .Connect: return is_listed(list, ask)
 	}
 	return allows_text(list, ask)
 }
@@ -171,6 +176,11 @@ allows_address :: proc "contextless" (list: string, ask: Ask) -> bool {
 	if has_word(list, "'strict-dynamic'") {
 		return !ask.by_parser
 	}
+	return is_listed(list, ask)
+}
+
+@(private)
+is_listed :: proc "contextless" (list: string, ask: Ask) -> bool {
 	rest := list
 	for word := word_next(&rest); word != ""; word = word_next(&rest) {
 		if fits(word, ask) {

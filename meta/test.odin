@@ -155,7 +155,7 @@ Machine :: struct {
 	began:   time.Tick,
 	seen:    Seen, // whether it did something lately
 	name:    string, // of the scenario, for the files that say why it failed
-	home:    int, // the port of the web server for it, or 0
+	home:    [2]int, // the ports of the web server for it, or 0
 }
 
 // Builds the system, and has a machine go through each scenario. Nothing that they write stays.

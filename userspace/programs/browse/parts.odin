@@ -257,6 +257,9 @@ part_ask :: proc "contextless" (address: string, type: Type, mode := Mode.Plain)
 
 part_arrived :: proc "contextless" (k: Key) {
 	r := resource_of(k)
+	if r.call != 0 {
+		return // calls_tell sees it
+	}
 	g_picture_news = true
 	if scripts_use(k.index) {
 		return // it runs when it is its turn

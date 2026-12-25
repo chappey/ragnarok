@@ -243,7 +243,6 @@ units_copy :: proc "contextless" (into: rawptr, is_wide: bool, at: int, s: ^Stri
 
 // What is built by adding to its end again and again is only copied when its block is full, which is then made
 // larger by half.
-@(private)
 string_join :: proc "contextless" (vm: ^VM, a, b: ^String) -> ^String {
 	if a.length == 0 {
 		return b

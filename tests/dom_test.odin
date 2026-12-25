@@ -44,6 +44,9 @@ place: u32
 place_text: [512]u8
 
 @(private="file")
+calls: [dynamic; 16]u32 // what scripts have asked servers for
+
+@(private="file")
 log :: proc "contextless" (user_ptr: rawptr, level: js.Console_Level, text: string) {
 	context = runtime.default_context()
 	fmt.sbprintf(&said, "%s;", text)
@@ -100,6 +103,19 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 			nonce, _ := html.attr(&the_page.d, html.find(&the_page.d, node), "nonce")
 			return csp.allows(policy, {kind = kind, page = the_dom.address, text = text, nonce = nonce})
 		},
+		ask      = proc "contextless" (user_ptr: rawptr, c: ^dom.Call) -> bool {
+			context = runtime.default_context()
+			append(&calls, c.serial)
+			fmt.sbprintf(&said, "ask %s %s %v %v %v %q %q;", c.method, c.address, c.mode, c.credentials, c.redirect, c.fields, string(c.body) if c.has_body else "none")
+			return !strings.has_suffix(c.address, "/refused")
+		},
+		ask_stop = proc "contextless" (user_ptr: rawptr, serial: u32) {
+			context = runtime.default_context()
+			fmt.sbprintf(&said, "stop %d;", serial)
+		},
+		sends    = proc "contextless" (user_ptr: rawptr, id: html.Id) -> (value: string, ok: bool) {
+			return html.attr(&the_page.d, id, "value")
+		},
 		complain = proc "contextless" (user_ptr: rawptr, text: string) {
 			context = runtime.default_context()
 			fmt.sbprintf(&said, "%s;", text)
@@ -108,10 +124,17 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 	strings.builder_reset(&said)
 	clock, place = 0, 1
 	clear(&asked)
+	clear(&calls)
 	page.load(the_page, transmute([]u8)text, scripts = true)
 	is_open := dom.open(the_dom, the_page, memory[:size], "https://example.com:8080/a/b.html?q=1#here", hooks, seed)
 	assert(is_open)
 	the_dom.vm.console = log
+	the_dom.vm.random_bytes = proc "contextless" (_: rawptr, into: []u8) -> bool {
+		for &b, i in into {
+			b = u8(i)
+		}
+		return true
+	}
 	for &s, i in stores {
 		s = {bytes = store_bytes[i][:]}
 	}
@@ -1127,4 +1150,92 @@ dom_observes_changes :: proc(t: ^testing.T) {
 	js.vm_gc(&the_dom.vm)
 	testing.expect_value(t, run(`a.title = 1`), "still here;")
 	run(`for (var i = 0; i < 1000; i++) new MutationObserver(() => 0).observe(document.createElement('p'), {attributes: true}); console.log('many')`)
+}
+
+// What a script says once a server has answered the call of that number
+@(private="file")
+answer :: proc(call: int, a: dom.Answer) -> string {
+	strings.builder_reset(&said)
+	a := a
+	dom.answered(the_dom, calls[call], &a)
+	return strings.clone(strings.to_string(said), context.temp_allocator)
+}
+
+@(private="file")
+says :: proc(t: ^testing.T, got, wanted: string, loc := #caller_location) {
+	testing.expectf(t, got == wanted, "\n  says %q\n  not  %q", got, wanted, loc = loc)
+}
+
+@(test)
+dom_fetches :: proc(t: ^testing.T) {
+	all(t, {
+		{`var h = new Headers({'X-B': ' 2 ', 'x-a': 1}); h.append('X-b', 3); console.log([...h].join('|'), h.get('x-B'), h.has('c'), h.get('c'), String(h))`,
+			"x-a,1|x-b,2, 3 2, 3 false null [object Headers];"},
+		{`h.delete('X-A'); h.set('x-b', 'é'); h.forEach((v, k, all) => console.log(k, v, all === h)); console.log([...new Headers([['a', 'b']]).keys()].join())`, "x-b é true;a;"},
+		{`for (const [k, v] of [['a b', 1], ['a', 'x\ny'], ['', 1], ['a', '\u0100']]) try { h.append(k, v) } catch (e) { console.log(e.name) }`,
+			"TypeError;TypeError;TypeError;TypeError;"},
+		{`var r = new Request('x?y#z', {method: 'post', body: 'hi', headers: {Cookie: 'a', 'X-A': 'b'}}); console.log(r.url, r.method, [...r.headers].join('|'), r.mode, r.credentials, r.signal.aborted)`,
+			"https://example.com:8080/a/x?y#z POST content-type,text/plain;charset=UTF-8|x-a,b cors same-origin false;"},
+		{`try { new Request('x', {body: 'a'}) } catch (e) { console.log(e.name) } try { new Request('https://a:b@c/') } catch (e) { console.log(e.name) } try { new Request('x', {mode: 'navigate'}) } catch (e) { console.log(e.name) }`,
+			"TypeError;TypeError;TypeError;"},
+		{`var s = r.clone(); r.text().then(x => { console.log(x, r.bodyUsed, s.bodyUsed); return r.text() }).catch(e => { console.log(e.name); return s.arrayBuffer() }).then(b => console.log(b.byteLength))`,
+			"hi true false;TypeError;2;"},
+		{`var p = new Response('{"a":[1]}', {status: 201, headers: {A: 'b'}}); console.log(p.status, p.ok, p.type, p.headers.get('content-type')); p.json().then(v => console.log(v.a[0]))`,
+			"201 true default text/plain;charset=UTF-8;1;"},
+		{`new Response('x').json().catch(e => console.log(e.name)); console.log(Response.json({a: 1}).headers.get('content-type'), Response.error().type); try { new Response('', {status: 99}) } catch (e) { console.log(e.name) }`,
+			"application/json error;RangeError;SyntaxError;"},
+		{`var f = new FormData; f.append('a', 1); f.append('b"', '2\n3'); f.append('a', 4); console.log(f.get('a'), f.getAll('a').join(), f.get('c'), [...f].length); f.set('a', 5); console.log([...f.keys()].join())`,
+			"1 1,4 null 3;a,b\";"},
+		{`new Response(f).text().then(x => { var b = x.split('\r\n')[0]; console.log(b.length > 20, x.replaceAll(b, 'B').replaceAll('\r\n', '~')) })`,
+			"true B~Content-Disposition: form-data; name=\"a\"~~5~B~Content-Disposition: form-data; name=\"b%22\"~~2~3~B--~;"},
+		{`document.body.innerHTML = '<form><input name=q value="a b&"><input name=no disabled value=1><input type=checkbox name=c><button name=go value=1>'; var form = document.querySelector('form'); console.log(JSON.stringify([...new FormData(form)]), JSON.stringify([...new FormData(form, form.lastChild)]))`,
+			"[[\"q\",\"a b&\"]] [[\"q\",\"a b&\"],[\"go\",\"1\"]];"},
+	})
+
+	open(`<!DOCTYPE html><base href="/b/"><body>`)
+	read()
+	says(t, run(`fetch('c', {method: 'PUT', body: new URLSearchParams({a: 'b c'}), credentials: 'include', headers: {'X-e': 'é'}}).then(r => { console.log(r.status, r.ok, r.url, r.redirected, r.type, [...r.headers].join('|')); return r.text() }).then(x => console.log(x)); console.log('on')`),
+		"ask PUT https://example.com:8080/b/c Cors Include Follow \"x-e: \\xe9\\r\\ncontent-type: application/x-www-form-urlencoded;charset=UTF-8\\r\\n\" \"a=b+c\";on;")
+	body := "\xEF\xBB\xBFgrün"
+	says(t, answer(0, {is_there = true, status = 404, address = "https://example.com:8080/d", moved = true, fields = "Content-Type: a\r\nX-A: 1\r\nx-a: 2\r\n", body = transmute([]u8)body}),
+		"404 false https://example.com:8080/d true basic content-type,a|x-a,1, 2;grün;")
+	says(t, answer(0, {is_there = true, status = 200}), "") // nobody waits for it any more
+	says(t, run(`fetch('/x').catch(e => console.log(e.name, e.message)); fetch('/refused').catch(e => console.log('no')); fetch('http://[').catch(e => console.log('bad'))`),
+		"ask GET https://example.com:8080/x Cors Same_Origin Follow \"\" \"none\";ask GET https://example.com:8080/refused Cors Same_Origin Follow \"\" \"none\";no;bad;")
+	says(t, answer(1, {}), "TypeError Failed to fetch;")
+	says(t, run(`var c = new AbortController; fetch('/y', {signal: c.signal}).catch(e => console.log(e.name)); c.abort(); fetch('/z', {signal: c.signal}).catch(e => console.log(e.name, 2))`),
+		"ask GET https://example.com:8080/y Cors Same_Origin Follow \"\" \"none\";stop 4;AbortError;AbortError 2;")
+	says(t, run(`fetch('https://o.example/', {mode: 'no-cors', headers: {'X-A': 1, Accept: 'a'}}).then(r => console.log(r.type, r.status, r.url === '', [...r.headers].length)); fetch(new Request('/r', {redirect: 'manual'}))`),
+		"ask GET https://o.example/ No_Cors Same_Origin Follow \"accept: a\\r\\n\" \"none\";ask GET https://example.com:8080/r Cors Same_Origin Manual \"\" \"none\";")
+	says(t, answer(4, {is_there = true, kind = .Opaque, status = 200, address = "https://o.example/", fields = "A: b\r\n", body = transmute([]u8)body}), "opaque 0 true 0;")
+	free_all(context.temp_allocator)
+}
+
+@(test)
+dom_has_xml_http_requests :: proc(t: ^testing.T) {
+	open(`<!DOCTYPE html><body>`)
+	read()
+	says(t, run(`
+		var x = new XMLHttpRequest, log = n => e => console.log(n, x.readyState, e.loaded);
+		for (const n of ['loadstart', 'readystatechange', 'progress', 'load', 'error', 'abort', 'timeout', 'loadend']) x['on' + n] = log(n);
+		console.log(x instanceof EventTarget, x.readyState, XMLHttpRequest.DONE, 'onreadystatechange' in document.createElement('script'));
+		x.open('get', '/a'); x.setRequestHeader('X-A', 1); x.setRequestHeader('x-a', 2); x.setRequestHeader('Host', 'b'); x.withCredentials = true; x.send('ignored')`),
+		"true 0 4 false;readystatechange 1 undefined;ask GET https://example.com:8080/a Cors Include Follow \"x-a: 1, 2\\r\\n\" \"none\";loadstart 1 0;")
+	body := "{\"a\": \"\xE9\"}"
+	says(t, answer(0, {is_there = true, status = 200, address = "https://example.com:8080/a", fields = "B: 2\r\nContent-Type: text/plain; charset=iso-8859-1\r\n", body = transmute([]u8)body}),
+		"readystatechange 2 undefined;readystatechange 3 undefined;progress 3 10;readystatechange 4 undefined;load 4 10;loadend 4 10;")
+	says(t, run(`console.log(x.status, x.responseText, x.response === x.responseText, x.responseURL, x.getResponseHeader('b'), x.getResponseHeader('c'), JSON.stringify(x.getAllResponseHeaders()))`),
+		"200 {\"a\": \"é\"} true https://example.com:8080/a 2 null \"b: 2\\r\\ncontent-type: text/plain; charset=iso-8859-1\\r\\n\";")
+	says(t, run(`x = new XMLHttpRequest; x.open('POST', '/j'); x.responseType = 'json'; x.responseType = 'blob'; x.timeout = 50; x.onload = () => console.log(x.responseType, x.response.a, x.response === x.response); x.onloadend = () => { try { x.responseText } catch (e) { console.log(e.name) } }; x.send(new Uint8Array([65, 66]))`),
+		"ask POST https://example.com:8080/j Cors Same_Origin Follow \"\" \"AB\";")
+	json := `{"a": 7}`
+	says(t, answer(1, {is_there = true, status = 200, body = transmute([]u8)json}), "json 7 true;InvalidStateError;")
+	says(t, run(`x = new XMLHttpRequest; x.open('GET', '/t'); x.send(); x.ontimeout = x.onerror = x.onabort = e => console.log(e.type, x.status, x.readyState); x.abort(); console.log(x.readyState)`),
+		"ask GET https://example.com:8080/t Cors Same_Origin Follow \"\" \"none\";stop 3;abort 0 4;0;")
+	says(t, run(`x.open('GET', '/t'); x.send()`), "ask GET https://example.com:8080/t Cors Same_Origin Follow \"\" \"none\";")
+	says(t, answer(3, {timed_out = true}), "timeout 0 4;")
+	says(t, run(`x.open('GET', '/refused'); x.send(); console.log('after')`), "ask GET https://example.com:8080/refused Cors Same_Origin Follow \"\" \"none\";error 0 4;after;")
+	says(t, run(`x.open('GET', '/u', false); try { x.send() } catch (e) { console.log(e.name) } try { x.open('TRACE', '/') } catch (e) { console.log(e.name) } try { new XMLHttpRequest().send() } catch (e) { console.log(e.name) }`),
+		"NetworkError;SecurityError;InvalidStateError;")
+	free_all(context.temp_allocator)
 }

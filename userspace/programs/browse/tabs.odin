@@ -97,7 +97,7 @@ is_shown :: proc "contextless" (index: int) -> bool {
 	if e := entry(); e != nil && e.key.index == index && e.key.serial == g_resources[index].serial {
 		return true
 	}
-	return sheet_uses(index) || scripts_use(index)
+	return sheet_uses(index) || scripts_use(index) || g_resources[index].call != 0
 }
 
 tab_referer :: proc "contextless" (k: Key) -> string {

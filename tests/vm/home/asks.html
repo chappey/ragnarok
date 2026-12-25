@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<title>Asks</title>
+<div id=out>No script ran</div>
+<script>
+const out = document.getElementById('out'), other = 'http://' + location.search.slice(1)
+const say = text => { const p = document.createElement('p'); p.textContent = text; out.append(p) }
+const no = e => say(step + ' refused: ' + e.name)
+let step
+const json = {'Content-Type': 'application/json', Authorization: 'me'}
+const steps = {
+	async Own() {
+		const r = await fetch('echo', {method: 'POST', body: JSON.stringify({a: 1}), headers: json}), e = await r.json()
+		say('Own ' + [r.status, r.type, r.headers.get('x-hidden'), e.method, e.cookie, e.key, e.body].join(' '))
+	},
+	async Missing() {
+		const r = await fetch('nothing')
+		say('Missing ' + r.status + ' ' + r.ok)
+	},
+	async Closed() { await fetch(other + '/echo') },
+	async Open() {
+		const r = await fetch(other + '/echo?origin'), e = await r.json()
+		say('Open ' + [r.type, r.headers.get('x-hidden'), e.origin === location.origin, e.cookie === '', e.questions].join(' '))
+	},
+	async Unasked() { await fetch(other + '/echo?origin', {method: 'PUT', headers: json, body: '2'}) },
+	async Asked() {
+		const r = await fetch(other + '/echo?origin&use', {method: 'PUT', headers: json, body: '3'}), e = await r.json()
+		say('Asked ' + [e.method, e.key, e.body, e.questions].join(' '))
+	},
+	async Moved() {
+		const r = await fetch('echo?to=' + other + '/echo?origin', {method: 'POST', body: '4', headers: {Authorization: 'me'}}), e = await r.json()
+		say('Moved ' + [r.redirected, r.url === other + '/echo?origin', e.method, e.key === '', e.body].join(' '))
+	},
+	async Form() {
+		const f = new FormData
+		f.append('a', 'b')
+		const e = await (await fetch('echo', {method: 'POST', body: f})).json()
+		say('Form ' + [e.type.split(';')[0], e.body.includes('name="a"\r\n\r\nb\r\n')].join(' '))
+	},
+	async Dropped() {
+		const c = new AbortController
+		setTimeout(() => c.abort(), 50)
+		await fetch('echo?slow', {signal: c.signal})
+	},
+	Late: () => new Promise(done => {
+		const x = new XMLHttpRequest
+		x.open('GET', other + '/echo?origin&slow')
+		x.timeout = 200
+		x.ontimeout = x.onload = e => { say('Late ' + e.type + ' ' + x.status); done() }
+		x.send()
+	}),
+}
+document.cookie = 'k=v'
+out.textContent = 'Asking'
+;(async () => {
+	for (step in steps) await steps[step]().catch(no)
+	say('Over')
+})()
+</script>

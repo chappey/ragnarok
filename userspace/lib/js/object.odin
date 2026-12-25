@@ -1166,7 +1166,6 @@ array_room :: proc "contextless" (vm: ^VM, a: ^Array, count: int) -> bool {
 }
 
 // All of them or, if the memory is full, none: for lists whose items belong together.
-@(private)
 array_push_all :: proc "contextless" (vm: ^VM, a: ^Array, values: ..Value) -> bool {
 	array_room(vm, a, int(a.length) + len(values)) or_return
 	for v in values {

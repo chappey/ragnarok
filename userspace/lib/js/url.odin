@@ -918,7 +918,6 @@ params_read :: proc "contextless" (vm: ^VM, u: ^Url) -> bool {
 }
 
 // https://url.spec.whatwg.org/#urlencoded-parsing
-@(private="file")
 query_read :: proc "contextless" (vm: ^VM, list: ^Array, query: string) -> bool {
 	burn(vm, len(query) >> 3) or_return
 	mark := vm.temps_count
@@ -1004,6 +1003,54 @@ params_changed :: proc "contextless" (vm: ^VM, params: ^Url_Params) -> bool {
 	return true
 }
 
+// Names and values as strings, one after the other, from an object that has them as properties or that gives pairs of them.
+// https://webidl.spec.whatwg.org/#js-union, for (sequence<sequence<T>> or record<K, V>)
+pairs_read :: proc "contextless" (vm: ^VM, list: ^Array, from: Value) -> bool {
+	method := get(vm, from, vm.names[.Iterator]) or_return
+	mark := vm.temps_count
+	if is_nullish(method) {
+		keys := own_keys(vm, as_object(from), .Strings, true) or_return
+		mark = vm.temps_count
+		for i in 0 ..< keys.count {
+			vm.temps_count = mark
+			key := keys.items[i]
+			v := get(vm, from, key) or_return
+			name := to_string(vm, key) or_return
+			value := to_string(vm, v) or_return
+			array_push_all(vm, list, string_value(name), string_value(value)) or_return
+		}
+		return true
+	}
+	iterator, next := iterator_open(vm, from) or_return
+	mark = vm.temps_count
+	for {
+		vm.temps_count = mark
+		pair, done := iterator_next(vm, iterator, next) or_return
+		if done {
+			return true
+		}
+		both := array_new(vm)
+		(both != nil) or_return
+		array_spread(vm, both, pair) or_return
+		if both.count != 2 {
+			return throw_type(vm, "Each pair must be an iterable [name, value] tuple")
+		}
+		values := [2]Value{both.items[0], both.items[1]}
+		name := to_string(vm, values[0]) or_return
+		value := to_string(vm, values[1]) or_return
+		array_push_all(vm, list, string_value(name), string_value(value)) or_return
+	}
+}
+
+// What a URLSearchParams sends as the body of a request. False in `is_params` if the value is none.
+params_text :: proc "contextless" (vm: ^VM, v: Value) -> (text: Value, is_params, ok: bool) {
+	if !is_object(v) || as_object(v).kind != .Url_Params {
+		return UNDEFINED, false, true
+	}
+	text, ok = query_write(vm, (^Url_Params)(as_object(v)).list)
+	return text, true, ok
+}
+
 @(private="file")
 params_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	if vm.new_target == UNDEFINED {
@@ -1024,40 +1071,7 @@ params_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 		}
 		return object_value(p), query_read(vm, p.list, text)
 	}
-	method := get(vm, from, vm.names[.Iterator]) or_return
-	mark := vm.temps_count
-	if is_nullish(method) {
-		keys := own_keys(vm, as_object(from), .Strings, true) or_return
-		mark = vm.temps_count
-		for i in 0 ..< keys.count {
-			vm.temps_count = mark
-			key := keys.items[i]
-			v := get(vm, from, key) or_return
-			name := to_string(vm, key) or_return
-			value := to_string(vm, v) or_return
-			array_push_all(vm, p.list, string_value(name), string_value(value)) or_return
-		}
-		return object_value(p), true
-	}
-	iterator, next := iterator_open(vm, from) or_return
-	mark = vm.temps_count
-	for {
-		vm.temps_count = mark
-		pair, done := iterator_next(vm, iterator, next) or_return
-		if done {
-			return object_value(p), true
-		}
-		both := array_new(vm)
-		(both != nil) or_return
-		array_spread(vm, both, pair) or_return
-		if both.count != 2 {
-			return UNDEFINED, throw_type(vm, "Each query pair must be an iterable [name, value] tuple")
-		}
-		values := [2]Value{both.items[0], both.items[1]}
-		name := to_string(vm, values[0]) or_return
-		value := to_string(vm, values[1]) or_return
-		array_push_all(vm, p.list, string_value(name), string_value(value)) or_return
-	}
+	return object_value(p), pairs_read(vm, p.list, from)
 }
 
 @(private="file")

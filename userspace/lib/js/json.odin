@@ -307,6 +307,15 @@ number_read :: proc "contextless" (r: ^Reader) -> (value: Value, ok: bool) {
 	return number_value(number), true
 }
 
+// The value that a text stands for, and the other way around, as JSON has them. For the host.
+json_read :: proc "contextless" (vm: ^VM, text: Value) -> (value: Value, ok: bool) {
+	return json_parse(vm, UNDEFINED, {text})
+}
+
+json_write :: proc "contextless" (vm: ^VM, value: Value) -> (text: Value, ok: bool) {
+	return json_stringify(vm, UNDEFINED, {value})
+}
+
 @(private="file")
 json_parse :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	s := to_string(vm, arg(args, 0)) or_return

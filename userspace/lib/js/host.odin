@@ -173,6 +173,7 @@ Class :: struct {
 	methods, statics: []Method,
 	accessors:        []Accessor_Row,
 	constants:        []Constant, // of the constructor and the prototype
+	iterates:         string, // the method that for-of asks, or ""
 	lists:            enum u8 {
 		None,
 		Items, // for-of goes through it as through an array
@@ -244,6 +245,9 @@ vm_class :: proc "contextless" (vm: ^VM, class: ^Class) -> (constructor: ^Functi
 			found := find_own(vm, vm.protos[.Array], key_of(vm, name) or_return) or_return
 			value_add(vm, proto, name, found.value, PLAIN) or_return
 		}
+	}
+	if class.iterates != "" {
+		method_share(vm, proto, class.iterates, proto, vm.names[.Iterator]) or_return
 	}
 	tag_add(vm, proto, class.name) or_return
 	(entry_add(vm, vm.classes, key, object_value(constructor), {}) != nil) or_return

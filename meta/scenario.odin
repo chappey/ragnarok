@@ -12,7 +12,8 @@ import "core:time"
 Files that say what a machine has to do, one step in each line, for `test --vm`. Each step is a request to the bridge, or
 two. There are no variables, conditions or loops on purpose: what needs them is a program that calls `rpc`.
 
-{home} in a step is the address of a web server for the files in tests/vm/home; home.odin.
+{home} in a step is the address of a web server for the files in tests/vm/home, and {other} the host and port of the same
+one as the server of another site; home.odin.
 
   # why                       nothing
   machine <options>           before all steps: what `run` calls --memory, --cores, --screens, --no-net, --clock and --disk

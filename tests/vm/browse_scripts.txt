@@ -17,7 +17,7 @@ shows pressed, trusted true
 key control+l
 type {home}/policy.html
 key enter
-wait window Policy
+wait window Policy kept
 shows Only the one with the nonce ran
 click Press
 click Follow

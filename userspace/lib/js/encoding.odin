@@ -400,7 +400,6 @@ crypto_new :: proc "contextless" (vm: ^VM) -> (o: ^Object, ok: bool) {
 }
 
 // Keys and tokens are made of these, so there is nothing to put in their place. Math.random is no such source.
-@(private="file")
 random_fill :: proc "contextless" (vm: ^VM, bytes: []u8) -> bool {
 	if len(bytes) == 0 || vm.random_bytes != nil && vm.random_bytes(vm.random_user_ptr, bytes) {
 		return true
