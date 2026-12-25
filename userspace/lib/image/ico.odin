@@ -107,6 +107,9 @@ ico_decode :: proc "contextless" (p: ^Picture, part: []u8, ground: u32) -> Error
 			has_alpha ||= part[m.pixels + i * 4 + 3] != 0
 		}
 	}
+	if !has_mask && !has_alpha { // nobody knows then what is transparent
+		return .Truncated
+	}
 	back := [3]u32{ground >> 16 & 0xFF, ground >> 8 & 0xFF, ground & 0xFF}
 	p.blended = p.alpha == nil
 	for y in 0 ..< m.height {
@@ -123,7 +126,7 @@ ico_decode :: proc "contextless" (p: ^Picture, part: []u8, ground: u32) -> Error
 			alpha := u32(255)
 			if has_alpha {
 				alpha = u32(c[3])
-			} else if has_mask && part[m.mask + (m.height - 1 - y) * m.mask_stride + x / 8] >> uint(7 - x % 8) & 1 == 1 {
+			} else if part[m.mask + (m.height - 1 - y) * m.mask_stride + x / 8] >> uint(7 - x % 8) & 1 == 1 {
 				alpha = 0
 			}
 			pixel_put(p, y * m.width + x, {u32(c[2]), u32(c[1]), u32(c[0])}, alpha, back)

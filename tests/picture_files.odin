@@ -122,19 +122,19 @@ pixels_check :: proc(t: ^testing.T, d: ^Decoders, file: []u8, width, height: int
 	}
 }
 
-// A file that breaks off says so, unless only the last `spare` bytes are missing, which have no pixels. The rows that it
-// claims are those of the whole picture. With several scans they are only less sharp (17.6), so `is_sharp` is false.
+// A file that breaks off says so, unless only some of the last `spare` bytes are missing and nothing changes. The rows
+// that it claims are those of the whole picture. With several scans they are only less sharp (17.6), so `is_sharp` is false.
 @(private = "file")
 cuts_check :: proc(t: ^testing.T, d: ^Decoders, file: []u8, spare := 0, is_sharp := true, loc := #caller_location) {
 	whole := file_read(t, d, file).picture
-	for cut in 0 ..< len(file) - spare {
+	for cut in 0 ..< len(file) {
 		r := file_read(t, d, file[:cut])
 		p := &r.picture
-		if r.error == .None {
+		if r.error == .None && (cut < len(file) - spare || p.rows < whole.rows) {
 			testing.expectf(t, false, "%d of %d bytes are no error", cut, len(file), loc = loc)
 			return
 		}
-		if p.rows == 0 || !is_sharp || p.interlaced {
+		if p.rows == 0 || r.error != .None && (!is_sharp || p.interlaced) {
 			continue
 		}
 		count := p.rows * p.width
@@ -671,7 +671,7 @@ ico_reads_every_kind :: proc(t: ^testing.T) {
 			defer free_all(context.temp_allocator)
 			file, want, mask_bytes := ico_make(size[0], size[1], bits, &dice)
 			pixels_check(t, d, file, size[0], size[1], want)
-			cuts_check(t, d, file, mask_bytes) // no more than the colors, so far
+			cuts_check(t, d, file, mask_bytes if bits == 32 else 0) // which have their own transparency
 			damage_check(t, d, &dice, file)
 			if testing.failed(t) {
 				testing.expectf(t, false, "%v, %d bits", size, bits)
