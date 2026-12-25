@@ -246,11 +246,11 @@ output_flush :: proc "contextless" (o: ^Output) -> bool {
 	return !o.failed
 }
 
-// What a CSV cannot keep
+// What a CSV cannot keep, but for how wide columns are
 Loss :: struct {
 	formulas: int,
 	formats:  bool,
-	layout:   bool, // widths, a chart, or lines that stay in sight
+	chart:    bool,
 }
 
 csv_loss :: proc "contextless" (s: ^Sheet) -> (loss: Loss) {
@@ -258,7 +258,7 @@ csv_loss :: proc "contextless" (s: ^Sheet) -> (loss: Loss) {
 	for &c in s.cells.items[:s.cells.count] {
 		loss.formats |= c.row >= 0 && c.format != {}
 	}
-	loss.layout = s.settings != {} || s.widths != {}
+	loss.chart = s.chart != .None
 	return
 }
 
