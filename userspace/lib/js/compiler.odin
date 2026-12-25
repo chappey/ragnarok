@@ -1069,7 +1069,8 @@ function_compile :: proc "contextless" (c: ^Compiler, parent: ^Unit, node: ^Node
 		lexer_fail(c.p, "")
 		return nil
 	}
-	u := Unit{c = c, parent = parent, node = node}
+	u: Unit // as in inner_scan
+	u.c, u.parent, u.node = c, parent, node
 	code.name = name
 	code.source, code.from, code.to = c.source, node.from, u32(node.to)
 	unit_run(&u, code)
@@ -1152,16 +1153,22 @@ function_scan :: proc "contextless" (p: ^Parser, node: ^Node) -> ^Lazy {
 	return lazy
 }
 
+@(private="file")
+later_scan :: #force_no_inline proc "contextless" (u: ^Unit, node: ^Node) {
+	around_find(u, node)
+}
+
 // A function inside of one that is scanned
 @(private="file")
 inner_scan :: proc "contextless" (u: ^Unit, node: ^Node) {
 	if .Lazy in node.traits {
-		around_find(u, node)
+		later_scan(u, node)
 		return
 	}
 	if nested(u.c.p) {
 		unused: Code
-		inner := Unit{c = u.c, parent = u, node = node, scans = true}
+		inner: Unit // A literal would be made beside it first, and functions can be deep in each other.
+		inner.c, inner.parent, inner.node, inner.scans = u.c, u, node, true
 		unit_run(&inner, &unused)
 	}
 }

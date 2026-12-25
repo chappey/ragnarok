@@ -825,13 +825,12 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 	case .Import, .Export:
 		lexer_fail(p, "Modules are not supported")
 	case .Name, .Await, .Yield:
-		ahead := ahead_is(p)
-		if name_is(p, .Async) && ahead.token == .Function && !ahead.newline {
+		#partial switch what_follows(p) {
+		case .Function:
 			from := u32(p.start)
 			next(p)
 			return function_parse(p, true, {.Async}, from)
-		}
-		if ahead.token == .Colon {
+		case .Colon:
 			return labelled_parse(p)
 		}
 	}
@@ -839,6 +838,16 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 	node.a = expression_parse(p)
 	semicolon(p)
 	return node
+}
+
+// What makes more of a name than an expression, or End. A look ahead is large, so none stays on the stack.
+@(private="file")
+what_follows :: #force_no_inline proc "contextless" (p: ^Parser) -> Token {
+	ahead := ahead_is(p)
+	if ahead.token == .Colon || ahead.token == .Function && !ahead.newline && name_is(p, .Async) {
+		return ahead.token
+	}
+	return .End
 }
 
 @(private="file")
@@ -2196,38 +2205,7 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	node.value = p.value
 	#partial switch p.token {
 	case .Name, .Let, .Await, .Yield:
-		if !is_name(p) {
-			unexpected(p)
-		}
-		if p.token == .Name && p.value == p.vm.names[.Async] {
-			ahead := ahead_is(p)
-			if p.escaped {
-				node.flags += {.Parens} // so it is only a name
-			} else if !ahead.newline && ahead.token == .Function {
-				next(p)
-				return function_parse(p, false, {.Async}, node.from)
-			} else if !ahead.newline && (ahead.token == .Name || ahead.token >= .Break) {
-				next(&ahead)
-				if ahead.token == .Arrow && !ahead.newline { // async x => ...
-					next(p)
-					node.kind, node.value = .Name, p.value
-					if p.token == .Await || !is_name(p) {
-						unexpected(p)
-					}
-					next(p)
-					return arrow_parse(p, node, node.from, {.Async})
-				}
-			}
-		}
-		node.kind = .Name
-		next(p)
-		if p.token == .Arrow && !p.newline {
-			return arrow_parse(p, node, node.from)
-		}
-		if node.value == p.vm.names[.Arguments] {
-			p.function.traits += {.Has_Arguments}
-		}
-		return node
+		return name_parse(p, node)
 	case .Number:
 		node.kind = .Number
 		if p.strict && p.escaped {
@@ -2247,16 +2225,7 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		node.a, _ = template_parse(p, false)
 		return node
 	case .Divide, .Divide_Assign:
-		regexp_read(p)
-		node.kind = .Regexp
-		node.value = p.value
-		node.b = node_new(p, .String)
-		if s := string_new(p.vm, p.flags); s != nil && !p.failed {
-			node.b.value = string_value(s)
-			if why := regexp_mistake(p.vm, as_string(node.value), s) if !p.is_known else ""; why != "" {
-				lexer_fail(p, why)
-			}
-		}
+		pattern_parse(p, node)
 	case .Function:
 		return function_parse(p, false, {}, node.from)
 	case .Class:
@@ -2264,27 +2233,7 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	case .New:
 		return new_parse(p)
 	case .Super:
-		if .In_Method not_in p.state {
-			lexer_fail(p, "'super' keyword unexpected here")
-		}
-		next(p)
-		#partial switch p.token {
-		case .Open_Paren:
-			node.kind = .Super_Call
-			p.supers += 1
-			node.b = arguments_parse(p)
-		case .Dot:
-			next(p)
-			if p.token == .Private_Name {
-				unexpected(p)
-			}
-			node.kind = .Super_Member
-			node.value = member_parse(p).value
-		case .Open_Bracket:
-			node.kind = .Super_Index
-			node.b = index_parse(p).b
-		case: unexpected(p)
-		}
+		super_parse(p, node)
 		return node
 	case .Open_Paren:
 		return group_parse(p)
@@ -2342,6 +2291,82 @@ literal_parse :: #force_no_inline proc "contextless" (p: ^Parser, node: ^Node) {
 	run_end(p, &items, &run, node)
 	node.a = items.first
 	p.no_in = no_in
+}
+
+// The next three are no part of `primary_parse` for the same reason as `literal_parse`.
+@(private="file")
+name_parse :: #force_no_inline proc "contextless" (p: ^Parser, node: ^Node) -> ^Node {
+	if !is_name(p) {
+		unexpected(p)
+	}
+	if p.token == .Name && p.value == p.vm.names[.Async] {
+		ahead := ahead_is(p)
+		if p.escaped {
+			node.flags += {.Parens} // so it is only a name
+		} else if !ahead.newline && ahead.token == .Function {
+			next(p)
+			return function_parse(p, false, {.Async}, node.from)
+		} else if !ahead.newline && (ahead.token == .Name || ahead.token >= .Break) {
+			next(&ahead)
+			if ahead.token == .Arrow && !ahead.newline { // async x => ...
+				next(p)
+				node.kind, node.value = .Name, p.value
+				if p.token == .Await || !is_name(p) {
+					unexpected(p)
+				}
+				next(p)
+				return arrow_parse(p, node, node.from, {.Async})
+			}
+		}
+	}
+	node.kind = .Name
+	next(p)
+	if p.token == .Arrow && !p.newline {
+		return arrow_parse(p, node, node.from)
+	}
+	if node.value == p.vm.names[.Arguments] {
+		p.function.traits += {.Has_Arguments}
+	}
+	return node
+}
+
+@(private="file")
+pattern_parse :: #force_no_inline proc "contextless" (p: ^Parser, node: ^Node) {
+	regexp_read(p)
+	node.kind = .Regexp
+	node.value = p.value
+	node.b = node_new(p, .String)
+	if s := string_new(p.vm, p.flags); s != nil && !p.failed {
+		node.b.value = string_value(s)
+		if why := regexp_mistake(p.vm, as_string(node.value), s) if !p.is_known else ""; why != "" {
+			lexer_fail(p, why)
+		}
+	}
+}
+
+@(private="file")
+super_parse :: #force_no_inline proc "contextless" (p: ^Parser, node: ^Node) {
+	if .In_Method not_in p.state {
+		lexer_fail(p, "'super' keyword unexpected here")
+	}
+	next(p)
+	#partial switch p.token {
+	case .Open_Paren:
+		node.kind = .Super_Call
+		p.supers += 1
+		node.b = arguments_parse(p)
+	case .Dot:
+		next(p)
+		if p.token == .Private_Name {
+			unexpected(p)
+		}
+		node.kind = .Super_Member
+		node.value = member_parse(p).value
+	case .Open_Bracket:
+		node.kind = .Super_Index
+		node.b = index_parse(p).b
+	case: unexpected(p)
+	}
 }
 
 /*
