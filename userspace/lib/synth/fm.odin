@@ -1,6 +1,5 @@
-package doom
+package synth
 
-import "lib:ipc"
 import "lib:math"
 
 /*
@@ -9,9 +8,23 @@ other. After https://moddingwiki.shikadi.net/wiki/OPL_chip, but not bit by bit: 
 the chip, while the time that an envelope takes is a formula of ours that is close to its table.
 */
 
-CHIP_VOICES :: 18 // two of them for some instruments. The chip had 9
-CHIP_STEP   :: 1024 // of a turn
-SILENCE     :: 96 << 16 // decibels, 16.16
+FM_VOICES :: 18 // our choice, as some instruments take two. The chip had 9
+@(private="file")
+FM_STEPS  :: 1024 // of a turn
+@(private="file")
+SILENCE   :: 96 << 16 // decibels, 16.16
+
+// How one of the two sounds, in the bits of the registers of the chip
+Fm_Operator :: struct #packed {
+	character, attack, sustain, wave, scale, level: u8,
+}
+
+Fm_Patch :: struct #packed {
+	modulator: Fm_Operator,
+	feedback:  u8, // and in its lowest bit whether both are heard
+	carrier:   Fm_Operator,
+}
+#assert(size_of(Fm_Patch) == 13)
 
 @(private="file")
 Phase :: enum u8 {
@@ -41,7 +54,7 @@ Operator :: struct {
 }
 
 @(private="file")
-g_chip: [CHIP_VOICES]struct {
+Fm_Voice :: struct {
 	operators: [2]Operator, // the first one bends the second one
 	feedback:  u32,
 	last:      [2]i32,
@@ -49,22 +62,25 @@ g_chip: [CHIP_VOICES]struct {
 	loud:      [2]i32, // left and right, of 256
 }
 
+Fm_Chip :: struct {
+	voices: [FM_VOICES]Fm_Voice,
+	slow:   u32, // the clock of tremolo and vibrato
+	rest:   [2]i32, // the mean of what was heard, 24.8
+}
+
 @(private="file")
-g_waves: [4][CHIP_STEP]i32 // 4096 is 1
+g_waves: [4][FM_STEPS]i32 // 4096 is 1
 @(private="file")
 g_decibels: [96 * 8]i32 // what is left at so many eighths of a decibel, of 1 << 16
-@(private="file")
-g_slow: u32 // the clock of tremolo and vibrato
-@(private="file")
-g_rest: [2]i32 // the mean of what was heard, 24.8
 
-chip_reset :: proc "contextless" () {
-	g_chip, g_rest = {}, {}
+// Before anything else. All voices are silent then.
+fm_reset :: proc "contextless" (chip: ^Fm_Chip) {
+	chip^ = {slow = chip.slow}
 	if g_decibels[0] != 0 {
 		return
 	}
-	for i in 0 ..< CHIP_STEP {
-		sine := i32(math.round(math.sin((f32(i) + 0.5) * (math.TAU / CHIP_STEP)) * 4096))
+	for i in 0 ..< FM_STEPS {
+		sine := i32(math.round(math.sin((f32(i) + 0.5) * (math.TAU / FM_STEPS)) * 4096))
 		g_waves[0][i] = sine
 		g_waves[1][i] = max(sine, 0)
 		g_waves[2][i] = abs(sine)
@@ -75,12 +91,12 @@ chip_reset :: proc "contextless" () {
 	}
 }
 
-chip_set :: proc "contextless" (voice: int, from: ^Instrument_Voice) {
-	v := &g_chip[voice]
+fm_set :: proc "contextless" (chip: ^Fm_Chip, voice: int, from: ^Fm_Patch) {
+	v := &chip.voices[voice]
 	v^ = {loud = v.loud}
 	v.feedback = u32(from.feedback >> 1 & 7)
 	v.adds = from.feedback & 1 != 0
-	for source, i in ([2]Instrument_Operator{from.modulator, from.carrier}) {
+	for source, i in ([2]Fm_Operator{from.modulator, from.carrier}) {
 		o := &v.operators[i]
 		multiple := source.character & 15
 		o.multiple = f32(multiple) if multiple > 0 else 0.5
@@ -104,11 +120,11 @@ chip_set :: proc "contextless" (voice: int, from: ^Instrument_Voice) {
 	}
 }
 
-chip_tune :: proc "contextless" (voice: int, hertz: f32) {
-	v := &g_chip[voice]
+fm_tune :: proc "contextless" (chip: ^Fm_Chip, voice: int, hertz: f32) {
+	v := &chip.voices[voice]
 	octave := math.log2(max(hertz, 20) / 48.5) // about the block of the chip
 	for &o in v.operators {
-		o.step = u32(f64(hertz * o.multiple) / ipc.AUDIO_RATE * (1 << 32))
+		o.step = u32(f64(hertz * o.multiple) / RATE * (1 << 32))
 		block := clamp(octave, 0, 7)
 		faster := block * 2 if o.scales else block / 2
 		o.attack = rate_attack(o.attack_rate, faster)
@@ -118,8 +134,8 @@ chip_tune :: proc "contextless" (voice: int, hertz: f32) {
 }
 
 // `loud` is from 0 to 1, `pan` from -1 to 1. What is not heard itself keeps its level, as that is the tone.
-chip_loud :: proc "contextless" (voice: int, loud, pan: f32) {
-	v := &g_chip[voice]
+fm_loud :: proc "contextless" (chip: ^Fm_Chip, voice: int, loud, pan: f32) {
+	v := &chip.voices[voice]
 	softer := -20 * math.log10(max(loud, 0.0001)) // decibels
 	for &o, i in v.operators {
 		quiet := o.own
@@ -131,8 +147,8 @@ chip_loud :: proc "contextless" (voice: int, loud, pan: f32) {
 	v.loud = {i32(min(1 - pan, 1) * 256), i32(min(1 + pan, 1) * 256)}
 }
 
-chip_key :: proc "contextless" (voice: int, down: bool) {
-	for &o in g_chip[voice].operators {
+fm_key :: proc "contextless" (chip: ^Fm_Chip, voice: int, down: bool) {
+	for &o in chip.voices[voice].operators {
 		if down {
 			o.phase, o.at = .Attack, 0
 		} else if o.phase != .Off {
@@ -141,8 +157,8 @@ chip_key :: proc "contextless" (voice: int, down: bool) {
 	}
 }
 
-chip_is_silent :: proc "contextless" (voice: int) -> bool {
-	v := &g_chip[voice]
+fm_is_silent :: proc "contextless" (chip: ^Fm_Chip, voice: int) -> bool {
+	v := &chip.voices[voice]
 	return v.operators[1].phase == .Off && (!v.adds || v.operators[0].phase == .Off)
 }
 
@@ -153,7 +169,7 @@ rate_fall :: proc "contextless" (rate: u8, faster: f32) -> i32 {
 	if rate == 0 {
 		return 0
 	}
-	return i32(96 * 65536 / (39.3 * ipc.AUDIO_RATE) * math.exp2(f32(rate) - 1 + faster / 4))
+	return i32(96 * 65536 / (39.3 * RATE) * math.exp2(f32(rate) - 1 + faster / 4))
 }
 
 @(private="file")
@@ -162,7 +178,7 @@ rate_attack :: proc "contextless" (rate: u8, faster: f32) -> i32 {
 	case 0:  return 0
 	case 15: return 1 << 16
 	}
-	return i32(min(4 * 65536 / (2.8 * ipc.AUDIO_RATE) * math.exp2(f32(rate) - 1 + faster / 4), 65536))
+	return i32(min(4 * 65536 / (2.8 * RATE) * math.exp2(f32(rate) - 1 + faster / 4), 65536))
 }
 
 @(private="file")
@@ -201,15 +217,15 @@ operator_run :: #force_inline proc "contextless" (o: ^Operator, bend: i32, tremo
 		return 0
 	}
 	#no_bounds_check {
-		return g_waves[o.wave][(i32(o.at >> 22) + bend) & (CHIP_STEP - 1)] * g_decibels[max(quiet, 0)] >> 16
+		return g_waves[o.wave][(i32(o.at >> 22) + bend) & (FM_STEPS - 1)] * g_decibels[max(quiet, 0)] >> 16
 	}
 }
 
 // Adds what all voices sound like.
-chip_run :: proc "contextless" (frames: []ipc.Frame) {
+fm_run :: proc "contextless" (chip: ^Fm_Chip, frames: []Frame) {
 	// 3.7 times a second one decibel softer, 6.1 times a second 7 cents higher and lower
-	g_slow += u32(len(frames))
-	seconds := f32(g_slow % (ipc.AUDIO_RATE * 10)) / ipc.AUDIO_RATE
+	chip.slow += u32(len(frames))
+	seconds := f32(chip.slow % (RATE * 10)) / RATE
 	tremolo := i32((1 + math.sin(seconds * 3.7 * math.TAU)) * 32768)
 	vibrato := i64(math.sin(seconds * 6.1 * math.TAU) * 265)
 	sums: [512][2]i32
@@ -219,8 +235,8 @@ chip_run :: proc "contextless" (frames: []ipc.Frame) {
 		for &sum in sums[:len(part)] {
 			sum = 0
 		}
-		for &v, i in g_chip {
-			if chip_is_silent(i) {
+		for &v, i in chip.voices {
+			if fm_is_silent(chip, i) {
 				continue
 			}
 			bender, heard := &v.operators[0], &v.operators[1]
@@ -238,8 +254,8 @@ chip_run :: proc "contextless" (frames: []ipc.Frame) {
 		}
 		for &frame, i in part {
 			// Half a sine is never below zero. As the capacitor behind the chip, let only changes through, above 4 Hz.
-			g_rest += (sums[i] * 256 - g_rest) / 2048
-			sums[i] -= g_rest / 256
+			chip.rest += (sums[i] * 256 - chip.rest) / 2048
+			sums[i] -= chip.rest / 256
 			frame += {i16(clamp(sums[i].x, -32000, 32000)), i16(clamp(sums[i].y, -32000, 32000))}
 		}
 		left = left[len(part):]

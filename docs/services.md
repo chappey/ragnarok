@@ -661,7 +661,7 @@ resample_rest   :: proc(r: ^Resampler) -> int
 - **32.6 Geometry:** Front-to-back BSP wall traversal with column-by-column floor/ceiling spans; movement tests against level linedefs directly without using the blockmap.
 - **32.7 Controls:** Arrows / `WASD` move, `Shift` run, `Alt`+arrows strafe, `Ctrl` / LMB fire, `Space` / `E` use, `1`–`7` weapons, `Tab` automap, `Escape` menu. Captures mouse for turning during gameplay and releases it in menus (5.15). On a game pad the sticks move and turn, the right trigger fires, the left one runs, `South` uses, the shoulders change the weapon, `Select` shows the map, and `Start` the menu, where the left stick moves too.
 - **32.8 Save games:** `doom1.sav`–`doom6.sav` dump mutable level state directly as flat pointer-free POD structs, tagged with checksums of the save data, WAD, and struct layout.
-- **32.9 Audio:** 18-voice FM synthesizer (AdLib-style) driven by the WAD's `GENMIDI` instrument bank. Songs repeat, but the one of the title plays once each time the title opens.
+- **32.9 Audio:** 18-voice FM synthesizer (AdLib-style, in `lib:synth`, 82.1) driven by the WAD's `GENMIDI` instrument bank. Songs repeat, but the one of the title plays once each time the title opens.
 - **32.10 Left out:** DOOM 2 levels, PWADs, demo playback, multiplayer, par times, shrinking viewport, and mouse forward/back movement.
 
 ## 33 Matroska: `userspace/lib/mkv`
@@ -1456,3 +1456,7 @@ next :: proc(d: ^Decoder) -> (count: int, status: Status)
 seek :: proc(d: ^Decoder, sample: u64) -> (at, count: int, status: Status)
 channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 ```
+
+## 82 Instruments: `userspace/lib/synth`
+
+- **82.1 The chip of the AdLib card:** `fm.odin` sounds like the YM3812: 18 voices of two sines, of which one bends the other, with the registers of the chip as their settings. It is after a [description of the chip](https://moddingwiki.shikadi.net/wiki/OPL_chip), and not bit by bit: how long an envelope takes is a formula of ours that is close to its table. `doom` plays its music with it.

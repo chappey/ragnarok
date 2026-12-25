@@ -3,10 +3,11 @@ package doom
 import "lib:game"
 import "lib:ipc"
 import "lib:math"
+import "lib:synth"
 
 /*
 Music: a list of notes in the MUS format, played on what a sound card of 1993 had. GENMIDI has the settings of its
-chip for each instrument, and chip.odin is that chip.
+chip for each instrument, and lib:synth has that chip.
 https://moddingwiki.shikadi.net/wiki/MUS_Format and https://moddingwiki.shikadi.net/wiki/OP2_Bank_Format
 */
 
@@ -22,16 +23,11 @@ Mus_Header :: struct #packed {
 }
 #assert(size_of(Mus_Header) == 16)
 
-Instrument_Operator :: struct #packed {
-	character, attack, sustain, wave, scale, level: u8,
-}
 
 Instrument_Voice :: struct #packed {
-	modulator: Instrument_Operator,
-	feedback:  u8,
-	carrier:   Instrument_Operator,
-	_:         u8,
-	note:      i16le, // added to each
+	using patch: synth.Fm_Patch,
+	_:           u8,
+	note:        i16le, // added to each
 }
 
 Instrument :: struct #packed {
@@ -64,6 +60,8 @@ Note :: struct {
 }
 
 @(private="file")
+g_chip: synth.Fm_Chip
+@(private="file")
 g_song: []u8
 @(private="file")
 g_song_repeats: bool
@@ -78,7 +76,7 @@ g_clock_rest: int
 @(private="file")
 g_channels: [16]Channel
 @(private="file")
-g_notes: [CHIP_VOICES]Note
+g_notes: [synth.FM_VOICES]Note
 @(private="file")
 g_note_count: u32
 @(private="file")
@@ -94,7 +92,7 @@ music_open :: proc "contextless" () {
 // From its beginning, and again and again if it repeats. One that is not there is silence.
 music_start :: proc "contextless" (name: string, repeats := true) {
 	g_song = nil
-	chip_reset()
+	synth.fm_reset(&g_chip)
 	for &note in g_notes {
 		note = {channel = -1}
 	}
@@ -133,7 +131,7 @@ music_fill :: proc "contextless" (frames: []ipc.Frame) {
 			g_clock_rest %= MUSIC_RATE
 		}
 		count := min(g_frames_left, len(frames))
-		chip_run(frames[:count])
+		synth.fm_run(&g_chip, frames[:count])
 		g_frames_left -= count
 		frames = frames[count:]
 	}
@@ -237,7 +235,7 @@ note_release :: proc "contextless" (channel, key: i32) {
 	for &note, i in g_notes {
 		if note.channel == channel && note.key == key && !note.released {
 			note.released = true
-			chip_key(i, false)
+			synth.fm_key(&g_chip, i, false)
 		}
 	}
 }
@@ -247,7 +245,7 @@ channel_silence :: proc "contextless" (channel: i32) {
 	for &note, i in g_notes {
 		if note.channel == channel {
 			note.released = true
-			chip_key(i, false)
+			synth.fm_key(&g_chip, i, false)
 		}
 	}
 }
@@ -290,10 +288,10 @@ note_play :: proc "contextless" (number, key: i32) {
 		if second == 1 {
 			note.pitch += f32(i32(instrument.tune) / 2 - 64) / 32
 		}
-		chip_set(at, &voice)
+		synth.fm_set(&g_chip, at, &voice.patch)
 		note_loud(note, at)
 		note_tune(note, at)
-		chip_key(at, true)
+		synth.fm_key(&g_chip, at, true)
 	}
 }
 
@@ -301,7 +299,7 @@ note_play :: proc "contextless" (number, key: i32) {
 @(private="file")
 voice_free :: proc "contextless" () -> (best: int) {
 	for note, i in g_notes {
-		if note.channel < 0 || note.released && chip_is_silent(i) {
+		if note.channel < 0 || note.released && synth.fm_is_silent(&g_chip, i) {
 			return i
 		}
 		if note.released != g_notes[best].released {
@@ -318,12 +316,12 @@ voice_free :: proc "contextless" () -> (best: int) {
 @(private="file")
 note_tune :: proc "contextless" (note: ^Note, at: int) {
 	bend := f32(g_channels[note.channel].bend - 128) / 64
-	chip_tune(at, 440 * math.exp2((note.pitch + bend - 69) / 12))
+	synth.fm_tune(&g_chip, at, 440 * math.exp2((note.pitch + bend - 69) / 12))
 }
 
 @(private="file")
 note_loud :: proc "contextless" (note: ^Note, at: int) {
 	channel := &g_channels[note.channel]
 	loud := f32(note.loud) / 127 * f32(channel.volume) / 127 * f32(channel.expression) / 127
-	chip_loud(at, loud, f32(channel.pan - 64) / 64)
+	synth.fm_loud(&g_chip, at, loud, f32(channel.pan - 64) / 64)
 }

@@ -172,6 +172,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:svg` | Draws SVG at any size: shapes, groups, gradients, patterns, and text | SVG 2, CSS Transforms 1 |
 | `lib:flac` | FLAC decoder and 48 kHz sinc resampler | RFC 9639 |
 | `lib:mp3` | MP3 decoder with tags | RFC 5219, ID3v2 (Services 81.2) |
+| `lib:synth` | Instruments, from notes to samples | (Services 82) |
 | `lib:wave` | WAV reader | RIFF, WAVEFORMATEXTENSIBLE |
 | `lib:mkv` | Streaming Matroska demuxer and muxer | RFC 8794, RFC 9559 |
 | `lib:ini` | Settings as text: strict reader and writer | |
