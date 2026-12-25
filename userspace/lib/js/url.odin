@@ -135,9 +135,21 @@ href_text :: proc "contextless" (u: ^Url) -> string {
 	return string_text(as_string(u.href), nil)
 }
 
+// An address that is read already
 @(private="file")
-pieces_of :: proc "contextless" (u: ^Url) -> (p: Pieces) {
-	t, at := href_text(u), u.parts
+Address :: struct {
+	text:  string,
+	parts: Url_Parts,
+}
+
+@(private="file")
+address_of :: proc "contextless" (u: ^Url) -> Address {
+	return {href_text(u), u.parts}
+}
+
+@(private="file")
+pieces_of :: proc "contextless" (a: Address) -> (p: Pieces) {
+	t, at := a.text, a.parts
 	p.scheme = t[:at.scheme_end]
 	p.has_authority = at.user > at.scheme_end + 1
 	if p.has_authority {
@@ -158,11 +170,11 @@ pieces_of :: proc "contextless" (u: ^Url) -> (p: Pieces) {
 
 // `text` has no blanks at its ends or within. `lower` has room for a scheme.
 @(private="file")
-split :: proc "contextless" (text: string, base: ^Url, lower: []u8) -> (p: Pieces, valid: bool) {
+split :: proc "contextless" (text: string, base: ^Address, lower: []u8) -> (p: Pieces, valid: bool) {
 	rest := text
 	b: Pieces
 	if base != nil {
-		b = pieces_of(base)
+		b = pieces_of(base^)
 	}
 	size := scheme_size(rest)
 	if size > len(lower) {
@@ -467,10 +479,9 @@ address_check :: proc "contextless" (b: ^Builder, start: int) -> bool {
 	}
 }
 
-// Reads an address, relative to another one if there is one. `valid` is false if it is none.
+// Step 1: https://url.spec.whatwg.org/#url-parsing
 @(private="file")
-address_read :: proc "contextless" (vm: ^VM, given: string, base: ^Url) -> (href: Value, at: Url_Parts, valid: bool, ok: bool) {
-	burn(vm, len(given) >> 3) or_return
+trimmed :: proc "contextless" (given: string) -> string {
 	first, end := 0, len(given)
 	for first < end && given[first] <= ' ' {
 		first += 1
@@ -478,62 +489,148 @@ address_read :: proc "contextless" (vm: ^VM, given: string, base: ^Url) -> (href
 	for end > first && given[end - 1] <= ' ' {
 		end -= 1
 	}
-	text := given[first:end]
+	return given[first:end]
+}
+
+@(private="file")
+has_blanks :: proc "contextless" (text: string) -> bool {
 	for c in transmute([]u8)text {
-		if is_blank(c) { // step 3: they are taken out, wherever they are: https://url.spec.whatwg.org/#url-parsing
-			clean := raw_new(vm, u8, len(text))
-			(clean != nil) or_return
-			count := 0
-			for d in transmute([]u8)text {
-				if !is_blank(d) {
-					clean[count] = d
-					count += 1
-				}
-			}
-			text = string(clean[:count])
-			break
+		if is_blank(c) {
+			return true
 		}
 	}
+	return false
+}
+
+// Step 3: they are taken out, wherever they are. `into` is as long as the text.
+// https://url.spec.whatwg.org/#url-parsing
+@(private="file")
+without_blanks :: proc "contextless" (into: []u8, text: string) -> string {
+	count := 0
+	for c in transmute([]u8)text {
+		if !is_blank(c) {
+			into[count] = c
+			count += 1
+		}
+	}
+	return string(into[:count])
+}
+
+// Reads an address, relative to another one if there is one. `valid` is false if it is none.
+@(private="file")
+address_read :: proc "contextless" (vm: ^VM, given: string, base: ^Address) -> (href: Value, at: Url_Parts, valid: bool, ok: bool) {
+	burn(vm, len(given) >> 3) or_return
+	text := trimmed(given)
+	if has_blanks(text) {
+		clean := raw_new(vm, u8, len(text))
+		(clean != nil) or_return
+		text = without_blanks(clean[:len(text)], text)
+	}
+	b := builder(vm, len(text) + 64)
+	at, valid = address_put(&b, text, base)
+	if !valid {
+		return UNDEFINED, at, false, true
+	}
+	href = builder_done(&b) or_return
+	return href, at, true, true
+}
+
+Address_Result :: enum u8 {
+	Valid,
+	Invalid, // `new URL` would throw
+	No_Room, // The buffer is too small, and nothing is said about the address.
+}
+
+/*
+What `new URL(text, base).href` is, for the host, or `new URL(text).href` if `base` is empty. It needs no VM: no script
+runs or can change it, nothing is allocated, and it takes as long as the texts are. They are UTF-8 and may not lie in
+`buffer`, where the result begins at the start.
+
+The base stands in front of the result until that is done. So the buffer has to be larger than the result: 6 bytes for
+each of the base, 4 for each of the text and 64 are always enough.
+*/
+address_resolve :: proc "contextless" (text, base: string, buffer: []u8) -> (href: string, result: Address_Result) {
+	from: Address
+	if base != "" {
+		from, result = address_write(buffer, base, nil)
+		if result != .Valid {
+			return "", result
+		}
+	}
+	to: Address
+	to, result = address_write(buffer[len(from.text):], text, &from if base != "" else nil)
+	if result != .Valid {
+		return "", result
+	}
+	return string(buffer[:copy(buffer, to.text)]), .Valid
+}
+
+@(private="file")
+address_write :: proc "contextless" (buffer: []u8, given: string, base: ^Address) -> (a: Address, result: Address_Result) {
+	room, text := buffer, trimmed(given)
+	if has_blanks(text) {
+		if len(text) > len(room) {
+			return {}, .No_Room
+		}
+		at := len(room) - len(text)
+		text = without_blanks(room[at:], text)
+		room = room[:at]
+	}
+	b := Builder{raw = raw_data(room), capacity = len(room)}
+	valid: bool
+	a.parts, valid = address_put(&b, text, base)
+	if b.failed {
+		return {}, .No_Room
+	}
+	if !valid {
+		return {}, .Invalid
+	}
+	a.text = string(room[:b.count])
+	return a, .Valid
+}
+
+// `text` is as `split` wants it.
+@(private="file")
+address_put :: proc "contextless" (b: ^Builder, text: string, base: ^Address) -> (at: Url_Parts, valid: bool) {
 	lower: [32]u8
 	p, is_one := split(text, base, lower[:])
 	if !is_one {
-		return UNDEFINED, at, false, true
+		return at, false
 	}
 	special, usual := is_special(p.scheme)
-	b := builder(vm, len(text) + 64)
-	put_text(&b, p.scheme)
+	put_text(b, p.scheme)
 	at.scheme_end = u32(b.count)
-	put_unit(&b, ':')
+	put_unit(b, ':')
 	at.user, at.password, at.host, at.port = u32(b.count), u32(b.count), u32(b.count), u32(b.count)
 	if p.has_authority {
-		put_text(&b, "//")
+		put_text(b, "//")
 		at.user = u32(b.count)
-		encoded_put(&b, p.user, USER_STRANGE)
+		encoded_put(b, p.user, USER_STRANGE)
 		at.password = u32(b.count)
 		if p.password != "" {
-			put_unit(&b, ':')
-			encoded_put(&b, p.password, USER_STRANGE)
+			put_unit(b, ':')
+			encoded_put(b, p.password, USER_STRANGE)
 		}
 		if p.user != "" || p.password != "" {
-			put_unit(&b, '@')
+			put_unit(b, '@')
 		}
 		at.host = u32(b.count)
-		if !host_put(&b, "" if p.scheme == "file" && p.host == "localhost" else p.host, special) || special && p.scheme != "file" && p.host == "" {
-			return UNDEFINED, at, false, true
+		if !host_put(b, "" if p.scheme == "file" && p.host == "localhost" else p.host, special) || special && p.scheme != "file" && p.host == "" {
+			return at, false
 		}
 		if p.host == "" && (p.user != "" || p.password != "" || p.port != "") {
-			return UNDEFINED, at, false, true
+			return at, false
 		}
 		at.port = u32(b.count)
 		if p.port != "" {
 			port, size := fmt.read_u64(p.port)
 			if size != len(p.port) || port > 65535 {
-				return UNDEFINED, at, false, true
+				return at, false
 			}
 			buffer: [20]u8
 			if digits := integer_text(buffer[:], i64(port)); digits != usual {
-				put_unit(&b, ':')
-				put_text(&b, digits)
+				put_unit(b, ':')
+				put_text(b, digits)
 			}
 		}
 	}
@@ -541,29 +638,28 @@ address_read :: proc "contextless" (vm: ^VM, given: string, base: ^Url) -> (href
 	if p.is_opaque {
 		for c in transmute([]u8)p.path {
 			if c == ' ' { // only here it stays as it is
-				put_unit(&b, ' ')
+				put_unit(b, ' ')
 			} else {
-				encoded_put(&b, string([]u8{c}), "")
+				encoded_put(b, string([]u8{c}), "")
 			}
 		}
 	} else if p.path != "" || special {
 		if p.folder != "" {
-			path_put(&b, int(at.path), p.folder, special, true)
+			path_put(b, int(at.path), p.folder, special, true)
 		}
-		path_put(&b, int(at.path), p.path, special, false)
+		path_put(b, int(at.path), p.path, special, false)
 	}
 	at.query = u32(b.count)
 	if p.has_query {
-		put_unit(&b, '?')
-		encoded_put(&b, p.query, "\"#<>'" if special else "\"#<>")
+		put_unit(b, '?')
+		encoded_put(b, p.query, "\"#<>'" if special else "\"#<>")
 	}
 	at.fragment = u32(b.count)
 	if p.has_fragment {
-		put_unit(&b, '#')
-		encoded_put(&b, p.fragment, "\"<>`")
+		put_unit(b, '#')
+		encoded_put(b, p.fragment, "\"<>`")
 	}
-	href = builder_done(&b) or_return
-	return href, at, true, true
+	return at, true
 }
 
 @(private="file")
@@ -581,11 +677,13 @@ address_from :: proc "contextless" (vm: ^VM, args: []Value) -> (href: Value, at:
 	}
 	t := to_string(vm, args[1]) or_return
 	other := string_utf8(vm, t) or_return
-	base: Url
-	base.href, base.parts, valid = address_read(vm, other, nil) or_return
+	base: Address
+	whole: Value
+	whole, base.parts, valid = address_read(vm, other, nil) or_return
 	if !valid {
 		return UNDEFINED, at, false, true
 	}
+	base.text = string_text(as_string(whole), nil)
 	return address_read(vm, text, &base)
 }
 
@@ -628,7 +726,7 @@ url_href :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 @(private="file")
 part_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	u := this_url(vm, this) or_return
-	p, at, t := pieces_of(u), u.parts, href_text(u)
+	p, at, t := pieces_of(address_of(u)), u.parts, href_text(u)
 	part: string
 	switch Part(as_int(vm.callee.data[0])) {
 	case .Href:     return u.href, true
@@ -672,7 +770,7 @@ part_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 		u.href, u.parts = href, parts
 		return UNDEFINED, params_read(vm, u)
 	}
-	p := pieces_of(u)
+	p := pieces_of(address_of(u))
 	old_special, _ := is_special(p.scheme)
 	strange := ""
 	#partial switch part {
@@ -815,7 +913,7 @@ params_read :: proc "contextless" (vm: ^VM, u: ^Url) -> bool {
 	}
 	u.params.list.count, u.params.list.length = 0, 0
 	keep(vm, u.href)
-	return query_read(vm, u.params.list, pieces_of(u).query)
+	return query_read(vm, u.params.list, pieces_of(address_of(u)).query)
 }
 
 // https://url.spec.whatwg.org/#urlencoded-parsing
@@ -895,7 +993,7 @@ params_changed :: proc "contextless" (vm: ^VM, params: ^Url_Params) -> bool {
 		return true
 	}
 	query := query_write(vm, params.list) or_return
-	p := pieces_of(params.url)
+	p := pieces_of(address_of(params.url))
 	p.query = string_text(as_string(query), nil)
 	p.has_query = p.query != ""
 	href, parts, valid := pieces_join(vm, p, .Search, "") or_return

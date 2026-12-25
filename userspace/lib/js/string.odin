@@ -520,6 +520,10 @@ builder_room :: proc "contextless" (b: ^Builder, count: int, is_wide: bool) -> b
 	if need <= b.capacity && becomes_wide == b.is_wide {
 		return true
 	}
+	if b.vm == nil { // It writes to memory that is not of a VM, and that is all there is.
+		b.failed = true
+		return false
+	}
 	if b.count + count > STRING_MOST {
 		throw_range(b.vm, "Invalid string length")
 		b.failed = true

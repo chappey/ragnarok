@@ -423,3 +423,57 @@ js_random_bytes :: proc(t: ^testing.T) {
 	testing.expect_value(t, run("log(crypto.getRandomValues(v) === v, v, crypto.getRandomValues(new Uint16Array(1)), crypto.randomUUID(), crypto)"), "true 1,18,35,52 22085 6778899a-abbc-4dde-af00-112233445566 [object Crypto];")
 	testing.expect_value(t, run("log(fails(() => crypto.getRandomValues(new Float32Array(1))), fails(() => crypto.getRandomValues(new Uint8Array(65537))), fails(() => crypto.getRandomValues([1])), new Set([1, 2, 3].map(() => crypto.randomUUID())).size)"), "TypeMismatchError QuotaExceededError TypeError 3;")
 }
+
+// -- For a host --
+
+// `address_resolve` says what `new URL` does, with any room, and takes none of it that it was not given.
+@(test)
+js_address_resolve :: proc(t: ^testing.T) {
+	bases := []string {
+		"", "http://User:p%40w@Example.com:80/a/b/d?q=1#h", " https://a.b/c/../d/\n", "http://0x7f.1", "file:///C|/a/b", "mailto:x@y z", "data:a b#c", "odd://H/x/y",
+		"odd:/x/y", "ws://[::1]:81/", "HT\tTP:\n//\u00fc@a/\u00fc/\u00fc?\u00fc#\u00fc", "/a", "http://a b/", "http://a:99999",
+	}
+	texts := []string {
+		"", " ", "\t\n", "../c?q=1#h", "HTTP://User:pw@Example.com:80/a/b/d", "http://a/b c/\u00fc?\u00fc#x y", "http://0x7f.1/", "//x:81", "http://a/./b/../%2e/c", "/a", "?x='\"<>",
+		"#a b`", "http:c", "http:/c", "http:\\\\c\\d", "https:c", "http://a b/", "http://a:80/%7E/../b?q#f", "HTTPS://[::1:0:0]:444", "http://[1:2", "mailto:x@y z", "file:///C|/a/..",
+		"file:x", "file://localhost/x", "http://1.2.3/", "http://1.2.3.4.5/", "http://a.09/", "http://256.1.1.1", "data:a b#c d", "javascript:alert('1')", "..", "./.", "a/../../..", "\\\\x\\y", "//", "///",
+		"http://", "http://:80", "http://@", "http://u:p@/", "http://a:/", "http://a:x/", "http://%61%2e/", "http://a%/", "x:y:z", "1x:y", "a\tb\nc\r/d", "http://a@b@c/", "\u00fc\U0001F600", ":", "://",
+	}
+	testing.expect(t, js.vm_init(&vm, memory[:], 1))
+	run("var href = (...a) => { try { console.log(new URL(...a).href) } catch (e) { console.log('!' + e.name) } }")
+	quoted :: proc(text: string) -> string {
+		b := strings.builder_make(context.temp_allocator)
+		for r in text {
+			fmt.sbprintf(&b, "\\u{{%x}}", int(r))
+		}
+		return fmt.tprintf("'%s'", strings.to_string(b))
+	}
+	for base in bases {
+		for text in texts {
+			wanted := run(fmt.tprintf("href(%s%s)", quoted(text), fmt.tprintf(", %s", quoted(base)) if base != "" else ""))
+			buffer: [1024]u8
+			most := 6 * len(base) + 4 * len(text) + 64
+			href, result := js.address_resolve(text, base, buffer[:most])
+			gave := fmt.tprintf("%s;", "!TypeError" if result == .Invalid else href if result == .Valid else "no room")
+			testing.expectf(t, gave == wanted, "%q from %q gave %s not %s", text, base, gave, wanted)
+			for room in 0 ..< most {
+				for &c in buffer {
+					c = 0xEE
+				}
+				less, how := js.address_resolve(text, base, buffer[:room])
+				testing.expectf(t, how == .No_Room || how == result && less == href_of(wanted, result), "%q from %q in %d bytes gave %q", text, base, room, less)
+				for c in buffer[room:] {
+					testing.expect_value(t, c, 0xEE)
+				}
+			}
+		}
+	}
+	href_of :: proc(wanted: string, result: js.Address_Result) -> string {
+		return wanted[:len(wanted) - 1] if result == .Valid else ""
+	}
+	// Whatever a script did to `URL`
+	run("URL = null; Object.prototype.toString = null")
+	buffer: [200]u8
+	href, result := js.address_resolve("b", "http://a/", buffer[:])
+	testing.expect(t, result == .Valid && href == "http://a/b")
+}
