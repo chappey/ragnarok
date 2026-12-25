@@ -1,6 +1,7 @@
 package tests
 
 import "core:fmt"
+import "core:math"
 import "core:strings"
 import "core:testing"
 import "lib:calc"
@@ -92,7 +93,7 @@ calc_formulas_give_known_results :: proc(t: ^testing.T) {
 		{"SUM(A1:A6)", "16"}, {"SUM(B2:B4)*1.2", "108"}, {"sum(a1:a3, 4, B1)", "20"}, {"SUM(A1;A2)", "3"}, {"SUM(E1:E4)", "0"}, {"SUM(C1:C4)", "0"},
 		{"SUM(E1:E6)", "#DIV/0!"}, {"SUM(\"x\")", "#VALUE!"}, {"SUM(B:B)", "210"}, {"AVERAGE(A1:A6)", "3.2"}, {"AVERAGE(C1:C3)", "#DIV/0!"},
 		{"MIN(A1:B6)", "1"}, {"MAX(A1:B6, 99)", "99"}, {"MIN(E1:E4)", "-0.6"}, {"COUNT(A1:F6)", "20"}, {"COUNTA(A1:F6)", "28"}, {"COUNTA(A5)", "0"},
-		{"MEDIAN(A1:A6)", "3"}, {"MEDIAN(A1:A4)", "2.5"}, {"MEDIAN(5, 1, 9)", "5"}, {"MEDIAN(E1:E4)", "0.15"}, {"PRODUCT(A1:A4)", "24"},
+		{"MEDIAN(A1:A6)", "3"}, {"MEDIAN(A1:A4)", "2.5"}, {"MEDIAN(5, 1, 9)", "5"}, {"MEDIAN(E1:E4)", "0.15"}, {"MEDIAN(1e308, 1.4e308)", "1.2e308"}, {"PRODUCT(A1:A4)", "24"},
 		{"ROUND(STDEV(2,4,4,4,5,5,7,9), 6)", "2.13809"}, {"AND(A1>0, A2>0)", "TRUE"}, {"OR(A1>5, A2>5)", "FALSE"}, {"MAX(D1:D3)", "2026-02-28"},
 		{"CONCAT(A1, \"-\", C1:C2, F1)", "1-applepearTRUE"}, {"CONCAT(CONCAT(\"a\",\"b\"),CONCAT(\"c\",1))", "abc1"},
 		// Choices
@@ -219,6 +220,14 @@ calc_numbers_fit_their_room :: proc(t: ^testing.T) {
 		{123456789012345678, 2, true, "123,456,789,012,346,000.00"}, {999.999, 2, true, "1,000.00"}, {0, 3, false, "0.000"}, {0.007, 2, false, "0.01"}, {100, 0, true, "100"},
 	}) {
 		testing.expectf(t, calc.number_fixed(&buffer, c.number, c.places, c.grouped) == c.text, "%v is %q", c.number, calc.number_fixed(&buffer, c.number, c.places, c.grouped))
+	}
+	// What is not finite is shown as an error, and ends.
+	for number in ([]f64{math.INF_F64, -math.INF_F64, math.nan_f64()}) {
+		testing.expect_value(t, calc.number_format(&buffer, number), "#NUM!")
+		testing.expect_value(t, calc.number_fixed(&buffer, number, 2, true), "#NUM!")
+		testing.expect_value(t, calc.exponent_format(&buffer, number, 3), "#NUM!")
+		calc.number_fit(&buffer, number, 3)
+		calc.number_round(number, 2, .Up)
 	}
 	testing.expect_value(t, calc.time_text(buffer[:], 14.5 / 24, hour_24 = false), "2:30 PM")
 	testing.expect_value(t, calc.time_text(buffer[:], 0, hour_24 = false), "12:00 AM")

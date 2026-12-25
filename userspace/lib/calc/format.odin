@@ -82,9 +82,19 @@ number_from_decimal :: proc "contextless" (digits: u64, exponent: int) -> f64 {
 	return math.ldexp(f64(kept), -1074)
 }
 
-// The first digits of a finite number above 0, rounded: number = digits / 10^(DIGITS_MOST - 1) * 10^exponent
+// Whether it is a number at all, and not what a sum of two huge ones comes to
+@(private)
+is_finite :: proc "contextless" (number: f64) -> bool {
+	return abs(number) <= max(f64)
+}
+
+// The first digits of a number above 0, rounded: number = digits / 10^(DIGITS_MOST - 1) * 10^exponent. One that is not
+// finite has the largest of all.
 @(private)
 number_to_decimal :: proc "contextless" (number: f64) -> (digits: u64, exponent: int) {
+	if !is_finite(number) {
+		return DIGITS_LIMIT - 1, 308
+	}
 	fraction, power := math.frexp(number)
 	w := wide_make(u128(u64(fraction * (1 << 53))), power - 53)
 	exponent = DIGITS_MOST - 1
@@ -126,9 +136,13 @@ add :: proc "contextless" (o: ^Output, text: string) {
 }
 
 // The shortest text that has the first 15 digits, such as 0.3, -12.5 or 1.5e-7. evaluate reads all of them.
+// What is not finite is an error.
 number_format :: proc "contextless" (buffer: ^[FORMAT_BYTES]u8, number: f64) -> string {
 	if number == 0 { // -0 too
 		return "0"
+	}
+	if !is_finite(number) {
+		return error_code(.Too_Large)
 	}
 	o := Output{bytes = buffer}
 	add(&o, "-" if number < 0 else "")

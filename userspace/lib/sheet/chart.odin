@@ -11,6 +11,7 @@ dates before them name the places along the axis, and texts above them the serie
 
 CHART_SERIES_MOST :: 4 // more colors than that cannot be told apart by everyone
 CHART_POINTS_MOST :: 2048 // our choice: of more values than that, several are one point
+CHART_VALUE_MOST  :: 1e300 // our choice: beyond that, the way from the lowest to the highest may be no number
 
 Chart_Point :: struct {
 	low, high: f64, // of the values that it stands for
@@ -109,7 +110,7 @@ chart_make :: proc "contextless" (s: ^Sheet, g: ^Chart_Data) {
 		any := false
 		for k in 0 ..< g.count {
 			c := cell_find(s, chart_cell(g, g.shown, k))
-			if c == nil || c.kind != .Number {
+			if c == nil || c.kind != .Number || abs(c.number) > CHART_VALUE_MOST {
 				continue
 			}
 			p := &points[k / g.each]
@@ -140,10 +141,12 @@ chart_axis :: proc "contextless" (s: ^Sheet, g: ^Chart_Data, part: f64) -> (a: C
 		low, high = min(low, 0), max(high, 0)
 	}
 	if low == high {
-		low, high = low - 1, high + 1
+		around := 1 if abs(low) < 1e15 else abs(low) / 10 // 1 is nothing beside a large one
+		low, high = low - around, high + around
 	}
 	a.step = calc.step_find((high - low) * part)
 	a.first, a.last = int(math.floor(low / a.step.size + 1e-9)), int(math.ceil(high / a.step.size - 1e-9))
+	a.last = max(a.last, a.first + 1) // the smallest numbers are closer than any step
 	a.low, a.high = f64(a.first) * a.step.size, f64(a.last) * a.step.size
 	return
 }

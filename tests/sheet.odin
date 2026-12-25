@@ -2,6 +2,7 @@ package tests
 
 import "base:runtime"
 import "core:fmt"
+import "core:math"
 import "core:mem"
 import "core:strings"
 import "core:testing"
@@ -795,4 +796,38 @@ sheet_files_have_bounds :: proc(t: ^testing.T) {
 	sheet.clear(s)
 	type(s, "A2 1", "A4 '")
 	testing.expect_value(t, csv_text(s, {}), "\"\"\n1\n\"\"\n\"\"\n")
+}
+
+// Whatever numbers there are, a chart has a few lines beside it, and a sum has a text.
+@(test)
+sheet_shows_the_largest_numbers :: proc(t: ^testing.T) {
+	g := new(sheet.Chart_Data)
+	defer free(g)
+	buffer: [sheet.SHOW_BYTES]u8
+	for c in ([][3]string {
+		{"5", "5", "10"}, {"1e308", "1e308", "#NUM!"}, {"1.7e308", "-1.7e308", "0"}, {"1.7e308", "3", "1.7e308"}, {"1e17", "1e17", "2e17"},
+		{"-1e300", "", "-1e300"}, {"1", "1.0000000000000002", "2"}, {"5e-324", "0", "4.94065645841247e-324"}, {"0", "0", "0"},
+	}) {
+		s := sheet_make()
+		defer sheet_free(s)
+		type(s, fmt.tprintf("A1 %s", c[0]), fmt.tprintf("A2 %s", c[1]))
+		sum := sheet.number_show(false, sheet.range_summary(s, range("A1:A2")).sum, {}, true, &buffer)
+		testing.expectf(t, sum == c[2], "%s and %s are %s, not %s", c[0], c[1], sum, c[2])
+		for kind in ([]sheet.Chart_Kind{.Bars, .Lines}) {
+			sheet.settings_set(s, {chart = kind, chart_range = range("A1:A2")})
+			g^ = {}
+			sheet.chart_make(s, g)
+			if g.shown == 0 {
+				continue
+			}
+			axis := sheet.chart_axis(s, g, 1.0 / 7)
+			lines := axis.last - axis.first
+			testing.expectf(t, lines > 0 && lines < 20 && axis.low <= g.low && axis.high >= g.high * (1 - 1e-9) && axis.high < math.INF_F64, "%v: %v", c, axis)
+			for i in axis.first ..= axis.last {
+				testing.expect(t, sheet.chart_axis_text(s, g, &buffer, axis.step, i) != "#NUM!")
+			}
+		}
+	}
+	testing.expect_value(t, sheet.number_show(false, 1e307, {style = .Percent}, true, &buffer), "#NUM!")
+	testing.expect_value(t, sheet.number_show(false, 1e300, {style = .Percent}, true, &buffer), "1e302%")
 }

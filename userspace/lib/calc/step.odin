@@ -5,13 +5,14 @@ import "lib:math"
 
 // Numbers along the axes of graphs and charts.
 
-// The distance of lines beside an axis: 1, 2 or 5 times a power of ten, and at least that long.
+// The distance of lines beside an axis: 1, 2 or 5 times a power of ten, and at least that long, as far as numbers go.
 Step :: struct {
 	digit, exponent: int,
 	size:            f64,
 }
 
-step_find :: proc "contextless" (least: f64) -> Step {
+step_find :: proc "contextless" (wanted: f64) -> Step {
+	least := clamp(wanted, 1e-300, 1e300) // so that there always is one
 	exponent := int(math.floor(math.log10(least))) - 1
 	for {
 		for digit in ([3]int{1, 2, 5}) {

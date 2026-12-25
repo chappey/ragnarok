@@ -128,7 +128,7 @@ number_show :: proc "contextless" (comma: bool, number: f64, format: Format, hou
 		text = calc.number_fixed(&inner, number, places, grouped = true)
 		front = "$" if format.style == .Dollar else "€" if format.style == .Euro else "£" if format.style == .Pound else ""
 	case .Percent:
-		text, back = calc.number_fixed(&inner, number * 100, places), "%"
+		text, back = calc.number_fixed(&inner, number * 100, places), "%" if abs(number) <= max(f64) / 100 else ""
 	case .Scientific: text = calc.exponent_format(&inner, number, places + 1, fixed = true)
 	case .Date:       return calc.date_text(buffer[:], number)
 	case .Date_Long:

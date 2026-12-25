@@ -55,7 +55,7 @@ number_round :: proc "contextless" (number: f64, places: int, rounding: Rounding
 number_fixed :: proc "contextless" (buffer: ^[FORMAT_BYTES]u8, number: f64, decimals: int, grouped := false) -> string {
 	size := abs(number)
 	places := clamp(decimals, 0, PLACES_MOST)
-	if size >= 1e18 {
+	if !(size < 1e18) {
 		return number_format(buffer, number)
 	}
 	digits, ok := decimal_round(size, places, .Near)
@@ -201,6 +201,9 @@ number_fit :: proc "contextless" (buffer: ^[FORMAT_BYTES]u8, number: f64, column
 
 // 1.5e7, whatever its size
 exponent_format :: proc "contextless" (buffer: ^[FORMAT_BYTES]u8, number: f64, digits: int, fixed := false) -> string {
+	if !is_finite(number) {
+		return number_format(buffer, number)
+	}
 	places := clamp(digits, 1, DIGITS_MOST) - 1
 	exponent := 0
 	size := f64(0)

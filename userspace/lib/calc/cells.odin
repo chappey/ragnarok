@@ -858,7 +858,8 @@ median_find :: proc "contextless" (p: ^Parser, parts: []Range, t: ^Totals) -> (m
 			s.part, s.below = 0, 0
 		}
 		if s.has_upper {
-			s.upper = (number(s.low) + s.upper) / 2
+			low, high := number(s.low), s.upper
+			s.upper = (low + high) / 2 if abs(low) < 1e300 else low / 2 + high / 2 // the sum of two such has no number
 			break
 		}
 		s.upper = number(s.low)
