@@ -96,14 +96,30 @@ usual_for :: proc "contextless" (path: string) -> string {
 		{".sheet", "sheet"}, {".csv", "sheet"}, {".tsv", "sheet"}, {".xlsx", "sheet"}, {".xlsm", "sheet"},
 		{".obj", "scene"}, {".glb", "scene"}, {".synth", "synth"}, {".song", "tracker"},
 		{".wad", "doom"},
-		{".zip", "files"},
 	}
 	for e in ENDINGS {
 		if fmt.ends_fold(path, e.ending) {
 			return e.app
 		}
 	}
-	return "edit"
+	kind, _ := archive_of(path)
+	return "files" if kind != .None else "edit"
+}
+
+Archive :: enum u8 {
+	None,
+	Zip,
+	Tar,
+}
+
+// What kind of archive a file of that name is, and its ending.
+archive_of :: proc "contextless" (path: string) -> (kind: Archive, ending: string) {
+	for e in ([?]string{".zip", ".tar", ".tar.gz", ".tgz", ".tar.zst"}) {
+		if fmt.ends_fold(path, e) {
+			return .Zip if e == ".zip" else .Tar, e
+		}
+	}
+	return
 }
 
 // The part of a path in front of its last name.

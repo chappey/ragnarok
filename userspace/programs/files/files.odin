@@ -5,8 +5,8 @@ package files
 
 import "lib:app"
 import "lib:draw"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:opener"
 import "lib:keys"
 import "lib:ui"
 
@@ -50,7 +50,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 	places_read()
 	folder_read("")
-	if app.g_folder_count == 1 && g.list.count > 0 && fmt.ends_fold(picked_entry().name, ".zip") {
+	if app.g_folder_count == 1 && g.list.count > 0 && opener.usual_for(picked_entry().name) == "files" {
 		alone_open()
 	}
 	if g_choose.on {
@@ -114,7 +114,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		if app.g_trouble_count > 0 {
 			message_set(string(app.g_trouble[:app.g_trouble_count]))
-			app.g_trouble_count = 0
+			app.g_trouble_count, g_unpack_failed = 0, true
 			due = true
 		}
 		if due || idle { // waking for nothing may mean a new size
