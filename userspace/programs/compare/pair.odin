@@ -40,7 +40,7 @@ g_changed: [2]int // lines that are only in this text
 // Whether something was copied that can still be saved.
 is_unsaved :: proc "contextless" () -> bool {
 	for file, side in g_files {
-		if g_merge.changed[side] > 0 && file.files != nil && file.files.writable {
+		if g_merge.changed[side] > 0 && file.files != nil {
 			return true
 		}
 	}
@@ -176,12 +176,23 @@ pair_reload :: proc "contextless" (discard: bool) {
 
 // -- Saving --
 
-// Writes each file that something was copied to.
+g_copied: int // the side that the user is asked about
+
+// Writes each file that something was copied to. For one that can only be read the user says where.
 save :: proc "contextless" () {
 	saved, waits := 0, 0
 	for &file, side in g_files {
 		if g_merge.changed[side] == 0 {
 			continue
+		}
+		if !file.files.writable {
+			g_copied = side
+			start := len(file.name)
+			for start > 0 && file.name[start - 1] != '/' {
+				start -= 1
+			}
+			app.choose_save(file.name[start:])
+			return
 		}
 		waits += 1
 		if problem := file_save(&file, side); problem != "" {
@@ -197,12 +208,28 @@ save :: proc "contextless" () {
 	}
 }
 
+// Writes the text of a side to where the user wants it. What it was read from stays on show.
+copy_save :: proc "contextless" () {
+	to, ok := app.chosen_take()
+	if !ok {
+		return
+	}
+	error := ipc.Fs_Error.None
+	if g_merge.changed[g_copied] > 0 {
+		error = file_write(&to.files, "", g_copied)
+	}
+	ipc.files_leave(&to.files)
+	if error != .None {
+		message_set(ipc.fs_error_text(error))
+		return
+	}
+	merge_saved(&g_merge, g_copied)
+	message_set("Saved. 's' again saves the other side" if is_unsaved() else "Saved", good = true)
+}
+
 // Returns why it could not be saved, or "".
 @(private="file")
 file_save :: proc "contextless" (file: ^File, side: int) -> string {
-	if !file.files.writable {
-		return "The left file was given only to read" if side == 0 else "The right file was given only to read"
-	}
 	same, error := file_same(file, side)
 	if error != .None && error != .Not_Found {
 		return ipc.fs_error_text(error)
@@ -210,7 +237,7 @@ file_save :: proc "contextless" (file: ^File, side: int) -> string {
 	if !same {
 		return "Something else has changed that file, so it stays as it is: 'R' reads both again"
 	}
-	if error = file_write(file, side); error != .None {
+	if error = file_write(file.files, file.path, side); error != .None {
 		return ipc.fs_error_text(error)
 	}
 	merge_saved(&g_merge, side)
@@ -266,9 +293,8 @@ file_same :: proc "contextless" (file: ^File, side: int) -> (same: bool, error: 
 
 // The old file stays until the new one is complete.
 @(private="file")
-file_write :: proc "contextless" (file: ^File, side: int) -> ipc.Fs_Error {
-	f := file.files
-	ipc.fs_call(f, .Create, file.path) or_return
+file_write :: proc "contextless" (f: ^ipc.Files, path: string, side: int) -> ipc.Fs_Error {
+	ipc.fs_call(f, .Create, path) or_return
 	pieces := Pieces{merge = &g_merge, side = side}
 	rest: []u8
 	for {

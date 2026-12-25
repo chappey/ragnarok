@@ -66,8 +66,16 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			idle = false
 			stale |= ui.event(&g_ui, event) || key != 0
 			key_take(key)
-			if event.kind == .Drop {
-				files_drop(int(event.x))
+			#partial switch event.kind {
+			case .Drop:
+				files_take(0 if int(event.x) < int(ipc.g_window.width) / 2 else 1)
+				stale = true
+			case .Chosen:
+				if app.g_choosing == .Save {
+					copy_save()
+				} else if app.chosen_drop() {
+					files_chosen()
+				}
 				stale = true
 			}
 			if event.kind == .Button {
@@ -99,8 +107,17 @@ given_compare :: proc "contextless" () {
 	g_showing, g_has_folders = .Pair, false
 	g_refused = "Comparing..."
 	window_draw()
-	if app.g_folder_count != 2 {
-		g_refused = "It needs two files or two folders: compare <old> <new>"
+	switch app.g_folder_count {
+	case 0:
+		g_refused = "O opens two texts, or first the old one"
+		return
+	case 1:
+		g_refused = "This is one: O opens the new one"
+		g_files[0].name = app.folder_path(&app.g_folders[0], g_files[0].name_bytes[:])
+		return
+	case 2:
+	case:
+		g_refused = "It needs two files or two folders, and not more"
 		return
 	}
 	folders := 0
@@ -121,8 +138,34 @@ given_compare :: proc "contextless" () {
 	}
 }
 
-// Two files take the place of both, and one that of the one on whose side it was dropped.
-files_drop :: proc "contextless" (x: int) {
+open_ask :: proc "contextless" () {
+	if is_unsaved() {
+		message_set("Not saved: 's' saves, and 'R' drops the changes")
+		return
+	}
+	app.choose_open(many = true) // only to read: where to save is asked again
+}
+
+// One file is the new one, unless there is no text yet that it could be compared with.
+files_chosen :: proc "contextless" () {
+	if d := app.g_dropped[:]; app.g_dropped_count == 2 { // they come in the order of the list, which tells nothing
+		first, second := ipc.fs_call(&d[0].files, .Open), ipc.fs_call(&d[1].files, .Open)
+		if first == .None && second == .None && d[0].channel.modified > d[1].channel.modified {
+			d[0], d[1] = d[1], d[0]
+		}
+	}
+	f := &app.g_folders[0].files
+	if app.g_folder_count > 0 && !is_unsaved() && ipc.fs_call(f, .Open) == .None && f.channel.is_directory {
+		pair_close()
+		app.dropped_take()
+		given_compare()
+		return
+	}
+	files_take(1)
+}
+
+// Two files take the place of both, and one that of the one on this side.
+files_take :: proc "contextless" (side: int) {
 	if app.g_dropped_count == 0 {
 		return
 	}
@@ -135,11 +178,14 @@ files_drop :: proc "contextless" (x: int) {
 		return
 	}
 	pair_close()
-	if app.g_dropped_count == 1 && app.g_folder_count == 2 {
-		side := 0 if x < int(ipc.g_window.width) / 2 else 1
-		ipc.files_leave(&app.g_folders[side])
+	if app.g_dropped_count == 1 && (app.g_folder_count == 1 || app.g_folder_count == 2) {
+		if app.g_folder_count == 2 {
+			ipc.files_leave(&app.g_folders[side])
+		} else {
+			app.g_folders[1 - side] = app.g_folders[0]
+		}
 		app.g_folders[side] = app.g_dropped[0]
-		app.g_dropped_count = 0
+		app.g_folder_count, app.g_dropped_count = 2, 0
 	} else {
 		app.dropped_take()
 	}
@@ -169,6 +215,10 @@ key_take :: proc "contextless" (key: keys.Key) {
 		return
 	}
 	g_message = ""
+	if key == 'O' || key == keys.CONTROL | 'o' {
+		open_ask()
+		return
+	}
 	if g_showing == .Folders {
 		folders_key(key)
 		return
@@ -251,7 +301,7 @@ change_copy :: proc "contextless" (from: From) {
 	case:
 		change_show(g_hunk)
 		if side := 1 if from == .Old else 0; !g_files[side].files.writable {
-			message_set("Copied in this window only: that file was given only to read")
+			message_set("Copied. That file can only be read, so 's' asks where to save it")
 		}
 	}
 }

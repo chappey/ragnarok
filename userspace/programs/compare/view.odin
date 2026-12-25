@@ -262,7 +262,7 @@ status_draw :: proc "contextless" (r: draw.Rect, columns: int) -> (key: keys.Key
 		}
 	}
 	// Those at the end give way first.
-	buttons: [8]Button
+	buttons: [9]Button
 	count := 0
 	if is_unsaved() {
 		buttons[0] = {"Save (s)", 's'}
@@ -271,7 +271,7 @@ status_draw :: proc "contextless" (r: draw.Rect, columns: int) -> (key: keys.Key
 	for b in ([?]Button {
 		{"Next (n)", 'n'}, {"Previous (p)", 'p'}, {"Copy >", '>'}, {"Copy <", '<'},
 		{"Side by side (w)" if g_unified else "Unified (w)", 'w'}, {"Unfold (z)" if g_folds else "Fold (z)", 'z'},
-		{"Back (q)" if g_has_folders else "Quit (q)", 'q'},
+		{"Back (q)" if g_has_folders else "Quit (q)", 'q'}, {"Open (O)", 'O'},
 	}) {
 		if b.key != 'w' || !g_unified || columns >= SIDES_COLUMNS {
 			buttons[count] = b

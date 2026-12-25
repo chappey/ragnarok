@@ -720,7 +720,8 @@ apps := [?]App {
 		name     = "compare",
 		about    = "show how two text files or folders differ, and merge them",
 		category = .Utilities,
-		args     = {{"old", .Either, .One, false}, {"new", .Either, .One, false}},
+		args     = {{"old", .Either, .Optional, false}, {"new", .Either, .Optional, false}},
+		alone    = true,
 	},
 	{
 		name     = "storage",
