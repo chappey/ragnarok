@@ -47,7 +47,7 @@ Tokens :: struct {
 	cdata:  bool, // <![CDATA[ is text here
 	nulls:  bool, // a byte that is 0 becomes U+FFFD here, and is left out elsewhere
 	token:  Token,
-	names:  [NAMES_COUNT]u16, // where each is in NAMES
+	names:  [NAMES_COUNT]u16, // where each is in NAMES, or all 0 as long as nobody looked for one
 }
 
 @(private)
@@ -541,6 +541,9 @@ reference_take :: proc "contextless" (t: ^Tokens, text: []u8, in_attribute: bool
 	}
 	for length := most; length >= 2; length -= 1 {
 		name := string(text[:length])
+		if t.names[NAMES_COUNT - 1] == 0 {
+			names_index(t)
+		}
 		from, until := 0, NAMES_COUNT
 		for from < until {
 			middle := (from + until) / 2

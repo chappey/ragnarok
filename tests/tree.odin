@@ -281,9 +281,10 @@ html_reads_and_writes_a_part :: proc(t: ^testing.T) {
 		d.nodes = d.nodes[:roll(&dice, 60) + 12]
 		around := html.element_new(d, names[roll(&dice, len(names))])
 		if part := html.fragment_read(parser, d, around, string(text)); part != 0 {
-			whole := html.serialize(d, part, nil)
-			into := make([]u8, whole, context.temp_allocator)
-			testing.expect(t, html.serialize(d, part, into) == whole)
+			into := make([]u8, 1 << 20, context.temp_allocator)
+			whole := html.serialize(d, part, into)
+			testing.expect(t, whole <= len(into) && html.serialize(d, part, into[:whole]) == whole)
+			testing.expect(t, whole == 0 || html.serialize(d, part, into[:whole - 1]) > whole - 1)
 			html.tree_free(d, part)
 		}
 		used := 0

@@ -64,7 +64,6 @@ parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, charset := Ch
 	d.free, d.dead, d.serial = 0, 0, 0
 	p^ = {}
 	p.d = d
-	names_index(p)
 	input_take(d, data, charset)
 	p.end = d.used
 	d.packed_used, d.packed_attrs = d.used, 0

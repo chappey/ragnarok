@@ -28,9 +28,9 @@ fragment_read :: proc "contextless" (p: ^Parser, d: ^Document, host: Id, text: s
 		return 0
 	}
 	d.used += count
+	names := p.names // which take longer to find than most of what scripts read here
 	p^ = {}
-	p.d, p.at, p.end = d, from, d.used
-	names_index(p)
+	p.d, p.at, p.end, p.names = d, from, d.used, names
 	p.host = host
 	push(p, root)
 	n := &d.nodes[host]
@@ -98,7 +98,8 @@ write_escaped :: proc "contextless" (w: ^Writer, text: string, in_attribute: boo
 }
 
 /*
-Writes what is in a node, and with `itself` that too, as HTML. Returns how many bytes that are, even if `into` is too small.
+Writes what is in a node, and with `itself` that too, as HTML. Returns how many bytes that are, or some number above that of
+`into` if that is too small.
 https://html.spec.whatwg.org/multipage/parsing.html#serialising-html-fragments
 */
 serialize :: proc "contextless" (d: ^Document, top: Id, into: []u8, itself := false) -> int {
@@ -107,7 +108,7 @@ serialize :: proc "contextless" (d: ^Document, top: Id, into: []u8, itself := fa
 		node_write(d, &w, top)
 	}
 	if !is_void(d, top) {
-		for at := d.nodes[inside(d, top)].first; at != 0; {
+		for at := d.nodes[inside(d, top)].first; at != 0 && w.count <= len(into); {
 			node_write(d, &w, at)
 			if first := d.nodes[inside(d, at)].first; first != 0 && !is_void(d, at) {
 				at = first
@@ -171,6 +172,9 @@ node_write :: proc "contextless" (d: ^Document, w: ^Writer, id: Id) {
 	case .Element:
 		write(w, "<", capital_name(n.space, name_of(d, id)))
 		for a in d.attrs[n.attrs:][:n.attr_count] {
+			if w.count > len(w.into) {
+				break
+			}
 			write(w, " ", capital_name(n.space, text_of(d, a.name)), "=\"")
 			write_escaped(w, text_of(d, a.value), true)
 			write(w, "\"")
