@@ -154,18 +154,24 @@ tcp_open :: proc "contextless" (to: Address, peer: u16) -> (c: ^Connection, prob
 	return
 }
 
-// Queues all the bytes. False if the connection broke.
+// Queues all the bytes. False if the connection broke, or the other side took nothing for as long as a reader waits: it
+// can say for ever that it has no room. https://www.rfc-editor.org/rfc/rfc9293.html#section-3.8.6.1
 tcp_write :: proc "contextless" (c: ^Connection, data: []u8) -> bool {
 	rest := data
+	end := u64(0) // there is no job in the main loop, where whoever writes looks for room first
 	for c.state == .Open && len(rest) > 0 {
-		n := tcp_queue(c, rest)
-		rest = rest[n:]
-		if n == 0 {
-			pump(0)
-			if client_is_gone() {
-				c.problem = GONE
-				tcp_abort(c)
-			}
+		if n := tcp_queue(c, rest); n > 0 {
+			rest = rest[n:]
+			end = 0
+			continue
+		}
+		if end == 0 {
+			end = now() + (g_job.patience if g_job.patience > 0 else SILENCE_US)
+		}
+		pump(end)
+		if gone := client_is_gone(); gone || now() >= end {
+			c.problem = GONE if gone else "The host has gone silent"
+			tcp_abort(c)
 		}
 	}
 	return len(rest) == 0
