@@ -199,12 +199,21 @@ css_calculates :: proc(t: ^testing.T) {
 		{"10px", 10, 0}, {"2em", 32, 0}, {"50%", 0, 5000}, {"calc(50% - 2*10px)", -20, 5000}, {"calc(1em + 2rem)", 48, 0},
 		{"calc((1px + 2px) * 3)", 9, 0}, {"calc(100px / 4)", 25, 0}, {"calc(10vw - 1vh)", 74, 0}, {"min(10px, 5px)", 5, 0},
 		{"max(1em, 5px)", 16, 0}, {"clamp(10px, 5px, 20px)", 10, 0}, {"calc(-1 * (2px + 3px))", -5, 0},
+		{"clamp(none, 5px, 2px)", 2, 0}, {"clamp(10px, 5px, none)", 10, 0}, {"round(15px, 10px)", 20, 0}, {"round(down, 19px, 10px)", 10, 0},
+		{"round(up, 11px, 10px)", 20, 0}, {"round(to-zero, -19px, 10px)", -10, 0}, {"round(up, 1px, infinity * 1px)", 1e9, 0},
+		{"mod(18px, 5px)", 3, 0}, {"mod(-18px, 5px)", 2, 0}, {"rem(-18px, 5px)", -3, 0}, {"mod(1px, 0px)", 0, 0}, {"mod(-1px, infinity * 1px)", 0, 0},
+		{"rem(-1px, infinity * 1px)", -1, 0}, {"calc(sin(30deg) * 10px)", 5, 0}, {"calc(cos(pi) * 1px)", -1, 0}, {"calc(tan(atan(2)) * 1px)", 2, 0},
+		{"calc(sin(atan2(1px, 1px)) * sqrt(2) * 8px)", 8, 0}, {"calc(pow(2, 3) * 1px)", 8, 0}, {"hypot(30px, 40px)", 50, 0}, {"hypot(-5px)", 5, 0},
+		{"calc(log(8, 2) * 1px)", 3, 0}, {"calc(log(exp(4)) * 1px)", 4, 0}, {"abs(-7px)", 7, 0}, {"calc(sign(-7px) * 1px)", -1, 0},
+		{"abs(-7%)", 0, 700}, {"calc(infinity * 1px)", 1e9, 0}, {"calc(-infinity * 1px)", -1e9, 0}, {"calc(1px / 0)", 1e9, 0}, {"calc(NaN * 1px)", 0, 0},
+		{"calc(0 * infinity * 1px)", 0, 0}, {"calc(1px / infinity)", 0, 0}, {"max(1px, NaN * 1px, 2px)", 0, 0}, {"calc(100vw / 1px * 1px)", 800, 0},
 	}) {
 		sheet := strings.concatenate({"#two{margin-left:", c.text, "}"}, context.temp_allocator)
 		got := css_style(css_read(CSS_PAGE, sheet), "two").length[.Margin_Left]
-		testing.expectf(t, got == css.Len{px = c.px, part = c.part}, "%s: %v", c.text, got)
+		testing.expectf(t, abs(got.px - c.px) < 1e-4 && got == css.Len{px = got.px, part = c.part}, "%s: %v", c.text, got)
 	}
-	for text in ([]string{"calc(1px +2px)", "calc(1px * 2px)", "calc(1px / 0px)", "calc(1px", "5", "calc()"}) {
+	for text in ([]string{"calc(1px +2px)", "calc(1px * 2px)", "calc(1px / 0px)", "calc(1px", "5", "calc()", "calc(1px * 1deg)", "calc(1px + 1)", "sin(30deg)",
+	                       "calc(sin(1px) * 1px)", "sqrt(4px)", "round(1px)", "round(1px, 1)", "mod(1px)", "calc(45deg)", "clamp(1px, none, 2px)", "min(none, 1px)"}) {
 		if text == "calc(1px" {
 			continue // the end of the sheet closes it
 		}
@@ -212,6 +221,9 @@ css_calculates :: proc(t: ^testing.T) {
 		got := css_style(css_read(CSS_PAGE, sheet), "two").length[.Margin_Left]
 		testing.expectf(t, got == css.Len{px = 7}, "%s: %v", text, got)
 	}
+	turned := css_read(CSS_PAGE, "#two{rotate:calc(-45deg * -2)}")
+	m := css.moved(turned, css_style(turned, "two"), 0, 0)
+	testing.expectf(t, abs(m[0]) < 1e-6 && abs(m[1] - 1) < 1e-6, "%v", m)
 }
 
 // https://www.w3.org/TR/css-grid-1/#track-sizing

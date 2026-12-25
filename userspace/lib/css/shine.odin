@@ -147,13 +147,7 @@ gradient_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, size: [2
 		#partial switch t.kind {
 		case .Comma: break loop
 		case .Dimension:
-			turn := f32(0)
-			switch text_of(c, t.text) { // https://www.w3.org/TR/css-values-4/#angles
-			case "deg":  turn = math.PI / 180
-			case "grad": turn = math.PI / 200
-			case "rad":  turn = 1
-			case "turn": turn = 2 * math.PI
-			}
+			turn := angle_unit(text_of(c, t.text))
 			if !g.radial && turn != 0 {
 				sine, cosine := math.sincos(clamp(t.number, -1e6, 1e6) * turn)
 				way = {sine, -cosine}
@@ -163,6 +157,18 @@ gradient_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, size: [2
 			} else {
 				return
 			}
+		case .Function: // an angle, or else a color
+			before := ahead
+			sum: Sum
+			if function := text_of(c, t.text); math_is(function) && !g.radial {
+				sum = function_read(&ahead, &sizes, function, 0)
+			}
+			if !sum.ok || sum.type != .Angle {
+				ahead = before
+				break loop
+			}
+			sine, cosine := math.sincos(clamp(sum.px, -1e6, 1e6) * math.PI / 180)
+			way = {sine, -cosine}
 		case .Percent:
 			if !g.radial || radius_count == 2 {
 				return

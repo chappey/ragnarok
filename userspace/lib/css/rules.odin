@@ -562,7 +562,7 @@ feature_fits :: proc "contextless" (r: ^Reader, depth: int, given: ^Around = nil
 				return
 			}
 			sum := function_read(r, &around.sizes, text_of(c, t.text), 0)
-			if !sum.ok || sum.percent != 0 {
+			if !sum.ok || sum.type == .Angle || sum.percent != 0 {
 				return
 			}
 			tokens[count - 1] = {kind = .Dimension, number = sum.px, text = {}}

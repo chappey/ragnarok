@@ -32,7 +32,7 @@ source_width :: proc "contextless" (c: ^Sheets, sizes: string) -> f32 {
 			case .Function:
 				if name := text_of(c, t.text); math_is(name) {
 					sum := function_read(&r, &font, name, 0)
-					value, ok = sum.px, sum.ok && !sum.is_number && sum.percent == 0
+					value, ok = sum.px, sum.ok && sum.type == .Length && sum.percent == 0
 				} else {
 					block_skip(&r)
 				}

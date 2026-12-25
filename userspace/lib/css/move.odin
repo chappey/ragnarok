@@ -100,16 +100,17 @@ argument_read :: proc "contextless" (c: ^Sheets, from, to: int, sizes: ^Sizes) -
 	r := Reader{c, from, to}
 	t := next_solid(&r)
 	if t.kind == .Dimension {
-		turn := f32(0)
-		switch text_of(c, t.text) { // https://www.w3.org/TR/css-values-4/#angles
-		case "deg":  turn = math.PI / 180
-		case "grad": turn = math.PI / 200
-		case "rad":  turn = 1
-		case "turn": turn = 2 * math.PI
-		}
-		if turn != 0 {
+		if turn := angle_unit(text_of(c, t.text)); turn != 0 {
 			return {value = t.number * turn, is_angle = true}, next_solid(&r).kind == .End
 		}
+	}
+	if t.kind == .Function && math_is(text_of(c, t.text)) {
+		sum := function_read(&r, sizes, text_of(c, t.text), 0)
+		if sum.type == .Angle {
+			sum.px *= math.PI / 180
+		}
+		a = {sum.px, sum.percent / 100, sum.type == .Angle || sum.type == .Number && sum.px == 0}
+		return a, sum.ok && next_solid(&r).kind == .End
 	}
 	pieces: [PIECES_MOST]Piece
 	count := pieces_read(c, from, to, sizes, &pieces) or_return

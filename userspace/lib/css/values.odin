@@ -71,130 +71,6 @@ in_pixels :: proc "contextless" (c: ^Sheets, number: f32, unit: Unit, s: ^Sizes)
 	return number
 }
 
-// -- Calculations: https://www.w3.org/TR/css-values-4/#math --
-
-@(private)
-math_is :: proc "contextless" (name: string) -> bool {
-	return html.same(name, "calc") || html.same(name, "min") || html.same(name, "max") || html.same(name, "clamp")
-}
-
-// A sum of pixels and a part of something, or only a number
-@(private)
-Sum :: struct {
-	px, percent: f32,
-	is_number:   bool,
-	ok:          bool,
-}
-
-@(private)
-MATH_DEPTH :: 16 // our choice
-
-// Behind the ( of one of them, up to and with its ). https://www.w3.org/TR/css-values-4/#calc-func
-// https://www.w3.org/TR/css-values-4/#comp-func
-@(private)
-function_read :: proc "contextless" (r: ^Reader, s: ^Sizes, name: string, depth: int) -> (all: Sum) {
-	if depth > MATH_DEPTH {
-		return
-	}
-	is_min, is_max, is_clamp := html.same(name, "min"), html.same(name, "max"), html.same(name, "clamp")
-	parts: [3]Sum
-	count := 0
-	for {
-		one, end := sum_read(r, s, depth)
-		if !one.ok {
-			return
-		}
-		// Which one is less when parts of a width are in them is only known later. A width of the window stands in for it.
-		value := one.px + one.percent * r.c.width / 100
-		if count > 0 && one.is_number != all.is_number { // https://www.w3.org/TR/css-values-4/#calc-type-checking
-			return {}
-		}
-		if count == 0 {
-			all = one
-		} else if have := all.px + all.percent * r.c.width / 100; (is_min && value < have) || (is_max && value > have) {
-			all = one
-		}
-		if count < 3 {
-			parts[count] = one
-		}
-		count += 1
-		if end.kind != .Comma {
-			all.ok &= end.kind == .Close || end.kind == .End
-			break
-		}
-	}
-	if is_clamp {
-		if count != 3 {
-			return {}
-		}
-		at := proc "contextless" (r: ^Reader, x: Sum) -> f32 {
-			return x.px + x.percent * r.c.width / 100
-		}
-		all = parts[1]
-		if at(r, all) > at(r, parts[2]) {
-			all = parts[2]
-		}
-		if at(r, all) < at(r, parts[0]) {
-			all = parts[0]
-		}
-	}
-	return
-}
-
-@(private)
-sum_read :: proc "contextless" (r: ^Reader, s: ^Sizes, depth: int) -> (sum: Sum, end: Token) {
-	sum, end = product_read(r, s, depth)
-	for sum.ok && end.kind == .Delim && (end.char == '+' || end.char == '-') {
-		sign := f32(-1 if end.char == '-' else 1)
-		more: Sum
-		more, end = product_read(r, s, depth)
-		sum = {sum.px + sign * more.px, sum.percent + sign * more.percent, sum.is_number, more.ok && sum.is_number == more.is_number}
-	}
-	return
-}
-
-@(private)
-product_read :: proc "contextless" (r: ^Reader, s: ^Sizes, depth: int) -> (sum: Sum, end: Token) {
-	sum = term_read(r, s, depth)
-	end = next_solid(r)
-	for sum.ok && end.kind == .Delim && (end.char == '*' || end.char == '/') {
-		more := term_read(r, s, depth)
-		if end.char == '/' {
-			if !more.is_number || more.px == 0 {
-				return {}, end
-			}
-			sum.px /= more.px
-			sum.percent /= more.px
-		} else {
-			if !more.is_number {
-				sum, more = more, sum
-			}
-			sum = {sum.px * more.px, sum.percent * more.px, sum.is_number, sum.ok && more.ok && more.is_number}
-		}
-		end = next_solid(r)
-	}
-	return
-}
-
-@(private)
-term_read :: proc "contextless" (r: ^Reader, s: ^Sizes, depth: int) -> (sum: Sum) {
-	t := next_solid(r)
-	#partial switch t.kind {
-	case .Number:  return {t.number, 0, true, true}
-	case .Percent: return {0, t.number, false, true}
-	case .Dimension:
-		if unit, ok := unit_find(text_of(r.c, t.text)); ok {
-			return {in_pixels(r.c, t.number, unit, s), 0, false, true}
-		}
-	case .Open: return function_read(r, s, "calc", depth + 1)
-	case .Function:
-		if name := text_of(r.c, t.text); math_is(name) {
-			return function_read(r, s, name, depth + 1)
-		}
-	}
-	return
-}
-
 // -- Colors: https://www.w3.org/TR/css-color-4/ --
 
 COLOR_BYTES_MOST :: 128 // our choice: no color takes more to write
@@ -519,10 +395,10 @@ pieces_read :: proc "contextless" (c: ^Sheets, from, to: int, s: ^Sizes, pieces:
 			name := text_of(c, t.text)
 			if math_is(name) && s != nil {
 				sum := function_read(&r, s, name, 0)
-				if !sum.ok {
+				if !sum.ok || sum.type == .Angle {
 					return
 				}
-				p.d.kind, p.d.number, p.d.unit, p.d.computed = .Number if sum.is_number else .Length, sum.px, .Px, true
+				p.d.kind, p.d.number, p.d.unit, p.d.computed = .Number if sum.type == .Number else .Length, sum.px, .Px, true
 				if sum.percent != 0 {
 					p.d.kind, p.d.number = .Percent, sum.percent
 					p.d.color = transmute(u32)sum.px // both of them: see length_make

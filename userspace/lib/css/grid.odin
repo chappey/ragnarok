@@ -246,7 +246,7 @@ track_size :: proc "contextless" (t: ^Track_Reader, r: ^Reader, k: Token) -> (si
 			return
 		}
 		sum := function_read(r, &t.sizes, name, 0)
-		if !sum.ok || sum.is_number {
+		if !sum.ok || sum.type != .Length {
 			return
 		}
 		size.len = {px = sum.px, part = i16(clamp(sum.percent * 100, -32000, 32000))}
@@ -331,7 +331,7 @@ line_read :: proc "contextless" (c: ^Sheets, text: Span) -> (line: Line, ok: boo
 			}
 			sizes := Sizes{16, 16, 16, {}}
 			sum := function_read(&r, &sizes, name, 0)
-			if !sum.ok || !sum.is_number {
+			if !sum.ok || sum.type != .Number {
 				return
 			}
 			line.number = int(clamp(sum.px, -TRACKS_MOST, TRACKS_MOST))
