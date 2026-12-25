@@ -1344,12 +1344,12 @@ js_async_limits :: proc(t: ^testing.T) {
 	run("var why; async function deep(n) { await deep(n + 1) } deep(0).catch(e => why = e.name)")
 	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.None)
 	testing.expect_value(t, run("why"), "RangeError")
-	run("var n = 0; async function forever() { for (;;) { await 0; n++ } } forever()")
+	run("var n = 0; goes_on = true; async function forever() { while (goes_on) { await 0; n++ } } forever()")
 	testing.expect_value(t, vm.error, js.Error.None)
 	vm.fuel = 100_000
 	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.Timeout)
 	vm.fuel = js.FUEL
-	testing.expect_value(t, run("n > 1000"), "true")
+	testing.expect_value(t, run("goes_on = false; n > 1000"), "true") // It goes on if the fuel was gone between two jobs.
 	run("async function* down() { yield* down() } down().next().catch(e => why = e.message)")
 	testing.expect_value(t, js.vm_drain_microtasks(&vm), js.Error.None)
 	testing.expect_value(t, run("why"), "Maximum call stack size exceeded")

@@ -603,6 +603,7 @@ jobs_run :: proc "contextless" (vm: ^VM) -> bool {
 			registries_run(vm) or_return
 			continue
 		}
+		burn(vm, 1) or_return // before it is taken, or it would be lost
 		at := vm.jobs_done
 		job: [JOB_VALUES]Value
 		copy(job[:], vm.jobs.items[at:at + JOB_VALUES])
@@ -616,7 +617,6 @@ jobs_run :: proc "contextless" (vm: ^VM) -> bool {
 			array_shift(vm, vm.jobs, 0, int(vm.jobs_done), 0) or_return
 			vm.jobs_done = 0
 		}
-		burn(vm, 1) or_return
 		vm.job_count += 1
 		job_run(vm, Job(as_int(job[0])), job[1], job[2], job[3]) or_return
 	}
