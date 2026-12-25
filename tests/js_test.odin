@@ -699,6 +699,8 @@ js_with :: proc(t: ^testing.T) {
 		[target.a, target.b, "c" in target, log].join("|")`, "1,2s|1,2xsyszs1,2s" + "s|false|c")
 	throws(t, "with (null) ;", "TypeError")
 	throws(t, "'use strict'; with ({}) ;", "SyntaxError")
+	// A class has hidden variables too, which are others.
+	is(t, "Function.prototype.a = 'wrong'; with ({a: 'right'}) { class C { #p() {} static m() { return a } } C.m() }", "right")
 	throws(t, "with ({}) a: b: function f() {}", "SyntaxError")
 	// More than 32 in each other are refused before what is in them is looked at, as every name there would ask all of them.
 	names := strings.builder_make(context.temp_allocator)

@@ -719,7 +719,8 @@ load :: proc "contextless" (u: ^Unit, name: Value, maybe := false, from: u32 = 0
 Inside of a `with`, a name can be a property of its object, which is only known when it is used. So what reads or writes one
 first looks into the objects of all `with` between here and the declaration, and has one of those or undefined on the stack,
 which is an object of the kind that Get_Property and the like take, or says that the name is what it would be without them.
-The objects are in hidden variables, which functions take with them as any other. Their name is a number, from 1 on.
+The objects are in hidden variables, which functions take with them as any other. Their name is a number, from -1 down, as
+those of a class are from 0 up.
 https://262.ecma-international.org/11.0/#sec-object-environment-records
 */
 @(private="file")
@@ -728,9 +729,14 @@ is_in_with :: proc "contextless" (u: ^Unit, name: Value) -> bool {
 }
 
 @(private="file")
+with_name :: proc "contextless" (at: int) -> Value {
+	return int_value(i32(-at))
+}
+
+@(private="file")
 with_declare :: proc "contextless" (u: ^Unit, s: Scope) -> (slot: int) {
 	u.c.withs += 1
-	l := declare(u, s, int_value(i32(u.c.withs)), .Const)
+	l := declare(u, s, with_name(u.c.withs), .Const)
 	l.ready = true
 	return int(l.slot)
 }
@@ -741,7 +747,7 @@ with_find :: proc "contextless" (u: ^Unit, name: Value) {
 	end := -1
 	last := resolve(u, name).withs
 	for at := u.c.withs; at > last; at -= 1 {
-		load(u, int_value(i32(at)))
+		load(u, with_name(at))
 		emit_name(u, .With_Find, name)
 		if at > last + 1 {
 			jump(u, .Jump_If_Defined_Keep, &end)
