@@ -778,6 +778,28 @@ mkv_reads_laced_blocks :: proc(t: ^testing.T) {
 	}
 }
 
+// A file without cues gets one for each cluster that has a keyframe. One without gets none, and not that of the next one
+// with its own place.
+@(test)
+mkv_finds_cues_in_clusters :: proc(t: ^testing.T) {
+	d := new(mkv.Demuxer)
+	defer free(d)
+	track := element("\xAE", element("\xD7", {1}), element("\x83", {2}), element("\x86", transmute([]u8)string("A_PCM/INT/LIT")), element("\xE1", element("\xB5", {0x45, 0xFA, 0, 0}), element("\x62\x64", {16})))
+	cluster :: proc(time: u8, flags: ..u8) -> []u8 { // in 1.024 s
+		body := element("\xE7", {time * 4, 0})
+		for flag, i in flags {
+			body = slice.concatenate([][]u8{body, element("\xA3", {0x81, 0, u8(i * 10), flag, 1, 2})}, context.temp_allocator)
+		}
+		return element("\x1F\x43\xB6\x75", body)
+	}
+	last := cluster(2, 0, 0x80)
+	file := laced(track, cluster(0, 0x80), cluster(1, 0, 0), last)
+	testing.expect_value(t, mkv.open(d, file_read, &file, u64(len(file))), mkv.Error.None)
+	testing.expect_value(t, d.cue_count, 2)
+	testing.expect_value(t, d.cues[0], mkv.Cue{0, d.first})
+	testing.expect_value(t, d.cues[1], mkv.Cue{(2 * 1024 + 10) * 1_000_000, u64(len(file) - len(last))})
+}
+
 // Whatever comes, a packet lies in the file, and there is an end.
 @(private = "file")
 damage_all :: proc(t: ^testing.T, d: ^mkv.Demuxer, dice: ^Dice, clean: []u8, rounds: int) {
