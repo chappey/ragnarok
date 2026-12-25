@@ -792,37 +792,67 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 		emit(u, .Put_Local, u.slot - 1)
 	}
 	body := scope_begin(u)
-	index := 0
-	for param := node.a; param != nil; param = param.next {
-		if target := param_target(param); target.kind == .Name {
-			add(u, &u.c.locals, Local{name = target.value, slot = i32(index), ready = true})
-		}
-		index += 1
+	// From the first parameter on that something is computed for, they are only there one after the other. Until then their
+	// variables are empty, so they are not where the caller has put the values.
+	scoped := u32(0)
+	for param := node.a; param != nil && !computes(param); param = param.next {
+		scoped += 1
 	}
-	if .Has_Arguments in code.traits && is_free(u, names[.Arguments]) {
+	is_scoped := scoped < code.params + u32(.Has_Rest in code.traits)
+	if .Has_Arguments in code.traits && !param_named(u, names[.Arguments]) && (is_scoped || is_free(u, names[.Arguments])) {
 		code.arguments_slot = u32(slot_new(u))
 		add(u, &u.c.locals, Local{name = names[.Arguments], slot = i32(code.arguments_slot), ready = true})
 	} else {
 		code.traits -= {.Has_Arguments}
 	}
+	index := u32(0)
+	first := u.slot
 	for param := node.a; param != nil; param = param.next {
-		if target := param_target(param); target.kind != .Name {
+		target := param_target(param)
+		if target.kind == .Name && index < scoped {
+			add(u, &u.c.locals, Local{name = target.value, slot = i32(index), ready = true})
+		} else if index >= scoped {
+			before := u.c.locals.count
 			declare_names(u, body, target, .Var, false)
+			for i in before ..< u.c.locals.count {
+				u.c.locals.items[i].ready = false
+			}
+		} else {
+			declare_names(u, body, target, .Var, false)
+			first = u.slot
 		}
+		index += 1
+	}
+	if u.slot > first {
+		emit(u, .Holes, first)
+		word(u, u.slot - first)
 	}
 	index = 0
 	for param := node.a; param != nil; param = param.next {
 		target := param.a if param.kind == .Rest else param
-		if target.kind != .Name {
-			emit(u, .Get_Local, index)
-			if target.kind == .Default && target.a.kind == .Name {
-				default_emit(u, target)
-				emit(u, .Put_Local, index)
-			} else {
+		if target.kind != .Name || index >= scoped {
+			emit(u, .Get_Local, int(index))
+			if index >= scoped || param_target(param).kind != .Name {
 				pattern(u, target, true)
+			} else {
+				default_emit(u, target)
+				emit(u, .Put_Local, int(index))
 			}
 		}
 		index += 1
+	}
+	if is_scoped {
+		// Closures among the parameters do not see the variables of the body, so those are others: step 28.
+		// https://262.ecma-international.org/11.0/#sec-functiondeclarationinstantiation
+		body = scope_begin(u)
+		params_redeclare_check(u)
+		for name := node.c; name != nil && !u.c.p.failed; name = name.next {
+			is_param := name.value == names[.Arguments] && .Has_Arguments in code.traits || param_named(u, name.value)
+			if .Hoisted not_in name.flags && is_param && local_find(u, name.value, body.locals, u.c.locals.count) == nil {
+				load(u, name.value)
+				emit(u, .Put_Local, int(declare(u, body, name.value, .Var).slot))
+			}
+		}
 	}
 	if .Generator in node.traits {
 		emit(u, .Start_Generator)
@@ -843,42 +873,94 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 	return_emit(u)
 }
 
+// Whether a parameter needs something to be computed that may refer to the others, or that may have closures
+@(private="file")
+computes :: proc "contextless" (n: ^Node) -> bool {
+	#partial switch n.kind {
+	case .Rest: return computes(n.a)
+	case .Default: return !is_plain(n.b) || computes(n.a)
+	case .Property: return .Computed in n.flags && !is_plain(n.a) || computes(n.b)
+	case .Object_Pattern, .Array_Pattern:
+		for item := n.a; item != nil; item = item.next {
+			if computes(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// A value that is written out, and the same whenever it is made
+@(private="file")
+is_plain :: proc "contextless" (n: ^Node) -> bool {
+	#partial switch n.kind {
+	case .Number, .String, .Null, .True, .False, .Regexp: return true
+	case .Array, .Object: return n.a == nil
+	case .Unary: return (n.token == .Subtract || n.token == .Not || n.token == .Void) && n.a.kind == .Number
+	}
+	return false
+}
+
+@(private="file")
+target_has :: proc "contextless" (target: ^Node, name: Value) -> bool {
+	#partial switch target.kind {
+	case .Name: return target.value == name
+	case .Default, .Rest: return target_has(target.a, name)
+	case .Property: return target_has(target.b, name)
+	case .Object_Pattern, .Array_Pattern:
+		for item := target.a; item != nil; item = item.next {
+			if target_has(item, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+@(private="file")
+param_named :: proc "contextless" (u: ^Unit, name: Value) -> bool {
+	for param := u.node.a; param != nil; param = param.next {
+		if target_has(param, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// What let, const or class of the whole function declares cannot be a parameter as well.
+// https://262.ecma-international.org/11.0/#sec-function-definitions-static-semantics-early-errors
+@(private="file")
+params_redeclare_check :: proc "contextless" (u: ^Unit) {
+	for i in u.locals ..< u.c.locals.count {
+		if name := u.c.locals.items[i].name; param_named(u, name) && is_lexical_name(u, name) {
+			fail(u, "Identifier has already been declared: '", name)
+			return
+		}
+	}
+}
+
 // No parameter, let, const or class of the whole function has this name, so a function of a block can be a variable too:
 // https://262.ecma-international.org/11.0/#sec-web-compat-functiondeclarationinstantiation
 @(private="file")
 is_free :: proc "contextless" (u: ^Unit, name: Value) -> bool {
-	has :: proc "contextless" (target: ^Node, name: Value) -> bool {
-		#partial switch target.kind {
-		case .Name: return target.value == name
-		case .Default, .Rest: return has(target.a, name)
-		case .Property: return has(target.b, name)
-		case .Object_Pattern, .Array_Pattern:
-			for item := target.a; item != nil; item = item.next {
-				if has(item, name) {
+	return !param_named(u, name) && !is_lexical_name(u, name)
+}
+
+@(private="file")
+is_lexical_name :: proc "contextless" (u: ^Unit, name: Value) -> bool {
+	for n := u.node.b; n != nil && !u.c.p.failed; n = n.next {
+		if n.kind == .Class && n.value == name {
+			return true
+		}
+		if n.kind == .Declare && n.token != .Var {
+			for d := n.a; d != nil; d = d.next {
+				if target_has(d.a, name) {
 					return true
 				}
 			}
 		}
-		return false
 	}
-	for param := u.node.a; param != nil; param = param.next {
-		if has(param, name) {
-			return false
-		}
-	}
-	for n := u.node.b; n != nil && !u.c.p.failed; n = n.next {
-		if n.kind == .Class && n.value == name {
-			return false
-		}
-		if n.kind == .Declare && n.token != .Var {
-			for d := n.a; d != nil; d = d.next {
-				if has(d.a, name) {
-					return false
-				}
-			}
-		}
-	}
-	return true
+	return false
 }
 
 // Gives the function of a block to the variable of the whole function, where its declaration stands.

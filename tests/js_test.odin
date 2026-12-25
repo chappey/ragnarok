@@ -430,6 +430,21 @@ js_parameters :: proc(t: ^testing.T) {
 }
 
 @(test)
+js_parameters_scope :: proc(t: ^testing.T) { // 9.2.10: with a value to compute, they come one after the other, and the body has a scope of its own
+	throws(t, "(function (a = b, b) {})()", "ReferenceError")
+	throws(t, "((a = a) => a)()", "ReferenceError")
+	throws(t, "(function ({a = b, b}) {})({b: 1})", "ReferenceError")
+	throws(t, "(function (a, b = () => a) { let a })", "SyntaxError")
+	is(t, "(function (a = 1, b = a + 1, ...[c = b + a]) { return [a, b, c] })(undefined, 5).join()", "1,5,6")
+	is(t, "(function (a, f = () => a) { var a; var b = a; a = 2; return [f(), a, b] })(1).join()", "1,2,1")
+	is(t, "(function (f = () => typeof g + typeof x) { var x = 1; function g() {} return f() })()", "undefinedundefined")
+	is(t, "(function (a, f = () => b, b = 7) { return f() + a })(1)", "8")
+	is(t, "(function (a, x = arguments) { var arguments; return arguments === x && x[0] })(4)", "4")
+	is(t, "(function (a, x = arguments[0]) { let arguments = 9; return arguments + x })(4)", "13")
+	is(t, "[...(function* (a, f = () => a) { var a; yield a; a = 3; yield f() })(1)].join()", "1,1")
+}
+
+@(test)
 js_this :: proc(t: ^testing.T) {
 	is(t, "(function () { return this === globalThis })()", "true")
 	is(t, "(function () { 'use strict'; return typeof this })()", "undefined")
