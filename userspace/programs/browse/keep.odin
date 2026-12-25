@@ -22,6 +22,8 @@ LISTED_MOST    :: 200 // our choice: files in that which are shown
 LOSSES_MOST    :: 8 // our choice: files that could not be saved, and why
 BOOKMARKS_MOST :: 200 // our choice. More in the file stay there, but are not shown
 SETTLE_US      :: u64(2_000_000) // our choice: until cookies are written after a change
+BUSY_TRIES     :: 20 // our choice: while another window writes a file, for what has to be on the disk now
+BUSY_US        :: u64(50_000) // our choice: between two of them
 #assert(cookie.FILE_BYTES_MOST <= FLAT_BYTES)
 
 Bookmark :: struct {
@@ -52,6 +54,10 @@ g_file: ipc.Save
 g_cookies_seen: u32
 @(private = "file")
 g_cookies_us: u64
+@(private = "file")
+g_cookies_file_seen: u64 // for fs_changed
+@(private = "file")
+g_cookies_known: cookie.Seen
 
 // What is in downloads/, the newest first
 Listed :: struct {
@@ -383,34 +389,50 @@ cookies_load :: proc "contextless" () {
 	if g_cookies_file == nil {
 		return
 	}
-	count := 0
-	error := ipc.fs_call(g_cookies_file, .Open)
-	if error == .None {
-		count, error = ipc.fs_load(g_cookies_file, g_flat[:cookie.FILE_BYTES_MOST])
-	}
-	if error != .None && error != .Not_Found {
+	g_cookies_file_seen = ipc.fs_watch(g_cookies_file)
+	if _, error := cookies_merge(); error != .None {
 		g_cookies_file = nil // it stays as it is
 		note_set("The cookies cannot be read: ", ipc.fs_error_text(error))
 	}
-	r := cookie.file_reader(string(g_flat[:count]))
-	now := ipc.now_unix()
-	for k in cookie.file_next(&r) {
-		if k.expires != 0 {
-			cookie.put(g_jar, k.host, k.path, k.name, k.value, k.expires, now, k.traits)
-		}
-	}
 	g_cookies_seen = g_jar.changes
 }
-// Writes them a while after a change. Those without a date end with this program.
+
+// Takes in what is in the file now. No file is one without cookies: whoever has deleted it wanted them gone.
+@(private = "file")
+cookies_merge :: proc "contextless" () -> (differs: bool, error: ipc.Fs_Error) {
+	count := 0
+	if error = ipc.fs_call(g_cookies_file, .Open); error == .None {
+		count, error = ipc.fs_load(g_cookies_file, g_flat[:cookie.FILE_BYTES_MOST])
+	}
+	if error == .Not_Found {
+		error = .None
+	}
+	if error == .None {
+		differs = cookie.merge(g_jar, &g_cookies_known, string(g_flat[:count]), ipc.now_unix())
+	}
+	return
+}
+
+// Writes them a while after a change here, and takes in at once what another window has written, so that a login that
+// ended there does so here too. Those without a date end with this program.
 cookies_step :: proc "contextless" (now: u64) {
-	if g_cookies_file == nil || g_jar.changes == g_cookies_seen {
+	if g_cookies_file == nil {
+		return
+	}
+	if ipc.fs_changed(g_cookies_file, &g_cookies_file_seen) {
+		waits := g_jar.changes != g_cookies_seen
+		if differs, error := cookies_merge(); error == .None && !differs && !waits {
+			g_cookies_seen = g_jar.changes
+		}
+	}
+	if g_jar.changes == g_cookies_seen {
 		return
 	}
 	if g_cookies_us == 0 {
 		g_cookies_us = now + SETTLE_US
 	}
 	if now >= g_cookies_us {
-		cookies_save()
+		cookies_sync()
 	}
 }
 
@@ -418,24 +440,48 @@ cookies_due :: proc "contextless" () -> u64 {
 	return g_cookies_us
 }
 
+// For whoever does not come back later: it waits while another window writes.
 cookies_save :: proc "contextless" () {
-	if g_cookies_file == nil || g_jar.changes == g_cookies_seen {
-		return
-	}
-	g_cookies_seen, g_cookies_us = g_jar.changes, 0
-	if error := file_put(g_cookies_file, g_flat[:cookie.file_write(g_jar, g_flat, ipc.now_unix())]); error != .None {
-		note_set("The cookies cannot be saved: ", ipc.fs_error_text(error))
+	for i := 0; i < BUSY_TRIES && g_cookies_file != nil && g_jar.changes != g_cookies_seen; i += 1 {
+		if i > 0 {
+			ipc.wake_wait(ipc.now_us() + BUSY_US)
+		}
+		if cookies_sync() != .Busy {
+			break
+		}
 	}
 }
 
+// As history_sync: from Create on nobody else can write it, so nothing is lost in between.
+@(private = "file")
+cookies_sync :: proc "contextless" () -> ipc.Fs_Error {
+	g_cookies_us = 0
+	error := ipc.save_begin(&g_file, g_cookies_file, "")
+	if error == .Busy { // another window writes it just now
+		return error
+	}
+	if error == .None {
+		differs: bool
+		if differs, error = cookies_merge(); error == .None && differs {
+			now := ipc.now_unix()
+			ipc.save_put(&g_file, g_flat[:cookie.file_write(g_jar, g_flat, now)])
+			if error = ipc.save_keep(&g_file); error == .None {
+				cookie.seen_set(g_jar, &g_cookies_known, now)
+			}
+		} else {
+			ipc.save_forget(&g_file)
+		}
+	}
+	g_cookies_seen = g_jar.changes
+	if error != .None {
+		note_set("The cookies cannot be saved: ", ipc.fs_error_text(error))
+	}
+	return error
+}
 // -- Where the user was --
 
 HISTORY_PAUSE_US :: u64(5_000_000) // our choice: without anything new, until it is written
 HISTORY_LATE_US  :: u64(60_000_000) // our choice: and then also without a pause
-@(private = "file")
-BUSY_TRIES       :: 20 // our choice: for what the user wants gone, as it has to be gone from the disk
-@(private = "file")
-BUSY_US          :: u64(50_000) // our choice: between two of them
 
 history_lasts :: proc "contextless" () -> bool {
 	return g_history_file != nil
