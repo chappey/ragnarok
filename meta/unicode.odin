@@ -85,6 +85,7 @@ unicode_make :: proc(folder: string) {
 	pairs_put(fold, &out[.Fold])
 	pairs_put(lower, &out[.Lower])
 	pairs_put(upper, &out[.Upper])
+	text_sections_put(&u, &out)
 
 	whole: [dynamic]u8
 	at := (len(Section) + 1) * 4
@@ -98,18 +99,28 @@ unicode_make :: proc(folder: string) {
 		append(&whole, ..section[:])
 		fmt.printf(" %v %d,", name, len(section))
 	}
-	append(&whole, 0, 0) // six bytes are read as eight
+	append(&whole, 0, 0, 0, 0) // eight bytes are read where there are only four
 	write_file(UNICODE, whole[:])
 	fmt.printfln(" in all %d bytes", len(whole))
 }
 
-@(private="file")
+@(private)
 Section :: enum { // as in unicode.odin of lib:js
 	Categories,
 	Items,
 	Fold,
 	Lower,
 	Upper,
+	// See unicode_text.odin
+	Upper_Longer,
+	Lower_Longer,
+	Classes,
+	Singles,
+	Pairs,
+	Seconds,
+	Order,
+	Longer,
+	Units,
 }
 
 @(private="file")
@@ -144,7 +155,7 @@ PROPERTIES := [?]string {
 @(private="file")
 Set :: []int // each is where characters begin to be in it, or not to be
 
-@(private="file")
+@(private)
 Unicode :: struct {
 	folder:     string,
 	version:    string,
@@ -161,7 +172,7 @@ Base :: struct {
 }
 
 // The fields of each line, without what is behind a #
-@(private="file")
+@(private)
 lines_read :: proc(u: ^Unicode, name: string) -> (lines: [][]string) {
 	path := fmt.tprintf("%s/%s", u.folder, name)
 	all: [dynamic][]string
@@ -187,7 +198,7 @@ lines_read :: proc(u: ^Unicode, name: string) -> (lines: [][]string) {
 	return all[:]
 }
 
-@(private="file")
+@(private)
 code_read :: proc(text: string) -> int {
 	n, ok := strconv.parse_int(text, 16)
 	if !ok {
@@ -196,7 +207,7 @@ code_read :: proc(text: string) -> int {
 	return n
 }
 
-@(private="file")
+@(private)
 range_read :: proc(text: string) -> (first, last: int) {
 	dots := strings.index(text, "..")
 	if dots < 0 {
@@ -300,7 +311,7 @@ category_runs :: proc(u: ^Unicode, out: ^[dynamic]u8) {
 	}
 }
 
-@(private="file")
+@(private)
 number_put :: proc(out: ^[dynamic]u8, number, bytes: int) {
 	for i in 0 ..< uint(bytes) {
 		append(out, u8(number >> (i * 8)))

@@ -2,25 +2,36 @@
 package js
 
 /*
-What Unicode says of characters: their upper and lower case, and the properties that regular expressions ask for. All is in
-unicode.bin, which `odin run meta -- unicode <folder>` makes from files of the Unicode Character Database, version 17.0.0:
+What Unicode says of characters: their upper and lower case, the properties that regular expressions ask for, and what the
+forms of a text need, which is in normal.odin. All is in unicode.bin, which `odin run meta -- unicode <folder>` makes
+from files of the Unicode Character Database, version 17.0.0:
 https://www.unicode.org/Public/17.0.0/ucd/. NOTICE.txt has their licence.
 
 It begins with where each section begins, as numbers of 32 bits, and where the last one ends. The lowest byte is always first.
 */
-@(private="file", rodata)
+@(private, rodata)
 DATA := #load("unicode.bin")
 
-@(private="file")
+@(private)
 Section :: enum {
 	Categories, // runs: see `categories_put`
 	Items, // names and what they stand for: see `property_find`
 	Fold, // pairs: see `case_map`
 	Lower,
 	Upper,
+	// See normal.odin
+	Upper_Longer,
+	Lower_Longer,
+	Classes,
+	Singles,
+	Pairs,
+	Seconds,
+	Order,
+	Longer,
+	Units,
 }
 
-@(private="file")
+@(private)
 number_at :: #force_inline proc "contextless" (at, bytes: int) -> (number: int) {
 	for i in 0 ..< bytes {
 		number |= int(DATA[at + i]) << uint(i * 8)
@@ -28,7 +39,7 @@ number_at :: #force_inline proc "contextless" (at, bytes: int) -> (number: int) 
 	return
 }
 
-@(private="file")
+@(private)
 section_at :: proc "contextless" (section: Section) -> (from, to: int) {
 	return number_at(int(section) * 4, 4), number_at(int(section) * 4 + 4, 4)
 }

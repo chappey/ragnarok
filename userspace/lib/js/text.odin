@@ -23,6 +23,7 @@ STRING_METHODS := [?]Method {
 	{"localeCompare", string_locale_compare, 1},
 	{"match", string_match, 1},
 	{"matchAll", string_match_all, 1},
+	{"normalize", string_normalize, 0},
 	{"padEnd", string_pad_end, 1},
 	{"padStart", string_pad_start, 1},
 	{"repeat", string_repeat, 1},
@@ -456,7 +457,6 @@ string_trim_end :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 	return trim(vm, this, false, true)
 }
 
-// Of the characters that become several, only the German one is done.
 // https://262.ecma-international.org/11.0/#sec-string.prototype.tolowercase
 // https://262.ecma-international.org/11.0/#sec-string.prototype.touppercase
 @(private="file")
@@ -487,25 +487,14 @@ case_change :: proc "contextless" (vm: ^VM, this: Value, upper: bool) -> (result
 	b := builder(vm, length * 2)
 	for at := 0; at < length; {
 		c, units := rune_at(s, at)
-		if upper && c == 0xDF {
-			put_text(&b, "SS")
-		} else if !upper && c == 0x130 {
-			put_unit(&b, 'i') // SpecialCasing.txt: the dot becomes a character of its own
-			put_unit(&b, 0x307)
-		} else if !upper && c == 0x3A3 && at > 0 && is_letter(s, at - 1) && !(at + 1 < length && is_letter(s, at + 1)) {
-			put_unit(&b, 0x3C2) // the sigma at the end of a word: SpecialCasing.txt, Final_Sigma
+		if !upper && c == 0x3A3 && (is_final_sigma(vm, s, at) or_return) {
+			put_unit(&b, 0x3C2) // SpecialCasing.txt, Final_Sigma
 		} else {
-			put_rune(&b, upper_of(c) if upper else lower_of(c))
+			put_case(&b, c, upper)
 		}
 		at += units
 	}
 	return builder_done(&b)
-}
-
-@(private="file")
-is_letter :: proc "contextless" (s: ^String, at: int) -> bool {
-	c := rune(unit_at(s, at))
-	return upper_of(c) != c || lower_of(c) != c
 }
 
 @(private="file")
@@ -524,6 +513,8 @@ string_upper :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 string_locale_compare :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	a := this_string(vm, this) or_return
 	b := to_string(vm, arg(args, 0)) or_return
+	a = as_string(text_normalize(vm, a, true, false) or_return) // What is the same to a reader is equal.
+	b = as_string(text_normalize(vm, b, true, false) or_return)
 	burn(vm, int(min(a.length, b.length)) >> 4) or_return
 	for i in 0 ..< int(min(a.length, b.length)) {
 		x, y := lower_of(rune(unit_at(a, i))), lower_of(rune(unit_at(b, i)))
