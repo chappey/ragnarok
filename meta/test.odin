@@ -140,6 +140,9 @@ Machine :: struct {
 	said:    ^os.File,
 	keys:    ^os.File, // to COM1
 	wire:    Wire,
+	options: Machine_Options,
+	begun:   string, // the request that nobody has waited for yet, or ""
+	output:  string, // of the last line of tools
 	starts:  int,
 	began:   time.Tick,
 	name:    string, // of the scenario, for the files that say why it failed
@@ -147,7 +150,7 @@ Machine :: struct {
 
 // Builds the system, and has a machine go through each scenario. Nothing that they write stays.
 vm_test :: proc(args: []string) {
-	rest, names: [dynamic]string
+	rest, names, wanted: [dynamic]string // the last: what each machine is to have
 	times := 0
 	for arg in args {
 		name, value := option_split(arg)
@@ -158,13 +161,17 @@ vm_test :: proc(args: []string) {
 			}
 		} else if strings.has_prefix(arg, "-") {
 			append(&rest, arg)
+			ignored: Machine_Options
+			if machine_option_read(&ignored, arg) {
+				append(&wanted, arg)
+			}
 		} else {
 			append(&names, arg)
 		}
 	}
 	o := options_read(rest[:])
 	if o.headless || o.forward != 0 || o.files != "" {
-		fail("test --vm only takes --rpc=<port>, --times=<n>, --sign, --ephemeral, names of scenarios, and the options of a build")
+		fail("test --vm only takes --rpc=<port>, --times=<n>, --sign, --ephemeral, names of scenarios, and the options of a machine and of a build")
 	}
 	files := scenarios_named(names[:])
 	if !o.ephemeral {
@@ -172,17 +179,17 @@ vm_test :: proc(args: []string) {
 	}
 	o.ephemeral = true
 	if len(files) == 1 && times <= 1 {
-		vm_test_one(o, files[0])
+		vm_test_one(o, files[0], wanted[:])
 		return
 	}
-	vm_test_all(o, files, max(times, len(files)))
+	vm_test_all(o, files, max(times, len(files)), wanted[:])
 }
 
 /*
 Starts so many machines at once, which share the scenarios out and begin again at the first. Each belongs to a process of
 its own, so that one that fails takes no other with it, and all of them are counted.
 */
-vm_test_all :: proc(o: Options, files: []string, count: int) {
+vm_test_all :: proc(o: Options, files: []string, count: int, wanted: []string = nil) {
 	Child :: struct {
 		process: os.Process,
 		file:    string,
@@ -206,6 +213,7 @@ vm_test_all :: proc(o: Options, files: []string, count: int) {
 			}
 			command: [dynamic]string
 			append(&command, g_own_path, "test", "--vm", "--ephemeral", c.file)
+			append(&command, ..wanted)
 			if o.rpc != 0 {
 				append(&command, fmt.tprintf("--rpc=%d", o.rpc + started))
 			}
@@ -243,13 +251,18 @@ vm_test_all :: proc(o: Options, files: []string, count: int) {
 	fmt.printfln("Good: %d machines, up to %d at once, started, worked and turned themselves off in %.1f s", count, min(count, at_once), time.duration_seconds(time.tick_since(began)))
 }
 
-vm_test_one :: proc(o: Options, file: string) {
+vm_test_one :: proc(o: Options, file: string, wanted: []string) {
 	o := o
-	steps := scenario_read(file)
+	steps, machine := scenario_read(file)
+	o.machine = {}
+	for arg in concat(machine, wanted) { // the command line is last, so it wins
+		machine_option_read(&o.machine, arg)
+	}
+	o.machine.control = port_free()
 	if o.rpc == 0 {
 		o.rpc = port_free()
 	}
-	m := Machine{port = o.rpc, name = scenario_name(file)}
+	m := Machine{options = o.machine, port = o.rpc, name = scenario_name(file)}
 	machine_start(&m, o)
 	fmt.printfln("QEMU is process %d, at port %d", g_vm.pid, m.port)
 	machine_ready(&m)
@@ -302,10 +315,23 @@ machine_wait :: proc(m: ^Machine, began: time.Tick, why: string) {
 	if _, err := os.process_wait(g_vm, 0); err != .Timeout {
 		machine_fail(m, "QEMU ended")
 	}
+	if bad := said_wrong(string(read_file(m.log))); strings.contains(bad, "PANIC") { // and nothing comes after it
+		machine_fail(m, bad)
+	}
 	if time.tick_since(began) > BOOT_LIMIT {
 		machine_fail(m, why)
 	}
 	time.sleep(20 * time.Millisecond)
+}
+
+// As if somebody had pulled the plug: nobody in there gets to do anything first.
+machine_cut :: proc(m: ^Machine) {
+	wire_close(&m.wire)
+	m.begun = ""
+	if why := control(m.options.control, {"system_reset", "{}"}); why != "" {
+		machine_fail(m, why)
+	}
+	machine_ready(m)
 }
 
 // What a person would do who has only COM1, as nothing there can be called to do it.
@@ -365,11 +391,9 @@ machine_fail :: proc(m: ^Machine, why: string) -> ! {
 			}
 		}
 	}
-	if g_vm.pid == 0 { // else `fail` still needs to know where to clean
-		os.remove_all(vm_folder())
-	}
 	fail("%s", why)
 }
+
 // A port that nobody listens at. Another program could take it before we do, but hardly will.
 port_free :: proc() -> int {
 	socket, err := net.listen_tcp({net.IP4_Loopback, 0})

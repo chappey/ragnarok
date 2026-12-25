@@ -129,9 +129,18 @@ rpc_ask :: proc(wire: ^Wire, method, params: string) -> (result: string, object:
 
 // The same for whoever goes on without it: `why` is "" if there is a result.
 rpc_call :: proc(wire: ^Wire, method, params: string, limit: time.Duration) -> (result: string, object: json.Object, why: string) {
-	id := rpc_id()
-	rpc_wait(wire^, limit)
+	return rpc_end(wire, rpc_begin(wire, method, params), limit)
+}
+
+// Only sends it, for whoever has something to do meanwhile. Returns what rpc_end wants to know.
+rpc_begin :: proc(wire: ^Wire, method, params: string) -> (id: string) {
+	id = rpc_id()
 	rpc_send(wire, fmt.tprintf("\n{{\"id\":\"%s\",\"method\":%s,\"params\":%s}}\n", id, json_text(method), params))
+	return
+}
+
+rpc_end :: proc(wire: ^Wire, id: string, limit: time.Duration) -> (result: string, object: json.Object, why: string) {
+	rpc_wait(wire^, limit)
 	response, in_time := rpc_receive(wire, id)
 	if !in_time {
 		return "", nil, wire.broken if wire.broken != "" else "the machine does not answer any more"

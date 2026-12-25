@@ -13,6 +13,7 @@ Files that say what a machine has to do, one step in each line, for `test --vm`.
 two. There are no variables, conditions or loops on purpose: what needs them is a program that calls `rpc`.
 
   # why                       nothing
+  machine <options>           before all steps: what `run` calls --memory, --cores, --screens, --no-net and --disk
   run <line>                  a line of tools as at the prompt, with |, > and "words with spaces". It has to succeed
   says <text>                 what the last one put out has that in it
   open <app> [<path>...]      and its window has to come
@@ -23,9 +24,16 @@ two. There are no variables, conditions or loops on purpose: what needs them is 
   wait gone <text>            until there is none
   wait ended <program>        until no program of that name runs
   wait log <text>             until the kernel has said that, since the start
+  wait volume <path>          until there is one that begins so, such as 2:/, and volume_gone until there is none
   wait still [<ms>]           until no window has drawn for that long, or 300 ms
   picture <name>              save the screen as build/<name>.png, to look at
   restart                     the machine, with the same disks
+  begin <line>                as run, but the next step does not wait for it if it is one of those below. Any other one
+                              waits, and it may have failed: `says` has what it put out, and what it complained of
+  cut [<ms>]                  the power, after so long, and start again. What was written to a disk is there
+  unplug <disk> [<ms>]        one that --disk has made, after so long
+  plug <disk>                 the same one again
+  change <disk> <name> <text> while it is out, as another computer would: it has only that file on its first volume then
 */
 
 SCENARIOS  :: "tests/vm"
@@ -78,9 +86,11 @@ scenario_name :: proc(path: string) -> string {
 	return strings.trim_suffix(name, ".txt")
 }
 
-// All of it is read before a machine starts, so that a slip in the last line does not take a start to find.
-scenario_read :: proc(path: string) -> []Step {
+// All of it is read before a machine starts, so that a slip in the last line does not take a start to find. `machine` is what stands at its top.
+scenario_read :: proc(path: string) -> (all: []Step, machine: []string) {
 	steps: [dynamic]Step
+	options: [dynamic]string
+	wanted: Machine_Options
 	text := string(read_file(path))
 	number := 0
 	for whole in strings.split_lines_iterator(&text) {
@@ -91,19 +101,52 @@ scenario_read :: proc(path: string) -> []Step {
 		}
 		verb, _, rest := strings.partition(line, " ")
 		step := Step{number, line, verb, strings.trim_space(rest)}
-		if why := step_check(step); why != "" {
+		if verb == "machine" && len(steps) == 0 {
+			for word in strings.fields(step.rest) {
+				if !machine_option_read(&wanted, word) {
+					fail("%s:%d: %s: a machine has no %s", path, number, line, word)
+				}
+				append(&options, word)
+			}
+			continue
+		}
+		if why := step_check(step, wanted); why != "" {
 			fail("%s:%d: %s: %s", path, number, line, why)
 		}
 		append(&steps, step)
 	}
-	return steps[:]
+	return steps[:], options[:]
 }
 
-step_check :: proc(s: Step) -> string {
+step_check :: proc(s: Step, m: Machine_Options) -> string {
+	words := strings.fields(s.rest)
+	is_time :: proc(words: []string) -> bool { // nothing, or how many milliseconds
+		if len(words) == 0 {
+			return true
+		}
+		_, good := strconv.parse_uint(words[0], 10)
+		return good && len(words) == 1
+	}
 	switch s.verb {
 	case "restart":
 		return "nothing follows that" if s.rest != "" else ""
-	case "run", "says", "open", "type", "key", "picture":
+	case "machine":
+		return "that stands above all steps"
+	case "cut":
+		return "" if is_time(words) else "it takes nothing but a number of milliseconds"
+	case "unplug", "plug", "change":
+		if len(words) == 0 || disk_named(m, words[0]) == nil {
+			return "there is no such disk at the top"
+		}
+		if d := disk_named(m, words[0]); d.nvme || d.path != "" {
+			return "only a disk on USB that --disk has made can be pulled out"
+		}
+		switch s.verb {
+		case "unplug": return "" if is_time(words[1:]) else "behind the disk there is only a number of milliseconds"
+		case "plug":   return "" if len(words) == 1 else "it takes only a disk"
+		}
+		return "" if len(words) >= 3 else "it needs the name of a file, and what is in it"
+	case "run", "begin", "says", "open", "type", "key", "picture":
 		return "it needs something behind it" if s.rest == "" else ""
 	case "click":
 		x, _, y := strings.partition(s.rest, " ")
@@ -113,23 +156,46 @@ step_check :: proc(s: Step) -> string {
 	case "wait":
 		what, _, text := strings.partition(s.rest, " ")
 		switch what {
-		case "window", "gone", "ended", "log":
+		case "window", "gone", "ended", "log", "volume", "volume_gone":
 			return "it needs something to wait for" if text == "" else ""
 		case "still":
 			_, good := strconv.parse_uint(text, 10)
 			return "" if good || text == "" else "that is not a number of milliseconds"
 		}
-		return "it waits for window, gone, ended, log or still"
+		return "it waits for window, gone, ended, log, volume, volume_gone or still"
 	}
 	return "there is no such step; meta/scenario.odin has all of them"
 }
 
+disk_named :: proc(m: Machine_Options, name: string) -> ^Disk_Options {
+	for &d in m.disks {
+		if d.name == name {
+			return &d
+		}
+	}
+	return nil
+}
+
 scenario_step :: proc(m: ^Machine, path: string, s: Step) {
-	@(static) said: string // by the last line of tools
 	stop :: proc(m: ^Machine, path: string, s: Step, why: string) -> ! {
 		machine_fail(m, fmt.tprintf("%s:%d: %s: %s", path, s.number, s.line, why))
 	}
+	begun_end :: proc(m: ^Machine, path: string, s: Step) {
+		if m.begun != "" {
+			_, object, why := rpc_end(&m.wire, m.begun, STEP_LIMIT)
+			m.begun = ""
+			if why != "" {
+				stop(m, path, s, fmt.tprintf("what was begun before it: %s", why))
+			}
+			m.output = fmt.tprintf("%v%v", object["stdout"], object["stderr"])
+		}
+	}
+	after :: proc(words: []string) {
+		ms, _ := strconv.parse_int(words[0] if len(words) > 0 else "0", 10)
+		time.sleep(time.Duration(ms) * time.Millisecond)
+	}
 	ask :: proc(m: ^Machine, path: string, s: Step, method, params: string) -> json.Object {
+		begun_end(m, path, s)
 		result, object, why := rpc_call(&m.wire, method, params, STEP_LIMIT)
 		if why != "" {
 			stop(m, path, s, why)
@@ -140,24 +206,31 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 		return object
 	}
 
+	words := strings.fields(s.rest)
 	switch s.verb {
-	case "run":
-		params, why := line_params(s.rest)
+	case "run", "begin":
+		params, why := line_params(s.rest, m.options)
 		if why != "" {
 			stop(m, path, s, why)
 		}
+		if s.verb == "begin" {
+			begun_end(m, path, s)
+			m.begun = rpc_begin(&m.wire, "call", params)
+			return
+		}
 		object := ask(m, path, s, "call", params)
-		said, _ = object["stdout"].(json.String)
+		m.output, _ = object["stdout"].(json.String)
 		if code, _ := object["code"].(json.Float); code != 0 {
-			stop(m, path, s, fmt.tprintf("it ended with %v: %v%v", code, said, object["stderr"]))
+			stop(m, path, s, fmt.tprintf("it ended with %v: %v%v", code, m.output, object["stderr"]))
 		}
 	case "says":
-		if !strings.contains(said, s.rest) {
-			stop(m, path, s, fmt.tprintf("it was: %s", said))
+		begun_end(m, path, s)
+		if !strings.contains(m.output, s.rest) {
+			stop(m, path, s, fmt.tprintf("it was: %s", m.output))
 		}
 	case "open":
-		words := words_split(s.rest)
-		ask(m, path, s, "open", fmt.tprintf(`{{"name":%s,"args":%s}}`, json_text(words[0]), json_list(words[1:])))
+		names := words_split(s.rest)
+		ask(m, path, s, "open", fmt.tprintf(`{{"name":%s,"args":%s}}`, json_text(names[0]), json_list(names[1:])))
 	case "type":
 		ask(m, path, s, "input", fmt.tprintf(`{{"text":%s}}`, json_text(s.rest)))
 	case "key":
@@ -192,21 +265,41 @@ scenario_step :: proc(m: ^Machine, path: string, s: Step) {
 		picture_write(file, object)
 		fmt.println("  Saved", file)
 	case "restart":
+		begun_end(m, path, s)
 		machine_restart(m)
+	case "cut":
+		after(words)
+		machine_cut(m)
+	case "unplug":
+		after(words[1:])
+		if why := disk_unplug(m.options.control, disk_named(m.options, words[0])^); why != "" {
+			stop(m, path, s, why)
+		}
+	case "plug":
+		d := disk_named(m.options, words[0])^
+		if why := disk_plug(m.options.control, d, disk_path(d, true)); why != "" {
+			stop(m, path, s, why)
+		}
+	case "change":
+		_, _, text := strings.partition(strings.trim_space(s.rest[len(words[0]):]), " ")
+		d := disk_named(m.options, words[0])^
+		disk_make(d, disk_path(d, true), {{name = words[1], data = transmute([]u8)strings.concatenate({text, "\n"})}})
 	}
 }
 
 // A line of tools as what `call` takes. It gets the volumes that it names, and the first one of ours.
-line_params :: proc(line: string) -> (params, why: string) {
+line_params :: proc(line: string, m: Machine_Options) -> (params, why: string) {
 	tools, volumes, words: [dynamic]string
 	append(&volumes, "1:/")
 	save := ""
 	all := words_split(line)
-	for i := 0; i < len(all); i += 1 {
-		word := all[i]
+	for word in all {
 		if len(word) >= 2 && word[0] >= '0' && word[0] <= '9' && word[1] == ':' && !slice.contains(volumes[:], fmt.tprintf("%s/", word[:2])) {
 			append(&volumes, fmt.tprintf("%s/", word[:2]))
 		}
+	}
+	for i := 0; i < len(all); i += 1 {
+		word := all[i]
 		switch word {
 		case "|":
 			append(&tools, json_list(words[:]))
@@ -222,7 +315,7 @@ line_params :: proc(line: string) -> (params, why: string) {
 		}
 	}
 	append(&tools, json_list(words[:]))
-	return fmt.tprintf(`{{"tools":[%s],"dir":%s,"net":true,"telemetry":true,"timeout_ms":%d%s}}`, strings.join(tools[:], ","), json_list(volumes[:]), STEP_MS, save), ""
+	return fmt.tprintf(`{{"tools":[%s],"dir":%s,"net":%v,"telemetry":true,"timeout_ms":%d%s}}`, strings.join(tools[:], ","), json_list(volumes[:]), !m.no_net, STEP_MS, save), ""
 }
 
 // At spaces, but for those between two ".
