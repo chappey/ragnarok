@@ -76,7 +76,8 @@ rename :: proc "contextless" (path, name: string) -> ipc.Fs_Error {
 	return entry_move(old, old_name_end)
 }
 
-// Puts a file or directory, with all in it, below another one of the volume. For a moment it is in both.
+// Puts a file or directory, with all in it, below another one of the volume. For a moment it is in both. If the power
+// goes just then it stays in both, and the same move again takes the old name away.
 move :: proc "contextless" (path, target: string) -> ipc.Fs_Error {
 	n := &g_new
 	if draft_within(path) || draft_there(target) {
@@ -92,6 +93,7 @@ move :: proc "contextless" (path, target: string) -> ipc.Fs_Error {
 		return .Not_Found
 	}
 	old, old_name_end := n.slot, name_entries()
+	from := n.old
 	if n.attributes & ATTR_READ_ONLY != 0 {
 		return .Refused
 	}
@@ -99,7 +101,15 @@ move :: proc "contextless" (path, target: string) -> ipc.Fs_Error {
 		return error
 	}
 	if n.exists {
-		return .Exists
+		same := from.first != 0 && from.first == n.old.first && from.size == n.old.size && from.is_directory == n.old.is_directory
+		if !same || place_of(old) == place_of(n.slot) {
+			return .Exists
+		}
+		if !change_begin() {
+			return .Broken
+		}
+		readers_move(old, n.slot)
+		return change_end(.None if set_remove(old) else .Broken) // and frees nothing, as the other name leads there
 	}
 	return entry_move(old, old_name_end)
 }

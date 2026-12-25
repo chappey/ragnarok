@@ -593,6 +593,55 @@ ex_furnish :: proc(t: ^testing.T, c: ^ipc.Fs_Channel) {
 	testing.expect(t, !r.dirty && ex_has(r, "a", 'a', EX_A) && ex_has(r, "c", 'c', EX_C) && ex_has(r, "folder/d", 'd', EX_D))
 }
 
+// A power cut can leave a file or folder in both places. The same move once more leaves it in the new one, frees nothing
+// that it has, and changes nothing else. Whoever moves it onto itself or another one gets an error as ever.
+@(test)
+exfat_finishes_a_move_that_was_cut :: proc(t: ^testing.T) {
+	c := new(ipc.Fs_Channel)
+	defer free(c)
+	ex_furnish(t, c)
+	defer ex_delete()
+	start := slice.clone(g_ex.bytes)
+	defer delete(start)
+	Look :: struct {
+		t:        ^testing.T,
+		from, to: string,
+		both:     int,
+	}
+	for names in ([][2]string{{"a", "folder/a"}, {"folder", "empty/folder"}}) {
+		copy(g_ex.bytes, start)
+		ex_restart(t)
+		testing.expect_value(t, ex_call(0, c, .Move, names[0], names[0]), ipc.Fs_Error.Exists)
+		testing.expect_value(t, ex_call(0, c, .Move, "a", "c"), ipc.Fs_Error.Exists)
+		g_ex.log.on, g_ex.log.count, g_ex.log.flushes = true, 0, 0
+		testing.expect_value(t, ex_call(0, c, .Move, names[0], names[1]), ipc.Fs_Error.None)
+		g_ex.log.on = false
+		l := Look{t, names[0], names[1], 0}
+		ex_cuts(start, &l, proc(data: rawptr, cut: Ex_Cut) {
+			l := (^Look)(data)
+			before := ex_look(cut.disk)
+			_, old := ex_find(before, l.from)
+			_, new_one := ex_find(before, l.to)
+			if old && new_one {
+				l.both += 1
+				copy(g_ex.bytes, cut.disk)
+				ex_restart(l.t)
+				c := new(ipc.Fs_Channel, context.temp_allocator)
+				testing.expect_value(l.t, ex_call(0, c, .Move, l.from, l.to), ipc.Fs_Error.None)
+				r := ex_look(g_ex.bytes)
+				_, old = ex_find(r, l.from)
+				_, new_one = ex_find(r, l.to)
+				testing.expect(l.t, !old && new_one)
+				testing.expect_value(l.t, [3]int{r.shared, r.missing, r.broken}, [3]int{})
+				testing.expect(l.t, ex_has(r, "c", 'c', EX_C) && ex_has(r, "folder/d" if l.from == "a" else "empty/folder/d", 'd', EX_D))
+				testing.expect(l.t, ex_has(r, "folder/a" if l.from == "a" else "a", 'a', EX_A))
+			}
+			free_all(context.temp_allocator)
+		})
+		testing.expect(t, l.both > 0)
+	}
+}
+
 // A disk that fails anywhere in a change leaves a volume that says so, and never one that says that it is sound and is not.
 @(test)
 exfat_stays_dirty_after_an_error :: proc(t: ^testing.T) {
