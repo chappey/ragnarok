@@ -152,6 +152,9 @@ look_follow :: proc "contextless" () -> (new: bool, due_us: u64) {
 	if key == 0 || key == l.key {
 		return
 	}
+	if at, _, _ := look_at() or_else {}; volume_hangs(&app.g_folders[at].files) {
+		return // it wakes us once it responds
+	}
 	now := ipc.now_us()
 	if key != l.wanted {
 		l.wanted, l.due_us = key, now + LOOK_US
@@ -164,7 +167,11 @@ look_follow :: proc "contextless" () -> (new: bool, due_us: u64) {
 	}
 	l.key, l.place, l.wanted = key, place, 0
 	l.kind, l.note.count, l.about.count, l.count, l.line_count = .None, 0, 0, 0, 0
-	if !look_make() {
+	was := g_wait.what
+	g_wait.what, g_wait.gave_up = .Aside, false
+	made := look_make() && !g_wait.gave_up
+	g_wait.what, g_wait.gave_up = was, false
+	if !made {
 		l.key, l.place, l.kind = 0, 0, .None
 	}
 	return true, 0
@@ -487,7 +494,7 @@ pdf_look :: proc "contextless" (files: ^ipc.Files, size: int) -> bool {
 
 // -- The keys meanwhile --
 
-@(private="file")
+// The next one, which stays where it is.
 event_first :: proc "contextless" () -> (event: ipc.Event, ok: bool) {
 	e := &ipc.g_window.events
 	at := e.popped

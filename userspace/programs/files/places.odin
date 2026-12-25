@@ -31,6 +31,7 @@ Place :: struct {
 }
 
 g_places: [app.FOLDERS_MOST + len(FOLDERS_KNOWN) + 1 + PINS_MOST]Place
+g_places_new: type_of(g_places) // while they are read
 g_places_seen: [app.FOLDERS_MOST]u64 // for ipc.fs_changed
 g_places_old: bool
 g_places_us: u64 // when to look again
@@ -47,14 +48,16 @@ g_view: struct {
 	descending: bool,
 }
 
+g_view_read: bool // until then, that is only what it is without a file
+
 // -- Finding them --
 
 places_read :: proc "contextless" () {
-	view_read(only_pins = true) // another window may have changed them
+	view_read(only_pins = g_view_read) // another window may have changed them
 	count := 0
 	add :: proc "contextless" (count: ^int, path, label: string, kind: type_of(Place{}.kind)) {
-		if count^ < len(g_places) && len(path) <= NAME_MOST {
-			g_places[count^] = {name_of(path), label, kind}
+		if count^ < len(g_places_new) && len(path) <= NAME_MOST {
+			g_places_new[count^] = {name_of(path), label, kind}
 			count^ += 1
 		}
 	}
@@ -65,20 +68,37 @@ places_read :: proc "contextless" () {
 	for name in FOLDERS_KNOWN {
 		find: for writable in ([2]bool{true, false}) {
 			for &f, i in app.g_folders[:app.g_folder_count] {
-				if f.root_count == 0 && f.writable == writable && ipc.fs_call(&f.files, .Open, name) == .None && f.channel.is_directory {
+				if f.root_count == 0 && f.writable == writable && place_there(i, name) {
 					add(&count, path_full(i, name), name, .Folder)
 					break find
 				}
 			}
 		}
 	}
-	if f, i := app.volume_first(); f != nil && ipc.fs_call(&f.files, .Open, TRASH_FILES) == .None {
+	if f, i := app.volume_first(); f != nil && place_there(i, TRASH_FILES) {
 		add(&count, path_full(i, TRASH_FILES), "trash", .Trash)
 	}
 	for &pin in g_pins[:g_pin_count] {
 		add(&count, ui.field_text(&pin), "", .Pin)
 	}
+	g_places = g_places_new
 	g_side_list = {count = count, picked = min(g_side_list.picked, max(count - 1, 0)), top = g_side_list.top}
+}
+
+// Whether there is a folder, or was if its volume does not say.
+@(private="file")
+place_there :: proc "contextless" (at: int, path: string) -> (there: bool) {
+	files, was := &app.g_folders[at].files, g_wait.what
+	if aside_begin(at) {
+		there = ipc.fs_call(files, .Open, path) == .None && bool(files.channel.is_directory)
+	}
+	if aside_end(at, was) {
+		whole := path_full(at, path)
+		for &place in g_places[:g_side_list.count] {
+			there |= (place.kind == .Folder || place.kind == .Trash) && ui.field_text(&place.path) == whole
+		}
+	}
+	return
 }
 
 // Looks again if something has changed, but not all the time while somebody writes a long file. True if there may be
@@ -103,10 +123,25 @@ places_follow :: proc "contextless" () -> (new: bool, due_us: u64) {
 
 // What is there. A file that cannot be read says nothing.
 view_read :: proc "contextless" (only_pins: bool) {
-	if f, _ := app.volume_first(); f != nil {
-		if text, error := keep.load(&f.files, VIEW_FILE); error == .None {
-			view_take(text, only_pins)
+	f, at := app.volume_first()
+	if f == nil {
+		return
+	}
+	was := g_wait.what
+	text: string
+	error := ipc.Fs_Error.Busy
+	if aside_begin(at) {
+		text, error = keep.load(&f.files, VIEW_FILE)
+	}
+	aside_end(at, was)
+	if error == .None {
+		view_take(text, only_pins)
+		if !g_view_read {
+			for &pane in g_panes {
+				pane.sort, pane.descending = g_view.sort, g_view.descending
+			}
 		}
+		g_view_read = true
 	}
 }
 
@@ -181,7 +216,8 @@ view_keep :: proc "contextless" (edit: proc "contextless" (data: rawptr) = nil, 
 		return true
 	}
 	work := Work{edit, data}
-	error := keep.change(&f.files, VIEW_FILE, proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
+	error := change_begin(&f.files)
+	error = error if error != .None else keep.change(&f.files, VIEW_FILE, proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
 		work := (^Work)(data)
 		view_take(text, only_pins = true)
 		if work.edit != nil {
@@ -189,8 +225,9 @@ view_keep :: proc "contextless" (edit: proc "contextless" (data: rawptr) = nil, 
 		}
 		return view_put(w)
 	}, &work)
+	change_end()
 	if error != .None {
-		message_set("Cannot write ", VIEW_FILE, ": ", ipc.fs_error_text(error))
+		message_set("Cannot write ", VIEW_FILE, ": ", error_text(error))
 	}
 	return error == .None
 }

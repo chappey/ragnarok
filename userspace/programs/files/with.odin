@@ -53,7 +53,12 @@ with_key :: proc "contextless" (key: keys.Key) {
 		program := g_with[g_with_list.picked].name
 		if key == 'a' {
 			first, _ := app.volume_first()
-			wrong := opener.choice_keep(&first.files, name, program) if first != nil else "There is no volume to remember it on"
+			wrong := "There is no volume to remember it on"
+			if first != nil {
+				error := change_begin(&first.files)
+				wrong = opener.choice_keep(&first.files, name, program) if error == .None else error_text(error)
+				change_end()
+			}
 			if wrong != "" {
 				message_set(wrong)
 				return

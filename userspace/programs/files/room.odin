@@ -11,7 +11,12 @@ import "lib:ui"
 g_rooms: [app.FOLDERS_MOST]ipc.Fs_Room // `total` 0: not known
 
 room_read :: proc "contextless" (at: int) {
-	g_rooms[at], _ = ipc.fs_room(&app.g_folders[at].files)
+	was := g_wait.what
+	if aside_begin(at) {
+		room, _ := ipc.fs_room(&app.g_folders[at].files)
+		g_rooms[at] = room if !g_wait.gave_up else g_rooms[at]
+	}
+	aside_end(at, was)
 }
 
 // What a file of that size takes there, or a folder with nothing in it.

@@ -33,6 +33,9 @@ Pane :: struct {
 	count:      int,
 	more:       bool, // there are entries that found no room
 	error:      ipc.Fs_Error, // why it could not be read, or not all of it, until it is read again
+	reads:      bool, // it is being read
+	waits:      bool, // that was given up, and is done again once the volume responds
+	kept:       Name, // what was picked before that
 	order:      [ENTRIES_MOST]u16, // the entries in the order of the list
 	shown:      [ENTRIES_MOST]u16, // those of them that pass the filter
 	list:       ui.List, // of `shown`
@@ -80,9 +83,13 @@ path_now :: proc "contextless" () -> string {
 	return string(g.path[:g.path_count])
 }
 
+@(private)
+g_joined: [PATH_MOST]u8 // of path_join
+@(private)
+g_full: [2 * PATH_MOST + 32]u8 // of path_full
+
 // The path of something in the folder that is shown. False if no path can be that long.
 path_join :: proc "contextless" (name: string) -> (path: string, ok: bool) {
-	@(static) joined: [PATH_MOST]u8
 	if is_alone() {
 		return "", true
 	}
@@ -91,20 +98,19 @@ path_join :: proc "contextless" (name: string) -> (path: string, ok: bool) {
 		message_set("The path would be too long")
 		return "", false
 	}
-	count := copy(joined[:], path_now())
+	count := copy(g_joined[:], path_now())
 	if slash > 0 {
-		count += copy(joined[count:], "/")
+		count += copy(g_joined[count:], "/")
 	}
-	count += copy(joined[count:], name)
-	return string(joined[:count]), true
+	count += copy(g_joined[count:], name)
+	return string(g_joined[:count]), true
 }
 
 // As other programs name it, such as 1:/notes/a.txt.
 path_full :: proc "contextless" (at: int, path: string) -> string {
-	@(static) full: [2 * PATH_MOST + 32]u8
 	folder := &app.g_folders[at]
 	root := string(folder.root[:folder.root_count])
-	return fmt.bprintf(full[:], "%i:/%s%s%s", folder.files.volume, root, "/" if root != "" && path != "" else "", path)
+	return fmt.bprintf(g_full[:], "%i:/%s%s%s", folder.files.volume, root, "/" if root != "" && path != "" else "", path)
 }
 
 // Which of those that were given are a file, as when an archive is opened from elsewhere. Its path is "", and there is
@@ -121,10 +127,15 @@ given_read :: proc "contextless" () {
 	for &f, at in app.g_folders[:app.g_folder_count] {
 		entry := &g.entries[at]
 		entry^ = {name = ipc.names_add(&g.names, path_full(at, "")), is_folder = true}
-		if ipc.fs_call(&f.files, .Open) == .None && !f.channel.is_directory {
+		was := g_wait.what
+		if aside_begin(at) && ipc.fs_call(&f.files, .Open) == .None && !f.channel.is_directory {
 			entry.is_folder, entry.size, entry.modified = false, f.channel.size, f.channel.modified
 		}
-		g_given_files[at] = !entry.is_folder
+		if aside_end(at, was) {
+			g.waits = true
+		} else {
+			g_given_files[at] = !entry.is_folder
+		}
 	}
 	g.count = app.g_folder_count
 }
@@ -175,22 +186,27 @@ folder_read :: proc "contextless" (pick: string, place := 0) {
 	// A copy, as it may be of an entry that is about to be overwritten.
 	kept := name_of(pick)
 	g_choose.moved = false
-	g.count = 0
+	// The window can be drawn before the new list is there.
+	g.list, g.count = {}, 0
+	marks_clear()
+	wants_forget()
 	ipc.names_clear(&g.names)
-	g.more, g.error = false, .None
+	g.more, g.error, g.reads, g.waits = false, .None, true, false
 	if g.at == TOP {
 		given_read()
 		for at in 0 ..< app.g_folder_count {
 			room_read(at)
 		}
 	} else {
+		g_wait.gave_up = false
 		g.error = entries_read()
+		if is_late(&app.g_folders[g.at].files, g.error) { // a part of a list would only mislead
+			g.count, g.waits, g.kept = 0, true, kept
+		}
 		room_read(g.at)
 	}
+	g.reads = false
 	entries_order()
-	g.list = {}
-	wants_forget()
-	marks_clear()
 	filter_apply()
 	g.list.picked = clamp(place, 0, max(g.list.count - 1, 0))
 	picked_find(ui.field_text(&kept))
@@ -216,6 +232,8 @@ folder_reread :: proc "contextless" () {
 	kept: Name
 	if g.list.count > 0 {
 		kept = name_of(picked_entry().name)
+	} else if g.waits {
+		kept = g.kept
 	}
 	top := g.list.top
 	folder_read(ui.field_text(&kept), g.list.picked)
@@ -272,7 +290,7 @@ picked_open :: proc "contextless" () {
 	}
 	// Stay here if it cannot be opened.
 	if error := ipc.fs_call(&app.g_folders[g.at].files, .Open, path); error != .None {
-		message_set("Cannot open: ", ipc.fs_error_text(error))
+		message_set("Cannot open: ", error_text(error))
 		return
 	}
 	g.path_count = copy(g.path[:], path)
@@ -397,7 +415,7 @@ folder_change :: proc "contextless" (op: ipc.Fs_Op, entry, name, failed: string)
 	path := path_join(entry) or_return
 	error := ipc.fs_call(&app.g_folders[g.at].files, op, path, name)
 	if error != .None {
-		message_set(failed, ipc.fs_error_text(error))
+		message_set(failed, error_text(error))
 	}
 	return error == .None
 }
@@ -433,7 +451,7 @@ file_make :: proc "contextless" () {
 		}
 	}
 	if error != .None {
-		message_set("Cannot make it: ", ipc.fs_error_text(error))
+		message_set("Cannot make it: ", error_text(error))
 		return
 	}
 	folder_show(name)

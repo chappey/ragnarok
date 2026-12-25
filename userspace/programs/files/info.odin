@@ -64,6 +64,9 @@ info_follow :: proc "contextless" () -> (new, busy: bool) {
 	if g_mode != .Info || i.is_done {
 		return
 	}
+	was := g_wait.what
+	g_wait.what = .Look
+	defer g_wait.what = was
 	files := &app.g_folders[g_picks.at].files
 	until := ipc.now_us() + INFO_SLICE_US
 	for ipc.now_us() < until {

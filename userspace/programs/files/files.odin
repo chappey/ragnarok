@@ -38,16 +38,13 @@ g_ui: ui.Context
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "files")
+	ipc.g_fs_wait = volume_wait
 	if !choose_open() {
 		ipc.drop_accept(.Reads)
 	}
 	g = &g_panes[0]
 	g.entries = entries_new()
 	g.at = 0 if app.g_folder_count == 1 else TOP
-	view_read(only_pins = false)
-	for &pane in g_panes {
-		pane.sort, pane.descending = g_view.sort, g_view.descending
-	}
 	places_read()
 	folder_read("")
 	if app.g_folder_count == 1 && g.list.count > 0 && opener.usual_for(picked_entry().name) == "files" {
@@ -68,8 +65,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	woke := true
 	for {
 		due, idle := false, woke
+		closing_follow()
 		for event, key in app.next() {
-			idle = false
+			idle, g_wait.gave_up = false, false
 			if (event.kind == .Key && event.down || event.kind == .Button || key != 0) && key != keys.ESCAPE && !choose_is_settled() { // that can only cancel
 				continue
 			}
@@ -121,6 +119,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			view_draw()
 		}
 		if unpack_follow() { // what a drawing may have learned
+			view_draw()
+		}
+		if lacks_follow() {
 			view_draw()
 		}
 		if panes_follow() {

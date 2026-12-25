@@ -65,8 +65,15 @@ panes_follow :: proc "contextless" () -> (new: bool) {
 	}
 	for i in 0 ..< (2 if g_split else 1) {
 		g = &g_panes[i if g_split else g_pane]
-		if g.at != TOP && g.mark_count == 0 && ipc.fs_changed(&app.g_folders[g.at].files, &g.seen) {
+		if g.at == TOP || g.mark_count > 0 {
+			continue
+		}
+		files := &app.g_folders[g.at].files
+		if !volume_hangs(files) && (g.waits || ipc.fs_changed(files, &g.seen)) {
+			was := g_wait.what
+			g_wait.what = .Aside
 			folder_reread()
+			g_wait.what = was
 			new = true
 		}
 	}
@@ -143,7 +150,7 @@ path_show :: proc "contextless" (whole: string) {
 		error = ipc.fs_call(files, .Open, path)
 	}
 	if error != .None {
-		message_set("Cannot go there: ", ipc.fs_error_text(error))
+		message_set("Cannot go there: ", error_text(error))
 		return
 	}
 	folder, name := path, ""

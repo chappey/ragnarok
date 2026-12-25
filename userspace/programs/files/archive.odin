@@ -43,7 +43,7 @@ archive_open :: proc "contextless" (path: string) {
 	}
 	f := &app.g_folders[g.at].files
 	if error := ipc.fs_call(f, .Open, path); error != .None {
-		message_set("Cannot open: ", ipc.fs_error_text(error))
+		message_set("Cannot open: ", error_text(error))
 		return
 	}
 	size := f.channel.size

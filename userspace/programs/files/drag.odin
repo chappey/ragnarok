@@ -96,11 +96,14 @@ drop_take :: proc "contextless" () {
 		return
 	}
 	job_begin("Counting")
+	g_job.drops = app.g_dropped_count
 	room_read(g.at)
 	all: Job
 	for &f in app.g_dropped[:app.g_dropped_count] {
+		g_job.source = &f.files
 		tree_measure(&f.files, "", g.at, &all)
 	}
+	g_job.source = nil
 	g_job.what, g_job.items_all, g_job.bytes_all, g_job.needs = "Copying", all.items_all, all.bytes_all, all.needs
 	if !g_job.stopped && !room_there(g.at) {
 		job_end()
@@ -129,7 +132,13 @@ drop_take :: proc "contextless" () {
 			break
 		}
 		@(static) target: Path_Text
-		if !job_breathe() || !free_name(to, path_now(), name, &target) || !tree_copy(&f.files, "", to, path_text(&target)) {
+		if !job_breathe() || !free_name(to, path_now(), name, &target) {
+			break
+		}
+		g_job.source = &f.files
+		copied := tree_copy(&f.files, "", to, path_text(&target))
+		g_job.source = nil
+		if !copied {
 			break
 		}
 		last = name_of(path_text(&target)[g.path_count + (1 if g.path_count > 0 else 0):])

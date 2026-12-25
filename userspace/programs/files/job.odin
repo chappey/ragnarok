@@ -28,6 +28,8 @@ Job :: struct {
 	items_all:       u64, // 0: nobody knows
 	bytes, bytes_all: u64, // the same, if it is about bytes
 	needs:           u64, // room for all that, on the volume that it goes to
+	source:          ^ipc.Files, // a read there can be given up, as nothing is being written by the same connection
+	drops:           int, // of what was dropped, those that it is about
 	name:            Name, // what it is at
 	began_us, look_us: u64,
 }
@@ -180,7 +182,10 @@ picks_text :: proc "contextless" (text: ^ui.Phrase) {
 // -- The job --
 
 job_begin :: proc "contextless" (what: string) {
-	g_message_count, app.g_closes = 0, .Later // a window that closes does not leave half of it
+	g_message_count, g_wait.gave_up = 0, false
+	if app.g_closes == .At_Once {
+		app.g_closes = .Later // a window that closes does not leave half of it
+	}
 	now := ipc.now_us()
 	g_job = {what = what, began_us = now, look_us = now + JOB_LOOK_US}
 }
@@ -196,22 +201,28 @@ job_end :: proc "contextless" () {
 	if g_job.stopped {
 		message_set("Stopped")
 	}
-	g_job.what = ""
+	g_job.what, g_job.source, g_job.drops = "", nil, 0
 	marks_clear()
 	folder_reread()
+}
+
+// Takes in what the user does meanwhile. Returns whether it is to stop.
+job_events :: proc "contextless" () -> bool {
+	for event, key in app.next() {
+		if event.kind == .Key && key == keys.ESCAPE {
+			g_job.stopped = true
+		}
+		if event.kind == .Drop {
+			drops_forget()
+		}
+	}
+	return g_job.stopped
 }
 
 // False to go no further: the user has stopped it, or something has failed.
 job_breathe :: proc "contextless" () -> bool {
 	if now := ipc.now_us(); now >= g_job.look_us {
-		for event, key in app.next() {
-			if event.kind == .Key && key == keys.ESCAPE {
-				g_job.stopped = true
-			}
-			if event.kind == .Drop {
-				app.dropped_forget()
-			}
-		}
+		job_events()
 		if now >= g_job.began_us + JOB_SHOWN_US {
 			view_draw()
 		}
@@ -234,7 +245,7 @@ job_measure :: proc "contextless" (p: ^Picks, to: int) {
 	files := &app.g_folders[p.at].files
 	@(static) path: Path_Text
 	what := g_job.what
-	g_job.what = "Counting"
+	g_job.what, g_job.source = "Counting", files
 	all: Job
 	at := 0
 	for name in picks_next(p, &at) {
@@ -244,6 +255,7 @@ job_measure :: proc "contextless" (p: ^Picks, to: int) {
 		picks_path(p, name, &path)
 		tree_measure(files, path_text(&path), to, &all)
 	}
+	g_job.source = nil
 	g_job.what, g_job.items_all, g_job.bytes_all, g_job.needs = what, all.items_all, all.bytes_all, all.needs
 }
 
@@ -298,7 +310,7 @@ job_draw :: proc "contextless" (area: draw.Rect) {
 
 // Notes why it cannot go on. Returns false, for the caller to do as well.
 job_fail :: proc "contextless" (what: string, error: ipc.Fs_Error, name := "") -> bool {
-	message_set(what, name, ": " if name != "" else "", ipc.fs_error_text(error))
+	message_set(what, name, ": " if name != "" else "", error_text(error))
 	g_job.failed = true
 	return false
 }
@@ -631,8 +643,10 @@ paste_one :: proc "contextless" (from: ^ipc.Files, source: string, to: ^ipc.File
 	}
 	free_name(to, path_now(), name, target) or_return
 	moved := Moved{to, path_text(target), ipc.now_unix() &~ 1}
-	tree_copy(from, source, to, path_text(target)) or_return
-	return !g_held_cut || tree_remove(from, source, &moved)
+	g_job.source = from if from != to else nil
+	copied := tree_copy(from, source, to, path_text(target))
+	g_job.source = nil
+	return copied && (!g_held_cut || tree_remove(from, source, &moved))
 }
 
 // Removes them for good.

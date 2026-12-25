@@ -63,7 +63,7 @@ trash_open :: proc "contextless" () {
 trash_make :: proc "contextless" (files: ^ipc.Files) -> bool {
 	for folder in ([3]string{TRASH, TRASH_FILES, TRASH_NOTES}) {
 		if error := ipc.fs_call(files, .Make_Directory, folder); error != .None && error != .Exists {
-			message_set("Cannot make the trash: ", ipc.fs_error_text(error))
+			message_set("Cannot make the trash: ", error_text(error))
 			return false
 		}
 	}
@@ -148,9 +148,16 @@ trash_origin :: proc "contextless" (files: ^ipc.Files, name: string, into: ^Path
 // For the status line. It is read once for each entry that is picked.
 picked_origin :: proc "contextless" () -> string {
 	name := picked_entry().name
-	if g_job.what == "" && ui.field_text(&g_origin.entry) != name { // a job uses the connection
+	files := &app.g_folders[g.at].files
+	if g_job.what == "" && !g_wait.on && !volume_hangs(files) && ui.field_text(&g_origin.entry) != name { // else the connection is in use
+		was := g_wait.gave_up
+		g_wait.gave_up = false
 		g_origin.entry = name_of(name)
-		trash_origin(&app.g_folders[g.at].files, name, &g_origin.path)
+		trash_origin(files, name, &g_origin.path)
+		if g_wait.gave_up {
+			g_origin.entry.count = 0
+		}
+		g_wait.gave_up = was
 	}
 	return path_text(&g_origin.path)
 }

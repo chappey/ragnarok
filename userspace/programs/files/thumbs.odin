@@ -173,6 +173,12 @@ thumbs_follow :: proc "contextless" () -> bool {
 	if g_want_count == 0 || g_job.what != "" || g_unpacks || g_archive_memory != nil {
 		return false
 	}
+	for volume_hangs(&app.g_folders[g_panes[g_wants[0].pane].at].files) { // once it responds, the next picture wants it again
+		copy(g_wants[:], g_wants[1:g_want_count])
+		if g_want_count -= 1; g_want_count == 0 {
+			return false
+		}
+	}
 	want := g_wants[0]
 	oldest: ^Thumb
 	for &t in g_thumbs {
@@ -192,10 +198,16 @@ thumbs_follow :: proc "contextless" () -> bool {
 	g_want_count -= 1
 	g = &g_panes[want.pane]
 	oldest.key, oldest.seen, oldest.width, oldest.height = want.key, g_pictures, 0, 0
+	was := g_wait.what
+	g_wait.what, g_wait.gave_up = .Aside, false
 	if path, ok := path_join(g.entries[want.entry].name); ok {
 		size, _ := picture_make(&app.g_folders[g.at].files, path, draw.surface(&oldest.pixels[0], THUMB_WIDTH, THUMB_WIDTH, THUMB_HEIGHT), THUMB_PIXELS)
 		oldest.width, oldest.height = size.x, size.y
 	}
+	if g_wait.gave_up {
+		oldest.key = 0
+	}
+	g_wait.what, g_wait.gave_up = was, false
 	g = &g_panes[g_pane]
 	return true
 }

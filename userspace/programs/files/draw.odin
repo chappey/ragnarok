@@ -23,6 +23,7 @@ view_draw :: proc "contextless" () {
 	if !app.frame_begin(&g_ui) {
 		return
 	}
+	g_drawing = true
 	if g_mode in MODES_ON_TOP {
 		ui.dialog_begin(&g_ui)
 	}
@@ -113,6 +114,11 @@ view_draw :: proc "contextless" () {
 		answer = ui.dialog(&g_ui, "Replace the file that is there?", ui.field_text(&g_choose.name), "Replace (y)")
 	}
 	app.frame_end(&g_ui)
+	g_drawing = false
+	if g_wait.on { // what a click asks for would come in the middle of something
+		g_head = nil
+		return
+	}
 	if g_choose.on && g_choose.shown_us == 0 {
 		g_choose.shown_us = ipc.now_us()
 	}
@@ -179,7 +185,7 @@ pane_draw :: proc "contextless" (area: draw.Rect, active: bool) -> (click: ui.Cl
 	} else if trash_shown() {
 		ui.label(&g_ui, title, "Trash", color)
 	} else {
-		if title.w >= ui.columns(&g_ui, 40) && g.error == .None {
+		if title.w >= ui.columns(&g_ui, 40) && g.error == .None && !g.reads && !g.waits {
 			count: ui.Phrase
 			number := g.list.count if g_choose.on else g.count // some may not be what is asked for
 			ui.phrase_number(&count, u64(number))
@@ -194,6 +200,14 @@ pane_draw :: proc "contextless" (area: draw.Rect, active: bool) -> (click: ui.Cl
 		return
 	}
 	note := draw.Rect{area.x, area.y + area.h / 3, area.w, ui.line_height(&g_ui)}
+	if g.reads {
+		ui.label(&g_ui, note, "Reading ...", theme.MUTED_HI, .Center)
+		return
+	}
+	if g.waits && g.count == 0 {
+		ui.label(&g_ui, note, "The volume does not respond", theme.WARN, .Center)
+		return
+	}
 	if g.error != .None && g.count == 0 { // an empty list would look like an empty folder
 		text: ui.Phrase
 		ui.phrase_add(&text, "Cannot read it: ", ipc.fs_error_text(g.error))
@@ -275,6 +289,10 @@ entry_draw :: proc "contextless" (row: draw.Rect, entry: ^Entry) {
 }
 
 status_draw :: proc "contextless" (r: draw.Rect) {
+	if g_wait.on && (g_wait.what == .User || g_mode == .List) {
+		wait_draw(r)
+		return
+	}
 	switch g_mode {
 	case .List, .Remove, .Empty, .Unpack, .Path, .Rename_Many, .Sort, .Open_With, .Info, .Replace: list_status_draw(r)
 	case .Filter:      ui.text_input(&g_ui, r, "/", &g.filter)
@@ -338,6 +356,10 @@ list_status_draw :: proc "contextless" (r: draw.Rect) {
 	}
 	if g_split && g.filter.count == 0 && rest.w > ui.columns(&g_ui, 56) {
 		ui.label(&g_ui, draw.split_right(&rest, ui.columns(&g_ui, 34)), "Tab other  c copy there  m move", theme.MUTED_HI, .Right)
+	}
+	if g.waits && g.count == 0 {
+		ui.label(&g_ui, rest, "It is read once the volume responds", theme.MUTED_HI)
+		return
 	}
 	if g.error != .None {
 		ui.label_next(&g_ui, &rest, "Not all could be read  " if g.count > 0 else "It could not be read  Ctrl+R tries again", theme.ERR)
