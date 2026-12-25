@@ -162,7 +162,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	f.proto = vm.protos[.Object]
 	vm.protos[.Function] = f
 	for &p, which in vm.protos {
-		if p == nil && (which < .Buffer || which > .Zoned_Date_Time) {
+		if p == nil && (which < .Buffer || which > .Number_Format) {
 			above := vm.protos[.Error] if which > .Error else vm.protos[.Object]
 			#partial switch which { // four are what they are for: an empty array, "", 0 and false
 			case .Array: p = object_new(vm, Array, .Array, above)
@@ -210,6 +210,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	buffers_announce(vm) or_return
 	family_add(vm, "Atomics", atomics_make) or_return
 	family_add(vm, "Temporal", temporal_make) or_return
+	family_add(vm, "Intl", intl_make) or_return
 	url_setup(vm) or_return
 	proxy_setup(vm) or_return
 	namespace_add(vm, "console", CONSOLE_METHODS[:]) or_return
@@ -1394,7 +1395,7 @@ symbol_setup :: proc "contextless" (vm: ^VM) -> bool {
 	return true
 }
 
-@(private="file")
+@(private)
 symbol_new :: proc "contextless" (vm: ^VM, description: Value) -> (v: Value, ok: bool) {
 	s := (^Symbol)(block_new(vm, .Symbol, size_of(Symbol)))
 	(s != nil) or_return

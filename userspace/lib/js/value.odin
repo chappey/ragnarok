@@ -196,6 +196,7 @@ Kind :: enum u8 {
 	Plain_Year_Month,
 	Plain_Month_Day,
 	Zoned_Date_Time,
+	Number_Format, // intl_number.odin
 }
 
 Flag :: enum u16 {

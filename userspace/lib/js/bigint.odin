@@ -409,7 +409,7 @@ to_big :: proc "contextless" (vm: ^VM, v: Value) -> (big: Value, ok: bool) {
 
 // HOLE if it is not one
 // https://262.ecma-international.org/11.0/#sec-stringtobigint
-@(private="file")
+@(private)
 string_big :: proc "contextless" (vm: ^VM, s: ^String) -> (v: Value, ok: bool) {
 	keep(vm, string_value(s))
 	from, to := trimmed(vm, s)

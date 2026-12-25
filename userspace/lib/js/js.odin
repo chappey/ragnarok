@@ -90,6 +90,8 @@ Name :: enum u8 {
 	// Functions
 	Array_Values, Array_Class, Poison, Generator_Next, Iterator_Class, Helper_Next, Promise_Class, Promise_Then, Regexp_Class, Buffer_Class, Shared_Class,
 	Temporal, // the object, once there is one
+	Intl, // the same, and what belongs to it
+	Intl_Fallback, Number_Format_Class,
 	Int8_Class, Uint8_Class, Uint8_Clamped_Class, Int16_Class, Uint16_Class, Int32_Class, Uint32_Class, Float16_Class, Float32_Class,
 	Float64_Class, Big_Int64_Class, Big_Uint64_Class, // in the order of View_Item
 }
@@ -150,7 +152,7 @@ Proto :: enum u8 {
 	Async_Generator_Function,
 	Url,
 	Url_Params,
-	Buffer, // From here to Zoned_Date_Time they are made when they are needed: up to Big_Uint64_Array by buffers_ready.
+	Buffer, // From here to Number_Format they are made when they are needed: up to Big_Uint64_Array by buffers_ready.
 	Data_View,
 	Text_Encoder,
 	Text_Decoder,
@@ -176,6 +178,7 @@ Proto :: enum u8 {
 	Plain_Year_Month,
 	Plain_Month_Day,
 	Zoned_Date_Time,
+	Number_Format, // made by intl_make
 	Error,
 	Type_Error,
 	Range_Error,
