@@ -16,7 +16,6 @@ PICTURES_MOST :: 512
 STORE_BYTES   :: 4 << 20 // of one store, and so of one picture
 STORES_MOST   :: 6
 FITTED_BYTES  :: 8 << 20 // of those that were made to fit
-SIDE_MOST     :: 1600
 HEIGHT_MOST   :: 4096 // as it is drawn
 PICTURE_PAD   :: 6 // above and below
 PICTURE_GROUND :: 0xFFFFFF // what is clear is as on paper, which is what it was made for
@@ -74,11 +73,8 @@ pictures_load :: proc "contextless" (d: ^Document, w: ^office.Document) {
 		if bad != .None {
 			continue
 		}
-		by := 1
-		for max(head.width, head.height) / by > SIDE_MOST || shrunk(head, by).x * shrunk(head, by).y * 4 > STORE_BYTES {
-			by += 1
-		}
-		size := shrunk(head, by)
+		by := image.shrink_by({head.width, head.height}, STORE_BYTES / 4)
+		size := image.shrink_size({head.width, head.height}, by)
 		if size.x * size.y > len(store) {
 			if stores == STORES_MOST {
 				continue
@@ -104,29 +100,14 @@ pictures_load :: proc "contextless" (d: ^Document, w: ^office.Document) {
 }
 
 @(private = "file")
-shrunk :: proc "contextless" (head: image.Picture, by: int) -> [2]int {
-	return {(head.width + by - 1) / by, (head.height + by - 1) / by}
-}
-
-// One picture on its way into the store: rows come from the top, and `by` of them become one.
-@(private = "file")
-Shrink :: struct {
-	into:  []u32,
-	by:    int,
-	width: int, // of the picture
-	size:  [2]int,
-	sums:  [SIDE_MOST][3]u32,
-}
-
-@(private = "file")
-g_shrink: Shrink
+g_shrink: image.Shrink
 @(private = "file")
 g_row: [image.SIDE_MOST]u32
 
 @(private = "file")
 picture_decode :: proc "contextless" (bytes: []u8, head: image.Picture, by: int, store: []u32) -> bool {
 	s := &g_shrink
-	s^ = {into = store, by = by, width = head.width, size = shrunk(head, by)}
+	image.shrink_begin(s, {head.width, head.height}, by, store)
 	for &pixel in store[:s.size.x * s.size.y] {
 		pixel = PICTURE_GROUND // where a damaged one ends
 	}
@@ -150,7 +131,7 @@ picture_decode :: proc "contextless" (bytes: []u8, head: image.Picture, by: int,
 				break
 			}
 			for i in 0 ..< count {
-				row_take(s, y + i, rows[i * head.width:][:head.width], head.height)
+				image.shrink_row(s, y + i, rows[i * head.width:][:head.width])
 			}
 			y += count
 		}
@@ -167,30 +148,9 @@ picture_decode :: proc "contextless" (bytes: []u8, head: image.Picture, by: int,
 	shape := image.shape_whole(&p)
 	for y in 0 ..< min(p.rows, p.height) {
 		image.shape_row(&p, shape, y, g_row[:])
-		row_take(s, y, g_row[:p.width], p.height)
+		image.shrink_row(s, y, g_row[:p.width])
 	}
 	return true
-}
-
-@(private = "file")
-row_take :: proc "contextless" (s: ^Shrink, y: int, row: []u32, height: int) {
-	if s.by == 1 {
-		copy(s.into[y * s.size.x:], row)
-		return
-	}
-	for pixel, x in row {
-		s.sums[x / s.by] += {pixel >> 16 & 0xFF, pixel >> 8 & 0xFF, pixel & 0xFF}
-	}
-	rows := y % s.by + 1
-	if rows < s.by && y + 1 < height {
-		return
-	}
-	for &sum, x in s.sums[:s.size.x] {
-		count := u32(rows * min(s.by, s.width - x * s.by))
-		sum = (sum + count / 2) / count
-		s.into[y / s.by * s.size.x + x] = sum.r << 16 | sum.g << 8 | sum.b
-		sum = {}
-	}
 }
 
 // Draws one, made to fit if there is room for that, or else as it comes.

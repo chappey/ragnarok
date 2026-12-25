@@ -123,3 +123,47 @@ jpeg_tells_rgb_from_ycbcr :: proc(t: ^testing.T) {
 	testing.expect_value(t, jpeg_color(t, changed, numbers, transform = 0), YCBCR)
 	testing.expect_value(t, jpeg_color(t, plain, numbers, transform = 1), RGB)
 }
+
+// Each size gives as many pixels as the rows are written to, also where `by` does not divide it.
+@(test)
+image_shrinks_any_size :: proc(t: ^testing.T) {
+	MOST :: 1 << 16 // pixels
+	into := make([]u32, MOST + 1)
+	defer delete(into)
+	row := make([]u32, image.SIDE_MOST)
+	defer delete(row)
+	s := new(image.Shrink)
+	defer free(s)
+	for &pixel, x in row {
+		pixel = 0x204060 if x % 2 == 0 else 0x406080
+	}
+	sizes := [?][2]int{{1, 1}, {1600, 2}, {1601, 3}, {3200, 5}, {3201, 1}, {3201, 90}, {4801, 7}, {4802, 7}, {6401, 9}, {6403, 9}, {5, 3201}, {90, 6403}, {image.SIDE_MOST, 3}, {3, image.SIDE_MOST}, {1000, 1000}}
+	dice: Dice
+	for round in 0 ..< 400 {
+		size := sizes[round] if round < len(sizes) else [2]int{1 + roll(&dice, image.SIDE_MOST), 1 + roll(&dice, 60)}
+		by := image.shrink_by(size, MOST)
+		small := image.shrink_size(size, by)
+		testing.expect(t, max(small.x, small.y) <= image.SHRUNK_SIDE_MOST && small.x * small.y <= MOST)
+		if by > 1 {
+			less := image.shrink_size(size, by - 1)
+			testing.expect(t, max(less.x, less.y) > image.SHRUNK_SIDE_MOST || less.x * less.y > MOST)
+		}
+		for &pixel in into {
+			pixel = 0xFF000000
+		}
+		image.shrink_begin(s, size, by, into)
+		for y in 0 ..< size.y {
+			image.shrink_row(s, y, row[:size.x])
+		}
+		for pixel, i in into[:small.x * small.y] {
+			first := i % small.x * by
+			odd, count := (min(first + by, size.x)) / 2 - first / 2, min(by, size.x - first)
+			wanted := u32(0x20) + u32((0x20 * odd + count / 2) / count)
+			if pixel != wanted << 16 | (wanted + 0x20) << 8 | (wanted + 0x40) {
+				testing.expectf(t, false, "%v by %d: pixel %d is %x", size, by, i, pixel)
+				return
+			}
+		}
+		testing.expect_value(t, into[small.x * small.y], 0xFF000000)
+	}
+}
