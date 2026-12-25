@@ -148,7 +148,11 @@ calendar_show :: proc "contextless" (date: [3]u32) {
 		return
 	}
 	@(static) text: [time.TEXT_BYTES]u8 // the request goes out later
-	request_add({op = .App, id = u32(ipc.App.Calendar), about = time.date_text(text[:], {date[0], date[1], date[2], 0, 0, 0})})
+	waits := request_has(raw_data(text[:]))
+	about := time.date_text(text[:], {date[0], date[1], date[2], 0, 0, 0})
+	if !waits { // or else it opens at the day that was chosen last
+		request_add({op = .App, id = u32(ipc.App.Calendar), about = about})
+	}
 }
 
 // Another month is drawn at once.
