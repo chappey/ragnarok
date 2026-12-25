@@ -200,3 +200,34 @@ paper_ends_in_an_error :: proc(t: ^testing.T) {
 	_, error := pdf_text(d, 0)
 	testing.expect_value(t, error, pdf.Error.None)
 }
+// A letter that one font lacks comes from another, in the middle of a line, and counts with its own width.
+@(test)
+paper_takes_letters_from_another_font :: proc(t: ^testing.T) {
+	p, d := new(pdf.Paper), new(pdf.Document)
+	bytes, memory := make([]u8, 1 << 20), make([]u8, pdf.MEMORY_BYTES_LEAST)
+	defer {
+		free(p)
+		free(d)
+		delete(bytes)
+		delete(memory)
+	}
+	file := Paper_File{bytes, 0}
+	pdf.paper_begin(p, paper_file_put, &file, "", "")
+	mono := pdf.paper_font(p, SUBSET_FONTS[0])
+	sans := pdf.paper_font(p, SUBSET_FONTS[1], mono)
+	TEXT :: "⟶ a ✓ b ⟶"
+	testing.expect(t, !pdf.paper_has_letter(p, sans, '✓') && pdf.paper_has_letter(p, mono, '✓'))
+	pdf.paper_page(p, 612, 792)
+	pdf.paper_text(p, sans, 20, 50, 100, 0, TEXT)
+	pdf.paper_text(p, sans, 20, 50, 130, 0, "c")
+	pdf.paper_page_end(p)
+	testing.expect_value(t, pdf.paper_end(p), pdf.Paper_Error.None)
+	testing.expect_value(t, pdf.open(d, bytes[:file.count], memory), pdf.Error.None)
+	text, _ := pdf_text(d, 0)
+	testing.expect_value(t, text, TEXT + "\nc")
+	chars: [32]pdf.Char
+	_, _ = pdf.page_text(d, 0, chars[:])
+	last := chars[strings.rune_count(TEXT) - 1]
+	testing.expect_value(t, last.letter, '⟶')
+	testing.expect(t, abs(f64(last.box.x1) - 50 - pdf.paper_text_width(p, sans, 20, TEXT)) < 0.05)
+}

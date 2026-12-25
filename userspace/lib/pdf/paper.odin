@@ -79,6 +79,7 @@ Paper_Object :: enum u32 { // the numbers that are known from the start
 Paper_Font :: struct {
 	file:    []u8,
 	font:    font.Font,
+	other:   int, // the font for letters that this one lacks, or 0
 	count:   int, // of letters, with the missing one in front. The place of a letter is its code
 	letters: [PAPER_LETTERS_MOST]rune,
 	glyphs:  [PAPER_GLYPHS_MOST]u16, // of the font
@@ -313,8 +314,8 @@ paper_page_end :: proc "contextless" (p: ^Paper) {
 }
 
 // The font for text, from an OpenType file with TrueType outlines, which has to stay where it is. What is in the document
-// are only the glyphs that it uses. 0 with an error.
-paper_font :: proc "contextless" (p: ^Paper, file: []u8) -> int {
+// are only the glyphs that it uses. Letters that it lacks are taken from `other`, if that has them. 0 with an error.
+paper_font :: proc "contextless" (p: ^Paper, file: []u8, other := 0) -> int {
 	if paper_failed(p) {
 		return 0
 	}
@@ -333,7 +334,7 @@ paper_font :: proc "contextless" (p: ^Paper, file: []u8) -> int {
 		paper_fail(p, .Font_Forbidden)
 		return 0
 	}
-	f.file, f.count = file, 1
+	f.file, f.count, f.other = file, 1, clamp(other, 0, p.font_count)
 	f.letters[0], f.glyphs[0] = 0, 0
 	intrinsics.mem_zero(&f.slots, size_of(f.slots))
 	p.font_count += 1
@@ -341,16 +342,22 @@ paper_font :: proc "contextless" (p: ^Paper, file: []u8) -> int {
 }
 
 // How wide a text is, in points.
-paper_text_width :: proc "contextless" (p: ^Paper, font_: int, size: f64, text: string) -> f64 {
+paper_text_width :: proc "contextless" (p: ^Paper, font_: int, size: f64, text: string) -> (width: f64) {
 	if font_ < 1 || font_ > p.font_count {
 		return 0
 	}
-	f := &p.fonts[font_ - 1].font
-	units := 0
 	for letter in text {
-		units += int(font.advance_units(f, letter_glyph(f, letter)))
+		f := &p.fonts[letter_font(p, font_, letter) - 1].font
+		width += f64(font.advance_units(f, letter_glyph(f, letter))) * size / f64(f.units_per_em)
 	}
-	return f64(units) * size / f64(f.units_per_em)
+	return
+}
+
+// The font that shows a letter
+@(private)
+letter_font :: proc "contextless" (p: ^Paper, font_: int, letter: rune) -> int {
+	other := p.fonts[font_ - 1].other
+	return other if other != 0 && !paper_has_letter(p, font_, letter) && paper_has_letter(p, other, letter) else font_
 }
 
 // Whether the font has a glyph for the letter. Without one it is seen as a box, and still copied as what it is.
@@ -363,20 +370,25 @@ paper_text :: proc "contextless" (p: ^Paper, font_: int, size, x, y: f64, color:
 	if paper_failed(p) || !p.is_page || font_ < 1 || font_ > p.font_count || text == "" {
 		return
 	}
-	f := &p.fonts[font_ - 1]
 	fill_color(p, color)
 	stream_text(p, "BT")
-	if p.pen.font != font_ || p.pen.size != size {
-		stream_text(p, "/F")
-		stream_number(p, u64(font_))
-		stream_real(p, size)
-		stream_text(p, " Tf")
-		p.pen.font, p.pen.size = font_, size
-	}
 	stream_point(p, x, y)
-	stream_text(p, " Td<")
+	stream_text(p, " Td")
+	is_open := false
 	for letter in text {
-		stream_hex(p, letter_code(p, f, letter))
+		which := letter_font(p, font_, letter)
+		if p.pen.font != which || p.pen.size != size {
+			stream_text(p, ">Tj/F" if is_open else "/F")
+			stream_number(p, u64(which))
+			stream_real(p, size)
+			stream_text(p, " Tf")
+			p.pen.font, p.pen.size, is_open = which, size, false
+		}
+		if !is_open {
+			stream_text(p, "<")
+			is_open = true
+		}
+		stream_hex(p, letter_code(p, &p.fonts[which - 1], letter))
 	}
 	stream_text(p, ">Tj ET\n")
 }
