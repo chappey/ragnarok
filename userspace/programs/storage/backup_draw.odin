@@ -31,7 +31,6 @@ backup_draw :: proc "contextless" () {
 	switch b.page {
 	case .Runs:     action, click = runs_draw(&area)
 	case .Contents: action, click = contents_draw(&area)
-	case .Where:    action, click = places_draw(&area)
 	case .Report:   action = report_draw(&area)
 	}
 	answer: ui.Answer
@@ -265,38 +264,6 @@ contents_draw :: proc "contextless" (area: ^draw.Rect) -> (action: Backup_Action
 	action = backup_status(area, buttons[:])
 	left_out_draw(area, &b.contents)
 	click = items_draw(area^, &b.contents, "This folder cannot be read" if b.contents_unread else "Nothing is in this folder")
-	return
-}
-
-@(private = "file")
-places_draw :: proc "contextless" (area: ^draw.Rect) -> (action: Backup_Action, click: ui.Click) {
-	b, text := g_backup, Spot_Text{}
-	inner := head_panel(area, 2)
-	question := ui.line_take(&g_ui, &inner)
-	switch b.purpose {
-	case .Source: ui.label(&g_ui, question, "Which folder is to be saved, with all that is in it?", theme.FG_HI)
-	case .Target: ui.label(&g_ui, question, "Where does the backup go? It gets a folder of its own there", theme.FG_HI)
-	case .Restore:
-		ui.label_next(&g_ui, &question, "Where to restore ", theme.FG_HI)
-		ui.label_next(&g_ui, &question, text_of(&b.picked) if b.picked.count > 0 else "all of the run", theme.ACCENT)
-		ui.label(&g_ui, question, "? It keeps its place in there", theme.FG_HI)
-	}
-	line := ui.line_take(&g_ui, &inner)
-	if b.names_new {
-		ui.text_input(&g_ui, line, "New folder: ", &b.name)
-	} else {
-		ui.label(&g_ui, line, spot_text(&b.place, &text) if b.place.given != NONE else "All volumes", theme.ACCENT, .Tail)
-	}
-	here := b.place.given != NONE
-	buttons := [?]Button {
-		{.Leave, "Cancel (q)"},
-		{.Up, "Up (h)" if here else ""},
-		{.Choose, "" if !here else "Restore here (c)" if b.purpose == .Restore else "Choose this (c)"},
-		{.New_Folder, "New folder (n)" if here && b.purpose != .Source else ""},
-	}
-	action = backup_status(area, buttons[:])
-	left_out_draw(area, &b.places)
-	click = items_draw(area^, &b.places, "No folder is in this one")
 	return
 }
 

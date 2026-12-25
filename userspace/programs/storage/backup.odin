@@ -24,7 +24,7 @@ BACKUP_FOLDER   :: "backup" // that the tool makes, in the folder that it is giv
 
 // A folder of one that this program was given.
 Spot :: struct {
-	given: int, // in app.g_folders, or NONE
+	given: int, // see spot_folder, or NONE
 	count: int,
 	path:  [ipc.PATH_BYTES_MOST]u8,
 }
@@ -32,7 +32,6 @@ Spot :: struct {
 Page :: enum {
 	Runs,
 	Contents, // of a run
-	Where, // a folder is chosen
 	Report, // what went wrong, or what a run lacks
 }
 
@@ -78,8 +77,9 @@ Items :: struct {
 
 Backup :: struct {
 	page:       Page,
-	back:       Page, // from Where and Report
+	back:       Page, // from Report
 	source, target: Spot,
+	chosen:     [Purpose]app.Folder, // by the user, and ours until another one is
 	made_of:    Spot_Text, // what the last run was made of, or empty
 	runs:       [RUNS_MOST]Backup_Run, // in their order
 	run_count:  int,
@@ -93,10 +93,7 @@ Backup :: struct {
 	picked:     Spot_Text, // what is to be restored, "" for all
 
 	purpose:    Purpose,
-	place:      Spot,
-	places:     Items,
-	names_new:  bool, // a new folder gets its name
-	name:       ui.Field,
+	place:      Spot, // to restore to
 
 	report:     [REPORT_BYTES]u8,
 	report_used: int,
@@ -142,6 +139,14 @@ text_of :: proc "contextless" (t: ^Spot_Text) -> string {
 	return string(t.bytes[:t.count])
 }
 
+// The one of those that we were started with, or that the user has chosen, which a spot is in.
+spot_folder :: proc "contextless" (s: ^Spot) -> ^app.Folder {
+	if s.given < app.FOLDERS_MOST {
+		return &app.g_folders[s.given]
+	}
+	return &g_backup.chosen[Purpose(s.given - app.FOLDERS_MOST)]
+}
+
 spot_path :: proc "contextless" (s: ^Spot) -> string {
 	return string(s.path[:s.count])
 }
@@ -151,7 +156,7 @@ spot_text :: proc "contextless" (s: ^Spot, into: ^Spot_Text) -> string {
 	if s.given == NONE {
 		return ""
 	}
-	f := &app.g_folders[s.given]
+	f := spot_folder(s)
 	root, path := string(f.root[:f.root_count]), spot_path(s)
 	number: [20]u8
 	text_set(into, fmt.format_u64(&number, u64(f.files.volume)), ":/", root, "/" if root != "" && path != "" else "", path)
@@ -243,7 +248,7 @@ backup_open :: proc "contextless" () {
 	look_stop()
 	g_backup = (^Backup)(ipc.memory_new(size_of(Backup)))
 	b := g_backup
-	b.source.given, b.target.given = NONE, NONE
+	b.source.given, b.target.given, b.place.given = NONE, NONE, NONE
 	ipc.window_title("backup")
 	// A backup that is at the top of a volume is found. If there is none, another volume than the one with the user's files
 	// is the place for it.
@@ -271,6 +276,9 @@ backup_open :: proc "contextless" () {
 }
 
 backup_leave :: proc "contextless" () {
+	for &folder in g_backup.chosen {
+		ipc.files_leave(&folder)
+	}
 	ipc.memory_free(([^]u8)(g_backup), size_of(Backup))
 	g_backup = nil
 	ipc.window_title("storage")
@@ -285,7 +293,7 @@ has_backup :: proc "contextless" (given: int) -> bool {
 
 is_one_volume :: proc "contextless" () -> bool {
 	b := g_backup
-	return b.source.given != NONE && b.target.given != NONE && app.g_folders[b.source.given].files.volume == app.g_folders[b.target.given].files.volume
+	return b.source.given != NONE && b.target.given != NONE && spot_folder(&b.source).files.volume == spot_folder(&b.target).files.volume
 }
 
 // The backup in this place is one of another folder.
@@ -312,7 +320,7 @@ tool_begin :: proc "contextless" (verb: string) {
 
 @(private = "file")
 tool_give :: proc "contextless" (s: ^Spot, read_only: bool) -> bool {
-	return ipc.run_give(&app.g_folders[s.given].files, spot_path(s), folder = true, read_only = read_only)
+	return ipc.run_give(&spot_folder(s).files, spot_path(s), folder = true, read_only = read_only)
 }
 
 @(private = "file")
@@ -329,7 +337,7 @@ tool_start :: proc "contextless" (task: Task, fits: bool) {
 			if s.given == NONE {
 				continue
 			}
-			if error := ipc.fs_call(&app.g_folders[s.given].files, .Open, spot_path(s)); error != .None {
+			if error := ipc.fs_call(&spot_folder(s).files, .Open, spot_path(s)); error != .None {
 				text: Spot_Text
 				backup_say(false, spot_text(s, &text), " cannot be read: ", ipc.fs_error_text(error))
 				return
@@ -347,7 +355,7 @@ runs_read :: proc "contextless" (finds_source := false) {
 	b := g_backup
 	b.run_count, b.runs_list, b.made_of.count, b.runs_unread = 0, {}, 0, false
 	// The tool would fail without one
-	f, path := &app.g_folders[b.target.given].files, b.target
+	f, path := &spot_folder(&b.target).files, b.target
 	if !spot_enter(&path, BACKUP_FOLDER) {
 		return
 	}
@@ -713,131 +721,46 @@ restore_ask :: proc "contextless" (whole: bool) {
 		}
 		text_set(&b.picked, text_of(&b.inside), "/" if b.inside.count > 0 else "", item.name)
 	}
-	place_ask(.Restore, b.source)
+	place_ask(.Restore)
 }
 
-place_ask :: proc "contextless" (purpose: Purpose, at: Spot) {
-	b := g_backup
-	b.back, b.page = b.page, .Where
-	b.purpose, b.place, b.names_new = purpose, at, false
-	if at.given != NONE && purpose != .Source && !app.g_folders[at.given].files.writable {
-		b.place = {given = NONE}
+// Asks the user for a folder, by way of the window manager. It comes with a Chosen, or none does.
+place_ask :: proc "contextless" (purpose: Purpose) {
+	if app.choose_folder(writes = purpose != .Source) {
+		g_backup.purpose = purpose
 	}
-	places_read()
 }
 
-// The folders in the one on show, or all volumes that will do.
-places_read :: proc "contextless" () {
+// Takes the folder that was chosen, in the place of the one before that was chosen for the same.
+place_take :: proc "contextless" () {
 	b := g_backup
-	items_clear(&b.places)
-	if b.place.given == NONE {
-		for &f, i in app.g_folders[:app.g_folder_count] {
-			if b.purpose != .Source && !f.files.writable {
-				continue
-			}
-			@(static) text: Spot_Text
-			s := Spot{given = i}
-			spot_text(&s, &text)
-			items_add(&b.places, {kind = .Folder, size = u64(i), name = text_of(&text)})
-		}
+	if b == nil || b.task != .None {
+		app.chosen_forget()
 		return
 	}
-	f := &app.g_folders[b.place.given].files
-	error := ipc.fs_call(f, .Open, spot_path(&b.place))
-	for _ in 0 ..< ENTRIES_MOST {
-		if error == .None {
-			error = ipc.fs_call(f, .Next)
-		}
-		if error != .None {
-			break
-		}
-		c := f.channel
-		name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
-		if c.is_directory && name != "." && name != ".." {
-			items_add(&b.places, {kind = .Folder, name = name})
-		}
-	}
-	if error != .Not_Found { // that is its end
-		backup_say(false, "That folder cannot be read: ", ipc.fs_error_text(error))
-	}
-	items_sort(&b.places)
-}
-
-place_enter :: proc "contextless" () {
-	b := g_backup
-	if b.places.list.count == 0 {
+	folder, ok := app.chosen_take()
+	if !ok {
 		return
 	}
-	item := &b.places.items[b.places.list.picked]
-	if b.place.given == NONE {
-		b.place = {given = int(item.size)}
-	} else if !spot_enter(&b.place, item.name) {
-		backup_say(false, "The path is too long")
-		return
-	}
-	places_read()
-}
-
-place_leave :: proc "contextless" () {
-	b := g_backup
-	switch {
-	case b.place.given == NONE: return
-	case b.place.count == 0:    b.place.given = NONE
-	case:                       b.place.count = path_leave(spot_path(&b.place))
-	}
-	places_read()
-}
-
-// The folder on show is the one.
-place_choose :: proc "contextless" () {
-	b := g_backup
-	if b.place.given == NONE {
-		place_enter() // a volume is picked, and then on show
-		return
-	}
-	b.page = b.back
+	kept := &b.chosen[b.purpose]
+	ipc.files_leave(kept)
+	kept^ = folder
+	at := Spot{given = app.FOLDERS_MOST + int(b.purpose)}
 	switch b.purpose {
 	case .Source:
-		b.source = b.place
+		b.source = at
 	case .Target:
-		b.target = b.place
+		b.target = at
 		runs_read()
 	case .Restore:
+		b.place = at
 		restore_begin(over = false)
 	}
-}
-
-place_name :: proc "contextless" () {
-	b := g_backup
-	if b.place.given != NONE && app.g_folders[b.place.given].files.writable {
-		b.names_new = true
-		ui.field_set(&b.name, "")
-	}
-}
-
-place_make :: proc "contextless" () {
-	b := g_backup
-	name, at := ui.field_text(&b.name), b.place
-	b.names_new = false
-	if name == "" {
-		return
-	}
-	if ipc.has(name, '/') || !spot_enter(&at, name) {
-		backup_say(false, "A folder cannot have that name")
-		return
-	}
-	if error := ipc.fs_call(&app.g_folders[at.given].files, .Make_Directory, spot_path(&at)); error != .None {
-		backup_say(false, "Cannot make the folder: ", ipc.fs_error_text(error))
-		return
-	}
-	b.place = at
-	places_read()
 }
 
 Backup_Action :: enum {
 	None,
 	Leave, // to the page before, or out
-	Up, // the folder around the one on show
 	Stop,
 	Save,
 	Change_Source,
@@ -846,8 +769,6 @@ Backup_Action :: enum {
 	Missed,
 	Restore,
 	Restore_All,
-	Choose,
-	New_Folder,
 }
 
 backup_do :: proc "contextless" (action: Backup_Action) {
@@ -874,18 +795,15 @@ backup_do :: proc "contextless" (action: Backup_Action) {
 		switch b.page {
 		case .Runs:     backup_leave()
 		case .Contents: contents_leave()
-		case .Where:    b.page = b.back
 		case .Report:   b.page = b.back
 		}
-	case .Up:            place_leave()
 	case .Save:          save_begin()
-	case .Change_Source: place_ask(.Source, b.source)
-	case .Change_Target: place_ask(.Target, b.target)
+	case .Change_Source: place_ask(.Source)
+	case .Change_Target: place_ask(.Target)
 	case .Open:
 		#partial switch b.page {
 		case .Runs:     run_open()
 		case .Contents: contents_enter()
-		case .Where:    place_enter()
 		}
 	case .Missed:
 		if run := run_picked(); b.page == .Runs && run != nil && run_lacks(run) {
@@ -893,8 +811,6 @@ backup_do :: proc "contextless" (action: Backup_Action) {
 		}
 	case .Restore:     restore_ask(whole = false)
 	case .Restore_All: restore_ask(whole = true)
-	case .Choose:      place_choose()
-	case .New_Folder:  place_name()
 	}
 }
 
@@ -903,7 +819,6 @@ backup_list :: proc "contextless" () -> ^ui.List {
 	switch b.page {
 	case .Runs:     return &b.runs_list
 	case .Contents: return &b.contents.list
-	case .Where:    return &b.places.list
 	case .Report:   return &b.report_list
 	}
 	return nil
@@ -928,14 +843,6 @@ backup_key :: proc "contextless" (key: keys.Key, repeats: bool) {
 		}
 		return
 	}
-	if b.names_new {
-		switch key {
-		case keys.ENTER:  place_make()
-		case keys.ESCAPE: b.names_new = false
-		case:             ui.field_key(&b.name, key)
-		}
-		return
-	}
 	if ui.list_key(backup_list(), key) || repeats {
 		return
 	}
@@ -945,7 +852,7 @@ backup_key :: proc "contextless" (key: keys.Key, repeats: bool) {
 	case 'q':         action = .Leave
 	case 'l', keys.RIGHT, keys.ENTER: action = .Open
 	case 'h', keys.LEFT, keys.BACKSPACE:
-		action = .Up if b.page == .Where else .Leave if b.page != .Runs else .None
+		action = .Leave if b.page != .Runs else .None
 	}
 	switch b.page {
 	case .Runs:
@@ -959,11 +866,6 @@ backup_key :: proc "contextless" (key: keys.Key, repeats: bool) {
 		switch key {
 		case 'r': action = .Restore
 		case 'R': action = .Restore_All
-		}
-	case .Where:
-		switch key {
-		case 'c': action = .Choose
-		case 'n': action = .New_Folder
 		}
 	case .Report:
 	}

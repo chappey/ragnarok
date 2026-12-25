@@ -54,6 +54,10 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			idle = false
 			due |= ui.event(&g_ui, event)
 			due |= event.kind == .Motion && map_touched()
+			if event.kind == .Chosen {
+				place_take()
+				due = true
+			}
 			if key != 0 {
 				due = true
 				key_take(key, repeats = event.kind != .Key)

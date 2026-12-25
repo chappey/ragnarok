@@ -12,10 +12,14 @@ wait window storage
 key b
 shows Never
 key f
+shows storage wants a folder, only to read
+wait still 500
 click mine/
 key enter
+shows Give mine (1 file)
+key control+enter
+wait gone files
 shows 1:/mine
-key c
 shows 2:/backup
 key b
 shows Complete
@@ -24,16 +28,20 @@ key enter
 shows All that was saved
 shows note.txt
 key shift+r
-shows Where to restore
-key c
+shows storage wants a folder, to read and change
+shows Give mine
+wait still 500
+key control+enter
 shows Replace what is different
 key n
 shows They stay
 run cat 1:/mine/note.txt
 says second
 key shift+r
-shows Where to restore
-key c
+shows storage wants a folder, to read and change
+shows Give mine
+wait still 500
+key control+enter
 shows Replace what is different
 key y
 shows Got back 1,
