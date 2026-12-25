@@ -209,6 +209,7 @@ Sheets :: struct {
 	decl_count:   int,
 	styles:       []Style, // 0 is what the root inherits
 	style_count:  int,
+	made_count:   int, // those of elements. Behind them are the ones that lib:layout adds, which begin again each time
 	rares:        []Rare, // 0 is empty
 	rare_count:   int,
 	scopes:       []Scope,

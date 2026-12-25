@@ -346,6 +346,17 @@ layout_ends :: proc(t: ^testing.T) {
 	}
 }
 
+// Rows without a table get one, with a style of its own. A page is laid out again for each picture that comes.
+@(test)
+layout_keeps_no_styles :: proc(t: ^testing.T) {
+	l := layout_read("<!DOCTYPE html><div style=display:table-row>1</div>")
+	count := l.c.style_count
+	for _ in 0 ..< 3 {
+		layout.page_lay(l)
+	}
+	testing.expectf(t, l.c.style_count == count && count > l.c.made_count, "%d, then %d", count, l.c.style_count)
+}
+
 // https://www.w3.org/TR/CSS22/visuren.html#bfc-next-to-float
 @(test)
 layout_goes_beside_floats :: proc(t: ^testing.T) {

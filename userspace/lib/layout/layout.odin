@@ -257,6 +257,7 @@ contains :: proc "contextless" (l: ^Layout, b: ^Box) -> css.Contain {
 once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.box_count, l.item_count, l.frag_count, l.float_count, l.column_count = 1, 1, 1, 0, 0
 	l.waiting_count, l.frame_count, l.text_used, l.out_count = 0, 1, 0, 0
+	l.c.style_count = l.c.made_count
 	l.cut, l.laid, l.laid_most = false, 0, 0
 	l.frames[0] = {rect = {-1e7, -1e7, 2e7, 2e7}}
 	l.page_width, l.page_height = l.width, 0

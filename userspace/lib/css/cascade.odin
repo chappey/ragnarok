@@ -100,6 +100,7 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 		}
 		id = html.following(d, id, skip = hidden)
 	}
+	c.made_count = c.style_count
 }
 
 style_of :: #force_inline proc "contextless" (c: ^Sheets, id: Id) -> ^Style {
