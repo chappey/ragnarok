@@ -130,22 +130,7 @@ game_save :: proc "contextless" (slot: int) -> (wrong: string) {
 	header.skill, header.seconds = i32(g_world.skill), i32(g_world.ticks / RATE)
 	copy(g_memory, bytes_of(&header))
 
-	files := g_saves
-	error := ipc.fs_call(files, .Create, slot_path(slot))
-	if error == .None {
-		for from := 0; error == .None; {
-			count := copy(files.channel.data.bytes[:], g_memory[from:at])
-			files.channel.count = u32(count)
-			error = ipc.fs_call(files, .Write)
-			from += count
-			if count < ipc.FILE_BYTES {
-				break
-			}
-		}
-		end := ipc.fs_call(files, .Keep if error == .None else .Forget)
-		error = end if error == .None else error
-	}
-	return ipc.fs_error_text(error)
+	return ipc.fs_error_text(ipc.replace(g_saves, slot_path(slot), g_memory[:at]))
 }
 
 game_load :: proc "contextless" (slot: int) -> (wrong: string) {

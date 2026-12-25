@@ -286,7 +286,7 @@ can, so what edit has saved is found before anything is put over it: then that i
 note_save :: proc "contextless" () -> bool {
 	files, o := files_of(), &g_open
 	name := ui.field_text(&o.name)
-	error := ipc.fs_call(files, .Create, name)
+	error := ipc.replace_begin(files, name)
 	if error == .None {
 		same: bool
 		if error = ipc.fs_call(files, .Open, name); error == .None {
@@ -300,7 +300,7 @@ note_save :: proc "contextless" () -> bool {
 			return false
 		}
 		if error == .None {
-			error = file_write(files, g_buffers[g_next].bytes[:g_buffers[g_next].count])
+			error = ipc.replace_end(files, g_buffers[g_next].bytes[:g_buffers[g_next].count])
 		} else {
 			ipc.fs_call(files, .Forget)
 		}
@@ -319,22 +319,6 @@ note_save :: proc "contextless" () -> bool {
 	changes_forget()
 	page_fit(g_width)
 	return true
-}
-
-// After Create: all of the file, and its end.
-file_write :: proc "contextless" (files: ^ipc.Files, bytes: []u8) -> (error: ipc.Fs_Error) {
-	for at := 0; error == .None; {
-		c := files.channel
-		count := copy(c.data.bytes[:], bytes[at:])
-		c.count = u32(count)
-		error = ipc.fs_call(files, .Write)
-		at += count
-		if count < ipc.FILE_BYTES {
-			break
-		}
-	}
-	end := ipc.fs_call(files, .Keep if error == .None else .Forget)
-	return end if error == .None else error
 }
 
 // Saves what one of the procedures in text.odin has made in g_buffers[g_next].
@@ -381,7 +365,7 @@ note_make :: proc "contextless" (text: string) -> bool {
 		error = .Exists
 	} else if error == .Not_Found {
 		if error = ipc.fs_call(files, .Create, ui.field_text(&name)); error == .None {
-			error = file_write(files, nil)
+			error = ipc.replace_end(files, nil)
 		}
 	}
 	if error != .None {
