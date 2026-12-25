@@ -9,13 +9,18 @@ import "lib:fmt"
 
 CONTEXT :: 3 // equal lines around what differs
 @(private)
+HEAD_BYTES_MOST :: 80
+@(private)
 NO_NEWLINE :: "\\ No newline at end of file\n"
 
 Put :: proc "contextless" (bytes: []u8)
 
-// Writes what `compare` marked. Nothing at all if nothing differs.
-unified_write :: proc "contextless" (a, b: ^Text, name_a, name_b: string, put: Put) {
+// Writes what `compare` marked. Nothing at all if nothing differs. `heads`: behind each place comes the last line above
+// it that begins with a letter, as git has it, which is often the start of the procedure that it is in.
+unified_write :: proc "contextless" (a, b: ^Text, name_a, name_b: string, put: Put, heads := false) {
 	named := false
+	head: []u8
+	head_at := 0 // the next line that could be one
 	i, j := 0, 0 // the next line of each
 	last := 0 // behind the lines of `a` that were written
 	for {
@@ -58,7 +63,21 @@ unified_write :: proc "contextless" (a, b: ^Text, name_a, name_b: string, put: P
 		range_write(i, end_i - i, put)
 		string_put(" +", put)
 		range_write(j, end_j - j, put)
-		string_put(" @@\n", put)
+		string_put(" @@", put)
+		for ; heads && head_at < i; head_at += 1 {
+			switch line := line_bytes(a, head_at); line[0] {
+			case 'a' ..= 'z', 'A' ..= 'Z', '_', '$': head = line
+			}
+		}
+		if len(head) > 0 {
+			end := min(len(head), HEAD_BYTES_MOST)
+			for head[end - 1] <= ' ' {
+				end -= 1
+			}
+			string_put(" ", put)
+			put(head[:end])
+		}
+		string_put("\n", put)
 		for i < end_i || j < end_j {
 			switch {
 			case i < end_i && a.lines[i].changed:

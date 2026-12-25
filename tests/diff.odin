@@ -47,7 +47,7 @@ patch_next :: proc "contextless" () -> (line: []u8, whole, ok: bool) {
 }
 
 @(private = "file")
-diff_of :: proc(t: ^testing.T, a, b: string, steps := 1 << 20) -> (patch: string, changed: int) {
+diff_of :: proc(t: ^testing.T, a, b: string, steps := 1 << 20, settles := false) -> (patch: string, changed: int) {
 	texts: [2]diff.Text
 	for text, i in ([2]string{a, b}) {
 		lines := make([]diff.Line, len(text) + 1, context.temp_allocator)
@@ -57,6 +57,9 @@ diff_of :: proc(t: ^testing.T, a, b: string, steps := 1 << 20) -> (patch: string
 	}
 	// Exactly as much as it says that it needs
 	diff.compare(&texts[0], &texts[1], make([]i32, diff.work_count(&texts[0], &texts[1]), context.temp_allocator), steps)
+	if settles {
+		diff.settle(&texts[0], &texts[1])
+	}
 	for text in texts {
 		for line in text.lines[:text.count] {
 			changed += 1 if line.changed else 0
@@ -142,6 +145,11 @@ diff_leads_from_one_to_the_other :: proc(t: ^testing.T) {
 		testing.expectf(t, report.error == .None && made == b, "%q to %q by %q: %v, %q", a, b, patch, report, made)
 		testing.expect_value(t, report.added + report.removed, changed)
 
+		// Moved to where it reads better, it says the same with as many lines.
+		patch, changed = diff_of(t, a, b, settles = true)
+		made, report = apply_to(a, patch)
+		testing.expectf(t, report.error == .None && made == b && changed == least, "%q to %q by %q: %v", a, b, patch, report)
+
 		// With hardly any work allowed it is longer, but still right.
 		patch, changed = diff_of(t, a, b, roll(&d, 30))
 		made, report = apply_to(a, patch)
@@ -185,6 +193,10 @@ diff_is_written_as_others_do :: proc(t: ^testing.T) {
 		made, report := apply_to(c.a, patch)
 		testing.expect(t, report.error == .None && made == c.b)
 	}
+
+	// The same change can stand in five places. It belongs where a person would have made it.
+	patch, _ := diff_of(t, "f {\n\tx\n}\n\ng {\n\tx\n}\n", "f {\n\tx\n}\n\nh {\n\tx\n}\n\ng {\n\tx\n}\n", settles = true)
+	testing.expect_value(t, patch, HEAD + "@@ -2,6 +2,10 @@\n \tx\n }\n \n+h {\n+\tx\n+}\n+\n g {\n \tx\n }\n")
 
 	// Lines with the same hash are not the same.
 	_, changed := diff_of(t, "costarring\nx\nmacallums\n", "liquid\nx\ndeclinate\n")
