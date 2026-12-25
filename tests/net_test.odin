@@ -75,7 +75,8 @@ net_server_says :: proc(w: ^Net_World, window: u16, data: []u8 = nil) {
 // Takes up to `most` of the bytes that we have sent.
 @(private="file")
 net_server_takes :: proc(w: ^Net_World, most: int, into: ^[dynamic]u8) {
-	for _ in 0 ..< min(most, int(w.c.next - w.taken)) {
+	count := min(most, int(w.c.next - w.taken)) // first, as a range looks at its end on each turn
+	for _ in 0 ..< count {
 		append(into, w.bytes.out_bytes[(w.c.out_first + w.taken - w.c.una) % net.OUT_BYTES])
 		w.taken += 1
 	}
