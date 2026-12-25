@@ -31,6 +31,7 @@ Mode :: enum u8 {
 	Sloppy,
 	Strict,
 	Raw,
+	Module,
 }
 
 @(rodata)
@@ -38,6 +39,7 @@ MODE_NAMES := [Mode]string {
 	.Sloppy = "sloppy",
 	.Strict = "strict",
 	.Raw    = "raw",
+	.Module = "module",
 }
 
 Phase :: enum u8 {
@@ -49,6 +51,7 @@ Phase :: enum u8 {
 
 // What the comment at the start of a test says about it
 Test :: struct {
+	path:     string,
 	source:   string,
 	features: []string,
 	includes: []string,
@@ -109,12 +112,14 @@ test_run :: proc(path: string) -> string {
 	if !ok {
 		return "fail none: its comment makes no sense"
 	}
+	test.path = path
 	if missing := features_missing(path, test); len(missing) > 0 {
 		return fmt.tprintf("skip %s", strings.join(missing, ",", context.temp_allocator))
 	}
 	modes: bit_set[Mode]
 	switch {
 	case has(test, "raw"):        modes = {.Raw}
+	case has(test, "module"):     modes = {.Module}
 	case has(test, "onlyStrict"): modes = {.Strict}
 	case has(test, "noStrict"):   modes = {.Sloppy}
 	case:                         modes = {.Sloppy, .Strict}
@@ -246,13 +251,12 @@ PROBES :: []Probe {
 	// The host has no second realm, no agents and nothing like document.all.
 	{"cross-realm", ""}, {"IsHTMLDDA", ""}, {"agents", ""},
 	{"CanBlockIsTrue", "typeof Atomics == 'object'"},
-	// lib:js has no call for a module yet. `module` is the flag of the test.
-	{"module", ""}, {"top-level-await", ""}, {"arbitrary-module-namespace-names", ""},
+	// Modules
 	{"import.meta", ""}, {"import-attributes", ""}, {"json-modules", ""}, {"source-phase-imports-module-source", ""},
 	{"dynamic-import", "() => import(''); true"},
 	{"source-phase-imports", "() => import.source(''); true"},
 	{"import-defer", "() => import.defer(''); true"},
-	{"import-text", ""}, {"import-bytes", ""}, {"export-defer", ""}, {"export-star-as-namespace-from-module", ""},
+	{"import-text", ""}, {"import-bytes", ""}, {"export-defer", ""},
 	// Syntax
 	{"async-functions", "async function f() { await 1 } true"},
 	{"async-iteration", "async function* f() { for await (var x of []); } true"},
@@ -319,10 +323,8 @@ features_missing :: proc(path: string, test: Test) -> []string {
 			append(&missing, name)
 		}
 	}
-	for flag in ([]string{"module", "CanBlockIsTrue"}) {
-		if has(test, flag) && !supported(flag) {
-			append(&missing, flag)
-		}
+	if has(test, "CanBlockIsTrue") && !supported("CanBlockIsTrue") {
+		append(&missing, "CanBlockIsTrue")
 	}
 	// These start a second thread, and what they need of it has no name in features.txt.
 	if strings.contains(test.source, "$262.agent.") && !supported("agents") {
@@ -437,10 +439,16 @@ mode_run :: proc(test: Test, mode: Mode) -> (why: string, timed_out: bool) {
 	}
 	g_printed = .Nothing
 	g_vm.frames[0] = {} // where the script itself goes, if it is right and so begins to run
-	_, error := js.vm_eval(&g_vm, source)
-	phase := Phase.Runtime if g_vm.frames[0].function != nil else Phase.Parse
-	if error == .None && (has(test, "async") || test.phase == .None) {
-		error = js.vm_drain_microtasks(&g_vm)
+	error: js.Error
+	phase := Phase.Parse
+	if mode == .Module {
+		error, phase = module_run(test)
+	} else {
+		_, error = js.vm_eval(&g_vm, source)
+		phase = .Runtime if g_vm.frames[0].function != nil else .Parse
+		if error == .None && (has(test, "async") || test.phase == .None) {
+			error = js.vm_drain_microtasks(&g_vm)
+		}
 	}
 	if error == .Timeout {
 		return "", true
@@ -471,6 +479,63 @@ mode_run :: proc(test: Test, mode: Mode) -> (why: string, timed_out: bool) {
 		}
 	}
 	return "", false
+}
+
+// Runs a test as a module, with all that it asks for: files, by their path from the one that does.
+module_run :: proc(test: Test) -> (error: js.Error, phase: Phase) {
+	Loaded :: struct {
+		path: string,
+		id:   js.Module_Id,
+	}
+	loaded := make([dynamic]Loaded, context.temp_allocator)
+	first: js.Module_Id
+	first, error = js.vm_module_read(&g_vm, test.source, test.path)
+	if error != .None {
+		return error, .Parse
+	}
+	append(&loaded, Loaded{test.path, first})
+	for i := 0; i < len(loaded); i += 1 {
+		from := loaded[i]
+		next: for at in 0 ..< js.vm_module_request_count(&g_vm, from.id) {
+			buffer: [512]u8
+			request := js.vm_module_request(&g_vm, from.id, at)
+			folder, _ := os.split_path(from.path)
+			parts := []string{folder, js.string_text(js.as_string(request.specifier), buffer[:])}
+			path, _ := os.join_path(parts, context.temp_allocator)
+			path, _ = strings.replace_all(path, "\\", "/", context.temp_allocator)
+			for each in loaded {
+				if each.path == path {
+					js.vm_module_set_request(&g_vm, from.id, at, each.id)
+					continue next
+				}
+			}
+			data, err := os.read_entire_file(fmt.tprintf("%s/test/%s", g_suite, path), context.temp_allocator)
+			if err != nil {
+				continue // which the engine notices
+			}
+			id: js.Module_Id
+			if id, error = js.vm_module_read(&g_vm, string(data), path); error != .None {
+				return error, .Resolution
+			}
+			append(&loaded, Loaded{path, id})
+			js.vm_module_set_request(&g_vm, from.id, at, id)
+		}
+	}
+	promise: js.Value
+	if promise, error = js.vm_module_run(&g_vm, first); error != .None {
+		return error, .Runtime
+	}
+	js.vm_retain(&g_vm, promise)
+	error = js.vm_drain_microtasks(&g_vm)
+	phase = .Runtime if g_vm.frames[0].function != nil else .Resolution
+	if state, value := js.vm_promise_look(&g_vm, promise); state == .Rejected && error == .None {
+		g_vm.error, g_vm.exception = .Thrown, value
+		error = .Thrown
+	} else if state == .Pending && error == .None && !has(test, "async") {
+		js.throw_type(&g_vm, "the promise of the module stays as it is")
+		error = .Thrown
+	}
+	return
 }
 
 harness_read :: proc(name: string) -> (source: string, ok: bool) {
