@@ -96,7 +96,7 @@ queue_read :: proc "contextless" () {
 entry_add :: proc "contextless" (folder: ^Path, c: ^ipc.Fs_Channel) {
 	name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
 	is_folder := bool(c.is_directory)
-	if !is_folder && !fmt.ends_fold(name, ".flac") && !fmt.ends_fold(name, ".wav") && !fmt.ends_fold(name, ".mkv") {
+	if !is_folder && !fmt.ends_fold(name, ".mp3") && !fmt.ends_fold(name, ".flac") && !fmt.ends_fold(name, ".wav") && !fmt.ends_fold(name, ".mkv") {
 		return
 	}
 	count := int(folder.count) + 1 + len(name)
@@ -147,8 +147,23 @@ track_title :: proc "contextless" () -> string {
 	if g_track_count > 0 && g_tracks[g_now].title.count > 0 {
 		return path_of(&g_tracks[g_now].title)
 	}
-	if t := &g_source.decoder.title; g_ready && g_source.format == .Flac && t.count > 0 {
-		return string(t.bytes[:t.count])
+	if title, _, _ := track_tags(); title != "" {
+		return title
 	}
 	return track_name(&g_tracks[g_now]) if g_track_count > 0 else "play"
+}
+
+// What the file says about itself, if it is open and says anything.
+track_tags :: proc "contextless" () -> (title, artist, album: string) {
+	if s := &g_source; g_ready {
+		#partial switch s.format {
+		case .Flac:
+			d := &s.decoder
+			return string(d.title.bytes[:d.title.count]), string(d.artist.bytes[:d.artist.count]), string(d.album.bytes[:d.album.count])
+		case .Mp3:
+			d := &s.mp3
+			return string(d.title.bytes[:d.title.count]), string(d.artist.bytes[:d.artist.count]), string(d.album.bytes[:d.album.count])
+		}
+	}
+	return
 }

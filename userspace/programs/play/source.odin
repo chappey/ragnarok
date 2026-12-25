@@ -3,7 +3,9 @@ package play
 import "base:intrinsics"
 import "lib:app"
 import "lib:flac"
+import "lib:fmt"
 import "lib:ipc"
+import "lib:mp3"
 import "lib:wave"
 
 // From the file to the mixer: blocks of samples, resampled to its rate, and cut to 16 bits.
@@ -12,6 +14,7 @@ CHUNK :: 1024 // our choice: frames at once
 
 Format :: enum {
 	Flac,
+	Mp3,
 	Wave,
 	Matroska,
 }
@@ -22,6 +25,7 @@ Source :: struct {
 	total:                 u64, // samples of each channel, or 0 if the file does not say
 	track:                 ^Track,
 	decoder:               flac.Decoder,
+	mp3:                   mp3.Decoder,
 	wave:                  wave.Wave,
 	// The block that is played, of which `at` are done
 	at, count, stride:     int,
@@ -35,6 +39,7 @@ Source :: struct {
 
 g_source: Source
 g_samples: [flac.SAMPLES_MOST]i64
+#assert(flac.SAMPLES_MOST >= mp3.SAMPLES_MOST)
 
 file_of :: proc "contextless" (t: ^Track) -> ^ipc.Files {
 	return &app.g_folders[t.given].files
@@ -75,7 +80,15 @@ source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
 		}
 		s.rate, s.channels, s.depth, s.total = s.wave.rate, s.wave.channels, s.wave.depth, s.wave.total
 		s.stride = wave.BLOCK
-	} else {
+	} else if string(head[:]) != "fLaC" && !fmt.ends_fold(track_name(t), ".flac") {
+		s.format = .Mp3
+		d := &s.mp3
+		if error := mp3.open(d, source_read, t, size, (^[mp3.SAMPLES_MOST]i64)(&g_samples)); error != .None {
+			return mp3.error_text(error)
+		}
+		s.rate, s.channels, s.depth, s.total = d.rate, d.channels, mp3.DEPTH, d.total
+		s.stride = mp3.FRAME_SAMPLES
+	} else { // also one with a tag in front of it
 		s.format = .Flac
 		d := &s.decoder
 		if error := flac.open(d, source_read, t, size, &g_samples); error != .None {
@@ -117,6 +130,14 @@ source_seek :: proc "contextless" (place: u64, again := false) -> u64 {
 			g_message = DAMAGED
 			return places_of(s.decoder.sample)
 		}
+	case .Mp3:
+		status: mp3.Status
+		s.at, s.count, status = mp3.seek(&s.mp3, sample)
+		s.ended = status == .End
+		if status == .Damaged {
+			g_message = DAMAGED
+			return places_of(s.mp3.sample)
+		}
 	}
 	return place
 }
@@ -133,6 +154,19 @@ block_next :: proc "contextless" () -> bool {
 	if s.format == .Wave {
 		s.count = wave.next(&s.wave)
 		s.ended = s.count == 0
+		return !s.ended
+	}
+	if s.format == .Mp3 {
+		before := s.mp3.sample
+		status: mp3.Status
+		s.count, status = mp3.next(&s.mp3)
+		if status == .Damaged { // it says at once how much was left out
+			s.passed += places_of(s.mp3.sample - before)
+			g_message = DAMAGED
+			s.skipped = true
+			return false
+		}
+		s.ended = status == .End
 		return !s.ended
 	}
 	before := s.decoder.sample

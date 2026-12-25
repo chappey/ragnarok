@@ -108,7 +108,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `edit` | Modal text editor | |
 | `launcher`, `files`, `monitor`, `settings` | App launcher, file browser, system monitor, control center | |
 | `view` | PNG, JPEG, GIF, WebP and ICO image viewer | PNG, ITU-T T.81, GIF89a, RFC 9649 |
-| `play` | Media player for FLAC, WAV, Matroska with MJPEG, and playlists | WAVE, RFC 9559 |
+| `play` | Media player for MP3, FLAC, WAV, Matroska with MJPEG, and playlists | WAVE, RFC 9559 |
 | `doom` | Clean-room DOOM 1 engine from WAD data | Unofficial DOOM Specs 1.666 |
 | `mines` | Minesweeper | |
 | `tetris` | Falling pieces, and the larger example of `lib:game` | Tetris Guideline |

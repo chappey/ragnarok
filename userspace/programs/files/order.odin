@@ -171,7 +171,7 @@ kind_text :: proc "contextless" (name: string, is_folder: bool) -> string {
 		{".png", "PNG picture"}, {".jpg", "JPEG picture"}, {".jpeg", "JPEG picture"}, {".gif", "GIF picture"}, {".webp", "WebP picture"},
 		{".svg", "SVG drawing"}, {".ico", "Icon"}, {".pdf", "PDF document"}, {".epub", "Book"}, {".md", "Markdown text"}, {".txt", "Text"},
 		{".odin", "Odin program"}, {".html", "Web page"}, {".htm", "Web page"}, {".css", "Style sheet"}, {".json", "JSON data"}, {".ini", "Settings"},
-		{".zip", "ZIP archive"}, {".flac", "FLAC audio"}, {".wav", "WAV audio"}, {".mkv", "Matroska video"}, {".m3u", "Playlist"}, {".m3u8", "Playlist"},
+		{".zip", "ZIP archive"}, {".mp3", "MP3 audio"}, {".flac", "FLAC audio"}, {".wav", "WAV audio"}, {".mkv", "Matroska video"}, {".m3u", "Playlist"}, {".m3u8", "Playlist"},
 		{".sheet", "Spreadsheet"}, {".csv", "CSV table"}, {".tsv", "TSV table"}, {".xlsx", "Workbook"}, {".xlsm", "Workbook"}, {".wad", "DOOM game data"}, {".exe", "Program"}, {".wasm", "WebAssembly module"}, {".rk", "Shell script"}, {".typ", "Typst text"},
 	}
 	for k in KINDS {

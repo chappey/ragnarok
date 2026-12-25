@@ -29,7 +29,7 @@ app_for :: proc "contextless" (path: string) -> string {
 	}
 	@(static, rodata) ENDINGS := [?]Ending {
 		{".png", "view"}, {".jpg", "view"}, {".jpeg", "view"}, {".gif", "view"}, {".webp", "view"}, {".ico", "view"}, {".svg", "view"},
-		{".flac", "play"}, {".wav", "play"}, {".mkv", "play"}, {".m3u", "play"}, {".m3u8", "play"},
+		{".mp3", "play"}, {".flac", "play"}, {".wav", "play"}, {".mkv", "play"}, {".m3u", "play"}, {".m3u8", "play"},
 		{".pdf", "read"}, {".epub", "read"}, {".md", "read"}, {".txt", "read"},
 		{".html", "browse"}, {".htm", "browse"},
 		{".sheet", "sheet"}, {".csv", "sheet"}, {".tsv", "sheet"}, {".xlsx", "sheet"}, {".xlsm", "sheet"},

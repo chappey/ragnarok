@@ -109,15 +109,14 @@ stage_draw :: proc "contextless" (r: draw.Rect) {
 	about, format: ui.Phrase
 	if g_ready {
 		s := &g_source
-		if s.format == .Flac {
-			d := &s.decoder
-			ui.phrase_add(&about, string(d.artist.bytes[:d.artist.count]))
-			ui.phrase_add(&about, " - " if d.artist.count > 0 && d.album.count > 0 else "")
-			ui.phrase_add(&about, string(d.album.bytes[:d.album.count]))
-		}
-		ui.phrase_add(&format, "FLAC, " if s.format == .Flac else "Matroska, " if s.format == .Matroska else "WAV, ")
-		ui.phrase_number(&format, u64(s.depth))
-		ui.phrase_add(&format, " bits, ")
+		_, artist, album := track_tags()
+		ui.phrase_add(&about, artist)
+		ui.phrase_add(&about, " - " if artist != "" && album != "" else "")
+		ui.phrase_add(&about, album)
+		@(static, rodata) NAMES := [Format]string{.Flac = "FLAC, ", .Mp3 = "MP3, ", .Wave = "WAV, ", .Matroska = "Matroska, "}
+		ui.phrase_add(&format, NAMES[s.format])
+		ui.phrase_number(&format, u64(s.mp3.bit_rate if s.format == .Mp3 else s.depth))
+		ui.phrase_add(&format, " kbit/s, " if s.format == .Mp3 else " bits, ")
 		ui.phrase_number(&format, u64(s.rate / 1000))
 		ui.phrase_add(&format, "." if s.rate % 1000 != 0 else "")
 		for part := s.rate % 1000; part != 0; part = part * 10 % 1000 {
