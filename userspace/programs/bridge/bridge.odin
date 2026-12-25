@@ -90,11 +90,13 @@ g_methods := [?]Method {
 		{"offset", `0`},
 		{"data", `"base64"`},
 	}, deploy},
-	{"wait", "until all of what is named is true, or for timeout_ms: a window with that in its title is there or gone, a program has ended, the log has a text, from log_from on, or no window has drawn for still_ms", {
+	{"wait", "until all of what is named is true, or for timeout_ms: a window with that in its title is there or gone, a program has ended, the log has a text, from log_from on, a volume such as 2:/ is there or gone, or no window has drawn for still_ms", {
 		{"window", `"edit"`},
 		{name = "gone"},
 		{name = "ended"},
 		{name = "log"},
+		{name = "volume"},
+		{name = "volume_gone"},
 		{name = "log_from"},
 		{"still_ms", `300`},
 		{"timeout_ms", `10000`},

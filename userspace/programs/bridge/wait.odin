@@ -16,38 +16,38 @@ g_counters: ^ipc.Desktop // what windows have drawn. Nil: there is no screen
 
 // All that is named has to be true at once.
 wait_for :: proc "contextless" (params: []json.Value) -> bool {
-	@(static) texts: [4][256]u8
-	named: [4]string // title, gone, ended, log
+	@(static) texts: [6][256]u8
+	named: [6]string // title, gone, ended, log, volume, volume_gone
 	for &text, i in named {
 		if params[i].kind == .None {
 			continue
 		}
 		ok: bool
 		if text, ok = json.text_read(params[i], texts[i][:]); !ok || text == "" {
-			return refuse("window, gone, ended and log are strings of 1 to 256 bytes")
+			return refuse("window, gone, ended, log, volume and volume_gone are strings of 1 to 256 bytes")
 		}
 	}
-	title, gone, ended, said := named[0], named[1], named[2], named[3]
+	title, gone, ended, said, volume, volume_gone := named[0], named[1], named[2], named[3], named[4], named[5]
 	log_from, still_ms, timeout_ms := u64(0), u64(0), u64(WAIT_MS)
 	ok := true
-	if params[4].kind != .None {
-		log_from, ok = json.number_read(params[4])
+	if params[6].kind != .None {
+		log_from, ok = json.number_read(params[6])
 		if !ok || said == "" {
 			return refuse("log_from is a log_end of before, and belongs to log")
 		}
 	}
-	if params[5].kind != .None {
-		if still_ms, ok = json.number_read(params[5]); !ok || still_ms == 0 || still_ms > STILL_MOST {
+	if params[7].kind != .None {
+		if still_ms, ok = json.number_read(params[7]); !ok || still_ms == 0 || still_ms > STILL_MOST {
 			return refuse("still_ms goes from 1 to 60000")
 		}
 	}
-	if params[6].kind != .None {
-		if timeout_ms, ok = json.number_read(params[6]); !ok || timeout_ms == 0 || timeout_ms > TIMEOUT_MS_MOST {
+	if params[8].kind != .None {
+		if timeout_ms, ok = json.number_read(params[8]); !ok || timeout_ms == 0 || timeout_ms > TIMEOUT_MS_MOST {
 			return refuse("timeout_ms goes from 1 to 600000")
 		}
 	}
 	if named == {} && still_ms == 0 {
-		return refuse("wait needs one or more of window, gone, ended, log and still_ms")
+		return refuse("wait needs one or more of window, gone, ended, log, volume, volume_gone and still_ms")
 	}
 	if g_desktop == nil && (title != "" || gone != "" || still_ms != 0) {
 		return refuse("There is no screen")
@@ -93,6 +93,12 @@ wait_for :: proc "contextless" (params: []json.Value) -> bool {
 				missing = "The log does not have that"
 			}
 		}
+		if volume != "" && !volume_is_there(volume) {
+			missing = "There is no such volume"
+		}
+		if volume_gone != "" && volume_is_there(volume_gone) {
+			missing = "That volume is still there"
+		}
 		if missing == "" || now >= deadline {
 			break
 		}
@@ -114,6 +120,13 @@ wait_for :: proc "contextless" (params: []json.Value) -> bool {
 	number_put("log_end", g_telemetry.log_end)
 	text_put("stderr", missing)
 	return true
+}
+
+// By a path that begins with its number, as describe lists them.
+volume_is_there :: proc "contextless" (path: string) -> bool {
+	collect()
+	files, _, _ := path_split(path)
+	return files != nil
 }
 
 // The one with the keys, if there are more. A title can have the name of a file, so a part is enough.
