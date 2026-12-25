@@ -214,11 +214,12 @@ copy_save :: proc "contextless" () {
 	if !ok {
 		return
 	}
-	error := ipc.Fs_Error.None
-	if g_merge.changed[g_copied] > 0 {
-		error = file_write(&to.files, "", g_copied)
+	defer ipc.files_leave(&to.files)
+	if g_merge.changed[g_copied] == 0 { // it was undone while the user looked for a place
+		message_set("Nothing was saved, as nothing is changed on that side any more")
+		return
 	}
-	ipc.files_leave(&to.files)
+	error := file_write(&to.files, "", g_copied)
 	if error != .None {
 		message_set(ipc.fs_error_text(error))
 		return
