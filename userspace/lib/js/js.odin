@@ -60,9 +60,9 @@ Name :: enum u8 {
 	Index, Input, Groups, Last_Index, Raw, Writable, Enumerable, Configurable, To_Json, Then, Resolve, Join, Exec, Flags, Size,
 	Has, Add, Private_Constructor, Throw, Callee,
 	// Symbols
-	Iterator, Async_Iterator, To_Primitive, Has_Instance, To_String_Tag,
+	Iterator, Async_Iterator, To_Primitive, Has_Instance, To_String_Tag, Species, Is_Concat_Spreadable, Unscopables,
 	// Functions
-	Array_Values, Poison, Iterator_Next, Generator_Next, Promise_Class, Promise_Then, Regexp_Exec,
+	Array_Values, Array_Class, Poison, Generator_Next, Promise_Class, Promise_Then, Regexp_Exec,
 }
 
 @(private="file", rodata)
@@ -78,7 +78,8 @@ NAMES := #partial [Name]string {
 	.Join = "join", .Exec = "exec", .Flags = "flags", .Size = "size", .Has = "has", .Add = "add", .Private_Constructor = "#constructor", .Throw = "throw",
 	.Callee = "callee",
 	.Iterator = "Symbol.iterator", .Async_Iterator = "Symbol.asyncIterator", .To_Primitive = "Symbol.toPrimitive", .Has_Instance = "Symbol.hasInstance",
-	.To_String_Tag = "Symbol.toStringTag",
+	.To_String_Tag = "Symbol.toStringTag", .Species = "Symbol.species", .Is_Concat_Spreadable = "Symbol.isConcatSpreadable",
+	.Unscopables = "Symbol.unscopables",
 }
 
 // The prototypes that are there from the start
@@ -99,7 +100,10 @@ Proto :: enum u8 {
 	Finalization_Registry,
 	Promise,
 	Date,
-	Iterator, // of arrays, strings, maps and sets
+	Iterator, // of arrays
+	Map_Iterator,
+	Set_Iterator,
+	String_Iterator,
 	Iterator_Base, // of all iterators
 	Generator,
 	Generator_Function,
@@ -219,7 +223,7 @@ setup :: proc "contextless" (vm: ^VM) -> bool {
 	for text, name in NAMES {
 		s := string_static(vm, text)
 		(s != nil) or_return
-		if name >= .Iterator && name <= .To_String_Tag {
+		if name >= .Iterator && name <= .Unscopables {
 			symbol := (^Symbol)(block_new(vm, .Symbol, size_of(Symbol)))
 			(symbol != nil) or_return
 			symbol.description = string_value(s)
@@ -394,6 +398,7 @@ vm_define_accessor :: proc "contextless" (vm: ^VM, on: ^Object, name: string, ge
 			f := native_new(vm, key, native, i)
 			(f != nil) or_return
 			f.user_ptr = user_ptr
+			f.prefix = .Get if i == 0 else .Set
 			values[i] = object_value(f)
 		}
 	}

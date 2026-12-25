@@ -222,8 +222,11 @@ function_fields :: proc "contextless" (vm: ^VM, f: ^Function) -> bool {
 		return true
 	}
 	f.flags += {.Has_Fields}
-	fields := [2][2]Value{{vm.names[.Length], int_value(i32(f.arity))}, {vm.names[.Name], f.name if f.name != UNDEFINED else vm.names[.Empty]}}
-	for field in fields {
+	name := f.name if f.name != UNDEFINED else vm.names[.Empty]
+	if f.prefix != .None || is_symbol(name) {
+		name = function_name(vm, f) or_return
+	}
+	for field in ([2][2]Value{{vm.names[.Length], int_value(i32(f.arity))}, {vm.names[.Name], name}}) {
 		if table_find(&f.table, field[0]) == nil {
 			(entry_add(vm, f, field[0], field[1], {.Configurable}) != nil) or_return
 		}
@@ -238,6 +241,21 @@ function_fields :: proc "contextless" (vm: ^VM, f: ^Function) -> bool {
 		(entry_add(vm, f, vm.names[.Prototype], object_value(proto), {.Writable}) != nil) or_return
 	}
 	return true
+}
+
+// https://262.ecma-international.org/11.0/#sec-setfunctionname
+@(private="file")
+function_name :: proc "contextless" (vm: ^VM, f: ^Function) -> (name: Value, ok: bool) {
+	b := builder(vm)
+	put_text(&b, "" if f.prefix == .None else "get " if f.prefix == .Get else "set ")
+	if is_string(f.name) {
+		put_string(&b, as_string(f.name))
+	} else if description := (^Symbol)(as_pointer(f.name)).description; is_string(description) {
+		put_unit(&b, '[')
+		put_string(&b, as_string(description))
+		put_unit(&b, ']')
+	}
+	return builder_done(&b)
 }
 
 // Of a key that is not there yet
@@ -435,8 +453,13 @@ set_from :: proc "contextless" (vm: ^VM, from: ^Object, this, key, value: Value,
 	if .Closed in o.flags || is_index && .Fixed_Length in o.flags && index >= (^Array)(o).length {
 		return !strict || throw_type(vm, "Cannot add property %s, object is not extensible", key_text(key, buffer[:]))
 	}
-	return array_put(vm, (^Array)(o), int(index), value) if is_index else entry_add(vm, o, key, value, PLAIN) != nil
-}
+	if is_index {
+		return array_put(vm, (^Array)(o), int(index), value)
+	}
+	if o.kind == .Function {
+		function_fields(vm, (^Function)(o)) or_return // they come first
+	}
+	return entry_add(vm, o, key, value, PLAIN) != nil}
 
 @(private)
 is_array_like :: #force_inline proc "contextless" (o: ^Object) -> bool {
@@ -530,6 +553,9 @@ define :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags := P
 	}
 	if is_index && flags == PLAIN {
 		return array_put(vm, (^Array)(o), int(index), value)
+	}
+	if o.kind == .Function {
+		function_fields(vm, (^Function)(o)) or_return
 	}
 	(entry_add(vm, o, key, value, flags) != nil) or_return
 	if is_index {
@@ -840,7 +866,7 @@ array_push :: proc "contextless" (vm: ^VM, a: ^Array, value: Value) -> bool {
 // Of an index that has nothing yet. Whatever is between the last item and this one stays empty.
 @(private)
 array_put :: proc "contextless" (vm: ^VM, a: ^Array, index: int, value: Value) -> bool {
-	if index >= int(a.count) + FAR && index > int(a.count) * 4 {
+	if index >= int(a.count) + FAR {
 		if index >= LENGTH_MOST {
 			return throw_range(vm, "Invalid array length")
 		}

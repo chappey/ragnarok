@@ -149,3 +149,26 @@ js_array_far_items :: proc(t: ^testing.T) {
 	// A length is converted twice, and what that runs may change the array.
 	prints(t, "'use strict'; var a = [1, 2, 3], n = 0; log(fails(() => { a.length = {valueOf() { if (n++) Object.freeze(a); return 1 }} }), a, n); a = [1, 2, 3]; a.length = {valueOf() { a.length = 0; a.push(4, 5); return 1 }}; log(a)", "TypeError 1,2,3 2;4;")
 }
+// -- What makes the result of a method: 22.1.3.26, 9.4.2.3 and 22.1.3.1.1 --
+
+@(test)
+js_array_species :: proc(t: ^testing.T) {
+	prints(t, "class List extends Array { get last() { return this[this.length - 1] } } var l = List.from([1, 2, 3]); log(l instanceof List, l.last, l.map(x => x * 2).last, l.filter(x => x < 3).last, l.slice(0, 1) instanceof List, l.concat([9]).last, l.splice(1).last, List.of(5).last, l.length)", "true 3 6 2 true 9 3 5 1;")
+	prints(t, "var a = [1, 2]; a.constructor = {[Symbol.species]: null}; log(a.map(x => x).constructor === Array); a.constructor = {[Symbol.species]: function(n) { return {n, length: 9} }}; log(JSON.stringify(a.slice(0, 1))); a.constructor = 1; log(fails(() => a.map(x => x)))", "true;{\"0\":1,\"n\":1,\"length\":1};TypeError;")
+	prints(t, "log(Array[Symbol.species] === Array, Map[Symbol.species] === Map, Object.getOwnPropertyDescriptor(Promise, Symbol.species).get.name)", "true true get [Symbol.species];")
+	prints(t, "var o = {length: 2, 0: 'a', [Symbol.isConcatSpreadable]: true}, a = [1]; a[Symbol.isConcatSpreadable] = false; log([0].concat(o, 7).length, 2 in [0].concat(o), [].concat(a, a).length)", "4 false 2;")
+	prints(t, "log(Array.isArray(Array.prototype), Array.prototype.length, Object.prototype.toString.call(Number.prototype), String.prototype.valueOf() === '', [].values(), new Map().keys(), new Set().values(), ''[Symbol.iterator]())", "true 0 [object Number] true [object Array Iterator] [object Map Iterator] [object Set Iterator] [object String Iterator];")
+}
+
+@(test)
+js_array_methods_that_change_a_copy :: proc(t: ^testing.T) {
+	prints(t, "var a = [3, , 1]; log(a.toSorted(), a.toSorted((x, y) => y - x), a.toReversed(), a.toSpliced(1, 1, 8, 9), a.with(-1, 5), 1 in a.toReversed(), a, fails(() => a.with(3, 1)))", "1,3, 3,1, 1,,3 3,8,9,1 3,,5 true 3,,1 RangeError;")
+	prints(t, "var a = [1, 2, 3, 4, 5]; log(a.findLast(x => x % 2 == 0), a.findLastIndex(x => x > 9), [...a].copyWithin(0, 3), [...a].copyWithin(1, 0, 3), [...a].copyWithin(-2, -3, -1), [, 1].copyWithin(1, 0).length)", "4 -1 4,5,3,4,5 1,1,2,3,5 1,2,3,3,4 2;")
+	prints(t, "var f = {length: 2 ** 53 - 1}; log(fails(() => [].push.call(f, 1)), fails(() => [].unshift.call(f, 1)), fails(() => [].splice.call(f, 0, 0, 1)), fails(() => [].slice.call(f)), fails(() => [].map.call(f, x => x)), fails(() => [].toSorted.call(f)))", "TypeError TypeError TypeError RangeError RangeError RangeError;")
+}
+
+@(test)
+js_array_changed_by_callbacks :: proc(t: ^testing.T) {
+	prints(t, "var a = [1, 2, 3, 4], b = {valueOf() { a.length = 1; return 0 }}; log(a.slice(b)); a = [1, 2, 3, 4]; log(a.splice(b, 3, 'x'), a); a = [1, 2, 3, 4]; log(a.copyWithin(b, 2), a.length); a = [1, 2, 3]; log(a.toSpliced(b, 1), a.fill(7, 0, 3))", "1,,,;1,, x,; 1;, 7;")
+	prints(t, "var a = [1, 2, 3, 4], C = function(n) { a.length = 0; return [] }; a.constructor = {[Symbol.species]: C}; log(a.slice(1).length, a.length); var i = [1, 2][Symbol.iterator](), o = {get length() { if (!o.x) { o.x = 1; j.next() } return 3 }, 0: 'a', 1: 'b'}, j = [].values.call(o); log(j.next().value, j.next().value)", "3 0;a b;")
+}

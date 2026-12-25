@@ -1,21 +1,22 @@
 #+vet !unused-procedures
 package js
 
-// Array. Everything works on any object with a length. What is made is always a plain Array: there is no
-// @@species.
+// Array. Everything works on any object with a length.
 // https://262.ecma-international.org/11.0/#sec-array-objects
-// https://262.ecma-international.org/11.0/#sec-arrayspeciescreate
 
 @(private="file", rodata)
 ARRAY_METHODS := [?]Method {
-	{"at", array_at, 1}, // of a later edition
+	{"at", array_at, 1}, // 13th edition
 	{"concat", array_concat, 1},
+	{"copyWithin", array_copy_within, 2},
 	{"entries", array_entries, 0},
 	{"every", array_every, 1},
 	{"fill", array_fill, 1},
 	{"filter", array_filter, 1},
 	{"find", array_find, 1},
 	{"findIndex", array_find_index, 1},
+	{"findLast", array_find_last, 1}, // 14th edition, with all below that say so
+	{"findLastIndex", array_find_last_index, 1}, // 14th
 	{"flat", array_flat, 0},
 	{"flatMap", array_flat_map, 1},
 	{"forEach", array_for_each, 1},
@@ -26,7 +27,7 @@ ARRAY_METHODS := [?]Method {
 	{"lastIndexOf", array_last_index_of, 1},
 	{"map", array_map, 1},
 	{"pop", array_pop, 0},
-	{"push", array_push_all, 1},
+	{"push", array_push_native, 1},
 	{"reduce", array_reduce, 1},
 	{"reduceRight", array_reduce_right, 1},
 	{"reverse", array_reverse, 0},
@@ -36,9 +37,13 @@ ARRAY_METHODS := [?]Method {
 	{"sort", array_sort, 1},
 	{"splice", array_splice, 2},
 	{"toLocaleString", array_to_locale_string, 0},
+	{"toReversed", array_to_reversed, 0}, // 14th
+	{"toSorted", array_to_sorted, 1}, // 14th
+	{"toSpliced", array_to_spliced, 2}, // 14th
 	{"toString", array_to_string, 0},
 	{"unshift", array_unshift, 1},
 	{"values", array_values, 0},
+	{"with", array_with, 2}, // 14th
 }
 
 @(private="file", rodata)
@@ -49,18 +54,52 @@ ITERATOR_METHODS := [?]Method{{"next", iterator_next_native, 0}}
 
 @(private)
 array_setup :: proc "contextless" (vm: ^VM) -> bool {
-	class_add(vm, "Array", array_make, 1, .Array, ARRAY_METHODS[:], ARRAY_STATICS[:]) or_return
+	class := class_add(vm, "Array", array_make, 1, .Array, ARRAY_METHODS[:], ARRAY_STATICS[:]) or_return
+	vm.names[.Array_Class] = object_value(class)
+	species_add(vm, class) or_return
 	proto := vm.protos[.Array]
 	values := get(vm, object_value(proto), key_of(vm, "values") or_return) or_return
 	vm.names[.Array_Values] = values
 	(entry_add(vm, proto, vm.names[.Iterator], values, HIDDEN) != nil) or_return
-	methods_add(vm, vm.protos[.Iterator], ITERATOR_METHODS[:]) or_return
-	vm.names[.Iterator_Next] = get_name(vm, object_value(vm.protos[.Iterator]), .Next) or_return
+
 	itself := native_new(vm, vm.names[.Iterator], iterator_itself, 0)
 	(itself != nil) or_return
 	(entry_add(vm, vm.protos[.Iterator_Base], vm.names[.Iterator], object_value(itself), HIDDEN) != nil) or_return
-	vm.protos[.Iterator].proto = vm.protos[.Iterator_Base]
-	return tag_add(vm, vm.protos[.Iterator], "Iterator")
+	NAMES := [?]string{"Array Iterator", "Map Iterator", "Set Iterator", "String Iterator"}
+	for name, i in NAMES {
+		which := Proto(int(Proto.Iterator) + i)
+		p := vm.protos[which]
+		p.proto = vm.protos[.Iterator_Base]
+		methods_add(vm, p, ITERATOR_METHODS[:], int(which)) or_return
+		tag_add(vm, p, name) or_return
+	}
+	// The methods that are not from the start, so that a `with` around an array does not find them
+	// https://262.ecma-international.org/14.0/#sec-array.prototype-@@unscopables
+	hidden := object_new(vm, Object, .Object, nil)
+	(hidden != nil) or_return
+	NEW := [?]string{
+		"at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap", "includes", "keys",
+		"toReversed", "toSorted", "toSpliced", "values",
+	}
+	for name in NEW {
+		value_add(vm, hidden, name, TRUE, PLAIN) or_return
+	}
+	return entry_add(vm, proto, vm.names[.Unscopables], object_value(hidden), {.Configurable}) != nil
+}
+
+/*
+Which constructor makes the result of a method: that of the object, or what this says that it wants. This one gives back
+the class it was asked on, for all classes that have it.
+https://262.ecma-international.org/11.0/#sec-get-array-@@species
+*/
+@(private)
+species_add :: proc "contextless" (vm: ^VM, class: ^Function) -> bool {
+	mark := vm.temps_count
+	defer vm.temps_count = mark
+	f := native_new(vm, vm.names[.Species], iterator_itself, 0)
+	(f != nil) or_return
+	f.prefix = .Get
+	return define_accessor(vm, class, vm.names[.Species], object_value(f), UNDEFINED, {.Configurable})
 }
 
 // -- Iterators of our own --
@@ -71,10 +110,26 @@ array_setup :: proc "contextless" (vm: ^VM) -> bool {
 
 @(private)
 iterator_new :: proc "contextless" (vm: ^VM, target: Value, what: Iterator_Kind) -> (v: Value, ok: bool) {
-	it := object_new(vm, Iterator, .Iterator, vm.protos[.Iterator])
+	source := Proto.Iterator
+	if is_string(target) {
+		source = .String_Iterator
+	} else if kind := as_object(target).kind; kind == .Map || kind == .Set {
+		source = .Map_Iterator if kind == .Map else .Set_Iterator
+	}
+	it := object_new(vm, Iterator, .Iterator, vm.protos[source])
 	(it != nil) or_return
-	it.target, it.what = target, what
+	it.target, it.what, it.source = target, what, source
 	return object_value(it), true
+}
+
+// Whether `next` is what does iterator_step
+@(private)
+iterator_is_own :: proc "contextless" (iterator, next: Value) -> bool {
+	if as_object(iterator).kind != .Iterator || !is_callable(next) {
+		return false
+	}
+	f := (^Function)(as_object(next))
+	return f.native == iterator_next_native && f.data[0] == int_value(i32((^Iterator)(as_object(iterator)).source))
 }
 
 @(private)
@@ -84,7 +139,7 @@ iterator_itself :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 
 @(private="file")
 iterator_next_native :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	if !is_object(this) || as_object(this).kind != .Iterator {
+	if !is_object(this) || !iterator_is_own(this, object_value(vm.callee)) {
 		return UNDEFINED, throw_type(vm, "next method called on incompatible receiver")
 	}
 	value, done := iterator_step(vm, (^Iterator)(as_object(this))) or_return
@@ -160,13 +215,13 @@ iterator_step :: proc "contextless" (vm: ^VM, it: ^Iterator) -> (value: Value, d
 		pair := array_of(vm, entry.key, entry.key if kind == .Set else entry.value)
 		return object_value(pair), false, pair != nil
 	}
-	length := length_of(vm, target) or_return
-	if int(it.index) >= length {
+	index := int(it.index)
+	length := length_of(vm, target) or_return // which may have called `next` too
+	if index >= length {
 		it.target = UNDEFINED
 		return UNDEFINED, true, true
 	}
-	index := int(it.index)
-	it.index += 1
+	it.index = u32(index) + 1
 	if it.what == .Keys {
 		return count_value(index), false, true
 	}
@@ -221,10 +276,60 @@ array_is :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	return bool_value(is_array(arg(args, 0))), true
 }
 
+// What a method makes as its result, whose length is not set yet if it is a plain array. In any other one a script can have
+// changed everything whenever it runs, and it may be no array at all, so items are put there with `item_define`.
+@(private="file")
+Made :: struct {
+	using o:  ^Object,
+	is_plain: bool,
+}
+
+// Made by that constructor, with those arguments, or a plain array if it is undefined or Array itself.
+@(private="file")
+array_by :: proc "contextless" (vm: ^VM, class: Value, args: []Value, length: int) -> (made: Made, ok: bool) {
+	if class == UNDEFINED || class == vm.names[.Array_Class] {
+		if length > LENGTH_MOST {
+			return made, throw_range(vm, "Invalid array length")
+		}
+		a := array_new(vm, min(length, 1024))
+		return {a, true}, a != nil
+	}
+	v := construct(vm, class, args, class) or_return
+	return {as_object(v), false}, true
+}
+
+// https://262.ecma-international.org/11.0/#sec-arrayspeciescreate
+@(private="file")
+array_species :: proc "contextless" (vm: ^VM, o: ^Object, length: int) -> (made: Made, ok: bool) {
+	class := UNDEFINED
+	if o.kind == .Array {
+		class = get_name(vm, object_value(o), .Constructor) or_return
+		if is_object(class) {
+			class = get_name(vm, class, .Species) or_return
+			class = class if class != NULL else UNDEFINED
+		}
+	}
+	return array_by(vm, class, {count_value(length)}, length)
+}
+
+// https://262.ecma-international.org/11.0/#sec-createdatapropertyorthrow
+@(private="file")
+item_define :: proc "contextless" (vm: ^VM, made: Made, index: int, v: Value) -> bool {
+	if made.is_plain && index == int((^Array)(made.o).length) {
+		return array_push(vm, (^Array)(made.o), v)
+	}
+	key := index_key(vm, index) or_return
+	return define(vm, made.o, key, v)
+}
+
+// https://262.ecma-international.org/11.0/#sec-array.of
 @(private="file")
 array_make_of :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	a := array_of(vm, ..args)
-	return object_value(a), a != nil
+	made := array_by(vm, this if is_constructor(this) else UNDEFINED, {count_value(len(args))}, len(args)) or_return
+	for v, i in args {
+		item_define(vm, made, i, v) or_return
+	}
+	return object_value(made.o), length_set(vm, made.o, len(args))
 }
 
 // https://262.ecma-international.org/11.0/#sec-array.from
@@ -234,43 +339,44 @@ array_from :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	if f != UNDEFINED {
 		callable_check(vm, f) or_return
 	}
-	a := array_new(vm)
-	(a != nil) or_return
-	mark := vm.temps_count
+	class := this if is_constructor(this) else UNDEFINED
 	method := get(vm, from, vm.names[.Iterator]) or_return
 	if is_nullish(method) {
-		length := length_of(vm, from) or_return
+		source := to_object(vm, from) or_return
+		length := length_of(vm, object_value(source)) or_return
+		made := array_by(vm, class, {count_value(length)}, length) or_return
+		mark := vm.temps_count
 		for i in 0 ..< length {
 			vm.temps_count = mark
 			burn(vm, 1) or_return
-			v := get_index(vm, from, i) or_return
+			v := get_index(vm, object_value(source), i) or_return
 			if f != UNDEFINED {
 				v = call(vm, f, this_arg, v, count_value(i)) or_return
 			}
-			array_push(vm, a, v) or_return
+			item_define(vm, made, i, v) or_return
 		}
-		return object_value(a), true
+		return object_value(made.o), length_set(vm, made.o, length)
 	}
-	iterator, next := iterator_open(vm, from) or_return
-	mark = vm.temps_count
+	callable_check(vm, method) or_return
+	made := array_by(vm, class, nil, 0) or_return
+	iterator, next := iterator_open(vm, from, method) or_return
+	mark := vm.temps_count
 	for i := 0;; i += 1 {
 		vm.temps_count = mark
 		v, done := iterator_next(vm, iterator, next) or_return
 		if done {
-			return object_value(a), true
+			return object_value(made.o), length_set(vm, made.o, i)
 		}
+		is_put := true
 		if f != UNDEFINED {
-			called: bool
-			v, called = call(vm, f, this_arg, v, count_value(i))
-			if !called {
-				iterator_close(vm, iterator, true)
-				return
-			}
+			v, is_put = call(vm, f, this_arg, v, count_value(i))
 		}
-		array_push(vm, a, v) or_return
+		if !is_put || !item_define(vm, made, i, v) {
+			iterator_close(vm, iterator, true)
+			return
+		}
 	}
 }
-
 // -- Going through one --
 
 // What is at an index, if there is anything: there may be in a prototype too.
@@ -345,38 +451,34 @@ array_for_each :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 @(private="file")
 array_map :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	w := walk_begin(vm, this, args) or_return
-	a := array_new(vm, min(w.length, 1024))
-	(a != nil) or_return
+	made := array_species(vm, w.o, w.length) or_return
 	w.mark = vm.temps_count
 	for {
 		v, more := walk_next(vm, &w) or_return
 		if !more {
-			if w.length > int(a.length) { // it ends with holes
-				set_name(vm, object_value(a), .Length, count_value(w.length)) or_return
-			}
-			return object_value(a), true
+			return object_value(made.o), !made.is_plain || length_set(vm, made.o, w.length) // it may end with holes
 		}
-		array_put(vm, a, w.index, v) or_return
+		item_define(vm, made, w.index, v) or_return
 	}
 }
 
 @(private="file")
 array_filter :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	w := walk_begin(vm, this, args) or_return
-	a := array_new(vm)
-	(a != nil) or_return
+	made := array_species(vm, w.o, 0) or_return
 	w.mark = vm.temps_count
+	count := 0
 	for {
 		v, more := walk_next(vm, &w) or_return
 		if !more {
-			return object_value(a), true
+			return object_value(made.o), true
 		}
 		if to_boolean(v) {
-			array_push(vm, a, w.value) or_return
+			item_define(vm, made, count, w.value) or_return
+			count += 1
 		}
 	}
 }
-
 @(private="file")
 array_some :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	w := walk_begin(vm, this, args) or_return
@@ -423,25 +525,54 @@ array_find_index :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	}
 }
 
+// From the end on: https://262.ecma-international.org/14.0/#sec-findfromlast
+@(private="file")
+find_last :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (index: int, v: Value, ok: bool) {
+	w := walk_begin(vm, this, args) or_return
+	for i := w.length - 1; i >= 0; i -= 1 {
+		vm.temps_count = w.mark
+		burn(vm, 1) or_return
+		v = get_index(vm, object_value(w.o), i) or_return
+		is_it := call(vm, w.f, w.this_arg, v, count_value(i), object_value(w.o)) or_return
+		if to_boolean(is_it) {
+			return i, v, true
+		}
+	}
+	return -1, UNDEFINED, true
+}
+
+@(private="file")
+array_find_last :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	_, v := find_last(vm, this, args) or_return
+	return v, true
+}
+
+@(private="file")
+array_find_last_index :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	index, _ := find_last(vm, this, args) or_return
+	return count_value(index), true
+}
+
+// https://262.ecma-international.org/11.0/#sec-array.prototype.flatmap
 @(private="file")
 array_flat_map :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	w := walk_begin(vm, this, args) or_return
-	a := array_new(vm)
-	(a != nil) or_return
+	made := array_species(vm, w.o, 0) or_return
 	w.mark = vm.temps_count
+	count := 0
 	for {
 		v, more := walk_next(vm, &w) or_return
 		if !more {
-			return object_value(a), true
+			return object_value(made.o), true
 		}
 		if is_array(v) {
-			items_append(vm, a, as_object(v), false) or_return
+			count = items_append(vm, made, count, v, false) or_return
 		} else {
-			array_push(vm, a, v) or_return
+			item_define(vm, made, count, v) or_return
+			count += 1
 		}
 	}
 }
-
 // https://262.ecma-international.org/11.0/#sec-array.prototype.reduce
 // https://262.ecma-international.org/11.0/#sec-array.prototype.reduceright
 @(private="file")
@@ -507,6 +638,9 @@ array_at :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 @(private="file")
 array_includes :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	o, length := span_of(vm, this) or_return
+	if length == 0 { // before the other argument is converted
+		return FALSE, true
+	}
 	from := to_place(vm, arg(args, 1), length, 0) or_return
 	mark := vm.temps_count
 	for i in from ..< length {
@@ -523,6 +657,9 @@ array_includes :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 @(private="file")
 array_index_of :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	o, length := span_of(vm, this) or_return
+	if length == 0 {
+		return int_value(-1), true
+	}
 	from := to_place(vm, arg(args, 1), length, 0) or_return
 	mark := vm.temps_count
 	for i in from ..< length {
@@ -539,6 +676,9 @@ array_index_of :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 @(private="file")
 array_last_index_of :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	o, length := span_of(vm, this) or_return
+	if length == 0 {
+		return int_value(-1), true
+	}
 	from := length - 1
 	if len(args) > 1 {
 		from = to_index(vm, args[1], -length - 1, length - 1) or_return
@@ -663,9 +803,16 @@ length_set :: proc "contextless" (vm: ^VM, o: ^Object, length: int) -> bool {
 	return set_name(vm, object_value(o), .Length, count_value(length))
 }
 
+// Most numbers above that are no whole ones, and no length: https://262.ecma-international.org/11.0/#sec-tolength
 @(private="file")
-array_push_all :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+length_check :: proc "contextless" (vm: ^VM, length: int) -> bool {
+	return length < 1 << 53 || throw_type(vm, "The array would be too long")
+}
+
+@(private="file")
+array_push_native :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	o, length := span_of(vm, this) or_return
+	length_check(vm, length + len(args)) or_return
 	if is_simple(o, length) {
 		for v in args {
 			array_push(vm, (^Array)(o), v) or_return
@@ -718,6 +865,7 @@ array_unshift :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	if len(args) == 0 {
 		return count_value(length), length_set(vm, o, length)
 	}
+	length_check(vm, length + len(args)) or_return
 	places_make(vm, o, length, 0, 0, args) or_return
 	return count_value(length + len(args)), true
 }
@@ -749,21 +897,33 @@ places_make :: proc "contextless" (vm: ^VM, o: ^Object, length, from, remove: in
 	return length_set(vm, o, length - remove + len(items))
 }
 
+// Copies a part, with its holes.
 @(private="file")
-slice_of :: proc "contextless" (vm: ^VM, o: ^Object, from, to: int) -> (a: ^Array, ok: bool) {
-	a = array_new(vm, clamp(to - from, 0, 1024))
-	(a != nil) or_return
+slice_of :: proc "contextless" (vm: ^VM, o: ^Object, from, to: int) -> (v: Value, ok: bool) {
+	count := max(to - from, 0)
+	made := array_species(vm, o, count) or_return
+	start := from
+	if made.is_plain && is_array(object_value(o)) { // those that are there cannot have getters
+		a, into := (^Array)(o), (^Array)(made.o)
+		array_room(vm, into, clamp(int(a.count) - from, 0, count)) or_return
+		for start < min(to, int(a.count)) && a.items[start] != HOLE {
+			into.items[start - from] = a.items[start]
+			start += 1
+		}
+		into.count = u32(start - from)
+		into.length = into.count
+		burn(vm, int(into.count) >> 3) or_return
+	}
 	mark := vm.temps_count
-	for i in from ..< to {
+	for i in start ..< to {
 		vm.temps_count = mark
 		burn(vm, 1) or_return
-		v, has := item_at(vm, o, i) or_return
+		item, has := item_at(vm, o, i) or_return
 		if has {
-			array_put(vm, a, i - from, v) or_return
+			item_define(vm, made, i - from, item) or_return
 		}
 	}
-	a.length = u32(clamp(to - from, int(a.length), LENGTH_MOST))
-	return a, true
+	return object_value(made.o), length_set(vm, made.o, count)
 }
 
 @(private="file")
@@ -771,95 +931,134 @@ array_slice :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	o, length := span_of(vm, this) or_return
 	from := to_place(vm, arg(args, 0), length, 0) or_return
 	to := to_place(vm, arg(args, 1), length, length) or_return
-	a := slice_of(vm, o, from, to) or_return
-	return object_value(a), true
+	return slice_of(vm, o, from, to)
 }
 
+// Where a splice begins, and how many items go
 @(private="file")
-array_splice :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	o, length := span_of(vm, this) or_return
-	from := to_place(vm, arg(args, 0), length, 0) or_return
-	remove := 0
+splice_span :: proc "contextless" (vm: ^VM, args: []Value, length: int) -> (from, remove: int, ok: bool) {
+	from = to_place(vm, arg(args, 0), length, 0) or_return
 	if len(args) == 1 {
 		remove = length - from
 	} else if len(args) > 1 {
 		remove = to_index(vm, args[1], 0, length - from) or_return
 	}
-	removed := slice_of(vm, o, from, from + remove) or_return
-	places_make(vm, o, length, from, remove, args[min(2, len(args)):]) or_return
-	return object_value(removed), true
+	return from, remove, true
 }
 
 @(private="file")
-items_append :: proc "contextless" (vm: ^VM, a: ^Array, from: ^Object, holes: bool) -> bool {
-	start := int(a.length)
-	length := length_of(vm, object_value(from)) or_return
+array_splice :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	o, length := span_of(vm, this) or_return
+	from, remove := splice_span(vm, args, length) or_return
+	items := args[min(2, len(args)):]
+	length_check(vm, length - remove + len(items)) or_return
+	result = slice_of(vm, o, from, from + remove) or_return
+	return result, places_make(vm, o, length, from, remove, items)
+}
+
+// Puts all items of something behind the ones that are there, and says how many there are then. Holes stay holes, or are left
+// out.
+@(private="file")
+items_append :: proc "contextless" (vm: ^VM, made: Made, start: int, from: Value, holes: bool) -> (count: int, ok: bool) {
+	count = start
+	length := length_of(vm, from) or_return
+	length_check(vm, start + length) or_return
 	mark := vm.temps_count
 	for i in 0 ..< length {
 		vm.temps_count = mark
 		burn(vm, 1) or_return
-		v, has := item_at(vm, from, i) or_return
-		if holes && has {
-			array_put(vm, a, start + i, v) or_return
-		} else if has {
-			array_push(vm, a, v) or_return
+		v, has := item_at(vm, as_object(from), i) or_return
+		if has {
+			item_define(vm, made, start + i if holes else count, v) or_return
+			count += 1
 		}
 	}
-	return !holes || length_set(vm, a, start + length)
+	return start + length if holes else count, true
+}
+
+// https://262.ecma-international.org/11.0/#sec-isconcatspreadable
+@(private="file")
+is_spreadable :: proc "contextless" (vm: ^VM, v: Value) -> (spreadable: bool, ok: bool) {
+	if !is_object(v) {
+		return false, true
+	}
+	how := get_name(vm, v, .Is_Concat_Spreadable) or_return
+	return to_boolean(how) if how != UNDEFINED else is_array(v), true
 }
 
 @(private="file")
 array_concat :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	o := to_object(vm, this) or_return
-	a := array_new(vm)
-	(a != nil) or_return
+	made := array_species(vm, o, 0) or_return
+	count := 0
 	for i in -1 ..< len(args) {
 		v := object_value(o) if i < 0 else args[i]
-		if is_array(v) {
-			items_append(vm, a, as_object(v), true) or_return
+		spreadable := is_spreadable(vm, v) or_return
+		if spreadable {
+			count = items_append(vm, made, count, v, true) or_return
 		} else {
-			array_push(vm, a, v) or_return
+			length_check(vm, count + 1) or_return
+			item_define(vm, made, count, v) or_return
+			count += 1
 		}
 	}
-	return object_value(a), true
+	return object_value(made.o), length_set(vm, made.o, count)
 }
 
 // The arrays that it is in are a list and not on the stack, as they can be as deep as they want.
 // https://262.ecma-international.org/11.0/#sec-array.prototype.flat
 @(private="file")
 array_flat :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	o := to_object(vm, this) or_return
+	Level :: struct {
+		from, index, length: Value,
+	}
+	o, length := span_of(vm, this) or_return
 	deepest := to_index(vm, arg(args, 0), 0, 1 << 30, 1) or_return
-	a := array_new(vm)
-	(a != nil) or_return
-	open := array_of(vm, object_value(o), int_value(0)) // each with the index that comes next
+	made := array_species(vm, o, 0) or_return
+	open := array_of(vm, object_value(o), int_value(0), count_value(length))
 	(open != nil) or_return
+	count := 0
 	mark := vm.temps_count
 	for open.count > 0 {
 		vm.temps_count = mark
 		burn(vm, 1) or_return
-		from, index := as_object(open.items[open.count - 2]), int(as_int(open.items[open.count - 1]))
-		length := length_of(vm, object_value(from)) or_return
-		if index >= length {
-			open.count -= 2
+		level := (^Level)(&open.items[open.count - 3])
+		from, index := level.from, int(as_number(level.index))
+		if index >= int(as_number(level.length)) {
+			open.count -= 3
 			open.length = open.count
 			continue
 		}
-		open.items[open.count - 1] = int_value(i32(index + 1))
-		v, has := item_at(vm, from, index) or_return
+		level.index = count_value(index + 1)
+		v, has := item_at(vm, as_object(from), index) or_return
 		if !has {
 			continue
 		}
-		if is_array(v) && int(open.count) / 2 <= deepest {
-			array_push(vm, open, v) or_return
-			array_push(vm, open, int_value(0)) or_return
+		if is_array(v) && int(open.count) / 3 <= deepest {
+			inner := length_of(vm, v) or_return
+			array_push_all(vm, open, v, int_value(0), count_value(inner)) or_return
 		} else {
-			array_push(vm, a, v) or_return
+			item_define(vm, made, count, v) or_return
+			count += 1
 		}
 	}
-	return object_value(a), true
+	return object_value(made.o), true
 }
 
+// https://262.ecma-international.org/11.0/#sec-array.prototype.copywithin
+@(private="file")
+array_copy_within :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	o, length := span_of(vm, this) or_return
+	to := to_place(vm, arg(args, 0), length, 0) or_return
+	from := to_place(vm, arg(args, 1), length, 0) or_return
+	end := to_place(vm, arg(args, 2), length, length) or_return
+	count := min(end - from, length - to)
+	for i in 0 ..< count {
+		at := count - 1 - i if from < to && to < from + count else i
+		item_move(vm, o, from + at, to + at) or_return
+	}
+	return object_value(o), true
+}
 @(private="file")
 array_fill :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	o, length := span_of(vm, this) or_return
@@ -900,39 +1099,42 @@ array_reverse :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 
 /*
 22.1.3.27, as a merge sort from the bottom up, which keeps the order of equal ones. It works on a copy, so whatever the
-function does to the array while it runs does no harm. Without a function each item has its text in front of it.
+function does to the array while it runs does no harm. Without a function each item has its text in front of it. Holes are
+left out, or count as undefined, which comes last and is not in the list either.
 */
 @(private="file")
-array_sort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	f := arg(args, 0)
-	if f != UNDEFINED {
-		callable_check(vm, f) or_return
-	}
-	o, length := span_of(vm, this) or_return
-	width := 2 if f == UNDEFINED else 1
-	from := array_new(vm, min(length, 1024) * width)
-	(from != nil) or_return
-	undefined := 0
+sorted :: proc "contextless" (vm: ^VM, o: ^Object, length: int, f: Value, skip_holes: bool) -> (list: ^Array, width, count, undefined: int, ok: bool) {
+	width = 2 if f == UNDEFINED else 1
+	list = array_new(vm, min(length, 1024) * width)
+	(list != nil) or_return
 	mark := vm.temps_count
 	for i in 0 ..< length {
 		vm.temps_count = mark
 		burn(vm, 1) or_return
 		v, has := item_at(vm, o, i) or_return
-		if !has {
+		if !has && skip_holes {
 			continue
 		}
 		if v == UNDEFINED {
 			undefined += 1
 			continue
 		}
+		array_push(vm, list, v) or_return
 		if width == 2 {
-			s := to_string(vm, v) or_return
-			array_push(vm, from, string_value(s)) or_return
+			array_push(vm, list, UNDEFINED) or_return
 		}
-		array_push(vm, from, v) or_return
 	}
-	count := int(from.count) / width
-	into := array_of(vm, ..from.items[:from.count])
+	count = int(list.count) / width
+	if width == 2 {
+		for i in 0 ..< count {
+			vm.temps_count = mark
+			burn(vm, 1) or_return
+			v := list.items[i * 2]
+			s := to_string(vm, v) or_return
+			list.items[i * 2], list.items[i * 2 + 1] = string_value(s), v
+		}
+	}
+	into := array_of(vm, ..list.items[:list.count])
 	(into != nil) or_return
 	mark = vm.temps_count
 	for run_length := 1; run_length < count; run_length *= 2 {
@@ -944,7 +1146,7 @@ array_sort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 				burn(vm, 1) or_return
 				first := j >= j_end
 				if i < i_end && j < j_end {
-					x, y := from.items[i * width], from.items[j * width]
+					x, y := list.items[i * width], list.items[j * width]
 					if width == 2 {
 						first = string_compare(as_string(x), as_string(y)) <= 0
 					} else {
@@ -954,7 +1156,7 @@ array_sort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 					}
 				}
 				which := i if first else j
-				copy(into.items[at * width:(at + 1) * width], from.items[which * width:(which + 1) * width])
+				copy(into.items[at * width:(at + 1) * width], list.items[which * width:(which + 1) * width])
 				if first {
 					i += 1
 				} else {
@@ -962,17 +1164,110 @@ array_sort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 				}
 			}
 		}
-		from, into = into, from
+		list, into = into, list
 	}
-	vm.temps_count = mark
-	for i in 0 ..< count {
-		set_index(vm, object_value(o), i, from.items[i * width + width - 1]) or_return
+	return list, width, count, undefined, true
+}
+
+@(private="file")
+order_check :: proc "contextless" (vm: ^VM, f: Value) -> bool {
+	return f == UNDEFINED || callable_check(vm, f)
+}
+
+@(private="file")
+array_sort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	order_check(vm, arg(args, 0)) or_return
+	o, length := span_of(vm, this) or_return
+	list, width, count, undefined := sorted(vm, o, length, arg(args, 0), true) or_return
+	mark := vm.temps_count
+	for i in 0 ..< length {
+		vm.temps_count = mark
+		burn(vm, 1) or_return
+		if i < count + undefined {
+			set_index(vm, object_value(o), i, list.items[i * width + width - 1] if i < count else UNDEFINED) or_return
+		} else {
+			item_delete(vm, o, i) or_return
+		}
 	}
-	for i in count ..< count + undefined {
-		set_index(vm, object_value(o), i, UNDEFINED) or_return
+	return object_value(o), true
+}
+
+// -- Changing a copy, from the 14th edition on --
+
+// A plain array cannot be longer.
+@(private="file")
+copy_check :: proc "contextless" (vm: ^VM, length: int) -> bool {
+	return length <= LENGTH_MOST || throw_range(vm, "Invalid array length")
+}
+
+// https://262.ecma-international.org/14.0/#sec-array.prototype.tosorted
+@(private="file")
+array_to_sorted :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	order_check(vm, arg(args, 0)) or_return
+	o, length := span_of(vm, this) or_return
+	copy_check(vm, length) or_return
+	list, width, count, undefined := sorted(vm, o, length, arg(args, 0), false) or_return
+	a := array_new(vm, count + undefined)
+	(a != nil) or_return
+	for i in 0 ..< count + undefined {
+		array_push(vm, a, list.items[i * width + width - 1] if i < count else UNDEFINED) or_return
 	}
-	for i in count + undefined ..< length {
-		item_delete(vm, o, i) or_return
+	return object_value(a), true
+}
+
+// Behind what is in `a` already
+@(private="file")
+copy_items :: proc "contextless" (vm: ^VM, a: ^Array, o: ^Object, from, to: int, backward := false) -> bool {
+	mark := vm.temps_count
+	for i in from ..< to {
+		vm.temps_count = mark
+		burn(vm, 1) or_return
+		v := get_index(vm, object_value(o), from + to - 1 - i if backward else i) or_return
+		array_push(vm, a, v) or_return
 	}
-	return object_value(o), burn(vm, length)
+	return true
+}
+
+// https://262.ecma-international.org/14.0/#sec-array.prototype.toreversed
+@(private="file")
+array_to_reversed :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	o, length := span_of(vm, this) or_return
+	copy_check(vm, length) or_return
+	a := array_new(vm, min(length, 1024))
+	(a != nil) or_return
+	return object_value(a), copy_items(vm, a, o, 0, length, true)
+}
+
+// https://262.ecma-international.org/14.0/#sec-array.prototype.tospliced
+@(private="file")
+array_to_spliced :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	o, length := span_of(vm, this) or_return
+	from, remove := splice_span(vm, args, length) or_return
+	items := args[min(2, len(args)):]
+	length_check(vm, length - remove + len(items)) or_return
+	copy_check(vm, length - remove + len(items)) or_return
+	a := array_new(vm, min(length - remove + len(items), 1024))
+	(a != nil) or_return
+	copy_items(vm, a, o, 0, from) or_return
+	for v in items {
+		array_push(vm, a, v) or_return
+	}
+	return object_value(a), copy_items(vm, a, o, from + remove, length)
+}
+
+// https://262.ecma-international.org/14.0/#sec-array.prototype.with
+@(private="file")
+array_with :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	o, length := span_of(vm, this) or_return
+	at := to_index(vm, arg(args, 0), -length - 1, length) or_return
+	at += length if at < 0 else 0
+	if at < 0 || at >= length {
+		return UNDEFINED, throw_range(vm, "Invalid index")
+	}
+	copy_check(vm, length) or_return
+	a := array_new(vm, min(length, 1024))
+	(a != nil) or_return
+	copy_items(vm, a, o, 0, at) or_return
+	array_push(vm, a, arg(args, 1)) or_return
+	return object_value(a), copy_items(vm, a, o, at + 1, length)
 }

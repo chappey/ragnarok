@@ -39,8 +39,10 @@ WEAK_SET_METHODS := [?]Method{{"add", set_add, 1}, {"delete", map_delete, 1}, {"
 
 @(private)
 map_setup :: proc "contextless" (vm: ^VM) -> bool {
-	class_add(vm, "Map", map_make, 0, .Map, MAP_METHODS[:], data = int(Kind.Map)) or_return
-	class_add(vm, "Set", map_make, 0, .Set, SET_METHODS[:], data = int(Kind.Set)) or_return
+	map_class := class_add(vm, "Map", map_make, 0, .Map, MAP_METHODS[:], data = int(Kind.Map)) or_return
+	set_class := class_add(vm, "Set", map_make, 0, .Set, SET_METHODS[:], data = int(Kind.Set)) or_return
+	species_add(vm, map_class) or_return
+	species_add(vm, set_class) or_return
 	class_add(vm, "WeakMap", map_make, 0, .Weak_Map, WEAK_MAP_METHODS[:], data = int(Kind.Weak_Map)) or_return
 	class_add(vm, "WeakSet", map_make, 0, .Weak_Set, WEAK_SET_METHODS[:], data = int(Kind.Weak_Set)) or_return
 	for proto in ([2]Proto{.Map, .Set}) {

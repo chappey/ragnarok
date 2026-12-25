@@ -139,7 +139,15 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	for &p, which in vm.protos {
 		if p == nil {
 			above := vm.protos[.Error] if which > .Error else vm.protos[.Object]
-			p = object_new(vm, Object, .Object, above)
+			#partial switch which { // four are what they are for: an empty array, "", 0 and false
+			case .Array: p = object_new(vm, Array, .Array, above)
+			case .String, .Number, .Boolean:
+				if w := object_new(vm, Wrapper, .Wrapper, above); w != nil {
+					w.primitive = vm.names[.Empty] if which == .String else int_value(0) if which == .Number else FALSE
+					p = w
+				}
+			case: p = object_new(vm, Object, .Object, above)
+			}
 			(p != nil) or_return
 		}
 	}
@@ -969,7 +977,8 @@ symbol_setup :: proc "contextless" (vm: ^VM) -> bool {
 	names := [?]struct {
 		text: string,
 		name: Name,
-	}{{"iterator", .Iterator}, {"asyncIterator", .Async_Iterator}, {"toPrimitive", .To_Primitive}, {"hasInstance", .Has_Instance}, {"toStringTag", .To_String_Tag}}
+	}{{"iterator", .Iterator}, {"asyncIterator", .Async_Iterator}, {"toPrimitive", .To_Primitive}, {"hasInstance", .Has_Instance}, {"toStringTag", .To_String_Tag},
+		{"species", .Species}, {"isConcatSpreadable", .Is_Concat_Spreadable}, {"unscopables", .Unscopables}}
 	for n in names {
 		value_add(vm, f, n.text, vm.names[n.name]) or_return
 	}

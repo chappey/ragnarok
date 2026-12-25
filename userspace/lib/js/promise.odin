@@ -34,6 +34,7 @@ JOB_VALUES :: 4
 promise_setup :: proc "contextless" (vm: ^VM) -> bool {
 	class := class_add(vm, "Promise", promise_make, 1, .Promise, PROMISE_METHODS[:], PROMISE_STATICS[:]) or_return
 	vm.names[.Promise_Class] = object_value(class)
+	species_add(vm, class) or_return
 	return tag_add(vm, vm.protos[.Promise], "Promise")
 }
 

@@ -547,9 +547,10 @@ method_define :: proc "contextless" (vm: ^VM, object, key_from, function: Value,
 	key := to_key(vm, key_from) or_return
 	f := (^Function)(as_object(function))
 	f.home = as_object(object)
-	if f.name == UNDEFINED && !is_symbol(key) {
+	if f.name == UNDEFINED {
 		f.name = number_string(vm, key) or_return if is_int(key) else key
 	}
+	f.prefix = .Get if .Getter in flags else .Set if .Setter in flags else .None
 	enumerable := Property_Flags{.Enumerable} if .Enumerable in flags else {}
 	if flags & {.Getter, .Setter} != {} {
 		getter := function if .Getter in flags else UNDEFINED
@@ -1688,14 +1689,18 @@ top_of :: #force_inline proc "contextless" (stack, sp: [^]Value) -> int {
 // -- Iterators --
 // https://262.ecma-international.org/11.0/#sec-operations-on-iterator-objects
 
-// `next` is undefined for one of our own, which needs no call and no object for each value.
+// `next` is undefined for one of our own, which needs no call and no object for each value. `how` is its method, if that was
+// looked up already.
 @(private)
-iterator_open :: proc "contextless" (vm: ^VM, from: Value) -> (iterator, next: Value, ok: bool) {
+iterator_open :: proc "contextless" (vm: ^VM, from: Value, how := UNDEFINED) -> (iterator, next: Value, ok: bool) {
 	if is_nullish(from) {
 		throw_type(vm, "%s is not iterable", "null" if from == NULL else "undefined")
 		return
 	}
-	method := get(vm, from, vm.names[.Iterator]) or_return
+	method := how
+	if how == UNDEFINED {
+		method = get(vm, from, vm.names[.Iterator]) or_return
+	}
 	if !is_callable(method) {
 		buffer: [64]u8
 		throw_type(vm, "%s is not iterable", value_text(from, buffer[:]))
@@ -1707,7 +1712,7 @@ iterator_open :: proc "contextless" (vm: ^VM, from: Value) -> (iterator, next: V
 		return
 	}
 	next = get_name(vm, iterator, .Next) or_return
-	if next == vm.names[.Iterator_Next] && as_object(iterator).kind == .Iterator {
+	if iterator_is_own(iterator, next) {
 		next = UNDEFINED
 	} else if next == UNDEFINED {
 		next = NULL // a mistake only when it is called

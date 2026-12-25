@@ -304,10 +304,18 @@ Function :: struct {
 	is_maker:     bool, // can be called with new
 	resumes:      Resume, // of a native one: it does not run, but goes on with a generator
 	arity:        u16,
-	name:         Value,
+	prefix:       Name_Prefix,
+	name:         Value, // or the symbol that it is under
 	home:         ^Object, // where `super` begins to look
 	data:         [2]Value, // of a native one: whatever it needs. Of an arrow function, [0] is new.target
 	user_ptr:     rawptr,
+}
+
+// What a script sees in front of the name
+Name_Prefix :: enum u8 {
+	None,
+	Get,
+	Set,
 }
 
 // What a function that is suspended goes on with: a value, or something that is thrown there, or a return
@@ -399,6 +407,7 @@ Iterator :: struct {
 	index:        u32,
 	order:        u32, // of the entry before, in a Map or Set
 	what:         Iterator_Kind,
+	source:       Proto, // whose `next` goes on with it
 }
 
 Coroutine_State :: enum u8 {
