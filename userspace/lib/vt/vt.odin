@@ -136,6 +136,11 @@ resize :: proc "contextless" (t: ^Terminal, wide, high: int) {
 		return
 	}
 	sight_keep(t, &t.at, rows)
+	if t.alternate { // the main screen comes back with its cursor, and what it has no more room for leaves it as ever
+		t.cells, t.other, t.alternate = t.other, t.cells, false
+		sight_keep(t, &t.saved_other.at, rows)
+		t.cells, t.other, t.alternate = t.other, t.cells, true
+	}
 	for screen in ([2][]Cell{t.cells, t.other}) {
 		both := min(columns, t.columns)
 		kept := min(rows, t.rows)

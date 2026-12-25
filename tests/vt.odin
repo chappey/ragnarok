@@ -124,6 +124,9 @@ vt_resizes :: proc(t: ^testing.T) {
 			{FULL, 10, 2, "x", "c|dx", "ab"},
 			{FULL + "\x1B[H", 10, 2, "x", "x|b", ""},
 			{FULL + "\x1B[2;3r\x1B[4;1H", 10, 2, "x", "c|x", "ab"}, // whichever rows scroll
+			{FULL + "\x1B[?1049h", 10, 2, "e\x1B[?1049lx", "c|dx", "ab"}, // an editor is on the other screen
+			{FULL + "\x1B[?1049h\x1B[Hef", 10, 2, "\r\nx", "ef|x", "ab"},
+			{FULL + "\x1B[?1049h\x1B[He\x1B[4;1H\n\n", 10, 4, "\x1B[?1049l", "a|b|c|d", ""}, // what leaves that one is not kept
 		}) {
 		b := strings.builder_make(0, 64, context.temp_allocator)
 		vt.open(terminal, cells, 10, 4, left, &b)
