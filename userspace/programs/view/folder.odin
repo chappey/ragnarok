@@ -11,6 +11,7 @@ import "lib:ipc"
 PICTURES_MOST :: 4096 // our choice, as the others
 ENTRIES_MOST  :: 1 << 16 // that are looked at
 NAMES_BYTES   :: 256 * 1024
+ENDINGS       :: ".png .jpg .jpeg .gif .webp .ico .svg"
 
 Name :: struct {
 	at, count: u32, // in g_names

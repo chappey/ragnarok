@@ -150,7 +150,7 @@ g_tips := [?]Tips {
 		2 = {"i", "all about it, with a histogram"},
 		3 = {"[, ]", "darker, or lighter"},
 		4 = {"x, r", "cut out a part, or turn it"},
-		5 = {"s", "save a copy"},
+		5 = {"s, S, O", "save a copy, save elsewhere, or open"},
 	}},
 	{"play", {
 		0 = {"Space", "pause, or go on"},

@@ -48,6 +48,7 @@ g_zoom := ONE
 g_fitted := true
 g_dragging: bool
 g_loading: bool // the next one, while the last is still shown
+g_given: bool // something was dropped or chosen
 g_steps: int // to go on through the pictures, once this one is loaded
 g_copied: bool // the color below the pointer, just now
 g_columns: [SCREEN_MOST][SAMPLES_MOST]i32 // the source columns of each screen column
@@ -66,13 +67,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			events += 1
 			#partial switch event.kind {
 			case .Key, .None: key_take(key) // the second if it repeats
-			case .Drop:
-				app.dropped_take()
-				g_steps, g_dragging, g_now, g_slides = 0, false, 0, false
-				g_beside, g_beside_path = nil, ""
-				g_folder, g_count, g_names_count = nil, 0, 0
-				pictures_find()
-				picture_load()
+			case .Drop, .Chosen: g_given = true
 			case .Button, .Motion:
 				x, y := int(event.x), int(event.y)
 				if event.kind == .Button && event.code == 1 {
@@ -94,6 +89,10 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 					zoom_step(event.y > 0, g_pointer_x, g_pointer_y)
 				}
 			}
+		}
+		for g_given { // again if one comes while a picture is loaded
+			g_given = false
+			files_take()
 		}
 		if g_slides && ipc.now_us() >= g_slide_us {
 			g_steps += 1
@@ -119,6 +118,27 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 }
 
+// Shows what was dropped or chosen, or saves where the user has chosen.
+files_take :: proc "contextless" () {
+	if app.g_choosing == .Save {
+		if file, ok := app.chosen_take(); ok {
+			copy_save_as(&file)
+			ipc.files_leave(&file)
+		}
+	} else {
+		app.chosen_drop()
+	}
+	if app.g_dropped_count == 0 {
+		return
+	}
+	app.dropped_take()
+	g_steps, g_dragging, g_now, g_slides = 0, false, 0, false
+	g_beside, g_beside_path = nil, ""
+	g_folder, g_count, g_names_count = nil, 0, 0
+	pictures_find()
+	picture_load()
+}
+
 // Reads and decodes the picture that is chosen, and leaves in g_refused why nothing can be shown, or "".
 picture_load :: proc "contextless" () {
 	image.drop(&g_picture) // first, as two of the largest have no room
@@ -128,7 +148,7 @@ picture_load :: proc "contextless" () {
 	states_begin()
 	info_forget()
 	if g_count == 0 {
-		g_refused = "Start it with --file and a picture" if app.g_folder_count == 0 else "There is no PNG or JPEG picture here"
+		g_refused = "O opens a picture" if app.g_folder_count == 0 else "There is no picture here: O opens one from elsewhere"
 		return
 	}
 	files, path := &app.g_folders[0].files, ""
@@ -175,6 +195,7 @@ loading_check :: proc "contextless" (_: rawptr) {
 		case ' ':              slides_stop()
 		}
 		#partial switch event.kind {
+		case .Drop, .Chosen: g_given = true
 		case .Button: g_dragging = event.down && event.code == 1
 		case .Motion: g_pointer_x, g_pointer_y = int(event.x), int(event.y)
 		}
@@ -207,6 +228,8 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case 'H':              mirror(across = true)
 	case 'V':              mirror(across = false)
 	case 's':              copy_save()
+	case 'S':              copy_ask()
+	case 'O', keys.CONTROL | 'o': app.choose_open(ENDINGS)
 	case 'i':              g_info = !g_info
 	case ' ':              slides_toggle()
 	case '<':              pause_set(-1)

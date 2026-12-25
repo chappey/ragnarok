@@ -890,7 +890,7 @@ apps := [?]App {
 		name     = "view",
 		about    = "show a PNG or JPEG picture, or all in a folder",
 		category = .Media,
-		args     = {{"path", .Either, .One, false}, {"folder", .Folder, .Optional, false}},
+		args     = {{"path", .Either, .Optional, false}, {"folder", .Folder, .Optional, false}},
 		alone    = true,
 	},
 	{

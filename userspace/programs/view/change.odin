@@ -183,28 +183,59 @@ picture_paste :: proc "contextless" () {
 	info_forget()
 }
 
+// Its name without the ending
+@(private = "file")
+name_stem :: proc "contextless" () -> string {
+	name := name_now()
+	#reverse for byte, i in transmute([]u8)name {
+		if byte == '.' {
+			return name[:i]
+		}
+	}
+	return name
+}
+
+// Asks the user where to save.
+copy_ask :: proc "contextless" () {
+	if g_picture.pixels == nil && !is_drawing() {
+		return
+	}
+	name: [ipc.NAME_BYTES_MOST]u8
+	stem := name_stem()
+	app.choose_save(fmt.bprintf(name[:], "%s_edit%s", stem[:min(len(stem), len(name) - 9)], ".jpg" if g_picture.is_jpeg else ".png"), ".png .jpg .jpeg")
+}
+
+// Its ending says as what.
+copy_save_as :: proc "contextless" (file: ^app.Folder) {
+	drawing_fix()
+	if g_picture.pixels == nil {
+		return
+	}
+	path := string(file.root[:file.root_count])
+	is_jpeg := fmt.ends_fold(path, ".jpg") || fmt.ends_fold(path, ".jpeg")
+	if error := picture_save(&file.files, "", is_jpeg); error != .None {
+		note_set(true, "Not saved: ", ipc.fs_error_text(error))
+	} else {
+		note_set(false, "Saved ", path)
+	}
+}
+
 // Under the next free name like it, never its own.
 copy_save :: proc "contextless" () {
 	if g_picture.pixels == nil {
 		return
 	}
 	if g_beside == nil || !g_beside.writable {
-		note_set(true, "Not saved: this was opened only to read")
+		copy_ask()
 		return
 	}
 	drawing_fix()
-	name := name_now()
-	stem := len(name)
-	for i in 0 ..< len(name) {
-		if name[i] == '.' {
-			stem = i
-		}
-	}
+	name := name_stem()
 	path: [ipc.PATH_BYTES_MOST]u8
 	for number in 1 ..= COPIES_MOST {
 		digits: [20]u8
 		count := 0
-		for part in ([5]string{g_beside_path, name[:stem], "_edit", fmt.format_u64(&digits, u64(number)) if number > 1 else "", ".jpg" if g_picture.is_jpeg else ".png"}) {
+		for part in ([5]string{g_beside_path, name, "_edit", fmt.format_u64(&digits, u64(number)) if number > 1 else "", ".jpg" if g_picture.is_jpeg else ".png"}) {
 			if count + len(part) > len(path) {
 				note_set(true, "Not saved: the name is too long")
 				return
@@ -217,7 +248,7 @@ copy_save :: proc "contextless" () {
 			continue
 		}
 		if error == .Not_Found {
-			error = picture_save(g_beside, whole)
+			error = picture_save(g_beside, whole, g_picture.is_jpeg)
 		}
 		if error != .None {
 			note_set(true, "Not saved: ", ipc.fs_error_text(error))
@@ -231,7 +262,7 @@ copy_save :: proc "contextless" () {
 
 // As image.save, but in the colors that were set.
 @(private = "file")
-picture_save :: proc "contextless" (files: ^ipc.Files, path: string) -> ipc.Fs_Error {
+picture_save :: proc "contextless" (files: ^ipc.Files, path: string, is_jpeg: bool) -> ipc.Fs_Error {
 	Work :: struct {
 		encoder: struct #raw_union {
 			png:  image.Encoder,
@@ -248,20 +279,20 @@ picture_save :: proc "contextless" (files: ^ipc.Files, path: string) -> ipc.Fs_E
 	defer ipc.memory_free(([^]u8)(w), size_of(Work))
 	ipc.save_begin(&w.save, files, path) or_return
 	png, jpeg := &w.encoder.png, &w.encoder.jpeg
-	if g_picture.is_jpeg {
+	if is_jpeg {
 		image.jpeg_begin(jpeg, g_shape.width, g_shape.height, QUALITY, put, &w.save)
 	} else {
 		image.png_begin(png, g_shape.width, g_shape.height, put, &w.save, alpha = g_picture.alpha != nil)
 	}
 	for y in 0 ..< g_shape.height {
 		row_make(y, w.row[:])
-		if g_picture.is_jpeg {
+		if is_jpeg {
 			image.jpeg_row(jpeg, w.row[:g_shape.width])
 		} else {
 			image.png_row(png, w.row[:g_shape.width])
 		}
 	}
-	if !(image.jpeg_end(jpeg) if g_picture.is_jpeg else image.png_end(png)) {
+	if !(image.jpeg_end(jpeg) if is_jpeg else image.png_end(png)) {
 		ipc.save_forget(&w.save)
 		return w.save.error if w.save.error != .None else .Broken
 	}

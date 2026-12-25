@@ -50,6 +50,17 @@ chosen_take :: proc "contextless" () -> (file: Folder, ok: bool) {
 	return file, true
 }
 
+// Lets what was chosen count as dropped, for programs that take both alike. False if there is nothing.
+chosen_drop :: proc "contextless" () -> bool {
+	if g_chosen_count == 0 {
+		return false
+	}
+	dropped_forget()
+	g_dropped_count = copy(g_dropped[:], g_chosen[:g_chosen_count])
+	g_chosen_count = 0
+	return true
+}
+
 // Gives back what was not taken.
 chosen_forget :: proc "contextless" () {
 	for &f in g_chosen[:g_chosen_count] {
