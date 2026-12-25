@@ -2,6 +2,7 @@
 package studio
 
 import "lib:app"
+import "lib:flac"
 import "lib:ini"
 import "lib:ipc"
 import "lib:synth"
@@ -93,50 +94,95 @@ section_number :: proc "contextless" (section, name: string, most: int) -> (numb
 	return int(n) - 1, n >= 1 && n <= i64(most)
 }
 
-// -- WAV files --
+// -- Files with sound --
 
-Wav :: struct {
-	runs: bool,
-	file: app.Folder,
-	save: ipc.Save,
-	at:   int, // frames that are written
+EXPORT_ENDINGS :: ".wav .flac"
+
+// One that is being written, in parts. Its ending says which kind it is.
+Export :: struct {
+	runs:    bool,
+	file:    app.Folder,
+	save:    ipc.Save,
+	at:      int, // frames that came
+	is_flac: bool,
+	encoder: flac.Encoder,
+	block:   [flac.WRITE_BLOCK]synth.Frame, // those that wait for a whole block, if it is FLAC
 }
 
 // Takes over the file.
-wav_begin :: proc "contextless" (w: ^Wav, file: app.Folder) -> ipc.Fs_Error {
-	w.file, w.at = file, 0
-	if error := ipc.save_begin(&w.save, &w.file.files, ""); error != .None {
-		ipc.files_leave(&w.file.files)
+export_begin :: proc "contextless" (e: ^Export, file: app.Folder) -> ipc.Fs_Error {
+	e.file, e.at = file, 0
+	name := folder_name(&e.file)
+	e.is_flac = len(name) > 5 && ends_with_flac(name[len(name) - 5:])
+	e.encoder = {rate = synth.RATE}
+	if error := ipc.save_begin(&e.save, &e.file.files, ""); error != .None {
+		ipc.files_leave(&e.file.files)
 		return error
 	}
-	head: [wave.HEAD_BYTES]u8
-	ipc.save_put(&w.save, head[:]) // how long it is comes at the end
-	w.runs = true
+	head: [max(wave.HEAD_BYTES, flac.WRITE_HEAD_BYTES)]u8
+	ipc.save_put(&e.save, head[:flac.WRITE_HEAD_BYTES if e.is_flac else wave.HEAD_BYTES]) // how long it is comes at the end
+	e.runs = true
 	return .None
 }
 
-// False if it cannot go on. `wav_end` says why.
-wav_put :: proc "contextless" (w: ^Wav, frames: []synth.Frame) -> bool {
-	ipc.save_put(&w.save, ([^]u8)(raw_data(frames))[:len(frames) * size_of(synth.Frame)])
-	w.at += len(frames)
-	return w.save.error == .None
+@(private="file")
+ends_with_flac :: proc "contextless" (ending: string) -> bool {
+	wanted := ".flac"
+	for i in 0 ..< len(wanted) {
+		if ending[i] | 0x20 != wanted[i] | 0x20 {
+			return false
+		}
+	}
+	return true
 }
 
-wav_end :: proc "contextless" (w: ^Wav) -> ipc.Fs_Error {
-	w.runs = false
-	head: [wave.HEAD_BYTES]u8
-	wave.head_make(&head, synth.RATE, 2, w.at)
-	ipc.save_patch(&w.save, 0, head[:])
-	error := ipc.save_keep(&w.save)
-	ipc.files_leave(&w.file.files)
+// False if it cannot go on. `export_end` says why.
+export_put :: proc "contextless" (e: ^Export, frames: []synth.Frame) -> bool {
+	if !e.is_flac {
+		ipc.save_put(&e.save, ([^]u8)(raw_data(frames))[:len(frames) * size_of(synth.Frame)])
+		e.at += len(frames)
+		return e.save.error == .None
+	}
+	for left := frames; len(left) > 0; {
+		waits := e.at % flac.WRITE_BLOCK
+		count := copy(e.block[waits:], left)
+		left = left[count:]
+		e.at += count
+		if waits + count == flac.WRITE_BLOCK {
+			block_put(e, e.block[:])
+		}
+	}
+	return e.save.error == .None
+}
+
+@(private="file")
+block_put :: proc "contextless" (e: ^Export, frames: []synth.Frame) {
+	into: [flac.WRITE_BYTES_MOST]u8
+	ipc.save_put(&e.save, into[:flac.frame_write(&e.encoder, frames, into[:])])
+}
+
+export_end :: proc "contextless" (e: ^Export) -> ipc.Fs_Error {
+	e.runs = false
+	if e.is_flac {
+		block_put(e, e.block[:e.at % flac.WRITE_BLOCK])
+		head: [flac.WRITE_HEAD_BYTES]u8
+		flac.head_write(&e.encoder, &head)
+		ipc.save_patch(&e.save, 0, head[:])
+	} else {
+		head: [wave.HEAD_BYTES]u8
+		wave.head_make(&head, synth.RATE, 2, e.at)
+		ipc.save_patch(&e.save, 0, head[:])
+	}
+	error := ipc.save_keep(&e.save)
+	ipc.files_leave(&e.file.files)
 	return error
 }
 
 // Leaves no file.
-wav_stop :: proc "contextless" (w: ^Wav) {
-	if w.runs {
-		w.runs = false
-		ipc.save_forget(&w.save)
-		ipc.files_leave(&w.file.files)
+export_stop :: proc "contextless" (e: ^Export) {
+	if e.runs {
+		e.runs = false
+		ipc.save_forget(&e.save)
+		ipc.files_leave(&e.file.files)
 	}
 }

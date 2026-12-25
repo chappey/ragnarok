@@ -9,7 +9,7 @@ import "lib:synth"
 
 /*
 A .synth file has the instruments that were changed and the loops with theirs, as text (Services 38), and is written whole.
-The loops can also be written as a WAV file. Both go only where the user says.
+The loops can also be written as a WAV or FLAC file. Both go only where the user says.
 */
 
 ENDING  :: ".synth"
@@ -19,7 +19,7 @@ g_file: app.Folder // what Ctrl+S writes to
 g_file_is_there: bool
 g_changed: bool
 g_save: ipc.Save
-g_wav_asked: bool // the place that the user is asked for is for a WAV file
+g_export_asked: bool // the place that the user is asked for is for one with sound
 g_text: [ini.BYTES_MOST]u8
 g_mixed: app.Folder // only its path counts: the last file that had lost titles. Nothing is written there
 
@@ -74,7 +74,7 @@ song_save_as :: proc "contextless" () {
 		name = "my sounds 2" + ENDING
 	}
 	if app.choose_save(name, ENDING) {
-		g_wav_asked = false
+		g_export_asked = false
 	}
 }
 
@@ -274,11 +274,11 @@ note_read :: proc "contextless" (value: string, length: int) -> (n: Loop_Note, o
 
 // -- The loops as sound --
 
-WAV_MOST      :: 5 * 60 * synth.RATE // our choice: frames in front of the last sounds
-WAV_TAIL_MOST :: 12 * synth.RATE
+EXPORT_MOST      :: 5 * 60 * synth.RATE // our choice: frames in front of the last sounds
+EXPORT_TAIL_MOST :: 12 * synth.RATE
 
-g_wav: struct {
-	wav:    studio.Wav,
+g_export: struct {
+	out:    studio.Export,
 	synth:  synth.Synth, // of its own, so one can go on playing
 	player: Player,
 	tracks: [TRACKS]Track, // as they were
@@ -286,21 +286,21 @@ g_wav: struct {
 }
 
 // Asks where to. As many rounds as it takes until all loops are at their start again.
-wav_begin :: proc "contextless" () {
+export_begin :: proc "contextless" () {
 	if loops_count() == 0 {
 		message_set("There is no loop to write yet: Space records one", wrong = true)
 		return
 	}
-	if g_wav.wav.runs {
+	if g_export.out.runs {
 		return
 	}
-	if app.choose_save("my loops.wav", ".wav") {
-		g_wav_asked = true
+	if app.choose_save("my loops.wav", studio.EXPORT_ENDINGS) {
+		g_export_asked = true
 	}
 }
 
-wav_write :: proc "contextless" (file: app.Folder) {
-	w := &g_wav
+export_write :: proc "contextless" (file: app.Folder) {
+	w := &g_export
 	w.tracks = g_tracks
 	w.player = {voices = &w.synth}
 	synth.open(&w.synth)
@@ -317,51 +317,51 @@ wav_write :: proc "contextless" (file: app.Folder) {
 		}
 	}
 	w.length = rounds * g_round
-	if w.length > WAV_MOST {
+	if w.length > EXPORT_MOST {
 		w.length = longest * g_round
 	}
-	if error := studio.wav_begin(&w.wav, file); error != .None {
+	if error := studio.export_begin(&w.out, file); error != .None {
 		message_set("Not written: ", ipc.fs_error_text(error), wrong = true)
 	}
 }
 
 // A short part of the work. The last sounds are let fade away.
-wav_step :: proc "contextless" () {
-	w := &g_wav
-	if !w.wav.runs {
+export_step :: proc "contextless" () {
+	w := &g_export
+	if !w.out.runs {
 		return
 	}
 	until := ipc.now_us() + 8000
 	frames: [512]synth.Frame
 	for ipc.now_us() < until {
 		part := frames[:]
-		if w.wav.at < w.length {
-			part = part[:min(len(part), w.length - w.wav.at)]
+		if w.out.at < w.length {
+			part = part[:min(len(part), w.length - w.out.at)]
 			player_run(&w.player, &w.tracks, part)
-			if w.wav.at + len(part) == w.length {
+			if w.out.at + len(part) == w.length {
 				for number in 0 ..< TRACKS {
 					player_hush(&w.player, number)
 				}
 			}
 		} else {
-			if synth.is_silent(&w.synth) || w.wav.at >= w.length + WAV_TAIL_MOST {
-				wav_end()
+			if synth.is_silent(&w.synth) || w.out.at >= w.length + EXPORT_TAIL_MOST {
+				export_end()
 				return
 			}
 			synth.run(&w.synth, part)
 		}
-		if !studio.wav_put(&w.wav, part) {
-			wav_end()
+		if !studio.export_put(&w.out, part) {
+			export_end()
 			return
 		}
 	}
 }
 
 @(private="file")
-wav_end :: proc "contextless" () {
-	if error := studio.wav_end(&g_wav.wav); error != .None {
+export_end :: proc "contextless" () {
+	if error := studio.export_end(&g_export.out); error != .None {
 		message_set("Not written: ", ipc.fs_error_text(error), wrong = true)
 	} else {
-		message_set("Wrote ", studio.folder_name(&g_wav.wav.file))
+		message_set("Wrote ", studio.folder_name(&g_export.out.file))
 	}
 }

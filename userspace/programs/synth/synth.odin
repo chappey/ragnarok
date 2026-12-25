@@ -6,7 +6,7 @@ repeat while one plays over them. lib:synth makes the sound. Services 83
   piano.odin  from keys to notes, chords and arpeggios
   loops.odin  phrases that repeat, and recording them
   sound.odin  what goes to the mixer, and when it is heard
-  file.odin   files with sounds and loops, and WAV files
+  file.odin   files with sounds and loops, and those with sound
   view.odin   the picture
 */
 package synth_app
@@ -83,8 +83,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			due = true
 		}
 		sound_feed()
-		wav_step()
-		moves := song_runs() || !synth.is_silent(&g_synth) || g_recording != .Off || g_wav.wav.runs
+		export_step()
+		moves := song_runs() || !synth.is_silent(&g_synth) || g_recording != .Off || g_export.out.runs
 		if due || idle && !moves || moves && ipc.now_us() >= drawn + pause { // woken for nothing: it may have a new size
 			began := ipc.now_us()
 			view_draw()
@@ -93,7 +93,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			pause = max(PICTURE_US, (drawn - began) * 4) // most of the time is for the sound
 		}
 		ipc.window_playing(song_runs())
-		if !g_wav.wav.runs {
+		if !g_export.out.runs {
 			app.wait(drawn + pause if moves else 0)
 		}
 	}
@@ -205,7 +205,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 		} else {
 			song_save()
 		}
-	case keys.CONTROL | 'e': wav_begin()
+	case keys.CONTROL | 'e': export_begin()
 	case keys.CONTROL | 'z': track_restore()
 	case keys.ESCAPE:
 		if g_recording != .Off {
@@ -254,7 +254,7 @@ name_keep :: proc "contextless" () {
 ask :: proc "contextless" (question: Question) {
 	piano_release()
 	g_question = question
-	if !g_changed && !(question == .Quit && g_wav.wav.runs) {
+	if !g_changed && !(question == .Quit && g_export.out.runs) {
 		answer_take(.Yes)
 	}
 }
@@ -274,7 +274,7 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 	switch question {
 	case .None:
 	case .Quit:
-		studio.wav_stop(&g_wav.wav)
+		studio.export_stop(&g_export.out)
 		if app.g_sound != nil {
 			ipc.audio_take_back(app.g_sound)
 		}
@@ -308,8 +308,8 @@ choice_take :: proc "contextless" () {
 		song_open(file)
 		return
 	}
-	if g_wav_asked {
-		wav_write(file)
+	if g_export_asked {
+		export_write(file)
 		return
 	}
 	if is_mixed(&file) {

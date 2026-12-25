@@ -7,7 +7,7 @@ lib:song has the song and plays it with lib:synth. Services 89
   sounds.odin   the page where a sound is made
   sound.odin    what goes to the mixer, and which row is heard
   file.odin     files with songs
-  wav.odin      the song as a WAV file
+  export.odin   the song as a WAV or FLAC file
   view.odin     the picture
 */
 package tracker
@@ -83,9 +83,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		sound_feed()
 		due |= row_follow()
-		wav_step()
+		export_step()
 		sound_feed()
-		moves := g_plays || g_wav.wav.runs || !synth.is_silent(&g_voices)
+		moves := g_plays || g_export.out.runs || !synth.is_silent(&g_voices)
 		if due || idle && !moves || moves && ipc.now_us() >= drawn + pause { // woken for nothing: it may have a new size
 			began := ipc.now_us()
 			view_draw()
@@ -94,7 +94,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			pause = max(PICTURE_US, (drawn - began) * 4) // most of the time is for the sound
 		}
 		ipc.window_playing(g_plays)
-		if !g_wav.wav.runs {
+		if !g_export.out.runs {
 			app.wait(drawn + pause if moves else 0)
 		}
 	}
@@ -233,7 +233,7 @@ command_take :: proc "contextless" (key: keys.Key) {
 	case keys.CONTROL | 'y':              redo()
 	case keys.CONTROL | 'n':              ask(.New)
 	case keys.CONTROL | 'o':              ask(.Open)
-	case keys.CONTROL | 'e':              wav_begin()
+	case keys.CONTROL | 'e':              export_begin()
 	case keys.CONTROL | 's':
 		if app.shift_held() {
 			song_save_as()
@@ -264,7 +264,7 @@ name_begin :: proc "contextless" () {
 ask :: proc "contextless" (question: Question) {
 	heard_end_all()
 	g_question = question
-	if !g_changed && !(question == .Quit && g_wav.wav.runs) {
+	if !g_changed && !(question == .Quit && g_export.out.runs) {
 		answer_take(.Yes)
 	}
 }
@@ -287,7 +287,7 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 		if app.g_sound != nil {
 			ipc.audio_take_back(app.g_sound)
 		}
-		studio.wav_stop(&g_wav.wav)
+		studio.export_stop(&g_export.out)
 		ipc.exit()
 	case .New:
 		song_leave()
@@ -317,8 +317,8 @@ choice_take :: proc "contextless" () {
 		song_open(file)
 		return
 	}
-	if g_wav_asked {
-		wav_write(file)
+	if g_export_asked {
+		export_write(file)
 		return
 	}
 	file_leave()

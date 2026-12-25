@@ -69,10 +69,10 @@ view_draw :: proc "contextless" () {
 @(private="file")
 status_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	r := ui.status_bar(c, area)
-	if g_wav.wav.runs {
+	if g_export.out.runs {
 		text: ui.Phrase
-		ui.phrase_add(&text, "Writing the WAV file: ")
-		ui.phrase_number(&text, u64(wav_percent()))
+		ui.phrase_add(&text, "Writing the file: ")
+		ui.phrase_number(&text, u64(export_percent()))
 		ui.phrase_add(&text, " %. Ctrl+E gives it up")
 		ui.label(c, r, ui.phrase_text(&text), theme.ACCENT)
 		return
@@ -215,8 +215,8 @@ tools_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	if studio.key_button(c, place(c, &f, area, 12), "Ctrl+S save") {
 		song_save()
 	}
-	if studio.key_button(c, place(c, &f, area, 12), "Ctrl+E WAV", g_wav.wav.runs) {
-		wav_begin()
+	if studio.key_button(c, place(c, &f, area, 15), "Ctrl+E export", g_export.out.runs) {
+		export_begin()
 	}
 	draw.split_top(area, theme.GAP_OUT)
 }

@@ -64,10 +64,10 @@ middle_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 status_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	r := ui.status_bar(c, area)
 	switch {
-	case g_wav.wav.runs:
+	case g_export.out.runs:
 		text: ui.Phrase
-		ui.phrase_add(&text, "Writing the WAV file: ")
-		ui.phrase_number(&text, u64(min(g_wav.wav.at * 100 / max(g_wav.length, 1), 100)))
+		ui.phrase_add(&text, "Writing the file: ")
+		ui.phrase_number(&text, u64(min(g_export.out.at * 100 / max(g_export.length, 1), 100)))
 		ui.phrase_add(&text, " %")
 		ui.label(c, r, ui.phrase_text(&text), theme.ACCENT)
 	case g_message.count > 0:
@@ -167,7 +167,7 @@ tools_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	if slide != .None && !fixed {
 		tempo_set(int(value) + TEMPO_LEAST)
 	}
-	files := studio.flow_next(c, &f, area, 3 * ui.columns(c, 12) + 2 * theme.GAP_IN) // those stay together
+	files := studio.flow_next(c, &f, area, 2 * ui.columns(c, 12) + ui.columns(c, 15) + 2 * theme.GAP_IN) // those stay together
 	if studio.key_button(c, draw.split_left(&files, ui.columns(c, 12)), "Ctrl+O open") {
 		ask(.Open)
 	}
@@ -176,8 +176,8 @@ tools_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 		song_save()
 	}
 	draw.split_left(&files, theme.GAP_IN)
-	if studio.key_button(c, files, "Ctrl+E WAV") {
-		wav_begin()
+	if studio.key_button(c, files, "Ctrl+E export") {
+		export_begin()
 	}
 	draw.split_top(area, theme.GAP_OUT)
 }

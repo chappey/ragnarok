@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 /*
 What the programs that make music have in common: when a sound is heard, a picture of it, the letter keys as a piano, sliders
-for a patch of lib:synth, .synth files, and writing WAV files. Services 85
+for a patch of lib:synth, .synth files, and writing WAV and FLAC files. Services 85
 
   clock.odin    what is heard now
   letters.odin  from the keys of the keyboard to notes
