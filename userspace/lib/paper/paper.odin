@@ -11,9 +11,9 @@ import "lib:theme"
 import "lib:ui"
 
 /*
-Saving a text as a PDF, the same way in each program: Ctrl+P shows a small list of papers with how many pages the text
-takes on each, then the user says where to save, and the file is there as a whole or not at all. The program says what the
-text is, see pdf.Prose_Source. All that takes long is done in steps between its events, and Escape ends it.
+Saving as a PDF, the same way in each program: Ctrl+P shows a small list of papers with how many pages it takes on each,
+then the user says where to save, and the file is there as a whole or not at all. The program says what the text is, see
+pdf.Prose_Source, or makes the pages itself. All that takes long is done in steps between its events, and Escape ends it.
 
 	case keys.CONTROL | 'p': paper.ask(source_make(), "welcome.md")
 	if paper.is_open() { paper.key(key) }             // all keys are for it, and the text has to stay as it is
@@ -33,6 +33,25 @@ STEP_US  :: u64(30_000)
 SHOWN_US :: u64(150_000) // between two pictures of how far it is
 LETTERS  :: 4000 // between two looks at the clock
 
+Source :: union #no_nil {
+	pdf.Prose_Source, // a text, which gets its pages from lib:pdf
+	Pages,
+}
+
+// For a program that makes the pages itself
+Pages :: struct {
+	// Goes back to in front of the first page. If `pages` is 0, they are only to be counted, and nothing comes on paper.
+	begin:   proc "contextless" (p: ^pdf.Paper, size: [2]f64, fonts: pdf.Prose_Fonts, title: string, pages: int),
+	// Makes or counts a few pages. `page` is how many there are so far.
+	step:    proc "contextless" () -> (page: int, done: bool),
+	// Whether such a paper is better used across. These sources have both ways in the list.
+	is_wide: proc "contextless" (size: [2]f64) -> bool,
+	// Whether they cannot be written yet, how far that is, and what to say about it. The program goes on with it itself.
+	waits:   proc "contextless" (into: ^ui.Phrase) -> (done, all: int, waits: bool),
+	// Adds what there is to say about the file besides its pages.
+	about:   proc "contextless" (into: ^ui.Phrase),
+}
+
 g_note: ui.Phrase // what there is to say after a call, or nothing
 g_is_trouble: bool // and it is not what the user wanted
 
@@ -40,7 +59,12 @@ g_is_trouble: bool // and it is not what the user wanted
 g_papers := [?]struct {
 	name: string,
 	size: [2]f64,
-}{{"A4", pdf.PAPER_A4}, {"Letter", pdf.PAPER_LETTER}}
+}{
+	{"A4", pdf.PAPER_A4},
+	{"A4 across", {pdf.PAPER_A4.y, pdf.PAPER_A4.x}},
+	{"Letter", pdf.PAPER_LETTER},
+	{"Letter across", {pdf.PAPER_LETTER.y, pdf.PAPER_LETTER.x}},
+}
 
 @(private)
 Panel :: enum u8 {
@@ -54,6 +78,7 @@ Panel :: enum u8 {
 Work :: enum u8 {
 	None,
 	Count, // the pages of a paper, for the list
+	Wait, // for the program
 	Count_Again, // before it is written, as the text may have changed since
 	Prepare,
 	Write,
@@ -64,9 +89,11 @@ g_panel: Panel
 @(private)
 g_trouble: ui.Phrase
 @(private)
-g_list: ui.List
+g_list: ui.List // of papers
 @(private)
-g_pages: [len(g_papers)]int // -1: not known yet
+g_every: int // so many of g_papers are one line of it, of which it has the first
+@(private)
+g_pages: [len(g_papers)]int // by line. -1: not known yet
 @(private)
 g_file: ui.Field // what the text comes from, as of the last question
 @(private)
@@ -78,7 +105,8 @@ g_size: [2]f64 // for that one
 g_work: struct {
 	kind:     Work,
 	p:        ^pdf.Paper, // only for as long as there is work
-	which:    int, // of g_papers
+	which:    int, // the line of the list
+	page:     int, // so many are counted or written
 	pages:    int, // that are to be written
 	index:    int, // how often `prepare` was called
 	shown_us: u64,
@@ -90,6 +118,11 @@ g_work: struct {
 }
 @(private)
 g_prose: pdf.Prose
+@(private)
+g_waits: struct { // what the program said when it was asked last
+	text:      ui.Phrase,
+	done, all: int,
+}
 @(private)
 g_save: ipc.Save
 
@@ -114,15 +147,21 @@ name_make :: proc "contextless" (file: string) -> (name: ui.Field) {
 }
 
 // Shows the papers, if there is anything to make pages of. `file` is the name of what the text comes from.
-ask :: proc "contextless" (source: pdf.Prose_Source, file: string) {
+ask :: proc "contextless" (source: Source, file: string) {
 	stop()
 	note_clear()
-	picked := g_list.picked if g_list.count > 0 else 1 if prefers_letter() else 0
+	paper := g_list.picked * g_every if g_list.count > 0 else 2 if prefers_letter() else 0
+	g_every = 2
+	if pages, ok := source.(Pages); ok {
+		g_every = 1
+		paper &~= 1
+		paper += 1 if pages.is_wide(g_papers[paper].size) else 0
+	}
 	g_pages = -1
 	ui.field_set(&g_file, file)
-	g_list = {count = len(g_papers), picked = picked}
+	g_list = {count = len(g_papers) / g_every, picked = paper / g_every}
 	g_panel = .List
-	if count_begin(.Count, picked, g_papers[picked].size) {
+	if count_begin(source, .Count, g_list.picked) {
 		steps_do(source, FIRST_US)
 	}
 }
@@ -134,6 +173,11 @@ is_open :: proc "contextless" () -> bool {
 
 is_working :: proc "contextless" () -> bool {
 	return g_work.kind != .None
+}
+
+// Whether there is a file that is not there yet
+is_writing :: proc "contextless" () -> bool {
+	return g_panel == .Writing
 }
 
 // What the keys do now, for the bar
@@ -148,7 +192,7 @@ hint :: proc "contextless" () -> string {
 }
 
 // Goes on with what takes long. True if there is something new to draw.
-step :: proc "contextless" (source: pdf.Prose_Source) -> bool {
+step :: proc "contextless" (source: Source) -> bool {
 	panel, pages, kind := g_panel, g_pages, g_work.kind
 	steps_do(source, STEP_US)
 	now := ipc.now_us()
@@ -202,7 +246,7 @@ paper_pick :: proc "contextless" () {
 		trouble_say("First choose the file that was asked for before")
 		return
 	}
-	g_is_asked, g_size = true, g_papers[g_list.picked].size
+	g_is_asked, g_size = true, g_papers[g_list.picked * g_every].size
 }
 
 // Whether a Chosen event is about our question. Ask only once for each, before anything else takes the file.
@@ -216,7 +260,7 @@ takes_chosen :: proc "contextless" () -> bool {
 // whole. `file` is as for `ask`: if another one is open by now, nothing is written, as the name was chosen for that text.
 // `prepare` can put pictures into the document in front of all pages: it is called with 0, 1, and so on, for as long as it
 // returns true.
-chosen_save :: proc "contextless" (source: pdf.Prose_Source, file, title: string, prepare: proc "contextless" (p: ^pdf.Paper, index: int) -> bool = nil) {
+chosen_save :: proc "contextless" (source: Source, file, title: string, prepare: proc "contextless" (p: ^pdf.Paper, index: int) -> bool = nil) {
 	stop()
 	note_clear()
 	w := &g_work
@@ -235,28 +279,48 @@ chosen_save :: proc "contextless" (source: pdf.Prose_Source, file, title: string
 	for len(title) > w.title_count && w.title_count > 0 && title[w.title_count] & 0xC0 == 0x80 { // whole characters
 		w.title_count -= 1
 	}
-	g_panel = .Writing
-	if count_begin(.Count_Again, 0, g_size) {
-		steps_do(source, FIRST_US)
-	}
+	g_panel, w.kind = .Writing, .Wait
+	steps_do(source, FIRST_US)
 }
 
 // -- Work --
 
 @(private)
-steps_do :: proc "contextless" (source: pdf.Prose_Source, time_us: u64) {
+steps_do :: proc "contextless" (source: Source, time_us: u64) {
 	until := ipc.now_us() + time_us
 	for g_work.kind != .None {
 		work_step(source)
-		if ipc.now_us() >= until {
+		if g_work.kind == .Wait || ipc.now_us() >= until {
 			break
 		}
 	}
 }
 
-// False if there is no memory for it.
 @(private)
-count_begin :: proc "contextless" (kind: Work, which: int, size: [2]f64) -> bool {
+pages_begin :: proc "contextless" (source: Source, size: [2]f64, fonts: pdf.Prose_Fonts, title: string, pages: int) {
+	g_work.page = 0
+	switch s in source {
+	case pdf.Prose_Source: pdf.prose_begin(&g_prose, g_work.p, size, fonts, title, pages)
+	case Pages:            s.begin(g_work.p, size, fonts, title, pages)
+	}
+}
+
+// True if that were all.
+@(private)
+pages_step :: proc "contextless" (source: Source) -> (done: bool) {
+	switch s in source {
+	case pdf.Prose_Source:
+		done = pdf.prose_step(&g_prose, s, LETTERS)
+		g_work.page = g_prose.page
+	case Pages:
+		g_work.page, done = s.step()
+	}
+	return
+}
+
+// The size is that of the line `which`, or for Count_Again the one that was picked. False if there is no memory for it.
+@(private)
+count_begin :: proc "contextless" (source: Source, kind: Work, which := 0) -> bool {
 	w := &g_work
 	if w.p == nil {
 		if w.p = paper_take(); w.p == nil {
@@ -266,36 +330,44 @@ count_begin :: proc "contextless" (kind: Work, which: int, size: [2]f64) -> bool
 	}
 	w.kind, w.which = kind, which
 	pdf.paper_begin(w.p, proc "contextless" (_: rawptr, _: []u8) -> bool {return true}, nil, "", "")
-	pdf.prose_begin(&g_prose, w.p, size, fonts_add(w.p), "", 0)
+	pages_begin(source, g_papers[which * g_every].size if kind == .Count else g_size, fonts_add(w.p), "", 0)
 	return true
 }
 
 @(private)
-work_step :: proc "contextless" (source: pdf.Prose_Source) {
+work_step :: proc "contextless" (source: Source) {
 	w := &g_work
 	switch w.kind {
 	case .None:
 	case .Count:
-		if !pdf.prose_step(&g_prose, source, LETTERS) {
+		if !pages_step(source) {
 			return
 		}
-		g_pages[w.which] = g_prose.page
-		if g_prose.page == 0 {
+		g_pages[w.which] = w.page
+		if w.page == 0 {
 			trouble_say("There is nothing to make pages of")
 			return
 		}
-		for pages, i in g_pages {
+		for pages, i in g_pages[:g_list.count] {
 			if pages < 0 {
-				count_begin(.Count, i, g_papers[i].size)
+				count_begin(source, .Count, i)
 				return
 			}
 		}
 		work_drop()
+	case .Wait:
+		g_waits = {}
+		if pages, ok := source.(Pages); ok {
+			if g_waits.done, g_waits.all, ok = pages.waits(&g_waits.text); ok {
+				return
+			}
+		}
+		count_begin(source, .Count_Again)
 	case .Count_Again:
-		if !pdf.prose_step(&g_prose, source, LETTERS) {
+		if !pages_step(source) {
 			return
 		}
-		w.pages = g_prose.page
+		w.pages = w.page
 		if w.pages == 0 || w.pages > pdf.PAPER_PAGES_MOST {
 			trouble_say("Not saved: there is nothing to make pages of any more" if w.pages == 0 else "Not saved: that would be more than 16384 pages")
 			return
@@ -314,17 +386,17 @@ work_step :: proc "contextless" (source: pdf.Prose_Source) {
 			w.index += 1
 			return
 		}
-		pdf.prose_begin(&g_prose, w.p, g_size, w.fonts, string(w.title[:w.title_count]), w.pages)
+		pages_begin(source, g_size, w.fonts, string(w.title[:w.title_count]), w.pages)
 		w.kind = .Write
 	case .Write:
-		if pdf.prose_step(&g_prose, source, LETTERS) {
-			write_end()
+		if pages_step(source) {
+			write_end(source)
 		}
 	}
 }
 
 @(private)
-write_end :: proc "contextless" () {
+write_end :: proc "contextless" (source: Source) {
 	w := &g_work
 	why := pdf.paper_end(w.p)
 	if why != .None && g_save.error == .None {
@@ -347,6 +419,9 @@ write_end :: proc "contextless" () {
 	}
 	ui.phrase_add(&g_note, "Saved ", name, ", ")
 	pages_say(&g_note, w.pages)
+	if pages, ok := source.(Pages); ok {
+		pages.about(&g_note)
+	}
 	work_drop()
 	g_panel = .None
 }
@@ -431,8 +506,8 @@ panel_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> bool {
 	}
 	c.input = c.kept
 	line := ui.line_height(c)
-	w := min(ui.columns(c, 32) + 2 * theme.PADDING, r.w)
-	lines := len(g_papers)
+	w := min(ui.columns(c, 36) + 2 * theme.PADDING, r.w)
+	lines := g_list.count
 	trouble := ui.phrase_text(&g_trouble)
 	columns := max((w - 2 * theme.PADDING) / c.text.width, 1)
 	#partial switch g_panel {
@@ -461,20 +536,23 @@ panel_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> bool {
 		}
 	case .Writing:
 		text: ui.Phrase
-		done := 0
-		if g_work.kind == .Write {
-			done = g_prose.page
+		done, all := 0, g_work.pages
+		#partial switch g_work.kind {
+		case .Wait:
+			text, done, all = g_waits.text, g_waits.done, g_waits.all
+		case .Write:
+			done = g_work.page
 			ui.phrase_add(&text, "Writing page ")
 			ui.phrase_number(&text, u64(done))
 			ui.phrase_add(&text, " of ")
-			ui.phrase_number(&text, u64(g_work.pages))
-		} else {
+			ui.phrase_number(&text, u64(all))
+		case:
 			ui.phrase_add(&text, "Counting page ")
-			ui.phrase_number(&text, u64(g_prose.page))
+			ui.phrase_number(&text, u64(g_work.page))
 		}
 		ui.label(c, ui.line_take(c, &area), ui.phrase_text(&text))
 		bar := ui.line_take(c, &area)
-		ui.meter(c, {bar.x, bar.y + (bar.h - theme.GAP_IN) / 2, bar.w, theme.GAP_IN}, u64(done), u64(max(g_work.pages, 1)), theme.ACCENT)
+		ui.meter(c, {bar.x, bar.y + (bar.h - theme.GAP_IN) / 2, bar.w, theme.GAP_IN}, u64(done), u64(max(all, 1)), theme.ACCENT)
 		if ui.button(c, area, "Give up (Esc)") {
 			stop()
 			return true
@@ -493,7 +571,7 @@ panel_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> bool {
 			case:                                   pages_say(&text, g_pages[i])
 			}
 			ui.label(c, row, ui.phrase_text(&text), theme.MUTED_HI, .Right)
-			ui.label(c, row, g_papers[i].name)
+			ui.label(c, row, g_papers[i * g_every].name)
 		}
 		if click != .None {
 			note_clear()

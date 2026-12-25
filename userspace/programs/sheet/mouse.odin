@@ -4,6 +4,7 @@ import "lib:app"
 import "lib:calc"
 import "lib:draw"
 import "lib:ipc"
+import "lib:paper"
 import "lib:sheet"
 import "lib:ui"
 
@@ -46,6 +47,9 @@ g_click_at: calc.Cell
 event_take :: proc "contextless" (e: ipc.Event) -> bool {
 	#partial switch e.kind {
 	case .Paste:
+		if paper.is_open() { // it needs the sheet as it is
+			break
+		}
 		g_note.count = 0
 		paste_take()
 		return true
@@ -63,19 +67,21 @@ event_take :: proc "contextless" (e: ipc.Event) -> bool {
 		return true
 	case .Chosen:
 		app.messages_read()
+		is_paper := paper.takes_chosen()
 		if g_question != .None && g_question != .Take {
 			app.chosen_forget()
+		} else if app.g_chosen_count == 0 {
+			// The user has chosen nothing
 		} else if app.g_choosing == .Save {
-			if file, ok := app.chosen_take(); ok {
-				if g_question != .None || is_listing() || g_mode == .Type && !type_end() {
-					ipc.files_leave(&file.files)
-				} else if g_paper_asked {
-					paper_chosen(file)
-				} else {
-					save_chosen(file)
-				}
+			if g_question != .None || is_listing() || g_mode == .Type && !type_end() {
+				app.chosen_forget()
+			} else if is_paper {
+				paper_save()
+			} else if file, ok := app.chosen_take(); ok {
+				paper.stop()
+				save_chosen(file)
 			}
-		} else if app.g_chosen_count > 0 {
+		} else {
 			app.dropped_forget()
 			ask(.Take)
 		}
@@ -85,8 +91,8 @@ event_take :: proc "contextless" (e: ipc.Event) -> bool {
 		return true
 	case .Button:
 		g_pointer = {int(e.x), int(e.y)}
-		if e.code != 1 || g_question != .None || is_listing() || g_mode == .Format || g_mode == .Paper || g_mode == .Report {
-			if (g_mode == .Format || g_mode == .Paper) && e.code == 1 && e.down && g_question == .None {
+		if e.code != 1 || g_question != .None || is_listing() || g_mode == .Format || paper.is_open() || g_mode == .Report {
+			if (g_mode == .Format || paper.is_open()) && e.code == 1 && e.down && g_question == .None {
 				return true // for the list
 			}
 			g_drag, g_drag_next_us = .None, 0

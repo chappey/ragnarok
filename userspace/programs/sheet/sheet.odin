@@ -9,6 +9,7 @@ import "lib:app"
 import "lib:calc"
 import "lib:ipc"
 import "lib:keys"
+import "lib:paper"
 import "lib:sheet"
 import "lib:sys"
 import "lib:ui"
@@ -20,7 +21,7 @@ Mode :: enum u8 {
 	Find,
 	Go, // typing the name of a cell
 	Format, // choosing one
-	Paper, // the same, for a PDF
+
 	Parts, // choosing a sheet of a workbook
 	Report, // what did not come along from there
 }
@@ -119,7 +120,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				ask(.Quit)
 			}
 		}
-		if g_next_minute_us != 0 && ipc.now_us() >= g_next_minute_us {
+		if g_next_minute_us != 0 && ipc.now_us() >= g_next_minute_us && !paper.is_writing() { // that needs the sheet as it is
 			now_set()
 			if !sheet.is_computing(&g_sheet) {
 				sheet.now_update(&g_sheet)
@@ -129,7 +130,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			due = true
 		}
 		due |= compute_some()
-		if due || idle && !g_computes {
+		if due || idle && !g_computes && !paper.is_working() {
 			view_draw()
 		}
 		if g_drag_next_us != 0 && ipc.now_us() >= g_drag_next_us {
@@ -139,7 +140,14 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if g_waiting_count > 0 { // a click has opened a workbook
 			continue
 		}
-		app.wait(1 if g_computes else min(g_next_minute_us - 1, g_drag_next_us - 1) + 1) // 0 is never, and so the largest here
+		if paper.is_working() && g_question == .None {
+			if paper_step() {
+				view_draw()
+			}
+			continue
+		}
+		minute_us := 0 if paper.is_writing() else g_next_minute_us
+		app.wait(1 if g_computes else min(minute_us - 1, g_drag_next_us - 1) + 1) // 0 is never, and so the largest here
 	}
 }
 
@@ -207,9 +215,7 @@ compute_some :: proc "contextless" () -> bool {
 	if g_next_minute_us == 0 && sheet.uses_now(&g_sheet) {
 		g_next_minute_us = ipc.now_us() + MINUTE_US
 	}
-	if paper_waits() {
-		paper_save()
-	}
+
 	if g_save_waits {
 		g_save_waits = false
 		save()
@@ -222,9 +228,9 @@ compute_some :: proc "contextless" () -> bool {
 
 compute_stop :: proc "contextless" () {
 	g_computes, g_stopped = false, true
-	if g_save_waits || paper_waits() {
-		note_set(true, "Not saved, as a ", "PDF" if paper_waits() else "CSV", " needs all results. F9 goes on with them")
-		save_forget()
+	if g_save_waits {
+		note_set(true, "Not saved, as a CSV needs all results. F9 goes on with them")
+		csv_forget()
 	}
 }
 
@@ -736,12 +742,21 @@ key_take :: proc "contextless" (key: keys.Key) {
 		answer_take(ui.dialog_key(key))
 		return
 	}
+	if paper.is_open() {
+		if key == keys.CONTROL | 'q' || key == keys.CONTROL | 'w' {
+			ask(.Quit)
+			return
+		}
+		paper.key(key)
+		paper_say()
+		return
+	}
 	switch g_mode {
 	case .List:   list_key(key)
 	case .Grid:   grid_key(key)
 	case .Type:   type_key(key)
 	case .Format: format_key(key)
-	case .Paper:  paper_key(key)
+
 	case .Parts:  parts_key(key)
 	case .Report: report_key(key)
 	case .Find, .Go:
@@ -856,7 +871,7 @@ grid_key :: proc "contextless" (key: keys.Key) {
 	case keys.CONTROL | 'n':       ask(.New)
 	case keys.CONTROL | 'q', keys.CONTROL | 'w': ask(.Quit)
 	case keys.CONTROL | '1':       format_begin()
-	case keys.CONTROL | 'p':       paper_begin()
+	case keys.CONTROL | 'p':       paper_ask()
 	case keys.ALT | '.':           places_change(1)
 	case keys.ALT | ',':           places_change(-1)
 	case keys.ALT | '=':           sum_type()
@@ -910,6 +925,9 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 		}
 	case .Yes:
 		g_question = .None
+		if question != .Loss {
+			paper.stop()
+		}
 		switch question {
 		case .None:
 		case .Quit:  ipc.exit()

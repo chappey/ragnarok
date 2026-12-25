@@ -5,6 +5,7 @@ import "lib:calc"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:paper"
 import "lib:keys"
 import "lib:office"
 import "lib:sheet"
@@ -116,7 +117,7 @@ workbook_load :: proc "contextless" (files: ^ipc.Files, name: ui.Field, is_singl
 	view_reset()
 	copy_begin(ui.field_text(&name), is_single)
 	chosen_drop()
-	paper_forget()
+	paper.stop()
 	g_next_minute_us, g_save_waits = 0, false
 	g_compares = true
 	report_make()

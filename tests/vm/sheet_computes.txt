@@ -34,6 +34,30 @@ run head -n 2 1:/sheets/sheet-1.sheet
 says A1 41
 key super+c
 wait gone sheet-1
+# Its PDF waits for all of it in a panel, even if that was stopped, and Escape gives it up.
+open sheet 1:/sheets/sheet-1.sheet
+wait window sheet-1.sheet
+type 40
+key enter
+key escape
+shows Stopped
+key control+p
+wait still
+shows A4 across
+key enter
+wait window files
+wait still 500
+key control+u
+type long.pdf
+key enter
+wait gone files
+wait window sheet-1.sheet [+]
+key escape
+shows Stopped, not saved
+
+key super+c
+key y
+wait gone sheet-1
 # What is called a CSV and is a sheet keeps its formulas until it is saved.
 run cp 1:/sheets/sheet-1.sheet 1:/sheets/sheet-2.csv
 open sheet 1:/sheets/sheet-2.csv

@@ -4,6 +4,7 @@ import "lib:app"
 import "lib:calc"
 import "lib:draw"
 import "lib:ipc"
+import "lib:paper"
 import "lib:keys"
 import "lib:sheet"
 import "lib:theme"
@@ -66,6 +67,8 @@ view_draw :: proc "contextless" () {
 	c := &g_ui
 	if g_question != .None {
 		ui.dialog_begin(c)
+	} else {
+		paper.panel_begin(c)
 	}
 	area := draw.inset(c.surface.clip, theme.PADDING)
 	key: keys.Key
@@ -115,9 +118,11 @@ view_draw :: proc "contextless" () {
 		head_draw(c, head, &key) // last, for what it says about a button
 		if g_mode == .Format {
 			format_draw(c, area)
-		} else if g_mode == .Paper {
-			paper_draw(c, area)
 		}
+	}
+	paper_changed := false
+	if g_question == .None { // which stands in front of it, and nothing goes on until there is an answer
+		paper_changed = paper.panel_draw(c, area)
 	}
 	answer: ui.Answer
 	if g_question != .None {
@@ -132,8 +137,8 @@ view_draw :: proc "contextless" () {
 			text := loss_text()
 			ui.field_set(&about, ui.phrase_text(&text))
 		}
-		if (g_save_waits || paper_waits()) && g_question != .Loss {
-			question, yes = "Go on without the PDF?" if paper_waits() else "Go on without the CSV?", "Go on (y)"
+		if (g_save_waits || paper.is_writing()) && g_question != .Loss {
+			question, yes = "Go on without the PDF?" if paper.is_writing() else "Go on without the CSV?", "Go on (y)"
 		}
 		answer = ui.dialog(c, question, ui.field_text(&about), yes)
 	}
@@ -162,7 +167,10 @@ view_draw :: proc "contextless" () {
 			grid_key(key)
 		}
 	}
-	if answer != .None || key != 0 {
+	if paper_changed {
+		paper_say()
+	}
+	if answer != .None || key != 0 || paper_changed {
 		view_draw()
 	}
 }
@@ -197,6 +205,10 @@ fitting :: proc "contextless" (c: ^ui.Context, width: int, texts: ..string) -> s
 
 status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	r := r
+	if paper.is_open() {
+		ui.label(c, r, paper.hint(), theme.MUTED_HI)
+		return
+	}
 	#partial switch g_mode {
 	case .Find:
 		ui.text_input(c, r, "Find: ", &g_input)
@@ -221,9 +233,7 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	case .Format:
 		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter take it  Esc leave it", "Enter take it"), theme.MUTED_HI)
 		return
-	case .Paper:
-		ui.label(c, r, fitting(c, r.w, "Pages for a PDF:  j/k choose  Enter where to save  Esc leave it", "Enter where to save"), theme.MUTED_HI)
-		return
+
 	case .Parts:
 		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter open  h other files  q quit" if g_folder != nil else "", "Enter open  q quit"), theme.MUTED_HI)
 		return
@@ -335,11 +345,7 @@ short_show :: proc "contextless" (number: f64, format: sheet.Format, hour_24: bo
 	return text
 }
 
-@(private="file")
-progress_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
-	r := r
-	done, all := sheet.compute_progress(&g_sheet)
-	text: ui.Phrase
+progress_text :: proc "contextless" (done, all: int) -> (text: ui.Phrase) {
 	if all > 0 {
 		ui.phrase_add(&text, "Stopped after " if g_stopped else "Computed ")
 		ui.phrase_number(&text, u64(done))
@@ -349,9 +355,16 @@ progress_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	} else {
 		ui.phrase_add(&text, "Stopped" if g_stopped else "Looking for what has to be computed")
 	}
+	return
+}
+
+@(private="file")
+progress_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
+	r := r
+	text := progress_text(sheet.compute_progress(&g_sheet))
 	ui.label_next(c, &r, ui.phrase_text(&text), theme.WARN if g_stopped else theme.FG)
-	if g_save_waits || paper_waits() {
-		ui.label_next(c, &r, ", then the PDF is saved" if paper_waits() else ", then the CSV is saved", theme.FG)
+	if g_save_waits {
+		ui.label_next(c, &r, ", then the CSV is saved", theme.FG)
 	}
 	ui.label(c, r, "  F9 goes on" if g_stopped else "  Esc stops it", theme.MUTED_HI)
 }
@@ -683,7 +696,7 @@ grid_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		g_cells = {}
 		return
 	}
-	if c.wheel != 0 && draw.contains(g_cells, c.pointer) && g_mode != .Format && g_mode != .Paper {
+	if c.wheel != 0 && draw.contains(g_cells, c.pointer) && g_mode != .Format {
 		if app.shift_held() {
 			g_first.column -= i32(clamp(c.wheel, -20, 20))
 		} else {
