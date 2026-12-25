@@ -58,6 +58,7 @@ places_read :: proc "contextless" () {
 		}
 	}
 	for i in 0 ..< app.g_folder_count {
+		g_places_seen[i] = ipc.fs_watch(&app.g_folders[i].files) // before looking, so that nothing is missed
 		add(&count, path_full(i, ""), "", .Given)
 	}
 	for name in FOLDERS_KNOWN {
