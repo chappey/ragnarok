@@ -55,6 +55,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Grid_Flow: return .Row
 	case .Vertical_Align: return .Baseline
 	case .Background_Repeat: return .Repeat
+	case .Background_Attachment: return .Scroll
 	case .Text_Align: return .Start
 	case .List_Style_Type: return .Disc
 	case .List_Style_Position: return .Outside
@@ -490,6 +491,7 @@ rare_text :: proc "contextless" (r: ^Rare, p: Others) -> ^Span {
 	case .Box_Shadow:        return &r.shadow
 	case .Object_Fit:        return &r.fit
 	case .Object_Position:   return &r.fit_at
+	case .Background_Origin: return &r.ground_origin
 	case .Background_Clip:   return &r.ground_clip
 	case .Container_Name:    return &r.container_name
 	case .Counter_Reset:     return &r.counter_reset
@@ -569,7 +571,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 		rare_put(c, s, p, rare_of(c, from).mask)
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
-	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Clip,
+	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name:
 		rare_put(c, s, p, rare_text(rare_of(c, from), p)^)
 	}
@@ -633,7 +635,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 		rare_put(c, s, p, d.span)
 	case .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End, .Row_Start, .Row_End,
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
-	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Clip,
+	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name:
 		rare_put(c, s, p, d.span)
 	case .Content:

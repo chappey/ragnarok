@@ -625,8 +625,10 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 		return longhand_read(c, property, pieces[:count])
 	}
 	if short == .Background { // the part that needs its text
-		put(c, of_other(.Background_Size), {kind = .Text, span = ground_layer(c, from, to).size})
-		put(c, of_other(.Background_Clip), {kind = .Text})
+		layer := ground_layer(c, from, to)
+		put(c, of_other(.Background_Size), {kind = .Text, span = layer.size})
+		put(c, of_other(.Background_Origin), {kind = .Text, span = layer.origin})
+		put(c, of_other(.Background_Clip), {kind = .Text, span = layer.clip})
 		return background_read(c, pieces[:count], span(from, to))
 	}
 	return shorthand_read(c, short, pieces[:count])
@@ -869,7 +871,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	case .Aspect_Ratio: return ratio_read(c, pieces)
 	case .Content, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End,
 	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
-	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Clip,
+	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name:
 		return false // see value_read
 	}
@@ -968,7 +970,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Border_Radius:  return in_four(.Radius_Top_Left, p)
 	case .Border_Spacing: return p == of_length(.Spacing_X) || p == of_length(.Spacing_Y)
 	case .Background:
-		return p == of_color(.Background_Color) || p == of_other(.Background_Image) || p == of_other(.Background_Size) || p == of_other(.Background_Clip) || p == of_word(.Background_Repeat) || covers(.Background_Position, p)
+		return p == of_color(.Background_Color) || p == of_other(.Background_Image) || p == of_other(.Background_Size) || p == of_other(.Background_Origin) || p == of_other(.Background_Clip) || p == of_word(.Background_Repeat) || p == of_word(.Background_Attachment) || covers(.Background_Position, p)
 	case .Mask: return p == of_other(.Mask) || p == of_other(.Mask_Size) || p == of_other(.Mask_Position) || p == of_other(.Mask_Repeat)
 	case .Background_Position: return p == of_length(.Background_X) || p == of_length(.Background_Y)
 	case .Font:
@@ -1191,7 +1193,7 @@ has_picture :: proc "contextless" (pieces: []Piece) -> bool {
 background_read :: proc "contextless" (c: ^Sheets, pieces: []Piece, all: Span) -> bool {
 	color := Decl{kind = .Color}
 	image := Decl{kind = .Text, span = all if has_picture(pieces) else {}}
-	repeat := Word.Repeat
+	repeat, attached := Word.Repeat, Word.Scroll
 	places: [4]Piece
 	place_count, layer := 0, 0
 	sized := false
@@ -1206,6 +1208,8 @@ background_read :: proc "contextless" (c: ^Sheets, pieces: []Piece, all: Span) -
 		case d.kind == .Text, d.kind == .Nothing: // a picture or a gradient
 		case d.kind == .Word && word_fits(.Background_Repeat, d.word):
 			repeat = d.word if layer == 0 else repeat
+		case d.kind == .Word && word_fits(.Background_Attachment, d.word):
+			attached = d.word if layer == 0 else attached
 		case d.kind == .Word && (d.word == .Left || d.word == .Right || d.word == .Top || d.word == .Bottom || d.word == .Center),
 		     d.kind == .Length, d.kind == .Percent, d.kind == .Number && d.number == 0:
 			if layer == 0 && !sized && place_count < 2 {
@@ -1220,6 +1224,7 @@ background_read :: proc "contextless" (c: ^Sheets, pieces: []Piece, all: Span) -
 	put(c, of_color(.Background_Color), color)
 	put(c, of_other(.Background_Image), image)
 	put(c, of_word(.Background_Repeat), {kind = .Word, word = repeat})
+	put(c, of_word(.Background_Attachment), {kind = .Word, word = attached})
 	if place_count > 0 {
 		return position_put(c, places[:place_count])
 	}

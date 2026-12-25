@@ -7,6 +7,7 @@ package page
 
 import "lib:css"
 import "lib:font"
+import "lib:draw"
 import "lib:html"
 import "lib:layout"
 
@@ -50,6 +51,7 @@ Page :: struct {
 	corner_count: int,
 	in_group: bool,
 	text_ground: Text_Ground,
+	window:   draw.Rect, // what is drawn into
 	gradient: css.Gradient, // the one in `table`
 	gradient_solid: bool,
 	table_from, table_step: f32,

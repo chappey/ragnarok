@@ -31,7 +31,10 @@ paint :: proc "contextless" (p: ^Page, to: draw.Surface, x, y: int) {
 	area := to.clip
 	look(p, {f32(x), f32(y), f32(area.w), f32(area.h)})
 	draw.fill(to, area, p.l.ground & 0xFFFFFF if p.has_page else 0xFFFFFF)
-	p.corner_count, p.in_group, p.text_ground = 0, false, {}
+	p.corner_count, p.in_group, p.text_ground, p.window = 0, false, {}, area
+	if p.has_page && p.l.ground_style != 0 {
+		ground_picture(p, to, pixels_of(p.l.ground_at, {x, y}, {area.x, area.y}), &p.styles[p.l.ground_style])
+	}
 	run_paint(p, to, {x, y}, {area.x, area.y}, 0, p.l.out_count, 0, 0)
 }
 
@@ -221,10 +224,14 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^
 		p.text_ground.is_on, p.text_ground.rect, p.text_ground.style = true, r, s
 		return
 	}
-	fill(to, r, color)
-	ground_picture(p, to, r, s)
+	inner := draw.Rect{r.x + border[.Left], r.y + border[.Top], r.w - border[.Left] - border[.Right], r.h - border[.Top] - border[.Bottom]}
+	if (color >> 24 > 0 || s.picture.count > 0) && s != &p.styles[p.l.ground_style] { // that one is there already
+		origin, clip := css.ground_boxes(&p.c, s)
+		within := ground_box(r, inner, s, clip)
+		fill(to, within, color)
+		ground_picture(p, draw.clipped(to, within), ground_box(r, inner, s, origin), s)
+	}
 	if s.shadowed {
-		inner := draw.Rect{r.x + border[.Left], r.y + border[.Top], r.w - border[.Left] - border[.Right], r.h - border[.Top] - border[.Bottom]}
 		inside := radii_inside(radii, f32(border[.Top]), f32(border[.Right]), f32(border[.Bottom]), f32(border[.Left]))
 		shadows_paint(p, to, inner, &inside, s, true)
 	}
@@ -295,11 +302,23 @@ shade :: proc "contextless" (color: u32, light: bool) -> u32 {
 	return color & 0xFF00_0000 | draw.blend_plain(color & 0xFFFFFF, 0xFFFFFF if light else 0x000000, 90)
 }
 
-// https://www.w3.org/TR/css-backgrounds-3/#background-image
+@(private)
+ground_box :: proc "contextless" (r, inner: draw.Rect, s: ^css.Style, word: css.Word) -> draw.Rect {
+	#partial switch word {
+	case .Padding_Box: return inner
+	case .Content_Box: // parts of a width are not known here
+		left, top := int(s.length[.Padding_Left].px + 0.5), int(s.length[.Padding_Top].px + 0.5)
+		return {inner.x + left, inner.y + top, inner.w - left - int(s.length[.Padding_Right].px + 0.5), inner.h - top - int(s.length[.Padding_Bottom].px + 0.5)}
+	}
+	return r
+}
+
+// The pictures that begin at a box and fill the clip. https://www.w3.org/TR/css-backgrounds-3/#background-image
 @(private)
 ground_picture :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style) {
 	all: [css.GROUNDS_MOST]css.Ground
 	count := css.grounds_of(&p.c, s, &all)
+	r := p.window if s.word[.Background_Attachment] == .Fixed else r // https://www.w3.org/TR/css-backgrounds-3/#the-background-attachment
 	for i := count - 1; i >= 0; i -= 1 {
 		g := &all[i]
 		if g.gradient.count > 0 {
@@ -315,11 +334,11 @@ ground_picture :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, 
 mask_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style) {
 	rare := css.rare_of(&p.c, s)
 	if color := s.color[.Background_Color]; color >> 24 > 0 {
-		tiles_paint(p, to, r, s, rare.mask, rare.mask_size, css.mask_place(&p.c, s), css.mask_repeat(&p.c, s), color)
+		tiles_paint(p, draw.clipped(to, r), r, s, rare.mask, rare.mask_size, css.mask_place(&p.c, s), css.mask_repeat(&p.c, s), color)
 	}
 }
 
-// A picture, as often as it has to be there. With a `tint` only its shape counts.
+// A picture that begins at `r`, as often as it has to be there to fill the clip. With a `tint` only its shape counts.
 @(private)
 tiles_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, url, size: html.Span, place: [2]css.Len, repeat: css.Word, tint := u32(0), is_gradient := false) {
 	size := size
@@ -364,7 +383,7 @@ tiles_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: 
 	at.y += int(place.y.px + f32(place.y.part) * f32(r.h - one.y) / 10000)
 	across := repeat != .No_Repeat && repeat != .Repeat_Y
 	down := repeat != .No_Repeat && repeat != .Repeat_X
-	into := draw.clipped(to, r)
+	into := to
 	first :: proc "contextless" (at, edge, step: int) -> int { // the last one that does not begin behind the edge
 		return at - (at - edge + step - 1) / step * step if at > edge else at + (edge - at) / step * step
 	}

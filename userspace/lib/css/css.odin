@@ -73,7 +73,7 @@ Words :: enum u8 {
 	Display, Position, Float, Clear, Overflow_X, Overflow_Y, Box_Sizing,
 	Border_Top_Style, Border_Right_Style, Border_Bottom_Style, Border_Left_Style,
 	Flex_Direction, Flex_Wrap, Justify_Content, Align_Items, Align_Self, Align_Content,
-	Table_Layout, Vertical_Align, Background_Repeat,
+	Table_Layout, Vertical_Align, Background_Repeat, Background_Attachment,
 	Visibility, Font_Style, Text_Align, Text_Transform, White_Space, Overflow_Wrap, Word_Break,
 	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side, Justify_Items, Justify_Self, Grid_Flow,
 	Clip, Clip_Path, // hidden if they leave nothing
@@ -93,7 +93,7 @@ Others :: enum u8 {
 	Grid_Columns, Grid_Rows, Grid_Auto_Columns, Grid_Auto_Rows, Grid_Areas, Column_Start, Column_End, Row_Start, Row_End,
 	Background_Size, Mask_Size, Mask_Position, Mask_Repeat, Fill, Stroke, Stroke_Width,
 	Transform, Translate, Rotate, Scale, Transform_Origin,
-	Box_Shadow, Object_Fit, Object_Position, Background_Clip,
+	Box_Shadow, Object_Fit, Object_Position, Background_Origin, Background_Clip,
 	Container_Type, Container_Name, Aspect_Ratio, Counter_Reset, Counter_Increment, Counter_Set,
 }
 
@@ -169,7 +169,7 @@ LINE_NORMAL :: f32(-1) // the height of a line is what the font wants
 Rare :: struct {
 	columns, rows, auto_columns, auto_rows, areas: Span, // of a grid, for tracks_read and areas_read
 	lines: [4]Span, // in a grid, for line_read: first and last column, first and last row
-	ground_size, mask, mask_size, mask_at, mask_repeat: Span, // see ground.odin
+	ground_size, ground_origin, mask, mask_size, mask_at, mask_repeat: Span, // see ground.odin
 	fill, stroke, stroke_width: Span, // of a part of an SVG drawing
 	transform, translate, rotate, scale, origin: Span, // see move.odin
 	shadow, fit, fit_at, ground_clip: Span, // see shine.odin

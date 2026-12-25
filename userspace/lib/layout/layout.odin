@@ -191,6 +191,8 @@ Layout :: struct {
 	out_count: int,
 	page_width, page_height: f32,
 	ground:   u32, // the color of the page
+	ground_style: u32, // whose background that is, with its pictures, or 0
+	ground_at: Rect, // and the padding box that they begin at
 	cut:      bool, // there was no room for all of it
 	// While it runs
 	box_count, item_count, frag_count, float_count, column_count, waiting_count, frame_count, text_used: int,
@@ -250,7 +252,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.page_width, l.page_height = l.width, 0
 	top := top if top != 0 else l.d.html
 	if top == 0 || l.d.nodes[top].user == 0 {
-		l.ground = 0xFF_FFFFFF
+		l.ground, l.ground_style = 0xFF_FFFFFF, 0
 		return
 	}
 	l.boxes[0] = {}
@@ -271,17 +273,23 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 		waiting_lay(l, l.waiting[i])
 	}
 	// https://www.w3.org/TR/css-backgrounds-3/#body-background
-	l.ground = 0xFF_FFFFFF
+	l.ground, l.ground_style = 0xFF_FFFFFF, 0
 	owner := u32(0)
 	for id in ([2]Id{l.d.html, l.d.body}) {
 		if id == 0 || l.d.nodes[id].user == 0 {
 			continue
 		}
-		if color := css.style_of(l.c, id).color[.Background_Color]; color >> 24 != 0 {
-			l.ground = color
+		if s := css.style_of(l.c, id); s.color[.Background_Color] >> 24 != 0 || s.picture.count > 0 {
+			l.ground = s.color[.Background_Color] if s.color[.Background_Color] >> 24 != 0 else l.ground
 			owner = l.d.nodes[id].user
 			break
 		}
+	}
+	if owner != 0 { // https://www.w3.org/TR/css-backgrounds-3/#root-background
+		b, s := &l.boxes[root], style(l, root)
+		left, top := s.length[.Border_Left_Width].px, s.length[.Border_Top_Width].px
+		l.ground_style = owner
+		l.ground_at = {b.x + left, b.y + top, b.w - left - s.length[.Border_Right_Width].px, b.h - top - s.length[.Border_Bottom_Width].px}
 	}
 	page_show(l, root, owner)
 }

@@ -36,9 +36,11 @@ KNOWN := [?]Known {
 	{"all", 0, .All},
 	{"aspect-ratio", Property(P_OTHERS + int(Others.Aspect_Ratio)), .None},
 	{"background", 0, .Background},
+	{"background-attachment", Property(P_WORDS + int(Words.Background_Attachment)), .None},
 	{"background-clip", Property(P_OTHERS + int(Others.Background_Clip)), .None},
 	{"background-color", Property(P_COLORS + int(Colors.Background_Color)), .None},
 	{"background-image", Property(P_OTHERS + int(Others.Background_Image)), .None},
+	{"background-origin", Property(P_OTHERS + int(Others.Background_Origin)), .None},
 	{"background-position", 0, .Background_Position},
 	{"background-repeat", Property(P_WORDS + int(Words.Background_Repeat)), .None},
 	{"background-size", Property(P_OTHERS + int(Others.Background_Size)), .None},
@@ -291,6 +293,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 		case .Baseline, .Sub, .Super, .Top, .Text_Top, .Middle, .Bottom, .Text_Bottom: return true
 		}
 	case .Background_Repeat: return w == .Repeat || w == .Repeat_X || w == .Repeat_Y || w == .No_Repeat || w == .Space || w == .Round
+	case .Background_Attachment: return w == .Scroll || w == .Fixed || w == .Local
 	case .Clip, .Clip_Path: return false // clip_read
 	case .Visibility: return w == .Visible || w == .Hidden || w == .Collapse
 	case .Font_Style: return w == .Normal || w == .Italic || w == .Oblique

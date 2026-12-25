@@ -1,7 +1,7 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 7123
-fail 3004
+pass 7187
+fail 2940
 blank 28
 crash 0
 hang 0
@@ -15,29 +15,10 @@ fail abspos-containing-block-initial-004d.xht
 fail abspos-containing-block-initial-009b.xht
 
 css/CSS2/backgrounds/
-fail background-043.xht
-fail background-048.xht
-fail background-055.xht
-fail background-060.xht
-fail background-078.xht
-fail background-081.xht
 fail background-applies-to-005.xht
 fail background-applies-to-006.xht
-fail background-attachment-applies-to-001.xht
-fail background-attachment-applies-to-002.xht
-fail background-attachment-applies-to-003.xht
-fail background-attachment-applies-to-004.xht
 fail background-attachment-applies-to-005.xht
 fail background-attachment-applies-to-006.xht
-fail background-attachment-applies-to-007.xht
-fail background-attachment-applies-to-009.xht
-fail background-attachment-applies-to-012.xht
-fail background-attachment-applies-to-013.xht
-fail background-attachment-applies-to-014.xht
-fail background-attachment-applies-to-015.xht
-fail background-bg-pos-204.xht
-fail background-bg-pos-206.xht
-fail background-bg-pos-208.xht
 fail background-color-applies-to-005.xht
 fail background-color-applies-to-006.xht
 fail background-image-005.xht
@@ -49,32 +30,14 @@ fail background-intrinsic-003.xht
 fail background-intrinsic-004.xht
 fail background-intrinsic-005.xht
 fail background-intrinsic-006.xht
-fail background-intrinsic-007.xht
-fail background-intrinsic-008.xht
-fail background-intrinsic-009.xht
-fail background-intrinsic-010.xht
 fail background-position-001.xht
 fail background-position-002.xht
 fail background-position-applies-to-005.xht
 fail background-position-applies-to-005a.xht
 fail background-position-applies-to-006.xht
 fail background-position-applies-to-006a.xht
-fail background-position-applies-to-009.xht
-fail background-position-applies-to-012.xht
-fail background-position-applies-to-013.xht
-fail background-position-applies-to-014.xht
-fail background-position-applies-to-015.xht
 fail background-repeat-applies-to-005.xht
 fail background-repeat-applies-to-006.xht
-fail background-root-002.xht
-fail background-root-007.xht
-fail background-root-008.xht
-fail background-root-009.xht
-fail background-root-010.xht
-fail background-root-015.xht
-fail background-root-016.xht
-fail background-root-018.xht
-fail background-root-024.xht
 
 css/CSS2/
 fail bidi-005.xht
@@ -262,7 +225,6 @@ fail block-in-inline-zero-height-margin-collapse.html
 fail box-generation-002.xht
 fail containing-block-020.xht
 fail containing-block-022.xht
-fail containing-block-023.xht
 fail containing-block-029.xht
 fail display-012.xht
 fail display-013.xht
@@ -294,12 +256,8 @@ fail specificity-008.xht
 
 css/CSS2/css1/
 fail c25-pseudo-elmnt-000.xht
-fail c412-blockw-000.xht
 fail c414-flt-fit-000.xht
-fail c44-ln-box-000.xht
-fail c44-ln-box-001.xht
 fail c44-ln-box-002.xht
-fail c44-ln-box-003.xht
 fail c526-font-sz-002.xht
 fail c541-word-sp-000.xht
 fail c541-word-sp-001.xht
@@ -309,10 +267,7 @@ fail c544-valgn-001.xht
 fail c545-txttrans-000.xht
 fail c547-indent-000.xht
 fail c548-ln-ht-000.xht
-fail c548-ln-ht-001.xht
 fail c548-ln-ht-002.xht
-fail c548-ln-ht-003.xht
-fail c548-ln-ht-004.xht
 fail c5502-imrgn-r-002.xht
 fail c5502-imrgn-r-003.xht
 fail c5502-imrgn-r-005.xht
@@ -327,15 +282,11 @@ fail c5507-ipadn-r-004.xht
 fail c5509-ipadn-l-003.xht
 fail c5509-ipadn-l-004.xht
 fail c5510-ipadn-000.xht
-fail c5525-fltinln-000.xht
 fail c5525-fltmrgn-000.xht
 fail c5525-fltmult-000.xht
-fail c5526-fltclr-000.xht
 fail c561-list-displ-000.xht
-fail c562-white-sp-000.xht
 fail c61-ex-len-000.xht
 fail c61-rel-len-000.xht
-fail c62-percent-000.xht
 fail c71-fwd-parsing-003.xht
 
 css/CSS2/css21-errata/
@@ -545,8 +496,6 @@ fail margin-bottom-applies-to-013.xht
 fail margin-bottom-applies-to-014.xht
 fail margin-bottom-applies-to-015.xht
 fail margin-collapse-004.xht
-fail margin-collapse-008.xht
-fail margin-collapse-012.xht
 fail margin-collapse-016.xht
 fail margin-collapse-019.xht
 fail margin-collapse-020.xht
@@ -568,10 +517,6 @@ fail margin-right-100.xht
 fail margin-right-101.xht
 fail margin-right-102.xht
 fail margin-right-applies-to-015.xht
-fail margin-shorthand-001.xht
-fail margin-shorthand-002.xht
-fail margin-shorthand-003.xht
-fail margin-shorthand-004.xht
 fail margin-top-091.xht
 fail margin-top-092.xht
 fail padding-bottom-080.xht
@@ -587,10 +532,6 @@ fail padding-right-073.xht
 fail padding-right-080.xht
 fail padding-right-083.xht
 fail padding-right-084.xht
-fail padding-shorthand-001.xht
-fail padding-shorthand-002.xht
-fail padding-shorthand-003.xht
-fail padding-shorthand-004.xht
 fail padding-top-080.xht
 fail padding-top-083.xht
 fail padding-top-084.xht
@@ -1366,12 +1307,10 @@ fail table-backgrounds-bc-column-001.xht
 fail table-backgrounds-bc-row-001.xht
 fail table-backgrounds-bc-rowgroup-001.xht
 fail table-backgrounds-bc-table-001.xht
-fail table-backgrounds-bs-cell-001.xht
 fail table-backgrounds-bs-colgroup-001.xht
 fail table-backgrounds-bs-column-001.xht
 fail table-backgrounds-bs-row-001.xht
 fail table-backgrounds-bs-rowgroup-001.xht
-fail table-backgrounds-bs-table-001.xht
 fail table-visual-layout-018.xht
 
 css/CSS2/text/
@@ -1649,7 +1588,6 @@ fail flex-aspect-ratio-img-column-012.html
 fail flex-aspect-ratio-img-row-006.html
 fail flex-aspect-ratio-img-row-007.html
 fail flex-aspect-ratio-img-row-017.html
-fail flex-aspect-ratio-intrinsic-padding-001.html
 fail flex-base-size-ignores-max-width.html
 fail flex-basis-010.html
 fail flex-basis-fit-content-function-001.html
@@ -1958,9 +1896,7 @@ fail table-flex-item-min-width-001.html
 fail whitespace-in-flexitem-001.html
 
 css/css-grid/abspos/
-fail descendant-static-position-001.html
 fail descendant-static-position-002.html
-fail descendant-static-position-003.html
 fail descendant-static-position-004.html
 fail grid-abspos-staticpos-align-self-img-001.html
 fail grid-abspos-staticpos-align-self-img-002.html

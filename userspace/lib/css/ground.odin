@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package css
 
+import "lib:html"
+
 // Pictures behind a box, and those through which it is seen: where they are and how large.
 // https://www.w3.org/TR/css-backgrounds-3/#backgrounds https://www.w3.org/TR/css-masking-1/#positioned-masks
 // The values stay texts until something is drawn. Of masks only the first counts.
@@ -8,7 +10,7 @@ package css
 // One of several, of `background` or `mask`
 @(private)
 Ground_Layer :: struct {
-	url, gradient, at, size, repeat: Span,
+	url, gradient, at, size, repeat, origin, clip: Span,
 }
 
 @(private)
@@ -37,6 +39,9 @@ ground_layer :: proc "contextless" (c: ^Sheets, from, to: int) -> (layer: Ground
 			case .Repeat, .Repeat_X, .Repeat_Y, .No_Repeat, .Space, .Round: layer.repeat = t.text
 			case .Contain, .Cover, .Auto: layer.size = t.text if layer.size.count == 0 else span(int(layer.size.at), r.at)
 			case .Left, .Right, .Top, .Bottom, .Center: widen(&layer.at, int(t.at), r.at)
+			case .Border_Box, .Padding_Box, .Content_Box: // one is for both
+				layer.origin = t.text if layer.origin.count == 0 else layer.origin
+				layer.clip = t.text
 			}
 		case .Number, .Percent, .Dimension: widen(&layer.size if sized else &layer.at, int(t.at), r.at)
 		case .Function:
@@ -71,7 +76,22 @@ ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short,
 	p := Others(int(property) - P_OTHERS)
 	end := to
 	#partial switch p {
-	case .Box_Shadow, .Object_Fit, .Object_Position, .Background_Clip:
+	case .Background_Origin, .Background_Clip: // of the first picture. https://www.w3.org/TR/css-backgrounds-3/#the-background-clip
+		r := Reader{c, from, to}
+		for t := next_solid(&r); t.kind != .End; t = next_solid(&r) {
+			if t.kind == .Comma {
+				continue
+			}
+			name := text_of(c, t.text)
+			if word := word_find(name); t.kind != .Ident || word != .Border_Box && word != .Padding_Box && word != .Content_Box && (p == .Background_Origin || !html.same(name, "text")) {
+				return false
+			}
+			end = r.at if end == to else end
+		}
+		r = {c, from, end}
+		text(c, p, next_solid(&r).text)
+		return true
+	case .Box_Shadow, .Object_Fit, .Object_Position:
 		pieces: [PIECES_MOST]Piece
 		sizes := Sizes{16, 16, 18, {}}
 		count, ok := pieces_read(c, from, to, &sizes, &pieces)
@@ -108,6 +128,16 @@ ground_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short,
 @(private)
 sizes_of :: proc "contextless" (c: ^Sheets, s: ^Style) -> Sizes {
 	return {s.size, c.root_size, line_of(s), s.near}
+}
+
+// The boxes that the pictures behind an element begin at, and that they and its color end at: Border_Box, Padding_Box or
+// Content_Box. https://www.w3.org/TR/css-backgrounds-3/#the-background-origin
+ground_boxes :: proc "contextless" (c: ^Sheets, s: ^Style) -> (origin, clip: Word) {
+	if s.rare == 0 {
+		return .Padding_Box, .Border_Box
+	}
+	r := rare_of(c, s)
+	return word_find(text_of(c, r.ground_origin)) if r.ground_origin.count > 0 else .Padding_Box, word_find(text_of(c, r.ground_clip)) if r.ground_clip.count > 0 else .Border_Box
 }
 
 // How large a picture is behind a box of the size `room`. `own` is its own size, or 0 if it has none.
