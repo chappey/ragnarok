@@ -24,7 +24,7 @@ NUDGES_MOST :: 3 // our choice: badges that one can move away by, each way
 
 @(private = "file")
 Hint :: struct {
-	node:   html.Id,
+	node:   html.Ref,
 	seen:   draw.Rect, // the first part of it that is in sight, in the window. Empty: there is none any more
 	badge:  draw.Rect,
 	label:  [LABEL_MOST]u8,
@@ -165,7 +165,7 @@ hints_scan :: proc "contextless" (adds: bool) {
 			continue
 		}
 		for i := g_item_count - 1; i >= 0; i -= 1 {
-			if h := &g_items[i]; h.node == last_id {
+			if h := &g_items[i]; h.node == html.ref_of(&g_page.d, last_id) {
 				if draw.is_empty(h.seen) || o.node == last_id && o.kind == .Control { // not at the words beside it
 					h.seen = r
 				}
@@ -181,7 +181,7 @@ hints_scan :: proc "contextless" (adds: bool) {
 				continue
 			}
 		}
-		g_items[g_item_count] = {node = last_id, seen = r}
+		g_items[g_item_count] = {node = html.ref_of(&g_page.d, last_id), seen = r}
 		g_item_count += 1
 	}
 }
@@ -257,7 +257,9 @@ hints_key :: proc "contextless" (key: keys.Key, repeats: bool) -> bool {
 			if is_typed(&h) {
 				if h.length == g_hints.typed_count {
 					hints_end()
-					node_press(h.node, g_hints.new_tab)
+					if node := html.find(&g_page.d, h.node); node != 0 {
+						node_press(node, g_hints.new_tab)
+					}
 				} else {
 					badges_place()
 				}

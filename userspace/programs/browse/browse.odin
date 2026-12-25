@@ -264,10 +264,10 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 				suggest_go(suggest_at(at), new_tab = true)
 			}
 			g_view_due = true
-		} else if event.code == 1 && !(g_choosing != 0 && event.down && draw.contains(g_options_area, at)) {
+		} else if event.code == 1 && !(choosing() != 0 && event.down && draw.contains(g_options_area, at)) {
 			if event.down {
 				g_press = {}
-				g_choosing = 0
+				choosing_end()
 				if in_page && !is_start() {
 					press_begin(at)
 				} else if in_page {
@@ -277,7 +277,8 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 				press_end(at)
 			}
 		} else if event.code == 2 && event.down && in_page && !is_start() && entry() != nil {
-			g_choosing, g_view_due = 0, true
+			choosing_end()
+			g_view_due = true
 			page_popup_open(at)
 		} else if event.code == 3 && event.down && in_page { // the wheel. HID Usage Tables, 9
 			if link := link_at(at); link != 0 {
@@ -310,7 +311,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) {
 		if covers(g_ui.pointer) && !drawer_covers(g_ui.pointer) {
 			return
 		}
-		if g_choosing == 0 && draw.contains(g_view, g_ui.pointer) && !covers(g_ui.pointer) {
+		if choosing() == 0 && draw.contains(g_view, g_ui.pointer) && !covers(g_ui.pointer) {
 			if app.control_held() {
 				zoom_set(g_zoom + 10 * int(event.y))
 			} else if app.shift_held() {
@@ -346,7 +347,7 @@ paste :: proc "contextless" (text: string) {
 	case g_keys == .Find:
 		typing_add(&g_find, text, false)
 		find_all()
-	case g_page.focus != 0 && has_text(g_page.focus):
+	case page.focused(g_page) != 0 && has_text(page.focused(g_page)):
 		control_paste(text)
 	}
 	g_view_due = true
@@ -359,13 +360,13 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 	}
 	whole := key_with_shift(key) // and `key` is for what is typed
 	if everywhere_key(whole, repeats) {
-		g_choosing = 0
+		choosing_end()
 		hints_end()
 		return
 	}
-	if g_choosing != 0 {
+	if choosing() != 0 {
 		switch key {
-		case keys.ESCAPE:     g_choosing = 0
+		case keys.ESCAPE:     choosing_end()
 		case keys.ENTER, ' ': option_take()
 		case:                 ui.list_key(&g_options, key)
 		}
@@ -414,20 +415,20 @@ key_take :: proc "contextless" (key: keys.Key, repeats: bool) {
 		return
 	case .Page:
 	}
-	if g_page.focus != 0 {
+	if page.focused(g_page) != 0 {
 		switch whole {
 		case keys.ESCAPE:            focus_set(0)
 		case keys.TAB:               focus_next(false)
 		case keys.SHIFT | keys.TAB:  focus_next(true)
 		case keys.CONTROL | 'c':
-			if has_text(g_page.focus) && !g_has_selection && html.control_of(&g_page.d, g_page.focus) != .Password {
+			if has_text(page.focused(g_page)) && !g_has_selection && html.control_of(&g_page.d, page.focused(g_page)) != .Password {
 				control_copy(cuts = false)
 			} else {
 				selection_copy()
 			}
 		case keys.CONTROL | 'x':      control_copy(cuts = true)
 		case:
-			if control_key(key) || has_text(g_page.focus) {
+			if control_key(key) || has_text(page.focused(g_page)) {
 				return
 			}
 			page_key(whole)
@@ -518,7 +519,7 @@ on_page :: proc "contextless" (at: [2]int) -> (x, y: f32) {
 
 // What is drawn there in the page, or 0.
 node_at :: proc "contextless" (at: [2]int) -> html.Id {
-	if !draw.contains(g_view, at) || covers(at) || g_choosing != 0 && draw.contains(g_options_area, at) {
+	if !draw.contains(g_view, at) || covers(at) || choosing() != 0 && draw.contains(g_options_area, at) {
 		return 0
 	}
 	x, y := on_page(at)
@@ -601,9 +602,9 @@ press_end :: proc "contextless" (at: [2]int) {
 		return
 	}
 	if node := node_acts(node_at(at)); node != 0 {
-		had := g_page.focus
+		had := page.focused(g_page)
 		node_press(node, new_tab = app.control_held(), front = app.shift_held())
-		if g_page.focus == node && has_text(node) {
+		if page.focused(g_page) == node && has_text(node) {
 			x, y := on_page(at)
 			field_click(node, x, y, scrolled = had == node)
 		}

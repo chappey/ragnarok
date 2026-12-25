@@ -16,14 +16,14 @@ FRAME_US  :: u64(16_000) // our choice
 
 g_glide: struct {
 	is_on:    bool,
-	box:      html.Id, // what moves, or 0 for the page
+	box:      html.Ref, // what moves, or none for the page
 	at, goal: [2]f32,
 	last_us:  u64, // 0: not a step yet
 }
 
 // Where the page will be.
 glide_goal :: proc "contextless" () -> [2]int {
-	return {int(g_glide.goal.x), int(g_glide.goal.y)} if g_glide.is_on && g_glide.box == 0 else g_scroll
+	return {int(g_glide.goal.x), int(g_glide.goal.y)} if g_glide.is_on && g_glide.box == {} else g_scroll
 }
 
 glide_by :: proc "contextless" (by: [2]int) {
@@ -32,7 +32,7 @@ glide_by :: proc "contextless" (by: [2]int) {
 	if to == g_scroll && !g_glide.is_on {
 		return
 	}
-	if g_glide.box != 0 || !g_glide.is_on {
+	if g_glide.box != {} || !g_glide.is_on {
 		glide_finish()
 		g_glide = {at = {f32(g_scroll.x), f32(g_scroll.y)}}
 	}
@@ -43,7 +43,7 @@ glide_by :: proc "contextless" (by: [2]int) {
 // Moves the box with that frame, or with 0 the innermost one at the pointer that still can. False if none does.
 glide_box :: proc "contextless" (frame: u16, at: [2]f32, by: [2]f32) -> bool {
 	was := g_glide
-	if was.is_on && was.box == 0 {
+	if was.is_on && was.box == {} {
 		return false // the page moves already, and goes on also when a box comes by below the pointer
 	}
 	glide_finish() // what comes adds to where it was going to
@@ -136,7 +136,7 @@ glide_step :: proc "contextless" (now: u64) {
 glide_put :: proc "contextless" () {
 	g := &g_glide
 	g_view_due = true
-	if g.box == 0 {
+	if g.box == {} {
 		g_scroll = page_clamp({int(g.at.x + 0.5), int(g.at.y + 0.5)})
 		return
 	}
@@ -166,7 +166,7 @@ glide_stop :: proc "contextless" () {
 
 // The page around it has changed, and the same text is that much further down.
 glide_shift :: proc "contextless" (down: int) {
-	if g_glide.is_on && g_glide.box == 0 {
+	if g_glide.is_on && g_glide.box == {} {
 		g_glide.at.y += f32(down)
 		goal := page_clamp({int(g_glide.goal.x), int(g_glide.goal.y) + down})
 		g_glide.goal = {f32(goal.x), f32(goal.y)}

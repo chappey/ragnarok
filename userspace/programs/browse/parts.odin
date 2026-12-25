@@ -31,7 +31,7 @@ Sheet :: struct {
 	depth:  int,
 	hash:   u64, // of its address
 	key:    Key, // what came from there. None: it is in the page
-	node:   html.Id,
+	node:   html.Ref,
 }
 
 g_sheets: [SHEETS_MOST]Sheet // in the order in which they count
@@ -60,7 +60,7 @@ sheets_find :: proc "contextless" () {
 			continue
 		}
 		g_sheet_id += 1
-		s := Sheet{id = g_sheet_id, node = id}
+		s := Sheet{id = g_sheet_id, node = html.ref_of(d, id)}
 		if n.tag == .Link {
 			rel, _ := html.attr(d, id, "rel")
 			href, there := html.attr(d, id, "href")
@@ -104,13 +104,17 @@ sheets_give :: proc "contextless" () {
 		}
 		for i in 0 ..< g_sheet_count {
 			s := &g_sheets[i]
-			media, limited := html.attr(d, s.node, "media")
+			node := html.find(d, s.node)
+			if node == 0 {
+				continue
+			}
+			media, limited := html.attr(d, node, "media")
 			if s.parent == 0 && limited && media != "" && !css.media_matches(c, media) {
 				continue
 			}
 			known := c.import_count
 			if s.hash == 0 {
-				for text := d.nodes[s.node].first; text != 0; text = d.nodes[text].next {
+				for text := d.nodes[node].first; text != 0; text = d.nodes[text].next {
 					css.sheet_add(c, html.text_of(d, d.nodes[text].text), i + 1)
 				}
 			} else if text, charset, ok := sheet_text(s); ok {
@@ -382,7 +386,7 @@ picture_of :: proc "contextless" (_: rawptr, ask: page.Picture_Ask) -> (p: page.
 
 picture_find :: proc "contextless" (node: html.Id, address: string, sheet: int, asks: bool) -> (k: Key, density: f32, ok: bool) {
 	density = 1
-	name := u64(node)
+	name := u64(g_page.d.nodes[node].serial) << 32 | u64(node)
 	if node == 0 {
 		name = address_hash(address, u64(sheet) * 0x9E37_79B9_7F4A_7C15 + 1) | 1 << 63
 	}

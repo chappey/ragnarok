@@ -11,7 +11,8 @@ stays as it is, and can be put back, until `tree_free`. Its place is not used ag
 it: what was painted, or what has the pointer. `places_reuse` says that they do not any more.
 */
 
-// A node for whoever keeps it while the tree may change: `find` says whether it is still the same.
+// A node for whoever keeps it while the tree may change: `find` says whether it is still the same. Those that came with
+// a page have the serial 0, so one of them can be found again when the same page is read once more, and no other.
 Ref :: struct {
 	id:     Id,
 	serial: u16,
@@ -66,7 +67,7 @@ place_take :: proc "contextless" (d: ^Document) -> Id {
 		return 0
 	}
 	id := Id(d.node_count)
-	d.nodes[id] = {kind = .Free}
+	d.nodes[id] = {kind = .Free, serial = d.serial}
 	d.node_count += 1
 	return id
 }

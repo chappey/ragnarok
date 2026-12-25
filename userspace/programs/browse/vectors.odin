@@ -31,7 +31,7 @@ Vector :: struct {
 
 @(private = "file")
 Inline :: struct {
-	node:  html.Id,
+	node:  html.Ref,
 	color: u32,
 	size:  [2]int,
 	name:  u64,
@@ -115,7 +115,7 @@ inline_picture :: proc "contextless" (ask: page.Picture_Ask) -> (s: draw.Surface
 		return
 	}
 	known := &g_inlines[int(ask.node) % INLINES_MOST]
-	if known.node == ask.node && known.size == ask.size && known.color == ask.color {
+	if known.node == html.ref_of(&g_page.d, ask.node) && known.size == ask.size && known.color == ask.color {
 		if s, ok = vector_find(known.name, ask.size, ask.color); ok {
 			return
 		}
@@ -130,7 +130,7 @@ inline_picture :: proc "contextless" (ask: page.Picture_Ask) -> (s: draw.Surface
 	}
 	text := page.svg_text(g_page, ask.node, ask.size, rest[:min(TEXT_MOST, len(rest))]) or_return
 	name := address_hash(text)
-	known^ = {ask.node, ask.color, ask.size, name}
+	known^ = {html.ref_of(&g_page.d, ask.node), ask.color, ask.size, name}
 	if s, ok = vector_find(name, ask.size, ask.color); ok {
 		return
 	}

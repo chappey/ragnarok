@@ -67,6 +67,7 @@ Document :: struct {
 	quirks:     bool, // https://dom.spec.whatwg.org/#concept-document-quirks
 	cut:        bool, // there was no room for all of it
 	html, head, body: Id,
+	serial:     u16, // of a node in a place that was not used before
 	free, dead: Id, // of the lists of what can be used again, now and later
 	packed_used, packed_attrs: int, // how much there was after the last `compact`
 }

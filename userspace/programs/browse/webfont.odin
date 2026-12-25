@@ -79,7 +79,7 @@ fonts_find :: proc "contextless" () {
 	for i in 0 ..< g_sheet_count {
 		s := &g_sheets[i]
 		if s.hash == 0 {
-			for text := d.nodes[s.node].first; text != 0; text = d.nodes[text].next {
+			for text := d.nodes[html.find(d, s.node)].first; text != 0; text = d.nodes[text].next {
 				sheet_scan(html.text_of(d, d.nodes[text].text), i + 1)
 			}
 		} else if text, _, ok := sheet_text(s); ok {

@@ -42,7 +42,6 @@ Page :: struct {
 	values:   html.Value, // what the controls hold
 	user_ptr: rawptr,
 	using pointed: Pointed,
-	focus:    Id, // the control that has the keyboard
 	caret:    int, // where one types in what it holds
 	marks:    [MARKS_MOST]Mark, // what is selected or found
 	mark_count: int,
@@ -113,6 +112,9 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files) -> bool {
 		}
 	}
 	p.d.nodes, p.d.attrs, p.d.bytes = p.nodes[:], p.attrs[:], p.text[:]
+	if html.compact_bytes(&p.d) > size_of(p.group) {
+		return false
+	}
 	c := &p.c
 	c.bytes, c.selectors, c.parts, c.decls = p.sheets[:], p.selectors[:], p.parts[:], p.decls[:]
 	c.is_state, c.user_ptr = is_state, p
@@ -126,7 +128,7 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files) -> bool {
 }
 
 load :: proc "contextless" (p: ^Page, data: []u8, charset := html.Charset.Unknown) {
-	p.focus, p.mark_count, p.pointed = 0, 0, {}
+	p.mark_count, p.pointed = 0, {}
 	p.l.out_count = 0
 	p.scrolls = {}
 	html.parse(&p.parser, &p.d, data, charset)
@@ -149,9 +151,16 @@ style :: proc "contextless" (p: ^Page) {
 	css.styles_make(&p.c)
 }
 
-// Only the places anew, for pictures that have come
+// Only the places anew, for pictures that have come. What was drawn and named nodes is gone then, so this is where those
+// that were freed make room: whoever else keeps one has an html.Ref.
 lay_again :: proc "contextless" (p: ^Page, top := Id(0)) {
+	if html.is_loose(&p.d) { // nothing is painted now, so there is room for its tables
+		html.compact(&p.d, ([^]u8)(&p.group)[:size_of(p.group)], nil if p.parser.over else &p.parser)
+	}
 	layout.page_lay(&p.l, top)
+	if p.parser.over { // or it can still name some
+		html.places_reuse(&p.d)
+	}
 	p.mark_count = 0
 	look(p, p.view)
 }

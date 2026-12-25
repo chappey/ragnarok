@@ -28,7 +28,8 @@ g_fresh: bool // it was not laid out yet
 g_view_due: bool
 g_zoom := 100
 g_scroll: [2]int
-g_top: html.Id // all that is shown, for reading, or 0
+@(private = "file")
+g_top: html.Ref // all that is shown, for reading, or none
 
 page_due :: proc "contextless" (what: Due) {
 	g_due = max(g_due, what)
@@ -156,7 +157,7 @@ states_show :: proc "contextless" () {
 		return // that does it as well
 	}
 	kept := anchor_take()
-	if page.restyle(g_page, g_top) {
+	if page.restyle(g_page, html.find(&g_page.d, g_top)) {
 		selection_clear()
 		if g_find.count > 0 {
 			find_all()
@@ -180,18 +181,21 @@ page_step :: proc "contextless" (now: u64) -> bool {
 		return false
 	}
 	kept := anchor_take() if !g_fresh else Anchor{}
+	if had := page.focused(g_page); had != 0 && !page.is_there(g_page, had) {
+		focus_set(0) // https://html.spec.whatwg.org/multipage/interaction.html#focused-area-of-the-document
+	}
 	if g_due == .Looks {
 		sheets_give()
 		cost_note(.Sheets, now)
 		inlines_forget()
 		sources_forget()
-		g_top = reader_top() if tab().reader else 0
+		g_top = html.ref_of(&g_page.d, reader_top()) if tab().reader else {}
 		from := ipc.now_us()
 		page.style(g_page)
 		cost_note(.Styles, from)
 	}
 	laying := ipc.now_us()
-	page.lay_again(g_page, g_top)
+	page.lay_again(g_page, html.find(&g_page.d, g_top))
 	cost_note(.Places, laying)
 	end := ipc.now_us()
 	g_due, g_due_us = .None, end + max(RELAY_US, 4 * (end - now))
@@ -359,7 +363,7 @@ reveal :: proc "contextless" (o: ^layout.Out) {
 }
 
 focus_reveal :: proc "contextless" () {
-	if o := out_of(g_page.focus); o != nil {
+	if o := out_of(page.focused(g_page)); o != nil {
 		reveal(o)
 	}
 	g_view_due = true

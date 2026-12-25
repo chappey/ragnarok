@@ -610,7 +610,7 @@ control_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s
 	ink := color & 0xFFFFFF
 	line := int(f.ascent + f.descent)
 	baseline := r.y + (r.h - line) / 2 + int(f.ascent)
-	focused := p.focus == node && node != 0
+	focused := focused(p) == node && node != 0
 	inside := draw.clipped(to, r)
 	#partial switch kind {
 	case .Checkbox, .Radio:

@@ -7,8 +7,19 @@ import "lib:html"
 // What the pointer and the keyboard change about the looks. https://www.w3.org/TR/selectors-4/#useraction-pseudos
 
 Pointed :: struct {
-	hovered, pressed: Id, // the innermost element, or 0
+	hovered, pressed: html.Ref, // the innermost element, or none
+	focus:   html.Ref, // the control that has the keyboard
 	by_keys: bool, // the control with the keyboard got it so, and wants to show that
+}
+
+// The control that has the keyboard, or 0
+focused :: proc "contextless" (p: ^Page) -> Id {
+	return html.find(&p.d, p.focus)
+}
+
+// Whether a node is in the page, and not only taken out of it.
+is_there :: proc "contextless" (p: ^Page, id: Id) -> bool {
+	return is_in(p, id, html.ROOT)
 }
 
 @(private)
@@ -25,13 +36,13 @@ is_in :: proc "contextless" (p: ^Page, inner, outer: Id) -> bool {
 is_state :: proc "contextless" (user_ptr: rawptr, id: Id, state: css.State) -> bool {
 	p := (^Page)(user_ptr)
 	switch state {
-	case .Hover:        return is_in(p, p.hovered, id)
-	case .Active:       return is_in(p, p.pressed, id)
-	case .Focus_Within: return is_in(p, p.focus, id)
-	case .Focus:        return p.focus == id
+	case .Hover:        return is_in(p, html.find(&p.d, p.hovered), id)
+	case .Active:       return is_in(p, html.find(&p.d, p.pressed), id)
+	case .Focus_Within: return is_in(p, focused(p), id)
+	case .Focus:        return focused(p) == id
 	case .Focus_Visible: // https://www.w3.org/TR/selectors-4/#the-focus-visible-pseudo
 		kind := html.control_of(&p.d, id)
-		return p.focus == id && (p.by_keys || kind == .Text || kind == .Password || kind == .Area)
+		return focused(p) == id && (p.by_keys || kind == .Text || kind == .Password || kind == .Area)
 	case .Checked:
 		kind := html.control_of(&p.d, id)
 		if p.values != nil && (kind == .Checkbox || kind == .Radio) {
@@ -58,8 +69,8 @@ CHAIN_MOST :: 2 * html.DEPTH_MOST
 // Takes note of what is under the pointer. True if a sheet has something to say about the change: then call `restyle`.
 point :: proc "contextless" (p: ^Page, to: Id, state: css.State) -> bool {
 	at := &p.hovered if state == .Hover else &p.pressed if state == .Active else &p.focus
-	from := at^
-	at^ = to
+	from := html.find(&p.d, at^)
+	at^ = html.ref_of(&p.d, to)
 	if from == to {
 		return false
 	}

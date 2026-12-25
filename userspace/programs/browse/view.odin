@@ -83,7 +83,7 @@ view_draw :: proc "contextless" () {
 		length := max(area.h * area.h / (area.h + most), 24)
 		draw.rounded_rect(c.surface, {area.x + area.w - 7, area.y + (area.h - length) * g_scroll.y / most, 5, length}, 2, 0x9A9A9A)
 	}
-	if g_choosing != 0 {
+	if choosing() != 0 {
 		options_draw(c)
 	}
 	hints_draw(c)
@@ -219,9 +219,9 @@ typing_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, t: ^Typing) {
 
 @(private = "file")
 options_draw :: proc "contextless" (c: ^ui.Context) {
-	o := out_of(g_choosing)
+	o := out_of(choosing())
 	if o == nil {
-		g_choosing = 0
+		choosing_end()
 		return
 	}
 	columns := 8

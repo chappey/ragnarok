@@ -1,6 +1,7 @@
 package page
 
 import "lib:css"
+import "lib:html"
 import "lib:layout"
 
 /*
@@ -15,7 +16,7 @@ https://www.w3.org/TR/css-transforms-1/#transform-rendering
 SCROLLS_MOST :: 64 // our choice: boxes that were scrolled and keep their place
 
 Scroll :: struct {
-	node: Id,
+	node: html.Ref,
 	at:   [2]f32,
 }
 
@@ -107,17 +108,18 @@ scroll_of :: proc "contextless" (p: ^Page, node: Id, make: bool) -> ^Scroll {
 	if node == 0 {
 		return nil
 	}
+	whose := html.ref_of(&p.d, node)
 	free: ^Scroll
 	for &one in p.scrolls {
-		if one.node == node {
+		if one.node == whose {
 			return &one
 		}
-		if free == nil && (one.node == 0 || one.at == {}) {
+		if free == nil && (one.at == {} || html.find(&p.d, one.node) == 0) {
 			free = &one
 		}
 	}
 	if make && free != nil {
-		free^ = {node = node}
+		free^ = {node = whose}
 		return free
 	}
 	return nil

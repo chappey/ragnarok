@@ -57,13 +57,14 @@ parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, charset := Ch
 	d.nodes[0], d.nodes[ROOT] = {}, {}
 	d.quirks, d.cut = false, false
 	d.html, d.head, d.body = 0, 0, 0
-	d.free, d.dead = 0, 0
+	d.free, d.dead, d.serial = 0, 0, 0
 	p^ = {}
 	p.d = d
 	names_index(p)
 	input_take(d, data, charset)
 	p.end = d.used
 	parse_all(p)
+	d.serial = 1
 	d.packed_used, d.packed_attrs = d.used, d.attr_count
 }
 

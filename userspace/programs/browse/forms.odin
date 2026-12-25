@@ -30,9 +30,9 @@ Typing :: struct {
 @(private = "file")
 Change :: struct {
 	entry:     u32, // the serial of the page
-	node:      html.Id, // 0: it is free
+	node:      html.Ref, // {}: it is free. The page can be read again since, and then has the same
 	on:        bool, // of a checkbox or radio button
-	choice:    html.Id, // of a <select>
+	choice:    html.Ref, // of a <select>
 	at, count: int, // the text, in g_kept
 }
 
@@ -45,7 +45,17 @@ g_kept: [^]u8
 @(private = "file")
 g_kept_count: int
 g_typed: Typing // of the control with the keyboard
-g_choosing: html.Id // the <select> whose list is open
+@(private = "file")
+g_choosing: html.Ref // the <select> whose list is open
+
+// The <select> or the control for files whose list is open, or 0
+choosing :: proc "contextless" () -> html.Id {
+	return html.find(&g_page.d, g_choosing)
+}
+
+choosing_end :: proc "contextless" () {
+	g_choosing = {}
+}
 
 forms_open :: proc "contextless" () {
 	g_kept = ipc.memory_new(KEPT_BYTES)
@@ -194,8 +204,9 @@ change_of :: proc "contextless" (node: html.Id) -> ^Change {
 	if e == nil {
 		return nil
 	}
+	whose := html.ref_of(&g_page.d, node)
 	for &c in g_changes {
-		if c.node == node && c.entry == e.serial {
+		if c.node == whose && c.entry == e.serial {
 			return &c
 		}
 	}
@@ -210,7 +221,7 @@ change_make :: proc "contextless" (node: html.Id) -> ^Change {
 	c := &g_changes[g_change_next % CHANGES_MOST] // the oldest one goes
 	g_change_next += 1
 	e := entry()
-	c^ = {entry = e.serial if e != nil else 0, node = node}
+	c^ = {entry = e.serial if e != nil else 0, node = html.ref_of(&g_page.d, node)}
 	return c
 }
 
@@ -269,7 +280,7 @@ control_sends :: proc "contextless" (_: rawptr, node: html.Id) -> (value: string
 	c := change_of(node)
 	#partial switch kind {
 	case .Text, .Password, .Area:
-		if node == g_page.focus {
+		if node == page.focused(g_page) {
 			return typing_text(&g_typed), true
 		}
 		if c != nil {
@@ -334,7 +345,9 @@ label_of :: proc "contextless" (option: html.Id) -> string {
 @(private = "file")
 choice_of :: proc "contextless" (node: html.Id) -> (option: html.Id) {
 	if c := change_of(node); c != nil {
-		return c.choice
+		if option = html.find(&g_page.d, c.choice); option != 0 {
+			return
+		}
 	}
 	d := &g_page.d
 	first := html.Id(0)
@@ -374,7 +387,7 @@ options_open :: proc "contextless" (node: html.Id) {
 		files_open(node)
 		return
 	}
-	g_choosing = node
+	g_choosing = html.ref_of(&g_page.d, node)
 	for option_at(node, g_options.count) != 0 {
 		if option_at(node, g_options.count) == choice_of(node) {
 			g_options.picked = g_options.count
@@ -401,7 +414,7 @@ files_open :: proc "contextless" (node: html.Id) {
 		note_set("Only a file in downloads/ can be sent, and there is none")
 		return
 	}
-	g_choosing = node
+	g_choosing = html.ref_of(&g_page.d, node)
 	g_options.count = 1 + g_listed_count
 	name, _ := control_sends(nil, node)
 	for &f, i in g_listed[:g_listed_count] {
@@ -455,35 +468,35 @@ files_size :: proc "contextless" (form: html.Id) -> (bytes: int, ok: bool) {
 }
 
 option_label :: proc "contextless" (number: int) -> string {
-	if html.control_of(&g_page.d, g_choosing) == .File {
+	if html.control_of(&g_page.d, choosing()) == .File {
 		if number < 1 || number > g_listed_count {
 			return "No file"
 		}
 		return string(g_listed[number - 1].name[:g_listed[number - 1].name_count])
 	}
-	return label_of(option_at(g_choosing, number))
+	return label_of(option_at(choosing(), number))
 }
 
 option_take :: proc "contextless" () {
-	if html.control_of(&g_page.d, g_choosing) == .File {
+	if html.control_of(&g_page.d, choosing()) == .File {
 		name := option_label(g_options.picked) if g_options.picked > 0 else ""
-		text_keep(change_make(g_choosing), name)
-		g_choosing = 0
+		text_keep(change_make(choosing()), name)
+		g_choosing = {}
 		page_now(.Places)
 		return
 	}
-	option := option_at(g_choosing, g_options.picked)
+	option := option_at(choosing(), g_options.picked)
 	if _, off := html.attr(&g_page.d, option, "disabled"); option != 0 && !off {
-		change_make(g_choosing).choice = option
+		change_make(choosing()).choice = html.ref_of(&g_page.d, option)
 	}
-	g_choosing = 0
+	g_choosing = {}
 }
 
 // -- The keyboard --
 
 // Gives the keyboard to a control, or with 0 to the page.
 focus_set :: proc "contextless" (node: html.Id, by_keys := false) {
-	old := g_page.focus
+	old := page.focused(g_page)
 	if old == node {
 		return
 	}
@@ -513,7 +526,7 @@ value_changed :: proc "contextless" (node: html.Id) {
 focus_next :: proc "contextless" (back: bool) {
 	d := &g_page.d
 	before, first, last: html.Id
-	passed := g_page.focus == 0
+	passed := page.focused(g_page) == 0
 	for id := html.ROOT; id != 0; id = html.following(d, id) {
 		if d.nodes[id].user == 0 || !takes_keys(id) {
 			continue
@@ -521,7 +534,7 @@ focus_next :: proc "contextless" (back: bool) {
 		if first == 0 {
 			first = id
 		}
-		if id == g_page.focus {
+		if id == page.focused(g_page) {
 			if back && before != 0 {
 				focus_set(before, true)
 				focus_reveal()
@@ -549,7 +562,7 @@ takes_keys :: proc "contextless" (id: html.Id) -> bool {
 
 // A key for the control that has the keyboard. False if it does nothing there.
 control_key :: proc "contextless" (key: keys.Key) -> bool {
-	node := g_page.focus
+	node := page.focused(g_page)
 	d := &g_page.d
 	kind := html.control_of(d, node)
 	#partial switch kind {
@@ -628,8 +641,9 @@ control_press :: proc "contextless" (node: html.Id) {
 		form := html.form_of(d, node)
 		e := entry()
 		for &c in g_changes {
-			if c.node != 0 && e != nil && c.entry == e.serial && html.form_of(d, c.node) == form {
-				if html.control_of(d, c.node) == .File {
+			one := html.find(d, c.node)
+			if one != 0 && e != nil && c.entry == e.serial && html.form_of(d, one) == form {
+				if html.control_of(d, one) == .File {
 					page_due(.Places)
 				}
 				c = {}
@@ -789,7 +803,7 @@ labeled :: proc "contextless" (label: html.Id) -> html.Id {
 
 // What was pasted for the control that has the keyboard
 control_paste :: proc "contextless" (text: string) {
-	node := g_page.focus
+	node := page.focused(g_page)
 	if _, fixed := html.attr(&g_page.d, node, "readonly"); fixed || !has_text(node) {
 		return
 	}
@@ -800,7 +814,7 @@ control_paste :: proc "contextless" (text: string) {
 
 // Copies all of what it holds, and takes it away if `cuts`.
 control_copy :: proc "contextless" (cuts: bool) {
-	node := g_page.focus
+	node := page.focused(g_page)
 	if !has_text(node) || html.control_of(&g_page.d, node) == .Password || g_typed.count == 0 {
 		return
 	}
@@ -813,6 +827,6 @@ control_copy :: proc "contextless" (cuts: bool) {
 }
 
 forms_forget :: proc "contextless" () {
-	g_choosing = 0
+	g_choosing = {}
 	intrinsics.mem_zero(&g_options, size_of(g_options))
 }
