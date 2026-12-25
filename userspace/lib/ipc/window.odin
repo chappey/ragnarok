@@ -25,6 +25,7 @@ Event_Kind :: enum u8 {
 	Stick, // of a game pad, 0 the left and 1 the right one. x and y tell where it is, right and down up to 32704
 	Drop, // the user lets files go here, to which there are connections by now: x and y as with a Button
 	Point, // from a Remote, to the window manager: the pointer goes to x, y on the screen
+	Day, // to `calendar`: the user wants to see the day `y` % 100 of the month `y` / 100 of the year `x`
 	Chosen, // the answer to the Choice with the number `x`: `code` files, to which there are connections by now. 0: none
 }
 
@@ -65,6 +66,7 @@ Clip :: struct {
 }
 
 SETTINGS_FILE :: "settings.ini" // on the first volume that can be written
+ALARMS_FILE   :: "alarms.ini" // the same, of `clock`. Services 91
 WELCOME_FILE  :: "samples/welcome.html" // there as well, for `browse`
 SETTINGS_NETWORK :: "network" // an argument for `settings`: the section to begin with
 SAMPLE_FILE   :: "samples/voluspa_edda.pdf" // there as well, for `read`

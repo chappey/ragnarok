@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 package lib_events
 
 import "lib:dsa"
@@ -17,6 +18,7 @@ Whatever else is in it stays there: a change adds a line at the end, takes one o
 byte changes.
 */
 
+FILE             :: "events.txt" // in the folder that `calendar` has
 TEXT_BYTES_MOST  :: 256 * 1024 // our choice
 LINE_BYTES_MOST  :: 512 // our choice. A longer line is no event
 LINE_BYTES_LEAST :: len("*-01-01 x\n")
@@ -227,6 +229,18 @@ line_parse :: proc "contextless" (line: string) -> (e: Event, error: Error) {
 		line_count = i16(len(line)),
 		title      = i16(uintptr(raw_data(what.title)) - uintptr(raw_data(line))),
 	}, .None
+}
+
+// `YYYY-MM-DD` and nothing else
+date_parse :: proc "contextless" (text: string) -> (date: Date, ok: bool) {
+	rest := text
+	error: Error
+	date, error = date_take(&rest)
+	return date, error == .None && rest == "" && date.year > 0
+}
+
+is_date :: proc "contextless" (date: Date) -> bool {
+	return date.year >= 1 && date.year <= YEAR_MOST && date.month >= 1 && date.month <= 12 && date.day >= 1 && date.day <= days_in(date)
 }
 
 // `YYYY-MM-DD`, or `*-MM-DD` with a year of 0

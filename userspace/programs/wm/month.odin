@@ -7,16 +7,18 @@ import "lib:theme"
 import "lib:time"
 import "lib:ui"
 
-// The month, below the clock in the bar. It has no events: only `calendar` has their file. Services 5.6, Security 3.8
+// The month, below the clock in the bar, with a dot for each day that has events and those that are left today: `remind`
+// tells us, as we never read the calendar. A click on a day opens it there. Services 5.6, 91
 
+DOT         :: 4 // our choice, pixels
 MONTH_WEEKS :: 6 // always, so that it does not change its height
 
 g_month: struct {
 	year, month: u32, // on show
 	today:       [3]u32,
+	lines:       int, // that there was room for
 }
 
-@(private = "file")
 today_read :: proc "contextless" () -> [3]u32 {
 	d := time.date_with_offset(ipc.now_unix(), g_settings.utc_offset_min)
 	return {d[0], d[1], d[2]}
@@ -31,8 +33,44 @@ cell_size :: proc "contextless" () -> [2]int {
 month_open :: proc "contextless" () {
 	g_month.today = today_read()
 	g_month.year, g_month.month = g_month.today[0], g_month.today[1]
+	month_place()
+}
+
+// The days that we want to know of, also before anybody looks: then they are there at once.
+month_wanted :: proc "contextless" () -> (year, month: u32) {
+	if g_menu == .Month {
+		return g_month.year, g_month.month
+	}
+	today := today_read()
+	return today[0], today[1]
+}
+
+// Lines for the events of today, one of which can say how many more there are
+@(private = "file")
+month_lines :: proc "contextless" () -> int {
+	s := &g_agenda.now
+	return int(s.line_count) + (1 if s.count > s.line_count else 0)
+}
+
+// Another day has events, or today has others.
+month_news :: proc "contextless" () {
+	if g_menu != .Month {
+		return
+	}
+	if month_lines() != g_month.lines {
+		month_place()
+	}
+	menu_draw()
+}
+
+@(private = "file")
+month_place :: proc "contextless" () {
+	g_month.lines = month_lines()
 	cell := cell_size()
-	lines := 3 * (g_text.height + theme.GAP_IN) + 4 * theme.GAP_OUT + 1
+	lines := (3 + g_month.lines) * (g_text.height + theme.GAP_IN) + 4 * theme.GAP_OUT + 1
+	if g_month.lines > 0 {
+		lines += 2 * theme.GAP_OUT + 1
+	}
 	popover_place(.Clock, 7 * cell.x + 4 * theme.PADDING, (MONTH_WEEKS + 1) * cell.y + lines + 4 * theme.PADDING)
 }
 
@@ -81,23 +119,44 @@ date_phrase :: proc "contextless" (text: ^ui.Phrase, date: [3]u32) {
 
 // To the calendar or the clock that is open, or a new one.
 @(private = "file")
-month_leave :: proc "contextless" (to: ipc.App) {
+month_leave :: proc "contextless" (to: ipc.App, date: [3]u32 = {}) {
 	menu_close()
-	for &w in g_windows {
-		if w.shared != nil && ipc.name_text(&w.name) == ("calendar" if to == .Calendar else "clock") {
-			window_go(w.id)
-			return
+	if to == .Calendar && date != {} {
+		calendar_show(date)
+	} else if w := window_named(ipc.app_names[to]); w >= 0 {
+		window_go(g_windows[w].id)
+	} else {
+		app_open(to)
+	}
+}
+
+@(private = "file")
+window_named :: proc "contextless" (name: string) -> int {
+	for &w, i in g_windows {
+		if w.shared != nil && ipc.name_text(&w.name) == name {
+			return i
 		}
 	}
-	app_open(to)
+	return -1
+}
+
+// The calendar at some day.
+calendar_show :: proc "contextless" (date: [3]u32) {
+	if w := window_named("calendar"); w >= 0 {
+		window_go(g_windows[w].id)
+		send(w, {kind = .Day, x = i16(date[0]), y = i16(date[1] * 100 + date[2])})
+		return
+	}
+	@(static) text: [time.TEXT_BYTES]u8 // the request goes out later
+	request_add({op = .App, id = u32(ipc.App.Calendar), about = time.date_text(text[:], {date[0], date[1], date[2], 0, 0, 0})})
 }
 
 // Another month is drawn at once.
 month_draw :: proc "contextless" () {
 	for {
-		changed, opens, to := month_paint()
+		changed, opens, to, date := month_paint()
 		if opens {
-			month_leave(to)
+			month_leave(to, date)
 			return
 		}
 		if !changed {
@@ -105,9 +164,8 @@ month_draw :: proc "contextless" () {
 		}
 	}
 }
-
 @(private = "file")
-month_paint :: proc "contextless" () -> (changed, opens: bool, to: ipc.App) {
+month_paint :: proc "contextless" () -> (changed, opens: bool, to: ipc.App, date: [3]u32) {
 	c, m := &g_menu_ui, &g_month
 	area := popover_begin(c)
 	defer popover_end(c)
@@ -152,6 +210,7 @@ month_paint :: proc "contextless" () -> (changed, opens: bool, to: ipc.App) {
 	first := int(time.weekday(m.year, m.month, 1))
 	count := int(time.days_in_month(m.year, m.month))
 	before := int(time.days_in_month(m.year, (m.month + 10) % 12 + 1)) // December has 31 days in any year
+	known := g_agenda.now.year == m.year && g_agenda.now.month == m.month // or it is on its way
 	is_today := [2]u32{m.year, m.month} == [2]u32{m.today[0], m.today[1]}
 	for i in 0 ..< 7 * MONTH_WEEKS {
 		day := i - first + 1
@@ -165,7 +224,39 @@ month_paint :: proc "contextless" () -> (changed, opens: bool, to: ipc.App) {
 			icon_draw(c.surface, .Disc, r.x + (r.w - r.h) / 2, r.y, r.h, theme.ACCENT, filled = true)
 			color = theme.ON_ACCENT
 		}
+		if ui.button(c, draw.inset(r, 1), "") {
+			opens, to, date = true, .Calendar, {m.year, m.month, u32(day)}
+		}
 		ui.number(c, r, u64(day), color, .Center)
+		if known && g_agenda.now.days >> u32(day - 1) & 1 != 0 {
+			draw.rounded_rect(c.surface, {r.x + (r.w - DOT) / 2, r.y + r.h - DOT - 1, DOT, DOT}, DOT / 2, color if is_today && day == int(m.today[2]) else theme.ACCENT)
+		}
+	}
+	if m.lines > 0 {
+		draw.split_top(&area, theme.GAP_OUT)
+		draw.fill(c.surface, {area.x, area.y, area.w, 1}, theme.LINE)
+		draw.split_top(&area, theme.GAP_OUT + 1)
+		s := &g_agenda.now
+		for i in 0 ..< m.lines {
+			r := draw.split_top(&area, line)
+			if ui.button(c, r, "") {
+				opens, to, date = true, .Calendar, m.today
+			}
+			at: ui.Phrase
+			if i == int(s.line_count) {
+				ui.phrase_add(&at, "and ")
+				ui.phrase_number(&at, u64(s.count - s.line_count))
+				ui.phrase_add(&at, " more")
+				ui.label(c, r, ui.phrase_text(&at), theme.MUTED_HI)
+				break
+			}
+			event := &s.lines[i]
+			clock: [time.TEXT_BYTES]u8
+			begin := u32(max(event.begin, 0))
+			when_ := time.clock_text(clock[:], {3 = begin / 60, 4 = begin % 60}, g_settings.hour_24) if event.begin >= 0 else "all day"
+			ui.label(c, draw.split_left(&r, ui.columns(c, 9)), when_, theme.MUTED_HI)
+			ui.label(c, r, string(event.text[:event.count]), theme.FG)
+		}
 	}
 	draw.split_top(&area, theme.GAP_OUT)
 	draw.fill(c.surface, {area.x, area.y, area.w, 1}, theme.LINE)

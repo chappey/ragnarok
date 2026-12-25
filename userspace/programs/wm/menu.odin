@@ -267,7 +267,7 @@ menu_choose :: proc "contextless" () {
 	case .Clipboard: clip_paste(at)
 	case .Notes:
 		if at < g_told_count {
-			window_go(g_told[at].window)
+			told_go(g_told[at].kind, g_told[at].window)
 		}
 	}
 }

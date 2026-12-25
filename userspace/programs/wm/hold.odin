@@ -21,7 +21,7 @@ HOLD_PAUSE_US :: LEAD_US // without a key for so long, the user has seen what be
 HOLD_KEYS     :: ipc.EVENTS_MOST - 32 // presses and releases: what fits into the queue of a new window, with what else is there
 #assert(HOLD_KEYS + 16 <= ipc.EVENTS_MOST)
 
-APPS_NOT_HELD :: bit_set[ipc.App; u64]{.Screenshot, .Guide, .Chooser} // no window that gets the keys, or one for another program
+APPS_NOT_HELD :: bit_set[ipc.App; u64]{.Screenshot, .Guide, .Chooser, .Remind} // no window that gets the keys, or one for another program
 APPS_OVER     :: bit_set[ipc.App; u64]{.Launcher, .Wallpapers}
 
 Hold_Step :: enum {

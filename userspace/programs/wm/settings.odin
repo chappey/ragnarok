@@ -103,6 +103,7 @@ settings_apply :: proc "contextless" (new: settings.Settings) {
 	new := new
 	zone_fit(&new)
 	old, first := g_settings, !g_settings_there
+	g_agenda.fails = 0
 	g_settings, g_settings_there = new, true
 	lock_tell()
 	if new == old {

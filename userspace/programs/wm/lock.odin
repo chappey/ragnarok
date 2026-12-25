@@ -120,6 +120,9 @@ lock_try :: proc "contextless" () {
 
 lock_key :: proc "contextless" (key: keys.Key) {
 	l := &g_lock
+	if key != 0 {
+		agenda_hush()
+	}
 	switch {
 	case key == 0 || !lock_knows() || g_typing.modifiers & SUPER != 0: return
 	case key == '\n' || key == ' ' && g_settings.lock.count == 0:
@@ -139,8 +142,18 @@ lock_key :: proc "contextless" (key: keys.Key) {
 	card_paint()
 }
 
+// Something begins or ceases to ring.
+lock_rings :: proc "contextless" () {
+	if g_lock.on {
+		card_paint()
+	}
+}
+
 // The mouse, which can only click on what opens it.
 lock_pointer :: proc "contextless" (event: ipc.Event) {
+	if event.kind == .Button && event.down {
+		agenda_hush()
+	}
 	event := event
 	event.x, event.y = i16(g_pointer.x - g_lock.card.x), i16(g_pointer.y - g_lock.card.y)
 	if ui.event(&g_lock.ui, event) && card_paint() {
@@ -296,6 +309,9 @@ card_paint :: proc "contextless" () -> (opens: bool) {
 			ui.label(c, field, "Passphrase", theme.MUTED)
 		}
 		text = "Wrong passphrase" if l.wrong else "Caps Lock is on" if g_typing.caps_lock else "Enter opens it"
+	}
+	if g_agenda.rings { // but not which one: whoever comes by reads it too
+		text = "An alarm rings: any key stops it"
 	}
 	draw.rounded_rect(c.surface, button, theme.RADIUS, theme.ACCENT)
 	opens = ui.clicked(c, button)

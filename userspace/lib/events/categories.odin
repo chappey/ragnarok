@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 package lib_events
 
 /*

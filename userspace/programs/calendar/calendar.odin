@@ -3,7 +3,6 @@ A calendar: a month, a week, or what comes next, the events of a day beside it, 
 
   calendar.odin    what is chosen, and the keys
   store.odin       the file. lib:events reads its lines
-  reminders.odin   toasts
   view.odin        the window, the month, and the day
   week.odin        seven days with their hours
   agenda.odin      a list of what comes next
@@ -72,7 +71,7 @@ g_strange_text: ui.Phrase
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.g_closes = .Later
 	app.open(start, "calendar")
-	day_set(today())
+	day_set(date_asked())
 	if app.g_folder_count > 0 {
 		g_seen = ipc.fs_watch(&app.g_folders[0].files)
 	}
@@ -90,6 +89,12 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			}
 			#partial switch event.kind {
 			case .Button: window_draw()
+			case .Day: // below the clock in the bar
+				date := events.Date{int(event.x), int(event.y) / 100, int(event.y) % 100}
+				if g_mode != .Ask && events.is_date(date) {
+					day_set(date)
+					stale = true
+				}
 			case .Focus: // it may have been changed in `edit`
 				look_us = ipc.now_us()
 			case .Paste:
@@ -122,13 +127,24 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if stale || idle { // waking for nothing may mean another day or a new size
 			window_draw()
 		}
-		seconds := reminders_look()
+		seconds := time.DAY - local_now() % time.DAY
 		if g_view == .Week { // the line for now moves
 			seconds = min(seconds, 60 - local_now() % 60)
 		}
 		wake_us := ipc.now_us() + u64(seconds) * SECOND_US
 		app.wait(min(wake_us, look_us) if look_us != 0 && g_mode != .Ask else wake_us)
 	}
+}
+
+// The day in our arguments, as YYYY-MM-DD, or this one
+date_asked :: proc "contextless" () -> events.Date {
+	at := 0
+	if arg, ok := ipc.arg_next(&at); ok {
+		if date, is_date := events.date_parse(arg); is_date {
+			return date
+		}
+	}
+	return today()
 }
 
 // Seconds since 1970 by the clock of the user.
@@ -216,7 +232,7 @@ events_reload :: proc "contextless" () {
 	days_refresh()
 	if g_strange > 0 && g_message == "" {
 		g_strange_text = {}
-		ui.phrase_add(&g_strange_text, FILE + ": line ")
+		ui.phrase_add(&g_strange_text, events.FILE + ": line ")
 		ui.phrase_number(&g_strange_text, u64(g_strange_first))
 		if g_strange > 1 {
 			ui.phrase_add(&g_strange_text, " and ")

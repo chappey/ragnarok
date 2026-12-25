@@ -174,6 +174,9 @@ mixer_paint :: proc "contextless" () -> (changed: bool) {
 	}
 	for row, i in m.rows[:m.count] {
 		name, title := "a program without a window", ""
+		if row.window == ipc.AGENDA_SOUND {
+			name, title = "clock", "alarms and reminders"
+		}
 		text: [48]u8
 		for &w in g_windows {
 			if w.shared != nil && w.id == row.window {

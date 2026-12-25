@@ -93,6 +93,7 @@ Service :: enum u32 {
 	Capture, // a Capture, by the window manager
 	Recorder, // a Recorder, by the same
 	Image, // a Picture of 0xAARRGGBB for the clipboard or from it. To the window manager `code` is the window
+	Agenda, // an Agenda, by the window manager
 }
 
 Message :: struct {
@@ -203,6 +204,7 @@ App :: enum u32 {
 	Play,
 	Inspect,
 	Compare,
+	Remind, // no window: it says when it is time for something
 }
 
 // The program that each of them is, as a name in /PROGRAMS/.
@@ -213,7 +215,7 @@ app_names := [App]string {
 	.Settings = "settings", .Calendar = "calendar", .Calc = "calc", .Clock = "clock", .Notes = "notes", .Glyphs = "glyphs",
 	.Maps = "maps", .Storage = "storage", .Paint = "paint", .View = "view", .Record = "record", .Read = "read",
 	.Browse = "browse", .Sheet = "sheet", .Guide = "guide", .Sample = "read", .Chooser = "files",
-	.Edit = "edit", .Play = "play", .Inspect = "inspect", .Compare = "compare",
+	.Edit = "edit", .Play = "play", .Inspect = "inspect", .Compare = "compare", .Remind = "remind",
 }
 
 NETS_MOST   :: 8 // our choice: connections to the network for one program

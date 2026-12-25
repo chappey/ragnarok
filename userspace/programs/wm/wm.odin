@@ -104,6 +104,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		mixer_look(now)
 		brightness_look(now)
 		zone_look()
+		agenda_look(now)
 		month_look()
 		leave_look(now)
 		lock_look(now)
@@ -182,6 +183,7 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 		case .Capture:    capture_coming(m)
 		case .Image:      image_coming(m)
 		case .Recorder:   recorder_coming(m)
+		case .Agenda:     agenda_coming(m)
 		case .Desktop:
 			for &r in g_remotes {
 				if r.shared == nil {
@@ -203,6 +205,7 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 			}
 		}
 		corner_left(m.id)
+		agenda_left(m.id)
 		for w, i in g_windows {
 			if w.shared != nil && w.id == m.id {
 				window_remove(i)
@@ -220,7 +223,7 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 		}
 		if m.id == g_launcher && !m.failed {
 			launcher_response(string(m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)]))
-		} else if m.text_count > 0 {
+		} else if agenda_ended(m) && m.text_count > 0 {
 			tell(ipc.name_text(&m.name), string(m.text[:min(m.text_count, ipc.STATUS_BYTES_MOST)]), bool(m.failed))
 		}
 	}
@@ -525,6 +528,9 @@ request_failed :: proc "contextless" (r: Request, error: ipc.Fs_Error) {
 			order_end(fmt.bprintf(text[:], "record could not open: %s", ipc.start_error_text(error)), nil)
 			return
 		}
+		if ipc.App(r.id) == .Remind && !agenda_failed() {
+			return
+		}
 		tell(ipc.app_names[ipc.App(r.id)], fmt.bprintf(text[:], "could not open: %s", ipc.start_error_text(error)), true)
 	case .Backdrop:      tell("wallpaper", fmt.bprintf(text[:], "could not open: %s", ipc.fs_error_text(error)), true)
 	case .Drop, .Choose:
@@ -552,6 +558,8 @@ request_know :: proc "contextless" () {
 		request_failed(r, error)
 	} else if r.hold != 0 {
 		hold_know(r.hold, ipc.g_start.request.id)
+	} else if r.op == .App && ipc.App(r.id) == .Remind {
+		g_agenda.run = ipc.g_start.request.id
 	}
 }
 

@@ -21,7 +21,15 @@ TOAST_COLUMNS :: 44
 TOAST_ROWS    :: 3 // of the text
 TOLD          :: 24 // that are remembered
 
+// What it is about, which is where a click on it leads
+Told_Kind :: enum u8 {
+	Window,
+	Day, // the calendar, today
+	Rings, // something that can be heard, until the click
+}
+
 Told :: struct {
+	kind:         Told_Kind,
 	title:        [32]u8, // of the window
 	title_count:  int,
 	text:         [ipc.NOTE_BYTES]u8,
@@ -57,8 +65,8 @@ notes_look :: proc "contextless" (w: ^Window) {
 	w.notes = notes
 }
 
-tell :: proc "contextless" (title, text: string, failed: bool, window: u32 = 0) {
-	t := Told{failed = failed, window = window, unix = ipc.now_unix()}
+tell :: proc "contextless" (title, text: string, failed: bool, window: u32 = 0, kind := Told_Kind.Window) {
+	t := Told{kind = kind, failed = failed, window = window, unix = ipc.now_unix()}
 	t.title_count, t.count = copy(t.title[:], title), copy(t.text[:], text)
 	ascii_keep(t.title[:t.title_count])
 	ascii_keep(t.text[:t.count])
@@ -70,11 +78,14 @@ tell :: proc "contextless" (title, text: string, failed: bool, window: u32 = 0) 
 	} else {
 		g_told_unread = true
 	}
-	if g_quiet || g_menu == .Notes {
+	if g_menu == .Notes || g_quiet && kind != .Rings {
 		return
 	}
-	same, oldest := 0, -1
+	same, oldest, least := 0, -1, 0
 	for toast, i in g_toasts[:g_toast_count] {
+		if least == i && toast.told.kind == .Rings { // it can be heard, so it can be seen
+			least = i + 1
+		}
 		if window != 0 && toast.told.window == window {
 			same += 1
 			oldest = i if oldest < 0 else oldest
@@ -83,11 +94,11 @@ tell :: proc "contextless" (title, text: string, failed: bool, window: u32 = 0) 
 	if same >= TOASTS_OF_ONE {
 		toast_drop(oldest)
 	} else if g_toast_count == TOASTS {
-		toast_drop(0)
+		toast_drop(least % TOASTS)
 	}
 	toast := &g_toasts[g_toast_count]
 	g_toast_count += 1
-	toast.told, toast.until_us = t, ipc.now_us() + TOAST_US
+	toast.told, toast.until_us = t, max(u64) if kind == .Rings else ipc.now_us() + TOAST_US
 	toast_paint(toast)
 	toasts_place()
 }
@@ -169,7 +180,16 @@ toast_at :: proc "contextless" (p: [2]int) -> int {
 	return -1
 }
 
-// The left button goes to the window, any other only ends it. True if the event was for a toast.
+// Goes to what it is about.
+told_go :: proc "contextless" (kind: Told_Kind, window: u32) {
+	switch kind {
+	case .Window: window_go(window)
+	case .Day:    calendar_show(today_read())
+	case .Rings:
+	}
+}
+
+// The left button goes there, any other only ends it. True if the event was for a toast.
 toast_button :: proc "contextless" (event: ipc.Event) -> bool {
 	if !event.down {
 		was := g_toast_press
@@ -180,11 +200,14 @@ toast_button :: proc "contextless" (event: ipc.Event) -> bool {
 	if at < 0 || g_held > 1 {
 		return g_toast_press
 	}
-	window := g_toasts[at].told.window
+	kind, window := g_toasts[at].told.kind, g_toasts[at].told.window
 	g_toast_press = true
 	toast_drop(at)
+	if kind == .Rings {
+		agenda_hush()
+	}
 	if event.code == 1 {
-		window_go(window)
+		told_go(kind, window)
 	}
 	return true
 }
@@ -273,6 +296,9 @@ told_clear :: proc "contextless" () {
 
 toasts_clear :: proc "contextless" () {
 	for g_toast_count > 0 {
+		if g_toasts[g_toast_count - 1].told.kind == .Rings {
+			agenda_hush() // the user looks at the list, or does not want to hear it
+		}
 		toast_drop(g_toast_count - 1)
 	}
 }

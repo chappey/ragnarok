@@ -132,6 +132,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `read` | Reader for PDF, Markdown, text, EPUB books, and office files, which follows changes of its file | ISO 32000-1, CommonMark 0.31.2, EPUB 3.3, XML 1.0, ECMA-376 |
 | `paint` | Painting program with layers for PNG and JPEG pictures | PNG, JPEG |
 | `sheet` | Spreadsheet with formulas and charts, for CSV and a format of its own, and saved as a PDF | RFC 4180 (CSV) |
+| `remind` | Tells of events, alarms and timers, without a window | |
 | `wallpaper`, `screenshot` | Isolated wallpaper renderer and screen capture writer | |
 | `bridge` | Host-to-guest JSON-RPC driver over virtio console, or over TCP for whoever has the key; this machine's part in a mesh | RFC 8259, 7748, 8439, 5869 |
 | `update` | Puts a signed system in place of the running one | Microsoft FAT |

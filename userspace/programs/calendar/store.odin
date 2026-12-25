@@ -6,7 +6,6 @@ import "lib:ipc"
 
 // The one file. Each change reads it again first, so what somebody else has written there meanwhile stays.
 
-FILE   :: "events.txt"
 HEADER :: "# YYYY-MM-DD HH:MM <minutes> <title>, all day without a time, *-MM-DD for every year, YYYY-MM-DD/week for every week. Services 41.3\n"
 
 Store_Error :: enum u8 {
@@ -41,8 +40,8 @@ store_error_text :: proc "contextless" (error: Store_Error) -> string {
 	case .None:
 	case .Files:     return ipc.fs_error_text(g_files_error)
 	case .No_Folder: return "No folder for events: open it from the launcher"
-	case .Too_Large: return FILE + " is over 256 KiB: not read, not changed"
-	case .Full:      return FILE + " is full: 256 KiB at most"
+	case .Too_Large: return events.FILE + " is over 256 KiB: not read, not changed"
+	case .Full:      return events.FILE + " is full: 256 KiB at most"
 	case .Gone:      return "That event is not in the file any more"
 	}
 	return ""
@@ -54,7 +53,7 @@ store_load :: proc "contextless" () -> Store_Error {
 		return .No_Folder
 	}
 	f := &app.g_folders[0].files
-	g_files_error = ipc.fs_call(f, .Open, FILE)
+	g_files_error = ipc.fs_call(f, .Open, events.FILE)
 	if g_files_error == .Not_Found {
 		g_text_count = copy(g_text[:], HEADER) // written with the first event
 		return .None
@@ -93,7 +92,7 @@ store_take :: proc "contextless" () -> Store_Error {
 	if app.g_folder_count == 0 {
 		return store_load()
 	}
-	if g_files_error = ipc.replace_begin(&app.g_folders[0].files, FILE); g_files_error != .None {
+	if g_files_error = ipc.replace_begin(&app.g_folders[0].files, events.FILE); g_files_error != .None {
 		return .Files
 	}
 	error := store_load()

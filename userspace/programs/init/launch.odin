@@ -239,6 +239,7 @@ App :: struct {
 	browses: bool, // it gets the network, and what it keeps of the web
 	state:   string, // one file of its own that it can write, at the top of that volume
 	online:  bool, // it gets the network, and learns whether there is one
+	reminds: bool, // no window: it only reads what it `keeps`, and the alarms, and tells the window manager
 	chooses: bool, // it changes the settings, and gets what it needs for that and nothing else of the user
 }
 
@@ -261,7 +262,7 @@ APPS := [ipc.App]App {
 	.Settings   = {kind = .Program, cells = {92, 34}, grants = {.Telemetry, .Power, .Remote, .Clipboard}, chooses = true},
 	.Calendar   = {kind = .Program, grants = {.Clipboard}, keeps = "calendar"},
 	.Calc       = {kind = .Program, cells = {56, 26}, grants = {.Clipboard}},
-	.Clock      = {kind = .Program, cells = {64, 26}, grants = {.Audio, .Clipboard}},
+	.Clock      = {kind = .Program, cells = {64, 26}, grants = {.Audio, .Clipboard}, state = ipc.ALARMS_FILE},
 	.Notes      = {kind = .Program, grants = {.Launch, .Clipboard}, keeps = "notes"},
 	.Glyphs     = {kind = .Program, cells = {92, 34}, grants = {.Clipboard}, state = "glyphs.ini"},
 	.Maps       = {kind = .Program, grants = {.Clipboard}, keeps = "maps", online = true},
@@ -279,6 +280,7 @@ APPS := [ipc.App]App {
 	.Play       = {kind = .Program, grants = {.Audio}, keeps = "videos"}, // for clips
 	.Inspect    = {kind = .Program, grants = {.Clipboard}},
 	.Compare    = {kind = .Program},
+	.Remind     = {kind = .Program, grants = {.Audio}, keeps = "calendar", reminds = true},
 }
 
 app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id: u32, error: ipc.Fs_Error) {
@@ -342,7 +344,7 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 		}
 	}
 	if app.keeps != "" {
-		keeping_connect(number, app.keeps) or_return
+		keeping_connect(number, app.keeps, writable = !app.reminds) or_return
 	}
 	if app.online {
 		p := &g_programs[number]
@@ -363,6 +365,9 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 	}
 	if app.shows != "" {
 		first_link(number, app.shows, writable = false) or_return
+	}
+	if app.reminds {
+		return first_link(number, ipc.ALARMS_FILE, writable = false) && link_new(number, g_wm, .Agenda, size_of(ipc.Agenda)) != nil
 	}
 	return picture_link(number, .Screenshot) if app.screen else window_link(number, app.overlay, app.corner, app.cells)
 }
@@ -431,10 +436,10 @@ recorder_connect :: proc "contextless" (number: int, folder: string) -> bool {
 }
 
 // The folder where an app keeps its files, on the first volume that can be written. app_start has made it.
-keeping_connect :: proc "contextless" (number: int, folder: string, room := false) -> bool {
+keeping_connect :: proc "contextless" (number: int, folder: string, room := false, writable := true) -> bool {
 	for v, i in g_volumes {
 		if v.state == .Ready && v.writable {
-			return link_new(number, v.program, .Files, size_of(ipc.Fs_Channel), {volume = i, writable = true, room = room}, folder) != nil
+			return link_new(number, v.program, .Files, size_of(ipc.Fs_Channel), {volume = i, writable = writable, room = room}, folder) != nil
 		}
 	}
 	g_start_error = .No_Volume
