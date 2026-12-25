@@ -39,7 +39,8 @@ g_received_read: u64
 g_sent: u64
 g_sending: bool // the card has not been told yet
 
-@(export, link_name="program_main")
+// tests/ has other programs in it too, and only one can have that name.
+@(export, link_name="program_main" when ODIN_OS == .Freestanding else "net_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	ipc.start_open(start)
 	messages_read()
