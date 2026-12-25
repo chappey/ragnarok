@@ -121,7 +121,7 @@ telemetry_fill :: proc "contextless" () {
 	}
 	for &row, i in t.disks {
 		_, d, _ := block.disk_at(u64(i))
-		row = {name = name_of(d.name), block_size = d.block_size, blocks = d.total_blocks}
+		row = {name = name_of(d.name), block_size = d.block_size, blocks = d.total_blocks, is_unread = b32(block.is_unread(u64(i)))}
 		if h, ours := nvme.health(d.driver_data); ours {
 			row.health = {
 				is_known    = b32(h.is_known),
@@ -150,6 +150,7 @@ telemetry_fill :: proc "contextless" () {
 				serial     = p.disk.generation,
 				writable   = b32(block.is_writable(p)),
 				doubt      = ipc.Partition_Doubt(p.doubt),
+				failed     = p.failed,
 			}
 		}
 		intrinsics.volatile_store(&row, now)

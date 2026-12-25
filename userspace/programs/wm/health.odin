@@ -7,7 +7,7 @@ import "lib:ui"
 disks_look :: proc "contextless" () {
 	@(static) told: [ipc.DISKS_MOST]bit_set[ipc.Disk_Advice]
 	for &d, i in g_telemetry.disks {
-		advice := ipc.disk_advice(d.health)
+		advice := ipc.disk_advice(&d)
 		if d.block_size == 0 {
 			told[i] = {}
 		} else if advice != .None && advice not_in told[i] {

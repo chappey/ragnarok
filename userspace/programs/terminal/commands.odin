@@ -469,7 +469,7 @@ command_disks :: proc "contextless" (_: []string) {
 		if health := machine.disk_health(d.health, text[:]); health != "" {
 			out_puts("      ", health, "\n")
 		}
-		if advice := ipc.disk_advice(d.health); advice != .None {
+		if advice := ipc.disk_advice(&d); advice != .None {
 			out_puts("      Warning: ", ipc.disk_advice_text(advice), "\n")
 		}
 	}
@@ -492,6 +492,11 @@ command_parts :: proc "contextless" (_: []string) {
 		out_text(transmute([]u8)name)
 		if p.doubt != .None {
 			out_puts("  (", ipc.partition_doubt_text(p.doubt), ")")
+		}
+		if p.failed > 0 {
+			out_puts("  (")
+			out_u64(u64(p.failed))
+			out_puts(" reads or writes failed)")
 		}
 		out_putc('\n')
 	}

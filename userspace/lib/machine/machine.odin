@@ -75,13 +75,16 @@ report :: proc "contextless" (m: ^ipc.Telemetry, into: []u8) -> string {
 		if health := disk_health(d.health, text[:]); health != "" {
 			line(&t, "     %s\n", health)
 		}
-		if advice := ipc.disk_advice(d.health); advice != .None {
+		if advice := ipc.disk_advice(&d); advice != .None {
 			line(&t, "     Warning: %s\n", ipc.disk_advice_text(advice))
 		}
 		for &p, number in m.partitions {
 			if p.block_size != 0 && int(p.disk) == i {
 				line(&t, "     %i:/  %i MiB, %s%s%s\n", number, p.blocks / 1024 * u64(p.block_size) / 1024, "can be written" if p.writable else "only read",
 				     "" if p.doubt == .None else ": ", ipc.partition_doubt_text(p.doubt))
+				if p.failed > 0 {
+					line(&t, "       %i reads or writes failed\n", p.failed)
+				}
 			}
 		}
 	}

@@ -39,6 +39,7 @@ Partition :: struct {
 	first_block: u64,
 	last_block:  u64, // inclusive
 	doubt:       Partition_Doubt,
+	failed:      u32, // reads and writes of its volume since the disk came
 	name:        [GPT_NAME_UNITS]u8, // ASCII, ends early at a 0
 }
 
@@ -55,6 +56,14 @@ Look :: struct {
 	found:  [GPT_ENTRIES_MOST]Partition,
 	block:  [4096]u8,
 	layout: mbr.Layout,
+	failed: bool, // some block could not be read
+}
+
+@(private)
+look_read :: proc "contextless" (l: ^Look, lba: u64) -> bool {
+	ok := read(l.disk, lba, 1, &l.block)
+	l.failed ||= !ok
+	return ok
 }
 
 // Partitions keep their number as long as their disk is there.
@@ -67,13 +76,23 @@ partition_at :: proc "contextless" (number: u64) -> (p: Partition, ok: bool) {
 	return g_partitions[number], true
 }
 
+// Counts a read or write of a volume that failed, so that whoever looks for the volume learns why it is not there, or not
+// whole. Drivers 5.9
+partition_failed :: proc "contextless" (number: u64, p: Partition) {
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
+	if row := &g_partitions[number]; row.disk == p.disk {
+		row.failed += 1 if row.failed < max(u32) else 0
+	}
+}
+
 // Drivers 5.2: the copy at the end of the disk stands in for a bad first one, unless the first block says that the disk
 // got something else since then. 5.7
 @(private)
 partitions_add :: proc "contextless" (l: ^Look, disk: Disk) {
 	thread.mutex_lock(&l.mutex)
 	defer thread.mutex_unlock(&l.mutex)
-	l.disk = disk
+	l.disk, l.failed = disk, false
 	_, dev, there := disk_at(u64(disk.row))
 	if !there || dev.block_size < 512 || dev.block_size > len(l.block) || dev.total_blocks < 3 {
 		return
@@ -101,10 +120,12 @@ partitions_add :: proc "contextless" (l: ^Look, disk: Disk) {
 	if skipped > 0 {
 		log.line("WARN", "a disk has a partition outside of what is usable, which is skipped")
 	}
+	interrupts := arch.lock(&g_lock)
 	if !ok {
+		g_rows[disk.row].is_unread = l.failed // or it may just have none
+		arch.unlock(&g_lock, interrupts)
 		return
 	}
-	interrupts := arch.lock(&g_lock)
 	added := 0
 	for &row in g_partitions {
 		if added < found && row.disk == {} {
@@ -124,7 +145,7 @@ partitions_add :: proc "contextless" (l: ^Look, disk: Disk) {
 others_read :: proc "contextless" (l: ^Look, dev: Device) -> (found, skipped: int) {
 	mbr.look(&l.layout, dev.total_blocks, proc "contextless" (user_ptr: rawptr, lba: u64, sector: ^[512]u8) -> bool {
 		l := (^Look)(user_ptr)
-		read(l.disk, lba, 1, &l.block) or_return
+		look_read(l, lba) or_return
 		copy(sector[:], l.block[:])
 		return true
 	}, l)
@@ -150,7 +171,7 @@ MBR_PROTECTIVE :: u8(0xEE) // the type for "a GPT is here", as meta/image.odin w
 // disk a new table and left ours behind. That it counts more than the GPT is our choice. Drivers 5.6
 @(private)
 mbr_is_other :: proc "contextless" (l: ^Look) -> bool {
-	if !read(l.disk, 0, 1, &l.block) || l.block[510] != 0x55 || l.block[511] != 0xAA {
+	if !look_read(l, 0) || l.block[510] != 0x55 || l.block[511] != 0xAA {
 		return false
 	}
 	any := false
@@ -205,7 +226,7 @@ table_read :: proc "contextless" (l: ^Look, dev: Device, lba: u64) -> (found, sk
 	bytes := u64(h.entry_count) * u64(h.entry_size)
 	crc := max(u32)
 	for done := u64(0); done < bytes; done += block_size {
-		if !read(l.disk, h.entries_lba + done / block_size, 1, &l.block) {
+		if !look_read(l, h.entries_lba + done / block_size) {
 			return 0, 0, false
 		}
 		used := min(bytes - done, block_size)
@@ -246,7 +267,7 @@ table_read :: proc "contextless" (l: ^Look, dev: Device, lba: u64) -> (found, sk
 @(private)
 header_read :: proc "contextless" (l: ^Look, dev: Device, lba: u64) -> (h: Gpt_Header, ok: bool) {
 	block_size := u64(dev.block_size)
-	if !read(l.disk, lba, 1, &l.block) {
+	if !look_read(l, lba) {
 		return
 	}
 	r := dsa.Reader{data = l.block[:block_size]}

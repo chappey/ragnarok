@@ -38,6 +38,7 @@ Row :: struct {
 	using device: Device,
 	generation:   u32, // odd while the disk is there
 	readers:      u32, // reads and writes that have not returned
+	is_unread:    bool, // where its partitions are could not be read
 }
 
 @(private)
@@ -54,7 +55,7 @@ register :: proc "contextless" (device: Device, look: ^Look) -> (disk: Disk, ok:
 		defer arch.unlock(&g_lock, interrupts)
 		for &row, i in g_rows {
 			if row.generation & 1 == 0 && row.readers == 0 && row.generation < max(u32) - 1 {
-				row.device = device
+				row.device, row.is_unread = device, false
 				row.generation += 1
 				disk, ok = {u32(i), row.generation}, true
 				break
@@ -149,6 +150,13 @@ buffer_allow :: proc "contextless" (start, bytes: u64) {
 			row.buffer_allow(&row.device, start, bytes)
 		}
 	}
+}
+
+// Whether a disk is there whose partitions nobody knows, as it could not be read. Drivers 5.9
+is_unread :: proc "contextless" (row: u64) -> bool {
+	interrupts := arch.lock(&g_lock)
+	defer arch.unlock(&g_lock, interrupts)
+	return row < DISKS_MOST && g_rows[row].generation & 1 != 0 && g_rows[row].is_unread
 }
 
 // The disk that is in a row now. Rows are numbered from 0 to DISKS_MOST - 1.

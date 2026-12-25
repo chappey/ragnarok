@@ -211,6 +211,9 @@ block_run :: proc "contextless" () -> ! {
 			case .Read:  ok = block.read(p.disk, p.first_block + first, count, to)
 			case .Write: ok = c.writable && block.write(c.number, p, first, count, to, c.system)
 			}
+			if !ok && (op == .Read || c.writable) {
+				block.partition_failed(c.number, p)
+			}
 		}
 		m.ok = b32(ok)
 		intrinsics.atomic_store(&m.turn, .Responded)

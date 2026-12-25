@@ -405,6 +405,7 @@ Disk_Info :: struct {
 	name:       Name,
 	block_size: u32, // 0: none
 	blocks:     u64,
+	is_unread:  b32, // where its partitions are could not be read, so none are known. Drivers 5.9
 	health:     Disk_Health,
 }
 
@@ -442,14 +443,17 @@ Disk_Advice :: enum u32 {
 	Spare,
 	Unreliable,
 	Read_Only,
+	Unread,
 	Lost,
 }
 
 WORN_PERCENT :: 90 // our choice: so that there is time to get another one
 
-disk_advice :: proc "contextless" (h: Disk_Health) -> Disk_Advice {
+disk_advice :: proc "contextless" (d: ^Disk_Info) -> Disk_Advice {
+	h := &d.health
 	switch {
 	case h.is_lost:                  return .Lost
+	case d.is_unread:                return .Unread
 	case !h.is_known:                return .None
 	case .Read_Only in h.warnings:   return .Read_Only
 	case .Unreliable in h.warnings:  return .Unreliable
@@ -470,6 +474,7 @@ disk_advice_text :: proc "contextless" (advice: Disk_Advice) -> string {
 	case .Spare:       return "few good blocks left, copy its files now"
 	case .Unreliable:  return "failing, copy its files now"
 	case .Read_Only:   return "takes no more writes, copy its files now"
+	case .Unread:      return "its partition table cannot be read, so its volumes are missing"
 	case .Lost:        return "does not answer, and is out of use until a restart"
 	}
 	return ""
@@ -505,4 +510,5 @@ Partition_Info :: struct {
 	serial:     u32, // another one means another partition
 	writable:   b32, // it is of our own type, and there is no doubt
 	doubt:      Partition_Doubt,
+	failed:     u32, // reads and writes that the disk did not do, since it is there. Drivers 5.9
 }

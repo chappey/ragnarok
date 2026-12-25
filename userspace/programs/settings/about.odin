@@ -102,7 +102,7 @@ facts_find :: proc "contextless" () {
 			if text := machine.disk_health(d.health, health[:]); text != "" {
 				fact("", text)
 			}
-			if advice := ipc.disk_advice(d.health); advice != .None {
+			if advice := ipc.disk_advice(&d); advice != .None {
 				fact("", ipc.disk_advice_text(advice))
 			}
 		}
@@ -117,6 +117,9 @@ facts_find :: proc "contextless" () {
 			size(ui.phrase_text(&name), p.blocks * u64(p.block_size), "" if p.writable else ", only to read")
 			if p.doubt != .None {
 				fact("", ipc.partition_doubt_text(p.doubt))
+			}
+			if p.failed > 0 {
+				count("", u64(p.failed), " reads or writes failed")
 			}
 		}
 	}
