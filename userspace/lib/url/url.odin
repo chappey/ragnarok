@@ -68,7 +68,46 @@ parse :: proc "contextless" (text: string) -> (url: Url, ok: bool) {
 	} else if rest != "" && rest != ":" {
 		return
 	}
-	return url, url.host != "" && find(url.host, "@") < 0
+	is_literal := url.authority != "" && url.authority[0] == '[' // 3.2.2: only for addresses with colons
+	return url, url.host != "" && find(url.host, "@") < 0 && (find(url.host, ":") >= 0 if is_literal else number_ok(url.host))
+}
+
+/*
+Others read 010.0.0.1, 0x7f.1 or 2130706433 as an address too, each in its own way, and one of them at home could look
+like a public one. So a host whose last part is a number has to be the four plain numbers of an IPv4 address (3.2.2).
+https://url.spec.whatwg.org/#ends-in-a-number-checker
+*/
+@(private)
+number_ok :: proc "contextless" (host: string) -> bool {
+	end := len(host)
+	if end > 1 && host[end - 1] == '.' {
+		end -= 1
+	}
+	last := end
+	for last > 0 && host[last - 1] != '.' {
+		last -= 1
+	}
+	label := host[last:end]
+	is_hex := len(label) >= 2 && label[0] == '0' && label[1] | 32 == 'x'
+	for c in transmute([]u8)label[2 if is_hex else 0:] {
+		if fmt.hex_digit(c) >= (16 if is_hex else 10) {
+			return true // a name
+		}
+	}
+	rest := host
+	for i in 0 ..< 4 {
+		dot := find(rest, ".")
+		if (dot < 0) != (i == 3) {
+			return false
+		}
+		part := rest if dot < 0 else rest[:dot]
+		value, digits := fmt.read_u64(part)
+		if digits == 0 || digits != len(part) || value > 255 || digits > 1 && part[0] == '0' {
+			return false
+		}
+		rest = rest[dot + 1:]
+	}
+	return true
 }
 
 // If both have the same scheme, host and port: what one of them gets, the other may have as well.

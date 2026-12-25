@@ -59,6 +59,27 @@ url_hosts :: proc(t: ^testing.T) {
 			{"http://@b.example/", "", 0, false, ""},
 			{"http://[::1]@b.example/", "", 0, false, ""},
 			{"http://[a@b.example]/", "", 0, false, ""},
+			{"http://[a.example]/", "", 0, false, ""}, // only addresses with colons have brackets
+			// Hosts that look like numbers. https://url.spec.whatwg.org/#ends-in-a-number-checker
+			{"http://127.0.0.1/", "127.0.0.1", 80, false, "/"},
+			{"http://255.0.10.200:81", "255.0.10.200", 81, false, ""},
+			{"http://1.2.3.4.example", "1.2.3.4.example", 80, false, ""},
+			{"http://1.0xg/", "1.0xg", 80, false, "/"},
+			{"http://4a/", "4a", 80, false, "/"},
+			{"http://0x7f.0.0.1/", "", 0, false, ""},
+			{"http://127.0.0.0x1/", "", 0, false, ""},
+			{"http://010.0.0.1/", "", 0, false, ""},
+			{"http://127.0.0.01/", "", 0, false, ""},
+			{"http://127.1/", "", 0, false, ""},
+			{"http://2130706433/", "", 0, false, ""},
+			{"http://0x7f000001/", "", 0, false, ""},
+			{"http://127.0.0.1./", "", 0, false, ""},
+			{"http://127.0.0.256/", "", 0, false, ""},
+			{"http://127.0.0.18446744073709551617/", "", 0, false, ""}, // 1 in 64 bits
+			{"http://1.2.3.4.5/", "", 0, false, ""},
+			{"http://1..2.3/", "", 0, false, ""},
+			{"http://a.example.09/", "", 0, false, ""},
+			{"http://a.0X/", "", 0, false, ""},
 			// Ports
 			{"http://a.example:0/", "", 0, false, ""},
 			{"http://a.example:65536/", "", 0, false, ""},

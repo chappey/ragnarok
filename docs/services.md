@@ -1100,7 +1100,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 
 ## 57 Addresses: `userspace/lib/url`
 
-- **57.1 `parse`:** Takes an `http` or `https` URL apart into host, port, and path. Without a scheme it is `http`. Names of users in it are refused, as RFC 9110, 4.2.4 wants.
+- **57.1 `parse`:** Takes an `http` or `https` URL apart into host, port, and path. Without a scheme it is `http`. Names of users in it are refused, as RFC 9110, 4.2.4 wants. So is a host that [ends in a number](https://url.spec.whatwg.org/#ends-in-a-number-checker), unless it is four plain numbers: others read `010.0.0.1` or `0x7f.1` as an address too, each in its own way, and one at home could pass for a public one. *(Trade-off: a link to `127.1` works elsewhere. A script that makes a `URL` of it gets `127.0.0.1`, as the standard has it, so what it asks for has the plain form.)*
 - **57.2 `resolve`:** Where a reference leads from a base (RFC 3986, 5.2), without `.` and `..`. Characters that no URL has, such as spaces, are written as `%20`, as many servers send them.
 - **57.3 `same_origin`:** Whether two share scheme, host, and port, for whatever has to stay with the server it was for.
 
