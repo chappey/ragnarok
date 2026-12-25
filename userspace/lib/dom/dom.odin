@@ -1,0 +1,644 @@
+#+vet !unused-procedures
+/*
+What a script sees of a page: nodes, events, timers and the window, on top of lib:js, lib:html and lib:page. Services 87
+
+DOM Standard, HTML Living Standard and Web IDL, of December 2026
+https://dom.spec.whatwg.org/ https://html.spec.whatwg.org/multipage/ https://webidl.spec.whatwg.org/
+
+A script is hostile. These rules keep it away from memory that is not its own any more:
+
+- An object of a script that stands for a node, its wrapper, has the number and the serial of that node, never a pointer.
+  Everything else that is about a node, such as a list or an event, has the wrapper.
+- Nodes are freed in one place, `sweep`, which the collector calls: those of a tree of which nothing is kept. So whoever
+  has a wrapper has a node.
+- The collector runs whenever something is made in the VM. A node that has no wrapper yet and is in no tree must not be
+  held over that, except in `Dom.held`. Whatever gives out an object that may have been there before notes it with
+  `js.keep`, as only what is new is noted by itself: `wrap`, `kin_find` and `proto_for_new`. So a loop that asks for many
+  has to set `temps_count` back.
+- What the VM notes lasts for one native. The program is in none, so what it begins and what makes objects is done in one,
+  by `as_native`.
+- What a script can change says nothing about our objects. Which fields an event has is in its record, not in its prototype.
+- Any call that can run a script can change all of the tree. After it, only what wrappers say is still true.
+- No string of the page is held over anything that makes a node or a text, as `room_make` moves them.
+- What looks at many things costs fuel for each of them, with `spend` or `js.burn`. Whoever can go on for longer than once
+  through the page has to burn within the loop, and to stop when that says so.
+
+Left out until browse needs them: observers, ranges, other documents, shadow trees, custom elements, what a control holds,
+styles and sizes, and everything that goes over the network.
+*/
+package dom
+
+import "base:intrinsics"
+import "lib:html"
+import "lib:js"
+import "lib:page"
+
+Id :: html.Id
+VM :: js.VM
+Value :: js.Value
+
+// Our choices
+LISTENERS_MOST :: 8192
+TIMERS_MOST    :: 1024
+KIN_MOST       :: 1024
+
+// What an object of the host is, as its tag
+@(private)
+What :: enum u32 {
+	None,
+	Node, // user_data is a Ref. That of all others is an Array with what they need, which is called a record here
+	Target, // of `new EventTarget`
+	Event,
+	List, // of nodes
+	Tokens, // of an attribute
+	Dataset,
+	Attrs, // of an element
+	Attr,
+	Names, // what a name means that is no variable. For events it also stands for the window
+	Location,
+	Media,
+	Controller, // of an AbortSignal
+	Signal,
+	Walker,
+	Error,
+	Plain, // an object with nothing in it
+}
+
+Listener :: struct {
+	host:     ^js.Host, // that it listens to, or nil if this place is free
+	type:     Value, // a key
+	callback: Value, // HOLE: a handler whose text is still in an attribute
+	signal:   ^js.Host, // which ends it, or nil
+	serial:   u32, // grows with each that is added
+	next:     u16, // of the same host, in the order of `serial`, or of those that are free
+	capture, once, passive, handler: bool,
+}
+
+@(private)
+Timer :: struct {
+	callback, args: Value, // `args` is an Array or UNDEFINED
+	due:    f64, // in milliseconds of `Hooks.now`
+	every:  f64, // for setInterval, or a negative number
+	id:     u32, // 0: this place is free
+	order:  u32,
+	depth:  u32, // how many timers led to it
+}
+
+// Objects that are the same one each time while a script has them, such as `classList`
+@(private)
+Kin :: struct {
+	of, host: ^js.Host,
+	which:    u32,
+}
+
+// What this needs of the program around it. All but `now` may be nil.
+Hooks :: struct {
+	user_ptr:  rawptr,
+	agent:     string, // what the program calls itself
+	now:       proc "contextless" (user_ptr: rawptr) -> f64, // milliseconds since the page began
+	// A script that has an address is in the page now. It is run with `script_run` when it is there.
+	fetch:     proc "contextless" (user_ptr: rawptr, script: html.Ref),
+	// An address that a script wants to go to
+	go:        proc "contextless" (user_ptr: rawptr, address: string),
+	// Something that nobody caught, for the console
+	complain:  proc "contextless" (user_ptr: rawptr, text: string),
+}
+
+// A node without a wrapper that has to stay, for as long as what holds it goes on. There is one within the other when a
+// script runs in between.
+@(private)
+Held :: struct {
+	id:     Id,
+	before: ^Held,
+}
+
+Dom :: struct {
+	vm:        VM,
+	view:      ^page.Page,
+	hooks:     Hooks,
+	parser:    html.Parser, // for parts of a page
+	address:   string, // of the page
+	version:   u32, // another one after each change to the tree
+	sheets_due: bool, // a <style> or a <link> changed, so all sheets have to be given to the page again
+	is_loading: bool, // the parser is not over, or what it waited for did not come yet
+	state:     enum u8 {Loading, Interactive, Complete}, // of `document.readyState`
+
+	names:     ^js.Host,
+	event:     Value, // `window.event`
+	script:    Value, // `document.currentScript`, or NULL
+	runner:    Value, // the native of `guarded`
+	work:      Work, // what that is to do,
+	work_data: rawptr, // and with what
+	telling:   bool, // of an error
+	ended:     js.Error, // .None, or what no script can be run after
+	held:      ^Held,
+
+	protos:    [Interface]^js.Object, // or nil if no such object was made
+	wrappers:  [page.NODES_MOST]^js.Host,
+	kept:      [(page.NODES_MOST + 63) / 64]u64, // while collecting
+	fresh:     [(page.NODES_MOST + 63) / 64]u64, // scripts that have not been run
+	fresh_count: int,
+
+	listeners: [LISTENERS_MOST]Listener, // 0 is none
+	listener_count: int,
+	listener_free: u16,
+	listener_serial: u32,
+	kin:       [KIN_MOST]Kin,
+	timers:    [TIMERS_MOST]Timer,
+	timer_serial: u32,
+	timer_depth: u32,
+}
+
+/*
+Gets ready for the scripts of a page that `page.load` got with `scripts`. `memory` is all that the scripts have. False if
+that is too small. What is in `d.vm` of fuel, console and clock can be set after this.
+*/
+open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: string, hooks: Hooks, seed: u64) -> bool {
+	d.view, d.hooks, d.address = p, hooks, address
+	d.version, d.sheets_due, d.is_loading, d.state = 1, false, true, .Loading
+	d.names, d.event, d.script, d.runner = nil, js.UNDEFINED, js.NULL, js.UNDEFINED
+	d.work, d.work_data, d.telling, d.held, d.ended = nil, nil, false, nil, .None
+	d.fresh_count, d.listener_count, d.listener_free, d.listener_serial = 0, 1, 0, 0
+	d.timer_serial, d.timer_depth = 0, 0
+	d.protos = {}
+	intrinsics.mem_zero(&d.wrappers, size_of(d.wrappers))
+	intrinsics.mem_zero(&d.fresh, size_of(d.fresh))
+	intrinsics.mem_zero(&d.kin, size_of(d.kin))
+	intrinsics.mem_zero(&d.timers, size_of(d.timers))
+	classes_fill()
+	js.vm_init(&d.vm, memory, seed) or_return
+	vm := &d.vm
+	vm.host_user_ptr, vm.host_roots, vm.host_sweep, vm.on_uncaught = d, roots, sweep, uncaught
+	return window_make(d)
+}
+
+of :: #force_inline proc "contextless" (vm: ^VM) -> ^Dom {
+	return (^Dom)(vm.host_user_ptr)
+}
+
+@(private)
+doc :: #force_inline proc "contextless" (d: ^Dom) -> ^html.Document {
+	return &d.view.d
+}
+
+// Fuel for what was looked at. A script that has none left ends at its next step, so this is for what ends soon by itself.
+@(private)
+spend :: #force_inline proc "contextless" (d: ^Dom, #any_int steps: int) {
+	d.vm.fuel -= i64(steps)
+}
+
+// An attribute, with what it costs to look for it. One list of them can belong to very many nodes, as copies share it.
+@(private)
+attr_of :: proc "contextless" (d: ^Dom, id: Id, name: string) -> (value: string, ok: bool) {
+	doc := doc(d)
+	spend(d, doc.nodes[id].attr_count >> 2)
+	return html.attr(doc, id, name)
+}
+
+// -- Wrappers --
+
+// The tag of an object has what it is, and above that the first of its listeners.
+@(private)
+LISTENER_SHIFT :: 16
+
+#assert(LISTENERS_MOST <= 1 << (32 - LISTENER_SHIFT))
+
+@(private)
+what_of :: #force_inline proc "contextless" (h: ^js.Host) -> What {
+	return What(h.tag & (1 << LISTENER_SHIFT - 1))
+}
+
+@(private)
+first_listener :: #force_inline proc "contextless" (h: ^js.Host) -> u16 {
+	return u16(h.tag >> LISTENER_SHIFT)
+}
+
+@(private)
+NODE_CLASS := js.Host_Class{trace = node_trace}
+@(private)
+RECORD_CLASS := js.Host_Class{trace = record_trace}
+
+@(private)
+ref_pack :: #force_inline proc "contextless" (r: html.Ref) -> rawptr {
+	return rawptr(uintptr(r.id) | uintptr(r.serial) << 32)
+}
+
+@(private)
+ref_unpack :: #force_inline proc "contextless" (h: ^js.Host) -> html.Ref {
+	bits := uintptr(h.user_data)
+	return {Id(bits & 0xFFFF_FFFF), u16(bits >> 32)}
+}
+
+@(private)
+proto_of :: proc "contextless" (d: ^Dom, which: Interface) -> (proto: ^js.Object, ok: bool) {
+	if d.protos[which] == nil {
+		_, d.protos[which] = js.vm_class(&d.vm, &classes[which]) or_return
+	}
+	return d.protos[which], true
+}
+
+// What a script has for a node, or null for none
+@(private)
+wrap :: proc "contextless" (d: ^Dom, id: Id) -> (v: Value, ok: bool) {
+	if id == 0 {
+		return js.NULL, true
+	}
+	h := d.wrappers[id]
+	if h == nil {
+		own := Held{id, d.held}
+		d.held = &own
+		defer d.held = own.before
+		proto := proto_of(d, interface_of(doc(d), id)) or_return
+		h = js.vm_new_object(&d.vm, proto, ref_pack(html.ref_of(doc(d), id)), u32(What.Node), &NODE_CLASS)
+		(h != nil) or_return
+		d.wrappers[id] = h
+		return js.object_value(h), true
+	}
+	return js.keep(&d.vm, js.object_value(h)), true // maybe no script has it any more
+}
+
+// The prototype for what a native makes for `new`. A script could give the class another one while the arguments are read.
+@(private)
+proto_for_new :: proc "contextless" (vm: ^VM) -> (proto: ^js.Object, ok: bool) {
+	proto = js.vm_proto_for_new(vm) or_return
+	js.keep(vm, js.object_value(proto))
+	return proto, true
+}
+
+// The node that a value stands for, if it does
+@(private)
+node_in :: proc "contextless" (d: ^Dom, v: Value) -> (id: Id, ok: bool) {
+	h := js.as_host(v) or_return
+	if what_of(h) != .Node {
+		return
+	}
+	id = html.find(doc(d), ref_unpack(h))
+	return id, id != 0
+}
+
+@(private)
+this_node :: proc "contextless" (vm: ^VM, this: Value) -> (d: ^Dom, id: Id, ok: bool) {
+	d = of(vm)
+	has: bool
+	id, has = node_in(d, this)
+	return d, id, has || js.throw_type(vm, "Illegal invocation")
+}
+
+@(private)
+this_element :: proc "contextless" (vm: ^VM, this: Value) -> (d: ^Dom, id: Id, ok: bool) {
+	d, id = this_node(vm, this) or_return
+	return d, id, doc(d).nodes[id].kind == .Element || js.throw_type(vm, "Illegal invocation")
+}
+
+@(private)
+arg_node :: proc "contextless" (vm: ^VM, args: []Value, index: int) -> (id: Id, ok: bool) {
+	has: bool
+	id, has = node_in(of(vm), js.arg(args, index))
+	return id, has || js.throw_type(vm, "Argument %i is not a Node", index + 1)
+}
+
+// 0 for null and undefined
+@(private)
+arg_node_or_null :: proc "contextless" (vm: ^VM, args: []Value, index: int) -> (id: Id, ok: bool) {
+	if index < len(args) && js.is_nullish(args[index]) {
+		return 0, true
+	}
+	return arg_node(vm, args, index)
+}
+
+@(private)
+need :: proc "contextless" (vm: ^VM, args: []Value, count: int) -> bool {
+	return len(args) >= count || js.throw_type(vm, "%i arguments are needed, but there are only %i", count, len(args))
+}
+
+// -- Records --
+
+@(private)
+record_new :: proc "contextless" (d: ^Dom, which: Interface, what: What, class: ^js.Host_Class, values: ..Value) -> (h: ^js.Host, ok: bool) {
+	proto := proto_of(d, which) or_return
+	return record_on(d, proto, what, class, ..values)
+}
+
+@(private)
+record_on :: proc "contextless" (d: ^Dom, proto: ^js.Object, what: What, class: ^js.Host_Class, values: ..Value) -> (h: ^js.Host, ok: bool) {
+	record := js.array_of(&d.vm, ..values)
+	(record != nil) or_return
+	h = js.vm_new_object(&d.vm, proto, record, u32(what), class)
+	return h, h != nil
+}
+
+@(private)
+slot :: #force_inline proc "contextless" (h: ^js.Host, index: int) -> ^Value {
+	record := (^js.Array)(h.user_data)
+	if uint(index) >= uint(record.count) {
+		intrinsics.trap() // a mistake of ours: what is behind the record is none of the script's business
+	}
+	return &record.items[index]
+}
+
+@(private)
+this_record :: proc "contextless" (vm: ^VM, this: Value, what: What) -> (d: ^Dom, h: ^js.Host, ok: bool) {
+	is_host: bool
+	h, is_host = js.as_host(this)
+	return of(vm), h, is_host && what_of(h) == what || js.throw_type(vm, "Illegal invocation")
+}
+
+@(private)
+kin_place :: proc "contextless" (d: ^Dom, h: ^js.Host, which: u32) -> ^Kin {
+	return &d.kin[(uintptr(h) >> 4 * 31 + uintptr(which) * 7) % KIN_MOST]
+}
+
+// The object that was made for this before, or nil. It may have been forgotten, which a script can only notice if there are
+// very many.
+@(private)
+kin_find :: proc "contextless" (d: ^Dom, h: ^js.Host, which: u32) -> ^js.Host {
+	k := kin_place(d, h, which)
+	if k.of != h || k.which != which {
+		return nil
+	}
+	js.keep(&d.vm, js.object_value(k.host))
+	return k.host
+}
+
+@(private)
+kin_note :: proc "contextless" (d: ^Dom, h: ^js.Host, which: u32, made: ^js.Host) {
+	kin_place(d, h, which)^ = {h, made, which}
+}
+
+// -- What the collector keeps --
+
+@(private)
+bit :: #force_inline proc "contextless" (bits: []u64, id: Id) -> bool {
+	return bits[id / 64] >> (id % 64) & 1 != 0
+}
+
+// Where a node is in, also out of a <template>
+@(private)
+above :: #force_inline proc "contextless" (doc: ^html.Document, id: Id) -> Id {
+	n := &doc.nodes[id]
+	return n.content if n.kind == .Fragment else n.parent
+}
+
+// The next node within `top`, also in what a <template> has
+@(private)
+following_deep :: proc "contextless" (doc: ^html.Document, id, top: Id) -> Id {
+	if inner := html.inside(doc, id); inner != id {
+		return inner
+	}
+	if first := doc.nodes[id].first; first != 0 {
+		return first
+	}
+	for at := id; at != top && at != 0; {
+		if next := doc.nodes[at].next; next != 0 {
+			return next
+		}
+		is_content := doc.nodes[at].kind == .Fragment
+		at = above(doc, at)
+		if first := doc.nodes[at].first; is_content && first != 0 { // a <template> can have children of its own as well
+			return first
+		}
+	}
+	return 0
+}
+
+// Keeps the tree that a node is in, and in it the wrappers that a script would miss.
+@(private)
+node_keep :: proc "contextless" (d: ^Dom, id: Id) {
+	doc := doc(d)
+	top := id
+	for at := id; at != 0; at = above(doc, at) {
+		if bit(d.kept[:], at) {
+			return // and so is all that it is in
+		}
+		d.kept[at / 64] |= 1 << (at % 64)
+		top = at
+	}
+	for one := top; one != 0; one = following_deep(doc, one, top) {
+		if h := d.wrappers[one]; h != nil {
+			if js.vm_would_miss(h, d.protos[interface_of(doc, one)]) || first_listener(h) != 0 {
+				js.vm_mark(&d.vm, js.object_value(h))
+			}
+		}
+	}
+}
+
+@(private)
+node_trace :: proc "contextless" (vm: ^VM, h: ^js.Host) {
+	d := of(vm)
+	node_keep(d, html.find(doc(d), ref_unpack(h)))
+	listeners_mark(d, h)
+}
+
+@(private)
+record_trace :: proc "contextless" (vm: ^VM, h: ^js.Host) {
+	js.vm_mark(vm, js.object_value((^js.Array)(h.user_data)))
+	listeners_mark(of(vm), h)
+}
+
+@(private)
+roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
+	d := (^Dom)(user_ptr)
+	intrinsics.mem_zero(&d.kept, size_of(d.kept))
+	node_keep(d, html.ROOT)
+	for one := d.held; one != nil; one = one.before {
+		node_keep(d, one.id)
+	}
+	for i := 0; ; i += 1 {
+		id := html.held(&d.view.parser, i) or_break
+		node_keep(d, id)
+	}
+	if d.names != nil {
+		js.vm_mark(vm, js.object_value(d.names))
+	}
+	js.vm_mark(vm, d.event)
+	js.vm_mark(vm, d.script)
+	js.vm_mark(vm, d.runner)
+	for &t in d.timers {
+		if t.id != 0 {
+			js.vm_mark(vm, t.callback)
+			js.vm_mark(vm, t.args)
+		}
+	}
+}
+
+@(private)
+sweep :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
+	d := (^Dom)(user_ptr)
+	doc := doc(d)
+	is_gone :: proc "contextless" (vm: ^VM, h: ^js.Host) -> bool {
+		return h != nil && !js.vm_is_marked(vm, js.object_value(h))
+	}
+	for &l, i in d.listeners[1:d.listener_count] {
+		if is_gone(vm, l.host) {
+			l = {next = d.listener_free} // and so are all others of that host
+			d.listener_free = u16(i + 1)
+		} else if is_gone(vm, l.signal) {
+			l.signal = nil
+		}
+	}
+	for &k in d.kin {
+		if is_gone(vm, k.of) || is_gone(vm, k.host) {
+			k = {}
+		}
+	}
+	for &h in d.wrappers[:doc.node_count] {
+		if is_gone(vm, h) {
+			h = nil
+		}
+	}
+	for id in html.ROOT + 1 ..< Id(doc.node_count) {
+		if n := &doc.nodes[id]; n.kind != .Free && above(doc, id) == 0 && !bit(d.kept[:], id) {
+			html.tree_free(doc, id)
+		}
+	}
+	for &word, i in d.fresh {
+		for left := word; left != 0; left &= left - 1 {
+			at := uint(intrinsics.count_trailing_zeros(left))
+			if doc.nodes[i * 64 + int(at)].tag != .Script {
+				word &~= 1 << at
+				d.fresh_count -= 1
+			}
+		}
+	}
+	when js.COLLECT_EVERY == 0 { // as in lib:js, where a collection costs fuel too
+		spend(d, doc.node_count / 2)
+	}
+}
+
+// -- Room --
+
+// Frees what no script has any more, when there is no room in the page.
+@(private)
+room_make :: proc "contextless" (d: ^Dom) {
+	js.vm_gc(&d.vm)
+	page.room_make(d.view)
+	spend(d, doc(d).node_count + doc(d).attr_count + doc(d).used / 16)
+}
+
+@(private)
+no_room :: proc "contextless" (d: ^Dom) -> bool {
+	return js.throw_range(&d.vm, "The page is too large")
+}
+
+/*
+The text of a string. If that is not ASCII, it is put at the end of the memory for the text of the page, where it is until
+the native returns. `taken` is how much is in use there, so that there can be several. What copies them into the page writes
+from the other side, and could reach the second one while it writes the first: so it wants to know `taken` as well.
+*/
+@(private)
+text_take :: proc "contextless" (d: ^Dom, s: ^js.String, taken: ^int) -> (text: string, ok: bool) {
+	size := js.string_bytes(s)
+	if size == 0 {
+		return js.string_text(s, nil), true
+	}
+	spend(d, size / 64)
+	return js.string_text(s, bytes_take(d, size, taken) or_return), true
+}
+
+@(private)
+bytes_take :: proc "contextless" (d: ^Dom, size: int, taken: ^int) -> (bytes: []u8, ok: bool) {
+	doc := doc(d)
+	for again in 0 ..< 2 {
+		end := len(doc.bytes) - taken^
+		if end - size >= doc.used {
+			taken^ += size
+			return doc.bytes[end - size:end], true
+		}
+		if again == 0 {
+			room_make(d)
+		}
+	}
+	return nil, no_room(d)
+}
+
+// Keeps what `text_take` has put at the end from being written over, until `tail_open`.
+@(private)
+tail_close :: proc "contextless" (d: ^Dom, taken: int) -> (all: []u8) {
+	doc := doc(d)
+	all = doc.bytes
+	doc.bytes = all[:len(all) - taken]
+	return
+}
+
+@(private)
+tail_open :: proc "contextless" (d: ^Dom, all: []u8) {
+	doc(d).bytes = all
+}
+
+// The argument as text. Only once all arguments were converted, as that can run a script.
+@(private)
+arg_string :: proc "contextless" (vm: ^VM, args: []Value, index: int) -> (s: ^js.String, ok: bool) {
+	return js.to_string(vm, js.arg(args, index))
+}
+
+// A name for an element or attribute, in small letters if `folds`
+@(private)
+name_take :: proc "contextless" (s: ^js.String, buffer: ^[256]u8, folds: bool) -> (name: string, fits: bool) {
+	if int(s.length) * 3 > len(buffer) {
+		return
+	}
+	text := js.string_text(s, buffer[:])
+	copy(buffer[:], text)
+	if folds {
+		for &c in buffer[:len(text)] {
+			c = html.lower(c)
+		}
+	}
+	return string(buffer[:len(text)]), true
+}
+
+@(private)
+text_value :: proc "contextless" (vm: ^VM, text: string) -> (v: Value, ok: bool) {
+	spend(of(vm), len(text) / 64)
+	s := js.string_new(vm, text)
+	return js.string_value(s), s != nil
+}
+
+// -- Errors --
+
+// https://webidl.spec.whatwg.org/#dfn-error-names-table
+@(private)
+Error :: enum u8 {
+	Hierarchy_Request,
+	Not_Found,
+	Not_Supported,
+	In_Use_Attribute,
+	Syntax,
+	Invalid_State,
+	Invalid_Character,
+	Index_Size,
+	Namespace,
+	Abort,
+	No_Modification_Allowed,
+}
+
+@(private, rodata)
+ERROR_NAMES := [Error]string {
+	.Hierarchy_Request = "HierarchyRequestError",
+	.Not_Found = "NotFoundError",
+	.Not_Supported = "NotSupportedError",
+	.In_Use_Attribute = "InUseAttributeError",
+	.Syntax = "SyntaxError",
+	.Invalid_State = "InvalidStateError",
+	.Invalid_Character = "InvalidCharacterError",
+	.Index_Size = "IndexSizeError",
+	.Namespace = "NamespaceError",
+	.Abort = "AbortError",
+	.No_Modification_Allowed = "NoModificationAllowedError",
+}
+
+@(private)
+error_make :: proc "contextless" (d: ^Dom, error: Error, message: string) -> (v: Value, ok: bool) {
+	vm := &d.vm
+	text := text_value(vm, message) or_return
+	name := text_value(vm, ERROR_NAMES[error]) or_return
+	h := record_new(d, .Dom_Exception, .Error, &RECORD_CLASS, text, name) or_return
+	return js.object_value(h), true
+}
+
+// Always false, for `return`
+@(private)
+throw_dom :: proc "contextless" (d: ^Dom, error: Error, message: string) -> bool {
+	v := error_make(d, error, message) or_return
+	return js.throw(&d.vm, v)
+}

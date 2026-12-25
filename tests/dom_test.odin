@@ -1,0 +1,659 @@
+package tests
+
+import "base:runtime"
+import "core:fmt"
+import "core:strings"
+import "core:testing"
+import "lib:css"
+import "lib:dom"
+import "lib:html"
+import "lib:js"
+import "lib:page"
+
+// lib:dom with a page and the engine as `browse` has them. What a script says with console.log is compared.
+
+@(private="file")
+the_page: ^page.Page
+@(private="file")
+the_dom: ^dom.Dom
+@(private="file")
+memory: [6 << 20]u8
+@(private="file")
+said: strings.Builder
+@(private="file")
+clock: f64
+@(private="file")
+asked: [dynamic; 16]html.Ref // scripts with an address, in the order in which they were asked for
+
+@(private="file")
+log :: proc "contextless" (user_ptr: rawptr, level: js.Console_Level, text: string) {
+	context = runtime.default_context()
+	fmt.sbprintf(&said, "%s;", text)
+}
+
+@(private="file")
+open :: proc(text: string, seed := u64(1), size := len(memory)) {
+	if the_page == nil {
+		context.allocator = runtime.heap_allocator() // for all tests here, so not that of the first
+		the_page, the_dom = page_new(), new(dom.Dom)
+	}
+	hooks := dom.Hooks {
+		agent    = "test",
+		now      = proc "contextless" (user_ptr: rawptr) -> f64 {return clock},
+		fetch    = proc "contextless" (user_ptr: rawptr, script: html.Ref) {
+			context = runtime.default_context()
+			append(&asked, script)
+		},
+		go       = proc "contextless" (user_ptr: rawptr, address: string) {
+			context = runtime.default_context()
+			fmt.sbprintf(&said, "go %s;", address)
+		},
+		complain = proc "contextless" (user_ptr: rawptr, text: string) {
+			context = runtime.default_context()
+			fmt.sbprintf(&said, "%s;", text)
+		},
+	}
+	strings.builder_reset(&said)
+	clock = 0
+	clear(&asked)
+	page.load(the_page, transmute([]u8)text, scripts = true)
+	is_open := dom.open(the_dom, the_page, memory[:size], "https://example.com:8080/a/b.html?q=1#here", hooks, seed)
+	assert(is_open)
+	the_dom.vm.console = log
+}
+
+// Reads the page to its end. A script with an address is found to say its address.
+@(private="file")
+read :: proc() {
+	for {
+		script, waits := dom.read_on(the_dom)
+		if !waits {
+			break
+		}
+		src, _ := html.attr(&the_page.d, html.find(&the_page.d, script), "src")
+		dom.script_run(the_dom, script, fmt.tprintf("console.log('%s')", src), src)
+	}
+	dom.read_end(the_dom)
+	dom.load_end(the_dom)
+}
+
+@(private="file")
+run :: proc(source: string) -> string {
+	strings.builder_reset(&said)
+	dom.script_run(the_dom, {}, source, "test")
+	return strings.clone(strings.to_string(said), context.temp_allocator)
+}
+
+@(private="file")
+Case :: struct {
+	source, says: string,
+}
+
+@(private="file")
+all :: proc(t: ^testing.T, cases: []Case, text := `<!DOCTYPE html><title>T</title><body><div id=a class="x y"><p>one</p><p id=b>two</p></div>`, loc := #caller_location) {
+	open(text)
+	read()
+	for c in cases {
+		got := run(c.source)
+		testing.expectf(t, got == c.says, "%s\n  says %q\n  not  %q", c.source, got, c.says, loc = loc)
+	}
+	free_all(context.temp_allocator)
+}
+
+@(test)
+dom_has_nodes :: proc(t: ^testing.T) {
+	all(t, {
+		{`console.log(document.nodeType, document.documentElement.tagName, document.body.firstChild.id)`, "9 HTML a;"},
+		{`var a = document.getElementById('a'); console.log(a === document.querySelector('#a'), a instanceof HTMLDivElement, a instanceof Node, String(a))`,
+			"true true true [object HTMLDivElement];"},
+		{`console.log(a.childNodes.length, a.children[1].textContent, a.lastElementChild.previousSibling.nodeName)`, "2 two P;"},
+		{`var kids = a.children; var p = document.createElement('P'); p.textContent = 'x<y'; a.append(p, 'z'); console.log(kids.length, a.innerHTML)`,
+			"3 <p>one</p><p id=\"b\">two</p><p>x&lt;y</p>z;"},
+		{`a.removeChild(p); a.lastChild.remove(); console.log(kids.length, p.parentNode, p.isConnected)`, "2 null false;"},
+		{`try { p.appendChild(p) } catch (e) { console.log(e.name, e.code, e instanceof DOMException, e instanceof Error) }`, "HierarchyRequestError 3 true true;"},
+		{`try { a.insertBefore(p, document.body) } catch (e) { console.log(e.name) }`, "NotFoundError;"},
+		{`try { document.querySelector('a[') } catch (e) { console.log(e.name) }`, "SyntaxError;"},
+		{`console.log(a.classList.contains('x'), a.classList.toggle('x'), a.className, [...a.classList].join())`, "true false y y;"},
+		{`a.dataset.someName = 5; console.log(a.getAttribute('data-some-name'), 'someName' in a.dataset, Object.keys(a.dataset).join())`, "5 true someName;"},
+		{`a.innerHTML = '<ul><li>1<li>2</ul><script>console.log("never")<\/script>'; console.log(a.querySelectorAll('li').length, a.querySelector('ul > :last-child').textContent)`, "2 2;"},
+		{`var c = a.cloneNode(true); console.log(c.isEqualNode(a), c === a, c.parentNode)`, "true false null;"},
+		{`console.log(document.title, document.URL, location.port, location.search, document.readyState)`,
+			"T https://example.com:8080/a/b.html?q=1#here 8080 ?q=1 complete;"},
+		{`document.title = 'new'; console.log(document.querySelector('title').text === undefined, document.title)`, "true new;"},
+		{`location.href = '../c'; `, "go https://example.com:8080/c;"},
+		{`console.log(document.querySelector('li').matches('ul li'), document.querySelector('li').closest('div') === a)`, "true true;"},
+		{`console.log(typeof window.a, window === self, a === window['a'])`, "object true true;"},
+	})
+}
+
+@(test)
+dom_sends_events :: proc(t: ^testing.T) {
+	all(t, {
+		{`var a = document.getElementById('a'), b = document.getElementById('b'), s = [];
+			for (const [n, x] of [['w', window], ['d', document], ['a', a], ['b', b]]) for (const c of [true, false])
+				x.addEventListener('t', e => s.push(n + (c ? 'c' : 'b') + e.eventPhase), c);
+			console.log(b.dispatchEvent(new Event('t', {bubbles: true})), s.join(' '))`, "true wc1 dc1 ac1 bc2 bb2 ab3 db3 wb3;"},
+		{`s = []; b.dispatchEvent(new Event('t')); console.log(s.join(' '))`, "wc1 dc1 ac1 bc2 bb2;"},
+		{`a.onclick = e => { e.preventDefault(); console.log(e.target.id, e.currentTarget.id, e.clientX) }; b.click()`, "b a 0;"},
+		{`b.setAttribute('onclick', 'console.log(this.id, event.type); return false'); a.onclick = null;
+			console.log(b.dispatchEvent(new MouseEvent('click', {cancelable: true})), typeof b.onclick)`, "b click;false function;"},
+		{`b.addEventListener('u', function f() { b.removeEventListener('u', f); b.addEventListener('u', () => console.log('late')); console.log('first') });
+			b.addEventListener('u', {handleEvent() { console.log('object') }}); b.dispatchEvent(new Event('u'))`, "first;object;"},
+		{`b.addEventListener('o', () => console.log('once'), {once: true}); b.dispatchEvent(new Event('o')); b.dispatchEvent(new Event('o'))`, "once;"},
+		{`var c = new AbortController; b.addEventListener('q', () => console.log('no'), {signal: c.signal}); c.abort(); b.dispatchEvent(new Event('q'));
+			console.log(c.signal.aborted, c.signal.reason.name)`, "true AbortError;"},
+		{`b.addEventListener('bad', () => { throw new Error('oops') }); b.addEventListener('bad', () => console.log('goes on')); b.dispatchEvent(new Event('bad'))`,
+			"Uncaught Error: oops (test:1);goes on;"},
+		{`onerror = (m, f, l, c, e) => { console.log(m, l, e.message); return true }; b.dispatchEvent(new Event('bad')); onerror = null`, "Uncaught Error: oops 1 oops;goes on;"},
+		{`addEventListener('unhandledrejection', e => { console.log(e.reason); e.preventDefault() }); Promise.reject('why')`, "why;"},
+		{`console.log(new CustomEvent('x', {detail: 5}).detail, new KeyboardEvent('k', {key: 'a'}).key, Event.AT_TARGET)`, "5 a 2;"},
+		{`var t = new EventTarget; t.addEventListener('x', e => console.log(e.target === t)); t.dispatchEvent(new Event('x'))`, "true;"},
+	})
+}
+
+@(test)
+dom_runs_scripts_in_order :: proc(t: ^testing.T) {
+	open(`<body><script>console.log(document.body.lastChild.nodeName, document.currentScript.id)</script><p>1</p><script src=one></script>
+		<script id=s>console.log(document.querySelectorAll('p').length, document.currentScript.id, document.readyState);
+		document.addEventListener('DOMContentLoaded', () => console.log('content')); onload = () => console.log('load', document.readyState);
+		Promise.resolve().then(() => console.log('micro'))</script><script type=module>no</script><script type=text/plain>no</script><p>2</p>`)
+	read()
+	got := strings.to_string(said)
+	testing.expectf(t, got == "SCRIPT ;one;1 s loading;micro;content;load complete;", "%q", got)
+	got = run(`var s = document.createElement('script'); s.textContent = 'console.log("now", document.currentScript === s)'; document.body.append(s); console.log('after');
+		document.body.append(s); var x = document.createElement('script'); x.src = 'far'; document.body.append(x)`)
+	testing.expectf(t, got == "now true;after;" && len(asked) == 1, "%q", got)
+}
+
+// Those in a <template> wait until a copy of them is put into the page, and what `innerHTML` makes never runs.
+@(test)
+dom_runs_copies_of_scripts :: proc(t: ^testing.T) {
+	open(`<body><template><script>console.log('copy')</script></template>`)
+	read()
+	testing.expect(t, strings.to_string(said) == "")
+	got := run(`var c = document.querySelector('template').content; document.body.append(c.cloneNode(true)); document.body.append(document.importNode(c, true))`)
+	testing.expectf(t, got == "copy;copy;", "%q", got)
+	got = run(`var d = document.createElement('div'); document.body.append(d); d.innerHTML = '<script>console.log(1)<\/script>'; document.body.append(d.cloneNode(true)); console.log(2)`)
+	testing.expectf(t, got == "2;", "%q", got)
+}
+
+// After a script that never ends, or takes all memory, nothing of the page runs any more.
+@(test)
+dom_ends_with_a_bad_script :: proc(t: ^testing.T) {
+	for source in ([?]string{"for (;;) {}", "var a = []; for (;;) a.push('x'.repeat(1000) + a.length)", "document.addEventListener('x', () => { for (;;) {} }); document.dispatchEvent(new Event('x'))"}) {
+		open(`<body onload="console.log('never')">`)
+		run("setTimeout(() => console.log('never'))")
+		read_on := run(source)
+		testing.expectf(t, the_dom.ended > .Thrown && read_on == "", "%v %q", the_dom.ended, read_on)
+		read()
+		clock = 100
+		testing.expect(t, !dom.timer_run(the_dom) && run("console.log(1)") == "")
+	}
+}
+
+@(test)
+dom_has_timers :: proc(t: ^testing.T) {
+	open(`<p>`)
+	read()
+	run(`setTimeout(() => console.log('b'), 20); setTimeout(x => console.log(x), 10, 'a'); var n = 0, i = setInterval(() => { console.log(++n); if (n == 3) clearInterval(i) }, 30);
+		var no = setTimeout(() => console.log('never'), 5); clearTimeout(no); setTimeout(() => { Promise.resolve().then(() => console.log('job')); throw 1 }, 40)`)
+	for clock < 200 {
+		for dom.timer_run(the_dom) {}
+		clock += 5
+	}
+	got := strings.to_string(said)
+	testing.expectf(t, got == "a;b;1;Uncaught 1 (test:2);job;2;3;", "%q", got)
+	_, has := dom.timer_due(the_dom)
+	testing.expect(t, !has)
+}
+// The prototype of an event is what a script wants it to be, and says nothing about its fields.
+@(test)
+dom_tells_errors_apart :: proc(t: ^testing.T) {
+	all(t, {
+		{`onerror = function () { console.log(arguments.length, arguments[0] instanceof Event) }; class E extends ErrorEvent {} dispatchEvent(new E('error'))`, "5 false;"},
+		{`dispatchEvent(Reflect.construct(Event, ['error'], ErrorEvent))`, "1 true;"},
+		{`var e = new Event('error'); Object.setPrototypeOf(e, ErrorEvent.prototype); dispatchEvent(e)`, "1 true;"},
+		{`try { console.log(e.message) } catch (x) { console.log(x.name) }`, "TypeError;"},
+		{`e = new MouseEvent('error'); Object.setPrototypeOf(e, ErrorEvent.prototype); try { console.log(e.message) } catch (x) { console.log(x.name) }`, "TypeError;"},
+		{`e = new ErrorEvent('error', {message: 'm', lineno: 3}); Object.setPrototypeOf(e, null); dispatchEvent(e)`, "5 false;"},
+	})
+}
+
+/*
+Objects that only lib:dom has for a moment stay while it has them: wrappers that were there before, and that no script has
+any more. Each case is done with the collection at each place that there is in it.
+*/
+@(test)
+dom_keeps_what_it_holds :: proc(t: ^testing.T) {
+	TEXT :: `<!DOCTYPE html><body><div id=o><div id=n><div><div><div><i id=p0></i><p id=p1></p><p id=p2></p><p id=p3></p><p id=p4 long-name=long-value>x</p></div></div></div></div></div>`
+	ready :: `function seen() { document.querySelectorAll('*').length; for (var x of document.querySelectorAll('*')) x.attributes.length && x.attributes[0].name }
+		function id(x) { return document.getElementById(x) }`
+	cases := [?]string {
+		// The path of an event
+		`var got; function f(e) { got = e.composedPath() } id('p2').onx = 0; id('p2').addEventListener('x', f); seen(); var e = new Event('x', {bubbles: true}), b = id('p2'); soon(N); b.dispatchEvent(e);
+			var at = b; for (var x of got) { if (x !== (at || window)) throw new Error('path'); at = at && at.parentNode }`,
+		// A list
+		`seen(); soon(N); var all = document.querySelectorAll('p'), i = 1; for (var x of all) if (!(x instanceof Node) || x.id !== 'p' + i++) throw new Error('list')`,
+		// What is beside a node while a script says what comes there
+		`seen(); id('p2').before({toString() { soon(N); return 't' }}, 'u', 'v'); if (id('p2').parentNode.childNodes.length !== 8 || id('p1').nextSibling.data !== 't') throw new Error('before')`,
+		`seen(); id('p2').after({toString() { soon(N); return 't' }}, 'u', 'v'); if (id('p3').previousSibling.data !== 'v') throw new Error('after')`,
+		`seen(); id('p2').replaceWith({toString() { soon(N); return 't' }}, 'u', 'v'); if (id('p3').previousSibling.data !== 'v') throw new Error('replace')`,
+		// An attribute
+		`seen(); id('p4').getAttributeNode('long-name'); var l = id('p4').attributes; soon(N); var a = l.removeNamedItem('long-name'); if (a.name !== 'long-name' || a.value !== 'long-value') throw new Error('attribute')`,
+		`seen(); var a = document.createAttribute('long-name'), p = id('p4'); a.value = 'w'; p.getAttributeNode('long-name'); soon(N); var o = p.setAttributeNode(a); if (o.value !== 'long-value' || o.name !== 'long-name' || p.getAttribute('long-name') !== 'w') throw new Error('attributes')`,
+		// The prototype for something new
+		`function F() {} F.prototype = Object.create(Event.prototype); F.prototype.q = 7; var e = Reflect.construct(Event, [{toString() { F.prototype = {}; soon(N); return 'x' }}], F); [{}, {}, {}, {}].length; if (e.q !== 7) throw new Error('proto')`,
+		`var get = (t, k) => { soon(N); return k === 'signal' ? new AbortController().signal : k === 'once' }; seen(); var n = 0, b = id('p2'); b.addEventListener('x', () => n++, new Proxy({}, {get})); seen(); b.dispatchEvent(new Event('x')); b.dispatchEvent(new Event('x')); if (n !== 1) throw new Error('options')`,
+		// Scripts that are put in
+		`seen(); var s = document.createElement('div'); s.innerHTML = '<p></p>'; for (var i = 0; i < 3; i++) { var x = document.createElement('script'); x.textContent = 'i += 10'; s.append(x) } x = null; seen(); i = 0; soon(N); document.body.append(s); if (i !== 30) throw new Error('scripts')`,
+	}
+	for source in cases {
+		for n in 0 ..< 40 {
+			open_spoilt(TEXT)
+			read()
+			run(ready)
+			text, _ := strings.replace_all(source, "soon(N)", fmt.tprintf("soon(%d)", n), context.temp_allocator)
+			got := run(text)
+			testing.expectf(t, got == "", "at %d: %s\n%s", n, got, source)
+			if got != "" {
+				break
+			}
+		}
+	}
+	// An event that the program sends, with no script around it
+	for n in 0 ..< 60 {
+		open_spoilt(TEXT)
+		read()
+		run(`for (var x of document.querySelectorAll("#n div")) x.setAttribute("onx", "soon(8);" + " ".repeat(150))`) // to be made between two listeners
+		run(fmt.tprintf(`%s
+			var n = 0; id('p2').addEventListener('x', e => {{ n++; soon(%d); id('n').setAttribute('onx', 'n += 100; soon(3)') }}); id('o').addEventListener('x', e => {{ n += 10; if (e.target.id !== 'p2' || e.type !== 'x') throw 1; soon(1) }}); seen()`, ready, n))
+		id := html.Id(0)
+		for at := html.ROOT; at != 0; at = html.following(&the_page.d, at) {
+			if name, _ := html.attr(&the_page.d, at, "id"); name == "p2" {
+				id = at
+			}
+		}
+		strings.builder_reset(&said)
+		dom.event_send(the_dom, id, "x", {.Bubbles})
+		testing.expect(t, strings.to_string(said) == "")
+		got := run("console.log(n)")
+		testing.expectf(t, got == "111;", "at %d: %s", n, got)
+	}
+	free_all(context.temp_allocator)
+}
+
+// What goes through the whole page costs fuel by how much it looks at, or a script could stop the window with a short loop.
+@(test)
+dom_counts_its_steps :: proc(t: ^testing.T) {
+	MANY :: 50_000
+	text := strings.builder_make(context.temp_allocator)
+	strings.write_string(&text, "<!DOCTYPE html><body><div id=a>")
+	for _ in 0 ..< MANY {
+		strings.write_string(&text, "<!---->")
+	}
+	strings.write_string(&text, "</div><div id=b k=l><input form=f></div>")
+	open(strings.to_string(text))
+	read()
+	run(`var a = document.querySelector('#a'), b = document.querySelector('#b'), first = a.firstChild, last = a.lastChild, f = () => {}, deep = b.firstChild;
+		var w = document.createTreeWalker(a, 1), other = document.implementation.createHTMLDocument(), form = document.createElement('form'); b.append(form);
+		document.body.after(document.createComment('')); var e = new Event('x', {bubbles: true}), copy = a.cloneNode(true);`)
+	Priced :: struct {
+		source: string,
+		least:  int,
+	}
+	for p in ([?]Priced {
+		{"document.title", MANY}, {"a.firstElementChild", MANY}, {"a.lastElementChild", MANY}, {"first.nextElementSibling", MANY}, {"last.previousElementSibling", MANY},
+		{"first.compareDocumentPosition(last)", MANY}, {"w.nextNode()", MANY}, {"a.children.length", MANY},
+		{"a.childNodes.length", MANY}, {"document.getElementById('none')", MANY}, {"typeof nothing", MANY}, {"form.elements.length", MANY},
+		{"a.textContent", MANY}, {"document.querySelector('p')", MANY}, {"document.querySelectorAll('p')", MANY}, 
+		{"b.append(a)", MANY}, {"b.append(copy)", MANY}, {"copy.remove()", MANY}, {"copy.innerHTML", MANY}, {"copy.innerHTML = ''", MANY}, {"a.normalize()", MANY},
+		{"document.documentElement.append('')", 1},
+		{"for (var i = 0; i < 1000; i++) setTimeout(f)", 100_000}, {"clearTimeout(5)", 100},
+		{"for (var i = 0; i < 4000; i++) b.addEventListener('x', () => {})", 1_000_000}, {"b.addEventListener('x', f)", 1000}, {"b.removeEventListener('x', f)", 1000},
+		{"b.dispatchEvent(e)", 4000},
+		{"var s = 'x'.repeat(100000), x = document.createElement('p'); x.append(s, s, s)", 1}, {"x.normalize()", 300_000 / 64}, {"x.firstChild.splitText(200000)", 200_000 / 64},
+	}) {
+		before := the_dom.vm.fuel
+		got := run(p.source)
+		spent := int(before - the_dom.vm.fuel)
+		testing.expectf(t, got == "" && the_dom.ended == .None && spent >= p.least, "%s: %d of %d %s", p.source, spent, p.least, got)
+	}
+	free_all(context.temp_allocator)
+}
+
+// When the page is nearly full, a text is either right or not there.
+@(test)
+dom_keeps_texts_apart :: proc(t: ^testing.T) {
+	texts := the_page
+	for room in 0 ..< 420 {
+		open(`<!DOCTYPE html><p id=p class=a>`)
+		read()
+		run("var p = document.getElementById('p'), i = document.implementation")
+		texts = the_page
+		all_bytes := texts.d.bytes
+		texts.d.bytes = all_bytes[:texts.d.used + room]
+		got := run(`function tell(f) { try { f() } catch (e) { if (e.name != 'RangeError') console.log(e) } }
+			function same(a, b) { if (a !== b) console.log(a, b) }
+			var one = 'ä'.repeat(20), two = 'ö'.repeat(30), three = 'ü'.repeat(25);
+			tell(() => { var t = i.createDocumentType(one, two, three); same(t.name, one); same(t.publicId, two); same(t.systemId, three) });
+			tell(() => { var t = i.createDocumentType('abc'.repeat(20), two, three); same(t.name, 'abc'.repeat(20)); same(t.publicId, two); same(t.systemId, three) });
+			tell(() => { var t = document.createProcessingInstruction(one, two); same(t.target, one); same(t.data, two) });
+			tell(() => { p.setAttribute('a-long-name-for-an-attribute', two); same(p.getAttribute('a-long-name-for-an-attribute'), two) });
+			tell(() => { p.classList.add(one, two); same(p.className, 'a ' + one + ' ' + two) });
+			tell(() => { p.classList.contains(one) && p.classList.replace(one, three) && same(p.className, 'a ' + three + ' ' + two) });
+			tell(() => { p.dataset.someOtherName = three; same(p.dataset.someOtherName, three) });
+			tell(() => { p.innerText = one + '\n' + two; same(p.textContent, one + two) });
+			tell(() => { p.replaceChildren(one, two, three); same(p.textContent, one + two + three) });
+			tell(() => { if (!p.firstChild || p.firstChild.data !== one) return; p.firstChild.replaceData(3, 5, two); same(p.firstChild.data, one.slice(0, 3) + two + one.slice(8)) })`)
+		texts.d.bytes = all_bytes
+		testing.expectf(t, got == "", "%d bytes: %s", room, got)
+		if got != "" {
+			break
+		}
+	}
+	free_all(context.temp_allocator)
+}
+
+// A Proxy of a node is no node.
+@(test)
+dom_takes_no_proxy :: proc(t: ^testing.T) {
+	all(t, {
+		{`var a = document.getElementById('a'), p = new Proxy(a, {}); function name(f) { try { f(); return 'nothing' } catch (e) { return e.name } }
+			console.log(name(() => p.firstChild), name(() => a.appendChild(p)), name(() => Reflect.get(a, 'id', p)), name(() => new Proxy(new Event('x'), {}).type), name(() => a.dispatchEvent(new Proxy(new Event('x'), {}))))`, "TypeError TypeError TypeError TypeError TypeError;"},
+	})
+}
+
+// What is in the content of a <template> counts for how deep the page is.
+@(test)
+dom_is_not_too_deep :: proc(t: ^testing.T) {
+	all(t, {
+		{`var t = document.createElement('template'), n = 1; try { for (; n < 2000; n++) { var u = document.createElement('template'); u.content.append(t); t = u } } catch (e) { console.log(e.name, n) }`,
+			"HierarchyRequestError 256;"},
+		{`t = document.createElement('p'), n = 1; try { for (; n < 2000; n++) { u = document.createElement('p'); u.append(t); t = u } } catch (e) { console.log(e.name, n) }`,
+			"HierarchyRequestError 512;"},
+	})
+}
+
+// -- Chance --
+
+/*
+What a page can do to the tree, in an order that no person would think of, and most of all while something of ours goes on:
+in listeners, in filters of a TreeWalker, in handlers and in scripts that are put into the page. Each node that was made has a
+mark, as an attribute or as its text, and the same as a property of its wrapper: a freed node whose place another one got
+would have the wrong one.
+*/
+@(private="file")
+CHANCE :: `
+var seed = SEED, held = [], count = 0, depth = 0, steps = 0;
+function r(n) { seed = Math.imul(seed ^ seed >>> 15, 0x2c1b3c6d) + 0x1b873593 | 0; return (seed >>> 8) % n }
+function pick(a) { return a[r(a.length)] }
+var tags = ['div', 'p', 'b', 'i', 'li', 'ul', 'span', 'section', 'template', 'table', 'td', 'svg', 'x-y', 'select', 'option'];
+var classes = ['a', 'b', 'c', 'd', 'a b', 'b c d', ''];
+function mark(n) {
+	var m = ++count;
+	n.m = m;
+	if (n.nodeType == 1) n.setAttribute('m', m); else if (n.nodeType == 3 || n.nodeType == 8) n.data = 't' + m;
+	return n;
+}
+function check(n) {
+	if (!n || n.m === undefined) return;
+	var is = n.nodeType == 1 ? n.getAttribute('m') : n.nodeType == 11 ? n.m : parseInt(n.data.slice(1)); // as normalize() joins texts
+	if (is != n.m) throw new Error('mark ' + n.m + ' has ' + is);
+}
+function make() {
+	var n, k = r(9);
+	if (k < 5) n = document.createElement(pick(tags));
+	else if (k < 7) n = document.createTextNode('');
+	else if (k == 7) n = document.createComment('');
+	else n = document.createDocumentFragment();
+	mark(n);
+	if (r(3) == 0) n.addEventListener(pick(['x', 'y']), listen, r(2) == 0);
+	if (r(6) == 0 && n.nodeType == 1) n.setAttribute('onx', 'act(); return false');
+	keep(n);
+	return n;
+}
+function keep(n) { if (n) { if (held.length < 40) held.push(n); else held[r(40)] = n } }
+function listen(e) { act(); check(e.target); check(e.currentTarget); act(); if (r(5) == 0) e.stopPropagation(); if (r(4) == 0) e.currentTarget.removeEventListener(e.type, listen) }
+function any() {
+	if (r(3) == 0 && document.body) {
+		var all = document.getElementsByTagName('*');
+		return all[r(all.length)];
+	}
+	return held.length ? pick(held) : document.body;
+}
+function markup(d) {
+	var s = '', n = r(4) + 1;
+	for (var i = 0; i < n; i++) {
+		var t = pick(tags);
+		s += '<' + t + ' m=' + (++count) + ' class="' + pick(classes) + '"' + (r(5) ? '' : ' onx=act()') + '>' + (r(2) ? 'w' : '') + (d ? markup(d - 1) : '') + (r(4) ? '</' + t + '>' : '');
+	}
+	return s;
+}
+function act() {
+	if (depth > 3 || ++steps > 3000) return;
+	depth++;
+	try { step(any(), any()) } catch (e) { if (!(e instanceof DOMException) && !(e instanceof TypeError) && !(e instanceof RangeError)) { depth = 0; throw e } }
+	depth--;
+}
+function step(a, b) {
+	check(a); check(b);
+	if (r(6) == 0) { for (var x of document.querySelectorAll('*')) x.attributes.length && x.attributes[0]; x = null } // wrappers that nobody has any more
+	if (r(3) == 0) soon(r(r(2) ? 12 : 200));
+	switch (r(39)) {
+	case 0: case 1: case 2: a.appendChild(make()); break;
+	case 3: case 4: a.appendChild(b); break;
+	case 5: a.insertBefore(b, a.childNodes[r(4)] || null); break;
+	case 6: case 7: a.remove(); break;
+	case 8: if (a != document.documentElement && a != document.body) a.innerHTML = markup(2); break;
+	case 9: a.insertAdjacentHTML(pick(['beforebegin', 'afterbegin', 'beforeend', 'afterend']), markup(1)); break;
+	case 10: case 11: keep(a.cloneNode(r(2) == 0)); held[held.length - 1].m = undefined; break;
+	case 12: a.replaceWith(make(), b, 'q'); break;
+	case 13: a.replaceChildren(...[b, make()].slice(r(2))); break;
+	case 14: a.className = pick(classes); break;
+	case 15: a.classList.toggle(pick(['a', 'b', 'c'])); break;
+	case 16: a.setAttribute(pick(['class', 'title', 'id', 'data-k', 'style']), pick(['a', 'u', 'x', 'color: red', 'display: none'])); break;
+	case 17: a.removeAttribute(pick(['class', 'title', 'id', 'onx'])); break;
+	case 18: case 19: case 20: a.dispatchEvent(new Event(pick(['x', 'y']), {bubbles: r(4) != 0, cancelable: true})); break;
+	case 21: gc(); break;
+	case 22: held.splice(r(held.length), 1 + r(8)); break;
+	case 23: for (var n of a.querySelectorAll(pick(['.a', 'b + *', ':not(.b)', 'li:first-child', '#x, div > p', ':has(b)']))) { check(n); if (r(5) == 0) act() } break;
+	case 24:
+		var w = document.createTreeWalker(a, -1, n => { check(n); if (r(4) == 0) act(); return 1 + r(3) }), k = 0;
+		while (k++ < 12 && check(w[pick(['nextNode', 'nextNode', 'nextNode', 'previousNode', 'parentNode', 'firstChild', 'lastChild', 'nextSibling', 'previousSibling'])]()));
+		break;
+	case 25: var s = document.createElement('script'); s.textContent = 'act(); act()'; a.appendChild(s); break;
+	case 26: for (var n = a.firstChild, k = 0; n && k++ < 20; n = n.nextSibling) { check(n); if (r(3) == 0) act() } break;
+	case 27: if (a != document.documentElement && a != document.body) a.outerHTML = markup(0); break;
+	case 28: a.normalize(); break;
+	case 29: if (a.content) a.content.appendChild(b); break;
+	case 30: a.addEventListener('x', act, {once: true}); break;
+	case 31: if (a.nodeType == 1) a.textContent = r(2) ? 'text' : ''; break;
+	case 32: var l = a.children; for (var i = 0; i < l.length && i < 20; i++) { check(l[i]); if (r(4) == 0) act() } break;
+	case 33: a.setAttribute('onx', pick(['act()', 'this.remove()', 'gc(); act()', '}{'])); a.onx && a.onx(); break;
+	case 34: a[pick(['before', 'after', 'replaceWith', 'append', 'prepend'])]({toString() { act(); soon(r(12)); return 'w' }}, 'v', b); break;
+	case 35: if (a.nodeType == 1) { var o = a.attributes[r(a.attributes.length)], g = o.name, v = o.value; if (g == 'm') break; soon(r(12)); if (a.removeAttributeNode(o) != o || o.value !== v || o.name !== g) throw new Error('mark: attribute'); if (b.nodeType == 1) { soon(r(12)); b.setAttributeNode(o); if (b.getAttribute(g) !== v) throw new Error('mark: moved') } } break;
+	case 36: var at = a.getRootNode(), p = [], e = new Event('z'), f = e => p = e.composedPath(); a.addEventListener('z', f); soon(r(20)); try { a.dispatchEvent(e) } finally { a.removeEventListener('z', f) } for (at = a; at; at = at.parentNode) if (p.shift() !== at) throw new Error('mark: path'); break;
+	case 37: if (a.nodeType == 1) { var l = a.closest('*'), q = a.matches('.a'); if (l !== a || q !== a.classList.contains('a')) throw new Error('mark: closest') } break;
+	case 38: var u = document.createElement('template'); mark(u); u.content.append(b); keep(u); if (r(2)) a.appendChild(u); break;
+	}
+}
+function look() {
+	var w = document.createTreeWalker(document), n;
+	while (n = w.nextNode()) check(n);
+	held.forEach(check);
+}
+`
+
+// Overwrites what is about to be freed, so that whoever still has it notices. Then the collector goes on as always.
+@(private="file")
+spoil :: proc "contextless" (vm: ^js.VM, user_ptr: rawptr) {
+	dom_sweep(vm, user_ptr)
+	for at := u32(1); at < vm.frontier; {
+		h := (^js.Header)(vm.heap[int(at) * js.GRANULE:])
+		if .Marked not_in h.flags && (h.kind == .Host || h.kind == .Array || h.kind == .Object) {
+			for &byte in ([^]u8)(h)[size_of(js.Header):int(h.size) * js.GRANULE] {
+				byte = 0xDD
+			}
+		}
+		at += h.size
+	}
+}
+
+@(private="file")
+dom_sweep: proc "contextless" (vm: ^js.VM, user_ptr: rawptr)
+
+// soon(n): the next collection comes when n more pieces of memory are in use, so in the middle of what is called next.
+@(private="file")
+soon :: proc "contextless" (vm: ^js.VM, this: js.Value, args: []js.Value) -> (result: js.Value, ok: bool) {
+	n := js.to_int32(vm, js.arg(args, 0)) or_return
+	vm.bins, vm.bins_used = {}, 0
+	vm.limit = min(vm.frontier + u32(max(n, 0)), vm.granules)
+	return js.UNDEFINED, true
+}
+
+@(private="file")
+open_spoilt :: proc(text: string, seed := u64(1), size := len(memory)) {
+	open(text, seed, size)
+	dom_sweep = the_dom.vm.host_sweep
+	the_dom.vm.host_sweep = spoil
+	js.vm_define_native(&the_dom.vm, the_dom.vm.global, "gc", gc)
+	js.vm_define_native(&the_dom.vm, the_dom.vm.global, "soon", soon)
+}
+
+@(private="file")
+gc :: proc "contextless" (vm: ^js.VM, this: js.Value, args: []js.Value) -> (result: js.Value, ok: bool) {
+	js.vm_gc(vm)
+	return js.UNDEFINED, true
+}
+
+// The links between nodes fit, and no wrapper is of a node that is gone.
+@(private="file")
+tree_is_whole :: proc(d: ^html.Document) -> string {
+	for id := html.Id(1); int(id) < d.node_count; id += 1 {
+		n := &d.nodes[id]
+		if n.kind == .Free {
+			if the_dom.wrappers[id] != nil {
+				return fmt.tprintf("%d is free and has a wrapper", id)
+			}
+			continue
+		}
+		before := html.Id(0)
+		for at := n.first; at != 0; at = d.nodes[at].next {
+			if one := &d.nodes[at]; one.kind == .Free || one.parent != id || one.before != before {
+				return fmt.tprintf("%d in %d is %v, in %d, after %d", at, id, one.kind, one.parent, one.before)
+			}
+			before = at
+		}
+		if n.last != before {
+			return fmt.tprintf("the last of %d is %d, not %d", id, n.last, before)
+		}
+	}
+	return ""
+}
+
+// The same tree in another page, which makes all of its looks from the start
+@(private="file")
+page_copy :: proc(to, from: ^page.Page) {
+	nodes, attrs, bytes := to.d.nodes, to.d.attrs, to.d.bytes
+	to.d = from.d
+	to.d.nodes, to.d.attrs, to.d.bytes = nodes, attrs, bytes
+	copy(nodes, from.d.nodes[:from.d.node_count])
+	copy(attrs, from.d.attrs[:from.d.attr_count])
+	copy(bytes, from.d.bytes[:from.d.used])
+	to.has_page, to.parser.over = true, from.parser.over
+	to.c.scripts = from.c.scripts
+	to.pointed = from.pointed
+}
+
+@(private="file")
+DOM_ROUNDS :: #config(DOM_ROUNDS, 60)
+@(private="file")
+DOM_FIRST :: #config(DOM_FIRST, 0)
+
+@(test)
+dom_survives_chance :: proc(t: ^testing.T) {
+	other := page_new()
+	defer free(other)
+	counts: [css.Changed]int
+	ended := 0
+	for round in DOM_FIRST ..< DOM_FIRST + DOM_ROUNDS {
+		free_all(context.temp_allocator)
+		dice := Dice{u64(round) * 0x9E37_79B9 + 1} // so that one round can be done alone
+		text := strings.builder_make(context.temp_allocator)
+		strings.write_string(&text, "<!DOCTYPE html><body>")
+		for _ in 0 ..< 1 + roll(&dice, 6) { // so that much happens while the parser is not through
+			fmt.sbprintf(&text, "%s<script>act(); act(); act()</script>", tree_make(&dice, 1 + roll(&dice, 8)))
+		}
+		sheet := style_sheet_make(&dice, 4 + roll(&dice, 30), round % 2 == 0, round % 4 > 1)
+		// With little memory, collections come by themselves in the middle of anything, and some scripts end early.
+		open_spoilt(strings.to_string(text), u64(round), (260 + round % 64) << 10 if round % 4 == 1 else len(memory))
+		p := the_page
+		page.style_begin(p, PAGE_WIDE, PAGE_HIGH)
+		css.sheet_add(&p.c, sheet)
+		all_nodes := p.d.nodes
+		if round % 3 == 0 {
+			p.d.nodes = p.d.nodes[:200 + roll(&dice, 200)] // which are soon full
+		}
+		defer p.d.nodes = all_nodes
+		source, _ := strings.replace(CHANCE, "SEED", fmt.tprint(round * 7919 + 1), 1, context.temp_allocator)
+		dom.script_run(the_dom, {}, source, "chance")
+		fine := proc(t: ^testing.T, round, step: int) -> bool {
+			said := strings.to_string(said)
+			broken := tree_is_whole(&the_page.d)
+			testing.expectf(t, broken == "" && !strings.contains(said, "mark"), "round %d, step %d: %s %s", round, step, broken, said)
+			return broken == "" && !strings.contains(said, "mark")
+		}
+		for step := 0; ; step += 1 {
+			_, waits := dom.read_on(the_dom)
+			if !fine(t, round, step) {
+				return
+			}
+			if !waits {
+				break
+			}
+		}
+		dom.read_end(the_dom)
+		page.lay(p)
+		for step in 0 ..< 25 {
+			dom.script_run(the_dom, {}, "steps = 0; for (var i = 0; i < 3; i++) act(); look()", "step")
+			if the_dom.vm.error != .None {
+				ended += 1
+				break
+			}
+			if !fine(t, round, step) {
+				return
+			}
+			page.room_make(p)
+			page_copy(other, p)
+			counts[page.restyle(p, 0)] += 1
+			page.style_begin(other, PAGE_WIDE, PAGE_HIGH)
+			css.sheet_add(&other.c, sheet)
+			page.lay(other)
+			if what := page_differs(p, other); what != "" {
+				testing.expectf(t, false, "round %d, step %d: %s\n%s\n%s", round, step, what, strings.to_string(text), sheet)
+				return
+			}
+		}
+		// Nothing holds what is not in the page any more, so all of that has to go.
+		if the_dom.vm.error == .None {
+			dom.script_run(the_dom, {}, "held = []; gc()", "end")
+			js.vm_gc(&the_dom.vm)
+			left := 0
+			for id := html.Id(1); int(id) < p.d.node_count; id += 1 {
+				top := id
+				for {
+					n := &p.d.nodes[top]
+					up := n.content if n.kind == .Fragment else n.parent // out of a <template>
+					if up == 0 {
+						break
+					}
+					top = up
+				}
+				left += int(p.d.nodes[id].kind != .Free && top != html.ROOT)
+			}
+			testing.expectf(t, left == 0, "round %d: %d nodes are left over", round, left)
+		}
+	}
+	testing.expectf(t, ended < DOM_ROUNDS / 2 && counts[.Places] > DOM_ROUNDS, "%d of %d ended early, %v", ended, DOM_ROUNDS, counts)
+	when DOM_ROUNDS > 100 {fmt.eprintln(ended, counts)}
+}

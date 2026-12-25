@@ -1,0 +1,682 @@
+#+vet !unused-procedures
+package dom
+
+import "lib:html"
+import "lib:js"
+
+// The classes that a script sees, and which one an element has. https://html.spec.whatwg.org/multipage/indices.html#element-interfaces
+
+@(private)
+Interface :: enum u8 {
+	None,
+	Event_Target, Node, Attr, Character_Data, Text, Comment, Instruction, Doctype, Fragment, Document,
+	Element, Svg_Element, Math_Element, Html_Element,
+	Anchor, Area, Audio, Base, Body, Br, Button, Canvas, Data, Datalist, Details, Dialog, Directory, Div, Dlist, Embed, Fieldset, Font, Form, Frame,
+	Frameset, Heading, Head, Hr, Html, Iframe, Image, Input, Label, Legend, Li, Link, Map, Marquee, Media, Menu, Meta, Meter, Mod, Object, Ol,
+	Optgroup, Option, Output, Paragraph, Param, Picture, Pre, Progress, Quote, Script, Select, Slot, Source, Span, Style, Table, Caption, Cell, Col,
+	Row, Section, Template, Textarea, Time, Title, Track, Ul, Unknown, Video,
+	Node_List, Html_Collection, Dom_Token_List, Dom_String_Map, Named_Node_Map, Dom_Exception, Dom_Implementation, Dom_Parser, Tree_Walker, Node_Filter,
+	Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, Navigator, Performance,
+	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
+	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Submit_Event,
+}
+
+@(private)
+Kind :: struct {
+	name:   string,
+	parent: Interface,
+}
+
+@(private, rodata)
+KINDS := [Interface]Kind {
+	.None = {}, .Event_Target = {"EventTarget", .None}, .Node = {"Node", .Event_Target}, .Attr = {"Attr", .Node},
+	.Character_Data = {"CharacterData", .Node}, .Text = {"Text", .Character_Data}, .Comment = {"Comment", .Character_Data},
+	.Instruction = {"ProcessingInstruction", .Character_Data}, .Doctype = {"DocumentType", .Node}, .Fragment = {"DocumentFragment", .Node},
+	.Document = {"Document", .Node}, .Element = {"Element", .Node}, .Svg_Element = {"SVGElement", .Element}, .Math_Element = {"MathMLElement", .Element},
+	.Html_Element = {"HTMLElement", .Element},
+	.Anchor = {"HTMLAnchorElement", .Html_Element}, .Area = {"HTMLAreaElement", .Html_Element}, .Audio = {"HTMLAudioElement", .Media},
+	.Base = {"HTMLBaseElement", .Html_Element}, .Body = {"HTMLBodyElement", .Html_Element}, .Br = {"HTMLBRElement", .Html_Element},
+	.Button = {"HTMLButtonElement", .Html_Element}, .Canvas = {"HTMLCanvasElement", .Html_Element}, .Data = {"HTMLDataElement", .Html_Element},
+	.Datalist = {"HTMLDataListElement", .Html_Element}, .Details = {"HTMLDetailsElement", .Html_Element}, .Dialog = {"HTMLDialogElement", .Html_Element},
+	.Directory = {"HTMLDirectoryElement", .Html_Element}, .Div = {"HTMLDivElement", .Html_Element}, .Dlist = {"HTMLDListElement", .Html_Element},
+	.Embed = {"HTMLEmbedElement", .Html_Element}, .Fieldset = {"HTMLFieldSetElement", .Html_Element}, .Font = {"HTMLFontElement", .Html_Element},
+	.Form = {"HTMLFormElement", .Html_Element}, .Frame = {"HTMLFrameElement", .Html_Element}, .Frameset = {"HTMLFrameSetElement", .Html_Element},
+	.Heading = {"HTMLHeadingElement", .Html_Element}, .Head = {"HTMLHeadElement", .Html_Element}, .Hr = {"HTMLHRElement", .Html_Element},
+	.Html = {"HTMLHtmlElement", .Html_Element}, .Iframe = {"HTMLIFrameElement", .Html_Element}, .Image = {"HTMLImageElement", .Html_Element},
+	.Input = {"HTMLInputElement", .Html_Element}, .Label = {"HTMLLabelElement", .Html_Element}, .Legend = {"HTMLLegendElement", .Html_Element},
+	.Li = {"HTMLLIElement", .Html_Element}, .Link = {"HTMLLinkElement", .Html_Element}, .Map = {"HTMLMapElement", .Html_Element},
+	.Marquee = {"HTMLMarqueeElement", .Html_Element}, .Media = {"HTMLMediaElement", .Html_Element}, .Menu = {"HTMLMenuElement", .Html_Element},
+	.Meta = {"HTMLMetaElement", .Html_Element}, .Meter = {"HTMLMeterElement", .Html_Element}, .Mod = {"HTMLModElement", .Html_Element},
+	.Object = {"HTMLObjectElement", .Html_Element}, .Ol = {"HTMLOListElement", .Html_Element}, .Optgroup = {"HTMLOptGroupElement", .Html_Element},
+	.Option = {"HTMLOptionElement", .Html_Element}, .Output = {"HTMLOutputElement", .Html_Element}, .Paragraph = {"HTMLParagraphElement", .Html_Element},
+	.Param = {"HTMLParamElement", .Html_Element}, .Picture = {"HTMLPictureElement", .Html_Element}, .Pre = {"HTMLPreElement", .Html_Element},
+	.Progress = {"HTMLProgressElement", .Html_Element}, .Quote = {"HTMLQuoteElement", .Html_Element}, .Script = {"HTMLScriptElement", .Html_Element},
+	.Select = {"HTMLSelectElement", .Html_Element}, .Slot = {"HTMLSlotElement", .Html_Element}, .Source = {"HTMLSourceElement", .Html_Element},
+	.Span = {"HTMLSpanElement", .Html_Element}, .Style = {"HTMLStyleElement", .Html_Element}, .Table = {"HTMLTableElement", .Html_Element},
+	.Caption = {"HTMLTableCaptionElement", .Html_Element}, .Cell = {"HTMLTableCellElement", .Html_Element}, .Col = {"HTMLTableColElement", .Html_Element},
+	.Row = {"HTMLTableRowElement", .Html_Element}, .Section = {"HTMLTableSectionElement", .Html_Element}, .Template = {"HTMLTemplateElement", .Html_Element},
+	.Textarea = {"HTMLTextAreaElement", .Html_Element}, .Time = {"HTMLTimeElement", .Html_Element}, .Title = {"HTMLTitleElement", .Html_Element},
+	.Track = {"HTMLTrackElement", .Html_Element}, .Ul = {"HTMLUListElement", .Html_Element}, .Unknown = {"HTMLUnknownElement", .Html_Element},
+	.Video = {"HTMLVideoElement", .Media},
+	.Node_List = {"NodeList", .None}, .Html_Collection = {"HTMLCollection", .None}, .Dom_Token_List = {"DOMTokenList", .None},
+	.Dom_String_Map = {"DOMStringMap", .None}, .Named_Node_Map = {"NamedNodeMap", .None}, .Dom_Exception = {"DOMException", .None},
+	.Dom_Implementation = {"DOMImplementation", .None}, .Dom_Parser = {"DOMParser", .None}, .Tree_Walker = {"TreeWalker", .None}, .Node_Filter = {"NodeFilter", .None},
+	.Abort_Controller = {"AbortController", .None}, .Abort_Signal = {"AbortSignal", .Event_Target}, .Media_Query_List = {"MediaQueryList", .Event_Target},
+	.Window = {"Window", .Event_Target}, .Location = {"Location", .None}, .Navigator = {"Navigator", .None}, .Performance = {"Performance", .None},
+	.Event = {"Event", .None}, .Custom_Event = {"CustomEvent", .Event}, .Ui_Event = {"UIEvent", .Event}, .Mouse_Event = {"MouseEvent", .Ui_Event},
+	.Wheel_Event = {"WheelEvent", .Mouse_Event}, .Pointer_Event = {"PointerEvent", .Mouse_Event}, .Keyboard_Event = {"KeyboardEvent", .Ui_Event},
+	.Focus_Event = {"FocusEvent", .Ui_Event}, .Input_Event = {"InputEvent", .Ui_Event}, .Composition_Event = {"CompositionEvent", .Ui_Event},
+	.Error_Event = {"ErrorEvent", .Event}, .Rejection_Event = {"PromiseRejectionEvent", .Event}, .Message_Event = {"MessageEvent", .Event},
+	.Hash_Event = {"HashChangeEvent", .Event}, .Pop_Event = {"PopStateEvent", .Event}, .Submit_Event = {"SubmitEvent", .Event},
+}
+
+// What stands for a node
+@(private)
+interface_of :: proc "contextless" (doc: ^html.Document, id: Id) -> Interface {
+	n := &doc.nodes[id]
+	switch n.kind {
+	case .Document:    return .Document
+	case .Text:        return .Text
+	case .Comment:     return .Comment
+	case .Doctype:     return .Doctype
+	case .Instruction: return .Instruction
+	case .Fragment:    return .Fragment
+	case .Free:        return .Node
+	case .Element:
+	}
+	switch n.space {
+	case .Svg:  return .Svg_Element
+	case .Math: return .Math_Element
+	case .None:
+	}
+	#partial switch n.tag {
+	case .A: return .Anchor
+	case .Area: return .Area
+	case .Audio: return .Audio
+	case .Base: return .Base
+	case .Body: return .Body
+	case .Br: return .Br
+	case .Button: return .Button
+	case .Canvas: return .Canvas
+	case .Data: return .Data
+	case .Datalist: return .Datalist
+	case .Details: return .Details
+	case .Dialog: return .Dialog
+	case .Dir: return .Directory
+	case .Div: return .Div
+	case .Dl: return .Dlist
+	case .Embed: return .Embed
+	case .Fieldset: return .Fieldset
+	case .Font: return .Font
+	case .Form: return .Form
+	case .Frame: return .Frame
+	case .Frameset: return .Frameset
+	case .H1, .H2, .H3, .H4, .H5, .H6: return .Heading
+	case .Head: return .Head
+	case .Hr: return .Hr
+	case .Html: return .Html
+	case .Iframe: return .Iframe
+	case .Img: return .Image
+	case .Input: return .Input
+	case .Label: return .Label
+	case .Legend: return .Legend
+	case .Li: return .Li
+	case .Link: return .Link
+	case .Map: return .Map
+	case .Marquee: return .Marquee
+	case .Menu: return .Menu
+	case .Meta: return .Meta
+	case .Meter: return .Meter
+	case .Ins, .Del: return .Mod
+	case .Object: return .Object
+	case .Ol: return .Ol
+	case .Optgroup: return .Optgroup
+	case .Option: return .Option
+	case .Output: return .Output
+	case .P: return .Paragraph
+	case .Param: return .Param
+	case .Picture: return .Picture
+	case .Pre, .Listing, .Xmp: return .Pre
+	case .Progress: return .Progress
+	case .Q, .Blockquote: return .Quote
+	case .Script: return .Script
+	case .Select: return .Select
+	case .Source: return .Source
+	case .Span: return .Span
+	case .Style: return .Style
+	case .Table: return .Table
+	case .Caption: return .Caption
+	case .Td, .Th: return .Cell
+	case .Col, .Colgroup: return .Col
+	case .Tr: return .Row
+	case .Tbody, .Thead, .Tfoot: return .Section
+	case .Template: return .Template
+	case .Textarea: return .Textarea
+	case .Time: return .Time
+	case .Title: return .Title
+	case .Track: return .Track
+	case .Ul: return .Ul
+	case .Video: return .Video
+	case .Applet, .Bgsound, .Image, .Keygen, .Mglyph, .Mi, .Mn, .Mo, .Ms, .Mtext, .Annotation_Xml, .Desc, .Foreignobject, .Math, .Svg: return .Unknown
+	case .Unknown:
+		name := html.name_of(doc, id)
+		if name == "slot" {
+			return .Slot
+		}
+		for c in transmute([]u8)name {
+			if c == '-' { // https://html.spec.whatwg.org/multipage/dom.html#htmlunknownelement
+				return .Html_Element
+			}
+		}
+		return .Unknown
+	}
+	return .Html_Element
+}
+
+// -- The tables for lib:js, which has to have them for as long as the program runs --
+
+@(private)
+classes: [Interface]js.Class
+@(private)
+rows: [1024]js.Accessor_Row // of all classes
+@(private)
+row_count: int
+@(private)
+field_slots: [len(FIELDS)]u8
+
+@(private)
+interface_from :: proc "contextless" (class: rawptr) -> Interface {
+	return Interface((uintptr(class) - uintptr(&classes)) / size_of(js.Class))
+}
+
+@(private)
+row_add :: proc "contextless" (row: js.Accessor_Row) {
+	rows[row_count] = row
+	row_count += 1
+}
+
+@(private)
+rows_fill :: proc "contextless" (which: Interface, own: []js.Accessor_Row) {
+	from := row_count
+	for row in own {
+		row_add(row)
+	}
+	for r, i in REFLECTS {
+		if r.on == which {
+			row_add({r.name, reflect_get, reflect_set, i32(i)})
+		}
+	}
+	for f, i in FIELDS {
+		if f.of == which {
+			field_slots[i] = u8(field_slot(i))
+			row_add({f.name, event_field, nil, i32(i)})
+		}
+	}
+	#partial switch which {
+	case .Html_Element, .Svg_Element, .Document, .Window:
+		for name, i in HANDLERS[:len(HANDLERS) if which == .Window else len(HANDLERS) - HANDLERS_OF_WINDOW] {
+			row_add({name, handler_read, handler_write, i32(i)})
+		}
+	case .Abort_Signal:
+		row_add({"onabort", handler_read, handler_write, 0})
+	}
+	classes[which].accessors = rows[from:row_count]
+}
+
+@(private)
+classes_fill :: proc "contextless" () {
+	if classes[.Node].name != "" {
+		return
+	}
+	for kind, which in KINDS {
+		classes[which].name = kind.name
+		classes[which].parent = &classes[kind.parent] if kind.parent != .None else nil
+		classes[which].above = .Object
+	}
+	of :: proc "contextless" (which: Interface, methods: []js.Method, own: []js.Accessor_Row) {
+		classes[which].methods = methods
+		rows_fill(which, own)
+	}
+	maker :: proc "contextless" (which: Interface, make: js.Native_Proc, arity := u8(0)) {
+		classes[which].make, classes[which].arity = make, arity
+	}
+	row_count = 0
+	of(.Event_Target, TARGET_METHODS[:], {})
+	of(.Node, NODE_METHODS[:], NODE_ROWS[:])
+	of(.Attr, {}, ATTR_ROWS[:])
+	of(.Character_Data, DATA_METHODS[:], DATA_ROWS[:])
+	of(.Text, TEXT_METHODS[:], TEXT_ROWS[:])
+	of(.Instruction, {}, INSTRUCTION_ROWS[:])
+	of(.Doctype, CHILD_METHODS[:], DOCTYPE_ROWS[:])
+	of(.Fragment, PARENT_METHODS[:], PARENT_ROWS[:])
+	of(.Document, DOCUMENT_METHODS[:], DOCUMENT_ROWS[:])
+	of(.Element, ELEMENT_METHODS[:], ELEMENT_ROWS[:])
+	of(.Html_Element, HTML_METHODS[:], HTML_ROWS[:])
+	of(.Svg_Element, {}, SVG_ROWS[:])
+	for which in Interface.Anchor ..= Interface.Video {
+		#partial switch which {
+		case .Anchor, .Area: of(which, LINK_METHODS[:], LINK_ROWS[:])
+		case .Link:     of(which, {}, LINK_ROWS[:1])
+		case .Script:   of(which, {}, SCRIPT_ROWS[:])
+		case .Form:     of(which, {}, FORM_ROWS[:])
+		case .Select:   of(which, {}, SELECT_ROWS[:])
+		case .Datalist: of(which, {}, SELECT_ROWS[:])
+		case .Table:    of(which, {}, TABLE_ROWS[:])
+		case .Section:  of(which, {}, SECTION_ROWS[:])
+		case .Row:      of(which, {}, ROW_ROWS[:])
+		case .Template: of(which, {}, TEMPLATE_ROWS[:])
+		case .Option:   of(which, {}, OPTION_ROWS[:])
+		case .Output:   of(which, {}, OUTPUT_ROWS[:])
+		case: of(which, {}, {})
+		}
+	}
+	of(.Node_List, LIST_METHODS[:1], LIST_ROWS[:])
+	of(.Html_Collection, LIST_METHODS[:], LIST_ROWS[:])
+	of(.Dom_Token_List, TOKENS_METHODS[:], TOKENS_ROWS[:])
+	of(.Named_Node_Map, ATTRS_METHODS[:], ATTRS_ROWS[:])
+	of(.Dom_Exception, {}, ERROR_ROWS[:])
+	of(.Dom_Implementation, IMPLEMENTATION_METHODS[:], {})
+	of(.Dom_Parser, PARSER_METHODS[:], {})
+	of(.Tree_Walker, WALKER_METHODS[:], WALKER_ROWS[:])
+	of(.Abort_Controller, CONTROLLER_METHODS[:], CONTROLLER_ROWS[:])
+	of(.Abort_Signal, SIGNAL_METHODS[:], SIGNAL_ROWS[:])
+	of(.Media_Query_List, MEDIA_METHODS[:], MEDIA_ROWS[:])
+	of(.Window, WINDOW_METHODS[:], WINDOW_ROWS[:])
+	of(.Location, LOCATION_METHODS[:], LOCATION_ROWS[:])
+	of(.Navigator, {}, NAVIGATOR_ROWS[:])
+	of(.Performance, PERFORMANCE_METHODS[:], {})
+	of(.Event, EVENT_METHODS[:], EVENT_ROWS[:])
+	for which in Interface.Custom_Event ..= Interface.Submit_Event {
+		methods := EVENT_MORE_METHODS[:]
+		#partial switch which {
+		case .Custom_Event:   methods = methods[0:1]
+		case .Ui_Event:       methods = methods[1:2]
+		case .Mouse_Event:    methods = methods[2:3]
+		case .Keyboard_Event: methods = methods[3:4]
+		case: methods = {}
+		}
+		of(which, methods, {})
+	}
+	for which in Interface.Event ..= Interface.Submit_Event {
+		maker(which, event_construct, 1)
+	}
+	maker(.Event_Target, target_construct)
+	maker(.Document, document_construct)
+	maker(.Text, text_construct)
+	maker(.Comment, comment_construct)
+	maker(.Fragment, fragment_construct)
+	maker(.Dom_Exception, error_construct)
+	maker(.Dom_Parser, parser_construct)
+	maker(.Abort_Controller, controller_construct)
+	classes[.Abort_Signal].statics = SIGNAL_STATICS[:]
+	classes[.Dom_Exception].above = .Error
+	classes[.Node].constants = NODE_CONSTANTS[:]
+	classes[.Event].constants = EVENT_CONSTANTS[:]
+	classes[.Node_Filter].constants = FILTER_CONSTANTS[:]
+	classes[.Dom_Exception].constants = ERROR_CONSTANTS[:]
+	classes[.Node_List].lists = .All
+	classes[.Dom_Token_List].lists = .All
+	classes[.Html_Collection].lists = .Items
+	classes[.Named_Node_Map].lists = .Items
+}
+
+// The parts that several classes share are written out in each, as a class has one list of methods.
+@(private)
+TARGET_METHODS := [?]js.Method{{"addEventListener", target_add, 2}, {"dispatchEvent", target_dispatch, 1}, {"removeEventListener", target_remove, 2}}
+
+@(private)
+NODE_METHODS := [?]js.Method {
+	{"appendChild", node_append_child, 1}, {"cloneNode", node_clone, 0}, {"compareDocumentPosition", node_compare, 1}, {"contains", node_contains, 1},
+	{"getRootNode", node_get_root, 0}, {"hasChildNodes", node_has_child_nodes, 0}, {"insertBefore", node_insert_before, 2},
+	{"isDefaultNamespace", node_is_default_space, 1}, {"isEqualNode", node_is_equal, 1}, {"isSameNode", node_is_same, 1},
+	{"lookupNamespaceURI", node_lookup_space, 1}, {"lookupPrefix", node_lookup_prefix, 1}, {"normalize", node_normalize, 0},
+	{"removeChild", node_remove_child, 1}, {"replaceChild", node_replace_child, 2},
+}
+@(private)
+NODE_ROWS := [?]js.Accessor_Row {
+	{"nodeType", node_get, nil, i32(Node_Get.Type)}, {"nodeName", node_get, nil, i32(Node_Get.Name)}, {"baseURI", node_get, nil, i32(Node_Get.Base)},
+	{"isConnected", node_get, nil, i32(Node_Get.Is_Connected)}, {"ownerDocument", node_get, nil, i32(Node_Get.Owner)},
+	{"parentNode", node_get, nil, i32(Node_Get.Parent)}, {"parentElement", node_get, nil, i32(Node_Get.Parent_Element)},
+	{"childNodes", node_get, nil, i32(Node_Get.Kids)}, {"firstChild", node_get, nil, i32(Node_Get.First)}, {"lastChild", node_get, nil, i32(Node_Get.Last)},
+	{"previousSibling", node_get, nil, i32(Node_Get.Before)}, {"nextSibling", node_get, nil, i32(Node_Get.Next)},
+	{"nodeValue", node_get, node_value_set, i32(Node_Get.Value)}, {"textContent", node_get, node_value_set, i32(Node_Get.Text)},
+}
+@(private)
+NODE_CONSTANTS := [?]js.Constant {
+	{"ELEMENT_NODE", 1}, {"ATTRIBUTE_NODE", 2}, {"TEXT_NODE", 3}, {"CDATA_SECTION_NODE", 4}, {"ENTITY_REFERENCE_NODE", 5}, {"ENTITY_NODE", 6},
+	{"PROCESSING_INSTRUCTION_NODE", 7}, {"COMMENT_NODE", 8}, {"DOCUMENT_NODE", 9}, {"DOCUMENT_TYPE_NODE", 10}, {"DOCUMENT_FRAGMENT_NODE", 11},
+	{"NOTATION_NODE", 12}, {"DOCUMENT_POSITION_DISCONNECTED", 1}, {"DOCUMENT_POSITION_PRECEDING", 2}, {"DOCUMENT_POSITION_FOLLOWING", 4},
+	{"DOCUMENT_POSITION_CONTAINS", 8}, {"DOCUMENT_POSITION_CONTAINED_BY", 16}, {"DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC", 32},
+}
+
+@(private)
+ATTR_ROWS := [?]js.Accessor_Row {
+	{"name", attr_get, nil, 0}, {"localName", attr_get, nil, 0}, {"nodeName", attr_get, nil, 0}, {"value", attr_get, attr_set, 1},
+	{"nodeValue", attr_get, attr_set, 1}, {"textContent", attr_get, attr_set, 1}, {"ownerElement", attr_get, nil, 2}, {"specified", attr_get, nil, 3},
+	{"nodeType", attr_get, nil, 4}, {"prefix", attr_get, nil, 5}, {"namespaceURI", attr_get, nil, 5},
+}
+
+@(private)
+CHILD_METHODS := [?]js.Method{{"after", node_after, 0}, {"before", node_before, 0}, {"remove", node_remove, 0}, {"replaceWith", node_replace_with, 0}}
+@(private)
+DATA_METHODS := [?]js.Method {
+	{"after", node_after, 0}, {"appendData", data_append, 1}, {"before", node_before, 0}, {"deleteData", data_delete, 2}, {"insertData", data_insert, 2},
+	{"remove", node_remove, 0}, {"replaceData", data_replace, 3}, {"replaceWith", node_replace_with, 0}, {"substringData", data_substring, 2},
+}
+@(private)
+DATA_ROWS := [?]js.Accessor_Row {
+	{"data", data_get, data_put, 0}, {"length", data_length, nil, 0}, {"nextElementSibling", node_get, nil, i32(Node_Get.Next_Element)},
+	{"previousElementSibling", node_get, nil, i32(Node_Get.Before_Element)},
+}
+@(private)
+TEXT_METHODS := [?]js.Method{{"splitText", text_split, 1}}
+@(private)
+TEXT_ROWS := [?]js.Accessor_Row{{"wholeText", text_whole, nil, 0}}
+@(private)
+INSTRUCTION_ROWS := [?]js.Accessor_Row{{"target", node_get, nil, i32(Node_Get.Name)}}
+@(private)
+DOCTYPE_ROWS := [?]js.Accessor_Row{{"name", node_get, nil, i32(Node_Get.Name)}, {"publicId", doctype_get, nil, 0}, {"systemId", doctype_get, nil, 1}}
+
+@(private)
+PARENT_METHODS := [?]js.Method {
+	{"append", node_append, 0}, {"getElementById", node_get_by_id, 1}, {"prepend", node_prepend, 0}, {"querySelector", node_query, 1},
+	{"querySelectorAll", node_query_all, 1}, {"replaceChildren", node_replace_children, 0},
+}
+@(private)
+PARENT_ROWS := [?]js.Accessor_Row {
+	{"childElementCount", node_get, nil, i32(Node_Get.Element_Count)}, {"children", node_get, nil, i32(Node_Get.Children)},
+	{"firstElementChild", node_get, nil, i32(Node_Get.First_Element)}, {"lastElementChild", node_get, nil, i32(Node_Get.Last_Element)},
+}
+
+@(private)
+DOCUMENT_METHODS := [?]js.Method {
+	{"adoptNode", document_adopt, 1}, {"append", node_append, 0}, {"close", nothing, 0}, {"createAttribute", document_create_attribute, 1},
+	{"createComment", document_create_comment, 1}, {"createDocumentFragment", document_create_fragment, 0}, {"createElement", document_create_element, 1},
+	{"createElementNS", document_create_element_ns, 2}, {"createEvent", document_create_event, 1}, {"createTextNode", document_create_text, 1},
+	{"createProcessingInstruction", document_create_instruction, 2}, {"createTreeWalker", document_create_walker, 1}, {"getElementById", node_get_by_id, 1}, {"getElementsByClassName", node_get_by_class, 1},
+	{"getElementsByName", node_get_by_name, 1}, {"getElementsByTagName", node_get_by_tag, 1}, {"getElementsByTagNameNS", node_get_by_tag_ns, 2},
+	{"hasFocus", always_true, 0}, {"importNode", document_import, 1}, {"prepend", node_prepend, 0}, {"querySelector", node_query, 1},
+	{"querySelectorAll", node_query_all, 1}, {"replaceChildren", node_replace_children, 0}, {"write", nothing, 0}, {"writeln", nothing, 0},
+}
+@(private)
+DOCUMENT_ROWS := [?]js.Accessor_Row {
+	{"URL", document_get, nil, i32(Document_Get.Url)}, {"activeElement", document_get, nil, i32(Document_Get.Active)},
+	{"anchors", node_get_list, nil, i32(List.Anchors)}, {"body", document_get, document_set, i32(Document_Get.Body)},
+	{"characterSet", document_get, nil, i32(Document_Get.Charset)}, {"charset", document_get, nil, i32(Document_Get.Charset)},
+	{"childElementCount", node_get, nil, i32(Node_Get.Element_Count)}, {"children", node_get, nil, i32(Node_Get.Children)},
+	{"compatMode", document_get, nil, i32(Document_Get.Compat)}, {"contentType", document_get, nil, i32(Document_Get.Type)},
+	{"cookie", document_get, nothing, i32(Document_Get.Cookie)}, {"currentScript", document_get, nil, i32(Document_Get.Script)},
+	{"defaultView", document_get, nil, i32(Document_Get.Window)}, {"doctype", document_get, nil, i32(Document_Get.Doctype)},
+	{"documentElement", document_get, nil, i32(Document_Get.Element)}, {"documentURI", document_get, nil, i32(Document_Get.Url)},
+	{"domain", document_get, nil, i32(Document_Get.Domain)}, {"embeds", node_get_list, nil, i32(List.Embeds)},
+	{"firstElementChild", node_get, nil, i32(Node_Get.First_Element)}, {"forms", node_get_list, nil, i32(List.Forms)},
+	{"head", document_get, nil, i32(Document_Get.Head)}, {"hidden", document_get, nil, i32(Document_Get.Hidden)},
+	{"images", node_get_list, nil, i32(List.Images)}, {"implementation", document_get, nil, i32(Document_Get.Implementation)},
+	{"inputEncoding", document_get, nil, i32(Document_Get.Charset)}, {"lastElementChild", node_get, nil, i32(Node_Get.Last_Element)},
+	{"links", node_get_list, nil, i32(List.Links)}, {"location", document_get, document_set, i32(Document_Get.Location)},
+	{"plugins", node_get_list, nil, i32(List.Embeds)}, {"readyState", document_get, nil, i32(Document_Get.Ready)},
+	{"referrer", document_get, nil, i32(Document_Get.Referrer)}, {"scripts", node_get_list, nil, i32(List.Scripts)},
+	{"title", document_get, document_set, i32(Document_Get.Title)}, {"visibilityState", document_get, nil, i32(Document_Get.Visibility)},
+}
+
+@(private)
+ELEMENT_METHODS := [?]js.Method {
+	{"after", node_after, 0}, {"append", node_append, 0}, {"before", node_before, 0}, {"closest", element_closest, 1},
+	{"getAttribute", element_get_attribute, 1}, {"getAttributeNS", element_get_attribute_ns, 2}, {"getAttributeNames", element_get_attribute_names, 0},
+	{"getAttributeNode", element_get_attribute_node, 1}, {"getElementsByClassName", node_get_by_class, 1}, {"getElementsByTagName", node_get_by_tag, 1},
+	{"getElementsByTagNameNS", node_get_by_tag_ns, 2}, {"hasAttribute", element_has_attribute, 1}, {"hasAttributeNS", element_has_attribute_ns, 2},
+	{"hasAttributes", element_has_attributes, 0}, {"insertAdjacentElement", element_insert_beside, 2}, {"insertAdjacentHTML", element_insert_html, 2},
+	{"insertAdjacentText", element_insert_text, 2}, {"matches", element_matches, 1}, {"prepend", node_prepend, 0}, {"querySelector", node_query, 1},
+	{"querySelectorAll", node_query_all, 1}, {"remove", node_remove, 0}, {"removeAttribute", element_remove_attribute, 1},
+	{"removeAttributeNS", element_remove_attribute_ns, 2}, {"removeAttributeNode", element_remove_attribute_node, 1},
+	{"replaceChildren", node_replace_children, 0}, {"replaceWith", node_replace_with, 0}, {"setAttribute", element_set_attribute, 2},
+	{"setAttributeNS", element_set_attribute_ns, 3}, {"setAttributeNode", element_set_attribute_node, 1},
+	{"toggleAttribute", element_toggle_attribute, 1}, {"webkitMatchesSelector", element_matches, 1},
+}
+@(private)
+ELEMENT_ROWS := [?]js.Accessor_Row {
+	{"tagName", element_get, nil, 0}, {"localName", element_get, nil, 1}, {"namespaceURI", element_get, nil, 2}, {"prefix", element_get, nil, 5},
+	{"attributes", element_get_attributes, nil, 0}, {"classList", element_get_tokens, element_set_tokens, 0},
+	{"innerHTML", element_get_inner, element_set_inner, 0}, {"outerHTML", element_get_outer, element_set_outer, 0},
+	{"childElementCount", node_get, nil, i32(Node_Get.Element_Count)}, {"children", node_get, nil, i32(Node_Get.Children)},
+	{"firstElementChild", node_get, nil, i32(Node_Get.First_Element)}, {"lastElementChild", node_get, nil, i32(Node_Get.Last_Element)},
+	{"nextElementSibling", node_get, nil, i32(Node_Get.Next_Element)}, {"previousElementSibling", node_get, nil, i32(Node_Get.Before_Element)},
+}
+@(private)
+HTML_METHODS := [?]js.Method{{"blur", nothing, 0}, {"click", element_click, 0}, {"focus", nothing, 0}}
+@(private)
+HTML_ROWS := [?]js.Accessor_Row {
+	{"dataset", element_get_dataset, nil, 0}, {"innerText", element_get_inner_text, element_set_inner_text, 0},
+	{"outerText", element_get_inner_text, nil, 0}, {"tabIndex", element_get, element_set, 4},
+}
+@(private)
+SVG_ROWS := [?]js.Accessor_Row{{"dataset", element_get_dataset, nil, 0}, {"tabIndex", element_get, element_set, 4}}
+@(private)
+LINK_ROWS := [?]js.Accessor_Row {
+	{"relList", element_get_tokens, element_set_tokens, 1}, {"protocol", link_get, nil, 1}, {"host", link_get, nil, 2}, {"hostname", link_get, nil, 3},
+	{"port", link_get, nil, 4}, {"pathname", link_get, nil, 5}, {"search", link_get, nil, 6}, {"hash", link_get, nil, 7}, {"origin", link_get, nil, 8},
+}
+@(private)
+LINK_METHODS := [?]js.Method{{"toString", link_text, 0}}
+@(private)
+SCRIPT_ROWS := [?]js.Accessor_Row{{"async", element_get, element_set, 3}, {"text", node_get, node_value_set, i32(Node_Get.Text)}}
+@(private)
+FORM_ROWS := [?]js.Accessor_Row{{"elements", node_get_list, nil, i32(List.Controls)}}
+@(private)
+SELECT_ROWS := [?]js.Accessor_Row{{"options", node_get_list, nil, i32(List.Options)}}
+@(private)
+OPTION_ROWS := [?]js.Accessor_Row{{"text", element_get_inner_text, node_value_set, i32(Node_Get.Text)}}
+@(private)
+OUTPUT_ROWS := [?]js.Accessor_Row{{"htmlFor", element_get_tokens, element_set_tokens, 4}}
+@(private)
+TABLE_ROWS := [?]js.Accessor_Row{{"rows", node_get_list, nil, i32(List.Rows)}, {"tBodies", node_get_list, nil, i32(List.Bodies)}}
+@(private)
+SECTION_ROWS := [?]js.Accessor_Row{{"rows", node_get_list, nil, i32(List.Rows)}}
+@(private)
+ROW_ROWS := [?]js.Accessor_Row{{"cells", node_get_list, nil, i32(List.Cells)}}
+@(private)
+TEMPLATE_ROWS := [?]js.Accessor_Row{{"content", template_content, nil, 0}}
+
+@(private)
+LIST_METHODS := [?]js.Method{{"item", list_get_item, 1}, {"namedItem", list_named_item, 1}}
+@(private)
+LIST_ROWS := [?]js.Accessor_Row{{"length", list_get_length, nil, 0}}
+@(private)
+TOKENS_METHODS := [?]js.Method {
+	{"add", tokens_add, 0}, {"contains", tokens_contains, 1}, {"item", tokens_item, 1}, {"remove", tokens_remove, 0}, {"replace", tokens_replace, 2},
+	{"supports", tokens_supports, 1}, {"toString", tokens_to_string, 0}, {"toggle", tokens_toggle, 1},
+}
+@(private)
+TOKENS_ROWS := [?]js.Accessor_Row{{"length", tokens_get, nil, 0}, {"value", tokens_get, tokens_set, 1}}
+@(private)
+ATTRS_METHODS := [?]js.Method {
+	{"getNamedItem", attrs_get_named, 1}, {"item", attrs_item, 1}, {"removeNamedItem", attrs_remove_named, 1}, {"setNamedItem", attrs_set_named, 1},
+}
+@(private)
+ATTRS_ROWS := [?]js.Accessor_Row{{"length", attrs_get_length, nil, 0}}
+
+@(private)
+ERROR_ROWS := [?]js.Accessor_Row{{"message", error_get, nil, 0}, {"name", error_get, nil, 1}, {"code", error_get, nil, 2}}
+// https://webidl.spec.whatwg.org/#idl-DOMException. The place of each is its code - 1.
+@(private)
+ERROR_CONSTANTS := [?]js.Constant {
+	{"INDEX_SIZE_ERR", 1}, {"DOMSTRING_SIZE_ERR", 2}, {"HIERARCHY_REQUEST_ERR", 3}, {"WRONG_DOCUMENT_ERR", 4}, {"INVALID_CHARACTER_ERR", 5},
+	{"NO_DATA_ALLOWED_ERR", 6}, {"NO_MODIFICATION_ALLOWED_ERR", 7}, {"NOT_FOUND_ERR", 8}, {"NOT_SUPPORTED_ERR", 9}, {"INUSE_ATTRIBUTE_ERR", 10},
+	{"INVALID_STATE_ERR", 11}, {"SYNTAX_ERR", 12}, {"INVALID_MODIFICATION_ERR", 13}, {"NAMESPACE_ERR", 14}, {"INVALID_ACCESS_ERR", 15},
+	{"VALIDATION_ERR", 16}, {"TYPE_MISMATCH_ERR", 17}, {"SECURITY_ERR", 18}, {"NETWORK_ERR", 19}, {"ABORT_ERR", 20}, {"URL_MISMATCH_ERR", 21},
+	{"QUOTA_EXCEEDED_ERR", 22}, {"TIMEOUT_ERR", 23}, {"INVALID_NODE_TYPE_ERR", 24}, {"DATA_CLONE_ERR", 25},
+}
+@(private, rodata)
+ERROR_CODES := [?]string {
+	"IndexSizeError", "", "HierarchyRequestError", "WrongDocumentError", "InvalidCharacterError", "", "NoModificationAllowedError", "NotFoundError",
+	"NotSupportedError", "InUseAttributeError", "InvalidStateError", "SyntaxError", "InvalidModificationError", "NamespaceError", "InvalidAccessError",
+	"", "TypeMismatchError", "SecurityError", "NetworkError", "AbortError", "URLMismatchError", "QuotaExceededError", "TimeoutError",
+	"InvalidNodeTypeError", "DataCloneError",
+}
+
+@(private)
+IMPLEMENTATION_METHODS := [?]js.Method{{"createDocument", implementation_create_document, 2}, {"createDocumentType", implementation_create_doctype, 3}, {"createHTMLDocument", implementation_create, 0}, {"hasFeature", always_true, 0}}
+@(private)
+PARSER_METHODS := [?]js.Method{{"parseFromString", parser_parse, 2}}
+@(private)
+WALKER_METHODS := [?]js.Method {
+	{"firstChild", walker_first, 0}, {"lastChild", walker_last, 0}, {"nextNode", walker_on, 0}, {"nextSibling", walker_next, 0},
+	{"parentNode", walker_parent, 0}, {"previousNode", walker_back, 0}, {"previousSibling", walker_before, 0},
+}
+@(private)
+WALKER_ROWS := [?]js.Accessor_Row {
+	{"root", walker_get, nil, 0}, {"whatToShow", walker_get, nil, 1}, {"filter", walker_get, nil, 2}, {"currentNode", walker_get, walker_set, 3},
+}
+@(private)
+FILTER_CONSTANTS := [?]js.Constant {
+	{"FILTER_ACCEPT", 1}, {"FILTER_REJECT", 2}, {"FILTER_SKIP", 3}, {"SHOW_ALL", -1}, {"SHOW_ELEMENT", 1}, {"SHOW_ATTRIBUTE", 2}, {"SHOW_TEXT", 4},
+	{"SHOW_CDATA_SECTION", 8}, {"SHOW_ENTITY_REFERENCE", 16}, {"SHOW_ENTITY", 32}, {"SHOW_PROCESSING_INSTRUCTION", 64}, {"SHOW_COMMENT", 128},
+	{"SHOW_DOCUMENT", 256}, {"SHOW_DOCUMENT_TYPE", 512}, {"SHOW_DOCUMENT_FRAGMENT", 1024}, {"SHOW_NOTATION", 2048},
+}
+
+@(private)
+CONTROLLER_METHODS := [?]js.Method{{"abort", controller_abort, 0}}
+@(private)
+CONTROLLER_ROWS := [?]js.Accessor_Row{{"signal", controller_signal, nil, 0}}
+@(private)
+SIGNAL_METHODS := [?]js.Method{{"throwIfAborted", signal_throw, 0}}
+@(private)
+SIGNAL_STATICS := [?]js.Method{{"abort", signal_abort, 0}}
+@(private)
+SIGNAL_ROWS := [?]js.Accessor_Row{{"aborted", signal_get, nil, 0}, {"reason", signal_get, nil, 1}}
+@(private)
+MEDIA_METHODS := [?]js.Method{{"addListener", media_listen, 1}, {"removeListener", media_unlisten, 1}}
+@(private)
+MEDIA_ROWS := [?]js.Accessor_Row{{"matches", media_get, nil, 1}, {"media", media_get, nil, 0}}
+
+@(private)
+WINDOW_METHODS := [?]js.Method {
+	{"clearInterval", window_clear_timer, 0}, {"clearTimeout", window_clear_timer, 0}, {"matchMedia", window_match_media, 1},
+	{"queueMicrotask", window_queue_microtask, 1}, {"reportError", window_report, 1}, {"setInterval", window_set_interval, 1},
+	{"setTimeout", window_set_timeout, 1},
+}
+@(private)
+WINDOW_ROWS := [?]js.Accessor_Row {
+	{"window", window_get, nil, i32(Window_Get.Self)}, {"self", window_get, window_replace, i32(Window_Get.Self)},
+	{"frames", window_get, window_replace, i32(Window_Get.Self)}, {"parent", window_get, window_replace, i32(Window_Get.Self)},
+	{"top", window_get, nil, i32(Window_Get.Self)}, {"document", window_get, nil, i32(Window_Get.Document)},
+	{"location", window_get, window_set_location, i32(Window_Get.Location)}, {"navigator", window_get, nil, i32(Window_Get.Navigator)},
+	{"clientInformation", window_get, window_replace, i32(Window_Get.Navigator)}, {"opener", window_get, window_replace, i32(Window_Get.Null)},
+	{"frameElement", window_get, nil, i32(Window_Get.Null)}, {"length", window_get, window_replace, i32(Window_Get.Zero)},
+	{"closed", window_get, nil, i32(Window_Get.False)}, {"event", window_get, window_replace, i32(Window_Get.Event)},
+	{"innerWidth", window_get, window_replace, i32(Window_Get.Width)}, {"innerHeight", window_get, window_replace, i32(Window_Get.Height)},
+	{"outerWidth", window_get, window_replace, i32(Window_Get.Width)}, {"outerHeight", window_get, window_replace, i32(Window_Get.Height)},
+	{"devicePixelRatio", window_get, window_replace, i32(Window_Get.Ratio)}, {"performance", window_get, window_replace, i32(Window_Get.Performance)},
+	{"origin", window_get, window_replace, i32(Window_Get.Origin)}, {"name", window_get, window_replace, i32(Window_Get.Empty)},
+	{"status", window_get, window_replace, i32(Window_Get.Empty)},
+}
+@(private)
+PERFORMANCE_METHODS := [?]js.Method{{"now", performance_now, 0}}
+
+@(private)
+LOCATION_METHODS := [?]js.Method{{"assign", location_go, 1}, {"reload", location_reload, 0}, {"replace", location_go, 1}, {"toString", location_text, 0}}
+@(private)
+LOCATION_ROWS := [?]js.Accessor_Row {
+	{"href", location_get, location_go, 0}, {"protocol", location_get, nil, 1}, {"host", location_get, nil, 2}, {"hostname", location_get, nil, 3},
+	{"port", location_get, nil, 4}, {"pathname", location_get, nil, 5}, {"search", location_get, nil, 6}, {"hash", location_get, nil, 7},
+	{"origin", location_get, nil, 8},
+}
+@(private)
+NAVIGATOR_ROWS := [?]js.Accessor_Row {
+	{"userAgent", navigator_get, nil, 0}, {"language", navigator_get, nil, 1}, {"languages", navigator_get, nil, 2}, {"appName", navigator_get, nil, 3},
+	{"appCodeName", navigator_get, nil, 4}, {"product", navigator_get, nil, 5}, {"appVersion", navigator_get, nil, 6}, {"onLine", navigator_get, nil, 7},
+	{"cookieEnabled", navigator_get, nil, 8}, {"webdriver", navigator_get, nil, 8}, {"hardwareConcurrency", navigator_get, nil, 9},
+	{"maxTouchPoints", navigator_get, nil, 10}, {"platform", navigator_get, nil, 11}, {"vendor", navigator_get, nil, 11},
+}
+
+@(private)
+EVENT_METHODS := [?]js.Method {
+	{"composedPath", event_path, 0}, {"initEvent", event_init, 1}, {"preventDefault", event_prevent, 0},
+	{"stopImmediatePropagation", event_stop_now, 0}, {"stopPropagation", event_stop, 0},
+}
+@(private)
+EVENT_MORE_METHODS := [?]js.Method {
+	{"initCustomEvent", event_init_more, 1}, {"initUIEvent", event_init_more, 1}, {"initMouseEvent", event_init_more, 1},
+	{"initKeyboardEvent", event_init_more, 1},
+}
+@(private)
+EVENT_ROWS := [?]js.Accessor_Row {
+	{"type", event_get, nil, i32(Event_Get.Type)}, {"target", event_get, nil, i32(Event_Get.Target)}, {"srcElement", event_get, nil, i32(Event_Get.Target)},
+	{"currentTarget", event_get, nil, i32(Event_Get.Current)}, {"eventPhase", event_get, nil, i32(Event_Get.Phase)},
+	{"bubbles", event_get, nil, i32(Event_Get.Bubbles)}, {"cancelable", event_get, nil, i32(Event_Get.Cancelable)},
+	{"composed", event_get, nil, i32(Event_Get.Composed)}, {"isTrusted", event_get, nil, i32(Event_Get.Trusted)},
+	{"defaultPrevented", event_get, nil, i32(Event_Get.Prevented)}, {"returnValue", event_get, event_set, i32(Event_Get.Return)},
+	{"timeStamp", event_get, nil, i32(Event_Get.Time)}, {"cancelBubble", event_get, event_set, i32(Event_Get.Cancel_Bubble)},
+}
+@(private)
+EVENT_CONSTANTS := [?]js.Constant{{"NONE", 0}, {"CAPTURING_PHASE", 1}, {"AT_TARGET", 2}, {"BUBBLING_PHASE", 3}}
+
+// -- What has no better place --
+
+@(private)
+doctype_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	what := js.as_int(vm.callee.data[0])
+	d, id := this_node(vm, this) or_return
+	if doc(d).nodes[id].kind != .Doctype {
+		return js.UNDEFINED, js.throw_type(vm, "Illegal invocation")
+	}
+	public, system := html.pair_of(doc(d), id)
+	return text_value(vm, public if what == 0 else system)
+}
+
+@(private)
+error_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	what := js.as_int(vm.callee.data[0])
+	_, h := this_record(vm, this, .Error) or_return
+	if what < 2 {
+		return slot(h, int(what))^, true
+	}
+	buffer: [64]u8
+	name := js.string_text(js.as_string(slot(h, 1)^), buffer[:])
+	for one, i in ERROR_CODES {
+		if one != "" && one == name {
+			return js.int_value(i32(i + 1)), true
+		}
+	}
+	return js.int_value(0), true
+}
+
+@(private)
+error_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	proto := proto_for_new(vm) or_return
+	values := [2]Value{vm.names[.Empty], js.UNDEFINED}
+	for &v, i in values {
+		if js.arg(args, i) != js.UNDEFINED {
+			s := arg_string(vm, args, i) or_return
+			v = js.string_value(s)
+		} else if i == 1 {
+			v = text_value(vm, "Error") or_return
+		}
+	}
+	h := record_on(of(vm), proto, .Error, &RECORD_CLASS, ..values[:]) or_return
+	return js.object_value(h), true
+}
+
+@(private)
+element_click :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d, id := this_element(vm, this) or_return
+	if html.control_of(doc(d), id) != .None && html.is_disabled(doc(d), id) {
+		return js.UNDEFINED, true
+	}
+	h, _ := js.as_host(this)
+	type := text_value(vm, "click") or_return
+	e := event_make(d, .Mouse_Event, type, {.Ready, .Bubbles, .Cancelable, .Composed}) or_return
+	_ = dispatch(d, h, e) or_return
+	return js.UNDEFINED, true
+}
+
+@(private)
+link_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return option_get(vm, this, "href")
+}
+
+@(private)
+location_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d, _ := this_record(vm, this, .Location) or_return
+	return text_value(vm, d.address)
+}

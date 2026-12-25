@@ -1,0 +1,1029 @@
+#+vet !unused-procedures
+package dom
+
+import "lib:fmt"
+import "lib:html"
+import "lib:js"
+
+// Events, and those who listen to them. https://dom.spec.whatwg.org/#events
+
+// Of the record of an event. The fields of its class follow, and E_KIND says which class that is, as a script can give the
+// event any prototype.
+@(private)
+E_TYPE, E_TARGET, E_CURRENT, E_PATH, E_PHASE, E_FLAGS, E_TIME, E_KIND, E_FIELDS :: 0, 1, 2, 3, 4, 5, 6, 7, 8
+
+@(private)
+event_kind :: proc "contextless" (e: ^js.Host) -> Interface {
+	return Interface(js.as_int(slot(e, E_KIND)^))
+}
+
+Event_Flag :: enum u8 {
+	Stopped, // #stop-propagation-flag
+	Stopped_Now, // #stop-immediate-propagation-flag
+	Canceled,
+	Passive, // the listener that runs cannot cancel it
+	Ready, // #initialized-flag
+	Runs, // #dispatch-flag
+	Bubbles,
+	Cancelable,
+	Composed,
+	Trusted,
+}
+
+Event_Flags :: bit_set[Event_Flag; u32]
+
+@(private)
+Field :: struct {
+	of:   Interface,
+	name: string,
+	kind: enum u8 {
+		Any, // null if it is not given
+		Undefined,
+		Text,
+		Whole,
+		Number,
+		Flag,
+	},
+}
+
+// Those of one class together, and in the order in which the classes come from each other
+@(private, rodata)
+FIELDS := [?]Field {
+	{.Custom_Event, "detail", .Any},
+	{.Ui_Event, "view", .Any}, {.Ui_Event, "detail", .Whole}, {.Ui_Event, "which", .Whole},
+	{.Mouse_Event, "screenX", .Number}, {.Mouse_Event, "screenY", .Number}, {.Mouse_Event, "clientX", .Number}, {.Mouse_Event, "clientY", .Number},
+	{.Mouse_Event, "ctrlKey", .Flag}, {.Mouse_Event, "shiftKey", .Flag}, {.Mouse_Event, "altKey", .Flag}, {.Mouse_Event, "metaKey", .Flag},
+	{.Mouse_Event, "button", .Whole}, {.Mouse_Event, "buttons", .Whole}, {.Mouse_Event, "relatedTarget", .Any},
+	{.Wheel_Event, "deltaX", .Number}, {.Wheel_Event, "deltaY", .Number}, {.Wheel_Event, "deltaZ", .Number}, {.Wheel_Event, "deltaMode", .Whole},
+	{.Keyboard_Event, "key", .Text}, {.Keyboard_Event, "code", .Text}, {.Keyboard_Event, "location", .Whole},
+	{.Keyboard_Event, "ctrlKey", .Flag}, {.Keyboard_Event, "shiftKey", .Flag}, {.Keyboard_Event, "altKey", .Flag}, {.Keyboard_Event, "metaKey", .Flag},
+	{.Keyboard_Event, "repeat", .Flag}, {.Keyboard_Event, "isComposing", .Flag}, {.Keyboard_Event, "charCode", .Whole}, {.Keyboard_Event, "keyCode", .Whole},
+	{.Focus_Event, "relatedTarget", .Any},
+	{.Input_Event, "data", .Any}, {.Input_Event, "isComposing", .Flag}, {.Input_Event, "inputType", .Text},
+	{.Composition_Event, "data", .Text},
+	{.Error_Event, "message", .Text}, {.Error_Event, "filename", .Text}, {.Error_Event, "lineno", .Whole}, {.Error_Event, "colno", .Whole},
+	{.Error_Event, "error", .Undefined},
+	{.Rejection_Event, "promise", .Undefined}, {.Rejection_Event, "reason", .Undefined},
+	{.Message_Event, "data", .Any}, {.Message_Event, "origin", .Text}, {.Message_Event, "lastEventId", .Text}, {.Message_Event, "source", .Any},
+	{.Hash_Event, "oldURL", .Text}, {.Hash_Event, "newURL", .Text},
+	{.Pop_Event, "state", .Any},
+	{.Submit_Event, "submitter", .Any},
+}
+
+@(private)
+FIELDS_MOST :: 24 // of one event with those of the classes above
+
+// The classes of events, from the one itself up to Event
+@(private)
+event_line :: proc "contextless" (which: Interface) -> (line: [4]Interface, count: int) {
+	for at := which; at != .Event && at != .None; at = KINDS[at].parent {
+		line[count] = at
+		count += 1
+	}
+	return
+}
+
+// Which slot has each field of a class: those of the class above come first.
+@(private)
+field_slot :: proc "contextless" (field: int) -> int {
+	at := E_FIELDS
+	line, count := event_line(FIELDS[field].of)
+	for i := count - 1; i >= 0; i -= 1 {
+		for f, j in FIELDS {
+			if f.of == line[i] {
+				if j == field {
+					return at
+				}
+				at += 1
+			}
+		}
+	}
+	return at
+}
+
+@(private)
+flags_of :: #force_inline proc "contextless" (e: ^js.Host) -> Event_Flags {
+	return transmute(Event_Flags)u32(js.as_int(slot(e, E_FLAGS)^))
+}
+
+@(private)
+flags_set :: #force_inline proc "contextless" (e: ^js.Host, flags: Event_Flags) {
+	slot(e, E_FLAGS)^ = js.int_value(i32(transmute(u32)flags))
+}
+
+// An event with the fields that `init` has, if that is an object. To ask for them can run a script.
+@(private)
+event_make :: proc "contextless" (d: ^Dom, which: Interface, type: Value, flags: Event_Flags, init := js.UNDEFINED, proto: ^js.Object = nil) -> (e: ^js.Host, ok: bool) {
+	vm := &d.vm
+	values: [E_FIELDS + FIELDS_MOST]Value
+	flags := flags
+	line, line_count := event_line(which)
+	count := E_FIELDS
+	if js.is_object(init) {
+		for name, i in ([3]string{"bubbles", "cancelable", "composed"}) {
+			v := js.get(vm, init, js.key_of(vm, name) or_return) or_return
+			if js.to_boolean(v) {
+				flags += {.Bubbles} if i == 0 else {.Cancelable} if i == 1 else {.Composed}
+			}
+		}
+	}
+	for i := line_count - 1; i >= 0; i -= 1 {
+		for f in FIELDS {
+			if f.of != line[i] {
+				continue
+			}
+			v := js.UNDEFINED
+			if js.is_object(init) {
+				v = js.get(vm, init, js.key_of(vm, f.name) or_return) or_return
+			}
+			has := v != js.UNDEFINED
+			switch f.kind {
+			case .Any: v = v if has else js.NULL
+			case .Undefined:
+			case .Text:
+				if has {
+					s := js.to_string(vm, v) or_return
+					v = js.string_value(s)
+				} else {
+					v = vm.names[.Empty]
+				}
+			case .Whole:
+				number := js.to_int32(vm, v) or_return if has else 0
+				v = js.int_value(number)
+			case .Number:
+				number := js.to_number(vm, v) or_return if has else 0
+				v = js.number_value(number)
+			case .Flag: v = js.bool_value(js.to_boolean(v))
+			}
+			values[count] = js.keep(vm, v)
+			count += 1
+		}
+	}
+	values[E_TYPE], values[E_TARGET], values[E_CURRENT], values[E_PATH] = type, js.NULL, js.NULL, js.NULL
+	values[E_PHASE], values[E_TIME], values[E_KIND] = js.int_value(0), js.number_value(now(d)), js.int_value(i32(which))
+	on := proto
+	if on == nil {
+		on = proto_of(d, which) or_return
+	}
+	e = record_on(d, on, .Event, &RECORD_CLASS, ..values[:count]) or_return
+	flags_set(e, flags)
+	return e, true
+}
+
+// `new Event` and all others
+@(private)
+event_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	which := interface_from(vm.callee.user_ptr)
+	d := of(vm)
+	proto := proto_for_new(vm) or_return
+	need(vm, args, 1) or_return
+	type := arg_string(vm, args, 0) or_return
+	init := js.arg(args, 1)
+	if !js.is_nullish(init) && !js.is_object(init) {
+		return js.UNDEFINED, js.throw_type(vm, "Argument 2 is not an object")
+	}
+	if which == .Rejection_Event && !js.is_object(init) {
+		return js.UNDEFINED, js.throw_type(vm, "2 arguments are needed")
+	}
+	e := event_make(d, which, js.string_value(type), {.Ready}, init, proto) or_return
+	return js.object_value(e), true
+}
+
+@(private)
+Event_Get :: enum i32 {
+	Type, Target, Current, Phase, Bubbles, Cancelable, Composed, Trusted, Prevented, Return, Time, Cancel_Bubble,
+}
+
+@(private)
+event_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	what := Event_Get(js.as_int(vm.callee.data[0]))
+	d, e := this_record(vm, this, .Event) or_return
+	flags := flags_of(e)
+	switch what {
+	case .Type:       return slot(e, E_TYPE)^, true
+	case .Target:     return target_shown(d, slot(e, E_TARGET)^), true
+	case .Current:    return target_shown(d, slot(e, E_CURRENT)^), true
+	case .Phase:      return slot(e, E_PHASE)^, true
+	case .Bubbles:    return js.bool_value(.Bubbles in flags), true
+	case .Cancelable: return js.bool_value(.Cancelable in flags), true
+	case .Composed:   return js.bool_value(.Composed in flags), true
+	case .Trusted:    return js.bool_value(.Trusted in flags), true
+	case .Prevented:  return js.bool_value(.Canceled in flags), true
+	case .Return:     return js.bool_value(.Canceled not_in flags), true
+	case .Time:       return slot(e, E_TIME)^, true
+	case .Cancel_Bubble: return js.bool_value(.Stopped in flags), true
+	}
+	return
+}
+
+@(private)
+cancel :: proc "contextless" (e: ^js.Host) {
+	if flags := flags_of(e); .Cancelable in flags && .Passive not_in flags {
+		flags_set(e, flags + {.Canceled})
+	}
+}
+
+@(private)
+event_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	what := Event_Get(js.as_int(vm.callee.data[0]))
+	_, e := this_record(vm, this, .Event) or_return
+	on := js.to_boolean(js.arg(args, 0))
+	#partial switch what {
+	case .Return:
+		if !on {
+			cancel(e)
+		}
+	case .Cancel_Bubble:
+		if on {
+			flags_set(e, flags_of(e) + {.Stopped})
+		}
+	}
+	return js.UNDEFINED, true
+}
+
+@(private)
+event_field :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	field := int(js.as_int(vm.callee.data[0]))
+	d, e := this_record(vm, this, .Event) or_return
+	for kind := event_kind(e); kind != .None; kind = KINDS[kind].parent {
+		if kind == FIELDS[field].of {
+			return target_shown(d, slot(e, int(field_slots[field]))^), true
+		}
+	}
+	return js.UNDEFINED, js.throw_type(vm, "Illegal invocation")
+}
+
+@(private)
+event_prevent :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	_, e := this_record(vm, this, .Event) or_return
+	cancel(e)
+	return js.UNDEFINED, true
+}
+
+@(private)
+event_stop :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	_, e := this_record(vm, this, .Event) or_return
+	flags_set(e, flags_of(e) + {.Stopped})
+	return js.UNDEFINED, true
+}
+
+@(private)
+event_stop_now :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	_, e := this_record(vm, this, .Event) or_return
+	flags_set(e, flags_of(e) + {.Stopped, .Stopped_Now})
+	return js.UNDEFINED, true
+}
+
+@(private)
+event_path :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d, e := this_record(vm, this, .Event) or_return
+	list := js.array_new(vm)
+	(list != nil) or_return
+	if slot(e, E_PATH)^ != js.NULL && slot(e, E_CURRENT)^ != js.NULL {
+		path := (^js.Array)(js.as_object(slot(e, E_PATH)^))
+		for i in 0 ..< int(path.count) {
+			js.array_push(vm, list, target_shown(d, path.items[i])) or_return
+		}
+	}
+	return js.object_value(list), true
+}
+
+// `initEvent`, and `initCustomEvent` and so on, whose further arguments are the first fields
+@(private)
+event_init :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	need(vm, args, 1) or_return
+	_, e := this_record(vm, this, .Event) or_return
+	type := arg_string(vm, args, 0) or_return
+	if .Runs in flags_of(e) {
+		return js.UNDEFINED, true
+	}
+	flags := Event_Flags{.Ready}
+	flags += {.Bubbles} if js.to_boolean(js.arg(args, 1)) else {}
+	flags += {.Cancelable} if js.to_boolean(js.arg(args, 2)) else {}
+	flags_set(e, flags)
+	slot(e, E_TYPE)^, slot(e, E_TARGET)^ = js.string_value(type), js.NULL
+	return js.UNDEFINED, true
+}
+
+@(private)
+event_init_more :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	need(vm, args, 1) or_return
+	_, e := this_record(vm, this, .Event) or_return
+	if .Runs in flags_of(e) {
+		return js.UNDEFINED, true
+	}
+	event_init(vm, this, args) or_return
+	for i in E_FIELDS ..< int((^js.Array)(e.user_data).count) {
+		v := js.arg(args, i - E_FIELDS + 3)
+		has := v != js.UNDEFINED
+		old := slot(e, i)^
+		switch { // a field stays of the kind that it is
+		case js.is_string(old):
+			s := js.as_string(vm.names[.Empty])
+			if has {
+				s = js.to_string(vm, v) or_return
+			}
+			v = js.string_value(s)
+		case js.is_bool(old): v = js.bool_value(js.to_boolean(v))
+		case js.is_int(old), js.is_number(old):
+			number := js.to_number(vm, v) or_return if has else 0
+			v = js.number_value(number)
+		case !has: v = js.NULL
+		}
+		slot(e, i)^ = v
+	}
+	return js.UNDEFINED, true
+}
+
+// https://dom.spec.whatwg.org/#dom-document-createevent
+@(private)
+document_create_event :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	need(vm, args, 1) or_return
+	d, _ := this_node(vm, this) or_return
+	s := arg_string(vm, args, 0) or_return
+	buffer: [256]u8
+	name, _ := name_take(s, &buffer, true)
+	which := Interface.None
+	switch name {
+	case "event", "events", "htmlevents", "svgevents": which = .Event
+	case "customevent": which = .Custom_Event
+	case "uievent", "uievents": which = .Ui_Event
+	case "mouseevent", "mouseevents": which = .Mouse_Event
+	case "keyboardevent": which = .Keyboard_Event
+	case "focusevent": which = .Focus_Event
+	case "messageevent": which = .Message_Event
+	case "hashchangeevent": which = .Hash_Event
+	case "compositionevent", "textevent": which = .Composition_Event
+	case: return js.UNDEFINED, throw_dom(d, .Not_Supported, "There is no such event")
+	}
+	e := event_make(d, which, vm.names[.Empty], {}) or_return
+	return js.object_value(e), true
+}
+
+// -- Listeners --
+
+/*
+What events go to is a Host: the wrapper of a node, a record, or `Dom.names`, which stands for the window. This is the one
+that a value of a script means, or nil.
+*/
+@(private)
+target_in :: proc "contextless" (d: ^Dom, v: Value) -> ^js.Host {
+	if js.is_nullish(v) || v == js.vm_global(&d.vm) {
+		return d.names
+	}
+	h, is_host := js.as_host(v)
+	if !is_host {
+		return nil
+	}
+	#partial switch what_of(h) {
+	case .Node, .Target, .Signal, .Names, .Media:
+		js.keep(&d.vm, v)
+		return h
+	}
+	return nil
+}
+
+// The other way around
+@(private)
+target_shown :: proc "contextless" (d: ^Dom, v: Value) -> Value {
+	return js.vm_global(&d.vm) if v == js.object_value(d.names) else v
+}
+
+@(private)
+listeners_mark :: proc "contextless" (d: ^Dom, h: ^js.Host) {
+	for at := first_listener(h); at != 0; at = d.listeners[at].next {
+		js.vm_mark(&d.vm, d.listeners[at].type)
+		js.vm_mark(&d.vm, d.listeners[at].callback)
+	}
+}
+
+// Puts a listener behind another one of the same host, or in front of all if that is 0.
+@(private)
+listener_link :: proc "contextless" (d: ^Dom, h: ^js.Host, before, index: u16) {
+	if before != 0 {
+		d.listeners[before].next = index
+	} else {
+		h.tag = u32(what_of(h)) | u32(index) << LISTENER_SHIFT
+	}
+}
+
+@(private)
+listener_free :: proc "contextless" (d: ^Dom, index: u16) {
+	l := &d.listeners[index]
+	if l.host == nil {
+		return
+	}
+	before := u16(0)
+	for at := first_listener(l.host); at != index; at = d.listeners[at].next {
+		spend(d, 1)
+		before = at
+	}
+	listener_link(d, l.host, before, l.next)
+	l^ = {next = d.listener_free}
+	d.listener_free = index
+}
+
+@(private)
+listener_add :: proc "contextless" (d: ^Dom, l: Listener, first := false) -> bool {
+	index := d.listener_free
+	if index != 0 {
+		d.listener_free = d.listeners[index].next
+	} else if d.listener_count < LISTENERS_MOST {
+		index = u16(d.listener_count)
+		d.listener_count += 1
+	} else {
+		return js.throw_range(&d.vm, "The page has too many listeners")
+	}
+	d.listener_serial += 1
+	d.listeners[index] = l
+	d.listeners[index].serial = d.listener_serial
+	before, next := u16(0), first_listener(l.host)
+	for next != 0 && !first {
+		spend(d, 1)
+		before, next = next, d.listeners[next].next
+	}
+	d.listeners[index].next = next
+	listener_link(d, l.host, before, index)
+	return true
+}
+
+@(private)
+listener_find :: proc "contextless" (d: ^Dom, h: ^js.Host, type, callback: Value, capture: bool) -> u16 {
+	for at := first_listener(h); at != 0; at = d.listeners[at].next {
+		spend(d, 1)
+		if l := &d.listeners[at]; l.type == type && !l.handler && l.callback == callback && l.capture == capture {
+			return at
+		}
+	}
+	return 0
+}
+
+// What the third argument says. https://dom.spec.whatwg.org/#event-flatten-more
+@(private)
+options_read :: proc "contextless" (d: ^Dom, v: Value, l: ^Listener, all: bool) -> bool {
+	vm := &d.vm
+	if !js.is_object(v) {
+		l.capture = js.to_boolean(v)
+		return true
+	}
+	l.capture = js.to_boolean(option_get(vm, v, "capture") or_return)
+	if !all {
+		return true
+	}
+	l.once = js.to_boolean(option_get(vm, v, "once") or_return)
+	if passive := option_get(vm, v, "passive") or_return; passive != js.UNDEFINED {
+		l.passive = js.to_boolean(passive)
+	}
+	signal := option_get(vm, v, "signal") or_return
+	if signal != js.UNDEFINED {
+		h, is_host := js.as_host(signal)
+		if !is_host || what_of(h) != .Signal {
+			return js.throw_type(vm, "`signal` is not an AbortSignal")
+		}
+		l.signal = h
+	}
+	return true
+}
+
+@(private)
+option_get :: proc "contextless" (vm: ^VM, v: Value, name: string) -> (value: Value, ok: bool) {
+	return js.get(vm, v, js.key_of(vm, name) or_return)
+}
+
+@(private)
+this_target :: proc "contextless" (vm: ^VM, this: Value) -> (d: ^Dom, h: ^js.Host, ok: bool) {
+	d = of(vm)
+	h = target_in(d, this)
+	return d, h, h != nil || js.throw_type(vm, "Illegal invocation")
+}
+
+@(private)
+arg_type :: proc "contextless" (vm: ^VM, args: []Value) -> (type: Value, ok: bool) {
+	s := arg_string(vm, args, 0) or_return
+	type = js.to_key(vm, js.string_value(s)) or_return
+	return js.keep(vm, type), true
+}
+
+@(private)
+target_add :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	need(vm, args, 2) or_return
+	d, h := this_target(vm, this) or_return
+	l := Listener{host = h, callback = args[1]}
+	l.type = arg_type(vm, args) or_return
+	if !js.is_object(args[1]) && !js.is_nullish(args[1]) {
+		return js.UNDEFINED, js.throw_type(vm, "Argument 2 is not a function or an object")
+	}
+	l.passive = is_passive(d, h, l.type)
+	options_read(d, js.arg(args, 2), &l, true) or_return
+	if l.signal != nil && signal_is_done(l.signal) || js.is_nullish(args[1]) || listener_find(d, h, l.type, l.callback, l.capture) != 0 {
+		return js.UNDEFINED, true
+	}
+	return js.UNDEFINED, listener_add(d, l)
+}
+
+// Whether a listener cannot cancel an event if it doesn't say so: scrolling need not wait for one that is about all of the page.
+// https://dom.spec.whatwg.org/#default-passive-value
+@(private)
+is_passive :: proc "contextless" (d: ^Dom, h: ^js.Host, type: Value) -> bool {
+	buffer: [32]u8
+	if !js.is_string(type) || js.as_string(type).length > 10 {
+		return false
+	}
+	switch js.string_text(js.as_string(type), buffer[:]) {
+	case "touchstart", "touchmove", "wheel", "mousewheel":
+		id, is_node := node_in(d, js.object_value(h))
+		return h == d.names || is_node && (id == html.ROOT || id == doc(d).html || id == doc(d).body)
+	}
+	return false
+}
+
+@(private)
+target_remove :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	need(vm, args, 2) or_return
+	d, h := this_target(vm, this) or_return
+	type := arg_type(vm, args) or_return
+	l: Listener
+	options_read(d, js.arg(args, 2), &l, false) or_return
+	if at := listener_find(d, h, type, args[1], l.capture); at != 0 {
+		listener_free(d, at)
+	}
+	return js.UNDEFINED, true
+}
+
+@(private)
+target_dispatch :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	need(vm, args, 1) or_return
+	d, h := this_target(vm, this) or_return
+	e, is_host := js.as_host(args[0])
+	if !is_host || what_of(e) != .Event {
+		return js.UNDEFINED, js.throw_type(vm, "Argument 1 is not an Event")
+	}
+	flags := flags_of(e)
+	if .Runs in flags || .Ready not_in flags {
+		return js.UNDEFINED, throw_dom(d, .Invalid_State, "The event is not ready, or is already dispatched")
+	}
+	flags_set(e, flags - {.Trusted})
+	is_fine := dispatch(d, h, e) or_return
+	return js.bool_value(is_fine), true
+}
+
+@(private)
+target_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	proto := proto_for_new(vm) or_return
+	h := record_on(of(vm), proto, .Target, &RECORD_CLASS) or_return
+	return js.object_value(h), true
+}
+
+// -- Dispatch --
+
+/*
+Sends an event to a target, and returns whether nobody canceled it. The path is made before the first listener runs, and has
+wrappers, so all that is in it stays, whatever a listener does to the tree.
+https://dom.spec.whatwg.org/#concept-event-dispatch
+*/
+@(private)
+dispatch :: proc "contextless" (d: ^Dom, target: ^js.Host, e: ^js.Host) -> (is_fine: bool, ok: bool) {
+	vm := &d.vm
+	js.keep(vm, js.object_value(target))
+	js.keep(vm, js.object_value(e))
+	type := js.to_key(vm, slot(e, E_TYPE)^) or_return
+	js.keep(vm, type)
+	path := js.array_of(vm, js.object_value(target))
+	(path != nil) or_return
+	flags_set(e, flags_of(e) + {.Runs})
+	slot(e, E_TARGET)^, slot(e, E_PATH)^ = js.object_value(target), js.object_value(path)
+	if at, is_node := node_in(d, js.object_value(target)); is_node {
+		temps := vm.temps_count
+		for doc(d).nodes[at].parent != 0 {
+			at = doc(d).nodes[at].parent
+			v := wrap(d, at) or_return
+			js.array_push(vm, path, v) or_return
+			vm.temps_count = temps
+		}
+		load: [8]u8
+		is_load := js.is_string(type) && js.as_string(type).length == 4 && js.string_text(js.as_string(type), load[:]) == "load"
+		if at == html.ROOT && !is_load {
+			js.array_push(vm, path, js.object_value(d.names)) or_return
+		}
+	}
+	bubbles := .Bubbles in flags_of(e)
+	last := int(path.count) - 1
+	for i := last; i >= 0; i -= 1 {
+		slot(e, E_PHASE)^ = js.int_value(2 if i == 0 else 1)
+		invoke(d, e, path.items[i], type, true) or_return
+	}
+	for i in 0 ..= (last if bubbles else 0) {
+		slot(e, E_PHASE)^ = js.int_value(2 if i == 0 else 3)
+		invoke(d, e, path.items[i], type, false) or_return
+	}
+	flags := flags_of(e)
+	flags_set(e, flags - {.Runs, .Stopped, .Stopped_Now})
+	slot(e, E_PHASE)^, slot(e, E_CURRENT)^, slot(e, E_PATH)^ = js.int_value(0), js.NULL, js.NULL
+	return .Canceled not_in flags, true
+}
+
+// https://dom.spec.whatwg.org/#concept-event-listener-invoke
+@(private)
+invoke :: proc "contextless" (d: ^Dom, e: ^js.Host, current, type: Value, capture: bool) -> bool {
+	vm := &d.vm
+	if .Stopped in flags_of(e) {
+		return true
+	}
+	h, _ := js.as_host(current)
+	slot(e, E_CURRENT)^ = current
+	temps := vm.temps_count
+	if !capture {
+		handler_get(d, h, type)
+		vm.temps_count = temps
+	}
+	limit := d.listener_serial // those that are added from here on have to wait
+	js.burn(vm, 1) or_return
+	for at := first_listener(h); at != 0; {
+		js.burn(vm, 1) or_return
+		l := d.listeners[at]
+		if l.type != type || l.capture != capture || l.serial > limit {
+			at = l.next
+			continue
+		}
+		js.keep(vm, l.callback)
+		if l.once {
+			listener_free(d, at)
+		}
+		listener_run(d, e, current, &l) or_return
+		vm.temps_count = temps
+		if .Stopped_Now in flags_of(e) {
+			break
+		}
+		if same := &d.listeners[at]; same.serial == l.serial && same.host == h {
+			at = same.next
+			continue
+		}
+		// It is gone, so this goes on with the first one that is newer.
+		at = first_listener(h)
+		for at != 0 && d.listeners[at].serial <= l.serial {
+			js.burn(vm, 1) or_return
+			at = d.listeners[at].next
+		}
+	}
+	return true
+}
+
+@(private)
+listener_run :: proc "contextless" (d: ^Dom, e: ^js.Host, current: Value, l: ^Listener) -> bool {
+	vm := &d.vm
+	f, this := l.callback, target_shown(d, current)
+	if l.handler && !js.is_callable(f) {
+		return true
+	}
+	before := js.keep(vm, d.event)
+	d.event = js.object_value(e)
+	defer d.event = before
+	if l.passive {
+		flags_set(e, flags_of(e) + {.Passive})
+	}
+	defer flags_set(e, flags_of(e) - {.Passive})
+	is_error := l.handler && event_kind(e) == .Error_Event && current == js.object_value(d.names)
+	if !js.is_callable(f) {
+		f, this = handle_event_of(d, f), f
+		if f == js.UNDEFINED {
+			return vm.error == .None
+		}
+	}
+	result: Value
+	caught: js.Caught
+	threw := false
+	if is_error { // https://html.spec.whatwg.org/multipage/webappapis.html#the-event-handler-processing-algorithm
+		all: [5]Value
+		for &v, i in all {
+			v = slot(e, E_FIELDS + i)^
+		}
+		result, caught, threw = js.vm_call_guarded(vm, f, this, ..all[:]) or_return
+	} else {
+		result, caught, threw = js.vm_call_guarded(vm, f, this, js.object_value(e)) or_return
+	}
+	if threw {
+		return complain(d, caught)
+	}
+	if l.handler && result == (js.TRUE if is_error else js.FALSE) {
+		cancel(e)
+	}
+	return true
+}
+
+// The method of an object that listens, or UNDEFINED. What goes wrong with it is told.
+@(private)
+handle_event_of :: proc "contextless" (d: ^Dom, listener: Value) -> Value {
+	vm := &d.vm
+	getter :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+		result = option_get(vm, js.arg(args, 0), "handleEvent") or_return
+		return result, js.is_callable(result) || js.throw_type(vm, "`handleEvent` is not a function")
+	}
+	f, made := native_make(d, getter)
+	if !made {
+		return js.UNDEFINED
+	}
+	result, caught, threw, ok := js.vm_call_guarded(vm, f, js.UNDEFINED, listener)
+	if !ok {
+		return js.UNDEFINED
+	}
+	if threw {
+		complain(d, caught)
+		return js.UNDEFINED
+	}
+	return result
+}
+
+// -- Handlers, as `onclick` -- https://html.spec.whatwg.org/multipage/webappapis.html#event-handler-attributes
+
+// Attributes of the <body> that are about the window
+@(private)
+is_for_window :: proc "contextless" (d: ^Dom, id: Id, type: string) -> bool {
+	if tag := doc(d).nodes[id].tag; tag != .Body && tag != .Frameset {
+		return false
+	}
+	switch type {
+	case "blur", "error", "focus", "load", "resize", "scroll", "hashchange", "message", "popstate", "unload", "beforeunload", "pagehide", "pageshow",
+	     "storage", "online", "offline", "languagechange", "unhandledrejection", "rejectionhandled", "messageerror", "afterprint", "beforeprint":
+		return true
+	}
+	return false
+}
+
+@(private)
+handler_find :: proc "contextless" (d: ^Dom, h: ^js.Host, type: Value) -> u16 {
+	for at := first_listener(h); at != 0; at = d.listeners[at].next {
+		spend(d, 1)
+		if l := &d.listeners[at]; l.handler && l.type == type {
+			return at
+		}
+	}
+	return 0
+}
+
+// An attribute `on...` is another one now, or gone.
+@(private)
+handler_forget :: proc "contextless" (d: ^Dom, id: Id, type: string) {
+	h := d.names if is_for_window(d, id, type) else d.wrappers[id]
+	if h == nil {
+		return
+	}
+	buffer: [64]u8
+	for at := first_listener(h); at != 0; at = d.listeners[at].next {
+		spend(d, 1)
+		l := &d.listeners[at]
+		if l.handler && js.is_string(l.type) && js.string_text(js.as_string(l.type), buffer[:]) == type {
+			l.callback = js.HOLE
+		}
+	}
+}
+
+/*
+The handler that a target has for a type, as a function or NULL. That of an attribute is made when it is asked for the first
+time. A text that is no function is told, and counts as none.
+*/
+@(private)
+handler_get :: proc "contextless" (d: ^Dom, h: ^js.Host, type: Value) -> Value {
+	vm := &d.vm
+	at := handler_find(d, h, type)
+	if at != 0 && d.listeners[at].callback != js.HOLE {
+		return d.listeners[at].callback
+	}
+	id := doc(d).body
+	if h != d.names {
+		id, _ = node_in(d, js.object_value(h))
+	}
+	if id == 0 || !js.is_string(type) || js.as_string(type).length > 20 {
+		return js.NULL
+	}
+	short: [64]u8
+	buffer: [66]u8
+	buffer[0], buffer[1] = 'o', 'n'
+	name := string(buffer[:2 + copy(buffer[2:], js.string_text(js.as_string(type), short[:]))])
+	source, has := attr_of(d, id, name)
+	if !has || is_for_window(d, id, name[2:]) != (h == d.names) {
+		if at != 0 {
+			listener_free(d, at)
+		}
+		return js.NULL
+	}
+	params := [?]string{"event", "source", "lineno", "colno", "error"}
+	is_error := h == d.names && name == "onerror"
+	f, error := js.vm_function(vm, name, params[:5 if is_error else 1], source, d.address)
+	if error != .None {
+		if error != .Thrown {
+			return js.NULL
+		}
+		text: [256]u8
+		say(d, js.vm_error_text(vm, text[:]))
+		error_forget(vm)
+		f = js.NULL
+	}
+	if at = handler_find(d, h, type); at != 0 {
+		d.listeners[at].callback = f
+	} else if !listener_add(d, {host = h, type = type, callback = f, handler = true}, true) {
+		error_forget(vm)
+	}
+	return f
+}
+
+@(private, rodata)
+HANDLERS := [?]string {
+	"onabort", "onauxclick", "onbeforeinput", "onblur", "oncancel", "oncanplay", "onchange", "onclick", "onclose", "oncontextmenu", "oncopy", "oncut", "ondblclick",
+	"ondrag", "ondragend", "ondragenter", "ondragleave", "ondragover", "ondragstart", "ondrop", "onended", "onerror", "onfocus", "onformdata", "oninput",
+	"oninvalid", "onkeydown", "onkeypress", "onkeyup", "onload", "onloadeddata", "onloadedmetadata", "onmousedown", "onmouseenter", "onmouseleave", "onmousemove",
+	"onmouseout", "onmouseover", "onmouseup", "onpaste", "onpause", "onplay", "onplaying", "onpointerdown", "onpointerenter", "onpointerleave", "onpointermove",
+	"onpointerout", "onpointerover", "onpointerup", "onprogress", "onreset", "onresize", "onscroll", "onselect", "onselectionchange", "onselectstart",
+	"onsubmit", "ontimeupdate", "ontoggle", "ontouchcancel", "ontouchend", "ontouchmove", "ontouchstart", "ontransitionend", "onanimationend",
+	"onanimationiteration", "onanimationstart", "onvolumechange", "onwaiting", "onwheel",
+	// Only of the window, from here on
+	"onafterprint", "onbeforeprint", "onbeforeunload", "onhashchange", "onlanguagechange", "onmessage", "onmessageerror", "onoffline", "ononline",
+	"onpagehide", "onpageshow", "onpopstate", "onrejectionhandled", "onstorage", "onunhandledrejection", "onunload",
+}
+
+@(private)
+HANDLERS_OF_WINDOW :: 16
+
+@(private)
+handler_target :: proc "contextless" (vm: ^VM, this: Value) -> (d: ^Dom, h: ^js.Host, type: Value, ok: bool) {
+	name := HANDLERS[js.as_int(vm.callee.data[0])][2:]
+	d, h = this_target(vm, this) or_return
+	if id, is_node := node_in(d, js.object_value(h)); is_node && is_for_window(d, id, name) {
+		h = d.names
+	}
+	type = js.key_of(vm, name) or_return
+	js.keep(vm, type)
+	return d, h, type, true
+}
+
+@(private)
+handler_read :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d, h, type := handler_target(vm, this) or_return
+	result = handler_get(d, h, type)
+	return result, vm.error == .None
+}
+
+@(private)
+handler_write :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d, h, type := handler_target(vm, this) or_return
+	f := js.arg(args, 0)
+	if !js.is_object(f) {
+		f = js.NULL
+	}
+	if at := handler_find(d, h, type); at != 0 {
+		d.listeners[at].callback = f
+		return js.UNDEFINED, true
+	}
+	return js.UNDEFINED, listener_add(d, {host = h, type = type, callback = f, handler = true})
+}
+
+// -- What went wrong --
+
+// An error that nobody caught goes to the window, and if nobody there minds it, to the console.
+// https://html.spec.whatwg.org/multipage/webappapis.html#report-an-exception
+@(private)
+complain :: proc "contextless" (d: ^Dom, caught: js.Caught) -> bool {
+	if d.telling {
+		return true // of an error in telling of an error
+	}
+	caught := caught
+	return as_native(d, proc "contextless" (d: ^Dom, data: rawptr) -> bool {return complaint_make(d, (^js.Caught)(data)^)}, rawptr(&caught))
+}
+
+@(private)
+complaint_make :: proc "contextless" (d: ^Dom, caught: js.Caught) -> bool {
+	vm := &d.vm
+	d.telling = true
+	defer d.telling = false
+	mark := vm.temps_count
+	defer vm.temps_count = mark
+	js.keep(vm, caught.value)
+	text := error_said(d, caught.value) or_return
+	name := caught.name
+	if !js.is_string(name) {
+		name = text_value(vm, d.address) or_return
+	}
+	js.keep(vm, name)
+	said, line: [512]u8
+	message := text_value(vm, fmt.bprintf(line[:], "Uncaught %s", js.string_text(text, said[:]))) or_return
+	type := text_value(vm, "error") or_return
+	e := event_make(d, .Error_Event, type, {.Ready, .Trusted, .Cancelable}) or_return
+	slot(e, E_FIELDS)^, slot(e, E_FIELDS + 1)^ = message, name
+	slot(e, E_FIELDS + 2)^, slot(e, E_FIELDS + 3)^ = js.int_value(i32(caught.line)), js.int_value(i32(caught.column))
+	slot(e, E_FIELDS + 4)^ = caught.value
+	is_fine := dispatch(d, d.names, e) or_return
+	if is_fine {
+		place: [256]u8
+		say(d, fmt.bprintf(line[:], "Uncaught %s (%s:%i)", js.string_text(text, said[:]), js.string_text(js.as_string(name), place[:]), caught.line))
+	}
+	return true
+}
+
+// What was thrown, as text. To ask it for that can throw as well.
+@(private)
+error_said :: proc "contextless" (d: ^Dom, v: Value) -> (s: ^js.String, ok: bool) {
+	vm := &d.vm
+	as_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+		s := js.to_string(vm, js.arg(args, 0)) or_return
+		return js.string_value(s), true
+	}
+	f := native_make(d, as_text) or_return
+	result, _, threw := js.vm_call_guarded(vm, f, js.UNDEFINED, v) or_return
+	if threw {
+		result = text_value(vm, "an object") or_return
+	}
+	return js.as_string(result), true
+}
+
+@(private)
+say :: proc "contextless" (d: ^Dom, text: string) {
+	if d.hooks.complain != nil {
+		d.hooks.complain(d.hooks.user_ptr, text)
+	}
+}
+
+// Of what the VM itself runs, such as a job for a promise
+@(private)
+uncaught :: proc "contextless" (vm: ^VM, user_ptr: rawptr, caught: js.Caught) {
+	complain((^Dom)(user_ptr), caught)
+}
+
+// An error that was seen to, in a native
+@(private)
+error_forget :: proc "contextless" (vm: ^VM) {
+	if vm.error == .Thrown {
+		vm.error, vm.exception = .None, js.UNDEFINED
+	}
+}
+
+// -- AbortController -- https://dom.spec.whatwg.org/#interface-abortcontroller
+
+// The record of a signal: whether it is aborted, and why
+@(private)
+signal_is_done :: proc "contextless" (h: ^js.Host) -> bool {
+	return slot(h, 0)^ == js.TRUE
+}
+
+@(private)
+controller_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d := of(vm)
+	proto := proto_for_new(vm) or_return
+	signal := record_new(d, .Abort_Signal, .Signal, &RECORD_CLASS, js.FALSE, js.UNDEFINED) or_return
+	h := record_on(d, proto, .Controller, &RECORD_CLASS, js.object_value(signal)) or_return
+	return js.object_value(h), true
+}
+
+@(private)
+controller_signal :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	_, h := this_record(vm, this, .Controller) or_return
+	return slot(h, 0)^, true
+}
+
+@(private)
+arg_reason :: proc "contextless" (d: ^Dom, args: []Value) -> (reason: Value, ok: bool) {
+	if v := js.arg(args, 0); v != js.UNDEFINED {
+		return v, true
+	}
+	return error_make(d, .Abort, "It was aborted")
+}
+
+@(private)
+controller_abort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d, h := this_record(vm, this, .Controller) or_return
+	signal, _ := js.as_host(slot(h, 0)^)
+	if signal_is_done(signal) {
+		return js.UNDEFINED, true
+	}
+	reason := arg_reason(d, args) or_return
+	slot(signal, 0)^, slot(signal, 1)^ = js.TRUE, reason
+	for i in 1 ..< d.listener_count {
+		if l := &d.listeners[i]; l.host != nil && l.signal == signal {
+			listener_free(d, u16(i))
+		}
+		js.burn(vm, i & 1) or_return
+	}
+	type := text_value(vm, "abort") or_return
+	e := event_make(d, .Event, type, {.Ready, .Trusted}) or_return
+	_ = dispatch(d, signal, e) or_return
+	return js.UNDEFINED, true
+}
+
+@(private)
+signal_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	what := js.as_int(vm.callee.data[0])
+	_, h := this_record(vm, this, .Signal) or_return
+	return slot(h, int(what))^, true
+}
+
+@(private)
+signal_throw :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	_, h := this_record(vm, this, .Signal) or_return
+	return js.UNDEFINED, !signal_is_done(h) || js.throw(vm, slot(h, 1)^)
+}
+
+@(private)
+signal_abort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d := of(vm)
+	reason := arg_reason(d, args) or_return
+	h := record_new(d, .Abort_Signal, .Signal, &RECORD_CLASS, js.TRUE, reason) or_return
+	return js.object_value(h), true
+}
