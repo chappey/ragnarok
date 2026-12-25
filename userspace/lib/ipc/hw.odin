@@ -326,7 +326,7 @@ Gpu_Format :: enum u32 {
 	Bgra8            = 1,
 	Bgrx8            = 2,
 	Depth32          = 18,
-	Depth24_Stencil8 = 19,
+	Depth24          = 21,
 	R8               = 64,
 	Rgba8            = 67,
 	Rgba_Float16     = 94,

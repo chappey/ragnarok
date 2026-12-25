@@ -24,7 +24,7 @@ gpu_format_bytes :: proc "contextless" (format: Gpu_Format) -> u64 {
 	switch format {
 	case .R8:                                                            return 1
 	case .Bgra8, .Bgrx8, .Rgba8, .Bgra8_Srgb, .Rgba8_Srgb, .Rgb_Float11: return 4
-	case .Depth32, .Depth24_Stencil8:                                    return 4
+	case .Depth32, .Depth24:                                    return 4
 	case .Rgba_Float16:                                                  return 8
 	}
 	return 0
