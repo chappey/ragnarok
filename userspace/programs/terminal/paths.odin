@@ -40,6 +40,10 @@ files_of :: proc "contextless" (p: ^Path) -> (f: ^ipc.Files, below: string) {
 	for &r in g_files {
 		if r.channel != nil && r.volume == p.volume {
 			if path, ok := path_below(&r, path_text(p)); ok {
+				if !history_yield(&r.files) {
+					g_failed = true
+					return
+				}
 				return &r.files, path
 			}
 		}
@@ -72,7 +76,7 @@ path_below :: proc "contextless" (r: ^Reach, path: string) -> (below: string, ok
 volume_find :: proc "contextless" (number: u32) -> ^ipc.Files {
 	for &f in g_files {
 		if f.channel != nil && f.volume == number {
-			return &f.files
+			return &f.files if history_yield(&f.files) else nil
 		}
 	}
 	return nil

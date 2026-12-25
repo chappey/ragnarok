@@ -254,7 +254,7 @@ link_look :: proc "contextless" (at: u64) {
 link_open :: proc "contextless" (at: u64) {
 	bytes: [512]u8
 	_, _, text := link_at(at, bytes[:])
-	if text == "" || g_busy || g_lent.on {
+	if text == "" || g_busy || g_lent.on || g_waiting {
 		return
 	}
 	name := "browse"
@@ -263,7 +263,7 @@ link_open :: proc "contextless" (at: u64) {
 		if look == .None {
 			return
 		}
-		if volume := past_file(); volume != nil {
+		if volume := past_file(); volume != nil && history_yield(volume) {
 			opener.choices_read(volume)
 		}
 		name = "files" if look == .Folder else opener.app_for(text)

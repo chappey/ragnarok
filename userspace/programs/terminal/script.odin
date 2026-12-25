@@ -89,7 +89,7 @@ host_look :: proc "contextless" (_: rawptr, path: string) -> shell.Look {
 		if r.channel == nil || r.volume != p.volume {
 			continue
 		}
-		if below, ok := path_below(&r, path_text(&p)); ok && ipc.fs_call(&r.files, .Open, below) == .None {
+		if below, ok := path_below(&r, path_text(&p)); ok && history_yield(&r.files) && ipc.fs_call(&r.files, .Open, below) == .None {
 			return .Folder if r.channel.is_directory else .File
 		}
 	}

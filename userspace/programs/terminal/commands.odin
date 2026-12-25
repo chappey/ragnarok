@@ -238,6 +238,7 @@ run_looks :: proc "contextless" (looks: []string) -> bool {
 				continue
 			}
 			below := path_below(&r, name) or_continue
+			history_yield(&r.files) or_continue
 			error := ipc.fs_call(&r.files, .Open, below)
 			found := error == .None
 			if !found && (error != .Not_Found || !r.writable) {
@@ -306,15 +307,18 @@ command_exit :: proc "contextless" (_: []string) {
 		error_write("This is the only terminal at COM1\n")
 		return
 	}
+	history_leave()
 	ipc.exit()
 }
 
 command_reboot :: proc "contextless" (_: []string) {
+	history_leave()
 	check_status(ipc.request(.Reboot))
 }
 
 command_halt :: proc "contextless" (_: []string) {
 	show_puts("Powering off\n")
+	history_leave()
 	check_status(ipc.request(.Halt))
 }
 

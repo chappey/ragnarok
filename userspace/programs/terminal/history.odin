@@ -2,6 +2,7 @@ package terminal
 
 import "lib:ipc"
 import "lib:line"
+import "lib:sys"
 
 /*
 The lines that were typed, in a file that all windows share: one on each line of it, the newest at the end, and none
@@ -15,6 +16,8 @@ PAST_BYTES   :: PAST_LINES * (line.BYTES_MOST + 1)
 FRESH_MOST   :: 16 // our choice: lines that wait while others write the file
 BUSY_TRIES   :: 5 // our choice
 BUSY_US      :: u64(20_000) // our choice: between two of them
+WAIT_US      :: u64(200_000) // our choice: for the file, before the list of 9.20 opens without it
+LEAVE_US     :: u64(1_000_000) // our choice: for the last line, before this terminal ends
 
 Past_Line :: struct {
 	at, count, hash: u32,
@@ -25,7 +28,33 @@ Past :: struct {
 	text:  [PAST_BYTES]u8,
 	lines: [PAST_LINES]Past_Line, // the newest first
 	count: int,
-	save:  ipc.Save,
+	// What goes on with the file. A line never waits for it, as a disk can hang; whoever needs its connection does.
+	step:       Past_Step,
+	files:      ^ipc.Files,
+	refused:    ipc.Fs_Error, // that step could not even be asked for
+	is_saving:  bool, // or only read
+	is_first:   bool, // Up is to lead to what is read
+	sent:       [FRESH_MOST]line.Text, // the lines that are being added
+	sent_count: int,
+	forget:     line.Text, // the one that is to go, if any
+	tries:      int,
+	again_us:   u64,
+	from:       u64, // in the file, of what is read
+	wanted, got: int, // bytes of that
+	written:    int, // bytes of the new file that the volume has
+	at, chunk:  int, // while the next ones are put together: how many came before, and how many there are
+	saved:      bool, // the last time it went well
+}
+
+Past_Step :: enum u8 {
+	None,
+	Again, // another one writes it just now
+	Making,
+	Opening,
+	Reading,
+	Writing,
+	Keeping,
+	Forgetting,
 }
 
 g_past: ^Past // nil: this terminal has no history but its own
@@ -141,65 +170,280 @@ past_file :: proc "contextless" () -> (first: ^ipc.Files) {
 	return
 }
 
-// Reads the end of the file, as far as there is room.
+// -- One step after another --
+
 @(private="file")
-past_load :: proc "contextless" (f: ^ipc.Files) -> ipc.Fs_Error {
+past_ask :: proc "contextless" (step: Past_Step, op: ipc.Fs_Op, path := "") {
+	g_past.step = step
+	g_past.refused = ipc.fs_begin(g_past.files, op, path)
+}
+
+// Begins to read the file, or to add the fresh lines to it, without `forget`. False if it cannot now.
+@(private="file")
+past_begin :: proc "contextless" (is_saving: bool, forget := "") -> bool {
 	p := g_past
-	p.count = 0
-	error := ipc.fs_call(f, .Open, HISTORY_FILE)
-	if error == .Not_Found {
-		return .None
+	f := past_file()
+	if p == nil || f == nil || p.step != .None {
+		return false
 	}
-	if error != .None {
-		return error
+	p.files, p.is_saving, p.tries, p.saved = f, is_saving, 0, false
+	p.forget.count = copy(p.forget.bytes[:], forget)
+	p.sent_count = 0
+	p.count = 0 // until it is read again
+	if g_recall.on { // its lines are in what is about to change
+		recall_collect()
 	}
-	if f.channel.is_directory {
-		return .Refused
+	if is_saving {
+		p.sent_count = copy(p.sent[:], g_fresh[:g_fresh_count])
+		g_fresh_count = 0
+		past_ask(.Making, .Create, HISTORY_FILE)
+	} else {
+		past_ask(.Opening, .Open, HISTORY_FILE)
 	}
-	size := f.channel.size
-	from := size - min(size, PAST_BYTES)
-	count := 0
-	for count < PAST_BYTES {
-		data := ipc.fs_read(f, from + u64(count), min(PAST_BYTES - count, ipc.FILE_BYTES)) or_return
-		if len(data) == 0 {
-			break
+	return true
+}
+
+/*
+Goes on as far as the volume has responded. The new file has what other windows have written, and what is new here: from
+Create on nobody else can write it, so nothing is lost in between. It takes the place of the old one as a whole or not at
+all. If another window writes it just now, the lines wait for the next time.
+*/
+history_step :: proc "contextless" () {
+	p := g_past
+	for p != nil && p.step != .None {
+		if p.step == .Again {
+			if ipc.now_us() < p.again_us {
+				return
+			}
+			past_ask(.Making, .Create, HISTORY_FILE)
+			continue
 		}
-		count += copy(p.text[count:], data)
+		error := p.refused
+		if error == .None {
+			if ipc.fs_busy(p.files) {
+				return
+			}
+			error = ipc.fs_end(p.files)
+		}
+		c := p.files.channel
+		#partial switch p.step {
+		case .Making:
+			if p.tries += 1; error == .Busy && p.tries < BUSY_TRIES {
+				p.step, p.again_us = .Again, ipc.now_us() + BUSY_US
+			} else if error != .None {
+				past_end(error)
+			} else {
+				past_ask(.Opening, .Open, HISTORY_FILE)
+			}
+		case .Opening:
+			if error == .None && c.is_directory {
+				error = .Refused
+			}
+			if error != .None && error != .Not_Found {
+				past_fail(error)
+				continue
+			}
+			size := c.size if error == .None else 0
+			p.wanted, p.got = int(min(size, PAST_BYTES)), 0
+			p.from = size - u64(p.wanted)
+			past_read_on()
+		case .Reading:
+			count := min(int(c.count), ipc.FILE_BYTES, p.wanted - p.got)
+			if error == .None && count == 0 {
+				error = .Broken // or else what is missing would be lost
+			}
+			if error != .None {
+				past_fail(error)
+				continue
+			}
+			p.got += copy(p.text[p.got:], c.data.bytes[:count])
+			past_read_on()
+		case .Writing:
+			p.written += p.chunk
+			if error != .None {
+				past_fail(error)
+			} else {
+				past_write_on()
+			}
+		case .Keeping:    past_end(error)
+		case .Forgetting: past_end(.Busy) // why is told
+		}
 	}
-	if u64(count) < min(size, PAST_BYTES) {
-		return .Broken // or else what is missing would be lost
+}
+
+@(private="file")
+past_read_on :: proc "contextless" () {
+	p := g_past
+	if p.got < p.wanted {
+		p.files.channel.offset = p.from + u64(p.got)
+		p.files.channel.count = u32(min(p.wanted - p.got, ipc.FILE_BYTES))
+		past_ask(.Reading, .Read)
+		return
 	}
 	start := 0
-	if from > 0 { // the first line may be only a part of one
-		for start < count && p.text[start] != '\n' {
+	if p.from > 0 { // the first line may be only a part of one
+		for start < p.got && p.text[start] != '\n' {
 			start += 1
 		}
-		copy(p.text[:], p.text[start:count])
+		copy(p.text[:], p.text[start:p.got])
 	}
-	past_read(p, count - start)
-	return .None
+	past_read(p, p.got - start)
+	if p.is_saving {
+		p.written = 0
+		past_write_on()
+	} else {
+		past_end(.None)
+	}
 }
 
-// Once there is a window: so that Up leads to what was typed before.
+// Puts together what comes behind the bytes that are written: all of it anew, and only that part is taken.
+@(private="file")
+past_write_on :: proc "contextless" () {
+	p := g_past
+	p.at, p.chunk = 0, 0
+	past_write(p, p.sent[:p.sent_count], string(p.forget.bytes[:p.forget.count]), proc "contextless" (p: ^Past, text: string) {
+		for part in ([2]string{text, "\n"}) {
+			if from := max(p.written - p.at, 0); from < len(part) {
+				p.chunk += copy(p.files.channel.data.bytes[p.chunk:], part[from:])
+			}
+			p.at += len(part)
+		}
+	})
+	if p.chunk == 0 {
+		past_ask(.Keeping, .Keep)
+	} else {
+		p.files.channel.count = u32(p.chunk)
+		past_ask(.Writing, .Write)
+	}
+}
+
+@(private="file")
+past_fail :: proc "contextless" (error: ipc.Fs_Error) {
+	if !g_past.is_saving {
+		past_end(error)
+		return
+	}
+	past_tell(error)
+	past_ask(.Forgetting, .Forget)
+}
+
+@(private="file")
+past_tell :: proc "contextless" (error: ipc.Fs_Error) {
+	if error == .Busy || g_past_told || g_notice_count > 0 {
+		return
+	}
+	g_past_told = true
+	for text in ([3]string{"The history cannot be saved: ", ipc.fs_error_text(error), "\n"}) {
+		g_notice_count += copy(g_notice[g_notice_count:], text)
+	}
+}
+
+@(private="file")
+past_end :: proc "contextless" (error: ipc.Fs_Error) {
+	p := g_past
+	was_saving := p.is_saving
+	p.step, p.saved = .None, error == .None
+	if !was_saving {
+		if p.is_first {
+			p.is_first = false
+			history_join()
+		}
+	} else if error != .None {
+		past_tell(error)
+		// They wait in front of what came since, and the oldest ones go if there are too many.
+		for i := p.sent_count - 1; i >= 0 && g_fresh_count < FRESH_MOST; i -= 1 {
+			if !fresh_has(p.sent[i]) {
+				copy(g_fresh[1:], g_fresh[:g_fresh_count])
+				g_fresh[0] = p.sent[i]
+				g_fresh_count += 1
+			}
+		}
+	}
+	p.sent_count = 0
+	switch {
+	case g_recall.on:
+		if was_saving { // the list needs what the file has now
+			past_begin(is_saving = false)
+		} else {
+			recall_collect()
+		}
+	case was_saving && error == .None && g_fresh_count > 0: past_begin(is_saving = true)
+	}
+}
+
+// The connection to its volume was taken away.
+history_drop :: proc "contextless" (f: ^ipc.Files) {
+	if g_past != nil && g_past.step != .None && g_past.files == f {
+		past_end(.No_Volume)
+	}
+}
+
+// Waits for the file without looking at anything else, so only for a short time. True if nothing goes on any more.
+history_wait :: proc "contextless" (for_us: u64) -> bool {
+	end := ipc.now_us() + for_us
+	for {
+		history_step()
+		if g_past == nil || g_past.step == .None {
+			break
+		}
+		if ipc.now_us() >= end {
+			return false
+		}
+		ipc.wake_wait(min(end, g_past.again_us) if g_past.step == .Again else end)
+	}
+	sys.event_raise(ipc.g_start.wake) // whatever else that was for
+	return true
+}
+
+// For whoever needs a connection for something else: it does one thing at a time. False if the user gave up.
+history_yield :: proc "contextless" (f: ^ipc.Files) -> bool {
+	since := ipc.now_us()
+	for g_past != nil && g_past.step != .None && g_past.files == f {
+		if !volume_wait(since) {
+			return false
+		}
+		history_step()
+	}
+	return true
+}
+
+// -- For the rest of the terminal --
+
+// Once there is a window.
 history_open :: proc "contextless" () {
 	g_past = (^Past)(ipc.memory_new(size_of(Past)))
-	history_load()
+	g_past.is_first = past_begin(is_saving = false)
+}
+
+// What was typed before, so that Up leads there, behind which come the lines that were typed here since.
+@(private="file")
+history_join :: proc "contextless" () {
+	@(static) old: [len(g_line.history)]line.Text
 	e := &g_line
-	for i := min(g_past.count, len(e.history)) - 1; i >= 0; i -= 1 {
-		text := &e.history[e.lines % len(e.history)]
-		text.count = copy(text.bytes[:], past_line(g_past, i))
-		e.lines += 1
+	MOST :: len(g_line.history)
+	here := min(e.lines, MOST)
+	first := e.lines - here
+	for i in 0 ..< here {
+		old[i] = e.history[(first + i) % MOST]
 	}
+	before := min(g_past.count, MOST - here)
+	for i in 0 ..< before {
+		text := &e.history[i]
+		text.count = copy(text.bytes[:], past_line(g_past, before - 1 - i))
+	}
+	copy(e.history[before:], old[:here])
+	e.lines = before + here
+	e.looking += before - first
+	old = {}
 }
 
-// Reads what all windows have written.
+// Reads what all windows have written, for the list of 9.20. If that takes long, the list gets it later.
 history_load :: proc "contextless" () {
-	if f := past_file(); f != nil {
-		past_load(f)
-	}
+	past_begin(is_saving = false)
+	history_wait(WAIT_US)
 }
 
-// Takes in a line that is about to run. It is written before that, since the line can end this terminal.
+// Takes in a line that is about to run. It does not wait until that is in the file.
 history_note :: proc "contextless" (text: string) {
 	if g_past == nil || !is_kept(text) || has_passphrase(text) {
 		return
@@ -212,7 +456,27 @@ history_note :: proc "contextless" (text: string) {
 	fresh := &g_fresh[g_fresh_count]
 	fresh.count = copy(fresh.bytes[:], text)
 	g_fresh_count += 1
-	history_sync()
+	past_begin(is_saving = true)
+}
+
+// Before this terminal ends: what still waits gets a moment.
+history_leave :: proc "contextless" () {
+	if g_past == nil {
+		return
+	}
+	if history_wait(LEAVE_US) && g_fresh_count > 0 && past_begin(is_saving = true) {
+		history_wait(LEAVE_US)
+	}
+}
+
+@(private="file")
+fresh_has :: proc "contextless" (text: line.Text) -> bool {
+	for f in g_fresh[:g_fresh_count] {
+		if f == text {
+			return true
+		}
+	}
+	return false
 }
 
 @(private="file")
@@ -227,49 +491,13 @@ fresh_forget :: proc "contextless" (text: string) {
 	g_fresh_count = count
 }
 
-/*
-Reads what other windows have written, adds what is new here, and writes that. From Create on nobody else can write the
-file, so nothing is lost in between. If another one writes it just now, the lines wait for the next time.
-*/
-history_sync :: proc "contextless" (forget := "") -> bool {
-	f := past_file()
-	if g_past == nil || f == nil || (g_fresh_count == 0 && forget == "") {
-		return false
-	}
-	save := &g_past.save
-	error := ipc.save_begin(save, f, HISTORY_FILE)
-	for i := 1; i < BUSY_TRIES && error == .Busy; i += 1 {
-		ipc.wake_wait(ipc.now_us() + BUSY_US)
-		error = ipc.save_begin(save, f, HISTORY_FILE)
-	}
-	if error == .None {
-		if error = past_load(f); error == .None {
-			past_write(g_past, g_fresh[:g_fresh_count], forget, proc "contextless" (p: ^Past, text: string) {
-				ipc.save_put(&p.save, transmute([]u8)text)
-				ipc.save_put(&p.save, {'\n'})
-			})
-			error = ipc.save_keep(save)
-		} else {
-			ipc.save_forget(save)
-		}
-	}
-	if error == .None {
-		g_fresh_count = 0
-		return true
-	}
-	if error != .Busy && !g_past_told {
-		g_past_told = true
-		out_color(.Error)
-		show_puts("The history cannot be saved: ", ipc.fs_error_text(error), "\n")
-		out_color(.Plain)
-	}
-	return false
-}
-
-// Takes a line out of the file and of what Up leads to.
+// Takes a line out of the file and of what Up leads to. False if the file could not be changed.
 history_forget :: proc "contextless" (text: string) -> bool {
 	wanted: line.Text // a copy, as it may be in what changes here
 	wanted.count = copy(wanted.bytes[:], text)
+	if past_file() != nil && !history_wait(WAIT_US) {
+		return false
+	}
 	gone := string(wanted.bytes[:wanted.count])
 	e := &g_line
 	first := max(e.lines - len(e.history), 0)
@@ -297,5 +525,5 @@ history_forget :: proc "contextless" (text: string) -> bool {
 	if past_file() == nil {
 		return true
 	}
-	return history_sync(forget = gone)
+	return past_begin(is_saving = true, forget = gone) && history_wait(WAIT_US) && g_past.saved
 }

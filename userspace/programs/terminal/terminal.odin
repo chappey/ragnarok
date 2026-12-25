@@ -37,6 +37,8 @@ g_key_count: int
 g_dropped: [2048]u8 // paths to type
 g_dropped_count: int
 g_busy: bool // a line runs, so Ctrl+C ends it
+g_waiting: bool // for a volume that takes long
+g_drop_waits: bool // something was dropped meanwhile
 g_failed, g_cancelled: bool // the line, so nothing more of it should happen
 g_notice: [256]u8 // on a program that ended, for before the next prompt
 g_notice_count: int
@@ -52,6 +54,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			collect()
 		}
 		screen_open()
+		ipc.g_fs_wait = volume_wait
 		ipc.window_title("terminal")
 		ipc.drop_accept(.Reads)
 	} else if g_serial == nil {
@@ -73,6 +76,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				out_puts("\n")
 				continue
 			}
+			history_leave()
 			ipc.exit()
 		}
 		out_color(.Plain)
@@ -185,14 +189,42 @@ wait :: proc "contextless" (deadline_us: u64 = 0) {
 		return
 	}
 	screen_draw()
-	until := deadline_us
-	for due in ([2]u64{g_typing.repeat_us, drag_due()}) {
+	ipc.wake_wait(wait_until(deadline_us))
+	collect()
+}
+
+// The deadline, or what is due before that.
+wait_until :: proc "contextless" (deadline_us: u64) -> (until: u64) {
+	until = deadline_us
+	history_us := g_past.again_us if g_past != nil && g_past.step == .Again else 0
+	for due in ([3]u64{g_typing.repeat_us, drag_due(), history_us}) {
 		if due != 0 && (until == 0 || due < until) {
 			until = due
 		}
 	}
-	ipc.wake_wait(until)
-	collect()
+	return
+}
+
+SLOW_US :: u64(50_000) // our choice: most of what a volume is asked takes less, and is not worth a new picture
+
+/*
+A disk that fails can keep us for half a minute and more, and until then the window goes on: it draws, and keys wait for
+their turn. Messages wait too, as one of them could take away the connection that is in use. Ctrl+C gives up, but not while a file is
+being saved, as that has to be ended on the same connection. Services 9.24
+*/
+volume_wait :: proc "contextless" (since_us: u64) -> bool {
+	if slow_us := since_us + SLOW_US; ipc.now_us() < slow_us {
+		ipc.wake_wait(slow_us)
+		return true
+	}
+	g_waiting = true
+	screen_draw()
+	ipc.wake_wait(wait_until(0))
+	history_step()
+	window_collect()
+	g_waiting = false
+	at_prompt := !g_busy && g_key_count > 0 && g_keys[g_key_count - 1] == keys.CONTROL | 'c'
+	return g_saving || (!g_cancelled && !at_prompt)
 }
 
 // Takes in messages, keys and the mouse.
@@ -200,16 +232,12 @@ collect :: proc "contextless" () {
 	for m in ipc.message_pop() {
 		message(m)
 	}
-	if ipc.g_window != nil {
-		settings.follow(&g_typing)
-		for event in ipc.event_pop(&ipc.g_window.events) {
-			handle(event)
-		}
-		if again := g_typing.repeat_us; again != 0 && ipc.now_us() >= again {
-			key_add(keys.take_repeat(&g_typing, ipc.now_us()))
-		}
-		drag_step()
+	if g_drop_waits {
+		g_drop_waits = false
+		drop_type()
 	}
+	history_step()
+	window_collect()
 	if s := g_serial; s != nil {
 		read := s.typed_read.count
 		for read != intrinsics.atomic_load(&s.typed.count) && g_key_count < len(g_keys) {
@@ -219,6 +247,20 @@ collect :: proc "contextless" () {
 		}
 		intrinsics.atomic_store(&s.typed_read.count, read)
 	}
+}
+
+window_collect :: proc "contextless" () {
+	if ipc.g_window == nil {
+		return
+	}
+	settings.follow(&g_typing)
+	for event in ipc.event_pop(&ipc.g_window.events) {
+		handle(event)
+	}
+	if again := g_typing.repeat_us; again != 0 && ipc.now_us() >= again {
+		key_add(keys.take_repeat(&g_typing, ipc.now_us()))
+	}
+	drag_step()
 }
 
 key_add :: proc "contextless" (key: keys.Key) {
@@ -292,6 +334,7 @@ message :: proc "contextless" (m: ^ipc.Message) {
 	case .Disconnect:
 		for &f in g_files {
 			if f.channel != nil && f.id == m.id {
+				history_drop(&f.files)
 				ipc.files_close(&f.files)
 			}
 		}
@@ -325,16 +368,17 @@ handle :: proc "contextless" (event: ipc.Event) {
 		keys.release(&g_typing)
 		screen_drag(event, false)
 	case .Close:
-		history_sync() // if something still waits
+		history_leave()
 		ipc.exit()
 	case .Drop:
+		if g_waiting { // its path is in a message
+			g_drop_waits = true
+			return
+		}
 		for m in ipc.message_pop() {
 			message(m)
 		}
-		for r in string(g_dropped[:g_dropped_count]) {
-			key_add(keys.Key(r))
-		}
-		g_dropped_count = 0
+		drop_type()
 	case .Paste:
 		if g_lent.on {
 			lent_paste(ipc.clip_pasted())
@@ -356,6 +400,13 @@ handle :: proc "contextless" (event: ipc.Event) {
 			screen_scroll(3 * int(event.y))
 		}
 	}
+}
+
+drop_type :: proc "contextless" () {
+	for r in string(g_dropped[:g_dropped_count]) {
+		key_add(keys.Key(r))
+	}
+	g_dropped_count = 0
 }
 
 // Only the path of what was dropped is wanted here, and a space behind it. In quotes if it needs any.

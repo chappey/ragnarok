@@ -20,6 +20,10 @@ g_to: Path
 
 // True without an error; otherwise writes what it is.
 check_status :: proc "contextless" (error: ipc.Fs_Error, name := "") -> bool {
+	if (error == .Busy || error == .No_Volume) && g_cancelled { // it was given up
+		g_failed = true
+		return false
+	}
 	return error == .None || error_write(ipc.fs_error_text(error), ": " if name != "" else "", name, "\n")
 }
 

@@ -262,11 +262,25 @@ fs_call :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "", mod
 	return fs_call_once(f, op)
 }
 
+/*
+What a program does while a volume has not responded since `since_us`, so that a disk that hangs does not stop its window:
+sleep until anything happens, and take in what needs no volume. The connection in use has to stay as it is. False gives up,
+which only what changes nothing can: that is Busy, and so is all else on this connection until the volume has responded
+after all. nil: only sleep. Services 3.14
+*/
+g_fs_wait: proc "contextless" (since_us: u64) -> bool
+
 @(private)
 fs_call_once :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "", modified: i64 = 0) -> Fs_Error {
 	fs_begin(f, op, path, name, modified) or_return
+	since := now_us() if g_fs_wait != nil else 0
 	for fs_busy(f) {
-		sys.event_wait(g_start.wake)
+		if g_fs_wait == nil {
+			sys.event_wait(g_start.wake)
+		} else if !g_fs_wait(since) && (op == .Open || op == .Reopen || op == .Next || op == .Read) && fs_busy(f) {
+			sys.event_raise(g_start.wake)
+			return .Busy
+		}
 	}
 	sys.event_raise(g_start.wake) // whatever else that was for
 	return fs_end(f)
@@ -409,6 +423,10 @@ fs_begin :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "", mo
 	}
 	if len(path) > PATH_BYTES_MOST || len(name) > NAME_BYTES_MOST {
 		return .Refused
+	}
+	#partial switch intrinsics.atomic_load(&c.turn) { // of one that was given up, see g_fs_wait
+	case .Requested: return .Busy
+	case .Responded: intrinsics.atomic_compare_exchange_strong(&c.turn, Turn.Responded, Turn.Idle)
 	}
 	c.op = op
 	c.path_count = u32(copy(c.path[:], path))

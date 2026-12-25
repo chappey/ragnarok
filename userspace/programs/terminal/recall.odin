@@ -43,7 +43,6 @@ recall_open :: proc "contextless" () {
 	recall_collect()
 }
 
-@(private="file")
 recall_collect :: proc "contextless" () {
 	r := &g_recall
 	r.count, r.failed = 0, false

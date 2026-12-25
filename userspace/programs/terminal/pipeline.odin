@@ -79,6 +79,9 @@ line_run :: proc "contextless" (l: ^shell.Line) {
 		return
 	}
 	if into != "" && (!path_find(&g_save, into) || !save_open(into, l.append)) {
+		if g_cancelled {
+			show_puts("^C\n")
+		}
 		return
 	}
 	if count == 0 {
