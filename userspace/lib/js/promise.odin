@@ -13,9 +13,12 @@ PROMISE_METHODS := [?]Method{{"catch", promise_catch, 1}, {"finally", promise_fi
 PROMISE_STATICS := [?]Method {
 	{"all", promise_all, 1},
 	{"allSettled", promise_all_settled, 1},
+	{"any", promise_any, 1}, // 12th edition
 	{"race", promise_race, 1},
 	{"reject", promise_reject_static, 1},
 	{"resolve", promise_resolve_static, 1},
+	{"try", promise_try, 1}, // 16th
+	{"withResolvers", promise_with_resolvers, 0}, // 15th
 }
 
 // Each job is four values in `vm.jobs`: which one it is, and what it needs.
@@ -266,15 +269,18 @@ promise_reject_static :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 // https://262.ecma-international.org/11.0/#sec-promise.all
 // https://262.ecma-international.org/11.0/#sec-promise.allsettled
 // https://262.ecma-international.org/11.0/#sec-promise.race
+// https://262.ecma-international.org/12.0/#sec-promise.any
 
 @(private="file")
 Several :: enum i32 {
 	All,
 	All_Settled,
+	Any,
 	Race,
 }
 
-// What the functions for the items of one call share is in an array: the promise, the values, and how many are missing.
+// What the functions for the items of one call share is in an array: what decides at the end, the values, and how many are
+// missing. For `any` that are the errors, and the end is that all of them failed.
 @(private="file")
 several :: proc "contextless" (vm: ^VM, class, from: Value, how: Several) -> (result: Value, ok: bool) {
 	p := promise_new(vm)
@@ -286,15 +292,13 @@ several :: proc "contextless" (vm: ^VM, class, from: Value, how: Several) -> (re
 	return object_value(p), true
 }
 
-@(private="file")
-REJECTED :: 1 << 30 // in an index: the function is for the other case
 
 @(private="file")
 several_begin :: proc "contextless" (vm: ^VM, p: ^Promise, class, from: Value, how: Several) -> bool {
 	resolve, reject := deciders_new(vm, p) or_return
 	values := array_new(vm)
 	(values != nil) or_return
-	shared := array_of(vm, resolve, object_value(values), int_value(1))
+	shared := array_of(vm, reject if how == .Any else resolve, object_value(values), int_value(1), bool_value(how == .Any))
 	(shared != nil) or_return
 	// https://262.ecma-international.org/12.0/#sec-getpromiseresolve: a script can have a `resolve` of its own.
 	class := class if is_object(class) else vm.names[.Promise_Class]
@@ -302,7 +306,7 @@ several_begin :: proc "contextless" (vm: ^VM, p: ^Promise, class, from: Value, h
 	callable_check(vm, turn) or_return
 	iterator, next := iterator_open(vm, from) or_return
 	mark := vm.temps_count
-	for index := i32(0); index < REJECTED; index += 1 {
+	for index := i32(0); index < max(i32); index += 1 {
 		vm.temps_count = mark
 		item, done := iterator_next(vm, iterator, next) or_return
 		if done {
@@ -325,42 +329,55 @@ several_add :: proc "contextless" (vm: ^VM, shared: ^Array, class, turn, item: V
 	}
 	array_push(vm, (^Array)(as_object(shared.items[1])), UNDEFINED) or_return
 	shared.items[2] = int_value(as_int(shared.items[2]) + 1)
-	on_fulfilled := native_with(vm, several_done if how == .All else several_settled, 1, object_value(shared), int_value(index)) or_return
-	on_rejected := reject
-	if how == .All_Settled {
-		on_rejected = native_with(vm, several_settled, 1, object_value(shared), int_value(index | REJECTED)) or_return
+	done := native_with(vm, several_settled if how == .All_Settled else several_done, 1, object_value(shared), int_value(index)) or_return
+	on_fulfilled, on_rejected := done, reject
+	#partial switch how {
+	case .Any: on_fulfilled, on_rejected = resolve, done
+	// The two of an item have to know if one of them was called, so the second one refers to the first.
+	case .All_Settled: on_rejected = native_with(vm, several_settled, 1, object_value(shared), done) or_return
 	}
 	then_call(vm, each, on_fulfilled, on_rejected) or_return
 	return true
 }
 
-// One is less missing. When it was the last, the promise gets all values.
+// One is less missing. When it was the last, the promise gets all values, or an error with all errors.
 @(private="file")
 several_count :: proc "contextless" (vm: ^VM, shared: ^Array) -> bool {
 	left := as_int(shared.items[2]) - 1
 	shared.items[2] = int_value(left)
-	if left == 0 {
-		call(vm, shared.items[0], UNDEFINED, shared.items[1]) or_return
+	if left > 0 {
+		return true
 	}
+	v := shared.items[1]
+	if shared.items[3] == TRUE {
+		e := object_new(vm, Object, .Error, vm.protos[.Aggregate_Error])
+		(e != nil) or_return
+		s := string_static(vm, "All promises were rejected")
+		(s != nil) or_return
+		(entry_add(vm, e, vm.names[.Message], string_value(s), HIDDEN) != nil) or_return
+		(entry_add(vm, e, key_of(vm, "errors") or_return, v, HIDDEN) != nil) or_return
+		v = object_value(e)
+	}
+	call(vm, shared.items[0], UNDEFINED, v) or_return
 	return true
 }
 
 @(private="file")
 several_done :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return several_put(vm, arg(args, 0))
+	return several_put(vm, vm.callee, arg(args, 0))
 }
 
+// `f` is the function that has the index of the item, and keeps it until this was done once.
 @(private="file")
-several_put :: proc "contextless" (vm: ^VM, v: Value) -> (result: Value, ok: bool) {
-	f := vm.callee
+several_put :: proc "contextless" (vm: ^VM, f: ^Function, v: Value) -> (result: Value, ok: bool) {
 	if f.data[1] == UNDEFINED { // it was called before
 		return UNDEFINED, true
 	}
 	shared := (^Array)(as_object(f.data[0]))
-	index := u32(as_int(f.data[1]) &~ REJECTED)
+	index := u32(as_int(f.data[1]))
 	f.data[1] = UNDEFINED
-	// A `then` of a script can call both functions of an item, and have the list before the last one is through.
-	if values := (^Array)(as_object(shared.items[1])); index < values.count {
+	// Once all are there, the list belongs to the script, which can have made it shorter.
+	if values := (^Array)(as_object(shared.items[1])); as_int(shared.items[2]) > 0 && index < values.count {
 		values.items[index] = v
 	}
 	return UNDEFINED, several_count(vm, shared)
@@ -368,19 +385,53 @@ several_put :: proc "contextless" (vm: ^VM, v: Value) -> (result: Value, ok: boo
 
 @(private="file")
 several_settled :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	if vm.callee.data[1] == UNDEFINED {
+	f := vm.callee
+	is_rejected := is_object(f.data[1])
+	if is_rejected {
+		f = (^Function)(as_object(f.data[1]))
+	}
+	if f.data[1] == UNDEFINED {
 		return UNDEFINED, true
 	}
-	is_rejected := as_int(vm.callee.data[1]) & REJECTED != 0
 	o := plain_new(vm)
 	(o != nil) or_return
 	s := string_new(vm, "rejected" if is_rejected else "fulfilled")
 	(s != nil) or_return
-	set(vm, object_value(o), key_of(vm, "status") or_return, string_value(s)) or_return
-	set(vm, object_value(o), key_of(vm, "reason" if is_rejected else "value") or_return, arg(args, 0)) or_return
-	return several_put(vm, object_value(o))
+	(entry_add(vm, o, key_of(vm, "status") or_return, string_value(s), PLAIN) != nil) or_return
+	(entry_add(vm, o, key_of(vm, "reason" if is_rejected else "value") or_return, arg(args, 0), PLAIN) != nil) or_return
+	return several_put(vm, f, object_value(o))
 }
 
+@(private="file")
+promise_any :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return several(vm, this, arg(args, 0), .Any)
+}
+
+// https://262.ecma-international.org/15.0/#sec-promise.withResolvers
+@(private="file")
+promise_with_resolvers :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	p := promise_new(vm)
+	(p != nil) or_return
+	resolve, reject := deciders_new(vm, p) or_return
+	o := plain_new(vm)
+	(o != nil) or_return
+	(entry_add(vm, o, key_of(vm, "promise") or_return, object_value(p), PLAIN) != nil) or_return
+	(entry_add(vm, o, vm.names[.Resolve], resolve, PLAIN) != nil) or_return
+	return object_value(o), entry_add(vm, o, key_of(vm, "reject") or_return, reject, PLAIN) != nil
+}
+
+// https://262.ecma-international.org/16.0/#sec-promise.try
+@(private="file")
+promise_try :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	p := promise_new(vm)
+	(p != nil) or_return
+	v, called := call(vm, arg(args, 0), UNDEFINED, ..args[min(len(args), 1):])
+	if !called {
+		error := exception_take(vm) or_return
+		return object_value(p), promise_reject(vm, p, error)
+	}
+	return object_value(p), promise_resolve(vm, p, v)
+}
 @(private="file")
 promise_all :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	return several(vm, this, arg(args, 0), .All)

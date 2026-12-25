@@ -194,3 +194,20 @@ js_numbers_converted_once :: proc(t: ^testing.T) {
 	prints(t, "log(JSON.stringify([1], null, Object(2)) == '[\\n  1\\n]', JSON.parse('[1,2]', function(k, v) { if (k == 0) Object.defineProperty(this, 1, {configurable: false}); return k == 1 ? 9 : v }))", "true 1,2;")
 	prints(t, "log(((a, b, c) => 1).bind(0, 1).length, fails(() => Object.hasOwn(null, {toString() { throw new RangeError() }})), Object.values({get a() { Object.defineProperty(this, 'b', {enumerable: false}); return 1 }, b: 2}))", "2 TypeError 1;")
 }
+// -- Promise.any, errors with a cause --
+
+@(test)
+js_promise_any :: proc(t: ^testing.T) {
+	prints(t, "Promise.any([Promise.reject(1), 2, 3]).then(log); Promise.any([Promise.reject(1), Promise.reject(2)]).catch(e => log(e, e.errors, e instanceof AggregateError, Object.keys(e))); Promise.any([]).catch(e => log(e.errors.length))", "0;2;AggregateError: All promises were rejected 1,2 true ;")
+	prints(t, "var w = Promise.withResolvers(); w.promise.then(v => log('with', v)); w.resolve(5); w.reject(6); Promise.try((a, b) => a + b, 1, 2).then(log); Promise.try(() => { throw 7 }).catch(e => log('threw', e))", "with 5;3;threw 7;")
+}
+
+@(test)
+js_all_settled_counts_an_item_once :: proc(t: ^testing.T) {
+	prints(t, "var p = Promise.resolve(1), calls = []; p.then = (yes, no) => { calls.push(yes, no); yes('a'); no('b'); no('c') }; Promise.allSettled([p, 2, 3]).then(v => { log(JSON.stringify(v)); calls[1]('d'); log(v.length, v[0].value) })", "[{\"status\":\"fulfilled\",\"value\":\"a\"},{\"status\":\"fulfilled\",\"value\":2},{\"status\":\"fulfilled\",\"value\":3}];3 a;")
+}
+
+@(test)
+js_error_cause :: proc(t: ^testing.T) {
+	prints(t, "var e = new TypeError('a', {cause: 5}); log(e.cause, Object.keys(e), 'cause' in new Error('a', {}), new Error('a', {cause: undefined}).hasOwnProperty('cause')); var a = new AggregateError([1, 2], 'm', {cause: e}); log(a, a.errors, a.cause === e, a instanceof Error, AggregateError.length, Object.getPrototypeOf(AggregateError) === Error)", "5  false true;AggregateError: m 1,2 true true 2 true;")
+}

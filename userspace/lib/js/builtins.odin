@@ -1215,11 +1215,11 @@ errors_setup :: proc "contextless" (vm: ^VM) -> bool {
 		proto: Proto,
 	} {
 		{"Error", .Error}, {"TypeError", .Type_Error}, {"RangeError", .Range_Error}, {"ReferenceError", .Reference_Error},
-		{"SyntaxError", .Syntax_Error}, {"URIError", .Uri_Error}, {"EvalError", .Eval_Error},
+		{"SyntaxError", .Syntax_Error}, {"URIError", .Uri_Error}, {"EvalError", .Eval_Error}, {"AggregateError", .Aggregate_Error}, // 12th edition
 	}
 	base: ^Function
 	for n in NAMES {
-		f := class_add(vm, n.name, error_make, 1, n.proto, ERROR_METHODS[:] if n.proto == .Error else nil) or_return
+		f := class_add(vm, n.name, error_make, 2 if n.proto == .Aggregate_Error else 1, n.proto, ERROR_METHODS[:] if n.proto == .Error else nil) or_return
 		f.data[0] = int_value(i32(n.proto))
 		if base == nil {
 			base = f
@@ -1239,11 +1239,42 @@ error_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	proto := proto_for(vm, new_target, usual) or_return
 	e := object_new(vm, Object, .Error, proto)
 	(e != nil) or_return
-	if arg(args, 0) != UNDEFINED {
-		s := to_string(vm, args[0]) or_return
+	at := 1 if usual == .Aggregate_Error else 0
+	if message := arg(args, at); message != UNDEFINED {
+		s := to_string(vm, message) or_return
 		(entry_add(vm, e, vm.names[.Message], string_value(s), HIDDEN) != nil) or_return
 	}
+	// https://262.ecma-international.org/13.0/#sec-installerrorcause
+	if options := arg(args, at + 1); is_object(options) {
+		key := key_of(vm, "cause") or_return
+		if has_key(vm, as_object(options), key) {
+			cause := get(vm, options, key) or_return
+			(entry_add(vm, e, key, cause, HIDDEN) != nil) or_return
+		}
+		(vm.error == .None) or_return
+	}
+	if usual == .Aggregate_Error { // https://262.ecma-international.org/12.0/#sec-aggregate-error
+		errors := list_iterate(vm, arg(args, 0)) or_return
+		(entry_add(vm, e, key_of(vm, "errors") or_return, object_value(errors), HIDDEN) != nil) or_return
+	}
 	return object_value(e), true
+}
+
+// All that something iterable gives
+@(private)
+list_iterate :: proc "contextless" (vm: ^VM, from: Value) -> (list: ^Array, ok: bool) {
+	iterator, next := iterator_open(vm, from) or_return
+	list = array_new(vm)
+	(list != nil) or_return
+	mark := vm.temps_count
+	for {
+		vm.temps_count = mark
+		v, done := iterator_next(vm, iterator, next) or_return
+		if done {
+			return list, true
+		}
+		array_push(vm, list, v) or_return
+	}
 }
 
 // https://262.ecma-international.org/11.0/#sec-error.prototype.tostring

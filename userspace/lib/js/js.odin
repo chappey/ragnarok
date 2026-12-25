@@ -120,6 +120,7 @@ Proto :: enum u8 {
 	Syntax_Error,
 	Uri_Error,
 	Eval_Error,
+	Aggregate_Error,
 }
 
 VM :: struct {
