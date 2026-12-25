@@ -149,7 +149,7 @@ Split into three decoupled layers; data flows down this table, and controller ca
 - **15.2 Start:** In a thread of its own, so a device that does not respond delays nothing. Every byte has 50 ms. Neither the controller nor the devices are reset, as that takes up to a second and gains nothing over setting their defaults.
 - **15.3 Scan codes:** The controller translates to set 1, and one that cannot leaves the keyboard at set 2. Both become HID usage codes (3.1). Repeats of a held key are dropped, as the window manager makes its own.
 - **15.4 Pointing device:** Packets of three bytes, or four with a wheel. A byte that cannot begin a packet is dropped, and so is an unfinished packet after 100 ms, so that one lost byte does not turn all later ones into nonsense. *(Trade-off: a touchpad works as a mouse, without gestures, as those need the protocol of each maker.)*
-- **15.5 Scrolling with the stick:** While the middle button is down, moving up or down scrolls and the pointer stays where it is, as the stick of a ThinkPad is meant to be used. If it hardly moved, letting go is a click. *(Trade-off: so that click only comes when the button goes up, and nothing can be dragged with it. Moving sideways does nothing, as no program here scrolls that way.)*
+- **15.5 Scrolling with the stick:** While the middle button is down, moving up or down scrolls and the pointer stays where it is, as such a stick is meant to be used. If it hardly moved, letting go is a click. *(Trade-off: so that click only comes when the button goes up, and nothing can be dragged with it. Moving sideways does nothing, as no program here scrolls that way.)*
 
 ## 16 Wireless Card: `iwm`
 
@@ -162,16 +162,16 @@ Split into three decoupled layers; data flows down this table, and controller ca
 - **16.7 Left out:** 802.11n and ac, encryption by the card, Bluetooth, and saving power beyond what the firmware does by itself. Other cards.
 - **16.8 Hidden networks:** One that hides its name only tells it to who asks for it by that name. So a scan can have one, and the card then sends a request with it on every channel where the rules allow sending, in place of only listening. While the card is in a network it only listens.
 
-## 17 First Start on a Real Machine: the ThinkPad T480
+## 17 First Start on a Real Machine
 
-This is the machine whose devices the drivers of 11.5, 15, and 16 were written for. Nothing of it has been tried there yet, so expect to need the log.
+This is for a laptop with devices that the drivers of 11.5, 15, and 16 know. Nothing of it has been tried on one yet, so expect to need the log.
 
-1. **Firmware of the wireless card:** On its Linux, copy `/lib/firmware/iwlwifi-8265-36.ucode` to `build/firmware/iwlwifi-8265-36.ucode` here. Fedora has it compressed: `xz -dc /lib/firmware/iwlwifi-8265-36.ucode.xz > iwlwifi-8265-36.ucode`.
+1. **Firmware of the wireless card:** For an 8265, copy from any Linux `/lib/firmware/iwlwifi-8265-36.ucode` to `build/firmware/iwlwifi-8265-36.ucode` here. Fedora has it compressed: `xz -dc /lib/firmware/iwlwifi-8265-36.ucode.xz > iwlwifi-8265-36.ucode`.
 2. **The stick:** `odin run meta -- usb --wifi-ssid=<name> --wifi-pass-file=-` asks for the passphrase and makes `build/usb.img`. With `--no-puppet-key` alone there is nothing secret in it, and both are set up on the machine with `> setup` in the launcher (Services 40.8). Write it to a USB stick as it is, for example with Rufus in DD mode or `dd`. **That deletes all that is on the stick, so look twice which disk it is.** Otherwise the stick holds the passphrase and the key for remote control, both readable.
-3. **BIOS setup** (`F1` at the start): turn Secure Boot off, and leave USB boot and UEFI on. Then press `F12` at the start and choose the stick.
+3. **Setup of the firmware** (a key at the start, often `F1`, `F2` or `Del`): turn Secure Boot off, and leave USB boot and UEFI on. Then choose the stick at the start, often with `F11` or `F12`.
 4. **The disk inside** is not used: started from USB, the kernel does not touch NVMe disks at all (8.7).
 5. **Wireless:** The machine joins the network by itself. The icon at the top right shows the address when the pointer is over it, and `wifi status` and `net` in a terminal (`Super+Q`) say more. With a cable in, that is used instead, also if it comes later (16.6). For a network that hides its name, `n` in the card of the icon takes it.
-6. **From this computer,** on the same network: `odin run meta -- rpc --host=<ip> screenshot t480.png`, and `windows`, `input`, or `log` (Services 24.12). A new build goes there with `odin run meta -- deploy --host=<ip> --reboot` (Services 73).
+6. **From this computer,** on the same network: `odin run meta -- rpc --host=<ip> screenshot laptop.png`, and `windows`, `input`, or `log` (Services 24.12). A new build goes there with `odin run meta -- deploy --host=<ip> --reboot` (Services 73).
 7. **If something is missing:** `hw` tells which driver took which device, and `1:/boot.log` on the stick what went wrong, also if the screen stayed black. `1:/boot.prev.log` is of the start before.
 
 ## 18 Power, Temperature, and Batteries
@@ -179,5 +179,5 @@ This is the machine whose devices the drivers of 11.5, 15, and 16 were written f
 - **18.1 Power-off:** By ACPI S5, whose values are found in the DSDT by their bytes, as there is no interpreter for AML. Events that would wake the machine at once are cleared first. The ports of virtual machines are only tried if the tables do not describe S5, as on a real chipset they belong to anything. Disks go first (8.8).
 - **18.2 Reset:** By the register that the FADT names, then port `0xCF9`, then the keyboard controller if there is one, and at last a triple fault, which no processor survives.
 - **18.3 Temperature:** The first core, the hottest place, and the limit of Intel processors, at the start in the kernel log. `Telemetry` has the hottest place whenever somebody asks. AMD keeps its sensors in the chipset, by model, and those are not read. If the firmware has the thermal interrupt for itself, to run the fans, it keeps it.
-- **18.4 Batteries:** Whether each is there and whether it charges, at the start in the log, and in `Telemetry` as it was at most 30 seconds ago, there also with how full it is. For that one byte of the controller is written, which chooses the battery that it shows; nothing else is ever written there. *(Trade-off: which byte says so is up to AML, which we cannot run, so only the layout of the H8 controllers in ThinkPads is known. With any other the log says that the state is unknown.)*
+- **18.4 Batteries:** Whether each is there and whether it charges, at the start in the log, and in `Telemetry` as it was at most 30 seconds ago, there also with how full it is. For that one byte of the controller is written, which chooses the battery that it shows; nothing else is ever written there. *(Trade-off: which byte says so is up to AML, which we cannot run, so only the layout of H8 controllers is known. With any other the log says that the state is unknown.)*
 - **18.5 Left out:** Sleep and fans. No virtual machine has a sensor or an embedded controller, so 18.3 and 18.4 have not been seen working yet.
