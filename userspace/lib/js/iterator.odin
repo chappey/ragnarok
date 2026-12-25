@@ -359,10 +359,11 @@ iterator_windows :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 // Which of these texts a value is, or -1. All of them are in ASCII.
 @(private)
 text_index :: proc "contextless" (v: Value, texts: []string) -> int {
-	if is_string(v) && .Wide not_in as_string(v).flags {
-		s := as_string(v)
+	if is_string(v) {
+		buffer: [32]u8 // A longer text is cut off, and still longer than any of these.
+		given := string_text(as_string(v), buffer[:])
 		for text, i in texts {
-			if string(narrow(s)[:s.length]) == text {
+			if given == text {
 				return i
 			}
 		}
