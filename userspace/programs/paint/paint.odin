@@ -18,11 +18,10 @@ Mode :: enum u8 {
 	List, // of the pictures in the folder
 	Paint,
 	Text, // typing on the canvas
-	Save_As, // typing a name
 	Color, // typing a color
 	Quit, // asking whether to
 	Leave, // the same, for the list
-	Take, // the same, for what was dropped here
+	Take, // the same, for what was dropped here or chosen
 }
 
 Tool :: enum u8 { // in the order of the keys 1 to 9, and then those with only a letter
@@ -96,6 +95,7 @@ g_typing: keys.State
 g_ui: ui.Context
 g_seeds: [SEEDS_MOST]Seed
 g_has_clipboard: bool
+g_offered: int // of app.g_dropped, those that are there since the last drop
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
@@ -176,8 +176,26 @@ event_take :: proc "contextless" (event: ipc.Event) -> bool {
 			app.dropped_forget()
 			break
 		}
+		if g_mode == .Take { // what comes last is what the user wants
+			app.dropped_forget(g_offered)
+			app.chosen_forget()
+		}
+		g_offered = app.g_dropped_count
 		g_note.count = 0
 		leave(.Take)
+		return true
+	case .Chosen:
+		app.messages_read()
+		if app.g_choosing == .Save {
+			if file, ok := app.chosen_take(); ok {
+				save_chosen(file)
+			}
+		} else if g_mode == .Quit || g_mode == .Leave {
+			app.chosen_forget()
+		} else if app.g_chosen_count > 0 {
+			app.dropped_forget()
+			leave(.Take)
+		}
 		return true
 	case .Button:
 		g_pointer = {int(event.x), int(event.y)}
@@ -439,6 +457,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 		switch key {
 		case '\n', 'l', keys.RIGHT: entry_open()
 		case keys.CONTROL | 'v':    picture_paste(alone = true)
+		case 'O', keys.CONTROL | 'o': app.choose_open(ENDINGS_READ, writes = true)
 		case 'q', keys.ESCAPE:      leave(.Quit)
 		}
 	case .Paint:
@@ -448,16 +467,11 @@ key_take :: proc "contextless" (key: keys.Key) {
 			drag_cancel()
 		}
 	case .Text: text_key(key)
-	case .Save_As, .Color:
+	case .Color:
 		switch key {
 		case '\n':
-			mode := g_mode
 			g_mode = .Paint
-			if mode == .Color {
-				color_enter()
-			} else {
-				save_as()
-			}
+			color_enter()
 		case keys.ESCAPE: g_mode = .Paint
 		case:             ui.field_key(&g_input, key)
 		}
@@ -568,6 +582,7 @@ paint_key :: proc "contextless" (key: keys.Key) {
 	case 'N', 'D', 'M', 'v', keys.PAGE_UP, keys.PAGE_DOWN, keys.SHIFT | keys.PAGE_UP, keys.SHIFT | keys.PAGE_DOWN, keys.SHIFT | keys.DELETE:
 		layer_key(key)
 	case 'o': leave(.Leave)
+	case 'O', keys.CONTROL | 'o': app.choose_open(ENDINGS_READ, writes = true)
 	case keys.ESCAPE:
 		if draw.is_empty(g_state.selection) {
 			leave(.Quit)
@@ -589,12 +604,7 @@ paint_key :: proc "contextless" (key: keys.Key) {
 	case keys.CONTROL | 's':
 		saving_show()
 		picture_save()
-	case 'S':
-		if !has_folder() {
-			note_set(true, "There is no folder to save in")
-		} else {
-			g_mode, g_input = .Save_As, g_name
-		}
+	case 'S': save_ask()
 	}
 }
 
@@ -742,6 +752,7 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 	case .None:
 	case .No:
 		app.dropped_forget()
+		app.chosen_forget()
 		g_mode = .Paint
 	case .Yes:
 		if g_mode == .Quit {
@@ -750,7 +761,9 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 		takes := g_mode == .Take
 		canvas_close()
 		g_mode = .List
-		if takes {
+		if file, ok := app.chosen_take(); ok {
+			chosen_open(file)
+		} else if takes {
 			dropped_open()
 		} else {
 			folder_read()
@@ -763,9 +776,20 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 @(private="file")
 dropped_open :: proc "contextless" () {
 	app.dropped_take()
-	g_files, g_single, g_kept, g_told_flat = nil, false, false, false
+	chosen_drop()
+	g_folder, g_files, g_single, g_kept, g_told_flat = nil, nil, false, false, false
 	if why := pictures_open(); why != "" {
-		g_files, g_single = nil, false
+		picture_new()
+		note_set(true, "Not opened: ", why)
+	}
+}
+
+// What the user has chosen takes the place of the picture. The folder stays.
+@(private="file")
+chosen_open :: proc "contextless" (file: app.Folder) {
+	chosen_drop()
+	g_chosen, g_kept, g_told_flat = file, false, false
+	if why := single_open(&g_chosen); why != "" {
 		picture_new()
 		note_set(true, "Not opened: ", why)
 	}
@@ -790,25 +814,4 @@ saving_show :: proc "contextless" () {
 	change_end()
 	note_set(false, "Saving")
 	view_draw()
-}
-
-save_as :: proc "contextless" () {
-	name := g_input
-	if text := ui.field_text(&name); !fmt.ends_fold(text, ".png") && !is_jpeg_name(text) {
-		name.count += copy(name.bytes[name.count:], ".png")
-	}
-	text := ui.field_text(&name)
-	stem := len(text) - (len(".jpeg") if fmt.ends_fold(text, ".jpeg") else len(".png"))
-	if stem <= 0 || ipc.has(text, '/') || !(fmt.ends_fold(text, ".png") || is_jpeg_name(text)) {
-		note_set(true, "That cannot be the name of a file")
-		return
-	}
-	saving_show()
-	was, kept := g_name, g_kept
-	if !fmt.equal_fold(text, ui.field_text(&was)) {
-		g_name, g_kept = name, false
-	}
-	if !picture_save() {
-		g_name, g_kept = was, kept
-	}
 }

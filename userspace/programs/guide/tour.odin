@@ -115,7 +115,7 @@ g_tips := [?]Tips {
 		3 = {"PgUp, PgDn", "the layer above, or below"},
 		4 = {"+, G", "up to 32 times as large, with a grid"},
 		5 = {"[, ]", "a smaller brush, or a larger one"},
-		6 = {"Ctrl+Z, S", "undo, or save"},
+		6 = {"Ctrl+S, S, O", "save, save elsewhere, or open"},
 	}},
 	{"sheet", {
 		0 = {"=", "a formula. Arrows or clicks name cells"},

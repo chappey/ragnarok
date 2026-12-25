@@ -10,7 +10,8 @@ import "lib:sys"
 import "lib:ui"
 
 /*
-The picture as a file: one that was given by itself, which need not be there yet, or one in the folder for pictures.
+The picture as a file: one that was given by itself, which need not be there yet, one in the folder for pictures, or any
+that the user chooses.
 Only a PNG or JPEG that was read whole is written over. For the rest, saving makes a new file. All memory of the
 program is counted here as well.
 */
@@ -26,8 +27,10 @@ Entry :: struct {
 	at, count: u32, // of its name in g_names
 }
 
-g_files: ^ipc.Files // nil: there is nowhere to save
-g_single: bool // they are the picture itself, and not a folder
+g_folder: ^ipc.Files // with pictures, or nil
+g_files: ^ipc.Files // that, or those of the picture alone. nil: there is nowhere to save before the user has chosen
+g_single: bool // they are the picture itself
+g_chosen: app.Folder // the last one that the user has chosen
 g_name: ui.Field // of the file
 g_kept: bool // saving replaces that file. Otherwise there must be none
 g_saved: u32 // the change that is on the disk, or the first one of a new picture
@@ -75,28 +78,39 @@ is_modified :: proc "contextless" () -> bool {
 
 // For pictures of other names
 has_folder :: proc "contextless" () -> bool {
-	return g_files != nil && !g_single
+	return g_folder != nil
+}
+
+// Gives back what the user has chosen, once something else is on show.
+chosen_drop :: proc "contextless" () {
+	if g_chosen.channel != nil {
+		ipc.files_leave(&g_chosen.files)
+	}
 }
 
 // Finds out what was given, and shows it. Returns why it cannot, or "".
 pictures_open :: proc "contextless" () -> string {
 	if app.g_folder_count == 0 {
 		picture_new()
-		note_set(false, "There is no folder to save in")
 		return ""
 	}
 	given := &app.g_folders[0]
-	path := string(given.root[:given.root_count])
-	error := ipc.fs_call(&given.files, .Open)
-	g_files = &given.files
-	if error == .None && given.channel.is_directory {
+	if ipc.fs_call(&given.files, .Open) == .None && given.channel.is_directory {
+		g_folder = &given.files
 		folder_read()
 		if g_entry_count == 0 {
 			picture_new()
 		}
 		return ""
 	}
-	g_single = true
+	return single_open(given)
+}
+
+// Shows a picture that was given by itself. Returns why it cannot, or "".
+single_open :: proc "contextless" (given: ^app.Folder) -> string {
+	path := string(given.root[:given.root_count])
+	error := ipc.fs_call(&given.files, .Open)
+	g_files, g_single = &given.files, true
 	start := len(path)
 	for start > 0 && path[start - 1] != '/' {
 		start -= 1
@@ -122,6 +136,8 @@ pictures_open :: proc "contextless" () -> string {
 
 // The pictures of the folder, in the order that `files` shows them.
 folder_read :: proc "contextless" () {
+	chosen_drop()
+	g_files, g_single = g_folder, false
 	g_entry_count, g_names_count = 0, 0
 	error := ipc.fs_call(g_files, .Open)
 	for left := ENTRIES_MOST; left > 0 && error == .None; left -= 1 {
@@ -239,7 +255,8 @@ picture_new :: proc "contextless" () {
 	}
 	paper_put()
 	history_open()
-	g_kept = false
+	chosen_drop()
+	g_files, g_single, g_kept = g_folder, false, false
 	name_find("paint", plain = false)
 }
 
@@ -307,7 +324,8 @@ picture_paste :: proc "contextless" (alone: bool) {
 			}
 		}
 		history_open()
-		g_kept = false
+		chosen_drop()
+		g_files, g_single, g_kept = g_folder, false, false
 		name_find("paint", plain = false)
 		note_set(false, "Pasted")
 		return
@@ -378,7 +396,7 @@ picture_load :: proc "contextless" (path: string) -> string {
 			note_set(true, "There was no memory for what is transparent: it is white now")
 		}
 	case g_single:
-		note_set(true, image.load_error_text(wrong) if wrong != nil else "It cannot be saved here, only looked at: it is no PNG or JPEG, or not named so")
+		note_set(true, image.load_error_text(wrong) if wrong != nil else "It is no PNG or JPEG, or not named so: S saves it as another file")
 	case:
 		for i in 1 ..= min(5, len(text)) { // without its ending
 			if text[len(text) - i] == '.' {
@@ -436,11 +454,9 @@ picture_read :: proc "contextless" (path: string) -> (picture: image.Picture, ki
 // The file on the disk stays as it was until the new one is complete.
 picture_save :: proc "contextless" () -> bool {
 	name := ui.field_text(&g_name)
-	if g_files == nil {
-		return note_set(true, "There is no folder to save in")
-	}
-	if g_single && !g_kept {
-		return note_set(true, "Not saved: a damaged picture or one of another kind is never written over")
+	if g_files == nil || g_single && !g_kept { // a damaged picture or one of another kind is never written over
+		save_ask()
+		return false
 	}
 	if !g_kept {
 		#partial switch error := ipc.fs_call(g_files, .Open, name); error {
@@ -478,6 +494,45 @@ picture_save :: proc "contextless" () -> bool {
 		note_set(false, "Saved ", name)
 	}
 	return true
+}
+
+ENDINGS_READ  :: ".png .jpg .jpeg .gif .webp"
+ENDINGS_SAVED :: ".png .jpg .jpeg"
+
+save_ask :: proc "contextless" () {
+	name := g_name
+	if text := ui.field_text(&name); !fmt.ends_fold(text, ".png") && !is_jpeg_name(text) {
+		for i in 1 ..= min(5, len(text)) {
+			if text[len(text) - i] == '.' {
+				name.count -= i
+				break
+			}
+		}
+	}
+	g_note.count = 0
+	app.choose_save(ui.field_text(&name), ENDINGS_SAVED)
+}
+
+// Saves the picture as the file that the user has chosen, which it is from then on. If that fails it stays what it was.
+save_chosen :: proc "contextless" (file: app.Folder) {
+	files, single, kept, name, old := g_files, g_single, g_kept, g_name, g_chosen
+	g_chosen = file
+	path := string(g_chosen.root[:g_chosen.root_count])
+	start := len(path)
+	for start > 0 && path[start - 1] != '/' {
+		start -= 1
+	}
+	g_files, g_single, g_kept = &g_chosen.files, true, true
+	name_set(path[start:])
+	saving_show()
+	if picture_save() {
+		if old.channel != nil {
+			ipc.files_leave(&old.files)
+		}
+		return
+	}
+	ipc.files_leave(&g_chosen.files)
+	g_files, g_single, g_kept, g_name, g_chosen = files, single, kept, name, old
 }
 
 // With transparency only if there is any, as the file is smaller without

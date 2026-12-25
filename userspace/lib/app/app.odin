@@ -189,12 +189,14 @@ dropped_take :: proc "contextless" (keep_last := false) {
 	}
 }
 
-// Gives back what was dropped.
-dropped_forget :: proc "contextless" () {
-	for &f in g_dropped[:g_dropped_count] {
+// Gives back what was dropped, or only as many of them as came first.
+dropped_forget :: proc "contextless" (first := ipc.DROPS_MOST) {
+	count := min(first, g_dropped_count)
+	for &f in g_dropped[:count] {
 		ipc.files_leave(&f)
 	}
-	g_dropped_count = 0
+	copy(g_dropped[:], g_dropped[count:g_dropped_count])
+	g_dropped_count -= count
 }
 
 // Where it is, as other programs name it, such as 1:/notes/a.txt.

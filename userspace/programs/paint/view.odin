@@ -69,7 +69,7 @@ view_draw :: proc "contextless" () {
 		question := "Quit and lose the changes?"
 		#partial switch g_mode {
 		case .Leave: question = "Go to the list and lose the changes?"
-		case .Take:  question = "Open what was dropped and lose the changes?"
+		case .Take:  question = "Open the other picture and lose the changes?"
 		}
 		answer = ui.dialog(c, question, ui.field_text(&g_name), "Lose them (y)")
 	}
@@ -84,7 +84,7 @@ view_draw :: proc "contextless" () {
 		text_show()
 	}
 	if key != 0 {
-		if g_mode == .Save_As || g_mode == .Color { // or it would be typed there
+		if g_mode == .Color { // or it would be typed there
 			g_mode = .Paint
 		}
 		g_note.count = 0
@@ -128,9 +128,6 @@ fitting :: proc "contextless" (c: ^ui.Context, width: int, texts: ..string) -> s
 status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	r := r
 	#partial switch g_mode {
-	case .Save_As:
-		ui.text_input(c, r, "Save as: ", &g_input)
-		return
 	case .Color:
 		ui.text_input(c, r, "Color: #", &g_input)
 		return
@@ -147,7 +144,7 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		return
 	}
 	if g_width == 0 {
-		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter open  q quit", "Enter open  q quit"), theme.MUTED_HI)
+		ui.label(c, r, fitting(c, r.w, "j/k choose  Enter open  O open from elsewhere  q quit", "j/k choose  Enter open  q quit", "Enter open  q quit"), theme.MUTED_HI)
 		return
 	}
 	place: ui.Phrase
@@ -175,8 +172,8 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		return
 	}
 	ui.label(c, r, fitting(c, r.w,
-		"1-9 a t m tools  [ ] size  , . # color  x swap  +/- zoom  Tab layers  u undo  Ctrl+S save  S save as  o list  q quit" if has_folder() else "",
-		"1-9 a t m tools  [ ] size  , . # color  x swap  +/- zoom  Tab layers  u undo  Ctrl+S save  q quit",
+		"1-9 a t m tools  [ ] size  , . # color  x swap  +/- zoom  Tab layers  u undo  Ctrl+S save  S save as  O open  o list  q quit" if has_folder() else "",
+		"1-9 a t m tools  [ ] size  , . # color  x swap  +/- zoom  Tab layers  u undo  Ctrl+S save  S save as  O open  q quit",
 		"1-9 a t m tools  [ ] size  +/- zoom  Tab layers  u undo  Ctrl+S save",
 		"1-9 a t m tools  Tab layers  Ctrl+S save", "Tab layers  Ctrl+S save"), theme.MUTED_HI)
 }
@@ -191,9 +188,9 @@ Button :: struct {
 head_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, key: ^keys.Key) {
 	zoom, buffer := ZOOMS[g_zoom], [8]u8{}
 	percent := fmt.bprintf(buffer[:], "%i%%", 100 * zoom[0] / zoom[1])
-	BUTTONS :: 10
+	BUTTONS :: 11
 	buttons := [BUTTONS]Button { // from the right
-		{"Save", keys.CONTROL | 's', 1}, {"Save as", 'S', 5}, {"List", 'o', 4}, {"Clear", keys.DELETE, 6}, {"Panel", '\t', 2}, {"Redo", 'U', 3},
+		{"Save", keys.CONTROL | 's', 1}, {"Save as", 'S', 5}, {"Open", 'O', 5}, {"List", 'o', 4}, {"Clear", keys.DELETE, 6}, {"Panel", '\t', 2}, {"Redo", 'U', 3},
 		{"Undo", 'u', 2}, {"+", '+', 0}, {percent, '0', 0}, {"-", '-', 0},
 	}
 	r := r
@@ -209,7 +206,7 @@ head_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, key: ^keys.Key) {
 		ranks = rank
 	}
 	for button in buttons {
-		if button.rank > ranks || ((button.key == 'o' || button.key == 'S') && !has_folder()) {
+		if button.rank > ranks || button.key == 'o' && !has_folder() {
 			continue
 		}
 		color := theme.ACCENT if button.rank == 1 else theme.FG
