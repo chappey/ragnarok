@@ -53,6 +53,16 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 			context = runtime.default_context()
 			fmt.sbprintf(&said, "go %s;", address)
 		},
+		picture  = proc "contextless" (user_ptr: rawptr, img: html.Ref, asks: bool) -> (p: dom.Picture) {
+			src, _ := html.attr(&the_page.d, html.find(&the_page.d, img), "src")
+			switch src {
+			case "":     return
+			case "bad":  return {state = .Broken}
+			case "far":  return {state = .There if asks else .None, width = 5, height = 6}
+			case "slow": return {state = .There if clock > 0 else .Waits, width = 7, height = 8}
+			}
+			return {state = .There, width = 3, height = 4}
+		},
 		allows   = proc "contextless" (user_ptr: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool {
 			nonce, _ := html.attr(&the_page.d, html.find(&the_page.d, node), "nonce")
 			return csp.allows(policy, {kind = kind, page = the_dom.address, text = text, nonce = nonce})
@@ -133,6 +143,46 @@ dom_has_nodes :: proc(t: ^testing.T) {
 		{`console.log(document.querySelector('li').matches('ul li'), document.querySelector('li').closest('div') === a)`, "true true;"},
 		{`console.log(typeof window.a, window === self, a === window['a'])`, "object true true;"},
 	})
+}
+
+@(test)
+dom_tells_of_pictures :: proc(t: ^testing.T) {
+	tell :: proc() -> string {
+		strings.builder_reset(&said)
+		for dom.pictures_tell(the_dom) {}
+		return strings.clone(strings.to_string(said), context.temp_allocator)
+	}
+	open(`<!DOCTYPE html><body><img id=a src=x onload="console.log('a', this.complete)"><img id=b src=bad onerror="console.log('b')"><img id=c src=slow>
+<img id=d src=far><img id=e src=far onload="console.log('e')"><img id=f><template><img src=x onload="console.log('no')"></template>`)
+	read()
+	testing.expect_value(t, tell(), "a true;b;e;")
+	testing.expect_value(t, tell(), "")
+	testing.expect_value(t, run(`console.log([...document.images].map(i => [i.complete, i.naturalWidth, i.naturalHeight].join()).join(' '))`),
+		"true,3,4 true,0,0 false,0,0 false,0,0 false,0,0 true,0,0;")
+	run(`c.onload = e => console.log('c', e.bubbles, c.naturalWidth)`)
+	testing.expect_value(t, tell(), "")
+	clock = 1
+	dom.pictures_came(the_dom)
+	testing.expect_value(t, tell(), "c false 7;")
+	// Again, with the same address; one that is only in a script; and one that goes into the page
+	testing.expect_value(t, run(`a.src = 'x'; a.onload = () => console.log('again');
+var i = new Image(9, '8'); i.onload = () => console.log('i', i.width, i.height, i instanceof HTMLImageElement, i instanceof Image, i.parentNode); i.src = 'far';
+var p = document.createElement('p'); p.innerHTML = '<img src=bad onerror="console.log(1)">'; document.body.append(p)`), "")
+	testing.expect_value(t, tell(), "again;i 9 8 true true null;1;")
+	// Nothing holds these but what waits for them
+	run(`for (let x of ['slow', 'far']) (n => { n.src = x; n.onload = () => console.log('kept', x) })(new Image())`)
+	js.vm_gc(&the_dom.vm)
+	clock = 0
+	testing.expect_value(t, tell(), "kept far;")
+	js.vm_gc(&the_dom.vm)
+	clock = 1
+	dom.pictures_came(the_dom)
+	testing.expect_value(t, tell(), "kept slow;")
+	// One that goes away while the others are told
+	run(`a.src = 'x'; a.onload = () => { b.remove(); console.log('gone') }; b.src = 'bad'; b.onerror = () => console.log('late')`)
+	testing.expect_value(t, tell(), "gone;late;")
+	testing.expect_value(t, tell(), "")
+	free_all(context.temp_allocator)
 }
 
 // A page can write a style that is long, and ask for it again and again. No question may take long, and each has to cost
@@ -542,7 +592,7 @@ function step(a, b) {
 	check(a); check(b);
 	if (r(6) == 0) { for (var x of document.querySelectorAll('*')) x.attributes.length && x.attributes[0]; x = null } // wrappers that nobody has any more
 	if (r(3) == 0) soon(r(r(2) ? 12 : 200));
-	switch (r(40)) {
+	switch (r(41)) {
 	case 0: case 1: case 2: a.appendChild(make()); break;
 	case 3: case 4: a.appendChild(b); break;
 	case 5: a.insertBefore(b, a.childNodes[r(4)] || null); break;
@@ -578,6 +628,7 @@ function step(a, b) {
 	case 36: var at = a.getRootNode(), p = [], e = new Event('z'), f = e => p = e.composedPath(); a.addEventListener('z', f); soon(r(20)); try { a.dispatchEvent(e) } finally { a.removeEventListener('z', f) } for (at = a; at; at = at.parentNode) if (p.shift() !== at) throw new Error('mark: path'); break;
 	case 37: if (a.nodeType == 1) { var l = a.closest('*'), q = a.matches('.a'); if (l !== a || q !== a.classList.contains('a')) throw new Error('mark: closest') } break;
 	case 38: var u = document.createElement('template'); mark(u); u.content.append(b); keep(u); if (r(2)) a.appendChild(u); break;
+	case 40: var g = pick([new Image(r(9)), a]); g.src = pick(['x', 'bad', 'slow']); g.onload = g.onerror = () => { if (r(2)) act() }; g.complete; break;
 	case 39: a.style[pick(['color', 'display', 'margin', 'marginLeft'])] = {toString() { if (r(3) == 0) act(); soon(r(12)); return pick(['', 'none', 'red', '1px', '1px 2px']) }}; break;
 	}
 }
@@ -719,6 +770,7 @@ dom_survives_chance :: proc(t: ^testing.T) {
 		dom.read_end(the_dom)
 		page.lay(p)
 		for step in 0 ..< 25 {
+			dom.pictures_tell(the_dom)
 			dom.script_run(the_dom, {}, "steps = 0; for (var i = 0; i < 3; i++) act(); look()", "step")
 			if the_dom.vm.error != .None {
 				ended += 1
@@ -740,6 +792,10 @@ dom_survives_chance :: proc(t: ^testing.T) {
 		}
 		// Nothing holds what is not in the page any more, so all of that has to go.
 		if the_dom.vm.error == .None {
+			clock = 1
+			dom.script_run(the_dom, {}, "act = () => {}", "end")
+			dom.pictures_came(the_dom)
+			for dom.pictures_tell(the_dom) {}
 			dom.script_run(the_dom, {}, "held = []; gc()", "end")
 			js.vm_gc(&the_dom.vm)
 			left := 0

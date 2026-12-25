@@ -105,6 +105,8 @@ Hooks :: struct {
 	// Whether the page may have this script, which is not one with an address. It must not use the VM. `node` is the element
 	// that it stands in, or {}.
 	allows:    proc "contextless" (user_ptr: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool,
+	// The picture of an <img>, also in the middle of a script. If it `asks`, somebody wants it who will not see it.
+	picture:   proc "contextless" (user_ptr: rawptr, img: html.Ref, asks: bool) -> Picture,
 	// An address that a script wants to go to
 	go:        proc "contextless" (user_ptr: rawptr, address: string),
 	// Something that nobody caught, for the console
@@ -147,6 +149,12 @@ Dom :: struct {
 	fresh:     [(page.NODES_MOST + 63) / 64]u64, // scripts that have not been run
 	fresh_count: int,
 
+	pictures_due: bool, // an <img> is new or wants another picture, so `pictures_tell` has to look at all of them,
+	pictures_at: Id, // and this is the last that it looked at
+	told:      [TOLD_PLACES]u32,
+	told_count: int,
+	awaited:   [(page.NODES_MOST + 63) / 64]u64, // <img> that a script waits for, and that are on their way
+
 	listeners: [LISTENERS_MOST]Listener, // 0 is none
 	listener_count: int,
 	listener_free: u16,
@@ -173,6 +181,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	intrinsics.mem_zero(&d.fresh, size_of(d.fresh))
 	intrinsics.mem_zero(&d.kin, size_of(d.kin))
 	intrinsics.mem_zero(&d.timers, size_of(d.timers))
+	pictures_open(d)
 	classes_fill()
 	js.vm_init(&d.vm, memory, seed) or_return
 	vm := &d.vm
@@ -454,6 +463,11 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	for i := 0; ; i += 1 {
 		id := html.held(&d.view.parser, i) or_break
 		node_keep(d, id)
+	}
+	for h, i in d.wrappers[:doc(d).node_count] {
+		if h != nil && picture_keeps(d, Id(i)) {
+			node_keep(d, Id(i))
+		}
 	}
 	if d.names != nil {
 		js.vm_mark(vm, js.object_value(d.names))

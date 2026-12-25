@@ -729,6 +729,7 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 	for {
 		id := page.read_on(d.view)
 		d.version += 1
+		d.pictures_due = true
 		if id == 0 {
 			return
 		}

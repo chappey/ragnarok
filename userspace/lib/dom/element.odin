@@ -80,6 +80,9 @@ attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string) {
 	if len(name) > 2 && name[:2] == "on" {
 		handler_forget(d, id, name[2:])
 	}
+	if tag == .Img || tag == .Source {
+		picture_note(d, id, name)
+	}
 }
 
 // `taken` is what `value` takes of the end of the page.

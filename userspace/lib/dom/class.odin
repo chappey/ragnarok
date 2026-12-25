@@ -16,7 +16,7 @@ Interface :: enum u8 {
 	Optgroup, Option, Output, Paragraph, Param, Picture, Pre, Progress, Quote, Script, Select, Slot, Source, Span, Style, Table, Caption, Cell, Col,
 	Row, Section, Template, Textarea, Time, Title, Track, Ul, Unknown, Video,
 	Node_List, Html_Collection, Dom_Token_List, Dom_String_Map, Named_Node_Map, Dom_Exception, Dom_Implementation, Dom_Parser, Tree_Walker, Node_Filter,
-	Style_Declaration, Css, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, Navigator, Performance,
+	Style_Declaration, Css, Image_Maker, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, Navigator, Performance,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Submit_Event,
 }
@@ -61,7 +61,7 @@ KINDS := [Interface]Kind {
 	.Node_List = {"NodeList", .None}, .Html_Collection = {"HTMLCollection", .None}, .Dom_Token_List = {"DOMTokenList", .None},
 	.Dom_String_Map = {"DOMStringMap", .None}, .Named_Node_Map = {"NamedNodeMap", .None}, .Dom_Exception = {"DOMException", .None},
 	.Dom_Implementation = {"DOMImplementation", .None}, .Dom_Parser = {"DOMParser", .None}, .Tree_Walker = {"TreeWalker", .None}, .Node_Filter = {"NodeFilter", .None},
-	.Style_Declaration = {"CSSStyleDeclaration", .None}, .Css = {"CSS", .None},
+	.Style_Declaration = {"CSSStyleDeclaration", .None}, .Css = {"CSS", .None}, .Image_Maker = {"Image", .Image},
 	.Abort_Controller = {"AbortController", .None}, .Abort_Signal = {"AbortSignal", .Event_Target}, .Media_Query_List = {"MediaQueryList", .Event_Target},
 	.Window = {"Window", .Event_Target}, .Location = {"Location", .None}, .Navigator = {"Navigator", .None}, .Performance = {"Performance", .None},
 	.Event = {"Event", .None}, .Custom_Event = {"CustomEvent", .Event}, .Ui_Event = {"UIEvent", .Event}, .Mouse_Event = {"MouseEvent", .Ui_Event},
@@ -260,6 +260,7 @@ classes_fill :: proc "contextless" () {
 		case .Anchor, .Area: of(which, LINK_METHODS[:], LINK_ROWS[:])
 		case .Link:     of(which, {}, LINK_ROWS[:1])
 		case .Script:   of(which, {}, SCRIPT_ROWS[:])
+		case .Image:    of(which, {}, IMAGE_ROWS[:])
 		case .Form:     of(which, {}, FORM_ROWS[:])
 		case .Select:   of(which, {}, SELECT_ROWS[:])
 		case .Datalist: of(which, {}, SELECT_ROWS[:])
@@ -307,6 +308,7 @@ classes_fill :: proc "contextless" () {
 	maker(.Event_Target, target_construct)
 	maker(.Document, document_construct)
 	maker(.Text, text_construct)
+	maker(.Image_Maker, image_construct)
 	maker(.Comment, comment_construct)
 	maker(.Fragment, fragment_construct)
 	maker(.Dom_Exception, error_construct)

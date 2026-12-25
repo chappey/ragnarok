@@ -152,6 +152,7 @@ scripts_start :: proc "contextless" () {
 		now   = proc "contextless" (_: rawptr) -> f64 {return f64(ipc.now_us() - g_scripts.began_us) / 1000},
 		go    = proc "contextless" (_: rawptr, address: string) {address_set(&g_scripts.going, address)},
 		fetch = proc "contextless" (_: rawptr, script: html.Ref) {run_add(script, .Soon, by_parser = false)},
+		picture = proc "contextless" (_: rawptr, img: html.Ref, asks: bool) -> dom.Picture {return picture_state(img, asks)},
 		allows = proc "contextless" (_: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool {
 			return policy_allows({kind = kind, text = text}, node)
 		},
@@ -349,6 +350,17 @@ work_one :: proc "contextless" (now: u64) -> bool {
 	d := s.dom
 	run_begin()
 	if told_send() {
+		return true
+	}
+	if d.pictures_due {
+		pictures_forget() // which one an element means is only looked up once
+		page_due(.Places)
+	}
+	if g_picture_news {
+		g_picture_news = false
+		dom.pictures_came(d)
+	}
+	if dom.pictures_tell(d) {
 		return true
 	}
 	if s.reads {

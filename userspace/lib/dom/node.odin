@@ -57,6 +57,7 @@ element_first :: proc "contextless" (d: ^Dom, up: Id, back := false) -> Id {
 Load :: struct {
 	height:    int, // with what is in a <template>, whose content is one step as well
 	has_sheet: bool,
+	has_picture: bool,
 }
 
 @(private)
@@ -68,6 +69,7 @@ load_of :: proc "contextless" (d: ^Dom, top: Id) -> (l: Load) {
 		spend(d, 1)
 		l.height = max(l.height, depth)
 		l.has_sheet |= n.kind == .Element && (n.tag == .Style || n.tag == .Link) && apart == 0
+		l.has_picture |= n.kind == .Element && (n.tag == .Img || n.tag == .Source) && apart == 0
 		if inner := html.inside(doc, at); inner != at {
 			at = inner
 			depth += 1
@@ -222,7 +224,9 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id) {
 		html.link(doc(d), id, parent, next)
 		spend(d, 1)
 		if is_there {
-			d.sheets_due |= load_of(d, id).has_sheet
+			load := load_of(d, id)
+			d.sheets_due |= load.has_sheet
+			d.pictures_due |= load.has_picture
 			work := d.view.c.work
 			page.node_added(d.view, id)
 			spend(d, d.view.c.work - work)

@@ -2,6 +2,7 @@ package browse
 
 import "base:intrinsics"
 import "lib:css"
+import "lib:dom"
 import "lib:draw"
 import "lib:fmt"
 import "lib:html"
@@ -255,6 +256,7 @@ part_ask :: proc "contextless" (address: string, type: Type, mode := Mode.Plain)
 
 part_arrived :: proc "contextless" (k: Key) {
 	r := resource_of(k)
+	g_picture_news = true
 	if scripts_use(k.index) {
 		return // it runs when it is its turn
 	} else if sheet_uses(k.index) {
@@ -305,6 +307,7 @@ g_pixel_count: int // up to where they are in use
 g_painting: bool // or it is only laid out
 @(private = "file")
 g_undecoded: Key
+g_picture_news: bool // one came, or went wrong, and scripts were not told yet
 @(private = "file")
 g_let_go: [256]u64 // addresses, by their hash
 @(private = "file")
@@ -482,6 +485,25 @@ picture_find :: proc "contextless" (node: html.Id, address: string, sheet: int, 
 	return
 }
 
+// What a script can know of the picture of an <img>. If it `asks`, it is fetched although nobody sees it.
+picture_state :: proc "contextless" (img: html.Ref, asks: bool) -> (p: dom.Picture) {
+	node := html.find(&g_page.d, img)
+	k, density, ok := picture_find(node, "", 0, asks)
+	r := resource_of(k)
+	if !ok || r == nil {
+		return
+	}
+	switch {
+	case r.state == .Failed:              p.state = .Broken
+	case r.state != .Done || !r.tried:    p.state = .Waits
+	case r.whole.x == 0 && !r.loose:      p.state = .Broken
+	case:
+		p.state = .There
+		p.width, p.height = int(f32(r.whole.x) / density + 0.5), int(f32(r.whole.y) / density + 0.5)
+	}
+	return
+}
+
 // Asks for the pictures that come into sight next.
 pictures_ahead :: proc "contextless" (top, bottom: int) {
 	for &o in page.outs(g_page) {
@@ -509,6 +531,7 @@ picture_again :: proc "contextless" () -> bool {
 }
 
 picture_decode :: proc "contextless" (r: ^Resource) {
+	g_picture_news = true
 	data := resource_bytes(r)
 	known := r.whole
 	r.tried = true
