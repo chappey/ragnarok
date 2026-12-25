@@ -767,5 +767,35 @@ dom_has_frames :: proc(t: ^testing.T) {
 	clock += 17
 	for dom.timer_run(the_dom) {}
 	testing.expect(t, strings.to_string(said) == "a true;c;next;", strings.to_string(said))
+
+	// None while nobody can see the page
+	run(`requestAnimationFrame(() => console.log('frame')); setTimeout(() => console.log('timer'), 20)`)
+	strings.builder_reset(&said)
+	due, has = dom.timer_due(the_dom, frames = false)
+	testing.expect(t, has && due == clock + 20)
+	clock += 100
+	for dom.timer_run(the_dom, frames = false) {}
+	testing.expect(t, strings.to_string(said) == "timer;", strings.to_string(said))
+	for dom.timer_run(the_dom) {}
+	testing.expect(t, strings.to_string(said) == "timer;frame;", strings.to_string(said))
+	free_all(context.temp_allocator)
+}
+
+// An error of a script from another server says nothing of it to the page.
+// https://html.spec.whatwg.org/multipage/webappapis.html#muted-errors
+@(test)
+dom_mutes_strangers :: proc(t: ^testing.T) {
+	open(`<!DOCTYPE html>`)
+	read()
+	run(`onerror = (text, from, line, column, error) => { console.log(text, from === '', line, error === null); return true }`)
+	for c in ([][2]string{
+		{"https://example.com:8080/x.js", "Uncaught 7 false 1 false;"},
+		{"https://example.com/x.js", "Script error. true 0 true;"},
+		{"http://example.com:8080/x.js", "Script error. true 0 true;"},
+	}) {
+		strings.builder_reset(&said)
+		dom.script_run(the_dom, {}, "throw 7", c[0])
+		testing.expectf(t, strings.to_string(said) == c[1], "%s says %q", c[0], strings.to_string(said))
+	}
 	free_all(context.temp_allocator)
 }

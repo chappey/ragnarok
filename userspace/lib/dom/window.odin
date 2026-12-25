@@ -435,26 +435,27 @@ window_queue_microtask :: proc "contextless" (vm: ^VM, this: Value, args: []Valu
 }
 
 @(private)
-timer_next :: proc "contextless" (d: ^Dom) -> ^Timer {
+timer_next :: proc "contextless" (d: ^Dom, frames: bool) -> ^Timer {
 	first: ^Timer
 	for &t in d.timers {
-		if t.id != 0 && (first == nil || t.due < first.due || t.due == first.due && t.order < first.order) {
+		if t.id != 0 && (frames || !t.frame) && (first == nil || t.due < first.due || t.due == first.due && t.order < first.order) {
 			first = &t
 		}
 	}
 	return first
 }
 
-// When the next timer is due, in milliseconds of `Hooks.now`
-timer_due :: proc "contextless" (d: ^Dom) -> (due: f64, has: bool) {
-	t := timer_next(d)
+// When the next timer is due, in milliseconds of `Hooks.now`. Without `frames` those for the next frame wait, as nobody
+// can see the page. https://html.spec.whatwg.org/multipage/webappapis.html#rendering-opportunity
+timer_due :: proc "contextless" (d: ^Dom, frames := true) -> (due: f64, has: bool) {
+	t := timer_next(d, frames)
 	return t.due if t != nil else 0, t != nil
 }
 
 // Runs one timer that is due. False if there is none.
-timer_run :: proc "contextless" (d: ^Dom) -> (ran: bool) {
+timer_run :: proc "contextless" (d: ^Dom, frames := true) -> (ran: bool) {
 	vm := &d.vm
-	at := timer_next(d)
+	at := timer_next(d, frames)
 	if at == nil || at.due > now(d) || d.ended != .None {
 		return false
 	}
@@ -762,10 +763,18 @@ script_fail :: proc "contextless" (d: ^Dom, script: html.Ref) {
 	}
 }
 
-// The parser is through, and all scripts that it waited for were run.
-read_end :: proc "contextless" (d: ^Dom) {
+// The parser is through. What has `defer` runs after this, and then `read_end` follows.
+// https://html.spec.whatwg.org/multipage/parsing.html#the-end
+read_over :: proc "contextless" (d: ^Dom) {
 	d.is_loading, d.state = false, .Interactive
 	event_send(d, html.ROOT, "readystatechange", {})
+}
+
+// All scripts that waited for that were run.
+read_end :: proc "contextless" (d: ^Dom) {
+	if d.state == .Loading {
+		read_over(d)
+	}
 	event_send(d, html.ROOT, "DOMContentLoaded", {.Bubbles})
 }
 

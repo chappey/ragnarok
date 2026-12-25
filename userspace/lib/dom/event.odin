@@ -4,6 +4,7 @@ package dom
 import "lib:fmt"
 import "lib:html"
 import "lib:js"
+import "lib:url"
 
 // Events, and those who listen to them. https://dom.spec.whatwg.org/#events
 
@@ -923,18 +924,36 @@ complaint_make :: proc "contextless" (d: ^Dom, caught: js.Caught) -> bool {
 	}
 	js.keep(vm, name)
 	said, line: [512]u8
-	message := text_value(vm, fmt.bprintf(line[:], "Uncaught %s", js.string_text(text, said[:]))) or_return
 	type := text_value(vm, "error") or_return
 	e := event_make(d, .Error_Event, type, {.Ready, .Trusted, .Cancelable}) or_return
-	slot(e, E_FIELDS)^, slot(e, E_FIELDS + 1)^ = message, name
-	slot(e, E_FIELDS + 2)^, slot(e, E_FIELDS + 3)^ = js.int_value(i32(caught.line)), js.int_value(i32(caught.column))
-	slot(e, E_FIELDS + 4)^ = caught.value
+	from: [url.BYTES_MOST]u8
+	if is_muted(d, js.string_text(js.as_string(name), from[:])) {
+		slot(e, E_FIELDS)^ = text_value(vm, "Script error.") or_return
+		slot(e, E_FIELDS + 1)^ = vm.names[.Empty]
+		slot(e, E_FIELDS + 2)^, slot(e, E_FIELDS + 3)^, slot(e, E_FIELDS + 4)^ = js.int_value(0), js.int_value(0), js.NULL
+	} else {
+		slot(e, E_FIELDS)^ = text_value(vm, fmt.bprintf(line[:], "Uncaught %s", js.string_text(text, said[:]))) or_return
+		slot(e, E_FIELDS + 1)^ = name
+		slot(e, E_FIELDS + 2)^, slot(e, E_FIELDS + 3)^ = js.int_value(i32(caught.line)), js.int_value(i32(caught.column))
+		slot(e, E_FIELDS + 4)^ = caught.value
+	}
 	is_fine := dispatch(d, d.names, e) or_return
 	if is_fine {
 		place: [256]u8
 		say(d, fmt.bprintf(line[:], "Uncaught %s (%s:%i)", js.string_text(text, said[:]), js.string_text(js.as_string(name), place[:]), caught.line))
 	}
 	return true
+}
+
+// Whether an error comes from a script of another server. Its text could say what that server only tells this user, if a
+// page runs as a script what is none. https://html.spec.whatwg.org/multipage/webappapis.html#muted-errors
+// (Limit: also if that server allows it by CORS, as a script does not know how it came.)
+@(private)
+is_muted :: proc "contextless" (d: ^Dom, name: string) -> bool {
+	page, has_page := url.parse(d.address)
+	from, has_from := url.parse(name)
+	is_web := fmt.starts_fold(name, "http://") || fmt.starts_fold(name, "https://") // else it is a name that we gave
+	return is_web && !(has_page && has_from && url.same_origin(page, from))
 }
 
 // What was thrown, as text. To ask it for that can throw as well.
