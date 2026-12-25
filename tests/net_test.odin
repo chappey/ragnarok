@@ -35,7 +35,7 @@ Net_World :: struct {
 @(private="file")
 net_begin :: proc(up := true) -> ^Net_World {
 	w := new(Net_World)
-	w.start.clock.khz = 1_000_000
+	w.start.clock.khz = 1_000_000_000 // so fast that the time almost stands still, however long the test is held up
 	ipc.g_start = &w.start
 	net_time_set(w, 1_000_000)
 	net.g_card, net.g_up, net.g_sent, net.g_job = &w.card, up, 0, nil
@@ -780,7 +780,7 @@ net_socket_closes :: proc(t: ^testing.T) {
 		testing.expect(t, string(into[:count]) == k.heard && is_last == (k.heard != ""))
 		net.socket_step(c)
 		testing.expect_value(t, s.over, k.server != "")
-		net_time_set(w, 1_000_000 + net.CLOSE_US + net.SECOND) // more, as the clock has gone on since it was set
+		net_time_set(w, 1_000_000 + net.CLOSE_US + net.SECOND)
 		net.socket_step(c)
 		testing.expect(t, s.over && s.code == k.code && string(s.reason[:s.reason_count]) == k.reason)
 		testing.expect(t, c.stream == nil && w.c.finished) // with FIN, and not cut off
