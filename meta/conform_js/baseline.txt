@@ -440,7 +440,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	syntax-err-arithmetic-modifiers-should-not-case-fold-s.js
 	syntax-err-arithmetic-modifiers-should-not-unicode-case-fold-i.js
 	syntax-err-arithmetic-modifiers-should-not-unicode-case-fold-s.js
-	unicode_full_case_folding.js
 	unicode_restricted_quantifiable_assertion.js
 - built-ins/RegExp/CharacterClassEscapes/
 - built-ins/RegExp/buffer-boundaries/
@@ -467,6 +466,11 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	unicode-property-names-valid.js
 	unicode-property-names.js
 - built-ins/RegExp/property-escapes/
+	character-class.js
+	special-property-value-Script_Extensions-Unknown.js
++ built-ins/RegExp/property-escapes/generated/
+	White_Space.js
+- built-ins/RegExp/property-escapes/generated/strings/
 + built-ins/RegExp/prototype/Symbol.split/
 	splitter-proto-from-ctor-realm.js
 + built-ins/RegExp/prototype/dotAll/
@@ -1294,7 +1298,6 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	cross-compartment-getter.js
 	escape.js
 	flags.js
-	ignoreCase-non-latin1-to-latin1.js
 	prototype-different-global.js
 	prototype.js
 	unicode-back-reference.js
@@ -1302,10 +1305,7 @@ commit 3bdf15a6e251c469fea90cc613486b84272785a7
 	unicode-class-braced.js
 	unicode-class-raw.js
 	unicode-disallow-extended.js
-	unicode-ignoreCase-ascii.js
-	unicode-ignoreCase-escape.js
 	unicode-ignoreCase-word-boundary.js
-	unicode-ignoreCase.js
 	unicode-raw.js
 + staging/sm/String/
 	iterator_edge_cases.js
