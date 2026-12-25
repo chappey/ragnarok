@@ -176,8 +176,7 @@ wait :: proc "contextless" (seconds: u64) {
 }
 
 /*
-Changes the request for the page that the last one led to, by the rules of redirect_prepare in the network service,
-which does the same for those that do not have to see each step. Only 307 and 308 keep a POST.
+Changes the request for the page that the last one led to. Only 307 and 308 keep a POST.
 https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4.4
 */
 request_move :: proc "contextless" (r: ^Request, from: url.Url, status: u32, leads: string) {

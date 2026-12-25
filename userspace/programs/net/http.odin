@@ -31,7 +31,6 @@ SKIP_US           :: SECOND / 4 // our choice: and how long that may take
 // What the client asked for
 Request :: struct {
 	method:      ipc.Http_Method,
-	follow:      bool,
 	field_count: int,
 	fields:      [ipc.NET_HEAD_BYTES_MOST]u8,
 	part_count:  int, // of the body, what came with the request
@@ -64,22 +63,17 @@ Response :: struct {
 // Takes over what the channel says, before the client can change it.
 request_take :: proc "contextless" (j: ^Job, c: ^ipc.Net_Channel) {
 	r := &j.request
-	r.method, r.follow, r.sent_more = .Get, true, false
+	r.method, r.sent_more = .Get, false
 	r.field_count, r.part_count, r.body_bytes = 0, 0, 0
 	if j.op != .Http {
 		return
 	}
-	r.method, r.follow = intrinsics.volatile_load(&c.method), bool(intrinsics.volatile_load(&c.follow))
+	r.method = intrinsics.volatile_load(&c.method)
 	fields := min(int(intrinsics.volatile_load(&c.head_count)), len(r.fields))
 	all := min(int(intrinsics.volatile_load(&c.data_count)), len(c.data))
 	r.field_count = copy(r.fields[:], c.data[:min(fields, all)])
 	r.part_count = copy(r.part[:], c.data[r.field_count:all])
 	r.body_bytes = intrinsics.volatile_load(&c.body_bytes)
-}
-
-// For a person: only the page itself is worth having.
-get :: proc "contextless" (text: string) -> string {
-	return pages_get(text, notes = true)
 }
 
 // For a program, which hears all that the server says.
@@ -94,19 +88,27 @@ http :: proc "contextless" (text: string) -> string {
 	if !fields_check(string(r.fields[:r.field_count])) {
 		return "A field of the header is not allowed, or makes no sense"
 	}
-	return pages_get(text, notes = false)
+	to, ok := url.parse(text)
+	if !ok {
+		return NO_URL
+	}
+	problem, _, _ := fetch(to, text, notes = false)
+	return problem
 }
 
-pages_get :: proc "contextless" (text: string, notes: bool) -> string {
+NO_URL :: "That is not a URL"
+
+// For a person: only the page itself is worth having, wherever it has moved.
+get :: proc "contextless" (text: string) -> string {
 	r := &g_job.request
 	which := 0
 	count := copy(r.url[0][:], text)
 	for _ in 0 ..= REDIRECTS_MOST {
 		from, ok := url.parse(string(r.url[which][:count]))
 		if !ok {
-			return "That is not a URL"
+			return NO_URL
 		}
-		problem, leads, status := fetch(from, string(r.url[which][:count]), notes)
+		problem, leads, _ := fetch(from, string(r.url[which][:count]), notes = true)
 		if problem != "" || leads == "" || g_job.dropped {
 			return problem
 		}
@@ -121,54 +123,21 @@ pages_get :: proc "contextless" (text: string, notes: bool) -> string {
 		if !fits {
 			return "The page moved to a URL that is too long"
 		}
-		to, good := url.parse(next)
+		_, good := url.parse(next)
 		if !good || !(fmt.starts_fold(next, "http://") || fmt.starts_fold(next, "https://")) {
 			return "The page moved to where we cannot go"
 		}
-		if problem = redirect_prepare(status, url.same_origin(from, to)); problem != "" {
-			return problem
-		}
 		which ~= 1
 		count = len(next)
-		if notes {
-			put("Moved to ")
-			put(next)
-			put("\n")
-			put("\n")
-			if !chunk_send(.Note) {
-				return ""
-			}
+		put("Moved to ")
+		put(next)
+		put("\n")
+		put("\n")
+		if !chunk_send(.Note) {
+			return ""
 		}
 	}
 	return "The page keeps moving"
-}
-
-/*
-Changes the request for the page that the last one led to. Only 307 and 308 keep the method, as nobody means the rest
-to: https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4.4. What tells who the client is stays with the server
-that it was for, as the list in https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4 has it.
-*/
-redirect_prepare :: proc "contextless" (status: u64, same: bool) -> (problem: string) {
-	r := &g_job.request
-	drop_body := (status == 303 && r.method != .Head) || (status < 303 && r.method == .Post)
-	if drop_body {
-		r.method, r.part_count, r.body_bytes = .Get, 0, 0
-	} else if r.sent_more {
-		return "The page moved after the body was sent"
-	}
-	kept := 0
-	rest := string(r.fields[:r.field_count])
-	for line in line_next(&rest) {
-		name := line[:max(find(line, ':'), 0)]
-		if drop_body && fmt.starts_fold(name, "Content-") ||
-		   !same && (fmt.equal_fold(name, "Authorization") || fmt.equal_fold(name, "Cookie") || fmt.equal_fold(name, "Referer") || fmt.equal_fold(name, "Origin")) {
-			continue
-		}
-		kept += copy(r.fields[kept:], line)
-		kept += copy(r.fields[kept:], "\r\n")
-	}
-	r.field_count = kept
-	return ""
 }
 
 // Takes a line with \r\n behind it off the front.
@@ -477,7 +446,7 @@ response_read :: proc "contextless" (r: ^Response, address: string, notes: bool)
 	}
 	switch status {
 	case 301, 302, 303, 307, 308: // https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4
-		if head.location != "" && g_job.request.follow {
+		if head.location != "" && notes {
 			body_skip(r, &head)
 			return "", head.location, status
 		}

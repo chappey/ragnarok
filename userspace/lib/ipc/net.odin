@@ -126,7 +126,6 @@ Net_Channel :: struct #align (4096) {
 	// Http, from the client: `data` begins with fields for the header, each a line with \r\n behind it, and then has the
 	// first part of a body
 	method:     Http_Method,
-	follow:     b32, // go to where the page has moved
 	public_only: b32, // for Tcp_Open, too: fail if the host is not on the internet. For what a page from there asks for
 	head_count: u32, // bytes of the fields
 	body_bytes: u64, // of the whole body
@@ -193,12 +192,12 @@ net_data :: proc "contextless" (n: ^Net) -> []u8 {
 }
 
 // Asks for a page, or with `public_only` for one that is on the internet. `body` is as much of it as fits, and the service then wants the rest. Returns how much that was.
-http_ask :: proc "contextless" (n: ^Net, method: Http_Method, url, fields: string, body: []u8 = nil, body_bytes: u64 = 0, follow := false, public_only := false) -> (taken: int, ok: bool) {
+http_ask :: proc "contextless" (n: ^Net, method: Http_Method, url, fields: string, body: []u8 = nil, body_bytes: u64 = 0, public_only := false) -> (taken: int, ok: bool) {
 	c := n.channel
 	if len(fields) > NET_HEAD_BYTES_MOST {
 		return
 	}
-	c.method, c.follow, c.public_only = method, b32(follow), b32(public_only)
+	c.method, c.public_only = method, b32(public_only)
 	c.head_count = u32(copy(c.data[:], fields))
 	taken = copy(c.data[c.head_count:], body)
 	c.data_count = c.head_count + u32(taken)

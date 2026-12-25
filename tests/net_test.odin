@@ -401,13 +401,12 @@ net_keeps_only_clear_connections :: proc(t: ^testing.T) {
 		defer free(j)
 		net.g_job, net.g_tls = j, &j.tls
 		defer net.g_job, net.g_tls = nil, nil
-		j.request.follow = true
 		r := &j.response
 		r.c = w.c
 		net.server_set(&r.server, "h.example", 80, false)
 		net_server_says(w, 65535, transmute([]u8)strings.concatenate({"HTTP/", c.version, " 302 Moved\r\nLocation: /next\r\n", c.fields, "\r\n", c.body}, context.temp_allocator))
 		to, _ := url.parse("http://h.example/")
-		problem, leads, status := net.exchange(r, to, "http://h.example/", false)
+		problem, leads, status := net.exchange(r, to, "http://h.example/", true)
 		if c.fields != CHUNKED + CHUNKED {
 			testing.expectf(t, problem == "" && leads == "/next" && status == 302, "%s: %s", c.fields, problem)
 		}
