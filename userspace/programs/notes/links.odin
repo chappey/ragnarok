@@ -22,12 +22,12 @@ g_choice_count: int
 // The note of that name, with or without its ending, or -1.
 note_find :: proc "contextless" (name: string) -> int {
 	for &note, i in g_notes[:g_count] {
-		if fmt.equal_fold(ui.field_text(&note.name), name) {
+		if fmt.equal_fold(note.name, name) {
 			return i
 		}
 	}
 	for &note, i in g_notes[:g_count] {
-		whole := ui.field_text(&note.name)
+		whole := note.name
 		if stem := whole[:len(whole) - (3 if fmt.ends_fold(whole, ".md") else 4)]; fmt.equal_fold(stem, name) {
 			return i
 		}
@@ -48,7 +48,7 @@ note_show :: proc "contextless" (index: int, remember := true) {
 	if !is_shown {
 		g_filter.count = 0
 	}
-	filter_apply(ui.field_text(&name))
+	filter_apply(name)
 	g_in_note = true
 }
 

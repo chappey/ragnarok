@@ -76,7 +76,7 @@ texts_read :: proc "contextless" (end_us: u64) {
 			}
 			continue
 		}
-		if ipc.fs_call(files, .Open, ui.field_text(&note.name)) != .None {
+		if ipc.fs_call(files, .Open, note.name) != .None {
 			continue
 		}
 		if count, error := ipc.fs_load(files, g_texts[g_texts_used:][:int(note.size)]); error == .None {
@@ -89,7 +89,7 @@ texts_read :: proc "contextless" (end_us: u64) {
 // Takes in what the open note has now.
 text_update :: proc "contextless" () {
 	for &note, i in g_notes[:g_count] {
-		if ui.field_text(&note.name) != ui.field_text(&g_open.name) {
+		if note.name != ui.field_text(&g_open.name) {
 			continue
 		}
 		note.size, note.modified = g_open.size, g_open.modified
@@ -336,7 +336,7 @@ filter_apply :: proc "contextless" (pick: string) {
 	g_list = {picked = g_list.picked}
 	place, end_us := -1, ipc.now_us() + SEARCH_US
 	for &note, i in g_notes[:g_count] {
-		name := ui.field_text(&note.name)
+		name := note.name
 		if g_wanted_count > 0 {
 			if note.count < 0 || ipc.now_us() > end_us {
 				g_unsearched = true
@@ -347,7 +347,7 @@ filter_apply :: proc "contextless" (pick: string) {
 			}
 		}
 		if g_filters {
-			_, found := pattern.find(&g_pattern, &g_machine, note.name.bytes[:note.name.count])
+			_, found := pattern.find(&g_pattern, &g_machine, transmute([]u8)note.name)
 			if !found && note.count >= 0 {
 				found = text_has(g_texts[note.text:][:note.count], end_us)
 			}

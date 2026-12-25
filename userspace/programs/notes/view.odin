@@ -257,7 +257,7 @@ list_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> ui.Click {
 			}
 			ui.label(c, draw.split_right(&row, ui.columns(c, DATE_COLUMNS)), ui.phrase_text(&date), theme.MUTED_HI, .Right)
 		}
-		name := ui.field_text(&note.name)
+		name := note.name
 		if ui.columns(c, ui.text_columns(name)) > row.w {
 			ui.label(c, draw.split_right(&row, ui.columns(c, 2)), "..", theme.MUTED)
 		}

@@ -18,7 +18,7 @@ Name :: ui.Field
 #assert(ui.FIELD_BYTES == ipc.NAME_BYTES_MOST)
 
 Note :: struct {
-	name:     Name,
+	name:     string, // in g_names
 	size:     u64,
 	modified: i64, // as in ipc.Fs_Channel
 	text:     int, // where it is in g_texts, for the filter
@@ -32,6 +32,9 @@ Buffer :: struct {
 
 g_notes: [NOTES_MOST]Note
 g_notes_before: [NOTES_MOST]Note // while the folder is read again
+g_names: [2]ipc.Names // of the one and the other, by turns
+g_names_now: int
+#assert(NOTES_MOST <= ipc.NAMES_MOST)
 g_count: int
 g_seen: u64 // changes in the folder that we know of
 g_more: bool // there are notes that found no room
@@ -90,6 +93,9 @@ name_of :: proc "contextless" (text: string) -> (name: Name) {
 list_read :: proc "contextless" (pick: string) {
 	kept := name_of(pick) // it may be of an entry that is about to be overwritten
 	g_notes_before = g_notes
+	g_names_now = 1 - g_names_now
+	names := &g_names[g_names_now]
+	ipc.names_clear(names)
 	before := g_count
 	g_count, g_more = 0, false
 	files := files_of()
@@ -110,7 +116,7 @@ list_read :: proc "contextless" (pick: string) {
 			g_more = true
 			break
 		}
-		g_notes[g_count] = {name = name_of(name), size = c.size, modified = c.modified, count = -1}
+		g_notes[g_count] = {name = ipc.names_add(names, name), size = c.size, modified = c.modified, count = -1}
 		g_count += 1
 	}
 	g_more |= error == .None
@@ -118,20 +124,20 @@ list_read :: proc "contextless" (pick: string) {
 		message_set("Cannot read the folder: ", ipc.fs_error_text(error))
 	}
 	dsa.sort(g_notes[:g_count], proc "contextless" (a, b: ^Note) -> bool {
-		return fmt.before_fold(ui.field_text(&a.name), ui.field_text(&b.name))
+		return fmt.before_fold(a.name, b.name)
 	})
 	// The texts of those that are still the same need no reading. Both lists have the same order.
 	at := 0
 	for &note in g_notes[:g_count] {
-		name := ui.field_text(&note.name)
-		for at < before && fmt.before_fold(ui.field_text(&g_notes_before[at].name), name) {
+		name := note.name
+		for at < before && fmt.before_fold(g_notes_before[at].name, name) {
 			at += 1
 		}
 		if at == before {
 			break
 		}
 		old := &g_notes_before[at]
-		if ui.field_text(&old.name) == name && old.size == note.size && old.modified == note.modified {
+		if old.name == name && old.size == note.size && old.modified == note.modified {
 			note.text, note.count = old.text, old.count
 		}
 	}
@@ -147,10 +153,10 @@ list_read :: proc "contextless" (pick: string) {
 
 // Shows the note that is picked in the list, if it is another one than now.
 picked_open :: proc "contextless" () {
-	name: ^Name
+	name := ""
 	if g_list.count > 0 {
-		name = &g_notes[g_shown[g_list.picked]].name
-		if g_open.is_open && ui.field_text(name) == ui.field_text(&g_open.name) {
+		name = g_notes[g_shown[g_list.picked]].name
+		if g_open.is_open && name == ui.field_text(&g_open.name) {
 			return
 		}
 	}
@@ -160,11 +166,11 @@ picked_open :: proc "contextless" () {
 	if g_mode == .Add || g_mode == .Change || g_mode == .Delete || g_mode == .Follow { // that was about the other one
 		g_mode = .Panes
 	}
-	if name == nil {
+	if g_list.count == 0 {
 		g_open.is_open = false
 		return
 	}
-	g_open = {is_open = true, name = name^}
+	g_open = {is_open = true, name = name_of(name)}
 	g_line, g_sheet_top, g_sheet_line = 0, 0, -1
 	note_read()
 	found_pick()
