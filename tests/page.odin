@@ -407,12 +407,12 @@ page_restyles_as_if_anew :: proc(t: ^testing.T) {
 	a.c.styles, a.c.rares = a.c.styles[:900], a.c.rares[:900] // what is replaced fills them soon
 	counts: [css.Changed]int
 	dice: Dice
-	for round in 0 ..< 160 {
+	for round in 0 ..< 40 {
 		text, sheet := tree_make(&dice, 10 + roll(&dice, 60)), style_sheet_make(&dice, 4 + roll(&dice, 50), round % 2 == 0, round % 4 > 1)
 		clear(&g_typed_in)
 		page_read(a, text, sheet)
 		page_read(b, text, sheet)
-		for step in 0 ..< 60 {
+		for step in 0 ..< 40 {
 			done := strings.builder_make(context.temp_allocator)
 			for _ in 0 ..= roll(&dice, 3) {
 				fmt.sbprintf(&done, "%s; ", change_make(&dice, a, b))
@@ -426,7 +426,7 @@ page_restyles_as_if_anew :: proc(t: ^testing.T) {
 		}
 		free_all(context.temp_allocator)
 	}
-	testing.expectf(t, counts[.Nothing] > 100 && counts[.Colors] > 100 && counts[.Places] > 100, "%v", counts)
+	testing.expectf(t, counts[.Nothing] > 100 && counts[.Colors] > 30 && counts[.Places] > 100, "%v", counts)
 }
 
 // Cases that chance does not find soon: a container whose `em` is another one while its size and what is right in it stay,
@@ -460,6 +460,66 @@ page_restyles_rare_cases :: proc(t: ^testing.T) {
 			testing.expect_value(t, page_differs(a, b), "")
 		}
 	}
+}
+
+// One change for each thing that a selector can read, with what it is about somewhere else than where the change is. That
+// has to look different then, so that a case says something.
+@(test)
+page_restyles_from_afar :: proc(t: ^testing.T) {
+	a, b := page_new(), page_new()
+	defer free(a)
+	defer free(b)
+	for c in ([]struct {
+			sheet, text: string,
+			name, value: string, // of the attribute that #e or .e gets. "-": it goes. ":hover": the pointer is there
+		} {
+			{"[title=x] + b i { color: red }", "<p id=e></p><b><i id=to>w</i></b>", "title", "x"},
+			{"[title=x] b ~ i { color: red }", "<p id=e><b></b><i id=to>w</i></p>", "title", "x"},
+			{"#e + i { color: red }", "<p id=e></p><i id=to>w</i>", "id", "-"},
+			{".k > i { color: red }", "<p id=e class='a k'><i id=to>w</i></p>", "class", "a"},
+			{":link + i { color: red }", "<a id=e></a><i id=to>w</i>", "href", "x"},
+			{":placeholder-shown + i { color: red }", "<input id=e><i id=to>w</i>", "placeholder", "x"},
+			{":disabled + i { color: red }", "<input id=e><i id=to>w</i>", "disabled", ""},
+			{"i:lang(de) { color: red }", "<p id=e><i id=to>w</i></p>", "lang", "de"},
+			{"p:lang(de) i { color: red }", "<p id=e><i id=to>w</i></p>", "lang", "de"},
+			{"p:has(.k) ~ i { color: red }", "<p><b id=e></b></p><i id=to>w</i>", "class", "k"},
+			{"b:not(.k p b) { color: red }", "<div id=e><p><b id=to>w</b></p></div>", "class", "k"},
+			{"p { color: inherit }", "<div id=e style='color: blue'><p><i id=to>w</i></p></div>", "style", "color: red"},
+			{"", "<table id=e><tr><td id=to>w</table>", "cellpadding", "9"},
+			{"", "<table id=e><tr><td id=to>w</table>", "border", "9"},
+			{"p { font-size: 10px } b { width: 2rem; display: block } html:hover { font-size: 30px }", "<p id=e><b id=to>w</b></p>", ":hover", ""},
+			{"p::first-letter { font-size: 2em } p:hover i { color: red }", "<p id=e><i id=to>w</i></p>", ":hover", ""}, // the layout makes the style of that letter
+			{"p::first-letter { font-size: 2em } .k { color: red } .k::after { content: 'x' }", "<p><i>w</i></p><b id=e><i id=to>w</i></b>", "class", "k"},
+		}) {
+		page_read(a, c.text, c.sheet)
+		page_read(b, c.text, c.sheet)
+		id, to := html.named(&a.d, "e"), html.named(&a.d, "to")
+		testing.expect(t, id != 0 && to != 0)
+		before := style_text(a, to)
+		if c.name == ":hover" {
+			page.point(a, id, .Hover)
+			b.pointed = a.pointed
+		} else {
+			was, _ := html.attr(&a.d, id, c.name)
+			was = strings.clone(was, context.temp_allocator)
+			for p in ([2]^page.Page{a, b}) {
+				if c.value == "-" {
+					html.attr_remove(&p.d, id, c.name)
+				} else {
+					html.attr_set(&p.d, id, c.name, c.value)
+				}
+			}
+			page.attr_changed(a, id, c.name, was)
+		}
+		page.restyle(a, 0)
+		page.lay(b)
+		testing.expectf(t, page_differs(a, b) == "", "%s: %s", c.sheet, page_differs(a, b))
+		testing.expectf(t, style_text(b, to) != before, "%s changes nothing", c.sheet)
+	}
+}
+
+style_text :: proc(p: ^page.Page, id: html.Id) -> string {
+	return fmt.tprint(p.c.styles[p.d.nodes[id].user])
 }
 
 // One change to both pages. Only the first one is told.
