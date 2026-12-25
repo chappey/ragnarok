@@ -256,6 +256,7 @@ VM :: struct {
 	atom_count:       u32,
 	characters:       [128]^String,
 	names:            [Name]Value,
+	last_match:       Last_Match,
 	protos:           [Proto]^Object,
 
 	global:           ^Object,

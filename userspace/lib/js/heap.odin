@@ -599,6 +599,8 @@ collect :: proc "contextless" (vm: ^VM) {
 	for c in vm.characters {
 		mark_block(vm, c)
 	}
+	mark_block(vm, vm.last_match.text)
+	mark_block(vm, vm.last_match.input)
 	mark_block(vm, vm.global)
 	mark_table(vm, &vm.lexicals)
 	mark_block(vm, vm.callee)

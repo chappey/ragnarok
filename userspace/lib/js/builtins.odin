@@ -1307,11 +1307,24 @@ function_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 	b := builder(vm)
 	put_text(&b, "function ")
 	if name := f.name; f.native != bound_call && (is_string(name) || is_symbol(name)) {
-		text := function_name(vm, f) or_return
-		put_string(&b, as_string(text))
+		text := as_string(function_name(vm, f) or_return)
+		if !is_sign_in(text) {
+			put_string(&b, text)
+		}
 	}
 	put_text(&b, "() { [native code] }")
 	return builder_done(&b)
+}
+
+// Whether it is such as "get $&" of RegExp, which cannot stand there as the name of a function.
+@(private="file")
+is_sign_in :: proc "contextless" (name: ^String) -> bool {
+	for at in 0 ..< int(name.length) {
+		switch c, _ := rune_at(name, at); c {
+		case '&', '+', '`', '\'': return true
+		}
+	}
+	return false
 }
 
 // -- Boolean --

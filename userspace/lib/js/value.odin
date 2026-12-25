@@ -418,6 +418,14 @@ Regexp :: struct {
 	names:        ^Array, // of groups, or nil
 }
 
+// What the last match was, for RegExp.$1 and the like
+Last_Match :: struct {
+	text:   ^String, // or nil if there was none yet
+	input:  ^String, // the same, unless a script has set it
+	groups: u32, // with the whole match as the first
+	ends:   [11][2]i32, // the match, the first nine groups, and the last group
+}
+
 Promise_State :: enum u8 {
 	Pending,
 	Fulfilled,

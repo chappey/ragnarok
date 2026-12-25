@@ -85,6 +85,26 @@ REGEXP_ROWS := [?]Accessor_Row {
 	{"source", regexp_source, nil, 0},
 }
 
+// What was matched last. Each number is a group, or one of Last_Part.
+@(private="file", rodata)
+REGEXP_STATIC_ROWS := [?]Accessor_Row {
+	{"$1", regexp_last, nil, 1}, {"$2", regexp_last, nil, 2}, {"$3", regexp_last, nil, 3}, {"$4", regexp_last, nil, 4},
+	{"$5", regexp_last, nil, 5}, {"$6", regexp_last, nil, 6}, {"$7", regexp_last, nil, 7}, {"$8", regexp_last, nil, 8},
+	{"$9", regexp_last, nil, 9}, {"input", regexp_last, regexp_last_set, i32(Last_Part.Input)},
+	{"$_", regexp_last, regexp_last_set, i32(Last_Part.Input)}, {"lastMatch", regexp_last, nil, 0}, {"$&", regexp_last, nil, 0},
+	{"lastParen", regexp_last, nil, i32(Last_Part.Group)}, {"$+", regexp_last, nil, i32(Last_Part.Group)},
+	{"leftContext", regexp_last, nil, i32(Last_Part.Left)}, {"$`", regexp_last, nil, i32(Last_Part.Left)},
+	{"rightContext", regexp_last, nil, i32(Last_Part.Right)}, {"$'", regexp_last, nil, i32(Last_Part.Right)},
+}
+
+@(private="file")
+Last_Part :: enum i32 {
+	Group = 10,
+	Left,
+	Right,
+	Input,
+}
+
 // Where those that `is_plain` asks for are in the table of RegExp.prototype
 @(private="file")
 EXEC_AT  :: 1 // behind the constructor
@@ -110,6 +130,10 @@ string_setup :: proc "contextless" (vm: ^VM) -> bool {
 	for &row in REGEXP_ROWS {
 		key := key_of(vm, row.name) or_return
 		(entry_add(vm, proto, key, Value(uintptr(&row)), {.Configurable, .Accessor, .Lazy, .Row}) != nil) or_return
+	}
+	for &row in REGEXP_STATIC_ROWS {
+		key := key_of(vm, row.name) or_return
+		(entry_add(vm, class, key, Value(uintptr(&row)), {.Configurable, .Accessor, .Lazy, .Row}) != nil) or_return
 	}
 	for &m, i in PATTERN_METHODS {
 		(entry_add(vm, proto, vm.names[Name(int(Name.Match) + i)], Value(uintptr(&m)), HIDDEN + {.Accessor, .Lazy}) != nil) or_return
@@ -737,6 +761,46 @@ regexp_flag :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	}
 	r := this_regexp(vm, this) or_return
 	return bool_value(Regexp_Flag(as_int(vm.callee.data[0])) in r.how), true
+}
+
+/*
+No edition has these, but all browsers do, and libraries read RegExp.$1 after a test. A subclass has none of its own. Unlike
+as proposed, a match of one of its patterns counts as well, as in browsers.
+https://github.com/tc39/proposal-regexp-legacy-features#additional-properties-of-the-regexp-constructor
+*/
+@(private="file")
+regexp_last :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	if this != vm.names[.Regexp_Class] {
+		return UNDEFINED, throw_type(vm, "This property is only there for RegExp itself")
+	}
+	part := as_int(vm.callee.data[0])
+	last := &vm.last_match
+	if part == i32(Last_Part.Input) && last.input != nil {
+		return string_value(last.input), true
+	}
+	if last.text == nil || part < i32(Last_Part.Group) && u32(part) >= last.groups || part == i32(Last_Part.Group) && last.groups < 2 {
+		return vm.names[.Empty], true
+	}
+	from, to := last.ends[0][0], last.ends[0][1]
+	switch part {
+	case 0 ..= i32(Last_Part.Group): from, to = last.ends[part][0], last.ends[part][1]
+	case i32(Last_Part.Left):        from, to = 0, from
+	case i32(Last_Part.Right):       from, to = to, i32(last.text.length)
+	}
+	if from < 0 || to < 0 { // a group that took no part
+		return vm.names[.Empty], true
+	}
+	s := string_slice(vm, last.text, int(from), int(to))
+	return string_value(s), s != nil
+}
+
+@(private="file")
+regexp_last_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	if this != vm.names[.Regexp_Class] {
+		return UNDEFINED, throw_type(vm, "This property is only there for RegExp itself")
+	}
+	vm.last_match.input = to_string(vm, arg(args, 0)) or_return
+	return UNDEFINED, true
 }
 
 // https://262.ecma-international.org/16.0/#sec-get-regexp.prototype.flags

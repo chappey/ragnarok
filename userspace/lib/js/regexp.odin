@@ -2382,6 +2382,13 @@ regexp_match :: proc "contextless" (vm: ^VM, r: ^Regexp, text: ^String, start: i
 		}
 		if match_at(&x, at) {
 			burn(vm, x.steps >> 2 + 1) or_return
+			last := &vm.last_match
+			last.text, last.input, last.groups = text, text, r.groups
+			ends := ([^][2]i32)(x.cells)
+			for i in 0 ..< min(int(r.groups), 10) {
+				last.ends[i] = ends[i]
+			}
+			last.ends[10] = ends[r.groups - 1]
 			return x.cells, true, true
 		}
 		if x.ended {
