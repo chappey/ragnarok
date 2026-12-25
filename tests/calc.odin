@@ -86,6 +86,7 @@ calc_formulas_give_known_results :: proc(t: ^testing.T) {
 		// Cells
 		{"A1+B2", "21"}, {"$A$1+b$2", "21"}, {"A5+1", "1"}, {"A5=0", "TRUE"}, {"A5=\"\"", "TRUE"}, {"A5&\"x\"", "x"}, {"C1", "apple"},
 		{"C1+1", "#VALUE!"}, {"E5+1", "#DIV/0!"}, {"A1:A3+1", "#VALUE!"}, {"A1:A3", "#VALUE!"}, {"#REF!+1", "#REF!"}, {"AAA1", "#REF!"},
+		{"#N/A", "#N/A"}, {"#DIV/0!+1", "#DIV/0!"}, {"IFERROR(#n/a, 3)", "3"}, {"IF(A1>5, #NUM!, 7)", "7"}, {"ISERROR(#NAME?)&#VALUE!", "#VALUE!"},
 		{"F1+1", "2"}, {"1/0", "#DIV/0!"}, {"0^-1", "#DIV/0!"}, {"(-1)^0.5", "#NUM!"}, {"1e308*10", "#NUM!"},
 		// Totals
 		{"SUM(A1:A6)", "16"}, {"SUM(B2:B4)*1.2", "108"}, {"sum(a1:a3, 4, B1)", "20"}, {"SUM(A1;A2)", "3"}, {"SUM(E1:E4)", "0"}, {"SUM(C1:C4)", "0"},

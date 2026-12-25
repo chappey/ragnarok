@@ -224,6 +224,16 @@ error_code :: proc "contextless" (error: Error) -> string {
 	return "#ERROR!"
 }
 
+// The error whose code a text begins with, if a formula can have it as a value. ECMA-376-1, 18.17.2.1 and 18.17.3
+error_read :: proc "contextless" (text: string) -> Error {
+	for error in ([?]Error{.Zero_Division, .Not_Number, .No_Cell, .Unknown_Name, .Not_Found, .Too_Large}) {
+		if code := error_code(error); len(text) >= len(code) && fmt.equal_fold(text[:len(code)], code) {
+			return error
+		}
+	}
+	return .None
+}
+
 // Only whether a formula can be read, and where not. Nothing asks for a cell.
 formula_check :: proc "contextless" (text: string) -> (error: Error, at: int) {
 	if len(text) > FORMULA_MOST {
@@ -451,6 +461,14 @@ cells_value_read :: proc "contextless" (p: ^Parser, c: u8) -> (value: Value, ok:
 	if reference, is_reference := reference_read(p.text[at:]); is_reference {
 		p.at += reference.count
 		return reference_value(p, reference, whole = reference.is_range), true
+	}
+	if c == '#' {
+		error := error_read(p.text[at:]) // as it stands in a cell
+		if error == .None {
+			return {}, fail(p, .Unexpected, at)
+		}
+		p.at += len(error_code(error))
+		return error_value(error) if p.idle == 0 else {}, true
 	}
 	for p.at < len(p.text) && is_word(p.text[p.at]) {
 		p.at += 1
