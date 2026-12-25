@@ -87,7 +87,7 @@ http :: proc "contextless" (text: string) -> string {
 	if r.method > max(ipc.Http_Method) {
 		return "That is no method we know"
 	}
-	if r.body_bytes < u64(r.part_count) || (r.body_bytes > 0 && (r.method == .Get || r.method == .Head)) {
+	if r.body_bytes < u64(r.part_count) || (r.body_bytes > 0 && !ipc.http_can_have_body(r.method)) {
 		return "The body does not fit the request"
 	}
 	if !fields_check(string(r.fields[:r.field_count])) {
@@ -226,8 +226,8 @@ number_parse :: proc "contextless" (text: string, base: u64) -> (value: u64, dig
 /*
 Gets one page and hands it over, or says where it moved. A server may end a connection that waits at any time, also just
 when we use it again, and it may have forgotten its ticket. So if nothing at all comes back then, that did not count, and
-all is new the second time. Only what can be asked twice goes over an old connection:
-https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2
+all is new the second time. Only what can be asked twice goes over an old connection. PUT and DELETE could be, too, but
+the second answer would be another one: https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2
 */
 fetch :: proc "contextless" (from: url.Url, address: string, notes: bool) -> (problem, leads: string, status: u64) {
 	r := &g_job.response
@@ -237,7 +237,8 @@ fetch :: proc "contextless" (from: url.Url, address: string, notes: bool) -> (pr
 	r.secure, r.session, r.stream = from.secure, nil, nil
 	server_set(&r.server, from.host, from.port, from.secure)
 	g_kept.requests += 1
-	twice := g_job.request.method == .Get || g_job.request.method == .Head
+	q := &g_job.request
+	twice := q.method == .Get || q.method == .Head || q.method == .Options && q.body_bytes == u64(q.part_count)
 	for try in 1 ..= SESSION_TRIES {
 		s := session_find(&r.server, twice)
 		if s == nil {
@@ -321,10 +322,9 @@ exchange :: proc "contextless" (r: ^Response, to: url.Url, address: string, note
 
 // All in one piece, as each piece would go out by itself.
 request_send :: proc "contextless" (r: ^Response, to: url.Url) {
-	@(static, rodata) METHODS := [ipc.Http_Method]string{.Get = "GET ", .Head = "HEAD ", .Post = "POST ", .Put = "PUT "}
 	#assert(ipc.NET_HEAD_BYTES_MOST + 2 * url.BYTES_MOST + 512 < size_of(Response{}.out))
 	count := 0
-	for part in ([?]string{METHODS[g_job.request.method], "/" if to.path == "" || to.path[0] != '/' else "", to.path, " HTTP/1.1\r\nHost: "}) {
+	for part in ([?]string{ipc.http_method_names[g_job.request.method], " ", "/" if to.path == "" || to.path[0] != '/' else "", to.path, " HTTP/1.1\r\nHost: "}) {
 		out_put(r, &count, part)
 	}
 	authority_put(r, &count, to)
@@ -364,7 +364,8 @@ fields_put :: proc "contextless" (r: ^Response, count: ^int) {
 		out_put(r, count, "Accept: */*\r\n")
 	}
 	number: [40]u8
-	if q.method == .Post || q.method == .Put { // https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6
+	// The first three expect a body, even an empty one. https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6
+	if q.method == .Post || q.method == .Put || q.method == .Patch || q.body_bytes > 0 {
 		out_put(r, count, fmt.bprintf(number[:], "Content-Length: %i\r\n", q.body_bytes))
 	}
 	out_put(r, count, "Accept-Encoding: gzip, br\r\n")

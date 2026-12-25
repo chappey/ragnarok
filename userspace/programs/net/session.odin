@@ -347,7 +347,6 @@ session_exchange :: proc "contextless" (s: ^Session, r: ^Response, to: url.Url, 
 // What HTTP/2 says in place of the first line and `Host`. All of it lies in `out`.
 @(private="file")
 request_make :: proc "contextless" (r: ^Response, to: url.Url) -> (q: h2.Request) {
-	@(static, rodata) METHODS := [ipc.Http_Method]string{.Get = "GET", .Head = "HEAD", .Post = "POST", .Put = "PUT"}
 	count := 0
 	authority_put(r, &count, to)
 	q.authority = string(r.out[:count])
@@ -360,7 +359,7 @@ request_make :: proc "contextless" (r: ^Response, to: url.Url) -> (q: h2.Request
 	start = count
 	fields_put(r, &count)
 	q.fields = string(r.out[start:count])
-	q.method = METHODS[g_job.request.method]
+	q.method = ipc.http_method_names[g_job.request.method]
 	q.ends = g_job.request.body_bytes == 0
 	return
 }

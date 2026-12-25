@@ -84,12 +84,33 @@ Response :: enum u32 {
 	Want, // nothing: put the next part of the body into `data`, and say More
 }
 
-// https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3
+// https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3, and PATCH of https://www.rfc-editor.org/rfc/rfc5789.html
 Http_Method :: enum u32 {
 	Get,
 	Head,
 	Post,
 	Put,
+	Patch,
+	Delete,
+	Options,
+}
+
+// How they are written, which is all that a server ever sees of one.
+@(rodata)
+http_method_names := [Http_Method]string {
+	.Get     = "GET",
+	.Head    = "HEAD",
+	.Post    = "POST",
+	.Put     = "PUT",
+	.Patch   = "PATCH",
+	.Delete  = "DELETE",
+	.Options = "OPTIONS",
+}
+
+// Whether a request can have a body. What GET and HEAD would say with one means nothing.
+// https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.1
+http_can_have_body :: proc "contextless" (method: Http_Method) -> bool {
+	return method != .Get && method != .Head
 }
 
 NET_TEXT_BYTES_MOST :: 2048 // our choice

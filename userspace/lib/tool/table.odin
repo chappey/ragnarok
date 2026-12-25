@@ -565,7 +565,7 @@ tools := [Id]Tool {
 		about   = "ask a server for a page, with a body or fields if need be",
 		args    = {{"url", .Url, .One, false}},
 		flags   = {
-			{name = "X", about = "GET, POST, HEAD or PUT", value = "method", type = .Text},
+			{name = "X", about = "GET, HEAD, POST, PUT, PATCH, DELETE or OPTIONS", value = "method", type = .Text},
 			{name = "H", about = "a field for the header, such as Accept: text/html", value = "field", type = .Text, many = true},
 			{name = "d", about = "a body, and POST unless there is an -X", value = "text", type = .Text},
 			{name = "data-file", about = "the same from a file", value = "file", type = .Path},

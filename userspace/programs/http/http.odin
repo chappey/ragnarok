@@ -60,8 +60,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	has_body := has_text || has_file || has_json
 	@(static) first: Request
 	first.method = method_read(method.text if given else "POST" if has_body else "GET")
-	if has_body && (first.method == .Get || first.method == .Head) {
-		tool.fail("only POST and PUT have a body")
+	if has_body && !ipc.http_can_have_body(first.method) {
+		tool.fail("GET and HEAD have no body")
 	}
 	address_set(&first, words[0].text)
 	fields_read(has_body, has_json)
@@ -315,13 +315,12 @@ body_more :: proc "contextless" (into: []u8, at: u64) -> int {
 // -- The question --
 
 method_read :: proc "contextless" (text: string) -> ipc.Http_Method {
-	@(static, rodata) NAMES := [ipc.Http_Method]string{.Get = "GET", .Head = "HEAD", .Post = "POST", .Put = "PUT"}
-	for name, method in NAMES {
+	for name, method in ipc.http_method_names {
 		if fmt.equal_fold(name, text) {
 			return method
 		}
 	}
-	tool.fail("a method is GET, POST, HEAD or PUT, and not ", text)
+	tool.fail("a method is GET, HEAD, POST, PUT, PATCH, DELETE or OPTIONS, and not ", text)
 }
 
 // All fields of the options, each as a line. The network service looks at what they say.
