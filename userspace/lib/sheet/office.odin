@@ -7,9 +7,9 @@ import "lib:math"
 import "lib:office"
 
 /*
-A sheet out of a workbook of another program, as lib:office takes it apart. What a formula means here is told from what
-it means there, and one that uses what is not known here gives way to the result that the file has. Nothing is left out
-without being counted, so that the user can be told. Afterwards kept_compare looks whether all others come to the same.
+The sheets of a workbook of another program, or one of them, as lib:office takes it apart. What a formula means here is told
+from what it means there, and one that uses what is not known here gives way to the result that the file has. Nothing is left
+out without being counted, so that the user can be told. Afterwards kept_compare looks whether all others come to the same.
 */
 
 DAYS_1904 :: 1462 // from the first day of one way to count to that of the other. ECMA-376-1, 18.17.4.1
@@ -18,7 +18,8 @@ DAYS_1904 :: 1462 // from the first day of one way to count to that of the other
 Unknown :: enum u8 {
 	None,
 	Name, // of a function or a range
-	Other_Sheet,
+	Other_Sheet, // one that is not read
+	Sheets, // several at once, as in Jan:Dec!B2
 	Other_File,
 	Array, // it fills several cells, or is a table of what-if values
 	Power, // -2^2 is 4 there and -4 here
@@ -30,6 +31,7 @@ Losses :: struct {
 	unknown:       int, // formulas whose result is there instead
 	unknown_text:  int, // the same without a result, so that the formula is there as a text
 	first:         calc.Cell, // of both
+	first_tab:     u8, // where that is
 	why:           Unknown, // for that one
 	name:          [32]u8, // that is not known, if it is that
 	name_count:    int,
@@ -38,6 +40,10 @@ Losses :: struct {
 	cut:           int, // texts
 	differs:       int, // formulas that come to something else than in the file. Set by kept_compare
 	differs_first: calc.Cell,
+	differs_tab:   u8,
+	renamed:       int, // sheets whose name cannot be one
+	renamed_first: int, // of those in the workbook
+	hidden:        int, // sheets that can be seen here
 }
 
 @(private)
@@ -45,6 +51,7 @@ Kept :: struct {
 	at:     calc.Cell,
 	number: f64, // of a text, what text_mark makes of it
 	kind:   calc.Kind,
+	tab:    u8,
 }
 
 GROUPS_MOST :: 1 << 16 // our choice: formulas that several cells share. Of any more only the results are read
@@ -57,6 +64,7 @@ Import :: struct {
 	results:    Room(Kept), // those in the file
 	losses:     Losses,
 	index:      int, // of the sheet that is read
+	is_whole:   bool, // the others are too, each into the Tab with the number that it has in the workbook
 	into:       ^Sheet,
 	line:       int,
 	translated: [calc.FORMULA_MOST]u8,
@@ -241,11 +249,20 @@ format_of_code :: proc "contextless" (code: string) -> (format: Format, is_near:
 
 // -- Reading a sheet of it --
 
-// Reads one into `s`, which forgets what it had. The kinds of error exclude each other. `row` is where it was, from 1.
+// Reads one into `s`, or all if `index` is below 0. `s` forgets what it had. The kinds of error exclude each other. `row` is
+// where it was, from 1, of the sheet `m.index`.
 import_read :: proc "contextless" (m: ^Import, index: int, s: ^Sheet) -> (error: office.Error, refusal: Refusal, row: int) {
 	clear(s)
-	m.index, m.into, m.losses, m.line = index, s, {}, 0
+	m.into, m.losses, m.line, m.is_whole = s, {}, 0, index < 0
 	kept_drop(m)
+	first, end := 0, m.sheet_count
+	if index >= 0 {
+		first, end = index, index + 1
+	}
+	m.index = first
+	if end - first > TABS_MOST {
+		return .None, .Tabs, 0
+	}
 	if m.masters == nil {
 		bytes := m.memory.take(GROUPS_MOST * size_of(calc.Cell))
 		if bytes == nil {
@@ -253,29 +270,79 @@ import_read :: proc "contextless" (m: ^Import, index: int, s: ^Sheet) -> (error:
 		}
 		m.masters = ([^]calc.Cell)(raw_data(bytes))[:GROUPS_MOST]
 	}
-	for &at in m.masters {
-		at = {0, -1}
-	}
 	graph_stale(s) // it is made once all are there
-	error = office.workbook_read(m, index, m, cell_take)
-	if error == .Stopped && s.refusal != .None || error == .None && !graph_make(s) { // or else the Watch stopped it
-		error, refusal, row = .None, s.refusal, m.line
+	names_take(m, m.sheets[first:end], first)
+	for i in first ..< end {
+		m.index, s.tab, m.line = i, &s.tabs[i - first], 0
+		for &at in m.masters {
+			at = {0, -1}
+		}
+		error = office.workbook_read(m, i, m, cell_take)
+		if error == .Stopped && s.refusal != .None { // or else the Watch stopped it
+			error, refusal, row = .None, s.refusal, m.line
+		}
+		if error != .None || refusal != .None {
+			clear_failed(s)
+			return
+		}
+		for width, column in m.widths[:min(len(m.widths), calc.COLUMNS_MOST)] {
+			if width > 0 {
+				s.widths[column] = u8(clamp(math.round(f64(width)), 1, WIDTH_MOST))
+			}
+		}
+		if m.frozen[0] < calc.COLUMNS_MOST && m.frozen[1] < calc.ROWS_MOST {
+			s.frozen = {i32(m.frozen[0]), i32(m.frozen[1])}
+		}
 	}
-	if error != .None || refusal != .None {
+	if !graph_make(s) {
+		refusal = s.refusal
 		clear_failed(s)
 		return
 	}
-	for width, i in m.widths[:min(len(m.widths), calc.COLUMNS_MOST)] {
-		if width > 0 {
-			s.widths[i] = u8(clamp(math.round(f64(width)), 1, WIDTH_MOST))
+	s.tab = tab_at(s, 0)
+	for i in first ..< end { // the first one that is not hidden there
+		if !m.sheets[i].is_hidden {
+			s.tab = &s.tabs[i - first]
+			break
 		}
-	}
-	if m.frozen[0] < calc.COLUMNS_MOST && m.frozen[1] < calc.ROWS_MOST {
-		s.frozen = {i32(m.frozen[0]), i32(m.frozen[1])}
 	}
 	compute_all(s)
 	history_clear(s)
 	return
+}
+
+// Makes a Tab for each sheet. All have their names before the first cell is read, as formulas can read any of them.
+@(private="file")
+names_take :: proc "contextless" (m: ^Import, sheets: []office.Sheet, first: int) {
+	s := m.into
+	s.list.count = 0
+	take :: proc "contextless" (m: ^Import, i: int, name: string) {
+		s := m.into
+		t := &s.tabs[i]
+		t.name_count = copy(t.name_bytes[:], name)
+		s.list.order[s.list.count] = u8(i)
+		s.list.count += 1
+	}
+	for sheet, i in sheets { // those that keep their name come first, so that no other one takes it
+		if name_check(s, sheet.name) == .None {
+			take(m, i, sheet.name)
+		}
+		m.losses.hidden += 1 if sheet.is_hidden else 0
+	}
+	for sheet, i in sheets {
+		if tab_place(s, &s.tabs[i]) >= 0 {
+			continue
+		}
+		into: [NAME_BYTES]u8
+		name, _ := name_make(s, sheet.name, &into)
+		take(m, i, name)
+		if m.losses.renamed += 1; m.losses.renamed == 1 {
+			m.losses.renamed_first = first + i
+		}
+	}
+	for i in 0 ..< s.list.count {
+		s.list.order[i] = u8(i)
+	}
 }
 
 @(private="file")
@@ -431,7 +498,7 @@ formula_take :: proc "contextless" (m: ^Import, c: ^office.Cell, at: calc.Cell) 
 		}
 	}
 	if l := &m.losses; l.unknown + l.unknown_text == 0 {
-		l.first, l.why = at, t.why
+		l.first, l.first_tab, l.why = at, s.tab.index, t.why
 		l.name_count = copy(l.name[:], t.name)
 	}
 	return "", false
@@ -479,7 +546,7 @@ translation_check :: proc "contextless" (t: ^Translation) -> bool {
 	}
 	for i := 0; i < len(text); {
 		r, start := calc.reference_next(text, &i) or_break
-		if r.is_broken && text[start] != '#' {
+		if r.is_broken && text[start + r.prefix] != '#' {
 			return translation_fail(t, .Outside)
 		}
 	}
@@ -564,6 +631,7 @@ formula_translate :: proc "contextless" (t: ^Translation, text: string, depth: i
 				sheet_check(t, word) or_return
 				i += 1
 				continue
+			case next == ':' && is_sheets(text[end + 1:]): return translation_fail(t, .Sheets)
 			case next == '[': return translation_fail(t, .Name, word) // a column of a table
 			case next == '(': translation_put(t, function_known(word)) or_return
 			case:             name_translate(t, word, next == ':' || before == ':', depth) or_return
@@ -612,22 +680,46 @@ formula_translate :: proc "contextless" (t: ^Translation, text: string, depth: i
 	return true
 }
 
-// Whether the sheet in front of a ! is this one, so that its name can go. In quotes a ' stands twice.
+// Whether the name after a : is that of a sheet. In front of it there is one too then.
+@(private="file")
+is_sheets :: proc "contextless" (text: string) -> bool {
+	end := 0
+	for end < len(text) && is_name(text[end]) {
+		end += 1
+	}
+	return end > 0 && end < len(text) && text[end] == '!'
+}
+
+// Writes the name that the sheet in front of a ! has here, or nothing if it is this one. In quotes a ' stands twice.
 @(private="file")
 sheet_check :: proc "contextless" (t: ^Translation, quoted: string) -> bool {
-	name := t.m.sheets[t.m.index].name
-	at := 0
+	NAME_MOST :: 512 // our choice. Another program takes 31 characters
+	name: [NAME_MOST]u8
+	count := 0
+	is_several := false
 	for i := 0; i < len(quoted); i += 1 {
+		is_several |= quoted[i] == ':'
 		if quoted[i] == '[' {
 			return translation_fail(t, .Other_File)
 		}
-		if at == len(name) || fmt.lower(name[at]) != fmt.lower(quoted[i]) {
+		if count == len(name) {
 			return translation_fail(t, .Other_Sheet)
 		}
-		at += 1
+		name[count] = quoted[i]
+		count += 1
 		i += 1 if quoted[i] == '\'' else 0
 	}
-	return at == len(name) || translation_fail(t, .Other_Sheet)
+	wanted := string(name[:count])
+	if names_equal(t.m.sheets[t.m.index].name, wanted) {
+		return true
+	}
+	for i in 0 ..< t.m.sheet_count {
+		if t.m.is_whole && names_equal(t.m.sheets[i].name, wanted) {
+			prefix: [PREFIX_BYTES]u8
+			return translation_put(t, calc.prefix_write(prefix[:], tab_name(&t.m.into.tabs[i])))
+		}
+	}
+	return translation_fail(t, .Sheets if is_several else .Other_Sheet)
 }
 
 // The name that a function has here
@@ -743,7 +835,7 @@ text_mark :: proc "contextless" (text: string) -> f64 {
 
 @(private="file")
 kept_add :: proc "contextless" (m: ^Import, c: ^office.Cell, at: calc.Cell) -> bool {
-	kept := Kept{at = at, number = c.number}
+	kept := Kept{at = at, tab = m.into.tab.index, number = c.number}
 	switch c.kind {
 	case .Blank, .Date: return true // it does not say, or not as a number
 	case .Number:       kept.kind = .Number
@@ -767,7 +859,7 @@ kept_compare :: proc "contextless" (m: ^Import, s: ^Sheet) {
 	}
 	timed := timed_find(s)
 	for kept in m.results.items[:m.results.count] {
-		c := cell_find(s, kept.at)
+		c := cell_find(s, kept.at, &s.tabs[kept.tab])
 		if c == nil || !c.is_formula || c.round == timed {
 			continue
 		}
@@ -783,7 +875,9 @@ kept_compare :: proc "contextless" (m: ^Import, s: ^Sheet) {
 		case .Text: same &&= text_mark(text_of(s, c.result)) == kept.number
 		}
 		if !same {
-			l.differs_first = kept.at if l.differs == 0 else l.differs_first
+			if l.differs == 0 {
+				l.differs_first, l.differs_tab = kept.at, kept.tab
+			}
 			l.differs += 1
 		}
 	}

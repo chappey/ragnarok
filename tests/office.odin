@@ -225,6 +225,55 @@ xlsx_says_what_differs :: proc(t: ^testing.T) {
 }
 
 @(test)
+xlsx_sheets_read_each_other :: proc(t: ^testing.T) {
+	s := sheet_make()
+	defer sheet_free(s)
+	other :: proc(rows: string) -> string {
+		return fmt.tprintf(`<worksheet xmlns="x">%s<sheetData>%s</sheetData></worksheet>`, `<cols><col min="2" max="2" width="20"/></cols>`, rows)
+	}
+	target :: proc(i: int) -> string {
+		return fmt.tprintf(`<Relationship Id="rId%d" Type="%sworksheet" Target="worksheets/sheet%d.xml"/>`, i, OFFICE, i)
+	}
+	f := workbook_file(`<sheetViews><sheetView><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews>`,
+		`<row r="1"><c r="A1"><f>'Year 2026'!B2*2</f><v>14</v></c><c r="B1"><f>SUM(HISTORY!$A$1:A2)</f><v>3</v></c><c r="C1"><f t="shared" ref="C1:C2" si="0">'It''s: Ä'!A1</f><v>5</v></c><c r="D1"><f>Gone!A1</f><v>1</v></c><c r="E1"><f>Rate+1</f><v>8</v></c></row>
+		<row r="2"><c r="C2"><f t="shared" si="0"/><v>6</v></c><c r="D2"><f>'Year 2026'!XFD1</f><v>1</v></c><c r="E2"><f>History!A2</f><v>99</v></c></row><row r="3"><c r="A3"><f>SUM(History:Costs!A1)</f><v>1</v></c><c r="B3"><f>SUM('Costs:Year 2026'!A1:B2)</f><v>1</v></c></row>`,
+		{"xl/worksheets/sheet2.xml", other(`<row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><v>2</v></c></row>`)},
+		{"xl/worksheets/sheet3.xml", other(`<row r="1"><c r="A1"><v>5</v></c></row><row r="2"><c r="A2"><v>6</v></c></row>`)},
+		{"xl/worksheets/sheet4.xml", other(`<row r="1"><c r="C1"><f t="shared" ref="C1:C1" si="0">A1+1</f><v>1</v></c></row><row r="2"><c r="B2"><f>Costs!E1-1</f><v>7</v></c></row>`)},
+		{"xl/workbook.xml", `<workbook xmlns:r="x"><sheets><sheet name="History" state="hidden" r:id="rId2"/><sheet name="Costs" r:id="rId1"/><sheet name="It's: Ä" r:id="rId3"/><sheet name="Year 2026" r:id="rId4"/></sheets>` +
+			`<definedNames><definedName name="Rate">'It''s: Ä'!$A$1+2</definedName></definedNames></workbook>`},
+		{"xl/_rels/workbook.xml.rels", strings.concatenate({RELATIONS, target(1), target(2), target(3), target(4), `</Relationships>`}, context.temp_allocator)})
+	m := new(sheet.Import)
+	defer import_free(m)
+	testing.expect_value(t, sheet.import_open(m, u64(len(f.bytes)), office_read, f, s.memory), office.Error.None)
+	error, refusal, _ := sheet.import_read(m, -1, s)
+	testing.expect(t, error == .None && refusal == .None)
+	testing.expect_value(t, s.list.count, 4)
+	for name, i in ([4]string{"History 2", "Costs", "It's_ Ä", "Year 2026"}) {
+		testing.expect_value(t, sheet.tab_name(sheet.tab_at(s, i)), name)
+	}
+	testing.expect_value(t, sheet.tab_name(s.tab), "Costs") // as the one before is hidden
+	testing.expect_value(t, s.frozen, calc.Cell{0, 1})
+	sources_expect(t, s, {"A1", "='Year 2026'!B2*2"}, {"B1", "=SUM('History 2'!$A$1:A2)"}, {"C1", "='It''s_ Ä'!A1"}, {"C2", "='It''s_ Ä'!A2"}, {"D1", "1"}, {"D2", "1"}, {"E1", "=('It''s_ Ä'!$A$1+2)+1"})
+	cells_expect(t, s, {"A1", "14"}, {"B1", "3"}, {"C2", "6"}, {"E1", "8"}, {"E2", "2"})
+	l := &m.losses
+	testing.expect(t, l.unknown == 4 && l.why == .Other_Sheet && l.first == cell_named("D1") && l.first_tab == 1 && l.renamed == 2 && l.renamed_first == 0 && l.hidden == 1)
+	sheet.kept_compare(m, s)
+	testing.expect_value(t, l.differs, 1)
+	testing.expect_value(t, l.differs_first, cell_named("E2"))
+	testing.expect_value(t, l.differs_tab, 1)
+	tab_named(s, "Year 2026")
+	sources_expect(t, s, {"C1", "=A1+1"}, {"B2", "=Costs!E1-1"})
+	testing.expect_value(t, s.widths[1], 20)
+	// One of them alone
+	error, refusal, _ = sheet.import_read(m, 1, s)
+	testing.expect(t, error == .None && refusal == .None && s.list.count == 1 && sheet.tab_name(s.tab) == "Costs")
+	sources_expect(t, s, {"A1", "14"}, {"C2", "6"})
+	testing.expect_value(t, m.losses.unknown, 10)
+	free_all(context.temp_allocator)
+}
+
+@(test)
 xlsx_keeps_results_without_text :: proc(t: ^testing.T) {
 	s := sheet_make()
 	defer sheet_free(s)
@@ -340,7 +389,7 @@ xlsx_survives_damage :: proc(t: ^testing.T) {
 		f := workbook_file("", "", {names[0], string(kept[0])}, {names[1], string(kept[1])}, {names[2], string(kept[2])})
 		m := new(sheet.Import)
 		if error := sheet.import_open(m, u64(len(f.bytes)), office_read, f, s.memory); error == .None {
-			for i in 0 ..< m.sheet_count {
+			for i in -1 ..< m.sheet_count {
 				if error, _, _ = sheet.import_read(m, i, s); error == .None {
 					sheet.kept_compare(m, s)
 				}

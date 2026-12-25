@@ -72,15 +72,28 @@ wait gone launcher
 wait still
 type G
 key enter
-wait still
-key enter
 wait window yule_market.sheet
 key enter
 key control+s
 shows Saved yule_market.sheet
 run cat 1:/sheets/yule_market.sheet
 says C13 =SUM(C2:C11)
-says D2 4.5
+says D2 =VLOOKUP(B2,Prices!$A$2:$B$6,2,FALSE)
+says tab Prices
+# A price on the other sheet, and back.
+key control+page_down
+wait still
+key control+g
+type B2
+key enter
+type 5
+key enter
+key control+page_up
+key control+s
+shows Saved yule_market.sheet
+run cat 1:/sheets/yule_market.sheet
+says show Stalls
+says B2 5
 run ls 1:/sheets
 says yule_market.xlsx
 # One from elsewhere is opened by the user's choice, and changed there. Escape changes nothing.

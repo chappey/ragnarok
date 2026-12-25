@@ -14,8 +14,8 @@ import "lib:ui"
 import "lib:xml"
 
 /*
-Workbooks of other programs (.xlsx). lib:sheet reads one sheet of them into ours, and here is the choice of it and the
-list of what did not come along. The file is never written to: saving makes a new .sheet or CSV.
+Workbooks of other programs (.xlsx). lib:sheet reads all sheets of them into ours. Here is the choice of one if they are too
+much together, and the list of what did not come along. The file is never written to: saving makes a new .sheet or CSV.
 */
 
 REPORT_BYTES :: 4096
@@ -51,8 +51,8 @@ is_workbook_name :: proc "contextless" (name: string) -> bool {
 	return false
 }
 
-// Reads the sheet of that number of the file that `files` has open, or asks which one if there are several and it is
-// below 0. Returns why it cannot, or "".
+// Reads the sheet of that number of the file that `files` has open, or all if it is below 0. If they cannot all be read, the
+// user chooses one. Returns why it cannot, or "".
 workbook_load :: proc "contextless" (files: ^ipc.Files, name: ui.Field, is_single: bool, index: int) -> string {
 	@(static) said: ui.Phrase
 	said = {}
@@ -76,7 +76,16 @@ workbook_load :: proc "contextless" (files: ^ipc.Files, name: ui.Field, is_singl
 		ui.phrase_add(&said, "Cannot open it: " if error == .Archive else "", office.error_text(m, error))
 		return ui.phrase_text(&said)
 	}
-	if index < 0 && m.sheet_count > 1 {
+	now_set()
+	refusal: sheet.Refusal
+	row: int
+	if index >= m.sheet_count {
+		return "This sheet is not there any more"
+	}
+	if error, refusal, row = sheet.import_read(m, index, &g_sheet); error == .Stopped {
+		return STOPPED
+	}
+	if (error != .None || refusal != .None) && index < 0 && m.sheet_count > 1 {
 		g_book = {files = files, name = name, is_single = is_single}
 		g_parts = {count = m.sheet_count}
 		for g_parts.picked < m.sheet_count - 1 && m.sheets[g_parts.picked].is_hidden {
@@ -84,36 +93,37 @@ workbook_load :: proc "contextless" (files: ^ipc.Files, name: ui.Field, is_singl
 		}
 		g_mode = .Parts
 		g_computes = false
+		note_set(true, office.error_text(m, error) if error != .None else sheet.refusal_text(refusal), ". Choose one of them")
 		return ""
 	}
-	now_set()
-	refusal: sheet.Refusal
-	row: int
-	which := max(index, 0)
-	if which >= m.sheet_count {
-		return "This sheet is not there any more"
-	}
-	if error, refusal, row = sheet.import_read(m, which, &g_sheet); error == .Stopped {
-		return STOPPED
-	} else if error != .None {
+	if error != .None {
 		return office.error_text(m, error)
 	}
 	if refusal != .None {
-		ui.phrase_add(&said, "Row ")
-		ui.phrase_number(&said, u64(row))
-		ui.phrase_add(&said, ": ", sheet.refusal_text(refusal))
+		if row > 0 {
+			ui.phrase_add(&said, "Row ")
+			ui.phrase_number(&said, u64(row))
+			ui.phrase_add(&said, ": ")
+		}
+		ui.phrase_add(&said, sheet.refusal_text(refusal))
 		return ui.phrase_text(&said)
 	}
 	office.workbook_close(m) // the results in it stay
 	g_csv = {separator = ',', crlf = true}
 	g_overwrites, g_loss_told = false, false
 	g_fitted = {}
-	for column in 0 ..< g_sheet.column_end {
-		if g_sheet.widths[column] == 0 {
-			g_fitted[0][column] = u8(max(width_wanted(column, 200, 4) + 1, 6))
-			g_sheet.widths[column] = g_fitted[0][column]
+	open := g_sheet.tab
+	for i in 0 ..< g_sheet.list.count {
+		g_sheet.tab = sheet.tab_at(&g_sheet, i)
+		fitted := &g_fitted[g_sheet.tab.index]
+		for column in 0 ..< g_sheet.column_end {
+			if g_sheet.widths[column] == 0 {
+				fitted[column] = u8(max(width_wanted(column, 200, 4) + 1, 6))
+				g_sheet.widths[column] = fitted[column]
+			}
 		}
 	}
+	g_sheet.tab = open
 	view_reset()
 	copy_begin(ui.field_text(&name), is_single)
 	chosen_drop()
@@ -273,19 +283,37 @@ report_count :: proc "contextless" (count: int, one, more: string) {
 	report_add(fmt.format_u64(&digits, u64(count)), " ", one if count == 1 else more)
 }
 
+// With the name of its sheet if there are several
+@(private="file")
+report_cell :: proc "contextless" (at: calc.Cell, tab: u8) {
+	name: [sheet.PREFIX_BYTES + calc.REFERENCE_BYTES]u8
+	count := len(calc.prefix_write(name[:], sheet.tab_name(&g_sheet.tabs[tab]))) if g_sheet.list.count > 1 else 0
+	count += calc.cell_write(name[count:], at)
+	report_add(string(name[:count]))
+}
+
 @(private="file")
 report_make :: proc "contextless" () {
 	g_report.count = 0
 	m := &g_import
 	l := &m.losses
-	name: [32]u8
+	if l.renamed > 0 {
+		report_add("The sheet ", m.sheets[l.renamed_first].name, " is called ", sheet.tab_name(&g_sheet.tabs[l.renamed_first if m.is_whole else 0]), " here, as that name cannot be one")
+		if l.renamed > 1 {
+			report_add(", and ")
+			report_count(l.renamed - 1, "other has", "others have")
+			report_add(" another one too")
+		}
+		report_add(".\n")
+	}
 	if count := l.unknown + l.unknown_text; count > 0 {
 		report_count(count, "formula could not come along. It is in ", "formulas could not come along. The first is in ")
-		report_add(string(name[:calc.cell_write(name[:], l.first)]))
+		report_cell(l.first, l.first_tab)
 		switch l.why {
 		case .None, .Other: report_add(", and is written in a way that is not known here.")
 		case .Name:         report_add(", and uses ", string(l.name[:l.name_count]), ", which is not known here.")
-		case .Other_Sheet:  report_add(", and reads another sheet of the workbook.")
+		case .Other_Sheet:  report_add(", and reads a sheet that is not there." if m.is_whole else ", and reads another sheet of the workbook.")
+		case .Sheets:       report_add(", and reads several sheets at once.")
 		case .Other_File:   report_add(", and reads another file.")
 		case .Array:        report_add(", and fills more than its own cell.")
 		case .Power:        report_add(", and has a ^ that means something else here, as in -2^2.")
@@ -302,7 +330,8 @@ report_make :: proc "contextless" () {
 	}
 	if l.differs > 0 {
 		report_count(l.differs, "formula comes to something else here than in the file. It is in ", "formulas come to something else here than in the file. The first is in ")
-		report_add(string(name[:calc.cell_write(name[:], l.differs_first)]), ".\n")
+		report_cell(l.differs_first, l.differs_tab)
+		report_add(".\n")
 	}
 	if l.looks > 0 {
 		report_count(l.looks, "number is", "numbers are")
@@ -321,7 +350,11 @@ report_make :: proc "contextless" () {
 		report_count(x[.Merged], "merged range is", "merged ranges are")
 		report_add(" single cells again, with the text in the first one.\n")
 	}
-	if rows, columns := x[.Hidden_Rows], x[.Hidden_Columns]; rows + columns > 0 {
+	if rows, columns := x[.Hidden_Rows], x[.Hidden_Columns]; rows + columns + l.hidden > 0 {
+		if l.hidden > 0 {
+			report_count(l.hidden, "hidden sheet", "hidden sheets")
+			report_add(", " if rows > 0 && columns > 0 else " and " if rows + columns > 0 else "")
+		}
 		if rows > 0 {
 			report_count(rows, "hidden row", "hidden rows")
 		}

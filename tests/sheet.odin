@@ -572,7 +572,6 @@ sheet_survives_random_edits :: proc(t: ^testing.T) {
 	}
 }
 
-@(private="file")
 tab_named :: proc(s: ^Sheet_Test, name: string) {
 	sheet.tab_open(s, sheet.tab_find(s, name))
 }
