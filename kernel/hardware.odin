@@ -189,6 +189,11 @@ block_run :: proc "contextless" () -> ! {
 			continue
 		}
 		thread.mutex_lock(&c.mutex)
+		// channel_bind may have been faster, and the request was for the partition before
+		if intrinsics.atomic_load(&c.memory.turn) != .Requested {
+			thread.mutex_unlock(&c.mutex)
+			continue
+		}
 		m, p := c.memory, c.partition
 		op := intrinsics.volatile_load(&m.op)
 		first := intrinsics.volatile_load(&m.first)
