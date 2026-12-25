@@ -1681,24 +1681,30 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 
 ## 94 Git: `userspace/lib/git`, `userspace/programs/git`
 
-- **94.1 What it is for:** Looking at the history of a source tree, and at what has changed in it, without another system. It only reads: nothing here writes to `.git` or to the working files.
+- **94.1 What it is for:** Looking at the history of a source tree, and at what has changed in it, and recording that, without another system. It never changes the working files.
 
-| At a prompt | What it shows |
+| At a prompt | What it does |
 |---|---|
 | `git status [path...]` | The branch, then what differs between the last commit, the index, and the files, in the two letters of git, and what is new (`??`) |
 | `git log [-n 5] [--oneline] [-p] [--name-status] [revision...] [path...]` | Commits, the newest first. `main..HEAD` and `^main` rule out what is in `main` |
 | `git show [revision...]` | A commit with its patch, a tag, a folder, or with `HEAD~3:docs/abi.md` a file as it was. A merge is shown against its first parent |
 | `git diff [--cached] [--name-status] [revision...] [path...]` | The files against the index, the index against a commit (`--cached`), the files against a commit, or two commits |
 | `git branch [-a]`, `git tag` | Their names |
+| `git init [folder]` | Makes an empty repository, on the branch `main` |
+| `git add <path...>`, `git restore --staged <path...>` | Puts files into the next commit, or takes them out again (94.10) |
+| `git commit -m <message>` | Records the index as a commit (94.11) |
 
 - **94.2 Revisions:** Names of branches, tags, and remote branches, the start of an id (4 digits or more), `HEAD`, and behind any of them `~3`, `^2`, `^{tree}` and `:path` (gitrevisions(7)). `@{...}`, `:/text`, and `a...b` are not read. A word that is no revision is a path, and behind `--` all are.
-- **94.3 What it holds:** The folder with `.git`, only to read, and nothing else (22.13). In a window it says so if there is none. The bridge gives it what `call` names in `dir`.
+- **94.3 What it holds:** The folder with `.git`, only to read unless the verb is `init`, `add`, `restore` or `commit`, and `1:/.gitconfig` and `settings.ini`, only to read (22.13). It never gets the top of a volume to write in, so a repository there can only be read. In a window it says so if there is none. The bridge gives it what `call` names in `dir`.
 - **94.4 Strangers' repositories:** What a repository holds is never run: no hook, filter, alias, or pager, and of `config` only the format, `core.filemode`, `core.ignorecase` and `core.autocrlf` count. An object is used only if its content has the SHA-1 that is its name. Paths with `..`, `.git`, or nothing between two `/` are damage. On a screen, control characters show as `?`, so that a commit can neither clear it nor set colors; into a file or a pipe they go as they are, as with git. A message about an error has `?` for them wherever it goes, and is one line.
 - **94.5 Limits:** An object has at most 40 MiB, a file that is compared 12 MiB, the index and `packed-refs` 24 MiB. Then there are 256 packs, deltas on 4095 others, folders 128 deep, refs that name another ref 5 times, a million commits and a million files, and 4 GiB that may be unpacked for one object. Each ends in a message.
 - **94.6 `lib:git`:** Knows no system: files and memory come through five procedures of a `Host`. Packs and their indexes are read in blocks of 64 KiB, of which 48 stay, so a large repository needs no more memory than a small one; only the list of commits, the index, and names of files grow with it.
 - **94.7 `status`:** A file whose size and time are those in the index is not read, as in git, unless it was changed in the same second in which the index was written. FAT and exFAT have no right to run a file, so that is looked at only if `core.filemode` asks for it. With `core.autocrlf` on or not set, a file that differs only by `\r\n` is unchanged. *(Trade-off: git shows such a file as changed if `core.autocrlf` is not set. After a repository was carried here from another system, every file would be.)* `.gitignore` files and `.git/info/exclude` count (gitignore(5)).
 - **94.8 Patches:** `git apply` takes them. They have as few lines as is possible, but where git has a choice, it can take another one: the lines are the same, or as many, at another place. `lib:diff` moves a change to where it reads best (26).
-- **94.9 Left out:** Writing of any kind; names of files that were moved (they are gone and new); patches of a merge against all of its parents; `--graph`; how far a branch is from its remote; the reflog; `.gitattributes`; the ignore file of a user; repositories with SHA-256, refs in `reftable`, indexes that are split or sparse, packs whose index has version 1, objects of another repository (`alternates`), and a working folder whose `.git` is a file. What cannot be read right is refused and not guessed.
+- **94.9 Left out:** Checking out, merging, pushing, making or deleting branches and tags, changing the last commit, signing, and hooks, which never run; writing the reflog; names of files that were moved (they are gone and new); patches of a merge against all of its parents; `--graph`; how far a branch is from its remote; reading the reflog; `.gitattributes`, but see 94.10; the ignore file of a user; repositories with SHA-256, refs in `reftable`, indexes that are split or sparse, packs whose index has version 1, objects of another repository (`alternates`), and a working folder whose `.git` is a file. What cannot be read right is refused and not guessed.
+- **94.10 `add` and `restore --staged`:** `add` puts files into the index as they are, or as deleted, and `restore --staged` undoes that. Everything is looked at before anything is written. `add` refuses files for which `.gitattributes` asks for a filter or another encoding, as it does neither, names that another system would take for `.git`, and files of more than 40 MiB. `\r\n` becomes `\n` where `.gitattributes` or `core.autocrlf` say so. A folder with a repository of its own is left out, and it says so.
+- **94.11 `commit`:** `git commit -m <message>`, where each further `-m` is a paragraph. The name and address come from `[user]` in `1:/.gitconfig` and not from the repository, which could name anybody, and the output says who it was. It refuses while a merge, cherry-pick or revert is under way, while a file is in conflict, and if nothing has changed.
+- **94.12 Order of writing:** Objects first, then the index or the branch, each file as a whole or not at all (3.3). A power cut leaves the old state or the new one, and at worst objects that nothing names. Whoever writes the index or a branch holds the file and checks that it still is what was read, and gives up if another git has left a `.lock`. `tests/git.odin` stops after each write in turn and goes on from there.
 
 ## 95 Drums: `userspace/lib/beat`
 
