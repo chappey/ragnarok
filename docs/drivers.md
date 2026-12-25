@@ -52,7 +52,7 @@ Split into three decoupled layers; data flows down this table, and controller ca
 
 ## 5 Partitions
 
-- **5.1 Discovery:** `block` parses the GPT once when a disk registers, and what stands in its place on a disk without one (5.7). Partition numbers stay stable until the disk is removed.
+- **5.1 Discovery:** `block` parses the GPT once when a disk registers, and what stands in its place on a disk without one (5.7). Partition numbers stay stable until the disk is removed. Others of a disk that answers late come behind those (5.8).
 - **5.2 Validation:** A GPT header and entry array are accepted only if signature, entry sizes, and both CRC-32 checksums match. If the primary GPT fails, the backup GPT at the end of the disk is tried, and only for reading (5.6).
 - **5.3 Bounds:** Any partition extending outside the disk or outside the GPT usable LBA range is ignored.
 - **5.4 Read-only parsing:** `block` never writes to disk to repair a damaged GPT copy.
@@ -62,6 +62,7 @@ Split into three decoupled layers; data flows down this table, and controller ca
   - *Bounds:* Nothing there has a checksum. An entry that begins at block 0, reaches behind the disk, or leaves its extended partition is skipped. At most 128 tables of extended partitions are read on a disk, and none twice, so a circle ends.
   - *Only to read:* All of these have a doubt (5.6), so no write reaches them whatever else is asked. So none can be the home of the settings, and `init` never looks there for the system.
   - *(Limits: Numbers in an MBR count in blocks of the disk, so a table made for blocks of 512 bytes is wrong on a disk that has others.)*
+- **5.8 A disk that does not answer:** The table of each NVMe disk is read in a thread of its own, and the start waits for it for 2 seconds. A good disk needs milliseconds, so its partitions always get the same numbers. With one that hangs the machine starts without it; before, the desktop came only once the driver had given the disk up (8.6), after 2 minutes. If it answers after all, its partitions appear like those of a disk that is plugged in, behind the others. When it is the disk with the system, `init` waits for that as it waits for a stick (2.2). *(Trade-off: a thread and about 120 KiB for each NVMe disk. Limits: only the reading of the table is in that thread. A controller that does not even answer the commands with which it is started holds up the start for as long as it says it may need, or for 30 seconds a command. After a slow start the volumes of a late disk have other numbers than usual.)*
 
 ## 6 USB Mass Storage
 

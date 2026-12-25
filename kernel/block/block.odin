@@ -46,8 +46,9 @@ g_changed: thread.Event // raised when a disk has come or gone
 @(private)
 g_lock := arch.Lock{rank = .Queue} // for the rows and the partitions
 
-// Adds a disk and its partitions. Not ok when there is no room. It reads from the disk.
-register :: proc "contextless" (device: Device) -> (disk: Disk, ok: bool) {
+// Adds a disk and its partitions. Not ok when there is no room. It reads from the disk, and with one that does not answer
+// it takes as long as its driver tries.
+register :: proc "contextless" (device: Device, look: ^Look) -> (disk: Disk, ok: bool) {
 	{
 		interrupts := arch.lock(&g_lock)
 		defer arch.unlock(&g_lock, interrupts)
@@ -61,7 +62,7 @@ register :: proc "contextless" (device: Device) -> (disk: Disk, ok: bool) {
 		}
 	}
 	if ok {
-		partitions_add(disk)
+		partitions_add(look, disk)
 		thread.raise(&g_changed)
 	}
 	return

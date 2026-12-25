@@ -4,6 +4,7 @@ NVM Command Set 1.3. Others call init; the disks then appear in block.
 */
 package nvme
 
+import "base:intrinsics"
 import "kernel:arch"
 import "kernel:block"
 import "kernel:interrupt"
@@ -26,6 +27,8 @@ TRANSFER_MOST :: u64(1) << 20 // our choice: bytes in one command; its PRP list 
 
 @(private)
 COMMAND_MS :: u64(30_000) // our choice: the specification sets no limit
+@(private)
+LOOK_MS :: u64(2_000) // our choice: how long the start waits for the partitions of one disk
 
 @(private)
 Ctrl :: struct {
@@ -45,6 +48,8 @@ Ctrl :: struct {
 	lost:        bool, // it is out of use for good
 	resets:      int, // since a command last succeeded
 	errors:      u64, // commands that it said have failed
+	look:        ^block.Look, // for its partitions
+	looked:      thread.Event, // they are known
 	// Covered by recovery too. Drivers 8.9
 	health:       Health,
 	health_page:  u64, // where the controller writes it
@@ -56,6 +61,8 @@ Ctrl :: struct {
 g_ctrls: [MAX_CTRLS]Ctrl
 @(private)
 g_count: int
+@(private)
+g_looks: int // the controllers whose disk is given to block, or was
 
 // Runs one admin command. Its completions interrupt through message 0, as pair 0 does. During a reset the
 // threads of pair 0 still need that event, so then it only looks from time to time.
@@ -248,9 +255,25 @@ ctrl_add :: proc "contextless" (dev: ^pci.Device) {
 		pci.dma_forbid(dev)
 		return
 	}
+	c.look = &memory.boot_push(block.Look, 1)[0]
 	g_count += 1
-	if _, added := block.register({"nvme", c, c.block_size, c.ns_blocks, block_read, block_write, block_buffer_allow}); !added {
+	thread.start("disk", ctrl_look)
+	if !thread.wait(&c.looked, arch.tsc_us() + LOOK_MS * 1000) {
+		log.line("WARN", "NVMe: disk ", u64(g_count - 1), " does not answer yet, and the start goes on without it")
+	}
+}
+
+// Gives the disk of one controller to block. In a thread of its own, as this reads from it. Drivers 5.8
+@(private)
+ctrl_look :: proc "contextless" () -> ! {
+	c := &g_ctrls[intrinsics.atomic_add(&g_looks, 1)]
+	if _, added := block.register({"nvme", c, c.block_size, c.ns_blocks, block_read, block_write, block_buffer_allow}, c.look); !added {
 		log.line("WARN", "NVMe: no room for another disk")
+	}
+	thread.raise(&c.looked)
+	@(static) never: thread.Event
+	for { // a thread of the kernel does not end
+		thread.wait(&never)
 	}
 }
 

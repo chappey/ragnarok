@@ -216,6 +216,9 @@ storage_end :: proc "contextless" (s: ^Storage) {
 	}
 }
 
+@(private)
+g_look: block.Look
+
 // Learns the size of a unit and gives it to block.
 unit_open :: proc "contextless" (s: ^Storage, lun: u8) {
 	last, block_size, ok := unit_size(s, lun)
@@ -230,7 +233,7 @@ unit_open :: proc "contextless" (s: ^Storage, lun: u8) {
 	thread.mutex_lock(&s.mutex)
 	s.open += {int(lun)} // from here on nothing goes to another medium than the one with this size
 	thread.mutex_unlock(&s.mutex)
-	unit.disk, ok = block.register({"usb", unit, block_size, last + 1, storage_read, storage_write, nil})
+	unit.disk, ok = block.register({"usb", unit, block_size, last + 1, storage_read, storage_write, nil}, &g_look)
 	if !ok {
 		log.line("WARN", "USB: no room for another disk")
 	}
