@@ -11,11 +11,13 @@ clone_setup :: proc "contextless" (vm: ^VM) -> bool {
 	return methods_add(vm, vm.global, CLONE_METHODS[:])
 }
 
+// The specification goes into each object as it finds it. Here they wait in a list, as they can be as deep as they want. Only
+// getters that change other parts of the value can tell the difference.
 @(private="file")
 Cloner :: struct {
 	vm:   ^VM,
 	seen: ^Object, // its table has the copy of each object
-	open: ^Array, // objects whose copies are still empty, each with its copy. A list, as they can be as deep as they want
+	open: ^Array, // objects whose copies are still empty, each with its copy
 }
 
 @(private="file")
@@ -118,19 +120,23 @@ content_clone :: proc "contextless" (c: ^Cloner, from, to: ^Object) -> bool {
 	mark := vm.temps_count
 	#partial switch from.kind {
 	case .Map, .Set:
-		// The name of an error in there can be a getter, which changes this Map.
-		index, order: u32
-		for {
-			vm.temps_count = mark
-			entry := table_next(vm, &(^Map)(from).content, &index, &order)
-			if entry == nil {
-				return true
+		// What is in there now, as the name of an error can be a getter that changes this Map
+		content := &(^Map)(from).content
+		list := array_new(vm, int(content.live) * 2)
+		(list != nil) or_return
+		for entry in content.entries[:content.count] {
+			if entry.key != HOLE {
+				array_push_all(vm, list, entry.key, entry.value) or_return
 			}
-			from_value := keep(vm, entry.value)
-			key := value_clone(c, keep(vm, entry.key)) or_return
-			value := value_clone(c, from_value) or_return
+		}
+		mark = vm.temps_count
+		for i := u32(0); i < list.count; i += 2 {
+			vm.temps_count = mark
+			key := value_clone(c, list.items[i]) or_return
+			value := value_clone(c, list.items[i + 1]) or_return
 			map_put(vm, to, key, value) or_return
 		}
+		return true
 	case .Error:
 		key := key_of(vm, "cause") or_return
 		if found, has := find_own(vm, from, key); has && .Accessor not_in found.flags {

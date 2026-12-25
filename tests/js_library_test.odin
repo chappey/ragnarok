@@ -224,7 +224,7 @@ js_structured_clone :: proc(t: ^testing.T) {
 // A getter of the name of an error empties the Map that is being copied.
 @(test)
 js_structured_clone_of_what_changes :: proc(t: ^testing.T) {
-	prints(t, "var m = new Map, e = new Error('x'); for (var i = 0; i < 20; i++) m.set(i, i); m.set('e', e); m.set('last', 1); Object.defineProperty(e, 'name', {get() { m.clear(); for (var i = 0; i < 99; i++) m.set({}, []); return 'Error' }}); log(structuredClone(m).get(3))", "3;")
+	prints(t, "var m = new Map, e = new Error('x'); for (var i = 0; i < 20; i++) m.set(i, i); m.set('e', e); m.set('last', 1); Object.defineProperty(e, 'name', {get() { m.clear(); for (var i = 0; i < 99; i++) m.set({}, []); return 'Error' }}); var c = structuredClone(m); log(c.size, c.get(3), c.get('last'), m.size)", "22 3 1 99;")
 }
 
 // -- The arguments of a function, whose items are tied to its parameters --
