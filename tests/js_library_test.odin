@@ -245,6 +245,8 @@ js_structured_clone :: proc(t: ^testing.T) {
 // A getter of the name of an error empties the Map that is being copied.
 @(test)
 js_structured_clone_of_what_changes :: proc(t: ^testing.T) {
+	// The cause takes itself away as it is copied, and nothing else has it: for a build that collects at every allocation.
+	prints(t, "var e, bad = 0, make = i => Object.defineProperty(new Error('in' + i), 'name', {get() { delete e.cause; for (var k = 0, z = []; k < i * 3; k++) z.push({k}, 'q' + k); return 'Type' + (i % 2 ? 'Error' : i) }}); for (var i = 0; i < 40; i++) { e = new Error('out'); (() => { e.cause = make(i) })(); [1, 2].map(x => ({x})); if (structuredClone(e).cause.message !== 'in' + i) bad++ } log(bad)", "0;")
 	prints(t, "var m = new Map, e = new Error('x'); for (var i = 0; i < 20; i++) m.set(i, i); m.set('e', e); m.set('last', 1); Object.defineProperty(e, 'name', {get() { m.clear(); for (var i = 0; i < 99; i++) m.set({}, []); return 'Error' }}); var c = structuredClone(m); log(c.size, c.get(3), c.get('last'), m.size)", "22 3 1 99;")
 }
 

@@ -205,7 +205,7 @@ content_clone :: proc "contextless" (c: ^Cloner, from, to: ^Object) -> bool {
 	case .Error:
 		key := key_of(vm, "cause") or_return
 		if found, has := find_own(vm, from, key); has && .Accessor not_in found.flags {
-			cause := value_clone(c, found.value) or_return
+			cause := value_clone(c, keep(vm, found.value)) or_return // as a getter in it can take it away
 			(entry_add(vm, to, key, cause, HIDDEN) != nil) or_return
 		}
 		return true
@@ -243,7 +243,7 @@ error_clone :: proc "contextless" (vm: ^VM, o: ^Object) -> (made: ^Object, ok: b
 	error.stack = get(vm, object_value(o), key_of(vm, "stack") or_return) or_return
 	made = error
 	if found, has := find_own(vm, o, vm.names[.Message]); has && .Accessor not_in found.flags {
-		s := to_string(vm, found.value) or_return
+		s := to_string(vm, keep(vm, found.value)) or_return
 		(entry_add(vm, made, vm.names[.Message], string_value(s), HIDDEN) != nil) or_return
 	}
 	return made, true
