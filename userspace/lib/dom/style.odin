@@ -46,25 +46,46 @@ element_get_style :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 @(private)
 element_set_style :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, id := this_element(vm, this) or_return
-	return js.UNDEFINED, style_from(d, id, js.arg(args, 0))
+	return js.UNDEFINED, style_from(d, {id = id}, js.arg(args, 0))
+}
+
+// Where declarations are: in the attribute of an element, or in a rule of a sheet
+@(private)
+Style_Place :: struct {
+	id:   Id,
+	rule: ^js.Host, // or nil
 }
 
 // All of it from a text. https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-csstext
-@(private = "file")
-style_from :: proc "contextless" (d: ^Dom, id: Id, v: Value) -> bool {
+@(private)
+style_from :: proc "contextless" (d: ^Dom, place: Style_Place, v: Value) -> bool {
 	s := js.to_string(&d.vm, v) or_return
 	taken := 0
 	text := text_take(d, s, &taken) or_return
 	b: css.Block
 	css.block_open(&b, &d.view.c, text)
-	return style_write(d, id, &b, taken)
+	return style_write(d, place, &b, taken)
 }
 
 @(private = "file")
-style_open :: proc "contextless" (d: ^Dom, h: ^js.Host, b: ^css.Block) -> (id: Id) {
-	id, _ = node_in(d, slot(h, 0)^)
-	text, _ := attr_of(d, id, "style")
+style_open :: proc "contextless" (d: ^Dom, h: ^js.Host, b: ^css.Block) -> (place: Style_Place) {
+	place = style_place(d, h)
+	text: string
+	if place.rule != nil {
+		text = rule_body(place.rule)
+	} else {
+		text, _ = attr_of(d, place.id, "style")
+	}
 	css.block_open(b, &d.view.c, text)
+	return
+}
+
+@(private = "file")
+style_place :: proc "contextless" (d: ^Dom, h: ^js.Host) -> (place: Style_Place) {
+	if rule, is_rule := host_in(slot(h, 0)^, .Rule); is_rule {
+		return {rule = rule}
+	}
+	place.id, _ = node_in(d, slot(h, 0)^)
 	return
 }
 
@@ -77,9 +98,15 @@ style_close :: proc "contextless" (d: ^Dom, b: ^css.Block) {
 
 // Closes `b` and puts what is in it into the attribute, if that says something else.
 @(private = "file")
-style_write :: proc "contextless" (d: ^Dom, id: Id, b: ^css.Block, taken: int) -> bool {
+style_write :: proc "contextless" (d: ^Dom, place: Style_Place, b: ^css.Block, taken: int) -> bool {
 	text := css.block_text(b)
 	fits := css.block_fits(b)
+	if place.rule != nil {
+		ok := fits && rule_body_set(d, place.rule, text)
+		style_close(d, b)
+		return ok if fits else no_room(d)
+	}
+	id := place.id
 	style_close(d, b)
 	if !fits {
 		return no_room(d)
@@ -196,12 +223,12 @@ style_change :: proc "contextless" (d: ^Dom, h: ^js.Host, name: string, value: V
 		text = text_take(d, s, &taken) or_return
 	}
 	b: css.Block
-	id := style_open(d, h, &b)
+	place := style_open(d, h, &b)
 	if !css.block_set(&b, name, text, important) {
 		style_close(d, &b)
 		return true
 	}
-	return style_write(d, id, &b, taken)
+	return style_write(d, place, &b, taken)
 }
 
 @(private)
@@ -223,6 +250,9 @@ style_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 		style_close(d, &b)
 		return js.count_value(b.count), true
 	case .Parent_Rule:
+		if rule := style_place(d, h).rule; rule != nil {
+			return js.object_value(rule), true
+		}
 	}
 	return js.NULL, true
 }
@@ -230,8 +260,7 @@ style_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 @(private)
 style_set_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, h := this_record(vm, this, .Style) or_return
-	id, _ := node_in(d, slot(h, 0)^)
-	return js.UNDEFINED, style_from(d, id, js.arg(args, 0))
+	return js.UNDEFINED, style_from(d, style_place(d, h), js.arg(args, 0))
 }
 
 @(private = "file")

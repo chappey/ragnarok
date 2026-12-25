@@ -16,7 +16,8 @@ Interface :: enum u8 {
 	Optgroup, Option, Output, Paragraph, Param, Picture, Pre, Progress, Quote, Script, Select, Slot, Source, Span, Style, Table, Caption, Cell, Col,
 	Row, Section, Template, Textarea, Time, Title, Track, Ul, Unknown, Video,
 	Node_List, Html_Collection, Dom_Token_List, Dom_String_Map, Named_Node_Map, Dom_Exception, Dom_Implementation, Dom_Parser, Tree_Walker, Node_Filter,
-	Custom_Elements, Style_Declaration, Css, Image_Maker, Message_Channel, Message_Port, Dom_Rect, Sight_Observer, Seen_Entry, Resize_Observer, Resized_Entry, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, History, Navigator, Performance, Storage, Mutation_Observer, Mutation_Record,
+	Custom_Elements, Style_Declaration, Style_Sheet, Css_Sheet, Css_Rule, Css_Style_Rule, Css_Group_Rule, Css_Media_Rule, Css_Supports_Rule, Css_Container_Rule, Css_Layer_Rule,
+	Css_Keyframes_Rule, Css_Keyframe_Rule, Css_Font_Rule, Css_Import_Rule, Css, Image_Maker, Message_Channel, Message_Port, Dom_Rect, Sight_Observer, Seen_Entry, Resize_Observer, Resized_Entry, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, History, Navigator, Performance, Storage, Mutation_Observer, Mutation_Record,
 	Headers, Request, Response, Form_Data, Blob, File, Xhr_Target, Xhr, Xhr_Upload,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Progress_Event, Submit_Event,
@@ -62,6 +63,11 @@ KINDS := [Interface]Kind {
 	.Node_List = {"NodeList", .None}, .Html_Collection = {"HTMLCollection", .None}, .Dom_Token_List = {"DOMTokenList", .None},
 	.Dom_String_Map = {"DOMStringMap", .None}, .Named_Node_Map = {"NamedNodeMap", .None}, .Dom_Exception = {"DOMException", .None},
 	.Dom_Implementation = {"DOMImplementation", .None}, .Dom_Parser = {"DOMParser", .None}, .Tree_Walker = {"TreeWalker", .None}, .Node_Filter = {"NodeFilter", .None},
+	.Style_Sheet = {"StyleSheet", .None}, .Css_Sheet = {"CSSStyleSheet", .Style_Sheet}, .Css_Rule = {"CSSRule", .None}, .Css_Style_Rule = {"CSSStyleRule", .Css_Rule},
+	.Css_Group_Rule = {"CSSGroupingRule", .Css_Rule}, .Css_Media_Rule = {"CSSMediaRule", .Css_Group_Rule}, .Css_Supports_Rule = {"CSSSupportsRule", .Css_Group_Rule},
+	.Css_Container_Rule = {"CSSContainerRule", .Css_Group_Rule}, .Css_Layer_Rule = {"CSSLayerBlockRule", .Css_Group_Rule},
+	.Css_Keyframes_Rule = {"CSSKeyframesRule", .Css_Rule}, .Css_Keyframe_Rule = {"CSSKeyframeRule", .Css_Rule}, .Css_Font_Rule = {"CSSFontFaceRule", .Css_Rule},
+	.Css_Import_Rule = {"CSSImportRule", .Css_Rule},
 	.Style_Declaration = {"CSSStyleDeclaration", .None}, .Css = {"CSS", .None}, .Image_Maker = {"Image", .Image},
 	.Message_Channel = {"MessageChannel", .None}, .Message_Port = {"MessagePort", .Event_Target},
 	.Dom_Rect = {"DOMRect", .None}, .Sight_Observer = {"IntersectionObserver", .None}, .Seen_Entry = {"IntersectionObserverEntry", .None},
@@ -279,7 +285,8 @@ classes_fill :: proc "contextless" () {
 	for which in Interface.Anchor ..= Interface.Video {
 		#partial switch which {
 		case .Anchor, .Area: of(which, LINK_METHODS[:], LINK_ROWS[:])
-		case .Link:     of(which, {}, LINK_ROWS[:1])
+		case .Link:     of(which, {}, LINKED_ROWS[:])
+		case .Style:    of(which, {}, LINKED_ROWS[:1])
 		case .Script:   of(which, {}, SCRIPT_ROWS[:])
 		case .Image:    of(which, {}, IMAGE_ROWS[:])
 		case .Form:     of(which, FORM_METHODS[:], FORM_ROWS[:])
@@ -303,6 +310,17 @@ classes_fill :: proc "contextless" () {
 	of(.Dom_Token_List, TOKENS_METHODS[:], TOKENS_ROWS[:])
 	of(.Style_Declaration, STYLE_METHODS[:], STYLE_ROWS[:])
 	of(.Css, CSS_METHODS[:], {})
+	of(.Style_Sheet, {}, SHEET_ROWS[:])
+	of(.Css_Sheet, CSS_SHEET_METHODS[:], CSS_SHEET_ROWS[:])
+	of(.Css_Rule, {}, RULE_ROWS[:])
+	of(.Css_Style_Rule, {}, STYLE_RULE_ROWS[:])
+	of(.Css_Group_Rule, GROUP_RULE_METHODS[:], GROUP_RULE_ROWS[:])
+	of(.Css_Media_Rule, {}, MEDIA_RULE_ROWS[:])
+	of(.Css_Supports_Rule, {}, MEDIA_RULE_ROWS[:1])
+	of(.Css_Container_Rule, {}, MEDIA_RULE_ROWS[:1])
+	of(.Css_Keyframes_Rule, KEYFRAMES_RULE_METHODS[:], KEYFRAMES_RULE_ROWS[:])
+	of(.Css_Keyframe_Rule, {}, KEYFRAME_RULE_ROWS[:])
+	of(.Css_Font_Rule, {}, STYLE_RULE_ROWS[:1])
 	of(.Custom_Elements, CUSTOM_METHODS[:], {})
 	of(.Named_Node_Map, ATTRS_METHODS[:], ATTRS_ROWS[:])
 	of(.Dom_Exception, {}, ERROR_ROWS[:])
@@ -351,6 +369,7 @@ classes_fill :: proc "contextless" () {
 	}
 	maker(.Mutation_Observer, observer_construct, 1)
 	maker(.Headers, headers_construct)
+	maker(.Css_Sheet, sheet_construct)
 	maker(.Message_Channel, channel_construct)
 	maker(.Dom_Rect, rect_construct)
 	maker(.Sight_Observer, intersection_construct, 1)
@@ -374,6 +393,7 @@ classes_fill :: proc "contextless" () {
 	classes[.Abort_Signal].statics = SIGNAL_STATICS[:]
 	classes[.Response].statics = RESPONSE_STATICS[:]
 	classes[.Xhr].constants = XHR_CONSTANTS[:]
+	classes[.Css_Rule].constants = RULE_CONSTANTS[:]
 	classes[.Headers].iterates = "entries"
 	classes[.Form_Data].iterates = "entries"
 	classes[.Dom_Exception].above = .Error
@@ -468,6 +488,7 @@ DOCUMENT_METHODS := [?]js.Method {
 }
 @(private)
 DOCUMENT_ROWS := [?]js.Accessor_Row {
+	{"adoptedStyleSheets", document_get_adopted, document_set_adopted, 0}, {"styleSheets", document_get_sheets, nil, 0},
 	{"URL", document_get, nil, i32(Document_Get.Url)}, {"activeElement", document_get, nil, i32(Document_Get.Active)},
 	{"anchors", node_get_list, nil, i32(List.Anchors)}, {"body", document_get, document_set, i32(Document_Get.Body)},
 	{"characterSet", document_get, nil, i32(Document_Get.Charset)}, {"charset", document_get, nil, i32(Document_Get.Charset)},
@@ -528,6 +549,46 @@ HTML_ROWS := [?]js.Accessor_Row {
 }
 @(private)
 SVG_ROWS := [?]js.Accessor_Row{{"dataset", element_get_dataset, nil, 0}, {"style", element_get_style, element_set_style, 0}, {"tabIndex", element_get, element_set, 4}}
+@(private)
+LINKED_ROWS := [?]js.Accessor_Row{{"sheet", element_get_sheet, nil, 0}, {"relList", element_get_tokens, element_set_tokens, 1}}
+@(private)
+SHEET_ROWS := [?]js.Accessor_Row {
+	{"disabled", sheet_get, sheet_set_disabled, i32(Sheet_Get.Disabled)}, {"href", sheet_get, nil, i32(Sheet_Get.Href)},
+	{"media", sheet_get, nil, i32(Sheet_Get.Media)}, {"ownerNode", sheet_get, nil, i32(Sheet_Get.Owner)},
+	{"parentStyleSheet", sheet_get, nil, i32(Sheet_Get.Parent)}, {"title", sheet_get, nil, i32(Sheet_Get.Title)}, {"type", sheet_get, nil, i32(Sheet_Get.Type)},
+}
+@(private)
+CSS_SHEET_ROWS := [?]js.Accessor_Row {
+	{"cssRules", sheet_get, nil, i32(Sheet_Get.Rules)}, {"ownerRule", sheet_get, nil, i32(Sheet_Get.Parent)}, {"rules", sheet_get, nil, i32(Sheet_Get.Rules)},
+}
+@(private)
+CSS_SHEET_METHODS := [?]js.Method {
+	{"deleteRule", rules_delete, 1}, {"insertRule", rules_insert, 1}, {"replace", sheet_replace, 1}, {"replaceSync", sheet_replace_now, 1},
+}
+@(private)
+RULE_ROWS := [?]js.Accessor_Row {
+	{"cssText", rule_get, nil, i32(Rule_Get.Text)}, {"parentRule", rule_get, nil, i32(Rule_Get.Parent)},
+	{"parentStyleSheet", rule_get, nil, i32(Rule_Get.Sheet)}, {"type", rule_get, nil, i32(Rule_Get.Type)},
+}
+@(private)
+STYLE_RULE_ROWS := [?]js.Accessor_Row{{"style", rule_get, rule_set, i32(Rule_Get.Style)}, {"selectorText", rule_get, rule_set, i32(Rule_Get.Selector)}}
+@(private)
+KEYFRAME_RULE_ROWS := [?]js.Accessor_Row{{"style", rule_get, rule_set, i32(Rule_Get.Style)}, {"keyText", rule_get, rule_set, i32(Rule_Get.Selector)}}
+@(private)
+GROUP_RULE_METHODS := [?]js.Method{{"deleteRule", rules_delete, 1}, {"insertRule", rules_insert, 1}}
+@(private)
+GROUP_RULE_ROWS := [?]js.Accessor_Row{{"cssRules", rule_get, nil, i32(Rule_Get.Rules)}}
+@(private)
+MEDIA_RULE_ROWS := [?]js.Accessor_Row{{"conditionText", rule_get, nil, i32(Rule_Get.Condition)}, {"media", rule_get, nil, i32(Rule_Get.Media)}}
+@(private)
+KEYFRAMES_RULE_METHODS := [?]js.Method{{"appendRule", rules_insert, 1}}
+@(private)
+KEYFRAMES_RULE_ROWS := [?]js.Accessor_Row{{"cssRules", rule_get, nil, i32(Rule_Get.Rules)}, {"name", rule_get, nil, i32(Rule_Get.Name)}}
+@(private)
+RULE_CONSTANTS := [?]js.Constant {
+	{"STYLE_RULE", 1}, {"CHARSET_RULE", 2}, {"IMPORT_RULE", 3}, {"MEDIA_RULE", 4}, {"FONT_FACE_RULE", 5}, {"PAGE_RULE", 6}, {"KEYFRAMES_RULE", 7},
+	{"KEYFRAME_RULE", 8}, {"MARGIN_RULE", 9}, {"NAMESPACE_RULE", 10}, {"SUPPORTS_RULE", 12},
+}
 @(private)
 LINK_ROWS := [?]js.Accessor_Row {
 	{"relList", element_get_tokens, element_set_tokens, 1}, {"protocol", link_get, nil, 1}, {"host", link_get, nil, 2}, {"hostname", link_get, nil, 3},

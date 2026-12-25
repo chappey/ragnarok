@@ -491,7 +491,9 @@ sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0, layer :=
 	sheet_read(c, text, u32(number), said)
 	c.repeats = false
 	c.layer = 0
-	if c.sheet_count < SHEETS_MOST {
+	if last := &c.sheet_ends[c.sheet_count - 1]; int(last.number) == number { // as when each rule comes on its own
+		last.end = u32(c.used)
+	} else if c.sheet_count < SHEETS_MOST {
 		c.sheet_ends[c.sheet_count] = {u32(c.used), u32(number)}
 		c.sheet_count += 1
 	}

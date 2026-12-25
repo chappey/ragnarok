@@ -78,6 +78,9 @@ attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := t
 		page.attr_changed(d.view, id, name, before)
 		spend(d, d.view.c.work - work)
 		d.sheets_due |= tag == .Link || tag == .Style && name == "media"
+		if tag == .Link && (name == "href" || name == "rel") {
+			sheet_forget(d, id)
+		}
 	}
 	if len(name) > 2 && name[:2] == "on" {
 		handler_forget(d, id, name[2:])

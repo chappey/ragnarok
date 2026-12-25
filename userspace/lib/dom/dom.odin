@@ -71,6 +71,8 @@ What :: enum u32 {
 	Headers,
 	Request,
 	Response,
+	Sheet, // of styles
+	Rule, // in one of those
 	Form, // a FormData
 	Blob, // or a File
 	Xhr, // an XMLHttpRequest
@@ -124,6 +126,8 @@ Hooks :: struct {
 	// Whether the page may have this script, which is not one with an address. It must not use the VM. `node` is the element
 	// that it stands in, or {}.
 	allows:    proc "contextless" (user_ptr: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool,
+	// The text of the sheet that a <link> has brought
+	sheet:     proc "contextless" (user_ptr: rawptr, link: html.Ref) -> (text: string, state: Sheet_State),
 	// The picture of an <img>, also in the middle of a script. If it `asks`, somebody wants it who will not see it.
 	picture:   proc "contextless" (user_ptr: rawptr, img: html.Ref, asks: bool) -> Picture,
 	// What this site keeps, for good or, if not `lasts`, for as long as its tab is open. nil if it may not. The same one each
@@ -201,6 +205,8 @@ Dom :: struct {
 	def_count: int,
 	customs:   [page.NODES_MOST]Custom,
 	building:  ^Building,
+	sheet_list: Value, // the sheets of elements that scripts have asked for, or UNDEFINED. See sheet.odin
+	adopted:   Value, // `document.adoptedStyleSheets`, or UNDEFINED
 	reactions: Value, // a list with REACTION_VALUES for each, or UNDEFINED
 	awaited_names: Value, // names and promises of whenDefined, or UNDEFINED
 	sights:    ^js.Array, // observers of places and sizes that look at something, or nil. See sight.odin
@@ -254,6 +260,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.view, d.hooks, d.address = p, hooks, address
 	d.version, d.sheets_due, d.is_loading, d.state = 1, false, true, .Loading
 	d.names, d.event, d.script, d.runner = nil, js.UNDEFINED, js.NULL, js.UNDEFINED
+	d.sheet_list, d.adopted = js.UNDEFINED, js.UNDEFINED
 	d.work, d.work_data, d.telling, d.held, d.ended = nil, nil, false, nil, .None
 	d.fresh_count, d.listener_count, d.listener_free, d.listener_serial = 0, 1, 0, 0
 	d.timer_serial, d.timer_depth = 0, 0
@@ -577,6 +584,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	js.vm_mark(vm, d.observers_due)
 	modules_mark(d)
 	customs_mark(d)
+	sheets_mark(d)
 	js.vm_mark(vm, d.observers_run)
 	for w in d.watches {
 		if w.observer != nil && html.find(doc(d), w.node) != 0 {
@@ -762,6 +770,7 @@ Error :: enum u8 {
 	Quota_Exceeded,
 	Network,
 	Timeout,
+	Not_Allowed,
 }
 
 @(private, rodata)
@@ -781,6 +790,7 @@ ERROR_NAMES := [Error]string {
 	.Quota_Exceeded = "QuotaExceededError",
 	.Network = "NetworkError",
 	.Timeout = "TimeoutError",
+	.Not_Allowed = "NotAllowedError",
 }
 
 @(private)

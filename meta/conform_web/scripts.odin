@@ -225,12 +225,13 @@ places_now :: proc() {
 		g_dom.sheets_due = false
 		page.style_begin(p, WIDTH, HEIGHT)
 		for id := html.ROOT; id != 0; id = html.following(&p.d, id) {
-			if n := &p.d.nodes[id]; n.tag == .Style && n.kind == .Element {
+			if n := &p.d.nodes[id]; n.tag == .Style && n.kind == .Element && !dom.sheet_give(g_dom, id) {
 				for text := n.first; text != 0; text = p.d.nodes[text].next {
 					css.sheet_add(&p.c, html.text_of(&p.d, p.d.nodes[text].text))
 				}
 			}
 		}
+		dom.adopted_give(g_dom)
 		page.restyle(p, 0)
 	} else if !page.is_laid(p) {
 		page.restyle(p, 0)

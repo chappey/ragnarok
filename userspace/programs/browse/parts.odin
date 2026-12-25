@@ -115,7 +115,9 @@ sheets_give :: proc "contextless" () {
 				continue
 			}
 			known := c.import_count
-			if s.hash == 0 {
+			if s.parent == 0 && scripts_sheet_give(node, i + 1) {
+				// a script has changed it
+			} else if s.hash == 0 {
 				for text := d.nodes[node].first; text != 0; text = d.nodes[text].next {
 					css.sheet_add(c, html.text_of(d, d.nodes[text].text), i + 1)
 				}
@@ -128,6 +130,7 @@ sheets_give :: proc "contextless" () {
 				}
 			}
 		}
+		scripts_sheets_give()
 		fonts_find()
 		return
 	}

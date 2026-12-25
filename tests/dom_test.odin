@@ -119,13 +119,16 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 			return !strings.has_suffix(c.address, "/refused")
 		},
 		look     = proc "contextless" (user_ptr: rawptr) -> bool {
-			if !the_page.c.is_made {
+			if !the_page.c.is_made || the_dom.sheets_due {
+				the_dom.sheets_due = false
 				page.style_begin(the_page, 800, 600)
 				for id := html.ROOT; id != 0; id = html.following(&the_page.d, id) {
-					if the_page.d.nodes[id].tag == .Style {
+					if the_page.d.nodes[id].tag == .Style && !dom.sheet_give(the_dom, id) {
 						css.sheet_add(&the_page.c, html.text_of(&the_page.d, the_page.d.nodes[the_page.d.nodes[id].first].text))
 					}
 				}
+				dom.adopted_give(the_dom)
+				page.restyle(the_page, 0)
 			}
 			if !page.is_laid(the_page) {
 				page.restyle(the_page, 0)
@@ -1598,4 +1601,39 @@ dom_has_custom_elements :: proc(t: ^testing.T) {
 		document.body.innerHTML = '<x-eat></x-eat><x-a id=lost></x-a>'; for (var i = 0; i < 2000; i++) document.createElement('x-a'); console.log(log.slice(0, 6).join())`),
 		"eat,eat,eat,eat,new lost 0,new - 0;") // it has its class, but was never told to be in the page
 	free_all(context.temp_allocator)
+}
+
+@(test)
+dom_has_sheets :: proc(t: ^testing.T) {
+	all(t, {
+		{`var s = document.querySelector('style'), h = s.sheet, a = document.getElementById('a'), g = getComputedStyle(a), c = () => console.log(g.color, g.width);
+			console.log(h instanceof CSSStyleSheet, h === s.sheet, h.ownerNode === s, h.cssRules.length, document.styleSheets.length, document.styleSheets[0] === h); c()`,
+			"true true true 3 1 true;rgb(255, 0, 0) 10px;"},
+		// The list follows, and what is put in counts
+		{`var r = h.cssRules; console.log(h.insertRule('#a { color: rgb(0, 0, 255) }', r.length), r.length, r[3].selectorText, r[3].style.color, r[3].type); c()`, "3 4 #a rgb(0, 0, 255) 1;rgb(0, 0, 255) 10px;"},
+		{`h.deleteRule(3); console.log(r.length); c()`, "3;rgb(255, 0, 0) 10px;"},
+		{`r[0].style.width = '20px'; console.log(r[0].cssText, r[0].style.parentRule === r[0]); c()`, "#a { color: red; width: 20px; } true;rgb(255, 0, 0) 20px;"},
+		{`console.log(r[1].constructor.name, r[1].conditionText, r[1].cssRules.length, r[1].cssRules[0].parentRule === r[1]); r[1].insertRule('#a{width:30px}', 0); c(); r[1].deleteRule(0); r[1].cssRules[0].style.width = '40px'; c()`,
+			"CSSMediaRule (min-width: 1px) 1 true;rgb(255, 0, 0) 30px;rgb(255, 0, 0) 20px;"},
+		{`console.log(r[2].name, r[2].cssRules.length, r[2].cssRules[0].keyText)`, "k 2 from;"},
+		{`r[0].selectorText = 'b['; r[0].selectorText = '#b'; console.log(r[0].selectorText); c()`, "#b;rgb(0, 0, 0) 800px;"},
+		{`h.disabled = true; c(); h.disabled = false; c()`, "rgb(0, 0, 0) 800px;rgb(0, 0, 0) 800px;"},
+		{`for (var bad of ['b[ {}', 'a{} b{}', '', 'color: red', '/* a', 'a { b: "'])
+			try { h.insertRule(bad); console.log('took', bad) } catch (e) { console.log(e.name) }
+			try { h.insertRule('a{}', 9) } catch (e) { console.log(e.name) } try { h.deleteRule(9) } catch (e) { console.log(e.name) }
+			try { h.replaceSync('') } catch (e) { console.log(e.name) }`,
+			"SyntaxError;SyntaxError;SyntaxError;SyntaxError;SyntaxError;SyntaxError;IndexSizeError;IndexSizeError;NotAllowedError;"},
+		// Another text is another sheet
+		{`s.textContent = '#a { color: green'; console.log(s.sheet === h, h.ownerNode, s.sheet.cssRules[0].cssText); c()`, "false null #a { color: green};rgb(0, 128, 0) 800px;"},
+		// Those that a script makes
+		{`var n = new CSSStyleSheet(); n.replaceSync('/* first */ #a { color: rgb(1, 2, 3) } #a::before { content: "}ü" }'); console.log(n.cssRules.length, n.cssRules[1].cssText); c();
+			document.adoptedStyleSheets = [n]; c(); document.adoptedStyleSheets.push(new CSSStyleSheet); console.log(document.adoptedStyleSheets.length); n.insertRule('#a { width: 5px }', 2); c()`,
+			"2 #a::before { content: \"}ü\" };rgb(0, 128, 0) 800px;rgb(1, 2, 3) 800px;2;rgb(1, 2, 3) 5px;"},
+		{`document.adoptedStyleSheets = []; c(); for (var bad of [[1], [s.sheet]]) try { document.adoptedStyleSheets = bad } catch (e) { console.log(e.name) }`, "rgb(0, 128, 0) 800px;TypeError;NotAllowedError;"},
+		{`s.remove(); console.log(s.sheet, document.styleSheets.length); document.head.append(s); console.log(s.sheet.cssRules.length)`, "null 0;1;"},
+		// As libraries do that make styles in scripts
+		{`s.textContent = ''; for (var i = 0; i < 2000; i++) s.sheet.insertRule('.c' + i + ' { width: ' + i + 'px }', s.sheet.cssRules.length); a.className = 'c1234'; console.log(s.sheet.cssRules.length); c()`,
+			"2000;rgb(0, 0, 0) 1234px;"},
+		{`document.adoptedStyleSheets = [n]; document.adoptedStyleSheets.push(1, null); document.adoptedStyleSheets.length = 9; s.sheet.cssRules.length = 0; s.sheet.insertRule('b{}', 5); s.sheet.deleteRule(1900); c()`, "rgb(1, 2, 3) 5px;"},
+	}, `<!DOCTYPE html><head><style>#a { color: red; width: 10px } @media (min-width: 1px) { b {} } @keyframes k { from { top: 0 } to { top: 1px } }</style></head><body style="margin:0"><div id=a>x</div>`)
 }

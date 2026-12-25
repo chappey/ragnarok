@@ -183,6 +183,7 @@ scripts_start :: proc "contextless" () {
 		places = proc "contextless" (_: rawptr) -> int {return tab().count},
 		fetch = proc "contextless" (_: rawptr, script: html.Ref) {run_add(script, .Soon, by_parser = false)},
 		module = module_ask,
+		sheet = sheet_read,
 		picture = proc "contextless" (_: rawptr, img: html.Ref, asks: bool) -> dom.Picture {return picture_state(img, asks)},
 		allows = proc "contextless" (_: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool {
 			return policy_allows({kind = kind, text = text}, node)
@@ -377,6 +378,39 @@ scripts_step :: proc "contextless" (now: u64) -> (did: bool) {
 				fragment_go()
 			}
 		}
+	}
+	return
+}
+
+// Gives a sheet of the page that scripts have changed, and at the end those that they have made. False if it is as it came.
+scripts_sheet_give :: proc "contextless" (node: html.Id, number: int) -> bool {
+	return g_scripts.dom != nil && dom.sheet_give(g_scripts.dom, node, number)
+}
+
+scripts_sheets_give :: proc "contextless" () {
+	if g_scripts.dom != nil {
+		dom.adopted_give(g_scripts.dom)
+	}
+}
+
+// The text of a sheet for scripts. Another site has to allow that, as for a script whose errors are told.
+@(private = "file")
+sheet_read :: proc "contextless" (_: rawptr, link: html.Ref) -> (text: string, state: dom.Sheet_State) {
+	for &s in g_sheets[:g_sheet_count] {
+		if s.node != link || s.parent != 0 {
+			continue
+		}
+		said, _, ok := sheet_text(&s)
+		r := resource_of(s.key)
+		if !ok || r == nil {
+			return
+		}
+		page, _ := url.parse(page_address())
+		from, _ := url.parse(address_text(&r.url))
+		if r.mode == .Plain && (r.strayed || !url.same_origin(page, from)) {
+			return "", .Foreign
+		}
+		return said, .There
 	}
 	return
 }
