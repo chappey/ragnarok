@@ -36,6 +36,7 @@ Link :: struct {
 	// Files: what the client is confined to
 	volume:         int,
 	single:         bool, // one file, or something that is treated as one
+	room:           bool, // it can ask how much room the volume has, though it only has a part of that
 	root_count:     int,
 	root:           [ipc.PATH_BYTES_MOST]u8,
 }
@@ -149,6 +150,7 @@ link_tell :: proc "contextless" (link: ^Link, server: bool, restored := false) -
 	if link.service == .Image && server {
 		m.code = g_programs[link.client].run
 	}
+	m.room = b32(link.room || (link.service == .Files && !link.single && link.root_count == 0))
 	m.text_count = u32(copy(m.text[:], link.root[:link.root_count]))
 	if link.service == .Window && server {
 		m.text_count = u32(copy(m.text[:], ipc.name_text(&g_programs[link.client].name)))

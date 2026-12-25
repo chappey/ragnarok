@@ -301,7 +301,10 @@ sectors_write :: proc "contextless" (first: u64, count: u32, from: int) -> bool 
 // While something changes, whatever fails can leave the change half done.
 disk_move :: proc "contextless" (op: ipc.Block_Op, first: u64, count: u32, at: int) -> bool {
 	good := g_move(op, first, count, at)
-	g_taken.stays_dirty ||= !good
+	if !good {
+		g_taken.stays_dirty = true
+		g_free.is_known = false // what is in memory of the bitmap may never get to the disk
+	}
 	return good
 }
 
@@ -397,6 +400,7 @@ cluster_take :: proc "contextless" () -> (cluster: u32, error: ipc.Fs_Error) {
 		if free {
 			byte^ |= 1 << bit
 			n.dirty = true
+			g_free.clusters -= 1 if g_free.clusters > 0 else 0
 			return cluster, .None
 		}
 		tried += step
@@ -412,8 +416,9 @@ clusters_free :: proc "contextless" (file: File, kept: u64 = 0) -> bool {
 		if cluster == 0 {
 			return false
 		}
-		byte := bitmap_byte(cluster) or_return
-		byte^ &~= 1 << ((cluster - 2) % 8)
+		byte, bit := bitmap_byte(cluster) or_return, u8(1) << ((cluster - 2) % 8)
+		g_free.clusters += 1 if byte^ & bit != 0 else 0
+		byte^ &~= bit
 		g_taken.dirty = true
 	}
 	return true

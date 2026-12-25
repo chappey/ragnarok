@@ -386,20 +386,20 @@ browser_connect :: proc "contextless" (number: int) -> bool {
 }
 
 // Pictures of the screen, the sound of all, the file with the settings, and its folder once more, as it can write two
-// files at once. Security 3.18
+// files at once, by which it can also ask how long there is room. Security 3.18
 recorder_connect :: proc "contextless" (number: int, folder: string) -> bool {
 	return first_link(number, ipc.SETTINGS_FILE, writable = true) &&
-	       keeping_connect(number, folder) &&
+	       keeping_connect(number, folder, room = true) &&
 	       link_new(number, g_wm, .Capture, ipc.CAPTURE_BYTES) != nil &&
 	       (g_audio < 0 || link_new(number, g_audio, .Tap, size_of(ipc.Audio_Tap)) != nil)
 }
 
 // The folder where an app keeps its files, on the first volume that can be written. It is made if it is not there.
-keeping_connect :: proc "contextless" (number: int, folder: string) -> bool {
+keeping_connect :: proc "contextless" (number: int, folder: string, room := false) -> bool {
 	for v, i in g_volumes {
 		if v.state == .Ready && v.writable {
 			volume_call(i, .Make_Directory, folder)
-			return files_link(number, i, folder, single = false, writable = true) != nil
+			return link_new(number, v.program, .Files, size_of(ipc.Fs_Channel), {volume = i, writable = true, room = room}, folder) != nil
 		}
 	}
 	return false

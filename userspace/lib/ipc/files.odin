@@ -31,6 +31,7 @@ Fs_Op :: enum u32 {
 	Write_At, // the first `count` bytes of `data` into the file at `path` itself, from `offset` on, which is its end at most
 	Truncate, // cuts the file at `path` to `offset` bytes, or fewer if it has fewer
 	Reopen, // the file or folder at `path`, if it still is what `opened` says, see fs_call
+	Room, // how many bytes the volume has, in `size`, how many are free, in `offset`, and how many it gives at a time, in `count`
 }
 
 Fs_Error :: enum u32 {
@@ -214,6 +215,20 @@ fs_write_at :: proc "contextless" (f: ^Files, path: string, offset: u64, bytes: 
 	return .None
 }
 
+// How much there is on a volume, for whoever has all of it.
+Fs_Room :: struct {
+	total, free: u64, // bytes
+	unit:        u64, // whatever takes room takes a multiple of that
+}
+
+// Nobody else learns that, and neither does anybody of a volume that is never written: that is Refused. It changes
+// nothing about what is open. Services 3.10
+fs_room :: proc "contextless" (f: ^Files) -> (room: Fs_Room, error: Fs_Error) {
+	fs_call(f, .Room) or_return
+	c := f.channel
+	return {c.size, min(c.offset, c.size), max(u64(c.count), 1)}, .None
+}
+
 fs_truncate :: proc "contextless" (f: ^Files, path: string, size: u64) -> Fs_Error {
 	if f.channel == nil {
 		return .Broken
@@ -310,6 +325,7 @@ CLIENTS_MOST :: 32 // our choice
 Fs_Client :: struct {
 	using files: Files,
 	single:      bool,
+	room:        bool, // it may ask how much there is
 	root_count:  int,
 	root:        [PATH_BYTES_MOST]u8, // what the client is confined to
 	making:      [PATH_BYTES_MOST]u8, // the path of its last Create, which a Keep does not say again
@@ -361,7 +377,7 @@ fs_client_add :: proc "contextless" (m: ^Message) {
 		if files.channel == nil {
 			break
 		}
-		client = {files = files, single = bool(m.single)}
+		client = {files = files, single = bool(m.single), room = bool(m.room)}
 		client.root_count = copy(client.root[:], m.text[:min(m.text_count, PATH_BYTES_MOST)])
 		// A request to the one before us: what it knew of this client is gone.
 		if m.restored {
@@ -401,6 +417,10 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 	op := intrinsics.volatile_load(&c.op)
 	#partial switch op {
 	case .None, .Open, .Reopen, .Next, .Read:
+	case .Room:
+		if !client.room {
+			return .Refused
+		}
 	case:
 		if !client.writable || op > max(Fs_Op) {
 			return .Refused

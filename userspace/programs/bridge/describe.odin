@@ -77,7 +77,7 @@ describe :: proc "contextless" (_: []json.Value) -> bool {
 
 	json.name(w, "volumes")
 	json.array_begin(w)
-	for f in g_files {
+	for &f in g_files {
 		if f.channel == nil || f.volume >= ipc.PARTITIONS_MOST {
 			continue
 		}
@@ -91,6 +91,9 @@ describe :: proc "contextless" (_: []json.Value) -> bool {
 		text_put("path", fmt.bprintf(path[:], "%i:/", f.volume))
 		text_put("name", string(p.name[:count]))
 		number_put("bytes", p.blocks * u64(p.block_size))
+		if room, error := ipc.fs_room(&f); error == .None {
+			number_put("free", room.free)
+		}
 		bool_put("writable", f.writable)
 		json.object_end(w)
 	}

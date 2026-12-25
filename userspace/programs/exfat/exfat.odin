@@ -130,6 +130,7 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 	case .Move:           return move(path, name)
 	case .Write_At:       return write_at(path, c.offset, c.data.bytes[:min(c.count, ipc.FILE_BYTES)])
 	case .Truncate:       return truncate(path, c.offset)
+	case .Room:           return room(c)
 	}
 	return .None
 }

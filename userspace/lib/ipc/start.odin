@@ -109,6 +109,7 @@ Message :: struct {
 	},
 	writable:   b32, // Files. Audio, to the service: the client can set the volume of all. Net, to the service: it can do more than ask for Status
 	single:     b32, // Files, to the service: `text` is one file and not a folder
+	room:       b32, // Files, to the service: the client may know how much room the volume has
 	restored:   b32, // to a service: the connection is older than this run of it
 	overlay:    b32, // Window, to the window manager
 	corner:     b32, // Window: it is in the corner of the screen, and never gets the keys

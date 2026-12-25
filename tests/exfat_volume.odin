@@ -100,7 +100,7 @@ ex_restart :: proc(t: ^testing.T) {
 	mem.zero_item(exfat.s)
 	exfat.s.block_size, exfat.s.blocks = EX_SECTOR, EX_SECTORS
 	exfat.g_move, ipc.g_start = ex_move, &g_ex.start
-	exfat.g_volume, exfat.g_taken, exfat.g_new, exfat.g_looking = {}, {}, {}, -1
+	exfat.g_volume, exfat.g_taken, exfat.g_new, exfat.g_free, exfat.g_looking = {}, {}, {}, {}, -1
 	mem.zero_item(&exfat.g_drafts)
 	mem.zero_item(&exfat.g_dirs)
 	testing.expect_value(t, exfat.volume_open(), ipc.Fs_Error.None)
@@ -537,4 +537,71 @@ exfat_keeps_no_file_with_a_hole :: proc(t: ^testing.T) {
 			break
 		}
 	}
+}
+
+ex_free :: proc(disk: []u8) -> (count: u64) {
+	bitmap := ex_cluster(disk, EX_BITMAP)
+	for i in 0 ..< EX_CLUSTERS {
+		count += 1 if bitmap[i / 8] >> uint(i % 8) & 1 == 0 else 0
+	}
+	return
+}
+
+// The room that it tells is that of the disk after all that can happen, also when the disk fails in the middle.
+@(test)
+exfat_knows_its_room :: proc(t: ^testing.T) {
+	c := new(ipc.Fs_Channel)
+	defer free(c)
+	ex_furnish(t, c)
+	defer ex_delete()
+	start := slice.clone(g_ex.bytes)
+	defer delete(start)
+	expect :: proc(t: ^testing.T, c: ^ipc.Fs_Channel, what: string, from: int, loc := #caller_location) {
+		testing.expect_value(t, ex_call(0, c, .Room), ipc.Fs_Error.None, loc = loc)
+		testing.expect_value(t, c.size, EX_CLUSTERS * EX_CLUSTER, loc = loc)
+		testing.expect_value(t, c.count, EX_CLUSTER, loc = loc)
+		testing.expectf(t, c.offset == ex_free(g_ex.bytes) * EX_CLUSTER, "%s, %d: says %d free, and it is %d", what, from, c.offset / EX_CLUSTER, ex_free(g_ex.bytes), loc = loc)
+	}
+	for change in ex_changes {
+		for from := 0; ; from += 1 { // the last time nothing fails
+			copy(g_ex.bytes, start)
+			ex_restart(t)
+			expect(t, c, change.name, -1)
+			g_ex.moves, g_ex.bad_from, g_ex.bad_to = 0, from, from + 1
+			change.run(c)
+			failed := g_ex.moves > from
+			g_ex.bad_to = 0
+			expect(t, c, change.name, from)
+			if !failed {
+				break
+			}
+		}
+	}
+}
+
+// Wherever the search for room begins, it finds the only cluster that is free. Then the volume is full, and says so.
+@(test)
+exfat_finds_the_last_cluster :: proc(t: ^testing.T) {
+	c := new(ipc.Fs_Channel)
+	defer free(c)
+	ex_make(t)
+	defer ex_delete()
+	bitmap := ex_cluster(g_ex.bytes, EX_BITMAP)
+	for free in ([]u32{EX_ROOT + 1, EX_ROOT + 2, 9, 10, 500, EX_CLUSTERS - 8, EX_CLUSTERS, EX_CLUSTERS + 1}) {
+		for from in u32(2) ..< EX_CLUSTERS + 2 {
+			slice.fill(bitmap[:(EX_CLUSTERS + 7) / 8], 0xFF)
+			bitmap[(free - 2) / 8] &~= 1 << ((free - 2) % 8)
+			ex_restart(t)
+			testing.expect(t, exfat.change_begin())
+			exfat.g_taken.next = from
+			cluster, error := exfat.cluster_take()
+			testing.expectf(t, error == .None && cluster == free, "from %d: %v, %d in place of %d", from, error, cluster, free)
+			_, error = exfat.cluster_take()
+			testing.expect_value(t, error, ipc.Fs_Error.Full)
+			exfat.change_end(.None)
+		}
+	}
+	testing.expect_value(t, ex_call(0, c, .Room), ipc.Fs_Error.None)
+	testing.expect_value(t, c.offset, 0)
+	testing.expect_value(t, ex_call(0, c, .Make_Directory, "a"), ipc.Fs_Error.Full)
 }
