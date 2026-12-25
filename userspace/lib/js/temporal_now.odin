@@ -45,6 +45,7 @@ read :: proc "contextless" (vm: ^VM, args: []Value) -> (t: Iso_Date_Time, ok: bo
 	zone := zone_wanted(vm, arg(args, 0)) or_return
 	return zone_date_time(zone, ns_now(vm)), true
 }
+
 // https://tc39.es/proposal-temporal/#sec-temporal.now.instant
 @(private="file")
 instant :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
