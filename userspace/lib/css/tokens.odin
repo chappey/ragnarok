@@ -181,7 +181,13 @@ name_take :: proc "contextless" (r: ^Reader) -> Span {
 		c := r.c.bytes[r.at]
 		if c == '\\' && peek(r, 1) != '\n' {
 			escaped = true
-			r.at = min(r.at + 2, r.end)
+			digits := r.at + 1
+			for r.at += 1; r.at < r.end && r.at < digits + 6 && hex_digit(r.c.bytes[r.at]) >= 0; r.at += 1 {}
+			if r.at == digits {
+				r.at = min(r.at + 1, r.end)
+			} else {
+				r.at += space_wide(r.c, r.at, r.end)
+			}
 		} else if is_name(c) {
 			r.at += 1
 		} else {
@@ -277,9 +283,7 @@ unescaped :: proc "contextless" (c: ^Sheets, from, to: int) -> Span {
 			at += 1
 			continue
 		}
-		if at < to && html.is_space(c.bytes[at]) {
-			at += 1
-		}
+		at += space_wide(c, at, to)
 		if value == 0 || value > 0x10FFFF || (value >= 0xD800 && value < 0xE000) {
 			value = 0xFFFD
 		}
@@ -287,6 +291,15 @@ unescaped :: proc "contextless" (c: ^Sheets, from, to: int) -> Span {
 		keep(c, string(bytes[:rune_write(bytes[:], value)]))
 	}
 	return span(start, c.used)
+}
+
+// Of the one space that ends the digits of an escape, which can be a line end of two characters
+@(private)
+space_wide :: proc "contextless" (c: ^Sheets, at, end: int) -> int {
+	if at >= end || !html.is_space(c.bytes[at]) {
+		return 0
+	}
+	return 2 if c.bytes[at] == '\r' && at + 1 < end && c.bytes[at + 1] == '\n' else 1
 }
 
 @(private)
