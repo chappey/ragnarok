@@ -1,7 +1,7 @@
 # What does not pass of web-platform-tests, written by `odin run meta -- conform web --update`
 commit 2d7e1d078dab95c452c049b9b2277480fc099c6c
-pass 6952
-fail 3175
+pass 7006
+fail 3121
 blank 28
 crash 0
 hang 0
@@ -275,8 +275,6 @@ blank root-box-003.xht
 fail root-canvas-001.xht
 
 css/CSS2/box/
-fail ltr-ib.xht
-fail ltr-span-only-ib.xht
 fail negative-margin-inline-003.html
 fail negative-margin-inline-004.html
 fail negative-margin-inline-005.html
@@ -373,7 +371,6 @@ fail float-replaced-height-007.xht
 fail float-replaced-width-007.xht
 fail float-replaced-width-008.xht
 fail float-replaced-width-009.xht
-fail floats-149.xht
 fail floats-153.xht
 fail floats-bfc-003.html
 fail margin-collapse-033.xht
@@ -503,17 +500,11 @@ fail quotes-applies-to-015.xht
 
 css/CSS2/linebox/
 fail baseline-block-with-overflow-001.html
-fail inline-box-001.xht
 fail inline-box-002.xht
-fail inline-formatting-context-002.xht
-fail inline-formatting-context-003.xht
-fail inline-formatting-context-006.xht
-fail inline-formatting-context-007.xht
 fail inline-formatting-context-023.xht
 fail line-height-080.xht
 fail line-height-083.xht
 fail line-height-084.xht
-fail split-inline-borders.html
 fail vertical-align-091.xht
 fail vertical-align-092.xht
 fail vertical-align-121.xht
@@ -584,7 +575,6 @@ fail margin-right-092.xht
 fail margin-right-100.xht
 fail margin-right-101.xht
 fail margin-right-102.xht
-fail margin-right-114.html
 fail margin-right-applies-to-015.xht
 fail margin-shorthand-001.xht
 fail margin-shorthand-002.xht
@@ -616,48 +606,13 @@ fail padding-top-084.xht
 css/CSS2/normal-flow/
 fail block-formatting-contexts-003.xht
 fail block-in-inline-align-last-001.html
-fail block-in-inline-append-002-nosplit-ref.xht
-fail block-in-inline-append-002-ref.xht
+fail block-in-inline-empty-002.xht
 fail block-in-inline-empty-004.xht
 fail block-in-inline-first-line-002.html
 fail block-in-inline-float-between-001.xht
-fail block-in-inline-insert-001-nosplit-ref.xht
-fail block-in-inline-insert-001-ref.xht
-fail block-in-inline-insert-002-nosplit-ref.xht
-fail block-in-inline-insert-002-ref.xht
-fail block-in-inline-insert-003-nosplit-ref.xht
-fail block-in-inline-insert-003-ref.xht
-fail block-in-inline-insert-004-nosplit-ref.xht
-fail block-in-inline-insert-004-ref.xht
-fail block-in-inline-insert-007-nosplit-ref.xht
-fail block-in-inline-insert-007-ref.xht
-fail block-in-inline-insert-008-nosplit-ref.xht
-fail block-in-inline-insert-008-ref.xht
-fail block-in-inline-insert-009-nosplit-ref.xht
-fail block-in-inline-insert-009-ref.xht
-fail block-in-inline-insert-010-nosplit-ref.xht
-fail block-in-inline-insert-010-ref.xht
-fail block-in-inline-insert-011-nosplit-ref.xht
-fail block-in-inline-insert-011-ref.xht
-fail block-in-inline-insert-013-nosplit-ref.xht
-fail block-in-inline-insert-013-ref.xht
-fail block-in-inline-insert-014-nosplit-ref.xht
-fail block-in-inline-insert-014-ref.xht
-fail block-in-inline-insert-015-nosplit-ref.xht
-fail block-in-inline-insert-015-ref.xht
 fail block-in-inline-margins-002a.xht
 fail block-in-inline-margins-002b.xht
 fail block-in-inline-nested-002.xht
-fail block-in-inline-remove-001-nosplit-ref.xht
-fail block-in-inline-remove-001-ref.xht
-fail block-in-inline-remove-003-nosplit-ref.xht
-fail block-in-inline-remove-003-ref.xht
-fail block-in-inline-remove-004-nosplit-ref.xht
-fail block-in-inline-remove-004-ref.xht
-fail block-in-inline-remove-005-nosplit-ref.xht
-fail block-in-inline-remove-005-ref.xht
-fail block-in-inline-remove-006-nosplit-ref.xht
-fail block-in-inline-remove-006-ref.xht
 fail block-replaced-height-004.xht
 fail block-replaced-height-005.xht
 fail block-replaced-height-006.xht
@@ -1501,16 +1456,11 @@ fail white-space-mixed-001.xht
 fail white-space-mixed-003.xht
 fail white-space-normal-003.xht
 fail white-space-normal-004.xht
-fail white-space-normal-007.xht
-fail white-space-normal-008.xht
 fail white-space-nowrap-005.xht
 fail white-space-nowrap-006.xht
 fail white-space-pre-001.xht
 fail white-space-pre-005.xht
 fail white-space-pre-006.xht
-fail white-space-processing-043.xht
-fail white-space-processing-044.xht
-fail white-space-processing-045.xht
 fail white-space-processing-054.xht
 fail word-spacing-007.xht
 fail word-spacing-008.xht
@@ -1627,16 +1577,12 @@ fail clip-097.xht
 fail overflow-applies-to-001.xht
 
 css/CSS2/visuren/
+fail emptyspan-2.html
 fail emptyspan-4.html
 fail float-inside-inline-between-blocks-1.html
 fail inherit-static-offset-002.xht
 fail left-offset-position-fixed-001.xht
 fail position-absolute-percentage-inherit-001.xht
-fail remove-from-split-inline-1-ref.html
-fail remove-from-split-inline-3-ref.html
-fail remove-from-split-inline-4-ref.html
-fail remove-from-split-inline-5-ref.html
-fail remove-from-split-inline-6-ref.html
 fail split-inner-inline-2.html
 fail table-pseudo-in-part3-1.html
 fail top-114.xht

@@ -18,6 +18,16 @@ inline_edges :: proc "contextless" (s: ^css.Style, around: f32) -> (left, right,
 	return left, right, length(s.length[.Margin_Left], around), length(s.length[.Margin_Right], around)
 }
 
+// Of an Open or a Close: the edge and the margin that it brings
+@(private)
+item_edges :: proc "contextless" (l: ^Layout, item: ^Item, around: f32) -> (edge, margin: f32) {
+	left, right, margin_left, margin_right := inline_edges(&l.c.styles[item.style], around)
+	if item.kind == .Close {
+		return right, margin_right
+	}
+	return 0 if item.again else left, 0 if item.again else margin_left
+}
+
 @(private)
 Wrap :: struct {
 	wraps:  bool, // at spaces
@@ -120,10 +130,9 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 				at = end
 			}
 		case .Open, .Close:
-			left, right, margin_left, margin_right := inline_edges(s, 0)
-			edge := left + margin_left if item.kind == .Open else right + margin_right
-			word += edge
-			line += edge
+			edge, margin := item_edges(l, item, 0)
+			word += edge + margin
+			line += edge + margin
 		case .Atom:
 			widths_find(l, item.box)
 			b := &l.boxes[item.box]
@@ -161,7 +170,8 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 @(private)
 Line :: struct {
 	x:       f32, // the pen, from the left edge of the line
-	spaces:  f32, // of it, at the end
+	spaces:  f32, // of it, at the end, but for what closes behind them
+	gap:     f32, // where those begin
 	left, right: f32, // the free space, from the corner of the Lines
 	y:       f32, // from the same
 	first:   int, // of the frags
@@ -370,18 +380,19 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		room := line.right - line.left
 		switch item.kind {
 		case .Open:
-			left, _, margin_left, _ := inline_edges(s, around)
+			left, margin_left := item_edges(l, item, around)
 			if line.x == 0 && !line.filled {
 				line.spaces = 0
 			}
 			line.x += margin_left
-			open_draw(l, box, number, &line, around, true)
+			open_draw(l, box, number, &line, around, !item.again)
 			line.x += left
-			line.filled |= left > 0
+			line.filled |= left > 0 || margin_left != 0
 			above = number
 		case .Close:
-			_, right, _, margin_right := inline_edges(s, around)
+			right, margin_right := item_edges(l, item, around)
 			line.x += right
+			line.filled |= right > 0 || margin_right != 0
 			if open := &l.items[above]; open.frag != 0 && open.frag >= u32(line.first) {
 				frag := &l.frags[open.frag]
 				frag.w = line.x - frag.x
@@ -414,6 +425,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 						// Back to where it could be broken
 						number, at, above = mark.item, mark.at, mark.above
 						l.frag_count, l.float_count = mark.frags, mark.floats
+						line.gap = mark.x - mark.spaces
 						line.x, line.spaces, line.reach, line.apart_count = mark.x, mark.spaces, mark.reach, mark.aparts
 						if mark.text >= 0 && l.frag_count > line.first {
 							last := &l.frags[l.frag_count - 1]
@@ -487,7 +499,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 				if end > at {
 					blank := l.measure(l.user_ptr, s, item.text[at:end]) + spacing * f32(end - at)
 					if wrap.keeps && line.x + blank <= room || !wrap.keeps {
-						line.spaces = blank
+						line.spaces, line.gap = blank, line.x
 						line.x += blank
 					}
 					if wrap.keeps {
@@ -713,6 +725,14 @@ line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool,
 	}
 	baseline := line.y + line.ascent
 	for &frag in frags {
+		// The spaces at the end are gone: https://www.w3.org/TR/css-text-3/#white-space-phase-2
+		if line.spaces > 0 && frag.kind == .Back && frag.w > 0 && frag.x + frag.w > line.gap {
+			if frag.x > line.gap {
+				frag.x -= line.spaces
+			} else {
+				frag.w -= min(line.spaces, frag.x + frag.w - line.gap)
+			}
+		}
 		frag.x += shift
 		switch frag.apart {
 		case 0: frag.y = baseline - frag.y

@@ -248,10 +248,16 @@ node_leave :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) {
 	if s.after != 0 {
 		generated_add(l, b, s.after, id)
 	}
-	above := l.items[b.above].above
-	if b.lines != 0 {
-		item_add(l, b, {kind = .Close, node = id, style = n.user, above = above})
+	if b.lines == 0 { // behind a block in it: what is on its right side still has to be seen
+		_, right, _, margin_right := inline_edges(s, 0)
+		if right == 0 && margin_right == 0 {
+			b.above = l.items[b.above].above
+			return
+		}
+		lines_open(l, b)
 	}
+	above := l.items[b.above].above
+	item_add(l, b, {kind = .Close, node = id, style = n.user, above = above})
 	b.above = above
 }
 
@@ -318,7 +324,7 @@ reopen :: proc "contextless" (l: ^Layout, b: ^Builder, above: u32) {
 	b.above = 0
 	for i := count - 1; i >= 0; i -= 1 {
 		from := l.items[chain[i]]
-		item_add(l, b, {kind = .Open, node = from.node, style = from.style, above = b.above})
+		item_add(l, b, {kind = .Open, node = from.node, style = from.style, above = b.above, again = true})
 		b.above = b.last
 	}
 }
@@ -354,9 +360,9 @@ item_add :: proc "contextless" (l: ^Layout, b: ^Builder, item: Item) {
 	b.last = number
 	#partial switch item.kind {
 	case .Atom, .Break: l.boxes[b.lines].solid = true
-	case .Open:
-		s := &l.c.styles[item.style]
-		l.boxes[b.lines].solid |= length(s.length[.Padding_Left], 0) + length(s.length[.Border_Left_Width], 0) > 0
+	case .Open, .Close: // https://www.w3.org/TR/CSS22/visuren.html#phantom-line-box
+		edge, margin := item_edges(l, &l.items[number], 0)
+		l.boxes[b.lines].solid |= edge > 0 || margin != 0
 	}
 	if item.kind == .Atom || item.kind == .Break {
 		l.spaced = item.kind == .Break

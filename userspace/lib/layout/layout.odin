@@ -80,6 +80,7 @@ Item_Kind :: enum u8 {
 
 Item :: struct {
 	kind:  Item_Kind,
+	again: bool, // Open: it began before the block that stands in front of these lines
 	node:  Id,
 	style: u32,
 	box:   u32,
