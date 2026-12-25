@@ -3,6 +3,7 @@ package memory
 import "base:intrinsics"
 import "kernel:arch"
 import "kernel:dsa"
+import "kernel:log"
 
 /*
 Every page of RAM that the firmware left us, a bit for each. The boot arena grows up from the bottom of
@@ -45,9 +46,32 @@ page_run_add :: proc "contextless" (run: Run) {
 	g_page_count += 1
 }
 
-// Once the boot arena has its memory. Until this no page is given out.
 @(private)
-pages_init :: proc "contextless" () {
+arena_set :: proc "contextless" (run: Run) {
+	if g_start_pages + arch.START_PAGES * PAGE_SIZE > run.start && g_start_pages < run.end {
+		g_start_pages = 0 // they are the arena's
+	}
+	g_boot_arena = {memory = ([^]u8)(uintptr(run.start))[:run.end - run.start]}
+}
+
+// Gives the boot arena the longest run, once we use neither tables nor the stack of the firmware, which can lie there.
+// Until this no page is given out. Foundations 1.2
+arena_place :: proc "contextless" () {
+	early := Run{start = u64(uintptr(raw_data(g_boot_arena.memory)))}
+	g_early_bytes = u64(g_boot_arena.used)
+	early.end = early.start + pages_of(g_early_bytes) * PAGE_SIZE
+	longest: Run
+	for r in g_page_runs[:g_page_count] {
+		run := r.run
+		if early.start >= run.start && early.start < run.end {
+			run.start = early.end
+		}
+		if run.end - run.start > longest.end - longest.start {
+			longest = run
+		}
+	}
+	arena_set(longest)
+
 	all := u64(0)
 	for &r in g_page_runs[:g_page_count] {
 		pages := (r.end - r.start) / PAGE_SIZE
@@ -58,9 +82,20 @@ pages_init :: proc "contextless" () {
 		all += pages
 	}
 	g_pages_all, g_pages_free = all, all // from here on the arena marks what it takes
-	pages_mark(Phys_Addr(uintptr(raw_data(g_boot_arena.memory))), pages_of(u64(g_boot_arena.used)), true)
+	pages_mark(Phys_Addr(early.start), pages_of(g_early_bytes), true)
+	pages_mark(Phys_Addr(longest.start), pages_of(u64(g_boot_arena.used)), true)
 	if g_start_pages != 0 {
 		pages_mark(Phys_Addr(g_start_pages), arch.START_PAGES, true)
+	}
+}
+
+MEMORY_LEAST :: u64(72) << 20 // our choice: the desktop starts, and programs say so if they have no room. Drivers 13.6
+
+// Says how much there is, and stops the boot if that is too little for a desktop.
+memory_check :: proc "contextless" () {
+	log.line("INFO", "Memory: ", g_pages_free * PAGE_SIZE >> 20, " of ", g_pages_all * PAGE_SIZE >> 20, " MiB free")
+	if g_pages_all < MEMORY_LEAST / PAGE_SIZE {
+		boot_stop("Not enough memory: Ragnarok needs ", MEMORY_LEAST >> 20, " MiB besides what the firmware keeps")
 	}
 }
 
@@ -200,7 +235,7 @@ boot_push_bytes :: proc "contextless" (size, align: int) -> []u8 {
 		}
 	}
 	if bytes == nil {
-		boot_stop("The boot arena is full")
+		boot_stop("Not enough memory in one piece for what the kernel keeps")
 	}
 	intrinsics.mem_zero(raw_data(bytes), len(bytes))
 	return bytes

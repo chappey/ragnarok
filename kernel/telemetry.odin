@@ -58,7 +58,7 @@ telemetry_fill :: proc "contextless" () {
 	intrinsics.atomic_add(&t.version, 1)
 	t.now_us = arch.tsc_us()
 	t.pages_free, t.pages_all = memory.g_pages_free, memory.g_pages_all
-	t.arena_bytes = u64(memory.g_boot_arena.used)
+	t.arena_bytes = memory.g_early_bytes + u64(memory.g_boot_arena.used)
 	t.cores, t.tasks = u32(thread.g_running), task.count()
 	t.cpu = arch.cpu_name()
 	degrees, _ := arch.temperatures_read()

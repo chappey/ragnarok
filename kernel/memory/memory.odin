@@ -29,6 +29,7 @@ Run :: struct {
 }
 
 g_boot_arena: dsa.Arena // everything the kernel keeps forever. Foundations 1.1
+g_early_bytes: u64 // what of that lies where the arena was until arena_place
 g_start_pages: u64 // arch.START_PAGES below 1 MiB for starting cores, or 0
 
 @(private)
@@ -36,7 +37,14 @@ g_ram:       [RAM_RUNS_MOST]Run // all RAM, free or not
 @(private)
 g_ram_count: int
 
-// Finds the RAM, then replaces the firmware's page tables with ours.
+@(private)
+EARLY_BYTES :: 4 << 20 // our choice: far more than our page tables and first stacks take
+
+/*
+Finds the RAM, then replaces the firmware's page tables with ours. Until arena_place the arena is in memory that nobody
+used, as the firmware's tables and stack are in what will be free after it. A small run does, so that the long one stays
+whole.
+*/
 init :: proc "contextless" (memory_map: uefi.Memory_Map, image: uefi.Image) {
 	arena: Run
 	for offset := 0; offset + memory_map.stride <= len(memory_map.bytes); offset += memory_map.stride {
@@ -55,16 +63,12 @@ init :: proc "contextless" (memory_map: uefi.Memory_Map, image: uefi.Image) {
 			if low > run.start && low - run.start >= arch.START_PAGES * PAGE_SIZE {
 				g_start_pages = low - arch.START_PAGES * PAGE_SIZE
 			}
-			if run.end - run.start > arena.end - arena.start {
+			if run.end - run.start > arena.end - arena.start && arena.end - arena.start < EARLY_BYTES {
 				arena = run
 			}
 		}
 	}
-	if g_start_pages + arch.START_PAGES * PAGE_SIZE > arena.start && g_start_pages < arena.end {
-		g_start_pages = 0 // they are the arena's
-	}
-	g_boot_arena.memory = ([^]u8)(uintptr(arena.start))[:arena.end - arena.start]
-	pages_init()
+	arena_set(arena)
 
 	g_levels = arch.paging_levels()
 	g_root = ([^]u64)(uintptr(boot_push_pages(1)))
@@ -99,8 +103,8 @@ ram_add :: proc "contextless" (run: Run) {
 }
 
 @(private)
-boot_stop :: proc "contextless" (why: string) -> ! {
-	log.line("PANIC", why)
+boot_stop :: proc "contextless" (why: ..log.Part) -> ! {
+	log.line("PANIC", ..why)
 	arch.cli()
 	for {
 		arch.hlt()

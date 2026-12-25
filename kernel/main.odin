@@ -91,6 +91,7 @@ boot_give_up :: proc "contextless" (why: string) -> ! {
 
 // Runs on our own stack and page tables; nothing of the firmware is left.
 kernel_main :: proc "c" () -> ! {
+	memory.arena_place()
 	fb := g_framebuffer
 	if memory.device_map(u64(uintptr(fb.pixels)), u64(fb.pitch) * u64(fb.height) * size_of(u32), .Write_Combining) {
 		display.clear()
@@ -100,7 +101,7 @@ kernel_main :: proc "c" () -> ! {
 		display.init({})
 	}
 	interrupt.init(thread.timer_fired)
-	log.line("INFO", "Memory: ", memory.g_pages_free * memory.PAGE_SIZE / (1024 * 1024), " of ", memory.g_pages_all * memory.PAGE_SIZE / (1024 * 1024), " MiB free")
+	memory.memory_check()
 
 	thread.init()
 	task.init()
