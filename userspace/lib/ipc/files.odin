@@ -265,10 +265,11 @@ fs_call :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "", mod
 /*
 What a program does while a volume has not responded since `since_us`, so that a disk that hangs does not stop its window:
 sleep until anything happens, and take in what needs no volume. The connection in use has to stay as it is. False gives up,
-which only what changes nothing can: that is Busy, and so is all else on this connection until the volume has responded
-after all. nil: only sleep. Services 3.14
+which only what changes nothing can: that is Busy. What is asked for next on this connection first waits until the volume has
+responded after all, in the same way. nil: only sleep. Services 3.14
 */
 g_fs_wait: proc "contextless" (since_us: u64) -> bool
+g_fs_waited: Files // the connection that it is called for
 
 // Whether nothing on the volume changes by it, so that it can be given up.
 fs_only_reads :: proc "contextless" (op: Fs_Op) -> bool {
@@ -291,11 +292,30 @@ fs_free :: proc "contextless" (f: ^Files) -> Fs_Error {
 	return .None
 }
 
+// The same, but it waits for that response as for any other. Busy if that was given up as well.
+fs_await :: proc "contextless" (f: ^Files) -> (error: Fs_Error) {
+	error = fs_free(f)
+	if error != .Busy || g_fs_wait == nil {
+		return
+	}
+	for since := now_us(); error == .Busy; error = fs_free(f) {
+		g_fs_waited = f^
+		if !g_fs_wait(since) {
+			error = fs_free(f)
+			break
+		}
+	}
+	sys.event_raise(g_start.wake) // whatever else that was for
+	return
+}
+
 @(private)
 fs_call_once :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "", modified: i64 = 0) -> Fs_Error {
+	fs_await(f) or_return
 	fs_begin(f, op, path, name, modified) or_return
 	since := now_us() if g_fs_wait != nil else 0
 	for fs_busy(f) {
+		g_fs_waited = f^
 		if g_fs_wait == nil {
 			sys.event_wait(g_start.wake)
 		} else if !g_fs_wait(since) && fs_only_reads(op) && fs_busy(f) {
@@ -312,7 +332,7 @@ fs_move :: proc "contextless" (f: ^Files, from, to: string) -> Fs_Error {
 	if f.channel == nil || len(to) > PATH_BYTES_MOST {
 		return .Refused
 	}
-	fs_free(f) or_return
+	fs_await(f) or_return
 	f.channel.count = u32(copy(f.channel.data.bytes[:], to))
 	return fs_call(f, .Move, from)
 }
@@ -320,7 +340,7 @@ fs_move :: proc "contextless" (f: ^Files, from, to: string) -> Fs_Error {
 // Writes over a part of a file, or on at its end. It is no whole new file as with Create: if the power goes in the
 // middle, a part of it is there. Services 3.8
 fs_write_at :: proc "contextless" (f: ^Files, path: string, offset: u64, bytes: []u8) -> Fs_Error {
-	fs_free(f) or_return
+	fs_await(f) or_return
 	for done := 0; done < len(bytes); {
 		count := copy(f.channel.data.bytes[:], bytes[done:])
 		f.channel.offset, f.channel.count = offset + u64(done), u32(count)
@@ -410,7 +430,7 @@ Fs_Place_Kind :: enum u32 {
 // One step of it, after which others get their turn. It is over once `state` is not Going. Only for whoever has a whole
 // volume. Busy while a file is being written there, or if another program is looking.
 fs_check :: proc "contextless" (f: ^Files, stop := false) -> (check: ^Fs_Check, error: Fs_Error) {
-	fs_free(f) or_return
+	fs_await(f) or_return
 	f.channel.count = 1 if stop else 0
 	fs_call(f, .Check) or_return
 	return (^Fs_Check)(&f.channel.data), .None
@@ -426,7 +446,7 @@ fs_repair :: proc "contextless" (f: ^Files) -> (check: ^Fs_Check, error: Fs_Erro
 }
 
 fs_truncate :: proc "contextless" (f: ^Files, path: string, size: u64) -> Fs_Error {
-	fs_free(f) or_return
+	fs_await(f) or_return
 	f.channel.offset = size
 	return fs_call(f, .Truncate, path)
 }
@@ -472,7 +492,7 @@ fs_end :: proc "contextless" (f: ^Files) -> Fs_Error {
 
 // The next chunk of the open file, from `offset` on; empty at its end. It stays until the next call.
 fs_read :: proc "contextless" (f: ^Files, offset: u64, bytes := FILE_BYTES) -> (data: []u8, error: Fs_Error) {
-	fs_free(f) or_return
+	fs_await(f) or_return
 	c := f.channel
 	c.offset, c.count = offset, u32(bytes)
 	error = fs_call(f, .Read)
