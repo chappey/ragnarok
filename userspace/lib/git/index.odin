@@ -179,6 +179,9 @@ index_entries :: proc "contextless" (x: ^Index, bytes: []u8, version: u32) -> (a
 			if last_count > PATH_BYTES_MOST {
 				return at, names, .Too_Large
 			}
+			if last_count == 0 { // and without any names nobody would look at them again
+				return at, names, .Damaged
+			}
 			if x.names != nil {
 				room := x.names[names:][:last_count]
 				if keep > 0 {

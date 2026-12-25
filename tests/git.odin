@@ -524,3 +524,48 @@ git_patterns_fit :: proc(t: ^testing.T) {
 	testing.expect(t, !git.glob_fits(strings.concatenate({strings.repeat("**/a*/", 100, context.temp_allocator), "x"}, context.temp_allocator), strings.repeat("a/", 400, context.temp_allocator)))
 	free_all(context.temp_allocator)
 }
+
+// Names from strangers, for people and for a screen.
+@(test)
+git_names_command_nothing :: proc(t: ^testing.T) {
+	foul := "a\e]0;x\a\n\t\x7F\u009B31m\u00E9b\xC2"
+	room: [64]u8
+	testing.expect_value(t, git.text_clean(foul, room[:]), "a?]0;x?????31m\u00E9b\xC2")
+	testing.expect_value(t, git.text_clean(foul, room[:4]), "a?]0")
+
+	Case :: struct {
+		path, screen, pipe: string,
+	}
+	quoted: [git.QUOTED_BYTES_MOST]u8
+	for c in ([]Case {
+		{"x \u00E9", "a/x \u00E9", "a/x \u00E9"},
+		{"q\"\u009B1m", `"a/q\"?1m"`, "\"a/q\\\"\u009B1m\""},
+		{"\e\n\t\\", `"a/\033\n\t\\"`, `"a/\033\n\t\\"`},
+	}) {
+		testing.expect_value(t, git.path_quote("a/", c.path, &quoted, false, for_screen = true), c.screen)
+		testing.expect_value(t, git.path_quote("a/", c.path, &quoted, false, for_screen = false), c.pipe)
+	}
+	testing.expect_value(t, git.path_quote("", "x y", &quoted, true, true), `"x y"`)
+	long := strings.repeat("\x01", git.PATH_BYTES_MOST, context.temp_allocator)
+	testing.expect_value(t, len(git.path_quote("a/", long, &quoted, false, true)), 4 * git.PATH_BYTES_MOST + 4)
+	free_all(context.temp_allocator)
+}
+
+@(test)
+git_index_needs_paths :: proc(t: ^testing.T) {
+	s := new(git.Store)
+	defer free(s)
+	defer disk_free()
+	for version in ([]u32{2, 4}) {
+		for entries in ([][]Entry{{{"", "x"}}, {{"", "x"}, {"", "y"}}, {{"", "x"}, {"a", "y"}}}) {
+			repository_make(version)
+			g_disk[".git/index"] = index_write(entries, version)
+			s^ = {}
+			testing.expect_value(t, git.open(s, {disk_find, disk_load, disk_list, disk_take, disk_give}), git.Error.None)
+			_, error := git.index_open(s)
+			testing.expect_value(t, error, git.Error.Damaged)
+			disk_free()
+			free_all(context.temp_allocator)
+		}
+	}
+}

@@ -19,6 +19,8 @@ g_ref_count: int
 g_ref_names: ipc.Names
 g_head: string // the branch that HEAD is on
 g_head_buffer: [git.PATH_BYTES_MOST]u8
+g_head_id: git.Id
+g_head_error: git.Error // of reading that, such as .Missing before the first commit
 g_message: []u8 // a commit, while others are read
 g_message_count: int
 
@@ -345,6 +347,7 @@ refs_read :: proc "contextless" (always := false) {
 	target, error := git.ref_target(&g_store, "HEAD", &g_head_buffer)
 	check(error, "HEAD")
 	g_head = target
+	g_head_id, g_head_error = git.ref_read(&g_store, "HEAD")
 	g_refs = ([^]Named)(ipc.memory_new(REFS_MOST * size_of(Named)))[:REFS_MOST]
 	r := git.Refs{store = &g_store}
 	for {
@@ -392,8 +395,7 @@ names_of_put :: proc "contextless" (id: git.Id) {
 		put(" (" if count^ == 0 else ", ")
 		count^ += 1
 	}
-	head, error := git.ref_read(&g_store, "HEAD")
-	is_head := error == .None && head == id
+	is_head := g_head_error == .None && g_head_id == id
 	if is_head {
 		next(&count)
 		put("HEAD -> " if g_head != "" else "HEAD")
@@ -423,11 +425,10 @@ names_put :: proc "contextless" (start: string) {
 	refs_read(always = true)
 	is_branch := start == "refs/heads/"
 	if is_branch && g_head == "" {
-		id, error := git.ref_read(&g_store, "HEAD")
-		check(error, "HEAD")
+		check(g_head_error, "HEAD")
 		color_put(.New)
 		put("* (HEAD detached at ")
-		short_put(id)
+		short_put(g_head_id)
 		put(")\n")
 		color_put(.None)
 	}

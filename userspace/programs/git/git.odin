@@ -63,16 +63,18 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	tool.finish()
 }
 
+// Ends the program if something went wrong. What it was about can be a name from the repository, and wherever the message
+// goes, a person reads it.
 check :: proc "contextless" (error: git.Error, about: ..string) {
 	if error == .None {
 		return
 	}
-	text: [512]u8
+	text, clean: [512]u8
 	count := 0
 	for part in about {
 		count += copy(text[count:], part)
 	}
-	tool.fail(string(text[:count]), ": ", git.error_text(error), ", as one of its packs has an index of the first version" if error == .Missing && g_store.pack_skipped else "")
+	tool.fail(git.text_clean(string(text[:count]), clean[:]), ": ", git.error_text(error), ", as one of its packs has an index of the first version" if error == .Missing && g_store.pack_skipped else "")
 }
 
 // -- The words --
@@ -285,13 +287,7 @@ text_put :: proc "contextless" (text: string) {
 	from := 0
 	for i := 0; i < len(text); i += 1 {
 		c := text[i]
-		count := 0
-		if (c < ' ' && c != '\n' && c != '\t') || c == 0x7F {
-			count = 1
-		} else if c == 0xC2 && i + 1 < len(text) && text[i + 1] >= 0x80 && text[i + 1] < 0xA0 {
-			count = 2
-		}
-		if count > 0 {
+		if count := git.control_at(text, i); count > 0 && c != '\n' && c != '\t' {
 			tool.put(text[from:i])
 			tool.put("?" if c != '\r' else "")
 			from = i + count
@@ -305,33 +301,10 @@ bytes_put :: proc "contextless" (bytes: []u8) {
 	text_put(string(bytes))
 }
 
-// A path as git writes one: with " around it if it has something that would end it too early, which for some places is a
-// blank as well.
+// A path as git writes one, see git.path_quote.
 path_put :: proc "contextless" (before, path: string, with_blanks := false) {
-	is_plain := true
-	for i in 0 ..< len(path) {
-		is_plain &= path[i] >= (' ' + 1 if with_blanks else ' ') && path[i] != '"' && path[i] != '\\' && path[i] != 0x7F
-	}
-	if is_plain {
-		put(before)
-		text_put(path)
-		return
-	}
-	put("\"", before)
-	for c in transmute([]u8)path {
-		switch c {
-		case '"':  put("\\\"")
-		case '\\': put("\\\\")
-		case '\t': put("\\t")
-		case '\n': put("\\n")
-		case '\r': put("\\r")
-		case 0 ..< ' ', 0x7F:
-			tool.put_bytes({'\\', '0' + c >> 6, '0' + c >> 3 & 7, '0' + c & 7})
-		case:
-			tool.put_bytes({c})
-		}
-	}
-	put("\"")
+	buffer: [git.QUOTED_BYTES_MOST]u8
+	put(git.path_quote(before, path, &buffer, with_blanks, for_screen = g_columns > 0))
 }
 
 id_put :: proc "contextless" (id: git.Id) {
