@@ -115,7 +115,11 @@ Phrase :: struct {
 
 phrase_add :: proc "contextless" (p: ^Phrase, parts: ..string) {
 	for part in parts {
-		p.count += copy(p.bytes[p.count:], part)
+		end := min(len(part), len(p.bytes) - p.count)
+		for end > 0 && end < len(part) && part[end] & 0xC0 == 0x80 { // up to a whole character
+			end -= 1
+		}
+		p.count += copy(p.bytes[p.count:], part[:end])
 	}
 }
 
