@@ -335,6 +335,21 @@ ahead_is :: proc "contextless" (p: ^Parser) -> Lexer {
 	return ahead
 }
 
+// Whether `let` declares nothing. It never does where only a statement can be, but `let [` is a mistake there. A procedure of
+// its own, as statements are in each other and what is ahead takes a lot of the stack.
+@(private="file")
+let_is_name :: #force_no_inline proc "contextless" (p: ^Parser, is_body := false) -> bool {
+	if p.strict {
+		return false
+	}
+	#partial switch ahead_is(p).token {
+	case .Open_Bracket: return false
+	case .Colon:        return !is_body // a label, which `statement_read` takes
+	case .Open_Brace, .Name, .Await, .Yield, .Let: return is_body
+	}
+	return true
+}
+
 @(private="file")
 statement_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	if !nested(p) {
@@ -388,12 +403,12 @@ branch_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	if is_function && p.strict {
 		unexpected(p)
 	}
-	node := statement_parse(p)
-	if node.kind == .Function && node.traits & {.Generator, .Async} != {} {
-		lexer_fail(p, "Generators and async functions can only be declared at top level or in a block")
-	}
 	if !is_function {
-		return node
+		return body_statement_parse(p)
+	}
+	node := statement_parse(p)
+	if node.traits & {.Generator, .Async} != {} {
+		lexer_fail(p, "Generators and async functions can only be declared at top level or in a block")
 	}
 	hoist(p, node)
 	block := node_new(p, .Block)
@@ -404,11 +419,19 @@ branch_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 // What a loop repeats is no declaration: https://262.ecma-international.org/11.0/#prod-Statement
 @(private="file")
 body_statement_parse :: proc "contextless" (p: ^Parser) -> ^Node {
-	ahead := ahead_is(p)
-	is_only_a_name := p.token == .Let && !p.strict && ahead.newline && ahead.token != .Open_Bracket
+	if p.token == .Let && let_is_name(p, true) {
+		node := node_new(p, .Expression)
+		node.a = expression_parse(p)
+		semicolon(p)
+		return node
+	}
 	node := statement_parse(p)
-	is_lexical := node.kind == .Declare && node.token != .Var && !is_only_a_name
-	if is_lexical || (node.kind == .Function || node.kind == .Class) && .Statement in node.flags {
+	inner := node
+	for inner.kind == .Labelled {
+		inner = inner.a
+	}
+	is_lexical := inner.kind == .Declare && inner.token != .Var
+	if is_lexical || (inner.kind == .Function || inner.kind == .Class) && .Statement in inner.flags {
 		lexer_fail(p, "Declarations are not allowed in a single-statement context")
 	}
 	return node
@@ -424,7 +447,11 @@ parens_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 
 @(private="file")
 statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
-	#partial switch p.token {
+	begins := p.token
+	if begins == .Let && let_is_name(p) {
+		begins = .Name
+	}
+	#partial switch begins {
 	case .Open_Brace:
 		return block_parse(p)
 	case .Semicolon:

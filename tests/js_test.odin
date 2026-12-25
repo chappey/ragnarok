@@ -562,6 +562,10 @@ js_parameters :: proc(t: ^testing.T) {
 	is(t, "function f(a, b = a + 1, {c = 3} = {}, ...d) { return [a, b, c, d.length].join() } f(1) + ';' + f(1, undefined, {c: 4}, 5, 6) + f.length", "1,2,3,0;1,2,4,21")
 	is(t, "(function (a, b) { return arguments.length + (b === undefined) })(1)", "2")
 	is(t, "(function () { return [].slice.call(arguments, 1).join() })(1, 2, 3)", "2,3")
+	// What belongs to an `if` or a loop is no declaration, also behind a label.
+	throws(t, "if (1) let a", "SyntaxError")
+	throws(t, "for (;;) a: b: function f() {}", "SyntaxError")
+	is(t, "var let = 1; if (1) let\n{ let += 1 }", "2")
 	throws(t, "'use strict'; function f(a, a) {}", "SyntaxError")
 	throws(t, "(a, a) => 1", "SyntaxError")
 }
