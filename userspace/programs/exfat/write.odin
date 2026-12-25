@@ -20,6 +20,7 @@ Draft :: struct {
 	client:     int,
 	file:       File, // its clusters and size so far
 	last:       u32, // cluster
+	is_broken:  bool, // the disk failed while it was written, so nobody knows what it has
 	path:       [ipc.PATH_BYTES_MOST]u8,
 	path_count: int,
 }
@@ -199,8 +200,12 @@ create :: proc "contextless" (client: int, path: string) -> ipc.Fs_Error {
 }
 
 // Adds the first `count` bytes of that memory. All but the last chunk have FILE_BYTES.
-append_chunk :: proc "contextless" (d: ^Draft, count: int) -> ipc.Fs_Error {
+append_chunk :: proc "contextless" (d: ^Draft, count: int) -> (error: ipc.Fs_Error) {
 	v, f := &g_volume, &d.file
+	if d.is_broken {
+		return .Broken
+	}
+	defer d.is_broken = error == .Broken
 	if count > ipc.FILE_BYTES || f.size % ipc.FILE_BYTES != 0 {
 		return .Refused
 	}
@@ -209,10 +214,7 @@ append_chunk :: proc "contextless" (d: ^Draft, count: int) -> ipc.Fs_Error {
 	for done := 0; done < count; {
 		within := f.size % u64(v.cluster_bytes)
 		if within == 0 {
-			cluster, error := cluster_take()
-			if error != .None {
-				return error
-			}
+			cluster := cluster_take() or_return
 			if !table_set(cluster, ENTRY_END) || (d.last != 0 && !table_set(d.last, cluster)) {
 				return .Broken
 			}
@@ -233,7 +235,11 @@ append_chunk :: proc "contextless" (d: ^Draft, count: int) -> ipc.Fs_Error {
 }
 
 // Writes over `bytes` of a draft from `offset` on, which must all be there already.
-patch_chunk :: proc "contextless" (d: ^Draft, offset: u64, bytes: []u8) -> ipc.Fs_Error {
+patch_chunk :: proc "contextless" (d: ^Draft, offset: u64, bytes: []u8) -> (error: ipc.Fs_Error) {
+	if d.is_broken {
+		return .Broken
+	}
+	defer d.is_broken = error == .Broken
 	if offset > d.file.size || u64(len(bytes)) > d.file.size - offset {
 		return .Refused
 	}
@@ -256,11 +262,14 @@ patch_chunk :: proc "contextless" (d: ^Draft, offset: u64, bytes: []u8) -> ipc.F
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#81-recommended-write-ordering
 finish :: proc "contextless" (d: ^Draft, keep: bool) -> ipc.Fs_Error {
 	d.open = false
-	error := draft_name(d) if keep else .None
-	if error != .None || !keep { // no name leads to it. If the disk failed, one might, so its clusters stay taken
-		if error != .Broken && d.file.first != 0 && !clusters_free(d.file) {
-			error = .Broken
-		}
+	error := ipc.Fs_Error.Broken if keep else .None
+	may_have_name := false
+	if keep && !d.is_broken {
+		error = draft_name(d)
+		may_have_name = error == .None || error == .Broken // if the disk failed then, its clusters stay taken
+	}
+	if !may_have_name && d.file.first != 0 && !clusters_free(d.file) {
+		error = .Broken
 	}
 	return change_end(error)
 }

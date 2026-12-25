@@ -498,3 +498,43 @@ exfat_keeps_the_folder_of_a_file_being_written :: proc(t: ^testing.T) {
 	testing.expect_value(t, ex_call(0, a, .Rename, "videos", "new"), ipc.Fs_Error.None)
 	free_all(context.temp_allocator)
 }
+
+// A client that writes a chunk again after an error gets a whole file or none.
+@(test)
+exfat_keeps_no_file_with_a_hole :: proc(t: ^testing.T) {
+	c := new(ipc.Fs_Channel)
+	defer free(c)
+	ex_furnish(t, c)
+	defer ex_delete()
+	start := slice.clone(g_ex.bytes)
+	defer delete(start)
+	SIZE :: 2 * ipc.FILE_BYTES + 100
+	for from := 0; ; from += 1 {
+		copy(g_ex.bytes, start)
+		ex_restart(t)
+		g_ex.moves, g_ex.bad_from, g_ex.bad_to = 0, from, from + 1
+		if ex_call(0, c, .Create, "new") == .None {
+			for done := 0; done < SIZE; done += ipc.FILE_BYTES {
+				for _ in 0 ..< 2 {
+					c.count = u32(min(SIZE - done, ipc.FILE_BYTES))
+					slice.fill(c.data.bytes[:c.count], 'a' + u8(done / ipc.FILE_BYTES))
+					if ex_call(0, c, .Write) == .None {
+						break
+					}
+				}
+			}
+			if ex_call(0, c, .Keep) == .None {
+				f, ok := ex_find(ex_look(g_ex.bytes), "new")
+				is_whole := ok && len(f.data) == SIZE
+				for b, i in f.data {
+					is_whole &&= b == 'a' + u8(i / ipc.FILE_BYTES)
+				}
+				testing.expectf(t, is_whole, "move %d fails: kept, but not what was written", from)
+			}
+		}
+		free_all(context.temp_allocator)
+		if g_ex.moves <= from {
+			break
+		}
+	}
+}
