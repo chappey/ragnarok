@@ -55,6 +55,7 @@ Token :: struct {
 	space: string, // that
 	attrs: string,
 	text:  string,
+	whole: string, // of an element, everything in it as it stands. `text` is only its first piece that is not blank
 }
 
 // Whether the first element is one of a feed.
@@ -76,7 +77,7 @@ page_make :: proc "contextless" (data: []u8, into: []u8) -> (count: int, ok: boo
 	parts: [Part]Token // what the entry says, still as it stands in the feed
 	kinds: [Part]string // the attribute `type`
 	links: string
-	in_entry, begun := false, false
+	in_entry, begun, atom := false, false, false
 	put(&w, "<!DOCTYPE html>")
 	for !w.full {
 		t := next(&r)
@@ -101,6 +102,7 @@ page_make :: proc "contextless" (data: []u8, into: []u8) -> (count: int, ok: boo
 			parts, kinds, links, in_entry = {}, {}, "", !t.alone
 			continue
 		}
+		atom ||= t.name == "feed"
 		part := part_of(t)
 		if part == .None {
 			if t.name == "image" || t.name == "textInput" || t.name == "textinput" || t.name == "author" || t.name == "source" {
@@ -119,13 +121,17 @@ page_make :: proc "contextless" (data: []u8, into: []u8) -> (count: int, ok: boo
 				continue
 			}
 		}
-		type, _ := attr(t.attrs, "type")
-		content := inside(&r, t, type == "xhtml")
+		type, typed := attr(t.attrs, "type")
+		if !typed && atom && t.space == "" {
+			type = "text" // https://www.rfc-editor.org/rfc/rfc4287.html#section-3.1.1
+		}
+		content := inside(&r, t)
+		if type == "xhtml" {
+			content.text = content.whole
+		}
 		if parts[part].text == "" {
 			parts[part], kinds[part] = content, type
-			if part == .Link && links == "" && content.kind == .Text {
-				links = trim(content.text)
-			} else if part == .Link && links == "" {
+			if part == .Link && links == "" {
 				links = trim(content.text)
 			}
 			if part == .Guid && links == "" { // https://www.rssboard.org/rss-specification#ltguidgtSubelementOfLtitemgt
@@ -163,10 +169,10 @@ part_of :: proc "contextless" (t: Token) -> Part {
 @(private)
 head_put :: proc "contextless" (w: ^Writer, parts: ^[Part]Token, kinds: ^[Part]string) {
 	put(w, "<title>")
-	words_put(w, parts[.Title])
+	words_put(w, parts[.Title], kinds[.Title])
 	put(w, "</title><style>body{max-width:44em;margin:1.5em auto;padding:0 1em;line-height:1.5}h2{font-size:1.2em;margin:1.6em 0 0}",
 	    ".when{color:#767676;font-size:.85em;margin:.2em 0}img{max-width:100%;height:auto}</style><h1>")
-	words_put(w, parts[.Title])
+	words_put(w, parts[.Title], kinds[.Title])
 	put(w, "</h1>")
 	if parts[.Short].text != "" {
 		put(w, "<p>")
@@ -189,14 +195,14 @@ entry_put :: proc "contextless" (w: ^Writer, parts: ^[Part]Token, kinds: ^[Part]
 		put(w, "\">")
 	}
 	if parts[.Title].text != "" {
-		words_put(w, parts[.Title])
+		words_put(w, parts[.Title], kinds[.Title])
 	} else {
 		put(w, "Untitled")
 	}
 	put(w, "</a></h2>" if link != "" else "</h2>")
 	if parts[.Date].text != "" {
 		put(w, "<p class=when>")
-		words_put(w, parts[.Date])
+		words_put(w, parts[.Date], kinds[.Date])
 		put(w, "</p>")
 	}
 	which := Part.Text if parts[.Text].text != "" else .Short
@@ -208,9 +214,21 @@ entry_put :: proc "contextless" (w: ^Writer, parts: ^[Part]Token, kinds: ^[Part]
 	}
 }
 
-// A title or a date: words, in which references count once more, as many feeds write them twice.
+// A title or a date: words without tags. References count once more, as many feeds write them twice.
 @(private)
-words_put :: proc "contextless" (w: ^Writer, t: Token) {
+words_put :: proc "contextless" (w: ^Writer, element: Token, type: string) {
+	if type == "text" {
+		content_put(w, element, type)
+		return
+	}
+	r := Reader{element.whole, 0}
+	for t in piece_next(&r, type == "xhtml") {
+		piece_words_put(w, t)
+	}
+}
+
+@(private)
+piece_words_put :: proc "contextless" (w: ^Writer, t: Token) {
 	for at := 0; at < len(t.text); {
 		c, size := byte_of(t, at)
 		at += size
@@ -241,12 +259,19 @@ words_put :: proc "contextless" (w: ^Writer, t: Token) {
 
 // https://www.rfc-editor.org/rfc/rfc4287.html#section-3.1.1. In RSS it always is HTML
 @(private)
-content_put :: proc "contextless" (w: ^Writer, t: Token, type: string) {
+content_put :: proc "contextless" (w: ^Writer, element: Token, type: string) {
 	if type == "xhtml" {
-		put(w, t.text)
+		put(w, element.whole)
 		return
 	}
-	plain := type == "text" || type == "text/plain"
+	r := Reader{element.whole, 0}
+	for t in piece_next(&r, false) {
+		piece_put(w, t, type == "text" || type == "text/plain")
+	}
+}
+
+@(private)
+piece_put :: proc "contextless" (w: ^Writer, t: Token, plain: bool) {
 	for at := 0; at < len(t.text); {
 		c, size := byte_of(t, at)
 		if size == 0 {
@@ -360,9 +385,26 @@ next :: proc "contextless" (r: ^Reader) -> (t: Token) {
 	}
 }
 
-// What is in an element, up to its end: its first text that is not blank, or with `all` everything as it stands.
+// The next piece of the text of an element: "]]>" splits CDATA, and there can be comments. What is in elements within it
+// only counts if `deep`. https://www.w3.org/TR/xml/#sec-cdata-sect
 @(private)
-inside :: proc "contextless" (r: ^Reader, open: Token, all: bool) -> (content: Token) {
+piece_next :: proc "contextless" (r: ^Reader, deep: bool) -> (t: Token, ok: bool) {
+	for {
+		t = next(r)
+		#partial switch t.kind {
+		case .End: return t, false
+		case .Open:
+			if !deep {
+				skip(r, t)
+			}
+		case .Text, .Plain: return t, true
+		}
+	}
+}
+
+// What is in an element, up to its end.
+@(private)
+inside :: proc "contextless" (r: ^Reader, open: Token) -> (content: Token) {
 	content.kind = .Text
 	if open.alone {
 		return
@@ -372,19 +414,19 @@ inside :: proc "contextless" (r: ^Reader, open: Token, all: bool) -> (content: T
 		before := r.at
 		t := next(r)
 		#partial switch t.kind {
-		case .End: return
+		case .End:
+			content.whole = r.data[from:]
+			return
 		case .Open: depth += 0 if t.alone else 1
 		case .Close:
 			depth -= 1
 			if depth == 0 {
-				if all {
-					content.text = r.data[from:before]
-				}
+				content.whole = r.data[from:before]
 				return
 			}
 		case .Text, .Plain:
-			if !all && depth == 1 && trim(content.text) == "" {
-				content = t
+			if depth == 1 && trim(content.text) == "" {
+				content.text, content.kind = t.text, t.kind
 			}
 		}
 	}
@@ -392,7 +434,7 @@ inside :: proc "contextless" (r: ^Reader, open: Token, all: bool) -> (content: T
 
 @(private)
 skip :: proc "contextless" (r: ^Reader, open: Token) {
-	inside(r, open, false)
+	inside(r, open)
 }
 
 // The value as it stands there.
