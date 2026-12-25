@@ -19,7 +19,13 @@ url_references :: proc(t: ^testing.T) {
 			{"./../g", "http://a/b/g"}, {"./g/.", "http://a/b/c/g/"}, {"g/./h", "http://a/b/c/g/h"}, {"g/../h", "http://a/b/c/h"},
 			{"g;x=1/./y", "http://a/b/c/g;x=1/y"}, {"g;x=1/../y", "http://a/b/c/y"}, {"g?y/./x", "http://a/b/c/g?y/./x"},
 			{"g?y/../x", "http://a/b/c/g?y/../x"}, {"g#s/./x", "http://a/b/c/g#s/./x"}, {"g#s/../x", "http://a/b/c/g#s/../x"},
-			{"http:g", "http:g"},
+			{"http:g", "http://a/b/c/g"},
+			// What people and browsers take for a host is one. https://url.spec.whatwg.org/#special-authority-slashes-state
+			{"http:/g", "http://a/g"}, {"http:", "http://a/b/c/d;p?q"}, {"HTTP:g", "http://a/b/c/g"}, {"https:g/h", "https://g/h"}, {"https:/g/h", "https://g/h"},
+			{"///g/h", "http://g/h"}, {"https:////g", "https://g"}, {"\\\\g\\h", "http://g/h"}, {"/\\g/h", "http://g/h"},
+			{"/\t/g/h", "http://g/h"}, {"ht\ntp:\\\\g\\h", "http://g/h"}, {"g\\h?i\\j#k\\l", "http://a/b/c/g/h?i\\j#k\\l"},
+			{"\\\\g\\0123456789/0123456789/0123456789/0123456789", "http://g/0123456789/0123456789/0123456789/0123456789"},
+			{"..\\g", "http://a/b/g"}, {"mailto:a\\b", "mailto:a\\b"},
 			{" a\tb\r\nc ", "http://a/b/c/abc"}, {"a b\"<é", "http://a/b/c/a%20b%22%3C%C3%A9"}, // https://url.spec.whatwg.org/#concept-basic-url-parser
 		}) {
 		buffer: [256]u8
@@ -59,7 +65,20 @@ url_hosts :: proc(t: ^testing.T) {
 			{"http://@b.example/", "", 0, false, ""},
 			{"http://[::1]@b.example/", "", 0, false, ""},
 			{"http://[a@b.example]/", "", 0, false, ""},
+			{"http://[::ffff:10.0.0.1]/", "::ffff:10.0.0.1", 80, false, "/"},
 			{"http://[a.example]/", "", 0, false, ""}, // only addresses with colons have brackets
+			{"http:/a.example/", "", 0, false, ""}, // or it would be for a machine called http
+			{"https:a.example/", "", 0, false, ""},
+			{"http:", "", 0, false, ""},
+			// https://url.spec.whatwg.org/#forbidden-domain-code-point
+			{"http://a%2eexample/", "", 0, false, ""},
+			{"http://a.example%40b.example/", "", 0, false, ""},
+			{"http://a.example\\b", "", 0, false, ""},
+			{"http://a[b/", "", 0, false, ""},
+			{"http://a|b/", "", 0, false, ""},
+			{"http://a^b/", "", 0, false, ""},
+			{"http://[::1%25a]/", "", 0, false, ""},
+			{"http://a_b.example/", "a_b.example", 80, false, "/"},
 			// Hosts that look like numbers. https://url.spec.whatwg.org/#ends-in-a-number-checker
 			{"http://127.0.0.1/", "127.0.0.1", 80, false, "/"},
 			{"http://255.0.10.200:81", "255.0.10.200", 81, false, ""},
@@ -173,11 +192,12 @@ url_invariants :: proc(t: ^testing.T) {
 		if colon := strings.last_index_byte(rest, ':'); colon >= 0 && colon > strings.last_index_byte(rest, ']') {
 			rest = rest[:colon]
 		}
-		testing.expectf(t, strings.trim(rest, "[]") == strings.trim(u.host, "[]") && !strings.contains_any(u.host, "/?#@"), "%q is for %q", text, u.host)
+		testing.expectf(t, strings.trim(rest, "[]") == strings.trim(u.host, "[]") && !strings.contains_any(u.host, "/?#@\\%[]"), "%q is for %q", text, u.host)
 		path, _, _ := strings.partition(u.path, "?")
 		for segment in strings.split(path, "/", context.temp_allocator) {
 			testing.expectf(t, segment != "." && segment != "..", "%q gives %q", reference, text)
 		}
+		reference, _ = strings.replace_all(reference, "\\", "/", context.temp_allocator)
 		if strings.has_prefix(reference, "/") && !strings.has_prefix(reference, "//") && strings.index_any(reference, "?#: \t\r\n\x00<é") < 0 {
 			testing.expectf(t, path == url_path_slowly(reference), "%q gives %q", reference, path)
 		}

@@ -29,6 +29,8 @@ parse :: proc "contextless" (text: string) -> (url: Url, ok: bool) {
 	} else if fmt.starts_fold(rest, "https://") {
 		rest = rest[8:]
 		url.secure, url.port = true, 443
+	} else if web_scheme(split(rest).scheme) { // or a machine called http would be asked
+		return
 	}
 	for c, i in transmute([]u8)rest {
 		if c <= ' ' || c > '~' {
@@ -69,7 +71,19 @@ parse :: proc "contextless" (text: string) -> (url: Url, ok: bool) {
 		return
 	}
 	is_literal := url.authority != "" && url.authority[0] == '[' // 3.2.2: only for addresses with colons
-	return url, url.host != "" && find(url.host, "@") < 0 && (find(url.host, ":") >= 0 if is_literal else number_ok(url.host))
+	for c in transmute([]u8)url.host {
+		if is_literal && c != ':' && c != '.' && fmt.hex_digit(c) >= 16 {
+			return
+		}
+	}
+	// No name has these, and others read some of them as the end of it, or what is behind a % as another one.
+	// https://url.spec.whatwg.org/#forbidden-domain-code-point
+	return url, url.host != "" && find(url.host, "%<>@[\\]^|") < 0 && (find(url.host, ":") >= 0 if is_literal else number_ok(url.host))
+}
+
+@(private)
+web_scheme :: proc "contextless" (scheme: string) -> bool {
+	return fmt.equal_fold(scheme, "http") || fmt.equal_fold(scheme, "https")
 }
 
 /*
@@ -151,9 +165,41 @@ split :: proc "contextless" (text: string) -> (p: Parts) {
 Where a reference in the page at `base` leads, 5.2.2, with its fragment. False if it does not fit. Characters that no
 address has are written as % and two digits, as pages have them anyway:
 https://url.spec.whatwg.org/#percent-encoded-bytes
+
+On the web it leads where browsers go, or else people and programs could read another place out of it: a \ in front of the
+query is a /, of more than two / before a host the others do not count, and http: without // is not strict (5.2.2).
+https://url.spec.whatwg.org/#special-authority-slashes-state
 */
 resolve :: proc "contextless" (into: []u8, base, reference: string) -> (text: string, ok: bool) {
 	b, r := split(base), split(trim(reference))
+	bytes: [BYTES_MOST]u8
+	if len(reference) <= len(bytes) { // of the web, a longer one fits nowhere
+		w := Writer{into = bytes[:], plain = true}
+		write(&w, trim(reference))
+		r = split(string(bytes[:w.count]))
+		if web_scheme(r.scheme if r.has_scheme else b.scheme) {
+			for &c in bytes[:w.count] {
+				if c == '?' || c == '#' {
+					break
+				}
+				c = '/' if c == '\\' else c
+			}
+			r = split(string(bytes[:w.count]))
+			if r.has_scheme && !r.has_authority && fmt.equal_fold(r.scheme, b.scheme) {
+				r.has_scheme = false
+			} else if r.has_authority && r.authority == "" || r.has_scheme && !r.has_authority {
+				start := 0
+				for start < len(r.path) && r.path[start] == '/' {
+					start += 1
+				}
+				end := start
+				for end < len(r.path) && r.path[end] != '/' {
+					end += 1
+				}
+				r.authority, r.has_authority, r.path = r.path[start:end], true, r.path[end:]
+			}
+		}
+	}
 	t := r
 	if !r.has_scheme {
 		t.scheme, t.has_scheme = b.scheme, b.has_scheme
@@ -251,6 +297,7 @@ Writer :: struct {
 	into:  []u8,
 	count: int,
 	full:  bool,
+	plain: bool, // only leave out what counts nowhere
 }
 
 @(private)
@@ -260,7 +307,7 @@ write :: proc "contextless" (w: ^Writer, text: string) {
 		if c == '\t' || c == '\n' || c == '\r' { // https://url.spec.whatwg.org/#concept-basic-url-parser, 3
 			continue
 		}
-		strange := c <= ' ' || c > '~' || c == '"' || c == '<' || c == '>'
+		strange := !w.plain && (c <= ' ' || c > '~' || c == '"' || c == '<' || c == '>')
 		if w.count + (3 if strange else 1) > len(w.into) {
 			w.full = true
 			return
