@@ -80,6 +80,7 @@ Gltf_Node :: struct {
 Gltf_Material :: struct {
 	using part: Part,
 	image:      int, // -1: none
+	file:       []u8, // the bytes of that, if they are here
 	wrap:       Wrap,
 	filter:     Filter,
 }
@@ -177,6 +178,12 @@ glb_read :: proc "contextless" (b: ^Build, whole: []u8) -> Load_Error {
 		}
 		build_flush(b) or_return
 		parts_of[number] = b.model.part_count
+	}
+	for &material in g.materials {
+		view := number_of(member(item_at(g.images, material.image), "bufferView"), -1) or_return
+		if material.image >= 0 && view >= 0 && view < len(g.views) {
+			material.file = g.views[view].bytes
+		}
 	}
 	first := 0
 	for &material, number in g.materials {
@@ -675,19 +682,25 @@ materials_read :: proc "contextless" (g: ^Glb) -> Load_Error {
 }
 
 @(private)
+bytes_overlap :: proc "contextless" (a, b: []u8) -> bool {
+	first, second := uintptr(raw_data(a)), uintptr(raw_data(b))
+	return first < second + uintptr(len(b)) && second < first + uintptr(len(a))
+}
+
+@(private)
 image_load :: proc "contextless" (g: ^Glb, m: ^Gltf_Material) -> (texture: Texture, error: Load_Error) {
-	picture := item_at(g.images, m.image)
-	view := number_of(member(picture, "bufferView"), -1) or_return
-	if view < 0 || view >= len(g.views) || len(g.views[view].bytes) == 0 {
+	if len(m.file) == 0 {
 		g.b.model.textures_lost += 1
 		return
 	}
-	// A decoder moves the parts of a PNG together where they are, and it may be needed again for another sampler.
-	file := g.views[view].bytes
+	// A decoder moves the parts of a PNG together where they are. The same bytes may be needed again: for another sampler,
+	// or for another image, as nothing keeps two of them from having some in common.
+	file := m.file
 	temp := dsa.arena_temp_begin(g.b.arena)
 	defer dsa.arena_temp_end(temp)
 	for &other in g.materials {
-		if other.image == m.image && (other.wrap != m.wrap || other.filter != m.filter) {
+		is_done := other.image == m.image && other.wrap == m.wrap && other.filter == m.filter // it gets the same texture
+		if !is_done && bytes_overlap(other.file, m.file) {
 			copied := work_make(g.b, u8, len(file)) or_return
 			intrinsics.mem_copy_non_overlapping(raw_data(copied), raw_data(file), len(file))
 			file = copied

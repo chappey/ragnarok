@@ -231,6 +231,28 @@ gpu_glb :: proc(t: ^testing.T) {
 	testing.expect_value(t, l.model.textures_lost, 0)
 	testing.expect(t, l.model.parts[0].texture != l.model.parts[1].texture && l.model.parts[1].texture != 0)
 
+	// Two images in the same bytes, with a PNG of two parts, which decoding moves together
+	split := unhex("89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000549444154789c63f8cfef976d360000000749444154c00000030101008f27b0370000000049454e44ae426082")
+	joined := make([]u8, 44 + len(split), context.temp_allocator)
+	copy(joined, glb_bin()[:44])
+	copy(joined[44:], split)
+	for source in ([]string{"0", "1"}) { // the same image, and the other one
+		twice := string(GLB_JSON)
+		for change in ([][2]string {
+			{`"doubleSided":true}]`, `"doubleSided":true},{"pbrMetallicRoughness":{"baseColorTexture":{"index":1}}}]`},
+			{`"textures":[{"source":0}]`, fmt.tprintf(`"samplers":[{{"wrapS":33071}}],"textures":[{{"source":0}},{{"source":%s,"sampler":0}}]`, source)},
+			{`"images":[`, `"images":[{"bufferView":2,"mimeType":"image/png"},`},
+			{`"material":0}]`, `"material":0},{"attributes":{"POSITION":0},"indices":1,"material":1}]`},
+			{`"byteLength":69`, fmt.tprintf(`"byteLength":%d`, len(split))},
+			{`"byteLength":113`, fmt.tprintf(`"byteLength":%d`, len(joined))},
+		}) {
+			twice, _ = strings.replace(twice, change[0], change[1], 1, context.temp_allocator)
+		}
+		testing.expect_value(t, load(l, glb_make(twice, joined)), gpu.Load_Error.None)
+		testing.expect_value(t, l.model.part_count, 2)
+		testing.expect_value(t, l.model.textures_lost, 0)
+	}
+
 	Case :: struct {
 		from, to: string,
 		error:    gpu.Load_Error,
