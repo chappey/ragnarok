@@ -390,10 +390,13 @@ input_look :: proc "contextless" () -> (data: []u8, over: bool) {
 	}
 }
 
-// A line that is typed, on our own screen.
+// A line that is typed, on our own screen, as the bytes that came: UTF-8, as a password has to be.
+// https://www.rfc-editor.org/rfc/rfc4252.html#section-8
+// One that is too long is asked for again, as only a part of a password would be a wrong one.
 ask :: proc "contextless" (question: string, into: []u8, shown := true) -> (count: int) {
 	screen_set(true)
 	tool.put(question)
+	is_long := false
 	for {
 		tool.flush()
 		data, over := input_look()
@@ -409,15 +412,26 @@ ask :: proc "contextless" (question: string, into: []u8, shown := true) -> (coun
 		switch c {
 		case '\r':
 			tool.put("\r\n")
-			return
+			if !is_long {
+				return
+			}
+			number: [20]u8
+			tool.put("That is too long. There is room for ")
+			tool.put(fmt.format_u64(&number, u64(len(into))))
+			tool.put(" bytes.\r\n")
+			tool.put(question)
+			count, is_long = 0, false
 		case 0x03, 0x04, 0x1B: stop("not connected") // Ctrl+C, Ctrl+D, Escape
 		case 0x7F:
 			if count > 0 {
-				count -= 1
+				for count -= 1; count > 0 && into[count] & 0xC0 == 0x80; { // a whole character
+					count -= 1
+				}
 				tool.put("\b \b" if shown else "")
 			}
-		case ' ' ..= '~':
-			if count < len(into) {
+		case ' ' ..= '~', 0x80 ..= 0xFF:
+			is_long ||= count == len(into)
+			if !is_long {
 				into[count] = c
 				count += 1
 				if shown {
