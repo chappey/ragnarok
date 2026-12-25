@@ -274,7 +274,7 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 @(private)
 declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match, pseudo: Pseudo, made: u32, owner: Id) {
 	c.winners = {}
-	c.expanded = nil
+	c.expanded, c.own_scope = nil, 0
 	// Custom properties of this element come first: others need them.
 	inline_first, inline_count := 0, 0
 	hint_first, hint_count := 0, 0
@@ -335,6 +335,7 @@ declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match,
 	if scope.count > 0 && c.scope_count < len(c.scopes) {
 		c.scopes[c.scope_count] = scope
 		c.styles[made].scope = u32(c.scope_count)
+		c.own_scope = u32(c.scope_count)
 		c.scope_count += 1
 	}
 }
@@ -741,7 +742,7 @@ expand :: proc "contextless" (c: ^Sheets, d: ^Decl, p: Property, sizes: ^Sizes) 
 		at := c.used
 		scope := c.styles[c.style_count - 1].scope
 		c.replaced = 0
-		if replaced(c, d.span, scope, 0, at + TEXT_MOST) && c.used > at {
+		if replaced(c, d.span, scope, scope == c.own_scope, 0, at + TEXT_MOST) && c.used > at {
 			from, to := at, c.used
 			for from < to && html.is_space(c.bytes[from]) {
 				from += 1
@@ -771,9 +772,9 @@ expand :: proc "contextless" (c: ^Sheets, d: ^Decl, p: Property, sizes: ^Sizes) 
 	return nil
 }
 
-// Adds a text with its variables replaced.
+// Adds a text with its variables replaced. For `is_own` see custom_find.
 @(private)
-replaced :: proc "contextless" (c: ^Sheets, s: Span, scope: u32, depth, most: int) -> bool {
+replaced :: proc "contextless" (c: ^Sheets, s: Span, scope: u32, is_own: bool, depth, most: int) -> bool {
 	c.replaced += 1
 	if depth > VARS_MOST || c.replaced > ALL_VARS_MOST {
 		return false
@@ -809,14 +810,14 @@ replaced :: proc "contextless" (c: ^Sheets, s: Span, scope: u32, depth, most: in
 			continue
 		}
 		// The variables in it are those of the element that it is from. https://www.w3.org/TR/css-variables-1/#substitute-a-var
-		if value, at, ok := custom_find(c, text_of(c, name.text), scope); ok && !is_env && replaced(c, value, at, depth + 1, most) {
+		if value, at, ok := custom_find(c, text_of(c, name.text), scope, is_own); ok && !is_env && replaced(c, value, at, true, depth + 1, most) {
 			continue
 		}
 		c.used = before
 		if comma.kind != .Comma {
 			return false
 		}
-		replaced(c, span(fall_from, fall_to), scope, depth + 1, most) or_return
+		replaced(c, span(fall_from, fall_to), scope, is_own, depth + 1, most) or_return
 	}
 	return piece_add(c, from, r.end, most)
 }
@@ -841,22 +842,31 @@ piece_add :: proc "contextless" (c: ^Sheets, from, to, most: int) -> bool {
 	return true
 }
 
+// `is_own`: the element whose style is made has set the variables of `scope` itself, and not one around it.
 @(private)
-custom_find :: proc "contextless" (c: ^Sheets, name: string, scope: u32) -> (value: Span, at: u32, ok: bool) {
-	for at = scope; at != 0; at = c.scopes[at].parent {
+custom_find :: proc "contextless" (c: ^Sheets, name: string, scope: u32, is_own: bool) -> (value: Span, at: u32, ok: bool) {
+	registered := registered_find(c, name)
+	search: for at = scope; at != 0; at = c.scopes[at].parent {
+		if registered != nil && !registered.inherits && (at != scope || !is_own) {
+			break
+		}
 		s := c.scopes[at]
 		for i := int(s.first + s.count) - 1; i >= int(s.first); i -= 1 {
 			if text_of(c, c.customs[i].name) == name {
 				value = c.customs[i].value
 				text := text_of(c, value)
 				if html.same(text, "initial") {
-					return {}, 0, false
+					break search
 				}
 				return value, at, true
 			}
 		}
 	}
-	return
+	// https://www.w3.org/TR/css-properties-values-api-1/#initial-value-descriptor
+	if registered != nil && registered.has_initial {
+		return registered.initial, 0, true
+	}
+	return {}, 0, false
 }
 
 // A style for a box that no element made. https://www.w3.org/TR/CSS22/visuren.html#anonymous-block-level

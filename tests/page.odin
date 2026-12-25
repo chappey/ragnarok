@@ -349,6 +349,7 @@ style_sheet_make :: proc(dice: ^Dice, rules: int, only_colors, has_letters: bool
 		"html { background: #eee } body:hover { background: red } html:focus-within { background: blue }\n",
 		"div { container-type: inline-size; font-size: 20px } div:hover { font-size: 15px } .a { container-type: normal !important }\n",
 		"p::first-letter, li::first-letter { font-size: 2em } b:hover, .b { color: red } p:hover, .d { color: green }\n",
+		"@property --v { syntax: '*'; inherits: false; initial-value: green } @property --w { syntax: '*'; inherits: false }\n",
 	}) {
 		if roll(dice, 5) == 0 {
 			strings.write_string(&b, extra)

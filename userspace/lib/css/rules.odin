@@ -221,6 +221,14 @@ at_rule_read :: proc "contextless" (r: ^Reader, name: string, number: u32, depth
 				block_skip(r)
 				continue
 			}
+			if html.same(name, "property") {
+				at := r.at
+				block_skip(r)
+				if around == nil {
+					property_register(c, from, to, at, max(r.at - 1, at))
+				}
+				return
+			}
 			kept, kept_query := c.layer, c.query
 			enters := false
 			switch {
@@ -286,6 +294,87 @@ import_read :: proc "contextless" (c: ^Sheets, from, to: int, number: u32) {
 		c.imports[c.import_count] = one
 		c.import_count += 1
 	}
+}
+
+/*
+@property: the name of a variable, and then what it is if no element says so. The last rule for a name counts.
+https://www.w3.org/TR/css-properties-values-api-1/#at-property-rule
+
+Values are not held against the `syntax`: a wrong one makes the property wrong that it ends up in.
+*/
+@(private)
+property_register :: proc "contextless" (c: ^Sheets, name_from, name_to, from, to: int) {
+	r := Reader{c, name_from, name_to}
+	name := next_solid(&r)
+	if name.kind != .Ident || name.text.count < 3 || text_of(c, name.text)[:2] != "--" || next_solid(&r).kind != .End {
+		return
+	}
+	one := Registered{name = name.text}
+	has_syntax, is_any, has_inherits := false, false, false
+	r = {c, from, to}
+	for {
+		t := next_solid(&r)
+		if t.kind == .End {
+			break
+		}
+		colon := next_solid(&r) if t.kind == .Ident else t
+		if colon.kind == .Semicolon {
+			continue
+		}
+		is_known := t.kind == .Ident && colon.kind == .Colon
+		for r.at < r.end && html.is_space(c.bytes[r.at]) {
+			r.at += 1
+		}
+		at, last := r.at, r.at
+		first := Token{}
+		count := 0
+		value: for {
+			v := next(&r)
+			#partial switch v.kind {
+			case .End, .Semicolon: break value
+			case .Space: continue
+			case .Open, .Function: block_skip(&r)
+			}
+			first = v if count == 0 else first
+			count += 1
+			last = r.at
+		}
+		descriptor := text_of(c, t.text)
+		switch {
+		case !is_known:
+		case html.same(descriptor, "syntax"):
+			if first.kind == .String && count == 1 {
+				has_syntax, is_any = true, text_of(c, first.text) == "*"
+			}
+		case html.same(descriptor, "inherits"):
+			word := text_of(c, first.text) if first.kind == .Ident && count == 1 else ""
+			if html.same(word, "true") || html.same(word, "false") {
+				one.inherits, has_inherits = html.same(word, "true"), true
+			}
+		case html.same(descriptor, "initial-value"): one.initial, one.has_initial = span(at, last), true
+		}
+	}
+	if !has_syntax || !has_inherits || !is_any && one.initial.count == 0 {
+		return
+	}
+	if old := registered_find(c, text_of(c, one.name)); old != nil {
+		old^ = one
+	} else if c.registered_count < len(c.registered) {
+		c.registered[c.registered_count] = one
+		c.registered_count += 1
+	} else {
+		c.cut = true
+	}
+}
+
+@(private)
+registered_find :: proc "contextless" (c: ^Sheets, name: string) -> ^Registered {
+	for &one in c.registered[:c.registered_count] {
+		if text_of(c, one.name) == name {
+			return &one
+		}
+	}
+	return nil
 }
 
 // -- Layers: https://www.w3.org/TR/css-cascade-5/#layering --

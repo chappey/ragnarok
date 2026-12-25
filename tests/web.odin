@@ -194,6 +194,35 @@ css_cascades :: proc(t: ^testing.T) {
 	}
 }
 
+// https://www.w3.org/TR/css-properties-values-api-1/#at-property-rule
+@(test)
+css_registers_variables :: proc(t: ^testing.T) {
+	ONE :: "@property --c{syntax:'*';inherits:false;initial-value:#111111}"
+	for c in ([]struct{sheet: string, color: u32}{
+		{ONE + "p{color:var(--c)}", 0xFF111111}, {ONE + "p{--c:#222222;color:var(--c)}", 0xFF222222},
+		{ONE + "div{--c:#222222} p{color:var(--c)}", 0xFF111111}, // not inherited
+		{ONE + "div{--c:#222222} p{color:var(--none,var(--c))}", 0xFF111111},
+		{ONE + "div{--c:#222222;--d:var(--c)} p{color:var(--d)}", 0xFF222222}, // but what was made of it is
+		{ONE + "div{--c:#222222} p{--d:var(--c);color:var(--d)}", 0xFF111111},
+		{ONE + "p{--c:initial;color:var(--c,red)}", 0xFF111111},
+		{"@property --c{syntax:\"<color>\";inherits:true;initial-value:#111111} div{--c:#222222} p{color:var(--c)}", 0xFF222222},
+		{"@property --c{syntax:\"*\";inherits:true} p{color:var(--c,#222222)}", 0xFF222222}, // has none
+		{ONE + "@property --c{inherits:false;syntax:\"*\";initial-value:#333333;} p{color:var(--c)}", 0xFF333333}, // the last one counts
+		{ONE + "@property --c{syntax:\"*\";initial-value:#333333} p{color:var(--c)}", 0xFF111111}, // is not valid, as these are not
+		{ONE + "@property --c{inherits:false;initial-value:#333333} p{color:var(--c)}", 0xFF111111},
+		{ONE + "@property --c{syntax:\"<color>\";inherits:false} p{color:var(--c)}", 0xFF111111},
+		{ONE + "@property c{syntax:\"*\";inherits:false;initial-value:#333333} p{color:var(--c)}", 0xFF111111},
+		{"@media (min-width:1px){" + ONE + "} p{color:var(--c)}", 0xFF111111}, {"@media (max-width:1px){" + ONE + "} p{color:var(--c,#222222)}", 0xFF222222},
+	}) {
+		color := css_style(css_read(CSS_PAGE, c.sheet), "two").color[.Color]
+		testing.expectf(t, color == c.color, "%s: 0x%x", c.sheet, color)
+	}
+	// As Tailwind 4 writes a shadow and a border
+	looks := css_style(css_read(CSS_PAGE, `@property --s{syntax:"*";inherits:false;initial-value:0 0 #0000} @property --b{syntax:"*";inherits:false;initial-value:solid}
+		#two{--t:0 1px 3px 0 #0003;box-shadow:var(--s),var(--t);border-style:var(--b);border-width:1px}`), "two")
+	testing.expect(t, looks.shadowed && looks.length[.Border_Top_Width].px == 1)
+}
+
 // https://www.w3.org/TR/css-values-4/#calc-notation
 @(test)
 css_calculates :: proc(t: ^testing.T) {
@@ -295,7 +324,7 @@ css_reads_colors :: proc(t: ^testing.T) {
 @(test)
 css_survives_damage :: proc(t: ^testing.T) {
 	SHEET :: `@media (min-width:1px){.x,p:not(#a):nth-child(2n+1){margin:calc(1px + 2%) auto;color:rgb(1 2 3)}} @layer a{div:has(>p){--v:1px;width:var(--v)}} ` +
-	         `#box{display:grid;grid-template-columns:repeat(auto-fill,minmax(10px,1fr)) [a];background:url(x) linear-gradient(red,blue)} p::before{content:"\41"}`
+	         `#box{display:grid;grid-template-columns:repeat(auto-fill,minmax(10px,1fr)) [a];background:url(x) linear-gradient(red,blue)} p::before{content:"\41"} @property --v{syntax:"*";inherits:false;initial-value:1px}`
 	dice: Dice
 	for round in 0 ..< 1000 {
 		bytes := slice.clone(transmute([]u8)string(SHEET), context.temp_allocator)

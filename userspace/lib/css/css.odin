@@ -249,6 +249,9 @@ Sheets :: struct {
 	marks:        Marks, // by marks_open: what has to be made again
 	has_letters:  bool, // some element has a ::first-letter
 	shows_attrs:  bool, // the text of some ::before or ::after has an attr()
+	registered:   [REGISTERED_MOST]Registered,
+	registered_count: int,
+	own_scope:    u32, // the variables that the element itself sets, while its style is made, or 0
 	d:            ^html.Document,
 	plain:        bool, // by the caller: what the elements say about their own looks does not count
 	is_visited:   Visited,
@@ -328,6 +331,16 @@ Custom :: struct {
 	name, value: Span,
 }
 
+REGISTERED_MOST :: 256 // our choice: Tailwind 4 has some 80 of them
+
+// What an @property says of a variable
+@(private)
+Registered :: struct {
+	name, initial: Span,
+	inherits:      bool,
+	has_initial:   bool, // which can be empty
+}
+
 text_of :: proc "contextless" (c: ^Sheets, s: Span) -> string {
 	return string(c.bytes[s.at:][:s.count])
 }
@@ -359,7 +372,7 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.layer, c.layer_count, c.layers[0], c.nest = 0, 1, {}, {}
 	c.item_name = {}
 	c.query, c.query_count, c.container_count, c.has_near = 0, 1, 1, false
-	c.quotes_count, c.asked_count = 2, 0
+	c.quotes_count, c.asked_count, c.registered_count = 2, 0, 0
 	c.in_has, c.anchor, c.has_left = false, 0, HAS_ALL_STEPS_MOST
 	c.buckets = {}
 	c.width, c.height = width, height
