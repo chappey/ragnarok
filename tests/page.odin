@@ -14,7 +14,7 @@ import "lib:page"
 PAGE_WIDE :: 320
 PAGE_HIGH :: 240
 
-page_new :: proc() -> ^page.Page {
+page_new :: proc(sifts := false) -> ^page.Page {
 	files := page.Font_Files {
 		regular = #partial {
 			.Mono  = #load("../userspace/lib/font/JetBrainsMono-Regular.ttf"),
@@ -27,7 +27,7 @@ page_new :: proc() -> ^page.Page {
 		},
 	}
 	p := new(page.Page)
-	is_open := page.open(p, &files)
+	is_open := page.open(p, &files, sifts)
 	assert(is_open)
 	return p
 }
@@ -433,10 +433,24 @@ another with the same tree and sheets makes everything from the start each time.
 */
 @(test)
 page_restyles_as_if_anew :: proc(t: ^testing.T) {
-	a, b := page_new(), page_new()
+	restyles_as_if_anew(t, false)
+}
+
+// The same with rules left out for as long as nothing can have them.
+@(test)
+page_sifts_and_restyles :: proc(t: ^testing.T) {
+	restyles_as_if_anew(t, true)
+}
+
+restyles_as_if_anew :: proc(t: ^testing.T, sifts: bool) {
+	a, b := page_new(sifts), page_new()
+	lacked := 0
 	defer free(a)
 	defer free(b)
-	defer delete(g_typed_in)
+	defer {
+		delete(g_typed_in)
+		g_typed_in = nil
+	}
 	a.values, b.values = typed_value, typed_value
 	a.c.styles, a.c.rares = a.c.styles[:900], a.c.rares[:900] // what is replaced fills them soon
 	counts: [css.Changed]int
@@ -452,6 +466,13 @@ page_restyles_as_if_anew :: proc(t: ^testing.T) {
 				fmt.sbprintf(&done, "%s; ", change_make(&dice, a, b))
 			}
 			counts[page.restyle(a, 0)] += 1
+			if page.lacks_rules(a) {
+				lacked += 1
+				page.style_begin(a, PAGE_WIDE, PAGE_HIGH)
+				css.sheet_add(&a.c, sheet)
+				page.lay(a)
+				testing.expect(t, !page.lacks_rules(a))
+			}
 			page.lay(b)
 			if what := page_differs(a, b); what != "" {
 				testing.expectf(t, false, "round %d, step %d, after %s%s\n%s\n%s", round, step, strings.to_string(done), what, text, sheet)
@@ -461,6 +482,61 @@ page_restyles_as_if_anew :: proc(t: ^testing.T) {
 		free_all(context.temp_allocator)
 	}
 	testing.expectf(t, counts[.Nothing] > 100 && counts[.Colors] > 30 && counts[.Places] > 100, "%v", counts)
+	testing.expectf(t, (lacked > 10) == sifts, "%d", lacked)
+}
+
+// What is left out must be what nothing can have, also in a sheet that is broken somewhere.
+@(test)
+page_sifts_what_does_not_count :: proc(t: ^testing.T) {
+	a, b := page_new(true), page_new()
+	defer free(a)
+	defer free(b)
+	PAGE :: "<div class=a id=x title=u><p class='b c'>w<b data-k=v>w</b></p><i>w</i></div>"
+	page_read(a, PAGE)
+	own := a.c.selector_count // of our own sheet
+	for c in ([]struct{sheet: string, kept: int}{
+		{".a{color:red}", 1}, {".k{color:red}", 0}, {".k,.a,#k,p{color:red}", 2}, {".k .a,.a .k,.a>k,.a+[k]{color:red}", 0}, {"#x p.b{color:red}", 1},
+		{"[title=u]{color:red}[title=v]{color:red}[title^=v]{color:red}", 2}, {"[data-k=V],B{color:red}", 2}, {"p::selection,p:target,p::before{color:red}", 1},
+		{":is(.k,.l) p{color:red}", 0}, {":is(.k,.b) p{color:red}", 3}, {".b:not(.k){color:red}", 2}, {".a:has(.k){color:red}", 2},
+		{"@media print{p{color:red}}@media screen{p{color:red}.k{color:red}}@supports(color:red){@layer y{i{color:red}}}", 2},
+		{".k{color:red;p{color:red}}", 0}, {".k{color:red;:not(&){color:blue}}", 4}, {".b{color:red;.k{color:blue;p &{color:red}}:hover{color:green}}", 3},
+		{".k,#k,.a{p{color:blue}}.a p{color:red}", 4}, {"}.a{color:red}", 1}, {"@media screen{p;i{color:red}}b{color:red}", 2}, {"@media screen{p}b{color:red}", 1},
+		{"@-1x a;p{color:red}i{color:red}", 1}, {"@-x a;p{color:red}i{color:red}", 2}, {"@--x a;p{color:red}i{color:red}", 2},
+	}) {
+		page_read(a, PAGE, c.sheet)
+		page_read(b, PAGE, c.sheet)
+		testing.expect_value(t, page_differs(a, b), "")
+		testing.expectf(t, a.c.selector_count - own == c.kept, "%s: %d", c.sheet, a.c.selector_count - own)
+	}
+	TWICE :: "@layer x{p{color:red}}@layer y{p{color:blue}}i{color:red}@media screen{b{width:1px!important}}@keyframes k{to{top:0}}"
+	for p, i in ([2]^page.Page{a, b}) {
+		page.load(p, transmute([]u8)string(PAGE))
+		page.style_begin(p, PAGE_WIDE, PAGE_HIGH)
+		css.sheet_add(&p.c, TWICE, comes_again = i == 0)
+		css.sheet_add(&p.c, "@layer y,x;i{color:blue}b{width:2px!important}")
+		css.sheet_add(&p.c, TWICE)
+		page.lay(p)
+	}
+	testing.expect_value(t, page_differs(a, b), "")
+	testing.expect(t, a.c.selector_count == b.c.selector_count - 5)
+	dice: Dice
+	for _ in 0 ..< 1500 {
+		text := tree_make(&dice, 1 + roll(&dice, 12))
+		sheet := transmute([]u8)style_sheet_make(&dice, 1 + roll(&dice, 20), false, false)
+		signs := "{}{}()[];:,\"'\\/*@&#.!url(<!---->\n "
+		for _ in 0 ..< roll(&dice, 6) {
+			from := roll(&dice, len(signs))
+			at := roll(&dice, len(sheet))
+			copy(sheet[at:], signs[from:min(from + 1 + roll(&dice, 4), len(signs))])
+		}
+		page_read(a, text, string(sheet))
+		page_read(b, text, string(sheet))
+		if what := page_differs(a, b); what != "" {
+			testing.expectf(t, false, "%s\n%s\n%s", what, text, string(sheet))
+			return
+		}
+		free_all(context.temp_allocator)
+	}
 }
 
 // Cases that chance does not find soon: a container whose `em` is another one while its size and what is right in it stay,

@@ -266,6 +266,9 @@ attr_changed :: proc "contextless" (c: ^Sheets, id: Id, name, before: string) ->
 	after, _ := html.attr(c.d, id, name)
 	what := Subject{attr = name, before = before, after = after}
 	n := &c.d.nodes[id]
+	if n.user != 0 {
+		names_note(c, id)
+	}
 	mark(c, id) // style="" and all that hints_add reads
 	#partial switch n.tag {
 	case .Table:

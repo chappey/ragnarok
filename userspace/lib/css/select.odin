@@ -95,15 +95,24 @@ PARTS_MOST :: 48 // our choice: in one selector
 NEST_MOST  :: 4 // our choice: lists in lists
 
 // A list, for a rule. False if one of them is not valid. https://www.w3.org/TR/selectors-4/#invalid
+// `most` is the specificity of all, without those of ::before and its like.
 @(private)
-selectors_read :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
+selectors_read :: proc "contextless" (c: ^Sheets, from, to: int, most: ^u32) -> bool {
 	r := Reader{c, from, to}
 	for {
+		selector_count, part_count := c.selector_count, c.part_count
 		number, end, ok := selector_read(&r, 0)
 		if !ok || number == 0 {
 			return false
 		}
-		c.selectors[number].top = true
+		s := &c.selectors[number]
+		s.top = true
+		if s.pseudo == .None {
+			most^ = max(most^, s.specificity)
+		}
+		if choices := 0; c.sifts && !can_fit(c, number, true, &choices) {
+			c.selector_count, c.part_count = selector_count, part_count
+		}
 		if end.kind == .End {
 			return true
 		}
@@ -339,7 +348,8 @@ question_begin :: proc "contextless" (c: ^Sheets, text: string, scope: Id) -> (q
 	kept := keep(c, text)
 	if int(kept.count) == len(text) {
 		q.first = u32(c.selector_count)
-		ok = selectors_read(c, q.used, c.used)
+		most: u32
+		ok = selectors_read(c, q.used, c.used, &most)
 		q.last = u32(c.selector_count)
 	} else {
 		c.cut = true

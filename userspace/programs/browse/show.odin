@@ -193,6 +193,9 @@ states_show :: proc "contextless" () {
 	changed := page.restyle(g_page, html.find(&g_page.d, g_top))
 	cost_note(.Changes, from)
 	scripts_looked(ipc.now_us() - from)
+	if page.lacks_rules(g_page) {
+		page_now(.Looks)
+	}
 	if changed != .Nothing {
 		inlines_forget() // a drawing in the page can have other colors
 	}
@@ -237,6 +240,10 @@ page_step :: proc "contextless" (now: u64) -> bool {
 		g_top = html.ref_of(&g_page.d, reader_top()) if tab().reader else {}
 		from := ipc.now_us()
 		page.style(g_page)
+		if page.lacks_rules(g_page) {
+			sheets_give()
+			page.style(g_page)
+		}
 		cost_note(.Styles, from)
 	}
 	laying := ipc.now_us()

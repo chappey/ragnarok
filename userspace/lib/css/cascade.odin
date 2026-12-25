@@ -135,6 +135,7 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 	count := 0
 	c.steps = 0
 	n := &d.nodes[id]
+	names_note(c, id)
 	pseudos: bit_set[Pseudo]
 	add :: proc "contextless" (c: ^Sheets, id: Id, at: u32, matches: ^[MATCHES_MOST]Match, count: ^int, pseudos: ^bit_set[Pseudo]) {
 		search: for number := c.buckets[at]; number != 0; number = c.selectors[number].next {

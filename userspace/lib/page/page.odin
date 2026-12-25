@@ -19,10 +19,10 @@ NODES_MOST     :: 120_000
 ATTRS_MOST     :: 160_000
 TEXT_BYTES     :: 6 << 20
 SHOWN_BYTES    :: 2 << 20
-SHEET_BYTES    :: 3 << 20
-SELECTORS_MOST :: 30_000
-PARTS_MOST     :: 90_000
-DECLS_MOST     :: 60_000
+SHEET_BYTES    :: 2560 << 10 // the largest that was found took 1400 KiB of it: cnn.com, with its sheets of 3000 KiB
+SELECTORS_MOST :: 24_000
+PARTS_MOST     :: 50_000
+DECLS_MOST     :: 36_000
 STYLES_MOST    :: 24_000
 RARES_MOST     :: 12_000
 BOXES_MOST     :: 40_000
@@ -77,11 +77,12 @@ Memory :: struct {
 	selectors: [SELECTORS_MOST]css.Selector,
 	parts:     [PARTS_MOST]css.Part,
 	decls:     [DECLS_MOST]css.Decl,
+	names:     [css.SIFT_WORDS]u64,
 	restyled:  [3 * ((NODES_MOST + 63) / 64)]u64,
 	styles:    [STYLES_MOST]css.Style,
 	rares:     [RARES_MOST]css.Rare,
 	scopes:    [4096]css.Scope,
-	customs:   [4096]css.Custom,
+	customs:   [8192]css.Custom,
 	boxes:     [BOXES_MOST]layout.Box,
 	items:     [ITEMS_MOST]layout.Item,
 	frags:     [FRAGS_MOST]layout.Frag,
@@ -101,8 +102,9 @@ Font_Files :: struct {
 	regular, bold: [css.Family][]u8,
 }
 
-// Memory that is all zero becomes a page.
-open :: proc "contextless" (p: ^Page, files: ^Font_Files) -> bool {
+// Memory that is all zero becomes a page. If it `sifts`, rules are left out that nothing in the page can have, and whoever
+// changes the page or its styles has to ask `lacks_rules` after that.
+open :: proc "contextless" (p: ^Page, files: ^Font_Files, sifts := false) -> bool {
 	for family in css.Family {
 		file := files.regular[family]
 		p.type.fonts[family] = font.open(file if file != nil else files.regular[.Mono]) or_return
@@ -121,6 +123,9 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files) -> bool {
 	c := &p.c
 	c.bytes, c.selectors, c.parts, c.decls = p.sheets[:], p.selectors[:], p.parts[:], p.decls[:]
 	c.is_state, c.user_ptr = is_state, p
+	if sifts {
+		css.sift_open(c, p.names[:])
+	}
 	c.styles, c.rares, c.scopes, c.customs = p.styles[:], p.rares[:], p.scopes[:], p.customs[:]
 	l := &p.l
 	l.d, l.c, l.user_ptr = &p.d, &p.c, p
@@ -162,6 +167,12 @@ resize :: proc "contextless" (p: ^Page, width, height: int, zoom := f32(1)) -> b
 	css.resize(&p.c, f32(width), f32(height), zoom) or_return
 	p.l.width, p.l.height = f32(width), f32(height)
 	return true
+}
+
+// Something came into the page since the sheets were given that they can have rules for. They have to be given again,
+// from `style_begin` on. Ask it after `style` and `restyle`.
+lacks_rules :: proc "contextless" (p: ^Page) -> bool {
+	return css.lacks_rules(&p.c)
 }
 
 lay :: proc "contextless" (p: ^Page, top := Id(0)) {

@@ -10,17 +10,21 @@ DEPTH_MOST :: 8 // our choice: of rules and @media in one another
 sheet_read :: proc "contextless" (c: ^Sheets, text: string, number: u32, charset := html.Charset.Utf8) {
 	at := c.used
 	if kind, skip := charset_of(c, text, charset); kind == .Utf8 {
+		skip := skip
+		c.sifts = len(c.names) > 0 && c.origin == .Author
+		if c.sifts {
+			skip += rules_sift(c, text[skip:], number, 0)
+			at = c.used
+		}
 		keep(c, text[skip:])
 	} else {
 		count, cut := html.decode(c.bytes[at:], transmute([]u8)text[skip:], kind)
 		c.used += count
 		c.cut |= cut
 	}
-	if c.used == at {
-		return
-	}
 	r := Reader{c, at, c.used}
 	rules_read(&r, number, 0)
+	c.sifts = false
 }
 
 // How a sheet is encoded, and how many bytes in front only say that. https://www.w3.org/TR/css-syntax-3/#input-byte-stream
@@ -79,12 +83,14 @@ Rule :: struct {
 	decl_from:   int, // of the part that is being read
 	later:       bool, // something stood in it already
 	nest:        Nest, // made for the first rule in it
+	most:        u32, // the specificity of all of its selectors, also those that were left out
 }
 
 // https://www.w3.org/TR/css-syntax-3/#consume-qualified-rule. In a block a ; or } in front of its { ends it. In another rule:
-// https://www.w3.org/TR/css-nesting-1/#syntax
+// https://www.w3.org/TR/css-nesting-1/#syntax. `is_alone`: there is nothing else in the reader, and all that is in the rule
+// is about what its own selectors fit.
 @(private)
-rule_read :: proc "contextless" (r: ^Reader, number: u32, depth: int, around: ^Rule) {
+rule_read :: proc "contextless" (r: ^Reader, number: u32, depth: int, around: ^Rule, is_alone := false) {
 	c := r.c
 	from := r.at
 	to := from
@@ -118,7 +124,18 @@ rule_read :: proc "contextless" (r: ^Reader, number: u32, depth: int, around: ^R
 	}
 	rule := Rule{first = c.selector_count, number = number, depth = depth}
 	part_count := c.part_count
-	ok := depth <= DEPTH_MOST && selectors_read(c, from, to)
+	ok := depth <= DEPTH_MOST && selectors_read(c, from, to, &rule.most)
+	if ok && c.selector_count == rule.first { // no element can have it
+		s := Skim{text = string(c.bytes[:r.end]), at = r.at}
+		if is_alone || skim_to(&s, .Block) && !s.nests {
+			c.nest = kept
+			r.at = r.end if is_alone else s.at + 1
+			return
+		}
+		c.sifts = false
+		selectors_read(c, from, to, &rule.most)
+		c.sifts = true
+	}
 	c.nest = kept
 	if !ok {
 		c.selector_count, c.part_count = rule.first, part_count
@@ -176,7 +193,7 @@ nest_of :: proc "contextless" (c: ^Sheets, rule: ^Rule) -> Nest {
 	if rule.nest.inside {
 		return rule.nest
 	}
-	rule.nest.inside = true
+	rule.nest.inside, rule.nest.specificity = true, rule.most
 	for i in rule.first ..< rule.last {
 		if !c.selectors[i].top || c.selectors[i].pseudo != .None {
 			continue
@@ -188,7 +205,6 @@ nest_of :: proc "contextless" (c: ^Sheets, rule: ^Rule) -> Nest {
 		c.selectors[at].top = false
 		c.selectors[at].next = rule.nest.list
 		rule.nest.list = u32(at)
-		rule.nest.specificity = max(rule.nest.specificity, c.selectors[at].specificity)
 	}
 	return rule.nest
 }

@@ -267,6 +267,10 @@ Sheets :: struct {
 	d:            ^html.Document,
 	plain:        bool, // by the caller: what the elements say about their own looks does not count
 	is_visited:   Visited,
+	names:        []u64, // see sift.odin. Empty: all rules are kept
+	missed:       []u64,
+	misses, sifts, lacks: bool, // one bit of `missed` is set; rules are left out now; and one of those is needed
+	repeats:      bool, // this sheet comes again, so only the order of its layers counts
 	is_state:     Is_State, // nil: nothing is, but what the page says is checked
 	user_ptr:     rawptr,
 	root_size:    f32,
@@ -406,6 +410,7 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.animate_left = ANIMATE_STEPS_MOST
 	c.buckets = {}
 	c.width, c.height = width, height
+	sift_begin(c)
 	c.origin = .Browser
 	sheet_read(c, DEFAULTS, 0)
 	if d.quirks {
@@ -440,7 +445,8 @@ resize :: proc "contextless" (c: ^Sheets, width, height: f32, zoom := f32(1)) ->
 
 // Adds a sheet of the page, behind the others. `number` is only for its imports and pictures, and `layer` for a sheet
 // that was imported into one. For one with a file of its own `charset` is what the server says about it, or .Unknown.
-sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0, layer := "", layered := false, charset := html.Charset.Utf8) {
+// `comes_again`: the same one follows once more, in the same layer, so that all of its rules win over those of this one.
+sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0, layer := "", layered := false, charset := html.Charset.Utf8, comes_again := false) {
 	if c.sheet_count == 0 {
 		c.sheet_ends[0] = {u32(c.used), 0} // our own
 		c.sheet_count = 1
@@ -450,7 +456,9 @@ sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0, layer :=
 		name := keep(c, layer)
 		c.layer = layer_of(c, at, at + int(name.count))
 	}
+	c.repeats = comes_again
 	sheet_read(c, text, u32(number), charset)
+	c.repeats = false
 	c.layer = 0
 	if c.sheet_count < SHEETS_MOST {
 		c.sheet_ends[c.sheet_count] = {u32(c.used), u32(number)}

@@ -67,7 +67,7 @@ page_open :: proc(with_ahem: bool) {
 			files.regular[.Mono], files.bold[.Mono] = ahem, ahem
 		}
 		g_pages[i] = new(page.Page)
-		is_open := page.open(g_pages[i], &files)
+		is_open := page.open(g_pages[i], &files, sifts = true)
 		assert(is_open, "a font cannot be read")
 		g_pages[i].pictures, g_pages[i].values = picture_of, value_of
 	}

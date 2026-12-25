@@ -118,7 +118,7 @@ sheets_give :: proc "contextless" () {
 					css.sheet_add(c, html.text_of(d, d.nodes[text].text), i + 1)
 				}
 			} else if text, charset, ok := sheet_text(s); ok {
-				css.sheet_add(c, text, i + 1, string(s.layer[:s.layer_count]), s.layered, charset)
+				css.sheet_add(c, text, i + 1, string(s.layer[:s.layer_count]), s.layered, charset, sheet_repeats(i, media))
 			}
 			for imported in c.imports[known:c.import_count] {
 				if import_add(i, css.text_of(c, imported.url), css.text_of(c, imported.layer), imported.layered) {
@@ -129,6 +129,22 @@ sheets_give :: proc "contextless" () {
 		fonts_find()
 		return
 	}
+}
+
+// Whether the same sheet follows once more. Some sites name one for each part of the page that wants it.
+@(private = "file")
+sheet_repeats :: proc "contextless" (number: int, media: string) -> bool {
+	s := &g_sheets[number]
+	for i in number + 1 ..< g_sheet_count {
+		other := &g_sheets[i]
+		if other.hash == s.hash && other.key == s.key && s.parent == 0 && other.parent == 0 {
+			if node := html.find(&g_page.d, other.node); node != 0 {
+				again, _ := html.attr(&g_page.d, node, "media")
+				return again == media
+			}
+		}
+	}
+	return false
 }
 
 // What came for a sheet of its own address. Only what the server calls one, as another site could name a page here that

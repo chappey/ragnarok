@@ -55,7 +55,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		regular = #partial {.Sans = ipc.font_request(.Sans), .Serif = ipc.font_request(.Serif), .Mono = ipc.font_request(.Mono)},
 		bold    = #partial {.Sans = ipc.font_request(.Sans_Bold), .Serif = ipc.font_request(.Serif_Bold)},
 	}
-	if !page.open(g_page, &files) {
+	if !page.open(g_page, &files, sifts = true) {
 		ipc.exit("The fonts of the system are missing")
 	}
 	g_page.pictures, g_page.values = picture_of, control_shows
