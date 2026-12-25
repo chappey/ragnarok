@@ -22,6 +22,7 @@ LISTED_MOST    :: 200 // our choice: files in that which are shown
 LOSSES_MOST    :: 8 // our choice: files that could not be saved, and why
 BOOKMARKS_MOST :: 200 // our choice. More in the file stay there, but are not shown
 SETTLE_US      :: u64(2_000_000) // our choice: until cookies are written after a change
+#assert(cookie.FILE_BYTES_MOST <= FLAT_BYTES)
 
 Bookmark :: struct {
 	address:     Address,
@@ -379,37 +380,27 @@ bookmarks_save :: proc "contextless" (done: string) {
 
 @(private = "file")
 cookies_load :: proc "contextless" () {
-	text, error := file_text(g_cookies_file)
-	if error != .None {
+	if g_cookies_file == nil {
+		return
+	}
+	count := 0
+	error := ipc.fs_call(g_cookies_file, .Open)
+	if error == .None {
+		count, error = ipc.fs_load(g_cookies_file, g_flat[:cookie.FILE_BYTES_MOST])
+	}
+	if error != .None && error != .Not_Found {
 		g_cookies_file = nil // it stays as it is
 		note_set("The cookies cannot be read: ", ipc.fs_error_text(error))
 	}
-	r := ini.reader(text)
-	host, path, name, content: [cookie.BYTES_MOST]u8
-	counts: [4]int
-	expires: u64
+	r := cookie.file_reader(string(g_flat[:count]))
 	now := ipc.now_unix()
-	for section, key, value in ini.next(&r) {
-		if section != "cookie" {
-			continue
-		}
-		switch key {
-		case "host":    counts = {copy(host[:], value), 0, 0, 0}
-		case "path":    counts[1] = copy(path[:], value)
-		case "name":    counts[2] = copy(name[:], value)
-		case "value":   counts[3] = copy(content[:], value)
-		case "expires": expires, _ = fmt.parse_u64(value)
-		case "flags": // the last line of each
-			if expires != 0 && expires < 1 << 40 && counts[2] > 0 {
-				cookie.put(g_jar, string(host[:counts[0]]), string(path[:counts[1]]), string(name[:counts[2]]), string(content[:counts[3]]),
-				           i64(expires), now, cookie.traits_read(value))
-			}
-			counts, expires = {}, 0
+	for k in cookie.file_next(&r) {
+		if k.expires != 0 {
+			cookie.put(g_jar, k.host, k.path, k.name, k.value, k.expires, now, k.traits)
 		}
 	}
 	g_cookies_seen = g_jar.changes
 }
-
 // Writes them a while after a change. Those without a date end with this program.
 cookies_step :: proc "contextless" (now: u64) {
 	if g_cookies_file == nil || g_jar.changes == g_cookies_seen {
@@ -432,26 +423,7 @@ cookies_save :: proc "contextless" () {
 		return
 	}
 	g_cookies_seen, g_cookies_us = g_jar.changes, 0
-	w := ini.Writer{into = g_text[:]}
-	ini.put_comment(&w, "Whoever has these is logged in as you")
-	digits: [20]u8
-	for &c in g_jar.cookies {
-		if !c.is_there || c.expires == 0 {
-			continue
-		}
-		before := w
-		flags: [4]u8
-		error := ini.put(&w, "cookie", "host", cookie.host_of(&c))
-		for pair in ([5][2]string{{"path", cookie.path_of(&c)}, {"name", cookie.name_of(&c)}, {"value", cookie.value_of(&c)}, {"expires", fmt.format_u64(&digits, u64(c.expires))}, {"flags", cookie.traits_write(c.traits, &flags)}}) {
-			if error == .None {
-				error = ini.put(&w, "cookie", pair[0], pair[1])
-			}
-		}
-		if error != .None {
-			w = before
-		}
-	}
-	if error := file_put(g_cookies_file, g_text[:w.count]); error != .None {
+	if error := file_put(g_cookies_file, g_flat[:cookie.file_write(g_jar, g_flat, ipc.now_unix())]); error != .None {
 		note_set("The cookies cannot be saved: ", ipc.fs_error_text(error))
 	}
 }

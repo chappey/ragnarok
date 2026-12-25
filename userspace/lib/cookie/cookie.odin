@@ -325,35 +325,6 @@ clear :: proc "contextless" (jar: ^Jar) {
 	jar.changes += 1
 }
 
-// -- In a file --
-
-/*
-Letters for a line `flags = `. That a script may know of a cookie is what the file says, and not that it may not: files
-from before we kept HttpOnly do not say, and so what is in them stays hidden until its server sets it again.
-*/
-traits_write :: proc "contextless" (t: Traits, into: ^[4]u8) -> string {
-	count := 0
-	for flag in ([5]struct {
-		on:     bool,
-		letter: u8,
-	}{{t.host_only, 'h'}, {t.secure, 'e'}, {!t.http_only, 'j'}, {t.same_site == .Strict, 's'}, {t.same_site == .None, 'n'}}) {
-		if flag.on {
-			into[count] = flag.letter
-			count += 1
-		}
-	}
-	return string(into[:count])
-}
-
-traits_read :: proc "contextless" (text: string) -> Traits {
-	return {
-		host_only = index(text, 'h') >= 0,
-		secure    = index(text, 'e') >= 0,
-		http_only = index(text, 'j') < 0,
-		same_site = .None if index(text, 'n') >= 0 else .Strict if index(text, 's') >= 0 else .Lax,
-	}
-}
-
 // -- Who matches whom --
 
 // https://www.rfc-editor.org/rfc/rfc6265.html#section-5.1.3
