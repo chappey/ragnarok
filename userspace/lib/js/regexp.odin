@@ -83,6 +83,7 @@ Maker :: struct {
 	backwards:  bool, // in a part that looks behind, which is matched from its end to its beginning
 	registers:  int,
 	names:      ^Array, // the name of a group is at its index
+	hidden:     [GROUPS_MOST / 32]u32, // groups in the other choices than the one that is made
 	why:        string,
 }
 
@@ -173,9 +174,8 @@ accept_text :: proc "contextless" (m: ^Maker, text: string) -> bool {
 	return true
 }
 
-// How many groups there are, which says what \1 means, and in Annex B what a name means
-// https://262.ecma-international.org/11.0/#sec-patterns-static-semantics-early-errors
-// https://262.ecma-international.org/11.0/#sec-regular-expressions-patterns
+// How many groups there are, which says what \1 means, and their names: one may come after what refers to it.
+// https://262.ecma-international.org/16.0/#sec-countleftcapturingparenswithin
 @(private="file")
 groups_count :: proc "contextless" (m: ^Maker) {
 	in_class := false
@@ -193,9 +193,14 @@ groups_count :: proc "contextless" (m: ^Maker) {
 				if unit(m, 2) != '<' || unit(m, 3) == '=' || unit(m, 3) == '!' {
 					continue
 				}
-				m.has_names = true
+				m.at += 3
+				name_add(m, m.groups_all)
+				m.at -= 1
 			}
 			m.groups_all += 1
+			if m.groups_all > GROUPS_MOST {
+				mistake(m, "Too many captures")
+			}
 		}
 	}
 	m.at = 0
@@ -210,6 +215,10 @@ choices_make :: proc "contextless" (m: ^Maker) -> (may_be_empty: bool) {
 		return
 	}
 	last := -1 // of the jumps to the end. Each has the one before as its operand
+	groups := m.groups
+	defer for group in groups ..< m.groups {
+		m.hidden[group / 32] &~= 1 << uint(group % 32)
+	}
 	for {
 		start := m.count
 		may_be_empty |= sequence_make(m)
@@ -218,6 +227,9 @@ choices_make :: proc "contextless" (m: ^Maker) -> (may_be_empty: bool) {
 		}
 		if !insert(m, start, encode(.Try, m.count - start + 1)) {
 			return
+		}
+		for group in groups ..< m.groups {
+			m.hidden[group / 32] |= 1 << uint(group % 32)
 		}
 		emit(m, .Jump, last)
 		last = m.count - 1
@@ -506,7 +518,13 @@ group_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool)
 		group := m.groups
 		m.groups += 1
 		if accept_text(m, "?<") {
-			name_add(m, group)
+			for more(m) && !accept(m, '>') { // It is read already.
+				m.at += 1
+			}
+			name_check(m, group)
+			if m.why != "" {
+				return
+			}
 		} else if accept(m, '?') {
 			mistake(m, "Invalid group")
 			return
@@ -567,26 +585,55 @@ modifiers_read :: proc "contextless" (m: ^Maker) -> Regexp_Flags {
 	return flags
 }
 
-// Up to the >
+// GroupName, behind the <
+// https://262.ecma-international.org/16.0/#sec-patterns
 @(private="file")
 name_read :: proc "contextless" (m: ^Maker) -> (name: Value, ok: bool) {
-	start := m.at
-	for more(m) && unit(m) != '>' {
-		c := unit(m)
-		if c < 0x80 && !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '$' || c >= '0' && c <= '9' && m.at > start) {
-			break
+	b := builder(m.vm, 16)
+	for is_first := true; more(m); is_first = false {
+		if !is_first && accept(m, '>') {
+			name = builder_done(&b) or_return
+			s := string_atom(m.vm, as_string(name))
+			return string_value(s), s != nil
 		}
-		m.at += 1
+		c, units := rune_at(m.source, m.at)
+		m.at += units
+		if c == '\\' {
+			c = name_escape(m) or_return
+		}
+		if !is_name_char(m.vm, c, is_first) {
+			return
+		}
+		put_rune(&b, c)
 	}
-	end := m.at
-	if start == end || !accept(m, '>') {
+	return
+}
+
+// With or without the flag u it may be of more than four digits, or of two halves.
+// https://262.ecma-international.org/16.0/#prod-RegExpIdentifierStart
+@(private="file")
+name_escape :: proc "contextless" (m: ^Maker) -> (c: rune, ok: bool) {
+	before := m.flags
+	defer m.flags = before
+	m.flags += {.Unicode}
+	if unit(m) != 'u' {
 		return
 	}
-	s := string_slice(m.vm, m.source, start, end)
-	if s != nil {
-		s = string_atom(m.vm, s)
+	return char_escape(m, false)
+}
+
+@(private="file")
+is_name_char :: proc "contextless" (vm: ^VM, c: rune, is_first: bool) -> bool {
+	switch c {
+	case 'a' ..= 'z', 'A' ..= 'Z', '$', '_': return true
+	case '0' ..= '9', 0x200C, 0x200D: return !is_first
 	}
-	return string_value(s), s != nil
+	if c < 0x80 {
+		return false
+	}
+	vm.fuel -= 500
+	p := property_find("ID_Start" if is_first else "ID_Continue", "", false) or_return
+	return has_property(c, p)
 }
 
 @(private="file")
@@ -596,20 +643,31 @@ name_add :: proc "contextless" (m: ^Maker, group: int) {
 		mistake(m, "Invalid capture group name")
 		return
 	}
+	m.has_names = true
 	if m.names == nil {
 		m.names = array_new(m.vm)
-	}
-	if m.names != nil {
-		for known in m.names.items[:m.names.count] {
-			if known == name {
-				mistake(m, "Duplicate capture group name")
-				return
-			}
-		}
 	}
 	if m.names == nil || !array_put(m.vm, m.names, group, name) {
 		mistake(m, "Out of memory")
 	}
+}
+
+// Two groups may have a name if they are in different choices, so that at most one of them can take part.
+// https://262.ecma-international.org/16.0/#sec-patterns-static-semantics-early-errors
+@(private="file")
+name_check :: proc "contextless" (m: ^Maker, group: int) {
+	if m.names == nil || group >= int(m.names.count) {
+		mistake(m, "Invalid capture group name")
+		return
+	}
+	name := m.names.items[group]
+	for other in 1 ..< group {
+		if m.names.items[other] == name && m.hidden[other / 32] >> uint(other % 32) & 1 == 0 {
+			mistake(m, "Duplicate capture group name")
+			return
+		}
+	}
+	m.vm.fuel -= i64(group >> 2)
 }
 
 // AtomEscape, and what Annex B adds
@@ -667,12 +725,18 @@ escape_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool
 			if ok {
 				name, ok = name_read(m)
 			}
-			group := group_named(m, name) if ok else -1
-			if group < 0 {
-				mistake(m, "Invalid named reference")
-				return
+			found := false
+			if ok && m.names != nil {
+				for other, group in m.names.items[:m.names.count] {
+					if other == name { // Of more than one all but one took no part, and match nothing.
+						emit(m, .Back_Before if m.backwards else .Back, back_operand(m, group))
+						found = true
+					}
+				}
 			}
-			emit(m, .Back_Before if m.backwards else .Back, back_operand(m, group))
+			if !found {
+				mistake(m, "Invalid named reference")
+			}
 			return true, true
 		}
 	}
@@ -697,37 +761,6 @@ back_operand :: proc "contextless" (m: ^Maker, group: int) -> int {
 @(private="file")
 has_more_words :: proc "contextless" (m: ^Maker) -> bool {
 	return m.flags & {.Ignore_Case, .Unicode} == {.Ignore_Case, .Unicode}
-}
-
-// A name may come after what refers to it, so this looks for it in the pattern.
-@(private="file")
-group_named :: proc "contextless" (m: ^Maker, name: Value) -> int {
-	at := m.at
-	defer m.at = at
-	group := 0
-	in_class := false
-	for m.at = 0; more(m); m.at += 1 {
-		switch unit(m) {
-		case '\\': m.at += 1
-		case '[':  in_class = true
-		case ']':  in_class = false
-		case '(':
-			if in_class {
-				continue
-			}
-			if unit(m, 1) != '?' {
-				group += 1
-			} else if unit(m, 2) == '<' && unit(m, 3) != '=' && unit(m, 3) != '!' {
-				group += 1
-				m.at += 3
-				if found, ok := name_read(m); ok && found == name {
-					return group
-				}
-				m.at -= 1
-			}
-		}
-	}
-	return -1
 }
 
 // The one character that an escape stands for. What is before it is taken already.

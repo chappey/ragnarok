@@ -640,3 +640,10 @@ js_pattern_behind :: proc(t: ^testing.T) {
 	vm.fuel = 200_000
 	testing.expect_value(t, run("/(?<=(a|aa)*b(a|aa)*)$/.test('a'.repeat(5000))"), "Timeout")
 }
+
+@(test)
+js_pattern_names :: proc(t: ^testing.T) {
+	prints(t, `var r = /(?<y>\d{4})-(?<m>\d\d)|(?<m>\d\d)\/(?<y>\d{4})/; var a = r.exec('2024-05').groups, b = r.exec('05/2024').groups; log(a.y, a.m, b.y, b.m, Object.keys(b), '05/2024'.replace(r, '$<y>.$<m>'), /(?:(?<a>x)|(?<a>y))\k<a>/.test('xx'), /(?:(?<a>x)|(?<a>y))\k<a>/.test('yy'), /^(?:(?<a>x)|(?<a>y))\k<a>$/.test('xy'))`, "2024 05 2024 05 y,m 2024.05 true true false;")
+	prints(t, `log(/(?<\u{61}\u0062>x)/.exec('x').groups.ab, /(?<\u03c0>x)\k<\u03c0>/u.exec('xx').groups['\u03c0'], /(?<$_1>x)/.exec('x').groups.$_1, /(?<\ud835\udc9c>x)/.exec('x').groups['\u{1d49c}'], /(?<\u{1d49c}>x)/u.exec('x').groups['\u{1d49c}'])`, "x x x x x;")
+	prints(t, `log(['(?<a>x)(?<a>y)', '(?<a>x|(?<a>y))', '(?:(?<a>x)|y)(?<a>z)', '(?<1>x)', '(?<>x)', '(?<a b>x)', '(?<\\u0020>x)', '(?<a>x)\\k<b>', '(?<a>x)\\k'].map(p => fails(() => new RegExp(p))).join(' ').replace(/SyntaxError/g, 'S'), /\k<a>/.test('k<a>'))`, "S S S S S S S S S true;")
+}

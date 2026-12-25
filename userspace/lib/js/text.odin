@@ -911,8 +911,13 @@ groups_object :: proc "contextless" (vm: ^VM, r: ^Regexp, captures: []Value) -> 
 	o = object_new(vm, Object, .Object, nil)
 	(o != nil) or_return
 	for name, i in r.names.items[:r.names.count] {
-		if name != HOLE {
+		if name == HOLE {
+			continue
+		}
+		if entry := table_find(&o.table, name); entry == nil {
 			(entry_add(vm, o, name, captures[i], PLAIN) != nil) or_return
+		} else if captures[i] != UNDEFINED { // of several with this name the one that took part
+			entry.value = captures[i]
 		}
 	}
 	return o, true
