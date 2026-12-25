@@ -54,7 +54,7 @@ g_before: struct { // what the file was before the user chose another to save in
 	csv:          sheet.Csv,
 	chosen:       app.Folder,
 }
-g_fitted: [calc.COLUMNS_MOST]u8 // the widths of columns that the user has not set. 0 is the usual one
+g_fitted: [sheet.TABS_MOST][calc.COLUMNS_MOST]u8 // the widths of columns that the user has not set. 0 is the usual one
 g_names: [NAMES_BYTES]u8
 g_names_count: int
 g_entries: [SHEETS_MOST]Entry
@@ -228,9 +228,9 @@ file_load :: proc "contextless" (files: ^ipc.Files, name: string, is_single: boo
 	if is_text {
 		// A CSV has neither, so this is no change
 		for column in 0 ..< g_sheet.column_end {
-			g_fitted[column] = u8(max(width_wanted(column, 200, 4) + 1, 6))
+			g_fitted[0][column] = u8(max(width_wanted(column, 200, 4) + 1, 6))
 		}
-		g_sheet.widths = g_fitted
+		g_sheet.widths = g_fitted[0]
 		if sheet.has_names(&g_sheet, sheet.extent(&g_sheet)) {
 			g_sheet.frozen = {0, 1}
 			g_first.row, g_cursor.row, g_anchor.row = 1, 1, 1
@@ -270,6 +270,7 @@ reading_set :: proc "contextless" (name: string) {
 view_reset :: proc "contextless" () {
 	g_mode, g_whole = .Grid, .None
 	g_cursor, g_anchor, g_first = {}, {}, g_sheet.frozen
+	g_views, g_view_tab, g_tab_first = {}, g_sheet.tab.index, 0
 	g_copied.marked, g_copied.cut = false, false
 	g_edits += 1
 	g_follows = true
@@ -391,7 +392,7 @@ save :: proc "contextless" () {
 		return
 	}
 	if is_csv_name(name) && !g_loss_told {
-		if loss := sheet.csv_loss(&g_sheet); loss.formulas > 0 || loss.formats || loss.chart {
+		if loss := sheet.csv_loss(&g_sheet); loss != {} {
 			g_question = .Loss
 			return
 		}
@@ -417,15 +418,28 @@ save :: proc "contextless" () {
 // The question before a CSV loses something
 loss_text :: proc "contextless" () -> (text: ui.Phrase) {
 	loss := sheet.csv_loss(&g_sheet)
+	left := (1 if loss.sheets > 0 else 0) + (1 if loss.formulas > 0 else 0) + (1 if loss.formats else 0) + (1 if loss.chart else 0)
+	next :: proc "contextless" (text: ^ui.Phrase, left: ^int) {
+		left^ -= 1
+		ui.phrase_add(text, "" if text.count == 0 else " and " if left^ == 0 else ", ")
+	}
+	if loss.sheets > 0 {
+		next(&text, &left)
+		ui.phrase_number(&text, u64(loss.sheets))
+		ui.phrase_add(&text, " other sheet" if loss.sheets == 1 else " other sheets")
+	}
 	if loss.formulas > 0 {
+		next(&text, &left)
 		ui.phrase_number(&text, u64(loss.formulas))
 		ui.phrase_add(&text, " formula" if loss.formulas == 1 else " formulas")
 	}
 	if loss.formats {
-		ui.phrase_add(&text, "Number formats" if text.count == 0 else ", number formats" if loss.chart else " and number formats")
+		next(&text, &left)
+		ui.phrase_add(&text, "number formats" if text.count > 0 else "Number formats")
 	}
 	if loss.chart {
-		ui.phrase_add(&text, " and the chart" if text.count > 0 else "The chart")
+		next(&text, &left)
+		ui.phrase_add(&text, "the chart" if text.count > 0 else "The chart")
 	}
 	ui.phrase_add(&text, " would be lost")
 	return
@@ -459,7 +473,7 @@ save_ask :: proc "contextless" () {
 	csv_forget()
 	name := g_name
 	text := ui.field_text(&name)
-	if loss := sheet.csv_loss(&g_sheet); is_csv_name(text) && (loss.formulas > 0 || loss.formats || loss.chart) {
+	if loss := sheet.csv_loss(&g_sheet); is_csv_name(text) && loss != {} {
 		name.count -= len(".csv")
 		ui.field_put(&name, ".sheet")
 	}

@@ -13,6 +13,7 @@ stay here: if what comes back from the clipboard is the text that was put there,
 g_copied: struct {
 	block:  sheet.Block,
 	range:  calc.Range,
+	tab:    ^sheet.Tab,
 	marked: bool, // the grid shows what it was, until something changes
 	cut:    bool, // it is moved when it is pasted
 	edits:  u32, // of when that was
@@ -37,6 +38,7 @@ copy_do :: proc "contextless" (cuts: bool) {
 		return
 	}
 	g_copied.range, g_copied.marked, g_copied.cut, g_copied.edits = r, true, cuts, g_edits
+	g_copied.tab = g_sheet.tab
 	buffer: [calc.REFERENCE_BYTES]u8
 	name := calc.range_write(&buffer, r)
 	note_set(false, "Cut " if cuts else "Copied ", name, ": it moves once you paste it" if cuts else "")
@@ -112,7 +114,7 @@ cells_paste :: proc "contextless" () {
 	range: calc.Range
 	if g_copied.cut && g_copied.edits == g_edits {
 		range = {into.first, {into.first.column + i32(columns) - 1, into.first.row + i32(rows) - 1}}
-		sheet.range_move(&g_sheet, g_copied.range, into.first)
+		sheet.range_move(&g_sheet, g_copied.range, into.first, g_copied.tab)
 		g_copied.marked, g_copied.cut = false, false
 	} else {
 		if g_whole != .None { // not again and again to the end of the sheet

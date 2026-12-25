@@ -19,6 +19,7 @@ Drag :: enum u8 {
 	Fill, // by the corner of what is selected
 	Point, // at cells for the formula that is typed
 	Bar,
+	Tab, // of a sheet, to another place
 }
 
 Spot :: enum u8 {
@@ -157,7 +158,7 @@ edge_at :: proc "contextless" (x: int) -> int {
 
 @(private="file")
 press :: proc "contextless" (p: [2]int) {
-	if draw.is_empty(g_cells) {
+	if tabs_press(p) || draw.is_empty(g_cells) {
 		return
 	}
 	if draw.contains(g_bar, p) {
@@ -171,7 +172,7 @@ press :: proc "contextless" (p: [2]int) {
 	}
 	extends := app.shift_held()
 	if g_mode == .Type {
-		if spot == .Cells && draw.contains(g_type_place, p) {
+		if spot == .Cells && draw.contains(g_type_place, p) && !is_away() {
 			type_click(p.x)
 			return
 		}
@@ -247,6 +248,7 @@ drag :: proc "contextless" (p: [2]int) {
 	at, _ := cell_at(p)
 	switch g_drag {
 	case .None:
+	case .Tab:   tabs_drag(p)
 	case .Cells: cursor_set(at, extends = true)
 	case .Columns:
 		cursor_set({at.column, g_cursor.row}, extends = true)
@@ -320,6 +322,7 @@ release :: proc "contextless" () {
 	was := g_drag
 	g_drag, g_drag_next_us = .None, 0
 	#partial switch was {
+	case .Tab: tabs_release()
 	case .Width:
 		if g_width_new == sheet.width_of(&g_sheet, g_width_column) {
 			return

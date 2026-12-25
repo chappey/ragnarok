@@ -110,8 +110,8 @@ workbook_load :: proc "contextless" (files: ^ipc.Files, name: ui.Field, is_singl
 	g_fitted = {}
 	for column in 0 ..< g_sheet.column_end {
 		if g_sheet.widths[column] == 0 {
-			g_fitted[column] = u8(max(width_wanted(column, 200, 4) + 1, 6))
-			g_sheet.widths[column] = g_fitted[column]
+			g_fitted[0][column] = u8(max(width_wanted(column, 200, 4) + 1, 6))
+			g_sheet.widths[column] = g_fitted[0][column]
 		}
 	}
 	view_reset()

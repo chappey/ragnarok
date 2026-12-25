@@ -42,12 +42,13 @@ g_type_place: draw.Rect // the cell that is typed, over the grid
 g_summary: struct {
 	using result: sheet.Summary,
 	range:        calc.Range,
-	revision:     u64,
+	revision:     u64, // which another sheet has too
 }
 
 Ref :: struct {
 	first, end: int, // in the text
 	range:      calc.Range,
+	tab:        ^sheet.Tab,
 	color:      u32,
 }
 g_refs: [REFS_MOST]Ref
@@ -101,6 +102,11 @@ view_draw :: proc "contextless" () {
 			formula_draw(c, draw.split_top(&area, line + theme.GAP_IN), &key)
 			draw.split_top(&area, theme.GAP_OUT)
 		}
+		tabs: draw.Rect
+		if area.h >= 14 * line || !sheet.is_only(&g_sheet) && area.h >= 5 * line {
+			tabs = draw.split_bottom(&area, line)
+			draw.split_bottom(&area, theme.GAP_IN)
+		}
 		is_wide := area.w >= ui.columns(c, 90)
 		g_chart_fits = area.h >= 8 * line if is_wide else area.h >= 14 * line && area.w >= ui.columns(c, 30)
 		if g_sheet.chart != .None && g_chart_fits {
@@ -115,6 +121,7 @@ view_draw :: proc "contextless" () {
 			chart_draw(c, place)
 		}
 		grid_draw(c, area)
+		tabs_draw(c, tabs)
 		head_draw(c, head, &key) // last, for what it says about a button
 		if g_mode == .Format {
 			format_draw(c, area)
@@ -133,7 +140,8 @@ view_draw :: proc "contextless" () {
 		case .New:   question = "Begin a new sheet and lose the changes?"
 		case .Take:  question = "Open the other file and lose the changes?"
 		case .Loss:
-			question, yes = "A CSV only has the values. Save it all the same?", "Save it (y)"
+			question = "A CSV only has the values of one sheet. Save it all the same?" if g_sheet.list.count > 1 else "A CSV only has the values. Save it all the same?"
+			yes = "Save it (y)"
 			text := loss_text()
 			ui.field_set(&about, ui.phrase_text(&text))
 		}
@@ -215,6 +223,14 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		return
 	case .Go:
 		ui.text_input(c, r, "Go to: ", &g_input)
+		return
+	case .Name:
+		if g_note.count > 0 { // what is wrong with it
+			text := ui.phrase_text(&g_note)
+			ui.label(c, draw.split_right(&r, min(ui.columns(c, ui.text_columns(text)), r.w / 2)), text, theme.ERR)
+			draw.split_right(&r, theme.GAP_OUT)
+		}
+		ui.text_input(c, r, "Name of the sheet: ", &g_tab_input)
 		return
 	}
 	if g_note.count > 0 {
@@ -375,28 +391,40 @@ error_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, error: calc.Erro
 		is_set:   bool,
 		at:       calc.Cell,
 		revision: u64,
-		circle:   [96]u8,
+		circle:   [sheet.CIRCLE_BYTES]u8,
 		count:    int, // of it
 		from:     calc.Cell,
+		tab:      ^sheet.Tab,
+		name:     [sheet.NAME_BYTES]u8, // of a sheet that is not there
+		named:    int,
 	}
 	@(static) reason: Reason
 	if !reason.is_set || reason.at != g_cursor || reason.revision != g_sheet.revision {
-		reason = {is_set = true, at = g_cursor, revision = g_sheet.revision, from = g_cursor}
+		reason = {is_set = true, at = g_cursor, revision = g_sheet.revision, from = g_cursor, tab = g_sheet.tab}
 		if error == .Circle {
 			reason.count = len(sheet.circle_text(&g_sheet, g_cursor, reason.circle[:]))
 		}
 		if reason.count == 0 {
-			reason.from, _ = sheet.error_origin(&g_sheet, g_cursor)
+			reason.from, reason.tab = sheet.error_origin(&g_sheet, g_cursor)
+		}
+		if error == .No_Sheet {
+			reason.named = len(sheet.missing_name(&g_sheet, reason.from, reason.tab, &reason.name))
 		}
 	}
 	r := r
-	ui.label_next(c, &r, calc.error_text(error), theme.ERR)
+	if reason.named > 0 {
+		ui.label_next(c, &r, "There is no sheet ", theme.ERR)
+		ui.label_next(c, &r, string(reason.name[:reason.named]), theme.FG_HI)
+	} else {
+		ui.label_next(c, &r, calc.error_text(error), theme.ERR)
+	}
 	if reason.count > 0 {
 		ui.label_next(c, &r, ": ", theme.ERR)
 		ui.label(c, r, string(reason.circle[:reason.count]), theme.FG)
-	} else if reason.from != g_cursor {
-		buffer: [calc.REFERENCE_BYTES]u8
-		count := calc.cell_write(buffer[:], reason.from)
+	} else if reason.from != g_cursor || reason.tab != g_sheet.tab {
+		buffer: [sheet.PREFIX_BYTES + calc.REFERENCE_BYTES]u8
+		count := len(calc.prefix_write(buffer[:], sheet.tab_name(reason.tab))) if reason.tab != g_sheet.tab else 0
+		count += calc.cell_write(buffer[count:], reason.from)
 		ui.label_next(c, &r, ", from ", theme.MUTED_HI)
 		ui.label(c, r, string(buffer[:count]), theme.FG_HI)
 	}
@@ -410,7 +438,7 @@ head_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, key: ^keys.Key) {
 	}
 	r := r
 	buttons := [?]Button {
-		{"Sheets", "The list of sheets, Ctrl+O", keys.CONTROL | 'o', 4},
+		{"Files", "The list of files, Ctrl+O", keys.CONTROL | 'o', 4},
 		{"Open", "A file from anywhere, Ctrl+Shift+O", keys.CONTROL | keys.SHIFT | 'o', 5},
 		{"Save", "Ctrl+S", keys.CONTROL | 's', 1},
 		{"Save as", "Anywhere, and by another name, Ctrl+Shift+S", keys.CONTROL | keys.SHIFT | 's', 6},
@@ -465,7 +493,8 @@ formula_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, key: ^keys.Key
 	draw.rounded_box(c.surface, r, theme.RADIUS, 1, theme.SURFACE, theme.ACCENT if types else theme.BORDER_LO)
 	r = {r.x + theme.PADDING, r.y, max(r.w - 2 * theme.PADDING, 0), r.h}
 	buffer: [calc.REFERENCE_BYTES]u8
-	name := calc.range_write(&buffer, selection()) if g_mode != .Type else calc.range_write(&buffer, {g_cursor, g_cursor})
+	typed := g_views[g_type.tab.index].cursor if is_away() else g_cursor
+	name := calc.range_write(&buffer, selection()) if g_mode != .Type else calc.range_write(&buffer, {typed, typed})
 	g_name_place = draw.split_left(&r, ui.columns(c, max(len(name), 7) + 1))
 	if ui.clicked(c, g_name_place) {
 		key^ = keys.CONTROL | 'g'
@@ -490,12 +519,15 @@ refs_find :: proc "contextless" () {
 	text := type_text()[1:]
 	for g_ref_count < REFS_MOST {
 		r, start := calc.reference_next(text, &at) or_break
-		if r.is_broken || r.prefix > 0 {
+		if r.is_broken {
 			continue
 		}
-		ref := Ref{start + 1, at + 1, calc.range_make(r.first, r.last), 0}
+		ref := Ref{first = start + 1, end = at + 1, range = calc.range_make(r.first, r.last), tab = sheet.tab_read(&g_sheet, text, start, r, g_type.tab)}
+		if ref.tab == nil { // there is no such sheet, so it stays without a color
+			continue
+		}
 		for &other in g_refs[:g_ref_count] {
-			if other.range == ref.range {
+			if other.range == ref.range && other.tab == ref.tab {
 				ref.color = other.color
 			}
 		}
@@ -771,11 +803,13 @@ grid_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 			draw.stroke(c.surface, {r.x - 1, r.y - 1, r.w + 1, r.h + 1}, thick, color)
 		}
 	}
-	if g_copied.marked && g_copied.edits == g_edits {
+	if g_copied.marked && g_copied.edits == g_edits && g_copied.tab == g_sheet.tab {
 		outline(c, range_rect(g_copied.range), 1, theme.OK if !g_copied.cut else theme.WARN)
 	}
 	for ref in g_refs[:g_ref_count] {
-		outline(c, range_rect(ref.range), 2, ref.color)
+		if ref.tab == g_sheet.tab {
+			outline(c, range_rect(ref.range), 2, ref.color)
+		}
 	}
 	g_handle = {}
 	if g_mode != .Type {
@@ -790,7 +824,7 @@ grid_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 			draw.fill(body^, g_handle, theme.BG)
 			draw.fill(body^, draw.inset(g_handle, 1), theme.ACCENT)
 		}
-	} else if !draw.is_empty(at) {
+	} else if !draw.is_empty(at) && !is_away() {
 		// As wide as the text, over what is beside it
 		width := ui.columns(c, ui.text_columns(type_text()) + 1) + 2 * theme.GAP_IN + 1
 		place := draw.Rect{at.x - 1, at.y - 1, clamp(width, at.w, max(g_body.x + g_body.w - at.x, 0)) + 1, at.h + 1}
@@ -835,7 +869,7 @@ row_draw :: proc "contextless" (c: ^ui.Context, row: Line, hour_24: bool, select
 				continue
 			}
 		}
-		if g_mode == .Type && record.at == g_cursor {
+		if g_mode == .Type && record.at == g_cursor && !is_away() {
 			continue
 		}
 		width := sheet.width_of(&g_sheet, int(record.column))

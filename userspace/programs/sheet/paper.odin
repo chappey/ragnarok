@@ -38,7 +38,9 @@ paper_save :: proc "contextless" () {
 	paper_say()
 }
 
-// Where the sheet is, or only its name if it is not saved yet
+// Where the sheet is, or only its name if it is not saved yet. Two that were never saved have the same name, and nothing here
+// can tell them apart: if one took the place of the other while a file was chosen, it is the one that is written. The user sees
+// which is open.
 @(private = "file")
 path_of :: proc "contextless" (into: []u8) -> string {
 	name := ui.field_text(&g_name)

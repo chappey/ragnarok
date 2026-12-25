@@ -1,7 +1,7 @@
 /*
 A spreadsheet. lib:sheet has the cells, what they come to and their files; here is what the user does with them. type.odin
-has the cell that is being typed, copy.odin the clipboard, files.odin the list, opening and saving, view.odin the window
-paper.odin saving as a PDF, and chart.odin the chart. Services 80
+has the cell that is being typed, copy.odin the clipboard, files.odin the list, opening and saving, view.odin the window,
+tabs.odin the sheets below it, paper.odin saving as a PDF, and chart.odin the chart. Services 80
 */
 package sheet
 
@@ -20,6 +20,7 @@ Mode :: enum u8 {
 	Type, // into a cell
 	Find,
 	Go, // typing the name of a cell
+	Name, // of a sheet
 	Format, // choosing one
 	Parts, // choosing a sheet of a workbook
 	Report, // what did not come along from there
@@ -78,6 +79,7 @@ g_shown_us: u64 // when it was
 g_grow: struct { // what widths_grow looks at once more when all is computed
 	is_set: bool,
 	range:  calc.Range,
+	tab:    u8,
 	done:   int, // steps, as of then
 }
 @(export, link_name="program_main")
@@ -205,7 +207,7 @@ compute_some :: proc "contextless" () -> bool {
 	}
 	if g_grow.is_set {
 		g_grow.is_set = false
-		if g_grow.done == g_sheet.done && sheet.is_modified(&g_sheet) { // no change after it was saved
+		if g_grow.done == g_sheet.done && g_grow.tab == g_sheet.tab.index && sheet.is_modified(&g_sheet) { // no change after it was saved
 			widths_grow(g_grow.range)
 		}
 	}
@@ -395,7 +397,7 @@ widths_grow :: proc "contextless" (r: calc.Range) {
 			{min(r.first.column, g_grow.range.first.column), min(r.first.row, g_grow.range.first.row)},
 			{max(r.last.column, g_grow.range.last.column), max(r.last.row, g_grow.range.last.row)},
 		} if g_grow.is_set else r
-		g_grow.is_set = true
+		g_grow.is_set, g_grow.tab = true, g_sheet.tab.index
 	}
 	hour_24 := bool(ipc.window_preferences().hour_24)
 	wanted: [calc.COLUMNS_MOST]u8
@@ -407,7 +409,7 @@ widths_grow :: proc "contextless" (r: calc.Range) {
 			break
 		}
 		buffer: [sheet.SHOW_BYTES]u8
-		if c.kind != .Number || sheet.is_waiting(&g_sheet, c) || g_sheet.widths[c.column] != g_fitted[c.column] {
+		if c.kind != .Number || sheet.is_waiting(&g_sheet, c) || g_sheet.widths[c.column] != g_fitted[g_sheet.tab.index][c.column] {
 			continue
 		}
 		if text := sheet.cell_show(&g_sheet, c, sheet.width_of(&g_sheet, int(c.column)), hour_24, &buffer); text == "" || text[0] != '#' {
@@ -451,6 +453,7 @@ undo_do :: proc "contextless" (again: bool) {
 		return
 	}
 	g_edits += 1
+	view_follow()
 	select(range)
 }
 
@@ -726,9 +729,22 @@ find_do :: proc "contextless" (back: bool) {
 go_do :: proc "contextless" () {
 	text := calc.trim(ui.field_text(&g_input))
 	r, ok := calc.reference_read(text)
-	if !ok || r.count != len(text) || r.is_broken || r.prefix > 0 {
-		note_set(true, "The name of a cell is such as B12, and of a range B2:D9")
+	if !ok || r.count != len(text) || r.is_broken {
+		if t := sheet.tab_find(&g_sheet, text); t != nil {
+			tab_show(t)
+			return
+		}
+		note_set(true, "The name of a cell is such as B12, of a range B2:D9, and of one on another sheet Costs!B12")
 		return
+	}
+	if r.prefix > 0 {
+		name: [sheet.NAME_BYTES]u8
+		t := sheet.tab_find(&g_sheet, sheet.prefix_name(text[:r.prefix], &name))
+		if t == nil {
+			note_set(true, "There is no sheet ", sheet.prefix_name(text[:r.prefix], &name))
+			return
+		}
+		tab_show(t)
 	}
 	select(calc.range_make(r.first, r.last))
 }
@@ -756,6 +772,12 @@ key_take :: proc "contextless" (key: keys.Key) {
 	case .Format: format_key(key)
 	case .Parts:  parts_key(key)
 	case .Report: report_key(key)
+	case .Name:
+		switch key {
+		case '\n':        name_end()
+		case keys.ESCAPE: g_mode = .Grid
+		case:             ui.field_key(&g_tab_input, key)
+		}
 	case .Find, .Go:
 		switch key {
 		case '\n':
@@ -791,6 +813,13 @@ grid_key :: proc "contextless" (key: keys.Key) {
 	case keys.PAGE_DOWN, keys.SHIFT | keys.PAGE_DOWN:
 		g_first.row = min(g_first.row + i32(page), calc.ROWS_MOST - 1)
 		cursor_move(0, page, extends)
+	case keys.CONTROL | keys.PAGE_UP:   tab_step(-1)
+	case keys.CONTROL | keys.PAGE_DOWN: tab_step(1)
+	case keys.CONTROL | keys.SHIFT | keys.PAGE_UP:   tab_move(g_sheet.tab, sheet.tab_place(&g_sheet, g_sheet.tab) - 1)
+	case keys.CONTROL | keys.SHIFT | keys.PAGE_DOWN: tab_move(g_sheet.tab, sheet.tab_place(&g_sheet, g_sheet.tab) + 1)
+	case keys.SHIFT | keys.F11:     tab_new()
+	case keys.ALT | 'r':            name_begin()
+	case keys.ALT | keys.DELETE:    tab_delete()
 	case keys.ALT | keys.PAGE_UP:   cursor_move(-max(g_column_count - 1, 1), 0)
 	case keys.ALT | keys.PAGE_DOWN: cursor_move(max(g_column_count - 1, 1), 0)
 	case keys.HOME, keys.SHIFT | keys.HOME: cursor_set({0, g_cursor.row}, extends)

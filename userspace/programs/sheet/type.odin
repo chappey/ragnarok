@@ -22,6 +22,7 @@ g_type: struct {
 	end:     int,
 	from:    calc.Cell, // what it names
 	to:      calc.Cell,
+	tab:     ^sheet.Tab, // that the cell is on
 }
 
 type_text :: proc "contextless" () -> string {
@@ -29,7 +30,7 @@ type_text :: proc "contextless" () -> string {
 }
 
 type_begin :: proc "contextless" (text: string, again := false) {
-	g_mode = .Type
+	g_mode, g_type.tab = .Type, g_sheet.tab
 	g_type.count = copy(g_type.bytes[:], text)
 	g_type.at, g_type.again, g_type.points = g_type.count, again, false
 	g_follows = true
@@ -45,6 +46,7 @@ is_formula :: proc "contextless" () -> bool {
 
 // Puts what was typed into the cell. False if it is a formula that cannot be read, and then the cursor is where.
 type_end :: proc "contextless" (everywhere := false) -> bool {
+	tab_show(g_type.tab)
 	if is_formula() && g_type.count > 1 {
 		error, at := calc.formula_check(type_text()[1:])
 		for error == .Unclosed && g_type.count < len(g_type.bytes) { // the ) at the end is what one forgets
@@ -170,6 +172,9 @@ type_key :: proc "contextless" (key: keys.Key) {
 	}
 	is_pointing := t.points
 	t.points = false
+	if is_pointing && (key == keys.CONTROL | keys.PAGE_UP || key == keys.CONTROL | keys.PAGE_DOWN) {
+		t.points = true // the name can be one there instead
+	}
 	switch key {
 	case keys.LEFT:                                        t.at = place_before(t.at)
 	case keys.RIGHT:                                       t.at = place_after(t.at)
@@ -185,7 +190,11 @@ type_key :: proc "contextless" (key: keys.Key) {
 	case keys.CONTROL | 'k':                               type_cut(t.at, t.count)
 	case keys.F2:                                          t.again = !t.again
 	case keys.F4:                                          fixed_step()
-	case keys.ESCAPE:                                      g_mode = .Grid
+	case keys.CONTROL | keys.PAGE_UP:                      tab_step(-1)
+	case keys.CONTROL | keys.PAGE_DOWN:                    tab_step(1)
+	case keys.ESCAPE:
+		tab_show(g_type.tab)
+		g_mode = .Grid
 	case keys.ALT | keys.ENTER:                            type_put("\n")
 	case keys.CONTROL | keys.ENTER:                        type_end(everywhere = true)
 	case keys.ENTER:
@@ -250,6 +259,11 @@ point_at :: proc "contextless" (at: calc.Cell, extends: bool) {
 	buffer: [calc.REFERENCE_BYTES]u8
 	name := calc.range_write(&buffer, calc.range_make(t.from, t.to))
 	type_cut(t.first, t.end)
+	if is_away() {
+		prefix: [sheet.PREFIX_BYTES]u8
+		type_put(calc.prefix_write(prefix[:], sheet.tab_name(g_sheet.tab)))
+		g_cursor, g_anchor, g_whole = t.to, t.to, .None // which follows, as the cell that is typed is not here
+	}
 	type_put(name)
 	t.end = t.at
 	g_follows = true

@@ -144,7 +144,6 @@ tab_of_prefix :: proc "contextless" (s: ^Sheet, prefix: string) -> ^Tab {
 }
 
 // The sheet that a name in a formula is on. Nil if it is not there.
-@(private)
 tab_read :: proc "contextless" (s: ^Sheet, formula: string, start: int, r: calc.Reference, own: ^Tab) -> ^Tab {
 	return own if r.prefix == 0 else tab_of_prefix(s, formula[start:][:r.prefix])
 }
