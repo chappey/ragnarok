@@ -31,13 +31,7 @@ g_has_context: bool
 @(private="file")
 g_bytes: u64 // of the card, in resources
 @(private="file")
-g_resources: [ipc.GPU_RESOURCES_MOST]Card_Resource
-
-@(private="file")
-Card_Resource :: struct {
-	bytes:  u64, // 0: a free row
-	format: ipc.Gpu_Format,
-}
+g_resources: [ipc.GPU_RESOURCES_MOST]ipc.Gpu_Made // without layers it is a free row
 
 // Whether the card that shows the screen also draws in 3D
 is_renderer :: proc "contextless" () -> bool {
@@ -114,7 +108,7 @@ render_command :: proc "contextless" (c: ^ipc.Gpu_Command) -> bool {
 	case .Create:
 		return resource_make(c, r)
 	case .Release:
-		if r.bytes == 0 {
+		if r.layers == 0 {
 			return false
 		}
 		g_bytes -= r.bytes
@@ -123,7 +117,7 @@ render_command :: proc "contextless" (c: ^ipc.Gpu_Command) -> bool {
 		request(Unref, .Resource_Unref).resource = c.resource
 		return true
 	case .Put, .Get:
-		if r.bytes == 0 || !is_inside(c, format_bytes(r.format)) {
+		if !ipc.gpu_move_check(c, r^, g_data_bytes) {
 			return false
 		}
 		move := request(Transfer_3D, .Transfer_To_Host_3D if c.op == .Put else .Transfer_From_Host_3D)
@@ -145,7 +139,7 @@ context_reset :: proc "contextless" () -> bool {
 		request(Header, .Context_Destroy).context_id = CONTEXT
 	}
 	for &r, i in g_resources {
-		if r.bytes != 0 {
+		if r.layers != 0 {
 			r = {}
 			render_room()
 			request(Unref, .Resource_Unref).resource = ipc.GPU_RESOURCE_FIRST + u32(i)
@@ -160,33 +154,16 @@ context_reset :: proc "contextless" () -> bool {
 }
 
 @(private="file")
-resource_make :: proc "contextless" (c: ^ipc.Gpu_Command, r: ^Card_Resource) -> bool {
-	each := format_bytes(c.format)
-	if r.bytes != 0 || each == 0 || c.binds &~ ipc.GPU_BINDS_ALL != {} || c.binds == {} {
+resource_make :: proc "contextless" (c: ^ipc.Gpu_Command, r: ^ipc.Gpu_Made) -> bool {
+	if r.layers != 0 {
 		return false
 	}
-	bytes := each * u64(c.width)
-	switch c.shape {
-	case .Buffer:
-		if c.width == 0 || c.width > ipc.GPU_BUFFER_BYTES_MOST || c.format != .R8 || c.height != 1 || c.layers != 1 || c.levels != 0 || c.samples != 0 {
-			return false
-		}
-	case .Picture, .Cube:
-		if c.width == 0 || c.width > ipc.GPU_SIDE_MOST || c.height == 0 || c.height > ipc.GPU_SIDE_MOST || c.levels > 14 || c.samples > 8 {
-			return false
-		}
-		if c.layers != (6 if c.shape == .Cube else 1) || c.width >> c.levels == 0 && c.height >> c.levels == 0 {
-			return false
-		}
-		bytes *= u64(c.height) * u64(c.layers) * u64(max(c.samples, 1)) * (2 if c.levels != 0 else 1)
-	case:
+	made := ipc.gpu_make_check(c) or_return
+	if g_bytes + made.bytes > CARD_BYTES_MOST {
 		return false
 	}
-	if g_bytes + bytes > CARD_BYTES_MOST {
-		return false
-	}
-	g_bytes += bytes
-	r^ = {bytes, c.format}
+	g_bytes += made.bytes
+	r^ = made
 	create := request(Create_3D, .Resource_Create_3D)
 	create.resource, create.target, create.format, create.bind = c.resource, u32(c.shape), u32(c.format), transmute(u32)c.binds
 	create.width, create.height, create.depth, create.layers = c.width, c.height, 1, c.layers
@@ -203,30 +180,4 @@ resource_make :: proc "contextless" (c: ^ipc.Gpu_Command, r: ^Card_Resource) -> 
 context_resource :: proc "contextless" (type: Command, resource: u32) {
 	r := request(Context_Resource, type)
 	r.context_id, r.resource = CONTEXT, resource
-}
-
-// Whether all that a transfer reads or writes is in the memory for it
-@(private="file")
-is_inside :: proc "contextless" (c: ^ipc.Gpu_Command, each: u64) -> bool {
-	if c.width == 0 || c.height == 0 || c.depth == 0 || c.width > ipc.GPU_BUFFER_BYTES_MOST || c.height > ipc.GPU_SIDE_MOST || c.depth > 6 {
-		return false
-	}
-	row := u64(c.width) * each
-	if c.height > 1 && u64(c.pitch) < row || c.depth > 1 && u64(c.layer_pitch) < u64(c.pitch) * u64(c.height) {
-		return false
-	}
-	bytes := u64(c.layer_pitch) * u64(c.depth - 1) + u64(c.pitch) * u64(c.height - 1) + row
-	return bytes <= g_data_bytes && c.at <= g_data_bytes - bytes
-}
-
-// Of one pixel; 0 for a format that we do not know
-@(private="file")
-format_bytes :: proc "contextless" (format: ipc.Gpu_Format) -> u64 {
-	switch format {
-	case .R8:                                                         return 1
-	case .Bgra8, .Bgrx8, .Rgba8, .Bgra8_Srgb, .Rgba8_Srgb, .Rgb_Float11: return 4
-	case .Depth32, .Depth24_Stencil8:                                 return 4
-	case .Rgba_Float16:                                               return 8
-	}
-	return 0
 }
