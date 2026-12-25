@@ -6,10 +6,11 @@ import "lib:crypto/cipher"
 import "lib:crypto/curve"
 import "lib:crypto/hash"
 import "lib:crypto/kem"
+import "lib:crypto/secret"
 import "lib:fmt"
 
 // TLS 1.3 for a client, one server for each job. RFC 8446, with X25519, alone and with
-// ML-KEM-768 (RFC 10024), AES-GCM and ChaCha20-Poly1305. No earlier version, no early data. Services 10
+// ML-KEM-768 (RFC 10024), P-256, P-384, AES-GCM and ChaCha20-Poly1305. No earlier version, no early data. Services 10
 
 RECORD_BYTES_MOST  :: 16384 // https://www.rfc-editor.org/rfc/rfc8446.html#section-5.1
 SEALED_BYTES_MOST  :: RECORD_BYTES_MOST + 256 // https://www.rfc-editor.org/rfc/rfc8446.html#section-5.2
@@ -72,19 +73,27 @@ suites := [?]Suite {
 // The ways to agree on a secret, the best first. https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.7
 Group :: struct {
 	number: u16be,
-	hybrid: bool, // ML-KEM-768 before X25519, so that both have to fail
+	kind:   enum u8 {
+		Hybrid, // ML-KEM-768 before X25519, so that both have to fail
+		X25519,
+		Nist,
+	},
+	curve:  curve.Curve, // for .Nist
 	name:   string,
 }
 
 @(rodata)
 groups := [?]Group {
-	{0x11EC, true, "X25519MLKEM768"}, // https://www.rfc-editor.org/rfc/rfc10024.html#section-7.1
-	{29, false, "X25519"},
+	{0x11EC, .Hybrid, {}, "X25519MLKEM768"}, // https://www.rfc-editor.org/rfc/rfc10024.html#section-7.1
+	{29, .X25519, {}, "X25519"},
+	{23, .Nist, .P256, "secp256r1"}, // every server has to have it. https://www.rfc-editor.org/rfc/rfc8446.html#section-9.1
+	{24, .Nist, .P384, "secp384r1"},
 }
 
 // Our side of it, for one handshake
 Exchange :: struct {
 	secret:      [32]u8, // X25519, by itself or as the second half
+	number:      [curve.ECDH_SECRET_BYTES_MOST]u8, // P-256 or P-384, only once the server wants one of them
 	kem_public:  kem.Public_Key,
 	kem_private: kem.Private_Key,
 }
@@ -518,7 +527,7 @@ random_bytes :: proc "contextless" () -> [32]u8 {
 handshake :: proc "contextless" (name: string, unix: i64, shares: bool) -> bool {
 	t := g_tls
 	exchange_begin()
-	// Only the best share goes out at once: the other server says that it wants the other one.
+	// Only the best share goes out at once: a server without it says which other one it wants.
 	hello := Hello{random = random_bytes(), session = random_bytes(), group = &groups[0], shares = shares}
 	hello.ticket = t.offered
 	hello_send(name, &hello) or_return
@@ -638,17 +647,28 @@ hello_send :: proc "contextless" (name: string, hello: ^Hello) -> bool {
 		add(&at, hello.cookie)
 	}
 	// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.8
-	size := 32 + (size_of(kem.Public_Key) if hello.group.hybrid else 0)
+	parts: [2][]u8 // of the share
+	x_public: [32]u8
+	nist_public: [curve.ECDH_PUBLIC_BYTES_MOST]u8
+	switch hello.group.kind {
+	case .Hybrid: // https://www.rfc-editor.org/rfc/rfc10024.html#section-4.1
+		x_public = curve.x25519_public(g_tls.exchange.secret)
+		parts = {g_tls.exchange.kem_public[:], x_public[:]}
+	case .X25519:
+		x_public = curve.x25519_public(g_tls.exchange.secret)
+		parts = {x_public[:], nil}
+	case .Nist:
+		parts[0] = nist_public[:curve.ecdh_public_bytes(hello.group.curve)]
+		nist_begin(hello.group.curve, parts[0])
+	}
+	size := len(parts[0]) + len(parts[1])
 	add(&at, {0, 51})
 	add_number(&at, size + 6)
 	add_number(&at, size + 4)
 	add_number(&at, int(hello.group.number))
 	add_number(&at, size)
-	if hello.group.hybrid { // https://www.rfc-editor.org/rfc/rfc10024.html#section-4.1
-		add(&at, g_tls.exchange.kem_public[:])
-	}
-	public := curve.x25519_public(g_tls.exchange.secret)
-	add(&at, public[:])
+	add(&at, parts[0])
+	add(&at, parts[1])
 	// With new keys all the same. No server gives tickets to whoever does not say this.
 	// https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.9
 	add(&at, {0, 45, 0, 2, 1, 1})
@@ -810,16 +830,44 @@ exchange_begin :: proc "contextless" () {
 	kem.key_make(random_bytes(), random_bytes(), &x.kem_public, &x.kem_private)
 }
 
+// The same for a curve of NIST. About one random number in 2^32 is none that can be used, and the next one is.
+nist_begin :: proc "contextless" (which: curve.Curve, public: []u8) {
+	number := g_tls.exchange.number[:curve.ecdh_secret_bytes(which)]
+	for {
+		words := transmute([size_of(g_tls.exchange.number)]u8)[6]u64{random(), random(), random(), random(), random(), random()}
+		copy(number, words[:])
+		secret.wipe(&words)
+		if curve.ecdh_public(which, number, public) {
+			return
+		}
+	}
+}
+
 // Gets the secret out of the server's share. https://www.rfc-editor.org/rfc/rfc8446.html#section-7.4.2
 exchange_end :: proc "contextless" (group: ^Group, share: []u8) -> (shared: [64]u8, count: int, ok: bool) {
 	x := &g_tls.exchange
 	defer intrinsics.mem_zero_volatile(x, size_of(x^))
 	share := share
-	if len(share) != 32 + (size_of(kem.Ciphertext) if group.hybrid else 0) {
+	size := 32
+	switch group.kind {
+	case .Hybrid: size += size_of(kem.Ciphertext)
+	case .X25519:
+	case .Nist:   size = curve.ecdh_public_bytes(group.curve)
+	}
+	if len(share) != size {
 		tls_fail(.Illegal, "The server's key has a wrong length")
 		return
 	}
-	if group.hybrid { // https://www.rfc-editor.org/rfc/rfc10024.html#section-4.3
+	WORTHLESS :: "The server's key is worthless"
+	if group.kind == .Nist {
+		count = curve.ecdh_secret_bytes(group.curve)
+		if !curve.ecdh_shared(group.curve, x.number[:count], share, shared[:count]) {
+			tls_fail(.Illegal, WORTHLESS)
+			return
+		}
+		return shared, count, true
+	}
+	if group.kind == .Hybrid { // https://www.rfc-editor.org/rfc/rfc10024.html#section-4.3
 		secret, good := kem.decapsulate(&x.kem_private, share[:size_of(kem.Ciphertext)])
 		if !good {
 			tls_fail(.Internal, "Our own key is damaged")
@@ -832,7 +880,7 @@ exchange_end :: proc "contextless" (group: ^Group, share: []u8) -> (shared: [64]
 	copy(peer[:], share)
 	secret, good := curve.x25519(x.secret, peer)
 	if !good {
-		tls_fail(.Illegal, "The server's key is worthless")
+		tls_fail(.Illegal, WORTHLESS)
 		return
 	}
 	count += copy(shared[count:], secret[:])

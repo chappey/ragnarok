@@ -232,12 +232,12 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 
 ## 10 TLS 1.3: `userspace/programs/net/tls.odin`
 
-- **10.1 Suites:** TLS 1.3 client only. Key exchange: X25519MLKEM768 (25.2) with fallback to X25519. Ciphers: AES-256-GCM-SHA384, AES-128-GCM-SHA256, ChaCha20-Poly1305-SHA256. Requires CPU AES-NI, PCLMULQDQ, SSSE3, and RDRAND (verified at boot).
+- **10.1 Suites:** TLS 1.3 client only. Key exchange: X25519MLKEM768 (25.2), and for servers without it X25519, P-256 and P-384 (13.5) in this order of ours. Ciphers: AES-256-GCM-SHA384, AES-128-GCM-SHA256, ChaCha20-Poly1305-SHA256. Requires CPU AES-NI, PCLMULQDQ, SSSE3, and RDRAND (verified at boot).
 - **10.2 Strict verification:** Never transmits application data or ignores bad certificates.
 - **10.3 Root store:** `roots.bin`, generated from a Mozilla PEM bundle via `odin run meta -- roots <pem>`. Certificate validity uses the SNTP-synced clock (4.9).
 - **10.4 Truncation:** Unexpected TCP close before `close_notify` fails unless the HTTP payload already reached its known end.
 - **10.5 Left out:** TLS <= 1.2, 0-RTT early data, and client certificates.
-- **10.6 HelloRetryRequest:** Sends only the large X25519MLKEM768 key share initially; servers wanting plain X25519 trigger one HelloRetryRequest round-trip (up to 4 KiB cookie). Both ClientHellos feed the transcript hash to prevent downgrade.
+- **10.6 HelloRetryRequest:** Sends only the large X25519MLKEM768 key share initially; servers wanting plain X25519, P-256 or P-384 trigger one HelloRetryRequest round-trip (up to 4 KiB cookie), and get a key for that group that is made then. Both ClientHellos feed the transcript hash to prevent downgrade.
 - **10.7 Inspection:** Running `net` in the terminal prints the key exchange and cipher suite of the last TLS connection.
 - **10.8 Resumption:** Tickets of a server ([RFC 8446, 4.6.1](https://www.rfc-editor.org/rfc/rfc8446.html#section-4.6.1)) let the next connection to exactly the same host and port begin without certificates, always with a new key exchange. Up to 32 are in memory and never on the disk, each for one use and at most an hour, and are wiped when they go. A server that does not take one gets a full handshake. *(Trade-off: a server can tell by its ticket that somebody comes back, as it can by a cookie.)*
 - **10.9 What is spoken inside:** For HTTP it offers `h2` and `http/1.1` ([RFC 7301, 3.1](https://www.rfc-editor.org/rfc/rfc7301.html#section-3.1)). A server that names neither gets HTTP/1.1, and one that names something else ends the connection. A plain stream (4.14) offers nothing.
