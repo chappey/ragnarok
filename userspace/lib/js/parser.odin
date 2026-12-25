@@ -356,6 +356,18 @@ parse_program :: proc "contextless" (p: ^Parser) -> ^Node {
 	p.function = program
 	next(p)
 	program.b = body_parse(p, .End)
+	if p.goal == .Script && !p.failed {
+		names: Name_Set
+		block_names_add(p, &names, program.b, true)
+		for n := program.b; n != nil && !p.failed; n = n.next {
+			if n.kind == .Function && .Statement in n.flags {
+				if before, has := set_has(p.vm, &names, n.value); has {
+					redeclared(p, n.value, max(before, n.from))
+				}
+			}
+		}
+		vars_check(p, nil, &names)
+	}
 	if p.goal == .Function && !p.failed {
 		only := program.b
 		if only == nil || only.next != nil || only.kind != .Expression || only.a.kind != .Function || int(only.a.to) != len(p.source) - 1 {
@@ -472,7 +484,7 @@ block_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		list_add(&statements, statement_parse(p))
 	}
 	expect(p, .Close_Brace)
-	hoists_drop(p, before, statements.first)
+	block_check(p, before, statements.first)
 	hoist_all(p, statements.first)
 	block.a = statements.first
 	return block
@@ -503,35 +515,105 @@ hoist_all :: proc "contextless" (p: ^Parser, statements: ^Node) {
 	}
 }
 
+// Notes what the statements of a block declare for it alone. Those of a script or function have their functions as variables.
+@(private="file")
+block_names_add :: proc "contextless" (p: ^Parser, names: ^Name_Set, statements: ^Node, is_body := false) {
+	for n := statements; n != nil && !p.failed; n = n.next {
+		if n.kind == .Declare && n.token != .Var {
+			for d := n.a; d != nil; d = d.next {
+				target_names_add(p, names, d.a, is_body)
+			}
+		} else if (n.kind == .Class || n.kind == .Function && !is_body) && .Statement in n.flags {
+			block_name_add(p, names, n.value, n.from, is_body)
+		}
+	}
+}
+
+@(private="file")
+block_name_add :: proc "contextless" (p: ^Parser, names: ^Name_Set, name: Value, from: u32, once: bool) {
+	if before, has := set_has(p.vm, names, name); has && once {
+		redeclared(p, name, max(before, from))
+	} else if !set_add(p.vm, names, name, from) {
+		lexer_fail(p, "")
+	}
+}
+
+@(private="file")
+target_names_add :: proc "contextless" (p: ^Parser, names: ^Name_Set, target: ^Node, once := false) {
+	if target == nil || p.failed {
+		return
+	}
+	#partial switch target.kind {
+	case .Name: block_name_add(p, names, target.value, target.from, once)
+	case .Default, .Rest: target_names_add(p, names, target.a, once)
+	case .Property: target_names_add(p, names, target.b, once)
+	case .Object_Pattern, .Array_Pattern:
+		for item := target.a; item != nil; item = item.next {
+			target_names_add(p, names, item, once)
+		}
+	}
+}
+
+@(private="file")
+redeclared :: proc "contextless" (p: ^Parser, name: Value, from: u32) {
+	if !p.failed {
+		lexer_fail(p, "Identifier has already been declared: '", name)
+		p.why_at = int(from)
+	}
+}
+
 /*
-But only if a `var` in its place would be no mistake, so not if a block around it declares the same name. This is for the
-functions that were read since `before`: what a block declares in its statements, or in `target` for the whole of it.
+A `var` in a block belongs to the whole function, so the block cannot have the name for itself. A function of a block is only one
+of the whole function too if a `var` in its place would be no mistake. This is for all that were read since `before`.
+https://262.ecma-international.org/11.0/#sec-block-static-semantics-early-errors
 https://262.ecma-international.org/11.0/#sec-web-compat-functiondeclarationinstantiation
 */
 @(private="file")
-hoists_drop :: proc "contextless" (p: ^Parser, before, statements: ^Node, target: ^Node = nil) {
-	link := &p.function.c
-	if link^ == before || p.failed {
+vars_check :: proc "contextless" (p: ^Parser, before: ^Node, names: ^Name_Set) {
+	defer names_free(p.vm, &names.more)
+	if names.count == 0 {
 		return
 	}
-	count := 1
-	for node := statements; node != nil; node = node.next {
-		count += 1
-	}
-	for link^ != before && link^ != nil {
+	count := 0
+	for link := &p.function.c; link^ != before && link^ != nil && !p.failed; count += 1 {
 		name := link^
-		if .Hoisted in name.flags {
-			if !burn(p.vm, 1 + count >> 6) {
-				lexer_fail(p, "")
+		if from, has := set_has(p.vm, names, name.value); has {
+			if .Hoisted not_in name.flags {
+				redeclared(p, name.value, max(from, name.from))
 				return
 			}
-			if declares(statements, name.value, true) || target != nil && target_has(target, name.value) {
-				name.a.flags -= {.Hoisted}
-				link^ = name.next
-				continue
-			}
+			name.a.flags -= {.Hoisted}
+			link^ = name.next
+			continue
 		}
 		link = &name.next
+	}
+	if !burn(p.vm, count >> 3) { // They are looked at again for each block around.
+		lexer_fail(p, "")
+	}
+}
+
+@(private="file")
+block_check :: #force_no_inline proc "contextless" (p: ^Parser, before, statements: ^Node, target: ^Node = nil) {
+	if p.function.c == before || p.failed {
+		return
+	}
+	names: Name_Set
+	block_names_add(p, &names, statements)
+	target_names_add(p, &names, target)
+	vars_check(p, before, &names)
+}
+
+// What is caught is one scope with the block behind it, but that can have a `var` of the same name if it is no pattern.
+// https://262.ecma-international.org/11.0/#sec-variablestatements-in-catch-blocks
+@(private="file")
+caught_check :: #force_no_inline proc "contextless" (p: ^Parser, before, target, statements: ^Node) {
+	names: Name_Set
+	block_names_add(p, &names, statements)
+	target_names_add(p, &names, target, true)
+	names_free(p.vm, &names.more)
+	if target.kind != .Name {
+		block_check(p, before, nil, target)
 	}
 }
 
@@ -695,8 +777,8 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 			}
 			before := p.function.c
 			node.c = block_parse(p)
-			if node.b != nil && node.b.kind != .Name { // A `var` may have the name of what is caught.
-				hoists_drop(p, before, nil, node.b)
+			if node.b != nil {
+				caught_check(p, before, node.b, node.c.a)
 			}
 		}
 		if take(p, .Finally) {
@@ -786,14 +868,21 @@ switch_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		list_add(&cases, clause)
 	}
 	expect(p, .Close_Brace)
-	for clause := cases.first; clause != nil; clause = clause.next {
-		hoists_drop(p, before, clause.b)
-	}
+	switch_check(p, before, cases.first)
 	for clause := cases.first; clause != nil; clause = clause.next {
 		hoist_all(p, clause.b)
 	}
 	node.b = cases.first
 	return node
+}
+
+@(private="file")
+switch_check :: #force_no_inline proc "contextless" (p: ^Parser, before, clauses: ^Node) {
+	names: Name_Set
+	for clause := clauses; clause != nil; clause = clause.next {
+		block_names_add(p, &names, clause.b)
+	}
+	vars_check(p, before, &names)
 }
 
 // Up to the end of its last value, without the semicolon
@@ -831,7 +920,7 @@ vars_add :: proc "contextless" (p: ^Parser, target: ^Node) {
 	#partial switch target.kind {
 	case .Name:
 		name := node_new(p, .Name)
-		name.value = target.value
+		name.value, name.from = target.value, target.from
 		if name != &p.spare {
 			name.next = p.function.c
 			p.function.c = name
@@ -906,7 +995,7 @@ for_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	before := p.function.c
 	node.d = body_statement_parse(p)
 	if node.a != nil && node.a.kind == .Declare && node.a.token != .Var {
-		hoists_drop(p, before, node.a)
+		block_check(p, before, node.a)
 	}
 	return node
 }
@@ -1026,8 +1115,7 @@ function_end :: proc "contextless" (p: ^Parser, outside: Outside) {
 // https://262.ecma-international.org/11.0/#sec-function-definitions-static-semantics-early-errors
 // https://262.ecma-international.org/11.0/#sec-arrow-function-definitions-static-semantics-early-errors
 @(private="file")
-params_check :: proc "contextless" (p: ^Parser, function: ^Node) {
-	CHECKED :: 64 // our choice: more than anybody writes
+params_check :: #force_no_inline proc "contextless" (p: ^Parser, function: ^Node) {
 	if p.failed {
 		return
 	}
@@ -1038,37 +1126,32 @@ params_check :: proc "contextless" (p: ^Parser, function: ^Node) {
 	if is_plain && !p.strict && function.traits & {.Arrow, .Method} == {} {
 		return
 	}
-	names: [CHECKED]Value
-	count := 0
+	names: Name_Set
 	for param := function.a; param != nil; param = param.next {
-		names_check(p, param, names[:], &count)
+		names_check(p, param, &names)
 	}
+	names_free(p.vm, &names.more)
 }
 
 // All names in a parameter
 @(private="file")
-names_check :: proc "contextless" (p: ^Parser, target: ^Node, names: []Value, count: ^int) {
+names_check :: proc "contextless" (p: ^Parser, target: ^Node, names: ^Name_Set) {
 	if target == nil || p.failed {
 		return
 	}
 	#partial switch target.kind {
 	case .Name:
 		name_check(p, target.value)
-		for name in names[:count^] {
-			if name == target.value {
-				lexer_fail(p, "Duplicate parameter name not allowed in this context")
-				return
-			}
+		if _, has := set_has(p.vm, names, target.value); has {
+			lexer_fail(p, "Duplicate parameter name not allowed in this context")
+		} else if !set_add(p.vm, names, target.value) {
+			lexer_fail(p, "")
 		}
-		if count^ < len(names) {
-			names[count^] = target.value
-			count^ += 1
-		}
-	case .Default, .Rest: names_check(p, target.a, names, count)
-	case .Property: names_check(p, target.b, names, count)
+	case .Default, .Rest: names_check(p, target.a, names)
+	case .Property: names_check(p, target.b, names)
 	case .Object_Pattern, .Array_Pattern:
 		for item := target.a; item != nil; item = item.next {
-			names_check(p, item, names, count)
+			names_check(p, item, names)
 		}
 	}
 }
@@ -1298,6 +1381,7 @@ class_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	}
 	node.b.traits -= {.Method}
 	node.b.value = node.value
+	names_free(p.vm, &fields.nodes)
 	fields_end(p, &fields, node)
 	p.strict = strict
 	expect(p, .Close_Brace)
@@ -1318,6 +1402,7 @@ Class_Fields :: struct {
 	methods:   [2]List, // private ones, which come first
 	fields:    [2]List,
 	names:     List,
+	nodes:     Name_Map, // the same, once there are more than a few: where the Node of each is
 	count:     int, // of names
 	hidden:    i32,
 }
@@ -1350,24 +1435,44 @@ private_add :: proc "contextless" (p: ^Parser, f: ^Class_Fields, member: ^Node, 
 	if member.a.value == p.vm.names[.Private_Constructor] {
 		lexer_fail(p, "Classes may not have a private field named '#constructor'")
 	}
-	for name := f.names.first; name != nil; name = name.next {
-		if name.value == member.a.value {
-			is_pair := halves - {.Static} != {} && name.flags ~ halves == {.Getter, .Setter}
-			if !is_pair {
-				lexer_fail(p, "Identifier has already been declared: '", name.value)
-			}
-			name.flags += {.Getter, .Setter}
+	at: ^int
+	known: ^Node
+	if f.count >= FEW_NAMES {
+		at = name_add(p.vm, &f.nodes, member.a.value)
+		if at == nil {
+			lexer_fail(p, "")
 			return
 		}
+		known = (^Node)(uintptr(at^)) if at^ != -1 else nil
+	} else {
+		for name := f.names.first; name != nil && known == nil; name = name.next {
+			known = name if name.value == member.a.value else nil
+		}
 	}
-	// So many names take long to compare.
-	f.count += 1
-	if !burn(p.vm, f.count >> 3) {
-		lexer_fail(p, "")
+	if known != nil {
+		is_pair := halves - {.Static} != {} && known.flags ~ halves == {.Getter, .Setter}
+		if !is_pair {
+			lexer_fail(p, "Identifier has already been declared: '", known.value)
+		}
+		known.flags += {.Getter, .Setter}
+		return
 	}
 	name := node_new(p, .Name)
 	name.value, name.flags = member.a.value, halves
+	if at != nil {
+		at^ = int(uintptr(name))
+	}
+	f.count += 1
 	list_add(&f.names, name)
+	if f.count == FEW_NAMES {
+		for node := f.names.first; node != nil && !p.failed; node = node.next {
+			if to := name_add(p.vm, &f.nodes, node.value); to != nil {
+				to^ = int(uintptr(node))
+			} else {
+				lexer_fail(p, "")
+			}
+		}
+	}
 }
 
 // From behind its key. True if that is computed.

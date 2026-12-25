@@ -260,12 +260,12 @@ closure_new :: proc "contextless" (vm: ^VM, code: ^Code, frame: ^Frame) -> ^Func
 			c := code.captures[i]
 			if c.is_local {
 				last = cell_for(vm, &vm.stack[frame.base + int(c.index)], last)
-				cells[i] = last
+				cells[c.to] = last
 				if last == nil {
 					return nil
 				}
 			} else {
-				cells[i] = frame.function.cells[c.index]
+				cells[c.to] = frame.function.cells[c.index]
 			}
 		}
 		f.cells = cells

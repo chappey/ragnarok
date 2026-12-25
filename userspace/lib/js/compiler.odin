@@ -180,7 +180,13 @@ Local_In :: enum u8 {
 	None,
 	Switch, // which can jump over a declaration
 	Block, // a function of one
+	Block_Once, // the same, but a generator, async or strict, so no other can have its name
 	Caught, // the lone name behind a `catch`, which a `var` may share
+}
+
+@(private="file")
+is_of_block :: proc "contextless" (l: ^Local) -> bool {
+	return l.is_in == .Block || l.is_in == .Block_Once
 }
 
 #assert(size_of(Local) == 16) // Each function that waits to be compiled has some.
@@ -254,7 +260,7 @@ Unit :: struct {
 	slot, slots: int,
 	depth, stack: int,
 	captured:   int, // how often an inner function took a variable of this one
-	params:     int, // so many slots at the start are parameters
+	params:     i32, // so many slots at the start are parameters
 	written:    bool, // one of those may be, by this function or a closure
 	leaks:      bool, // `arguments` gets somewhere where it could be written to
 	control:    ^Control,
@@ -263,9 +269,12 @@ Unit :: struct {
 	is_global:  bool, // what is declared now is outside of all functions and blocks
 	is_eval:    bool, // but not what `let`, `const` and `class` declare
 	scans:      bool, // for mistakes and names only: nothing is made
-	around:     []Local, // of a function that is compiled later: what it needs of those around it
-	vars:       int, // which `with` has the variables that an `eval` in it declares. 0: they are global
+	vars:       i32, // which `with` has the variables that an `eval` in it declares. 0: they are global
 	in_params:  bool, // its parameters are compiled now
+	named:      [2]i32, // where among the locals its parameters begin and end
+	takes:      Name_Map, // of `captures`, if there are more than a few
+	lexicals:   Name_Map, // what let, const and class declare for the whole function, once that was asked often
+	asked:      u32, // how often it was
 }
 
 Compiler :: struct {
@@ -273,6 +282,13 @@ Compiler :: struct {
 	p:      ^Parser,
 	locals: Buffer(Local), // of all functions that are open
 	needed: Buffer(Local), // by the function that is scanned, from those around it
+	needs:  Name_Map, // of `needed`, if there are more than a few
+	known:  []Local, // what a function that is compiled later needs of those around it. Only the outermost can be one.
+	around: Name_Map, // of `known`, the same, once it was asked for more than a few
+	asked:  int, // for so many
+	index:  Name_Map, // of the first `indexed` locals: which is the last of that name
+	older:  Buffer(i32), // for each of those the one before it with the same name, or -1
+	indexed: int,
 	source: ^Source,
 	from:   u32, // where in it is what is compiled
 	withs:  int, // so many `with` are around that, also in the functions outside
@@ -318,6 +334,45 @@ finish :: proc "contextless" (u: ^Unit, b: ^Buffer($T)) -> [^]T {
 		copy(items[:b.count], b.items[:b.count])
 	}
 	raw_free(u.c.vm, b.items)
+	return items
+}
+
+// The cells of a frame are a list from its last variable to its first, so many of them are found in that order.
+@(private="file")
+captures_finish :: proc "contextless" (u: ^Unit, b: ^Buffer(Capture)) -> [^]Capture {
+	items := finish(u, b)
+	if items == nil {
+		return nil
+	}
+	for &c, i in items[:b.count] {
+		c.to = u32(i)
+	}
+	if b.count <= FEW_NAMES {
+		return items
+	}
+	sink :: proc "contextless" (items: []Capture, from: int) { // The top of the heap is the smallest.
+		at := from
+		for {
+			least := at
+			for child in at * 2 + 1 ..= at * 2 + 2 {
+				if child < len(items) && items[child].index < items[least].index {
+					least = child
+				}
+			}
+			if least == at {
+				return
+			}
+			items[at], items[least] = items[least], items[at]
+			at = least
+		}
+	}
+	for i := b.count / 2 - 1; i >= 0; i -= 1 {
+		sink(items[:b.count], i)
+	}
+	for end := b.count - 1; end > 0; end -= 1 {
+		items[0], items[end] = items[end], items[0]
+		sink(items[:end], 0)
+	}
 	return items
 }
 
@@ -473,6 +528,7 @@ leave :: proc "contextless" (u: ^Unit, kind: Node_Kind, target: ^Control) {
 	depth := u.depth
 	defer u.depth = depth - (1 if kind == .Return else 0)
 	for c := u.control; c != target; c = c.before {
+		u.c.vm.fuel -= 1
 		if c.iterates {
 			from := u.insts.count
 			iterator_close_emit(u, c.slot, c.awaits)
@@ -544,22 +600,98 @@ close_captured :: proc "contextless" (u: ^Unit, s: Scope) {
 @(private="file")
 scope_end :: proc "contextless" (u: ^Unit, s: Scope) {
 	close_captured(u, s)
-	u.c.locals.count = min(s.locals, u.c.locals.count)
+	locals_cut(u.c, s.locals)
 	u.slot = s.slot
 }
 
+// The last one of the name among those locals
 @(private="file")
 local_find :: proc "contextless" (u: ^Unit, name: Value, from: int, to: int) -> ^Local {
-	for i := to - 1; i >= from; i -= 1 {
-		if l := &u.c.locals.items[i]; l.name == name {
-			u.c.vm.fuel -= i64((to - i) >> 6)
+	c := u.c
+	near := max(from, to - FEW_NAMES)
+	for i := to - 1; i >= near; i -= 1 {
+		if l := &c.locals.items[i]; l.name == name {
 			return l
 		}
 	}
-	if !burn(u.c.vm, max(to - from, 0) >> 6) {
-		fail(u, "")
+	if near == from {
+		return nil
 	}
-	return nil
+	for c.indexed < near {
+		at := name_add(c.vm, &c.index, c.locals.items[c.indexed].name)
+		if at == nil {
+			fail(u, "")
+			return nil
+		}
+		c.older.count = c.indexed
+		add(u, &c.older, i32(at^))
+		if c.p.failed {
+			return nil
+		}
+		at^ = c.indexed
+		c.indexed += 1
+	}
+	at := name_at(c.vm, &c.index, name)
+	if at == nil {
+		return nil
+	}
+	steps := 0
+	i := at^
+	for ; i >= near; i = int(c.older.items[i]) {
+		steps += 1
+	}
+	c.vm.fuel -= i64(steps >> 4)
+	return &c.locals.items[i] if i >= from else nil
+}
+
+// Takes away all locals but the first ones.
+@(private="file")
+locals_cut :: proc "contextless" (c: ^Compiler, count: int) {
+	for c.indexed > count {
+		c.indexed -= 1
+		if at := name_at(c.vm, &c.index, c.locals.items[c.indexed].name); at != nil {
+			at^ = int(c.older.items[c.indexed])
+		}
+	}
+	c.locals.count = min(count, c.locals.count)
+}
+
+@(private="file")
+compiler_free :: proc "contextless" (c: ^Compiler) {
+	raw_free(c.vm, c.locals.items)
+	raw_free(c.vm, c.needed.items)
+	raw_free(c.vm, c.older.items)
+	names_free(c.vm, &c.index)
+	names_free(c.vm, &c.around)
+	names_free(c.vm, &c.needs)
+}
+
+// What a function that is compiled later needs of those around it
+@(private="file")
+around_known :: proc "contextless" (u: ^Unit, name: Value) -> ^Local {
+	c := u.c
+	c.asked += 1
+	if len(c.known) <= FEW_NAMES || c.asked <= FEW_NAMES { // The text of an `eval` can use any of them, but uses few.
+		c.vm.fuel -= i64(len(c.known) >> 6)
+		for &known in c.known {
+			if known.name == name {
+				return &known
+			}
+		}
+		return nil
+	}
+	if c.around.size == 0 { // only the outermost function has any
+		for known, i in c.known {
+			at := name_add(c.vm, &c.around, known.name)
+			if at == nil {
+				fail(u, "")
+				return nil
+			}
+			at^ = i
+		}
+	}
+	at := name_at(c.vm, &c.around, name)
+	return &c.known[at^] if at != nil else nil
 }
 
 @(private="file")
@@ -623,7 +755,18 @@ declare_block :: proc "contextless" (u: ^Unit, s: Scope, statements: ^Node, in_s
 	}
 	for n := statements; n != nil; n = n.next {
 		if n.kind == .Function && .Statement in n.flags && !u.is_global {
-			declare(u, s, n.value, .Var).is_in = .None if is_body else .Block
+			if is_body {
+				declare(u, s, n.value, .Var)
+				continue
+			}
+			// https://262.ecma-international.org/11.0/#sec-block-duplicates-allowed-static-semantics
+			once := .Strict in u.node.traits || n.traits & {.Generator, .Async} != {}
+			u.c.from = n.from
+			if known := local_find(u, n.value, s.locals, u.c.locals.count); known != nil && (once || known.is_in == .Block_Once) {
+				fail(u, "Identifier has already been declared: '", n.value)
+				return
+			}
+			declare(u, s, n.value, .Var).is_in = .Block_Once if once else .Block
 		}
 	}
 	for n := statements; n != nil; n = n.next {
@@ -676,36 +819,47 @@ resolve :: proc "contextless" (u: ^Unit, name: Value) -> (p: Place) {
 @(private="file")
 capture :: proc "contextless" (u: ^Unit, name: Value, end: int) -> (index: int, l: ^Local) {
 	if u.parent == nil {
-		u.c.vm.fuel -= i64(len(u.around) >> 6)
-		for &known in u.around {
-			if known.name == name {
-				return int(known.slot), &known
-			}
-		}
-		return
+		l = around_known(u, name)
+		return int(l.slot) if l != nil else 0, l
 	}
 	l = local_find(u, name, u.parent.locals, end)
-	c := Capture{is_local = true}
+	c: Capture
+	c.is_local = true // A literal leaves out what is in a bit_field.
 	if l != nil {
 		c.index = l.slot
 		u.parent.captured += 1
-		u.parent.written |= int(l.slot) < u.parent.params
+		u.parent.written |= l.slot < u.parent.params
 		u.parent.leaks |= name == u.c.vm.names[.Arguments]
 	} else {
 		index, l = capture(u.parent, name, u.parent.locals)
 		if l == nil {
 			return
 		}
-		c = {i32(index), false}
+		c = {index = i32(index)}
 	}
 	if u.scans {
 		return 0, l
 	}
-	u.c.vm.fuel -= i64(u.captures.count >> 6)
-	for i in 0 ..< u.captures.count {
-		if u.captures.items[i] == c {
-			return i, l
+	if u.captures.count <= FEW_NAMES {
+		for i in 0 ..< u.captures.count {
+			if u.captures.items[i] == c {
+				return i, l
+			}
 		}
+		add(u, &u.captures, c)
+		return u.captures.count - 1, l
+	}
+	for i := int(u.takes.count); i <= u.captures.count; i += 1 { // the ones that are not in there yet, and this one
+		take := u.captures.items[i] if i < u.captures.count else c
+		at := name_add(u.c.vm, &u.takes, int_value(take.index * 2 + i32(take.is_local)))
+		if at == nil {
+			fail(u, "")
+			return
+		}
+		if i == u.captures.count && at^ >= 0 {
+			return at^, l
+		}
+		at^ = i
 	}
 	add(u, &u.captures, c)
 	return u.captures.count - 1, l
@@ -854,7 +1008,7 @@ store :: proc "contextless" (u: ^Unit, name: Value, begins, pops: bool) {
 		}
 		emit_name(u, .Set_Global, name)
 	case .Local:
-		u.written |= place.index < u.params
+		u.written |= place.index < int(u.params)
 		if pops && !place.checked {
 			emit(u, .Put_Local, place.index)
 			return
@@ -896,7 +1050,7 @@ function_compile :: proc "contextless" (c: ^Compiler, parent: ^Unit, node: ^Node
 		lexer_fail(c.p, "")
 		return nil
 	}
-	u := Unit{c = c, parent = parent, node = node, around = c.p.names if parent == nil else {}}
+	u := Unit{c = c, parent = parent, node = node}
 	code.name = name
 	code.source, code.from, code.to = c.source, node.from, u32(node.to)
 	unit_run(&u, code)
@@ -925,7 +1079,9 @@ unit_run :: proc "contextless" (u: ^Unit, code: ^Code) {
 	} else {
 		function_body(u, code)
 	}
-	c.locals.count = min(u.locals, c.locals.count)
+	locals_cut(c, u.locals)
+	names_free(c.vm, &u.takes)
+	names_free(c.vm, &u.lexicals)
 	raw_free(c.vm, u.exits.items)
 	raw_free(c.vm, u.gaps.items)
 	if u.scans {
@@ -936,7 +1092,7 @@ unit_run :: proc "contextless" (u: ^Unit, code: ^Code) {
 	code.capture_count, code.handler_count, code.line_count = u32(u.captures.count), u32(u.handlers.count), u32(u.lines.count)
 	code.insts = finish(u, &u.insts)
 	code.constants = finish(u, &u.constants)
-	code.captures = finish(u, &u.captures)
+	code.captures = captures_finish(u, &u.captures)
 	code.handlers = finish(u, &u.handlers)
 	code.lines = finish(u, &u.lines)
 	if code.traits & {.Has_Arguments, .Simple_Parameters, .Strict} == {.Has_Arguments, .Simple_Parameters} && (u.written || u.leaks) {
@@ -956,7 +1112,9 @@ lazy_names :: proc "contextless" (lazy: ^Lazy) -> []Local {
 @(private)
 function_scan :: proc "contextless" (p: ^Parser, node: ^Node) -> ^Lazy {
 	c := p.compiler
-	c.locals.count, c.needed.count, c.withs, c.evals = 0, 0, p.withs, false
+	locals_cut(c, 0)
+	names_free(c.vm, &c.needs)
+	c.needed.count, c.withs, c.evals = 0, p.withs, false
 	code: Code
 	u := Unit{c = c, node = node, scans = true}
 	unit_run(&u, &code)
@@ -991,14 +1149,26 @@ inner_scan :: proc "contextless" (u: ^Unit, node: ^Node) {
 
 @(private="file")
 needed_add :: proc "contextless" (u: ^Unit, name: Value) {
-	needed := &u.c.needed
-	#reverse for l in needed.items[:needed.count] {
-		if l.name == name {
+	needed, needs := &u.c.needed, &u.c.needs
+	if needed.count <= FEW_NAMES {
+		#reverse for l in needed.items[:needed.count] {
+			if l.name == name {
+				return
+			}
+		}
+		add(u, needed, Local{name = name})
+		return
+	}
+	for i := int(needs.count); i <= needed.count; i += 1 {
+		at := name_add(u.c.vm, needs, needed.items[i].name if i < needed.count else name)
+		if at == nil {
+			fail(u, "")
 			return
 		}
-	}
-	if !burn(u.c.vm, needed.count >> 6) {
-		fail(u, "")
+		if i == needed.count && at^ >= 0 {
+			return
+		}
+		at^ = i
 	}
 	add(u, needed, Local{name = name})
 }
@@ -1028,6 +1198,10 @@ around_find :: proc "contextless" (u: ^Unit, node: ^Node) -> (inner: Unit) {
 	}
 	count := u32(0)
 	names := lazy_names(node.lazy)
+	if !burn(u.c.vm, len(names) << 2) { // Each function around has to find them as well.
+		fail(u, "")
+		return
+	}
 	for l in names {
 		place := resolve(&inner, l.name)
 		if place.found == .Global {
@@ -1049,7 +1223,7 @@ around_find :: proc "contextless" (u: ^Unit, node: ^Node) -> (inner: Unit) {
 
 // The same for a function with a direct `eval`, whose text can name any variable.
 @(private="file")
-around_all :: proc "contextless" (inner: ^Unit, node: ^Node) {
+around_all :: #force_no_inline proc "contextless" (inner: ^Unit, node: ^Node) {
 	c := inner.c
 	for l in lazy_names(node.lazy) {
 		if resolve(inner, l.name).found == .Global {
@@ -1057,15 +1231,16 @@ around_all :: proc "contextless" (inner: ^Unit, node: ^Node) {
 		}
 	}
 	names: Buffer(Local)
-	root := inner
+	seen: Name_Set
 	for i := inner.locals - 1; i >= 0; i -= 1 {
-		around_add(inner, &names, c.locals.items[i].name)
+		around_add(inner, &names, &seen, c.locals.items[i].name)
 	}
-	for root.parent != nil {
-		root = root.parent
+	for l in c.known {
+		around_add(inner, &names, &seen, l.name)
 	}
-	for l in root.around {
-		around_add(inner, &names, l.name)
+	names_free(c.vm, &seen.more)
+	if !burn(c.vm, names.count >> 2) { // Each call of `eval` has all of them.
+		fail(inner, "")
 	}
 	bytes := raw_new(c.vm, u8, size_of(Lazy) + names.count * size_of(Local))
 	if bytes == nil {
@@ -1082,16 +1257,12 @@ around_all :: proc "contextless" (inner: ^Unit, node: ^Node) {
 }
 
 @(private="file")
-around_add :: proc "contextless" (inner: ^Unit, names: ^Buffer(Local), name: Value) {
-	for l in names.items[:names.count] {
-		if l.name == name {
-			return
-		}
+around_add :: proc "contextless" (inner: ^Unit, names: ^Buffer(Local), seen: ^Name_Set, name: Value) {
+	if _, has := set_has(inner.c.vm, seen, name); has || inner.c.p.failed {
+		return
 	}
-	if !burn(inner.c.vm, names.count >> 6) {
+	if !set_add(inner.c.vm, seen, name) {
 		fail(inner, "")
-	}
-	if inner.c.p.failed {
 		return
 	}
 	if place := resolve(inner, name); place.found != .Global {
@@ -1155,15 +1326,16 @@ function_later :: proc "contextless" (u: ^Unit, node: ^Node, name: Value) -> ^Co
 	code.lazy = node.lazy
 	code.lazy.is_named = node.value != UNDEFINED && .Statement not_in node.flags
 	code.capture_count = u32(inner.captures.count)
-	code.captures = finish(u, &inner.captures)
+	names_free(u.c.vm, &inner.takes)
+	code.captures = captures_finish(u, &inner.captures)
 	return nil if u.c.p.failed else code
 }
 
 // There is no collection while something is compiled, so it is due before that if there may not be enough for so many bytes of
-// source. All that is needed has to be held.
+// source and names that are around it. All that is needed has to be held.
 @(private)
-compile_room :: proc "contextless" (vm: ^VM, bytes: int) {
-	if need := u32(bytes + 1024) / GRANULE * 12; vm.frontier + need > vm.limit && vm.compiling == 0 && vm.temps_count <= TEMPS_MOST {
+compile_room :: proc "contextless" (vm: ^VM, bytes, names: int) {
+	if need := u32(bytes + names * 8 + 1024) / GRANULE * 12; vm.frontier + need > vm.limit && vm.compiling == 0 && vm.temps_count <= TEMPS_MOST {
 		collect(vm)
 	}
 }
@@ -1175,7 +1347,7 @@ code_compile :: proc "contextless" (vm: ^VM, code: ^Code) -> bool {
 	lazy := code.lazy
 	span := int(code.to) - int(lazy.at)
 	burn(vm, 1 + span >> 1) or_return
-	compile_room(vm, span)
+	compile_room(vm, span, int(lazy.count))
 	temps := vm.temps_count
 	vm.compiling += 1
 	defer {
@@ -1214,12 +1386,12 @@ code_compile :: proc "contextless" (vm: ^VM, code: ^Code) -> bool {
 		} else {
 			node.traits += code.traits - {.Lazy}
 			c.withs = int(lazy.withs)
-			u := Unit{c = &c, node = node, around = lazy_names(lazy)}
+			c.known = lazy_names(lazy)
+			u := Unit{c = &c, node = node}
 			unit_run(&u, &made)
 		}
 	}
-	raw_free(vm, c.locals.items)
-	raw_free(vm, c.needed.items)
+	compiler_free(&c)
 	parser_free(&p)
 	if p.failed {
 		return throw_error(vm, .Syntax_Error, "%s", p.why) // if it is not for one of those
@@ -1236,7 +1408,7 @@ program_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 	u.is_eval = u.c.p.goal == .Eval
 	u.is_global = !u.is_eval || .Strict not_in code.traits
 	if u.is_eval {
-		u.vars = u.c.p.vars
+		u.vars = i32(u.c.p.vars)
 	} else {
 		for _ in 0 ..< u.c.p.withs { // objects that the host gives as arguments
 			with_declare(u, scope_begin(u))
@@ -1269,23 +1441,18 @@ program_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 // What a `var` of the text of a sloppy `eval` meets on its way out to the function or script that it belongs to
 @(private="file")
 eval_meets :: proc "contextless" (u: ^Unit, name: Value) -> (l: ^Local, is_mistake: bool) {
-	for &known in u.around {
-		if known.name == name && int(known.withs) >= u.vars && (u.vars > 0 || known.kind != .Function_Name) {
-			is_lexical := (known.kind != .Var || known.is_in == .Block) && known.is_in != .Caught
-			return &known, is_lexical || .In_Parameters in u.c.p.around
-		}
+	known := around_known(u, name)
+	if known == nil || i32(known.withs) < u.vars || u.vars == 0 && known.kind == .Function_Name {
+		return
 	}
-	return
+	is_lexical := (known.kind != .Var || is_of_block(known)) && known.is_in != .Caught
+	return known, is_lexical || .In_Parameters in u.c.p.around
 }
 
 // https://262.ecma-international.org/11.0/#sec-evaldeclarationinstantiation steps 3 to 13, before anything is declared
 @(private="file")
 eval_vars_check :: proc "contextless" (u: ^Unit) {
 	check :: proc "contextless" (u: ^Unit, name: Value, function: bool) {
-		if !burn(u.c.vm, 1 + len(u.around) >> 6) {
-			fail(u, "")
-			return
-		}
 		if _, is_mistake := eval_meets(u, name); is_mistake || is_lexical_name(u, name) {
 			fail(u, "Identifier has already been declared: '", name)
 		} else if u.vars == 0 {
@@ -1330,7 +1497,7 @@ eval_var_emit :: proc "contextless" (u: ^Unit, name: Value, function: bool) {
 		return
 	}
 	emit_effect(u, .Define_Inside, constant(u, name), -1 if function else 0)
-	index, _ := capture(u, with_name(u.vars), u.locals)
+	index, _ := capture(u, with_name(int(u.vars)), u.locals)
 	word(u, index)
 	word(u, int(function))
 }
@@ -1355,7 +1522,7 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 		code.arity += 0 if has_defaults else 1
 	}
 	slot_new(u, int(code.params))
-	u.params = int(code.params)
+	u.params = i32(code.params)
 	code.traits += {.Simple_Parameters}
 	for param := node.a; param != nil; param = param.next {
 		if param.kind != .Name {
@@ -1372,7 +1539,7 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 	}
 	if .Eval_Vars in node.traits {
 		with_declare(u, scope_begin(u))
-		u.vars = u.c.withs
+		u.vars = i32(u.c.withs)
 	}
 	u.in_params = true
 	body := scope_begin(u)
@@ -1391,6 +1558,7 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 	}
 	index := u32(0)
 	first := u.slot
+	u.named = i32(u.c.locals.count)
 	for param := node.a; param != nil; param = param.next {
 		target := param_target(param)
 		if target.kind == .Name && index < scoped {
@@ -1407,6 +1575,7 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 		}
 		index += 1
 	}
+	u.named[1] = i32(u.c.locals.count)
 	if u.slot > first {
 		emit(u, .Holes, first)
 		word(u, u.slot - first)
@@ -1432,7 +1601,7 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 		body = scope_begin(u)
 		params_redeclare_check(u)
 		for name := node.c; name != nil && !u.c.p.failed; name = name.next {
-			is_param := name.value == names[.Arguments] && .Has_Arguments in code.traits || param_named(u, name.value)
+			is_param := name.value == names[.Arguments] && .Has_Arguments in code.traits || is_param_name(u, name.value)
 			if .Hoisted not_in name.flags && is_param && local_find(u, name.value, body.locals, u.c.locals.count) == nil {
 				load(u, name.value)
 				emit(u, .Put_Local, int(declare(u, body, name.value, .Var).slot))
@@ -1486,7 +1655,7 @@ is_plain :: proc "contextless" (n: ^Node) -> bool {
 	return false
 }
 
-@(private)
+@(private="file")
 target_has :: proc "contextless" (target: ^Node, name: Value) -> bool {
 	#partial switch target.kind {
 	case .Name: return target.value == name
@@ -1512,12 +1681,18 @@ param_named :: proc "contextless" (u: ^Unit, name: Value) -> bool {
 	return false
 }
 
+// The same, once they are among the locals
+@(private="file")
+is_param_name :: proc "contextless" (u: ^Unit, name: Value) -> bool {
+	return u.named[1] > u.named[0] && !u.c.p.failed && local_find(u, name, int(u.named[0]), int(u.named[1])) != nil
+}
+
 // What let, const or class of the whole function declares cannot be a parameter as well.
 // https://262.ecma-international.org/11.0/#sec-function-definitions-static-semantics-early-errors
 @(private="file")
 params_redeclare_check :: proc "contextless" (u: ^Unit) {
 	for i in u.locals ..< u.c.locals.count {
-		if name := u.c.locals.items[i].name; param_named(u, name) && is_lexical_name(u, name) {
+		if name := u.c.locals.items[i].name; is_param_name(u, name) && is_lexical_name(u, name) {
 			fail(u, "Identifier has already been declared: '", name)
 			return
 		}
@@ -1528,19 +1703,58 @@ params_redeclare_check :: proc "contextless" (u: ^Unit) {
 // https://262.ecma-international.org/11.0/#sec-web-compat-functiondeclarationinstantiation
 @(private="file")
 is_free :: proc "contextless" (u: ^Unit, name: Value) -> bool {
-	return !param_named(u, name) && !is_lexical_name(u, name)
+	return !is_param_name(u, name) && !is_lexical_name(u, name)
 }
 
 @(private="file")
 is_lexical_name :: proc "contextless" (u: ^Unit, name: Value) -> bool {
-	return !u.c.p.failed && declares(u.node.b, name, false)
+	OFTEN :: 8 // our choice
+	u.asked += 1
+	if u.asked <= OFTEN || u.c.p.failed {
+		return !u.c.p.failed && declares(u.node.b, name)
+	}
+	if u.asked == OFTEN + 1 && !lexicals_add(u.c.vm, &u.lexicals, u.node.b) {
+		fail(u, "")
+	}
+	return name_at(u.c.vm, &u.lexicals, name) != nil
 }
 
-// Whether one of the statements is a let, const or class of this name, or a function if those of a block count
-@(private)
-declares :: proc "contextless" (statements: ^Node, name: Value, functions: bool) -> bool {
+// What let, const and class among the statements declare. False if there is no memory.
+@(private="file")
+lexicals_add :: proc "contextless" (vm: ^VM, m: ^Name_Map, statements: ^Node) -> bool {
+	target_add :: proc "contextless" (vm: ^VM, m: ^Name_Map, target: ^Node) -> bool {
+		#partial switch target.kind {
+		case .Name:
+			at := name_add(vm, m, target.value)
+			(at != nil) or_return
+			at^ = 0
+		case .Default, .Rest: return target_add(vm, m, target.a)
+		case .Property: return target_add(vm, m, target.b)
+		case .Object_Pattern, .Array_Pattern:
+			for item := target.a; item != nil; item = item.next {
+				target_add(vm, m, item) or_return
+			}
+		}
+		return true
+	}
 	for n := statements; n != nil; n = n.next {
-		if (n.kind == .Class || n.kind == .Function && functions) && .Statement in n.flags && n.value == name {
+		if n.kind == .Class && .Statement in n.flags {
+			name := Node{kind = .Name, value = n.value}
+			target_add(vm, m, &name) or_return
+		} else if n.kind == .Declare && n.token != .Var {
+			for d := n.a; d != nil; d = d.next {
+				target_add(vm, m, d.a) or_return
+			}
+		}
+	}
+	return true
+}
+
+// Whether one of the statements is a let, const or class of this name
+@(private="file")
+declares :: proc "contextless" (statements: ^Node, name: Value) -> bool {
+	for n := statements; n != nil; n = n.next {
+		if n.kind == .Class && .Statement in n.flags && n.value == name {
 			return true
 		}
 		if n.kind == .Declare && n.token != .Var {
@@ -1560,13 +1774,18 @@ hoisted_emit :: proc "contextless" (u: ^Unit, name: Value) {
 	if !is_free(u, name) {
 		return
 	}
-	for i := u.c.locals.count - 1; i >= u.locals; i -= 1 {
-		l := u.c.locals.items[i]
-		if l.name != name || l.is_in == .Block || l.kind != .Var { // It can only have the name of what is caught around it.
+	for end := u.c.locals.count; !u.c.p.failed; {
+		l := local_find(u, name, u.locals, end)
+		if l == nil {
+			break
+		}
+		if is_of_block(l) || l.kind != .Var { // It can only have the name of what is caught around it.
+			end = int((uintptr(l) - uintptr(u.c.locals.items)) / size_of(Local))
 			continue
 		}
+		slot := int(l.slot)
 		load(u, name)
-		emit(u, .Put_Local, int(l.slot))
+		emit(u, .Put_Local, slot)
 		return
 	}
 	if .Program in u.node.traits && u.is_eval {
@@ -1987,6 +2206,7 @@ try_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		control_begin(u, &c, .Finally)
 		c.slot = slot_new(u, 3 if is_program else 2)
 	}
+	exits := u.exits.count
 	level := u.slot
 	first := u.insts.count
 	block(u, n.a)
@@ -2045,7 +2265,7 @@ try_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 			jump(u, .Jump_If_False, &other)
 			return other
 		}
-		for i := 0; i < u.exits.count; i += 1 {
+		for i := exits; i < u.exits.count; i += 1 {
 			exit := u.exits.items[i]
 			if exit.owner != &c {
 				continue
@@ -2521,7 +2741,7 @@ word_land :: proc "contextless" (u: ^Unit, at: int) {
 discard :: proc "contextless" (u: ^Unit, n: ^Node) {
 	if n.kind == .Update && n.a.kind == .Name {
 		if place := resolve(u, n.a.value); place.found == .Local && place.withs == u.c.withs && !place.checked && (place.kind == .Var || place.kind == .Let) {
-			u.written |= place.index < u.params
+			u.written |= place.index < int(u.params)
 			emit(u, .Increment_Local if n.token == .Plus_Plus else .Decrement_Local, place.index)
 			return
 		}
@@ -3213,11 +3433,12 @@ compile :: proc "contextless" (vm: ^VM, p: ^Parser, source: ^Source) -> ^Code {
 	}
 	code: ^Code
 	if !p.failed {
-		c.locals.count, c.withs = 0, p.withs if p.goal == .Eval else 0
+		locals_cut(&c, 0)
+		c.withs = p.withs if p.goal == .Eval else 0
+		c.known = p.names
 		code = function_compile(&c, nil, program, vm.names[.Empty])
 	}
-	raw_free(vm, c.locals.items)
-	raw_free(vm, c.needed.items)
+	compiler_free(&c)
 	parser_free(p)
 	vm.temps_count = temps
 	return code

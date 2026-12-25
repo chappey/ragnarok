@@ -402,8 +402,11 @@ function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u
 		abort(vm, .Out_Of_Memory)
 		return nil
 	}
+	if !burn(vm, len(text) >> 2) {
+		return nil
+	}
 	temps := vm.temps_count
-	compile_room(vm, len(text))
+	compile_room(vm, len(text), int(around.code.lazy.count) if around != nil else 0)
 	source := source_new(vm, text, name, line)
 	if source == nil {
 		return nil

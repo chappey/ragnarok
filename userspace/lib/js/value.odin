@@ -554,7 +554,7 @@ Code :: struct {
 }
 
 // What a function needs to be compiled later, with the variables of the functions around it behind this. Where those are is
-// known once the function around it is compiled: the captures are in the same order.
+// known once the function around it is compiled: the captures lead to cells in the same order.
 Lazy :: struct {
 	at:       u32, // where its parameters begin, or all of an arrow function
 	count:    u32, // variables
@@ -578,8 +578,11 @@ values_of :: #force_inline proc "contextless" (v: ^Values) -> []Value {
 }
 
 Capture :: struct {
-	index:    i32, // a slot of the function around it, or one of its captures
-	is_local: bool,
+	index:   i32, // a slot of the function around it, or one of its captures
+	using _: bit_field u32 {
+		to:       u32  | 31, // which cell of the function it is. Those of many are sorted by where they are from.
+		is_local: bool | 1,
+	},
 }
 
 // What goes on at `target` if something is thrown between `from` and `to`. Inner ones come first.

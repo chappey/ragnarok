@@ -383,6 +383,47 @@ js_try :: proc(t: ^testing.T) {
 }
 
 @(test)
+js_declared_twice :: proc(t: ^testing.T) { // A block cannot have what a `var` in it gives to the whole function.
+	for source in ([?]string {
+		"{ let a; var a }", "{ let a; { var a } }", "{ function a() {} var a }", "{ async function a() {} function a() {} }",
+		"{ function a() {} function* a() {} }", "'use strict'; { function a() {} function a() {} }", "for (let a;;) { var a }",
+		"for (const [a] of []) var a", "switch (1) { case 1: let a; case 2: var a }", "try {} catch (a) { let a }",
+		"try {} catch ([a]) { var a }", "try {} catch ([a, a]) {}", "try {} catch (a) { function a() {} }", "class A {} class A {}",
+		"let a; var a", "let a; function a() {}", "() => { { const a = 1; if (1) { var a } } }",
+	}) {
+		is(t, fmt.tprintf("try {{ (0, eval)(`%s`); 1 }} catch (e) {{ e.name }}", source), "SyntaxError")
+	}
+	is(t, "{ let a = 1; { let a = 2 } } var a = 3; try { throw 4 } catch (a) { var a = 5 } { function b() {} function b() {} } a", "3")
+}
+
+@(test)
+js_many_names :: proc(t: ^testing.T) { // More than a few are found in another way.
+	is(t, `
+		var many = (n, f) => Array.from({length: n}, (_, i) => f(i)), all = (n, p) => many(n, i => p + i).join();
+		var good = [];
+		for (var n of [15, 16, 17, 18, 33, 100, 1000]) {
+			var sum = n * (n - 1) / 2, plus = p => many(n, i => p + i).join('+'), v = many(n, i => 'a' + i + '=' + i).join();
+			good.push([
+				Function('var ' + v + '; return ' + plus('a'))() == sum,
+				Function('let ' + v + '; return (() => ' + plus('a') + ')()')() == sum,
+				Function('let ' + v + '; { let ' + v.replaceAll('=', '=1+') + '; var inner = ' + plus('a') + ' } return [inner, ' + plus('a') + ']')().join() == [sum + n, sum].join(),
+				Function(all(n, 'a'), 'var a0; { let a1 = 5; var c = () => a0 + a1 } return c() + ' + plus('a'))(...many(n, i => i)) == sum + 5,
+				Function('var ' + v + '; var f = () => { var a1 = 7; return () => a1 + ' + plus('a') + ' }; return f()()')() == sum + 13,
+				new (Function('return class { ' + many(n, i => '#a' + i + '=' + i).join(';') + '; f() { return ' + many(n, i => 'this.#a' + i).join('+') + ' } }')())().f() == sum,
+				Function('{ ' + many(n, i => 'function a' + i + '() { return ' + i + ' }').join('') + ' } return ' + many(n, i => 'a' + i + '()').join('+'))() == sum,
+				Function('var ' + v + '; return eval("var b = 0; ' + plus('a') + '")')() == sum,
+			].join());
+		}
+		good.join() == Array(56).fill(true).join() || good.join(';')
+	`, "true")
+	twice := "var n = 40, names = Array.from({length: n}, (_, i) => '#a' + i).concat('#a%d').join(';'); try { Function('return class { ' + names + ' }'); 1 } catch (e) { e.name }"
+	for i in ([?]string{"0", "15", "16", "39"}) {
+		source, _ := strings.replace(twice, "%d", i, 1, context.temp_allocator)
+		is(t, source, "SyntaxError")
+	}
+}
+
+@(test)
 js_completion_values :: proc(t: ^testing.T) { // of a script, and of what `eval` runs
 	is(t, "1; if (true) {}", "undefined")
 	is(t, "1; var a; ; {} function f() {}", "1")
