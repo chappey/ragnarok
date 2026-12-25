@@ -288,8 +288,8 @@ mouse_take :: proc "contextless" (m: ^Mouse, byte: u8, now: u64) {
 	}
 }
 
-// While the middle button is down the stick of a ThinkPad scrolls, and the pointer stays where it is. So whether it is
-// a click is only known when the button goes up.
+// While the middle button is down moving scrolls, and the pointer stays where it is, as a stick between the keys has no
+// wheel. So whether it is a click is only known when the button goes up.
 @(private)
 middle_take :: proc "contextless" (m: ^Mouse, down: bool, by: [2]int) {
 	if m.buttons & MIDDLE == 0 {
