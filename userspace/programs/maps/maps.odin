@@ -287,6 +287,7 @@ button_take :: proc "contextless" (event: ipc.Event) {
 	}
 	if draw.contains(g_credit, at) {
 		g_message, g_message_good = STREAM_ABOUT, true
+		app.address_open(STREAM_LICENSE)
 		return
 	}
 	if event.code == 1 {

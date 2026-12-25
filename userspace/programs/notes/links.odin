@@ -1,5 +1,6 @@
 package notes
 
+import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:keys"
@@ -124,7 +125,9 @@ link_follow :: proc "contextless" (index: int) {
 	name: Name
 	if link.kind == .Address {
 		if fmt.find_fold(target, ":") >= 0 {
-			message_set("It leads out of here: ", target[:min(len(target), len(g_message) - 32)])
+			if !app.address_open(target) { // or else the user is asked
+				message_set("It leads out of here: ", target[:min(len(target), len(g_message) - 32)])
+			}
 			return
 		}
 		name.count = percent_read(name.bytes[:], target)

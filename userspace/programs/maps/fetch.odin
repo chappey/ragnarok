@@ -14,6 +14,7 @@ https://operations.osmfoundation.org/policies/tiles/ and Services 51.15
 STREAM_URL        :: "https://tile.openstreetmap.org/"
 STREAM_AGENT      :: "RagnarokMaps/1.0 (+https://github.com/chappey/ragnarok)"
 STREAM_CREDIT     :: "© OpenStreetMap contributors"
+STREAM_LICENSE    :: "https://www.openstreetmap.org/copyright"
 STREAM_ABOUT      :: "Open Database License: openstreetmap.org/copyright  Mistakes: openstreetmap.org/fixthemap"
 STREAM_LEVEL_MOST :: 19 // the last one that the server has
 FETCHES_MOST      :: 4 // our choice: at the same time
