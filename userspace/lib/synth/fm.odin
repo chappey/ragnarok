@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 package synth
 
 import "lib:math"
