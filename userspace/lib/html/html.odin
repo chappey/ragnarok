@@ -7,8 +7,8 @@ https://html.spec.whatwg.org/multipage/parsing.html
 https://html.spec.whatwg.org/multipage/named-characters.html
 
 This is the whole algorithm for a page without scripts. Left out: scripts, so <noscript> counts, shadow trees, parsing
-a part of a page, comments and processing instructions, which are dropped, and all encodings but UTF-8 and
-windows-1252. A <template> is an element with children that nobody shows.
+a part of a page, and the encodings for Chinese, Japanese and Korean. A <template> is an element with children that
+nobody shows.
 */
 package html
 
@@ -23,6 +23,9 @@ Kind :: enum u8 {
 	Document,
 	Element,
 	Text,
+	Comment,
+	Doctype,
+	Instruction, // <?target data>
 }
 
 Node :: struct {
@@ -30,8 +33,8 @@ Node :: struct {
 	tag:         Tag,
 	space:       Space,   // it is part of a drawing or a formula
 	parent, first, last, before, next: Id,
-	text:        Span, // of a Text, or the name of an element that is Unknown
-	attrs:       u32, // the first of them
+	text:        Span, // of a Text or Comment, or the name of a Doctype or of an element that is Unknown
+	attrs:       u32, // the first of them. For a Doctype and an Instruction it is what `pair_of` gives
 	attr_count:  u16,
 	user:        u32, // of whoever reads the tree
 }
@@ -64,6 +67,12 @@ ROOT :: Id(1) // the Document itself
 
 text_of :: proc "contextless" (d: ^Document, s: Span) -> string {
 	return string(d.bytes[s.at:][:s.count])
+}
+
+// The public and the system identifier of a Doctype, or the target and the data of an Instruction
+pair_of :: proc "contextless" (d: ^Document, id: Id) -> (first, second: string) {
+	a := d.attrs[d.nodes[id].attrs]
+	return text_of(d, a.name), text_of(d, a.value)
 }
 
 // How an element is called.
@@ -209,6 +218,10 @@ lower :: proc "contextless" (c: u8) -> u8 {
 
 is_letter :: proc "contextless" (c: u8) -> bool {
 	return lower(c) >= 'a' && lower(c) <= 'z'
+}
+
+is_digit :: proc "contextless" (c: u8) -> bool {
+	return c >= '0' && c <= '9'
 }
 
 // Whether two are the same but for capitals.

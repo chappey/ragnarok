@@ -8,7 +8,7 @@ in_body :: proc "contextless" (p: ^Parser) -> bool {
 		reconstruct(p)
 		p.framed |= !is_blank(p)
 		insert_text(p, p.token.text)
-	case .Doctype:
+	case .Doctype, .Comment, .Instruction:
 	case .Finish: return in_template(p) if p.template_count > 0 else finish(p)
 	case .Start:  return body_start(p)
 	case .End:    return body_end(p)
@@ -314,7 +314,7 @@ in_table :: proc "contextless" (p: ^Parser) -> bool {
 				return false
 			}
 		}
-	case .Doctype: return false
+	case .Doctype, .Comment, .Instruction: return false
 	case .Finish: return in_body(p)
 	case .Start:
 		#partial switch t.tag {
@@ -583,7 +583,7 @@ cell_close :: proc "contextless" (p: ^Parser) -> bool {
 in_template :: proc "contextless" (p: ^Parser) -> bool {
 	t := &p.token
 	switch t.kind {
-	case .Text, .Doctype: return in_body(p)
+	case .Text, .Doctype, .Comment, .Instruction: return in_body(p)
 	case .Finish:
 		if !is_open(p, .Template) {
 			return finish(p)

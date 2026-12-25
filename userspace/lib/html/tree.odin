@@ -202,6 +202,38 @@ insert :: proc "contextless" (p: ^Parser, space := Space.None) -> Id {
 	return id
 }
 
+// #insert-a-comment, and the same for a processing instruction. Where it goes hardly depends on the mode.
+@(private)
+insert_aside :: proc "contextless" (p: ^Parser) {
+	parent, next := place_find(p, current(p))
+	#partial switch p.mode {
+	case .Initial, .Before_Html, .After_After_Body, .After_After_Frameset: parent, next = ROOT, 0
+	case .After_Body: parent, next = p.open[0], 0
+	}
+	t := &p.token
+	n := Node{kind = .Comment, text = t.text}
+	if t.kind == .Instruction {
+		n = {kind = .Instruction, attrs = pair_add(p.d, t.name, t.text)}
+	}
+	if id := node_new(p.d, n); id != 0 {
+		link(p.d, id, parent, next)
+	} else {
+		p.over = true
+	}
+}
+
+// Without room it is the last one, whatever that is.
+@(private)
+pair_add :: proc "contextless" (d: ^Document, first, second: Span) -> u32 {
+	if d.attr_count == len(d.attrs) {
+		d.cut = true
+		return u32(max(d.attr_count - 1, 0))
+	}
+	d.attrs[d.attr_count] = {first, second}
+	d.attr_count += 1
+	return u32(d.attr_count - 1)
+}
+
 @(private)
 insert_as :: proc "contextless" (p: ^Parser, tag: Tag) -> Id {
 	kept := p.token
@@ -656,6 +688,10 @@ token_do :: proc "contextless" (p: ^Parser) -> (again: bool) {
 	if p.token.kind == .Text && p.token.text.count == 0 {
 		return false
 	}
+	if p.token.kind == .Comment || p.token.kind == .Instruction {
+		insert_aside(p)
+		return false
+	}
 	if p.open_count > 0 && p.d.nodes[current(p)].space != .None && is_foreign_token(p) {
 		return in_foreign(p)
 	}
@@ -740,6 +776,11 @@ in_initial :: proc "contextless" (p: ^Parser) -> bool {
 		}
 	}
 	p.d.quirks = p.token.kind != .Doctype || is_quirky(p)
+	if t := &p.token; t.kind == .Doctype {
+		if id := node_new(p.d, {kind = .Doctype, text = t.name, attrs = pair_add(p.d, t.public, t.system)}); id != 0 {
+			link(p.d, id, ROOT, 0)
+		}
+	}
 	return go(p, .Before_Html) && p.token.kind != .Doctype
 }
 

@@ -315,6 +315,9 @@ label_of :: proc "contextless" (option: html.Id) -> string {
 		return label
 	}
 	text := d.nodes[option].first
+	for text != 0 && d.nodes[text].kind == .Comment {
+		text = d.nodes[text].next
+	}
 	if text == 0 || d.nodes[text].kind != .Text {
 		return ""
 	}

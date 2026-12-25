@@ -101,15 +101,6 @@ tree_case_next :: proc(text: ^string) -> (c: Tree_Case, ok: bool) {
 	}
 	b := strings.builder_make(context.temp_allocator)
 	for line in tree {
-		start := strings.trim_left(line[min(len(line), 1):], " ")
-		if strings.has_prefix(line, "| ") {
-			switch {
-			case strings.has_prefix(start, "<!DOCTYPE"): // only whether it makes the page quirky is kept
-				continue
-			case strings.has_prefix(start, "<!--"): c.reason = "has a comment"
-			case strings.has_prefix(start, "<?"):   c.reason = "has a processing instruction"
-			}
-		}
 		strings.write_string(&b, line)
 		strings.write_byte(&b, '\n')
 	}
@@ -128,8 +119,23 @@ tree_write :: proc(b: ^strings.Builder, d: ^html.Document, top: html.Id, depth: 
 	for id := d.nodes[top].first; id != 0; id = d.nodes[id].next {
 		n := &d.nodes[id]
 		line(b, depth)
-		if n.kind == .Text {
+		#partial switch n.kind {
+		case .Text:
 			fmt.sbprintf(b, "\"%s\"\n", html.text_of(d, n.text))
+			continue
+		case .Comment:
+			fmt.sbprintf(b, "<!-- %s -->\n", html.text_of(d, n.text))
+			continue
+		case .Instruction:
+			target, data := html.pair_of(d, id)
+			fmt.sbprintf(b, "<?%s %s?>\n", target, data)
+			continue
+		case .Doctype:
+			fmt.sbprintf(b, "<!DOCTYPE %s", html.text_of(d, n.text))
+			if public, system := html.pair_of(d, id); public != "" || system != "" {
+				fmt.sbprintf(b, " \"%s\" \"%s\"", public, system)
+			}
+			strings.write_string(b, ">\n")
 			continue
 		}
 		space := "" if n.space == .None else "svg " if n.space == .Svg else "math "

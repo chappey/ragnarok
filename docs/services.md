@@ -1120,7 +1120,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **61.2 Text:** All of a page becomes UTF-8. A page can be UTF-8, UTF-16 or in one of 18 encodings with a byte for each character, such as Windows-1252 and KOI8-R, as the server, a mark at its start or a `<meta>` says; one that says nothing is UTF-8 if all in it is valid. Sheets too, where `@charset` counts as well, and else what the page has. *(Trade-off: pages in the older encodings for Japanese, Chinese and Korean show the wrong letters, as their tables would be a hundred times as large.)*
 - **61.3 No scripts:** They are read over, and `<noscript>` counts. There is no way to run one: Security 4.1.
 - **61.4 Forms:** `form_encode` writes what a form sends, as `application/x-www-form-urlencoded`. What the controls hold is asked of the caller, as the tree does not change once it is read, but for `attr_flip`: it opens and closes a `<details>`.
-- **61.5 Left out:** Comments, shadow trees, and parsing a part of a page. A tree has at most 512 levels; what is deeper stands beside its parent.
+- **61.5 Left out:** Shadow trees, and parsing a part of a page. A tree has at most 512 levels; what is deeper stands beside its parent.
 
 ## 62 Looks of pages: `userspace/lib/css`
 

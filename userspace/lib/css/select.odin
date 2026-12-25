@@ -754,7 +754,7 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 	case .Root:    return id == d.html
 	case .Empty:
 		for at := n.first; at != 0; at = d.nodes[at].next {
-			if d.nodes[at].kind == .Element || d.nodes[at].text.count > 0 {
+			if kind := d.nodes[at].kind; kind == .Element || kind == .Text && d.nodes[at].text.count > 0 {
 				return false
 			}
 		}

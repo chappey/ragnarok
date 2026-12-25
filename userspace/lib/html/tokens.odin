@@ -9,6 +9,8 @@ Token_Kind :: enum u8 {
 	Start,
 	End,
 	Doctype,
+	Comment,
+	Instruction, // `name` is its target
 	Finish,
 }
 
@@ -108,7 +110,10 @@ token_next :: proc "contextless" (t: ^Tokens) {
 			if markup_take(t) {
 				return
 			}
-		case '?': bogus_skip(t) // #processing-instruction-open-state. Nobody here would do anything with it
+		case '?':
+			if instruction_take(t) {
+				return
+			}
 		case '/': // #end-tag-open-state
 			c := byte_at(t, t.at)
 			if is_letter(c) {
@@ -118,7 +123,8 @@ token_next :: proc "contextless" (t: ^Tokens) {
 			} else if c == '>' {
 				t.at += 1
 			} else {
-				bogus_skip(t)
+				bogus_take(t, t.at)
+				return
 			}
 		case:
 			t.at -= 1
@@ -129,13 +135,54 @@ token_next :: proc "contextless" (t: ^Tokens) {
 	}
 }
 
-// #bogus-comment-state
 @(private)
-bogus_skip :: proc "contextless" (t: ^Tokens) {
+tag_skip :: proc "contextless" (t: ^Tokens) -> (end: int) {
 	for t.at < t.end && t.d.bytes[t.at] != '>' {
 		t.at += 1
 	}
+	end = t.at
 	t.at = min(t.at + 1, t.end)
+	return
+}
+
+// #bogus-comment-state
+@(private)
+bogus_take :: proc "contextless" (t: ^Tokens, from: int) {
+	comment_token(t, from, tag_skip(t))
+}
+
+@(private)
+comment_token :: proc "contextless" (t: ^Tokens, from, to: int) {
+	t.token = {kind = .Comment, text = decoded(t, from, to, false, true)}
+}
+
+// #processing-instruction-open-state. False if the page ends in it, and then there is none.
+@(private)
+instruction_take :: proc "contextless" (t: ^Tokens) -> bool {
+	from := t.at
+	for is_letter(byte_at(t, t.at)) || byte_at(t, t.at) == '_' || t.at > from && (byte_at(t, t.at) == '-' || is_digit(byte_at(t, t.at))) {
+		t.at += 1
+	}
+	if t.at == t.end {
+		return false
+	}
+	target := span(from, t.at)
+	name := text_of(t.d, target)
+	if c := byte_at(t, t.at); name == "" || same(name, "xml") || same(name, "xml-stylesheet") || (!is_space(c) && c != '?' && c != '>') {
+		bogus_take(t, from - 1)
+		return true
+	}
+	space_skip(t)
+	from = t.at
+	to := tag_skip(t)
+	if to == t.end {
+		return false
+	}
+	if to > from && t.d.bytes[to - 1] == '?' { // #processing-instruction-questionable-state
+		to -= 1
+	}
+	t.token = {kind = .Instruction, name = target, text = decoded(t, from, to, false, true)}
+	return true
 }
 
 @(private)
@@ -154,26 +201,29 @@ markup_take :: proc "contextless" (t: ^Tokens) -> bool {
 	switch {
 	case starts(t, t.at, "--"): // #comment-start-state
 		t.at += 2
-		if starts(t, t.at, ">") {
-			t.at += 1
-			return false
+		from, to := t.at, t.end
+		if starts(t, from, ">") || starts(t, from, "->") {
+			to = from
+			tag_skip(t)
 		}
-		if starts(t, t.at, "->") {
-			t.at += 2
-			return false
-		}
-		for t.at < t.end {
-			if starts(t, t.at, "-->") {
-				t.at += 3
-				return false
+		for t.at < t.end && to == t.end {
+			if starts(t, t.at, "-->") || starts(t, t.at, "--!>") { // #comment-end-bang-state
+				to = t.at
+				tag_skip(t)
+			} else {
+				t.at += 1
 			}
-			if starts(t, t.at, "--!>") { // #comment-end-bang-state
-				t.at += 4
-				return false
-			}
-			t.at += 1
 		}
-		return false
+		if to == t.end { // What could have become its end does not count.
+			for ending in ([3]string{"--!", "--", "-"}) {
+				if to - from >= len(ending) && string(t.d.bytes[to - len(ending):to]) == ending {
+					to -= len(ending)
+					break
+				}
+			}
+		}
+		comment_token(t, from, to)
+		return true
 	case starts_fold(t, t.at, "doctype"):
 		t.at += 7
 		doctype_take(t)
@@ -188,8 +238,8 @@ markup_take :: proc "contextless" (t: ^Tokens) -> bool {
 		t.at = min(to + 3, t.end)
 		return some
 	}
-	bogus_skip(t)
-	return false
+	bogus_take(t, t.at)
+	return true
 }
 
 // #doctype-state
@@ -222,7 +272,7 @@ doctype_take :: proc "contextless" (t: ^Tokens) {
 		token.forced = byte_at(t, t.at) != '>'
 	}
 	token.forced |= t.at >= t.end
-	bogus_skip(t)
+	tag_skip(t)
 }
 
 @(private)

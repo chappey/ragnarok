@@ -22,10 +22,11 @@ html_read :: proc(text: string) -> ^html.Document {
 html_tree :: proc(d: ^html.Document, top: html.Id) -> string {
 	add :: proc(b: ^strings.Builder, d: ^html.Document, id: html.Id) {
 		n := &d.nodes[id]
-		if n.kind == .Text {
-			strings.write_byte(b, '"')
+		if n.kind == .Text || n.kind == .Comment {
+			quote := u8('"' if n.kind == .Text else '!')
+			strings.write_byte(b, quote)
 			strings.write_string(b, html.text_of(d, n.text))
-			strings.write_byte(b, '"')
+			strings.write_byte(b, quote)
 			return
 		}
 		strings.write_string(b, html.name_of(d, id))
@@ -55,7 +56,8 @@ html_builds_the_tree :: proc(t: ^testing.T) {
 		{"<b><i>x</b>y</i>", `body(b(i("x")) i("y"))`}, // the adoption agency
 		{"<table>x<tr><td>y</table>", `body("x" table(tbody(tr(td("y")))))`}, // foster parents
 		{"<p>&lt;b&gt; &eacute;&#x41;&#66;&amp", "body(p(\"<b> \u00E9AB&\"))"},
-		{"a<!-- <b>no</b> -->b", `body("ab")`},
+		{"a<!-- <b>no</b> -->b", `body("a" ! <b>no</b> ! "b")`},
+		{"<!--a--><p><!--b--", `body(p(!b!))`},
 		{"<textarea><p>&amp;</textarea>", `body(textarea("<p>&"))`},
 		{"<div></p><br></br>", `body(div(p br br))`},
 	}) {
