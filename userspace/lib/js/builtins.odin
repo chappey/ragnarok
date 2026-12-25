@@ -86,9 +86,9 @@ value_add :: proc "contextless" (vm: ^VM, on: ^Object, name: string, value: Valu
 	return entry_add(vm, on, key, value, flags) != nil
 }
 
-// The function of the global object that belongs to a prototype. `data` is for it and those of the prototype.
+// The function that belongs to a prototype. `data` is for it and those of the prototype.
 @(private)
-class_add :: proc "contextless" (vm: ^VM, name: string, native: Native_Proc, arity: int, proto: Proto, methods: []Method, statics: []Method = nil, data := -1) -> (f: ^Function, ok: bool) {
+class_make :: proc "contextless" (vm: ^VM, name: string, native: Native_Proc, arity: int, proto: Proto, methods: []Method, statics: []Method = nil, data := -1) -> (f: ^Function, ok: bool) {
 	mark := vm.temps_count
 	defer vm.temps_count = mark
 	key := key_of(vm, name) or_return
@@ -101,10 +101,16 @@ class_add :: proc "contextless" (vm: ^VM, name: string, native: Native_Proc, ari
 	p := vm.protos[proto]
 	(entry_add(vm, f, vm.names[.Prototype], object_value(p), {}) != nil) or_return
 	(entry_add(vm, p, vm.names[.Constructor], object_value(f), HIDDEN) != nil) or_return
-	(entry_add(vm, vm.global, key, object_value(f), HIDDEN) != nil) or_return
 	methods_add(vm, p, methods, data) or_return
 	methods_add(vm, f, statics) or_return
 	return f, true
+}
+
+// The same as a global variable
+@(private)
+class_add :: proc "contextless" (vm: ^VM, name: string, native: Native_Proc, arity: int, proto: Proto, methods: []Method, statics: []Method = nil, data := -1) -> (f: ^Function, ok: bool) {
+	f = class_make(vm, name, native, arity, proto, methods, statics, data) or_return
+	return f, value_add(vm, vm.global, name, object_value(f), HIDDEN)
 }
 
 @(private)
@@ -137,7 +143,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	f.proto = vm.protos[.Object]
 	vm.protos[.Function] = f
 	for &p, which in vm.protos {
-		if p == nil {
+		if p == nil && (which < .Buffer || which > .Float64_Array) {
 			above := vm.protos[.Error] if which > .Error else vm.protos[.Object]
 			#partial switch which { // four are what they are for: an empty array, "", 0 and false
 			case .Array: p = object_new(vm, Array, .Array, above)
@@ -179,6 +185,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	date_setup(vm) or_return
 	json_setup(vm) or_return
 	clone_setup(vm) or_return
+	buffers_announce(vm) or_return
 	url_setup(vm) or_return
 	namespace_add(vm, "console", CONSOLE_METHODS[:]) or_return
 	vm.temps_count = 0
@@ -331,7 +338,7 @@ object_define_setter :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 half_find :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (accessor: Accessor, ok: bool) {
 	o := to_object(vm, this) or_return
 	key := to_key(vm, arg(args, 0)) or_return
-	found, _ := find_above(vm, o, key)
+	found, _, _ := find_above(vm, o, key)
 	if .Accessor in found.flags {
 		accessor = (^Accessor)(as_pointer(found.value))^
 	}
@@ -616,7 +623,7 @@ object_is :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 object_prevent_extensions :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	v := arg(args, 0)
 	if is_object(v) {
-		if host_changes(as_object(v)) {
+		if host_changes(as_object(v)) || view_changes(as_object(v)) {
 			return UNDEFINED, throw_type(vm, "Cannot prevent extensions of this object")
 		}
 		as_object(v).flags += {.Closed}
@@ -637,7 +644,8 @@ close_object :: proc "contextless" (vm: ^VM, v: Value, frozen: bool) -> bool {
 		return true
 	}
 	o := as_object(v)
-	if host_changes(o) {
+	// The items of a typed array can always be written: https://262.ecma-international.org/16.0/#sec-typedarray-defineownproperty
+	if host_changes(o) || view_changes(o) || o.kind == .View && (^View)(o).length > 0 {
 		return throw_type(vm, "Cannot freeze or seal this object")
 	}
 	if o.kind == .Function {
@@ -689,6 +697,11 @@ is_closed :: proc "contextless" (v: Value, frozen: bool) -> bool {
 	}
 	if o.kind == .Arguments && (^Array)(o).count > 0 {
 		return false
+	}
+	if o.kind == .View {
+		if count, _ := view_count((^View)(o)); count > 0 {
+			return false
+		}
 	}
 	if o.kind == .Array {
 		a := (^Array)(o)

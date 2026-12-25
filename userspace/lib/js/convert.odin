@@ -455,6 +455,18 @@ throw_range :: proc "contextless" (vm: ^VM, format: string, args: ..any) -> bool
 	return throw_error(vm, .Range_Error, format, ..args)
 }
 
+// For what is a DOMException in a browser: an Error with the name that scripts look at
+@(private)
+throw_named :: proc "contextless" (vm: ^VM, name, format: string, args: ..any) -> bool {
+	throw_error(vm, .Error, format, ..args)
+	if vm.error == .Thrown {
+		s := string_static(vm, name)
+		(s != nil) or_return
+		(entry_add(vm, as_object(vm.exception), vm.names[.Name], string_value(s), HIDDEN) != nil) or_return
+	}
+	return false
+}
+
 // Ends all of the script. No script can catch it.
 @(private)
 abort :: proc "contextless" (vm: ^VM, error: Error) -> bool {

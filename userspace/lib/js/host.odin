@@ -274,6 +274,9 @@ vm_proto_for_new :: proc "contextless" (vm: ^VM) -> (proto: ^Object, ok: bool) {
 // What an entry that is Lazy stands for, other than a method
 @(private)
 lazy_make :: proc "contextless" (vm: ^VM, entry: ^Entry) -> bool {
+	if .Bytes in entry.flags {
+		return buffers_ready(vm) // which writes to the entry
+	}
 	if .Class in entry.flags {
 		f, _ := vm_class(vm, (^Class)(uintptr(entry.value))) or_return
 		entry.value = object_value(f)

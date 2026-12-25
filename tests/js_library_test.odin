@@ -257,3 +257,98 @@ js_arguments_in_array_methods :: proc(t: ^testing.T) {
 	prints(t, "function f(a) { Object.defineProperty(arguments, 0, {writable: false}); a = 2; log(arguments[0]); var o = Object.create(arguments); o[1] = 5; log(o[1], arguments[1], Object.keys(arguments)); Object.preventExtensions(arguments); arguments[3] = 1; log(3 in arguments) } f(1)", "1;5  0;false;")
 	prints(t, "function f(a, b) { log([].concat(arguments).length, Array.prototype.splice.call(arguments, 0, 1), a, b, arguments.length); arguments[Symbol.isConcatSpreadable] = true; log([].concat(arguments)) } f(1, 2)", "1 1 2 2 1;2;")
 }
+
+// -- Bytes --
+
+@(test)
+js_array_buffer :: proc(t: ^testing.T) {
+	prints(t, "var b = new ArrayBuffer(8), s = b.slice(2, -2); log(b.byteLength, s.byteLength, b.resizable, b.maxByteLength, ArrayBuffer.isView(b), ArrayBuffer.isView(new DataView(b)), b, ArrayBuffer.length, b instanceof ArrayBuffer)", "8 4 false 8 false true [object ArrayBuffer] 1 true;")
+	prints(t, "log(fails(() => ArrayBuffer(1)), fails(() => new ArrayBuffer(-1)), fails(() => new ArrayBuffer(1e15)), fails(() => new ArrayBuffer(8, {maxByteLength: 4})), new ArrayBuffer(-0.5).byteLength, new ArrayBuffer('3.9').byteLength, new ArrayBuffer().byteLength)", "TypeError RangeError RangeError RangeError 0 3 0;")
+	prints(t, "var b = new ArrayBuffer(4, {maxByteLength: 8}), v = new Uint8Array(b), f = new Uint8Array(b, 1, 3); v.fill(7); b.resize(8); log(v, v.length, f.length); b.resize(2); log(v, f.length, f.byteOffset, f[0]); b.resize(4); log(v, f); log(fails(() => b.resize(9)), fails(() => s.resize(1)), fails(() => new ArrayBuffer(1).resize(1)))", "7,7,7,7,0,0,0,0 8 3;7,7 0 0 ;7,7,0,0 7,0,0;RangeError ReferenceError TypeError;")
+	prints(t, "var b = new ArrayBuffer(4), v = new Uint8Array(b); v[1] = 5; var c = b.transfer(), d = c.transferToFixedLength(2); log(b.detached, b.byteLength, v.length, v[1], c.detached, d.byteLength, new Uint8Array(d), fails(() => b.slice()), fails(() => b.transfer()), fails(() => v.fill(1)), fails(() => new Uint8Array(b)))", "true 0 0  true 2 0,5 TypeError TypeError TypeError TypeError;")
+	prints(t, "var b = new Uint8Array([1, 2, 3]).buffer, [c, v] = structuredClone([b, new Uint16Array(b, 0, 1)]); log(new Uint8Array(c), v.buffer === c, v, b.byteLength); var d = structuredClone(b, {transfer: [b]}); log(b.detached, new Uint8Array(d), fails(() => structuredClone(b)), fails(() => structuredClone(1, {transfer: [1]})), fails(() => structuredClone(d, {transfer: [d, d]})), d.byteLength)", "1,2,3 true 513 3;true 1,2,3 DataCloneError DataCloneError DataCloneError 3;")
+}
+
+@(test)
+js_typed_array_numbers :: proc(t: ^testing.T) {
+	prints(t, "var n = [0, -0, 1.5, 2.5, -1, 127.5, 128, 254.5, 255.5, 256, 65535, 65536, 2147483648, 4294967296, -4294967297, 1e20, NaN, Infinity, '7', null]; for (var T of [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array]) log(new T(n))", "0,0,1,2,-1,127,-128,-2,-1,0,-1,0,0,0,-1,0,0,0,7,0;0,0,1,2,255,127,128,254,255,0,255,0,0,0,255,0,0,0,7,0;0,0,2,2,0,128,128,254,255,255,255,255,255,255,0,255,0,255,7,0;0,0,1,2,-1,127,128,254,255,256,-1,0,0,0,-1,0,0,0,7,0;0,0,1,2,65535,127,128,254,255,256,65535,0,0,0,65535,0,0,0,7,0;0,0,1,2,-1,127,128,254,255,256,65535,65536,-2147483648,0,-1,1661992960,0,0,7,0;0,0,1,2,4294967295,127,128,254,255,256,65535,65536,2147483648,0,4294967295,1661992960,0,0,7,0;")
+	prints(t, "log(new Float16Array([1.1, 65519, 65520, 6e-8, 2.9e-8, 3e-8, -0, NaN, 1.00048828125, 1.001464843750000001]).join(), Math.f16round(5.9604644775390625e-8), Math.f16round(0.00006103515625), Math.f16round(1e-9))", "1.099609375,65504,Infinity,5.960464477539063e-8,0,5.960464477539063e-8,0,NaN,1,1.001953125 5.960464477539063e-8 0.00006103515625 0;")
+	prints(t, "log(new Float32Array([0.1, 1e40, NaN, -0]).join(), Object.is(new Float32Array([-0])[0], -0), new Float64Array([0.1, 1e-320])); var f = new Float64Array(1), b = new Uint8Array(f.buffer); f[0] = 1; log(b); b.fill(255); log(f[0], typeof f[0], [f[0]].includes(NaN)); b.fill(0); b[6] = 0xF1; b[7] = 0x7F; log(f[0], f[0] === undefined)", "0.10000000149011612,Infinity,NaN,0 true 0.1,1e-320;0,0,0,0,0,0,240,63;NaN number true;NaN false;")
+}
+
+// Any bits that a script can write are read as a number: a Value could be made of some.
+@(test)
+js_typed_array_bits :: proc(t: ^testing.T) {
+	prints(t, "var f = new Float64Array(1), u = new Uint16Array(f.buffer), g = new Float32Array(1), w = new Uint16Array(g.buffer), odd = 0; for (var i = 0; i < 65536; i++) { u[3] = i; u[0] = 8; if (typeof f[0] != 'number' || typeof [f[0]][0] != 'number') odd++; w[1] = i; w[0] = 1; if (typeof g[0] != 'number') odd++ } log(odd, new DataView(f.buffer).getFloat64(0))", "0 3.785766995788768e-270;")
+}
+
+@(test)
+js_typed_array_making :: proc(t: ^testing.T) {
+	prints(t, "log(new Uint8Array(3), new Uint8Array([1, 2]), new Uint8Array(new Set([3, 4])), new Uint8Array({length: 2, 1: 5}), new Int16Array(new Uint8Array([200])), new Uint8Array(new Uint8Array([9]).buffer), Uint8Array.from('123', x => x * 2), Uint8Array.of(1, 2), Uint8Array.from({length: 2}, (x, i) => i))", "0,0,0 1,2 3,4 0,5 200 9 2,4,6 1,2 0,1;")
+	prints(t, "var b = new ArrayBuffer(8); log(new Uint16Array(b, 2).length, new Uint16Array(b, 2, 1).length, fails(() => new Uint16Array(b, 1)), fails(() => new Uint16Array(b, 10)), fails(() => new Uint16Array(b, 2, 4)), fails(() => new Uint32Array(new ArrayBuffer(3))), fails(() => Uint8Array(1)), fails(() => new Uint8Array(-1)), fails(() => new Uint8Array(1e12)), fails(() => new Uint8Array(Symbol())))", "3 1 RangeError RangeError RangeError RangeError TypeError RangeError RangeError TypeError;")
+	prints(t, "var T = Object.getPrototypeOf(Uint8Array); log(T.name, T.length, fails(() => new T), Uint8Array.name, Uint8Array.length, Uint8Array.BYTES_PER_ELEMENT, new Float64Array(0).BYTES_PER_ELEMENT, Object.prototype.toString.call(new Int8Array), T.prototype.toString === Array.prototype.toString, T.prototype.values === T.prototype[Symbol.iterator], T.prototype[Symbol.toStringTag], Object.keys(globalThis).includes('Uint8Array'), 'Uint8Array' in globalThis)", "TypedArray 0 TypeError Uint8Array 3 1 8 [object Int8Array] true true  false true;")
+	prints(t, "class V extends Float32Array { get x() { return this[0] } } var v = new V([1, 2, 3]); log(v.x, v.map(a => a * 2) instanceof V, v.subarray(1).x, v.slice(2).x, v.length, v.constructor.name); V[Symbol.species]; class W extends Uint8Array { static get [Symbol.species]() { return Uint16Array } } log(new W([1]).map(x => 300), fails(() => { class X extends Uint8Array { static get [Symbol.species]() { return Array } } new X(1).map(x => x) }))", "1 true 2 3 3 V;300 TypeError;")
+	prints(t, "var Uint8Array = 5; log(Uint8Array, typeof Int8Array, new Int8Array(1)); delete globalThis.DataView; log(typeof DataView)", "5 function 0;undefined;")
+}
+
+@(test)
+js_typed_array_keys :: proc(t: ^testing.T) {
+	prints(t, "var v = new Uint8Array([1, 2]); Object.prototype[5] = 'up'; Object.prototype['-0'] = 'up'; log(v[5], v['-0'], v['1.5'], v['01'], 5 in v, 1 in v, '-0' in v, 'NaN' in v, Object.create(v)[5], Object.create(v)[1])", "    false true false false  2;")
+	prints(t, "'use strict'; var v = new Uint8Array(2); v[5] = 1; v['-0'] = 1; v['1.0'] = 1; v.x = 2; log(Object.keys(v), delete v[5], fails(() => delete v[0]), v[5]); var o = Object.create(v); o[7] = 1; o[0] = 3; log(Object.keys(o), v[0], o[7])", "0,1,1.0,x true TypeError ;0 0 ;")
+	prints(t, "var v = new Uint8Array(2), d = Object.getOwnPropertyDescriptor(v, 0); log(d.value, d.writable, d.enumerable, d.configurable, fails(() => Object.defineProperty(v, 0, {get() {}})), fails(() => Object.defineProperty(v, 0, {value: 1, configurable: false})), fails(() => Object.defineProperty(v, 2, {value: 1}))); Object.defineProperty(v, 0, {value: 260}); log(v[0], fails(() => Object.freeze(v)), fails(() => Object.freeze(new Uint8Array(0))), Object.isFrozen(v), JSON.stringify(v), Object.entries(v))", "0 true true true TypeError TypeError TypeError;4 TypeError nothing false {\"0\":4,\"1\":0} 0,4,1,0;")
+	prints(t, "var v = new Uint8Array(new ArrayBuffer(2, {maxByteLength: 4})); log(fails(() => Object.preventExtensions(v)), Object.isExtensible(v)); var seen = []; for (var k in v) { seen.push(k); v.buffer.resize(1) } log(seen)", "TypeError true;0;")
+}
+
+@(test)
+js_typed_array_methods :: proc(t: ^testing.T) {
+	prints(t, "var v = new Int16Array([5, 1, 4]); log(v.at(-1), v.indexOf(4), v.lastIndexOf(9), v.includes(1), v.join('-'), v.find(x => x < 5), v.findLastIndex(x => x > 3), v.every(x => x), v.some(x => x > 5), v.reduce((a, b) => a + b), v.reduceRight((a, b) => a + '' + b), [...v.entries()], [...v.keys()], [...v], v.toLocaleString())", "4 2 -1 true 5-1-4 1 2 true false 10 415 0,5,1,1,2,4 0,1,2 5,1,4 5,1,4;")
+	prints(t, "var v = new Uint8Array([3, 1, 2]); log(v.toSorted(), v.toReversed(), v.with(1, 300), v.sort(), v.sort((a, b) => b - a), v.reverse(), v.slice(1), v.subarray(-1), v.filter(x => x > 1), v.fill(7, 1, 2), v.copyWithin(0, 1), v)", "1,2,3 2,1,3 3,44,2 7,3,3 7,3,3 7,3,3 2,3 3 2,3 7,3,3 7,3,3 7,3,3;")
+	prints(t, "log(new Float64Array([3, -0, NaN, 0, -Infinity, 1e-300]).sort().map(x => 1 / x), fails(() => new Uint8Array(1).sort(1)), fails(() => new Uint8Array(1).with(1, 1)), fails(() => Uint8Array.prototype.at.call([1], 0)), fails(() => Uint8Array.prototype.length), new Uint8Array([10, 9, 1]).sort())", "0,-Infinity,Infinity,9.999999999999999e+299,0.3333333333333333,NaN TypeError RangeError TypeError TypeError 1,9,10;")
+	prints(t, "var v = new Uint8Array(6); v.set([1, 2], 1); v.set(new Uint16Array([300]), 4); log(v, fails(() => v.set([1], 6)), fails(() => v.set([], -1)), fails(() => v.set(1, Infinity))); var w = new Uint16Array(v.buffer, 0, 3); w.set(v.subarray(0, 3)); log(v); v.set(v.subarray(0, 4), 1); log(v)", "0,1,2,0,44,0 RangeError RangeError RangeError;0,0,1,0,2,0;0,0,0,1,0,0;")
+}
+
+@(test)
+js_data_view :: proc(t: ^testing.T) {
+	prints(t, "var d = new DataView(new ArrayBuffer(16), 2); d.setInt16(0, -2); d.setInt16(2, -2, true); d.setFloat32(4, 1.5); d.setUint32(1, 0xDEADBEEF); log(new Uint8Array(d.buffer), d.byteLength, d.byteOffset, d.getUint8(1), d.getInt16(0), d.getUint32(1, true), d.getFloat64(4), d.getInt8(1)); d.setFloat16(0, 1); log(d.getFloat16(0), d.getUint16(0))", "0,0,255,222,173,190,239,192,0,0,0,0,0,0,0,0 14 2 222 -34 4022250974 -1.9406476153758862e+230 -34;1 15360;")
+	prints(t, "var b = new ArrayBuffer(4), d = new DataView(b, 1, 2); log(fails(() => d.getUint8(2)), fails(() => d.getUint16(1)), fails(() => d.getUint8(-1)), fails(() => d.setUint8(5)), d.getUint8(), fails(() => new DataView(b, 5)), fails(() => new DataView(b, 1, 4)), fails(() => new DataView({})), fails(() => DataView(b)), fails(() => DataView.prototype.getInt8.call(new Uint8Array(1), 0)), DataView.prototype.setInt16.length, DataView.prototype.getInt16.name)", "RangeError RangeError RangeError RangeError 0 RangeError RangeError TypeError TypeError TypeError 2 getInt16;")
+}
+
+// The buffer goes or shrinks in whatever runs in the middle.
+@(test)
+js_typed_array_changed_in_between :: proc(t: ^testing.T) {
+	prints(t, "var make = () => new Uint8Array(new ArrayBuffer(8, {maxByteLength: 16})).fill(1), v, evil = (f, r) => ({valueOf() { f(); return r }}), gone = () => v.buffer.transfer(), cut = () => v.buffer.resize(2), many = () => { for (var i = 0; i < 50; i++) new Uint8Array(100) }; for (var f of [gone, cut]) { log(['fill', 'set', 'with', 'at'].map(m => { v = make(); return m + fails(() => v[m](evil(() => { f(); many() }, 1), 1)) }), (v = make(), fails(() => v.slice(evil(f, 4)))), (v = make(), fails(() => v.copyWithin(evil(f, 0), 4))), (v = make(), v.subarray(0, 1), fails(() => new Uint8Array(v.buffer, evil(f, 4))))) }", "fillTypeError,setnothing,withRangeError,atnothing TypeError TypeError TypeError;fillnothing,setnothing,withnothing,atnothing nothing nothing RangeError;")
+	prints(t, "var v = new Uint8Array(new ArrayBuffer(8, {maxByteLength: 16})).fill(2), seen = []; log(v.map((x, i) => { if (i == 2) v.buffer.resize(3); seen.push(x); return i }), seen.length, seen.at(-1)); v.buffer.resize(8); log(v, v.sort((a, b) => { v.buffer.resize(1); return b - a }), v.length); v.buffer.resize(4); v[0] = {valueOf() { v.buffer.transfer(); return 9 }}; log(v.length, v[0])", "0,1,2,3,4,5,6,7 8 ;2 2 1;0 ;")
+	prints(t, "class S extends Uint8Array { static get [Symbol.species]() { return function (n) { v.buffer.resize(2); return new Uint8Array(v.buffer) } } } var v = new S(new ArrayBuffer(8, {maxByteLength: 8})).fill(3); log(fails(() => v.slice(0, 4)), v.length); v.buffer.resize(8); log(fails(() => v.map(x => x)), fails(() => v.filter(x => x)), v.length, v.slice(0, 1), v.length)", "TypeError 2;TypeError nothing 2 3,3 2;")
+	prints(t, "var v = new Uint8Array(new ArrayBuffer(4, {maxByteLength: 4})), it = v.values(); it.next(); v.buffer.resize(1); log(it.next().done); var w = new Uint8Array(v.buffer, 0, 1), i2 = w.values(); v.buffer.resize(0); log(fails(() => i2.next())); var d = new DataView(new ArrayBuffer(4, {maxByteLength: 4}), 0, 4); log(fails(() => d.setUint32({valueOf() { d.buffer.resize(3); return 0 }}, 1)), fails(() => d.getUint8(0)), fails(() => new DataView(d.buffer, 1, {valueOf() { d.buffer.transfer(); return 1 }})))", "true;TypeError;TypeError TypeError TypeError;")
+}
+
+// A length from a script is no reason to end it, and what is not used any more makes room again.
+@(test)
+js_buffers_and_memory :: proc(t: ^testing.T) {
+	prints(t, "log(fails(() => new ArrayBuffer(1e8)), fails(() => new Uint8Array(5e6)), fails(() => new ArrayBuffer(1, {maxByteLength: 1e8})), fails(() => new Float64Array(2 ** 29))); var n = 0; for (var i = 0; i < 200; i++) n += new Uint8Array(5e5).fill(1)[i]; log(n)", "RangeError RangeError RangeError RangeError;200;")
+	testing.expect_value(t, run("var keep = []; for (;;) keep.push(new Uint8Array(1e5))"), "RangeError: Array buffer allocation failed")
+	testing.expect_value(t, js.vm_set_prop(&vm, js.vm_global(&vm), "keep", js.NULL), js.Error.None)
+	js.vm_gc(&vm)
+	testing.expect(t, int(vm.used) * js.GRANULE < 300 << 10)
+}
+
+@(test)
+js_buffers_of_the_host :: proc(t: ^testing.T) {
+	testing.expect(t, js.vm_init(&vm, memory[:], 1))
+	b, ok := js.vm_new_buffer(&vm, 6)
+	testing.expect(t, ok)
+	bytes, is_bytes := js.vm_bytes(js.object_value(b))
+	testing.expect(t, is_bytes && len(bytes) == 6)
+	copy(bytes, "abcdef")
+	v, _ := js.vm_new_view(&vm, .Uint8, b, 2, 3)
+	js.vm_set_prop(&vm, js.vm_global(&vm), "given", js.object_value(v))
+	js.vm_gc(&vm)
+	testing.expect_value(t, run("console.log(given + ''); given[0] = 65"), "99,100,101;")
+	bytes, _ = js.vm_bytes(js.object_value(v))
+	testing.expect_value(t, string(bytes), "Ade")
+	_, ok = js.vm_new_view(&vm, .Uint16, b, 2, 3)
+	testing.expect(t, !ok && js.vm_error_text(&vm, make([]u8, 64, context.temp_allocator)) != "")
+	testing.expect(t, js.vm_detach(js.object_value(b)) && !js.vm_detach(js.NULL))
+	testing.expect_value(t, run("console.log(given.length)"), "0;")
+}
+

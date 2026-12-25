@@ -216,7 +216,12 @@ iterator_step :: proc "contextless" (vm: ^VM, it: ^Iterator) -> (value: Value, d
 		return object_value(pair), false, pair != nil
 	}
 	index := int(it.index)
-	length := length_of(vm, target) or_return // which may have called `next` too
+	length: int
+	if as_object(target).kind == .View { // https://262.ecma-international.org/16.0/#sec-createarrayiterator
+		_, length = view_check(vm, target) or_return
+	} else {
+		length = length_of(vm, target) or_return // which may have called `next` too
+	}
 	if index >= length {
 		it.target = UNDEFINED
 		return UNDEFINED, true, true
@@ -235,7 +240,12 @@ iterator_step :: proc "contextless" (vm: ^VM, it: ^Iterator) -> (value: Value, d
 
 @(private="file")
 array_iterator :: proc "contextless" (vm: ^VM, this: Value, what: Iterator_Kind) -> (result: Value, ok: bool) {
-	o := to_object(vm, this) or_return
+	o: ^Object
+	if vm.callee.data[0] == int_value(TYPED) {
+		o, _ = view_check(vm, this) or_return
+	} else {
+		o = to_object(vm, this) or_return
+	}
 	return iterator_new(vm, object_value(o), what)
 }
 
@@ -377,6 +387,57 @@ array_from :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 		}
 	}
 }
+
+// -- Those that typed arrays have too --
+
+/*
+The same procedures, but the function has TYPED as its data. Then `this` has to be a typed array, and it says itself how long it
+is, whatever a script put there as its length. All of them look at each item when they come to it.
+https://262.ecma-international.org/16.0/#sec-properties-of-the-%typedarrayprototype%-object
+*/
+@(private="file", rodata)
+SHARED_METHODS := [?]Method {
+	{"at", array_at, 1},
+	{"entries", array_entries, 0},
+	{"every", array_every, 1},
+	{"find", array_find, 1},
+	{"findIndex", array_find_index, 1},
+	{"findLast", array_find_last, 1},
+	{"findLastIndex", array_find_last_index, 1},
+	{"forEach", array_for_each, 1},
+	{"includes", array_includes, 1},
+	{"indexOf", array_index_of, 1},
+	{"join", array_join, 1},
+	{"keys", array_keys, 0},
+	{"lastIndexOf", array_last_index_of, 1},
+	{"reduce", array_reduce, 1},
+	{"reduceRight", array_reduce_right, 1},
+	{"reverse", array_reverse, 0},
+	{"some", array_some, 1},
+	{"toLocaleString", array_to_locale_string, 0},
+	{"values", array_values, 0},
+}
+
+@(private="file")
+TYPED :: 1
+
+@(private)
+typed_share :: proc "contextless" (vm: ^VM, proto: ^Object) -> bool {
+	methods_add(vm, proto, SHARED_METHODS[:], TYPED) or_return
+	return method_share(vm, proto, "toString", vm.protos[.Array], vm.names[.To_String])
+}
+
+// What a method is called on, and how many items that has
+@(private="file")
+span_of :: proc "contextless" (vm: ^VM, this: Value) -> (o: ^Object, length: int, ok: bool) {
+	if vm.callee.data[0] == int_value(TYPED) {
+		return view_check(vm, this)
+	}
+	o = to_object(vm, this) or_return
+	length = length_of(vm, object_value(o)) or_return
+	return o, length, true
+}
+
 // -- Going through one --
 
 // What is at an index, if there is anything: there may be in a prototype too.
@@ -410,9 +471,9 @@ Walk :: struct {
 
 @(private="file")
 walk_begin :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (w: Walk, ok: bool) {
-	w.o = to_object(vm, this) or_return
-	w.length = length_of(vm, object_value(w.o)) or_return
+	w.o, w.length = span_of(vm, this) or_return
 	w.f, w.this_arg = arg(args, 0), arg(args, 1)
+	w.is_holey = w.o.kind == .View && vm.callee.data[0] == int_value(TYPED) // one that is gone meanwhile is undefined
 	callable_check(vm, w.f) or_return
 	w.mark = vm.temps_count
 	return w, true
@@ -589,7 +650,7 @@ fold :: proc "contextless" (vm: ^VM, this: Value, args: []Value, backward: bool)
 		burn(vm, 1) or_return
 		index := w.length - 1 - i if backward else i
 		v, has := item_at(vm, w.o, index) or_return
-		if !has {
+		if !has && !w.is_holey {
 			continue
 		}
 		if has_result {
@@ -616,13 +677,6 @@ array_reduce_right :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 }
 
 // -- Looking for something --
-
-@(private="file")
-span_of :: proc "contextless" (vm: ^VM, this: Value) -> (o: ^Object, length: int, ok: bool) {
-	o = to_object(vm, this) or_return
-	length = length_of(vm, object_value(o)) or_return
-	return o, length, true
-}
 
 @(private="file")
 array_at :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
@@ -1102,7 +1156,7 @@ array_reverse :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 function does to the array while it runs does no harm. Without a function each item has its text in front of it. Holes are
 left out, or count as undefined, which comes last and is not in the list either.
 */
-@(private="file")
+@(private)
 sorted :: proc "contextless" (vm: ^VM, o: ^Object, length: int, f: Value, skip_holes: bool) -> (list: ^Array, width, count, undefined: int, ok: bool) {
 	width = 2 if f == UNDEFINED else 1
 	list = array_new(vm, min(length, 1024) * width)
@@ -1169,7 +1223,7 @@ sorted :: proc "contextless" (vm: ^VM, o: ^Object, length: int, f: Value, skip_h
 	return list, width, count, undefined, true
 }
 
-@(private="file")
+@(private)
 order_check :: proc "contextless" (vm: ^VM, f: Value) -> bool {
 	return f == UNDEFINED || callable_check(vm, f)
 }

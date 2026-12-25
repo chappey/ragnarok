@@ -1,5 +1,7 @@
 package js
 
+import "base:intrinsics"
+
 // structuredClone: a copy of a value with all that is in it, where what was the same object, or a circle, is so again
 // https://html.spec.whatwg.org/multipage/structured-data.html#dom-structuredclone
 
@@ -30,6 +32,7 @@ structured_clone :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	(c.seen != nil) or_return
 	c.open = array_new(vm)
 	(c.open != nil) or_return
+	moved := transfers_read(&c, arg(args, 1)) or_return
 	result = value_clone(&c, args[0]) or_return
 	mark := vm.temps_count
 	for c.open.count > 0 {
@@ -39,18 +42,60 @@ structured_clone :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 		c.open.length = c.open.count
 		content_clone(&c, as_object(from), as_object(to)) or_return
 	}
+	// The scripts are through, but may have moved one of them themselves.
+	for from in moved.items[:moved.count] {
+		if (^Buffer)(as_object(from)).is_detached {
+			return UNDEFINED, clone_refuse(vm, "A detached ArrayBuffer")
+		}
+	}
+	for from in moved.items[:moved.count] {
+		buffer_move((^Buffer)(as_object(from)), (^Buffer)(as_object(table_find(&c.seen.table, from).value)))
+	}
 	return result, true
+}
+
+// The buffers that are not copied but moved. Their copies have nothing in them until all else is done.
+// https://html.spec.whatwg.org/multipage/structured-data.html#structuredserializewithtransfer
+@(private="file")
+transfers_read :: proc "contextless" (c: ^Cloner, options: Value) -> (moved: ^Array, ok: bool) {
+	vm := c.vm
+	moved = array_new(vm)
+	(moved != nil) or_return
+	if is_nullish(options) {
+		return moved, true
+	}
+	if !is_object(options) {
+		return nil, throw_type(vm, "The options are not an object")
+	}
+	list := get(vm, options, key_of(vm, "transfer") or_return) or_return
+	if list == UNDEFINED {
+		return moved, true
+	}
+	iterator, next := iterator_open(vm, list) or_return
+	mark := vm.temps_count
+	for {
+		vm.temps_count = mark
+		burn(vm, 1) or_return
+		v, done := iterator_next(vm, iterator, next) or_return
+		if done {
+			break
+		}
+		array_push(vm, moved, v) or_return
+	}
+	for v in moved.items[:moved.count] {
+		vm.temps_count = mark
+		if !is_buffer(v) || (^Buffer)(as_object(v)).is_detached || table_find(&c.seen.table, v) != nil {
+			return nil, clone_refuse(vm, "A value in the transfer list")
+		}
+		into := buffer_new(vm, 0) or_return
+		(table_add(vm, &c.seen.table, v, object_value(into)) != nil) or_return
+	}
+	return moved, true
 }
 
 @(private="file")
 clone_refuse :: proc "contextless" (vm: ^VM, what: string) -> bool {
-	throw_error(vm, .Error, "%s could not be cloned", what)
-	if vm.error == .Thrown { // a browser has a DOMException with this name
-		s := string_static(vm, "DataCloneError")
-		(s != nil) or_return
-		(entry_add(vm, as_object(vm.exception), vm.names[.Name], string_value(s), HIDDEN) != nil) or_return
-	}
-	return false
+	return throw_named(vm, "DataCloneError", "%s could not be cloned", what)
 }
 
 // The copy of an object is empty at first, but for what no script can see being made.
@@ -106,6 +151,26 @@ value_clone :: proc "contextless" (c: ^Cloner, v: Value) -> (copy: Value, ok: bo
 	case .Error:
 		made = error_clone(vm, o) or_return
 		has_more = true
+	case .Buffer:
+		b := (^Buffer)(o)
+		if b.is_detached {
+			return UNDEFINED, clone_refuse(vm, "A detached ArrayBuffer")
+		}
+		into := buffer_new(vm, int(b.length), int(b.most) if b.is_resizable else -1) or_return
+		intrinsics.mem_copy_non_overlapping(into.bytes, b.bytes, int(b.length))
+		burn(vm, int(b.length) >> 8) or_return
+		made = into
+	case .View, .Data_View:
+		from := (^View)(o)
+		if _, is_there := view_count(from); !is_there {
+			return UNDEFINED, clone_refuse(vm, "A view outside the bounds of its buffer")
+		}
+		buffer := value_clone(c, object_value(from.buffer)) or_return
+		v := object_new(vm, View, o.kind, vm.protos[.Data_View if o.kind == .Data_View else item_proto(from.item)])
+		(v != nil) or_return
+		v.buffer, v.offset, v.length = (^Buffer)(as_object(buffer)), from.offset, from.length
+		v.item, v.is_tracking = from.item, from.is_tracking
+		made = v
 	case:
 		return UNDEFINED, clone_refuse(vm, "A function" if o.kind == .Function else "An object of this class")
 	}

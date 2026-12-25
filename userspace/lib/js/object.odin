@@ -176,6 +176,11 @@ find_own :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> (found: Foun
 				return
 			}
 		}
+	case .View:
+		if index, is_number := view_key(vm, key); is_number {
+			value, has := view_load((^View)(o), index)
+			return {value = value, flags = PLAIN}, has
+		}
 	case .Function:
 		if .Has_Fields not_in o.flags && (key == vm.names[.Name] || key == vm.names[.Length] || key == vm.names[.Prototype]) {
 			function_fields(vm, (^Function)(o)) or_return
@@ -209,7 +214,7 @@ entry to `find_own` and `get_from`, which come here.
 */
 @(private)
 method_make :: proc "contextless" (vm: ^VM, entry: ^Entry) -> bool {
-	if entry.flags & {.Class, .Row} != {} {
+	if entry.flags & {.Class, .Row, .Bytes} != {} {
 		return lazy_make(vm, entry)
 	}
 	m := (^Method)(uintptr(entry.value))
@@ -345,6 +350,11 @@ get_from :: proc "contextless" (vm: ^VM, from: ^Object, key, this: Value) -> (va
 		if vm.error != .None {
 			return
 		}
+		if o.kind == .View {
+			if _, is_number := view_key(vm, key); is_number {
+				break
+			}
+		}
 		burn(vm, 1) or_return
 	}
 	return UNDEFINED, true
@@ -393,10 +403,14 @@ set :: proc "contextless" (vm: ^VM, to: Value, key, value: Value, strict := true
 		if proto == nil {
 			return throw_type(vm, "Cannot set properties of %s (setting '%s')", "null" if to == NULL else "undefined", key_text(key, buffer[:]))
 		}
-		if found, has := find_above(vm, proto, key); has && .Accessor in found.flags {
+		found, has, is_end := find_above(vm, proto, key)
+		if has && .Accessor in found.flags {
 			return accessor_set(vm, found.value, to, key, value, strict)
 		}
 		(vm.error == .None) or_return
+		if is_end {
+			return true
+		}
 		return !strict || throw_type(vm, "Cannot create property '%s' on a primitive value", key_text(key, buffer[:]))
 	}
 	return set_from(vm, as_object(to), to, key, value, strict)
@@ -424,14 +438,28 @@ set_from :: proc "contextless" (vm: ^VM, from: ^Object, this, key, value: Value,
 			return true
 		}
 	}
+	if from.kind == .View {
+		if index, is_number := view_key(vm, key); is_number {
+			if o == from {
+				return view_store(vm, (^View)(o), index, value)
+			}
+			if _, has := view_load((^View)(from), index); !has {
+				return true
+			}
+		}
+	}
 	found, has := find_own(vm, from, key)
 	if has && found.entry == nil && o == from && o.kind == .Host { // The host has it and did not take the new value.
 		found.flags -= {.Writable}
 	}
 	if !has {
 		(vm.error == .None) or_return
-		found, has = find_above(vm, from.proto, key)
+		is_end: bool
+		found, has, is_end = find_above(vm, from.proto, key)
 		(vm.error == .None) or_return
+		if is_end {
+			return true
+		}
 		found.entry = nil
 	}
 	if has {
@@ -468,7 +496,7 @@ set_from :: proc "contextless" (vm: ^VM, from: ^Object, this, key, value: Value,
 			return true
 		}
 	}
-	if o.kind == .Host && o != from {
+	if (o.kind == .Host || o.kind == .View) && o != from {
 		return define(vm, o, key, value)
 	}
 	if o.kind == .Arguments && is_int(key) && (.Closed not_in o.flags || o != from && has) {
@@ -490,12 +518,18 @@ is_array_like :: #force_inline proc "contextless" (o: ^Object) -> bool {
 	return o.kind == .Array || o.kind == .Arguments
 }
 
-// What the objects from there up have under a key
+// What the objects from there up have under a key. At the end of the search are typed arrays, for keys that are numbers: what
+// they do not have is not there, and is not put anywhere either.
 @(private)
-find_above :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> (found: Found, has: bool) {
+find_above :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> (found: Found, has, is_end: bool) {
 	for o := from; o != nil; o = o.proto {
 		if found, has = find_own(vm, o, key); has || vm.error != .None {
 			return
+		}
+		if o.kind == .View {
+			if _, is_number := view_key(vm, key); is_number {
+				return {}, false, true
+			}
 		}
 	}
 	return
@@ -532,6 +566,15 @@ define :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags := P
 		taken := host_put(vm, o, key, value) or_return
 		if taken {
 			return true
+		}
+	}
+	if o.kind == .View {
+		// https://262.ecma-international.org/16.0/#sec-typedarray-defineownproperty
+		if index, is_number := view_key(vm, key); is_number {
+			if count, _ := view_count((^View)(o)); index < 0 || index >= count || flags != PLAIN {
+				return throw_type(vm, "Cannot define property: %s", key_text(key, buffer[:]))
+			}
+			return view_store(vm, (^View)(o), index, value)
 		}
 	}
 	if o.kind == .Arguments && is_int(key) {
@@ -644,6 +687,11 @@ has_key :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> bool {
 		if _, has := find_own(vm, o, key); has || vm.error != .None {
 			return has
 		}
+		if o.kind == .View {
+			if _, is_number := view_key(vm, key); is_number {
+				return false
+			}
+		}
 		if !burn(vm, 1) { // which has set VM.error
 			break
 		}
@@ -685,6 +733,8 @@ own_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys := false
 			items = int((^Array)(o).count)
 		} else if o.kind == .Wrapper && is_string((^Wrapper)(o).primitive) {
 			items = int(as_string((^Wrapper)(o).primitive).length)
+		} else if o.kind == .View {
+			items, _ = view_count((^View)(o))
 		}
 		for i in 0 ..< items {
 			if is_array_like(o) && (^Array)(o).items[i] == HOLE {

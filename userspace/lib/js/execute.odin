@@ -965,9 +965,15 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 				case .Get_Index, .Get_Index_Method:
 					at := below(sp, 2)
 					from, value := at[0], HOLE
-					if is_int(at[1]) && is_object(from) && as_object(from).kind == .Array {
-						if a := (^Array)(as_object(from)); u32(as_int(at[1])) < a.count {
-							value = a.items[as_int(at[1])]
+					if is_int(at[1]) && is_object(from) {
+						if a := (^Array)(as_object(from)); a.kind == .Array {
+							if u32(as_int(at[1])) < a.count {
+								value = a.items[as_int(at[1])]
+							}
+						} else if a.kind == .View {
+							if item, has := view_load((^View)(as_object(from)), int(as_int(at[1]))); has {
+								value = item
+							}
 						}
 					}
 					if value == HOLE {
@@ -996,11 +1002,15 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					at := below(sp, 3)
 					value := at[2]
 					found := false
-					if is_int(at[1]) && is_object(at[0]) && as_object(at[0]).kind == .Array {
-						a := (^Array)(as_object(at[0]))
-						if index := u32(as_int(at[1])); index < a.count && a.items[index] != HOLE && .Frozen not_in a.flags {
-							a.items[index] = value
-							found = true
+					if is_int(at[1]) && is_object(at[0]) {
+						if a := (^Array)(as_object(at[0])); a.kind == .Array {
+							if index := u32(as_int(at[1])); index < a.count && a.items[index] != HOLE && .Frozen not_in a.flags {
+								a.items[index] = value
+								found = true
+							}
+						} else if a.kind == .View && is_number(value) {
+							view_put((^View)(as_object(at[0])), int(as_int(at[1])), as_number(value))
+							found = as_int(at[1]) >= 0
 						}
 					}
 					if !found {

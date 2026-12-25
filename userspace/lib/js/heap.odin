@@ -111,11 +111,20 @@ block_take :: proc "contextless" (vm: ^VM, granules: u32, end: u32, thorough: bo
 // All zero behind the header. Nil when the memory is full, which ends the script.
 @(private)
 block_new :: proc "contextless" (vm: ^VM, kind: Kind, bytes: int) -> ^Header {
-	if bytes > int(vm.granules) * GRANULE {
+	h := block_try(vm, kind, bytes)
+	if h == nil {
 		abort(vm, .Out_Of_Memory)
+	}
+	return h
+}
+
+// The same, but if there is no room, that is for the caller to say.
+@(private="file")
+block_try :: proc "contextless" (vm: ^VM, kind: Kind, bytes: int) -> ^Header {
+	no_collection(vm)
+	if bytes > int(vm.granules) * GRANULE {
 		return nil
 	}
-	no_collection(vm)
 	granules := u32((bytes + GRANULE - 1) / GRANULE)
 	when COLLECT_EVERY > 0 {
 		collect_turn += 1
@@ -131,7 +140,6 @@ block_new :: proc "contextless" (vm: ^VM, kind: Kind, bytes: int) -> ^Header {
 		h = block_take(vm, granules, vm.granules, true)
 	}
 	if h == nil {
-		abort(vm, .Out_Of_Memory)
 		return nil
 	}
 	h^ = {size = granules, kind = kind}
@@ -166,6 +174,13 @@ keep :: proc "contextless" (vm: ^VM, v: Value) -> Value {
 raw_new :: proc "contextless" (vm: ^VM, $T: typeid, count: int) -> [^]T {
 	h := block_new(vm, .Raw, size_of(Header) + count * size_of(T))
 	return nil if h == nil else ([^]T)(uintptr(h) + size_of(Header))
+}
+
+// Bytes, or nil if there is no room. A script asks for these with a length of its own, so it only gets an exception then.
+@(private)
+raw_try :: proc "contextless" (vm: ^VM, count: int) -> [^]u8 {
+	h := block_try(vm, .Raw, size_of(Header) + count)
+	return nil if h == nil else ([^]u8)(uintptr(h) + size_of(Header))
 }
 
 // For what has one owner, which does not need it any more
@@ -370,6 +385,8 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		p := (^Url_Params)(h)
 		mark_block(vm, p.list)
 		mark_block(vm, p.url)
+	case .Buffer: mark_raw((^Buffer)(h).bytes)
+	case .View, .Data_View: mark_block(vm, (^View)(h).buffer)
 	}
 }
 

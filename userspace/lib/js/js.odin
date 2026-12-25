@@ -74,7 +74,9 @@ Name :: enum u8 {
 	// Symbols
 	Iterator, Async_Iterator, To_Primitive, Has_Instance, To_String_Tag, Species, Is_Concat_Spreadable, Unscopables,
 	// Functions
-	Array_Values, Array_Class, Poison, Generator_Next, Promise_Class, Promise_Then, Regexp_Exec,
+	Array_Values, Array_Class, Poison, Generator_Next, Promise_Class, Promise_Then, Regexp_Exec, Buffer_Class,
+	Int8_Class, Uint8_Class, Uint8_Clamped_Class, Int16_Class, Uint16_Class, Int32_Class, Uint32_Class, Float16_Class, Float32_Class,
+	Float64_Class, // in the order of View_Item
 }
 
 @(private="file", rodata)
@@ -125,6 +127,19 @@ Proto :: enum u8 {
 	Async_Generator_Function,
 	Url,
 	Url_Params,
+	Buffer, // From here to Float64_Array they are made by buffers_ready.
+	Data_View,
+	Typed_Array, // of all those that follow, in the order of View_Item
+	Int8_Array,
+	Uint8_Array,
+	Uint8_Clamped_Array,
+	Int16_Array,
+	Uint16_Array,
+	Int32_Array,
+	Uint32_Array,
+	Float16_Array,
+	Float32_Array,
+	Float64_Array,
 	Error,
 	Type_Error,
 	Range_Error,
@@ -205,7 +220,8 @@ VM :: struct {
 	rejections:       ^Array, // promises for vm_rejection_next
 	retained:         ^Array, // by the host
 	classes:          ^Object, // the constructor of each Class that is made, or nil
-	random:           math.Random,
+	has_buffers:      bool, // buffers_ready is through
+	random:           math.Random, // for Math.random
 	joins:            ^Join, // on the stack of the program
 }
 

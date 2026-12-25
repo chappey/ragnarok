@@ -476,7 +476,7 @@ MATH_METHODS := [?]Method {
 // Those with one argument are all the same procedure.
 @(private="file")
 Math_Op :: enum u8 {
-	Abs, Acos, Acosh, Asin, Asinh, Atan, Atanh, Cbrt, Ceil, Clz32, Cos, Cosh, Exp, Expm1, Floor, Fround, Log, Log10, Log1p, Log2,
+	Abs, Acos, Acosh, Asin, Asinh, Atan, Atanh, Cbrt, Ceil, Clz32, Cos, Cosh, Exp, Expm1, F16round, Floor, Fround, Log, Log10, Log1p, Log2,
 	Round, Sign, Sin, Sinh, Sqrt, Tan, Tanh, Trunc,
 }
 
@@ -485,7 +485,7 @@ MATH_ONE := [Math_Op]Method {
 	.Abs = {"abs", math_one, 1}, .Acos = {"acos", math_one, 1}, .Acosh = {"acosh", math_one, 1}, .Asin = {"asin", math_one, 1},
 	.Asinh = {"asinh", math_one, 1}, .Atan = {"atan", math_one, 1}, .Atanh = {"atanh", math_one, 1}, .Cbrt = {"cbrt", math_one, 1},
 	.Ceil = {"ceil", math_one, 1}, .Clz32 = {"clz32", math_one, 1}, .Cos = {"cos", math_one, 1}, .Cosh = {"cosh", math_one, 1},
-	.Exp = {"exp", math_one, 1}, .Expm1 = {"expm1", math_one, 1}, .Floor = {"floor", math_one, 1}, .Fround = {"fround", math_one, 1},
+	.Exp = {"exp", math_one, 1}, .Expm1 = {"expm1", math_one, 1}, .F16round = {"f16round", math_one, 1}, .Floor = {"floor", math_one, 1}, .Fround = {"fround", math_one, 1},
 	.Log = {"log", math_one, 1}, .Log10 = {"log10", math_one, 1}, .Log1p = {"log1p", math_one, 1}, .Log2 = {"log2", math_one, 1},
 	.Round = {"round", math_one, 1}, .Sign = {"sign", math_one, 1}, .Sin = {"sin", math_one, 1}, .Sinh = {"sinh", math_one, 1},
 	.Sqrt = {"sqrt", math_one, 1}, .Tan = {"tan", math_one, 1}, .Tanh = {"tanh", math_one, 1}, .Trunc = {"trunc", math_one, 1},
@@ -540,6 +540,7 @@ math_one :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	case .Exp:   x = math.exp(x)
 	case .Expm1: x = math.expm1(x) if x != 0 else x
 	case .Floor: x = math.floor(x)
+	case .F16round: x = half_round(x)
 	case .Fround: x = f64(f32(x))
 	case .Log:   x = math.log(x)
 	case .Log10: x = math.log10(x)

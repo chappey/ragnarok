@@ -486,7 +486,7 @@ host_define :: proc() -> bool {
 	js.vm_define_native(vm, host, "evalScript", eval_script, 1) or_return
 	js.vm_define_native(vm, host, "gc", collect_garbage) or_return
 	js.vm_define_native(vm, host, "createRealm", unavailable) or_return
-	js.vm_define_native(vm, host, "detachArrayBuffer", unavailable, 1) or_return
+	js.vm_define_native(vm, host, "detachArrayBuffer", detach, 1) or_return
 	js.define(vm, host, js.key_of(vm, "global") or_return, js.vm_global(vm), js.HIDDEN) or_return
 	agent := js.vm_new_object(vm)
 	(agent != nil) or_return
@@ -525,6 +525,10 @@ eval_script :: proc "contextless" (vm: ^js.VM, this: js.Value, args: []js.Value)
 collect_garbage :: proc "contextless" (vm: ^js.VM, this: js.Value, args: []js.Value) -> (result: js.Value, ok: bool) {
 	js.vm_gc(vm)
 	return js.UNDEFINED, true
+}
+
+detach :: proc "contextless" (vm: ^js.VM, this: js.Value, args: []js.Value) -> (result: js.Value, ok: bool) {
+	return js.NULL, js.vm_detach(js.arg(args, 0)) || js.throw_type(vm, "no ArrayBuffer")
 }
 
 unavailable :: proc "contextless" (vm: ^js.VM, this: js.Value, args: []js.Value) -> (result: js.Value, ok: bool) {

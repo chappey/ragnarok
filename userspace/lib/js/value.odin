@@ -178,6 +178,9 @@ Kind :: enum u8 {
 	Host,
 	Url,
 	Url_Params,
+	Buffer, // buffer.odin, with the next two
+	View, // Int8Array and the others
+	Data_View,
 }
 
 Flag :: enum u16 {
@@ -252,6 +255,7 @@ Property_Flag :: enum u32 {
 	Lazy, // and so is this one not: it points to a Method, whose function is made when it is asked for. See method_make
 	Class, // with Lazy: to a Class
 	Row, // with Lazy: to an Accessor_Row
+	Bytes, // with Lazy: it is among BUFFER_NAMES
 }
 
 Property_Flags :: bit_set[Property_Flag; u32]
