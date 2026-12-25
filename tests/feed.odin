@@ -60,8 +60,13 @@ feed_of_atom :: proc(t: ^testing.T) {
 <source><title>Another feed</title></source></entry></feed>`),
 		`<h1></h1><p>A <em>lot</em><article><h2><a href="http://a/?b=1&amp;c=2">Untitled</a></h2><div><div xmlns="http://www.w3.org/1999/xhtml"><p>1 &lt; 2 <a href="q">w</a></p></div></div></article>`)
 	testing.expect(t, strings.contains(page_of(t, `<feed><entry><summary>x &lt;b> &amp;amp;</summary></entry></feed>`), `<div>x &lt;b> &amp;amp;</div>`))
+	testing.expect(t, strings.contains(page_of(t, `<feed><entry><summary type="html">&lt;a href&#x3D;&#34;q&#x22;&#062;w&#233;&eacute;</summary></entry></feed>`), `<div><a href="q">w&#233;&eacute;</div>`)) // any number can stand for ASCII
 	testing.expect(t, strings.contains(page_of(t, `<feed><entry><summary>x</summary><content type="xhtml"><div><img src="p"/></div></content></entry></feed>`), `<div><div><img src="p"/></div></div>`))
 	testing.expect(t, strings.contains(page_of(t, `<feed><entry><summary>x</summary><content><p>y</p></content></entry></feed>`), `<div>x</div>`))
+	// Elements are Atom by their namespace, so a prefix can stand in front of all of them. RFC 4287, 1.2
+	testing.expect_value(t, page_of(t, `<a:feed xmlns:a="http://www.w3.org/2005/Atom"><a:title>All</a:title><a:entry><a:title>One &lt;</a:title><a:link href="http://a/"/><m:title>no</m:title>
+<a:author><a:name>x</a:name></a:author><a:content type="html">&lt;p&gt;y&#38;#160;&#160;&lt;/p&gt;</a:content></a:entry></a:feed>`),
+		`<h1>All</h1><article><h2><a href="http://a/">One &lt;</a></h2><div><p>y&#160;&#160;</p></div></article>`)
 }
 
 // https://www.rssboard.org/rss-specification
@@ -101,7 +106,7 @@ feed_that_is_damaged :: proc(t: ^testing.T) {
 		count, ok := feed.page_make(transmute([]u8)clean[:size], into)
 		testing.expect(t, ok)
 		// The last entry is ended where the file ends.
-		testing.expect(t, strings.count(string(into[:count]), "<article>") == strings.count(clean[:size], "<item"))
+		testing.expect(t, strings.count(string(into[:count]), "<article>") == strings.count(clean[:size], "<item>"))
 	}
 	for room in 0 ..= 1200 {
 		into[room] = 0xAA

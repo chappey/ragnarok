@@ -13,6 +13,8 @@ no scripts.
 */
 package feed
 
+import "lib:xml"
+
 // The parts of an entry, or of the whole feed
 @(private)
 Part :: enum u8 {
@@ -26,12 +28,6 @@ Part :: enum u8 {
 }
 
 @(private)
-Reader :: struct {
-	data: string,
-	at:   int,
-}
-
-@(private)
 Writer :: struct {
 	into:  []u8,
 	count: int,
@@ -39,51 +35,34 @@ Writer :: struct {
 }
 
 @(private)
-Kind :: enum u8 {
-	End,
-	Open, // `alone`: it is closed at once
-	Close,
-	Text, // with references
-	Plain, // CDATA
-}
-
-@(private)
-Token :: struct {
-	kind:  Kind,
-	alone: bool,
-	name:  string, // without what is in front of a colon
-	space: string, // that
-	attrs: string,
-	text:  string,
-	whole: string, // of an element, everything in it as it stands. `text` is only its first piece that is not blank
+Content :: struct {
+	whole: string, // of an element, everything in it as it stands
+	text:  string, // the first piece of that which is not blank
 }
 
 // Whether the first element is one of a feed.
 is_feed :: proc "contextless" (data: []u8) -> bool {
-	r := Reader{string(data[:min(len(data), 8192)]), 0}
-	for {
-		t := next(&r)
-		#partial switch t.kind {
-		case .End:  return false
-		case .Open: return t.name == "rss" || t.name == "feed" || t.name == "RDF"
+	s := xml.Scanner{text = string(data[:min(len(data), 8192)])}
+	for t in xml.token_next(&s) {
+		if t.kind == .Open {
+			return t.name == "rss" || t.name == "feed" || t.name == "RDF"
 		}
 	}
+	return false
 }
 
 // Writes the page. False if there was no room for all of it.
 page_make :: proc "contextless" (data: []u8, into: []u8) -> (count: int, ok: bool) {
-	r := Reader{string(data), 0}
+	s := xml.Scanner{text = string(data)}
 	w := Writer{into = into}
-	parts: [Part]Token // what the entry says, still as it stands in the feed
+	parts: [Part]Content // what the entry says, still as it stands in the feed
 	kinds: [Part]string // the attribute `type`
 	links: string
+	own: string // the prefix that all elements of Atom have here, or none
 	in_entry, begun, atom := false, false, false
 	put(&w, "<!DOCTYPE html>")
 	for !w.full {
-		t := next(&r)
-		if t.kind == .End {
-			break
-		}
+		t := xml.token_next(&s) or_break
 		if t.kind == .Close {
 			if in_entry && (t.name == "item" || t.name == "entry") {
 				entry_put(&w, &parts, &kinds, links)
@@ -99,33 +78,36 @@ page_make :: proc "contextless" (data: []u8, into: []u8) -> (count: int, ok: boo
 				head_put(&w, &parts, &kinds)
 				begun = true
 			}
-			parts, kinds, links, in_entry = {}, {}, "", !t.alone
+			parts, kinds, links, in_entry = {}, {}, "", !t.is_empty
 			continue
 		}
-		atom ||= t.name == "feed"
-		part := part_of(t)
+		if t.name == "feed" {
+			atom, own = true, t.prefix
+		}
+		prefix := t.prefix if t.prefix != own else ""
+		part := part_of(prefix, t.name)
 		if part == .None {
 			if t.name == "image" || t.name == "textInput" || t.name == "textinput" || t.name == "author" || t.name == "source" {
-				skip(&r, t) // they have titles and links of their own
+				inside(&s, t) // they have titles and links of their own
 			}
 			continue
 		}
 		if part == .Link {
 			// https://www.rfc-editor.org/rfc/rfc4287.html#section-4.2.7
-			if href, has := attr(t.attrs, "href"); has {
-				rel, named := attr(t.attrs, "rel")
+			if href, has := xml.attribute(t.attributes, "href"); has {
+				rel, named := xml.attribute(t.attributes, "rel")
 				if (!named || rel == "alternate") && links == "" {
 					links = href
 				}
-				skip(&r, t)
+				inside(&s, t)
 				continue
 			}
 		}
-		type, typed := attr(t.attrs, "type")
-		if !typed && atom && t.space == "" {
+		type, typed := xml.attribute(t.attributes, "type")
+		if !typed && atom && prefix == "" {
 			type = "text" // https://www.rfc-editor.org/rfc/rfc4287.html#section-3.1.1
 		}
-		content := inside(&r, t)
+		content := inside(&s, t)
 		if type == "xhtml" {
 			content.text = content.whole
 		}
@@ -135,7 +117,7 @@ page_make :: proc "contextless" (data: []u8, into: []u8) -> (count: int, ok: boo
 				links = trim(content.text)
 			}
 			if part == .Guid && links == "" { // https://www.rssboard.org/rss-specification#ltguidgtSubelementOfLtitemgt
-				if permanent, _ := attr(t.attrs, "isPermaLink"); permanent != "false" && starts(trim(content.text), "http") {
+				if permanent, _ := xml.attribute(t.attributes, "isPermaLink"); permanent != "false" && xml.begins(trim(content.text), "http") {
 					links = trim(content.text)
 				}
 			}
@@ -151,13 +133,13 @@ page_make :: proc "contextless" (data: []u8, into: []u8) -> (count: int, ok: boo
 }
 
 @(private)
-part_of :: proc "contextless" (t: Token) -> Part {
-	if t.space != "" && t.space != "content" && t.space != "dc" && t.space != "atom" {
+part_of :: proc "contextless" (prefix, name: string) -> Part {
+	if prefix != "" && prefix != "content" && prefix != "dc" && prefix != "atom" {
 		return .None
 	}
-	switch t.name {
-	case "title":                                 return .Title if t.space == "" else .None
-	case "link":                                  return .Link if t.space == "" else .None // atom:link in RSS leads to the feed itself
+	switch name {
+	case "title":                                 return .Title if prefix == "" else .None
+	case "link":                                  return .Link if prefix == "" else .None // atom:link in RSS leads to the feed itself
 	case "pubDate", "published", "date", "updated": return .Date
 	case "description", "summary", "subtitle":    return .Short
 	case "content", "encoded":                    return .Text
@@ -167,7 +149,7 @@ part_of :: proc "contextless" (t: Token) -> Part {
 }
 
 @(private)
-head_put :: proc "contextless" (w: ^Writer, parts: ^[Part]Token, kinds: ^[Part]string) {
+head_put :: proc "contextless" (w: ^Writer, parts: ^[Part]Content, kinds: ^[Part]string) {
 	put(w, "<title>")
 	words_put(w, parts[.Title], kinds[.Title])
 	put(w, "</title><style>body{max-width:44em;margin:1.5em auto;padding:0 1em;line-height:1.5}h2{font-size:1.2em;margin:1.6em 0 0}",
@@ -181,7 +163,7 @@ head_put :: proc "contextless" (w: ^Writer, parts: ^[Part]Token, kinds: ^[Part]s
 }
 
 @(private)
-entry_put :: proc "contextless" (w: ^Writer, parts: ^[Part]Token, kinds: ^[Part]string, link: string) {
+entry_put :: proc "contextless" (w: ^Writer, parts: ^[Part]Content, kinds: ^[Part]string, link: string) {
 	before := w.count
 	put(w, "<article><h2>")
 	if link != "" {
@@ -216,19 +198,19 @@ entry_put :: proc "contextless" (w: ^Writer, parts: ^[Part]Token, kinds: ^[Part]
 
 // A title or a date: words without tags. References count once more, as many feeds write them twice.
 @(private)
-words_put :: proc "contextless" (w: ^Writer, element: Token, type: string) {
+words_put :: proc "contextless" (w: ^Writer, element: Content, type: string) {
 	if type == "text" {
 		content_put(w, element, type)
 		return
 	}
-	r := Reader{element.whole, 0}
-	for t in piece_next(&r, type == "xhtml") {
+	s := xml.Scanner{text = element.whole}
+	for t in piece_next(&s, type == "xhtml") {
 		piece_words_put(w, t)
 	}
 }
 
 @(private)
-piece_words_put :: proc "contextless" (w: ^Writer, t: Token) {
+piece_words_put :: proc "contextless" (w: ^Writer, t: xml.Token) {
 	for at := 0; at < len(t.text); {
 		c, size := byte_of(t, at)
 		at += size
@@ -259,19 +241,19 @@ piece_words_put :: proc "contextless" (w: ^Writer, t: Token) {
 
 // https://www.rfc-editor.org/rfc/rfc4287.html#section-3.1.1. In RSS it always is HTML
 @(private)
-content_put :: proc "contextless" (w: ^Writer, element: Token, type: string) {
+content_put :: proc "contextless" (w: ^Writer, element: Content, type: string) {
 	if type == "xhtml" {
 		put(w, element.whole)
 		return
 	}
-	r := Reader{element.whole, 0}
-	for t in piece_next(&r, false) {
+	s := xml.Scanner{text = element.whole}
+	for t in piece_next(&s, false) {
 		piece_put(w, t, type == "text" || type == "text/plain")
 	}
 }
 
 @(private)
-piece_put :: proc "contextless" (w: ^Writer, t: Token, plain: bool) {
+piece_put :: proc "contextless" (w: ^Writer, t: xml.Token, plain: bool) {
 	for at := 0; at < len(t.text); {
 		c, size := byte_of(t, at)
 		if size == 0 {
@@ -288,208 +270,67 @@ piece_put :: proc "contextless" (w: ^Writer, t: Token, plain: bool) {
 	}
 }
 
-// One byte of a text, with the references of XML taken away. Others stay for the reader of HTML.
-// https://www.w3.org/TR/xml/#sec-predefined-ent
+// One byte of a text, with the references to ASCII taken away. Others stay for the reader of HTML.
 @(private)
-byte_of :: proc "contextless" (t: Token, at: int) -> (c: u8, size: int) {
+byte_of :: proc "contextless" (t: xml.Token, at: int) -> (c: u8, size: int) {
 	if at >= len(t.text) {
 		return 0, 0
 	}
-	c = t.text[at]
-	if c != '&' || t.kind == .Plain {
-		return c, 1
-	}
-	rest := t.text[at:]
-	@(static, rodata) NAMES := [?]struct {
-		name: string,
-		c:    u8,
-	}{{"&lt;", '<'}, {"&gt;", '>'}, {"&amp;", '&'}, {"&quot;", '"'}, {"&apos;", '\''}, {"&#60;", '<'}, {"&#62;", '>'}, {"&#38;", '&'}, {"&#x3C;", '<'}, {"&#x3c;", '<'}, {"&#x3E;", '>'}, {"&#x3e;", '>'}, {"&#x26;", '&'}}
-	for n in NAMES {
-		if starts(rest, n.name) {
-			return n.c, len(n.name)
+	if t.text[at] == '&' && !t.is_raw {
+		if meant, bytes := xml.reference_read(t.text[at:]); bytes > 0 && meant < 0x80 {
+			return u8(meant), bytes
 		}
 	}
-	return c, 1
+	return t.text[at], 1
 }
 
-// -- XML --
-
-// https://www.w3.org/TR/xml/#sec-starttags and #syntax. Comments, declarations and instructions are skipped.
-@(private)
-next :: proc "contextless" (r: ^Reader) -> (t: Token) {
-	for {
-		if r.at >= len(r.data) {
-			return {}
-		}
-		rest := r.data[r.at:]
-		if rest[0] != '<' {
-			end := find(rest, "<", 0)
-			t.kind, t.text = .Text, rest[:end]
-			r.at += end
-			return
-		}
-		switch {
-		case starts(rest, "<!--"): r.at += min(find(rest, "-->", 4) + 3, len(rest))
-		case starts(rest, "<![CDATA["):
-			end := find(rest, "]]>", 9)
-			t.kind, t.text = .Plain, rest[min(9, end):end]
-			r.at += min(end + 3, len(rest))
-			return
-		case starts(rest, "<?"): r.at += min(find(rest, "?>", 2) + 2, len(rest))
-		case starts(rest, "<!"):
-			depth := 0 // a DOCTYPE can have declarations of its own in [ ]
-			i := 2
-			for ; i < len(rest); i += 1 {
-				if rest[i] == '[' {
-					depth += 1
-				} else if rest[i] == ']' {
-					depth -= 1
-				} else if rest[i] == '>' && depth <= 0 {
-					break
-				}
-			}
-			r.at += min(i + 1, len(rest))
-		case:
-			end, quote := 1, u8(0)
-			for ; end < len(rest); end += 1 {
-				c := rest[end]
-				if quote != 0 {
-					quote = 0 if c == quote else quote
-				} else if c == '"' || c == '\'' {
-					quote = c
-				} else if c == '>' {
-					break
-				}
-			}
-			r.at += min(end + 1, len(rest))
-			tag := rest[1:end]
-			t.kind = .Open
-			if tag != "" && tag[0] == '/' {
-				t.kind, tag = .Close, tag[1:]
-			} else if tag != "" && tag[len(tag) - 1] == '/' {
-				t.alone, tag = true, tag[:len(tag) - 1]
-			}
-			stop := 0
-			for stop < len(tag) && tag[stop] > ' ' {
-				if tag[stop] == ':' && t.space == "" {
-					t.space = tag[:stop]
-				}
-				stop += 1
-			}
-			t.name, t.attrs = tag[:stop], tag[stop:]
-			if t.space != "" {
-				t.name = t.name[len(t.space) + 1:]
-			}
-			return
-		}
-	}
-}
+// -- What is in an element --
 
 // The next piece of the text of an element: "]]>" splits CDATA, and there can be comments. What is in elements within it
 // only counts if `deep`. https://www.w3.org/TR/xml/#sec-cdata-sect
 @(private)
-piece_next :: proc "contextless" (r: ^Reader, deep: bool) -> (t: Token, ok: bool) {
+piece_next :: proc "contextless" (s: ^xml.Scanner, deep: bool) -> (t: xml.Token, ok: bool) {
 	for {
-		t = next(r)
-		#partial switch t.kind {
-		case .End: return t, false
-		case .Open:
-			if !deep {
-				skip(r, t)
-			}
-		case .Text, .Plain: return t, true
+		t = xml.token_next(s) or_return
+		if t.kind == .Text {
+			return t, true
+		}
+		if t.kind == .Open && !deep {
+			inside(s, t)
 		}
 	}
 }
 
-// What is in an element, up to its end.
+// All of it, and moves on behind its end.
 @(private)
-inside :: proc "contextless" (r: ^Reader, open: Token) -> (content: Token) {
-	content.kind = .Text
-	if open.alone {
+inside :: proc "contextless" (s: ^xml.Scanner, open: xml.Token) -> (content: Content) {
+	if open.is_empty {
 		return
 	}
-	from, depth := r.at, 1
+	from, depth := s.at, 1
 	for {
-		before := r.at
-		t := next(r)
-		#partial switch t.kind {
-		case .End:
-			content.whole = r.data[from:]
+		before := s.at
+		t, ok := xml.token_next(s)
+		if !ok {
+			content.whole = s.text[from:]
 			return
-		case .Open: depth += 0 if t.alone else 1
+		}
+		switch t.kind {
+		case .Open: depth += 0 if t.is_empty else 1
 		case .Close:
 			depth -= 1
 			if depth == 0 {
-				content.whole = r.data[from:before]
+				content.whole = s.text[from:before]
 				return
 			}
-		case .Text, .Plain:
+		case .Text:
 			if depth == 1 && trim(content.text) == "" {
-				content.text, content.kind = t.text, t.kind
+				content.text = t.text
 			}
 		}
 	}
 }
-
-@(private)
-skip :: proc "contextless" (r: ^Reader, open: Token) {
-	inside(r, open)
-}
-
-// The value as it stands there.
-@(private)
-attr :: proc "contextless" (attrs, name: string) -> (value: string, ok: bool) {
-	for at := 0; at < len(attrs); {
-		for at < len(attrs) && attrs[at] <= ' ' {
-			at += 1
-		}
-		from := at
-		for at < len(attrs) && attrs[at] != '=' && attrs[at] > ' ' {
-			at += 1
-		}
-		key := attrs[from:at]
-		for at < len(attrs) && (attrs[at] <= ' ' || attrs[at] == '=') {
-			at += 1
-		}
-		if at >= len(attrs) {
-			return
-		}
-		quote := attrs[at]
-		if quote != '"' && quote != '\'' {
-			at += 1
-			continue
-		}
-		at += 1
-		from = at
-		for at < len(attrs) && attrs[at] != quote {
-			at += 1
-		}
-		if key == name {
-			return attrs[from:at], true
-		}
-		at += 1
-	}
-	return
-}
-
 // -- Helpers --
-
-@(private)
-starts :: proc "contextless" (text, with: string) -> bool {
-	return len(text) >= len(with) && text[:len(with)] == with
-}
-
-// Where it is, or the end
-@(private)
-find :: proc "contextless" (text, what: string, from: int) -> int {
-	for i := from; i + len(what) <= len(text); i += 1 {
-		if text[i:][:len(what)] == what {
-			return i
-		}
-	}
-	return len(text)
-}
 
 @(private)
 trim :: proc "contextless" (text: string) -> string {

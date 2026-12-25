@@ -10,7 +10,8 @@ import "lib:fmt"
 
 Token :: struct {
 	kind:       enum u8 {Text, Open, Close},
-	name:       string, // without its prefix
+	prefix:     string, // what is in front of a colon in the name, or none
+	name:       string, // without that
 	attributes: string,
 	text:       string,
 	is_empty:   bool, // <br/>, for which no Close comes
@@ -132,6 +133,7 @@ tag_read :: proc "contextless" (text: string) -> (t: Token, end: int) {
 		t.kind = .Close
 		at += 1
 	}
+	start := at
 	first := at
 	for at < len(text) && !is_space(text[at]) && text[at] != '/' && text[at] != '>' && text[at] != '<' {
 		at += 1
@@ -139,7 +141,7 @@ tag_read :: proc "contextless" (text: string) -> (t: Token, end: int) {
 			first = at
 		}
 	}
-	t.name = text[first:at]
+	t.prefix, t.name = text[start:max(first - 1, start)], text[first:at]
 	if t.name == "" || !(t.name[0] == '_' || t.name[0] >= 0x80 || (fmt.lower(t.name[0]) >= 'a' && fmt.lower(t.name[0]) <= 'z')) {
 		return {}, 0
 	}
