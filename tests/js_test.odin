@@ -397,6 +397,35 @@ js_declared_twice :: proc(t: ^testing.T) { // A block cannot have what a `var` i
 }
 
 @(test)
+js_no_javascript :: proc(t: ^testing.T) { // Nothing of a script runs that has one of these.
+	for source in ([?]string {
+		"'use strict'; var public", "'use strict'; ({static})", "'use strict'; class static {}", "function package() { 'use strict' }",
+		"(private) => { 'use strict' }", "'use strict'; yield = 1", "class A { f(let) {} }",
+		"tru\\u0065", "n\\u0065w Date", "({f() { retur\\u006e 1 }})", "var \\u200Ca", "var a\\u2010b", "a \\u2014 b", "\\u201Ca\\u201D",
+		"0b_1", "0x1_", "1__0", "1_.0", "1._0", "1.0_e1", "1e_1", "0_1", "01_0", "08_0", "1_n",
+		"'use strict'; '\\1'", "'use strict'; '\\8'", "'\\1'; 'use strict'", "function f() { '\\07'; 'use strict' }", "'use strict'; ({010: 1})",
+		"({get a(b) {}})", "({set a() {}})", "({set a(b, c) {}})", "({set a(...b) {}})", "class A { get a(b) {} }",
+		"({__proto__: 1, '__proto__': 2})", "[...a,] = []", "({...a,} = {})", "[a, ...b,] = []",
+		"let let = 1", "const [let] = []", "for (let let of []);", "for (let of []);", "for (a = 0 in {});", "'use strict'; for (var a = 1 in {});",
+		"for (let a = 1 in {});", "for (var [a] = 1 in {});",
+		"a: let b", "a: class B {}", "a: const b = 1", "'use strict'; a: function f() {}", "a: a: ;", "a: { a: ; }", "a: while (1) { b: a: ; }",
+		"/(/", "/a/gg", "/a/x", "/[b-a]/", "/a**/", "/\\u{110000}/u", "() => { /)/ }",
+	}) {
+		text, _ := strings.replace_all(source, "\\", "\\\\", context.temp_allocator)
+		is(t, strings.concatenate({"try { (0, eval)(`", text, "`); 1 } catch (e) { e.name }"}, context.temp_allocator), "SyntaxError")
+	}
+	is(t, "var public = 1, static = 2, implements = 3, l\\u0065t = 4; public + static + implements + let", "10")
+	is(t, "({tru\\u0065: 1, cl\\u0061ss: 2}).class + ({public: 5}).public", "7")
+	is(t, "1_0 + 0x1_f + 0b1_1 + 0o1_7 + 1_0.5_0 + 1_0e1_0 - 1e11", "69.5")
+	is(t, "({__proto__: a, __proto__: b} = {__proto__: 1}); var a, b; typeof a", "object")
+	is(t, "var s = ''; for (var i = 7 in {}); for (var k = 5 in {a: 1}) s += k; s + i", "a7")
+	is(t, "var let = 1; for (let; let < 3;) let++; for (let in {b: 1}); let", "b")
+	is(t, "a: { b: { break a } } a: for (;;) { b: for (;;) break a } a: { (() => { a: ; })() } '\\101' + '\\8'", "A8")
+	is(t, "var f = []; for (let i = 0, g = f.push(() => i); i < 2; i++) f.push(() => i); f.map(g => g()).join()", "0,0,1")
+	is(t, "var café = 1, 名 = 2, ªº = 3; café + 名 + ªº", "6")
+}
+
+@(test)
 js_many_names :: proc(t: ^testing.T) { // More than a few are found in another way.
 	is(t, `
 		var many = (n, f) => Array.from({length: n}, (_, i) => f(i)), all = (n, p) => many(n, i => p + i).join();

@@ -94,6 +94,7 @@ Maker :: struct {
 	names:      ^Array, // the name of a group is at its index
 	hidden:     [GROUPS_MOST / 32]u32, // groups in the other choices than the one that is made
 	why:        string,
+	is_late:    bool, // it is no mistake of the script
 }
 
 @(private="file")
@@ -104,11 +105,18 @@ mistake :: proc "contextless" (m: ^Maker, why: string) {
 	m.at = int(m.source.length)
 }
 
+// What is right, but more than this can do
+@(private="file")
+cannot :: proc "contextless" (m: ^Maker, why: string) {
+	m.is_late |= m.why == ""
+	mistake(m, why)
+}
+
 @(private="file")
 put :: proc "contextless" (m: ^Maker, word: u32) {
 	if m.count == m.capacity {
 		if m.capacity >= WORDS_MOST {
-			mistake(m, "Regular expression too large")
+			cannot(m, "Regular expression too large")
 			return
 		}
 		if m.words == nil {
@@ -117,7 +125,7 @@ put :: proc "contextless" (m: ^Maker, word: u32) {
 		capacity := max(m.capacity * 2, 32)
 		words := raw_new(m.vm, u32, capacity)
 		if words == nil {
-			mistake(m, "Out of memory")
+			cannot(m, "Out of memory")
 			return
 		}
 		copy(words[:m.count], m.words[:m.count])
@@ -214,7 +222,7 @@ groups_count :: proc "contextless" (m: ^Maker) {
 			}
 			m.groups_all += 1
 			if m.groups_all > GROUPS_MOST {
-				mistake(m, "Too many captures")
+				cannot(m, "Too many captures")
 			}
 		}
 	}
@@ -226,7 +234,7 @@ groups_count :: proc "contextless" (m: ^Maker) {
 @(private="file")
 choices_make :: proc "contextless" (m: ^Maker) -> (may_be_empty: bool) {
 	if !stack_check(m.vm) {
-		mistake(m, "Regular expression too large")
+		cannot(m, "Regular expression too large")
 		return
 	}
 	last := -1 // of the jumps to the end. Each has the one before as its operand
@@ -530,7 +538,7 @@ group_make :: proc "contextless" (m: ^Maker) -> (may_be_empty, can_repeat: bool)
 		return true, !is_behind && .Unicode not_in m.flags
 	case:
 		if m.groups >= GROUPS_MOST {
-			mistake(m, "Too many captures")
+			cannot(m, "Too many captures")
 			return
 		}
 		group := m.groups
@@ -666,7 +674,7 @@ name_add :: proc "contextless" (m: ^Maker, group: int) {
 		m.names = array_new(m.vm)
 	}
 	if m.names == nil || !array_put(m.vm, m.names, group, name) {
-		mistake(m, "Out of memory")
+		cannot(m, "Out of memory")
 	}
 }
 
@@ -1702,18 +1710,6 @@ program_make :: proc "contextless" (vm: ^VM, source: ^String, how: Regexp_Flags)
 	return
 }
 
-// Whether a literal is right, which has to be known before anything of a script runs
-// https://262.ecma-international.org/16.0/#sec-primary-expression-regular-expression-literals-static-semantics-early-errors
-@(private)
-regexp_check :: proc "contextless" (vm: ^VM, source, flags: ^String) -> bool {
-	how := flags_read(flags) or_return
-	mark := vm.temps_count
-	m := program_make(vm, source, how)
-	raw_free(vm, m.words)
-	vm.temps_count = mark
-	return m.why == ""
-}
-
 // Without flags of its own the caller gives none, or an empty string.
 // https://262.ecma-international.org/16.0/#sec-regexpinitialize
 @(private)
@@ -1746,6 +1742,43 @@ regexp_new :: proc "contextless" (vm: ^VM, source, flags: ^String, proto: ^Objec
 	r.program, r.length = m.words, u32(m.count)
 	r.groups, r.registers, r.names = u32(m.groups), u32(m.registers), m.names
 	return r, burn(vm, 0)
+}
+
+// What is wrong with a literal, which has to be known before anything of the script runs. What this engine cannot do is only an
+// error when the literal is used, as the rest of the page can work without.
+// https://262.ecma-international.org/16.0/#sec-primary-expression-regular-expression-literals-static-semantics-early-errors
+@(private)
+regexp_mistake :: proc "contextless" (vm: ^VM, source, flags: ^String) -> (why: string) {
+	@(static, rodata) letters := [8]u8{'d', 'g', 'i', 'm', 's', 'u', 'v', 'y'} // of https://262.ecma-international.org/16.0/#sec-parsepattern and before
+	seen: [len(letters)]bool
+	how: Regexp_Flags
+	is_late := false
+	for i in 0 ..< int(flags.length) {
+		at := 0
+		for at < len(letters) && u16(letters[at]) != unit_at(flags, i) {
+			at += 1
+		}
+		if at == len(letters) || seen[at] {
+			return "Invalid regular expression flags"
+		}
+		seen[at] = true
+		known := false
+		for letter, flag in REGEXP_LETTERS {
+			if letter == letters[at] {
+				how += {flag}
+				known = true
+			}
+		}
+		is_late |= !known
+	}
+	if is_late {
+		return ""
+	}
+	mark := vm.temps_count
+	m := program_make(vm, source, how)
+	raw_free(vm, m.words)
+	vm.temps_count = mark
+	return m.why if !m.is_late else ""
 }
 
 // Another object for the same expression, as a literal makes one each time

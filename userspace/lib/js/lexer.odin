@@ -33,6 +33,7 @@ Token :: enum u8 {
 	Break, Case, Catch, Class, Const, Continue, Debugger, Default, Delete, Do, Else, Enum, Export, Extends, False, Finally,
 	For, Function, If, Import, New, Null, Return, Super, Switch, This, Throw, True, Try, Typeof, Var, Void, While, With,
 	Await, Yield, Let, // these three only sometimes are
+	Escaped, // one of the others that is written with an escape, which can only be a key
 }
 
 @(private, rodata)
@@ -47,6 +48,15 @@ RESERVED := [?]struct {
 	{"null", .Null}, {"return", .Return}, {"super", .Super}, {"switch", .Switch}, {"this", .This}, {"throw", .Throw},
 	{"true", .True}, {"try", .Try}, {"typeof", .Typeof}, {"var", .Var}, {"void", .Void}, {"while", .While},
 	{"with", .With}, {"await", .Await}, {"yield", .Yield}, {"let", .Let},
+	// Only in strict code, which `is_strict_word` asks for
+	{"implements", .Name}, {"interface", .Name}, {"package", .Name}, {"private", .Name}, {"protected", .Name}, {"public", .Name}, {"static", .Name},
+}
+
+// https://262.ecma-international.org/11.0/#sec-identifiers-static-semantics-early-errors
+@(private)
+is_strict_word :: proc "contextless" (name: Value) -> bool {
+	token := Token(as_string(name).extra) if is_string(name) else .End
+	return token == .Name || token == .Yield || token == .Let
 }
 
 @(private)
@@ -171,16 +181,33 @@ is_separator :: proc "contextless" (l: ^Lexer) -> bool {
 	return peek(l) == 0xE2 && peek(l, 1) == 0x80 && peek(l, 2) | 1 == 0xA9
 }
 
-// Goes on to the end of a name, or to a backslash in it. What is not ASCII belongs to it unless it is a space.
+/*
+Whether a character cannot be in a name, though it is not ASCII: space, and the blocks of punctuation, symbols and pictures.
+What is left has some that cannot either. Tables of all would be some KiB, and nobody writes those by mistake, as they do with the
+quotation marks of word processors.
+https://262.ecma-international.org/11.0/#prod-UnicodeIDStart
+*/
 @(private="file")
-name_skip :: proc "contextless" (l: ^Lexer) {
+is_no_name :: proc "contextless" (r: rune) -> bool {
+	switch r {
+	case 0x80 ..= 0xA9, 0xAB ..= 0xB4, 0xB6, 0xB8, 0xB9, 0xBB ..= 0xBF, 0xD7, 0xF7: return true
+	case 0x180E, 0x2000 ..= 0x200B, 0x200E ..= 0x203E, 0x2041 ..= 0x2053, 0x2055 ..= 0x2070: return true
+	case 0x2190 ..= 0x2BFF, 0x2E00 ..= 0x3004, 0x3008 ..= 0x3020, 0x3030, 0xE000 ..= 0xF8FF: return true
+	case 0xFE10 ..= 0xFE1F, 0xFE50 ..= 0xFE6F, 0xFF01 ..= 0xFF0F, 0xFF1A ..= 0xFF20, 0xFFE0 ..= 0xFFFC, 0x1F000 ..= 0x1FBEF: return true
+	}
+	return r <= 0xFFFF && is_space(u16(r))
+}
+
+// Goes on to the end of a name that begins at `start`, or to a backslash in it
+@(private="file")
+name_skip :: proc "contextless" (l: ^Lexer, start := -1) {
 	for l.at < len(l.source) && is_name_byte(l.source[l.at]) {
 		if l.source[l.at] < 0x80 {
 			l.at += 1
 			continue
 		}
 		r, size := fmt.utf8_read(transmute([]u8)l.source[l.at:])
-		if r <= 0xFFFF && is_space(u16(r)) {
+		if is_no_name(r) || l.at == start && (r == 0x200C || r == 0x200D) {
 			return
 		}
 		l.at += max(size, 1)
@@ -243,8 +270,12 @@ next :: proc "contextless" (l: ^Lexer) {
 
 @(private="file")
 name_read :: proc "contextless" (l: ^Lexer) {
-	start := l.start // with the # of a private name
-	name_skip(l)
+	start, first := l.start, l.at // with the # of a private name, and without
+	name_skip(l, first)
+	if l.at == first && peek(l) != '\\' {
+		lexer_fail(l, "Invalid or unexpected token")
+		return
+	}
 	atom: ^String
 	if peek(l) != '\\' {
 		atom = atom_new(l.vm, l.source[start:l.at])
@@ -268,7 +299,8 @@ name_read :: proc "contextless" (l: ^Lexer) {
 			if l.at <= len(l.source) && l.source[l.at - 1] == 'u' {
 				r, ok = unicode_read(l)
 			}
-			if !ok || r < 0x80 && !is_name_byte(u8(r)) {
+			is_first := b.count == first - start
+			if !ok || r < 0x80 && !is_name_byte(u8(r)) || is_no_name(r) || is_first && (r >= '0' && r <= '9' || r == 0x200C || r == 0x200D) {
 				lexer_fail(l, "Invalid Unicode escape sequence")
 				return
 			}
@@ -284,6 +316,9 @@ name_read :: proc "contextless" (l: ^Lexer) {
 	}
 	l.value = string_value(atom)
 	l.token = Token(atom.extra) if atom.extra != 0 else .Name
+	if l.escaped && l.token != .Name && (l.token < .Await || l.token > .Let) {
+		l.token = .Escaped
+	}
 }
 
 // Behind \u: four digits, or some in braces
@@ -342,6 +377,8 @@ number_read :: proc "contextless" (l: ^Lexer) {
 	}
 	if underscores > 0 {
 		count := 0
+		radix := radix_prefix(text)
+		is_old := text[0] == '0' && end > 1 && (text[1] >= '0' && text[1] <= '9' || text[1] == '_')
 		for i in 0 ..< end {
 			if text[i] != '_' {
 				if count == len(buffer) {
@@ -349,7 +386,7 @@ number_read :: proc "contextless" (l: ^Lexer) {
 				}
 				buffer[count] = text[i]
 				count += 1
-			} else if i == 0 || i + 1 == end || fmt.hex_digit(text[i - 1]) > 15 || fmt.hex_digit(text[i + 1]) > 15 || text[0] == '0' && i == 1 {
+			} else if most := u32(15 if radix != 0 else 9); is_old || i + 1 == end || u32(fmt.hex_digit(text[i - 1])) > most || u32(fmt.hex_digit(text[i + 1])) > most || radix != 0 && i == 2 {
 				lexer_fail(l, "Numeric separators are not allowed here")
 				return
 			}
@@ -616,10 +653,6 @@ regexp_read :: proc "contextless" (l: ^Lexer) {
 	from := l.at
 	name_skip(l)
 	l.token, l.value, l.flags = .Regexp, string_value(s), l.source[from:l.at]
-	flags := string_new(l.vm, l.flags)
-	if flags == nil || !regexp_check(l.vm, s, flags) {
-		lexer_fail(l, "Invalid regular expression '", string_value(s))
-	}
 }
 
 @(private="file")

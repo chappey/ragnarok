@@ -1354,7 +1354,7 @@ code_compile :: proc "contextless" (vm: ^VM, code: ^Code) -> bool {
 		vm.compiling -= 1
 		vm.temps_count = temps
 	}
-	p := Parser{vm = vm, source = source_text(code.source)[:code.to]}
+	p := Parser{vm = vm, source = source_text(code.source)[:code.to], is_known = true}
 	c := Compiler{vm = vm, p = &p, source = code.source}
 	p.compiler = &c
 	p.at, p.begun, p.withs, p.strict, p.state = int(lazy.at), true, int(lazy.withs), .Strict in code.traits, lazy.around & {.In_Function, .In_Method, .In_Field}
@@ -1972,6 +1972,10 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 		}
 		leave(u, n.kind, target)
 	case .Labelled:
+		if label_find(u, n.value) {
+			fail(u, "Label has already been declared: '", n.value)
+			return
+		}
 		n.b = u.labels
 		u.labels = n
 		statement(u, n.a)
@@ -1985,6 +1989,24 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 	}
 	if u.depth != 0 && !u.c.p.failed { // a mistake of ours, which must not get to the interpreter
 		fail(u, "Internal error: operands are left")
+	}
+}
+
+// https://262.ecma-international.org/11.0/#sec-labelled-statements-static-semantics-containsduplicatelabels
+@(private="file")
+label_find :: proc "contextless" (u: ^Unit, name: Value) -> bool {
+	labels := u.labels
+	for c := u.control;; c = c.before {
+		for label := labels; label != nil; label = label.b {
+			if label.value == name {
+				return true
+			}
+		}
+		if c == nil {
+			return false
+		}
+		u.c.vm.fuel -= 1
+		labels = c.labels
 	}
 }
 
@@ -2038,6 +2060,9 @@ for_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 			word(u, u.slot - first)
 		}
 		statement(u, n.a)
+		if is_lexical {
+			close_captured(u, scope) // The first round has its own too.
+		}
 	} else if n.a != nil {
 		discard(u, n.a)
 	}
@@ -2083,6 +2108,9 @@ for_each_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	is_lexical := n.a.kind == .Declare && n.a.token != .Var
 	target := n.a.a.a if n.a.kind == .Declare else n.a
 	kind := Local_Kind.Const if n.a.token == .Const else .Let
+	if n.a.kind == .Declare && n.a.a.b != nil { // for (var a = 1 in b), of old scripts
+		statement(u, n.a)
+	}
 	if is_lexical { // the names are there while the object is found, but without a value
 		first := u.slot
 		declare_names(u, scope, target, kind, false)

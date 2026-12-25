@@ -128,13 +128,14 @@ Parser :: struct {
 	strict:      bool,
 	no_in:       bool, // `in` ends the expression, as in the head of a for
 	functions:   int, // so many were read
-	cover:       bool, // there was a {a = 1}, which has to become a pattern
+	cover:       bool, // there was a {a = 1} or a second __proto__, which has to become a pattern
 	stops:       int, // how many `yield` and `await` were in this function up to here
 	awaits:      int, // how often `await` was a name in this function up to here
 	supers:      int, // how many calls of `super` were read
 	called_at:   int, // 1 + where a function would begin that is called at once
 	compiler:    ^Compiler,
 	withs:       int, // so many `with` are around what is read. Those of the host are there from the start
+	is_known:    bool, // it was read without a mistake before
 	goal:        Goal,
 	brace:       int, // where the body of the first function has to begin, or 0
 	state:       bit_set[Around_Flag; u8], // In_Function, In_Method and In_Field of what is read
@@ -387,7 +388,7 @@ parse_program :: proc "contextless" (p: ^Parser) -> ^Node {
 @(private="file")
 body_parse :: proc "contextless" (p: ^Parser, end: Token) -> ^Node {
 	statements: List
-	prologue := true
+	prologue, has_octal := true, false
 	for p.token != end && !p.failed {
 		if prologue {
 			if p.token == .String && is_use_strict(p) {
@@ -397,9 +398,13 @@ body_parse :: proc "contextless" (p: ^Parser, end: Token) -> ^Node {
 					}
 				}
 				p.strict = true
+				if has_octal {
+					octal_fail(p)
+				}
 			} else if p.token != .String {
 				prologue = false
 			}
+			has_octal |= p.escaped
 		}
 		list_add(&statements, statement_parse(p))
 	}
@@ -410,6 +415,12 @@ body_parse :: proc "contextless" (p: ^Parser, end: Token) -> ^Node {
 		lexer_fail(p, "'arguments' is not allowed in class field initializer or static initialization block")
 	}
 	return statements.first
+}
+
+// https://262.ecma-international.org/11.0/#sec-additional-syntax-string-literals
+@(private="file")
+octal_fail :: proc "contextless" (p: ^Parser) {
+	lexer_fail(p, "Octal literals and escape sequences are not allowed in strict mode")
 }
 
 @(private="file")
@@ -425,7 +436,7 @@ is_use_strict :: proc "contextless" (p: ^Parser) -> bool {
 @(private="file")
 is_name :: proc "contextless" (p: ^Parser) -> bool {
 	#partial switch p.token {
-	case .Name:        return true
+	case .Name:        return !p.strict || !is_strict_word(p.value)
 	case .Let:         return !p.strict
 	case .Yield:       return !p.strict && .Generator not_in p.function.traits
 	case .Await: // which only modules reserve
@@ -451,8 +462,8 @@ ahead_is :: proc "contextless" (p: ^Parser) -> Lexer {
 // its own, as statements are in each other and what is ahead takes a lot of the stack.
 @(private="file")
 let_is_name :: #force_no_inline proc "contextless" (p: ^Parser, is_body := false) -> bool {
-	if p.strict {
-		return false
+	if p.strict || p.escaped { // With an escape it is no keyword, and in strict code no name either.
+		return p.escaped
 	}
 	#partial switch ahead_is(p).token {
 	case .Open_Bracket: return false
@@ -462,6 +473,8 @@ let_is_name :: #force_no_inline proc "contextless" (p: ^Parser, is_body := false
 	return true
 }
 
+COVER_WHY :: "Invalid shorthand property initializer or duplicate __proto__ field"
+
 @(private="file")
 statement_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	if !nested(p) {
@@ -469,7 +482,7 @@ statement_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	}
 	node := statement_read(p)
 	if p.cover {
-		lexer_fail(p, "Invalid shorthand property initializer")
+		lexer_fail(p, COVER_WHY)
 	}
 	return node
 }
@@ -819,23 +832,35 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 			return function_parse(p, true, {.Async}, from)
 		}
 		if ahead.token == .Colon {
-			if !is_name(p) {
-				unexpected(p)
-			}
-			node := node_new(p, .Labelled)
-			node.value = p.value
-			next(p)
-			next(p)
-			node.a = statement_parse(p)
-			if node.a.kind == .Function && node.a.traits & {.Generator, .Async} != {} {
-				lexer_fail(p, "Generators and async functions can not have a label")
-			}
-			return node
+			return labelled_parse(p)
 		}
 	}
 	node := node_new(p, .Expression)
 	node.a = expression_parse(p)
 	semicolon(p)
+	return node
+}
+
+@(private="file")
+labelled_parse :: #force_no_inline proc "contextless" (p: ^Parser) -> ^Node {
+	if !is_name(p) {
+		unexpected(p)
+	}
+	node := node_new(p, .Labelled)
+	node.value = p.value
+	next(p)
+	next(p)
+	// https://262.ecma-international.org/11.0/#sec-labelled-statements-static-semantics-early-errors
+	if p.token == .Let && let_is_name(p, true) {
+		node.a = body_statement_parse(p)
+		return node
+	}
+	node.a = statement_parse(p)
+	if node.a.kind == .Function && (node.a.traits & {.Generator, .Async} != {} || p.strict) {
+		lexer_fail(p, "Only functions that are no generators or async can have a label, and not in strict mode")
+	} else if node.a.kind == .Class || node.a.kind == .Declare && node.a.token != .Var {
+		lexer_fail(p, "Declarations can not have a label")
+	}
 	return node
 }
 
@@ -897,6 +922,8 @@ declare_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		d.a = binding_parse(p)
 		if node.token == .Var {
 			vars_add(p, d.a)
+		} else if !p.strict && !p.failed && has_let(d.a) {
+			lexer_fail(p, "let is disallowed as a lexically bound name")
 		}
 		if take(p, .Assign) {
 			d.b = assign_parse(p)
@@ -908,6 +935,23 @@ declare_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	}
 	node.a = declarators.first
 	return node
+}
+
+// https://262.ecma-international.org/11.0/#sec-let-and-const-declarations-static-semantics-early-errors
+@(private="file")
+has_let :: proc "contextless" (target: ^Node) -> bool {
+	#partial switch target.kind {
+	case .Name: return is_string(target.value) && Token(as_string(target.value).extra) == .Let
+	case .Default, .Rest: return has_let(target.a)
+	case .Property: return has_let(target.b)
+	case .Object_Pattern, .Array_Pattern:
+		for item := target.a; item != nil; item = item.next {
+			if has_let(item) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Notes the names in a target as variables of the function
@@ -945,7 +989,8 @@ for_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	}
 	expect(p, .Open_Paren)
 	p.no_in = true
-	if p.token == .Var || p.token == .Let || p.token == .Const {
+	is_let := p.token == .Let
+	if p.token == .Var || is_let && !let_is_name(p) || p.token == .Const {
 		node.a = declare_parse(p)
 	} else if p.token != .Semicolon {
 		node.a = expression_parse(p)
@@ -953,14 +998,18 @@ for_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	p.no_in = false
 	if p.token == .In || name_is(p, .Of) {
 		node.kind = .For_In if p.token == .In else .For_Of
-		if node.a == nil || node.kind == .For_In && .Awaits in node.flags || node.kind == .For_Of && .Awaits not_in node.flags && node.a.kind == .Name && node.a.value == p.vm.names[.Async] && .Parens not_in node.a.flags {
-			// `for (async of` would be the start of an arrow function.
+		if node.a == nil || is_let && node.kind == .For_Of && node.a.kind != .Declare || node.kind == .For_In && .Awaits in node.flags || node.kind == .For_Of && .Awaits not_in node.flags && node.a.kind == .Name && node.a.value == p.vm.names[.Async] && .Parens not_in node.a.flags {
+			// `for (async of` would be the start of an arrow function, and `for (let of` that of a declaration.
 			// https://262.ecma-international.org/12.0/#sec-for-in-and-for-of-statements
 			unexpected(p)
 		} else if node.a.kind == .Declare {
-			if d := node.a.a; d == nil || d.next != nil || d.b != nil {
+			// https://262.ecma-international.org/11.0/#sec-initializers-in-forin-statement-heads
+			has_value := node.kind == .For_In && node.a.token == .Var && !p.strict && node.a.a != nil && node.a.a.a.kind == .Name
+			if d := node.a.a; d == nil || d.next != nil || d.b != nil && !has_value {
 				lexer_fail(p, "Invalid left-hand side in for-loop")
 			}
+		} else if node.a.kind == .Assign {
+			lexer_fail(p, "Invalid left-hand side in for-loop")
 		} else {
 			node.a = pattern_from(p, node.a, false)
 			p.cover = false
@@ -1162,6 +1211,8 @@ names_check :: proc "contextless" (p: ^Parser, target: ^Node, names: ^Name_Set) 
 name_check :: proc "contextless" (p: ^Parser, name: Value) {
 	if p.strict && (name == p.vm.names[.Eval] || name == p.vm.names[.Arguments]) {
 		lexer_fail(p, "Unexpected eval or arguments in strict mode")
+	} else if p.strict && is_strict_word(name) {
+		lexer_fail(p, "Unexpected strict mode reserved word")
 	}
 }
 
@@ -1173,6 +1224,12 @@ function_rest_parse :: proc "contextless" (p: ^Parser, node: ^Node, stays := fal
 	brace := p.brace
 	p.brace = 0
 	node.a = params_parse(p)
+	// https://262.ecma-international.org/11.0/#prod-MethodDefinition
+	if .Getter in node.flags && node.a != nil {
+		lexer_fail(p, "Getter must not have any formal parameters")
+	} else if .Setter in node.flags && (node.a == nil || node.a.next != nil || node.a.kind == .Rest) {
+		lexer_fail(p, "Setter must have exactly one formal parameter")
+	}
 	if brace != 0 && p.start != brace {
 		unexpected(p)
 	}
@@ -1243,9 +1300,10 @@ function_parse :: proc "contextless" (p: ^Parser, is_statement: bool, traits: bi
 }
 
 @(private="file")
-method_parse :: proc "contextless" (p: ^Parser, traits: bit_set[Code_Flag; u16], from: u32) -> ^Node {
+method_parse :: proc "contextless" (p: ^Parser, traits: bit_set[Code_Flag; u16], member: ^Node) -> ^Node {
 	node := node_new(p, .Function)
-	node.traits, node.from = traits if .Class in traits else traits + {.Method}, from
+	node.traits, node.from = traits if .Class in traits else traits + {.Method}, member.from
+	node.flags = member.flags & {.Getter, .Setter}
 	function_rest_parse(p, node)
 	return node
 }
@@ -1334,9 +1392,9 @@ class_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		is_method := p.token == .Open_Paren
 		is_constructor := member.a.kind == .String && member.flags & {.Computed, .Static, .Getter, .Setter} == {} && member.a.value == p.vm.names[.Constructor]
 		if is_method && is_constructor && traits == {} {
-			member.b = method_parse(p, {.Class, .Strict, .Derived} if node.a != nil else {.Class, .Strict}, member.from)
+			member.b = method_parse(p, {.Class, .Strict, .Derived} if node.a != nil else {.Class, .Strict}, member)
 		} else if is_method {
-			member.b = method_parse(p, traits, member.from)
+			member.b = method_parse(p, traits, member)
 		} else if member.flags & {.Getter, .Setter} != {} || traits != {} {
 			unexpected(p)
 		}
@@ -1494,7 +1552,7 @@ field_parse :: proc "contextless" (p: ^Parser, f: ^Class_Fields, member: ^Node) 
 		next(p)
 		node.b = assign_parse(p)
 		if p.cover {
-			lexer_fail(p, "Invalid shorthand property initializer")
+			lexer_fail(p, COVER_WHY)
 		}
 		function_end(p, outside)
 		arguments_check(p, function)
@@ -1617,9 +1675,11 @@ key_parse :: proc "contextless" (p: ^Parser, member: ^Node) -> ^Node {
 	node := node_new(p, .String)
 	node.value = p.value
 	#partial switch p.token {
-	case .String:
-	case .Number:
-		node.kind = .Number
+	case .String, .Number:
+		node.kind = .String if p.token == .String else .Number
+		if p.strict && p.escaped {
+			octal_fail(p)
+		}
 	case .Private_Name:
 		node.kind = .Private_Name
 	case .Open_Bracket:
@@ -1632,7 +1692,7 @@ key_parse :: proc "contextless" (p: ^Parser, member: ^Node) -> ^Node {
 		if p.token != .Close_Bracket {
 			unexpected(p)
 		}
-	case .Name, .In, .Instance_Of, .Break ..= .Let:
+	case .Name, .In, .Instance_Of, .Break ..= .Escaped:
 	case: unexpected(p)
 	}
 	next(p)
@@ -1799,7 +1859,7 @@ pattern_from :: proc "contextless" (p: ^Parser, node: ^Node, declares: bool) -> 
 			if item.kind == .Spread || item.kind == .Rest {
 				item.kind = .Rest
 				item.a = pattern_from(p, item.a, declares)
-				if item.next != nil {
+				if item.next != nil || .Trailing_Comma in item.flags {
 					lexer_fail(p, "Rest element must be last element")
 				}
 			} else if item.kind == .Items || item.flags & {.Getter, .Setter, .Method} != {} {
@@ -2164,10 +2224,13 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	case .Number:
 		node.kind = .Number
 		if p.strict && p.escaped {
-			lexer_fail(p, "Octal literals are not allowed in strict mode.")
+			octal_fail(p)
 		}
 	case .String:
 		node.kind = .String
+		if p.strict && p.escaped {
+			octal_fail(p)
+		}
 	case .This:  node.kind = .This
 	case .Null:  node.kind = .Null
 	case .True:  node.kind = .True
@@ -2183,6 +2246,9 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		node.b = node_new(p, .String)
 		if s := string_new(p.vm, p.flags); s != nil && !p.failed {
 			node.b.value = string_value(s)
+			if why := regexp_mistake(p.vm, as_string(node.value), s) if !p.is_known else ""; why != "" {
+				lexer_fail(p, why)
+			}
 		}
 	case .Function:
 		return function_parse(p, false, {}, node.from)
@@ -2215,49 +2281,60 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		return node
 	case .Open_Paren:
 		return group_parse(p)
-	case .Open_Bracket:
-		no_in := p.no_in
-		p.no_in = false
-		next(p)
-		node.kind = .Array
-		items: List
-		run := run_begin(p, nil, true)
-		for p.token != .Close_Bracket && !p.failed {
-			if p.token == .Comma {
-				run_add(p, &items, &run, node_new(p, .Hole))
-				next(p)
-				continue
-			}
-			run_add(p, &items, &run, spread_parse(p))
-			if p.token != .Close_Bracket {
-				expect(p, .Comma)
-			}
-		}
-		run_end(p, &items, &run, node)
-		node.a = items.first
-		p.no_in = no_in
-	case .Open_Brace:
-		no_in := p.no_in
-		p.no_in = false
-		next(p)
-		node.kind = .Object
-		items: List
-		run := run_begin(p, nil, true)
-		for p.token != .Close_Brace && !p.failed {
-			run_add(p, &items, &run, property_parse(p))
-			if p.token != .Close_Brace {
-				expect(p, .Comma)
-			}
-		}
-		run_end(p, &items, &run, node)
-		node.a = items.first
-		p.no_in = no_in
+	case .Open_Bracket, .Open_Brace: literal_parse(p, node)
 	case .Import:
 		lexer_fail(p, "Modules are not supported")
 	case: unexpected(p)
 	}
 	next(p)
 	return node
+}
+
+// Up to the last bracket. It is no part of `primary_parse`, which has functions in each other on the stack.
+@(private="file")
+literal_parse :: #force_no_inline proc "contextless" (p: ^Parser, node: ^Node) {
+	no_in := p.no_in
+	p.no_in = false
+	node.kind = .Array if p.token == .Open_Bracket else .Object
+	next(p)
+	items: List
+	run := run_begin(p, nil, true)
+	if node.kind == .Array {
+		for p.token != .Close_Bracket && !p.failed {
+			if p.token == .Comma {
+				run_add(p, &items, &run, node_new(p, .Hole))
+				next(p)
+				continue
+			}
+			item := spread_parse(p)
+			if item.kind == .Spread && p.token == .Comma {
+				item.flags += {.Trailing_Comma}
+			}
+			run_add(p, &items, &run, item) // It can be gone after that.
+			if p.token != .Close_Bracket {
+				expect(p, .Comma)
+			}
+		}
+	} else {
+		has_proto := false
+		for p.token != .Close_Brace && !p.failed {
+			item := property_parse(p)
+			if item.kind == .Property && item.flags == {} && item.a.value == p.vm.names[.Proto] {
+				p.cover |= has_proto // It is no mistake in a pattern.
+				has_proto = true
+			}
+			if item.kind == .Spread && p.token == .Comma {
+				item.flags += {.Trailing_Comma}
+			}
+			run_add(p, &items, &run, item)
+			if p.token != .Close_Brace {
+				expect(p, .Comma)
+			}
+		}
+	}
+	run_end(p, &items, &run, node)
+	node.a = items.first
+	p.no_in = no_in
 }
 
 /*
@@ -2422,7 +2499,7 @@ property_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		p.awaits = awaits // It was no name of a variable.
 	}
 	if member.flags & {.Getter, .Setter} != {} {
-		member.b = method_parse(p, {}, member.from)
+		member.b = method_parse(p, {}, member)
 		return member
 	}
 	if traits != {} && p.token != .Open_Paren {
@@ -2431,7 +2508,7 @@ property_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	#partial switch p.token {
 	case .Open_Paren:
 		member.flags += {.Method}
-		member.b = method_parse(p, traits, member.from)
+		member.b = method_parse(p, traits, member)
 	case .Colon:
 		next(p)
 		member.b = assign_parse(p)
