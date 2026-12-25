@@ -66,6 +66,7 @@ Message_Kind :: enum u32 {
 	Connect, // a new connection, by the number `id`
 	Disconnect, // that one is over. Close its handles
 	Leave, // to the window manager: a program with Power wants the machine to start again, or, with `id` 1, to be switched off, once all windows are closed
+	Unread, // to the window manager: `volume` is there and cannot be read
 	Ended, // the program with the number `id` that you started. `text` says why if it failed. The window manager also learns of others that failed, see init
 }
 

@@ -207,6 +207,7 @@ message_handle :: proc "contextless" (m: ^ipc.Message) {
 				window_remove(i)
 			}
 		}
+	case .Unread: volume_tell(m.volume)
 	case .Leave: leave_begin(.Halt if m.id == 1 else .Reboot)
 	case .Ended:
 		launcher_know()

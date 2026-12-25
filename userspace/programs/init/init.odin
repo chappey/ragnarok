@@ -430,6 +430,7 @@ program_ended :: proc "contextless" (number: int) {
 	p := &g_programs[number]
 	start, now := p.start, ipc.now_us()
 	lasted := now - p.began_us > 5_000_000 // our choice
+	broken := start.request.op == .Ready && start.request.error == .Broken // of a volume: it cannot be read
 	p.falls &&= !lasted
 	m := ipc.Message{kind = .Ended, id = p.run, stage = p.stage, name = p.name, failed = start.failed || (!start.done && !b32(p.stopped))}
 	m.code = start.code if start.code != 0 || !m.failed else CODE_FAILED
@@ -472,7 +473,7 @@ program_ended :: proc "contextless" (number: int) {
 	kind, volume := p.kind, p.volume
 	program_forget(number)
 	if v := &g_volumes[volume]; kind == .Volume && v.state == .Starting && v.program == number {
-		volume_refused(volume)
+		volume_refused(volume, broken)
 	}
 }
 

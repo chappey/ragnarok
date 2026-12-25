@@ -22,6 +22,9 @@ Volume :: struct {
 	program:   int,
 	files:     ipc.Files, // our own connection
 	asked_us:  u64, // since when it is Starting
+	broken:    int, // how often it could not be read, one time after another
+	again_us:  u64, // when it is looked at again after that
+	told:      bool, // the user knows
 	load:      Load, // what comes from it now
 }
 
@@ -29,6 +32,8 @@ g_volumes: [ipc.BLOCK_CHANNELS]Volume // each on the channel with its number
 g_again_us: u64 // when partitions whose disk did not answer are looked at again
 
 READY_US :: u64(20_000_000) // our choice: how long the start of everything else waits for the other volumes
+BROKEN_MOST :: 3 // our choice: how often a volume that cannot be read is looked at
+BROKEN_US :: u64(5_000_000) // our choice: how long after the time before
 CALL_US  :: u64(120_000_000) // our choice: for one response. A disk may take 30 s for a command. Drivers 8.4
 
 // Finds partitions that came or went since the last time.
@@ -63,6 +68,15 @@ volumes_follow :: proc "contextless" () {
 		if v.state == .Unread && v.is_fat && g_boot >= 0 {
 			v.is_fat = false // tried once
 			volume_start(i)
+		} else if v.state == .Unread && !v.is_fat && v.broken > 0 && !v.told {
+			if v.broken < BROKEN_MOST {
+				if now >= v.again_us {
+					v.is_fat = true // from the start, as nobody knows what it is
+					volume_start(i)
+				}
+			} else if g_wm >= 0 { // it is told once the window manager has room for it
+				v.told = message_push_spare(g_wm, &{kind = .Unread, volume = v.number})
+			}
 		}
 	}
 }
@@ -148,9 +162,18 @@ volumes_start :: proc "contextless" () -> bool {
 	return false
 }
 
-// Its service has ended before it was Ready, or could not start.
-volume_refused :: proc "contextless" (number: int) {
-	g_volumes[number].state = .Unread
+// Its service has ended before it was Ready, or could not start. With `broken` the disk or what is on it is to blame, and
+// not that it is another format. It is looked at a few times, as that may pass, and then the user is told: else a volume
+// that is failing would look like none. Services 2.4
+volume_refused :: proc "contextless" (number: int, broken := false) {
+	v := &g_volumes[number]
+	v.state = .Unread
+	if broken {
+		v.broken, v.again_us = v.broken + 1, ipc.now_us() + BROKEN_US
+		if v.broken == BROKEN_MOST {
+			serial_write("A volume cannot be read, and is left out")
+		}
+	}
 	if !g_began && g_boot < 0 {
 		volume_pass(number)
 	}
