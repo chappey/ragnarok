@@ -5,13 +5,14 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 
-UNICODE :: "userspace/lib/js/unicode.bin"
+UNICODE :: "userspace/lib/unicode/unicode.bin"
+FORMS   :: "userspace/lib/unicode/forms.bin"
 
 /*
-Makes what lib:js knows of the characters of Unicode from files of the Unicode Character Database. They lie side by side in
+Makes what lib:unicode knows of the characters of Unicode from files of the Unicode Character Database. They lie side by side in
 one folder, though the site has some of them in folders of their own: https://www.unicode.org/Public/17.0.0/ucd/, extracted/
-and emoji/ in it, and https://www.unicode.org/Public/17.0.0/emoji/ for the two with sequences. userspace/lib/js/unicode.odin
-reads what comes out and says what is in it.
+and emoji/ in it, and https://www.unicode.org/Public/17.0.0/emoji/ for the two with sequences. unicode.odin and forms.odin in
+userspace/lib/unicode read what comes out and say what is in it.
 
 A set of characters is a list of the places where it begins or ends, in order. The one of a property is given by what is
 different from another set, which is the general categories that are most like it or an earlier property, whichever takes
@@ -87,27 +88,33 @@ unicode_make :: proc(folder: string) {
 	pairs_put(fold, &out[.Fold])
 	pairs_put(lower, &out[.Lower])
 	pairs_put(upper, &out[.Upper])
-	text_sections_put(&u, &out)
+	forms: [Form][dynamic]u8
+	text_sections_put(&u, &out, &forms)
+	fmt.printfln("From %s:", u.version)
+	sections_write(UNICODE, out)
+	sections_write(FORMS, forms)
+}
 
-	whole: [dynamic]u8
-	at := (len(Section) + 1) * 4
+@(private="file")
+sections_write :: proc(path: string, out: [$E][dynamic]u8) {	whole: [dynamic]u8
+	at := (len(E) + 1) * 4
 	for section in out {
 		number_put(&whole, at, 4)
 		at += len(section)
 	}
 	number_put(&whole, at, 4)
-	fmt.printf("Wrote %s from %s:", UNICODE, u.version)
+	fmt.printf("Wrote %s:", path)
 	for section, name in out {
 		append(&whole, ..section[:])
 		fmt.printf(" %v %d,", name, len(section))
 	}
 	append(&whole, 0, 0, 0, 0) // eight bytes are read where there are only four
-	write_file(UNICODE, whole[:])
+	write_file(path, whole[:])
 	fmt.printfln(" in all %d bytes", len(whole))
 }
 
 @(private)
-Section :: enum { // as in unicode.odin of lib:js
+Section :: enum { // as in unicode.odin of lib:unicode
 	Categories,
 	Items,
 	Fold,
@@ -116,6 +123,11 @@ Section :: enum { // as in unicode.odin of lib:js
 	// See unicode_text.odin
 	Upper_Longer,
 	Lower_Longer,
+	Longer_Units,
+}
+
+@(private)
+Form :: enum { // as in forms.odin there
 	Classes,
 	Singles,
 	Pairs,
@@ -504,7 +516,7 @@ EMOJI := [?]string {
 	"RGI_Emoji_ZWJ_Sequence",
 }
 
-// Characters that take one byte, as in unicode.odin of lib:js. The first two are one of the five colours of skin, and one that
+// Characters that take one byte, as in unicode.odin of lib:unicode. The first two are one of the five colours of skin, and one that
 // is not that of the first.
 @(private="file")
 OFTEN := [?]int{0, 0, 0x200D, 0xFE0F, 0x20E3, 0x1F468, 0x1F469, 0x1F9D1, 0x2640, 0x2642, 0x2764, 0x1F91D, 0x1F48B, 0x1F466, 0x1F467, 0x27A1}

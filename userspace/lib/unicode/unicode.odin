@@ -1,53 +1,41 @@
 #+vet !unused-procedures
-package js
-
 /*
-What Unicode says of characters: their upper and lower case, the properties that regular expressions ask for, and what the
-forms of a text need, which is in normal.odin. All is in unicode.bin, which `odin run meta -- unicode <folder>` makes
-from files of the Unicode Character Database, version 17.0.0:
+What Unicode says of characters. Here are their upper and lower case, and the properties that regular expressions ask for: all
+that is in unicode.bin. forms.odin has what the forms of a text need, with forms.bin, so whoever only wants one of the two
+carries only that. `odin run meta -- unicode <folder>` makes both from files of the Unicode Character Database, version 17.0.0:
 https://www.unicode.org/Public/17.0.0/ucd/. NOTICE.txt has their licence.
 
-It begins with where each section begins, as numbers of 32 bits, and where the last one ends. The lowest byte is always first.
+Each begins with where each section begins, as numbers of 32 bits, and where the last one ends. The lowest byte is always first.
 */
-@(private, rodata)
+package lib_unicode // core has a package with the name of the folder
+
+@(private="file", rodata)
 DATA := #load("unicode.bin")
 
-@(private)
+@(private="file")
 Section :: enum {
 	Categories, // runs: see `categories_put`
 	Items, // names and what they stand for: see `property_find`
 	Fold, // pairs: see `case_map`
 	Lower,
 	Upper,
-	// See normal.odin
-	Upper_Longer,
+	Upper_Longer, // see `longer_find`
 	Lower_Longer,
-	Classes,
-	Singles,
-	Pairs,
-	Seconds,
-	Order,
-	Longer,
-	Units,
+	Longer_Units,
 }
 
-@(private)
+@(private="file")
 number_at :: #force_inline proc "contextless" (at, bytes: int) -> (number: int) {
-	for i in 0 ..< bytes {
-		number |= int(DATA[at + i]) << uint(i * 8)
-	}
-	return
+	return number_in(DATA, at, bytes)
 }
 
-@(private)
-section_at :: proc "contextless" (section: Section) -> (from, to: int) {
-	return number_at(int(section) * 4, 4), number_at(int(section) * 4 + 4, 4)
+@(private="file")
+section_at :: #force_inline proc "contextless" (section: Section) -> (from, to: int) {
+	return section_in(DATA, int(section))
 }
-
 // -- Upper and lower case --
 
 // Only those that become one other character are here. https://www.unicode.org/reports/tr44/#Casemapping
-@(private)
 lower_of :: proc "contextless" (c: rune) -> rune {
 	if c < 0x80 {
 		return c + 32 if c >= 'A' && c <= 'Z' else c
@@ -55,7 +43,6 @@ lower_of :: proc "contextless" (c: rune) -> rune {
 	return case_map(.Lower, c)
 }
 
-@(private)
 upper_of :: proc "contextless" (c: rune) -> rune {
 	if c < 0x80 {
 		return c - 32 if c >= 'a' && c <= 'z' else c
@@ -64,7 +51,6 @@ upper_of :: proc "contextless" (c: rune) -> rune {
 }
 
 // One of all those that differ in nothing but their case. https://www.unicode.org/reports/tr44/#CaseFolding.txt
-@(private)
 fold_of :: proc "contextless" (c: rune) -> rune {
 	if c < 0x80 {
 		return c + 32 if c >= 'A' && c <= 'Z' else c
@@ -85,7 +71,7 @@ RUN_SIZE :: 6 // bytes: 21 bits of the first, one for the stride, 8 for how far 
 
 @(private="file")
 case_run :: #force_inline proc "contextless" (at: int) -> (r: Case_Run) {
-	bits := (^u64le)(raw_data(DATA[at:at + 8]))^ if ODIN_ARCH == .amd64 else u64le(number_at(at, 8))
+	bits := record_in(DATA, at)
 	r.first = rune(bits & 0x1FFFFF)
 	r.stride = rune(bits >> 21 & 1) + 1
 	r.last = r.first + rune(bits >> 22 & 0xFF)
@@ -112,10 +98,23 @@ case_map :: proc "contextless" (section: Section, c: rune) -> rune {
 	return c + r.delta if c <= r.last && (c - r.first) % r.stride == 0 else c
 }
 
+CASE_MOST :: 3
+
+// A character that becomes several in another case: these, or none.
+// https://www.unicode.org/reports/tr44/#SpecialCasing.txt
+case_longer :: proc "contextless" (c: rune, upper: bool) -> (chars: [CASE_MOST]rune, count: int) {
+	units, _ := section_at(.Longer_Units)
+	at, left := longer_find(DATA, int(Section.Upper_Longer if upper else Section.Lower_Longer), units, c)
+	for left > 0 && count < CASE_MOST {
+		chars[count] = longer_next(DATA, &at, &left)
+		count += 1
+	}
+	return
+}
+
 /*
 Goes through all characters that become others: by folding them, or into upper case. `at` is 0 at first.
 */
-@(private)
 Case_Walk :: struct {
 	unicode: bool, // by folding
 	at:      int,
@@ -123,7 +122,6 @@ Case_Walk :: struct {
 	next:    rune,
 }
 
-@(private)
 case_next :: proc "contextless" (w: ^Case_Walk) -> (c, other: rune, ok: bool) {
 	from, to := section_at(.Fold if w.unicode else .Upper)
 	if w.next > w.run.last || w.at == 0 {
@@ -142,7 +140,6 @@ case_next :: proc "contextless" (w: ^Case_Walk) -> (c, other: rune, ok: bool) {
 // -- Properties --
 
 // Where an item is in the section, or 0
-@(private)
 Property :: distinct int
 
 @(private="file")
@@ -209,7 +206,6 @@ The property of that name, or the one that has that value. Names have to be as U
 https://262.ecma-international.org/16.0/#sec-runtime-semantics-unicodematchproperty-p
 https://262.ecma-international.org/16.0/#sec-runtime-semantics-unicodematchpropertyvalue-p-v
 */
-@(private)
 property_find :: proc "contextless" (name, value: string, has_value: bool, of_strings := false) -> (p: Property, ok: bool) {
 	wanted: bit_set[Item_Kind]
 	extended := false
@@ -257,7 +253,6 @@ name_among :: proc "contextless" (names, name: string) -> bool {
 Gives each place where the set of a property begins or ends, but in no order, and some more than once: what is in the set is
 behind an odd number of them.
 */
-@(private)
 property_ends :: proc "contextless" (p: Property, data: rawptr, end_put: proc "contextless" (data: rawptr, end: u32)) {
 	at := int(p)
 	item, _ := item_read(at)
@@ -332,7 +327,6 @@ categories_put :: proc "contextless" (mask: u32, data: rawptr, end_put: proc "co
 }
 
 // Whether a single character has it. This goes through the whole set, and is for what is asked seldom.
-@(private)
 has_property :: proc "contextless" (c: rune, p: Property) -> bool {
 	Asked :: struct {
 		c:  u32,
@@ -353,7 +347,6 @@ has_property :: proc "contextless" (c: rune, p: Property) -> bool {
 @(private="file", rodata)
 OFTEN := [16]rune{0, 0, 0x200D, 0xFE0F, 0x20E3, 0x1F468, 0x1F469, 0x1F9D1, 0x2640, 0x2642, 0x2764, 0x1F91D, 0x1F48B, 0x1F466, 0x1F467, 0x27A1}
 
-@(private)
 CHARS_MOST :: 32 // of one string: more than any has
 
 /*
@@ -362,7 +355,6 @@ first byte says what it is: 0, one of its characters, with a set; from 1 on, one
 character of a set with the one behind it whose number in OFTEN is that less 0x40. A set has how many bytes it takes in front
 of it. An item without any is all those before it.
 */
-@(private)
 property_strings :: proc "contextless" (p: Property, data: rawptr, string_put: proc "contextless" (data: rawptr, chars: []rune) -> bool) -> bool {
 	item, _ := item_read(int(p))
 	if item.at < item.end {

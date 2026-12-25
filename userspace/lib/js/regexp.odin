@@ -2,6 +2,7 @@
 package js
 
 import "lib:dsa"
+import "lib:unicode"
 
 /*
 Regular expressions: https://262.ecma-international.org/11.0/#sec-regexp-regular-expression-objects
@@ -483,7 +484,7 @@ char_read :: proc "contextless" (m: ^Maker) -> rune {
 @(private="file")
 char_make :: proc "contextless" (m: ^Maker, c: rune) {
 	if .Ignore_Case in m.flags {
-		if folded := canonical(c, .Unicode in m.flags); c >= 0x80 || folded != c || lower_of(c) != c || upper_of(c) != c {
+		if folded := canonical(c, .Unicode in m.flags); c >= 0x80 || folded != c || unicode.lower_of(c) != c || unicode.upper_of(c) != c {
 			emit(m, .Char_Fold, int(folded))
 			return
 		}
@@ -494,11 +495,11 @@ char_make :: proc "contextless" (m: ^Maker, c: rune) {
 // With /u it is case folding, and otherwise upper case, but no character becomes one of ASCII by that.
 // https://262.ecma-international.org/11.0/#sec-runtime-semantics-canonicalize-ch
 @(private="file")
-canonical :: proc "contextless" (c: rune, unicode: bool) -> rune {
-	if unicode {
-		return fold_of(c)
+canonical :: proc "contextless" (c: rune, by_unicode: bool) -> rune {
+	if by_unicode {
+		return unicode.fold_of(c)
 	}
-	upper := upper_of(c)
+	upper := unicode.upper_of(c)
 	return c if c >= 0x80 && upper < 0x80 else upper
 }
 
@@ -658,8 +659,8 @@ is_name_char :: proc "contextless" (vm: ^VM, c: rune, is_first: bool) -> bool {
 		return false
 	}
 	vm.fuel -= 500
-	p := property_find("ID_Start" if is_first else "ID_Continue", "", false) or_return
-	return has_property(c, p)
+	p := unicode.property_find("ID_Start" if is_first else "ID_Continue", "", false) or_return
+	return unicode.has_property(c, p)
 }
 
 @(private="file")
@@ -958,12 +959,12 @@ property_add :: proc "contextless" (m: ^Maker, is_not: bool) -> (strings: ^Objec
 		case: has = false
 		}
 	}
-	p: Property
+	p: unicode.Property
 	if has && accept(m, '}') {
 		name, value := string(texts[0][:lengths[0]]), string(texts[1][:lengths[1]])
-		p, has = property_find(name, value, which == 1)
+		p, has = unicode.property_find(name, value, which == 1)
 		if !has && .Unicode_Sets in m.flags && which == 0 && !is_not {
-			p, has = property_find(name, "", false, true)
+			p, has = unicode.property_find(name, "", false, true)
 			if has {
 				return strings_add(m, p)
 			}
@@ -976,7 +977,7 @@ property_add :: proc "contextless" (m: ^Maker, is_not: bool) -> (strings: ^Objec
 		return
 	}
 	start := m.count
-	property_ends(p, m, proc "contextless" (data: rawptr, end: u32) {
+	unicode.property_ends(p, m, proc "contextless" (data: rawptr, end: u32) {
 		put((^Maker)(data), end)
 	})
 	if m.why != "" {
@@ -1089,7 +1090,7 @@ https://262.ecma-international.org/16.0/#sec-runtime-semantics-canonicalize-ch
 */
 @(private="file")
 set_fold :: proc "contextless" (m: ^Maker, start: int) {
-	unicode := .Unicode in m.flags
+	by_unicode := .Unicode in m.flags
 	set_sort(m, start)
 	if m.count == start || m.why != "" {
 		return
@@ -1104,7 +1105,7 @@ set_fold :: proc "contextless" (m: ^Maker, start: int) {
 				range_add(m, from - 32, to - 32)
 			}
 			for pair in ([2][2]rune{{'k', 0x212A}, {'s', 0x17F}}) {
-				if unicode && (low <= pair[0] && pair[0] <= high || low <= pair[0] - 32 && pair[0] - 32 <= high) {
+				if by_unicode && (low <= pair[0] && pair[0] <= high || low <= pair[0] - 32 && pair[0] - 32 <= high) {
 					range_add(m, pair[1], pair[1])
 				}
 			}
@@ -1115,10 +1116,10 @@ set_fold :: proc "contextless" (m: ^Maker, start: int) {
 	// First what they become, and then all that become one of those.
 	for backwards in ([2]bool{false, true}) {
 		count := (m.count - start) / 2
-		w := Case_Walk{unicode = unicode}
+		w := unicode.Case_Walk{unicode = by_unicode}
 		for m.why == "" {
-			c, other := case_next(&w) or_break
-			if !unicode && other < 0x80 {
+			c, other := unicode.case_next(&w) or_break
+			if !by_unicode && other < 0x80 {
 				continue
 			}
 			m.vm.fuel -= 1
@@ -1408,7 +1409,7 @@ strings_new :: proc "contextless" (m: ^Maker) -> ^Object {
 }
 
 @(private="file")
-strings_add :: proc "contextless" (m: ^Maker, p: Property) -> ^Object {
+strings_add :: proc "contextless" (m: ^Maker, p: unicode.Property) -> ^Object {
 	Into :: struct {
 		m:       ^Maker,
 		strings: ^Object,
@@ -1417,7 +1418,7 @@ strings_add :: proc "contextless" (m: ^Maker, p: Property) -> ^Object {
 	if into.strings == nil {
 		return nil
 	}
-	property_strings(p, &into, proc "contextless" (data: rawptr, chars: []rune) -> bool {
+	unicode.property_strings(p, &into, proc "contextless" (data: rawptr, chars: []rune) -> bool {
 		into := (^Into)(data)
 		vm := into.m.vm
 		vm.fuel -= 4

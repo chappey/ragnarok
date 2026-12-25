@@ -4,11 +4,11 @@ import "core:slice"
 import "core:strings"
 
 /*
-What unicode.bin has for changing whole texts: characters that become several in another case, and what the forms of
-https://www.unicode.org/reports/tr15/ need. A record begins with 21 bits for its character, and all are in the order of these.
+What is there for changing whole texts: in unicode.bin characters that become several in another case, and in forms.bin what the
+forms of https://www.unicode.org/reports/tr15/ need. A record begins with 21 bits for its character, and all are in the order of these.
 */
 @(private)
-text_sections_put :: proc(u: ^Unicode, out: ^[Section][dynamic]u8) {
+text_sections_put :: proc(u: ^Unicode, out: ^[Section][dynamic]u8, forms: ^[Form][dynamic]u8) {
 	longer: [dynamic]Longer
 	for line in lines_read(u, "SpecialCasing.txt") {
 		if len(line) > 5 { // only in some places
@@ -16,10 +16,13 @@ text_sections_put :: proc(u: ^Unicode, out: ^[Section][dynamic]u8) {
 		}
 		for text, i in ([2]string{line[3], line[1]}) {
 			if strings.contains(text, " ") {
-				append(&longer, Longer{.Upper_Longer if i == 0 else .Lower_Longer, code_read(line[0]), codes_read(text)})
+				append(&longer, Longer{&out[.Upper_Longer if i == 0 else .Lower_Longer], code_read(line[0]), codes_read(text)})
 			}
 		}
 	}
+
+	longer_put(longer[:], &out[.Longer_Units])
+	clear(&longer)
 
 	pairs: [dynamic]Pair
 	single: Run
@@ -27,7 +30,7 @@ text_sections_put :: proc(u: ^Unicode, out: ^[Section][dynamic]u8) {
 	for line in lines_read(u, "UnicodeData.txt") {
 		c := code_read(line[0])
 		if n := int_read(line[3]); n > 0 {
-			run_add(&class, c, n, 0, 8, &out[.Classes])
+			run_add(&class, c, n, 0, 8, &forms[.Classes])
 		}
 		text := line[5]
 		if text == "" {
@@ -39,21 +42,20 @@ text_sections_put :: proc(u: ^Unicode, out: ^[Section][dynamic]u8) {
 		}
 		to := codes_read(text)
 		switch {
-		case len(to) == 1:  run_add(&single, c, to[0], int(is_compatible), 32, &out[.Singles])
-		case is_compatible: append(&longer, Longer{.Longer, c, to})
+		case len(to) == 1:  run_add(&single, c, to[0], int(is_compatible), 32, &forms[.Singles])
+		case is_compatible: append(&longer, Longer{&forms[.Longer], c, to})
 		case:               append(&pairs, Pair{c = c, first = to[0], second = to[1]})
 		}
 	}
-	run_put(class, &out[.Classes])
-	run_put(single, &out[.Singles])
-	pairs_of_two_put(u, pairs[:], out)
-	slice.sort_by(longer[:], proc(a, b: Longer) -> bool { return a.c < b.c })
-	longer_put(longer[:], out)
+	run_put(class, &forms[.Classes])
+	run_put(single, &forms[.Singles])
+	pairs_of_two_put(u, pairs[:], forms)
+	longer_put(longer[:], &forms[.Units])
 }
 
 @(private="file")
 Longer :: struct {
-	section: Section,
+	section: ^[dynamic]u8,
 	c:       int,
 	to:      []int,
 }
@@ -119,7 +121,7 @@ sign, 7 for the number of the second one in Seconds, and one for whether they ar
 the pairs that are, by their second and then by their first character.
 */
 @(private="file")
-pairs_of_two_put :: proc(u: ^Unicode, pairs: []Pair, out: ^[Section][dynamic]u8) {
+pairs_of_two_put :: proc(u: ^Unicode, pairs: []Pair, out: ^[Form][dynamic]u8) {
 	only_split: map[int]bool
 	for line in lines_read(u, "DerivedNormalizationProps.txt") {
 		if line[1] == "Full_Composition_Exclusion" {
@@ -163,10 +165,11 @@ pairs_of_two_put :: proc(u: ^Unicode, pairs: []Pair, out: ^[Section][dynamic]u8)
 	}
 }
 
-// Characters that become several, in 5 bytes: above the character are 14 bits for where these begin in Units, which is UTF-16,
+// Characters that become several, in 5 bytes: above the character are 14 bits for where these begin in the units, which are UTF-16,
 // and 5 for how many units they have but one.
 @(private="file")
-longer_put :: proc(all: []Longer, out: ^[Section][dynamic]u8) {
+longer_put :: proc(all: []Longer, pool_out: ^[dynamic]u8) {
+	slice.sort_by(all, proc(a, b: Longer) -> bool { return a.c < b.c })
 	texts := make([][]u16, len(all))
 	by_length := make([]int, len(all))
 	for l, i in all {
@@ -204,9 +207,9 @@ longer_put :: proc(all: []Longer, out: ^[Section][dynamic]u8) {
 		if places[i] >= 1 << 14 || len(texts[i]) > 32 {
 			fail("no room for what %X becomes", l.c)
 		}
-		number_put(&out[l.section], l.c | places[i] << 21 | (len(texts[i]) - 1) << 35, 5)
+		number_put(l.section, l.c | places[i] << 21 | (len(texts[i]) - 1) << 35, 5)
 	}
 	for unit in pool {
-		number_put(&out[.Units], int(unit), 2)
+		number_put(pool_out, int(unit), 2)
 	}
 }

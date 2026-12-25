@@ -2,6 +2,7 @@
 package js
 
 import "lib:math"
+import "lib:unicode"
 
 // String and RegExp
 // https://262.ecma-international.org/11.0/#sec-string-objects
@@ -468,7 +469,7 @@ case_change :: proc "contextless" (vm: ^VM, this: Value, upper: bool) -> (result
 	first := 0 // that changes
 	for first < length {
 		c := rune(unit_at(s, first))
-		if c >= 0x80 || (upper_of(c) if upper else lower_of(c)) != c {
+		if c >= 0x80 || (unicode.upper_of(c) if upper else unicode.lower_of(c)) != c {
 			break
 		}
 		first += 1
@@ -481,7 +482,7 @@ case_change :: proc "contextless" (vm: ^VM, this: Value, upper: bool) -> (result
 		(made != nil) or_return
 		for i in 0 ..< length {
 			c := rune(narrow(s)[i])
-			narrow(made)[i] = u8(upper_of(c) if upper else lower_of(c))
+			narrow(made)[i] = u8(unicode.upper_of(c) if upper else unicode.lower_of(c))
 		}
 		return string_value(made), true
 	}
@@ -518,7 +519,7 @@ string_locale_compare :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 	b = as_string(text_normalize(vm, b, true, false) or_return)
 	burn(vm, int(min(a.length, b.length)) >> 4) or_return
 	for i in 0 ..< int(min(a.length, b.length)) {
-		x, y := lower_of(rune(unit_at(a, i))), lower_of(rune(unit_at(b, i)))
+		x, y := unicode.lower_of(rune(unit_at(a, i))), unicode.lower_of(rune(unit_at(b, i)))
 		if x != y {
 			return int_value(-1 if x < y else 1), true
 		}

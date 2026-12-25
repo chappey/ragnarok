@@ -2,6 +2,7 @@
 package js
 
 import "lib:fmt"
+import "lib:unicode"
 
 /*
 URL and URLSearchParams: https://url.spec.whatwg.org/
@@ -182,7 +183,7 @@ split :: proc "contextless" (text: string, base: ^Address, lower: []u8) -> (p: P
 	}
 	if size > 0 {
 		for i in 0 ..< size {
-			lower[i] = u8(lower_of(rune(rest[i])))
+			lower[i] = u8(unicode.lower_of(rune(rest[i])))
 		}
 		p.scheme = string(lower[:size])
 		rest = rest[size + 1:]
@@ -371,7 +372,7 @@ host_put :: proc "contextless" (b: ^Builder, host: string, special: bool) -> boo
 				return false
 			}
 			colons += int(c == ':')
-			put_unit(b, u16(lower_of(rune(c))))
+			put_unit(b, u16(unicode.lower_of(rune(c))))
 		}
 		put_unit(b, ']')
 		return colons >= 2 && colons <= 8
@@ -392,7 +393,7 @@ host_put :: proc "contextless" (b: ^Builder, host: string, special: bool) -> boo
 		if c >= 0x80 {
 			encoded_put(b, string([]u8{c}), "")
 		} else {
-			put_unit(b, u16(lower_of(rune(c)) if special else rune(c)))
+			put_unit(b, u16(unicode.lower_of(rune(c)) if special else rune(c)))
 		}
 	}
 	if b.failed {
