@@ -106,6 +106,8 @@ js_comments_and_spaces :: proc(t: ^testing.T) {
 	is(t, "/* a\n* / */ 1 // 2\n+ /**/ 1", "2")
 	is(t, "var x\u00A0=\uFEFF1\u2028x", "1")
 	throws(t, "/* a", "SyntaxError")
+	is(t, "<!-- a\nvar x = 3 <!-- b\n --> c\n/*\n*/ --> d\nx --> 0", "true")
+	is(t, "--> a\n1", "1")
 }
 
 @(test)

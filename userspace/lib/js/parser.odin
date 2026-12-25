@@ -216,9 +216,7 @@ nested :: proc "contextless" (p: ^Parser) -> bool {
 parse_program :: proc "contextless" (p: ^Parser) -> ^Node {
 	p.line, p.line_at = 1, 1
 	if len(p.source) > 1 && p.source[:2] == "#!" {
-		for p.at < len(p.source) && p.source[p.at] != '\n' && p.source[p.at] != '\r' && !is_separator(p) {
-			p.at += 1
-		}
+		line_skip(p)
 	}
 	program := node_new(p, .Function)
 	program.traits = {.Program}

@@ -59,6 +59,7 @@ Lexer :: struct {
 	line_at: u32, // at `at`
 	token:   Token,
 	newline: bool, // there was one in front of the token
+	begun:   bool, // this is not the first token
 	escaped: bool, // the name was written with an escape, or the string with an old octal one
 	last:    bool, // the part of a template is its last
 	value:   Value, // of a Name the atom, of a Private_Name too, with the #, of a String or Template the text, of a Number the number
@@ -85,8 +86,8 @@ peek :: #force_inline proc "contextless" (l: ^Lexer, ahead := 0) -> u8 {
 	return l.source[l.at + ahead] if l.at + ahead < len(l.source) else 0
 }
 
-// White space, comments and ends of lines. In front of a script and behind the start of a line, <!-- and
-// --> are comments as well, but nobody writes them any more.
+// White space, comments and ends of lines. Old pages hide their scripts from browsers without any: <!-- begins a comment,
+// and so does --> if nothing but space and comments is in front of it on its line.
 // https://262.ecma-international.org/11.0/#sec-white-space
 // https://262.ecma-international.org/11.0/#sec-line-terminators
 // https://262.ecma-international.org/11.0/#sec-comments
@@ -102,11 +103,19 @@ space_skip :: proc "contextless" (l: ^Lexer) {
 			l.newline = true
 			l.line_at += 1
 			l.at += 1
+		case '<':
+			if !text_ahead(l, "<!--") {
+				return
+			}
+			line_skip(l)
+		case '-':
+			if !l.newline && l.begun || !text_ahead(l, "-->") {
+				return
+			}
+			line_skip(l)
 		case '/':
 			if peek(l, 1) == '/' {
-				for l.at < len(l.source) && l.source[l.at] != '\n' && l.source[l.at] != '\r' && !is_separator(l) {
-					l.at += 1
-				}
+				line_skip(l)
 			} else if peek(l, 1) == '*' {
 				l.at += 2
 				for {
@@ -138,6 +147,19 @@ space_skip :: proc "contextless" (l: ^Lexer) {
 		case:
 			return
 		}
+	}
+}
+
+@(private="file")
+text_ahead :: proc "contextless" (l: ^Lexer, text: string) -> bool {
+	return len(l.source) - l.at >= len(text) && l.source[l.at:][:len(text)] == text
+}
+
+// To the end of the line, which is not part of a comment
+@(private)
+line_skip :: proc "contextless" (l: ^Lexer) {
+	for l.at < len(l.source) && l.source[l.at] != '\n' && l.source[l.at] != '\r' && !is_separator(l) {
+		l.at += 1
 	}
 }
 
@@ -179,6 +201,7 @@ next :: proc "contextless" (l: ^Lexer) {
 	}
 	l.newline, l.escaped = false, false
 	space_skip(l)
+	l.begun = true
 	l.start, l.line = l.at, l.line_at
 	if l.failed || l.at >= len(l.source) {
 		l.token = .End
