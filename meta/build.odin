@@ -124,6 +124,7 @@ Job :: struct {
 	after:    int, // so many jobs from the front have to be done first
 	stage:    enum {Waits, Runs, Done, Failed},
 	was_there: bool, // up to date, so nothing was done
+	was_shared: bool, // and that was in another worktree
 	at:       int, // of the commands
 	inputs:   Digest,
 	weight:   f64, // seconds that depend on it, as far as we know
@@ -240,29 +241,35 @@ targets_run :: proc(s: ^Sources, jobs: []Job, o: Build_Options, began: time.Tick
 	// A file that changed after we looked at it is in there or not, and nobody knows. So that one gets no stamp.
 	now: Sources
 	built: [dynamic]string
-	targets := 0
+	targets, shared := 0, 0
 	for &j in jobs {
 		if len(j.outputs) == 0 {
 			continue
 		}
 		targets += 1
+		shared += int(j.was_shared)
 		if j.stage != .Done || j.was_there {
 			continue
 		}
 		append(&built, j.name)
 		if job_digest(&now, j, tools) == j.inputs {
 			stamp_write(stamp_path(j.name), j.inputs, j.outputs)
+			shared_give(j)
 		} else {
 			fmt.printfln("%s changed while it was built, so it will be built again", j.name)
 		}
 	}
 	times_write(jobs, o.profile)
+	if len(built) > 0 {
+		shared_trim()
+	}
 	if !good {
 		jobs_fail(jobs)
 	}
 	FEW :: 6 // our choice
 	which := fmt.tprintf(" (%s)", strings.join(built[:], ", ")) if len(built) > 0 && len(built) <= FEW else ""
-	fmt.printfln("Up to date: %d %s, rebuilt %d%s in %.1f s", targets - len(built), "target" if targets - len(built) == 1 else "targets", len(built), which, time.duration_seconds(time.tick_since(began)))
+	others := fmt.tprintf(" (%d from other worktrees)", shared) if shared > 0 else ""
+	fmt.printfln("Up to date: %d %s%s, rebuilt %d%s in %.1f s", targets - len(built), "target" if targets - len(built) == 1 else "targets", others, len(built), which, time.duration_seconds(time.tick_since(began)))
 }
 
 job_digest :: proc(s: ^Sources, j: Job, tools: string) -> Digest {
@@ -305,6 +312,12 @@ jobs_run :: proc(s: ^Sources, jobs: []Job, o: Build_Options, tools := "") -> boo
 				next.inputs = job_digest(s, next^, tools)
 				if !o.rebuild && stamp_fits(stamp_path(next.name), next.inputs, next.outputs) {
 					next.stage, next.was_there = .Done, true
+					total -= 1
+					continue
+				}
+				if !o.rebuild && shared_take(next^) {
+					stamp_write(stamp_path(next.name), next.inputs, next.outputs)
+					next.stage, next.was_there, next.was_shared = .Done, true, true
 					total -= 1
 					continue
 				}

@@ -37,7 +37,7 @@ ready :: proc(args: []string) {
 		append(&also, Job{name = "all tests", commands = one_command(test_command())})
 	}
 	system_build(o, false, also[:])
-	write_file(passed_path("tests"), transmute([]u8)tests) // else it would have ended
+	passed_write("tests", tests) // else it would have ended
 	step(&steps, &since, "check, test and build")
 
 	machines := Options{ephemeral = true}
@@ -48,12 +48,12 @@ ready :: proc(args: []string) {
 	// A folder that is not there is no reason to stop, as nobody has to have the suites.
 	if digest, is_due := conform_is_due("web", "meta/conform_web", WPT_RESULTS, WPT_SUITE); is_due {
 		conform_web(nil)
-		write_file(passed_path("conform-web"), transmute([]u8)digest)
+		passed_write("conform-web", digest)
 		step(&steps, &since, "conform web")
 	}
 	if digest, is_due := conform_is_due("js", "meta/conform_js", JS_RESULTS, JS_SUITE); is_due {
 		conform_js(nil)
-		write_file(passed_path("conform-js"), transmute([]u8)digest)
+		passed_write("conform-js", digest)
 		step(&steps, &since, "conform js")
 	}
 	fmt.printfln("Ready for a commit after %.1f s: %s", time.duration_seconds(time.tick_since(began)), strings.join(steps[:], ", "))
@@ -85,15 +85,6 @@ conform_is_due :: proc(name, folder, results, suite: string) -> (digest: string,
 		return
 	}
 	return digest, true
-}
-
-passed_path :: proc(name: string) -> string {
-	return fmt.tprintf("build/%s.passed", name)
-}
-
-passed_before :: proc(name, digest: string) -> bool {
-	there, err := os.read_entire_file(passed_path(name), context.allocator)
-	return err == nil && string(there) == digest
 }
 
 // Of a package with all that it leads to, of other files, and of the compiler.
