@@ -24,11 +24,18 @@ stream_open :: proc "contextless" (c: ^Client, host: string) -> string {
 	if problem != "" {
 		return problem
 	}
+	if problem = stream_keep(c, connection, secure); problem != "" {
+		tls_close()
+		tcp_close(connection)
+	}
+	return problem
+}
+
+// Makes what the job has opened the one of its client, for the main loop to look after.
+stream_keep :: proc "contextless" (c: ^Client, connection: ^Connection, secure: bool) -> string {
 	if secure {
 		c.tls = (^Tls)(pages_new(size_of(Tls)))
 		if c.tls == nil {
-			tls_close()
-			tcp_close(connection)
 			return "Not enough memory"
 		}
 		tls_move(c.tls)
@@ -141,14 +148,23 @@ stream_has_news :: proc "contextless" (c: ^Client) -> bool {
 
 @(private="file")
 stream_fail :: proc "contextless" (c: ^Client) {
-	why := "There is no connection"
-	if c.stream != nil {
-		why = c.tls.problem if c.tls != nil && c.tls.problem != "" else c.stream.problem
-	}
+	why := stream_problem(c) if c.stream != nil else "There is no connection"
 	respond(c, .Failed, copy(c.channel.data[:], why if why != "" else "The connection is over"))
 }
 
+stream_problem :: proc "contextless" (c: ^Client) -> string {
+	return c.tls.problem if c.tls != nil && c.tls.problem != "" else c.stream.problem
+}
+
+// Ends whatever the client has open.
 stream_close :: proc "contextless" (c: ^Client) {
+	if c.socket != nil {
+		socket_drop(c)
+	}
+	stream_end(c)
+}
+
+stream_end :: proc "contextless" (c: ^Client) {
 	if c.tls != nil {
 		if c.stream.state == .Open && OUT_BYTES - c.stream.out_count >= REPLY_BYTES {
 			ours := g_tls
@@ -157,7 +173,7 @@ stream_close :: proc "contextless" (c: ^Client) {
 			g_tls = ours
 		}
 		intrinsics.mem_zero_volatile(c.tls, size_of(Tls))
-		sys.region_unmap(c.tls, (size_of(Tls) + sys.PAGE_BYTES - 1) / sys.PAGE_BYTES)
+		pages_drop(c.tls, size_of(Tls))
 		c.tls = nil
 	}
 	if c.stream != nil {
@@ -166,23 +182,35 @@ stream_close :: proc "contextless" (c: ^Client) {
 	}
 }
 
-// Wakes whoever waits for data or room.
-streams_tell :: proc "contextless" () {
+// Looks after the WebSockets, and wakes whoever waits for data or room.
+streams_tell :: proc "contextless" () -> (due: u64) {
 	for &c in g_clients {
+		if c.channel == nil {
+			continue
+		}
+		news: bool
+		if s := c.socket; s != nil {
+			due = sooner(due, socket_step(&c))
+			news = c.starved && socket_has_news(s) || c.stuffed && s.over
+		}
 		if c.port != 0 && c.starved && listener_next(&c) != nil {
 			c.starved = false
-			intrinsics.atomic_add(&c.channel.news, 1)
-			sys.event_raise(c.peer)
+			client_notify(&c)
 			continue
 		}
-		s := c.stream
-		if s == nil {
-			continue
+		if s := c.stream; s != nil {
+			news ||= c.socket == nil && c.starved && stream_has_news(&c) || c.stuffed && (s.state != .Open || s.out_count < OUT_BYTES / 2)
 		}
-		if c.starved && stream_has_news(&c) || c.stuffed && (s.state != .Open || s.out_count < OUT_BYTES / 2) {
+		if news {
 			c.starved, c.stuffed = false, false
-			intrinsics.atomic_add(&c.channel.news, 1)
-			sys.event_raise(c.peer)
+			client_notify(&c)
 		}
 	}
+	return
+}
+
+@(private="file")
+client_notify :: proc "contextless" (c: ^Client) {
+	intrinsics.atomic_add(&c.channel.news, 1)
+	sys.event_raise(c.peer)
 }

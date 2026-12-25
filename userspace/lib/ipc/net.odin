@@ -27,11 +27,23 @@ Net_Op :: enum u32 {
 	// For those that may: the network can reach them. Neither of these waits
 	Tcp_Listen, // at `port` of this machine, for hosts on the same link, or with `routed` for any
 	Tcp_Accept, // the response is an End, with the address in `data`, if there was a connection, which is the one of this channel now; or an empty Body, and `news` rises when there is one
+	// One WebSocket, for whoever may ask for pages. It lasts until its end is received, another Ws_Open, or the client goes
+	// away. The last three never wait. Services 4.28
+	Ws_Open, // at the ws: or wss: URL in `text`, with fields for the header in `data` as for Http, and maybe `public_only`. The response is an End with the `status` and the fields of the server, and only 101 means that it is open
+	Ws_Send, // `data`, which is of the `kind` and maybe the end of its message. The response is an End, with how much was `taken`: the rest is still to be sent. Or an empty Body if there is no room at all, and `news` rises when there is
+	Ws_Recv, // the response is a Body with a part of a message of the `kind`, up to all of `data`, and `is_last` if it ends there; with the kind None if there is nothing now; or an End, with the code in `status` and the reason in `data`: 1006 if the connection broke
+	Ws_Close, // with the code in `status`, or 0, and the reason in `data`. What the server still sends comes with Ws_Recv, and then an End
 	// For those that may say which wireless network this machine is in. None of these waits
 	Wifi, // the response is an End, with a Wifi in `data`
 	Wifi_Scan, // look for networks
 	Wifi_Join, // the one in `text`, with a 0 and its passphrase behind it. Without one, the passphrase that is known
 	Wifi_Leave, // and stay out, until the machine starts again
+}
+
+Ws_Kind :: enum u32 {
+	None,
+	Text, // UTF-8, which net has checked. A character can be cut between two parts, but not at the end of the message
+	Binary,
 }
 
 WIFI_NETWORKS_MOST :: 32 // our choice: those with another name than the others
@@ -133,9 +145,11 @@ Net_Channel :: struct #align (4096) {
 	status:     u32,
 	near:       b32, // with a Head: it came from home, so what it asks for can be at home, too
 	taken:      u32,
-	news:       u32, // rises when a Tcp_Recv that found nothing would find something, or there is room after a Tcp_Send that had too little
+	news:       u32, // rises when a Tcp_Recv or Ws_Recv that found nothing would find something, or there is room after a Tcp_Send or Ws_Send that had too little
 	port:       u32, // from the client
 	secure:     b32, // from the client, for Tcp_Open: the certificate has to be for that host, and all goes through TLS 1.3
+	kind:       Ws_Kind, // both ways, for Ws_Send and Ws_Recv
+	is_last:    b32,
 	routed:     b32, // from the client, for Tcp_Listen: hosts beyond our link can connect, too. Only for those that may. Security 3.31
 	text:       [NET_TEXT_BYTES_MOST]u8,
 	data:       [NET_DATA_BYTES]u8,
@@ -203,6 +217,32 @@ http_ask :: proc "contextless" (n: ^Net, method: Http_Method, url, fields: strin
 	c.data_count = c.head_count + u32(taken)
 	c.body_bytes = max(body_bytes, u64(len(body)))
 	return taken, net_ask(n, .Http, url)
+}
+
+// Opens a WebSocket.
+ws_open :: proc "contextless" (n: ^Net, url, fields: string, public_only: bool) -> bool {
+	c := n.channel
+	if len(fields) > NET_HEAD_BYTES_MOST {
+		return false
+	}
+	c.public_only = b32(public_only)
+	c.head_count = u32(copy(c.data[:], fields))
+	c.data_count = c.head_count
+	return net_ask(n, .Ws_Open, url)
+}
+
+// Sends as much of a message as fits.
+ws_send :: proc "contextless" (n: ^Net, kind: Ws_Kind, data: []u8, is_last: bool) {
+	c := n.channel
+	c.data_count = u32(copy(c.data[:], data))
+	c.kind, c.is_last = kind, b32(is_last && int(c.data_count) == len(data))
+	net_ask(n, .Ws_Send)
+}
+
+ws_close :: proc "contextless" (n: ^Net, code: u32 = 0, reason := "") {
+	c := n.channel
+	c.status, c.data_count = code, u32(copy(c.data[:], reason))
+	net_ask(n, .Ws_Close)
 }
 
 // The next value of a field in a Head, from `at` on.

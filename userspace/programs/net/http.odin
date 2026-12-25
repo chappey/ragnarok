@@ -8,6 +8,7 @@ import "lib:inflate"
 import "lib:ipc"
 import "lib:sys"
 import "lib:url"
+import "lib:websocket"
 
 /*
 HTTP/1.1 for a client: RFC 9112 (June 2022) for how it is written, and RFC 9110 for what it means. A connection is used
@@ -54,6 +55,7 @@ Response :: struct {
 	header_left: int,
 	bytes:       [16 * 1024]u8,
 	line:        [LINE_BYTES_MOST]u8,
+	key:         [websocket.KEY_BYTES]u8, // for Ws_Open
 	out:         [24 * 1024]u8, // the header of the request
 	head:        [HEADER_BYTES_MOST]u8, // the fields as they came
 	head_count:  int,
@@ -65,13 +67,16 @@ request_take :: proc "contextless" (j: ^Job, c: ^ipc.Net_Channel) {
 	r := &j.request
 	r.method, r.sent_more = .Get, false
 	r.field_count, r.part_count, r.body_bytes = 0, 0, 0
-	if j.op != .Http {
+	if j.op != .Http && j.op != .Ws_Open {
 		return
 	}
-	r.method = intrinsics.volatile_load(&c.method)
 	fields := min(int(intrinsics.volatile_load(&c.head_count)), len(r.fields))
 	all := min(int(intrinsics.volatile_load(&c.data_count)), len(c.data))
 	r.field_count = copy(r.fields[:], c.data[:min(fields, all)])
+	if j.op == .Ws_Open {
+		return
+	}
+	r.method = intrinsics.volatile_load(&c.method)
 	r.part_count = copy(r.part[:], c.data[r.field_count:all])
 	r.body_bytes = intrinsics.volatile_load(&c.body_bytes)
 }
@@ -172,7 +177,7 @@ fields_check :: proc "contextless" (fields: string) -> bool {
 				return false
 			}
 		}
-		for ours in ([?]string{"Host", "Connection", "Content-Length", "Transfer-Encoding", "TE", "Trailer", "Upgrade", "Expect", "Accept-Encoding", "Keep-Alive", "Proxy-Connection"}) {
+		for ours in ([?]string{"Host", "Connection", "Content-Length", "Transfer-Encoding", "TE", "Trailer", "Upgrade", "Expect", "Accept-Encoding", "Keep-Alive", "Proxy-Connection", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Extensions", "Sec-WebSocket-Accept"}) {
 			if fmt.equal_fold(line[:colon], ours) {
 				return false
 			}
@@ -320,6 +325,12 @@ fields_put :: proc "contextless" (r: ^Response, count: ^int) {
 	at = 0
 	if _, wished := ipc.http_field(fields, "Accept", &at); !wished {
 		out_put(r, count, "Accept: */*\r\n")
+	}
+	if g_job.op == .Ws_Open { // https://www.rfc-editor.org/rfc/rfc6455.html#section-4.1
+		out_put(r, count, "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ")
+		out_put(r, count, string(r.key[:]))
+		out_put(r, count, "\r\n")
+		return
 	}
 	number: [40]u8
 	// The first three expect a body, even an empty one. https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6
@@ -475,7 +486,7 @@ response_read :: proc "contextless" (r: ^Response, address: string, notes: bool)
 }
 
 head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) {
-	for head.status < 200 { // 1xx only announce another. https://www.rfc-editor.org/rfc/rfc9110.html#section-15.2
+	for head.status < 200 && head.status != 101 { // the others only announce one. https://www.rfc-editor.org/rfc/rfc9110.html#section-15.2
 		head, r.head_count = {length = -1}, 0
 		line, ok := line_read(r)
 		if !ok {
@@ -489,7 +500,7 @@ head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) 
 		r.stays &&= line[7] != '0'
 		digits: int
 		head.status, digits = number_parse(line[9:12], 10)
-		if digits != 3 || head.status < 100 || head.status == 101 { // which we never ask for
+		if digits != 3 || head.status < 100 || head.status == 101 && g_job.op != .Ws_Open {
 			return head, BROKEN
 		}
 		reason := &g_job.problem

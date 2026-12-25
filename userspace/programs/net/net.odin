@@ -29,8 +29,9 @@ Client :: struct {
 	job:     ^Job, // that serves its request, or nil
 	stream:  ^Connection, // from Tcp_Open, or nil
 	tls:     ^Tls, // of the stream if it is secure, or nil
-	starved: bool, // its last Tcp_Recv found nothing
-	stuffed: bool, // its last Tcp_Send had not enough room
+	socket:  ^Socket, // from Ws_Open, over that stream as long as there is one, or nil
+	starved: bool, // its last Tcp_Recv or Ws_Recv found nothing
+	stuffed: bool, // its last Tcp_Send or Ws_Send had not enough room
 }
 
 g_card: ^ipc.Net_Card
@@ -69,7 +70,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if g_up {
 			due = sooner(sooner(due, dhcp_tick()), router_tick())
 		}
-		streams_tell()
+		due = sooner(due, streams_tell())
 		frames_flush()
 		if !g_again && intrinsics.atomic_load_explicit(&g_card.received.count, .Acquire) == g_received_read {
 			ipc.wake_wait(due)
@@ -89,6 +90,9 @@ request_begin :: proc "contextless" (c: ^Client) {
 	if !c.raw && (op == .Tcp_Open || !c.listens && op >= .Tcp_Send && op <= .Tcp_Close) {
 		op = NOTHING
 	}
+	if c.socket != nil && op >= .Tcp_Send && op <= .Tcp_Close { // what goes over it is ours to write
+		op = NOTHING
+	}
 	if !c.listens && (op == .Tcp_Listen || op == .Tcp_Accept) {
 		op = NOTHING
 	}
@@ -105,6 +109,9 @@ request_begin :: proc "contextless" (c: ^Client) {
 		problem := listener_open(c)
 		respond(c, .Failed if problem != "" else .End, copy(channel.data[:], problem))
 	case .Tcp_Accept: listener_accept(c)
+	case .Ws_Send:  socket_send(c)
+	case .Ws_Recv:  socket_receive(c)
+	case .Ws_Close: socket_close(c)
 	case .Wifi, .Wifi_Scan, .Wifi_Join, .Wifi_Leave: wifi_request(c, op)
 	case:
 		if !job_start(c, op) && !jobs_busy() {
@@ -132,10 +139,13 @@ request_serve :: proc "contextless" () {
 			return
 		}
 	case .Tcp_Open: problem = stream_open(j.client, text)
+	case .Ws_Open:  problem = socket_open(j.client, text)
 	case:           problem = "Unknown request"
 	}
 	if !j.dropped {
-		j.data_count = 0 // a part of a page that did not become whole
+		if problem != "" || j.op != .Ws_Open {
+			j.data_count = 0 // a part of a page that did not become whole
+		}
 		put(problem)
 		respond(j.client, .Failed if problem != "" else .End, j.data_count)
 	}

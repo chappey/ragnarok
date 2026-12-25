@@ -9,6 +9,7 @@ import "../userspace/programs/net"
 import "lib:crypto/cipher"
 import "lib:h2"
 import "lib:url"
+import "lib:websocket"
 
 /*
 The network service without a card, a kernel, or anything that waits: the test takes the place of its main loop and of the
@@ -79,6 +80,14 @@ net_server_takes :: proc(w: ^Net_World, most: int, into: ^[dynamic]u8) {
 	for _ in 0 ..< count {
 		append(into, w.bytes.out_bytes[(w.c.out_first + w.taken - w.c.una) % net.OUT_BYTES])
 		w.taken += 1
+	}
+}
+
+// What segment_send says about the window, as nothing gets out here without a route.
+@(private="file")
+net_window_tell :: proc(w: ^Net_World) {
+	if w.c.ack_due {
+		w.c.in_edge, w.c.ack_due = w.c.in_next + net.IN_BYTES - w.c.in_count, false
 	}
 }
 
@@ -589,4 +598,249 @@ net_forgets_name_servers :: proc(t: ^testing.T) {
 	testing.expect(t, look(w, 74) == {})
 	says(one, max(u32be)) // for ever
 	testing.expect(t, look(w, 1_000_000) == one)
+}
+
+// -- WebSockets --
+
+// One over the connection of the world, without TLS
+@(private="file")
+net_socket_begin :: proc(w: ^Net_World) -> ^net.Client {
+	c := &net.g_clients[0]
+	c^ = {stream = w.c, socket = new(net.Socket, context.temp_allocator)}
+	return c
+}
+
+@(private="file")
+Client_Frame :: struct {
+	op:    websocket.Op,
+	final: bool,
+	data:  []u8,
+}
+
+// The frames in what a client has sent. All have to be whole and masked, each in its own way.
+// https://www.rfc-editor.org/rfc/rfc6455.html#section-5.3
+@(private="file")
+net_frames_read :: proc(t: ^testing.T, sent: []u8, masks: ^map[u32]bool) -> []Client_Frame {
+	frames := make([dynamic]Client_Frame, context.temp_allocator)
+	for rest := sent; len(rest) > 0; {
+		testing.expect(t, rest[1] & 0x80 != 0)
+		length, at := int(rest[1] & 0x7F), 2
+		if length == 126 {
+			length, at = int(rest[2]) << 8 | int(rest[3]), 4
+		}
+		mask := rest[at:][:4]
+		masks[(^u32)(raw_data(mask))^] = true
+		data := slice.clone(rest[at + 4:][:length], context.temp_allocator)
+		for &b, i in data {
+			b ~= mask[i % 4]
+		}
+		append(&frames, Client_Frame{websocket.Op(rest[0] & 0x0F), rest[0] & 0x80 != 0, data})
+		rest = rest[at + 4 + length:]
+	}
+	return frames[:]
+}
+
+/*
+A client that takes nothing keeps the server from sending more. Then it gets all of it in order, while the pings between
+the parts are answered without it, and what it sends itself is cut where the connection has no more room.
+https://www.rfc-editor.org/rfc/rfc6455.html#section-5.4
+*/
+@(test)
+net_socket_carries_messages :: proc(t: ^testing.T) {
+	w := net_begin()
+	defer net_end(w)
+	c := net_socket_begin(w)
+	defer c^ = {}
+	dice: Dice
+
+	message := roll_bytes(&dice, 600_000)
+	frames := make([dynamic]u8, context.temp_allocator)
+	pings := 0
+	for at := 0; at < len(message); {
+		n := min(1000 + roll(&dice, 40_000), len(message) - at)
+		append(&frames, (2 if at == 0 else 0) | (0x80 if at + n == len(message) else 0))
+		testing.expect(t, n >= 126) // or the length would have to be written in another way
+		append(&frames, 126, u8(n >> 8), u8(n))
+		append(&frames, ..message[at:][:n])
+		at += n
+		append(&frames, 0x89, 1, u8(pings))
+		pings += 1
+	}
+	// It takes nothing: the window closes, and nothing more is kept than that and what is next.
+	sent := 0
+	for _ in 0 ..< 2000 {
+		room := int(w.c.in_edge - w.seq)
+		n := min(1400, room, len(frames) - sent)
+		if n > 0 {
+			net_server_says(w, 65535, frames[sent:][:n])
+			sent += n
+		}
+		net.socket_step(c)
+		net_window_tell(w)
+	}
+	testing.expect(t, sent < net.IN_BYTES + size_of(c.socket.bytes) + 1 && sent > net.IN_BYTES / 2)
+	testing.expect(t, net.socket_has_news(c.socket))
+
+	got, out := make([dynamic]u8, context.temp_allocator), make([dynamic]u8, context.temp_allocator)
+	into := make([]u8, 65536, context.temp_allocator)
+	ended := false
+	for _ in 0 ..< 5000 {
+		count, is_last := net.socket_take(c, into[:1 + roll(&dice, len(into))])
+		append(&got, ..into[:count])
+		ended ||= is_last
+		net_window_tell(w)
+		n := min(1400, int(w.c.in_edge - w.seq), len(frames) - sent)
+		net_server_takes(w, 65535, &out)
+		net_server_says(w, 65535, frames[sent:][:max(n, 0)])
+		sent += max(n, 0)
+		net.socket_step(c)
+		if ended && sent == len(frames) {
+			break
+		}
+	}
+	net_server_takes(w, 65535, &out)
+	testing.expect(t, ended && slice.equal(got[:], message))
+	masks := make(map[u32]bool, context.temp_allocator)
+	pongs := net_frames_read(t, out[:], &masks)
+	testing.expect(t, len(pongs) > 0 && len(pongs) <= pings)
+	last := -1
+	for p in pongs {
+		testing.expect(t, p.op == .Pong && p.final && len(p.data) == 1 && int(p.data[0]) > last)
+		last = int(p.data[0])
+	}
+	testing.expect_value(t, last, pings - 1)
+
+	// The other way
+	clear(&out)
+	body := roll_bytes(&dice, 100_000)
+	written, waited := 0, 0
+	for _ in 0 ..< 5000 {
+		if written < len(body) {
+			n := min(65536, len(body) - written)
+			taken, _ := net.socket_put(c, .Binary, body[written:][:n], written + n == len(body))
+			written += taken
+			waited += 1 if taken < n else 0
+			// A Pong and a Close still fit, each with a header of 6 bytes. https://www.rfc-editor.org/rfc/rfc6455.html#section-5.5
+			testing.expect(t, w.c.out_count + net.STREAM_ROOM + 2 * (125 + 6) <= net.OUT_BYTES)
+		}
+		net_server_takes(w, 1 + roll(&dice, 9000), &out)
+		net_server_says(w, 65535)
+	}
+	taken, was_sent := net.socket_put(c, .Text, nil, true) // an empty message is one, too
+	testing.expect(t, taken == 0 && was_sent)
+	net_server_takes(w, 65535, &out)
+	clear(&masks)
+	parts := net_frames_read(t, out[:], &masks)
+	clear(&got)
+	for p, i in parts[:len(parts) - 1] {
+		testing.expect(t, p.op == (.Binary if i == 0 else .More) && p.final == (i == len(parts) - 2))
+		append(&got, ..p.data)
+	}
+	testing.expect(t, waited > 0 && slice.equal(got[:], body) && len(masks) == len(parts))
+	empty := parts[len(parts) - 1]
+	testing.expect(t, empty.op == .Text && empty.final && len(empty.data) == 0)
+}
+
+// How one ends, and what each side hears of it. https://www.rfc-editor.org/rfc/rfc6455.html#section-7.1
+@(test)
+net_socket_closes :: proc(t: ^testing.T) {
+	Case :: struct {
+		we_begin:    bool,
+		server:      string, // what it sends then
+		heard:       string, // the message before the end
+		code, sent:  websocket.Code, // that our program hears, and that the server does
+		reason:      string,
+	}
+	for k in ([]Case{
+		{false, "88 05 03 E8 62 79 65", "", .Normal, .Normal, "bye"},
+		{false, "88 00", "", .No_Code, .None, ""},
+		{false, "81 02 68 69 88 02 03 E9", "hi", .Leaving, .Leaving, ""},
+		{true, "81 02 68 69 88 02 03 E8", "hi", .Normal, .Normal, ""},
+		{true, "", "", .Lost, .Normal, "The server did not answer the Close frame"},
+		{false, "83 00", "", .Lost, .Protocol, "The server sent a frame of a kind that there is not"},
+		{false, "81 01 FF", "", .Lost, .Not_Text, "The server sent text that is not UTF-8"},
+	}) {
+		w := net_begin()
+		defer net_end(w)
+		c := net_socket_begin(w)
+		defer c^ = {}
+		s := c.socket
+		if k.we_begin {
+			net.socket_leave(c, .Normal, nil)
+			testing.expect_value(t, net.socket_step(c) > 1_000_000, true) // it knows when to give up
+		}
+		net_server_says(w, 65535, unhex(k.server))
+		if k.server != "" { // what comes behind the end counts for nothing
+			for _ in 0 ..< 20 {
+				net_server_says(w, 65535, make([]u8, 1400, context.temp_allocator))
+			}
+		}
+		into: [64]u8
+		count, is_last := net.socket_take(c, into[:])
+		testing.expect(t, string(into[:count]) == k.heard && is_last == (k.heard != ""))
+		net.socket_step(c)
+		testing.expect_value(t, s.over, k.server != "")
+		net_time_set(w, 1_000_000 + net.CLOSE_US)
+		net.socket_step(c)
+		testing.expect(t, s.over && s.code == k.code && string(s.reason[:s.reason_count]) == k.reason)
+		testing.expect(t, c.stream == nil && w.c.finished) // with FIN, and not cut off
+
+		out := make([dynamic]u8, context.temp_allocator)
+		net_server_takes(w, int(w.c.out_count), &out)
+		masks := make(map[u32]bool, context.temp_allocator)
+		frames := net_frames_read(t, out[:], &masks)
+		if testing.expect(t, len(frames) == 1 && frames[0].op == .Close && frames[0].final) {
+			data := frames[0].data
+			testing.expect_value(t, websocket.Code(u16(data[0]) << 8 | u16(data[1])) if len(data) >= 2 else .None, k.sent)
+		}
+	}
+	// A server that goes without a word
+	w := net_begin()
+	defer net_end(w)
+	c := net_socket_begin(w)
+	defer c^ = {}
+	w.c.peer_finished = true
+	net.socket_step(c)
+	testing.expect(t, c.socket.over && c.socket.code == .Lost)
+}
+
+// https://www.rfc-editor.org/rfc/rfc6455.html#section-4.1, with the key of 1.3
+@(test)
+net_socket_checks_the_response :: proc(t: ^testing.T) {
+	KEY   :: "dGhlIHNhbXBsZSBub25jZQ=="
+	UP    :: "Upgrade: websocket\nConnection: Upgrade\n"
+	RIGHT :: "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\n"
+	ASKED :: "Origin: https://example.com\r\nSec-WebSocket-Protocol: chat, superchat\r\n"
+	Case :: struct {
+		answer, asked: string,
+		good:          bool,
+	}
+	for k in ([]Case{
+		{UP + RIGHT, "", true},
+		{UP + RIGHT, ASKED, true},
+		{"upgrade:  WebSocket \nconnection: keep-alive, UPGRADE\n" + RIGHT, "", true},
+		{UP + RIGHT + "Sec-WebSocket-Protocol: superchat\n", ASKED, true},
+		{RIGHT, "", false},
+		{"Upgrade: websocket\n" + RIGHT, "", false},
+		{"Connection: Upgrade\n" + RIGHT, "", false},
+		{"Upgrade: h2c\nConnection: Upgrade\n" + RIGHT, "", false},
+		{UP, "", false},
+		{UP + "Sec-WebSocket-Accept: S3pPLMBiTxaQ9kYGzzhZRbK+xOo=\n", "", false},
+		{UP + "Sec-WebSocket-Accept: " + KEY + "\n", "", false},
+		{UP + RIGHT + RIGHT, "", false},
+		{UP + RIGHT + "Sec-WebSocket-Extensions: permessage-deflate\n", "", false},
+		{UP + RIGHT + "Sec-WebSocket-Protocol: chat\n", "", false},
+		{UP + RIGHT + "Sec-WebSocket-Protocol: other\n", ASKED, false},
+		{UP + RIGHT + "Sec-WebSocket-Protocol: Chat\n", ASKED, false},
+		{UP + RIGHT + "Sec-WebSocket-Protocol: chat, superchat\n", ASKED, false},
+		{UP + RIGHT + "Sec-WebSocket-Protocol: chat\nSec-WebSocket-Protocol: superchat\n", ASKED, false},
+	}) {
+		problem := net.response_check(k.answer, k.asked, KEY)
+		testing.expectf(t, (problem == "") == k.good, "%q: %s", k.answer, problem)
+	}
+	for name in ([]string{"Sec-WebSocket-Key", "sec-websocket-version", "Sec-WebSocket-Extensions", "Upgrade", "Connection", "Host"}) {
+		testing.expect(t, !net.fields_check(strings.concatenate({name, ": x\r\n"}, context.temp_allocator)))
+	}
+	testing.expect(t, net.fields_check(ASKED + "Cookie: a=b\r\n"))
+	testing.expect(t, !net.fields_check("Origin: a\r\n\r\nGET / HTTP/1.1\r\n"))
 }
