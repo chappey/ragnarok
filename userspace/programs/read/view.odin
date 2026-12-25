@@ -41,6 +41,7 @@ view_draw :: proc "contextless" () {
 		wrong_set("The fonts of the system are missing")
 		document().form = .None
 	}
+	paper.panel_begin(c)
 	area := draw.inset(c.surface.clip, theme.PADDING)
 	if is_picking() {
 		chosen := picker_draw(c, area)

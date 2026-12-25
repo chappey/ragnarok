@@ -17,7 +17,9 @@ text is, see pdf.Prose_Source.
 
 	case keys.CONTROL | 'p': paper.ask(source_make(), "Title", "welcome.md")
 	if paper.is_asking() { paper.key(key) }           // while the list is there, all keys are for it
-	paper.panel_draw(c, area)                         // and it stands above all else
+	paper.panel_begin(c)                              // in front of all that is drawn
+	paper.panel_draw(c, area)                         // and behind it, as the list stands above all else
+	if paper.step(source_make()) { draw again }       // behind that
 	case .Chosen: if paper.takes_chosen() { paper.chosen_save(source_make(), "Title") } else { ... }
 
 What came of it is in g_note, for the program to show. Services 55.26
@@ -81,17 +83,41 @@ ask :: proc "contextless" (source: pdf.Prose_Source, file: string) {
 		return
 	}
 	defer paper_drop(p)
-	for paper, i in g_papers {
-		pdf.paper_begin(p, proc "contextless" (_: rawptr, _: []u8) -> bool {return true}, nil, "", "")
-		g_pages[i] = pdf.prose_pages(&g_prose, p, source, paper.size, fonts_add(p))
-	}
-	if g_pages[0] == 0 {
+	picked := g_list.picked if g_list.count > 0 else 1 if prefers_letter() else 0
+	g_pages = -1
+	g_pages[picked] = pages_count(p, source, g_papers[picked].size)
+	if g_pages[picked] == 0 {
 		trouble_say("There is nothing to make pages of")
 		return
 	}
 	g_file = name_make(file)
 	g_is_open = true
-	g_list = {count = len(g_papers), picked = g_list.picked if g_list.count > 0 else 1 if prefers_letter() else 0}
+	g_list = {count = len(g_papers), picked = picked}
+}
+
+// Counts the pages of one more paper while the list is there, as that can take seconds for a very long text. True if there
+// is something new to draw.
+step :: proc "contextless" (source: pdf.Prose_Source) -> bool {
+	for &pages, i in g_pages {
+		if !g_is_open || pages >= 0 {
+			continue
+		}
+		p := paper_take()
+		if p == nil {
+			g_is_open = false
+			return true
+		}
+		pages = pages_count(p, source, g_papers[i].size)
+		paper_drop(p)
+		return true
+	}
+	return false
+}
+
+@(private)
+pages_count :: proc "contextless" (p: ^pdf.Paper, source: pdf.Prose_Source, size: [2]f64) -> int {
+	pdf.paper_begin(p, proc "contextless" (_: rawptr, _: []u8) -> bool {return true}, nil, "", "")
+	return pdf.prose_pages(&g_prose, p, source, size, fonts_add(p))
 }
 
 is_asking :: proc "contextless" () -> bool {
@@ -128,11 +154,19 @@ paper_pick :: proc "contextless" () {
 	g_is_asked, g_size = true, g_papers[g_list.picked].size
 }
 
+// While the list is there, no click gets to what is drawn from here on.
+panel_begin :: proc "contextless" (c: ^ui.Context) {
+	if g_is_open {
+		ui.dialog_begin(c)
+	}
+}
+
 // The list, at the top right of a part of the window. True if a click has ended it.
 panel_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> bool {
 	if !g_is_open {
 		return false
 	}
+	c.input = c.kept
 	w := min(ui.columns(c, 28) + 2 * theme.PADDING, r.w)
 	h := min(len(g_papers) * ui.line_height(c) + 2 * theme.PADDING, r.h)
 	place := draw.Rect{r.x + r.w - w, r.y, w, h}
@@ -144,7 +178,9 @@ panel_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> bool {
 	rows, click := ui.list(c, ui.panel(c, place, theme.SURFACE, theme.ACCENT), &g_list)
 	for row, i in ui.list_row(&rows) {
 		text: ui.Phrase
-		if g_pages[i] > pdf.PAPER_PAGES_MOST {
+		if g_pages[i] < 0 {
+			ui.phrase_add(&text, "…")
+		} else if g_pages[i] > pdf.PAPER_PAGES_MOST {
 			ui.phrase_add(&text, "too many pages")
 		} else {
 			pages_say(&text, g_pages[i])
@@ -182,8 +218,7 @@ chosen_save :: proc "contextless" (source: pdf.Prose_Source, title: string, prep
 		return
 	}
 	defer paper_drop(p)
-	pdf.paper_begin(p, proc "contextless" (_: rawptr, _: []u8) -> bool {return true}, nil, "", "")
-	pages := pdf.prose_pages(&g_prose, p, source, g_size, fonts_add(p)) // it may have changed since
+	pages := pages_count(p, source, g_size) // it may have changed since
 	if pages == 0 || pages > pdf.PAPER_PAGES_MOST {
 		trouble_say("Not saved: there is nothing to make pages of any more" if pages == 0 else "Not saved: that would be more than 16384 pages")
 		return

@@ -134,6 +134,10 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if due || idle && woken { // waking for nothing may mean a new size
 			view_draw()
 		}
+		if paper_step() {
+			due = true
+			continue
+		}
 		due, woken = state_look(now), false // behind the drawing, which settles where a document begins
 		if due { // it could not be kept
 			continue

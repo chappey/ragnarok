@@ -30,11 +30,29 @@ paper_ask :: proc "contextless" () {
 	paper_say()
 }
 
+// Counts on for the list. True if that shows.
+paper_step :: proc "contextless" () -> bool {
+	return paper.is_asking() && paper.step(paper_source())
+}
+
+// The name of the text: what the file says, or the heading that it begins with, or else the name of the file
+@(private = "file")
+title_of :: proc "contextless" (d: ^Document) -> string {
+	f := &d.flow
+	if f.title_count > 0 {
+		return string(f.title[:f.title_count])
+	}
+	if f.block_count > 0 {
+		if first := f.blocks[0]; first.kind == .Heading && first.level == 1 {
+			return string(f.text[first.first:first.end])
+		}
+	}
+	return g_name
+}
+
 // Writes it if the user has chosen a file.
 paper_save :: proc "contextless" () {
-	d := document()
-	title := string(d.flow.title[:d.flow.title_count])
-	paper.chosen_save(paper_source(), title if title != "" else g_name, pictures_put, proc "contextless" (pages: int) {
+	paper.chosen_save(paper_source(), title_of(document()), pictures_put, proc "contextless" (pages: int) {
 		g_message = "Writing the PDF …"
 		view_draw()
 		g_message = ""
