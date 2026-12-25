@@ -289,7 +289,7 @@ PROBES :: []Probe {
 	{"array-grouping", "'groupBy' in Object"},
 	{"arraybuffer-transfer", "'transfer' in ArrayBuffer.prototype"},
 	{"await-dictionary", "'allKeyed' in Promise"},
-	{"canonical-tz", "typeof Intl == 'object'"},
+	{"canonical-tz", "'DateTimeFormat' in Intl"},
 	{"change-array-by-copy", "'toSorted' in []"},
 	{"error-cause", "Error('', {cause: 1}).cause == 1"},
 	{"error-stack-accessor", "'stack' in Error.prototype"},
@@ -328,9 +328,33 @@ features_missing :: proc(path: string, test: Test) -> []string {
 	if strings.contains(test.source, "$262.agent.") && !supported("agents") {
 		append(&missing, "agents")
 	}
-	// INTERPRETING.md, "Implementations without ECMA-402"
-	if (strings.has_prefix(path, "intl402/") || strings.has_prefix(path, "staging/intl402/")) && !supported("Intl") {
-		append(&missing, "Intl")
+	// INTERPRETING.md, "Implementations without ECMA-402". lib:js gets its services in parts too, of which most files tell only
+	// by their folder, and there are more for some methods that ECMA-262 has already.
+	if strings.has_prefix(path, "intl402/") || strings.has_prefix(path, "staging/intl402/") {
+		if !supported("Intl") {
+			append(&missing, "Intl")
+		}
+		for name in ([]string{"Collator", "DateTimeFormat", "DisplayNames", "DurationFormat", "ListFormat", "Locale", "PluralRules", "RelativeTimeFormat", "Segmenter"}) {
+			feature := fmt.tprintf("Intl.%s", name)
+			folder := fmt.tprintf("/%s/", name)
+			if (strings.contains(path, folder) || strings.contains(test.source, feature)) && !supported(feature) {
+				append(&missing, feature)
+			}
+		}
+		for name in ([]string{"Collator", "DateTimeFormat"}) { // testIntl.js goes through these and those that are there besides.
+			feature := fmt.tprintf("Intl.%s", name)
+			if strings.contains(test.source, "testWithIntlConstructors") && !supported(feature) {
+				append(&missing, feature)
+			}
+		}
+		if strings.contains(test.source, "supportedValuesOf") && !supported("Intl.supportedValuesOf") {
+			append(&missing, "Intl.supportedValuesOf")
+		}
+		for part in ([][2]string{{"/Date/", "Intl.DateTimeFormat"}, {"/String/", "Intl.Collator"}, {"/Temporal/", "Intl.DateTimeFormat"}}) {
+			if strings.contains(path, part[0]) && !supported(part[1]) && !slice.contains(missing[:], part[1]) {
+				append(&missing, part[1])
+			}
+		}
 	}
 	return missing[:]
 }
