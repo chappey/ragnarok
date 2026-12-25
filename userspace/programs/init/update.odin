@@ -95,7 +95,7 @@ update_finish :: proc "contextless" () {
 // Whether nothing but us starts from there. What belongs to another system would go with the folder.
 efi_is_ours :: proc "contextless" (volume: int) -> bool {
 	c := g_volumes[volume].files.channel
-	if volume_call(volume, .Open, "EFI") != .None {
+	if volume_call(volume, .Open, ipc.SYSTEM_FOLDER) != .None {
 		return false
 	}
 	at := u64(0)

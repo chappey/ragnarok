@@ -218,6 +218,11 @@ app_names := [App]string {
 	.Edit = "edit", .Play = "play", .Inspect = "inspect", .Compare = "compare", .Remind = "remind",
 }
 
+// At the top of a volume, what runs is started from here: by the machine, by init and by the launcher. Whoever can write
+// there decides what runs next.
+SYSTEM_FOLDER   :: "EFI"
+PROGRAMS_FOLDER :: "programs"
+
 NETS_MOST   :: 8 // our choice: connections to the network for one program
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes
 

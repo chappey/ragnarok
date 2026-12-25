@@ -567,11 +567,11 @@ Font_File :: struct {
 
 font_load :: proc "contextless" (name: ipc.Font_Name) -> Font_File {
 	@(static, rodata) paths := [ipc.Font_Name]string{
-		.Mono       = "PROGRAMS/FONT.TTF",
-		.Sans       = "PROGRAMS/SANS.TTF",
-		.Serif      = "PROGRAMS/SERIF.TTF",
-		.Sans_Bold  = "PROGRAMS/SANSBOLD.TTF",
-		.Serif_Bold = "PROGRAMS/SERIFBLD.TTF",
+		.Mono       = ipc.PROGRAMS_FOLDER + "/FONT.TTF",
+		.Sans       = ipc.PROGRAMS_FOLDER + "/SANS.TTF",
+		.Serif      = ipc.PROGRAMS_FOLDER + "/SERIF.TTF",
+		.Sans_Bold  = ipc.PROGRAMS_FOLDER + "/SANSBOLD.TTF",
+		.Serif_Bold = ipc.PROGRAMS_FOLDER + "/SERIFBLD.TTF",
 	}
 	font := &g_fonts[name]
 	if !font.tried {
@@ -652,7 +652,7 @@ image_named :: proc "contextless" (name: string) -> sys.Handle {
 		}
 	}
 	path: [64]u8
-	count := copy(path[:], "PROGRAMS/")
+	count := copy(path[:], ipc.PROGRAMS_FOLDER + "/")
 	count += copy(path[count:], name)
 	count += copy(path[count:], ".EXE")
 	region, _ := file_load(g_boot, string(path[:count]))

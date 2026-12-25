@@ -257,7 +257,7 @@ SCORES_FILE     :: "scores.ini" // which the games share. Services 35.8
 APPS := [ipc.App]App {
 	.Terminal   = {kind = .Terminal},
 	.Files      = {kind = .Program, grants = {.Launch, .Audio, .Clipboard}, folders = true},
-	.Launcher   = {kind = .Program, grants = {.Launch, .Audio, .Clipboard}, folders = true, folder = "programs", overlay = true, finds = true},
+	.Launcher   = {kind = .Program, grants = {.Launch, .Audio, .Clipboard}, folders = true, folder = ipc.PROGRAMS_FOLDER, overlay = true, finds = true},
 	.Monitor    = {kind = .Program, grants = {.Telemetry, .Clipboard}},
 	.Doom       = {kind = .Program, grants = {.Audio}, keeps = "doom"},
 	.Mines      = {kind = .Program, state = SCORES_FILE},
