@@ -144,6 +144,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `ssh` | SSH client: `ssh`, `scp`, `ssh-keygen` | RFC 4251 to 4254 |
 | `lib:ssh` | The client side of SSH 2, without input or output | RFC 4251 to 4254, 8731, 8709 |
 | `lib:h2` | HTTP/2 client and HPACK, without input or output | RFC 9113, RFC 7541 |
+| `lib:websocket` | WebSocket frames and handshake values for a client, without input or output | RFC 6455 |
 | `lib:url` | URL parsing and reference resolution | RFC 3986 |
 | `lib:xml` | XML tokenizer | XML 1.0 |
 | `lib:html` | HTML parser, DOM tree, and form submission | HTML Living Standard |

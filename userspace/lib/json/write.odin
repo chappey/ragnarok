@@ -121,7 +121,7 @@ base64_end :: proc "contextless" (w: ^Writer) {
 	end(w, `"`)
 }
 
-@(private)
+// One group of https://www.rfc-editor.org/rfc/rfc4648.html#section-4, without what stands for bytes that are missing
 base64_four :: proc "contextless" (three: [3]u8) -> (four: [4]u8) {
 	letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 	bits := u32(three[0]) << 16 | u32(three[1]) << 8 | u32(three[2])
