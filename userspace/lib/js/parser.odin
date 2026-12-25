@@ -91,7 +91,6 @@ Node :: struct {
 	kind:       Node_Kind,
 	token:      Token,
 	flags:      bit_set[Node_Flag; u16],
-	line:       u32,
 	traits:     bit_set[Code_Flag; u16], // of a Function
 	from:       u32, // where it began in the source
 	a, b:       ^Node,
@@ -152,7 +151,7 @@ node_new :: proc "contextless" (p: ^Parser, kind: Node_Kind) -> ^Node {
 	}
 	node := &(^Chunk)(p.chunk).nodes[p.chunk_used]
 	p.chunk_used += 1
-	node^ = {kind = kind, line = p.line, from = u32(p.start)}
+	node^ = {kind = kind, from = u32(p.start)}
 	return node
 }
 
@@ -250,7 +249,6 @@ nested :: proc "contextless" (p: ^Parser) -> bool {
 
 @(private)
 parse_program :: proc "contextless" (p: ^Parser) -> ^Node {
-	p.line, p.line_at = 1, 1
 	if len(p.source) > 1 && p.source[:2] == "#!" {
 		line_skip(p)
 	}
@@ -881,15 +879,15 @@ is read again when it is called for the first time.
 */
 @(private="file")
 Function_Start :: struct {
-	at, line: u32,
-	mark:     Tree_Mark,
-	supers:   int,
-	is_now:   bool, // it is called at once, so nothing would be saved
+	at:     u32,
+	mark:   Tree_Mark,
+	supers: int,
+	is_now: bool, // it is called at once, so nothing would be saved
 }
 
 @(private="file")
 function_start :: proc "contextless" (p: ^Parser, node: ^Node) -> Function_Start {
-	return {u32(p.start), p.line, {p.chunk, p.chunk_used}, p.supers, p.called_at == int(node.from) + 1}
+	return {u32(p.start), {p.chunk, p.chunk_used}, p.supers, p.called_at == int(node.from) + 1}
 }
 
 @(private="file")
@@ -902,7 +900,7 @@ function_put_off :: proc "contextless" (p: ^Parser, node: ^Node, start: Function
 	if lazy == nil {
 		return
 	}
-	lazy.at, lazy.line = start.at, start.line
+	lazy.at = start.at
 	tree_cut(p, start.mark)
 	node.a, node.b, node.lazy = nil, nil, lazy
 	node.traits += {.Lazy}
@@ -947,9 +945,6 @@ arrow_parse :: proc "contextless" (p: ^Parser, params: ^Node, from: u32, traits:
 	no_in := p.no_in
 	start := function_start(p, node)
 	start.at = from
-	for c in p.source[min(int(from), p.start):p.start] { // to the line where its parameters begin
-		start.line -= 1 if c == '\n' else 0
-	}
 	outside := function_begin(p, node)
 	next(p)
 	if take(p, .Open_Brace) {
@@ -1105,7 +1100,7 @@ field_add :: proc "contextless" (p: ^Parser, f: ^Class_Fields, member: ^Node, is
 		f.functions[which] = function
 	}
 	node := node_new(p, .Field)
-	node.line = member.line
+	node.from = member.from
 	node.a, node.flags, node.value = member.a, member.flags, member.value
 	list_add(&f.methods[which] if is_method else &f.fields[which], node)
 	return node
@@ -1176,7 +1171,7 @@ arguments_check :: proc "contextless" (p: ^Parser, function: ^Node) {
 // An arrow function has all that the block needs: `this` and `super` of what is around it, and variables of its own.
 @(private="file")
 static_block_parse :: proc "contextless" (p: ^Parser, f: ^Class_Fields) {
-	member := Node{kind = .Property, flags = {.Static}, line = p.line, value = UNDEFINED}
+	member := Node{kind = .Property, flags = {.Static}, from = u32(p.start), value = UNDEFINED}
 	node := field_add(p, f, &member, false)
 	if p.failed {
 		return
@@ -1652,6 +1647,7 @@ postfix_parse :: proc "contextless" (p: ^Parser, first: ^Node) -> ^Node {
 			may_be_params := node == first && node.kind == .Name && node.value == p.vm.names[.Async] && .Parens not_in node.flags && !p.newline && !is_optional
 			cover, stops, awaits := p.cover, p.stops, p.awaits
 			link = node_new(p, .Call)
+			link.from = node.from
 			link.b = arguments_parse(p)
 			if may_be_params && p.token == .Arrow && !p.newline {
 				params := node_new(p, .Array)

@@ -173,8 +173,10 @@ error_clone :: proc "contextless" (vm: ^VM, o: ^Object) -> (made: ^Object, ok: b
 			proto = which
 		}
 	}
-	made = object_new(vm, Object, .Error, vm.protos[proto])
-	(made != nil) or_return
+	error := error_object_new(vm, vm.protos[proto])
+	(error != nil) or_return
+	error.stack = get(vm, object_value(o), key_of(vm, "stack") or_return) or_return
+	made = error
 	if found, has := find_own(vm, o, vm.names[.Message]); has && .Accessor not_in found.flags {
 		s := to_string(vm, found.value) or_return
 		(entry_add(vm, made, vm.names[.Message], string_value(s), HIDDEN) != nil) or_return

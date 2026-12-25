@@ -279,7 +279,7 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		mark_raw(c.captures)
 		mark_raw(c.handlers)
 		mark_raw(c.lines)
-		mark_raw(c.source)
+		mark_block(vm, c.source)
 		mark_values(vm, c.constants, c.constant_count)
 		mark(vm, c.name)
 		if c.lazy != nil {
@@ -288,6 +288,9 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 				mark(vm, l.name)
 			}
 		}
+		return
+	case .Source:
+		mark(vm, (^Source)(h).name)
 		return
 	case .Values:
 		for v in values_of((^Values)(h)) {
@@ -321,6 +324,14 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 			for i in 0 ..< f.code.capture_count {
 				mark_block(vm, f.cells[i])
 			}
+		}
+	case .Error:
+		e := (^Error_Object)(h)
+		mark(vm, e.stack)
+		mark_raw(e.trace)
+		for step in e.trace[:e.steps] {
+			mark_block(vm, step.source)
+			mark(vm, step.name)
 		}
 	case .Wrapper, .Date:
 		mark(vm, (^Wrapper)(h).primitive)
@@ -506,6 +517,7 @@ collect :: proc "contextless" (vm: ^VM) {
 	mark_block(vm, vm.callee)
 	mark(vm, vm.new_target)
 	mark(vm, vm.exception)
+	mark_block(vm, vm.error_place.source)
 	mark_block(vm, vm.jobs)
 	mark_block(vm, vm.rejections)
 	mark_block(vm, vm.retained)

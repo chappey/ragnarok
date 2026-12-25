@@ -416,7 +416,7 @@ throw :: proc "contextless" (vm: ^VM, v: Value) -> bool {
 	if vm.error == .None {
 		vm.exception = v
 		vm.error = .Thrown
-		vm.error_line = 0
+		vm.error_place = {}
 	}
 	return false
 }
@@ -424,7 +424,7 @@ throw :: proc "contextless" (vm: ^VM, v: Value) -> bool {
 @(private)
 error_new :: proc "contextless" (vm: ^VM, proto: Proto, message: string) -> ^Object {
 	vm.fuel -= 5
-	e := object_new(vm, Object, .Error, vm.protos[proto])
+	e := error_object_new(vm, vm.protos[proto])
 	if e == nil {
 		return nil
 	}

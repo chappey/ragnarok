@@ -56,8 +56,6 @@ Lexer :: struct {
 	at:      int, // behind the token
 	start:   int, // of the token
 	ended:   int, // where the one before did
-	line:    u32, // of the token
-	line_at: u32, // at `at`
 	token:   Token,
 	newline: bool, // there was one in front of the token
 	begun:   bool, // this is not the first token
@@ -69,7 +67,7 @@ Lexer :: struct {
 	failed:  bool,
 	why:     string,
 	why_name: Value, // goes behind it
-	why_line: u32,
+	why_at:  int,
 }
 
 // The first mistake counts. After it there are only End tokens, so whatever reads them comes to an end.
@@ -77,7 +75,7 @@ Lexer :: struct {
 lexer_fail :: proc "contextless" (l: ^Lexer, why: string, name := UNDEFINED) {
 	if !l.failed {
 		l.failed = true
-		l.why, l.why_name, l.why_line = why, name, l.line
+		l.why, l.why_name, l.why_at = why, name, l.start
 	}
 	l.token = .End
 	l.at = len(l.source)
@@ -103,7 +101,6 @@ space_skip :: proc "contextless" (l: ^Lexer) {
 			l.at += 1
 		case '\n':
 			l.newline = true
-			l.line_at += 1
 			l.at += 1
 		case '<':
 			if !text_ahead(l, "<!--") {
@@ -131,7 +128,6 @@ space_skip :: proc "contextless" (l: ^Lexer) {
 					}
 					if l.source[l.at] == '\n' {
 						l.newline = true
-						l.line_at += 1
 					}
 					l.newline |= l.source[l.at] == '\r' || is_separator(l)
 					l.at += 1
@@ -208,7 +204,7 @@ next :: proc "contextless" (l: ^Lexer) {
 	l.ended = l.at
 	space_skip(l)
 	l.begun = true
-	l.start, l.line = l.at, l.line_at
+	l.start = l.at
 	if l.failed || l.at >= len(l.source) {
 		l.token = .End
 		return
@@ -455,10 +451,8 @@ escape_read :: proc "contextless" (l: ^Lexer, b: ^Builder, in_template: bool) ->
 	case '\r':
 		if peek(l) == '\n' {
 			l.at += 1
-			l.line_at += 1
 		}
 	case '\n':
-		l.line_at += 1
 	case '0' ..= '7':
 		if c == '0' && digit_of(peek(l)) > 9 {
 			put_unit(b, 0)
@@ -537,9 +531,6 @@ template_read :: proc "contextless" (l: ^Lexer) {
 			}
 			continue
 		case:
-			if c == '\n' {
-				l.line_at += 1
-			}
 			rest := l.source[l.at:]
 			put_rune(&b, rune_next(&rest))
 			l.at = len(l.source) - len(rest)

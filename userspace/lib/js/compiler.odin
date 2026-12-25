@@ -252,12 +252,16 @@ Compiler :: struct {
 	p:      ^Parser,
 	locals: Buffer(Local), // of all functions that are open
 	needed: Buffer(Local), // by the function that is scanned, from those around it
-	source: [^]u8, // a copy that stays
+	source: ^Source,
+	from:   u32, // where in it is what is compiled
 }
 
 @(private="file")
 fail :: proc "contextless" (u: ^Unit, why: string, name := UNDEFINED) {
-	lexer_fail(u.c.p, why, name)
+	if p := u.c.p; !p.failed {
+		lexer_fail(p, why, name)
+		p.why_at = int(u.c.from)
+	}
 }
 
 @(private="file")
@@ -377,9 +381,15 @@ emit_index :: proc "contextless" (u: ^Unit, n: ^Node, op: Op) {
 }
 
 @(private="file")
-line_set :: proc "contextless" (u: ^Unit, line: u32) {
-	if !u.scans && (u.lines.count == 0 || u.lines.items[u.lines.count - 1].line != line) {
-		add(u, &u.lines, Line{u32(u.insts.count), line})
+line_set :: proc "contextless" (u: ^Unit, from: u32) {
+	u.c.from = from
+	if u.scans {
+		return
+	}
+	if count := u.lines.count; count > 0 && int(u.lines.items[count - 1].inst) == u.insts.count {
+		u.lines.items[count - 1].from = from // Nothing was for the last one.
+	} else if count == 0 || u.lines.items[count - 1].from != from {
+		add(u, &u.lines, Line{u32(u.insts.count), from})
 	}
 }
 
@@ -553,7 +563,9 @@ declare_names :: proc "contextless" (u: ^Unit, s: Scope, target: ^Node, kind: Lo
 	}
 	#partial switch target.kind {
 	case .Name:
+		u.c.from = target.from
 		if u.is_global {
+			line_set(u, target.from)
 			emit_name(u, .Define_Constant if kind == .Const else .Define_Lexical, target.value)
 		} else {
 			declare(u, s, target.value, kind).in_switch = in_switch
@@ -578,7 +590,7 @@ declare_block :: proc "contextless" (u: ^Unit, s: Scope, statements: ^Node, in_s
 				declare_names(u, s, d.a, .Const if n.token == .Const else .Let, in_switch)
 			}
 		} else if n.kind == .Class && .Statement in n.flags {
-			name := Node{kind = .Name, value = n.value}
+			name := Node{kind = .Name, value = n.value, from = n.from}
 			declare_names(u, s, &name, .Let, in_switch)
 		}
 	}
@@ -672,10 +684,14 @@ capture :: proc "contextless" (u: ^Unit, name: Value, end: int) -> (index: int, 
 }
 
 @(private="file")
-load :: proc "contextless" (u: ^Unit, name: Value, maybe := false) {
+load :: proc "contextless" (u: ^Unit, name: Value, maybe := false, from: u32 = 0) {
 	place := resolve(u, name)
 	switch place.found {
-	case .Global: emit_name(u, .Get_Global_Maybe if maybe else .Get_Global, name)
+	case .Global:
+		if from != 0 && !maybe { // Most errors of a page are that something is missing.
+			line_set(u, from)
+		}
+		emit_name(u, .Get_Global_Maybe if maybe else .Get_Global, name)
 	case .Local:
 		u.leaks |= name == u.c.vm.names[.Arguments]
 		emit_checked(u, .Get_Local, .Get_Local_Checked, place, name)
@@ -765,9 +781,7 @@ function_compile :: proc "contextless" (c: ^Compiler, parent: ^Unit, node: ^Node
 	}
 	u := Unit{c = c, parent = parent, node = node}
 	code.name = name
-	if node.to != 0 {
-		code.source, code.from, code.to = c.source, node.from, u32(node.to)
-	}
+	code.source, code.from, code.to = c.source, node.from, u32(node.to)
 	unit_run(&u, code)
 	return nil if c.p.failed else code
 }
@@ -781,7 +795,7 @@ unit_run :: proc "contextless" (u: ^Unit, code: ^Code) {
 	if .Arrow in node.traits {
 		code.traits -= {.Has_Arguments}
 	}
-	line_set(u, node.line)
+	line_set(u, node.from)
 	if .Arrow not_in node.traits {
 		add(u, &c.locals, Local{name = c.vm.names[.This], slot = -1, kind = .Const, ready = .Derived not_in node.traits})
 	}
@@ -932,10 +946,10 @@ code_compile :: proc "contextless" (vm: ^VM, code: ^Code) -> bool {
 		vm.compiling -= 1
 		vm.temps_count = temps
 	}
-	p := Parser{vm = vm, source = string(code.source[:code.to])}
+	p := Parser{vm = vm, source = source_text(code.source)[:code.to]}
 	c := Compiler{vm = vm, p = &p, source = code.source}
 	p.compiler = &c
-	p.at, p.line_at, p.begun, p.strict, p.in_method = int(lazy.at), lazy.line, true, .Strict in code.traits, true
+	p.at, p.begun, p.strict, p.in_method = int(lazy.at), true, .Strict in code.traits, true
 	outside := Node{kind = .Function}
 	p.function = &outside
 	next(&p)
@@ -1251,7 +1265,7 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 	if !nested(u.c.p) {
 		return
 	}
-	line_set(u, n.line)
+	line_set(u, n.from)
 	if n.kind != .Labelled && n.kind != .For && n.kind != .For_In && n.kind != .For_Of && n.kind != .While && n.kind != .Do && u.labels != nil {
 		// Only `break` can name the label of anything but a loop
 		// https://262.ecma-international.org/11.0/#sec-labelled-statements
@@ -1274,7 +1288,7 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 		}
 	case .Declare:
 		for d := n.a; d != nil; d = d.next {
-			line_set(u, d.line)
+			line_set(u, d.from)
 			if d.b == nil {
 				if n.token == .Var {
 					continue
@@ -1319,7 +1333,7 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 		land(u, c.continues)
 		close_captured(u, scope)
 		land(u, start)
-		line_set(u, n.a.line)
+		line_set(u, n.a.from)
 		expression(u, n.a)
 		emit(u, .Loop_If_True, top)
 		control_end(u)
@@ -1336,6 +1350,7 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 		leave(u, .Return, nil)
 	case .Throw:
 		expression(u, n.a)
+		line_set(u, n.from)
 		emit(u, .Throw)
 	case .Break, .Continue:
 		target := u.control
@@ -1391,7 +1406,7 @@ if_emit :: proc "contextless" (u: ^Unit, first: ^Node) {
 			statement(u, n)
 			break
 		}
-		line_set(u, n.line)
+		line_set(u, n.from)
 		other := -1
 		expression(u, n.a)
 		jump(u, .Jump_If_False, &other)
@@ -1444,12 +1459,12 @@ for_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		close_captured(u, scope)
 	}
 	if n.c != nil {
-		line_set(u, n.c.line)
+		line_set(u, n.c.from)
 		discard(u, n.c)
 	}
 	land(u, start)
 	if n.b != nil {
-		line_set(u, n.b.line)
+		line_set(u, n.b.from)
 		expression(u, n.b)
 		emit(u, .Loop_If_True, top)
 	} else {
@@ -1673,7 +1688,7 @@ switch_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	for clause := n.b; clause != nil; clause = clause.next {
 		if clause.a != nil {
 			chain := -1
-			line_set(u, clause.line)
+			line_set(u, clause.from)
 			emit(u, .Get_Local, slot)
 			expression(u, clause.a)
 			emit(u, .Strict_Equal)
@@ -1903,7 +1918,7 @@ expression :: proc "contextless" (u: ^Unit, n: ^Node, name := UNDEFINED) {
 				return
 			}
 		}
-		load(u, n.value)
+		load(u, n.value, from = n.from)
 	case .This:  load(u, u.c.vm.names[.This])
 	case .Null:  emit(u, .Null)
 	case .True:  emit(u, .True)
@@ -1980,12 +1995,12 @@ expression :: proc "contextless" (u: ^Unit, n: ^Node, name := UNDEFINED) {
 	case .New:
 		expression(u, n.a)
 		emit(u, .Undefined)
-		call_emit(u, n.b, .New, .New_Spread)
+		call_emit(u, n.b, n.from, .New, .New_Spread)
 	case .Super_Call:
 		super_call(u, n)
 	case .Await:
 		expression(u, n.a)
-		line_set(u, n.line)
+		line_set(u, n.from)
 		await_emit(u)
 	case .Yield, .Yield_All:
 		yield_emit(u, n)
@@ -2010,13 +2025,13 @@ which takes the operands away that the expression around this one has.
 */
 @(private="file")
 yield_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
-	line := n.line
+	from := n.from
 	if n.a != nil {
 		expression(u, n.a)
 	} else {
 		emit(u, .Undefined)
 	}
-	line_set(u, line)
+	line_set(u, from)
 	is_async := .Async in u.node.traits
 	if n.kind == .Yield {
 		if is_async {
@@ -2158,21 +2173,20 @@ chain_emit :: proc "contextless" (u: ^Unit, n: ^Node, short: ^int = nil, last_ca
 		#partial switch at.kind {
 		case .Binary:
 			expression(u, at.b)
-			line_set(u, at.line)
+			line_set(u, at.from)
 			emit(u, .Has_Private if at.a.kind == .Private_Name else Op(int(at.token) - int(Token.Add)))
 		case .Member:
-			line_set(u, at.line)
+			line_set(u, at.from)
 			emit_name(u, .Get_Method if called else .Get_Property, at.value)
 		case .Index:
 			expression(u, at.b)
-			line_set(u, at.line)
+			line_set(u, at.from)
 			emit_index(u, at, .Get_Index_Method if called else .Get_Index)
 		case .Call:
 			if !is_method {
 				emit(u, .Undefined)
 			}
-			line_set(u, at.line)
-			call_emit(u, at.b, .Call, .Call_Spread)
+			call_emit(u, at.b, at.from, .Call, .Call_Spread)
 		}
 		if at == n {
 			return
@@ -2252,8 +2266,9 @@ template_object :: proc "contextless" (u: ^Unit, n: ^Node) -> Value {
 }
 
 // The arguments, behind a function and its `this`, and the call. With `...` in them they go into an array first.
+// `from` is where it says that it goes wrong: its arguments can have calls in them, and be on other lines.
 @(private="file")
-call_emit :: proc "contextless" (u: ^Unit, first: ^Node, plain, spread: Op) {
+call_emit :: proc "contextless" (u: ^Unit, first: ^Node, from: u32, plain, spread: Op) {
 	count := 0
 	has_spread := false
 	for a := first; a != nil; a = a.next {
@@ -2262,12 +2277,14 @@ call_emit :: proc "contextless" (u: ^Unit, first: ^Node, plain, spread: Op) {
 	}
 	if has_spread {
 		items_emit(u, first)
+		line_set(u, from)
 		emit(u, spread)
 		return
 	}
 	for a := first; a != nil; a = a.next {
 		expression(u, a)
 	}
+	line_set(u, from)
 	emit_effect(u, plain, count, -1 - count)
 }
 
@@ -2318,7 +2335,7 @@ constants_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 object_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	emit(u, .New_Object)
 	for item := n.a; item != nil && !u.c.p.failed; item = item.next {
-		line_set(u, item.line)
+		line_set(u, item.from)
 		if item.kind == .Items {
 			constants_emit(u, item)
 			continue
@@ -2397,7 +2414,7 @@ class_emit :: proc "contextless" (u: ^Unit, n: ^Node, name: Value) {
 	emit_effect(u, .New_Class, constant(u, pointer_value(.Internal, code)), 1 if n.a != nil else 2)
 	word(u, 1 if n.a != nil else 0)
 	for member := n.c; member != nil && !u.c.p.failed; member = member.next {
-		line_set(u, member.line)
+		line_set(u, member.from)
 		if member.value != UNDEFINED { // it waits in a variable
 			if member.b == nil {
 				expression(u, member.a)
@@ -2514,7 +2531,7 @@ super_call :: proc "contextless" (u: ^Unit, n: ^Node) {
 		return
 	}
 	emit(u, .Super_Class)
-	call_emit(u, n.b, .Super_Call, .Super_Call_Spread)
+	call_emit(u, n.b, n.from, .Super_Call, .Super_Call_Spread)
 	place := resolve(u, u.c.vm.names[.This])
 	emit(u, .Set_This if place.found == .Local else .Set_This_Cell, place.index)
 	if .Has_Initializer in around.node.traits {
@@ -2662,7 +2679,7 @@ assign_emit :: proc "contextless" (u: ^Unit, n: ^Node, pops: bool) {
 		#partial switch target.kind {
 		case .Name:
 			expression(u, n.b, name)
-			line_set(u, n.line)
+			line_set(u, n.from)
 			store(u, name, false, pops)
 			return
 		case .Member:
@@ -2685,7 +2702,7 @@ assign_emit :: proc "contextless" (u: ^Unit, n: ^Node, pops: bool) {
 			u.slot = slot
 			return
 		}
-		line_set(u, n.line)
+		line_set(u, n.from)
 		place_store(u, target)
 	case n.token >= .And_Assign:
 		below := place_load(u, target)
@@ -2705,7 +2722,7 @@ assign_emit :: proc "contextless" (u: ^Unit, n: ^Node, pops: bool) {
 	case:
 		place_load(u, target)
 		expression(u, n.b)
-		line_set(u, n.line)
+		line_set(u, n.from)
 		emit(u, Op(int(n.token) - int(Token.Add_Assign)))
 		place_store(u, target)
 	}
@@ -2716,23 +2733,14 @@ assign_emit :: proc "contextless" (u: ^Unit, n: ^Node, pops: bool) {
 
 // The code of a script, or nil. What is wrong is in the parser then.
 @(private)
-compile :: proc "contextless" (vm: ^VM, p: ^Parser) -> ^Code {
+compile :: proc "contextless" (vm: ^VM, p: ^Parser, source: ^Source) -> ^Code {
 	vm.compiling += 1
 	defer vm.compiling -= 1
 	temps := vm.temps_count
-	c := Compiler{vm = vm, p = p}
+	c := Compiler{vm = vm, p = p, source = source}
 	p.compiler = &c
 	program := parse_program(p)
 	code: ^Code
-	if !p.failed && p.functions > 0 { // Its functions are compiled from this later, and a script may ask for it.
-		c.source = raw_new(vm, u8, len(p.source))
-		if c.source == nil {
-			lexer_fail(p, "")
-		} else {
-			copy(c.source[:len(p.source)], p.source)
-			burn(vm, len(p.source) >> 6)
-		}
-	}
 	if !p.failed {
 		c.locals.count = 0
 		code = function_compile(&c, nil, program, vm.names[.Empty])

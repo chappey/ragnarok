@@ -153,7 +153,8 @@ VM :: struct {
 	// Of what went wrong, until the next call
 	error:            Error,
 	exception:        Value,
-	error_line:       u32, // 0 if it is not known
+	error_line:       u32, // 0 if it is not known. `vm_error_name` says of what
+	error_column:     u32,
 
 	heap:             [^]u8,
 	granules:         u32,
@@ -182,6 +183,7 @@ VM :: struct {
 	frames_most:      int,
 	frame_count:      int,
 	depth:            int, // calls from natives
+	error_place:      Place, // of the error, or of what is thrown and not caught yet
 	open_cells:       ^Cell,
 	callee:           ^Function, // the native that runs
 	new_target:       Value, // of that, or UNDEFINED if it was not called with new
@@ -288,7 +290,7 @@ enter :: proc "contextless" (vm: ^VM) {
 	if vm.depth == 0 {
 		here: u8 = ---
 		vm.stack_end = uintptr(&here) - uintptr(vm.stack_bytes)
-		vm.error, vm.exception, vm.error_line = .None, UNDEFINED, 0
+		vm.error, vm.exception, vm.error_place, vm.error_line, vm.error_column = .None, UNDEFINED, {}, 0, 0
 	}
 }
 
@@ -298,24 +300,25 @@ leave :: proc "contextless" (vm: ^VM, temps: int, result := UNDEFINED) -> (value
 	if vm.depth == 0 {
 		vm.job_count += 1
 	}
+	error_tell(vm)
 	vm.temps_count = temps if vm.depth > 0 else 0
 	return keep(vm, result), vm.error
 }
 
 /*
-Runs a script. The result is the value of its last expression.
+Runs a script. The result is the value of its last expression. `name` and the number of its first line are for errors.
 
 That, like any Value that the host gets or makes, stays as it is until the next `vm_eval`, `vm_call` or
 `vm_drain_microtasks` returns. After that it is only there if something that the VM keeps refers to it, or `vm_retain` was
 told. A host that makes hundreds of them between two calls sets `VM.temps_count` back itself, as natives do (heap.odin).
 */
-vm_eval :: proc "contextless" (vm: ^VM, source: string) -> (result: Value, error: Error) {
+vm_eval :: proc "contextless" (vm: ^VM, source: string, name := "", line: u32 = 1) -> (result: Value, error: Error) {
 	enter(vm)
 	temps := vm.temps_count
 	if vm.frontier > vm.granules / 2 && vm.temps_count <= TEMPS_MOST {
 		collect(vm) // not possible while it is compiled
 	}
-	f := function_from_source(vm, source)
+	f := function_from_source(vm, source, name, line)
 	if f != nil {
 		result, _ = call(vm, object_value(f), object_value(vm.global))
 	}
@@ -324,15 +327,18 @@ vm_eval :: proc "contextless" (vm: ^VM, source: string) -> (result: Value, error
 
 // A script as a function, or nil if something is wrong with it, which was thrown then
 @(private)
-function_from_source :: proc "contextless" (vm: ^VM, source: string) -> ^Function {
-	if len(source) >= 1 << 31 {
+function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u32) -> ^Function {
+	if len(text) >= 1 << 31 {
 		abort(vm, .Out_Of_Memory)
 		return nil
 	}
 	temps := vm.temps_count
-	p := Parser{vm = vm, source = source}
-	code := compile(vm, &p)
-	vm.temps_count = temps
+	source := source_new(vm, text, name, line)
+	if source == nil {
+		return nil
+	}
+	p := Parser{vm = vm, source = source_text(source)}
+	code := compile(vm, &p, source)
 	if code == nil {
 		if vm.error == .None {
 			buffer: [64]u8
@@ -341,10 +347,15 @@ function_from_source :: proc "contextless" (vm: ^VM, source: string) -> ^Functio
 			} else {
 				throw_error(vm, .Syntax_Error, "%s%s'", p.why, key_text(p.why_name, buffer[:]))
 			}
-			vm.error_line = p.why_line
+			if vm.error == .Thrown {
+				vm.error_place = {source, u32(p.why_at)}
+				trace_take(vm, (^Error_Object)(as_object(vm.exception)), vm.error_place)
+			}
 		}
+		vm.temps_count = temps
 		return nil
 	}
+	vm.temps_count = temps
 	keep(vm, pointer_value(.Internal, code))
 	return closure_new(vm, code, nil)
 }
@@ -385,6 +396,7 @@ vm_get_prop :: proc "contextless" (vm: ^VM, from: Value, name: string) -> (value
 		value, _ = get(vm, from, key)
 		vm.depth -= 1
 	}
+	error_tell(vm)
 	vm.temps_count = temps
 	return keep(vm, value), vm.error
 }
@@ -400,6 +412,7 @@ vm_set_prop :: proc "contextless" (vm: ^VM, to: Value, name: string, value: Valu
 		set(vm, to, key, value)
 		vm.depth -= 1
 	}
+	error_tell(vm)
 	return vm.error
 }
 
@@ -473,7 +486,7 @@ vm_error_text :: proc "contextless" (vm: ^VM, buffer: []u8) -> string {
 	if vm.error != .Thrown {
 		return error_text(vm.error)
 	}
-	v, line := vm.exception, vm.error_line
+	v, place, line, column := vm.exception, vm.error_place, vm.error_line, vm.error_column
 	enter(vm) // or nothing would run
 	temps := vm.temps_count
 	defer vm.temps_count = temps
@@ -483,6 +496,6 @@ vm_error_text :: proc "contextless" (vm: ^VM, buffer: []u8) -> string {
 		text = string_text(s, buffer)
 		text = string(buffer[:copy(buffer, text)])
 	}
-	vm.error, vm.exception, vm.error_line = .Thrown, v, line
+	vm.error, vm.exception, vm.error_place, vm.error_line, vm.error_column = .Thrown, v, place, line, column
 	return text
 }

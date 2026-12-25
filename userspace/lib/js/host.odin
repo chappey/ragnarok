@@ -338,8 +338,9 @@ no_collection :: #force_inline proc "contextless" (vm: ^VM) {
 
 // What a function threw
 Caught :: struct {
-	value: Value,
-	line:  u32, // 0 if it is not known
+	value:        Value,
+	line, column: u32, // 0 if it is not known
+	name:         Value, // a string, of the script that threw it, as `vm_eval` got it, or UNDEFINED
 }
 
 /*
@@ -356,14 +357,11 @@ vm_call_guarded :: proc "contextless" (vm: ^VM, f, this: Value, args: ..Value) -
 	called: bool
 	result, called = call(vm, f, this, ..args)
 	if !called {
-		line := vm.error_line
-		v, is_caught := exception_take(vm)
-		if is_caught {
-			caught, threw = {v, line}, true
-		}
+		caught, threw = caught_take(vm)
 	}
 	leave(vm, temps, result)
 	keep(vm, caught.value)
+	keep(vm, caught.name)
 	return result, caught, threw, vm.error == .None
 }
 
@@ -383,15 +381,22 @@ vm_queue_microtask :: proc "contextless" (vm: ^VM, f: Value, args: ..Value) -> b
 	return job_add(vm, .Call, f, list, UNDEFINED)
 }
 
+@(private="file")
+caught_take :: proc "contextless" (vm: ^VM) -> (caught: Caught, ok: bool) {
+	caught.line, caught.column = place_find(vm, vm.error_place)
+	caught.name = keep(vm, vm.error_place.source.name) if vm.error_place.source != nil else UNDEFINED
+	caught.value, ok = exception_take(vm)
+	return caught if ok else {}, ok
+}
+
 // Gives what a function threw that nobody can catch to the host, if it wants that. False if the script has to end.
 @(private)
 uncaught_tell :: proc "contextless" (vm: ^VM) -> bool {
 	if vm.on_uncaught == nil {
 		return false
 	}
-	line := vm.error_line
-	v := exception_take(vm) or_return
-	vm.on_uncaught(vm, vm.host_user_ptr, {v, line})
+	caught := caught_take(vm) or_return
+	vm.on_uncaught(vm, vm.host_user_ptr, caught)
 	if vm.error == .Thrown {
 		exception_take(vm) // There is no end to telling of errors in telling of errors.
 	}

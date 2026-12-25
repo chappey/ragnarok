@@ -154,6 +154,7 @@ Kind :: enum u8 {
 	Accessor,
 	Code,
 	Values,
+	Source,
 	// From here on it is an Object.
 	Object,
 	Array,
@@ -501,9 +502,9 @@ Code :: struct {
 	captures:     [^]Capture,
 	handlers:     [^]Handler,
 	lines:        [^]Line,
-	source:       [^]u8, // of the whole script, in UTF-8. All its functions share it.
+	source:       ^Source,
 	lazy:         ^Lazy, // until it is called for the first time
-	from, to:     u32, // the part of it that is this function
+	from, to:     u32, // the part of it that is this function. `to` is 0 if no script has written it
 	name:         Value,
 	inst_count:   u32,
 	constant_count, capture_count, handler_count, line_count: u32,
@@ -518,7 +519,7 @@ Code :: struct {
 // What a function needs to be compiled later, with the variables of the functions around it behind this. Where those are is
 // known once the function around it is compiled: the captures are in the same order.
 Lazy :: struct {
-	at, line: u32, // of its parameters, or of all of an arrow function
+	at:       u32, // where its parameters begin, or all of an arrow function
 	count:    u32, // variables
 	arity:    u16,
 	is_named: bool, // it can call itself by its name
@@ -547,8 +548,9 @@ Handler :: struct {
 	slot:             u32, // cells of variables from here on are closed
 }
 
+// From this instruction on, up to the next of these, all is for what begins at `from` in the source.
 Line :: struct {
-	inst, line: u32,
+	inst, from: u32,
 }
 
 // The block of something that `raw_new` made

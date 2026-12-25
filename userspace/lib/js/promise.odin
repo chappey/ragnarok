@@ -351,7 +351,7 @@ several_count :: proc "contextless" (vm: ^VM, shared: ^Array) -> bool {
 	}
 	v := shared.items[1]
 	if shared.items[3] == TRUE {
-		e := object_new(vm, Object, .Error, vm.protos[.Aggregate_Error])
+		e := error_object_new(vm, vm.protos[.Aggregate_Error])
 		(e != nil) or_return
 		s := string_static(vm, "All promises were rejected")
 		(s != nil) or_return

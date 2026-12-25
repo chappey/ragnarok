@@ -294,17 +294,6 @@ class_new :: proc "contextless" (vm: ^VM, code: ^Code, frame: ^Frame, has_super:
 
 // -- Errors --
 
-@(private="file")
-line_of :: proc "contextless" (code: ^Code, pc: int) -> (line: u32) {
-	for i in 0 ..< code.line_count {
-		if int(code.lines[i].inst) > pc {
-			break
-		}
-		line = code.lines[i].line
-	}
-	return
-}
-
 // Finds what catches the error in the frames from `first` on, and leaves those that do not. An async function catches all:
 // it returns then.
 // https://262.ecma-international.org/11.0/#sec-try-statement
@@ -315,9 +304,7 @@ unwind :: proc "contextless" (vm: ^VM, first: int) -> bool {
 		frame := &vm.frames[vm.frame_count - 1]
 		code := frame.function.code
 		at := frame.pc - 1
-		if vm.error_line == 0 {
-			vm.error_line = line_of(code, at)
-		}
+		error_note(vm)
 		if vm.error == .Thrown {
 			for i in 0 ..< code.handler_count {
 				h := code.handlers[i]
@@ -1706,11 +1693,11 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					sp[0] = key
 					sp = sp[1:]
 				case .Throw, .Rethrow:
-					line := vm.error_line
+					place := vm.error_place
 					vm.top = top_of(stack, sp)
 					throw(vm, below(sp, 1)[0])
 					if op == .Rethrow {
-						vm.error_line = line
+						vm.error_place = place
 					}
 					break failed
 
@@ -1813,7 +1800,7 @@ iterator_next :: proc "contextless" (vm: ^VM, iterator, next: Value) -> (value: 
 // https://262.ecma-international.org/11.0/#sec-iteratorclose
 @(private)
 iterator_close :: proc "contextless" (vm: ^VM, iterator: Value, after_throw := false) -> bool {
-	exception, error, line := vm.exception, vm.error, vm.error_line
+	exception, error, place := vm.exception, vm.error, vm.error_place
 	if error > .Thrown {
 		return false
 	}
@@ -1831,7 +1818,7 @@ iterator_close :: proc "contextless" (vm: ^VM, iterator: Value, after_throw := f
 		return false
 	}
 	if after_throw || error != .None {
-		vm.exception, vm.error, vm.error_line = exception, error, line
+		vm.exception, vm.error, vm.error_place = exception, error, place
 		return true
 	}
 	return ok

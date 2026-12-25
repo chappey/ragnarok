@@ -399,6 +399,58 @@ js_error_line :: proc(t: ^testing.T) {
 	testing.expect_value(t, vm.error_line, 2)
 }
 
+// Where errors are, as `window.onerror` and the console tell it. The columns are those of V8.
+@(test)
+js_error_place :: proc(t: ^testing.T) {
+	Case :: struct {
+		source:       string,
+		line, column: u32,
+	}
+	for c in ([]Case {
+		{"var o = {};\r\n\r\no.a.b()", 7, 5},
+		{"/* \u2028 \r */ 'é😀'; missing", 7, 12}, // columns are UTF-16 units
+		{"var o = {}; o.f(\n1,\n2)", 5, 15}, // where it is called, not where its arguments end
+		{"function f() {\n\tthrow new Error }\n\nf()", 6, 2},
+		{"var a;\nlet a;", 6, 5},
+		{"var a = `\n\n` + ;", 7, 5},
+		{"for (;;) {\n\t}", 5, 10},
+	}) {
+		start(t)
+		vm.fuel = 100_000
+		_, error := js.vm_eval(&vm, c.source, "https://a.example/b.js", 5)
+		testing.expectf(t, error != .None && vm.error_line == c.line && vm.error_column == c.column, "%s: %v %d:%d", c.source, error, vm.error_line, vm.error_column)
+		buffer: [100]u8
+		name := js.vm_error_name(&vm, buffer[:])
+		js.vm_error_text(&vm, buffer[:])
+		testing.expect(t, vm.error_line == c.line && js.vm_error_name(&vm, buffer[:]) == name)
+		testing.expect_value(t, name, "" if strings.has_prefix(c.source, "new") else "https://a.example/b.js")
+	}
+	vm.fuel = 100_000
+	// What was caught has not gone wrong.
+	js.vm_eval(&vm, "try { null.a } catch {}")
+	testing.expect(t, vm.error == .None && vm.error_line == 0 && js.vm_error_name(&vm, nil) == "")
+}
+
+@(test)
+js_error_stack :: proc(t: ^testing.T) {
+	start(t)
+	js.vm_eval(&vm, "function outer() { return [1].map(function inner() { return new TypeError('m') })[0] }\nvar made = outer(), thrown\ntry { missing } catch (e) { thrown = e }", "a.js", 10)
+	expect :: proc(t: ^testing.T, source, expected: string, loc := #caller_location) {
+		result := run(source)
+		testing.expectf(t, result == expected, "%s\n  gave %q\n  not  %q", source, result, expected, loc = loc)
+	}
+	expect(t, "made.stack", "TypeError: m\n    at inner (a.js:10:61)\n    at outer (a.js:10:31)\n    at a.js:11:12")
+	expect(t, "thrown.stack", "ReferenceError: missing is not defined\n    at a.js:12:7")
+	expect(t, "try { throw made } catch (e) { e.stack == made.stack }", "true") // that it was thrown again is nothing new
+	expect(t, "try { Function('(') } catch (e) { e.stack.split('\\n')[1] }", "    at <anonymous>:4:1")
+	expect(t, "(function f(n) { return n ? f(n - 1) : new Error })(50).stack.split('\\n').length", "11")
+	expect(t, "class E extends Error { get name() { return 'E' + typeof this.stack } } try { new E(1).stack } catch (e) { e.message }", "Maximum call stack size exceeded")
+	expect(t, "['stack' in made, Object.keys(made).length, made.hasOwnProperty('stack'), Error.prototype.stack, ({__proto__: made}).stack].join()", "true,0,false,,")
+	expect(t, "made.stack = 5; [made.stack, thrown.stack.length > 9, new Error().stack.length > 5].join()", "5,true,true")
+	expect(t, "var e = new Error('a'); e.message = 'b'; e.stack.slice(0, 8) + structuredClone(e).stack.slice(0, 8)", "Error: bError: b")
+	expect(t, "try { Error.prototype.stack = 1 } catch (e) { e.name }", "TypeError")
+}
+
 @(test)
 js_exceptions_of_loops :: proc(t: ^testing.T) { // An iterator that cannot be closed is a matter of what is around the loop.
 	setup := "var it = {[Symbol.iterator]() { return this }, next: () => ({}), return() { throw 7 }}; "

@@ -197,7 +197,7 @@ exception_take :: proc "contextless" (vm: ^VM) -> (v: Value, ok: bool) {
 		return
 	}
 	v = keep(vm, vm.exception)
-	vm.error, vm.exception, vm.error_line = .None, UNDEFINED, 0
+	vm.error, vm.exception, vm.error_place = .None, UNDEFINED, {}
 	return v, true
 }
 
@@ -928,7 +928,7 @@ function_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	put_text(&b, "\n) {\n})" if len(args) == 0 else "\n})")
 	source := builder_done(&b) or_return
 	text := string_utf8(vm, as_string(source)) or_return
-	f := function_from_source(vm, text)
+	f := function_from_source(vm, text, "", 1)
 	(f != nil) or_return
 	return call(vm, object_value(f), object_value(vm.global))
 }
@@ -1035,8 +1035,8 @@ bound_call :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 function_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	callable_check(vm, this) or_return
 	f := (^Function)(as_object(this))
-	if f.code != nil && f.code.source != nil {
-		s := string_new(vm, string(f.code.source[f.code.from:f.code.to]))
+	if f.code != nil && f.code.to != 0 {
+		s := string_new(vm, source_text(f.code.source)[f.code.from:f.code.to])
 		return string_value(s) if s != nil else UNDEFINED, s != nil
 	}
 	b := builder(vm)
@@ -1235,7 +1235,7 @@ errors_setup :: proc "contextless" (vm: ^VM) -> bool {
 		(entry_add(vm, vm.protos[n.proto], vm.names[.Name], f.name, HIDDEN) != nil) or_return
 		(entry_add(vm, vm.protos[n.proto], vm.names[.Message], vm.names[.Empty], HIDDEN) != nil) or_return
 	}
-	return true
+	return getter_add(vm, vm.protos[.Error], "stack", error_stack, error_stack_set)
 }
 
 @(private="file")
@@ -1243,8 +1243,9 @@ error_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	new_target := vm.new_target
 	usual := Proto(as_int(vm.callee.data[0]))
 	proto := proto_for(vm, new_target, usual) or_return
-	e := object_new(vm, Object, .Error, proto)
+	e := error_object_new(vm, proto)
 	(e != nil) or_return
+	trace_take(vm, e) or_return
 	at := 1 if usual == .Aggregate_Error else 0
 	if message := arg(args, at); message != UNDEFINED {
 		s := to_string(vm, message) or_return
@@ -1284,7 +1285,7 @@ list_iterate :: proc "contextless" (vm: ^VM, from: Value) -> (list: ^Array, ok: 
 }
 
 // https://262.ecma-international.org/11.0/#sec-error.prototype.tostring
-@(private="file")
+@(private)
 error_to_string :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	if !is_object(this) {
 		return UNDEFINED, throw_type(vm, "Error.prototype.toString called on non-object")

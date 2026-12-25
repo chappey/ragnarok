@@ -1,0 +1,239 @@
+package js
+
+import "base:intrinsics"
+
+/*
+Where something is in the source of a script, for the console, for window.onerror, and for the `stack` of an error, which
+many sites send home.
+
+An instruction only knows a place in the text. Lines and columns are counted when somebody asks, as most errors are caught
+and nobody does. The script has no other way to its own source than Function.prototype.toString, so what is kept here
+tells it nothing new.
+*/
+
+TRACE_MOST :: 10 // our choice, the same as in V8: functions in the `stack` of an error
+
+// A script as it was given, in UTF-8 behind this. All that was compiled from it shares it, and compiles from it later.
+Source :: struct {
+	using header: Header,
+	name:         Value, // where it is from, as the host says: an address, or ""
+	line:         u32, // the number of its first line. For a function of the host that is not in the page, and so 0 or 2^32 - 1
+	length:       u32,
+}
+
+Place :: struct {
+	source: ^Source, // or nil if it is not known
+	at:     u32,
+}
+
+// A function that ran when the error was made, and where it was
+Trace_Step :: struct {
+	using place: Place,
+	name:        Value,
+}
+
+// Whatever `new Error` makes. Its text is only put together when a script reads `stack`.
+Error_Object :: struct {
+	using object: Object,
+	trace:        [^]Trace_Step, // or nil
+	steps:        u32,
+	stack:        Value, // UNDEFINED until somebody asks
+}
+
+@(private)
+source_text :: #force_inline proc "contextless" (s: ^Source) -> string {
+	return string(([^]u8)(uintptr(s) + size_of(Source))[:s.length])
+}
+
+@(private)
+source_new :: proc "contextless" (vm: ^VM, text, name: string, line: u32) -> ^Source {
+	of := string_new(vm, name)
+	if of == nil {
+		return nil
+	}
+	s := (^Source)(block_new(vm, .Source, size_of(Source) + len(text)))
+	if s != nil {
+		s.name, s.line, s.length = string_value(of), line, u32(len(text))
+		intrinsics.mem_copy_non_overlapping(rawptr(uintptr(s) + size_of(Source)), raw_data(text), len(text))
+		vm.fuel -= i64(len(text) >> 6)
+	}
+	return s
+}
+
+// Of the instruction before `pc`, which is the one that runs
+@(private)
+code_place :: proc "contextless" (code: ^Code, pc: int) -> Place {
+	low, high := 0, int(code.line_count)
+	for low < high {
+		middle := (low + high) / 2
+		if int(code.lines[middle].inst) < pc {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	return {code.source, code.lines[low - 1].from if low > 0 else code.from}
+}
+
+// Both begin at 1. A column is a UTF-16 unit, as in all browsers.
+// https://262.ecma-international.org/11.0/#sec-line-terminators
+@(private)
+place_find :: proc "contextless" (vm: ^VM, place: Place) -> (line, column: u32) {
+	if place.source == nil {
+		return
+	}
+	text := source_text(place.source)
+	text = text[:min(int(place.at), len(text))]
+	vm.fuel -= i64(len(text) >> 5)
+	line = place.source.line
+	from := 0
+	for i in 0 ..< len(text) {
+		switch text[i] {
+		case '\n':
+		case '\r':
+			if i + 1 < int(place.source.length) && source_text(place.source)[i + 1] == '\n' {
+				continue
+			}
+		case 0xA8, 0xA9: // U+2028 or U+2029
+			if i < 2 || text[i - 1] != 0x80 || text[i - 2] != 0xE2 {
+				continue
+			}
+		case: continue
+		}
+		line += 1
+		from = i + 1
+	}
+	column = 1
+	for c in transmute([]u8)text[from:] {
+		if c & 0xC0 != 0x80 {
+			column += 2 if c >= 0xF0 else 1
+		}
+	}
+	return
+}
+
+@(private)
+error_object_new :: proc "contextless" (vm: ^VM, proto: ^Object) -> ^Error_Object {
+	e := object_new(vm, Error_Object, .Error, proto)
+	if e != nil {
+		e.stack = UNDEFINED
+	}
+	return e
+}
+
+// Notes which functions run. `first` goes in front of them, if it is somewhere. The error has to be kept by something.
+@(private)
+trace_take :: proc "contextless" (vm: ^VM, e: ^Error_Object, first := Place{}) -> bool {
+	begun := 1 if first.source != nil else 0
+	count := min(vm.frame_count + begun, TRACE_MOST)
+	if count == 0 {
+		return true
+	}
+	temps := vm.temps_count
+	defer vm.temps_count = temps
+	steps := raw_new(vm, Trace_Step, count)
+	if steps == nil {
+		return false
+	}
+	if begun > 0 {
+		steps[0] = {first, UNDEFINED}
+	}
+	for i in begun ..< count {
+		frame := &vm.frames[vm.frame_count - 1 - (i - begun)]
+		steps[i] = {code_place(frame.function.code, frame.pc), frame.function.code.name}
+	}
+	e.trace, e.steps = steps, u32(count)
+	return true
+}
+
+// Something was thrown, or the script ended, in the function on top. It is noted once, as others are left after it.
+@(private)
+error_note :: proc "contextless" (vm: ^VM) {
+	if vm.error_place.source != nil {
+		return
+	}
+	frame := &vm.frames[vm.frame_count - 1]
+	vm.error_place = code_place(frame.function.code, frame.pc)
+	if vm.error != .Thrown || !is_object(vm.exception) || as_object(vm.exception).kind != .Error {
+		return
+	}
+	// One that the engine has made does not have it yet: only here it is sure that each frame says where it is.
+	if e := (^Error_Object)(as_object(vm.exception)); e.trace == nil && e.stack == UNDEFINED {
+		vm.top = frame.base + int(frame.function.code.slots)
+		trace_take(vm, e)
+	}
+}
+
+// Tells the host.
+@(private)
+error_tell :: proc "contextless" (vm: ^VM) {
+	if vm.error != .None && vm.error_place.source != nil {
+		vm.error_line, vm.error_column = place_find(vm, vm.error_place)
+	}
+}
+
+// The name that the host gave to the script in which something went wrong, or "" if it is not known. It may be put into the
+// buffer, and is there until the VM is used again.
+vm_error_name :: proc "contextless" (vm: ^VM, buffer: []u8) -> string {
+	return "" if vm.error_place.source == nil else string_text(as_string(vm.error_place.source.name), buffer)
+}
+
+/*
+What a script reads as `stack`. No edition has it, but all browsers do. It is a property of the prototype as proposed, and
+the text is as in V8, which has a pattern that most programs that read it know.
+https://tc39.es/proposal-error-stack-accessor/#sec-get-error.prototype.stack
+*/
+@(private)
+error_stack :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	if !is_object(this) {
+		return UNDEFINED, throw_type(vm, "Error.prototype.stack called on non-object")
+	}
+	if as_object(this).kind != .Error {
+		return UNDEFINED, true
+	}
+	e := (^Error_Object)(as_object(this))
+	if e.stack != UNDEFINED {
+		return e.stack, true
+	}
+	head := error_to_string(vm, this, nil) or_return // It may run a script, which reads this as well.
+	if e.stack != UNDEFINED {
+		return e.stack, true
+	}
+	b := builder(vm)
+	put_string(&b, as_string(head))
+	for step in e.trace[:e.steps] {
+		burn(vm, 1) or_return
+		put_text(&b, "\n    at ")
+		is_named := is_string(step.name) && as_string(step.name).length > 0
+		if is_named {
+			put_string(&b, as_string(step.name))
+			put_text(&b, " (")
+		}
+		if name := as_string(step.source.name); name.length > 0 {
+			put_string(&b, name)
+		} else {
+			put_text(&b, "<anonymous>")
+		}
+		line, column := place_find(vm, step)
+		for n in ([2]u32{line, column}) {
+			buffer: [NUMBER_TEXT]u8
+			put_unit(&b, ':')
+			put_text(&b, integer_text(buffer[:], i64(n)))
+		}
+		if is_named {
+			put_unit(&b, ')')
+		}
+	}
+	e.stack = builder_done(&b) or_return
+	return e.stack, true
+}
+
+// Whoever sets it gets a property of the object itself. Unlike as proposed, that can be anything, as in browsers.
+// https://tc39.es/proposal-error-stack-accessor/#sec-set-error.prototype.stack
+@(private)
+error_stack_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	if !is_object(this) || this == object_value(vm.protos[.Error]) {
+		return UNDEFINED, throw_type(vm, "Cannot set the stack of this value")
+	}
+	return UNDEFINED, define(vm, as_object(this), key_of(vm, "stack") or_return, arg(args, 0))
+}
