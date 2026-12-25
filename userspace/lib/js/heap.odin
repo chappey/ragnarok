@@ -18,8 +18,13 @@ TEMPS_MOST :: 256 // our choice. With more than that nothing is collected until 
 TRIES_MOST :: 32 // our choice: blocks looked at in a list of large ones before the next one is taken
 
 // To test natives: a collection at every chance, and what it frees is overwritten. A value that a native forgot to keep is
-// gone at once then, and not once in a million runs. `odin build ... -define:JS_COLLECT_ALWAYS=true`
-COLLECT_ALWAYS :: #config(JS_COLLECT_ALWAYS, false)
+// gone at once then, and not once in a million runs. `odin build ... -define:JS_COLLECT_EVERY=1`, or more for long scripts
+COLLECT_EVERY :: #config(JS_COLLECT_EVERY, 0)
+
+when COLLECT_EVERY > 0 {
+	@(private="file")
+	collect_turn: int
+}
 
 @(private)
 block_at :: #force_inline proc "contextless" (vm: ^VM, at: u32) -> ^Header {
@@ -111,8 +116,9 @@ block_new :: proc "contextless" (vm: ^VM, kind: Kind, bytes: int) -> ^Header {
 		return nil
 	}
 	granules := u32((bytes + GRANULE - 1) / GRANULE)
-	when COLLECT_ALWAYS {
-		if vm.compiling == 0 && vm.temps_count <= TEMPS_MOST {
+	when COLLECT_EVERY > 0 {
+		collect_turn += 1
+		if vm.compiling == 0 && vm.temps_count <= TEMPS_MOST && collect_turn % COLLECT_EVERY == 0 {
 			collect(vm)
 		}
 	}
@@ -165,6 +171,11 @@ raw_free :: proc "contextless" (vm: ^VM, raw: rawptr) {
 	}
 	h := header_of(raw)
 	at := block_index(vm, h)
+	when COLLECT_EVERY > 0 {
+		for &byte in ([^]u8)(raw)[:int(h.size - 1) * GRANULE] {
+			byte = 0xDD
+		}
+	}
 	for i in 0 ..< min(vm.temps_count, TEMPS_MOST) {
 		if vm.temps[i] == h {
 			vm.temps[i] = nil
@@ -527,7 +538,7 @@ sweep :: proc "contextless" (vm: ^VM) {
 			if free_from == 0 {
 				free_from = at
 			}
-			when COLLECT_ALWAYS {
+			when COLLECT_EVERY > 0 {
 				for &byte in ([^]u8)(h)[:int(size) * GRANULE] {
 					byte = 0xDD
 				}
@@ -539,5 +550,7 @@ sweep :: proc "contextless" (vm: ^VM) {
 		vm.frontier = free_from
 	}
 	// With little left, there is one collection after the other. They have to end as well.
-	vm.fuel -= i64(blocks >> 3)
+	when COLLECT_EVERY == 0 {
+		vm.fuel -= i64(blocks >> 3)
+	}
 }
