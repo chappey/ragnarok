@@ -380,6 +380,10 @@ port_read :: proc(text: string) -> int {
 	return port
 }
 
+// QEMU keeps the code that it makes of ours in a buffer, takes all of its memory at once, and begins anew when it is full.
+// Our choice: a scenario that starts three times needs 102 MiB, and a desktop with large pages and eight programs 67.
+CODE_BYTES :: 128 << 20
+
 // Builds everything and returns the QEMU command line shared by all VM commands. An ephemeral machine only
 // takes what is there.
 prepare_vm :: proc(o: Options) -> []string {
@@ -419,7 +423,7 @@ prepare_vm :: proc(o: Options) -> []string {
 	}
 	card := []string{"-netdev", network, "-device", "virtio-net-pci,netdev=net,disable-legacy=on,iommu_platform=on"}
 	return concat({
-		qemu, "-M", "q35", "-accel", "tcg", "-cpu", "max",
+		qemu, "-M", "q35", "-accel", fmt.tprintf("tcg,tb-size=%d", CODE_BYTES >> 20), "-cpu", "max",
 		"-device", iommu_option(qemu),
 		"-nodefaults", "-boot", "menu=off",
 		"-drive", fmt.tprintf("if=pflash,format=raw,readonly=on,file=%s", firmware),
