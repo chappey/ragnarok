@@ -1,13 +1,13 @@
 package read
 
 import "lib:fmt"
+import "lib:ipc"
 import "lib:paper"
 import "lib:pdf"
 import "lib:ui"
 import "lib:xml"
 
 // A text as a PDF. lib:pdf gives it its pages, and here it is said what each block of the book is.
-
 
 @(private = "file")
 g_marker: [24]u8
@@ -19,8 +19,8 @@ paper_ask :: proc "contextless" () {
 		g_message = "This is a PDF already"
 		return
 	}
-
-	paper.ask(paper_source(), g_name)
+	path: [ipc.PATH_BYTES_MOST * 2]u8
+	paper.ask(paper_source(), path_or_name(path[:]))
 	paper_say()
 }
 
@@ -48,8 +48,15 @@ title_of :: proc "contextless" (d: ^Document) -> string {
 
 // Writes it if the user has chosen a file.
 paper_save :: proc "contextless" () {
-	paper.chosen_save(paper_source(), g_name, title_of(document()), picture_put)
+	path: [ipc.PATH_BYTES_MOST * 2]u8
+	paper.chosen_save(paper_source(), path_or_name(path[:]), title_of(document()), picture_put)
 	paper_say()
+}
+
+@(private = "file")
+path_or_name :: proc "contextless" (into: []u8) -> string {
+	path := document_path(into)
+	return path if path != "" else g_name
 }
 
 paper_say :: proc "contextless" () {

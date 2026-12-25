@@ -95,7 +95,10 @@ g_every: int // so many of g_papers are one line of it, of which it has the firs
 @(private)
 g_pages: [len(g_papers)]int // by line. -1: not known yet
 @(private)
-g_file: ui.Field // what the text comes from, as of the last question
+g_file: struct { // what the text comes from, as of the last question
+	bytes: [2 * ipc.PATH_BYTES_MOST]u8,
+	count: int,
+}
 @(private)
 g_is_asked: bool // the last question where to save was ours
 @(private)
@@ -126,6 +129,22 @@ g_waits: struct { // what the program said when it was asked last
 @(private)
 g_save: ipc.Save
 
+@(private)
+file_name :: proc "contextless" () -> string {
+	return name_last(string(g_file.bytes[:g_file.count]))
+}
+
+// What stands behind the last / of a path
+@(private)
+name_last :: proc "contextless" (path: string) -> string {
+	for i := len(path) - 1; i >= 0; i -= 1 {
+		if path[i] == '/' {
+			return path[i + 1:]
+		}
+	}
+	return path
+}
+
 // Whoever has the time in 12 hours, and lives in the Americas, most likely has the paper from there.
 prefers_letter :: proc "contextless" () -> bool {
 	p := ipc.window_preferences()
@@ -146,7 +165,8 @@ name_make :: proc "contextless" (file: string) -> (name: ui.Field) {
 	return
 }
 
-// Shows the papers, if there is anything to make pages of. `file` is the name of what the text comes from.
+// Shows the papers, if there is anything to make pages of. `file` is what the text comes from, with its path if it can have
+// one, as files elsewhere may have the same name.
 ask :: proc "contextless" (source: Source, file: string) {
 	stop()
 	note_clear()
@@ -158,7 +178,7 @@ ask :: proc "contextless" (source: Source, file: string) {
 		paper += 1 if pages.is_wide(g_papers[paper].size) else 0
 	}
 	g_pages = -1
-	ui.field_set(&g_file, file)
+	g_file.count = copy(g_file.bytes[:], file)
 	g_list = {count = len(g_papers) / g_every, picked = paper / g_every}
 	g_panel = .List
 	if count_begin(source, .Count, g_list.picked) {
@@ -241,7 +261,7 @@ paper_pick :: proc "contextless" () {
 		trouble_say("That would be more than 16384 pages")
 		return
 	}
-	name := name_make(ui.field_text(&g_file))
+	name := name_make(file_name())
 	if !app.choose_save(ui.field_text(&name), ".pdf") {
 		trouble_say("First choose the file that was asked for before")
 		return
@@ -268,10 +288,8 @@ chosen_save :: proc "contextless" (source: Source, file, title: string, prepare:
 	if w.target, ok = app.chosen_take(); !ok {
 		return
 	}
-	asked: ui.Field
-	ui.field_set(&asked, file) // cut as the other one, if at all
-	if ui.field_text(&asked) != ui.field_text(&g_file) {
-		trouble_say("Not saved, as something else is open now than ", ui.field_text(&g_file))
+	if file[:min(len(file), len(g_file.bytes))] != string(g_file.bytes[:g_file.count]) {
+		trouble_say("Not saved, as something else is open now than ", file_name())
 		return
 	}
 	w.prepare = prepare
@@ -409,15 +427,7 @@ write_end :: proc "contextless" (source: Source) {
 		trouble_say("Not saved: ", ipc.fs_error_text(error))
 		return
 	}
-	path := string(w.target.root[:w.target.root_count])
-	name := path
-	for i := len(path) - 1; i >= 0; i -= 1 {
-		if path[i] == '/' {
-			name = path[i + 1:]
-			break
-		}
-	}
-	ui.phrase_add(&g_note, "Saved ", name, ", ")
+	ui.phrase_add(&g_note, "Saved ", name_last(string(w.target.root[:w.target.root_count])), ", ")
 	pages_say(&g_note, w.pages)
 	if pages, ok := source.(Pages); ok {
 		pages.about(&g_note)

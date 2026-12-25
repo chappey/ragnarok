@@ -1,5 +1,7 @@
 package sheet
 
+import "lib:app"
+import "lib:fmt"
 import "lib:ipc"
 import "lib:paper"
 import "lib:pdf"
@@ -20,7 +22,8 @@ g_paper: struct {
 // Shows the papers.
 paper_ask :: proc "contextless" () {
 	g_drag, g_drag_next_us = .None, 0
-	paper.ask(paper_source(), ui.field_text(&g_name))
+	path: [2 * ipc.PATH_BYTES_MOST]u8
+	paper.ask(paper_source(), path_of(path[:]))
 	paper_say()
 }
 
@@ -30,9 +33,27 @@ paper_save :: proc "contextless" () {
 	if sheet.is_computing(&g_sheet) { // even if it was stopped
 		compute_wanted()
 	}
-	name := ui.field_text(&g_name)
-	paper.chosen_save(paper_source(), name, name)
+	path: [2 * ipc.PATH_BYTES_MOST]u8
+	paper.chosen_save(paper_source(), path_of(path[:]), ui.field_text(&g_name))
 	paper_say()
+}
+
+// Where the sheet is, or only its name if it is not saved yet
+@(private = "file")
+path_of :: proc "contextless" (into: []u8) -> string {
+	name := ui.field_text(&g_name)
+	folder := &g_chosen
+	for &given in app.g_folders[:app.g_folder_count] {
+		folder = &given if &given.files == g_files else folder
+	}
+	if g_files == nil || &folder.files != g_files {
+		return name
+	}
+	path := app.folder_path(folder, into)
+	if g_single {
+		return path
+	}
+	return string(into[:len(path) + len(fmt.bprintf(into[len(path):], "/%s", name))])
 }
 
 // Goes on with counting or writing. True if that shows.
