@@ -37,6 +37,7 @@ Id :: enum u8 {
 	Rec,
 	Pdf,
 	Find,
+	Backup,
 	Wasm,
 	Splash,
 	// The network
@@ -499,6 +500,37 @@ tools := [Id]Tool {
 		program = "find",
 		kind    = .Stream,
 		grants  = {.Read},
+	},
+	.Backup = {
+		name    = "backup",
+		about   = "keep copies of a folder on another disk, and get files back as they were",
+		verbs   = {
+			{
+				name  = "save",
+				about = "copy what is new or has changed, and keep what that replaces",
+				args  = {{name = "folder", type = .Folder, given = true}, {name = "to", type = .Output_Twice}},
+				flags = {
+					{name = "full", about = "read all files, and not only those with another date or size"},
+					{name = "from-other", about = "go on with a backup that was made of another folder"},
+				},
+			},
+			{
+				name  = "restore",
+				about = "get all files back, or only some paths, as they were at the last run",
+				args  = {{name = "from", type = .Folder, given = true}, {name = "to", type = .Output_Folder}, {name = "path", type = .Text, count = .Any}},
+				flags = {
+					{name = "at", about = "as they were at this run", value = "run", type = .Number},
+					{name = "over", about = "also in place of files that are different"},
+				},
+			},
+			{name = "list", about = "which runs there are", args = {{name = "from", type = .Folder, given = true}}},
+			{name = "check", about = "read every copy, and compare it with what was saved", args = {{name = "from", type = .Folder, given = true}}},
+			{name = "forget", about = "delete all that only runs before this one need", args = {{name = "from", type = .Output_Twice}, {name = "run", type = .Number}}},
+		},
+		colors  = true, // it has none, but shows how far it is
+		program = "backup",
+		kind    = .Stream,
+		grants  = {.Read, .Write},
 	},
 	.Net = {
 		name   = "net",

@@ -212,7 +212,9 @@ tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_fi
 			}
 		}
 		if tool.is_given(arg) || (kind == .Value && tool.is_file(type)) {
-			run_path(word, type, read_only = type != .Output && type != .Output_Folder) or_return
+			for _ in 0 ..< (2 if type == .Output_Twice else 1) {
+				run_path(word, type, read_only = !tool.is_output(type)) or_return
+			}
 			continue
 		}
 		if kind != .Operand || type != .Path {

@@ -61,6 +61,7 @@ connect :: proc "contextless" (start: ^ipc.Start) {
 Word :: struct {
 	text:  string,
 	files: ^ipc.Files, // of a file or folder: a connection to only that, where its path is ""
+	second: ^ipc.Files, // of an .Output_Twice: another connection to the same
 }
 
 @(private)
@@ -126,6 +127,14 @@ open :: proc "contextless" (start: ^ipc.Start) -> (id: Id, verb: string, operand
 			}
 			word.files = &g_files[files]
 			files += 1
+			if type == .Output_Twice { // whose path then comes twice
+				ipc.arg_next(&at)
+				if files == g_file_count {
+					fail("a file is missing: ", text)
+				}
+				word.second = &g_files[files]
+				files += 1
+			}
 		}
 		switch kind {
 		case .Verb:    g_entry, verb = reader.entry, text

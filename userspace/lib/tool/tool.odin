@@ -19,6 +19,7 @@ Type :: enum u8 {
 	Either_New, // the same, or a file that is not there yet
 	Output, // a file that a stream tool makes or changes
 	Output_Folder, // the same for all in a folder
+	Output_Twice, // the same on two connections, for a tool that writes two files there at once. See Word
 	Far_Path, // a Path that is given, or a file on another machine, which is only a word. See is_far
 	Far_Output, // the same with an Output
 	Page, // a Path that is given, or the address of a page, which is only a word. See is_address
@@ -272,16 +273,21 @@ is_far :: proc "contextless" (word: string) -> bool {
 }
 
 is_file :: proc "contextless" (type: Type) -> bool {
-	return type == .Path || type == .Folder || type == .Either || type == .Either_New || type == .Output || type == .Output_Folder
+	return type == .Path || type == .Folder || type == .Either || type == .Either_New || type == .Output || type == .Output_Folder || type == .Output_Twice
 }
 
 is_folder :: proc "contextless" (type: Type) -> bool {
-	return type == .Folder || type == .Output_Folder
+	return type == .Folder || type == .Output_Folder || type == .Output_Twice
+}
+
+// Whether what stands there is given to be written to.
+is_output :: proc "contextless" (type: Type) -> bool {
+	return type == .Output || type == .Output_Folder || type == .Output_Twice
 }
 
 // Whether a stream tool gets a connection to the file or folder that stands there.
 is_given :: proc "contextless" (a: Arg) -> bool {
-	return a.type == .Output || a.type == .Output_Folder || (a.given && is_file(a.type))
+	return is_output(a.type) || (a.given && is_file(a.type))
 }
 
 // Whether a stream tool gets what is in the file that stands there, and does not hear of the word itself.

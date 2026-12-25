@@ -157,6 +157,7 @@ g_types := [tool.Type]string {
 	.Either_New    = "file or folder",
 	.Output        = "path of a file to write",
 	.Output_Folder = "folder to write to",
+	.Output_Twice  = "folder to write to",
 	.Page          = "path of a file, or the address of a page",
 	.Far_Path      = "path of a file, or user@host:path",
 	.Far_Output    = "path of a file to write, or user@host:path",
