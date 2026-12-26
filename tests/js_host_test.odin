@@ -528,3 +528,47 @@ js_host_little_memory :: proc(t: ^testing.T) {
 		testing.expect_value(t, run("log(boxes[0].name, boxes[0].own0, boxes.length)"), "alpha 0 4;")
 	}
 }
+
+// A heap that begins small gets more from its host while scripts run and while they are compiled, and ends as any other once
+// there is no more.
+@(test)
+js_heap_grows :: proc(t: ^testing.T) {
+	Host :: struct {
+		bytes, most, asked: int,
+	}
+	memory := make([]u8, 64 << 20)
+	defer delete(memory)
+	vm := new(js.VM)
+	defer free(vm)
+	host := Host{1 << 20, 48 << 20, 0}
+	testing.expect(t, js.vm_init(vm, memory[:host.bytes], 1))
+	vm.host_user_ptr = &host
+	vm.on_more = proc "contextless" (vm: ^js.VM, user_ptr: rawptr, bytes: int) -> int {
+		h := (^Host)(user_ptr)
+		part := max((bytes + 0xFFFF) &~ 0xFFFF, 1 << 20)
+		h.asked += 1
+		if bytes > h.most - h.bytes || part > h.most - h.bytes {
+			return 0
+		}
+		h.bytes += part
+		return part
+	}
+	run :: proc(vm: ^js.VM, source: string) -> (js.Value, js.Error) {
+		vm.fuel = 1 << 40
+		return js.vm_eval(vm, source)
+	}
+	v, error := run(vm, "var all = []; for (let i = 0; i < 100000; i++) all.push({i, text: 'n' + i}); let sum = 0; for (const x of all) sum += x.i + x.text.length; sum")
+	testing.expect_value(t, error, js.Error.None)
+	testing.expect_value(t, js.as_number(v), f64(4999950000 + 588890))
+	testing.expect(t, host.bytes > 10 << 20 && host.bytes < host.most, "the heap did not grow, or did not stop")
+
+	before := host.bytes // what is thrown away needs no more
+	_, error = run(vm, "for (let i = 0; i < 3000000; i++) ({i}); 0")
+	testing.expect_value(t, error, js.Error.None)
+	testing.expect(t, host.bytes <= before + 40 << 20)
+
+	_, error = run(vm, "let threw = 0; try { new ArrayBuffer(1 << 30) } catch (e) { threw = 1 } if (!threw) throw 1; for (;;) all.push([1, 2, 3])")
+	testing.expect_value(t, error, js.Error.Out_Of_Memory)
+	testing.expect(t, host.bytes <= host.most)
+	testing.expect(t, int(vm.granules) * js.GRANULE <= host.bytes)
+}

@@ -15,6 +15,8 @@ GRANULE    :: 16
 SMALL_MOST :: 64 // granules: smaller blocks have a list for each size, larger ones one for each power of two
 BINS       :: SMALL_MOST + 26
 TEMPS_MOST :: 256 // our choice. With more than that nothing is collected until there are less again
+GRANULES_MOST :: 1 << 28 // our choice: 4 GiB, so that no sum of two of them wraps
+GARBAGE_MOST :: 32 << 20 / GRANULE // our choice: how much may be made at least before the next collection, once that much is in use
 TRIES_MOST :: 32 // our choice: blocks looked at in a list of large ones before the next one is taken
 
 // To test natives: a collection at every chance, and what it frees is overwritten. A value that a native forgot to keep is
@@ -108,6 +110,17 @@ block_take :: proc "contextless" (vm: ^VM, granules: u32, end: u32, thorough: bo
 	return nil
 }
 
+// Asks the host for more. False if that is not enough.
+@(private="file")
+heap_grow :: proc "contextless" (vm: ^VM, granules: u32) -> bool {
+	if vm.on_more == nil || granules > GRANULES_MOST - vm.granules {
+		return false
+	}
+	more := vm.on_more(vm, vm.host_user_ptr, int(granules) * GRANULE) / GRANULE
+	vm.granules += u32(min(more, GRANULES_MOST - int(vm.granules)))
+	return more >= int(granules)
+}
+
 // All zero behind the header. Nil when the memory is full, which ends the script.
 @(private)
 block_new :: proc "contextless" (vm: ^VM, kind: Kind, bytes: int) -> ^Header {
@@ -122,7 +135,7 @@ block_new :: proc "contextless" (vm: ^VM, kind: Kind, bytes: int) -> ^Header {
 @(private="file")
 block_try :: proc "contextless" (vm: ^VM, kind: Kind, bytes: int) -> ^Header {
 	no_collection(vm)
-	if bytes > int(vm.granules) * GRANULE {
+	if bytes > (int(vm.granules) if vm.on_more == nil else GRANULES_MOST) * GRANULE {
 		return nil
 	}
 	granules := u32((bytes + GRANULE - 1) / GRANULE)
@@ -138,6 +151,9 @@ block_try :: proc "contextless" (vm: ^VM, kind: Kind, bytes: int) -> ^Header {
 			collect(vm)
 		}
 		h = block_take(vm, granules, vm.granules, true)
+	}
+	if h == nil && heap_grow(vm, granules - (vm.granules - vm.frontier)) {
+		h = block_take(vm, granules, vm.granules, false)
 	}
 	if h == nil {
 		return nil
@@ -649,9 +665,13 @@ collect :: proc "contextless" (vm: ^VM) {
 		}
 	}
 	sweep(vm)
-	// The next one is due when there is about as much again. If it came only when the memory is full, what is in use
-	// would be all over it, with no room for anything large in between.
-	vm.limit = min(max(vm.used * 2 + vm.granules / 8, vm.frontier + vm.granules / 32), vm.granules)
+	// The next one is due when there is about as much again, or some more if that is a lot. If it came only when the memory is
+	// full, what is in use would be all over it, with no room for anything large in between.
+	vm.limit = max(vm.used + min(vm.used, GARBAGE_MOST) + vm.granules / 8, vm.frontier + vm.granules / 32)
+	if vm.limit > vm.granules {
+		heap_grow(vm, vm.limit - vm.granules)
+		vm.limit = min(vm.limit, vm.granules)
+	}
 	vm.collections += 1
 	vm.phase = .None
 }

@@ -122,9 +122,6 @@ Reads the text of a module, which runs nothing. The error is a SyntaxError in `V
 vm_module_read :: proc "contextless" (vm: ^VM, source: string, name := "", line: u32 = 1) -> (module: Module_Id, error: Error) {
 	enter(vm)
 	temps := vm.temps_count
-	if vm.frontier > vm.granules / 2 && vm.temps_count <= TEMPS_MOST {
-		collect(vm) // not possible while it is compiled
-	}
 	if m := object_new(vm, Module, .Module, nil); m != nil {
 		if m.function = function_from_source(vm, source, name, line, .Module, module = m); m.function != nil {
 			id, _ := handle_add(vm, &vm.modules, object_value(m), int(vm.modules_most), "Too many modules")

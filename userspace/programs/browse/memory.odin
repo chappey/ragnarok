@@ -5,6 +5,7 @@ import "lib:draw"
 import "lib:ipc"
 import "lib:keys"
 import "lib:page"
+import "lib:sys"
 import "lib:theme"
 import "lib:ui"
 
@@ -51,6 +52,74 @@ memory_is_there :: proc "contextless" (bytes: int) -> bool {
 	return at != nil
 }
 
+/*
+The memory of the scripts of a page. It begins small and grows where it is, as most pages need little and some more than 100
+MiB. Each part is a mapping of its own, and nothing else is ever mapped behind the first one.
+*/
+@(private = "file")
+HEAP_AT :: uintptr(0x4100_0000_0000) // our choice, 1 TiB behind this program. Memory without an address is given from 4 GiB on
+@(private = "file")
+HEAP_FIRST_BYTES :: 16 << 20 // our choice
+@(private = "file")
+HEAP_PART_BYTES :: 8 << 20 // our choice, the least that comes at a time
+@(private = "file")
+g_heap_parts: [32]int // bytes of each, one behind the other
+@(private = "file")
+g_heap_part_count, g_heap_bytes: int
+
+@(private = "file")
+heap_add :: proc "contextless" (bytes: int) -> bool {
+	(g_heap_part_count < len(g_heap_parts)) or_return
+	region, none := sys.region_new(u64(bytes / sys.PAGE_BYTES))
+	(none == .None) or_return
+	_, error := sys.region_map(region, {.Read, .Write}, u64(HEAP_AT) + u64(g_heap_bytes))
+	sys.handle_close(region) // the mapping keeps it
+	(error == .None) or_return
+	g_heap_parts[g_heap_part_count] = bytes
+	g_heap_part_count += 1
+	g_heap_bytes += bytes
+	return true
+}
+
+// nil if there is no room at all
+heap_open :: proc "contextless" () -> []u8 {
+	LEAST :: 4 << 20 // our choice
+	for bytes := HEAP_FIRST_BYTES; bytes >= LEAST; bytes /= 2 {
+		if heap_add(bytes) {
+			if bytes == LEAST || memory_is_there(UNPACK_LEAST) { // the rest is for pictures
+				break
+			}
+			heap_close()
+		}
+	}
+	at := ([^]u8)(HEAP_AT)
+	return at[:g_heap_bytes] if g_heap_bytes > 0 else nil
+}
+
+heap_size :: proc "contextless" () -> int {
+	return g_heap_bytes
+}
+
+// At least so many bytes behind what is there, and how many it is. 0 if too little would be left for pictures.
+heap_more :: proc "contextless" (bytes: int) -> int {
+	if bytes > ipc.memory_most() {
+		return 0
+	}
+	part := max((bytes + 1 << 20 - 1) &~ (1 << 20 - 1), HEAP_PART_BYTES)
+	if !memory_is_there(part + max(UNPACK_LEAST, g_heap_bytes / 8)) || !heap_add(part) {
+		return 0
+	}
+	return part
+}
+
+heap_close :: proc "contextless" () {
+	at := HEAP_AT
+	for bytes in g_heap_parts[:g_heap_part_count] {
+		sys.region_unmap(rawptr(at), u64(bytes / sys.PAGE_BYTES))
+		at += uintptr(bytes)
+	}
+	g_heap_part_count, g_heap_bytes = 0, 0
+}
 // Something of the page stays away.
 memory_note :: proc "contextless" () {
 	note_set("Not enough memory for all of this page. Close other windows and reload")

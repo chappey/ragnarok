@@ -240,7 +240,8 @@ VM :: struct {
 	error_column:     u32,
 
 	heap:             [^]u8,
-	granules:         u32,
+	granules:         u32, // that are there
+	on_more:          proc "contextless" (vm: ^VM, user_ptr: rawptr, bytes: int) -> int, // or nil: more memory right behind the heap, at least that much, and how much it is. 0 if there is none
 	frontier:         u32, // blocks have been made up to here
 	limit:            u32, // how far that may go before there is a collection
 	bins:             [BINS]u32, // free blocks by size
@@ -303,6 +304,7 @@ VM :: struct {
 /*
 Makes everything that is there before a script runs. All of `memory` belongs to the VM from then on, and has to stay where
 it is, as the VM itself. A sixteenth of it is for the variables of functions that run. False if it is too small.
+A host that sets `VM.on_more` after this can begin with little: it is asked for more, which has to follow what is there.
 */
 vm_init :: proc "contextless" (vm: ^VM, memory: []u8, seed: u64 = 0) -> bool {
 	intrinsics.mem_zero(vm, size_of(VM))
@@ -319,7 +321,7 @@ vm_init :: proc "contextless" (vm: ^VM, memory: []u8, seed: u64 = 0) -> bool {
 	vm.frames = ([^]Frame)(start)
 	start = (start + uintptr(vm.frames_most * size_of(Frame)) + GRANULE - 1) &~ (GRANULE - 1)
 	vm.heap = ([^]u8)(start)
-	vm.granules = u32(min((end - start) / GRANULE, 1 << 28))
+	vm.granules = u32(min((end - start) / GRANULE, uintptr(GRANULES_MOST)))
 	vm.frontier = 1
 	vm.limit = vm.granules / 2
 	vm.lexical_version = 1
@@ -408,9 +410,6 @@ told. A host that makes hundreds of them between two calls sets `VM.temps_count`
 vm_eval :: proc "contextless" (vm: ^VM, source: string, name := "", line: u32 = 1) -> (result: Value, error: Error) {
 	enter(vm)
 	temps := vm.temps_count
-	if vm.frontier > vm.granules / 2 && vm.temps_count <= TEMPS_MOST {
-		collect(vm) // not possible while it is compiled
-	}
 	f := function_from_source(vm, source, name, line)
 	if f != nil {
 		result, _ = call(vm, object_value(f), object_value(vm.global))

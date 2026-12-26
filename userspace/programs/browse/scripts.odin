@@ -36,8 +36,6 @@ HIDDEN_US    :: u64(1_000_000) // between two rounds of timers while nobody can 
 FUEL_PART    :: 100_000
 RUNS_MOST    :: 128 // scripts that wait
 POLICY_BYTES :: BLOCK_BYTES // a longer one allows nothing
-@(private = "file", rodata)
-g_heaps := [?]int{112 << 20, 96 << 20, 80 << 20, 64 << 20, 48 << 20, 32 << 20, 24 << 20, 16 << 20, 12 << 20, 8 << 20, 4 << 20} // the first one that there is room for
 
 Scripts :: enum u8 {
 	None, // the page can have none
@@ -139,16 +137,7 @@ scripts_open :: proc "contextless" (is_site: bool) -> bool {
 	pixels_resize(g_pixels_plan / 4) // so that the window takes hardly more than without scripts
 	s.dom = (^dom.Dom)(memory_try(size_of(dom.Dom)))
 	if s.dom != nil {
-		for bytes, i in g_heaps {
-			at := memory_try(bytes)
-			if at != nil && (i == len(g_heaps) - 1 || memory_is_there(max(UNPACK_LEAST, bytes / 2))) { // the rest is for pictures
-				s.heap = at[:bytes]
-				break
-			}
-			if at != nil {
-				ipc.memory_free(at, bytes)
-			}
-		}
+		s.heap = heap_open()
 	}
 	if s.heap == nil {
 		scripts_close()
@@ -171,6 +160,7 @@ scripts_start :: proc "contextless" () {
 	hooks := dom.Hooks {
 		agent = AGENT,
 		now   = proc "contextless" (_: rawptr) -> f64 {return f64(ipc.now_us() - g_scripts.began_us) / 1000},
+		more  = proc "contextless" (_: rawptr, bytes: int) -> int {return heap_more(bytes)},
 		go    = proc "contextless" (_: rawptr, address: string) {address_set(&g_scripts.going, address)},
 		move  = proc "contextless" (_: rawptr, address: string, push: bool) -> u32 {
 			s := &g_scripts
@@ -247,15 +237,13 @@ wrong_add :: proc "contextless" (text: string) {
 scripts_close :: proc "contextless" () {
 	s := &g_scripts
 	if s.dom != nil {
-		g_script_memory = {len(s.heap), js.vm_used(&s.dom.vm) if s.heap != nil else 0, size_of(dom.Dom)}
+		g_script_memory = {heap_size(), js.vm_used(&s.dom.vm) if s.heap != nil else 0, size_of(dom.Dom)}
 		dom.close(s.dom)
 		ipc.memory_free(([^]u8)(s.dom), size_of(dom.Dom))
 	}
 	calls_drop()
 	kept_close()
-	if s.heap != nil {
-		ipc.memory_free(raw_data(s.heap), len(s.heap))
-	}
+	heap_close()
 	intrinsics.mem_zero(s, size_of(g_scripts))
 	g_runs, g_module_parts = {}, {}
 	told_clear()

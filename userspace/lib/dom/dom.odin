@@ -140,6 +140,8 @@ Hooks :: struct {
 	user_ptr:  rawptr,
 	agent:     string, // what the program calls itself
 	now:       proc "contextless" (user_ptr: rawptr) -> f64, // milliseconds since the page began
+	// At least so many bytes right behind the memory that `open` got. How many it gives, or 0. Also in the middle of a script
+	more:      proc "contextless" (user_ptr: rawptr, bytes: int) -> int,
 	// A script that has an address is in the page now. It is run with `script_run` when it is there.
 	fetch:     proc "contextless" (user_ptr: rawptr, script: html.Ref),
 	// The text of a module at that address, for which `module_came` is called later. `script` is the <script> that wants it, or {}.
@@ -329,6 +331,12 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	vm := &d.vm
 	vm.host_user_ptr, vm.host_roots, vm.host_sweep, vm.on_uncaught = d, roots, sweep, uncaught
 	vm.on_import, vm.import_user_ptr = import_asked, d
+	if hooks.more != nil {
+		vm.on_more = proc "contextless" (vm: ^VM, user_ptr: rawptr, bytes: int) -> int {
+			h := &(^Dom)(user_ptr).hooks
+			return h.more(h.user_ptr, bytes)
+		}
+	}
 	customs_open(d)
 	return window_make(d)
 }
