@@ -49,32 +49,35 @@ channel_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	return slot(h, which)^, true
 }
 
-// The copy of a message, and the ports that go along with it: they are the only things that move here.
+// The copy of a message, and the ports that go along with it. Buffers can move too.
 @(private)
 message_take :: proc "contextless" (d: ^Dom, message, options: Value) -> (copied, ports: Value, ok: bool) {
 	vm := &d.vm
-	one := [1]Value{message}
-	copied, ok = js.structured_clone(vm, js.UNDEFINED, one[:])
-	if !ok {
-		return
-	}
-	js.keep(vm, copied)
-	list := js.array_new(vm)
+	list, buffers := js.array_new(vm), Value(js.UNDEFINED)
 	(list != nil) or_return
 	ports = js.keep(vm, js.object_value(list))
 	transfer := options
 	if js.is_object(options) && !js.is_array(options) {
 		transfer = option_get(vm, options, "transfer") or_return
 	}
-	if js.is_array(transfer) {
-		from := (^js.Array)(js.as_object(transfer))
-		for i in 0 ..< int(from.count) {
-			if h, is_host := js.as_host(from.items[i]); is_host && what_of(h) == .Port {
-				js.array_push(vm, list, from.items[i]) or_return
-			}
+	if js.is_object(transfer) {
+		from := js.list_from(vm, transfer) or_return
+		js.keep(vm, js.object_value(from))
+		others := js.array_new(vm)
+		(others != nil) or_return
+		js.keep(vm, js.object_value(others))
+		for v in from.items[:from.count] {
+			h, is_host := js.as_host(v)
+			js.array_push(vm, list if is_host && what_of(h) == .Port else others, v) or_return
 		}
+		o := js.plain_new(vm)
+		(o != nil) or_return
+		buffers = js.keep(vm, js.object_value(o))
+		js.define(vm, o, js.key_of(vm, "transfer") or_return, js.object_value(others)) or_return
 	}
-	return copied, ports, true
+	both := [2]Value{message, buffers}
+	copied = js.structured_clone(vm, js.UNDEFINED, both[:]) or_return
+	return js.keep(vm, copied), ports, true
 }
 
 @(private)

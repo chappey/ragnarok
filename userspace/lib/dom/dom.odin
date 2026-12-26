@@ -370,7 +370,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	classes_fill()
 	js.vm_init(&d.vm, memory, seed) or_return
 	vm := &d.vm
-	vm.host_user_ptr, vm.host_roots, vm.host_sweep, vm.on_uncaught = d, roots, sweep, uncaught
+	vm.host_user_ptr, vm.host_roots, vm.host_sweep, vm.on_uncaught, vm.host_error = d, roots, sweep, uncaught, named_error_make
 	vm.on_import, vm.import_user_ptr = import_asked, d
 	if hooks.more != nil {
 		vm.on_more = proc "contextless" (vm: ^VM, user_ptr: rawptr, bytes: int) -> int {
@@ -903,6 +903,8 @@ Error :: enum u8 {
 	Network,
 	Timeout,
 	Not_Allowed,
+	Operation,
+	Type_Mismatch,
 }
 
 @(private, rodata)
@@ -925,6 +927,8 @@ ERROR_NAMES := [Error]string {
 	.Network = "NetworkError",
 	.Timeout = "TimeoutError",
 	.Not_Allowed = "NotAllowedError",
+	.Operation = "OperationError",
+	.Type_Mismatch = "TypeMismatchError",
 }
 
 @(private)
@@ -934,6 +938,17 @@ error_make :: proc "contextless" (d: ^Dom, error: Error, message: string) -> (v:
 	name := text_value(vm, ERROR_NAMES[error]) or_return
 	h := record_new(d, .Dom_Exception, .Error, &RECORD_CLASS, text, name) or_return
 	return js.object_value(h), true
+}
+
+// For what the engine throws itself, as a value that cannot be cloned
+@(private)
+named_error_make :: proc "contextless" (vm: ^VM, user_ptr: rawptr, name, message: string) -> (v: Value, ok: bool) {
+	for one, error in ERROR_NAMES {
+		if one == name {
+			return error_make((^Dom)(user_ptr), error, message)
+		}
+	}
+	return js.UNDEFINED, false
 }
 
 // Always false, for `return`

@@ -760,8 +760,9 @@ listener_run :: proc "contextless" (d: ^Dom, e: ^js.Host, current: Value, l: ^Li
 		result, caught, threw = js.vm_call_guarded(vm, f, this, js.object_value(e)) or_return
 	}
 	if threw {
-		return complain(d, caught)
+		return complain(d, caught) && js.vm_checkpoint(vm)
 	}
+	js.vm_checkpoint(vm) or_return
 	if l.handler && result == (js.TRUE if is_error else js.FALSE) {
 		cancel(e)
 	}

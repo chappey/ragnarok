@@ -584,6 +584,9 @@ promise_race :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 @(private)
 jobs_run :: proc "contextless" (vm: ^VM) -> bool {
 	waiters_expire(vm) or_return
+	was_draining := vm.is_draining
+	vm.is_draining = true
+	defer vm.is_draining = was_draining
 	mark := vm.temps_count
 	cleanups := -1
 	for {

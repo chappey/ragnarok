@@ -468,9 +468,15 @@ throw_range :: proc "contextless" (vm: ^VM, format: string, args: ..any) -> bool
 	return throw_error(vm, .Range_Error, format, ..args)
 }
 
-// For what is a DOMException in a browser: an Error with the name that scripts look at
+// For what is a DOMException in a browser. Without one it is an Error with the name that scripts look at.
 @(private)
 throw_named :: proc "contextless" (vm: ^VM, name, format: string, args: ..any) -> bool {
+	if vm.host_error != nil && vm.error == .None {
+		buffer: [240]u8
+		if e, made := vm.host_error(vm, vm.host_user_ptr, name, fmt.bprintf(buffer[:], format, ..args)); made {
+			return throw(vm, e)
+		}
+	}
 	throw_error(vm, .Error, format, ..args)
 	if vm.error == .Thrown {
 		s := string_static(vm, name)

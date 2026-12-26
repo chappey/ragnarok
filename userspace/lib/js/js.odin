@@ -227,6 +227,7 @@ VM :: struct {
 	zone:             Zone, // of the user, by `zone_set`
 	host_roots:       proc "contextless" (vm: ^VM, user_ptr: rawptr), // or nil, as the next two. host.odin
 	host_sweep:       proc "contextless" (vm: ^VM, user_ptr: rawptr),
+	host_error:       proc "contextless" (vm: ^VM, user_ptr: rawptr, name, message: string) -> (v: Value, ok: bool), // or nil. A DOMException
 	on_uncaught:      proc "contextless" (vm: ^VM, user_ptr: rawptr, caught: Caught), // from a job. Without it, vm_drain_microtasks ends with it
 	host_due:         bool, // the host set it in a native, and wants `on_host_due` right after it
 	on_host_due:      proc "contextless" (vm: ^VM, user_ptr: rawptr) -> bool, // it can call scripts. False as in a native
@@ -289,6 +290,7 @@ VM :: struct {
 	lexical_version:  u32, // changes with each of them, as one can hide a property of the global object
 	jobs:             ^Array, // that wait for vm_drain_microtasks
 	jobs_done:        u32, // of those
+	is_draining:      bool, // they run
 	rejections:       ^Array, // promises for vm_rejection_next
 	waiters:          ^Array, // of Atomics.waitAsync, or nil. atomics.odin
 	retained:         ^Array, // by the host
@@ -562,6 +564,17 @@ vm_drain_microtasks :: proc "contextless" (vm: ^VM) -> Error {
 	vm.depth -= 1
 	_, error := leave(vm, temps)
 	return error
+}
+
+// For a native that has called a function of a script, as the host does with those that listen to an event: if no other
+// script waits below it, what waits for promises comes next. https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-script
+vm_checkpoint :: proc "contextless" (vm: ^VM) -> bool {
+	if vm.frame_count > 0 || vm.is_draining || vm.evaluating || vm.error != .None {
+		return vm.error == .None
+	}
+	temps := vm.temps_count
+	defer vm.temps_count = temps
+	return jobs_run(vm)
 }
 
 // The global object, whose properties are the global variables

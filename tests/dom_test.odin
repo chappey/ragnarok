@@ -1239,6 +1239,25 @@ dom_storage :: proc(t: ^testing.T) { // https://html.spec.whatwg.org/multipage/w
 	testing.expect_value(t, run("try {localStorage} catch (e) {console.log(e.name)}"), "SecurityError;")
 }
 
+// A script, and all that comes after it
+@(private="file")
+run_on :: proc(source: string) -> string {
+	run(source)
+	for dom.timer_run(the_dom) {}
+	return strings.clone(strings.to_string(said), context.temp_allocator)
+}
+
+@(test)
+dom_promises_after_listeners :: proc(t: ^testing.T) { // https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-script
+	open("<p>")
+	read()
+	testing.expect_value(t, run_on(`var log = console.log, n = document.createElement('p'), m = new MessageChannel(), y = new Uint8Array(4); m.port1.postMessage(y, [y.buffer]); log(y.length);
+		m.port2.onmessage = e => { log(e.data.length); Promise.resolve().then(() => log('between')) }; m.port2.addEventListener('message', () => log('second'));
+		n.addEventListener('two', () => Promise.resolve().then(() => log('after both'))); n.addEventListener('two', () => log('both')); n.dispatchEvent(new Event('two'));
+		try { structuredClone(() => 1) } catch (e) { log(e.name, e.code, e instanceof DOMException) }`), "0;both;DataCloneError 25 true;after both;4;between;second;")
+	free_all(context.temp_allocator)
+}
+
 // What a file has can be anything.
 @(test)
 dom_store_from_a_file :: proc(t: ^testing.T) {

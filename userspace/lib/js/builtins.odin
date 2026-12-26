@@ -285,7 +285,6 @@ OBJECT_STATICS := [?]Method {
 	{"values", object_values, 1},
 }
 
-@(private)
 plain_new :: proc "contextless" (vm: ^VM) -> ^Object {
 	return object_new(vm, Object, .Object, vm.protos[.Object])
 }
