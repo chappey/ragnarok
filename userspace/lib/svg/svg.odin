@@ -153,7 +153,7 @@ Render :: struct {
 	inner:    ^Render, // for the tile of a pattern, or nil
 	tile:     Tile,
 	view:     [2]f64, // what 100 % is
-	shade:    Shade,
+	shade:    draw.Gradient,
 	states:   [LEVELS_MOST]State,
 	work:     int,
 	asked:    int, // the work that is left when `check` is called again
@@ -894,7 +894,7 @@ paint_make :: proc "contextless" (r: ^Render, s: ^State, ink: ^Ink, opacity: f64
 				return paint, paint.alpha > 0
 			}
 			charge(r, area.w * area.h * (1 + r.shade.count / 8))
-			paint = {alpha = u8(part * 255 + 0.5), shade = gradient_shade, user_ptr = &r.shade}
+			paint = {alpha = u8(part * 255 + 0.5), shade = draw.gradient_shade, user_ptr = &r.shade}
 			return paint, paint.alpha > 0
 		case .Color:   color, kind = r.shade.color, .Color
 		case .Nothing: return
