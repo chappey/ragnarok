@@ -18,7 +18,7 @@ What belongs to the page in front and comes by itself: its style sheets, and the
 before them, and is laid out again as they come.
 */
 
-SHEETS_MOST  :: 96 // our choice: with those that others import
+SHEETS_MOST  :: 1024 // our choice: with those that others import. The login page of Discord has over 300
 IMPORT_DEPTH :: 4 // our choice: sheets that import others
 PIXELS_MOST  :: 4 << 20 // our choice: of all pictures together, 16 MiB, or fewer for a large screen: memory_plan
 SIDE_MOST    :: 1600 // our choice: a wider picture is kept smaller, as no window is that wide
