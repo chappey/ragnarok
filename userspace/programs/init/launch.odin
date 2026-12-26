@@ -293,6 +293,11 @@ APPS := [ipc.App]App {
 	.Remind     = {kind = .Program, grants = {.Audio}, keeps = "calendar", reminds = true},
 }
 
+// By the name of a program of the system, or of a connection that stands for a file
+memory_part :: proc "contextless" (name: string) -> int {
+	return MEMORY_PART_BROWSE if name == "browse" else MEMORY_PART
+}
+
 app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id: u32, error: ipc.Fs_Error) {
 	app, name := &APPS[which], ipc.app_names[which]
 	image := image_named(name)
@@ -314,7 +319,7 @@ app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id
 		}
 		has_sites = false // the user may delete it, so the next one looks again
 	}
-	number := program_new(app.kind, image, args, parent, brief = app.overlay || app.screen)
+	number := program_new(app.kind, image, args, parent, brief = app.overlay || app.screen, part = memory_part(name))
 	if number < 0 {
 		return 0, g_start_error
 	}
@@ -571,7 +576,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 	if .Wallpaper in flags && (count != 1 || !delegations[0].single) {
 		return -1, .Refused
 	}
-	number = program_new(kind, image, args[:used], parent, brief = flags & {.Pipes, .Screen, .Wallpaper} != {})
+	number = program_new(kind, image, args[:used], parent, brief = flags & {.Pipes, .Screen, .Wallpaper} != {}, part = memory_part(name))
 	if number < 0 {
 		return -1, g_start_error
 	}

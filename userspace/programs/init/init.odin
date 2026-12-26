@@ -22,6 +22,7 @@ import "lib:sys"
 PROGRAMS_MOST :: 56 // our choice
 PROGRAMS_LEFT :: 6 // our choice: of these, for tools in a line and what is only there for a moment, so that nobody loses them with too many windows
 MEMORY_PART   :: 8 // our choice: any one program may have one of so many parts of the machine's memory, or ipc.MEMORY_LEAST
+MEMORY_PART_BROWSE :: 4 // our choice: the scripts of large sites need more than 120 MiB beside the page itself
 TICK_US       :: u64(2_000_000) // our choice: how soon a window manager that hangs is noticed
 LOG_US        :: u64(60_000_000) // our choice: how long what the kernel says is asked for with every tick, and
 LOG_LATER_US  :: u64(30_000_000) // how often after that
@@ -300,7 +301,7 @@ name_set :: proc "contextless" (number: int, path: string) {
 // A program with nothing but its Start, before it runs. -1 if that is not possible. `args` have
 // a 0 behind each.
 // `brief`: it can have one of the last rows.
-program_new :: proc "contextless" (kind: Kind, image: sys.Handle, args: []u8, parent: int, brief := false) -> int {
+program_new :: proc "contextless" (kind: Kind, image: sys.Handle, args: []u8, parent: int, brief := false, part := MEMORY_PART) -> int {
 	g_start_error = .Full
 	free := 0
 	for p in g_programs {
@@ -310,14 +311,14 @@ program_new :: proc "contextless" (kind: Kind, image: sys.Handle, args: []u8, pa
 		return -1
 	}
 	number := program_row(kind, parent)
-	if number >= 0 && !program_make(number, image, args) {
+	if number >= 0 && !program_make(number, image, args, part) {
 		program_forget(number)
 		return -1
 	}
 	return number
 }
 
-program_make :: proc "contextless" (number: int, image: sys.Handle, args: []u8) -> bool {
+program_make :: proc "contextless" (number: int, image: sys.Handle, args: []u8, part := MEMORY_PART) -> bool {
 	p := &g_programs[number]
 	if p.kind == .Wm || p.kind == .Terminal || p.kind == .Program {
 		font_load(.Mono) // before anybody is told of the program, as it may have to be waited for
@@ -337,7 +338,7 @@ program_make :: proc "contextless" (number: int, image: sys.Handle, args: []u8) 
 		return false
 	}
 	p.start_region, p.start, p.stopped = region, (^ipc.Start)(at), false
-	p.start.memory_bytes = max(g_telemetry.pages_all * sys.PAGE_BYTES / MEMORY_PART, ipc.MEMORY_LEAST)
+	p.start.memory_bytes = max(g_telemetry.pages_all * sys.PAGE_BYTES / u64(part), ipc.MEMORY_LEAST)
 	if p.task, error = sys.task_new(image, region, p.start.memory_bytes / sys.PAGE_BYTES); error != .None {
 		start_error_know(error)
 		p.task = 0
