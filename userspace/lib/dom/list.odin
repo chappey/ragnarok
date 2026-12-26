@@ -47,7 +47,9 @@ list_of :: proc "contextless" (d: ^Dom, root: Value, kind: List, what := js.UNDE
 		}
 	}
 	is_nodes := kind == .Kids || kind == .Name || kind == .Static || kind == .Labels
-	h := record_new(d, .Node_List if is_nodes else .Html_Collection, .List, &LIST_CLASS, root, js.int_value(i32(kind)), what, js.UNDEFINED, js.UNDEFINED,
+	id, _ := node_in(d, root)
+	is_options := kind == .Options && doc(d).nodes[id].tag == .Select
+	h := record_new(d, .Options_Collection if is_options else .Node_List if is_nodes else .Html_Collection, .List, &OPTIONS_CLASS if is_options else &LIST_CLASS, root, js.int_value(i32(kind)), what, js.UNDEFINED, js.UNDEFINED,
 		js.UNDEFINED, js.UNDEFINED) or_return
 	if what == js.UNDEFINED {
 		kin_note(d, of_, KIN_LIST + u32(kind), h)

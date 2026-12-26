@@ -299,6 +299,27 @@ dom_has_nodes :: proc(t: ^testing.T) {
 }
 
 @(test)
+dom_changes_options :: proc(t: ^testing.T) {
+	open(`<!DOCTYPE html><select id=s><option>a<optgroup id=g><option id=b>b</optgroup><option>c</select><select id=z></select>`)
+	read()
+	for c in ([][2]string {
+		{`all = () => [...s.options].map(o => o.text).join(''); var o = s.options; console.log(o instanceof HTMLOptionsCollection, o instanceof HTMLCollection, o === s.options, s.item(1).id, s.namedItem('b') === s.item(1), s.item(9))`,
+			"true true true b true null;"},
+		{`s.add(new Option('d')); s.add(new Option('e'), 0); s.add(new Option('f'), b); s.add(new Option('h'), null); s.add(new Option('i'), 99); console.log(all(), g.children.length)`,
+			"eafbcdhi 2;"},
+		{`s.remove(0); o.remove(-1); o.remove(1); console.log(all(), s.length); o[0] = new Option('A'); o[1] = null; console.log(all())`, "abcdhi 6;Acdhi;"},
+		{`o.length = 2; console.log(all(), o.length); o[3] = new Option('x', 'v'); console.log(o.length, o[3].value, o[2].text === ''); s.length = 0; console.log(all() === '', s.selectedOptions.length)`, "Ac 2;4 v true;true 0;"},
+		{`try { s.add(document.body) } catch (e) { console.log(e.name) } try { s.add(new Option, document.body) } catch (e) { console.log(e.name) } try { 'use strict'; o[0] = 5 } catch (e) { console.log(e.name) }`,
+			"TypeError;NotFoundError;TypeError;"},
+		{`z.remove(); console.log(document.getElementById('z'), document.forms.add, o.length = 1e9, o.length)`, "null undefined 1000000000 0;"},
+	}) {
+		got := run(c[0])
+		testing.expectf(t, got == c[1], "%s\n  says %q\n  not  %q", c[0], got, c[1])
+	}
+	free_all(context.temp_allocator)
+}
+
+@(test)
 dom_tells_of_pictures :: proc(t: ^testing.T) {
 	tell :: proc() -> string {
 		strings.builder_reset(&said)

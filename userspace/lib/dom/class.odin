@@ -15,7 +15,7 @@ Interface :: enum u8 {
 	Frameset, Heading, Head, Hr, Html, Iframe, Image, Input, Label, Legend, Li, Link, Map, Marquee, Media, Menu, Meta, Meter, Mod, Object, Ol,
 	Optgroup, Option, Output, Paragraph, Param, Picture, Pre, Progress, Quote, Script, Select, Slot, Source, Span, Style, Table, Caption, Cell, Col,
 	Row, Section, Template, Textarea, Time, Title, Track, Ul, Unknown, Video,
-	Node_List, Html_Collection, Dom_Token_List, Dom_String_Map, Named_Node_Map, Dom_Exception, Dom_Implementation, Dom_Parser, Tree_Walker, Node_Filter,
+	Node_List, Html_Collection, Options_Collection, Dom_Token_List, Dom_String_Map, Named_Node_Map, Dom_Exception, Dom_Implementation, Dom_Parser, Tree_Walker, Node_Filter,
 	Custom_Elements, Style_Declaration, Style_Sheet, Css_Sheet, Css_Rule, Css_Style_Rule, Css_Group_Rule, Css_Media_Rule, Css_Supports_Rule, Css_Container_Rule, Css_Layer_Rule,
 	Css_Keyframes_Rule, Css_Keyframe_Rule, Css_Font_Rule, Css_Import_Rule, Css, Image_Maker, Message_Channel, Message_Port, Web_Socket, Dom_Rect, Sight_Observer, Seen_Entry, Resize_Observer, Resized_Entry, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, History, Navigator, Performance, Storage, Mutation_Observer, Mutation_Record,
 	Headers, Request, Response, Form_Data, Blob, File, Xhr_Target, Xhr, Xhr_Upload,
@@ -67,7 +67,7 @@ KINDS := [Interface]Kind {
 	.Textarea = {"HTMLTextAreaElement", .Html_Element}, .Time = {"HTMLTimeElement", .Html_Element}, .Title = {"HTMLTitleElement", .Html_Element},
 	.Track = {"HTMLTrackElement", .Html_Element}, .Ul = {"HTMLUListElement", .Html_Element}, .Unknown = {"HTMLUnknownElement", .Html_Element},
 	.Video = {"HTMLVideoElement", .Media},
-	.Node_List = {"NodeList", .None}, .Html_Collection = {"HTMLCollection", .None}, .Dom_Token_List = {"DOMTokenList", .None},
+	.Node_List = {"NodeList", .None}, .Html_Collection = {"HTMLCollection", .None}, .Options_Collection = {"HTMLOptionsCollection", .Html_Collection}, .Dom_Token_List = {"DOMTokenList", .None},
 	.Dom_String_Map = {"DOMStringMap", .None}, .Named_Node_Map = {"NamedNodeMap", .None}, .Dom_Exception = {"DOMException", .None},
 	.Dom_Implementation = {"DOMImplementation", .None}, .Dom_Parser = {"DOMParser", .None}, .Tree_Walker = {"TreeWalker", .None}, .Node_Filter = {"NodeFilter", .None},
 	.Style_Sheet = {"StyleSheet", .None}, .Css_Sheet = {"CSSStyleSheet", .Style_Sheet}, .Css_Rule = {"CSSRule", .None}, .Css_Style_Rule = {"CSSStyleRule", .Css_Rule},
@@ -326,7 +326,7 @@ classes_fill :: proc "contextless" () {
 		case .Button:   of(which, CHECK_METHODS[:], OWNED_ROWS[:])
 		case .Fieldset: of(which, CHECK_METHODS[:], FIELDSET_ROWS[:])
 		case .Object:   of(which, CHECK_METHODS[:], OWNED_ROWS[:1])
-		case .Select:   of(which, CHECK_METHODS[:], SELECT_ROWS[:])
+		case .Select:   of(which, SELECT_METHODS[:], SELECT_ROWS[:])
 		case .Datalist: of(which, {}, DATALIST_ROWS[:])
 		case .Table:    of(which, {}, TABLE_ROWS[:])
 		case .Section:  of(which, {}, SECTION_ROWS[:])
@@ -343,6 +343,7 @@ classes_fill :: proc "contextless" () {
 	}
 	of(.Node_List, LIST_METHODS[:1], LIST_ROWS[:])
 	of(.Html_Collection, LIST_METHODS[:], LIST_ROWS[:])
+	of(.Options_Collection, OPTIONS_METHODS[:], OPTIONS_ROWS[:])
 	of(.Dom_Token_List, TOKENS_METHODS[:], TOKENS_ROWS[:])
 	of(.Style_Declaration, STYLE_METHODS[:], STYLE_ROWS[:])
 	of(.Css, CSS_METHODS[:], {})
@@ -784,7 +785,7 @@ DATALIST_ROWS := [?]js.Accessor_Row{{"options", node_get_list, nil, i32(List.Opt
 @(private)
 SELECT_ROWS := [?]js.Accessor_Row {
 	{"form", control_get, nil, i32(Control_Get.Form)}, {"labels", control_get, nil, i32(Control_Get.Labels)},
-	{"length", control_get, nil, i32(Control_Get.Select_Length)},
+	{"length", control_get, options_set_length, i32(Control_Get.Select_Length)}, {"selectedOptions", select_get_chosen, nil, 0},
 	{"options", node_get_list, nil, i32(List.Options)}, {"selectedIndex", control_get, control_set, i32(Control_Get.Select_Index)},
 	{"type", control_get, nil, i32(Control_Get.Type)}, {"value", control_get, control_set, i32(Control_Get.Select_Value)},
 }
