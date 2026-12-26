@@ -29,8 +29,7 @@ https://html.spec.whatwg.org/multipage/webappapis.html#event-loop-processing-mod
 
 // Our choices
 ROUND_US     :: u64(8_000) // for scripts, until the window gets a turn
-BEGIN_RUN_US :: u64(30_000_000) // for one script while the page is loaded, as the first one of a large site takes 10 s in QEMU,
-RUN_US       :: u64(12_000_000) // and after that for all that one event leads to
+RUN_US       :: u64(30_000_000) // for all that one event leads to, as one script of a large site can take 13 s in QEMU
 LOOKS_US     :: u64(2_000_000) // to show what a script has changed: more of that a second time and it is too much
 LOAD_US      :: u64(10_000_000) // our choice: how long `load` of the page waits for the pictures in sight
 HIDDEN_US    :: u64(1_000_000) // between two rounds of timers while nobody can see the window
@@ -316,7 +315,7 @@ scripts_flip :: proc "contextless" () {
 // -- One step after the other --
 
 run_begin :: proc "contextless" () {
-	g_scripts.until_us = ipc.now_us() + (RUN_US if g_scripts.is_loaded else BEGIN_RUN_US)
+	g_scripts.until_us = ipc.now_us() + RUN_US
 }
 
 /*
