@@ -19,6 +19,7 @@ Base :: struct {
 	count:   int, // entries
 	changes: u32, // rises with each change
 	live:    int, // transactions that are not through. Nobody else must change what it has meanwhile
+	owner:   rawptr, // the Dom whose transactions run. That of a worker and that of its page take turns
 	open:    int, // those of them that have changed something, so this is not what to write to a file
 }
 

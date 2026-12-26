@@ -900,6 +900,9 @@ base_close :: proc "contextless" (d: ^Dom) {
 				undo(b, h)
 				b.live -= 1
 			}
+			if b.owner == d {
+				b.owner = nil
+			}
 		}
 	}
 	d.base_live = nil
@@ -1045,10 +1048,37 @@ base_settle :: proc "contextless" (d: ^Dom) {
 	}
 }
 
+// Between a page and its workers only one has transactions that run.
 @(private)
 base_run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d := of(vm)
-	d.base_due = false
+	b := site_base(d)
+	if b == nil {
+		d.base_due = false
+		return base_turn_take(d)
+	}
+	if b.owner != nil && b.owner != d {
+		id := later(d, base_run) or_return
+		for &t in d.timers {
+			if t.id == id {
+				t.due += BASE_WAIT
+			}
+		}
+		return js.UNDEFINED, true
+	}
+	d.base_due, b.owner = false, d
+	result, ok = base_turn_take(d)
+	if d.base_live.count == 0 {
+		b.owner = nil
+	}
+	return
+}
+
+BASE_WAIT :: 5 // ms, our choice: until it looks again
+
+@(private)
+base_turn_take :: proc "contextless" (d: ^Dom) -> (result: Value, ok: bool) {
+	vm := &d.vm
 	live := int(d.base_live.count)
 	count := live + int(d.base_opens.count)
 	for step in 1 ..= count { // They take turns, as one can go on until a script has the answer of another one.

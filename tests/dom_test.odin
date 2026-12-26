@@ -74,6 +74,20 @@ log :: proc "contextless" (user_ptr: rawptr, level: js.Console_Level, text: stri
 }
 
 @(private="file")
+base_of :: proc "contextless" (user_ptr: rawptr, room: int) -> ^dom.Base {
+	context = runtime.default_context()
+	if policy == "no store" {
+		return nil
+	}
+	if wanted := base.used + 4 * base.count + room; room > 0 && wanted > len(base.bytes) && wanted <= base_most {
+		old := base.bytes
+		dom.base_move(&base, make([]u8, min(max(2 * len(old), wanted + 3 &~ 3), base_most), runtime.heap_allocator()))
+		delete(old, runtime.heap_allocator())
+	}
+	return &base
+}
+
+@(private="file")
 open :: proc(text: string, seed := u64(1), size := len(memory)) {
 	if the_page == nil {
 		context.allocator = runtime.heap_allocator() // for all tests here, so not that of the first
@@ -152,18 +166,7 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 		store    = proc "contextless" (user_ptr: rawptr, lasts: bool) -> ^dom.Store {
 			return &stores[int(lasts)] if policy != "no store" else nil
 		},
-		base     = proc "contextless" (user_ptr: rawptr, room: int) -> ^dom.Base {
-			context = runtime.default_context()
-			if policy == "no store" {
-				return nil
-			}
-			if wanted := base.used + 4 * base.count + room; room > 0 && wanted > len(base.bytes) && wanted <= base_most {
-				old := base.bytes
-				dom.base_move(&base, make([]u8, min(max(2 * len(old), wanted + 3 &~ 3), base_most), runtime.heap_allocator()))
-				delete(old, runtime.heap_allocator())
-			}
-			return &base
-		},
+		base     = base_of,
 		cookies  = proc "contextless" (user_ptr: rawptr, into: []u8) -> string {
 			return string(into[:copy(into, string(cstring(&cookie_text[0])))])
 		},
@@ -1356,6 +1359,35 @@ dom_indexed_db :: proc(t: ^testing.T) { // https://w3c.github.io/IndexedDB/
 	free_all(context.temp_allocator)
 }
 
+// A page and its worker have the same databases, and wait for each other.
+@(test)
+dom_databases_in_workers :: proc(t: ^testing.T) {
+	open("<p>")
+	read()
+	worker_begin("https://example.com:8080/w.js", "")
+	run(`var log = console.log, o = indexedDB.open("a"), n = 0; o.onupgradeneeded = () => o.result.createObjectStore("s");
+		o.onsuccess = () => { var t = o.result.transaction("s", "readwrite"), s = t.objectStore("s"); t.oncomplete = () => log("page is through"); (function go() { s.put(n, 1).onsuccess = () => n++ < 9 ? go() : 0 })() }`)
+	for dom.timer_run(the_dom) && base.owner == nil {}
+	dom.worker_run(the_worker, `var w = indexedDB.open("a"); w.onsuccess = () => { var t = w.result.transaction("s", "readwrite"), s = t.objectStore("s"); s.get(1).onsuccess = e => console.log("worker has", e.target.result); s.put("w", 2); t.oncomplete = () => console.log("worker is through") }`, "w.js")
+	for _ in 0 ..< 200 {
+		dom.timer_run(the_worker)
+		dom.timer_run(the_dom)
+		clock += 1
+	}
+	says(t, strings.to_string(said), "page is through;worker has 9;worker is through;")
+	says(t, run_on(`o.result.transaction("s").objectStore("s").getAll().onsuccess = e => log(e.target.result)`), "9,w;")
+	// One that is ended in the middle lets go.
+	dom.worker_run(the_worker, `var l = w.result.transaction("s", "readwrite").objectStore("s"); l.clear(); (function go() { l.count().onsuccess = go })()`, "w.js")
+	for _ in 0 ..< 9 {
+		dom.timer_run(the_worker)
+	}
+	testing.expect(t, base.owner == the_worker && base.open == 1)
+	dom.close(the_worker)
+	testing.expect(t, base.owner == nil && base.open == 0 && base.live == 0)
+	says(t, run_on(`o.result.transaction("s").objectStore("s").getAll().onsuccess = e => log(e.target.result)`), "9,w;")
+	free_all(context.temp_allocator)
+}
+
 // Against a plain list, with little room so that gaps are closed often.
 @(test)
 dom_base_by_chance :: proc(t: ^testing.T) {
@@ -2240,6 +2272,7 @@ worker_begin :: proc(address, name: string) {
 	hooks := dom.Hooks {
 		agent = "test",
 		now = proc "contextless" (user_ptr: rawptr) -> f64 {return clock},
+		base = base_of,
 		parent_send = proc "contextless" (user_ptr: rawptr, data: []u8) -> bool {
 			context = runtime.default_context()
 			append(&sent, Sent{0, strings.clone(string(data), context.temp_allocator)})

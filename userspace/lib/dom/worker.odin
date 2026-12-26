@@ -60,6 +60,8 @@ IN_WORKERS := #partial [Interface]bool {
 	.Readable_Stream = true, .Readable_Reader = true, .Readable_Controller = true, .Count_Strategy = true, .Byte_Strategy = true,
 	.Writable_Stream = true, .Writable_Writer = true, .Writable_Controller = true, .Transform_Stream = true, .Transform_Controller = true,
 	.Text_Decoder_Stream = true, .Text_Encoder_Stream = true, .Worker_Scope = true,
+	.Version_Event = true, .Text_List = true, .Base_Factory = true, .Base_Request = true, .Base_Open_Request = true, .Base_Link = true,
+	.Base_Transaction = true, .Base_Store = true, .Base_Index = true, .Base_Cursor = true, .Base_Cursor_Value = true, .Base_Range = true,
 }
 
 // -- In the page --
@@ -400,4 +402,5 @@ SCOPE_ROWS := [?]js.Accessor_Row {
 	{"self", window_get, window_replace, i32(Window_Get.Self)}, {"location", window_get, nil, i32(Window_Get.Location)},
 	{"navigator", window_get, nil, i32(Window_Get.Navigator)}, {"performance", window_get, window_replace, i32(Window_Get.Performance)},
 	{"origin", window_get, window_replace, i32(Window_Get.Origin)}, {"name", scope_get_name, window_replace, 0},
+	{"indexedDB", window_get_factory, nil, 0},
 }

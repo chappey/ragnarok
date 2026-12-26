@@ -347,6 +347,9 @@ worker_begin :: proc "contextless" (w: ^Worker) -> bool {
 		allows = proc "contextless" (user_ptr: rawptr, kind: csp.Kind, _: html.Ref, text: string) -> bool {
 			return owner_allows(owner_of(user_ptr), {kind = kind, text = text})
 		},
+		base = proc "contextless" (user_ptr: rawptr, room: int) -> ^dom.Base { // as its page. A `data:` address belongs to no site.
+			return base_of_page(nil, room) if !url.is_data(address_text(&(^Worker)(user_ptr).address)) else nil
+		},
 		ask = call_begin,
 		ask_stop = call_stop,
 		socket_open = line_open,

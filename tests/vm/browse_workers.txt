@@ -15,6 +15,7 @@ shows moved 0 1000000
 shows blob 6 true
 shows module 9
 shows wrong Uncaught Error: on purpose
+shows kept by a worker
 shows missing error
 shows ended by itself
 shows busy one is ended

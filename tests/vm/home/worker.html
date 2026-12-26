@@ -22,6 +22,10 @@ var steps = [
 	},
 	next => { var w = new Worker('worker_module.js', {type: 'module'}); w.onmessage = e => { say(`module ${e.data}`); w.terminate(); next() } },
 	next => { var w = new Worker('data:text/javascript,setTimeout(() => { throw new Error("on purpose") })'); w.onerror = e => { say(`wrong ${e.message}`); w.terminate(); next() } },
+	next => {
+		var w = new Worker(URL.createObjectURL(new Blob([`var o = indexedDB.open("w"); o.onupgradeneeded = () => o.result.createObjectStore("s").put("a worker", 1); o.onsuccess = () => { o.result.close(); postMessage(0) }`])));
+		w.onmessage = () => { var o = indexedDB.open("w"); o.onsuccess = () => o.result.transaction("s").objectStore("s").get(1).onsuccess = e => { say(`kept by ${e.target.result}`); w.terminate(); next() } };
+	},
 	next => { new Worker('not_there.js').onerror = e => { say(`missing ${e.type}`); next() } },
 	next => {
 		new Worker('data:text/javascript,postMessage(1); close(); setTimeout(() => postMessage(2))').onmessage = e => { say(e.data === 1 ? 'ended by itself' : 'not ended'); setTimeout(next, 50) };
