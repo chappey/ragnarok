@@ -98,6 +98,8 @@ attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := t
 	}
 	if tag == .Img || tag == .Source {
 		picture_note(d, id, name)
+	} else if tag == .Canvas {
+		canvas_note(d, id, name)
 	}
 }
 

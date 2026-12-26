@@ -830,19 +830,26 @@ ratio_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 @(private)
 family_find :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (family: Family, ok: bool) {
 	for i := 0; i < len(pieces); i += 1 {
-		name := text_of(c, pieces[i].name if pieces[i].d.kind != .Text else pieces[i].d.span)
-		switch {
-		case has_fold(name, "material icons"), has_fold(name, "material symbols"): return .Icons, true
-		case has_fold(name, "mono"), has_fold(name, "courier"), has_fold(name, "consol"), has_fold(name, "menlo"), has_fold(name, "code"),
-		     has_fold(name, "terminal"), has_fold(name, "fixed"): return .Mono, true
-		case has_fold(name, "sans"), has_fold(name, "arial"), has_fold(name, "helvetica"), has_fold(name, "verdana"), has_fold(name, "tahoma"),
-		     has_fold(name, "system-ui"), has_fold(name, "segoe"), has_fold(name, "roboto"), has_fold(name, "trebuchet"),
-		     has_fold(name, "calibri"), has_fold(name, "geneva"), has_fold(name, "lucida"), has_fold(name, "inter"),
-		     has_fold(name, "ubuntu"): return .Sans, true
-		case has_fold(name, "serif"), has_fold(name, "georgia"), has_fold(name, "times"), has_fold(name, "palatino"), has_fold(name, "garamond"),
-		     has_fold(name, "cambria"), has_fold(name, "charter"), has_fold(name, "libertine"), has_fold(name, "antiqua"),
-		     has_fold(name, "bookman"), has_fold(name, "baskerville"): return .Serif, true
+		if family, ok = family_named(text_of(c, pieces[i].name if pieces[i].d.kind != .Text else pieces[i].d.span)); ok {
+			return
 		}
+	}
+	return
+}
+
+// What comes near a font of that name
+family_named :: proc "contextless" (name: string) -> (family: Family, ok: bool) {
+	switch {
+	case has_fold(name, "material icons"), has_fold(name, "material symbols"): return .Icons, true
+	case has_fold(name, "mono"), has_fold(name, "courier"), has_fold(name, "consol"), has_fold(name, "menlo"), has_fold(name, "code"),
+	     has_fold(name, "terminal"), has_fold(name, "fixed"): return .Mono, true
+	case has_fold(name, "sans"), has_fold(name, "arial"), has_fold(name, "helvetica"), has_fold(name, "verdana"), has_fold(name, "tahoma"),
+	     has_fold(name, "system-ui"), has_fold(name, "segoe"), has_fold(name, "roboto"), has_fold(name, "trebuchet"),
+	     has_fold(name, "calibri"), has_fold(name, "geneva"), has_fold(name, "lucida"), has_fold(name, "inter"),
+	     has_fold(name, "ubuntu"): return .Sans, true
+	case has_fold(name, "serif"), has_fold(name, "georgia"), has_fold(name, "times"), has_fold(name, "palatino"), has_fold(name, "garamond"),
+	     has_fold(name, "cambria"), has_fold(name, "charter"), has_fold(name, "libertine"), has_fold(name, "antiqua"),
+	     has_fold(name, "bookman"), has_fold(name, "baskerville"): return .Serif, true
 	}
 	return
 }

@@ -1713,10 +1713,36 @@ dom_has_no_player :: proc(t: ^testing.T) {
 		{`var a = new Audio('x.mp3'); console.log(a.outerHTML, a instanceof HTMLAudioElement, a.src, a.paused, a.duration, a.networkState, JSON.stringify(a.canPlayType('audio/mpeg')), a.buffered.length); a.play().catch(e => console.log(e.name))`,
 			`<audio preload="auto" src="x.mp3"></audio> true https://example.com:8080/a/x.mp3 true NaN 3 "" 0;NotSupportedError;`},
 		{`a.volume = '0.5'; a.muted = 1; console.log(a.volume, a.muted, a.currentTime); for (var v of [2, NaN]) try { a.volume = v } catch (e) { console.log(e.name) }; a.pause(); a.load(); console.log(Object.keys(a).length, a.volume, new Audio().volume)`, "0.5 true 0;IndexSizeError;TypeError;0 0.5 1;"},
-		{`var c = document.createElement('canvas'); c.width = 7; console.log(c.width, c.height, c.getContext('2d'), c.toDataURL()); try { a.play.call(c).catch(e => console.log(e.name)); c.getContext.call(a) } catch (e) { console.log(e.name) }`, "7 150 null data:,;TypeError;TypeError;"},
+		{`var c = document.createElement('canvas'); c.width = 7; console.log(c.width, c.height, c.getContext('webgl')); try { a.play.call(c).catch(e => console.log(e.name)); c.getContext.call(a) } catch (e) { console.log(e.name) }`, "7 150 null;TypeError;TypeError;"},
 		{`var o = new Option('one <', 'v', true); console.log(o.outerHTML, o.selected, new Option().value === '', new Option('t').value)`, `<option value="v" selected="">one &lt;</option> true true t;`},
 		{`var e = new StorageEvent('storage', {key: 'k'}); console.log(e.key, e.newValue, new CloseEvent('c', {code: 1000, wasClean: true}).code, new DragEvent('d', {clientX: 3}).clientX, new TransitionEvent('t', {propertyName: 'x'}).propertyName)`, "k null 1000 3 x;"},
 	})
+}
+
+// What is drawn on a <canvas> is there in its pixels.
+@(test)
+dom_draws :: proc(t: ^testing.T) {
+	all(t, {
+		{`var c = document.createElement('canvas'); c.width = 20; c.height = 10; var x = c.getContext('2d'), at = (a, b) => x.getImageData(a, b, 1, 1).data.join(); console.log(x === c.getContext('2d'), x.canvas === c, x.fillStyle, x.font, x.lineWidth, at(3, 3))`,
+			"true true #000000 10px sans-serif 1 0,0,0,0;"},
+		{`x.fillStyle = 'red'; x.fillRect(2, 2, 4, 4); x.fillStyle = 'nonsense'; console.log(x.fillStyle, at(2, 2), at(5, 5), at(6, 5), at(1, 2)); x.clearRect(3, 3, 1, 1); console.log(at(3, 3), at(4, 3))`, "#ff0000 255,0,0,255 255,0,0,255 0,0,0,0 0,0,0,0;0,0,0,0 255,0,0,255;"},
+		{`x.globalAlpha = 0.5; x.fillStyle = 'rgba(0, 0, 255, 0.5)'; console.log(x.fillStyle); x.globalAlpha = 1; x.fillRect(4, 4, 9, 1); console.log(at(4, 4), at(8, 4))`, "rgba(0, 0, 255, 0.502);127,0,128,255 0,0,255,128;"},
+		{`x.reset(); console.log(at(4, 4)); x.translate(5, 1); x.scale(2, 2); x.save(); x.fillStyle = '#0f0'; x.beginPath(); x.moveTo(0, 0); x.lineTo(2, 0); x.lineTo(2, 2); x.lineTo(0, 2); x.fill(); x.restore(); console.log(at(5, 1), at(8, 4), at(9, 4), x.fillStyle, x.isPointInPath(6, 2), x.isPointInPath(12, 2))`,
+			"0,0,0,0;0,255,0,255 0,255,0,255 0,0,0,0 #000000 true false;"},
+		{`x.reset(); x.lineWidth = 2; x.beginPath(); x.moveTo(0, 5); x.lineTo(20, 5); x.stroke(); console.log(at(0, 4), at(19, 5), at(4, 3), at(4, 6)); x.reset(); x.arc(5, 5, 4, 0, 7); x.fill(); console.log(at(5, 5), at(1, 1), at(8, 5).split(',')[3] > 200)`, "0,0,0,255 0,0,0,255 0,0,0,0 0,0,0,0;0,0,0,255 0,0,0,0 true;"},
+		{`x.reset(); x.beginPath(); x.arc(5, 5, 4, 0, 7); x.save(); x.clip(); x.fillRect(0, 0, 20, 10); x.restore(); console.log(at(5, 5), at(0, 0), at(12, 5)); x.globalCompositeOperation = 'copy'; x.fillRect(12, 5, 1, 1); console.log(at(5, 5), at(12, 5)); x.globalCompositeOperation = 'destination-out'; x.fillRect(12, 5, 1, 1); console.log(at(12, 5))`,
+			"0,0,0,255 0,0,0,0 0,0,0,0;0,0,0,0 0,0,0,255;0,0,0,0;"},
+		{`x.reset(); var g = x.createLinearGradient(0, 0, 20, 0); g.addColorStop(1, 'white'); g.addColorStop(0, 'black'); x.fillStyle = g; x.fillRect(0, 0, 20, 10); var a = +at(0, 5).split(',')[0], b = +at(10, 5).split(',')[0], e = +at(19, 5).split(',')[0]; console.log(x.fillStyle === g, a < 10, b > 128 && b < 140, e > 245)`, "true true true true;"},
+		{`x.reset(); var i = x.createImageData(2, 1); i.data.set([1, 2, 3, 255, 4, 5, 6, 255]); x.putImageData(i, 3, 3); console.log(at(3, 3), at(4, 3), i.width, i.height, i.data.constructor.name); var o = document.createElement('canvas'); o.width = 8; o.height = 4; var y = o.getContext('2d'); y.imageSmoothingEnabled = false; y.drawImage(c, 3, 3, 2, 1, 0, 0, 8, 4); console.log(y.getImageData(3, 3, 2, 1).data.join())`,
+			"1,2,3,255 4,5,6,255 2 1 Uint8ClampedArray;1,2,3,255,4,5,6,255;"},
+		{`x.drawImage(c, 1, 0); console.log(at(3, 3), at(4, 3), at(5, 3)); x.reset(); x.fillStyle = x.createPattern(o, 'repeat-x'); x.fillRect(0, 0, 20, 10); console.log(at(9, 1), at(13, 3), at(9, 5))`, "1,2,3,255 1,2,3,255 4,5,6,255;1,2,3,255 4,5,6,255 0,0,0,0;"},
+		{`x.reset(); x.font = 'bold 8px sans-serif'; x.fillText('M', 1, 8); var d = x.getImageData(0, 0, 20, 10).data, sum = 0; for (var k = 3; k < d.length; k += 4) sum += d[k]; var w = x.measureText('MM').width; console.log(sum > 1000, x.font, w > 8 && w < 20, w === 2 * x.measureText('M').width); x.font = 'none'; console.log(x.font)`, "true bold 8px sans-serif true true;bold 8px sans-serif;"},
+		{`x.fillRect(0, 0, 20, 10); c.width = 20; console.log(at(3, 3)); c.width = 2; c.height = 2; console.log(c.toDataURL().slice(0, 34), c.toDataURL().length > 60); c.width = 0; console.log(c.toDataURL()); try { y.drawImage(c, 0, 0) } catch (e) { console.log(e.name) }`, "0,0,0,0;data:image/png;base64,iVBORw0KGgoA true;data:,;InvalidStateError;"},
+		{`var p = new Path2D('M1 1h4v4h-4z'), q = new Path2D(p); q.rect(6, 1, 1, 1); y.reset(); y.fill(q); console.log(y.getImageData(2, 2, 1, 1).data[3], y.getImageData(6, 1, 1, 1).data[3], y.getImageData(5, 1, 1, 1).data[3]); try { y.arc(1, 1, -1, 0, 1) } catch (e) { console.log(e.name) }; try { y.drawImage({}, 0, 0) } catch (e) { console.log(e.name) }; try { y.fill('odd') } catch (e) { console.log(e.name) }`, "255 255 0;IndexSizeError;TypeError;TypeError;"},
+		{`c.width = c.height = 4; for (var k = 0; k < 90; k++) x.save(); for (k = 0; k < 100; k++) x.restore(); x.moveTo(NaN, 1); x.lineTo(1e300, -1e300); x.stroke(); x.setTransform(0, 0, 0, 0, 0, 0); x.fillRect(0, 0, 4, 4); x.strokeRect(0, 0, 4, 4); x.drawImage(o, 0, 0); console.log(at(1, 1)); c.width = 1e9; x.fillRect(0, 0, 1, 1); console.log(at(0, 0))`, "0,0,0,0;0,0,0,0;"},
+	})
+	says(t, run(`o.toBlob(b => console.log(b.type, b.size > 50)); console.log('later')`), "later;")
+	says(t, timers(), "image/png true;")
 }
 
 @(test)

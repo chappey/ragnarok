@@ -434,6 +434,13 @@ picture_of :: proc "contextless" (_: rawptr, ask: page.Picture_Ask) -> (p: page.
 		p.surface, ok = inline_picture(ask)
 		return
 	}
+	if ask.node != 0 && g_page.d.nodes[ask.node].tag == .Canvas {
+		if g_scripts.dom == nil || g_scripts.state != .On {
+			return
+		}
+		p.surface, p.whole = dom.canvas_surface(g_scripts.dom, ask.node)
+		return p, p.whole.x > 0 && p.whole.y > 0
+	}
 	k, density := picture_find(ask.node, ask.url, ask.sheet, g_painting) or_return
 	r := resource_of(k)
 	if r != nil && g_painting {
@@ -538,6 +545,32 @@ picture_state :: proc "contextless" (img: html.Ref, asks: bool) -> (p: dom.Pictu
 		p.width, p.height = int(f32(r.whole.x) / density + 0.5), int(f32(r.whole.y) / density + 0.5)
 	}
 	return
+}
+
+// The pixels of an <img> for a <canvas>. A script may only read those of its own site, and those that are in the page itself.
+picture_pixels :: proc "contextless" (img: html.Ref) -> (s: draw.Surface, is_ours: bool) {
+	k, _, ok := picture_find(html.find(&g_page.d, img), "", 0, true)
+	r := resource_of(k)
+	if !ok || r == nil || r.whole.x == 0 {
+		return
+	}
+	if r.vector {
+		s, _ = vector_picture(k, r.whole)
+	} else {
+		if r.size.x == 0 && r.state == .Done && !r.broken {
+			picture_decode(r) // it had to make room for others
+		}
+		if r.size.x > 0 {
+			s = draw.surface(g_pixels[r.at:], r.size.x, r.size.x, r.size.y)
+		}
+	}
+	from := address_text(&r.url)
+	if fmt.starts_fold(from, "data:") {
+		return s, true
+	}
+	page, is_web_page := url.parse(page_address())
+	to, is_whole := url.parse(from)
+	return s, is_web_page && is_whole && !r.strayed && url.same_origin(page, to)
 }
 
 // Asks for the pictures that come into sight next.

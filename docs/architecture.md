@@ -210,6 +210,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:diff` | Myers O(ND) diff and streaming unified patch applier | Myers 1986, POSIX |
 | `lib:git` | Reads repositories of git: objects, packs, refs, history, the index, and the state of the working files | gitformat-pack(5), gitformat-loose(5), gitformat-index(5), gitignore(5) |
 | `lib:draw` | Software 2D rasterizer with linear-light blending, and antialiased paths, strokes, and clips | sRGB, ISO 32000 |
+| `lib:canvas` | Drawing on transparent ground for `<canvas>`: ways to mix colors, pictures, patterns, text | Compositing 1, HTML (Services 97) |
 | `lib:gpu` | 3D pictures from lists of commands, drawn in software in tiles or by the service `gpu`; shadows, light, and models from OBJ and GLB files | glTF 2.0, Wavefront OBJ and MTL |
 | `lib:font` | TrueType outline rasterizer, monospace cell grid, TrueType, CFF, and Type 1 outlines as paths, fonts of only some glyphs, and unpacking WOFF2 | OpenType, WOFF2, Adobe #5176, #5177, Adobe Type 1 Font Format |
 | `lib:ui` | Immediate-mode widgets (panels, lists, buttons, sliders, dialogs) | |

@@ -4,12 +4,11 @@ package dom
 import "lib:js"
 
 /*
-<audio>, <video> and <canvas> as a script sees them. This browser plays and draws none of them, and says so in the ways that
-a page can ask: no type can be played, `play` fails, and a canvas has no context.
-https://html.spec.whatwg.org/multipage/media.html https://html.spec.whatwg.org/multipage/canvas.html
+<audio> and <video> as a script sees them. This browser plays none of them, and says so in the ways that a page can ask: no type can
+be played, and `play` fails. https://html.spec.whatwg.org/multipage/media.html
 */
 
-@(private="file")
+@(private)
 this_tag :: proc "contextless" (vm: ^VM, this: Value, is_canvas: bool) -> (d: ^Dom, ok: bool) {
 	d = of(vm)
 	if id, is_node := node_in(d, this); is_node && doc(d).nodes[id].kind == .Element {
@@ -164,35 +163,6 @@ option_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	return result, true
 }
 
-@(private)
-canvas_context :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	need(vm, args, 1) or_return
-	_ = this_tag(vm, this, true) or_return
-	return js.NULL, true
-}
-
-// What a canvas without a single pixel gives: https://html.spec.whatwg.org/multipage/canvas.html#dom-canvas-todataurl
-@(private)
-canvas_address :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	_ = this_tag(vm, this, true) or_return
-	return text_value(vm, "data:,")
-}
-
-@(private)
-canvas_blob :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	d := this_tag(vm, this, true) or_return
-	if !js.is_callable(js.arg(args, 0)) {
-		return js.UNDEFINED, js.throw_type(vm, "Argument 1 is not a function")
-	}
-	_ = later(d, canvas_blob_run, args[0]) or_return
-	return js.UNDEFINED, true
-}
-
-@(private="file")
-canvas_blob_run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return js.call(vm, args[0], js.vm_global(vm), js.NULL)
-}
-
 @(private, rodata)
 PLAYER_METHODS := [?]js.Method{{"canPlayType", player_can_play, 1}, {"load", player_nothing, 0}, {"pause", player_nothing, 0}, {"play", player_play, 0}}
 @(private)
@@ -211,26 +181,4 @@ VIDEO_ROWS := [?]js.Accessor_Row{{"videoWidth", player_get, nil, i32(Player_Get.
 PLAYER_CONSTANTS := [?]js.Constant {
 	{"NETWORK_EMPTY", 0}, {"NETWORK_IDLE", 1}, {"NETWORK_LOADING", 2}, {"NETWORK_NO_SOURCE", 3},
 	{"HAVE_NOTHING", 0}, {"HAVE_METADATA", 1}, {"HAVE_CURRENT_DATA", 2}, {"HAVE_FUTURE_DATA", 3}, {"HAVE_ENOUGH_DATA", 4},
-}
-@(private, rodata)
-CANVAS_METHODS := [?]js.Method{{"getContext", canvas_context, 1}, {"toBlob", canvas_blob, 1}, {"toDataURL", canvas_address, 0}}
-
-// A Path2D has nothing that it could be drawn on, so it takes all and keeps none of it. Some pages make them before they ask
-// for a context.
-@(private)
-path_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	proto := proto_for_new(vm) or_return
-	h := record_on(of(vm), proto, .Plain, &RECORD_CLASS) or_return
-	return js.object_value(h), true
-}
-
-@(private)
-path_add :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return js.UNDEFINED, true
-}
-
-@(private, rodata)
-PATH_METHODS := [?]js.Method {
-	{"addPath", path_add, 1}, {"arc", path_add, 5}, {"arcTo", path_add, 5}, {"bezierCurveTo", path_add, 6}, {"closePath", path_add, 0}, {"ellipse", path_add, 7},
-	{"lineTo", path_add, 2}, {"moveTo", path_add, 2}, {"quadraticCurveTo", path_add, 4}, {"rect", path_add, 4}, {"roundRect", path_add, 4},
 }

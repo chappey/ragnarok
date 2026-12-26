@@ -180,6 +180,7 @@ scripts_start :: proc "contextless" () {
 		module = module_ask,
 		sheet = sheet_read,
 		picture = proc "contextless" (_: rawptr, img: html.Ref, asks: bool) -> dom.Picture {return picture_state(img, asks)},
+		picture_pixels = proc "contextless" (_: rawptr, img: html.Ref) -> (draw.Surface, bool) {return picture_pixels(img)},
 		allows = proc "contextless" (_: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool {
 			return policy_allows({kind = kind, text = text}, node)
 		},
@@ -532,6 +533,9 @@ work_one :: proc "contextless" (now: u64) -> bool {
 	s := &g_scripts
 	d := s.dom
 	run_begin()
+	if dom.canvas_drawn(d) {
+		view_due()
+	}
 	if told_send() || calls_tell(d, now, owner = 0) || lines_tell(d, owner = 0) {
 		return true
 	}

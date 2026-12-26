@@ -24,7 +24,7 @@ Interface :: enum u8 {
 	Close_Event, Page_Event, Storage_Event, Animation_Event, Transition_Event, Toggle_Event, Form_Data_Event, Clipboard_Event, Drag_Event,
 	Element_Internals, Validity_State, Custom_State_Set,
 	Abstract_Range, Range, Static_Range, Selection, Node_Iterator, Cdata,
-	Audio_Maker, Option_Maker, File_Reader, Path, Worker, Worker_Scope,
+	Audio_Maker, Option_Maker, File_Reader, Path, Context_2D, Canvas_Gradient, Canvas_Pattern, Image_Data, Text_Metrics, Worker, Worker_Scope,
 	Performance_Entry, Performance_Mark, Performance_Measure, Performance_Navigation, Performance_Observer, Performance_List,
 	Readable_Stream, Readable_Reader, Readable_Controller, Readable_Iterator, Count_Strategy, Byte_Strategy,
 	Writable_Stream, Writable_Writer, Writable_Controller, Transform_Stream, Transform_Controller, Text_Decoder_Stream, Text_Encoder_Stream,
@@ -95,7 +95,9 @@ KINDS := [Interface]Kind {
 	.Close_Event = {"CloseEvent", .Event}, .Page_Event = {"PageTransitionEvent", .Event}, .Storage_Event = {"StorageEvent", .Event},
 	.Animation_Event = {"AnimationEvent", .Event}, .Transition_Event = {"TransitionEvent", .Event}, .Toggle_Event = {"ToggleEvent", .Event},
 	.Form_Data_Event = {"FormDataEvent", .Event}, .Clipboard_Event = {"ClipboardEvent", .Event}, .Drag_Event = {"DragEvent", .Mouse_Event},
-	.Audio_Maker = {"Audio", .Audio}, .Option_Maker = {"Option", .Option}, .File_Reader = {"FileReader", .Event_Target}, .Path = {"Path2D", .None}, .Worker = {"Worker", .Event_Target}, .Worker_Scope = {"DedicatedWorkerGlobalScope", .Event_Target},
+	.Audio_Maker = {"Audio", .Audio}, .Option_Maker = {"Option", .Option}, .File_Reader = {"FileReader", .Event_Target}, .Path = {"Path2D", .None},
+	.Context_2D = {"CanvasRenderingContext2D", .None}, .Canvas_Gradient = {"CanvasGradient", .None}, .Canvas_Pattern = {"CanvasPattern", .None},
+	.Image_Data = {"ImageData", .None}, .Text_Metrics = {"TextMetrics", .None}, .Worker = {"Worker", .Event_Target}, .Worker_Scope = {"DedicatedWorkerGlobalScope", .Event_Target},
 	.Performance_Entry = {"PerformanceEntry", .None}, .Performance_Mark = {"PerformanceMark", .Performance_Entry}, .Performance_Measure = {"PerformanceMeasure", .Performance_Entry},
 	.Performance_Navigation = {"PerformanceNavigationTiming", .Performance_Entry}, .Performance_Observer = {"PerformanceObserver", .None},
 	.Performance_List = {"PerformanceObserverEntryList", .None},
@@ -393,6 +395,10 @@ classes_fill :: proc "contextless" () {
 	of(.Performance_Observer, WATCHER_METHODS[:], {})
 	of(.Performance_List, WATCHED_METHODS[:], {})
 	of(.Path, PATH_METHODS[:], {})
+	of(.Context_2D, CONTEXT_METHODS[:], CONTEXT_ROWS[:])
+	of(.Canvas_Gradient, GRADIENT_METHODS[:], {})
+	of(.Canvas_Pattern, PATTERN_METHODS[:], {})
+	of(.Image_Data, {}, PIXELS_ROWS[:])
 	of(.File_Reader, FILE_READER_METHODS[:], FILE_READER_ROWS[:])
 	of(.Message_Channel, {}, CHANNEL_ROWS[:])
 	of(.Message_Port, PORT_METHODS[:], {})
@@ -456,6 +462,7 @@ classes_fill :: proc "contextless" () {
 	maker(.Option_Maker, option_construct)
 	maker(.File_Reader, file_reader_construct)
 	maker(.Path, path_construct)
+	maker(.Image_Data, pixels_construct, 2)
 	maker(.Performance_Observer, watcher_construct, 1)
 	classes[.Performance_Observer].static_accessors = WATCHER_STATICS[:]
 	classes[.File_Reader].constants = FILE_READER_CONSTANTS[:]

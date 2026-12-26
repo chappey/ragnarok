@@ -1,0 +1,15 @@
+# A page that draws: a gradient, text, a dashed curve, a square that turns, and pictures of this site and of another.
+key super+r
+wait window launcher
+type browse
+key enter
+wait window New tab
+key control+l
+type {home}/canvas.html?{other}
+key enter
+wait window Canvas
+type J
+shows Own picture 10 100 200 255
+shows The square has turned
+shows Foreign picture SecurityError
+shows Foreign address SecurityError

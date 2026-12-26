@@ -30,6 +30,7 @@ package dom
 
 import "base:intrinsics"
 import "lib:css"
+import "lib:draw"
 import "lib:csp"
 import "lib:html"
 import "lib:js"
@@ -78,6 +79,11 @@ What :: enum u32 {
 	Blob, // or a File
 	Xhr, // an XMLHttpRequest
 	Channel, // two ports
+	Canvas, // the context of one. See canvas.odin, also for the next ones
+	Path, // a Path2D
+	Gradient,
+	Pattern,
+	Pixels, // an ImageData
 	Port, // one end of a MessageChannel
 	Socket, // a WebSocket
 	Worker,
@@ -157,6 +163,8 @@ Hooks :: struct {
 	sheet:     proc "contextless" (user_ptr: rawptr, link: html.Ref) -> (text: string, state: Sheet_State),
 	// The picture of an <img>, also in the middle of a script. If it `asks`, somebody wants it who will not see it.
 	picture:   proc "contextless" (user_ptr: rawptr, img: html.Ref, asks: bool) -> Picture,
+	// Its pixels, until the next picture is asked for, and whether scripts of this page may read them. None if they are not there
+	picture_pixels: proc "contextless" (user_ptr: rawptr, img: html.Ref) -> (pixels: draw.Surface, is_ours: bool),
 	// What this site keeps, for good or, if not `lasts`, for as long as its tab is open. nil if it may not. The same one each
 	// time while the page is there.
 	store:     proc "contextless" (user_ptr: rawptr, lasts: bool) -> ^Store,
@@ -257,6 +265,7 @@ Dom :: struct {
 	building:  ^Building,
 	hidden:    Value, // the name that the record of an element has at its object, or UNDEFINED. See internals.odin
 	player:    Value, // the same for what a script has set on an <audio> or <video>. See media.odin
+	canvas:    Canvas_Tools,
 	has_fields: bool, // some definition is for a control of forms
 	styled:    html.Ref, // whose attribute `style` was last written by style.odin
 	block:     css.Block, // for one `style` at a time: it is too large for the stack
@@ -356,6 +365,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 		d.tree = &p.d
 	}
 	modules_open(d)
+	canvas_open(d)
 	classes_fill()
 	js.vm_init(&d.vm, memory, seed) or_return
 	vm := &d.vm
@@ -689,6 +699,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	customs_mark(d)
 	sheets_mark(d)
 	shadows_mark(d)
+	canvas_mark(d)
 	js.vm_mark(vm, d.observers_run)
 	js.vm_mark(vm, d.size_functions[0])
 	js.vm_mark(vm, d.size_functions[1])
