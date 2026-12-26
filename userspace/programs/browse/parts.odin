@@ -57,6 +57,7 @@ sheet_uses :: proc "contextless" (index: int) -> bool {
 sheets_find :: proc "contextless" () {
 	d := &g_page.d
 	g_sheet_count = 0
+	g_picture_news = true
 	each: for id := html.ROOT; id != 0; id = html.all_following(d, id) {
 		n := &d.nodes[id]
 		if n.kind != .Element || n.space != .None && !(n.space == .Svg && n.tag == .Style) || n.tag != .Style && n.tag != .Link {
@@ -190,6 +191,29 @@ sheet_text :: proc "contextless" (s: ^Sheet) -> (text: string, said: charset.Enc
 		return
 	}
 	return string(resource_bytes(r)), r.charset, true
+}
+
+// What became of the sheet that a <link> names
+@(private = "file")
+sheet_state :: proc "contextless" (link: html.Id) -> type_of(dom.Picture{}.state) {
+	href, _ := html.attr(&g_page.d, link, "href")
+	address: Address
+	if !address_from(&address, href) {
+		return .Broken
+	}
+	hash := address_hash(address_text(&address)) // two trees can have the same one, and it is only in the list once
+	for &s in g_sheets[:g_sheet_count] {
+		if s.parent != 0 || s.hash != hash {
+			continue
+		}
+		r := resource_of(s.key)
+		if r != nil && r.state != .Done && r.state != .Failed {
+			return .Waits
+		}
+		_, _, ok := sheet_text(&s)
+		return .There if ok && r.status < 400 else .Broken
+	}
+	return .Waits if g_scripts.grown || g_scripts.dom != nil && (g_scripts.dom.sheets_due || g_scripts.dom.trees_due) else .Broken
 }
 
 // True if there is one more in the list now.
@@ -343,7 +367,7 @@ g_pixel_count: int // up to where they are in use
 g_painting: bool // or it is only laid out
 @(private = "file")
 g_undecoded: Key
-g_picture_news: bool // one came, or went wrong, and scripts were not told yet
+g_picture_news: bool // one came, or went wrong, or a sheet did, and scripts were not told yet
 @(private = "file")
 g_let_go: [256]u64 // addresses, by their hash
 @(private = "file")
@@ -531,6 +555,10 @@ picture_find :: proc "contextless" (node: html.Id, address: string, sheet: int, 
 // What a script can know of the picture of an <img>. If it `asks`, it is fetched although nobody sees it.
 picture_state :: proc "contextless" (img: html.Ref, asks: bool) -> (p: dom.Picture) {
 	node := html.find(&g_page.d, img)
+	if g_page.d.nodes[node].tag == .Link {
+		p.state = sheet_state(node)
+		return
+	}
 	k, density, ok := picture_find(node, "", 0, asks)
 	r := resource_of(k)
 	if !ok || r == nil {
@@ -555,7 +583,10 @@ picture_pixels :: proc "contextless" (img: html.Ref) -> (s: draw.Surface, is_our
 		return
 	}
 	if r.vector {
+		spent := g_spent_us
+		g_spent_us = 0 // that is for what is painted, and a script cannot try again
 		s, _ = vector_picture(k, r.whole)
+		g_spent_us = spent
 	} else {
 		if r.size.x == 0 && r.state == .Done && !r.broken {
 			picture_decode(r) // it had to make room for others
@@ -582,6 +613,23 @@ pictures_ahead :: proc "contextless" (top, bottom: int) {
 			}
 		}
 	}
+}
+
+// Whether a picture that is in sight has not come yet. The others are not asked for, so nobody can wait for them.
+pictures_waiting :: proc "contextless" () -> bool {
+	if !g_sight_ok || g_view.w <= 0 {
+		return false
+	}
+	if g_fresh || g_due != .None {
+		return true
+	}
+	pictures_ahead(g_scroll.y, g_scroll.y + g_view.h)
+	for &r in g_resources[1:RESOURCES_MOST] {
+		if r.part && r.type == .Picture && (r.state == .Waiting || r.state == .Asking || r.state == .Body) {
+			return true
+		}
+	}
+	return false
 }
 
 picture_waits :: proc "contextless" () -> bool {

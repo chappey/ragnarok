@@ -64,7 +64,7 @@ element_first :: proc "contextless" (d: ^Dom, up: Id, back := false) -> Id {
 @(private)
 Load :: struct {
 	height:    int, // with what is in a <template>, whose content is one step as well
-	has_picture: bool,
+	has_picture: bool, // or a <link>: what `pictures_tell` looks at
 	has_sheet, has_slot: bool, // not in one of its shadow trees
 	has_shadow: bool,
 }
@@ -78,7 +78,7 @@ load_of :: proc "contextless" (d: ^Dom, top: Id) -> (l: Load) {
 		spend(d, 1)
 		l.height = max(l.height, depth)
 		l.has_sheet |= n.kind == .Element && (n.tag == .Style || n.tag == .Link) && apart == 0 && shaded == 0
-		l.has_picture |= n.kind == .Element && (n.tag == .Img || n.tag == .Source) && apart == 0
+		l.has_picture |= n.kind == .Element && (n.tag == .Img || n.tag == .Source || n.tag == .Link) && apart == 0
 		l.has_slot |= html.is_slot(n) && apart == 0 && shaded == 0
 		if inner := html.inner(doc, at); inner != at {
 			l.has_shadow |= n.shadow != 0 && apart == 0

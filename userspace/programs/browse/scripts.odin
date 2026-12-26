@@ -32,6 +32,7 @@ ROUND_US     :: u64(8_000) // for scripts, until the window gets a turn
 BEGIN_RUN_US :: u64(30_000_000) // for one script while the page is loaded, as the first one of a large site takes 10 s in QEMU,
 RUN_US       :: u64(12_000_000) // and after that for all that one event leads to
 LOOKS_US     :: u64(2_000_000) // to show what a script has changed: more of that a second time and it is too much
+LOAD_US      :: u64(10_000_000) // our choice: how long `load` of the page waits for the pictures in sight
 HIDDEN_US    :: u64(1_000_000) // between two rounds of timers while nobody can see the window
 FUEL_PART    :: 100_000
 HEAP_FIRST_BYTES :: 16 << 20
@@ -92,6 +93,7 @@ g_scripts: struct {
 	reads:     bool, // the page is not read to its end
 	is_read:   bool, // and scripts know it
 	is_loaded: bool,
+	load_us:   u64, // when it does not wait for pictures any more, or 0
 	grown:     bool, // more of the page is there
 	version:   u32, // of the tree, that was last looked at
 	look_due:  bool, // which is not shown yet
@@ -508,7 +510,7 @@ scripts_due :: proc "contextless" (now: u64) -> (due: u64) {
 	if sights_ready() || g_view.w > 0 && (s.more_due || lines_have_news()) {
 		due = 1
 	}
-	for at in ([2]u64{calls_due(), workers_due()}) {
+	for at in ([3]u64{calls_due(), workers_due(), s.load_us if !s.is_loaded && s.load_us > now else 0}) {
 		if at != 0 {
 			due = min(due, at) if due != 0 else at
 		}
@@ -609,9 +611,14 @@ work_one :: proc "contextless" (now: u64) -> bool {
 		}
 	}
 	if s.is_read && !s.is_loaded && run_next(.Soon) == nil && !sheets_waiting() {
-		s.is_loaded = true
-		dom.load_end(d)
-		return true
+		if s.load_us == 0 {
+			s.load_us = now + LOAD_US
+		}
+		if now >= s.load_us || !pictures_waiting() {
+			s.is_loaded = true
+			dom.load_end(d)
+			return true
+		}
 	}
 	if !g_sight_ok && now >= s.timers_us {
 		s.round_us, s.timers_us = now, now + HIDDEN_US

@@ -162,6 +162,7 @@ Hooks :: struct {
 	// The text of the sheet that a <link> has brought
 	sheet:     proc "contextless" (user_ptr: rawptr, link: html.Ref) -> (text: string, state: Sheet_State),
 	// The picture of an <img>, also in the middle of a script. If it `asks`, somebody wants it who will not see it.
+	// Of a <link>, only the state of its style sheet.
 	picture:   proc "contextless" (user_ptr: rawptr, img: html.Ref, asks: bool) -> Picture,
 	// Its pixels, until the next picture is asked for, and whether scripts of this page may read them. None if they are not there
 	picture_pixels: proc "contextless" (user_ptr: rawptr, img: html.Ref) -> (pixels: draw.Surface, is_ours: bool),

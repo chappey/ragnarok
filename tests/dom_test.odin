@@ -135,7 +135,8 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 		},
 		places   = proc "contextless" (user_ptr: rawptr) -> int {return int(place)},
 		picture  = proc "contextless" (user_ptr: rawptr, img: html.Ref, asks: bool) -> (p: dom.Picture) {
-			src, _ := html.attr(&the_page.d, html.find(&the_page.d, img), "src")
+			node := html.find(&the_page.d, img)
+			src, _ := html.attr(&the_page.d, node, "href" if the_page.d.nodes[node].tag == .Link else "src")
 			switch src {
 			case "":     return
 			case "bad":  return {state = .Broken}
@@ -334,6 +335,22 @@ var p = document.createElement('p'); p.innerHTML = '<img src=bad onerror="consol
 	run(`a.src = 'x'; a.onload = () => { b.remove(); console.log('gone') }; b.src = 'bad'; b.onerror = () => console.log('late')`)
 	testing.expect_value(t, tell(), "gone;late;")
 	testing.expect_value(t, tell(), "")
+	// A <link> hears of its sheet, also in a shadow tree. A usual trick lets the page be shown before a sheet is there.
+	run(`link = (rel, href, to = document.head) => { var l = document.createElement('link'); l.rel = rel; l.href = href; l.onload = () => console.log('has', href); l.onerror = () => console.log('no', href); to.append(l); return l };
+link('stylesheet', 'x'); link('stylesheet', 'bad'); link('stylesheet', 'slow'); link('icon', 'x2'); link('alternate stylesheet', 'x3'); link('preload', 'x4');
+link('stylesheet', 'x5', document.body.appendChild(document.createElement('div')).attachShadow({mode: 'open'}));
+document.createElement('link').onload = () => console.log('never');
+link('stylesheet', 'x6').media = 'print'; document.head.lastChild.onload = function() { this.media = 'all'; console.log('late', this.media) }`)
+	clock = 0
+	testing.expect_value(t, tell(), "has x;no bad;has x4;has x5;late all;")
+	clock = 1
+	dom.pictures_came(the_dom)
+	testing.expect_value(t, tell(), "has slow;")
+	run(`var l = document.querySelector('link'); l.href = 'x7'`)
+	testing.expect_value(t, tell(), "has x;")
+	// and pictures in a shadow tree of theirs
+	run(`document.body.appendChild(document.createElement('p')).attachShadow({mode: 'open'}).innerHTML = '<img src=x onload="console.log(5)">'`)
+	testing.expect_value(t, tell(), "5;")
 	free_all(context.temp_allocator)
 }
 

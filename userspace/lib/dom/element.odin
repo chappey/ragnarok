@@ -96,7 +96,7 @@ attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := t
 	if len(name) > 2 && name[:2] == "on" {
 		handler_forget(d, id, name[2:])
 	}
-	if tag == .Img || tag == .Source {
+	if tag == .Img || tag == .Source || tag == .Link {
 		picture_note(d, id, name)
 	} else if tag == .Canvas {
 		canvas_note(d, id, name)

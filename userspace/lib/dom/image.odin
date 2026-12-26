@@ -10,7 +10,10 @@ Pictures: whether an <img> has its one, how large that is, and `load` and `error
 pictures, and calls `pictures_tell` when one of them came, or when `pictures_due` says that the page wants others.
 https://html.spec.whatwg.org/multipage/embedded-content.html#the-img-element
 
-(Limit: which <img> were told is noted for 1536 pictures of a page. No more hear of theirs.)
+A <link> with a style sheet hears of it in the same way, as programs in pages wait for that before they show what needs it.
+https://html.spec.whatwg.org/multipage/links.html#link-type-stylesheet
+
+(Limit: which elements were told is noted for 1536 of a page. No more hear of theirs.)
 */
 
 Picture :: struct {
@@ -42,7 +45,7 @@ picture_of :: proc "contextless" (d: ^Dom, id: Id, asks: bool) -> Picture {
 told_name :: proc "contextless" (d: ^Dom, id: Id) -> u32 {
 	h := (0x811C_9DC5 ~ u32(id)) * 0x0100_0193
 	h = (h ~ u32(html.ref_of(doc(d), id).serial)) * 0x0100_0193
-	for name in ([2]string{"src", "srcset"}) {
+	for name in ([4]string{"src", "srcset", "href", "rel"}) {
 		value, _ := attr_of(d, id, name)
 		spend(d, len(value) / 32)
 		for c in transmute([]u8)value {
@@ -77,7 +80,28 @@ picture_note :: proc "contextless" (d: ^Dom, id: Id, name: string) {
 			}
 		}
 	case .Source: d.pictures_due = true
+	case .Link:
+		if name == "href" || name == "rel" {
+			d.pictures_due = true
+		}
 	}
+}
+
+// What became of that which a <link> names. `None`: nothing hears of it. Nothing is fetched ahead of its use here, so a
+// page that waits for `preload` may go on at once, and what it wanted comes when it is used.
+@(private = "file")
+link_state :: proc "contextless" (d: ^Dom, id: Id) -> (p: Picture) {
+	rel, _ := attr_of(d, id, "rel")
+	if href, _ := attr_of(d, id, "href"); href == "" {
+		return
+	}
+	if has_word(rel, "stylesheet", folds = true) {
+		return picture_of(d, id, asks = true) if !has_word(rel, "alternate", folds = true) else {}
+	}
+	if has_word(rel, "preload", folds = true) || has_word(rel, "modulepreload", folds = true) {
+		p.state = .There
+	}
+	return
 }
 
 // Whether a script waits for what comes of it. A picture that nobody sees is only fetched for that.
@@ -109,7 +133,7 @@ is_awaited :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 }
 
 /*
-Sends `load` or `error` to one <img> that did not get it yet. True if there was one, so that others may follow. Those that a
+Sends `load` or `error` to one <img> or <link> that did not get it yet. True if there was one, so that others may follow. Those that a
 script waits for are asked for here, also if they are not in the page or out of sight. In a page with very many it takes
 several calls, so that the caller can do something else in between.
 */
@@ -125,19 +149,29 @@ pictures_tell :: proc "contextless" (d: ^Dom) -> bool {
 		}
 		d.pictures_at += 1
 		id := d.pictures_at
-		if n := &doc.nodes[id]; n.kind != .Element || n.tag != .Img || n.space != .None {
+		if n := &doc.nodes[id]; n.kind != .Element || n.tag != .Img && n.tag != .Link || n.space != .None {
 			continue
 		}
 		top := id
-		for doc.nodes[top].parent != 0 {
-			top = doc.nodes[top].parent
-			steps += 1
+		for {
+			for doc.nodes[top].parent != 0 {
+				top = doc.nodes[top].parent
+				steps += 1
+			}
+			host := html.host_of(doc, top)
+			if host == 0 {
+				break
+			}
+			top = host
 		}
 		steps += 16
 		if top != html.ROOT && doc.nodes[top].kind != .Element { // in a template, or in another document
 			continue
 		}
-		p := picture_of(d, id, asks = top != html.ROOT || is_awaited(d, id))
+		if doc.nodes[id].tag == .Link && top != html.ROOT {
+			continue
+		}
+		p := link_state(d, id) if doc.nodes[id].tag == .Link else picture_of(d, id, asks = top != html.ROOT || is_awaited(d, id))
 		d.awaited[id / 64] &~= 1 << (id % 64)
 		if p.state != .There && p.state != .Broken {
 			if p.state == .Waits && is_awaited(d, id) {

@@ -42,7 +42,6 @@ g_vectors: [VECTORS_MOST]Vector
 g_inlines: [INLINES_MOST]Inline
 @(private = "file")
 g_room: []u8
-@(private = "file")
 g_spent_us: u64
 
 inlines_forget :: proc "contextless" () {
