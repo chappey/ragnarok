@@ -35,10 +35,10 @@ STYLE_METHODS := [?]js.Method {
 element_get_style :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, _ := this_element(vm, this) or_return
 	of_, _ := js.as_host(this)
-	h := kin_find(d, of_, 301)
+	h := kin_find(d, of_, KIN_STYLE)
 	if h == nil {
 		h = record_new(d, .Style_Declaration, .Style, &STYLE_CLASS, this) or_return
-		kin_note(d, of_, 301, h)
+		kin_note(d, of_, KIN_STYLE, h)
 	}
 	return js.object_value(h), true
 }

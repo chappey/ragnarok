@@ -42,7 +42,7 @@ LIST_CLASS := js.Host_Class{find = list_find, keys = list_keys, trace = record_t
 list_of :: proc "contextless" (d: ^Dom, root: Value, kind: List, what := js.UNDEFINED) -> (v: Value, ok: bool) {
 	of_, _ := js.as_host(root)
 	if what == js.UNDEFINED {
-		if h := kin_find(d, of_, 100 + u32(kind)); h != nil {
+		if h := kin_find(d, of_, KIN_LIST + u32(kind)); h != nil {
 			return js.object_value(h), true
 		}
 	}
@@ -50,7 +50,7 @@ list_of :: proc "contextless" (d: ^Dom, root: Value, kind: List, what := js.UNDE
 	h := record_new(d, .Node_List if is_nodes else .Html_Collection, .List, &LIST_CLASS, root, js.int_value(i32(kind)), what, js.UNDEFINED, js.UNDEFINED,
 		js.UNDEFINED, js.UNDEFINED) or_return
 	if what == js.UNDEFINED {
-		kin_note(d, of_, 100 + u32(kind), h)
+		kin_note(d, of_, KIN_LIST + u32(kind), h)
 	}
 	return js.object_value(h), true
 }
@@ -534,10 +534,10 @@ element_get_tokens :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 	which := js.as_int(vm.callee.data[0])
 	d, _ := this_element(vm, this) or_return
 	of_, _ := js.as_host(this)
-	h := kin_find(d, of_, 200 + u32(which))
+	h := kin_find(d, of_, KIN_TOKENS + u32(which))
 	if h == nil {
 		h = record_new(d, .Dom_Token_List, .Tokens, &TOKENS_CLASS, this, js.int_value(which)) or_return
-		kin_note(d, of_, 200 + u32(which), h)
+		kin_note(d, of_, KIN_TOKENS + u32(which), h)
 	}
 	return js.object_value(h), true
 }
@@ -844,10 +844,10 @@ DATASET_CLASS := js.Host_Class{find = dataset_find, put = dataset_put, remove = 
 element_get_dataset :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, _ := this_element(vm, this) or_return
 	of_, _ := js.as_host(this)
-	h := kin_find(d, of_, 300)
+	h := kin_find(d, of_, KIN_DATASET)
 	if h == nil {
 		h = record_new(d, .Dom_String_Map, .Dataset, &DATASET_CLASS, this) or_return
-		kin_note(d, of_, 300, h)
+		kin_note(d, of_, KIN_DATASET, h)
 	}
 	return js.object_value(h), true
 }
@@ -967,10 +967,10 @@ ATTRS_CLASS := js.Host_Class{find = attrs_find, keys = attrs_keys, trace = recor
 element_get_attributes :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, _ := this_element(vm, this) or_return
 	of_, _ := js.as_host(this)
-	h := kin_find(d, of_, 301)
+	h := kin_find(d, of_, KIN_ATTRS)
 	if h == nil {
 		h = record_new(d, .Named_Node_Map, .Attrs, &ATTRS_CLASS, this) or_return
-		kin_note(d, of_, 301, h)
+		kin_note(d, of_, KIN_ATTRS, h)
 	}
 	return js.object_value(h), true
 }

@@ -489,6 +489,10 @@ this_record :: proc "contextless" (vm: ^VM, this: Value, what: What) -> (d: ^Dom
 	return of(vm), h, is_host && what_of(h) == what || js.throw_type(vm, "Illegal invocation")
 }
 
+// What a node has, so that no two of them are taken for each other. An Attr has the hash of its name with the highest bit.
+@(private)
+KIN_LIST, KIN_TOKENS, KIN_DATASET, KIN_ATTRS, KIN_STYLE :: 100, 200, 300, 301, 302
+
 @(private)
 kin_place :: proc "contextless" (d: ^Dom, h: ^js.Host, which: u32) -> ^Kin {
 	return &d.kin[(uintptr(h) >> 4 * 31 + uintptr(which) * 7) % KIN_MOST]
