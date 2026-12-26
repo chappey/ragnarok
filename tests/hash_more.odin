@@ -206,3 +206,87 @@ key_unwraps :: proc(t: ^testing.T) {
 		testing.expectf(t, !ok, "%d bytes are no wrapped key", size)
 	}
 }
+
+// Against core:crypto, with keys and salts of any length
+@(test)
+pbkdf2_is_that_of_core :: proc(t: ^testing.T) {
+	dice: Dice
+	for kind in hash.Kind {
+		for round in 0 ..< 12 {
+			password, salt := roll_bytes(&dice, roll(&dice, 200)), roll_bytes(&dice, roll(&dice, 40))
+			ours, theirs := make([]u8, 1 + round * 13, context.temp_allocator), make([]u8, 1 + round * 13, context.temp_allocator)
+			times := 1 + roll(&dice, 60)
+			testing.expect(t, hash.pbkdf2(kind, password, salt, times, ours))
+			core_pbkdf2.derive(CORE_HASHES[kind], password, salt, u32(times), theirs)
+			testing.expectf(t, slice.equal(ours, theirs), "%v, %d iterations, %d bytes", kind, times, len(ours))
+		}
+	}
+	// It stops when it is told to
+	left := 3
+	out: [32]u8
+	stop :: proc "contextless" (user_ptr: rawptr) -> bool {
+		left := (^int)(user_ptr)
+		left^ -= 1
+		return left^ > 0
+	}
+	testing.expect(t, !hash.pbkdf2(.Sha256, nil, nil, 10_000, out[:], stop, &left))
+	testing.expect_value(t, left, 0)
+}
+
+// NIST SP 800-38A, F.2.1 and F.5.1, and then what CBC opens and core:crypto makes of CTR
+@(test)
+cbc_and_ctr :: proc(t: ^testing.T) {
+	k: cipher.Key
+	testing.expect(t, cipher.key_set(&k, .Aes_128_Gcm, unhex("2B7E151628AED2A6ABF7158809CF4F3C")))
+	block := unhex("6BC1BEE22E409F96E93D7E117393172A")
+	first: [16]u8
+	copy(first[:], unhex("000102030405060708090A0B0C0D0E0F"))
+	cipher.cbc_seal(&k, &first, block)
+	testing.expect(t, slice.equal(block, unhex("7649ABAC8119B246CEE98E9B12E9197D")))
+	testing.expect(t, slice.equal(first[:], block))
+	block = unhex("6BC1BEE22E409F96E93D7E117393172A")
+	copy(first[:], unhex("F0F1F2F3F4F5F6F7F8F9FAFBFCFDFEFF"))
+	cipher.ctr_xor(&k, first, 128, block)
+	testing.expect(t, slice.equal(block, unhex("874D6191B620E3261BEF6864990DB6CE")))
+
+	dice: Dice
+	for round in 0 ..< 60 {
+		key := roll_bytes(&dice, 16 if round % 2 == 0 else 32)
+		testing.expect(t, cipher.key_set(&k, .Aes_128_Gcm if len(key) == 16 else .Aes_256_Gcm, key))
+		data := roll_bytes(&dice, 16 * roll(&dice, 20))
+		sealed, iv := slice.clone(data, context.temp_allocator), roll_bytes(&dice, 16)
+		copy(first[:], iv)
+		half := len(data) / 32 * 16
+		cipher.cbc_seal(&k, &first, sealed[:half]) // in two parts
+		cipher.cbc_seal(&k, &first, sealed[half:])
+		c: cipher.Cbc
+		cipher.cbc_begin(&c, key, iv)
+		cipher.cbc_open(&c, sealed, sealed)
+		testing.expect(t, slice.equal(sealed, data))
+
+		if round % 3 == 0 { // so that it carries on over all bytes
+			for &b in iv[1:15] {
+				b = 0xFF
+			}
+		}
+		long := roll_bytes(&dice, roll(&dice, 900))
+		ours, theirs := slice.clone(long, context.temp_allocator), make([]u8, len(long), context.temp_allocator)
+		copy(first[:], iv)
+		cipher.ctr_xor(&k, first, 128, ours)
+		core: aes.Context_CTR
+		aes.init_ctr(&core, key, iv)
+		aes.xor_bytes_ctr(&core, theirs, long)
+		testing.expectf(t, slice.equal(ours, theirs), "CTR of %d bytes", len(long))
+	}
+
+	// Only the last bits count, and then from 0 again
+	three: [48]u8
+	copy(first[:], unhex("00112233445566778899AABBCCDDEEFF"))
+	cipher.ctr_xor(&k, first, 4, three[:])
+	for last, i in ([3]u8{0xFF, 0xF0, 0xF1}) {
+		one: [16]u8
+		first[15] = last
+		cipher.ctr_xor(&k, first, 128, one[:])
+		testing.expect(t, slice.equal(one[:], three[16 * i:][:16]))
+	}
+}

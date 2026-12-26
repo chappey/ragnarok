@@ -70,13 +70,7 @@ ladder :: #force_no_inline proc "contextless" (c: ^Parameters, number, point, pr
 	k, rest: Number
 	defer secret.wipe(&k)
 	defer secret.wipe(&rest)
-	folded: u64
-	for b, i in number { // big_load would skip the zeroes at the front, and tell how many there are
-		at := len(number) - 1 - i
-		k[at / 8] |= u64(b) << uint(8 * (at % 8))
-		folded |= u64(b)
-	}
-	if folded == 0 || big_sub(rest[:count], k[:count], c.n[:count]) == 0 {
+	if number_load(k[:count], number) == 0 || big_sub(rest[:count], k[:count], c.n[:count]) == 0 {
 		return false
 	}
 	f := field_make(c)

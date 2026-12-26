@@ -265,7 +265,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 ## 11 Hashes: `userspace/lib/crypto/hash`
 
 - **11.1 Primitives:** Streaming SHA-256, SHA-384 and SHA-512; intermediate state structs are plain values and can be copied safely.
-- **11.2 Constructions:** HMAC and HKDF over any of them; outputs return a 64-byte array where the first `digest_bytes(kind)` bytes are active.
+- **11.2 Constructions:** HMAC and HKDF over any of them; outputs return a 64-byte array where the first `digest_bytes(kind)` bytes are active. PBKDF2 too, which asks its caller every 1000 iterations whether to go on, as a script may want a million of them.
 - **11.3 SHA-1:** Only for the keys of Wi-Fi (74), which WPA2 makes with HMAC, PBKDF2, and a PRF over it. That collisions are known does not weaken those. Nothing else may use it.
 
 ```
@@ -292,7 +292,7 @@ prf_sha1     :: proc(key: []u8, label: string, data, out: []u8)
 - **12.2 Side-channel discipline:** AES and GHASH use AES-NI / PCLMULQDQ instructions; no secret-dependent table lookups or branches here or in 13.1 and 13.5.
 - **12.3 Atomic verification:** `open` compares tags in constant time and leaves the data as it was, still encrypted, on failure.
 - **12.4 For Wi-Fi:** `ccm_seal` and `ccm_open` are AES-128-CCM with a tag of 8 bytes and lengths of 2, and `key_unwrap` is the AES key wrap. `ccm_open` has to decrypt before it can tell, so after a failure the data is worth nothing.
-- **12.5 CBC:** `cbc_begin` and `cbc_open` decrypt AES-128 and AES-256 in CBC mode, for encrypted PDF files. CBC has no authentication, so nothing on the network uses it.
+- **12.5 CBC and CTR:** `cbc_begin` and `cbc_open` decrypt AES-128 and AES-256 in CBC mode, for encrypted PDF files. `cbc_seal` encrypts, and `ctr_xor` does both in CTR mode, for scripts that ask for them. Neither has authentication, so nothing of the system uses them on the network.
 - **12.6 Random numbers: `userspace/lib/crypto/random`:** `fill` returns bytes of ChaCha20 under a key that every use replaces ([fast key erasure](https://blog.cr.yp.to/20170723-random.html)). The first call seeds the key with SHA-256 over 512 bits from `RDRAND` and the time stamp counter. `RDRAND` is tried 10 times; if it keeps failing, `fill` returns false, and the caller must stop rather than go on with weak keys. The kernel does not boot without `RDRAND`. `ssh`, `wasm`, `net`, `bridge` and `settings` use it.
 
 ```
@@ -330,6 +330,7 @@ ed25519_verify :: proc(public: [32]u8, signature: [64]u8, message: ..[]u8) -> bo
 ```
 
 - **13.4 Ed25519:** RFC 8032, 5.1, for the keys of `ssh`. Signing does the same steps whatever the secret is. Points and numbers that are written in more than one way are refused, so a signature has one form. So are keys of small order, for which signatures can be made that fit any message.
+- **13.6 ECDSA signatures:** `ecdsa_sign` on P-256 and P-384, in constant time by the ladder of 13.5. The number that must never be used twice is made of the secret and the digest ([RFC 6979, 3.2](https://www.rfc-editor.org/rfc/rfc6979.html#section-3.2)), so it does not depend on a source of random numbers.
 
 ## 14 X.509 Certificates: `userspace/lib/crypto/certificate`
 

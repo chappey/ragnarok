@@ -343,3 +343,57 @@ rsa_padding :: proc(t: ^testing.T) {
 	holed[100] = 0xFE
 	check(t, &signer, digest, holed, false, "takes other padding")
 }
+
+// The secrets of the examples above: https://www.rfc-editor.org/rfc/rfc6979.html#appendix-A.2.5 and #appendix-A.2.6
+@(test)
+ecdsa_signs :: proc(t: ^testing.T) {
+	secrets := [curve.Curve]string {
+		.P256 = "C9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721",
+		.P384 = "6B9D3DAD2E1B8C1C05B19875B6659F4DE23C3B667BF297BA9AA47740787137D896D5724E4C70A825F872C9EA60D2EDF5",
+	}
+	first := [curve.Curve]string { // with SHA-256, for the message "sample"
+		.P256 = "EFD48B2AACB6A8FD1140DD9CD45E81D69D2C877B56AAF991C34D0EA84EAF3716 F7CB1C942D657C41D436C7A1B6E29F65F3E900DBB9AFF4064DC4AB2F843ACDA8",
+		.P384 = `21B13D1E013C7FA1392D03C5F99AF8B30C570C6F98D4EA8E354B63A21D3DAA33BDE1E888E63355D92FA2B3C36D8FB2CD
+			F3AA443FB107745BF4BD77CB3891674632068A10CA67E3D45DB2266FA7D1FEEBEFDC63ECCD1AC42EC0CB8668A4FA0AB0`,
+	}
+	dice: Dice
+	for which in curve.Curve {
+		size := curve.ecdh_secret_bytes(which)
+		ours, theirs := make([]u8, 2 * size, context.temp_allocator), make([]u8, 2 * size, context.temp_allocator)
+		testing.expect(t, curve.ecdsa_sign(which, unhex(secrets[which]), .Sha256, digest_by_core(.Sha256, transmute([]u8)string("sample")), ours))
+		testing.expect_value(t, slice.equal(ours, unhex(first[which])), true)
+		public := make([]u8, 2 * size + 1, context.temp_allocator)
+		for kind in hash.Kind {
+			for round in 0 ..< 8 {
+				number, message := roll_bytes(&dice, size), roll_bytes(&dice, 1 + round * 30)
+				if round < 3 { // small ones
+					for &b in number[:size - 1 - round] {
+						b = 0
+					}
+					number[size - 1] |= 1
+				}
+				key: ecdsa.Private_Key
+				testing.expect(t, ecdsa.private_key_set_bytes(&key, CORE_CURVES[which], number))
+				testing.expect(t, ecdsa.sign_raw(&key, CORE_HASHES[kind], message, theirs, deterministic = true))
+				digest := digest_by_core(kind, message)
+				testing.expect(t, curve.ecdsa_sign(which, number, kind, digest, ours))
+				// core never takes a hash shorter than the curve for its number, which is not what the RFC says
+				if which != .P384 || kind != .Sha256 {
+					testing.expectf(t, slice.equal(ours, theirs), "%v with %v, %d", which, kind, round)
+				}
+				checked: ecdsa.Public_Key
+				ecdsa.public_key_set_priv(&checked, &key)
+				testing.expect(t, ecdsa.verify_raw(&checked, CORE_HASHES[kind], message, ours))
+				testing.expect(t, curve.ecdh_public(which, number, public))
+				testing.expect(t, curve.ecdsa_verify(which, public, digest, ours[:size], ours[size:]))
+			}
+		}
+		digest := digest_by_core(.Sha256, nil)
+		order := unhex(CURVE_ORDERS[which])
+		testing.expect(t, !curve.ecdsa_sign(which, make([]u8, size, context.temp_allocator), .Sha256, digest, ours), "the secret 0")
+		testing.expect(t, !curve.ecdsa_sign(which, order, .Sha256, digest, ours), "the secret n")
+		testing.expect(t, curve.ecdsa_sign(which, number_plus(order, -1), .Sha256, digest, ours), "the secret n - 1")
+		testing.expect(t, !curve.ecdsa_sign(which, order[1:], .Sha256, digest, ours), "a short secret")
+		testing.expect(t, !curve.ecdsa_sign(which, unhex(secrets[which]), .Sha384, digest, ours), "a digest of another length")
+	}
+}

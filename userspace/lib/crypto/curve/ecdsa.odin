@@ -1,9 +1,12 @@
 #+vet !unused-procedures
 /*
-Checking ECDSA signatures on P-256 and P-384, after FIPS 186-5, 6.4.2. Nothing here is secret, so
-the time taken varies with the values. Services 13.2
+ECDSA signatures on P-256 and P-384, after FIPS 186-5, 6.4. Where one is checked nothing is secret, so the time taken varies with
+the values. Where one is made it does not, except with numbers that are thrown away. Services 13.2 and 13.6
 */
 package curve
+
+import "../hash"
+import "../secret"
 
 /*
 Whether (r, s) signs `digest` under the key `public`, the point uncompressed. r and s are big-endian
@@ -79,4 +82,100 @@ twin_multiply :: proc "contextless" (f: Field, g, q: Point, u1, u2: Number) -> (
 		}
 	}
 	return
+}
+
+// What `stack_wipe` has to reach below a signature
+@(private="file")
+SIGN_WIPE_BYTES :: 8192
+
+/*
+Signs the digest that `kind` gave, with a secret number as ecdh.odin has them. The signature is r and then s, each as long as the
+secret. The number that is used once comes from the secret and the digest, so no bad source of random numbers can give the secret
+away. False if the secret is not in [1, n - 1], or a length is wrong.
+FIPS 186-5, 6.4.1 and https://www.rfc-editor.org/rfc/rfc6979.html#section-3.2
+*/
+ecdsa_sign :: proc "contextless" (curve: Curve, number: []u8, kind: hash.Kind, digest, signature: []u8) -> (ok: bool) {
+	size := ecdh_secret_bytes(curve)
+	if len(number) != size || len(digest) != hash.digest_bytes(kind) || len(signature) != 2 * size {
+		return false
+	}
+	ok = sign(curve, number, kind, digest, signature)
+	secret.stack_wipe(SIGN_WIPE_BYTES)
+	return
+}
+
+@(private="file")
+sign :: #force_no_inline proc "contextless" (curve: Curve, number: []u8, kind: hash.Kind, digest, signature: []u8) -> bool {
+	c := &CURVES[curve]
+	count, size := c.limbs, 8 * c.limbs
+	order := modulus_make(c.n[:count])
+	d, rest, order_rr, e: Number
+	defer secret.wipe(&d)
+	defer secret.wipe(&rest)
+	if number_load(d[:count], number) == 0 || big_sub(rest[:count], d[:count], order.n) == 0 {
+		return false
+	}
+	mod_square_of_r(order, order_rr[:count])
+	big_load(e[:count], digest[:min(len(digest), size)])
+	if !big_less(e[:count], order.n) {
+		big_sub(e[:count], e[:count], order.n)
+	}
+
+	// RFC 6979, 3.2: b to g. K and V are as long as the hash.
+	length := hash.digest_bytes(kind)
+	e_bytes: [ECDH_SECRET_BYTES_MOST]u8
+	big_store(e_bytes[:size], e[:count])
+	key, v: [hash.DIGEST_BYTES_MOST]u8
+	text: [hash.DIGEST_BYTES_MOST + 1 + 2 * ECDH_SECRET_BYTES_MOST]u8
+	defer secret.wipe(&key)
+	defer secret.wipe(&v)
+	defer secret.wipe(&text)
+	for &b in v[:length] {
+		b = 1
+	}
+	for i in 0 ..< 2 {
+		copy(text[:], v[:length])
+		text[length] = u8(i)
+		copy(text[length + 1:], number)
+		copy(text[length + 1 + size:], e_bytes[:size])
+		key = hash.hmac(kind, key[:length], text[:length + 1 + 2 * size])
+		v = hash.hmac(kind, key[:length], v[:length])
+	}
+	k_bytes: [2 * hash.DIGEST_BYTES_MOST]u8
+	defer secret.wipe(&k_bytes)
+	public: [ECDH_PUBLIC_BYTES_MOST]u8
+	for {
+		for at := 0; at < size; at += length {
+			v = hash.hmac(kind, key[:length], v[:length])
+			copy(k_bytes[at:], v[:length])
+		}
+		if ecdh_public(curve, k_bytes[:size], public[:1 + 2 * size]) { // else k is not in [1, n - 1]
+			r, s, k, inverse: Number
+			defer secret.wipe(&k)
+			defer secret.wipe(&inverse)
+			big_load(r[:count], public[1:][:size])
+			if !big_less(r[:count], order.n) {
+				big_sub(r[:count], r[:count], order.n)
+			}
+			// s = (e + r * d) / k, where 1 / k is k^(n - 2), as n is prime
+			number_load(k[:count], k_bytes[:size])
+			two_less := c.n
+			two_less[0] -= 2
+			km := field_mul(order, k, order_rr)
+			defer secret.wipe(&km)
+			mod_power(order, inverse[:count], km[:count], two_less[:count])
+			sum := field_add(order, e, field_mul(order, field_mul(order, r, order_rr), d))
+			defer secret.wipe(&sum)
+			s = field_mul(order, sum, inverse)
+			if r != {} && s != {} {
+				big_store(signature[:size], r[:count])
+				big_store(signature[size:], s[:count])
+				return true
+			}
+		}
+		copy(text[:], v[:length])
+		text[length] = 0
+		key = hash.hmac(kind, key[:length], text[:length + 1])
+		v = hash.hmac(kind, key[:length], v[:length])
+	}
 }

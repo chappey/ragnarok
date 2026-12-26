@@ -142,3 +142,50 @@ hkdf_expand :: proc "contextless" (kind: Kind, key, info, out: []u8) -> bool {
 	secret.stack_wipe(STACK_BYTES)
 	return true
 }
+
+PBKDF2_PART :: 1000 // our choice: iterations until `go_on` is asked
+
+/*
+A key of the size of `out` from a password. Many iterations take long, so `go_on` is asked now and then whether anybody still
+waits; false if it said no, and then `out` is of no use. RFC 8018, section 5.2: https://www.rfc-editor.org/rfc/rfc8018.html#section-5.2
+*/
+pbkdf2 :: proc "contextless" (
+	kind: Kind, password, salt: []u8, iterations: int, out: []u8,
+	go_on: proc "contextless" (user_ptr: rawptr) -> bool = nil, user_ptr: rawptr = nil,
+) -> (ok: bool) {
+	derive :: #force_no_inline proc "contextless" (
+		$Word: typeid, kind: Kind, password, salt: []u8, iterations: int, out: []u8, go_on: proc "contextless" (user_ptr: rawptr) -> bool, user_ptr: rawptr,
+	) -> bool {
+		keyed: Hmac(Word)
+		hmac_begin(&keyed, kind, password)
+		bytes := digest_bytes(kind)
+		for i := 0; i * bytes < len(out); i += 1 {
+			u, sum: [DIGEST_BYTES_MOST]u8
+			m := keyed
+			sha2_add(&m.inner, salt)
+			number := transmute([4]u8)u32be(i + 1)
+			sha2_add(&m.inner, number[:])
+			hmac_end(&m, &u)
+			sum = u
+			for round in 1 ..< iterations {
+				if round % PBKDF2_PART == 0 && go_on != nil && !go_on(user_ptr) {
+					return false
+				}
+				m = keyed
+				sha2_add(&m.inner, u[:bytes])
+				hmac_end(&m, &u)
+				for &b, at in sum[:bytes] {
+					b ~= u[at]
+				}
+			}
+			copy(out[i * bytes:], sum[:bytes])
+		}
+		return true
+	}
+	switch kind {
+	case .Sha256:          ok = derive(u32, kind, password, salt, iterations, out, go_on, user_ptr)
+	case .Sha384, .Sha512: ok = derive(u64, kind, password, salt, iterations, out, go_on, user_ptr)
+	}
+	secret.stack_wipe(STACK_BYTES)
+	return
+}

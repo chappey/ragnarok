@@ -178,3 +178,17 @@ big_store :: proc "contextless" (bytes: []u8, a: []u64) {
 		bytes[len(bytes) - 1 - i] = u8(a[i / 8] >> uint(8 * (i % 8)))
 	}
 }
+
+// Reads a big-endian number that is secret and as long as r. big_load would skip the zeroes at the front, and tell how many
+// there are. All its bytes in one come back, so 0 if it is 0.
+number_load :: proc "contextless" (r: []u64, bytes: []u8) -> (folded: u64) {
+	for &limb in r {
+		limb = 0
+	}
+	for b, i in bytes {
+		at := len(bytes) - 1 - i
+		r[at / 8] |= u64(b) << uint(8 * (at % 8))
+		folded |= u64(b)
+	}
+	return
+}
