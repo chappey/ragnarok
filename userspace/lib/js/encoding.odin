@@ -1,6 +1,7 @@
 package js
 
 import "base:intrinsics"
+import "lib:charset"
 import "lib:fmt"
 
 // Text as bytes and bytes as text, and random ones: https://encoding.spec.whatwg.org/, atob and btoa, and what of
@@ -11,9 +12,10 @@ import "lib:fmt"
 // With what is left of a character whose other bytes come with the next call
 Text_Decoder :: struct {
 	using object: Object,
-	code:         u32,
-	needed, seen: u8, // bytes of the character
-	low, high:    u8, // where the next byte has to be, or 0 for 0x80 to 0xBF
+	code:         u32, // in UTF-16 the first half of a pair, or 0
+	needed, seen: u8, // bytes of the character. In UTF-16 `needed` is 1 if there is half of a unit,
+	low, high:    u8, // where the next byte has to be, or 0 for 0x80 to 0xBF. In UTF-16 `low` is that half.
+	encoding:     charset.Encoding,
 	is_fatal:     bool,
 	keeps_mark:   bool, // ignoreBOM, which means that it is not taken out
 	has_begun:    bool, // so there can be no more byte order mark
@@ -26,8 +28,6 @@ ENCODER_METHODS := [?]Method{{"encode", encoder_encode, 0}, {"encodeInto", encod
 @(private="file", rodata)
 DECODER_METHODS := [?]Method{{"decode", decoder_decode, 0}}
 
-@(private="file", rodata)
-UTF8_LABELS := [?]string{"unicode-1-1-utf-8", "unicode11utf8", "unicode20utf8", "utf-8", "utf8", "x-unicode20utf8"}
 
 @(private)
 encoder_setup :: proc "contextless" (vm: ^VM) -> (f: ^Function, ok: bool) {
@@ -62,7 +62,13 @@ text_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 		case 2: return bool_value(d.keeps_mark), true
 		}
 	}
-	s := string_static(vm, "utf-8")
+	name: [16]u8
+	encoding := charset.Encoding.Utf8 if as_object(this).kind == .Text_Encoder else (^Text_Decoder)(as_object(this)).encoding
+	count := copy(name[:], charset.names[encoding])
+	for &c in name[:count] {
+		c += 32 if c >= 'A' && c <= 'Z' else 0
+	}
+	s := string_new(vm, string(name[:count]))
 	return string_value(s), s != nil
 }
 
@@ -153,20 +159,23 @@ decoder_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 
 // What `new TextDecoder` makes, also for a host that needs one. `proto`: nil for the usual one
 text_decoder_new :: proc "contextless" (vm: ^VM, label, options: Value, proto: ^Object = nil) -> (d: ^Text_Decoder, ok: bool) {
+	encoding := charset.Encoding.Utf8
 	if label != UNDEFINED {
 		s := to_string(vm, label) or_return
 		buffer: [32]u8
-		is_known := false
+		encoding = .Unknown
 		if from, to := trimmed(vm, s); to - from <= len(buffer) {
+			is_plain := true
 			for i in from ..< to {
 				c := unit_at(s, i)
-				buffer[i - from] = u8(c + 32 if c >= 'A' && c <= 'Z' else min(c, 0x7F))
+				buffer[i - from] = u8(min(c, 0x7F))
+				is_plain &&= c != ' ' && c != '"' && c != '\'' && c != ';' // which charset.find skips
 			}
-			for label in UTF8_LABELS {
-				is_known |= label == string(buffer[:to - from])
+			if is_plain {
+				encoding = charset.find(string(buffer[:to - from]), .Unknown)
 			}
 		}
-		if !is_known {
+		if encoding == .Unknown {
 			return nil, throw_range(vm, "The encoding '%s' is not supported", string_text(s, buffer[:]))
 		}
 	}
@@ -176,7 +185,7 @@ text_decoder_new :: proc "contextless" (vm: ^VM, label, options: Value, proto: ^
 	}
 	d = object_new(vm, Text_Decoder, .Text_Decoder, proto if proto != nil else vm.protos[.Text_Decoder])
 	(d != nil) or_return
-	d.is_fatal, d.keeps_mark = flags[0], flags[1]
+	d.is_fatal, d.keeps_mark, d.encoding = flags[0], flags[1], encoding
 	return d, true
 }
 
@@ -218,12 +227,15 @@ https://encoding.spec.whatwg.org/#utf-8-decoder
 */
 text_decode :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, input: Value, goes_on: bool) -> (result: Value, ok: bool) {
 	if !d.goes_on {
-		d.needed, d.seen, d.has_begun = 0, 0, false
+		d.needed, d.seen, d.code, d.has_begun = 0, 0, 0, false
 	}
 	d.goes_on = goes_on
 	// No script runs from here on, so the bytes stay as they are.
 	bytes, _ := vm_bytes(input)
 	burn(vm, len(bytes) >> 7) or_return
+	if d.encoding != .Utf8 {
+		return other_decode(vm, d, bytes)
+	}
 	is_ascii := d.needed == 0
 	for byte in bytes {
 		is_ascii &&= byte < 0x80
@@ -280,6 +292,48 @@ text_decode :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, input: Value, goes
 	return builder_done(&b)
 }
 
+// https://encoding.spec.whatwg.org/#single-byte-decoder and https://encoding.spec.whatwg.org/#shared-utf-16-decoder
+@(private="file")
+other_decode :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, bytes: []u8) -> (result: Value, ok: bool) {
+	b := builder(vm, max(len(bytes), 16))
+	is_pairs := d.encoding == .Utf16_Le || d.encoding == .Utf16_Be
+	for &byte, i in bytes {
+		burn_portion(vm, i, len(bytes), 2) or_return
+		if !is_pairs {
+			if c, _ := charset.read(([^]u8)(&byte)[:1], d.encoding); c != 0xFFFD {
+				decoded_put(d, &b, c)
+			} else {
+				decoder_wrong(vm, d, &b) or_return
+			}
+			continue
+		}
+		if d.needed == 0 {
+			d.needed, d.low = 1, byte
+			continue
+		}
+		d.needed = 0
+		unit := u32(d.low) << 8 | u32(byte) if d.encoding == .Utf16_Be else u32(byte) << 8 | u32(d.low)
+		if first := d.code; first != 0 {
+			d.code = 0
+			if unit >= 0xDC00 && unit < 0xE000 {
+				decoded_put(d, &b, rune(0x10000 + (first - 0xD800) << 10 + (unit - 0xDC00)))
+				continue
+			}
+			decoder_wrong(vm, d, &b) or_return // and what came instead is looked at by itself
+		}
+		switch unit {
+		case 0xD800 ..< 0xDC00: d.code = unit
+		case 0xDC00 ..< 0xE000: decoder_wrong(vm, d, &b) or_return
+		case:                   decoded_put(d, &b, rune(unit))
+		}
+	}
+	if is_pairs && !d.goes_on && (d.needed != 0 || d.code != 0) {
+		d.code = 0
+		decoder_wrong(vm, d, &b) or_return
+	}
+	return builder_done(&b)
+}
+
 @(private="file")
 decoded_put :: proc "contextless" (d: ^Text_Decoder, b: ^Builder, c: rune) {
 	if c != 0xFEFF || d.has_begun || d.keeps_mark {
@@ -293,7 +347,7 @@ decoder_wrong :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, b: ^Builder) -> 
 	d.needed = 0
 	if d.is_fatal {
 		d.goes_on = false
-		return throw_type(vm, "The encoded data was not valid for encoding utf-8")
+		return throw_type(vm, "The encoded data was not valid for encoding %s", charset.names[d.encoding])
 	}
 	decoded_put(d, b, 0xFFFD)
 	return true
