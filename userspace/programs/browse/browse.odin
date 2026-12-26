@@ -97,6 +97,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if fetch_step(now) {
 			g_view_due = true
 		}
+		lines_step()
 		cookies_step(now)
 		kept_step(now)
 		history_step(now)
@@ -118,7 +119,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if g_view_due || idle { // waking for nothing may mean a new size
 			view_draw()
 		}
-		if g_view_due || fetch_waits() || picture_waits() {
+		if g_view_due || fetch_waits() || lines_wait() || picture_waits() {
 			continue
 		}
 		until := now + 1_000_000 if loading_count() > 0 else max(u64)

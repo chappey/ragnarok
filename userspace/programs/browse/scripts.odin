@@ -185,6 +185,9 @@ scripts_start :: proc "contextless" () {
 		cookie_set = cookie_of_page,
 		ask = call_begin,
 		ask_stop = call_stop,
+		socket_open = line_open,
+		socket_send = line_send,
+		socket_close = line_close,
 		sends = control_sends,
 		choice = control_choice,
 		caret = control_caret,
@@ -243,6 +246,7 @@ scripts_close :: proc "contextless" () {
 		ipc.memory_free(([^]u8)(s.dom), size_of(dom.Dom))
 	}
 	calls_drop()
+	lines_drop()
 	kept_close()
 	heap_close()
 	intrinsics.mem_zero(s, size_of(g_scripts))
@@ -478,7 +482,7 @@ scripts_due :: proc "contextless" (now: u64) -> (due: u64) {
 	if s.look_due && !g_fresh {
 		due = max(s.look_us, 1)
 	}
-	if sights_ready() {
+	if sights_ready() || g_view.w > 0 && lines_have_news() {
 		due = 1
 	}
 	if at := calls_due(); at != 0 {
@@ -504,7 +508,7 @@ work_one :: proc "contextless" (now: u64) -> bool {
 	s := &g_scripts
 	d := s.dom
 	run_begin()
-	if told_send() || calls_tell(d, now) {
+	if told_send() || calls_tell(d, now) || lines_tell(d) {
 		return true
 	}
 	if d.pictures_due {

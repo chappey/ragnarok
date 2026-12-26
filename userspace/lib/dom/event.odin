@@ -392,7 +392,7 @@ target_in :: proc "contextless" (d: ^Dom, v: Value) -> ^js.Host {
 		return nil
 	}
 	#partial switch what_of(h) {
-	case .Node, .Target, .Signal, .Names, .Media, .Xhr, .Port, .File_Reader:
+	case .Node, .Target, .Signal, .Names, .Media, .Xhr, .Port, .Socket, .File_Reader:
 		js.keep(&d.vm, v)
 		return h
 	}
@@ -915,8 +915,8 @@ HANDLERS := [?]string {
 	// Only of the window, from here on
 	"onafterprint", "onbeforeprint", "onbeforeunload", "onhashchange", "onlanguagechange", "onmessage", "onmessageerror", "onoffline", "ononline",
 	"onpagehide", "onpageshow", "onpopstate", "onrejectionhandled", "onstorage", "onunhandledrejection", "onunload",
-	// Only of an XMLHttpRequest
-	"onloadend", "onloadstart", "onreadystatechange", "ontimeout",
+	// Only of an XMLHttpRequest, and the last of a WebSocket
+	"onloadend", "onloadstart", "onreadystatechange", "ontimeout", "onopen",
 }
 
 @(private)
@@ -924,7 +924,7 @@ HANDLERS_OF_WINDOW :: 16
 @(private)
 ONMESSAGE :: 5 // its place among those
 @(private)
-HANDLERS_USUAL :: len(HANDLERS) - HANDLERS_OF_WINDOW - 4
+HANDLERS_USUAL :: len(HANDLERS) - HANDLERS_OF_WINDOW - 5
 
 @(private)
 handler_target :: proc "contextless" (vm: ^VM, this: Value) -> (d: ^Dom, h: ^js.Host, type: Value, ok: bool) {

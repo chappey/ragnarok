@@ -17,7 +17,7 @@ Interface :: enum u8 {
 	Row, Section, Template, Textarea, Time, Title, Track, Ul, Unknown, Video,
 	Node_List, Html_Collection, Dom_Token_List, Dom_String_Map, Named_Node_Map, Dom_Exception, Dom_Implementation, Dom_Parser, Tree_Walker, Node_Filter,
 	Custom_Elements, Style_Declaration, Style_Sheet, Css_Sheet, Css_Rule, Css_Style_Rule, Css_Group_Rule, Css_Media_Rule, Css_Supports_Rule, Css_Container_Rule, Css_Layer_Rule,
-	Css_Keyframes_Rule, Css_Keyframe_Rule, Css_Font_Rule, Css_Import_Rule, Css, Image_Maker, Message_Channel, Message_Port, Dom_Rect, Sight_Observer, Seen_Entry, Resize_Observer, Resized_Entry, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, History, Navigator, Performance, Storage, Mutation_Observer, Mutation_Record,
+	Css_Keyframes_Rule, Css_Keyframe_Rule, Css_Font_Rule, Css_Import_Rule, Css, Image_Maker, Message_Channel, Message_Port, Web_Socket, Dom_Rect, Sight_Observer, Seen_Entry, Resize_Observer, Resized_Entry, Abort_Controller, Abort_Signal, Media_Query_List, Window, Location, History, Navigator, Performance, Storage, Mutation_Observer, Mutation_Record,
 	Headers, Request, Response, Form_Data, Blob, File, Xhr_Target, Xhr, Xhr_Upload,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Progress_Event, Submit_Event,
@@ -76,7 +76,7 @@ KINDS := [Interface]Kind {
 	.Css_Keyframes_Rule = {"CSSKeyframesRule", .Css_Rule}, .Css_Keyframe_Rule = {"CSSKeyframeRule", .Css_Rule}, .Css_Font_Rule = {"CSSFontFaceRule", .Css_Rule},
 	.Css_Import_Rule = {"CSSImportRule", .Css_Rule},
 	.Style_Declaration = {"CSSStyleDeclaration", .None}, .Css = {"CSS", .None}, .Image_Maker = {"Image", .Image},
-	.Message_Channel = {"MessageChannel", .None}, .Message_Port = {"MessagePort", .Event_Target},
+	.Message_Channel = {"MessageChannel", .None}, .Message_Port = {"MessagePort", .Event_Target}, .Web_Socket = {"WebSocket", .Event_Target},
 	.Dom_Rect = {"DOMRect", .None}, .Sight_Observer = {"IntersectionObserver", .None}, .Seen_Entry = {"IntersectionObserverEntry", .None},
 	.Resize_Observer = {"ResizeObserver", .None}, .Resized_Entry = {"ResizeObserverEntry", .None},
 	.Abort_Controller = {"AbortController", .None}, .Abort_Signal = {"AbortSignal", .Event_Target}, .Media_Query_List = {"MediaQueryList", .Event_Target},
@@ -264,6 +264,7 @@ rows_fill :: proc "contextless" (which: Interface, own: []js.Accessor_Row) {
 		}
 	case .Abort_Signal: handlers_add("onabort")
 	case .Message_Port: row_add({"onmessage", handler_read, port_handler_write, i32(HANDLERS_USUAL + ONMESSAGE)})
+	case .Web_Socket:   handlers_add("onopen", "onmessage", "onerror", "onclose")
 	case .File_Reader:  handlers_add("onabort", "onerror", "onload", "onloadend", "onloadstart", "onprogress")
 	case .Xhr_Target:   handlers_add("onabort", "onerror", "onload", "onloadend", "onloadstart", "onprogress", "ontimeout")
 	case .Xhr:          handlers_add("onreadystatechange")
@@ -393,6 +394,7 @@ classes_fill :: proc "contextless" () {
 	of(.File_Reader, FILE_READER_METHODS[:], FILE_READER_ROWS[:])
 	of(.Message_Channel, {}, CHANNEL_ROWS[:])
 	of(.Message_Port, PORT_METHODS[:], {})
+	of(.Web_Socket, SOCKET_METHODS[:], SOCKET_ROWS[:])
 	of(.Sight_Observer, SIGHT_METHODS[:], SIGHT_ROWS[:])
 	of(.Seen_Entry, {}, SEEN_ROWS[:])
 	of(.Resize_Observer, SIGHT_METHODS[:3], {})
@@ -427,6 +429,8 @@ classes_fill :: proc "contextless" () {
 	maker(.Headers, headers_construct)
 	maker(.Css_Sheet, sheet_construct)
 	maker(.Message_Channel, channel_construct)
+	maker(.Web_Socket, socket_construct, 1)
+	classes[.Web_Socket].constants = SOCKET_CONSTANTS[:]
 	maker(.Dom_Rect, rect_construct)
 	maker(.Range, range_construct)
 	maker(.Static_Range, static_range_construct, 1)

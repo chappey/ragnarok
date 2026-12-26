@@ -117,7 +117,6 @@ call_stop :: proc "contextless" (_: rawptr, serial: u32) {
 	}
 }
 
-@(private = "file")
 call_allowed :: proc "contextless" (address: string, moved: bool) -> bool {
 	if policy_allows(csp.Ask{kind = .Connect, address = address, moved = moved}, {}) {
 		return true

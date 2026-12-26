@@ -37,7 +37,9 @@ g_config: mesh.Config
 g_config_texts: [2][MESH_BYTES_MOST]u8 // the one that g_config lies in, and one for the next
 g_config_text: int
 g_config_seen: u64
-g_carriers: [ipc.NETS_MOST]Carrier
+CARRIERS_MOST :: 8 // our choice
+#assert(CARRIERS_MOST <= ipc.NETS_MOST)
+g_carriers: [CARRIERS_MOST]Carrier
 g_retry_at, g_retry_us: u64
 g_listen_at: u64
 g_mesh_due: u64 // when time matters again

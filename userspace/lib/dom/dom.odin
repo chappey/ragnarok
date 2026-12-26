@@ -79,6 +79,7 @@ What :: enum u32 {
 	Xhr, // an XMLHttpRequest
 	Channel, // two ports
 	Port, // one end of a MessageChannel
+	Socket, // a WebSocket
 	Computed, // the styles that an element has
 	Sees, // an IntersectionObserver
 	Resizes, // a ResizeObserver
@@ -171,6 +172,11 @@ Hooks :: struct {
 	// Asks a server for a script, and `answered` is called later. False if it may not, or nothing more can be asked now.
 	ask:       proc "contextless" (user_ptr: rawptr, call: ^Call) -> bool,
 	ask_stop:  proc "contextless" (user_ptr: rawptr, serial: u32), // nobody waits for that any more
+	// A WebSocket at a ws: or wss: address, with the names of protocols between commas. `socket_told` says what becomes of it, and
+	// `socket_sent` how much of what a script sends is on its way. False if there can be none.
+	socket_open: proc "contextless" (user_ptr: rawptr, serial: u32, address, protocols: string) -> bool,
+	socket_send: proc "contextless" (user_ptr: rawptr, serial: u32, is_text: bool, data: []u8), // one message. If there is no room for it, the WebSocket fails
+	socket_close: proc "contextless" (user_ptr: rawptr, serial: u32, code: u16, reason: string), // after what was sent, with the code or 0. It is still told of the end
 	sends:     html.Value, // what a control of a form holds and sends, as the user has left it
 	choice:    proc "contextless" (user_ptr: rawptr, list: Id) -> Id, // the <option> that counts in a <select>, or 0
 	caret:     proc "contextless" (user_ptr: rawptr, id: Id) -> (from, to: int, ok: bool), // the bytes picked in the control with the keyboard
@@ -291,6 +297,8 @@ Dom :: struct {
 
 	asks:      [ASKS_MOST]Asked,
 	ask_serial: u32,
+	sockets:   [SOCKETS_MOST]Socket,
+	socket_serial: u32,
 
 	place:     u32, // where the page is, as Hooks.move said, or 0 at first
 	states:    [STATES_MOST]State,
@@ -326,6 +334,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.live_count, d.selection = 0, nil
 	pictures_open(d)
 	asks_open(d)
+	d.sockets, d.socket_serial = {}, 0
 	modules_open(d)
 	classes_fill()
 	js.vm_init(&d.vm, memory, seed) or_return
@@ -675,6 +684,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 		}
 	}
 	asks_mark(d)
+	sockets_mark(d)
 	js.vm_mark(vm, d.event)
 	js.vm_mark(vm, d.script)
 	js.vm_mark(vm, d.runner)
@@ -853,6 +863,7 @@ Error :: enum u8 {
 	Namespace,
 	Abort,
 	No_Modification_Allowed,
+	Invalid_Access,
 	Security,
 	Quota_Exceeded,
 	Network,
@@ -873,6 +884,7 @@ ERROR_NAMES := [Error]string {
 	.Namespace = "NamespaceError",
 	.Abort = "AbortError",
 	.No_Modification_Allowed = "NoModificationAllowedError",
+	.Invalid_Access = "InvalidAccessError",
 	.Security = "SecurityError",
 	.Quota_Exceeded = "QuotaExceededError",
 	.Network = "NetworkError",

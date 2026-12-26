@@ -26,7 +26,7 @@ Ask :: struct {
 	kind:      Kind,
 	page:      string, // the address that the policy came from
 	text:      string, // what would run, for all but Address
-	address:   string, // only for that and for Connect, whole
+	address:   string, // only for that and for Connect, whole. That of a WebSocket with http or https
 	nonce:     string, // of the element, or ""
 	by_parser: bool, // the element stands in the page as it was sent, and no script has put it there
 	moved:     bool, // the server of the script has sent us on to `address`
@@ -239,16 +239,19 @@ fits :: proc "contextless" (word: string, ask: Ask) -> bool {
 	if word[0] == '\'' {
 		return false
 	}
-	// Whoever allows http allows https with it: https://www.w3.org/TR/CSP3/#match-schemes
+	// Whoever allows http allows https with it, and ws and wss mean the same, as a WebSocket is asked for at such an address:
+	// https://www.w3.org/TR/CSP3/#match-schemes https://websockets.spec.whatwg.org/#concept-websocket-establish
 	rest, secure := word, from.secure
-	if fmt.equal_fold(word, "http:") || fmt.equal_fold(word, "https:") {
-		return to.secure || len(word) == 5
+	scheme := word[:max(find(word, ":"), 0)]
+	needs, is_ours := scheme_known(scheme)
+	if is_ours && len(word) == len(scheme) + 1 {
+		return to.secure || !needs
 	}
 	if at := find(word, "://"); at >= 0 {
-		if !fmt.equal_fold(word[:at], "http") && !fmt.equal_fold(word[:at], "https") {
+		if !is_ours {
 			return false
 		}
-		rest, secure = word[at + 3:], at == 5
+		rest, secure = word[at + 3:], needs
 	}
 	if secure && !to.secure {
 		return false
@@ -272,6 +275,12 @@ fits :: proc "contextless" (word: string, ask: Ask) -> bool {
 		whole = whole[:at]
 	}
 	return path_fits(path, whole)
+}
+
+@(private)
+scheme_known :: proc "contextless" (scheme: string) -> (secure, ok: bool) {
+	secure = fmt.equal_fold(scheme, "https") || fmt.equal_fold(scheme, "wss")
+	return secure, secure || fmt.equal_fold(scheme, "http") || fmt.equal_fold(scheme, "ws")
 }
 
 // https://www.w3.org/TR/CSP3/#match-hosts

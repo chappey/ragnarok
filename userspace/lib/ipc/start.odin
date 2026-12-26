@@ -236,7 +236,7 @@ is_started_from :: proc "contextless" (path: string) -> bool {
 
 GPU_LINK_BYTES :: 9 << 20 // our choice. See lib:gpu, which nothing here has to know
 
-NETS_MOST   :: 8 // our choice: connections to the network for one program
+NETS_MOST   :: 12 // our choice: connections to the network for one program
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes
 
 // What the program gets besides a window and files. Whoever asks must have it too, except for

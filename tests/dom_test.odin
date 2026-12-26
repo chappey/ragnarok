@@ -81,6 +81,19 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 			append(&wanted, Wanted{module, strings.clone(address, context.temp_allocator)})
 			return .Asked
 		},
+		socket_open = proc "contextless" (user_ptr: rawptr, serial: u32, address, protocols: string) -> bool {
+			context = runtime.default_context()
+			fmt.sbprintf(&said, "socket %d %s [%s];", serial, address, protocols)
+			return !strings.contains(address, "full")
+		},
+		socket_send = proc "contextless" (user_ptr: rawptr, serial: u32, is_text: bool, data: []u8) {
+			context = runtime.default_context()
+			fmt.sbprintf(&said, "send %d %v %x;", serial, is_text, data)
+		},
+		socket_close = proc "contextless" (user_ptr: rawptr, serial: u32, code: u16, reason: string) {
+			context = runtime.default_context()
+			fmt.sbprintf(&said, "close %d %d %s;", serial, code, reason)
+		},
 		go       = proc "contextless" (user_ptr: rawptr, address: string) {
 			context = runtime.default_context()
 			fmt.sbprintf(&said, "go %s;", address)
@@ -1867,6 +1880,54 @@ dom_runs_modules :: proc(t: ^testing.T) {
 	for part in ([]string{"libé;", "7;", "1;", "plain TypeError;", "near TypeError;", "none TypeError;", "bad TypeError;"}) {
 		testing.expectf(t, strings.contains(got, part), "%q has no %q", got, part)
 	}
+	free_all(context.temp_allocator)
+}
+
+// https://websockets.spec.whatwg.org/
+@(test)
+dom_has_websockets :: proc(t: ^testing.T) {
+	told :: proc(serial: u32, news: dom.Socket_News) -> string {
+		strings.builder_reset(&said)
+		dom.socket_told(the_dom, serial, news)
+		return strings.clone(strings.to_string(said), context.temp_allocator)
+	}
+	all(t, {
+		{`console.log(WebSocket.OPEN, WebSocket.prototype.CLOSED, WebSocket.length)`, "1 3 1;"},
+		{`for (var a of [['ftp://x/'], ['ws://x/#a'], ['ws://x/#'], ['ws://x/', 'a b'], ['ws://x/', ['a', 'a']], ['ws://x/', '']]) try { new WebSocket(...a); console.log('made') } catch (e) { console.log(e.name) }`,
+			"SyntaxError;SyntaxError;SyntaxError;SyntaxError;SyntaxError;SyntaxError;"},
+		{`var s = new WebSocket('../chat?x', ['a', 'b']); console.log(s.url, s.readyState, s.binaryType, s.protocol === '', s.extensions === '', s.bufferedAmount);
+			for (var n of ['open', 'message', 'error', 'close']) s['on' + n] = e => console.log(e.type, s.readyState, e.isTrusted);
+			try { s.send('x') } catch (e) { console.log(e.name) }`,
+			"socket 1 wss://example.com:8080/chat?x [a, b];wss://example.com:8080/chat?x 0 blob true true 0;InvalidStateError;"},
+	})
+	says(t, told(1, {kind = .Opened, data = transmute([]u8)string("b")}), "open 1 true;")
+	says(t, run(`console.log(s.protocol); s.send('é'); s.send(new Uint8Array([1, 2, 3]).subarray(1)); s.send(new Blob(['z'])); console.log(s.bufferedAmount)`),
+		"b;send 1 true [c3, a9];send 1 false [2, 3];send 1 false [7a];5;")
+	dom.socket_sent(the_dom, 1, 2)
+	says(t, run(`console.log(s.bufferedAmount); s.onmessage = e => console.log(e.data, e.origin); s.binaryType = 'nonsense'`), "3;")
+	says(t, told(1, {kind = .Message, data = transmute([]u8)string("ü"), is_text = true}), "ü wss://example.com:8080;")
+	says(t, told(1, {kind = .Message, data = {1, 2}}), "[object Blob] wss://example.com:8080;")
+	run(`s.binaryType = 'arraybuffer'; s.onmessage = e => console.log(e.data instanceof ArrayBuffer, e.data.byteLength)`)
+	says(t, told(1, {kind = .Message, data = {1, 2}}), "true 2;")
+	// Nobody but the page of the window holds it now, and it still hears
+	run(`s = null`)
+	js.vm_gc(&the_dom.vm)
+	says(t, told(1, {kind = .Message, data = {}}), "true 0;")
+	all(t, {
+		{`s = new WebSocket('ws://h/'); s.onclose = e => console.log('end', e.code, e.reason, e.wasClean, s.readyState); s.onerror = e => console.log('error', s.readyState)`, "socket 1 ws://h/ [];"},
+		{`for (var a of [[999], [1001], [5000], [NaN], [3000, 'é'.repeat(62)]]) try { s.close(...a) } catch (e) { console.log(e.name) }`,
+			"InvalidAccessError;InvalidAccessError;InvalidAccessError;InvalidAccessError;SyntaxError;"},
+		{`s.close(3000, 'x'); s.close(); console.log(s.readyState); s.send('late'); console.log(s.bufferedAmount)`, "close 1 3000 x;2;4;"},
+	})
+	says(t, told(1, {kind = .Opened}), "") // too late
+	says(t, told(1, {kind = .Closed, code = 3000, data = transmute([]u8)string("x"), is_clean = true}), "end 3000 x true 3;")
+	says(t, told(1, {kind = .Closed}), "")
+	// One that the program does not begin hears of it later, like one that broke
+	says(t, run(`s = new WebSocket('ws://full/'); s.onerror = () => console.log('error', s.readyState); s.onclose = e => console.log(e.code, e.wasClean); console.log(s.readyState)`), "socket 2 ws://full/ [];0;")
+	strings.builder_reset(&said)
+	clock += 10
+	dom.timer_run(the_dom)
+	says(t, strings.to_string(said), "error 3;1006 false;")
 	free_all(context.temp_allocator)
 }
 

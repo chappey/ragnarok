@@ -1,5 +1,7 @@
 package meta
 
+import "core:crypto/legacy/sha1"
+import "core:encoding/base64"
 import "core:encoding/json"
 import "core:fmt"
 import "core:net"
@@ -13,7 +15,8 @@ import "core:time"
 A web server for the files in tests/vm/home, so that a scenario can see what `browse` does with a page of a site. QEMU shows
 the loopback of this computer to the machine as 10.0.2.2, which is an address at home like that of a printer. It takes one
 question after the other, and answers from this folder only, by the name of the file. `echo` is no file: it says what it
-was asked, and its query says how. A second port has the same, as the server of another site.
+was asked, and its query says how. `socket` is a WebSocket that sends back what it gets. A second port has the same, as the
+server of another site.
 https://www.qemu.org/docs/master/system/devices/net.html#using-the-user-mode-network-stack
 */
 
@@ -54,7 +57,9 @@ home_serve :: proc(listener: net.TCP_Socket) {
 			return
 		}
 		net.set_option(socket, .Receive_Timeout, 5 * time.Second)
-		home_answer(socket)
+		if home_answer(socket) {
+			continue // somebody else has it now
+		}
 		net.shutdown(socket, .Send)
 		net.close(socket)
 		free_all(context.temp_allocator)
@@ -62,7 +67,7 @@ home_serve :: proc(listener: net.TCP_Socket) {
 }
 
 @(private = "file")
-home_answer :: proc(socket: net.TCP_Socket) {
+home_answer :: proc(socket: net.TCP_Socket) -> (is_kept: bool) {
 	asked: [8192]u8
 	count := 0
 	for !strings.contains(string(asked[:count]), "\r\n\r\n") {
@@ -82,6 +87,9 @@ home_answer :: proc(socket: net.TCP_Socket) {
 		echo_answer(socket, asked[:], count, words[0], query)
 		return
 	}
+	if name == "socket" {
+		return socket_answer(socket, string(asked[:count]))
+	}
 	data, err := os.read_entire_file(fmt.tprintf("%s/%s", HOME, name), context.temp_allocator)
 	type := "text/plain"
 	switch {
@@ -95,6 +103,122 @@ home_answer :: proc(socket: net.TCP_Socket) {
 		"200 OK" if err == nil else "404 Not Found", type, len(data))
 	net.send_tcp(socket, transmute([]u8)head)
 	net.send_tcp(socket, data)
+	return
+}
+
+@(private = "file")
+field :: proc(head, name: string) -> string {
+	head := head
+	for line in strings.split_lines_iterator(&head) {
+		if colon := strings.index_byte(line, ':'); colon > 0 && strings.equal_fold(line[:colon], name) {
+			return strings.trim_space(line[colon + 1:])
+		}
+	}
+	return ""
+}
+
+// Speaks the first protocol that it is offered, and says first where the page is from. https://www.rfc-editor.org/rfc/rfc6455.html#section-4.2.2
+@(private = "file")
+socket_answer :: proc(socket: net.TCP_Socket, asked: string) -> (is_kept: bool) {
+	digest: [sha1.DIGEST_SIZE]u8
+	c: sha1.Context
+	sha1.init(&c)
+	sha1.update(&c, transmute([]u8)field(asked, "Sec-WebSocket-Key"))
+	sha1.update(&c, transmute([]u8)string("258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	sha1.final(&c, digest[:])
+	protocol := field(asked, "Sec-WebSocket-Protocol")
+	if comma := strings.index_byte(protocol, ','); comma >= 0 {
+		protocol = protocol[:comma]
+	}
+	line := fmt.tprintf("Sec-WebSocket-Protocol: %s\r\n", protocol) if protocol != "" else ""
+	head := fmt.tprintf("HTTP/1.1 101 On\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n%s\r\n", base64.encode(digest[:], allocator = context.temp_allocator), line)
+	net.send_tcp(socket, transmute([]u8)head)
+	frame_send(socket, 1, transmute([]u8)fmt.tprintf("from %s, cookie %s", field(asked, "Origin"), field(asked, "Cookie")))
+	thread.create_and_start_with_poly_data(socket, socket_serve, self_cleanup = true)
+	return true
+}
+
+@(private = "file")
+frame_send :: proc(socket: net.TCP_Socket, op: u8, data: []u8) {
+	head := [10]u8{0 = 0x80 | op}
+	n := len(data)
+	switch {
+	case n < 126:     head[1] = u8(n); net.send_tcp(socket, head[:2])
+	case n < 1 << 16: head[1], head[2], head[3] = 126, u8(n >> 8), u8(n); net.send_tcp(socket, head[:4])
+	case:
+		head[1] = 127
+		for i in 0 ..< 8 {
+			head[2 + i] = u8(n >> uint(8 * (7 - i)))
+		}
+		net.send_tcp(socket, head[:10])
+	}
+	net.send_tcp(socket, data)
+}
+
+// Sends each message back, whole. After `bye` it ends with a code of its own.
+@(private = "file")
+socket_serve :: proc(socket: net.TCP_Socket) {
+	defer {
+		net.shutdown(socket, .Send)
+		net.close(socket)
+		free_all(context.temp_allocator)
+	}
+	read :: proc(socket: net.TCP_Socket, into: []u8) -> bool {
+		for count := 0; count < len(into); {
+			n, err := net.recv_tcp(socket, into[count:])
+			if err != nil || n == 0 {
+				return false
+			}
+			count += n
+		}
+		return true
+	}
+	net.set_option(socket, .Receive_Timeout, 60 * time.Second)
+	whole: [dynamic]u8
+	defer delete(whole)
+	op: u8
+	for {
+		head: [2]u8
+		read(socket, head[:]) or_break
+		size := int(head[1] & 127)
+		more: [8]u8
+		if size >= 126 {
+			more_count := 2 if size == 126 else 8
+			read(socket, more[:more_count]) or_break
+			size = 0
+			for b in more[:more_count] {
+				size = size << 8 | int(b)
+			}
+		}
+		mask: [4]u8
+		read(socket, mask[:]) or_break
+		if size > 32 << 20 {
+			return
+		}
+		at := len(whole)
+		resize(&whole, at + size)
+		read(socket, whole[at:]) or_break
+		for &b, i in whole[at:] {
+			b ~= mask[i & 3]
+		}
+		if head[0] & 15 != 0 {
+			op = head[0] & 15
+		}
+		if head[0] & 0x80 == 0 {
+			continue
+		}
+		if op == 8 {
+			frame_send(socket, 8, whole[:])
+			return
+		}
+		if string(whole[:]) == "bye" {
+			frame_send(socket, 8, transmute([]u8)string("\x0f\xa1so long")) // 4001
+			time.sleep(500 * time.Millisecond)
+			return
+		}
+		frame_send(socket, op, whole[:])
+		clear(&whole)
+	}
 }
 
 /*
@@ -107,15 +231,6 @@ echo_answer :: proc(socket: net.TCP_Socket, asked: []u8, count: int, method, que
 	@(static) questions: int
 	count := count
 	head_end := strings.index(string(asked[:count]), "\r\n\r\n") + 4
-	field :: proc(head, name: string) -> string {
-		head := head
-		for line in strings.split_lines_iterator(&head) {
-			if colon := strings.index_byte(line, ':'); colon > 0 && strings.equal_fold(line[:colon], name) {
-				return strings.trim_space(line[colon + 1:])
-			}
-		}
-		return ""
-	}
 	head := string(asked[:head_end])
 	bytes, _ := strconv.parse_int(field(head, "Content-Length"))
 	for count < min(head_end + bytes, len(asked)) {

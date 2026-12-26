@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<title>Sockets</title>
+<h1>Sockets</h1>
+<ul id=said></ul>
+<script>
+var say = text => { var item = document.createElement('li'); item.textContent = text; document.getElementById('said').append(item) };
+document.cookie = 'who=me';
+var s = new WebSocket('/socket', ['chat', 'other']), big = 'ä'.repeat(300000), step = 0;
+s.binaryType = 'arraybuffer';
+s.onopen = () => say(`open ${s.protocol} ${s.readyState}`);
+s.onerror = () => say('error');
+s.onclose = e => {
+	say(`closed ${e.code} ${e.reason} ${e.wasClean}`);
+	var other = new WebSocket('ws://10.0.2.2:1/nobody');
+	other.onerror = () => say('no one');
+	other.onclose = e => { say(`${e.code} ${e.wasClean}`); left() };
+};
+s.onmessage = e => {
+	switch (step++) {
+	case 0: say(e.data.replace(/:\d+/, '')); s.send('hello'); break;
+	case 1: say(e.data); s.send(big); say(`waiting ${s.bufferedAmount}`); break;
+	case 2: say(`big ${e.data === big} ${s.bufferedAmount}`); s.send(new Uint8Array([1, 2, 255])); break;
+	case 3: say(`bytes ${new Uint8Array(e.data).join('-')}`); s.send('bye'); break;
+	}
+};
+// The script ends this one, after what it has sent.
+function left() {
+	var last = new WebSocket('/socket');
+	last.onopen = () => { last.send('one'); last.close(3001, 'done') };
+	last.onmessage = e => say('after close');
+	last.onclose = e => say(`left ${e.code} ${e.reason} ${e.wasClean}`);
+}
+</script>
