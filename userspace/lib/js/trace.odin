@@ -22,6 +22,7 @@ Source :: struct {
 	name:         Value, // where it is from, as the host says: an address, or ""
 	line:         u32, // the number of its first line. For a function of the host that is not in the page, and so 0 or 2^32 - 1
 	length:       u32,
+	owner:        u32, // a number of the host, for `VM.on_import`. What a script evaluates has the one of that script
 	module:       ^Module, // that it is the text of, or nil
 }
 

@@ -70,8 +70,11 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 			context = runtime.default_context()
 			append(&asked, script)
 		},
-		module   = proc "contextless" (user_ptr: rawptr, module: int, address: string, script: html.Ref, by_parser, shares: bool) -> dom.Module_Answer {
+		module   = proc "contextless" (user_ptr: rawptr, module: int, address, nonce: string, by_parser, shares: bool) -> dom.Module_Answer {
 			context = runtime.default_context()
+			if nonce != "" {
+				fmt.sbprintf(&said, "nonce %s;", nonce)
+			}
 			if url.is_data(address) {
 				return .Here
 			}
@@ -1862,6 +1865,24 @@ dom_runs_modules :: proc(t: ^testing.T) {
 		import('data:text/plain,1').catch(e => console.log('plain', e.name)); import('data:text/javascript,import "./x.js"').catch(e => console.log('near', e.name)); import('data:nothing').catch(e => console.log('none', e.name)); import('data:text/javascript;base64,*').catch(e => console.log('bad', e.name))`)
 	got = load({{"/lib.js", "export default 'lib'"}})
 	for part in ([]string{"libé;", "7;", "1;", "plain TypeError;", "near TypeError;", "none TypeError;", "bad TypeError;"}) {
+		testing.expectf(t, strings.contains(got, part), "%q has no %q", got, part)
+	}
+	free_all(context.temp_allocator)
+}
+
+// What a script imports has the nonce of its element, also when that is gone by then, and so has what that imports.
+@(test)
+dom_passes_nonces_on :: proc(t: ^testing.T) {
+	open(`<!DOCTYPE html><script nonce=abc>document.currentScript.remove(); setTimeout(() => import('./x.js').then(m => console.log(m.x)), 0)</script>
+		<script>import('./z.js').catch(e => console.log('z'))</script><script type=module nonce=def src=m.js></script>`)
+	strings.builder_reset(&said)
+	read()
+	clock += 10
+	dom.timer_run(the_dom)
+	got := load({{"/a/x.js", "import './y.js'; export let x = 'x'"}, {"/a/y.js", ""}, {"/a/m.js", "console.log('m')"}})
+	testing.expect_value(t, strings.count(got, "nonce abc;"), 2)
+	testing.expect_value(t, strings.count(got, "nonce def;"), 1)
+	for part in ([]string{"x;", "z;", "m;"}) {
 		testing.expectf(t, strings.contains(got, part), "%q has no %q", got, part)
 	}
 	free_all(context.temp_allocator)

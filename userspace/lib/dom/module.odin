@@ -19,6 +19,9 @@ MODULES_MOST :: 1024 // our choice, of one page
 LINKS_MOST :: 8192 // our choice, of all of them
 @(private)
 ROOTS_MOST :: 128 // our choice
+@(private)
+NONCES_MOST :: 16 // our choice. A page has one
+NONCE_BYTES_MOST :: 256 // our choice. A longer one counts as none
 
 @(private)
 Module_State :: enum u8 {
@@ -32,11 +35,11 @@ Module_State :: enum u8 {
 @(private)
 Module :: struct {
 	hash:       u64, // of its address, which is in Dom.module_names. That of a script in the page is empty
-	node:       html.Ref, // the <script> that it is for, or {}
 	id:         js.Module_Id,
 	error:      u32, // a slot of js.vm_retain, or 0
 	link:       u16, // the first one that it asks for,
 	link_count: u16,
+	nonce:      u16, // of the <script> that it is for: nonce_of
 	stamp:      u32, // `module_stamp` when it was seen last
 	state:      Module_State,
 	by_parser:  bool,
@@ -85,7 +88,7 @@ script_kind :: proc "contextless" (d: ^Dom, id: Id) -> Script_Kind {
 @(private)
 modules_open :: proc "contextless" (d: ^Dom) {
 	d.module_count, d.link_count, d.module_stamp, d.roots, d.waits_for_text = 1, 0, 0, {}, false
-	d.module_names, d.imports, d.import_map = js.UNDEFINED, js.UNDEFINED, js.UNDEFINED
+	d.module_names, d.imports, d.import_map, d.nonces = js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED
 }
 
 @(private)
@@ -93,6 +96,7 @@ modules_mark :: proc "contextless" (d: ^Dom) {
 	js.vm_mark(&d.vm, d.module_names)
 	js.vm_mark(&d.vm, d.imports)
 	js.vm_mark(&d.vm, d.import_map)
+	js.vm_mark(&d.vm, d.nonces)
 }
 
 @(private)
@@ -105,6 +109,38 @@ list_at :: proc "contextless" (vm: ^VM, v: ^Value) -> ^js.Array {
 		v^ = js.object_value(list)
 	}
 	return (^js.Array)(js.as_object(v^))
+}
+
+/*
+The number of the `nonce` of a <script>, or 0 if it has none. What the script imports is asked for with that nonce, also once its
+element is gone, as many scripts take their own out of the page first.
+https://html.spec.whatwg.org/multipage/webappapis.html#descendant-script-fetch-options
+*/
+@(private)
+nonce_of :: proc "contextless" (d: ^Dom, script: Id) -> u16 {
+	vm := &d.vm
+	nonce, _ := attr_of(d, script, "nonce")
+	if nonce == "" || len(nonce) > NONCE_BYTES_MOST {
+		return 0
+	}
+	list := list_at(vm, &d.nonces)
+	if list == nil {
+		return 0
+	}
+	room: [NONCE_BYTES_MOST]u8
+	for i in 1 ..< int(list.count) {
+		if js.string_text(js.as_string(list.items[i]), room[:]) == nonce {
+			return u16(i)
+		}
+	}
+	if list.count == 0 && !js.array_push(vm, list, vm.names[.Empty]) || list.count > NONCES_MOST {
+		return 0
+	}
+	text, ok := text_value(vm, nonce)
+	if !ok || !js.array_push(vm, list, text) {
+		return 0
+	}
+	return u16(list.count - 1)
 }
 
 // -- Names --
@@ -285,7 +321,7 @@ module_want :: proc "contextless" (d: ^Dom, address: string, from: Module) -> (a
 			return u16(i)
 		}
 	}
-	return module_add(d, address, {hash = hash, node = from.node, by_parser = from.by_parser, shares = from.shares})
+	return module_add(d, address, {hash = hash, nonce = from.nonce, by_parser = from.by_parser, shares = from.shares})
 }
 
 @(private)
@@ -316,7 +352,7 @@ module_add :: proc "contextless" (d: ^Dom, address: string, m: Module) -> (at: u
 module_read :: proc "contextless" (d: ^Dom, at: int, text, base: string) {
 	vm, m := &d.vm, &d.modules[at]
 	js.burn(vm, len(text) / 64)
-	id, error := js.vm_module_read(vm, text, base)
+	id, error := js.vm_module_read(vm, text, base, owner = u32(m.nonce))
 	if error != .None {
 		m.state = .Wrong
 		if reason, has := js.exception_take(vm); has {
@@ -490,7 +526,7 @@ module_begin :: proc "contextless" (d: ^Dom, script: html.Ref, by_parser: bool) 
 	d.vm.temps_count = 0
 	d.roots[root].node = script
 	with, _ := attr_of(d, id, "crossorigin")
-	m := Module{node = script, by_parser = by_parser, shares = html.same(with, "use-credentials")}
+	m := Module{nonce = nonce_of(d, id), by_parser = by_parser, shares = html.same(with, "use-credentials")}
 	room: [url.BYTES_MOST]u8
 	if src, has := attr_of(d, id, "src"); has {
 		if address, fine := address_of(d, room[:], src); fine && src != "" {
@@ -572,11 +608,11 @@ reason_complain :: proc "contextless" (d: ^Dom, reason: Value) {
 
 // A script has called `import()`. All else waits until it is over.
 @(private)
-import_asked :: proc "contextless" (vm: ^VM, user_ptr: rawptr, from, specifier: Value, promise: Value) -> (ok: bool) {
+import_asked :: proc "contextless" (vm: ^VM, user_ptr: rawptr, from: Value, owner: u32, specifier, promise: Value) -> (ok: bool) {
 	d := (^Dom)(user_ptr)
 	list := list_at(vm, &d.imports)
 	(list != nil) or_return
-	return js.array_push_all(vm, list, from, specifier, promise)
+	return js.array_push_all(vm, list, from, js.int_value(i32(owner)), specifier, promise)
 }
 
 // Goes on with whatever modules wait for. True if it did something. Not in the middle of a script.
@@ -592,9 +628,9 @@ modules_step :: proc "contextless" (d: ^Dom) -> (did: bool) {
 		if root < 0 {
 			break // until another one is through
 		}
-		from, specifier, promise := list.items[0], list.items[1], list.items[2]
-		copy(list.items[:list.count - 3], list.items[3:list.count])
-		list.count -= 3
+		from, nonce, specifier, promise := list.items[0], u16(js.as_int(list.items[1])), list.items[2], list.items[3]
+		copy(list.items[:list.count - 4], list.items[4:list.count])
+		list.count -= 4
 		list.length = list.count
 		r := &d.roots[root]
 		r.promise = js.vm_retain(vm, promise)
@@ -609,7 +645,7 @@ modules_step :: proc "contextless" (d: ^Dom) -> (did: bool) {
 				at = base_of(d, page[:]) // what `eval` runs, for one
 			}
 			if address, is_known := module_resolve(d, name, at, room[:]); is_known {
-				r.module = module_want(d, address, {})
+				r.module = module_want(d, address, {nonce = nonce})
 			} else {
 				name_complain(d, name)
 			}
@@ -626,7 +662,12 @@ modules_step :: proc "contextless" (d: ^Dom) -> (did: bool) {
 		answer := Module_Answer.Refused
 		address, has_room := js.string_utf8(vm, js.as_string(names.items[i]))
 		if d.hooks.module != nil && has_room {
-			answer = d.hooks.module(d.hooks.user_ptr, i, address, m.node, m.by_parser, m.shares)
+			room: [NONCE_BYTES_MOST]u8
+			nonce := ""
+			if m.nonce != 0 {
+				nonce = js.string_text(js.as_string(list_at(vm, &d.nonces).items[m.nonce]), room[:])
+			}
+			answer = d.hooks.module(d.hooks.user_ptr, i, address, nonce, m.by_parser, m.shares)
 		}
 		if answer == .Later {
 			break
@@ -672,7 +713,13 @@ modules_step :: proc "contextless" (d: ^Dom) -> (did: bool) {
 			#partial switch reach {
 			case .Fine:  js.vm_import_run(vm, d.modules[module].id, promise)
 			case .Wrong: js.vm_import_fail(vm, promise, js.vm_retained(vm, d.modules[broken].error))
-			case:        js.vm_import_fail(vm, promise)
+			case:
+				room: [url.BYTES_MOST]u8
+				address := ""
+				if broken != 0 {
+					address = js.string_text(js.as_string(list_at(vm, &d.module_names).items[broken]), room[:])
+				}
+				js.vm_import_fail(vm, promise, address = address)
 			}
 			jobs_run(d)
 			did = true

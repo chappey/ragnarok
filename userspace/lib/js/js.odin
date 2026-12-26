@@ -74,9 +74,10 @@ Random_Proc :: #type proc "contextless" (user_ptr: rawptr, into: []u8) -> bool
 Wait_Proc :: #type proc "contextless" (user_ptr: rawptr, milliseconds: f64) -> bool
 
 // A script asks for a module with `import()`. The host notes that, and does nothing else with the VM before it has returned: later it
-// calls `vm_import_run` or `vm_import_fail` with the promise, which it has to keep by `vm_retain`. `from` is the name of the script.
+// calls `vm_import_run` or `vm_import_fail` with the promise, which it has to keep by `vm_retain`. `from` is the name of the script,
+// and `owner` the number that it was given.
 // False only if there is no memory for the note.
-Import_Proc :: #type proc "contextless" (vm: ^VM, user_ptr: rawptr, from, specifier: Value, promise: Value) -> (ok: bool)
+Import_Proc :: #type proc "contextless" (vm: ^VM, user_ptr: rawptr, from: Value, owner: u32, specifier, promise: Value) -> (ok: bool)
 
 // Keys and other values that are used by the engine itself
 Name :: enum u8 {
@@ -407,10 +408,10 @@ That, like any Value that the host gets or makes, stays as it is until the next 
 `vm_drain_microtasks` returns. After that it is only there if something that the VM keeps refers to it, or `vm_retain` was
 told. A host that makes hundreds of them between two calls sets `VM.temps_count` back itself, as natives do (heap.odin).
 */
-vm_eval :: proc "contextless" (vm: ^VM, source: string, name := "", line: u32 = 1) -> (result: Value, error: Error) {
+vm_eval :: proc "contextless" (vm: ^VM, source: string, name := "", line: u32 = 1, owner: u32 = 0) -> (result: Value, error: Error) {
 	enter(vm)
 	temps := vm.temps_count
-	f := function_from_source(vm, source, name, line)
+	f := function_from_source(vm, source, name, line, owner = owner)
 	if f != nil {
 		result, _ = call(vm, object_value(f), object_value(vm.global))
 	}
@@ -426,11 +427,21 @@ Goal :: enum u8 {
 	Module, // https://262.ecma-international.org/16.0/#prod-Module
 }
 
+// Of the script that runs, or 0
+@(private="file")
+owner_running :: proc "contextless" (vm: ^VM) -> u32 {
+	if vm.frame_count == 0 {
+		return 0
+	}
+	code := vm.frames[vm.frame_count - 1].function.code
+	return code.source.owner if code != nil && code.source != nil else 0
+}
+
 // A script as a function, or nil if something is wrong with it, which was thrown then. A Function has its
 // body behind `brace`: whatever else the text is, it is none if there are others or it ends earlier. `around` is what a direct
 // `eval` is in. `module` gets what the text of one says about others.
 @(private)
-function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u32, goal := Goal.Script, brace := 0, scopes := 0, around: ^Function = nil, module: ^Module = nil) -> ^Function {
+function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u32, goal := Goal.Script, brace := 0, scopes := 0, around: ^Function = nil, module: ^Module = nil, owner: u32 = 0) -> ^Function {
 	if len(text) >= 1 << 31 {
 		abort(vm, .Out_Of_Memory)
 		return nil
@@ -443,6 +454,10 @@ function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u
 	source := source_new(vm, text, name, line)
 	if source == nil {
 		return nil
+	}
+	source.owner = owner
+	if goal == .Eval || goal == .Function {
+		source.owner = owner_running(vm)
 	}
 	p := Parser{vm = vm, source = source_text(source), goal = goal, brace = brace, withs = scopes}
 	if module != nil {

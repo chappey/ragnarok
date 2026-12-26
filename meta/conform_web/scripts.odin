@@ -131,7 +131,7 @@ page_run :: proc(name, text: string) {
 			context = g_context
 			append(&g_asked, script)
 		},
-		module   = proc "contextless" (_: rawptr, module: int, address: string, script: html.Ref, by_parser, shares: bool) -> dom.Module_Answer {
+		module   = proc "contextless" (_: rawptr, module: int, address, nonce: string, by_parser, shares: bool) -> dom.Module_Answer {
 			context = g_context
 			if url.is_data(address) {
 				return .Here

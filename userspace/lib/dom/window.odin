@@ -773,12 +773,16 @@ script_do :: proc "contextless" (d: ^Dom, id: Id, text, name: string) -> bool {
 		v := wrap(d, id) or_return
 		d.script = v if is_in_page(d, id) else js.NULL
 	}
+	Source_Text :: struct {
+		text, name: string,
+		nonce:      u16,
+	}
 	eval :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
-		source := (^[2]string)(data)
-		_, error := js.vm_eval(&d.vm, source[0], source[1])
+		s := (^Source_Text)(data)
+		_, error := js.vm_eval(&d.vm, s.text, s.name, owner = u32(s.nonce))
 		return error == .None
 	}
-	source := [2]string{text, name}
+	source := Source_Text{text, name, nonce_of(d, id) if id != 0 else 0}
 	eval_look(d)
 	caught, threw := guarded(d, eval, rawptr(&source)) or_return
 	return !threw || complain(d, caught)

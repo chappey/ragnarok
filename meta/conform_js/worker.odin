@@ -503,7 +503,7 @@ path_from :: proc(from, specifier: string) -> string {
 	return path
 }
 
-import_asked :: proc "contextless" (vm: ^js.VM, user_ptr: rawptr, from, specifier: js.Value, promise: js.Value) -> bool {
+import_asked :: proc "contextless" (vm: ^js.VM, user_ptr: rawptr, from: js.Value, _: u32, specifier, promise: js.Value) -> bool {
 	context = runtime.default_context()
 	buffers := make([]u8, 1024, context.temp_allocator)
 	path := path_from(js.string_text(js.as_string(from), buffers[:512]), js.string_text(js.as_string(specifier), buffers[512:]))

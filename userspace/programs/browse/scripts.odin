@@ -69,7 +69,8 @@ Run :: struct {
 Module_Part :: struct {
 	module:    int, // of lib:dom, or 0 if this one is free
 	key:       Key,
-	node:      html.Ref,
+	nonce:     [dom.NONCE_BYTES_MOST]u8,
+	nonce_count: int,
 	by_parser: bool,
 }
 @(private = "file")
@@ -648,9 +649,10 @@ is_ready :: proc "contextless" (r: ^Run) -> bool {
 
 // Hooks.module. This can not be in the middle of a script.
 @(private = "file")
-module_ask :: proc "contextless" (_: rawptr, module: int, address: string, script: html.Ref, by_parser, shares: bool) -> dom.Module_Answer {
+module_ask :: proc "contextless" (_: rawptr, module: int, address, nonce: string, by_parser, shares: bool) -> dom.Module_Answer {
 	is_data := url.is_data(address)
-	if !is_data && (len(address) > url.BYTES_MOST || !is_web(address)) || !policy_allows({kind = .Address, address = address, by_parser = by_parser}, script) {
+	if !is_data && (len(address) > url.BYTES_MOST || !is_web(address)) || !policy_allows({kind = .Address, address = address, nonce = nonce, by_parser = by_parser}) {
+		module_missing(address, "the site does not allow it")
 		return .Refused
 	}
 	if is_data {
@@ -666,7 +668,8 @@ module_ask :: proc "contextless" (_: rawptr, module: int, address: string, scrip
 		if key == {} {
 			break
 		}
-		m = {module, key, script, by_parser}
+		m = {module = module, key = key, by_parser = by_parser}
+		m.nonce_count = copy(m.nonce[:], nonce)
 		return .Asked
 	}
 	return .Later if busy > 0 else .Refused
@@ -684,16 +687,22 @@ modules_take :: proc "contextless" () -> bool {
 		one := m
 		m = {}
 		if part == nil || part.state != .Done || part.type != .Script || part.status >= 400 {
+			module_missing(address_text(&part.asked) if part != nil else "",
+				"it is not there any more" if part == nil else string(part.wrong[:part.wrong_count]) if part.state != .Done else
+				"its server says that there is an error" if part.status >= 400 else "it is not sent as a script")
 			dom.module_came(g_scripts.dom, one.module, "", "", false)
 			return true
 		}
 		asked, came := address_text(&part.asked), address_text(&part.url)
-		is_fine := policy_allows({kind = .Address, address = came, by_parser = one.by_parser, moved = asked != came}, one.node)
+		is_fine := policy_allows({kind = .Address, address = came, nonce = string(one.nonce[:one.nonce_count]), by_parser = one.by_parser, moved = asked != came})
 		data := resource_bytes(part)
 		_, skip := charset.marked(data)
 		text, fits := script_text(part, data, skip, .Utf8) // whatever its server says
 		name: Address
 		address_set(&name, came)
+		if !is_fine || !fits {
+			module_missing(asked, "the site does not allow it" if !is_fine else "there is not enough memory")
+		}
 		dom.module_came(g_scripts.dom, one.module, text, address_text(&name), is_fine && fits)
 		return true
 	}
@@ -721,8 +730,8 @@ scripts_may_move :: proc "contextless" (k: Key, address: string) -> bool {
 			return true
 		}
 	}
-	for m in g_module_parts {
-		if m.module != 0 && m.key == k && policy_allows({kind = .Address, address = address, by_parser = m.by_parser, moved = true}, m.node) {
+	for &m in g_module_parts {
+		if m.module != 0 && m.key == k && policy_allows({kind = .Address, address = address, nonce = string(m.nonce[:m.nonce_count]), by_parser = m.by_parser, moved = true}) {
 			return true
 		}
 	}
@@ -797,6 +806,12 @@ script_text :: proc "contextless" (part: ^Resource, data: []u8, skip: int, encod
 	return string(g_flat[:count]), true
 }
 
+@(private = "file")
+module_missing :: proc "contextless" (address, why: string) {
+	line: [300]u8
+	wrong_add(fmt.bprintf(line[:], "No module from %s: %s", address[:min(len(address), 200)], why))
+}
+
 // It will not run, which about:memory says too, as a page without one of its scripts often stays empty.
 @(private = "file")
 script_missing :: proc "contextless" (script: html.Ref, why: string) {
@@ -845,7 +860,7 @@ policy_take :: proc "contextless" (r: ^Resource, head: string) {
 	}
 }
 
-policy_allows :: proc "contextless" (ask: csp.Ask, node: html.Ref) -> bool {
+policy_allows :: proc "contextless" (ask: csp.Ask, node: html.Ref = {}) -> bool {
 	e := entry()
 	r := resource_of(e.key) if e != nil else nil
 	if r == nil || r.policy_lost {

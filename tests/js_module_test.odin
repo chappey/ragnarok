@@ -408,7 +408,7 @@ asked: [dynamic]Asked
 gives_later :: proc(t: ^testing.T, script, expected: string, pages: ..Page, loc := #caller_location) {
 	start(t, loc = loc)
 	asked = make([dynamic]Asked, context.temp_allocator)
-	vm.on_import = proc "contextless" (vm: ^js.VM, user_ptr: rawptr, from, specifier: js.Value, promise: js.Value) -> bool {
+	vm.on_import = proc "contextless" (vm: ^js.VM, user_ptr: rawptr, from: js.Value, owner: u32, specifier, promise: js.Value) -> bool {
 		context = the_context
 		text :: proc(v: js.Value) -> string {
 			return js.string_text(js.as_string(v), make([]u8, 256, context.temp_allocator))

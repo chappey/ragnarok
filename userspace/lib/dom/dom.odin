@@ -144,9 +144,10 @@ Hooks :: struct {
 	more:      proc "contextless" (user_ptr: rawptr, bytes: int) -> int,
 	// A script that has an address is in the page now. It is run with `script_run` when it is there.
 	fetch:     proc "contextless" (user_ptr: rawptr, script: html.Ref),
-	// The text of a module at that address, for which `module_came` is called later. `script` is the <script> that wants it, or {}.
+	// The text of a module at that address, for which `module_came` is called later. `nonce` is that of the <script> that wants it,
+	// up to NONCE_BYTES_MOST, or "".
 	// With `shares` it is asked for with the cookies of its site, also if that is another one.
-	module:    proc "contextless" (user_ptr: rawptr, module: int, address: string, script: html.Ref, by_parser, shares: bool) -> Module_Answer,
+	module:    proc "contextless" (user_ptr: rawptr, module: int, address, nonce: string, by_parser, shares: bool) -> Module_Answer,
 	// Whether the page may have this script, which is not one with an address. It must not use the VM. `node` is the element
 	// that it stands in, or {}.
 	allows:    proc "contextless" (user_ptr: rawptr, kind: csp.Kind, node: html.Ref, text: string) -> bool,
@@ -226,7 +227,7 @@ Dom :: struct {
 	module_count, link_count: int,
 	module_stamp: u32,
 	waits_for_text: bool, // some may be .Wanted
-	module_names, imports, import_map: Value, // lists, or UNDEFINED
+	module_names, imports, import_map, nonces: Value, // lists, or UNDEFINED
 	// Elements of scripts, see custom.odin. The first definition is number 1.
 	defs:      Value, // a list with DEF_VALUES for each of them, or UNDEFINED
 	def_hashes: [DEFS_MOST]u64, // of their names

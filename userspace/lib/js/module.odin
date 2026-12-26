@@ -119,11 +119,11 @@ MODULES_MOST :: 2048 // our choice, for a start
 Reads the text of a module, which runs nothing. The error is a SyntaxError in `VM.exception`, as from `vm_eval`, a RangeError if the host has
 `VM.modules_most` already, or one of memory and fuel. `name` and `line` are for errors.
 */
-vm_module_read :: proc "contextless" (vm: ^VM, source: string, name := "", line: u32 = 1) -> (module: Module_Id, error: Error) {
+vm_module_read :: proc "contextless" (vm: ^VM, source: string, name := "", line: u32 = 1, owner: u32 = 0) -> (module: Module_Id, error: Error) {
 	enter(vm)
 	temps := vm.temps_count
 	if m := object_new(vm, Module, .Module, nil); m != nil {
-		if m.function = function_from_source(vm, source, name, line, .Module, module = m); m.function != nil {
+		if m.function = function_from_source(vm, source, name, line, .Module, module = m, owner = owner); m.function != nil {
 			id, _ := handle_add(vm, &vm.modules, object_value(m), int(vm.modules_most), "Too many modules")
 			module = Module_Id(id)
 		}
@@ -213,15 +213,15 @@ vm_import_run :: proc "contextless" (vm: ^VM, module: Module_Id, promise: Value)
 	return
 }
 
-// It could not be fetched or read. Without a reason it says that alone.
-vm_import_fail :: proc "contextless" (vm: ^VM, promise: Value, reason := UNDEFINED) -> (error: Error) {
+// It could not be fetched or read. Without a reason it says that alone, and which one did not come if there is an `address`.
+vm_import_fail :: proc "contextless" (vm: ^VM, promise: Value, reason := UNDEFINED, address := "") -> (error: Error) {
 	enter(vm)
 	temps := vm.temps_count
 	keep(vm, promise)
 	keep(vm, reason)
 	reason := reason
 	if reason == UNDEFINED {
-		throw_type(vm, "Failed to fetch dynamically imported module")
+		throw_type(vm, "Failed to fetch dynamically imported module%s%s", ": " if address != "" else "", address)
 		reason, _ = exception_take(vm)
 	}
 	if vm.error == .None {
@@ -270,7 +270,7 @@ import_begin :: proc "contextless" (vm: ^VM, source: ^Source, specifier, options
 		if vm.on_import == nil {
 			return throw_type(vm, "import() is not possible here")
 		}
-		return vm.on_import(vm, vm.import_user_ptr, source.name, string_value(s), object_value(p))
+		return vm.on_import(vm, vm.import_user_ptr, source.name, source.owner, string_value(s), object_value(p))
 	}
 	if !ask(vm, source, p, specifier, options) {
 		error, ok := exception_take(vm)
