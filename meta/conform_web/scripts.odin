@@ -17,6 +17,11 @@ Files with scripts that judge themselves: resources/testharness.js of the suite 
 says at its end how each test went. Time is ours: if nothing is to do, the next timer is due at once.
 */
 
+@(private = "file")
+g_base: dom.Base // what a test keeps with IndexedDB, for itself
+@(private = "file")
+g_base_bytes: [32 << 20]u8
+
 SCRIPT_HEAP  :: 96 << 20 // our choice, and more than a page has: testharness.js keeps all of each test, and a file can have 10,000
 SCRIPT_LIMIT :: 8 * time.Second // our choice, for one file; what still runs then is ended
 FUEL_PORTION :: 200_000
@@ -124,8 +129,10 @@ page_run :: proc(name, text: string) {
 	g_right, g_whole, g_is_reported, g_said, g_clock, g_began = 0, 0, false, "", 0, time.tick_now()
 	page.load(p, transmute([]u8)text, scripts = true)
 	page.style_begin(p, WIDTH, HEIGHT)
+	g_base = {bytes = g_base_bytes[:]}
 	hooks := dom.Hooks {
 		agent    = "conform",
+		base     = proc "contextless" (_: rawptr, room: int) -> ^dom.Base {return &g_base},
 		now      = proc "contextless" (_: rawptr) -> f64 {return g_clock},
 		fetch    = proc "contextless" (_: rawptr, script: html.Ref) {
 			context = g_context

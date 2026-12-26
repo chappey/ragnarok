@@ -21,13 +21,14 @@ Interface :: enum u8 {
 	Headers, Request, Response, Form_Data, Blob, File, Xhr_Target, Xhr, Xhr_Upload,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Progress_Event, Submit_Event,
-	Close_Event, Page_Event, Storage_Event, Animation_Event, Transition_Event, Toggle_Event, Form_Data_Event, Clipboard_Event, Drag_Event,
+	Close_Event, Page_Event, Version_Event, Storage_Event, Animation_Event, Transition_Event, Toggle_Event, Form_Data_Event, Clipboard_Event, Drag_Event,
 	Element_Internals, Validity_State, Custom_State_Set,
 	Abstract_Range, Range, Static_Range, Selection, Node_Iterator, Cdata,
 	Audio_Maker, Option_Maker, File_Reader, Path, Context_2D, Canvas_Gradient, Canvas_Pattern, Image_Data, Text_Metrics, Worker, Worker_Scope,
 	Performance_Entry, Performance_Mark, Performance_Measure, Performance_Navigation, Performance_Observer, Performance_List,
 	Readable_Stream, Readable_Reader, Readable_Controller, Readable_Iterator, Count_Strategy, Byte_Strategy,
 	Writable_Stream, Writable_Writer, Writable_Controller, Transform_Stream, Transform_Controller, Text_Decoder_Stream, Text_Encoder_Stream,
+	Text_List, Base_Factory, Base_Request, Base_Open_Request, Base_Link, Base_Transaction, Base_Store, Base_Index, Base_Cursor, Base_Cursor_Value, Base_Range,
 }
 
 @(private)
@@ -107,6 +108,10 @@ KINDS := [Interface]Kind {
 	.Writable_Stream = {"WritableStream", .None}, .Writable_Writer = {"WritableStreamDefaultWriter", .None}, .Writable_Controller = {"WritableStreamDefaultController", .None},
 	.Transform_Stream = {"TransformStream", .None}, .Transform_Controller = {"TransformStreamDefaultController", .None},
 	.Text_Decoder_Stream = {"TextDecoderStream", .None}, .Text_Encoder_Stream = {"TextEncoderStream", .None},
+	.Text_List = {"DOMStringList", .None}, .Base_Factory = {"IDBFactory", .None}, .Base_Request = {"IDBRequest", .Event_Target},
+	.Base_Open_Request = {"IDBOpenDBRequest", .Base_Request}, .Base_Link = {"IDBDatabase", .Event_Target}, .Base_Transaction = {"IDBTransaction", .Event_Target},
+	.Base_Store = {"IDBObjectStore", .None}, .Base_Index = {"IDBIndex", .None}, .Base_Cursor = {"IDBCursor", .None},
+	.Base_Cursor_Value = {"IDBCursorWithValue", .Base_Cursor}, .Base_Range = {"IDBKeyRange", .None}, .Version_Event = {"IDBVersionChangeEvent", .Event},
 }
 
 // What stands for a node
@@ -269,6 +274,10 @@ rows_fill :: proc "contextless" (which: Interface, own: []js.Accessor_Row) {
 	case .Worker:       handlers_add("onmessage", "onmessageerror", "onerror")
 	case .Worker_Scope: handlers_add("onmessage", "onmessageerror", "onerror", "onrejectionhandled", "onunhandledrejection")
 	case .Web_Socket:   handlers_add("onopen", "onmessage", "onerror", "onclose")
+	case .Base_Request:      handlers_add("onsuccess", "onerror")
+	case .Base_Open_Request: handlers_add("onblocked", "onupgradeneeded")
+	case .Base_Link:         handlers_add("onabort", "onclose", "onerror", "onversionchange")
+	case .Base_Transaction:  handlers_add("onabort", "oncomplete", "onerror")
 	case .File_Reader:  handlers_add("onabort", "onerror", "onload", "onloadend", "onloadstart", "onprogress")
 	case .Xhr_Target:   handlers_add("onabort", "onerror", "onload", "onloadend", "onloadstart", "onprogress", "ontimeout")
 	case .Xhr:          handlers_add("onreadystatechange")
@@ -404,6 +413,19 @@ classes_fill :: proc "contextless" () {
 	of(.Message_Channel, {}, CHANNEL_ROWS[:])
 	of(.Message_Port, PORT_METHODS[:], {})
 	of(.Web_Socket, SOCKET_METHODS[:], SOCKET_ROWS[:])
+	of(.Text_List, NAMES_METHODS[:], NAMES_ROWS[:])
+	of(.Base_Factory, FACTORY_METHODS[:], {})
+	of(.Base_Request, {}, REQUEST_BASE_ROWS[:])
+	of(.Base_Open_Request, {}, {})
+	of(.Base_Link, LINK_BASE_METHODS[:], LINK_BASE_ROWS[:])
+	of(.Base_Transaction, TX_METHODS[:], TX_ROWS[:])
+	of(.Base_Store, STORE_METHODS[:], STORE_ROWS[:])
+	of(.Base_Index, INDEX_METHODS[:], INDEX_ROWS[:])
+	of(.Base_Cursor, CURSOR_METHODS[:], CURSOR_ROWS[:])
+	of(.Base_Cursor_Value, {}, CURSOR_VALUE_ROWS[:])
+	of(.Base_Range, RANGE_KEY_METHODS[:], RANGE_KEY_ROWS[:])
+	classes[.Base_Range].statics = RANGE_KEY_STATICS[:]
+	classes[.Text_List].lists = .Items
 	of(.Worker, WORKER_METHODS[:], {})
 	of(.Worker_Scope, SCOPE_METHODS[:], SCOPE_ROWS[:])
 	of(.Sight_Observer, SIGHT_METHODS[:], SIGHT_ROWS[:])
@@ -905,7 +927,7 @@ WINDOW_ROWS := [?]js.Accessor_Row {
 	{"devicePixelRatio", window_get, window_replace, i32(Window_Get.Ratio)}, {"performance", window_get, window_replace, i32(Window_Get.Performance)},
 	{"origin", window_get, window_replace, i32(Window_Get.Origin)}, {"name", window_get, window_replace, i32(Window_Get.Empty)},
 	{"status", window_get, window_replace, i32(Window_Get.Empty)}, {"CSS", window_get, window_replace, i32(Window_Get.Css)},
-	{"localStorage", window_get_storage, nil, 1}, {"sessionStorage", window_get_storage, nil, 0},
+	{"indexedDB", window_get_factory, nil, 0}, {"localStorage", window_get_storage, nil, 1}, {"sessionStorage", window_get_storage, nil, 0},
 }
 @(private)
 SIGHT_METHODS := [?]js.Method{{"disconnect", sight_disconnect, 0}, {"observe", sight_observe, 1}, {"unobserve", sight_unobserve, 1}, {"takeRecords", sight_take, 0}}

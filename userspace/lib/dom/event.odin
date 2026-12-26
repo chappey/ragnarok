@@ -73,6 +73,7 @@ FIELDS := [?]Field {
 	{.Submit_Event, "submitter", .Any},
 	{.Close_Event, "wasClean", .Flag}, {.Close_Event, "code", .Whole}, {.Close_Event, "reason", .Text},
 	{.Page_Event, "persisted", .Flag},
+	{.Version_Event, "oldVersion", .Number}, {.Version_Event, "newVersion", .Any},
 	{.Storage_Event, "key", .Any}, {.Storage_Event, "oldValue", .Any}, {.Storage_Event, "newValue", .Any}, {.Storage_Event, "url", .Text},
 	{.Storage_Event, "storageArea", .Any},
 	{.Animation_Event, "animationName", .Text}, {.Animation_Event, "elapsedTime", .Number}, {.Animation_Event, "pseudoElement", .Text},
@@ -392,7 +393,7 @@ target_in :: proc "contextless" (d: ^Dom, v: Value) -> ^js.Host {
 		return nil
 	}
 	#partial switch what_of(h) {
-	case .Node, .Target, .Signal, .Names, .Media, .Xhr, .Port, .Socket, .Worker, .File_Reader:
+	case .Node, .Target, .Signal, .Names, .Media, .Xhr, .Port, .Socket, .Worker, .File_Reader, .Base_Request, .Base_Link, .Base_Transaction:
 		js.keep(&d.vm, v)
 		return h
 	}
@@ -648,6 +649,13 @@ dispatch :: proc "contextless" (d: ^Dom, target: ^js.Host, e: ^js.Host) -> (is_f
 			js.array_push(vm, path, js.object_value(d.names)) or_return
 		}
 	}
+	// https://w3c.github.io/IndexedDB/#request-construct: a request is in its transaction, and that in its database.
+	if what_of(target) == .Base_Request && slot(target, R_TX)^ != js.NULL && js.as_int(slot(target, R_OP)^) != i32(Base_Op.Open) {
+		tx, _ := js.as_host(slot(target, R_TX)^)
+		js.array_push_all(vm, path, slot(target, R_TX)^, slot(tx, T_LINK)^) or_return
+	} else if what_of(target) == .Base_Transaction {
+		js.array_push(vm, path, slot(target, T_LINK)^) or_return
+	}
 	bubbles := .Bubbles in flags_of(e)
 	last := int(path.count) - 1
 	temps := vm.temps_count
@@ -760,6 +768,7 @@ listener_run :: proc "contextless" (d: ^Dom, e: ^js.Host, current: Value, l: ^Li
 		result, caught, threw = js.vm_call_guarded(vm, f, this, js.object_value(e)) or_return
 	}
 	if threw {
+		d.has_thrown = true
 		return complain(d, caught) && js.vm_checkpoint(vm)
 	}
 	js.vm_checkpoint(vm) or_return
@@ -786,6 +795,7 @@ handle_event_of :: proc "contextless" (d: ^Dom, listener: Value) -> Value {
 		return js.UNDEFINED
 	}
 	if threw {
+		d.has_thrown = true
 		complain(d, caught)
 		return js.UNDEFINED
 	}
@@ -916,8 +926,8 @@ HANDLERS := [?]string {
 	// Only of the window, from here on
 	"onafterprint", "onbeforeprint", "onbeforeunload", "onhashchange", "onlanguagechange", "onmessage", "onmessageerror", "onoffline", "ononline",
 	"onpagehide", "onpageshow", "onpopstate", "onrejectionhandled", "onstorage", "onunhandledrejection", "onunload",
-	// Only of an XMLHttpRequest, and the last of a WebSocket
-	"onloadend", "onloadstart", "onreadystatechange", "ontimeout", "onopen",
+	// Only of an XMLHttpRequest, then a WebSocket, and then of IndexedDB
+	"onloadend", "onloadstart", "onreadystatechange", "ontimeout", "onopen", "onblocked", "oncomplete", "onsuccess", "onupgradeneeded", "onversionchange",
 }
 
 @(private)
@@ -925,7 +935,7 @@ HANDLERS_OF_WINDOW :: 16
 @(private)
 ONMESSAGE :: 5 // its place among those
 @(private)
-HANDLERS_USUAL :: len(HANDLERS) - HANDLERS_OF_WINDOW - 5
+HANDLERS_USUAL :: len(HANDLERS) - HANDLERS_OF_WINDOW - 10
 
 @(private)
 handler_target :: proc "contextless" (vm: ^VM, this: Value) -> (d: ^Dom, h: ^js.Host, type: Value, ok: bool) {

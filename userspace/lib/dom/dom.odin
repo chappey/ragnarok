@@ -113,6 +113,15 @@ What :: enum u32 {
 	Transform_Controller,
 	Text_Decoder, // such a pair for text
 	Text_Encoder,
+	Text_List,
+	Base_Factory, // of IndexedDB. See indexed.odin, also for the next ones
+	Base_Request,
+	Base_Link, // an IDBDatabase
+	Base_Transaction,
+	Base_Store,
+	Base_Index,
+	Base_Cursor,
+	Base_Range,
 }
 
 Listener :: struct {
@@ -169,6 +178,9 @@ Hooks :: struct {
 	// What this site keeps, for good or, if not `lasts`, for as long as its tab is open. nil if it may not. The same one each
 	// time while the page is there.
 	store:     proc "contextless" (user_ptr: rawptr, lasts: bool) -> ^Store,
+	// What the site keeps for IndexedDB, or nil. With `room` it should be able to take so many bytes more, if there is memory
+	// for them. It is always the same Base while the page is there.
+	base:      proc "contextless" (user_ptr: rawptr, room: int) -> ^Base,
 	// `document.cookie`: those that a script may know, and one that it sets
 	cookies:   proc "contextless" (user_ptr: rawptr, into: []u8) -> string,
 	cookie_set: proc "contextless" (user_ptr: rawptr, text: string),
@@ -322,6 +334,10 @@ Dom :: struct {
 	asks:      [ASKS_MOST]Asked,
 	ask_serial: u32,
 	sockets:   [SOCKETS_MOST]Socket,
+	base_live, base_opens, base_links: ^js.Array, // transactions, databases that are to be opened, and those that are open
+	base_due:  bool, // base_run is on its way
+	base_turn: int, // which of them had the last turn
+	has_thrown: bool, // one who was told of an event did not get through
 	socket_serial: u32,
 	workers:   [WORKERS_MOST]Worker_Place,
 	worker_serial: u32,
@@ -360,6 +376,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.live_count, d.selection = 0, nil
 	pictures_open(d)
 	asks_open(d)
+	base_open_page(d)
 	d.sockets, d.socket_serial = {}, 0
 	d.workers, d.worker_serial, d.is_closing = {}, 0, false
 	if tree_open(d); p != nil {
@@ -385,6 +402,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 // The page goes on without scripts, and must not ask them any more. Before the memory of a Dom is given back, also of one that
 // was never opened.
 close :: proc "contextless" (d: ^Dom) {
+	base_close(d)
 	if d.view != nil {
 		d.view.is_defined, d.view.has_state, d.view.has_flaw, d.view.defined_user_ptr = nil, nil, nil, nil
 		d.view.trees.scripts, d.view.trees.changed, d.view.trees.adopted = nil, nil, nil
@@ -717,6 +735,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	}
 	asks_mark(d)
 	sockets_mark(d)
+	base_mark(d)
 	workers_mark(d)
 	js.vm_mark(vm, d.event)
 	js.vm_mark(vm, d.script)
@@ -903,8 +922,14 @@ Error :: enum u8 {
 	Network,
 	Timeout,
 	Not_Allowed,
+	Constraint,
+	Data,
+	Transaction_Inactive,
 	Operation,
 	Type_Mismatch,
+	Read_Only,
+	Version,
+	Unknown,
 }
 
 @(private, rodata)
@@ -927,8 +952,14 @@ ERROR_NAMES := [Error]string {
 	.Network = "NetworkError",
 	.Timeout = "TimeoutError",
 	.Not_Allowed = "NotAllowedError",
+	.Constraint = "ConstraintError",
+	.Data = "DataError",
+	.Transaction_Inactive = "TransactionInactiveError",
 	.Operation = "OperationError",
 	.Type_Mismatch = "TypeMismatchError",
+	.Read_Only = "ReadOnlyError",
+	.Version = "VersionError",
+	.Unknown = "UnknownError",
 }
 
 @(private)

@@ -345,7 +345,6 @@ units_equal :: proc "contextless" (vm: ^VM, a: ^String, at: int, b: ^String) -> 
 
 // By their units, as the language orders them: -1, 0 or 1
 // https://262.ecma-international.org/11.0/#sec-abstract-relational-comparison
-@(private)
 string_compare :: proc "contextless" (vm: ^VM, a, b: ^String) -> int {
 	for i in 0 ..< int(min(a.length, b.length)) {
 		x, y := unit_at(a, i), unit_at(b, i)

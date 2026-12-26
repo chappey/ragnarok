@@ -592,6 +592,7 @@ jobs_run :: proc "contextless" (d: ^Dom) {
 		as_native(d, rejection_tell, rawptr(&r)) or_break
 		js.vm_drain_microtasks(vm)
 	}
+	base_settle(d)
 }
 
 // `data` is what js.vm_rejection_next gave. https://html.spec.whatwg.org/multipage/webappapis.html#notify-about-rejected-promises

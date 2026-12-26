@@ -34,6 +34,10 @@ stores: [2]dom.Store
 @(private="file")
 store_bytes: [2][256]u8
 @(private="file")
+base: dom.Base
+@(private="file")
+base_most: int // bytes that it can grow to
+@(private="file")
 cookie_text: [64]u8
 
 @(private="file")
@@ -148,6 +152,18 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 		store    = proc "contextless" (user_ptr: rawptr, lasts: bool) -> ^dom.Store {
 			return &stores[int(lasts)] if policy != "no store" else nil
 		},
+		base     = proc "contextless" (user_ptr: rawptr, room: int) -> ^dom.Base {
+			context = runtime.default_context()
+			if policy == "no store" {
+				return nil
+			}
+			if wanted := base.used + 4 * base.count + room; room > 0 && wanted > len(base.bytes) && wanted <= base_most {
+				old := base.bytes
+				dom.base_move(&base, make([]u8, min(max(2 * len(old), wanted + 3 &~ 3), base_most), runtime.heap_allocator()))
+				delete(old, runtime.heap_allocator())
+			}
+			return &base
+		},
 		cookies  = proc "contextless" (user_ptr: rawptr, into: []u8) -> string {
 			return string(into[:copy(into, string(cstring(&cookie_text[0])))])
 		},
@@ -227,6 +243,8 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 	for &s, i in stores {
 		s = {bytes = store_bytes[i][:]}
 	}
+	delete(base.bytes, runtime.heap_allocator())
+	base, base_most = {}, 1 << 20
 	cookie_text = {}
 }
 
@@ -1256,6 +1274,177 @@ dom_promises_after_listeners :: proc(t: ^testing.T) { // https://html.spec.whatw
 		n.addEventListener('two', () => Promise.resolve().then(() => log('after both'))); n.addEventListener('two', () => log('both')); n.dispatchEvent(new Event('two'));
 		try { structuredClone(() => 1) } catch (e) { log(e.name, e.code, e instanceof DOMException) }`), "0;both;DataCloneError 25 true;after both;4;between;second;")
 	free_all(context.temp_allocator)
+}
+
+@(test)
+dom_indexed_db :: proc(t: ^testing.T) { // https://w3c.github.io/IndexedDB/
+	open("<p>")
+	read()
+	for c in ([]Case {
+		{`log = (...a) => console.log(...a.map(v => typeof v == 'object' && v && !(v instanceof Date) ? JSON.stringify(v) : v));
+			done = r => new Promise((y, n) => { r.onsuccess = () => y(r.result); r.onerror = e => { e.preventDefault(); n(r.error) } });
+			over = t => new Promise(y => { t.oncomplete = () => y('complete'); t.onabort = () => y('abort ' + t.error?.name) });
+			var r = indexedDB.open('a', 3), db; r.onupgradeneeded = e => { log(e.oldVersion, e.newVersion, r.transaction.mode, r.readyState); db = r.result;
+				var s = db.createObjectStore('people', {keyPath: 'id', autoIncrement: true}); s.createIndex('name', 'name.last'); s.createIndex('tags', 'tags', {multiEntry: true});
+				s.createIndex('mail', 'mail', {unique: true}); db.createObjectStore('b'); log(db.objectStoreNames, db.objectStoreNames.contains('b'), s.indexNames.length) };
+			r.onsuccess = () => log('open', db === r.result, db.version, db.name, r.transaction)`,
+			`0 3 versionchange done;{"0":"b","1":"people"} true 3;open true 3 a null;`},
+		{`(async () => { var t = db.transaction('people', 'readwrite'), s = t.objectStore('people');
+			log(await done(s.add({name: {last: 'Z'}, tags: ['x', 'y', 'x'], mail: 1})), await done(s.add({name: {last: 'B'}, tags: ['y'], mail: 2})), await done(s.put({id: 10, name: {last: 'M'}, mail: 3})), await done(s.put({name: {last: 'B'}, when: new Date(5)})));
+			log((await done(s.index('name').getAll())).map(p => p.id).join(), await done(s.index('tags').getAllKeys('y')), await done(s.index('tags').count()), await done(s.count(IDBKeyRange.bound(2, 10, true))));
+			log((await done(s.get(11))).when.getTime(), await done(s.get(5)), await done(s.getKey(IDBKeyRange.lowerBound(2, true))), await done(s.index('mail').getKey(3)));
+			log(await over(t)); try { s.get(1) } catch (e) { log(e.name) } })()`,
+			"1 2 10 11;2,11,10,1 [1,2] 3 1;5 undefined 10 10;complete;TransactionInactiveError;"},
+		{`(async () => { var t = db.transaction('people', 'readwrite'), s = t.objectStore('people');
+			try { await done(s.add({id: 2})) } catch (e) { log(e.name) } try { await done(s.put({id: 1, mail: 2})) } catch (e) { log(e.name) }
+			await done(s.put({id: 1, tags: ['z']})); log(await done(s.index('tags').getAllKeys()), await done(s.index('name').count()), await done(s.index('mail').count()));
+			await done(s.delete(IDBKeyRange.upperBound(2))); log(await done(s.getAllKeys()), await done(s.index('tags').count())); t.abort(); log(await over(t));
+			t = db.transaction(['people']); s = t.objectStore('people'); log(await done(s.getAllKeys()), await done(s.index('tags').getAllKeys()), await done(s.index('mail').getAllKeys()));
+			try { s.clear() } catch (e) { log(e.name) } })()`,
+			"ConstraintError;ConstraintError;[2,1] 3 2;[10,11] 0;abort undefined;[1,2,10,11] [1,1,2] [1,2,10];ReadOnlyError;"},
+		{`walk = (source, range, way, step) => new Promise(y => { var out = []; source.openCursor(range, way).onsuccess = e => { var c = e.target.result; if (!c) return y(out.join());
+				out.push(JSON.stringify(c.key) + ':' + c.primaryKey); step ? step(c, out.length) : c.continue() } });
+			(async () => { var t = db.transaction('b', 'readwrite'), s = t.objectStore('b'); for (var k of [3, 'b', [1, 'x'], new Date(7), 'a', 1, new Uint8Array([9]), -2, [], 'aa', Infinity]) await done(s.put(0, k));
+			log(await walk(s)); log(await walk(s, IDBKeyRange.bound('a', 'b', true, false), 'prev')); log(await walk(s, null, 'next', (c, n) => n < 3 ? c.advance(3) : n == 3 ? c.continue('b') : c.continue()));
+			log(await walk(db.transaction('people').objectStore('people').index('tags'), null, 'nextunique')) })();
+			(async () => { var i = db.transaction('people').objectStore('people').index('tags'); log(await walk(i, null, 'prevunique'), await walk(i, null, 'prev'), await walk(i, 'y', 'next', c => c.primaryKey < 2 ? c.continuePrimaryKey('y', 2) : c.continue())) })()`,
+			`"y":1,"x":1 "y":2,"y":1,"x":1 "y":1,"y":2;-2:-2,1:1,3:3,null:Infinity,"1970-01-01T00:00:00.007Z":Thu Jan 01 1970 00:00:00 GMT+0000,"a":a,"aa":aa,"b":b,{}:[object ArrayBuffer],[]:,[1,"x"]:1,x;"b":b,"aa":aa;-2:-2,null:Infinity,"aa":aa,"b":b,{}:[object ArrayBuffer],[]:,[1,"x"]:1,x;"x":1,"y":1;`},
+		{`(async () => { var t = db.transaction('people', 'readwrite'), s = t.objectStore('people'); await new Promise(y => s.openCursor().onsuccess = e => { var c = e.target.result; if (!c) return y();
+				if (c.key == 10) c.delete(); else { var v = c.value; v.n = c.key * 2; c.update(v) } c.continue() });
+			log((await done(s.getAll())).map(v => v.n), (await done(s.getAll(null, 2))).length); s.getAll().onsuccess = () => { throw new Error('mine') }; log(await over(t)); })()`,
+			"[2,4,22] 2;Uncaught Error: mine (test:3);abort AbortError;"},
+		{`var o = indexedDB.open('a', 4); db.onversionchange = e => { log('asked', e.oldVersion, e.newVersion) }; o.onblocked = () => { log('blocked'); db.close() };
+			o.onupgradeneeded = e => { var s = o.transaction.objectStore('people'); s.name = 'folk'; s.deleteIndex('mail'); s.createIndex('two', ['id', 'n']); o.result.deleteObjectStore('b'); o.transaction.abort() };
+			o.onerror = e => { log(o.error.name, o.result); var p = indexedDB.open('a'); p.onsuccess = () => { db = p.result; log(db.version, db.objectStoreNames, db.transaction('people').objectStore('people').indexNames.length) } }`,
+			`asked 3 4;blocked;AbortError undefined;3 {"0":"b","1":"people"} 3;`},
+		{`db.close(); (async () => { var o = indexedDB.open('a', 5); o.onupgradeneeded = e => o.transaction.objectStore('people').createIndex('one', 'n', {unique: true}); db = await done(o); log(await done(db.transaction('people').objectStore('people').index('one').getAllKeys()));
+			log(await indexedDB.databases()); try { await done(indexedDB.open('a', 2)) } catch (e) { log(e.name) } db.close(); var x = indexedDB.deleteDatabase('a'); x.onsuccess = e => log(e.oldVersion, e.newVersion, x.result) })()`,
+			`[];[{"name":"a","version":5}];VersionError;5 null undefined;`},
+		{`var u = indexedDB.open('u'); u.onupgradeneeded = () => { u.result.createObjectStore('1'); u.result.createObjectStore('2') }; u.onsuccess = () => { var waits = true, n = 0, a = u.result.transaction('1').objectStore('1');
+			(function go() { a.count().onsuccess = () => { if (waits && n++ < 50) go(); else { log('through', waits); u.result.close(); indexedDB.deleteDatabase('u') } } })();
+			indexedDB.open('v').onsuccess = e => { e.target.result.close(); indexedDB.deleteDatabase('v'); u.result.transaction('2').objectStore('2').get(1).onsuccess = () => waits = false } }`, "through false;"},
+		{`var f = indexedDB.open('f'); f.onupgradeneeded = () => { var s = f.result.createObjectStore('s', {autoIncrement: true}); s.add({p: 1}); s.add({p: 2}); s.createIndex('i', 'p', {unique: true}); s.add({p: 2}).onerror = e => { e.preventDefault(); log(e.target.error.name) }; s.add({p: 3}).onsuccess = e => log(e.target.result) };
+			f.onsuccess = async () => { var s = f.result.transaction('s', 'readwrite').objectStore('s'); log(await done(s.index('i').getAllKeys())); f.result.close(); log(await done(indexedDB.deleteDatabase('f'))) }`, "ConstraintError;3;[1,2,3];undefined;"},
+		{`log(indexedDB.cmp([1, 'a'], [1]), indexedDB.cmp('a', 5), indexedDB.cmp(-0, 0), IDBKeyRange.only(3).includes(3), IDBKeyRange.lowerBound(3, true).includes(3));
+			for (var f of [() => indexedDB.cmp({}, 1), () => indexedDB.cmp(NaN, 1), () => indexedDB.cmp([, 1], 1), () => IDBKeyRange.bound(2, 1), () => indexedDB.open('x', 0), () => new IDBRequest, () => indexedDB.cmp('x'.repeat(5000), 1)]) try { f() } catch (e) { log(e.name) }`,
+			"1 1 0 true false;DataError;DataError;DataError;DataError;TypeError;TypeError;DataError;"},
+	}) {
+		got := run_on(c.source)
+		testing.expectf(t, got == c.says, "%s\n  says %q\n  not  %q", c.source, got, c.says)
+	}
+	testing.expect_value(t, base.live, 0)
+	testing.expect_value(t, base.open, 0)
+	testing.expect_value(t, base.count, 1) // the last id
+	testing.expect_value(t, run_on(`var q = indexedDB.open('q'); q.onupgradeneeded = () => q.result.createObjectStore('s', {autoIncrement: true}); q.onsuccess = () => { var t = q.result.transaction('s', 'readwrite'), s = t.objectStore('s');
+		for (var i = 0; i < 9; i++) s.put('x'.repeat(2e5)); t.onabort = () => log(t.error.name) }`), "QuotaExceededError;")
+	testing.expect_value(t, base.open, 0)
+
+	// The page goes in the middle of a transaction, and the next one finds what was there before.
+	testing.expect_value(t, run_on(`q.result.transaction('s', 'readwrite').objectStore('s').put('kept').onsuccess = e => log(e.target.result)`), "1;")
+	run(`var t = q.result.transaction('s', 'readwrite'), s = t.objectStore('s'); s.clear(); s.put('lost'); s.count().onsuccess = e => log(e.target.result)`)
+	for dom.timer_run(the_dom) && !strings.contains(strings.to_string(said), "1;") {}
+	testing.expect_value(t, base.open, 1)
+	dom.close(the_dom)
+	testing.expect_value(t, base.open, 0)
+	testing.expect_value(t, base.live, 0)
+	old := base
+	base = {}
+	open("<p>")
+	base = old
+	read()
+	testing.expect_value(t, run_on(`var q = indexedDB.open('q'); q.onsuccess = () => q.result.transaction('s').objectStore('s').getAll().onsuccess = e => console.log(e.target.result.join())`), "kept;")
+	free_all(context.temp_allocator)
+}
+
+// Against a plain list, with little room so that gaps are closed often.
+@(test)
+dom_base_by_chance :: proc(t: ^testing.T) {
+	bytes: [2048]u8
+	b := dom.Base{bytes = bytes[:]}
+	is_there: [64]bool
+	values: [64][40]u8
+	sizes: [64]int
+	state := u32(7)
+	next :: proc(state: ^u32, most: int) -> int {
+		state^ = state^ * 1664525 + 1013904223
+		return int(state^ >> 8) % most
+	}
+	for round in 0 ..< 60_000 {
+		k := next(&state, 64)
+		key := [3]u8{u8(k / 9), u8(k * 7), 5}
+		used := key[:2 + k % 2]
+		for other in 0 ..< k { // some have the same bytes
+			if string(used) == string([]u8{u8(other / 9), u8(other * 7), 5}[:2 + other % 2]) {
+				k = other
+			}
+		}
+		switch what := next(&state, 10); {
+		case what < 6:
+			value: [40]u8
+			size := next(&state, 41)
+			for &byte in value[:size] {
+				byte = u8(next(&state, 256))
+			}
+			if dom.base_put(&b, used, value[:size]) {
+				is_there[k], values[k], sizes[k] = true, value, size
+			}
+		case what < 9:
+			if at, found := dom.base_find(&b, used); found {
+				dom.base_remove(&b, at, at + 1)
+				is_there[k] = false
+			}
+		case next(&state, 40) == 0:
+			from := next(&state, b.count + 1)
+			to := min(from + 5, b.count)
+			for other in 0 ..< 64 {
+				name := [3]u8{u8(other / 9), u8(other * 7), 5}
+				at, found := dom.base_find(&b, name[:2 + other % 2])
+				is_there[other] &&= !(found && at >= from && at < to)
+			}
+			dom.base_remove(&b, from, to)
+		}
+		count := 0
+		for has, i in is_there {
+			name := [3]u8{u8(i / 9), u8(i * 7), 5}
+			if has {
+				count += 1
+				at, found := dom.base_find(&b, name[:2 + i % 2])
+				if !testing.expectf(t, found, "%d is lost in round %d", i, round) {
+					return
+				}
+				_, value := dom.base_entry(&b, at)
+				if !testing.expectf(t, string(value) == string(values[i][:sizes[i]]), "%d is wrong in round %d", i, round) {
+					return
+				}
+			}
+		}
+		if !testing.expectf(t, count == b.count, "%d and not %d in round %d", b.count, count, round) {
+			return
+		}
+	}
+	// As a file, whole and cut and with each bit wrong
+	file: [4096]u8
+	size := 0
+	for i in 0 ..< b.count {
+		size += copy(file[size:], dom.base_raw(&b, i))
+	}
+	again: [4096]u8
+	copy(again[:], file[:size])
+	r := dom.Base{bytes = again[:]}
+	testing.expect(t, dom.base_open(&r, size) && r.count == b.count)
+	for cut in 0 ..< size {
+		copy(again[:], file[:size])
+		dom.base_open(&r, cut)
+	}
+	for bit in 0 ..< size * 8 {
+		copy(again[:], file[:size])
+		again[bit / 8] ~= 1 << uint(bit % 8)
+		if dom.base_open(&r, size) {
+			for i in 0 ..< r.count {
+				dom.base_entry(&r, i)
+			}
+		}
+	}
 }
 
 // What a file has can be anything.
