@@ -33,7 +33,6 @@ perplexity    https://www.perplexity.ai/                                 Ask any
 # Video and social
 youtube       https://www.youtube.com/watch?v=aqz-KE-bpKQ                Big Buck Bunny
 reddit        https://www.reddit.com/r/programming/                      Create Post
-reddit_old    https://old.reddit.com/r/programming/                      comments
 discord       https://discord.com/login                                  Password
 twitch        https://www.twitch.tv/directory                            Live Channels
 bluesky       https://bsky.app/                                          Discover
@@ -53,4 +52,5 @@ weather       https://www.weather.gov/                                   Nationa
 #claude       https://claude.ai/login                                    Continue with
 #ebay         https://www.ebay.com/                                      Shop by category
 #stackoverflow https://stackoverflow.com/questions/11227809              sorted array
+#reddit_old   https://old.reddit.com/r/programming/                      comments
 #google       https://www.google.com/search?q=odin+language              odin-lang.org
