@@ -80,6 +80,10 @@ window_make :: proc "contextless" (d: ^Dom) -> bool {
 		}
 	}
 	d.runner = native_make(d, work_run) or_return
+	if maker := js.vm_get_prop(vm, js.vm_global(vm), "URL") or_else js.UNDEFINED; js.is_object(maker) {
+		_ = js.vm_define_native(vm, js.as_object(maker), "createObjectURL", blob_address_make, 1) or_return
+		_ = js.vm_define_native(vm, js.as_object(maker), "revokeObjectURL", blob_address_end, 1) or_return
+	}
 	js.vm_set_prop(vm, js.vm_global(vm), "HTMLDocument", js.vm_get_prop(vm, js.vm_global(vm), "Document") or_else js.UNDEFINED)
 	vm.temps_count = 0
 	return true
@@ -855,6 +859,12 @@ load_end :: proc "contextless" (d: ^Dom) {
 	d.state, d.times[1] = .Complete, now(d)
 	event_send(d, html.ROOT, "readystatechange", {})
 	event_send(d, 0, "load", {})
+	if d.watchers != nil {
+		as_native(d, proc "contextless" (d: ^Dom, data: rawptr) -> bool {
+			page := navigation_entry(d) or_return
+			return entry_tell(d, js.object_value(page))
+		}, nil)
+	}
 }
 
 // -- Document --

@@ -88,6 +88,9 @@ What :: enum u32 {
 	Validity, // what is wrong with what that holds
 	Range, // or a StaticRange
 	Selection,
+	Reader, // a FileReader
+	Watcher, // a PerformanceObserver
+	Watched, // what one of those is given
 }
 
 Listener :: struct {
@@ -196,6 +199,9 @@ Dom :: struct {
 	whole:     [6 * url.BYTES_MOST]u8, // where `resolve` works
 	origin_room: [url.BYTES_MOST]u8, // for the target of postMessage
 	marks:     ^js.Array, // of `performance`, or nil
+	watchers:  ^js.Array, // each PerformanceObserver that wants to hear of something, or nil
+	blobs:     ^js.Array, // addresses and the Blob of each, or nil
+	blob_serial: u32,
 	// Modules, see module.odin. The first one is none.
 	modules:   [MODULES_MOST]Module,
 	links:     [LINKS_MOST]Module_Link,
@@ -213,6 +219,7 @@ Dom :: struct {
 	customs:   [page.NODES_MOST]Custom,
 	building:  ^Building,
 	hidden:    Value, // the name that the record of an element has at its object, or UNDEFINED. See internals.odin
+	player:    Value, // the same for what a script has set on an <audio> or <video>. See media.odin
 	has_fields: bool, // some definition is for a control of forms
 	styled:    html.Ref, // whose attribute `style` was last written by style.odin
 	block:     css.Block, // for one `style` at a time: it is too large for the stack
@@ -285,6 +292,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.fresh_count, d.listener_count, d.listener_free, d.listener_serial = 0, 1, 0, 0
 	d.timer_serial, d.timer_depth = 0, 0
 	d.marks, d.times = nil, {}
+	d.watchers, d.blobs, d.blob_serial = nil, nil, 0
 	d.sights, d.sights_run, d.sights_new, d.looks, d.size = nil, js.UNDEFINED, false, 0, {}
 	d.watches, d.is_watched, d.is_changing, d.observer_serial = {}, false, false, 0
 	d.observers_due, d.observers_run = js.UNDEFINED, js.UNDEFINED
@@ -605,8 +613,10 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	if d.names != nil {
 		js.vm_mark(vm, js.object_value(d.names))
 	}
-	if d.marks != nil {
-		js.vm_mark(vm, js.object_value(d.marks))
+	for list in ([?]^js.Array{d.marks, d.watchers, d.blobs}) {
+		if list != nil {
+			js.vm_mark(vm, js.object_value(list))
+		}
 	}
 	if d.sights != nil {
 		js.vm_mark(vm, js.object_value(d.sights))

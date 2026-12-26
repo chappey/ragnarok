@@ -21,8 +21,11 @@ Interface :: enum u8 {
 	Headers, Request, Response, Form_Data, Blob, File, Xhr_Target, Xhr, Xhr_Upload,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Progress_Event, Submit_Event,
+	Close_Event, Page_Event, Storage_Event, Animation_Event, Transition_Event, Toggle_Event, Form_Data_Event, Clipboard_Event, Drag_Event,
 	Element_Internals, Validity_State, Custom_State_Set,
 	Abstract_Range, Range, Static_Range, Selection, Node_Iterator, Cdata,
+	Audio_Maker, Option_Maker, File_Reader, Path,
+	Performance_Entry, Performance_Mark, Performance_Measure, Performance_Navigation, Performance_Observer, Performance_List,
 }
 
 @(private)
@@ -87,6 +90,13 @@ KINDS := [Interface]Kind {
 	.Hash_Event = {"HashChangeEvent", .Event}, .Pop_Event = {"PopStateEvent", .Event}, .Progress_Event = {"ProgressEvent", .Event}, .Submit_Event = {"SubmitEvent", .Event},
 	.Abstract_Range = {"AbstractRange", .None}, .Range = {"Range", .Abstract_Range}, .Static_Range = {"StaticRange", .Abstract_Range},
 	.Selection = {"Selection", .None}, .Node_Iterator = {"NodeIterator", .None}, .Cdata = {"CDATASection", .Text}, // which no page here has
+	.Close_Event = {"CloseEvent", .Event}, .Page_Event = {"PageTransitionEvent", .Event}, .Storage_Event = {"StorageEvent", .Event},
+	.Animation_Event = {"AnimationEvent", .Event}, .Transition_Event = {"TransitionEvent", .Event}, .Toggle_Event = {"ToggleEvent", .Event},
+	.Form_Data_Event = {"FormDataEvent", .Event}, .Clipboard_Event = {"ClipboardEvent", .Event}, .Drag_Event = {"DragEvent", .Mouse_Event},
+	.Audio_Maker = {"Audio", .Audio}, .Option_Maker = {"Option", .Option}, .File_Reader = {"FileReader", .Event_Target}, .Path = {"Path2D", .None},
+	.Performance_Entry = {"PerformanceEntry", .None}, .Performance_Mark = {"PerformanceMark", .Performance_Entry}, .Performance_Measure = {"PerformanceMeasure", .Performance_Entry},
+	.Performance_Navigation = {"PerformanceNavigationTiming", .Performance_Entry}, .Performance_Observer = {"PerformanceObserver", .None},
+	.Performance_List = {"PerformanceObserverEntryList", .None},
 	.Element_Internals = {"ElementInternals", .None}, .Validity_State = {"ValidityState", .None}, .Custom_State_Set = {"CustomStateSet", .None},
 }
 
@@ -247,6 +257,7 @@ rows_fill :: proc "contextless" (which: Interface, own: []js.Accessor_Row) {
 		}
 	case .Abort_Signal: handlers_add("onabort")
 	case .Message_Port: row_add({"onmessage", handler_read, port_handler_write, i32(HANDLERS_USUAL + ONMESSAGE)})
+	case .File_Reader:  handlers_add("onabort", "onerror", "onload", "onloadend", "onloadstart", "onprogress")
 	case .Xhr_Target:   handlers_add("onabort", "onerror", "onload", "onloadend", "onloadstart", "onprogress", "ontimeout")
 	case .Xhr:          handlers_add("onreadystatechange")
 	case .Input, .Textarea, .Select, .Button, .Fieldset, .Output, .Object:
@@ -311,6 +322,9 @@ classes_fill :: proc "contextless" () {
 		case .Slot:     of(which, SLOT_METHODS[:], {})
 		case .Template: of(which, {}, TEMPLATE_ROWS[:])
 		case .Option:   of(which, {}, OPTION_ROWS[:])
+		case .Media:    of(which, PLAYER_METHODS[:], PLAYER_ROWS[:])
+		case .Video:    of(which, {}, VIDEO_ROWS[:])
+		case .Canvas:   of(which, CANVAS_METHODS[:], {})
 		case .Output:   of(which, CHECK_METHODS[:], OUTPUT_ROWS[:])
 		case: of(which, {}, {})
 		}
@@ -352,6 +366,11 @@ classes_fill :: proc "contextless" () {
 	of(.History, HISTORY_METHODS[:], HISTORY_ROWS[:])
 	of(.Navigator, NAVIGATOR_METHODS[:], NAVIGATOR_ROWS[:])
 	of(.Performance, PERFORMANCE_METHODS[:], PERFORMANCE_ROWS[:])
+	of(.Performance_Entry, ENTRY_METHODS[:], {})
+	of(.Performance_Observer, WATCHER_METHODS[:], {})
+	of(.Performance_List, WATCHED_METHODS[:], {})
+	of(.Path, PATH_METHODS[:], {})
+	of(.File_Reader, READER_METHODS[:], READER_ROWS[:])
 	of(.Message_Channel, {}, CHANNEL_ROWS[:])
 	of(.Message_Port, PORT_METHODS[:], {})
 	of(.Sight_Observer, SIGHT_METHODS[:], SIGHT_ROWS[:])
@@ -370,7 +389,7 @@ classes_fill :: proc "contextless" () {
 	of(.Xhr_Target, {}, {})
 	of(.Xhr, XHR_METHODS[:], XHR_ROWS[:])
 	of(.Event, EVENT_METHODS[:], EVENT_ROWS[:])
-	for which in Interface.Custom_Event ..= Interface.Submit_Event {
+	for which in Interface.Custom_Event ..= Interface.Drag_Event {
 		methods := EVENT_MORE_METHODS[:]
 		#partial switch which {
 		case .Custom_Event:   methods = methods[0:1]
@@ -381,7 +400,7 @@ classes_fill :: proc "contextless" () {
 		}
 		of(which, methods, {})
 	}
-	for which in Interface.Event ..= Interface.Submit_Event {
+	for which in Interface.Event ..= Interface.Drag_Event {
 		maker(which, event_construct, 1)
 	}
 	maker(.Mutation_Observer, observer_construct, 1)
@@ -404,6 +423,14 @@ classes_fill :: proc "contextless" () {
 	maker(.Document, document_construct)
 	maker(.Text, text_construct)
 	maker(.Image_Maker, image_construct)
+	maker(.Audio_Maker, audio_construct)
+	maker(.Option_Maker, option_construct)
+	maker(.File_Reader, reader_construct)
+	maker(.Path, path_construct)
+	maker(.Performance_Observer, watcher_construct, 1)
+	classes[.Performance_Observer].static_accessors = WATCHER_STATICS[:]
+	classes[.File_Reader].constants = READER_CONSTANTS[:]
+	classes[.Media].constants = PLAYER_CONSTANTS[:]
 	maker(.Comment, comment_construct)
 	maker(.Fragment, fragment_construct)
 	maker(.Dom_Exception, error_construct)

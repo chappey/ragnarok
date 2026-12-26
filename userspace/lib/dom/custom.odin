@@ -77,7 +77,7 @@ customs_open :: proc "contextless" (d: ^Dom) {
 	d.def_places, d.customs = {}, {}
 	d.vm.host_due, d.vm.on_host_due = false, reactions_run
 	d.view.is_defined, d.view.has_state, d.view.has_flaw, d.view.defined_user_ptr = is_defined, has_state, has_flaw, d
-	d.hidden, d.has_fields = js.UNDEFINED, false
+	d.hidden, d.player, d.has_fields = js.UNDEFINED, js.UNDEFINED, false
 }
 
 @(private)
@@ -86,6 +86,7 @@ customs_mark :: proc "contextless" (d: ^Dom) {
 	js.vm_mark(&d.vm, d.reactions)
 	js.vm_mark(&d.vm, d.awaited_names)
 	js.vm_mark(&d.vm, d.hidden)
+	js.vm_mark(&d.vm, d.player)
 }
 
 // -- Definitions --

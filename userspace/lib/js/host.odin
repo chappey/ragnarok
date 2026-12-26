@@ -172,6 +172,7 @@ Class :: struct {
 	arity:            u8,
 	methods, statics: []Method,
 	accessors:        []Accessor_Row,
+	static_accessors: []Accessor_Row, // of the constructor
 	constants:        []Constant, // of the constructor and the prototype
 	iterates:         string, // the method that for-of asks, or ""
 	lists:            enum u8 {
@@ -223,13 +224,15 @@ vm_class :: proc "contextless" (vm: ^VM, class: ^Class) -> (constructor: ^Functi
 	methods_add(vm, proto, class.methods, usual = PLAIN) or_return
 	methods_add(vm, constructor, class.statics, usual = PLAIN) or_return
 	each := vm.temps_count
-	for &row in class.accessors {
-		vm.temps_count = each
-		s := string_static(vm, row.name)
-		(s != nil) or_return
-		atom := string_atom(vm, s)
-		(atom != nil) or_return
-		(entry_add(vm, proto, string_value(atom), Value(uintptr(&row)), {.Enumerable, .Configurable, .Accessor, .Lazy, .Row}) != nil) or_return
+	for rows, i in ([2][]Accessor_Row{class.accessors, class.static_accessors}) {
+		for &row in rows {
+			vm.temps_count = each
+			s := string_static(vm, row.name)
+			(s != nil) or_return
+			atom := string_atom(vm, s)
+			(atom != nil) or_return
+			(entry_add(vm, proto if i == 0 else constructor, string_value(atom), Value(uintptr(&row)), {.Enumerable, .Configurable, .Accessor, .Lazy, .Row}) != nil) or_return
+		}
 	}
 	for c in class.constants {
 		vm.temps_count = each

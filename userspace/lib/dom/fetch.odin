@@ -1084,7 +1084,7 @@ ask_send :: proc "contextless" (d: ^Dom, c: Call, fields: ^js.Array, body, owner
 			break
 		}
 	}
-	if place == nil || d.hooks.ask == nil {
+	if place == nil {
 		return 0, js.throw_type(vm, "Failed to fetch")
 	}
 	bytes := 0
@@ -1124,7 +1124,9 @@ ask_send :: proc "contextless" (d: ^Dom, c: Call, fields: ^js.Array, body, owner
 	}
 	d.ask_serial = max(d.ask_serial + 1, 1) & 0x3FFF_FFFF // so that it fits into an Int
 	c.serial = max(d.ask_serial, 1)
-	if !d.hooks.ask(d.hooks.user_ptr, &c) {
+	if len(c.address) > len(BLOB_SCHEME) && c.address[:len(BLOB_SCHEME)] == BLOB_SCHEME {
+		blob_ask(d, &c) or_return
+	} else if d.hooks.ask == nil || !d.hooks.ask(d.hooks.user_ptr, &c) {
 		return 0, js.throw_type(vm, "Failed to fetch")
 	}
 	place^ = {c.serial, owner, signal}

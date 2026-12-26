@@ -9,7 +9,8 @@ Blob and File: bytes with a type, and a File also has a name. No script ever get
 changes, and a request or an answer can have the same one.
 https://w3c.github.io/FileAPI/
 
-Left out: `stream()`, addresses by `URL.createObjectURL`, FileReader, `endings`, and files that the user picks in a page.
+Left out: `stream()`, `endings`, and files that the user picks in a page. An address of a Blob is only for `fetch` and
+XMLHttpRequest: pictures, scripts and downloads do not take one.
 */
 
 // The slots of both. The name of a Blob is UNDEFINED.
@@ -282,3 +283,244 @@ file_name :: proc "contextless" (vm: ^VM, h: ^js.Host) -> (name, type: string, o
 	type = js.string_utf8(vm, js.as_string(slot(h, O_TYPE)^)) or_return
 	return name, type if fmt.trim(type) != "" else "application/octet-stream", true
 }
+
+// -- Addresses of Blobs -- https://w3c.github.io/FileAPI/#url
+
+@(private)
+BLOB_SCHEME :: "blob:"
+
+@(private)
+blob_address_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	need(vm, args, 1) or_return
+	_, is_blob := host_in(args[0], .Blob)
+	if !is_blob {
+		return js.UNDEFINED, js.throw_type(vm, "Argument 1 is not a Blob")
+	}
+	d := of(vm)
+	if d.blobs == nil {
+		d.blobs = js.array_new(vm)
+		(d.blobs != nil) or_return
+	}
+	d.blob_serial += 1
+	// Nobody but this page can use it, so a number is as good as a random UUID.
+	buffer: [512 + 48]u8
+	count := copy(buffer[:], BLOB_SCHEME)
+	count += len(origin_write(d.address, buffer[count:512]))
+	count += copy(buffer[count:], "/00000000-0000-4000-8000-")
+	digits := "0123456789abcdef"
+	for i in 0 ..< 12 {
+		buffer[count] = digits[u64(d.blob_serial) >> uint(44 - 4 * i) & 15]
+		count += 1
+	}
+	result = text_value(vm, string(buffer[:count])) or_return
+	js.keep(vm, result)
+	return result, js.array_push_all(vm, d.blobs, result, args[0])
+}
+
+// Where it is among those that have an address, or -1
+@(private)
+blob_place :: proc "contextless" (d: ^Dom, address: ^js.String) -> int {
+	for i := 0; d.blobs != nil && i + 1 < int(d.blobs.count); i += 2 {
+		spend(d, 1)
+		if js.string_equal(&d.vm, js.as_string(d.blobs.items[i]), address) {
+			return i
+		}
+	}
+	return -1
+}
+
+@(private)
+blob_address_end :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	need(vm, args, 1) or_return
+	d := of(vm)
+	s := arg_string(vm, args, 0) or_return
+	if at := blob_place(d, s); at >= 0 {
+		copy(d.blobs.items[at:d.blobs.count], d.blobs.items[at + 2:d.blobs.count])
+		d.blobs.count -= 2
+		d.blobs.length = d.blobs.count
+	}
+	return js.UNDEFINED, true
+}
+
+// Answers a request for such an address, when the script is over. https://fetch.spec.whatwg.org/#scheme-fetch
+@(private)
+blob_ask :: proc "contextless" (d: ^Dom, c: ^Call) -> bool {
+	vm := &d.vm
+	address := text_value(vm, c.address) or_return
+	js.keep(vm, address)
+	at := blob_place(d, js.as_string(address))
+	if at < 0 || c.method != "GET" {
+		return js.throw_type(vm, "Failed to fetch")
+	}
+	_ = later(d, blob_answer, js.int_value(i32(c.serial)), address, d.blobs.items[at + 1]) or_return
+	return true
+}
+
+@(private)
+blob_answer :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d := of(vm)
+	h, _ := host_in(args[2], .Blob)
+	type := js.string_utf8(vm, js.as_string(slot(h, O_TYPE)^)) or_return
+	fields: [32 + 256]u8
+	count := 0
+	if type != "" {
+		count = copy(fields[:], "content-type: ")
+		count += copy(fields[count:len(fields) - 2], type)
+		count += copy(fields[count:], "\r\n")
+	}
+	answer := Answer {
+		is_there = true, kind = .Basic, status = 200, fields = string(fields[:count]),
+		address  = js.string_utf8(vm, js.as_string(args[1])) or_return,
+		body     = body_bytes(vm, slot(h, O_BYTES)^) or_return,
+	}
+	for &a in d.asks {
+		if serial := u32(js.as_int(args[0])); serial != 0 && a.serial == serial {
+			one := Arrived{a, &answer}
+			a = {}
+			return js.UNDEFINED, answer_take(d, &one)
+		}
+	}
+	return js.UNDEFINED, true
+}
+
+// -- FileReader -- https://w3c.github.io/FileAPI/#APIASynch
+
+// The slots of its record. The number grows with each that it begins, so that one that was given up is not told.
+@(private)
+F_STATE, F_RESULT, F_ERROR, F_SERIAL :: 0, 1, 2, 3
+
+@(private)
+Read_As :: enum i32 {Buffer, Text, Address, Latin}
+
+@(private)
+reader_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	proto := proto_for_new(vm) or_return
+	h := record_on(of(vm), proto, .Reader, &RECORD_CLASS, js.int_value(0), js.NULL, js.NULL, js.int_value(0)) or_return
+	return js.object_value(h), true
+}
+
+@(private)
+reader_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	what := int(js.as_int(vm.callee.data[0]))
+	_, h := this_record(vm, this, .Reader) or_return
+	return slot(h, what)^, true
+}
+
+@(private="file")
+reader_begin :: proc "contextless" (vm: ^VM, this: Value, args: []Value, how: Read_As) -> (result: Value, ok: bool) {
+	d, h := this_record(vm, this, .Reader) or_return
+	_, is_blob := host_in(js.arg(args, 0), .Blob)
+	if !is_blob {
+		return js.UNDEFINED, js.throw_type(vm, "Argument 1 is not a Blob")
+	}
+	if int_of(h, F_STATE) == 1 {
+		return js.UNDEFINED, throw_dom(d, .Invalid_State, "It reads another one")
+	}
+	serial := js.int_value(i32(int_of(h, F_SERIAL)) + 1)
+	slot(h, F_STATE)^, slot(h, F_RESULT)^, slot(h, F_ERROR)^, slot(h, F_SERIAL)^ = js.int_value(1), js.NULL, js.NULL, serial
+	_ = later(d, reader_run, this, args[0], js.int_value(i32(how)), serial) or_return
+	return js.UNDEFINED, true
+}
+
+@(private)
+reader_buffer :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {return reader_begin(vm, this, args, .Buffer)}
+@(private)
+reader_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {return reader_begin(vm, this, args, .Text)}
+@(private)
+reader_address :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {return reader_begin(vm, this, args, .Address)}
+@(private)
+reader_latin :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {return reader_begin(vm, this, args, .Latin)}
+
+@(private)
+reader_run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d := of(vm)
+	h, _ := host_in(args[0], .Reader)
+	blob, _ := host_in(args[1], .Blob)
+	is_mine :: proc "contextless" (h: ^js.Host, serial: Value) -> bool { // a listener may have given it up, or read another
+		return slot(h, F_SERIAL)^ == serial
+	}
+	if !is_mine(h, args[3]) {
+		return js.UNDEFINED, true
+	}
+	bytes := body_bytes(vm, slot(blob, O_BYTES)^) or_return
+	size := len(bytes)
+	xhr_tell(d, h, "loadstart", 0, size) or_return
+	if is_mine(h, args[3]) && size > 0 {
+		xhr_tell(d, h, "progress", size, size) or_return
+	}
+	if !is_mine(h, args[3]) {
+		return js.UNDEFINED, true
+	}
+	value: Value
+	switch Read_As(js.as_int(args[2])) {
+	case .Buffer: value = bytes_as(vm, slot(blob, O_BYTES)^, .Buffer) or_return
+	case .Text:   value = bytes_text(vm, bytes) or_return
+	case .Address: // https://w3c.github.io/FileAPI/#readAsDataURL
+		type := js.as_string(slot(blob, O_TYPE)^)
+		head := text_value(vm, "data:") or_return
+		js.keep(vm, head)
+		kind := slot(blob, O_TYPE)^
+		if type.length == 0 {
+			kind = text_value(vm, "application/octet-stream") or_return
+			js.keep(vm, kind)
+		}
+		comma := text_value(vm, ";base64,") or_return
+		js.keep(vm, comma)
+		digits := js.base64_text(vm, bytes) or_return
+		js.keep(vm, digits)
+		all := js.as_string(head)
+		for part in ([3]Value{kind, comma, digits}) {
+			all = js.string_join(vm, all, js.as_string(part))
+			(all != nil) or_return
+			js.keep(vm, js.string_value(all))
+		}
+		value = js.string_value(all)
+	case .Latin: // one character for each byte
+		js.burn(vm, size >> 4) or_return
+		b := js.vm_new_buffer(vm, 2 * size) or_return
+		js.keep(vm, js.object_value(b))
+		at := 0
+		for c in bytes {
+			if c >= 0x80 {
+				b.bytes[at] = 0xC0 | c >> 6
+				at += 1
+			}
+			b.bytes[at] = c if c < 0x80 else 0x80 | c & 0x3F
+			at += 1
+		}
+		value = text_value(vm, string(b.bytes[:at])) or_return
+	}
+	slot(h, F_STATE)^, slot(h, F_RESULT)^ = js.int_value(2), value
+	xhr_tell(d, h, "load", size, size) or_return
+	if is_mine(h, args[3]) {
+		xhr_tell(d, h, "loadend", size, size) or_return
+	}
+	return js.UNDEFINED, true
+}
+
+@(private)
+reader_abort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d, h := this_record(vm, this, .Reader) or_return
+	slot(h, F_RESULT)^ = js.NULL
+	if int_of(h, F_STATE) != 1 {
+		return js.UNDEFINED, true
+	}
+	serial := js.int_value(i32(int_of(h, F_SERIAL)) + 1)
+	slot(h, F_STATE)^, slot(h, F_SERIAL)^ = js.int_value(2), serial
+	slot(h, F_ERROR)^ = error_make(d, .Abort, "The script gave it up") or_return
+	xhr_tell(d, h, "abort") or_return
+	if slot(h, F_SERIAL)^ == serial {
+		xhr_tell(d, h, "loadend") or_return
+	}
+	return js.UNDEFINED, true
+}
+
+@(private, rodata)
+READER_METHODS := [?]js.Method {
+	{"abort", reader_abort, 0}, {"readAsArrayBuffer", reader_buffer, 1}, {"readAsBinaryString", reader_latin, 1}, {"readAsDataURL", reader_address, 1},
+	{"readAsText", reader_text, 1},
+}
+@(private)
+READER_ROWS := [?]js.Accessor_Row{{"readyState", reader_get, nil, i32(F_STATE)}, {"result", reader_get, nil, i32(F_RESULT)}, {"error", reader_get, nil, i32(F_ERROR)}}
+@(private, rodata)
+READER_CONSTANTS := [?]js.Constant{{"EMPTY", 0}, {"LOADING", 1}, {"DONE", 2}}

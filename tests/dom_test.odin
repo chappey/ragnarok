@@ -1546,6 +1546,64 @@ timers :: proc() -> string {
 }
 
 @(test)
+dom_reads_blobs :: proc(t: ^testing.T) {
+	open(`<!DOCTYPE html><body>`)
+	read()
+	says(t, run(`var b = new Blob(['h\u00e4', new Uint8Array([255])], {type: 'Text/X'}), at = URL.createObjectURL(b), f = new FileReader; console.log(at, at !== URL.createObjectURL(b), f.readyState, f instanceof EventTarget);
+		fetch(at).then(async r => console.log(r.status, r.url === at, r.headers.get('content-type'), (await r.arrayBuffer()).byteLength)); fetch(at + 'x').catch(e => console.log(e.name)); fetch(at, {method: 'POST'}).catch(e => console.log(e.name))`),
+		"blob:https://example.com:8080/00000000-0000-4000-8000-000000000001 true 0 true;TypeError;TypeError;")
+	says(t, timers(), "200 true text/x 4;")
+	says(t, run(`var x = new XMLHttpRequest; x.open('GET', at); x.onload = () => console.log(x.status, x.responseText.length); x.send(); URL.revokeObjectURL(at); fetch(at).catch(e => console.log(e.name)); URL.revokeObjectURL('no')`), "TypeError;")
+	says(t, timers(), "200 3;")
+	says(t, run(`f.onloadstart = f.onprogress = f.onload = f.onloadend = f.onabort = e => console.log(e.type, e.loaded, f.readyState, f.result); f.readAsDataURL(b); try { f.readAsText(b) } catch (e) { console.log(e.name) }`), "InvalidStateError;")
+	says(t, timers(), "loadstart 0 1 null;progress 4 1 null;load 4 2 data:text/x;base64,aMOk/w==;loadend 4 2 data:text/x;base64,aMOk/w==;")
+	says(t, run(`f.onloadstart = f.onprogress = f.onloadend = null; f.readAsBinaryString(b)`), "")
+	says(t, timers(), "load 4 2 hÃ¤ÿ;")
+	// One that is given up says so at once, and nothing after that. A listener can begin the next one.
+	says(t, run(`f.readAsText(b); f.abort(); console.log(f.error.name)`), "abort 0 2 null;AbortError;")
+	says(t, timers(), "")
+	says(t, run(`f.onload = () => { console.log('first'); f.onload = () => console.log(f.result.byteLength); f.onloadend = () => console.log('end'); f.readAsArrayBuffer(b) }; f.readAsText(new Blob([]))`), "")
+	says(t, timers(), "first;4;end;")
+	says(t, run(`for (var g of [() => URL.createObjectURL({}), () => f.readAsText('x'), () => FileReader()]) try { g(); console.log('no') } catch (e) { console.log(e.name) }`), "TypeError;TypeError;TypeError;")
+}
+
+@(test)
+dom_watches_performance :: proc(t: ^testing.T) {
+	open(`<!DOCTYPE html><body>`)
+	read()
+	says(t, run(`var p = new PerformanceObserver((l, me, more) => console.log(me === p, more.droppedEntriesCount, l.getEntries().map(e => e.entryType + e.name).join())); console.log(PerformanceObserver.supportedEntryTypes);
+		performance.mark('early'); p.observe({type: 'mark', buffered: true}); p.observe({type: 'paint', buffered: true}); performance.mark('a'); performance.measure('m', 'a'); p.observe({type: 'measure'}); performance.measure('n', 'a')`),
+		"mark,measure,navigation;")
+	says(t, timers(), "true 0 markearly,marka,measuren;")
+	says(t, run(`performance.mark('b'); console.log(p.takeRecords()[0] instanceof PerformanceMark); performance.mark('c'); p.disconnect(); performance.mark('d'); p.observe({entryTypes: ['mark', 'x']}); performance.mark('e')`), "true;")
+	says(t, timers(), "true 0 marke;")
+	says(t, run(`p.disconnect(); for (var o of [undefined, {}, {type: 'mark', entryTypes: ['mark']}]) try { p.observe(o) } catch (e) { console.log(e.name) }; new PerformanceObserver(l => console.log(l.getEntriesByType('navigation')[0].name)).observe({type: 'navigation', buffered: true})`), "TypeError;TypeError;TypeError;")
+	says(t, timers(), "https://example.com:8080/a/b.html?q=1#here;")
+}
+
+// Each thing that belongs to an element is another object, and the same one each time.
+@(test)
+dom_keeps_kin_apart :: proc(t: ^testing.T) {
+	open(`<!DOCTYPE html><body><p id=p class=c>`)
+	read()
+	says(t, run(`var e = document.getElementById('p'), all = () => [e.attributes, e.style, e.dataset, e.classList, e.childNodes, e.children, e.getAttributeNode('id'), e.getAttributeNode('class')], a = all(), b = all();
+		console.log(new Set(a).size, a.every((x, i) => x === b[i]), a.map(x => x.constructor.name).join())`),
+		"8 true NamedNodeMap,CSSStyleDeclaration,DOMStringMap,DOMTokenList,NodeList,HTMLCollection,Attr,Attr;")
+}
+
+@(test)
+dom_has_no_player :: proc(t: ^testing.T) {
+	all(t, {
+		{`var a = new Audio('x.mp3'); console.log(a.outerHTML, a instanceof HTMLAudioElement, a.src, a.paused, a.duration, a.networkState, JSON.stringify(a.canPlayType('audio/mpeg')), a.buffered.length); a.play().catch(e => console.log(e.name))`,
+			`<audio preload="auto" src="x.mp3"></audio> true https://example.com:8080/a/x.mp3 true NaN 3 "" 0;NotSupportedError;`},
+		{`a.volume = '0.5'; a.muted = 1; console.log(a.volume, a.muted, a.currentTime); for (var v of [2, NaN]) try { a.volume = v } catch (e) { console.log(e.name) }; a.pause(); a.load(); console.log(Object.keys(a).length, a.volume, new Audio().volume)`, "0.5 true 0;IndexSizeError;TypeError;0 0.5 1;"},
+		{`var c = document.createElement('canvas'); c.width = 7; console.log(c.width, c.height, c.getContext('2d'), c.toDataURL()); try { a.play.call(c).catch(e => console.log(e.name)); c.getContext.call(a) } catch (e) { console.log(e.name) }`, "7 150 null data:,;TypeError;TypeError;"},
+		{`var o = new Option('one <', 'v', true); console.log(o.outerHTML, o.selected, new Option().value === '', new Option('t').value)`, `<option value="v" selected="">one &lt;</option> true true t;`},
+		{`var e = new StorageEvent('storage', {key: 'k'}); console.log(e.key, e.newValue, new CloseEvent('c', {code: 1000, wasClean: true}).code, new DragEvent('d', {clientX: 3}).clientX, new TransitionEvent('t', {propertyName: 'x'}).propertyName)`, "k null 1000 3 x;"},
+	})
+}
+
+@(test)
 dom_sends_messages :: proc(t: ^testing.T) {
 	open(`<!DOCTYPE html><body>`)
 	read()

@@ -602,14 +602,14 @@ dom/events/
 1/1 EventTarget-addEventListener.any.js
 3/3 EventTarget-constructible.any.js
 2/2 EventTarget-dispatchEvent-returnvalue.html
-20/25 EventTarget-dispatchEvent.html
+22/25 EventTarget-dispatchEvent.html
 1/1 EventTarget-removeEventListener.any.js
 6/6 EventTarget-this-of-listener.html
 1/1 EventTarget-window-constructor.html
 3/3 KeyEvent-initKeyEvent.html
 3/3 element-click.html
 1/1 event-disabled-dynamic.html
-3/5 event-global-event-targets.html
+4/5 event-global-event-targets.html
 0/6 event-global-extra.window.js
 0/1 event-global-is-still-set-when-coercing-beforeunload-result.html
 0/1 event-global-is-still-set-when-reporting-exception-onerror.html
@@ -651,10 +651,10 @@ dom/events/scrolling/
 
 dom/events/
 0/2 shadow-relatedTarget.html
-0/13 webkit-animation-end-event.html
-0/13 webkit-animation-iteration-event.html
-0/13 webkit-animation-start-event.html
-0/13 webkit-transition-end-event.html
+1/13 webkit-animation-end-event.html
+1/13 webkit-animation-iteration-event.html
+1/13 webkit-animation-start-event.html
+1/13 webkit-transition-end-event.html
 1/1 window-composed-path.html
 1/1 window-event-restored-after-throwing-onerror.html
 
@@ -1358,7 +1358,7 @@ html/dom/elements/
 
 html/dom/
 11/13 historical.html
-8492/9429 reflection-embedded.html
+8706/9429 reflection-embedded.html
 1304/1618 reflection-forms-weekmonth.html
 7766/8856 reflection-forms.html
 5897/5904 reflection-grouping.html

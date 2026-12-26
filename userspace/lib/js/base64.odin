@@ -236,15 +236,21 @@ bytes_to_base64 :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 		omits := get(vm, options, key_of(vm, "omitPadding") or_return) or_return
 		omits_padding = to_boolean(omits)
 	}
-	v, count := view_check(vm, this) or_return
+	v, _ := view_check(vm, this) or_return
+	return base64_text(vm, view_bytes(v), alphabet == 1, omits_padding)
+}
+
+// These bytes must be in a block that a script can still reach, or be kept.
+base64_text :: proc "contextless" (vm: ^VM, bytes: []u8, for_url := false, omits_padding := false) -> (result: Value, ok: bool) {
+	count := len(bytes)
 	length := (count + 2) / 3 * 4
 	if omits_padding {
 		length = (count * 4 + 2) / 3
 	}
 	s := string_reserve(vm, length, false)
 	(s != nil) or_return
-	digits := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" if alphabet == 1 else BASE64
-	bytes, text := view_bytes(v), narrow(s)
+	digits := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" if for_url else BASE64
+	text := narrow(s)
 	for i := 0; i < count; i += 3 {
 		burn_portion(vm, i / 3, (count + 2) / 3, 3) or_return
 		bits := u32(0)

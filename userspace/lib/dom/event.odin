@@ -71,6 +71,14 @@ FIELDS := [?]Field {
 	{.Pop_Event, "state", .Any},
 	{.Progress_Event, "lengthComputable", .Flag}, {.Progress_Event, "loaded", .Number}, {.Progress_Event, "total", .Number},
 	{.Submit_Event, "submitter", .Any},
+	{.Close_Event, "wasClean", .Flag}, {.Close_Event, "code", .Whole}, {.Close_Event, "reason", .Text},
+	{.Page_Event, "persisted", .Flag},
+	{.Storage_Event, "key", .Any}, {.Storage_Event, "oldValue", .Any}, {.Storage_Event, "newValue", .Any}, {.Storage_Event, "url", .Text},
+	{.Storage_Event, "storageArea", .Any},
+	{.Animation_Event, "animationName", .Text}, {.Animation_Event, "elapsedTime", .Number}, {.Animation_Event, "pseudoElement", .Text},
+	{.Transition_Event, "propertyName", .Text}, {.Transition_Event, "elapsedTime", .Number}, {.Transition_Event, "pseudoElement", .Text},
+	{.Toggle_Event, "oldState", .Text}, {.Toggle_Event, "newState", .Text},
+	{.Form_Data_Event, "formData", .Any}, {.Clipboard_Event, "clipboardData", .Any}, {.Drag_Event, "dataTransfer", .Any},
 }
 
 @(private)
@@ -359,6 +367,8 @@ document_create_event :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 	case "focusevent": which = .Focus_Event
 	case "messageevent": which = .Message_Event
 	case "hashchangeevent": which = .Hash_Event
+	case "storageevent": which = .Storage_Event
+	case "dragevent": which = .Drag_Event
 	case "compositionevent", "textevent": which = .Composition_Event
 	case: return js.UNDEFINED, throw_dom(d, .Not_Supported, "There is no such event")
 	}
@@ -382,7 +392,7 @@ target_in :: proc "contextless" (d: ^Dom, v: Value) -> ^js.Host {
 		return nil
 	}
 	#partial switch what_of(h) {
-	case .Node, .Target, .Signal, .Names, .Media, .Xhr, .Port:
+	case .Node, .Target, .Signal, .Names, .Media, .Xhr, .Port, .Reader:
 		js.keep(&d.vm, v)
 		return h
 	}
