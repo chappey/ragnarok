@@ -36,7 +36,7 @@ reddit        https://www.reddit.com/r/programming/                      Create 
 discord       https://discord.com/login                                  Password
 twitch        https://www.twitch.tv/directory                            Live Channels
 bluesky       https://bsky.app/                                          Discover
-mastodon      https://mastodon.social/explore                            Trending
+mastodon      https://mastodon.social/explore                            Hashtags
 
 # Every day
 duckduckgo    https://duckduckgo.com/?q=odin+language                    odin-lang.org
@@ -44,7 +44,7 @@ bbc           https://www.bbc.com/news                                   Sport
 cnn           https://www.cnn.com/                                       Politics
 amazon        https://www.amazon.com/                                    Customer Service
 openstreetmap https://www.openstreetmap.org/                             GPS Traces
-weather       https://www.weather.gov/                                   National Weather Service
+weather       https://www.weather.gov/                                   Get Weather
 
 # These turn us away: they let in only what they take for one of the large browsers, and we do not pretend to be one.
 # Seen on 2026-12-25, to be tried again now and then.
