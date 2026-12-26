@@ -61,6 +61,8 @@ run :: proc(which: int, source: string) -> string {
 CASES := [?][3]string {
 	{"[undefined, null, false, true, 0, -0, 1.5, NaN, -Infinity, 1e300]", "log(v.map(x => Object.is(x, -0) ? '-0' : String(x)))", "undefined,null,false,true,0,-0,1.5,NaN,-Infinity,1e+300;"},
 	{"['', 'abc', 'grüße \\ud800 😀', 12345678901234567890n, -5n, 0n]", "log(v.join('|'), v[2] === 'grüße \\ud800 😀', v[3] === 12345678901234567890n, typeof v[4])", "|abc|grüße � 😀|12345678901234567890|-5|0 true true bigint;"},
+	// Parts of a text with other letters, which are kept with two bytes for each letter
+	{"['grüße.txt'.slice(4), 'ü12'.slice(1), {['ü12'.slice(1)]: 'x', ['üab'.slice(1)]: 'y'}, 'a longer text and ü'.slice(0, 18)]", "log(v[0] === 'e.txt', v[1] === '12', v[2][12], v[2][v[1]], v[2][v[1]], v[2].ab, v[3] === 'a longer text and ')", "true true x x x y true;"},
 	{"(() => { var o = {a: 1, 'b c': {d: [1, 2]}, 7: 'x', __proto__: {no: 1}}; o.self = o; o.again = o['b c']; return o })()",
 		"log(Object.keys(v), v.self === v, v.again === v['b c'], v['b c'].d, v[7], v.no)", "7,a,b c,self,again true true 1,2 x ;"},
 	{"(() => { var a = [1, , 3]; a.length = 9; a[5] = 'five'; a.named = true; return a })()", "log(v.length, 1 in v, v[2], v[5], 6 in v, v.named, Array.isArray(v), v instanceof Array)", "9 false 3 five false true true true;"},

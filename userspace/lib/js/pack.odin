@@ -298,15 +298,6 @@ value_take :: proc "contextless" (p: ^Unpacker, items := false) -> (v: Value, ok
 		s := string_reserve(vm, length, is_wide)
 		(s != nil) or_return
 		intrinsics.mem_copy_non_overlapping(s.data, raw_data(bytes), len(bytes))
-		if is_wide {
-			has_wide := false
-			for i in 0 ..< length {
-				has_wide ||= ([^]u16)(s.data)[i] >= 0x80
-			}
-			if !has_wide { // two strings with the same text would not be equal
-				return UNDEFINED, damaged(vm)
-			}
-		}
 		return string_value(s), true
 	case .Big_Int, .Negative_Big_Int:
 		count := int(take(p, u32) or_return)

@@ -196,6 +196,22 @@ string_slice :: proc "contextless" (vm: ^VM, s: ^String, from, to: int) -> ^Stri
 	}
 	is_wide := .Wide in s.flags
 	if length < SLICE_LEAST {
+		if is_wide { // One that only has ASCII is kept as such, or a number would not be found as a key
+			units := wide(s)[from:to]
+			has_wide := false
+			for unit in units {
+				has_wide ||= unit >= 0x80
+			}
+			if !has_wide {
+				part := string_reserve(vm, length, false)
+				if part != nil {
+					for unit, i in units {
+						narrow(part)[i] = u8(unit)
+					}
+				}
+				return part
+			}
+		}
 		part := string_reserve(vm, length, is_wide)
 		if part != nil {
 			size := 2 if is_wide else 1
