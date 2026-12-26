@@ -20,9 +20,9 @@ NODES_MOST     :: 120_000
 ATTRS_MOST     :: 160_000
 TEXT_BYTES     :: 12 << 20
 SHOWN_BYTES    :: 2 << 20
-SHEET_BYTES    :: 2560 << 10 // the largest that was found took 1400 KiB of it: cnn.com, with its sheets of 3000 KiB
+SHEET_BYTES    :: 2304 << 10 // the largest that was found took 1690 KiB of it: cnn.com
 SELECTORS_MOST :: 24_000
-PARTS_MOST     :: 50_000
+PARTS_MOST     :: 56_000
 DECLS_MOST     :: 36_000
 STYLES_MOST    :: 24_000
 RARES_MOST     :: 12_000
