@@ -35,7 +35,7 @@ youtube       https://www.youtube.com/watch?v=aqz-KE-bpKQ                Big Buc
 reddit        https://www.reddit.com/r/programming/                      Create Post
 reddit_old    https://old.reddit.com/r/programming/                      comments
 discord       https://discord.com/login                                  Password
-twitch        https://www.twitch.tv/directory                            Categories
+twitch        https://www.twitch.tv/directory                            Live Channels
 bluesky       https://bsky.app/                                          Discover
 mastodon      https://mastodon.social/explore                            Trending
 
