@@ -17,6 +17,7 @@ HEIGHT :: 600
 Pixels :: [WIDTH * HEIGHT]u32
 
 SITE :: "http://wpt/" // stands for the suite in the addresses of its files
+SITE_SAFE :: "https://wpt/" // and this in those that only work on a safe site
 
 Link :: struct {
 	path:      string,

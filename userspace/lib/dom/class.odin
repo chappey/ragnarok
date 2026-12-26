@@ -30,6 +30,7 @@ Interface :: enum u8 {
 	Readable_Stream, Readable_Reader, Readable_Controller, Readable_Iterator, Count_Strategy, Byte_Strategy,
 	Writable_Stream, Writable_Writer, Writable_Controller, Transform_Stream, Transform_Controller, Text_Decoder_Stream, Text_Encoder_Stream,
 	Text_List, Base_Factory, Base_Request, Base_Open_Request, Base_Link, Base_Transaction, Base_Store, Base_Index, Base_Cursor, Base_Cursor_Value, Base_Range,
+	Subtle_Crypto, Crypto_Key,
 }
 
 @(private)
@@ -85,7 +86,7 @@ KINDS := [Interface]Kind {
 	.Custom_Elements = {"CustomElementRegistry", .None}, .Window = {"Window", .Event_Target}, .Location = {"Location", .None}, .History = {"History", .None}, .Navigator = {"Navigator", .None}, .Performance = {"Performance", .None},
 	.Storage = {"Storage", .None}, .Mutation_Observer = {"MutationObserver", .None}, .Mutation_Record = {"MutationRecord", .None},
 	.Headers = {"Headers", .None}, .Request = {"Request", .None}, .Response = {"Response", .None}, .Form_Data = {"FormData", .None},
-	.Blob = {"Blob", .None}, .File = {"File", .Blob},
+	.Blob = {"Blob", .None}, .File = {"File", .Blob}, .Subtle_Crypto = {"SubtleCrypto", .None}, .Crypto_Key = {"CryptoKey", .None},
 	.Xhr_Target = {"XMLHttpRequestEventTarget", .Event_Target}, .Xhr = {"XMLHttpRequest", .Xhr_Target}, .Xhr_Upload = {"XMLHttpRequestUpload", .Xhr_Target},
 	.Event = {"Event", .None}, .Custom_Event = {"CustomEvent", .Event}, .Ui_Event = {"UIEvent", .Event}, .Mouse_Event = {"MouseEvent", .Ui_Event},
 	.Wheel_Event = {"WheelEvent", .Mouse_Event}, .Pointer_Event = {"PointerEvent", .Mouse_Event}, .Keyboard_Event = {"KeyboardEvent", .Ui_Event},
@@ -448,6 +449,8 @@ classes_fill :: proc "contextless" () {
 	of(.Response, RESPONSE_METHODS[:], RESPONSE_ROWS[:])
 	of(.Form_Data, FORM_DATA_METHODS[:], {})
 	of(.Blob, BLOB_METHODS[:], BLOB_ROWS[:])
+	of(.Subtle_Crypto, SUBTLE_METHODS[:], {})
+	of(.Crypto_Key, {}, KEY_ROWS[:])
 	of(.File, {}, FILE_ROWS[:])
 	of(.Xhr_Target, {}, {})
 	of(.Xhr, XHR_METHODS[:], XHR_ROWS[:])
@@ -958,6 +961,7 @@ WINDOW_ROWS := [?]js.Accessor_Row {
 	{"closed", window_get, nil, i32(Window_Get.False)}, {"event", window_get, window_replace, i32(Window_Get.Event)},
 	{"scrollX", window_get_scroll, window_replace, 0}, {"scrollY", window_get_scroll, window_replace, 1},
 	{"pageXOffset", window_get_scroll, window_replace, 0}, {"pageYOffset", window_get_scroll, window_replace, 1},
+	{"isSecureContext", window_get, nil, i32(Window_Get.Secure)},
 	{"innerWidth", window_get, window_replace, i32(Window_Get.Width)}, {"innerHeight", window_get, window_replace, i32(Window_Get.Height)},
 	{"outerWidth", window_get, window_replace, i32(Window_Get.Width)}, {"outerHeight", window_get, window_replace, i32(Window_Get.Height)},
 	{"devicePixelRatio", window_get, window_replace, i32(Window_Get.Ratio)}, {"performance", window_get, window_replace, i32(Window_Get.Performance)},
@@ -983,6 +987,17 @@ FORM_DATA_METHODS := [?]js.Method {
 }
 @(private)
 BLOB_METHODS := [?]js.Method{{"arrayBuffer", blob_buffer, 0}, {"bytes", blob_view, 0}, {"slice", blob_slice, 0}, {"stream", blob_stream, 0}, {"text", blob_text, 0}}
+@(private)
+SUBTLE_METHODS := [?]js.Method {
+	{"digest", subtle_digest, 2}, {"encrypt", subtle_encrypt, 3}, {"decrypt", subtle_decrypt, 3}, {"sign", subtle_sign, 3}, {"verify", subtle_verify, 4},
+	{"generateKey", subtle_generate, 3}, {"importKey", subtle_import, 5}, {"exportKey", subtle_export, 2},
+	{"deriveBits", subtle_derive_bits, 2}, {"deriveKey", subtle_derive_key, 5},
+}
+@(private)
+KEY_ROWS := [?]js.Accessor_Row {
+	{"type", crypto_key_get, nil, i32(Key_Get.Type)}, {"extractable", crypto_key_get, nil, i32(Key_Get.Exports)},
+	{"algorithm", crypto_key_get, nil, i32(Key_Get.Algorithm)}, {"usages", crypto_key_get, nil, i32(Key_Get.Uses)},
+}
 @(private)
 BLOB_ROWS := [?]js.Accessor_Row{{"size", blob_get, nil, i32(Blob_Get.Size)}, {"type", blob_get, nil, i32(Blob_Get.Type)}}
 @(private)

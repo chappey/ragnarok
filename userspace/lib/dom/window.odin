@@ -98,7 +98,7 @@ window_make :: proc "contextless" (d: ^Dom) -> bool {
 
 @(private)
 Window_Get :: enum i32 {
-	Self, Document, Location, Navigator, Null, Zero, False, Event, Width, Height, Ratio, Performance, Origin, True, Empty, Css, History, Screen, Customs,
+	Self, Document, Location, Navigator, Null, Zero, False, Event, Width, Height, Ratio, Performance, Origin, True, Empty, Css, History, Screen, Customs, Secure,
 }
 
 @(private)
@@ -132,6 +132,7 @@ window_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	case .Zero:        return js.int_value(0), true
 	case .False:       return js.FALSE, true
 	case .True:        return js.TRUE, true
+	case .Secure:      return js.bool_value(is_secure(d.address)), true
 	case .Event:       return d.event, true
 	case .Width:       return js.number_value(f64(d.view.c.width / max(d.view.c.zoom, 0.01))), true
 	case .Height:      return js.number_value(f64(d.view.c.height / max(d.view.c.zoom, 0.01))), true

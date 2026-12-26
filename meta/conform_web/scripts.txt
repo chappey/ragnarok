@@ -205,6 +205,9 @@ IndexedDB/resources/
 0/0 idb-partitioned-coverage-iframe.html
 
 IndexedDB/
+0/1 serialize-sharedarraybuffer-throws.https.html
+0/3 sharedarraybuffer-key.https.html
+0/2 storage-buckets.https.any.js
 1/1 string-list-ordering.any.js
 3/3 structured-clone-transaction-state.any.js
 110/110 structured-clone.any.js
@@ -237,6 +240,79 @@ IndexedDB/
 3/3 value_recursive.any.js
 0/1 worker-termination-aborts-upgrade.window.js
 1/1 writer-starvation.any.js
+
+WebCryptoAPI/derive_bits_keys/
+0/7 cfrg_curves_bits_curve25519.https.any.js
+0/8 cfrg_curves_keys_curve25519.https.any.js
+5/5 derive_key_and_encrypt.https.any.js
+34/45 derived_bits_length.https.any.js
+0/1 ecdh_bits.https.any.js
+0/1 ecdh_keys.https.any.js
+2941/3661 hkdf.https.any.js
+0/0 pbkdf2.https.any.js
+
+WebCryptoAPI/digest/
+116/116 digest.https.any.js
+
+WebCryptoAPI/encrypt_decrypt/
+41/61 aes_cbc.https.any.js
+14/21 aes_cbc_invalid_length.https.any.js
+35/52 aes_ctr.https.any.js
+145/577 aes_gcm.https.any.js
+105/577 aes_gcm_256_iv.https.any.js
+1/181 rsa_oaep.https.any.js
+
+WebCryptoAPI/generateKey/
+480/686 failures_AES-CBC.https.any.js
+480/686 failures_AES-CTR.https.any.js
+480/686 failures_AES-GCM.https.any.js
+0/236 failures_AES-KW.https.any.js
+84/176 failures_ECDH.https.any.js
+68/142 failures_ECDSA.https.any.js
+0/84 failures_Ed25519.https.any.js
+276/436 failures_HMAC.https.any.js
+0/340 failures_RSA-OAEP.https.any.js
+0/116 failures_RSA-PSS.https.any.js
+0/116 failures_RSASSA-PKCS1-v1_5.https.any.js
+0/104 failures_X25519.https.any.js
+360/360 failures_bad_algorithm.https.any.js
+192/288 successes_AES-CBC.https.any.js
+192/288 successes_AES-CTR.https.any.js
+192/288 successes_AES-GCM.https.any.js
+0/72 successes_AES-KW.https.any.js
+72/108 successes_ECDH.https.any.js
+54/81 successes_ECDSA.https.any.js
+0/36 successes_Ed25519.https.any.js
+192/192 successes_HMAC.https.any.js
+0/156 successes_RSA-OAEP.https.any.js
+0/36 successes_RSA-PSS.https.any.js
+0/36 successes_RSASSA-PKCS1-v1_5.https.any.js
+0/32 successes_X25519.https.any.js
+
+WebCryptoAPI/import_export/crashtests/
+1/1 importKey-unsettled-promise.https.any.js
+
+WebCryptoAPI/import_export/
+144/264 ec_importKey.https.any.js
+416/908 ec_importKey_failures_ECDH.https.any.js
+416/908 ec_importKey_failures_ECDSA.https.any.js
+0/1 jwk_key_ops_duplicates.https.any.js
+0/6 okp_fixed_length.https.any.js
+0/72 okp_importKey_Ed25519.https.any.js
+0/54 okp_importKey_X25519.https.any.js
+10/770 okp_importKey_failures_Ed25519.https.any.js
+8/662 okp_importKey_failures_X25519.https.any.js
+0/12 okp_malformed_asn1.https.any.js
+0/1056 rsa_importKey.https.any.js
+462/606 symmetric_importKey.https.any.js
+
+WebCryptoAPI/sign_verify/
+178/324 ecdsa.https.any.js
+0/19 eddsa_curve25519.https.any.js
+0/14 eddsa_small_order_points.https.any.js
+65/65 hmac.https.any.js
+0/68 rsa_pkcs.https.any.js
+0/144 rsa_pss.https.any.js
 
 css/cssom/
 1/2 CSS-escape-numeric-id.html
@@ -826,6 +902,7 @@ dom/events/
 48/49 Event-subclasses-constructors.html
 0/1 Event-timestamp-cross-realm-getter.html
 4/4 Event-timestamp-high-resolution.html
+0/1 Event-timestamp-high-resolution.https.html
 0/0 Event-timestamp-safe-resolution.html
 2/2 Event-type-empty.html
 3/3 Event-type.html
@@ -968,6 +1045,7 @@ dom/nodes/
 49/147 Document-createElement.html
 85/596 Document-createElementNS.html
 0/3 Document-createEvent-touchevent.window.js
+252/279 Document-createEvent.https.html
 33/49 Document-createProcessingInstruction.html
 6/6 Document-createTextNode.html
 5/5 Document-createTreeWalker.html
@@ -978,6 +1056,7 @@ dom/nodes/
 4/14 Document-getElementsByTagNameNS.html
 1/2 Document-implementation.html
 1/7 Document-importNode.html
+0/8 Document-insertion-mutated-in-unload.https.html
 2/2 DocumentFragment-constructor.html
 6/6 DocumentFragment-getElementById.html
 1/1 DocumentFragment-querySelectorAll-after-modification.html
@@ -1126,6 +1205,7 @@ dom/nodes/
 1/1 ParentNode-querySelectors-exclusive.html
 0/1 ParentNode-querySelectors-namespaces.html
 2/2 ParentNode-querySelectors-space-and-dash-attribute-value.html
+0/1 ParentNode-replaceChildren-mutated-in-unload.https.html
 24/31 ParentNode-replaceChildren.html
 7/7 SameObject-collections.window.js
 15/16 Text-constructor.html
@@ -1595,6 +1675,7 @@ html/dom/elements/
 
 html/dom/
 11/13 historical.html
+0/1 idlharness.https.html
 8706/9429 reflection-embedded.html
 1304/1618 reflection-forms-weekmonth.html
 7766/8856 reflection-forms.html
@@ -1607,6 +1688,7 @@ html/dom/
 6462/6506 reflection-tabular.html
 11333/11333 reflection-text.html
 1/1 self-origin.any.js
+7/19 usvstring-reflection.https.html
 
 html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/
 1/5 node-document.html
@@ -2061,6 +2143,7 @@ streams/readable-streams/
 91/91 templated.any.js
 
 streams/transferable/
+0/3 audioworklet.https.html
 0/0 deserialize-error.window.js
 2/2 locked-stream.any.js
 0/16 readable-stream.html
@@ -2071,6 +2154,7 @@ streams/transferable/resources/
 0/0 service-worker-iframe.html
 
 streams/transferable/
+0/1 service-worker.https.html
 0/2 shared-worker.html
 3/10 transfer-with-messageport.window.js
 4/4 transform-stream-members.any.js

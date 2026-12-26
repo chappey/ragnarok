@@ -1388,6 +1388,56 @@ dom_databases_in_workers :: proc(t: ^testing.T) {
 	free_all(context.temp_allocator)
 }
 
+/*
+https://w3c.github.io/webcrypto/, with the examples of https://www.rfc-editor.org/rfc/rfc4231#section-4.3 for HMAC,
+https://www.rfc-editor.org/rfc/rfc5869#appendix-A.1 for HKDF, https://www.rfc-editor.org/rfc/rfc7914#section-11 for PBKDF2,
+https://www.rfc-editor.org/rfc/rfc6979#appendix-A.2.5 for ECDSA and https://www.rfc-editor.org/rfc/rfc5903#section-8.1 for ECDH
+*/
+@(test)
+dom_encrypts :: proc(t: ^testing.T) {
+	open(``)
+	read()
+	run(`var log = console.log, S = crypto.subtle, hex = b => new Uint8Array(b).toHex(), un = Uint8Array.fromHex, text = s => new TextEncoder().encode(s), no = e => log(e.name)`)
+	says(t, run(`log(isSecureContext, S === crypto.subtle, S instanceof SubtleCrypto); S.digest('sha-1', text('abc')).then(b => log(hex(b)));
+		S.digest({name: 'SHA-256'}, text('abc').buffer).then(b => log(hex(b))); S.digest('MD5', text('a')).catch(no); S.digest('SHA-1', 'a').catch(no)`),
+		"true true true;a9993e364706816aba3e25717850c26c9cd0d89d;ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad;NotSupportedError;TypeError;")
+	says(t, run(`(async () => { var k = await S.importKey('raw', text('Jefe'), {name: 'hmac', hash: 'SHA-256'}, true, ['verify', 'sign']), d = text('what do ya want for nothing?');
+		log(k.type, k.extractable, JSON.stringify(k.algorithm), k.usages.join(), k.algorithm === k.algorithm); var m = await S.sign('HMAC', k, d); log(hex(m));
+		log(await S.verify('HMAC', k, m, d), await S.verify('HMAC', k, m, text('x')), JSON.stringify(await S.exportKey('jwk', k))) })().catch(e => log(e.message))`),
+		"secret true {\"name\":\"HMAC\",\"hash\":{\"name\":\"SHA-256\"},\"length\":32} sign,verify true;" +
+		"5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843;" +
+		"true false {\"kty\":\"oct\",\"k\":\"SmVmZQ\",\"alg\":\"HS256\",\"key_ops\":[\"sign\",\"verify\"],\"ext\":true};")
+	says(t, run(`(async () => { var k = await S.importKey('raw', un('0b'.repeat(22)), 'HKDF', false, ['deriveBits']);
+		log(hex(await S.deriveBits({name: 'HKDF', hash: 'SHA-256', salt: un('000102030405060708090a0b0c'), info: un('f0f1f2f3f4f5f6f7f8f9')}, k, 336)));
+		k = await S.importKey('raw', text('passwd'), 'PBKDF2', false, ['deriveBits', 'deriveKey']); var p = {name: 'PBKDF2', hash: 'SHA-256', salt: text('salt'), iterations: 1};
+		log(hex(await S.deriveBits(p, k, 256))); var a = await S.deriveKey(p, k, {name: 'AES-GCM', length: 128}, true, ['encrypt']); log(hex(await S.exportKey('raw', a)), a.usages.join());
+		await S.deriveBits(p, k, 7).catch(no); await S.deriveBits({...p, iterations: 0}, k, 8).catch(no); await S.exportKey('raw', k).catch(no) })().catch(e => log(e.message))`),
+		"3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865;" +
+		"55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc;55ac046e56e3089fec1691c22544b605 encrypt;OperationError;OperationError;NotSupportedError;")
+	says(t, run(`(async () => { for (var name of ['AES-GCM', 'AES-CBC', 'AES-CTR']) { var k = await S.generateKey({name, length: 256}, false, ['encrypt', 'decrypt']);
+			var p = {name, iv: new Uint8Array(name === 'AES-GCM' ? 12 : 16), counter: new Uint8Array(16), length: 64, additionalData: text('x')};
+			for (var n of [0, 15, 16, 40]) { var d = new Uint8Array(n).fill(7), c = await S.encrypt(p, k, d), e = await S.decrypt(p, k, c); log(c.byteLength, hex(e) === hex(d)) }
+			new Uint8Array(c)[c.byteLength - 1] ^= 1; await S.decrypt(p, k, c).then(b => log(b.byteLength), no); await S.exportKey('raw', k).catch(no) }
+		})().catch(e => log(e.message))`),
+		"16 true;31 true;32 true;56 true;OperationError;InvalidAccessError;16 true;16 true;32 true;48 true;OperationError;InvalidAccessError;0 true;15 true;16 true;40 true;40;InvalidAccessError;")
+	says(t, run(`(async () => { var b64 = h => un(h).toBase64({alphabet: 'base64url', omitPadding: true}), E = {name: 'ECDSA', namedCurve: 'P-256'}, jwk = {kty: 'EC', crv: 'P-256',
+			x: b64('60FED4BA255A9D31C961EB74C6356D68C049B8923B61FA6CE669622E60F29FB6'), y: b64('7903FE1008B8BC99A41AE9E95628BC64F2F1B20C2D7E9F5177A3C294D4462299'),
+			d: b64('C9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721')};
+		var k = await S.importKey('jwk', jwk, E, true, ['sign']), s = await S.sign({name: 'ECDSA', hash: 'SHA-256'}, k, text('sample')); log(hex(s));
+		var p8 = await S.exportKey('pkcs8', k), again = await S.importKey('pkcs8', p8, E, true, ['sign']); log(p8.byteLength, (await S.exportKey('jwk', again)).d === jwk.d);
+		delete jwk.d; var pub = await S.importKey('jwk', jwk, E, true, ['verify']), der = await S.exportKey('spki', pub), other = await S.importKey('spki', der, E, true, ['verify']);
+		log(hex(der).slice(0, 54), await S.verify({name: 'ECDSA', hash: 'SHA-256'}, other, s, text('sample')), await S.verify({name: 'ECDSA', hash: 'SHA-256'}, other, s, text('test')));
+		jwk.x = jwk.y; await S.importKey('jwk', jwk, E, true, ['verify']).catch(no); await S.sign({name: 'ECDSA', hash: 'SHA-256'}, pub, s).catch(no);
+		await S.importKey('spki', der.slice(0, 90), E, true, []).catch(no); await S.importKey('raw', new Uint8Array(16), 'AES-GCM', true, ['sign']).catch(no) })().catch(e => log(e.message))`),
+		"efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8;" +
+		"138 true;3059301306072a8648ce3d020106082a8648ce3d03010703420004 true false;DataError;InvalidAccessError;DataError;SyntaxError;")
+	says(t, run(`(async () => { for (var namedCurve of ['P-256', 'P-384']) { var E = {name: 'ECDH', namedCurve}, a = await S.generateKey(E, false, ['deriveBits', 'deriveKey']), b = await S.generateKey(E, true, ['deriveBits']);
+			var one = await S.deriveBits({name: 'ECDH', public: b.publicKey}, a.privateKey, null), two = await S.deriveBits({name: 'ECDH', public: a.publicKey}, b.privateKey, 256);
+			log(one.byteLength, hex(one).startsWith(hex(two)), a.publicKey.extractable, a.privateKey.extractable, a.publicKey.usages.length); await S.exportKey('pkcs8', a.privateKey).catch(no) }
+		})().catch(e => log(e.message)); try { new CryptoKey() } catch (e) { no(e) }`),
+		"TypeError;32 true true false 0;InvalidAccessError;48 true true false 0;InvalidAccessError;")
+}
+
 // https://www.w3.org/TR/web-animations-1/
 @(test)
 dom_animates :: proc(t: ^testing.T) {

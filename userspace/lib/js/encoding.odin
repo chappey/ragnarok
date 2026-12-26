@@ -461,6 +461,9 @@ crypto_new :: proc "contextless" (vm: ^VM) -> (o: ^Object, ok: bool) {
 	o = plain_new(vm)
 	(o != nil) or_return
 	methods_add(vm, o, CRYPTO_METHODS[:], usual = PLAIN) or_return
+	if vm.get_subtle != nil {
+		getter_add(vm, o, "subtle", vm.get_subtle) or_return
+	}
 	return o, tag_add(vm, o, "Crypto")
 }
 

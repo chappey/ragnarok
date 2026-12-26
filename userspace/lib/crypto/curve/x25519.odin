@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 /*
 X25519 after RFC 7748, in constant time: no branch and no index depends on the scalar or on a
 value of the field. Services 13.1

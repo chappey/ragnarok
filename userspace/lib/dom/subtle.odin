@@ -1,0 +1,619 @@
+#+vet !unused-procedures
+package dom
+
+import "lib:crypto/cipher"
+import "lib:crypto/curve"
+import "lib:crypto/hash"
+import "lib:crypto/secret"
+import "lib:fmt"
+import "lib:js"
+import "lib:url"
+
+/*
+`crypto.subtle`, with the ciphers and hashes of lib:crypto. Only pages that came safely have it. Everything is done at once, and the
+promises that come back are already decided. Keys and how they are written are in subtle_key.odin.
+https://w3c.github.io/webcrypto/
+
+Left out: `wrapKey` and `unwrapKey`, Ed25519, X25519, RSA for signatures, AES-KW, AES with 192 bits, P-521, tags of AES-GCM below 128
+bits and nonces of it that do not have 96, HKDF with SHA-1. A key cannot be cloned, so none can be in a database or a message.
+*/
+
+@(private)
+Algorithm :: enum i32 {
+	None,
+	Sha1, Sha256, Sha384, Sha512,
+	Aes_Cbc, Aes_Ctr, Aes_Gcm,
+	Hmac, Pbkdf2, Hkdf, Ecdsa, Ecdh,
+}
+
+@(private, rodata)
+ALGORITHM_NAMES := [Algorithm]string {
+	.None = "", .Sha1 = "SHA-1", .Sha256 = "SHA-256", .Sha384 = "SHA-384", .Sha512 = "SHA-512",
+	.Aes_Cbc = "AES-CBC", .Aes_Ctr = "AES-CTR", .Aes_Gcm = "AES-GCM",
+	.Hmac = "HMAC", .Pbkdf2 = "PBKDF2", .Hkdf = "HKDF", .Ecdsa = "ECDSA", .Ecdh = "ECDH",
+}
+
+// What an algorithm is asked for. Decrypting is Encrypt here, and verifying Sign, as they take the same.
+@(private)
+Crypto_Op :: enum u8 {Digest, Generate, Import, Encrypt, Sign, Derive, Length}
+
+@(private, rodata)
+ALGORITHM_OPS := [Algorithm]bit_set[Crypto_Op] {
+	.None = {}, .Sha1 = {.Digest}, .Sha256 = {.Digest}, .Sha384 = {.Digest}, .Sha512 = {.Digest},
+	.Aes_Cbc = {.Generate, .Import, .Encrypt, .Length}, .Aes_Ctr = {.Generate, .Import, .Encrypt, .Length}, .Aes_Gcm = {.Generate, .Import, .Encrypt, .Length},
+	.Hmac = {.Generate, .Import, .Sign, .Length}, .Pbkdf2 = {.Import, .Derive, .Length}, .Hkdf = {.Import, .Derive, .Length},
+	.Ecdsa = {.Generate, .Import, .Sign}, .Ecdh = {.Generate, .Import, .Derive},
+}
+
+// What a script has said about it. The values are kept until the native returns.
+@(private)
+Crypto_Params :: struct {
+	algorithm, hash: Algorithm,
+	curve:      curve.Curve,
+	length:     int, // in bits, or -1
+	iterations: int,
+	first:      Value, // `iv`, `counter` or `salt`
+	extra:      Value, // `additionalData` or `info`, or UNDEFINED
+	public:     ^js.Host,
+}
+
+// https://w3c.github.io/webappsec-secure-contexts/#is-origin-trustworthy
+@(private)
+is_secure :: proc "contextless" (address: string) -> bool {
+	address := address
+	if fmt.starts_fold(address, "blob:") {
+		address = address[len("blob:"):]
+	}
+	p := url.split(address)
+	switch p.scheme {
+	case "https", "wss": return true
+	case "http", "ws":
+	case: return false
+	}
+	host := host_of(p.authority)
+	if len(host) > 0 && host[0] == '[' {
+		return host == "[::1]" || fmt.starts_fold(host, "[::1]:")
+	}
+	for c, i in transmute([]u8)host {
+		if c == ':' {
+			host = host[:i]
+			break
+		}
+	}
+	// An address of four numbers has its usual form by now, so nothing else can begin with this and be a name
+	return host == "localhost" || fmt.ends_fold(host, ".localhost") || is_loopback(host)
+}
+
+@(private="file")
+is_loopback :: proc "contextless" (host: string) -> bool {
+	if !fmt.starts_fold(host, "127.") {
+		return false
+	}
+	for c in transmute([]u8)host {
+		if c != '.' && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+@(private)
+crypto_get_subtle :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return single(of(vm), .Subtle_Crypto, .Plain)
+}
+
+// -- What a script says --
+
+// An algorithm is a name, or an object with one. https://w3c.github.io/webcrypto/#algorithm-normalization-normalize-an-algorithm
+@(private)
+algorithm_take :: proc "contextless" (vm: ^VM, v: Value) -> (algorithm: Algorithm, ok: bool) {
+	name := v
+	if js.is_object(v) {
+		name = option_get(vm, v, "name") or_return
+		if name == js.UNDEFINED {
+			return .None, js.throw_type(vm, "The algorithm has no name")
+		}
+		js.keep(vm, name)
+	}
+	s := js.to_string(vm, name) or_return
+	js.keep(vm, js.string_value(s))
+	text := js.string_utf8(vm, s) or_return
+	for known, which in ALGORITHM_NAMES {
+		if which != .None && fmt.equal_fold(text, known) {
+			return which, true
+		}
+	}
+	return .None, true
+}
+
+@(private="file")
+unknown_algorithm :: proc "contextless" (d: ^Dom) -> bool {
+	return throw_dom(d, .Not_Supported, "This algorithm is not known here, or cannot do that")
+}
+
+@(private)
+params_take :: proc "contextless" (d: ^Dom, v: Value, op: Crypto_Op) -> (p: Crypto_Params, ok: bool) {
+	vm := &d.vm
+	p.length = -1
+	p.algorithm = algorithm_take(vm, v) or_return
+	if op not_in ALGORITHM_OPS[p.algorithm] {
+		return p, unknown_algorithm(d)
+	}
+	switch p.algorithm {
+	case .None, .Sha1, .Sha256, .Sha384, .Sha512:
+	case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm:
+		if op == .Generate || op == .Length {
+			p.length = number_take(vm, v, "length", 0xFFFF) or_return
+		} else if op == .Encrypt {
+			p.first = bytes_take(vm, v, "counter" if p.algorithm == .Aes_Ctr else "iv") or_return
+			#partial switch p.algorithm {
+			case .Aes_Ctr:
+				p.length = number_take(vm, v, "length", 0xFF) or_return
+			case .Aes_Gcm:
+				p.extra = bytes_take(vm, v, "additionalData", false) or_return
+				p.length = number_take(vm, v, "tagLength", 0xFF, 128) or_return
+			}
+		}
+	case .Hmac:
+		if op != .Sign {
+			p.hash = hash_take(d, v) or_return
+			p.length = number_take(vm, v, "length", int(max(u32)), -1) or_return
+		}
+	case .Pbkdf2, .Hkdf:
+		if op == .Derive {
+			p.hash = hash_take(d, v) or_return
+			p.first = bytes_take(vm, v, "salt") or_return
+			if p.algorithm == .Hkdf {
+				p.extra = bytes_take(vm, v, "info") or_return
+			} else {
+				p.iterations = number_take(vm, v, "iterations", int(max(u32))) or_return
+			}
+		}
+	case .Ecdsa, .Ecdh:
+		#partial switch op {
+		case .Generate, .Import:
+			name := option_get(vm, v, "namedCurve") or_return
+			if name == js.UNDEFINED {
+				return p, js.throw_type(vm, "The algorithm has no namedCurve")
+			}
+			js.keep(vm, name)
+			p.curve = curve_named(d, name) or_return
+		case .Sign:
+			p.hash = hash_take(d, v) or_return
+		case .Derive:
+			other := option_get(vm, v, "public") or_return
+			js.keep(vm, other)
+			is_key: bool
+			if p.public, is_key = host_in(other, .Crypto_Key); !is_key {
+				return p, js.throw_type(vm, "`public` is not a CryptoKey")
+			}
+		}
+	}
+	return p, true
+}
+
+@(private)
+curve_named :: proc "contextless" (d: ^Dom, name: Value) -> (which: curve.Curve, ok: bool) {
+	s := js.to_string(&d.vm, name) or_return
+	js.keep(&d.vm, js.string_value(s))
+	text := js.string_utf8(&d.vm, s) or_return
+	for known, i in CURVE_NAMES {
+		if text == known {
+			return i, true
+		}
+	}
+	return .P256, throw_dom(d, .Not_Supported, "This curve is not known here")
+}
+
+@(private="file")
+hash_take :: proc "contextless" (d: ^Dom, v: Value) -> (which: Algorithm, ok: bool) {
+	inner := option_get(&d.vm, v, "hash") or_return
+	if inner == js.UNDEFINED {
+		return .None, js.throw_type(&d.vm, "The algorithm has no hash")
+	}
+	js.keep(&d.vm, inner)
+	which = algorithm_take(&d.vm, inner) or_return
+	return which, .Digest in ALGORITHM_OPS[which] || unknown_algorithm(d)
+}
+
+// A whole number up to `most`, as [EnforceRange] wants it. Without `usual` it has to be there. https://webidl.spec.whatwg.org/#EnforceRange
+@(private="file")
+number_take :: proc "contextless" (vm: ^VM, v: Value, name: string, most: int, usual := min(int)) -> (number: int, ok: bool) {
+	given := option_get(vm, v, name) or_return
+	if given == js.UNDEFINED {
+		return usual, usual != min(int) || js.throw_type(vm, "The algorithm has no %s", name)
+	}
+	js.keep(vm, given)
+	return number_check(vm, given, name, most)
+}
+
+@(private="file")
+number_check :: proc "contextless" (vm: ^VM, v: Value, name: string, most: int) -> (number: int, ok: bool) {
+	f := js.to_number(vm, v) or_return
+	if !(f > -1 && f < f64(most) + 1) {
+		return 0, js.throw_type(vm, "The %s is out of range", name)
+	}
+	return int(f), true
+}
+
+@(private="file")
+bytes_take :: proc "contextless" (vm: ^VM, v: Value, name: string, is_needed := true) -> (given: Value, ok: bool) {
+	given = option_get(vm, v, name) or_return
+	if given == js.UNDEFINED && !is_needed {
+		return given, true
+	}
+	js.keep(vm, given)
+	_, is_bytes := js.vm_bytes(given)
+	return given, is_bytes || js.throw_type(vm, "The %s of the algorithm is not an ArrayBuffer or a view of one", name)
+}
+
+@(private="file")
+data_check :: proc "contextless" (vm: ^VM, v: Value) -> bool {
+	_, is_bytes := js.vm_bytes(v)
+	return is_bytes || js.throw_type(vm, "The data is not an ArrayBuffer or a view of one")
+}
+
+// A new buffer, which is noted. The bytes may not be read before nothing else can run a script.
+@(private)
+room_new :: proc "contextless" (d: ^Dom, count: int) -> (v: Value, room: []u8, ok: bool) {
+	js.burn(&d.vm, count >> 6) or_return
+	b := js.vm_new_buffer(&d.vm, count) or_return
+	v = js.keep(&d.vm, js.object_value(b))
+	return v, b.bytes[:b.length], true
+}
+
+@(private)
+buffer_from :: proc "contextless" (d: ^Dom, bytes: []u8) -> (v: Value, ok: bool) {
+	room: []u8
+	v, room = room_new(d, len(bytes)) or_return
+	copy(room, bytes)
+	return v, true
+}
+
+// -- Hashes --
+
+@(private)
+hash_kind :: proc "contextless" (which: Algorithm) -> (kind: hash.Kind, is_there: bool) {
+	#partial switch which {
+	case .Sha256: return .Sha256, true
+	case .Sha384: return .Sha384, true
+	case .Sha512: return .Sha512, true
+	}
+	return
+}
+
+@(private="file")
+digest_make :: proc "contextless" (which: Algorithm, data: []u8, into: ^[hash.DIGEST_BYTES_MOST]u8) -> []u8 {
+	kind, is_there := hash_kind(which)
+	if !is_there {
+		h: hash.Sha1
+		hash.sha1_begin(&h)
+		hash.sha1_add(&h, data)
+		digest := hash.sha1_end(&h)
+		return into[:copy(into[:], digest[:])]
+	}
+	into^ = hash.digest_of(kind, data)
+	return into[:hash.digest_bytes(kind)]
+}
+
+@(private="file")
+mac_make :: proc "contextless" (which: Algorithm, key, data: []u8, into: ^[hash.DIGEST_BYTES_MOST]u8) -> []u8 {
+	kind, is_there := hash_kind(which)
+	if !is_there {
+		mac := hash.hmac_sha1(key, data)
+		return into[:copy(into[:], mac[:])]
+	}
+	into^ = hash.hmac(kind, key, data)
+	return into[:hash.digest_bytes(kind)]
+}
+
+@(private)
+subtle_digest :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return promised(vm, digest(vm, args))
+
+	digest :: proc "contextless" (vm: ^VM, args: []Value) -> (result: Value, ok: bool) {
+		d := of(vm)
+		need(vm, args, 2) or_return
+		data_check(vm, args[1]) or_return
+		p := params_take(d, args[0], .Digest) or_return
+		data := bytes_of(args[1])
+		js.burn(vm, len(data) >> 3) or_return
+		into: [hash.DIGEST_BYTES_MOST]u8
+		return buffer_from(d, digest_make(p.algorithm, data, &into))
+	}
+}
+
+// -- Ciphers --
+
+@(private)
+subtle_encrypt :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return promised(vm, cipher_run(vm, args, .Encrypt))
+}
+
+@(private)
+subtle_decrypt :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return promised(vm, cipher_run(vm, args, .Decrypt))
+}
+
+@(private="file")
+cipher_run :: proc "contextless" (vm: ^VM, args: []Value, use: Key_Use) -> (result: Value, ok: bool) {
+	d := of(vm)
+	need(vm, args, 3) or_return
+	key := key_given(vm, args[1]) or_return
+	data_check(vm, args[2]) or_return
+	p := params_take(d, args[0], .Encrypt) or_return
+	key_check(d, key, p.algorithm, use) or_return
+	js.burn(vm, len(bytes_of(args[2])) >> 3) or_return
+	k: cipher.Key
+	defer secret.wipe(&k)
+	raw := bytes_of(slot(key, K_BYTES)^)
+	cipher.key_set(&k, .Aes_128_Gcm if len(raw) == 16 else .Aes_256_Gcm, raw)
+
+	// No script runs from here on, so the bytes stay as they are.
+	data, first, room := bytes_of(args[2]), bytes_of(p.first), []u8{}
+	#partial switch p.algorithm {
+	case .Aes_Cbc: // https://w3c.github.io/webcrypto/#aes-cbc-operations
+		if len(first) != 16 {
+			return js.UNDEFINED, throw_dom(d, .Operation, "The iv does not have 16 bytes")
+		}
+		whole := len(data) / 16 * 16
+		if use == .Encrypt { // RFC 5652, 6.3: as many bytes as are missing, each with that number
+			result, room = room_new(d, whole + 16) or_return
+			copy(room, data)
+			for &b in room[len(data):] {
+				b = u8(whole + 16 - len(data))
+			}
+			before: [16]u8
+			copy(before[:], first)
+			cipher.cbc_seal(&k, &before, room)
+			return result, true
+		}
+		if whole != len(data) || whole == 0 {
+			return js.UNDEFINED, decrypt_refuse(d)
+		}
+		c: cipher.Cbc
+		defer secret.wipe(&c)
+		last: [16]u8
+		cipher.cbc_begin(&c, raw, data[whole - 32:][:16] if whole > 16 else first)
+		cipher.cbc_open(&c, data[whole - 16:], last[:])
+		count := int(last[15])
+		if count < 1 || count > 16 {
+			return js.UNDEFINED, decrypt_refuse(d)
+		}
+		for b in last[16 - count:] {
+			if int(b) != count {
+				return js.UNDEFINED, decrypt_refuse(d)
+			}
+		}
+		result, room = room_new(d, whole - count) or_return
+		cipher.cbc_begin(&c, raw, first)
+		cipher.cbc_open(&c, data[:whole - 16], room)
+		copy(room[whole - 16:], last[:16 - count])
+		return result, true
+	case .Aes_Ctr: // https://w3c.github.io/webcrypto/#aes-ctr-operations
+		if len(first) != 16 || p.length < 1 || p.length > 128 {
+			return js.UNDEFINED, throw_dom(d, .Operation, "The counter does not have 16 bytes, or its length is not from 1 to 128")
+		}
+		if p.length < 40 && (len(data) + 15) / 16 > 1 << uint(p.length) {
+			return js.UNDEFINED, throw_dom(d, .Operation, "The counter would come to a number for the second time")
+		}
+		result, room = room_new(d, len(data)) or_return
+		copy(room, data)
+		counter: [16]u8
+		copy(counter[:], first)
+		cipher.ctr_xor(&k, counter, uint(p.length), room)
+		return result, true
+	case .Aes_Gcm: // https://w3c.github.io/webcrypto/#aes-gcm-operations
+		switch p.length {
+		case 128:
+		case 32, 64, 96, 104, 112, 120: return js.UNDEFINED, throw_dom(d, .Not_Supported, "Only tags of 128 bits are known here")
+		case: return js.UNDEFINED, throw_dom(d, .Operation, "The tag cannot have this length")
+		}
+		if len(first) != 12 {
+			return js.UNDEFINED, throw_dom(d, .Not_Supported, "Only an iv of 12 bytes is known here")
+		}
+		nonce: [12]u8
+		copy(nonce[:], first)
+		extra := bytes_of(p.extra)
+		tag: [16]u8
+		if use == .Encrypt {
+			result, room = room_new(d, len(data) + 16) or_return
+			copy(room, data)
+			tag = cipher.seal(&k, nonce, extra, room[:len(data)])
+			copy(room[len(data):], tag[:])
+			return result, true
+		}
+		if len(data) < 16 {
+			return js.UNDEFINED, decrypt_refuse(d)
+		}
+		count := len(data) - 16
+		copy(tag[:], data[count:])
+		result, room = room_new(d, count) or_return
+		copy(room, data)
+		return result, cipher.open(&k, nonce, extra, room, tag) || decrypt_refuse(d)
+	}
+	return js.UNDEFINED, unknown_algorithm(d)
+}
+
+@(private="file")
+decrypt_refuse :: proc "contextless" (d: ^Dom) -> bool {
+	return throw_dom(d, .Operation, "This is not what the key has encrypted")
+}
+
+// -- Signatures --
+
+@(private)
+subtle_sign :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return promised(vm, sign(vm, args))
+
+	sign :: proc "contextless" (vm: ^VM, args: []Value) -> (result: Value, ok: bool) {
+		d := of(vm)
+		need(vm, args, 3) or_return
+		key := key_given(vm, args[1]) or_return
+		data_check(vm, args[2]) or_return
+		p := params_take(d, args[0], .Sign) or_return
+		key_check(d, key, p.algorithm, .Sign) or_return
+		data := bytes_of(args[2])
+		js.burn(vm, len(data) >> 3) or_return
+		into: [hash.DIGEST_BYTES_MOST]u8
+		raw := bytes_of(slot(key, K_BYTES)^)
+		if p.algorithm == .Hmac {
+			return buffer_from(d, mac_make(key_hash(key), raw, data, &into))
+		}
+		kind, is_there := hash_kind(p.hash)
+		if !is_there {
+			return js.UNDEFINED, unknown_algorithm(d)
+		}
+		js.burn(vm, CURVE_COST) or_return
+		signature: [2 * curve.ECDH_SECRET_BYTES_MOST]u8
+		made := signature[:2 * len(raw)]
+		if !curve.ecdsa_sign(key_curve(key), raw, kind, digest_make(p.hash, data, &into), made) {
+			return js.UNDEFINED, throw_dom(d, .Operation, "The key cannot sign")
+		}
+		return buffer_from(d, made)
+	}
+}
+
+@(private)
+subtle_verify :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return promised(vm, verify(vm, args))
+
+	verify :: proc "contextless" (vm: ^VM, args: []Value) -> (result: Value, ok: bool) {
+		d := of(vm)
+		need(vm, args, 4) or_return
+		key := key_given(vm, args[1]) or_return
+		data_check(vm, args[2]) or_return
+		data_check(vm, args[3]) or_return
+		p := params_take(d, args[0], .Sign) or_return
+		key_check(d, key, p.algorithm, .Verify) or_return
+		signature, data := bytes_of(args[2]), bytes_of(args[3])
+		js.burn(vm, len(data) >> 3) or_return
+		into: [hash.DIGEST_BYTES_MOST]u8
+		raw := bytes_of(slot(key, K_BYTES)^)
+		if p.algorithm == .Hmac {
+			mac := mac_make(key_hash(key), raw, data, &into)
+			if len(mac) != len(signature) {
+				return js.FALSE, true
+			}
+			differs: u8
+			for b, i in mac {
+				differs |= b ~ signature[i]
+			}
+			return js.bool_value(differs == 0), true
+		}
+		kind, is_there := hash_kind(p.hash)
+		if !is_there {
+			return js.UNDEFINED, unknown_algorithm(d)
+		}
+		js.burn(vm, CURVE_COST) or_return
+		size := hash.digest_bytes(kind)
+		digest_make(p.hash, data, &into)
+		half := curve.ecdh_secret_bytes(key_curve(key))
+		if len(signature) != 2 * half {
+			return js.FALSE, true
+		}
+		return js.bool_value(curve.ecdsa_verify(key_curve(key), raw, into[:size], signature[:half], signature[half:])), true
+	}
+}
+
+// -- Keys out of others --
+
+@(private)
+subtle_derive_bits :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return promised(vm, bits(vm, args))
+
+	bits :: proc "contextless" (vm: ^VM, args: []Value) -> (result: Value, ok: bool) {
+		d := of(vm)
+		need(vm, args, 2) or_return
+		key := key_given(vm, args[1]) or_return
+		length := -1
+		if v := js.arg(args, 2); !js.is_nullish(v) {
+			length = number_check(vm, v, "length", int(max(u32))) or_return
+		}
+		p := params_take(d, args[0], .Derive) or_return
+		key_check(d, key, p.algorithm, .Derive_Bits) or_return
+		return derive(d, p, key, length)
+	}
+}
+
+@(private)
+subtle_derive_key :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return promised(vm, derived(vm, args))
+
+	derived :: proc "contextless" (vm: ^VM, args: []Value) -> (result: Value, ok: bool) {
+		d := of(vm)
+		need(vm, args, 5) or_return
+		key := key_given(vm, args[1]) or_return
+		uses := uses_take(vm, args[4]) or_return
+		p := params_take(d, args[0], .Derive) or_return
+		into := params_take(d, args[2], .Length) or_return
+		key_check(d, key, p.algorithm, .Derive_Key) or_return
+		length := into.length
+		#partial switch into.algorithm {
+		case .Aes_Cbc, .Aes_Ctr, .Aes_Gcm:
+			aes_length_check(d, length) or_return
+		case .Hmac:
+			if length < 0 {
+				length = block_bits(into.hash)
+			}
+		}
+		bytes := derive(d, p, key, length) or_return
+		if into.algorithm == .Hmac {
+			into.length = -1
+		}
+		return key_import_raw(d, into, bytes_of(bytes), js.to_boolean(args[3]), uses)
+	}
+}
+
+// `length` in bits, or below 0 for all that there are
+@(private="file")
+derive :: proc "contextless" (d: ^Dom, p: Crypto_Params, key: ^js.Host, length: int) -> (result: Value, ok: bool) {
+	vm := &d.vm
+	raw, room := bytes_of(slot(key, K_BYTES)^), []u8{}
+	if p.algorithm == .Ecdh { // https://w3c.github.io/webcrypto/#ecdh-operations
+		if key_type(p.public) != .Public || key_algorithm(p.public) != .Ecdh || key_curve(p.public) != key_curve(key) || key_type(key) != .Private {
+			return js.UNDEFINED, throw_dom(d, .Invalid_Access, "These two keys do not belong to each other")
+		}
+		if length > 8 * len(raw) {
+			return js.UNDEFINED, throw_dom(d, .Operation, "There are not so many bits")
+		}
+		js.burn(vm, CURVE_COST) or_return
+		shared: [curve.ECDH_SECRET_BYTES_MOST]u8
+		defer secret.wipe(&shared)
+		if !curve.ecdh_shared(key_curve(key), raw, bytes_of(slot(p.public, K_BYTES)^), shared[:len(raw)]) {
+			return js.UNDEFINED, throw_dom(d, .Operation, "These two keys give no secret")
+		}
+		count := (length + 7) / 8 if length >= 0 else len(raw)
+		if length > 0 && length % 8 != 0 {
+			shared[count - 1] &= 0xFF << uint(8 - length % 8)
+		}
+		return buffer_from(d, shared[:count])
+	}
+	if length < 0 || length % 8 != 0 {
+		return js.UNDEFINED, throw_dom(d, .Operation, "The length has to be a multiple of 8")
+	}
+	if p.algorithm == .Pbkdf2 && p.iterations == 0 {
+		return js.UNDEFINED, throw_dom(d, .Operation, "There have to be iterations")
+	}
+	kind, is_there := hash_kind(p.hash)
+	if !is_there && p.algorithm == .Hkdf {
+		return js.UNDEFINED, unknown_algorithm(d)
+	}
+	result, room = room_new(d, length / 8) or_return
+	salt := bytes_of(p.first)
+	if p.algorithm == .Hkdf { // https://w3c.github.io/webcrypto/#hkdf-operations
+		middle := hash.hkdf_extract(kind, salt, raw)
+		defer secret.wipe(&middle)
+		return result, hash.hkdf_expand(kind, middle[:hash.digest_bytes(kind)], bytes_of(p.extra), room) || throw_dom(d, .Operation, "The hash cannot give so many bits")
+	}
+	// https://w3c.github.io/webcrypto/#pbkdf2-operations
+	if !is_there {
+		js.burn(vm, p.iterations * (len(room) / hash.SHA1_BYTES + 1) * ROUND_COST) or_return
+		hash.pbkdf2_sha1(raw, salt, p.iterations, room)
+		return result, true
+	}
+	// Without memory of its own, `burn` can end the script here, which has thrown then
+	return result, hash.pbkdf2(kind, raw, salt, p.iterations, room, proc "contextless" (user_ptr: rawptr) -> bool {
+		return js.burn((^VM)(user_ptr), hash.PBKDF2_PART * ROUND_COST)
+	}, vm)
+}

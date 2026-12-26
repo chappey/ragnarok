@@ -125,6 +125,7 @@ What :: enum u32 {
 	Base_Index,
 	Base_Cursor,
 	Base_Range,
+	Crypto_Key,
 }
 
 Listener :: struct {
@@ -400,6 +401,9 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 			h := &(^Dom)(user_ptr).hooks
 			return h.more(h.user_ptr, bytes)
 		}
+	}
+	if is_secure(address) {
+		vm.get_subtle = crypto_get_subtle
 	}
 	customs_open(d)
 	return window_make(d)

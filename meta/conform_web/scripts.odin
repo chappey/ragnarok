@@ -61,7 +61,7 @@ script_test :: proc(name: string) -> Outcome {
 			return {.None, ""}
 		}
 	}
-	if strings.contains(name, ".sub.") || strings.contains(name, ".https.") {
+	if strings.contains(name, ".sub.") {
 		return {.Skip, "needs a server"}
 	}
 	if strings.contains(name, "-manual.") {
@@ -166,7 +166,7 @@ page_run :: proc(name, text: string) {
 			}
 		},
 	}
-	if !dom.open(g_dom, p, g_heap, fmt.tprintf("%s%s", SITE, name), hooks, 1) {
+	if !dom.open(g_dom, p, g_heap, fmt.tprintf("%s%s", SITE_SAFE if strings.contains(name, ".https.") else SITE, name), hooks, 1) {
 		g_said = "no room for the engine"
 		return
 	}
@@ -263,8 +263,8 @@ modules_run :: proc() -> (did: bool) {
 			one := pop(&g_wanted)
 			path, _, _ := strings.partition(one.address, "?")
 			data, ok := ([]u8)(nil), false
-			if strings.has_prefix(path, SITE) {
-				data, ok = file_read(path[len(SITE):])
+			if strings.has_prefix(path, SITE) || strings.has_prefix(path, SITE_SAFE) {
+				data, ok = file_read(path[strings.index(path, "wpt/") + len("wpt/"):])
 			}
 			dom.module_came(g_dom, one.module, string(data), one.address, ok)
 			again = true

@@ -219,6 +219,7 @@ VM :: struct {
 	clock_user_ptr:   rawptr,
 	random_bytes:     Random_Proc, // or nil: then crypto throws
 	random_user_ptr:  rawptr,
+	get_subtle:       Native_Proc, // the getter of `crypto.subtle`, or nil: then there is none
 	on_import:        Import_Proc, // or nil: then every import() fails
 	import_user_ptr:  rawptr,
 	on_wait:          Wait_Proc, // or nil: then Atomics.wait throws

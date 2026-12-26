@@ -107,3 +107,11 @@ point_swap :: proc "contextless" (a, b: ^Point, yes: u64) {
 	}
 }
 #assert(size_of(Point) == 18 * size_of(u64))
+
+// Whether this is a point of the curve, written as TLS does
+ecdh_public_check :: proc "contextless" (curve: Curve, public: []u8) -> (ok: bool) {
+	if len(public) == ecdh_public_bytes(curve) && public[0] == 4 {
+		_, ok = point_load(field_make(&CURVES[curve]), public[1:])
+	}
+	return
+}

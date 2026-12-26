@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 /*
 Reads X.509 certificates and decides whether the chain a TLS server sent ends in a root we have and
 names that server. It keeps nothing: the caller owns every byte, and what is returned points into it.
