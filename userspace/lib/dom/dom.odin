@@ -86,6 +86,9 @@ What :: enum u32 {
 	Pixels, // an ImageData
 	Port, // one end of a MessageChannel
 	Socket, // a WebSocket
+	Motion, // an Animation
+	Motion_Effect,
+	Timeline,
 	Worker,
 	Computed, // the styles that an element has
 	Sees, // an IntersectionObserver
@@ -329,6 +332,8 @@ Dom :: struct {
 	observer_serial: u32,
 	observers_due, observers_run: Value, // an array of those that have something, or UNDEFINED, and the native that tells them
 
+	animations: ^js.Array, // that run or are seen, or nil. See animate.odin
+
 	size_functions: [2]Value, // of the two strategies for streams, or UNDEFINED
 
 	asks:      [ASKS_MOST]Asked,
@@ -360,7 +365,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.work, d.work_data, d.telling, d.held, d.ended, d.ended_at_count = nil, nil, false, nil, .None, 0
 	d.fresh_count, d.listener_count, d.listener_free, d.listener_serial = 0, 1, 0, 0
 	d.timer_serial, d.timer_depth = 0, 0
-	d.marks, d.times = nil, {}
+	d.marks, d.times, d.animations = nil, {}, nil
 	d.watchers, d.blobs, d.blob_serial = nil, nil, 0
 	d.sights, d.sights_run, d.sights_new, d.looks, d.size = nil, js.UNDEFINED, false, 0, {}
 	d.watches, d.is_watched, d.is_changing, d.observer_serial = {}, false, false, 0
@@ -381,6 +386,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.workers, d.worker_serial, d.is_closing = {}, 0, false
 	if tree_open(d); p != nil {
 		d.tree = &p.d
+		p.c.animated, p.c.animated_user_ptr = animated, d
 	}
 	modules_open(d)
 	canvas_open(d)
@@ -406,6 +412,7 @@ close :: proc "contextless" (d: ^Dom) {
 	if d.view != nil {
 		d.view.is_defined, d.view.has_state, d.view.has_flaw, d.view.defined_user_ptr = nil, nil, nil, nil
 		d.view.trees.scripts, d.view.trees.changed, d.view.trees.adopted = nil, nil, nil
+		d.view.c.animated, d.view.c.animated_user_ptr = nil, nil
 	}
 }
 
@@ -582,7 +589,7 @@ this_record :: proc "contextless" (vm: ^VM, this: Value, what: What) -> (d: ^Dom
 
 // What a node has, so that no two of them are taken for each other. An Attr has the hash of its name with the highest bit.
 @(private)
-KIN_LIST, KIN_TOKENS, KIN_DATASET, KIN_ATTRS, KIN_STYLE :: 100, 200, 300, 301, 302
+KIN_LIST, KIN_TOKENS, KIN_DATASET, KIN_ATTRS, KIN_STYLE, KIN_TIMELINE :: 100, 200, 300, 301, 302, 303
 
 @(private)
 kin_place :: proc "contextless" (d: ^Dom, h: ^js.Host, which: u32) -> ^Kin {
@@ -696,7 +703,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	if d.names != nil {
 		js.vm_mark(vm, js.object_value(d.names))
 	}
-	for list in ([?]^js.Array{d.marks, d.watchers, d.blobs}) {
+	for list in ([?]^js.Array{d.marks, d.watchers, d.blobs, d.animations}) {
 		if list != nil {
 			js.vm_mark(vm, js.object_value(list))
 		}

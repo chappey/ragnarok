@@ -1058,12 +1058,7 @@ base_run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 		return base_turn_take(d)
 	}
 	if b.owner != nil && b.owner != d {
-		id := later(d, base_run) or_return
-		for &t in d.timers {
-			if t.id == id {
-				t.due += BASE_WAIT
-			}
-		}
+		_ = later_by(d, BASE_WAIT, base_run) or_return
 		return js.UNDEFINED, true
 	}
 	d.base_due, b.owner = false, d

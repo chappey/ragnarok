@@ -297,6 +297,18 @@ declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match,
 		winners_take(c, c.decls[hint_first:][:hint_count], false)
 	}
 	winners_take(c, c.decls[inline_first:][:inline_count], false)
+	for i := 0; id != 0 && c.animated != nil; i += 1 { // https://www.w3.org/TR/web-animations-1/#the-effect-stack
+		text := c.animated(c.animated_user_ptr, id, i)
+		if text == "" {
+			break
+		}
+		first, at := c.decl_count, c.used
+		if keep(c, text).count > 0 {
+			r := Reader{c, at, c.used}
+			declarations_read(&r)
+		}
+		winners_take(c, c.decls[first:c.decl_count], false)
+	}
 	// With !important, the origins and the layers count the other way round, and the attribute is above all layers.
 	// https://www.w3.org/TR/css-cascade-5/#cascade-origin https://www.w3.org/TR/css-cascade-5/#layer-ordering
 	own := false

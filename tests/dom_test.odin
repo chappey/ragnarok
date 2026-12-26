@@ -1388,6 +1388,49 @@ dom_databases_in_workers :: proc(t: ^testing.T) {
 	free_all(context.temp_allocator)
 }
 
+// https://www.w3.org/TR/web-animations-1/
+@(test)
+dom_animates :: proc(t: ^testing.T) {
+	wait :: proc(source: string, ms: f64) -> string {
+		run(source)
+		for left := ms; left > 0; left -= 10 {
+			clock += 10
+			for dom.timer_run(the_dom) {}
+		}
+		return strings.clone(strings.to_string(said), context.temp_allocator)
+	}
+	open(`<style>#b { opacity: 0 }</style><p id=a><p id=b style="color: red">`)
+	read()
+	says(t, run(`var log = console.log, a = document.getElementById('a'), b = document.getElementById('b'), op = e => getComputedStyle(e).opacity;
+		var x = b.animate([{opacity: 0}, {opacity: 0.5, offset: .5}, {opacity: 1}], {duration: 100, fill: 'forwards', id: 'me'});
+		x.onfinish = e => log(e.type, e instanceof AnimationPlaybackEvent, e.currentTime, e.target === x); x.finished.then(y => log('finished', y === x, x.playState));
+		log(x instanceof Animation, x.id, x.playState, op(b), b.getAttribute('style'), b.getAnimations()[0] === x, document.getAnimations().length, a.getAnimations().length)`),
+		"true me running 1 color: red true 1 0;")
+	says(t, wait("", 90), "")
+	says(t, wait("", 20), "finished true finished;finish true 100 true;")
+	says(t, run(`log(op(b), x.currentTime); x.oncancel = () => log('cancel'); x.cancel(); log(op(b), x.playState, x.currentTime, document.getAnimations().length)`), "1 100;0 idle null 0;")
+	says(t, wait(`x.play(); x.finished.catch(e => log(e.name)); x.cancel()`, 10), "AbortError;cancel;cancel;")
+	// Without a fill it is over as if it had never been. commitStyles keeps what was seen.
+	says(t, wait(`b.animate({opacity: [0, 1]}, 30).finished.then(y => log('over', op(b))); log(op(b))`, 40), "0;over 0;")
+	says(t, wait(`x = b.animate({opacity: [0, .25], '--x': ['a', 'b']}, {duration: 30, fill: 'both'}); x.finished.then(() => { x.commitStyles(); x.cancel(); log(b.getAttribute('style'), op(b)) })`, 40),
+		"color: red; opacity: 0.25; --x: b; 0.25;")
+	says(t, run(`b.removeAttribute('style'); x = b.animate({opacity: [.1, .2]}, {duration: 10, fill: 'both', direction: 'reverse'}); log(op(b)); var y = b.animate({opacity: .7}, {duration: 10, fill: 'both'}); log(op(b)); y.cancel(); log(op(b));
+		x.effect.updateTiming({direction: 'alternate', iterations: 3}); log(op(b)); x.effect.target = a; log(op(b), op(a)); x.effect.setKeyframes([{opacity: .3}]); log(op(a)); x.effect = null; log(op(a), x.playState)`),
+		"0.1;0.7;0.1;0.2;0 0.2;0.3;1 finished;")
+	says(t, run(`x = b.animate([{opacity: .1}, {opacity: .9}], {duration: 100, iterations: Infinity}); log(op(b), x.effect.getComputedTiming().endTime); try { x.finish() } catch (e) { log(e.name) } x.pause(); x.currentTime = 80; log(x.playState, op(b)); x.currentTime = 120; log(op(b), x.effect.getComputedTiming().currentIteration); x.cancel()`),
+		"0 Infinity;InvalidStateError;paused 0.9;0.1 1;")
+	says(t, run(`log(JSON.stringify(new KeyframeEffect(a, {opacity: [0, 1, 0], left: '3px', easing: 'ease'}, 5).getKeyframes()));
+		log(new KeyframeEffect(a, [{}, {}, {}, {offset: .9}, {}], {}).getKeyframes().map(k => k.computedOffset));
+		for (var bad of [[{offset: 2}], 'x', [{offset: .5}, {offset: .1}]]) try { a.animate(bad) } catch (e) { log(e.name) }
+		for (var bad of [{duration: -1}, {duration: 'x'}, {fill: 'x'}, {iterations: NaN}]) try { a.animate(null, bad) } catch (e) { log(e.name) }
+		log(document.timeline === a.animate(null).timeline, typeof document.timeline.currentTime)`),
+		`[{"offset":null,"computedOffset":0,"easing":"ease","composite":"auto","opacity":"0"},{"offset":null,"computedOffset":0.5,"easing":"ease","composite":"auto","opacity":"1"},{"offset":null,"computedOffset":1,"easing":"ease","composite":"auto","opacity":"0","left":"3px"}];0,0.3,0.6,0.9,1;TypeError;TypeError;TypeError;TypeError;TypeError;TypeError;TypeError;true number;`)
+	// More than there is room for, of elements that are gone
+	for _ in 0 ..< 10 {
+		says(t, wait(`for (var i = 0; i < 100; i++) { var e = document.createElement('i'); a.append(e); e.animate({opacity: 0}, {fill: 'forwards'}); e.remove() } log(document.getAnimations().length < 300)`, 20), "true;")
+	}
+	free_all(context.temp_allocator)
+}
 // Against a plain list, with little room so that gaps are closed often.
 @(test)
 dom_base_by_chance :: proc(t: ^testing.T) {

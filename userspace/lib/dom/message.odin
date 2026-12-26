@@ -16,13 +16,19 @@ P_OTHER, P_QUEUE, P_STARTED :: 0, 1, 2
 // Runs a native with these arguments when the script is over.
 @(private)
 later :: proc "contextless" (d: ^Dom, native: js.Native_Proc, args: ..Value) -> (id: u32, ok: bool) {
+	return later_by(d, 0, native, ..args)
+}
+
+// The same after so many milliseconds
+@(private)
+later_by :: proc "contextless" (d: ^Dom, wait: f64, native: js.Native_Proc, args: ..Value) -> (id: u32, ok: bool) {
 	f := native_make(d, native) or_return
 	list := js.array_of(&d.vm, ..args)
 	(list != nil) or_return
 	js.keep(&d.vm, js.object_value(list))
 	d.timer_serial += 1
 	id = d.timer_serial
-	return id, timer_add(d, {callback = f, args = js.object_value(list), due = now(d), every = -1, id = id, order = id, depth = d.timer_depth + 1})
+	return id, timer_add(d, {callback = f, args = js.object_value(list), due = now(d) + wait, every = -1, id = id, order = id, depth = d.timer_depth + 1})
 }
 
 @(private)

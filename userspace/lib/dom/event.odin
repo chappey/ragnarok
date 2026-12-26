@@ -78,6 +78,7 @@ FIELDS := [?]Field {
 	{.Storage_Event, "storageArea", .Any},
 	{.Animation_Event, "animationName", .Text}, {.Animation_Event, "elapsedTime", .Number}, {.Animation_Event, "pseudoElement", .Text},
 	{.Transition_Event, "propertyName", .Text}, {.Transition_Event, "elapsedTime", .Number}, {.Transition_Event, "pseudoElement", .Text},
+	{.Playback_Event, "currentTime", .Any}, {.Playback_Event, "timelineTime", .Any},
 	{.Toggle_Event, "oldState", .Text}, {.Toggle_Event, "newState", .Text},
 	{.Form_Data_Event, "formData", .Any}, {.Clipboard_Event, "clipboardData", .Any}, {.Drag_Event, "dataTransfer", .Any},
 }
@@ -393,7 +394,7 @@ target_in :: proc "contextless" (d: ^Dom, v: Value) -> ^js.Host {
 		return nil
 	}
 	#partial switch what_of(h) {
-	case .Node, .Target, .Signal, .Names, .Media, .Xhr, .Port, .Socket, .Worker, .File_Reader, .Base_Request, .Base_Link, .Base_Transaction:
+	case .Node, .Target, .Signal, .Names, .Media, .Xhr, .Port, .Socket, .Motion, .Worker, .File_Reader, .Base_Request, .Base_Link, .Base_Transaction:
 		js.keep(&d.vm, v)
 		return h
 	}
@@ -928,6 +929,7 @@ HANDLERS := [?]string {
 	"onpagehide", "onpageshow", "onpopstate", "onrejectionhandled", "onstorage", "onunhandledrejection", "onunload",
 	// Only of an XMLHttpRequest, then a WebSocket, and then of IndexedDB
 	"onloadend", "onloadstart", "onreadystatechange", "ontimeout", "onopen", "onblocked", "oncomplete", "onsuccess", "onupgradeneeded", "onversionchange",
+	"onfinish", "onremove", // of an Animation
 }
 
 @(private)
@@ -935,7 +937,7 @@ HANDLERS_OF_WINDOW :: 16
 @(private)
 ONMESSAGE :: 5 // its place among those
 @(private)
-HANDLERS_USUAL :: len(HANDLERS) - HANDLERS_OF_WINDOW - 10
+HANDLERS_USUAL :: len(HANDLERS) - HANDLERS_OF_WINDOW - 12
 
 @(private)
 handler_target :: proc "contextless" (vm: ^VM, this: Value) -> (d: ^Dom, h: ^js.Host, type: Value, ok: bool) {

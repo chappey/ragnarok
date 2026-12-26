@@ -27,10 +27,10 @@ WPT_TESTED := []string{"css/CSS2", "css/css-flexbox", "css/css-grid", "css/css-s
 @(rodata)
 WPT_SCRIPTED := []string{
 	"IndexedDB", "css/cssom", "custom-elements", "dom", "domparsing", "html/dom", "html/semantics/scripting-1/the-template-element", "html/webappapis/microtask-queuing",
-	"html/webappapis/timers", "shadow-dom", "streams",
+	"html/webappapis/timers", "shadow-dom", "streams", "web-animations/interfaces", "web-animations/timing-model",
 }
 WPT_NEEDED :: "IndexedDB css/CSS2 css/css-flexbox css/css-grid css/css-shadow css/cssom css/reference css/support common fonts html/syntax/parsing resources custom-elements dom domparsing " +
-	"html/dom/elements/global-attributes html/resources html/semantics/scripting-1/the-template-element html/webappapis/microtask-queuing html/webappapis/timers shadow-dom streams"
+	"html/dom/elements/global-attributes html/resources html/semantics/scripting-1/the-template-element html/webappapis/microtask-queuing html/webappapis/timers shadow-dom streams web-animations"
 
 Wpt_Status :: enum {
 	None, // no test

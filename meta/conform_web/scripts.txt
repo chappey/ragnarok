@@ -609,7 +609,7 @@ custom-elements/
 3/3 reaction-timing.html
 
 custom-elements/reactions/
-0/3 Animation.html
+1/3 Animation.html
 0/16 AriaMixin-element-attributes.html
 0/80 AriaMixin-string-attributes.html
 0/8 AriaMixin-string-attributes.tentative.html
@@ -2114,3 +2114,104 @@ streams/writable-streams/
 7/7 reentrant-strategy.any.js
 8/8 start.any.js
 13/13 write.any.js
+
+web-animations/interfaces/Animatable/
+0/4 animate-no-browsing-context.html
+97/153 animate.html
+0/2 getAnimations-iframe.html
+0/1 getAnimations-pseudoElement-option-on-view-transition.html
+16/34 getAnimations.html
+
+web-animations/interfaces/Animation/
+0/11 animation-range-invalid.html
+0/1 cancel-event-on-element-removal.html
+1/4 cancel.html
+7/36 commitStyles.html
+6/9 constructor.html
+2/2 effect.html
+17/22 finished.html
+2/2 id.html
+1/1 oncancel.html
+6/7 onfinish.html
+0/2 onremove.html
+0/6 overallProgress.html
+4/5 pause.html
+0/4 pending.html
+0/2 persist.html
+1/1 play.html
+3/4 ready.html
+0/4 scroll-timeline-overallProgress.tentative.html
+4/6 startTime.html
+21/24 style-change-events.html
+
+web-animations/interfaces/AnimationEffect/
+26/41 getComputedTiming.html
+53/68 updateTiming.html
+
+web-animations/interfaces/AnimationPlaybackEvent/
+2/2 constructor.html
+
+web-animations/interfaces/Document/
+0/1 timeline.html
+
+web-animations/interfaces/DocumentOrShadowRoot/
+5/11 getAnimations.html
+
+web-animations/interfaces/DocumentTimeline/
+0/4 constructor.html
+0/1 duration.tentative.html
+1/2 style-change-events.html
+
+web-animations/interfaces/KeyframeEffect/
+3/4 composite.html
+134/175 constructor.html
+0/2 copy-constructor-revert-layer.html
+5/7 copy-constructor.html
+0/1 getKeyframes.html
+0/1 iterationComposite.html
+10/21 keyframe-offset-string-number.tentative.html
+36/73 processing-a-keyframes-argument-001.html
+0/7 processing-a-keyframes-argument-002.html
+55/83 setKeyframes.html
+10/11 style-change-events.html
+3/28 target.html
+
+web-animations/interfaces/TimelineTrigger/
+0/9 constructor.html
+
+web-animations/timing-model/animation-effects/
+12/14 active-time.html
+49/51 current-iteration.html
+2/2 local-time.html
+4/11 phases-and-states.html
+12/12 progress-at-end-of-multiple-iterations.html
+47/49 simple-iteration-progress.html
+
+web-animations/timing-model/animations/
+5/8 canceling-an-animation.html
+1/1 finish-promise-after-reverse-delay.html
+20/21 finishing-an-animation.html
+0/0 invalidating-animation-before-start-time-synced.html
+3/6 pausing-an-animation.html
+10/16 play-states.html
+7/13 playing-an-animation.html
+12/18 reversing-an-animation.html
+7/12 seamlessly-updating-the-playback-rate-of-an-animation.html
+8/10 setting-the-current-time-of-an-animation.html
+8/8 setting-the-playback-rate-of-an-animation.html
+3/13 setting-the-start-time-of-an-animation.html
+2/7 setting-the-target-effect-of-an-animation.html
+0/16 setting-the-timeline-of-an-animation.html
+0/1 start-time-compat.html
+5/5 the-current-time-of-an-animation.html
+22/27 updating-the-finished-state.html
+
+web-animations/timing-model/time-transformations/
+1/33 transformed-progress.html
+
+web-animations/timing-model/timelines/
+1/3 document-timelines.html
+0/1 sibling-iframe-timeline.html
+0/0 timelines.html
+0/42 update-and-send-events-replacement.html
+3/9 update-and-send-events.html

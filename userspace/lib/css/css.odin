@@ -316,6 +316,8 @@ Sheets :: struct {
 	is_state:     Is_State, // nil: nothing is, but what the page says is checked
 	has_state:    proc "contextless" (user_ptr: rawptr, id: Id, name: string) -> bool, // one that a script gave its element
 	user_ptr:     rawptr,
+	animated:     proc "contextless" (user_ptr: rawptr, id: Id, index: int) -> string, // declarations from the animations that a script made for an element, each in its turn, and "" after the last
+	animated_user_ptr: rawptr,
 	root_size:    f32,
 	steps:        int, // of selectors, for this element
 	all_steps:    int,

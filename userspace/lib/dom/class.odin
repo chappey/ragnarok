@@ -21,11 +21,12 @@ Interface :: enum u8 {
 	Headers, Request, Response, Form_Data, Blob, File, Xhr_Target, Xhr, Xhr_Upload,
 	Event, Custom_Event, Ui_Event, Mouse_Event, Wheel_Event, Pointer_Event, Keyboard_Event, Focus_Event, Input_Event, Composition_Event, Error_Event,
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Progress_Event, Submit_Event,
-	Close_Event, Page_Event, Version_Event, Storage_Event, Animation_Event, Transition_Event, Toggle_Event, Form_Data_Event, Clipboard_Event, Drag_Event,
+	Close_Event, Page_Event, Version_Event, Storage_Event, Animation_Event, Transition_Event, Playback_Event, Toggle_Event, Form_Data_Event, Clipboard_Event, Drag_Event,
 	Element_Internals, Validity_State, Custom_State_Set,
 	Abstract_Range, Range, Static_Range, Selection, Node_Iterator, Cdata,
 	Audio_Maker, Option_Maker, File_Reader, Path, Context_2D, Canvas_Gradient, Canvas_Pattern, Image_Data, Text_Metrics, Worker, Worker_Scope,
 	Performance_Entry, Performance_Mark, Performance_Measure, Performance_Navigation, Performance_Observer, Performance_List,
+	Animation, Animation_Effect, Keyframe_Effect, Animation_Timeline, Document_Timeline,
 	Readable_Stream, Readable_Reader, Readable_Controller, Readable_Iterator, Count_Strategy, Byte_Strategy,
 	Writable_Stream, Writable_Writer, Writable_Controller, Transform_Stream, Transform_Controller, Text_Decoder_Stream, Text_Encoder_Stream,
 	Text_List, Base_Factory, Base_Request, Base_Open_Request, Base_Link, Base_Transaction, Base_Store, Base_Index, Base_Cursor, Base_Cursor_Value, Base_Range,
@@ -103,6 +104,8 @@ KINDS := [Interface]Kind {
 	.Performance_Navigation = {"PerformanceNavigationTiming", .Performance_Entry}, .Performance_Observer = {"PerformanceObserver", .None},
 	.Performance_List = {"PerformanceObserverEntryList", .None},
 	.Element_Internals = {"ElementInternals", .None}, .Validity_State = {"ValidityState", .None}, .Custom_State_Set = {"CustomStateSet", .None},
+	.Animation = {"Animation", .Event_Target}, .Animation_Effect = {"AnimationEffect", .None}, .Keyframe_Effect = {"KeyframeEffect", .Animation_Effect},
+	.Animation_Timeline = {"AnimationTimeline", .None}, .Document_Timeline = {"DocumentTimeline", .Animation_Timeline}, .Playback_Event = {"AnimationPlaybackEvent", .Event},
 	.Readable_Stream = {"ReadableStream", .None}, .Readable_Reader = {"ReadableStreamDefaultReader", .None}, .Readable_Controller = {"ReadableStreamDefaultController", .None},
 	.Readable_Iterator = {"ReadableStream AsyncIterator", .None}, .Count_Strategy = {"CountQueuingStrategy", .None}, .Byte_Strategy = {"ByteLengthQueuingStrategy", .None},
 	.Writable_Stream = {"WritableStream", .None}, .Writable_Writer = {"WritableStreamDefaultWriter", .None}, .Writable_Controller = {"WritableStreamDefaultController", .None},
@@ -274,6 +277,7 @@ rows_fill :: proc "contextless" (which: Interface, own: []js.Accessor_Row) {
 	case .Worker:       handlers_add("onmessage", "onmessageerror", "onerror")
 	case .Worker_Scope: handlers_add("onmessage", "onmessageerror", "onerror", "onrejectionhandled", "onunhandledrejection")
 	case .Web_Socket:   handlers_add("onopen", "onmessage", "onerror", "onclose")
+	case .Animation:    handlers_add("oncancel", "onfinish", "onremove")
 	case .Base_Request:      handlers_add("onsuccess", "onerror")
 	case .Base_Open_Request: handlers_add("onblocked", "onupgradeneeded")
 	case .Base_Link:         handlers_add("onabort", "onclose", "onerror", "onversionchange")
@@ -413,6 +417,10 @@ classes_fill :: proc "contextless" () {
 	of(.Message_Channel, {}, CHANNEL_ROWS[:])
 	of(.Message_Port, PORT_METHODS[:], {})
 	of(.Web_Socket, SOCKET_METHODS[:], SOCKET_ROWS[:])
+	of(.Animation, ANIMATION_METHODS[:], ANIMATION_ROWS[:])
+	of(.Animation_Effect, EFFECT_METHODS[:], {})
+	of(.Keyframe_Effect, KEYFRAME_METHODS[:], KEYFRAME_ROWS[:])
+	of(.Animation_Timeline, {}, TIMELINE_ROWS[:])
 	of(.Text_List, NAMES_METHODS[:], NAMES_ROWS[:])
 	of(.Base_Factory, FACTORY_METHODS[:], {})
 	of(.Base_Request, {}, REQUEST_BASE_ROWS[:])
@@ -464,6 +472,8 @@ classes_fill :: proc "contextless" () {
 	maker(.Message_Channel, channel_construct)
 	maker(.Web_Socket, socket_construct, 1)
 	maker(.Worker, worker_construct, 1)
+	maker(.Animation, animation_construct)
+	maker(.Keyframe_Effect, effect_construct, 2)
 	classes[.Web_Socket].constants = SOCKET_CONSTANTS[:]
 	maker(.Dom_Rect, rect_construct)
 	maker(.Range, range_construct)
@@ -650,7 +660,31 @@ SHADOW_ROWS := [?]js.Accessor_Row {
 SLOT_METHODS := [?]js.Method{{"assign", nothing, 0}, {"assignedElements", slot_elements, 0}, {"assignedNodes", slot_nodes, 0}}
 
 @(private)
+ANIMATION_METHODS := [?]js.Method {
+	{"cancel", animation_cancel, 0}, {"commitStyles", animation_commit, 0}, {"finish", animation_finish, 0}, {"pause", animation_pause, 0},
+	{"persist", animation_persist, 0}, {"play", animation_play_native, 0}, {"reverse", animation_reverse, 0}, {"updatePlaybackRate", animation_update_rate, 1},
+}
+@(private)
+ANIMATION_ROWS := [?]js.Accessor_Row {
+	{"id", animation_get, animation_set, i32(Animation_Get.Id)}, {"effect", animation_get, animation_set, i32(Animation_Get.Effect)},
+	{"timeline", animation_get, nil, i32(Animation_Get.Timeline)}, {"startTime", animation_get, animation_set, i32(Animation_Get.Start)},
+	{"currentTime", animation_get, animation_set, i32(Animation_Get.Time)}, {"playbackRate", animation_get, animation_set, i32(Animation_Get.Rate)},
+	{"playState", animation_get, nil, i32(Animation_Get.State)}, {"replaceState", animation_get, nil, i32(Animation_Get.Replace)},
+	{"pending", animation_get, nil, i32(Animation_Get.Pending)}, {"ready", animation_get, nil, i32(Animation_Get.Ready)},
+	{"finished", animation_get, nil, i32(Animation_Get.Finished)},
+}
+@(private)
+EFFECT_METHODS := [?]js.Method{{"getComputedTiming", effect_get_computed, 0}, {"getTiming", effect_get_timing, 0}, {"updateTiming", effect_update_timing, 0}}
+@(private)
+KEYFRAME_METHODS := [?]js.Method{{"getKeyframes", effect_get_frames, 0}, {"setKeyframes", effect_set_frames, 1}}
+@(private)
+KEYFRAME_ROWS := [?]js.Accessor_Row{{"target", effect_get, effect_set, F_TARGET}, {"pseudoElement", effect_get, effect_set, F_PSEUDO}, {"composite", effect_get, effect_set, F_COMPOSITE}}
+@(private)
+TIMELINE_ROWS := [?]js.Accessor_Row{{"currentTime", timeline_time, nil, 0}}
+
+@(private)
 DOCUMENT_METHODS := [?]js.Method {
+	{"getAnimations", node_get_animations, 0},
 	{"adoptNode", document_adopt, 1}, {"append", node_append, 0}, {"close", nothing, 0}, {"createAttribute", document_create_attribute, 1},
 	{"createComment", document_create_comment, 1}, {"createDocumentFragment", document_create_fragment, 0}, {"createElement", document_create_element, 1},
 	{"createElementNS", document_create_element_ns, 2}, {"createEvent", document_create_event, 1}, {"createTextNode", document_create_text, 1},
@@ -663,6 +697,7 @@ DOCUMENT_METHODS := [?]js.Method {
 @(private)
 DOCUMENT_ROWS := [?]js.Accessor_Row {
 	{"adoptedStyleSheets", document_get_adopted, document_set_adopted, 0}, {"styleSheets", document_get_sheets, nil, 0},
+	{"timeline", document_get_timeline, nil, 0},
 	{"URL", document_get, nil, i32(Document_Get.Url)}, {"activeElement", document_get, nil, i32(Document_Get.Active)},
 	{"anchors", node_get_list, nil, i32(List.Anchors)}, {"body", document_get, document_set, i32(Document_Get.Body)},
 	{"characterSet", document_get, nil, i32(Document_Get.Charset)}, {"charset", document_get, nil, i32(Document_Get.Charset)},
@@ -684,6 +719,7 @@ DOCUMENT_ROWS := [?]js.Accessor_Row {
 
 @(private)
 ELEMENT_METHODS := [?]js.Method {
+	{"animate", element_animate, 1}, {"getAnimations", node_get_animations, 0},
 	{"after", node_after, 0}, {"append", node_append, 0}, {"attachShadow", element_attach_shadow, 1}, {"getHTML", node_get_html, 0}, {"setHTMLUnsafe", node_set_html, 1}, {"before", node_before, 0}, {"closest", element_closest, 1},
 	{"getAttribute", element_get_attribute, 1}, {"getAttributeNS", element_get_attribute_ns, 2}, {"getAttributeNames", element_get_attribute_names, 0},
 	{"getAttributeNode", element_get_attribute_node, 1}, {"getElementsByClassName", node_get_by_class, 1}, {"getElementsByTagName", node_get_by_tag, 1},
