@@ -780,7 +780,7 @@ dom_resolves_as_scripts_do :: proc(t: ^testing.T) {
 		{`b.remove(); a.href = 'http://u:p@h.org:8/x'; console.log(a.host, a.hostname, a.port, a.origin, a.pathname, a.protocol)`, "h.org:8 h.org 8 http://h.org:8 /x http:;"},
 		{`a.href = 'http://a b/'; console.log(a.href, a.host, a.protocol)`, "http://a b/  :;"},
 		{`a.href = 'mailto:x@y.z'; console.log(a.origin, a.host, a.pathname)`, "null  x@y.z;"},
-		{`a.href = 'x'.repeat(5000); console.log(a.href.length)`, "5000;"},
+		{`a.href = 'x'.repeat(9000); console.log(a.href.length)`, "9000;"},
 		{`location = '//0x7f.1:443/'; location = '//0x7f.1:80/'`, "go https://127.0.0.1/;go https://127.0.0.1:80/;"},
 	})
 }

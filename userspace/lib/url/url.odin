@@ -9,7 +9,7 @@ package url
 
 import "lib:fmt"
 
-BYTES_MOST :: 2048 // our choice
+BYTES_MOST :: 8192 // our choice, and at least 8000: https://www.rfc-editor.org/rfc/rfc9110.html#section-4.1
 
 // A page on the web, ready to be asked for.
 Url :: struct {

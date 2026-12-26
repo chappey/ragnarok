@@ -412,7 +412,9 @@ call_move :: proc "contextless" (c: ^Connection, r: ^Resource, call: ^Script_Cal
 	c.tainted ||= !url.same_origin(c.from, to) && !url.same_origin(page, c.from)
 	r.strayed ||= !url.same_origin(c.from, to)
 	c.address, call.moved, call.cleared = next, true, false
-	address_set(&r.url, without_fragment(text))
+	if !address_put(r, &r.url, without_fragment(text)) {
+		return call_refuse(c, "There is no room for its address")
+	}
 	ask(c)
 	return true
 }

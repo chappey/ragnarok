@@ -1,0 +1,14 @@
+# Addresses of more than 6 KiB, for scripts of a page and for what they ask for
+key super+r
+wait window launcher
+type browse
+key enter
+wait window New tab
+key control+l
+type {home}/long.html
+key enter
+wait window Long addresses
+type J
+shows 2 long scripts came
+shows long answer came
+shows RangeError after many

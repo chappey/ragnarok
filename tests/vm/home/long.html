@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Long addresses</title>
+<ul id="list"></ul>
+<script>
+	// Some sites put the names of all the parts that they want in one address.
+	const say = text => { const li = document.createElement('li'); li.textContent = text; list.append(li) };
+	const long = 'long.js?' + 'part/'.repeat(1300);
+	addEventListener('error', e => say('error: ' + (e.message || 'a script did not come')), true);
+	let came = 0;
+	for (const type of ['', 'module']) {
+		const s = document.createElement('script');
+		s.type = type;
+		s.src = long + type;
+		s.onload = () => { if (++came == 2) say(`${came} long scripts came`) };
+		document.head.append(s);
+	}
+	fetch(long + 'x').then(r => say(r.url.length == new URL(long + 'x', location).href.length ? 'long answer came' : 'cut'));
+	// Near the end of the stack there has to be room for them, too.
+	const link = document.createElement('a');
+	link.href = long;
+	let deepest = 0, from = Infinity;
+	const deep = n => { deepest = n; if (n > from) new URL(link.href, location).pathname; deep(n + 1) };
+	try { deep(0) } catch { from = deepest - 50 }
+	try { deep(0) } catch (e) { say(`${e.name} after ${deepest > 100 ? 'many' : deepest}`) }
+</script>

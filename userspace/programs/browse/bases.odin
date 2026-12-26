@@ -17,7 +17,7 @@ BASE_MOST_BYTES  :: 32 << 20 // our choice, for a site
 BASE_OWNER :: WORKERS_MOST + 1 // for heap_open
 
 @(private = "file")
-g_base: struct {
+g_bases: struct {
 	using base: dom.Base,
 	heap:       Heap,
 	site:       [SITE_BYTES]u8,
@@ -31,7 +31,7 @@ g_base: struct {
 
 // For dom.Hooks, with room for that many more bytes if there is some. nil if there is no memory for it.
 base_of_page :: proc "contextless" (_: rawptr, room: int) -> ^dom.Base {
-	b := &g_base
+	b := &g_bases
 	if b.site_count == 0 {
 		site := site_of_page(&b.site)
 		if site == "" {
@@ -57,7 +57,7 @@ base_of_page :: proc "contextless" (_: rawptr, room: int) -> ^dom.Base {
 
 @(private = "file")
 base_grow :: proc "contextless" (bytes: int) -> bool {
-	b := &g_base
+	b := &g_bases
 	if bytes > len(b.bytes) && bytes <= BASE_MOST_BYTES && heap_more(&b.heap, bytes - len(b.bytes)) > 0 {
 		dom.base_move(&b.base, ([^]u8)(b.heap.at)[:b.heap.bytes])
 	}
@@ -67,7 +67,7 @@ base_grow :: proc "contextless" (bytes: int) -> bool {
 // Reads the file, if it is another one than before.
 @(private = "file")
 base_load :: proc "contextless" () {
-	b := &g_base
+	b := &g_bases
 	name: [40]u8
 	error := ipc.fs_call(g_sites_files, .Open, site_path(&name, b.site[:b.site_count], ".db"))
 	file := g_sites_files.channel.opened if error == .None else {}
@@ -113,7 +113,7 @@ base_load :: proc "contextless" () {
 
 @(private = "file")
 base_save :: proc "contextless" () -> ipc.Fs_Error {
-	b := &g_base
+	b := &g_bases
 	b.due_us = 0
 	if b.site_count == 0 || b.changes == b.saved || b.open > 0 || g_sites_files == nil || b.refused {
 		return .None
@@ -152,7 +152,7 @@ base_save :: proc "contextless" () -> ipc.Fs_Error {
 
 // As kept_step. What another window has written is only taken in between transactions.
 base_step :: proc "contextless" (now: u64) {
-	b := &g_base
+	b := &g_bases
 	if b.site_count == 0 || g_sites_files == nil || b.live > 0 {
 		return
 	}
@@ -171,12 +171,12 @@ base_step :: proc "contextless" (now: u64) {
 }
 
 base_due :: proc "contextless" () -> u64 {
-	return g_base.due_us if g_base.live == 0 else 0
+	return g_bases.due_us if g_bases.live == 0 else 0
 }
 
 // When the page has gone, with all that was not through.
 base_close :: proc "contextless" () {
-	b := &g_base
+	b := &g_bases
 	for i := 0; i < BUSY_TRIES && base_save() == .Busy; i += 1 {
 		ipc.wake_wait(ipc.now_us() + BUSY_US)
 	}

@@ -68,7 +68,7 @@ home_serve :: proc(listener: net.TCP_Socket) {
 
 @(private = "file")
 home_answer :: proc(socket: net.TCP_Socket) -> (is_kept: bool) {
-	asked: [8192]u8
+	asked: [16384]u8
 	count := 0
 	for !strings.contains(string(asked[:count]), "\r\n\r\n") {
 		read, err := net.recv_tcp(socket, asked[count:])

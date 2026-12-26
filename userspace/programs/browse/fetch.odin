@@ -439,7 +439,10 @@ head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, sta
 		c.tainted ||= !url.same_origin(c.from, to) && !url.same_origin(page, c.from)
 		r.strayed ||= !url.same_origin(c.from, to)
 		c.address = next
-		address_set(&r.url, without_fragment(text))
+		if !address_put(r, &r.url, without_fragment(text)) {
+			failed(c, "There is no room for its address")
+			return true
+		}
 		ask(c) // which ends the answer to the last one
 		return true
 	}

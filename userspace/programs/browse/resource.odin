@@ -11,7 +11,7 @@ What came from servers, as long as there is room: pages, sheets and pictures. Th
 as nobody knows at first how many there will be. What was not used for the longest goes first.
 */
 
-RESOURCES_MOST :: 768 // our choice, 4 KiB each. The page of a large site has over 300 scripts alone
+RESOURCES_MOST :: 768 // our choice, 1.3 KiB each. The page of a large site has over 300 scripts alone
 BLOCK_BYTES    :: 16 * 1024 // our choice
 PIECE_BLOCKS   :: 512 // our choice: as many come at a time, 8 MiB, as each piece takes one of the 64 mappings of a program
 PIECES_MOST    :: 8 // our choice, 64 MiB, for a page that uses all of it. What nothing uses goes from g_blocks_most on
@@ -21,6 +21,13 @@ FLAT_BYTES     :: 6 << 20 // our choice: what g_flat has at first
 
 Address :: struct {
 	bytes: [url.BYTES_MOST]u8,
+	count: int,
+}
+
+// The same for each of the many parts: few are long, and those are in a block.
+Part_Address :: struct {
+	short: [512]u8, // our choice
+	block: u16, // or 0
 	count: int,
 }
 
@@ -43,8 +50,8 @@ Mode :: enum u8 {
 }
 
 Resource :: struct {
-	url:         Address, // without a fragment; where it was in the end
-	asked:       Address, // the same when it was asked for
+	url:         Part_Address, // without a fragment; where it was in the end
+	asked:       Part_Address, // the same when it was asked for
 	state:       State,
 	type:        Type,
 	charset:     charset.Encoding,
@@ -117,8 +124,40 @@ address_set :: proc "contextless" (a: ^Address, parts: ..string) -> bool {
 	return fits
 }
 
-address_text :: proc "contextless" (a: ^Address) -> string {
+address_text :: proc {
+	address_text_whole,
+	address_text_part,
+}
+
+address_text_whole :: proc "contextless" (a: ^Address) -> string {
 	return string(a.bytes[:a.count])
+}
+
+address_text_part :: proc "contextless" (a: ^Part_Address) -> string {
+	return string(a.short[:a.count] if a.block == 0 else block_at(a.block)[:a.count])
+}
+
+// `a` is one of those of `r`. False if there is no room for it.
+address_put :: proc "contextless" (r: ^Resource, a: ^Part_Address, text: string) -> bool {
+	address_drop(a)
+	if len(text) > len(a.short) {
+		#assert(url.BYTES_MOST <= BLOCK_BYTES)
+		(len(text) <= url.BYTES_MOST) or_return
+		a.block = block_new(r) or_return
+		a.count = copy(block_at(a.block)[:], text)
+	} else {
+		a.count = copy(a.short[:], text)
+	}
+	return true
+}
+
+@(private = "file")
+address_drop :: proc "contextless" (a: ^Part_Address) {
+	if a.block != 0 {
+		g_block_next[a.block] = g_block_free
+		g_block_free = a.block
+	}
+	a.block, a.count = 0, 0
 }
 
 without_fragment :: proc "contextless" (address: string) -> string {
@@ -214,11 +253,13 @@ resource_new :: proc "contextless" (address: string, part: bool) -> (k: Key, ok:
 	r := &g_resources[best]
 	intrinsics.mem_zero(r, size_of(Resource))
 	plain := without_fragment(address)
-	address_set(&r.url, plain)
-	address_set(&r.asked, plain)
 	g_serial += 1
 	g_stamp += 1
 	r.serial, r.stamp, r.state, r.part, r.outside = g_serial, g_stamp, .Waiting, part, part && !is_near()
+	if !address_put(r, &r.url, plain) || !address_put(r, &r.asked, plain) {
+		resource_drop(best)
+		return
+	}
 	return {best, g_serial}, true
 }
 
@@ -230,6 +271,8 @@ can_go :: proc "contextless" (index: int) -> bool {
 resource_drop :: proc "contextless" (index: int) {
 	r := &g_resources[index]
 	blocks_drop(r)
+	address_drop(&r.url)
+	address_drop(&r.asked)
 	r.state, r.size = .Free, {}
 }
 
