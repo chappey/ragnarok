@@ -34,7 +34,7 @@ RUN_US       :: u64(12_000_000) // and after that for all that one event leads t
 LOOKS_US     :: u64(2_000_000) // to show what a script has changed: more of that a second time and it is too much
 HIDDEN_US    :: u64(1_000_000) // between two rounds of timers while nobody can see the window
 FUEL_PART    :: 100_000
-RUNS_MOST    :: 128 // scripts that wait
+RUNS_MOST    :: 640 // scripts that wait. The page of a large site has over 300 in its HTML
 POLICY_BYTES :: BLOCK_BYTES // a longer one allows nothing
 
 Scripts :: enum u8 {
@@ -611,7 +611,8 @@ run_add :: proc "contextless" (script: html.Ref, turn: Turn, by_parser: bool) {
 		}
 	}
 	if r == nil {
-		return // our limit: it never comes
+		wrong_add("The page has more scripts than browse can keep, so some never run")
+		return
 	}
 	g_run_serial += 1
 	r^ = {node = script, turn = turn, by_parser = by_parser, serial = g_run_serial}

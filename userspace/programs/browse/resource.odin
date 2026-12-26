@@ -11,7 +11,7 @@ What came from servers, as long as there is room: pages, sheets and pictures. Th
 as nobody knows at first how many there will be. What was not used for the longest goes first.
 */
 
-RESOURCES_MOST :: 384 // our choice
+RESOURCES_MOST :: 768 // our choice, 4 KiB each. The page of a large site has over 300 scripts alone
 BLOCK_BYTES    :: 16 * 1024 // our choice
 PIECE_BLOCKS   :: 512 // our choice: as many come at a time, 8 MiB, as each piece takes one of the 64 mappings of a program
 PIECES_MOST    :: 8 // our choice, 64 MiB, for a page that uses all of it. What nothing uses goes from g_blocks_most on
