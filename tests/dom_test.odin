@@ -1431,6 +1431,34 @@ dom_fetches :: proc(t: ^testing.T) {
 }
 
 @(test)
+dom_reads_bodies_as_streams :: proc(t: ^testing.T) {
+	all(t, {
+		{`var r = new Response('grün'); console.log(r.body === r.body, String(r.body), r.bodyUsed, r.body.locked); (async () => { var text = ''; for await (var x of r.body.pipeThrough(new TextDecoderStream)) text += x; console.log(text, r.bodyUsed); await r.text().catch(e => console.log(e.name)) })()`,
+			"true [object ReadableStream] false false;grün true;TypeError;"},
+		{`var c, s = new Response(new ReadableStream({start(x) { c = x; x.enqueue(new Uint8Array([123, 125])) }}), {headers: {'Content-Type': 'a/b'}}); console.log(s.headers.get('content-type')); var d = s.clone(); s.json().then(x => console.log(JSON.stringify(x), s.bodyUsed)); console.log(s.bodyUsed, s.body.locked, d.bodyUsed); c.close(); d.blob().then(x => console.log(x.size, x.type))`,
+			"a/b;true true false;{} true;2 a/b;"},
+		{`console.log(new Response().body, new Request('x').body, new Response('').body !== null, new Request('x').duplex); new Response().text().then(x => console.log(x === '')); var e = new Response('ab'); e.body; e.text().then(x => console.log(x)); var f = new Response('ab'); f.text(); console.log(f.body.locked, f.bodyUsed)`,
+			"null null true half;false true;true;ab;"},
+		{`new Response(new ReadableStream({start(c) { c.enqueue('text') }})).text().catch(e => console.log(e.name)); new Response(new ReadableStream({start(c) { c.error(7) }})).arrayBuffer().catch(e => console.log(e)); var g = new Response('x'), h = g.body.getReader(); g.text().catch(e => console.log(e.name, g.bodyUsed)); try { g.clone() } catch (e) { console.log(e.name) } try { new Response(g.body) } catch (e) { console.log(e.name) }`,
+			"TypeError;TypeError;TypeError;7;TypeError false;"},
+		{`try { new Request('x', {method: 'POST', body: new ReadableStream}) } catch (e) { console.log(e.name) } var q = new Request('x', {method: 'POST', duplex: 'half', body: new Blob(['abc']).stream()}); var p = new Request(q); console.log(q.bodyUsed, p.bodyUsed); p.bytes().then(x => console.log(x.join()))`,
+			"TypeError;true false;97,98,99;"},
+		{`var i = 0; new Response(new ReadableStream({pull(c) { i < 3000 ? c.enqueue(new Uint8Array([i++])) : c.close() }}, {highWaterMark: 5000})).arrayBuffer().then(b => console.log(b.byteLength, new Uint8Array(b)[2999]))`, "3000 183;"},
+	})
+
+	open(`<!DOCTYPE html>`)
+	read()
+	says(t, run(`fetch('/a', {method: 'POST', duplex: 'half', body: ReadableStream.from([new Uint8Array([65]), new Uint8Array([66])])}).then(async r => { console.log(r.status); for await (var x of r.body) console.log(x.length); console.log(r.bodyUsed) })`),
+		"ask POST https://example.com:8080/a Cors Same_Origin Follow \"\" \"AB\";")
+	body := "12345"
+	says(t, answer(0, {is_there = true, status = 200, body = transmute([]u8)body}), "200;5;true;")
+	says(t, run(`fetch('/b').then(r => console.log(r.status, r.body))`), "ask GET https://example.com:8080/b Cors Same_Origin Follow \"\" \"none\";")
+	says(t, answer(1, {is_there = true, status = 204}), "204 null;")
+	says(t, run(`var a = new AbortController; fetch('/c', {method: 'POST', signal: a.signal, duplex: 'half', body: new ReadableStream({pull(c) { a.abort('no'); c.close() }})}).catch(e => console.log(e))`), "no;")
+	free_all(context.temp_allocator)
+}
+
+@(test)
 dom_has_xml_http_requests :: proc(t: ^testing.T) {
 	open(`<!DOCTYPE html><body>`)
 	read()

@@ -907,7 +907,7 @@ FORM_DATA_METHODS := [?]js.Method {
 	{"getAll", form_get_all, 1}, {"has", form_has, 1}, {"keys", form_keys, 0}, {"set", form_set, 2}, {"values", form_values, 0},
 }
 @(private)
-BLOB_METHODS := [?]js.Method{{"arrayBuffer", blob_buffer, 0}, {"bytes", blob_view, 0}, {"slice", blob_slice, 0}, {"text", blob_text, 0}}
+BLOB_METHODS := [?]js.Method{{"arrayBuffer", blob_buffer, 0}, {"bytes", blob_view, 0}, {"slice", blob_slice, 0}, {"stream", blob_stream, 0}, {"text", blob_text, 0}}
 @(private)
 BLOB_ROWS := [?]js.Accessor_Row{{"size", blob_get, nil, i32(Blob_Get.Size)}, {"type", blob_get, nil, i32(Blob_Get.Type)}}
 @(private)
@@ -920,6 +920,7 @@ REQUEST_METHODS := [?]js.Method {
 }
 @(private)
 REQUEST_ROWS := [?]js.Accessor_Row {
+	{"body", request_get, nil, B_BODY}, {"duplex", request_get, nil, -1},
 	{"bodyUsed", request_get, nil, B_USED}, {"headers", request_get, nil, B_HEADERS}, {"url", request_get, nil, R_URL}, {"method", request_get, nil, R_METHOD},
 	{"mode", request_get, nil, R_MODE}, {"credentials", request_get, nil, R_CREDENTIALS}, {"redirect", request_get, nil, R_REDIRECT},
 	{"cache", request_get, nil, R_CACHE}, {"signal", request_get, nil, R_SIGNAL},
@@ -932,6 +933,7 @@ RESPONSE_METHODS := [?]js.Method {
 RESPONSE_STATICS := [?]js.Method{{"error", response_error, 0}, {"json", response_json, 1}}
 @(private)
 RESPONSE_ROWS := [?]js.Accessor_Row {
+	{"body", response_get, nil, B_BODY},
 	{"bodyUsed", response_get, nil, B_USED}, {"headers", response_get, nil, B_HEADERS}, {"ok", response_get, nil, -1}, {"redirected", response_get, nil, S_MOVED},
 	{"status", response_get, nil, S_STATUS}, {"statusText", response_get, nil, S_TEXT}, {"type", response_get, nil, S_TYPE}, {"url", response_get, nil, S_URL},
 }

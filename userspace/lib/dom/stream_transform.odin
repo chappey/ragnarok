@@ -20,7 +20,7 @@ TT_STREAM, TT_CODER :: 0, 1 // of the two for text: the TransformStream, and a T
 @(private)
 Transformer :: enum i32 {
 	None,
-	Script, // the object that a script gave, and three functions or UNDEFINED
+	Script, // the object that a script gave, and three functions or UNDEFINED. Without `transform` the chunks stay as they are.
 	Decode, // the record of a TextDecoderStream
 	Encode, // the same of a TextEncoderStream
 }

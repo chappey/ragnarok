@@ -9,7 +9,7 @@ Blob and File: bytes with a type, and a File also has a name. No script ever get
 changes, and a request or an answer can have the same one.
 https://w3c.github.io/FileAPI/
 
-Left out: `stream()`, `endings`, and files that the user picks in a page. An address of a Blob is only for `fetch` and
+Left out: `endings`, and files that the user picks in a page. An address of a Blob is only for `fetch` and
 XMLHttpRequest: pictures, scripts and downloads do not take one.
 */
 
@@ -228,6 +228,14 @@ blob_buffer :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 @(private)
 blob_view :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	return promised(vm, blob_read(vm, this, .Bytes))
+}
+
+// https://w3c.github.io/FileAPI/#stream-method-algo
+@(private)
+blob_stream :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d, h := this_record(vm, this, .Blob) or_return
+	stream := bytes_stream(d, slot(h, O_BYTES)^) or_return
+	return js.object_value(stream), true
 }
 
 // The body of an answer as a Blob, with the type that its header says

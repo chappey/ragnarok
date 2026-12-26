@@ -60,6 +60,7 @@ Read :: enum i32 {
 	Iterator, // a promise and the iterator
 	Tee, // the record of it
 	Pipe, // the same
+	All, // the list of body_collect
 }
 
 @(private)
@@ -96,6 +97,7 @@ After :: enum i32 {
 	Transform_Aborted, // the TransformStream and the reason
 	Transform_Cancelled, // the same
 	Transform_Flushed, // the TransformStream
+	Body_More, // the list of body_collect
 }
 
 // -- Promises --
@@ -278,6 +280,9 @@ after_run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 		h, _ = js.as_host(list[0])
 		return js.UNDEFINED, transform_end(d, h, what, v, fine, list[1])
 	case .Transform_Flushed: return js.UNDEFINED, transform_end(d, h, what, v, fine)
+	case .Body_More:
+		h, _ = js.as_host(list[L_READER])
+		return js.UNDEFINED, reader_read(d, h, .All, target)
 	}
 	return js.UNDEFINED, true
 }
@@ -843,6 +848,14 @@ read_tell :: proc "contextless" (d: ^Dom, read: Read, data: Value, event: Read_E
 			return pipe_take(d, h, v)
 		}
 		pipe_flag_set(h, .Reading, false) // and the rest once `closed` of the reader says so
+	case .All:
+		switch event {
+		case .Chunk: return body_chunk(d, data, v)
+		case .Close: return body_whole(d, data)
+		case .Error:
+			list := (^js.Array)(js.as_object(data))
+			return js.promise_reject(vm, promise_in(list.items[L_PROMISE]), v)
+		}
 	}
 	return true
 }

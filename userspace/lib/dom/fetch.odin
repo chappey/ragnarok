@@ -13,7 +13,8 @@ How scripts ask servers: `fetch` with Headers, Request, Response and FormData. X
 does the asking (`Hooks.ask`) and gives the whole answer at once, with `answered`.
 https://fetch.spec.whatwg.org/ https://xhr.spec.whatwg.org/#interface-formdata
 
-Left out: `response.body` as a stream, the files that the user has picked in a form, and requests that hold up the script.
+Left out: a `body` that comes in pieces, as it has one chunk, and a request with one is only sent once all of it is there; the
+files that the user has picked in a form; and requests that hold up the script.
 */
 
 ASKS_MOST :: 128 // our choice: on their way at the same time
@@ -61,7 +62,7 @@ H_LIST, H_GUARD :: 0, 1 // of Headers: names in small letters and values, one af
 @(private)
 Guard :: enum i32 {None, Request, Immutable}
 @(private)
-B_BODY, B_USED, B_HEADERS :: 0, 1, 2 // of both Request and Response: a string, a buffer or NULL
+B_BODY, B_USED, B_HEADERS :: 0, 1, 2 // of both Request and Response. A body is a string, a buffer, NULL, or a ReadableStream once a script has seen one.
 @(private)
 R_URL, R_METHOD, R_MODE, R_CREDENTIALS, R_REDIRECT, R_CACHE, R_SIGNAL :: 3, 4, 5, 6, 7, 8, 9
 @(private)
@@ -666,6 +667,72 @@ body_take :: proc "contextless" (d: ^Dom, v: Value) -> (body, type: Value, ok: b
 	return js.string_value(s), js.keep(vm, type), true
 }
 
+// The same, or a stream for a Request or a Response
+@(private)
+body_or_stream_take :: proc "contextless" (d: ^Dom, v: Value) -> (body, type: Value, ok: bool) {
+	stream, is_stream := host_in(v, .Readable)
+	if !is_stream {
+		return body_take(d, v)
+	}
+	return v, js.UNDEFINED, !stream_is_unusable(stream) || js.throw_type(&d.vm, "The stream is locked, or somebody has read from it")
+}
+
+@(private)
+stream_is_unusable :: proc "contextless" (stream: ^js.Host) -> bool {
+	return slot(stream, RS_DISTURBED)^ == js.TRUE || slot(stream, RS_READER)^ != js.UNDEFINED
+}
+
+// https://fetch.spec.whatwg.org/#body-unusable
+@(private)
+body_is_unusable :: proc "contextless" (h: ^js.Host) -> bool {
+	if stream, is_stream := host_in(slot(h, B_BODY)^, .Readable); is_stream {
+		return stream_is_unusable(stream)
+	}
+	return slot(h, B_USED)^ == js.TRUE
+}
+
+// https://fetch.spec.whatwg.org/#dom-body-bodyused
+@(private)
+body_is_used :: proc "contextless" (h: ^js.Host) -> Value {
+	if stream, is_stream := host_in(slot(h, B_BODY)^, .Readable); is_stream {
+		return slot(stream, RS_DISTURBED)^
+	}
+	return slot(h, B_USED)^
+}
+
+// The body as a stream, which it stays from then on, so all that reads it later goes the same way as the script.
+// https://fetch.spec.whatwg.org/#dom-body-body
+@(private)
+body_stream :: proc "contextless" (d: ^Dom, h: ^js.Host) -> (stream: Value, ok: bool) {
+	body := slot(h, B_BODY)^
+	if _, is_stream := host_in(body, .Readable); is_stream || body == js.NULL {
+		return body, true
+	}
+	is_used := slot(h, B_USED)^ == js.TRUE
+	made := bytes_stream(d, js.NULL if is_used else body) or_return
+	slot(made, RS_DISTURBED)^ = js.bool_value(is_used)
+	slot(h, B_BODY)^ = js.object_value(made)
+	return js.object_value(made), true
+}
+
+// A stream with a copy of these bytes in one chunk, or none if there are none
+@(private)
+bytes_stream :: proc "contextless" (d: ^Dom, body: Value) -> (stream: ^js.Host, ok: bool) {
+	vm := &d.vm
+	none := js.UNDEFINED
+	stream = readable_new(d, 0, none, .None, none, none, none) or_return
+	bytes: []u8
+	if body != js.NULL {
+		bytes = body_bytes(vm, body) or_return
+	}
+	c := host_at(stream, RS_CONTROLLER)
+	if len(bytes) > 0 {
+		chunk := bytes_view(vm, bytes) or_return
+		source_enqueue(d, c, chunk) or_return
+	}
+	return stream, source_close(d, c)
+}
+
 @(private)
 body_bytes :: proc "contextless" (vm: ^VM, body: Value) -> (bytes: []u8, ok: bool) {
 	if js.is_string(body) {
@@ -688,7 +755,14 @@ bytes_text :: proc "contextless" (vm: ^VM, bytes: []u8) -> (text: Value, ok: boo
 }
 
 @(private)
-Body_As :: enum u8 {Text, Json, Buffer, Bytes}
+Body_As :: enum i32 {
+	Text,
+	Json,
+	Buffer,
+	Bytes,
+	Blob,
+	Call, // not for a script: a request goes to the server
+}
 
 // A Request or a Response
 @(private)
@@ -699,14 +773,99 @@ this_body :: proc "contextless" (vm: ^VM, this: Value) -> (h: ^js.Host, ok: bool
 }
 
 @(private)
-body_read :: proc "contextless" (vm: ^VM, this: Value, how: Body_As) -> (value: Value, ok: bool) {
-	h := this_body(vm, this) or_return
-	if slot(h, B_USED)^ == js.TRUE {
-		return js.UNDEFINED, js.throw_type(vm, "body stream already read")
+body_read :: proc "contextless" (vm: ^VM, this: Value, how: Body_As) -> (promise: Value, ok: bool) {
+	begin :: proc "contextless" (vm: ^VM, this: Value, how: Body_As) -> (promise: Value, ok: bool) {
+		h := this_body(vm, this) or_return
+		if body_is_unusable(h) {
+			return js.UNDEFINED, js.throw_type(vm, "body stream already read")
+		}
+		body := slot(h, B_BODY)^
+		if _, is_stream := host_in(body, .Readable); is_stream {
+			promise = pending(vm) or_return
+			return promise, body_collect(of(vm), h, how, promise)
+		}
+		slot(h, B_USED)^ = js.bool_value(body != js.NULL)
+		value := body_as(of(vm), h, body, how) or_return
+		return resolved(vm, value)
 	}
-	body := slot(h, B_BODY)^
-	slot(h, B_USED)^ = js.bool_value(body != js.NULL)
-	return bytes_as(vm, body, how)
+	return returned(vm, begin(vm, this, how))
+}
+
+@(private)
+body_as :: proc "contextless" (d: ^Dom, h: ^js.Host, body: Value, how: Body_As) -> (value: Value, ok: bool) {
+	if how == .Blob {
+		headers, _ := js.as_host(slot(h, B_HEADERS)^)
+		return blob_of(d, body, list_in(headers))
+	}
+	return bytes_as(&d.vm, body, how)
+}
+
+// What is known while all of a stream is read: the promise to keep, for what, the chunks so far, whose body it is, and the
+// reader
+@(private)
+L_PROMISE, L_HOW, L_CHUNKS, L_BODY, L_READER :: 0, 1, 2, 3, 4
+
+// Reads a body that is a stream to its end. https://streams.spec.whatwg.org/#readablestreamdefaultreader-read-all-bytes
+@(private)
+body_collect :: proc "contextless" (d: ^Dom, h: ^js.Host, how: Body_As, promise: Value) -> bool {
+	vm := &d.vm
+	reader := reader_new(d, host_at(h, B_BODY)) or_return
+	chunks := js.array_new(vm)
+	(chunks != nil) or_return
+	js.keep(vm, js.object_value(chunks))
+	list := js.array_of(vm, promise, js.int_value(i32(how)), js.object_value(chunks), js.object_value(h), js.object_value(reader))
+	(list != nil) or_return
+	return reader_read(d, reader, .All, js.object_value(list))
+}
+
+// The next chunk is asked for in a microtask, as a stream with many of them would fill the stack.
+@(private)
+body_chunk :: proc "contextless" (d: ^Dom, data, chunk: Value) -> bool {
+	vm := &d.vm
+	list := (^js.Array)(js.as_object(data))
+	if !js.is_object(chunk) || js.as_object(chunk).kind != .View || (^js.View)(js.as_object(chunk)).item != .Uint8 {
+		error := type_error(vm, "A chunk of the body is not a Uint8Array") or_return
+		return js.promise_reject(vm, promise_in(list.items[L_PROMISE]), error)
+	}
+	bytes, _ := js.vm_bytes(chunk)
+	copied := bytes_view(vm, bytes) or_return
+	js.array_push(vm, (^js.Array)(js.as_object(list.items[L_CHUNKS])), copied) or_return
+	f := after_make(d, .Body_More, data) or_return
+	return js.vm_queue_microtask(vm, f, js.UNDEFINED, js.TRUE)
+}
+
+@(private)
+body_whole :: proc "contextless" (d: ^Dom, data: Value) -> bool {
+	vm := &d.vm
+	list := (^js.Array)(js.as_object(data))
+	chunks := (^js.Array)(js.as_object(list.items[L_CHUNKS]))
+	size := 0
+	for chunk in chunks.items[:chunks.count] {
+		bytes, _ := js.vm_bytes(chunk)
+		size += len(bytes)
+	}
+	js.burn(vm, size >> 6 + int(chunks.count)) or_return
+	b := js.vm_new_buffer(vm, size) or_return
+	js.keep(vm, js.object_value(b))
+	at := 0
+	for chunk in chunks.items[:chunks.count] {
+		bytes, _ := js.vm_bytes(chunk)
+		at += copy(b.bytes[at:b.length], bytes)
+	}
+	h, _ := js.as_host(list.items[L_BODY])
+	p, how := promise_in(list.items[L_PROMISE]), Body_As(js.as_int(list.items[L_HOW]))
+	value: Value
+	fine: bool
+	if how == .Call {
+		fine = fetch_send(d, h, js.object_value(b), list.items[L_PROMISE])
+	} else {
+		value, fine = body_as(d, h, js.object_value(b), how)
+	}
+	if !fine {
+		error := js.exception_take(vm) or_return
+		return js.promise_reject(vm, p, error)
+	}
+	return how == .Call || js.promise_resolve(vm, p, value)
 }
 
 // A body in the form that a script wants. What it gets is its own.
@@ -729,43 +888,34 @@ bytes_as :: proc "contextless" (vm: ^VM, body: Value, how: Body_As) -> (value: V
 		}
 		view := js.vm_new_view(vm, .Uint8, b, 0, int(b.length)) or_return
 		return js.object_value(view), true
+	case .Blob, .Call: // body_as and body_whole
 	}
 	return
 }
 
 @(private)
 body_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return promised(vm, body_read(vm, this, .Text))
+	return body_read(vm, this, .Text)
 }
 
 @(private)
 body_json :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return promised(vm, body_read(vm, this, .Json))
+	return body_read(vm, this, .Json)
 }
 
 @(private)
 body_buffer :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return promised(vm, body_read(vm, this, .Buffer))
+	return body_read(vm, this, .Buffer)
 }
 
 @(private)
 body_view :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return promised(vm, body_read(vm, this, .Bytes))
+	return body_read(vm, this, .Bytes)
 }
 
 @(private)
 body_blob :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	read :: proc "contextless" (vm: ^VM, this: Value) -> (value: Value, ok: bool) {
-		h := this_body(vm, this) or_return
-		if slot(h, B_USED)^ == js.TRUE {
-			return js.UNDEFINED, js.throw_type(vm, "body stream already read")
-		}
-		headers, _ := js.as_host(slot(h, B_HEADERS)^)
-		value = blob_of(of(vm), slot(h, B_BODY)^, list_in(headers)) or_return
-		slot(h, B_USED)^ = js.bool_value(slot(h, B_BODY)^ != js.NULL)
-		return value, true
-	}
-	return promised(vm, read(vm, this))
+	return body_read(vm, this, .Blob)
 }
 
 // -- Request -- https://fetch.spec.whatwg.org/#request-class
@@ -884,14 +1034,27 @@ request_make :: proc "contextless" (d: ^Dom, args: []Value, proto: ^js.Object = 
 	}
 	if !js.is_nullish(given) {
 		type: Value
-		values[B_BODY], type = body_take(d, given) or_return
+		values[B_BODY], type = body_or_stream_take(d, given) or_return
 		type_set(vm, headers, type) or_return
+		if values[B_BODY] == given && js.is_object(given) { // a stream
+			if duplex := option_get(vm, init, "duplex") or_return; duplex == js.UNDEFINED {
+				return nil, js.throw_type(vm, "A request with a stream needs 'duplex'")
+			}
+			option_word(vm, init, "duplex", {"half"}, js.UNDEFINED) or_return
+		}
 	} else if is_request {
-		if slot(from, B_USED)^ == js.TRUE {
+		if body_is_unusable(from) {
 			return nil, js.throw_type(vm, "Cannot construct a Request with a Request object that has already been used")
 		}
 		values[B_BODY] = slot(from, B_BODY)^
 		slot(from, B_USED)^ = js.bool_value(values[B_BODY] != js.NULL)
+		if stream, is_stream := host_in(values[B_BODY], .Readable); is_stream { // The old one keeps its own, which is used up.
+			none := js.UNDEFINED
+			t := transform_new(d, {1, none}, {0, none}, none, .Script, none, none, none, none) or_return
+			p := pipe_begin(d, stream, host_at(t, TS_WRITABLE), {}, none) or_return
+			promise_in(p).is_handled = true
+			values[B_BODY] = slot(t, TS_READABLE)^
+		}
 	}
 	if values[R_MODE] == js.int_value(i32(Call_Mode.No_Cors)) {
 		if !cors.is_plain_method(method) {
@@ -950,6 +1113,9 @@ request_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	what := int(js.as_int(vm.callee.data[0]))
 	d, h := this_record(vm, this, .Request) or_return
 	switch what {
+	case -1:            return text_value(vm, "half") // `duplex`
+	case B_BODY:        return body_stream(d, h)
+	case B_USED:        return body_is_used(h), true
 	case R_MODE:        return text_value(vm, MODE_NAMES[int_of(h, what)])
 	case R_CREDENTIALS: return text_value(vm, CREDENTIALS_NAMES[int_of(h, what)])
 	case R_REDIRECT:    return text_value(vm, REDIRECT_NAMES[int_of(h, what)])
@@ -973,7 +1139,7 @@ request_clone :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 @(private)
 body_clone :: proc "contextless" (d: ^Dom, h: ^js.Host, which: Interface, what: What) -> (result: Value, ok: bool) {
 	vm := &d.vm
-	if slot(h, B_USED)^ == js.TRUE {
+	if body_is_unusable(h) {
 		return js.UNDEFINED, js.throw_type(vm, "The body is already used")
 	}
 	old, _ := js.as_host(slot(h, B_HEADERS)^)
@@ -982,6 +1148,10 @@ body_clone :: proc "contextless" (d: ^Dom, h: ^js.Host, which: Interface, what: 
 	from := (^js.Array)(h.user_data)
 	made := record_new(d, which, what, &RECORD_CLASS, ..from.items[:from.count]) or_return
 	slot(made, B_HEADERS)^ = js.object_value(headers)
+	if stream, is_stream := host_in(slot(h, B_BODY)^, .Readable); is_stream { // https://fetch.spec.whatwg.org/#concept-body-clone
+		branches := readable_tee(d, stream, true) or_return
+		slot(h, B_BODY)^, slot(made, B_BODY)^ = js.object_value(branches[0]), js.object_value(branches[1])
+	}
 	return js.object_value(made), true
 }
 
@@ -1020,7 +1190,7 @@ response_make :: proc "contextless" (d: ^Dom, body, init: Value, type: string, p
 			return js.UNDEFINED, js.throw_type(vm, "A response with that status cannot have a body")
 		}
 		usual: Value
-		bytes, usual = body_take(d, body) or_return
+		bytes, usual = body_or_stream_take(d, body) or_return
 		if type != "" {
 			usual = text_value(vm, type) or_return
 			js.keep(vm, usual)
@@ -1056,10 +1226,13 @@ response_error :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 @(private)
 response_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	what := int(js.as_int(vm.callee.data[0]))
-	_, h := this_record(vm, this, .Response) or_return
-	if what < 0 { // `ok`
+	d, h := this_record(vm, this, .Response) or_return
+	switch what {
+	case -1: // `ok`
 		status := int_of(h, S_STATUS)
 		return js.bool_value(status >= 200 && status < 300), true
+	case B_BODY: return body_stream(d, h)
+	case B_USED: return body_is_used(h), true
 	}
 	return slot(h, what)^, true
 }
@@ -1151,8 +1324,23 @@ window_fetch :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 fetch_begin :: proc "contextless" (d: ^Dom, args: []Value, owner: Value) -> bool {
 	vm := &d.vm
 	h := request_make(d, args) or_return
-	signal, _ := js.as_host(slot(h, R_SIGNAL)^)
-	if signal != nil && signal_is_done(signal) {
+	if signal := host_at(h, R_SIGNAL); signal != nil && signal_is_done(signal) {
+		return js.throw(vm, slot(signal, 1)^)
+	}
+	if _, is_stream := host_in(slot(h, B_BODY)^, .Readable); is_stream {
+		if body_is_unusable(h) {
+			return js.throw_type(vm, "body stream already read")
+		}
+		return body_collect(d, h, .Call, owner)
+	}
+	return fetch_send(d, h, slot(h, B_BODY)^, owner)
+}
+
+@(private)
+fetch_send :: proc "contextless" (d: ^Dom, h: ^js.Host, body, owner: Value) -> bool {
+	vm := &d.vm
+	signal := host_at(h, R_SIGNAL)
+	if signal != nil && signal_is_done(signal) { // while the body was read
 		return js.throw(vm, slot(signal, 1)^)
 	}
 	c := Call {
@@ -1163,7 +1351,7 @@ fetch_begin :: proc "contextless" (d: ^Dom, args: []Value, owner: Value) -> bool
 		redirect    = Call_Redirect(int_of(h, R_REDIRECT)),
 	}
 	headers, _ := js.as_host(slot(h, B_HEADERS)^)
-	_, ok := ask_send(d, c, list_in(headers), slot(h, B_BODY)^, owner, signal)
+	_, ok := ask_send(d, c, list_in(headers), body, owner, signal)
 	return ok
 }
 
@@ -1183,6 +1371,9 @@ navigator_beacon :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	js.keep(vm, js.object_value(fields))
 	body := js.NULL
 	if v := js.arg(args, 1); !js.is_nullish(v) {
+		if _, is_stream := host_in(v, .Readable); is_stream {
+			return js.UNDEFINED, js.throw_type(vm, "A beacon cannot have a stream as its body")
+		}
 		type: Value
 		body, type = body_take(d, v) or_return
 		if type != js.UNDEFINED {
@@ -1273,6 +1464,8 @@ answer_take :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 	body := js.NULL
 	if !is_dark {
 		fields_read(vm, list_in(headers), a.fields) or_return
+	}
+	if !is_dark && a.status != 204 && a.status != 205 && a.status != 304 { // https://fetch.spec.whatwg.org/#null-body-status
 		b := js.vm_new_buffer(vm, len(a.body)) or_return
 		copy(b.bytes[:b.length], a.body)
 		body = js.keep(vm, js.object_value(b))
