@@ -1,0 +1,35 @@
+# A database is there again after a reload and in the next window, and nothing of a transaction that did not end is.
+key super+r
+wait window launcher
+type browse
+key enter
+wait window New tab
+key control+l
+type {home}/database.html
+key enter
+wait window Database
+shows No script ran
+type J
+shows A new database
+shows Before: 0 visits, undefined bytes
+shows Written
+key f5
+shows Before: 1 visits, 400000 bytes
+shows Written
+key control+l
+type {home}/database.html?stays
+key enter
+shows Before: 2 visits, 400000 bytes
+shows Written
+key control+w
+wait gone browse
+key super+r
+wait window launcher
+type browse
+key enter
+wait window New tab
+key control+l
+type {home}/database.html
+key enter
+shows Before: 3 visits, 400000 bytes
+shows Written

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<title>Database</title>
+<ul id=out><li>No script ran</ul>
+<script>
+let out = document.getElementById('out')
+let say = text => out.insertAdjacentHTML('beforeend', '<li>' + text)
+let done = request => new Promise((yes, no) => { request.onsuccess = () => yes(request.result); request.onerror = () => no(request.error) })
+async function main() {
+	let open = indexedDB.open('visits', 1)
+	open.onupgradeneeded = () => {
+		say('A new database')
+		open.result.createObjectStore('all', {keyPath: 'id', autoIncrement: true}).createIndex('kind', 'kind')
+	}
+	let db = await done(open)
+	let all = db.transaction('all', 'readwrite').objectStore('all')
+	say('Before: ' + await done(all.index('kind').count('visit')) + ' visits, ' + (await done(all.get(1)))?.bytes?.length + ' bytes')
+	await done(all.add({kind: 'visit', bytes: new Uint8Array(400000), when: new Date()}))
+	all.transaction.oncomplete = () => {
+		say('Written')
+		if (location.search != '?stays') return
+		// It goes on until the page goes, so nothing of it may be kept.
+		let more = db.transaction('all', 'readwrite').objectStore('all')
+		more.clear()
+		let on = () => { more.count().onsuccess = on }
+		on()
+	}
+}
+main().catch(error => say('Wrong: ' + error))
+</script>

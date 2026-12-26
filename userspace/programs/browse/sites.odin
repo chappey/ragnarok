@@ -11,7 +11,7 @@ import "lib:url"
 What sites keep here by their scripts. localStorage is a file for each site in 1:/sites/, whose name is a digest of the
 site, as an address is none. The file begins with the site itself, so that a person can tell, and nobody gets that of
 another one. sessionStorage is only in memory, for each tab and site: a login goes to another site and back, and has to
-find there what it left. Services 65.32
+find there what it left. IndexedDB has bases.odin. Services 65.32
 */
 
 SITES_FOLDER  :: "sites"
@@ -40,11 +40,9 @@ g_kept: struct { // of the page that is shown
 	seen:        u64, // for ipc.fs_changed
 	refused:     bool, // the file is there but cannot be read, so it stays as it is
 }
-@(private = "file")
-g_kept_file: ipc.Save
+g_kept_file: ipc.Save // of bases.odin too
 
-@(private = "file")
-site_shown :: proc "contextless" (into: ^[SITE_BYTES]u8) -> string {
+site_of_page :: proc "contextless" (into: ^[SITE_BYTES]u8) -> string {
 	return site_of(into, address_text(&g_scripts.address))
 }
 
@@ -56,7 +54,7 @@ store_of_page :: proc "contextless" (_: rawptr, lasts: bool) -> ^dom.Store {
 @(private = "file")
 session_open :: proc "contextless" () -> ^dom.Store {
 	buffer: [SITE_BYTES]u8
-	site := site_shown(&buffer)
+	site := site_of_page(&buffer)
 	if site == "" {
 		return nil
 	}
@@ -92,14 +90,14 @@ sessions_forget :: proc "contextless" (tab: u32) {
 	}
 }
 
-@(private = "file")
-kept_path :: proc "contextless" (buffer: ^[32]u8) -> string {
-	digest := hash.digest_of(.Sha256, g_kept.site[:g_kept.site_count])
+// The name of a file that belongs to a site
+site_path :: proc "contextless" (buffer: ^[40]u8, site: []u8, end := "") -> string {
+	digest := hash.digest_of(.Sha256, site)
 	hex := "0123456789abcdef"
-	for &c, i in buffer {
+	for &c, i in buffer[:32] {
 		c = hex[digest[i / 2] >> (4 if i % 2 == 0 else 0) & 15]
 	}
-	return string(buffer[:])
+	return string(buffer[:32 + copy(buffer[32:], end)])
 }
 
 @(private = "file")
@@ -109,7 +107,7 @@ kept_open :: proc "contextless" () -> ^dom.Store {
 		return &k.store
 	}
 	buffer: [SITE_BYTES]u8
-	site := site_shown(&buffer)
+	site := site_of_page(&buffer)
 	if site == "" {
 		return nil
 	}
@@ -136,8 +134,8 @@ kept_load :: proc "contextless" () {
 	if g_sites_files == nil {
 		return
 	}
-	name: [32]u8
-	error := ipc.fs_call(g_sites_files, .Open, kept_path(&name))
+	name: [40]u8
+	error := ipc.fs_call(g_sites_files, .Open, site_path(&name, k.site[:k.site_count]))
 	head := k.site_count + 1
 	line: [SITE_BYTES + 1]u8
 	count := 0
@@ -170,8 +168,8 @@ kept_save :: proc "contextless" () -> ipc.Fs_Error {
 	if k.site_count == 0 || k.changes == k.saved || g_sites_files == nil || k.refused {
 		return .None
 	}
-	name: [32]u8
-	path := kept_path(&name)
+	name: [40]u8
+	path := site_path(&name, k.site[:k.site_count])
 	error: ipc.Fs_Error
 	if k.used == 0 {
 		error = ipc.fs_call(g_sites_files, .Remove, path)

@@ -100,6 +100,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		lines_step()
 		cookies_step(now)
 		kept_step(now)
+		base_step(now)
 		history_step(now)
 		downloads_step(now)
 		glide_step(now)
@@ -123,7 +124,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			continue
 		}
 		until := now + 1_000_000 if loading_count() > 0 else max(u64)
-		for due in ([9]u64{scripts_due(now), kept_due(), moving_due(), page_wait_us(), cookies_due(), history_due(), downloads_due(), glide_due(), g_note_until if g_note_count > 0 else 0}) {
+		for due in ([10]u64{scripts_due(now), kept_due(), base_due(), moving_due(), page_wait_us(), cookies_due(), history_due(), downloads_due(), glide_due(), g_note_until if g_note_count > 0 else 0}) {
 			until = min(until, due) if due != 0 else until
 		}
 		app.wait(until if until != max(u64) else 0)
@@ -137,7 +138,7 @@ has_flag :: proc "contextless" (at: ^int, flag: string) -> bool {
 }
 
 leave :: proc "contextless" () -> ! {
-	kept_close()
+	scripts_close()
 	cookies_save()
 	history_save()
 	if g_saving.is_on {

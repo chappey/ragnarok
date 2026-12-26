@@ -187,6 +187,7 @@ scripts_start :: proc "contextless" () {
 			return policy_allows({kind = kind, text = text}, node)
 		},
 		store = store_of_page,
+		base = base_of_page,
 		cookies = cookies_of_page,
 		cookie_set = cookie_of_page,
 		ask = call_begin,
@@ -267,6 +268,7 @@ scripts_close :: proc "contextless" () {
 	calls_drop()
 	lines_drop()
 	kept_close()
+	base_close()
 	heap_close(&s.heap)
 	intrinsics.mem_zero(s, size_of(g_scripts))
 	g_runs, g_module_parts = {}, {}
