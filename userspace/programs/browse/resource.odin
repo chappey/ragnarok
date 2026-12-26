@@ -52,6 +52,7 @@ Resource :: struct {
 	post:        bool, // the answer to a form
 	stale:       bool, // the user wants a new one
 	unkept:      bool, // it stays out of the history
+	worker:      bool, // the script of a worker, whose policy counts for that
 	near:        bool, // it came from home, so what it asks for can be at home, too
 	outside:     bool, // a page that did not, or its script, has asked for this one, so it must not come from there
 	mode:        Mode,

@@ -260,7 +260,7 @@ socket_take :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 		}
 		protocol := text_value(vm, string(news.data)) or_return
 		slot(h, WS_PROTOCOL)^, slot(h, WS_STATE)^ = protocol, js.int_value(i32(Socket_State.Open))
-		return socket_event(d, h, .Event, "open")
+		return event_give(d, h, .Event, "open", {.Ready, .Trusted})
 	case .Message:
 		if socket_state(h) != .Open {
 			return true
@@ -281,7 +281,7 @@ socket_take :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 		address := js.string_utf8(vm, js.as_string(slot(h, WS_URL)^)) or_return
 		origin := text_value(vm, origin_write(address, buffer[:])) or_return
 		js.keep(vm, origin)
-		return socket_event(d, h, .Message_Event, "message", {"data", content}, {"origin", origin})
+		return event_give(d, h, .Message_Event, "message", {.Ready, .Trusted}, {"data", content}, {"origin", origin})
 	case .Closed: return socket_end(d, h, news)
 	}
 	return true
@@ -291,29 +291,11 @@ socket_take :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 socket_end :: proc "contextless" (d: ^Dom, h: ^js.Host, news: Socket_News) -> bool {
 	slot(h, WS_STATE)^ = js.int_value(i32(Socket_State.Closed))
 	if news.failed {
-		socket_event(d, h, .Event, "error") or_return
+		event_give(d, h, .Event, "error", {.Ready, .Trusted}) or_return
 	}
 	reason := text_value(&d.vm, string(news.data)) or_return
 	js.keep(&d.vm, reason)
-	return socket_event(d, h, .Close_Event, "close", {"wasClean", js.bool_value(news.is_clean)}, {"code", js.int_value(i32(news.code))}, {"reason", reason})
-}
-
-@(private)
-Event_Part :: struct {
-	name:  string,
-	value: Value,
-}
-
-@(private)
-socket_event :: proc "contextless" (d: ^Dom, h: ^js.Host, which: Interface, name: string, parts: ..Event_Part) -> bool {
-	type := text_value(&d.vm, name) or_return
-	js.keep(&d.vm, type)
-	e := event_make(d, which, type, {.Ready, .Trusted}) or_return
-	for part in parts {
-		field_put(e, which, part.name, part.value)
-	}
-	_ = dispatch(d, h, e) or_return
-	return true
+	return event_give(d, h, .Close_Event, "close", {.Ready, .Trusted}, {"wasClean", js.bool_value(news.is_clean)}, {"code", js.int_value(i32(news.code))}, {"reason", reason})
 }
 
 // -- What it says --

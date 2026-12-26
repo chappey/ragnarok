@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<title>Workers</title>
+<h1>Workers</h1>
+<ul id=said></ul>
+<script>
+var say = text => { var item = document.createElement('li'); item.textContent = text; document.getElementById('said').append(item) };
+var steps = [
+	next => {
+		var w = new Worker('worker.js', {name: 'one'}), big = new Uint8Array(1000000);
+		w.onmessage = e => {
+			if (e.data.answer) { say(`classic ${e.data.answer} from ${e.data.from}`); w.postMessage('fetch') }
+			else if (e.data.status) { say(`fetched ${e.data.status} ${e.data.fine}`); w.postMessage({big}, [big.buffer]); say(`moved ${big.length} ${1000000}`) }
+			else { w.terminate(); next() }
+		};
+		w.postMessage({a: 6, b: 7});
+	},
+	next => {
+		var u = URL.createObjectURL(new Blob(['onmessage = e => postMessage([e.data.reduce((a, b) => a + b), location.protocol === "blob:"])']));
+		var w = new Worker(u);
+		w.addEventListener('message', e => { say(`blob ${e.data.join(' ')}`); w.terminate(); next() }, {once: true});
+		w.postMessage([1, 2, 3]);
+	},
+	next => { var w = new Worker('worker_module.js', {type: 'module'}); w.onmessage = e => { say(`module ${e.data}`); w.terminate(); next() } },
+	next => { var w = new Worker('data:text/javascript,setTimeout(() => { throw new Error("on purpose") })'); w.onerror = e => { say(`wrong ${e.message}`); w.terminate(); next() } },
+	next => { new Worker('not_there.js').onerror = e => { say(`missing ${e.type}`); next() } },
+	next => {
+		new Worker('data:text/javascript,postMessage(1); close(); setTimeout(() => postMessage(2))').onmessage = e => { say(e.data === 1 ? 'ended by itself' : 'not ended'); setTimeout(next, 50) };
+	},
+	next => { new Worker('data:text/javascript,for (;;);').onerror = () => { say('busy one is ended'); next() } },
+	next => setTimeout(() => say('still here'), 10),
+];
+(function go(i) { if (steps[i]) steps[i](() => go(i + 1)) })(0);
+</script>

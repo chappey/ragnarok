@@ -83,6 +83,14 @@ big_done :: proc "contextless" (vm: ^VM, b: ^Big_Int, negative: bool) -> (v: Val
 	return pointer_value(.Big_Int, b), true
 }
 
+// Of digits as they are in the memory, the lowest first
+@(private)
+big_from_digits :: proc "contextless" (vm: ^VM, bytes: []u8, negative: bool) -> (v: Value, ok: bool) {
+	b := big_new(vm, len(bytes) / size_of(u32)) or_return
+	copy(([^]u8)(raw_data(digits_of(b)))[:len(bytes)], bytes)
+	return big_done(vm, b, negative)
+}
+
 // For one that nothing refers to
 @(private="file")
 big_free :: proc "contextless" (vm: ^VM, b: ^Big_Int) {

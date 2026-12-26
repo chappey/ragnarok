@@ -20,13 +20,14 @@ Kind :: enum u8 {
 	Address, // of a <script src>
 	Eval, // text that a script has made itself, whatever it is: `eval` and `new Function`
 	Connect, // the address that a script asks for something, as with `fetch`
+	Worker, // the address of the script of a worker
 }
 
 Ask :: struct {
 	kind:      Kind,
 	page:      string, // the address that the policy came from
 	text:      string, // what would run, for all but Address
-	address:   string, // only for that and for Connect, whole. That of a WebSocket with http or https
+	address:   string, // only for that, for Connect and for Worker, whole. That of a WebSocket with http or https
 	nonce:     string, // of the element, or ""
 	by_parser: bool, // the element stands in the page as it was sent, and no script has put it there
 	moved:     bool, // the server of the script has sent us on to `address`
@@ -72,7 +73,7 @@ needed :: proc "contextless" (into: []u8, text: string) -> (count: int, ok: bool
 			rule := cut(&policy, ';')
 			after := rule
 			name := word_next(&after)
-			if fmt.starts_fold(name, "script-src") || fmt.equal_fold(name, "default-src") || fmt.equal_fold(name, "connect-src") || fmt.equal_fold(name, "sandbox") {
+			if fmt.starts_fold(name, "script-src") || fmt.equal_fold(name, "default-src") || fmt.equal_fold(name, "connect-src") || fmt.equal_fold(name, "worker-src") || fmt.equal_fold(name, "child-src") || fmt.equal_fold(name, "sandbox") {
 				put(into, &count, rule, ';') or_return
 			}
 		}
@@ -126,9 +127,12 @@ is_intact :: proc "contextless" (integrity: string, data: []u8) -> bool {
 
 @(private)
 allows_one :: proc "contextless" (policy: string, ask: Ask, in_page: bool) -> bool {
-	names := [3]string{"script-src-attr" if ask.kind == .Handler else "script-src-elem", "script-src", "default-src"}
+	names := [4]string{"script-src-attr" if ask.kind == .Handler else "script-src-elem", "script-src", "default-src", "default-src"}
 	if ask.kind == .Connect { // https://www.w3.org/TR/CSP3/#directive-connect-src
-		names = {"connect-src", "default-src", "default-src"}
+		names = {"connect-src", "default-src", "default-src", "default-src"}
+	}
+	if ask.kind == .Worker { // https://www.w3.org/TR/CSP3/#directive-worker-src
+		names = {"worker-src", "child-src", "script-src", "default-src"}
 	}
 	list, has := "", false
 	best := len(names)
@@ -156,6 +160,7 @@ allows_one :: proc "contextless" (policy: string, ask: Ask, in_page: bool) -> bo
 	case .Address: return allows_address(list, ask)
 	case .Eval:    return has_word(list, "'unsafe-eval'")
 	case .Connect: return is_listed(list, ask)
+	case .Worker:  return allows_address(list, ask) if best == 2 else is_listed(list, ask)
 	}
 	return allows_text(list, ask)
 }
@@ -223,6 +228,9 @@ is_listed :: proc "contextless" (list: string, ask: Ask) -> bool {
 fits :: proc "contextless" (word: string, ask: Ask) -> bool {
 	if url.is_data(ask.address) { // which not even * allows
 		return fmt.equal_fold(word, "data:")
+	}
+	if fmt.starts_fold(ask.address, "blob:") {
+		return fmt.equal_fold(word, "blob:")
 	}
 	to, is_web := url.parse(ask.address)
 	from, _ := url.parse(ask.page)

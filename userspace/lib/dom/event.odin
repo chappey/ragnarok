@@ -392,7 +392,7 @@ target_in :: proc "contextless" (d: ^Dom, v: Value) -> ^js.Host {
 		return nil
 	}
 	#partial switch what_of(h) {
-	case .Node, .Target, .Signal, .Names, .Media, .Xhr, .Port, .Socket, .File_Reader:
+	case .Node, .Target, .Signal, .Names, .Media, .Xhr, .Port, .Socket, .Worker, .File_Reader:
 		js.keep(&d.vm, v)
 		return h
 	}
@@ -1003,7 +1003,13 @@ complaint_make :: proc "contextless" (d: ^Dom, caught: js.Caught) -> bool {
 	is_fine := dispatch(d, d.names, e) or_return
 	if is_fine {
 		place: [256]u8
-		say(d, fmt.bprintf(line[:], "Uncaught %s (%s:%i)", js.string_text(text, said[:]), js.string_text(js.as_string(name), place[:]), caught.line))
+		words, from := js.string_text(text, said[:]), js.string_text(js.as_string(name), place[:])
+		if d.hooks.parent_error != nil {
+			news := Worker_News{kind = .Error, name = from, line = int(caught.line), column = int(caught.column)}
+			news.text = fmt.bprintf(line[:], "Uncaught %s", words)
+			d.hooks.parent_error(d.hooks.user_ptr, &news)
+		}
+		say(d, fmt.bprintf(line[:], "Uncaught %s (%s:%i)", words, from, caught.line))
 	}
 	return true
 }

@@ -52,6 +52,18 @@ place_text: [512]u8
 calls: [dynamic; 16]u32 // what scripts have asked servers for
 
 @(private="file")
+Sent :: struct { // between a page and its worker, or 0 for the page
+	serial: u32,
+	data:   string,
+}
+@(private="file")
+sent: [dynamic; 32]Sent
+@(private="file")
+the_worker: ^dom.Dom
+@(private="file")
+worker_memory: [1 << 20]u8 // the least that `browse` gives one
+
+@(private="file")
 log :: proc "contextless" (user_ptr: rawptr, level: js.Console_Level, text: string) {
 	context = runtime.default_context()
 	fmt.sbprintf(&said, "%s;", text)
@@ -93,6 +105,20 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 		socket_close = proc "contextless" (user_ptr: rawptr, serial: u32, code: u16, reason: string) {
 			context = runtime.default_context()
 			fmt.sbprintf(&said, "close %d %d %s;", serial, code, reason)
+		},
+		worker_open = proc "contextless" (user_ptr: rawptr, call: ^dom.Worker_Call) -> bool {
+			context = runtime.default_context()
+			fmt.sbprintf(&said, "worker %d %s [%s] %v %v %q;", call.serial, call.address, call.name, call.kind, call.shares, string(call.text) if call.has_text else "none")
+			return !strings.contains(call.address, "full")
+		},
+		worker_send = proc "contextless" (user_ptr: rawptr, serial: u32, data: []u8) -> bool {
+			context = runtime.default_context()
+			append(&sent, Sent{serial, strings.clone(string(data), context.temp_allocator)})
+			return true
+		},
+		worker_end = proc "contextless" (user_ptr: rawptr, serial: u32) {
+			context = runtime.default_context()
+			fmt.sbprintf(&said, "end %d;", serial)
 		},
 		go       = proc "contextless" (user_ptr: rawptr, address: string) {
 			context = runtime.default_context()
@@ -185,6 +211,7 @@ open :: proc(text: string, seed := u64(1), size := len(memory)) {
 	clear(&asked)
 	clear(&wanted)
 	clear(&calls)
+	clear(&sent)
 	page.load(the_page, transmute([]u8)text, scripts = true)
 	the_page.sends = control_holds
 	is_open := dom.open(the_dom, the_page, memory[:size], "https://example.com:8080/a/b.html?q=1#here", hooks, seed)
@@ -1928,6 +1955,120 @@ dom_has_websockets :: proc(t: ^testing.T) {
 	clock += 10
 	dom.timer_run(the_dom)
 	says(t, strings.to_string(said), "error 3;1006 false;")
+	free_all(context.temp_allocator)
+}
+
+// https://html.spec.whatwg.org/multipage/workers.html
+@(private="file")
+worker_begin :: proc(address, name: string) {
+	if the_worker == nil {
+		context.allocator = runtime.heap_allocator()
+		the_worker = new(dom.Dom)
+	}
+	hooks := dom.Hooks {
+		agent = "test",
+		now = proc "contextless" (user_ptr: rawptr) -> f64 {return clock},
+		parent_send = proc "contextless" (user_ptr: rawptr, data: []u8) -> bool {
+			context = runtime.default_context()
+			append(&sent, Sent{0, strings.clone(string(data), context.temp_allocator)})
+			return true
+		},
+		parent_error = proc "contextless" (user_ptr: rawptr, news: ^dom.Worker_News) {
+			context = runtime.default_context()
+			fmt.sbprintf(&said, "wrong %s %s:%d;", news.text, news.name, news.line)
+		},
+		import_script = proc "contextless" (user_ptr: rawptr, address: string) -> (text: string, ok: bool) {
+			context = runtime.default_context()
+			return "var more = (self.more || 0) + 1", !strings.has_suffix(address, "none.js")
+		},
+		ask = proc "contextless" (user_ptr: rawptr, c: ^dom.Call) -> bool {
+			context = runtime.default_context()
+			fmt.sbprintf(&said, "ask %s;", c.address)
+			return true
+		},
+	}
+	assert(dom.worker_open(the_worker, worker_memory[:], address, name, hooks, 1))
+	the_worker.vm.console = log
+}
+
+@(test)
+dom_has_workers :: proc(t: ^testing.T) {
+	in_worker :: proc(source: string) -> string {
+		strings.builder_reset(&said)
+		dom.worker_run(the_worker, source, "https://example.com:8080/w.js")
+		return strings.clone(strings.to_string(said), context.temp_allocator)
+	}
+	// Gives all that waits to whoever it is for, until nobody says anything.
+	carry :: proc() -> string {
+		strings.builder_reset(&said)
+		for at := 0; at < len(sent); at += 1 {
+			bytes := transmute([]u8)sent[at].data
+			if sent[at].serial != 0 {
+				dom.worker_message(the_worker, bytes)
+			} else {
+				dom.worker_told(the_dom, 1, {kind = .Message, data = bytes})
+			}
+		}
+		clear(&sent)
+		return strings.clone(strings.to_string(said), context.temp_allocator)
+	}
+	all(t, {
+		{`console.log(typeof DedicatedWorkerGlobalScope, Worker.length, Object.getPrototypeOf(Worker) === EventTarget)`, "undefined 1 true;"},
+		{`for (var a of [[], ['http://['], ['https://example.org/w.js'], ['w.js', {type: 'x'}]]) try { new Worker(...a); console.log('made') } catch (e) { console.log(e.name) }`,
+			"TypeError;SyntaxError;SecurityError;TypeError;"},
+		{`var w = new Worker('../w.js#x', {name: 'näme', type: void 0}); console.log(String(w), w.onmessage)`,
+			"worker 1 https://example.com:8080/w.js#x [näme] Classic false \"none\";[object Worker] null;"},
+		{`new Worker('data:text/javascript;base64,YTtiKysr', {type: 'module', credentials: 'include'}); 0`, "worker 2 data:, [] Module true \"a;b+++\";"},
+	})
+	testing.expect(t, strings.has_suffix(run(`var u = URL.createObjectURL(new Blob(['let ', 'é'])); new Worker(u); 0`), " [] Classic false \"let é\";"))
+
+	worker_begin("https://example.com:8080/w.js", "näme")
+	defer dom.close(the_worker)
+	says(t, in_worker(`console.log(self === globalThis, name, location.pathname, origin, String(self), self instanceof EventTarget, self instanceof DedicatedWorkerGlobalScope)`),
+		"true näme /w.js https://example.com:8080 [object DedicatedWorkerGlobalScope] true true;")
+	says(t, in_worker(`console.log(...['window', 'document', 'Node', 'HTMLElement', 'localStorage', 'alert', 'Window', 'history', 'Worker', 'Image'].map(n => typeof self[n]))`),
+		"undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined;")
+	says(t, in_worker(`console.log(typeof fetch, typeof WebSocket, typeof ReadableStream, atob(btoa('x')), new URL('a', location).href, navigator.userAgent)`),
+		"function function function x https://example.com:8080/a test;")
+	says(t, in_worker(`importScripts('a.js', 'b.js'); console.log(more); try { importScripts('none.js') } catch (e) { console.log(e.name) }`), "2;NetworkError;")
+	says(t, in_worker(`fetch('x'); 0`), "ask https://example.com:8080/x;")
+
+	// There and back, with what a buffer leaves behind that went along
+	in_worker(`onmessage = e => { console.log('w', e.data.n, e.origin === '', e.isTrusted, e.target === self); postMessage({n: e.data.n + 1, all: e.data, buffer: e.data.buffer}, [e.data.buffer]); console.log(e.data.buffer.byteLength) }`)
+	run(`w.onmessage = e => console.log('p', e.data.n, e.data.all.map.get('k'), new Uint8Array(e.data.buffer).join(), e.data.all.buffer === e.data.buffer, e.target === w);
+		var b = new Uint8Array([7, 8]).buffer; w.postMessage({n: 1, map: new Map([['k', 'v']]), buffer: b}, {transfer: [b]}); 0`)
+	says(t, run(`console.log(b.byteLength)`), "0;")
+	says(t, carry(), "w 1 true true true;0;p 2 v 7,8 true true;")
+	says(t, run(`for (var a of [[() => 1], [document.body], [1, [{}]], [1, [new ArrayBuffer(1), b]]]) try { w.postMessage(...a); console.log('sent') } catch (e) { console.log(e.name) }`),
+		"DataCloneError;DataCloneError;DataCloneError;DataCloneError;")
+
+	// It hears although no script holds it
+	run(`w.addEventListener('message', e => console.log('once', e.data), {once: true}); w.onmessage = null; w = null`)
+	js.vm_gc(&the_dom.vm)
+	in_worker(`postMessage('a'); postMessage('b')`)
+	says(t, carry(), "once a;")
+
+	// What nobody catches in it goes to the page
+	says(t, in_worker(`setTimeout(() => { throw new Error('no') }); 0`), "")
+	strings.builder_reset(&said)
+	clock += 10
+	testing.expect(t, dom.timer_run(the_worker))
+	testing.expect(t, strings.has_prefix(strings.to_string(said), "wrong Uncaught Error: no https://example.com:8080/w.js:1;"), strings.to_string(said))
+	run(`w = new Worker('v.js'); w.onerror = e => console.log(e.type, e.message, e.filename, e.lineno, e.colno, e instanceof ErrorEvent)`)
+	strings.builder_reset(&said)
+	dom.worker_told(the_dom, 4, {kind = .Error, text = "Uncaught x", name = "v.js", line = 3, column = 4})
+	dom.worker_told(the_dom, 4, {kind = .Failed})
+	dom.worker_told(the_dom, 4, {kind = .Failed}) // it is gone by now
+	says(t, strings.to_string(said), "error Uncaught x v.js 3 4 true;error undefined undefined undefined undefined false;")
+	says(t, run(`w = new Worker('u.js'); w.terminate(); w.terminate(); w.postMessage(1)`), "worker 5 https://example.com:8080/a/u.js [] Classic false \"none\";end 5;")
+
+	// Bytes that are none of ours do no harm
+	for bytes in ([][]u8{{}, {1}, {255, 255, 255, 255, 255, 255}}) {
+		dom.worker_message(the_worker, bytes)
+	}
+	in_worker(`close(); onmessage = () => console.log('late')`)
+	testing.expect(t, the_worker.is_closing)
+	run(`w = new Worker('t.js')`)
 	free_all(context.temp_allocator)
 }
 

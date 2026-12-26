@@ -70,11 +70,14 @@ names_find :: proc "contextless" (vm: ^VM, h: ^js.Host, key: Value) -> (value: V
 @(private)
 window_make :: proc "contextless" (d: ^Dom) -> bool {
 	vm := &d.vm
-	proto := proto_of(d, .Window) or_return
+	proto := proto_of(d, .Window if d.view != nil else .Worker_Scope) or_return
 	d.names = js.vm_new_object(vm, proto, nil, u32(What.Names), &NAMES_CLASS)
 	(d.names != nil) or_return
 	js.vm_set_proto(vm, vm.global, d.names) or_return
 	for &class, which in classes {
+		if d.view == nil && !IN_WORKERS[which] || d.view != nil && which == .Worker_Scope {
+			continue
+		}
 		if class.name != "" && which != .Performance && which != .Css && which != .Readable_Iterator {
 			js.vm_define_class(vm, &class) or_return
 		}
@@ -83,6 +86,10 @@ window_make :: proc "contextless" (d: ^Dom) -> bool {
 	if maker := js.vm_get_prop(vm, js.vm_global(vm), "URL") or_else js.UNDEFINED; js.is_object(maker) {
 		_ = js.vm_define_native(vm, js.as_object(maker), "createObjectURL", blob_address_make, 1) or_return
 		_ = js.vm_define_native(vm, js.as_object(maker), "revokeObjectURL", blob_address_end, 1) or_return
+	}
+	if d.view == nil {
+		vm.temps_count = 0
+		return true
 	}
 	js.vm_set_prop(vm, js.vm_global(vm), "HTMLDocument", js.vm_get_prop(vm, js.vm_global(vm), "Document") or_else js.UNDEFINED)
 	vm.temps_count = 0

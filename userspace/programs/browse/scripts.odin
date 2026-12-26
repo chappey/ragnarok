@@ -34,6 +34,8 @@ RUN_US       :: u64(12_000_000) // and after that for all that one event leads t
 LOOKS_US     :: u64(2_000_000) // to show what a script has changed: more of that a second time and it is too much
 HIDDEN_US    :: u64(1_000_000) // between two rounds of timers while nobody can see the window
 FUEL_PART    :: 100_000
+HEAP_FIRST_BYTES :: 16 << 20
+HEAP_LEAST_BYTES :: 4 << 20
 RUNS_MOST    :: 640 // scripts that wait. The page of a large site has over 300 in its HTML
 POLICY_BYTES :: BLOCK_BYTES // a longer one allows nothing
 
@@ -68,6 +70,8 @@ Run :: struct {
 @(private = "file")
 Module_Part :: struct {
 	module:    int, // of lib:dom, or 0 if this one is free
+	owner:     int, // see owner_of
+	is_first:  bool, // the one that a worker begins with, which is there
 	key:       Key,
 	nonce:     [dom.NONCE_BYTES_MOST]u8,
 	nonce_count: int,
@@ -81,7 +85,7 @@ g_module_parts: [MODULE_PARTS_MOST]Module_Part
 g_scripts: struct {
 	state:     Scripts,
 	dom:       ^dom.Dom,
-	heap:      []u8,
+	heap:      Heap,
 	address:   Address, // of the page, for scripts
 	began_us:  u64,
 	began_unix_ms: i64,
@@ -100,6 +104,7 @@ g_scripts: struct {
 	round_us:  u64, // while nobody can see the window, only the timers that were due then may run,
 	timers_us: u64, // and this is when the next such round is
 	drawn_us:  u64, // when the window was last drawn for the sake of finding out whether anybody can
+	more_due:  bool, // the last round did not get through all
 	until_us:  u64, // for what runs now
 	by_user:   bool, // who has ended it, and
 	swallow:   bool, // the click that did is still on its way
@@ -138,9 +143,9 @@ scripts_open :: proc "contextless" (is_site: bool) -> bool {
 	pixels_resize(g_pixels_plan / 4) // so that the window takes hardly more than without scripts
 	s.dom = (^dom.Dom)(memory_try(size_of(dom.Dom)))
 	if s.dom != nil {
-		s.heap = heap_open()
+		heap_open(&s.heap, 0, HEAP_FIRST_BYTES, HEAP_LEAST_BYTES)
 	}
-	if s.heap == nil {
+	if s.heap.bytes == 0 {
 		scripts_close()
 		pixels_resize(g_pixels_plan)
 		s.state = .Ended
@@ -156,12 +161,10 @@ scripts_start :: proc "contextless" () {
 	address_set(&s.address, address_text(&entry().address))
 	s.began_us, s.began_unix_ms = ipc.now_us(), ipc.now_unix() * 1000
 	s.reads, s.scroll, s.place_due = true, entry().scroll, true
-	seed: u64
-	random.fill(([^]u8)(&seed)[:size_of(seed)])
 	hooks := dom.Hooks {
 		agent = AGENT,
 		now   = proc "contextless" (_: rawptr) -> f64 {return f64(ipc.now_us() - g_scripts.began_us) / 1000},
-		more  = proc "contextless" (_: rawptr, bytes: int) -> int {return heap_more(bytes)},
+		more  = proc "contextless" (_: rawptr, bytes: int) -> int {return heap_more(&g_scripts.heap, bytes)},
 		go    = proc "contextless" (_: rawptr, address: string) {address_set(&g_scripts.going, address)},
 		move  = proc "contextless" (_: rawptr, address: string, push: bool) -> u32 {
 			s := &g_scripts
@@ -188,6 +191,9 @@ scripts_start :: proc "contextless" () {
 		socket_open = line_open,
 		socket_send = line_send,
 		socket_close = line_close,
+		worker_open = worker_open,
+		worker_send = worker_send,
+		worker_end = worker_end,
 		sends = control_sends,
 		choice = control_choice,
 		caret = control_caret,
@@ -204,11 +210,20 @@ scripts_start :: proc "contextless" () {
 			wrong_add(text)
 		},
 	}
-	if !dom.open(s.dom, g_page, s.heap, address_text(&s.address), hooks, seed) {
+	if !dom.open(s.dom, g_page, ([^]u8)(s.heap.at)[:s.heap.bytes], address_text(&s.address), hooks, random_seed()) {
 		scripts_end("Not enough memory for the scripts of this page")
 		return
 	}
-	vm := &s.dom.vm
+	vm_set(&s.dom.vm)
+}
+
+random_seed :: proc "contextless" () -> (seed: u64) {
+	random.fill(([^]u8)(&seed)[:size_of(seed)])
+	return
+}
+
+// What a VM of the page or of a worker needs besides dom.Hooks
+vm_set :: proc "contextless" (vm: ^js.VM) {
 	vm.fuel, vm.on_fuel = FUEL_PART, fuel_more
 	vm.clock = proc "contextless" (_: rawptr) -> i64 {return g_scripts.began_unix_ms + i64(ipc.now_us() - g_scripts.began_us) / 1000}
 	vm.random_bytes = proc "contextless" (_: rawptr, into: []u8) -> bool {return random.fill(into)}
@@ -241,14 +256,15 @@ wrong_add :: proc "contextless" (text: string) {
 scripts_close :: proc "contextless" () {
 	s := &g_scripts
 	if s.dom != nil {
-		g_script_memory = {heap_size(), js.vm_used(&s.dom.vm) if s.heap != nil else 0, size_of(dom.Dom)}
+		g_script_memory = {s.heap.bytes + workers_size(), js.vm_used(&s.dom.vm) if s.heap.bytes > 0 else 0, size_of(dom.Dom)}
+		workers_drop()
 		dom.close(s.dom)
 		ipc.memory_free(([^]u8)(s.dom), size_of(dom.Dom))
 	}
 	calls_drop()
 	lines_drop()
 	kept_close()
-	heap_close()
+	heap_close(&s.heap)
 	intrinsics.mem_zero(s, size_of(g_scripts))
 	g_runs, g_module_parts = {}, {}
 	told_clear()
@@ -302,7 +318,6 @@ run_begin :: proc "contextless" () {
 Asked in the middle of a script, so nothing of the page or the VM may be used here. It only looks at the keys, which are
 taken as always when the script is over.
 */
-@(private = "file")
 fuel_more :: proc "contextless" (_: rawptr) -> i64 {
 	s := &g_scripts
 	e := &ipc.g_window.events
@@ -328,9 +343,16 @@ scripts_step :: proc "contextless" (now: u64) -> (did: bool) {
 	}
 	if s.state == .On && s.dom != nil {
 		e := &ipc.g_window.events
-		for s.dom.ended == .None && s.going.count == 0 && !s.walks && work_one(now) {
+		s.more_due = false
+		for s.dom.ended == .None && s.going.count == 0 && !s.walks {
+			of_page := work_one(now)
+			of_workers := workers_work(now)
+			if !of_page && !of_workers {
+				break
+			}
 			did = true
 			if ipc.now_us() - now > ROUND_US || e.popped != intrinsics.atomic_load(&e.pushed) {
+				s.more_due = true
 				break
 			}
 		}
@@ -482,11 +504,13 @@ scripts_due :: proc "contextless" (now: u64) -> (due: u64) {
 	if s.look_due && !g_fresh {
 		due = max(s.look_us, 1)
 	}
-	if sights_ready() || g_view.w > 0 && lines_have_news() {
+	if sights_ready() || g_view.w > 0 && (s.more_due || lines_have_news()) {
 		due = 1
 	}
-	if at := calls_due(); at != 0 {
-		due = min(due, at) if due != 0 else at
+	for at in ([2]u64{calls_due(), workers_due()}) {
+		if at != 0 {
+			due = min(due, at) if due != 0 else at
+		}
 	}
 	if at, has := dom.timer_due(s.dom, frames = g_sight_ok); has {
 		at_us := s.began_us + u64(max(at, 0) * 1000)
@@ -508,7 +532,7 @@ work_one :: proc "contextless" (now: u64) -> bool {
 	s := &g_scripts
 	d := s.dom
 	run_begin()
-	if told_send() || calls_tell(d, now) || lines_tell(d) {
+	if told_send() || calls_tell(d, now, owner = 0) || lines_tell(d, owner = 0) {
 		return true
 	}
 	if d.pictures_due {
@@ -537,7 +561,7 @@ work_one :: proc "contextless" (now: u64) -> bool {
 			return true
 		}
 	}
-	if modules_take() || dom.modules_step(d) {
+	if modules_take(d, owner = 0) || dom.modules_step(d) {
 		return true
 	}
 	if s.reads {
@@ -653,14 +677,15 @@ is_ready :: proc "contextless" (r: ^Run) -> bool {
 }
 
 // Hooks.module. This can not be in the middle of a script.
-@(private = "file")
-module_ask :: proc "contextless" (_: rawptr, module: int, address, nonce: string, by_parser, shares: bool) -> dom.Module_Answer {
+module_ask :: proc "contextless" (user_ptr: rawptr, module: int, address, nonce: string, by_parser, shares: bool) -> dom.Module_Answer {
 	is_data := url.is_data(address)
-	if !is_data && (len(address) > url.BYTES_MOST || !is_web(address)) || !policy_allows({kind = .Address, address = address, nonce = nonce, by_parser = by_parser}) {
+	owner := owner_of(user_ptr)
+	is_first := worker_begins_with(owner, address)
+	if !is_first && (!is_data && (len(address) > url.BYTES_MOST || !is_web(address)) || !owner_allows(owner, {kind = .Address, address = address, nonce = nonce, by_parser = by_parser})) {
 		module_missing(address, "the site does not allow it")
 		return .Refused
 	}
-	if is_data {
+	if is_data && !is_first {
 		return .Here
 	}
 	busy := 0
@@ -669,11 +694,14 @@ module_ask :: proc "contextless" (_: rawptr, module: int, address, nonce: string
 			busy += 1
 			continue
 		}
-		key := part_ask(without_fragment(address), .Script, .Credentials if shares else .Anonymous)
-		if key == {} {
-			break
+		key: Key
+		if !is_first {
+			key = part_ask(without_fragment(address), .Script, .Credentials if shares else .Anonymous)
+			if key == {} {
+				break
+			}
 		}
-		m = {module = module, key = key, by_parser = by_parser}
+		m = {module = module, owner = owner, is_first = is_first, key = key, by_parser = by_parser}
 		m.nonce_count = copy(m.nonce[:], nonce)
 		return .Asked
 	}
@@ -682,11 +710,17 @@ module_ask :: proc "contextless" (_: rawptr, module: int, address, nonce: string
 
 // Gives one of the texts that came to lib:dom.
 // https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-single-module-script
-@(private = "file")
-modules_take :: proc "contextless" () -> bool {
+modules_take :: proc "contextless" (d: ^dom.Dom, owner: int) -> bool {
 	for &m in g_module_parts {
+		if m.module != 0 && m.owner == owner && m.is_first {
+			module := m.module
+			m = {}
+			text, fits := worker_module_text(owner)
+			dom.module_came(d, module, text, d.address, fits)
+			return true
+		}
 		part := resource_of(m.key)
-		if m.module == 0 || part != nil && part.state != .Done && part.state != .Failed {
+		if m.module == 0 || m.owner != owner || part != nil && part.state != .Done && part.state != .Failed {
 			continue
 		}
 		one := m
@@ -695,11 +729,11 @@ modules_take :: proc "contextless" () -> bool {
 			module_missing(address_text(&part.asked) if part != nil else "",
 				"it is not there any more" if part == nil else string(part.wrong[:part.wrong_count]) if part.state != .Done else
 				"its server says that there is an error" if part.status >= 400 else "it is not sent as a script")
-			dom.module_came(g_scripts.dom, one.module, "", "", false)
+			dom.module_came(d, one.module, "", "", false)
 			return true
 		}
 		asked, came := address_text(&part.asked), address_text(&part.url)
-		is_fine := policy_allows({kind = .Address, address = came, nonce = string(one.nonce[:one.nonce_count]), by_parser = one.by_parser, moved = asked != came})
+		is_fine := owner_allows(owner, {kind = .Address, address = came, nonce = string(one.nonce[:one.nonce_count]), by_parser = one.by_parser, moved = asked != came})
 		data := resource_bytes(part)
 		_, skip := charset.marked(data)
 		text, fits := script_text(part, data, skip, .Utf8) // whatever its server says
@@ -708,10 +742,19 @@ modules_take :: proc "contextless" () -> bool {
 		if !is_fine || !fits {
 			module_missing(asked, "the site does not allow it" if !is_fine else "there is not enough memory")
 		}
-		dom.module_came(g_scripts.dom, one.module, text, address_text(&name), is_fine && fits)
+		dom.module_came(d, one.module, text, address_text(&name), is_fine && fits)
 		return true
 	}
 	return false
+}
+
+// The worker that asked for them is gone.
+module_parts_drop :: proc "contextless" (owner: int) {
+	for &m in g_module_parts {
+		if m.owner == owner {
+			m = {}
+		}
+	}
 }
 
 scripts_use :: proc "contextless" (index: int) -> bool {
@@ -725,7 +768,7 @@ scripts_use :: proc "contextless" (index: int) -> bool {
 			return true
 		}
 	}
-	return false
+	return workers_use({index, g_resources[index].serial})
 }
 
 // The server of a script leads elsewhere. https://www.w3.org/TR/CSP3/#match-url-to-source-expression
@@ -736,11 +779,11 @@ scripts_may_move :: proc "contextless" (k: Key, address: string) -> bool {
 		}
 	}
 	for &m in g_module_parts {
-		if m.module != 0 && m.key == k && policy_allows({kind = .Address, address = address, nonce = string(m.nonce[:m.nonce_count]), by_parser = m.by_parser, moved = true}) {
+		if m.module != 0 && m.key == k && owner_allows(m.owner, {kind = .Address, address = address, nonce = string(m.nonce[:m.nonce_count]), by_parser = m.by_parser, moved = true}) {
 			return true
 		}
 	}
-	return false
+	return workers_may_move(k, address)
 }
 
 @(private = "file")
@@ -798,7 +841,6 @@ run_do :: proc "contextless" (r: ^Run) {
 }
 
 // A part as a script reads it, in g_flat, where `data` is. One in UTF-8 never gets longer, so that can be done in its place.
-@(private = "file")
 script_text :: proc "contextless" (part: ^Resource, data: []u8, skip: int, encoding: charset.Encoding) -> (text: string, fits: bool) {
 	data, before := data, 0
 	(len(data) == part.count) or_return
@@ -832,7 +874,6 @@ if the server says that it means what it says.
 https://fetch.spec.whatwg.org/#should-response-to-request-be-blocked-due-to-mime-type?
 https://fetch.spec.whatwg.org/#should-response-to-request-be-blocked-due-to-nosniff?
 */
-@(private = "file")
 is_script :: proc "contextless" (r: ^Resource) -> bool {
 	#partial switch r.type {
 	case .Script:                      return true

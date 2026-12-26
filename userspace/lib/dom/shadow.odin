@@ -34,7 +34,9 @@ adoption_set :: proc "contextless" (d: ^Dom, root: Id, number: int) {
 shadows_open :: proc "contextless" (d: ^Dom) {
 	d.adoptions, d.adoptions_most = js.UNDEFINED, 256
 	d.slots_due, d.slots_run, d.trees_due = js.UNDEFINED, js.UNDEFINED, false
-	d.view.trees.scripts, d.view.trees.changed, d.view.trees.adopted = d, sheet_changed, tree_adopted
+	if d.view != nil {
+		d.view.trees.scripts, d.view.trees.changed, d.view.trees.adopted = d, sheet_changed, tree_adopted
+	}
 }
 
 @(private)

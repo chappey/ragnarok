@@ -565,15 +565,15 @@ module_ready :: proc "contextless" (d: ^Dom, root: int) -> bool {
 	return reach != .Waits
 }
 
-// Runs it, or tells its <script> that this is not possible.
+// Runs it, or tells its <script> that this is not possible, as something of it did not come: then this is false.
 // https://html.spec.whatwg.org/multipage/scripting.html#execute-the-script-element
-module_run :: proc "contextless" (d: ^Dom, root: int) {
+module_run :: proc "contextless" (d: ^Dom, root: int) -> (came: bool) {
 	r := &d.roots[root]
 	node := r.node
 	is_from_page := d.modules[r.module].hash == 0
 	reach, broken := module_reach(d, r.module)
 	switch reach {
-	case .Waits: return
+	case .Waits: return true
 	case .Failed:
 		r^ = {}
 		script_fail(d, node)
@@ -593,6 +593,7 @@ module_run :: proc "contextless" (d: ^Dom, root: int) {
 	if id := html.find(doc(d), node); id != 0 && !is_from_page && d.ended == .None {
 		event_send(d, id, "load", {})
 	}
+	return true
 }
 
 @(private)

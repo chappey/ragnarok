@@ -76,7 +76,9 @@ customs_open :: proc "contextless" (d: ^Dom) {
 	d.defs, d.reactions, d.awaited_names = js.UNDEFINED, js.UNDEFINED, js.UNDEFINED
 	d.def_places, d.customs = {}, {}
 	d.vm.host_due, d.vm.on_host_due = false, reactions_run
-	d.view.is_defined, d.view.has_state, d.view.has_flaw, d.view.defined_user_ptr = is_defined, has_state, has_flaw, d
+	if d.view != nil {
+		d.view.is_defined, d.view.has_state, d.view.has_flaw, d.view.defined_user_ptr = is_defined, has_state, has_flaw, d
+	}
 	d.hidden, d.player, d.has_fields = js.UNDEFINED, js.UNDEFINED, false
 }
 

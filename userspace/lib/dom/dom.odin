@@ -80,6 +80,7 @@ What :: enum u32 {
 	Channel, // two ports
 	Port, // one end of a MessageChannel
 	Socket, // a WebSocket
+	Worker,
 	Computed, // the styles that an element has
 	Sees, // an IntersectionObserver
 	Resizes, // a ResizeObserver
@@ -177,6 +178,14 @@ Hooks :: struct {
 	socket_open: proc "contextless" (user_ptr: rawptr, serial: u32, address, protocols: string) -> bool,
 	socket_send: proc "contextless" (user_ptr: rawptr, serial: u32, is_text: bool, data: []u8), // one message. If there is no room for it, the WebSocket fails
 	socket_close: proc "contextless" (user_ptr: rawptr, serial: u32, code: u16, reason: string), // after what was sent, with the code or 0. It is still told of the end
+	// A worker of the page. `worker_told` says what it does, until `worker_end` or the end of the page. False if there can be none.
+	worker_open: proc "contextless" (user_ptr: rawptr, call: ^Worker_Call) -> bool,
+	worker_send: proc "contextless" (user_ptr: rawptr, serial: u32, data: []u8) -> bool, // a message. False if there is no room for it
+	worker_end: proc "contextless" (user_ptr: rawptr, serial: u32), // at once, and nothing is told of it any more
+	// These are only asked in a worker: a message for its parent, an error that nobody caught, and a script that it needs at once.
+	parent_send: proc "contextless" (user_ptr: rawptr, data: []u8) -> bool,
+	parent_error: proc "contextless" (user_ptr: rawptr, news: ^Worker_News),
+	import_script: proc "contextless" (user_ptr: rawptr, address: string) -> (text: string, ok: bool), // where it is until the next one
 	sends:     html.Value, // what a control of a form holds and sends, as the user has left it
 	choice:    proc "contextless" (user_ptr: rawptr, list: Id) -> Id, // the <option> that counts in a <select>, or 0
 	caret:     proc "contextless" (user_ptr: rawptr, id: Id) -> (from, to: int, ok: bool), // the bytes picked in the control with the keyboard
@@ -199,7 +208,12 @@ Held :: struct {
 
 Dom :: struct {
 	vm:        VM,
-	view:      ^page.Page,
+	view:      ^page.Page, // or nil in a worker
+	tree:      ^html.Document, // that of the page, or `own_tree`, in which a worker finds nothing
+	own_tree:  html.Document,
+	own_nodes: [2]html.Node,
+	scope_name: string, // of a worker
+	is_closing: bool, // a worker has said that it is through
 	hooks:     Hooks,
 	parser:    html.Parser, // for parts of a page
 	address:   string, // of the page
@@ -299,6 +313,8 @@ Dom :: struct {
 	ask_serial: u32,
 	sockets:   [SOCKETS_MOST]Socket,
 	socket_serial: u32,
+	workers:   [WORKERS_MOST]Worker_Place,
+	worker_serial: u32,
 
 	place:     u32, // where the page is, as Hooks.move said, or 0 at first
 	states:    [STATES_MOST]State,
@@ -335,6 +351,10 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	pictures_open(d)
 	asks_open(d)
 	d.sockets, d.socket_serial = {}, 0
+	d.workers, d.worker_serial, d.is_closing = {}, 0, false
+	if tree_open(d); p != nil {
+		d.tree = &p.d
+	}
 	modules_open(d)
 	classes_fill()
 	js.vm_init(&d.vm, memory, seed) or_return
@@ -366,7 +386,7 @@ of :: #force_inline proc "contextless" (vm: ^VM) -> ^Dom {
 
 @(private)
 doc :: #force_inline proc "contextless" (d: ^Dom) -> ^html.Document {
-	return &d.view.d
+	return d.tree
 }
 
 // Fuel for what was looked at. A script that has none left ends at its next step, so this is for what ends soon by itself.
@@ -635,7 +655,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	for one := d.held; one != nil; one = one.before {
 		node_keep(d, one.id)
 	}
-	for i := 0; ; i += 1 {
+	for i := 0; d.view != nil; i += 1 {
 		id := html.held(&d.view.parser, i) or_break
 		node_keep(d, id)
 	}
@@ -685,6 +705,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	}
 	asks_mark(d)
 	sockets_mark(d)
+	workers_mark(d)
 	js.vm_mark(vm, d.event)
 	js.vm_mark(vm, d.script)
 	js.vm_mark(vm, d.runner)
@@ -866,6 +887,7 @@ Error :: enum u8 {
 	Invalid_Access,
 	Security,
 	Quota_Exceeded,
+	Data_Clone,
 	Network,
 	Timeout,
 	Not_Allowed,
@@ -887,6 +909,7 @@ ERROR_NAMES := [Error]string {
 	.Invalid_Access = "InvalidAccessError",
 	.Security = "SecurityError",
 	.Quota_Exceeded = "QuotaExceededError",
+	.Data_Clone = "DataCloneError",
 	.Network = "NetworkError",
 	.Timeout = "TimeoutError",
 	.Not_Allowed = "NotAllowedError",

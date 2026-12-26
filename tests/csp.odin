@@ -52,6 +52,13 @@ csp_scripts :: proc(t: ^testing.T) {
 		{"script-src 'self' 'UNSAFE-EVAL'", inline(kind = .Eval), true},
 		{"default-src 'unsafe-eval'; script-src-elem 'none'", inline(kind = .Eval), true},
 		{"script-src-elem 'none'", inline(kind = .Eval), true}, // which has no say about it
+		{"worker-src 'self'; script-src 'none'", {kind = .Worker, page = "https://a.com/", address = "https://a.com/w.js"}, true},
+		{"worker-src 'self'", {kind = .Worker, page = "https://a.com/", address = "blob:https://a.com/1"}, false},
+		{"worker-src blob:", {kind = .Worker, page = "https://a.com/", address = "blob:https://a.com/1"}, true},
+		{"child-src 'none'; script-src *", {kind = .Worker, page = "https://a.com/", address = "https://a.com/w.js"}, false},
+		{"script-src 'nonce-x' 'strict-dynamic'; default-src 'none'", {kind = .Worker, page = "https://a.com/", address = "https://a.com/w.js"}, true},
+		{"default-src data:", {kind = .Worker, page = "https://a.com/", address = "data:,"}, true},
+		{"img-src 'none'", {kind = .Worker, page = "https://a.com/", address = "https://a.com/w.js"}, true},
 		{"sandbox", inline(), false},
 		{"sandbox allow-forms", at("https://example.com/x.js"), false},
 		{"sandbox allow-scripts", inline(), true},

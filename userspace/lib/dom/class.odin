@@ -24,7 +24,7 @@ Interface :: enum u8 {
 	Close_Event, Page_Event, Storage_Event, Animation_Event, Transition_Event, Toggle_Event, Form_Data_Event, Clipboard_Event, Drag_Event,
 	Element_Internals, Validity_State, Custom_State_Set,
 	Abstract_Range, Range, Static_Range, Selection, Node_Iterator, Cdata,
-	Audio_Maker, Option_Maker, File_Reader, Path,
+	Audio_Maker, Option_Maker, File_Reader, Path, Worker, Worker_Scope,
 	Performance_Entry, Performance_Mark, Performance_Measure, Performance_Navigation, Performance_Observer, Performance_List,
 	Readable_Stream, Readable_Reader, Readable_Controller, Readable_Iterator, Count_Strategy, Byte_Strategy,
 	Writable_Stream, Writable_Writer, Writable_Controller, Transform_Stream, Transform_Controller, Text_Decoder_Stream, Text_Encoder_Stream,
@@ -95,7 +95,7 @@ KINDS := [Interface]Kind {
 	.Close_Event = {"CloseEvent", .Event}, .Page_Event = {"PageTransitionEvent", .Event}, .Storage_Event = {"StorageEvent", .Event},
 	.Animation_Event = {"AnimationEvent", .Event}, .Transition_Event = {"TransitionEvent", .Event}, .Toggle_Event = {"ToggleEvent", .Event},
 	.Form_Data_Event = {"FormDataEvent", .Event}, .Clipboard_Event = {"ClipboardEvent", .Event}, .Drag_Event = {"DragEvent", .Mouse_Event},
-	.Audio_Maker = {"Audio", .Audio}, .Option_Maker = {"Option", .Option}, .File_Reader = {"FileReader", .Event_Target}, .Path = {"Path2D", .None},
+	.Audio_Maker = {"Audio", .Audio}, .Option_Maker = {"Option", .Option}, .File_Reader = {"FileReader", .Event_Target}, .Path = {"Path2D", .None}, .Worker = {"Worker", .Event_Target}, .Worker_Scope = {"DedicatedWorkerGlobalScope", .Event_Target},
 	.Performance_Entry = {"PerformanceEntry", .None}, .Performance_Mark = {"PerformanceMark", .Performance_Entry}, .Performance_Measure = {"PerformanceMeasure", .Performance_Entry},
 	.Performance_Navigation = {"PerformanceNavigationTiming", .Performance_Entry}, .Performance_Observer = {"PerformanceObserver", .None},
 	.Performance_List = {"PerformanceObserverEntryList", .None},
@@ -264,6 +264,8 @@ rows_fill :: proc "contextless" (which: Interface, own: []js.Accessor_Row) {
 		}
 	case .Abort_Signal: handlers_add("onabort")
 	case .Message_Port: row_add({"onmessage", handler_read, port_handler_write, i32(HANDLERS_USUAL + ONMESSAGE)})
+	case .Worker:       handlers_add("onmessage", "onmessageerror", "onerror")
+	case .Worker_Scope: handlers_add("onmessage", "onmessageerror", "onerror", "onrejectionhandled", "onunhandledrejection")
 	case .Web_Socket:   handlers_add("onopen", "onmessage", "onerror", "onclose")
 	case .File_Reader:  handlers_add("onabort", "onerror", "onload", "onloadend", "onloadstart", "onprogress")
 	case .Xhr_Target:   handlers_add("onabort", "onerror", "onload", "onloadend", "onloadstart", "onprogress", "ontimeout")
@@ -395,6 +397,8 @@ classes_fill :: proc "contextless" () {
 	of(.Message_Channel, {}, CHANNEL_ROWS[:])
 	of(.Message_Port, PORT_METHODS[:], {})
 	of(.Web_Socket, SOCKET_METHODS[:], SOCKET_ROWS[:])
+	of(.Worker, WORKER_METHODS[:], {})
+	of(.Worker_Scope, SCOPE_METHODS[:], SCOPE_ROWS[:])
 	of(.Sight_Observer, SIGHT_METHODS[:], SIGHT_ROWS[:])
 	of(.Seen_Entry, {}, SEEN_ROWS[:])
 	of(.Resize_Observer, SIGHT_METHODS[:3], {})
@@ -430,6 +434,7 @@ classes_fill :: proc "contextless" () {
 	maker(.Css_Sheet, sheet_construct)
 	maker(.Message_Channel, channel_construct)
 	maker(.Web_Socket, socket_construct, 1)
+	maker(.Worker, worker_construct, 1)
 	classes[.Web_Socket].constants = SOCKET_CONSTANTS[:]
 	maker(.Dom_Rect, rect_construct)
 	maker(.Range, range_construct)

@@ -102,6 +102,10 @@ vm_bytes :: proc "contextless" (v: Value) -> (bytes: []u8, ok: bool) {
 	return
 }
 
+vm_can_detach :: proc "contextless" (v: Value) -> bool {
+	return is_buffer(v) && !(^Buffer)(as_object(v)).is_detached
+}
+
 // Takes the bytes away, as when they are sent to somebody else.
 // https://262.ecma-international.org/16.0/#sec-detacharraybuffer
 vm_detach :: proc "contextless" (v: Value) -> bool {

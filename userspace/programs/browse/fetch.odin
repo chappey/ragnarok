@@ -121,8 +121,8 @@ loading_count :: proc "contextless" () -> (count: int) {
 	return
 }
 
-// Takes what came, and asks for what waits. True if something is there that was not before.
-fetch_step :: proc "contextless" (now: u64) -> (news: bool) {
+// Takes what came, and asks for what waits. True if something is there that was not before. `only_parts`: pages wait.
+fetch_step :: proc "contextless" (now: u64, only_parts := false) -> (news: bool) {
 	if g_post_key != {} && !post_waits() {
 		post_drop()
 	}
@@ -138,6 +138,9 @@ fetch_step :: proc "contextless" (now: u64) -> (news: bool) {
 		}
 		if resource_of(c.key) == nil {
 			connection_leave(&c)
+			continue
+		}
+		if only_parts && !g_resources[c.key.index].part {
 			continue
 		}
 		for _ in 0 ..< 4 { // and then others get a turn
@@ -156,7 +159,7 @@ fetch_step :: proc "contextless" (now: u64) -> (news: bool) {
 		if c.busy {
 			continue
 		}
-		next := waiting_next()
+		next := waiting_next(only_parts)
 		if next == 0 {
 			break
 		}
@@ -169,7 +172,7 @@ fetch_step :: proc "contextless" (now: u64) -> (news: bool) {
 		ask(&c)
 	}
 	if g_connection_count == 0 {
-		for next := waiting_next(); next != 0; next = waiting_next() {
+		for next := waiting_next(only_parts); next != 0; next = waiting_next(only_parts) {
 			resource_fail(&g_resources[next], "This window has no network")
 			arrived(next)
 			news = true
@@ -180,10 +183,10 @@ fetch_step :: proc "contextless" (now: u64) -> (news: bool) {
 
 // Pages first, and then in the order they were asked for.
 @(private = "file")
-waiting_next :: proc "contextless" () -> (best: int) {
+waiting_next :: proc "contextless" (only_parts: bool) -> (best: int) {
 	for i in 1 ..< RESOURCES_MOST {
 		r := &g_resources[i]
-		if r.state != .Waiting {
+		if r.state != .Waiting || only_parts && !r.part {
 			continue
 		}
 		if best == 0 || r.part != g_resources[best].part && !r.part || r.part == g_resources[best].part && r.serial < g_resources[best].serial {
@@ -313,8 +316,8 @@ fetch_told :: proc "contextless" (c: ^Connection, r: ^Resource, page, source: ur
 	case: site = "same-origin"
 	}
 	field_add("Sec-Fetch-Site: ", site)
-	field_add("Sec-Fetch-Mode: ", "navigate" if !r.part else "cors" if r.mode != .Plain || r.type == .Font else "no-cors")
-	field_add("Sec-Fetch-Dest: ", "document" if !r.part else "style" if r.type == .Css else "script" if r.type == .Script else "font" if r.type == .Font else "image")
+	field_add("Sec-Fetch-Mode: ", "navigate" if !r.part else "same-origin" if r.worker else "cors" if r.mode != .Plain || r.type == .Font else "no-cors")
+	field_add("Sec-Fetch-Dest: ", "document" if !r.part else "worker" if r.worker else "style" if r.type == .Css else "script" if r.type == .Script else "font" if r.type == .Font else "image")
 }
 
 // Whether the page on show came from home. One from the internet must not reach what is there through its parts, and
@@ -452,7 +455,7 @@ head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, sta
 	at = 0
 	exact, _ := ipc.http_field(head, "X-Content-Type-Options", &at)
 	r.exact = fmt.starts_fold(exact, "nosniff")
-	if !r.part {
+	if !r.part || r.worker {
 		policy_take(r, head)
 	}
 	if r.part {

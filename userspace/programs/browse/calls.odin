@@ -2,7 +2,6 @@ package browse
 
 import "lib:cookie"
 import "lib:cors"
-import "lib:csp"
 import "lib:dom"
 import "lib:fmt"
 import "lib:ipc"
@@ -23,6 +22,7 @@ CALLS_MOST   :: dom.ASKS_MOST
 CALL_WAIT_US :: u64(300_000_000) // our choice: an answer can be long in coming, as with a server that waits for news
 
 Script_Call :: struct {
+	owner:       int, // see owner_of
 	serial:      u32, // 0: this place is free
 	key:         Key,
 	memory:      []u8, // for the fields and the body
@@ -51,7 +51,9 @@ call_of :: proc "contextless" (r: ^Resource) -> ^Script_Call {
 
 // -- From scripts, for dom.Hooks --
 
-call_begin :: proc "contextless" (_: rawptr, c: ^dom.Call) -> bool {
+call_begin :: proc "contextless" (user_ptr: rawptr, c: ^dom.Call) -> bool {
+	owner := owner_of(user_ptr)
+	owner_has_site(owner) or_return
 	place := 0
 	for place < CALLS_MOST && g_calls[place].serial != 0 {
 		place += 1
@@ -75,10 +77,11 @@ call_begin :: proc "contextless" (_: rawptr, c: ^dom.Call) -> bool {
 	if c.mode == .Same_Origin && !url.same_origin(page, to) {
 		return false
 	}
-	if !call_allowed(c.address, moved = false) {
+	if !call_allowed(owner, c.address, moved = false) {
 		return false
 	}
 	call := Script_Call {
+		owner       = owner,
 		serial      = c.serial,
 		method      = method,
 		mode        = c.mode,
@@ -109,16 +112,17 @@ call_begin :: proc "contextless" (_: rawptr, c: ^dom.Call) -> bool {
 	return true
 }
 
-call_stop :: proc "contextless" (_: rawptr, serial: u32) {
+call_stop :: proc "contextless" (user_ptr: rawptr, serial: u32) {
+	owner := owner_of(user_ptr)
 	for &call in g_calls {
-		if call.serial == serial {
+		if call.serial == serial && call.owner == owner {
 			call_drop(&call)
 		}
 	}
 }
 
-call_allowed :: proc "contextless" (address: string, moved: bool) -> bool {
-	if policy_allows(csp.Ask{kind = .Connect, address = address, moved = moved}, {}) {
+call_allowed :: proc "contextless" (owner: int, address: string, moved: bool) -> bool {
+	if owner_allows(owner, {kind = .Connect, address = address, moved = moved}) {
 		return true
 	}
 	wrong_add("The site does not allow its scripts to ask that address")
@@ -146,10 +150,10 @@ call_drop :: proc "contextless" (call: ^Script_Call) {
 	call_free(call)
 }
 
-// With the page that asked
-calls_drop :: proc "contextless" () {
+// With the page that asked, or only those of a worker
+calls_drop :: proc "contextless" (owner := -1) {
 	for &call in g_calls {
-		if call.serial != 0 {
+		if call.serial != 0 && (owner < 0 || call.owner == owner) {
 			call_drop(&call)
 		}
 	}
@@ -168,9 +172,9 @@ calls_due :: proc "contextless" () -> (due: u64) {
 }
 
 // Gives one answer to the script that waits for it, if one is there.
-calls_tell :: proc "contextless" (d: ^dom.Dom, now: u64) -> bool {
+calls_tell :: proc "contextless" (d: ^dom.Dom, now: u64, owner: int) -> bool {
 	for &call in g_calls {
-		if call.serial == 0 {
+		if call.serial == 0 || call.owner != owner {
 			continue
 		}
 		r := resource_of(call.key)
@@ -393,7 +397,7 @@ call_move :: proc "contextless" (c: ^Connection, r: ^Resource, call: ^Script_Cal
 	if !fits || !good || !is_web(text) || c.moves > MOVES_MOST || c.from.secure && !to.secure || call.mode == .Same_Origin && !url.same_origin(page, to) {
 		return call_refuse(c, "What a script asked for moved to where we cannot go")
 	}
-	if !call_allowed(text, moved = true) {
+	if !call_allowed(call.owner, text, moved = true) {
 		failed(c, "The site does not allow that")
 		return true
 	}

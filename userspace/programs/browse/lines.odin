@@ -35,6 +35,7 @@ Waiting :: struct {
 @(private = "file")
 Line :: struct {
 	net:        ipc.Net,
+	owner:      int, // see owner_of
 	serial:     u32, // of the script, or 0 if nobody has it
 	doing:      Doing, // what the service was asked and has not answered
 	begins:     bool, // it is still to be asked for
@@ -68,9 +69,10 @@ Line :: struct {
 g_lines: [LINES_MOST]Line
 
 @(private = "file")
-line_of :: proc "contextless" (serial: u32) -> ^Line {
+line_of :: proc "contextless" (user_ptr: rawptr, serial: u32) -> ^Line {
+	owner := owner_of(user_ptr)
 	for &l in g_lines {
-		if serial != 0 && l.serial == serial {
+		if serial != 0 && l.serial == serial && l.owner == owner {
 			return &l
 		}
 	}
@@ -79,7 +81,9 @@ line_of :: proc "contextless" (serial: u32) -> ^Line {
 
 // -- From scripts, for dom.Hooks --
 
-line_open :: proc "contextless" (_: rawptr, serial: u32, address, protocols: string) -> bool {
+line_open :: proc "contextless" (user_ptr: rawptr, serial: u32, address, protocols: string) -> bool {
+	owner := owner_of(user_ptr)
+	owner_has_site(owner) or_return
 	l: ^Line
 	for &one in g_lines {
 		if one.serial == 0 && one.doing == .Nothing && !one.leaving {
@@ -99,13 +103,13 @@ line_open :: proc "contextless" (_: rawptr, serial: u32, address, protocols: str
 		wrong_add("A safe page cannot ask for something over an open line")
 		return false
 	}
-	call_allowed(address_text(&l.address), moved = false) or_return
-	l.serial, l.begins, l.outside = serial, true, !is_near()
+	call_allowed(owner, address_text(&l.address), moved = false) or_return
+	l.owner, l.serial, l.begins, l.outside = owner, serial, true, !is_near()
 	return true
 }
 
-line_send :: proc "contextless" (_: rawptr, serial: u32, is_text: bool, data: []u8) {
-	l := line_of(serial)
+line_send :: proc "contextless" (user_ptr: rawptr, serial: u32, is_text: bool, data: []u8) {
+	l := line_of(user_ptr, serial)
 	if l == nil || !l.is_open || l.news == .Closed {
 		return
 	}
@@ -125,8 +129,8 @@ line_send :: proc "contextless" (_: rawptr, serial: u32, is_text: bool, data: []
 	l.out_count += need
 }
 
-line_close :: proc "contextless" (_: rawptr, serial: u32, code: u16, reason: string) {
-	l := line_of(serial)
+line_close :: proc "contextless" (user_ptr: rawptr, serial: u32, code: u16, reason: string) {
+	l := line_of(user_ptr, serial)
 	if l == nil || l.news == .Closed {
 		return
 	}
@@ -141,7 +145,6 @@ line_close :: proc "contextless" (_: rawptr, serial: u32, code: u16, reason: str
 // -- What becomes of one --
 
 // More room behind what is there
-@(private = "file")
 room_grow :: proc "contextless" (room: ^[]u8, used, need: int) -> bool {
 	if used + need <= len(room) {
 		return true
@@ -160,7 +163,6 @@ room_grow :: proc "contextless" (room: ^[]u8, used, need: int) -> bool {
 	return true
 }
 
-@(private = "file")
 room_drop :: proc "contextless" (room: ^[]u8) {
 	if len(room) > 0 {
 		ipc.memory_free(raw_data(room^), len(room))
@@ -187,10 +189,10 @@ line_lost :: proc "contextless" (l: ^Line) {
 	l.end_count, l.is_whole, l.begins = 0, false, false
 }
 
-// With the page that has them
-lines_drop :: proc "contextless" () {
+// With the page that has them, or only those of a worker
+lines_drop :: proc "contextless" (owner := -1) {
 	for &l in g_lines {
-		if l.serial != 0 {
+		if l.serial != 0 && (owner < 0 || l.owner == owner) {
 			line_leave(&l)
 		}
 	}
@@ -421,9 +423,9 @@ lines_have_news :: proc "contextless" () -> bool {
 }
 
 // Tells one thing. False if there is none.
-lines_tell :: proc "contextless" (d: ^dom.Dom) -> bool {
+lines_tell :: proc "contextless" (d: ^dom.Dom, owner: int) -> bool {
 	for &l in g_lines {
-		if l.serial == 0 {
+		if l.serial == 0 || l.owner != owner {
 			continue
 		}
 		if l.sent > 0 {
