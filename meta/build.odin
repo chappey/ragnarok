@@ -512,17 +512,17 @@ app_build :: proc(args: []string) {
 }
 
 // Builds the whole system, and packs it.
-system_build :: proc(o: Build_Options, signs: bool) {
+system_build :: proc(o: Build_Options, signs: bool, firmware := "") {
 	key_path := KEY_FILE if signs else BUILD_KEY_FILE
 	key := key_open(key_path)
 	build_targets(o)
-	build_image(&key, key_path, o)
+	build_image(&key, key_path, o, firmware_tree(firmware) if firmware != "" else nil)
 }
 
 // Packs what was built, unless that is what the image has already. `key` is the one that init was built with.
-build_image :: proc(key: ^Signing_Key, key_path: string, o: Build_Options) {
+build_image :: proc(key: ^Signing_Key, key_path: string, o: Build_Options, firmware: []Node = nil) {
 	began := time.tick_now()
-	files := system_files(nil, o)
+	files := system_files(firmware, o)
 	s: Sources
 	parts: [dynamic]string
 	append(&parts, string(hex.encode(read_file(PUBLIC_FILE))))

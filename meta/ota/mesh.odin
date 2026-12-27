@@ -1,6 +1,6 @@
-package meta
+package ota
 
-import "../userspace/lib/mesh"
+import "../../userspace/lib/mesh"
 import "core:crypto"
 import "core:fmt"
 import "core:mem"

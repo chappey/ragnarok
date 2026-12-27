@@ -47,6 +47,8 @@ host_checks :: proc() -> []Job {
 		check_job("meta on Linux", {"meta", "-target:linux_amd64"}, META_FLAGS),
 		check_job("meta-gen on Windows", {"meta/gen", "-target:windows_amd64"}, META_FLAGS),
 		check_job("meta-gen on Linux", {"meta/gen", "-target:linux_amd64"}, META_FLAGS),
+		check_job("meta-ota on Windows", {"meta/ota", "-target:windows_amd64"}, META_FLAGS),
+		check_job("meta-ota on Linux", {"meta/ota", "-target:linux_amd64"}, META_FLAGS),
 	})
 }
 

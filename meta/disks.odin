@@ -1,5 +1,6 @@
 package meta
 
+import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:slice"
@@ -319,4 +320,12 @@ disk_device :: proc(d: Disk_Options) -> string {
 		return fmt.tprintf(`{{"driver":"nvme","id":"%s","serial":"%s","drive":"%s","smart_critical_warning":%d}}`, d.name, d.name, drive, d.warns)
 	}
 	return fmt.tprintf(`{{"driver":"usb-storage","bus":"xhci.0","id":"%s","serial":"%s","drive":"%s"}}`, d.name, d.name, drive)
+}
+
+json_text :: proc(text: string) -> string {
+	data, err := json.marshal(text)
+	if err != nil {
+		fail("cannot write '%s' as JSON", text)
+	}
+	return string(data)
 }

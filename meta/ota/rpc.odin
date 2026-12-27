@@ -1,10 +1,9 @@
-package meta
+package ota
 
 import "base:runtime"
 import "core:encoding/base64"
 import "core:encoding/json"
 import "core:fmt"
-import "core:math/rand"
 import "core:net"
 import "core:os"
 import "core:strings"
@@ -253,32 +252,6 @@ rpc_end :: proc(wire: ^Wire, id: string, limit: time.Duration) -> (result: strin
 		why = fmt.tprintf("the machine makes no sense: %s", result)
 	}
 	return
-}
-
-/*
-A port that nobody listens at, and that no other `meta` takes until this process ends: a file beside what the worktrees
-share stands for each. They are below those that Windows gives to connections (49152 and up) and Linux (32768 and up),
-as it hands these out one after another, so any program could get one before QEMU listens there.
-https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/default-dynamic-port-range-tcpip-chang
-*/
-port_free :: proc() -> int {
-	FIRST, COUNT :: 20480, 1024 // our choice
-	folder := shared_path("ports")
-	if folder != "" && os.make_directory_all(folder) != nil && !os.is_dir(folder) {
-		folder = ""
-	}
-	start := rand.int_max(COUNT)
-	for i in 0 ..< COUNT {
-		port := FIRST + (start + i) % COUNT
-		if folder != "" && !host_hold(fmt.tprintf("%s/%d", folder, port)) {
-			continue
-		}
-		if socket, err := net.listen_tcp({net.IP4_Loopback, port}); err == nil { // another program may have it
-			net.close(socket)
-			return port
-		}
-	}
-	fail("cannot find a free port")
 }
 
 // The params as one line, which is what ends a request. A line break between two values means nothing and is

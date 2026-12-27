@@ -1,4 +1,4 @@
-package meta
+package ota
 
 import "core:net"
 import "core:sys/windows"

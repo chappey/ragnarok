@@ -1,4 +1,4 @@
-package meta
+package ota
 
 import "core:crypto"
 import "core:crypto/chacha20poly1305"

@@ -249,7 +249,7 @@ Both are registered in `lib:tool` with their name, description, options, argumen
 
 ## Host Tooling
 
-`meta/` is the entire build, signing, disk-imaging, QEMU-launching, and RPC harness (`odin run meta -- <cmd>`). There are no Makefiles, shell scripts, or external package managers. On Windows it uses the NASM and LLD bundled with Odin.
+`meta/` is the build, signing, disk-imaging, and QEMU harness (`odin run meta -- <cmd>`), with remote RPC/pairing/OTA/mesh in `meta/ota/` (`odin run meta/ota -- <cmd>`) and one-time table generators in `meta/gen/` (`odin run meta/gen -- <cmd>`). There are no Makefiles, shell scripts, or external package managers. On Windows it uses the NASM and LLD bundled with Odin.
 
 - **Build layout:** `build/` keeps disk images (`ragnarok.img`, `files.img`, `usb.img`) and persistent keys/firmware at the top level, compiled program binaries in `build/programs/`, and stamps, object files, symbols, kernel intermediates, and ephemeral VM/test state in `build/cache/`. Deleting `build/cache/` forces a rebuild without deleting built images.
 - **Only what changed is built** (`meta/deps.odin`). A target has a stamp, `build/cache/<name>.stamp`: a SHA-256 of every file it is made from, found by following `import` and `#load`, of the flags, and of the compiler and linker. File times do not count for sources. An import or `#load` that cannot be followed stops the build instead of being passed over. *(Trade-off: a file counts for a target even if a `when` or `#+build` leaves it out there, so sometimes one is built for nothing.)*

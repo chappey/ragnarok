@@ -173,7 +173,7 @@ This is for a laptop with devices that the drivers of 11.5, 15, and 16 know. Not
 3. **Setup of the firmware** (a key at the start, often `F1`, `F2` or `Del`): turn Secure Boot off, and leave USB boot and UEFI on. Then choose the stick at the start, often with `F11` or `F12`.
 4. **The disk inside** is not used: started from USB, the kernel does not touch NVMe disks at all (8.7).
 5. **Wireless:** The machine joins the network by itself. The icon at the top right shows the address when the pointer is over it, and `wifi status` and `net` in a terminal (`Super+Q`) say more. With a cable in, that is used instead, also if it comes later (16.6). For a network that hides its name, `n` in the card of the icon takes it.
-6. **From this computer,** on the same network: `odin run meta -- rpc --host=<ip> screenshot laptop.png`, and `windows`, `input`, or `log` (Services 24.12). A new build goes there with `odin run meta -- deploy --host=<ip> --reboot` (Services 73).
+6. **From this computer,** on the same network: `odin run meta/ota -- rpc --host=<ip> screenshot laptop.png`, and `windows`, `input`, or `log` (Services 24.12). A new build goes there with `odin run meta/ota -- deploy --host=<ip> --reboot` (Services 73).
 7. **If something is missing:** `hw` tells which driver took which device, and `1:/boot.log` on the stick what went wrong, also if the screen stayed black. `1:/boot.prev.log` is of the start before.
 
 ## 18 Power, Temperature, and Batteries

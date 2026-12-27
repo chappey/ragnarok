@@ -181,56 +181,6 @@ puppet_key :: proc(make := false, path := PUPPET_FILE) -> []u8 {
 	return key
 }
 
-// Takes the key that a machine shows, or shows ours for typing it there. Services 71.6
-pair :: proc(args: []string) {
-	path, shows := PUPPET_FILE, false
-	for arg in args {
-		name, value := option_split(arg)
-		switch {
-		case name == "--key" && value != "": path = value
-		case arg == "--show":                shows = true
-		case:                                fail("unknown option '%s'\n%s", arg, USAGE)
-		}
-	}
-	if shows {
-		key := puppet_key(make = true, path = path)
-		for b, i in key {
-			fmt.printf("%s%02x", " " if i > 0 && i % 4 == 0 else "", b)
-		}
-		fmt.println()
-		return
-	}
-	if os.exists(path) {
-		fail("%s is there already, for the machines that have it. --key=<path> puts another key elsewhere, and 'pair --show' shows this one, to be typed into the settings of the machine", path)
-	}
-	key: [PUPPET_BYTES]u8
-	count := 0
-	for c in transmute([]u8)line_ask("The key that the machine shows: ") {
-		digit := strings.index_byte("0123456789abcdef", c | 0x20)
-		switch {
-		case c == ' ': continue
-		case digit < 0, count == 2 * PUPPET_BYTES:
-			fail("a key has %d digits, of 0 to 9 and a to f", 2 * PUPPET_BYTES)
-		}
-		key[count / 2] = key[count / 2] << 4 | u8(digit)
-		count += 1
-	}
-	if count != 2 * PUPPET_BYTES {
-		fail("a key has %d digits, and those were %d", 2 * PUPPET_BYTES, count)
-	}
-	f, err := os.open(path, os.O_WRONLY | os.O_CREATE | os.O_EXCL, {.Read_User, .Write_User})
-	if err != nil {
-		fail("cannot make %s: %v", path, err)
-	}
-	n, write_err := os.write(f, key[:])
-	os.close(f)
-	if write_err != nil || n != len(key) {
-		os.remove(path)
-		fail("cannot write %s: %v", path, write_err)
-	}
-	fmt.printfln("Wrote %s. 'rpc --host=<ip> windows' tries it, with the address that the machine shows", path)
-}
-
 // A line from the input, where no history keeps it.
 line_ask :: proc(question: string) -> string {
 	fmt.eprint(question)

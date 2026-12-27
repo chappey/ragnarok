@@ -1,7 +1,9 @@
 package meta
 
 import "core:fmt"
+import "core:math/rand"
 import "core:mem"
+import "core:net"
 import "core:os"
 import "core:strconv"
 import "core:strings"
@@ -16,6 +18,8 @@ SYSTEM_IMAGE :: BUILD_DIR + "/ragnarok.img"
 EFI          :: CACHE_DIR + "/BOOTX64.EFI"
 KERNEL_OBJ   :: CACHE_DIR + "/kernel.obj"
 KERNEL_MAP   :: CACHE_DIR + "/kernel.map"
+RPC_PORT     :: 47110 // default port for --rpc
+MESH_NAME    :: "mesh" // kept by clean
 
 // A window, and a sound card without a microphone that plays on the host's default output. QEMU empties the card's buffer
 // every millisecond and not every 10, or it throws much of the sound away. Drivers 9.5
@@ -38,7 +42,7 @@ headless :: proc(o: Options) -> []string {
 }
 
 USAGE :: `Commands:
-  build [<target>...] [--sign]
+  build [<target>...] [--sign] [--firmware=<path>]
              build the kernel and a bootable disk image (the default), but only what has changed; or only some
              programs, or 'kernel', and no image
              All commands that build also take:
@@ -48,7 +52,7 @@ USAGE :: `Commands:
     -j<n>           compile so many at once, or --jobs=<n>; if not: one less than there are processors, up to 8
     --rebuild       build all of it anew, or --force
     --all           also the programs that are put away
-  check      have the compiler look at everything, also at this program for Windows and Linux, without building
+  check      have the compiler look at everything, also at meta/ for Windows and Linux, without building
   usb        make build/usb.img, to be written to a USB stick as it is; it has the system and a
              disk for files, and a machine that starts from it leaves its own disks alone
     --wifi-ssid=<name> [--wifi-pass-file=<path>]
@@ -65,7 +69,7 @@ USAGE :: `Commands:
              Behind these two:
     --rpc[=port]    let programs on this computer drive the machine, at 47110 or that port; auto finds a free one
     --files=<path>  use that disk instead of build/files.img, and make it if there is none
-    --sign          sign with build/lms.key, so that 'deploy' can replace the system in that machine
+    --sign          sign with build/lms.key, so that 'meta/ota -- deploy' can replace the system in that machine
     --memory=<size> such as 256M or 4G. If not said, 2G
     --cores=<n>     if not 4
     --screens=<n>   monitors, or their sizes, such as 1920x1080+1024x768
@@ -86,42 +90,15 @@ USAGE :: `Commands:
     --forward=<port>
                     let programs on this computer connect to that port of the machine
     --headless      no window and no sound; COM1 is here, where 'halt' powers off
-  rpc [--port=<port>] [--host=<ip> [--key=build/puppet.key]] <method> [json]
-             send it a request, or, with --host, a machine on the network that has the same key; its port is
-             47110 too; - reads the JSON from the input, and 'rpc describe'
-             lists all there is
-  pair [--key=build/puppet.key] [--show]
-             ask for the key that a machine shows in its settings, and keep it for 'rpc' and 'deploy'; or show
-             ours, to be typed there
-  deploy [--host=<ip> [--key=build/puppet.key]] [--reboot] [--full] [--firmware=<path> | --no-firmware]
-             build the system and put it on a machine that runs, in place of its own. It starts with it the next
-             time, or, with --reboot, at once. The firmware is looked for as with 'usb', and a machine on the
-             network gets no system without it unless you say so. Only what has changed is sent, but with --full all
-  rpc screenshot [f.png [x,y,w,h]]
-             save what is on its screen, or a part of it
-  rpc get <path there> <path here>
-  rpc put <path here> <path there>
-             bring a file of any size here, or take one there, where a path is such as 1:/notes/a.txt
-  mesh <command>
-             be part of a mesh of machines that know each other by their keys, with build/mesh/mesh.ini, or
-             another folder with --dir=<folder>. A path there begins with a volume, such as 1:/notes
-    keygen [--name=<name>]          make the key of this computer, and say what others put into their lists
-    hub [--listen=:47111] [--peers=<file>]
-                                    be the one that others connect to, and through which they reach each other
-    status                          who is there, since when, and how it is reached
-    rpc --peer=<name> <method> [json]
-    deploy --peer=<name> [--reboot] as the commands of that name do
-    ls | get | put | mkdir | rm --peer=<name> <path> [<path>]
-                                    list, bring, take there, make a folder, remove
-    cpu --peer=<name> [--input] <tool> [arguments]
-                                    run a line of tools there; --input gives it what comes in here
-             All but the first two take --hub=<host:port> instead of the hub in the list, and those with a
-             --peer take --at=<host:port> to reach it without one
   keygen     make the signing key that stays, build/lms.key: for 'usb', 'deploy' and --sign. All else is
              signed with a key for just that build, as this one has only 1024 signatures
   clean      delete all in build/ but the keys, the firmware and files.img
   --reset-files
              delete build/files.img WITH ALL FILES ON IT, and make a new one with the samples
+
+Other tools:
+  odin run meta/ota -- help   remote RPC, pairing, OTA deploy, and mesh networking
+  odin run meta/gen -- help   one-time table generators (roots, unicode, zones, names)
 `
 
 g_own_path: string // of this program, to start it once more
@@ -151,19 +128,6 @@ main :: proc() {
 		vm(o, headless(o) if o.headless else window(o, {"-full-screen", "-serial", "none"}))
 	case "debug":
 		debug(options_read(rest, builds = true, profile = .Debug))
-	case "rpc":
-		to: Rpc_Target
-		to, rest = rpc_target_read(rest)
-		if len(rest) > 0 && strings.has_prefix(rest[0], "--") {
-			fail("unknown option '%s'\n%s", rest[0], USAGE)
-		}
-		rpc(to, rest[0] if len(rest) > 0 else "", rest[1] if len(rest) > 1 else "", rest[2] if len(rest) > 2 else "")
-	case "pair":
-		pair(rest)
-	case "mesh":
-		mesh_command(rest)
-	case "deploy":
-		deploy(rest)
 	case "check":
 		check(rest)
 	case "keygen":
@@ -180,23 +144,26 @@ main :: proc() {
 build :: proc(args: []string) {
 	o, rest := build_options_take(args)
 	signs := false
+	firmware := ""
 	targets: [dynamic]string
 	for arg in rest {
+		name, value := option_split(arg)
 		switch {
-		case arg == "--sign":               signs = true
-		case strings.has_prefix(arg, "-"):  fail("unknown option '%s'\n%s", arg, USAGE)
-		case:                               append(&targets, arg)
+		case arg == "--sign":                     signs = true
+		case name == "--firmware" && value != "": firmware = value
+		case strings.has_prefix(arg, "-"):        fail("unknown option '%s'\n%s", arg, USAGE)
+		case:                                     append(&targets, arg)
 		}
 	}
 	if len(targets) > 0 {
-		if signs {
-			fail("--sign is for the image, which has all targets in it")
+		if signs || firmware != "" {
+			fail("--sign and --firmware are for the image, which has all targets in it")
 		}
 		build_targets(o, targets[:])
 		fmt.printfln("%s is as it was; 'build' without names packs it", SYSTEM_IMAGE)
 		return
 	}
-	system_build(o, signs)
+	system_build(o, signs, firmware)
 	if os.exists(FILES_IMAGE) && !host_is_written(FILES_IMAGE) {
 		samples_bring(FILES_IMAGE)
 	}
@@ -350,6 +317,26 @@ port_read :: proc(text: string) -> int {
 		fail("'%s' is not a port", text)
 	}
 	return port
+}
+
+port_free :: proc() -> int {
+	FIRST, COUNT :: 20480, 1024 // our choice
+	folder := shared_path("ports")
+	if folder != "" && os.make_directory_all(folder) != nil && !os.is_dir(folder) {
+		folder = ""
+	}
+	start := rand.int_max(COUNT)
+	for i in 0 ..< COUNT {
+		port := FIRST + (start + i) % COUNT
+		if folder != "" && !host_hold(fmt.tprintf("%s/%d", folder, port)) {
+			continue
+		}
+		if socket, err := net.listen_tcp({net.IP4_Loopback, port}); err == nil {
+			net.close(socket)
+			return port
+		}
+	}
+	fail("cannot find a free port")
 }
 
 // QEMU keeps the code that it makes of ours in a buffer, takes all of its memory at once, and begins anew when it is full.
