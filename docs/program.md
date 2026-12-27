@@ -4,7 +4,7 @@ Everything needed to write, build, and run a userspace program on Ragnarök. Tog
 
 ## 1 Building and Running
 
-- **1.1 Build:** Put your Odin package in a folder and run `odin run meta -- app <folder>` from the repository root. Output is `build/<folder>.exe`. The first 16 bytes of the folder name are embedded in the PE header for process lists and logs.
+- **1.1 Build:** Put your Odin package in a folder and run `odin run meta -- app <folder>` from the repository root. Output is `build/programs/<folder>.exe`. The first 16 bytes of the folder name are embedded in the PE header for process lists and logs.
 - **1.2 Install and run:** Inside Ragnarök, copy the binary into `/programs` (e.g., `mkdir /programs`, `wget http://<host>/hello.exe /programs/hello.exe`) and launch it with `run /programs/hello.exe`. Executables in `/programs` on any volume also appear in the launcher (`Super+R`).
 - **1.3 Capabilities:** By default, `run` gives a program only a window and the system font. Pass explicit flags *before* the program path to grant anything else:
 

@@ -16,7 +16,7 @@ FAT_OFFSET    :: 24 // sectors
 // block.OUR_TYPE, as it is on the disk
 GUID_OURS :: [16]u8{0x6E, 0xF7, 0x1E, 0x21, 0x28, 0x31, 0xEE, 0x47, 0x8C, 0x92, 0x6C, 0xD7, 0x2A, 0x22, 0x21, 0x31}
 
-EMPTY_IMAGE   :: "build/empty.img" // for ephemeral machines: only what every new disk has
+EMPTY_IMAGE   :: CACHE_DIR + "/empty.img" // for ephemeral machines: only what every new disk has
 
 // What every new disk has, for something to open in each app. From there on it is the user's.
 samples_tree :: proc() -> []Node {

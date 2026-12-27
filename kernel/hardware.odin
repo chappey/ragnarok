@@ -48,8 +48,8 @@ shared_new :: proc "contextless" ($T: typeid) -> ^T {
 
 // Starts init, and then handles its requests. Runs on the first thread.
 hardware_run :: proc "contextless" () -> ! {
-	@(static, rodata) init_image := #load("../build/init.exe")
-	@(static, rodata) fat_image := #load("../build/fat.exe")
+	@(static, rodata) init_image := #load("../build/programs/init.exe")
+	@(static, rodata) fat_image := #load("../build/programs/fat.exe")
 
 	s := shared_new(ipc.System)
 	g_system = s

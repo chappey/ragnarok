@@ -13,7 +13,7 @@ more. Services 92
 */
 
 symbols_path :: proc(name: string) -> string {
-	return fmt.tprintf("build/%s.names", name)
+	return fmt.tprintf("%s/%s.names", CACHE_DIR, name)
 }
 
 symbols_write :: proc(j: Job) {
@@ -38,11 +38,11 @@ symbols_write :: proc(j: Job) {
 // The linker keeps the one section of code of a program as it is, so the entry says where all of it went.
 @(private = "file")
 program_symbols :: proc(name: string) -> []Symbol {
-	image := read_file(fmt.tprintf("build/%s.exe", name))
+	image := read_file(program_exe(name))
 	entry := u64((^u32le)(&image[int((^u32le)(&image[0x3C])^) + 4 + size_of(Coff_Header) + 16])^)
 	found: [dynamic]Symbol
 	append(&found, Symbol{"program_main", entry})
-	object_read(&found, read_file(fmt.tprintf("build/%s.obj", name)))
+	object_read(&found, read_file(fmt.tprintf("%s/%s.obj", CACHE_DIR, name)))
 	slice.stable_sort_by(found[:], proc(a, b: Symbol) -> bool { return a.at < b.at })
 	return found[:]
 }

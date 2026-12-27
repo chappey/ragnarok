@@ -19,7 +19,7 @@ KERNEL :: "EFI/BOOT/BOOTX64.EFI" // a list without it is not of a whole system
 
 // The same key as init's: a kernel only takes the next one from whoever signed for this one.
 @(rodata)
-g_key := #load("../../../build/lms.pub")
+g_key := #load("../../../build/cache/lms.pub")
 
 g_staged: ipc.Files // the folder with the new files
 g_running: ipc.Files // the system that runs, but only while we do not write: then its volume has no service

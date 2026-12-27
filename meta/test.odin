@@ -31,7 +31,7 @@ check :: proc(args: []string) {
 	faults := docs_check()
 	names := concat(PROGRAMS, AWAY)
 	for name in names[:EMBEDDED] {
-		if path := fmt.tprintf("build/%s.exe", name); !os.exists(path) {
+		if path := program_exe(name); !os.exists(path) {
 			write_file(path, nil)
 		}
 	}
@@ -109,7 +109,7 @@ test :: proc(args: []string) {
 // One thread: the libraries make their tables when they are first used, as each program of the system has only one.
 test_command :: proc() -> []string {
 	return concat({
-		"odin", "test", "tests", "-out:build/tests.exe", HOST_FLAG, "-define:ODIN_TEST_FANCY=false", "-define:ODIN_TEST_THREADS=1", "-define:ODIN_TEST_LOG_LEVEL=warning",
+		"odin", "test", "tests", "-out:" + CACHE_DIR + "/tests.exe", HOST_FLAG, "-define:ODIN_TEST_FANCY=false", "-define:ODIN_TEST_THREADS=1", "-define:ODIN_TEST_LOG_LEVEL=warning",
 	}, TEST_FLAGS)
 }
 

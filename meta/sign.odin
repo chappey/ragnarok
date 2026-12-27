@@ -17,8 +17,8 @@ import "../userspace/lib/manifest"
 KEY_NAME    :: "lms.key"
 KEY_FILE    :: "build/" + KEY_NAME
 KEY_NEXT    :: ".new" // behind its path: made by whoever takes a leaf, so there is only one at a time
-BUILD_KEY_FILE :: "build/build.key"
-PUBLIC_FILE :: "build/lms.pub" // for init
+BUILD_KEY_FILE :: CACHE_DIR + "/build.key"
+PUBLIC_FILE :: CACHE_DIR + "/lms.pub" // for init
 
 Signing_Key :: struct #packed {
 	public: lms.Public_Key, // its root is worked out from the rest

@@ -190,13 +190,13 @@ kernel_job :: proc(s: ^Sources, vet: string, profile: Profile) -> Job {
 	return {
 		name     = KERNEL,
 		commands = slice.clone([][]string{
-			slice.clone([]string{NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", "build/arch.obj"}),
+			slice.clone([]string{NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", CACHE_DIR + "/arch.obj"}),
 			concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, CODE_FLAGS, {vet}, KERNEL_FLAGS[profile], path_flags(profile)),
 			concat(
-				{LLD_LINK, "/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib"},
+				{LLD_LINK, "/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib", "/noimplib"},
 				// The compiler only makes DWARF for this target, so a .pdb has nothing but names.
-				{"/debug", "/pdb:build/kernel.pdb", "/pdbaltpath:kernel.pdb"} if profile == .Release else {"/debug:dwarf", "/ignore:longsections"},
-				{"/map:" + KERNEL_MAP, "/out:" + EFI, KERNEL_OBJ, "build/arch.obj"},
+				{"/debug", "/pdb:" + CACHE_DIR + "/kernel.pdb", "/pdbaltpath:kernel.pdb"} if profile == .Release else {"/debug:dwarf", "/ignore:longsections"},
+				{"/map:" + KERNEL_MAP, "/out:" + EFI, KERNEL_OBJ, CACHE_DIR + "/arch.obj"},
 			),
 		}),
 		from     = from[:],
@@ -219,12 +219,16 @@ stack_of :: proc(program: string) -> int {
 	return STACK_BROWSE if program == "browse" else STACK
 }
 
+program_exe :: proc(name: string) -> string {
+	return fmt.tprintf("%s/%s.exe", PROGRAMS_DIR, name)
+}
+
 // The address is the first that is not the kernel's.
 program_job :: proc(s: ^Sources, name, folder, vet: string, o: Build_Options) -> Job {
-	object, path := fmt.tprintf("build/%s.obj", name), fmt.tprintf("build/%s.exe", name)
+	object, path := fmt.tprintf("%s/%s.obj", CACHE_DIR, name), program_exe(name)
 	source := fmt.tprintf("%s/%s", folder, name)
 	link := concat({
-		LLD_LINK, "/subsystem:native", "/entry:program_main", "/nodefaultlib", "/fixed",
+		LLD_LINK, "/subsystem:native", "/entry:program_main", "/nodefaultlib", "/noimplib", "/fixed",
 		"/base:0x400000000000", fmt.tprintf("/stack:%d", stack_of(name)),
 	})
 	commands: [dynamic][]string
@@ -235,7 +239,7 @@ program_job :: proc(s: ^Sources, name, folder, vet: string, o: Build_Options) ->
 	)
 	append(&outputs, path, symbols_path(name))
 	if o.profile == .Debug { // beside it, as the machine would map and check all of that
-		symbols := fmt.tprintf("build/%s.sym", name)
+		symbols := fmt.tprintf("%s/%s.sym", PROGRAMS_DIR, name)
 		append(&commands, concat(link, {"/debug:dwarf", "/ignore:longsections", fmt.tprintf("/out:%s", symbols), object}))
 		append(&outputs, symbols)
 	}
@@ -303,7 +307,7 @@ job_digest :: proc(s: ^Sources, j: Job, tools: string) -> Digest {
 }
 
 stamp_path :: proc(name: string) -> string {
-	return fmt.tprintf("build/%s.stamp", name)
+	return fmt.tprintf("%s/%s.stamp", CACHE_DIR, name)
 }
 
 /*
@@ -432,12 +436,12 @@ job_start :: proc(j: ^Job) {
 }
 
 job_said :: proc(j: Job) -> string {
-	return fmt.tprintf("build/%s.txt", j.name)
+	return fmt.tprintf("%s/%s.txt", CACHE_DIR, j.name)
 }
 
 // -- How long each took the last time --
 
-TIMES_FILE :: "build/.timings"
+TIMES_FILE :: CACHE_DIR + "/.timings"
 
 times_read :: proc() -> (times: map[string]f64) {
 	data, err := os.read_entire_file(TIMES_FILE, context.allocator)
@@ -505,7 +509,7 @@ app_build :: proc(args: []string) {
 	s: Sources
 	job := program_job(&s, name, folder[:at] if at > 0 else "/" if at == 0 else ".", vet_packages(&s), o)
 	targets_run(&s, {job}, o, began)
-	fmt.printfln("Built build/%s.exe", name)
+	fmt.printfln("Built %s", program_exe(name))
 }
 
 // Builds the whole system, and packs it.
@@ -525,7 +529,7 @@ build_image :: proc(key: ^Signing_Key, key_path: string, o: Build_Options) {
 	append(&parts, string(hex.encode(read_file(PUBLIC_FILE))))
 	nodes_name(files, "", &parts)
 	inputs := digest_behind(&s, package_files(&s, "meta"), ..parts[:]) // how it is packed counts too
-	STAMP :: SYSTEM_IMAGE + ".stamp"
+	STAMP :: CACHE_DIR + "/ragnarok.img.stamp"
 	if !o.rebuild && stamp_fits(STAMP, inputs, {SYSTEM_IMAGE}) {
 		fmt.printfln("  image   %s  up to date", SYSTEM_IMAGE)
 		return
@@ -559,7 +563,7 @@ system_files :: proc(firmware: []Node, o: Build_Options) -> []Node {
 	for name in programs_of(o)[EMBEDDED:] {
 		append(&programs, Node{
 			name = fmt.tprintf("%s.EXE", strings.to_upper(name)),
-			data = read_file(fmt.tprintf("build/%s.exe", name)),
+			data = read_file(program_exe(name)),
 		})
 	}
 	append(&programs,

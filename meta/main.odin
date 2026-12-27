@@ -8,10 +8,14 @@ import "core:strings"
 
 // The one harness: odin run meta -- <command>
 
-SYSTEM_IMAGE :: "build/ragnarok.img"
-EFI        :: "build/BOOTX64.EFI"
-KERNEL_OBJ :: "build/kernel.obj"
-KERNEL_MAP :: "build/kernel.map"
+BUILD_DIR    :: "build"
+PROGRAMS_DIR :: BUILD_DIR + "/programs"
+CACHE_DIR    :: BUILD_DIR + "/cache"
+
+SYSTEM_IMAGE :: BUILD_DIR + "/ragnarok.img"
+EFI          :: CACHE_DIR + "/BOOTX64.EFI"
+KERNEL_OBJ   :: CACHE_DIR + "/kernel.obj"
+KERNEL_MAP   :: CACHE_DIR + "/kernel.map"
 
 // A window, and a sound card without a microphone that plays on the host's default output. QEMU empties the card's buffer
 // every millisecond and not every 10, or it throws much of the sound away. Drivers 9.5
@@ -40,7 +44,7 @@ USAGE :: `Commands:
              All commands that build also take:
     --fast          compile without much optimizing: the whole system in a few seconds. It runs slower
     --release       optimize for speed, which is what they do if nothing is said, but for 'debug'
-    --debug         for a debugger: lines in the kernel, and a build/<name>.sym with them for each program
+    --debug         for a debugger: lines in the kernel, and a build/programs/<name>.sym with them for each program
     -j<n>           compile so many at once, or --jobs=<n>; if not: one less than there are processors, up to 8.
                     With 'ready' and 'test --vm' also so many machines
     --rebuild       build all of it anew, or --force
@@ -86,7 +90,7 @@ USAGE :: `Commands:
     --firmware=<path>
                     of the wireless card, if it is not at build/firmware/iwlwifi-8265-36.ucode
   usb --list show the disks on USB, and how to write the image to one; it never writes to any itself
-  app <dir>  build the program in a folder, as build/<name of the folder>.exe
+  app <dir>  build the program in a folder, as build/programs/<name of the folder>.exe
   run        boot in QEMU, full screen (Ctrl+Alt+F toggles)
   debug      boot paused, waiting for a debugger on port 1234
   log        boot headless, tracing interrupts to build/qemu.log
@@ -169,7 +173,8 @@ main :: proc() {
 	if err := os.set_working_directory(#directory + "/.."); err != nil {
 		fail("cannot enter the repository root: %v", err)
 	}
-	os.make_directory_all("build")
+	os.make_directory_all(CACHE_DIR)
+	os.make_directory_all(PROGRAMS_DIR)
 	g_own_path = host_step_aside()
 
 	command := os.args[1] if len(os.args) > 1 else "build"
@@ -276,7 +281,7 @@ fail :: proc(format: string, args: ..any) -> ! {
 		_ = os.process_kill(g_vm)
 		_, _ = os.process_wait(g_vm)
 	}
-	os.remove_all(fmt.tprintf("build/vm-%d", os.get_pid())) // if there is one
+	os.remove_all(fmt.tprintf("%s/vm-%d", CACHE_DIR, os.get_pid())) // if there is one
 	fmt.eprint("Error: ")
 	fmt.eprintfln(format, ..args)
 	os.exit(1)
@@ -291,7 +296,7 @@ start :: proc(command: []string) -> os.Process {
 }
 
 // How to start a program that lies in our folder. By a relative path Windows may only look beside this program, which can be
-// a copy in build/: NoDefaultCurrentDirectoryInExePath in the environment does that.
+// a copy in build/cache/: NoDefaultCurrentDirectoryInExePath in the environment does that.
 program_path :: proc(path: string) -> string {
 	absolute, err := os.get_absolute_path(path, context.allocator)
 	return absolute if err == nil else path
@@ -348,7 +353,7 @@ write_file :: proc(path: string, data: []u8) {
 // Newer versions of QEMU let devices past the IOMMU unless asked not to; older ones do not know the option. Each QEMU is
 // asked once.
 iommu_option :: proc(qemu: string) -> string {
-	FILE   :: "build/.qemu-iommu"
+	FILE   :: CACHE_DIR + "/.qemu-iommu"
 	OPTION :: "amd-iommu,dma-remap=on"
 	mark := file_mark(qemu) or_else ""
 	there, err := os.read_entire_file(FILE, context.allocator)
@@ -487,7 +492,7 @@ vm :: proc(o: Options, extra: ..[]string) {
 
 // What the machine of this process needs only while it runs.
 vm_folder :: proc() -> string {
-	folder := fmt.tprintf("build/vm-%d", os.get_pid())
+	folder := fmt.tprintf("%s/vm-%d", CACHE_DIR, os.get_pid())
 	os.make_directory_all(folder)
 	return folder
 }
@@ -548,7 +553,7 @@ asm_dump :: proc(symbol: string) {
 	}
 	// The object files keep the symbol names that the linked image drops
 	state, stdout, stderr, exec_err := os.process_exec(
-		{command = {host_find_tool("llvm-objdump"), "-d", "-M", "intel", KERNEL_OBJ, "build/arch.obj"}},
+		{command = {host_find_tool("llvm-objdump"), "-d", "-M", "intel", KERNEL_OBJ, CACHE_DIR + "/arch.obj"}},
 		context.allocator,
 	)
 	if exec_err != nil {
@@ -583,9 +588,24 @@ sym_dump :: proc() {
 }
 
 clean :: proc() {
-	files, err := os.read_all_directory_by_path("build", context.allocator)
+	files, err := os.read_all_directory_by_path(BUILD_DIR, context.allocator)
 	for file in files {
-		if err == nil && file.name != KEY_NAME && file.name != PUPPET_NAME && file.name != MESH_NAME && file.name != "firmware" && !strings.has_prefix(file.name, "files.img") && !strings.has_prefix(file.name, "meta-") { // this program, perhaps
+		if err != nil {
+			break
+		}
+		switch {
+		case file.name == KEY_NAME, file.name == PUPPET_NAME, file.name == MESH_NAME, file.name == "firmware",
+			strings.has_prefix(file.name, "files.img"):
+			continue
+		case file.name == "cache":
+			cached, cache_err := os.read_all_directory_by_path(file.fullpath, context.allocator)
+			err = cache_err
+			for entry in cached {
+				if err == nil && !strings.has_prefix(entry.name, "meta-") { // this program, perhaps
+					err = os.remove_all(entry.fullpath)
+				}
+			}
+		case:
 			err = os.remove_all(file.fullpath)
 		}
 	}

@@ -11,7 +11,7 @@ import "lib:sys"
 
 // The key that meta/ has made for this build
 @(rodata)
-g_key := #load("../../../build/lms.pub")
+g_key := #load("../../../build/cache/lms.pub")
 
 g_boot: int // the volume of the system, or -1
 g_signed: []manifest.Entry // in memory of its own

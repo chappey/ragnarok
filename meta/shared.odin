@@ -136,7 +136,7 @@ passed_write :: proc(name, digest: string) {
 }
 
 passed_path :: proc(name: string) -> string {
-	return fmt.tprintf("build/%s.passed", name)
+	return fmt.tprintf("%s/%s.passed", CACHE_DIR, name)
 }
 
 passed_shared :: proc(name, digest: string) -> string {

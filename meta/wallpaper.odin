@@ -33,7 +33,7 @@ WAVES := [?]Wave{ // the farthest first
 
 // It takes a while to draw, and is always the same if nobody has changed the code for it.
 wallpaper_cached :: proc(o: Build_Options) -> []u8 {
-	FILE  :: "build/default_wallpaper.png"
+	FILE  :: CACHE_DIR + "/default_wallpaper.png"
 	STAMP :: FILE + ".stamp"
 	s: Sources
 	inputs := digest_behind(&s, {"meta/wallpaper.odin"})

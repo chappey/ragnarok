@@ -22,7 +22,7 @@ SUITE    :: "../../thirdparty/test262"
 @(private="file")
 BASELINE :: "meta/conform_js/baseline.txt"
 @(private="file")
-WORKER   :: "build/conform-js.exe"
+WORKER   :: CACHE_DIR + "/conform-js.exe"
 @(private="file")
 RESULTS  :: "build/conform-js.txt"
 

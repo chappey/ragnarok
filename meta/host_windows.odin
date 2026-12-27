@@ -19,12 +19,12 @@ host_check_build :: proc() {}
 host_step_aside :: proc() -> string {
 	own, err := os.get_executable_path(context.allocator)
 	if here, _ := os.get_absolute_path("meta.exe", context.allocator); err == nil && strings.equal_fold(own, here) {
-		aside := fmt.tprintf("build/meta-%d.exe", os.get_pid())
+		aside := fmt.tprintf("%s/meta-%d.exe", CACHE_DIR, os.get_pid())
 		if os.rename("meta.exe", aside) == nil {
 			own = aside
 		}
 	}
-	files, _ := os.read_all_directory_by_path("build", context.allocator)
+	files, _ := os.read_all_directory_by_path(CACHE_DIR, context.allocator)
 	for file in files {
 		number := strings.trim_prefix(strings.trim_prefix(strings.trim_suffix(file.name, ".exe"), "meta-"), "vm-")
 		pid, is_number := strconv.parse_uint(number, 10)

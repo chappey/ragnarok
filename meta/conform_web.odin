@@ -16,7 +16,7 @@ WPT_SUITE   :: "../../thirdparty/wpt" // beside the repository, if --suite does 
 WPT_COMMIT  :: "2d7e1d078dab95c452c049b9b2277480fc099c6c" // of December 2026
 WPT_RESULTS :: "meta/conform_web/results.txt"
 WPT_FOLDER  :: "build/conform-web"
-WPT_PROGRAM :: "build/conform-web.exe"
+WPT_PROGRAM :: CACHE_DIR + "/conform-web.exe"
 WPT_LIMIT   :: 10 * time.Second // our choice: a page takes some milliseconds
 WPT_JOBS    :: 4 // our choice: the computer is still there for other things
 
