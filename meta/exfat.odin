@@ -21,7 +21,7 @@ EMPTY_IMAGE   :: CACHE_DIR + "/empty.img" // for ephemeral machines: only what e
 // What every new disk has, for something to open in each app. From there on it is the user's.
 samples_tree :: proc() -> []Node {
 	nodes := make([]Node, 5)
-	nodes[0] = {name = "bookmarks.ini", data = read_file("meta/samples/bookmarks.ini")}
+	nodes[0] = {name = "bookmarks.ini", data = read_file("meta/assets/bookmarks.ini")}
 	nodes[1] = {name = "samples", children = sample_files({
 		"rfc1149_avian_ip.pdf", "voluspa_edda.pdf", "tcpip_field_ref.pdf", "welcome.md", "handbook.epub", "welcome.html", "valknut.jpg", "valknut.gif", "samples.zip",
 		"before.txt", "after.txt", "changes.patch", "mandel.odin", "mandel.wasm", "pictures.rk", "worlds.json", "example.ini",
@@ -37,7 +37,7 @@ samples_tree :: proc() -> []Node {
 sample_files :: proc(names: []string) -> []Node {
 	nodes := make([]Node, len(names))
 	for name, i in names {
-		nodes[i] = {name = name, data = read_file(fmt.tprintf("meta/samples/%s", name))}
+		nodes[i] = {name = name, data = read_file(fmt.tprintf("meta/assets/%s", name))}
 	}
 	return nodes
 }
@@ -46,9 +46,9 @@ sample_files :: proc(names: []string) -> []Node {
 empty_image_make :: proc() {
 	made, missing := os.modification_time_by_path(EMPTY_IMAGE)
 	if missing == nil {
-		files, err := os.read_all_directory_by_path("meta/samples", context.allocator)
+		files, err := os.read_all_directory_by_path("meta/assets", context.allocator)
 		if err != nil {
-			fail("cannot read meta/samples: %v", err)
+			fail("cannot read meta/assets: %v", err)
 		}
 		for file in files {
 			if time.diff(made, file.modification_time) > 0 {

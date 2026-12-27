@@ -573,18 +573,18 @@ system_files :: proc(firmware: []Node, o: Build_Options) -> []Node {
 		Node{name = "SERIFBLD.TTF", data = read_file("userspace/lib/font/LiberationSerif-Bold.ttf")},
 	)
 	wallpapers := []Node{
-		{name = "VALKNUT.SVG", data = read_file("meta/samples/valknut.svg")},
-		{name = "DEFAULT.PNG", data = wallpaper_cached(o)},
-		{name = "AURORA.PNG", data = read_file("meta/samples/aurora.png")},
+		{name = "VALKNUT.SVG", data = read_file("meta/assets/valknut.svg")},
+		{name = "DEFAULT.PNG", data = read_file("meta/assets/default_wallpaper.png")},
+		{name = "AURORA.PNG", data = read_file("meta/assets/aurora.png")},
 	}
 	music := []Node{
-		{name = "VALKYRIES.FLAC", data = read_file("meta/samples/valkyries.flac")},
-		{name = "GOTTERDAMMERUNG.FLAC", data = read_file("meta/samples/gotterdammerung.flac")},
-		{name = "HORN.WAV", data = read_file("meta/samples/horn.wav")},
-		{name = "WAGNER.M3U", data = read_file("meta/samples/wagner.m3u")},
+		{name = "VALKYRIES.FLAC", data = read_file("meta/assets/valkyries.flac")},
+		{name = "GOTTERDAMMERUNG.FLAC", data = read_file("meta/assets/gotterdammerung.flac")},
+		{name = "HORN.WAV", data = read_file("meta/assets/horn.wav")},
+		{name = "WAGNER.M3U", data = read_file("meta/assets/wagner.m3u")},
 	}
 	videos := []Node{
-		{name = "GOTTERDAMMERUNG.MKV", data = read_file("meta/samples/gotterdammerung.mkv")},
+		{name = "GOTTERDAMMERUNG.MKV", data = read_file("meta/assets/gotterdammerung.mkv")},
 	}
 	documents: [dynamic]Node
 	for name in cite.documents {
