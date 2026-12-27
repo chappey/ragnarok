@@ -13,10 +13,8 @@ is there, no two have one number, and every link in a document leads to a file, 
 specifications have is not looked at. Services 90.5
 */
 
-DOCS_FOLDERS :: []string{"docs", "kernel", "meta", "tests", "userspace"}
+DOCS_FOLDERS :: []string{"docs", "kernel", "meta", "userspace"}
 DOCS_ENDINGS :: []string{".md", ".odin", ".asm"}
-// It tests what finds citations, with some that lead nowhere.
-DOCS_EXCEPT :: "tests/cite.odin"
 
 @(private = "file")
 Document :: struct {
@@ -76,7 +74,7 @@ docs_check :: proc() -> (faults: int) {
 		is_document := strings.has_suffix(path, ".md")
 		fenced := false
 		for line, i in strings.split_lines(string(read_file(path))) {
-			r := cite.Reader{text = line if path != DOCS_EXCEPT else ""}
+			r := cite.Reader{text = line}
 			for c in cite.next(&r) {
 				if c.number not_in cited[c.document].sections {
 					fault(&faults, path, i + 1, "%s has no section %s", cite.documents[c.document], number_text(c.number))

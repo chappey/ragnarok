@@ -21,7 +21,6 @@ Wire :: struct {
 	socket:   net.TCP_Socket,
 	secret:   bool,
 	broken:   string, // why nothing more goes over it, or ""
-	machine:  ^Machine, // with one, a limit goes by what it does. patience.odin
 	mesh:     ^Mesh, // instead of all of that: it goes through a mesh
 	from, to: Direction,
 	record:   []u8, // room for one that comes. Its memory is of the start, so whoever asks can free what came since

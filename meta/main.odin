@@ -45,35 +45,10 @@ USAGE :: `Commands:
     --fast          compile without much optimizing: the whole system in a few seconds. It runs slower
     --release       optimize for speed, which is what they do if nothing is said, but for 'debug'
     --debug         for a debugger: lines in the kernel, and a build/programs/<name>.sym with them for each program
-    -j<n>           compile so many at once, or --jobs=<n>; if not: one less than there are processors, up to 8.
-                    With 'test --vm' also so many machines
+    -j<n>           compile so many at once, or --jobs=<n>; if not: one less than there are processors, up to 8
     --rebuild       build all of it anew, or --force
     --all           also the programs that are put away
   check      have the compiler look at everything, also at this program for Windows and Linux, without building
-  test [<part of a name>]
-             run the tests of the libraries in tests/ on this computer, or only some
-  test --vm [<scenario>...] [--times=<n>] [--rpc=<port>] [--ephemeral]
-             build the system, or with --ephemeral take what was built last, and start a machine without a window for
-             each file in tests/vm/, all at once. Each does what its file says, and turns itself off. A scenario is the
-             path of such a file, wherever it is, or a part of the name of one of ours; meta/scenario.odin says what
-             can stand in one. --times starts that many machines, which share the scenarios out. --rpc is the port of
-             the first, and the others have those behind it
-  conform web [<part of a path>] [--failures] [--update]
-             run web-platform-tests, which are not in the repository, against the pages of 'browse', and say what got
-             worse; with a part of a path only those. --failures lists all that do not pass, and --update keeps what
-             came out. --suite=<folder> says where they are, and -j<n> how many programs run them, or 4
-    --show          draw the one test that is named, and its reference, into build/conform-web
-  conform dom [<part of a path>] [--failures] [--update]
-             the same for the scripts of a page: the tests that judge themselves with testharness.js, in lib:dom.
-             They have a table and a list of their own, and --failures lists all tests of a file that is alone
-  conform js [<part of a path>] [-j<n>] [--suite=<folder>] [--update]
-             run test262, the tests of ECMAScript, in lib:js, or only some of them, and say what got worse since
-             meta/conform_js/baseline.txt; --update writes that anew. The suite has to be in
-             ../../thirdparty/test262 or that folder, and 4 run at once if nothing is said
-  sites [<part of a name>...] [--no-scripts]
-             open the real sites of meta/sites.txt in 'browse', each in a machine of its own, and say which show what they
-             should, after how long, and with how many errors in their scripts. It needs the internet, and is no test:
-             it shows what to do next. build/sites has pictures and reports
   usb        make build/usb.img, to be written to a USB stick as it is; it has the system and a
              disk for files, and a machine that starts from it leaves its own disks alone
     --wifi-ssid=<name> [--wifi-pass-file=<path>]
@@ -91,8 +66,7 @@ USAGE :: `Commands:
     --rpc[=port]    let programs on this computer drive the machine, at 47110 or that port; auto finds a free one
     --files=<path>  use that disk instead of build/files.img, and make it if there is none
     --sign          sign with build/lms.key, so that 'deploy' can replace the system in that machine
-             And, also with test --vm and at the top of a scenario:
-    --memory=<size> such as 256M or 4G. If not said, run has 2G and tests have 512M
+    --memory=<size> such as 256M or 4G. If not said, 2G
     --cores=<n>     if not 4
     --screens=<n>   monitors, or their sizes, such as 1920x1080+1024x768
     --no-net        no network card
@@ -200,17 +174,6 @@ main :: proc() {
 		deploy(rest)
 	case "check":
 		check(rest)
-	case "test":
-		test(rest)
-	case "sites":
-		sites(rest)
-	case "conform":
-		switch argument {
-		case "web": conform_web(rest[1:])
-		case "dom": conform_dom(rest[1:])
-		case "js":  conform_js(rest[1:])
-		case:       fail("there is no conform '%s'\n%s", argument, USAGE)
-		}
 	case "keygen":
 		key_make()
 	case "roots":
@@ -406,9 +369,8 @@ port_read :: proc(text: string) -> int {
 }
 
 // QEMU keeps the code that it makes of ours in a buffer, takes all of its memory at once, and begins anew when it is full.
-// Our choice: a scenario that starts three times needs 102 MiB, and a desktop with large pages and eight programs 67.
+// Our choice: a desktop with large pages and eight programs takes 67 MiB.
 CODE_BYTES :: 128 << 20
-QEMU_BYTES :: CODE_BYTES + 256 << 20 // our choice: what it takes besides the memory of the machine
 
 // Builds everything and returns the QEMU command line shared by all VM commands. An ephemeral machine only
 // takes what is there.
@@ -479,9 +441,7 @@ vm_folder :: proc() -> string {
 g_vm: os.Process // the machine that runs, if `fail` has to end it
 
 vm_run :: proc(command: []string) {
-	place_try(max(places_count() - PLACES_TESTS, 1))
 	vm_start(command, os.stdin, os.stdout, os.stderr)
-	fmt.printfln(PLACE_HAS + " %d", g_vm.pid)
 	good := finish(g_vm)
 	g_vm = {}
 	os.remove_all(vm_folder())

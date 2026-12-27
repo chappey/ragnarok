@@ -124,12 +124,6 @@ host_hold :: proc(path: string) -> bool {
 	return windows.CreateFileW(windows.utf8_to_wstring(path), windows.GENERIC_READ, 0, nil, windows.OPEN_ALWAYS, 0, nil) != windows.INVALID_HANDLE_VALUE
 }
 
-// How much memory a program can still ask for.
-host_memory_free :: proc() -> i64 {
-	status := windows.MEMORYSTATUSEX{dwLength = size_of(windows.MEMORYSTATUSEX)}
-	return i64(status.ullAvailPageFile) if windows.GlobalMemoryStatusEx(&status) else max(i64)
-}
-
 // Has a file, which is empty yet, take no room for what nobody writes. Neither has to work.
 host_file_thin :: proc(file: ^os.File, path: string, passing: bool) {
 	FSCTL_SET_SPARSE :: 0x900C4
@@ -138,20 +132,6 @@ host_file_thin :: proc(file: ^os.File, path: string, passing: bool) {
 	if passing {
 		windows.SetFileAttributesW(windows.utf8_to_wstring(path), windows.FILE_ATTRIBUTE_TEMPORARY)
 	}
-}
-
-// How long the processor worked for a process, all threads together. 0 if it is gone.
-host_process_seconds :: proc(pid: int) -> f64 {
-	process := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, u32(pid))
-	if process == nil {
-		return 0
-	}
-	defer windows.CloseHandle(process)
-	created, ended, kernel, user: windows.FILETIME
-	if !windows.GetProcessTimes(process, &created, &ended, &kernel, &user) {
-		return 0
-	}
-	return f64(transmute(u64)kernel + transmute(u64)user) / 1e7 // of 100 ns
 }
 
 foreign import kernel32 "system:Kernel32.lib"

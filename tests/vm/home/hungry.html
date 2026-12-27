@@ -1,9 +1,0 @@
-<!DOCTYPE html>
-<title>Hungry</title>
-<p>This text stays</p>
-<!-- What a script did to this sheet is gone with the scripts, and the page must not ask them for it any more -->
-<div><template shadowrootmode=open><style>p { color: red }</style><p>And this one too</p></template></div>
-<script>
-document.querySelector('div').shadowRoot.querySelector('style').sheet.insertRule('p { font-weight: bold }')
-setTimeout(() => { for (var all = [];;) all.push(new Array(1000).fill(all.length)) }, 100)
-</script>

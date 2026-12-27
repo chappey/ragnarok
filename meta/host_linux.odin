@@ -49,34 +49,8 @@ host_hold :: proc(path: string) -> bool {
 	return true
 }
 
-// How much memory a program can still ask for. proc_meminfo(5)
-host_memory_free :: proc() -> i64 {
-	data, _ := os.read_entire_file("/proc/meminfo", context.allocator)
-	text := string(data)
-	for line in strings.split_lines_iterator(&text) {
-		if strings.has_prefix(line, "MemAvailable:") {
-			kib, _ := strconv.parse_i64(strings.fields(line)[1], 10)
-			return kib << 10
-		}
-	}
-	return max(i64)
-}
-
 // A file takes no room for what nobody writes as it is.
 host_file_thin :: proc(file: ^os.File, path: string, passing: bool) {}
-
-// How long the processor worked for a process, all threads together. 0 if it is gone. proc_pid_stat(5), utime and stime
-host_process_seconds :: proc(pid: int) -> f64 {
-	data, _ := os.read_entire_file(fmt.tprintf("/proc/%d/stat", pid), context.allocator)
-	text := string(data)
-	words := strings.fields(text[strings.last_index_byte(text, ')') + 1:]) // the third one is the first behind the name
-	if len(words) < 13 {
-		return 0
-	}
-	user, _ := strconv.parse_i64(words[11], 10)
-	kernel, _ := strconv.parse_i64(words[12], 10)
-	return f64(user + kernel) / 100 // as USER_HZ is everywhere on x86-64
-}
 
 // Nothing that os offers there ties a process to this one, so a machine goes on if `meta` is killed.
 host_tie :: proc(process: os.Process) {}

@@ -4,6 +4,7 @@ import "base:runtime"
 import "core:encoding/base64"
 import "core:encoding/json"
 import "core:fmt"
+import "core:math/rand"
 import "core:net"
 import "core:os"
 import "core:strings"
@@ -236,18 +237,9 @@ rpc_begin :: proc(wire: ^Wire, method, params: string) -> (id: string) {
 }
 
 rpc_end :: proc(wire: ^Wire, id: string, limit: time.Duration) -> (result: string, object: json.Object, why: string) {
-	p: Patience
-	if wire.machine != nil {
-		p = patience_begin(wire.machine, limit)
-		rpc_wait(wire^, READY_WAIT)
-	} else {
-		rpc_wait(wire^, limit)
-	}
-	response, in_time := rpc_receive(wire, id, patience = &p if wire.machine != nil else nil)
+	rpc_wait(wire^, limit)
+	response, in_time := rpc_receive(wire, id)
 	if !in_time {
-		if p.why != "" {
-			return "", nil, fmt.tprintf("no answer: %s", p.why)
-		}
 		return "", nil, wire.broken if wire.broken != "" else "the machine does not answer any more"
 	}
 	RESULT :: "\"result\":"
@@ -263,11 +255,30 @@ rpc_end :: proc(wire: ^Wire, id: string, limit: time.Duration) -> (result: strin
 	return
 }
 
-// Whether the response has come by now. It takes it, so rpc_end finds none.
-rpc_is_there :: proc(wire: ^Wire, id: string) -> bool {
-	rpc_wait(wire^, time.Millisecond)
-	_, in_time := rpc_receive(wire, id)
-	return in_time
+/*
+A port that nobody listens at, and that no other `meta` takes until this process ends: a file beside what the worktrees
+share stands for each. They are below those that Windows gives to connections (49152 and up) and Linux (32768 and up),
+as it hands these out one after another, so any program could get one before QEMU listens there.
+https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/default-dynamic-port-range-tcpip-chang
+*/
+port_free :: proc() -> int {
+	FIRST, COUNT :: 20480, 1024 // our choice
+	folder := shared_path("ports")
+	if folder != "" && os.make_directory_all(folder) != nil && !os.is_dir(folder) {
+		folder = ""
+	}
+	start := rand.int_max(COUNT)
+	for i in 0 ..< COUNT {
+		port := FIRST + (start + i) % COUNT
+		if folder != "" && !host_hold(fmt.tprintf("%s/%d", folder, port)) {
+			continue
+		}
+		if socket, err := net.listen_tcp({net.IP4_Loopback, port}); err == nil { // another program may have it
+			net.close(socket)
+			return port
+		}
+	}
+	fail("cannot find a free port")
 }
 
 // The params as one line, which is what ends a request. A line break between two values means nothing and is
@@ -341,7 +352,7 @@ rpc_send :: proc(wire: ^Wire, text: string) {
 // Waits for the response to `id` with `kind` behind it, and returns the rest of it without its last bracket.
 // False if nothing came for as long as the socket waits, or the connection is broken. Any other line is told of, and dropped: somebody
 // before us did not wait for it.
-rpc_receive :: proc(wire: ^Wire, id: string, kind := "", patience: ^Patience = nil) -> (string, bool) {
+rpc_receive :: proc(wire: ^Wire, id: string, kind := "") -> (string, bool) {
 	start := fmt.tprintf("{{\"id\":\"%s%s\",", id, kind)
 	ours := fmt.tprintf("{{\"id\":\"%s", id) // also what comes late to a second question of rpc_ready
 	line := strings.builder_make()
@@ -353,11 +364,6 @@ rpc_receive :: proc(wire: ^Wire, id: string, kind := "", patience: ^Patience = n
 			count, in_time = wire_receive(wire, chunk)
 		}
 		if !in_time {
-			if wire.broken == "" && patience != nil {
-				if patience_end(wire.machine, patience) == "" {
-					continue
-				}
-			}
 			return "", false
 		}
 		for c in chunk[:count] {

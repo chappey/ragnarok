@@ -9,9 +9,9 @@ import "core:strings"
 import "../userspace/lib/symbols"
 
 /*
-The names of the procedures of each program and of the kernel, for `crash` on the machine and failure reports in
-`test --vm`. They come from the COFF object files (and the linker map for the kernel), as a release has them nowhere
-else. What the compiler has put into its caller has no name of its own any more. Services 92
+The names of the procedures of each program and of the kernel, for `crash` on the machine. They come from the COFF
+object files (and the linker map for the kernel), as a release has them nowhere else. What the compiler has put into
+its caller has no name of its own any more. Services 92
 */
 
 KERNEL_BASE :: 0x1_4000_0000 // what the linker takes if nobody says anything
@@ -186,30 +186,4 @@ name_short :: proc(name: string) -> string {
 		short = short[:at]
 	}
 	return short
-}
-
-// Every crash that a log of the kernel has, in words.
-crashes_text :: proc(log: string) -> string {
-	b := strings.builder_make()
-	rest := log
-	for c in symbols.crash_next(&rest) {
-		fmt.sbprintfln(&b, "%s: %s %s", c.program, c.reason, c.details)
-		for i in 0 ..< c.count {
-			at := c.at[i]
-			fmt.sbprintfln(&b, "  %s %s", "in" if i == 0 else "called from", program_name_at(c.program, at) or_else fmt.tprintf("0x%x", at))
-		}
-	}
-	return strings.to_string(b)
-}
-
-// The procedure at an address of a program that was built last, and how far into it that is.
-program_name_at :: proc(program: string, address: u64) -> (text: string, ok: bool) {
-	bytes, err := os.read_entire_file(symbols_path(program), context.allocator)
-	if err != nil {
-		return
-	}
-	table := symbols.open(bytes) or_return
-	buffer: [symbols.NAME_BYTES]u8
-	name, into := symbols.find(table, address - symbols.PROGRAM_BASE if address >= symbols.PROGRAM_BASE else address, &buffer) or_return
-	return fmt.aprintf("%s + 0x%x", name, into), true
 }

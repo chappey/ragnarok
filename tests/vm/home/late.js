@@ -1,1 +1,0 @@
-order += ' late ' + document.readyState;

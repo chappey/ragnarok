@@ -1,8 +1,6 @@
 package meta
 
-import "core:encoding/json"
 import "core:fmt"
-import "core:net"
 import "core:os"
 import "core:slice"
 import "core:strconv"
@@ -10,19 +8,18 @@ import "core:strings"
 import "core:time"
 
 /*
-What a machine has beside what every one has: memory, cores, monitors, and more disks, for `run`, `test --vm` and the top of
-a scenario. A disk by a name is made for that machine and is gone with it; one by a path is a file that stays.
+What a machine has beside what every one has: memory, cores, monitors, and more disks, for `run` and `debug`. A disk by
+a name is made for that machine and is gone with it; one by a path is a file that stays.
 */
 
 Machine_Options :: struct {
-	memory:  int, // bytes, or 0 for MEMORY
+	memory:  int, // bytes, or 0 for MEMORY_RUN
 	cores:   int, // or 0 for CORES
 	screens: [][2]int, // sizes in pixels; none for one as QEMU has it
 	no_net:  bool,
 	gpu:     bool, // its graphics card draws in 3D, on that of this computer
 	clock:   string, // UTC when it starts, or "": that of this computer
 	disks:   [dynamic]Disk_Options,
-	control: int, // the port at which QEMU takes orders, or 0
 }
 
 Volume_Kind :: enum {
@@ -46,11 +43,9 @@ Disk_Options :: struct {
 	free:    int, // bytes that are left on each of ours, or -1: nothing is on it
 	rate:    int, // bytes in a second, or 0 for as many as go
 	nvme:    bool, // or USB, which can be pulled out
-	written: int, // bytes, when a scenario last began something
 	warns:   u64, // the bits of Critical Warning that one on NVMe tells of. NVMe Base 2.4, 5.2.13.1.3
 }
 
-MEMORY     :: 512 << 20 // of a machine for tests: what works there works on small ones
 MEMORY_RUN :: 2 << 30 // our choice, for one that somebody works with: large sites need it (Services 65.4)
 CORES      :: 4
 DISKS_MOST :: 4 // our choice: there are ports for no more
@@ -270,7 +265,7 @@ disk_path :: proc(d: Disk_Options, ephemeral: bool) -> string {
 // The part of the command line for all of this.
 machine_arguments :: proc(m: Machine_Options, ephemeral: bool) -> []string {
 	all: [dynamic]string
-	append(&all, "-m", fmt.tprintf("%dM", (m.memory if m.memory != 0 else MEMORY) >> 20), "-smp", fmt.tprint(m.cores if m.cores != 0 else CORES))
+	append(&all, "-m", fmt.tprintf("%dM", (m.memory if m.memory != 0 else MEMORY_RUN) >> 20), "-smp", fmt.tprint(m.cores if m.cores != 0 else CORES))
 	if m.clock != "" {
 		append(&all, "-rtc", fmt.tprintf("base=%s", m.clock))
 	}
@@ -283,9 +278,6 @@ machine_arguments :: proc(m: Machine_Options, ephemeral: bool) -> []string {
 			append(&outputs, fmt.tprintf(`{{"name":"screen%d","xres":%d,"yres":%d}}`, i + 1, size.x, size.y))
 		}
 		append(&all, "-device", fmt.tprintf(`{{"driver":"%s","disable-legacy":"on","iommu_platform":true,"max_outputs":%d,"outputs":[%s]}}`, card, len(outputs), strings.join(outputs[:], ",")))
-	}
-	if m.control != 0 {
-		append(&all, "-qmp", fmt.tprintf("tcp:127.0.0.1:%d,server=on,wait=off", m.control))
 	}
 	for d in m.disks {
 		path := disk_path(d, ephemeral)
@@ -327,150 +319,4 @@ disk_device :: proc(d: Disk_Options) -> string {
 		return fmt.tprintf(`{{"driver":"nvme","id":"%s","serial":"%s","drive":"%s","smart_critical_warning":%d}}`, d.name, d.name, drive, d.warns)
 	}
 	return fmt.tprintf(`{{"driver":"usb-storage","bus":"xhci.0","id":"%s","serial":"%s","drive":"%s"}}`, d.name, d.name, drive)
-}
-
-// -- Orders to QEMU while the machine runs --
-
-CONTROL_LIMIT :: 10 * time.Second // our choice
-
-// Gives one order, whose arguments are JSON, and returns why it did not work, or "".
-// https://www.qemu.org/docs/master/interop/qmp-spec.html
-control :: proc(port: int, orders: ..[2]string) -> string {
-	_, why := control_ask(port, ..orders)
-	return why
-}
-
-// QEMU has one who gives it orders at a time, and that is us as long as the machine runs.
-@(private = "file")
-g_control: struct {
-	port:   int, // 0: there is no connection
-	socket: net.TCP_Socket,
-	bytes:  [16 << 10]u8, // what came, and was not looked at yet
-	rest:   []u8,
-}
-
-// The same, with what QEMU answers to the last one.
-control_ask :: proc(port: int, orders: ..[2]string) -> (answer: json.Value, why: string) {
-	c := &g_control
-	if c.port != port {
-		control_end()
-		socket, err := net.dial_tcp(net.IP4_Loopback, port)
-		if err != nil {
-			return nil, "QEMU takes no orders"
-		}
-		c.port, c.socket = port, socket
-		if net.set_option(socket, .Receive_Timeout, CONTROL_LIMIT) != nil {
-			control_end()
-			return nil, "cannot limit how long to wait"
-		}
-		control_line() // its greeting
-		if _, why = control_give({"qmp_capabilities", "{}"}); why != "" {
-			return
-		}
-	}
-	for order in orders {
-		if answer, why = control_give(order); why != "" {
-			return nil, why
-		}
-	}
-	return
-}
-
-@(private = "file")
-control_end :: proc() {
-	if g_control.port != 0 {
-		net.close(g_control.socket)
-	}
-	g_control.port, g_control.rest = 0, nil
-}
-
-@(private = "file")
-control_line :: proc() -> (object: json.Object, ok: bool) {
-	c := &g_control
-	line: [dynamic]u8
-	defer delete(line)
-	for {
-		if len(c.rest) == 0 {
-			count, err := net.recv_tcp(c.socket, c.bytes[:])
-			if err != nil || count == 0 {
-				return
-			}
-			c.rest = c.bytes[:count]
-		}
-		end, found := slice.linear_search(c.rest, '\n')
-		append(&line, ..c.rest[:end if found else len(c.rest)])
-		c.rest = c.rest[end + 1:] if found else nil
-		if found {
-			value, _ := json.parse(line[:], .JSON, true)
-			return value.(json.Object)
-		}
-	}
-}
-
-@(private = "file")
-control_give :: proc(order: [2]string) -> (answer: json.Value, why: string) {
-	text := fmt.tprintf("{{\"execute\":\"%s\",\"arguments\":%s}}\n", order[0], order[1])
-	if _, err := net.send_tcp(g_control.socket, transmute([]u8)text); err != nil {
-		control_end()
-		return nil, "QEMU takes no orders any more" // machine_fail finds out whether it ended
-	}
-	for {
-		said, ok := control_line()
-		if !ok { // what comes later would be taken for the answer to something else
-			control_end()
-			return nil, "QEMU does not answer"
-		}
-		if error, bad := said["error"].(json.Object); bad {
-			return nil, fmt.tprintf("%s: %v", order[0], error["desc"])
-		}
-		if value, is_answer := said["return"]; is_answer { // and anything else is only news
-			return value, ""
-		}
-	}
-}
-
-// How many bytes the machine has written to a disk that --disk has made, since it is there.
-// https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#command-QMP-block-core.query-blockstats
-disk_written :: proc(port: int, d: Disk_Options) -> (bytes: int, why: string) {
-	answer: json.Value
-	if answer, why = control_ask(port, {"query-blockstats", "{}"}); why != "" {
-		return
-	}
-	for value in answer.(json.Array) or_else nil {
-		device := value.(json.Object) or_else nil
-		path, _ := device["qdev"].(json.String)
-		if path == d.name || strings.contains(path, fmt.tprintf("/%s/", d.name)) {
-			stats := device["stats"].(json.Object) or_else nil
-			return json_int(stats["wr_bytes"]), ""
-		}
-	}
-	return 0, "there is no such disk now"
-}
-
-disk_unplug :: proc(port: int, d: Disk_Options) -> string {
-	if why := control(port, {"device_del", fmt.tprintf(`{{"id":"%s"}}`, d.name)}); why != "" {
-		return why
-	}
-	nodes := []string{"slow", "file"}
-	for node in nodes[0 if d.rate != 0 else 1:] {
-		why := "?"
-		for began := time.tick_now(); why != "" && time.tick_since(began) < CONTROL_LIMIT; { // until the device has let go of it
-			if why = control(port, {"blockdev-del", fmt.tprintf(`{{"node-name":"%s-%s"}}`, d.name, node)}); why != "" {
-				time.sleep(20 * time.Millisecond)
-			}
-		}
-		if why != "" {
-			return why
-		}
-	}
-	return ""
-}
-
-disk_plug :: proc(port: int, d: Disk_Options, path: string) -> string {
-	orders: [dynamic][2]string
-	for node in disk_nodes(d, path) {
-		append(&orders, [2]string{"blockdev-add", node})
-	}
-	append(&orders, [2]string{"device_add", disk_device(d)})
-	return control(port, ..orders[:])
 }

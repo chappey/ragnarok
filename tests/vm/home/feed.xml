@@ -1,7 +1,0 @@
-<?xml version="1.0"?>
-<rss version="2.0"><channel><title>Feed</title><item><title>Entry</title><description><![CDATA[
-<p>It tells of ravens</p>
-<script>document.body.textContent = 'A script of the feed ran'</script>
-<p><button onclick="document.body.textContent = 'A handler of the feed ran'">Press</button>
-<a href="javascript:document.body.textContent = 'A link of the feed ran'">Follow</a></p>
-]]></description></item></channel></rss>

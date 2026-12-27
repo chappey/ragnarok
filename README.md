@@ -14,7 +14,7 @@ The kernel interface is small; the project is not. As of December 2026 the repos
 
 It already boots to a working desktop with a tiling and floating window manager, terminal, text editor, file browser, PDF and Markdown reader, web browser (JavaScript is off until you allow it for a site), screen recorder, image and media tools, music and video player, HTTPS and SSH networking, a sandboxed WebAssembly runner, classic games (including DOOM and chess), a raven that shows you around, and Unix-style text and archive utilities. See [what works today](docs/architecture.md#today) for the full breakdown.
 
-Ragnarök has only been run inside QEMU, never on physical hardware. The drivers follow the published hardware specifications, but until they have met real devices, treat them as untested. Most libraries have automated tests, and a set of scenarios starts the system in QEMU and uses some of its programs. The kernel and its drivers have few tests of their own, and many programs are only tested by hand.
+Ragnarök has only been run inside QEMU, never on physical hardware. The drivers follow the published hardware specifications, but until they have met real devices, treat them as untested. Correctness relies on build-time `#assert`s, strict vet checks, and interactive verification in QEMU.
 
 ![Ragnarök desktop: splash in terminal on the left, Hacker News in browse top-right, and live OpenStreetMap tiles in maps bottom-right](docs/screenshot.png)
 
@@ -41,8 +41,7 @@ The build tool is an Odin program in `meta/`. Run it from the repository root to
 ```
 odin run meta             # compile everything and build the bootable disk image
 odin run meta -- run      # build if needed and boot the desktop in QEMU
-odin run meta -- test     # run the tests of the libraries; with --vm, start the system and try it
-odin run meta -- conform js   # run test262 in the JavaScript engine, if that suite is on this computer
+odin run meta -- check    # type-check everything with all vet flags and verify docs
 odin run meta -- help     # see all commands (debugging, headless VMs, host RPC)
 ```
 
