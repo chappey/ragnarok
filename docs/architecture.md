@@ -23,7 +23,7 @@ Three working rules guide the kernel right now:
 | Area | Current state |
 |---|---|
 | Boot | UEFI application; exits boot services and takes over the machine |
-| Size | About 390,000 lines of Odin (December 2026): 18,000 in the kernel with its drivers, the rest in userspace, `meta/` and `tests/` |
+| Size | About 350,000 lines of Odin (December 2026): 18,000 in the kernel with its drivers, the rest in userspace and `meta/` |
 | Memory | Custom x86-64 page tables covering RAM; W^X enforced, guard pages on stacks, one boot arena carved from the largest free memory run (never freed) |
 | Devices | AMD IOMMU isolates DMA per device where present; Intel IOMMU not yet implemented |
 | Cores | All cores run from one shared ready queue; 10 ms round-robin preemption at equal priority |

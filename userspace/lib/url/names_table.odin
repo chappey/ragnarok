@@ -2,7 +2,7 @@
 package url
 
 /*
-What Unicode says of the characters in names of sites. All is in names.bin, which `odin run meta -- names <folder>` makes from
+What Unicode says of the characters in names of sites. All is in names.bin, which `odin run meta/gen -- names <folder>` makes from
 files of version 17.0.0. NOTICE.txt has their licence. It begins with where each section begins, as numbers of 32 bits, and
 where the last one ends. The lowest byte is always first.
 */

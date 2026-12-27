@@ -41,7 +41,7 @@ g_paths := [Sign]string {
 	.Forward  = "M3 8h10M9 4l4 4l-4 4",
 }
 
-// Each band lies over one of the others and under the next, as in meta/samples/valknut.svg.
+// Each band lies over one of the others and under the next, as in meta/assets/valknut.svg.
 @(private = "file", rodata)
 g_mark := [3]string {
 	"M1026.5 658.08H798.83L912.67 460.92L929.99 490.92L850.79 628.08H1009.18zM940.38 412.92L1004.81 301.32L1210.79 658.08H1081.93L1064.61 628.08H1158.83L1004.81 361.32L957.7 442.92z",

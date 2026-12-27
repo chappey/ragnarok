@@ -1,5 +1,5 @@
 names.bin has what becomes of the characters in names of sites, how they are written,
-and which look alike, in another format. It was made by `odin run meta -- names` from
+and which look alike, in another format. It was made by `odin run meta/gen -- names` from
 data files of Unicode, version 17.0.0, and confusables.txt of version 18.0.0:
 https://www.unicode.org/Public/17.0.0/
 https://www.unicode.org/Public/security/latest/

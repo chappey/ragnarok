@@ -202,7 +202,7 @@ file_put :: proc "contextless" (f: ^ipc.Files, text: []u8) -> ipc.Fs_Error {
 
 // -- Bookmarks --
 
-// What there is to begin with, as on a new disk: meta/samples/bookmarks.ini.
+// What there is to begin with, as on a new disk: meta/assets/bookmarks.ini.
 @(rodata)
 g_first_bookmarks := [4][2]string {
 	{"https://news.ycombinator.com", "Hacker News"},

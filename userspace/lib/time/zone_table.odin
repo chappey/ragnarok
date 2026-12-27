@@ -5,7 +5,7 @@ import "base:intrinsics"
 
 /*
 The time zones of the world by the names that the tz database gives them, such as Europe/Vienna, and what their clocks have
-shown since 1970: https://www.iana.org/time-zones. All is in zones.bin, which `odin run meta -- zones <folder>` makes from
+shown since 1970: https://www.iana.org/time-zones. All is in zones.bin, which `odin run meta/gen -- zones <folder>` makes from
 the files of the database, and which says its version at its beginning. A zone is the place of its name in the sorted list,
 so its number is another one with each new table, and what is kept is the name.
 

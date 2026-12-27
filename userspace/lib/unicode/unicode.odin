@@ -2,7 +2,7 @@
 /*
 What Unicode says of characters. Here are their upper and lower case, and the properties that regular expressions ask for: all
 that is in unicode.bin. forms.odin has what the forms of a text need, with forms.bin, so whoever only wants one of the two
-carries only that. `odin run meta -- unicode <folder>` makes both from files of the Unicode Character Database, version 17.0.0:
+carries only that. `odin run meta/gen -- unicode <folder>` makes both from files of the Unicode Character Database, version 17.0.0:
 https://www.unicode.org/Public/17.0.0/ucd/. NOTICE.txt has their licence.
 
 Each begins with where each section begins, as numbers of 32 bits, and where the last one ends. The lowest byte is always first.

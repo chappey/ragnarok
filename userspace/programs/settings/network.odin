@@ -172,7 +172,7 @@ network_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	}
 	if r.runs {
 		note_draw(c, area, "Whoever has the key can do all that you can here")
-		note_draw(c, area, "On the other computer: odin run meta -- pair")
+		note_draw(c, area, "On the other computer: odin run meta/ota -- pair")
 	}
 
 	title_draw(c, area, "This machine")

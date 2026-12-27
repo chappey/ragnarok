@@ -1,5 +1,5 @@
 unicode.bin has the case and the properties of characters and forms.bin what their
-normalization needs, in another format. They were made by `odin run meta -- unicode`
+normalization needs, in another format. They were made by `odin run meta/gen -- unicode`
 from data files of the Unicode Character Database, version 17.0.0:
 https://www.unicode.org/Public/17.0.0/
 
