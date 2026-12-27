@@ -9,8 +9,8 @@ import "core:time"
 
 /*
 What the worktrees of a repository have from each other. A program goes by the hash that its stamp has (deps.odin), so
-whoever has the same sources, commands and tools takes it instead of building it again, and what has passed with the same
-files is not run again. It lies in the folder of git that all of them share. Nothing is lost if somebody deletes it.
+whoever has the same sources, commands and tools takes it instead of building it again. It lies in the folder of git
+that all of them share. Nothing is lost if somebody deletes it.
 */
 
 SHARED_BYTES_MOST :: 512 << 20 // our choice: all programs some 30 times
@@ -118,27 +118,4 @@ shared_trim :: proc() {
 			os.remove(file.fullpath)
 		}
 	}
-}
-
-// -- What has passed --
-
-// Whether that has passed with these files, here or in another worktree.
-passed_before :: proc(name, digest: string) -> bool {
-	there, err := os.read_entire_file(passed_path(name), context.allocator)
-	return err == nil && string(there) == digest || shared_folder() != "" && os.exists(passed_shared(name, digest))
-}
-
-passed_write :: proc(name, digest: string) {
-	write_file(passed_path(name), transmute([]u8)digest)
-	if shared_folder() != "" {
-		shared_write(passed_shared(name, digest), transmute([]u8)digest)
-	}
-}
-
-passed_path :: proc(name: string) -> string {
-	return fmt.tprintf("%s/%s.passed", CACHE_DIR, name)
-}
-
-passed_shared :: proc(name, digest: string) -> string {
-	return shared_path(fmt.tprintf("%s-%s.passed", name, digest))
 }

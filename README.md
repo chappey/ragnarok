@@ -43,7 +43,6 @@ odin run meta             # compile everything and build the bootable disk image
 odin run meta -- run      # build if needed and boot the desktop in QEMU
 odin run meta -- test     # run the tests of the libraries; with --vm, start the system and try it
 odin run meta -- conform js   # run test262 in the JavaScript engine, if that suite is on this computer
-odin run meta -- doctor   # see whether anything is missing on this computer
 odin run meta -- help     # see all commands (debugging, headless VMs, host RPC)
 ```
 

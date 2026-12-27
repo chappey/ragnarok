@@ -46,7 +46,7 @@ USAGE :: `Commands:
     --release       optimize for speed, which is what they do if nothing is said, but for 'debug'
     --debug         for a debugger: lines in the kernel, and a build/programs/<name>.sym with them for each program
     -j<n>           compile so many at once, or --jobs=<n>; if not: one less than there are processors, up to 8.
-                    With 'ready' and 'test --vm' also so many machines
+                    With 'test --vm' also so many machines
     --rebuild       build all of it anew, or --force
     --all           also the programs that are put away
   check      have the compiler look at everything, also at this program for Windows and Linux, without building
@@ -58,8 +58,6 @@ USAGE :: `Commands:
              path of such a file, wherever it is, or a part of the name of one of ours; meta/scenario.odin says what
              can stand in one. --times starts that many machines, which share the scenarios out. --rpc is the port of
              the first, and the others have those behind it
-  ready      all that a commit needs: check, test, build, start four machines at once with the scenarios, and run the
-             suites of conform whose subject is another one than on master, if they are there
   conform web [<part of a path>] [--failures] [--update]
              run web-platform-tests, which are not in the repository, against the pages of 'browse', and say what got
              worse; with a part of a path only those. --failures lists all that do not pass, and --update keeps what
@@ -76,10 +74,6 @@ USAGE :: `Commands:
              open the real sites of meta/sites.txt in 'browse', each in a machine of its own, and say which show what they
              should, after how long, and with how many errors in their scripts. It needs the internet, and is no test:
              it shows what to do next. build/sites has pictures and reports
-  addr <hex> [--base=<hex> | --program=<name>]
-             say which line of the kernel is at an address: the RIP or OFF of a panic, with its BASE for a RIP; or
-             which procedure of that program, from the RIP or the callers in the log
-  doctor     look whether this computer has all that the other commands need
   usb        make build/usb.img, to be written to a USB stick as it is; it has the system and a
              disk for files, and a machine that starts from it leaves its own disks alone
     --wifi-ssid=<name> [--wifi-pass-file=<path>]
@@ -93,8 +87,7 @@ USAGE :: `Commands:
   app <dir>  build the program in a folder, as build/programs/<name of the folder>.exe
   run        boot in QEMU, full screen (Ctrl+Alt+F toggles)
   debug      boot paused, waiting for a debugger on port 1234
-  log        boot headless, tracing interrupts to build/qemu.log
-             Behind these three:
+             Behind these two:
     --rpc[=port]    let programs on this computer drive the machine, at 47110 or that port; auto finds a free one
     --files=<path>  use that disk instead of build/files.img, and make it if there is none
     --sign          sign with build/lms.key, so that 'deploy' can replace the system in that machine
@@ -150,8 +143,6 @@ USAGE :: `Commands:
                                     run a line of tools there; --input gives it what comes in here
              All but the first two take --hub=<host:port> instead of the hub in the list, and those with a
              --peer take --at=<host:port> to reach it without one
-  asm [sym]  disassemble the kernel, or symbols matching sym (needs LLVM)
-  sym        print the kernel symbol map
   keygen     make the signing key that stays, build/lms.key: for 'usb', 'deploy' and --sign. All else is
              signed with a key for just that build, as this one has only 1024 signatures
   roots <f>  remake the list of trusted authorities from a PEM bundle
@@ -194,8 +185,6 @@ main :: proc() {
 		vm(o, headless(o) if o.headless else window(o, {"-full-screen", "-serial", "none"}))
 	case "debug":
 		debug(options_read(rest, builds = true, profile = .Debug))
-	case "log":
-		vm(options_read(rest, builds = true), {"-d", "int,cpu_reset", "-D", "build/qemu.log", "-no-reboot", "-display", "none", "-serial", "stdio"})
 	case "rpc":
 		to: Rpc_Target
 		to, rest = rpc_target_read(rest)
@@ -213,8 +202,6 @@ main :: proc() {
 		check(rest)
 	case "test":
 		test(rest)
-	case "ready":
-		ready(rest)
 	case "sites":
 		sites(rest)
 	case "conform":
@@ -224,14 +211,6 @@ main :: proc() {
 		case "js":  conform_js(rest[1:])
 		case:       fail("there is no conform '%s'\n%s", argument, USAGE)
 		}
-	case "doctor":
-		doctor()
-	case "addr":
-		addr(rest)
-	case "asm":
-		asm_dump(argument)
-	case "sym":
-		sym_dump()
 	case "keygen":
 		key_make()
 	case "roots":
@@ -544,47 +523,6 @@ debug :: proc(o: Options) {
 	fmt.println("Or GDB:")
 	fmt.println("  gdb -ex 'target remote :1234'")
 	vm_run(concat(command, window(o, {"-s", "-S", "-no-reboot", "-serial", "stdio"})))
-}
-
-asm_dump :: proc(symbol: string) {
-	if !os.exists(KERNEL_OBJ) {
-		o, _ := build_options_take(nil)
-		build_targets(o, {KERNEL})
-	}
-	// The object files keep the symbol names that the linked image drops
-	state, stdout, stderr, exec_err := os.process_exec(
-		{command = {host_find_tool("llvm-objdump"), "-d", "-M", "intel", KERNEL_OBJ, CACHE_DIR + "/arch.obj"}},
-		context.allocator,
-	)
-	if exec_err != nil {
-		fail("cannot run llvm-objdump, which comes with LLVM: %v", exec_err)
-	}
-	if state.exit_code != 0 {
-		fail("%s", string(stderr))
-	}
-	listing := string(stdout)
-	if symbol == "" {
-		write_file("build/kernel.asm", stdout)
-		fmt.println("Wrote build/kernel.asm")
-		return
-	}
-	printing := false
-	for line in strings.split_lines_iterator(&listing) {
-		if strings.has_suffix(line, ">:") {
-			printing = strings.contains(line, symbol)
-		}
-		if printing {
-			fmt.println(line)
-		}
-	}
-}
-
-sym_dump :: proc() {
-	if !os.exists(KERNEL_MAP) {
-		o, _ := build_options_take(nil)
-		build_targets(o, {KERNEL})
-	}
-	os.write(os.stdout, read_file(KERNEL_MAP))
 }
 
 clean :: proc() {

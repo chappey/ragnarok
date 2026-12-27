@@ -49,7 +49,7 @@ RECIPE :: "2" // our choice: another one when what is done to a target changes i
 
 Profile :: enum u8 {
 	Release, // fast programs
-	Fast, // a fast build, with lines for 'addr'
+	Fast, // a fast build, with DWARF line info
 	Debug, // for a debugger
 }
 
@@ -136,8 +136,8 @@ Job :: struct {
 	said:     string,
 }
 
-// Builds these targets, or all of them if there is no name, and meanwhile does `also`, whose jobs have no outputs.
-build_targets :: proc(o: Build_Options, only: []string = nil, also: []Job = nil) {
+// Builds these targets, or all of them if there is no name.
+build_targets :: proc(o: Build_Options, only: []string = nil) {
 	began := time.tick_now()
 	host_check_build()
 	if !os.exists(PUBLIC_FILE) {
@@ -161,7 +161,6 @@ build_targets :: proc(o: Build_Options, only: []string = nil, also: []Job = nil)
 	if has_kernel {
 		append(&jobs, kernel_job(&s, vet, o.profile))
 	}
-	append(&jobs, ..also)
 	targets_run(&s, jobs[:], o, began)
 }
 
@@ -513,10 +512,10 @@ app_build :: proc(args: []string) {
 }
 
 // Builds the whole system, and packs it.
-system_build :: proc(o: Build_Options, signs: bool, also: []Job = nil) {
+system_build :: proc(o: Build_Options, signs: bool) {
 	key_path := KEY_FILE if signs else BUILD_KEY_FILE
 	key := key_open(key_path)
-	build_targets(o, also = also)
+	build_targets(o)
 	build_image(&key, key_path, o)
 }
 
