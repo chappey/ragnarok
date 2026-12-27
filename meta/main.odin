@@ -119,13 +119,6 @@ USAGE :: `Commands:
              --peer take --at=<host:port> to reach it without one
   keygen     make the signing key that stays, build/lms.key: for 'usb', 'deploy' and --sign. All else is
              signed with a key for just that build, as this one has only 1024 signatures
-  roots <f>  remake the list of trusted authorities from a PEM bundle
-  unicode <folder>
-             remake what lib:unicode knows of characters from files of the Unicode Character Database
-  zones <folder>
-             remake the time zones of lib:time from the source of the tz database
-  names <folder>
-             remake what lib:url needs for names of sites in all languages; meta/names.odin says from which files
   clean      delete all in build/ but the keys, the firmware and files.img
   --reset-files
              delete build/files.img WITH ALL FILES ON IT, and make a new one with the samples
@@ -143,7 +136,6 @@ main :: proc() {
 	g_own_path = host_step_aside()
 
 	command := os.args[1] if len(os.args) > 1 else "build"
-	argument := os.args[2] if len(os.args) > 2 else ""
 	rest := os.args[min(len(os.args), 2):]
 	switch command {
 	case "build":
@@ -176,14 +168,6 @@ main :: proc() {
 		check(rest)
 	case "keygen":
 		key_make()
-	case "roots":
-		roots_make(argument)
-	case "unicode":
-		unicode_make(argument)
-	case "zones":
-		zones_make(argument)
-	case "names":
-		names_make(argument)
 	case "clean":
 		clean()
 	case "help":

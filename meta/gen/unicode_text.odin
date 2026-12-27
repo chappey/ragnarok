@@ -1,4 +1,4 @@
-package meta
+package gen
 
 import "core:slice"
 import "core:strings"

@@ -1,10 +1,10 @@
-package meta
+package gen
 
 import "core:fmt"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
-import zones "../userspace/lib/time"
+import zones "../../userspace/lib/time"
 
 ZONES :: "userspace/lib/time/zones.bin"
 

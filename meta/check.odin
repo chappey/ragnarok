@@ -45,6 +45,8 @@ host_checks :: proc() -> []Job {
 	return slice.clone([]Job{
 		check_job("meta on Windows", {"meta", "-target:windows_amd64"}, META_FLAGS),
 		check_job("meta on Linux", {"meta", "-target:linux_amd64"}, META_FLAGS),
+		check_job("meta-gen on Windows", {"meta/gen", "-target:windows_amd64"}, META_FLAGS),
+		check_job("meta-gen on Linux", {"meta/gen", "-target:linux_amd64"}, META_FLAGS),
 	})
 }
 

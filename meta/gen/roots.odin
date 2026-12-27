@@ -1,10 +1,10 @@
-package meta
+package gen
 
 import "core:encoding/base64"
 import "core:fmt"
 import "core:strings"
 import "core:time"
-import "../userspace/lib/crypto/certificate"
+import "../../userspace/lib/crypto/certificate"
 
 ROOTS :: "userspace/programs/net/roots.bin"
 

@@ -1,4 +1,4 @@
-package meta
+package gen
 
 import "core:fmt"
 import "core:slice"
