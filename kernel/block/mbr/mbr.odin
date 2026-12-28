@@ -99,7 +99,7 @@ is_volume :: proc "contextless" (sector: ^[512]u8) -> bool {
 
 // Looks at a disk of so many blocks. Whatever is on it, `ranges` are on the disk, and this reads at most 1 + LINKS_MOST
 // blocks. The ranges can overlap.
-look :: proc "contextless" (l: ^Layout, blocks: u64, read: Read, user_ptr: rawptr) {
+layout_read :: proc "contextless" (l: ^Layout, blocks: u64, read: Read, user_ptr: rawptr) {
 	l.kind, l.count, l.skipped, l.link_count = .None, 0, 0, 0
 	sector: [512]u8
 	if blocks == 0 || !read(user_ptr, 0, &sector) {

@@ -31,7 +31,7 @@ EC_US          :: 50_000 // our choice: it answers within about a millisecond
 @(private)
 ecdt_parse :: proc "contextless" (table: dsa.Reader) {
 	r := table
-	control, data := read_port(&r), read_port(&r)
+	control, data := gas_port_read(&r), gas_port_read(&r)
 	if control != 0 && data != 0 {
 		g_ec_control, g_ec_data = control, data
 	}
@@ -133,7 +133,7 @@ BATTERY_MS :: 20 // our choice: some controllers need a while until they show an
 
 // Has the controller show one of the batteries. After BATTERY_MS battery_charge can read it.
 // The layout: h8/acpi/ec.asl in src/ec/ of coreboot 26.12
-battery_show :: proc "contextless" (i: int) -> bool {
+battery_select :: proc "contextless" (i: int) -> bool {
 	PAGE_AT :: 0x81 // the battery in the high half, and in the low one what of it: 0 is how full it is
 	return g_ec_control != 0 && g_ec_is_h8 && ec_write(PAGE_AT, u8(i << 4))
 }

@@ -40,7 +40,7 @@ batteries :: proc "contextless" () -> [ipc.BATTERIES_MOST]ipc.Battery_Info {
 			for b, i in there {
 				if b.is_present {
 					known[i].state = .Charging if b.is_charging else .Discharging if b.is_discharging else .Idle
-					if acpi.battery_show(i) {
+					if acpi.battery_select(i) {
 						thread.sleep_ms(acpi.BATTERY_MS)
 						if left, full, sane := acpi.battery_charge(); sane {
 							known[i].left, known[i].full = left, full

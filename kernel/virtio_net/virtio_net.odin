@@ -42,7 +42,7 @@ open :: proc "contextless" (receive, send: ^card.Slots, arrived: ^thread.Event) 
 	c = {submit = submit, notify = notify, reap = reap}
 	c.mac, ok = card_start(dev, {.Receive = receive, .Send = send}, arrived)
 	if !ok {
-		log.line("WARN", "virtio-net: the card does not start")
+		log.line("WARN", "virtio-net: cannot start the device")
 	}
 	return
 }
@@ -54,9 +54,9 @@ card_start :: proc "contextless" (dev: ^pci.Device, slots: [card.Direction]^card
 		virtio.fail(&d)
 	}
 	for direction in slots {
-		pci.dma_allow(dev, u64(uintptr(direction)), size_of(card.Slots))
+		pci.dma_map(dev, u64(uintptr(direction)), size_of(card.Slots))
 	}
-	header := pci.dma_push(dev, 1) // always zero: a whole frame with nothing left to do
+	header := pci.dma_alloc(dev, 1) // always zero: a whole frame with nothing left to do
 	for &q, direction in g_queues {
 		q.stride = 1 if direction == .Receive else 2
 		q.queue = virtio.queue_open(&d, u16(direction), card.SLOTS * q.stride) or_return

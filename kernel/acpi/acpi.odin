@@ -22,7 +22,7 @@ g_pm1b_cnt: u16 // 0 when the machine has only one block
 g_slp_typa: u16
 @(private)
 g_slp_typb: u16
-g_ready:    bool // poweroff knows how
+g_can_poweroff:    bool // poweroff knows how
 
 // Ports that say what has happened, and in their second half what of it may interrupt or wake the machine.
 @(private)
@@ -49,10 +49,10 @@ g_madt: dsa.Reader
 g_ivrs: dsa.Reader // what describes an AMD IOMMU
 
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#multiple-apic-description-table-madt-format
-MADT_CORE     :: u8(0)
+MADT_LAPIC     :: u8(0)
 MADT_IOAPIC   :: u8(1)
 MADT_OVERRIDE :: u8(2)
-MADT_CORE_WIDE :: u8(9)
+MADT_X2APIC :: u8(9)
 
 // Takes the next entry off a copy of g_madt. Its reader starts after the type and the length.
 madt_next :: proc "contextless" (r: ^dsa.Reader) -> (kind: u8, body: dsa.Reader, ok: bool) {
@@ -96,7 +96,7 @@ table_open :: proc "contextless" (addr: u64, sig: string) -> (table: dsa.Reader,
 
 // https://uefi.org/specs/ACPI/6.6/20_AML_Specification.html#data-objects-encoding
 @(private)
-read_sleep_type :: proc "contextless" (r: ^dsa.Reader) -> (value: u16, ok: bool) {
+sleep_type_read :: proc "contextless" (r: ^dsa.Reader) -> (value: u16, ok: bool) {
 	switch dsa.reader_read(r, u8) {
 	case 0x00: value = 0 // ZeroOp
 	case 0x01: value = 1 // OneOp
@@ -109,7 +109,7 @@ read_sleep_type :: proc "contextless" (r: ^dsa.Reader) -> (value: u16, ok: bool)
 // Finds the \_S5 package by its bytes, as we have no AML interpreter.
 // https://uefi.org/specs/ACPI/6.6/07_Power_and_Performance_Mgmt.html#system-s5-state-soft-off
 @(private)
-parse_s5 :: proc "contextless" (dsdt: dsa.Reader) -> (typa, typb: u16, ok: bool) {
+s5_parse :: proc "contextless" (dsdt: dsa.Reader) -> (typa, typb: u16, ok: bool) {
 	aml := dsdt.data
 	for i in dsdt.at ..< len(aml) - 4 {
 		if string(aml[i:][:4]) != "_S5_" {
@@ -127,11 +127,11 @@ parse_s5 :: proc "contextless" (dsdt: dsa.Reader) -> (typa, typb: u16, ok: bool)
 		// https://uefi.org/specs/ACPI/6.6/20_AML_Specification.html#package-length-encoding
 		extra := int(dsa.reader_read(&r, u8) >> 6)
 		dsa.reader_skip(&r, extra + 1)
-		a, a_ok := read_sleep_type(&r)
+		a, a_ok := sleep_type_read(&r)
 		if !a_ok {
 			continue
 		}
-		b, b_ok := read_sleep_type(&r)
+		b, b_ok := sleep_type_read(&r)
 		return a, b if b_ok else a, true
 	}
 	return
@@ -140,7 +140,7 @@ parse_s5 :: proc "contextless" (dsdt: dsa.Reader) -> (typa, typb: u16, ok: bool)
 // Reads a 12-byte Generic Address. The result is 0 unless it holds an I/O port we can use.
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#generic-address-structure-gas
 @(private)
-read_port :: proc "contextless" (r: ^dsa.Reader) -> u16 {
+gas_port_read :: proc "contextless" (r: ^dsa.Reader) -> u16 {
 	space := dsa.reader_read(r, u8)
 	dsa.reader_skip(r, 3)
 	address := dsa.reader_read(r, u64)
@@ -150,7 +150,7 @@ read_port :: proc "contextless" (r: ^dsa.Reader) -> u16 {
 // The 64-bit fields win over the 32-bit ones. Old tables end before them, so they read as 0.
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#fixed-acpi-description-table-fadt
 @(private)
-parse_fadt :: proc "contextless" (table: dsa.Reader) {
+fadt_parse :: proc "contextless" (table: dsa.Reader) {
 	r := table
 	r.at = 40
 	dsdt := u64(dsa.reader_read(&r, u32)) // DSDT
@@ -176,7 +176,7 @@ parse_fadt :: proc "contextless" (table: dsa.Reader) {
 	g_has_button = !r.failed && features & (1 << 4 | 1 << 20) == 0 // PWR_BUTTON, that it is no fixed one, and HW_REDUCED_ACPI
 	if features & (1 << 10) != 0 { // RESET_REG_SUP
 		as_port := r
-		g_reset_port = read_port(&as_port)
+		g_reset_port = gas_port_read(&as_port)
 		if dsa.reader_read(&r, u8) == 0 { // in memory
 			dsa.reader_skip(&r, 3)
 			g_reset_address = dsa.reader_read(&r, u64)
@@ -190,14 +190,14 @@ parse_fadt :: proc "contextless" (table: dsa.Reader) {
 		dsdt = x_dsdt
 	}
 	r.at = 172
-	if port := read_port(&r); port != 0 { // X_PM1a_CNT_BLK
+	if port := gas_port_read(&r); port != 0 { // X_PM1a_CNT_BLK
 		pm1a = port
 	}
-	if port := read_port(&r); port != 0 { // X_PM1b_CNT_BLK
+	if port := gas_port_read(&r); port != 0 { // X_PM1b_CNT_BLK
 		pm1b = port
 	}
 	r.at = 208
-	if port := read_port(&r); port != 0 { // X_PM_TMR_BLK
+	if port := gas_port_read(&r); port != 0 { // X_PM_TMR_BLK
 		g_timer_port = port
 	}
 	if pm1a == 0 {
@@ -210,7 +210,7 @@ parse_fadt :: proc "contextless" (table: dsa.Reader) {
 		wide   := dsa.Reader{data = table.data, at = at[1]}
 		length := dsa.Reader{data = table.data, at = at[2]}
 		port := u16(dsa.reader_read(&narrow, u32))
-		if wide_port := read_port(&wide); wide_port != 0 {
+		if wide_port := gas_port_read(&wide); wide_port != 0 {
 			port = wide_port
 		}
 		g_events[i] = {port, u16(dsa.reader_read(&length, u8))}
@@ -219,14 +219,14 @@ parse_fadt :: proc "contextless" (table: dsa.Reader) {
 	g_pm1a_cnt = pm1a
 	g_pm1b_cnt = pm1b
 	if aml, ok := table_open(dsdt, "DSDT"); ok {
-		g_slp_typa, g_slp_typb, g_ready = parse_s5(aml)
+		g_slp_typa, g_slp_typb, g_can_poweroff = s5_parse(aml)
 		ec_find(aml.data)
 	}
 }
 
 // Walks a root table, whose entries are addresses of type T. True once it has found the FADT.
 @(private)
-walk_root :: proc "contextless" (root: dsa.Reader, $T: typeid) -> (found: bool) {
+root_walk :: proc "contextless" (root: dsa.Reader, $T: typeid) -> (found: bool) {
 	r := root
 	for {
 		addr := u64(dsa.reader_read(&r, T))
@@ -234,7 +234,7 @@ walk_root :: proc "contextless" (root: dsa.Reader, $T: typeid) -> (found: bool) 
 			return
 		}
 		if fadt, ok := table_open(addr, "FACP"); ok {
-			parse_fadt(fadt)
+			fadt_parse(fadt)
 			found = true
 		}
 		if mcfg, ok := table_open(addr, "MCFG"); ok {
@@ -280,11 +280,11 @@ init :: proc "contextless" (st: ^uefi.System_Table) {
 	dsa.reader_skip(&r, 4) // Length
 	xsdt_addr := dsa.reader_read(&r, u64)
 
-	if xsdt, ok := table_open(xsdt_addr, "XSDT"); ok && walk_root(xsdt, u64) {
+	if xsdt, ok := table_open(xsdt_addr, "XSDT"); ok && root_walk(xsdt, u64) {
 		return
 	}
 	if rsdt, ok := table_open(rsdt_addr, "RSDT"); ok {
-		walk_root(rsdt, u32)
+		root_walk(rsdt, u32)
 	}
 }
 
@@ -298,8 +298,8 @@ events_clear :: proc "contextless" () {
 		case b.port == 0 || b.bytes < 2:
 		case i < 2: // PM1: ones clear, and what the firmware lets wake it stays
 			arch.outw(b.port, arch.inw(b.port))
-			if g_wakes[i] != 0 {
-				arch.outw(b.port + b.bytes / 2, g_wakes[i])
+			if g_firmware_enables[i] != 0 {
+				arch.outw(b.port + b.bytes / 2, g_firmware_enables[i])
 			}
 		case:
 			half := b.bytes / 2
@@ -337,7 +337,7 @@ https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/acpica/hwsleep.c
 */
 poweroff :: proc "contextless" () {
 	arch.cli()
-	if g_ready {
+	if g_can_poweroff {
 		events_clear()
 		sleep_set(0)
 		sleep_set(SLEEP_ENABLE)

@@ -124,21 +124,21 @@ open :: proc "contextless" (receive, send: ^card.Slots, arrived: ^thread.Event) 
 			continue
 		}
 		g.dev, g.registers, g.event, g.receive, g.send = &dev, registers, arrived, receive, send
-		pci.enable_mmio_dma(&dev, "iwm")
+		pci.device_enable(&dev, "iwm")
 		// A register of its own among those of PCI: retries without an end
 		arch.config_write32(dev.config + 0x40, arch.config_read32(dev.config + 0x40) &~ 0xFF00)
-		start := pci.dma_push(&dev, size_of(Shared) / PAGE)
+		start := pci.dma_alloc(&dev, size_of(Shared) / PAGE)
 		slots := [2]u64{u64(uintptr(receive)), u64(uintptr(send))}
 		HIGHEST :: 1 << 36 // what its addresses can say
 		if start + size_of(Shared) > HIGHEST || max(slots[0], slots[1]) + size_of(card.Slots) > HIGHEST {
 			log.line("WARN", "[iwm] The memory is out of the card's reach")
-			pci.dma_forbid(&dev)
+			pci.dma_disable(&dev)
 			continue
 		}
-		pci.dma_allow(&dev, slots[1], size_of(card.Slots)) // it never writes into slots itself
+		pci.dma_map(&dev, slots[1], size_of(card.Slots)) // it never writes into slots itself
 		if !pci.msi_enable(&dev, thread.vector_alloc("iwm", arrived)) {
 			log.line("WARN", "[iwm] The card cannot send messages")
-			pci.dma_forbid(&dev)
+			pci.dma_disable(&dev)
 			continue
 		}
 		g.shared = (^Shared)(uintptr(start))

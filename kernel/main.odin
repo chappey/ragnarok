@@ -63,12 +63,12 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 	arch.g_locks_on = true
 	acpi.button_open()
 
-	if acpi.g_ready {
+	if acpi.g_can_poweroff {
 		log.line("INFO", "ACPI PM1a_CNT=", log.Hex(acpi.g_pm1a_cnt), " SLP_TYPa=", u64(acpi.g_slp_typa))
 	} else {
 		log.line("WARN", "ACPI FADT/S5 unavailable (using fallback poweroff ports)")
 	}
-	if !acpi.g_hears_button {
+	if !acpi.g_button_enabled {
 		log.line("INFO", "Power button: no events here; hold it for four seconds to power off")
 	}
 
@@ -117,7 +117,7 @@ kernel_main :: proc "c" () -> ! {
 	if log.g_serial_present && interrupt.line_route(4, thread.vector_alloc("COM1", &g_console_wake)) {
 		log.serial_interrupts_on()
 	}
-	if acpi.g_hears_button {
+	if acpi.g_button_enabled {
 		vector := interrupt.vector_alloc("ACPI", proc "contextless" (_: rawptr) {
 			if !acpi.button_interrupt() {
 				interrupt.line_close()

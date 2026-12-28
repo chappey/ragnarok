@@ -9,7 +9,7 @@ import "kernel:memory"
 import "kernel:thread"
 
 // The IOMMU, after AMD's specification. With one, a device reaches only the pages that its driver
-// allows, at their physical addresses. Without one, dma_allow does nothing. Drivers 12
+// allows, at their physical addresses. Without one, dma_map does nothing. Drivers 12
 
 @(private)
 g_iommu: struct {
@@ -24,24 +24,24 @@ g_iommu: struct {
 }
 
 @(private)
-device_number :: proc "contextless" (dev: ^Device) -> u16 {
+requester_id :: proc "contextless" (dev: ^Device) -> u16 {
 	return u16(dev.bus) << 8 | u16(dev.slot) << 3 | u16(dev.func)
 }
 
 // Memory that the device may use and that the kernel keeps forever, in whole pages of zeroes.
-dma_push :: proc "contextless" (dev: ^Device, pages: int) -> u64 {
+dma_alloc :: proc "contextless" (dev: ^Device, pages: int) -> u64 {
 	start := memory.boot_push_pages(pages)
-	dma_allow(dev, start, u64(pages) * memory.PAGE_SIZE)
+	dma_map(dev, start, u64(pages) * memory.PAGE_SIZE)
 	return start
 }
 
 // Lets the device read and write whole pages. Only during boot, as the tables come from the boot arena.
-dma_allow :: proc "contextless" (dev: ^Device, start, bytes: u64) {
+dma_map :: proc "contextless" (dev: ^Device, start, bytes: u64) {
 	m := &g_iommu
 	if m.registers == 0 {
 		return
 	}
-	number := u64(device_number(dev))
+	number := u64(requester_id(dev))
 	entry := &m.devices[number]
 	if entry.pages & IO_ADDRESS == 0 {
 		// Its own number is its domain. The first word goes last, and in one piece. 2.2.2.2
@@ -58,18 +58,18 @@ dma_allow :: proc "contextless" (dev: ^Device, start, bytes: u64) {
 		}
 		intrinsics.atomic_store(at, address | IO_ACCESS | IO_PRESENT)
 	}
-	command_send(INVALIDATE_ENTRY | number)
-	command_send(INVALIDATE_PAGES | number << 32, EVERY_PAGE)
-	commands_finish()
+	command_submit(INVALIDATE_ENTRY | number)
+	command_submit(INVALIDATE_PAGES | number << 32, EVERY_PAGE)
+	commands_wait()
 }
 
 // Whether the device may use all of a buffer.
-dma_reaches :: proc "contextless" (dev: ^Device, start, bytes: u64) -> bool {
+dma_is_mapped :: proc "contextless" (dev: ^Device, start, bytes: u64) -> bool {
 	if g_iommu.registers == 0 {
 		return true
 	}
 	for page := start / memory.PAGE_SIZE; page <= (start + bytes - 1) / memory.PAGE_SIZE; page += 1 {
-		at := g_iommu.devices[device_number(dev)].pages
+		at := g_iommu.devices[requester_id(dev)].pages
 		for level := u64(IO_LEVELS); level > 0; level -= 1 {
 			if at & IO_ADDRESS == 0 {
 				return false
@@ -84,7 +84,7 @@ dma_reaches :: proc "contextless" (dev: ^Device, start, bytes: u64) -> bool {
 }
 
 @(private)
-command_send :: proc "contextless" (first: u64, second: u64 = 0) {
+command_submit :: proc "contextless" (first: u64, second: u64 = 0) {
 	m := &g_iommu
 	m.commands[m.at] = {first, second}
 	m.at = (m.at + 1) % 256
@@ -94,10 +94,10 @@ command_send :: proc "contextless" (first: u64, second: u64 = 0) {
 
 // Returns once the IOMMU has carried out what was sent. AMD IOMMU 3.11, 2.4.1
 @(private)
-commands_finish :: proc "contextless" () {
+commands_wait :: proc "contextless" () {
 	m := &g_iommu
 	m.waits += 1
-	command_send(COMPLETION_WAIT | u64(uintptr(&m.done)), m.waits)
+	command_submit(COMPLETION_WAIT | u64(uintptr(&m.done)), m.waits)
 	end := arch.tsc_us() + 1_000_000
 	for {
 		is_late := arch.tsc_us() >= end // before the read, as in log.mmio_wait32
@@ -133,7 +133,7 @@ iommu_init :: proc "contextless" () {
 		}
 	}
 	if registers == 0 || !memory.device_map(registers, IOMMU_BYTES, .Uncached) {
-		log.line("WARN", "No IOMMU: devices can reach all memory")
+		log.line("WARN", "IOMMU: none, devices can access all memory")
 		return
 	}
 	arch.mmio_write64(registers + CONTROL, 0) // the firmware may have used it
@@ -148,7 +148,7 @@ iommu_init :: proc "contextless" () {
 	arch.mmio_write64(registers + COMMAND_BASE, u64(uintptr(m.commands)) | LENGTH_256)
 	arch.mmio_write64(registers + EVENT_BASE, u64(uintptr(m.events)) | LENGTH_256)
 	for &dev in g_devs {
-		if device_number(&dev) == number {
+		if requester_id(&dev) == number {
 			message_enable(&dev, thread.vector_alloc("IOMMU", &m.happened))
 		}
 	}
@@ -158,11 +158,11 @@ iommu_init :: proc "contextless" () {
 	arch.mmio_write64(registers + CONTROL, bus | CONTROL_ON)
 	m.registers = registers
 	if arch.mmio_read64(registers + FEATURES) & FEATURE_ALL != 0 {
-		command_send(INVALIDATE_ALL)
+		command_submit(INVALIDATE_ALL)
 	}
-	commands_finish()
+	commands_wait()
 	thread.start("iommu", events_run)
-	log.line("INFO", "IOMMU on: devices reach only what is theirs")
+	log.line("INFO", "IOMMU: on")
 }
 
 // Says which device was refused what. At most once a second, so that none can flood the log.
@@ -179,7 +179,7 @@ events_run :: proc "contextless" () -> ! {
 			event := m.events[head / 16 % 256]
 			device := log.Hex(event[0] & 0xFFFF)
 			if event[0] >> 60 == EVENT_PAGE_FAULT {
-				log.line("WARN", "IOMMU: a device may not touch ", log.Hex(event[1]), ", device ", device)
+				log.line("WARN", "IOMMU: page fault at ", log.Hex(event[1]), ", device ", device)
 			} else {
 				log.line("WARN", "IOMMU: event ", event[0] >> 60, ", device ", device)
 			}

@@ -62,8 +62,8 @@ Pair :: struct #align (64) {
 @(private)
 queue_open :: proc "contextless" (c: ^Ctrl, qid: u64, depth: u16) -> Queue {
 	return { // a new page is all zeroes
-		sq          = ([^]SQE)(uintptr(pci.dma_push(c.device, 1))),
-		cq          = ([^]CQE)(uintptr(pci.dma_push(c.device, 1))),
+		sq          = ([^]SQE)(uintptr(pci.dma_alloc(c.device, 1))),
+		cq          = ([^]CQE)(uintptr(pci.dma_alloc(c.device, 1))),
 		sq_doorbell = c.bar0 + DOORBELLS + 2 * qid * c.stride,
 		cq_doorbell = c.bar0 + DOORBELLS + (2 * qid + 1) * c.stride,
 		depth       = depth,
@@ -356,7 +356,7 @@ transfer :: proc "contextless" (dev: ^block.Device, opcode: u8, lba: u64, count:
 	}
 	bs := u64(c.block_size)
 	// NVMe Base 2.4, 4.3.1: an offset is a multiple of 4
-	direct := uintptr(buf) & 3 == 0 && pci.dma_reaches(c.device, u64(uintptr(buf)), u64(count) * bs)
+	direct := uintptr(buf) & 3 == 0 && pci.dma_is_mapped(c.device, u64(uintptr(buf)), u64(count) * bs)
 	most := c.blocks_most if direct else PAGE / bs
 	for done := u64(0); done < u64(count); {
 		blocks := min(u64(count) - done, most)
@@ -386,5 +386,5 @@ transfer :: proc "contextless" (dev: ^block.Device, opcode: u8, lba: u64, count:
 
 @(private)
 block_buffer_allow :: proc "contextless" (dev: ^block.Device, start, bytes: u64) {
-	pci.dma_allow((^Ctrl)(dev.driver_data).device, start, bytes)
+	pci.dma_map((^Ctrl)(dev.driver_data).device, start, bytes)
 }

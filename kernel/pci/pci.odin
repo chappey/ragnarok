@@ -1,7 +1,7 @@
 /*
 Finds PCI devices and reads their configuration. Others call init once, look
-through g_devs, then use enable_mmio_dma, bar_map and message_enable, or msix_open and msix_route.
-Memory for a device comes from dma_push, or is allowed with dma_allow.
+through g_devs, then use device_enable, bar_map and message_enable, or msix_open and msix_route.
+Memory for a device comes from dma_alloc, or is allowed with dma_map.
 */
 package pci
 
@@ -155,7 +155,7 @@ msi_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
 
 // Makes a PCI Express device keep its accesses coherent with the processor's caches.
 // NVMe over PCIe 1.4, 3.8.5.4 (Enable No Snoop)
-no_snoop_forbid :: proc "contextless" (dev: ^Device) {
+no_snoop_disable :: proc "contextless" (dev: ^Device) {
 	if capability, ok := capability_find(dev, 0x10); ok {
 		control := arch.config_read32(dev.config + capability + 8)
 		arch.config_write32(dev.config + capability + 8, control & 0xFFFF &~ (1 << 11)) // the status stays
@@ -163,7 +163,7 @@ no_snoop_forbid :: proc "contextless" (dev: ^Device) {
 }
 
 // Enable Bus Master (bit 2) and Memory Space (bit 1) in PCI Command register
-enable_mmio_dma :: proc "contextless" (dev: ^Device, driver: string) {
+device_enable :: proc "contextless" (dev: ^Device, driver: string) {
 	dev.driver = driver
 	cmd := arch.config_read32(dev.config + 0x04) & 0xFFFF // the status above is cleared by ones
 	arch.config_write32(dev.config + 0x04, cmd | 1 << 2 | 1 << 1)
@@ -171,7 +171,7 @@ enable_mmio_dma :: proc "contextless" (dev: ^Device, driver: string) {
 
 // Clears Bus Master, so that nothing the device still wants to write reaches memory. The read
 // returns after the writes that were on their way.
-dma_forbid :: proc "contextless" (dev: ^Device) {
+dma_disable :: proc "contextless" (dev: ^Device) {
 	cmd := arch.config_read32(dev.config + 0x04) & 0xFFFF // the status above is cleared by ones
 	arch.config_write32(dev.config + 0x04, cmd &~ (1 << 2))
 	arch.config_read32(dev.config + 0x04)

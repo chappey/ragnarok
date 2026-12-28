@@ -42,7 +42,7 @@ is_renderer :: proc "contextless" () -> bool {
 render_open :: proc "contextless" (data_bytes: u64) -> (card: ^ipc.Gpu_Card, pages: u64) {
 	g_data_bytes = data_bytes
 	pages = memory.pages_of(u64(offset_of(ipc.Gpu_Card, data)) + data_bytes)
-	g_card = (^ipc.Gpu_Card)(uintptr(pci.dma_push(g_device.pci, int(pages))))
+	g_card = (^ipc.Gpu_Card)(uintptr(pci.dma_alloc(g_device.pci, int(pages))))
 	g_card.data_bytes = data_bytes
 	return g_card, pages
 }

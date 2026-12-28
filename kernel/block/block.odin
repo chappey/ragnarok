@@ -49,7 +49,7 @@ g_lock := arch.Lock{rank = .Queue} // for the rows and the partitions
 
 // Adds a disk and its partitions. Not ok when there is no room. It reads from the disk, and with one that does not answer
 // it takes as long as its driver tries.
-register :: proc "contextless" (device: Device, look: ^Look) -> (disk: Disk, ok: bool) {
+register :: proc "contextless" (device: Device, scan: ^Scan) -> (disk: Disk, ok: bool) {
 	{
 		interrupts := arch.lock(&g_lock)
 		defer arch.unlock(&g_lock, interrupts)
@@ -63,7 +63,7 @@ register :: proc "contextless" (device: Device, look: ^Look) -> (disk: Disk, ok:
 		}
 	}
 	if ok {
-		partitions_add(look, disk)
+		partitions_add(scan, disk)
 		thread.raise(&g_changed)
 	}
 	return
@@ -91,7 +91,7 @@ read :: proc "contextless" (disk: Disk, lba: u64, count: u32, buf: rawptr) -> bo
 	if count == 0 {
 		return false
 	}
-	row := enter(disk) or_return
+	row := row_ref(disk) or_return
 	defer intrinsics.atomic_sub(&row.readers, 1)
 	return row.read(&row.device, lba, count, buf)
 }
@@ -121,14 +121,14 @@ write :: proc "contextless" (number: u64, p: Partition, first: u64, count: u32, 
 	if now.disk != p.disk || !is_ours(now, system) || first > size || u64(count) > size - first {
 		return false
 	}
-	row := enter(now.disk) or_return
+	row := row_ref(now.disk) or_return
 	defer intrinsics.atomic_sub(&row.readers, 1)
 	return row.write != nil && row.write(&row.device, now.first_block + first, count, buf)
 }
 
 // Keeps a disk from leaving until its readers are one fewer again.
 @(private)
-enter :: proc "contextless" (disk: Disk) -> (row: ^Row, ok: bool) {
+row_ref :: proc "contextless" (disk: Disk) -> (row: ^Row, ok: bool) {
 	if disk.row >= DISKS_MOST {
 		return
 	}

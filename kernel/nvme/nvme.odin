@@ -48,7 +48,7 @@ Ctrl :: struct {
 	lost:        bool, // it is out of use for good
 	resets:      int, // since a command last succeeded
 	errors:      u64, // commands that it said have failed
-	look:        ^block.Look, // for its partitions
+	scan:        ^block.Scan, // for its partitions
 	looked:      thread.Event, // they are known
 	// Covered by recovery too. Drivers 8.9
 	health:       Health,
@@ -125,8 +125,8 @@ pair_create :: proc "contextless" (c: ^Ctrl, i: int, depth: u16) -> bool {
 	p.lock.rank = .Queue
 	p.queue = queue_open(c, u64(i + 1), depth)
 	p.slots = memory.boot_push(Slot, int(depth) - 1)
-	p.lists = pci.dma_push(c.device, len(p.slots))
-	p.bounce = pci.dma_push(c.device, 1)
+	p.lists = pci.dma_alloc(c.device, len(p.slots))
+	p.bounce = pci.dma_alloc(c.device, 1)
 	return pair_connect(c, i)
 }
 
@@ -188,7 +188,7 @@ ctrl_enable :: proc "contextless" (c: ^Ctrl) -> bool {
 // Learns how much a command may move, and what namespace 1 is.
 @(private)
 ctrl_identify :: proc "contextless" (c: ^Ctrl) -> bool {
-	page := pci.dma_push(c.device, 1)
+	page := pci.dma_alloc(c.device, 1)
 	data := ([^]u8)(uintptr(page))
 	// The largest transfer, as a power of two of the smallest page; 0 is no limit.
 	// NVMe Base 2.4, 5.2.14.2.1 (MDTS)
@@ -273,10 +273,10 @@ ctrl_add :: proc "contextless" (dev: ^pci.Device) {
 		if c.bar0 != 0 { // no wait, as it may be one that does not answer
 			arch.mmio_write32(c.bar0 + CC, arch.mmio_read32(c.bar0 + CC) &~ 1)
 		}
-		pci.dma_forbid(dev)
+		pci.dma_disable(dev)
 		return
 	}
-	c.look = &memory.boot_push(block.Look, 1)[0]
+	c.scan = &memory.boot_push(block.Scan, 1)[0]
 	g_count += 1
 	thread.start("disk", ctrl_look)
 	if !thread.wait(&c.looked, arch.tsc_us() + LOOK_MS * 1000) {
@@ -288,7 +288,7 @@ ctrl_add :: proc "contextless" (dev: ^pci.Device) {
 @(private)
 ctrl_look :: proc "contextless" () -> ! {
 	c := &g_ctrls[intrinsics.atomic_add(&g_looks, 1)]
-	if _, added := block.register({"nvme", c, c.block_size, c.ns_blocks, block_read, block_write, block_buffer_allow}, c.look); !added {
+	if _, added := block.register({"nvme", c, c.block_size, c.ns_blocks, block_read, block_write, block_buffer_allow}, c.scan); !added {
 		log.line("WARN", "NVMe: no room for another disk")
 	}
 	thread.raise(&c.looked)
@@ -301,7 +301,7 @@ ctrl_look :: proc "contextless" () -> ! {
 // NVMe Base 2.4, 3.5.1 (the order of steps) and 3.1.4 (the registers)
 @(private)
 ctrl_start :: proc "contextless" (c: ^Ctrl, dev: ^pci.Device) -> bool {
-	pci.enable_mmio_dma(dev, "nvme")
+	pci.device_enable(dev, "nvme")
 	bar0 := pci.bar_map(dev, 0)
 	if bar0 == 0 {
 		return false
@@ -351,7 +351,7 @@ ctrl_start :: proc "contextless" (c: ^Ctrl, dev: ^pci.Device) -> bool {
 	if !ctrl_enable(c) || !ctrl_identify(c) || !pairs_create(c, table, cores[:want], depth) {
 		return false
 	}
-	c.health_page, c.health_us = pci.dma_push(dev, 1), arch.tsc_us()
+	c.health_page, c.health_us = pci.dma_alloc(dev, 1), arch.tsc_us()
 	_, healthy := admin_run(c, health_command(c))
 	health_take(c, healthy)
 	log.line("INFO", "NVMe: queue pairs=", u64(len(c.pairs)), " entries=", u64(depth), " bytes a command=", c.blocks_most * u64(c.block_size))

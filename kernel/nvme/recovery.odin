@@ -34,7 +34,7 @@ ctrl_recover :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) {
 	}
 	stopped := ctrl_disable(c)
 	if !stopped {
-		pci.dma_forbid(c.device) // it does not obey, so it is cut off from memory
+		pci.dma_disable(c.device) // it does not obey, so it is cut off from memory
 	}
 	for &q in c.pairs {
 		pair_end(&q)
@@ -46,7 +46,7 @@ ctrl_recover :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) {
 		}
 		stopped = ctrl_disable(c)
 	}
-	pci.dma_forbid(c.device)
+	pci.dma_disable(c.device)
 	c.lost = true
 	log.line("WARN", "NVMe: the controller does not come back; its disk is out of use")
 }

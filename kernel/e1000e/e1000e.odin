@@ -78,7 +78,7 @@ open :: proc "contextless" (receive, send: ^card.Slots, arrived: ^thread.Event) 
 			return
 		}
 		log.line("WARN", "e1000e: the card does not start")
-		pci.dma_forbid(&dev)
+		pci.dma_disable(&dev)
 	}
 	return {}, false
 }
@@ -100,7 +100,7 @@ card_start :: proc "contextless" (dev: ^pci.Device, kind: Kind, slots: [card.Dir
 	if g_registers == 0 || !memory.is_mapped(g_registers, REGISTERS_BYTES) {
 		return
 	}
-	pci.enable_mmio_dma(dev, "e1000e")
+	pci.device_enable(dev, "e1000e")
 
 	// The address is in the card's memory, and the firmware or the card has put it here.
 	low, high := register_read(RAL0), register_read(RAH0)
@@ -115,8 +115,8 @@ card_start :: proc "contextless" (dev: ^pci.Device, kind: Kind, slots: [card.Dir
 	}
 	g_dev, g_kind, g_mac = dev, kind, {low, high & 0xFFFF | RAH_VALID}
 	for &ring, direction in g_rings {
-		pci.dma_allow(dev, u64(uintptr(slots[direction])), size_of(card.Slots))
-		base := pci.dma_push(dev, 1)
+		pci.dma_map(dev, u64(uintptr(slots[direction])), size_of(card.Slots))
+		base := pci.dma_alloc(dev, 1)
 		#assert(ENTRIES * size_of(Descriptor) <= memory.PAGE_SIZE)
 		registers := u64(RDBAL) if direction == .Receive else TDBAL
 		ring = {descriptors = ([^]Descriptor)(uintptr(base)), slots = slots[direction], tail = registers + (RDT - RDBAL)}
@@ -178,7 +178,7 @@ close :: proc "contextless" () {
 	register_write(RCTL, 0)
 	register_write(TCTL, TCTL_PAD)
 	register_read(ICR) // which also waits for the writes above
-	pci.dma_forbid(g_dev)
+	pci.dma_disable(g_dev)
 	g_link = false
 }
 
@@ -187,7 +187,7 @@ close :: proc "contextless" () {
 @(private)
 reopen :: proc "contextless" () -> bool {
 	reset(g_kind) or_return
-	pci.enable_mmio_dma(g_dev, "e1000e")
+	pci.device_enable(g_dev, "e1000e")
 	for &ring in g_rings {
 		ring.lent, ring.first, ring.next = {}, 0, 0
 		intrinsics.mem_zero_volatile(ring.descriptors, ENTRIES * size_of(Descriptor))

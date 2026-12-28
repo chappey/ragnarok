@@ -50,7 +50,7 @@ g_partitions: [PARTITIONS_MOST]Partition
 
 // Where a table is read to, one at a time. A driver whose disks may be read at the same time has one for each, so that
 // none waits for another. Drivers 5.8
-Look :: struct {
+Scan :: struct {
 	mutex:  thread.Mutex,
 	disk:   Disk,
 	found:  [GPT_ENTRIES_MOST]Partition,
@@ -60,7 +60,7 @@ Look :: struct {
 }
 
 @(private)
-look_read :: proc "contextless" (l: ^Look, lba: u64) -> bool {
+scan_read :: proc "contextless" (l: ^Scan, lba: u64) -> bool {
 	ok := read(l.disk, lba, 1, &l.block)
 	l.failed ||= !ok
 	return ok
@@ -89,7 +89,7 @@ partition_failed :: proc "contextless" (number: u64, p: Partition) {
 // Drivers 5.2: the copy at the end of the disk stands in for a bad first one, unless the first block says that the disk
 // got something else since then. 5.7
 @(private)
-partitions_add :: proc "contextless" (l: ^Look, disk: Disk) {
+partitions_add :: proc "contextless" (l: ^Scan, disk: Disk) {
 	thread.mutex_lock(&l.mutex)
 	defer thread.mutex_unlock(&l.mutex)
 	l.disk, l.failed = disk, false
@@ -98,27 +98,27 @@ partitions_add :: proc "contextless" (l: ^Look, disk: Disk) {
 		return
 	}
 	found, skipped, ok := table_read(l, dev, 1)
-	others := false
+	has_mbr := false
 	if !ok {
-		found, skipped = others_read(l, dev)
-		others = found > 0
-		ok = others
+		found, skipped = mbr_scan(l, dev)
+		has_mbr = found > 0
+		ok = has_mbr
 	}
 	if !ok {
 		found, skipped, ok = table_read(l, dev, dev.total_blocks - 1)
 		for &p in l.found[:found] {
 			p.doubt = p.doubt if p.doubt != .None else .Backup
 		}
-		log.line("WARN" if ok else "INFO", "GPT: bad first table, using the backup only to read" if ok else "GPT: a disk has no usable table")
+		log.line("WARN" if ok else "INFO", "GPT: primary table is invalid, using the backup read-only" if ok else "GPT: no usable table")
 	}
-	if ok && found > 0 && !others && mbr_is_other(l) {
+	if ok && found > 0 && !has_mbr && mbr_replaced_gpt(l) {
 		for &p in l.found[:found] {
 			p.doubt = p.doubt if p.doubt == .Overlap else .Mbr
 		}
-		log.line("WARN", "GPT: the first block has another table, so the partitions are only read")
+		log.line("WARN", "GPT: the MBR has other partitions, treating the disk as read-only")
 	}
 	if skipped > 0 {
-		log.line("WARN", "a disk has a partition outside of what is usable, which is skipped")
+		log.line("WARN", "Disk: skipped partitions outside the usable range: ", u64(skipped))
 	}
 	interrupts := arch.lock(&g_lock)
 	if !ok {
@@ -135,17 +135,17 @@ partitions_add :: proc "contextless" (l: ^Look, disk: Disk) {
 	}
 	arch.unlock(&g_lock, interrupts)
 	if added < found {
-		log.line("WARN", "GPT: no room for all partitions")
+		log.line("WARN", "GPT: too many partitions, some are missing")
 	}
 }
 
 // Puts what a disk without a GPT has into l.found. Nobody may ever write there: it has no type of ours, and the doubt says
 // so once more.
 @(private)
-others_read :: proc "contextless" (l: ^Look, dev: Device) -> (found, skipped: int) {
-	mbr.look(&l.layout, dev.total_blocks, proc "contextless" (user_ptr: rawptr, lba: u64, sector: ^[512]u8) -> bool {
-		l := (^Look)(user_ptr)
-		look_read(l, lba) or_return
+mbr_scan :: proc "contextless" (l: ^Scan, dev: Device) -> (found, skipped: int) {
+	mbr.layout_read(&l.layout, dev.total_blocks, proc "contextless" (user_ptr: rawptr, lba: u64, sector: ^[512]u8) -> bool {
+		l := (^Scan)(user_ptr)
+		scan_read(l, lba) or_return
 		copy(sector[:], l.block[:])
 		return true
 	}, l)
@@ -153,11 +153,11 @@ others_read :: proc "contextless" (l: ^Look, dev: Device) -> (found, skipped: in
 		l.found[found] = {disk = l.disk, block_size = dev.block_size, first_block = range.first, last_block = range.last, doubt = .No_Gpt}
 		found += 1
 	}
-	if doubts_find(l.found[:found]) {
-		log.line("WARN", "MBR: partitions overlap")
+	if overlaps_mark(l.found[:found]) {
+		log.line("WARN", "MBR: overlapping partitions")
 	}
 	if found > 0 {
-		log.line("INFO", "a disk is one volume, only to read" if l.layout.kind == .Volume else "a disk has an MBR, and is only read")
+		log.line("INFO", "Disk: one volume without a table, read-only" if l.layout.kind == .Volume else "Disk: MBR, read-only")
 	}
 	return found, l.layout.skipped
 }
@@ -170,8 +170,8 @@ MBR_PROTECTIVE :: u8(0xEE) // the type for "a GPT is here", as meta/disk/gpt.odi
 // Whether the first block has partitions of the older kind, and none that stands for the GPT. Then something gave the
 // disk a new table and left ours behind. That it counts more than the GPT is our choice. Drivers 5.6
 @(private)
-mbr_is_other :: proc "contextless" (l: ^Look) -> bool {
-	if !look_read(l, 0) || l.block[510] != 0x55 || l.block[511] != 0xAA {
+mbr_replaced_gpt :: proc "contextless" (l: ^Scan) -> bool {
+	if !scan_read(l, 0) || l.block[510] != 0x55 || l.block[511] != 0xAA {
 		return false
 	}
 	any := false
@@ -187,7 +187,7 @@ mbr_is_other :: proc "contextless" (l: ^Look) -> bool {
 
 // Marks those that share blocks with another one: a write to the one would change the other. Drivers 5.6
 @(private)
-doubts_find :: proc "contextless" (partitions: []Partition) -> (any: bool) {
+overlaps_mark :: proc "contextless" (partitions: []Partition) -> (any: bool) {
 	for &p, i in partitions {
 		for &other in partitions[i + 1:] {
 			if p.first_block <= other.last_block && other.first_block <= p.last_block {
@@ -219,14 +219,14 @@ Gpt_Header :: struct {
 
 // Checks the table whose header is at `lba` and puts its partitions into l.found.
 @(private)
-table_read :: proc "contextless" (l: ^Look, dev: Device, lba: u64) -> (found, skipped: int, ok: bool) {
+table_read :: proc "contextless" (l: ^Scan, dev: Device, lba: u64) -> (found, skipped: int, ok: bool) {
 	h := header_read(l, dev, lba) or_return
 	// https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#gpt-partition-entry-array
 	block_size := u64(dev.block_size)
 	bytes := u64(h.entry_count) * u64(h.entry_size)
 	crc := max(u32)
 	for done := u64(0); done < bytes; done += block_size {
-		if !look_read(l, h.entries_lba + done / block_size) {
+		if !scan_read(l, h.entries_lba + done / block_size) {
 			return 0, 0, false
 		}
 		used := min(bytes - done, block_size)
@@ -249,8 +249,8 @@ table_read :: proc "contextless" (l: ^Look, dev: Device, lba: u64) -> (found, sk
 	if ~crc != h.entries_crc {
 		return 0, 0, false
 	}
-	if doubts_find(l.found[:found]) { // also with those that are skipped
-		log.line("WARN", "GPT: partitions overlap, and those are only read")
+	if overlaps_mark(l.found[:found]) { // also with those that are skipped
+		log.line("WARN", "GPT: overlapping partitions, treating them as read-only")
 	}
 	all := found
 	found = 0
@@ -265,9 +265,9 @@ table_read :: proc "contextless" (l: ^Look, dev: Device, lba: u64) -> (found, sk
 
 // https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html#gpt-header
 @(private)
-header_read :: proc "contextless" (l: ^Look, dev: Device, lba: u64) -> (h: Gpt_Header, ok: bool) {
+header_read :: proc "contextless" (l: ^Scan, dev: Device, lba: u64) -> (h: Gpt_Header, ok: bool) {
 	block_size := u64(dev.block_size)
-	if !look_read(l, lba) {
+	if !scan_read(l, lba) {
 		return
 	}
 	r := dsa.Reader{data = l.block[:block_size]}

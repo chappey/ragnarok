@@ -14,15 +14,15 @@ SCI_ENABLED :: u16(1 << 0) // in the control register: events come to us, and no
 @(private)
 BUTTON      :: u16(1 << 8) // in the status and the enable register. ACPI 6.6, tables 4.11 and 4.12
 @(private)
-OTHERS      :: u16(1 << 0 | 1 << 5 | 1 << 9 | 1 << 10) // the timer, the global lock, the sleep button and the clock
+OTHER_EVENTS      :: u16(1 << 0 | 1 << 5 | 1 << 9 | 1 << 10) // the timer, the global lock, the sleep button and the clock
 
 @(private)
 MODE_US        :: 3_000_000 // our choice, and that of Linux: how long the firmware may take to hand the events over
 @(private)
-STRANGERS_MOST :: 1000 // our choice: interrupts in a row that nothing we know explains
+UNHANDLED_MOST :: 1000 // our choice: interrupts in a row that nothing we know explains
 
 g_sci:          u16 // the line that its interrupt comes on
-g_hears_button: bool // from button_open on, if there is one to hear
+g_button_enabled: bool // from button_open on, if there is one to hear
 @(private)
 g_has_button:  bool // the tables say so
 @(private)
@@ -30,9 +30,9 @@ g_smi_port:    u16
 @(private)
 g_smi_enable:  u8
 @(private)
-g_wakes:       [2]u16 // what the firmware had enabled for PM1a and PM1b
+g_firmware_enables:       [2]u16 // what the firmware had enabled for PM1a and PM1b
 @(private)
-g_strangers:   int
+g_unhandled:   int
 @(private)
 g_was_pressed: bool
 
@@ -64,19 +64,19 @@ button_open :: proc "contextless" () {
 	}
 	for b, i in g_events[:2] {
 		if b.port != 0 && b.bytes >= 4 {
-			g_wakes[i] = arch.inw(b.port + b.bytes / 2)
+			g_firmware_enables[i] = arch.inw(b.port + b.bytes / 2)
 		}
 	}
 	events_clear() // a general event means nothing without AML, and nobody would ever end its interrupt
 	button_enable(true)
-	g_hears_button = true
+	g_button_enabled = true
 }
 
 @(private)
 button_enable :: proc "contextless" (on: bool) {
 	for b, i in g_events[:2] {
 		if b.port != 0 && b.bytes >= 4 {
-			arch.outw(b.port + b.bytes / 2, g_wakes[i] &~ (OTHERS | BUTTON) | (BUTTON if on else 0))
+			arch.outw(b.port + b.bytes / 2, g_firmware_enables[i] &~ (OTHER_EVENTS | BUTTON) | (BUTTON if on else 0))
 		}
 	}
 }
@@ -87,17 +87,17 @@ button_interrupt :: proc "contextless" () -> bool {
 		if b.port == 0 || b.bytes < 4 {
 			continue
 		}
-		if happened := arch.inw(b.port) & (OTHERS | BUTTON); happened != 0 {
+		if happened := arch.inw(b.port) & (OTHER_EVENTS | BUTTON); happened != 0 {
 			arch.outw(b.port, happened) // ones clear
 			if happened & BUTTON != 0 {
 				intrinsics.atomic_store(&g_was_pressed, true)
-				g_strangers = 0
+				g_unhandled = 0
 				return true
 			}
 		}
 	}
-	g_strangers += 1
-	if g_strangers < STRANGERS_MOST {
+	g_unhandled += 1
+	if g_unhandled < UNHANDLED_MOST {
 		return true
 	}
 	button_enable(false)
@@ -105,6 +105,6 @@ button_interrupt :: proc "contextless" () -> bool {
 }
 
 // Whether it was pressed since the last time somebody asked.
-button_take :: proc "contextless" () -> bool {
+button_poll :: proc "contextless" () -> bool {
 	return intrinsics.atomic_exchange(&g_was_pressed, false)
 }

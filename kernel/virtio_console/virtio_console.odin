@@ -45,7 +45,7 @@ open :: proc "contextless" (receive, send: []u8, arrived: ^thread.Event) -> bool
 		return false
 	}
 	if !console_start(dev, {.Receive = receive, .Send = send}, arrived) {
-		log.line("WARN", "virtio-console: it does not start")
+		log.line("WARN", "virtio-console: cannot start the device")
 		return false
 	}
 	return true
@@ -59,7 +59,7 @@ console_start :: proc "contextless" (dev: ^pci.Device, memories: [Direction][]u8
 	}
 	for &q, direction in g_queues {
 		q.memory = memories[direction]
-		pci.dma_allow(dev, u64(uintptr(raw_data(q.memory))), u64(len(q.memory)))
+		pci.dma_map(dev, u64(uintptr(raw_data(q.memory))), u64(len(q.memory)))
 		q.queue = virtio.queue_open(&d, u16(direction), QUEUE_SIZE) or_return
 	}
 	virtio.ready(&d)

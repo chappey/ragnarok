@@ -119,9 +119,9 @@ card_start :: proc "contextless" (dev: ^pci.Device, pointer: u64) -> (ok: bool) 
 		g_on = false
 		virtio.fail(&g_device)
 	}
-	pci.dma_allow(dev, g_pixels, g_pixels_most * size_of(u32))
-	pci.dma_allow(dev, pointer, POINTER_BYTES)
-	g_buffers = (^Buffers)(uintptr(pci.dma_push(dev, int(memory.pages_of(size_of(Buffers))))))
+	pci.dma_map(dev, g_pixels, g_pixels_most * size_of(u32))
+	pci.dma_map(dev, pointer, POINTER_BYTES)
+	g_buffers = (^Buffers)(uintptr(pci.dma_alloc(dev, int(memory.pages_of(size_of(Buffers))))))
 	g_control = virtio.queue_open(&g_device, CONTROL, CONTROL_SIZE) or_return
 	g_cursor = virtio.queue_open(&g_device, CURSOR, CURSOR_SIZE) or_return
 	for &move, i in g_buffers.moves {

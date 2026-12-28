@@ -122,7 +122,7 @@ Split into three decoupled layers; data flows down this table, and controller ca
 ## 12 DMA Isolation (IOMMU)
 
 - **12.1 AMD IOMMU:** Where present, each PCI device can only DMA to pages explicitly mapped into its domain. Faults are logged (bursts beyond log capacity drop extra fault records rather than wedging the kernel). Devices without drivers have zero DMA access. Translations remain 1:1 physical.
-- **12.2 Allocation rules:** Drivers allocate DMA memory via `pci.dma_push` or allow existing pages via `pci.dma_allow`, both at boot only; DMA mappings are never revoked at runtime.
+- **12.2 Allocation rules:** Drivers allocate DMA memory via `pci.dma_alloc` or allow existing pages via `pci.dma_map`, both at boot only; DMA mappings are never revoked at runtime.
 - **12.3 Split state from buffers:** Never store kernel pointers, lengths, or indices in device-writable memory. USB device state and DMA buffers live in separate arenas.
 - **12.4 Storage DMA:** NVMe DMAs directly into buffers shared via `block.buffer_allow`; USB mass storage and all other buffers bounce through driver-owned pages.
 - **12.5 Fallback:** Without an AMD IOMMU, devices run with unrestricted physical DMA and the kernel logs a warning at boot.

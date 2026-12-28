@@ -98,7 +98,7 @@ start :: proc "contextless" (dev: ^pci.Device, config_bytes: u64, wanted: u32, n
 	if d.common == 0 || d.notify == 0 || d.config == 0 {
 		return
 	}
-	pci.enable_mmio_dma(dev, name)
+	pci.device_enable(dev, name)
 	defer if !ok {
 		fail(&d)
 	}
@@ -155,7 +155,7 @@ ready :: proc "contextless" (d: ^Device) {
 
 fail :: proc "contextless" (d: ^Device) {
 	arch.mmio_write8(d.common + STATUS, arch.mmio_read8(d.common + STATUS) | FAILED) // a driver may not clear bits. 2.1.1
-	pci.dma_forbid(d.pci)
+	pci.dma_disable(d.pci)
 }
 
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-1550003
@@ -177,7 +177,7 @@ queue_open :: proc "contextless" (d: ^Device, number, size: u16) -> (q: Queue, o
 
 	// Each part at most 2 KiB, so all fit one page, at alignments of 16, 2 and 4.
 	#assert(QUEUE_MOST * size_of(Descriptor) <= 2048 && 6 + QUEUE_MOST * size_of(Used) <= 1536)
-	page := pci.dma_push(d.pci, 1)
+	page := pci.dma_alloc(d.pci, 1)
 	q.descriptors = ([^]Descriptor)(uintptr(page))
 	q.available = ([^]u16)(uintptr(page + 2048))
 	q.used_index = (^u16)(uintptr(page + 2560 + 2))

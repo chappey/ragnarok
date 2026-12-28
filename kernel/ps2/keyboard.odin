@@ -16,7 +16,7 @@ Keyboard :: struct {
 }
 
 @(private)
-keyboard_take :: proc "contextless" (k: ^Keyboard, byte: u8) {
+keyboard_decode :: proc "contextless" (k: ^Keyboard, byte: u8) {
 	if k.skip > 0 {
 		k.skip -= 1
 		return

@@ -108,9 +108,9 @@ run :: proc "contextless" () -> ! {
 			}
 			byte := arch.inb(DATA)
 			if status & FROM_SECOND != 0 {
-				mouse_take(&g_mouse, byte, arch.tsc_us())
+				mouse_decode(&g_mouse, byte, arch.tsc_us())
 			} else {
-				keyboard_take(&g_keyboard, byte)
+				keyboard_decode(&g_keyboard, byte)
 			}
 		}
 		thread.wait(&g_arrived)
@@ -253,7 +253,7 @@ SCROLL_LINE  :: 12 // of its way for each line
 
 // "Movement Data Packet", and "Mouse Extensions" for the fourth byte
 @(private)
-mouse_take :: proc "contextless" (m: ^Mouse, byte: u8, now: u64) {
+mouse_decode :: proc "contextless" (m: ^Mouse, byte: u8, now: u64) {
 	if now - m.last_us > PACKET_US {
 		m.count = 0
 	}
@@ -281,7 +281,7 @@ mouse_take :: proc "contextless" (m: ^Mouse, byte: u8, now: u64) {
 		x, y = 0, 0
 	}
 	if (buttons | m.buttons) & MIDDLE != 0 {
-		middle_take(m, buttons & MIDDLE != 0, {int(x), int(y)})
+		middle_button_update(m, buttons & MIDDLE != 0, {int(x), int(y)})
 	} else if x != 0 || y != 0 {
 		input.push(input.Motion{x = x, y = -y})
 	}
@@ -294,7 +294,7 @@ mouse_take :: proc "contextless" (m: ^Mouse, byte: u8, now: u64) {
 // While the middle button is down moving scrolls, and the pointer stays where it is, as a stick between the keys has no
 // wheel. So whether it is a click is only known when the button goes up.
 @(private)
-middle_take :: proc "contextless" (m: ^Mouse, down: bool, by: [2]int) {
+middle_button_update :: proc "contextless" (m: ^Mouse, down: bool, by: [2]int) {
 	if m.buttons & MIDDLE == 0 {
 		m.scrolls, m.way = false, {}
 	}

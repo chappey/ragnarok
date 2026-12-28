@@ -129,8 +129,8 @@ controller_start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> (co
 	if c.registers == 0 || !memory.is_mapped(c.registers, STREAMS) {
 		return
 	}
-	pci.enable_mmio_dma(dev, "hda")
-	pci.no_snoop_forbid(dev) // our buffers are cached, so the device has to look in the caches
+	pci.device_enable(dev, "hda")
+	pci.no_snoop_disable(dev) // our buffers are cached, so the device has to look in the caches
 	capabilities := arch.mmio_read16(c.registers + GCAP)
 	streams := u64(capabilities >> 12 + (capabilities >> 8) & 0xF + (capabilities >> 3) & 0x1F)
 	if !memory.is_mapped(c.registers, STREAMS + streams * STREAM_STRIDE) {
@@ -190,7 +190,7 @@ rings_start :: proc "contextless" (c: ^Controller) -> bool {
 	if g_rings == 0 {
 		g_rings = memory.boot_push_pages(1) // the same for whichever controller has a use for it
 	}
-	pci.dma_allow(c.device, g_rings, memory.PAGE_SIZE)
+	pci.dma_map(c.device, g_rings, memory.PAGE_SIZE)
 	// Take the largest of 256, 16 and 2 entries that both rings have. 3.3.24 and 3.3.31
 	sizes := arch.mmio_read8(c.registers + CORBSIZE) & arch.mmio_read8(c.registers + RIRBSIZE)
 	size: u8 = 2 if sizes & 0x40 != 0 else 1 if sizes & 0x20 != 0 else 0
@@ -299,9 +299,9 @@ output_open :: proc "contextless" (out: ^Output) {
 	}
 
 	g_stream = c.registers + STREAMS + inputs * STREAM_STRIDE // the first output stream
-	buffer := pci.dma_push(c.device, PERIODS)
+	buffer := pci.dma_alloc(c.device, PERIODS)
 	g_frames = ([^]audio.Frame)(uintptr(buffer))
-	g_list = ([^]Buffer_Descriptor)(uintptr(pci.dma_push(c.device, 1))) // 3.6.2
+	g_list = ([^]Buffer_Descriptor)(uintptr(pci.dma_alloc(c.device, 1))) // 3.6.2
 	for i in 0 ..< PERIODS {
 		g_list[i] = {address = buffer + u64(i) * PERIOD_BYTES, length = PERIOD_BYTES, flags = 1}
 	}

@@ -103,12 +103,12 @@ core_id :: proc "contextless" (kind: u8, body: dsa.Reader) -> (id: u32, ok: bool
 	r := body
 	flags: u32
 	switch kind {
-	case acpi.MADT_CORE:
+	case acpi.MADT_LAPIC:
 		dsa.reader_skip(&r, 1)
 		id = u32(dsa.reader_read(&r, u8))
 		flags = dsa.reader_read(&r, u32)
 		ok = id != 0xFF
-	case acpi.MADT_CORE_WIDE:
+	case acpi.MADT_X2APIC:
 		dsa.reader_skip(&r, 2)
 		id = dsa.reader_read(&r, u32)
 		flags = dsa.reader_read(&r, u32)

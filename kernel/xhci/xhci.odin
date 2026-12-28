@@ -90,7 +90,7 @@ init :: proc "contextless" () {
 			g_count += 1
 			usb.host_add(c)
 		} else {
-			pci.dma_forbid(&dev)
+			pci.dma_disable(&dev)
 		}
 	}
 	if g_count > 0 {
@@ -180,7 +180,7 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 	if registers == 0 {
 		return false
 	}
-	pci.enable_mmio_dma(dev, "xhci")
+	pci.device_enable(dev, "xhci")
 	c.device = dev
 	capabilities := arch.mmio_read32(registers + HCCPARAMS)
 	registers_find(c, registers, capabilities) or_return
@@ -269,19 +269,19 @@ reset :: proc "contextless" (c: ^Controller) -> bool {
 // Gives the controller all memory that it works with: contexts, scratchpads, and the two rings.
 @(private)
 memory_give :: proc "contextless" (c: ^Controller, buffers: u32) {
-	c.contexts = ([^]u64)(uintptr(pci.dma_push(c.device, 1)))
+	c.contexts = ([^]u64)(uintptr(pci.dma_alloc(c.device, 1)))
 	// It may use every scratchpad buffer that it asks for. xHCI 1.2, 4.20
 	if count := int((buffers >> 21) & 0x1F << 5 | buffers >> 27); count > 0 {
-		list := ([^]u64)(uintptr(pci.dma_push(c.device, int(memory.pages_of(u64(count) * 8)))))
+		list := ([^]u64)(uintptr(pci.dma_alloc(c.device, int(memory.pages_of(u64(count) * 8)))))
 		for i in 0 ..< count {
-			list[i] = pci.dma_push(c.device, 1)
+			list[i] = pci.dma_alloc(c.device, 1)
 		}
 		c.contexts[0] = u64(uintptr(list))
 	}
-	ring_init(&c.commands, pci.dma_push(c.device, 1))
-	c.events = ([^]TRB)(uintptr(pci.dma_push(c.device, 1)))
+	ring_init(&c.commands, pci.dma_alloc(c.device, 1))
+	c.events = ([^]TRB)(uintptr(pci.dma_alloc(c.device, 1)))
 	c.event_cycle = 1
-	segments := (^ERST_Entry)(uintptr(pci.dma_push(c.device, 1)))
+	segments := (^ERST_Entry)(uintptr(pci.dma_alloc(c.device, 1)))
 	segments^ = {ring_base = u64(uintptr(c.events)), ring_size = RING_TRBS}
 
 	// xHCI 1.2, 5.4 and 5.5
@@ -298,7 +298,7 @@ memory_give :: proc "contextless" (c: ^Controller, buffers: u32) {
 
 @(private)
 allow :: proc "contextless" (host: ^usb.Host, start, bytes: u64) {
-	pci.dma_allow((^Controller)(host).device, start, bytes)
+	pci.dma_map((^Controller)(host).device, start, bytes)
 }
 
 @(private)

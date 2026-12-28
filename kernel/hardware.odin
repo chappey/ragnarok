@@ -239,7 +239,7 @@ console_run :: proc "contextless" () -> ! {
 			ipc.event_push(&g_input.events, input_event(event))
 			news = true
 		}
-		if acpi.button_take() { // reported as the keyboard's power key. HID Usage Tables 1.7, 10
+		if acpi.button_poll() { // reported as the keyboard's power key. HID Usage Tables 1.7, 10
 			ipc.event_push(&g_input.events, {kind = .Key, code = KEY_POWER, down = true})
 			ipc.event_push(&g_input.events, {kind = .Key, code = KEY_POWER})
 			news = true
