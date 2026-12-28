@@ -26,7 +26,7 @@ ctrl_recover :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) {
 		return
 	}
 
-	log.line("WARN", "Timeout: NVMe command; its controller is reset")
+	log.line("WARN", "Timeout: NVMe command, resetting the controller")
 	for &q in c.pairs {
 		interrupts = arch.lock(&q.lock)
 		q.dead = true
@@ -37,7 +37,7 @@ ctrl_recover :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) {
 		pci.dma_disable(c.device) // it does not obey, so it is cut off from memory
 	}
 	for &q in c.pairs {
-		pair_end(&q)
+		pair_abort(&q)
 	}
 	for stopped && intrinsics.atomic_load(&c.resets) < RESETS_MOST {
 		intrinsics.atomic_add(&c.resets, 1)
@@ -48,16 +48,16 @@ ctrl_recover :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) {
 	}
 	pci.dma_disable(c.device)
 	c.lost = true
-	log.line("WARN", "NVMe: the controller does not come back; its disk is out of use")
+	log.line("WARN", "NVMe: the controller does not recover, its disk is offline")
 }
 
 // Gives every thread its buffer back. Only once the controller cannot reach memory.
 @(private)
-pair_end :: proc "contextless" (p: ^Pair) {
+pair_abort :: proc "contextless" (p: ^Pair) {
 	interrupts := arch.lock(&p.lock)
 	defer arch.unlock(&p.lock, interrupts)
 	for _ in 0 ..< p.queue.depth { // what it had finished before it stopped
-		cqe := queue_take(&p.queue) or_break
+		cqe := cqe_next(&p.queue) or_break
 		if id := int(cqe.cid); id < len(p.slots) && p.slots[id].state == .Pending {
 			p.slots[id].state, p.slots[id].status = .Done, cqe.status >> 1
 			thread.raise(&p.slots[id].done)
@@ -98,7 +98,7 @@ ctrl_restart :: proc "contextless" (c: ^Ctrl) -> bool {
 
 // Waits until a reset is over, if there is one. False if no command will run any more.
 @(private)
-ctrl_is_back :: proc "contextless" (c: ^Ctrl) -> bool {
+ctrl_recovered :: proc "contextless" (c: ^Ctrl) -> bool {
 	thread.mutex_lock(&c.recovery)
 	defer thread.mutex_unlock(&c.recovery)
 	return !c.lost && !intrinsics.atomic_load(&c.stopping)

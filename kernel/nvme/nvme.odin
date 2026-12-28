@@ -20,7 +20,7 @@ DEPTH_MOST :: u16(32) // our choice: more wait for a free slot; a page holds 64 
 @(private)
 PAIRS_MOST :: 64 // our choice: more cores than that share
 @(private)
-VECTORS_KEPT :: 32 // our choice: left for the drivers that start later
+VECTORS_RESERVED :: 32 // our choice: left for the drivers that start later
 @(private)
 TRANSFER_MOST :: u64(1) << 20 // our choice: bytes in one command; its PRP list fits one page
 #assert(TRANSFER_MOST / PAGE <= PAGE / 8)
@@ -28,7 +28,7 @@ TRANSFER_MOST :: u64(1) << 20 // our choice: bytes in one command; its PRP list 
 @(private)
 COMMAND_MS :: u64(30_000) // our choice: the specification sets no limit
 @(private)
-LOOK_MS :: u64(2_000) // our choice: how long the start waits for the partitions of one disk
+SCAN_MS :: u64(2_000) // our choice: how long the start waits for the partitions of one disk
 
 @(private)
 Ctrl :: struct {
@@ -49,7 +49,7 @@ Ctrl :: struct {
 	resets:      int, // since a command last succeeded
 	errors:      u64, // commands that it said have failed
 	scan:        ^block.Scan, // for its partitions
-	looked:      thread.Event, // they are known
+	scanned:      thread.Event, // they are known
 	// Covered by recovery too. Drivers 8.9
 	health:       Health,
 	health_page:  u64, // where the controller writes it
@@ -62,7 +62,7 @@ g_ctrls: [MAX_CTRLS]Ctrl
 @(private)
 g_count: int
 @(private)
-g_looks: int // the controllers whose disk is given to block, or was
+g_scans: int // the controllers whose disk is given to block, or was
 
 // Runs one admin command. Its completions interrupt through message 0, as pair 0 does. During a reset the
 // threads of pair 0 still need that event, so then it only looks from time to time.
@@ -78,8 +78,8 @@ admin_run :: proc "contextless" (c: ^Ctrl, cmd: SQE) -> (dw0: u32, ok: bool) {
 		if status == 0 {
 			return cqe.dw0, true
 		}
-		again := is_worth_again(cmd.opcode, status, tries, began)
-		log.line("WARN", "NVMe: admin command ", log.Hex_Byte(cmd.opcode), " failed: status ", u64(status >> 8 & 7), " ", log.Hex_Byte(status & 0xFF), ", and runs again" if again else "")
+		again := is_retryable(cmd.opcode, status, tries, began)
+		log.line("WARN", "NVMe: admin command ", log.Hex_Byte(cmd.opcode), " failed: status ", u64(status >> 8 & 7), " ", log.Hex_Byte(status & 0xFF), ", retrying" if again else "")
 		if !again {
 			return
 		}
@@ -228,7 +228,7 @@ pairs_request :: proc "contextless" (c: ^Ctrl) -> int {
 	want := u32(len(c.pairs) - 1)
 	granted, ok := admin_run(c, {opcode = ADMIN_SET_FEATURES, cdw10 = FEATURE_QUEUES, cdw11 = want << 16 | want})
 	if !ok {
-		log.line("WARN", "NVMe: it grants no queues")
+		log.line("WARN", "NVMe: the controller grants no I/O queues")
 		return 0
 	}
 	return min(len(c.pairs), int(min(granted & 0xFFFF, granted >> 16)) + 1)
@@ -280,20 +280,20 @@ ctrl_add :: proc "contextless" (dev: ^pci.Device) {
 	}
 	c.scan = &memory.boot_push(block.Scan, 1)[0]
 	g_count += 1
-	thread.start("disk", ctrl_look)
-	if !thread.wait(&c.looked, arch.tsc_us() + LOOK_MS * 1000) {
-		log.line("WARN", "NVMe: disk ", u64(g_count - 1), " does not answer yet, and the start goes on without it")
+	thread.start("disk", ctrl_scan)
+	if !thread.wait(&c.scanned, arch.tsc_us() + SCAN_MS * 1000) {
+		log.line("WARN", "NVMe: disk ", u64(g_count - 1), " does not respond yet, boot continues without it")
 	}
 }
 
 // Gives the disk of one controller to block. In a thread of its own, as this reads from it. Drivers 5.8
 @(private)
-ctrl_look :: proc "contextless" () -> ! {
-	c := &g_ctrls[intrinsics.atomic_add(&g_looks, 1)]
-	if _, added := block.register({"nvme", c, c.block_size, c.ns_blocks, block_read, block_write, block_buffer_allow}, c.scan); !added {
+ctrl_scan :: proc "contextless" () -> ! {
+	c := &g_ctrls[intrinsics.atomic_add(&g_scans, 1)]
+	if _, added := block.register({"nvme", c, c.block_size, c.ns_blocks, block_read, block_write, block_buffer_map}, c.scan); !added {
 		log.line("WARN", "NVMe: no room for another disk")
 	}
-	thread.raise(&c.looked)
+	thread.raise(&c.scanned)
 	@(static) never: thread.Event
 	for { // a thread of the kernel does not end
 		thread.wait(&never)
@@ -321,7 +321,7 @@ ctrl_start :: proc "contextless" (c: ^Ctrl, dev: ^pci.Device) -> bool {
 	}
 	depth := u16(min((cap & 0xFFFF) + 1, u64(DEPTH_MOST))) // CAP.MQES, the longest I/O queue
 	if depth < 2 {
-		log.line("WARN", "NVMe: its queues are too short")
+		log.line("WARN", "NVMe: the queues are too short")
 		return false
 	}
 	if !ctrl_disable(c) {
@@ -331,9 +331,9 @@ ctrl_start :: proc "contextless" (c: ^Ctrl, dev: ^pci.Device) -> bool {
 	cores: [PAIRS_MOST]u32
 	reachable := cores_reachable(cores[:])
 	table, msix := pci.msix_open(dev)
-	want := min(reachable, table.entries, max(interrupt.vectors_free() - VECTORS_KEPT, 1))
+	want := min(reachable, table.entries, max(interrupt.vectors_free() - VECTORS_RESERVED, 1))
 	if !msix || want == 0 {
-		log.line("WARN", "NVMe: no MSI-X, or no core it can interrupt")
+		log.line("WARN", "NVMe: no MSI-X, or no core that it can interrupt")
 		return false
 	}
 	// The controller chooses how far apart the doorbells are. Two for each queue pair, and for the admin queues
@@ -341,12 +341,12 @@ ctrl_start :: proc "contextless" (c: ^Ctrl, dev: ^pci.Device) -> bool {
 		want -= 1
 	}
 	if want == 0 {
-		log.line("WARN", "NVMe: its doorbells are outside its registers")
+		log.line("WARN", "NVMe: the doorbells are outside BAR 0")
 		return false
 	}
 	c.pairs = memory.boot_push(Pair, want)
 	if !irq_route(table, 0, &c.pairs[0].irq, cores[0]) { // the admin queue's as well
-		log.line("WARN", "NVMe: no interrupt vector left")
+		log.line("WARN", "NVMe: no free interrupt vector")
 		return false
 	}
 	c.admin = queue_open(c, 0, DEPTH_MOST)
@@ -355,8 +355,8 @@ ctrl_start :: proc "contextless" (c: ^Ctrl, dev: ^pci.Device) -> bool {
 	}
 	c.health_page, c.health_us = pci.dma_alloc(dev, 1), arch.tsc_us()
 	_, healthy := admin_run(c, health_command(c))
-	health_take(c, healthy)
-	log.line("INFO", "NVMe: queue pairs=", u64(len(c.pairs)), " entries=", u64(depth), " bytes a command=", c.blocks_most * u64(c.block_size))
+	health_parse(c, healthy)
+	log.line("INFO", "NVMe: queue pairs=", u64(len(c.pairs)), " entries=", u64(depth), " transfer bytes=", c.blocks_most * u64(c.block_size))
 	return true
 }
 

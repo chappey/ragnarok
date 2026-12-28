@@ -89,14 +89,14 @@ queue_push :: proc "contextless" (q: ^Queue, cmd: ^SQE) {
 // Takes the next completion, if there is a new one.
 @(private)
 queue_pop :: proc "contextless" (q: ^Queue) -> (cqe: CQE, ok: bool) {
-	cqe = queue_take(q) or_return
+	cqe = cqe_next(q) or_return
 	arch.mmio_write32(q.cq_doorbell, u32(q.cq_head))
 	return cqe, true
 }
 
 // The same without telling the controller. NVMe Base 2.4, 4.2.4 (the phase tag)
 @(private)
-queue_take :: proc "contextless" (q: ^Queue) -> (cqe: CQE, ok: bool) {
+cqe_next :: proc "contextless" (q: ^Queue) -> (cqe: CQE, ok: bool) {
 	entry := &q.cq[q.cq_head]
 	// The tag is written last, so the rest is read after it.
 	if intrinsics.atomic_load_explicit((^u16)(uintptr(entry) + offset_of(CQE, status)), .Acquire) & 1 != q.phase {
@@ -264,16 +264,16 @@ pair_wait :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) -> (status: u16, e
 @(private)
 TRIES_MOST :: 3 // our choice
 @(private)
-AGAIN_MS :: u64(1_000) // our choice: after so long no other try begins, as a disk that takes this long has tried for itself
+RETRY_MS :: u64(1_000) // our choice: after so long no other try begins, as a disk that takes this long has tried for itself
 
 // Whether a command that failed may succeed when it runs again. Reading does no harm, and nobody else writes to the same
 // blocks while the caller waits, so the same data may go there twice. A flush runs only once: the disk may have dropped
 // what it could not write, and then a second one succeeds without it.
 // NVMe Base 2.4, 4.2.3 (DNR). We do not enable retry delays (5.2.30.1.15), so CRD says nothing.
 @(private)
-is_worth_again :: proc "contextless" (opcode: u8, status: u16, tries: int, began: u64) -> bool {
+is_retryable :: proc "contextless" (opcode: u8, status: u16, tries: int, began: u64) -> bool {
 	#assert(IO_FLUSH == 0) // no admin command that we send, which also ask here
-	return opcode != IO_FLUSH && status & STATUS_NO_RETRY == 0 && tries < TRIES_MOST && arch.tsc_us() < began + AGAIN_MS * 1000
+	return opcode != IO_FLUSH && status & STATUS_NO_RETRY == 0 && tries < TRIES_MOST && arch.tsc_us() < began + RETRY_MS * 1000
 }
 
 // Says what the disk answered to a command that failed. The first 8 times, and then only when there are twice as many, so
@@ -305,7 +305,7 @@ pair_run :: proc "contextless" (c: ^Ctrl, p: ^Pair, opcode: u8, lba, blocks, add
 			if !ended {
 				if status == 0 {
 					if tries > 0 {
-						error_log(c, opcode, lba, blocks, failed, "; it went well after that")
+						error_log(c, opcode, lba, blocks, failed, "; a retry succeeded")
 					}
 					if intrinsics.atomic_load(&c.resets) != 0 && intrinsics.atomic_exchange(&c.resets, 0) != 0 {
 						log.line("INFO", "NVMe: the controller works again")
@@ -314,7 +314,7 @@ pair_run :: proc "contextless" (c: ^Ctrl, p: ^Pair, opcode: u8, lba, blocks, add
 				}
 				failed = status
 				tries += 1
-				if !is_worth_again(opcode, status, tries, began) {
+				if !is_retryable(opcode, status, tries, began) {
 					error_log(c, opcode, lba, blocks, failed, "")
 					return false
 				}
@@ -325,7 +325,7 @@ pair_run :: proc "contextless" (c: ^Ctrl, p: ^Pair, opcode: u8, lba, blocks, add
 			}
 			runs += 1
 		}
-		if !ctrl_is_back(c) {
+		if !ctrl_recovered(c) {
 			return false
 		}
 	}
@@ -385,6 +385,6 @@ transfer :: proc "contextless" (dev: ^block.Device, opcode: u8, lba: u64, count:
 }
 
 @(private)
-block_buffer_allow :: proc "contextless" (dev: ^block.Device, start, bytes: u64) {
+block_buffer_map :: proc "contextless" (dev: ^block.Device, start, bytes: u64) {
 	pci.dma_map((^Ctrl)(dev.driver_data).device, start, bytes)
 }

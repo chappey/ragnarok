@@ -35,7 +35,7 @@ health_command :: proc "contextless" (c: ^Ctrl) -> SQE {
 }
 
 @(private)
-health_take :: proc "contextless" (c: ^Ctrl, ok: bool) {
+health_parse :: proc "contextless" (c: ^Ctrl, ok: bool) {
 	most :: proc "contextless" (count: u128) -> u64 {
 		return u64(min(count, u128(max(u64))))
 	}
@@ -62,7 +62,7 @@ health_take :: proc "contextless" (c: ^Ctrl, ok: bool) {
 health :: proc "contextless" (driver_data: rawptr) -> (h: Health, ok: bool) {
 	for &c in g_ctrls[:g_count] {
 		if driver_data == &c {
-			health_look(&c)
+			health_refresh(&c)
 			return c.health, true
 		}
 	}
@@ -70,7 +70,7 @@ health :: proc "contextless" (driver_data: rawptr) -> (h: Health, ok: bool) {
 }
 
 @(private)
-health_look :: proc "contextless" (c: ^Ctrl) {
+health_refresh :: proc "contextless" (c: ^Ctrl) {
 	if intrinsics.atomic_load(&c.recovery.taken) { // it is being reset, which can take long
 		return
 	}
@@ -84,7 +84,7 @@ health_look :: proc "contextless" (c: ^Ctrl) {
 	if c.health_asked {
 		// Its interrupt wakes a thread of pair 0, which finds nothing and waits on.
 		if cqe, done := queue_pop(&c.admin); done {
-			health_take(c, cqe.status >> 1 == 0)
+			health_parse(c, cqe.status >> 1 == 0)
 			c.health_asked = false
 		} else if now >= c.health_us + COMMAND_MS * 1000 {
 			c.health = {} // what it said is too old by now
