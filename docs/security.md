@@ -1,6 +1,6 @@
 # Security
 
-What is trusted, what is isolated, and where the gaps still are. Code cites sections directly (`// Security 3.3`). Syscalls are in [abi.md](abi.md); services are in [services.md](services.md).
+What is trusted, what is isolated, and where the gaps still are. Code cites sections directly (`// Security 3.3`). Syscalls are in [abi.md](abi.md); services are in Services, a file for each section in `docs/services/`.
 
 Security is a set of concrete boundaries and trade-offs, not a perfection claim. Section 5 lists what this model explicitly does not protect against.
 

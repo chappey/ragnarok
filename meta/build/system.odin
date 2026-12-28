@@ -72,8 +72,7 @@ system_files :: proc(firmware: []disk.Node, o: Options) -> []disk.Node {
 	)
 	documents: [dynamic]disk.Node
 	for name in manual.documents {
-		file := fmt.tprintf("%s.md", strings.to_lower(name))
-		append(&documents, disk.Node{name = file, data = host.read_file(fmt.tprintf("docs/%s", file))})
+		append(&documents, disk.Node{name = fmt.tprintf("%s.md", strings.to_lower(name)), data = document_read(name)})
 	}
 	names: [dynamic]disk.Node
 	for name in host.concat(programs_of(o), {KERNEL}) {

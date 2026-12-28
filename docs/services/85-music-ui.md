@@ -1,0 +1,5 @@
+## 85 What Music Programs Share: `userspace/lib/media/music_ui`
+
+- **85.1 When a sound is heard:** `frame_heard` is the frame of the stream that comes out of the loudspeaker now, some 170 ms behind the one that is written (6.3), and `frames_wanted` how many should be written so that no more waits than has to. The picture of the wave goes by it.
+- **85.2 Keys and sliders:** The letter keys as a piano (83.1), and a slider for each number of a patch of `lib:media/synth`, gray where it makes no difference. `envelopes_draw` shows both envelopes as curves with points to pull, and `scroll_begin` and `scroll_end` move what is higher than the window.
+- **85.3 Files:** A file with text (38) is only taken if it begins with its section and version, and is written whole or not at all. Meanwhile 0.34 s of sound wait instead of 21 ms, as one step can take 150 ms, so a key that is pressed right then is heard that much later. A WAV or FLAC file is written in parts while the program goes on, and gets its length at the end; one that is given up leaves nothing. What FLAC needs for that, 147 KiB, is only there meanwhile.

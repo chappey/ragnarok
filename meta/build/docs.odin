@@ -12,15 +12,54 @@ import "../host"
 Whether what cites our documents is right: every "Services 22.13" in the sources and the documents names a section that
 is there, no two have one number, and every link in a document leads to a file, and to a heading of it. What other
 specifications have is not looked at. Services 90.5
+
+A document is docs/<name>.md, or a folder docs/<name>/ with a file for each section, such as 22-registry.md. The system has
+it as one file either way.
 */
 
 DOCS_FOLDERS :: []string{"docs", "kernel", "meta", "userspace"}
 DOCS_ENDINGS :: []string{".md", ".odin", ".asm"}
 
 @(private = "file")
-Document :: struct {
-	sections: map[manual.Number]int, // and the line that each is in
-	anchors:  map[string]bool, // of the headings, as GitHub makes them
+Place :: struct {
+	path: string,
+	line: int,
+}
+
+// The text of one of manual.documents.
+document_read :: proc(name: string) -> []byte {
+	file := document_path(name)
+	if !os.is_dir(file) {
+		return host.read_file(file)
+	}
+	parts: [dynamic]string
+	for path in document_files(file) {
+		append(&parts, string(host.read_file(path)))
+	}
+	text, _ := strings.replace_all(strings.join(parts[:], "\n"), "](../", "](") // it lies one folder higher then
+	return transmute([]byte)text
+}
+
+@(private = "file")
+document_path :: proc(name: string) -> string {
+	folder := fmt.tprintf("docs/%s", strings.to_lower(name))
+	return folder if os.is_dir(folder) else fmt.tprintf("%s.md", folder)
+}
+
+// The introduction, and then the sections by their numbers.
+@(private = "file")
+document_files :: proc(folder: string) -> []string {
+	paths: [dynamic]string
+	files_below(folder, &paths)
+	slice.sort_by(paths[:], proc(a, b: string) -> bool { return file_section(a) < file_section(b) })
+	return paths[:]
+}
+
+// The number in the name of a file such as docs/services/22-registry.md, or 0.
+@(private = "file")
+file_section :: proc(path: string) -> int {
+	number, _ := manual.number_read(strings.trim_left(slashpath.base(path, false), "0"))
+	return number.section
 }
 
 // Prints each fault with its place, and returns how many there are.
@@ -30,19 +69,36 @@ docs_check :: proc() -> (faults: int) {
 		fmt.eprintfln("%s:%d: %s", path, line, fmt.tprintf(format, ..args))
 	}
 
-	known: map[string]Document
-	cited: [len(manual.documents)]Document
+	sections: map[string]map[manual.Number]Place // of each document
+	anchors: map[string]map[string]bool // of the headings in each file, as GitHub makes them
+	split: map[string]string // the document that a file is a part of
 	paths: [dynamic]string
 	append(&paths, "README.md", "CONTRIBUTING.md")
 	for folder in DOCS_FOLDERS {
 		files_below(folder, &paths)
 	}
 	slice.sort(paths[:])
+	for name in manual.documents {
+		path := document_path(name)
+		if !os.exists(path) {
+			host.fail("docs/ has no %s, which lib:system/manual names", name)
+		}
+		if os.is_dir(path) {
+			for file in document_files(path) {
+				split[file] = path
+			}
+		}
+	}
 	for path in paths {
 		if !strings.has_suffix(path, ".md") {
 			continue
 		}
-		d: Document
+		document := split[path] or_else path
+		if document not_in sections {
+			sections[document] = {}
+		}
+		anchors[path] = {}
+		known, titles := &sections[document], &anchors[path]
 		fenced := false
 		for line, i in strings.split_lines(string(host.read_file(path))) {
 			fenced ~= strings.has_prefix(strings.trim_space(line), "```")
@@ -51,33 +107,27 @@ docs_check :: proc() -> (faults: int) {
 				continue
 			}
 			if m.level > 0 {
-				d.anchors[anchor_of(line[m.level + 1:])] = true
+				titles[anchor_of(line[m.level + 1:])] = true
 			}
 			if m.number == {} {
 				continue
 			}
-			if first, twice := d.sections[m.number]; twice {
-				fault(&faults, path, i + 1, "the number %s is taken by line %d", number_text(m.number), first)
+			if first, twice := known[m.number]; twice {
+				fault(&faults, path, i + 1, "the number %s is taken by %s:%d", number_text(m.number), first.path, first.line)
 			}
-			d.sections[m.number] = i + 1
+			if document != path && m.number.section != file_section(path) {
+				fault(&faults, path, i + 1, "the number %s belongs into another file", number_text(m.number))
+			}
+			known[m.number] = {path, i + 1}
 		}
-		known[path] = d
 	}
-	for name, i in manual.documents {
-		d, there := known[fmt.tprintf("docs/%s.md", strings.to_lower(name))]
-		if !there {
-			host.fail("docs/ has no %s, which lib:system/manual names", name)
-		}
-		cited[i] = d
-	}
-
 	for path in paths {
 		is_document := strings.has_suffix(path, ".md")
 		fenced := false
 		for line, i in strings.split_lines(string(host.read_file(path))) {
 			r := manual.Reader{text = line}
 			for c in manual.next(&r) {
-				if c.number not_in cited[c.document].sections {
+				if c.number not_in sections[document_path(manual.documents[c.document])] {
 					fault(&faults, path, i + 1, "%s has no section %s", manual.documents[c.document], number_text(c.number))
 				}
 			}
@@ -86,7 +136,7 @@ docs_check :: proc() -> (faults: int) {
 				continue
 			}
 			for n in sections_named(line) {
-				if n not_in known[path].sections {
+				if n not_in sections[split[path] or_else path] {
 					fault(&faults, path, i + 1, "there is no section %s here", number_text(n))
 				}
 			}
@@ -99,7 +149,7 @@ docs_check :: proc() -> (faults: int) {
 				to := slashpath.join({slashpath.dir(path), name}) if name != "" else path
 				if !os.exists(to) {
 					fault(&faults, path, i + 1, "there is no %s", to)
-				} else if d, is_known := known[to]; anchor != "" && is_known && anchor not_in d.anchors {
+				} else if titles, is_known := anchors[to]; anchor != "" && is_known && anchor not_in titles {
 					fault(&faults, path, i + 1, "%s has no heading for #%s", to, anchor)
 				}
 			}

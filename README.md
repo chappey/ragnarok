@@ -84,7 +84,7 @@ Window management uses the `Super` key: `Super+Q` opens a terminal, `Super+R` op
 - [Drivers](docs/drivers.md): contracts between device drivers and kernel subsystems
 - [Writing a program](docs/program.md): guide to building apps and utilities for Ragnarök
 - [Security](docs/security.md): threat model, capability grants, and known gaps
-- [Services](docs/services.md): specifications for every userspace service, library, and built-in program
+- [Services](docs/services/README.md): specifications for every userspace service, library, and built-in program, a file for each
 - [Coding style](docs/coding-style.md): names, comments, and other conventions of the code
 - [Contributing](CONTRIBUTING.md): checks, reviews, and commits
 - Editor setup: [OLS](docs/setup/ols.md) and [Helix](docs/setup/helix.md)
