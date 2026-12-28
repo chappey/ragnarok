@@ -60,7 +60,7 @@ g_tabs: bool // the output is for a program
 g_shows: bool // somebody sees how far it is
 g_shown_us: u64
 
-// tests/ has other programs in it too, and only one can have that name.
+// The tests on a host link several programs into one, and only one can have that name.
 @(export, link_name="program_main" when ODIN_OS == .Freestanding else "backup_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	_, verb, words := utility.open(start)

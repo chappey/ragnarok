@@ -4,7 +4,7 @@ package gpu
 /*
 What a program and the service with the graphics card share: a page or more with a list of orders, and room for vertices,
 texels and pictures. Only one side has it at a time. The service trusts nothing here, and says no word of its own language:
-there are no shaders to send, only the kinds of Shading there are. It makes no system call, so that tests/ can have both
+there are no shaders to send, only the kinds of Shading there are. It makes no system call, so a test on a host can have both
 sides. Services 96
 */
 

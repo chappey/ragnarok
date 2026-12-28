@@ -23,7 +23,11 @@ Everything needed to write, build, and run a userspace program on Ragnarök. Tog
 ## 2 Runtime Rules and Current Limitations
 
 - **2.1 Freestanding Odin:** Import only `base:intrinsics` and `lib:`. There is no `core:`, no heap allocator, and today all procedures are `proc "contextless"` (except `program_main`, which is `proc "c"`).
-- **2.2 Stack and memory:** The user stack is **256 KiB**, all of it committed from the start, with unmapped space below. `stack_of` in `meta/build.odin` has the exceptions: `browse` has 640 KiB, as pages can be nested deeply. Buffers of a few KiB are fine as locals; put anything of tens of KiB in a global, a `@(static)` local, or pages from `ipc.memory_new(bytes) -> [^]u8`. `ipc.memory_new` returns zeroed pages or ends the program, which then says "Not enough memory" when there are no pages and "Too many memory mappings" when there is no mapping left; `ipc.memory_try` returns an error instead, for programs that have something to lose. `ipc.memory_free(at, bytes)` gives them back. Each live allocation takes one of a task's 128 mappings, so for many small things take one large buffer and hand it out with a `dsa.Arena` (Services 30.4). A program may have an eighth of the machine's memory, but never less than 128 MiB, so four of them at their limit leave half of it on any machine with 1 GiB or more. `browse` may have a quarter, as large sites need it for their scripts (`memory_part` in `init`). `ipc.memory_most()` says how much that is, for programs that share it out. Fixed sizes have to fit into `ipc.MEMORY_LEAST`.
+- **2.2 Stack and memory:**
+  - *Stack:* **256 KiB**, all of it committed from the start, with unmapped space below. Only `browse` has more (`stack_of` in `meta/build.odin`), as pages can be nested deeply. Buffers of a few KiB are fine as locals; put anything of tens of KiB in a global, a `@(static)` local, or pages.
+  - *Pages:* `ipc.memory_new(bytes) -> [^]u8` returns zeroed pages or ends the program, which then says "Not enough memory" when there are no pages and "Too many memory mappings" when there is no mapping left; `ipc.memory_try` returns an error instead, for programs that have something to lose. `ipc.memory_free(at, bytes)` gives them back.
+  - *Mappings:* Each live allocation takes one of a task's 128 mappings, so for many small things take one large buffer and hand it out with a `dsa.Arena` (Services 30.4).
+  - *Limit:* A program may have an eighth of the machine's memory, but never less than 128 MiB, so four of them at their limit leave half of it on any machine with 1 GiB or more. `browse` may have a quarter, as large sites need it for their scripts (`memory_part` in `init`). `ipc.memory_most()` says how much that is, for programs that share it out. Fixed sizes have to fit into `ipc.MEMORY_LEAST`.
 - **2.3 Global initialization:** Globals may only use zero or constant initializers; freestanding builds skip Odin's runtime init, so dynamic global initializers silently stay zero. Mark constant lookup tables `@(rodata)`.
 - **2.4 Faults:** Bounds failures, bad pointers, and failed type assertions kill only your task and report failure to whoever launched it. The log of the kernel (`log`, or `boot.log`) says at which address (`RIP`) and up to 16 callers, the nearest first. `crash` shows the same with the names of the procedures (Services 92).
 - **2.5 Untrusted input:** Treat all file contents and IPC inputs as hostile. Validate sizes, guard arithmetic against overflow, bound all loops, and surface errors cleanly in the UI instead of crashing.
@@ -37,8 +41,8 @@ Everything needed to write, build, and run a userspace program on Ragnarök. Tog
 // Lists a folder. Try: run --dir / /programs/hello.exe
 package hello
 
-import "lib:ui/app"
 import "lib:ipc"
+import "lib:ui/app"
 import "lib:ui/keys"
 import "lib:ui/theme"
 
@@ -131,12 +135,12 @@ Use the cell grid for text-heavy apps (`terminal`, `edit`). For panels, buttons,
 // Three rows to pick from. Try: run /programs/pick.exe
 package pick
 
-import "lib:ui/app"
 import "lib:draw"
 import "lib:ipc"
+import "lib:ui"
+import "lib:ui/app"
 import "lib:ui/keys"
 import "lib:ui/theme"
-import "lib:ui"
 
 @(rodata)
 g_names := [3]string{"Urd", "Verdandi", "Skuld"}
@@ -206,9 +210,9 @@ Real-time apps use `lib:ui/game` instead of `lib:ui/app` (Services 31). A short 
 package dot
 
 import "lib:draw"
-import "lib:ui/game"
 import "lib:ipc"
 import "lib:math"
+import "lib:ui/game"
 import "lib:ui/theme"
 
 g_place := math.Vector2{160, 100}
@@ -246,7 +250,7 @@ fs_read (&files, offset, bytes = 65536) -> (data, error)  reads from open file; 
 fs_load (&files, into) -> (count, error)                  reads entire open file into caller buffer
 now_us () -> u64    now_unix () -> i64                    convert with time.date(unix) -> [6]u32
 arg_next (&at) -> (arg, ok)                               start with at := 0
-font_request (.Sans) -> []u8                              also .Serif and .Mono; nil if missing. Keep it (Services 2.8)
+font_request (.Sans) -> []u8                              also .Serif, .Mono, .Sans_Bold, .Serif_Bold; nil if missing. Keep it (Services 2.8)
 exit (parts..)                                            non-empty parts mark failure and set status message
 g_start.code = 1                                          exit code for caller (0 default, 2 on failure)
 status_set (parts..)                                      up to 160 bytes of status text for caller
@@ -254,7 +258,7 @@ fmt.bprintf (buffer[:], "%s: %i", name, n) -> string      from lib:fmt (%s %i %x
 ```
 
 - **7.1 Reading:** `fs_read` may return short chunks; only 0 bytes indicates EOF. Returned slices remain valid until the next `fs_*` call on that channel. Paths are relative to the granted folder (`""` = the folder itself, or the single granted file); `.`, `..`, and redundant slashes are rejected.
-- **7.2 Metadata and listing:** `.Open` populates `files.channel` (`size`, `is_directory`, `modified` Unix timestamp or `0`). `.Next` iterates directory entries until `.Not_Found`. `Fs_Error` values: `.None`, `.Not_Found`, `.No_Volume`, `.Broken`, `.Refused`, `.Exists`, `.Not_Empty`, `.Full`, `.Busy`. Limits: `PATH_BYTES_MOST = 1024`, `NAME_BYTES_MOST = 765` (255 units of UTF-16, Services 3.13). Only one file or directory is open per `ipc.Files` connection at a time.
+- **7.2 Metadata and listing:** `.Open` populates `files.channel` (`size`, `is_directory`, `modified` Unix timestamp or `0`). `.Next` iterates directory entries until `.Not_Found`. `Fs_Error` values: `.None`, `.Not_Found`, `.No_Volume`, `.Broken`, `.Refused`, `.Exists`, `.Not_Empty`, `.Full`, `.Busy`, `.No_Memory`, `.Not_Open`. Limits: `PATH_BYTES_MOST = 1024`, `NAME_BYTES_MOST = 765` (255 units of UTF-16, Services 3.13). Only one file or directory is open per `ipc.Files` connection at a time.
 - **7.3 Writing (`files.writable`):** `.Create` -> loop setting `channel.count` and filling `channel.data.bytes` (65536 bytes for all chunks except the last) + `.Write` -> `.Keep` (atomic commit) or `.Forget` (abort). Other ops: `.Remove`, `.Rename` (with `name`), `.Make_Directory`, `.Move` (`ipc.fs_move`, to another path below the same connection). To change a file where it is: `ipc.fs_write_at` and `ipc.fs_truncate`, which are not atomic (Services 3.8). To hear of changes: keep what `ipc.fs_watch` returns, and ask `ipc.fs_changed` after each wake (Services 3.7).
 - **7.4 Arguments:** Granted files/folders also appear in `arg_next` in order as canonical `<volume>:/<path>` strings (`1:/notes`). Argument slices stay valid for the life of the process.
 - **7.5 `app.Folder`:** Holds `files` (`ipc.Files`: `channel`, `volume: u32`, `writable: bool`) and `root[:root_count]`. Filenames are up to 255 units of UTF-16, at most 765 bytes of UTF-8; lookup is case-insensitive.

@@ -389,7 +389,7 @@ beat_write :: proc "contextless" (to: app.Folder) {
 			error = song.pattern_write(s, &w, number)
 		}
 	}
-	if error != .None { // cannot be, as the test of lib:media/drums writes the largest one
+	if error != .None { // cannot be: the largest one fits
 		message_set("Not written: it is too long as text", wrong = true)
 		return
 	}

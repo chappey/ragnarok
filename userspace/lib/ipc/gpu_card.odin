@@ -1,8 +1,8 @@
 #+vet !unused-procedures
 package ipc
 
-// What a Gpu_Command may say of sizes and places. The kernel asks this before the card gets anything, and tests/ can as
-// well, as it needs no machine. Kernel ABI 6.8, Drivers 4.11
+// What a Gpu_Command may say of sizes and places. The kernel asks this before the card gets anything. It needs no machine,
+// so a test on a host can as well. Kernel ABI 6.8, Drivers 4.11
 
 GPU_LEVELS_MOST  :: 14 // smaller copies: as many as a side of GPU_SIDE_MOST has
 GPU_SAMPLES_MOST :: 8
