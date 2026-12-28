@@ -223,10 +223,7 @@ read :: proc "contextless" (text: string) -> Settings {
 			switch key {
 			case "passphrase":
 				s.lock = {}
-				s.lock.count = copy(s.lock.passphrase[:], value)
-				for s.lock.count < len(value) && s.lock.count > 0 && (s.lock.passphrase[s.lock.count - 1] == ' ' || s.lock.passphrase[s.lock.count - 1] >= 0x80) {
-					s.lock.count -= 1 // or `write` would refuse what the cut has left
-				}
+				s.lock.count = copy(s.lock.passphrase[:], ini.value_fit(value, len(s.lock.passphrase))) // else `write` could refuse it
 			}
 		}
 	}
@@ -254,8 +251,7 @@ write :: proc "contextless" (s: ^Settings, into: []u8) -> (count: int, error: in
 	ini.put(&w, "capture", "jpeg_quality", fmt.bprintf(buffer[:], "%i", s.capture.quality)) or_return
 	ini.put(&w, "capture", "replay_seconds", fmt.bprintf(buffer[:], "%i", s.capture.replay_s)) or_return
 	ini.put(&w, "capture", "pointer", "true" if s.capture.pointer else "false") or_return
-	sign := "-" if s.capture.gain_db < 0 else ""
-	ini.put(&w, "capture", "gain_db", fmt.bprintf(buffer[:], "%s%i", sign, abs(s.capture.gain_db))) or_return
+	ini.put(&w, "capture", "gain_db", fmt.bprintf(buffer[:], "%i", s.capture.gain_db)) or_return
 	ini.put(&w, "capture", "countdown", "true" if s.capture.countdown else "false") or_return
 	ini.put(&w, "browse", "bookmarks_bar", "true" if s.bookmarks_bar else "false") or_return
 	ini.put(&w, "guide", "visible", "true" if s.guide.visible else "false") or_return
@@ -340,6 +336,7 @@ save :: proc "contextless" (file: ^ipc.Files, s: ^Settings, part: enum u8 {Deskt
 	}
 	return
 }
+
 // One that is too long is not taken.
 wallpaper_set :: proc "contextless" (s: ^Settings, path: string) {
 	if len(path) <= len(s.wallpaper) {

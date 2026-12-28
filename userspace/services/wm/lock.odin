@@ -4,6 +4,7 @@ import "base:intrinsics"
 import "lib:draw"
 import "lib:draw/font"
 import "lib:ipc"
+import "lib:strings"
 import "lib:sys"
 import "lib:system/settings"
 import "lib:time"
@@ -111,7 +112,8 @@ lock_try :: proc "contextless" () {
 	if now < l.next_us || !lock_knows() {
 		return
 	}
-	if string(l.typed[:l.count]) == string(g_settings.lock.passphrase[:g_settings.lock.count]) {
+	// The settings have no spaces around it, also where a long one was cut
+	if strings.trim(string(l.typed[:l.count])) == string(g_settings.lock.passphrase[:g_settings.lock.count]) {
 		lock_end()
 		return
 	}
