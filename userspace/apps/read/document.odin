@@ -1,5 +1,6 @@
 package read
 
+import "lib:checksum"
 import "lib:document/markdown"
 import "lib:document/model"
 import "lib:document/office"
@@ -273,14 +274,14 @@ text_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64, pat
 
 // FNV-1a, but by eight bytes at a time. It is only for seeing that nothing has changed.
 bytes_mark :: proc "contextless" (bytes: []u8) -> u64 {
-	mark := u64(0xCBF2_9CE4_8422_2325)
+	mark := checksum.FNV64
 	at := 0
 	for ; at + 8 <= len(bytes); at += 8 {
-		mark = (mark ~ (^u64)(raw_data(bytes[at:]))^) * 0x100_0000_01B3
+		mark = (mark ~ (^u64)(raw_data(bytes[at:]))^) * checksum.FNV64_PRIME
 		mark ~= mark >> 32
 	}
 	for ; at < len(bytes); at += 1 {
-		mark = (mark ~ u64(bytes[at])) * 0x100_0000_01B3
+		mark = (mark ~ u64(bytes[at])) * checksum.FNV64_PRIME
 	}
 	return mark ~ u64(len(bytes))
 }

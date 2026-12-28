@@ -9,6 +9,7 @@ counted, and all sizes are bounded for the whole file. No system calls: memory a
 */
 package lib_office
 
+import "lib:checksum"
 import "lib:compress/zip"
 import "lib:document/bundle"
 import "lib:dsa"
@@ -225,7 +226,7 @@ relations_index :: proc "contextless" (f: ^File, s: xml.Scanner) {
 			continue
 		}
 		n := &f.named[f.named_count]
-		n^ = {hash = id_hash_long(r.id), is_outside = r.is_outside}
+		n^ = {hash = checksum.fnv64a(r.id), is_outside = r.is_outside}
 		n.at, _ = place_of(f, r.id)
 		n.type, n.type_count = place_of(f, r.type)
 		n.target, n.target_count = place_of(f, r.target)
@@ -239,7 +240,7 @@ relations_index :: proc "contextless" (f: ^File, s: xml.Scanner) {
 // The first one of that id
 @(private)
 relation_of :: proc "contextless" (f: ^File, id: string) -> (r: Relation, named: ^Named, ok: bool) {
-	hash := id_hash_long(id)
+	hash := checksum.fnv64a(id)
 	at := 0
 	for end := f.named_count; at < end; {
 		if middle := (at + end) / 2; f.named[middle].hash < hash {
@@ -271,16 +272,6 @@ relation_entry :: proc "contextless" (f: ^File, from: string, r: Relation, named
 		}
 	}
 	return string(f.list[named.entry:][:named.entry_count])
-}
-
-// FNV-1a with 64 bits, so long that two ids never have the same
-@(private = "file")
-id_hash_long :: proc "contextless" (id: string) -> u64 {
-	hash := u64(0xCBF2_9CE4_8422_2325)
-	for i in 0 ..< len(id) {
-		hash = (hash ~ u64(id[i])) * 0x100_0000_01B3
-	}
-	return hash
 }
 
 // The first part of that type that a part names. What is outside never counts.

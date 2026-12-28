@@ -20,6 +20,8 @@ OWNERS := []Owner {
 	{"0xEDB88320", "userspace/lib/checksum"},
 	{"0x811C9DC5", "userspace/lib/checksum"},
 	{"0xCBF29CE484222325", "userspace/lib/checksum"},
+	{"2166136261", "userspace/lib/checksum"}, // the same two again
+	{"14695981039346656037", "userspace/lib/checksum"},
 	{"is_digit :: proc", "userspace/lib/strings"},
 }
 
@@ -29,9 +31,16 @@ LATER :: "// Later: "
 // Prints each fault with its place, and returns how many there are.
 library_check :: proc() -> (faults: int) {
 	for path in userspace_sources() {
-		for line, i in strings.split_lines(string(host.read_file(path))) {
+		source := string(host.read_file(path))
+		numbers, _ := strings.remove_all(strings.to_upper(source), "_") // a number can be written in several ways
+		number_lines := strings.split_lines(numbers)
+		for line, i in strings.split_lines(source) {
 			for owner in OWNERS {
-				if strings.contains(line, owner.text) && !strings.has_prefix(path, fmt.tprintf("%s/", owner.folder)) {
+				is_there := strings.contains(line, owner.text)
+				if owner.text[0] >= '0' && owner.text[0] <= '9' {
+					is_there = strings.contains(number_lines[i], strings.to_upper(owner.text, context.temp_allocator))
+				}
+				if is_there && !strings.has_prefix(path, fmt.tprintf("%s/", owner.folder)) {
 					fmt.eprintfln("%s:%d: %s belongs into %s", path, i + 1, owner.text, owner.folder)
 					faults += 1
 				}

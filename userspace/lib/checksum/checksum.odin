@@ -88,8 +88,8 @@ fnv32a_fold :: proc "contextless" (text: string) -> u32 {
 	return hash
 }
 
-fnv64a_fold :: proc "contextless" (text: string) -> u64 {
-	hash := FNV64
+fnv64a_fold :: proc "contextless" (text: string, before := FNV64) -> u64 {
+	hash := before
 	for i in 0 ..< len(text) {
 		hash = (hash ~ u64(strings.lower(text[i]))) * FNV64_PRIME
 	}

@@ -3,6 +3,7 @@ package js
 
 import "base:intrinsics"
 import "base:runtime"
+import "lib:checksum"
 import "lib:strconv"
 import "lib:text/utf8"
 
@@ -383,14 +384,14 @@ string_find :: proc "contextless" (vm: ^VM, text, part: ^String, from: int) -> (
 @(private)
 string_hash :: proc "contextless" (s: ^String) -> u32 {
 	if s.hash == 0 { // FNV-1a, but over units
-		hash := u32(2166136261)
+		hash := checksum.FNV32
 		if .Wide in s.flags {
 			for unit in wide(s)[:s.length] {
-				hash = (hash ~ u32(unit)) * 16777619
+				hash = (hash ~ u32(unit)) * checksum.FNV32_PRIME
 			}
 		} else {
 			for unit in narrow(s)[:s.length] {
-				hash = (hash ~ u32(unit)) * 16777619
+				hash = (hash ~ u32(unit)) * checksum.FNV32_PRIME
 			}
 		}
 		s.hash = max(hash, 1)

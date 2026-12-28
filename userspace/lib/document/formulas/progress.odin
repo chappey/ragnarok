@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package lib_formulas
 
+import "lib:checksum"
+
 /*
 One formula can read all cells of a sheet hundreds of times, and nobody can wait for that. So whoever has the cells may stop
 a formula within a range, and evaluates it again later: what each of its ranges came to, and how far it was in the last one,
@@ -156,9 +158,9 @@ lookup_key :: proc "contextless" (v: Value) -> (key: u64, is_number, ok: bool) {
 		return transmute(u64)(v.number + 0) >> 8 | 1 << 62, true, true // no -0. 256 neighbors are far more than 1e-15
 	case .Boolean: return 1 if v.number != 0 else 2, false, true
 	case .Text:
-		key = 0xCBF2_9CE4_8422_2325
+		key = checksum.FNV64
 		for i in 0 ..< len(v.text) {
-			key = (key ~ u64(folded(v.text, i))) * 0x100_0000_01B3
+			key = (key ~ u64(folded(v.text, i))) * checksum.FNV64_PRIME
 		}
 		return key >> 2 | 1 << 61, false, true
 	case .Range, .Error:

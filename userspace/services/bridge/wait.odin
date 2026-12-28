@@ -1,5 +1,6 @@
 package bridge
 
+import "lib:checksum"
 import "lib:encoding/json"
 import "lib:ipc"
 
@@ -155,7 +156,6 @@ drawn_mark :: proc "contextless" (part: string) -> (mark: u64, all_drawn: bool) 
 	for w, i in counts.windows[:counts.count] {
 		counted[i] = {w.id, w.draws}
 	}
-	PRIME :: 0x100000001B3 // http://www.isthe.com/chongo/tech/comp/fnv/
 	all_drawn = true
 	state := ipc.desktop_read(g_desktop)
 	for &w in state.windows[:state.count] {
@@ -168,7 +168,7 @@ drawn_mark :: proc "contextless" (part: string) -> (mark: u64, all_drawn: bool) 
 		}
 		all_drawn &&= draws > 0 || w.width == 0
 		for value in ([?]u64{u64(w.id), draws, u64(u32(w.x)), u64(u32(w.y)), u64(w.width), u64(w.height)}) {
-			mark = (mark ~ value) * PRIME
+			mark = (mark ~ value) * checksum.FNV64_PRIME
 		}
 	}
 	return

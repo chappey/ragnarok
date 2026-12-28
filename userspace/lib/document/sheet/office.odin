@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package lib_sheet
 
+import "lib:checksum"
 import "lib:document/formulas"
 import "lib:document/office"
 import "lib:math"
@@ -852,11 +853,7 @@ name_translate :: proc "contextless" (t: ^Translation, word: string, in_range: b
 // A text as a number that another one hardly has
 @(private="file")
 text_mark :: proc "contextless" (text: string) -> f64 {
-	hash := u64(0xCBF2_9CE4_8422_2325) // FNV-1a
-	for i in 0 ..< len(text) {
-		hash = (hash ~ u64(text[i])) * 0x100_0000_01B3
-	}
-	return f64(hash >> 11)
+	return f64(checksum.fnv64a(text) >> 11) // as many bits as an f64 keeps
 }
 
 @(private="file")

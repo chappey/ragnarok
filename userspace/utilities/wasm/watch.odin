@@ -1,5 +1,6 @@
 package wasm_tool
 
+import "lib:checksum"
 import "lib:ipc"
 import "lib:strconv"
 import "lib:system/utility"
@@ -67,13 +68,13 @@ say :: proc "contextless" (parts: ..string) {
 	utility.flush()
 }
 
-// Tells contents apart: FNV-1a, http://www.isthe.com/chongo/tech/comp/fnv/. 0: there is no such file.
+// Tells contents apart: FNV-1a. 0: there is no such file.
 source_hash :: proc "contextless" (source: utility.Word) -> u64 {
 	f := source.files
 	if ipc.fs_call(f, .Open) != .None || f.channel.is_directory {
 		return 0
 	}
-	hash := u64(14695981039346656037)
+	hash := checksum.FNV64
 	at := u64(0)
 	for {
 		data, error := ipc.fs_read(f, at)
@@ -83,9 +84,7 @@ source_hash :: proc "contextless" (source: utility.Word) -> u64 {
 		if len(data) == 0 {
 			return max(hash, 1)
 		}
-		for c in data {
-			hash = (hash ~ u64(c)) * 1099511628211
-		}
+		hash = checksum.fnv64a(string(data), hash)
 		at += u64(len(data))
 	}
 }

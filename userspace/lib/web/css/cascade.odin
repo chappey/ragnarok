@@ -2,6 +2,7 @@
 package css
 
 import "base:intrinsics"
+import "lib:checksum"
 import "lib:web/html"
 
 // Which declarations count for an element, and what comes out. https://www.w3.org/TR/css-cascade-5/#cascade-sort
@@ -365,9 +366,9 @@ scope_share :: proc "contextless" (c: ^Sheets, made: u32) {
 		return
 	}
 	s := &c.scopes[c.own_scope]
-	hash := u32(0x811C_9DC5)
+	hash := checksum.FNV32
 	mix :: proc "contextless" (hash: ^u32, value: u32) {
-		hash^ = (hash^ ~ value) * 0x0100_0193
+		hash^ = (hash^ ~ value) * checksum.FNV32_PRIME
 		hash^ ~= hash^ >> 15
 	}
 	own := c.customs[s.first:][:s.count]
@@ -1038,11 +1039,7 @@ run_find :: proc "contextless" (c: ^Sheets, run: ^Custom, name: string, hash: u3
 
 @(private)
 name_hash :: proc "contextless" (name: string) -> u32 {
-	h := u32(0x811C_9DC5)
-	for ch in transmute([]u8)name {
-		h = (h ~ u32(ch)) * 0x0100_0193
-	}
-	return h
+	return checksum.fnv32a(name)
 }
 
 // A style for a box that no element made. https://www.w3.org/TR/CSS22/visuren.html#anonymous-block-level

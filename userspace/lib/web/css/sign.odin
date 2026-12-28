@@ -1,5 +1,6 @@
 package css
 
+import "lib:checksum"
 import "lib:web/html"
 
 /*
@@ -34,9 +35,9 @@ state_bit :: proc "contextless" (state: State) -> u64 {
 // `sort` keeps classes, ids and attributes apart. In any case, as classes are the same like that in an old page.
 @(private = "file")
 name_hash :: proc "contextless" (sort: u8, name: string) -> u32 {
-	h := (u32(0x811C_9DC5) ~ u32(sort)) * 0x0100_0193
+	h := (checksum.FNV32 ~ u32(sort)) * checksum.FNV32_PRIME
 	for c in transmute([]u8)name {
-		h = (h ~ u32(c | 0x20 if c >= 'A' && c <= 'Z' else c)) * 0x0100_0193
+		h = (h ~ u32(c | 0x20 if c >= 'A' && c <= 'Z' else c)) * checksum.FNV32_PRIME
 	}
 	return h ~ h >> 15
 }

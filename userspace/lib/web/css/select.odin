@@ -653,7 +653,7 @@ hash :: proc "contextless" (kind: Part_Kind, text: string) -> u32 {
 // Where the rules with that hash are. Each sheet for shadow trees has its own, so that no element looks at those of others.
 @(private)
 bucket_of :: #force_inline proc "contextless" (hash: u32, local: u16) -> u32 {
-	h := (hash ~ u32(local) * 0x9E37_79B1) * 0x0100_0193 if local != 0 else hash
+	h := (hash ~ u32(local) * 0x9E37_79B1) * checksum.FNV32_PRIME if local != 0 else hash
 	return (h ~ h >> 15) % BUCKETS
 }
 
@@ -704,12 +704,12 @@ Above :: [4096]u16
 
 @(private)
 above_hash :: proc "contextless" (kind: Part_Kind, tag: html.Tag, text: string) -> u16 {
-	h := 0x811C_9DC5 ~ u32(kind)
+	h := checksum.FNV32 ~ u32(kind)
 	if tag != .Unknown {
-		h = (h ~ u32(tag)) * 0x0100_0193
+		h = (h ~ u32(tag)) * checksum.FNV32_PRIME
 	} else {
 		for c in transmute([]u8)text {
-			h = (h ~ u32(html.lower(c))) * 0x0100_0193 // Where capitals count, others can be found too, which does no harm.
+			h = (h ~ u32(html.lower(c))) * checksum.FNV32_PRIME // Where capitals count, others can be found too, which does no harm.
 		}
 	}
 	return u16(max((h ~ h >> 13) % len(Above), 1))

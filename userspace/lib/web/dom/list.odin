@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package dom
 
+import "lib:checksum"
 import "lib:web/css"
 import "lib:web/html"
 import "lib:web/js"
@@ -983,11 +984,7 @@ attr_make :: proc "contextless" (d: ^Dom, element: Value, name: string, value :=
 	vm := &d.vm
 	s := js.string_new(vm, name)
 	(s != nil) or_return
-	hash := u32(0x811C_9DC5)
-	for c in transmute([]u8)name {
-		hash = (hash ~ u32(c)) * 0x0100_0193
-	}
-	hash |= 1 << 31 // no other kind has that
+	hash := checksum.fnv32a(name) | 1 << 31 // no other kind has that
 	of_, has := js.as_host(element)
 	if has {
 		if h := kin_find(d, of_, hash); h != nil && js.string_equal(vm, js.as_string(slot(h, 1)^), s) {

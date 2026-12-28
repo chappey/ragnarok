@@ -10,8 +10,8 @@ its output and one for its input. Services 67
 package wasi
 
 import "base:intrinsics"
+import "lib:checksum"
 import "lib:ipc"
-import "lib:strings"
 import "lib:wasm"
 
 MODULE       :: "wasi_snapshot_preview1" // #wasi_snapshot_preview1
@@ -470,19 +470,13 @@ errno_text :: proc "contextless" (error: Errno) -> string {
 	return "the disk failed"
 }
 
-// A number for a file, by which programs tell files apart: FNV-1a, http://www.isthe.com/chongo/tech/comp/fnv/
+// A number for a file, by which programs tell files apart: FNV-1a
 @(private)
 path_hash :: proc "contextless" (folder: int, path: string, name := "") -> u64 {
-	add :: proc "contextless" (hash: ^u64, text: string) {
-		for i in 0 ..< len(text) {
-			hash^ = (hash^ ~ u64(strings.lower(text[i]))) * 1099511628211
-		}
-	}
-	hash := u64(14695981039346656037) ~ u64(folder + 1)
-	add(&hash, path)
+	hash := checksum.fnv64a_fold(path, checksum.FNV64 ~ u64(folder + 1))
 	if name != "" {
-		add(&hash, "/" if path != "" else "")
-		add(&hash, name)
+		hash = checksum.fnv64a_fold("/" if path != "" else "", hash)
+		hash = checksum.fnv64a_fold(name, hash)
 	}
 	return hash
 }

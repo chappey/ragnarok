@@ -1,6 +1,7 @@
 package browse
 
 import "base:intrinsics"
+import "lib:checksum"
 import "lib:encoding/charset"
 import "lib:encoding/hex"
 import "lib:ipc"
@@ -647,12 +648,9 @@ g_visited: [VISITED_MOST]u64
 @(private = "file")
 g_visited_count: int
 
-address_hash :: proc "contextless" (text: string, start := u64(0xCBF2_9CE4_8422_2325)) -> (h: u64) { // FNV-1a
-	h = start
-	for c in transmute([]u8)text {
-		h = (h ~ u64(c)) * 0x100_0000_01B3
-	}
-	return max(h, 1)
+// Never 0, which stands for no address
+address_hash :: proc "contextless" (text: string, start := checksum.FNV64) -> u64 {
+	return max(checksum.fnv64a(text, start), 1)
 }
 
 // Only the links to that page look new again.

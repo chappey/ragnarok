@@ -2,6 +2,7 @@
 package dom
 
 import "base:intrinsics"
+import "lib:checksum"
 import "lib:web/html"
 import "lib:web/js"
 
@@ -43,15 +44,12 @@ picture_of :: proc "contextless" (d: ^Dom, id: Id, asks: bool) -> Picture {
 // Stands for an element with the source that it has now.
 @(private = "file")
 told_name :: proc "contextless" (d: ^Dom, id: Id) -> u32 {
-	h := (0x811C_9DC5 ~ u32(id)) * 0x0100_0193
-	h = (h ~ u32(html.ref_of(doc(d), id).serial)) * 0x0100_0193
+	h := (checksum.FNV32 ~ u32(id)) * checksum.FNV32_PRIME
+	h = (h ~ u32(html.ref_of(doc(d), id).serial)) * checksum.FNV32_PRIME
 	for name in ([4]string{"src", "srcset", "href", "rel"}) {
 		value, _ := attr_of(d, id, name)
 		spend(d, len(value) / 32)
-		for c in transmute([]u8)value {
-			h = (h ~ u32(c)) * 0x0100_0193
-		}
-		h = (h ~ 0xFF) * 0x0100_0193
+		h = (checksum.fnv32a(value, h) ~ 0xFF) * checksum.FNV32_PRIME
 	}
 	return max(h, TOLD_ANEW + 1)
 }

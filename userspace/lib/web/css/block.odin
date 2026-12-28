@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package css
 
+import "lib:checksum"
 import "lib:encoding/hex"
 import "lib:web/html"
 
@@ -258,10 +259,7 @@ entry_named :: proc "contextless" (b: ^Block, name: string) -> (e: Entry, ok: bo
 	}
 	e.name = keep(b.c, name)
 	if e.custom {
-		e.name_hash = 0x811C_9DC5
-		for c in transmute([]u8)name {
-			e.name_hash = (e.name_hash ~ u32(c)) * 0x0100_0193
-		}
+		e.name_hash = checksum.fnv32a(name)
 	} else {
 		e.sets = sets_of(e.property, e.short)
 	}

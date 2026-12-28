@@ -1,6 +1,7 @@
 package browse
 
 import "base:intrinsics"
+import "lib:checksum"
 import "lib:compress/brotli"
 import "lib:draw/font"
 import "lib:encoding/hex"
@@ -322,16 +323,12 @@ declaration_next :: proc "contextless" (body: string, at: ^int) -> (name, value:
 }
 
 @(private = "file")
-name_hash :: proc "contextless" (name: string) -> (h: u64) {
+name_hash :: proc "contextless" (name: string) -> u64 {
 	plain := strings.trim_controls(name)
 	if len(plain) >= 2 && (plain[0] == '"' || plain[0] == '\'') {
 		plain = strings.trim_controls(plain[1:len(plain) - 1])
 	}
-	h = 0xCBF2_9CE4_8422_2325
-	for c in transmute([]u8)plain {
-		h = (h ~ u64(strings.lower(c))) * 0x100_0000_01B3
-	}
-	return max(h, 1)
+	return max(checksum.fnv64a_fold(plain), 1)
 }
 
 // The next part of a list, up to a comma that is in no brackets.

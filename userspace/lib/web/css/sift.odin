@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package css
 
+import "lib:checksum"
 import "lib:web/html"
 
 /*
@@ -76,17 +77,17 @@ Name_Kind :: enum u32 {
 // Capitals do not count, so where they do too much is let through, and never too little.
 @(private)
 name_bit :: proc "contextless" (kind: Name_Kind, tag: html.Tag, text: string, value := "") -> u32 {
-	h := u32(0x811C_9DC5) ~ u32(kind)
+	h := checksum.FNV32 ~ u32(kind)
 	if tag != .Unknown {
-		h = (h ~ u32(tag)) * 0x0100_0193
+		h = (h ~ u32(tag)) * checksum.FNV32_PRIME
 	} else {
 		for ch in transmute([]u8)text {
-			h = (h ~ u32(html.lower(ch))) * 0x0100_0193
+			h = (h ~ u32(html.lower(ch))) * checksum.FNV32_PRIME
 		}
 	}
-	h = (h ~ '=') * 0x0100_0193
+	h = (h ~ '=') * checksum.FNV32_PRIME
 	for ch in transmute([]u8)value {
-		h = (h ~ u32(html.lower(ch))) * 0x0100_0193
+		h = (h ~ u32(html.lower(ch))) * checksum.FNV32_PRIME
 	}
 	return (h ~ h >> 13) % NAME_BITS
 }

@@ -1,5 +1,6 @@
 package page
 
+import "lib:checksum"
 import "lib:encoding/charset"
 import "lib:web/css"
 import "lib:web/html"
@@ -17,11 +18,7 @@ Trees :: struct {
 
 @(private = "file")
 key_mix :: proc "contextless" (key: u64, text: string) -> u64 {
-	h := key
-	for c in transmute([]u8)text {
-		h = (h ~ u64(c)) * 0x100_0000_01B3
-	}
-	return (h ~ u64(len(text))) * 0x100_0000_01B3
+	return (checksum.fnv64a(text, key) ~ u64(len(text))) * checksum.FNV64_PRIME
 }
 
 // Keys with this bit are for the sheets of scripts.
@@ -71,7 +68,7 @@ sheet_give :: proc "contextless" (p: ^Page, root, id: Id, adds: bool) -> bool {
 			return ok
 		}
 	}
-	key := u64(0xCBF2_9CE4_8422_2325)
+	key := checksum.FNV64
 	if d.nodes[id].tag == .Link {
 		if p.trees.link == nil {
 			return true
