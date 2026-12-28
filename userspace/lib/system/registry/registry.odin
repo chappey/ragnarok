@@ -459,7 +459,10 @@ usage :: proc "contextless" (e: ^Entry, buffer: []u8) -> string {
 	}
 	for f in e.flags {
 		if f.needed {
-			put(buffer, &count, "-" if len(f.name) == 1 else "--", f.name, " <", f.value, "> ")
+			put(buffer, &count, "-" if len(f.name) == 1 else "--", f.name, " ")
+			if f.value != "" {
+				put(buffer, &count, "<", f.value, "> ")
+			}
 		}
 	}
 	return string(buffer[:max(count - 1, 0)])
