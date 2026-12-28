@@ -97,11 +97,12 @@ hub_port_enable :: proc "contextless" (d: ^Device, port: u8, reset: bool) -> Spe
 		end := arch.tsc_us() + HUB_RESET_MS * 1000
 		for {
 			thread.sleep_ms(10)
+			is_late := arch.tsc_us() >= end // before the read, as in log.mmio_wait32
 			status, _, _ = hub_port_read(d, port)
 			if status & PORT_IN_RESET == 0 && status & PORT_ENABLED != 0 {
 				break
 			}
-			if arch.tsc_us() >= end {
+			if is_late {
 				log.line("WARN", "Timeout: USB hub port reset")
 				return .None
 			}
