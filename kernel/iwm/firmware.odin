@@ -1,18 +1,19 @@
-// The firmware's file: a header, and then numbered values, among them the parts of two programs for the card.
-// The file is somebody else's memory: every number is read once and checked. spec.odin says where its layout is from.
+// Parses the firmware file: a header and then type-length-value records, with the sections of two firmware images.
+// Another program can change the file at any time, so every number is read once and checked. For the source of the format
+// see spec.odin.
 package iwm
 
 import "base:intrinsics"
 
-FIRMWARE_BYTES_MOST :: 4 << 20 // our choice; there are 2.4 MiB
+FIRMWARE_BYTES_MOST :: 4 << 20 // our choice: the files have 2.4 MiB
 FIRMWARE_MAGIC      :: 0x0A4C_5749
 FIRMWARE_REVISION   :: 36
 FIRMWARE_HEAD       :: 4 + 4 + 64 + 4 + 4 + 8
 
 Firmware_Error :: enum u8 {
 	None,
-	Invalid, // or cut off
-	Unsupported, // its commands have other forms than those here
+	Invalid, // or truncated
+	Unsupported, // a revision, or versions of commands, that this driver does not support
 	Too_Large,
 }
 
@@ -24,21 +25,21 @@ Program :: enum u8 {
 SECTIONS_MOST :: 16
 
 Section :: struct {
-	target:   u32, // in the card's memory
-	at, size: u32, // in the file
+	target:   u32, // address in the memory of the card
+	at, size: u32, // position in the file
 }
 
 Sections :: struct {
 	count: int,
 	sections: [SECTIONS_MOST]Section,
-	first: int, // how many are for the first of its two processors. Then comes a mark
-	second: int, // where those of the second end, with another mark
+	first: int, // index of the separator after the sections of the first processor
+	second: int, // index of the separator after those of the second processor
 	calibrations: [2]u32,
 }
 
 Firmware :: struct {
 	programs:     [Program]Sections,
-	kind:         u32, // of the radio
+	kind:         u32, // PHY configuration
 	paging_bytes: u32,
 }
 
@@ -66,8 +67,8 @@ SEPARATOR_CPU2 :: 0xFFFF_CCCC
 @(private)
 SEPARATOR_PAGING :: 0xAAAA_BBBB
 
-// Every command has several forms, and these bits say which ones the firmware takes. The files of both cards agree in
-// all but one bit each, about things that are not used here.
+// These bits say which versions of the commands the firmware supports. The files for the two cards differ in one bit of
+// each set, for features that this driver does not use.
 @(private)
 API_0     :: 0xDD9A_FFFB
 @(private)
@@ -163,7 +164,7 @@ firmware_parse :: proc "contextless" (file: []u8) -> (f: Firmware, error: Firmwa
 	return f, .None
 }
 
-// Finds the two marks. After the second come what proves the paged part, and that part itself.
+// Finds the two separators. After the second one come the signature of the paged part, and the paged part.
 @(private)
 parts_split :: proc "contextless" (p: ^Sections, paging_bytes: u32) -> bool {
 	p.first, p.second = -1, -1

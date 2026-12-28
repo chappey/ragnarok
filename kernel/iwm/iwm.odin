@@ -1,11 +1,14 @@
 /*
-Intel's Wireless-AC 8260 and 8265: the wireless cards of many laptops. Drivers 16
+The driver for Intel Wireless-AC 8260 and 8265 Wi-Fi cards. Drivers 16
 
-The driver starts the card's firmware and tells it what to do; frames of 802.11 go through as they are. Authentication,
-association and encryption are the service's work. The order of everything follows OpenBSD's driver, as Intel publishes
-none: sys/dev/pci/if_iwm.c (https://cvsweb.openbsd.org/src/sys/dev/pci/if_iwm.c). Left out: 802.11n and ac with their
-aggregation, several streams and wide channels; the card's own encryption; saving power beyond what the firmware does by
-itself; the light, but for on and off.
+It loads the firmware, sends it commands, and passes 802.11 frames through unchanged. The net service does authentication,
+association and encryption. The sequences follow OpenBSD's driver, as Intel publishes no datasheet:
+sys/dev/pci/if_iwm.c (https://cvsweb.openbsd.org/src/sys/dev/pci/if_iwm.c). Not supported: 802.11n and 802.11ac, hardware
+encryption, power saving beyond the firmware's defaults, and blinking the LED.
+
+firmware.odin  parses the firmware file
+queue.odin     commands, responses and frames
+radio.odin     scanning, joining and leaving a network, and rate control
 */
 package iwm
 
@@ -22,15 +25,15 @@ PAGE :: 4096
 #assert(PAGE == memory.PAGE_SIZE)
 
 @(private)
-LOAD_BYTES         :: 128 * 1024 // at a time
+LOAD_BYTES         :: 128 * 1024 // bytes of firmware per DMA transfer
 @(private)
 PAGING_BLOCK_BYTES :: 32 * 1024
 @(private)
-PAGING_BLOCKS      :: 8 // our choice; the firmware has 5
+PAGING_BLOCKS      :: 8 // our choice: the firmware uses 5
 @(private)
 HEAD_BYTES         :: 128
 
-// All that the card reaches, besides the slots
+// The DMA memory, besides the slots
 @(private)
 Shared :: struct #align (PAGE) {
 	load:         [LOAD_BYTES]u8,
@@ -52,7 +55,7 @@ Shared :: struct #align (PAGE) {
 #assert(offset_of(Shared, receive_ring) % 256 == 0 && offset_of(Shared, lengths) % 1024 == 0 && offset_of(Shared, report) % 16 == 0)
 
 @(private)
-CALIBRATION_BYTES :: 64 * 1024 // our choice, for all that the first program finds out
+CALIBRATION_BYTES :: 64 * 1024 // our choice: for all results of the init firmware
 
 @(private)
 Iwm :: struct {
@@ -64,22 +67,22 @@ Iwm :: struct {
 	radio:          card.Radio,
 	link:           bool,
 	mac:            [6]u8,
-	step:           u32, // of the chip
+	step:           u32, // revision of the chip
 	file:           []u8,
 	firmware:       Firmware,
 	failures:       int,
 	ready_us:       u64,
 
-	// What the card told us of itself
+	// Properties of the card
 	is_known:       bool,
-	is_regulated:   bool, // the firmware knows the rules of countries
+	is_regulated:   bool, // the firmware supports regulatory domains
 	channels:       [CHANNELS_MOST]u8,
 	channel_count:  int,
 	calibration:    []u8,
 	calibration_bytes: int,
 
-	// Since its last start
-	is_dead:        bool, // it has to be started again
+	// State since the last start
+	is_dead:        bool, // it needs a restart
 	interrupts:     u32,
 	accesses:       int,
 	is_loaded, is_alive, is_calibrated: bool,
@@ -89,20 +92,20 @@ Iwm :: struct {
 	response:         [PAGE]u8,
 	response_bytes:   int,
 	receive_at:     int,
-	phy_info:          Phy_Info, // of the next frame
+	phy_info:          Phy_Info, // for the next received frame
 	frame_at, frame_done: int,
 	frame_slots:    [ENTRIES]u8,
 	sent_us:        u64,
-	scan_until_us:  u64, // 0: there is none
+	scan_until_us:  u64, // deadline of the running scan, 0 for none
 
 	// The network
 	has_mac, has_binding, has_station: bool,
 	is_joined:      bool,
-	has_time_event: bool, // that holds the card on the channel
+	has_time_event: bool, // which keeps the card on the channel
 	time_event:     u32,
 	antennas:       struct {send, receive: u32},
 	scan_is_over:   bool,
-	cooldown_until_us:        u64, // it does not start before that
+	cooldown_until_us:        u64, // earliest time for the next start
 	join:           card.Radio_Request,
 	beacon:         Beacon,
 	rate:           Rate,
@@ -113,7 +116,7 @@ Iwm :: struct {
 @(private)
 g: Iwm
 
-// Finds the first card, and leaves it alone until its firmware comes. `arrived` is raised by interrupts.
+// Finds the first card. It only starts once firmware_load was called. Its interrupts raise `arrived`.
 open :: proc "contextless" (receive, send: ^card.Slots, arrived: ^thread.Event) -> (c: card.Card, ok: bool) {
 	for &dev in pci.g_devs {
 		if dev.vendor_id != 0x8086 || dev.device_id != 0x24FD && dev.device_id != 0x24F3 && dev.device_id != 0x24F4 {
@@ -125,17 +128,17 @@ open :: proc "contextless" (receive, send: ^card.Slots, arrived: ^thread.Event) 
 		}
 		g.dev, g.registers, g.event, g.receive, g.send = &dev, registers, arrived, receive, send
 		pci.device_enable(&dev, "iwm")
-		// A register of its own among those of PCI: retries without an end
+		// Disable the retry timeout, in a device-specific register of the configuration space.
 		arch.config_write32(dev.config + 0x40, arch.config_read32(dev.config + 0x40) &~ 0xFF00)
 		start := pci.dma_alloc(&dev, size_of(Shared) / PAGE)
 		slots := [2]u64{u64(uintptr(receive)), u64(uintptr(send))}
-		HIGHEST :: 1 << 36 // what its addresses can say
+		HIGHEST :: 1 << 36 // DMA addresses have 36 bits
 		if start + size_of(Shared) > HIGHEST || max(slots[0], slots[1]) + size_of(card.Slots) > HIGHEST {
 			log.line("WARN", "[iwm] The buffers are above the 36-bit DMA limit")
 			pci.dma_disable(&dev)
 			continue
 		}
-		pci.dma_map(&dev, slots[1], size_of(card.Slots)) // it never writes into slots itself
+		pci.dma_map(&dev, slots[1], size_of(card.Slots)) // the card only reads slots; received frames are copied
 		if !pci.msi_enable(&dev, thread.vector_alloc("iwm", arrived)) {
 			log.line("WARN", "[iwm] Cannot enable MSI")
 			pci.dma_disable(&dev)
@@ -144,13 +147,13 @@ open :: proc "contextless" (receive, send: ^card.Slots, arrived: ^thread.Event) 
 		g.shared = (^Shared)(uintptr(start))
 		g.calibration = memory.boot_push(u8, CALIBRATION_BYTES)
 		g.radio = {state = .Waiting, firmware_most = FIRMWARE_BYTES_MOST, firmware_load = firmware_load, request = request}
-		POLL_US :: 1_000_000 // our choice: to see that nothing hangs, whose limits are 5 s and more
+		POLL_US :: 1_000_000 // our choice: to detect timeouts, which are 5 s or longer
 		return {link = &g.link, poll_us = POLL_US, submit = submit, notify = notify, reap = reap, interrupt_ack = interrupt_ack, close = close, reopen = reopen, radio = &g.radio}, true
 	}
 	return
 }
 
-// For another card to take over. If it has its firmware, it starts anew when it is heard the next time.
+// Stops the card, so that another one can be used. With firmware loaded, the next interrupt_ack restarts it.
 @(private)
 close :: proc "contextless" () {
 	#partial switch intrinsics.atomic_load(&g.radio.state) {
@@ -168,7 +171,7 @@ reopen :: proc "contextless" () -> bool {
 	return true
 }
 
-// Another thread calls it, once.
+// Called once, by another thread.
 @(private)
 firmware_load :: proc "contextless" (file: []u8) -> bool {
 	if intrinsics.atomic_load(&g.radio.state) != .Waiting {
@@ -193,9 +196,9 @@ firmware_load :: proc "contextless" (file: []u8) -> bool {
 
 @(private)
 interrupt_ack :: proc "contextless" () {
-	FAILURES_MOST :: 5 // our choice, in a row
-	SENDING_US    :: 5_000_000 // our choice: how long a frame may take
-	STABLE_US     :: 60_000_000 // our choice: after that it counts as well
+	FAILURES_MOST :: 5 // our choice: failed starts in a row
+	SENDING_US    :: 5_000_000 // our choice: timeout for sending a frame
+	STABLE_US     :: 60_000_000 // our choice: running this long resets the count of failures
 	now := arch.tsc_us()
 	switch intrinsics.atomic_load(&g.radio.state) {
 	case .None, .Waiting, .Failed:
@@ -284,10 +287,10 @@ pause_us :: proc "contextless" (us: u64) {
 	}
 }
 
-// Whether the masked bits become `want`.
+// Waits until the masked bits equal `want`. False on a timeout.
 @(private)
 poll :: proc "contextless" (at: u64, mask, want: u32, us: u64) -> bool {
-	SPIN_US :: 200 // our choice: after that others may run
+	SPIN_US :: 200 // our choice: spin this long before sleeping
 	begin := arch.tsc_us()
 	for {
 		passed := arch.tsc_us() - begin
@@ -301,7 +304,7 @@ poll :: proc "contextless" (at: u64, mask, want: u32, us: u64) -> bool {
 	}
 }
 
-// What is behind the window sleeps, unless we ask it not to. Several may ask at once.
+// Keeps the card awake for access to its internal memory and periphery registers (PRPH). Calls can be nested.
 @(private)
 nic_lock :: proc "contextless" () -> bool {
 	if g.accesses == 0 {
@@ -345,7 +348,7 @@ is_radio_on :: proc "contextless" () -> bool {
 
 // -- Power --
 
-// The management engine of the machine may own the card; this asks for it.
+// Takes the card over from the management engine, which may own it.
 @(private)
 card_prepare :: proc "contextless" () -> bool {
 	is_ready :: proc "contextless" () -> bool {
@@ -380,7 +383,7 @@ clocks_start :: proc "contextless" () -> bool {
 	set(CHICKEN, CHICKEN_NO_L0S)
 	set(HPET, 0xFFFF_0000)
 	set(CONFIG, CONFIG_WAKE_L1A)
-	// PCI Express Link Control, bit 1: the link may sleep deeply
+	// PCI Express Link Control, bit 1: L1 is enabled
 	link_sleeps := false
 	if capability, ok := pci.capability_find(g.dev, 0x10); ok {
 		link_sleeps = arch.config_read32(g.dev.config + capability + 0x10) & 2 != 0
@@ -410,7 +413,7 @@ power_up :: proc "contextless" () -> bool {
 	return true
 }
 
-// Stops everything the card does, above all to our memory.
+// Stops the card, including all DMA, and resets the state of the driver.
 @(private)
 halt :: proc "contextless" () {
 	g.interrupts = 0
@@ -459,7 +462,7 @@ receive_stop :: proc "contextless" () {
 	poll(RECEIVE_STATUS, RECEIVE_IDLE, RECEIVE_IDLE, 10_000)
 }
 
-// -- Starting a program of the firmware --
+// -- Loading a firmware image --
 
 @(private)
 engine_start :: proc "contextless" () -> bool {
@@ -536,7 +539,7 @@ program_start :: proc "contextless" (program: Program) -> bool {
 		return false
 	}
 	scheduler_start() or_return
-	return program == .Init || paging_send(p) // the first one is whole in the card
+	return program == .Init || paging_send(p) // the init image has no paged part
 }
 
 @(private)
@@ -587,7 +590,7 @@ chunk_load :: proc "contextless" (target: u32, piece: []u8) -> bool {
 	return true
 }
 
-// Once a program runs: the queue for commands. Commands open the others.
+// Enables the scheduler and the command queue, once the firmware runs. queue_open enables the other queues.
 @(private)
 scheduler_start :: proc "contextless" () -> bool {
 	WINDOW :: 64
@@ -620,7 +623,7 @@ scheduler_start :: proc "contextless" () -> bool {
 	return true
 }
 
-// Part of the program stays in our memory, and the card fetches what it needs of it.
+// Sets up paging: part of the firmware stays in host memory, and the card loads pages of it on demand.
 @(private)
 paging_send :: proc "contextless" (p: ^Sections) -> bool {
 	PAGES_IN_BLOCK :: PAGING_BLOCK_BYTES / PAGE
@@ -643,7 +646,7 @@ paging_send :: proc "contextless" (p: ^Sections) -> bool {
 	return command_send(PAGING, &c)
 }
 
-// -- From power to ready --
+// -- Startup --
 
 @(private)
 start :: proc "contextless" () -> bool {
@@ -701,13 +704,13 @@ nvm_section_read :: proc "contextless" (type: u16, into: []u8) -> (bytes: int) {
 	return
 }
 
-// Who the card is, and what it may do: the address, the bands, the channels.
+// Reads the MAC address, the antennas, the bands and the channels from the non-volatile memory (NVM).
 @(private)
 nvm_read :: proc "contextless" () -> bool {
 	@(static) data: [2 * NVM_BYTES]u8 // too large for the stack
 	kind: [8]u8
 	nvm_section_read(NVM_SKU, kind[:])
-	// Nothing said means all that the firmware can do.
+	// 0 means all antennas that the firmware supports.
 	g.antennas = {u32(kind[3] & 3), u32(kind[3] >> 4 & 3)}
 	g.antennas.send = ANTENNAS_BOTH if g.antennas.send == 0 else g.antennas.send
 	g.antennas.receive = ANTENNAS_BOTH if g.antennas.receive == 0 else g.antennas.receive
@@ -742,7 +745,7 @@ nvm_read :: proc "contextless" () -> bool {
 	regulated_at := 2 * (0x4C7 if int(version[0]) | int(version[1]) << 8 < 0xE39 else 0x507)
 	g.is_regulated = bytes > regulated_at && data[regulated_at] & 7 != 0
 
-	// The address that somebody gave it counts before that of the factory.
+	// An override address has priority over the factory address.
 	RESERVED :: [6]u8{0x02, 0xCC, 0xAA, 0xFF, 0xEE, 0x00}
 	override: [8]u8
 	given := nvm_section_read(NVM_MAC, override[:]) == len(override)
@@ -779,7 +782,7 @@ antennas :: proc "contextless" () -> bool {
 	return command_send(ANTENNAS, &send)
 }
 
-// The first program measures the radio, and tells the results for us to give them to the second.
+// Runs the calibrations of the init firmware. The results are stored, for the regular firmware.
 @(private)
 calibrate :: proc "contextless" () -> bool {
 	g.calibration_bytes = 0
@@ -805,11 +808,11 @@ calibration_store :: proc "contextless" (body: []u8) {
 	}
 	kept := g.calibration[g.calibration_bytes:][:bytes]
 	copy(kept, body)
-	(^Calibration)(raw_data(kept))^ = c // the length that was checked, as the card can still write there
+	(^Calibration)(raw_data(kept))^ = c // write the checked length, as the card can still change the buffer
 	g.calibration_bytes += bytes
 }
 
-// The last result of a kind. Two of the kinds have one for each group of channels, whose number comes first.
+// Finds the latest result of a type. Two types have a result for each channel group, which starts with the group number.
 @(private)
 calibration_find :: proc "contextless" (type: u16, group: int) -> (found: []u8) {
 	for rest := g.calibration[:g.calibration_bytes]; len(rest) >= size_of(Calibration); {
@@ -843,7 +846,7 @@ regular_configure :: proc "contextless" () -> bool {
 		}
 	}
 	phy_config(.Regular) or_return
-	bluetooth := [2]u32{3, 1 << 4} // it shares the antennas, and 5 GHz is ours alone
+	bluetooth := [2]u32{3, 1 << 4} // Bluetooth coexistence: shared antennas, and 5 GHz only for Wi-Fi
 	command_send(BLUETOOTH, &bluetooth) or_return
 	command_queue := u32(QUEUE_COMMANDS)
 	command_send(COMMAND_QUEUE, &command_queue) or_return
@@ -858,17 +861,17 @@ regular_configure :: proc "contextless" () -> bool {
 	}
 	station_send(&scanner) or_return
 	for id in u32(0) ..< 3 {
-		phy_context(id, ACTION_ADD, g.channels[0]) or_return // any channel will do until we join
+		phy_context(id, ACTION_ADD, g.channels[0]) or_return // any channel, until join
 	}
-	// PCI Express Device Control 2, bit 10: the link tells how long it may sleep
+	// PCI Express Device Control 2, bit 10: Latency Tolerance Reporting is enabled
 	if capability, ok := pci.capability_find(g.dev, 0x10); ok && arch.config_read32(g.dev.config + capability + 0x28) & (1 << 10) != 0 {
 		latency := [8]u32{0 = 1}
-		command_send(LATENCY, &latency) // it can also do without
+		command_send(LATENCY, &latency) // optional, so ignore errors
 		if g.is_dead {
 			return false
 		}
 	}
-	heat: [5]u32 // the firmware knows best
+	heat: [5]u32 // zero: use the defaults of the firmware
 	command_send(THERMAL_LIMITS, &heat) or_return
 	device_power() or_return
 	if g.is_regulated {
@@ -887,7 +890,7 @@ regular_configure :: proc "contextless" () -> bool {
 	}
 	command_send(SCAN_CONFIG, &s) or_return
 	queue_open(QUEUE_FRAMES, OUR_STATION, FIFO_BEST_EFFORT, 0) or_return
-	beacons: [11]u32 // we want to hear all of them
+	beacons: [11]u32 // zero: no filter, report all beacons
 	return command_send(BEACON_FILTER, &beacons)
 }
 

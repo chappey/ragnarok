@@ -1,6 +1,6 @@
 #+private
-// What the service asks of the card: listening, joining and leaving. Everything is one station in one network, with
-// number 0 for whatever the firmware wants a number for. Drivers 16.4
+// The requests of the net service: scan, join and leave. The driver supports one network, so all IDs for the firmware
+// are 0. Drivers 16.4
 package iwm
 
 import "base:intrinsics"
@@ -21,12 +21,12 @@ request :: proc "contextless" (r: ^card.Radio_Request) -> bool {
 	return false
 }
 
-// -- Listening --
+// -- Scanning --
 
-SCAN_US_MOST :: 15_000_000 // our choice: twice what all channels need
+SCAN_US_MOST :: 15_000_000 // our choice: twice the time for all channels
 
-// With a name it also asks for that network on every channel where the rules allow it, as one that hides its name only
-// answers to that. Not while we are in a network.
+// Scans all channels. With a name it also sends probe requests, where regulations allow it, as a hidden network only
+// responds to those. It never sends probes while joined to a network.
 scan :: proc "contextless" (name: []u8) -> bool {
 	@(static) s: Scan_Command // too large for the stack
 	if g.scan_until_us != 0 {
@@ -42,7 +42,7 @@ scan :: proc "contextless" (name: []u8) -> bool {
 		budget        = 300,
 		channel_count = u8(g.channel_count),
 	}
-	if g.is_joined { // it goes on in between
+	if g.is_joined { // return to our channel in between
 		s.away[0], s.home[0] = 120, 120
 	}
 	for channel, i in g.channels[:g.channel_count] {
@@ -51,7 +51,7 @@ scan :: proc "contextless" (name: []u8) -> bool {
 	if len(name) > 0 && !g.is_joined {
 		s.general, s.budget = SCAN_GENERAL | SCAN_PROBES, 100
 		for &channel in s.channels[:g.channel_count] {
-			channel.flags = 1 << 0 // the first name
+			channel.flags = 1 << 0 // probe for names[0]
 		}
 		s.names[0].count = u8(len(name))
 		copy(s.names[0].bytes[:], name)
@@ -63,7 +63,7 @@ scan :: proc "contextless" (name: []u8) -> bool {
 	return true
 }
 
-// The elements are those that lib:net/wifi reads in the frames of others. The firmware writes the channel into its element.
+// Builds the probe request. lib:net/wifi parses the same elements. The firmware fills in the channel.
 probe_fill :: proc "contextless" (p: ^Scan_Probe) {
 	PROBE_REQUEST      :: 0x40
 	ELEMENT_NAME       :: 0
@@ -105,14 +105,14 @@ scan_stop :: proc "contextless" () {
 	if g.scan_until_us != 0 {
 		g.scan_is_over = false
 		nothing: [2]u32
-		// It says that the scan has ended, which must not be taken for the end of the next one.
+		// Wait for the message that the scan has ended, so that it is not mistaken for the end of the next scan.
 		if !command_send(SCAN_ABORT, &nothing) || !wait(&g.scan_is_over, 500) {
 			scan_ended()
 		}
 	}
 }
 
-// -- In a network --
+// -- Joining a network --
 
 phy_context :: proc "contextless" (id: u32, action: u32, channel: u8) -> bool {
 	c := Phy_Context{
@@ -151,7 +151,7 @@ join :: proc "contextless" (r: card.Radio_Request) -> bool {
 	rate_init()
 
 	phy_context(0, ACTION_MODIFY, r.channel) or_return
-	rate_table_send() // it may be too early for the firmware, and comes again later
+	rate_table_send() // may fail this early, so it is sent again later
 	if g.is_dead {
 		return false
 	}
@@ -162,8 +162,8 @@ join :: proc "contextless" (r: card.Radio_Request) -> bool {
 	station(false) or_return
 	g.has_station = true
 
-	// Without it the card would not stay on the channel until we are associated.
-	JOIN_UNITS :: 900 // our choice: enough for asking three times
+	// Keeps the card on the channel until the association is done.
+	JOIN_UNITS :: 900 // our choice: enough for three tries
 	t := Time_Event{action = ACTION_ADD, delay_most = u32(r.interval) / 2, interval = 1, duration = JOIN_UNITS, repeat = 1, policy = TIME_EVENT_NOW}
 	response := command(TIME_EVENT, ([^]u8)(&t)[:size_of(t)]) or_return
 	if len(response) < size_of(Time_Event_Response) {
@@ -182,7 +182,7 @@ associated :: proc "contextless" (id: u16) -> bool {
 	if !g.is_joined || id == 0 || id > 2007 { // IEEE 802.11-2020, 9.4.1.8
 		return false
 	}
-	// The firmware has to know when the beacons come, and we may have been quicker than the first one.
+	// The firmware needs the time of the beacons, so wait for the first one.
 	for end := arch.tsc_us() + 4 * u64(g.join.interval) * 1024; g.beacon.dtim == 0; {
 		none := false
 		wait(&none, 10)
@@ -198,7 +198,7 @@ associated :: proc "contextless" (id: u16) -> bool {
 	command_send(MULTICAST_FILTER, &groups) or_return
 	device_power() or_return
 
-	// The card sends something now and then, so that the access point does not forget us.
+	// The card sends keep-alive frames, so that the access point does not drop the association.
 	units := 3 * u32(max(g.join.dtim, 1)) * u32(g.join.interval)
 	power := Mac_Power{flags = 1, keep_alive = u16(max((units + 999) / 1000, 25))}
 	command_send(MAC_POWER, &power) or_return
@@ -259,13 +259,13 @@ leave :: proc "contextless" () -> bool {
 	if g.has_mac {
 		mac_context(ACTION_REMOVE) or_return
 		g.has_mac = false
-		phy_context(0, ACTION_MODIFY, g.channels[0]) or_return // any that is not in use
+		phy_context(0, ACTION_MODIFY, g.channels[0]) or_return // any channel, as it is not in use
 	}
 	g.join = {}
 	return true
 }
 
-// Until all that was given to the card has been sent or given up.
+// Waits until all queued frames were sent or dropped.
 frames_wait :: proc "contextless" () -> bool {
 	end := arch.tsc_us() + 2_000_000
 	for g.frame_done != g.frame_at {
@@ -291,7 +291,7 @@ mac_context :: proc "contextless" (action: u32) -> bool {
 		short_preamble = MAC_SHORT_PREAMBLE if j.short_preamble else 0,
 		short_slot     = MAC_SHORT_SLOT if j.short_slot else 0,
 		filter         = FILTER_MULTICAST,
-		// What is usual where the access point says nothing. IEEE 802.11-2020, 9.4.2.28; background goes first here
+		// Default EDCA parameters. IEEE 802.11-2020, 9.4.2.28. The first entry is background
 		edca = {
 			0 = {15, 1023, 7, 1 << 0, 0},
 			1 = {15, 1023, 3, 1 << 1, 0},
@@ -302,7 +302,7 @@ mac_context :: proc "contextless" (action: u32) -> bool {
 	if j.id == 0 || g.beacon.dtim == 0 {
 		m.filter |= FILTER_BEACONS
 	} else {
-		// When the next beacon comes that announces what is for everybody
+		// Time until the next DTIM beacon
 		ahead := u32(g.beacon.before) * u32(j.interval) * 1024
 		m.is_member = 1
 		m.beacon_time = g.beacon.time
@@ -350,7 +350,7 @@ station_send :: proc "contextless" (s: ^Station_Command) -> bool {
 	return ok && status & 0xFF == STATION_OK
 }
 
-// The card wakes us for received frames sooner or later, by what is going on.
+// Sets how long the card may collect received frames before it raises an interrupt.
 smart_fifo :: proc "contextless" (state: u32) -> bool {
 	s := Smart_Fifo{state = state, marks = {4096, 8192 if state == SMART_FIFO_OFF else 4096}}
 	for i in 0 ..< len(s.full) {
@@ -358,23 +358,23 @@ smart_fifo :: proc "contextless" (state: u32) -> bool {
 		s.full[i] = {400, 160} if state == SMART_FIFO_OFF else {2016, 320}
 	}
 	if state == SMART_FIFO_FULL {
-		s.full[2] = {10_016, 2016} // for groups
+		s.full[2] = {10_016, 2016} // for multicast
 	}
 	return command_send(SMART_FIFO, &s)
 }
 
 device_power :: proc "contextless" () -> bool {
-	flags := u32(1) // it may save power
+	flags := u32(1) // allow power saving
 	return command_send(DEVICE_POWER, &flags)
 }
 
-// -- Beacons of our network --
+// -- Beacons --
 
 Beacon :: struct {
-	time:   u32, // by the card's clock
-	clock:  u64, // by the network's
-	dtim:   u8, // as in a request
-	before: u8, // how many beacons come before the next one of those
+	time:   u32, // reception time, in the card's clock
+	clock:  u64, // timestamp of the access point
+	dtim:   u8, // DTIM period, in beacons
+	before: u8, // beacons before the next DTIM
 }
 
 beacon_update :: proc "contextless" (frame: []u8) {
@@ -386,7 +386,7 @@ beacon_update :: proc "contextless" (frame: []u8) {
 		return
 	}
 	for rest := frame[ELEMENTS:]; len(rest) >= 2; {
-		bytes := 2 + int(intrinsics.volatile_load(&rest[1])) // once, as the card can still write here
+		bytes := 2 + int(intrinsics.volatile_load(&rest[1])) // read once, as the card can still write to it
 		if bytes > len(rest) {
 			return
 		}
@@ -417,8 +417,8 @@ rate_code :: proc "contextless" (rate: int) -> u32 {
 	return u32(RATE_CODES[rate]) | u32(1) << (RATE_ANTENNAS + intrinsics.count_trailing_zeros(g.antennas.send)) | (RATE_IS_B if rate < RATES_B else 0)
 }
 
-// Acknowledgements go out at a rate that every member must have, or at one that every such radio has: 1 Mbit/s with
-// all below the lowest of those, and 6, 12 and 24 Mbit/s. IEEE 802.11-2020, 10.6.6.5
+// The rates for ACK frames: the basic rates, plus all mandatory rates below the lowest basic rate. 1 and 6 Mbit/s are
+// always included. IEEE 802.11-2020, 10.6.6.5
 ack_rates :: proc "contextless" (basic: u16) -> (b, ofdm: u32) {
 	OFDM_ALWAYS :: [?]uint{0, 2, 4}
 	b = u32(basic) & (1 << RATES_B - 1)
@@ -436,16 +436,16 @@ ack_rates :: proc "contextless" (basic: u16) -> (b, ofdm: u32) {
 	return
 }
 
-RATE_WINDOW :: 32 // our choice: frames to judge a rate by
+RATE_WINDOW :: 32 // our choice: frames per evaluation of the rate
 
 Rate :: struct {
 	now:              int,
 	frames, failures: int,
-	good:             int, // windows in a row
-	is_new:           bool, // the card does not know yet
+	good:             int, // good windows in a row
+	is_new:           bool, // not yet sent to the card
 }
 
-// Begins in the middle: most rooms allow it, and it is quickly left.
+// Starts at a middle rate, which adapts quickly in both directions.
 rate_init :: proc "contextless" () {
 	BEGIN :: 8 // 24 Mbit/s
 	g.rate = {now = rate_lowest(g.join.rates)}
@@ -456,7 +456,8 @@ rate_init :: proc "contextless" () {
 	}
 }
 
-// One step down if every third frame needed another try, and one step up after a while with hardly any.
+// Lowers the rate with more than one failed try per three frames, and raises it after two windows with less than one per
+// ten.
 rate_update :: proc "contextless" (failures: int, is_ok: bool) {
 	r := &g.rate
 	r.frames += 1
@@ -488,7 +489,7 @@ rate_update :: proc "contextless" (failures: int, is_ok: bool) {
 	}
 }
 
-// The card tries these one after another: from the present rate down to the slowest.
+// Sends the retry table: from the current rate down to the lowest.
 rate_table_send :: proc "contextless" () -> bool {
 	t := Rate_Table{station = OUR_STATION, antenna_one = u8(1 << intrinsics.count_trailing_zeros(g.antennas.send)), antennas_two = u8(g.antennas.send), aggregate_us = 4000, aggregate_tries = 3, aggregate_most = 63}
 	rate := g.rate.now

@@ -1,5 +1,5 @@
 #+private
-// What goes to the card and comes from it: commands, frames and messages. Drivers 16.3
+// The queues: commands and frames to the card, and messages from it. Drivers 16.3
 package iwm
 
 import "base:intrinsics"
@@ -8,7 +8,7 @@ import "kernel:card"
 import "kernel:log"
 import "kernel:thread"
 
-COMMAND_BYTES_MOST :: PAGE - 8 - 1 // with its head, what 12 bits can say
+COMMAND_BYTES_MOST :: PAGE - 8 - 1 // with the header, limited by the 12-bit length of a buffer
 
 entry_fill :: proc "contextless" (e: ^Entry, pieces: ..[]u8) {
 	e^ = {count = u8(len(pieces))}
@@ -18,7 +18,7 @@ entry_fill :: proc "contextless" (e: ^Entry, pieces: ..[]u8) {
 	}
 }
 
-// The scheduler wants to know how long each frame gets, with the checksum and a delimiter, in words.
+// Sets the length of an entry for the scheduler, in 32-bit words, with the checksum and a delimiter.
 length_set :: proc "contextless" (queue, index: int, station: u8, bytes: int) {
 	value := u16(station) << 12 | u16((bytes + 8 + 3) / 4)
 	g.shared.lengths[queue][index] = value
@@ -27,7 +27,7 @@ length_set :: proc "contextless" (queue, index: int, station: u8, bytes: int) {
 	}
 }
 
-// -- Commands: one at a time, and each is answered --
+// -- Commands: one at a time, each with a response --
 
 command :: proc "contextless" (code: int, data: []u8) -> (response: []u8, ok: bool) {
 	if g.is_dead || len(data) > COMMAND_BYTES_MOST {
@@ -61,13 +61,13 @@ command :: proc "contextless" (code: int, data: []u8) -> (response: []u8, ok: bo
 	return g.response[:g.response_bytes], !g.has_failed
 }
 
-// For those that need no more than that.
+// Sends a command and ignores the contents of its response.
 command_send :: proc "contextless" (code: int, data: ^$T) -> bool {
 	_, ok := command(code, ([^]u8)(data)[:size_of(T)])
 	return ok
 }
 
-// For those that say in a number how it went.
+// Sends a command whose response is a status number.
 command_status :: proc "contextless" (code: int, data: ^$T) -> (status: u32, ok: bool) {
 	response := command(code, ([^]u8)(data)[:size_of(T)]) or_return
 	if len(response) < 4 {
@@ -76,9 +76,9 @@ command_status :: proc "contextless" (code: int, data: ^$T) -> (status: u32, ok:
 	return (^u32)(raw_data(response))^, true
 }
 
-// Looks at what the card has to say until the flag is set.
+// Handles interrupts until the flag is set. False on a timeout, or if the card has failed.
 wait :: proc "contextless" (flag: ^bool, ms: u64) -> bool {
-	POLL_US :: 50_000 // our choice: also without an interrupt
+	POLL_US :: 50_000 // our choice: poll in case an interrupt is lost
 	end := arch.tsc_us() + ms * 1000
 	for {
 		interrupts_handle()
@@ -92,12 +92,12 @@ wait :: proc "contextless" (flag: ^bool, ms: u64) -> bool {
 	}
 }
 
-// Takes everything that is there, and lets the card interrupt again. With nothing allowed meanwhile, whatever
-// comes later makes a new message, so none is lost.
+// Handles all pending causes and messages. Interrupts are masked meanwhile, so that a later cause raises a new one when
+// they are enabled again.
 interrupts_handle :: proc "contextless" () {
 	write(INT_MASK, 0)
 	cause, dma := read(INT), read(INT_DMA)
-	if cause == 0xFFFF_FFFF || cause &~ 0xF == 0xA5A5_A5A0 { // it is not there, or without power
+	if cause == 0xFFFF_FFFF || cause &~ 0xF == 0xA5A5_A5A0 { // the card is gone, or has no power
 		g.is_dead = true
 		return
 	}
@@ -132,7 +132,7 @@ messages_receive :: proc "contextless" () {
 		(^u32)(buffer)^ = MESSAGE_NONE
 	}
 	arch.mfence()
-	write(RECEIVE_WRITE, u32((end + ENTRIES - 1) % ENTRIES) &~ 7) // the card takes only whole eights
+	write(RECEIVE_WRITE, u32((end + ENTRIES - 1) % ENTRIES) &~ 7) // must be a multiple of 8
 }
 
 buffer_parse :: proc "contextless" (b: []u8) {
@@ -200,7 +200,7 @@ message_handle :: proc "contextless" (h: Message_Head, body: []u8) {
 
 // -- Frames --
 
-Slot_List :: struct { // first in, first out. There is room for all there are
+Slot_List :: struct { // a FIFO with room for all slots
 	slots:          [card.SLOTS]u32,
 	bytes:          [card.SLOTS]u32,
 	pushed, popped: u32,
@@ -238,9 +238,9 @@ reap :: proc "contextless" (direction: card.Direction) -> (slot: u32, bytes: u32
 	return slot_pop(&g.filled if direction == .Receive else &g.sent)
 }
 
-FRAME_HEAD_BYTES :: 24 // of 802.11, with three addresses. IEEE 802.11-2020, 9.2.3
+FRAME_HEAD_BYTES :: 24 // an 802.11 header with three addresses. IEEE 802.11-2020, 9.2.3
 
-// `body` is a length, the frame and how it was received.
+// `body` has a length, the frame and its reception status.
 frame_received :: proc "contextless" (body: []u8) {
 	if len(body) < 4 {
 		return
@@ -256,10 +256,10 @@ frame_received :: proc "contextless" (body: []u8) {
 	beacon_update(frame)
 	slot, _, ok := slot_pop(&g.empty)
 	if !ok {
-		return // nobody takes them so fast. It is as if nobody had heard it
+		return // no free slot: drop the frame
 	}
 	arch.bytes_copy(g.receive[slot][card.HEADER_BYTES:], frame)
-	// Each antenna says it for itself.
+	// Use the strongest signal of all antennas.
 	strongest := i8(-128)
 	for e in g.phy_info.energy[:3] {
 		if e != 0 && e < 128 {
@@ -270,7 +270,7 @@ frame_received :: proc "contextless" (body: []u8) {
 	slot_push(&g.filled, slot, u32(count))
 }
 
-// The head of the frame goes with the command, and the rest is sent from where it is.
+// The header of the frame is copied into the command. The rest is sent directly from the slot.
 frame_send :: proc "contextless" (slot: u32, bytes: int) {
 	if !g.is_joined || g.is_dead || bytes <= FRAME_HEAD_BYTES || bytes > card.RADIO_FRAME_BYTES_MOST {
 		slot_push(&g.sent, slot)
@@ -312,7 +312,7 @@ frame_send :: proc "contextless" (slot: u32, bytes: int) {
 	}
 	if !is_data {
 		h.phy_info.kind = FRAME_KIND_NONE
-		h.phy_info.timeout = 3 if h.frame[0] == 0 else 2 // a request to associate takes longer
+		h.phy_info.timeout = 3 if h.frame[0] == 0 else 2 // longer for an association request
 	}
 	start := ([^]u8)(h)
 	entry_fill(&g.shared.frames[index], start[:FIRST_PIECE], start[FIRST_PIECE:size_of(Head)], frame[FRAME_HEAD_BYTES:])
@@ -330,7 +330,7 @@ frame_sent :: proc "contextless" (s: ^Frame_Sent) {
 	}
 	is_ok := s.status & 0xFF == 1 || s.status & 0xFF == 2
 	rate_update(int(s.failures), is_ok)
-	// All before that one are done. One that is not among those we wait for is a mistake of the card.
+	// All entries before `next` are done. Ignore an index outside of the pending entries.
 	end := int(s.next & 0xFFF) % ENTRIES
 	if (end - g.frame_done + ENTRIES) % ENTRIES > (g.frame_at - g.frame_done + ENTRIES) % ENTRIES {
 		return
@@ -341,7 +341,7 @@ frame_sent :: proc "contextless" (s: ^Frame_Sent) {
 	g.sent_us = arch.tsc_us()
 }
 
-// The card has stopped, and will not send these any more.
+// Returns all pending slots after the card has stopped.
 frames_drop :: proc "contextless" () {
 	for ; g.frame_done != g.frame_at; g.frame_done = (g.frame_done + 1) % ENTRIES {
 		slot_push(&g.sent, u32(g.frame_slots[g.frame_done]))
