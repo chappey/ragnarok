@@ -91,12 +91,13 @@ Node_Flag :: enum u8 {
 	Static_Block, // the function of one: there is no `return`
 	Awaits, // for await
 	Trailing_Comma, // behind a Spread, which cannot be a parameter then
+	Tail, // a Call whose result the function returns as it is
 }
 
 Node :: struct {
 	kind:       Node_Kind,
 	token:      Token,
-	flags:      bit_set[Node_Flag; u16],
+	flags:      bit_set[Node_Flag; u32],
 	traits:     bit_set[Code_Flag; u16], // of a Function
 	from:       u32, // where it began in the source
 	a, b:       ^Node,

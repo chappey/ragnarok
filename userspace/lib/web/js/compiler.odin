@@ -64,6 +64,7 @@ Op :: enum u8 {
 	New_Class, // index, and Class_Flags: a superclass if there is one -> constructor prototype
 	Call, New, // how many arguments: function this arguments -> result
 	Call_Spread, New_Spread, // function this array -> result
+	Tail_Call, Tail_Call_Spread, // the same as without Tail, but nothing is left to do then except to return the result
 	Super_Class, // -> constructor undefined
 	Super_Call, Super_Call_Spread,
 	Set_This, // slot of this, checked to be empty
@@ -134,6 +135,7 @@ EFFECT := [Op]i8 {
 	.Define_Private = -2, .Has_Private = -1,
 	.Copy_Properties = -1, .Object_Rest = -1,
 	.Closure = 1, .New_Class = 100, .Call = 100, .New = 100, .Call_Spread = -2, .New_Spread = -2,
+	.Tail_Call = 100, .Tail_Call_Spread = -2,
 	.Super_Class = 2, .Super_Call = 100, .Super_Call_Spread = -2, .Set_This = 0, .Set_This_Cell = 0,
 	.New_Target = 1, .Callee = 1, .Import_Meta = 1, .Import = -1, .Return = -1,
 	.Negate ..= .Typeof = 0, .Increment_Local = 0, .Decrement_Local = 0,
@@ -290,6 +292,7 @@ Unit :: struct {
 	scans:      bool, // for mistakes and names only: nothing is made
 	vars:       i32, // which `with` has the variables that an `eval` in it declares. 0: they are global
 	in_params:  bool, // its parameters are compiled now
+	guards:     int, // so many statements around this one have something to do when it returns or throws
 	named:      [2]i32, // where among the locals its parameters begin and end
 	takes:      Name_Map, // of `captures`, if there are more than a few
 	lexicals:   Name_Map, // what let, const and class declare for the whole function, once that was asked often
@@ -538,6 +541,46 @@ exit_add :: proc "contextless" (u: ^Unit, exit: Exit) -> int {
 @(private="file")
 return_emit :: proc "contextless" (u: ^Unit) {
 	emit(u, .Finish if u.node.traits & {.Generator, .Async} != {} else .Return)
+}
+
+// The value that the function returns. A call that gives it is the last thing that strict code does, so it needs no frame of
+// its own: https://262.ecma-international.org/11.0/#sec-isintailposition
+@(private="file")
+return_value :: proc "contextless" (u: ^Unit, n: ^Node) {
+	if u.guards == 0 && u.node.traits & {.Strict, .Generator, .Async} == {.Strict} {
+		tail_mark(u, n)
+	}
+	expression(u, n)
+}
+
+// https://262.ecma-international.org/11.0/#sec-static-semantics-hascallintailposition
+@(private="file")
+tail_mark :: proc "contextless" (u: ^Unit, n: ^Node) {
+	if !nested(u.c.p) {
+		return
+	}
+	at := n
+	for {
+		#partial switch at.kind {
+		case .Call:
+			at.flags += {.Tail}
+			return
+		case .Conditional:
+			tail_mark(u, at.b)
+			at = at.c
+		case .Logical:
+			at = at.b
+		case .Sequence:
+			at = at.a
+			for at.next != nil {
+				at = at.next
+			}
+		case .Optional_Chain:
+			at = at.a
+		case:
+			return
+		}
+	}
 }
 
 // Leads out of all statements up to the target, or out of the function if that is nil. Then the value that is returned
@@ -1750,7 +1793,7 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 		emit(u, .Start_Generator)
 	}
 	if .Lone_Expression in node.flags {
-		expression(u, node.b)
+		return_value(u, node.b)
 		return_emit(u)
 		return
 	}
@@ -2070,7 +2113,7 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 		if n.a == nil {
 			emit(u, .Undefined)
 		} else {
-			expression(u, n.a)
+			return_value(u, n.a)
 			if u.node.traits & {.Generator, .Async} == {.Generator, .Async} {
 				await_emit(u)
 			}
@@ -2290,7 +2333,9 @@ for_each_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	c.awaits = is_async
 	c.iterates = is_of // only the body can leave it while it runs
 	pattern(u, target, is_lexical)
+	u.guards += int(is_of)
 	statement(u, n.d)
+	u.guards -= int(is_of)
 	land(u, c.continues)
 	scope_end(u, round)
 	emit(u, .Loop, top)
@@ -2375,7 +2420,9 @@ try_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	exits := u.exits.count
 	level := u.slot
 	first := u.insts.count
+	u.guards += 1
 	block(u, n.a)
+	u.guards -= 1
 	if n.c != nil {
 		after := -1
 		to := u.insts.count
@@ -2393,7 +2440,9 @@ try_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		} else {
 			emit(u, .Pop)
 		}
+		u.guards += int(n.d != nil)
 		block(u, n.c.a)
+		u.guards -= int(n.d != nil)
 		scope_end(u, inner)
 		land(u, after)
 	}
@@ -3008,7 +3057,11 @@ chain_emit :: proc "contextless" (u: ^Unit, n: ^Node, short: ^int = nil, last_ca
 			if !is_method {
 				emit(u, .Undefined)
 			}
-			call_emit(u, at.b, at.from, .Call, .Call_Spread, at.value)
+			if .Tail in at.flags {
+				call_emit(u, at.b, at.from, .Tail_Call, .Tail_Call_Spread, at.value)
+			} else {
+				call_emit(u, at.b, at.from, .Call, .Call_Spread, at.value)
+			}
 		}
 		if at == n {
 			return

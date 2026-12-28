@@ -198,6 +198,38 @@ frame_push :: proc "contextless" (vm: ^VM, f: ^Function, count: int, new_target:
 	return true
 }
 
+// The frame on top takes the place of the one below, which only has to return what the other gives. So calls like that can
+// follow each other without end. A constructor stays, as it looks at the result.
+// https://262.ecma-international.org/11.0/#sec-preparefortailcall
+@(private="file")
+frame_replace :: proc "contextless" (vm: ^VM) {
+	frame, above := &vm.frames[vm.frame_count - 2], vm.frames[vm.frame_count - 1]
+	if frame.constructs {
+		return
+	}
+	from, to := above.base - 2, frame.base - 2
+	// It may have cells already, for its `arguments` or as a generator that goes on. They are the first of the list, and move.
+	least := uintptr(&vm.stack[from])
+	moved := vm.open_cells
+	last: ^Cell
+	for cell := moved; cell != nil && uintptr(cell.at) >= least; cell = cell.next {
+		cell.at = &vm.stack[to + int(uintptr(cell.at) - least) / size_of(Value)]
+		last = cell
+	}
+	if last != nil {
+		vm.open_cells = last.next
+	}
+	cells_close(vm, to + 1)
+	if last != nil {
+		last.next, vm.open_cells = vm.open_cells, moved
+	}
+	copy(vm.stack[to:vm.top], vm.stack[from:vm.top])
+	vm.top -= from - to
+	above.base = frame.base
+	frame^ = above
+	vm.frame_count -= 1
+}
+
 // Leaves a function that has returned what it must not, so that nothing in it catches the error.
 @(private="file")
 frame_drop :: proc "contextless" (vm: ^VM) {
@@ -1441,7 +1473,18 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 						continue frames
 					}
 					sp = below(sp, operand + 1)
-				case .Call_Spread, .New_Spread, .Super_Call_Spread:
+				case .Tail_Call:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					pushed, ok := begin_call(vm, operand)
+					if !ok {
+						break failed
+					}
+					if pushed {
+						frame_replace(vm)
+						continue frames
+					}
+					sp = below(sp, operand + 1)
+				case .Call_Spread, .Tail_Call_Spread, .New_Spread, .Super_Call_Spread:
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
 					list := (^Array)(as_object(below(sp, 1)[0]))
 					count := int(list.count)
@@ -1457,14 +1500,17 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					at := vm.top - count - 2
 					pushed, ok: bool
 					#partial switch op {
-					case .Call_Spread: pushed, ok = begin_call(vm, count)
-					case .New_Spread:  pushed, ok = begin_construct(vm, count, stack[at])
-					case:              pushed, ok = begin_construct(vm, count, frame.new_target)
+					case .Call_Spread, .Tail_Call_Spread: pushed, ok = begin_call(vm, count)
+					case .New_Spread: pushed, ok = begin_construct(vm, count, stack[at])
+					case:             pushed, ok = begin_construct(vm, count, frame.new_target)
 					}
 					if !ok {
 						break failed
 					}
 					if pushed {
+						if op == .Tail_Call_Spread {
+							frame_replace(vm)
+						}
 						continue frames
 					}
 					sp = ([^]Value)(&stack[at + 1])
