@@ -204,7 +204,7 @@ dhcp_options_read :: proc "contextless" (data: []u8) -> (offer: Dhcp_Offer, ok: 
 		switch options[0] {
 		case 1:  offer.lease.mask = number
 		case 3:  offer.lease.router = number
-		case 6:  offer.lease.dns = mapped(number)
+		case 6:  offer.lease.dns = mapped(number) if number != {} else {} // some routers send 0.0.0.0 for none
 		case 42: offer.lease.ntp = mapped(number) if number != {} else {} // section 8.3
 		case 51: offer.seconds = time
 		case 53: offer.kind = Dhcp_Kind(number[0])

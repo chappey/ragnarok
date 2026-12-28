@@ -103,6 +103,9 @@ sync_begin :: proc "contextless" (host: string, by_user: bool) -> string {
 		if problem := host_find(host if host != "" else NTP_HOST, &to, DNS_TRIES if by_user else 2); problem != "" {
 			return problem
 		}
+		if !by_user && to[1] != {} && y.tries / 2 % 2 == 1 { // by IPv4 if IPv6 leads nowhere, or the other way around
+			to[0] = to[1]
+		}
 	}
 	if is_refused(to[0]) {
 		return "That time server wants no more questions from us"

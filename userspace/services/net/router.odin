@@ -17,6 +17,7 @@ g_v6: struct {
 	link_from:   u64, // when we may use it, after nobody claimed it
 	address:     Address, // for everywhere; 0: none
 	from, until: u64,
+	preferred_until: u64, // after that, another prefix takes its place
 	on_link:     bool, // hosts with the same prefix are on this link
 	router:      Address,
 	router_until: u64,
@@ -218,19 +219,24 @@ router_in :: proc "contextless" (from: Address, body: []u8) {
 	for option in option_next(&options) {
 		switch {
 		case option[0] == 3 && len(option) == 32: // a prefix
-			valid := u64((^u32be)(raw_data(option[4:]))^)
+			valid, preferred := u64((^u32be)(raw_data(option[4:]))^), u64((^u32be)(raw_data(option[8:]))^)
 			prefix := (^u64be)(raw_data(option[16:]))^
-			if option[2] != 64 || option[3] & 0x40 == 0 || prefix >> 54 == 0x3FA || prefix >> 56 == 0xFF || v.link == {} {
+			if option[2] != 64 || option[3] & 0x40 == 0 || preferred > valid || prefix >> 54 == 0x3FA || prefix >> 56 == 0xFF || v.link == {} {
 				continue
 			}
-			halves := transmute([2]u64be)v.address
-			if v.address == {} && valid != 0 {
+			ours := (transmute([2]u64be)v.address)[0]
+			if v.address == {} || ours != prefix {
+				// There is room for one address. It changes if the router no longer prefers the old prefix, as after the provider
+				// gave out a new one, or if only the new one reaches the internet.
+				is_better := at >= v.preferred_until || ours >> 61 != 1 && prefix >> 61 == 1
+				if valid == 0 || v.address != {} && (preferred == 0 || !is_better) {
+					continue
+				}
 				v.address = transmute(Address)[2]u64be{prefix, (transmute([2]u64be)v.link)[1]}
-				v.from = at + REQUEST_US
+				v.from, v.until = at + REQUEST_US, 0
 				solicit({}, v.address)
-			} else if halves[0] != prefix {
-				continue
 			}
+			v.preferred_until = at + preferred * SECOND
 			v.on_link = option[3] & 0x80 != 0
 			// A forged message must not end an address at once, so less than two hours is not believed.
 			if hours := u64(2 * 3600); valid > hours || at + valid * SECOND > v.until {
