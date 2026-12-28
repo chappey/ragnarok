@@ -340,11 +340,12 @@ port_enable :: proc "contextless" (host: ^usb.Host, port: u8, reset: bool) -> us
 		end := arch.tsc_us() + RESET_MS * 1000
 		for {
 			thread.sleep_ms(usb.RECOVERY_MS) // also what the device needs once it is enabled
+			is_late := arch.tsc_us() >= end // before the read, as in log.mmio_wait32
 			status = arch.mmio_read32(address)
 			if status & (PORT_RESET | PORT_ENABLED) == PORT_ENABLED {
 				break
 			}
-			if status & PORT_CONNECTED == 0 || arch.tsc_us() >= end {
+			if status & PORT_CONNECTED == 0 || is_late {
 				return .None
 			}
 		}
