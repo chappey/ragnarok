@@ -22,7 +22,7 @@ decimal_round :: proc "contextless" (number: f64, places: int, rounding: Roundin
 		return 0, true
 	}
 	exponent: int
-	digits, exponent = number_to_decimal(number)
+	digits, exponent = math.to_decimal(number)
 	drop := DIGITS_MOST - 1 - exponent - places
 	if drop < 0 {
 		return digits, false
@@ -47,7 +47,7 @@ number_round :: proc "contextless" (number: f64, places: int, rounding: Rounding
 	if !ok {
 		return number
 	}
-	rounded := number_from_decimal(digits, -places)
+	rounded := math.from_decimal(digits, -places)
 	return -rounded if number < 0 && rounded != 0 else rounded
 }
 
@@ -61,7 +61,7 @@ number_fixed :: proc "contextless" (buffer: ^[FORMAT_BYTES]u8, number: f64, deci
 	digits, ok := decimal_round(size, places, .Near)
 	behind := 0 // zeroes after the digits
 	if !ok {
-		_, exponent := number_to_decimal(size)
+		_, exponent := math.to_decimal(size)
 		behind = places + exponent - (DIGITS_MOST - 1)
 	}
 	at := len(buffer)
@@ -182,7 +182,7 @@ number_fit :: proc "contextless" (buffer: ^[FORMAT_BYTES]u8, number: f64, column
 	if len(text) <= columns || number == 0 {
 		return text
 	}
-	_, exponent := number_to_decimal(abs(number))
+	_, exponent := math.to_decimal(abs(number))
 	if exponent >= -4 && exponent < DIGITS_MOST {
 		places := columns - max(exponent, 0) - 2 - (1 if number < 0 else 0) // a digit in front, and the point
 		if places >= max(-exponent, 0) || places == -1 && exponent >= 0 {
@@ -201,16 +201,16 @@ number_fit :: proc "contextless" (buffer: ^[FORMAT_BYTES]u8, number: f64, column
 
 // 1.5e7, whatever its size
 exponent_format :: proc "contextless" (buffer: ^[FORMAT_BYTES]u8, number: f64, digits: int, fixed := false) -> string {
-	if !is_finite(number) {
+	if !math.is_finite(number) {
 		return number_format(buffer, number)
 	}
 	places := clamp(digits, 1, DIGITS_MOST) - 1
 	exponent := 0
 	size := f64(0)
 	if number != 0 {
-		_, exponent = number_to_decimal(abs(number))
-		exact, _ := number_to_decimal(abs(number))
-		size = number_round(number_from_decimal(exact, -(DIGITS_MOST - 1)), places, .Near)
+		_, exponent = math.to_decimal(abs(number))
+		exact, _ := math.to_decimal(abs(number))
+		size = number_round(math.from_decimal(exact, -(DIGITS_MOST - 1)), places, .Near)
 		if size >= 10 {
 			size, exponent = size / 10, exponent + 1
 		}

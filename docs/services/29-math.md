@@ -13,7 +13,8 @@
 
 | File | Exports |
 |---|---|
-| `math.odin` | `trunc` `floor` `ceil` `round` `modf` `mod` `wrap` `wrap_between` `frexp` `ldexp` `floor_div` `ceil_div` `gcd` `is_nan` `is_inf` `is_close` `sign` `sign_bit` `copy_sign` `fract` `snap` `lerp` `unlerp` `remap` `smoothstep` `damp` `ping_pong` `radians` `degrees` `angle_difference` `lerp_angle` |
+| `math.odin` | `trunc` `floor` `ceil` `round` `modf` `mod` `wrap` `wrap_between` `frexp` `ldexp` `floor_div` `ceil_div` `gcd` `is_nan` `is_inf` `is_finite` `is_close` `sign` `sign_bit` `copy_sign` `fract` `snap` `lerp` `unlerp` `remap` `smoothstep` `damp` `ping_pong` `radians` `degrees` `angle_difference` `lerp_angle` |
+| `decimal.odin` | `from_decimal` `to_decimal` |
 | `trigonometry.odin` | `sin` `cos` `tan` `sincos` `asin` `acos` `atan` `atan2` |
 | `exponent.odin` | `sqrt` `cbrt` `hypot` `exp` `exp2` `expm1` `log` `log2` `log10` `log1p` `pow` `sinh` `cosh` `tanh` |
 | `vector.odin` | `dot` `cross` `length` `length_squared` `distance` `distance_squared` `normalize` `clamp_length` `min_each` `max_each` `clamp_each` `abs_each` `rotate` `angle_of` `from_angle` `angle_between` `perpendicular` `project` `reject` `reflect` `refract` `orthonormalize` `move_towards` |

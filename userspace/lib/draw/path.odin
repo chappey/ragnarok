@@ -50,7 +50,7 @@ mat2d_vector :: proc "contextless" (m: Mat2D, p: [2]f64) -> [2]f64 {
 mat2d_invert :: proc "contextless" (m: Mat2D) -> (inverse: Mat2D, ok: bool) {
 	area := m.a * m.d - m.b * m.c
 	one := 1 / area
-	if area == 0 || !is_finite(one) {
+	if area == 0 || !math.is_finite(one) {
 		return MAT2D_ONE, false
 	}
 	return {m.d * one, -m.b * one, -m.c * one, m.a * one, (m.c * m.f - m.d * m.e) * one, (m.b * m.e - m.a * m.f) * one}, true
@@ -59,11 +59,6 @@ mat2d_invert :: proc "contextless" (m: Mat2D) -> (inverse: Mat2D, ok: bool) {
 // How much longer things get, if that differs by direction the mean of it.
 mat2d_size :: proc "contextless" (m: Mat2D) -> f64 {
 	return math.sqrt(abs(m.a * m.d - m.b * m.c))
-}
-
-@(private)
-is_finite :: proc "contextless" (x: f64) -> bool {
-	return x - x == 0
 }
 
 Path_Error :: enum u8 {
@@ -102,7 +97,7 @@ path_clear :: proc "contextless" (p: ^Path) {
 @(private)
 path_put :: proc "contextless" (p: ^Path, op: Path_Op, points: ..[2]f64) {
 	for v in points {
-		if !is_finite(v.x) || !is_finite(v.y) {
+		if !math.is_finite(v.x) || !math.is_finite(v.y) {
 			return // as if it had not been said
 		}
 	}

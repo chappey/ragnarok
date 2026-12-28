@@ -12,6 +12,7 @@ nothing depends on the machine. abs, min, max and clamp are in the language. Ser
   curve.odin         splines, and easing
   shape.odin         boxes, spheres, segments, triangles and rays: what touches, and where
   random.odin        random numbers and noise
+  decimal.odin       an f64 from decimal digits, and its first ones
   pair.odin          sums and products that keep what rounding loses
 
 What has a name in the literature is called that in its comment, with where to read about it, and with what
@@ -41,6 +42,11 @@ is_nan :: proc "contextless" (x: $T) -> bool where intrinsics.type_is_float(T) {
 
 is_inf :: proc "contextless" (x: $T) -> bool where intrinsics.type_is_float(T) {
 	return abs(f64(x)) == INF
+}
+
+// Neither of these two
+is_finite :: proc "contextless" (x: $T) -> bool where intrinsics.type_is_float(T) {
+	return x - x == 0
 }
 
 // True for -0 too, which is not below 0.

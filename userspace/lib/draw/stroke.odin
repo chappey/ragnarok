@@ -71,7 +71,7 @@ stroke_show :: proc "contextless" (r: ^Raster, p: ^Path, m: Mat2D, s: ^Stroke) {
 	if !(pen.half * size * 2 >= least) {
 		pen.half = least / 2 / size
 	}
-	if !is_finite(pen.half) || pen.half <= 0 {
+	if !math.is_finite(pen.half) || pen.half <= 0 {
 		return
 	}
 	pixels := clamp(pen.half * size, STRAY, 1e6)
@@ -85,7 +85,7 @@ stroke_show :: proc "contextless" (r: ^Raster, p: ^Path, m: Mat2D, s: ^Stroke) {
 	reach *= stretch if stretch > 1 else 1
 	pen.low, pen.high = {-reach, -reach}, {f64(r.target.rect.w) + reach, f64(r.target.rect.h) + reach}
 	for length in s.dash {
-		if !(length >= 0) || !is_finite(length) {
+		if !(length >= 0) || !math.is_finite(length) {
 			pen.dash_sum = 0
 			break
 		}
@@ -94,7 +94,7 @@ stroke_show :: proc "contextless" (r: ^Raster, p: ^Path, m: Mat2D, s: ^Stroke) {
 	if len(s.dash) % 2 == 1 {
 		pen.dash_sum *= 2 // the second time, lines and gaps change places
 	}
-	if pen.dash_sum * size < 0.125 || !is_finite(pen.dash_sum) || !is_finite(s.phase) {
+	if pen.dash_sum * size < 0.125 || !math.is_finite(pen.dash_sum) || !math.is_finite(s.phase) {
 		pen.dash_sum = 0 // too fine to be seen, or no dashes
 	}
 
@@ -224,7 +224,7 @@ dashes_draw :: proc "contextless" (pen: ^Pen, flat: ^Flat, end: int, closed: boo
 		}
 		d := to - at
 		length := math.sqrt(d.x * d.x + d.y * d.y)
-		if !is_finite(length) {
+		if !math.is_finite(length) {
 			length = 0
 		}
 		if length > 0 {
@@ -385,7 +385,7 @@ dot :: proc "contextless" (a, b: [2]f64) -> f64 {
 pen_line :: proc "contextless" (pen: ^Pen, to: [2]f64, inner: bool) {
 	d := to - pen.at
 	length := math.sqrt(dot(d, d))
-	if !(length > 0) || !is_finite(length) {
+	if !(length > 0) || !math.is_finite(length) {
 		return
 	}
 	way := d / length

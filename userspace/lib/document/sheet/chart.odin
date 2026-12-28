@@ -176,7 +176,7 @@ chart_series_name :: proc "contextless" (s: ^Sheet, g: ^Chart_Data, series: int,
 
 // The number at a line of the axis
 chart_axis_text :: proc "contextless" (s: ^Sheet, g: ^Chart_Data, buffer: ^[SHOW_BYTES]u8, step: formulas.Step, i: int) -> string {
-	number := formulas.number_from_decimal(u64(abs(i) * step.digit), step.exponent)
+	number := math.from_decimal(u64(abs(i) * step.digit), step.exponent)
 	number = -number if i < 0 else number
 	format := g.format
 	if format.style == .Auto {

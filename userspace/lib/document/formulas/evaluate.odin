@@ -456,7 +456,7 @@ decimal_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 			p.at = start + count
 		}
 	}
-	return number_check(p, number_from_decimal(digits, exponent), at)
+	return number_check(p, math.from_decimal(digits, exponent), at)
 }
 
 error_text :: proc "contextless" (error: Error) -> string {

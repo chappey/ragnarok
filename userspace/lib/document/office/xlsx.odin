@@ -3,9 +3,9 @@ package lib_office
 
 import "lib:compress/zip"
 import "lib:document/bundle"
-import "lib:document/formulas"
 import "lib:encoding/xml"
 import "lib:fmt"
+import "lib:math"
 
 /*
 Workbooks: ECMA-376-1, clause 18. The main part names the sheets (18.2), and each is a part of its own (18.3) whose cells
@@ -721,7 +721,7 @@ number_read :: proc "contextless" (text: string) -> (number: f64, ok: bool) {
 	for at < len(text) && xml.is_space(text[at]) {
 		at += 1
 	}
-	number = formulas.number_from_decimal(digits, exponent)
+	number = math.from_decimal(digits, exponent)
 	return -number if minus else number, at == len(text) && number <= max(f64)
 }
 

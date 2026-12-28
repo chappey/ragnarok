@@ -299,7 +299,7 @@ number_short :: proc "contextless" (buffer: ^[formulas.FORMAT_BYTES]u8, number: 
 	}
 	size := abs(number)
 	exponent := int(math.floor(math.log10(size))) - 5
-	digits := size * formulas.number_from_decimal(1, -exponent) if exponent < 0 else size / formulas.number_from_decimal(1, exponent)
-	rounded := formulas.number_from_decimal(u64(math.round(min(digits, 1e15))), exponent)
+	digits := size * math.from_decimal(1, -exponent) if exponent < 0 else size / math.from_decimal(1, exponent)
+	rounded := math.from_decimal(u64(math.round(min(digits, 1e15))), exponent)
 	return formulas.number_format(buffer, -rounded if number < 0 else rounded)
 }

@@ -2,6 +2,7 @@
 package lib_formulas
 
 import "lib:fmt"
+import "lib:math"
 import "lib:time"
 
 /*
@@ -130,7 +131,7 @@ number_read :: proc "contextless" (text: string, comma: bool) -> (number: f64, o
 	if at != len(rest) {
 		return
 	}
-	number = number_from_decimal(digits, exponent - (2 if is_percent else 0))
+	number = math.from_decimal(digits, exponent - (2 if is_percent else 0))
 	return -number if minus else number, number <= max(f64)
 }
 
