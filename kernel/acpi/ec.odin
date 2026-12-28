@@ -71,13 +71,17 @@ bytes_find :: proc "contextless" (bytes, what: []u8) -> (at: int, ok: bool) {
 
 @(private)
 ec_wait :: proc "contextless" (mask, want: u8) -> bool {
-	for end := arch.tsc_us() + EC_US; arch.inb(g_ec_control) & mask != want; {
-		if arch.tsc_us() >= end {
+	end := arch.tsc_us() + EC_US
+	for {
+		is_late := arch.tsc_us() >= end // before the read, as in log.mmio_wait32
+		if arch.inb(g_ec_control) & mask == want {
+			return true
+		}
+		if is_late {
 			return false
 		}
 		arch.pause()
 	}
-	return true
 }
 
 // Reads one byte of the controller's memory.

@@ -221,13 +221,16 @@ device_command :: proc "contextless" (byte: u8, second: bool) -> bool {
 @(private)
 status_wait :: proc "contextless" (mask, want: u8) -> bool {
 	end := arch.tsc_us() + WAIT_MS * 1000
-	for arch.inb(COMMAND) & mask != want {
-		if arch.tsc_us() >= end {
+	for {
+		is_late := arch.tsc_us() >= end // before the read, as in log.mmio_wait32
+		if arch.inb(COMMAND) & mask == want {
+			return true
+		}
+		if is_late {
 			return false
 		}
 		thread.sleep_ms(1)
 	}
-	return true
 }
 
 @(private)

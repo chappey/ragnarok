@@ -50,8 +50,13 @@ button_open :: proc "contextless" () {
 			return
 		}
 		arch.outb(g_smi_port, g_smi_enable)
-		for end := arch.tsc_us() + MODE_US; arch.inw(g_pm1a_cnt) & SCI_ENABLED == 0; {
-			if arch.tsc_us() >= end {
+		end := arch.tsc_us() + MODE_US
+		for {
+			is_late := arch.tsc_us() >= end // before the read, as in log.mmio_wait32
+			if arch.inw(g_pm1a_cnt) & SCI_ENABLED != 0 {
+				break
+			}
+			if is_late {
 				return
 			}
 			arch.pause()
