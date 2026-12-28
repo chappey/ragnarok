@@ -17,7 +17,7 @@ Word :: enum u8 {
 	Space_Around, Space_Between, Space_Evenly, Square, Start, Static, Sticky, Stretch, Sub, Super, Table,
 	Table_Caption, Table_Cell, Table_Column, Table_Column_Group, Table_Footer_Group, Table_Header_Group, Table_Row,
 	Table_Row_Group, Text_Bottom, Text_Top, Thick, Thin, Top, Transparent, Underline, Unset, Upper_Alpha,
-	Upper_Latin, Upper_Roman, Uppercase, Vertical, Visible, Wavy, Wrap, Wrap_Reverse, X_Large, X_Small, Xx_Large, Xx_Small,
+	Upper_Latin, Upper_Roman, Uppercase, Vertical, Visible, Wavy, Wrap, Wrap_Reverse, Wrap_Reverse_Balance, X_Large, X_Small, Xx_Large, Xx_Small,
 	Xxx_Large,
 }
 
@@ -59,6 +59,6 @@ word_names := [Word]string {
 	.Text_Bottom = "text-bottom", .Text_Top = "text-top", .Thick = "thick", .Thin = "thin", .Top = "top",
 	.Transparent = "transparent", .Underline = "underline", .Unset = "unset", .Upper_Alpha = "upper-alpha",
 	.Upper_Latin = "upper-latin", .Upper_Roman = "upper-roman", .Uppercase = "uppercase", .Vertical = "vertical", .Visible = "visible",
-	.Wavy = "wavy", .Wrap = "wrap", .Wrap_Reverse = "wrap-reverse", .X_Large = "x-large", .X_Small = "x-small",
+	.Wavy = "wavy", .Wrap = "wrap", .Wrap_Reverse = "wrap-reverse", .Wrap_Reverse_Balance = "wrap-reverse balance", .X_Large = "x-large", .X_Small = "x-small",
 	.Xx_Large = "xx-large", .Xx_Small = "xx-small", .Xxx_Large = "xxx-large",
 }

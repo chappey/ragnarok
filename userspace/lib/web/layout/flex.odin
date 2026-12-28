@@ -10,6 +10,7 @@ Flex :: struct {
 	box:       u32,
 	is_row:    bool,
 	wraps:     bool,
+	balances:  bool, // and its lines are to be about as long as each other
 	backwards: bool, // the first item is at the end of the main axis
 	upside:    bool, // the first line is at the end of the cross axis
 	known:     bool, // the height is
@@ -17,6 +18,8 @@ Flex :: struct {
 	room:      f32, // the width inside
 	inside:    f32, // the height, if it is known before the items are, or -1
 	gap:       f32, // between items
+	lines:     int, // the least number of them, if it wraps: flex-line-count
+	share:     f32, // the width that there is for an item in a column, without the other lines
 }
 
 // In Layout.columns
@@ -28,9 +31,48 @@ Flex_Line :: struct {
 	natural:  f32, // the same, whatever height the container has
 	up, down: f32, // above and below the baseline that some of its items share
 }
+@(private)
+LINE_WORDS :: size_of(Flex_Line) / size_of(f32)
+@(private = "file")
+NO_BASELINE :: f32(-1e9)
 
 @(private)
 flex_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) {
+	some := false
+	for child := l.boxes[box].first; child != 0; child = l.boxes[child].next {
+		l.boxes[child].collapsed = false
+		some |= collapses(l, child)
+	}
+	flex_once(l, box, h, height_around, some)
+	if some && may_repeat(l) {
+		flex_once(l, box, h, height_around, false)
+	}
+}
+
+// Whether an item leaves its line as high as it would be with it, but is not there itself.
+// https://www.w3.org/TR/css-flexbox-1/#visibility-collapse
+@(private)
+collapses :: proc "contextless" (l: ^Layout, item: u32) -> bool {
+	k := &l.boxes[item]
+	return !k.out && k.kind != .Lines && style(l, item).word[.Visibility] == .Collapse
+}
+
+// How much room the collapsed items in a line, or in all of them, need across
+@(private)
+collapsed_size :: proc "contextless" (l: ^Layout, box: u32, lines: []Flex_Line, number: int) -> (size: f32) {
+	item := l.boxes[box].first if number == 0 else lines[number].first
+	end := lines[number + 1].first if number + 1 < len(lines) else 0
+	for ; item != 0 && item != end; item = l.boxes[item].next {
+		if k := &l.boxes[item]; k.collapsed {
+			size = max(size, k.flexed)
+		}
+	}
+	return
+}
+
+// With `collapse`, it finds out how much room the lines have across, and the items that collapse are gone the next time.
+@(private)
+flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, collapse: bool) {
 	b := &l.boxes[box]
 	s := style(l, box)
 	direction := s.word[.Flex_Direction]
@@ -49,13 +91,15 @@ flex_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) {
 	pad := upright(b.pad)
 	f := Flex {
 		box = box, is_row = direction == .Row || direction == .Row_Reverse, wraps = s.word[.Flex_Wrap] != .Nowrap,
-		backwards = direction == .Row_Reverse || direction == .Column_Reverse, upside = s.word[.Flex_Wrap] == .Wrap_Reverse,
+		balances = balances(s), lines = lines_asked(l, s),
+		backwards = direction == .Row_Reverse || direction == .Column_Reverse, upside = is_upside(s),
 		known = is_known, room = b.w - across(b.pad), inside = max(known - pad, 0) if is_known else -1,
 	}
 	f.main, f.cross = f.room, f.inside
 	between_x, between_y := length(s.length[.Column_Gap], f.room), length(s.length[.Row_Gap], max(f.inside, 0))
 	gap_cross := between_y
 	f.gap = between_x
+	f.share = max(f.room - between_x * f32(f.lines - 1), 0) / f32(f.lines)
 	if !f.is_row {
 		f.main, f.cross, f.gap, gap_cross = f.inside, f.room, between_y, between_x
 	}
@@ -77,6 +121,12 @@ flex_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) {
 	kept := l.column_count
 	defer l.column_count = kept
 	is_open := f.main < 0 // it follows from the items
+	if is_open && f.balances && f.lines > 1 && !is_empty {
+		if sizes, ok := flex_sizes(l, &f); ok {
+			natural = balance_room(sizes, f.gap, f.lines)
+		}
+		l.column_count = kept
+	}
 	if is_open || gives && !f.is_row { // https://www.w3.org/TR/css-flexbox-1/#algo-main-container
 		f.main = max(height_limit(l, box, natural + pad, height_around) - pad, f.main)
 	}
@@ -93,12 +143,17 @@ flex_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) {
 			flex_measure(l, &f, &line, item)
 			item = item_next(l, l.boxes[item].next)
 		}
-		line.size = max(line.size, line.up + line.down)
+		collapsed := collapsed_size(l, box, lines, i)
+		line.size, line.natural = max(line.size, line.up + line.down, collapsed), max(line.natural, collapsed)
 		natural_cross += max(line.natural, line.up + line.down) + (gap_cross if i > 0 else 0)
 		if !f.wraps { // https://www.w3.org/TR/css-flexbox-1/#algo-cross-line
 			line.size = f.cross if f.cross >= 0 else max(height_limit(l, box, (0 if is_empty else line.size) + pad, height_around) - pad, 0)
 		}
 		total += line.size + (gap_cross if i > 0 else 0)
+	}
+	if len(lines) == 0 {
+		natural_cross = collapsed_size(l, box, lines, 0)
+		total = natural_cross
 	}
 	if f.is_row {
 		natural = 0 if is_empty else natural_cross
@@ -135,7 +190,21 @@ flex_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) {
 		b.h = height_limit(l, box, b.h, height_around)
 	}
 	l.content_h = natural + pad
+	l.content_w = (0 if is_empty else total if !f.is_row else f.room) + across(b.pad)
 	flex_baseline(l, &f, lines)
+	if collapse {
+		for &line in lines {
+			item := line.first
+			for _ in 0 ..< line.count {
+				k := &l.boxes[item]
+				next := item_next(l, k.next)
+				if collapses(l, item) {
+					k.collapsed, k.flexed = true, line.size
+				}
+				item = next
+			}
+		}
+	}
 	for child := b.first; child != 0; child = l.boxes[child].next {
 		if k := &l.boxes[child]; k.out {
 			k.x, k.y = b.pad[.Left], b.pad[.Top]
@@ -174,7 +243,7 @@ flex_baseline :: proc "contextless" (l: ^Layout, f: ^Flex, lines: []Flex_Line) {
 @(private)
 item_next :: proc "contextless" (l: ^Layout, child: u32) -> u32 {
 	at := child
-	for at != 0 && (l.boxes[at].out || (l.boxes[at].kind == .Lines && !l.boxes[at].solid)) {
+	for at != 0 && (l.boxes[at].out || l.boxes[at].collapsed || (l.boxes[at].kind == .Lines && !l.boxes[at].solid)) {
 		at = l.boxes[at].next
 	}
 	return at
@@ -236,10 +305,10 @@ flex_begin :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) {
 	k := &l.boxes[item]
 	widths_find(l, item)
 	content := k.inner
-	most := k.most
+	most := k.widest
 	edges_make(l, item, f.room)
 	if k.kind == .Lines {
-		k.base, k.floor = most, content
+		k.base, k.floor = k.most, content
 		return
 	}
 	s := style(l, item)
@@ -280,7 +349,7 @@ flex_begin :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) {
 // What an item adds to the least and the greatest width of a row. One that does not grow or shrink has its flex-basis.
 // https://www.w3.org/TR/css-flexbox-1/#intrinsic-item-contributions
 @(private)
-flex_widths :: proc "contextless" (l: ^Layout, item: u32) -> (least, most: f32) {
+flex_widths :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) -> (least, most: f32) {
 	k := &l.boxes[item]
 	least, most = k.least, k.most
 	if k.kind == .Lines {
@@ -288,6 +357,16 @@ flex_widths :: proc "contextless" (l: ^Layout, item: u32) -> (least, most: f32) 
 	}
 	s := style(l, item)
 	v := s.length[.Flex_Basis]
+	// The width that follows from the height it is stretched to: https://www.w3.org/TR/css-flexbox-1/#definite-sizes
+	if h := cross_known(l, f, item); h >= 0 && s.length[.Width].kind == .Auto {
+		if ratio := picture_ratio(l, item); ratio > 0 {
+			w := width_limit(l, item, max(h - upright(k.pad), 0) * ratio + across(k.pad), 0)
+			least, most = w, w
+		} else if w, ok := width_ratio(l, item, h, f.inside, 0); ok {
+			w = width_limit(l, item, w, 0)
+			least, most = w, w
+		}
+	}
 	if v.kind != .Length || v.part != 0 {
 		return
 	}
@@ -314,15 +393,52 @@ flex_widths :: proc "contextless" (l: ^Layout, item: u32) -> (least, most: f32) 
 	return
 }
 
+// The greatest width of a row whose items are shared out to so many lines
+@(private)
+flex_widest :: proc "contextless" (l: ^Layout, f: ^Flex, gap: f32, lines: int, most: f32) -> f32 {
+	from := l.column_count
+	defer l.column_count = from
+	for child := l.boxes[f.box].first; child != 0; child = l.boxes[child].next {
+		if k := &l.boxes[child]; !k.out && !collapses(l, child) {
+			_, hi := flex_widths(l, f, child)
+			if !size_add(l, hi + across(k.margin)) {
+				return most
+			}
+		}
+	}
+	return balance_room(l.columns[from:l.column_count], gap, lines)
+}
+
+// The greatest width of a column that can have several lines: that of all of them, if each item has as much room as the
+// widest one wants. How many there are is only known once it is laid out.
+// https://drafts.csswg.org/css-flexbox-2/#intrinsic-cross-sizes
+@(private)
+columns_widest :: proc "contextless" (l: ^Layout, box: u32, gap: f32, lines: int, most: f32) -> f32 {
+	b := &l.boxes[box]
+	vague := l.vague
+	defer l.vague = vague
+	_, known := height_from(l, box, .Height, -1)
+	_, limited := height_from(l, box, .Max_Height, -1)
+	if !known && !limited && (lines == 1 || !balances(style(l, box))) || !may_repeat(l) {
+		return most
+	}
+	frags, content_h := l.frag_count, l.content_h
+	room := most * f32(lines) + gap * f32(lines - 1)
+	lay_alone(l, box, room, room + across(b.pad))
+	l.frag_count, l.content_h = frags, content_h // it is laid out again
+	edges_make(l, box, 0)
+	return max(most, l.content_w - across(b.pad))
+}
+
 // The same for the height. What is in the item says how high it is, so it is laid out for that.
 @(private)
 flex_begin_column :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) {
 	k := &l.boxes[item]
 	if k.kind == .Lines {
 		w := f.room
-		if !stretches(l, f, item) {
+		if f.wraps || !stretches(l, f, item) {
 			widths_find(l, item)
-			w = min(k.most, f.room)
+			w = min(k.most, f.share)
 		}
 		flex_text(l, item, w)
 		k.base, k.floor = k.h, k.h
@@ -337,7 +453,7 @@ flex_begin_column :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) {
 		} else if k.kind == .Picture || k.kind == .Control {
 			w, _ = picture_measure(l, item, f.room, f.inside)
 		} else {
-			w = shrink(l, item, f.room - across(k.margin))
+			w = shrink(l, item, f.share - across(k.margin))
 			edges_make(l, item, f.room)
 		}
 	}
@@ -399,7 +515,14 @@ cross_known :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) -> f32 {
 
 @(private)
 flex_lines :: proc "contextless" (l: ^Layout, f: ^Flex) -> (lines: []Flex_Line, longest: f32) {
-	WORDS :: size_of(Flex_Line) / size_of(f32)
+	if f.balances {
+		from := l.column_count
+		ok: bool
+		if lines, longest, ok = balanced_lines(l, f); ok {
+			return
+		}
+		l.column_count = from
+	}
 	from := l.column_count
 	count := 0
 	used := f32(0)
@@ -407,15 +530,15 @@ flex_lines :: proc "contextless" (l: ^Layout, f: ^Flex) -> (lines: []Flex_Line, 
 	for item := item_next(l, l.boxes[f.box].first); item != 0; item = item_next(l, l.boxes[item].next) {
 		size := fitted(l, f, item, l.boxes[item].base) + main_margins(f, &l.boxes[item])
 		if line == nil || f.wraps && used + f.gap + size > f.main + 0.01 {
-			if l.column_count + WORDS > len(l.columns) {
+			if l.column_count + LINE_WORDS > len(l.columns) {
 				l.cut = true
 				if line == nil {
 					return
 				}
 			} else {
 				line = (^Flex_Line)(&l.columns[l.column_count])
-				line^ = {first = item}
-				l.column_count += WORDS
+				line^ = {first = item, up = NO_BASELINE, down = NO_BASELINE}
+				l.column_count += LINE_WORDS
 				count += 1
 				used = -f.gap
 			}
@@ -430,12 +553,169 @@ flex_lines :: proc "contextless" (l: ^Layout, f: ^Flex) -> (lines: []Flex_Line, 
 	return
 }
 
+// -- Lines of about the same length: https://drafts.csswg.org/css-flexbox-2/#algo-balance --
+
+@(private)
+balances :: proc "contextless" (s: ^css.Style) -> bool {
+	return s.word[.Flex_Wrap] == .Balance || s.word[.Flex_Wrap] == .Wrap_Reverse_Balance
+}
+
+@(private)
+is_upside :: proc "contextless" (s: ^css.Style) -> bool {
+	return s.word[.Flex_Wrap] == .Wrap_Reverse || s.word[.Flex_Wrap] == .Wrap_Reverse_Balance
+}
+
+// https://drafts.csswg.org/css-flexbox-2/#flex-line-count-property
+@(private)
+lines_asked :: proc "contextless" (l: ^Layout, s: ^css.Style) -> int {
+	return max(int(css.rare_of(l.c, s).flex_lines), 1) if s.word[.Flex_Wrap] != .Nowrap else 1
+}
+
+// How long the items are to begin with, with their margins, at the end of Layout.columns
+@(private)
+flex_sizes :: proc "contextless" (l: ^Layout, f: ^Flex) -> (sizes: []f32, ok: bool) {
+	from := l.column_count
+	for item := item_next(l, l.boxes[f.box].first); item != 0; item = item_next(l, l.boxes[item].next) {
+		size_add(l, fitted(l, f, item, l.boxes[item].base) + main_margins(f, &l.boxes[item])) or_return
+	}
+	return l.columns[from:l.column_count], true
+}
+
+@(private)
+size_add :: proc "contextless" (l: ^Layout, size: f32) -> bool {
+	if l.column_count == len(l.columns) {
+		l.cut = true
+		return false
+	}
+	l.columns[l.column_count] = max(size, 0)
+	l.column_count += 1
+	return true
+}
+
+// How many lines it takes if each one has as many items as fit
+@(private)
+lines_needed :: proc "contextless" (sizes: []f32, gap, room: f32) -> (count: int, longest: f32) {
+	used := f32(0)
+	for size, i in sizes {
+		if i == 0 || used + gap + size > room + 0.01 {
+			count += 1
+			used = size
+		} else {
+			used += gap + size
+		}
+		longest = max(longest, used)
+	}
+	return
+}
+
+// The least room in which the items take no more than so many lines
+@(private)
+balance_room :: proc "contextless" (sizes: []f32, gap: f32, lines: int) -> f32 {
+	low, high := f32(0), -gap
+	for size in sizes {
+		low = max(low, size)
+		high += gap + size
+	}
+	if count, _ := lines_needed(sizes, gap, low); count <= lines {
+		return low
+	}
+	for _ in 0 ..< 32 {
+		if high - low < 0.01 {
+			break
+		}
+		middle := (low + high) / 2
+		if count, longest := lines_needed(sizes, gap, middle); count <= lines {
+			high = min(longest, middle)
+		} else {
+			low = middle
+		}
+	}
+	return high
+}
+
+BALANCE_STEPS_MOST :: 1 << 24 // our choice. What takes more is not balanced
+
+@(private = "file")
+NO_WAY :: f32(1e30)
+
+// Shares the items out to as many lines as they need, or as were asked for, so that the squares of what is left over in
+// each of them come to the least. If there are several ways, the first lines get more.
+@(private)
+balanced_lines :: proc "contextless" (l: ^Layout, f: ^Flex) -> (lines: []Flex_Line, longest: f32, ok: bool) {
+	sizes := flex_sizes(l, f) or_return
+	n := len(sizes)
+	if n == 0 {
+		return nil, 0, true
+	}
+	needed, _ := lines_needed(sizes, f.gap, f.main)
+	count := max(needed, min(f.lines, n))
+	// Behind the lines: what it costs at least to put all items from one on into the last lines, for each number of those
+	wide := n + 1
+	costs_from := l.column_count + count * LINE_WORDS
+	if count * n * n > BALANCE_STEPS_MOST || costs_from + (count - 1) * wide > len(l.columns) {
+		return
+	}
+	lines = ([^]Flex_Line)(raw_data(l.columns[l.column_count:]))[:count]
+	costs := l.columns[costs_from:][:(count - 1) * wide]
+	for left in 1 ..< count {
+		for i in 0 ..< wide {
+			costs[(left - 1) * wide + i] = NO_WAY
+			if i + left <= n {
+				costs[(left - 1) * wide + i], _, _ = balance_step(sizes, costs, left, i, f.gap, f.main)
+			}
+		}
+	}
+	item := item_next(l, l.boxes[f.box].first)
+	from := 0
+	for &line, i in lines {
+		_, end, size := balance_step(sizes, costs, count - i, from, f.gap, f.main)
+		line = {first = item, count = u32(end - from), up = NO_BASELINE, down = NO_BASELINE}
+		longest = max(longest, size)
+		for ; from < end; from += 1 {
+			item = item_next(l, l.boxes[item].next)
+		}
+	}
+	l.column_count = costs_from
+	return lines, longest, true
+}
+
+// Where a line that begins at an item ends best if the last `left` lines are still to come, with this one
+@(private = "file")
+balance_step :: proc "contextless" (sizes, costs: []f32, left, from: int, gap, room: f32) -> (cost: f32, end: int, size: f32) {
+	cost, end = NO_WAY, from + 1
+	used := -gap
+	for i in from ..= len(sizes) - left { // each line gets one
+		used += gap + sizes[i]
+		if i > from && used > room + 0.01 {
+			break
+		}
+		behind := f32(0)
+		if left > 1 {
+			behind = costs[(left - 2) * (len(sizes) + 1) + i + 1]
+		} else if i + 1 < len(sizes) {
+			continue
+		}
+		if behind >= NO_WAY {
+			continue
+		}
+		sum := (room - used) * (room - used) + behind
+		if cost == NO_WAY || sum <= cost + cost * 2e-6 + 1e-3 { // as good as another one
+			cost, end, size = min(cost, sum), i + 1, used
+		}
+	}
+	return
+}
+
 // Lays out an item with its length in the main axis, and notes how much room it takes across.
 // https://www.w3.org/TR/css-flexbox-1/#algo-cross-item
 @(private)
 flex_measure :: proc "contextless" (l: ^Layout, f: ^Flex, line: ^Flex_Line, item: u32) {
 	k := &l.boxes[item]
 	if !f.is_row {
+		if align_of(l, f.box, item) == .Baseline { // that of text which runs across the lines is at its left side
+			line.up = max(line.up, k.margin[.Left])
+			line.down = max(line.down, k.w + k.margin[.Right])
+		}
 		if k.kind == .Lines {
 			line.size = max(line.size, k.w)
 			return
@@ -473,10 +753,17 @@ flex_measure :: proc "contextless" (l: ^Layout, f: ^Flex, line: ^Flex_Line, item
 	}
 	line.size = max(line.size, k.h + upright(k.margin))
 	line.natural = max(line.natural, natural + upright(k.margin))
-	if align_of(l, f.box, item) == .Baseline && k.baseline >= 0 {
-		line.up = max(line.up, k.margin[.Top] + k.baseline)
-		line.down = max(line.down, k.margin[.Bottom] + k.h - k.baseline)
+	if align_of(l, f.box, item) == .Baseline {
+		up := baseline_in(k)
+		line.up = max(line.up, k.margin[.Top] + up)
+		line.down = max(line.down, k.margin[.Bottom] + k.h - up)
 	}
+}
+
+// Where an item has its baseline. Without text that is its lower side. https://www.w3.org/TR/css-align-3/#synthesize-baseline
+@(private)
+baseline_in :: proc "contextless" (k: ^Box) -> f32 {
+	return k.baseline if k.baseline >= 0 else k.h
 }
 
 // Gives an item that is laid out another size. Only some see a difference in what is in them.
@@ -569,10 +856,8 @@ flex_across :: proc "contextless" (l: ^Layout, f: ^Flex, line: ^Flex_Line, item:
 	case .End, .Self_End: return spare
 	case .Flex_End: return 0 if f.upside else spare
 	case .Baseline:
-		if f.is_row && k.baseline >= 0 {
-			up := line.up if !f.upside else line.size - line.down
-			return up - k.margin[.Top] - k.baseline
-		}
+		up := line.up if !f.upside else line.size - line.down
+		return up - (k.margin[.Top] + baseline_in(k) if f.is_row else k.margin[.Left])
 	case .Start, .Self_Start: return 0
 	}
 	return spare if f.upside else 0

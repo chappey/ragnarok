@@ -94,7 +94,7 @@ Colors :: enum u8 {
 }
 
 Others :: enum u8 {
-	Font_Size, Font_Weight, Font_Family, Line_Height, Flex_Grow, Flex_Shrink, Order, Opacity, Z_Index, Decoration,
+	Font_Size, Font_Weight, Font_Family, Line_Height, Flex_Grow, Flex_Shrink, Flex_Line_Count, Order, Opacity, Z_Index, Decoration,
 	Decoration_Color, Decoration_Style, Decoration_Thickness, Underline_Offset,
 	Background_Image, Mask, Content,
 	Grid_Columns, Grid_Rows, Grid_Auto_Columns, Grid_Auto_Rows, Grid_Areas, Column_Start, Column_End, Row_Start, Row_End,
@@ -218,6 +218,7 @@ Rare :: struct {
 	counter_reset, counter_increment, counter_set: Span, // see counters.odin
 	ratio:      f32, // aspect-ratio: how wide it is for its height, or 0
 	ratio_auto: b32, // a picture keeps its own, if it has one
+	flex_lines: u32, // flex-line-count, or 0 if that was not asked for
 	outline:    Outline,
 	container_name: Span, // see container.odin
 	container:  u16, // its place in Sheets.containers, or 0

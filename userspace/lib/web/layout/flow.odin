@@ -780,7 +780,7 @@ static_words :: proc "contextless" (l: ^Layout, parent, box: u32) -> (words: [2]
 		case .Space_Between, .Stretch, .Normal: main = .Flex_Start
 		case .Left, .Right: main = .Start if main == .Left || direction == .Column || direction == .Column_Reverse else .End
 		}
-		if s.word[.Flex_Wrap] == .Wrap_Reverse {
+		if is_upside(s) {
 			cross = .Flex_End if cross == .Flex_Start || cross == .Normal || cross == .Stretch else .Flex_Start if cross == .Flex_End else cross
 		}
 	}

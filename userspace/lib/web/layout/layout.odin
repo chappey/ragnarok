@@ -5,6 +5,7 @@ Where everything on a page goes: from the tree and the styles of its elements to
 CSS 2.2, of April 2016             https://www.w3.org/TR/CSS22/
 Display 3, Box Model 3, Sizing 3   https://www.w3.org/TR/css-display-3/ https://www.w3.org/TR/css-box-3/ https://www.w3.org/TR/css-sizing-3/
 Flexible Box Layout 1              https://www.w3.org/TR/css-flexbox-1/
+Flexible Box Layout 2, for balance https://drafts.csswg.org/css-flexbox-2/
 Grid Layout 1, of March 2025       https://www.w3.org/TR/css-grid-1/
 Positioned Layout 3, Text 3        https://www.w3.org/TR/css-position-3/ https://www.w3.org/TR/css-text-3/
 Sizing 4, for aspect-ratio         https://www.w3.org/TR/css-sizing-4/
@@ -52,6 +53,7 @@ Box :: struct {
 	is_flat: bool, // the margins above and below it are one
 	vague:   bool, // in a flex container: a height in it is a part of another one
 	definite: bool, // there too: it was laid out for the height that it has
+	collapsed: bool, // there too: only as high as its line, or as wide, which is `flexed`
 	fixed:   bool, // there too: `flexed` is the last word. Positioned: its area of a grid is (flexed, base, w, h), see areas_give
 	has_columns: bool, // Table: some of its children are columns
 	depth:   u8,
@@ -62,6 +64,7 @@ Box :: struct {
 	margin:  [css.Side]f32,
 	pad:     [css.Side]f32, // border and padding
 	inner:   f32, // `least` for what is in it alone, whatever width was asked for
+	widest:  f32, // the same for `most`
 	least, most: f32, // widths of the border box: as narrow as it can be, and as wide as it wants to be
 	baseline: f32, // of the first line, from the top, or -1
 	last_line: f32, // of the last one
@@ -213,6 +216,7 @@ Layout :: struct {
 	box_count, item_count, frag_count, float_count, column_count, waiting_count, frame_count, text_used: int,
 	laid, laid_most: int, // boxes and words so far, some more than once, and when that ends: see may_repeat
 	content_h: f32, // how high what is in the last box was, with its borders, whatever height was asked for
+	content_w: f32, // how wide the lines of the last flex container were, with its borders, if they stand beside each other
 	vague:    int, // heights so far that are a part of another one
 	spaced:   bool, // the text so far ends in a space
 	counters: css.Counters, // at the element that is being built
@@ -450,7 +454,7 @@ width_from :: proc "contextless" (l: ^Layout, box: u32, p: css.Lengths, around: 
 	case .Auto, .None: return
 	case .Min_Content, .Max_Content, .Fit_Content:
 		widths_find(l, box)
-		w = b.least if v.kind == .Min_Content else b.most if v.kind == .Max_Content else clamp(around - across(b.margin), b.least, max(b.most, b.least))
+		w = b.inner if v.kind == .Min_Content else b.widest if v.kind == .Max_Content else clamp(around - across(b.margin), b.inner, b.widest)
 		return w, true
 	}
 	w = max(length(v, around), 0)
@@ -616,16 +620,20 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 		wraps := s.word[.Flex_Wrap] != .Nowrap
 		gap := length(s.length[.Column_Gap], 0)
 		count := 0
+		f := Flex{box = box, is_row = is_row, wraps = wraps, inside = -1}
+		if known, ok := height_from(l, box, .Height, -1); ok {
+			f.inside = max(height_limit(l, box, known, -1) - upright(b.pad), 0)
+		}
 		for child := b.first; child != 0; child = l.boxes[child].next {
 			k := &l.boxes[child]
-			if k.out {
+			if k.out || is_row && collapses(l, child) {
 				continue
 			}
 			widths_find(l, child)
 			extra := across(k.margin)
 			if is_row {
 				between := gap if count > 0 else 0
-				lo, hi := flex_widths(l, child)
+				lo, hi := flex_widths(l, &f, child)
 				least = max(least, lo + extra) if wraps else least + lo + extra + between
 				most += hi + extra + between
 			} else {
@@ -633,6 +641,14 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 				most = max(most, k.most + extra)
 			}
 			count += 1
+		}
+		if count > 1 && wraps {
+			lines := lines_asked(l, s)
+			if is_row && lines > 1 && balances(s) {
+				most = flex_widest(l, &f, gap, lines, most)
+			} else if !is_row {
+				most = columns_widest(l, box, gap, lines, most)
+			}
 		}
 	case .Grid: least, most = grid_widths(l, box)
 	case .Table: least, most = table_widths(l, box)
@@ -642,7 +658,7 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 		if s.length[.Max_Width].part != 0 || s.length[.Width].part != 0 {
 			least = 0
 		}
-		b.least, b.most, b.inner = least, most, least
+		b.least, b.most, b.inner, b.widest = least, most, least, max(least, most)
 		return
 	case .Group, .Row, .Column:
 	}
@@ -650,7 +666,11 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 		least += across(b.pad)
 		most += across(b.pad)
 	}
-	b.inner = least
+	b.inner, b.widest = least, max(least, most)
+	if v := s.length[.Width].kind; b.kind != .Lines && b.kind != .Cell && (v == .Min_Content || v == .Max_Content) {
+		least = b.inner if v == .Min_Content else b.widest
+		most = least
+	}
 	if v := s.length[.Width]; b.kind != .Lines && v.kind == .Length && v.part == 0 {
 		w, _ := width_from(l, box, .Width, 0)
 		if b.kind == .Table || b.kind == .Cell {
@@ -675,9 +695,15 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 		if v := s.length[.Max_Width]; v.kind == .Length && v.part == 0 {
 			w, _ := width_from(l, box, .Max_Width, 0)
 			least, most = min(least, w), min(most, w)
+		} else if v.kind == .Min_Content || v.kind == .Max_Content {
+			w := b.inner if v.kind == .Min_Content else b.widest
+			least, most = min(least, w), min(most, w)
 		}
 		if v := s.length[.Min_Width]; v.kind == .Length && v.part == 0 {
 			w, _ := width_from(l, box, .Min_Width, 0)
+			least, most = max(least, w), max(most, w)
+		} else if v.kind == .Min_Content || v.kind == .Max_Content {
+			w := b.inner if v.kind == .Min_Content else b.widest
 			least, most = max(least, w), max(most, w)
 		}
 	}

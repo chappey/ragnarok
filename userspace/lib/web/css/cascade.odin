@@ -502,6 +502,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		} else {
 			s.word[.Display] = .Flex if display == .Webkit_Box else .Inline_Flex
 			s.word[.Flex_Direction] = .Column if is_upright else .Row
+			s.word[.Flex_Wrap] = .Nowrap // that is not for the older kind
 			s.clamp = 0
 		}
 	} else {
@@ -736,6 +737,16 @@ ratio_put :: proc "contextless" (c: ^Sheets, s: ^Style, ratio: f32, auto: bool) 
 }
 
 @(private)
+flex_lines_put :: proc "contextless" (c: ^Sheets, s: ^Style, lines: u32) {
+	if lines <= 1 && s.rare == 0 {
+		return
+	}
+	if r, ok := rare_make(c, s); ok {
+		r.flex_lines = lines
+	}
+}
+
+@(private)
 other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	switch p {
 	case .Font_Size:   s.size = from.size
@@ -744,6 +755,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	case .Line_Height: s.line, s.line_factor = from.line, from.line_factor
 	case .Flex_Grow:   s.grow = from.grow
 	case .Flex_Shrink: s.shrink = from.shrink
+	case .Flex_Line_Count: flex_lines_put(c, s, rare_of(c, from).flex_lines)
 	case .Order:       s.order = from.order
 	case .Opacity:     s.opacity = from.opacity
 	case .Z_Index:     s.z, s.z_auto = from.z, from.z_auto
@@ -832,6 +844,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 		}
 	case .Flex_Grow:   s.grow = d.number
 	case .Flex_Shrink: s.shrink = d.number
+	case .Flex_Line_Count: flex_lines_put(c, s, u32(clamp(d.number, 1, 32000) + 0.5))
 	case .Order:       s.order = i16(clamp(d.number, -32000, 32000))
 	case .Opacity:     s.opacity = d.number
 	case .Z_Index:     s.z, s.z_auto = i16(clamp(d.number, -32000, 32000)), d.kind == .Word

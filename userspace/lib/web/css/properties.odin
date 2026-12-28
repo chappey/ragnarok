@@ -143,6 +143,7 @@ KNOWN := [?]Known {
 	{"flex-direction", Property(P_WORDS + int(Words.Flex_Direction)), .None},
 	{"flex-flow", 0, .Flex_Flow},
 	{"flex-grow", Property(P_OTHERS + int(Others.Flex_Grow)), .None},
+	{"flex-line-count", Property(P_OTHERS + int(Others.Flex_Line_Count)), .None},
 	{"flex-shrink", Property(P_OTHERS + int(Others.Flex_Shrink)), .None},
 	{"flex-wrap", Property(P_WORDS + int(Words.Flex_Wrap)), .None},
 	{"float", Property(P_WORDS + int(Words.Float)), .None},
@@ -342,7 +343,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 		case .None, .Hidden, .Dotted, .Dashed, .Solid, .Double, .Groove, .Ridge, .Inset, .Outset: return true
 		}
 	case .Flex_Direction: return w == .Row || w == .Row_Reverse || w == .Column || w == .Column_Reverse
-	case .Flex_Wrap: return w == .Nowrap || w == .Wrap || w == .Wrap_Reverse
+	case .Flex_Wrap: return w == .Nowrap || w == .Wrap || w == .Wrap_Reverse || w == .Balance || w == .Wrap_Reverse_Balance
 	case .Grid_Flow: return w == .Row || w == .Column || w == .Dense || w == .Column_Dense
 	case .Justify_Content, .Align_Items, .Align_Self, .Align_Content, .Justify_Items, .Justify_Self:
 		#partial switch w {

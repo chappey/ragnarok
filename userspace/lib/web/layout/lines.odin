@@ -689,6 +689,8 @@ atom_put :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, number: u32, 
 		} else if kind != .Area {
 			below = k.margin[.Bottom] + k.pad[.Bottom] + max((k.h - upright(k.pad) - own_up - own_down) / 2, 0) + own_down
 		}
+	} else if k.baseline >= 0 && k.kind == .Flex { // the first one: https://www.w3.org/TR/css-flexbox-1/#flex-baselines
+		below = k.h - k.baseline + k.margin[.Bottom]
 	} else if k.last_line >= 0 && s.word[.Overflow_X] == .Visible {
 		below = k.h - k.last_line + k.margin[.Bottom]
 		if k.kind == .Table {

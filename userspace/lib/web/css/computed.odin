@@ -251,6 +251,7 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		}
 	case .Flex_Grow:   number_put(t, s.grow)
 	case .Flex_Shrink: number_put(t, s.shrink)
+	case .Flex_Line_Count: number_put(t, f32(max(rare.flex_lines, 1)))
 	case .Order:       number_put(t, f32(s.order))
 	case .Opacity:     number_put(t, s.opacity)
 	case .Z_Index:

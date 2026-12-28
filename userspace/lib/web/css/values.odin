@@ -495,6 +495,28 @@ clip_read :: proc "contextless" (c: ^Sheets, property: Property, whole: string) 
 	return true
 }
 
+// nowrap | [ wrap | wrap-reverse ] || balance: https://drafts.csswg.org/css-flexbox-2/#flex-wrap-property
+@(private)
+flex_wrap_read :: proc "contextless" (pieces: []Piece) -> (word: Word, ok: bool) {
+	for piece in pieces {
+		if piece.d.kind != .Word || piece.comma || piece.slash || !word_fits(.Flex_Wrap, piece.d.word) {
+			return
+		}
+	}
+	switch len(pieces) {
+	case 1: return pieces[0].d.word, true
+	case 2:
+		first, second := pieces[0].d.word, pieces[1].d.word
+		if second != .Balance {
+			first, second = second, first
+		}
+		if second == .Balance && (first == .Wrap || first == .Wrap_Reverse) {
+			return .Balance if first == .Wrap else .Wrap_Reverse_Balance, true
+		}
+	}
+	return
+}
+
 @(private)
 longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []Piece) -> bool {
 	if len(pieces) == 0 {
@@ -502,6 +524,11 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 	}
 	pieces := pieces
 	at := int(property)
+	if property == of_word(.Flex_Wrap) {
+		word := flex_wrap_read(pieces) or_return
+		put(c, property, {kind = .Word, word = word})
+		return true
+	}
 	if len(pieces) == 2 && at >= P_WORDS && at < P_COLORS { // https://www.w3.org/TR/css-align-3/#overflow-values
 		#partial switch Words(at - P_WORDS) {
 		case .Justify_Content, .Align_Items, .Align_Self, .Align_Content, .Justify_Items, .Justify_Self:
@@ -656,6 +683,10 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		if d.kind == .Word && d.word == .Auto && p == .Z_Index {
 			d.kind = .Word
 		} else if d.kind != .Number {
+			return false
+		}
+	case .Flex_Line_Count: // https://drafts.csswg.org/css-flexbox-2/#flex-line-count-property
+		if len(pieces) != 1 || d.kind != .Number || !d.computed && (d.number < 1 || d.number != f32(int(min(d.number, 1e6)))) {
 			return false
 		}
 	case .Line_Clamp:
@@ -1036,12 +1067,14 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 		put(c, of_word(.List_Style_Position), {kind = .Word, word = position})
 	case .Flex_Flow:
 		direction, wrap := Word.Row, Word.Nowrap
-		for piece in pieces {
-			switch {
-			case word_fits(.Flex_Direction, piece.d.word): direction = piece.d.word
-			case word_fits(.Flex_Wrap, piece.d.word): wrap = piece.d.word
-			case: return false
-			}
+		rest := pieces // the words for flex-wrap stand together
+		if word_fits(.Flex_Direction, pieces[0].d.word) {
+			direction, rest = pieces[0].d.word, pieces[1:]
+		} else if word_fits(.Flex_Direction, pieces[n - 1].d.word) {
+			direction, rest = pieces[n - 1].d.word, pieces[:n - 1]
+		}
+		if len(rest) > 0 {
+			wrap = flex_wrap_read(rest) or_return
 		}
 		put(c, of_word(.Flex_Direction), {kind = .Word, word = direction})
 		put(c, of_word(.Flex_Wrap), {kind = .Word, word = wrap})
