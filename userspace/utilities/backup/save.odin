@@ -5,7 +5,7 @@ import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
 import "lib:math"
-import "lib:system/tool"
+import "lib:system/utility"
 
 /*
 One run: it finds out what has changed since the last one, and only then changes the backup. What leaves now/ goes to
@@ -30,27 +30,27 @@ g_counts: struct {
 	is_whole: bool, // all of the source could be looked at
 }
 
-save :: proc "contextless" (from, to: tool.Word) {
-	_, full := tool.option("full")
-	_, from_other := tool.option("from-other")
+save :: proc "contextless" (from, to: utility.Word) {
+	_, full := utility.option("full")
+	_, from_other := utility.option("from-other")
 	root: [ipc.PATH_BYTES_MOST + 16]u8
 	place := root_text(root[:], to.text)
 	if is_within(place, from.text) {
-		tool.fail("that would put the backup into what it is made of. Give it another disk, or another folder")
+		utility.fail("that would put the backup into what it is made of. Give it another disk, or another folder")
 	}
 	if is_within(from.text, place) {
-		tool.fail("that is in the backup itself")
+		utility.fail("that is in the backup itself")
 	}
 	g_source, g_begun = from.files, ipc.now_unix()
 	if error := ipc.fs_call(g_source, .Open); error != .None || !g_source.channel.is_directory {
-		tool.fail(from.text, ": ", ipc.fs_error_text(error if error != .None else .Not_Found))
+		utility.fail(from.text, ": ", ipc.fs_error_text(error if error != .None else .Not_Found))
 	}
 	if error := ipc.fs_call(to.files, .Open); error != .None || !to.files.channel.is_directory {
-		tool.fail(to.text, ": ", ipc.fs_error_text(error if error != .None else .Not_Found))
+		utility.fail(to.text, ": ", ipc.fs_error_text(error if error != .None else .Not_Found))
 	}
 	if to.files.writable {
 		if error := folders_make(to.files, ROOT); error != .None {
-			tool.fail(place, ": ", ipc.fs_error_text(error))
+			utility.fail(place, ": ", ipc.fs_error_text(error))
 		}
 	}
 	change_begin(to)
@@ -59,11 +59,11 @@ save :: proc "contextless" (from, to: tool.Word) {
 	}
 	if from.files.volume == to.files.volume {
 		note_begin()
-		tool.put("Both are on one volume: that helps if a file is deleted or changed, but not if the disk fails\n")
+		utility.put("Both are on one volume: that helps if a file is deleted or changed, but not if the disk fails\n")
 	}
 	if len(g_runs) == 0 {
 		note_begin()
-		tool.put("What is saved is not encrypted, and keys and passwords can be among it: whoever has the disk can read all of it\n")
+		utility.put("What is saved is not encrypted, and keys and passwords can be among it: whoever has the disk can read all of it\n")
 	}
 
 	last := now_read(from.text, from_other)
@@ -73,7 +73,7 @@ save :: proc "contextless" (from, to: tool.Word) {
 	if work == 0 && last != nil && last == &g_runs[len(g_runs) - 1] && list_is_same(last.number) {
 		text: [96]u8
 		note_begin()
-		tool.put(fmt.bprintf(text[:], "Nothing has changed since run %i\n", last.number))
+		utility.put(fmt.bprintf(text[:], "Nothing has changed since run %i\n", last.number))
 		return
 	}
 	room_check(bytes)
@@ -103,8 +103,8 @@ run_report :: proc "contextless" (files, all: u64) {
 	c := &g_counts
 	text, copied, size: [128]u8
 	note_begin()
-	tool.put(fmt.bprintf(text[:], "Run %i: %i new, %i changed, %i deleted, %i as before. ", g_run, c.new, c.changed, c.deleted, max(int(files) - c.new - c.changed, 0)))
-	tool.put(fmt.bprintf(text[:], "Copied %s. The backup has %i file%s, %s\n", size_text(copied[:], c.bytes), files, "" if files == 1 else "s", size_text(size[:], all)))
+	utility.put(fmt.bprintf(text[:], "Run %i: %i new, %i changed, %i deleted, %i as before. ", g_run, c.new, c.changed, c.deleted, max(int(files) - c.new - c.changed, 0)))
+	utility.put(fmt.bprintf(text[:], "Copied %s. The backup has %i file%s, %s\n", size_text(copied[:], c.bytes), files, "" if files == 1 else "s", size_text(size[:], all)))
 }
 
 // -- What there is --
@@ -122,7 +122,7 @@ now_read :: proc "contextless" (folder: string, from_other: bool) -> (last: ^Run
 		e.has_copy, e.is_folder, e.size, e.modified = true, entry.is_folder, entry.size, entry.modified
 	}
 	if g_walk.failed > 0 || g_walk.is_cut {
-		tool.fail("what is in the backup cannot be read as a whole, so nothing was changed. `check` tells if its disk is damaged")
+		utility.fail("what is in the backup cannot be read as a whole, so nothing was changed. `check` tells if its disk is damaged")
 	}
 	last = run_last()
 	after := last.number if last != nil else 0
@@ -130,7 +130,7 @@ now_read :: proc "contextless" (folder: string, from_other: bool) -> (last: ^Run
 		if run.number > after {
 			text: [96]u8
 			note_begin()
-			tool.put(fmt.bprintf(text[:], "Run %i was cut off. This one goes on with what it has\n", run.number))
+			utility.put(fmt.bprintf(text[:], "Run %i was cut off. This one goes on with what it has\n", run.number))
 		}
 		if run.number > after && run.has_older {
 			aside_read(run.number)
@@ -143,12 +143,12 @@ now_read :: proc "contextless" (folder: string, from_other: bool) -> (last: ^Run
 	if !ok {
 		path := list_path(last.number)
 		note_begin()
-		tool.put(path)
-		tool.put(" is damaged, so all copies are read again\n")
+		utility.put(path)
+		utility.put(" is damaged, so all copies are read again\n")
 		return
 	}
 	if l.folder != folder && !from_other {
-		tool.fail("that backup was made of ", l.folder, " and not of ", folder, ". Take another place for this one, or say --from-other if it is the same folder and only its number has changed")
+		utility.fail("that backup was made of ", l.folder, " and not of ", folder, ". Take another place for this one, or say --from-other if it is the same folder and only its number has changed")
 	}
 	for line in line_next(&l.entries) {
 		e := find(&g_table, line.path)
@@ -290,7 +290,7 @@ contents_compare :: proc "contextless" (e: ^Entry, reads_copy: bool) {
 				e.is_bad = true
 				note_begin()
 				path_put(e.path)
-				tool.put(": the copy was damaged, and is made again\n")
+				utility.put(": the copy was damaged, and is made again\n")
 			}
 			return
 		}
@@ -331,7 +331,7 @@ room_check :: proc "contextless" (bytes: u64) {
 		return
 	}
 	free, needed: [64]u8
-	tool.fail("there is no room: it needs ", size_text(needed[:], bytes), ", and ", size_text(free[:], room.free), " are free. Nothing was changed. `backup forget` deletes what only old runs need")
+	utility.fail("there is no room: it needs ", size_text(needed[:], bytes), ", and ", size_text(free[:], room.free), " are free. Nothing was changed. `backup forget` deletes what only old runs need")
 }
 
 // Whether the last list has just what is there. If not, there is something to write down even if no file has changed.
@@ -423,7 +423,7 @@ file_copy :: proc "contextless" (e: ^Entry) {
 		target_check(copy_error, staged)
 		if found != digest {
 			ipc.fs_call(g_files, .Remove, staged)
-			tool.fail("the disk with the backup does not keep what is written to it: ", e.path, " came back different. Do not trust that disk")
+			utility.fail("the disk with the backup does not keep what is written to it: ", e.path, " came back different. Do not trust that disk")
 		}
 		had := e.has_copy
 		if had {
@@ -461,7 +461,7 @@ file_stage :: proc "contextless" (path, staged: string) -> (digest: [32]u8, size
 	}
 	all := g_source.channel.size
 	modified = g_source.channel.modified
-	target_check(ipc.save_begin(&tool.g_save, g_files, staged), staged)
+	target_check(ipc.save_begin(&utility.g_save, g_files, staged), staged)
 	sum: hash.Sha256
 	hash.sha256_begin(&sum)
 	for {
@@ -470,9 +470,9 @@ file_stage :: proc "contextless" (path, staged: string) -> (digest: [32]u8, size
 			break
 		}
 		hash.sha256_add(&sum, data)
-		if !ipc.save_put(&tool.g_save, data) {
-			ipc.save_forget(&tool.g_save)
-			target_check(tool.g_save.error, path)
+		if !ipc.save_put(&utility.g_save, data) {
+			ipc.save_forget(&utility.g_save)
+			target_check(utility.g_save.error, path)
 		}
 		size += u64(len(data))
 		read_note(len(data))
@@ -484,10 +484,10 @@ file_stage :: proc "contextless" (path, staged: string) -> (digest: [32]u8, size
 		error = .Not_Open
 	}
 	if error != .None {
-		ipc.save_forget(&tool.g_save)
+		ipc.save_forget(&utility.g_save)
 		return
 	}
-	target_check(ipc.save_keep(&tool.g_save, modified), path)
+	target_check(ipc.save_keep(&utility.g_save, modified), path)
 	return hash.sha256_end(&sum), size, modified, .None
 }
 
@@ -505,7 +505,7 @@ source_problem :: proc "contextless" (e: ^Entry, error: ipc.Fs_Error) {
 	}
 	miss(.Unread, e.path, ipc.fs_error_text(error), older)
 	if again := ipc.fs_call(g_source, .Open); again != .None {
-		tool.fail("it stopped, as what it saves cannot be read any more: ", ipc.fs_error_text(again), ". What was saved before is still there, and the next run goes on")
+		utility.fail("it stopped, as what it saves cannot be read any more: ", ipc.fs_error_text(again), ". What was saved before is still there, and the next run goes on")
 	}
 }
 
@@ -520,9 +520,9 @@ g_list_bytes: u64
 list_put :: proc "contextless" (text: string) {
 	hash.sha256_add(&g_sum, transmute([]u8)text)
 	g_list_bytes += u64(len(text))
-	if !ipc.save_put(&tool.g_save, transmute([]u8)text) {
-		ipc.save_forget(&tool.g_save)
-		target_check(tool.g_save.error, "its list")
+	if !ipc.save_put(&utility.g_save, transmute([]u8)text) {
+		ipc.save_forget(&utility.g_save)
+		target_check(utility.g_save.error, "its list")
 	}
 }
 
@@ -548,7 +548,7 @@ list_write :: proc "contextless" (folder: string) -> (files, bytes: u64) {
 	}
 	text: [LINE_BYTES]u8
 	path := list_path(g_run)
-	target_check(ipc.save_begin(&tool.g_save, g_files, path), path)
+	target_check(ipc.save_begin(&utility.g_save, g_files, path), path)
 	hash.sha256_begin(&g_sum)
 	list_put(HEADER)
 	list_put(fmt.bprintf(text[:], "run %i\ndate %i\nfiles %i\nbytes %i\nmissed %i%s\nfolder ", g_run, max(g_begun, 0), files, bytes, g_missed_count, AND_MORE if g_is_cut else ""))
@@ -564,11 +564,11 @@ list_write :: proc "contextless" (folder: string) -> (files, bytes: u64) {
 	}
 	digits: [64]u8
 	list_put(fmt.bprintf(text[:], "end %s\n", digest_text(&digits, hash.sha256_end(&g_sum))))
-	target_check(ipc.save_keep(&tool.g_save), path)
+	target_check(ipc.save_keep(&utility.g_save), path)
 	if _, written, ok := list_load(g_run); ok {
 		list_free(written)
 	} else {
-		tool.fail("the disk with the backup does not keep what is written to it: the list of this run came back different. Do not trust that disk")
+		utility.fail("the disk with the backup does not keep what is written to it: the list of this run came back different. Do not trust that disk")
 	}
 	return
 }

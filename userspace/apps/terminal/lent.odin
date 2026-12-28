@@ -4,7 +4,7 @@ import "base:intrinsics"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
-import "lib:system/tool"
+import "lib:system/registry"
 import "lib:terminal/vt"
 import "lib:ui/keys"
 import "lib:ui/theme"
@@ -33,8 +33,8 @@ g_lent: struct {
 }
 
 // Whether it can ask for it, or put out colors: it stands alone at a prompt in a window.
-lent_allowed :: proc "contextless" (id: tool.Id, known: bool) -> bool {
-	return known && (tool.tools[id].talks || tool.tools[id].colors) && ipc.g_window != nil && g_result_put == nil
+lent_allowed :: proc "contextless" (id: registry.Id, known: bool) -> bool {
+	return known && (registry.utilities[id].talks || registry.utilities[id].colors) && ipc.g_window != nil && g_result_put == nil
 }
 
 // Instead of files, the program gets the keys as its one file.

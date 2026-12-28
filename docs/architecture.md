@@ -34,7 +34,7 @@ Three working rules guide the kernel right now:
 | Screen | Ring 3 tiling window manager over `virtio_gpu` (with live resize, on up to two monitors) or direct UEFI framebuffer fallback |
 | Sound | Single 48 kHz 16-bit stereo HD Audio output on the best analog pin; Ring 3 mixer combines streams from programs |
 | Network | Frames of `virtio_net`, an Intel gigabit card, or an Intel wireless card (`iwm`, with WPA2 in Ring 3) handed to a Ring 3 stack (ARP through HTTPS over IPv4/IPv6 with TLS 1.3) that serves up to 16 requests at once; outbound connections only, unless the machine is set up to be driven from another one (Services 24.12) |
-| Host bridge | Optional virtio-console channel speaking line-delimited JSON so host scripts/tests can inspect windows, capture screenshots, and run tools |
+| Host bridge | Optional virtio-console channel speaking line-delimited JSON so host scripts/tests can inspect windows, capture screenshots, and run utilities |
 | Power | Power-off and reset through ACPI, with NVMe disks shut down first; no sleep. Temperature and the state of batteries where the hardware tells (Drivers 18) |
 | Programs | 58 programs, each run as isolated Ring 3 tasks, loaded from `/PROGRAMS/` on the signed boot volume by `init` (`init` and `fat` are embedded in the kernel image). Crashed services restart automatically and keep existing client connections |
 
@@ -222,7 +222,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:ui/game` | Fixed-timestep loop, scaled canvas, input snapshots, and audio mixing | Fix Your Timestep |
 | `lib:ui/theme` | Shared UI palettes and spacing constants | |
 | `lib:system/settings` | User preferences, from `1:/settings.ini` | |
-| `lib:system/tool` | Static registry of all tools and apps | |
+| `lib:system/registry` | Static registry of all utilities and apps | |
 | `lib:terminal/shell` | Shell language, for the prompt and scripts | |
 | `lib:terminal/line` | Line editor and command history | |
 | `lib:ui/keys` | HID usage codes to characters/modifiers | HID Usage Tables |
@@ -233,14 +233,14 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:math` | Transcendentals, vectors, matrices, quaternions, shapes, PRNG, noise | NIST DLMF, 3D Math Primer |
 | `lib:dsa` | Shared userspace heapsort, insertion sort, `Arena`, and generational `Pool` | NIST DADS |
 
-### Tools vs. Apps
+### Utilities vs. Apps
 
-Every user-facing program is either a tool or an app, never a hybrid:
+Every user-facing program is either a utility or an app, never a hybrid:
 
-- **Tools** (`ls`, `grep`, `wget`, `mem`, etc.) take arguments or byte streams, emit plain text with no escape sequences, and exit. Because output has no terminal formatting mixed into it, the same command works for a human, a pipe stage, or an external host script over the bridge.
+- **Utilities** (`ls`, `grep`, `wget`, `mem`, etc.) take arguments or byte streams, emit plain text with no escape sequences, and exit. Because output has no terminal formatting mixed into it, the same command works for a human, a pipe stage, or an external host script over the bridge.
 - **Apps** (`terminal`, `edit`, `files`, `launcher`, `monitor`, `settings`, `view`, `play`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `guide`, `compare`, `inspect`, `maps`, `storage`, `read`, `browse`, `paint`, `sheet`, `record`, `scene`, `gift`, `synth`, `tracker`) own a window and interact with a person. They never participate in shell pipelines.
 
-Both are registered in `lib:system/tool` with their name, description, options, arguments, and required capabilities. Help text, tab completion, argument validation, and the launcher all read that single table so documentation and dispatch cannot drift apart (Services 22).
+Both are registered in `lib:system/registry` with their name, description, options, arguments, and required capabilities. Help text, tab completion, argument validation, and the launcher all read that single table so documentation and dispatch cannot drift apart (Services 22).
 
 ### Boundaries Between Packages
 
@@ -259,7 +259,7 @@ Both are registered in `lib:system/tool` with their name, description, options, 
 - **Worktrees share** (`meta/shared.odin`): What one has built, another with the same sources, commands and tools takes. So after a rebase only what is new to all is built. It lies in `ragnarok-built` in the folder of git, up to 512 MiB, those unused for longest go first, and it can be deleted at any time. `--rebuild` takes nothing from it, and the kernel and `init` are built everywhere, as each worktree has its own key. *(Trade-off: whoever can write to that folder could put a program into the system of another worktree, but they could change its sources as well.)*
 - **A few at a time:** at most 8 compilers run at once (`-j<n>`), those that took longest the last time first.
 - **Three profiles:** `--release` (`-o:speed`) is the default and what `usb` and `deploy` make. `--fast` (`-o:minimal`) takes a few seconds for everything, but its programs are slower and their stack frames somewhat larger. `--debug` is for a debugger. The release kernel has no DWARF line numbers, as the compiler makes other code with `-debug`; on `--fast` or `--debug` builds, `llvm-symbolizer --obj=build/cache/BOOTX64.EFI <0x140000000 + OFF>` resolves kernel panic offsets.
-- **Programs that are put away:** A program in `AWAY` instead of `PROGRAMS` (`meta/build.odin`) stays in the repository and is still checked, but no system has it. Moving its name from one list to the other is all there is to do: `meta` tells `lib:system/tool`, whose `app_next` and `app_find` leave it out, so the launcher, the terminal and the bridge do not know it either. `build --all` builds a system with those as well. *(This works for apps that the launcher starts by itself (Services 5.10). One that the window manager opens has a line there too, which nothing asks for then. `browse`, `edit`, `files`, `play` and `view` cannot be put away, as other programs open them by name.)*
+- **Programs that are put away:** A program in `AWAY` instead of `PROGRAMS` (`meta/build.odin`) stays in the repository and is still checked, but no system has it. Moving its name from one list to the other is all there is to do: `meta` tells `lib:system/registry`, whose `app_next` and `app_find` leave it out, so the launcher, the terminal and the bridge do not know it either. `build --all` builds a system with those as well. *(This works for apps that the launcher starts by itself (Services 5.10). One that the window manager opens has a line there too, which nothing asks for then. `browse`, `edit`, `files`, `play` and `view` cannot be put away, as other programs open them by name.)*
 - **Checks:** `odin run meta -- check` type-checks every package with all vet flags, cross-checks `meta` for Windows and Linux, and verifies all document citations ([Contributing](../CONTRIBUTING.md#before-each-commit)).
 
 Host-specific code is isolated to `meta/host_windows.odin` and `meta/host_linux.odin`. The Linux file type-checks, though it has not yet been run on a real Linux host.

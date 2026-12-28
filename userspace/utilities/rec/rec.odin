@@ -6,16 +6,16 @@ package rec
 import "base:intrinsics"
 import "lib:ipc"
 import "lib:sys"
-import "lib:system/tool"
+import "lib:system/utility"
 
 WAIT_US :: u64(120_000_000) // our choice: a file may have to be written
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	_, verb, words := tool.open(start)
-	r := tool.g_recorder
+	_, verb, words := utility.open(start)
+	r := utility.g_recorder
 	if r == nil {
-		tool.fail("the right to record was not given")
+		utility.fail("the right to record was not given")
 	}
 	switch verb {
 	case "status": r.op = .Status
@@ -26,26 +26,26 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		switch words[0].text {
 		case "on":  r.op = .Replay_On
 		case "off": r.op = .Replay_Off
-		case:       tool.fail("replay on, or replay off")
+		case:       utility.fail("replay on, or replay off")
 		}
 	}
 	if verb == "save" && len(words) > 0 {
 		name := words[0].text
 		if len(name) > len(r.name.bytes) || ipc.has(name, '/') || ipc.has(name, ':') {
-			tool.fail("that is not a name: it goes to the folder videos")
+			utility.fail("that is not a name: it goes to the folder videos")
 		}
 		r.name.count = u32(copy(r.name.bytes[:], name))
 	}
 	intrinsics.atomic_store(&r.turn, .Requested)
-	sys.event_raise(tool.g_recorder_peer)
+	sys.event_raise(utility.g_recorder_peer)
 	for end := ipc.now_us() + WAIT_US; intrinsics.atomic_load(&r.turn) != .Responded; {
 		if ipc.now_us() > end {
-			tool.fail("record does not respond")
+			utility.fail("record does not respond")
 		}
 		ipc.wake_wait(end)
 	}
 	if r.answer_count > 0 {
-		tool.fail(string(r.answer[:min(r.answer_count, len(r.answer))]))
+		utility.fail(string(r.answer[:min(r.answer_count, len(r.answer))]))
 	}
 	s := &r.status
 	switch verb {
@@ -60,7 +60,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		text_line("last        ", last(s) if s.last.count > 0 else "-")
 	case "stop", "save": text_line("", last(s))
 	}
-	tool.finish()
+	utility.finish()
 }
 
 last :: proc "contextless" (s: ^ipc.Record_Status) -> string {
@@ -68,13 +68,13 @@ last :: proc "contextless" (s: ^ipc.Record_Status) -> string {
 }
 
 text_line :: proc "contextless" (name, text: string) {
-	tool.put(name)
-	tool.put(text)
-	tool.put("\n")
+	utility.put(name)
+	utility.put(text)
+	utility.put("\n")
 }
 
 number_line :: proc "contextless" (name: string, value: u64) {
-	tool.put(name)
-	tool.put_number(value)
-	tool.put("\n")
+	utility.put(name)
+	utility.put_number(value)
+	utility.put("\n")
 }

@@ -3,48 +3,48 @@ package backup
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/utility"
 
 // What a backup has: which runs there are, whether all copies are what the lists say, and an end to old runs.
 // Services 86.6, 86.7
 
-list :: proc "contextless" (from: tool.Word) {
+list :: proc "contextless" (from: utility.Word) {
 	runs_read(from.files, from.text)
-	inside, _ := tool.option("in")
-	_, only_missed := tool.option("missed")
-	if at, chosen := tool.option("at"); chosen || only_missed || inside.text != "" {
+	inside, _ := utility.option("in")
+	_, only_missed := utility.option("missed")
+	if at, chosen := utility.option("at"); chosen || only_missed || inside.text != "" {
 		contents_list(run_choose(at.text, chosen), inside.text, only_missed)
 		return
 	}
 	if len(g_runs) == 0 && !g_tabs {
-		tool.put("No run yet\n")
+		utility.put("No run yet\n")
 	}
 	for run in g_runs {
 		if g_tabs {
 			run_put(run)
 			continue
 		}
-		tool.put_number(run.number, 5)
-		tool.put("  ")
+		utility.put_number(run.number, 5)
+		utility.put("  ")
 		if !run.has_list {
-			tool.put("cut off\n")
+			utility.put("cut off\n")
 			continue
 		}
 		l, text, ok := list_load(run.number)
 		if !ok {
-			tool.put("its list is damaged\n")
+			utility.put("its list is damaged\n")
 			problem(list_path(run.number), "damaged")
 			continue
 		}
 		line, date, size: [96]u8
-		tool.put(fmt.bprintf(line[:], "%s  %i file%s, %s, of ", date_text(date[:], l.date), l.files, "" if l.files == 1 else "s", size_text(size[:], l.bytes)))
+		utility.put(fmt.bprintf(line[:], "%s  %i file%s, %s, of ", date_text(date[:], l.date), l.files, "" if l.files == 1 else "s", size_text(size[:], l.bytes)))
 		path_put(l.folder)
 		lack: [128]u8
 		if lacks := lack_text(lack[:], l); lacks != "" {
-			tool.put(", ")
-			tool.put(lacks)
+			utility.put(", ")
+			utility.put(lacks)
 		}
-		tool.put("\n")
+		utility.put("\n")
 		list_free(text)
 	}
 }
@@ -53,18 +53,18 @@ list :: proc "contextless" (from: tool.Word) {
 run_put :: proc "contextless" (run: Run) {
 	line: [128]u8
 	if !run.has_list {
-		tool.put(fmt.bprintf(line[:], "cut\t%i\n", run.number))
+		utility.put(fmt.bprintf(line[:], "cut\t%i\n", run.number))
 		return
 	}
 	l, text, ok := list_load(run.number)
 	if !ok {
-		tool.put(fmt.bprintf(line[:], "damaged\t%i\n", run.number))
+		utility.put(fmt.bprintf(line[:], "damaged\t%i\n", run.number))
 		return
 	}
-	tool.put(fmt.bprintf(line[:], "run\t%i\t%i\t%i\t%i\t", l.run, l.date, l.files, l.bytes))
-	tool.put("?\t" if l.is_old else fmt.bprintf(line[:], "%i%s\t", l.missed, "+" if l.is_cut else ""))
+	utility.put(fmt.bprintf(line[:], "run\t%i\t%i\t%i\t%i\t", l.run, l.date, l.files, l.bytes))
+	utility.put("?\t" if l.is_old else fmt.bprintf(line[:], "%i%s\t", l.missed, "+" if l.is_cut else ""))
 	path_put(l.folder)
-	tool.put("\n")
+	utility.put("\n")
 	list_free(text)
 }
 
@@ -100,43 +100,43 @@ contents_list :: proc "contextless" (l: List, folder: string, only_missed: bool)
 		case line.missed != .No && g_tabs: fields_put("missing", missed_words[line.missed], name)
 		case line.missed != .No:
 			path_put(name)
-			tool.put(": could not be saved, as ")
-			tool.put(missed_text(line.missed))
-			tool.put("\n")
+			utility.put(": could not be saved, as ")
+			utility.put(missed_text(line.missed))
+			utility.put("\n")
 		case line.is_folder && g_tabs: fields_put("folder", name)
 		case line.is_folder:
-			tool.put(name)
-			tool.put("/\n")
+			utility.put(name)
+			utility.put("/\n")
 		case g_tabs:
-			tool.put(fmt.bprintf(text[:], "file\t%i\t%i\t", line.size, line.modified))
-			tool.put(name)
-			tool.put("\n")
+			utility.put(fmt.bprintf(text[:], "file\t%i\t%i\t", line.size, line.modified))
+			utility.put(name)
+			utility.put("\n")
 		case:
-			tool.put(name)
-			tool.put(fmt.bprintf(text[:], "  %s", size_text(date[:], line.size)))
+			utility.put(name)
+			utility.put(fmt.bprintf(text[:], "  %s", size_text(date[:], line.size)))
 			if line.modified != 0 {
-				tool.put("  ")
-				tool.put(date_text(date[:], line.modified))
+				utility.put("  ")
+				utility.put(date_text(date[:], line.modified))
 			}
-			tool.put("\n")
+			utility.put("\n")
 		}
 	}
 	if !there {
-		tool.fail("that run has no folder ", folder)
+		utility.fail("that run has no folder ", folder)
 	}
 	if only_missed {
 		text: [128]u8
 		if folder == "" && l.missed > named {
 			note_begin()
-			tool.put(fmt.bprintf(text[:], "%i more, which were folders that could not be read, or have names that do not fit in a list\n", l.missed - named))
+			utility.put(fmt.bprintf(text[:], "%i more, which were folders that could not be read, or have names that do not fit in a list\n", l.missed - named))
 		}
 		if l.is_cut {
 			note_begin()
-			tool.put("Too many files to check: some were skipped\n")
+			utility.put("Too many files to check: some were skipped\n")
 		}
 		if l.is_old {
 			note_begin()
-			tool.put("That run was made before it was noted what could not be saved\n")
+			utility.put("That run was made before it was noted what could not be saved\n")
 		}
 	}
 }
@@ -145,7 +145,7 @@ contents_list :: proc "contextless" (l: List, folder: string, only_missed: bool)
 Reads every copy once, and compares it with each list that needs it. After a restart of the machine this is also the
 proof that a disk has kept what it said it had: until then it may answer from its own memory.
 */
-check :: proc "contextless" (from: tool.Word) {
+check :: proc "contextless" (from: utility.Word) {
 	runs_read(from.files, from.text)
 	versions_read(0)
 	for e := g_versions.first; e != nil; e = e.next {
@@ -176,7 +176,7 @@ check :: proc "contextless" (from: tool.Word) {
 		list_free(text)
 	}
 	text, size: [96]u8
-	tool.put(fmt.bprintf(text[:], "%i of %i run%s can be restored as a whole. Read %s\n", good, all, "" if all == 1 else "s", size_text(size[:], g_read)))
+	utility.put(fmt.bprintf(text[:], "%i of %i run%s can be restored as a whole. Read %s\n", good, all, "" if all == 1 else "s", size_text(size[:], g_read)))
 }
 
 @(private="file")
@@ -209,12 +209,12 @@ version_check :: proc "contextless" (line: Line, run: u64) {
 }
 
 // Deletes what only the runs before `text` need. Lists go first, so that none ever promises what is gone.
-forget :: proc "contextless" (from: tool.Word, text: string) {
+forget :: proc "contextless" (from: utility.Word, text: string) {
 	runs_read(from.files, from.text)
 	change_begin(from)
 	number, _ := fmt.parse_u64(text)
 	if run := run_find(number); run == nil || !run.has_list {
-		tool.fail("no completed backup ", text, ". `backup list` shows them")
+		utility.fail("no completed backup ", text, ". `backup list` shows them")
 	}
 	lists := 0
 	for run in g_runs {
@@ -230,7 +230,7 @@ forget :: proc "contextless" (from: tool.Word, text: string) {
 		}
 	}
 	line, size: [96]u8
-	tool.put(fmt.bprintf(line[:], "Forgot %i run%s before run %i, which had %s for themselves\n", lists, "" if lists == 1 else "s", number, size_text(size[:], freed)))
+	utility.put(fmt.bprintf(line[:], "Forgot %i run%s before run %i, which had %s for themselves\n", lists, "" if lists == 1 else "s", number, size_text(size[:], freed)))
 }
 
 @(private="file")

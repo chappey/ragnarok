@@ -18,7 +18,7 @@ Everything needed to write, build, and run a userspace program on Ragnarök. Tog
 | `--clipboard` | Reading/writing the clipboard while focused | `ipc/window.odin` |
 | `--record` | Giving orders to `record`, as `rec` does (Services 54.8) | `ipc/record.odin` |
 
-- **1.4 Pipe tools:** Programs without a window can run inside shell pipelines (`cat a.txt | /programs/upper.exe`) using the byte-stream helpers in `ipc/stream.odin`.
+- **1.4 Pipe utilities:** Programs without a window can run inside shell pipelines (`cat a.txt | /programs/upper.exe`) using the byte-stream helpers in `ipc/stream.odin`.
 
 ## 2 Runtime Rules and Current Limitations
 

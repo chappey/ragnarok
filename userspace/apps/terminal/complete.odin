@@ -2,12 +2,12 @@ package terminal
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/registry"
 import "lib:terminal/line"
 
 /*
 Tab: finishes the word before the cursor as far as there is only one way to go on, and otherwise lists the
-ways. The registry says what can stand there: a tool, an option, a file or a folder. Behind a $ it is a variable of
+ways. The registry says what can stand there: a utility, an option, a file or a folder. Behind a $ it is a variable of
 lib:terminal/shell. If nothing begins like the word, what has it somewhere will do. Services 9.9
 */
 
@@ -169,17 +169,17 @@ ways_find :: proc "contextless" (t: ^Typed) -> (split: int) {
 		names_find(t.word, only_streams = t.behind)
 		return
 	}
-	entry: ^tool.Entry
-	if id, ok := tool.tool_find(t.words[0]); ok {
-		entry = &tool.tools[id]
-	} else if app := tool.app_find(t.words[0]); app != nil {
+	entry: ^registry.Entry
+	if id, ok := registry.utility_find(t.words[0]); ok {
+		entry = &registry.utilities[id]
+	} else if app := registry.app_find(t.words[0]); app != nil {
 		entry = app
 	} else { // a program, a script, a procedure, or a value
 		return files_find(t.word, .Path)
 	}
-	reader := tool.Reader{entry = entry}
+	reader := registry.Reader{entry = entry}
 	for word in t.words[1:] {
-		tool.word_read(&reader, word)
+		registry.word_read(&reader, word)
 	}
 	entry = reader.entry
 	takes_options := reader.pending == nil && !reader.plain
@@ -193,7 +193,7 @@ ways_find :: proc "contextless" (t: ^Typed) -> (split: int) {
 		}
 		return
 	}
-	arg := tool.arg_at(entry, reader.operands)
+	arg := registry.arg_at(entry, reader.operands)
 	if reader.pending == nil && arg == nil {
 		if takes_options && t.word == "" {
 			options_find(entry, t)
@@ -208,14 +208,14 @@ ways_find :: proc "contextless" (t: ^Typed) -> (split: int) {
 	case .Text, .Number, .Host, .Url, .Page, .Far_Path, .Far_Output: // only the user knows, but there may be options
 		if takes_options && t.word == "" {
 			options_find(entry, t)
-		} else if id, ok := tool.tool_find(t.words[0]); ok && tool.tools[id].near != "" && type == .Text {
+		} else if id, ok := registry.utility_find(t.words[0]); ok && registry.utilities[id].near != "" && type == .Text {
 			return files_find(t.word, .Path) // which it can be as well
 		}
 	case .Literal: way_add(t.word, ' ', "", arg.name)
-	case .Tool:    names_find(t.word, only_streams = false)
+	case .Utility: names_find(t.word, only_streams = false)
 	case .Path, .Folder, .Either, .Either_New, .Output, .Output_Folder, .Output_Twice:
 		// Only the first part of a line is fed files.
-		if !t.behind || reader.pending != nil || tool.is_given(arg^) {
+		if !t.behind || reader.pending != nil || registry.is_given(arg^) {
 			return files_find(t.word, type)
 		}
 	case .Program: return files_find(t.word, type)
@@ -226,7 +226,7 @@ ways_find :: proc "contextless" (t: ^Typed) -> (split: int) {
 
 // The options that were not given yet, or can come more than once.
 @(private="file")
-options_find :: proc "contextless" (entry: ^tool.Entry, t: ^Typed) {
+options_find :: proc "contextless" (entry: ^registry.Entry, t: ^Typed) {
 	flags: for flag in entry.flags {
 		dashes := "-" if len(flag.name) == 1 else "--"
 		if !flag.many {
@@ -241,14 +241,14 @@ options_find :: proc "contextless" (entry: ^tool.Entry, t: ^Typed) {
 }
 
 names_find :: proc "contextless" (word: string, only_streams: bool) {
-	for &t in tool.tools {
-		if !only_streams || tool.reads_input(&t) {
+	for &t in registry.utilities {
+		if !only_streams || registry.reads_input(&t) {
 			way_add(word, ' ', t.about, t.name)
 		}
 	}
 	if !only_streams {
 		at := 0
-		for a in tool.app_next(&at) {
+		for a in registry.app_next(&at) {
 			if !a.overlay {
 				way_add(word, ' ', a.about, a.name)
 			}
@@ -259,7 +259,7 @@ names_find :: proc "contextless" (word: string, only_streams: bool) {
 	}
 }
 
-files_find :: proc "contextless" (word: string, type: tool.Type) -> (split: int) {
+files_find :: proc "contextless" (word: string, type: registry.Type) -> (split: int) {
 	@(static) p: Path
 	split = path_last(word)
 	if !path_read(&p, word[:split]) {
@@ -275,7 +275,7 @@ files_find :: proc "contextless" (word: string, type: tool.Type) -> (split: int)
 		}
 		c := f.channel
 		is_folder := bool(c.is_directory)
-		if !tool.is_folder(type) || is_folder {
+		if !registry.is_folder(type) || is_folder {
 			way_add(word[split:], '/' if is_folder else ' ', "", string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)]))
 		}
 	}
@@ -430,19 +430,19 @@ has_passphrase :: proc "contextless" (text: string) -> bool {
 		if len(t.words) == 0 {
 			continue
 		}
-		id, ok := tool.tool_find(t.words[0])
+		id, ok := registry.utility_find(t.words[0])
 		if !ok {
 			continue
 		}
-		reader := tool.Reader{entry = &tool.tools[id]}
+		reader := registry.Reader{entry = &registry.utilities[id]}
 		for i in 1 ..= len(t.words) {
 			word := t.words[i] if i < len(t.words) else t.word
 			if word == "" {
 				continue
 			}
 			place := reader.operands
-			if kind, _ := tool.word_read(&reader, word); kind == .Operand {
-				if arg := tool.arg_at(reader.entry, place); arg != nil && arg.name == "passphrase" {
+			if kind, _ := registry.word_read(&reader, word); kind == .Operand {
+				if arg := registry.arg_at(reader.entry, place); arg != nil && arg.name == "passphrase" {
 					return true
 				}
 			}

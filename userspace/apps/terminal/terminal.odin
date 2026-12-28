@@ -1,5 +1,5 @@
 /*
-The prompt: a line editor, commands for files, the network and the machine, and pipelines of tools.
+The prompt: a line editor, commands for files, the network and the machine, and pipelines of utilities.
 Each window is a program of its own; one without a window talks through COM1, or does a single line for
 whoever started it (headless.odin). Services 9
 */

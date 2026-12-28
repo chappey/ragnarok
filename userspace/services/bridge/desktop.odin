@@ -3,7 +3,7 @@ package bridge
 import "lib:encoding/json"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/registry"
 
 // Windows, and the programs behind them. Services 24.6
 
@@ -72,7 +72,7 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 	}
 	flags := given_flags(given) or_return
 	each := json.each(args)
-	if app := tool.app_find(name); app != nil {
+	if app := registry.app_find(name); app != nil {
 		if app.overlay || flags != {} || given.dir.kind != .None || given.file.kind != .None {
 			return refuse("Only the window manager opens that" if app.overlay else "An app is given its args, and what it needs anyway")
 		}
@@ -97,7 +97,7 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 			if arg.type == .Page { // an address is only a word
 				word: [ipc.PATH_BYTES_MOST]u8
 				text, is_text := json.text_read(path, word[:])
-				if !there || is_text && tool.is_address(text) {
+				if !there || is_text && registry.is_address(text) {
 					if there {
 						word_add("", path) or_return
 					}

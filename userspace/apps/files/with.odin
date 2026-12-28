@@ -2,7 +2,7 @@ package files
 
 import "lib:draw"
 import "lib:system/launch"
-import "lib:system/tool"
+import "lib:system/registry"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -12,7 +12,7 @@ import "lib:ui/theme"
 
 WITH_MOST :: 24 // our choice
 
-g_with: [WITH_MOST]^tool.App
+g_with: [WITH_MOST]^registry.App
 g_with_list: ui.List
 
 // Another window, or `settings`, may have changed what the user has chosen.
@@ -32,7 +32,7 @@ with_ask :: proc "contextless" () {
 	now, usual := launch.app_for(name), launch.usual_for(name)
 	g_with_list = {}
 	at := 0
-	for a in tool.app_next(&at) {
+	for a in registry.app_next(&at) {
 		if g_with_list.count == len(g_with) || (!launch.app_takes_file(a) || a.category == .Games) && a.name != usual {
 			continue
 		}

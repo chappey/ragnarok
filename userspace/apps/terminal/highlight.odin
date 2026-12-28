@@ -2,11 +2,11 @@ package terminal
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/registry"
 import "lib:text/regex"
 
 /*
-Colors for what grep prints into a window. The tool says nothing about them, so that what goes through a
+Colors for what grep prints into a window. The utility says nothing about them, so that what goes through a
 pipe or into a file is always plain text: the terminal looks for the same pattern once more. Services 9.12
 */
 
@@ -26,7 +26,7 @@ Highlight :: struct {
 g_highlight: ^Highlight // nil until the first grep in a window
 
 // Looks at the last program of a line, before it starts.
-highlight_begin :: proc "contextless" (id: tool.Id, words: []string, names: bool) {
+highlight_begin :: proc "contextless" (id: registry.Id, words: []string, names: bool) {
 	h := g_highlight
 	if h != nil {
 		h.on, h.count, h.within = false, 0, false
@@ -43,11 +43,11 @@ highlight_begin :: proc "contextless" (id: tool.Id, words: []string, names: bool
 		g_highlight = h
 	}
 	h.names, h.numbers, h.volumes = names, false, false
-	reader := tool.Reader{entry = &tool.tools[id]}
+	reader := registry.Reader{entry = &registry.utilities[id]}
 	text := ""
 	any_case, plain := false, false
 	for word in words[1:] {
-		kind, type := tool.word_read(&reader, word)
+		kind, type := registry.word_read(&reader, word)
 		if kind == .Operand && type == .Text {
 			text = word
 		} else if kind == .Operand {

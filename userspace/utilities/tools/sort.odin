@@ -2,7 +2,7 @@ package tools
 
 import "lib:dsa"
 
-// Tools that take lines apart: cut and sort.
+// Utilities that take lines apart: cut and sort.
 
 FIELD_RANGES_MOST :: 32 // our choice
 

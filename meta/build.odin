@@ -42,7 +42,7 @@ KERNEL :: "kernel"
 PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "gpu", "wm", "terminal", "edit", "tools", "img", "vid", "rec", "pdf", "find", "backup", "doc", "crash", "git", "http", "ssh", "wasm", "splash", "launcher", "files", "view", "play", "synth", "tracker", "monitor", "settings", "doom", "mines", "tetris", "solitaire", "chess", "calendar", "calc", "clock", "remind", "notes", "glyphs", "guide", "compare", "inspect", "maps", "storage", "read", "browse", "paint", "sheet", "wallpaper", "screenshot", "record", "scene", "gift", "bridge", "update"}
 EMBEDDED :: 2
 // Programs that are put away, each with its name moved here from PROGRAMS: 'check' still looks at them, so that they do
-// not rot, but no system has them, and what is in lib:system/tool about them counts for nothing. --all builds them all the same.
+// not rot, but no system has them, and what is in lib:system/registry about them counts for nothing. --all builds them all the same.
 AWAY :: []string{}
 
 RECIPE :: "2" // our choice: another one when what is done to a target changes in another way than its commands
@@ -180,14 +180,14 @@ programs_of :: proc(o: Build_Options) -> []string {
 	return concat(PROGRAMS, AWAY if o.all else nil)
 }
 
-// Tells lib:system/tool what is put away. Only a program that has that library wants to know, and the compiler takes a name
+// Tells lib:system/registry what is put away. Only a program that has that library wants to know, and the compiler takes a name
 // that nobody asks for as a mistake.
 away_flags :: proc(s: ^Sources, folder: string, o: Build_Options) -> []string {
 	if o.all || len(AWAY) == 0 {
 		return nil
 	}
 	for path in files_behind(s, package_files(s, folder)) {
-		if strings.has_prefix(path, "userspace/lib/system/tool/") {
+		if strings.has_prefix(path, "userspace/lib/system/registry/") {
 			return slice.clone([]string{fmt.tprintf("-define:AWAY=%s", strings.join(AWAY, ","))})
 		}
 	}

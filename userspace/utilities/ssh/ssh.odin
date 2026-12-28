@@ -11,7 +11,7 @@ import "lib:fmt"
 import "lib:ipc"
 import ssh "lib:net/ssh"
 import "lib:sys"
-import "lib:system/tool"
+import "lib:system/utility"
 
 PORT          :: 22 // https://www.rfc-editor.org/rfc/rfc4253.html#section-4.1
 KNOWN         :: "known_hosts" // in the folder 1:/.ssh, as others call them too
@@ -32,7 +32,7 @@ g_error_count: int
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	id, _, words := tool.open(start)
+	id, _, words := utility.open(start)
 	if id == .Ssh_Keygen {
 		key_make()
 	}
@@ -40,15 +40,15 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	if id == .Scp {
 		copy_run(words[0], words[1])
 	}
-	columns, _ := tool.screen_size()
-	_, forced := tool.option("t")
+	columns, _ := utility.screen_size()
+	_, forced := utility.option("t")
 	command := command_join(words[1:])
 	connect(words[0].text)
 	session(command, columns > 0 && (command == "" || forced))
 }
 
 // The words with a space between them, which the shell there takes apart again.
-command_join :: proc "contextless" (words: []tool.Word) -> string {
+command_join :: proc "contextless" (words: []utility.Word) -> string {
 	@(static) bytes: [ipc.ARGS_BYTES_MOST]u8
 	count := 0
 	for word, i in words {
@@ -61,13 +61,13 @@ command_join :: proc "contextless" (words: []tool.Word) -> string {
 // Ends the program, and first gives the screen back.
 stop :: proc "contextless" (parts: ..string) -> ! {
 	screen_set(false)
-	tool.fail(..parts)
+	utility.fail(..parts)
 }
 
 screen_set :: proc "contextless" (raw: bool) {
 	if raw != g_raw {
 		g_raw = raw
-		tool.screen_take(raw)
+		utility.screen_take(raw)
 	}
 }
 
@@ -88,7 +88,7 @@ connect :: proc "contextless" (whom: string) {
 	}
 	alias := alias_take()
 	port := u64(PORT)
-	typed, given := tool.option("p")
+	typed, given := utility.option("p")
 	if text := typed.text if given else alias.port; text != "" || given {
 		ok: bool
 		if port, ok = fmt.parse_u64(text); !ok || port == 0 || port > 0xFFFF {
@@ -97,7 +97,7 @@ connect :: proc "contextless" (whom: string) {
 	}
 	key_open(alias.key)
 
-	n := &tool.g_net
+	n := &utility.g_net
 	if n.channel == nil {
 		stop("there is no network")
 	}
@@ -122,7 +122,7 @@ connect :: proc "contextless" (whom: string) {
 
 	@(static) name_bytes: [512]u8
 	name := ssh.host_name(g_host, u16(port), name_bytes[:])
-	known := file_read(tool.g_made, KNOWN, g_known[:])
+	known := file_read(utility.g_made, KNOWN, g_known[:])
 	_, kinds := ssh.host_known(string(known), name, nil)
 	ssh.begin(g_client, g_user, kinds, random_fill)
 	tried_key, passwords := false, 0
@@ -132,9 +132,9 @@ connect :: proc "contextless" (whom: string) {
 			host_check(name, known)
 			ssh.host_accept(g_client)
 		case .Banner:
-			if columns, _ := tool.screen_size(); columns > 0 && !g_raw {
-				tool.put(e.data)
-				tool.flush()
+			if columns, _ := utility.screen_size(); columns > 0 && !g_raw {
+				utility.put(e.data)
+				utility.flush()
 			}
 		case .Login:
 			if .Key in g_client.ways && g_has_key && !tried_key {
@@ -142,7 +142,7 @@ connect :: proc "contextless" (whom: string) {
 				ssh.login_key(g_client, g_key)
 				continue
 			}
-			columns, _ := tool.screen_size()
+			columns, _ := utility.screen_size()
 			if .Password not_in g_client.ways || columns == 0 || passwords == PASSWORDS {
 				stop(g_host, " does not let ", g_user, " in", " with this key" if tried_key else " without a key (see ssh-keygen)" if passwords == 0 else "")
 			}
@@ -163,7 +163,7 @@ alias_take :: proc "contextless" () -> (alias: Alias) {
 	line: int
 	ok: bool
 	name := g_host
-	alias, line, ok = config_find(string(file_read(tool.g_made, CONFIG, file[:])), name)
+	alias, line, ok = config_find(string(file_read(utility.g_made, CONFIG, file[:])), name)
 	if !ok {
 		number: [20]u8
 		stop("line ", fmt.format_u64(&number, u64(line)), " of 1:/.ssh/config makes no sense")
@@ -201,7 +201,7 @@ event_next :: proc "contextless" (idle := false) -> ssh.Event {
 		case .None:
 		case: return e
 		}
-		g_news = intrinsics.atomic_load(&tool.g_net.channel.news)
+		g_news = intrinsics.atomic_load(&utility.g_net.channel.news)
 		if move() {
 			continue
 		}
@@ -217,8 +217,8 @@ event_next :: proc "contextless" (idle := false) -> ssh.Event {
 
 // Until the network has something new. With `also` it may return earlier, as whatever else happens wakes it.
 sleep :: proc "contextless" (also := false) {
-	tool.flush()
-	for intrinsics.atomic_load(&tool.g_net.channel.news) == g_news {
+	utility.flush()
+	for intrinsics.atomic_load(&utility.g_net.channel.news) == g_news {
 		ipc.wake_wait()
 		if also {
 			return
@@ -228,7 +228,7 @@ sleep :: proc "contextless" (also := false) {
 
 // Passes on what there is, both ways. False if there was nothing.
 move :: proc "contextless" () -> (moved: bool) {
-	n := &tool.g_net
+	n := &utility.g_net
 	c := n.channel
 	if out := ssh.output(g_client); len(out) > 0 {
 		c.data_count = u32(copy(c.data[:], out))
@@ -279,42 +279,42 @@ host_check :: proc "contextless" (name: string, known: []u8) {
 		stop("refused, as it has another key than before: ", finger, ". If that is meant, take its line out of 1:/.ssh/known_hosts")
 	case .New:
 	}
-	if _, accepts := tool.option("accept"); !accepts {
-		columns, _ := tool.screen_size()
+	if _, accepts := utility.option("accept"); !accepts {
+		columns, _ := utility.screen_size()
 		if columns == 0 {
 			stop(name, " is not known, and shows ", kind, " ", finger, ". If that is right, use --accept once")
 		}
 		screen_set(true)
-		tool.put(name)
-		tool.put(" is not known yet. The key that it shows is\r\n\r\n  ")
-		tool.put(kind)
-		tool.put(" ")
-		tool.put(finger)
-		tool.put("\r\n\r\nWhoever looks after it can tell whether that is right.\r\n")
+		utility.put(name)
+		utility.put(" is not known yet. The key that it shows is\r\n\r\n  ")
+		utility.put(kind)
+		utility.put(" ")
+		utility.put(finger)
+		utility.put("\r\n\r\nWhoever looks after it can tell whether that is right.\r\n")
 		answer: [16]u8
 		count := ask("Connect, and remember the key? (yes or no) ", answer[:])
 		if !fmt.equal_fold(string(answer[:count]), "yes") {
 			stop("not connected")
 		}
 	}
-	if tool.g_made == nil {
+	if utility.g_made == nil {
 		return // nowhere to remember it
 	}
 	@(static) line_bytes: [2048]u8
 	line := ssh.host_line(name, g_client.host_kind, key, line_bytes[:])
-	tool.save_begin(tool.g_made, KNOWN, KNOWN)
-	tool.save_put(known)
+	utility.save_begin(utility.g_made, KNOWN, KNOWN)
+	utility.save_put(known)
 	if len(known) > 0 && known[len(known) - 1] != '\n' {
-		tool.save_put({'\n'})
+		utility.save_put({'\n'})
 	}
-	tool.save_put(line)
-	tool.save_keep()
+	utility.save_put(line)
+	utility.save_keep()
 }
 
 // The one of -i, or `told` by the file of other names, or else the usual one if it is there.
 key_open :: proc "contextless" (told: string) {
-	chosen, given := tool.option("i")
-	files, path, name := tool.g_made, KEY, "1:/.ssh/" + KEY
+	chosen, given := utility.option("i")
+	files, path, name := utility.g_made, KEY, "1:/.ssh/" + KEY
 	switch {
 	case given: files, path, name = chosen.files, "", chosen.text
 	case fmt.equal_fold(told, "none"): return
@@ -373,7 +373,7 @@ g_in_file: u32 // the one that is being read, or 0
 // What has come in and is not used yet; ipc.pipe_take on g_in says how much was. `over`: nothing follows.
 input_look :: proc "contextless" () -> (data: []u8, over: bool) {
 	if g_in.pipe == nil {
-		g_in = {pipe = tool.g_pipes.input, peer = tool.g_pipes.before}
+		g_in = {pipe = utility.g_pipes.input, peer = utility.g_pipes.before}
 	}
 	p := g_in.pipe
 	for {
@@ -405,10 +405,10 @@ input_look :: proc "contextless" () -> (data: []u8, over: bool) {
 // One that is too long is asked for again, as only a part of a password would be a wrong one.
 ask :: proc "contextless" (question: string, into: []u8, shown := true) -> (count: int) {
 	screen_set(true)
-	tool.put(question)
+	utility.put(question)
 	is_long := false
 	for {
-		tool.flush()
+		utility.flush()
 		data, over := input_look()
 		if over {
 			stop("nobody answers")
@@ -421,15 +421,15 @@ ask :: proc "contextless" (question: string, into: []u8, shown := true) -> (coun
 		ipc.pipe_take(&g_in, 1)
 		switch c {
 		case '\r':
-			tool.put("\r\n")
+			utility.put("\r\n")
 			if !is_long {
 				return
 			}
 			number: [20]u8
-			tool.put("That is too long. There is room for ")
-			tool.put(fmt.format_u64(&number, u64(len(into))))
-			tool.put(" bytes.\r\n")
-			tool.put(question)
+			utility.put("That is too long. There is room for ")
+			utility.put(fmt.format_u64(&number, u64(len(into))))
+			utility.put(" bytes.\r\n")
+			utility.put(question)
 			count, is_long = 0, false
 		case 0x03, 0x04, 0x1B: stop("not connected") // Ctrl+C, Ctrl+D, Escape
 		case 0x7F:
@@ -437,7 +437,7 @@ ask :: proc "contextless" (question: string, into: []u8, shown := true) -> (coun
 				for count -= 1; count > 0 && into[count] & 0xC0 == 0x80; { // a whole character
 					count -= 1
 				}
-				tool.put("\b \b" if shown else "")
+				utility.put("\b \b" if shown else "")
 			}
 		case ' ' ..= '~', 0x80 ..= 0xFF:
 			is_long ||= count == len(into)
@@ -445,7 +445,7 @@ ask :: proc "contextless" (question: string, into: []u8, shown := true) -> (coun
 				into[count] = c
 				count += 1
 				if shown {
-					tool.put(into[count - 1:count])
+					utility.put(into[count - 1:count])
 				}
 			}
 		}
@@ -455,7 +455,7 @@ ask :: proc "contextless" (question: string, into: []u8, shown := true) -> (coun
 // -- The session --
 
 session :: proc "contextless" (command: string, terminal: bool) -> ! {
-	columns, rows := tool.screen_size()
+	columns, rows := utility.screen_size()
 	at_prompt := columns > 0
 	if !terminal {
 		screen_set(false)
@@ -473,10 +473,10 @@ session :: proc "contextless" (command: string, terminal: bool) -> ! {
 				ended = true // what is typed is for the terminal here
 				ssh.end(g_client)
 			}
-		case .Data: tool.put(e.data)
+		case .Data: utility.put(e.data)
 		case .Error_Data:
 			if at_prompt {
-				tool.put(e.data)
+				utility.put(e.data)
 			} else {
 				errors_keep(e.data)
 			}
@@ -486,7 +486,7 @@ session :: proc "contextless" (command: string, terminal: bool) -> ! {
 			if g_error_count > 0 {
 				ipc.status_set(string(g_errors[:g_error_count]))
 			}
-			tool.finish(code)
+			utility.finish(code)
 		case .End, .Failed, .Host_Key, .Banner, .Login, .Ready:
 		case .None:
 			if !started {
@@ -499,7 +499,7 @@ session :: proc "contextless" (command: string, terminal: bool) -> ! {
 		}
 		// After each piece that comes too, or a server that never stops would keep Ctrl+C from ever getting there.
 		if terminal {
-			if wide, high := tool.screen_size(); wide != columns || high != rows {
+			if wide, high := utility.screen_size(); wide != columns || high != rows {
 				columns, rows = wide, high
 				ssh.resize(g_client, columns, rows)
 				continue

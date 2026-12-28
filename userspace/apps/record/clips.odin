@@ -3,7 +3,7 @@ package record
 import "lib:fmt"
 import "lib:ipc"
 import "lib:system/launch"
-import "lib:system/tool"
+import "lib:system/registry"
 import "lib:ui"
 import "lib:ui/app"
 
@@ -58,7 +58,7 @@ clip_open :: proc "contextless" () {
 	if g_clips.picked >= g_clips.count {
 		return
 	}
-	ipc.run_begin(tool.app_find("play").grants if app.g_sound != nil else {})
+	ipc.run_begin(registry.app_find("play").grants if app.g_sound != nil else {})
 	ipc.run_add("play")
 	fits := ipc.run_give(g_videos[0], name_text(&g_clip[g_clips.picked].name), read_only = true)
 	fits &&= ipc.run_give(g_videos[0], "", folder = true)

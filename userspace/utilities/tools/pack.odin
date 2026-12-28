@@ -5,7 +5,7 @@ import "lib:ipc"
 
 // gzip: one file after another becomes a member of its own. Services 7.9
 
-// Also for zip and unzip, as a task runs one tool
+// Also for zip and unzip, as a task runs one utility
 g_decoder: inflate.Decoder
 g_encoder: inflate.Encoder
 

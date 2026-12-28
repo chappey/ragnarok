@@ -1,7 +1,7 @@
-package tool
+package registry
 
-// The registry itself. A new tool gets a line in Id and one here, and what runs it (`g_runners` in the
-// terminal, `program_main` in tools, or a program of its own) does not compile or run without it.
+// The registry itself. A new utility gets a line in Id and one here, and what runs it (`g_runners` in the
+// terminal, `program_main` in `tools`, or a program of its own) does not compile or run without it.
 
 Id :: enum u8 {
 	// Files
@@ -91,7 +91,7 @@ VID_IN      :: Arg{name = "in", type = .Path, given = true}
 VID_OUT     :: Flag{name = "o", about = "the new video", value = "file", type = .Output, needed = true}
 
 @(rodata)
-tools := [Id]Tool {
+utilities := [Id]Utility {
 	.Ls = {
 		name   = "ls",
 		about  = "list folders",
@@ -808,7 +808,7 @@ tools := [Id]Tool {
 	.Help = {
 		name  = "help",
 		about = "list all of this, or describe one",
-		args  = {{"name", .Tool, .Optional, false}},
+		args  = {{"name", .Utility, .Optional, false}},
 		kind  = .Prompt,
 	},
 	.Cd = {

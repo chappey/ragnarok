@@ -4,7 +4,7 @@ import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
 import "lib:system/settings"
-import "lib:system/tool"
+import "lib:system/utility"
 import "lib:ui/theme"
 
 FACTS_MOST    :: 16
@@ -63,7 +63,7 @@ facts_find :: proc "contextless" () {
 	if s := ipc.g_start.screen; s.width > 0 && s.height > 0 {
 		fact_add("Display", "%ix%i (%s)", s.width, s.height, "UEFI GOP" if s.direct else "VirtIO GPU")
 	}
-	if file := tool.g_looked[1]; file != nil {
+	if file := utility.g_looked[1]; file != nil {
 		if s, error := settings.load(file); error == .None {
 			names := [theme.Name]string{.Dark = "Dark", .Light = "Light", .Contrast = "High contrast"}
 			fact_add("Theme", "%s", names[s.theme])
@@ -78,7 +78,7 @@ facts_find :: proc "contextless" () {
 		text: [2][fmt.SIZE_BYTES]u8
 		fact_add("Memory", "%s / %s (%i%%)", fmt.size_text(text[0][:], used), fmt.size_text(text[1][:], all), percent, kind = .Memory).percent = percent
 	}
-	if count := programs_count(tool.g_looked[0]); count > 0 {
+	if count := programs_count(utility.g_looked[0]); count > 0 {
 		fact_add("Programs", "%i", count)
 	}
 	network_find(t)
@@ -122,7 +122,7 @@ programs_count :: proc "contextless" (folder: ^ipc.Files) -> (count: int) {
 
 // The network service describes itself in lines, and one of them is "ipv4", its address and the router.
 network_find :: proc "contextless" (t: ^ipc.Telemetry) {
-	n := &tool.g_net
+	n := &utility.g_net
 	if n.channel == nil {
 		return // whoever runs us has none to give, which does not mean that there is none
 	}

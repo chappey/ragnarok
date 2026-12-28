@@ -4,7 +4,7 @@ import "lib:encoding/json"
 import "lib:ipc"
 
 /*
-Files of any size, in parts. A request holds 1 MiB and a line of tools puts out as much, so for more than that each part
+Files of any size, in parts. A request holds 1 MiB and a line of utilities puts out as much, so for more than that each part
 says where it belongs. It reaches what `call` with `dir` reaches, and no more. Services 24.14
 */
 

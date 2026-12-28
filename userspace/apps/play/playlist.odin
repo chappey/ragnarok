@@ -3,7 +3,7 @@ package play
 import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
-import "lib:system/tool"
+import "lib:system/registry"
 import "lib:ui/app"
 
 /*
@@ -36,7 +36,7 @@ g_empties: int // how many tracks, one after another, ended without a sound
 playlist_name :: proc "contextless" () -> string {
 	at := 0
 	for word in ipc.arg_next(&at) {
-		if tool.is_playlist(word) && !ipc.has(word, '/') {
+		if registry.is_playlist(word) && !ipc.has(word, '/') {
 			return word
 		}
 	}

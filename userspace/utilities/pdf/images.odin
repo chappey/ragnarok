@@ -4,7 +4,7 @@ import "lib:document/pdf"
 import "lib:draw/image"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/utility"
 
 /*
 The pictures that are in a PDF as they are there, and not as a page shows them: ISO 32000-1, 8.9.5. A JPEG goes into a
@@ -32,7 +32,7 @@ g_picture, g_mask: Picture
 
 images_save :: proc "contextless" () {
 	d := &g_document
-	out, _ := tool.option("o")
+	out, _ := utility.option("o")
 	encoder := (^image.Encoder)(ipc.memory_new(size_of(image.Encoder)))
 	is_seen := ipc.memory_new(len(d.entries))[:len(d.entries)]
 	found := ([^]u32)(ipc.memory_new(FOUND_MOST * size_of(u32)))[:FOUND_MOST]
@@ -64,7 +64,7 @@ images_save :: proc "contextless" () {
 		}
 	}
 	if total == 0 {
-		tool.fail(g_name, ": there are no pictures in it")
+		utility.fail(g_name, ": there are no pictures in it")
 	}
 }
 
@@ -96,18 +96,18 @@ image_save :: proc "contextless" (v: pdf.Value, page, number: int, folder: ^ipc.
 	p := &g_picture
 	if why := picture_open(p, v); why != "" {
 		for text in ([?]string{name(page, number, ""), " is left out: ", why, "\n"}) {
-			tool.put(text)
+			utility.put(text)
 		}
 		return
 	}
 	if p.stream.codec == .Dct {
 		file := name(page, number, ".jpg")
-		tool.save_begin(folder, file, file)
+		utility.save_begin(folder, file, file)
 		for len(p.piece) > 0 {
-			tool.save_put(p.piece)
+			utility.save_put(p.piece)
 			p.piece = pdf.stream_next(d, &p.stream)
 		}
-		tool.save_keep()
+		utility.save_keep()
 		saved_put(file, p)
 		return
 	}
@@ -128,9 +128,9 @@ image_save :: proc "contextless" (v: pdf.Value, page, number: int, folder: ^ipc.
 	has_mask &&= mask.stream.codec == .None && mask.colors == 1 && !mask.is_indexed
 
 	file := name(page, number, ".png")
-	tool.save_begin(folder, file, file)
+	utility.save_begin(folder, file, file)
 	put_png :: proc "contextless" (_: rawptr, bytes: []u8) -> bool {
-		tool.save_put(bytes)
+		utility.save_put(bytes)
 		return true
 	}
 	image.png_begin(encoder, p.width, p.height, put_png, alpha = has_mask || key_count > 0)
@@ -165,20 +165,20 @@ image_save :: proc "contextless" (v: pdf.Value, page, number: int, folder: ^ipc.
 		image.png_row(encoder, line[:p.width])
 	}
 	if d.work <= 0 || !image.png_end(encoder) {
-		tool.save_forget()
-		tool.fail(file, ": ", pdf.error_text(.Too_Complex) if d.work <= 0 else "it could not be written")
+		utility.save_forget()
+		utility.fail(file, ": ", pdf.error_text(.Too_Complex) if d.work <= 0 else "it could not be written")
 	}
-	tool.save_keep()
+	utility.save_keep()
 	saved_put(file, p)
 }
 
 saved_put :: proc "contextless" (file: string, p: ^Picture) {
-	tool.put(file)
-	tool.put("  ")
-	tool.put_number(u64(p.width))
-	tool.put(" x ")
-	tool.put_number(u64(p.height))
-	tool.put(", but some of it is missing in the file\n" if p.is_cut else "\n")
+	utility.put(file)
+	utility.put("  ")
+	utility.put_number(u64(p.width))
+	utility.put(" x ")
+	utility.put_number(u64(p.height))
+	utility.put(", but some of it is missing in the file\n" if p.is_cut else "\n")
 }
 
 // Says why it cannot be read, or nothing.

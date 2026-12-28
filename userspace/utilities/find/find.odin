@@ -10,7 +10,7 @@ package find
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/utility"
 import "lib:text/regex"
 
 // Our choices
@@ -26,43 +26,43 @@ g_colors: bool // the output is a screen that shows them
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	_, _, words := tool.open(start)
-	name, by_name := tool.option("name")
-	text, by_text := tool.option("grep")
-	type, by_type := tool.option("type")
+	_, _, words := utility.open(start)
+	name, by_name := utility.option("name")
+	text, by_text := utility.option("grep")
+	type, by_type := utility.option("type")
 	if by_type && type.text != "f" && type.text != "d" {
-		tool.fail("-type f for files, or -type d for folders")
+		utility.fail("-type f for files, or -type d for folders")
 	}
 	if by_text {
 		if error := regex.compile(&g_pattern, text.text); error != .None {
-			tool.fail(regex.error_text(error), " in ", text.text)
+			utility.fail(regex.error_text(error), " in ", text.text)
 		}
 	}
-	size, by_size := tool.option("size")
+	size, by_size := utility.option("size")
 	wanted: Size
 	if by_size {
 		ok: bool
 		if wanted, ok = size_read(size.text); !ok {
-			tool.fail("-size needs a number, such as +100k for more, -2M for less, or 512 for just that, and not ", size.text)
+			utility.fail("-size needs a number, such as +100k for more, -2M for less, or 512 for just that, and not ", size.text)
 		}
 	}
-	depth, by_depth := tool.option("maxdepth")
+	depth, by_depth := utility.option("maxdepth")
 	deepest := u64(max(int))
 	if by_depth {
 		ok: bool
 		if deepest, ok = fmt.parse_u64(depth.text); !ok || deepest == 0 {
-			tool.fail("-maxdepth needs a number from 1 on, not ", depth.text)
+			utility.fail("-maxdepth needs a number from 1 on, not ", depth.text)
 		}
 	}
-	order, sorts := tool.option("sort")
+	order, sorts := utility.option("sort")
 	if sorts {
 		order_begin(order.text)
 	}
 	if len(words) == 0 {
-		tool.fail("it needs a folder")
+		utility.fail("it needs a folder")
 	}
 	g_above = words[0].text
-	columns, _ := tool.screen_size()
+	columns, _ := utility.screen_size()
 	g_colors = columns > 0
 	walk.begin(&g_walk, words[0].files, "", ipc.memory_new(MEMORY)[:MEMORY], hidden = true)
 	found, unread := false, 0
@@ -104,30 +104,30 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 	if g_walk.failed + unread > 0 {
 		buffer: [96]u8
-		tool.fail(fmt.bprintf(buffer[:], "%i folders and %i files could not be read", g_walk.failed, unread))
+		utility.fail(fmt.bprintf(buffer[:], "%i folders and %i files could not be read", g_walk.failed, unread))
 	}
 	if g_walk.is_cut {
-		tool.fail("there is more than it can go through, so some are missing")
+		utility.fail("there is more than it can go through, so some are missing")
 	}
 	if g_order.is_full {
-		tool.fail("there is more than it can sort, so some are missing")
+		utility.fail("there is more than it can sort, so some are missing")
 	}
-	tool.finish(0 if found else 1)
+	utility.finish(0 if found else 1)
 }
 
 path_put :: proc "contextless" (path: string, is_folder: bool) {
 	if g_colors && is_folder {
-		tool.put("\x1B[34m") // blue: ECMA-48, 8.3.117
+		utility.put("\x1B[34m") // blue: ECMA-48, 8.3.117
 	}
 	if g_above != "" && g_above != "." {
-		tool.put(g_above)
-		tool.put("/" if g_above[len(g_above) - 1] != '/' else "")
+		utility.put(g_above)
+		utility.put("/" if g_above[len(g_above) - 1] != '/' else "")
 	}
-	tool.put(path)
+	utility.put(path)
 	if g_colors && is_folder {
-		tool.put("\x1B[0m")
+		utility.put("\x1B[0m")
 	}
-	tool.put("\n")
+	utility.put("\n")
 }
 
 // 1 for what is in the folder itself

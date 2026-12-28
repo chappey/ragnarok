@@ -4,10 +4,10 @@ import "base:intrinsics"
 import "lib:ipc"
 import "lib:sys"
 import "lib:system/hardware"
-import "lib:system/tool"
+import "lib:system/registry"
 
-// What does the work of each tool. Those without are programs between pipes. The compiler wants all of them.
-g_runners := [tool.Id]proc "contextless" (args: []string) {
+// What does the work of each utility. Those without are programs between pipes. The compiler wants all of them.
+g_runners := [registry.Id]proc "contextless" (args: []string) {
 	.Ls        = command_ls,
 	.Cat       = command_cat,
 	.Cp        = command_cp,
@@ -45,20 +45,20 @@ g_runners := [tool.Id]proc "contextless" (args: []string) {
 }
 
 // Compares what was typed behind a name with what the registry says. Otherwise tells how it is used.
-args_check :: proc "contextless" (entry: ^tool.Entry, args: []string) -> bool {
-	reader := tool.Reader{entry = entry}
+args_check :: proc "contextless" (entry: ^registry.Entry, args: []string) -> bool {
+	reader := registry.Reader{entry = entry}
 	known := true
 	for arg in args {
-		kind, _ := tool.word_read(&reader, arg)
+		kind, _ := registry.word_read(&reader, arg)
 		known &&= kind != .Unknown
 	}
 	count := reader.operands
 	verb := reader.entry
-	if known && reader.pending == nil && (len(verb.verbs) == 0 || verb.bare) && count >= tool.args_least(verb) && (count == 0 || tool.arg_at(verb, count - 1) != nil) {
+	if known && reader.pending == nil && (len(verb.verbs) == 0 || verb.bare) && count >= registry.args_least(verb) && (count == 0 || registry.arg_at(verb, count - 1) != nil) {
 		return true
 	}
 	buffer: [128]u8
-	usage := tool.usage(verb, buffer[:])
+	usage := registry.usage(verb, buffer[:])
 	return error_write("Usage: ", entry.name, " " if verb != entry else "", verb.name if verb != entry else "", " " if usage != "" else "", usage, "\n")
 }
 
@@ -67,14 +67,14 @@ command_help :: proc "contextless" (args: []string) {
 		help_entry(args[0])
 		return
 	}
-	@(static, rodata) titles := [tool.Kind]string {
-		.Builtin = "Tools:\n",
-		.Stream  = "Tools for text, for files or behind a command and |:\n",
+	@(static, rodata) titles := [registry.Kind]string {
+		.Builtin = "Utilities:\n",
+		.Stream  = "Utilities for text, for files or behind a command and |:\n",
 		.Prompt  = "This terminal:\n",
 	}
 	for title, kind in titles {
 		out_puts(title)
-		for &t in tool.tools {
+		for &t in registry.utilities {
 			if t.kind == kind {
 				help_row(&t)
 			}
@@ -82,15 +82,15 @@ command_help :: proc "contextless" (args: []string) {
 	}
 	out_puts("Apps, each in a window of its own:\n")
 	at := 0
-	for a in tool.app_next(&at) {
+	for a in registry.app_next(&at) {
 		help_row(a)
 	}
 	out_puts("With > and a path, a line saves what it prints. 'help <name>' tells more.\n")
 }
 
-help_row :: proc "contextless" (entry: ^tool.Entry, before := "") {
+help_row :: proc "contextless" (entry: ^registry.Entry, before := "") {
 	buffer: [128]u8
-	usage := tool.usage(entry, buffer[:])
+	usage := registry.usage(entry, buffer[:])
 	space := " " if before != "" else ""
 	out_puts("  ", before, space, entry.name, " ", usage)
 	for _ in len(before) + len(space) + len(entry.name) + len(usage) ..< 36 {
@@ -101,11 +101,11 @@ help_row :: proc "contextless" (entry: ^tool.Entry, before := "") {
 
 // All that the registry knows of one of them.
 help_entry :: proc "contextless" (name: string) {
-	entry: ^tool.Entry
-	grants: tool.Grants
-	if id, ok := tool.tool_find(name); ok {
-		entry, grants = &tool.tools[id], tool.tools[id].grants
-	} else if app := tool.app_find(name); app != nil {
+	entry: ^registry.Entry
+	grants: registry.Grants
+	if id, ok := registry.utility_find(name); ok {
+		entry, grants = &registry.utilities[id], registry.utilities[id].grants
+	} else if app := registry.app_find(name); app != nil {
 		entry = app
 	} else {
 		error_write("Nothing is called ", name, "\n")
@@ -118,7 +118,7 @@ help_entry :: proc "contextless" (name: string) {
 		flags_help(&verb)
 	}
 	separator := "  It needs "
-	for text, grant in tool.grant_names {
+	for text, grant in registry.grant_names {
 		if grant in grants {
 			out_puts(separator, text)
 			separator = ", "
@@ -127,7 +127,7 @@ help_entry :: proc "contextless" (name: string) {
 	out_puts("\n" if grants != {} else "")
 }
 
-flags_help :: proc "contextless" (entry: ^tool.Entry) {
+flags_help :: proc "contextless" (entry: ^registry.Entry) {
 	for flag in entry.flags {
 		start := "      -" if len(flag.name) == 1 else "      --"
 		out_puts(start, flag.name, " ", flag.value)
@@ -146,12 +146,12 @@ is_program :: proc "contextless" (word: string) -> bool {
 }
 
 // Adds a file or folder to the request to init, by our connection to its volume.
-run_path :: proc "contextless" (word: string, type := tool.Type.Path, read_only := false) -> bool {
+run_path :: proc "contextless" (word: string, type := registry.Type.Path, read_only := false) -> bool {
 	@(static) p: Path
 	if !path_find(&p, word) {
 		return false
 	}
-	folder := tool.is_folder(type)
+	folder := registry.is_folder(type)
 	if type == .Either {
 		c := path_open(&p) or_return
 		folder = bool(c.is_directory)
@@ -160,7 +160,7 @@ run_path :: proc "contextless" (word: string, type := tool.Type.Path, read_only 
 	if type == .Either_New {
 		folder = f != nil && ipc.fs_call(f, .Open, path) == .None && bool(f.channel.is_directory)
 	}
-	fits := f != nil && (tool.app_give(f, path, folder, read_only) if type == .Either else ipc.run_give(f, path, folder, read_only))
+	fits := f != nil && (registry.app_give(f, path, folder, read_only) if type == .Either else ipc.run_give(f, path, folder, read_only))
 	return fits || (f != nil && error_write("That is too long\n"))
 }
 
@@ -181,7 +181,7 @@ run_start :: proc "contextless" () {
 
 // Opens an app with what its arguments name, which are files and folders. An optional one that is not
 // there is the current folder.
-app_start :: proc "contextless" (app: ^tool.App, args: []string) {
+app_start :: proc "contextless" (app: ^registry.App, args: []string) {
 	if app.overlay {
 		error_write("Only the window manager opens that (Super+R): ", app.about, "\n")
 		return
@@ -197,7 +197,7 @@ app_start :: proc "contextless" (app: ^tool.App, args: []string) {
 	ipc.run_add(app.name)
 	for i in 0 ..< max(len(app.args), len(args)) {
 		arg := app.args[min(i, len(app.args) - 1)] // the last one may come more than once
-		if arg.type == .Page && (i >= len(args) || tool.is_address(args[i])) {
+		if arg.type == .Page && (i >= len(args) || registry.is_address(args[i])) {
 			if i < len(args) && !word_add(args[i]) {
 				return
 			}
@@ -268,16 +268,16 @@ run_looks :: proc "contextless" (looks: []string) -> bool {
 	return true
 }
 
-// Gives a tool the nearest folder that has something of the name it asks for, from the current one or the one that its
+// Gives a utility the nearest folder that has something of the name it asks for, from the current one or the one that its
 // words name upward, and then the way down from there. It never looks above what was given to us. To read, that can be a
 // whole volume. To write, for a verb that says so, it is always a folder in one, and one that we can write ourselves.
 // Security 3.12
-run_near :: proc "contextless" (entry: ^tool.Tool, words: []string) -> bool {
+run_near :: proc "contextless" (entry: ^registry.Utility, words: []string) -> bool {
 	@(static) from, at: Path
 	start := ""
-	reader := tool.Reader{entry = entry}
+	reader := registry.Reader{entry = entry}
 	for word in words[1:] {
-		if kind, type := tool.word_read(&reader, word); (kind == .Value || kind == .Operand) && type == .Near {
+		if kind, type := registry.word_read(&reader, word); (kind == .Value || kind == .Operand) && type == .Near {
 			start = word
 		}
 	}
@@ -335,13 +335,13 @@ command_wallpaper :: proc "contextless" (args: []string) {
 
 // Starts a program with a window. It gets what the options name, and nothing else.
 command_run :: proc "contextless" (args: []string) {
-	entry := &tool.tools[.Run]
+	entry := &registry.utilities[.Run]
 	flags: ipc.Run_Flags
-	reader := tool.Reader{entry = entry}
+	reader := registry.Reader{entry = entry}
 	at := 0 // behind the program
 	for ; reader.operands == 0; at += 1 {
-		if kind, _ := tool.word_read(&reader, args[at]); kind == .Option {
-			if flag := tool.flag_find(entry, args[at][2:]); flag != nil {
+		if kind, _ := registry.word_read(&reader, args[at]); kind == .Option {
+			if flag := registry.flag_find(entry, args[at][2:]); flag != nil {
 				flags += flag.grants
 			}
 		}
@@ -352,7 +352,7 @@ command_run :: proc "contextless" (args: []string) {
 	}
 	reader = {entry = entry}
 	for arg in args[:at - 1] {
-		if kind, type := tool.word_read(&reader, arg); kind == .Value && !run_path(arg, type) {
+		if kind, type := registry.word_read(&reader, arg); kind == .Value && !run_path(arg, type) {
 			return
 		}
 	}
@@ -400,7 +400,7 @@ telemetry :: proc "contextless" () -> ^ipc.Telemetry {
 }
 
 command_log :: proc "contextless" (_: []string) {
-	@(static) log: [ipc.LOG_BYTES]u8 // our copy, as it can change while a tool reads slowly
+	@(static) log: [ipc.LOG_BYTES]u8 // our copy, as it can change while a utility reads slowly
 	t := telemetry()
 	out_text(log[:copy(log[:], t.log[:min(t.log_count, ipc.LOG_BYTES)])])
 }

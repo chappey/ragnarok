@@ -1,19 +1,20 @@
 #+vet !unused-procedures
-package tool
+package utility
 
 import "base:intrinsics"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
+import "lib:system/registry"
 
 /*
-What every stream tool does first and last, in `tools` or in a program of its own: it takes its two pipes
+What every stream utility does first and last, in `tools` or in a program of its own: it takes its two pipes
 and its files, puts out text, may write a file, and ends. Services 22.10
 */
 
 FILES_MOST    :: 16 // init gives no program more
 OPERANDS_MOST :: 32 // no line has more words
-OPTIONS_MOST  :: 16 // our choice: of one tool
+OPTIONS_MOST  :: 16 // our choice: of one utility
 REPEATS_MOST  :: 16 // our choice: values of options that came once more
 FLUSH_BYTES   :: 16 * 1024 // our choice: output that is worth waking somebody for
 
@@ -22,10 +23,10 @@ g_file_count: int
 g_recorder: ^ipc.Recorder // nil: it was not given
 g_recorder_peer: sys.Handle
 g_net: ipc.Net // without a channel: it was not given
-g_made: ^ipc.Files // the folder that the tool `makes`, or nil
+g_made: ^ipc.Files // the folder that the utility `makes`, or nil
 LOOKS_MOST :: 4 // our choice
-g_looked: [LOOKS_MOST]^ipc.Files // what the tool `looks` at, in that order; nil if nobody had it to give
-g_near: ^ipc.Files // the folder that the tool is `near`, or nil
+g_looked: [LOOKS_MOST]^ipc.Files // what the utility `looks` at, in that order; nil if nobody had it to give
+g_near: ^ipc.Files // the folder that the utility is `near`, or nil
 g_below: string // the way from there to where the user is
 g_pipes: struct {
 	input, output: ^ipc.Pipe,
@@ -81,9 +82,9 @@ g_repeats: [REPEATS_MOST]struct {
 @(private)
 g_repeat_count: int
 @(private)
-g_entry: ^Entry // of the verb, if there are any
+g_entry: ^registry.Entry // of the verb, if there are any
 @(private)
-g_name: string // of the tool
+g_name: string // of the utility
 @(private)
 g_usage: [128]u8
 
@@ -92,46 +93,46 @@ Instead of `connect`: reads all words as the registry has them, and ends the pro
 operands come in their order, without the verb. A file or folder that is missing is only found out by
 .Open, and one that is no .Output cannot be written.
 */
-open :: proc "contextless" (start: ^ipc.Start) -> (id: Id, verb: string, operands: []Word) {
+open :: proc "contextless" (start: ^ipc.Start) -> (id: registry.Id, verb: string, operands: []Word) {
 	connect(start)
 	at := 0
 	name, _ := ipc.arg_next(&at)
 	found: bool
-	if id, found = tool_find(name); !found {
-		fail("no such tool")
+	if id, found = registry.utility_find(name); !found {
+		fail("no such utility")
 	}
-	g_entry, g_name = &tools[id], name
-	reader := Reader{entry = g_entry}
+	g_entry, g_name = &registry.utilities[id], name
+	reader := registry.Reader{entry = g_entry}
 	option: ^Word
 	files, count := 0, 0
-	if tools[id].near != "" { // before all that the user wrote come the folder and the way down from there, behind a /
+	if registry.utilities[id].near != "" { // before all that the user wrote come the folder and the way down from there, behind a /
 		_, _ = ipc.arg_next(&at)
 		below, ok := ipc.arg_next(&at)
 		if !ok || below == "" || g_file_count == 0 {
-			fail("it was not given a folder with ", tools[id].near)
+			fail("it was not given a folder with ", registry.utilities[id].near)
 		}
 		g_near, g_below, files = &g_files[0], below[1:], 1
 	}
 	for text in ipc.arg_next(&at) {
-		if rest := at; files + 1 == g_file_count && is_made(text, tools[id].makes) {
+		if rest := at; files + 1 == g_file_count && is_made(text, registry.utilities[id].makes) {
 			if _, more := ipc.arg_next(&rest); !more { // it always comes last
 				g_made = &g_files[files]
 				break
 			}
 		}
-		if look := look_find(text, tools[id].looks); look >= 0 && files < g_file_count {
+		if look := look_find(text, registry.utilities[id].looks); look >= 0 && files < g_file_count {
 			g_looked[look] = &g_files[files]
 			files += 1
 			continue
 		}
-		kind, type := word_read(&reader, text)
+		kind, type := registry.word_read(&reader, text)
 		word := Word{text = text}
-		arg: Arg
+		arg: registry.Arg
 		known := false
 		if kind == .Operand {
-			arg, known = arg_for(reader.entry, reader.operands - 1, text)
+			arg, known = registry.arg_for(reader.entry, reader.operands - 1, text)
 		}
-		if (kind == .Value && is_file(type)) || (known && is_given(arg)) {
+		if (kind == .Value && registry.is_file(type)) || (known && registry.is_given(arg)) {
 			if files == g_file_count {
 				fail("a file is missing: ", text)
 			}
@@ -149,7 +150,7 @@ open :: proc "contextless" (start: ^ipc.Start) -> (id: Id, verb: string, operand
 		switch kind {
 		case .Verb:
 			g_entry, verb = reader.entry, text
-			g_options = {} // what came before it was for whoever started the tool
+			g_options = {} // what came before it was for whoever started the utility
 		case .Unknown: usage_fail("does not know ", text)
 		case .Value:   option^ = word
 		case .Option:  option = option_take(text)
@@ -164,7 +165,7 @@ open :: proc "contextless" (start: ^ipc.Start) -> (id: Id, verb: string, operand
 	if reader.pending != nil {
 		usage_fail("needs a value behind ", reader.pending.name)
 	}
-	if len(g_entry.verbs) > 0 || count < args_least(g_entry) {
+	if len(g_entry.verbs) > 0 || count < registry.args_least(g_entry) {
 		usage_fail("needs more words", "")
 	}
 	for f, i in g_entry.flags {
@@ -175,7 +176,7 @@ open :: proc "contextless" (start: ^ipc.Start) -> (id: Id, verb: string, operand
 	return id, verb, g_operands[:count]
 }
 
-// Whether a word is how the folder that a tool `makes` is called, such as 1:/.ssh.
+// Whether a word is how the folder that a utility `makes` is called, such as 1:/.ssh.
 @(private)
 is_made :: proc "contextless" (text, makes: string) -> bool {
 	at := len(text) - len(makes)
@@ -221,7 +222,7 @@ option_next :: proc "contextless" (name: string, at: ^int) -> (value: Word, ok: 
 // Marks the options of a word, and returns where a value in the next word goes.
 @(private)
 option_take :: proc "contextless" (word: string) -> (value: ^Word) {
-	is_long := word[1] == '-' || (len(word) > 2 && flag_find(g_entry, word[1:]) != nil)
+	is_long := word[1] == '-' || (len(word) > 2 && registry.flag_find(g_entry, word[1:]) != nil)
 	for f, i in g_entry.flags[:min(len(g_entry.flags), len(g_options))] {
 		o := &g_options[i]
 		if len(f.name) > 1 {
@@ -234,7 +235,7 @@ option_take :: proc "contextless" (word: string) -> (value: ^Word) {
 		if is_long {
 			continue
 		}
-		if f.name == "n" && is_count(g_entry, word) {
+		if f.name == "n" && registry.is_count(g_entry, word) {
 			o.given, o.text = true, word[1:]
 			return
 		}
@@ -247,7 +248,7 @@ option_take :: proc "contextless" (word: string) -> (value: ^Word) {
 				}
 				break
 			}
-			if other := flag_find(g_entry, word[j:j + 1]); other != nil && other.value != "" {
+			if other := registry.flag_find(g_entry, word[j:j + 1]); other != nil && other.value != "" {
 				break // the rest is its value
 			}
 		}
@@ -271,7 +272,7 @@ option_repeat :: proc "contextless" (index: int) {
 
 // Ends the program with how it is used.
 usage_fail :: proc "contextless" (problem, about: string) -> ! {
-	fail(problem, about, ". Use: ", g_name, " " if g_entry.name != g_name else "", g_entry.name if g_entry.name != g_name else "", " ", usage(g_entry, g_usage[:]))
+	fail(problem, about, ". Use: ", g_name, " " if g_entry.name != g_name else "", g_entry.name if g_entry.name != g_name else "", " ", registry.usage(g_entry, g_usage[:]))
 }
 
 // -- Output --
@@ -311,7 +312,7 @@ put_bytes :: proc "contextless" (data: []u8) {
 	}
 }
 
-// Whether nobody reads the output any more, for a tool that waits for something else.
+// Whether nobody reads the output any more, for a utility that waits for something else.
 unwanted :: proc "contextless" () -> bool {
 	return bool(intrinsics.atomic_load(&g_pipes.output.quit))
 }

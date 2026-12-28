@@ -2,7 +2,7 @@ package launcher
 
 import "lib:draw"
 import "lib:system/launch"
-import "lib:system/tool"
+import "lib:system/registry"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/theme"
@@ -237,7 +237,7 @@ list_draw :: proc "contextless" (area: draw.Rect) -> (clicked: int) {
 		r := draw.split_top(&area, height)
 		inside := draw.Rect{r.x + theme.PADDING, r.y, r.w - 2 * theme.PADDING, r.h}
 		if is_header(index) {
-			ui.label(c, inside, tool.category_names[tool.Category(g_matches[index] - HEADER)], theme.MUTED_HI)
+			ui.label(c, inside, registry.category_names[registry.Category(g_matches[index] - HEADER)], theme.MUTED_HI)
 			continue
 		}
 		if ui.button(c, r, "") && c.pressed_event >= g_changed_event {

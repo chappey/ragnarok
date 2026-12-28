@@ -3,7 +3,7 @@ package git_tool
 import "lib:fmt"
 import "lib:git"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/utility"
 import "lib:text/diff"
 
 // Our choices
@@ -243,7 +243,7 @@ patch_text_put :: proc "contextless" (bytes: []u8) {
 	if bytes[len(bytes) - 1] == '\n' {
 		bytes_put(bytes[:len(bytes) - 1])
 		color_put(.None)
-		tool.put("\n")
+		utility.put("\n")
 		g_patch.at_start = true
 	} else {
 		bytes_put(bytes)

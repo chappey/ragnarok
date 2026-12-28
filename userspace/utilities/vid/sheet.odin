@@ -6,7 +6,7 @@ import "lib:draw/image"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:media/mkv"
-import "lib:system/tool"
+import "lib:system/utility"
 
 // One picture that shows all of a video: some from even places in it, each with its time below. Services 53.8
 
@@ -45,7 +45,7 @@ sheet :: proc "contextless" () {
 	letters := (^font.Renderer)(ipc.memory_new(size_of(font.Renderer)))
 	file := ipc.font_request(.Mono)
 	if file == nil || !font.text_open(letters, file, LABEL_SIZE) {
-		tool.fail("the font cannot be used")
+		utility.fail("the font cannot be used")
 	}
 	cell := [2]int{min(CELL_WIDTH, t.width), 0}
 	whole: [2]int
@@ -100,7 +100,7 @@ packet_at :: proc "contextless" (i: ^Input, us: u64) -> (found: mkv.Packet) {
 		}
 	}
 	if found.size == 0 {
-		tool.fail(i.name, ": there is no picture in it")
+		utility.fail(i.name, ": there is no picture in it")
 	}
 	return
 }
@@ -116,23 +116,23 @@ height_shown :: proc "contextless" (t: ^mkv.Track, width: int) -> int {
 
 // -- One picture as a file --
 
-still_name :: proc "contextless" () -> (out: tool.Word, jpeg: bool) {
-	out, _ = tool.option("o")
+still_name :: proc "contextless" () -> (out: utility.Word, jpeg: bool) {
+	out, _ = utility.option("o")
 	jpeg = fmt.ends_fold(out.text, ".jpg") || fmt.ends_fold(out.text, ".jpeg")
 	if !jpeg && !fmt.ends_fold(out.text, ".png") {
-		tool.fail(out.text, ": the name has to end in .png, .jpg or .jpeg")
+		utility.fail(out.text, ": the name has to end in .png, .jpg or .jpeg")
 	}
 	return
 }
 
-still_save :: proc "contextless" (out: tool.Word, jpeg: bool, pixels: []u32, width, height, quality: int) {
+still_save :: proc "contextless" (out: utility.Word, jpeg: bool, pixels: []u32, width, height, quality: int) {
 	put :: proc "contextless" (_: rawptr, bytes: []u8) -> bool {
-		tool.save_put(bytes) // which ends the program if it fails
+		utility.save_put(bytes) // which ends the program if it fails
 		return true
 	}
 	encoder := ipc.memory_new(max(size_of(image.Encoder), size_of(image.Jpeg_Encoder)))
 	png, jpg := (^image.Encoder)(encoder), (^image.Jpeg_Encoder)(encoder)
-	tool.save_begin(out.files, "", out.text)
+	utility.save_begin(out.files, "", out.text)
 	if jpeg {
 		image.jpeg_begin(jpg, width, height, quality, put, nil)
 	} else {
@@ -146,8 +146,8 @@ still_save :: proc "contextless" (out: tool.Word, jpeg: bool, pixels: []u32, wid
 		}
 	}
 	if !(image.jpeg_end(jpg) if jpeg else image.png_end(png)) {
-		tool.save_forget()
-		tool.fail(out.text, ": it could not be written")
+		utility.save_forget()
+		utility.fail(out.text, ": it could not be written")
 	}
-	tool.save_keep()
+	utility.save_keep()
 }

@@ -9,7 +9,7 @@ import "lib:crypto/random"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
-import "lib:system/tool"
+import "lib:system/utility"
 import "lib:wasm"
 import "lib:wasm/wasi"
 
@@ -31,25 +31,25 @@ g_bytes_room: int // how many there could be in the same memory
 g_arena: []u8
 g_linear: []u8
 g_stage: []u8
-g_args: [tool.OPERANDS_MOST]string
-g_env: [tool.REPEATS_MOST + 1]string
+g_args: [utility.OPERANDS_MOST]string
+g_env: [utility.REPEATS_MOST + 1]string
 g_at_prompt: bool // a person sees the output, and errors among it
 g_errors: [ipc.STATUS_BYTES_MOST]u8 // or else the end of those, for whoever has started it
 g_error_count: int
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	_, _, words := tool.open(start)
-	columns, _ := tool.screen_size()
+	_, _, words := utility.open(start)
+	columns, _ := utility.screen_size()
 	g_at_prompt = columns > 0
 	for word, i in words {
 		g_args[i] = word.text
 	}
 	g_wasi.args = g_args[:len(words)]
 	count, at := 0, 0
-	for value in tool.option_next("env", &at) {
+	for value in utility.option_next("env", &at) {
 		if !ipc.has(value.text, '=') {
-			tool.fail("--env needs NAME=value, and not ", value.text)
+			utility.fail("--env needs NAME=value, and not ", value.text)
 		}
 		g_env[count] = value.text
 		count += 1
@@ -61,7 +61,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	g_machine.stack = ([^]u64)(stack)[:STACK_SLOTS]
 	g_machine.frames = ([^]wasm.Frame)(frames)[:FRAMES]
 
-	source, watches := tool.option("watch")
+	source, watches := utility.option("watch")
 	if watches {
 		watch(words[0], source)
 	}
@@ -74,23 +74,23 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		ipc.status_set(string(g_errors[:g_error_count]))
 	}
 	if error != "" { // what came out is not all, and nobody may take it for that
-		tool.leave()
+		utility.leave()
 		ipc.g_start.code, ipc.g_start.failed = code, true
 		ipc.exit()
 	}
-	tool.finish(code)
+	utility.finish(code)
 }
 
 // -- The module --
 
-module_read :: proc "contextless" (word: tool.Word) {
+module_read :: proc "contextless" (word: utility.Word) {
 	f := word.files
 	if error := ipc.fs_call(f, .Open); error != .None {
-		tool.fail(word.text, ": ", ipc.fs_error_text(error))
+		utility.fail(word.text, ": ", ipc.fs_error_text(error))
 	}
 	size := int(min(f.channel.size, u64(MEMORY_MOST * MIB)))
 	if f.channel.is_directory || size == 0 {
-		tool.fail(word.text, ": not a WebAssembly module")
+		utility.fail(word.text, ": not a WebAssembly module")
 	}
 	if size > g_bytes_room {
 		if g_bytes_room > 0 {
@@ -101,7 +101,7 @@ module_read :: proc "contextless" (word: tool.Word) {
 	g_bytes = ([^]u8)(raw_data(g_bytes))[:size]
 	count, error := ipc.fs_load(f, g_bytes)
 	if error != .None || count < size {
-		tool.fail(word.text, ": ", ipc.fs_error_text(error if error != .None else .Broken))
+		utility.fail(word.text, ": ", ipc.fs_error_text(error if error != .None else .Broken))
 	}
 }
 
@@ -170,11 +170,11 @@ module_open :: proc "contextless" () -> wasm.Error {
 // The memory of the module, all of it zero. It is there for the first time, or from the time before.
 linear_make :: proc "contextless" () {
 	limit := u64(MEMORY_USUAL)
-	if word, given := tool.option("mem"); given {
+	if word, given := utility.option("mem"); given {
 		ok: bool
 		limit, ok = fmt.parse_u64(word.text)
 		if !ok || limit < 1 || limit > MEMORY_MOST {
-			tool.fail("--mem is 1 to 96 MiB")
+			utility.fail("--mem is 1 to 96 MiB")
 		}
 	}
 	m := &g_module
@@ -194,17 +194,17 @@ linear_make :: proc "contextless" () {
 // The folders by the names that were typed, and the first of them once more as the current one.
 folders_give :: proc "contextless" () {
 	at := 0
-	_, some := tool.option("dir")
+	_, some := utility.option("dir")
 	if some && g_stage == nil {
-		_, more := tool.option("mem")
+		_, more := utility.option("mem")
 		bytes := STAGE_LESS if more else STAGE_BYTES
 		g_stage = ipc.memory_new(bytes)[:bytes]
 	}
 	wasi.open(&g_wasi, g_stage)
 	first := true
-	for word in tool.option_next("dir", &at) {
+	for word in utility.option_next("dir", &at) {
 		if (first && !wasi.folder_give(&g_wasi, word.files, ".")) || !wasi.folder_give(&g_wasi, word.files, word.text) {
-			tool.fail("too many folders")
+			utility.fail("too many folders")
 		}
 		first = false
 	}
@@ -219,24 +219,24 @@ trace :: proc "contextless" (trap: wasm.Trap) -> string {
 		name := wasm.func_name(f.module, f.index) if f != nil else ""
 		return text_join("trap: ", reason, " in " if name != "" else "", name)
 	}
-	tool.put("trap: ")
-	tool.put(reason)
-	tool.put("\n")
+	utility.put("trap: ")
+	utility.put(reason)
+	utility.put("\n")
 	at, lines := 0, 0
 	for f in wasm.trace_next(&g_machine, &at) {
 		if lines == TRACE_LINES {
-			tool.put("  ...\n")
+			utility.put("  ...\n")
 			break
 		}
 		lines += 1
-		tool.put("  in ")
+		utility.put("  in ")
 		if name := wasm.func_name(f.module, f.index); name != "" {
 			plain_put(transmute([]u8)name)
 		} else {
-			tool.put("function ")
-			tool.put_number(u64(f.index))
+			utility.put("function ")
+			utility.put_number(u64(f.index))
 		}
-		tool.put("\n")
+		utility.put("\n")
 	}
 	return "it was ended"
 }
@@ -261,7 +261,7 @@ input_read :: proc "contextless" (_: rawptr, into: []u8) -> (count: int, ready, 
 		return 0, false, true
 	}
 	if g_in.pipe == nil {
-		g_in = {pipe = tool.g_pipes.input, peer = tool.g_pipes.before}
+		g_in = {pipe = utility.g_pipes.input, peer = utility.g_pipes.before}
 	}
 	p := g_in.pipe
 	for {
@@ -275,7 +275,7 @@ input_read :: proc "contextless" (_: rawptr, into: []u8) -> (count: int, ready, 
 		ended := intrinsics.atomic_load(&p.ended) >= g_in_file
 		data, ok := ipc.pipe_look(&g_in)
 		if !ok {
-			tool.fail("what comes in makes no sense")
+			utility.fail("what comes in makes no sense")
 		}
 		if len(data) > 0 {
 			count = copy(into, data)
@@ -295,14 +295,14 @@ input_read :: proc "contextless" (_: rawptr, into: []u8) -> (count: int, ready, 
 
 output_write :: proc "contextless" (_: rawptr, is_error: bool, data: []u8) {
 	if !is_error || g_at_prompt {
-		tool.put(data)
+		utility.put(data)
 		return
 	}
 	errors_keep(data)
 }
 
 output_flush :: proc "contextless" (_: rawptr) {
-	tool.flush()
+	utility.flush()
 }
 
 error_put :: proc "contextless" (text: string) {
@@ -329,13 +329,13 @@ errors_keep :: proc "contextless" (data: []u8) {
 
 plain_put :: proc "contextless" (text: []u8) {
 	for c, i in text {
-		tool.put(text[i:i + 1] if c >= ' ' && c != 0x7F else {'?'})
+		utility.put(text[i:i + 1] if c >= ' ' && c != 0x7F else {'?'})
 	}
 }
 
 // A wasi.Streams.random.
 random_fill :: proc "contextless" (_: rawptr, into: []u8) {
 	if !random.fill(into) {
-		tool.fail("the processor gives no random numbers")
+		utility.fail("the processor gives no random numbers")
 	}
 }

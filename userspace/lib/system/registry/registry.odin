@@ -1,9 +1,9 @@
 #+vet !unused-procedures
 /*
-The registry of all tools and apps: what each does, takes and needs. Help, completion, the check of what
-was typed and the options of a tool all come from here, so no other list of them exists. Services 22
+The registry of all utilities and apps: what each does, takes and needs. Help, completion, the check of what
+was typed and the options of a utility all come from here, so no other list of them exists. Services 22
 */
-package tool
+package registry
 
 import "lib:fmt"
 import "lib:ipc"
@@ -17,17 +17,17 @@ Type :: enum u8 {
 	Folder,
 	Either, // a file, or a folder and all in it, for an app: whoever starts it looks which it is
 	Either_New, // the same, or a file that is not there yet
-	Output, // a file that a stream tool makes or changes
+	Output, // a file that a stream utility makes or changes
 	Output_Folder, // the same for all in a folder
-	Output_Twice, // the same on two connections, for a tool that writes two files there at once. See Word
+	Output_Twice, // the same on two connections, for a utility that writes two files there at once. See Word
 	Far_Path, // a Path that is given, or a file on another machine, which is only a word. See is_far
 	Far_Output, // the same with an Output
 	Page, // a Path that is given, or the address of a page, which is only a word. See is_address
 	Host,
 	Url,
-	Tool, // the name of a tool or app
+	Utility, // the name of a utility or app
 	Program, // a name or a path. All words behind it are for that program
-	Near, // a folder from which the one that the tool is `near` is looked for, in place of the current one
+	Near, // a folder from which the one that the utility is `near` is looked for, in place of the current one
 }
 
 Count :: enum u8 {
@@ -41,17 +41,17 @@ Arg :: struct {
 	name:  string,
 	type:  Type,
 	count: Count,
-	given: bool, // to a stream tool: it can read the file or folder itself, instead of being fed what is in it
+	given: bool, // to a stream utility: it can read the file or folder itself, instead of being fed what is in it
 }
 
 Flag :: struct {
 	name:   string, // behind one dash if it is a letter, else behind two, or one
 	about:  string,
 	value:  string, // the name of what has to follow, if anything
-	type:   Type, // of that. A stream tool is given every file that it names
+	type:   Type, // of that. A stream utility is given every file that it names
 	needed: bool, // the program does nothing without it
 	many:   bool, // it can come more than once, and each counts. See option_next
-	feeder: bool, // for whoever feeds the tool: it says which files, and not what to do with them
+	feeder: bool, // for whoever feeds the utility: it says which files, and not what to do with them
 	grants: ipc.Run_Flags, // what it gives to a program that is started
 }
 
@@ -62,12 +62,12 @@ Entry :: struct {
 	flags: []Flag,
 	verbs: []Entry, // instead of those two: the first word says which of these the rest is for
 	bare:  bool, // it also means something without any of them
-	// For one of a tool that is `near` something: it is given that folder to write as well, but never a whole volume
+	// For one of a utility that is `near` something: it is given that folder to write as well, but never a whole volume
 	writes: bool,
 	starts: bool, // and it makes the first such thing, so it gets the folder where it begins, whatever is in it
 }
 
-// What whoever runs a tool must hold.
+// What whoever runs a utility must hold.
 Grant :: enum u8 {
 	Read,
 	Write,
@@ -103,7 +103,7 @@ Kind :: enum u8 {
 }
 
 // Without a window and without questions: the same words give the same result.
-Tool :: struct {
+Utility :: struct {
 	using entry: Entry,
 	kind:        Kind,
 	grants:      Grants, // for Stream: only if it is given files
@@ -113,7 +113,7 @@ Tool :: struct {
 	wants:       Grants, // for Stream: what it gets if whoever runs it has that, and does without otherwise. Only .Net
 	looks:       []string, // for Stream: files and folders at the top of a volume that it is given to read. See LOOKS_MOST
 	near:        string, // for Stream: it is given the nearest folder, from the current one up, that has something of this name, to read, or for an Entry that `writes` also to write
-	colors:      bool, // for Stream: it may put out colors if tool.screen_size says that there is a screen
+	colors:      bool, // for Stream: it may put out colors if utility.screen_size says that there is a screen
 }
 
 // Where the launcher lists an app.
@@ -165,8 +165,8 @@ is_playlist :: proc "contextless" (path: string) -> bool {
 
 // -- Looking things up --
 
-tool_find :: proc "contextless" (name: string) -> (id: Id, ok: bool) {
-	for &t, i in tools {
+utility_find :: proc "contextless" (name: string) -> (id: Id, ok: bool) {
+	for &t, i in utilities {
 		if t.name == name {
 			return i, true
 		}
@@ -291,18 +291,18 @@ is_output :: proc "contextless" (type: Type) -> bool {
 	return type == .Output || type == .Output_Folder || type == .Output_Twice
 }
 
-// Whether a stream tool gets a connection to the file or folder that stands there.
+// Whether a stream utility gets a connection to the file or folder that stands there.
 is_given :: proc "contextless" (a: Arg) -> bool {
 	return is_output(a.type) || (a.given && is_file(a.type))
 }
 
-// Whether a stream tool gets what is in the file that stands there, and does not hear of the word itself.
+// Whether a stream utility gets what is in the file that stands there, and does not hear of the word itself.
 is_fed :: proc "contextless" (a: Arg) -> bool {
 	return a.type == .Path && !a.given
 }
 
-// Whether a tool can work on what comes through a pipe, instead of on files that are named.
-reads_input :: proc "contextless" (t: ^Tool) -> bool {
+// Whether a utility can work on what comes through a pipe, instead of on files that are named.
+reads_input :: proc "contextless" (t: ^Utility) -> bool {
 	if t.talks {
 		return true
 	}
@@ -318,7 +318,7 @@ reads_input :: proc "contextless" (t: ^Tool) -> bool {
 	return fed
 }
 
-// How many arguments there have to be. `told`: only those that a stream tool hears of.
+// How many arguments there have to be. `told`: only those that a stream utility hears of.
 args_least :: proc "contextless" (e: ^Entry, told := false) -> (least: int) {
 	for a in e.args {
 		least += 1 if (a.count == .One || a.count == .Some) && !(told && is_fed(a)) else 0
@@ -344,7 +344,7 @@ Reader :: struct {
 	plain:    bool, // no more options
 }
 
-// Tells what the next word is, and what it means. An operand too many is a Path, for tools that take any
+// Tells what the next word is, and what it means. An operand too many is a Path, for utilities that take any
 // number of files.
 word_read :: proc "contextless" (r: ^Reader, word: string) -> (kind: Word_Kind, type: Type) {
 	if flag := r.pending; flag != nil {
@@ -409,7 +409,7 @@ is_count :: proc "contextless" (e: ^Entry, word: string) -> bool {
 	return n != nil && n.value != "" && word[1] >= '0' && word[1] <= '9'
 }
 
-// Whether an option has a letter for whoever feeds the tool.
+// Whether an option has a letter for whoever feeds the utility.
 has_feeder :: proc "contextless" (e: ^Entry, word: string) -> bool {
 	for i in 1 ..< len(word) {
 		flag := flag_find(e, word[i:i + 1])

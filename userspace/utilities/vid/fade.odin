@@ -1,7 +1,7 @@
 package vid
 
 import "lib:media/mkv"
-import "lib:system/tool"
+import "lib:system/utility"
 
 /*
 Out of black at the start of a video, and into black at its end, with the sound. Pictures between the two stay as they
@@ -20,7 +20,7 @@ fade :: proc "contextless" () {
 	f := &g_fade
 	f.in_us, f.out_us = ms_option("in"), ms_option("out")
 	if f.in_us == 0 && f.out_us == 0 {
-		tool.fail("needs --in or --out, or both, and how many milliseconds")
+		utility.fail("needs --in or --out, or both, and how many milliseconds")
 	}
 	quality := quality_option()
 	i := &g_in
@@ -117,6 +117,6 @@ fade_level :: proc "contextless" (us, end: u64) -> int {
 }
 
 ms_option :: proc "contextless" (name: string) -> u64 {
-	word, given := tool.option(name)
+	word, given := utility.option(name)
 	return time_read(word.text) if given else 0
 }

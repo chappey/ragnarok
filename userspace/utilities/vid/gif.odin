@@ -4,7 +4,7 @@ import "lib:draw/image"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:media/mkv"
-import "lib:system/tool"
+import "lib:system/utility"
 
 /*
 GIF files that move. https://www.w3.org/Graphics/GIF/spec-gif89a.txt (version 89a, July 1990), whose sections have no
@@ -47,14 +47,14 @@ Bin :: struct {
 
 gif :: proc "contextless" () {
 	fps := u64(GIF_FPS)
-	if word, given := tool.option("fps"); given {
+	if word, given := utility.option("fps"); given {
 		if fps = decimal(word.text); fps < 100 || fps > 50_000 { // many programs show less than 2 hundredths as 10
-			tool.fail("a GIF has 0.1 to 50 pictures a second")
+			utility.fail("a GIF has 0.1 to 50 pictures a second")
 		}
 	}
-	out, _ := tool.option("o")
+	out, _ := utility.option("o")
 	if !fmt.ends_fold(out.text, ".gif") {
-		tool.fail(out.text, ": the name has to end in .gif")
+		utility.fail(out.text, ": the name has to end in .gif")
 	}
 	i := &g_in
 	input_open(i, g_words[0])
@@ -64,7 +64,7 @@ gif :: proc "contextless" () {
 	g.width = number_option("width", min(GIF_WIDTH, t.width), 1, image.SIDE_MOST)
 	g.height = height_shown(t, g.width)
 	if g.width * g.height > GIF_PIXELS {
-		tool.fail("a GIF has at most 4 million pixels, so take a smaller --width")
+		utility.fail("a GIF has at most 4 million pixels, so take a smaller --width")
 	}
 	pixels_open(t.width, t.height)
 	count := g.width * g.height
@@ -76,11 +76,11 @@ gif :: proc "contextless" () {
 	g.seen = ([^]u32)(memory[count * size_of(u32):])[:count]
 	g.indexes = memory[2 * count * size_of(u32):][:count]
 
-	tool.save_begin(out.files, "", out.text)
+	utility.save_begin(out.files, "", out.text)
 	head := [13]u8{'G', 'I', 'F', '8', '9', 'a', u8(g.width), u8(g.width >> 8), u8(g.height), u8(g.height >> 8), 0x70, 0, 0} // sections 17 and 18
-	tool.save_put(head[:])
+	utility.save_put(head[:])
 	// Again and again, for ever. Section 26 only has the frame: what is in it is from Netscape, and in no specification.
-	tool.save_put(transmute([]u8)string("\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00"))
+	utility.save_put(transmute([]u8)string("\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00"))
 
 	// Of the pictures between two that are wanted only the last one is.
 	due :: proc "contextless" (us, fps: u64) -> (number: u64) { // the first that is wanted from a time on
@@ -112,15 +112,15 @@ gif :: proc "contextless" () {
 		held = p
 	}
 	if held.size == 0 {
-		tool.fail(i.name, ": there is no picture in it")
+		utility.fail(i.name, ": there is no picture in it")
 	}
 	end := ending_us(&ending, i)
 	if begin(number, fps) + 2 * HUNDREDTHS <= end || !g.kept {
 		show(i, held, from, &scaler, small, (begin(number, fps) + HUNDREDTHS / 2) / HUNDREDTHS)
 	}
 	picture_put(max((end + HUNDREDTHS / 2) / HUNDREDTHS, g.kept_at + 2))
-	tool.save_put({0x3B}) // section 27
-	tool.save_keep()
+	utility.save_put({0x3B}) // section 27
+	utility.save_keep()
 }
 
 // Takes the picture that begins at a time.
@@ -280,10 +280,10 @@ frame_put :: proc "contextless" (low, high: [2]int, delay: u16, indexes: []u8) {
 	size := high - low
 	control := [8]u8{0x21, 0xF9, 4, 1 << 2 | 1, u8(delay), u8(delay >> 8), GIF_CLEAR, 0} // section 23: it stays, and has a clear color
 	place := [10]u8{0x2C, u8(low.x), u8(low.x >> 8), u8(low.y), u8(low.y >> 8), u8(size.x), u8(size.x >> 8), u8(size.y), u8(size.y >> 8), 0x80 | 7} // section 20: 2^8 colors
-	tool.save_put(control[:])
-	tool.save_put(place[:])
+	utility.save_put(control[:])
+	utility.save_put(place[:])
 	for &color in g.palette { // section 21
-		tool.save_put(color[:])
+		utility.save_put(color[:])
 	}
 	lzw_put(&g.writer, indexes[:size.x * size.y])
 }
@@ -313,7 +313,7 @@ Lzw_Writer :: struct {
 @(private="file")
 lzw_put :: proc "contextless" (w: ^Lzw_Writer, indexes: []u8) {
 	w.bits, w.bit_count, w.count = 0, 0, 0
-	tool.save_put({8}) // the bits of a pixel
+	utility.save_put({8}) // the bits of a pixel
 	lzw_reset(w)
 	code_put(w, LZW_CLEAR)
 	before := u32(indexes[0])
@@ -344,7 +344,7 @@ lzw_put :: proc "contextless" (w: ^Lzw_Writer, indexes: []u8) {
 		byte_put(w, u8(w.bits))
 	}
 	block_put(w)
-	tool.save_put({0}) // section 16
+	utility.save_put({0}) // section 16
 }
 
 @(private="file")
@@ -386,7 +386,7 @@ byte_put :: proc "contextless" (w: ^Lzw_Writer, byte: u8) {
 block_put :: proc "contextless" (w: ^Lzw_Writer) {
 	if w.count > 0 {
 		w.block[0] = u8(w.count)
-		tool.save_put(w.block[:w.count + 1])
+		utility.save_put(w.block[:w.count + 1])
 	}
 	w.count = 0
 }

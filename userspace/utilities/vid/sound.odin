@@ -4,7 +4,7 @@ import "lib:ipc"
 import "lib:media/flac"
 import "lib:media/mkv"
 import "lib:media/wave"
-import "lib:system/tool"
+import "lib:system/utility"
 
 /*
 Sound that has to become other sound: that of a WAV or FLAC file, or of another video, or the same at another speed.
@@ -41,7 +41,7 @@ samples_get :: proc "contextless" () -> ^[flac.SAMPLES_MOST]i64 {
 	return g_samples
 }
 
-voice_open :: proc "contextless" (word: tool.Word) {
+voice_open :: proc "contextless" (word: utility.Word) {
 	v := &g_voice
 	i := &v.input
 	file_open(i, word)
@@ -52,32 +52,32 @@ voice_open :: proc "contextless" (word: tool.Word) {
 		v.kind = .Track
 		input_open(i, word)
 		if i.sound < 0 {
-			tool.fail(word.text, ": there is no sound in it")
+			utility.fail(word.text, ": there is no sound in it")
 		}
 		i.picture = -1
 		t := &i.demuxer.tracks[i.sound]
 		v.rate, v.channels, v.depth, v.stride = t.rate, t.channels, t.depth, wave.BLOCK
 		if t.codec == .Flac {
 			if error := flac.open_header(&g_flac, bytes_load(i, t.private_at, t.private_size), samples_get()); error != .None {
-				tool.fail(word.text, ": ", flac.error_text(error))
+				utility.fail(word.text, ": ", flac.error_text(error))
 			}
 			v.stride = len(flac.channel_samples(&g_flac, 0))
 		}
 	case string(head[:]) == "RIFF":
 		v.kind = .Wave
 		if wrong := wave.open(&g_wave, input_read, i, i.size, samples_get()); wrong != "" {
-			tool.fail(word.text, ": ", wrong)
+			utility.fail(word.text, ": ", wrong)
 		}
 		v.rate, v.channels, v.depth, v.stride = g_wave.rate, g_wave.channels, g_wave.depth, wave.BLOCK
 	case:
 		v.kind = .Flac
 		if error := flac.open(&g_flac, input_read, i, i.size, samples_get()); error != .None {
-			tool.fail(word.text, ": ", flac.error_text(error))
+			utility.fail(word.text, ": ", flac.error_text(error))
 		}
 		v.rate, v.channels, v.depth, v.stride = g_flac.rate, g_flac.channels, g_flac.depth, len(flac.channel_samples(&g_flac, 0))
 	}
 	if v.channels > flac.CHANNELS_MOST || v.depth % 8 != 0 && v.kind != .Flac || v.depth > 32 || v.rate < 1 {
-		tool.fail(word.text, ": the sound is of a kind that it does not know")
+		utility.fail(word.text, ": the sound is of a kind that it does not know")
 	}
 }
 
@@ -172,7 +172,7 @@ block_next :: proc "contextless" () {
 		status: flac.Status
 		v.count, status = flac.next(&g_flac)
 		if status == .Damaged {
-			tool.fail(i.name, ": a part of the file is damaged")
+			utility.fail(i.name, ": a part of the file is damaged")
 		}
 		v.ended = status == .End
 		v.count = 0 if v.ended else v.count
@@ -200,7 +200,7 @@ block_next :: proc "contextless" () {
 		if i.demuxer.tracks[i.sound].codec == .Flac {
 			ok: bool
 			if v.count, ok = flac.decode_packet(&g_flac, bytes_load(i, p.file_offset, p.size)); !ok {
-				tool.fail(i.name, ": the sound is damaged")
+				utility.fail(i.name, ": the sound is damaged")
 			}
 			p.size = 0
 		} else {

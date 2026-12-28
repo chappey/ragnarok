@@ -4,7 +4,7 @@ import "lib:fmt"
 import "lib:git"
 import "lib:ipc"
 import "lib:system/settings"
-import "lib:system/tool"
+import "lib:system/utility"
 
 g_save: ipc.Save
 g_adding: git.Adding
@@ -48,27 +48,27 @@ unstage_put :: proc "contextless" () {
 commit_make :: proc "contextless" () {
 	text, message: [16 << 10]u8 // a line of words is shorter
 	count, at := 0, 0
-	for word in tool.option_next("m", &at) {
+	for word in utility.option_next("m", &at) {
 		count += copy(text[count:], "\n\n" if count > 0 else "")
 		count += copy(text[count:], word.text)
 	}
 	c := git.Committing{time = ipc.now_unix(), message = git.message_clean(string(text[:count]), message[:])}
 	if c.message == "" {
-		tool.fail("the commit message is empty")
+		utility.fail("the commit message is empty")
 	}
 
 	config: [16 << 10]u8
 	who: [600]u8
 	known := false
-	if file := tool.g_looked[0]; file != nil && ipc.fs_call(file, .Open) == .None && file.channel.size <= u64(len(config)) {
+	if file := utility.g_looked[0]; file != nil && ipc.fs_call(file, .Open) == .None && file.channel.size <= u64(len(config)) {
 		if bytes, error := ipc.fs_read(file, 0, len(config)); error == .None {
 			c.who, known = git.person_write(string(config[:copy(config[:], bytes)]), who[:])
 		}
 	}
 	if !known {
-		tool.fail("no author is set. Add this to 1:/.gitconfig:\n\n[user]\n\tname = Your Name\n\temail = you@example.com")
+		utility.fail("no author is set. Add this to 1:/.gitconfig:\n\n[user]\n\tname = Your Name\n\temail = you@example.com")
 	}
-	if file := tool.g_looked[1]; file != nil {
+	if file := utility.g_looked[1]; file != nil {
 		if s, error := settings.load(file); error == .None {
 			c.offset_min = settings.offset_at(&s, c.time)
 		}
@@ -77,10 +77,10 @@ commit_make :: proc "contextless" () {
 	g_store.writer = g_writer
 	error := git.commit(&g_store, &c)
 	if error == .Nothing {
-		tool.fail("nothing to commit. Use git add for changed files first")
+		utility.fail("nothing to commit. Use git add for changed files first")
 	}
 	if error == .Unfinished {
-		tool.fail(git.error_text(error), ". Finish it with another git")
+		utility.fail(git.error_text(error), ". Finish it with another git")
 	}
 	check(error, c.path if c.path != "" else c.branch if c.branch != "" else "HEAD")
 	put("[")
@@ -105,14 +105,14 @@ changes_check :: proc "contextless" (error: git.Error) {
 		}
 		size, most: [32]u8
 		buffer: [512]u8
-		tool.fail(git.text_clean(about, buffer[:]), " has ", fmt.size_text(size[:], a.size), ", and one file can have ", fmt.size_text(most[:], git.OBJECT_BYTES_MOST), " here. Nothing was changed")
+		utility.fail(git.text_clean(about, buffer[:]), " has ", fmt.size_text(size[:], a.size), ", and one file can have ", fmt.size_text(most[:], git.OBJECT_BYTES_MOST), " here. Nothing was changed")
 	case .Refused:
 		if a.why != "" {
 			buffer: [512]u8
-			tool.fail(git.text_clean(about, buffer[:]), ": ", a.why, ". Nothing was changed")
+			utility.fail(git.text_clean(about, buffer[:]), ": ", a.why, ". Nothing was changed")
 		}
 	case .Locked:
-		tool.fail("the index is locked by another git, or one that was interrupted. If none is running, remove ", git.INDEX_LOCK)
+		utility.fail("the index is locked by another git, or one that was interrupted. If none is running, remove ", git.INDEX_LOCK)
 	}
 	check(error, about)
 }

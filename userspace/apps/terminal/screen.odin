@@ -27,7 +27,7 @@ Ink :: enum u8 {
 	Folder,
 	Match, // what a pattern found
 	Quiet, // what stands beside it
-	// Those behind are colors that a tool chose: see colors.odin
+	// Those behind are colors that a utility chose: see colors.odin
 }
 
 Glyph :: bit_field u32 {
@@ -35,7 +35,7 @@ Glyph :: bit_field u32 {
 	ink:       Ink  | 8,
 }
 
-// All that only a window needs. A tool's line has none, and starts in a third of the memory without.
+// All that only a window needs. A utility's line has none, and starts in a third of the memory without.
 Screen :: struct {
 	grid:  font.Grid,
 	lines: [LINES]u64, // where each begins

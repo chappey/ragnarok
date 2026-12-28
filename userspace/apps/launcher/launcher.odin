@@ -18,7 +18,7 @@ package launcher
 import "lib:fmt"
 import "lib:ipc"
 import "lib:system/launch"
-import "lib:system/tool"
+import "lib:system/registry"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -44,14 +44,14 @@ Item :: struct {
 	about:    string, // what an app of the system, or a command, does
 	icon:     Icon,
 	habit:    int, // points for how much it is in use
-	category: tool.Category,
+	category: registry.Category,
 	name:     [NAME_MOST]u8,
 	length:   int,
 }
 
 g_items: [ITEMS_MOST]Item
 g_item_count: int
-g_matches: [ITEMS_MOST + len(tool.Category)]int // items, or for the title of a category HEADER and its number
+g_matches: [ITEMS_MOST + len(registry.Category)]int // items, or for the title of a category HEADER and its number
 g_found: int // matches without those titles
 g_query: ui.Field
 g_tab: Tab
@@ -164,9 +164,9 @@ apps_read :: proc "contextless" () {
 }
 
 // The program of the system with that name, if it makes sense when it is started by itself.
-app_alone :: proc "contextless" (name: string) -> ^tool.App {
+app_alone :: proc "contextless" (name: string) -> ^registry.App {
 	at := 0
-	for app in tool.app_next(&at) {
+	for app in registry.app_next(&at) {
 		if app.alone && fmt.equal_fold(name, app.name) {
 			return app
 		}
@@ -208,7 +208,7 @@ matches_find :: proc "contextless" () {
 		return
 	}
 	if has_sections() {
-		for category in tool.Category {
+		for category in registry.Category {
 			titled := false
 			for item, index in g_items[:g_item_count] {
 				if item.tab != .Apps || item.category != category {
@@ -253,7 +253,7 @@ item_score :: proc "contextless" (item: ^Item, query: string) -> i16 {
 	if ok {
 		tier = tier_of(marks, len(query))
 	}
-	if tier < .Elsewhere && (fmt.find_fold(item.about, query) >= 0 || item.tab == .Apps && !g_wallpapers && fmt.find_fold(tool.category_names[item.category], query) >= 0) {
+	if tier < .Elsewhere && (fmt.find_fold(item.about, query) >= 0 || item.tab == .Apps && !g_wallpapers && fmt.find_fold(registry.category_names[item.category], query) >= 0) {
 		tier, points = .Elsewhere, 0
 	}
 	return score_make(tier, points + bonus)
@@ -359,7 +359,7 @@ item_open :: proc "contextless" (item: ^Item) {
 				character = fmt.lower(character)
 			}
 			recent_add(name)
-			if entry := tool.app_find(name); entry != nil && entry.direct {
+			if entry := registry.app_find(name); entry != nil && entry.direct {
 				ipc.run_begin(entry.grants if app.g_sound != nil else entry.grants - {.Audio}) // init refuses what is not there
 				ipc.run_add(name)
 				ipc.run_end()

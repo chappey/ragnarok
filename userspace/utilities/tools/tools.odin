@@ -1,16 +1,17 @@
 /*
-Tools for text, after the ones every Unix has, with the options that see use. All are in one image,
+Utilities for text, after the ones every Unix has, with the options that see use. All are in one image,
 and each that runs is a program of its own, from bytes to bytes. Services 7
 */
 package tools
 
 import "lib:crypto/hash"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/registry"
+import "lib:system/utility"
 
 WORK_BYTES :: 8 * 1024 * 1024 // our choice
 
-OPTIONS_MOST :: 16 // our choice: of one tool
+OPTIONS_MOST :: 16 // our choice: of one utility
 
 g_flags: [128]bool // by the letter
 g_values: [128]string
@@ -18,14 +19,14 @@ g_longs: [OPTIONS_MOST]struct { // those with longer names, by their place in th
 	given: bool,
 	value: string,
 }
-g_entry: ^tool.Entry // of a tool with verbs, that of the verb
+g_entry: ^registry.Entry // of a utility with verbs, that of the verb
 g_words: [2]string
 g_usage: [128]u8
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	tool.connect(start)
-	g.input, g.before = tool.g_pipes.input, tool.g_pipes.before
+	utility.connect(start)
+	g.input, g.before = utility.g_pipes.input, utility.g_pipes.before
 	g.work = ipc.memory_new(WORK_BYTES)[:WORK_BYTES]
 	#partial switch args_read() {
 	case .Grep:   grep()
@@ -46,26 +47,26 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	case .Tar:    tar()
 	case .Json:   json_pick()
 	case .Csv:    csv()
-	case:         fail("no such tool")
+	case:         fail("no such utility")
 	}
 	finish()
 }
 
 // The files that we are fed are not among the words, so every operand is a pattern, a script or the like, or
-// the path of something in tool.g_files.
-args_read :: proc "contextless" () -> (id: tool.Id) {
+// the path of something in utility.g_files.
+args_read :: proc "contextless" () -> (id: registry.Id) {
 	at := 0
 	name, _ := ipc.arg_next(&at)
 	known: bool
-	if id, known = tool.tool_find(name); !known {
-		fail("no such tool")
+	if id, known = registry.utility_find(name); !known {
+		fail("no such utility")
 	}
-	g_entry = &tool.tools[id]
-	reader := tool.Reader{entry = g_entry}
+	g_entry = &registry.utilities[id]
+	reader := registry.Reader{entry = g_entry}
 	value: ^string // of the option that came last
 	words := 0
 	for word in ipc.arg_next(&at) {
-		kind, _ := tool.word_read(&reader, word)
+		kind, _ := registry.word_read(&reader, word)
 		g_entry = reader.entry
 		switch kind {
 		case .Value:            value^ = word
@@ -81,14 +82,14 @@ args_read :: proc "contextless" () -> (id: tool.Id) {
 	if reader.pending != nil {
 		fail("a value is missing at the end")
 	}
-	if words < tool.args_least(g_entry, told = true) || len(g_entry.verbs) > 0 {
-		fail("needs ", tool.usage(g_entry, g_usage[:]))
+	if words < registry.args_least(g_entry, told = true) || len(g_entry.verbs) > 0 {
+		fail("needs ", registry.usage(g_entry, g_usage[:]))
 	}
 	return
 }
 
 // Returns where a value in the next word goes.
-option_read :: proc "contextless" (entry: ^tool.Entry, word: string) -> (value: ^string) {
+option_read :: proc "contextless" (entry: ^registry.Entry, word: string) -> (value: ^string) {
 	if word == "--" {
 		return
 	}
@@ -101,18 +102,18 @@ option_read :: proc "contextless" (entry: ^tool.Entry, word: string) -> (value: 
 			}
 		}
 		if word[1] == '-' {
-			fail("no option ", word, ". Use: ", tool.usage(entry, g_usage[:]))
+			fail("no option ", word, ". Use: ", registry.usage(entry, g_usage[:]))
 		}
 	}
-	if tool.is_count(entry, word) {
+	if registry.is_count(entry, word) {
 		g_values['n'] = word[1:]
 		return
 	}
 	for i in 1 ..< len(word) {
 		letter := word[i]
-		flag := tool.flag_find(entry, word[i:i + 1])
+		flag := registry.flag_find(entry, word[i:i + 1])
 		if flag == nil {
-			fail("no option ", word[i:i + 1], ". Use: ", tool.usage(entry, g_usage[:]))
+			fail("no option ", word[i:i + 1], ". Use: ", registry.usage(entry, g_usage[:]))
 		}
 		if flag.value != "" {
 			g_values[letter] = word[i + 1:]
@@ -235,7 +236,7 @@ tail :: proc "contextless" () {
 		if count > 0 {
 			put(kept[from:to])
 			if to > from && kept[to - 1] != '\n' {
-				tool.open_line()
+				utility.open_line()
 			}
 		}
 	}

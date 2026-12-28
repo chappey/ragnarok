@@ -2,7 +2,7 @@ package terminal
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/registry"
 
 // Files, by way of the services of their volumes. Their responses are not trusted either. Services 3
 
@@ -132,13 +132,13 @@ command_ls :: proc "contextless" (args: []string) {
 	words: [WORDS_MOST]string // the first is the current folder if there is no other
 	count := 0
 	within := false
-	reader := tool.Reader{entry = &tool.tools[.Ls]}
+	reader := registry.Reader{entry = &registry.utilities[.Ls]}
 	for arg in args {
-		if kind, _ := tool.word_read(&reader, arg); kind == .Operand {
+		if kind, _ := registry.word_read(&reader, arg); kind == .Operand {
 			words[count] = arg
 			count += 1
 		} else {
-			within |= tool.has_feeder(reader.entry, arg)
+			within |= registry.has_feeder(reader.entry, arg)
 		}
 	}
 	g_walk = {words = words[:max(count, 1)], within = within, folders = true, inside = true}

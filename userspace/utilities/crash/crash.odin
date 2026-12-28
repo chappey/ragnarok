@@ -8,7 +8,7 @@ package crash
 import "lib:fmt"
 import "lib:ipc"
 import "lib:system/symbols"
-import "lib:system/tool"
+import "lib:system/utility"
 
 TABLE_BYTES_MOST :: 1 << 20 // our choice: the largest has some 100 KiB
 LOG_BYTES_MOST   :: 1 << 20 // our choice: init ends a file at half of that
@@ -21,29 +21,29 @@ g_memory: []u8
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	_, _, words := tool.open(start)
-	program, by_program := tool.option("p")
-	_, by_address := tool.option("a")
+	_, _, words := utility.open(start)
+	program, by_program := utility.option("p")
+	_, by_address := utility.option("a")
 	if by_program != by_address {
-		tool.fail("-p and -a belong together, as in: crash -p kernel -a 1a2b30")
+		utility.fail("-p and -a belong together, as in: crash -p kernel -a 1a2b30")
 	}
 	g_memory = ipc.memory_new(TABLE_BYTES_MOST)[:TABLE_BYTES_MOST]
 	if by_program {
 		if len(words) > 0 {
-			tool.fail("it reads a log, or says what is at addresses, but not both")
+			utility.fail("it reads a log, or says what is at addresses, but not both")
 		}
 		if !table_load(program.text) {
-			tool.fail("this system has no names of ", program.text)
+			utility.fail("this system has no names of ", program.text)
 		}
 		at := 0
-		for word in tool.option_next("a", &at) {
+		for word in utility.option_next("a", &at) {
 			value, count := symbols.hex_read(word.text)
 			if count != len(word.text) || count == 0 {
-				tool.fail(word.text, " is not a hexadecimal address")
+				utility.fail(word.text, " is not a hexadecimal address")
 			}
 			address_put(value)
 		}
-		tool.finish()
+		utility.finish()
 	}
 
 	log: string
@@ -55,13 +55,13 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			count, error = ipc.fs_load(words[0].files, bytes)
 		}
 		if error != .None {
-			tool.fail(words[0].text, ": ", ipc.fs_error_text(error))
+			utility.fail(words[0].text, ": ", ipc.fs_error_text(error))
 		}
 		log = string(bytes[:count])
 	} else {
 		t := ipc.telemetry_map()
 		if t == nil {
-			tool.fail("it was not given the log of the kernel")
+			utility.fail("it was not given the log of the kernel")
 		}
 		ipc.telemetry_refresh(t)
 		log = string(t.log[:min(t.log_count, ipc.LOG_BYTES)])
@@ -69,25 +69,25 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	found := false
 	for c in symbols.crash_next(&log) {
 		if found {
-			tool.put("\n")
+			utility.put("\n")
 		}
 		found = true
-		tool.put(c.program)
-		tool.put(": ")
-		tool.put(c.reason)
-		tool.put(" ")
-		tool.put(c.details)
-		tool.put("\n")
+		utility.put(c.program)
+		utility.put(": ")
+		utility.put(c.reason)
+		utility.put(" ")
+		utility.put(c.details)
+		utility.put("\n")
 		table_load(c.program)
 		for i in 0 ..< c.count {
-			tool.put("  in " if i == 0 else "  called from ")
+			utility.put("  in " if i == 0 else "  called from ")
 			address_put(c.at[i])
 		}
 	}
 	if !found {
-		tool.fail("the processor has ended no program, as far as this log goes back")
+		utility.fail("the processor has ended no program, as far as this log goes back")
 	}
-	tool.finish()
+	utility.finish()
 }
 
 // A name, and how far behind its beginning. Without one, the address.
@@ -96,8 +96,8 @@ address_put :: proc "contextless" (at: u64) {
 	offset := at - symbols.PROGRAM_BASE if at >= symbols.PROGRAM_BASE else at
 	if g_table_there {
 		if name, into, ok := symbols.find(g_table, offset, &name_buffer); ok {
-			tool.put(name)
-			tool.put(" + ")
+			utility.put(name)
+			utility.put(" + ")
 			hex_put(u64(into))
 			return
 		}
@@ -117,9 +117,9 @@ hex_put :: proc "contextless" (value: u64) {
 			break
 		}
 	}
-	tool.put("0x")
-	tool.put(text[at:])
-	tool.put("\n")
+	utility.put("0x")
+	utility.put(text[at:])
+	utility.put("\n")
 }
 
 // The table of a program, if it is not the one that is there already.
@@ -129,7 +129,7 @@ table_load :: proc "contextless" (program: string) -> bool {
 	}
 	g_table_there = false
 	g_table_of_count = copy(g_table_of[:], program)
-	files := tool.g_looked[0]
+	files := utility.g_looked[0]
 	path: [ipc.NAME_BYTES_MOST + 8]u8
 	if files == nil || len(program) > ipc.NAME_BYTES_MOST || !ipc.path_is_below(program) {
 		return false

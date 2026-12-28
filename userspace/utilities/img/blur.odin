@@ -3,7 +3,7 @@ package img
 import "lib:draw/image"
 import "lib:ipc"
 import "lib:math"
-import "lib:system/tool"
+import "lib:system/utility"
 
 /*
 A blur by the bell curve, across each row and then down over the rows, which are kept in a ring. So it needs no
@@ -26,7 +26,7 @@ g_blur: struct {
 
 blur :: proc "contextless" () {
 	reach := RADIUS
-	if value, given := tool.option("radius"); given {
+	if value, given := utility.option("radius"); given {
 		reach = option_number("radius", value.text, 1, RADIUS_MOST)
 	}
 	picture_open()

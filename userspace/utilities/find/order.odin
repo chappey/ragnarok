@@ -4,7 +4,7 @@ import "lib:dsa"
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/utility"
 
 /*
 All that fits is kept until the end of the walk, in memory of a fixed size: entries from its front, and their paths
@@ -35,7 +35,7 @@ order_begin :: proc "contextless" (by: string) {
 	case "name": o.before = by_name
 	case "size": o.before = by_size
 	case "time": o.before = by_time
-	case:        tool.fail("-sort by size, name or time, and not by ", by)
+	case:        utility.fail("-sort by size, name or time, and not by ", by)
 	}
 	o.memory = ipc.memory_new(ORDER_BYTES)[:ORDER_BYTES]
 	o.entries, o.end = ([^]Kept)(raw_data(o.memory)), ORDER_BYTES

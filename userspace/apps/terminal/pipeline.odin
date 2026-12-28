@@ -3,7 +3,7 @@ package terminal
 import "base:intrinsics"
 import "lib:ipc"
 import "lib:sys"
-import "lib:system/tool"
+import "lib:system/registry"
 import "lib:terminal/shell"
 
 /*
@@ -34,7 +34,7 @@ g_names: bool // there may be several files
 g_save: Path
 g_given: ^shell.Line // it has something for the first program: text, or a file behind <
 g_errors_out: bool // what goes wrong is told where the output goes
-g_paths: [WORDS_MOST]string // of the first tool
+g_paths: [WORDS_MOST]string // of the first utility
 
 OF_APP :: " opens a window, so it cannot be a part of a line with | or >\n"
 
@@ -56,7 +56,7 @@ line_run :: proc "contextless" (l: ^shell.Line) {
 	}
 	name := l.stages[0][0] if count > 0 else ""
 	args := l.stages[0][1:] if count > 0 else nil
-	if app := tool.app_find(name); app != nil {
+	if app := registry.app_find(name); app != nil {
 		if count > 1 || into != "" || g_given != nil {
 			error_write(name, OF_APP)
 		} else if args_check(app, args) {
@@ -64,10 +64,10 @@ line_run :: proc "contextless" (l: ^shell.Line) {
 		}
 		return
 	}
-	id, known := tool.tool_find(name)
+	id, known := registry.utility_find(name)
 	command := g_runners[id] if known else nil
 	reads := known && id == .Cat && len(args) == 0 && g_given != nil // the one command that can
-	if command != nil && !reads && !args_check(&tool.tools[id], args) {
+	if command != nil && !reads && !args_check(&registry.utilities[id], args) {
 		return
 	}
 	if command != nil && !reads && g_given != nil {
@@ -89,7 +89,7 @@ line_run :: proc "contextless" (l: ^shell.Line) {
 		out(transmute([]u8)l.text)
 	} else if len(programs) == 0 || stages_begin() {
 		if command == nil && len(programs) == 1 && into == "" && g_given == nil && lent_allowed(id, known) {
-			lent_feed(name, tool.tools[id].colors)
+			lent_feed(name, registry.utilities[id].colors)
 		} else if command == nil {
 			files_feed()
 		} else {
@@ -141,20 +141,20 @@ save_open :: proc "contextless" (into: string, behind: bool) -> bool {
 	}
 	return true
 }
-// Writes the request to init. What the first tool reads stays here, in g_walk: a tool gets no path.
+// Writes the request to init. What the first utility reads stays here, in g_walk: a utility gets no path.
 stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -> bool {
 	g_stage_count, g_code = 0, 0
 	g_names = false
 	ipc.run_begin({.Pipes})
 	for words, number in programs {
-		id, known := tool.tool_find(words[0])
-		if known && g_runners[id] == nil && (number == 0 && reads_files || tool.reads_input(&tool.tools[id])) {
-			tool_prepare(&tool.tools[id], words, reads_files && number == 0) or_return
+		id, known := registry.utility_find(words[0])
+		if known && g_runners[id] == nil && (number == 0 && reads_files || registry.reads_input(&registry.utilities[id])) {
+			tool_prepare(&registry.utilities[id], words, reads_files && number == 0) or_return
 		} else {
 			if known {
 				return error_write(words[0], " takes nothing from a |, so it can only come first\n")
 			}
-			if tool.app_find(words[0]) != nil {
+			if registry.app_find(words[0]) != nil {
 				return error_write(words[0], OF_APP)
 			}
 			if !is_program(words[0]) {
@@ -178,9 +178,9 @@ stages_prepare :: proc "contextless" (programs: [][]string, reads_files: bool) -
 	return true
 }
 
-// Adds a tool to the request. Of the paths among its words it gets the files that it is given, and does not
+// Adds a utility to the request. Of the paths among its words it gets the files that it is given, and does not
 // hear of those that it is fed.
-tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_files: bool) -> bool {
+tool_prepare :: proc "contextless" (entry: ^registry.Utility, words: []string, reads_files: bool) -> bool {
 	if .Record in entry.grants {
 		ipc.g_start.request.flags += {.Record}
 	}
@@ -201,30 +201,30 @@ tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_fi
 		run_near(entry, words) or_return
 	}
 	paths := 0
-	reader := tool.Reader{entry = entry}
+	reader := registry.Reader{entry = entry}
 	within, known := false, true
 	for word in words[1:] {
-		kind, type := tool.word_read(&reader, word)
-		arg: tool.Arg
+		kind, type := registry.word_read(&reader, word)
+		arg: registry.Arg
 		if kind == .Unknown && len(reader.entry.verbs) > 0 {
 			known = false
 			break
 		}
 		if kind == .Operand {
 			ok: bool
-			if arg, ok = tool.arg_for(reader.entry, reader.operands - 1, word); !ok {
+			if arg, ok = registry.arg_for(reader.entry, reader.operands - 1, word); !ok {
 				known = false
 				break
 			}
 		}
-		if tool.is_given(arg) || (kind == .Value && tool.is_file(type)) {
+		if registry.is_given(arg) || (kind == .Value && registry.is_file(type)) {
 			for _ in 0 ..< (2 if type == .Output_Twice else 1) {
-				run_path(word, type, read_only = !tool.is_output(type)) or_return
+				run_path(word, type, read_only = !registry.is_output(type)) or_return
 			}
 			continue
 		}
 		if kind != .Operand || type != .Path {
-			within |= kind == .Option && tool.has_feeder(entry, word)
+			within |= kind == .Option && registry.has_feeder(entry, word)
 			word_add(word) or_return
 			continue
 		}
@@ -235,14 +235,14 @@ tool_prepare :: proc "contextless" (entry: ^tool.Tool, words: []string, reads_fi
 		paths += 1
 	}
 	verb := reader.entry
-	if next := tool.arg_at(verb, reader.operands); next != nil && next.count == .Optional && tool.is_folder(next.type) && tool.is_given(next^) && !g_folder_missing {
+	if next := registry.arg_at(verb, reader.operands); next != nil && next.count == .Optional && registry.is_folder(next.type) && registry.is_given(next^) && !g_folder_missing {
 		run_path("", next.type, read_only = next.type == .Folder) or_return // the current one
 	}
 	// Whoever is fed nothing by name can still read the pipe, if there is one.
-	waits := !entry.talks && paths == 0 && tool.reads_input(entry) && reads_files && !g_input_given && g_given == nil
-	if !known || len(verb.verbs) > 0 || reader.operands < tool.args_least(verb) || waits {
+	waits := !entry.talks && paths == 0 && registry.reads_input(entry) && reads_files && !g_input_given && g_given == nil
+	if !known || len(verb.verbs) > 0 || reader.operands < registry.args_least(verb) || waits {
 		buffer: [128]u8
-		return error_write("Usage: ", entry.name, " ", verb.name if verb != entry else "", " " if verb != entry else "", tool.usage(verb, buffer[:]), "\n")
+		return error_write("Usage: ", entry.name, " ", verb.name if verb != entry else "", " " if verb != entry else "", registry.usage(verb, buffer[:]), "\n")
 	}
 	run_looks(entry.looks) or_return
 	if entry.makes != "" {

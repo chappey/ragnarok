@@ -5,7 +5,7 @@ import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
 import "lib:math"
-import "lib:system/tool"
+import "lib:system/utility"
 
 /*
 Files as they were at a run, into any folder. Each gets its name only if it has what the list says, so a restore that
@@ -16,32 +16,32 @@ unless --over says otherwise. Services 86.5
 g_target: ^ipc.Files
 g_versions: Table // of each path the copies that can be what a run had, see Entry.later
 
-restore :: proc "contextless" (from, to: tool.Word, paths: []tool.Word) {
-	at, chosen := tool.option("at")
-	_, over := tool.option("over")
+restore :: proc "contextless" (from, to: utility.Word, paths: []utility.Word) {
+	at, chosen := utility.option("at")
+	_, over := utility.option("over")
 	root: [ipc.PATH_BYTES_MOST + 16]u8
 	if is_within(to.text, root_text(root[:], from.text)) {
-		tool.fail("that is in the backup itself")
+		utility.fail("that is in the backup itself")
 	}
 	g_target = to.files
 	if error := ipc.fs_call(g_target, .Open); error != .None || !g_target.channel.is_directory {
-		tool.fail(to.text, ": ", ipc.fs_error_text(error if error != .None else .Not_Found))
+		utility.fail(to.text, ": ", ipc.fs_error_text(error if error != .None else .Not_Found))
 	}
 	if !g_target.writable {
-		tool.fail("nothing can be written to ", to.text)
+		utility.fail("nothing can be written to ", to.text)
 	}
 	runs_read(from.files, from.text)
 	l := run_choose(at.text, chosen)
 	text, date: [96]u8
 	note_begin()
-	tool.put(fmt.bprintf(text[:], "Run %i of %s, made of ", l.run, date_text(date[:], l.date)))
+	utility.put(fmt.bprintf(text[:], "Run %i of %s, made of ", l.run, date_text(date[:], l.date)))
 	path_put(l.folder)
-	tool.put("\n")
+	utility.put("\n")
 	versions_read(l.run)
 	restore_room_check(l, paths)
 
 	counts: [Restored]int
-	found: [tool.OPERANDS_MOST]bool
+	found: [utility.OPERANDS_MOST]bool
 	g_doing = "Got back"
 	named := u64(0)
 	rest := l.entries
@@ -64,7 +64,7 @@ restore :: proc "contextless" (from, to: tool.Word, paths: []tool.Word) {
 		problem("That run", "it is ", lacks)
 	case l.is_old:
 		note_begin()
-		tool.put("That run was made before it was noted what could not be saved, so it may lack something\n")
+		utility.put("That run was made before it was noted what could not be saved, so it may lack something\n")
 	}
 	for path, i in paths {
 		if !found[i] {
@@ -72,7 +72,7 @@ restore :: proc "contextless" (from, to: tool.Word, paths: []tool.Word) {
 		}
 	}
 	note_begin()
-	tool.put(fmt.bprintf(text[:], "Got back %i, %i were as they should be already\n", counts[.Done], counts[.Same]))
+	utility.put(fmt.bprintf(text[:], "Got back %i, %i were as they should be already\n", counts[.Done], counts[.Same]))
 }
 
 // The list of a run that is asked for, or of the last one.
@@ -82,15 +82,15 @@ run_choose :: proc "contextless" (text: string, chosen: bool) -> List {
 		number, _ := fmt.parse_u64(text)
 		run = run_find(number)
 		if run == nil || !run.has_list {
-			tool.fail("no completed backup ", text, ". `backup list` shows them")
+			utility.fail("no completed backup ", text, ". `backup list` shows them")
 		}
 	}
 	if run == nil {
-		tool.fail("no run has come to its end yet. What there is of the first one is in the folder ", NOW)
+		utility.fail("no run has come to its end yet. What there is of the first one is in the folder ", NOW)
 	}
 	l, _, ok := list_load(run.number)
 	if !ok {
-		tool.fail(list_path(run.number), " is damaged. An older run may still be whole, see `backup list` and --at. The files themselves are in ", NOW)
+		utility.fail(list_path(run.number), " is damaged. An older run may still be whole, see `backup list` and --at. The files themselves are in ", NOW)
 	}
 	return l
 }
@@ -132,7 +132,7 @@ versions_add :: proc "contextless" (root: string, run: u64) {
 }
 
 @(private="file")
-is_wanted :: proc "contextless" (path: string, wanted: []tool.Word, found: []bool) -> (wants: bool) {
+is_wanted :: proc "contextless" (path: string, wanted: []utility.Word, found: []bool) -> (wants: bool) {
 	for word, i in wanted {
 		text := word.text
 		for text != "" && text[0] == '/' {
@@ -146,13 +146,13 @@ is_wanted :: proc "contextless" (path: string, wanted: []tool.Word, found: []boo
 }
 
 @(private="file")
-restore_room_check :: proc "contextless" (l: List, paths: []tool.Word) {
+restore_room_check :: proc "contextless" (l: List, paths: []utility.Word) {
 	room, error := ipc.fs_room(g_target)
 	if error != .None {
 		return
 	}
 	needed := u64(0)
-	found: [tool.OPERANDS_MOST]bool
+	found: [utility.OPERANDS_MOST]bool
 	rest := l.entries
 	for line in line_next(&rest) {
 		if line.missed == .No && !line.is_folder && is_wanted(line.path, paths, found[:]) {
@@ -164,7 +164,7 @@ restore_room_check :: proc "contextless" (l: List, paths: []tool.Word) {
 	}
 	if needed > room.free {
 		one, two: [64]u8
-		tool.fail("there is no room: it needs ", size_text(one[:], needed), ", and ", size_text(two[:], room.free), " are free. Nothing was written")
+		utility.fail("there is no room: it needs ", size_text(one[:], needed), ", and ", size_text(two[:], room.free), " are free. Nothing was written")
 	}
 }
 
@@ -234,7 +234,7 @@ copy_restore :: proc "contextless" (e: ^Entry, line: Line) -> (found: bool, erro
 		backup_check(read_error)
 		return
 	}
-	save := &tool.g_save
+	save := &utility.g_save
 	error = ipc.save_begin(save, g_target, line.path)
 	if above := path_above(line.path); error == .Not_Found && above != "" { // if only some paths are wanted
 		folders_make(g_target, above) or_return
@@ -279,7 +279,7 @@ restore_check :: proc "contextless" (path: string, error: ipc.Fs_Error) -> Resto
 	case .Refused, .Busy, .Exists, .Not_Found:
 		problem(path, ipc.fs_error_text(error))
 	case:
-		tool.fail("it stopped at ", path, ": ", ipc.fs_error_text(error), ". What it got back is whole. The same line goes on with the rest")
+		utility.fail("it stopped at ", path, ": ", ipc.fs_error_text(error), ". What it got back is whole. The same line goes on with the rest")
 	}
 	return .Not
 }

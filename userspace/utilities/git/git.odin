@@ -15,7 +15,7 @@ package git_tool
 import "lib:fmt"
 import "lib:git"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/utility"
 
 g_store: git.Store
 g_near: ^ipc.Files // the folder that has .git in it
@@ -27,27 +27,27 @@ Revision :: struct {
 	is_out: bool, // what leads to it is ruled out
 }
 
-g_revisions: [2 * tool.OPERANDS_MOST]Revision
+g_revisions: [2 * utility.OPERANDS_MOST]Revision
 g_revision_count: int
-g_paths: [tool.OPERANDS_MOST]string // from the top of the repository
+g_paths: [utility.OPERANDS_MOST]string // from the top of the repository
 g_path_count: int
 g_path_text: [32 << 10]u8
 g_path_used: int
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	_, verb, words := tool.open(start)
-	g_near, g_below = tool.g_near, tool.g_below
+	_, verb, words := utility.open(start)
+	g_near, g_below = utility.g_near, utility.g_below
 	if g_near == nil {
-		tool.fail("it was given no repository")
+		utility.fail("it was given no repository")
 	}
-	g_columns, _ = tool.screen_size()
+	g_columns, _ = utility.screen_size()
 	if verb == "init" { // so there is none to be read
 		init_put()
-		tool.finish()
+		utility.finish()
 	}
 	if error := git.open(&g_store, {find, load, list, take, give}); error != .None {
-		tool.fail("the repository cannot be read: ", git.error_text(error))
+		utility.fail("the repository cannot be read: ", git.error_text(error))
 	}
 	switch verb {
 	case "status":
@@ -74,7 +74,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		words_read(words, only_paths = true)
 		unstage_put()
 	}
-	tool.finish()
+	utility.finish()
 }
 
 // Ends the program if something went wrong. What it was about can be a name from the repository, and wherever the message
@@ -88,14 +88,14 @@ check :: proc "contextless" (error: git.Error, about: ..string) {
 	for part in about {
 		count += copy(text[count:], part)
 	}
-	tool.fail(git.text_clean(string(text[:count]), clean[:]), ": ", git.error_text(error), ", as one of its packs has an index of the first version" if error == .Missing && g_store.pack_skipped else "")
+	utility.fail(git.text_clean(string(text[:count]), clean[:]), ": ", git.error_text(error), ", as one of its packs has an index of the first version" if error == .Missing && g_store.pack_skipped else "")
 }
 
 // -- The words --
 
 // First revisions, among them those with .. between two, and then paths. A -- before the paths says that no more
 // revisions come.
-words_read :: proc "contextless" (words: []tool.Word, only_paths := false) {
+words_read :: proc "contextless" (words: []utility.Word, only_paths := false) {
 	paths_at := 0 if only_paths else len(words)
 	for i in 0 ..< len(words) - plain_count() {
 		if i >= paths_at {
@@ -104,7 +104,7 @@ words_read :: proc "contextless" (words: []tool.Word, only_paths := false) {
 		if !revision_add(words[i].text) {
 			paths_at = i
 			if _, error := find(path_of(words[i].text)); error != .None {
-				tool.fail(words[i].text, ": unknown revision or path. Use -- to separate paths from revisions")
+				utility.fail(words[i].text, ": unknown revision or path. Use -- to separate paths from revisions")
 			}
 			g_path_used = 0
 		}
@@ -143,7 +143,7 @@ revision_add :: proc "contextless" (text: string) -> bool {
 	}
 	if at := fmt.find_fold(text, ".."); at >= 0 && text != ".." && !git.begins(text, "../") {
 		if git.begins(text[at:], "...") {
-			tool.fail("three dots are not supported, only two: ", text)
+			utility.fail("three dots are not supported, only two: ", text)
 		}
 		if !add(text[:at], true) {
 			return false
@@ -175,7 +175,7 @@ path_of :: proc "contextless" (text: string) -> string {
 			case "", ".":
 			case "..":
 				if count == 0 {
-					tool.fail("outside of the repository: ", text)
+					utility.fail("outside of the repository: ", text)
 				}
 				for count > 0 {
 					count -= 1
@@ -185,7 +185,7 @@ path_of :: proc "contextless" (text: string) -> string {
 				}
 			case:
 				if count + 1 + len(name) > len(room) || count + 1 + len(name) > git.PATH_BYTES_MOST {
-					tool.fail("too long: ", text)
+					utility.fail("too long: ", text)
 				}
 				if count > 0 {
 					room[count] = '/'
@@ -282,33 +282,33 @@ Color :: enum u8 {
 color_put :: proc "contextless" (color: Color) {
 	@(static, rodata) codes := [Color]string{.None = "\e[0m", .Name = "\e[33m", .Place = "\e[36m", .Gone = "\e[31m", .New = "\e[32m"} // ECMA-48, 8.3.117
 	if g_columns > 0 {
-		tool.put(codes[color])
+		utility.put(codes[color])
 	}
 }
 
 put :: proc "contextless" (parts: ..string) {
 	for part in parts {
-		tool.put(part)
+		utility.put(part)
 	}
 }
 
 // Text from the repository. On a screen nothing in it can be a command to that, such as one for colors.
 text_put :: proc "contextless" (text: string) {
 	if g_columns == 0 {
-		tool.put(text)
+		utility.put(text)
 		return
 	}
 	from := 0
 	for i := 0; i < len(text); i += 1 {
 		c := text[i]
 		if count := git.control_at(text, i); count > 0 && c != '\n' && c != '\t' {
-			tool.put(text[from:i])
-			tool.put("?" if c != '\r' else "")
+			utility.put(text[from:i])
+			utility.put("?" if c != '\r' else "")
 			from = i + count
 			i = from - 1
 		}
 	}
-	tool.put(text[from:])
+	utility.put(text[from:])
 }
 
 bytes_put :: proc "contextless" (bytes: []u8) {

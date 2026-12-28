@@ -3,7 +3,7 @@ package pdf
 import "lib:document/pdf"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/utility"
 import "lib:text/regex"
 
 // The lines of all pages that match a pattern, as `12:3: text`. Lines count as `pdf text 12` has them. Services 55.19
@@ -16,7 +16,7 @@ g_machine: regex.Machine
 
 search_put :: proc "contextless" (text: string) {
 	if error := regex.compile(&g_pattern, text, any_case = !has_capital(text)); error != .None {
-		tool.fail(regex.error_text(error), " in ", text)
+		utility.fail(regex.error_text(error), " in ", text)
 	}
 	chars := ([^]pdf.Char)(ipc.memory_new(CHARS_MOST * size_of(pdf.Char)))[:CHARS_MOST]
 	line := ipc.memory_new(CHARS_MOST * 4)[:CHARS_MOST * 4]
@@ -36,10 +36,10 @@ search_put :: proc "contextless" (text: string) {
 			}
 			if match, ok := regex.find(&g_pattern, &g_machine, line[:length]); ok && length > 0 {
 				found = true
-				tool.put_number(u64(page + 1))
-				tool.put(":")
-				tool.put_number(u64(number))
-				tool.put(": ")
+				utility.put_number(u64(page + 1))
+				utility.put(":")
+				utility.put_number(u64(number))
+				utility.put(": ")
 				snippet_put(line[:length], int(match[0]))
 			}
 			number, length = number + 1, 0
@@ -47,10 +47,10 @@ search_put :: proc "contextless" (text: string) {
 	}
 	if bad != .None {
 		digits: [20]u8
-		tool.fail(g_name, ": page ", fmt.format_u64(&digits, u64(bad_page)), ": ", pdf.error_text(bad))
+		utility.fail(g_name, ": page ", fmt.format_u64(&digits, u64(bad_page)), ": ", pdf.error_text(bad))
 	}
 	if !found {
-		tool.finish(1) // as grep does
+		utility.finish(1) // as grep does
 	}
 }
 
@@ -66,9 +66,9 @@ snippet_put :: proc "contextless" (line: []u8, match: int) {
 			to += 1
 		}
 	}
-	tool.put("..." if from > 0 else "")
+	utility.put("..." if from > 0 else "")
 	tidy_put(string(line[from:to]))
-	tool.put("...\n" if to < len(line) else "\n")
+	utility.put("...\n" if to < len(line) else "\n")
 }
 
 // Without one, capitals and small letters are the same. What follows a backslash is no letter.

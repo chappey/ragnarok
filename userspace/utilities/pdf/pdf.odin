@@ -12,7 +12,7 @@ import "lib:draw"
 import "lib:draw/image"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/utility"
 
 FILE_BYTES_MOST :: 72 << 20 // our choice. The rest of our 128 MiB is for the tables of such a file, and the text
 CHARS_MOST      :: 1 << 18 // our choice, of one page
@@ -29,10 +29,10 @@ g_buffer: [4096]u8 // for one line
 
 @(export, link_name = "program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	_, verb, words := tool.open(start)
+	_, verb, words := utility.open(start)
 	if verb == "merge" { // which opens one after the other
 		merge(words)
-		tool.finish()
+		utility.finish()
 	}
 	file_open(words[0])
 	switch verb {
@@ -44,28 +44,28 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	case "images": images_save()
 	case "split":  split(words[1].text)
 	}
-	tool.finish()
+	utility.finish()
 }
 
-file_open :: proc "contextless" (word: tool.Word) {
+file_open :: proc "contextless" (word: utility.Word) {
 	g_name = word.text
 	if error := ipc.fs_call(word.files, .Open); error != .None {
-		tool.fail(g_name, ": ", ipc.fs_error_text(error))
+		utility.fail(g_name, ": ", ipc.fs_error_text(error))
 	}
 	size := word.files.channel.size
 	if size > FILE_BYTES_MOST {
-		tool.fail(g_name, ": ", pdf.error_text(.Too_Large))
+		utility.fail(g_name, ": ", pdf.error_text(.Too_Large))
 	}
 	bytes := ipc.memory_new(max(int(size), 1))[:size]
 	g_file, g_file_bytes = bytes, int(size)
 	count, error := ipc.fs_load(word.files, bytes)
 	if error != .None {
-		tool.fail(g_name, ": ", ipc.fs_error_text(error))
+		utility.fail(g_name, ": ", ipc.fs_error_text(error))
 	}
 	memory := ipc.memory_new(pdf.MEMORY_BYTES_GOOD)[:pdf.MEMORY_BYTES_GOOD]
 	g_file_memory = memory
 	if error := pdf.open(&g_document, bytes[:count], memory); error != .None {
-		tool.fail(g_name, ": ", pdf.error_text(error))
+		utility.fail(g_name, ": ", pdf.error_text(error))
 	}
 }
 
@@ -92,12 +92,12 @@ INFO_NAMES := [pdf.Info]string {
 COLUMN :: 12
 
 line_put :: proc "contextless" (name, text: string) {
-	tool.put(name)
+	utility.put(name)
 	for _ in len(name) ..< COLUMN {
-		tool.put(" ")
+		utility.put(" ")
 	}
 	tidy_put(text)
-	tool.put("\n")
+	utility.put("\n")
 }
 
 // Some titles are laid out with many blanks. One is enough.
@@ -105,11 +105,11 @@ tidy_put :: proc "contextless" (text: string) {
 	from := 0
 	for i in 0 ..< len(text) {
 		if text[i] == ' ' && (i == 0 || text[i - 1] == ' ') {
-			tool.put(text[from:i])
+			utility.put(text[from:i])
 			from = i + 1
 		}
 	}
-	tool.put(text[from:])
+	utility.put(text[from:])
 }
 
 info_put :: proc "contextless" () {
@@ -169,15 +169,15 @@ outline_put :: proc "contextless" () {
 	outline := pdf.outline_begin(&g_document)
 	for entry in pdf.outline_next(&g_document, &outline, g_buffer[:]) {
 		if entry.target.kind == .Page {
-			tool.put_number(u64(entry.target.page + 1), 5)
+			utility.put_number(u64(entry.target.page + 1), 5)
 		} else {
-			tool.put("    -")
+			utility.put("    -")
 		}
 		for _ in 0 ..< entry.level + 1 {
-			tool.put("  ")
+			utility.put("  ")
 		}
 		tidy_put(entry.title)
-		tool.put("\n")
+		utility.put("\n")
 	}
 }
 
@@ -190,17 +190,17 @@ text_put :: proc "contextless" (range: string) {
 	for page in first ..= last {
 		count, error := pdf.page_text(&g_document, page, chars)
 		if page > first {
-			tool.put("\n")
+			utility.put("\n")
 		}
 		for c in chars[:count] {
 			bytes, length := fmt.utf8_put(c.letter)
-			tool.put(bytes[:length])
+			utility.put(bytes[:length])
 		}
 		if count > 0 && chars[count - 1].letter != '\n' {
-			tool.put("\n")
+			utility.put("\n")
 		}
 		if error != .None {
-			tool.fail(g_name, ": page ", fmt.format_u64(&digits, u64(page + 1)), ": ", pdf.error_text(error))
+			utility.fail(g_name, ": page ", fmt.format_u64(&digits, u64(page + 1)), ": ", pdf.error_text(error))
 		}
 	}
 }
@@ -209,28 +209,28 @@ text_put :: proc "contextless" (range: string) {
 
 // A page of any size, in bands that are drawn one after the other, so that the picture is never in memory as a whole.
 page_save :: proc "contextless" (word: string) {
-	out, _ := tool.option("o")
+	out, _ := utility.option("o")
 	if !fmt.ends_fold(out.text, ".png") {
-		tool.fail(out.text, ": the name has to end in .png")
+		utility.fail(out.text, ": the name has to end in .png")
 	}
 	dpi := u64(DPI)
-	if value, given := tool.option("dpi"); given {
+	if value, given := utility.option("dpi"); given {
 		digits: int
 		dpi, digits = fmt.read_u64(value.text)
 		if digits != len(value.text) || dpi < 1 || dpi > DPI_MOST {
-			tool.fail("--dpi goes from 1 to 1200, not to ", value.text)
+			utility.fail("--dpi goes from 1 to 1200, not to ", value.text)
 		}
 	}
 	_, digits := fmt.read_u64(word)
 	if digits != len(word) {
-		tool.fail("no page: ", word)
+		utility.fail("no page: ", word)
 	}
 	page, _ := pages_read(word)
 
 	scale := f32(dpi) / 72
 	size := pdf.page_size(&g_document, page) * scale
 	if size.x > image.SIDE_MOST || size.y > image.SIDE_MOST {
-		tool.fail(g_name, ": the picture would be too large, so take a lower --dpi")
+		utility.fail(g_name, ": the picture would be too large, so take a lower --dpi")
 	}
 	width, height := max(int(size.x + 0.5), 1), max(int(size.y + 0.5), 1)
 	rows := min(BAND_BYTES / (width * size_of(u32)), height)
@@ -240,26 +240,26 @@ page_save :: proc "contextless" (word: string) {
 	encoder := (^image.Encoder)(ipc.memory_new(size_of(image.Encoder)))
 	fonts := pdf.Fonts{ipc.font_request(.Sans), ipc.font_request(.Serif), ipc.font_request(.Mono)}
 	put :: proc "contextless" (_: rawptr, bytes: []u8) -> bool {
-		tool.save_put(bytes) // which ends the program if it fails
+		utility.save_put(bytes) // which ends the program if it fails
 		return true
 	}
-	tool.save_begin(out.files, "", out.text)
+	utility.save_begin(out.files, "", out.text)
 	image.png_begin(encoder, width, height, put)
 	for from := 0; from < height; from += rows {
 		count := min(rows, height - from)
 		if error := pdf.page_render(&g_document, page, draw.surface(pixels, width, width, count), {0, -from}, scale, &fonts, memory); error != .None {
-			tool.save_forget()
-			tool.fail(g_name, ": page ", word, ": ", pdf.error_text(error))
+			utility.save_forget()
+			utility.fail(g_name, ": page ", word, ": ", pdf.error_text(error))
 		}
 		for y in 0 ..< count {
 			image.png_row(encoder, pixels[y * width:][:width])
 		}
 	}
 	if !image.png_end(encoder) {
-		tool.save_forget()
-		tool.fail(out.text, ": it could not be written")
+		utility.save_forget()
+		utility.fail(out.text, ": it could not be written")
 	}
-	tool.save_keep()
+	utility.save_keep()
 }
 
 // "3", "2-5", "7-" or nothing for all, from 1 on.
@@ -281,11 +281,11 @@ pages_read :: proc "contextless" (range: string) -> (first, last: int) {
 		b = u64(count)
 	}
 	if a_digits != len(from) || b_digits != len(to) || a == 0 || (b < a && a <= u64(count)) {
-		tool.fail("no range of pages: ", range)
+		utility.fail("no range of pages: ", range)
 	}
 	if a > u64(count) {
 		digits: [20]u8
-		tool.fail(g_name, ": it only has ", fmt.format_u64(&digits, u64(count)), " page" if count == 1 else " pages")
+		utility.fail(g_name, ": it only has ", fmt.format_u64(&digits, u64(count)), " page" if count == 1 else " pages")
 	}
 	return int(a) - 1, int(min(b, u64(count))) - 1
 }

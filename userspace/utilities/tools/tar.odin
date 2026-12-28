@@ -3,7 +3,7 @@ package tools
 import "lib:compress/inflate"
 import "lib:ipc"
 import archive "lib:compress/tar"
-import "lib:system/tool"
+import "lib:system/utility"
 import "lib:fs/walk"
 import "lib:compress/zstd"
 
@@ -48,7 +48,7 @@ tar_name_put :: proc "contextless" (e: archive.Entry) {
 
 tar_unpack :: proc "contextless" () {
 	g_names = ([^]u64)(ipc.memory_new(NAMES_SLOTS * size_of(u64)))[:NAMES_SLOTS]
-	folder := &tool.g_files[1]
+	folder := &utility.g_files[1]
 	if folder.channel == nil {
 		archive_fail("it needs a folder to unpack to")
 	}
@@ -142,7 +142,7 @@ tar_check :: proc "contextless" () {
 
 // Begins at the front, for the first time or again.
 tar_begin :: proc "contextless" () {
-	f := &tool.g_files[0]
+	f := &utility.g_files[0]
 	if error := ipc.fs_call(f, .Open); error != .None {
 		archive_fail(ipc.fs_error_text(error))
 	}
@@ -181,7 +181,7 @@ tar_begin :: proc "contextless" () {
 
 // The next bytes of the file as it is
 tar_read :: proc "contextless" (_: rawptr) -> []u8 {
-	data, error := ipc.fs_read(&tool.g_files[0], g_tar_from)
+	data, error := ipc.fs_read(&utility.g_files[0], g_tar_from)
 	g_piece.error = error
 	g_tar_from += u64(len(data))
 	return data
@@ -190,7 +190,7 @@ tar_read :: proc "contextless" (_: rawptr) -> []u8 {
 // -- Making one --
 
 tar_make :: proc "contextless" () {
-	f := &tool.g_files[0]
+	f := &utility.g_files[0]
 	if error := ipc.fs_call(f, .Open); error != .None {
 		archive_fail(ipc.fs_error_text(error))
 	}

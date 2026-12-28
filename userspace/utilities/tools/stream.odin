@@ -3,13 +3,13 @@ package tools
 import "base:intrinsics"
 import "lib:ipc"
 import "lib:sys"
-import "lib:system/tool"
+import "lib:system/utility"
 
 // Input in chunks, and lines of text. Services 7.3
 
 LINE_BYTES_MOST :: 1 << 20 // our choice
 LINE_AT :: 0 // where lines are put together in the work memory
-REST_AT :: LINE_AT + LINE_BYTES_MOST // the rest is for whichever tool runs
+REST_AT :: LINE_AT + LINE_BYTES_MOST // the rest is for whichever utility runs
 
 g: struct {
 	input:  ^ipc.Pipe,
@@ -74,7 +74,7 @@ take :: proc "contextless" (into: []u8) -> int {
 	}
 }
 
-// The next bytes of the file, for a tool that needs no lines. They stay until the next call.
+// The next bytes of the file, for a utility that needs no lines. They stay until the next call.
 chunk_next :: proc "contextless" () -> (data: []u8, ok: bool) {
 	data = g.work[REST_AT:][:ipc.PIPE_BYTES]
 	data = data[:take(data)]
@@ -84,7 +84,7 @@ chunk_next :: proc "contextless" () -> (data: []u8, ok: bool) {
 ALL_BYTES_MOST :: 32 << 20 // our choice
 #assert(WORK_BYTES - REST_AT < ALL_BYTES_MOST)
 
-// All of the file, for a tool that has to see it as a whole, without the mark that some programs put in front of
+// All of the file, for a utility that has to see it as a whole, without the mark that some programs put in front of
 // UTF-8. It stays until the next call.
 file_whole :: proc "contextless" () -> []u8 {
 	@(static) large: []u8
@@ -163,15 +163,15 @@ at_end :: proc "contextless" () -> bool {
 	return g_from == g_to
 }
 
-// The rest is in lib:system/tool, for tools in programs of their own as well.
-put         :: tool.put
-put_bytes   :: tool.put_bytes
-put_line    :: tool.put_line
-put_number  :: tool.put_number
-flush       :: tool.flush
-fail        :: tool.fail
-finish      :: tool.finish
-save_begin  :: tool.save_begin
-save_put    :: tool.save_put
-save_keep   :: tool.save_keep
-save_forget :: tool.save_forget
+// The rest is in lib:system/registry, for utilities in programs of their own as well.
+put         :: utility.put
+put_bytes   :: utility.put_bytes
+put_line    :: utility.put_line
+put_number  :: utility.put_number
+flush       :: utility.flush
+fail        :: utility.fail
+finish      :: utility.finish
+save_begin  :: utility.save_begin
+save_put    :: utility.save_put
+save_keep   :: utility.save_keep
+save_forget :: utility.save_forget

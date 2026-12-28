@@ -2,7 +2,7 @@ package wasm_tool
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/utility"
 
 @(private="file")
 NEVER :: ~u64(0) // the hash of nothing that was looked at
@@ -11,7 +11,7 @@ NEVER :: ~u64(0) // the hash of nothing that was looked at
 Runs the module each time its source has changed, until somebody stops the line. The service of the volume tells of
 changes, so this sleeps in between and looks at nothing. Services 67.9
 */
-watch :: proc "contextless" (module, source: tool.Word) -> ! {
+watch :: proc "contextless" (module, source: utility.Word) -> ! {
 	seen_source, seen_module := ipc.fs_watch(source.files), ipc.fs_watch(module.files)
 	module_read(module)
 	last := NEVER
@@ -31,8 +31,8 @@ watch :: proc "contextless" (module, source: tool.Word) -> ! {
 				last = NEVER
 				break
 			}
-			if tool.unwanted() {
-				tool.finish()
+			if utility.unwanted() {
+				utility.finish()
 			}
 			ipc.wake_wait()
 		}
@@ -59,16 +59,16 @@ run_told :: proc "contextless" (name: string) {
 }
 
 say :: proc "contextless" (parts: ..string) {
-	tool.put("wasm: ")
+	utility.put("wasm: ")
 	for part in parts {
-		tool.put(part)
+		utility.put(part)
 	}
-	tool.put("\n")
-	tool.flush()
+	utility.put("\n")
+	utility.flush()
 }
 
 // Tells contents apart: FNV-1a, http://www.isthe.com/chongo/tech/comp/fnv/. 0: there is no such file.
-source_hash :: proc "contextless" (source: tool.Word) -> u64 {
+source_hash :: proc "contextless" (source: utility.Word) -> u64 {
 	f := source.files
 	if ipc.fs_call(f, .Open) != .None || f.channel.is_directory {
 		return 0

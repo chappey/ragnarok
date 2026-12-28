@@ -24,7 +24,7 @@ Mark :: struct {
 	level:  int, // of a heading; 0 for a point
 }
 
-// A line such as `## 22 Tools`, `### 2.1 Spawning`, `- **22.13 What a tool looks at:** ...` or `- **1.2** ...`
+// A line such as `## 22 Utilities`, `### 2.1 Spawning`, `- **22.13 What a utility looks at:** ...` or `- **1.2** ...`
 mark_read :: proc "contextless" (line: string) -> (m: Mark, ok: bool) {
 	POINT :: "- **"
 	if len(line) > len(POINT) && line[:len(POINT)] == POINT {

@@ -390,7 +390,7 @@ piece_put :: proc "contextless" (s: ^mesh.Stream, letter: u8, bytes: []u8) {
 
 // Starts a terminal that has what is exported to that machine and nothing else: no network, no sound and no window.
 line_begin :: proc "contextless" (peer: ^mesh.Peer, words: []u8) -> (why: string) {
-	ipc.run_begin({.Pipes, .Launch}) // the last for the tools in its line
+	ipc.run_begin({.Pipes, .Launch}) // the last for the utilities in its line
 	ipc.run_add("terminal")
 	for e in peer.exports[:peer.export_count] {
 		if files, root := export_root(e); files != nil && !ipc.run_give(files, root, folder = true, read_only = !e.writes) {

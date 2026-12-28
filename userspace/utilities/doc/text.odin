@@ -1,7 +1,7 @@
 package doc
 
 import "lib:fmt"
-import "lib:system/tool"
+import "lib:system/utility"
 
 g_columns: int // of the screen; 0: there is none, and lines are as long as they are
 g_colors: bool
@@ -103,16 +103,16 @@ text_put :: proc "contextless" (line: string, indent: int, bold := false, wraps 
 		if !more || c == ' ' || bytes >= WORD_BYTES {
 			if width > 0 {
 				if wraps && g_columns > 0 && column > indent && column + blanks + width > g_columns {
-					tool.put("\n")
+					utility.put("\n")
 					blanks, column = indent, 0
 				}
 				for _ in 0 ..< blanks {
-					tool.put(" ")
+					utility.put(" ")
 				}
 				column += blanks + width
 				blanks = 0
 			}
-			tool.put(word[:bytes])
+			utility.put(word[:bytes])
 			bytes, width = 0, 0
 			if !more {
 				break
@@ -139,7 +139,7 @@ text_put :: proc "contextless" (line: string, indent: int, bold := false, wraps 
 }
 
 // A part of a line that fits behind `used` columns, around the first of the words. The line has no marks any more.
-excerpt_put :: proc "contextless" (plain: string, words: []tool.Word, used: int) {
+excerpt_put :: proc "contextless" (plain: string, words: []utility.Word, used: int) {
 	room := g_columns - used if g_columns > 0 else EXCERPT_BYTES
 	if room < EXCERPT_LEAST {
 		return
@@ -162,11 +162,11 @@ excerpt_put :: proc "contextless" (plain: string, words: []tool.Word, used: int)
 	if from >= to {
 		from, to = at, at + count
 	}
-	tool.put(plain[from:at])
+	utility.put(plain[from:at])
 	style_put(bold = true)
-	tool.put(plain[at:][:min(count, to - at)])
+	utility.put(plain[at:][:min(count, to - at)])
 	style_put()
-	tool.put(plain[min(at + count, to):to])
+	utility.put(plain[min(at + count, to):to])
 }
 
 // Whether a line begins or ends code
@@ -209,6 +209,6 @@ style_text :: proc "contextless" (bold, code: bool) -> string {
 
 style_put :: proc "contextless" (bold := false, code := false) {
 	if g_colors {
-		tool.put(style_text(bold, code))
+		utility.put(style_text(bold, code))
 	}
 }

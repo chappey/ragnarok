@@ -3,7 +3,7 @@ package http
 import "lib:ipc"
 import "lib:net/cookie"
 import "lib:net/url"
-import "lib:system/tool"
+import "lib:system/utility"
 
 /*
 Cookies between calls: -b reads them from a file and -c writes them. The file is as that of `browse`, which can read
@@ -16,8 +16,8 @@ g_jar: ^cookie.Jar // nil: no cookies are wanted
 g_text: []u8
 
 cookies_open :: proc "contextless" () {
-	from, reads := tool.option("b")
-	_, writes := tool.option("c")
+	from, reads := utility.option("b")
+	_, writes := utility.option("c")
 	if !reads && !writes {
 		return
 	}
@@ -32,7 +32,7 @@ cookies_open :: proc "contextless" () {
 	}
 	size := from.files.channel.size
 	if error == .None && (from.files.channel.is_directory || size > u64(len(g_text))) {
-		tool.fail(from.text, ": not a cookie file")
+		utility.fail(from.text, ": not a cookie file")
 	}
 	count := 0
 	for error == .None && u64(count) < size {
@@ -44,7 +44,7 @@ cookies_open :: proc "contextless" () {
 		count += copy(g_text[count:], data)
 	}
 	if error != .None {
-		tool.fail(from.text, ": ", ipc.fs_error_text(error))
+		utility.fail(from.text, ": ", ipc.fs_error_text(error))
 	}
 	r := cookie.file_reader(string(g_text[:count]))
 	now := ipc.now_unix()
@@ -69,11 +69,11 @@ cookies_take :: proc "contextless" (from: url.Url, head: string) {
 }
 
 cookies_save :: proc "contextless" () {
-	to, writes := tool.option("c")
+	to, writes := utility.option("c")
 	if !writes {
 		return
 	}
-	tool.save_begin(to.files, "", to.text)
-	tool.save_put(g_text[:cookie.file_write(g_jar, g_text, ipc.now_unix(), with_short = true)])
-	tool.save_keep()
+	utility.save_begin(to.files, "", to.text)
+	utility.save_put(g_text[:cookie.file_write(g_jar, g_text, ipc.now_unix(), with_short = true)])
+	utility.save_keep()
 }

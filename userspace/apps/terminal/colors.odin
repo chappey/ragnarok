@@ -4,7 +4,7 @@ import "lib:terminal/vt"
 import "lib:ui/theme"
 
 /*
-Colors that a tool puts out among its text, if it is registered as one that does and has a window at its other end:
+Colors that a utility puts out among its text, if it is registered as one that does and has a window at its other end:
 only those of the letters, by ECMA-48, 8.3.117. They stay in the lines as an ink. Anything else that begins with an
 escape is left out. Services 9.16
 */

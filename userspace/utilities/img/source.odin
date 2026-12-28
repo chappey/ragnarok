@@ -5,7 +5,7 @@ import "lib:draw/font"
 import "lib:draw/image"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/utility"
 
 shape_source :: proc "contextless" (y: int, into: []u32) {
 	image.shape_row(&g_picture, g_shape, y, into)
@@ -100,7 +100,7 @@ mark_text_open :: proc "contextless" () {
 	m.drawer = (^font.Renderer)(ipc.memory_new(size_of(font.Renderer)))
 	file := ipc.font_request(.Mono)
 	if file == nil || !font.text_open(m.drawer, file, m.size) {
-		tool.fail("the font cannot be used at that size")
+		utility.fail("the font cannot be used at that size")
 	}
 }
 

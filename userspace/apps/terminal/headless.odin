@@ -2,7 +2,7 @@ package terminal
 
 import "base:intrinsics"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/registry"
 import "lib:terminal/shell"
 
 /*
@@ -16,7 +16,7 @@ NOTE_BYTES :: 4096 // our choice: more is not worth reading
 g_result, g_input: ipc.Pipe_End // to and from whoever started it
 g_headless: bool
 g_words: [WORDS_MOST]string
-g_input_given: bool // it has something for the first tool
+g_input_given: bool // it has something for the first utility
 g_folder_missing: bool // no folder was given, so none is the current one
 g_result_full: bool // nobody wants more
 g_result_bytes: [4096]u8 // that wait, as commands print letter by letter
@@ -100,14 +100,14 @@ words_read :: proc "contextless" (stages: ^[ipc.STAGES_MOST][]string) -> (count:
 // What makes no sense without a person, or was not given.
 line_allowed :: proc "contextless" (stages: [][]string) -> bool {
 	for words in stages {
-		id, known := tool.tool_find(words[0])
-		if tool.app_find(words[0]) != nil {
+		id, known := registry.utility_find(words[0])
+		if registry.app_find(words[0]) != nil {
 			return error_write(words[0], " opens a window, so it cannot be part of a pipeline\n")
 		}
 		if !known {
 			continue
 		}
-		t := &tool.tools[id]
+		t := &registry.utilities[id]
 		if t.kind == .Prompt {
 			return error_write(words[0], " only makes sense at a prompt\n")
 		}
@@ -116,7 +116,7 @@ line_allowed :: proc "contextless" (stages: [][]string) -> bool {
 		missing -= {.Audio} if g_audio.stream != nil else {}
 		missing -= {.Telemetry} if g_telemetry != nil else {}
 		missing -= {.Record} if g_records else {}
-		for text, grant in tool.grant_names {
+		for text, grant in registry.grant_names {
 			if grant in missing {
 				return error_write(words[0], " needs ", text, ", which was not given or is not there\n")
 			}

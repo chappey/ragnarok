@@ -5,7 +5,7 @@ import "lib:ipc"
 
 /*
 Waiting for something, so that whoever drives the machine need not ask again and again. It tells nothing that `windows`,
-`log`, and what a tool with the telemetry prints do not tell as well. Services 24.13
+`log`, and what a utility with the telemetry prints do not tell as well. Services 24.13
 */
 
 WAIT_POLL_US :: u64(50_000) // our choice: nobody is woken for a log, a thread or a picture

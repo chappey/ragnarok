@@ -10,7 +10,7 @@ package doc
 import "lib:fmt"
 import "lib:ipc"
 import "lib:system/manual"
-import "lib:system/tool"
+import "lib:system/utility"
 
 // Our choices
 MEMORY        :: 4 << 20 // for one document
@@ -20,29 +20,29 @@ LABEL_BYTES   :: 18 // "Architecture " and the like, or "Foundations 1.1" and ro
 
 g_files: ^ipc.Files // the folder with the documents
 g_memory: []u8
-g_words: []tool.Word
+g_words: []utility.Word
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	_, _, words := tool.open(start)
-	columns, _ := tool.screen_size()
+	_, _, words := utility.open(start)
+	columns, _ := utility.screen_size()
 	g_columns = max(columns - 1, 0) // a line that fills the last one would leave an empty one behind it
 	g_colors = columns > 0
-	g_files = tool.g_looked[0]
+	g_files = utility.g_looked[0]
 	g_memory = ipc.memory_new(MEMORY)[:MEMORY]
 	there := false
 	for i in 0 ..< len(manual.documents) {
 		there ||= document_open(i) == .None
 	}
 	if !there {
-		tool.fail("this system has no documents: there is no folder docs on its disk")
+		utility.fail("this system has no documents: there is no folder docs on its disk")
 	}
 	if len(words) == 0 {
 		documents_list()
-		tool.finish()
+		utility.finish()
 	}
 	document, named := manual.document_find(words[0].text)
-	if _, only_finds := tool.option("f"); only_finds {
+	if _, only_finds := utility.option("f"); only_finds {
 		named = false
 	}
 	if named {
@@ -50,16 +50,16 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		words = words[1:]
 		if len(words) == 0 {
 			contents_put(text)
-			tool.finish()
+			utility.finish()
 		}
 		if number, ok := number_of(words); ok {
 			if !section_put(text, number, words) {
-				tool.fail(manual.documents[document], " has no section ", words[0].text)
+				utility.fail(manual.documents[document], " has no section ", words[0].text)
 			}
-			tool.finish()
+			utility.finish()
 		}
 		if section_put(text, {}, words) {
-			tool.finish()
+			utility.finish()
 		}
 	}
 	found := false
@@ -78,12 +78,12 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 	}
 	if !found {
-		tool.fail("nothing in ", manual.documents[document] if named else "the documents", " has ", "that number" if by_number else "all of these words" if len(words) > 1 else "this word")
+		utility.fail("nothing in ", manual.documents[document] if named else "the documents", " has ", "that number" if by_number else "all of these words" if len(words) > 1 else "this word")
 	}
-	tool.finish()
+	utility.finish()
 }
 
-number_of :: proc "contextless" (words: []tool.Word) -> (number: manual.Number, ok: bool) {
+number_of :: proc "contextless" (words: []utility.Word) -> (number: manual.Number, ok: bool) {
 	if len(words) != 1 {
 		return
 	}
@@ -107,7 +107,7 @@ document_read :: proc "contextless" (index: int) -> string {
 		count, error = ipc.fs_load(g_files, g_memory)
 	}
 	if error != .None {
-		tool.fail(manual.documents[index], ": ", ipc.fs_error_text(error))
+		utility.fail(manual.documents[index], ": ", ipc.fs_error_text(error))
 	}
 	return string(g_memory[:count])
 }
@@ -148,7 +148,7 @@ documents_list :: proc "contextless" () {
 		label_put(name, {})
 		text_put(m.title, 0, wraps = false)
 		buffer: [32]u8
-		tool.put(fmt.bprintf(buffer[:], ", %i sections\n", sections))
+		utility.put(fmt.bprintf(buffer[:], ", %i sections\n", sections))
 	}
 }
 
@@ -163,12 +163,12 @@ contents_put :: proc "contextless" (text: string) {
 		}
 		label_put("  " if m.level > 2 else "", m.number, 8)
 		text_put(m.title, 0, wraps = false)
-		tool.put("\n")
+		utility.put("\n")
 	}
 }
 
 // Prints the section with a number, or the one that is called like the words, up to the next one of its kind.
-section_put :: proc "contextless" (text: string, number: manual.Number, words: []tool.Word) -> bool {
+section_put :: proc "contextless" (text: string, number: manual.Number, words: []utility.Word) -> bool {
 	rest, fenced, within, level := text, false, false, 0
 	for line in line_next(&rest) {
 		is_edge := is_fence(line)
@@ -187,29 +187,29 @@ section_put :: proc "contextless" (text: string, number: manual.Number, words: [
 		if is_mark && m.level > 0 {
 			if m.number != {} {
 				label_put("", m.number, 0)
-				tool.put(" ")
+				utility.put(" ")
 			}
 			text_put(m.title, 0, bold = true)
-			tool.put("\n")
+			utility.put("\n")
 			continue
 		}
 		if within && (fenced || is_edge) {
 			fenced ~= is_edge
 			if !is_edge {
-				tool.put("    ")
-				tool.put(line)
-				tool.put("\n")
+				utility.put("    ")
+				utility.put(line)
+				utility.put("\n")
 			}
 			continue
 		}
 		text_put(line, indent_of(line))
-		tool.put("\n")
+		utility.put("\n")
 	}
 	return within
 }
 
-// Whether a title is made of just these words, up to a colon: "Tools: `userspace/lib/system/tool`" is called Tools.
-title_is :: proc "contextless" (title: string, words: []tool.Word) -> bool {
+// Whether a title is made of just these words, up to a colon: "Tools: `userspace/lib/system/registry`" is called Utilities.
+title_is :: proc "contextless" (title: string, words: []utility.Word) -> bool {
 	title := title
 	for i in 0 ..< len(title) {
 		if title[i] == ':' {
@@ -245,7 +245,7 @@ number_find :: proc "contextless" (name, text: string, number: manual.Number) ->
 			} else {
 				excerpt_put(text_strip(m.rest, buffer[:]), nil, LABEL_BYTES)
 			}
-			tool.put("\n")
+			utility.put("\n")
 			found = true
 		}
 	}
@@ -253,7 +253,7 @@ number_find :: proc "contextless" (name, text: string, number: manual.Number) ->
 }
 
 // A line for each paragraph that has all of the words: those whose title has them, or the others.
-words_find :: proc "contextless" (name, text: string, words: []tool.Word, titles: bool) -> (found: bool) {
+words_find :: proc "contextless" (name, text: string, words: []utility.Word, titles: bool) -> (found: bool) {
 	rest, fenced := text, false
 	last: manual.Mark // what we are in
 	for line in line_next(&rest) {
@@ -267,7 +267,7 @@ words_find :: proc "contextless" (name, text: string, words: []tool.Word, titles
 					found = true
 					label_put(name, m.number)
 					text_put(m.title, 0, wraps = false)
-					tool.put("\n")
+					utility.put("\n")
 				}
 				continue
 			}
@@ -284,17 +284,17 @@ words_find :: proc "contextless" (name, text: string, words: []tool.Word, titles
 		if last.title != "" && (last.number == {} || is_mark) {
 			title_buffer: [256]u8
 			title := text_strip(last.title, title_buffer[:])
-			tool.put(title)
-			tool.put(": ")
+			utility.put(title)
+			utility.put(": ")
 			used += len(title) + 2
 		}
 		excerpt_put(plain, words, used)
-		tool.put("\n")
+		utility.put("\n")
 	}
 	return
 }
 
-has_all :: proc "contextless" (text: string, words: []tool.Word) -> bool {
+has_all :: proc "contextless" (text: string, words: []utility.Word) -> bool {
 	for w in words {
 		if fmt.find_fold(text, w.text) < 0 {
 			return false
@@ -314,11 +314,11 @@ label_put :: proc "contextless" (name: string, number: manual.Number, width := L
 	}
 	between := " " if name != "" && text != "" else ""
 	style_put(code = true)
-	tool.put(name)
-	tool.put(between)
-	tool.put(text)
+	utility.put(name)
+	utility.put(between)
+	utility.put(text)
 	style_put()
 	for _ in len(name) + len(between) + len(text) ..< width {
-		tool.put(" ")
+		utility.put(" ")
 	}
 }

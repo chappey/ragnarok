@@ -3,7 +3,7 @@ package bridge
 import "lib:encoding/json"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/registry"
 
 // All that somebody needs to know who has never seen this system. It comes from the registry, so it is
 // always what the prompt has as well. Services 22, 24.4
@@ -42,12 +42,12 @@ describe :: proc "contextless" (_: []json.Value) -> bool {
 
 	json.name(w, "tools")
 	json.array_begin(w)
-	for &t in tool.tools {
+	for &t in registry.utilities {
 		json.object_begin(w)
 		entry_put(&t)
 		bool_put("callable", t.kind != .Prompt && t.grants & {.Launch, .Power, .Volume} == {})
-		bool_put("stdin", tool.reads_input(&t))
-		@(static, rodata) names := [tool.Grant]string {
+		bool_put("stdin", registry.reads_input(&t))
+		@(static, rodata) names := [registry.Grant]string {
 			.Read = "read", .Write = "write", .Net = "net", .Tcp = "net", .Audio = "audio",
 			.Telemetry = "telemetry", .Launch = "launch", .Power = "power", .Volume = "volume", .Record = "record",
 		}
@@ -66,7 +66,7 @@ describe :: proc "contextless" (_: []json.Value) -> bool {
 	json.name(w, "apps")
 	json.array_begin(w)
 	at := 0
-	for a in tool.app_next(&at) {
+	for a in registry.app_next(&at) {
 		if !a.overlay {
 			json.object_begin(w)
 			entry_put(a)
@@ -101,12 +101,12 @@ describe :: proc "contextless" (_: []json.Value) -> bool {
 	return true
 }
 
-entry_put :: proc "contextless" (e: ^tool.Entry) {
+entry_put :: proc "contextless" (e: ^registry.Entry) {
 	w := &g_out
 	buffer: [128]u8
 	text_put("name", e.name)
 	text_put("summary", e.about)
-	text_put("usage", tool.usage(e, buffer[:]))
+	text_put("usage", registry.usage(e, buffer[:]))
 	json.name(w, "flags")
 	json.array_begin(w)
 	for f in e.flags {
@@ -126,7 +126,7 @@ entry_put :: proc "contextless" (e: ^tool.Entry) {
 	json.name(w, "args")
 	json.array_begin(w)
 	for a in e.args {
-		@(static, rodata) counts := [tool.Count]string{.One = "one", .Optional = "optional", .Some = "one or more", .Any = "any"}
+		@(static, rodata) counts := [registry.Count]string{.One = "one", .Optional = "optional", .Some = "one or more", .Any = "any"}
 		json.object_begin(w)
 		text_put("name", a.name)
 		text_put("type", g_types[a.type])
@@ -147,7 +147,7 @@ entry_put :: proc "contextless" (e: ^tool.Entry) {
 }
 
 @(rodata)
-g_types := [tool.Type]string {
+g_types := [registry.Type]string {
 	.Text          = "text",
 	.Literal       = "this word",
 	.Number        = "number",
@@ -163,7 +163,7 @@ g_types := [tool.Type]string {
 	.Far_Output    = "path of a file to write, or user@host:path",
 	.Host          = "host",
 	.Url           = "url",
-	.Tool          = "tool",
+	.Utility       = "utility",
 	.Program       = "program",
 	.Near          = "folder",
 }

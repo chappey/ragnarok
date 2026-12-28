@@ -2,7 +2,7 @@ package img
 
 import "lib:draw/image"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/utility"
 
 /*
 Many pictures in one, in rows. Each column is as wide as its widest picture and each row as high as its highest, and a
@@ -18,13 +18,13 @@ BESIDE_BYTES   :: 12 << 20 // of our memory, what is not for the whole and the l
 PARTS          :: 1 << 16 // sizes get smaller by so many parts of 1
 
 // Where the columns and rows begin, and as the last one how large the whole is.
-Cells :: [tool.FILES_MOST + 1][2]int
+Cells :: [utility.FILES_MOST + 1][2]int
 
 montage :: proc "contextless" () {
-	columns_word, _ := tool.option("cols")
+	columns_word, _ := utility.option("cols")
 	columns := min(option_number("cols", columns_word.text, 1, 1000), len(g_words))
 	gap := GAP
-	if value, given := tool.option("gap"); given {
+	if value, given := utility.option("gap"); given {
 		gap = option_number("gap", value.text, 0, GAP_MOST)
 	}
 	rows := (len(g_words) + columns - 1) / columns
@@ -60,7 +60,7 @@ montage :: proc "contextless" () {
 	}
 	part := low
 	if part == 0 {
-		tool.fail("the gaps alone are too large")
+		utility.fail("the gaps alone are too large")
 	}
 	cells, whole := place(&most, columns, rows, gap, part)
 	pixels := ([^]u32)(ipc.memory_new(whole.x * whole.y * size_of(u32)))[:whole.x * whole.y]
@@ -102,7 +102,7 @@ montage :: proc "contextless" () {
 }
 
 // How large it is, and what it takes to load it, without its pixels.
-size_read :: proc "contextless" (word: tool.Word) -> (size: [2]int, bytes: int) {
+size_read :: proc "contextless" (word: utility.Word) -> (size: [2]int, bytes: int) {
 	if d := drawing_open(word); d != nil {
 		size = drawing_size(d)
 		bytes = d.memory_bytes + 4 * size.x * size.y + DRAWING_WORK
@@ -112,16 +112,16 @@ size_read :: proc "contextless" (word: tool.Word) -> (size: [2]int, bytes: int) 
 	f := word.files // that drawing_open has opened
 	file_bytes := int(f.channel.size)
 	if f.channel.is_directory || file_bytes < 1 || file_bytes > image.FILE_BYTES_MOST {
-		tool.fail(word.text, ": not a picture, or too large")
+		utility.fail(word.text, ": not a picture, or too large")
 	}
 	file := ipc.memory_new(file_bytes)
 	count, disk := ipc.fs_load(f, file[:file_bytes])
 	if disk != .None {
-		tool.fail(word.text, ": ", ipc.fs_error_text(disk))
+		utility.fail(word.text, ": ", ipc.fs_error_text(disk))
 	}
 	picture, error := image.header(file[:count])
 	if error != .None {
-		tool.fail(word.text, ": ", image.error_text(error))
+		utility.fail(word.text, ": ", image.error_text(error))
 	}
 	ipc.memory_free(file, file_bytes)
 	return {picture.width, picture.height}, file_bytes + picture.work + 4 * picture.width * picture.height

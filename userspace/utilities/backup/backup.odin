@@ -15,7 +15,7 @@ import "lib:dsa"
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/utility"
 import "lib:time"
 
 /*
@@ -63,11 +63,11 @@ g_shown_us: u64
 // tests/ has other programs in it too, and only one can have that name.
 @(export, link_name="program_main" when ODIN_OS == .Freestanding else "backup_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	_, verb, words := tool.open(start)
-	if _, g_tabs = tool.option("tabs"); g_tabs {
+	_, verb, words := utility.open(start)
+	if _, g_tabs = utility.option("tabs"); g_tabs {
 		g_shows = true
 	} else {
-		columns, _ := tool.screen_size()
+		columns, _ := utility.screen_size()
 		g_shows = columns > 0
 	}
 	g_shown_us = ipc.now_us()
@@ -83,16 +83,16 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	if g_problems > PROBLEMS_SHOWN {
 		text: [48]u8
 		note_begin()
-		tool.put(fmt.bprintf(text[:], "and %i more\n", g_problems - PROBLEMS_SHOWN))
+		utility.put(fmt.bprintf(text[:], "and %i more\n", g_problems - PROBLEMS_SHOWN))
 	}
 	if g_problems > 0 && g_tabs {
-		tool.finish(2)
+		utility.finish(2)
 	}
 	if g_problems > 0 {
 		text: [96]u8
-		tool.fail(fmt.bprintf(text[:], "%i thing%s went wrong, as told above" if g_problems <= PROBLEMS_SHOWN else "%i thing%s went wrong, the first of which are above", g_problems, "" if g_problems == 1 else "s"))
+		utility.fail(fmt.bprintf(text[:], "%i thing%s went wrong, as told above" if g_problems <= PROBLEMS_SHOWN else "%i thing%s went wrong, the first of which are above", g_problems, "" if g_problems == 1 else "s"))
 	}
-	tool.finish()
+	utility.finish()
 }
 
 /*
@@ -116,16 +116,16 @@ Code 2 means that something went wrong with a file, and any other failure comes 
 fields_put :: proc "contextless" (fields: ..string) {
 	for field, i in fields {
 		if i > 0 {
-			tool.put("\t")
+			utility.put("\t")
 		}
-		tool.put(field)
+		utility.put(field)
 	}
-	tool.put("\n")
+	utility.put("\n")
 }
 
 note_begin :: proc "contextless" () {
 	if g_tabs {
-		tool.put("note\t")
+		utility.put("note\t")
 	}
 }
 
@@ -136,15 +136,15 @@ problem :: proc "contextless" (path: string, parts: ..string) {
 	g_problems += 1
 	if g_problems <= PROBLEMS_SHOWN {
 		if g_tabs {
-			tool.put("problem\t")
+			utility.put("problem\t")
 		}
 		path_put(path)
-		tool.put(": ")
+		utility.put(": ")
 		for part in parts {
-			tool.put(part)
+			utility.put(part)
 		}
-		tool.put("\n")
-		tool.flush()
+		utility.put("\n")
+		utility.flush()
 	}
 }
 
@@ -153,12 +153,12 @@ path_put :: proc "contextless" (path: string) {
 	from := 0
 	for c, i in transmute([]u8)path {
 		if c < ' ' || c == 0x7F {
-			tool.put(path[from:i])
-			tool.put("?")
+			utility.put(path[from:i])
+			utility.put("?")
 			from = i + 1
 		}
 	}
-	tool.put(path[from:])
+	utility.put(path[from:])
 }
 
 // Ends the program if the disk with the backup failed, or has no room.
@@ -166,7 +166,7 @@ target_check :: proc "contextless" (error: ipc.Fs_Error, path := "") {
 	if error == .None {
 		return
 	}
-	tool.fail("it stopped, and is not complete. What was saved before is still there, and the next run goes on. ", path, ": " if path != "" else "", ipc.fs_error_text(error))
+	utility.fail("it stopped, and is not complete. What was saved before is still there, and the next run goes on. ", path, ": " if path != "" else "", ipc.fs_error_text(error))
 }
 
 // A copy that cannot be read is one that is damaged, unless its disk is gone: then there is no use in going on.
@@ -175,7 +175,7 @@ backup_check :: proc "contextless" (error: ipc.Fs_Error) {
 		return
 	}
 	if again := ipc.fs_call(g_files, .Open, ROOT); again != .None {
-		tool.fail("it stopped, as the backup cannot be read any more: ", ipc.fs_error_text(again))
+		utility.fail("it stopped, as the backup cannot be read any more: ", ipc.fs_error_text(again))
 	}
 }
 
@@ -188,13 +188,13 @@ progress :: proc "contextless" (what: string, done, all: u64) {
 	g_shown_us = now
 	text, one, two: [64]u8
 	if g_tabs {
-		tool.put(fmt.bprintf(text[:], "progress\t%i\t%i\t%s\n", done, all, what))
+		utility.put(fmt.bprintf(text[:], "progress\t%i\t%i\t%s\n", done, all, what))
 	} else if all > 0 {
-		tool.put(fmt.bprintf(text[:], "%s %s of %s\n", what, size_text(one[:], done), size_text(two[:], all)))
+		utility.put(fmt.bprintf(text[:], "%s %s of %s\n", what, size_text(one[:], done), size_text(two[:], all)))
 	} else {
-		tool.put(fmt.bprintf(text[:], "%s %s\n", what, size_text(one[:], done)))
+		utility.put(fmt.bprintf(text[:], "%s %s\n", what, size_text(one[:], done)))
 	}
-	tool.flush()
+	utility.flush()
 }
 
 // -- Text --
@@ -267,7 +267,7 @@ root_text :: proc "contextless" (buffer: []u8, word: string) -> string {
 runs_read :: proc "contextless" (files: ^ipc.Files, name: string) {
 	g_files = files
 	if error := ipc.fs_call(files, .Open, ROOT); error != .None || !files.channel.is_directory {
-		tool.fail("there is no backup in ", name, "" if error == .Not_Found || error == .None else ": ", ipc.fs_error_text(error) if error != .Not_Found else "")
+		utility.fail("there is no backup in ", name, "" if error == .Not_Found || error == .None else ": ", ipc.fs_error_text(error) if error != .Not_Found else "")
 	}
 	g_runs = g_run_memory[:0]
 	for folder in ([2]string{OLDER, LISTS}) {
@@ -289,7 +289,7 @@ runs_read :: proc "contextless" (files: ^ipc.Files, name: string) {
 			run := run_find(number)
 			if run == nil {
 				if len(g_runs) == RUNS_MOST {
-					tool.fail("there are too many runs. `backup forget` makes room")
+					utility.fail("there are too many runs. `backup forget` makes room")
 				}
 				g_runs = g_run_memory[:len(g_runs) + 1]
 				run = &g_runs[len(g_runs) - 1]
@@ -299,7 +299,7 @@ runs_read :: proc "contextless" (files: ^ipc.Files, name: string) {
 			run.has_list |= folder == LISTS
 		}
 		if error != .Not_Found { // that is its end, or there is none yet
-			tool.fail("the backup cannot be read: ", folder, ": ", ipc.fs_error_text(error))
+			utility.fail("the backup cannot be read: ", folder, ": ", ipc.fs_error_text(error))
 		}
 	}
 	dsa.sort(g_runs, proc "contextless" (a, b: ^Run) -> bool {
@@ -357,13 +357,13 @@ Makes sure that nobody else does, and that what the power left behind is put rig
 on a connection of its own and never gets its name: that is Busy for all others, and over when this program ends,
 however it ends. Services 3.3
 */
-change_begin :: proc "contextless" (word: tool.Word) {
+change_begin :: proc "contextless" (word: utility.Word) {
 	if !word.files.writable || word.second == nil {
-		tool.fail("nothing can be written to ", word.text)
+		utility.fail("nothing can be written to ", word.text)
 	}
 	g_files, g_lock = word.files, word.second
 	if error := ipc.fs_call(g_lock, .Create, LOCK); error != .None {
-		tool.fail("another program is changing that backup" if error == .Busy else ipc.fs_error_text(error))
+		utility.fail("another program is changing that backup" if error == .Busy else ipc.fs_error_text(error))
 	}
 	runs_read(g_files, word.text)
 	for run in g_runs {
@@ -404,7 +404,7 @@ moves_finish :: proc "contextless" (run: u64) {
 		}
 	}
 	if g_walk.failed > 0 || g_walk.is_cut {
-		tool.fail(root, " cannot be read as a whole: ", ipc.fs_error_text(g_walk.error))
+		utility.fail(root, " cannot be read as a whole: ", ipc.fs_error_text(g_walk.error))
 	}
 }
 

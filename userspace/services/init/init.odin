@@ -20,7 +20,7 @@ import "lib:ipc"
 import "lib:sys"
 
 PROGRAMS_MOST :: 56 // our choice
-PROGRAMS_LEFT :: 6 // our choice: of these, for tools in a line and what is only there for a moment, so that nobody loses them with too many windows
+PROGRAMS_LEFT :: 6 // our choice: of these, for utilities in a line and what is only there for a moment, so that nobody loses them with too many windows
 MEMORY_PART   :: 8 // our choice: any one program may have one of so many parts of the machine's memory, or ipc.MEMORY_LEAST
 MEMORY_PART_BROWSE :: 4 // our choice: the scripts of large sites need more than 120 MiB beside the page itself
 TICK_US       :: u64(2_000_000) // our choice: how soon a window manager that hangs is noticed
@@ -429,7 +429,7 @@ telemetry_grant :: proc "contextless" (number: int, desktop := sys.Rights{.Read}
 	return grant(p, s.telemetry, {.Read}, &p.start.telemetry) && grant(p, s.telemetry_notify, {.Write}, &p.start.telemetry_notify)
 }
 
-CODE_FAILED :: 2 // as POSIX has it for tools for which 1 has a meaning
+CODE_FAILED :: 2 // as POSIX has it for utilities for which 1 has a meaning
 
 // Everything that is left of a program goes, and whoever cares is told.
 program_ended :: proc "contextless" (number: int) {

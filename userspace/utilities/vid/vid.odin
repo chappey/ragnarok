@@ -20,19 +20,19 @@ import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
 import "lib:media/mkv"
-import "lib:system/tool"
+import "lib:system/utility"
 
 QUALITY       :: 90 // our choice, of pictures that are made anew
 STILL_QUALITY :: 95 // our choice, of one that is taken out as a JPEG
 MS_MOST       :: 1 << 32 // our choice: 49 days
 
-g_words: []tool.Word
+g_words: []utility.Word
 g_in: Input
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	verb: string
-	_, verb, g_words = tool.open(start)
+	_, verb, g_words = utility.open(start)
 	switch verb {
 	case "info":   info()
 	case "trim":   trim()
@@ -48,7 +48,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	case "gif":    gif()
 	case "fade":   fade()
 	}
-	tool.finish()
+	utility.finish()
 }
 
 info :: proc "contextless" () {
@@ -62,25 +62,25 @@ info :: proc "contextless" () {
 	}
 	ms := ms_of(ending_us(&ending, i))
 	line :: proc "contextless" (name: string, value: u64) {
-		tool.put(name)
-		tool.put_number(value)
-		tool.put("\n")
+		utility.put(name)
+		utility.put_number(value)
+		utility.put("\n")
 	}
 	line("duration_ms ", ms)
 	if i.picture >= 0 {
 		t := &i.demuxer.tracks[i.picture]
-		tool.put("video       mjpeg\n")
+		utility.put("video       mjpeg\n")
 		line("width       ", u64(t.width))
 		line("height      ", u64(t.height))
 		line("frames      ", u64(count))
 		buffer: [32]u8
 		rate := (u64(count) * 100_000 + ms / 2) / max(ms, 1)
-		tool.put("fps         ")
-		tool.put(fmt.bprintf(buffer[:], "%i.%i%i\n", rate / 100, rate / 10 % 10, rate % 10))
+		utility.put("fps         ")
+		utility.put(fmt.bprintf(buffer[:], "%i.%i%i\n", rate / 100, rate / 10 % 10, rate % 10))
 	}
 	if i.sound >= 0 {
 		t := &i.demuxer.tracks[i.sound]
-		tool.put("audio       flac\n" if t.codec == .Flac else "audio       pcm\n")
+		utility.put("audio       flac\n" if t.codec == .Flac else "audio       pcm\n")
 		line("rate        ", u64(t.rate))
 		line("channels    ", u64(t.channels))
 		line("depth       ", u64(t.depth))
@@ -92,20 +92,20 @@ trim :: proc "contextless" () {
 	i := &g_in
 	from, to := time_us(1), time_us(2)
 	if to <= from {
-		tool.fail("the end has to come after the start")
+		utility.fail("the end has to come after the start")
 	}
 	file_open(i, g_words[0])
 	out := out_name()
 	c := (^mkv.Cut)(ipc.memory_new(size_of(mkv.Cut)))
 	memory := ipc.memory_new(MUX_BYTES + PACKET_BYTES)[:MUX_BYTES + PACKET_BYTES]
-	tool.save_begin(out.files, "", out.text)
+	utility.save_begin(out.files, "", out.text)
 	mkv.cut_begin(c, from, to, i.size, memory[:MUX_BYTES], memory[MUX_BYTES:], i, input_read, out_write, out_patch)
 	for mkv.cut_next(c) {}
 	if c.error != .None {
-		tool.save_forget()
-		tool.fail(i.name, ": ", mkv.cut_error_text(c))
+		utility.save_forget()
+		utility.fail(i.name, ": ", mkv.cut_error_text(c))
 	}
-	tool.save_keep()
+	utility.save_keep()
 }
 concat :: proc "contextless" () {
 	i := &g_in
@@ -118,12 +118,12 @@ concat :: proc "contextless" () {
 	for word in g_words[1:] { // all of them, before anything is written
 		input_open(i, word)
 		if (i.picture < 0) != (first.picture < 0) || (i.sound < 0) != (first.sound < 0) {
-			tool.fail(word.text, ": only one of the files has a picture, or sound")
+			utility.fail(word.text, ": only one of the files has a picture, or sound")
 		}
 		if i.picture >= 0 {
 			a, b := &first.demuxer.tracks[first.picture], &i.demuxer.tracks[i.picture]
 			if a.width != b.width || a.height != b.height {
-				tool.fail(word.text, ": its picture has another size than the first")
+				utility.fail(word.text, ": its picture has another size than the first")
 			}
 			a.frame_ns = a.frame_ns if a.frame_ns == b.frame_ns else 0
 		}
@@ -135,7 +135,7 @@ concat :: proc "contextless" () {
 				same = mkv.flac_header_join(&header, &other)
 			}
 			if !same {
-				tool.fail(word.text, ": its sound is of another kind than the first")
+				utility.fail(word.text, ": its sound is of another kind than the first")
 			}
 		}
 	}
@@ -203,7 +203,7 @@ speed :: proc "contextless" () {
 	i := &g_in
 	factor := decimal(g_words[1].text)
 	if factor < 100 || factor > 10_000 {
-		tool.fail("the speed goes from 0.1 to 10, and 2 is twice as fast")
+		utility.fail("the speed goes from 0.1 to 10, and 2 is twice as fast")
 	}
 	input_open(i, g_words[0])
 	has_sound := i.sound >= 0
@@ -247,7 +247,7 @@ crop :: proc "contextless" () {
 	picture_need(i)
 	t := &i.demuxer.tracks[i.picture]
 	if width < 1 || height < 1 || width > t.width || height > t.height || x > t.width - width || y > t.height - height {
-		tool.fail("that part is not all in the picture, or it is empty")
+		utility.fail("that part is not all in the picture, or it is empty")
 	}
 	// Its pixels keep their shape.
 	if t.shown_w > 0 && t.shown_h > 0 && t.shown_w <= 1 << 16 && t.shown_h <= 1 << 16 {
@@ -261,7 +261,7 @@ crop :: proc "contextless" () {
 resize :: proc "contextless" () {
 	width, height := number(1), number(2)
 	if width < 1 || height < 1 || width > image.SIDE_MOST || height > image.SIDE_MOST || width * height > PIXELS_MOST {
-		tool.fail("a picture has at least one pixel, and at most as many as 4096 x 2304")
+		utility.fail("a picture has at least one pixel, and at most as many as 4096 x 2304")
 	}
 	i := &g_in
 	input_open(i, g_words[0])
@@ -329,7 +329,7 @@ frame :: proc "contextless" () {
 		}
 	}
 	if best.size == 0 {
-		tool.fail(g_words[0].text, ": there is no picture in it")
+		utility.fail(g_words[0].text, ": there is no picture in it")
 	}
 	t := &i.demuxer.tracks[i.picture]
 	pixels_open(t.width, t.height)
@@ -346,7 +346,7 @@ distance :: proc "contextless" (a, b: u64) -> u64 {
 number :: proc "contextless" (index: int) -> int {
 	value, ok := fmt.parse_u64(g_words[index].text)
 	if !ok || value > image.SIDE_MOST {
-		tool.fail(g_words[index].text, " is not a number that fits here")
+		utility.fail(g_words[index].text, " is not a number that fits here")
 	}
 	return int(value)
 }
@@ -359,7 +359,7 @@ time_us :: proc "contextless" (index: int) -> u64 {
 time_read :: proc "contextless" (text: string) -> u64 {
 	value, ok := fmt.parse_u64(text)
 	if !ok || value > MS_MOST {
-		tool.fail(text, " is not a time in milliseconds")
+		utility.fail(text, " is not a time in milliseconds")
 	}
 	return value * 1000
 }
@@ -378,7 +378,7 @@ decimal :: proc "contextless" (text: string) -> u64 {
 		rest = rest[1 + places:]
 	}
 	if digits == 0 || rest != "" || places > 3 || whole > 1 << 20 {
-		tool.fail(text, " is not a number like 1.5")
+		utility.fail(text, " is not a number like 1.5")
 	}
 	for _ in places ..< 3 {
 		part *= 10
@@ -391,14 +391,14 @@ quality_option :: proc "contextless" () -> int {
 }
 
 number_option :: proc "contextless" (name: string, other, least, most: int) -> int {
-	word, given := tool.option(name)
+	word, given := utility.option(name)
 	if !given {
 		return other
 	}
 	value, ok := fmt.parse_u64(word.text)
 	if !ok || value < u64(least) || value > u64(most) {
 		a, b: [20]u8
-		tool.fail("--", name, " goes from ", fmt.format_u64(&a, u64(least)), " to ", fmt.format_u64(&b, u64(most)))
+		utility.fail("--", name, " goes from ", fmt.format_u64(&a, u64(least)), " to ", fmt.format_u64(&b, u64(most)))
 	}
 	return int(value)
 }

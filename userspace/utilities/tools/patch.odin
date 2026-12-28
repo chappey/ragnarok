@@ -2,7 +2,7 @@ package tools
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/utility"
 import "lib:text/diff"
 
 // Differences between texts, and what applies them. Services 7.8, 26
@@ -95,7 +95,7 @@ diff_color_put :: proc "contextless" (bytes: []u8) {
 
 // The new file takes the place of the old one at the end, or not at all.
 patch :: proc "contextless" () {
-	f, name := &tool.g_files[0], g_words[0]
+	f, name := &utility.g_files[0], g_words[0]
 	if !file_next() {
 		fail("there is no patch")
 	}
@@ -160,7 +160,7 @@ old_line :: proc "contextless" () -> (text: []u8, whole, ok: bool) {
 		if o.to == len(o.bytes) {
 			old_fail("a line is longer than 1 MiB")
 		}
-		data, error := ipc.fs_read(&tool.g_files[0], o.offset, min(len(o.bytes) - o.to, ipc.FILE_BYTES))
+		data, error := ipc.fs_read(&utility.g_files[0], o.offset, min(len(o.bytes) - o.to, ipc.FILE_BYTES))
 		if error != .None || len(data) == 0 {
 			old_fail(ipc.fs_error_text(error if error != .None else .Broken))
 		}

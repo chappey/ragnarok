@@ -6,7 +6,7 @@ what the user holds, and passes on to each program it starts only what that requ
 
   bridge.odin   the channel, lines, requests and responses
   describe.odin what there is
-  call.odin     lines of tools, with what they are given and what comes out
+  call.odin     lines of utilities, with what they are given and what comes out
   desktop.odin  windows, apps and the picture of the screen
   input.odin    keys, the mouse and the log
   wait.odin     until something is there, or gone
@@ -46,7 +46,7 @@ PARAMS_MOST :: 10 // what the longest list of them has
 
 g_methods := [?]Method {
 	{"describe", "all of this", {}, describe},
-	{"call", "run a tool, or up to 4 in a row, with nothing but what is named here", {
+	{"call", "run a utility, or up to 4 in a row, with nothing but what is named here", {
 		{"tools", `[["grep","-rn","TODO","1:/notes"],["sort"]]`},
 		{"dir", `["1:/notes"]`},
 		{"file", `["1:/a.txt"]`},
@@ -54,7 +54,7 @@ g_methods := [?]Method {
 		{"audio", `false`},
 		{"telemetry", `false`},
 		{"record", `false`},
-		{"stdin", `"text for the first tool if it names no file"`},
+		{"stdin", `"text for the first utility if it names no file"`},
 		{"save", `"1:/notes/out.txt"`},
 		{"timeout_ms", `10000`},
 	}, call},

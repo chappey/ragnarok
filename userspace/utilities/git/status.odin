@@ -1,7 +1,7 @@
 package git_tool
 
 import "lib:git"
-import "lib:system/tool"
+import "lib:system/utility"
 
 g_status: git.Status
 
@@ -21,7 +21,7 @@ status_put :: proc "contextless" () {
 	text_put(name_short(target) if target != "" else "HEAD (no branch)")
 	color_put(.None)
 	put("\n")
-	tool.flush()
+	utility.flush()
 
 	check(git.status_open(&g_status, &g_store), "the index")
 	check(git.status_scan(&g_status, paths, new_ones = true), "the working files")
@@ -33,9 +33,9 @@ status_put :: proc "contextless" () {
 			break
 		}
 		color_put(.New)
-		tool.put_bytes({line.index})
+		utility.put_bytes({line.index})
 		color_put(.Gone)
-		tool.put_bytes({line.work})
+		utility.put_bytes({line.work})
 		color_put(.None)
 		put(" ")
 		path_put("", line.path, with_blanks = true)
@@ -72,10 +72,10 @@ lines_begin :: proc "contextless" (commit: ^git.Id, needs_all := false) -> git.S
 
 // Two commits, or one and the working files or with --cached the index. Without any, the index and the working files.
 diff_put :: proc "contextless" () {
-	_, only_names := tool.option("name-status")
-	_, is_cached := tool.option("cached")
+	_, only_names := utility.option("name-status")
+	_, is_cached := utility.option("cached")
 	if g_revision_count > 2 || (g_revision_count == 2 && is_cached) {
-		tool.fail("it compares two commits, and not more" if !is_cached else "--cached compares the index with one commit")
+		utility.fail("it compares two commits, and not more" if !is_cached else "--cached compares the index with one commit")
 	}
 	if g_revision_count == 2 {
 		trees: [2]git.Id

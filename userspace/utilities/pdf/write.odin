@@ -2,7 +2,7 @@ package pdf
 
 import "lib:document/pdf"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/utility"
 
 /*
 A new PDF from pages of others. An object is written as soon as it is found, with a number of its own, and all that it
@@ -14,7 +14,7 @@ CATALOG_NUMBER   :: 1 // our choice, as the next one
 PAGES_NUMBER     :: 2 // all pages are right below one node. 7.7.3
 OUT_PAGES_MOST   :: 1 << 17 // our choice
 LAYERS_MOST      :: 1 << 16 // our choice
-ORDERS_MOST      :: 16 // files at once, as many as a tool can have
+ORDERS_MOST      :: 16 // files at once, as many as a utility can have
 LAYER_OFF        :: u32(1 << 31) // beside a number
 DEEP_MOST        :: 64 // our choice, of arrays and dictionaries within each other, and of nodes above a page
 UNSEEN           :: u32(0)
@@ -37,7 +37,7 @@ g_writer: struct {
 	version:     [3]u8,
 }
 
-merge :: proc "contextless" (words: []tool.Word) {
+merge :: proc "contextless" (words: []utility.Word) {
 	writer_begin()
 	g_writer.is_merge = true
 	g_writer.layer_list = ([^]u32)(ipc.memory_new(LAYERS_MOST * size_of(u32)))[:LAYERS_MOST]
@@ -62,7 +62,7 @@ split :: proc "contextless" (range: string) {
 // What is copied as it is would stay encrypted, in a file that does not say so. A new file is only kept at its end.
 sealed_refuse :: proc "contextless" () {
 	if g_document.crypt.is_on {
-		tool.fail(g_name, ": it is encrypted, so its pages cannot be copied")
+		utility.fail(g_name, ": it is encrypted, so its pages cannot be copied")
 	}
 }
 
@@ -73,10 +73,10 @@ writer_begin :: proc "contextless" () {
 	}
 	w.numbers, w.queue, w.pages = new_(pdf.OBJECTS_MOST), new_(pdf.OBJECTS_MOST), new_(OUT_PAGES_MOST)
 	w.version = {'1', '.', '0'}
-	out, _ := tool.option("o")
-	tool.save_begin(out.files, "", out.text)
+	out, _ := utility.option("o")
+	utility.save_begin(out.files, "", out.text)
 	w.out.write = proc "contextless" (user_ptr: rawptr, bytes: []u8) -> bool {
-		tool.save_put(bytes) // which ends the program if it fails
+		utility.save_put(bytes) // which ends the program if it fails
 		return true
 	}
 	pdf.out_begin(&w.out, new_(pdf.OBJECTS_MOST), "1.0", PAGES_NUMBER) // the version comes at the end
@@ -104,8 +104,8 @@ writer_end :: proc "contextless" () {
 	put(">>")
 	object_end()
 	pdf.out_end(&w.out, CATALOG_NUMBER, w.info)
-	tool.save_patch(pdf.OUT_HEAD_VERSION, w.version[:])
-	tool.save_keep()
+	utility.save_patch(pdf.OUT_HEAD_VERSION, w.version[:])
+	utility.save_keep()
 }
 
 // Adds pages of the file that is open, and all that belongs to them.
@@ -123,8 +123,8 @@ pages_add :: proc "contextless" (first, last: int) {
 	}
 	base := w.page_count
 	if base + last - first >= len(w.pages) {
-		tool.save_forget()
-		tool.fail("that is more than 131072 pages")
+		utility.save_forget()
+		utility.fail("that is more than 131072 pages")
 	}
 	for page in d.pages[first:last + 1] {
 		number := number_new()
@@ -261,8 +261,8 @@ layers_add :: proc "contextless" (properties: pdf.Value) {
 			continue
 		}
 		if w.layer_count == len(w.layer_list) {
-			tool.save_forget()
-			tool.fail("that is more than 65536 layers")
+			utility.save_forget()
+			utility.fail("that is more than 65536 layers")
 		}
 		is_off := !in_list(on, layer) if most_are_off else in_list(off, layer)
 		w.layer_list[w.layer_count] = number | (LAYER_OFF if is_off else 0)
@@ -309,8 +309,8 @@ layers_put :: proc "contextless" () {
 number_new :: proc "contextless" () -> u32 {
 	number := pdf.out_new(&g_writer.out)
 	if number == 0 {
-		tool.save_forget()
-		tool.fail("that is more than a million objects")
+		utility.save_forget()
+		utility.fail("that is more than a million objects")
 	}
 	return number
 }
@@ -341,16 +341,16 @@ work_begin :: proc "contextless" () {
 object_begin :: proc "contextless" (number: u32) {
 	pdf.out_object(&g_writer.out, number)
 	if g_writer.out.is_failed {
-		tool.save_forget()
-		tool.fail("that is more than 4 GiB")
+		utility.save_forget()
+		utility.fail("that is more than 4 GiB")
 	}
 }
 
 object_end :: proc "contextless" () {
 	pdf.out_object_end(&g_writer.out)
 	if g_document.work <= 0 && g_document.bytes != nil { // then some of it may be missing
-		tool.save_forget()
-		tool.fail(g_name, ": ", pdf.error_text(.Too_Complex))
+		utility.save_forget()
+		utility.fail(g_name, ": ", pdf.error_text(.Too_Complex))
 	}
 }
 

@@ -3,7 +3,8 @@ package ssh
 import "lib:fmt"
 import "lib:ipc"
 import ssh "lib:net/ssh"
-import "lib:system/tool"
+import "lib:system/registry"
+import "lib:system/utility"
 
 /*
 One file there or back. The program `scp` at the other end does its half, and is told so by -t (to) or -f (from), as
@@ -20,8 +21,8 @@ g_got: [4 * PIECE]u8 // what came and is not used yet
 g_got_from, g_got_to: int
 g_gone: bool // nothing more comes
 
-copy_run :: proc "contextless" (from, to: tool.Word) -> ! {
-	far_from, far_to := tool.is_far(from.text), tool.is_far(to.text)
+copy_run :: proc "contextless" (from, to: utility.Word) -> ! {
+	far_from, far_to := registry.is_far(from.text), registry.is_far(to.text)
 	if far_from == far_to {
 		stop("one of the two is a file here, and the other is user@host:path")
 	}
@@ -65,9 +66,9 @@ copy_run :: proc "contextless" (from, to: tool.Word) -> ! {
 	for !g_gone { // until it has seen to its end of the file
 		got_keep(event_next())
 	}
-	tool.put_number(size)
-	tool.put(" bytes\n")
-	tool.finish()
+	utility.put_number(size)
+	utility.put(" bytes\n")
+	utility.finish()
 }
 
 // For the shell there. Quotes only where they are needed, since not every shell knows them.
@@ -106,7 +107,7 @@ path_quoted :: proc "contextless" (path: string, into: []u8) -> (count: int, ok:
 	return count + 1, true
 }
 
-send :: proc "contextless" (from: tool.Word) -> (size: u64) {
+send :: proc "contextless" (from: utility.Word) -> (size: u64) {
 	size = from.files.channel.size
 	modified := from.files.channel.modified
 	name := from.text
@@ -137,7 +138,7 @@ send :: proc "contextless" (from: tool.Word) -> (size: u64) {
 	return
 }
 
-receive :: proc "contextless" (to: tool.Word) -> (size: u64) {
+receive :: proc "contextless" (to: utility.Word) -> (size: u64) {
 	put_all({0})
 	line: [1024]u8
 	text: string
@@ -172,7 +173,7 @@ receive :: proc "contextless" (to: tool.Word) -> (size: u64) {
 	if text == "" || text[0] != 'C' || !ok {
 		stop("not a file" if text != "" && text[0] == 'D' else "the server sent an invalid scp response")
 	}
-	tool.save_begin(to.files, "", to.text)
+	utility.save_begin(to.files, "", to.text)
 	put_all({0})
 	for left := size; left > 0; {
 		for g_got_from == g_got_to {
@@ -180,15 +181,15 @@ receive :: proc "contextless" (to: tool.Word) -> (size: u64) {
 		}
 		data := g_got[g_got_from:g_got_to]
 		data = data[:min(u64(len(data)), left)]
-		tool.save_put(data)
+		utility.save_put(data)
 		g_got_from += len(data)
 		left -= u64(len(data))
 	}
 	if byte := byte_take(); byte != 0 {
-		tool.save_forget()
+		utility.save_forget()
 		fault(byte)
 	}
-	tool.save_keep(modified)
+	utility.save_keep(modified)
 	put_all({0})
 	return
 }

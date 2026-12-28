@@ -49,7 +49,7 @@ QEMU uses software emulation by default, so you do not need to enable Hyper-V, K
 
 ## Trying It Out
 
-Inside the terminal, run `help` to see all available tools and apps. Your own files are saved on a persistent disk image (`build/files.img`, created automatically on the first run), bundled sample media lives on `0:/`, and there is something for every app in `1:/samples/`. Each build adds new samples to that disk and leaves your own files alone. `odin run meta -- --reset-files` replaces it with a fresh disk, deleting everything on the old one.
+Inside the terminal, run `help` to see all available utilities and apps. Your own files are saved on a persistent disk image (`build/files.img`, created automatically on the first run), bundled sample media lives on `0:/`, and there is something for every app in `1:/samples/`. Each build adds new samples to that disk and leaves your own files alone. `odin run meta -- --reset-files` replaces it with a fresh disk, deleting everything on the old one.
 
 ```
 splash
@@ -81,7 +81,7 @@ Window management uses the `Super` key: `Super+Q` opens a terminal, `Super+R` op
 - [Interfaces](docs/interfaces.md): how Ragnarök's interface compares to Windows, macOS, Linux, OpenBSD, and Wayland
 - [Foundations](docs/foundations.md): memory lifetimes, fixed-capacity data structures, and scheduling
 - [Drivers](docs/drivers.md): contracts between device drivers and kernel subsystems
-- [Writing a program](docs/program.md): guide to building apps and tools for Ragnarök
+- [Writing a program](docs/program.md): guide to building apps and utilities for Ragnarök
 - [Security](docs/security.md): threat model, capability grants, and known gaps
 - [Services](docs/services.md): specifications for every userspace service, library, and built-in program
 - [Coding style](docs/coding-style.md): names, comments, and other conventions of the code

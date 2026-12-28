@@ -3,7 +3,7 @@ package git_tool
 import "lib:fmt"
 import "lib:git"
 import "lib:ipc"
-import "lib:system/tool"
+import "lib:system/utility"
 import "lib:time"
 
 REFS_MOST :: 4096 // our choice
@@ -26,15 +26,15 @@ g_message_count: int
 
 log_put :: proc "contextless" () {
 	most := max(u64)
-	if word, given := tool.option("n"); given {
+	if word, given := utility.option("n"); given {
 		ok: bool
 		if most, ok = fmt.parse_u64(word.text); !ok {
-			tool.fail("-n needs a number, not ", word.text)
+			utility.fail("-n needs a number, not ", word.text)
 		}
 	}
-	_, is_short := tool.option("oneline")
-	_, has_patch := tool.option("p")
-	_, has_names := tool.option("name-status")
+	_, is_short := utility.option("oneline")
+	_, has_patch := utility.option("p")
+	_, has_names := utility.option("name-status")
 	refs_read()
 	git.history_begin(&g_history, &g_store, g_paths[:g_path_count])
 	has_start := false
@@ -47,7 +47,7 @@ log_put :: proc "contextless" () {
 	if !has_start {
 		id, error := git.revision_read(&g_store, "HEAD")
 		if error == .Missing {
-			tool.fail("there is no commit yet")
+			utility.fail("there is no commit yet")
 		}
 		check(error, "HEAD")
 		check(git.history_add(&g_history, id), "the history")
@@ -130,13 +130,13 @@ date_put :: proc "contextless" (p: git.Person) {
 	d := time.date_with_offset(p.time, p.offset_min)
 	day, month := int(time.weekday(d[0], d[1], d[2])) * 3, int(d[1] - 1) * 3
 	put(days[day:day + 3], " ", months[month:month + 3], " ")
-	tool.put_number(u64(d[2]))
+	utility.put_number(u64(d[2]))
 	for part, i in d[3:] {
 		put(" " if i == 0 else ":")
 		two_put(part)
 	}
 	put(" ")
-	tool.put_number(u64(d[0]))
+	utility.put_number(u64(d[0]))
 	zone := u32(abs(p.offset_min))
 	put(" -" if p.offset_min < 0 else " +")
 	two_put(zone / 60)
@@ -144,7 +144,7 @@ date_put :: proc "contextless" (p: git.Person) {
 }
 
 two_put :: proc "contextless" (value: u32) {
-	tool.put_bytes({'0' + u8(value / 10), '0' + u8(value % 10)})
+	utility.put_bytes({'0' + u8(value / 10), '0' + u8(value % 10)})
 }
 
 // The lines of a message, without empty ones before and behind it, and with tabs as blanks so that they keep their place.
@@ -238,8 +238,8 @@ commit_changes :: proc "contextless" (c: ^git.Commit, only_names, has_gap: bool)
 
 // -- One object --
 
-show_put :: proc "contextless" (words: []tool.Word) {
-	_, only_names := tool.option("name-status")
+show_put :: proc "contextless" (words: []utility.Word) {
+	_, only_names := utility.option("name-status")
 	refs_read()
 	count := len(words) - plain_count()
 	for word in words[count:] {
@@ -294,7 +294,7 @@ object_put :: proc "contextless" (name: string, only_names: bool) {
 		case .Blob:
 			bytes_put(data)
 			if len(data) > 0 && data[len(data) - 1] != '\n' && g_columns > 0 {
-				tool.open_line()
+				utility.open_line()
 			}
 		case .Tree:
 			color_put(.Name)
@@ -432,7 +432,7 @@ names_put :: proc "contextless" (start: string) {
 		put(")\n")
 		color_put(.None)
 	}
-	_, has_all := tool.option("a")
+	_, has_all := utility.option("a")
 	for ref in g_refs[:g_ref_count] {
 		is_far := is_branch && has_all && git.begins(ref.name, "refs/remotes/")
 		if !git.begins(ref.name, start) && !is_far {

@@ -5,11 +5,11 @@ import "lib:encoding/json"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
-import "lib:system/tool"
+import "lib:system/registry"
 
 /*
-Lines of tools. A terminal without a window does each, and init starts it as it starts anything else that
-a program asks for: what the request does not name, that terminal does not hold, and neither does any tool
+Lines of utilities. A terminal without a window does each, and init starts it as it starts anything else that
+a program asks for: what the request does not name, that terminal does not hold, and neither does any utility
 in its line. Services 24.5
 */
 
@@ -60,7 +60,7 @@ call :: proc "contextless" (params: []json.Value) -> bool {
 	}
 
 	flags := given_flags(given) or_return
-	ipc.run_begin(flags + {.Pipes, .Launch}) // the last for the tools in its line
+	ipc.run_begin(flags + {.Pipes, .Launch}) // the last for the utilities in its line
 	ipc.run_add("terminal")
 	given_add(given) or_return
 	if tools.kind != .Array {
@@ -183,7 +183,7 @@ given_add :: proc "contextless" (g: Given) -> bool {
 
 // Adds a file or folder to the request to init, by our connection to its volume. The path has to begin at
 // the top of one, and can only lead down from there. Security 3.3
-path_give :: proc "contextless" (path: json.Value, type: tool.Type, read_only := false) -> bool {
+path_give :: proc "contextless" (path: json.Value, type: registry.Type, read_only := false) -> bool {
 	text, ok := json.text_read(path, g_word[:])
 	if !ok {
 		return refuse("A path is a string of at most 1 KiB")
@@ -202,7 +202,7 @@ path_give :: proc "contextless" (path: json.Value, type: tool.Type, read_only :=
 	if type == .Either_New {
 		folder = ipc.fs_call(f, .Open, below) == .None && bool(f.channel.is_directory)
 	}
-	fits := tool.app_give(f, below, folder, read_only) if type == .Either else ipc.run_give(f, below, folder, read_only)
+	fits := registry.app_give(f, below, folder, read_only) if type == .Either else ipc.run_give(f, below, folder, read_only)
 	return fits || refuse(TOO_LONG)
 }
 

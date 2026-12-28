@@ -4,8 +4,8 @@ package launch
 
 import "lib:fmt"
 import "lib:ipc"
+import "lib:system/registry"
 import "lib:system/settings"
-import "lib:system/tool"
 import "lib:ui/app"
 
 @(private)
@@ -66,8 +66,8 @@ ending_of :: proc "contextless" (path: string) -> string {
 }
 
 // Whether an app can be started with one file.
-app_takes_file :: proc "contextless" (a: ^tool.App) -> bool {
-	FILES :: bit_set[tool.Type]{.Path, .Either, .Either_New, .Page}
+app_takes_file :: proc "contextless" (a: ^registry.App) -> bool {
+	FILES :: bit_set[registry.Type]{.Path, .Either, .Either_New, .Page}
 	return !a.overlay && len(a.args) > 0 && a.args[0].type in FILES && (len(a.args) == 1 || a.args[1].type not_in FILES)
 }
 
@@ -76,7 +76,7 @@ app_for :: proc "contextless" (path: string) -> string {
 	ending := ending_of(path)
 	for &o in g_opens.items[:g_opens.count] {
 		if fmt.equal_fold(settings.open_text(o.ending[:]), ending) {
-			if a := tool.app_find(settings.open_text(o.app[:])); a != nil && app_takes_file(a) {
+			if a := registry.app_find(settings.open_text(o.app[:])); a != nil && app_takes_file(a) {
 				return a.name
 			}
 		}
@@ -135,7 +135,7 @@ folder_of :: proc "contextless" (path: string) -> string {
 // wants a folder, as `doom` does for saved games and `view` for the next picture, gets the one that the file is in.
 // Returns why it does not work, until the next call, or "".
 start :: proc "contextless" (program: string, files: ^ipc.Files, path: string, folder := false, word := "") -> string {
-	entry := tool.app_find(program)
+	entry := registry.app_find(program)
 	grants := entry.grants
 	if !ipc.g_window_clipboard { // nobody can pass on what they do not have
 		grants -= {.Clipboard}
@@ -148,7 +148,7 @@ start :: proc "contextless" (program: string, files: ^ipc.Files, path: string, f
 	}
 	ipc.run_begin(grants)
 	ipc.run_add(program)
-	fits := tool.app_give(files, path, folder, entry.reads)
+	fits := registry.app_give(files, path, folder, entry.reads)
 	if len(entry.args) > 1 && entry.args[1].type == .Folder {
 		fits &&= ipc.run_give(files, folder_of(path), true)
 	}

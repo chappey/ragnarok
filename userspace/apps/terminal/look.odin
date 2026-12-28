@@ -2,7 +2,7 @@ package terminal
 
 import "lib:fmt"
 import "lib:system/launch"
-import "lib:system/tool"
+import "lib:system/registry"
 import "lib:ui/keys"
 import "lib:ui/theme"
 
@@ -258,7 +258,7 @@ link_open :: proc "contextless" (at: u64) {
 		return
 	}
 	name := "browse"
-	if !tool.is_address(text) {
+	if !registry.is_address(text) {
 		look := host_look(nil, text)
 		if look == .None {
 			return
@@ -269,5 +269,5 @@ link_open :: proc "contextless" (at: u64) {
 		name = "files" if look == .Folder else launch.app_for(text)
 	}
 	args := [1]string{text}
-	app_start(tool.app_find(name), args[:])
+	app_start(registry.app_find(name), args[:])
 }

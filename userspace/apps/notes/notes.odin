@@ -18,7 +18,7 @@ import "lib:document/pdf_export"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:system/launch"
-import "lib:system/tool"
+import "lib:system/registry"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -505,7 +505,7 @@ edit_start :: proc "contextless" () {
 		message_set("There is no note to open")
 		return
 	}
-	ipc.run_begin(tool.app_find("edit").grants)
+	ipc.run_begin(registry.app_find("edit").grants)
 	ipc.run_add("edit")
 	if !ipc.run_give(files_of(), ui.field_text(&g_open.name)) {
 		message_set("The name is too long")
