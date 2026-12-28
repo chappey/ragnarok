@@ -1,8 +1,9 @@
 /*
-The documents of the system at a prompt: a section by its number, or where some words are. Services 90
-Try: doc services 22.13
+The documents of the system at a prompt: a section by its number, or where some words are, and as `man` the page of a
+utility or an app. Services 90. Try: doc services 22.13, man grep
 
   doc.odin   what was asked for, and reading the documents
+  man.odin   the pages of `man`
   text.odin  putting out Markdown
 */
 package doc
@@ -20,17 +21,21 @@ EXCERPT_BYTES :: 120 // of a line that was found, if there is no screen that say
 EXCERPT_LEAST :: 16 // less than that says nothing
 LABEL_BYTES   :: 18 // "Architecture " and the like, or "Foundations 1.1" and room
 
-g_files: ^ipc.Files // the folder with the documents
+g_files: ^ipc.Files // the folder with the documents, or with the pages
 g_memory: []u8
 g_words: []utility.Word
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
-	_, _, words := utility.open(start)
+	id, _, words := utility.open(start)
 	columns, _ := utility.screen_size()
 	g_out = {put = utility.put_string, columns = max(columns - 1, 0)} // a full last column would leave an empty line
 	g_files = utility.g_looked[0]
 	g_memory = ipc.memory_new(MEMORY)[:MEMORY]
+	if id == .Man {
+		page_write(words[0].text)
+		utility.finish()
+	}
 	there := false
 	for i in 0 ..< len(manual.documents) {
 		there ||= document_open(i) == .None

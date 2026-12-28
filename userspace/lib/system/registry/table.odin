@@ -41,6 +41,7 @@ Id :: enum u8 {
 	Find,
 	Backup,
 	Doc,
+	Man,
 	Crash,
 	Git,
 	Wasm,
@@ -616,6 +617,15 @@ utilities := [Id]Utility {
 		kind    = .Stream,
 		program = "doc",
 		looks   = {"docs"},
+		colors  = true,
+	},
+	.Man = {
+		name    = "man",
+		about   = "the manual page of a utility or an app",
+		args    = {{name = "name", type = .Utility}},
+		kind    = .Stream,
+		program = "doc",
+		looks   = {"man"},
 		colors  = true,
 	},
 	.Crash = {

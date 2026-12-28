@@ -85,7 +85,7 @@ command_help :: proc "contextless" (args: []string) {
 	for a in registry.app_next(&at) {
 		help_row(a)
 	}
-	out_puts("With > and a path, a line saves what it prints. 'help <name>' tells more.\n")
+	out_puts("With > and a path, a line saves what it prints. 'help <name>' tells more, and 'man <name>' all.\n")
 }
 
 help_row :: proc "contextless" (entry: ^registry.Entry, before := "") {
@@ -101,13 +101,8 @@ help_row :: proc "contextless" (entry: ^registry.Entry, before := "") {
 
 // All that the registry knows of one of them.
 help_entry :: proc "contextless" (name: string) {
-	entry: ^registry.Entry
-	grants: registry.Grants
-	if id, ok := registry.utility_find(name); ok {
-		entry, grants = &registry.utilities[id], registry.utilities[id].grants
-	} else if app := registry.app_find(name); app != nil {
-		entry = app
-	} else {
+	entry, grants := registry.entry_find(name)
+	if entry == nil {
 		error_write("Nothing is called ", name, "\n")
 		return
 	}

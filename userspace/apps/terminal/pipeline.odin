@@ -54,6 +54,12 @@ line_run :: proc "contextless" (l: ^shell.Line) {
 			return
 		}
 	}
+	if count > 0 && len(l.stages[0]) == 2 && l.stages[0][1] == "--help" { // no program has to know this one
+		words := l.stages[0]
+		if entry, _ := registry.entry_find(words[0]); entry != nil {
+			words[0], words[1] = "help", words[0]
+		}
+	}
 	name := l.stages[0][0] if count > 0 else ""
 	args := l.stages[0][1:] if count > 0 else nil
 	if app := registry.app_find(name); app != nil {

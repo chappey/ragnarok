@@ -50,7 +50,7 @@ QEMU uses software emulation by default, so you do not need to enable Hyper-V, K
 
 ## Trying It Out
 
-Inside the terminal, run `help` to see all available utilities and apps. The system is `0:/`, which is read-only and has music, videos, wallpapers, and something to open in every app in `0:/samples/`. Your own files are on `1:/`, a disk image that builds leave alone (`build/files.img`, created on the first run). `odin run meta -- --reset-files` replaces it with an empty one, deleting everything on it.
+Inside the terminal, run `help` to see all available utilities and apps, and `man <name>` to read about one. The system is `0:/`, which is read-only and has music, videos, wallpapers, and something to open in every app in `0:/samples/`. Your own files are on `1:/`, a disk image that builds leave alone (`build/files.img`, created on the first run). `odin run meta -- --reset-files` replaces it with an empty one, deleting everything on it.
 
 ```
 splash

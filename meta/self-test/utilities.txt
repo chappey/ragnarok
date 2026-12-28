@@ -13,3 +13,11 @@ run echo "# Two *ravens*" | convert
 says <h1>Two <em>ravens</em></h1>
 run echo "# Two *ravens*" | convert | convert -f html -t text
 says Two ravens
+open terminal
+type man grep
+key enter
+shows The exit status is 0 if a line was found
+run grep --help
+says the pattern is plain text
+run git --help
+says path...> --staged

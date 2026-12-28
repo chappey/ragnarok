@@ -82,7 +82,7 @@ system_files :: proc(firmware: []disk.Node, o: Options) -> []disk.Node {
 	tree: [dynamic]disk.Node
 	append(&tree, disk.Node{name = "programs", children = programs[:]}) // first, for system_sign
 	append(&tree, ..folder_nodes("base"))
-	append(&tree, disk.Node{name = "docs", children = documents[:]}, disk.Node{name = "symbols", children = names[:]})
+	append(&tree, disk.Node{name = "docs", children = documents[:]}, disk.Node{name = "man", children = pages_nodes(o)}, disk.Node{name = "symbols", children = names[:]})
 	if firmware != nil {
 		append(&tree, disk.Node{name = "firmware", children = firmware})
 	}

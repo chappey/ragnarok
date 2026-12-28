@@ -20,6 +20,7 @@ check :: proc(args: []string) {
 		key_open(BUILD_KEY_FILE)
 	}
 	faults := docs_check()
+	misshapen := pages_check()
 	unlicensed := licenses_check("kernel") + licenses_check("userspace")
 	names := host.concat(PROGRAMS, AWAY)
 	for name in names[:EMBEDDED] {
@@ -40,6 +41,9 @@ check :: proc(args: []string) {
 		jobs_fail(jobs[:])
 	}
 	docs_fail(faults)
+	if misshapen > 0 {
+		host.fail("%d faults in the pages of man", misshapen)
+	}
 	if unlicensed > 0 {
 		host.fail("%d folders have material from others and no LICENSE", unlicensed)
 	}

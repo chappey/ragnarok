@@ -175,7 +175,7 @@ indent_write :: proc "contextless" (w: ^Writer, block: ^model.Block, is_first: b
 	marker: string
 	switch block.number {
 	case 0:            marker = string(block.marker[:block.marker_count])
-	case model.BULLET: marker = "-"
+	case model.BULLET: marker = "•" if w.columns > 0 else "-"
 	case model.TASK:   marker = "[ ]"
 	case model.DONE:   marker = "[x]"
 	case:              marker = fmt.bprintf(digits[:], "%i.", int(block.number))

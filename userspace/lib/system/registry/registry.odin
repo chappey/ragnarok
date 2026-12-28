@@ -214,6 +214,17 @@ app_find :: proc "contextless" (name: string) -> ^App {
 	return nil
 }
 
+// A utility or an app, or nil. Only for a utility it says what that needs.
+entry_find :: proc "contextless" (name: string) -> (entry: ^Entry, grants: Grants) {
+	if id, ok := utility_find(name); ok {
+		return &utilities[id], utilities[id].grants
+	}
+	if app := app_find(name); app != nil {
+		entry = app
+	}
+	return
+}
+
 flag_find :: proc "contextless" (e: ^Entry, name: string) -> ^Flag {
 	for &f in e.flags {
 		if f.name == name {

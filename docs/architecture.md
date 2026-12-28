@@ -146,7 +146,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `find` | Files below a folder by name, content, or kind | |
 | `backup` | Copies of a folder on another disk, and files as they were | |
 | `crash` | What programs were doing when the processor ended them | |
-| `doc` | What these documents say, by section or by words | |
+| `doc` | What these documents say, by section or by words, and as `man` the pages of utilities and apps | |
 | `git` | The history of a git repository, what has changed in it, and new commits | gitformat-pack(5), gitformat-index(5) |
 | `http` | HTTP client with method, headers, and body | RFC 9110 |
 | `lib:terminal/vt` | Terminal emulation: escape sequences to a screen of cells | ECMA-48, xterm |
