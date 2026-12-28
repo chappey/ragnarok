@@ -37,15 +37,15 @@ BROKEN_US :: u64(5_000_000) // our choice: how long after the time before
 CALL_US  :: u64(120_000_000) // our choice: for one response. A disk may take 30 s for a command. Drivers 8.4
 
 // Finds partitions that came or went since the last time.
-volumes_follow :: proc "contextless" () {
+volumes_update :: proc "contextless" () {
 	now := ipc.now_us()
 	for v, i in g_volumes {
 		if v.state != .None {
 			p := intrinsics.volatile_load(&g_telemetry.partitions[v.number])
 			if p.block_size == 0 || p.serial != v.serial {
-				volume_drop(i) // its channel may be another partition's right away
+				volume_detach(i) // its channel may be another partition's right away
 			} else if v.state == .Starting && now - v.asked_us > CALL_US {
-				volume_again(i)
+				volume_retry(i)
 			}
 		}
 	}
@@ -75,7 +75,7 @@ volumes_follow :: proc "contextless" () {
 					volume_start(i)
 				}
 			} else if g_wm >= 0 { // it is told once the window manager has room for it
-				v.told = message_push_spare(g_wm, &{kind = .Unread, volume = v.number})
+				v.told = message_push_optional(g_wm, &{kind = .Unread, volume = v.number})
 			}
 		}
 	}
@@ -104,7 +104,7 @@ volume_new :: proc "contextless" (volume: Volume) {
 }
 
 // Lets go of a volume, and returns once its program is gone: until then that can still ask for its blocks.
-volume_drop :: proc "contextless" (number: int) {
+volume_detach :: proc "contextless" (number: int) {
 	v := g_volumes[number]
 	volume_end(number)
 	if v.state == .Starting {
@@ -117,16 +117,16 @@ volume_drop :: proc "contextless" (number: int) {
 }
 
 // Lets go of one whose disk does not answer, and has it looked at again, as only the disk may be to blame.
-volume_again :: proc "contextless" (number: int) {
-	serial_write("A disk does not answer, and is asked again")
-	volume_drop(number)
+volume_retry :: proc "contextless" (number: int) {
+	serial_write("A disk does not respond, retrying")
+	volume_detach(number)
 	g_again_us = ipc.now_us() + TICK_US
 }
 
 // Lets go of one that is no use while we have no system, so that such ones cannot take all channels.
-volume_pass :: proc "contextless" (number: int) {
+volume_skip :: proc "contextless" (number: int) {
 	g_looked_at[g_volumes[number].number] = g_volumes[number].serial
-	volume_drop(number)
+	volume_detach(number)
 }
 
 // Starts the service of a volume. That says when it knows the volume, or it ends. Nobody waits for it, as a disk may
@@ -134,26 +134,26 @@ volume_pass :: proc "contextless" (number: int) {
 volume_start :: proc "contextless" (number: int) {
 	v := &g_volumes[number]
 	s.channel, s.partition, s.writable, s.system = u32(number), v.number, b32(v.writable), false
-	if !system_call(.Bind) {
+	if !kernel_request(.Bind) {
 		v^ = {}
 		return
 	}
 	v.state = .Unread
-	program := program_row(.Volume, volume = number)
+	program := program_slot_new(.Volume, volume = number)
 	if program < 0 {
-		volume_refused(number)
+		volume_start_failed(number)
 		return
 	}
 	if !service_start(program) {
-		program_forget(program)
-		volume_refused(number)
+		program_free(program)
+		volume_start_failed(number)
 		return
 	}
 	v.state, v.program, v.asked_us = .Starting, program, ipc.now_us()
 }
 
 // Whether we do not know yet what is on some volume.
-volumes_start :: proc "contextless" () -> bool {
+volumes_pending :: proc "contextless" () -> bool {
 	for v in g_volumes {
 		if v.state == .Starting || (v.state == .Unread && v.is_fat) {
 			return true
@@ -165,22 +165,22 @@ volumes_start :: proc "contextless" () -> bool {
 // Its service has ended before it was Ready, or could not start. With `broken` the disk or what is on it is to blame, and
 // not that it is another format. It is looked at a few times, as that may pass, and then the user is told: else a volume
 // that is failing would look like none. Services 2.4
-volume_refused :: proc "contextless" (number: int, broken := false) {
+volume_start_failed :: proc "contextless" (number: int, broken := false) {
 	v := &g_volumes[number]
 	v.state = .Unread
 	if broken {
 		v.broken, v.again_us = v.broken + 1, ipc.now_us() + BROKEN_US
 		if v.broken == BROKEN_MOST {
-			serial_write("A volume cannot be read, and is left out")
+			serial_write("A volume cannot be read, skipping it")
 		}
 	}
 	if !g_began && g_boot < 0 {
-		volume_pass(number)
+		volume_skip(number)
 	}
 }
 
 // The service of a volume knows it, and waits for requests.
-volume_started :: proc "contextless" (number: int) {
+volume_ready :: proc "contextless" (number: int) {
 	v := &g_volumes[number]
 	v.state = .Ready
 	v.files = volume_files(number) // without it we load nothing from there
@@ -190,12 +190,12 @@ volume_started :: proc "contextless" (number: int) {
 			g_boot = number
 			backdrop_default()
 		} else if !g_began && g_start_error == .Broken {
-			volume_again(number)
+			volume_retry(number)
 			return
 		}
 	}
 	if !g_began && g_boot < 0 {
-		volume_pass(number)
+		volume_skip(number)
 		return
 	}
 	if g_wm >= 0 {
@@ -223,7 +223,7 @@ volume_files :: proc "contextless" (number: int) -> ipc.Files {
 }
 
 // Waits until a program says that it is Ready, and whether all is well.
-program_is_ready :: proc "contextless" (p: ^Program, limit_us: u64) -> bool {
+ready_wait :: proc "contextless" (p: ^Program, limit_us: u64) -> bool {
 	r := &p.start.request
 	end := ipc.now_us() + limit_us
 	list := [2]sys.Handle{p.task, s.wake} // in this order, as in wait
@@ -250,7 +250,7 @@ volume_end :: proc "contextless" (number: int) {
 		sys.region_unmap(was.files.channel, size_of(ipc.Fs_Channel) / sys.PAGE_BYTES)
 	}
 	if g_log.volume == number {
-		log_leave()
+		log_close()
 	}
 	p := &g_programs[was.program]
 	for &link in g_links {
@@ -273,7 +273,7 @@ volume_end :: proc "contextless" (number: int) {
 	if p.task != 0 {
 		program_stop(was.program)
 	} else { // it had just ended, and was to start again
-		program_forget(was.program)
+		program_free(was.program)
 	}
 }
 
@@ -286,7 +286,7 @@ volume_call :: proc "contextless" (number: int, op: ipc.Fs_Op, path := "") -> ip
 	}
 	for v.load.state == .Asks { // the connection is the same
 		volume_wait(number)
-		load_follow(number)
+		load_update(number)
 	}
 	ipc.fs_begin(&v.files, op, path) or_return
 	volume_wait(number)
@@ -433,7 +433,7 @@ load_get :: proc "contextless" (volume: int, op: ipc.Fs_Op, path: string) -> ^Lo
 		}
 		if load.state == .None {
 			load.op, load.path_count = op, copy(load.path[:], path)
-			load_ask(v, op, path)
+			load_begin(v, op, path)
 			continue
 		}
 		if g_can_wait {
@@ -441,11 +441,11 @@ load_get :: proc "contextless" (volume: int, op: ipc.Fs_Op, path: string) -> ^Lo
 			return nil
 		}
 		volume_wait(volume)
-		load_follow(volume)
+		load_update(volume)
 	}
 }
 
-load_ask :: proc "contextless" (v: ^Volume, op: ipc.Fs_Op, path := "") {
+load_begin :: proc "contextless" (v: ^Volume, op: ipc.Fs_Op, path := "") {
 	v.load.state, v.load.asked_us = .Asks, ipc.now_us()
 	if error := ipc.fs_begin(&v.files, op, path); error != .None {
 		v.load.state, v.load.error = .Done, error
@@ -453,7 +453,7 @@ load_ask :: proc "contextless" (v: ^Volume, op: ipc.Fs_Op, path := "") {
 }
 
 // Goes on once the service has responded.
-load_follow :: proc "contextless" (volume: int) {
+load_update :: proc "contextless" (volume: int) {
 	v := &g_volumes[volume]
 	load, c := &v.load, v.files.channel
 	if load.state != .Asks {
@@ -469,7 +469,7 @@ load_follow :: proc "contextless" (volume: int) {
 	load.error = ipc.fs_end(&v.files)
 	if load.error == .None && load.op == .Open {
 		if load.region == 0 {
-			load.error = load_open(load, c.size, bool(c.is_directory))
+			load.error = load_alloc(load, c.size, bool(c.is_directory))
 		} else {
 			count := copy(load.bytes[load.done:], c.data.bytes[:min(intrinsics.volatile_load(&c.count), ipc.FILE_BYTES)])
 			load.done += count
@@ -479,7 +479,7 @@ load_follow :: proc "contextless" (volume: int) {
 		}
 		if load.error == .None && load.done < len(load.bytes) {
 			c.offset, c.count = u64(load.done), ipc.FILE_BYTES
-			load_ask(v, .Read)
+			load_begin(v, .Read)
 			return
 		}
 	}
@@ -488,14 +488,14 @@ load_follow :: proc "contextless" (volume: int) {
 	}
 	if (load.error == .Broken || load.error == .Not_Open) && !load.again {
 		load.again = true
-		load_ask(v, load.op, string(load.path[:load.path_count]))
+		load_begin(v, load.op, string(load.path[:load.path_count]))
 		return
 	}
 	load.state = .Done
 }
 
 // Makes room for the file.
-load_open :: proc "contextless" (load: ^Load, size: u64, is_directory: bool) -> ipc.Fs_Error {
+load_alloc :: proc "contextless" (load: ^Load, size: u64, is_directory: bool) -> ipc.Fs_Error {
 	if is_directory || size == 0 || size > FILE_BYTES_MOST {
 		return .Not_Found
 	}
@@ -530,7 +530,7 @@ load_end :: proc "contextless" (load: ^Load) {
 }
 
 // What everybody who waited had a chance to take, and nobody did.
-loads_forget :: proc "contextless" () {
+loads_discard :: proc "contextless" () {
 	for &v in g_volumes {
 		if v.load.state == .Done {
 			load_end(&v.load)
@@ -539,7 +539,7 @@ loads_forget :: proc "contextless" () {
 }
 
 // Gives the wireless card its firmware, if there is one that waits for it. That is checked like a program. Drivers 16.2
-firmware_give :: proc "contextless" () {
+firmware_load :: proc "contextless" () {
 	if s.firmware == 0 {
 		return
 	}
@@ -556,7 +556,7 @@ firmware_give :: proc "contextless" () {
 	if no_from == .None && no_to == .None {
 		copy(([^]u8)(to)[:size], ([^]u8)(from)[:size])
 		s.firmware_bytes = u32(size)
-		if system_call(.Firmware) {
+		if kernel_request(.Firmware) {
 			sys.handle_close(s.firmware)
 			s.firmware = 0
 		}
@@ -612,7 +612,7 @@ g_loaded: [ipc.STAGES_MOST]struct { // those from elsewhere, for the one request
 g_loaded_for: int // the program whose request that is, or -1
 
 // From anywhere, loaded anew for each request. 0 if there is none.
-image_at :: proc "contextless" (number: int, volume: int, path: string) -> sys.Handle {
+image_load :: proc "contextless" (number: int, volume: int, path: string) -> sys.Handle {
 	if g_loaded_for >= 0 && g_loaded_for != number {
 		g_waits = true
 		return 0
@@ -632,7 +632,7 @@ image_at :: proc "contextless" (number: int, volume: int, path: string) -> sys.H
 }
 
 // Once the request of a program is done, or the program is.
-images_forget :: proc "contextless" (number: int) {
+images_release :: proc "contextless" (number: int) {
 	if g_loaded_for == number {
 		for &image in g_loaded {
 			if image.region != 0 {

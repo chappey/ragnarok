@@ -37,15 +37,15 @@ backdrop_connect :: proc "contextless" (number: int, d: Delegation) -> bool {
 	b := &g_backdrop_next
 	b^ = {}
 	b.count, b.volume, b.serial = copy(b.path[:], d.path), d.volume, g_volumes[d.volume].serial
-	backdrop_drop()
-	backdrop_tried()
+	backdrop_cancel()
+	backdrop_mark_tried()
 	g_backdrop_program = number
 	return true
 }
 
 // For each size a picture is drawn once. No size at all: the window manager is new, or another picture was chosen, so
 // that there is none on show.
-backdrop_tried :: proc "contextless" () {
+backdrop_mark_tried :: proc "contextless" () {
 	if g_backdrop_screen == {} {
 		g_backdrop_shown = {}
 	}
@@ -53,7 +53,7 @@ backdrop_tried :: proc "contextless" () {
 }
 
 // Whatever is being drawn now does not count any more.
-backdrop_drop :: proc "contextless" () {
+backdrop_cancel :: proc "contextless" () {
 	if g_backdrop_program >= 0 {
 		program_stop(g_backdrop_program)
 		g_backdrop_program = -1
@@ -79,7 +79,7 @@ BACKDROP_DEFAULT :: "wallpapers/valknut.svg"
 
 // What the window manager read in the settings: a picture in the folder for them on any volume, or nothing for the
 // usual one. The window manager gets to see no more than what `wallpaper` makes of it. Services 39
-backdrop_choose :: proc "contextless" (text: string) -> ipc.Fs_Error {
+backdrop_set :: proc "contextless" (text: string) -> ipc.Fs_Error {
 	FOLDER :: "wallpapers/"
 	b: Backdrop
 	if text != "" {
@@ -102,7 +102,7 @@ backdrop_choose :: proc "contextless" (text: string) -> ipc.Fs_Error {
 		}
 	}
 	g_backdrop, g_backdrop_screen = b, {}
-	backdrop_drop()
+	backdrop_cancel()
 	backdrop_default()
 	return .None
 }
@@ -116,7 +116,7 @@ backdrop_default :: proc "contextless" () {
 }
 
 // Has it drawn at the start, and again when the screen has another size, or the window manager has started again.
-backdrop_follow :: proc "contextless" () {
+backdrop_update :: proc "contextless" () {
 	if g_backdrop_program >= 0 { // the one from before stays until it is done, and if it hangs, which the user is told
 		if p := g_programs[g_backdrop_program]; ipc.now_us() > p.began_us + BACKDROP_US {
 			sys.task_stop(p.task)
@@ -133,7 +133,7 @@ backdrop_follow :: proc "contextless" () {
 		return
 	}
 	before := g_backdrop_screen
-	backdrop_tried()
+	backdrop_mark_tried()
 	g_can_wait = true
 	defer {
 		if g_waits {

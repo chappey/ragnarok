@@ -33,7 +33,7 @@ g_log: struct {
 }
 
 // Goes on once the service has responded. If nothing goes on, `begins` lets it look for something new.
-log_follow :: proc "contextless" (begins: bool) {
+log_update :: proc "contextless" (begins: bool) {
 	l := &g_log
 	if l.step == .None {
 		if begins {
@@ -54,17 +54,17 @@ log_follow :: proc "contextless" (begins: bool) {
 	case .None:
 	case .Look:
 		if l.error == .None {
-			log_ask(.Clear, .Remove, LOG_PATH_PREV)
+			log_request(.Clear, .Remove, LOG_PATH_PREV)
 		} else if l.error == .Not_Found {
-			log_ask(.Create, .Create, LOG_PATH)
+			log_request(.Create, .Create, LOG_PATH)
 		}
 	case .Clear:
-		log_ask(.Rename, .Rename, LOG_PATH, LOG_PATH_PREV) // whatever came of it: there may have been none
+		log_request(.Rename, .Rename, LOG_PATH, LOG_PATH_PREV) // whatever came of it: there may have been none
 	case .Rename:
-		log_ask(.Create, .Create, LOG_PATH)
+		log_request(.Create, .Create, LOG_PATH)
 	case .Create:
 		if l.error == .None {
-			log_ask(.Keep, .Keep)
+			log_request(.Keep, .Keep)
 		}
 	case .Keep:
 		if l.error == .None {
@@ -79,12 +79,12 @@ log_follow :: proc "contextless" (begins: bool) {
 		if l.error == .None {
 			l.end, l.size = l.end_next, l.size_next
 		} else if l.error == .Not_Found { // the user has deleted it, so it begins again
-			log_ask(.Create, .Create, LOG_PATH)
+			log_request(.Create, .Create, LOG_PATH)
 		}
 	}
 }
 
-log_ask :: proc "contextless" (step: type_of(g_log.step), op: ipc.Fs_Op, path := "", name := "") {
+log_request :: proc "contextless" (step: type_of(g_log.step), op: ipc.Fs_Op, path := "", name := "") {
 	l := &g_log
 	l.error = ipc.fs_begin(&l.files, op, path, name)
 	if l.error == .None {
@@ -109,10 +109,10 @@ log_begin :: proc "contextless" () {
 	if l.files.channel != nil && l.volume != own {
 		for &link in g_links {
 			if link.id == l.files.id {
-				link_end(&link)
+				link_close(&link)
 			}
 		}
-		log_leave()
+		log_close()
 	}
 	if l.files.channel == nil {
 		l.files, l.volume = volume_files(own), own
@@ -120,12 +120,12 @@ log_begin :: proc "contextless" () {
 	if same {
 		log_write()
 	} else {
-		log_ask(.Look, .Open, LOG_PATH)
+		log_request(.Look, .Open, LOG_PATH)
 	}
 }
 
 // Forgets the connection, which is over.
-log_leave :: proc "contextless" () {
+log_close :: proc "contextless" () {
 	if g_log.files.channel != nil {
 		sys.region_unmap(g_log.files.channel, size_of(ipc.Fs_Channel) / sys.PAGE_BYTES)
 	}
@@ -156,7 +156,7 @@ log_write :: proc "contextless" () {
 	}
 	c.offset, c.count = l.size, used
 	l.end_next, l.size_next = end, l.size + u64(used)
-	log_ask(.Write, .Write_At, LOG_PATH)
+	log_request(.Write, .Write_At, LOG_PATH)
 }
 
 // The last of it, before the machine stops. A disk that does not answer cannot keep it from that. Everything else goes
@@ -165,8 +165,8 @@ log_finish :: proc "contextless" () {
 	ipc.telemetry_refresh(g_telemetry)
 	end := ipc.now_us() + LOG_END_US
 	for tries := 2; tries > 0 && ipc.now_us() < end; { // no more, or a volume that is full would keep it for so long
-		log_follow(begins = false) // a step that is done, or there would be no new one
-		log_follow(begins = true)
+		log_update(begins = false) // a step that is done, or there would be no new one
+		log_update(begins = true)
 		if g_log.step == .None {
 			return
 		}
@@ -178,5 +178,5 @@ log_finish :: proc "contextless" () {
 			tries -= 1
 		}
 	}
-	serial_write("The disk does not take the end of boot.log")
+	serial_write("Could not write the end of boot.log")
 }

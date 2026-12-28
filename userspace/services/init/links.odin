@@ -63,7 +63,7 @@ message_push :: proc "contextless" (to: int, m: ^ipc.Message) -> bool {
 
 // As message_push, for what is only good to know: it is left out if the rest of the queue may be needed for connections
 // that end, as a program whose queue is full is stopped.
-message_push_spare :: proc "contextless" (to: int, m: ^ipc.Message) -> bool {
+message_push_optional :: proc "contextless" (to: int, m: ^ipc.Message) -> bool {
 	start := g_programs[to].start
 	if start != nil && int(start.messages.pushed - intrinsics.atomic_load(&start.messages.popped)) + CLIENTS_MOST + 2 <= ipc.MESSAGES_MOST {
 		return message_push(to, m)
@@ -111,7 +111,7 @@ link_new :: proc "contextless" (client, server: int, service: ipc.Service, bytes
 		pages := pages_of(u64(bytes))
 		region, error := sys.region_new(pages)
 		if error != .None {
-			start_error_know(error)
+			start_error_set(error)
 			return nil
 		}
 		link = want
@@ -122,8 +122,8 @@ link_new :: proc "contextless" (client, server: int, service: ipc.Service, bytes
 		link.service, link.client, link.server = service, client, server
 		link.region, link.pages = region, u32(pages)
 		link.root_count = copy(link.root[:], root)
-		if !link_tell(&link, server = true) || !link_tell(&link, server = false) {
-			link_end(&link)
+		if !link_send(&link, server = true) || !link_send(&link, server = false) {
+			link_close(&link)
 			return nil
 		}
 		return &link
@@ -131,7 +131,7 @@ link_new :: proc "contextless" (client, server: int, service: ipc.Service, bytes
 	return nil
 }
 
-link_tell :: proc "contextless" (link: ^Link, server: bool, restored := false) -> bool {
+link_send :: proc "contextless" (link: ^Link, server: bool, restored := false) -> bool {
 	to, other := link.server if server else link.client, link.client if server else link.server
 	if to < 0 || g_programs[to].task == 0 {
 		return true // that is init itself, or it is told when it starts again
@@ -164,7 +164,7 @@ link_tell :: proc "contextless" (link: ^Link, server: bool, restored := false) -
 	return message_push(to, &m)
 }
 
-link_end :: proc "contextless" (link: ^Link) {
+link_close :: proc "contextless" (link: ^Link) {
 	m := ipc.Message{kind = .Disconnect, id = link.id}
 	message_push(link.server, &m)
 	sys.handle_close(link.region)
@@ -225,7 +225,7 @@ windows_grow :: proc "contextless" () {
 		}
 		sys.handle_close(link.region)
 		link.region, link.pages = region, u32(pages)
-		if !link_tell(&link, server = true) || !link_tell(&link, server = false) {
+		if !link_send(&link, server = true) || !link_send(&link, server = false) {
 			sys.task_stop(g_programs[link.client].task) // the two would not share anything any more. The user is told
 		}
 	}

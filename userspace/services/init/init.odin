@@ -103,25 +103,25 @@ program_main :: proc "c" (memory: ^ipc.System) -> ! {
 	g_boot, g_wm, g_net, g_audio, g_gpu, g_serial, g_bridge, g_puppet, g_mesh, g_backdrop_program, g_loaded_for = -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
 
 	others_us: u64 // until when the services wait for volumes, to have all from the start
-	volumes_follow()
+	volumes_update()
 	for {
 		if !g_began && g_boot >= 0 {
 			g_began, others_us = true, ipc.now_us() + READY_US
-			volumes_follow() // those that we only looked at
+			volumes_update() // those that we only looked at
 		}
-		if g_began && !g_serves && (!volumes_start() || ipc.now_us() >= others_us) {
+		if g_began && !g_serves && (!volumes_pending() || ipc.now_us() >= others_us) {
 			g_serves = true
 			services_start()
 		}
 		if !requests_handle() {
-			loads_forget()
+			loads_discard()
 			wait()
 		}
 	}
 }
 
 services_start :: proc "contextless" () {
-	firmware_give()
+	firmware_load()
 	if s.net.region != 0 {
 		g_net = service_new(.Net)
 	}
@@ -171,17 +171,17 @@ wait :: proc "contextless" () {
 	now := ipc.now_us()
 	if error == .Timeout || now >= tick {
 		tick = now + TICK_US
-		wm_watch()
-		log_follow(begins = true)
+		wm_watchdog()
+		log_update(begins = true)
 		@(static) log_us: u64
 		if now < LOG_US || now >= log_us {
 			log_us = now + LOG_LATER_US
 			ipc.telemetry_request() // for the next tick
 		}
 	}
-	log_follow(begins = false)
+	log_update(begins = false)
 	for _, i in g_volumes {
-		load_follow(i)
+		load_update(i)
 	}
 	for &p, i in g_programs {
 		if p.again_us != 0 && now >= p.again_us {
@@ -193,9 +193,9 @@ wait :: proc "contextless" () {
 			g_can_wait, g_waits = false, false
 		}
 	}
-	volumes_follow()
-	screen_follow()
-	backdrop_follow()
+	volumes_update()
+	screen_update()
+	backdrop_update()
 	net, audio := status_of(g_net), status_of(g_audio)
 	for p, i in g_programs {
 		if (i == g_wm || p.told) && p.start != nil && (net != p.start.net_status || audio != p.start.audio_status) {
@@ -206,7 +206,7 @@ wait :: proc "contextless" () {
 }
 
 // When the screen has another size, the windows get room for it before the window manager knows.
-screen_follow :: proc "contextless" () {
+screen_update :: proc "contextless" () {
 	if s.screen == g_screen || g_wm < 0 {
 		return
 	}
@@ -235,7 +235,7 @@ clock_set :: proc "contextless" (unix_start: i64) -> ipc.Fs_Error {
 
 // Stops a window manager that hangs: one that leaves events waiting for three ticks. A good one takes
 // them at once.
-wm_watch :: proc "contextless" () {
+wm_watchdog :: proc "contextless" () {
 	@(static) popped: u64 // at the last tick
 	@(static) stuck: int // ticks without progress
 	events := &g_input.events
@@ -257,7 +257,7 @@ status_of :: proc "contextless" (service: int) -> (status: ipc.Name) {
 // -- Programs --
 
 // A row with an event, for a program that is still to be made. -1 if there is none.
-program_row :: proc "contextless" (kind: Kind, parent := -1, volume := 0) -> int {
+program_slot_new :: proc "contextless" (kind: Kind, parent := -1, volume := 0) -> int {
 	for &p, i in g_programs {
 		if p.kind != .None {
 			continue
@@ -272,7 +272,7 @@ program_row :: proc "contextless" (kind: Kind, parent := -1, volume := 0) -> int
 	return -1
 }
 
-program_forget :: proc "contextless" (number: int) {
+program_free :: proc "contextless" (number: int) {
 	sys.handle_close(g_programs[number].wake)
 	g_programs[number] = {}
 }
@@ -312,15 +312,15 @@ program_new :: proc "contextless" (kind: Kind, image: sys.Handle, args: []u8, pa
 	if !brief && free <= PROGRAMS_LEFT {
 		return -1
 	}
-	number := program_row(kind, parent)
-	if number >= 0 && !program_make(number, image, args, part) {
-		program_forget(number)
+	number := program_slot_new(kind, parent)
+	if number >= 0 && !program_create(number, image, args, part) {
+		program_free(number)
 		return -1
 	}
 	return number
 }
 
-program_make :: proc "contextless" (number: int, image: sys.Handle, args: []u8, part := MEMORY_PART) -> bool {
+program_create :: proc "contextless" (number: int, image: sys.Handle, args: []u8, part := MEMORY_PART) -> bool {
 	p := &g_programs[number]
 	if p.kind == .Wm || p.kind == .Terminal || p.kind == .Program {
 		font_load(.Mono) // before anybody is told of the program, as it may have to be waited for
@@ -331,7 +331,7 @@ program_make :: proc "contextless" (number: int, image: sys.Handle, args: []u8, 
 	}
 	region, error := sys.region_new(START_PAGES)
 	if error != .None {
-		start_error_know(error)
+		start_error_set(error)
 		return false
 	}
 	at: rawptr
@@ -342,31 +342,31 @@ program_make :: proc "contextless" (number: int, image: sys.Handle, args: []u8, 
 	p.start_region, p.start, p.stopped = region, (^ipc.Start)(at), false
 	p.start.memory_bytes = max(g_telemetry.pages_all * sys.PAGE_BYTES / u64(part), ipc.MEMORY_LEAST)
 	if p.task, error = sys.task_new(image, region, p.start.memory_bytes / sys.PAGE_BYTES); error != .None {
-		start_error_know(error)
+		start_error_set(error)
 		p.task = 0
-		program_unmake(number)
+		program_destroy(number)
 		return false
 	}
 	p.start.clock, p.start.screen = s.clock, g_screen
 	p.start.args_count = u32(copy(p.start.args[:], args))
 	if !grant(p, p.wake, {.Read}, &p.start.wake) || !grant(p, s.wake, {.Write}, &p.start.init) {
-		program_unmake(number)
+		program_destroy(number)
 		return false
 	}
 	return true
 }
 
 // For a program that does not start: what the kernel says, if it is no table that is full.
-start_error_know :: proc "contextless" (error: sys.Error) {
+start_error_set :: proc "contextless" (error: sys.Error) {
 	#partial switch error {
 	case .No_Memory: g_start_error = .No_Memory
 	case .Bad_Image: g_start_error = .Broken
 	}
 }
 
-// Takes back what program_make did, and the connections it was given since. The program itself is over,
+// Takes back what program_create did, and the connections it was given since. The program itself is over,
 // or has never begun.
-program_unmake :: proc "contextless" (number: int) {
+program_destroy :: proc "contextless" (number: int) {
 	p := &g_programs[number]
 	if p.task != 0 {
 		sys.task_stop(p.task)
@@ -377,15 +377,15 @@ program_unmake :: proc "contextless" (number: int) {
 	p.task, p.start, p.start_region = 0, nil, 0
 	for &link in g_links {
 		if link.id != 0 && link.client == number {
-			link_end(&link)
+			link_close(&link)
 		}
 	}
 }
 
 // Gives up a program that was made, but not started.
 program_discard :: proc "contextless" (number: int) {
-	program_unmake(number)
-	program_forget(number)
+	program_destroy(number)
+	program_free(number)
 }
 
 // If the kernel cannot start it, it counts as ended, and wait sees that.
@@ -459,11 +459,11 @@ program_ended :: proc "contextless" (number: int) {
 	if number == g_wm && m.failed {
 		g_wm_end = m // for the next one. It may be the same again, if that did not get to show it
 	} else if !told && g_wm >= 0 && p.name != {} { // the user is told by nobody else
-		message_push_spare(g_wm, &m)
+		message_push_optional(g_wm, &m)
 	}
-	images_forget(number)
+	images_release(number)
 	backdrop_ended(number, bool(start.done && !start.failed))
-	program_unmake(number)
+	program_destroy(number)
 	for &child, i in g_programs {
 		if child.kind != .None && child.parent == number {
 			child.parent = -1
@@ -479,9 +479,9 @@ program_ended :: proc "contextless" (number: int) {
 		return
 	}
 	kind, volume := p.kind, p.volume
-	program_forget(number)
+	program_free(number)
 	if v := &g_volumes[volume]; kind == .Volume && v.state == .Starting && v.program == number {
-		volume_refused(volume, broken)
+		volume_start_failed(volume, broken)
 	}
 }
 
@@ -492,7 +492,7 @@ is_service :: proc "contextless" (number: int) -> bool {
 }
 
 service_new :: proc "contextless" (kind: Kind) -> int {
-	number := program_row(kind)
+	number := program_slot_new(kind)
 	if number >= 0 {
 		service_start(number)
 	}
@@ -506,9 +506,9 @@ service_start :: proc "contextless" (number: int) -> bool {
 	@(static, rodata) names := #partial [Kind]string{.Volume = "exfat", .Net = "net", .Audio = "audio", .Gpu = "gpu", .Wm = "wm", .Terminal = "terminal", .Bridge = "bridge", .Puppet = "bridge", .Mesh = "bridge"}
 	image := s.fat if p.kind == .Volume && g_volumes[p.volume].is_fat else image_named(names[p.kind])
 	name_set(number, "fat" if image == s.fat else names[p.kind])
-	good := image != 0 && program_make(number, image, nil)
+	good := image != 0 && program_create(number, image, nil)
 	if good && (!service_connect(number) || g_waits) { // all of it is done anew then
-		program_unmake(number)
+		program_destroy(number)
 		good = false
 	}
 	if !good {
@@ -561,7 +561,7 @@ service_connect :: proc "contextless" (number: int) -> bool {
 	}
 	for &link in g_links {
 		if link.id != 0 && link.server == number {
-			link_tell(&link, server = true, restored = true) or_return
+			link_send(&link, server = true, restored = true) or_return
 		}
 	}
 	if number == g_wm && g_wm_end.kind != .None {

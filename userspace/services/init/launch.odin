@@ -18,7 +18,7 @@ requests_handle :: proc "contextless" () -> (any: bool) {
 			_, requested = intrinsics.atomic_compare_exchange_strong(&p.start.request.turn, ipc.Turn.Requested, ipc.Turn.Handled)
 		}
 		if !requested {
-			images_forget(i) // it may have cancelled its request
+			images_release(i) // it may have cancelled its request
 			continue
 		}
 		op := intrinsics.volatile_load(&p.start.request.op)
@@ -33,12 +33,12 @@ requests_handle :: proc "contextless" () -> (any: bool) {
 			continue
 		}
 		any = true
-		images_forget(i)
+		images_release(i)
 		if p.start != nil {
 			request_end(&p, error)
 		}
 		if v := &g_volumes[p.volume]; p.kind == .Volume && error == .None && v.state == .Starting && v.program == i {
-			volume_started(p.volume)
+			volume_ready(p.volume)
 		}
 	}
 	return
@@ -89,14 +89,14 @@ request_handle :: proc "contextless" (number: int, op: ipc.Init_Op, r: ^ipc.Requ
 		}
 		return .None if found else .Not_Found
 	case .Drop, .Choose:
-		return files_give(r, .Dropped if op == .Drop else .Chosen) if p.kind == .Wm else .Refused
+		return files_delegate(r, .Dropped if op == .Drop else .Chosen) if p.kind == .Wm else .Refused
 	case .Image:
 		if .Clipboard not_in p.grants || g_wm < 0 || id == 0 || id > ipc.IMAGE_BYTES {
 			return .Refused
 		}
 		for &link in g_links { // one at a time
 			if link.id != 0 && link.client == number && link.service == .Image {
-				link_end(&link)
+				link_close(&link)
 			}
 		}
 		return .None if link_new(number, g_wm, .Image, size_of(ipc.Picture) + int(id)) != nil else .Full
@@ -120,7 +120,7 @@ request_handle :: proc "contextless" (number: int, op: ipc.Init_Op, r: ^ipc.Requ
 	case .Close:
 		for &link in g_links {
 			if link.id == id && id != 0 && link.client == number && (link.service == .Files || link.service == .Image || link.service == .Net) {
-				link_end(&link)
+				link_close(&link)
 				return .None
 			}
 		}
@@ -137,7 +137,7 @@ request_handle :: proc "contextless" (number: int, op: ipc.Init_Op, r: ^ipc.Requ
 		@(static) path: [ipc.PATH_BYTES_MOST]u8 // our copy, as above
 		at := 0
 		word, _ := ipc.word_next(path[:copy(path[:], r.text[:min(intrinsics.volatile_load(&r.text_count), len(path))])], &at)
-		return backdrop_choose(word)
+		return backdrop_set(word)
 	case .Font: // for anyone: all can read it, and nobody can change it. Security 3.17
 		if id > u32(max(ipc.Font_Name)) {
 			return .Refused
@@ -157,19 +157,19 @@ request_handle :: proc "contextless" (number: int, op: ipc.Init_Op, r: ^ipc.Requ
 		}
 		update_finish()
 		log_finish()
-		system_call(.Reboot if op == .Reboot else .Halt)
+		kernel_request(.Reboot if op == .Reboot else .Halt)
 	case .Leave:
 		if .Power not_in p.grants || g_wm < 0 || id > 1 {
 			return .Refused
 		}
-		return .None if message_push_spare(g_wm, &{kind = .Leave, id = id}) else .Full
+		return .None if message_push_optional(g_wm, &{kind = .Leave, id = id}) else .Full
 	case .Update: // Security 3.25
 		if p.kind not_in BRIDGES || id > 2 {
 			return .Refused
 		}
 		if id == 2 {
 			log_finish()
-			system_call(.Reboot)
+			kernel_request(.Reboot)
 			return .Broken
 		}
 		update_run(writes = false) or_return // it says what is wrong while everything still is as it was
@@ -191,7 +191,7 @@ GIVEN_MOST :: 2 * ipc.DROPS_MOST
 // The user has dragged files from one window to another, or has chosen them there for it. What they are is what the first
 // program said, and it can only name what it has itself; that it was the user, and to where, is what the window manager
 // says. A file need not be there yet: the other one can make it then, and nothing beside it. Security 3.19, 3.32
-files_give :: proc "contextless" (r: ^ipc.Request, how: ipc.Given) -> ipc.Fs_Error {
+files_delegate :: proc "contextless" (r: ^ipc.Request, how: ipc.Given) -> ipc.Fs_Error {
 	from, to := -1, -1
 	for link in g_links {
 		if link.id != 0 && link.service == .Window {
@@ -555,7 +555,7 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 	case name[0] == ipc.FILE_MARK:
 		path: [ipc.PATH_BYTES_MOST]u8
 		file := delegation_find(parent, name, path[:]) or_return
-		image = image_at(parent, file.volume, file.path)
+		image = image_load(parent, file.volume, file.path)
 	case name == "terminal" && .Pipes not_in flags: // it has more than anybody else could pass on
 		if k := g_programs[parent].kind; k != .Terminal && k not_in BRIDGES {
 			return -1, .Refused
@@ -681,7 +681,7 @@ delegation_find :: proc "contextless" (caller: int, word: string, into: []u8) ->
 }
 
 // Asks the kernel. Kernel ABI 6.4
-system_call :: proc "contextless" (op: ipc.System_Op) -> bool {
+kernel_request :: proc "contextless" (op: ipc.System_Op) -> bool {
 	s.op = op
 	intrinsics.atomic_store(&s.turn, .Requested)
 	sys.event_raise(s.notify)

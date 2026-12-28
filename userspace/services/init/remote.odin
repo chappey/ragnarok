@@ -37,7 +37,7 @@ remote_stop :: proc "contextless" () {
 	}
 	g_puppet = -1 // so that it does not start again
 	if p := &g_programs[number]; p.task == 0 { // it had ended, and waited for that
-		program_forget(number)
+		program_free(number)
 	} else {
 		program_stop(number)
 		sys.event_wait(p.task)

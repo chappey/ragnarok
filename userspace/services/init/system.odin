@@ -32,7 +32,7 @@ system_open :: proc "contextless" (volume: int) -> bool {
 	}
 	if !ok {
 		sys.region_unmap(raw_data(bytes), pages_of(u64(len(bytes))))
-		serial_write("A volume is not used for the system: its " + manifest.PATH + " is not signed for this kernel")
+		serial_write("Skipping a volume: its " + manifest.PATH + " is not signed for this kernel")
 		return false
 	}
 	if g_signed != nil { // of the same volume, before it was gone for a while

@@ -39,12 +39,12 @@ update_run :: proc "contextless" (writes: bool) -> ipc.Fs_Error {
 	}
 	if writes {
 		partition := g_volumes[boot].number
-		volume_drop(boot) // nobody reads there while it changes, and wait finds it again if we go on
+		volume_detach(boot) // nobody reads there while it changes, and wait finds it again if we go on
 		s.channel, s.partition, s.writable, s.system = u32(boot), partition, true, true
-		good := system_call(.Bind)
+		good := kernel_request(.Bind)
 		for end := ipc.now_us() + READY_US; !good && ipc.now_us() < end; { // until the disk is done with the last command
 			sys.event_wait(s.wake, ipc.now_us() + 10_000)
-			good = system_call(.Bind)
+			good = kernel_request(.Bind)
 		}
 		if !good || !hardware_connect(number, .Block, s.block[boot]) {
 			program_discard(number)
@@ -53,7 +53,7 @@ update_run :: proc "contextless" (writes: bool) -> ipc.Fs_Error {
 	}
 	program_start(number)
 	p := &g_programs[number]
-	good := program_is_ready(p, UPDATE_US)
+	good := ready_wait(p, UPDATE_US)
 	error := p.start.request.error
 	p.parent = -1
 	program_stop(number)
@@ -70,7 +70,7 @@ update_finish :: proc "contextless" () {
 	}
 	g_update_waits = false
 	if update_run(writes = true) != .None {
-		serial_write("The new system could not be put in place")
+		serial_write("Could not install the new system")
 	}
 	own := volume_own()
 	if own < 0 {
