@@ -155,7 +155,7 @@ panic_begin :: proc "contextless" () {
 
 panic_end :: proc "contextless" () -> ! {
 	display.color_set(display.COL_LTRED, display.COL_BLACK)
-	display.puts("\nSystem halted cleanly (attach LLDB or inspect COM1 log).\n")
+	display.puts("\nSystem halted (attach LLDB or inspect COM1 log).\n")
 	for {
 		arch.hlt()
 	}

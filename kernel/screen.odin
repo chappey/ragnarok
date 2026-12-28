@@ -107,7 +107,7 @@ screen_run :: proc "contextless" () -> ! {
 			count := min(intrinsics.volatile_load(&d.part_count), ipc.PARTS_MOST)
 			ok := virtio_gpu.show(intrinsics.volatile_load(&d.width), intrinsics.volatile_load(&d.height), parts[:count])
 			if !ok && !warned { // once, as the program could fill the log
-				log.line("WARN", "Screen: a picture could not be shown")
+				log.line("WARN", "Screen: a frame could not be shown")
 				warned = true
 			}
 			shown = given

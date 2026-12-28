@@ -416,12 +416,12 @@ card_switch :: proc "contextless" () {
 
 	to := g_card_radio if to_radio else g_card_wired
 	if !to.reopen() { // only one with a cable says so
-		log.line("WARN", "Network: the card with the cable does not start again")
+		log.line("WARN", "Network: the wired card failed to restart")
 		g_card_wired = {}
 		to = g_card_radio
 		to.reopen()
 	}
-	log.line("INFO", "Network: using the wireless card" if to.radio != nil else "Network: using the cable")
+	log.line("INFO", "Network: using the wireless card" if to.radio != nil else "Network: using the wired card")
 	card_activate(to)
 	thread.raise(&g_card_arrived)
 	thread.raise(&g_card_wake) // it has to be heard, or a radio does not start

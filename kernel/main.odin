@@ -50,7 +50,7 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 	arch.cli()
 	display.init(g_framebuffer) // there may be no COM1
 	if !left {
-		boot_panic("the firmware would not hand over the machine")
+		boot_panic("ExitBootServices failed")
 	}
 	log.show_on(display.draw)
 	arch.tsc_init()
@@ -69,12 +69,12 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 		log.line("WARN", "ACPI FADT/S5 unavailable (using fallback poweroff ports)")
 	}
 	if !acpi.g_hears_button {
-		log.line("INFO", "Power button: not one that is heard here, only held for four seconds")
+		log.line("INFO", "Power button: no events here; hold it for four seconds to power off")
 	}
 
-	log.line("INFO", "ImageBase=", log.Hex(g_image.base), " size=", g_image.size, " tsc=", arch.g_tsc_khz / 1000, " MHz", "" if arch.tsc_is_invariant() else " (not said to be invariant)")
+	log.line("INFO", "ImageBase=", log.Hex(g_image.base), " size=", g_image.size, " tsc=", arch.g_tsc_khz / 1000, " MHz", "" if arch.tsc_is_invariant() else " (not reported as invariant)")
 	if !clock_is_exact {
-		log.line("WARN", "Clock: held up each time it was measured, so it may be wrong")
+		log.line("WARN", "Clock: every calibration was interrupted, so it may be inaccurate")
 	}
 
 	log.line("INFO", "GOP=", u64(g_framebuffer.width), "x", u64(g_framebuffer.height), " fb=", log.Hex(u64(uintptr(g_framebuffer.pixels))))
@@ -132,7 +132,7 @@ kernel_main :: proc "c" () -> ! {
 	if t, ok := arch.temperatures_read(); ok {
 		log.line("INFO", "Processor: ", u64(max(t.core, 0)), " C in the first core, ", u64(max(t.whole, 0)), " C at most, limit=", u64(t.limit), " C")
 	} else {
-		log.line("INFO", "Processor: does not tell its temperature")
+		log.line("INFO", "Processor: temperature not available")
 	}
 
 	batteries_log()
@@ -146,7 +146,7 @@ kernel_main :: proc "c" () -> ! {
 	if g_image.medium == .Other {
 		nvme.init()
 	} else {
-		log.line("INFO", "NVMe: left alone, as the machine did not start from a disk of its own")
+		log.line("INFO", "NVMe: not started, as the system did not boot from an internal disk")
 	}
 	input.init(&g_console_wake)
 	xhci.init()
