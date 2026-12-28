@@ -3,7 +3,7 @@ package read
 import "lib:encoding/xml"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:text/pattern"
+import "lib:text/regex"
 import "lib:ui"
 
 /*
@@ -20,8 +20,8 @@ Caret :: struct {
 	unit, at: int,
 }
 
-g_pattern: pattern.Pattern
-g_machine: pattern.Machine
+g_pattern: regex.Pattern
+g_machine: regex.Machine
 g_pattern_number: u32 // each has its own
 g_marking: bool // what the pattern matches is marked
 g_found: Caret // the match that was gone to. The unit is -1 if there is none
@@ -53,8 +53,8 @@ search_begin :: proc "contextless" (from: Place) -> bool {
 		exact ||= !escaped && text[i] >= 'A' && text[i] <= 'Z'
 		escaped = !escaped && text[i] == '\\'
 	}
-	if error := pattern.compile(&g_pattern, text, any_case = !exact); error != .None {
-		g_message = pattern.error_text(error)
+	if error := regex.compile(&g_pattern, text, any_case = !exact); error != .None {
+		g_message = regex.error_text(error)
 		return false
 	}
 	g_pattern_number += 1
@@ -273,11 +273,11 @@ lines_search :: proc "contextless" (d: ^Document, forward: bool, start: Place) {
 		text := b.text[first:end]
 		found, found_end := -1, 0
 		for next := low - first; ipc.now_us() <= until; {
-			match := pattern.find(&g_pattern, &g_machine, text, next) or_break
+			match := regex.find(&g_pattern, &g_machine, text, next) or_break
 			if first + int(match[0]) > high {
 				break
 			}
-			next = pattern.after(text, match)
+			next = regex.after(text, match)
 			if match[1] > match[0] { // an empty one shows nothing
 				found, found_end = first + int(match[0]), first + int(match[1])
 				if forward {
@@ -324,11 +324,11 @@ mark_next :: proc "contextless" (f: ^Flow, block: ^Block, line: Line, from: int)
 	first := int(block.first)
 	text := f.text[first:min(line.end + MARK_REACH, int(block.end))]
 	for next := from - first; ipc.now_us() < g_marks_until; {
-		match := pattern.find(&g_pattern, &g_machine, text, next) or_break
+		match := regex.find(&g_pattern, &g_machine, text, next) or_break
 		if match[1] > match[0] {
 			return {first + int(match[0]), first + int(match[1])}
 		}
-		next = pattern.after(text, match)
+		next = regex.after(text, match)
 	}
 	return -1
 }

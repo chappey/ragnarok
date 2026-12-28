@@ -3,11 +3,11 @@
 A drum machine: 8 drums on a grid of 16 or 32 steps, four patterns of them, and a chain that says which comes when. It runs on
 the clock of whoever plays it, and each step begins at its frame. Services 95
 
-  beat.odin  what a beat is, when its steps are, and playing them
+  drums.odin what a beat is, when its steps are, and playing them
   text.odin  reading and writing it as text
   song.odin  a beat as a song of the tracker
 */
-package beat
+package drums
 
 import "lib:media/midi"
 import "lib:media/synth"

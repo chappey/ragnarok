@@ -6,7 +6,7 @@ import "lib:fmt"
 import "lib:ipc"
 import "lib:net/url"
 import "lib:ui/app"
-import "lib:web/wrap"
+import "lib:web/viewer"
 
 /*
 Tabs, and where each has been. Only the tab in front has its page as a tree; the others only know what they showed, and
@@ -701,7 +701,7 @@ page_save :: proc "contextless" () {
 	how: [160]u8
 	count := 0
 	ending := ""
-	#partial switch wrap.type_found(r.type, resource_bytes(r)) {
+	#partial switch viewer.type_found(r.type, resource_bytes(r)) {
 	case .Html: ending = ".html"
 	case .Xml:  ending = ".xml"
 	case .Text, .Script: // its address has one, or else this says which program is for it
@@ -776,5 +776,5 @@ page_bytes :: proc "contextless" (e: ^Entry) -> (data: []u8, said: charset.Encod
 	}
 	address := address_text(&r.url)
 	read :: proc "contextless" (r: rawptr, at: int) -> []u8 {return resource_bytes((^Resource)(r), at)}
-	return wrap.page_of({r.type, r.charset, address, r.count, e.source, is_web(address), read, r}, g_flat)
+	return viewer.page_of({r.type, r.charset, address, r.count, e.source, is_web(address), read, r}, g_flat)
 }

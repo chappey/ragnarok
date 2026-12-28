@@ -9,7 +9,7 @@ package doc
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/cite"
+import "lib:system/manual"
 import "lib:system/tool"
 
 // Our choices
@@ -31,7 +31,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	g_files = tool.g_looked[0]
 	g_memory = ipc.memory_new(MEMORY)[:MEMORY]
 	there := false
-	for i in 0 ..< len(cite.documents) {
+	for i in 0 ..< len(manual.documents) {
 		there ||= document_open(i) == .None
 	}
 	if !there {
@@ -41,7 +41,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		documents_list()
 		tool.finish()
 	}
-	document, named := cite.document_find(words[0].text)
+	document, named := manual.document_find(words[0].text)
 	if _, only_finds := tool.option("f"); only_finds {
 		named = false
 	}
@@ -54,7 +54,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 		if number, ok := number_of(words); ok {
 			if !section_put(text, number, words) {
-				tool.fail(cite.documents[document], " has no section ", words[0].text)
+				tool.fail(manual.documents[document], " has no section ", words[0].text)
 			}
 			tool.finish()
 		}
@@ -65,7 +65,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	found := false
 	number, by_number := number_of(words)
 	for titles in ([?]bool{true, false}) { // what is about them comes before what only has them
-		for name, i in cite.documents {
+		for name, i in manual.documents {
 			if (named && i != document) || document_open(i) != .None {
 				continue
 			}
@@ -78,17 +78,17 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		}
 	}
 	if !found {
-		tool.fail("nothing in ", cite.documents[document] if named else "the documents", " has ", "that number" if by_number else "all of these words" if len(words) > 1 else "this word")
+		tool.fail("nothing in ", manual.documents[document] if named else "the documents", " has ", "that number" if by_number else "all of these words" if len(words) > 1 else "this word")
 	}
 	tool.finish()
 }
 
-number_of :: proc "contextless" (words: []tool.Word) -> (number: cite.Number, ok: bool) {
+number_of :: proc "contextless" (words: []tool.Word) -> (number: manual.Number, ok: bool) {
 	if len(words) != 1 {
 		return
 	}
 	count: int
-	number, count = cite.number_read(words[0].text)
+	number, count = manual.number_read(words[0].text)
 	return number, count > 0 && count == len(words[0].text)
 }
 
@@ -97,7 +97,7 @@ document_open :: proc "contextless" (index: int) -> ipc.Fs_Error {
 		return .Not_Found
 	}
 	buffer: [32]u8
-	return ipc.fs_call(g_files, .Open, fmt.bprintf(buffer[:], "%s.md", cite.documents[index]))
+	return ipc.fs_call(g_files, .Open, fmt.bprintf(buffer[:], "%s.md", manual.documents[index]))
 }
 
 document_read :: proc "contextless" (index: int) -> string {
@@ -107,7 +107,7 @@ document_read :: proc "contextless" (index: int) -> string {
 		count, error = ipc.fs_load(g_files, g_memory)
 	}
 	if error != .None {
-		tool.fail(cite.documents[index], ": ", ipc.fs_error_text(error))
+		tool.fail(manual.documents[index], ": ", ipc.fs_error_text(error))
 	}
 	return string(g_memory[:count])
 }
@@ -130,18 +130,18 @@ line_next :: proc "contextless" (rest: ^string) -> (line: string, ok: bool) {
 }
 
 documents_list :: proc "contextless" () {
-	for name, i in cite.documents {
+	for name, i in manual.documents {
 		if document_open(i) != .None {
 			continue
 		}
 		rest := document_read(i)
 		title := line_next(&rest) or_continue
-		m, _ := cite.mark_read(title)
+		m, _ := manual.mark_read(title)
 		sections := 0
 		fenced := false
 		for line in line_next(&rest) {
 			fenced ~= is_fence(line)
-			if more, ok := cite.mark_read(line); ok && more.level == 2 && !fenced {
+			if more, ok := manual.mark_read(line); ok && more.level == 2 && !fenced {
 				sections += 1
 			}
 		}
@@ -157,7 +157,7 @@ contents_put :: proc "contextless" (text: string) {
 	rest, fenced := text, false
 	for line in line_next(&rest) {
 		fenced ~= is_fence(line)
-		m := cite.mark_read(line) or_continue
+		m := manual.mark_read(line) or_continue
 		if m.level < 2 || fenced {
 			continue
 		}
@@ -168,11 +168,11 @@ contents_put :: proc "contextless" (text: string) {
 }
 
 // Prints the section with a number, or the one that is called like the words, up to the next one of its kind.
-section_put :: proc "contextless" (text: string, number: cite.Number, words: []tool.Word) -> bool {
+section_put :: proc "contextless" (text: string, number: manual.Number, words: []tool.Word) -> bool {
 	rest, fenced, within, level := text, false, false, 0
 	for line in line_next(&rest) {
 		is_edge := is_fence(line)
-		m, is_mark := cite.mark_read(line)
+		m, is_mark := manual.mark_read(line)
 		is_mark &&= !fenced // code can have lines that look like headings
 		if is_mark && within && (level == 0 || (m.level > 0 && m.level <= level)) {
 			return true
@@ -233,11 +233,11 @@ title_is :: proc "contextless" (title: string, words: []tool.Word) -> bool {
 	return at == len(title)
 }
 
-number_find :: proc "contextless" (name, text: string, number: cite.Number) -> (found: bool) {
+number_find :: proc "contextless" (name, text: string, number: manual.Number) -> (found: bool) {
 	rest, fenced := text, false
 	for line in line_next(&rest) {
 		fenced ~= is_fence(line)
-		if m, ok := cite.mark_read(line); ok && !fenced && m.number == number {
+		if m, ok := manual.mark_read(line); ok && !fenced && m.number == number {
 			label_put(name, number)
 			buffer: [8192]u8
 			if m.title != "" {
@@ -255,11 +255,11 @@ number_find :: proc "contextless" (name, text: string, number: cite.Number) -> (
 // A line for each paragraph that has all of the words: those whose title has them, or the others.
 words_find :: proc "contextless" (name, text: string, words: []tool.Word, titles: bool) -> (found: bool) {
 	rest, fenced := text, false
-	last: cite.Mark // what we are in
+	last: manual.Mark // what we are in
 	for line in line_next(&rest) {
 		fenced ~= is_fence(line)
 		shown := line
-		m, is_mark := cite.mark_read(line)
+		m, is_mark := manual.mark_read(line)
 		if is_mark && !fenced {
 			last = m
 			if has_all(m.title, words) {
@@ -304,7 +304,7 @@ has_all :: proc "contextless" (text: string, words: []tool.Word) -> bool {
 }
 
 // A name and a number, with blanks behind them up to a width.
-label_put :: proc "contextless" (name: string, number: cite.Number, width := LABEL_BYTES) {
+label_put :: proc "contextless" (name: string, number: manual.Number, width := LABEL_BYTES) {
 	digits: [48]u8
 	text := ""
 	if number.point > 0 {

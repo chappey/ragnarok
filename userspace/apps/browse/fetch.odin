@@ -7,7 +7,7 @@ import "lib:net/cookie"
 import "lib:net/url"
 import "lib:ui/app"
 import "lib:web/cors"
-import "lib:web/wrap"
+import "lib:web/viewer"
 
 /*
 Asking servers, several at once. The network service speaks HTTP; what a browser adds to that is here: cookies, where a
@@ -448,7 +448,7 @@ head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, sta
 	}
 	at = 0
 	value, _ := ipc.http_field(head, "Content-Type", &at)
-	r.type, r.charset = wrap.type_read(value)
+	r.type, r.charset = viewer.type_read(value)
 	at = 0
 	size, _ := ipc.http_field(head, "Content-Length", &at)
 	bytes, _ := fmt.parse_u64(size)

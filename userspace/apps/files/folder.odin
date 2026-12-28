@@ -4,7 +4,7 @@ import "lib:draw"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/opener"
+import "lib:system/launch"
 import "lib:ui"
 import "lib:ui/app"
 
@@ -318,7 +318,7 @@ file_open :: proc "contextless" (path, name: string) {
 		choose_file(path)
 	} else {
 		with_look()
-		if program := opener.app_for(name); program == "files" { // an archive
+		if program := launch.app_for(name); program == "files" { // an archive
 			archive_open(path)
 		} else {
 			program_start(program, path)
@@ -380,7 +380,7 @@ picked_edit :: proc "contextless" () {
 // Opens an app with a file or folder in the one that is shown, or in another that was given.
 program_start :: proc "contextless" (program, path: string, folder := false, at := TOP) {
 	at := at if at != TOP else g.at
-	if wrong := opener.start(program, &app.g_folders[at].files, path, folder); wrong != "" {
+	if wrong := launch.start(program, &app.g_folders[at].files, path, folder); wrong != "" {
 		message_set(wrong)
 	}
 }

@@ -1,6 +1,6 @@
 #+vet !unused-procedures
 // Which app a file is for, and starting an app with a file or folder of ours. Services 23.2
-package opener
+package launch
 
 import "lib:fmt"
 import "lib:ipc"

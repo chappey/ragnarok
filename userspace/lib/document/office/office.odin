@@ -10,7 +10,7 @@ counted, and all sizes are bounded for the whole file. No system calls: memory a
 package lib_office
 
 import "lib:compress/zip"
-import "lib:document/parts"
+import "lib:document/bundle"
 import "lib:dsa"
 import "lib:encoding/xml"
 import "lib:fmt"
@@ -23,7 +23,7 @@ WINDOW_BYTES  :: 1 << 20
 UNPACKED_MOST :: 256 << 20 // of all parts together, as a small archive can hold any amount of zeroes
 RELATIONS_MOST :: 1 << 15 // of one part. Those behind them lead nowhere
 WATCH_BYTES   :: 256 << 10 // of the file between two calls of a Watch
-#assert(WINDOW_BYTES >= parts.WINDOW_LEAST && LIST_BYTES >= zip.ROOM_LEAST)
+#assert(WINDOW_BYTES >= bundle.WINDOW_LEAST && LIST_BYTES >= zip.ROOM_LEAST)
 
 // `take` gives zeroes, or nil if there is none.
 Memory :: struct {
@@ -53,13 +53,13 @@ Error :: enum u8 {
 }
 
 File :: struct {
-	using package_: parts.Package,
+	using package_: bundle.Package,
 	memory:         Memory,
 	list:           []u8,
 	naming:         []u8, // the last part that names others
 	loaded:         []u8, // the last one that was loaded for something else
 	window:         []u8,
-	path:           [parts.PATH_MOST]u8, // of the main part
+	path:           [bundle.PATH_MOST]u8, // of the main part
 	path_count:     int,
 	archive_error:  zip.Error,
 	named:          [RELATIONS_MOST]Named, // of the part whose relations_index was called last, in order
@@ -128,7 +128,7 @@ file_open :: proc "contextless" (f: ^File, size: u64, read: zip.Read, user_ptr: 
 			return .Memory
 		}
 	}
-	if f.archive_error = parts.open(&f.package_, size, read, user_ptr, f.list); f.archive_error != .None {
+	if f.archive_error = bundle.open(&f.package_, size, read, user_ptr, f.list); f.archive_error != .None {
 		return .Archive
 	}
 	f.left = UNPACKED_MOST
@@ -179,8 +179,8 @@ Relation :: struct {
 // Loads what a part says that it needs. "" is the package itself. True if it says anything.
 @(private)
 relations_open :: proc "contextless" (f: ^File, path: string) -> (s: xml.Scanner, ok: bool) {
-	buffer: [parts.PATH_MOST]u8
-	folder := parts.folder_of(path)
+	buffer: [bundle.PATH_MOST]u8
+	folder := bundle.folder_of(path)
 	count := 0
 	for piece in ([4]string{folder, "_rels/", path[len(folder):], ".rels"}) { // 6.5.2.3
 		if count + len(piece) > len(buffer) {
@@ -188,7 +188,7 @@ relations_open :: proc "contextless" (f: ^File, path: string) -> (s: xml.Scanner
 		}
 		count += copy(buffer[count:], piece)
 	}
-	text, state := parts.load(f, string(buffer[:count]), f.naming)
+	text, state := bundle.load(f, string(buffer[:count]), f.naming)
 	return {text = text}, state != .Missing
 }
 
@@ -201,7 +201,7 @@ relation_next :: proc "contextless" (s: ^xml.Scanner) -> (r: Relation, ok: bool)
 		r.id, _ = xml.attribute(t.attributes, "Id")
 		r.target, _ = xml.attribute(t.attributes, "Target")
 		r.type, _ = xml.attribute(t.attributes, "Type")
-		r.type = r.type[len(parts.folder_of(r.type)):] // the strict and the usual files differ in what is before it
+		r.type = r.type[len(bundle.folder_of(r.type)):] // the strict and the usual files differ in what is before it
 		mode, _ := xml.attribute(t.attributes, "TargetMode")
 		r.is_outside = mode == "External"
 		return r, true
@@ -262,9 +262,9 @@ relation_of :: proc "contextless" (f: ^File, id: string) -> (r: Relation, named:
 relation_entry :: proc "contextless" (f: ^File, from: string, r: Relation, named: ^Named) -> string {
 	if !named.is_looked_up {
 		named.is_looked_up = true
-		memory: [parts.PATH_MOST]u8
+		memory: [bundle.PATH_MOST]u8
 		if path, is_inside := target_path(f, from, r, memory[:]); is_inside {
-			if entry, ok := parts.find(f, path); ok {
+			if entry, ok := bundle.find(f, path); ok {
 				named.entry = u32(uintptr(raw_data(entry.name)) - uintptr(raw_data(f.list)))
 				named.entry_count = u32(len(entry.name))
 			}
@@ -301,7 +301,7 @@ target_path :: proc "contextless" (f: ^File, from: string, r: Relation, into: []
 	if r.is_outside {
 		return
 	}
-	return parts.path_resolve(into, parts.folder_of(from), r.target)
+	return bundle.path_resolve(into, bundle.folder_of(from), r.target)
 }
 
 // -- Values --

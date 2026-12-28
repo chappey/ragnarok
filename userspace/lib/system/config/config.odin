@@ -3,7 +3,7 @@
 What programs keep in small files of settings, where others may write too, or another window of the same program: each
 change is made to what is there by then, while nobody else can write. Services 38.7
 */
-package keep
+package config
 
 import "lib:encoding/ini"
 import "lib:ipc"

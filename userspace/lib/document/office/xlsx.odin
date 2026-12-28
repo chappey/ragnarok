@@ -2,8 +2,8 @@
 package lib_office
 
 import "lib:compress/zip"
-import "lib:document/calc"
-import "lib:document/parts"
+import "lib:document/bundle"
+import "lib:document/formulas"
 import "lib:encoding/xml"
 import "lib:fmt"
 
@@ -180,7 +180,7 @@ keep :: proc "contextless" (w: ^Workbook, text: string, has_references := false)
 
 @(private = "file")
 path_keep :: proc "contextless" (w: ^Workbook, from: string, r: Relation) -> string {
-	buffer: [parts.PATH_MOST]u8
+	buffer: [bundle.PATH_MOST]u8
 	path, _ := target_path(w, from, r, buffer[:])
 	kept, _ := keep(w, path)
 	return kept
@@ -189,7 +189,7 @@ path_keep :: proc "contextless" (w: ^Workbook, from: string, r: Relation) -> str
 // A part that is needed as a whole
 @(private)
 part_read :: proc "contextless" (f: ^File, path: string) -> (s: xml.Scanner, error: Error) {
-	text, state := parts.load(f, path, f.loaded)
+	text, state := bundle.load(f, path, f.loaded)
 	switch state {
 	case .Whole:
 	case .Missing, .Damaged: error = .Damaged
@@ -361,7 +361,7 @@ strings_read :: proc "contextless" (w: ^Workbook) -> Error {
 	if w.strings != nil || w.strings_path == "" {
 		return .None
 	}
-	entry, ok := parts.find(w, w.strings_path)
+	entry, ok := bundle.find(w, w.strings_path)
 	if !ok {
 		return .Damaged
 	}
@@ -379,7 +379,7 @@ strings_read :: proc "contextless" (w: ^Workbook) -> Error {
 		error:   Error,
 	}
 	r := Reader{w = w}
-	state := parts.tokens(w, w.strings_path, w.window, proc "contextless" (user_ptr: rawptr, t: ^xml.Token) -> bool {
+	state := bundle.tokens(w, w.strings_path, w.window, proc "contextless" (user_ptr: rawptr, t: ^xml.Token) -> bool {
 		r := (^Reader)(user_ptr)
 		w := r.w
 		if !watch_token(w, t) {
@@ -436,7 +436,7 @@ ends_grow :: proc "contextless" (w: ^Workbook) -> Error {
 }
 
 @(private = "file")
-part_error :: proc "contextless" (state: parts.State, said: Error) -> Error {
+part_error :: proc "contextless" (state: bundle.State, said: Error) -> Error {
 	switch {
 	case said != .None:    return said
 	case state == .Whole:  return .None
@@ -496,7 +496,7 @@ workbook_read :: proc "contextless" (w: ^Workbook, index: int, user_ptr: rawptr,
 	w.widths, w.frozen = {}, {}
 	r := Reader{w = w, take = take, user_ptr = user_ptr, row = -1, column = -1}
 	path := w.sheets[index].path
-	state := parts.tokens(w, path, w.window, proc "contextless" (user_ptr: rawptr, t: ^xml.Token) -> bool {
+	state := bundle.tokens(w, path, w.window, proc "contextless" (user_ptr: rawptr, t: ^xml.Token) -> bool {
 		r := (^Reader)(user_ptr)
 		r.error = token_take(r, t) if watch_token(r.w, t) else .Stopped
 		return r.error == .None
@@ -721,14 +721,14 @@ number_read :: proc "contextless" (text: string) -> (number: f64, ok: bool) {
 	for at < len(text) && xml.is_space(text[at]) {
 		at += 1
 	}
-	number = calc.number_from_decimal(digits, exponent)
+	number = formulas.number_from_decimal(digits, exponent)
 	return -number if minus else number, at == len(text) && number <= max(f64)
 }
 
 // What stands on the sheet but in no cell. It is named by the parts beside it.
 @(private = "file")
 extras_count :: proc "contextless" (w: ^Workbook, path: string) {
-	buffer: [parts.PATH_MOST]u8
+	buffer: [bundle.PATH_MOST]u8
 	drawing := ""
 	s, _ := relations_open(w, path)
 	for r in relation_next(&s) {

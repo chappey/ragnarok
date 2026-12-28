@@ -1,7 +1,7 @@
 package calendar
 
 import "lib:draw"
-import "lib:system/events"
+import "lib:system/calendar"
 import "lib:time"
 import "lib:ui"
 import "lib:ui/theme"
@@ -12,18 +12,18 @@ AGENDA_MOST :: 512 // our choice: events in the list. It goes on when its end is
 AGENDA_DAYS :: 366 // our choice: so far it looks ahead, and back
 
 Entry :: struct {
-	date:  events.Date,
-	event: events.Event,
+	date:  calendar.Date,
+	event: calendar.Event,
 }
 
 g_agenda: [AGENDA_MOST]Entry
 g_agenda_list: ui.List
-g_agenda_from: events.Date
-g_agenda_events: [events.EVENTS_MOST]events.Event // that can be in that time
+g_agenda_from: calendar.Date
+g_agenda_events: [calendar.EVENTS_MOST]calendar.Event // that can be in that time
 
 // Leaves out all that end before some days or begin after them, for fewer to look at each day.
 @(private = "file")
-events_between :: proc "contextless" (from, until: i32) -> []events.Event {
+events_between :: proc "contextless" (from, until: i32) -> []calendar.Event {
 	count := 0
 	for e in events_now() {
 		if e.last >= from && e.first <= until {
@@ -35,7 +35,7 @@ events_between :: proc "contextless" (from, until: i32) -> []events.Event {
 }
 
 agenda_make :: proc "contextless" () {
-	number := events.day_number(g_agenda_from)
+	number := calendar.day_number(g_agenda_from)
 	near := events_between(number, number + AGENDA_DAYS)
 	date, ok := g_agenda_from, len(near) > 0
 	count := 0
@@ -43,12 +43,12 @@ agenda_make :: proc "contextless" () {
 		if !ok || count == len(g_agenda) {
 			break
 		}
-		found := events.day_find(near, date, g_found[:], g_only_number)
+		found := calendar.day_find(near, date, g_found[:], g_only_number)
 		for e in g_found[:min(found, len(g_agenda) - count)] {
 			g_agenda[count] = {date, e}
 			count += 1
 		}
-		date, ok = events.day_move(date, 1)
+		date, ok = calendar.day_move(date, 1)
 	}
 	g_agenda_list.count = count
 }
@@ -56,7 +56,7 @@ agenda_make :: proc "contextless" () {
 // Where the chosen day is in the list, or would be.
 @(private = "file")
 agenda_at :: proc "contextless" () -> (at: int, picked: bool) {
-	number := events.day_number(g_day)
+	number := calendar.day_number(g_day)
 	entries := g_agenda[:g_agenda_list.count]
 	for e, i in entries {
 		if is_picked(e.date, e.event) {
@@ -64,7 +64,7 @@ agenda_at :: proc "contextless" () -> (at: int, picked: bool) {
 		}
 	}
 	for e, i in entries {
-		if events.day_number(e.date) >= number {
+		if calendar.day_number(e.date) >= number {
 			return i, false
 		}
 	}
@@ -80,15 +80,15 @@ agenda_move :: proc "contextless" (by: int) {
 		at, picked = agenda_at()
 		at += 1 if picked else 0
 	} else if at < 0 {
-		number := events.day_number(g_agenda_from)
+		number := calendar.day_number(g_agenda_from)
 		near := events_between(number - AGENDA_DAYS, number - 1)
 		date := g_agenda_from
 		for _ in 0 ..< AGENDA_DAYS {
 			ok: bool
-			if date, ok = events.day_move(date, -1); !ok {
+			if date, ok = calendar.day_move(date, -1); !ok {
 				return
 			}
-			if count := events.day_find(near, date, g_found[:], g_only_number); count > 0 {
+			if count := calendar.day_find(near, date, g_found[:], g_only_number); count > 0 {
 				g_agenda_from = date
 				agenda_make()
 				at = count - 1
@@ -101,7 +101,7 @@ agenda_move :: proc "contextless" (by: int) {
 	}
 }
 
-agenda_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: events.Date) -> (changed: bool) {
+agenda_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: calendar.Date) -> (changed: bool) {
 	area := area
 	if g_agenda_list.count == 0 {
 		text_wrapped(c, &area, "Nothing in the year from here on", theme.MUTED_HI, 2)
@@ -119,8 +119,8 @@ agenda_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: events.
 	g_agenda_list.plain = !picked // for the rows only: the chosen day has no event
 	defer g_agenda_list.plain = false
 	wide := area.w >= ui.columns(c, 44)
-	number := events.day_number(now)
-	last: events.Date
+	number := calendar.day_number(now)
+	last: calendar.Date
 	for place, i in ui.list_row(&rows) {
 		row, e := place, g_agenda[i]
 		if e.date != last {
@@ -130,7 +130,7 @@ agenda_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: events.
 			}
 			day: ui.Phrase
 			if wide {
-				ui.phrase_add(&day, time.WEEKDAYS[events.weekday_of(e.date)][:time.SHORT], " ")
+				ui.phrase_add(&day, time.WEEKDAYS[calendar.weekday_of(e.date)][:time.SHORT], " ")
 			}
 			ui.phrase_number(&day, u64(e.date.day), 2)
 			ui.phrase_add(&day, " ", time.MONTHS[e.date.month - 1][:time.SHORT])
@@ -141,15 +141,15 @@ agenda_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: events.
 		draw.split_left(&row, theme.GAP_OUT)
 		if wide {
 			when_: ui.Phrase
-			far_add(&when_, int(events.day_number(e.date) - number))
+			far_add(&when_, int(calendar.day_number(e.date) - number))
 			text := ui.phrase_text(&when_)
 			ui.label(c, draw.split_right(&row, ui.columns(c, len(text) + 1)), text, theme.MUTED, .Right)
 		}
 		begin: ui.Phrase
 		time_add(&begin, int(e.event.begin))
-		ui.label(c, draw.split_left(&row, time_width(c)), ui.phrase_text(&begin) if e.event.begin != events.ALL_DAY else "all day", theme.MUTED_HI)
+		ui.label(c, draw.split_left(&row, time_width(c)), ui.phrase_text(&begin) if e.event.begin != calendar.ALL_DAY else "all day", theme.MUTED_HI)
 		draw.split_left(&row, theme.GAP_IN)
-		ui.label(c, row, events.title_short(events.title_text(text_now(), e.event)), theme.FG)
+		ui.label(c, row, calendar.title_short(calendar.title_text(text_now(), e.event)), theme.FG)
 	}
 	return
 }

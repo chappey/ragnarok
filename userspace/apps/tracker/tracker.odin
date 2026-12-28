@@ -15,8 +15,8 @@ lib:media/song has the song and plays it with lib:media/synth. Services 89
 package tracker
 
 import "lib:ipc"
+import "lib:media/music_ui"
 import "lib:media/song"
-import "lib:media/studio"
 import "lib:media/synth"
 import "lib:ui"
 import "lib:ui/app"
@@ -58,7 +58,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		app.g_folder_count = 0
 		if ipc.fs_call(&first.files, .Open) == .None && first.channel.is_directory { // the one that a shell is in
 			ipc.files_leave(&first.files)
-		} else if is_recording(studio.folder_name(&first)) {
+		} else if is_recording(music_ui.folder_name(&first)) {
 			recording_load(first)
 		} else {
 			song_open(first)
@@ -120,7 +120,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> bool {
 				note_write(song.KEY_OFF)
 				return true
 			}
-			if above, ok := studio.letter_find(event.code); ok {
+			if above, ok := music_ui.letter_find(event.code); ok {
 				note := (g_octave + 1) * 12 + int(above)
 				if note <= song.KEY_MOST {
 					heard_begin(event.code, u8(note))
@@ -297,7 +297,7 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 		if app.g_sound != nil {
 			ipc.audio_take_back(app.g_sound)
 		}
-		studio.export_stop(&g_export.out)
+		music_ui.export_stop(&g_export.out)
 		ipc.exit()
 	case .New:
 		if recordings_are_held() {
@@ -313,7 +313,7 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 
 all_recordings :: proc "contextless" (files: []app.Folder) -> bool {
 	for &f in files {
-		if !is_recording(studio.folder_name(&f)) {
+		if !is_recording(music_ui.folder_name(&f)) {
 			return false
 		}
 	}
@@ -345,7 +345,7 @@ choice_take :: proc "contextless" () {
 		return
 	}
 	if app.g_choosing != .Save {
-		if is_recording(studio.folder_name(&file)) {
+		if is_recording(music_ui.folder_name(&file)) {
 			recording_load(file)
 		} else {
 			song_open(file)

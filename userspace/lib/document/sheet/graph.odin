@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package lib_sheet
 
-import "lib:document/calc"
+import "lib:document/formulas"
 
 /*
 Which formulas read a cell, and the order to compute them in.
@@ -27,7 +27,7 @@ LEVELS       :: 19 // blocks of up to 2^18 rows
 EDGES_MOST   :: 1 << 20 // our choice, as the next one
 LEAST_WORK   :: 256
 
-#assert(calc.ROWS_MOST == 1 << (LEVELS - 1))
+#assert(formulas.ROWS_MOST == 1 << (LEVELS - 1))
 
 @(private)
 Edge :: struct {
@@ -41,7 +41,7 @@ Edge :: struct {
 // A cell of any sheet
 @(private)
 Tab_Cell :: struct {
-	using at: calc.Cell,
+	using at: formulas.Cell,
 	tab:      u8,
 }
 
@@ -79,7 +79,7 @@ Graph :: struct {
 	changed:     Room(Tab_Cell), // since the last time
 	order, ready: Room(u32), // of cells, while computing
 	round:       u32,
-	calc_cells:  calc.Cells,
+	calc_cells:  formulas.Cells,
 	phase:       Phase,
 	at:          int, // in the list of the phase
 	at_ready:    int, // where to go on in `ready` after the circles
@@ -89,7 +89,7 @@ Graph :: struct {
 	left:        int, // cells and edges to look at until it stops
 	least:       int, // cells that a formula may read all the same
 	computed:    int,
-	progress:    calc.Progress, // of one formula
+	progress:    formulas.Progress, // of one formula
 	progress_of: u32, // one more than its index, or 0
 	progress_now: f64, // the time that this one goes by
 	circles:     Circles,
@@ -147,7 +147,7 @@ graph_room :: proc "contextless" (s: ^Sheet) -> bool {
 }
 
 @(private)
-changed_add :: proc "contextless" (s: ^Sheet, at: calc.Cell) {
+changed_add :: proc "contextless" (s: ^Sheet, at: formulas.Cell) {
 	if s.graph.is_stale || s.needs_all {
 		return
 	}
@@ -174,7 +174,7 @@ block_key :: proc "contextless" (level, index: int, column: i32, tab: u8) -> u64
 
 // The next block of the rows from `low` up to but without `high`, of which the ones before are taken away
 @(private="file")
-span_next :: proc "contextless" (r: calc.Range, tab: u8, low, high, level: ^int) -> (span: Span, ok: bool) {
+span_next :: proc "contextless" (r: formulas.Range, tab: u8, low, high, level: ^int) -> (span: Span, ok: bool) {
 	for low^ < high^ {
 		index := -1
 		if low^ & 1 != 0 {
@@ -203,11 +203,11 @@ edges_room :: proc "contextless" (s: ^Sheet, formula: string, own: ^Tab) -> bool
 	g := &s.graph
 	count, at := 0, 0
 	for {
-		r, start := calc.reference_next(formula, &at) or_break
+		r, start := formulas.reference_next(formula, &at) or_break
 		if r.is_broken || tab_read(s, formula, start, r, own) == nil {
 			continue
 		}
-		range := calc.range_make(r.first, r.last)
+		range := formulas.range_make(r.first, r.last)
 		low, high, level := int(range.first.row), int(range.last.row) + 1, 0
 		for _ in span_next(range, 0, &low, &high, &level) {
 			count += 1
@@ -301,12 +301,12 @@ edges_add :: proc "contextless" (s: ^Sheet, index: int) {
 	formula, at := text_of(s, s.cells.items[index].source)[1:], 0
 	own := &s.tabs[s.cells.items[index].tab]
 	for {
-		r, start := calc.reference_next(formula, &at) or_break
+		r, start := formulas.reference_next(formula, &at) or_break
 		tab := tab_read(s, formula, start, r, own) if !r.is_broken else nil
 		if tab == nil {
 			continue
 		}
-		range := calc.range_make(r.first, r.last)
+		range := formulas.range_make(r.first, r.last)
 		low, high, level := int(range.first.row), int(range.last.row) + 1, 0
 		for span in span_next(range, tab.index, &low, &high, &level) {
 			e := g.free_first
@@ -454,7 +454,7 @@ compute_begin :: proc "contextless" (s: ^Sheet, all: bool) {
 	went_on := g.phase != .Done
 	circles_drop(s)
 	lookups_clear(s)
-	calc.prefixes_clear(&g.progress)
+	formulas.prefixes_clear(&g.progress)
 	g.round += 1
 	g.order.count, g.ready.count, g.at, g.item_open, g.computed = 0, 0, 0, false, 0
 	g.phase = .Changed
@@ -591,10 +591,10 @@ is_waiting :: proc "contextless" (s: ^Sheet, c: ^Record) -> bool {
 }
 
 // The same for any cell of a range
-range_waiting :: proc "contextless" (s: ^Sheet, range: calc.Range) -> bool {
+range_waiting :: proc "contextless" (s: ^Sheet, range: formulas.Range) -> bool {
 	if is_computing(s) {
 		for &c in s.cells.items[:s.cells.count] {
-			if c.row >= 0 && c.tab == s.tab.index && is_waiting(s, &c) && calc.range_has(range, c.at) {
+			if c.row >= 0 && c.tab == s.tab.index && is_waiting(s, &c) && formulas.range_has(range, c.at) {
 				return true
 			}
 		}
@@ -621,7 +621,7 @@ mark_changed :: proc "contextless" (s: ^Sheet, index: int) {
 
 @(private="file")
 progress_drop :: proc "contextless" (s: ^Sheet) {
-	calc.progress_clear(&s.graph.progress)
+	formulas.progress_clear(&s.graph.progress)
 	s.graph.progress_of = 0
 }
 
@@ -709,16 +709,16 @@ formula_compute :: proc "contextless" (s: ^Sheet, index: int) -> bool {
 	g.progress.at, g.least = 0, LEAST_WORK
 	cells := &g.calc_cells
 	cells^ = {user_ptr = s, here = c.at, tab = i32(c.tab), now = g.progress_now, texts = s.made[:CELL_TEXT_MOST], progress = &g.progress, find = lookup_find}
-	cells.read = proc "contextless" (cells: ^calc.Cells, at: calc.Cell, tab: i32) -> calc.Value {
+	cells.read = proc "contextless" (cells: ^formulas.Cells, at: formulas.Cell, tab: i32) -> formulas.Value {
 		s := (^Sheet)(cells.user_ptr)
 		s.graph.left -= 1
 		return value_of(s, cell_find(s, at, &s.tabs[tab]))
 	}
-	cells.tab_find = proc "contextless" (cells: ^calc.Cells, prefix: string) -> i32 {
+	cells.tab_find = proc "contextless" (cells: ^formulas.Cells, prefix: string) -> i32 {
 		tab := tab_of_prefix((^Sheet)(cells.user_ptr), prefix)
 		return i32(tab.index) if tab != nil else -1
 	}
-	cells.next = proc "contextless" (cells: ^calc.Cells, range: calc.Area, walk: ^calc.Walk) -> (value: calc.Value, at: calc.Cell, ok: bool) {
+	cells.next = proc "contextless" (cells: ^formulas.Cells, range: formulas.Area, walk: ^formulas.Walk) -> (value: formulas.Value, at: formulas.Cell, ok: bool) {
 		s := (^Sheet)(cells.user_ptr)
 		tab := &s.tabs[range.tab]
 		c: ^Record
@@ -739,14 +739,14 @@ formula_compute :: proc "contextless" (s: ^Sheet, index: int) -> bool {
 		return value_of(s, c), c.at, true
 	}
 	source := text_of(s, c.source)[1:]
-	value, error, _ := calc.evaluate(source, {cells = cells})
+	value, error, _ := formulas.evaluate(source, {cells = cells})
 	g.left -= 1 + len(source) / 32 + cells.work
 	if cells.stopped {
 		return false
 	}
 	g.progress_of = 0
 	if error != .None {
-		value = calc.error_value(error)
+		value = formulas.error_value(error)
 	}
 	if value.kind == .Blank {
 		value = {} // =A1 is 0 if that is blank
@@ -758,7 +758,7 @@ formula_compute :: proc "contextless" (s: ^Sheet, index: int) -> bool {
 		} else if put, ok := text_put(s, value.text); ok {
 			c.result = put
 		} else {
-			value = calc.error_value(.No_Memory)
+			value = formulas.error_value(.No_Memory)
 		}
 	}
 	c.kind, c.look, c.error, c.number, c.uses_now = value.kind, value.look, value.error, value.number, cells.uses_now
@@ -896,7 +896,7 @@ CIRCLE_BYTES :: 512 // our choice: for circle_text, which has a few of the longe
 // The cells of the shortest circle through one that is on a circle, each of which reads the next, such as "B1 > C4 > B1", or
 // "B1 > Costs!C4 > B1" if it goes through another sheet. If there is no room for all, "..." stands for the rest. Nothing if that
 // is not easy to find, or while something is computed.
-circle_text :: proc "contextless" (s: ^Sheet, at: calc.Cell, buffer: []u8) -> string {
+circle_text :: proc "contextless" (s: ^Sheet, at: formulas.Cell, buffer: []u8) -> string {
 	g := &s.graph
 	start := cell_find(s, at)
 	if start == nil || !start.is_circle || is_computing(s) {
@@ -932,9 +932,9 @@ circle_text :: proc "contextless" (s: ^Sheet, at: calc.Cell, buffer: []u8) -> st
 		}
 	}
 	MORE :: "... > "
-	name: [PREFIX_BYTES + calc.REFERENCE_BYTES]u8
-	end: [calc.REFERENCE_BYTES]u8
-	end_count := calc.cell_write(end[:], at)
+	name: [PREFIX_BYTES + formulas.REFERENCE_BYTES]u8
+	end: [formulas.REFERENCE_BYTES]u8
+	end_count := formulas.cell_write(end[:], at)
 	if len(MORE) + end_count > len(buffer) {
 		return ""
 	}
@@ -943,9 +943,9 @@ circle_text :: proc "contextless" (s: ^Sheet, at: calc.Cell, buffer: []u8) -> st
 		c := &s.cells.items[g.order.items[last]]
 		size := 0
 		if c.tab != s.tab.index {
-			size = len(calc.prefix_write(name[:], tab_name(&s.tabs[c.tab])))
+			size = len(formulas.prefix_write(name[:], tab_name(&s.tabs[c.tab])))
 		}
-		size += calc.cell_write(name[size:], c.at)
+		size += formulas.cell_write(name[size:], c.at)
 		if count + size + len(" > ") + len(MORE) + end_count > len(buffer) {
 			count += copy(buffer[count:], MORE)
 			break
@@ -958,7 +958,7 @@ circle_text :: proc "contextless" (s: ^Sheet, at: calc.Cell, buffer: []u8) -> st
 }
 
 // The cell that an error comes from, and its sheet, which can be the one itself. As far as that is easy to find
-error_origin :: proc "contextless" (s: ^Sheet, at: calc.Cell) -> (origin: calc.Cell, tab: ^Tab) {
+error_origin :: proc "contextless" (s: ^Sheet, at: formulas.Cell) -> (origin: formulas.Cell, tab: ^Tab) {
 	left := LOOK_MOST
 	origin, tab = at, s.tab
 	next: for _ in 0 ..< 1000 { // our choice
@@ -968,14 +968,14 @@ error_origin :: proc "contextless" (s: ^Sheet, at: calc.Cell) -> (origin: calc.C
 		}
 		formula, place := text_of(s, c.source)[1:], 0
 		for {
-			r, start := calc.reference_next(formula, &place) or_break
+			r, start := formulas.reference_next(formula, &place) or_break
 			on := tab_read(s, formula, start, r, tab) if !r.is_broken else nil
 			if on == nil {
 				continue
 			}
-			walk: calc.Walk
+			walk: formulas.Walk
 			for {
-				read, stopped := cell_step(s, calc.range_make(r.first, r.last), &walk, &left, on)
+				read, stopped := cell_step(s, formulas.range_make(r.first, r.last), &walk, &left, on)
 				if stopped {
 					return
 				}
@@ -994,14 +994,14 @@ error_origin :: proc "contextless" (s: ^Sheet, at: calc.Cell) -> (origin: calc.C
 }
 
 // The first name of a sheet in a formula that no sheet has, or nothing
-missing_name :: proc "contextless" (s: ^Sheet, at: calc.Cell, tab: ^Tab, into: ^[NAME_BYTES]u8) -> string {
+missing_name :: proc "contextless" (s: ^Sheet, at: formulas.Cell, tab: ^Tab, into: ^[NAME_BYTES]u8) -> string {
 	c := cell_find(s, at, tab)
 	if c == nil || !c.is_formula {
 		return ""
 	}
 	formula, place := text_of(s, c.source)[1:], 0
 	for {
-		r, start := calc.reference_next(formula, &place) or_break
+		r, start := formulas.reference_next(formula, &place) or_break
 		if r.prefix > 0 && tab_of_prefix(s, formula[start:][:r.prefix]) == nil {
 			return prefix_name(formula[start:][:r.prefix], into)
 		}

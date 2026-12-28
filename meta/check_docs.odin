@@ -5,7 +5,7 @@ import "core:os"
 import "core:path/slashpath"
 import "core:slice"
 import "core:strings"
-import "../userspace/lib/system/cite"
+import "../userspace/lib/system/manual"
 
 /*
 Whether what cites our documents is right: every "Services 22.13" in the sources and the documents names a section that
@@ -18,7 +18,7 @@ DOCS_ENDINGS :: []string{".md", ".odin", ".asm"}
 
 @(private = "file")
 Document :: struct {
-	sections: map[cite.Number]int, // and the line that each is in
+	sections: map[manual.Number]int, // and the line that each is in
 	anchors:  map[string]bool, // of the headings, as GitHub makes them
 }
 
@@ -30,7 +30,7 @@ docs_check :: proc() -> (faults: int) {
 	}
 
 	known: map[string]Document
-	cited: [len(cite.documents)]Document
+	cited: [len(manual.documents)]Document
 	paths: [dynamic]string
 	append(&paths, "README.md", "CONTRIBUTING.md")
 	for folder in DOCS_FOLDERS {
@@ -45,7 +45,7 @@ docs_check :: proc() -> (faults: int) {
 		fenced := false
 		for line, i in strings.split_lines(string(read_file(path))) {
 			fenced ~= strings.has_prefix(strings.trim_space(line), "```")
-			m, is_mark := cite.mark_read(line)
+			m, is_mark := manual.mark_read(line)
 			if !is_mark || fenced {
 				continue
 			}
@@ -62,10 +62,10 @@ docs_check :: proc() -> (faults: int) {
 		}
 		known[path] = d
 	}
-	for name, i in cite.documents {
+	for name, i in manual.documents {
 		d, there := known[fmt.tprintf("docs/%s.md", strings.to_lower(name))]
 		if !there {
-			fail("docs/ has no %s, which lib:system/cite names", name)
+			fail("docs/ has no %s, which lib:system/manual names", name)
 		}
 		cited[i] = d
 	}
@@ -74,10 +74,10 @@ docs_check :: proc() -> (faults: int) {
 		is_document := strings.has_suffix(path, ".md")
 		fenced := false
 		for line, i in strings.split_lines(string(read_file(path))) {
-			r := cite.Reader{text = line}
-			for c in cite.next(&r) {
+			r := manual.Reader{text = line}
+			for c in manual.next(&r) {
 				if c.number not_in cited[c.document].sections {
-					fault(&faults, path, i + 1, "%s has no section %s", cite.documents[c.document], number_text(c.number))
+					fault(&faults, path, i + 1, "%s has no section %s", manual.documents[c.document], number_text(c.number))
 				}
 			}
 			fenced ~= strings.has_prefix(strings.trim_space(line), "```")
@@ -114,7 +114,7 @@ docs_fail :: proc(faults: int) {
 }
 
 @(private = "file")
-number_text :: proc(n: cite.Number) -> string {
+number_text :: proc(n: manual.Number) -> string {
 	return fmt.tprintf("%d.%d", n.section, n.point) if n.point > 0 else fmt.tprint(n.section)
 }
 
@@ -141,8 +141,8 @@ files_below :: proc(folder: string, paths: ^[dynamic]string) {
 
 // The sections of the same document that a line names in parentheses, as in (22.13) or (3, 24.12).
 @(private = "file")
-sections_named :: proc(line: string) -> []cite.Number {
-	found: [dynamic]cite.Number
+sections_named :: proc(line: string) -> []manual.Number {
+	found: [dynamic]manual.Number
 	is_code := false
 	for i in 0 ..< len(line) {
 		if line[i] == '`' {
@@ -154,7 +154,7 @@ sections_named :: proc(line: string) -> []cite.Number {
 		inside := line[i + 1:]
 		inside = inside[:max(strings.index_byte(inside, ')'), 0)]
 		for part in strings.split(inside, ", ") {
-			n, count := cite.number_read(part)
+			n, count := manual.number_read(part)
 			if n.point == 0 || count < len(part) {
 				break
 			}

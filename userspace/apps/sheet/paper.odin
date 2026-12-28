@@ -1,14 +1,14 @@
 package sheet
 
-import "lib:document/paper"
 import "lib:document/pdf"
+import "lib:document/pdf_export"
 import "lib:document/sheet"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:ui"
 import "lib:ui/app"
 
-// The sheet as a PDF. lib:document/sheet makes the pages, and lib:document/paper has the panel, the file and the steps.
+// The sheet as a PDF. lib:document/sheet makes the pages, and lib:document/pdf_export has the panel, the file and the steps.
 
 g_plan: sheet.Page_Plan
 @(private = "file")
@@ -29,7 +29,7 @@ paper_ask :: proc "contextless" () {
 	if g_sheet.list.count > 1 {
 		ui.phrase_add(&g_paper.part, "Only ", sheet.tab_name(g_sheet.tab))
 	}
-	paper.ask(paper_source(), path_of(path[:]))
+	pdf_export.ask(paper_source(), path_of(path[:]))
 	paper_say()
 }
 
@@ -40,7 +40,7 @@ paper_save :: proc "contextless" () {
 		compute_wanted()
 	}
 	path: [2 * ipc.PATH_BYTES_MOST]u8
-	paper.chosen_save(paper_source(), path_of(path[:]), ui.field_text(&g_name))
+	pdf_export.chosen_save(paper_source(), path_of(path[:]), ui.field_text(&g_name))
 	paper_say()
 }
 
@@ -66,26 +66,26 @@ path_of :: proc "contextless" (into: []u8) -> string {
 
 // Goes on with counting or writing. True if that shows.
 paper_step :: proc "contextless" () -> bool {
-	shows := paper.step(paper_source())
+	shows := pdf_export.step(paper_source())
 	paper_say()
 	return shows
 }
 
 paper_say :: proc "contextless" () {
-	if paper.g_note.count > 0 {
-		g_note, g_note_bad = paper.g_note, paper.g_is_trouble
+	if pdf_export.g_note.count > 0 {
+		g_note, g_note_bad = pdf_export.g_note, pdf_export.g_is_trouble
 	}
 }
 
 @(private = "file")
-paper_source :: proc "contextless" () -> paper.Pages {
-	return paper.Pages{pages_begin, pages_step, is_wide, computes, cut_say, ui.phrase_text(&g_paper.part)}
+paper_source :: proc "contextless" () -> pdf_export.Pages {
+	return pdf_export.Pages{pages_begin, pages_step, is_wide, computes, cut_say, ui.phrase_text(&g_paper.part)}
 }
 
 // The one sheet that the pages are of, or nil for all
 @(private = "file")
 tab_wanted :: proc "contextless" () -> ^sheet.Tab {
-	return g_paper.tab if paper.is_part() else nil
+	return g_paper.tab if pdf_export.is_part() else nil
 }
 
 @(private = "file")

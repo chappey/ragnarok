@@ -4,7 +4,7 @@ import "lib:draw"
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/keep"
+import "lib:system/config"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/theme"
@@ -44,7 +44,7 @@ stat_of :: proc "contextless" (s: ^Stats, key: int) -> ^int {
 stats_load :: proc "contextless" () {
 	g_scores_file = app.file_find("scores.ini")
 	if g_scores_file != nil {
-		text, _ := keep.load(g_scores_file)
+		text, _ := config.load(g_scores_file)
 		g_stats = stats_read(text)
 	}
 }
@@ -97,7 +97,7 @@ game_count :: proc "contextless" () {
 
 stats_save :: proc "contextless" () {
 	g_stats_us = 0
-	error := keep.section_change(g_scores_file, "", "solitaire", stats_put)
+	error := config.section_change(g_scores_file, "", "solitaire", stats_put)
 	g_stats_lost = error != .None && error != .Busy
 	#partial switch error {
 	case .None: g_ended_count = 0

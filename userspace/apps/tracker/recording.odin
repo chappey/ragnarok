@@ -4,8 +4,8 @@ import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:media/flac"
+import "lib:media/music_ui"
 import "lib:media/song"
-import "lib:media/studio"
 import "lib:media/synth"
 import "lib:media/wave"
 import "lib:ui"
@@ -96,8 +96,8 @@ recording_load :: proc "contextless" (file: app.Folder) {
 		message_set("Not taken: not enough memory", wrong = true)
 		return
 	}
-	studio.work_begin()
-	defer studio.work_end()
+	music_ui.work_begin()
+	defer music_ui.work_end()
 	l := (^Loader)(at)
 	l.file = file
 	take, damaged, wrong := take_load(l)
@@ -111,7 +111,7 @@ recording_load :: proc "contextless" (file: app.Folder) {
 	}
 
 	heard_end_all()
-	name := studio.folder_name(&file)
+	name := music_ui.folder_name(&file)
 	name = name[:len(name) - (5 if fmt.ends_fold(name, ".flac") else 4 if fmt.ends_fold(name, ".wav") else 0)]
 	g_instrument = number
 	p := synth.patch_default()
@@ -287,15 +287,15 @@ recording_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	}
 	draw.split_top(area, theme.GAP_IN)
 
-	f: studio.Flow
+	f: music_ui.Flow
 	key: [3]u8
-	if by := arrows_draw(c, studio.flow_next(c, &f, area, ui.columns(c, 22)), "Recorded at ", song.key_text(u8((v[.Key] + 50) / 100), &key)); by != 0 {
+	if by := arrows_draw(c, music_ui.flow_next(c, &f, area, ui.columns(c, 22)), "Recorded at ", song.key_text(u8((v[.Key] + 50) / 100), &key)); by != 0 {
 		v[.Key] = clamp(v[.Key] + i32(by) * 100, song.KEY_LEAST * 100, song.KEY_MOST * 100)
 	}
-	if studio.key_button(c, studio.flow_next(c, &f, area, ui.columns(c, 9)), "Loop", v[.Loop_End] > 0) {
+	if music_ui.key_button(c, music_ui.flow_next(c, &f, area, ui.columns(c, 9)), "Loop", v[.Loop_End] > 0) {
 		v[.Loop_Start], v[.Loop_End] = 0, i32(count) if v[.Loop_End] == 0 else 0
 	}
-	if studio.key_button(c, studio.flow_next(c, &f, area, ui.columns(c, 13)), "Take it out") {
+	if music_ui.key_button(c, music_ui.flow_next(c, &f, area, ui.columns(c, 13)), "Take it out") {
 		v = {}
 	}
 	text: ui.Phrase
@@ -305,7 +305,7 @@ recording_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	ui.phrase_add(&text, " s at ")
 	ui.phrase_number(&text, u64(sample.rate))
 	ui.phrase_add(&text, " Hz")
-	ui.label(c, studio.flow_next(c, &f, area, ui.columns(c, 20)), ui.phrase_text(&text), theme.MUTED)
+	ui.label(c, music_ui.flow_next(c, &f, area, ui.columns(c, 20)), ui.phrase_text(&text), theme.MUTED)
 
 	fine := (v[.Key] + 50) %% 100
 	if now, moved := slider_draw(c, area, "Fine", int(fine), 99, low = -50); moved {

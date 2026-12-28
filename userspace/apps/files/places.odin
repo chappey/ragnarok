@@ -4,7 +4,7 @@ import "lib:draw"
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/keep"
+import "lib:system/config"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -131,7 +131,7 @@ view_read :: proc "contextless" (only_pins: bool) {
 	text: string
 	error := ipc.Fs_Error.Busy
 	if aside_begin(at) {
-		text, error = keep.load(&f.files, VIEW_FILE)
+		text, error = config.load(&f.files, VIEW_FILE)
 	}
 	aside_end(at, was)
 	if error == .None {
@@ -217,7 +217,7 @@ view_keep :: proc "contextless" (edit: proc "contextless" (data: rawptr) = nil, 
 	}
 	work := Work{edit, data}
 	error := change_begin(&f.files)
-	error = error if error != .None else keep.change(&f.files, VIEW_FILE, proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
+	error = error if error != .None else config.change(&f.files, VIEW_FILE, proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
 		work := (^Work)(data)
 		view_take(text, only_pins = true)
 		if work.edit != nil {

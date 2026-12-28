@@ -1,9 +1,9 @@
 package read
 
-import "lib:document/parts"
+import "lib:document/bundle"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/cite"
+import "lib:system/manual"
 import "lib:ui/app"
 
 /*
@@ -18,9 +18,9 @@ TRAIL_MOST    :: 16 // our choice
 @(private = "file")
 g_cites: struct {
 	is_ours:  bool,
-	own:      int, // in cite.documents, as the next
-	others:   bit_set[0 ..< len(cite.documents); u16], // that can be opened
-	sections: [SECTIONS_MOST]cite.Number,
+	own:      int, // in manual.documents, as the next
+	others:   bit_set[0 ..< len(manual.documents); u16], // that can be opened
+	sections: [SECTIONS_MOST]manual.Number,
 	count:    int,
 }
 @(private = "file")
@@ -37,7 +37,7 @@ g_file: [32]u8
 cites_begin :: proc "contextless" (files: ^ipc.Files, path, name, text: string) {
 	g := &g_cites
 	g.count, g.others = 0, {}
-	g.own, g.is_ours = cite.document_find(name)
+	g.own, g.is_ours = manual.document_find(name)
 	if g.is_ours &&= fmt.ends_fold(name, ".md"); !g.is_ours {
 		return
 	}
@@ -51,7 +51,7 @@ cites_begin :: proc "contextless" (files: ^ipc.Files, path, name, text: string) 
 		if len(line) >= 3 && line[:3] == "```" {
 			fenced = !fenced
 		}
-		if mark, ok := cite.mark_read(line); ok && !fenced && mark.number != {} {
+		if mark, ok := manual.mark_read(line); ok && !fenced && mark.number != {} {
 			g.sections[g.count] = mark.number
 			g.count += 1
 		}
@@ -59,7 +59,7 @@ cites_begin :: proc "contextless" (files: ^ipc.Files, path, name, text: string) 
 	if !g_picks || files != &app.g_folders[0].files || path != name {
 		return
 	}
-	for _, i in cite.documents {
+	for _, i in manual.documents {
 		buffer: [32]u8
 		if i != g.own && ipc.fs_call(files, .Open, file_of(i, &buffer)) == .None {
 			g.others += {i}
@@ -69,22 +69,22 @@ cites_begin :: proc "contextless" (files: ^ipc.Files, path, name, text: string) 
 
 @(private = "file")
 file_of :: proc "contextless" (document: int, buffer: ^[32]u8) -> string {
-	name := fmt.bprintf(buffer[:], "%s.md", cite.documents[document])
+	name := fmt.bprintf(buffer[:], "%s.md", manual.documents[document])
 	for &c in buffer[:len(name)] {
 		c = fmt.lower(c)
 	}
 	return name
 }
 
-cites_reader :: proc "contextless" (text: string) -> cite.Reader {
+cites_reader :: proc "contextless" (text: string) -> manual.Reader {
 	return {text = text if g_cites.is_ours else "", has_own = true}
 }
 
 // The next citation that leads somewhere
-cites_next :: proc "contextless" (r: ^cite.Reader) -> (c: cite.Citation, ok: bool) {
+cites_next :: proc "contextless" (r: ^manual.Reader) -> (c: manual.Citation, ok: bool) {
 	next: for {
-		c = cite.next(r) or_return
-		if c.document != cite.OWN && c.document != g_cites.own {
+		c = manual.next(r) or_return
+		if c.document != manual.OWN && c.document != g_cites.own {
 			if c.document in g_cites.others {
 				return c, true
 			}
@@ -99,23 +99,23 @@ cites_next :: proc "contextless" (r: ^cite.Reader) -> (c: cite.Citation, ok: boo
 }
 
 // A link from there to the end of the book so far
-cites_put :: proc "contextless" (b: ^Book, from: int, c: cite.Citation) {
+cites_put :: proc "contextless" (b: ^Book, from: int, c: manual.Citation) {
 	buffer: [32]u8
 	address: [64]u8
-	name := file_of(g_cites.own if c.document == cite.OWN else c.document, &buffer)
+	name := file_of(g_cites.own if c.document == manual.OWN else c.document, &buffer)
 	text := fmt.bprintf(address[:], "%s#%i", name, c.number.section)
 	if c.number.point > 0 {
 		text = fmt.bprintf(address[:], "%s#%i.%i", name, c.number.section, c.number.point)
 	}
 	count := b.link_count
 	link_make(b, from, text, has_signs = false)
-	if b.link_count > count && (c.document == cite.OWN || c.document == g_cites.own) {
+	if b.link_count > count && (c.document == manual.OWN || c.document == g_cites.own) {
 		b.links[count].target = section_hash(c.number)
 	}
 }
 
 // The number that a block begins with, if it is a heading or if that is in strong letters. Zero if there is none.
-section_of :: proc "contextless" (b: ^Book, block: ^Block) -> (number: cite.Number) {
+section_of :: proc "contextless" (b: ^Book, block: ^Block) -> (number: manual.Number) {
 	first := int(block.first)
 	text := string(b.text[first:block.end])
 	if text == "" || text[0] < '1' || text[0] > '9' {
@@ -127,7 +127,7 @@ section_of :: proc "contextless" (b: ^Book, block: ^Block) -> (number: cite.Numb
 			return
 		}
 	}
-	number, _ = cite.number_read(text)
+	number, _ = manual.number_read(text)
 	if block.kind != .Heading && number.point == 0 {
 		return {}
 	}
@@ -135,9 +135,9 @@ section_of :: proc "contextless" (b: ^Book, block: ^Block) -> (number: cite.Numb
 }
 
 // No heading has a name such as these.
-section_hash :: proc "contextless" (number: cite.Number) -> u32 {
+section_hash :: proc "contextless" (number: manual.Number) -> u32 {
 	buffer: [24]u8
-	return max(parts.name_hash(fmt.bprintf(buffer[:], "\x01%i.%i", number.section, number.point)), 1)
+	return max(bundle.name_hash(fmt.bprintf(buffer[:], "\x01%i.%i", number.section, number.point)), 1)
 }
 
 // Follows a link such as services.md#22.13 to another of our documents. False if it is none.
@@ -151,7 +151,7 @@ cited_open :: proc "contextless" (link: string) -> bool {
 			break
 		}
 	}
-	other, ok := cite.document_find(file)
+	other, ok := manual.document_find(file)
 	if !ok || !g_cites.is_ours || other not_in g_cites.others || !fmt.ends_fold(file, ".md") {
 		return false
 	}
@@ -169,7 +169,7 @@ cited_open :: proc "contextless" (link: string) -> bool {
 		return true
 	}
 	place: Place
-	if _, digits := cite.number_read(anchor); digits == len(anchor) {
+	if _, digits := manual.number_read(anchor); digits == len(anchor) {
 		place = section_find(d, anchor)
 	} else {
 		place = heading_find(&d.flow, anchor)

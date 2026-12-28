@@ -11,8 +11,8 @@ import "lib:draw/font"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
+import "lib:system/screen_text"
 import "lib:system/settings"
-import "lib:system/shown"
 import "lib:ui"
 import "lib:ui/keys"
 import "lib:ui/theme"
@@ -314,7 +314,7 @@ begin :: proc "contextless" (ground := theme.BG) -> bool {
 		g_new = true
 	}
 	font.grid_clear(&g_grid, theme.FG, ground)
-	shown.begin(g_target.pixels)
+	screen_text.begin(g_target.pixels)
 	return true
 }
 
@@ -355,13 +355,13 @@ picture_begin :: proc "contextless" () -> (new, ok: bool) {
 	width, height: int
 	width, height, new = ipc.window_resize() or_return
 	g_target = draw.surface(ipc.pixels(ipc.g_window), width, width, height)
-	shown.begin(g_target.pixels)
+	screen_text.begin(g_target.pixels)
 	return new, true
 }
 
 // Shows these rows of pixels of g_target.
 picture_show :: proc "contextless" (top, end: int) {
-	shown.end()
+	screen_text.end()
 	if end > 0 {
 		if intrinsics.atomic_load(&ipc.g_window.changed) == 0 {
 			g_untaken_us = ipc.now_us()
@@ -392,7 +392,7 @@ frame_begin :: proc "contextless" (c: ^ui.Context) -> bool {
 	draw.fill(back, back.clip, theme.BG)
 	meanwhile()
 	ui.begin(c, back, &g_grid.renderer)
-	shown.begin(back.pixels)
+	screen_text.begin(back.pixels)
 	return true
 }
 
@@ -406,7 +406,7 @@ meanwhile :: proc "contextless" () {
 // Shows the rows that are different now.
 frame_end :: proc "contextless" (c: ^ui.Context) {
 	meanwhile()
-	shown.end()
+	screen_text.end()
 	width, height := g_target.width, g_target.height
 	top, end := height, 0
 	if g_new { // until here the old picture was there to see, so all of the new one comes in one go

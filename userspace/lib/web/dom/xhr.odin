@@ -4,7 +4,7 @@ package dom
 import "lib:encoding/charset"
 import "lib:web/cors"
 import "lib:web/js"
-import "lib:web/wrap"
+import "lib:web/viewer"
 
 /*
 XMLHttpRequest, on top of what fetch.odin has. https://xhr.spec.whatwg.org/
@@ -322,7 +322,7 @@ xhr_text :: proc "contextless" (vm: ^VM, h: ^js.Host) -> (text: Value, ok: bool)
 	encoding := charset.Encoding.Unknown
 	if js.is_string(type) {
 		said := js.string_utf8(vm, js.as_string(type)) or_return
-		_, encoding = wrap.type_read(said)
+		_, encoding = viewer.type_read(said)
 	}
 	if encoding == .Unknown || encoding == .Utf8 {
 		text = bytes_text(vm, bytes) or_return

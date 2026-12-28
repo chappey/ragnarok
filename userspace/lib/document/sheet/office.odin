@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package lib_sheet
 
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:document/office"
 import "lib:fmt"
 import "lib:math"
@@ -30,7 +30,7 @@ Unknown :: enum u8 {
 Losses :: struct {
 	unknown:       int, // formulas whose result is there instead
 	unknown_text:  int, // the same without a result, so that the formula is there as a text
-	first:         calc.Cell, // of both
+	first:         formulas.Cell, // of both
 	first_tab:     u8, // where that is
 	why:           Unknown, // for that one
 	name:          [32]u8, // that is not known, if it is that
@@ -39,7 +39,7 @@ Losses :: struct {
 	outside:       int, // cells behind the last row or column
 	cut:           int, // texts
 	differs:       int, // formulas that come to something else than in the file. Set by kept_compare
-	differs_first: calc.Cell,
+	differs_first: formulas.Cell,
 	differs_tab:   u8,
 	renamed:       int, // sheets whose name cannot be one
 	renamed_first: int, // of those in the workbook
@@ -49,9 +49,9 @@ Losses :: struct {
 
 @(private)
 Kept :: struct {
-	at:     calc.Cell,
+	at:     formulas.Cell,
 	number: f64, // of a text, what text_mark makes of it
-	kind:   calc.Kind,
+	kind:   formulas.Kind,
 	tab:    u8,
 }
 
@@ -61,7 +61,7 @@ Import :: struct {
 	using book: office.Workbook,
 	looks:      [office.STYLES_MOST]Format,
 	near:       [office.STYLES_MOST]bool, // the format is not quite the one of the file
-	masters:    []calc.Cell, // where the formula of each group is, with a row of -1 for none
+	masters:    []formulas.Cell, // where the formula of each group is, with a row of -1 for none
 	results:    Room(Kept), // those in the file
 	losses:     Losses,
 	index:      int, // of the sheet that is read
@@ -70,7 +70,7 @@ Import :: struct {
 	drops_blank: bool, // there is no room for them
 	into:       ^Sheet,
 	line:       int,
-	translated: [calc.FORMULA_MOST]u8,
+	translated: [formulas.FORMULA_MOST]u8,
 }
 
 import_open :: proc "contextless" (m: ^Import, size: u64, read: proc "contextless" (user_ptr: rawptr, offset: u64, into: []u8) -> bool, user_ptr: rawptr, memory: Memory, watch: office.Watch = nil) -> office.Error {
@@ -84,7 +84,7 @@ import_open :: proc "contextless" (m: ^Import, size: u64, read: proc "contextles
 import_close :: proc "contextless" (m: ^Import) {
 	office.workbook_close(m)
 	if m.masters != nil {
-		m.memory.drop(([^]u8)(raw_data(m.masters))[:len(m.masters) * size_of(calc.Cell)])
+		m.memory.drop(([^]u8)(raw_data(m.masters))[:len(m.masters) * size_of(formulas.Cell)])
 		m.masters = nil
 	}
 	kept_drop(m)
@@ -157,7 +157,7 @@ format_of_code :: proc "contextless" (code: string) -> (format: Format, is_near:
 			inside := code[i + 1:end]
 			i = end
 			if c == '"' {
-				money_find(calc.trim(inside), &money, &unit)
+				money_find(formulas.trim(inside), &money, &unit)
 				continue
 			}
 			switch {
@@ -232,7 +232,7 @@ format_of_code :: proc "contextless" (code: string) -> (format: Format, is_near:
 		}
 	}
 	dates |= months > 0
-	places = min(places, calc.PLACES_MOST)
+	places = min(places, formulas.PLACES_MOST)
 	switch {
 	case dates && times: return {style = .Moment}, false
 	case dates:          return {style = .Date_Long if named_month else .Date}, false
@@ -279,11 +279,11 @@ sheets_read :: proc "contextless" (m: ^Import, index: int, s: ^Sheet) -> (error:
 		return .None, .Tabs, 0
 	}
 	if m.masters == nil {
-		bytes := m.memory.take(GROUPS_MOST * size_of(calc.Cell))
+		bytes := m.memory.take(GROUPS_MOST * size_of(formulas.Cell))
 		if bytes == nil {
 			return .None, .Memory, 0
 		}
-		m.masters = ([^]calc.Cell)(raw_data(bytes))[:GROUPS_MOST]
+		m.masters = ([^]formulas.Cell)(raw_data(bytes))[:GROUPS_MOST]
 	}
 	graph_stale(s) // it is made once all are there
 	names_take(m, m.sheets[first:end], first)
@@ -300,12 +300,12 @@ sheets_read :: proc "contextless" (m: ^Import, index: int, s: ^Sheet) -> (error:
 			clear_failed(s)
 			return
 		}
-		for width, column in m.widths[:min(len(m.widths), calc.COLUMNS_MOST)] {
+		for width, column in m.widths[:min(len(m.widths), formulas.COLUMNS_MOST)] {
 			if width > 0 {
 				s.widths[column] = u8(clamp(math.ceil(f64(width) - 0.72), 1, WIDTH_MOST)) // without the margin that workbook_write adds
 			}
 		}
-		if m.frozen[0] < calc.COLUMNS_MOST && m.frozen[1] < calc.ROWS_MOST {
+		if m.frozen[0] < formulas.COLUMNS_MOST && m.frozen[1] < formulas.ROWS_MOST {
 			s.frozen = {i32(m.frozen[0]), i32(m.frozen[1])}
 		}
 	}
@@ -365,11 +365,11 @@ cell_take :: proc "contextless" (user_ptr: rawptr, c: ^office.Cell) -> bool {
 	m := (^Import)(user_ptr)
 	s := m.into
 	m.line = c.row + 1
-	if c.column >= calc.COLUMNS_MOST || c.row >= calc.ROWS_MOST {
+	if c.column >= formulas.COLUMNS_MOST || c.row >= formulas.ROWS_MOST {
 		m.losses.outside += 1 if c.kind != .Blank || c.formula_kind != .None else 0
 		return true
 	}
-	at := calc.Cell{i32(c.column), i32(c.row)}
+	at := formulas.Cell{i32(c.column), i32(c.row)}
 	format, is_near := import_format(m, c.style)
 	if c.kind == .Blank && c.formula_kind == .None {
 		if format == {} {
@@ -429,7 +429,7 @@ value_source :: proc "contextless" (m: ^Import, c: ^office.Cell, format: Format)
 	case .Blank:
 	case .Boolean: return "TRUE" if c.number != 0 else "FALSE"
 	case .Error:
-		if calc.error_read(c.text) != .None {
+		if formulas.error_read(c.text) != .None {
 			s.made[0] = '='
 			return string(s.made[:1 + copy(s.made[1:], c.text)])
 		}
@@ -441,19 +441,19 @@ value_source :: proc "contextless" (m: ^Import, c: ^office.Cell, format: Format)
 		}
 		return c.text
 	case .Number:
-		buffer := (^[calc.FORMAT_BYTES]u8)(&s.made)
-		look := calc.Look.None
+		buffer := (^[formulas.FORMAT_BYTES]u8)(&s.made)
+		look := formulas.Look.None
 		#partial switch format.style {
 		case .Date, .Date_Long, .Moment: look = .Date if c.number == math.floor(c.number) else .Moment
 		case .Time:                      look = .Time
 		}
 		if look != .None {
-			text := calc.value_text(buffer, {number = c.number, sheet = {look = look}})
-			if read := calc.input_read(text); read.kind == .Number && abs(read.number - c.number) < 1e-8 { // about a millisecond
+			text := formulas.value_text(buffer, {number = c.number, sheet = {look = look}})
+			if read := formulas.input_read(text); read.kind == .Number && abs(read.number - c.number) < 1e-8 { // about a millisecond
 				return text
 			}
 		}
-		return calc.number_format(buffer, c.number)
+		return formulas.number_format(buffer, c.number)
 	case .Text:
 		text := c.text
 		if len(text) >= CELL_TEXT_MOST { // with a ' in front it would be longer still
@@ -487,14 +487,14 @@ date_source :: proc "contextless" (text: string, into: []u8) -> string {
 	if count == len("1976-11-22 08:30:00") && string(into[count - 3:count]) == ":00" {
 		count -= 3
 	}
-	return string(into[:count]) if calc.input_read(string(into[:count])).kind == .Number else ""
+	return string(into[:count]) if formulas.input_read(string(into[:count])).kind == .Number else ""
 }
 
 // -- Formulas. ECMA-376-1, 18.17.2 --
 
 // The formula of a cell as it is written here, with its =. False if it cannot be one, with the reason in `losses`.
 @(private="file")
-formula_take :: proc "contextless" (m: ^Import, c: ^office.Cell, at: calc.Cell) -> (source: string, ok: bool) {
+formula_take :: proc "contextless" (m: ^Import, c: ^office.Cell, at: formulas.Cell) -> (source: string, ok: bool) {
 	s := m.into
 	t := Translation{m = m, into = m.translated[:]}
 	switch {
@@ -510,7 +510,7 @@ formula_take :: proc "contextless" (m: ^Import, c: ^office.Cell, at: calc.Cell) 
 			t.why, t.name = m.losses.why, "" // that of the other one, more or less
 			break
 		}
-		text, fits := formula_rewrite(s, text_of(s, master.source), s.tab, {kind = .Copy, by = {at.column - from.column, at.row - from.row}}, s.made[:calc.FORMULA_MOST])
+		text, fits := formula_rewrite(s, text_of(s, master.source), s.tab, {kind = .Copy, by = {at.column - from.column, at.row - from.row}}, s.made[:formulas.FORMULA_MOST])
 		if fits {
 			return text, true
 		}
@@ -559,7 +559,7 @@ translation_fail :: proc "contextless" (t: ^Translation, why: Unknown, name := "
 @(private="file")
 translation_check :: proc "contextless" (t: ^Translation) -> bool {
 	text := string(t.into[1:t.count])
-	error, place := calc.formula_check(text)
+	error, place := formulas.formula_check(text)
 	if error == .Unknown_Name || error == .Arguments {
 		end := place
 		for end < len(text) && is_name(text[end]) {
@@ -571,7 +571,7 @@ translation_check :: proc "contextless" (t: ^Translation) -> bool {
 		return translation_fail(t, .Other)
 	}
 	for i := 0; i < len(text); {
-		r, start := calc.reference_next(text, &i) or_break
+		r, start := formulas.reference_next(text, &i) or_break
 		if r.is_broken && text[start + r.prefix] != '#' {
 			return translation_fail(t, .Outside)
 		}
@@ -587,7 +587,7 @@ is_name :: proc "contextless" (c: u8) -> bool {
 // Writes what a formula of the file is here. Whether all of it is known is only seen afterwards.
 @(private="file")
 formula_translate :: proc "contextless" (t: ^Translation, text: string, depth: int) -> bool {
-	NESTED_MOST :: 64 // our choice, as many as calc.DEPTH_MOST
+	NESTED_MOST :: 64 // our choice, as many as formulas.DEPTH_MOST
 	// For each open parenthesis, as a sign in front and a second ^ bind in another order there
 	Level :: struct {
 		seen, minus, power: bool, // a value of the one that is read, a sign in front of it, and a ^ behind it
@@ -665,8 +665,8 @@ formula_translate :: proc "contextless" (t: ^Translation, text: string, depth: i
 			l.seen = true
 			continue
 		}
-		if error := calc.error_read(text[i:]); error != .None {
-			code := calc.error_code(error)
+		if error := formulas.error_read(text[i:]); error != .None {
+			code := formulas.error_code(error)
 			translation_put(t, code) or_return
 			i, l.seen = i + len(code), true
 			continue
@@ -742,7 +742,7 @@ sheet_check :: proc "contextless" (t: ^Translation, quoted: string) -> bool {
 	for i in 0 ..< t.m.sheet_count {
 		if t.m.is_whole && names_equal(t.m.sheets[i].name, wanted) {
 			prefix: [PREFIX_BYTES]u8
-			return translation_put(t, calc.prefix_write(prefix[:], tab_name(&t.m.into.tabs[i])))
+			return translation_put(t, formulas.prefix_write(prefix[:], tab_name(&t.m.into.tabs[i])))
 		}
 	}
 	return translation_fail(t, .Sheets if is_several else .Other_Sheet)
@@ -860,7 +860,7 @@ text_mark :: proc "contextless" (text: string) -> f64 {
 }
 
 @(private="file")
-kept_add :: proc "contextless" (m: ^Import, c: ^office.Cell, at: calc.Cell) -> bool {
+kept_add :: proc "contextless" (m: ^Import, c: ^office.Cell, at: formulas.Cell) -> bool {
 	kept := Kept{at = at, tab = m.into.tab.index, number = c.number}
 	switch c.kind {
 	case .Blank, .Date: return true // it does not say, or not as a number

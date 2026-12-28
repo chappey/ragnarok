@@ -3,7 +3,7 @@ package terminal
 import "lib:fmt"
 import "lib:ipc"
 import "lib:system/tool"
-import "lib:text/pattern"
+import "lib:text/regex"
 
 /*
 Colors for what grep prints into a window. The tool says nothing about them, so that what goes through a
@@ -16,8 +16,8 @@ Highlight :: struct {
 	on:             bool,
 	names, numbers: bool, // that stand in front of each line
 	volumes:        bool, // and those names can begin with that of a volume, such as 1:
-	compiled:       pattern.Pattern,
-	machine:        pattern.Machine,
+	compiled:       regex.Pattern,
+	machine:        regex.Machine,
 	bytes:          [HIGHLIGHT_BYTES]u8, // of the line that is not complete yet
 	count:          int,
 	within:         bool, // the start of the line was shown already
@@ -63,7 +63,7 @@ highlight_begin :: proc "contextless" (id: tool.Id, words: []string, names: bool
 			}
 		}
 	}
-	h.on = text != "" && pattern.compile(&h.compiled, text, any_case, plain) == .None
+	h.on = text != "" && regex.compile(&h.compiled, text, any_case, plain) == .None
 }
 
 // What the last program of a line has put out.
@@ -104,14 +104,14 @@ highlight_end :: proc "contextless" () {
 	}
 	shown := 0
 	for from := 0; from <= len(text); {
-		match := pattern.find(&h.compiled, &h.machine, text, from) or_break
+		match := regex.find(&h.compiled, &h.machine, text, from) or_break
 		start, end := int(match[0]), int(match[1])
 		show_text(text[shown:start])
 		out_color(.Match)
 		show_text(text[start:end])
 		out_color(.Plain)
 		shown = end
-		from = pattern.after(text, match)
+		from = regex.after(text, match)
 	}
 	show_text(text[shown:])
 	show_text(ending)

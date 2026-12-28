@@ -6,7 +6,7 @@ import "lib:draw/font"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
-import "lib:system/shown"
+import "lib:system/screen_text"
 import "lib:ui/theme"
 
 /*
@@ -320,7 +320,7 @@ screen_draw :: proc "contextless" () {
 		font.grid_resize(g_grid, target, theme.BG)
 	}
 	font.grid_clear(g_grid, theme.FG, theme.BG)
-	shown.begin(target.pixels)
+	screen_text.begin(target.pixels)
 	for &place in g_places[:g_grid.columns * g_grid.rows] {
 		place = g_end
 	}
@@ -337,7 +337,7 @@ screen_draw :: proc "contextless" () {
 		recall_draw()
 	}
 	top, bottom := font.grid_show(g_grid, target)
-	shown.end()
+	screen_text.end()
 	if new {
 		top, bottom = 0, height
 	}

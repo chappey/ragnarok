@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package lib_sheet
 
-import "lib:document/calc"
+import "lib:document/formulas"
 
 /*
 Sheets of cells with texts, numbers, dates and formulas. Nothing here makes a system call: memory comes from whoever has
@@ -54,14 +54,14 @@ Text :: struct {
 }
 
 Record :: struct {
-	using at:      calc.Cell, // with a row below 0 if the record is free
+	using at:      formulas.Cell, // with a row below 0 if the record is free
 	tab:           u8, // the index of its sheet
 	number:        f64,
 	source:        Text, // as it was typed
 	result:        Text, // if that is a text
-	kind:          calc.Kind,
-	look:          calc.Look,
-	error:         calc.Error,
+	kind:          formulas.Kind,
+	look:          formulas.Look,
+	error:         formulas.Error,
 	format:        Format,
 	is_formula:    bool,
 	uses_now:      bool,
@@ -81,8 +81,8 @@ Chart_Kind :: enum u8 {
 // What there is besides cells
 Settings :: struct {
 	chart:       Chart_Kind,
-	chart_range: calc.Range,
-	frozen:      calc.Cell, // so many columns and rows stay in sight
+	chart_range: formulas.Range,
+	frozen:      formulas.Cell, // so many columns and rows stay in sight
 }
 
 Sheet :: struct {
@@ -258,13 +258,13 @@ texts_room :: proc "contextless" (s: ^Sheet, extra: int, text := "") -> bool {
 // -- Finding cells --
 
 @(private="file")
-slot_of :: proc "contextless" (s: ^Sheet, at: calc.Cell, tab: u8) -> int {
+slot_of :: proc "contextless" (s: ^Sheet, at: formulas.Cell, tab: u8) -> int {
 	key := u64(tab) << 28 | u64(u32(at.row)) << 10 | u64(u32(at.column))
 	return int(key * 0x9E37_79B9_7F4A_7C15 >> 32) & (len(s.table.items) - 1) // the golden ratio spreads what is close
 }
 
 // On the open sheet if there is no other `tab`, as everywhere
-cell_find :: proc "contextless" (s: ^Sheet, at: calc.Cell, tab: ^Tab = nil) -> ^Record {
+cell_find :: proc "contextless" (s: ^Sheet, at: formulas.Cell, tab: ^Tab = nil) -> ^Record {
 	index := tab.index if tab != nil else s.tab.index
 	for slot := slot_of(s, at, index); s.table.items[slot] != 0; slot = (slot + 1) & (len(s.table.items) - 1) {
 		if c := &s.cells.items[s.table.items[slot] - 1]; c.at == at && c.tab == index {
@@ -346,7 +346,7 @@ cells_room :: proc "contextless" (s: ^Sheet, count: int) -> bool {
 }
 
 @(private="file")
-counts_change :: proc "contextless" (s: ^Sheet, at: calc.Cell, by: int) {
+counts_change :: proc "contextless" (s: ^Sheet, at: formulas.Cell, by: int) {
 	s.rows.items[at.row] = u16(int(s.rows.items[at.row]) + by)
 	s.columns[at.column] = u32(int(s.columns[at.column]) + by)
 	s.filled += by
@@ -365,7 +365,7 @@ counts_change :: proc "contextless" (s: ^Sheet, at: calc.Cell, by: int) {
 // Puts a text into a cell of the open sheet and finds out what it is. Does nothing if there is no room. Nobody else may change
 // a cell: this keeps the table, the counts and the graph right. Formulas are computed later.
 @(private)
-cell_put :: proc "contextless" (s: ^Sheet, at: calc.Cell, source: string, format: Format) -> bool {
+cell_put :: proc "contextless" (s: ^Sheet, at: formulas.Cell, source: string, format: Format) -> bool {
 	if len(source) > CELL_TEXT_MOST {
 		return refuse(s, .Long)
 	}
@@ -378,7 +378,7 @@ cell_put :: proc "contextless" (s: ^Sheet, at: calc.Cell, source: string, format
 		if c.source.count > 0 {
 			counts_change(s, at, -1)
 		}
-		s.formulas -= 1 if c.is_formula else 0
+		s.formula_count -= 1 if c.is_formula else 0
 		index := index_of(s, c)
 		edges_remove(s, index)
 		table_remove(s, index)
@@ -399,7 +399,7 @@ cell_put :: proc "contextless" (s: ^Sheet, at: calc.Cell, source: string, format
 			c = cell_new(s, at)
 		} else if !is_same {
 			counts_change(s, at, -1)
-			s.formulas -= 1 if c.is_formula else 0
+			s.formula_count -= 1 if c.is_formula else 0
 			edges_remove(s, index_of(s, c))
 			c^ = {at = at, tab = s.tab.index, kind = .Blank}
 		}
@@ -416,7 +416,7 @@ cell_put :: proc "contextless" (s: ^Sheet, at: calc.Cell, source: string, format
 		c = cell_new(s, at)
 	} else {
 		was_filled = c.source.count > 0
-		s.formulas -= 1 if c.is_formula else 0
+		s.formula_count -= 1 if c.is_formula else 0
 		edges_remove(s, index_of(s, c))
 		c^ = {at = at, tab = s.tab.index}
 	}
@@ -425,7 +425,7 @@ cell_put :: proc "contextless" (s: ^Sheet, at: calc.Cell, source: string, format
 	}
 	c.source, c.format, c.is_formula = put, format, is_formula
 	if is_formula {
-		s.formulas += 1
+		s.formula_count += 1
 		c.kind = .Blank
 		if !s.graph.is_stale {
 			edges_add(s, index_of(s, c))
@@ -442,7 +442,7 @@ cell_put :: proc "contextless" (s: ^Sheet, at: calc.Cell, source: string, format
 }
 
 @(private="file")
-cell_new :: proc "contextless" (s: ^Sheet, at: calc.Cell) -> ^Record {
+cell_new :: proc "contextless" (s: ^Sheet, at: formulas.Cell) -> ^Record {
 	index := s.cells.count
 	if s.free_first != 0 {
 		index = int(s.free_first - 1)
@@ -458,11 +458,11 @@ cell_new :: proc "contextless" (s: ^Sheet, at: calc.Cell) -> ^Record {
 }
 
 // What a text in a cell stands for that is no formula. A ' in front makes a text of anything.
-input_value :: proc "contextless" (s: ^Sheet, source: string) -> calc.Value {
+input_value :: proc "contextless" (s: ^Sheet, source: string) -> formulas.Value {
 	if source != "" && source[0] == '\'' {
 		return {sheet = {kind = .Text, text = source[1:]}}
 	}
-	return calc.input_read(source, s.comma)
+	return formulas.input_read(source, s.comma)
 }
 
 // Everything from a row or column of the open sheet on moves by so many. What would fall out must be blank, and there must be
@@ -501,32 +501,32 @@ cells_shift :: proc "contextless" (s: ^Sheet, axis: Axis, from, by: int) {
 // -- Reading --
 
 // What a cell comes to. The text is valid until something changes.
-value_of :: proc "contextless" (s: ^Sheet, c: ^Record) -> calc.Value {
+value_of :: proc "contextless" (s: ^Sheet, c: ^Record) -> formulas.Value {
 	if c == nil {
 		return {sheet = {kind = .Blank}}
 	}
 	return {number = c.number, sheet = {kind = c.kind, look = c.look, error = c.error, text = text_of(s, c.result) if c.kind == .Text else ""}}
 }
 
-source_of :: proc "contextless" (s: ^Sheet, at: calc.Cell) -> string {
+source_of :: proc "contextless" (s: ^Sheet, at: formulas.Cell) -> string {
 	c := cell_find(s, at)
 	return text_of(s, c.source) if c != nil else ""
 }
 
-format_of :: proc "contextless" (s: ^Sheet, at: calc.Cell) -> Format {
+format_of :: proc "contextless" (s: ^Sheet, at: formulas.Cell) -> Format {
 	c := cell_find(s, at)
 	return c.format if c != nil else {}
 }
 
 // The next cell in a range with something in it, row by row
-cell_next :: proc "contextless" (s: ^Sheet, range: calc.Range, walk: ^calc.Walk) -> (c: ^Record, ok: bool) {
+cell_next :: proc "contextless" (s: ^Sheet, range: formulas.Range, walk: ^formulas.Walk) -> (c: ^Record, ok: bool) {
 	left := max(int)
 	c, _ = cell_step(s, range, walk, &left)
 	return c, c != nil
 }
 
 // The same, but it stops once it has looked at so many places, and can go on there later.
-cell_step :: proc "contextless" (s: ^Sheet, range: calc.Range, walk: ^calc.Walk, left: ^int, tab: ^Tab = nil) -> (c: ^Record, stopped: bool) {
+cell_step :: proc "contextless" (s: ^Sheet, range: formulas.Range, walk: ^formulas.Walk, left: ^int, tab: ^Tab = nil) -> (c: ^Record, stopped: bool) {
 	t := tab if tab != nil else s.tab
 	if !walk.started {
 		walk.at, walk.started = range.first, true
@@ -595,7 +595,7 @@ cells_sorted :: proc "contextless" (s: ^Sheet, by_column: bool) -> []u32 {
 }
 
 // All that is filled, from the first cell on
-extent :: proc "contextless" (s: ^Sheet) -> calc.Range {
+extent :: proc "contextless" (s: ^Sheet) -> formulas.Range {
 	return {{}, {i32(max(s.column_end - 1, 0)), i32(max(s.row_end - 1, 0))}}
 }
 

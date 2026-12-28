@@ -1,6 +1,6 @@
 package sheet
 
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:document/sheet"
 import "lib:draw"
 import "lib:math"
@@ -230,7 +230,7 @@ legend_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, over: int) {
 			text := "none"
 			if g.each > 1 {
 				if p := g.points[s][over]; p.is_there {
-					text = calc.number_fit((^[calc.FORMAT_BYTES]u8)(&value), p.high, 12)
+					text = formulas.number_fit((^[formulas.FORMAT_BYTES]u8)(&value), p.high, 12)
 				}
 			} else if cell := sheet.cell_find(&g_sheet, sheet.chart_cell(&g_chart, s, over)); cell != nil && cell.kind == .Number {
 				text = sheet.cell_show(&g_sheet, cell, 16, true, &value)

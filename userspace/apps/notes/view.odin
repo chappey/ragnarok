@@ -1,11 +1,11 @@
 package notes
 
-import "lib:document/paper"
+import "lib:document/pdf_export"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:system/settings"
-import "lib:text/pattern"
+import "lib:text/regex"
 import "lib:time"
 import "lib:ui"
 import "lib:ui/app"
@@ -55,7 +55,7 @@ view_draw :: proc "contextless" () {
 	if g_mode == .Delete || g_mode == .Offer {
 		ui.dialog_begin(c)
 	}
-	paper.panel_begin(c)
+	pdf_export.panel_begin(c)
 	area := draw.inset(c.surface.clip, theme.PADDING)
 	whole := area
 	panes := panes_choose(c, area.w)
@@ -100,7 +100,7 @@ view_draw :: proc "contextless" () {
 	case .Delete: answer = ui.dialog(c, "Delete this note for good?", ui.field_text(&g_open.name), "Delete (y)")
 	case .Offer:  answer = ui.dialog(c, "There is no such note yet. Make it?", ui.field_text(&g_offer), "Make it (y)")
 	}
-	paper_ended := paper.panel_draw(c, whole)
+	paper_ended := pdf_export.panel_draw(c, whole)
 	app.frame_end(c)
 	if paper_ended {
 		paper_say()
@@ -168,8 +168,8 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, has_both: bool)
 		ui.label(c, r, string(g_message[:g_message_count]), theme.OK if g_message_is_good else theme.ERR)
 		return
 	}
-	if paper.is_open() {
-		ui.label(c, r, paper.hint(), theme.MUTED_HI)
+	if pdf_export.is_open() {
+		ui.label(c, r, pdf_export.hint(), theme.MUTED_HI)
 		return
 	}
 	switch g_mode {
@@ -401,10 +401,10 @@ row_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, row: ^Row, line: ^
 		letter, bytes := character(text[at:row.end])
 		place := at - int(line.start)
 		for is_marking && place >= to {
-			match, found := pattern.find(&g_pattern, &g_machine, whole, look)
+			match, found := regex.find(&g_pattern, &g_machine, whole, look)
 			is_marking = found && ipc.now_us() < end_us
 			if is_marking {
-				from, to, look = int(match[0]), int(match[1]), pattern.after(whole, match)
+				from, to, look = int(match[0]), int(match[1]), regex.after(whole, match)
 			}
 		}
 		next := column_after(column, letter)

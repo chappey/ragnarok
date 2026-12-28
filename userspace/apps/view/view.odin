@@ -21,7 +21,7 @@ import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
 import "lib:sys"
-import "lib:system/shown"
+import "lib:system/screen_text"
 import "lib:ui/app"
 import "lib:ui/keys"
 import "lib:ui/theme"
@@ -466,7 +466,7 @@ window_draw :: proc "contextless" () {
 		picture_draw()
 	}
 	status_draw()
-	shown.end()
+	screen_text.end()
 	ipc.window_show(0, height)
 }
 
@@ -480,7 +480,7 @@ status_show :: proc "contextless" () {
 		return
 	}
 	status_draw()
-	shown.end()
+	screen_text.end()
 	ipc.window_show(g_view_height, app.g_target.height)
 }
 

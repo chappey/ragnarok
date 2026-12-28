@@ -2,8 +2,8 @@ package tracker
 
 import "lib:encoding/ini"
 import "lib:ipc"
+import "lib:media/music_ui"
 import "lib:media/song"
-import "lib:media/studio"
 import "lib:media/synth"
 import "lib:ui"
 import "lib:ui/app"
@@ -23,7 +23,7 @@ g_text: [song.BYTES_MOST]u8
 g_first := #load("first.song", string)
 
 file_name :: proc "contextless" () -> string {
-	return studio.folder_name(&g_file) if g_file_is_there else ui.phrase_text(&g_imported) if g_imported.count > 0 else "New"
+	return music_ui.folder_name(&g_file) if g_file_is_there else ui.phrase_text(&g_imported) if g_imported.count > 0 else "New"
 }
 
 file_leave :: proc "contextless" () {
@@ -54,7 +54,7 @@ song_first :: proc "contextless" () {
 
 song_open :: proc "contextless" (file: app.Folder) {
 	file := file
-	if is_module(studio.folder_name(&file)) {
+	if is_module(music_ui.folder_name(&file)) {
 		import_open(file)
 		return
 	}
@@ -78,7 +78,7 @@ song_open :: proc "contextless" (file: app.Folder) {
 	defer if raw_data(into) != &g_text[0] {
 		ipc.memory_free(raw_data(into), len(into))
 	}
-	text, failed, error := studio.text_load(&file, into, song.HEAD, song.VERSION, song.VERSION_2)
+	text, failed, error := music_ui.text_load(&file, into, song.HEAD, song.VERSION, song.VERSION_2)
 	switch error {
 	case .None:
 	case .Not_Read:
@@ -140,16 +140,16 @@ song_save :: proc "contextless" () {
 		message_set("Not saved: the song could not be written as text", wrong = true)
 		return
 	}
-	failed := studio.text_begin(&g_save, &g_file)
+	failed := music_ui.text_begin(&g_save, &g_file)
 	if failed == .None {
-		studio.text_put(&g_save, g_text[:w.count])
+		music_ui.text_put(&g_save, g_text[:w.count])
 		if !recordings_save() {
 			ipc.save_forget(&g_save)
-			studio.work_end()
+			music_ui.work_end()
 			message_set("Not saved: a recording could not be written as text", wrong = true) // cannot be either
 			return
 		}
-		failed = studio.text_keep(&g_save)
+		failed = music_ui.text_keep(&g_save)
 	}
 	if failed != .None {
 		message_set("Not saved: ", ipc.fs_error_text(failed), wrong = true)
@@ -171,13 +171,13 @@ recordings_save :: proc "contextless" () -> bool {
 		g_text[0] = '\n' // as between all sections
 		w := ini.Writer{into = g_text[1:], most = len(g_text) - 1}
 		title: [24]u8
-		studio.text_put(&g_save, g_text[:1])
+		music_ui.text_put(&g_save, g_text[:1])
 		for line in 0 ..< lines {
 			if song.recording_write(&g_song, &g_recordings.encoder, &w, number, line) != .None {
 				return false
 			}
 			if len(g_text) - w.count < 2 * song.BLOCK_TEXT || line == lines - 1 {
-				studio.text_put(&g_save, g_text[1:][:w.count])
+				music_ui.text_put(&g_save, g_text[1:][:w.count])
 				count := copy(title[:], w.section)
 				w.count, w.section = 0, string(title[:count]) // it goes on in the same section
 			}

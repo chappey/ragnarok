@@ -2,7 +2,7 @@ package browse
 
 import "lib:fmt"
 import "lib:ui/theme"
-import "lib:web/wrap"
+import "lib:web/viewer"
 
 /*
 The pages that come from here: the empty tab, whose document has nothing but a title, and what is said in place of a page.
@@ -14,9 +14,9 @@ MEMORY :: "about:memory"
 SOURCE :: "view-source:" // and the address of a page
 LOCAL  :: "file:" // the page from the disk
 
-Text_Writer :: wrap.Writer
-put :: wrap.put
-put_html :: wrap.put_html
+Text_Writer :: viewer.Writer
+put :: viewer.put
+put_html :: viewer.put_html
 
 // In the colors of the window, so that nobody takes it for a page of the web
 @(private = "file")

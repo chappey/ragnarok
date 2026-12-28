@@ -3,7 +3,7 @@ package storage
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/opener"
+import "lib:system/launch"
 import "lib:ui"
 import "lib:ui/app"
 
@@ -357,7 +357,7 @@ folder_start :: proc "contextless" () {
 		return
 	}
 	path: [PATH_MOST]u8
-	if wrong := opener.start("files", files_of(at), folder_path(at, &path), folder = true); wrong != "" {
+	if wrong := launch.start("files", files_of(at), folder_path(at, &path), folder = true); wrong != "" {
 		message_set(wrong)
 	}
 }

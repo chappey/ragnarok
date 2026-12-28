@@ -17,7 +17,7 @@ package launcher
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/opener"
+import "lib:system/launch"
 import "lib:system/tool"
 import "lib:ui"
 import "lib:ui/app"
@@ -363,7 +363,7 @@ item_open :: proc "contextless" (item: ^Item) {
 				ipc.run_begin(entry.grants if app.g_sound != nil else entry.grants - {.Audio}) // init refuses what is not there
 				ipc.run_add(name)
 				ipc.run_end()
-				g_wrong = opener.refusal(name, ipc.request(.Run))
+				g_wrong = launch.refusal(name, ipc.request(.Run))
 				if g_wrong != "" {
 					return
 				}
@@ -383,7 +383,7 @@ item_open :: proc "contextless" (item: ^Item) {
 		}
 		ipc.run_give(&app.g_folders[item.folder].files, string(file[:count]))
 		ipc.run_end()
-		g_wrong = opener.refusal(name, ipc.request(.Run))
+		g_wrong = launch.refusal(name, ipc.request(.Run))
 		if g_wrong != "" {
 			return
 		}

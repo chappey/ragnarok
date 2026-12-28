@@ -1,6 +1,6 @@
 package synth_app
 
-import "lib:media/beat"
+import "lib:media/drums"
 import "lib:media/synth"
 
 /*
@@ -36,8 +36,8 @@ Player :: struct {
 		note: synth.Note, // 0: a free row
 		left: int, // frames until it ends
 	},
-	drums:      ^beat.Beat, // nil: they are off
-	kit:        beat.Player,
+	beat:       ^drums.Beat, // nil: they are off
+	kit:        drums.Player,
 	drums_from: int, // where in the song their chain begins
 	drums_beat: int, // frames of a beat
 }
@@ -110,8 +110,8 @@ player_run :: proc "contextless" (p: ^Player, tracks: ^[TRACKS]Track, frames: []
 				until = min(until, int(t.notes[p.next[number]].start) - at)
 			}
 		}
-		if p.drums != nil {
-			until = min(until, beat.run(&p.kit, p.drums, p.voices, p.song - p.drums_from, p.drums_beat))
+		if p.beat != nil {
+			until = min(until, drums.run(&p.kit, p.beat, p.voices, p.song - p.drums_from, p.drums_beat))
 		}
 		until = max(until, 1)
 		synth.run(p.voices, left[:until])

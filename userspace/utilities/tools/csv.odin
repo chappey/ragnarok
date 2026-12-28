@@ -4,7 +4,7 @@ import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:terminal/vt"
-import "lib:text/pattern"
+import "lib:text/regex"
 
 /*
 Picks, sorts and shows the columns of a CSV file, which is held as a whole: its text, and lists of its cells and rows.
@@ -232,7 +232,7 @@ column_fail :: proc "contextless" (word: string) -> ! {
 }
 
 rows_filter :: proc "contextless" (rule: string) {
-	@(static) p: pattern.Pattern
+	@(static) p: regex.Pattern
 	c := &g_csv
 	equals := byte_find(rule, 0, '=')
 	if equals == len(rule) {
@@ -244,7 +244,7 @@ rows_filter :: proc "contextless" (rule: string) {
 	for row, i in c.rows {
 		wanted := i == 0 && c.header
 		if !wanted {
-			_, wanted = pattern.find(&p, &g_machine, cell(row, column))
+			_, wanted = regex.find(&p, &g_machine, cell(row, column))
 		}
 		if wanted {
 			c.rows[kept] = row

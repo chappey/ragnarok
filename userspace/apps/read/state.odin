@@ -4,7 +4,7 @@ import "lib:encoding/charset"
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/keep"
+import "lib:system/config"
 import "lib:ui/app"
 
 /*
@@ -176,7 +176,7 @@ state_encoding :: proc "contextless" () -> charset.Encoding {
 	if path == "" {
 		return .Unknown
 	}
-	text, _ := keep.load(&state_file().files)
+	text, _ := config.load(&state_file().files)
 	r := ini.reader(text)
 	is_ours := false
 	for section, key, value in ini.next(&r) {
@@ -204,7 +204,7 @@ state_begin :: proc "contextless" (d: ^Document) {
 		return
 	}
 	g_state.is_on, g_state.is_new = true, true
-	text, _ := keep.load(&state_file().files)
+	text, _ := config.load(&state_file().files)
 	r := ini.reader(text)
 	number, is_ours, kept := 0, false, charset.Encoding.Unknown
 	for section, key, value in ini.next(&r) {
@@ -321,7 +321,7 @@ state_write :: proc "contextless" (now: u64) -> bool {
 // This document first, and then the others as they are in the file by now.
 @(private = "file")
 state_save :: proc "contextless" (s: ^State) -> ipc.Fs_Error {
-	return keep.change(&state_file().files, "", proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
+	return config.change(&state_file().files, "", proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
 		buffer: [ipc.PATH_BYTES_MOST * 2]u8
 		path := document_path(buffer[:])
 		ini.put_comment(w, "Written by read: where each document was left, the last one first. Services 50") or_return

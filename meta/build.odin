@@ -8,7 +8,7 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import "../userspace/lib/system/cite"
+import "../userspace/lib/system/manual"
 
 // Compiles the kernel and the programs, and packs them into a system. Only what has changed, see deps.odin.
 
@@ -599,7 +599,7 @@ system_files :: proc(firmware: []Node, o: Build_Options) -> []Node {
 		{name = "GOTTERDAMMERUNG.MKV", data = read_file("meta/assets/gotterdammerung.mkv")},
 	}
 	documents: [dynamic]Node
-	for name in cite.documents {
+	for name in manual.documents {
 		append(&documents, Node{
 			name = fmt.tprintf("%s.MD", strings.to_upper(name)),
 			data = read_file(fmt.tprintf("docs/%s.md", strings.to_lower(name))),

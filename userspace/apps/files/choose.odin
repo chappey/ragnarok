@@ -4,7 +4,7 @@ import "lib:draw"
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/opener"
+import "lib:system/launch"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -88,7 +88,7 @@ choose_begin :: proc "contextless" () {
 	for ending in ending_next(&at) {
 		name := fmt.bprintf(g_ending[:], "a%s", ending)
 		are_pictures ||= picture_named(name)
-		usual = "music" if opener.app_for(name) == "play" else usual
+		usual = "music" if launch.app_for(name) == "play" else usual
 	}
 	g.tiles = are_pictures
 	for &last in g_chosen[:g_chosen_count] {

@@ -14,10 +14,10 @@ Notes and tasks: the .md and .txt files of one folder, each change of which is s
 package notes
 
 import "base:intrinsics"
-import "lib:document/paper"
+import "lib:document/pdf_export"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/opener"
+import "lib:system/launch"
 import "lib:system/tool"
 import "lib:ui"
 import "lib:ui/app"
@@ -88,7 +88,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		stale, idle := false, true
 		for event, key in app.next() {
 			idle = false
-			is_typing := (g_mode == .Make || g_mode == .Add || g_mode == .Change) && !paper.is_open()
+			is_typing := (g_mode == .Make || g_mode == .Add || g_mode == .Change) && !pdf_export.is_open()
 			if is_typing && (event.kind == .Button || event.kind == .Wheel) {
 				continue // what is typed is about what is picked now
 			}
@@ -102,7 +102,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				}
 				view_draw()
 			case .Paste:
-				if paper.is_open() { // it can come up while a filter is typed, and needs the note as it is
+				if pdf_export.is_open() { // it can come up while a filter is typed, and needs the note as it is
 					break
 				}
 				#partial switch g_mode {
@@ -115,7 +115,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 				stale = true
 			case .Focus: look_us = ipc.now_us()
 			case .Chosen:
-				if paper.takes_chosen() {
+				if pdf_export.takes_chosen() {
 					paper_save()
 				}
 				stale = true
@@ -124,7 +124,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if app.g_closes == .Wished {
 			app.g_closes = .Later
 			if typed_keep() {
-				paper.stop()
+				pdf_export.stop()
 				ipc.exit()
 			}
 			stale = true
@@ -134,7 +134,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if ended || ipc.fs_changed(files_of(), &g_seen) {
 			look_us = now + SETTLE_US
 		}
-		if look_us != 0 && now >= look_us && !paper.is_open() { // that needs the note as it is
+		if look_us != 0 && now >= look_us && !pdf_export.is_open() { // that needs the note as it is
 			look_us = 0
 			folder_look()
 			stale = true
@@ -144,16 +144,16 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if w := ipc.g_window; w.width != u32(app.g_target.width) || w.height != u32(app.g_target.height) {
 			stale = true
 		}
-		if stale || (idle && !reads && !paper.is_working()) { // waking for nothing may mean new settings
+		if stale || (idle && !reads && !pdf_export.is_working()) { // waking for nothing may mean new settings
 			view_draw()
 		}
-		if paper.is_working() {
+		if pdf_export.is_working() {
 			if paper_step() {
 				view_draw()
 			}
 			continue
 		}
-		app.wait(0 if paper.is_open() else look_us if g_tags_known else ipc.now_us())
+		app.wait(0 if pdf_export.is_open() else look_us if g_tags_known else ipc.now_us())
 	}
 }
 
@@ -190,8 +190,8 @@ key_take :: proc "contextless" (key: keys.Key) {
 		return
 	}
 	g_message_count = 0
-	if paper.is_open() {
-		paper.key(key)
+	if pdf_export.is_open() {
+		pdf_export.key(key)
 		paper_say()
 		return
 	}
@@ -207,7 +207,7 @@ key_take :: proc "contextless" (key: keys.Key) {
 
 // Of a key that is held only moving and typing repeat.
 key_repeat :: proc "contextless" (key: keys.Key) {
-	if paper.is_open() {
+	if pdf_export.is_open() {
 		return
 	}
 	switch g_mode {
@@ -512,7 +512,7 @@ edit_start :: proc "contextless" () {
 		return
 	}
 	ipc.run_end()
-	if wrong := opener.refusal("edit", ipc.request(.Run)); wrong != "" {
+	if wrong := launch.refusal("edit", ipc.request(.Run)); wrong != "" {
 		message_set(wrong)
 		return
 	}

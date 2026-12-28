@@ -1,8 +1,8 @@
 package tracker
 
 import "lib:ipc"
+import "lib:media/music_ui"
 import "lib:media/song"
-import "lib:media/studio"
 import "lib:media/synth"
 import "lib:media/wave"
 import "lib:ui/app"
@@ -18,7 +18,7 @@ EXPORT_TAIL_MOST :: 12 * synth.RATE // our choice: for the last notes
 STEP :: 512 // frames that are made at once
 
 g_export: struct {
-	out:    studio.Export,
+	out:    music_ui.Export,
 	copied: song.Song, // as it was
 	voices: synth.Synth,
 	player: song.Player,
@@ -29,7 +29,7 @@ g_export_asked: bool
 // Asks where to, or gives up the one that is being written.
 export_begin :: proc "contextless" () {
 	if g_export.out.runs {
-		studio.export_stop(&g_export.out)
+		music_ui.export_stop(&g_export.out)
 		message_set("The file was given up")
 		return
 	}
@@ -42,7 +42,7 @@ export_begin :: proc "contextless" () {
 		}
 	}
 	count += copy(name[count:], ".wav")
-	if app.choose_save(string(name[:count]), studio.EXPORT_ENDINGS) { // or the user is still to choose something else
+	if app.choose_save(string(name[:count]), music_ui.EXPORT_ENDINGS) { // or the user is still to choose something else
 		g_export_asked = true
 	}
 }
@@ -55,7 +55,7 @@ export_write :: proc "contextless" (file: app.Folder) {
 	w.player = {muted = g_player.muted}
 	song.start(&w.player, &w.copied, &w.voices, 0, 0)
 	w.player.once = true
-	if wrong := studio.export_begin(&w.out, file); wrong != "" {
+	if wrong := music_ui.export_begin(&w.out, file); wrong != "" {
 		message_set("Not written: ", wrong, wrong = true)
 	}
 }
@@ -70,11 +70,11 @@ export_step :: proc "contextless" () {
 	for until := ipc.now_us() + 8000; ipc.now_us() < until; {
 		song.run(&w.player, frames[:])
 		w.tail += len(frames) if w.player.ended else 0
-		if !studio.export_put(&w.out, frames[:]) || w.player.ended && (synth.is_silent(&w.voices) || w.tail >= EXPORT_TAIL_MOST) {
-			if error := studio.export_end(&w.out); error != .None {
+		if !music_ui.export_put(&w.out, frames[:]) || w.player.ended && (synth.is_silent(&w.voices) || w.tail >= EXPORT_TAIL_MOST) {
+			if error := music_ui.export_end(&w.out); error != .None {
 				message_set("Not written: ", ipc.fs_error_text(error), wrong = true)
 			} else {
-				message_set("Wrote ", studio.folder_name(&w.out.file))
+				message_set("Wrote ", music_ui.folder_name(&w.out.file))
 			}
 			return
 		}

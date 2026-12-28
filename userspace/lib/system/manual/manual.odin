@@ -3,7 +3,7 @@
 The documents in docs/ and their sections: which section a line begins, and which ones a text cites, as in
 "Services 22.13". `doc` shows them, and `meta -- check` looks whether they are there. Services 90
 */
-package cite
+package manual
 
 import "../../fmt"
 

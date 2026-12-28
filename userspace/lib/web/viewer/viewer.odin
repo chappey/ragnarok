@@ -6,7 +6,7 @@ Whether scripts may run in it is said here as well, and only by where it comes f
 in it what strangers wrote, such as the entries of a feed or the source of a page, so it never has scripts, and no filter
 has to find them. Services 93
 */
-package wrap
+package viewer
 
 import "lib:encoding/charset"
 import "lib:fmt"

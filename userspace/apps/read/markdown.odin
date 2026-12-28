@@ -1,6 +1,6 @@
 package read
 
-import "lib:document/parts"
+import "lib:document/bundle"
 import "lib:encoding/xml"
 import "lib:fmt"
 
@@ -680,7 +680,7 @@ link_make :: proc "contextless" (b: ^Book, from: int, address: string, has_signs
 	}
 	link.count = u32(b.address_count) - link.address
 	if text := string(b.addresses[link.address:b.address_count]); xml.begins(text, "#") {
-		link.target = max(parts.name_hash(text[1:]), 1)
+		link.target = max(bundle.name_hash(text[1:]), 1)
 	}
 	b.link_count += 1
 }
@@ -726,12 +726,12 @@ heading_hash :: proc "contextless" (b: ^Book, block: Block) -> u32 {
 			length += 1
 		}
 	}
-	return max(parts.name_hash(string(name[:length])), 1)
+	return max(bundle.name_hash(string(name[:length])), 1)
 }
 
 // The start of the document if there is none with that name
 heading_find :: proc "contextless" (b: ^Book, name: string) -> Place {
-	wanted := max(parts.name_hash(name), 1)
+	wanted := max(bundle.name_hash(name), 1)
 	for block, i in b.blocks[:b.block_count] {
 		if block.kind == .Heading && heading_hash(b, block) == wanted {
 			return {i, int(block.first), 0}

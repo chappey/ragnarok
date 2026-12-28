@@ -34,7 +34,7 @@ Renderer :: struct {
 	ramps:         [RAMPS_MOST]Ramp,
 }
 
-// Called for each character once it is drawn, if set: its cell, and where its coverage is. Only lib:system/shown sets it, while
+// Called for each character once it is drawn, if set: its cell, and where its coverage is. Only lib:system/screen_text sets it, while
 // somebody wants to know what a window shows, so without that it costs one comparison.
 g_drawn: proc "contextless" (to: draw.Surface, cell: draw.Rect, character: rune, ink: draw.Rect, cover: []u8)
 

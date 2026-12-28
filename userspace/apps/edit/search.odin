@@ -1,7 +1,7 @@
 package edit
 
 import "lib:ipc"
-import "lib:text/pattern"
+import "lib:text/regex"
 import "lib:ui/keys"
 
 // Finding things: a pattern in the whole text or in what is selected, a character, the other one of two brackets.
@@ -14,28 +14,28 @@ BRACKET_BYTES :: 256 * 1024 // our choice: how far away the other one is looked 
 
 g_search: [PROMPT_BYTES]u8 // the last pattern that was looked for
 g_search_count: int
-g_pattern: pattern.Pattern
-g_machine: pattern.Machine
+g_pattern: regex.Pattern
+g_machine: regex.Machine
 g_marking: bool // g_pattern is good, and what it matches is marked
 g_last_find: struct { // the last f, t, F or T
 	how, key: keys.Key,
 }
 
 // Returns what is wrong with the pattern.
-pattern_set :: proc "contextless" (text: string) -> (error: pattern.Error) {
+pattern_set :: proc "contextless" (text: string) -> (error: regex.Error) {
 	error = pattern_make(&g_pattern, text)
 	g_marking = error == .None && text != ""
 	return
 }
 
 // Without a capital letter in it, all letters are alike.
-pattern_make :: proc "contextless" (p: ^pattern.Pattern, text: string) -> pattern.Error {
+pattern_make :: proc "contextless" (p: ^regex.Pattern, text: string) -> regex.Error {
 	exact, escaped := false, false
 	for i in 0 ..< len(text) {
 		exact ||= !escaped && text[i] >= 'A' && text[i] <= 'Z'
 		escaped = !escaped && text[i] == '\\'
 	}
-	return pattern.compile(p, text, any_case = !exact)
+	return regex.compile(p, text, any_case = !exact)
 }
 
 search_again :: proc "contextless" (forward: bool, times: int) {
@@ -149,9 +149,9 @@ selections_match :: proc "contextless" (how: Mode, text: string, us: u64) -> boo
 				if is_late(&p, 16) {
 					break outer
 				}
-				m := pattern.find(&g_pattern, &g_machine, part, at) or_break
+				m := regex.find(&g_pattern, &g_machine, part, at) or_break
 				a, b := line + int(m[0]), line + int(m[1])
-				at = pattern.after(part, m)
+				at = regex.after(part, m)
 				if a == b {
 					found = true
 					continue
@@ -200,7 +200,7 @@ has_line_feed :: proc "contextless" (text: string) -> bool {
 }
 // The first match in a line that begins at `from` or later.
 match_next :: proc "contextless" (line, end, from: int) -> (at, to: int, ok: bool) {
-	found := pattern.find(&g_pattern, &g_machine, g.text[line:end], from - line) or_return
+	found := regex.find(&g_pattern, &g_machine, g.text[line:end], from - line) or_return
 	return line + int(found[0]), line + int(found[1]), true
 }
 
@@ -208,12 +208,12 @@ match_next :: proc "contextless" (line, end, from: int) -> (at, to: int, ok: boo
 match_last :: proc "contextless" (line, end, limit: int, end_us: u64) -> (at, to: int, ok: bool) {
 	text := g.text[line:end]
 	for from := 0; ipc.now_us() < end_us; {
-		match := pattern.find(&g_pattern, &g_machine, text, from) or_break
+		match := regex.find(&g_pattern, &g_machine, text, from) or_break
 		if line + int(match[0]) >= limit {
 			break
 		}
 		at, to, ok = line + int(match[0]), line + int(match[1]), true
-		from = pattern.after(text, match)
+		from = regex.after(text, match)
 	}
 	return
 }

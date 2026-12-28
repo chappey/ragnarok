@@ -9,7 +9,7 @@ package browse
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/opener"
+import "lib:system/launch"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -232,7 +232,7 @@ file_open :: proc "contextless" (name: string) {
 	if g_saves == nil {
 		return
 	}
-	if wrong := opener.start(opener.app_for(name), &g_saves.files, name); wrong != "" {
+	if wrong := launch.start(launch.app_for(name), &g_saves.files, name); wrong != "" {
 		note_set(wrong)
 	}
 }

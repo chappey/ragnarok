@@ -1,6 +1,6 @@
 package calc
 
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:draw"
 import "lib:draw/font"
 import "lib:ipc"
@@ -36,7 +36,7 @@ Pad_Key :: struct {
 }
 
 @(rodata)
-PADS := [calc.Mode][PAD_ROWS][PAD_COLUMNS]Pad_Key {
+PADS := [formulas.Mode][PAD_ROWS][PAD_COLUMNS]Pad_Key {
 	.Standard = {
 		{{"sin", "sin(", .Name}, {"sqrt", "sqrt(", .Name}, {"(", "(", .Operator}, {")", ")", .Operator}, {"%", "%", .Operator}, {"del", "\b", .Operator}, {"clear", PAD_CLEAR, .Operator}},
 		{{"cos", "cos(", .Name}, {"exp", "exp(", .Name}, {"7", "7", .Digit}, {"8", "8", .Digit}, {"9", "9", .Digit}, {"/", "/", .Operator}, {"^", "^", .Operator}},
@@ -244,12 +244,12 @@ input_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, click: ^Click) {
 	shown := value_shown()
 	value, ok := shown.value, shown.why == ""
 	if g_mode == .Programmer {
-		for base in calc.Base {
+		for base in formulas.Base {
 			height := ui.line_height(c) * (bits_rows(c, area.w) * (2 if bits_numbered(c) else 1) if base == .Bin else 1)
 			base_draw(c, draw.split_top(&area, height), base, value.bits, ok, click)
 		}
 	} else if ok {
-		buffer: [calc.FORMAT_BYTES]u8
+		buffer: [formulas.FORMAT_BYTES]u8
 		text, _ := outcome_format(&buffer, shown, g_base)
 		usual := c.text
 		if font.text_resize(&g_large, 2 * int(usual.size)) && len(text) * g_large.width <= area.w {
@@ -282,8 +282,8 @@ error_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, text: string, at
 }
 
 // The number in one base. A click chooses that and copies it.
-base_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, base: calc.Base, bits: u64, ok: bool, click: ^Click) {
-	@(static, rodata) NAMES := [calc.Base]string{.Dec = "DEC", .Hex = "HEX", .Oct = "OCT", .Bin = "BIN"}
+base_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, base: formulas.Base, bits: u64, ok: bool, click: ^Click) {
+	@(static, rodata) NAMES := [formulas.Base]string{.Dec = "DEC", .Hex = "HEX", .Oct = "OCT", .Bin = "BIN"}
 	place := draw.Rect{r.x - theme.GAP_IN, r.y, r.w + 2 * theme.GAP_IN, r.h}
 	if base == g_base {
 		draw.rounded_rect(c.surface, place, theme.RADIUS, theme.SELECTED)
@@ -297,17 +297,17 @@ base_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, base: calc.Base, 
 	if !ok {
 		return
 	}
-	buffer: [calc.FORMAT_BYTES]u8
-	text := calc.bits_format(&buffer, bits, g_width, g_signed, base, grouped = true)
+	buffer: [formulas.FORMAT_BYTES]u8
+	text := formulas.bits_format(&buffer, bits, g_width, g_signed, base, grouped = true)
 	color := theme.FG_HI if g_field.count == 0 else theme.FG
 	#partial switch base {
 	case .Bin:
 		bits_draw(c, first, bits, click)
 	case:
 		ui.label_next(c, &first, text, color)
-		if base == .Dec && calc.is_negative(bits, g_width, true) { // the other sign has another number
-			other: [calc.FORMAT_BYTES]u8
-			reading := calc.bits_format(&other, bits, g_width, !g_signed, .Dec)
+		if base == .Dec && formulas.is_negative(bits, g_width, true) { // the other sign has another number
+			other: [formulas.FORMAT_BYTES]u8
+			reading := formulas.bits_format(&other, bits, g_width, !g_signed, .Dec)
 			name := " unsigned" if g_signed else " signed"
 			if ui.columns(c, len(reading) + len(name) + 2) <= first.w {
 				at := ui.label(c, {first.x, first.y, first.w - ui.columns(c, len(name)), first.h}, reading, theme.FG, .Right)

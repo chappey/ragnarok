@@ -3,7 +3,7 @@ package launcher
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
-import "lib:system/opener"
+import "lib:system/launch"
 import "lib:ui"
 import "lib:ui/app"
 
@@ -78,7 +78,7 @@ home :: proc "contextless" () -> ^app.Folder {
 
 files_begin :: proc "contextless" () {
 	if g_files.hits == nil && home() != nil {
-		opener.choices_read(&home().files)
+		launch.choices_read(&home().files)
 		g_files.hits = ([^]Hit)(ipc.memory_new(HITS_MOST * size_of(Hit)))[:HITS_MOST]
 		g_paths = ipc.memory_new(PATHS_BYTES)[:PATHS_BYTES]
 		walk.begin(&g_walk, &home().files, "", ipc.memory_new(WALK_BYTES)[:WALK_BYTES])
@@ -238,14 +238,14 @@ search_choose :: proc "contextless" () -> bool {
 	hit := &index.hits[g_shown[g_list.picked]]
 	files := &home().files
 	switch {
-	case kind == .Notes: g_wrong = opener.start("notes", files, "notes", folder = true, word = hit.name)
-	case hit.is_folder:  g_wrong = opener.start("files", files, hit.path, folder = true)
+	case kind == .Notes: g_wrong = launch.start("notes", files, "notes", folder = true, word = hit.name)
+	case hit.is_folder:  g_wrong = launch.start("files", files, hit.path, folder = true)
 	case:
-		app := opener.app_for(hit.name)
+		app := launch.app_for(hit.name)
 		if app == "files" {
-			g_wrong = opener.start(app, files, opener.folder_of(hit.path), folder = true)
+			g_wrong = launch.start(app, files, launch.folder_of(hit.path), folder = true)
 		} else {
-			g_wrong = opener.start(app, files, hit.path)
+			g_wrong = launch.start(app, files, hit.path)
 		}
 	}
 	if g_wrong != "" {

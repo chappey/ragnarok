@@ -3,7 +3,7 @@ package storage
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/opener"
+import "lib:system/launch"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -331,7 +331,7 @@ tool_start :: proc "contextless" (task: Task, fits: bool) {
 		return
 	}
 	ipc.run_end()
-	if wrong := opener.refusal("backup", ipc.request(.Run)); wrong != "" {
+	if wrong := launch.refusal("backup", ipc.request(.Run)); wrong != "" {
 		// A folder of a disk that was pulled out cannot be passed on, and that is not what it says
 		for s in ([3]^Spot{&b.target, &b.source, &b.place}) {
 			if s.given == NONE {

@@ -5,7 +5,7 @@ import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:ui/keys"
-import "lib:system/opener"
+import "lib:system/launch"
 import "lib:ui/theme"
 import lib_time "lib:time"
 import "lib:ui"
@@ -333,7 +333,7 @@ drawer_folder :: proc "contextless" () {
 	if g_saves == nil {
 		return
 	}
-	if wrong := opener.start("files", &g_saves.files, "", folder = true); wrong != "" {
+	if wrong := launch.start("files", &g_saves.files, "", folder = true); wrong != "" {
 		note_set(wrong)
 	}
 }

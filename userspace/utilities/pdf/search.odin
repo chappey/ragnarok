@@ -4,19 +4,19 @@ import "lib:document/pdf"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:system/tool"
-import "lib:text/pattern"
+import "lib:text/regex"
 
 // The lines of all pages that match a pattern, as `12:3: text`. Lines count as `pdf text 12` has them. Services 55.19
 
 SNIPPET_BYTES :: 160 // our choice, of a line that is longer
 BEFORE_BYTES  :: 60 // of them in front of what matches
 
-g_pattern: pattern.Pattern
-g_machine: pattern.Machine
+g_pattern: regex.Pattern
+g_machine: regex.Machine
 
 search_put :: proc "contextless" (text: string) {
-	if error := pattern.compile(&g_pattern, text, any_case = !has_capital(text)); error != .None {
-		tool.fail(pattern.error_text(error), " in ", text)
+	if error := regex.compile(&g_pattern, text, any_case = !has_capital(text)); error != .None {
+		tool.fail(regex.error_text(error), " in ", text)
 	}
 	chars := ([^]pdf.Char)(ipc.memory_new(CHARS_MOST * size_of(pdf.Char)))[:CHARS_MOST]
 	line := ipc.memory_new(CHARS_MOST * 4)[:CHARS_MOST * 4]
@@ -34,7 +34,7 @@ search_put :: proc "contextless" (text: string) {
 				length += copy(line[length:], bytes[:n])
 				continue
 			}
-			if match, ok := pattern.find(&g_pattern, &g_machine, line[:length]); ok && length > 0 {
+			if match, ok := regex.find(&g_pattern, &g_machine, line[:length]); ok && length > 0 {
 				found = true
 				tool.put_number(u64(page + 1))
 				tool.put(":")

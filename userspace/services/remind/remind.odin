@@ -9,7 +9,7 @@ import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
 import "lib:system/alarms"
-import "lib:system/events"
+import "lib:system/calendar"
 import "lib:time"
 
 SETTLE_US :: u64(200_000) // our choice: a file has to be quiet for so long before it is read
@@ -31,10 +31,10 @@ g_peer: sys.Handle
 g_sound: ^ipc.Audio_Stream // nil: there is no sound card
 g_sound_peer: sys.Handle
 
-g_text: [events.TEXT_BYTES_MOST]u8 // the events
+g_text: [calendar.TEXT_BYTES_MOST]u8 // the events
 g_text_count: int
 g_alarms: alarms.All
-g_today: [DAY_MOST]events.Event
+g_today: [DAY_MOST]calendar.Event
 g_today_count: int
 
 g_day: i64 // since 1970, of which the user knows. 0: none
@@ -125,8 +125,8 @@ watched_look :: proc "contextless" (w: ^Watched, now: u64) -> bool {
 
 calendar_read :: proc "contextless" (now: u64) {
 	f := &g_calendar.files
-	error := ipc.fs_call(f, .Open, events.FILE)
-	if error == .Not_Found || error == .None && (f.channel.is_directory || f.channel.size > events.TEXT_BYTES_MOST) { // as calendar does
+	error := ipc.fs_call(f, .Open, calendar.FILE)
+	if error == .Not_Found || error == .None && (f.channel.is_directory || f.channel.size > calendar.TEXT_BYTES_MOST) { // as calendar does
 		g_text_count = 0
 		return
 	}
@@ -139,7 +139,7 @@ calendar_read :: proc "contextless" (now: u64) {
 	}
 }
 
-date_of :: proc "contextless" (day: i64) -> events.Date {
+date_of :: proc "contextless" (day: i64) -> calendar.Date {
 	d := time.date(day * time.DAY)
 	return {int(d[0]), int(d[1]), int(d[2])}
 }
@@ -211,7 +211,7 @@ clock_look :: proc "contextless" (now: u64, next: ^u64) {
 // Tells of all that begins after one minute of the day, up to another.
 events_due :: proc "contextless" (after, upto: int) {
 	for e in g_today[:g_today_count] {
-		if e.begin == events.ALL_DAY || int(e.begin) <= after || int(e.begin) > upto {
+		if e.begin == calendar.ALL_DAY || int(e.begin) <= after || int(e.begin) > upto {
 			continue
 		}
 		event_tell("Now: ", e, 0)
@@ -229,7 +229,7 @@ clock_text :: proc "contextless" (into: []u8, minute: int) -> string {
 today_tell :: proc "contextless" (minute: int) {
 	left, first := 0, -1
 	for e, i in g_today[:g_today_count] {
-		if e.begin == events.ALL_DAY || int(e.begin) >= minute {
+		if e.begin == calendar.ALL_DAY || int(e.begin) >= minute {
 			left += 1
 			first = i if first < 0 else first
 		}
@@ -239,12 +239,12 @@ today_tell :: proc "contextless" (minute: int) {
 	}
 }
 
-event_tell :: proc "contextless" (when_: string, e: events.Event, more: int) {
+event_tell :: proc "contextless" (when_: string, e: calendar.Event, more: int) {
 	clock: [time.TEXT_BYTES]u8
-	at := clock_text(clock[:], int(e.begin)) if e.begin != events.ALL_DAY else ""
+	at := clock_text(clock[:], int(e.begin)) if e.begin != calendar.ALL_DAY else ""
 	rest: [32]u8
 	and_more := fmt.bprintf(rest[:], ", and %i more", more) if more > 0 else ""
-	ipc.agenda_note(g_agenda, g_peer, .Event, when_, at, " " if at != "" else "", events.title_text(text_now(), e), and_more)
+	ipc.agenda_note(g_agenda, g_peer, .Event, when_, at, " " if at != "" else "", calendar.title_text(text_now(), e), and_more)
 }
 
 // -- Sound --
@@ -274,20 +274,20 @@ sound_look :: proc "contextless" (now: u64, next: ^u64) {
 // -- For the month below the clock --
 
 // The events of a day, those for all of it first.
-today_find :: proc "contextless" (date: events.Date) {
-	@(static) found: [DAY_MOST]events.Event
-	number, days := events.day_number(date), events.days_in(date)
+today_find :: proc "contextless" (date: calendar.Date) {
+	@(static) found: [DAY_MOST]calendar.Event
+	number, days := calendar.day_number(date), calendar.days_in(date)
 	count := 0
 	for at := 0; at < g_text_count && count < len(found); {
 		line, end := fmt.line_at(text_now(), at)
-		if e, error := events.line_parse(line); error == .None && events.falls_on(e, date, number, days) {
+		if e, error := calendar.line_parse(line); error == .None && calendar.falls_on(e, date, number, days) {
 			e.line = i32(at)
 			found[count] = e
 			count += 1
 		}
 		at = end
 	}
-	g_today_count = events.day_find(found[:count], date, g_today[:])
+	g_today_count = calendar.day_find(found[:count], date, g_today[:])
 }
 
 agenda_tell :: proc "contextless" () {
@@ -298,17 +298,17 @@ agenda_tell :: proc "contextless" () {
 		return
 	}
 	new := ipc.Agenda_State{year = year, month = month, days = g_state.days}
-	if (year != g_state.year || month != g_state.month) && year >= 1 && year <= events.YEAR_MOST && month >= 1 && month <= 12 {
+	if (year != g_state.year || month != g_state.month) && year >= 1 && year <= calendar.YEAR_MOST && month >= 1 && month <= 12 {
 		new.days = month_find(int(year), int(month))
 	}
 	told_day, told_minute = g_day, g_minute
 	for e in g_today[:g_today_count] {
-		if e.begin != events.ALL_DAY && int(e.begin) + int(e.minutes) < g_minute {
+		if e.begin != calendar.ALL_DAY && int(e.begin) + int(e.minutes) < g_minute {
 			continue // over
 		}
 		new.count += 1
 		if new.line_count < ipc.AGENDA_LINES {
-			ipc.agenda_line_set(&new.lines[new.line_count], int(e.begin), events.title_short(events.title_text(text_now(), e)))
+			ipc.agenda_line_set(&new.lines[new.line_count], int(e.begin), calendar.title_short(calendar.title_text(text_now(), e)))
 			new.line_count += 1
 		}
 	}
@@ -319,13 +319,13 @@ agenda_tell :: proc "contextless" () {
 }
 
 month_find :: proc "contextless" (year, month: int) -> (found: u32) {
-	first := events.Date{year, month, 1}
-	number, days := events.day_number(first), events.days_in(first)
+	first := calendar.Date{year, month, 1}
+	number, days := calendar.day_number(first), calendar.days_in(first)
 	for at := 0; at < g_text_count; {
 		line, end := fmt.line_at(text_now(), at)
-		if e, error := events.line_parse(line); error == .None && e.first < number + i32(days) && e.last >= number {
+		if e, error := calendar.line_parse(line); error == .None && e.first < number + i32(days) && e.last >= number {
 			for day in 0 ..< days {
-				if events.falls_on(e, {year, month, day + 1}, number + i32(day), days) {
+				if calendar.falls_on(e, {year, month, day + 1}, number + i32(day), days) {
 					found |= 1 << u32(day)
 				}
 			}

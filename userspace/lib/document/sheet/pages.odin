@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package lib_sheet
 
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:document/pdf"
 import "lib:draw"
 import "lib:math"
@@ -25,11 +25,11 @@ PAGE_PLACES :: 1 << 20 // pages of one sheet, blank ones too, that are looked at
 // The first fields are of one sheet, `tab`.
 Page_Plan :: struct {
 	size:       [2]f64,
-	held:       calc.Cell, // so many columns and rows are on each page
+	held:       formulas.Cell, // so many columns and rows are on each page
 	held_width: f64,
 	each:       int, // rows on a page, without those
 	down:       int, // pages for all rows
-	starts:     [calc.COLUMNS_MOST + 1]i32, // the first column of each part, and the end of the last
+	starts:     [formulas.COLUMNS_MOST + 1]i32, // the first column of each part, and the end of the last
 	parts:      int,
 	used:       [PAGE_PLACES / 64]u64, // which pages have something on them, by part and then downward
 	cells:      int, // pages with cells
@@ -100,7 +100,7 @@ tab_plan :: proc "contextless" (s: ^Sheet, plan: ^Page_Plan, size: [2]f64, place
 	if s.filled == 0 {
 		return true
 	}
-	end := calc.Cell{i32(s.column_end), i32(s.row_end)}
+	end := formulas.Cell{i32(s.column_end), i32(s.row_end)}
 	room := size - 2 * PAGE_EDGE - {0, 2 * PAGE_HEAD}
 
 	// If they take more than half of the page, they are where they are and not on each.
@@ -136,7 +136,7 @@ tab_plan :: proc "contextless" (s: ^Sheet, plan: ^Page_Plan, size: [2]f64, place
 		return false
 	}
 
-	part_of: [calc.COLUMNS_MOST]u16
+	part_of: [formulas.COLUMNS_MOST]u16
 	for part in 0 ..< plan.parts {
 		for column in plan.starts[part] ..< plan.starts[part + 1] {
 			part_of[column] = u16(part)
@@ -200,10 +200,10 @@ page_begin :: proc "contextless" (p: ^pdf.Paper, plan: ^Page_Plan, fonts: Page_F
 	}
 	title, _ := text_fit(p, fonts.text, PAGE_SMALL, name, room, &buffer)
 	pdf.paper_text(p, fonts.text, PAGE_SMALL, x, PAGE_EDGE + PAGE_SMALL, look().muted_hi, title)
-	inner: [calc.FORMAT_BYTES]u8
-	count := copy(buffer[:], calc.number_format(&inner, f64(plan.made + 1)))
+	inner: [formulas.FORMAT_BYTES]u8
+	count := copy(buffer[:], formulas.number_format(&inner, f64(plan.made + 1)))
 	count += copy(buffer[count:], " / ")
-	count += copy(buffer[count:], calc.number_format(&inner, f64(plan.pages)))
+	count += copy(buffer[count:], formulas.number_format(&inner, f64(plan.pages)))
 	text := string(buffer[:count])
 	x = plan.size.x - PAGE_EDGE - pdf.paper_text_width(p, fonts.text, PAGE_SMALL, text)
 	pdf.paper_text(p, fonts.text, PAGE_SMALL, x, plan.size.y - PAGE_EDGE, look().muted_hi, text)
@@ -236,7 +236,7 @@ text_fit :: proc "contextless" (p: ^pdf.Paper, font: int, size: f64, text: strin
 
 @(private="file")
 Page_Lines :: struct {
-	columns: [calc.COLUMNS_MOST]struct {
+	columns: [formulas.COLUMNS_MOST]struct {
 		number: i32,
 		x, w:   f64,
 	},
@@ -395,8 +395,8 @@ page_chart :: proc "contextless" (s: ^Sheet, plan: ^Page_Plan, g: ^Chart_Data, p
 	}
 	if g.left_out > 0 {
 		count := copy(buffer[:], "and ")
-		inner: [calc.FORMAT_BYTES]u8
-		count += copy(buffer[count:], calc.number_format(&inner, f64(g.left_out)))
+		inner: [formulas.FORMAT_BYTES]u8
+		count += copy(buffer[count:], formulas.number_format(&inner, f64(g.left_out)))
 		count += copy(buffer[count:], " more")
 		pdf.paper_text(p, font, PAGE_TEXT, at, y + PAGE_TEXT, look().muted_hi, string(buffer[:count]))
 	}

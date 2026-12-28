@@ -2,7 +2,7 @@
 A calendar: a month, a week, or what comes next, the events of a day beside it, and a text file for them. Services 41
 
   calendar.odin    what is chosen, and the keys
-  store.odin       the file. lib:system/events reads its lines
+  store.odin       the file. lib:system/calendar reads its lines
   view.odin        the window, the month, and the day
   week.odin        seven days with their hours
   agenda.odin      a list of what comes next
@@ -11,7 +11,7 @@ package calendar
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/events"
+import "lib:system/calendar"
 import "lib:time"
 import "lib:ui"
 import "lib:ui/app"
@@ -24,10 +24,10 @@ SETTLE_US   :: 200_000 // our choice: the file has to be quiet for so long befor
 
 // A day in the month on show, or beside it.
 Cell :: struct {
-	date:   events.Date,
+	date:   calendar.Date,
 	is_day: bool, // not before year 1 or after 9999
 	count:  int, // of its events
-	events: [CELL_EVENTS]events.Event,
+	events: [CELL_EVENTS]calendar.Event,
 }
 
 View :: enum {
@@ -39,9 +39,9 @@ View :: enum {
 // What was typed is to take the place of this event.
 Change :: struct {
 	on:    bool,
-	event: events.Event,
-	day:   events.Date, // on which it was picked: another one by now moves it there
-	line:  [events.LINE_BYTES_MOST]u8,
+	event: calendar.Event,
+	day:   calendar.Date, // on which it was picked: another one by now moves it there
+	line:  [calendar.LINE_BYTES_MOST]u8,
 }
 
 Mode :: enum {
@@ -53,14 +53,14 @@ Mode :: enum {
 g_ui: ui.Context
 g_mode: Mode
 g_view: View
-g_day: events.Date // the chosen one
-g_only: events.Category // all others are hidden, unless it has no name
+g_day: calendar.Date // the chosen one
+g_only: calendar.Category // all others are hidden, unless it has no name
 g_only_number: u8 // of it
 g_change: Change
 g_seen: u64 // of what happens to the file
 g_cells: [CELLS]Cell // around it
-g_day_events: [events.EVENTS_MOST]events.Event // of it
-g_found: [events.EVENTS_MOST]events.Event // of any day, until the next look
+g_day_events: [calendar.EVENTS_MOST]calendar.Event // of it
+g_found: [calendar.EVENTS_MOST]calendar.Event // of any day, until the next look
 g_list: ui.List // of these
 g_typed: ui.Field
 g_message: string // until the next key
@@ -91,8 +91,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			#partial switch event.kind {
 			case .Button: window_draw()
 			case .Day: // below the clock in the bar
-				date := events.Date{int(event.x), int(event.y) / 100, int(event.y) % 100}
-				if g_mode != .Ask && events.is_date(date) {
+				date := calendar.Date{int(event.x), int(event.y) / 100, int(event.y) % 100}
+				if g_mode != .Ask && calendar.is_date(date) {
 					day_set(date)
 					stale = true
 				}
@@ -138,10 +138,10 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 }
 
 // The day in our arguments, as YYYY-MM-DD, or this one
-date_asked :: proc "contextless" () -> events.Date {
+date_asked :: proc "contextless" () -> calendar.Date {
 	at := 0
 	if arg, ok := ipc.arg_next(&at); ok {
-		if date, is_date := events.date_parse(arg); is_date {
+		if date, is_date := calendar.date_parse(arg); is_date {
 			return date
 		}
 	}
@@ -153,20 +153,20 @@ local_now :: proc "contextless" () -> i64 {
 	return max(ipc.now_unix() + i64(ipc.window_preferences().utc_offset_min) * 60, 0)
 }
 
-today :: proc "contextless" () -> events.Date {
+today :: proc "contextless" () -> calendar.Date {
 	d := time.date(local_now())
 	return {int(d[0]), int(d[1]), int(d[2])}
 }
 
 // The agenda begins there then.
-day_set :: proc "contextless" (date: events.Date) {
+day_set :: proc "contextless" (date: calendar.Date) {
 	g_agenda_from = date
 	day_go(date)
 }
 
-day_go :: proc "contextless" (date: events.Date) {
+day_go :: proc "contextless" (date: calendar.Date) {
 	if date != g_day {
-		if date.year != g_day.year || events.day_number(date) - i32(events.weekday_of(date)) != events.day_number(g_day) - i32(events.weekday_of(g_day)) {
+		if date.year != g_day.year || calendar.day_number(date) - i32(calendar.weekday_of(date)) != calendar.day_number(g_day) - i32(calendar.weekday_of(g_day)) {
 			g_week_look = .Day // another week
 		}
 		g_day = date
@@ -184,12 +184,12 @@ view_set :: proc "contextless" (view: View) {
 // Finds the events again of all days in sight.
 days_refresh :: proc "contextless" () {
 	only_find()
-	month := events.Date{g_day.year, g_day.month, 1}
-	before := events.weekday_of(month)
+	month := calendar.Date{g_day.year, g_day.month, 1}
+	before := calendar.weekday_of(month)
 	for &cell, i in g_cells {
 		cell = {}
-		if cell.date, cell.is_day = events.day_move(month, i - before); cell.is_day {
-			cell.count = events.day_find(events_now(), cell.date, g_found[:], g_only_number)
+		if cell.date, cell.is_day = calendar.day_move(month, i - before); cell.is_day {
+			cell.count = calendar.day_find(events_now(), cell.date, g_found[:], g_only_number)
 			copy(cell.events[:], g_found[:cell.count])
 		}
 	}
@@ -197,7 +197,7 @@ days_refresh :: proc "contextless" () {
 	case .Week:   week_make()
 	case .Agenda: agenda_make()
 	}
-	g_list.count = events.day_find(events_now(), g_day, g_day_events[:], g_only_number)
+	g_list.count = calendar.day_find(events_now(), g_day, g_day_events[:], g_only_number)
 	g_list.picked = clamp(g_list.picked, 0, max(g_list.count - 1, 0))
 }
 
@@ -233,7 +233,7 @@ events_reload :: proc "contextless" () {
 	days_refresh()
 	if g_strange > 0 && g_message == "" {
 		g_strange_text = {}
-		ui.phrase_add(&g_strange_text, events.FILE + ": line ")
+		ui.phrase_add(&g_strange_text, calendar.FILE + ": line ")
 		ui.phrase_number(&g_strange_text, u64(g_strange_first))
 		if g_strange > 1 {
 			ui.phrase_add(&g_strange_text, " and ")
@@ -275,7 +275,7 @@ look_key :: proc "contextless" (key: keys.Key) {
 	case '{':                 by_months(-12)
 	case '}':                 by_months(12)
 	case 'g', keys.HOME:      day_set({g_day.year, g_day.month, 1})
-	case 'G', keys.END:       day_set({g_day.year, g_day.month, events.days_in(g_day)})
+	case 'G', keys.END:       day_set({g_day.year, g_day.month, calendar.days_in(g_day)})
 	case 't':                 day_set(today())
 	case keys.TAB:              pick_move(-1 if app.shift_held() else 1)
 	case 'c':                 only_next()
@@ -287,7 +287,7 @@ look_key :: proc "contextless" (key: keys.Key) {
 }
 
 by_days :: proc "contextless" (by: int) {
-	if date, ok := events.day_move(g_day, by); ok {
+	if date, ok := calendar.day_move(g_day, by); ok {
 		day_set(date)
 	}
 }
@@ -302,7 +302,7 @@ by_weeks :: proc "contextless" (by: int) {
 }
 
 by_months :: proc "contextless" (by: int) {
-	if date, ok := events.month_move(g_day, by); ok {
+	if date, ok := calendar.month_move(g_day, by); ok {
 		day_set(date)
 	}
 }
@@ -328,8 +328,8 @@ change_begin :: proc "contextless" () {
 		return
 	}
 	e := g_day_events[g_list.picked]
-	line := events.line_text(text_now(), e)
-	date := line[:len(line) - len(events.line_rest(line))]
+	line := calendar.line_text(text_now(), e)
+	date := line[:len(line) - len(calendar.line_rest(line))]
 	field: ui.Field
 	ok := true
 	if e.unit == .Always {
@@ -337,7 +337,7 @@ change_begin :: proc "contextless" () {
 	} else if e.unit != .None {
 		ok = ui.field_put(&field, date[len("YYYY-MM-DD"):]) && ui.field_put(&field, " ")
 	}
-	if !ok || !ui.field_put(&field, fmt.trim(events.line_rest(line))) {
+	if !ok || !ui.field_put(&field, fmt.trim(calendar.line_rest(line))) {
 		g_message, g_message_good = "Too long to change here: use edit", false
 		return
 	}
@@ -356,8 +356,8 @@ repeat_next :: proc "contextless" () {
 	next := 0
 	if text != "" && text[0] == '*' {
 		text, next = text[1:], len(NEXT)
-	} else if rest := events.line_rest(text); events.is_repeat(text[:len(text) - len(rest)]) {
-		what, _ := events.input_parse(text)
+	} else if rest := calendar.line_rest(text); calendar.is_repeat(text[:len(text) - len(rest)]) {
+		what, _ := calendar.input_parse(text)
 		text, next = rest, int(what.repeat.unit)
 	}
 	for text != "" && text[0] == ' ' {
@@ -377,25 +377,25 @@ repeat_next :: proc "contextless" () {
 }
 
 typing_save :: proc "contextless" () {
-	what, error := events.input_parse(ui.field_text(&g_typed))
+	what, error := calendar.input_parse(ui.field_text(&g_typed))
 	date := g_day
 	if g_change.on && date == g_change.day && what.repeat.unit != .None && g_change.event.unit != .None {
 		e := g_change.event // it stays where it began, and is not to begin on the day where it was picked
 		date = {int(e.year), int(e.month), int(e.day)}
 		if e.unit == .Always && what.repeat.unit != .Always {
 			date.year = g_day.year
-			date.day = min(date.day, events.days_in(date))
+			date.day = min(date.day, calendar.days_in(date))
 		}
 	}
-	if last := what.repeat.last; error == .None && last.year > 0 && events.day_number(last) < events.day_number(date) {
+	if last := what.repeat.last; error == .None && last.year > 0 && calendar.day_number(last) < calendar.day_number(date) {
 		error = .Last
 	}
 	if error != .None {
 		g_message, g_message_good = error_text(error), false
 		return
 	}
-	buffer: [events.LINE_BYTES_MOST]u8
-	line := events.line_write(&buffer, date, what)
+	buffer: [calendar.LINE_BYTES_MOST]u8
+	line := calendar.line_write(&buffer, date, what)
 	failed: Store_Error
 	if g_change.on {
 		failed = store_change(string(g_change.line[:g_change.event.line_count]), int(g_change.event.line), line)
@@ -409,7 +409,7 @@ typing_save :: proc "contextless" () {
 	file_quiet()
 	g_store, g_mode = .None, .Look
 	g_message, g_message_good = "Changed" if g_change.on else "Added", true
-	if category := events.category_of(&g_categories, events.category_find(what.title)); g_only.count > 0 && events.category_name(&g_categories, category) != string(g_only.bytes[:g_only.count]) {
+	if category := calendar.category_of(&g_categories, calendar.category_find(what.title)); g_only.count > 0 && calendar.category_name(&g_categories, category) != string(g_only.bytes[:g_only.count]) {
 		g_only = {} // else it could not be seen
 	}
 	days_refresh()
@@ -442,8 +442,8 @@ answer_take :: proc "contextless" (answer: ui.Answer) {
 	case .No:
 	case .Yes:
 		e := g_day_events[g_list.picked]
-		buffer: [events.LINE_BYTES_MOST]u8 // the text is read again meanwhile
-		line := string(buffer[:copy(buffer[:], events.line_text(text_now(), e))])
+		buffer: [calendar.LINE_BYTES_MOST]u8 // the text is read again meanwhile
+		line := string(buffer[:copy(buffer[:], calendar.line_text(text_now(), e))])
 		if failed := store_remove(line, int(e.line)); failed != .None {
 			store_failed(failed)
 		} else {
@@ -464,7 +464,7 @@ store_failed :: proc "contextless" (error: Store_Error) {
 	days_refresh()
 }
 
-error_text :: proc "contextless" (error: events.Error) -> string {
+error_text :: proc "contextless" (error: calendar.Error) -> string {
 	switch error {
 	case .None, .Date:
 	case .Time:       return "Not a time: write it as 14:30"

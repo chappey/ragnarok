@@ -5,7 +5,7 @@ import "lib:encoding/json"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
-import "lib:system/machine"
+import "lib:system/hardware"
 import "lib:ui/keys"
 
 // Keys and the mouse, as if somebody sat there, and what the machine says about itself. Services 24.11
@@ -309,10 +309,10 @@ down_release :: proc "contextless" () {
 }
 
 log :: proc "contextless" (_: []json.Value) -> bool {
-	@(static) text: [machine.REPORT_BYTES]u8
+	@(static) text: [hardware.REPORT_BYTES]u8
 	ipc.telemetry_refresh(g_telemetry)
 	said, end := log_read(), g_telemetry.log_end
-	hardware := machine.report(g_telemetry, text[:])
+	hardware := hardware.report(g_telemetry, text[:])
 	result_begin()
 	bool_put("ok", true)
 	text_put("log", said)

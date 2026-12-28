@@ -1,6 +1,6 @@
 package sheet
 
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:document/sheet"
 import "lib:ipc"
 import "lib:ui"
@@ -12,7 +12,7 @@ stay here: if what comes back from the clipboard is the text that was put there,
 
 g_copied: struct {
 	block:  sheet.Block,
-	range:  calc.Range,
+	range:  formulas.Range,
 	tab:    ^sheet.Tab,
 	marked: bool, // the grid shows what it was, until something changes
 	cut:    bool, // it is moved when it is pasted
@@ -26,10 +26,10 @@ g_clip: [ipc.CLIP_BYTES_MOST]u8
 copy_do :: proc "contextless" (cuts: bool) {
 	r := selection()
 	end := sheet.extent(&g_sheet).last
-	if r.last.row == calc.ROWS_MOST - 1 {
+	if r.last.row == formulas.ROWS_MOST - 1 {
 		r.last.row = max(end.row, r.first.row)
 	}
-	if r.last.column == calc.COLUMNS_MOST - 1 {
+	if r.last.column == formulas.COLUMNS_MOST - 1 {
 		r.last.column = max(end.column, r.first.column)
 	}
 	if !sheet.block_copy(&g_sheet, &g_copied.block, r) {
@@ -39,8 +39,8 @@ copy_do :: proc "contextless" (cuts: bool) {
 	}
 	g_copied.range, g_copied.marked, g_copied.cut, g_copied.edits = r, true, cuts, g_edits
 	g_copied.tab = g_sheet.tab
-	buffer: [calc.REFERENCE_BYTES]u8
-	name := calc.range_write(&buffer, r)
+	buffer: [formulas.REFERENCE_BYTES]u8
+	name := formulas.range_write(&buffer, r)
 	note_set(false, "Cut " if cuts else "Copied ", name, ": it moves once you paste it" if cuts else "")
 	if !g_has_clipboard {
 		return
@@ -109,9 +109,9 @@ cells_paste :: proc "contextless" () {
 		return
 	}
 	into := selection()
-	columns, rows := calc.range_size(g_copied.range)
+	columns, rows := formulas.range_size(g_copied.range)
 	step_begin()
-	range: calc.Range
+	range: formulas.Range
 	if g_copied.cut && g_copied.edits == g_edits {
 		range = {into.first, {into.first.column + i32(columns) - 1, into.first.row + i32(rows) - 1}}
 		sheet.range_move(&g_sheet, g_copied.range, into.first, g_copied.tab)

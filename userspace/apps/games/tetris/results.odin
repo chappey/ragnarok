@@ -3,7 +3,7 @@ package tetris
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/keep"
+import "lib:system/config"
 import "lib:ui/app"
 
 // The best games. One that ends is new until the file has it, so it is not lost if another window writes that just then.
@@ -32,7 +32,7 @@ results_load :: proc "contextless" () {
 	g_scores_file = app.file_find("scores.ini")
 	if g_scores_file != nil {
 		text: string
-		text, g_results_error = keep.load(g_scores_file)
+		text, g_results_error = config.load(g_scores_file)
 		results_read(&g_results, text)
 	}
 }
@@ -93,7 +93,7 @@ results_save :: proc "contextless" () {
 	if g_scores_file == nil {
 		return
 	}
-	g_results_error = keep.section_change(g_scores_file, "", "tetris", results_put)
+	g_results_error = config.section_change(g_scores_file, "", "tetris", results_put)
 	if g_results_error == .None {
 		for &r in g_results.list {
 			r.is_new = false

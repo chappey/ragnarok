@@ -1,8 +1,8 @@
 package tracker
 
 import "lib:ipc"
+import "lib:media/music_ui"
 import "lib:media/song"
-import "lib:media/studio"
 import "lib:media/synth"
 import "lib:ui/app"
 
@@ -49,10 +49,10 @@ sound_feed :: proc "contextless" () {
 	if app.g_sound == nil {
 		return
 	}
-	studio.frame_heard() // sees what was taken
+	music_ui.frame_heard() // sees what was taken
 	for g_plays || !synth.is_silent(&g_voices) {
 		frames: [256]synth.Frame
-		part := frames[:min(studio.frames_wanted(), len(frames))]
+		part := frames[:min(music_ui.frames_wanted(), len(frames))]
 		if len(part) == 0 {
 			return
 		}
@@ -69,7 +69,7 @@ row_heard :: proc "contextless" () -> (start: song.Row_Start, ok: bool) {
 	if !g_plays {
 		return
 	}
-	return song.row_heard(&g_player, studio.frame_heard() - g_base - synth.DELAY)
+	return song.row_heard(&g_player, music_ui.frame_heard() - g_base - synth.DELAY)
 }
 
 g_shown: song.Row_Start // the row that was heard when this was asked last

@@ -1,5 +1,5 @@
 #+vet !unused-procedures
-package beat
+package drums
 
 import "lib:media/midi"
 import "lib:media/song"

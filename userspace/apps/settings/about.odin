@@ -4,7 +4,7 @@ import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
-import "lib:system/machine"
+import "lib:system/hardware"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/theme"
@@ -96,8 +96,8 @@ facts_find :: proc "contextless" () {
 			ui.phrase_add(&name, ipc.name_text(&d.name), " ")
 			ui.phrase_number(&name, u64(i))
 			size(ui.phrase_text(&name), d.blocks * u64(d.block_size))
-			health: [machine.HEALTH_BYTES]u8
-			if text := machine.disk_health(d.health, health[:]); text != "" {
+			health: [hardware.HEALTH_BYTES]u8
+			if text := hardware.disk_health(d.health, health[:]); text != "" {
 				fact("", text)
 			}
 			if advice := ipc.disk_advice(&d); advice != .None {

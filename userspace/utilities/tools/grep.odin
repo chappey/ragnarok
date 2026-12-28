@@ -1,13 +1,13 @@
 package tools
 
 import "lib:fmt"
-import "lib:text/pattern"
+import "lib:text/regex"
 
-g_machine: pattern.Machine
+g_machine: regex.Machine
 
-pattern_read :: proc "contextless" (p: ^pattern.Pattern, text: string, any_case := false, plain := false) {
-	if error := pattern.compile(p, text, any_case, plain); error != .None {
-		fail(pattern.error_text(error), " in ", text)
+pattern_read :: proc "contextless" (p: ^regex.Pattern, text: string, any_case := false, plain := false) {
+	if error := regex.compile(p, text, any_case, plain); error != .None {
+		fail(regex.error_text(error), " in ", text)
 	}
 }
 
@@ -23,7 +23,7 @@ g_context: struct {
 }
 
 grep :: proc "contextless" () {
-	@(static) p: pattern.Pattern
+	@(static) p: regex.Pattern
 	pattern_read(&p, g_words[0], g_flags['i'], g_flags['F'])
 	c := &g_context
 	c.colored = colors_wanted()
@@ -48,7 +48,7 @@ grep :: proc "contextless" () {
 }
 
 // Shows what was asked for of one file, and returns how many lines were chosen until it was left.
-grep_file :: proc "contextless" (p: ^pattern.Pattern) -> (count: u64) {
+grep_file :: proc "contextless" (p: ^regex.Pattern) -> (count: u64) {
 	lines_more()
 	is_text := true
 	for byte in g.work[LINE_AT:][g_from:g_to] {
@@ -56,7 +56,7 @@ grep_file :: proc "contextless" (p: ^pattern.Pattern) -> (count: u64) {
 	}
 	for number := u64(1); ; number += 1 {
 		text, _ := line() or_break
-		match, found := pattern.find(p, &g_machine, text)
+		match, found := regex.find(p, &g_machine, text)
 		if found == g_flags['v'] {
 			if g_context.on && is_text {
 				context_line(text, number)
@@ -94,7 +94,7 @@ grep_file :: proc "contextless" (p: ^pattern.Pattern) -> (count: u64) {
 }
 
 // Shows every match in a line that is not empty, each as a line of its own. `match` is the first.
-matches_put :: proc "contextless" (p: ^pattern.Pattern, text: []u8, match: pattern.Places, number: u64) {
+matches_put :: proc "contextless" (p: ^regex.Pattern, text: []u8, match: regex.Places, number: u64) {
 	match := match
 	for {
 		if match[1] > match[0] {
@@ -102,11 +102,11 @@ matches_put :: proc "contextless" (p: ^pattern.Pattern, text: []u8, match: patte
 			put_colored(string(text[match[0]:match[1]]), .Red, g_context.colored)
 			put("\n")
 		}
-		match = pattern.find(p, &g_machine, text, pattern.after(text, match)) or_break
+		match = regex.find(p, &g_machine, text, regex.after(text, match)) or_break
 	}
 }
 
-line_colored :: proc "contextless" (p: ^pattern.Pattern, text: []u8, match: pattern.Places) {
+line_colored :: proc "contextless" (p: ^regex.Pattern, text: []u8, match: regex.Places) {
 	match, shown := match, 0
 	for {
 		if match[1] > match[0] {
@@ -114,7 +114,7 @@ line_colored :: proc "contextless" (p: ^pattern.Pattern, text: []u8, match: patt
 			put_colored(string(text[match[0]:match[1]]), .Red, true)
 			shown = int(match[1])
 		}
-		match = pattern.find(p, &g_machine, text, pattern.after(text, match)) or_break
+		match = regex.find(p, &g_machine, text, regex.after(text, match)) or_break
 	}
 	put_line(text[shown:])
 }

@@ -1,7 +1,7 @@
 package read
 
 import "lib:compress/zip"
-import "lib:document/parts"
+import "lib:document/bundle"
 import "lib:encoding/xml"
 
 /*
@@ -16,7 +16,7 @@ PACKAGE_BYTES :: 2 << 20
 CHAPTER_BYTES :: 8 << 20
 UNPACKED_MOST :: 64 << 20 // of all chapters together
 ITEMS_MOST    :: 4096
-PATH_MOST     :: parts.PATH_MOST
+PATH_MOST     :: bundle.PATH_MOST
 EPUB_BYTES    :: LIST_BYTES + PACKAGE_BYTES + CHAPTER_BYTES // of memory while it is read
 #assert(LIST_BYTES >= zip.ROOM_LEAST)
 
@@ -64,7 +64,7 @@ Item :: struct {
 }
 
 Epub :: struct {
-	using parts: parts.Package,
+	using parts: bundle.Package,
 	items:      [ITEMS_MOST]Item,
 	item_count: int,
 	folder:     [PATH_MOST]u8, // that the package document is in, with a slash at the end, or nothing
@@ -73,14 +73,14 @@ Epub :: struct {
 
 // `meanwhile` is called now and then, if it is set. `memory` has EPUB_BYTES, and nothing of it is needed afterwards.
 epub_read :: proc "contextless" (e: ^Epub, b: ^Book, size: u64, read: zip.Read, user_ptr: rawptr, memory: []u8, meanwhile: proc "contextless" () = nil) -> Error {
-	if error := parts.open(&e.parts, size, read, user_ptr, memory[:LIST_BYTES]); error != .None {
+	if error := bundle.open(&e.parts, size, read, user_ptr, memory[:LIST_BYTES]); error != .None {
 		return error
 	}
 	room := memory[LIST_BYTES:][:PACKAGE_BYTES]
 	encryption_check(e, room) or_return
 
 	path_memory: [PATH_MOST]u8
-	container, state := parts.load(e, "META-INF/container.xml", room)
+	container, state := bundle.load(e, "META-INF/container.xml", room)
 	#partial switch state {
 	case .Missing: return .No_Container
 	case .Damaged, .Cut: return .Package_Damaged
@@ -90,17 +90,17 @@ epub_read :: proc "contextless" (e: ^Epub, b: ^Book, size: u64, read: zip.Read, 
 	for t in xml.token_next(&s) {
 		if path == "" && t.kind == .Open && t.name == "rootfile" {
 			href, _ := xml.attribute(t.attributes, "full-path")
-			path, _ = parts.path_resolve(path_memory[:], "", href)
+			path, _ = bundle.path_resolve(path_memory[:], "", href)
 		}
 	}
 	package_text: string
-	package_text, state = parts.load(e, path, room)
+	package_text, state = bundle.load(e, path, room)
 	#partial switch state {
 	case .Missing: return .No_Package
 	case .Damaged: return .Package_Damaged
 	case .Cut:     return .Package_Too_Long
 	}
-	base := string(e.folder[:copy(e.folder[:], parts.folder_of(path))])
+	base := string(e.folder[:copy(e.folder[:], bundle.folder_of(path))])
 
 	// The spine comes behind the manifest. 5.7.1
 	e.item_count, e.unpacked = 0, 0
@@ -130,7 +130,7 @@ epub_read :: proc "contextless" (e: ^Epub, b: ^Book, size: u64, read: zip.Read, 
 			item.id, _ = xml.attribute(t.attributes, "id")
 			item.href, _ = xml.attribute(t.attributes, "href")
 			item.type, _ = xml.attribute(t.attributes, "media-type")
-			item.hash = parts.name_hash(item.id)
+			item.hash = bundle.name_hash(item.id)
 			e.item_count += 1
 		case "spine": seen_spine = true
 		case "itemref":
@@ -163,8 +163,8 @@ chapter_read :: proc "contextless" (e: ^Epub, b: ^Book, item: ^Item, base: strin
 		return
 	}
 	path_memory: [PATH_MOST]u8
-	path, _ := parts.path_resolve(path_memory[:], base, item.href)
-	text, state := parts.load(e, path, room)
+	path, _ := bundle.path_resolve(path_memory[:], base, item.href)
+	text, state := bundle.load(e, path, room)
 	e.unpacked += len(text)
 	if state == .Missing || xml.begins(text, "\xFE\xFF") || xml.begins(text, "\xFF\xFE") { // UTF-16 is allowed, but rare
 		b.missing += 1
@@ -190,7 +190,7 @@ chapter_read :: proc "contextless" (e: ^Epub, b: ^Book, item: ^Item, base: strin
 
 @(private = "file")
 item_find :: proc "contextless" (e: ^Epub, id: string) -> ^Item {
-	hash := parts.name_hash(id)
+	hash := bundle.name_hash(id)
 	for &item in e.items[:e.item_count] {
 		if item.hash == hash && item.id == id {
 			return &item
@@ -206,7 +206,7 @@ specification.
 */
 @(private = "file")
 encryption_check :: proc "contextless" (e: ^Epub, room: []u8) -> Error {
-	text, state := parts.load(e, "META-INF/encryption.xml", room)
+	text, state := bundle.load(e, "META-INF/encryption.xml", room)
 	#partial switch state {
 	case .Missing:       return nil
 	case .Damaged, .Cut: return .Encryption_Unknown

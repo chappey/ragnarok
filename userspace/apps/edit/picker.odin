@@ -4,7 +4,7 @@ import "lib:dsa"
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
-import "lib:text/pattern"
+import "lib:text/regex"
 import "lib:ui/app"
 import "lib:ui/keys"
 
@@ -68,7 +68,7 @@ g_pick: struct {
 	scored:         int, // so many entries are in `shown` if they fit
 	picked, top:    int,
 	// Looking for what files contain
-	pattern:        pattern.Pattern,
+	pattern:        regex.Pattern,
 	trouble:        string,
 	is_looking:     bool,
 	looked:         int, // files
@@ -241,7 +241,7 @@ picker_changed :: proc "contextless" () {
 	p.is_looking = g_prompt_count > 0
 	if p.is_looking {
 		if error := pattern_make(&p.pattern, string(g_prompt[:g_prompt_count])); error != .None {
-			p.trouble, p.is_looking = pattern.error_text(error), false
+			p.trouble, p.is_looking = regex.error_text(error), false
 		}
 	}
 }
@@ -350,7 +350,7 @@ look_on :: proc "contextless" (end_us: u64) {
 			end += 1
 		}
 		line := text[p.at:min(end, p.at + LOOKED_LINE)]
-		if found, ok := pattern.find(&p.pattern, &g_machine, line); ok {
+		if found, ok := regex.find(&p.pattern, &g_machine, line); ok {
 			// Its number and as much of it as there is room for
 			start := 0
 			for start < int(found[0]) && (line[start] == ' ' || line[start] == '\t') {

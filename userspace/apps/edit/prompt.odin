@@ -2,7 +2,7 @@ package edit
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:text/pattern"
+import "lib:text/regex"
 import "lib:ui/keys"
 
 // The last line: commands, and what else is typed there.
@@ -130,7 +130,7 @@ prompt_changed :: proc "contextless" () {
 	before_restore()
 	mode := g_mode
 	if error := pattern_set(text); error != .None {
-		g_message = pattern.error_text(error)
+		g_message = regex.error_text(error)
 	} else if g_marking {
 		g_message = ""
 		if mode == .Search {
@@ -195,7 +195,7 @@ prompt_take :: proc "contextless" () {
 			text = string(g_search[:g_search_count])
 		} else if error := pattern_set(text); error != .None {
 			mode_before()
-			status_set(pattern.error_text(error))
+			status_set(regex.error_text(error))
 			return
 		} else {
 			g_search_count = copy(g_search[:], text)

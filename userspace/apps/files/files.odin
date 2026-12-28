@@ -6,7 +6,7 @@ package files
 import "lib:ui/app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:system/opener"
+import "lib:system/launch"
 import "lib:ui/keys"
 import "lib:ui"
 
@@ -48,7 +48,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	g.at = 0 if app.g_folder_count == 1 else TOP
 	places_read()
 	folder_read("")
-	if app.g_folder_count == 1 && g.list.count > 0 && opener.usual_for(picked_entry().name) == "files" {
+	if app.g_folder_count == 1 && g.list.count > 0 && launch.usual_for(picked_entry().name) == "files" {
 		alone_open()
 	}
 	if g_choose.on {

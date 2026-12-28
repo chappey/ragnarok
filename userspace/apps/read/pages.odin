@@ -4,7 +4,7 @@ import "lib:document/pdf"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:text/pattern"
+import "lib:text/regex"
 import "lib:ui/theme"
 
 /*
@@ -365,8 +365,8 @@ sheet_mark :: proc "contextless" (s: ^Sheet) {
 		return char^
 	}
 	for next := 0; s.match_count < MATCHES_MOST; {
-		match := pattern.find(&g_pattern, &g_machine, text, next) or_break
-		next = pattern.after(text, match)
+		match := regex.find(&g_pattern, &g_machine, text, next) or_break
+		next = regex.after(text, match)
 		if match[1] > match[0] {
 			first := char_of(text, &byte, &char, int(match[0]))
 			s.matches[s.match_count] = {first, char_of(text, &byte, &char, int(match[1]))}

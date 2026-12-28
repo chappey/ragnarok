@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package lib_sheet
 
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:fmt"
 
 /*
@@ -82,16 +82,16 @@ file_write :: proc "contextless" (s: ^Sheet, o: ^Output) -> bool {
 @(private="file")
 tab_write :: proc "contextless" (s: ^Sheet, o: ^Output) {
 	line: [128]u8
-	names: [2][calc.REFERENCE_BYTES]u8
+	names: [2][formulas.REFERENCE_BYTES]u8
 	if s.frozen != {} {
 		output_put(o, fmt.bprintf(line[:], "freeze %i %i\n", s.frozen.column, s.frozen.row))
 	}
 	if s.chart != .None {
-		output_put(o, fmt.bprintf(line[:], "chart %s %s\n", "bars" if s.chart == .Bars else "lines", calc.range_write(&names[0], s.chart_range)))
+		output_put(o, fmt.bprintf(line[:], "chart %s %s\n", "bars" if s.chart == .Bars else "lines", formulas.range_write(&names[0], s.chart_range)))
 	}
 	for width, column in s.widths {
 		if width > 0 {
-			count := calc.column_write(names[0][:], i32(column))
+			count := formulas.column_write(names[0][:], i32(column))
 			output_put(o, fmt.bprintf(line[:], "width %s %i\n", string(names[0][:count]), width))
 		}
 	}
@@ -101,7 +101,7 @@ tab_write :: proc "contextless" (s: ^Sheet, o: ^Output) {
 		if c.source.count == 0 {
 			continue
 		}
-		count := calc.cell_write(names[0][:], c.at)
+		count := formulas.cell_write(names[0][:], c.at)
 		names[0][count] = ' '
 		output_put(o, string(names[0][:count + 1]))
 		text, first := text_of(s, c.source), 0
@@ -121,7 +121,7 @@ tab_write :: proc "contextless" (s: ^Sheet, o: ^Output) {
 @(private="file")
 formats_write :: proc "contextless" (s: ^Sheet, o: ^Output) {
 	open: Format
-	range: calc.Range
+	range: formulas.Range
 	for index in cells_sorted(s, by_column = true) {
 		c := &s.cells.items[index]
 		if c.format == {} { // a blank cell can have one, too
@@ -138,13 +138,13 @@ formats_write :: proc "contextless" (s: ^Sheet, o: ^Output) {
 }
 
 @(private="file")
-format_write :: proc "contextless" (o: ^Output, range: calc.Range, format: Format) {
+format_write :: proc "contextless" (o: ^Output, range: formulas.Range, format: Format) {
 	if format == {} {
 		return
 	}
 	line: [128]u8
-	name: [calc.REFERENCE_BYTES]u8
-	where_to := calc.range_write(&name, range)
+	name: [formulas.REFERENCE_BYTES]u8
+	where_to := formulas.range_write(&name, range)
 	if format.style in STYLES_WITH_PLACES {
 		output_put(o, fmt.bprintf(line[:], "format %s %s %i\n", where_to, STYLE_NAMES[format.style], format.places))
 	} else {
@@ -262,7 +262,7 @@ line_read :: proc "contextless" (s: ^Sheet, line: string, f: ^Reader) -> Read_Er
 		}
 	}
 	if first[0] >= 'A' && first[0] <= 'Z' {
-		r, ok := calc.reference_read(first)
+		r, ok := formulas.reference_read(first)
 		if !ok || r.is_range || r.is_broken || r.prefix > 0 || r.count != len(first) || rest == "" {
 			return .Bad_Line
 		}
@@ -295,7 +295,7 @@ line_read :: proc "contextless" (s: ^Sheet, line: string, f: ^Reader) -> Read_Er
 	case "freeze":
 		column, column_ok := fmt.parse_u64(word)
 		row, row_ok := fmt.parse_u64(word_next(&rest))
-		if !column_ok || !row_ok || column >= calc.COLUMNS_MOST || row >= calc.ROWS_MOST || rest != "" {
+		if !column_ok || !row_ok || column >= formulas.COLUMNS_MOST || row >= formulas.ROWS_MOST || rest != "" {
 			return .Bad_Line
 		}
 		s.frozen = {i32(column), i32(row)}
@@ -315,15 +315,15 @@ line_read :: proc "contextless" (s: ^Sheet, line: string, f: ^Reader) -> Read_Er
 		s.widths[column] = u8(width)
 		return .None
 	case "chart":
-		r, ok := calc.reference_read(rest)
+		r, ok := formulas.reference_read(rest)
 		if !ok || r.is_broken || r.prefix > 0 || r.count != len(rest) || word != "bars" && word != "lines" {
 			return .Bad_Line
 		}
 		s.chart = .Bars if word == "bars" else .Lines
-		s.chart_range = calc.range_make(r.first, r.last)
+		s.chart_range = formulas.range_make(r.first, r.last)
 		return .None
 	case "format":
-		r, ok := calc.reference_read(word)
+		r, ok := formulas.reference_read(word)
 		style := word_next(&rest)
 		if !ok || r.is_broken || r.prefix > 0 || r.is_columns || r.count != len(word) {
 			return .Bad_Line
@@ -339,15 +339,15 @@ line_read :: proc "contextless" (s: ^Sheet, line: string, f: ^Reader) -> Read_Er
 		}
 		if format.style in STYLES_WITH_PLACES {
 			places, places_ok := fmt.parse_u64(rest)
-			if !places_ok || places > calc.PLACES_MOST {
+			if !places_ok || places > formulas.PLACES_MOST {
 				return .Bad_Line
 			}
 			format.places = u8(places)
 		} else if rest != "" {
 			return .Bad_Line
 		}
-		range := calc.range_make(r.first, r.last)
-		columns, rows := calc.range_size(range)
+		range := formulas.range_make(r.first, r.last)
+		columns, rows := formulas.range_size(range)
 		if f.formatted += columns * rows; f.formatted > FORMATTED_MOST {
 			return .Formats
 		}

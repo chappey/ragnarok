@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package lib_sheet
 
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:fmt"
 
 /*
@@ -18,7 +18,7 @@ when its deletion is undone.
 TABS_MOST       :: 64 // our choice
 NAME_UNITS_MOST :: 31 // of UTF-16, as Excel counts them
 NAME_BYTES      :: 3 * NAME_UNITS_MOST // that so many units can have in UTF-8
-PREFIX_BYTES    :: 2 * NAME_BYTES + calc.PREFIX_MORE // for calc.prefix_write
+PREFIX_BYTES    :: 2 * NAME_BYTES + formulas.PREFIX_MORE // for formulas.prefix_write
 FIRST_NAME      :: "Sheet1" // of a sheet that nobody has named
 
 Tab :: struct {
@@ -26,12 +26,12 @@ Tab :: struct {
 	name_bytes:     [NAME_BYTES]u8,
 	name_count:     int,
 	rows:           Room(u16), // how many cells of each are not blank. Only as long as was needed
-	columns:        [calc.COLUMNS_MOST]u32, // the same
+	columns:        [formulas.COLUMNS_MOST]u32, // the same
 	row_end:        int, // no row from here on has any
 	column_end:     int,
 	filled:         int, // all of those
-	formulas:       int,
-	widths:         [calc.COLUMNS_MOST]u8, // 0: WIDTH
+	formula_count:  int,
+	widths:         [formulas.COLUMNS_MOST]u8, // 0: WIDTH
 	using settings: Settings,
 }
 
@@ -124,10 +124,10 @@ tab_find :: proc "contextless" (s: ^Sheet, name: string) -> ^Tab {
 	return nil
 }
 
-// The name in a calc.Reference.prefix. Nothing if it is longer than any can be.
+// The name in a formulas.Reference.prefix. Nothing if it is longer than any can be.
 prefix_name :: proc "contextless" (prefix: string, into: ^[NAME_BYTES]u8) -> string {
 	count, at := 0, 0
-	for c in calc.prefix_byte(prefix, &at) {
+	for c in formulas.prefix_byte(prefix, &at) {
 		if count == len(into) {
 			return ""
 		}
@@ -144,7 +144,7 @@ tab_of_prefix :: proc "contextless" (s: ^Sheet, prefix: string) -> ^Tab {
 }
 
 // The sheet that a name in a formula is on. Nil if it is not there.
-tab_read :: proc "contextless" (s: ^Sheet, formula: string, start: int, r: calc.Reference, own: ^Tab) -> ^Tab {
+tab_read :: proc "contextless" (s: ^Sheet, formula: string, start: int, r: formulas.Reference, own: ^Tab) -> ^Tab {
 	return own if r.prefix == 0 else tab_of_prefix(s, formula[start:][:r.prefix])
 }
 
@@ -300,8 +300,8 @@ tab_delete :: proc "contextless" (s: ^Sheet, t: ^Tab) -> bool {
 	}
 	open := s.tab
 	s.tab = t
-	range_clear(s, lines_range(.Rows, 0, calc.ROWS_MOST), formats = true) or_return
-	widths_clear(s, 0, calc.COLUMNS_MOST) or_return
+	range_clear(s, lines_range(.Rows, 0, formulas.ROWS_MOST), formats = true) or_return
+	widths_clear(s, 0, formulas.COLUMNS_MOST) or_return
 	settings_set(s, {}) or_return
 	place := tab_place(s, t)
 	list := s.list
@@ -363,7 +363,7 @@ tab_clear :: proc "contextless" (s: ^Sheet, t: ^Tab, drops: bool) {
 		t.rows.count = 0
 	}
 	t.columns, t.widths, t.settings = {}, {}, {}
-	t.row_end, t.column_end, t.filled, t.formulas = 0, 0, 0, 0
+	t.row_end, t.column_end, t.filled, t.formula_count = 0, 0, 0, 0
 }
 
 // Room to count the cells of so many rows
@@ -373,7 +373,7 @@ rows_room :: proc "contextless" (s: ^Sheet, t: ^Tab, end: int) -> bool {
 		return true
 	}
 	t.rows.count = len(t.rows.items)
-	room_make(s, &t.rows, end - t.rows.count, calc.ROWS_MOST) or_return
+	room_make(s, &t.rows, end - t.rows.count, formulas.ROWS_MOST) or_return
 	t.rows.count = len(t.rows.items)
 	return true
 }

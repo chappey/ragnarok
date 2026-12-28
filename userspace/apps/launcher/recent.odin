@@ -3,7 +3,7 @@ package launcher
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/keep"
+import "lib:system/config"
 
 // Which apps the user opens, how often and when last, in a file of the user. They stand in a strip at the top, and
 // come first among those that fit equally well.
@@ -31,7 +31,7 @@ g_strip_at := -1 // the one that is picked. -1: something in the list is
 
 recent_read :: proc "contextless" () {
 	if at := home(); at != nil {
-		text, _ := keep.load(&at.files, RECENT_FILE)
+		text, _ := config.load(&at.files, RECENT_FILE)
 		recent_take(text)
 		strip_make()
 	}
@@ -99,7 +99,7 @@ recent_add :: proc "contextless" (name: string) {
 		return
 	}
 	name := name
-	keep.change(&files.files, RECENT_FILE, proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
+	config.change(&files.files, RECENT_FILE, proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
 		name := (^string)(data)^
 		recent_take(text) // another launcher may have written it
 		at, oldest, all := -1, 0, u64(0)

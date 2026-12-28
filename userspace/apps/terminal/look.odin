@@ -1,7 +1,7 @@
 package terminal
 
 import "lib:fmt"
-import "lib:system/opener"
+import "lib:system/launch"
 import "lib:system/tool"
 import "lib:ui/keys"
 import "lib:ui/theme"
@@ -264,9 +264,9 @@ link_open :: proc "contextless" (at: u64) {
 			return
 		}
 		if volume := past_file(); volume != nil && history_yield(volume) {
-			opener.choices_read(volume)
+			launch.choices_read(volume)
 		}
-		name = "files" if look == .Folder else opener.app_for(text)
+		name = "files" if look == .Folder else launch.app_for(text)
 	}
 	args := [1]string{text}
 	app_start(tool.app_find(name), args[:])

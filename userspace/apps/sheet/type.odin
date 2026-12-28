@@ -1,6 +1,6 @@
 package sheet
 
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:document/sheet"
 import "lib:fmt"
 import "lib:ui"
@@ -20,8 +20,8 @@ g_type: struct {
 	points:  bool, // the last thing in the text is a name that the arrows still change
 	first:   int, // where that begins and ends
 	end:     int,
-	from:    calc.Cell, // what it names
-	to:      calc.Cell,
+	from:    formulas.Cell, // what it names
+	to:      formulas.Cell,
 	tab:     ^sheet.Tab, // that the cell is on
 }
 
@@ -48,20 +48,20 @@ is_formula :: proc "contextless" () -> bool {
 type_end :: proc "contextless" (everywhere := false) -> bool {
 	tab_show(g_type.tab)
 	if is_formula() && g_type.count > 1 {
-		error, at := calc.formula_check(type_text()[1:])
+		error, at := formulas.formula_check(type_text()[1:])
 		for error == .Unclosed && g_type.count < len(g_type.bytes) { // the ) at the end is what one forgets
 			g_type.bytes[g_type.count] = ')'
 			g_type.count += 1
-			if error, at = calc.formula_check(type_text()[1:]); error != .None && error != .Unclosed {
+			if error, at = formulas.formula_check(type_text()[1:]); error != .None && error != .Unclosed {
 				g_type.count -= 1
-				error, at = calc.formula_check(type_text()[1:])
+				error, at = formulas.formula_check(type_text()[1:])
 				break
 			}
 		}
 		if error != .None {
 			g_type.at, g_type.points = clamp(at + 1, 1, g_type.count), false
 			g_type.again = true
-			return note_set(true, calc.error_text(error), ". Escape drops the formula")
+			return note_set(true, formulas.error_text(error), ". Escape drops the formula")
 		}
 	}
 	g_mode = .Grid
@@ -154,7 +154,7 @@ word_after :: proc "contextless" (at: int) -> int {
 type_key :: proc "contextless" (key: keys.Key) {
 	t := &g_type
 	shift := app.shift_held()
-	by: calc.Cell
+	by: formulas.Cell
 	switch key &~ keys.SHIFT {
 	case keys.LEFT:  by = {-1, 0}
 	case keys.RIGHT: by = {1, 0}
@@ -246,9 +246,9 @@ can_point :: proc "contextless" () -> bool {
 }
 
 // Puts the name of a cell at the cursor, or changes the one that was put last. With `extends` it is a range.
-point_at :: proc "contextless" (at: calc.Cell, extends: bool) {
+point_at :: proc "contextless" (at: formulas.Cell, extends: bool) {
 	t := &g_type
-	to := calc.Cell{clamp(at.column, 0, calc.COLUMNS_MOST - 1), clamp(at.row, 0, calc.ROWS_MOST - 1)}
+	to := formulas.Cell{clamp(at.column, 0, formulas.COLUMNS_MOST - 1), clamp(at.row, 0, formulas.ROWS_MOST - 1)}
 	if !t.points {
 		t.points, t.first, t.end = true, t.at, t.at
 	}
@@ -256,12 +256,12 @@ point_at :: proc "contextless" (at: calc.Cell, extends: bool) {
 	if !extends {
 		t.from = to
 	}
-	buffer: [calc.REFERENCE_BYTES]u8
-	name := calc.range_write(&buffer, calc.range_make(t.from, t.to))
+	buffer: [formulas.REFERENCE_BYTES]u8
+	name := formulas.range_write(&buffer, formulas.range_make(t.from, t.to))
 	type_cut(t.first, t.end)
 	if is_away() {
 		prefix: [sheet.PREFIX_BYTES]u8
-		type_put(calc.prefix_write(prefix[:], sheet.tab_name(g_sheet.tab)))
+		type_put(formulas.prefix_write(prefix[:], sheet.tab_name(g_sheet.tab)))
 		g_cursor, g_anchor, g_whole = t.to, t.to, .None // which follows, as the cell that is typed is not here
 	}
 	type_put(name)
@@ -279,7 +279,7 @@ fixed_step :: proc "contextless" () {
 	place := 0
 	text := type_text()[1:]
 	for {
-		r, start := calc.reference_next(text, &place) or_break
+		r, start := formulas.reference_next(text, &place) or_break
 		if r.is_broken || t.at < start + 1 || t.at > place + 1 {
 			continue
 		}
@@ -298,8 +298,8 @@ fixed_step :: proc "contextless" () {
 			r.first_fixed = next(r.first_fixed)
 			r.last_fixed = r.first_fixed
 		}
-		buffer: [calc.REFERENCE_BYTES]u8
-		name := calc.reference_write(&buffer, r)
+		buffer: [formulas.REFERENCE_BYTES]u8
+		name := formulas.reference_write(&buffer, r)
 		type_cut(start + r.prefix + 1, place + 1)
 		type_put(name)
 		return
@@ -323,7 +323,7 @@ name_offered :: proc "contextless" () -> (name: string, count: int) {
 		return
 	}
 	for i := 0; ; i += 1 {
-		known, _ := calc.function_name(i) or_break
+		known, _ := formulas.function_name(i) or_break
 		if fmt.starts_fold(known, typed) {
 			return known, len(typed)
 		}
@@ -350,7 +350,7 @@ function_around :: proc "contextless" () -> (name, about: string) {
 				first -= 1
 			}
 			name = string(t.bytes[first:at])
-			if about = calc.function_about(name); about != "" {
+			if about = formulas.function_about(name); about != "" {
 				return
 			}
 			depth = 0

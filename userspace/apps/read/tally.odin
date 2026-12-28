@@ -1,7 +1,7 @@
 package read
 
 import "lib:ipc"
-import "lib:text/pattern"
+import "lib:text/regex"
 import "lib:ui"
 
 /*
@@ -92,17 +92,17 @@ block_count :: proc "contextless" (b: ^Flow, until: u64) {
 	limit := end if is_last else letter_begin(text, end - PIECE_OVER) // no match begins there or behind it
 	next := t.from
 	for {
-		match, ok := pattern.find(&g_pattern, &g_machine, text[:end], next)
+		match, ok := regex.find(&g_pattern, &g_machine, text[:end], next)
 		if !ok || !is_last && int(match[0]) >= limit {
 			break
 		}
 		if !is_last && int(match[1]) == end { // it may go on
-			match, ok = pattern.find(&g_pattern, &g_machine, text, int(match[0]))
+			match, ok = regex.find(&g_pattern, &g_machine, text, int(match[0]))
 			if !ok {
 				break
 			}
 		}
-		next = pattern.after(text, match)
+		next = regex.after(text, match)
 		if match[1] > match[0] {
 			if t.count == TALLY_MOST {
 				t.state = .Open

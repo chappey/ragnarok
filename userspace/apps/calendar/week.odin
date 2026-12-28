@@ -3,7 +3,7 @@ package calendar
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/events"
+import "lib:system/calendar"
 import "lib:time"
 import "lib:ui"
 import "lib:ui/theme"
@@ -24,11 +24,11 @@ Week_Look :: enum {
 }
 
 Week_Day :: struct {
-	date:   events.Date,
+	date:   calendar.Date,
 	is_day: bool,
 	count:  int, // that are in `events`
 	more:   int, // that are not
-	events: [WEEK_EVENTS]events.Event,
+	events: [WEEK_EVENTS]calendar.Event,
 	lanes:  [WEEK_EVENTS][2]u8, // which of how many
 }
 
@@ -39,20 +39,20 @@ g_week_seen: int // how many there was room for
 
 week_make :: proc "contextless" () {
 	for &day, i in g_week {
-		day.date, day.is_day = events.day_move(g_day, i - events.weekday_of(g_day))
+		day.date, day.is_day = calendar.day_move(g_day, i - calendar.weekday_of(g_day))
 		day.count, day.more = 0, 0
 		if !day.is_day {
 			continue
 		}
-		count := events.day_find(events_now(), day.date, g_found[:], g_only_number)
+		count := calendar.day_find(events_now(), day.date, g_found[:], g_only_number)
 		day.count = copy(day.events[:], g_found[:count])
 		day.more = count - day.count
 		lanes_make(&day)
 	}
 }
 
-shown_end :: proc "contextless" (e: events.Event) -> int {
-	return min(int(e.begin) + max(int(e.minutes), SHOWN_LEAST), events.MINUTES_MOST)
+shown_end :: proc "contextless" (e: calendar.Event) -> int {
+	return min(int(e.begin) + max(int(e.minutes), SHOWN_LEAST), calendar.MINUTES_MOST)
 }
 
 // Each event gets the first lane that is free by then. All that touch each other, also through others, are as narrow.
@@ -60,7 +60,7 @@ lanes_make :: proc "contextless" (day: ^Week_Day) {
 	ends: [WEEK_LANES]int
 	first, used, end := 0, 0, 0
 	for e, i in day.events[:day.count] {
-		if e.begin == events.ALL_DAY {
+		if e.begin == calendar.ALL_DAY {
 			first = i + 1
 			continue
 		}
@@ -96,7 +96,7 @@ week_scroll :: proc "contextless" (hours: int) {
 }
 
 @(private = "file")
-week_look :: proc "contextless" (seen: int, now: events.Date) {
+week_look :: proc "contextless" (seen: int, now: calendar.Date) {
 	if seen != g_week_seen && g_week_look == .Stay {
 		g_week_look = .Day
 	}
@@ -104,7 +104,7 @@ week_look :: proc "contextless" (seen: int, now: events.Date) {
 	switch g_week_look {
 	case .Stay:
 	case .Event:
-		if g_list.count > 0 && g_day_events[g_list.picked].begin != events.ALL_DAY {
+		if g_list.count > 0 && g_day_events[g_list.picked].begin != calendar.ALL_DAY {
 			e := g_day_events[g_list.picked]
 			g_week_top = clamp(g_week_top, min(shown_end(e) - seen, int(e.begin)), int(e.begin))
 		}
@@ -112,7 +112,7 @@ week_look :: proc "contextless" (seen: int, now: events.Date) {
 		g_week_top = 8 * 60 // our choice, if nothing is earlier
 		for &day in g_week {
 			for e in day.events[:day.count] {
-				if e.begin != events.ALL_DAY {
+				if e.begin != calendar.ALL_DAY {
 					g_week_top = min(g_week_top, int(e.begin) / 60 * 60)
 				}
 			}
@@ -123,10 +123,10 @@ week_look :: proc "contextless" (seen: int, now: events.Date) {
 		}
 	}
 	g_week_look = .Stay
-	g_week_top = clamp(g_week_top, 0, max(events.MINUTES_MOST - seen, 0))
+	g_week_top = clamp(g_week_top, 0, max(calendar.MINUTES_MOST - seen, 0))
 }
 
-week_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: events.Date) -> (changed: bool) {
+week_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: calendar.Date) -> (changed: bool) {
 	area := area
 	whole, line := bool(ipc.window_preferences().hour_24), ui.line_height(c)
 	wide := area.w >= ui.columns(c, 40)
@@ -138,7 +138,7 @@ week_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: events.Da
 	for &day, i in g_week {
 		count := 0
 		for e in day.events[:day.count] {
-			count += 1 if e.begin == events.ALL_DAY else 0
+			count += 1 if e.begin == calendar.ALL_DAY else 0
 		}
 		rows = max(rows, count)
 		if !day.is_day {
@@ -172,7 +172,7 @@ week_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: events.Da
 			place := week_column(strip, i)
 			count := 0
 			for e in day.events[:day.count] {
-				count += 1 if e.begin == events.ALL_DAY else 0
+				count += 1 if e.begin == calendar.ALL_DAY else 0
 			}
 			for n in 0 ..< min(count, rows) {
 				r := ui.line_take(c, &place)
@@ -231,7 +231,7 @@ week_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: events.Da
 		}
 		for pass in 0 ..< 2 { // the picked one on top, as it can lie below another
 			for e, n in day.events[:day.count] {
-				if e.begin == events.ALL_DAY || is_picked(day.date, e) != (pass == 1) {
+				if e.begin == calendar.ALL_DAY || is_picked(day.date, e) != (pass == 1) {
 					continue
 				}
 				lane, lanes := int(day.lanes[n][0]), int(day.lanes[n][1])
@@ -253,7 +253,7 @@ week_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect, now: events.Da
 			if day.date != g_day {
 				day_set(day.date)
 			} else if g_mode == .Look { // a second click begins an event there
-				minute := clamp(g_week_top + (c.pointer.y - area.y) * 60 / hour_height, 0, events.MINUTES_MOST - 1) / SHOWN_LEAST * SHOWN_LEAST
+				minute := clamp(g_week_top + (c.pointer.y - area.y) * 60 / hour_height, 0, calendar.MINUTES_MOST - 1) / SHOWN_LEAST * SHOWN_LEAST
 				text: ui.Phrase
 				ui.phrase_number(&text, u64(minute / 60), 2)
 				ui.phrase_add(&text, ":")
@@ -278,13 +278,13 @@ week_column :: proc "contextless" (r: draw.Rect, i: int) -> draw.Rect {
 	return {r.x + x + 2, r.y, r.w * (i + 1) / 7 - x - 4, r.h}
 }
 
-is_picked :: proc "contextless" (date: events.Date, e: events.Event) -> bool {
+is_picked :: proc "contextless" (date: calendar.Date, e: calendar.Event) -> bool {
 	return date == g_day && g_list.count > 0 && g_day_events[g_list.picked].line == e.line
 }
 
 // True if it was clicked, and is picked now.
 @(private = "file")
-week_event_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, day: ^Week_Day, e: events.Event) -> bool {
+week_event_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, day: ^Week_Day, e: calendar.Event) -> bool {
 	if draw.is_empty(draw.intersect(r, c.surface.clip)) {
 		return false
 	}
@@ -295,7 +295,7 @@ week_event_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, day: ^Week_
 	}
 	draw.fill(c.surface, {r.x, r.y + 2, 3, r.h - 4}, color)
 	area := draw.Rect{r.x + 5, r.y + 1, r.w - 6, r.h - 2}
-	title := events.title_short(events.title_text(text_now(), e))
+	title := calendar.title_short(calendar.title_text(text_now(), e))
 	if area.w >= ui.columns(c, TITLE_COLUMNS) {
 		if area.h < 2 * c.text.height {
 			ui.label(c, {area.x, area.y, area.w, max(area.h, c.text.height)}, title, theme.FG_HI if picked else theme.FG)
@@ -319,7 +319,7 @@ week_event_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, day: ^Week_
 }
 
 // Goes to an event of any day in sight.
-event_pick :: proc "contextless" (date: events.Date, e: events.Event) {
+event_pick :: proc "contextless" (date: calendar.Date, e: calendar.Event) {
 	line := e.line // the lists are made again
 	if date != g_day {
 		day_go(date)

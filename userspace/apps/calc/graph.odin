@@ -1,11 +1,11 @@
 package calc
 
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:fmt"
 import "lib:math"
 
 /*
-Functions of x: what is typed becomes a text for lib:document/calc, in which `ans` is the x, and that is worked out once for each
+Functions of x: what is typed becomes a text for lib:document/formulas, in which `ans` is the x, and that is worked out once for each
 column of pixels. Columns are numbered from where x is 0, so those that are known stay as the picture moves. It knows
 nothing of a window. Services 43
 */
@@ -35,10 +35,10 @@ Column :: struct {
 }
 
 Function :: struct {
-	text:      [calc.TEXT_MOST]u8, // for calc.evaluate
+	text:      [formulas.TEXT_MOST]u8, // for formulas.evaluate
 	count:     int,
-	places:    [calc.TEXT_MOST + 1]u8, // of each byte of that in what was typed
-	error:     calc.Error, // that no x can help
+	places:    [formulas.TEXT_MOST + 1]u8, // of each byte of that in what was typed
+	error:     formulas.Error, // that no x can help
 	error_at:  int, // in what was typed
 	version:   u32,
 	is_hidden: bool,
@@ -84,8 +84,8 @@ part_add :: proc "contextless" (f: ^Function, text: string, at: int) -> bool {
 function_set :: proc "contextless" (f: ^Function, typed: string) {
 	f.version += 1
 	f.count, f.error, f.error_at = 0, .None, 0
-	if len(typed) > calc.TEXT_MOST {
-		f.error, f.error_at = .Too_Long, calc.TEXT_MOST
+	if len(typed) > formulas.TEXT_MOST {
+		f.error, f.error_at = .Too_Long, formulas.TEXT_MOST
 		return
 	}
 	start := 0
@@ -150,7 +150,7 @@ function_set :: proc "contextless" (f: ^Function, typed: string) {
 	}
 	f.places[f.count] = u8(len(typed))
 	// Errors that only some x have, such as a division by 0, are gaps.
-	_, error, place := calc.evaluate(string(f.text[:f.count]), {ans = {number = 0.7390851}})
+	_, error, place := formulas.evaluate(string(f.text[:f.count]), {ans = {number = 0.7390851}})
 	#partial switch error { // the others depend on x
 	case .Too_Long, .Too_Deep, .Unfinished, .Unexpected, .Unclosed, .Unknown_Name, .No_Argument, .Fraction:
 		f.error, f.error_at = error, int(f.places[clamp(place, 0, f.count)])
@@ -158,7 +158,7 @@ function_set :: proc "contextless" (f: ^Function, typed: string) {
 }
 
 function_at :: proc "contextless" (f: ^Function, x: f64) -> f64 {
-	value, error, _ := calc.evaluate(string(f.text[:f.count]), {ans = {number = x}})
+	value, error, _ := formulas.evaluate(string(f.text[:f.count]), {ans = {number = x}})
 	return value.number if error == .None else math.NAN
 }
 
@@ -293,13 +293,13 @@ origin_clamp :: proc "contextless" (at: f64) -> int {
 }
 
 // A number as short as one looks at it: 6 digits.
-number_short :: proc "contextless" (buffer: ^[calc.FORMAT_BYTES]u8, number: f64) -> string {
+number_short :: proc "contextless" (buffer: ^[formulas.FORMAT_BYTES]u8, number: f64) -> string {
 	if number == 0 || math.is_nan(number) || math.is_inf(number) {
 		return "0" if number == 0 else "-"
 	}
 	size := abs(number)
 	exponent := int(math.floor(math.log10(size))) - 5
-	digits := size * calc.number_from_decimal(1, -exponent) if exponent < 0 else size / calc.number_from_decimal(1, exponent)
-	rounded := calc.number_from_decimal(u64(math.round(min(digits, 1e15))), exponent)
-	return calc.number_format(buffer, -rounded if number < 0 else rounded)
+	digits := size * formulas.number_from_decimal(1, -exponent) if exponent < 0 else size / formulas.number_from_decimal(1, exponent)
+	rounded := formulas.number_from_decimal(u64(math.round(min(digits, 1e15))), exponent)
+	return formulas.number_format(buffer, -rounded if number < 0 else rounded)
 }

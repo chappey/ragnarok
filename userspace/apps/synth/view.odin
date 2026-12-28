@@ -2,7 +2,7 @@ package synth_app
 
 import "lib:draw"
 import "lib:ipc"
-import "lib:media/studio"
+import "lib:media/music_ui"
 import "lib:media/synth"
 import "lib:ui"
 import "lib:ui/app"
@@ -14,7 +14,7 @@ up the sound, and the piano.
 */
 
 g_piano: draw.Rect // where it was drawn last
-g_scroll: studio.Scroll // of the middle
+g_scroll: music_ui.Scroll // of the middle
 
 view_draw :: proc "contextless" () {
 	c := &g_ui
@@ -55,12 +55,12 @@ title_text :: proc "contextless" () -> string {
 
 // All between the sound and the piano. A low window shows a part of it, and the wheel moves that.
 middle_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
-	all := studio.scroll_begin(c, &g_scroll, area)
+	all := music_ui.scroll_begin(c, &g_scroll, area)
 	if g_drums_shown {
 		drums_draw(c, &all)
 		app.g_meanwhile()
 		loops_draw(c, &all)
-		studio.scroll_end(c, &g_scroll, all)
+		music_ui.scroll_end(c, &g_scroll, all)
 		return
 	}
 	patches_draw(c, &all)
@@ -68,9 +68,9 @@ middle_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) {
 	tools_draw(c, &all)
 	loops_draw(c, &all)
 	app.g_meanwhile()
-	g_changed |= studio.knobs_draw(c, &all, &g_patches[g_slot])
+	g_changed |= music_ui.knobs_draw(c, &all, &g_patches[g_slot])
 	app.g_meanwhile()
-	studio.scroll_end(c, &g_scroll, all)
+	music_ui.scroll_end(c, &g_scroll, all)
 }
 
 status_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
@@ -87,7 +87,7 @@ status_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	case:
 		text: ui.Phrase
 		ui.phrase_add(&text, "What you play is heard about ")
-		waits := studio.AHEAD if song_runs() || !synth.is_silent(&g_synth) else 0
+		waits := music_ui.AHEAD if song_runs() || !synth.is_silent(&g_synth) else 0
 		ui.phrase_number(&text, u64((waits + ipc.MIX_FRAMES + ipc.CARD_FRAMES + synth.DELAY) * 100 / synth.RATE * 10))
 		ui.phrase_add(&text, " ms later")
 		ui.label(c, r, ui.phrase_text(&text), theme.MUTED)
@@ -105,7 +105,7 @@ sound_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		if ui.button(c, draw.split_left(&left, ui.columns(c, 22)), "F3: to the sounds") {
 			drums_page()
 		}
-		studio.scope_draw(c.surface, inner, synth.is_silent(&g_synth))
+		music_ui.scope_draw(c.surface, inner, synth.is_silent(&g_synth))
 		return
 	}
 	p := &g_patches[g_slot]
@@ -129,16 +129,16 @@ sound_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		ui.label(c, left, "Shift holds the notes", theme.ACCENT if g_pedal else theme.MUTED)
 	}
 
-	studio.scope_draw(c.surface, inner, synth.is_silent(&g_synth))
+	music_ui.scope_draw(c.surface, inner, synth.is_silent(&g_synth))
 }
 
 patches_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	least := ui.columns(c, 16)
 	columns := clamp((area.w + theme.GAP_IN) / (least + theme.GAP_IN), 1, 7)
 	width := (area.w - (columns - 1) * theme.GAP_IN) / columns
-	f: studio.Flow
+	f: music_ui.Flow
 	for &p, i in g_patches {
-		if studio.key_button(c, studio.flow_next(c, &f, area, width), synth.patch_name(&p), on = i == g_slot) {
+		if music_ui.key_button(c, music_ui.flow_next(c, &f, area, width), synth.patch_name(&p), on = i == g_slot) {
 			slot_set(i)
 		}
 	}
@@ -147,27 +147,27 @@ patches_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 
 // How the keys play
 tools_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
-	f: studio.Flow
-	place :: proc "contextless" (c: ^ui.Context, f: ^studio.Flow, area: ^draw.Rect, columns: int) -> draw.Rect {
-		return studio.flow_next(c, f, area, ui.columns(c, columns))
+	f: music_ui.Flow
+	place :: proc "contextless" (c: ^ui.Context, f: ^music_ui.Flow, area: ^draw.Rect, columns: int) -> draw.Rect {
+		return music_ui.flow_next(c, f, area, ui.columns(c, columns))
 	}
 	record := [Recording]string{.Off = "Space: record a loop", .Waits = "Space: waiting...", .On = "Space: end the loop"}
-	if studio.key_button(c, place(c, &f, area, 22), record[g_recording], g_recording != .Off) {
+	if music_ui.key_button(c, place(c, &f, area, 22), record[g_recording], g_recording != .Off) {
 		record_toggle()
 	}
-	if studio.key_button(c, place(c, &f, area, 14), "`: metronome", g_metronome) {
+	if music_ui.key_button(c, place(c, &f, area, 14), "`: metronome", g_metronome) {
 		metronome_toggle()
 	}
-	if studio.key_button(c, place(c, &f, area, 19), text_of("Tab: ", g_chord_names[g_chords]), g_chords != .Off) {
+	if music_ui.key_button(c, place(c, &f, area, 19), text_of("Tab: ", g_chord_names[g_chords]), g_chords != .Off) {
 		chords_step()
 	}
-	if studio.key_button(c, place(c, &f, area, 23), text_of("Enter: ", g_arpeggio_names[g_arpeggio]), g_arpeggio != .Off) {
+	if music_ui.key_button(c, place(c, &f, area, 23), text_of("Enter: ", g_arpeggio_names[g_arpeggio]), g_arpeggio != .Off) {
 		arpeggio_toggle()
 	}
-	if studio.key_button(c, place(c, &f, area, 11), "F3: drums") {
+	if music_ui.key_button(c, place(c, &f, area, 11), "F3: drums") {
 		drums_page()
 	}
-	if studio.key_button(c, place(c, &f, area, 16), "F4: drums stop" if g_drums_play else "F4: drums play", g_drums_play) {
+	if music_ui.key_button(c, place(c, &f, area, 16), "F4: drums stop" if g_drums_play else "F4: drums play", g_drums_play) {
 		drums_toggle()
 	}
 	octave := place(c, &f, area, 21)
@@ -202,17 +202,17 @@ tempo_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	}
 }
 
-files_draw :: proc "contextless" (c: ^ui.Context, f: ^studio.Flow, area: ^draw.Rect) {
-	files := studio.flow_next(c, f, area, 2 * ui.columns(c, 12) + ui.columns(c, 15) + 2 * theme.GAP_IN) // those stay together
-	if studio.key_button(c, draw.split_left(&files, ui.columns(c, 12)), "Ctrl+O open") {
+files_draw :: proc "contextless" (c: ^ui.Context, f: ^music_ui.Flow, area: ^draw.Rect) {
+	files := music_ui.flow_next(c, f, area, 2 * ui.columns(c, 12) + ui.columns(c, 15) + 2 * theme.GAP_IN) // those stay together
+	if music_ui.key_button(c, draw.split_left(&files, ui.columns(c, 12)), "Ctrl+O open") {
 		ask(.Open)
 	}
 	draw.split_left(&files, theme.GAP_IN)
-	if studio.key_button(c, draw.split_left(&files, ui.columns(c, 12)), "Ctrl+S save") {
+	if music_ui.key_button(c, draw.split_left(&files, ui.columns(c, 12)), "Ctrl+S save") {
 		song_save()
 	}
 	draw.split_left(&files, theme.GAP_IN)
-	if studio.key_button(c, files, "Ctrl+E export") {
+	if music_ui.key_button(c, files, "Ctrl+E export") {
 		export_begin()
 	}
 }
@@ -256,7 +256,7 @@ loops_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 			ui.label(c, row, ui.phrase_text(&text), theme.ERR)
 			continue
 		}
-		if studio.key_button(c, draw.split_left(&row, ui.columns(c, 4)), string(digit[:]), !t.muted) {
+		if music_ui.key_button(c, draw.split_left(&row, ui.columns(c, 4)), string(digit[:]), !t.muted) {
 			track_mute(number)
 		}
 		draw.split_left(&row, theme.GAP_OUT)
@@ -304,7 +304,7 @@ loop_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, t: ^Track, song: 
 @(private="file")
 whites_before :: proc "contextless" (above: int) -> (count: int) {
 	for i in 0 ..< above {
-		count += int(!studio.is_black(i))
+		count += int(!music_ui.is_black(i))
 	}
 	return
 }
@@ -313,7 +313,7 @@ piano_rect :: proc "contextless" (above: int) -> draw.Rect {
 	r, all := g_piano, whites_before(PIANO_KEYS)
 	before := whites_before(above)
 	x := before * r.w / all
-	if studio.is_black(above) {
+	if music_ui.is_black(above) {
 		w := r.w * 6 / (all * 10)
 		return {r.x + x - w / 2, r.y, w, r.h * 6 / 10}
 	}
@@ -350,7 +350,7 @@ piano_draw :: proc "contextless" (c: ^ui.Context) {
 	draw.fill(c.surface, g_piano, theme.BORDER)
 	for of_black in ([2]bool{false, true}) {
 		for i in 0 ..< PIANO_KEYS {
-			if studio.is_black(i) != of_black {
+			if music_ui.is_black(i) != of_black {
 				continue
 			}
 			r := piano_rect(i)
@@ -361,7 +361,7 @@ piano_draw :: proc "contextless" (c: ^ui.Context) {
 			draw.fill(c.surface, r, ground)
 			color := theme.ON_ACCENT if played[i] || looped[i] else white if of_black else black
 			bottom := draw.Rect{r.x, r.y + r.h - ui.line_height(c), r.w, ui.line_height(c)}
-			for letter in studio.g_letters {
+			for letter in music_ui.g_letters {
 				if int(letter.above) == i && letter.text != "" {
 					ui.label(c, bottom, letter.text, color, .Center)
 				}

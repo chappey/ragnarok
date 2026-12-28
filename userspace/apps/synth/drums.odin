@@ -2,8 +2,8 @@ package synth_app
 
 import "lib:draw"
 import "lib:ipc"
-import "lib:media/beat"
-import "lib:media/studio"
+import "lib:media/drums"
+import "lib:media/music_ui"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -11,8 +11,8 @@ import "lib:ui/theme"
 
 // The drum machine: a second page of the window, on the same clock as the loops, which goes on behind the first one.
 
-g_drums: beat.Beat
-g_drums_heard: beat.Beat // the same, but with one pattern in its chain if only that is to be heard
+g_drums: drums.Beat
+g_drums_heard: drums.Beat // the same, but with one pattern in its chain if only that is to be heard
 g_drums_shown: bool // instead of the piano
 g_drums_play: bool
 g_drums_chained: bool
@@ -23,20 +23,20 @@ g_rows: struct {top, height: int} // of the drums, in all that the middle can sh
 g_paint: struct { // while the button is down
 	on:   bool,
 	drum: int,
-	hit:  beat.Hit,
+	hit:  drums.Hit,
 }
 
 // Usages of the lower row, from left to right. HID Usage Tables 1.7, 10
 @(private="file", rodata)
-g_hitters := [beat.DRUMS]struct {usage: u8, text: string} {
+g_hitters := [drums.DRUMS]struct {usage: u8, text: string} {
 	{0x1D, "Z"}, {0x1B, "X"}, {0x06, "C"}, {0x19, "V"}, {0x05, "B"}, {0x11, "N"}, {0x10, "M"}, {0x36, ","},
 }
 
 @(private="file", rodata)
-g_pads := [beat.DRUMS]ipc.Pad_Button{.South, .West, .East, .North, .Shoulder_Right, .Shoulder_Left, .Trigger_Left, .Trigger_Right}
+g_pads := [drums.DRUMS]ipc.Pad_Button{.South, .West, .East, .North, .Shoulder_Right, .Shoulder_Left, .Trigger_Left, .Trigger_Right}
 
 drums_reset :: proc "contextless" () {
-	beat.start(&g_drums)
+	drums.start(&g_drums)
 	drums_opened()
 }
 
@@ -55,7 +55,7 @@ drums_sync :: proc "contextless" () {
 	if !g_drums_chained {
 		g_drums_heard.chain_count, g_drums_heard.chain[0] = 1, u8(g_pattern)
 	}
-	g_player.drums = &g_drums_heard if g_drums_play else nil
+	g_player.beat = &g_drums_heard if g_drums_play else nil
 	g_player.drums_beat = g_beat
 }
 
@@ -90,14 +90,14 @@ drum_of :: proc "contextless" (event: ipc.Event) -> (drum: int, ok: bool) {
 
 // By hand. It is written where it was meant, in the step that is nearest to what was heard.
 drum_play :: proc "contextless" (drum: int) {
-	beat.drum_hit(&g_player.kit, &g_drums, &g_synth, drum)
+	drums.drum_hit(&g_player.kit, &g_drums, &g_synth, drum)
 	heard := song_heard() - g_player.drums_from
 	if !g_drums_write || !g_drums_play || heard < 0 {
 		return
 	}
-	at := beat.place_at(&g_drums_heard, heard, g_beat)
+	at := drums.place_at(&g_drums_heard, heard, g_beat)
 	if at.left < at.since {
-		at = beat.place_at(&g_drums_heard, heard + at.left, g_beat)
+		at = drums.place_at(&g_drums_heard, heard + at.left, g_beat)
 	}
 	to := &g_drums.patterns[g_drums_heard.chain[at.link]].hits[drum][at.step]
 	if to^ == .None {
@@ -113,8 +113,8 @@ PAST_MOST :: 32 // our choice
 
 @(private="file")
 Past :: struct {
-	patterns:    [beat.PATTERNS]beat.Pattern,
-	chain:       [beat.CHAIN_MOST]u8,
+	patterns:    [drums.PATTERNS]drums.Pattern,
+	chain:       [drums.CHAIN_MOST]u8,
 	chain_count: int,
 }
 
@@ -164,10 +164,10 @@ past_go :: proc "contextless" (by: int) {
 // -- What the keys and buttons do --
 
 @(private="file")
-hit_toggle :: proc "contextless" (drum, step: int, loud: bool) -> beat.Hit {
+hit_toggle :: proc "contextless" (drum, step: int, loud: bool) -> drums.Hit {
 	to := &g_drums.patterns[g_pattern].hits[drum][step]
 	past_keep()
-	wanted := beat.Hit.Loud if loud else beat.Hit.Plain
+	wanted := drums.Hit.Loud if loud else drums.Hit.Plain
 	to^ = .None if to^ == wanted || !loud && to^ != .None else wanted
 	return to^
 }
@@ -180,7 +180,7 @@ pattern_show :: proc "contextless" (number: int) {
 
 @(private="file")
 pattern_clear :: proc "contextless" () {
-	if !beat.is_empty(&g_drums.patterns[g_pattern]) {
+	if !drums.is_empty(&g_drums.patterns[g_pattern]) {
 		past_keep()
 		g_drums.patterns[g_pattern].hits = {}
 		message_set("Cleared. Ctrl+Z brings it back")
@@ -191,13 +191,13 @@ pattern_clear :: proc "contextless" () {
 steps_toggle :: proc "contextless" () {
 	past_keep()
 	p := &g_drums.patterns[g_pattern]
-	p.steps = 16 if p.steps == beat.STEPS_MOST else beat.STEPS_MOST
+	p.steps = 16 if p.steps == drums.STEPS_MOST else drums.STEPS_MOST
 	pattern_show(g_pattern)
 }
 
 @(private="file")
 chain_add :: proc "contextless" () {
-	if g_drums.chain_count == beat.CHAIN_MOST {
+	if g_drums.chain_count == drums.CHAIN_MOST {
 		message_set("The chain is full", wrong = true)
 		return
 	}
@@ -238,13 +238,13 @@ drums_key :: proc "contextless" (key: keys.Key) -> bool {
 	switch key {
 	case ' ':                         drums_toggle()
 	case keys.TAB:                    write_toggle()
-	case keys.UP:                     g_cursor.y = (g_cursor.y + beat.DRUMS - 1) % beat.DRUMS
-	case keys.DOWN:                   g_cursor.y = (g_cursor.y + 1) % beat.DRUMS
+	case keys.UP:                     g_cursor.y = (g_cursor.y + drums.DRUMS - 1) % drums.DRUMS
+	case keys.DOWN:                   g_cursor.y = (g_cursor.y + 1) % drums.DRUMS
 	case keys.LEFT:                   g_cursor.x = (g_cursor.x + p.steps - 1) % p.steps
 	case keys.RIGHT:                  g_cursor.x = (g_cursor.x + 1) % p.steps
 	case keys.ENTER:                  hit_toggle(g_cursor.y, g_cursor.x, app.shift_held())
 	case keys.BACKSPACE:              pattern_clear()
-	case '1' ..= '0' + beat.PATTERNS: pattern_show(int(key - '1'))
+	case '1' ..= '0' + drums.PATTERNS: pattern_show(int(key - '1'))
 	case '+', '=':                    chain_add()
 	case '-':                         chain_cut()
 	case keys.F5:                     g_drums_chained = !g_drums_chained
@@ -266,26 +266,26 @@ drums_key :: proc "contextless" (key: keys.Key) -> bool {
 
 drums_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	defer drums_sync()
-	f: studio.Flow
-	place :: proc "contextless" (c: ^ui.Context, f: ^studio.Flow, area: ^draw.Rect, columns: int) -> draw.Rect {
-		return studio.flow_next(c, f, area, ui.columns(c, columns))
+	f: music_ui.Flow
+	place :: proc "contextless" (c: ^ui.Context, f: ^music_ui.Flow, area: ^draw.Rect, columns: int) -> draw.Rect {
+		return music_ui.flow_next(c, f, area, ui.columns(c, columns))
 	}
-	if studio.key_button(c, place(c, &f, area, 13), "Space: stop" if g_drums_play else "Space: play", g_drums_play) {
+	if music_ui.key_button(c, place(c, &f, area, 13), "Space: stop" if g_drums_play else "Space: play", g_drums_play) {
 		drums_toggle()
 	}
-	if studio.key_button(c, place(c, &f, area, 25), "Tab: write what I play", g_drums_write) {
+	if music_ui.key_button(c, place(c, &f, area, 25), "Tab: write what I play", g_drums_write) {
 		write_toggle()
 	}
-	for i in 0 ..< beat.PATTERNS {
+	for i in 0 ..< drums.PATTERNS {
 		digit := [1]u8{'1' + u8(i)}
-		if studio.key_button(c, place(c, &f, area, 4), string(digit[:]), i == g_pattern, theme.MUTED if beat.is_empty(&g_drums.patterns[i]) else theme.FG) {
+		if music_ui.key_button(c, place(c, &f, area, 4), string(digit[:]), i == g_pattern, theme.MUTED if drums.is_empty(&g_drums.patterns[i]) else theme.FG) {
 			pattern_show(i)
 		}
 	}
-	if studio.key_button(c, place(c, &f, area, 14), "F6: 32 steps" if g_drums.patterns[g_pattern].steps == 32 else "F6: 16 steps") {
+	if music_ui.key_button(c, place(c, &f, area, 14), "F6: 32 steps" if g_drums.patterns[g_pattern].steps == 32 else "F6: 16 steps") {
 		steps_toggle()
 	}
-	if studio.key_button(c, place(c, &f, area, 18), "Backspace: clear") {
+	if music_ui.key_button(c, place(c, &f, area, 18), "Backspace: clear") {
 		pattern_clear()
 	}
 	tempo_draw(c, place(c, &f, area, 34))
@@ -295,38 +295,38 @@ drums_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	ui.phrase_number(&text, u64(g_drums.swing))
 	ui.phrase_add(&text, " %")
 	ui.label(c, draw.split_right(&swing, ui.columns(c, 13)), ui.phrase_text(&text), theme.FG, .Right)
-	if value, slide := ui.slider(c, swing, u64(g_drums.swing - beat.SWING_LEAST), beat.SWING_MOST - beat.SWING_LEAST); slide != .None {
-		g_drums.swing = int(value) + beat.SWING_LEAST
+	if value, slide := ui.slider(c, swing, u64(g_drums.swing - drums.SWING_LEAST), drums.SWING_MOST - drums.SWING_LEAST); slide != .None {
+		g_drums.swing = int(value) + drums.SWING_LEAST
 		g_changed = true
 	}
 	files_draw(c, &f, area)
 	draw.split_top(area, theme.GAP_OUT)
 
 	f = {}
-	at := beat.Place{link = -1}
+	at := drums.Place{link = -1}
 	if heard := song_heard() - g_player.drums_from; g_drums_play && heard >= 0 {
-		at = beat.place_at(&g_drums_heard, heard, g_beat)
+		at = drums.place_at(&g_drums_heard, heard, g_beat)
 	}
-	if studio.key_button(c, place(c, &f, area, 22), "F5: plays the chain" if g_drums_chained else "F5: plays this one", g_drums_chained) {
+	if music_ui.key_button(c, place(c, &f, area, 22), "F5: plays the chain" if g_drums_chained else "F5: plays this one", g_drums_chained) {
 		g_drums_chained = !g_drums_chained
 	}
 	for link in 0 ..< g_drums.chain_count {
 		digit := [1]u8{'1' + g_drums.chain[link]}
-		if studio.key_button(c, place(c, &f, area, 3), string(digit[:]), g_drums_chained && link == at.link, theme.FG if g_drums_chained else theme.MUTED) {
+		if music_ui.key_button(c, place(c, &f, area, 3), string(digit[:]), g_drums_chained && link == at.link, theme.FG if g_drums_chained else theme.MUTED) {
 			pattern_show(int(g_drums.chain[link]))
 		}
 	}
-	if studio.key_button(c, place(c, &f, area, 7), "+ add") {
+	if music_ui.key_button(c, place(c, &f, area, 7), "+ add") {
 		chain_add()
 	}
-	if studio.key_button(c, place(c, &f, area, 8), "- less") {
+	if music_ui.key_button(c, place(c, &f, area, 8), "- less") {
 		chain_cut()
 	}
 	draw.split_top(area, theme.GAP_OUT)
 
 	heard_here := at.link >= 0 && int(g_drums_heard.chain[at.link]) == g_pattern
 	g_rows = {area.y - g_scroll.area.y + g_scroll.at, ui.line_height(c) + 3 * theme.GAP_IN}
-	for i in 0 ..< beat.DRUMS {
+	for i in 0 ..< drums.DRUMS {
 		row := draw.split_top(area, ui.line_height(c) + 2 * theme.GAP_IN)
 		draw.split_top(area, theme.GAP_IN)
 		drum_draw(c, row, i, at.step if heard_here else -1)
@@ -345,7 +345,7 @@ drum_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, drum, heard: int)
 	p := &g_drums.patterns[g_pattern]
 	ui.label(c, draw.split_left(&row, ui.columns(c, 2)), g_hitters[drum].text, theme.MUTED_HI)
 	muted := drum in g_drums.muted
-	if studio.key_button(c, draw.split_left(&row, ui.columns(c, 12)), beat.g_drums[drum].name, color = theme.MUTED if muted else theme.FG) {
+	if music_ui.key_button(c, draw.split_left(&row, ui.columns(c, 12)), drums.g_drums[drum].name, color = theme.MUTED if muted else theme.FG) {
 		g_drums.muted ~= {drum}
 		g_changed = true
 	}
@@ -353,7 +353,7 @@ drum_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, drum, heard: int)
 	if row.w > ui.columns(c, 56) {
 		level := draw.split_left(&row, ui.columns(c, 10))
 		draw.split_left(&row, theme.GAP_OUT)
-		if value, slide := ui.slider(c, level, u64(g_drums.levels[drum]), beat.LEVEL_MOST, theme.MUTED if muted else theme.ACCENT); slide != .None {
+		if value, slide := ui.slider(c, level, u64(g_drums.levels[drum]), drums.LEVEL_MOST, theme.MUTED if muted else theme.ACCENT); slide != .None {
 			g_drums.levels[drum] = int(value)
 			g_changed = true
 		}

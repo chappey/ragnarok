@@ -2,7 +2,7 @@ package monitor
 
 import "lib:draw"
 import "lib:ipc"
-import "lib:system/machine"
+import "lib:system/hardware"
 import "lib:ui"
 import "lib:ui/theme"
 
@@ -12,7 +12,7 @@ LINES_MOST :: 1024 // our choice: more than the report has, also in a narrow win
 VALUE_AT   :: 12 // where `machine` puts what comes behind a name at the start of a line
 
 @(private = "file")
-g_report: [machine.REPORT_BYTES]u8
+g_report: [hardware.REPORT_BYTES]u8
 @(private = "file")
 g_lines: [LINES_MOST]struct {
 	first, end: int,
@@ -22,7 +22,7 @@ g_lines: [LINES_MOST]struct {
 hardware_draw :: proc "contextless" (r: draw.Rect, t: ^ipc.Telemetry) {
 	c := &g_ui
 	area := ui.panel(c, r)
-	text := machine.report(t, g_report[:])
+	text := hardware.report(t, g_report[:])
 	room := max((area.w - theme.GAP_OUT - 2 * theme.PADDING) / max(c.text.width, 1), 8)
 	count, start := 0, 0
 	for at in 0 ..= len(text) {

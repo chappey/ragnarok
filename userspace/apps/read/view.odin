@@ -1,7 +1,7 @@
 package read
 
-import "lib:document/paper"
 import "lib:document/pdf"
+import "lib:document/pdf_export"
 import "lib:draw"
 import "lib:encoding/charset"
 import "lib:ipc"
@@ -45,7 +45,7 @@ view_draw :: proc "contextless" () {
 		wrong_set("The fonts of the system are missing")
 		document().form = .None
 	}
-	paper.panel_begin(c)
+	pdf_export.panel_begin(c)
 	area := draw.inset(c.surface.clip, theme.PADDING)
 	if is_picking() {
 		chosen := picker_draw(c, area)
@@ -99,7 +99,7 @@ view_draw :: proc "contextless" () {
 	}
 	chosen := g_outline_open && outline_draw(c, part)
 	status_draw(c, status)
-	paper_ended := paper.panel_draw(c, whole_area)
+	paper_ended := pdf_export.panel_draw(c, whole_area)
 	app.frame_end(c)
 	if paper_ended {
 		paper_say()
@@ -185,8 +185,8 @@ outline_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> bool {
 @(private = "file")
 status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	r := r
-	if paper.is_open() {
-		ui.label(c, r, paper.hint(), theme.MUTED_HI)
+	if pdf_export.is_open() {
+		ui.label(c, r, pdf_export.hint(), theme.MUTED_HI)
 		return
 	}
 	page, count := page_now()

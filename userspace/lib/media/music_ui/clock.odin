@@ -9,7 +9,7 @@ for a patch of lib:media/synth, .synth files, and writing WAV and FLAC files. Se
   envelope.odin the envelopes of a sound, to pull
   file.odin     what programs write and read
 */
-package studio
+package music_ui
 
 import "base:intrinsics"
 import "lib:draw"

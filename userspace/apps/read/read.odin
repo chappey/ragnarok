@@ -25,7 +25,7 @@ Try: run --file /a.pdf read
 */
 package read
 
-import "lib:document/paper"
+import "lib:document/pdf_export"
 import "lib:encoding/charset"
 import "lib:ipc"
 import "lib:ui"
@@ -126,7 +126,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		g_letters_wait, g_letters_stopped = true, false
 		defer g_letters_wait = false
 		now := ipc.now_us()
-		if !paper.is_open() { // it needs the text as it is
+		if !pdf_export.is_open() { // it needs the text as it is
 			due |= reload_look(now)
 		}
 		due |= glide_step(now) | search_step()
@@ -147,7 +147,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			due = true
 			continue
 		}
-		if paper.is_working() {
+		if pdf_export.is_working() {
 			due, woken = paper_step(), false
 			continue
 		}
@@ -186,7 +186,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if at := state_due(); at != 0 && g_glide_us == 0 {
 			until = min(until, at)
 		}
-		if g_reload_us != 0 && !paper.is_open() {
+		if g_reload_us != 0 && !pdf_export.is_open() {
 			until = min(until, g_reload_us)
 		}
 		if g_note != "" {
@@ -216,7 +216,7 @@ words_given :: proc "contextless" () -> string {
 // Ends the program.
 @(private = "file")
 leave :: proc "contextless" () -> ! {
-	paper.stop()
+	pdf_export.stop()
 	state_end()
 	ipc.exit()
 }
@@ -288,7 +288,7 @@ file_open :: proc "contextless" (path: string, again := false) {
 	tiles_forget()
 	g_failed, g_outline_open, g_overview, g_focus = false, false, false, .Text
 	g_awaits, g_message, g_hover = .Nothing, "", {} // all of the last document
-	paper.stop()
+	pdf_export.stop()
 	files := &given().files
 	g_seen = ipc.fs_watch(files)
 	g_reload_us = 0
@@ -480,7 +480,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> (due: bool
 	case .Blur: g_control, g_shift, g_selecting = false, false, false
 	case .Drop:
 		if app.g_dropped_count > 0 {
-			paper.stop()
+			pdf_export.stop()
 			state_end()
 			document_drop(document())
 			places_forget()
@@ -492,7 +492,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> (due: bool
 		}
 		return true
 	case .Chosen:
-		if paper.takes_chosen() {
+		if pdf_export.takes_chosen() {
 			paper_save()
 		} else {
 			chosen_open()
@@ -510,7 +510,7 @@ event_take :: proc "contextless" (event: ipc.Event, key: keys.Key) -> (due: bool
 	is_shown := document().form != .None && !is_picking()
 	#partial switch event.kind {
 	case .Button:
-		if is_shown && !g_overview && !paper.is_open() {
+		if is_shown && !g_overview && !pdf_export.is_open() {
 			mouse_take(event.code, event.down, at)
 		}
 		view_draw() // or a second click could take the place of the first
@@ -612,8 +612,8 @@ key_take :: proc "contextless" (key: keys.Key) {
 		picker_key(key)
 		return
 	}
-	if paper.is_open() {
-		paper.key(key)
+	if pdf_export.is_open() {
+		pdf_export.key(key)
 		paper_say()
 		return
 	}

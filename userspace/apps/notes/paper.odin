@@ -1,7 +1,7 @@
 package notes
 
-import "lib:document/paper"
 import "lib:document/pdf"
+import "lib:document/pdf_export"
 import "lib:fmt"
 import "lib:ui"
 
@@ -24,7 +24,7 @@ paper_ask :: proc "contextless" () {
 		message_set("There is no note open")
 		return
 	}
-	paper.ask(paper_source(), ui.field_text(&g_open.name))
+	pdf_export.ask(paper_source(), ui.field_text(&g_open.name))
 	paper_say()
 }
 
@@ -33,21 +33,21 @@ paper_save :: proc "contextless" () {
 	source := paper_source()
 	g_title.count = 0
 	title_make(&g_title)
-	paper.chosen_save(source, ui.field_text(&g_open.name), ui.field_text(&g_title))
+	pdf_export.chosen_save(source, ui.field_text(&g_open.name), ui.field_text(&g_title))
 	paper_say()
 }
 
 // Goes on with counting or writing. True if that shows.
 paper_step :: proc "contextless" () -> bool {
-	shows := paper.step(paper_source())
+	shows := pdf_export.step(paper_source())
 	paper_say()
 	return shows
 }
 
 paper_say :: proc "contextless" () {
-	if paper.g_note.count > 0 {
-		message_set(ui.phrase_text(&paper.g_note))
-		g_message_is_good = !paper.g_is_trouble
+	if pdf_export.g_note.count > 0 {
+		message_set(ui.phrase_text(&pdf_export.g_note))
+		g_message_is_good = !pdf_export.g_is_trouble
 	}
 }
 

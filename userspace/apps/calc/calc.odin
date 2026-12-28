@@ -8,7 +8,7 @@ Calculator, with a mode for programmers. Services 43
 */
 package calc
 
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:ipc"
 import "lib:math"
 import "lib:ui"
@@ -17,12 +17,12 @@ import "lib:ui/keys"
 
 ENTRIES_MOST :: 100 // our choice: in the history of each mode. The oldest one goes first
 WHOLE_MOST   :: f64(1 << 53) // up to here an f64 has every whole number
-#assert(calc.TEXT_MOST <= ui.FIELD_BYTES)
+#assert(formulas.TEXT_MOST <= ui.FIELD_BYTES)
 
 Entry :: struct {
-	text:         [calc.TEXT_MOST]u8,
+	text:         [formulas.TEXT_MOST]u8,
 	text_count:   int,
-	result:       [calc.FORMAT_BYTES]u8, // as it was shown then, since another width or base would change it
+	result:       [formulas.FORMAT_BYTES]u8, // as it was shown then, since another width or base would change it
 	result_count: int,
 	number_count: int, // of that, without a unit
 }
@@ -31,16 +31,16 @@ Entry :: struct {
 Page :: struct {
 	entries: [ENTRIES_MOST]Entry,
 	list:    ui.List, // `plain` while none of them is recalled
-	ans:     calc.Value, // the bits are those of the same number in 64 bits, so any width can be read from them
+	ans:     formulas.Value, // the bits are those of the same number in 64 bits, so any width can be read from them
 	is_new:  bool, // it was worked out since the user came here
 }
 
 g_ui: ui.Context
-g_pages: [calc.Mode]Page
-g_mode: calc.Mode
+g_pages: [formulas.Mode]Page
+g_mode: formulas.Mode
 g_width := uint(64)
 g_signed := true
-g_base: calc.Base // that is copied, and that the history gets
+g_base: formulas.Base // that is copied, and that the history gets
 g_field: ui.Field
 g_draft: ui.Field // what was typed before an entry was recalled
 g_why: string // what was wrong with the last Enter, until something is typed
@@ -102,7 +102,7 @@ window_draw :: proc "contextless" () {
 			g_function = click.number
 		case .Copy:   result_copy()
 		case .Base:
-			g_base = calc.Base(click.number)
+			g_base = formulas.Base(click.number)
 			result_copy()
 		}
 	}
@@ -165,7 +165,7 @@ command_take :: proc "contextless" (key: keys.Key) {
 	switch key {
 	case keys.CONTROL | 'w': g_width = g_width * 2 if g_width < 64 else 8
 	case keys.CONTROL | 't': g_signed = !g_signed
-	case keys.CONTROL | 'b': g_base = calc.Base((int(g_base) + 1) % len(calc.Base))
+	case keys.CONTROL | 'b': g_base = formulas.Base((int(g_base) + 1) % len(formulas.Base))
 	}
 }
 
@@ -184,7 +184,7 @@ type :: proc "contextless" (key: keys.Key) {
 		case '+', '*', '/', '%', '^', '&', '|', '<', '>': ui.field_set(&g_field, "ans")
 		}
 	}
-	if g_field.count == calc.TEXT_MOST && key >= ' ' && key <= '~' {
+	if g_field.count == formulas.TEXT_MOST && key >= ' ' && key <= '~' {
 		ui.phrase_add(&g_note, "The line is full")
 		return
 	}
@@ -213,11 +213,11 @@ paste :: proc "contextless" (text: string) {
 		text = text[:len(text) - 1]
 	}
 	field := &g_lines[g_function] if g_graph_on else &g_field
-	if len(text) > calc.TEXT_MOST - field.count {
+	if len(text) > formulas.TEXT_MOST - field.count {
 		ui.phrase_add(&g_note, "Too long to paste")
 		return
 	}
-	clean: [calc.TEXT_MOST]u8
+	clean: [formulas.TEXT_MOST]u8
 	for i in 0 ..< len(text) {
 		c := text[i]
 		clean[i] = c if c >= ' ' && c <= '~' else ' ' if c == '\n' || c == '\r' || c == '\t' else '?'
@@ -229,13 +229,13 @@ paste :: proc "contextless" (text: string) {
 	g_why = ""
 }
 
-setup :: proc "contextless" () -> calc.Setup {
+setup :: proc "contextless" () -> formulas.Setup {
 	return {mode = g_mode, width = g_width, signed = g_signed, ans = g_pages[g_mode].ans}
 }
 
 // What a line comes to.
 Outcome :: struct {
-	value: calc.Value,
+	value: formulas.Value,
 	unit:  ^Unit, // of the value, or nil
 	why:   string, // there is no result
 	at:    int, // the place of that in the text
@@ -253,11 +253,11 @@ line_evaluate :: proc "contextless" (text: string) -> (o: Outcome) {
 		}
 	}
 	number := text if c.from == nil else c.number
-	error: calc.Error
+	error: formulas.Error
 	if c.from != nil && blank(number) {
 		o.value.number = 1
 	} else {
-		o.value, error, o.at = calc.evaluate(number, setup())
+		o.value, error, o.at = formulas.evaluate(number, setup())
 	}
 	if c.from != nil && error == .None {
 		x := o.value.number
@@ -267,7 +267,7 @@ line_evaluate :: proc "contextless" (text: string) -> (o: Outcome) {
 		o.value.number, o.unit = unit_convert(x, c.from, c.to), c.to
 		error = .Too_Large if math.is_inf(o.value.number) else .None
 	}
-	o.why = calc.error_text(error)
+	o.why = formulas.error_text(error)
 	return
 }
 
@@ -281,7 +281,7 @@ blank :: proc "contextless" (text: string) -> bool {
 }
 
 // The result as it is shown. `count` is how long the number in it is.
-outcome_format :: proc "contextless" (buffer: ^[calc.FORMAT_BYTES]u8, o: Outcome, base: calc.Base) -> (text: string, count: int) {
+outcome_format :: proc "contextless" (buffer: ^[formulas.FORMAT_BYTES]u8, o: Outcome, base: formulas.Base) -> (text: string, count: int) {
 	count = len(value_format(buffer, o.value, base))
 	end := count
 	if o.unit != nil {
@@ -315,7 +315,7 @@ enter :: proc "contextless" () {
 	result, entry.number_count = outcome_format(&entry.result, o, g_base if g_base != .Bin else .Hex)
 	entry.result_count = len(result)
 	page.list = {count = count + 1, top = count, plain = true}
-	page.ans, page.is_new = {number = value.number, bits = calc.bits_extend(value.bits, g_width, g_signed)}, true
+	page.ans, page.is_new = {number = value.number, bits = formulas.bits_extend(value.bits, g_width, g_signed)}, true
 	line_clear()
 }
 
@@ -371,8 +371,8 @@ bit_change :: proc "contextless" (bit: uint) {
 	if o.why != "" || bit >= g_width {
 		return
 	}
-	buffer: [calc.FORMAT_BYTES]u8
-	text := calc.bits_format(&buffer, o.value.bits ~ (1 << bit), g_width, g_signed, g_base if g_base != .Bin else .Hex)
+	buffer: [formulas.FORMAT_BYTES]u8
+	text := formulas.bits_format(&buffer, o.value.bits ~ (1 << bit), g_width, g_signed, g_base if g_base != .Bin else .Hex)
 	ui.field_set(&g_field, text)
 	g_why = ""
 	g_pages[g_mode].list.plain = true
@@ -396,16 +396,16 @@ recall_by :: proc "contextless" (by: int) {
 value_shown :: proc "contextless" () -> Outcome {
 	if g_field.count == 0 {
 		ans := g_pages[g_mode].ans
-		return {value = {number = ans.number, bits = ans.bits & calc.mask(g_width)}}
+		return {value = {number = ans.number, bits = ans.bits & formulas.mask(g_width)}}
 	}
 	return line_evaluate(ui.field_text(&g_field))
 }
 
-value_format :: proc "contextless" (buffer: ^[calc.FORMAT_BYTES]u8, value: calc.Value, base: calc.Base) -> string {
+value_format :: proc "contextless" (buffer: ^[formulas.FORMAT_BYTES]u8, value: formulas.Value, base: formulas.Base) -> string {
 	if g_mode == .Standard {
-		return calc.number_format(buffer, value.number)
+		return formulas.number_format(buffer, value.number)
 	}
-	return calc.bits_format(buffer, value.bits, g_width, g_signed, base)
+	return formulas.bits_format(buffer, value.bits, g_width, g_signed, base)
 }
 
 result_copy :: proc "contextless" () {
@@ -419,7 +419,7 @@ result_copy :: proc "contextless" () {
 		ui.phrase_add(&g_note, "There is no result to copy")
 		return
 	}
-	buffer: [calc.FORMAT_BYTES]u8
+	buffer: [formulas.FORMAT_BYTES]u8
 	text := value_format(&buffer, o.value, g_base)
 	ipc.clip_copy(transmute([]u8)text)
 	ui.phrase_add(&g_note, "Copied ", text)
@@ -429,12 +429,12 @@ result_copy :: proc "contextless" () {
 screen_set :: proc "contextless" (number: int) {
 	g_graph_on, g_drags, g_traces = number == 2, false, false
 	if !g_graph_on {
-		mode_set(calc.Mode(number))
+		mode_set(formulas.Mode(number))
 	}
 }
 
 // A result that the user has just worked out goes along as `ans`, if the other mode can hold it exactly.
-mode_set :: proc "contextless" (mode: calc.Mode) {
+mode_set :: proc "contextless" (mode: formulas.Mode) {
 	if mode == g_mode {
 		return
 	}
@@ -447,7 +447,7 @@ mode_set :: proc "contextless" (mode: calc.Mode) {
 				to.ans.bits = u64(i64(x)) if x < 0 else u64(x)
 			}
 		case .Standard:
-			bits := calc.bits_extend(from.ans.bits & calc.mask(g_width), g_width, g_signed)
+			bits := formulas.bits_extend(from.ans.bits & formulas.mask(g_width), g_width, g_signed)
 			x := f64(i64(bits)) if g_signed else f64(bits)
 			if abs(x) <= WHOLE_MOST {
 				to.ans.number = x

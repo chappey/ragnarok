@@ -1,7 +1,7 @@
 package read
 
-import "lib:document/paper"
 import "lib:document/pdf"
+import "lib:document/pdf_export"
 import "lib:encoding/xml"
 import "lib:fmt"
 import "lib:ipc"
@@ -20,13 +20,13 @@ paper_ask :: proc "contextless" () {
 		return
 	}
 	path: [ipc.PATH_BYTES_MOST * 2]u8
-	paper.ask(paper_source(), path_or_name(path[:]))
+	pdf_export.ask(paper_source(), path_or_name(path[:]))
 	paper_say()
 }
 
 // Goes on with counting or writing. True if that shows.
 paper_step :: proc "contextless" () -> bool {
-	shows := paper.step(paper_source())
+	shows := pdf_export.step(paper_source())
 	paper_say()
 	return shows
 }
@@ -49,7 +49,7 @@ title_of :: proc "contextless" (d: ^Document) -> string {
 // Writes it if the user has chosen a file.
 paper_save :: proc "contextless" () {
 	path: [ipc.PATH_BYTES_MOST * 2]u8
-	paper.chosen_save(paper_source(), path_or_name(path[:]), title_of(document()), picture_put)
+	pdf_export.chosen_save(paper_source(), path_or_name(path[:]), title_of(document()), picture_put)
 	paper_say()
 }
 
@@ -60,14 +60,14 @@ path_or_name :: proc "contextless" (into: []u8) -> string {
 }
 
 paper_say :: proc "contextless" () {
-	if paper.g_note.count > 0 {
-		g_message = ui.phrase_text(&paper.g_note)
+	if pdf_export.g_note.count > 0 {
+		g_message = ui.phrase_text(&pdf_export.g_note)
 	}
 }
 
 // Whether what is in the bar says that it is done
 paper_is_saved :: proc "contextless" () -> bool {
-	return raw_data(g_message) == &paper.g_note.bytes[0] && !paper.g_is_trouble
+	return raw_data(g_message) == &pdf_export.g_note.bytes[0] && !pdf_export.g_is_trouble
 }
 
 @(private = "file")

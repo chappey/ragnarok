@@ -1,8 +1,8 @@
 package synth_app
 
 import "lib:ipc"
-import "lib:media/beat"
-import "lib:media/studio"
+import "lib:media/drums"
+import "lib:media/music_ui"
 import "lib:media/synth"
 import "lib:ui/app"
 
@@ -19,7 +19,7 @@ g_click_note: synth.Note
 sound_open :: proc "contextless" () {
 	synth.open(&g_synth)
 	g_player.voices = &g_synth
-	beat.open(&g_player.kit)
+	drums.open(&g_player.kit)
 	g_click = synth.patch_default()
 	for setting in ([?]struct {param: synth.Param, value: i32} {
 		{.Wave_A, 0}, {.Decay, 40}, {.Sustain, 0}, {.Release, 40}, {.Volume, 75},
@@ -67,7 +67,7 @@ song_runs :: proc "contextless" () -> bool {
 
 // Where the song is for whoever listens. It is never below 0, as the song begins later than the delay is long.
 song_heard :: proc "contextless" () -> int {
-	return max(g_player.song - studio.delay(), 0)
+	return max(g_player.song - music_ui.delay(), 0)
 }
 
 // Fills the stream as far as it should be. While all is silent nothing is written, so the first note is heard sooner.
@@ -76,10 +76,10 @@ sound_feed :: proc "contextless" () {
 	if s == nil {
 		return
 	}
-	studio.frame_heard() // sees what was taken
+	music_ui.frame_heard() // sees what was taken
 	record_check()
 	for song_runs() || !synth.is_silent(&g_synth) {
-		room := studio.frames_wanted()
+		room := music_ui.frames_wanted()
 		if room == 0 {
 			return
 		}

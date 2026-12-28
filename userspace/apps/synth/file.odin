@@ -3,9 +3,9 @@ package synth_app
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:media/beat"
+import "lib:media/drums"
+import "lib:media/music_ui"
 import "lib:media/song"
-import "lib:media/studio"
 import "lib:media/synth"
 import "lib:ui/app"
 
@@ -27,7 +27,7 @@ g_text: [ini.BYTES_MOST]u8
 g_mixed: app.Folder // only its path counts: the last file that had lost titles. Nothing is written there
 
 file_name :: proc "contextless" () -> string {
-	return studio.folder_name(&g_file) if g_file_is_there else "New"
+	return music_ui.folder_name(&g_file) if g_file_is_there else "New"
 }
 
 file_leave :: proc "contextless" () {
@@ -62,7 +62,7 @@ song_save :: proc "contextless" () {
 		message_set("Not saved: the loops have too many notes for a file", wrong = true)
 		return
 	}
-	if failed := studio.text_save(&g_save, &g_file, g_text[:w.count]); failed != .None {
+	if failed := music_ui.text_save(&g_save, &g_file, g_text[:w.count]); failed != .None {
 		message_set("Not saved: ", ipc.fs_error_text(failed), wrong = true)
 		return
 	}
@@ -93,15 +93,15 @@ song_write :: proc "contextless" (w: ^ini.Writer) -> ini.Error {
 		@(static) text: [24]u8
 		return ini.put(w, section, key, fmt.bprintf(text[:], "%i", value))
 	}
-	untouched: beat.Beat
-	beat.start(&untouched)
+	untouched: drums.Beat
+	drums.start(&untouched)
 	has_drums := g_drums != untouched
 	ini.put(w, "song", "version", VERSION_2 if has_drums else VERSION) or_return
 	number(w, "song", "beat", g_beat) or_return
 	number(w, "song", "round", g_round) or_return
 	number(w, "song", "picked", g_slot) or_return
 	if has_drums {
-		beat.write(&g_drums, w) or_return
+		drums.write(&g_drums, w) or_return
 	}
 	@(static) section: [24]u8
 	for &patch, i in g_patches {
@@ -130,14 +130,14 @@ song_write :: proc "contextless" (w: ^ini.Writer) -> ini.Error {
 // Takes over that file, and leaves what was there if it is none.
 song_open :: proc "contextless" (file: app.Folder) {
 	file := file
-	text, failed, error := studio.text_load(&file, g_text[:], "song", VERSION, VERSION_2)
+	text, failed, error := music_ui.text_load(&file, g_text[:], "song", VERSION, VERSION_2)
 	switch error {
 	case .None:
 	case .Not_Read:
 		message_set("Not opened: ", ipc.fs_error_text(failed), wrong = true)
 		return
 	case .Not_Ours:
-		if fmt.ends_fold(studio.folder_name(&file), ".song") { // for its patterns and recordings there is no place here
+		if fmt.ends_fold(music_ui.folder_name(&file), ".song") { // for its patterns and recordings there is no place here
 			message_set("Not opened: a .song is for tracker. Only its sounds would fit in here", wrong = true)
 			return
 		}
@@ -182,8 +182,8 @@ song_read :: proc "contextless" (text: string) -> (mixed: bit_set[Mixed]) {
 	has_length: [TRACKS]bool
 	has_keys: [synth.PRESETS]bit_set[0 ..< len(synth.Param) + 1; u64]
 	is_over: [synth.PRESETS]bool // what comes there now belongs to another instrument
-	drums: beat.Beat
-	beat.read_begin(&drums)
+	beat: drums.Beat
+	drums.read_begin(&beat)
 	has_drums := false
 	titled, place := -1, 0 // the loop of the title, and the one that takes what comes: TRACKS for none
 	r := ini.reader(text)
@@ -201,7 +201,7 @@ song_read :: proc "contextless" (text: string) -> (mixed: bit_set[Mixed]) {
 			}
 			continue
 		}
-		if i, ok := studio.section_number(section, "instrument ", len(g_patches)); ok {
+		if i, ok := music_ui.section_number(section, "instrument ", len(g_patches)); ok {
 			number := patch_key(key) or_continue
 			if number in has_keys[i] {
 				is_over[i] = true
@@ -211,7 +211,7 @@ song_read :: proc "contextless" (text: string) -> (mixed: bit_set[Mixed]) {
 			if !is_over[i] {
 				synth.patch_read(&g_patches[i], key, value)
 			}
-		} else if i, ok = studio.section_number(section, "loop ", TRACKS); ok {
+		} else if i, ok = music_ui.section_number(section, "loop ", TRACKS); ok {
 			if i != titled {
 				titled, place = i, i
 			}
@@ -244,11 +244,11 @@ song_read :: proc "contextless" (text: string) -> (mixed: bit_set[Mixed]) {
 			case: synth.patch_read(&t.patch, key, value)
 			}
 		} else {
-			has_drums |= beat.read(&drums, section, key, value)
+			has_drums |= drums.read(&beat, section, key, value)
 		}
 	}
 	if has_drums {
-		g_drums = drums
+		g_drums = beat
 	}
 	for &t in g_tracks {
 		notes_sort(t.notes[:t.count])
@@ -301,11 +301,11 @@ EXPORT_MOST      :: 5 * 60 * synth.RATE // our choice: frames in front of the la
 EXPORT_TAIL_MOST :: 12 * synth.RATE
 
 g_export: struct {
-	out:    studio.Export,
+	out:    music_ui.Export,
 	synth:  synth.Synth, // of its own, so one can go on playing
 	player: Player,
 	tracks: [TRACKS]Track, // as they were
-	drums:  beat.Beat,
+	beat:   drums.Beat,
 	length: int, // frames in front of the last sounds
 }
 
@@ -318,7 +318,7 @@ export_begin :: proc "contextless" () {
 	if g_export.out.runs {
 		return
 	}
-	if app.choose_save("my loops.wav" if loops_count() > 0 else "my beat.wav", studio.EXPORT_ENDINGS + " .song") {
+	if app.choose_save("my loops.wav" if loops_count() > 0 else "my beat.wav", music_ui.EXPORT_ENDINGS + " .song") {
 		g_export_asked = true
 	}
 }
@@ -326,7 +326,7 @@ export_begin :: proc "contextless" () {
 export_write :: proc "contextless" (file: app.Folder) {
 	w := &g_export
 	file := file
-	if fmt.ends_fold(studio.folder_name(&file), ".song") {
+	if fmt.ends_fold(music_ui.folder_name(&file), ".song") {
 		beat_write(file)
 		return
 	}
@@ -347,10 +347,10 @@ export_write :: proc "contextless" (file: app.Folder) {
 	}
 	chain := 0
 	if g_drums_play || g_drums_shown || loops_count() == 0 {
-		w.drums = g_drums_heard
-		beat.open(&w.player.kit)
-		w.player.drums, w.player.drums_beat = &w.drums, g_beat
-		chain = beat.chain_frames(&w.drums, g_beat)
+		w.beat = g_drums_heard
+		drums.open(&w.player.kit)
+		w.player.beat, w.player.drums_beat = &w.beat, g_beat
+		chain = drums.chain_frames(&w.beat, g_beat)
 	}
 	if chain > 0 && g_round > 0 {
 		all := rounds
@@ -363,7 +363,7 @@ export_write :: proc "contextless" (file: app.Folder) {
 	if w.length > EXPORT_MOST && g_round > 0 {
 		w.length = longest * g_round
 	}
-	if wrong := studio.export_begin(&w.out, file); wrong != "" {
+	if wrong := music_ui.export_begin(&w.out, file); wrong != "" {
 		message_set("Not written: ", wrong, wrong = true)
 	}
 }
@@ -381,23 +381,23 @@ beat_write :: proc "contextless" (to: app.Folder) {
 	}
 	defer ipc.memory_free(at, size_of(song.Song))
 	s := (^song.Song)(at)
-	beat.to_song(&g_drums_heard, s, g_beat)
+	drums.to_song(&g_drums_heard, s, g_beat)
 	w := ini.Writer{into = g_text[:]}
 	error := song.head_write(s, &w)
-	for number in 0 ..< beat.PATTERNS {
+	for number in 0 ..< drums.PATTERNS {
 		if error == .None {
 			error = song.pattern_write(s, &w, number)
 		}
 	}
-	if error != .None { // cannot be, as the test of lib:media/beat writes the largest one
+	if error != .None { // cannot be, as the test of lib:media/drums writes the largest one
 		message_set("Not written: it is too long as text", wrong = true)
 		return
 	}
-	if wrong := studio.text_save(&g_save, &file, g_text[:w.count]); wrong != .None {
+	if wrong := music_ui.text_save(&g_save, &file, g_text[:w.count]); wrong != .None {
 		message_set("Not written: ", ipc.fs_error_text(wrong), wrong = true)
 		return
 	}
-	message_set("Wrote ", studio.folder_name(&file), " with the drums, for tracker")
+	message_set("Wrote ", music_ui.folder_name(&file), " with the drums, for tracker")
 }
 
 // A short part of the work. The last sounds are let fade away.
@@ -425,7 +425,7 @@ export_step :: proc "contextless" () {
 			}
 			synth.run(&w.synth, part)
 		}
-		if !studio.export_put(&w.out, part) {
+		if !music_ui.export_put(&w.out, part) {
 			export_end()
 			return
 		}
@@ -434,9 +434,9 @@ export_step :: proc "contextless" () {
 
 @(private="file")
 export_end :: proc "contextless" () {
-	if error := studio.export_end(&g_export.out); error != .None {
+	if error := music_ui.export_end(&g_export.out); error != .None {
 		message_set("Not written: ", ipc.fs_error_text(error), wrong = true)
 	} else {
-		message_set("Wrote ", studio.folder_name(&g_export.out.file))
+		message_set("Wrote ", music_ui.folder_name(&g_export.out.file))
 	}
 }

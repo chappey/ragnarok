@@ -2,7 +2,7 @@ package glyphs
 
 import "lib:encoding/ini"
 import "lib:ipc"
-import "lib:system/keep"
+import "lib:system/config"
 import "lib:ui/app"
 
 /*
@@ -167,7 +167,7 @@ list_put :: proc "contextless" (w: ^ini.Writer, key: string, l: ^List) -> ini.Er
 
 state_begin :: proc "contextless" () {
 	if file := state_file(); file != nil {
-		text, _ := keep.load(file)
+		text, _ := config.load(file)
 		g_state = state_read(text)
 	}
 }
@@ -176,7 +176,7 @@ state_begin :: proc "contextless" () {
 @(private = "file")
 state_write :: proc "contextless" (file: ^ipc.Files) -> ipc.Fs_Error {
 	s: State
-	error := keep.change(file, "", proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
+	error := config.change(file, "", proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
 		s := (^State)(data)
 		s^ = state_read(text)
 		for change in g_changes[:g_change_count] {

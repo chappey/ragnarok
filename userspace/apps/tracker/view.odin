@@ -2,8 +2,8 @@ package tracker
 
 import "lib:draw"
 import "lib:ipc"
+import "lib:media/music_ui"
 import "lib:media/song"
-import "lib:media/studio"
 import "lib:media/synth"
 import "lib:ui"
 import "lib:ui/app"
@@ -149,7 +149,7 @@ song_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	ui.phrase_add(&text, " of ")
 	ui.phrase_number(&text, u64(g_song.order_count))
 	ui.label(c, left, ui.phrase_text(&text))
-	studio.scope_draw(c.surface, inner, synth.is_silent(&g_voices))
+	music_ui.scope_draw(c.surface, inner, synth.is_silent(&g_voices))
 }
 
 // The patterns in their order. What does not fit is left out so that the one with the cursor is seen.
@@ -164,7 +164,7 @@ order_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	for place in first ..< min(first + fits, g_song.order_count) {
 		r := draw.split_left(&row, width)
 		draw.split_left(&row, theme.GAP_IN)
-		if studio.key_button(c, r, number_of(int(g_song.order[place]) + 1), place == g_place) {
+		if music_ui.key_button(c, r, number_of(int(g_song.order[place]) + 1), place == g_place) {
 			place_set(place)
 		}
 	}
@@ -172,34 +172,34 @@ order_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 
 @(private="file")
 tools_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
-	f: studio.Flow
-	place :: proc "contextless" (c: ^ui.Context, f: ^studio.Flow, area: ^draw.Rect, columns: int) -> draw.Rect {
-		return studio.flow_next(c, f, area, ui.columns(c, columns))
+	f: music_ui.Flow
+	place :: proc "contextless" (c: ^ui.Context, f: ^music_ui.Flow, area: ^draw.Rect, columns: int) -> draw.Rect {
+		return music_ui.flow_next(c, f, area, ui.columns(c, columns))
 	}
-	if studio.key_button(c, place(c, &f, area, 13), "Space: stop" if g_plays else "Space: play", g_plays && !g_player.stays) {
+	if music_ui.key_button(c, place(c, &f, area, 13), "Space: stop" if g_plays else "Space: play", g_plays && !g_player.stays) {
 		play_toggle(stays = false)
 	}
-	if studio.key_button(c, place(c, &f, area, 16), "Enter: pattern", g_plays && g_player.stays) {
+	if music_ui.key_button(c, place(c, &f, area, 16), "Enter: pattern", g_plays && g_player.stays) {
 		play_toggle(stays = true)
 	}
-	if studio.key_button(c, place(c, &f, area, 10), "F3 sound") {
+	if music_ui.key_button(c, place(c, &f, area, 10), "F3 sound") {
 		sound_page_toggle()
 	}
-	if studio.key_button(c, place(c, &f, area, 8), "F6 new") {
+	if music_ui.key_button(c, place(c, &f, area, 8), "F6 new") {
 		pattern_new()
 	}
-	if studio.key_button(c, place(c, &f, area, 10), "F7 again") {
+	if music_ui.key_button(c, place(c, &f, area, 10), "F7 again") {
 		pattern_again()
 	}
-	if studio.key_button(c, place(c, &f, area, 9), "F8 copy") {
+	if music_ui.key_button(c, place(c, &f, area, 9), "F8 copy") {
 		pattern_copy()
 	}
-	if studio.key_button(c, place(c, &f, area, 11), "F9 remove") {
+	if music_ui.key_button(c, place(c, &f, area, 11), "F9 remove") {
 		place_remove()
 	}
 	text: ui.Phrase
 	ui.phrase_add(&text, "F4 step ", number_of(g_step))
-	if studio.key_button(c, place(c, &f, area, 11), ui.phrase_text(&text)) {
+	if music_ui.key_button(c, place(c, &f, area, 11), ui.phrase_text(&text)) {
 		step_next()
 	}
 	if by := arrows_draw(c, place(c, &f, area, 14), "Octave ", number_of(g_octave)); by != 0 {
@@ -215,16 +215,16 @@ tools_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) {
 	if now := int(value) + song.TEMPO_LEAST; slide != .None && now != g_song.tempo {
 		speeds_set(now, g_song.speed)
 	}
-	if studio.key_button(c, place(c, &f, area, 12), "Ctrl+O open") {
+	if music_ui.key_button(c, place(c, &f, area, 12), "Ctrl+O open") {
 		ask(.Open)
 	}
-	if studio.key_button(c, place(c, &f, area, 12), "Ctrl+S save") {
+	if music_ui.key_button(c, place(c, &f, area, 12), "Ctrl+S save") {
 		song_save()
 	}
-	if studio.key_button(c, place(c, &f, area, 15), "Ctrl+E export", g_export.out.runs) {
+	if music_ui.key_button(c, place(c, &f, area, 15), "Ctrl+E export", g_export.out.runs) {
 		export_begin()
 	}
-	if studio.key_button(c, place(c, &f, area, 18), "Ctrl+R recording") {
+	if music_ui.key_button(c, place(c, &f, area, 18), "Ctrl+R recording") {
 		app.choose_open(RECORDING_ENDINGS)
 	}
 	draw.split_top(area, theme.GAP_OUT)

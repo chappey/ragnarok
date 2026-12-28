@@ -2,7 +2,7 @@ package edit
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:text/pattern"
+import "lib:text/regex"
 import "lib:ui/keys"
 
 /*
@@ -19,7 +19,7 @@ g_ask: struct {
 	done:       int,
 	line:       int, // of the match that is asked about,
 	from, to:   int, // and it
-	m:          pattern.Places,
+	m:          regex.Places,
 }
 
 // Bytes that are put together
@@ -67,7 +67,7 @@ find_take :: proc "contextless" (text: string) {
 		return
 	}
 	if error := pattern_set(text); error != .None {
-		status_set(pattern.error_text(error))
+		status_set(regex.error_text(error))
 		return
 	}
 	g_search_count = copy(g_search[:], text)
@@ -85,7 +85,7 @@ with_take :: proc "contextless" (text: string) {
 // The first match that begins at `from` or later, and before `limit`. One of nothing at `never` does not count: it
 // would be right behind another.
 @(private="file")
-match_find :: proc "contextless" (from, limit, never: int, end_us: u64) -> (line: int, m: pattern.Places, ok, late: bool) {
+match_find :: proc "contextless" (from, limit, never: int, end_us: u64) -> (line: int, m: regex.Places, ok, late: bool) {
 	from := from
 	for from <= g.count && from < limit {
 		if ipc.now_us() > end_us {
@@ -93,7 +93,7 @@ match_find :: proc "contextless" (from, limit, never: int, end_us: u64) -> (line
 		}
 		line = line_start(from)
 		end := line_end(line)
-		if m, ok = pattern.find(&g_pattern, &g_machine, g.text[line:end], from - line); !ok {
+		if m, ok = regex.find(&g_pattern, &g_machine, g.text[line:end], from - line); !ok {
 			from = end + 1
 			continue
 		}
@@ -212,7 +212,7 @@ rest_replace :: proc "contextless" (from, limit: int) -> string {
 
 // What takes the place of a match: g_with, with & and \0 for all of it, \1 to \9 for its groups, and \n and \t.
 @(private="file")
-with_add :: proc "contextless" (into: ^Making, line: int, m: pattern.Places) {
+with_add :: proc "contextless" (into: ^Making, line: int, m: regex.Places) {
 	with := string(g_with[:g_with_count])
 	for i := 0; i < len(with) && !into.full; i += 1 {
 		group := -1

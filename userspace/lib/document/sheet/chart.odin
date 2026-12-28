@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package lib_sheet
 
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:math"
 
 /*
@@ -19,11 +19,11 @@ Chart_Point :: struct {
 }
 
 Chart_Data :: struct {
-	range:     calc.Range, // that this is from, as of `revision`
+	range:     formulas.Range, // that this is from, as of `revision`
 	revision:  u64,
 	tab:       u8, // its sheet
 	across:    bool, // each row is a series
-	data:      calc.Range, // the values
+	data:      formulas.Range, // the values
 	names:     bool, // of series, before them
 	places:    bool, // the same for places along the axis
 	count:     int, // values of each series
@@ -38,7 +38,7 @@ Chart_Data :: struct {
 }
 
 // The cell with a value of a series, or with -1 the one that names it
-chart_cell :: proc "contextless" (g: ^Chart_Data, series, i: int) -> calc.Cell {
+chart_cell :: proc "contextless" (g: ^Chart_Data, series, i: int) -> formulas.Cell {
 	line := g.series[series]
 	if g.across {
 		return {g.data.first.column + i32(i), line}
@@ -63,7 +63,7 @@ chart_make :: proc "contextless" (s: ^Sheet, g: ^Chart_Data) {
 	if range.last.row < range.first.row || range.last.column < range.first.column {
 		return
 	}
-	columns, rows := calc.range_size(range)
+	columns, rows := formulas.range_size(range)
 	g.data = range
 
 	// Names above, and places at the left
@@ -74,7 +74,7 @@ chart_make :: proc "contextless" (s: ^Sheet, g: ^Chart_Data) {
 		first, last, before := 0.0, 0.0, 0.0
 		even := true
 		top := range.first.row + (1 if above else 0)
-		walk: calc.Walk
+		walk: formulas.Walk
 		for c in cell_next(s, {{range.first.column, top}, {range.first.column, range.last.row}}, &walk) {
 			#partial switch c.kind {
 			case .Text: texts += 1
@@ -93,7 +93,7 @@ chart_make :: proc "contextless" (s: ^Sheet, g: ^Chart_Data) {
 	}
 	g.data.first.row += 1 if above else 0
 	g.data.first.column += 1 if left else 0
-	columns, rows = calc.range_size(g.data)
+	columns, rows = formulas.range_size(g.data)
 	g.across = columns > rows
 	g.names, g.places = (left if g.across else above), (above if g.across else left)
 	g.count = columns if g.across else rows
@@ -130,7 +130,7 @@ chart_make :: proc "contextless" (s: ^Sheet, g: ^Chart_Data) {
 
 // The lines beside the values, from `first` to `last` steps
 Chart_Axis :: struct {
-	step:        calc.Step,
+	step:        formulas.Step,
 	first, last: int,
 	low, high:   f64, // the values at those two
 }
@@ -145,7 +145,7 @@ chart_axis :: proc "contextless" (s: ^Sheet, g: ^Chart_Data, part: f64) -> (a: C
 		around := 1 if abs(low) < 1e15 else abs(low) / 10 // 1 is nothing beside a large one
 		low, high = low - around, high + around
 	}
-	a.step = calc.step_find((high - low) * part)
+	a.step = formulas.step_find((high - low) * part)
 	a.first, a.last = int(math.floor(low / a.step.size + 1e-9)), int(math.ceil(high / a.step.size - 1e-9))
 	a.last = max(a.last, a.first + 1) // the smallest numbers are closer than any step
 	a.low, a.high = f64(a.first) * a.step.size, f64(a.last) * a.step.size
@@ -166,17 +166,17 @@ chart_series_name :: proc "contextless" (s: ^Sheet, g: ^Chart_Data, series: int,
 		}
 	}
 	if !g.across {
-		return string(buffer[:calc.cell_write(buffer[:], {g.series[series], 0}, has_row = false)])
+		return string(buffer[:formulas.cell_write(buffer[:], {g.series[series], 0}, has_row = false)])
 	}
-	inner: [calc.FORMAT_BYTES]u8
+	inner: [formulas.FORMAT_BYTES]u8
 	count := copy(buffer[:], "Row ")
-	count += copy(buffer[count:], calc.number_format(&inner, f64(g.series[series] + 1)))
+	count += copy(buffer[count:], formulas.number_format(&inner, f64(g.series[series] + 1)))
 	return string(buffer[:count])
 }
 
 // The number at a line of the axis
-chart_axis_text :: proc "contextless" (s: ^Sheet, g: ^Chart_Data, buffer: ^[SHOW_BYTES]u8, step: calc.Step, i: int) -> string {
-	number := calc.number_from_decimal(u64(abs(i) * step.digit), step.exponent)
+chart_axis_text :: proc "contextless" (s: ^Sheet, g: ^Chart_Data, buffer: ^[SHOW_BYTES]u8, step: formulas.Step, i: int) -> string {
+	number := formulas.number_from_decimal(u64(abs(i) * step.digit), step.exponent)
 	number = -number if i < 0 else number
 	format := g.format
 	if format.style == .Auto {
@@ -185,7 +185,7 @@ chart_axis_text :: proc "contextless" (s: ^Sheet, g: ^Chart_Data, buffer: ^[SHOW
 	if step.exponent > 11 || step.exponent < -9 {
 		format.style = .Scientific
 	}
-	format.places = u8(clamp(-step.exponent - (2 if format.style == .Percent else 0), 0, calc.PLACES_MOST))
+	format.places = u8(clamp(-step.exponent - (2 if format.style == .Percent else 0), 0, formulas.PLACES_MOST))
 	return number_show(s.comma, number, format, true, buffer)
 }
 
@@ -201,6 +201,6 @@ chart_place_text :: proc "contextless" (s: ^Sheet, g: ^Chart_Data, i: int, buffe
 		}
 		return first_line(cell_show(s, cell_find(s, at), 24, true, buffer))
 	}
-	inner: [calc.FORMAT_BYTES]u8
-	return string(buffer[:copy(buffer[:], calc.number_format(&inner, f64(index + 1)))])
+	inner: [formulas.FORMAT_BYTES]u8
+	return string(buffer[:copy(buffer[:], formulas.number_format(&inner, f64(index + 1)))])
 }

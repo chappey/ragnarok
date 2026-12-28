@@ -1,7 +1,7 @@
 package tools
 
 import "lib:ipc"
-import "lib:text/pattern"
+import "lib:text/regex"
 
 /*
 A script of `sed` is some commands with ; between them. Each has at most two addresses in front, a line
@@ -20,7 +20,7 @@ Address :: struct {
 		Match,
 	},
 	number:  int,
-	pattern: pattern.Pattern,
+	pattern: regex.Pattern,
 }
 
 Command :: struct {
@@ -28,7 +28,7 @@ Command :: struct {
 	other:     bool,
 	within:    bool, // from was found, and to not yet
 	letter:    u8, // s, d, p or q
-	pattern:   pattern.Pattern,
+	pattern:   regex.Pattern,
 	new:       string,
 	every:     bool,
 	print:     bool,
@@ -151,7 +151,7 @@ address_is :: proc "contextless" (a: ^Address, text: []u8, number: int) -> bool 
 	case .Number: return number == a.number
 	case .Last:   return at_end()
 	case .Match:
-		_, found := pattern.find(&a.pattern, &g_machine, text)
+		_, found := regex.find(&a.pattern, &g_machine, text)
 		return found
 	}
 	return false
@@ -231,16 +231,16 @@ commands_run :: proc "contextless" (line: []u8, whole: bool, number: int) -> (te
 change :: proc "contextless" (c: ^Command, text, into: []u8) -> (count: int, changed: bool) {
 	done := 0
 	for at := 0; at <= len(text); {
-		m := pattern.find(&c.pattern, &g_machine, text, at) or_break
+		m := regex.find(&c.pattern, &g_machine, text, at) or_break
 		if changed && m[0] == m[1] && int(m[0]) == done { // nothing, right behind a match
-			at = pattern.after(text, m)
+			at = regex.after(text, m)
 			continue
 		}
 		changed = true
 		text_add(into, &count, text[done:m[0]])
 		new_add(into, &count, transmute([]u8)c.new, text, m)
 		done = int(m[1])
-		at = pattern.after(text, m)
+		at = regex.after(text, m)
 		if !c.every {
 			break
 		}
@@ -252,7 +252,7 @@ change :: proc "contextless" (c: ^Command, text, into: []u8) -> (count: int, cha
 }
 
 // Adds what takes the place of the match `m`: `new`, with the groups of the match for \1 and &.
-new_add :: proc "contextless" (into: []u8, count: ^int, new, text: []u8, m: pattern.Places) {
+new_add :: proc "contextless" (into: []u8, count: ^int, new, text: []u8, m: regex.Places) {
 	for i := 0; i < len(new); i += 1 {
 		group := -1
 		switch {

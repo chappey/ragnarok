@@ -2,8 +2,8 @@
 package lib_office
 
 import "lib:compress/zip"
-import "lib:document/calc"
-import "lib:document/parts"
+import "lib:document/bundle"
+import "lib:document/formulas"
 import "lib:encoding/xml"
 import "lib:fmt"
 
@@ -210,7 +210,7 @@ Document :: struct {
 	notes:        [NOTES_MOST]Note, // in the order of note_key
 	note_count:   int,
 	note_totals:  [2]int,
-	note_paths:   [2][parts.PATH_MOST]u8,
+	note_paths:   [2][bundle.PATH_MOST]u8,
 	note_lengths: [2]int,
 
 	// While it is read
@@ -253,7 +253,7 @@ document_open :: proc "contextless" (d: ^Document, size: u64, read: zip.Read, us
 	d.style_keys_count, d.number_table, d.style_usual, d.rooms_usual = 0, {}, -1, {}
 	d.note_lengths = {}
 	file_open(d, size, read, user_ptr, memory, watch) or_return
-	styles, lists: [parts.PATH_MOST]u8
+	styles, lists: [bundle.PATH_MOST]u8
 	styles_path, lists_path: string
 	main := main_path(d)
 	s, _ := relations_open(d, main)
@@ -286,8 +286,8 @@ document_close :: proc "contextless" (d: ^Document) {
 
 // The bytes of a picture, until the next one.
 document_picture :: proc "contextless" (d: ^Document, path: string) -> (bytes: []u8, error: Error) {
-	state: parts.State
-	bytes, state = parts.load_bytes(d, path, d.loaded)
+	state: bundle.State
+	bytes, state = bundle.load_bytes(d, path, d.loaded)
 	return bytes, .None if state == .Whole else .Too_Long if state == .Cut else .Damaged
 }
 
@@ -299,7 +299,7 @@ document_check :: proc "contextless" (d: ^Document) -> Error {
 	}
 	seen: Seen
 	kept := d.left
-	parts.tokens(d, main_path(d), d.window, proc "contextless" (user_ptr: rawptr, t: ^xml.Token) -> bool {
+	bundle.tokens(d, main_path(d), d.window, proc "contextless" (user_ptr: rawptr, t: ^xml.Token) -> bool {
 		if t.kind != .Open {
 			return true
 		}
@@ -350,7 +350,7 @@ integer_value :: proc "contextless" (t: ^xml.Token, least, most, otherwise: int)
 
 @(private = "file")
 id_hash :: proc "contextless" (id: string) -> u32 {
-	return max(parts.name_hash(id), 1) if id != "" else 0
+	return max(bundle.name_hash(id), 1) if id != "" else 0
 }
 
 @(private = "file")
@@ -758,7 +758,7 @@ pieces_read :: proc "contextless" (d: ^Document, path: string) -> Error {
 	d.field_count, d.fields_deeper, d.links, d.code_count = 0, 0, 0, 0
 	d.properties, d.in_run, d.into, d.room_after = .None, false, .Nothing, 0
 	d.run_style = -1
-	state := parts.tokens(d, path, d.window, proc "contextless" (user_ptr: rawptr, t: ^xml.Token) -> bool {
+	state := bundle.tokens(d, path, d.window, proc "contextless" (user_ptr: rawptr, t: ^xml.Token) -> bool {
 		d := (^Document)(user_ptr)
 		d.error = piece_take(d, t) if watch_token(d, t) else .Stopped
 		return d.error == .None
@@ -1058,12 +1058,12 @@ vml_length :: proc "contextless" (style, name: string) -> int {
 		for at < len(style) && style[at] != ';' {
 			at += 1
 		}
-		one := calc.trim(style[first:at])
+		one := formulas.trim(style[first:at])
 		at += 1
 		if !fmt.starts_fold(one, name) || len(one) <= len(name) || one[len(name)] != ':' {
 			continue
 		}
-		value := calc.trim(one[len(name) + 1:])
+		value := formulas.trim(one[len(name) + 1:])
 		if len(value) < 3 {
 			return 0
 		}

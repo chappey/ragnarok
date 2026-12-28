@@ -1,6 +1,6 @@
 package launcher
 
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:fmt"
 import "lib:math"
 
@@ -10,7 +10,7 @@ ANSWERS_MOST :: 4
 
 Answer :: struct {
 	about: string,
-	bytes: [calc.FORMAT_BYTES]u8, // what is copied
+	bytes: [formulas.FORMAT_BYTES]u8, // what is copied
 	count: int,
 	unit:  string, // which is not
 }
@@ -189,7 +189,7 @@ sum_find :: proc "contextless" () {
 	if text == "" {
 		return
 	}
-	only := calc.Base.Dec
+	only := formulas.Base.Dec
 	is_only := false
 	if rest, last := word_last(text); rest != "" {
 		if before, between := word_last(rest); before != "" && is_between(between) {
@@ -204,20 +204,20 @@ sum_find :: proc "contextless" () {
 			}
 		}
 	}
-	buffer: [calc.FORMAT_BYTES]u8
-	value, error, _ := calc.evaluate(text, {})
+	buffer: [formulas.FORMAT_BYTES]u8
+	value, error, _ := formulas.evaluate(text, {})
 	WHOLE_MOST :: 1 << 53 // each whole number up to there is one of f64
 	is_whole := error == .None && value.number >= 0 && value.number < WHOLE_MOST && math.floor(value.number) == value.number
 	bits := u64(value.number) if is_whole else 0
 	if has_base(text) && (error != .None || !is_whole && value.number >= WHOLE_MOST) {
 		// Whole numbers of 64 bits, with the signs for their bits
-		wide, wide_error, _ := calc.evaluate(text, {mode = .Programmer, width = 64})
+		wide, wide_error, _ := formulas.evaluate(text, {mode = .Programmer, width = 64})
 		if wide_error == .None {
 			error, is_whole, bits = .None, true, wide.bits
 		}
 	}
 	if error != .None {
-		g_sum_wrong = calc.error_text(error)
+		g_sum_wrong = formulas.error_text(error)
 		return
 	}
 	if !is_whole {
@@ -225,15 +225,15 @@ sum_find :: proc "contextless" () {
 			g_sum_wrong = "Only whole numbers from 0 on"
 			return
 		}
-		answer_add("Result", calc.number_format(&buffer, value.number), "")
+		answer_add("Result", formulas.number_format(&buffer, value.number), "")
 		return
 	}
-	@(static, rodata) ABOUT := [calc.Base]string{.Dec = "Decimal", .Hex = "Hexadecimal", .Oct = "Octal", .Bin = "Binary"}
-	for base in calc.Base {
+	@(static, rodata) ABOUT := [formulas.Base]string{.Dec = "Decimal", .Hex = "Hexadecimal", .Oct = "Octal", .Bin = "Binary"}
+	for base in formulas.Base {
 		if is_only && base != only || !is_only && base == .Oct {
 			continue
 		}
-		answer_add(ABOUT[base], calc.bits_format(&buffer, bits, 64, false, base), "")
+		answer_add(ABOUT[base], formulas.bits_format(&buffer, bits, 64, false, base), "")
 	}
 }
 
@@ -276,12 +276,12 @@ units_convert :: proc "contextless" (from, name: string) {
 		g_sum_wrong = "Those two are not of one kind"
 		return
 	}
-	value := calc.Value{number = 1}
+	value := formulas.Value{number = 1}
 	if number != "" {
-		error: calc.Error
-		value, error, _ = calc.evaluate(number, {})
+		error: formulas.Error
+		value, error, _ = formulas.evaluate(number, {})
 		if error != .None {
-			g_sum_wrong = calc.error_text(error)
+			g_sum_wrong = formulas.error_text(error)
 			return
 		}
 	}
@@ -290,9 +290,9 @@ units_convert :: proc "contextless" (from, name: string) {
 		result = (value.number - unit.zero) * unit.size / to.size + to.zero
 	}
 	if math.is_inf(result) || math.is_nan(result) {
-		g_sum_wrong = calc.error_text(.Too_Large)
+		g_sum_wrong = formulas.error_text(.Too_Large)
 		return
 	}
-	buffer: [calc.FORMAT_BYTES]u8
-	answer_add("Converted", calc.number_format(&buffer, result), unit_name(to))
+	buffer: [formulas.FORMAT_BYTES]u8
+	answer_add("Converted", formulas.number_format(&buffer, result), unit_name(to))
 }

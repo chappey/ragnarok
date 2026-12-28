@@ -1,6 +1,6 @@
 package lib_sheet
 
-import "lib:document/calc"
+import "lib:document/formulas"
 
 /*
 Tables for exact searches in a column, as a sheet with 10000 VLOOKUPs over 10000 rows would read a hundred million cells. One
@@ -72,7 +72,7 @@ slot_find :: proc "contextless" (t: ^Lookup, key: u64) -> ^Lookup_Slot {
 
 // A table for a column, or nil if there is none yet, or no memory for it
 @(private="file")
-lookup_table :: proc "contextless" (s: ^Sheet, r: calc.Area) -> ^Lookup {
+lookup_table :: proc "contextless" (s: ^Sheet, r: formulas.Area) -> ^Lookup {
 	l := &s.graph.lookups
 	l.clock += 1
 	oldest := &l.tables[0]
@@ -103,7 +103,7 @@ lookup_table :: proc "contextless" (s: ^Sheet, r: calc.Area) -> ^Lookup {
 }
 
 @(private)
-lookup_find :: proc "contextless" (cells: ^calc.Cells, r: calc.Area, wanted: calc.Value) -> (at: calc.Cell, found, known: bool) {
+lookup_find :: proc "contextless" (cells: ^formulas.Cells, r: formulas.Area, wanted: formulas.Value) -> (at: formulas.Cell, found, known: bool) {
 	s := (^Sheet)(cells.user_ptr)
 	t := lookup_table(s, r)
 	if t == nil {
@@ -128,7 +128,7 @@ lookup_find :: proc "contextless" (cells: ^calc.Cells, r: calc.Area, wanted: cal
 			continue
 		}
 		s.graph.left -= int(c.result.count / 64) if c.kind == .Text else 0
-		key, _, can_match := calc.lookup_key(value_of(s, c))
+		key, _, can_match := formulas.lookup_key(value_of(s, c))
 		if !can_match {
 			continue
 		}
@@ -141,7 +141,7 @@ lookup_find :: proc "contextless" (cells: ^calc.Cells, r: calc.Area, wanted: cal
 		}
 		slot.last = u32(t.entries.count)
 	}
-	key, is_number, can_match := calc.lookup_key(wanted)
+	key, is_number, can_match := formulas.lookup_key(wanted)
 	if !can_match {
 		return {}, false, true
 	}
@@ -152,7 +152,7 @@ lookup_find :: proc "contextless" (cells: ^calc.Cells, r: calc.Area, wanted: cal
 			if c.row > r.last.row || found && c.row >= at.row {
 				break
 			}
-			if c.row >= r.first.row && calc.lookup_equal(wanted, value_of(s, c)) {
+			if c.row >= r.first.row && formulas.lookup_equal(wanted, value_of(s, c)) {
 				at, found = c.at, true
 				break
 			}

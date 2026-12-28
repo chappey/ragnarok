@@ -3,7 +3,7 @@ package notes
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:text/pattern"
+import "lib:text/regex"
 import "lib:ui"
 
 // The texts of all notes in memory, the tags in them, and the filter, which looks into both.
@@ -30,8 +30,8 @@ Tags :: struct {
 }
 
 g_filter: Name
-g_pattern: pattern.Pattern // what is in the filter beside tags
-g_machine: pattern.Machine
+g_pattern: regex.Pattern // what is in the filter beside tags
+g_machine: regex.Machine
 g_filters: bool // g_pattern counts
 g_wanted: [WANTED_MOST]struct {
 	tag:      string, // in g_filter
@@ -323,8 +323,8 @@ filter_read :: proc "contextless" () {
 		exact ||= words[i] >= 'A' && words[i] <= 'Z'
 	}
 	g_filters = words != ""
-	if g_filters && pattern.compile(&g_pattern, words, any_case = !exact) != .None { // it may not be typed to its end
-		g_filters = pattern.compile(&g_pattern, words, any_case = !exact, plain = true) == .None
+	if g_filters && regex.compile(&g_pattern, words, any_case = !exact) != .None { // it may not be typed to its end
+		g_filters = regex.compile(&g_pattern, words, any_case = !exact, plain = true) == .None
 	}
 }
 
@@ -347,7 +347,7 @@ filter_apply :: proc "contextless" (pick: string) {
 			}
 		}
 		if g_filters {
-			_, found := pattern.find(&g_pattern, &g_machine, transmute([]u8)note.name)
+			_, found := regex.find(&g_pattern, &g_machine, transmute([]u8)note.name)
 			if !found && note.count >= 0 {
 				found = text_has(g_texts[note.text:][:note.count], end_us)
 			}
@@ -373,7 +373,7 @@ text_has :: proc "contextless" (text: []u8, end_us: u64) -> bool {
 		for end < len(text) && end - start < CHUNK_BYTES && text[end] != '\n' {
 			end += 1
 		}
-		if _, found := pattern.find(&g_pattern, &g_machine, text[start:end]); found {
+		if _, found := regex.find(&g_pattern, &g_machine, text[start:end]); found {
 			return true
 		}
 		start = end + 1 if end < len(text) && text[end] == '\n' else end
@@ -392,7 +392,7 @@ found_pick :: proc "contextless" () {
 		found := false
 		if g_filters {
 			line := transmute([]u8)text
-			_, found = pattern.find(&g_pattern, &g_machine, line[:min(len(line), CHUNK_BYTES)])
+			_, found = regex.find(&g_pattern, &g_machine, line[:min(len(line), CHUNK_BYTES)])
 		} else if g_page.lines[i].kind != .Code {
 			at := 0
 			for tag in tag_next(text, &at) {

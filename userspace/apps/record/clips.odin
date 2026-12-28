@@ -2,7 +2,7 @@ package record
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/opener"
+import "lib:system/launch"
 import "lib:system/tool"
 import "lib:ui"
 import "lib:ui/app"
@@ -65,7 +65,7 @@ clip_open :: proc "contextless" () {
 	ipc.run_end()
 	if !fits {
 		g_message = "The path is too long"
-	} else if wrong := opener.refusal("play", ipc.request(.Run)); wrong != "" {
+	} else if wrong := launch.refusal("play", ipc.request(.Run)); wrong != "" {
 		g_message = wrong
 	}
 }

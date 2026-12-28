@@ -1,5 +1,5 @@
 #+vet !unused-procedures
-package studio
+package music_ui
 
 import "lib:draw"
 import "lib:math"

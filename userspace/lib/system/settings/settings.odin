@@ -8,7 +8,7 @@ package lib_settings // the program settings is there too, and no two packages c
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/keep"
+import "lib:system/config"
 import "lib:time"
 import "lib:ui/keys"
 import "lib:ui/theme"
@@ -38,7 +38,7 @@ OPENS_MOST :: 32 // our choice, as are the next two
 OPEN_ENDING_BYTES :: 12
 OPEN_APP_BYTES    :: 16
 
-// Which apps the user has chosen for files with an ending, in place of the usual ones. See lib:system/opener
+// Which apps the user has chosen for files with an ending, in place of the usual ones. See lib:system/launch
 Opens :: struct {
 	items: [OPENS_MOST]Open,
 	count: int,
@@ -269,7 +269,7 @@ write :: proc "contextless" (s: ^Settings, into: []u8) -> (count: int, error: in
 // What the file has, or as without one if it is not there.
 load :: proc "contextless" (file: ^ipc.Files, path := "") -> (s: Settings, error: ipc.Fs_Error) {
 	text: string
-	text, error = keep.load(file, path)
+	text, error = config.load(file, path)
 	return read(text if error == .None else ""), error
 }
 
@@ -287,7 +287,7 @@ change :: proc "contextless" (file: ^ipc.Files, path: string, edit: Edit, data: 
 		data: rawptr,
 	}
 	work := Work{&s, edit, data}
-	error = keep.change(file, path, proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
+	error = config.change(file, path, proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
 		work := (^Work)(data)
 		work.s^ = read(text)
 		work.edit(work.s, work.data)

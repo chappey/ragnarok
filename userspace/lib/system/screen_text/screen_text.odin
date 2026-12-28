@@ -2,7 +2,7 @@
 What a picture shows as text, for the bridge: while one is drawn that it has asked for, lib:draw/font names each character.
 Of these only the ones count that can be seen once the picture is whole. Services 24.15
 */
-package shown
+package screen_text
 
 import "lib:draw"
 import "lib:dsa"

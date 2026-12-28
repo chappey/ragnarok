@@ -1,7 +1,7 @@
 package files
 
 import "lib:draw"
-import "lib:system/opener"
+import "lib:system/launch"
 import "lib:system/tool"
 import "lib:ui"
 import "lib:ui/app"
@@ -18,7 +18,7 @@ g_with_list: ui.List
 // Another window, or `settings`, may have changed what the user has chosen.
 with_look :: proc "contextless" () {
 	if first, _ := app.volume_first(); first != nil {
-		opener.choices_read(&first.files)
+		launch.choices_read(&first.files)
 	}
 }
 
@@ -29,11 +29,11 @@ with_ask :: proc "contextless" () {
 	}
 	with_look()
 	name := picked_entry().name
-	now, usual := opener.app_for(name), opener.usual_for(name)
+	now, usual := launch.app_for(name), launch.usual_for(name)
 	g_with_list = {}
 	at := 0
 	for a in tool.app_next(&at) {
-		if g_with_list.count == len(g_with) || (!opener.app_takes_file(a) || a.category == .Games) && a.name != usual {
+		if g_with_list.count == len(g_with) || (!launch.app_takes_file(a) || a.category == .Games) && a.name != usual {
 			continue
 		}
 		if a.name == now {
@@ -56,7 +56,7 @@ with_key :: proc "contextless" (key: keys.Key) {
 			wrong := "There is no volume to remember it on"
 			if first != nil {
 				error := change_begin(&first.files)
-				wrong = opener.choice_keep(&first.files, name, program) if error == .None else error_text(error)
+				wrong = launch.choice_keep(&first.files, name, program) if error == .None else error_text(error)
 				change_end()
 			}
 			if wrong != "" {
@@ -84,7 +84,7 @@ with_draw :: proc "contextless" () -> (key: keys.Key) {
 	ui.label_next(c, &head, "Open with  ", theme.FG_HI)
 	ui.label(c, head, name, theme.MUTED_HI, .Tail)
 	foot := draw.split_bottom(&area, ui.line_height(c))
-	ending := opener.ending_of(name)
+	ending := launch.ending_of(name)
 	if ending != "" {
 		text: ui.Phrase
 		ui.phrase_add(&text, "Always for .", ending, " (a)")
@@ -94,7 +94,7 @@ with_draw :: proc "contextless" () -> (key: keys.Key) {
 	}
 	ui.label(c, foot, "Enter once", theme.MUTED_HI)
 	draw.split_bottom(&area, theme.GAP_IN)
-	now := opener.app_for(name)
+	now := launch.app_for(name)
 	rows, click := ui.list(c, area, &g_with_list)
 	for row, i in ui.list_row(&rows) {
 		row, a := row, g_with[i]

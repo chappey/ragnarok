@@ -4,7 +4,7 @@ import "lib:compress/zip"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/opener"
+import "lib:system/launch"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -37,7 +37,7 @@ g_unpack_failed: bool
 g_unpack_stopped: bool
 
 archive_open :: proc "contextless" (path: string) {
-	if kind, _ := opener.archive_of(picked_entry().name); kind == .Tar {
+	if kind, _ := launch.archive_of(picked_entry().name); kind == .Tar {
 		tar_open(path)
 		return
 	}
@@ -91,7 +91,7 @@ tar_open :: proc "contextless" (path: string) {
 		return
 	}
 	ipc.run_end()
-	if wrong := opener.refusal("tar", ipc.request(.Run)); wrong != "" {
+	if wrong := launch.refusal("tar", ipc.request(.Run)); wrong != "" {
 		message_set(wrong)
 		return
 	}
@@ -181,7 +181,7 @@ unpack_ask :: proc "contextless" () {
 		return
 	}
 	name := ui.field_text(&g_archive_name)
-	_, ending := opener.archive_of(name)
+	_, ending := launch.archive_of(name)
 	name = name[:len(name) - len(ending)]
 	if name == "" {
 		name = "unpacked"
@@ -224,7 +224,7 @@ unpack_begin :: proc "contextless" () {
 	if !folder_change(.Make_Directory, ui.field_text(&g_unpack_name), "", "Cannot make the folder: ") {
 		return
 	}
-	if wrong := opener.refusal("tar" if is_tar else "unzip", ipc.request(.Run)); wrong != "" {
+	if wrong := launch.refusal("tar" if is_tar else "unzip", ipc.request(.Run)); wrong != "" {
 		message_set(wrong)
 		folder_change(.Remove, ui.field_text(&g_unpack_name), "", "Cannot remove: ")
 		return

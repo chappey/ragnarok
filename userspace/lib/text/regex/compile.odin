@@ -1,5 +1,5 @@
 #+vet !unused-procedures
-package pattern
+package regex
 
 // Turns the text of a pattern into instructions. Where POSIX.1-2024, 9.4 leaves a meaning open, or gives a
 // backslash in brackets none, this does what most programs do.

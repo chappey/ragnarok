@@ -1,6 +1,6 @@
 package sheet
 
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:document/sheet"
 import "lib:draw"
 import "lib:ipc"
@@ -15,7 +15,7 @@ While a formula is typed another one can be opened to point at its cells; the ce
 TAB_SIGNS :: 24 // our choice: of a name
 
 g_views: [sheet.TABS_MOST]struct { // where the user was, by the index of a sheet
-	cursor, anchor, first: calc.Cell,
+	cursor, anchor, first: formulas.Cell,
 	whole: Whole,
 }
 g_view_tab: u8 // the one whose view the window has
@@ -118,7 +118,7 @@ name_begin :: proc "contextless" () {
 // Takes the name, or says why not and leaves it to be changed.
 name_end :: proc "contextless" () {
 	t := &g_sheet.tabs[g_tab_named]
-	name := calc.trim(ui.field_text(&g_tab_input))
+	name := formulas.trim(ui.field_text(&g_tab_input))
 	if fault := sheet.name_check(&g_sheet, name, t); fault != .None {
 		note_set(true, sheet.name_fault_text(fault))
 		return

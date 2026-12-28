@@ -1,11 +1,11 @@
 package sheet
 
 import "lib:ui/app"
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:document/paper"
+import "lib:document/pdf_export"
 import "lib:ui/keys"
 import "lib:document/office"
 import "lib:document/sheet"
@@ -134,7 +134,7 @@ workbook_load :: proc "contextless" (files: ^ipc.Files, name: ui.Field, is_singl
 	view_reset()
 	copy_begin(ui.field_text(&name), is_single)
 	chosen_drop()
-	paper.stop()
+	pdf_export.stop()
 	g_next_minute_us, g_save_waits = 0, false
 	g_compares = true
 	report_make()
@@ -280,10 +280,10 @@ report_count :: proc "contextless" (count: int, one, more: string) {
 
 // With the name of its sheet if there are several
 @(private="file")
-report_cell :: proc "contextless" (at: calc.Cell, tab: u8) {
-	name: [sheet.PREFIX_BYTES + calc.REFERENCE_BYTES]u8
-	count := len(calc.prefix_write(name[:], sheet.tab_name(&g_sheet.tabs[tab]))) if g_sheet.list.count > 1 else 0
-	count += calc.cell_write(name[count:], at)
+report_cell :: proc "contextless" (at: formulas.Cell, tab: u8) {
+	name: [sheet.PREFIX_BYTES + formulas.REFERENCE_BYTES]u8
+	count := len(formulas.prefix_write(name[:], sheet.tab_name(&g_sheet.tabs[tab]))) if g_sheet.list.count > 1 else 0
+	count += formulas.cell_write(name[count:], at)
 	report_add(string(name[:count]))
 }
 

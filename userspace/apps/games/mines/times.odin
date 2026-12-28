@@ -3,7 +3,7 @@ package mines
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/keep"
+import "lib:system/config"
 import "lib:ui/app"
 
 // The best time of each level that has a name, in milliseconds. 0: it was never won.
@@ -23,7 +23,7 @@ KEYS := [len(LEVELS)]string{"beginner", "intermediate", "expert"}
 best_load :: proc "contextless" () {
 	g_scores_file = app.file_find("scores.ini")
 	if g_scores_file != nil {
-		text, _ := keep.load(g_scores_file)
+		text, _ := config.load(g_scores_file)
 		best_read(text)
 	}
 }
@@ -65,7 +65,7 @@ best_save :: proc "contextless" () {
 	if g_scores_file == nil {
 		return
 	}
-	error := keep.section_change(g_scores_file, "", "mines", best_put)
+	error := config.section_change(g_scores_file, "", "mines", best_put)
 	g_best_lost = error != .None && error != .Busy
 	if error == .Busy {
 		g_best_us = ipc.now_us() + RETRY_US

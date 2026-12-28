@@ -1,6 +1,6 @@
 package calc
 
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:draw"
 import "lib:ipc"
 import "lib:math"
@@ -161,13 +161,13 @@ graph_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, click: ^Click) {
 
 	switch {
 	case f.error != .None && f.count + g_lines[g_function].count > 0:
-		error_draw(c, note, calc.error_text(f.error), f.error_at, &g_lines[g_function], len(GRAPH_PROMPT))
+		error_draw(c, note, formulas.error_text(f.error), f.error_at, &g_lines[g_function], len(GRAPH_PROMPT))
 	case g_lines[g_function].count == 0:
 		ui.label(c, note, ui.fitting(c, note.w, "Try sin(x) * x, and Enter for another one", "Try sin(x) * x"), theme.MUTED)
 	case f.is_hidden: ui.label(c, note, ui.fitting(c, note.w, "Hidden: Ctrl+T shows it", "Hidden"), theme.MUTED)
 	case g_traces && draw.contains(g_plot, c.pointer):
 		x := column_x(&g_graph, c.pointer.x - g_plot.x - g_graph.x)
-		number: [calc.FORMAT_BYTES]u8
+		number: [formulas.FORMAT_BYTES]u8
 		text: ui.Phrase
 		ui.phrase_add(&text, "x = ", number_short(&number, x))
 		y := function_at(f, x)
@@ -276,8 +276,8 @@ plot_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 
 grid_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	g := &g_graph
-	step_x, step_y := calc.step_find(GRID_X * g.scale), calc.step_find(GRID_Y * g.scale)
-	buffer: [calc.FORMAT_BYTES]u8
+	step_x, step_y := formulas.step_find(GRID_X * g.scale), formulas.step_find(GRID_Y * g.scale)
+	buffer: [formulas.FORMAT_BYTES]u8
 	// Lines first, so that no number is behind one
 	for pass in 0 ..< 2 {
 		first := int(math.ceil(f64(-g.x) * g.scale / step_x.size))
@@ -287,7 +287,7 @@ grid_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 				draw.fill(c.surface, {x, r.y, 1, r.h}, theme.MUTED if i == 0 else theme.BORDER)
 			} else {
 				y := r.y + clamp(g.y + 1, 0, max(r.h - c.text.height, 0))
-				ui.label(c, {x + 3, y, GRID_X, c.text.height}, calc.step_text(&buffer, step_x, i), theme.MUTED_HI)
+				ui.label(c, {x + 3, y, GRID_X, c.text.height}, formulas.step_text(&buffer, step_x, i), theme.MUTED_HI)
 			}
 		}
 		first = int(math.ceil(f64(g.y - r.h) * g.scale / step_y.size))
@@ -296,7 +296,7 @@ grid_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 			if pass == 0 {
 				draw.fill(c.surface, {r.x, y, r.w, 1}, theme.MUTED if i == 0 else theme.BORDER)
 			} else if i != 0 {
-				text := calc.step_text(&buffer, step_y, i)
+				text := formulas.step_text(&buffer, step_y, i)
 				x := r.x + clamp(g.x + 3, 0, max(r.w - ui.columns(c, len(text)), 0))
 				ui.label(c, {x, y + 1, ui.columns(c, len(text)), c.text.height}, text, theme.MUTED_HI)
 			}

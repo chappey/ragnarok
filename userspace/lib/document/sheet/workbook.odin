@@ -2,7 +2,7 @@
 package lib_sheet
 
 import "lib:compress/zip"
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:fmt"
 import "lib:math"
 
@@ -33,7 +33,7 @@ Untold :: enum u8 {
 Workbook_Loss :: struct {
 	results:   int, // formulas that become what they come to
 	texts:     int, // those that become a text, as they are none here either
-	first:     calc.Cell, // of both
+	first:     formulas.Cell, // of both
 	first_tab: u8,
 	why:       Untold, // for that one
 	charts:    int,
@@ -63,13 +63,13 @@ Export :: struct {
 	looks:      [LOOKS_MOST]Look_There, // the first is General
 	look_count: int,
 	hour_24:    bool,
-	formula:    [calc.FORMULA_MOST]u8,
+	formula:    [formulas.FORMULA_MOST]u8,
 	buffer:     [4096]u8,
 	out:        Output, // into the open part
 }
 
 workbook_loss :: proc "contextless" (s: ^Sheet) -> (loss: Workbook_Loss) {
-	formula: [calc.FORMULA_MOST]u8
+	formula: [formulas.FORMULA_MOST]u8
 	for &c in s.cells.items[:s.cells.count] {
 		if c.row < 0 {
 			continue
@@ -284,7 +284,7 @@ look_there :: proc "contextless" (s: ^Sheet, c: ^Record) -> (look: Look_There) {
 		case .Time:   look.style = .Time
 		case .Moment: look.style = .Moment
 		case .None:
-			if typed := format_typed(calc.trim(text_of(s, c.source)), s.comma); !c.is_formula && typed != {} {
+			if typed := format_typed(formulas.trim(text_of(s, c.source)), s.comma); !c.is_formula && typed != {} {
 				look.format = typed
 			}
 		}
@@ -302,7 +302,7 @@ look_there :: proc "contextless" (s: ^Sheet, c: ^Record) -> (look: Look_There) {
 	return
 }
 
-// The format of a number as somebody has typed it: 5%, $1,200 or 1.50. calc.input_read has taken it for a number.
+// The format of a number as somebody has typed it: 5%, $1,200 or 1.50. formulas.input_read has taken it for a number.
 format_typed :: proc "contextless" (text: string, comma: bool) -> (format: Format) {
 	point, group := u8(','), u8('.')
 	if !comma {
@@ -331,7 +331,7 @@ format_typed :: proc "contextless" (text: string, comma: bool) -> (format: Forma
 		case:                         return {}
 		}
 	}
-	format.places = u8(min(places, calc.PLACES_MOST))
+	format.places = u8(min(places, formulas.PLACES_MOST))
 	return
 }
 
@@ -415,7 +415,7 @@ styles_write :: proc "contextless" (e: ^Export) {
 sheet_write :: proc "contextless" (s: ^Sheet, e: ^Export, is_open: bool) {
 	o := &e.out
 	line: [256]u8
-	name: [calc.REFERENCE_BYTES]u8
+	name: [formulas.REFERENCE_BYTES]u8
 	output_put(o, "<sheetViews><sheetView tabSelected=\"1\" workbookViewId=\"0\"" if is_open else "<sheetViews><sheetView workbookViewId=\"0\"")
 	if s.frozen == {} {
 		output_put(o, "/></sheetViews>")
@@ -428,7 +428,7 @@ sheet_write :: proc "contextless" (s: ^Sheet, e: ^Export, is_open: bool) {
 			output_put(o, fmt.bprintf(line[:], " ySplit=\"%i\"", s.frozen.row))
 		}
 		pane := "topRight" if s.frozen.row == 0 else "bottomLeft" if s.frozen.column == 0 else "bottomRight"
-		count := calc.cell_write(name[:], s.frozen)
+		count := formulas.cell_write(name[:], s.frozen)
 		output_put(o, fmt.bprintf(line[:], " topLeftCell=\"%s\" activePane=\"%s\" state=\"frozen\"/></sheetView></sheetViews>", string(name[:count]), pane))
 	}
 	output_put(o, fmt.bprintf(line[:], "<sheetFormatPr defaultColWidth=\"%i.71\" defaultRowHeight=\"15\"/>", WIDTH))
@@ -463,9 +463,9 @@ sheet_write :: proc "contextless" (s: ^Sheet, e: ^Export, is_open: bool) {
 @(private="file")
 cell_tell :: proc "contextless" (s: ^Sheet, e: ^Export, c: ^Record) {
 	o := &e.out
-	name: [calc.REFERENCE_BYTES]u8
+	name: [formulas.REFERENCE_BYTES]u8
 	output_put(o, "<c r=\"")
-	output_put(o, string(name[:calc.cell_write(name[:], c.at)]))
+	output_put(o, string(name[:formulas.cell_write(name[:], c.at)]))
 	if look := look_index(e, look_there(s, c)); look > 0 {
 		line: [32]u8
 		output_put(o, fmt.bprintf(line[:], "\" s=\"%i", look))
@@ -485,15 +485,15 @@ cell_tell :: proc "contextless" (s: ^Sheet, e: ^Export, c: ^Record) {
 		return
 	}
 	value := ""
-	buffer: [calc.FORMAT_BYTES]u8
+	buffer: [formulas.FORMAT_BYTES]u8
 	#partial switch kind {
-	case .Number:  value = calc.number_format(&buffer, c.number)
+	case .Number:  value = formulas.number_format(&buffer, c.number)
 	case .Boolean:
 		output_put(o, "\" t=\"b")
 		value = "1" if c.number != 0 else "0"
 	case .Text:    output_put(o, "\" t=\"str")
 	case .Error: // others know none of a circle, and nobody has computed it there yet
-		if code := calc.error_code(c.error); calc.error_read(code) != .None {
+		if code := formulas.error_code(c.error); formulas.error_read(code) != .None {
 			output_put(o, "\" t=\"e")
 			value = code
 		}
@@ -535,7 +535,7 @@ Teller :: struct {
 
 // What a formula of this sheet, without its =, is in a workbook. Nothing if it cannot be told there.
 formula_tell :: proc "contextless" (s: ^Sheet, own: ^Tab, text: string, into: []u8) -> (told: string, why: Untold) {
-	if error, _ := calc.formula_check(text); error != .None {
+	if error, _ := formulas.formula_check(text); error != .None {
 		return "", .Unreadable
 	}
 	t := Teller{s = s, own = own, text = text, into = into}
@@ -571,7 +571,7 @@ tell_next :: proc "contextless" (t: ^Teller) -> u8 {
 }
 
 // The text was read by calc before, so it is right, and not too deep for these to call each other. They have the grammar of
-// calc.evaluate, but which of two operators comes first only matters for a sign and a ^.
+// formulas.evaluate, but which of two operators comes first only matters for a sign and a ^.
 @(private="file")
 tell_binary :: proc "contextless" (t: ^Teller) -> bool {
 	for {
@@ -658,7 +658,7 @@ tell_value :: proc "contextless" (t: ^Teller) -> bool {
 	case c == '"': return tell_text(t)
 	case c >= '0' && c <= '9' || c == '.': return tell_number(t)
 	}
-	if r, is_reference := calc.reference_read(t.text[t.at:]); is_reference {
+	if r, is_reference := formulas.reference_read(t.text[t.at:]); is_reference {
 		first := t.at
 		t.at += r.count
 		if !r.is_broken && r.prefix > 0 {
@@ -674,11 +674,11 @@ tell_value :: proc "contextless" (t: ^Teller) -> bool {
 			}
 			tell(t, "'!") or_return
 		}
-		buffer: [calc.REFERENCE_BYTES]u8
-		return tell(t, calc.reference_write(&buffer, r)) // a cell outside of our sheets is #REF!, and could be one there
+		buffer: [formulas.REFERENCE_BYTES]u8
+		return tell(t, formulas.reference_write(&buffer, r)) // a cell outside of our sheets is #REF!, and could be one there
 	}
 	if c == '#' {
-		code := calc.error_code(calc.error_read(t.text[t.at:]))
+		code := formulas.error_code(formulas.error_read(t.text[t.at:]))
 		t.at += len(code)
 		return tell(t, code)
 	}
@@ -742,11 +742,11 @@ tell_number :: proc "contextless" (t: ^Teller) -> bool {
 		for count < len(text) && is_letter(text[count]) {
 			count += 1
 		}
-		none: calc.Cells
-		value, _, _ := calc.evaluate(text[:count], {cells = &none})
-		buffer: [calc.FORMAT_BYTES]u8
+		none: formulas.Cells
+		value, _, _ := formulas.evaluate(text[:count], {cells = &none})
+		buffer: [formulas.FORMAT_BYTES]u8
 		t.at += count
-		return tell(t, calc.number_format(&buffer, value.number))
+		return tell(t, formulas.number_format(&buffer, value.number))
 	}
 	digit :: proc "contextless" (text: string, at: int) -> bool {
 		return at < len(text) && text[at] >= '0' && text[at] <= '9'

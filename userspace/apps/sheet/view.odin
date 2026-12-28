@@ -1,10 +1,10 @@
 package sheet
 
 import "lib:ui/app"
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:draw"
 import "lib:ipc"
-import "lib:document/paper"
+import "lib:document/pdf_export"
 import "lib:ui/keys"
 import "lib:document/sheet"
 import "lib:ui/theme"
@@ -27,7 +27,7 @@ Line :: struct {
 
 g_cells: draw.Rect // the grid with its names
 g_body: draw.Rect // and without
-g_held: calc.Cell // so many columns and rows stay in sight. Fewer than the user wants if there is no room for more
+g_held: formulas.Cell // so many columns and rows stay in sight. Fewer than the user wants if there is no room for more
 g_columns: [COLUMNS_SEEN]Line
 g_column_count: int
 g_rows: [ROWS_SEEN]Line
@@ -41,13 +41,13 @@ g_type_place: draw.Rect // the cell that is typed, over the grid
 
 g_summary: struct {
 	using result: sheet.Summary,
-	range:        calc.Range,
+	range:        formulas.Range,
 	revision:     u64, // which another sheet has too
 }
 
 Ref :: struct {
 	first, end: int, // in the text
-	range:      calc.Range,
+	range:      formulas.Range,
 	tab:        ^sheet.Tab,
 	color:      u32,
 }
@@ -69,7 +69,7 @@ view_draw :: proc "contextless" () {
 	if g_question != .None {
 		ui.dialog_begin(c)
 	} else {
-		paper.panel_begin(c)
+		pdf_export.panel_begin(c)
 	}
 	area := draw.inset(c.surface.clip, theme.PADDING)
 	key: keys.Key
@@ -129,7 +129,7 @@ view_draw :: proc "contextless" () {
 	}
 	paper_changed := false
 	if g_question == .None { // which stands in front of it, and nothing goes on until there is an answer
-		paper_changed = paper.panel_draw(c, area)
+		paper_changed = pdf_export.panel_draw(c, area)
 	}
 	answer: ui.Answer
 	if g_question != .None {
@@ -149,8 +149,8 @@ view_draw :: proc "contextless" () {
 			text := csv_loss_text() if is_csv else workbook_loss_text()
 			ui.field_set(&about, ui.phrase_text(&text))
 		}
-		if (g_save_waits || paper.is_writing()) && g_question != .Loss {
-			question, yes = "Go on without the PDF?" if paper.is_writing() else "Go on without saving?", "Go on (y)"
+		if (g_save_waits || pdf_export.is_writing()) && g_question != .Loss {
+			question, yes = "Go on without the PDF?" if pdf_export.is_writing() else "Go on without saving?", "Go on (y)"
 		}
 		answer = ui.dialog(c, question, ui.field_text(&about), yes)
 	}
@@ -207,8 +207,8 @@ list_draw :: proc "contextless" (c: ^ui.Context, area: draw.Rect) -> (key: keys.
 
 status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	r := r
-	if paper.is_open() {
-		ui.label(c, r, paper.hint(), theme.MUTED_HI)
+	if pdf_export.is_open() {
+		ui.label(c, r, pdf_export.hint(), theme.MUTED_HI)
 		return
 	}
 	#partial switch g_mode {
@@ -252,7 +252,7 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		offered, count := name_offered()
 		name, about := function_around()
 		if count > 0 {
-			name, about = offered, calc.function_about(offered)
+			name, about = offered, formulas.function_about(offered)
 			ui.label_next(c, &r, "Tab ", theme.MUTED_HI)
 		}
 		if name != "" {
@@ -290,7 +290,7 @@ status_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 		s.range, s.revision = range, g_sheet.revision
 		s.result = sheet.range_summary(&g_sheet, range)
 	}
-	columns, rows := calc.range_size(range)
+	columns, rows := formulas.range_size(range)
 	size: ui.Phrase
 	ui.phrase_number(&size, u64(rows))
 	ui.phrase_add(&size, " × ")
@@ -344,7 +344,7 @@ short_show :: proc "contextless" (number: f64, format: sheet.Format, hour_24: bo
 	if format.style != .Auto {
 		return sheet.number_show(g_sheet.comma, number, format, hour_24, buffer)
 	}
-	text := calc.number_fit((^[calc.FORMAT_BYTES]u8)(buffer), number, 14)
+	text := formulas.number_fit((^[formulas.FORMAT_BYTES]u8)(buffer), number, 14)
 	if g_sheet.comma {
 		for &b in (transmute([]u8)text) {
 			b = ',' if b == '.' else b
@@ -379,15 +379,15 @@ progress_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 
 // Why there is an error in the cell, and where it comes from
 @(private="file")
-error_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, error: calc.Error) {
+error_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, error: formulas.Error) {
 	// Looking for it can take longer than all of the picture
 	Reason :: struct {
 		is_set:   bool,
-		at:       calc.Cell,
+		at:       formulas.Cell,
 		revision: u64,
 		circle:   [sheet.CIRCLE_BYTES]u8,
 		count:    int, // of it
-		from:     calc.Cell,
+		from:     formulas.Cell,
 		tab:      ^sheet.Tab,
 		name:     [sheet.NAME_BYTES]u8, // of a sheet that is not there
 		named:    int,
@@ -410,15 +410,15 @@ error_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, error: calc.Erro
 		ui.label_next(c, &r, "There is no sheet ", theme.ERR)
 		ui.label_next(c, &r, string(reason.name[:reason.named]), theme.FG_HI)
 	} else {
-		ui.label_next(c, &r, calc.error_text(error), theme.ERR)
+		ui.label_next(c, &r, formulas.error_text(error), theme.ERR)
 	}
 	if reason.count > 0 {
 		ui.label_next(c, &r, ": ", theme.ERR)
 		ui.label(c, r, string(reason.circle[:reason.count]), theme.FG)
 	} else if reason.from != g_cursor || reason.tab != g_sheet.tab {
-		buffer: [sheet.PREFIX_BYTES + calc.REFERENCE_BYTES]u8
-		count := len(calc.prefix_write(buffer[:], sheet.tab_name(reason.tab))) if reason.tab != g_sheet.tab else 0
-		count += calc.cell_write(buffer[count:], reason.from)
+		buffer: [sheet.PREFIX_BYTES + formulas.REFERENCE_BYTES]u8
+		count := len(formulas.prefix_write(buffer[:], sheet.tab_name(reason.tab))) if reason.tab != g_sheet.tab else 0
+		count += formulas.cell_write(buffer[count:], reason.from)
 		ui.label_next(c, &r, ", from ", theme.MUTED_HI)
 		ui.label(c, r, string(buffer[:count]), theme.FG_HI)
 	}
@@ -486,9 +486,9 @@ formula_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, key: ^keys.Key
 	types := g_mode == .Type
 	draw.rounded_box(c.surface, r, theme.RADIUS, 1, theme.SURFACE, theme.ACCENT if types else theme.BORDER_LO)
 	r = {r.x + theme.PADDING, r.y, max(r.w - 2 * theme.PADDING, 0), r.h}
-	buffer: [calc.REFERENCE_BYTES]u8
+	buffer: [formulas.REFERENCE_BYTES]u8
 	typed := g_views[g_type.tab.index].cursor if is_away() else g_cursor
-	name := calc.range_write(&buffer, selection()) if g_mode != .Type else calc.range_write(&buffer, {typed, typed})
+	name := formulas.range_write(&buffer, selection()) if g_mode != .Type else formulas.range_write(&buffer, {typed, typed})
 	g_name_place = draw.split_left(&r, ui.columns(c, max(len(name), 7) + 1))
 	if ui.clicked(c, g_name_place) {
 		key^ = keys.CONTROL | 'g'
@@ -512,11 +512,11 @@ refs_find :: proc "contextless" () {
 	at, colors := 0, 0
 	text := type_text()[1:]
 	for g_ref_count < REFS_MOST {
-		r, start := calc.reference_next(text, &at) or_break
+		r, start := formulas.reference_next(text, &at) or_break
 		if r.is_broken {
 			continue
 		}
-		ref := Ref{first = start + 1, end = at + 1, range = calc.range_make(r.first, r.last), tab = sheet.tab_read(&g_sheet, text, start, r, g_type.tab)}
+		ref := Ref{first = start + 1, end = at + 1, range = formulas.range_make(r.first, r.last), tab = sheet.tab_read(&g_sheet, text, start, r, g_type.tab)}
 		if ref.tab == nil { // there is no such sheet, so it stays without a color
 			continue
 		}
@@ -630,7 +630,7 @@ layout_make :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	if g_follows && g_cursor.row >= g_held.row {
 		g_first.row = clamp(g_first.row, g_cursor.row - i32(moving) + 1, g_cursor.row)
 	}
-	g_first.row = clamp(g_first.row, g_held.row, max(calc.ROWS_MOST - i32(moving), g_held.row))
+	g_first.row = clamp(g_first.row, g_held.row, max(formulas.ROWS_MOST - i32(moving), g_held.row))
 	digits := 3
 	for n := (int(g_first.row) + moving + 1) / 1000; n > 0; n /= 10 {
 		digits += 1
@@ -652,7 +652,7 @@ layout_make :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	for column in 0 ..< int(g_held.column) {
 		held += column_pixels(c, column)
 	}
-	g_first.column = clamp(g_first.column, g_held.column, calc.COLUMNS_MOST - 1)
+	g_first.column = clamp(g_first.column, g_held.column, formulas.COLUMNS_MOST - 1)
 	if g_follows && g_cursor.column >= g_held.column {
 		if g_cursor.column < g_first.column {
 			g_first.column = g_cursor.column
@@ -670,7 +670,7 @@ layout_make :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	g_follows = false
 
 	g_column_count, x = 0, area.x
-	for column := 0; column < calc.COLUMNS_MOST && x < area.x + area.w && g_column_count < COLUMNS_SEEN; {
+	for column := 0; column < formulas.COLUMNS_MOST && x < area.x + area.w && g_column_count < COLUMNS_SEEN; {
 		size := column_pixels(c, column)
 		g_columns[g_column_count] = {i32(column), x, size}
 		g_column_count += 1
@@ -684,7 +684,7 @@ layout_make :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 	}
 	g_row_count = 0
 	y := area.y
-	for row := 0 if g_held.row > 0 else int(g_first.row); row < calc.ROWS_MOST && y < area.y + area.h && g_row_count < ROWS_SEEN; {
+	for row := 0 if g_held.row > 0 else int(g_first.row); row < formulas.ROWS_MOST && y < area.y + area.h && g_row_count < ROWS_SEEN; {
 		g_rows[g_row_count] = {i32(row), y, line}
 		g_row_count += 1
 		y += line
@@ -696,7 +696,7 @@ layout_make :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 }
 
 // The pixels of the part of a range that is in sight. Empty if none is.
-range_rect :: proc "contextless" (r: calc.Range) -> (place: draw.Rect) {
+range_rect :: proc "contextless" (r: formulas.Range) -> (place: draw.Rect) {
 	x0, y0, x1, y1 := max(int), max(int), min(int), min(int)
 	for line in g_columns[:g_column_count] {
 		if line.number >= r.first.column && line.number <= r.last.column {
@@ -747,7 +747,7 @@ grid_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) {
 			draw.fill(c.surface, place, theme.SELECTED)
 		}
 		buffer: [2]u8
-		ui.label(c, place, string(buffer[:calc.column_write(buffer[:], column.number)]), theme.FG_HI if is_in else theme.MUTED_HI, .Center)
+		ui.label(c, place, string(buffer[:formulas.column_write(buffer[:], column.number)]), theme.FG_HI if is_in else theme.MUTED_HI, .Center)
 		draw.fill(c.surface, {place.x + place.w, place.y, 1, place.h}, theme.BORDER)
 	}
 	c.surface = draw.clipped(whole, side)
@@ -841,7 +841,7 @@ rows_all :: proc "contextless" () -> int {
 }
 
 @(private="file")
-row_draw :: proc "contextless" (c: ^ui.Context, row: Line, hour_24: bool, selected: calc.Range) {
+row_draw :: proc "contextless" (c: ^ui.Context, row: Line, hour_24: bool, selected: formulas.Range) {
 	line_end := g_body.x + g_body.w
 	for i := 0; i < g_column_count; i += 1 {
 		column := g_columns[i]
@@ -898,8 +898,8 @@ row_draw :: proc "contextless" (c: ^ui.Context, row: Line, hour_24: bool, select
 			if place.x + need > g_columns[i].at + g_columns[i].size - 1 {
 				for k in i ..< last { // the lines between them
 					edge := g_columns[k].at + g_columns[k].size - 1
-					next := calc.Cell{g_columns[k + 1].number, row.number}
-					under := theme.SELECTED if g_mode != .Type && selected.first != selected.last && calc.range_has(selected, next) else theme.BG
+					next := formulas.Cell{g_columns[k + 1].number, row.number}
+					under := theme.SELECTED if g_mode != .Type && selected.first != selected.last && formulas.range_has(selected, next) else theme.BG
 					draw.fill(c.surface, {edge, row.at, 1, row.size - 1}, under)
 				}
 			}

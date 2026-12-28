@@ -2,7 +2,7 @@
 package js
 
 import "base:intrinsics"
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:fmt"
 import "lib:math"
 
@@ -209,7 +209,7 @@ number_text :: proc "contextless" (buffer: []u8, number: f64) -> string {
 			for i in 0 ..< d.count {
 				value = value * 10 + u64(d.digits[i])
 			}
-			if digits == 17 || calc.number_from_decimal(value, d.point - d.count) == size {
+			if digits == 17 || formulas.number_from_decimal(value, d.point - d.count) == size {
 				break search
 			}
 		}
@@ -421,8 +421,8 @@ decimal_parse :: proc "contextless" (text: string) -> (number: f64, size: int) {
 	} else if digits < 1 << 53 && exponent < 0 && exponent >= -22 {
 		number = f64(digits) / TENS[-exponent]
 	} else {
-		number = calc.number_from_decimal(digits, exponent)
-		if is_cut && calc.number_from_decimal(digits + 1, exponent) != number && is_past_middle(text[start:], 19 + exponent, number) {
+		number = formulas.number_from_decimal(digits, exponent)
+		if is_cut && formulas.number_from_decimal(digits + 1, exponent) != number && is_past_middle(text[start:], 19 + exponent, number) {
 			number = transmute(f64)(transmute(u64)number + 1) // the next one, or infinity
 		}
 	}

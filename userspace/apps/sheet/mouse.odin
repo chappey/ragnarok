@@ -1,7 +1,7 @@
 package sheet
 
-import "lib:document/calc"
-import "lib:document/paper"
+import "lib:document/formulas"
+import "lib:document/pdf_export"
 import "lib:document/sheet"
 import "lib:draw"
 import "lib:ipc"
@@ -38,17 +38,17 @@ g_drag: Drag
 g_pointer: [2]int
 g_width_column: int
 g_width_new: int
-g_fill_range: calc.Range // that will be filled, with what it comes from
+g_fill_range: formulas.Range // that will be filled, with what it comes from
 g_fill_axis: sheet.Axis
 g_drag_next_us: u64 // 0: never
 g_click_us: u64 // the last press on a cell
-g_click_at: calc.Cell
+g_click_at: formulas.Cell
 
 // Takes what is no key. True if there is something new to see.
 event_take :: proc "contextless" (e: ipc.Event) -> bool {
 	#partial switch e.kind {
 	case .Paste:
-		if paper.is_open() { // it needs the sheet as it is
+		if pdf_export.is_open() { // it needs the sheet as it is
 			break
 		}
 		g_note.count = 0
@@ -68,7 +68,7 @@ event_take :: proc "contextless" (e: ipc.Event) -> bool {
 		return true
 	case .Chosen:
 		app.messages_read()
-		is_paper := paper.takes_chosen()
+		is_paper := pdf_export.takes_chosen()
 		if g_question != .None && g_question != .Take {
 			app.chosen_forget()
 		} else if app.g_chosen_count == 0 {
@@ -79,7 +79,7 @@ event_take :: proc "contextless" (e: ipc.Event) -> bool {
 			} else if is_paper {
 				paper_save()
 			} else if file, ok := app.chosen_take(); ok {
-				paper.stop()
+				pdf_export.stop()
 				save_chosen(file)
 			}
 		} else {
@@ -92,8 +92,8 @@ event_take :: proc "contextless" (e: ipc.Event) -> bool {
 		return true
 	case .Button:
 		g_pointer = {int(e.x), int(e.y)}
-		if e.code != 1 || g_question != .None || is_listing() || g_mode == .Format || paper.is_open() || g_mode == .Report {
-			if (g_mode == .Format || paper.is_open()) && e.code == 1 && e.down && g_question == .None {
+		if e.code != 1 || g_question != .None || is_listing() || g_mode == .Format || pdf_export.is_open() || g_mode == .Report {
+			if (g_mode == .Format || pdf_export.is_open()) && e.code == 1 && e.down && g_question == .None {
 				return true // for the list
 			}
 			g_drag, g_drag_next_us = .None, 0
@@ -118,7 +118,7 @@ event_take :: proc "contextless" (e: ipc.Event) -> bool {
 }
 
 // The cell at a place in the window. Outside of the grid it is the nearest one.
-cell_at :: proc "contextless" (p: [2]int) -> (at: calc.Cell, spot: Spot) {
+cell_at :: proc "contextless" (p: [2]int) -> (at: formulas.Cell, spot: Spot) {
 	if g_column_count == 0 || g_row_count == 0 {
 		return
 	}
@@ -198,7 +198,7 @@ press :: proc "contextless" (p: [2]int) {
 		if column := edge_at(p.x); column >= 0 {
 			if twice {
 				step_begin()
-				sheet.width_set(&g_sheet, column, width_wanted(column, calc.ROWS_MOST, 3))
+				sheet.width_set(&g_sheet, column, width_wanted(column, formulas.ROWS_MOST, 3))
 				step_end()
 				return
 			}
@@ -313,7 +313,7 @@ drag_scroll :: proc "contextless" () {
 			g_first.column += 1
 		}
 	}
-	g_first = {clamp(g_first.column, g_held.column, calc.COLUMNS_MOST - 1), clamp(g_first.row, g_held.row, calc.ROWS_MOST - 1)}
+	g_first = {clamp(g_first.column, g_held.column, formulas.COLUMNS_MOST - 1), clamp(g_first.row, g_held.row, formulas.ROWS_MOST - 1)}
 	drag(g_pointer)
 }
 
@@ -342,7 +342,7 @@ release :: proc "contextless" () {
 		if g_fill_range == from {
 			return
 		}
-		columns, rows := calc.range_size(from)
+		columns, rows := formulas.range_size(from)
 		step_begin()
 		sheet.range_fill(&g_sheet, g_fill_range, g_fill_axis, rows if g_fill_axis == .Rows else columns, series = !app.control_held())
 		if step_end() {

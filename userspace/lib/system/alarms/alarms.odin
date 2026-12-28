@@ -17,7 +17,7 @@ package lib_alarms
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/keep"
+import "lib:system/config"
 import "lib:time"
 
 ALARMS_MOST :: 16 // our choice, as is the next
@@ -323,7 +323,7 @@ write :: proc "contextless" (w: ^ini.Writer, all: ^All) -> ini.Error {
 
 load :: proc "contextless" (file: ^ipc.Files) -> (all: All, error: ipc.Fs_Error) {
 	text: string
-	text, error = keep.load(file)
+	text, error = config.load(file)
 	return read(text if error == .None else ""), error
 }
 
@@ -335,7 +335,7 @@ change :: proc "contextless" (file: ^ipc.Files, edit: proc "contextless" (all: ^
 		data: rawptr,
 	}
 	work := Work{&all, edit, data}
-	error = keep.change(file, "", proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
+	error = config.change(file, "", proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> ini.Error {
 		work := (^Work)(data)
 		work.all^ = read(text)
 		work.edit(work.all, work.data)

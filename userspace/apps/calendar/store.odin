@@ -2,7 +2,7 @@ package calendar
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:system/events"
+import "lib:system/calendar"
 import "lib:ui/app"
 
 // The one file. Each change reads it again first, so what somebody else has written there meanwhile stays.
@@ -19,12 +19,12 @@ Store_Error :: enum u8 {
 }
 
 g_files_error: ipc.Fs_Error
-g_text: [events.TEXT_BYTES_MOST]u8 // the file
+g_text: [calendar.TEXT_BYTES_MOST]u8 // the file
 g_text_count: int
-g_next: [events.TEXT_BYTES_MOST]u8 // what is to come in its place
-g_events: [events.EVENTS_MOST]events.Event
+g_next: [calendar.TEXT_BYTES_MOST]u8 // what is to come in its place
+g_events: [calendar.EVENTS_MOST]calendar.Event
 g_event_count: int
-g_categories: events.Categories // in them
+g_categories: calendar.Categories // in them
 g_placed: int // where the line begins that was written last
 g_strange, g_strange_first: int // lines that we do not understand, and the number of the first
 
@@ -32,7 +32,7 @@ text_now :: proc "contextless" () -> string {
 	return string(g_text[:g_text_count])
 }
 
-events_now :: proc "contextless" () -> []events.Event {
+events_now :: proc "contextless" () -> []calendar.Event {
 	return g_events[:g_event_count]
 }
 
@@ -41,8 +41,8 @@ store_error_text :: proc "contextless" (error: Store_Error) -> string {
 	case .None:
 	case .Files:     return ipc.fs_error_text(g_files_error)
 	case .No_Folder: return "No folder for events: open it from the launcher"
-	case .Too_Large: return events.FILE + " is over 256 KiB: not read, not changed"
-	case .Full:      return events.FILE + " is full: 256 KiB at most"
+	case .Too_Large: return calendar.FILE + " is over 256 KiB: not read, not changed"
+	case .Full:      return calendar.FILE + " is full: 256 KiB at most"
 	case .Gone:      return "That event is not in the file any more"
 	}
 	return ""
@@ -54,7 +54,7 @@ store_load :: proc "contextless" () -> Store_Error {
 		return .No_Folder
 	}
 	f := &app.g_folders[0].files
-	g_files_error = ipc.fs_call(f, .Open, events.FILE)
+	g_files_error = ipc.fs_call(f, .Open, calendar.FILE)
 	if g_files_error == .Not_Found {
 		g_text_count = copy(g_text[:], HEADER) // written with the first event
 		return .None
@@ -66,7 +66,7 @@ store_load :: proc "contextless" () -> Store_Error {
 		return .Files
 	}
 	size := f.channel.size
-	if size > events.TEXT_BYTES_MOST {
+	if size > calendar.TEXT_BYTES_MOST {
 		return .Too_Large
 	}
 	count: int
@@ -84,7 +84,7 @@ store_load :: proc "contextless" () -> Store_Error {
 @(private)
 text_take :: proc "contextless" (count: int) {
 	g_text_count = count
-	g_event_count, g_strange, g_strange_first = events.text_read(text_now(), g_events[:], &g_categories)
+	g_event_count, g_strange, g_strange_first = calendar.text_read(text_now(), g_events[:], &g_categories)
 }
 
 // Reads the file while nobody else can write it, which lasts until store_save or store_leave.
@@ -93,7 +93,7 @@ store_take :: proc "contextless" () -> Store_Error {
 	if app.g_folder_count == 0 {
 		return store_load()
 	}
-	if g_files_error = ipc.replace_begin(&app.g_folders[0].files, events.FILE); g_files_error != .None {
+	if g_files_error = ipc.replace_begin(&app.g_folders[0].files, calendar.FILE); g_files_error != .None {
 		return .Files
 	}
 	error := store_load()
@@ -128,7 +128,7 @@ store_change :: proc "contextless" (old: string, at: int, line: string) -> Store
 		store_leave()
 		return .Gone
 	}
-	count, ok := events.text_replace(text_now(), place, line, g_next[:])
+	count, ok := calendar.text_replace(text_now(), place, line, g_next[:])
 	if !ok {
 		store_leave()
 		return .Full

@@ -4,7 +4,7 @@ import "base:intrinsics"
 import "lib:encoding/charset"
 import "lib:ipc"
 import "lib:net/url"
-import "lib:web/wrap"
+import "lib:web/viewer"
 
 /*
 What came from servers, as long as there is room: pages, sheets and pictures. The bytes of each are a chain of blocks,
@@ -40,7 +40,7 @@ State :: enum u8 {
 	Failed,
 }
 
-Type :: wrap.Type
+Type :: viewer.Type
 
 // Whether the page may see what is in a part from another server. https://fetch.spec.whatwg.org/#concept-request-mode
 Mode :: enum u8 {

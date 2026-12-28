@@ -3,7 +3,7 @@ package terminal
 import "base:intrinsics"
 import "lib:ipc"
 import "lib:sys"
-import "lib:system/machine"
+import "lib:system/hardware"
 import "lib:system/tool"
 
 // What does the work of each tool. Those without are programs between pipes. The compiler wants all of them.
@@ -494,8 +494,8 @@ command_mem :: proc "contextless" (_: []string) {
 }
 
 command_hw :: proc "contextless" (_: []string) {
-	@(static) text: [machine.REPORT_BYTES]u8
-	out_puts(machine.report(telemetry(), text[:]))
+	@(static) text: [hardware.REPORT_BYTES]u8
+	out_puts(hardware.report(telemetry(), text[:]))
 }
 
 command_pci :: proc "contextless" (_: []string) {
@@ -513,7 +513,7 @@ command_pci :: proc "contextless" (_: []string) {
 		out_hex(u64(d.vendor), 4)
 		out_putc(':')
 		out_hex(u64(d.device), 4)
-		out_puts("  ", machine.device_name(d.class, d.subclass, d.progif), "\n")
+		out_puts("  ", hardware.device_name(d.class, d.subclass, d.progif), "\n")
 	}
 }
 
@@ -529,8 +529,8 @@ command_disks :: proc "contextless" (_: []string) {
 		out_puts(" MiB in blocks of ")
 		out_u64(u64(d.block_size))
 		out_putc('\n')
-		@(static) text: [machine.HEALTH_BYTES]u8
-		if health := machine.disk_health(d.health, text[:]); health != "" {
+		@(static) text: [hardware.HEALTH_BYTES]u8
+		if health := hardware.disk_health(d.health, text[:]); health != "" {
 			out_puts("      ", health, "\n")
 		}
 		if advice := ipc.disk_advice(&d); advice != .None {

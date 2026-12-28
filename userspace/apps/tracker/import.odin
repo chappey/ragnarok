@@ -2,8 +2,8 @@ package tracker
 
 import "lib:fmt"
 import "lib:ipc"
+import "lib:media/music_ui"
 import "lib:media/song"
-import "lib:media/studio"
 import "lib:ui"
 import "lib:ui/app"
 
@@ -52,8 +52,8 @@ import_open :: proc "contextless" (file: app.Folder) {
 	defer ipc.memory_free(at, size_of(song.Module) + int(size))
 	m := (^song.Module)(at)
 	bytes := at[size_of(song.Module):][:size]
-	studio.work_begin()
-	defer studio.work_end()
+	music_ui.work_begin()
+	defer music_ui.work_end()
 	for done := 0; done < len(bytes); {
 		data, error := ipc.fs_read(&file.files, u64(done), min(len(bytes) - done, ipc.FILE_BYTES))
 		if error != .None || len(data) == 0 {
@@ -82,7 +82,7 @@ import_open :: proc "contextless" (file: app.Folder) {
 	if !song.has_recordings(&g_song) {
 		recordings_close()
 	}
-	ui.phrase_add(&g_imported, studio.folder_name(&file)) // nothing is lost if it is left as it is
+	ui.phrase_add(&g_imported, music_ui.folder_name(&file)) // nothing is lost if it is left as it is
 	if m.lost == {} {
 		message_set("Space plays it. Ctrl+S saves it as a ", ENDING, " file")
 		return

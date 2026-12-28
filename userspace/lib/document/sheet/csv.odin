@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package lib_sheet
 
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:encoding/xml"
 import "lib:fmt"
 
@@ -59,7 +59,7 @@ csv_read :: proc "contextless" (s: ^Sheet, data: []u8, separator: u8 = 0) -> (ho
 	how.separator = separator if separator != 0 else separator_find(data)
 	s.comma = how.separator == ';' && decimals_find(data)
 	text := string(data)
-	at := calc.Cell{}
+	at := formulas.Cell{}
 	line = 1
 	graph_stale(s) // nothing reads anything here
 	for i := 0; i < len(text); {
@@ -114,8 +114,8 @@ csv_read :: proc "contextless" (s: ^Sheet, data: []u8, separator: u8 = 0) -> (ho
 			}
 		}
 		if count > 0 {
-			if at.column >= calc.COLUMNS_MOST || at.row >= calc.ROWS_MOST {
-				return how, .Columns if at.column >= calc.COLUMNS_MOST else .Rows, line
+			if at.column >= formulas.COLUMNS_MOST || at.row >= formulas.ROWS_MOST {
+				return how, .Columns if at.column >= formulas.COLUMNS_MOST else .Rows, line
 			}
 			source := string(s.made[:count])
 			if source[0] == '=' || source[0] == '\'' {
@@ -258,7 +258,7 @@ Loss :: struct {
 }
 
 csv_loss :: proc "contextless" (s: ^Sheet) -> (loss: Loss) {
-	loss.formulas = s.formulas
+	loss.formulas = s.formula_count
 	for &c in s.cells.items[:s.cells.count] {
 		loss.formats |= c.row >= 0 && c.tab == s.tab.index && c.format != {}
 	}
@@ -277,8 +277,8 @@ csv_write :: proc "contextless" (s: ^Sheet, how: Csv, o: ^Output) -> bool {
 	for &c in between {
 		c = separator
 	}
-	at := calc.Cell{}
-	go_to :: proc "contextless" (s: ^Sheet, o: ^Output, at: ^calc.Cell, column, row: int, between: string, crlf: bool) {
+	at := formulas.Cell{}
+	go_to :: proc "contextless" (s: ^Sheet, o: ^Output, at: ^formulas.Cell, column, row: int, between: string, crlf: bool) {
 		for {
 			end := column if int(at.row) == row else s.column_end - 1
 			for left := end - int(at.column); left > 0; left -= len(between) {
@@ -344,7 +344,7 @@ cell_put_out :: proc "contextless" (o: ^Output, text: string, separator: u8, nee
 }
 
 // The cells of a range between separators, and rows between line breaks, without one at the end.
-range_write :: proc "contextless" (s: ^Sheet, range: calc.Range, separator: u8, quotes: bool, o: ^Output, shown := false) {
+range_write :: proc "contextless" (s: ^Sheet, range: formulas.Range, separator: u8, quotes: bool, o: ^Output, shown := false) {
 	between := [1]u8{separator}
 	last_row := min(range.last.row, max(i32(s.row_end) - 1, range.first.row))
 	last_column := min(range.last.column, max(i32(s.column_end) - 1, range.first.column))
@@ -388,7 +388,7 @@ read_error_text :: proc "contextless" (error: Read_Error, refusal: Refusal, faul
 // -- Pasting --
 
 // Puts cells between tabs and line breaks into the sheet, as another program copied them. Within a step.
-tsv_paste :: proc "contextless" (s: ^Sheet, text: string, to: calc.Cell) -> (range: calc.Range, ok: bool) {
+tsv_paste :: proc "contextless" (s: ^Sheet, text: string, to: formulas.Cell) -> (range: formulas.Range, ok: bool) {
 	range = {to, to}
 	at := to
 	is_table := false

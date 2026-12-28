@@ -11,15 +11,15 @@ import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
 import "lib:system/tool"
-import "lib:text/pattern"
+import "lib:text/regex"
 
 // Our choices
 MEMORY     :: 4 << 20 // for the names of one folder, and the folders that wait
 LINE_BYTES :: 64 * 1024 // of a file that are looked at together: a longer line is cut there
 
 g_walk: walk.Walk
-g_pattern: pattern.Pattern
-g_machine: pattern.Machine
+g_pattern: regex.Pattern
+g_machine: regex.Machine
 g_window: [LINE_BYTES]u8
 g_above: string // the folder as it was typed
 g_colors: bool // the output is a screen that shows them
@@ -34,8 +34,8 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		tool.fail("-type f for files, or -type d for folders")
 	}
 	if by_text {
-		if error := pattern.compile(&g_pattern, text.text); error != .None {
-			tool.fail(pattern.error_text(error), " in ", text.text)
+		if error := regex.compile(&g_pattern, text.text); error != .None {
+			tool.fail(regex.error_text(error), " in ", text.text)
 		}
 	}
 	size, by_size := tool.option("size")
@@ -215,7 +215,7 @@ file_has :: proc "contextless" (files: ^ipc.Files, path: string) -> (has: bool, 
 		from := 0
 		for i in kept ..< end {
 			if g_window[i] == '\n' {
-				if _, found := pattern.find(&g_pattern, &g_machine, g_window[from:i]); found {
+				if _, found := regex.find(&g_pattern, &g_machine, g_window[from:i]); found {
 					return true, .None
 				}
 				from = i + 1
@@ -223,7 +223,7 @@ file_has :: proc "contextless" (files: ^ipc.Files, path: string) -> (has: bool, 
 		}
 		if count == 0 || (from == 0 && end == len(g_window)) {
 			if end > from {
-				if _, found := pattern.find(&g_pattern, &g_machine, g_window[from:end]); found {
+				if _, found := regex.find(&g_pattern, &g_machine, g_window[from:end]); found {
 					return true, .None
 				}
 			}

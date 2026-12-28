@@ -1,5 +1,5 @@
 #+vet !unused-procedures
-package studio
+package music_ui
 
 /*
 From keys to notes. The two rows of letters are the white keys of a piano, as all music programs have them, and the row above

@@ -165,41 +165,41 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:text/unicode` | Characters of Unicode 17.0.0: their case and properties (`unicode.bin`, 30 KB), and the forms of a text, as normalization makes them (`forms.bin`, 33 KB). Pure steps on a slice of the caller; a program that needs only one of the two carries only that | UAX #15 and #44 |
 | `lib:web/js` | JavaScript for web pages: compiler, interpreter, and garbage collector within memory of a fixed size. Numbers in an `ArrayBuffer` have their lowest byte first, unless a `DataView` is asked for the other order, and of a NaN only that it is one is kept. A `Proxy` of an object of the host is not that object to the host, as in browsers. A BigInt has 2^20 bits at most, as the time to multiply or print one grows with the square of its size: that takes up to 2 seconds. Temporal has the calendar of ISO 8601, and the time zones of `lib:time`. `Temporal.Now` has the clock and the zone of `Date`. Intl speaks American English only: another language gets `en-US`, as the specification has it, and `resolvedOptions()` says so. It has `Collator`, `DateTimeFormat`, `DisplayNames`, `DurationFormat`, `ListFormat`, `Locale`, `NumberFormat`, `PluralRules`, `RelativeTimeFormat`, `Segmenter` and `getCanonicalLocales`, but not `supportedValuesOf`. `DateTimeFormat` writes dates of the calendars `gregory` and `iso8601`, and finds the name of a time zone as it is today: one that the zone had before is not known. `Locale` takes tags of any language. What is likely or usual for one is only known if it has two letters, old names of languages and regions stay as they are, and there is no `getTimeZones`. `DisplayNames` has all regions, the languages with two letters and few others, the scripts of those, and currencies that are in use. `Segmenter` follows UAX #29 without a dictionary, so each Chinese, Hiragana or Thai character is a word. `Collator`, and `localeCompare` with it, has the order of the Unicode Collation Algorithm for Latin, Greek and Cyrillic letters, digits and punctuation; other scripts follow in the order of their code points, and other symbols come in that order between punctuation and currencies. The host finds and fetches modules, and gives them to the VM by number: a small one takes 2.7 KiB, and none runs if one of those that it needs is missing or has no export of that name | ECMA-262, 11th edition, and later ones for the parts of classes and some of the library; ECMA-402, 12th edition, and CLDR 48; URL, Encoding and Web Cryptography (random bytes) Standards; UTS #51. *(Trade-off: a function is compiled when it is first called. Libraries load in 3.6 to 11 times the size of their source instead of 14 to 37 times, but those that call many functions at once take 17 to 48 % longer: vue 11.5 ms instead of 8.6.)* |
 | `lib:web/dom` | What scripts see of a page: nodes, events, timers and the window, between `lib:web/js` and `lib:web/page` | DOM, HTML, and DOM Parsing Standards |
-| `lib:system/cite` | Sections of these documents, and what cites them | |
+| `lib:system/manual` | Sections of these documents, and what cites them | |
 | `lib:net/cookie` | Cookie storage and matching | RFC 6265, draft-ietf-httpbis-rfc6265bis-22 |
 | `lib:web/csp` | Which scripts the policy of a page allows, and whom they may ask | CSP Level 3 |
 | `lib:web/cors` | What a page may send to other servers, and see of their answers | Fetch Standard |
-| `lib:web/wrap` | What a server sent as a page for `browse`, and whether that may have scripts | |
+| `lib:web/viewer` | What a server sent as a page for `browse`, and whether that may have scripts | |
 | `lib:web/feed` | Converts RSS and Atom feeds to a page | RSS 2.0, Atom (RFC 4287) |
 | `lib:wasm` | WebAssembly validator and interpreter | WebAssembly Core 2.0 |
 | `lib:wasm/wasi` | WASI host functions: files, clocks, arguments | WASI preview 1 |
 | `wasm` | Runs a WebAssembly program, once or each time a file changes | WASI preview 1 |
 | `splash` | System information next to a logo | |
 | `lib:fs/walk` | Recursive directory traversal | |
-| `lib:document/calc` | Expression evaluation and number formatting; with cells, the formulas of a spreadsheet | |
+| `lib:document/formulas` | Expression evaluation and number formatting; with cells, the formulas of a spreadsheet | |
 | `lib:document/sheet` | Sheets of cells: what depends on what, changes that can be undone, their files, and their pages on paper | RFC 4180 |
-| `lib:system/opener` | File type associations and launching | |
-| `lib:text/pattern` | Linear-time regular expressions | POSIX.1-2024 ERE |
+| `lib:system/launch` | File type associations and launching | |
+| `lib:text/regex` | Linear-time regular expressions | POSIX.1-2024 ERE |
 | `lib:crypto` | Hashes, AEAD ciphers, X25519/ECDSA/RSA, ML-KEM-768, X.509, LMS | FIPS / RFCs |
 | `lib:fs/fat` | FAT structures, reading along chains of clusters, also for exFAT, and replacing whole folders of a FAT32 volume at once | Microsoft FAT |
 | `lib:net/mesh` | Encrypted links between machines, streams over them, and passing them on through a hub; also used by `meta` | RFC 7748, 8032, 8439, 5869, 10024, FIPS 203 |
 | `lib:net/wifi` | Joining a Wi-Fi network, its keys, and frames to and from Ethernet | IEEE 802.11-2020, RFC 1042 |
-| `lib:system/machine` | The report on the hardware that `hw` prints | |
+| `lib:system/hardware` | The report on the hardware that `hw` prints | |
 | `lib:system/manifest` | Signed manifest verification for what `init` loads | |
 | `lib:draw/image` | PNG and JPEG, decoders (also progressive) and encoders (baseline), and decoders for GIF, WebP and ICO | PNG, ITU-T T.81, JFIF, GIF89a, RFC 9649, RFC 6386 |
 | `lib:draw/svg` | Draws SVG at any size: shapes, groups, gradients, patterns, and text | SVG 2, CSS Transforms 1 |
 | `lib:media/flac` | FLAC decoder and encoder, and 48 kHz sinc resampler | RFC 9639 |
 | `lib:media/mp3` | MP3 decoder with tags | RFC 5219, ID3v2 (Services 81.2) |
 | `lib:media/midi` | Standard MIDI Files, and playing them with `lib:media/synth` | (Services 84.1) |
-| `lib:media/beat` | A drum machine: patterns of steps, when each begins, and playing them | (Services 95) |
+| `lib:media/drums` | A drum machine: patterns of steps, when each begins, and playing them | (Services 95) |
 | `lib:media/song` | Songs of patterns on 16 tracks, as text and as sound | (Services 88) |
-| `lib:media/studio` | What the programs that make music share: when a sound is heard, letter keys as a piano, sliders for a sound, writing WAV and FLAC files | (Services 85) |
+| `lib:media/music_ui` | What the programs that make music share: when a sound is heard, letter keys as a piano, sliders for a sound, writing WAV and FLAC files | (Services 85) |
 | `lib:system/symbols` | Names of procedures by their addresses, and the crashes in a log | LEB128 |
 | `lib:media/synth` | Instruments, from notes to samples | (Services 82) |
 | `lib:media/wave` | WAV reader, and the head of such a file | RIFF, WAVEFORMATEXTENSIBLE |
 | `lib:media/mkv` | Streaming Matroska demuxer and muxer | RFC 8794, RFC 9559 |
 | `lib:encoding/ini` | Settings as text: strict reader and writer | |
-| `lib:system/keep` | Changing such a file that other programs write too | |
+| `lib:system/config` | Changing such a file that other programs write too | |
 | `lib:encoding/json` | Zero-allocation JSON reader and streaming writer | RFC 8259 |
 | `lib:compress/inflate` | DEFLATE, zlib, and gzip decompression/compression | RFC 1950, 1951, 1952 |
 | `lib:compress/brotli` | Brotli decompression | RFC 7932 |
@@ -207,7 +207,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:compress/zip` | ZIP archive reader | PKWARE APPNOTE.TXT |
 | `lib:compress/tar` | tar archives, reading and writing | POSIX.1-2017, pax |
 | `lib:document/office` | Files of office programs: the cells of a workbook with their formulas and formats, and the paragraphs, lists, tables, notes, and pictures of a text | ECMA-376 |
-| `lib:document/parts` | Archives whose parts name each other, such as EPUB books: finding, loading, and taking them apart as XML | EPUB 3.3 |
+| `lib:document/bundle` | Archives whose parts name each other, such as EPUB books: finding, loading, and taking them apart as XML | EPUB 3.3 |
 | `lib:document/pdf` | PDF reader: pages as pictures, text with places, outline, links; and a writer of new documents | ISO 32000-1 |
 | `lib:text/diff` | Myers O(ND) diff and streaming unified patch applier | Myers 1986, POSIX |
 | `lib:git` | Reads repositories of git: objects, packs, refs, history, the index, and the state of the working files | gitformat-pack(5), gitformat-loose(5), gitformat-index(5), gitignore(5) |
@@ -216,9 +216,9 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:draw/gpu` | 3D pictures from lists of commands, drawn in software in tiles or by the service `gpu`; shadows, light, and models from OBJ and GLB files | glTF 2.0, Wavefront OBJ and MTL |
 | `lib:draw/font` | TrueType outline rasterizer, monospace cell grid, TrueType, CFF, and Type 1 outlines as paths, fonts of only some glyphs, and unpacking WOFF2 | OpenType, WOFF2, Adobe #5176, #5177, Adobe Type 1 Font Format |
 | `lib:ui` | Immediate-mode widgets (panels, lists, buttons, sliders, dialogs) | |
-| `lib:system/shown` | What a picture shows as text, for the bridge | |
+| `lib:system/screen_text` | What a picture shows as text, for the bridge | |
 | `lib:ui/app` | Common event loop and window boilerplate for GUI apps | |
-| `lib:document/paper` | Saving a text as a PDF: which paper, where to, and writing it | |
+| `lib:document/pdf_export` | Saving a text as a PDF: which paper, where to, and writing it | |
 | `lib:ui/game` | Fixed-timestep loop, scaled canvas, input snapshots, and audio mixing | Fix Your Timestep |
 | `lib:ui/theme` | Shared UI palettes and spacing constants | |
 | `lib:system/settings` | User preferences, from `1:/settings.ini` | |
@@ -228,7 +228,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:ui/keys` | HID usage codes to characters/modifiers | HID Usage Tables |
 | `lib:fmt` | Buffer formatting (`bprintf`), integer/UTF-8 conversion, case-folding | Unicode ch. 3 |
 | `lib:time` | Unix timestamps and calendar dates, weekdays, UTC offsets, cities, and the time zones of the world by their names with what their clocks have shown since 1970, in 36 KB (`zones.bin`) | IANA tz database |
-| `lib:system/events` | The text of a calendar: its lines, on which days they are, and changes that leave the rest of it as it was | (Services 41.3) |
+| `lib:system/calendar` | The text of a calendar: its lines, on which days they are, and changes that leave the rest of it as it was | (Services 41.3) |
 | `lib:system/alarms` | Alarms and timers as text, when they are due, and their bells | (Services 91) |
 | `lib:math` | Transcendentals, vectors, matrices, quaternions, shapes, PRNG, noise | NIST DLMF, 3D Math Primer |
 | `lib:dsa` | Shared userspace heapsort, insertion sort, `Arena`, and generational `Pool` | NIST DADS |

@@ -1,7 +1,7 @@
 package read
 
+import "lib:document/bundle"
 import "lib:document/office"
-import "lib:document/parts"
 import "lib:document/pdf"
 import "lib:encoding/xml"
 import "lib:fmt"
@@ -457,7 +457,7 @@ text_hash :: proc "contextless" (text: string, is_raw: bool) -> u32 {
 		}
 		count += copy(bytes[count:], letter[:length])
 	}
-	return max(parts.name_hash(string(bytes[:count])), 1)
+	return max(bundle.name_hash(string(bytes[:count])), 1)
 }
 
 // Of a note. No bookmark can have such a name.
@@ -465,7 +465,7 @@ text_hash :: proc "contextless" (text: string, is_raw: bool) -> u32 {
 note_hash :: proc "contextless" (number: string) -> u32 {
 	name: [1 + office.NOTE_BYTES]u8
 	name[0] = 1
-	return max(parts.name_hash(string(name[:1 + copy(name[1:], number)])), 1)
+	return max(bundle.name_hash(string(name[:1 + copy(name[1:], number)])), 1)
 }
 
 // Turns the hashes into places of the text, or 0 for none.

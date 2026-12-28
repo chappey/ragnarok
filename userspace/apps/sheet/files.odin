@@ -1,11 +1,11 @@
 package sheet
 
 import "lib:ui/app"
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:document/paper"
+import "lib:document/pdf_export"
 import "lib:ui/keys"
 import "lib:document/office"
 import "lib:document/sheet"
@@ -54,7 +54,7 @@ g_before: struct { // what the file was before the user chose another to save in
 	csv:          sheet.Csv,
 	chosen:       app.Folder,
 }
-g_fitted: [sheet.TABS_MOST][calc.COLUMNS_MOST]u8 // the widths of columns that the user has not set. 0 is the usual one
+g_fitted: [sheet.TABS_MOST][formulas.COLUMNS_MOST]u8 // the widths of columns that the user has not set. 0 is the usual one
 g_names: [NAMES_BYTES]u8
 g_names_count: int
 g_entries: [SHEETS_MOST]Entry
@@ -253,7 +253,7 @@ file_load :: proc "contextless" (files: ^ipc.Files, name: string, is_single: boo
 	if g_files != &g_chosen.files {
 		chosen_drop()
 	}
-	paper.stop()
+	pdf_export.stop()
 	g_next_minute_us, g_save_waits = 0, false
 	compute_wanted()
 	return ""
@@ -471,12 +471,12 @@ csv_loss_text :: proc "contextless" () -> (text: ui.Phrase) {
 }
 
 is_unsaved :: proc "contextless" () -> bool {
-	return g_save_waits || paper.is_writing() || sheet.is_modified(&g_sheet)
+	return g_save_waits || pdf_export.is_writing() || sheet.is_modified(&g_sheet)
 }
 
 // Does not save what was to be saved once all is computed.
 save_forget :: proc "contextless" () {
-	paper.stop()
+	pdf_export.stop()
 	waiting_save_drop()
 }
 

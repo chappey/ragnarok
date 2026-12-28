@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package lib_sheet
 
-import "lib:document/calc"
+import "lib:document/formulas"
 import "lib:fmt"
 import "lib:math"
 
@@ -41,7 +41,7 @@ STYLES_WITH_PLACES := bit_set[Style]{.Number, .Grouped, .Percent, .Dollar, .Euro
 @(private="file", rodata)
 MONTHS := [12]string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
 
-SHOW_BYTES :: calc.FORMAT_BYTES + 32
+SHOW_BYTES :: formulas.FORMAT_BYTES + 32
 
 WAITING :: "…" // stands in cells whose result is still to come
 
@@ -58,12 +58,12 @@ cell_show :: proc "contextless" (s: ^Sheet, c: ^Record, columns: int, hour_24: b
 	case .Blank, .Range: return ""
 	case .Text:          return text_of(s, c.result)
 	case .Boolean:       return "TRUE" if c.number != 0 else "FALSE"
-	case .Error:         return calc.error_code(c.error)
+	case .Error:         return formulas.error_code(c.error)
 	case .Number:
 	}
 	style := c.format.style
 	if !c.is_formula && (style == .Auto || style == .Text) {
-		if text := calc.trim(text_of(s, c.source)); len(text) <= columns {
+		if text := formulas.trim(text_of(s, c.source)); len(text) <= columns {
 			return text
 		}
 	}
@@ -71,7 +71,7 @@ cell_show :: proc "contextless" (s: ^Sheet, c: ^Record, columns: int, hour_24: b
 	if style == .Auto || style == .Text {
 		switch c.look {
 		case .None:
-			text = calc.number_fit((^[calc.FORMAT_BYTES]u8)(buffer), c.number, columns)
+			text = formulas.number_fit((^[formulas.FORMAT_BYTES]u8)(buffer), c.number, columns)
 			comma_apply(s, text)
 			return text if text != "" else hashes(buffer, columns)
 		case .Date:   style = .Date
@@ -117,39 +117,39 @@ comma_apply :: proc "contextless" (s: ^Sheet, text: string) {
 
 // `comma`: 1.234,5 in place of 1,234.5
 number_show :: proc "contextless" (comma: bool, number: f64, format: Format, hour_24: bool, buffer: ^[SHOW_BYTES]u8) -> string {
-	inner: [calc.FORMAT_BYTES]u8
+	inner: [formulas.FORMAT_BYTES]u8
 	places := int(format.places)
 	front, back := "", ""
 	text: string
 	switch format.style {
-	case .Auto, .Text: text = calc.number_format(&inner, number)
-	case .Number:      text = calc.number_fixed(&inner, number, places)
+	case .Auto, .Text: text = formulas.number_format(&inner, number)
+	case .Number:      text = formulas.number_fixed(&inner, number, places)
 	case .Grouped, .Dollar, .Euro, .Pound:
-		text = calc.number_fixed(&inner, number, places, grouped = true)
+		text = formulas.number_fixed(&inner, number, places, grouped = true)
 		front = "$" if format.style == .Dollar else "€" if format.style == .Euro else "£" if format.style == .Pound else ""
 	case .Percent:
-		text, back = calc.number_fixed(&inner, number * 100, places), "%" if abs(number) <= max(f64) / 100 else ""
-	case .Scientific: text = calc.exponent_format(&inner, number, places + 1, fixed = true)
-	case .Date:       return calc.date_text(buffer[:], number)
+		text, back = formulas.number_fixed(&inner, number * 100, places), "%" if abs(number) <= max(f64) / 100 else ""
+	case .Scientific: text = formulas.exponent_format(&inner, number, places + 1, fixed = true)
+	case .Date:       return formulas.date_text(buffer[:], number)
 	case .Date_Long:
-		date, ok := calc.number_date(int(clamp(math.floor(number), calc.DATE_LEAST - 1, calc.DATE_MOST + 1)))
+		date, ok := formulas.number_date(int(clamp(math.floor(number), formulas.DATE_LEAST - 1, formulas.DATE_MOST + 1)))
 		if !ok {
-			return calc.error_code(.Not_Date)
+			return formulas.error_code(.Not_Date)
 		}
 		return fmt.bprintf(buffer[:], "%i %s %i", date[2], MONTHS[date[1] - 1], date[0])
-	case .Time: return calc.time_text(buffer[:], number, hour_24)
+	case .Time: return formulas.time_text(buffer[:], number, hour_24)
 	case .Moment:
 		day := math.floor(number)
 		seconds := math.round((number - day) * 86400)
 		if seconds == 86400 {
 			day, seconds = day + 1, 0
 		}
-		count := len(calc.date_text(buffer[:], day))
+		count := len(formulas.date_text(buffer[:], day))
 		if count != 10 {
-			return calc.error_code(.Not_Date)
+			return formulas.error_code(.Not_Date)
 		}
 		buffer[count] = ' '
-		return string(buffer[:count + 1 + len(calc.time_text(buffer[count + 1:], seconds / 86400, hour_24))])
+		return string(buffer[:count + 1 + len(formulas.time_text(buffer[count + 1:], seconds / 86400, hour_24))])
 	}
 	if comma {
 		comma_swap(transmute([]u8)text)
@@ -173,7 +173,7 @@ cell_plain :: proc "contextless" (s: ^Sheet, c: ^Record, buffer: ^[SHOW_BYTES]u8
 	if !c.is_formula {
 		return text_of(s, c.result) if c.kind == .Text else text_of(s, c.source)
 	}
-	text := calc.value_text((^[calc.FORMAT_BYTES]u8)(buffer), value_of(s, c))
+	text := formulas.value_text((^[formulas.FORMAT_BYTES]u8)(buffer), value_of(s, c))
 	if c.kind == .Number && c.look == .None {
 		comma_apply(s, text)
 	}
@@ -182,7 +182,7 @@ cell_plain :: proc "contextless" (s: ^Sheet, c: ^Record, buffer: ^[SHOW_BYTES]u8
 
 // The next cell from there that has the text in what was typed or in what it shows, whatever the case, row by row and
 // around the end. False if there is none; the cell itself comes last.
-find_next :: proc "contextless" (s: ^Sheet, text: string, from: calc.Cell, back: bool) -> (at: calc.Cell, ok: bool) {
+find_next :: proc "contextless" (s: ^Sheet, text: string, from: formulas.Cell, back: bool) -> (at: formulas.Cell, ok: bool) {
 	if text == "" || s.filled == 0 {
 		return
 	}
@@ -218,11 +218,11 @@ find_next :: proc "contextless" (s: ^Sheet, text: string, from: calc.Cell, back:
 Summary :: struct {
 	sum, average:   f64,
 	numbers, filled: int,
-	look:            calc.Look, // of the average, if all have the same
-	error:          calc.Error,
+	look:            formulas.Look, // of the average, if all have the same
+	error:          formulas.Error,
 }
 
-range_summary :: proc "contextless" (s: ^Sheet, range: calc.Range) -> (r: Summary) {
+range_summary :: proc "contextless" (s: ^Sheet, range: formulas.Range) -> (r: Summary) {
 	lower, largest := f64(0), f64(0)
 	mixed := false
 	each: Each
@@ -245,7 +245,7 @@ range_summary :: proc "contextless" (s: ^Sheet, range: calc.Range) -> (r: Summar
 		mixed |= r.numbers > 1 && c.look != r.look
 		r.look = c.look
 	}
-	r.sum = calc.noise_drop(r.sum + lower, largest)
+	r.sum = formulas.noise_drop(r.sum + lower, largest)
 	r.average = r.sum / f64(max(r.numbers, 1))
 	if mixed {
 		r.look = .None
@@ -263,7 +263,7 @@ first_line :: proc "contextless" (text: string) -> string {
 }
 
 // Whether the first row of a range has names above numbers or dates
-has_names :: proc "contextless" (s: ^Sheet, r: calc.Range) -> bool {
+has_names :: proc "contextless" (s: ^Sheet, r: formulas.Range) -> bool {
 	if r.last.row == r.first.row {
 		return false
 	}
