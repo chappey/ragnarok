@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 package markdown
 
 import "lib:document/model"
@@ -6,8 +7,11 @@ import "lib:fmt"
 
 /*
 Reads Markdown: CommonMark 0.31.2 (https://spec.commonmark.org/0.31.2/), by its appendix "A parsing strategy", with the
-tables and task lists of GFM (https://github.github.com/gfm/). Blocks are here, inlines in inline.odin. Link reference
-definitions and footnotes are not supported and stay as they are written.
+tables and task lists of GFM (https://github.github.com/gfm/). Link reference definitions and footnotes are not supported.
+
+  markdown.odin    blocks
+  inline.odin      what is in a paragraph
+  extensions.odin  what is not in CommonMark
 */
 
 CONTAINERS_MOST :: 16 // our choice: lists and quotes within each other
@@ -27,9 +31,8 @@ Container :: struct {
 }
 
 // What becomes of a byte
-@(private)
 Marks :: bit_set[enum u16 {
-	Hidden,
+	Hidden, // it is only a sign
 	On, // a style begins here
 	Off,
 	Strong,
@@ -38,6 +41,10 @@ Marks :: bit_set[enum u16 {
 	Code,
 	As_Is, // no reference begins here
 	Break,
+	Strikeout,
+	Wiki_Link, // beside Link
+	Bare_Address, // all of it, as for Tag. Neither counts inside of a link
+	Tag,
 }; u16]
 
 @(private)
@@ -268,10 +275,13 @@ line_read :: proc "contextless" (m: ^Reader) {
 	}
 	indent := indent_of(&c)
 	if is_new && indent < 4 && d.next.number == model.BULLET {
-		if done, text := task_read(rest); text != "" {
+		if done, width := task_read(rest); width > 0 && !model.is_blank(rest[width:]) {
 			m.stack[m.depth - 1].shape.number = model.DONE if done else model.TASK
 			shape_set(m)
-			paragraph_add(m, text)
+			for xml.is_space(rest[width]) {
+				width += 1
+			}
+			paragraph_add(m, rest[width:])
 			return
 		}
 	}
@@ -392,7 +402,6 @@ leaf_starts :: proc "contextless" (rest: string) -> bool {
 	return heading_level(rest) > 0 || is_thematic(rest) || fence_length(rest) > 0 || xml.begins(rest, "<!--")
 }
 
-@(private)
 heading_level :: proc "contextless" (rest: string) -> int {
 	level := 0
 	for level < len(rest) && rest[level] == '#' {
@@ -402,7 +411,6 @@ heading_level :: proc "contextless" (rest: string) -> int {
 }
 
 // Without the # that can close it. 4.2
-@(private)
 heading_text :: proc "contextless" (text: string) -> string {
 	end := len(text)
 	for end > 0 && xml.is_space(text[end - 1]) {
@@ -427,7 +435,6 @@ setext_level :: proc "contextless" (rest: string) -> u8 {
 	return 1 if rest[0] == '=' else 2
 }
 
-@(private)
 is_thematic :: proc "contextless" (rest: string) -> bool {
 	count := 0
 	for i in 0 ..< len(rest) {
@@ -441,7 +448,6 @@ is_thematic :: proc "contextless" (rest: string) -> bool {
 }
 
 // 0 if it is none
-@(private)
 fence_length :: proc "contextless" (rest: string) -> int {
 	length := 0
 	for length < len(rest) && rest[length] == rest[0] {
@@ -459,7 +465,6 @@ fence_length :: proc "contextless" (rest: string) -> int {
 }
 
 // What an item of a list begins with. 5.2
-@(private)
 marker_read :: proc "contextless" (rest: string) -> (sign: u8, width: int, number: u32) {
 	value, digits := fmt.read_u64(rest)
 	if digits > 9 || digits == len(rest) {
@@ -484,20 +489,14 @@ marker_read :: proc "contextless" (rest: string) -> (sign: u8, width: int, numbe
 	return sign, digits + 1, number
 }
 
-// What stands behind [ ] or [x] in an item, or nothing. GitHub Flavored Markdown 0.29, 5.3
-@(private)
-task_read :: proc "contextless" (rest: string) -> (done: bool, text: string) {
-	if len(rest) < 5 || rest[0] != '[' || rest[2] != ']' || !xml.is_space(rest[3]) {
+// The width of [ ] or [x] at the start of an item, or 0. GitHub Flavored Markdown 0.29, 5.3
+task_read :: proc "contextless" (rest: string) -> (done: bool, width: int) {
+	if len(rest) < 3 || rest[0] != '[' || rest[2] != ']' || (len(rest) > 3 && !xml.is_space(rest[3])) {
 		return
 	}
 	switch rest[1] {
-	case ' ':
-	case 'x', 'X': done = true
-	case:          return
-	}
-	text = rest[4:]
-	for text != "" && xml.is_space(text[0]) {
-		text = text[1:]
+	case ' ':      return false, 3
+	case 'x', 'X': return true, 3
 	}
 	return
 }

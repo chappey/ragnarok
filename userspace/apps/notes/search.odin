@@ -1,5 +1,6 @@
 package notes
 
+import "lib:document/markdown"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
@@ -17,7 +18,7 @@ TAGS_MOST     :: 256 // our choice: different ones. The rest can still be typed
 WANTED_MOST   :: 8 // our choice: tags in the filter
 
 Tag :: struct {
-	bytes: [TAG_BYTES]u8,
+	bytes: [markdown.TAG_BYTES]u8,
 	count: int,
 	notes: int, // that have it
 	last:  int, // the note that was counted last, from 1
@@ -300,7 +301,7 @@ filter_read :: proc "contextless" () {
 		for end < len(text) && text[end] != ' ' {
 			end += 1
 		}
-		is_tag := tag_end(text, at) == end && end > at
+		is_tag := markdown.tag_end(text, at) == end && end > at
 		if is_tag && g_wanted_count < WANTED_MOST {
 			w := &g_wanted[g_wanted_count]
 			w^ = {tag = text[at + 1:end]}

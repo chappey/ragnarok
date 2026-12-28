@@ -55,7 +55,7 @@ byte_add :: proc "contextless" (m: ^Reader, c: u8) {
 inline_flush :: proc "contextless" (m: ^Reader, base: model.Style = {}) {
 	text := string(m.paragraph[:m.count])
 	m.count = 0
-	inline_mark(m, text)
+	inline_mark(m, text, {.Raw_Html})
 	auto: Auto_Link
 	is_auto := false
 	if m.hooks.link_next != nil {
@@ -221,9 +221,9 @@ Bracket :: struct {
 	is_dead:  bool, // a link has no other link in it
 }
 
-// Finds out what each byte is: a letter, or a sign for something else.
-@(private)
-inline_mark :: proc "contextless" (m: ^Reader, text: string) {
+// Finds out what each byte is: a letter, or a sign for something else. It leaves that in m.marks. The text has at most
+// INLINE_BYTES.
+inline_mark :: proc "contextless" (m: ^Reader, text: string, extensions: Extensions) {
 	for &marks in m.marks[:len(text)] {
 		marks = {}
 	}
@@ -264,11 +264,14 @@ inline_mark :: proc "contextless" (m: ^Reader, text: string) {
 			}
 		case '<':
 			if xml.begins(rest, "<!--") {
+				if .Raw_Html not_in extensions {
+					break
+				}
 				if end := xml.end_find(rest, 4, "-->", &no_comment); end > 0 {
 					hide(m, at, at + end)
 					length = end
 				}
-			} else if end, is_address := tag_find(rest); end > 0 {
+			} else if end, is_address := tag_find(rest); end > 0 && (is_address || .Raw_Html in extensions) {
 				hide(m, at, at + end)
 				if is_address {
 					for &marks in m.marks[at + 1:at + end - 1] {
@@ -281,7 +284,24 @@ inline_mark :: proc "contextless" (m: ^Reader, text: string) {
 				length = end
 			}
 		case '[', '!':
+			if rest[0] == '[' && .Wiki_Links in extensions {
+				if l := wiki_link_read(rest); l.whole > 0 {
+					hide(m, at, at + l.first)
+					for &marks in m.marks[at + l.first:at + l.end] {
+						marks = {.As_Is}
+					}
+					hide(m, at + l.end, at + l.whole)
+					m.marks[at] += {.On, .Link, .Wiki_Link}
+					m.marks[at + l.end] += {.Off, .Link, .Wiki_Link}
+					length = l.whole
+					break
+				}
+			}
 			is_image := rest[0] == '!'
+			if is_image && .Wiki_Links in extensions && wiki_link_read(rest[1:]).whole > 0 {
+				hide(m, at, at + 1) // the link behind it leads to the picture
+				break
+			}
 			if is_image && !xml.begins(rest, "![") {
 				break
 			}
@@ -314,11 +334,34 @@ inline_mark :: proc "contextless" (m: ^Reader, text: string) {
 					outer.is_dead ||= !outer.is_image
 				}
 			}
-		case '*', '_':
+		case 'h', 'H':
+			if .Bare_Addresses not_in extensions {
+				break
+			}
+			if end := bare_address_end(text, at, bracket_count > 0); end > at {
+				for &marks in m.marks[at:end] {
+					marks = {.Bare_Address, .As_Is}
+				}
+				length = end - at
+			}
+		case '#':
+			if .Tags not_in extensions {
+				break
+			}
+			if end := tag_end(text, at); end > at {
+				for &marks in m.marks[at:end] {
+					marks = {.Tag}
+				}
+				length = end - at
+			}
+		case '*', '_', '~':
+			if rest[0] == '~' && .Strikeout not_in extensions {
+				break
+			}
 			for length < len(rest) && rest[length] == rest[0] {
 				length += 1
 			}
-			if run_count < RUNS_MOST {
+			if run_count < RUNS_MOST && (rest[0] != '~' || length <= 2) {
 				m.runs[run_count] = run_make(text, at, length)
 				run_count += 1
 			}
@@ -328,13 +371,11 @@ inline_mark :: proc "contextless" (m: ^Reader, text: string) {
 	emphasis_match(m, m.runs[:run_count])
 }
 
-@(private)
 is_sign :: proc "contextless" (c: u8) -> bool {
 	return c > ' ' && c < 0x7F && !(c >= '0' && c <= '9') && !(fmt.lower(c) >= 'a' && fmt.lower(c) <= 'z')
 }
 
 // The next run of exactly that length, or -1. 6.1
-@(private)
 ticks_find :: proc "contextless" (text: string, from, length: int) -> int {
 	for at := from; at < len(text); {
 		if text[at] != '`' {
@@ -390,7 +431,6 @@ tag_find :: proc "contextless" (text: string) -> (end: int, is_address: bool) {
 }
 
 // The end of (address "title") behind the text of a link, or 0, and the address. 6.3
-@(private)
 target_find :: proc "contextless" (text: string) -> (end: int, address: string) {
 	text := text
 	text = text[:min(len(text), TARGET_BYTES)]
@@ -493,7 +533,11 @@ emphasis_match :: proc "contextless" (m: ^Reader, runs: []Run) {
 				if o.count == 0 || !o.opens || o.sign != closer.sign {
 					continue
 				}
-				if (o.closes || closer.opens) && (o.length + closer.length) % 3 == 0 && (o.length % 3 != 0 || closer.length % 3 != 0) {
+				if closer.sign == '~' {
+					if o.length != closer.length {
+						continue
+					}
+				} else if (o.closes || closer.opens) && (o.length + closer.length) % 3 == 0 && (o.length % 3 != 0 || closer.length % 3 != 0) {
 					continue
 				}
 				break
@@ -503,7 +547,7 @@ emphasis_match :: proc "contextless" (m: ^Reader, runs: []Run) {
 			}
 			opener := &runs[at]
 			used := 2 if min(opener.count, closer.count) >= 2 else 1
-			style := Marks{.Strong} if used == 2 else {.Emphasis}
+			style := Marks{.Strikeout} if closer.sign == '~' else {.Strong} if used == 2 else {.Emphasis}
 			opener.count -= used
 			hide(m, opener.at + opener.count, opener.at + opener.count + used)
 			hide(m, closer.at, closer.at + used)

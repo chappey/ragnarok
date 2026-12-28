@@ -1,12 +1,13 @@
 package notes
 
+import "lib:document/markdown"
 import "lib:fmt"
 import "lib:ipc"
 
 /*
 The text of a note: what each line is, where long ones wrap, and the changes to it. It knows nothing of files or
-windows. Headings, lists and fences are those of CommonMark 0.31.2 (4.2, 4.5, 5.2), tasks those of GitHub Flavored
-Markdown 0.29 (5.3), but each line is looked at alone, and lists and fences may stand further in.
+windows. The marks are those of lib:document/markdown, but each line is looked at alone, and lists and fences may stand
+further in.
 */
 
 NOTE_BYTES  :: 256 * 1024 // our choice
@@ -126,35 +127,25 @@ line_parse :: proc "contextless" (line: string, fence: ^Fence) -> (m: Mark) {
 	m.content = m.at
 	switch rest[0] {
 	case '`', '~':
-		if run >= 3 && (rest[0] == '~' || fmt.find_fold(rest[run:], "`") < 0) {
+		if markdown.fence_length(rest) > 0 {
 			fence^ = {rest[0], run}
 			return {kind = .Code}
 		}
 	case '#':
-		if run <= 6 && m.indent < 4 && (run == len(rest) || is_blank(rest[run])) {
+		if markdown.heading_level(rest) > 0 && m.indent < 4 {
 			m.kind, m.column, m.content = .Heading, run + 1, blanks_skip(line, m.at + run)
 		}
 	case '>': m.kind, m.column, m.content = .Quote, 2, blanks_skip(line, m.at + 1)
 	case '-', '+', '*', '0' ..= '9':
-		_, digits := fmt.read_u64(rest)
-		width := digits + 1
-		if digits > 9 || width > len(rest) || (digits > 0 && rest[digits] != '.' && rest[digits] != ')') {
-			break
-		}
-		if width < len(rest) && !is_blank(rest[width]) {
+		_, width, _ := markdown.marker_read(rest)
+		if width == 0 {
 			break
 		}
 		m.kind, m.column, m.content = .Item, width + 1, blanks_skip(line, m.at + width)
-		box := line[m.content:]
-		if len(box) < 3 || box[0] != '[' || box[2] != ']' || (len(box) > 3 && !is_blank(box[3])) {
-			break
+		if done, box := markdown.task_read(line[m.content:]); box > 0 {
+			m.kind = .Done if done else .Task
+			m.column, m.box, m.content = 3, m.content + 1, blanks_skip(line, m.content + box)
 		}
-		switch box[1] {
-		case ' ':      m.kind = .Task
-		case 'x', 'X': m.kind = .Done
-		case:          return
-		}
-		m.column, m.box, m.content = 3, m.content + 1, blanks_skip(line, m.content + 3)
 	}
 	return
 }
