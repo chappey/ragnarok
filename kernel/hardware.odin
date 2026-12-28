@@ -250,31 +250,37 @@ console_run :: proc "contextless" () -> ! {
 		}
 
 		s := g_serial
-		news = false
-		for {
-			byte := log.serial_poll_char() or_break
-			if typed - intrinsics.atomic_load(&s.typed_read.count) < ipc.SERIAL_BYTES { // or it is lost
-				s.typed_bytes[typed % ipc.SERIAL_BYTES] = byte
-				typed += 1
-				news = true
-			}
-		}
-		if news {
-			intrinsics.atomic_store(&s.typed.count, typed)
-			thread.raise(&g_serial_arrived)
-		}
+		serial_take(s, &typed)
 		if ready := intrinsics.atomic_load(&s.put.count) - put; ready > ipc.SERIAL_BYTES {
 			put += ready // that cannot be: begin anew from there
 		} else {
 			for _ in 0 ..< ready {
 				log.serial_putc(s.put_bytes[put % ipc.SERIAL_BYTES])
 				put += 1
+				serial_take(s, &typed) // the port holds 16 bytes, and as many arrive while 16 leave
 			}
 			if ready > 0 {
 				intrinsics.atomic_store(&s.put_read.count, put)
 				thread.raise(&g_serial_arrived)
 			}
 		}
+	}
+}
+
+// Passes on what has arrived at COM1. `typed` counts it.
+serial_take :: proc "contextless" (s: ^ipc.Serial, typed: ^u64) {
+	news := false
+	for {
+		byte := log.serial_poll_char() or_break
+		if typed^ - intrinsics.atomic_load(&s.typed_read.count) < ipc.SERIAL_BYTES { // or it is lost
+			s.typed_bytes[typed^ % ipc.SERIAL_BYTES] = byte
+			typed^ += 1
+			news = true
+		}
+	}
+	if news {
+		intrinsics.atomic_store(&s.typed.count, typed^)
+		thread.raise(&g_serial_arrived)
 	}
 }
 
