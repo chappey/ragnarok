@@ -26,6 +26,7 @@ REDIRECTS_MOST    :: 5 // our choice
 PAGE_BYTES_MOST   :: 1 << 30 // our choice: something that never ends does end
 #assert(inflate.UNPACKED_BYTES_MOST == PAGE_BYTES_MOST) // packing does not get anybody past it
 RINGS_BYTES_MOST  :: 48 << 20 // our choice: for all jobs together, as one that unpacks Brotli can want 16 MiB
+HOLD_US           :: SECOND / 50 // our choice: how long a part of a page waits for more, as a chunk for each packet costs a lot
 SKIP_BYTES_MOST   :: 32 * 1024 // our choice: what is read only to keep a connection
 SKIP_US           :: SECOND / 4 // our choice: and how long that may take
 #assert(HEADER_BYTES_MOST < ipc.NET_DATA_BYTES)
@@ -403,9 +404,29 @@ ended_why :: proc "contextless" (r: ^Response) -> string {
 	return g_tls.problem if r.secure else r.c.problem
 }
 
-// False at the end of what the server sends.
+// Whether the next read has something to say without waiting: data, or that there will be none.
+has_more :: proc "contextless" (r: ^Response) -> bool {
+	return r.c.state != .Open || r.c.peer_finished || (tls_has_data() if r.secure else r.c.in_count > 0)
+}
+
+// For a job that has a part of the page and would wait for the next: does that for as long as the part can wait, and then
+// hands it over. False if nobody wants the rest. Look at everything after it.
+hold :: proc "contextless" () -> bool {
+	if now() < g_job.send_by {
+		pump(g_job.send_by)
+		return true
+	}
+	return chunk_send(.Body)
+}
+
+// False at the end of what the server sends, or if nobody wants the rest.
 fill :: proc "contextless" (r: ^Response) -> bool {
-	r.at = 0
+	r.at, r.count = 0, 0
+	for g_job.send_by != 0 && !has_more(r) {
+		if !hold() {
+			return false
+		}
+	}
 	r.count = tls_read(r.bytes[:]) if r.secure else tcp_read(r.c, r.bytes[:])
 	r.heard ||= r.count > 0
 	return r.count > 0
@@ -614,7 +635,8 @@ Body :: struct {
 	problem: string, // if it ended too early
 }
 
-// Hands the page over. Nobody hears of a problem once the job is dropped.
+// Hands the page over. Nobody hears of a problem once the job is dropped. What is packed comes later than the rest, as a
+// decoder only gives what it has once that fills a chunk of its own.
 // https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3
 body_read :: proc "contextless" (r: ^Response, head: ^Head) -> string {
 	b := &g_job.body
@@ -793,11 +815,14 @@ body_chunk_begin :: proc "contextless" (r: ^Response) -> (problem: string) {
 	return ""
 }
 
-// Passes on a part of the page. What does not fill a chunk stays in `data`. False if nobody wants
+// Passes on a part of the page. What does not fill a chunk stays in `data` for up to HOLD_US. False if nobody wants
 // more, which drops the job.
 page_put :: proc "contextless" (bytes: []u8) -> bool {
 	j := g_job
 	for rest := bytes; len(rest) > 0; {
+		if j.data_count == 0 {
+			j.send_by = now() + HOLD_US
+		}
 		n := copy(j.client.channel.data[j.data_count:], rest)
 		rest = rest[n:]
 		j.data_count += n

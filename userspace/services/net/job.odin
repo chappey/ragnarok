@@ -23,6 +23,7 @@ Job :: struct {
 	client:     ^Client, // nil: a question of our own
 	op:         ipc.Net_Op,
 	data_count: int, // what we have put in its `data`; ours, as the client can write to the channel
+	send_by:    u64, // when that goes to the client even if more could come, if it is of a page, or 0
 	dropped:    bool, // nobody wants the rest of the response
 	is_public:  bool, // it must not reach what is at home: place.odin
 	opens:      bool, // a WebSocket to the host in `response`, and others to that host wait: socket.odin
@@ -61,7 +62,7 @@ job_start :: proc "contextless" (client: ^Client, op: ipc.Net_Op) -> bool {
 				return false
 			}
 		}
-		j.client, j.op, j.until, j.data_count, j.dropped, j.is_public, j.opens, j.patience, j.end = client, op, 0, 0, false, false, false, 0, 0
+		j.client, j.op, j.until, j.data_count, j.dropped, j.is_public, j.opens, j.patience, j.end, j.send_by = client, op, 0, 0, false, false, false, 0, 0, 0
 		j.echo = {}
 		j.text_count = 0
 		if client != nil {

@@ -51,6 +51,7 @@ Source :: enum i32 {
 	Tee, // the record of it, and which branch this is
 	Iterable, // an iterator and its `next`
 	Transform, // a TransformStream
+	Answer, // a server, by way of the program: the serial of what was asked. See answer_more
 }
 
 // Who waits for a chunk. https://streams.spec.whatwg.org/#read-request
@@ -948,7 +949,7 @@ source_pull :: proc "contextless" (d: ^Dom, c: ^js.Host) -> (p: Value, ok: bool)
 	vm := &d.vm
 	object, pull := slot(c, RC_OBJECT)^, slot(c, RC_PULL)^
 	switch Source(int_of(c, RC_SOURCE)) {
-	case .None:
+	case .None, .Answer:
 	case .Script: return call_async(vm, pull, object, js.object_value(c))
 	case .Tee:
 		h, _ := js.as_host(object)
@@ -972,6 +973,7 @@ source_cancel :: proc "contextless" (d: ^Dom, c: ^js.Host, reason: Value) -> (p:
 	case .None:
 	case .Script:   return call_async(&d.vm, slot(c, RC_CANCEL)^, object, reason)
 	case .Iterable: return iterable_close(d, object, reason)
+	case .Answer:   ask_forget(d, u32(js.as_int(object)))
 	case .Transform:
 		h, _ := js.as_host(object)
 		return transform_cancel(d, h, reason)

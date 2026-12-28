@@ -10,7 +10,9 @@ import "lib:web/dom"
 
 /*
 What the scripts of the page ask servers for, with `fetch` and XMLHttpRequest. Each is a resource like the parts of a page,
-but nothing else ever finds it, and it goes as soon as the script has the answer. Services 65.34, Security 3.22
+but nothing else ever finds it, and it goes as soon as the script has the answer. `fetch` has that as soon as its head is
+there, and gets the body in pieces while it reads. What no script waits for stays here until all of it has come. Services
+65.34, Security 3.22
 
 - Another server than that of the page has to allow what no form could send before it is asked for, and has to say that the
   page may see the answer. Of the fields of an answer the script sees only those that the server names.
@@ -38,6 +40,7 @@ Script_Call :: struct {
 	cleared:     bool, // and has allowed it
 	moved:       bool,
 	timed_out:   bool,
+	told:        bool, // the script has the answer, but not all of its body
 	head:        []u8, // the fields of the answer that the script may see
 	head_count:  int,
 	kind:        type_of(dom.Answer{}.kind),
@@ -172,19 +175,36 @@ calls_due :: proc "contextless" () -> (due: u64) {
 	return
 }
 
-// Gives one answer to the script that waits for it, if one is there.
+// Gives one answer, or a piece of one, to the script that waits for it, if one is there.
 calls_tell :: proc "contextless" (d: ^dom.Dom, now: u64, owner: int) -> bool {
 	for &call in g_calls {
 		if call.serial == 0 || call.owner != owner {
 			continue
 		}
 		r := resource_of(call.key)
-		is_over := r == nil || r.state == .Done || r.state == .Failed
-		if !is_over && (call.due_us == 0 || now < call.due_us) {
+		is_done := r != nil && r.state == .Done
+		is_over := r == nil || is_done || r.state == .Failed
+		wish := dom.answer_wish(d, call.serial) if !is_over && r.state == .Body else .Whole
+		if call.told {
+			if is_over {
+				serial, rest := call.serial, resource_bytes(r) if is_done else nil
+				call_drop(&call)
+				dom.answer_more(d, serial, rest, .Done if is_done else .Failed)
+				return true
+			} else if wish == .More && r.count > 0 {
+				piece := resource_bytes(r)
+				blocks_drop(r) // so a body that never ends can go on
+				dom.answer_more(d, call.serial, piece, .Open) // the script can give up the call
+				return true
+			}
 			continue
 		}
-		answer := dom.Answer{timed_out = !is_over}
-		if is_over && r != nil && r.state == .Done {
+		begins := wish == .Head && call.kind <= .Cors // the others have no body for the script
+		if !is_over && !begins && (call.due_us == 0 || now < call.due_us) {
+			continue
+		}
+		answer := dom.Answer{timed_out = !is_over && !begins}
+		if is_done || begins {
 			answer = {
 				is_there = true,
 				kind     = call.kind,
@@ -192,8 +212,14 @@ calls_tell :: proc "contextless" (d: ^dom.Dom, now: u64, owner: int) -> bool {
 				address  = address_text(&r.url),
 				moved    = call.moved,
 				fields   = string(call.head[:call.head_count]),
-				body     = resource_bytes(r),
+				body     = resource_bytes(r) if is_done else nil,
+				is_open  = begins,
 			}
+		}
+		if begins {
+			call.told = true
+			dom.answered(d, call.serial, &answer) // here, too
+			return true
 		}
 		dom.answered(d, call.serial, &answer)
 		call_drop(&call)

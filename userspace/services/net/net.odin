@@ -232,7 +232,7 @@ chunk_send :: proc "contextless" (kind: ipc.Response) -> bool {
 	j := g_job
 	c := j.client
 	respond(c, kind, j.data_count)
-	j.data_count = 0
+	j.data_count, j.send_by = 0, 0
 	end := now() + PATIENCE_US
 	for intrinsics.atomic_load(&c.channel.turn) != .Requested && !c.gone && now() < end {
 		pump(end)

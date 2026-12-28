@@ -12,11 +12,12 @@ import "lib:web/js"
 
 /*
 How scripts ask servers: `fetch` with Headers, Request, Response and FormData. XMLHttpRequest is in xhr.odin. The program
-does the asking (`Hooks.ask`) and gives the whole answer at once, with `answered`.
+does the asking (`Hooks.ask`) and gives the answer with `answered`: all of it, or for `fetch` only what comes before the body,
+which then follows in pieces, with `answer_more`.
 https://fetch.spec.whatwg.org/ https://xhr.spec.whatwg.org/#interface-formdata
 
-Left out: a `body` that comes in pieces, as it has one chunk, and a request with one is only sent once all of it is there; the
-files that the user has picked in a form; and requests that hold up the script.
+Left out: sending a body in pieces, as a request with a stream only goes once all of it is there; the files that the user has
+picked in a form; and requests that hold up the script.
 */
 
 ASKS_MOST :: 128 // our choice: on their way at the same time
@@ -49,12 +50,26 @@ Answer :: struct {
 	moved:     bool,
 	fields:    string, // lines, only those that the page may know
 	body:      []u8,
+	is_open:   bool, // the body is not in `body`, but follows with `answer_more`. Only if `answer_wish` was Head
+}
+
+// What the one who asked can use now
+Answer_Wish :: enum u8 {
+	Whole, // only all of what is still to come
+	Head, // the answer without its body
+	More, // the next piece of the body, as a script waits for it
+}
+
+Answer_End :: enum u8 {
+	Open, // more follows
+	Done,
+	Failed,
 }
 
 @(private)
 Asked :: struct {
 	serial: u32, // 0: this place is free
-	owner:  Value, // a promise, or an XMLHttpRequest
+	owner:  Value, // a promise, an XMLHttpRequest, or the ReadableStream for the rest of the body
 	signal: ^js.Host, // or nil
 }
 
@@ -64,7 +79,7 @@ H_LIST, H_GUARD :: 0, 1 // of Headers: names in small letters and values, one af
 @(private)
 Guard :: enum i32 {None, Request, Immutable}
 @(private)
-B_BODY, B_USED, B_HEADERS :: 0, 1, 2 // of both Request and Response. A body is a string, a buffer, NULL, or a ReadableStream once a script has seen one.
+B_BODY, B_USED, B_HEADERS :: 0, 1, 2 // of both Request and Response. A body is a string, a buffer, NULL, or a ReadableStream once a script has seen one or while it still comes.
 @(private)
 R_URL, R_METHOD, R_MODE, R_CREDENTIALS, R_REDIRECT, R_CACHE, R_SIGNAL :: 3, 4, 5, 6, 7, 8, 9
 @(private)
@@ -842,12 +857,17 @@ body_whole :: proc "contextless" (d: ^Dom, data: Value) -> bool {
 		size += len(bytes)
 	}
 	js.burn(vm, size >> 6 + int(chunks.count)) or_return
-	b := js.vm_new_buffer(vm, size) or_return
-	js.keep(vm, js.object_value(b))
-	at := 0
-	for chunk in chunks.items[:chunks.count] {
-		bytes, _ := js.vm_bytes(chunk)
-		at += copy(b.bytes[at:b.length], bytes)
+	b: ^js.Buffer
+	if chunks.count == 1 { // it is a copy already, and can be large
+		b = (^js.View)(js.as_object(chunks.items[0])).buffer
+	} else {
+		b = js.vm_new_buffer(vm, size) or_return
+		js.keep(vm, js.object_value(b))
+		at := 0
+		for chunk in chunks.items[:chunks.count] {
+			bytes, _ := js.vm_bytes(chunk)
+			at += copy(b.bytes[at:b.length], bytes)
+		}
 	}
 	h, _ := js.as_host(list.items[L_BODY])
 	p, how := promise_in(list.items[L_PROMISE]), Body_As(js.as_int(list.items[L_HOW]))
@@ -1398,6 +1418,10 @@ asks_abort :: proc "contextless" (d: ^Dom, signal: ^js.Host, reason: Value) -> b
 			d.hooks.ask_stop(d.hooks.user_ptr, one.serial)
 		}
 		js.keep(&d.vm, one.owner)
+		if stream, is_stream := host_in(one.owner, .Readable); is_stream {
+			source_error(d, host_at(stream, RS_CONTROLLER), reason) or_return
+			continue
+		}
 		js.promise_reject(&d.vm, (^js.Promise)(js.as_object(one.owner)), reason) or_return
 	}
 	return true
@@ -1428,7 +1452,9 @@ answered :: proc "contextless" (d: ^Dom, serial: u32, answer: ^Answer) {
 			continue
 		}
 		one := Arrived{a, answer}
-		a = {}
+		if !answer.is_open { // or answer_take puts the stream there
+			a = {}
+		}
 		js.keep(&d.vm, one.owner)
 		if caught, threw, ok := guarded(d, answer_take, &one); ok && threw {
 			complain(d, caught)
@@ -1436,6 +1462,78 @@ answered :: proc "contextless" (d: ^Dom, serial: u32, answer: ^Answer) {
 		jobs_run(d)
 		return
 	}
+}
+
+// What to give next to who asked with that serial
+answer_wish :: proc "contextless" (d: ^Dom, serial: u32) -> Answer_Wish {
+	for &a in d.asks {
+		if serial == 0 || a.serial != serial || a.owner == js.UNDEFINED {
+			continue
+		}
+		h, is_host := js.as_host(a.owner)
+		if !is_host {
+			return .Head
+		}
+		reader := host_at(h, RS_READER) if what_of(h) == .Readable else nil
+		if reader == nil {
+			break
+		}
+		reads := queue_in(reader, RR_REQUESTS)
+		if queue_count(reads) > 0 && Read(js.as_int(reads.items[js.as_int(reads.items[0])])) != .All {
+			return .More
+		}
+		break
+	}
+	return .Whole
+}
+
+@(private)
+Answer_Piece :: struct {
+	stream: Value,
+	bytes:  []u8,
+	end:    Answer_End,
+}
+
+// The next piece of a body whose answer was `is_open`, or its end, or both. Not in the middle of a script.
+answer_more :: proc "contextless" (d: ^Dom, serial: u32, bytes: []u8, end: Answer_End) {
+	for &a in d.asks {
+		if serial == 0 || a.serial != serial {
+			continue
+		}
+		one := Answer_Piece{a.owner, bytes, end}
+		if end != .Open {
+			a = {}
+		}
+		js.keep(&d.vm, one.stream)
+		if caught, threw, ok := guarded(d, piece_take, &one); ok && threw {
+			complain(d, caught)
+		}
+		jobs_run(d)
+		return
+	}
+}
+
+@(private)
+piece_take :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
+	vm, one := &d.vm, (^Answer_Piece)(data)
+	js.keep(vm, one.stream)
+	stream, is_stream := host_in(one.stream, .Readable)
+	if !is_stream {
+		return true
+	}
+	c := host_at(stream, RS_CONTROLLER)
+	if len(one.bytes) > 0 {
+		chunk := bytes_view(vm, one.bytes) or_return
+		source_enqueue(d, c, chunk) or_return
+	}
+	switch one.end {
+	case .Open:
+	case .Done: return source_close(d, c)
+	case .Failed:
+		error := type_error(vm, "The answer broke off") or_return
+		return source_error(d, c, error)
+	}
+	return true
 }
 
 @(private)
@@ -1459,13 +1557,21 @@ answer_take :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 	is_dark := a.kind == .Opaque || a.kind == .Opaque_Redirect
 	headers := headers_new(d, .Immutable) or_return
 	body := js.NULL
+	comes := false
 	if !is_dark {
 		fields_read(vm, list_in(headers), a.fields) or_return
 	}
 	if !is_dark && a.status != 204 && a.status != 205 && a.status != 304 { // https://fetch.spec.whatwg.org/#null-body-status
-		b := js.vm_new_buffer(vm, len(a.body)) or_return
-		copy(b.bytes[:b.length], a.body)
-		body = js.keep(vm, js.object_value(b))
+		comes = a.is_open
+		if comes {
+			none := js.UNDEFINED
+			stream := readable_new(d, 0, none, .Answer, js.int_value(i32(one.serial)), none, none) or_return
+			body = js.keep(vm, js.object_value(stream))
+		} else {
+			b := js.vm_new_buffer(vm, len(a.body)) or_return
+			copy(b.bytes[:b.length], a.body)
+			body = js.keep(vm, js.object_value(b))
+		}
 	}
 	address := text_value(vm, a.address if !is_dark else "") or_return
 	js.keep(vm, address)
@@ -1475,6 +1581,15 @@ answer_take :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 	status := js.int_value(i32(a.status) if !is_dark else 0)
 	h := record_new(d, .Response, .Response, &RECORD_CLASS, body, js.FALSE, js.object_value(headers), address, status, vm.names[.Empty], kind, js.bool_value(a.moved && !is_dark)) or_return
 	js.keep(vm, js.object_value(h))
+	if a.is_open {
+		for &asked in d.asks {
+			if asked.serial == one.serial && comes {
+				asked.owner = body
+			} else if asked.serial == one.serial {
+				asked = {}
+			}
+		}
+	}
 	return js.promise_resolve(vm, p, js.object_value(h))
 }
 

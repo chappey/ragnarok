@@ -456,6 +456,11 @@ stream_next :: proc "contextless" (r: ^Response) -> []u8 {
 			}
 			break
 		}
+		if g_job.send_by != 0 {
+			b.ended = !hold()
+			end = now() + SILENCE_US // the client may have taken its time
+			continue
+		}
 		if problem := stream_wait(r, end); problem != "" {
 			b.ended, b.problem = true, problem
 		}
