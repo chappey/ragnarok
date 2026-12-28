@@ -49,13 +49,17 @@ serial_init :: proc "contextless" () {
 // processor.
 @(private)
 serial_wait :: proc "contextless" (status: u8) -> bool {
-	for end := arch.tsc_us() + SERIAL_US; arch.inb(COM1 + 5) & status == 0; {
-		if arch.tsc_us() >= end {
+	end := arch.tsc_us() + SERIAL_US
+	for {
+		is_late := arch.tsc_us() >= end // before the read: an emulator may not run us between the two
+		if arch.inb(COM1 + 5) & status != 0 {
+			return true
+		}
+		if is_late {
 			return false
 		}
 		arch.pause()
 	}
-	return true
 }
 
 // Raises line 4 for every byte that arrives. PC16550D, 8.7
@@ -71,8 +75,12 @@ serial_putc :: proc "contextless" (c: u8) {
 	interrupts := arch.lock(&g_serial_lock)
 	defer arch.unlock(&g_serial_lock, interrupts)
 	end := arch.tsc_us() + SERIAL_US
-	for arch.inb(COM1 + 5) & 0x20 == 0 {
-		if g_serial_stuck || arch.tsc_us() >= end {
+	for {
+		is_late := g_serial_stuck || arch.tsc_us() >= end
+		if arch.inb(COM1 + 5) & 0x20 != 0 {
+			break
+		}
+		if is_late {
 			g_serial_stuck = true
 			return
 		}

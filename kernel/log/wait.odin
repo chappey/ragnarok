@@ -6,10 +6,11 @@ import "kernel:arch"
 mmio_wait32 :: proc "contextless" (what: string, addr: u64, mask, want: u32, ms: u64) -> bool {
 	end := arch.tsc_us() + ms * 1000
 	for {
+		is_late := arch.tsc_us() >= end // before the read: this thread may be preempted between the two
 		if (arch.mmio_read32(addr) & mask) == want {
 			return true
 		}
-		if arch.tsc_us() >= end {
+		if is_late {
 			break
 		}
 		arch.pause()
