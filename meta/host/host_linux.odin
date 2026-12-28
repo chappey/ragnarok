@@ -1,4 +1,4 @@
-package meta
+package host
 
 import "core:fmt"
 import "core:os"
@@ -20,13 +20,13 @@ FIRMWARE :: []string{
 }
 
 // There a program that runs can be replaced.
-host_step_aside :: proc() -> string {
+step_aside :: proc() -> string {
 	own, _ := os.get_executable_path(context.allocator)
 	return own
 }
 
 // QEMU has locks on the disks that it writes to.
-host_is_written :: proc(path: string) -> bool {
+is_written :: proc(path: string) -> bool {
 	file, err := linux.open(strings.clone_to_cstring(path), {.RDWR})
 	if err != .NONE {
 		return false
@@ -37,7 +37,7 @@ host_is_written :: proc(path: string) -> bool {
 }
 
 // Locks a file until this process ends. False if somebody has it.
-host_hold :: proc(path: string) -> bool {
+hold :: proc(path: string) -> bool {
 	file, err := linux.open(strings.clone_to_cstring(path), {.RDWR, .CREAT, .CLOEXEC}, {.IRUSR, .IWUSR})
 	if err != .NONE {
 		return false
@@ -50,17 +50,17 @@ host_hold :: proc(path: string) -> bool {
 }
 
 // A file takes no room for what nobody writes as it is.
-host_file_thin :: proc(file: ^os.File, path: string, passing: bool) {}
+file_thin :: proc(file: ^os.File, path: string, passing: bool) {}
 
 // Nothing that os offers there ties a process to this one, so a machine goes on if `meta` is killed.
-host_tie :: proc(process: os.Process) {}
+tie :: proc(process: os.Process) {}
 
-HOST_USB_WRITE :: `  sudo dd if=build/usb.img of=/dev/<device> bs=4M conv=fsync status=progress
+USB_WRITE :: `  sudo dd if=build/usb.img of=/dev/<device> bs=4M conv=fsync status=progress
   <device> is the whole disk, such as sdb and not sdb1, and none of its partitions may be mounted: umount them first`
 
 // The disks that are on USB, or that say that they can be taken out. A stick may say that it cannot, and a disk for
 // backups is on USB too. The files there: Linux, block/genhd.c, disk_attrs
-host_usb_disks :: proc() -> []Usb_Disk {
+usb_disks :: proc() -> []Usb_Disk {
 	SYS :: "/sys/block"
 	devices, err := os.read_all_directory_by_path(SYS, context.allocator)
 	if err != nil {
@@ -130,7 +130,7 @@ mounted_at :: proc(mounts, device: string) -> string {
 	return ""
 }
 
-host_check_build :: proc() {
+tools_check :: proc() {
 	for tool in ([]string{"odin", NASM, LLD_LINK}) {
 		if find_on_path(tool) == "" {
 			fail("'%s' is not on PATH", tool)
@@ -139,7 +139,7 @@ host_check_build :: proc() {
 }
 
 // Each is "" if it is not there.
-host_locate_qemu :: proc() -> (qemu, firmware: string) {
+locate_qemu :: proc() -> (qemu, firmware: string) {
 	qemu = find_on_path("qemu-system-x86_64")
 	for path in FIRMWARE {
 		if os.exists(path) {
@@ -149,8 +149,8 @@ host_locate_qemu :: proc() -> (qemu, firmware: string) {
 	return
 }
 
-host_find_qemu :: proc() -> (qemu, firmware: string) {
-	qemu, firmware = host_locate_qemu()
+find_qemu :: proc() -> (qemu, firmware: string) {
+	qemu, firmware = locate_qemu()
 	if qemu == "" {
 		fail("qemu-system-x86_64 is not on PATH")
 	}
@@ -161,7 +161,7 @@ host_find_qemu :: proc() -> (qemu, firmware: string) {
 }
 
 // Where a tool is, or "".
-host_find_tool :: proc(name: string) -> string {
+find_tool :: proc(name: string) -> string {
 	return find_on_path(name)
 }
 

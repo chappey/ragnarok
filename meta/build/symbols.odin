@@ -1,4 +1,4 @@
-package meta
+package build
 
 import "core:fmt"
 import "core:mem"
@@ -6,7 +6,8 @@ import "core:os"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
-import "../userspace/lib/system/symbols"
+import "../../userspace/lib/system/symbols"
+import "../host"
 
 /*
 The names of the procedures of each program and of the kernel, for `crash` on the machine. They come from the COFF
@@ -55,7 +56,7 @@ Symbol :: struct {
 }
 
 symbols_path :: proc(name: string) -> string {
-	return fmt.tprintf("%s/%s.names", CACHE_DIR, name)
+	return fmt.tprintf("%s/%s.names", host.CACHE_DIR, name)
 }
 
 symbols_write :: proc(j: Job) {
@@ -65,26 +66,26 @@ symbols_write :: proc(j: Job) {
 	} else {
 		found = kernel_symbols()
 	}
-	code := sections_read(read_file(j.outputs[0])[:4096])[0]
+	code := sections_read(host.read_file(j.outputs[0])[:4096])[0]
 	bytes := make([]u8, symbols.HEADER_BYTES + (len(found) + 1) * symbols.ENTRY_BYTES)
 	w: symbols.Writer
 	symbols.begin(&w, bytes, u32(code.at) + u32(code.size))
 	for s in found {
 		if s.at >= u64(code.at) && !symbols.add(&w, name_short(s.name), u32(s.at)) {
-			fail("the names of %s do not fit", j.name)
+			host.fail("the names of %s do not fit", j.name)
 		}
 	}
-	write_file(symbols_path(j.name), bytes[:w.count])
+	host.write_file(symbols_path(j.name), bytes[:w.count])
 }
 
 // The linker keeps the one section of code of a program as it is, so the entry says where all of it went.
 @(private = "file")
 program_symbols :: proc(name: string) -> []Symbol {
-	image := read_file(program_exe(name))
+	image := host.read_file(program_exe(name))
 	entry := u64((^u32le)(&image[int((^u32le)(&image[0x3C])^) + 4 + size_of(Coff_Header) + 16])^)
 	found: [dynamic]Symbol
 	append(&found, Symbol{"program_main", entry})
-	object_read(&found, read_file(fmt.tprintf("%s/%s.obj", CACHE_DIR, name)))
+	object_read(&found, host.read_file(fmt.tprintf("%s/%s.obj", host.CACHE_DIR, name)))
 	slice.stable_sort_by(found[:], proc(a, b: Symbol) -> bool { return a.at < b.at })
 	return found[:]
 }
@@ -96,7 +97,7 @@ kernel_symbols :: proc() -> []Symbol {
 	found: [dynamic]Symbol
 	map_read(&found)
 	if os.exists(KERNEL_OBJ) {
-		object_read(&found, read_file(KERNEL_OBJ))
+		object_read(&found, host.read_file(KERNEL_OBJ))
 	}
 	slice.stable_sort_by(found[:], proc(a, b: Symbol) -> bool { return a.at < b.at })
 	return found[:]
@@ -107,13 +108,13 @@ kernel_symbols :: proc() -> []Symbol {
 sections_read :: proc(image: []u8) -> []Coff_Section {
 	at := int((^u32le)(&image[0x3C])^) + 4
 	if at + size_of(Coff_Header) > len(image) {
-		fail("%s is damaged", EFI)
+		host.fail("%s is damaged", EFI)
 	}
 	header := (^Coff_Header)(&image[at])
 	at += size_of(Coff_Header) + int(header.optional_size)
 	count := int(header.sections)
 	if at + count * size_of(Coff_Section) > len(image) {
-		fail("%s is damaged", EFI)
+		host.fail("%s is damaged", EFI)
 	}
 	return slice.clone(([^]Coff_Section)(&image[at])[:count])
 }
@@ -122,13 +123,13 @@ sections_read :: proc(image: []u8) -> []Coff_Section {
 @(private = "file")
 object_read :: proc(found: ^[dynamic]Symbol, data: []u8) {
 	if len(data) < size_of(Coff_Header) {
-		fail("%s is damaged", KERNEL_OBJ)
+		host.fail("%s is damaged", KERNEL_OBJ)
 	}
 	header := (^Coff_Header)(raw_data(data))
 	at, count := int(header.symbols_at), int(header.symbols)
 	strings_at := at + count * size_of(Coff_Symbol)
 	if strings_at > len(data) {
-		fail("%s is damaged", KERNEL_OBJ)
+		host.fail("%s is damaged", KERNEL_OBJ)
 	}
 	own: [dynamic]Symbol
 	for i := 0; i < count; {

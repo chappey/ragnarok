@@ -1,4 +1,4 @@
-package meta
+package build
 
 import "core:crypto/sha2"
 import "core:encoding/hex"
@@ -7,6 +7,7 @@ import "core:os"
 import "core:path/slashpath"
 import "core:slice"
 import "core:strings"
+import "../host"
 
 /*
 What is made from what, so that only what has changed is built again. The files of a target are found by going from its
@@ -42,7 +43,7 @@ source_of :: proc(s: ^Sources, path: string) -> Source {
 			source_scan(&source, string(data), path)
 		}
 	} else if err != .Not_Exist {
-		fail("cannot read %s: %v", path, err)
+		host.fail("cannot read %s: %v", path, err)
 	}
 	s.files[path] = source
 	return source
@@ -55,7 +56,7 @@ package_files :: proc(s: ^Sources, folder: string) -> []string {
 	}
 	found, err := os.read_all_directory_by_path(folder, context.allocator)
 	if err != nil {
-		fail("cannot read %s: %v", folder, err)
+		host.fail("cannot read %s: %v", folder, err)
 	}
 	files: [dynamic]string
 	for file in found {
@@ -165,11 +166,11 @@ source_scan :: proc(source: ^Source, text, path: string) {
 			case strings.has_prefix(word, "#load"), word == "#exists":
 				at = blanks_skip(text, at)
 				if at == len(text) || text[at] != '(' {
-					fail("%s: what does this %s load?", path, word)
+					host.fail("%s: what does this %s load?", path, word)
 				}
 				at = blanks_skip(text, at + 1)
 				if word == "#load_directory" { // nobody needs it yet
-					fail("%s: meta/deps.odin does not know #load_directory", path)
+					host.fail("%s: meta/build/deps.odin does not know #load_directory", path)
 				}
 				name := literal_take(text, &at, path, word)
 				append(&files, slashpath.clean(name if is_absolute(name) else slashpath.join({slashpath.dir(path), name})))
@@ -195,7 +196,7 @@ import_folder :: proc(name, path: string) -> string {
 	case "base":           return slashpath.join({base_folder(), rest})
 	case "core", "vendor", "system": return ""
 	}
-	fail("%s imports '%s', from a collection that meta/deps.odin does not know", path, name)
+	host.fail("%s imports '%s', from a collection that meta/build/deps.odin does not know", path, name)
 }
 
 base_folder :: proc() -> string {
@@ -236,12 +237,12 @@ literal_end :: proc(text: string, at: int) -> int {
 literal_take :: proc(text: string, at: ^int, path, word: string) -> string {
 	start := at^
 	if start == len(text) || (text[start] != '"' && text[start] != '`') {
-		fail("%s: %s needs its path as a plain text, so that meta/deps.odin can find the file", path, word)
+		host.fail("%s: %s needs its path as a plain text, so that meta/build/deps.odin can find the file", path, word)
 	}
 	at^ = literal_end(text, start)
 	name := text[start + 1:max(at^ - 1, start + 1)]
 	if strings.contains_rune(name, '\\') {
-		fail("%s: write the path '%s' with /", path, name)
+		host.fail("%s: write the path '%s' with /", path, name)
 	}
 	return name
 }
@@ -259,7 +260,7 @@ package_name :: proc(text, path: string) -> string {
 			break
 		}
 	}
-	fail("%s does not begin with the name of its package", path)
+	host.fail("%s does not begin with the name of its package", path)
 }
 
 // Says which packages -vet looks at: all in kernel/ and userspace/, as their files name them, so that none
@@ -275,7 +276,7 @@ vet_packages :: proc(s: ^Sources) -> string {
 packages_find :: proc(s: ^Sources, folder: string, names: ^[dynamic]string) {
 	files, err := os.read_all_directory_by_path(folder, context.allocator)
 	if err != nil {
-		fail("cannot read %s: %v", folder, err)
+		host.fail("cannot read %s: %v", folder, err)
 	}
 	for file in files {
 		path := fmt.tprintf("%s/%s", folder, file.name)
@@ -308,7 +309,7 @@ stamp_fits :: proc(stamp: string, inputs: Digest, outputs: []string) -> bool {
 
 stamp_write :: proc(stamp: string, inputs: Digest, outputs: []string) {
 	if text, ok := stamp_text(inputs, outputs); ok {
-		write_file(stamp, transmute([]u8)text)
+		host.write_file(stamp, transmute([]u8)text)
 	}
 }
 
@@ -322,12 +323,12 @@ file_mark :: proc(path: string) -> (mark: string, ok: bool) {
 tools_mark :: proc() -> string {
 	state, version, _, err := os.process_exec({command = {"odin", "version"}}, context.allocator)
 	if err != nil || state.exit_code != 0 {
-		fail("cannot run 'odin version': %v", err)
+		host.fail("cannot run 'odin version': %v", err)
 	}
 	marks: [dynamic]string
 	append(&marks, string(version))
-	for tool in ([]string{"odin", NASM, LLD_LINK}) {
-		path := host_find_tool(tool)
+	for tool in ([]string{"odin", host.NASM, host.LLD_LINK}) {
+		path := host.find_tool(tool)
 		append(&marks, file_mark(path) or_else path)
 	}
 	return strings.join(marks[:], "\n")

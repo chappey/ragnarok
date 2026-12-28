@@ -231,7 +231,7 @@ Clamp :: struct {
 	right, bottom: f32, // where it ends, from the corner of `lines`
 }
 
-DEPTH_MOST :: 140 // our choice, for the stack that meta/build.odin gives browse: boxes in boxes. What is deeper stands right in the last one
+DEPTH_MOST :: 140 // our choice, for the stack that meta/build/build.odin gives browse: boxes in boxes. What is deeper stands right in the last one
 
 ROUNDS_MOST :: 4 // our choice: how often containers in containers can change what is in them
 

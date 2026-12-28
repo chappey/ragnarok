@@ -1,10 +1,12 @@
-package meta
+package build
 
 import "core:crypto"
 import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
+import "../disk"
+import "../host"
 
 // An image for a USB stick, with both volumes on one disk. What is secret goes to the volume for files: the key that
 // lets this computer drive the machine over the network, and how to get into a wireless network.
@@ -20,16 +22,16 @@ FIRMWARE_FILE :: FIRMWARE_FOLDER + "/iwlwifi-8265-36.ucode"
 usb_image_make :: proc(args: []string) {
 	ssid, pass, pass_file, firmware: string
 	bare := false
-	build, rest := build_options_take(args)
+	build, rest := options_take(args)
 	if len(rest) > 0 && rest[0] == "--list" {
 		if len(args) > 1 {
-			fail("--list goes alone")
+			host.fail("--list goes alone")
 		}
 		usb_list()
 		return
 	}
 	for arg in rest {
-		name, value := option_split(arg)
+		name, value := host.option_split(arg)
 		switch name {
 		case "--wifi-ssid": ssid = value
 		case "--wifi-pass":
@@ -38,51 +40,51 @@ usb_image_make :: proc(args: []string) {
 		case "--wifi-pass-file": pass_file = value
 		case "--no-puppet-key":  bare = true
 		case "--firmware":  firmware = value
-		case:               fail("unknown option '%s'\n%s", name, USAGE)
+		case:               host.fail("unknown option '%s'. 'help' lists them", name)
 		}
 	}
 	if pass != "" && pass_file != "" {
-		fail("--wifi-pass and --wifi-pass-file do not go together")
+		host.fail("--wifi-pass and --wifi-pass-file do not go together")
 	}
 	if pass_file == "-" {
 		pass = line_ask("Passphrase: ")
 	} else if pass_file != "" {
-		pass = strings.trim_right(string(read_file(pass_file)), "\r\n")
+		pass = strings.trim_right(string(host.read_file(pass_file)), "\r\n")
 	}
 	if (pass != "" || pass_file != "") && ssid == "" {
-		fail("a passphrase needs --wifi-ssid")
+		host.fail("a passphrase needs --wifi-ssid")
 	}
 	if pass_file != "" && pass == "" {
-		fail("there is no passphrase in %s", pass_file)
+		host.fail("there is no passphrase in %s", pass_file)
 	}
 
 	drivers := firmware_tree(firmware)
 
-	hidden: [dynamic]Node
-	files: [dynamic]Node
+	hidden: [dynamic]disk.Node
+	files: [dynamic]disk.Node
 
 	if !bare {
-		append(&hidden, Node{name = PUPPET_NAME, data = puppet_key(make = true)})
-		append(&files, Node{name = ".ragnarok", children = hidden[:]})
+		append(&hidden, disk.Node{name = PUPPET_NAME, data = puppet_key(make = true)})
+		append(&files, disk.Node{name = ".ragnarok", children = hidden[:]})
 	}
 	if ssid != "" {
-		append(&files, Node{name = "wifi.ini", data = wifi_settings(ssid, pass)})
+		append(&files, disk.Node{name = "wifi.ini", data = wifi_settings(ssid, pass)})
 	}
 
 	if !os.exists(KEY_FILE) { // or `deploy` could never replace what is on the stick
 		key_make()
 	}
 	key := key_open(KEY_FILE)
-	build_targets(build)
-	img := make([]u8, USB_SIZE)
-	system: Partition = {type = GUID_ESP, label = LABEL, guid = guid_random(), size = IMAGE_SIZE}
-	own: Partition = {type = GUID_OURS, label = "FILES", guid = guid_random()}
-	write_gpt(img, {&system, &own}, guid_random())
-	fat_volume_make(system, system_sign(system_files(drivers, build), &key, KEY_FILE))
-	exfat_volume_make(own, files[:])
-	write_file(USB_IMAGE + ".new", img) // as with SYSTEM_IMAGE
+	targets_build(build)
+	img := make([]u8, disk.USB_SIZE)
+	system: disk.Partition = {type = disk.GUID_ESP, label = disk.LABEL, guid = disk.guid_random(), size = disk.IMAGE_SIZE}
+	own: disk.Partition = {type = disk.GUID_OURS, label = "FILES", guid = disk.guid_random()}
+	disk.write_gpt(img, {&system, &own}, disk.guid_random())
+	disk.fat_volume_make(system, system_sign(system_files(drivers, build), &key, KEY_FILE))
+	disk.exfat_volume_make(own, files[:])
+	host.write_file(USB_IMAGE + ".new", img) // as with SYSTEM_IMAGE
 	if err := os.rename(USB_IMAGE + ".new", USB_IMAGE); err != nil {
-		fail("cannot replace %s: %v (is it open?)", USB_IMAGE, err)
+		host.fail("cannot replace %s: %v (is it open?)", USB_IMAGE, err)
 	}
 
 	fmt.printfln("Made %s. Write it to a stick as it is, which deletes ALL that is on the stick. 'usb --list' shows which there are", USB_IMAGE)
@@ -99,18 +101,10 @@ usb_image_make :: proc(args: []string) {
 	}
 }
 
-// A disk that could be a stick, as host_usb_disks finds it.
-Usb_Disk :: struct {
-	device, model: string,
-	size:          i64, // 0: a reader without a card
-	parts:         []string,
-	warning:       string, // why it is none to write to, or ""
-}
-
 // Shows the disks on USB, and how one is written. It only looks: which disk is to lose all that it has is for a person
 // to say, so nothing here writes to any. Services 71.7
 usb_list :: proc() {
-	disks := host_usb_disks()
+	disks := host.usb_disks()
 	if len(disks) == 0 {
 		fmt.println("There is no disk on USB. Plug the stick in, and wait a moment")
 		return
@@ -132,28 +126,20 @@ usb_list :: proc() {
 		if d.warning != "" {
 			parts = fmt.tprintf("%s. DO NOT WRITE TO IT: %s", parts, d.warning)
 		}
-		row(d.device, d.model, size_text(d.size) if d.size > 0 else "no medium", parts, device_width, model_width)
+		row(d.device, d.model, host.size_text(d.size) if d.size > 0 else "no medium", parts, device_width, model_width)
 	}
 	fmt.println("\nNothing was changed. A disk for backups can be on USB too, so compare the model and the size with the stick in your hand")
 	fmt.printfln("Writing %s deletes ALL that is on the disk:", USB_IMAGE)
-	fmt.println(HOST_USB_WRITE)
-}
-
-// As the makers of disks count, so that it is what is printed on the stick.
-size_text :: proc(bytes: i64) -> string {
-	if bytes < 1e9 {
-		return fmt.tprintf("%.1f MB", f64(bytes) / 1e6)
-	}
-	return fmt.tprintf("%.1f GB", f64(bytes) / 1e9)
+	fmt.println(host.USB_WRITE)
 }
 
 // What a wireless card needs, from a file that never is a part of this repository. Nil if there is none.
-firmware_tree :: proc(path := "") -> []Node {
+firmware_tree :: proc(path := "") -> []disk.Node {
 	from := path if path != "" else FIRMWARE_FILE
 	if path == "" && !os.exists(from) {
 		return nil
 	}
-	return slice.clone([]Node{{name = "iwl8265.ucode", data = read_file(from)}})
+	return slice.clone([]disk.Node{{name = "iwl8265.ucode", data = host.read_file(from)}})
 }
 
 // The secret that a machine and this computer share.
@@ -163,20 +149,20 @@ puppet_key :: proc(make := false, path := PUPPET_FILE) -> []u8 {
 		crypto.rand_bytes(key[:])
 		f, err := os.open(path, os.O_WRONLY | os.O_CREATE | os.O_EXCL, {.Read_User, .Write_User})
 		if err != nil {
-			fail("cannot make %s: %v", path, err)
+			host.fail("cannot make %s: %v", path, err)
 		}
 		n, write_err := os.write(f, key[:])
 		os.close(f)
 		if write_err != nil || n != len(key) {
-			fail("cannot write %s: %v", path, write_err)
+			host.fail("cannot write %s: %v", path, write_err)
 		}
 	}
 	if !os.exists(path) {
-		fail("there is no %s, which has the key of the machine. 'pair' makes it from the one that the settings there show", path)
+		host.fail("there is no %s, which has the key of the machine. 'pair' makes it from the one that the settings there show", path)
 	}
-	key := read_file(path)
+	key := host.read_file(path)
 	if len(key) != PUPPET_BYTES {
-		fail("%s is not a key", path)
+		host.fail("%s is not a key", path)
 	}
 	return key
 }
@@ -201,20 +187,20 @@ line_ask :: proc(question: string) -> string {
 wifi_settings :: proc(ssid, pass: string) -> []u8 {
 	for value in ([]string{ssid, pass}) {
 		if strings.trim_space(value) != value || strings.contains_any(value, "\r\n") {
-			fail("a name or a passphrase with spaces around it, or line breaks, cannot be used")
+			host.fail("a name or a passphrase with spaces around it, or line breaks, cannot be used")
 		}
 	}
 	if len(ssid) > 32 { // IEEE Std 802.11-2020, 9.4.2.2
-		fail("the name of a wireless network has at most 32 bytes")
+		host.fail("the name of a wireless network has at most 32 bytes")
 	}
 	is_key := len(pass) == 64 // or characters. As in userspace/lib/net/wifi/typed; IEEE Std 802.11-2020, J.4
 	for c in transmute([]u8)pass {
 		if is_key ? strings.index_byte("0123456789abcdef", c | 0x20) < 0 : c < ' ' || c > '~' {
-			fail("a passphrase has only ASCII characters, and a key of 64 only hexadecimal digits")
+			host.fail("a passphrase has only ASCII characters, and a key of 64 only hexadecimal digits")
 		}
 	}
 	if pass != "" && (len(pass) < 8 || len(pass) > 64) {
-		fail("a passphrase has 8 to 63 characters, or is a key of 64 hexadecimal digits")
+		host.fail("a passphrase has 8 to 63 characters, or is a key of 64 hexadecimal digits")
 	}
 	return transmute([]u8)fmt.tprintf("# The wireless network that the machine connects to when it starts\n[network]\nssid = %s\npassphrase = %s\n", ssid, pass)
 }

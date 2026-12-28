@@ -1,4 +1,4 @@
-package meta
+package self_test
 
 import "core:encoding/json"
 import "core:fmt"
@@ -6,7 +6,10 @@ import "core:net"
 import "core:os"
 import "core:strings"
 import "core:time"
-import "ota"
+import "../build"
+import "../host"
+import "../vm"
+import "../ota"
 
 /*
 Boots the system in QEMU and has it do what the scripts in meta/self-test say. Each script gets a machine with an empty disk of
@@ -47,22 +50,22 @@ Machine :: struct {
 }
 
 self_test :: proc(args: []string) {
-	o, rest := build_options_take(args)
+	o, rest := build.options_take(args)
 	script := ""
-	machine: Machine_Options
+	machine: vm.Machine_Options
 	for arg in rest {
-		if name, value := option_split(arg); name == "--script" && value != "" {
+		if name, value := host.option_split(arg); name == "--script" && value != "" {
 			script = value
-		} else if !machine_option_read(&machine, arg) {
-			fail("unknown option '%s'\n%s", arg, USAGE)
+		} else if !vm.machine_option_read(&machine, arg) {
+			host.fail("unknown option '%s'. 'help' lists them", arg)
 		}
 	}
 	if script != "" {
 		script_run(script, machine)
 		return
 	}
-	system_build(o, false)
-	files_image_make(EMPTY_IMAGE) // once, before all of them want it
+	build.system_build(o, false)
+	vm.files_image_make(vm.EMPTY_IMAGE) // once, before all of them want it
 	scripts_run()
 }
 
@@ -77,10 +80,13 @@ scripts_run :: proc() {
 	}
 	files, dir_err := os.read_all_directory_by_path(SCRIPTS, context.allocator)
 	if dir_err != nil {
-		fail("cannot read %s: %v", SCRIPTS, dir_err)
+		host.fail("cannot read %s: %v", SCRIPTS, dir_err)
 	}
 	runs: [dynamic]Run
 	for file in files {
+		if !strings.has_suffix(file.name, ".txt") {
+			continue
+		}
 		for cores in SCRIPT_CORES {
 			append(&runs, Run{name = strings.trim_suffix(file.name, ".txt"), cores = cores})
 		}
@@ -90,16 +96,16 @@ scripts_run :: proc() {
 	for started < len(runs) || running > 0 {
 		if started < len(runs) && running < SCRIPTS_AT_ONCE {
 			r := &runs[started]
-			r.said, r.began = fmt.tprintf("%s/said-%d.txt", vm_folder(), started), time.tick_now()
+			r.said, r.began = fmt.tprintf("%s/said-%d.txt", vm.folder(), started), time.tick_now()
 			said, err := os.open(r.said, {.Write, .Create, .Trunc, .Inheritable})
 			if err == nil {
-				r.process, err = os.process_start({command = {g_own_path, "self-test", fmt.tprintf("--script=%s", r.name), r.cores}, stdout = said, stderr = said})
+				r.process, err = os.process_start({command = {host.g_own_path, "self-test", fmt.tprintf("--script=%s", r.name), r.cores}, stdout = said, stderr = said})
 				os.close(said)
 			}
 			if err != nil {
-				fail("cannot start %s: %v", r.name, err)
+				host.fail("cannot start %s: %v", r.name, err)
 			}
-			host_tie(r.process)
+			host.tie(r.process)
 			started += 1
 			running += 1
 			continue
@@ -119,34 +125,34 @@ scripts_run :: proc() {
 			fmt.printfln("  %s  %-10s %s  [%.1fs]", "ok    " if good else "FAILED", r.name, r.cores, time.duration_seconds(time.tick_since(r.began)))
 			if !good {
 				failed += 1
-				fmt.eprint(string(read_file(r.said)))
+				fmt.eprint(string(host.read_file(r.said)))
 			}
 		}
 	}
-	os.remove_all(vm_folder())
+	os.remove_all(vm.folder())
 	if failed > 0 {
-		fail("%d of %d self-tests failed", failed, len(runs))
+		host.fail("%d of %d self-tests failed", failed, len(runs))
 	}
 	fmt.printfln("  self-test  %d passed  [%.1fs]", len(runs), time.duration_seconds(time.tick_since(began)))
 }
 
 // One script, with what was built last.
 @(private = "file")
-script_run :: proc(name: string, machine: Machine_Options) {
+script_run :: proc(name: string, machine: vm.Machine_Options) {
 	path := fmt.tprintf("%s/%s.txt", SCRIPTS, name)
-	text := string(read_file(path))
+	text := string(host.read_file(path))
 
-	o := Options{rpc = port_free(), ephemeral = true, headless = true, machine = machine}
+	o := vm.Options{rpc = vm.port_free(), ephemeral = true, headless = true, machine = machine}
 	if o.machine.memory == 0 {
-		o.machine.memory = MEMORY_RUN
+		o.machine.memory = vm.MEMORY_RUN
 	}
-	m := Machine{port = o.rpc, log = fmt.tprintf("%s/com1.txt", vm_folder())}
+	m := Machine{port = o.rpc, log = fmt.tprintf("%s/com1.txt", vm.folder())}
 	// COM1 is a socket and not stdio: on Windows QEMU drops what it reads from stdio while the FIFO of the port is full, which it
 	// is after 14 bytes. https://github.com/qemu/qemu/blob/v11.2.0/chardev/char-win-stdio.c
-	com1 := port_free()
+	com1 := vm.port_free()
 	console := fmt.tprintf("socket,id=com1,host=127.0.0.1,port=%d,server=on,wait=off,logfile=%s", com1, m.log)
-	command := prepare_vm(o)
-	vm_start(concat(command, {"-display", "none", "-chardev", console, "-serial", "chardev:com1"}, SILENT), nil, os.stdout, os.stderr)
+	command := vm.prepare(o)
+	vm.start(host.concat(command, {"-display", "none", "-chardev", console, "-serial", "chardev:com1"}, vm.SILENT), nil, os.stdout, os.stderr)
 
 	why := console_open(&m, com1)
 	if why == "" {
@@ -169,14 +175,14 @@ script_run :: proc(name: string, machine: Machine_Options) {
 
 	ota.wire_close(&m.wire)
 	console_send(&m, "halt\n")
-	if _, err := os.process_wait(g_vm, STEP_LIMIT); err != nil {
+	if _, err := os.process_wait(host.g_child, STEP_LIMIT); err != nil {
 		machine_fail(&m, "it does not turn itself off")
 	}
-	g_vm = {}
+	host.g_child = {}
 	if wrong := log_wrong(&m); wrong != "" {
 		machine_fail(&m, wrong)
 	}
-	os.remove_all(vm_folder())
+	os.remove_all(vm.folder())
 }
 
 // Shows the end of the log, and ends the machine.
@@ -189,7 +195,7 @@ machine_fail :: proc(m: ^Machine, why: string) -> ! {
 			fmt.eprintln(line)
 		}
 	}
-	fail("%s", why)
+	host.fail("%s", why)
 }
 
 // The first line of the log that says that the kernel or a program failed.
@@ -215,7 +221,7 @@ console_open :: proc(m: ^Machine, port: int) -> (why: string) {
 		if m.console, err = net.dial_tcp(net.IP4_Loopback, port); err == nil {
 			return ""
 		}
-		if _, wait_err := os.process_wait(g_vm, 0); wait_err != .Timeout {
+		if _, wait_err := os.process_wait(host.g_child, 0); wait_err != .Timeout {
 			break
 		}
 	}
@@ -233,7 +239,7 @@ machine_ready :: proc(m: ^Machine) -> (why: string) {
 	m.starts += 1
 	for began := time.tick_now(); time.tick_since(began) < BOOT_LIMIT; {
 		time.sleep(20 * time.Millisecond)
-		if _, err := os.process_wait(g_vm, 0); err != .Timeout {
+		if _, err := os.process_wait(host.g_child, 0); err != .Timeout {
 			return "QEMU ended"
 		}
 		// The firmware talks on the same channel as the bridge until the kernel begins.

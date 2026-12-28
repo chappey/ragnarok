@@ -174,7 +174,7 @@ utility_find :: proc "contextless" (name: string) -> (id: Id, ok: bool) {
 	return
 }
 
-AWAY :: #config(AWAY, "") // names of apps with commas between them, from meta/build.odin: no system has them
+AWAY :: #config(AWAY, "") // names of apps with commas between them, from meta/build/build.odin: no system has them
 
 // All apps that the system has: start with at := 0.
 app_next :: proc "contextless" (at: ^int) -> (app: ^App, ok: bool) {

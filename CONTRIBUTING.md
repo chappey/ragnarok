@@ -5,7 +5,7 @@ How a change gets into this repository. How code should look is in [docs/coding-
 ## Before Each Commit
 
 1. `odin run meta -- check` compiles every package with all vet flags, for both hosts, and checks that every document citation leads somewhere (Services 90.5) and that fonts and data tables have a `LICENSE` beside them.
-2. `odin run meta -- self-test` builds the system, boots it in QEMU on 1 core and on 8, and has it go through the scripts in `meta/self-test`. `meta/self_test.odin` says what a script can do.
+2. `odin run meta -- self-test` builds the system, boots it in QEMU on 1 core and on 8, and has it go through the scripts in `meta/self-test`. `self_test.odin` there says what a script can do.
 3. `odin run meta -- run --ephemeral` boots it for you. Use what you changed.
 
 The archived unit tests and conformance suites are in a separate repository, `ragnarok-tests`. Test deeper changes there or in a scratch folder.

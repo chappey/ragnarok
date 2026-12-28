@@ -1,4 +1,4 @@
-package meta
+package host
 
 import "core:encoding/json"
 import "core:fmt"
@@ -11,12 +11,12 @@ import "core:sys/windows"
 NASM     :: ODIN_ROOT + "bin/nasm/windows/nasm.exe"
 LLD_LINK :: ODIN_ROOT + "bin/lld-link.exe"
 
-host_check_build :: proc() {}
+tools_check :: proc() {}
 
 // Nobody can write to a program that runs, so while a machine runs, the next `odin run meta` could not put
 // its own one there. A program can be renamed, though. What those that have ended left is deleted: the
 // number in its name is that of the process. Returns where this program is from now on.
-host_step_aside :: proc() -> string {
+step_aside :: proc() -> string {
 	own, err := os.get_executable_path(context.allocator)
 	if here, _ := os.get_absolute_path("meta.exe", context.allocator); err == nil && strings.equal_fold(own, here) {
 		aside := fmt.tprintf("%s/meta-%d.exe", CACHE_DIR, os.get_pid())
@@ -47,7 +47,7 @@ process_runs :: proc(pid: u32) -> bool {
 }
 
 // Where a tool is, or "". The installer of LLVM does not add itself to PATH unless asked to.
-host_find_tool :: proc(name: string) -> string {
+find_tool :: proc(name: string) -> string {
 	if os.is_file(name) {
 		return name
 	}
@@ -61,12 +61,12 @@ host_find_tool :: proc(name: string) -> string {
 }
 
 // Windows itself has nothing that writes an image to a disk.
-HOST_USB_WRITE :: `  With Rufus (https://rufus.ie): choose the disk by its letter and size, SELECT the image, START, and then
+USB_WRITE :: `  With Rufus (https://rufus.ie): choose the disk by its letter and size, SELECT the image, START, and then
   "Write in DD Image mode"`
 
 // The disks on USB, by the cmdlets of Windows, which need no administrator to look.
 // https://learn.microsoft.com/en-us/powershell/module/storage/get-disk
-host_usb_disks :: proc() -> []Usb_Disk {
+usb_disks :: proc() -> []Usb_Disk {
 	SCRIPT :: `$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $disks = @(Get-Disk | Where-Object BusType -eq 'USB' | Sort-Object Number | ForEach-Object {
@@ -120,12 +120,12 @@ ConvertTo-Json -InputObject $disks -Depth 4 -Compress`
 }
 
 // Opens a file that nobody else can open until this process ends. False if somebody has it.
-host_hold :: proc(path: string) -> bool {
+hold :: proc(path: string) -> bool {
 	return windows.CreateFileW(windows.utf8_to_wstring(path), windows.GENERIC_READ, 0, nil, windows.OPEN_ALWAYS, 0, nil) != windows.INVALID_HANDLE_VALUE
 }
 
 // Has a file, which is empty yet, take no room for what nobody writes. Neither has to work.
-host_file_thin :: proc(file: ^os.File, path: string, passing: bool) {
+file_thin :: proc(file: ^os.File, path: string, passing: bool) {
 	FSCTL_SET_SPARSE :: 0x900C4
 	count: u32
 	windows.DeviceIoControl(windows.HANDLE(os.fd(file)), FSCTL_SET_SPARSE, nil, 0, nil, 0, &count, nil)
@@ -157,7 +157,7 @@ Job_Limits :: struct {
 #assert(size_of(Job_Limits) == 144)
 
 // Has a process end when this one does, also if this one is killed. If that cannot be, all goes on without it.
-host_tie :: proc(process: os.Process) {
+tie :: proc(process: os.Process) {
 	EXTENDED_LIMITS :: 9
 	KILL_ON_JOB_CLOSE :: 0x2000
 	@(static) job: windows.HANDLE // open until this process ends
@@ -170,7 +170,7 @@ host_tie :: proc(process: os.Process) {
 }
 
 // Whether somebody has a file open to write to it. QEMU only looks after that itself on Linux.
-host_is_written :: proc(path: string) -> bool {
+is_written :: proc(path: string) -> bool {
 	file := windows.CreateFileW(windows.utf8_to_wstring(path), windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, 0, nil)
 	if file == windows.INVALID_HANDLE_VALUE {
 		return windows.GetLastError() == windows.ERROR_SHARING_VIOLATION
@@ -181,7 +181,7 @@ host_is_written :: proc(path: string) -> bool {
 
 // The QEMU installer does not add itself to PATH.
 // Each is "" if it is not there.
-host_locate_qemu :: proc() -> (qemu, firmware: string) {
+locate_qemu :: proc() -> (qemu, firmware: string) {
 	dir := qemu_folder()
 	if path := fmt.tprintf("%s/qemu-system-x86_64.exe", dir); os.exists(path) {
 		qemu = path
@@ -192,8 +192,8 @@ host_locate_qemu :: proc() -> (qemu, firmware: string) {
 	return
 }
 
-host_find_qemu :: proc() -> (qemu, firmware: string) {
-	qemu, firmware = host_locate_qemu()
+find_qemu :: proc() -> (qemu, firmware: string) {
+	qemu, firmware = locate_qemu()
 	if qemu == "" || firmware == "" {
 		fail("QEMU or its UEFI firmware is missing from %s (see README.md)", qemu_folder())
 	}

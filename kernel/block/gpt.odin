@@ -165,7 +165,7 @@ others_read :: proc "contextless" (l: ^Look, dev: Device) -> (found, skipped: in
 @(private)
 MBR_ENTRIES_AT :: 446 // of 16 bytes, with the type at the fifth. Four, and then the signature
 @(private)
-MBR_PROTECTIVE :: u8(0xEE) // the type for "a GPT is here", as meta/image.odin writes it
+MBR_PROTECTIVE :: u8(0xEE) // the type for "a GPT is here", as meta/disk/gpt.odin writes it
 
 // Whether the first block has partitions of the older kind, and none that stands for the GPT. Then something gave the
 // disk a new table and left ours behind. That it counts more than the GPT is our choice. Drivers 5.6

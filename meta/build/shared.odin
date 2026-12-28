@@ -1,4 +1,4 @@
-package meta
+package build
 
 import "core:encoding/hex"
 import "core:fmt"
@@ -6,6 +6,7 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:time"
+import "../host"
 
 /*
 What the worktrees of a repository have from each other. A program goes by the hash that its stamp has (deps.odin), so
@@ -34,7 +35,7 @@ shared_folder :: proc() -> string {
 // Runs the git of this computer. By its name alone, Windows would first look beside this program, and in `build/` is a
 // git.exe that is ours. https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw
 git :: proc(command: ..string) -> (out: string, ok: bool) {
-	state, stdout, _, err := os.process_exec({command = concat({host_find_tool("git")}, command)}, context.allocator)
+	state, stdout, _, err := os.process_exec({command = host.concat({host.find_tool("git")}, command)}, context.allocator)
 	return strings.trim_space(string(stdout)), err == nil && state.exit_code == 0
 }
 
@@ -70,7 +71,7 @@ shared_take :: proc(j: Job) -> bool {
 		}
 		length := int((^u64le)(raw_data(rest))^)
 		rest = rest[size_of(u64le):]
-		write_file(output, rest[:length])
+		host.write_file(output, rest[:length])
 		rest = rest[length:]
 	}
 	os.change_times(path, time.now(), time.now()) // the oldest go first
@@ -81,7 +82,7 @@ shared_give :: proc(j: Job) {
 	if path := shared_name(j); path != "" {
 		body: [dynamic]u8
 		for output in j.outputs {
-			data := read_file(output)
+			data := host.read_file(output)
 			length := transmute([size_of(u64le)]u8)u64le(len(data))
 			append(&body, ..length[:])
 			append(&body, ..data)

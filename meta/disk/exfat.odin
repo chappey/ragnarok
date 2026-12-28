@@ -1,60 +1,13 @@
-package meta
-
-import "core:fmt"
-import "core:os"
+package disk
 
 import "core:unicode"
+import "../host"
 
-// The disk for the user's files, 1:/ in the system: one partition of our own type, with an exFAT volume.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification
 
-FILES_IMAGE   :: "build/files.img" // kept by `meta -- clean`, like lms.key
-FILES_SIZE    :: 256 * 1024 * 1024
 CLUSTER_SHIFT :: 3 // 4 KiB
 CLUSTER       :: SECTOR << CLUSTER_SHIFT
 FAT_OFFSET    :: 24 // sectors
-// block.OUR_TYPE, as it is on the disk
-GUID_OURS :: [16]u8{0x6E, 0xF7, 0x1E, 0x21, 0x28, 0x31, 0xEE, 0x47, 0x8C, 0x92, 0x6C, 0xD7, 0x2A, 0x22, 0x21, 0x31}
-
-EMPTY_IMAGE   :: CACHE_DIR + "/empty.img" // for ephemeral machines
-
-// Replaces the user's disk with an empty one.
-files_image_reset :: proc() {
-	if host_is_written(FILES_IMAGE) {
-		fail("a machine is using %s", FILES_IMAGE)
-	}
-	if os.exists(FILES_IMAGE) {
-		if err := os.remove(FILES_IMAGE); err != nil {
-			fail("cannot delete %s: %v", FILES_IMAGE, err)
-		}
-	}
-	files_image_make(FILES_IMAGE)
-	fmt.printfln("Made a new, empty %s", FILES_IMAGE)
-}
-
-// Makes an empty disk, unless the file exists.
-files_image_make :: proc(path: string) {
-	if os.exists(path) {
-		return
-	}
-	img := make([]u8, FILES_SIZE)
-	files: Partition = {type = GUID_OURS, label = "FILES", guid = guid_fixed(3)}
-	write_gpt(img, {&files}, guid_fixed(4))
-	exfat_volume_make(files, nil)
-	// Whole or not at all, as others may be waiting to start from it.
-	new := fmt.tprintf("%s.%d", path, os.get_pid())
-	if path == EMPTY_IMAGE {
-		image_write(new, img)
-	} else { // all of its room is taken now, and not when the computer of the user has none left
-		write_file(new, img)
-	}
-	if err := os.rename(new, path); err != nil {
-		os.remove(new)
-		if !os.exists(path) {
-			fail("cannot make %s: %v", path, err)
-		}
-	}
-}
 
 // With `free`, a file takes all but so many bytes of it.
 exfat_volume_make :: proc(p: Partition, nodes: []Node, free := -1) {
@@ -93,7 +46,7 @@ exfat_volume_make :: proc(p: Partition, nodes: []Node, free := -1) {
 	if free >= 0 {
 		left := (clusters - used - clusters_wanted(nodes)) * CLUSTER - free
 		if left < 0 {
-			fail("a volume of %s cannot have %s free", size_text(i64(len(part))), size_text(i64(free)))
+			host.fail("a volume of %s cannot have %s free", host.size_text(i64(len(part))), host.size_text(i64(free)))
 		}
 		nodes = concat_nodes(nodes, {{name = "filler.bin", data = make([]u8, left)}})
 	}
@@ -160,7 +113,7 @@ entries_put :: proc(v: ^Files_Volume, into: []u8, nodes: []Node) {
 			first = v.next
 			v.next += (len(data) + CLUSTER - 1) / CLUSTER
 			if v.next > v.clusters {
-				fail("no room for %s", n.name)
+				host.fail("no room for %s", n.name)
 			}
 			copy(v.heap[first * CLUSTER:], data)
 			for i in first ..< v.next {
@@ -169,7 +122,7 @@ entries_put :: proc(v: ^Files_Volume, into: []u8, nodes: []Node) {
 		}
 		set := entry_set(n, first, len(data))
 		if at + len(set) > len(into) {
-			fail("too many files in a folder: %s", n.name)
+			host.fail("too many files in a folder: %s", n.name)
 		}
 		at += copy(into[at:], set)
 	}
@@ -214,6 +167,7 @@ entry_set :: proc(n: Node, first, size: int) -> []u8 {
 	put(set, 2, sum)
 	return set
 }
+
 sum_32 :: proc(data: []u8, boot := false) -> (sum: u32) {
 	for byte, i in data {
 		if !boot || (i != 106 && i != 107 && i != 112) {

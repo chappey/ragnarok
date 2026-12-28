@@ -1,17 +1,18 @@
-package meta
+package build
 
 import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:time"
+import "../host"
 
 // Compiles every package with all vet flags, for both hosts, without building an image, and checks document citations and licenses.
 
 check :: proc(args: []string) {
-	o, rest := build_options_take(args)
+	o, rest := options_take(args)
 	if len(rest) > 0 {
-		fail("unknown option '%s'\n%s", rest[0], USAGE)
+		host.fail("unknown option '%s'. 'help' lists them", rest[0])
 	}
 	began := time.tick_now()
 	// The compiler wants to see the files that others load. No stamp fits these, so a build makes the real ones.
@@ -20,10 +21,10 @@ check :: proc(args: []string) {
 	}
 	faults := docs_check()
 	unlicensed := licenses_check("kernel") + licenses_check("userspace")
-	names := concat(PROGRAMS, AWAY)
+	names := host.concat(PROGRAMS, AWAY)
 	for name in names[:EMBEDDED] {
 		if path := program_exe(name); !os.exists(path) {
-			write_file(path, nil)
+			host.write_file(path, nil)
 		}
 	}
 	s: Sources
@@ -34,13 +35,13 @@ check :: proc(args: []string) {
 		append(&jobs, check_job(name, {folder}, FLAGS, {vet}, away_flags(&s, folder, o)))
 	}
 	append(&jobs, check_job(KERNEL, {"kernel"}, FLAGS, {vet}))
-	append(&jobs, ..host_checks())
+	append(&jobs, ..checks())
 	if !jobs_run(&s, jobs[:], o) {
 		jobs_fail(jobs[:])
 	}
 	docs_fail(faults)
 	if unlicensed > 0 {
-		fail("%d folders have material from others and no LICENSE", unlicensed)
+		host.fail("%d folders have material from others and no LICENSE", unlicensed)
 	}
 	fmt.printfln("  check   %d targets  [%.1fs]", len(jobs), time.duration_seconds(time.tick_since(began)))
 }
@@ -49,7 +50,7 @@ check :: proc(args: []string) {
 licenses_check :: proc(folder: string) -> (faults: int) {
 	infos, err := os.read_all_directory_by_path(folder, context.allocator)
 	if err != nil {
-		fail("cannot read %s: %v", folder, err)
+		host.fail("cannot read %s: %v", folder, err)
 	}
 	material: string
 	licensed := false
@@ -71,7 +72,7 @@ licenses_check :: proc(folder: string) -> (faults: int) {
 }
 
 // What a build of the system does not look at.
-host_checks :: proc() -> []Job {
+checks :: proc() -> []Job {
 	return slice.clone([]Job{
 		check_job("meta on Windows", {"meta", "-target:windows_amd64"}, META_FLAGS),
 		check_job("meta on Linux", {"meta", "-target:linux_amd64"}, META_FLAGS),
@@ -83,7 +84,7 @@ host_checks :: proc() -> []Job {
 }
 
 check_job :: proc(name: string, flags: ..[]string) -> Job {
-	return {name = name, commands = one_command(concat({"odin", "check"}, concat(..flags)))}
+	return {name = name, commands = one_command(host.concat({"odin", "check"}, host.concat(..flags)))}
 }
 
 one_command :: proc(command: []string) -> [][]string {

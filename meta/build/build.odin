@@ -1,6 +1,5 @@
-package meta
+package build
 
-import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
 import "core:path/slashpath"
@@ -8,9 +7,15 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import "../userspace/lib/system/manual"
+import "../host"
 
 // Compiles the kernel and the programs, and packs them into a system. Only what has changed, see deps.odin.
+
+PROGRAMS_DIR :: host.BUILD_DIR + "/programs"
+SYSTEM_IMAGE :: host.BUILD_DIR + "/ragnarok.img"
+EFI          :: host.CACHE_DIR + "/BOOTX64.EFI"
+KERNEL_OBJ   :: host.CACHE_DIR + "/kernel.obj"
+KERNEL_MAP   :: host.CACHE_DIR + "/kernel.map"
 
 // For the kernel and the programs, with vet_packages
 FLAGS :: []string{
@@ -76,7 +81,7 @@ path_flags :: proc(profile: Profile) -> []string {
 	return slice.clone([]string{"-path-prefix-map:.=.", fmt.tprintf("-path-prefix-map:%s=odin", slashpath.dir(base_folder()))})
 }
 
-Build_Options :: struct {
+Options :: struct {
 	jobs:    int, // that run at once
 	profile: Profile,
 	rebuild: bool, // also what is up to date
@@ -86,11 +91,11 @@ Build_Options :: struct {
 }
 
 // Takes the options of a build out of a list, wherever they stand, and leaves the rest.
-build_options_take :: proc(args: []string, profile := Profile.Release) -> (o: Build_Options, rest: []string) {
+options_take :: proc(args: []string, profile := Profile.Release) -> (o: Options, rest: []string) {
 	left: [dynamic]string
 	o = {jobs = clamp(os.get_processor_core_count() - 1, 2, 8), profile = profile} // each takes up to 1 GiB or so
 	for arg in args {
-		name, value := option_split(arg)
+		name, value := host.option_split(arg)
 		switch {
 		case arg == "--release":                    o.profile = .Release
 		case arg == "--fast":                       o.profile = .Fast
@@ -111,7 +116,7 @@ build_options_take :: proc(args: []string, profile := Profile.Release) -> (o: Bu
 jobs_read :: proc(text: string) -> int {
 	count, ok := strconv.parse_int(text, 10)
 	if !ok || count < 1 || count > 256 {
-		fail("invalid job count '%s': 1 to 256, as in -j4", text)
+		host.fail("invalid job count '%s': 1 to 256, as in -j4", text)
 	}
 	return count
 }
@@ -137,16 +142,16 @@ Job :: struct {
 }
 
 // Builds these targets, or all of them if there is no name.
-build_targets :: proc(o: Build_Options, only: []string = nil) {
+targets_build :: proc(o: Options, only: []string = nil) {
 	began := time.tick_now()
-	host_check_build()
+	host.tools_check()
 	if !os.exists(PUBLIC_FILE) {
 		key_open(BUILD_KEY_FILE)
 	}
 	names := programs_of(o)
 	for name in only {
 		if name != KERNEL && !slice.contains(names, name) {
-			fail("there is no target '%s'. They are kernel, %s", name, strings.join(names, ", "))
+			host.fail("there is no target '%s'. They are kernel, %s", name, strings.join(names, ", "))
 		}
 	}
 	has_kernel := only == nil || slice.contains(only, KERNEL)
@@ -173,16 +178,16 @@ program_folder :: proc(name: string) -> string {
 			return folder
 		}
 	}
-	fail("there is no folder for the program '%s' in %s", name, strings.join(PROGRAM_FOLDERS, ", "))
+	host.fail("there is no folder for the program '%s' in %s", name, strings.join(PROGRAM_FOLDERS, ", "))
 }
 
-programs_of :: proc(o: Build_Options) -> []string {
-	return concat(PROGRAMS, AWAY if o.all else nil)
+programs_of :: proc(o: Options) -> []string {
+	return host.concat(PROGRAMS, AWAY if o.all else nil)
 }
 
 // Tells lib:system/registry what is put away. Only a program that has that library wants to know, and the compiler takes a name
 // that nobody asks for as a mistake.
-away_flags :: proc(s: ^Sources, folder: string, o: Build_Options) -> []string {
+away_flags :: proc(s: ^Sources, folder: string, o: Options) -> []string {
 	if o.all || len(AWAY) == 0 {
 		return nil
 	}
@@ -201,13 +206,13 @@ kernel_job :: proc(s: ^Sources, vet: string, profile: Profile) -> Job {
 	return {
 		name     = KERNEL,
 		commands = slice.clone([][]string{
-			slice.clone([]string{NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", CACHE_DIR + "/arch.obj"}),
-			concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, CODE_FLAGS, {vet}, KERNEL_FLAGS[profile], path_flags(profile)),
-			concat(
-				{LLD_LINK, "/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib", "/noimplib"},
+			slice.clone([]string{host.NASM, "-f", "win64", "kernel/arch/arch.asm", "-o", host.CACHE_DIR + "/arch.obj"}),
+			host.concat({"odin", "build", "kernel", "-out:" + KERNEL_OBJ}, FLAGS, CODE_FLAGS, {vet}, KERNEL_FLAGS[profile], path_flags(profile)),
+			host.concat(
+				{host.LLD_LINK, "/subsystem:efi_application", "/entry:efi_main", "/nodefaultlib", "/noimplib"},
 				// The compiler only makes DWARF for this target, so a .pdb has nothing but names.
-				{"/debug", "/pdb:" + CACHE_DIR + "/kernel.pdb", "/pdbaltpath:kernel.pdb"} if profile == .Release else {"/debug:dwarf", "/ignore:longsections"},
-				{"/map:" + KERNEL_MAP, "/out:" + EFI, KERNEL_OBJ, CACHE_DIR + "/arch.obj"},
+				{"/debug", "/pdb:" + host.CACHE_DIR + "/kernel.pdb", "/pdbaltpath:kernel.pdb"} if profile == .Release else {"/debug:dwarf", "/ignore:longsections"},
+				{"/map:" + KERNEL_MAP, "/out:" + EFI, KERNEL_OBJ, host.CACHE_DIR + "/arch.obj"},
 			),
 		}),
 		from     = from[:],
@@ -235,23 +240,23 @@ program_exe :: proc(name: string) -> string {
 }
 
 // The address is the first that is not the kernel's.
-program_job :: proc(s: ^Sources, name, folder, vet: string, o: Build_Options) -> Job {
-	object, path := fmt.tprintf("%s/%s.obj", CACHE_DIR, name), program_exe(name)
+program_job :: proc(s: ^Sources, name, folder, vet: string, o: Options) -> Job {
+	object, path := fmt.tprintf("%s/%s.obj", host.CACHE_DIR, name), program_exe(name)
 	source := fmt.tprintf("%s/%s", folder, name)
-	link := concat({
-		LLD_LINK, "/subsystem:native", "/entry:program_main", "/nodefaultlib", "/noimplib", "/fixed",
+	link := host.concat({
+		host.LLD_LINK, "/subsystem:native", "/entry:program_main", "/nodefaultlib", "/noimplib", "/fixed",
 		"/base:0x400000000000", fmt.tprintf("/stack:%d", stack_of(name)),
 	})
 	commands: [dynamic][]string
 	outputs: [dynamic]string
 	append(&commands,
-		concat({"odin", "build", source, fmt.tprintf("-out:%s", object)}, FLAGS, CODE_FLAGS, {vet}, PROFILE_FLAGS[o.profile], path_flags(o.profile), away_flags(s, source, o)),
-		concat(link, {fmt.tprintf("/out:%s", path), object}),
+		host.concat({"odin", "build", source, fmt.tprintf("-out:%s", object)}, FLAGS, CODE_FLAGS, {vet}, PROFILE_FLAGS[o.profile], path_flags(o.profile), away_flags(s, source, o)),
+		host.concat(link, {fmt.tprintf("/out:%s", path), object}),
 	)
 	append(&outputs, path, symbols_path(name))
 	if o.profile == .Debug { // beside it, as the machine would map and check all of that
 		symbols := fmt.tprintf("%s/%s.sym", PROGRAMS_DIR, name)
-		append(&commands, concat(link, {"/debug:dwarf", "/ignore:longsections", fmt.tprintf("/out:%s", symbols), object}))
+		append(&commands, host.concat(link, {"/debug:dwarf", "/ignore:longsections", fmt.tprintf("/out:%s", symbols), object}))
 		append(&outputs, symbols)
 	}
 	return {
@@ -264,7 +269,7 @@ program_job :: proc(s: ^Sources, name, folder, vet: string, o: Build_Options) ->
 }
 
 // Runs jobs that have a stamp, and says what was done.
-targets_run :: proc(s: ^Sources, jobs: []Job, o: Build_Options, began: time.Tick) {
+targets_run :: proc(s: ^Sources, jobs: []Job, o: Options, began: time.Tick) {
 	weights_set(s, jobs, o.profile)
 	tools := tools_mark()
 	good := jobs_run(s, jobs, o, tools)
@@ -318,7 +323,7 @@ job_digest :: proc(s: ^Sources, j: Job, tools: string) -> Digest {
 }
 
 stamp_path :: proc(name: string) -> string {
-	return fmt.tprintf("%s/%s.stamp", CACHE_DIR, name)
+	return fmt.tprintf("%s/%s.stamp", host.CACHE_DIR, name)
 }
 
 /*
@@ -326,7 +331,7 @@ Runs jobs, a few at once: each is a compiler that wants a processor and a lot of
 goes first that takes the longest with all that waits for it, so that no long one is left alone at the end: longest
 processing time first. False if one failed, and then no other begins.
 */
-jobs_run :: proc(s: ^Sources, jobs: []Job, o: Build_Options, tools := "") -> bool {
+jobs_run :: proc(s: ^Sources, jobs: []Job, o: Options, tools := "") -> bool {
 	total, done, failed, running := len(jobs), 0, 0, 0
 	for {
 		for running < o.jobs && failed == 0 {
@@ -375,7 +380,7 @@ jobs_run :: proc(s: ^Sources, jobs: []Job, o: Build_Options, tools := "") -> boo
 				continue
 			}
 			said := job_said(j)
-			j.said = strings.concatenate({j.said, string(read_file(said))})
+			j.said = strings.concatenate({j.said, string(host.read_file(said))})
 			os.remove(said)
 			j.at += 1
 			good := err == nil && state.exit_code == 0
@@ -396,10 +401,10 @@ jobs_run :: proc(s: ^Sources, jobs: []Job, o: Build_Options, tools := "") -> boo
 				fmt.eprint(j.said)
 				continue
 			}
-			image := read_file(j.outputs[0])
+			image := host.read_file(j.outputs[0])
 			if j.program { // its name goes where the kernel looks for one. ABI 5
 				copy(image[0x28:][:16], j.name)
-				write_file(j.outputs[0], image)
+				host.write_file(j.outputs[0], image)
 			}
 			symbols_write(j)
 			fmt.printfln("  [%2d/%d] %-10s %5.1fs %5d KiB", done, total, j.name, j.seconds, (len(image) + 1023) / 1024)
@@ -430,29 +435,29 @@ jobs_fail :: proc(jobs: []Job) -> ! {
 			fmt.eprint(j.said)
 		}
 	}
-	fail("%d of %d failed: %s", len(names), len(jobs), strings.join(names[:], ", "))
+	host.fail("%d of %d failed: %s", len(names), len(jobs), strings.join(names[:], ", "))
 }
 
 job_start :: proc(j: ^Job) {
 	path := job_said(j^)
 	said, err := os.open(path, {.Write, .Create, .Trunc, .Inheritable})
 	if err != nil {
-		fail("cannot write %s: %v", path, err)
+		host.fail("cannot write %s: %v", path, err)
 	}
 	defer os.close(said)
 	command := j.commands[j.at]
 	if j.process, err = os.process_start({command = command, stdin = os.stdin, stdout = said, stderr = said}); err != nil {
-		fail("cannot run '%s': %v", command[0], err)
+		host.fail("cannot run '%s': %v", command[0], err)
 	}
 }
 
 job_said :: proc(j: Job) -> string {
-	return fmt.tprintf("%s/%s.txt", CACHE_DIR, j.name)
+	return fmt.tprintf("%s/%s.txt", host.CACHE_DIR, j.name)
 }
 
 // -- How long each took the last time --
 
-TIMES_FILE :: CACHE_DIR + "/.timings"
+TIMES_FILE :: host.CACHE_DIR + "/.timings"
 
 times_read :: proc() -> (times: map[string]f64) {
 	data, err := os.read_entire_file(TIMES_FILE, context.allocator)
@@ -479,7 +484,7 @@ times_write :: proc(jobs: []Job, profile: Profile) {
 	for name in names {
 		append(&lines, fmt.tprintf("%s %.2f\n", name, times[name]))
 	}
-	write_file(TIMES_FILE, transmute([]u8)strings.concatenate(lines[:]))
+	host.write_file(TIMES_FILE, transmute([]u8)strings.concatenate(lines[:]))
 }
 
 time_name :: proc(name: string, profile: Profile) -> string {
@@ -506,127 +511,19 @@ weights_set :: proc(s: ^Sources, jobs: []Job, profile: Profile) {
 // A program of its own, to be taken into the system by disk or network. docs/program.md
 app_build :: proc(args: []string) {
 	began := time.tick_now()
-	o, rest := build_options_take(args)
+	o, rest := options_take(args)
 	if len(rest) != 1 {
-		fail("app needs the folder of a program")
+		host.fail("app needs the folder of a program")
 	}
 	folder, _ := strings.replace_all(strings.trim_right(rest[0], "/\\"), "\\", "/")
 	at := strings.last_index_byte(folder, '/')
 	name := folder[at + 1:]
 	if name == "" || !os.is_dir(folder) {
-		fail("app needs the folder of a program, and '%s' is none", rest[0])
+		host.fail("app needs the folder of a program, and '%s' is none", rest[0])
 	}
-	host_check_build()
+	host.tools_check()
 	s: Sources
 	job := program_job(&s, name, folder[:at] if at > 0 else "/" if at == 0 else ".", vet_packages(&s), o)
 	targets_run(&s, {job}, o, began)
 	fmt.printfln("Built %s", program_exe(name))
-}
-
-// Builds the whole system, and packs it.
-system_build :: proc(o: Build_Options, signs: bool, firmware := "") {
-	key_path := KEY_FILE if signs else BUILD_KEY_FILE
-	key := key_open(key_path)
-	build_targets(o)
-	build_image(&key, key_path, o, firmware_tree(firmware) if firmware != "" else nil)
-}
-
-// Packs what was built, unless that is what the image has already. `key` is the one that init was built with.
-build_image :: proc(key: ^Signing_Key, key_path: string, o: Build_Options, firmware: []Node = nil) {
-	began := time.tick_now()
-	files := system_files(firmware, o)
-	s: Sources
-	parts: [dynamic]string
-	append(&parts, string(hex.encode(read_file(PUBLIC_FILE))))
-	nodes_name(files, "", &parts)
-	inputs := digest_behind(&s, package_files(&s, "meta"), ..parts[:]) // how it is packed counts too
-	STAMP :: CACHE_DIR + "/ragnarok.img.stamp"
-	if !o.rebuild && stamp_fits(STAMP, inputs, {SYSTEM_IMAGE}) {
-		fmt.printfln("  image   %s  up to date", SYSTEM_IMAGE)
-		return
-	}
-	// Under another name first, so that nobody ever finds half of one.
-	NEW :: SYSTEM_IMAGE + ".new"
-	write_image(NEW, system_sign(files, key, key_path))
-	if err := os.rename(NEW, SYSTEM_IMAGE); err != nil {
-		fail("cannot replace %s: %v (is it open?)", SYSTEM_IMAGE, err)
-	}
-	stamp_write(STAMP, inputs, {SYSTEM_IMAGE})
-	fmt.printfln("  image   %s  [%.1fs]", SYSTEM_IMAGE, time.duration_seconds(time.tick_since(began)))
-}
-
-nodes_name :: proc(nodes: []Node, folder: string, parts: ^[dynamic]string) {
-	for node in nodes {
-		path := fmt.tprintf("%s/%s", folder, node.name)
-		if node.children != nil {
-			nodes_name(node.children, path, parts)
-			continue
-		}
-		digest := digest_of(node.data)
-		append(parts, path, string(hex.encode(digest[:])))
-	}
-}
-
-// All files of the volume that the machine starts from, but for their signed list: what is in base/ as it is, and what is
-// made or lies elsewhere. `firmware` is for devices that have none of their own, or nil.
-system_files :: proc(firmware: []Node, o: Build_Options) -> []Node {
-	programs: [dynamic]Node
-	for name in programs_of(o)[EMBEDDED:] {
-		append(&programs, Node{name = fmt.tprintf("%s.exe", name), data = read_file(program_exe(name))})
-	}
-	append(&programs,
-		Node{name = "font.ttf", data = read_file("userspace/lib/draw/font/JetBrainsMono-Regular.ttf")},
-		Node{name = "sans.ttf", data = read_file("userspace/lib/draw/font/LiberationSans-Regular.ttf")},
-		Node{name = "serif.ttf", data = read_file("userspace/lib/draw/font/LiberationSerif-Regular.ttf")},
-		Node{name = "sansbold.ttf", data = read_file("userspace/lib/draw/font/LiberationSans-Bold.ttf")},
-		Node{name = "serifbld.ttf", data = read_file("userspace/lib/draw/font/LiberationSerif-Bold.ttf")},
-	)
-	documents: [dynamic]Node
-	for name in manual.documents {
-		file := fmt.tprintf("%s.md", strings.to_lower(name))
-		append(&documents, Node{name = file, data = read_file(fmt.tprintf("docs/%s", file))})
-	}
-	names: [dynamic]Node
-	for name in concat(programs_of(o), {KERNEL}) {
-		append(&names, Node{name = fmt.tprintf("%s.sym", name), data = read_file(symbols_path(name))})
-	}
-	tree: [dynamic]Node
-	append(&tree, Node{name = "programs", children = programs[:]}) // first, for system_sign
-	append(&tree, ..folder_nodes("base"))
-	append(&tree, Node{name = "docs", children = documents[:]}, Node{name = "symbols", children = names[:]})
-	if firmware != nil {
-		append(&tree, Node{name = "firmware", children = firmware})
-	}
-	boot := slice.clone([]Node{{name = "BOOTX64.EFI", data = read_file(EFI)}})
-	append(&tree, Node{name = "EFI", children = slice.clone([]Node{{name = "BOOT", children = boot}})})
-	return tree[:]
-}
-
-// What is in a folder of this computer, by name, so that the same files give the same image.
-folder_nodes :: proc(folder: string) -> []Node {
-	infos, err := os.read_all_directory_by_path(folder, context.allocator)
-	if err != nil {
-		fail("cannot read %s: %v", folder, err)
-	}
-	slice.sort_by(infos, proc(a, b: os.File_Info) -> bool { return a.name < b.name })
-	nodes := make([]Node, len(infos))
-	for info, i in infos {
-		path := fmt.tprintf("%s/%s", folder, info.name)
-		nodes[i] = {name = info.name}
-		if info.type == .Directory {
-			nodes[i].children = folder_nodes(path)
-		} else {
-			nodes[i].data = read_file(path)
-		}
-	}
-	return nodes
-}
-// Adds the signed list of all files to the programs.
-system_sign :: proc(files: []Node, key: ^Signing_Key, key_path: string) -> []Node {
-	tree := slice.clone(files)
-	programs: [dynamic]Node
-	append(&programs, ..files[0].children)
-	append(&programs, Node{name = "manifest", data = manifest_make(key, key_path, files)})
-	tree[0].children = programs[:]
-	return tree
 }

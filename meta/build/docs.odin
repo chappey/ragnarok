@@ -1,11 +1,12 @@
-package meta
+package build
 
 import "core:fmt"
 import "core:os"
 import "core:path/slashpath"
 import "core:slice"
 import "core:strings"
-import "../userspace/lib/system/manual"
+import "../../userspace/lib/system/manual"
+import "../host"
 
 /*
 Whether what cites our documents is right: every "Services 22.13" in the sources and the documents names a section that
@@ -43,7 +44,7 @@ docs_check :: proc() -> (faults: int) {
 		}
 		d: Document
 		fenced := false
-		for line, i in strings.split_lines(string(read_file(path))) {
+		for line, i in strings.split_lines(string(host.read_file(path))) {
 			fenced ~= strings.has_prefix(strings.trim_space(line), "```")
 			m, is_mark := manual.mark_read(line)
 			if !is_mark || fenced {
@@ -65,7 +66,7 @@ docs_check :: proc() -> (faults: int) {
 	for name, i in manual.documents {
 		d, there := known[fmt.tprintf("docs/%s.md", strings.to_lower(name))]
 		if !there {
-			fail("docs/ has no %s, which lib:system/manual names", name)
+			host.fail("docs/ has no %s, which lib:system/manual names", name)
 		}
 		cited[i] = d
 	}
@@ -73,7 +74,7 @@ docs_check :: proc() -> (faults: int) {
 	for path in paths {
 		is_document := strings.has_suffix(path, ".md")
 		fenced := false
-		for line, i in strings.split_lines(string(read_file(path))) {
+		for line, i in strings.split_lines(string(host.read_file(path))) {
 			r := manual.Reader{text = line}
 			for c in manual.next(&r) {
 				if c.number not_in cited[c.document].sections {
@@ -109,7 +110,7 @@ docs_check :: proc() -> (faults: int) {
 
 docs_fail :: proc(faults: int) {
 	if faults > 0 {
-		fail("%d citations or links in the documents and the sources lead nowhere", faults)
+		host.fail("%d citations or links in the documents and the sources lead nowhere", faults)
 	}
 }
 
@@ -123,7 +124,7 @@ number_text :: proc(n: manual.Number) -> string {
 files_below :: proc(folder: string, paths: ^[dynamic]string) {
 	infos, err := os.read_all_directory_by_path(folder, context.allocator)
 	if err != nil {
-		fail("cannot read %s: %v", folder, err)
+		host.fail("cannot read %s: %v", folder, err)
 	}
 	for info in infos {
 		path := fmt.aprintf("%s/%s", folder, info.name)

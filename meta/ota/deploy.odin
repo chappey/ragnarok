@@ -178,7 +178,7 @@ Fat_Image :: struct {
 // Reads every file in the FAT32 EFI system partition of a Ragnarök disk image.
 image_read_files :: proc(path: string) -> []Image_File {
 	SECTOR :: 512
-	PART_START :: 2048 // 1 MiB alignment, as in meta/image.odin
+	PART_START :: 2048 // 1 MiB alignment, as in meta/disk/gpt.odin
 	img := read_file(path)
 	if len(img) < (PART_START + 64) * SECTOR {
 		fail("%s is too small to be a system image", path)
