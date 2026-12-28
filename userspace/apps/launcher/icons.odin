@@ -10,7 +10,7 @@ Icon :: enum u8 {
 	Terminal, Files, Monitor, Settings, Storage, Guide,
 	Calc, Calendar, Clock, Notes, Glyphs, Maps, Browse,
 	Paint, Sheet, View, Read, Record, Inspect, Compare,
-	Doom, Mines, Tetris, Solitaire, Chess, Scene, Gift, Synth, Tracker,
+	Doom, Mines, Tetris, Solitaire, Chess, Scene, Synth, Tracker,
 	Window, Folder, Text, Music, Archive,
 	Moon, Sun, Contrast, Bar_Top, Bar_Bottom, Camera, Crop, Lock, Restart, Power,
 	Look, Equals, Command,
@@ -46,7 +46,6 @@ g_shapes := [Icon]string {
 	.Solitaire  = "M3 1.5h10v13h-10z M8 4.5l2.3 3.5l-2.3 3.5l-2.3-3.5z",
 	.Chess      = "M4 14h8 M5 14l1-6h4l1 6 M4.5 8h7 M4.5 8v-4.5h1.8v1.5h3.4v-1.5h1.8v4.5",
 	.Scene      = "M8 1.5l6 3.2v6.6l-6 3.2l-6-3.2v-6.6z M2 4.7l6 3.3l6-3.3 M8 8v6.5",
-	.Gift       = "M2.5 7.5h11v7h-11z M1.5 4.5h13v3h-13z M8 4.5v10 M8 4.5c-1-3.5-5-4-5-1.5c0 1 1 1.5 2 1.5 M8 4.5c1-3.5 5-4 5-1.5c0 1-1 1.5-2 1.5",
 	.Synth      = "M1.5 2.5h13v11h-13z M5.8 8.5v5 M10.2 8.5v5 M4.5 2.5v6h2.6v-6 M8.9 2.5v6h2.6v-6",
 	.Tracker    = "M1.5 2.5h13v11h-13z M5.8 2.5v11 M10.2 2.5v11 M3 5.5h1.4 M7.3 8h1.4 M11.7 10.5h1.4",
 	.Window     = "M1.5 2.5h13v11h-13z M1.5 5.5h13 M3.5 4v0 M5.5 4v0",
@@ -82,7 +81,7 @@ app_icon :: proc "contextless" (name: string) -> Icon {
 		{"guide", .Guide}, {"calc", .Calc}, {"calendar", .Calendar}, {"clock", .Clock}, {"notes", .Notes}, {"glyphs", .Glyphs},
 		{"maps", .Maps}, {"browse", .Browse}, {"paint", .Paint}, {"view", .View}, {"read", .Read}, {"record", .Record},
 		{"play", .Music}, {"edit", .Text}, {"doom", .Doom}, {"mines", .Mines}, {"tetris", .Tetris}, {"solitaire", .Solitaire},
-		{"chess", .Chess}, {"scene", .Scene}, {"gift", .Gift}, {"sheet", .Sheet}, {"inspect", .Inspect}, {"compare", .Compare},
+		{"chess", .Chess}, {"scene", .Scene}, {"sheet", .Sheet}, {"inspect", .Inspect}, {"compare", .Compare},
 		{"synth", .Synth}, {"tracker", .Tracker},
 	}
 	for n in NAMES {
