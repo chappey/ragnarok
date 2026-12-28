@@ -5,11 +5,11 @@ import "base:intrinsics"
 
 // -- Between an f64 and decimal digits --
 
-DECIMAL_DIGITS :: 15 // so many of any decimal number survive in an f64
+DECIMAL_DIGITS :: 15 // the decimal digits that always survive conversion to f64 and back
 DECIMAL_LIMIT  :: u64(1e15) // 10^DECIMAL_DIGITS
 
-// bits * 2^exponent, where the highest bit is set. Each step below loses less than 2^-124 of it, and it takes at most
-// 400 of them, so what is left is far more than the 53 bits of an f64.
+// The number bits * 2^exponent, with the highest bit set. Each multiplication or division by ten has a relative error below
+// 2^-124. A conversion takes at most 400 of them, so far more than the 53 bits of an f64 stay correct.
 @(private="file")
 Wide :: struct {
 	bits:     u128,
@@ -24,7 +24,7 @@ wide_make :: proc "contextless" (bits: u128, exponent: int) -> Wide {
 
 @(private="file")
 ten_multiply :: proc "contextless" (w: Wide) -> Wide {
-	eighth := w.bits >> 3 // so that there is room for 5 of them
+	eighth := w.bits >> 3 // so that five times this does not overflow
 	return wide_make(eighth + eighth << 2, w.exponent + 4)
 }
 
@@ -54,16 +54,16 @@ from_decimal :: proc "contextless" (digits: u64, exponent: int) -> f64 {
 	for ; left < 0; left += 1 {
 		w = ten_divide(w)
 	}
-	top := u64(w.bits >> 64) | (1 if u64(w.bits) != 0 else 0) // the last bit only tells on which side of the middle it is
+	top := u64(w.bits >> 64) | (1 if u64(w.bits) != 0 else 0) // a sticky bit: the last bit is set if any bit below was, for correct rounding
 	power := w.exponent + 64
-	drop := uint(max(-1074 - power, 0)) // of the 64 bits, more than usual if it is one of the smallest numbers
+	drop := uint(max(-1074 - power, 0)) // how many of the 64 bits are below the smallest subnormal, 2^-1074
 	if drop <= 11 {
 		return ldexp(f64(top), power)
 	}
 	if drop > 64 {
 		return 0
 	}
-	// Rounded here, and only once: a half goes to the even number.
+	// A subnormal result has fewer than 53 bits. Round to them here, half to even, as f64() would round to 53 first.
 	kept, behind := top >> drop, top << (64 - drop)
 	if behind > 1 << 63 || behind == 1 << 63 && kept & 1 == 1 {
 		kept += 1
@@ -71,8 +71,8 @@ from_decimal :: proc "contextless" (digits: u64, exponent: int) -> f64 {
 	return ldexp(f64(kept), -1074)
 }
 
-// The first digits of a number above 0, rounded: number = digits / 10^(DECIMAL_DIGITS - 1) * 10^exponent. One that is not
-// finite has the largest of all.
+// The first DECIMAL_DIGITS digits of a number above 0, rounded: number = digits / 10^(DECIMAL_DIGITS - 1) * 10^exponent.
+// Infinity and NaN return the largest digits and exponent.
 to_decimal :: proc "contextless" (number: f64) -> (digits: u64, exponent: int) {
 	if !is_finite(number) {
 		return DECIMAL_LIMIT - 1, 308
@@ -90,7 +90,7 @@ to_decimal :: proc "contextless" (number: f64) -> (digits: u64, exponent: int) {
 	}
 	digits = whole_of(w)
 	behind := u64(w.bits << uint(w.exponent + 128) >> 64)
-	if behind >= 1 << 63 - 1 << 8 { // half, or as close to it as only the steps can have made it
+	if behind >= 1 << 63 - 1 << 8 { // at least a half, allowing for the error of the steps above
 		digits += 1
 	}
 	if digits == DECIMAL_LIMIT {
@@ -99,7 +99,7 @@ to_decimal :: proc "contextless" (number: f64) -> (digits: u64, exponent: int) {
 	return
 }
 
-// What is in front of the point, for a number below 2^64
+// The whole part of a number below 2^64
 @(private="file")
 whole_of :: proc "contextless" (w: Wide) -> u64 {
 	shift := -w.exponent

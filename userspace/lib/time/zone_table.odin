@@ -4,44 +4,45 @@ package lib_time
 import "base:intrinsics"
 
 /*
-The time zones of the world by the names that the tz database gives them, such as Europe/Vienna, and what their clocks have
-shown since 1970: https://www.iana.org/time-zones. All is in zones.bin, which `odin run meta/gen -- zones <folder>` makes from
-the files of the database, and which says its version at its beginning. A zone is the place of its name in the sorted list,
-so its number is another one with each new table, and what is kept is the name.
+The world's time zones since 1970, from the tz database: https://www.iana.org/time-zones. Zones have the database's names,
+such as Europe/Vienna. `odin run meta/gen -- zones <folder>` generates zones.bin from the database's files.
 
-Many zones follow the same rules, so the changes are there once for each set of rules, in the time of the clock that the
-rule names. A zone is a list of eras: until when it has had which offset without the saving, and which set. A set may end
-with two rules that go on for ever. What governments decide after the table was made is not in it.
+A zone number is the index of its name in the sorted list. It changes with each new table, so store the name instead.
 
-Trade-off: before 1970 a zone has the offset of 1970, which can be wrong by hours. The database itself does not vouch for
-those times, and they would make the table half as large again.
+A zone is a list of eras. Each era has an end, a standard offset from UTC, and a set of daylight saving rules, which many
+zones share. A set lists its past changes one by one, and may end with two rules that repeat every year. "Saving" below is
+what daylight saving time adds to the standard offset.
+
+Trade-off: times before 1970 get the offset of 1970, which can be wrong by hours. The database does not guarantee those
+times either, and they would make the table half as large again.
 */
-zone_data := #load("zones.bin") // meta puts a new table here and checks it before it writes that.
+zone_data := #load("zones.bin") // a variable, so that meta can check a new table with this code before writing the file
 
-Zone_Section :: enum { // as meta writes them, each a multiple of the size of its items
-	Name_Starts, // u16: where each name begins in Text, and the end
-	Name_Zones, // u16: which zone it is
-	Name_Primary, // u16: the name that stands for all names of the same place
-	Zone_Starts, // u16: the first era of each zone, and the end
-	Eras, // 6 bytes: until when, in seconds since 1970; its offset; its set, or NO_SET
+// The arrays in zones.bin, in this order. A "Starts" array has one more item than there are rows: the end of the last one.
+Zone_Section :: enum {
+	Name_Starts, // u16: where each name begins in Text
+	Name_Zones, // u16: the row of each name in Zone_Starts
+	Name_Primary, // u16: the main name of the same place, see zone_primary
+	Zone_Starts, // u16: the first era of each zone
+	Eras, // 6 bytes: u32 end in Unix time, u8 index in Offsets, u8 set or NO_SET
 	Offsets, // i32: seconds ahead of UTC
-	Set_Starts, // u16: the first change of each set, and the end
-	Set_Ends, // u8: its pair in Ends, or NO_SET
-	Changes, // u32: the minute since 1970, then whose clock says that (Zone_Clock), then the place in Savings
-	Ends, // two rules of 6 bytes: month, first day that it may be, weekday, clock and saving, and the minute of that day
+	Set_Starts, // u16: the first change of each set
+	Set_Ends, // u8: the set's pair of rules in Ends, or NO_SET
+	Changes, // u32: from the low bits up, MINUTE_BITS of minutes since 1970, 2 bits of Zone_Clock, an index in Savings
+	Ends, // pairs of rules, 6 bytes each: month, earliest day, weekday, then Zone_Clock and index in Savings << 2, and i16 minute of the day
 	Savings, // i16: minutes
 	Text,
 }
 
-ZONE_VERSION :: 8 // bytes at the beginning, "2026f" and zeros
+ZONE_VERSION :: 8 // bytes at the start of zones.bin for the database's version: "2026f" and zeros
 
 NO_SET      :: 0xFF
-MINUTE_BITS :: 26 // enough up to 2097
+MINUTE_BITS :: 26 // enough until 2097
 
-// Whose clock a rule means
+// The clock by which a rule gives its time
 Zone_Clock :: enum u8 {
-	Wall, // with the saving until then
-	Standard,
+	Wall, // local time, with the saving before the change
+	Standard, // local time without saving
 	Utc,
 }
 
@@ -65,12 +66,11 @@ zone_count :: proc "contextless" () -> int {
 	return len(section(.Name_Zones)) / 2
 }
 
-// As the database writes it
 zone_name :: proc "contextless" (zone: int) -> string {
 	return string(section(.Text)[item(u16le, .Name_Starts, zone):item(u16le, .Name_Starts, zone + 1)])
 }
 
-// Whatever the case of its letters
+// Ignores the case of ASCII letters.
 zone_find :: proc "contextless" (name: string) -> (zone: int, ok: bool) {
 	from, to := 0, zone_count()
 	for from < to {
@@ -88,13 +88,13 @@ zone_find :: proc "contextless" (name: string) -> (zone: int, ok: bool) {
 	return
 }
 
-// The name that stands for this one: Europe/Kyiv for Europe/Kiev. Places in two countries are never the same one, though
-// their clocks may be.
+// Resolves an alias to the main name of the same place: Europe/Kiev to Europe/Kyiv. Places in different countries keep
+// their own names, even if their clocks always agree.
 zone_primary :: proc "contextless" (zone: int) -> int {
 	return item(u16le, .Name_Primary, zone)
 }
 
-// The order of the list: by letters, small ones as capitals
+// The order of the names in the table, which meta sorts with this too: by bytes, with a-z as A-Z. Below 0 if a comes first
 zone_name_order :: proc "contextless" (a, b: string) -> int {
 	for i in 0 ..< min(len(a), len(b)) {
 		x, y := a[i], b[i]
@@ -107,12 +107,12 @@ zone_name_order :: proc "contextless" (a, b: string) -> int {
 	return len(a) - len(b)
 }
 
-// -- What its clocks show --
+// -- Offsets and changes --
 
 @(private="file")
 Era :: struct {
 	from, until: i64,
-	offset:      i64, // without the saving
+	offset:      i64, // seconds, without the saving
 	set:         int,
 }
 
@@ -133,7 +133,7 @@ era_at :: proc "contextless" (zone: int, at: i64) -> (e: Era) {
 	return
 }
 
-// When a change of a set was in an era, and the saving in seconds from then on. With `before`, which is that until then.
+// The Unix time of a change of the era's set, and the saving in seconds after it. `first` is the first change of the set.
 @(private="file")
 change_at :: proc "contextless" (e: Era, index, first: int) -> (at, saving: i64) {
 	change := u32(item(u32le, .Changes, index))
@@ -155,7 +155,7 @@ clock_utc :: proc "contextless" (at: i64, clock: Zone_Clock, offset, saving: i64
 	return at
 }
 
-// When one of the two rules that go on for ever applies in a year, and the saving from then on
+// As change_at, for one of the two rules that repeat every year. `index` is 0 or 1.
 @(private="file")
 end_at :: proc "contextless" (e: Era, pair, index: int, year: u32) -> (at, saving: i64) {
 	rows := section(.Ends)[pair * 12:][:12]
@@ -168,7 +168,8 @@ end_at :: proc "contextless" (e: Era, pair, index: int, year: u32) -> (at, savin
 	return clock_utc(at, Zone_Clock(row[3] & 3), e.offset, before), saving
 }
 
-// The last change up to a time and the first one after it, as the rules have them, and the saving in between.
+// The last change at or before a time, the first one after it, and the saving in between. The start and end of the era
+// count as changes too.
 @(private="file")
 changes_around :: proc "contextless" (e: Era, at: i64) -> (last, next, saving: i64) {
 	last, next = e.from, e.until
@@ -177,7 +178,7 @@ changes_around :: proc "contextless" (e: Era, at: i64) -> (last, next, saving: i
 	}
 	first, end := item(u16le, .Set_Starts, e.set), item(u16le, .Set_Starts, e.set + 1)
 	from, to := first, end
-	for from < to { // the first change that is later
+	for from < to { // binary search for the first change after `at`
 		middle := (from + to) / 2
 		if t, _ := change_at(e, middle, first); t <= at {
 			from = middle + 1
@@ -210,7 +211,7 @@ changes_around :: proc "contextless" (e: Era, at: i64) -> (last, next, saving: i
 
 @(private="file")
 year_of :: proc "contextless" (at: i64) -> u32 { // from 1970 on
-	year := u32(1970 + at / DAY * 400 / 146097) // the days of 400 years: at most one too late or too early
+	year := u32(1970 + at / DAY * 400 / 146097) // 400 years have 146097 days. The loops correct an error of one year
 	for unix_from_date(year, 1, 1) > at {
 		year -= 1
 	}
@@ -228,9 +229,9 @@ zone_offset :: proc "contextless" (zone: int, unix: i64) -> i64 {
 	return e.offset + saving
 }
 
-@(private="file") TIME_MOST :: 1 << 44 // half a million years: later times are as this one
+@(private="file") TIME_MOST :: 1 << 44 // our choice: half a million years. Later times get the offset of this one
 
-// The first time after another at which the clocks of a zone are changed. A new rule that shows the same time is none.
+// The first change of a zone's offset after `unix`. Skips changes of the rules that leave the offset the same.
 zone_next :: proc "contextless" (zone: int, unix: i64) -> (at: i64, ok: bool) {
 	at = max(unix, 0)
 	for at < TIME_MOST {
@@ -243,7 +244,7 @@ zone_next :: proc "contextless" (zone: int, unix: i64) -> (at: i64, ok: bool) {
 	return 0, false
 }
 
-// The last time before another. There is none up to 1970.
+// The last change of a zone's offset before `unix`. Not ok if there was none since 1970.
 zone_previous :: proc "contextless" (zone: int, unix: i64) -> (at: i64, ok: bool) {
 	at = min(unix, TIME_MOST)
 	for at > 1 {
@@ -256,15 +257,18 @@ zone_previous :: proc "contextless" (zone: int, unix: i64) -> (at: i64, ok: bool
 	return 0, false
 }
 
-// When the clocks of a zone show a time. When they go back it is there twice, and when they go forward it is left out:
-// then `first` and `last` are the times by the offsets after and before that, and it is between them that the clocks change.
+/*
+The Unix times at which a zone's clocks show some local time. There are two if the clocks were set back over it, and none if
+they were set forward past it. For none, `first` and `last` convert it with the offset after and before the change, and
+`change` lies between them.
+*/
 Zone_Times :: struct {
 	count:       int, // 0, 1 or 2
 	first, last: i64,
-	change:      i64, // when they went forward, if there is no such time
+	change:      i64, // when the clocks were set forward. Only for a count of 0
 }
 
-// `local` is the time that they show, as if it were in UTC.
+// Converts local time to Unix time. `local` is encoded as if it were UTC, as from_date returns it.
 zone_when :: proc "contextless" (zone: int, local: i64) -> (w: Zone_Times) {
 	FAR :: 16 * 3600 // more than any offset
 	at := local - FAR

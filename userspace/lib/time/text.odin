@@ -4,19 +4,20 @@ package lib_time
 import "../fmt"
 
 /*
-How all programs say a day or a time to the user. What they take is a date where the user is, from date_with_offset, and
-whether the user wants 24 hours; both are in ipc.window_preferences. Tools have neither: they say UTC. Services 39.6
+Formats dates and times for the user, the same way in all programs. Pass the local date, from date_with_offset. The user's
+offset and choice of a 24-hour clock are in ipc.window_preferences. Command-line tools have no access to those, and print
+UTC. Services 39.6
 */
 
-TEXT_BYTES :: 40 // enough for each of these
-SHORT      :: 3 // letters of a name that has to be short
+TEXT_BYTES :: 40 // a buffer large enough for any of these
+SHORT      :: 3 // letters of an abbreviated month or weekday
 
 @(rodata)
 MONTHS := [12]string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}
 @(rodata)
 WEEKDAYS := [7]string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
 
-// Such as 14:05, or 2:05 PM. In a column all are aligned, and as long as each other.
+// Such as 14:05, or 2:05 PM. `aligned` pads the hour with a space, so that times in a column have the same length.
 clock_text :: proc "contextless" (buffer: []u8, d: [6]u32, hour_24: bool, seconds := false, aligned := false) -> string {
 	o := fmt.Output{bytes = buffer}
 	indent_put(&o, d, aligned && !hour_24)
@@ -25,19 +26,19 @@ clock_text :: proc "contextless" (buffer: []u8, d: [6]u32, hour_24: bool, second
 	return string(buffer[:o.count])
 }
 
-// The digits of that alone, for where the rest is smaller
+// clock_text without AM or PM, for drawing that part in a smaller size
 digits_text :: proc "contextless" (buffer: []u8, d: [6]u32, hour_24: bool, seconds := false) -> string {
 	o := fmt.Output{bytes = buffer}
 	clock_put(&o, d, hour_24, seconds)
 	return string(buffer[:o.count])
 }
 
-// What comes behind the digits
+// The part of clock_text that digits_text leaves out
 half_of_day :: proc "contextless" (hour: u32, hour_24: bool) -> string {
 	return "" if hour_24 else " AM" if hour < 12 else " PM"
 }
 
-// Such as 2026-12-25, which sorts by itself: for lists and names
+// Such as 2026-12-25, for lists and file names: sorted as text, these are in order of time
 date_text :: proc "contextless" (buffer: []u8, d: [6]u32) -> string {
 	o := fmt.Output{bytes = buffer}
 	date_put(&o, d)

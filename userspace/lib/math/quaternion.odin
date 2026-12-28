@@ -1,8 +1,8 @@
 #+vet !unused-procedures
 package lib_math
 
-// A turn in space, if it has length 1. The language multiplies them: `a * b` turns by b first. abs(q) is the
-// length, conj(q) the turn back, and Quaternion(1) none at all.
+// A quaternion of length 1 is a rotation in space. The operators are built in: `a * b` rotates by b first, then by a.
+// abs(q) is the length, conj(q) the opposite rotation, and Quaternion(1) no rotation.
 Quaternion :: quaternion128
 
 // The four numbers as a vector: x, y, z, w
@@ -20,17 +20,17 @@ normalize_quaternion :: proc "contextless" (q: Quaternion) -> Quaternion {
 	return as_quaternion(normalize_vector(as_vector(q)))
 }
 
-// For any length but 0
+// The length must not be 0. For length 1, conj(q) is the same and faster.
 inverse_quaternion :: proc "contextless" (q: Quaternion) -> Quaternion {
 	return as_quaternion(as_vector(conj(q)) / length_squared(as_vector(q)))
 }
 
-// The same turn. q and -q are.
+// Whether two quaternions are nearly the same rotation. q and -q are the same.
 is_close_quaternion :: proc "contextless" (a, b: Quaternion, tolerance: f32 = 1e-6) -> bool {
 	return is_close_array(as_vector(a), as_vector(b), tolerance) || is_close_array(as_vector(a), -as_vector(b), tolerance)
 }
 
-// q * v * conj(q), as in Primer 8.5.7, but multiplied out: the products with 0 are gone.
+// q * v * conj(q), as in Primer 8.5.7, simplified to two cross products
 rotate_quaternion :: proc "contextless" (v: Vector3, q: Quaternion) -> Vector3 {
 	axis := as_vector(q).xyz
 	aside := cross_3(axis, v) * 2
@@ -47,7 +47,7 @@ rotation_quaternion :: proc "contextless" (q: Quaternion) -> Matrix4 {
 	}
 }
 
-// -- Making them, and back --
+// -- Conversion --
 
 // Primer 8.5.2
 quaternion_from_axis :: proc "contextless" (axis: Vector3, angle: f32) -> Quaternion {
@@ -56,7 +56,7 @@ quaternion_from_axis :: proc "contextless" (axis: Vector3, angle: f32) -> Quater
 	return quaternion(w = c, x = v.x, y = v.y, z = v.z)
 }
 
-// Without a turn any axis is right, and it is x.
+// The angle is from 0 to TAU. For no rotation, the axis is x.
 quaternion_to_axis :: proc "contextless" (q: Quaternion) -> (axis: Vector3, angle: f32) {
 	v := as_vector(q)
 	size := length(v.xyz)
@@ -66,7 +66,7 @@ quaternion_to_axis :: proc "contextless" (q: Quaternion) -> (axis: Vector3, angl
 	return v.xyz / size, 2 * atan2(size, v.w)
 }
 
-// Turned about x, then about y, then about z, by the angles in a vector. The Primer has another order.
+// Rotates about the fixed x axis first, then y, then z. The Primer uses another order.
 quaternion_from_euler :: proc "contextless" (angles: Vector3) -> Quaternion {
 	x := quaternion_from_axis({1, 0, 0}, angles.x)
 	y := quaternion_from_axis({0, 1, 0}, angles.y)
@@ -74,7 +74,7 @@ quaternion_from_euler :: proc "contextless" (angles: Vector3) -> Quaternion {
 	return z * y * x
 }
 
-// Where y is a quarter turn, x and z turn about the same axis, and all of it is in x.
+// The inverse of quaternion_from_euler. In gimbal lock, with y at a quarter turn, z is 0 and x has the whole rotation.
 quaternion_to_euler :: proc "contextless" (q: Quaternion) -> Vector3 {
 	v := as_vector(q)
 	up := 2 * (v.w * v.y - v.z * v.x)
@@ -88,24 +88,24 @@ quaternion_to_euler :: proc "contextless" (q: Quaternion) -> Vector3 {
 	}
 }
 
-// The shortest turn from one direction to another, of any lengths. Without a direction there is no turn.
+// The shortest rotation from one direction to another. The vectors can have any length. If one is 0, no rotation
 quaternion_between :: proc "contextless" (from, to: Vector3) -> Quaternion {
 	a, b := normalize_vector(from), normalize_vector(to)
 	w := 1 + dot(a, b)
-	if w <= 1e-6 { // opposite: half a turn about any axis between them
+	if w <= 1e-6 { // opposite directions: half a turn about any perpendicular axis
 		return quaternion_from_axis(perpendicular_3(a), PI)
 	}
 	v := cross_3(a, b)
 	return normalize_quaternion(quaternion(w = w, x = v.x, y = v.y, z = v.z))
 }
 
-// The turn in a matrix that does nothing else
+// The matrix must be a pure rotation. For one with scaling, use decompose.
 quaternion_from_matrix :: proc "contextless" (m: Matrix4) -> Quaternion {
 	return quaternion_from_axes(m[0].xyz, m[1].xyz, m[2].xyz)
 }
 
-// The turn that takes the axes there. Primer 8.7.4, which divides by the largest of the four. Here a row of its
-// table 8.2 is normalized instead, and w is taken as soon as it is large enough.
+// The rotation that maps the x, y and z axes to these three, which must be orthonormal and right-handed. Primer 8.7.4, but
+// this normalizes a row of its table 8.2 instead of dividing by the largest component, and prefers w if it is large enough.
 quaternion_from_axes :: proc "contextless" (x, y, z: Vector3) -> Quaternion {
 	v: Vector4
 	switch {
@@ -121,15 +121,15 @@ quaternion_from_axes :: proc "contextless" (x, y, z: Vector3) -> Quaternion {
 	return as_quaternion(normalize_vector(v))
 }
 
-// -- From one turn to another, the shorter way --
+// -- Interpolation between two rotations, the shorter way --
 
-// Normalized lerp: straight, which is a little faster in the middle
+// Normalized lerp: cheap, but rotates a little faster around t = 0.5
 nlerp :: proc "contextless" (a, b: Quaternion, t: f32) -> Quaternion {
 	from, to := as_vector(a), as_vector(b)
 	return as_quaternion(normalize_vector(lerp(from, -to if dot(from, to) < 0 else to, t)))
 }
 
-// Spherical lerp: always at the same speed. Shoemake 1985, Animating rotation with quaternion curves; Primer
+// Spherical lerp: rotates at a constant speed. Shoemake 1985, Animating rotation with quaternion curves; Primer
 // 8.5.12
 slerp :: proc "contextless" (a, b: Quaternion, t: f32) -> Quaternion {
 	from, to := as_vector(a), as_vector(b)
@@ -137,7 +137,7 @@ slerp :: proc "contextless" (a, b: Quaternion, t: f32) -> Quaternion {
 	if along < 0 {
 		to, along = -to, -along
 	}
-	if along > 0.9995 { // so close that the way is straight
+	if along > 0.9995 { // sin(angle) below would be close to 0, and nlerp is as good
 		return nlerp(a, b, t)
 	}
 	angle := acos(along)

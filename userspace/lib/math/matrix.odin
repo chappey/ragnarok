@@ -4,10 +4,10 @@ package lib_math
 import "base:intrinsics"
 
 /*
-The language multiplies matrices, and a matrix with a vector: `m * v`. So in `a * b` it is b that happens
-first. raymath's MatrixMultiply(b, a) is the same. Matrix4(1) changes nothing.
+Transformation matrices, 3 by 3 for the plane and 4 by 4 for space. Vectors are columns, `m * v`, so `a * b` applies b first.
+raymath writes that as MatrixMultiply(b, a). The operators are built in, and Matrix4(1) is the identity.
 
-In space x is right, y is up, and a camera looks along -z. For the plane there are matrices of 3 by 3.
+In space x points right, y up, and a camera looks along -z.
 */
 Matrix3 :: matrix[3, 3]f32
 Matrix4 :: matrix[4, 4]f32
@@ -27,8 +27,8 @@ determinant :: proc "contextless" (m: matrix[$N, N]$T) -> T where intrinsics.typ
 	return T(d)
 }
 
-// What takes back a matrix or a quaternion. A matrix that flattens everything has none: with a scale of 0 it is not
-// ok, but one that is flat only up to rounding can pass.
+// For a matrix, not ok if it is singular, as with a scale of 0. Rounding can hide that: then the result is ok, but has huge
+// numbers.
 inverse :: proc {
 	inverse_matrix,
 	inverse_quaternion,
@@ -40,8 +40,8 @@ inverse_matrix :: proc "contextless" (m: matrix[$N, N]$T) -> (result: matrix[N, 
 	return result, d != 0
 }
 
-// Gauss-Jordan elimination: what turns m into 1, row by row, turns 1 into the inverse. raymath and Primer 6.2.1
-// go by cofactors, which is a formula for each size. This is one for all, and picks the largest pivot.
+// Gauss-Jordan elimination with partial pivoting: the row operations that turn m into the identity turn the identity into
+// the inverse. Unlike the cofactors of raymath and Primer 6.2.1, one procedure works for all sizes.
 @(private)
 eliminate :: proc "contextless" (m: matrix[$N, N]$T) -> (result: matrix[N, N]T, determinant: f64) {
 	left, right: [N][N]f64 // rows
@@ -87,7 +87,7 @@ eliminate :: proc "contextless" (m: matrix[$N, N]$T) -> (result: matrix[N, N]T, 
 	return
 }
 
-// -- Making them: with two numbers for the plane, with three for space --
+// -- Constructors: a vector of two makes a matrix for the plane, one of three for space --
 
 translation :: proc {
 	translation_2,
@@ -133,7 +133,7 @@ scaling_3 :: proc "contextless" (by: [3]$T) -> matrix[4, 4]T where intrinsics.ty
 	}
 }
 
-// Counterclockwise, as rotate
+// Counterclockwise, in the same sense as rotate
 rotation :: proc {
 	rotation_2,
 	rotation_axis,
@@ -174,13 +174,12 @@ rotation_z :: proc "contextless" (angle: $T) -> matrix[4, 4]T where intrinsics.t
 	return rotation_axis([3]T{0, 0, 1}, angle)
 }
 
-// Scaled, then turned, then moved
+// Scales first, then rotates, then translates.
 compose :: proc "contextless" (position: Vector3, turn: Quaternion, scale: Vector3) -> Matrix4 {
 	return translation_3(position) * rotation_quaternion(turn) * scaling_3(scale)
 }
 
-// The way back, for a matrix that compose could have made without a scale of 0. A mirrored one has a scale below 0
-// on all axes.
+// The inverse of compose, for a matrix without shear or a scale of 0. If the matrix mirrors, all three scales are negative.
 // Gram-Schmidt: Primer 6.3.3
 decompose :: proc "contextless" (m: Matrix4) -> (position: Vector3, turn: Quaternion, scale: Vector3) {
 	position = m[3].xyz
@@ -202,7 +201,7 @@ decompose :: proc "contextless" (m: Matrix4) -> (position: Vector3, turn: Quater
 
 // -- Points --
 
-// Where a matrix takes a point. A direction, which is not moved, is `(m * Vector4{x, y, z, 0}).xyz`.
+// Applies a matrix to a point. For a direction, which ignores the translation, use `(m * Vector4{x, y, z, 0}).xyz`.
 transform :: proc {
 	transform_2,
 	transform_3,
@@ -216,10 +215,10 @@ transform_3 :: proc "contextless" (m: matrix[4, 4]$T, p: [3]T) -> [3]T where int
 	return (m * [4]T{p.x, p.y, p.z, 1}).xyz
 }
 
-// -- Cameras. What is seen ends up between -1 and 1 on every axis, as in OpenGL. --
+// -- Cameras. As in OpenGL, visible points end up between -1 and 1 on every axis. --
 
-// From the world to what a camera at `eye` sees. PBR 3.9.9 has the inverse of it: https://pbr-book.org/4ed
-// `up` must not be along the way it looks: straight down, y is no up, and nothing is seen.
+// Transforms world coordinates to those of a camera at `eye`. `up` must not be parallel to the view direction, so it cannot
+// be the y axis for a camera that looks straight down. PBR 3.9.9 has the inverse matrix: https://pbr-book.org/4ed
 look_at :: proc "contextless" (eye, target, up: [3]$T) -> matrix[4, 4]T where intrinsics.type_is_float(T) {
 	z := normalize_vector(eye - target)
 	x := normalize_vector(cross_3(up, z))
@@ -232,7 +231,7 @@ look_at :: proc "contextless" (eye, target, up: [3]$T) -> matrix[4, 4]T where in
 	}
 }
 
-// OpenGL 2.1, 2.11.2, as for orthographic
+// glFrustum: OpenGL 2.1, 2.11.2
 frustum :: proc "contextless" (left, right, bottom, top, near, far: $T) -> matrix[4, 4]T where intrinsics.type_is_float(T) {
 	width, height, depth := right - left, top - bottom, far - near
 	return {
@@ -243,13 +242,13 @@ frustum :: proc "contextless" (left, right, bottom, top, near, far: $T) -> matri
 	}
 }
 
-// `view` is the angle from the bottom to the top, and `aspect` the width by the height.
+// `view` is the vertical field of view, and `aspect` is width / height.
 perspective :: proc "contextless" (view, aspect, near, far: $T) -> matrix[4, 4]T where intrinsics.type_is_float(T) {
 	top := near * tan(view / 2)
 	return frustum(-top * aspect, top * aspect, -top, top, near, far)
 }
 
-// Without perspective, as for a map or a plane game
+// Without perspective, for maps and 2D games. glOrtho: OpenGL 2.1, 2.11.2
 orthographic :: proc "contextless" (left, right, bottom, top, near, far: $T) -> matrix[4, 4]T where intrinsics.type_is_float(T) {
 	width, height, depth := right - left, top - bottom, far - near
 	return {
@@ -260,7 +259,7 @@ orthographic :: proc "contextless" (left, right, bottom, top, near, far: $T) -> 
 	}
 }
 
-// Where a point of the world ends up. Behind the camera there is no such place.
+// Converts a point of the world to screen coordinates from -1 to 1. Not ok if it is behind the camera.
 project_point :: proc "contextless" (p: [3]$T, projection, view: matrix[4, 4]T) -> (seen: [3]T, ok: bool) where intrinsics.type_is_float(T) {
 	v := projection * view * [4]T{p.x, p.y, p.z, 1}
 	if v.w <= 0 {
@@ -269,7 +268,7 @@ project_point :: proc "contextless" (p: [3]$T, projection, view: matrix[4, 4]T) 
 	return v.xyz / v.w, true
 }
 
-// And back. With z = -1 and z = 1 these are the ends of the line that is under a pointer.
+// The inverse of project_point. To find what is under the mouse, cast a ray from the result for z = -1 to that for z = 1.
 unproject_point :: proc "contextless" (seen: [3]$T, projection, view: matrix[4, 4]T) -> [3]T where intrinsics.type_is_float(T) {
 	back := inverse_matrix(projection * view)
 	v := back * [4]T{seen.x, seen.y, seen.z, 1}

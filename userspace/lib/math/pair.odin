@@ -1,19 +1,19 @@
 #+private
 package lib_math
 
-// A number as the sum of two, where the second is what does not fit into the first: about 106 bits.
-// The ways to add and multiply without a loss are known by the name of Dekker.
+// Double-double arithmetic: a number as the unrounded sum of two f64, with `low` the rounding error of `high`. That gives
+// about 106 bits. The algorithms are Dekker's.
 Pair :: struct {
 	high, low: f64,
 }
 
-// Exact if a is 0 or not smaller than b
+// a + b, exact if a is 0 or abs(a) >= abs(b)
 pair_sum :: proc "contextless" (a, b: f64) -> Pair {
 	high := a + b
 	return {high, b - (high - a)}
 }
 
-// Exact for numbers below 2^996
+// a * b, exact for factors below 2^996
 pair_product :: proc "contextless" (a, b: f64) -> Pair {
 	halves :: proc "contextless" (x: f64) -> (upper, lower: f64) {
 		shifted := x * (1 << 27 + 1)

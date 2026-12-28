@@ -7,7 +7,7 @@ sqrt :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
 	return intrinsics.sqrt(x)
 }
 
-// The cube root, of numbers below 0 too
+// The cube root, also of negative numbers
 cbrt :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
 	if x == 0 || is_inf(x) || is_nan(x) {
 		return x
@@ -18,7 +18,7 @@ cbrt :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
 	return T(copy_sign(root, f64(x)))
 }
 
-// sqrt(x*x + y*y), where the squares may be too large or too small for a number
+// sqrt(x*x + y*y), without overflow or underflow of the squares
 hypot :: proc "contextless" (x, y: $T) -> T where intrinsics.type_is_float(T) {
 	if is_inf(x) || is_inf(y) {
 		return T(INF)
@@ -49,7 +49,7 @@ exp2 :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
 	return T(ldexp(exp_pair(pair_multiply({v - whole, 0}, {LN2.high, LN2.low})), int(whole)))
 }
 
-// exp(x) - 1, which for an x close to 0 has the bits that a subtraction would lose
+// exp(x) - 1, but precise for x close to 0, where the subtraction would cancel most bits
 expm1 :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
 	v := f64(x)
 	if v == 0 || is_nan(v) || v > EXP_MOST {
@@ -67,7 +67,7 @@ expm1 :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
 	return T((power - 1) + power * near)
 }
 
-// To the base e
+// The natural logarithm
 log :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
 	v := f64(x)
 	if special, ok := log_special(v); ok {
@@ -95,7 +95,7 @@ log10 :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
 	return T(pair_multiply(log_pair(v), {0h3fdbcb7b1526e50e, 0h3c695355baaafad3}).high) // 1 / ln 10
 }
 
-// log(1 + x), which for an x close to 0 has the bits that the sum would lose
+// log(1 + x), but precise for x close to 0, where the sum would round off most bits of x
 log1p :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
 	v := f64(x)
 	sum := 1 + v
@@ -110,7 +110,7 @@ log1p :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
 	return T(l.high + (l.low + lost / sum))
 }
 
-// x^y. As in C, x^0 and 1^y are 1 for every other number, even for one that is none.
+// x^y. As in C, x^0 and 1^y are 1 even if the other number is NaN.
 pow :: proc "contextless" (x, y: $T) -> T where intrinsics.type_is_float(T) {
 	v, w := f64(x), f64(y)
 	if w == 0 || v == 1 {
@@ -143,7 +143,7 @@ sinh :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
 	if size < 700 {
 		above := expm1(size)
 		result = (above + above / (above + 1)) / 2
-	} else { // exp(size) may be too large where half of it is not
+	} else { // exp(size) can overflow although half of it would fit
 		half := exp(size / 2)
 		result = half / 2 * half
 	}
@@ -162,28 +162,28 @@ cosh :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
 
 tanh :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
 	size := abs(f64(x))
-	if size > 20 { // no number is between it and 1
+	if size > 20 { // rounds to 1
 		return copy_sign(1, x)
 	}
 	above := expm1(2 * size)
 	return T(copy_sign(above / (above + 2), f64(x)))
 }
 
-@(private) EXP_MOST  :: 709.79 // exp of more than that is too large for a number
-@(private) EXP_LEAST :: -745.14 // and of less than that is 0
+@(private) EXP_MOST  :: 709.79 // exp of anything above overflows
+@(private) EXP_LEAST :: -745.14 // exp of anything below rounds to 0
 
-// The first has 0 as its last bits, so that a whole number of up to 11 bits times it is exact.
+// `high` ends with 11 zero bits, so its product with an integer of up to 11 bits is exact.
 @(private, rodata)
 LN2 := Pair{0h3fe62e42fefa3800, 0h3d2ef35793c76730}
 
-// x as a whole number of ln 2, and what is left: at most half of one to either side
+// Argument reduction: x = count * ln 2 + rest, with abs(rest) <= ln 2 / 2
 @(private)
 halvings :: proc "contextless" (x: Pair) -> (count: int, rest: Pair) {
 	whole := round(x.high * 1.44269504088896340736)
 	return int(whole), pair_sum(x.high - whole * LN2.high, x.low - whole * LN2.low)
 }
 
-// For what halvings leaves. https://dlmf.nist.gov/4.2#E19
+// expm1 for the rest that halvings returns, by the Taylor series: https://dlmf.nist.gov/4.2#E19
 @(private)
 expm1_near :: proc "contextless" (x: Pair) -> f64 {
 	@(static, rodata) SERIES := [?]f64 {
@@ -205,7 +205,7 @@ exp_pair :: proc "contextless" (x: Pair) -> f64 {
 	return ldexp(1 + expm1_near(rest), whole)
 }
 
-// Those that have no logarithm, or not a finite one
+// The logarithm of 0, negative numbers, infinity and NaN. Not ok for all others
 @(private)
 log_special :: proc "contextless" (x: f64) -> (result: f64, ok: bool) {
 	switch {
@@ -216,8 +216,8 @@ log_special :: proc "contextless" (x: f64) -> (result: f64, ok: bool) {
 	return
 }
 
-// log(x) = exponent * ln 2 + rest, for a finite x above 0. The rest is at most half of ln 2 to either side,
-// and has more bits than a number, as pow multiplies its error. https://dlmf.nist.gov/4.6#E4
+// log(x) = exponent * ln 2 + rest, for a finite x above 0, with abs(rest) <= ln 2 / 2. The rest is a Pair because pow
+// multiplies its error by y. https://dlmf.nist.gov/4.6#E4
 @(private)
 log_parts :: proc "contextless" (x: f64) -> (exponent: f64, rest: Pair) {
 	@(static, rodata) SERIES := [?]f64 {

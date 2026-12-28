@@ -2,11 +2,11 @@
 package lib_math
 
 /*
-What touches, and where. Shapes are the same in the plane, with N = 2, as in space, with N = 3: a circle is
-a sphere, and a rectangle a box. What only touches from outside counts as touching.
+Intersection tests and nearest points. N is 2 in the plane and 3 in space, so a sphere is also a circle, and a box a
+rectangle. Shapes that share only a point of their surfaces do touch.
 */
 
-// Along the axes, with low <= high on each
+// Axis-aligned, with low <= high on each axis
 Box :: struct($N: int) {
 	low, high: [N]f32,
 }
@@ -24,7 +24,7 @@ Plane :: struct {
 Hit :: struct($N: int) {
 	t:      f32,
 	point:  [N]f32,
-	normal: [N]f32, // of length 1, against the ray
+	normal: [N]f32, // of the surface, with length 1, on the side the ray comes from
 }
 
 // -- Boxes --
@@ -53,7 +53,7 @@ box_union :: proc "contextless" (a, b: Box($N)) -> Box(N) {
 	return {min_each(a.low, b.low), max_each(a.high, b.high)}
 }
 
-// What both have, if they touch
+// The overlap of two boxes. Not ok if they do not touch.
 box_intersection :: proc "contextless" (a, b: Box($N)) -> (both: Box(N), ok: bool) {
 	if !box_touches_box(a, b) {
 		return
@@ -61,14 +61,14 @@ box_intersection :: proc "contextless" (a, b: Box($N)) -> (both: Box(N), ok: boo
 	return {max_each(a.low, b.low), min_each(a.high, b.high)}, true
 }
 
-// -- The nearest point, from which distances and most of the tests follow --
+// -- Nearest points, which most of the tests below use --
 
 // Primer A.5
 nearest_in_box :: proc "contextless" (p: [$N]f32, box: Box(N)) -> [N]f32 {
 	return clamp_each(p, box.low, box.high)
 }
 
-// Also as a share of the way from a to b. Primer A.2
+// `t` is the position of the point between a and b, from 0 to 1. Primer A.2
 nearest_on_segment :: proc "contextless" (p, a, b: [$N]f32) -> (point: [N]f32, t: f32) {
 	along := b - a
 	if size := length_squared(along); size > 0 {
@@ -77,7 +77,7 @@ nearest_on_segment :: proc "contextless" (p, a, b: [$N]f32) -> (point: [N]f32, t
 	return a + along * t, t
 }
 
-// What is not above the triangle is nearest to one of its edges.
+// If the projection of p is outside the triangle, the nearest point is on an edge.
 nearest_in_triangle :: proc "contextless" (p, a, b, c: [$N]f32) -> [N]f32 {
 	w := barycentric(p, a, b, c)
 	if w.x >= 0 && w.y >= 0 && w.z >= 0 {
@@ -92,9 +92,9 @@ nearest_in_triangle :: proc "contextless" (p, a, b, c: [$N]f32) -> [N]f32 {
 	return best
 }
 
-// The two nearest points of two segments. For capsules, compare their distance with both radii.
-// Eberly 2018, Robust computation of distance between line segments, has the formula for t. Instead of his search
-// through nine cases, the nearest point is looked up on b, and from there on a.
+// The two nearest points of two segments. Two capsules touch if their distance is at most the sum of the radii.
+// t is from Eberly 2018, Robust computation of distance between line segments. Instead of handling nine cases as he does,
+// this clamps t, and then finds the nearest point on b, and from there the nearest on a.
 nearest_of_segments :: proc "contextless" (a0, a1, b0, b1: [$N]f32) -> (on_a, on_b: [N]f32) {
 	a, b, between := widen(a1) - widen(a0), widen(b1) - widen(b0), widen(a0) - widen(b0)
 	aa, bb, ab := dot(a, a), dot(b, b), dot(a, b)
@@ -107,8 +107,8 @@ nearest_of_segments :: proc "contextless" (a0, a1, b0, b1: [$N]f32) -> (on_a, on
 	return
 }
 
-// Barycentric coordinates: how much of each corner is in p, which is their sum with these weights. In the
-// triangle none is below 0. Primer 9.6.4, but by dot products as in raymath, so that it is the same for any N.
+// Barycentric coordinates: weights with p = a*x + b*y + c*z. Inside the triangle none is negative.
+// Primer 9.6.4, but with dot products as in raymath, which works for any N.
 barycentric :: proc "contextless" (p, a, b, c: [$N]f32) -> Vector3 {
 	ab, ac, ap := widen(b) - widen(a), widen(c) - widen(a), widen(p) - widen(a)
 	bb, bc, cc := dot(ab, ab), dot(ab, ac), dot(ac, ac)
@@ -118,7 +118,7 @@ barycentric :: proc "contextless" (p, a, b, c: [$N]f32) -> Vector3 {
 	return {f32(1 - v - w), f32(v), f32(w)}
 }
 
-// In 64 bits, for products of products: the area of a thin triangle is all rounding in 32.
+// Converts to f64, for products of four coordinates: in f32 the area of a thin triangle would be nothing but rounding errors.
 @(private)
 widen :: proc "contextless" (v: [$N]f32) -> (wide: [N]f64) {
 	for x, i in v {
@@ -127,23 +127,23 @@ widen :: proc "contextless" (v: [$N]f32) -> (wide: [N]f64) {
 	return
 }
 
-// Above 0 on the side of the normal. Primer 9.5.4
+// Positive on the side that the normal points to. Primer 9.5.4
 plane_distance :: proc "contextless" (plane: Plane, p: Vector3) -> f32 {
 	return dot(plane.normal, p) - plane.offset
 }
 
-// The normal is towards whoever sees the points counterclockwise. Primer 9.5.2
+// The normal points to the side from which a, b, c are counterclockwise. Primer 9.5.2
 plane_through :: proc "contextless" (a, b, c: Vector3) -> Plane {
 	normal := normalize_vector(cross_3(b - a, c - a))
 	return {normal, dot(normal, a)}
 }
 
-// Above 0 if p is left of the line from a to b, with y up. 0 is on it.
+// Positive if p is to the left of the line from a to b, with y up, and 0 if it is on the line
 line_side :: proc "contextless" (p, a, b: Vector2) -> f32 {
 	return cross_2(b - a, p - a)
 }
 
-// -- Is it in there? --
+// -- Points in shapes --
 
 box_contains :: proc "contextless" (box: Box($N), p: [N]f32) -> bool {
 	return nearest_in_box(p, box) == p
@@ -153,15 +153,15 @@ sphere_contains :: proc "contextless" (center: [$N]f32, radius: f32, p: [N]f32) 
 	return distance_squared(center, p) <= radius * radius
 }
 
-// One without an area contains nothing.
+// The corners can be in either order. Three equal corners contain nothing.
 triangle_contains :: proc "contextless" (a, b, c, p: Vector2) -> bool {
 	x, y, z := line_side(p, a, b), line_side(p, b, c), line_side(p, c, a)
 	flat := x == 0 && y == 0 && z == 0
 	return !flat && (x >= 0 && y >= 0 && z >= 0 || x <= 0 && y <= 0 && z <= 0)
 }
 
-// Of any shape. A line from p to the right leaves it as often as it enters it, or once more. PNPOLY by Franklin,
-// https://wrfranklin.org/Research/Short_Notes/pnpoly.html, with the side of the edge in place of a division
+// The polygon need not be convex. p is inside if a ray from it to the right crosses the edges an odd number of times.
+// PNPOLY by Franklin, https://wrfranklin.org/Research/Short_Notes/pnpoly.html, with line_side instead of a division
 polygon_contains :: proc "contextless" (corners: []Vector2, p: Vector2) -> (inside: bool) {
 	for a, i in corners {
 		b := corners[(i + 1) % len(corners)]
@@ -172,7 +172,7 @@ polygon_contains :: proc "contextless" (corners: []Vector2, p: Vector2) -> (insi
 	return
 }
 
-// -- Do they touch? --
+// -- Intersection tests --
 
 // Primer A.17
 box_touches_box :: proc "contextless" (a, b: Box($N)) -> bool {
@@ -207,7 +207,7 @@ sphere_touches_triangle :: proc "contextless" (center: [$N]f32, radius: f32, a, 
 	return sphere_contains(center, radius, nearest_in_triangle(center, a, b, c))
 }
 
-// Where two lines cross: at a + along_a * t and at b + along_b * u. Parallel ones do not.
+// The lines cross at a + along_a * t = b + along_b * u. Not ok if they are parallel.
 lines_cross :: proc "contextless" (a, along_a, b, along_b: Vector2) -> (t, u: f32, ok: bool) {
 	across := cross_2(along_a, along_b)
 	if across == 0 {
@@ -221,7 +221,7 @@ segments_cross :: proc "contextless" (a0, a1, b0, b1: Vector2) -> (point: Vector
 	return a0 + (a1 - a0) * t, t >= 0 && t <= 1 && u >= 0 && u <= 1
 }
 
-// -- Rays. A direction can have any length, and t counts in it: for a move, up to 1 is within the move. --
+// -- Rays. `t` is in multiples of the direction's length. To test a move, pass it as the direction: it hits if t <= 1. --
 
 // Primer A.9
 ray_plane :: proc "contextless" (origin, direction: Vector3, plane: Plane) -> (hit: Hit(3), ok: bool) {
@@ -232,7 +232,7 @@ ray_plane :: proc "contextless" (origin, direction: Vector3, plane: Plane) -> (h
 	return hit_at(origin, direction, plane_distance(plane, origin) / closer, plane.normal)
 }
 
-// From inside it is where the ray leaves. Primer A.12
+// If the ray starts inside, the hit is where it leaves the sphere. Primer A.12
 ray_sphere :: proc "contextless" (origin, direction, center: [$N]f32, radius: f32) -> (hit: Hit(N), ok: bool) {
 	size := length(direction)
 	if size == 0 {
@@ -249,7 +249,7 @@ ray_sphere :: proc "contextless" (origin, direction, center: [$N]f32, radius: f3
 	return hit_at(origin, direction, t / size, origin + along * t - center)
 }
 
-// From inside it is where the ray leaves. By slabs: PBR 6.1.2, https://pbr-book.org/4ed
+// If the ray starts inside, the hit is where it leaves the box. The slab method: PBR 6.1.2, https://pbr-book.org/4ed
 ray_box :: proc "contextless" (origin, direction: [$N]f32, box: Box(N)) -> (hit: Hit(N), ok: bool) {
 	enter, leave, enter_axis, leave_axis := box_span(box, origin, direction)
 	if enter > leave || leave < 0 || direction == 0 {
@@ -260,7 +260,7 @@ ray_box :: proc "contextless" (origin, direction: [$N]f32, box: Box(N)) -> (hit:
 	return hit_at(origin, direction, enter if enter >= 0 else leave, normal)
 }
 
-// From either side. Möller and Trumbore 1997, Fast, minimum storage ray-triangle intersection, as in
+// Hits both sides. Möller and Trumbore 1997, Fast, minimum storage ray-triangle intersection, as in
 // https://github.com/erich666/jgt-code, Volume_02/Number_1/Moller1997a
 ray_triangle :: proc "contextless" (origin, direction, a, b, c: Vector3) -> (hit: Hit(3), ok: bool) {
 	ab, ac, from := b - a, c - a, origin - a
@@ -276,7 +276,7 @@ ray_triangle :: proc "contextless" (origin, direction, a, b, c: Vector3) -> (hit
 	return hit_at(origin, direction, dot(ac, q) / volume, cross_3(ab, ac))
 }
 
-// A wall in the plane, from either side
+// Hits both sides.
 ray_segment :: proc "contextless" (origin, direction, a, b: Vector2) -> (hit: Hit(2), ok: bool) {
 	t, u := lines_cross(origin, direction, a, b - a) or_return
 	if u < 0 || u > 1 {
@@ -285,25 +285,28 @@ ray_segment :: proc "contextless" (origin, direction, a, b: Vector2) -> (hit: Hi
 	return hit_at(origin, direction, t, perpendicular_2(b - a))
 }
 
-// A box that moves until it touches another: a ray against their Minkowski sum. If they overlap already it can
-// leave, and there is no hit.
-// Moved by `by * hit.t`, a box of any speed is outside of what it hits, at most a millionth of the largest coordinate
-// away. An overlap of up to two millionths is a touch: it stops a box that moves on into the other, but not one that
-// slides along it, also from one tile of a floor to the next. Into a gap of just its own size a box may not get.
-// Whoever slides does best to move along each axis on its own. In a move along both, where a corner meets a corner,
-// the normal can be of either side, so the box can stick to a seam of the floor.
-// For a ball and a sphere, it is a ray and a sphere with both radii.
+/*
+Moves a box until it hits another one, by casting a ray against their Minkowski sum. To sweep a sphere against a sphere, use
+ray_sphere with the sum of the radii.
+
+After a move by `by * hit.t` the boxes do not overlap, and the gap is at most a millionth of the largest coordinate. Boxes
+that already overlap do not hit, so that they can separate. But an overlap of up to two millionths counts as contact: it
+stops a box that moves further in, and not one that slides along the surface, even across the tiles of a floor.
+
+A box may not fit into a gap of exactly its own size. To slide along walls, move along one axis at a time: in a diagonal
+move that meets a corner, the normal can be that of either side, and the box can get stuck on a seam between tiles.
+*/
 sweep_box :: proc "contextless" (moving: Box($N), by: [N]f32, still: Box(N)) -> (hit: Hit(N), ok: bool) {
 	half, center := box_size(moving) / 2, box_center(moving)
-	margin: [N]f32 // more than rounding does to a move from here to there
+	margin: [N]f32 // an upper bound for the rounding error of the move
 	for &x, i in margin {
 		x = 5e-7 * (abs(moving.low[i]) + abs(moving.high[i]) + abs(still.low[i]) + abs(still.high[i]))
 	}
-	slack := min_each(margin, half) // the box is that much smaller, so that one that touches is outside
+	slack := min_each(margin, half) // shrinks the box, so that one in contact starts outside
 	enter, leave, axis, _ := box_span(box_grow(still, half - slack), center, by)
-	// Half a margin before it: whoever comes from far has more rounding than there is slack near 0.
+	// Stop half a margin early: `slack` is limited by the size of the box, so it can be smaller than the rounding error.
 	t := enter - (slack[axis] + margin[axis] / 2) / abs(by[axis])
-	if enter < 0 || enter > leave || !(t <= 1) { // no number if it hardly moves
+	if enter < 0 || enter > leave || !(t <= 1) { // t can be NaN for a tiny move
 		return
 	}
 	normal: [N]f32
@@ -317,7 +320,8 @@ hit_at :: proc "contextless" (origin, direction: [$N]f32, t: f32, normal: [N]f32
 	return {t, origin + direction * t, -facing if dot(facing, direction) > 0 else facing}, t >= 0
 }
 
-// From where to where a line is between the two sides of a box, on every axis
+// The range of t in which a line is inside a box, and the axes of the sides where it enters and leaves. If it misses the
+// box, enter > leave.
 @(private)
 box_span :: proc "contextless" (box: Box($N), origin, direction: [N]f32) -> (enter, leave: f32, enter_axis, leave_axis: int) {
 	enter, leave = f32(-INF), f32(INF)
@@ -342,9 +346,9 @@ box_span :: proc "contextless" (box: Box($N), origin, direction: [N]f32) -> (ent
 	return
 }
 
-// -- What a camera sees --
+// -- Frustum culling --
 
-// The six sides of what `projection * view` shows, with their normals to the inside.
+// The six planes that bound what a camera sees, with normals pointing inside. `m` is projection * view.
 // Gribb and Hartmann 2001, Fast extraction of viewing frustum planes from the world-view-projection matrix, 3
 frustum_planes :: proc "contextless" (m: Matrix4) -> (planes: [6]Plane) {
 	rows := transpose(m)
@@ -356,7 +360,7 @@ frustum_planes :: proc "contextless" (m: Matrix4) -> (planes: [6]Plane) {
 	return
 }
 
-// False only if nothing of it is seen. Near a corner it can be true all the same.
+// Conservative: false means certainly invisible, but a box near a corner of the frustum can be invisible and return true.
 frustum_touches_box :: proc "contextless" (planes: [6]Plane, box: Box3) -> bool {
 	for plane in planes {
 		farthest: Vector3

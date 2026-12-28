@@ -1,20 +1,22 @@
 #+vet !unused-procedures
 /*
-Goes through a folder and all below it, those that are near before those that are deep. Each folder is read as a
-whole before its names are handed out, so the connection is free for the files meanwhile. A folder that cannot be
-read is passed over and counted, and what has no room is said to be missing. Services 56
+Lists a folder and everything below it, breadth first. A folder is read completely before its entries are returned, so the
+caller can use the same connection for other files between two calls of next. Services 56
+
+After the walk, check `failed`, the number of folders that could not be read, and `is_cut`, which means that some entries
+are missing for lack of memory. A folder that does not exist counts as empty, also the one to start from.
 */
 package walk
 
 import "lib:ipc"
 import "lib:strings"
 
-ENTRIES_MOST :: 1 << 20 // our choice: looked at in all, as a damaged volume may have no end
-BYTES_LEAST  :: 64 * 1024 // of memory: some of the longest paths
+ENTRIES_MOST :: 1 << 20 // our choice: the most entries to read, as a damaged volume may have a loop
+BYTES_LEAST  :: 64 * 1024 // our choice: the least memory to pass to begin, enough for some of the longest paths
 
 Entry :: struct {
-	path:      string, // from where the walk began. It is valid until the next one
-	name:      string, // the end of that
+	path:      string, // begins with the folder passed to begin. Valid until the next call of next
+	name:      string, // the last part of `path`
 	size:      u64,
 	modified:  i64,
 	is_folder: bool,
@@ -22,19 +24,19 @@ Entry :: struct {
 
 Walk :: struct {
 	files:   ^ipc.Files,
-	hidden:  bool, // also what begins with a point
-	// Folders that were not read yet: a ring of paths, each with two bytes in front for its length
+	hidden:  bool, // include names that begin with a dot
+	// The folders still to read: a ring buffer of paths, each after its length in two bytes
 	queue:   []u8,
 	first, used: int,
-	// What is in the last one that was read, as Held and a name behind it
+	// The entries of the current folder, each a Held followed by its name
 	list:    []u8,
 	at, end: int,
-	path:    [ipc.PATH_BYTES_MOST]u8, // of that folder, and then of the entry
-	folder:  int, // bytes of it, with the slash
-	looked:  int,
-	is_cut:  bool, // there was more than there was room for
+	path:    [ipc.PATH_BYTES_MOST]u8, // the current folder, followed by the name of the last entry returned
+	folder:  int, // the length of the folder's part of `path`, with the slash
+	looked:  int, // entries read so far, up to ENTRIES_MOST
+	is_cut:  bool, // some entries were left out, as there was no room for them
 	failed:  int, // folders that could not be read
-	error:   ipc.Fs_Error, // the first of these
+	error:   ipc.Fs_Error, // of the first of these
 }
 
 @(private)
@@ -45,14 +47,13 @@ Held :: struct #packed {
 	is_folder: bool,
 }
 
-// `from` is a folder of the connection, "" for all of it. The memory is for the walk until it ends.
+// `from` is a folder of the volume, or "" for its root. The walk uses `memory` until its end: at least BYTES_LEAST.
 begin :: proc "contextless" (w: ^Walk, files: ^ipc.Files, from: string, memory: []u8, hidden := false) {
 	w^ = {files = files, hidden = hidden, queue = memory[:len(memory) / 3], list = memory[len(memory) / 3:]}
 	push(w, from)
 }
 
-// Hands out the next one. Not ok at the end. Reading a folder takes as long as it does; ready() tells if the next
-// call will do that.
+// Returns the next entry. Not ok at the end. Some calls read a whole folder, and wait for the volume.
 next :: proc "contextless" (w: ^Walk) -> (e: Entry, ok: bool) {
 	for w.at == w.end {
 		pop(w) or_return
@@ -68,10 +69,6 @@ next :: proc "contextless" (w: ^Walk) -> (e: Entry, ok: bool) {
 		push(w, path)
 	}
 	return {path, path[w.folder:], held.size, held.modified, held.is_folder}, true
-}
-
-ready :: proc "contextless" (w: ^Walk) -> bool {
-	return w.at < w.end
 }
 
 @(private)
@@ -131,7 +128,7 @@ folder_read :: proc "contextless" (w: ^Walk) {
 		}
 		if w.looked == ENTRIES_MOST {
 			w.is_cut = true
-			w.used = 0 // it ends here
+			w.used = 0 // read no more folders
 			return
 		}
 		w.looked += 1
@@ -149,7 +146,7 @@ folder_read :: proc "contextless" (w: ^Walk) {
 		w.end += size_of(Held)
 		w.end += copy(w.list[w.end:], name)
 	}
-	if error != .Not_Found { // that is its end
+	if error != .Not_Found { // Next returns that at the end of a folder, and Open if it does not exist
 		w.failed += 1
 		w.error = error if w.error == .None else w.error
 	}

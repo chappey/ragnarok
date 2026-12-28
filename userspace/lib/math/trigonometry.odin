@@ -20,7 +20,7 @@ tan :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
 	return T(s / c)
 }
 
-// Both at once, for the price of one
+// Both together take as long as either alone.
 sincos :: proc "contextless" (x: $T) -> (sine, cosine: T) where intrinsics.type_is_float(T) {
 	if x == 0 {
 		return x, 1
@@ -52,7 +52,7 @@ atan :: proc "contextless" (x: $T) -> T where intrinsics.type_is_float(T) {
 	return atan2(x, 1)
 }
 
-// The angle from the direction of x to the point (x, y), from -PI to PI. 0 for (0, 0).
+// The angle of the point (x, y) from the positive x axis, from -PI to PI. 0 for (0, 0).
 atan2 :: proc "contextless" (y, x: $T) -> T where intrinsics.type_is_float(T) {
 	if is_nan(x) || is_nan(y) {
 		return T(NAN)
@@ -80,7 +80,7 @@ atan2 :: proc "contextless" (y, x: $T) -> T where intrinsics.type_is_float(T) {
 @(private, rodata)
 HALF_TURN := Pair{0h400921fb54442d18, 0h3ca1a62633145c07} // PI
 
-// 2 / PI, behind 64 zeroes in front of the point
+// The binary digits of 2 / PI, after 64 zero bits for its whole part
 @(private, rodata)
 TWO_BY_PI := [21]u64 {
 	0,
@@ -91,10 +91,9 @@ TWO_BY_PI := [21]u64 {
 }
 
 /*
-x as whole quarters of a turn, and what is left: at most PI/4 to either side. The number of quarters is
-right in its last two bits, and nobody needs more. So of 2/PI only those bits are taken that matter for an
-x of that size, 192 of them, and an x of any size gets all bits of its result.
-This is known as the method of Payne and Hanek.
+Argument reduction by the method of Payne and Hanek: x = count * PI/2 + rest, with abs(rest) <= PI/4. Only the last two bits
+of `count` are correct, which is all that sincos needs. So the bits of 2/PI that would only add whole turns can be skipped,
+and 192 of the others give full precision for an x of any size.
 */
 @(private)
 quarter_turns :: proc "contextless" (x: f64) -> (count: u64, rest: Pair) {
@@ -104,7 +103,7 @@ quarter_turns :: proc "contextless" (x: f64) -> (count: u64, rest: Pair) {
 	bits := transmute(u64)x
 	mantissa := bits & (1 << MANTISSA_BITS - 1) | 1 << MANTISSA_BITS
 	exponent := int(bits >> MANTISSA_BITS & 0x7FF) - BIAS - MANTISSA_BITS
-	first := 64 + exponent - 2 // those before it only make whole turns
+	first := 64 + exponent - 2 // the first bit of TWO_BY_PI to use: those before it only add whole turns
 	word, shift := first / 64, uint(first % 64)
 	part: [3]u64
 	for &p, i in part {
@@ -114,7 +113,7 @@ quarter_turns :: proc "contextless" (x: f64) -> (count: u64, rest: Pair) {
 	middle := u128(mantissa) * u128(part[1]) + low >> 64
 	high := mantissa * part[0] + u64(middle >> 64)
 
-	// Two bits of quarters, and behind them a fraction of one. From a half on it belongs to the next.
+	// The top two bits count quarters, the rest is a fraction of a quarter. From a half on, round up to the next quarter.
 	count = high >> 62
 	fraction := u128(high) << 66 | u128(u64(middle)) << 2 | u128(u64(low) >> 62)
 	negative := fraction >> 127 != 0
@@ -133,7 +132,7 @@ quarter_turns :: proc "contextless" (x: f64) -> (count: u64, rest: Pair) {
 	return -count if x < 0 else count, rest
 }
 
-// Up to PI/4 to either side, where the series end soon. https://dlmf.nist.gov/4.19#E1 and #E2
+// For abs(x) <= PI/4, where the Taylor series converge fast. https://dlmf.nist.gov/4.19#E1 and #E2
 @(private)
 sincos_near :: proc "contextless" (x: Pair) -> (sine, cosine: f64) {
 	@(static, rodata) SINE := [?]f64 {
@@ -152,8 +151,8 @@ sincos_near :: proc "contextless" (x: Pair) -> (sine, cosine: f64) {
 	return
 }
 
-// atan(y / x) for y from 0 to x. It starts at the nearest quarter k/4, of which the angle is known, so that
-// at most 1/8 is left for the series. https://dlmf.nist.gov/4.24#E3 and #E15
+// atan(y / x) for 0 <= y <= x. Takes atan(k / 4) for the nearest k from a table, so that the series only has to cover
+// ratios up to 1/8. https://dlmf.nist.gov/4.24#E3 and #E15
 @(private)
 atan_ratio :: proc "contextless" (y, x: f64) -> f64 {
 	@(static, rodata) KNOWN := [5]Pair { // atan(k / 4)
@@ -167,7 +166,7 @@ atan_ratio :: proc "contextless" (y, x: f64) -> f64 {
 	ratio := y / x
 	k := int(ratio * 4 + 0.5)
 	if k > 0 {
-		_, exponent := frexp(x) // so that nothing below leaves the range of numbers
+		_, exponent := frexp(x) // scale both, so that nothing below overflows
 		small, large := ldexp(y, -exponent), ldexp(x, -exponent)
 		near := f64(k) / 4
 		ratio = (small - near * large) / (large + near * small)

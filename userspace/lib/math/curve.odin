@@ -5,7 +5,7 @@ import "base:intrinsics"
 
 // -- Splines, for numbers and arrays of them. t goes from 0 to 1. --
 
-// From the first point to the last, pulled by those between. Two points are lerp.
+// Goes from the first point to the last. The points between pull the curve, which does not go through them.
 // De Casteljau's algorithm: Primer 13.4.1
 bezier :: proc {
 	bezier_quadratic,
@@ -20,26 +20,26 @@ bezier_cubic :: proc "contextless" (a, pull_a, pull_b, b: $T, t: $E) -> T where 
 	return lerp(bezier_quadratic(a, pull_a, pull_b, t), bezier_quadratic(pull_a, pull_b, b, t), t)
 }
 
-// From a to b, leaving and arriving with these speeds. Primer 13.3
+// Goes from a to b, with the given derivatives at both ends. Primer 13.3
 hermite :: proc "contextless" (a, speed_a, b, speed_b: $T, t: $E) -> T where intrinsics.type_is_float(E) {
 	u := 1 - t
 	return a * (u * u * (1 + 2 * t)) + speed_a * (t * u * u) + b * (t * t * (3 - 2 * t)) - speed_b * (t * t * u)
 }
 
-// From b to c, so that a row of points gives one smooth curve through all of them.
+// Goes from b to c. Called for each four successive points of a list, it gives one smooth curve through them.
 // Primer 13.9.1, with a tension of 1/2
 catmull_rom :: proc "contextless" (a, b, c, d: $T, t: $E) -> T where intrinsics.type_is_float(E) {
 	return hermite(b, (c - a) * E(0.5), c, (d - b) * E(0.5), t)
 }
 
-// The uniform cubic B-spline. Near b and c: smoother than the others, but through none of the points
+// The uniform cubic B-spline, used as catmull_rom. It is smoother, but only passes near the points.
 b_spline :: proc "contextless" (a, b, c, d: $T, t: $E) -> T where intrinsics.type_is_float(E) {
 	u := 1 - t
 	return (a * (u * u * u) + b * (4 - 3 * t * t * (1 + u)) + c * (4 - 3 * u * u * (1 + t)) + d * (t * t * t)) / 6
 }
 
-// -- Easing: from 0 to 1 while t goes there, but not evenly. The curves are Robert Penner's. --
-// http://robertpenner.com/easing/. He has three functions for each, and here two are made from the first.
+// -- Easing: maps t from 0 to 1 to an uneven progress from 0 to 1, for animations --
+// The curves are Robert Penner's: http://robertpenner.com/easing/. ease_out and ease_in_out are derived from ease_in.
 
 Ease :: enum {
 	Linear,
@@ -51,7 +51,7 @@ Ease :: enum {
 	Exponential,
 	Circular,
 	Back,    // goes below 0 first
-	Elastic, // swings more and more
+	Elastic, // oscillates with growing amplitude
 	Bounce,
 }
 
@@ -90,7 +90,7 @@ ease_out :: proc "contextless" (ease: Ease, t: $T) -> T where intrinsics.type_is
 	return 1 - ease_in(ease, 1 - t)
 }
 
-// Both, with half of the way for each
+// ease_in for the first half, ease_out for the second
 ease_in_out :: proc "contextless" (ease: Ease, t: $T) -> T where intrinsics.type_is_float(T) {
 	return ease_in(ease, 2 * t) / 2 if t < 0.5 else 1 - ease_in(ease, 2 - 2 * t) / 2
 }

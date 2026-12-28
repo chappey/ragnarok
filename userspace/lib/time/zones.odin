@@ -4,10 +4,10 @@ package lib_time
 import "../strings"
 
 /*
-Cities for the clock of the user as well as for those of other places. What their clocks show is in zone_table.odin.
+The cities to choose from, for the user's time zone and for world clocks. zone_table.odin has the zones themselves.
 
-The settings keep the name and the preferences of a window the place in this list, so a new one may go anywhere, but none
-may be renamed.
+Do not rename a city: the settings file refers to it by name. Its index is only used while the system runs, so a new city
+can go anywhere in the list.
 */
 
 City :: struct {
@@ -76,7 +76,7 @@ CITIES := [?]City { // from west to east, our choice
 	{"Auckland", "Pacific/Auckland"},
 }
 
-// By its name, whatever the case of its letters.
+// Ignores the case of ASCII letters.
 city_find :: proc "contextless" (name: string) -> (index: int, ok: bool) {
 	for city, i in CITIES {
 		if strings.equal_fold(city.name, name) {
@@ -86,7 +86,7 @@ city_find :: proc "contextless" (name: string) -> (index: int, ok: bool) {
 	return
 }
 
-// How many minutes the clocks there show more than UTC, or less.
+// The minutes that the city's clocks are ahead of UTC at a time, or behind it if negative
 city_offset :: proc "contextless" (city: City, unix: i64) -> int {
 	zone, _ := zone_find(city.zone)
 	return int(zone_offset(zone, unix) / 60)

@@ -3,8 +3,8 @@ package lib_math
 
 import "base:intrinsics"
 
-// Random numbers for games, not for secrets: whoever sees a few knows the rest. The same seed gives the same
-// numbers everywhere, and every seed is a good one: `r := Random{seed}`.
+// A pseudorandom generator for games. Never use it for secrets: one output reveals all later ones. The same seed always
+// gives the same numbers, and any seed will do: `r := Random{seed}`.
 Random :: struct {
 	state: u64,
 }
@@ -22,9 +22,8 @@ mix :: proc "contextless" (x: u64) -> u64 {
 	return z ~ z >> 31
 }
 
-// From low up to high, but not high itself, as `low ..< high`. Lemire, Fast random integer generation in an
-// interval, https://arxiv.org/abs/1805.10941, without its second try: some numbers are more likely than others,
-// but by less than 1 in 2^32 for any range below that.
+// A number in `low ..< high`. Lemire, Fast random integer generation in an interval, https://arxiv.org/abs/1805.10941,
+// without the rejection step: the result is slightly biased, by less than 1 in 2^32 for ranges below 2^32.
 random_int :: proc "contextless" (r: ^Random, low, high: int) -> int {
 	if high <= low {
 		return low
@@ -41,23 +40,23 @@ random_float :: proc "contextless" (r: ^Random, low, high: f32) -> f32 {
 	return lerp(low, high, random_unit(r))
 }
 
-// True that often: never with 0, always with 1
+// True with this probability, from 0 to 1
 random_chance :: proc "contextless" (r: ^Random, chance: f32) -> bool {
 	return random_unit(r) < chance
 }
 
-// Most are near the mean, two of three within one deviation. The Box-Muller transform
+// Normal distribution, by the Box-Muller transform
 random_normal :: proc "contextless" (r: ^Random, mean, deviation: f32) -> f32 {
 	size := sqrt(-2 * log(1 - random_unit(r)))
 	return mean + deviation * size * cos(TAU * random_unit(r))
 }
 
-// Of length 1, and none more likely than another
+// A vector of length 1, uniformly distributed over all directions
 random_direction_2 :: proc "contextless" (r: ^Random) -> Vector2 {
 	return from_angle(TAU * random_unit(r))
 }
 
-// PBR A.5.2: https://pbr-book.org/4ed
+// As random_direction_2. PBR A.5.2: https://pbr-book.org/4ed
 random_direction_3 :: proc "contextless" (r: ^Random) -> Vector3 {
 	z := random_float(r, -1, 1)
 	flat := random_direction_2(r) * sqrt(1 - z * z)
@@ -69,7 +68,7 @@ random_pick :: proc "contextless" (r: ^Random, items: []$T) -> ^T {
 	return &items[random_int(r, 0, len(items))] if len(items) > 0 else nil
 }
 
-// Every order is as likely. The Fisher-Yates shuffle
+// The Fisher-Yates shuffle
 random_shuffle :: proc "contextless" (r: ^Random, items: []$T) {
 	for i := len(items) - 1; i > 0; i -= 1 {
 		other := random_int(r, 0, i + 1)
@@ -77,7 +76,7 @@ random_shuffle :: proc "contextless" (r: ^Random, items: []$T) {
 	}
 }
 
-// -- Noise: smooth, from about -1 to 1, and always the same at the same point. It is 0 at whole numbers. --
+// -- Perlin noise: a smooth function of a point, from about -1 to 1. It is 0 wherever all coordinates are whole numbers. --
 
 noise :: proc {
 	noise_2,
@@ -88,13 +87,13 @@ noise_2 :: proc "contextless" (p: Vector2, seed: u64 = 0) -> f32 {
 	return noise_3({p.x, p.y, 0}, seed)
 }
 
-// Perlin 2002, Improving noise. A hash takes the place of his table, so it never repeats and can have a seed.
+// Perlin 2002, Improving noise, with a hash in place of the permutation table: so it does not repeat, and takes a seed.
 noise_3 :: proc "contextless" (p: Vector3, seed: u64 = 0) -> f32 {
 	corner := floor(p)
 	inside := p - corner
 	cell := [3]i64{i64(corner.x), i64(corner.y), i64(corner.z)}
 
-	// Each corner of the cell has a slope, towards one of the twelve edges of a cube.
+	// The gradient of a corner of the cell points to one of the 12 edges of a cube. Returns its dot product with `from`.
 	slope :: proc "contextless" (seed: u64, cell: [3]i64, from: Vector3) -> f32 {
 		hash := mix(seed + u64(cell.x) * 0x9e3779b97f4a7c15)
 		hash = mix(hash + u64(cell.y) * 0x9e3779b97f4a7c15)

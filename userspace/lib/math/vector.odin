@@ -3,7 +3,7 @@ package lib_math
 
 import "base:intrinsics"
 
-// A vector is an array, which the language adds, multiplies and scales by itself. These are the usual ones.
+// Vectors are plain arrays, so + - * / are built into the language. Most procedures here take any length and float type.
 Vector2 :: [2]f32
 Vector3 :: [3]f32
 Vector4 :: [4]f32
@@ -16,7 +16,7 @@ dot :: proc "contextless" (a, b: [$N]$T) -> (sum: T) where intrinsics.type_is_fl
 	return
 }
 
-// Of three numbers: at right angles to both. Of two: above 0 if b is counterclockwise from a, with y up.
+// In space: a vector perpendicular to both. In the plane: a number, positive if b is counterclockwise from a, with y up.
 // Primer 2.12
 cross :: proc {
 	cross_2,
@@ -31,7 +31,7 @@ cross_3 :: proc "contextless" (a, b: [3]$T) -> [3]T where intrinsics.type_is_flo
 	return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}
 }
 
-// Without the root, which is enough to compare
+// Avoids the square root of length, for comparisons
 length_squared :: proc "contextless" (v: [$N]$T) -> T where intrinsics.type_is_float(T) {
 	return dot(v, v)
 }
@@ -48,7 +48,7 @@ distance_squared :: proc "contextless" (a, b: [$N]$T) -> T where intrinsics.type
 	return length_squared(b - a)
 }
 
-// The same direction with length 1. One without a length stays as it is.
+// Scales to length 1. Returns 0 unchanged.
 normalize :: proc {
 	normalize_vector,
 	normalize_quaternion,
@@ -59,13 +59,13 @@ normalize_vector :: proc "contextless" (v: [$N]$T) -> [N]T where intrinsics.type
 	return v / size if size != 0 else v
 }
 
-// The same direction with a length between these. One without a length stays as it is.
+// Scales to a length between `low` and `high`. Returns 0 unchanged.
 clamp_length :: proc "contextless" (v: [$N]$T, low, high: T) -> [N]T where intrinsics.type_is_float(T) {
 	size := length(v)
 	return v * (clamp(size, low, high) / size) if size != 0 else v
 }
 
-// Each number of an array on its own
+// The language's min, max, clamp and abs, applied to each component
 min_each :: proc "contextless" (a, b: [$N]$T) -> (result: [N]T) {
 	for &r, i in result {
 		r = min(a[i], b[i])
@@ -102,8 +102,8 @@ is_close_array :: proc "contextless" (a, b: [$N]$T, tolerance: T = 1e-6) -> bool
 
 // -- Directions --
 
-// Of two numbers: with an angle, counterclockwise with y up. Of three: about an axis of length 1, or by a
-// quaternion of length 1. Seen against the axis, that is counterclockwise too.
+// In the plane: by an angle, counterclockwise with y up. In space: about an axis, or by a quaternion, each of length 1. That
+// is counterclockwise as seen when the axis points at the viewer.
 rotate :: proc {
 	rotate_2,
 	rotate_axis,
@@ -121,7 +121,7 @@ rotate_axis :: proc "contextless" (v, axis: [3]$T, angle: T) -> [3]T where intri
 	return v * c + cross_3(axis, v) * s + axis * (dot(axis, v) * (1 - c))
 }
 
-// The angle of a direction, and back
+// The angle of a vector from the x axis, from -PI to PI. from_angle is the inverse.
 angle_of :: proc "contextless" (v: [2]$T) -> T where intrinsics.type_is_float(T) {
 	return atan2(v.y, v.x)
 }
@@ -131,7 +131,7 @@ from_angle :: proc "contextless" (angle: $T) -> [2]T where intrinsics.type_is_fl
 	return {c, s}
 }
 
-// Of two numbers: how far to turn a to get to b, from -PI to PI. Of three: from 0 to PI.
+// In the plane: the rotation from a to b, from -PI to PI. In space, where it has no sign: from 0 to PI.
 angle_between :: proc {
 	angle_between_2,
 	angle_between_3,
@@ -145,7 +145,7 @@ angle_between_3 :: proc "contextless" (a, b: [3]$T) -> T where intrinsics.type_i
 	return atan2(length(cross_3(a, b)), dot(a, b))
 }
 
-// At right angles. Of two numbers: a quarter turn counterclockwise. Of three: any of the many.
+// In the plane: v rotated by a quarter turn counterclockwise. In space: any vector perpendicular to v.
 perpendicular :: proc {
 	perpendicular_2,
 	perpendicular_3,
@@ -157,30 +157,30 @@ perpendicular_2 :: proc "contextless" (v: [2]$T) -> [2]T where intrinsics.type_i
 
 perpendicular_3 :: proc "contextless" (v: [3]$T) -> [3]T where intrinsics.type_is_float(T) {
 	size := abs_each(v)
-	switch min(size.x, size.y, size.z) { // the axis that v is farthest from
+	switch min(size.x, size.y, size.z) { // the cross product of v and the axis it is least parallel to
 	case size.x: return {0, v.z, -v.y}
 	case size.y: return {-v.z, 0, v.x}
 	}
 	return {v.y, -v.x, 0}
 }
 
-// The part of v that goes along another vector, which has a length. Primer 2.11.2
+// The component of v parallel to `along`, which must not be 0. Primer 2.11.2
 project :: proc "contextless" (v, along: [$N]$T) -> [N]T where intrinsics.type_is_float(T) {
 	return along * (dot(v, along) / dot(along, along))
 }
 
-// And the part that does not: what is left of a move along a wall, for its normal
+// The component of v perpendicular to `along`. With the normal of a wall, it turns a move into the wall into a slide.
 reject :: proc "contextless" (v, along: [$N]$T) -> [N]T where intrinsics.type_is_float(T) {
 	return v - project(v, along)
 }
 
-// Thrown back by a surface with that normal, which has length 1. GLSL 8.5
+// The direction of v after a bounce off a surface. `normal` must have length 1. GLSL 8.5
 reflect :: proc "contextless" (v, normal: [$N]$T) -> [N]T where intrinsics.type_is_float(T) {
 	return v - normal * (2 * dot(v, normal))
 }
 
-// Bent by a surface, where `ratio` is that of the refractive indices: before it to behind it. Both have
-// length 1. Nothing goes through at a flat angle, and it is 0. Snell's law: GLSL 8.5.1
+// The direction of a ray of light behind a surface, by Snell's law. `ratio` is the refractive index before the surface
+// divided by that behind it. Both vectors must have length 1. Returns 0 for total internal reflection. GLSL 8.5.1
 refract :: proc "contextless" (v, normal: [$N]$T, ratio: T) -> [N]T where intrinsics.type_is_float(T) {
 	along := dot(v, normal)
 	rest := 1 - ratio * ratio * (1 - along * along)
@@ -190,13 +190,13 @@ refract :: proc "contextless" (v, normal: [$N]$T, ratio: T) -> [N]T where intrin
 	return v * ratio - normal * (ratio * along + sqrt(rest))
 }
 
-// Both with length 1 and at right angles, where the first keeps its direction. Gram-Schmidt: Primer 6.3.3
+// Makes both perpendicular and of length 1. Only b changes its direction. Gram-Schmidt: Primer 6.3.3
 orthonormalize :: proc "contextless" (a, b: [3]$T) -> (first, second: [3]T) where intrinsics.type_is_float(T) {
 	first = normalize_vector(a)
 	return first, normalize_vector(reject(b, first))
 }
 
-// Towards a goal by at most `step`, and never past it
+// Moves from `from` towards `to` by at most `step`, without passing it.
 move_towards :: proc {
 	move_towards_number,
 	move_towards_vector,
