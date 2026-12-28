@@ -369,8 +369,14 @@ tag_find :: proc "contextless" (text: string) -> (end: int, is_address: bool) {
 	inside := text[1:end]
 	first := 1 if inside[0] == '/' else 0
 	name := first
-	for name < len(inside) && (is_sign(inside[name]) == false) && !xml.is_space(inside[name]) {
-		name += 1
+	loop: for ; name < len(inside) && !xml.is_space(inside[name]); name += 1 {
+		switch inside[name] {
+		case '+', '-', '.': // in the scheme of an address. 6.5
+		case:
+			if is_sign(inside[name]) {
+				break loop
+			}
+		}
 	}
 	if name < len(inside) && inside[name] == ':' && name >= 2 && !spaces {
 		return end + 1, true
