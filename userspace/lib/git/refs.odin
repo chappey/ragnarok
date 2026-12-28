@@ -2,6 +2,7 @@
 package git
 
 import "lib:encoding/hex"
+import "lib:strings"
 
 // Names of commits: branches, tags and HEAD, each a file or a line in packed-refs, and what people type to tell which
 // commit they mean. gitrepository-layout(5), gitrevisions(7)
@@ -44,7 +45,7 @@ ref_read :: proc "contextless" (s: ^Store, name: string) -> (id: Id, error: Erro
 			id, ok = id_read(text)
 			return id, .None if ok else .Damaged
 		}
-		at = trim(text[len("ref:"):])
+		at = strings.trim_controls(text[len("ref:"):])
 	}
 	return {}, .Too_Deep
 }
@@ -55,7 +56,7 @@ ref_target :: proc "contextless" (s: ^Store, name: string, buffer: ^[PATH_BYTES_
 	if !begins(text, "ref:") {
 		return
 	}
-	target = trim(text[len("ref:"):])
+	target = strings.trim_controls(text[len("ref:"):])
 	return target, .None if ref_is_name(target) else .Damaged
 }
 
@@ -73,7 +74,7 @@ ref_text :: proc "contextless" (s: ^Store, name: string, buffer: ^[PATH_BYTES_MO
 		return "", .Missing
 	}
 	count := s.host.load(string(path[:n]), 0, buffer[:]) or_return
-	return trim(string(buffer[:count])), .None
+	return strings.trim_controls(string(buffer[:count])), .None
 }
 
 @(private)

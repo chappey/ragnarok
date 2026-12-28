@@ -21,7 +21,6 @@ Texture_Slot :: struct {
 	width, height: int,
 	levels:        [LEVELS_MOST]Level,
 	level_count:   int,
-	is_clear:      bool, // some of it is not opaque
 	twin:          Twin,
 }
 
@@ -45,9 +44,6 @@ texture_make :: proc "contextless" (c: ^Context, width, height: int, pixels: []u
 		}
 		if slot.level_count == 0 {
 			picture_scale(texels, w, h, pixels, width, height)
-			for texel in texels {
-				slot.is_clear |= texel >> 24 != 255
-			}
 		} else {
 			before := slot.levels[slot.level_count - 1]
 			picture_scale(texels, w, h, before.texels[:before.width * before.height], int(before.width), int(before.height))

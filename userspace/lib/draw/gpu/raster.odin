@@ -239,7 +239,8 @@ triangle_draw :: proc "contextless" (c: ^Context, t: ^Triangle, tile_x, tile_y: 
 		} else {
 			corners_begin(s, t, bx0, by0, p0, p1, p2)
 		}
-	}	for by := by0; by <= y1; by += BLOCK {
+	}
+	for by := by0; by <= y1; by += BLOCK {
 		row_edge, row_z := tile_edge, tile_z
 		tile_edge += q.edge_y * BLOCK
 		tile_z += q.z_y * BLOCK

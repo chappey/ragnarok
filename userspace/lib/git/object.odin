@@ -4,6 +4,7 @@ package git
 import "lib:compress/inflate"
 import "lib:crypto/hash"
 import "lib:strconv"
+import "lib:strings"
 
 // Objects: each is a commit, a tree, a blob or a tag, and its name is the hash of what it is and has.
 
@@ -221,9 +222,9 @@ person_read :: proc "contextless" (text: string) -> (p: Person) {
 		return
 	}
 	p.name = text[:end]
-	rest := trim(text[end:])
+	rest := strings.trim_controls(text[end:])
 	digits := to_first(rest, ' ')
-	zone := trim(rest[len(digits):])
+	zone := strings.trim_controls(rest[len(digits):])
 	is_before := begins(digits, "-")
 	seconds, ok := number_read(digits[1 if is_before else 0:])
 	if !ok || seconds > 1 << 37 { // some 4000 years

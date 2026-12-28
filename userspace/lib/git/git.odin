@@ -276,21 +276,6 @@ to_first :: proc "contextless" (text: string, c: u8) -> string {
 	return text
 }
 
-@(private)
-trim :: proc "contextless" (text: string) -> string {
-	is_space :: proc "contextless" (c: u8) -> bool {
-		return c == ' ' || c == '\t' || c == '\r' || c == '\n'
-	}
-	start, end := 0, len(text)
-	for start < end && is_space(text[start]) {
-		start += 1
-	}
-	for end > start && is_space(text[end - 1]) {
-		end -= 1
-	}
-	return text[start:end]
-}
-
 begins :: proc "contextless" (text, start: string) -> bool {
 	return len(text) >= len(start) && text[:len(start)] == start
 }
@@ -434,19 +419,19 @@ Config :: struct {
 // does not fit into `buffer` is cut off. A value that goes on in the next line ends with this one.
 config_next :: proc "contextless" (r: ^Config, buffer: []u8) -> (key, value: string, ok: bool) {
 	for line in line_next(&r.rest) {
-		text := trim(line)
+		text := strings.trim_controls(line)
 		if text == "" || text[0] == '#' || text[0] == ';' {
 			continue
 		}
 		if text[0] == '[' {
-			r.section = trim(to_first(text[1:], ']'))
+			r.section = strings.trim_controls(to_first(text[1:], ']'))
 			continue
 		}
 		key = to_first(text, '=')
 		if len(key) == len(text) {
 			return text, "true", true
 		}
-		rest := trim(text[len(key) + 1:])
+		rest := strings.trim_controls(text[len(key) + 1:])
 		count, end := 0, 0 // `end`: without the blanks that nothing follows
 		is_quoted := false
 		for i := 0; i < len(rest) && count < len(buffer); i += 1 {
@@ -457,7 +442,7 @@ config_next :: proc "contextless" (r: ^Config, buffer: []u8) -> (key, value: str
 				end = count
 				continue
 			case (c == '#' || c == ';') && !is_quoted:
-				return trim(key), string(buffer[:end]), true
+				return strings.trim_controls(key), string(buffer[:end]), true
 			case c == '\\' && i + 1 < len(rest):
 				i += 1
 				switch rest[i] {
@@ -471,7 +456,7 @@ config_next :: proc "contextless" (r: ^Config, buffer: []u8) -> (key, value: str
 			count += 1
 			end = count if is_quoted || (c != ' ' && c != '\t') else end
 		}
-		return trim(key), string(buffer[:end]), true
+		return strings.trim_controls(key), string(buffer[:end]), true
 	}
 	return
 }

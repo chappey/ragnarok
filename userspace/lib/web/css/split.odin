@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package css
 
+import "lib:strings"
 import "lib:web/html"
 
 // A rule as it stands in a sheet, for those who look at sheets as a list of rules. Nothing in it is understood here.
@@ -58,7 +59,7 @@ rule_next :: proc "contextless" (text: ^string) -> (r: Rule_Text, ok: bool) {
 			round = max(round - 1, 0)
 		case '{':
 			if curly == 0 && round == 0 {
-				r.head, body, r.has_block = trim(t[from:at]), at + 1, true
+				r.head, body, r.has_block = strings.trim_controls(t[from:at]), at + 1, true
 			}
 			curly += 1
 		case '}':
@@ -72,7 +73,7 @@ rule_next :: proc "contextless" (text: ^string) -> (r: Rule_Text, ok: bool) {
 			curly = max(curly, 0)
 		case ';':
 			if curly == 0 && round == 0 {
-				r.head = trim(t[from:at])
+				r.head = strings.trim_controls(t[from:at])
 				at += 1
 				break scan
 			}
@@ -85,7 +86,7 @@ rule_next :: proc "contextless" (text: ^string) -> (r: Rule_Text, ok: bool) {
 		r.body, r.open = t[body:at], curly
 	}
 	if !r.has_block && r.head == "" {
-		r.head = trim(r.all)
+		r.head = strings.trim_controls(r.all)
 	}
 	return r, true
 }
@@ -98,16 +99,4 @@ comment_end :: proc "contextless" (t: string, from: int) -> int {
 		}
 	}
 	return len(t)
-}
-
-@(private = "file")
-trim :: proc "contextless" (text: string) -> string {
-	from, to := 0, len(text)
-	for from < to && html.is_space(text[from]) {
-		from += 1
-	}
-	for to > from && html.is_space(text[to - 1]) {
-		to -= 1
-	}
-	return text[from:to]
 }

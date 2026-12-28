@@ -4,7 +4,6 @@ Drawings in SVG: read as text, and drawn at whatever size is wanted. Services 69
 
 Scalable Vector Graphics 2, of October 2018   https://www.w3.org/TR/SVG2/
 CSS Transforms 1, for the attribute transform https://www.w3.org/TR/css-transforms-1/#svg-syntax
-
 Masking 1, for clips                          https://www.w3.org/TR/css-masking-1/#ClipPathElement
 
 The shapes, groups, gradients, patterns, <use>, <symbol>, clips and text, with fill, stroke and opacity, as attributes, in
@@ -18,6 +17,7 @@ import "lib:draw/font"
 import "lib:dsa"
 import "lib:encoding/xml"
 import "lib:math"
+import "lib:strings"
 import "lib:web/css"
 
 FILE_BYTES_MOST :: 8 << 20 // our choice, as are the next ones
@@ -168,7 +168,7 @@ is_svg :: proc "contextless" (start: []u8) -> bool {
 	if xml.begins(text, "\xEF\xBB\xBF") {
 		text = text[3:]
 	}
-	text = trimmed(text)
+	text = strings.trim_controls(text)
 	return xml.begins(text, "<svg") || xml.begins(text, "<?xml") || xml.begins(text, "<!--") || xml.begins(text, "<!DOCTYPE svg")
 }
 
@@ -182,7 +182,7 @@ open :: proc "contextless" (d: ^Drawing, text: string) -> Error {
 	s := xml.Scanner{text = d.text}
 	root: xml.Token
 	for t in xml.token_next(&s) {
-		if t.kind == .Text && trimmed(t.text) == "" {
+		if t.kind == .Text && strings.trim_controls(t.text) == "" {
 			continue
 		}
 		if t.kind != .Open || t.name != "svg" {
@@ -626,6 +626,7 @@ clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
 	}
 	charge(r, r.raster.work + s.clip.rect.w * s.clip.rect.h)
 }
+
 // -- Looks --
 
 // https://www.w3.org/TR/SVG2/styling.html#PresentationAttributes, and style="", which counts more
@@ -640,7 +641,7 @@ looks_read :: proc "contextless" (r: ^Render, s: ^State, t: ^xml.Token) {
 		case "style": style = value
 		case "id":    name = value
 		case "class": class = value
-		case:         look_set(r, s, key, trimmed(value), &opacity)
+		case:         look_set(r, s, key, strings.trim_controls(value), &opacity)
 		}
 	}
 	if r.d.rule_count > 0 {
@@ -661,8 +662,8 @@ list_set :: proc "contextless" (r: ^Render, s: ^State, list: string, opacity: ^f
 	list := list
 	for list != "" {
 		one := part_take(&list, ';')
-		key := trimmed(part_take(&one, ':'))
-		value := trimmed(part_take(&one, '!'))
+		key := strings.trim_controls(part_take(&one, ':'))
+		value := strings.trim_controls(part_take(&one, '!'))
 		look_set(r, s, key, value, opacity)
 	}
 }
@@ -779,7 +780,7 @@ ink_read :: proc "contextless" (ink: ^Ink, value: string) {
 		part_take(&rest, ')')
 		next := Ink{kind = .Gradient, id = url_id(value)}
 		other: Ink
-		if rest = trimmed(rest); rest != "" && !xml.begins(rest, "url(") {
+		if rest = strings.trim_controls(rest); rest != "" && !xml.begins(rest, "url(") {
 			ink_read(&other, rest)
 		}
 		#partial switch other.kind {
@@ -801,7 +802,7 @@ url_id :: proc "contextless" (value: string) -> string {
 		return ""
 	}
 	rest := value[4:]
-	id := trimmed(part_take(&rest, ')'))
+	id := strings.trim_controls(part_take(&rest, ')'))
 	if len(id) >= 2 && (id[0] == '"' || id[0] == '\'') && id[len(id) - 1] == id[0] {
 		id = id[1:len(id) - 1]
 	}

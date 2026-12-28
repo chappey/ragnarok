@@ -3,6 +3,7 @@ package js
 
 import "lib:encoding/hex"
 import "lib:strconv"
+import "lib:strings"
 import "lib:text/unicode"
 import "lib:text/utf8"
 
@@ -481,19 +482,6 @@ address_check :: proc "contextless" (b: ^Builder, start: int) -> bool {
 	}
 }
 
-// Step 1: https://url.spec.whatwg.org/#url-parsing
-@(private="file")
-trimmed :: proc "contextless" (given: string) -> string {
-	first, end := 0, len(given)
-	for first < end && given[first] <= ' ' {
-		first += 1
-	}
-	for end > first && given[end - 1] <= ' ' {
-		end -= 1
-	}
-	return given[first:end]
-}
-
 @(private="file")
 has_blanks :: proc "contextless" (text: string) -> bool {
 	for c in transmute([]u8)text {
@@ -522,7 +510,7 @@ without_blanks :: proc "contextless" (into: []u8, text: string) -> string {
 @(private="file")
 address_read :: proc "contextless" (vm: ^VM, given: string, base: ^Address) -> (href: Value, at: Url_Parts, valid: bool, ok: bool) {
 	burn(vm, len(given) >> 3) or_return
-	text := trimmed(given)
+	text := strings.trim_controls(given)
 	if has_blanks(text) {
 		clean := raw_new(vm, u8, len(text))
 		(clean != nil) or_return
@@ -569,7 +557,7 @@ address_resolve :: proc "contextless" (text, base: string, buffer: []u8) -> (hre
 
 @(private="file")
 address_write :: proc "contextless" (buffer: []u8, given: string, base: ^Address) -> (a: Address, result: Address_Result) {
-	room, text := buffer, trimmed(given)
+	room, text := buffer, strings.trim_controls(given) // step 1: https://url.spec.whatwg.org/#url-parsing
 	if has_blanks(text) {
 		if len(text) > len(room) {
 			return {}, .No_Room

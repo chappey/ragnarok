@@ -119,7 +119,7 @@ attributes_read :: proc "contextless" (r: ^Attribute_Rule, text, path: string, i
 	}
 	lines := text[len("\uFEFF"):] if begins(text, "\uFEFF") else text
 	for whole in line_next(&lines) {
-		line := trim(whole)
+		line := strings.trim_controls(whole)
 		pattern := word_next(&line)
 		if pattern == "" || pattern[0] == '#' {
 			continue

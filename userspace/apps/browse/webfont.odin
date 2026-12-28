@@ -263,7 +263,7 @@ sheet_scan :: proc "contextless" (text: string, sheet: int) {
 				for end + 1 < len(text) && !(text[end] == '*' && text[end + 1] == '/') {
 					end += 1
 				}
-				if trimmed(text[start:i]) == "" {
+				if strings.trim_controls(text[start:i]) == "" {
 					start = min(end + 2, len(text))
 				}
 				i = end + 1
@@ -275,7 +275,7 @@ sheet_scan :: proc "contextless" (text: string, sheet: int) {
 				i += 2 if text[i] == '\\' else 1
 			}
 		case '{':
-			head = trimmed(text[start:i])
+			head = strings.trim_controls(text[start:i])
 			start = i + 1
 		case ';':
 			if head == "" { // an @import or the like
@@ -293,18 +293,6 @@ sheet_scan :: proc "contextless" (text: string, sheet: int) {
 			start = i + 1
 		}
 	}
-}
-
-@(private = "file")
-trimmed :: proc "contextless" (text: string) -> string {
-	from, to := 0, len(text)
-	for from < to && html.is_space(text[from]) {
-		from += 1
-	}
-	for to > from && html.is_space(text[to - 1]) {
-		to -= 1
-	}
-	return text[from:to]
 }
 
 // The next declaration of a block. A semicolon in brackets or quotes ends none.
@@ -327,7 +315,7 @@ declaration_next :: proc "contextless" (body: string, at: ^int) -> (name, value:
 		}
 		at^ = i + 1
 		if colon > 0 {
-			return trimmed(body[from:colon]), trimmed(body[colon + 1:i]), true
+			return strings.trim_controls(body[from:colon]), strings.trim_controls(body[colon + 1:i]), true
 		}
 	}
 	return
@@ -335,9 +323,9 @@ declaration_next :: proc "contextless" (body: string, at: ^int) -> (name, value:
 
 @(private = "file")
 name_hash :: proc "contextless" (name: string) -> (h: u64) {
-	plain := trimmed(name)
+	plain := strings.trim_controls(name)
 	if len(plain) >= 2 && (plain[0] == '"' || plain[0] == '\'') {
-		plain = trimmed(plain[1:len(plain) - 1])
+		plain = strings.trim_controls(plain[1:len(plain) - 1])
 	}
 	h = 0xCBF2_9CE4_8422_2325
 	for c in transmute([]u8)plain {
@@ -358,7 +346,7 @@ part_next :: proc "contextless" (list: string, at: ^int) -> (part: string, ok: b
 		depth += int(list[i] == '(') - int(list[i] == ')')
 	}
 	at^ = i + 1
-	return trimmed(list[from:i]), true
+	return strings.trim_controls(list[from:i]), true
 }
 
 // Which of our fonts a list of names leads to, as family_find of lib:web/css has it. Not ok for the one with a fixed width.
@@ -463,7 +451,7 @@ face_read :: proc "contextless" (body: string, sheet: int) {
 				for end < len(part) && part[end] != ')' {
 					end += 1
 				}
-				link := trimmed(part[start + 4:end])
+				link := strings.trim_controls(part[start + 4:end])
 				if len(link) >= 2 && (link[0] == '"' || link[0] == '\'') {
 					link = link[1:len(link) - 1]
 				}

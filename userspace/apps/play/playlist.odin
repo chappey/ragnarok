@@ -72,7 +72,7 @@ playlist_read :: proc "contextless" (name: string) {
 		}
 		line := rest[:end]
 		rest = rest[min(end + 1, len(rest)):]
-		line = trimmed(line)
+		line = strings.trim_controls(line)
 		if line == "" {
 			continue
 		}
@@ -83,7 +83,7 @@ playlist_read :: proc "contextless" (name: string) {
 				title = ""
 				for i in len(TAG) ..< len(line) {
 					if line[i] == ',' {
-						title = trimmed(line[i + 1:])
+						title = strings.trim_controls(line[i + 1:])
 						break
 					}
 				}
@@ -99,18 +99,6 @@ playlist_read :: proc "contextless" (name: string) {
 	if left_out > 0 {
 		g_message = "Some of the playlist is left out, as it is not in its folder"
 	}
-}
-
-@(private = "file")
-trimmed :: proc "contextless" (text: string) -> string {
-	text := text
-	for len(text) > 0 && text[len(text) - 1] <= ' ' {
-		text = text[:len(text) - 1]
-	}
-	for len(text) > 0 && text[0] <= ' ' {
-		text = text[1:]
-	}
-	return text
 }
 
 // Adds what a line names. False if it cannot be in the folder.

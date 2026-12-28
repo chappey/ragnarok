@@ -30,18 +30,6 @@ Direction :: enum u8 {
 	Both,
 }
 
-@(private)
-trimmed :: proc "contextless" (text: string) -> string {
-	from, to := 0, len(text)
-	for from < to && strings.is_space(text[from]) {
-		from += 1
-	}
-	for to > from && strings.is_space(text[to - 1]) {
-		to -= 1
-	}
-	return text[from:to]
-}
-
 // What is in front of the next `sign`. Both are gone from `text` then.
 @(private)
 part_take :: proc "contextless" (text: ^string, sign: u8) -> (part: string) {
@@ -172,7 +160,7 @@ length_next :: proc "contextless" (r: ^Reader) -> (v: Length, ok: bool) {
 length_read :: proc "contextless" (text: string, em := f64(0)) -> (v: Length, ok: bool) {
 	r := Reader{text = text, em = em}
 	v = length_next(&r) or_return
-	return v, trimmed(text[r.at:]) == ""
+	return v, strings.trim_controls(text[r.at:]) == ""
 }
 
 @(private)
@@ -233,7 +221,7 @@ box_read :: proc "contextless" (attributes: string) -> (box: [4]f64, ok: bool) {
 fit_read :: proc "contextless" (attributes: string) -> (fit: Fit) {
 	fit.part = 0.5
 	text, _ := xml.attribute(attributes, "preserveAspectRatio")
-	text = trimmed(text)
+	text = strings.trim_controls(text)
 	word := part_take(&text, ' ')
 	if word == "none" {
 		fit.stretch = true
@@ -248,7 +236,7 @@ fit_read :: proc "contextless" (attributes: string) -> (fit: Fit) {
 		case "Max": fit.part[axis] = 1
 		}
 	}
-	fit.slice = trimmed(text) == "slice"
+	fit.slice = strings.trim_controls(text) == "slice"
 	return
 }
 

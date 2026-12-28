@@ -101,7 +101,7 @@ rules_read :: proc "contextless" (d: ^Drawing, text: string) {
 			continue
 		}
 		for names != "" {
-			if rule, ok := selector_read(trimmed(part_take(&names, ','))); ok && d.rule_count < RULES_MOST {
+			if rule, ok := selector_read(strings.trim_controls(part_take(&names, ','))); ok && d.rule_count < RULES_MOST {
 				rule.list = list
 				at := d.rule_count
 				for at > 0 && d.rules[at - 1].specificity > rule.specificity {
@@ -175,7 +175,7 @@ rule_fits :: proc "contextless" (rule: ^Rule, tag, id, classes: string) -> bool 
 	}
 	rest := classes
 	for rest != "" {
-		if trimmed(part_take(&rest, ' ')) == rule.class {
+		if strings.trim_controls(part_take(&rest, ' ')) == rule.class {
 			return true
 		}
 	}

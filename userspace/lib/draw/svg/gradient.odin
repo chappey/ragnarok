@@ -3,6 +3,7 @@ package svg
 import "lib:checksum"
 import "lib:draw"
 import "lib:encoding/xml"
+import "lib:strings"
 import "lib:web/css"
 
 // Gradients: https://www.w3.org/TR/SVG2/pservers.html#Gradients
@@ -155,13 +156,13 @@ stop_read :: proc "contextless" (attributes: string) -> (stop: Stop) {
 			if v, ok := length_read(value); ok {
 				stop.part = f32(clamp(v.number / 100 if v.is_part else v.number, 0, 1))
 			}
-		case: set(&stop, key, trimmed(value))
+		case: set(&stop, key, strings.trim_controls(value))
 		}
 	}
 	for style != "" {
 		one := part_take(&style, ';')
-		key := trimmed(part_take(&one, ':'))
-		set(&stop, key, trimmed(part_take(&one, '!')))
+		key := strings.trim_controls(part_take(&one, ':'))
+		set(&stop, key, strings.trim_controls(part_take(&one, '!')))
 	}
 	return
 }
