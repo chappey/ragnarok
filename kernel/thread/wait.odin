@@ -6,10 +6,10 @@ import "kernel:interrupt"
 // Says that something may have happened. It is remembered until somebody waits, so the order of
 // looking and waiting does not matter: look, wait, look again. Foundations 11.3
 Event :: struct {
-	raised:      bool,
-	forever:     bool, // once raised it stays so, for everybody
-	refs:        u32, // handles and waits of programs. Kernel ABI 2.2
-	first, last: u32, // the waits for it, in g_waits; 0 is none
+	raised:       bool,
+	stays_raised: bool, // once raised it stays so, for everybody
+	refs:         u32, // handles and waits of programs. Kernel ABI 2.2
+	first, last:  u32, // the waits for it, in g_waits; 0 is none
 }
 
 WAITS_MOST :: 64 // our choice: events that one thread can wait for at once
@@ -28,12 +28,12 @@ g_waits: []Wait
 raise :: proc "contextless" (e: ^Event) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
-	e.raised = e.forever || e.first == 0
+	e.raised = e.stays_raised || e.first == 0
 	for e.first != 0 {
 		id := Id(e.first / WAITS_MOST)
-		g_details[id].woken = int(e.first % WAITS_MOST)
+		g_threads_cold[id].woken = int(e.first % WAITS_MOST)
 		wake(id)
-		if !e.forever {
+		if !e.stays_raised {
 			break
 		}
 	}
@@ -54,12 +54,12 @@ wait_any :: proc "contextless" (list: []^Event, deadline_us: u64 = 0, can_cancel
 	defer arch.unlock(&g_lock, interrupts)
 	for e, i in events {
 		if e.raised {
-			e.raised = e.forever
+			e.raised = e.stays_raised
 			return i
 		}
 	}
-	id := g_runs[arch.core().index].current
-	d := &g_details[id]
+	id := g_core_states[arch.core().index].current
+	d := &g_threads_cold[id]
 	if can_cancel && d.cancelled {
 		return -1
 	}
@@ -85,7 +85,7 @@ wait_any :: proc "contextless" (list: []^Event, deadline_us: u64 = 0, can_cancel
 // Takes a thread away from every event that it waits for.
 @(private)
 waits_remove :: proc "contextless" (id: Id) {
-	for &w in g_waits[u32(id) * WAITS_MOST:][:g_details[id].waits] {
+	for &w in g_waits[u32(id) * WAITS_MOST:][:g_threads_cold[id].waits] {
 		if w.previous != 0 {
 			g_waits[w.previous].next = w.next
 		} else {
@@ -97,7 +97,7 @@ waits_remove :: proc "contextless" (id: Id) {
 			w.event.last = w.previous
 		}
 	}
-	g_details[id].waits = 0
+	g_threads_cold[id].waits = 0
 }
 
 // Returns a vector that raises the event, or 0 when they have run out.
@@ -116,9 +116,9 @@ sleep_ms :: proc "contextless" (ms: u64) {
 
 // Keeps other threads out for longer than a spinlock may, also across a wait. Foundations 11.4
 Mutex :: struct {
-	taken:       bool,
-	passed_over: u32, // threads at the front of the queue that were woken once and came too late
-	waiting:     Queue,
+	taken:    bool,
+	handoffs: u32, // threads at the front of the queue that were woken once and came too late
+	waiting:  Queue,
 }
 
 mutex_lock :: proc "contextless" (m: ^Mutex) {
@@ -127,7 +127,7 @@ mutex_lock :: proc "contextless" (m: ^Mutex) {
 	if m.taken {
 		block(&m.waiting, 0)
 		if m.taken { // another was quicker, but not a second time
-			m.passed_over += 1
+			m.handoffs += 1
 			block(&m.waiting, 0, first = true)
 		}
 	}
@@ -149,8 +149,8 @@ mutex_unlock :: proc "contextless" (m: ^Mutex) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
 	// Handing it over every time would make all wait for the turn of each, and never end.
-	if m.passed_over > 0 {
-		m.passed_over -= 1
+	if m.handoffs > 0 {
+		m.handoffs -= 1
 	} else {
 		m.taken = false
 	}

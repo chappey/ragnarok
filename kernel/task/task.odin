@@ -40,8 +40,8 @@ Task :: struct {
 	generation: u32,
 	used:       bool,
 	started:    bool,
-	over:       bool, // it gets no more handles
-	gone:       bool, // nothing of it is left but this row
+	is_closing: bool, // it gets no more handles
+	has_ended:  bool, // nothing of it is left but this row
 	pages:      u64, // that count against its limit, without page tables
 	pages_most: u64,
 	thread_id:  thread.Id, // 0 before it starts and once it ends
@@ -76,7 +76,7 @@ count :: proc "contextless" () -> (tasks: u32) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
 	for &row in g_tasks {
-		tasks += 1 if row.used && !row.gone else 0
+		tasks += 1 if row.used && !row.has_ended else 0
 	}
 	return
 }
@@ -114,7 +114,7 @@ create :: proc "contextless" (name: string, file: ^memory.Region, pages_most: u6
 			if !row.used {
 				generation := row.generation + 1
 				row = {name = name, refs = 1, generation = generation, used = true, pages_most = pages_most, handles = row.handles}
-				row.ended.forever = true
+				row.ended.stays_raised = true
 				t = &row
 				break
 			}
@@ -396,7 +396,7 @@ teardown :: proc "contextless" (t: ^Task) {
 	{
 		interrupts := arch.lock(&g_lock)
 		defer arch.unlock(&g_lock, interrupts)
-		t.over = true // no handle comes in any more
+		t.is_closing = true // no handle comes in any more
 	}
 	if t.vspace.root != 0 {
 		thread.vspace_leave(t.vspace.root)
@@ -413,7 +413,7 @@ teardown :: proc "contextless" (t: ^Task) {
 	// Under one lock, as the row can be used again right after it.
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
-	intrinsics.atomic_store(&t.gone, true)
+	intrinsics.atomic_store(&t.has_ended, true)
 	thread.raise(&t.ended)
 	t.used = t.refs != 0
 }

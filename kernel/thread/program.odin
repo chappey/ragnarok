@@ -20,7 +20,7 @@ program_start :: proc "contextless" (name: string, entry: proc "contextless" () 
 			continue
 		}
 		t^ = {stack_top = t.stack_top, stack = arch.stack_prepare(t.stack_top, thread_begin), vspace = vspace}
-		g_details[id] = {name = name, entry = entry, argument = argument, begin = begin}
+		g_threads_cold[id] = {name = name, entry = entry, argument = argument, begin = begin}
 		wake(id)
 		return id
 	}
@@ -31,13 +31,13 @@ program_start :: proc "contextless" (name: string, entry: proc "contextless" () 
 begin :: proc "contextless" () -> [3]u64 {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
-	return g_details[g_runs[arch.core().index].current].begin
+	return g_threads_cold[g_core_states[arch.core().index].current].begin
 }
 
 // Ends the calling thread of a program. Its row is free once another thread has the core.
 exit :: proc "contextless" () -> ! {
 	arch.lock(&g_lock)
-	g_threads[g_runs[arch.core().index].current].state = .None
+	g_threads[g_core_states[arch.core().index].current].state = .None
 	schedule()
 	arch.trap()
 }
@@ -47,7 +47,7 @@ exit :: proc "contextless" () -> ! {
 cancel :: proc "contextless" (id: Id) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
-	t, d := &g_threads[id], &g_details[id]
+	t, d := &g_threads[id], &g_threads_cold[id]
 	d.cancelled = true
 	if t.state == .Waiting && d.can_cancel {
 		t.timed_out = true
@@ -83,10 +83,10 @@ shootdown :: proc "contextless" (vspace: memory.Phys_Addr, request: Tlb_Request)
 		interrupts := arch.lock(&g_lock)
 		defer arch.unlock(&g_lock, interrupts)
 		self := arch.core().index
-		if t := &g_threads[g_runs[self].current]; request == .Leave && t.vspace == vspace {
+		if t := &g_threads[g_core_states[self].current]; request == .Leave && t.vspace == vspace {
 			t.vspace = 0
 		}
-		for &run, i in g_runs {
+		for &run, i in g_core_states {
 			if run.vspace != vspace {
 				continue
 			}
@@ -102,7 +102,7 @@ shootdown :: proc "contextless" (vspace: memory.Phys_Addr, request: Tlb_Request)
 	if !others { // mostly, as a program has one thread. What other programs are up to is no reason to wait
 		return
 	}
-	for &run in g_runs {
+	for &run in g_core_states {
 		for intrinsics.atomic_load_explicit(&run.request, .Acquire) != .None {
 			arch.pause()
 		}
@@ -111,7 +111,7 @@ shootdown :: proc "contextless" (vspace: memory.Phys_Addr, request: Tlb_Request)
 
 // Does what was asked of this core. Needs g_lock.
 @(private)
-tlb_request_handle :: proc "contextless" (run: ^Run) {
+tlb_request_handle :: proc "contextless" (run: ^Core_State) {
 	switch run.request {
 	case .None:  return
 	case .Flush: arch.write_cr3(u64(run.vspace))

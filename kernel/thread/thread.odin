@@ -38,11 +38,11 @@ Thread :: struct #align (64) {
 	next, previous: Id, // in the one queue it is in. Foundations 7.1
 	stack:          u64, // where its registers are while it does not run
 	deadline_us:    u64, // 0 is none
-	waits_in:       ^Queue, // or nil
+	queue:          ^Queue, // or nil
 	vspace:         memory.Phys_Addr, // the page tables of its program, 0 for a thread of the kernel
 	stack_top:      u64,
 	core:           u32, // where it runs, or did last
-	left_us:        u32, // of its slice
+	slice_left_us:  u32, // of its slice
 	state:          State,
 	priority:       Priority,
 	timed_out:      bool,
@@ -50,7 +50,7 @@ Thread :: struct #align (64) {
 #assert(size_of(Thread) == 64)
 
 @(private)
-Detail :: struct {
+Thread_Cold :: struct {
 	name:   string,
 	entry:  proc "contextless" () -> !,
 	argument: rawptr,
@@ -63,7 +63,7 @@ Detail :: struct {
 
 // What one core does.
 @(private)
-Run :: struct #align (64) {
+Core_State :: struct #align (64) {
 	current:      Id, // its thread, 0 until the core has started
 	vspace:       memory.Phys_Addr, // the page tables it has loaded, 0 for the kernel's
 	request:      Tlb_Request, // what another core wants done about them
@@ -84,13 +84,13 @@ g_lock := arch.Lock{rank = .Threads}
 @(private)
 g_threads: []Thread
 @(private)
-g_details: []Detail
+g_threads_cold: []Thread_Cold
 @(private)
 g_count:   Id // rows of the kernel in use, without row 0
 @(private)
 g_programs_first: Id // the row from which on threads of programs are
 @(private)
-g_runs:    []Run
+g_core_states:    []Core_State
 @(private)
 g_idle:    []u64 // a bit for each core that has nothing to do and is not yet sent anything
 @(private)
@@ -104,18 +104,18 @@ init :: proc "contextless" () {
 	g_programs_first = Id(1 + cores + THREADS_MOST)
 	rows := int(g_programs_first) + PROGRAM_THREADS_MOST
 	g_threads = memory.boot_push(Thread, rows)
-	g_details = memory.boot_push(Detail, rows)
+	g_threads_cold = memory.boot_push(Thread_Cold, rows)
 	g_waits = memory.boot_push(Wait, rows * WAITS_MOST)
-	g_runs = memory.boot_push(Run, cores)
+	g_core_states = memory.boot_push(Core_State, cores)
 	g_idle = memory.boot_push(u64, (cores + 63) / 64)
-	for &run in g_runs {
+	for &run in g_core_states {
 		run.sleepers = memory.boot_push(Id, rows)
 		g_count += 1
-		g_details[g_count] = {name = "idle", entry = idle}
+		g_threads_cold[g_count] = {name = "idle", entry = idle}
 	}
 	g_reschedule_vector = interrupt.vector_alloc("reschedule", proc "contextless" (_: rawptr) {
 		interrupts := arch.lock(&g_lock)
-		tlb_request_handle(&g_runs[arch.core().index])
+		tlb_request_handle(&g_core_states[arch.core().index])
 		schedule()
 		arch.unlock(&g_lock, interrupts)
 	})
@@ -127,9 +127,9 @@ init :: proc "contextless" () {
 
 	g_count += 1
 	g_threads[g_count] = {state = .Running}
-	g_details[g_count] = {name = "main"}
-	g_runs[0].current = g_count
-	g_runs[0].since_us = arch.tsc_us()
+	g_threads_cold[g_count] = {name = "main"}
+	g_core_states[0].current = g_count
+	g_core_states[0].since_us = arch.tsc_us()
 	cores_start_all()
 }
 
@@ -144,7 +144,7 @@ start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, pr
 	defer arch.unlock(&g_lock, interrupts)
 	g_count += 1
 	g_threads[g_count] = {stack = stack, stack_top = top, priority = priority}
-	g_details[g_count] = {name = name, entry = entry}
+	g_threads_cold[g_count] = {name = name, entry = entry}
 	wake(g_count)
 }
 
@@ -161,13 +161,13 @@ argument :: proc "contextless" () -> rawptr {
 	defer if interrupts {
 		arch.sti()
 	}
-	return g_details[g_runs[arch.core().index].current].argument
+	return g_threads_cold[g_core_states[arch.core().index].current].argument
 }
 
 // The first thing a new thread runs, with the lock that schedule was called under.
 @(private)
 thread_begin :: proc "c" () -> ! {
-	entry := g_details[g_runs[arch.core().index].current].entry
+	entry := g_threads_cold[g_core_states[arch.core().index].current].entry
 	arch.unlock(&g_lock, true)
 	entry()
 }
@@ -193,9 +193,9 @@ info :: proc "contextless" (number: int) -> (i: Info) {
 	if number < 1 || number >= len(g_threads) {
 		return
 	}
-	t, d := g_threads[number], g_details[number]
+	t, d := g_threads[number], g_threads_cold[number]
 	i = {d.name, t.state, t.core, d.ran_us}
-	if run := g_runs[t.core]; t.state == .Running {
+	if run := g_core_states[t.core]; t.state == .Running {
 		i.ran_us += arch.tsc_us() - run.since_us
 	}
 	return
@@ -208,7 +208,7 @@ info :: proc "contextless" (number: int) -> (i: Info) {
 @(private)
 schedule :: proc "contextless" () {
 	index := arch.core().index
-	run := &g_runs[index]
+	run := &g_core_states[index]
 	old := run.current
 	own_idle := Id(index + 1)
 	is_idle := old == own_idle
@@ -229,10 +229,10 @@ schedule :: proc "contextless" () {
 		}
 		t.state = .Ready
 		if !is_idle && now < run.slice_end_us { // it gave way to more urgent work, and is still next
-			t.left_us = u32(run.slice_end_us - now)
+			t.slice_left_us = u32(run.slice_end_us - now)
 			queue_push_first(&g_ready[t.priority], old)
 		} else if !is_idle {
-			t.left_us = SLICE_US
+			t.slice_left_us = SLICE_US
 			queue_push(&g_ready[t.priority], old)
 		}
 	}
@@ -245,8 +245,8 @@ schedule :: proc "contextless" () {
 		queue_remove(&g_ready[best], next)
 		g_idle[index / 64] &~= 1 << (index % 64)
 	}
-	g_details[old].ran_us += now - run.since_us
-	run.current, run.since_us, run.slice_end_us = next, now, now + u64(g_threads[next].left_us)
+	g_threads_cold[old].ran_us += now - run.since_us
+	run.current, run.since_us, run.slice_end_us = next, now, now + u64(g_threads[next].slice_left_us)
 	g_threads[next].state = .Running
 	g_threads[next].core = index
 	timer_set(run, next == own_idle)
@@ -264,7 +264,7 @@ schedule :: proc "contextless" () {
 
 // Wakes this core for the first deadline, or at the end of the slice.
 @(private)
-timer_set :: proc "contextless" (run: ^Run, is_idle: bool) {
+timer_set :: proc "contextless" (run: ^Core_State, is_idle: bool) {
 	wake := max(u64) if is_idle else run.slice_end_us
 	for sleeper in run.sleepers[:run.sleeping] {
 		wake = min(wake, g_threads[sleeper].deadline_us)
@@ -281,7 +281,7 @@ timer_set :: proc "contextless" (run: ^Run, is_idle: bool) {
 timer_fired :: proc "contextless" (_: rawptr) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
-	run := &g_runs[arch.core().index]
+	run := &g_core_states[arch.core().index]
 	now := arch.tsc_us()
 	for i := u32(0); i < run.sleeping; {
 		id := run.sleepers[i]
@@ -299,13 +299,13 @@ timer_fired :: proc "contextless" (_: rawptr) {
 @(private)
 wake :: proc "contextless" (id: Id) {
 	t := &g_threads[id]
-	if t.waits_in != nil {
-		queue_remove(t.waits_in, id)
-		t.waits_in = nil
+	if t.queue != nil {
+		queue_remove(t.queue, id)
+		t.queue = nil
 	}
 	waits_remove(id)
 	if t.deadline_us != 0 {
-		run := &g_runs[t.core]
+		run := &g_core_states[t.core]
 		for &sleeper in run.sleepers[:run.sleeping] {
 			if sleeper == id {
 				run.sleeping -= 1
@@ -315,7 +315,7 @@ wake :: proc "contextless" (id: Id) {
 		}
 		t.deadline_us = 0
 	}
-	t.state, t.left_us = .Ready, SLICE_US
+	t.state, t.slice_left_us = .Ready, SLICE_US
 	queue_push(&g_ready[t.priority], id)
 
 	core, found := core_pick(t)
@@ -337,8 +337,8 @@ core_pick :: proc "contextless" (t: ^Thread) -> (core: u32, ok: bool) {
 			return u32(i) * 64 + u32(intrinsics.count_trailing_zeros(word)), true
 		}
 	}
-	for run, i in g_runs {
-		if int(run.current) > len(g_runs) && g_threads[run.current].priority < t.priority {
+	for run, i in g_core_states {
+		if int(run.current) > len(g_core_states) && g_threads[run.current].priority < t.priority {
 			return u32(i), true
 		}
 	}
@@ -355,11 +355,11 @@ block :: proc "contextless" (queue: ^Queue, deadline_us: u64, first := false) ->
 	if deadline_us != 0 && arch.tsc_us() >= deadline_us {
 		return false
 	}
-	run := &g_runs[c.index]
+	run := &g_core_states[c.index]
 	id := run.current
 	t := &g_threads[id]
 	t.state, t.timed_out = .Waiting, false
-	t.waits_in, t.deadline_us = queue, deadline_us
+	t.queue, t.deadline_us = queue, deadline_us
 	if queue != nil {
 		if first {
 			queue_push_first(queue, id)

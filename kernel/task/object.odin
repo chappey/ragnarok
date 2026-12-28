@@ -81,7 +81,7 @@ object_unref :: proc "contextless" (object: Object) {
 			o.refs -= 1
 			if o.refs == 0 && !o.started {
 				o.started, unused = true, o // so that nobody else finds it unused
-			} else if o.refs == 0 && o.gone {
+			} else if o.refs == 0 && o.has_ended {
 				o.used = false
 			}
 		}
@@ -148,7 +148,7 @@ handle_lookup :: proc "contextless" ($T: typeid, t: ^Task, handle: u64, rights: 
 handle_add :: proc "contextless" (t: ^Task, object: Object, rights: Rights) -> (handle: u64) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
-	if object == nil || t.over {
+	if object == nil || t.is_closing {
 		return 0
 	}
 	for &h, i in t.handles[1:] {
