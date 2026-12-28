@@ -414,7 +414,8 @@ stream_wants_more :: proc "contextless" (r: ^Response) -> bool {
 // Waits for the header, whose fields are in `head` then, one in each line.
 stream_head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) {
 	head.length = -1
-	end := silence_end(r.session.c, SILENCE_US)
+	// The session can have ended while the body was sent, and has no connection then. stream_wait says why.
+	end := silence_end(r.session.c, SILENCE_US) if r.session.c != nil else 0
 	for r.stream.status == 0 {
 		if problem = stream_wait(r, end); problem != "" {
 			return
