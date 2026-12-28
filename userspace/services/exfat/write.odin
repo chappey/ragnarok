@@ -16,13 +16,13 @@ BITMAP_AT :: ipc.FILE_BYTES + 2 * ipc.SECTOR_BYTES_MOST
 SET_ENTRIES_MOST :: 256 // a file entry and as many as it can count
 DRAFTS_MOST :: 4 // our choice: files that are being written
 
-// A file that has no name yet.
+// A file being written, which has no directory entry yet.
 Draft :: struct {
 	open:       bool,
 	client:     int,
 	file:       File, // its clusters and size so far
 	last:       u32, // cluster
-	is_broken:  bool, // the disk failed while it was written, so nobody knows what it has
+	is_broken:  bool, // a write failed, so its contents are unknown
 	path:       [ipc.PATH_BYTES_MOST]u8,
 	path_count: int,
 }
@@ -30,17 +30,17 @@ Draft :: struct {
 g_drafts: [DRAFTS_MOST]Draft
 g_writes, g_failures: u64 // since the start, so that a check notices them
 
-// Which clusters are taken, and what it means for the volume that some change is not complete.
+// The allocation bitmap, and the state of the VolumeDirty flag while changes are under way.
 g_alloc: struct {
 	bitmap:    File,
-	sector:    u64, // the one at BITMAP_AT; 0 means none
-	dirty:     bool, // it is newer than the disk
-	next:      u32, // the cluster to try first: behind the last one taken, so that what was freed stays as it was for long
-	changes:   int, // begun and not ended, each draft among them
-	stays_dirty: bool, // the volume was that before the first of those, or one of them went wrong
+	sector:    u64, // the bitmap sector cached at BITMAP_AT; 0: none
+	dirty:     bool, // that sector has changes the disk does not have yet
+	next:      u32, // the cluster to try first: after the last one allocated, so freed ones are reused late
+	changes:   int, // in progress, with one for each draft
+	stays_dirty: bool, // VolumeDirty was set before the first of them, or one failed
 }
 
-// The change to a directory that is going on. There is one at a time, from its first step to its last.
+// The directory change in progress. Only one runs at a time.
 g_change: struct {
 	above:      Dir_Slot, // the entry set of the parent directory itself
 	using slot: Dir_Slot, // the entry set that the change is about, or the room for one
@@ -51,8 +51,8 @@ g_change: struct {
 	length:     int,
 	hash:       u16,
 }
-// Finds what a change is about: the directory, and what `path` names in it if that is there. Every
-// change begins here.
+// Fills in g_change for `path`: its directory, and the entry set of that name if it exists. Every
+// directory change starts here.
 change_find :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	n := &g_change
 	n^ = {}
@@ -66,14 +66,14 @@ change_find :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	if !g_volume.writable || !g_dir.file.is_directory {
 		return .Refused
 	}
-	if g_dir.file.size % u64(g_volume.cluster_bytes) != 0 { // a damaged folder, whose entries we would lose
+	if g_dir.file.size % u64(g_volume.cluster_bytes) != 0 { // damaged, and growing it would lose entries
 		return .Broken
 	}
 	n.parent, n.above = g_dir.file, g_parent_slot
 	return change_name(path[slash:])
 }
 
-// Looks for a name in the directory of the change.
+// Looks up a name in the directory of the change.
 change_name :: proc "contextless" (name: string) -> ipc.Fs_Error {
 	n := &g_change
 	n.exists = false
@@ -104,8 +104,8 @@ change_begin :: proc "contextless" () -> bool {
 	return true
 }
 
-// Every change that began ends here, also one that failed. A broken one may be half on the disk, and then the volume
-// says so for good.
+// Ends a change, also a failed one. After .Broken it may be half on the disk, so VolumeDirty then stays set
+// until a repair.
 change_end :: proc "contextless" (error: ipc.Fs_Error) -> ipc.Fs_Error {
 	g_alloc.changes -= 1
 	g_alloc.stays_dirty ||= error == .Broken
@@ -113,7 +113,7 @@ change_end :: proc "contextless" (error: ipc.Fs_Error) -> ipc.Fs_Error {
 	return error if good else .Broken
 }
 
-// How many entries the name of the change takes, and the two before it.
+// The size of an entry set with the name of the change: file, stream extension and name entries.
 name_entries :: proc "contextless" () -> int {
 	return 2 + math.ceil_div(g_change.length, NAME_ENTRY_UNITS)
 }
@@ -151,7 +151,7 @@ draft_within :: proc "contextless" (path: string) -> bool {
 	return false
 }
 
-// Whether a path is that of `to`, or of something below it.
+// Whether `path` is `to` or lies below it.
 path_leads :: proc "contextless" (to, path: string) -> (there, below: bool) #optional_ok {
 	to, path := to, path
 	for {
@@ -180,7 +180,7 @@ file_find :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	return .Refused if g_change.exists && (g_change.old.is_directory || g_change.attributes & ATTR_READ_ONLY != 0) else .None
 }
 
-// Begins a file for a client, which has no other one open.
+// Starts a draft for a client, which can have one.
 draft_create :: proc "contextless" (client: int, path: string) -> ipc.Fs_Error {
 	if draft_of(client) != nil || draft_is_open(path) {
 		return .Busy
@@ -202,7 +202,7 @@ draft_create :: proc "contextless" (client: int, path: string) -> ipc.Fs_Error {
 	return .Busy
 }
 
-// Adds the first `count` bytes of that memory. All but the last chunk have FILE_BYTES.
+// Appends the first `count` bytes of the shared buffer. All chunks but the last have FILE_BYTES.
 draft_append :: proc "contextless" (d: ^Draft, count: int) -> (error: ipc.Fs_Error) {
 	v, f := &g_volume, &d.file
 	if d.is_broken {
@@ -237,7 +237,7 @@ draft_append :: proc "contextless" (d: ^Draft, count: int) -> (error: ipc.Fs_Err
 	return .None
 }
 
-// Writes over `bytes` of a draft from `offset` on, which must all be there already.
+// Overwrites a part of a draft that has been written already.
 draft_patch :: proc "contextless" (d: ^Draft, offset: u64, bytes: []u8) -> (error: ipc.Fs_Error) {
 	if d.is_broken {
 		return .Broken
@@ -261,7 +261,7 @@ draft_patch :: proc "contextless" (d: ^Draft, offset: u64, bytes: []u8) -> (erro
 	return .None
 }
 
-// Ends a file: gives it its name, or forgets it.
+// Ends a draft: gives it its name, or discards it.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#81-recommended-write-ordering
 draft_finish :: proc "contextless" (d: ^Draft, keep: bool, modified: i64 = 0) -> ipc.Fs_Error {
 	d.open = false
@@ -269,7 +269,7 @@ draft_finish :: proc "contextless" (d: ^Draft, keep: bool, modified: i64 = 0) ->
 	may_have_name := false
 	if keep && !d.is_broken {
 		error = draft_commit(d, modified)
-		may_have_name = error == .None || error == .Broken // if the disk failed then, its clusters stay taken
+		may_have_name = error == .None || error == .Broken // after .Broken the name may be there
 	}
 	if !may_have_name && d.file.first != 0 && !clusters_free(d.file) {
 		error = .Broken
@@ -277,7 +277,7 @@ draft_finish :: proc "contextless" (d: ^Draft, keep: bool, modified: i64 = 0) ->
 	return change_end(error)
 }
 
-// The directory is looked at anew, as other changes may have come between.
+// Looks the name up again, as the directory may have changed since draft_create.
 draft_commit :: proc "contextless" (d: ^Draft, modified: i64) -> ipc.Fs_Error {
 	n := &g_change
 	if error := file_find(string(d.path[:d.path_count])); error != .None {
@@ -289,36 +289,36 @@ draft_commit :: proc "contextless" (d: ^Draft, modified: i64) -> ipc.Fs_Error {
 			return error
 		}
 	}
-	// What the name leads to must be there before it, and so must the room for it.
+	// The data and the directory cluster must be on the disk before the entry that refers to them.
 	return .None if caches_flush() && file_commit(d.file, modified) && (!n.exists || old_clusters_free()) else .Broken
 }
 
 // -- The disk --
 
-// Asks for whole sectors to be written from `from` in the memory it shares with the disk.
+// Writes whole sectors from `from` in the shared buffer.
 sectors_write :: proc "contextless" (first: u64, count: u32, from: int) -> bool {
 	per := g_volume.sector_size / g_disk.block_size
 	return disk_move(.Write, first * u64(per), count * per, from)
 }
 
-// While something changes, whatever fails can leave the change half done.
+// Any failure keeps VolumeDirty set, as it can leave a change half done.
 disk_move :: proc "contextless" (op: ipc.Block_Op, first: u64, count: u32, at: int) -> bool {
 	good := g_move(op, first, count, at)
 	g_writes += 1 if op == .Write else 0
 	if !good {
 		g_failures += 1
 		g_alloc.stays_dirty = true
-		g_free.is_known = false // what is in memory of the bitmap may never get to the disk
+		g_free.is_known = false // the cached bitmap sector may never reach the disk
 	}
 	return good
 }
 
-// Returns once what was written so far would survive a power cut.
+// Returns once all sectors written so far would survive a power cut.
 disk_flush :: proc "contextless" () -> bool {
 	return sectors_write(0, 0, 0)
 }
 
-// Marks the volume as being changed, or not any more unless it was found that way or something failed.
+// Sets VolumeDirty, or clears it unless it was set before or something failed.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#31132-volumedirty-field
 dirty_set :: proc "contextless" (dirty: bool) -> bool {
 	disk_flush() or_return
@@ -344,7 +344,7 @@ caches_write :: proc "contextless" () -> bool {
 	return true
 }
 
-// Returns once every change so far would survive a power cut.
+// The same, with the cached FAT and bitmap sectors written first.
 caches_flush :: proc "contextless" () -> bool {
 	return caches_write() && disk_flush()
 }
@@ -376,7 +376,7 @@ bitmap_find :: proc "contextless" () -> bool {
 	return true
 }
 
-// The byte that has the bit of a cluster.
+// The byte of the bitmap with the bit of a cluster, at BITMAP_AT.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#715-allocation-bitmap
 bitmap_byte :: proc "contextless" (cluster: u32) -> (byte: ^u8, ok: bool) {
 	offset := u64(cluster - 2) / 8
@@ -413,7 +413,8 @@ cluster_alloc :: proc "contextless" () -> (cluster: u32, error: ipc.Fs_Error) {
 	return 0, .Full
 }
 
-// Frees the clusters of a file, all or those behind the first `kept`. What the table says of a free one means nothing, so it stays.
+// Frees the clusters of a file, or only those after the first `kept`. Their FAT entries stay, as those of free clusters
+// mean nothing.
 clusters_free :: proc "contextless" (file: File, kept: u64 = 0) -> bool {
 	file := file
 	bytes := u64(g_volume.cluster_bytes)
@@ -464,7 +465,7 @@ sector_find :: proc "contextless" (f: ^File, offset: u64) -> (sector: u64, ok: b
 	return fat.cluster_sector(&g_volume, cluster) + offset % u64(v.cluster_bytes) / u64(v.sector_size), true
 }
 
-// Finds unused entries in a row for a new set. The directory grows if it has to.
+// Finds a run of unused entries for a new set, and grows the directory if there is none.
 slots_find :: proc "contextless" () -> ipc.Fs_Error {
 	n, v := &g_change, &g_volume
 	run := 0
@@ -487,7 +488,7 @@ slots_find :: proc "contextless" () -> ipc.Fs_Error {
 			}
 		}
 		type := &g_disk.data.bytes[SECTOR_AT + at]
-		if ended && type^ != TYPE_END { // would come back to life behind the new set
+		if ended && type^ != TYPE_END { // stale entries after the end would become visible
 			return .Broken
 		}
 		ended |= type^ == TYPE_END
@@ -506,7 +507,7 @@ slots_find :: proc "contextless" () -> ipc.Fs_Error {
 	}
 }
 
-// Has the directory end in the next sector and not in this one, before anything of the set is there.
+// Moves the end of the directory to the next sector, before any of the new set is written.
 // `offset` is that of the last entry of the sector, which lies at SECTOR_AT.
 end_move :: proc "contextless" (offset: u64) -> bool {
 	entries := g_disk.data.bytes[SECTOR_AT:][:g_volume.sector_size]
@@ -585,12 +586,12 @@ cluster_clear :: proc "contextless" (cluster: u32) -> bool {
 
 g_set: [SET_ENTRIES_MOST * ENTRY_BYTES]u8
 
-// Its bytes stay until the next one is read or made.
+// Reads an entry set to g_set, which the next set_read or set_make overwrites.
 set_read :: proc "contextless" (p: Dir_Slot) -> (set: []u8, ok: bool) {
 	p := p
 	size := u64(g_volume.sector_size)
 	set = g_set[:p.entries * ENTRY_BYTES]
-	for done := 0; done < len(set); { // by way of what set_write also uses, as the start may hold a file
+	for done := 0; done < len(set); { // through SECTOR_AT, as the start of the buffer may hold file data
 		offset := u64(p.index) * ENTRY_BYTES + u64(done)
 		sector := sector_find(&p.parent, offset) or_return
 		sectors_read(sector, 1, SECTOR_AT) or_return
@@ -633,7 +634,7 @@ set_name :: proc "contextless" (set: []u8) {
 	}
 }
 
-// Puts a set in its place, from the last sector to the first: it is not there before its file entry is.
+// Writes a set from its last sector to its first: it does not exist until its file entry does.
 set_write :: proc "contextless" (p: Dir_Slot, set: []u8) -> bool {
 	p := p
 	file := (^File_Entry)(&set[0])

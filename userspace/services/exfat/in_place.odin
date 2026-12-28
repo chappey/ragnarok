@@ -80,7 +80,7 @@ place_find :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	return .None if g_change.old.size <= u64(g_volume.clusters) * u64(g_volume.cluster_bytes) else .Broken
 }
 
-// Gives a file the clusters for that many bytes. What it had until then stays as it is on the disk.
+// Allocates clusters up to `size` bytes. The old ones and their contents stay in place.
 @(private="file")
 file_grow :: proc "contextless" (f: ^File, size: u64) -> ipc.Fs_Error {
 	bytes := u64(g_volume.cluster_bytes)
@@ -152,7 +152,7 @@ part_fill :: proc "contextless" (into, bytes: []u8, from: u64) {
 	}
 }
 
-// Writes where the contents are and when they changed, and tells those who have the file open.
+// Writes the new clusters, sizes and time to the entry set, and updates readers of the file.
 @(private="file")
 entry_update :: proc "contextless" (f: ^File) -> bool {
 	n := &g_change

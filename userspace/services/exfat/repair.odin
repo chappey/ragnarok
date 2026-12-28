@@ -7,9 +7,9 @@ import "lib:ipc"
 import "lib:math"
 
 /*
-Puts right what a check has found, as far as nothing can be lost by that. It frees no cluster and writes over no file.
-After each thing that it does the whole volume is checked again, and only a check that finds nothing takes the mark of a
-change that was cut short away. So it can be cut short itself at any time, and done once more. Services 3.12
+Repairs what a check has found where nothing can be lost by it. It frees no cluster and overwrites no file.
+After each repair the whole volume is checked again, and only a check that finds nothing clears VolumeDirty.
+So it can be interrupted at any time and run again. Services 3.12
 
   - A chain that goes on behind the end of its file ends there.
   - Lost clusters become files in a new folder. All of that is on the disk before the folder gets its name, in one step.
@@ -44,7 +44,7 @@ Piece :: struct {
 	first, count: u32, // clusters
 }
 
-// Whether others must not write now. One that nobody goes on with is over.
+// Whether a repair blocks writes. One that its client has abandoned is ended here.
 repair_holds :: proc "contextless" () -> bool {
 	k := &g_check
 	if !k.on || !k.repair.on {
@@ -69,7 +69,7 @@ repair_end :: proc "contextless" () -> bool {
 	return change_end(.None if good else .Broken) == .None
 }
 
-// What to do about what was found. Nothing, for a check alone, and where anything is in doubt.
+// Starts the next repair for what was found: none for a check alone, or where anything is in doubt.
 repair_plan :: proc "contextless" () -> bool {
 	k := &g_check
 	p, r := &k.repair, &k.report

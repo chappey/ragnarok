@@ -3,8 +3,8 @@ package exfat
 import "base:intrinsics"
 import "lib:ipc"
 
-// How much room there is. The bitmap is only read for it when somebody asks, and once: from then on whatever takes or
-// frees a cluster counts as well. Services 3.10
+// Free space. The bitmap is counted when a client first asks; after that, each cluster that is allocated or freed
+// adjusts the count. Services 3.10
 
 g_free: struct {
 	is_known: bool,
@@ -22,7 +22,7 @@ room :: proc "contextless" (c: ^ipc.Fs_Channel) -> ipc.Fs_Error {
 
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#715-allocation-bitmap
 free_count :: proc "contextless" () -> bool {
-	caches_write() or_return // the last change to the bitmap may only be in memory
+	caches_write() or_return // the disk may lack the last change to the bitmap
 	bitmap_find() or_return
 	clusters := u64(g_volume.clusters)
 	bytes, taken := (clusters + 7) / 8, u64(0)

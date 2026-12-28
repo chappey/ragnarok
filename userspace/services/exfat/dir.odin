@@ -5,24 +5,24 @@ import "lib:ipc"
 import "lib:math"
 import "lib:time"
 
-// The place of a reader in a directory. The sector it is in stays at SECTOR_AT.
+// A position in a directory. The sector it is in stays at SECTOR_AT.
 Dir :: struct {
 	file:   File,
 	index:  int, // of the next 32-byte entry
 	done:   bool,
 	failed: bool, // the last read failed; the next one tries again
 	damaged: bool, // since it was opened: entries may be missing, or the directory ended early
-	is_open: bool, // by a client. All else is zero for an empty file too
+	is_open: bool, // by a client; needed as an empty file is all zeros
 	place:  Place, // of what is open
 }
 
-// Where the entry set of a file or directory is, which also tells empty ones apart.
+// Identifies a file or directory by its entry set, as empty files have no first cluster to compare.
 Place :: struct {
 	folder: u32, // its first cluster; 0: this is of the root itself
 	index:  int,
 }
 
-// An entry set, by the directory that has it.
+// The location of an entry set in its directory.
 Dir_Slot :: struct {
 	parent:  File,
 	index:   int,
@@ -45,7 +45,7 @@ Entry :: struct {
 }
 #assert(NAME_UNITS_MOST <= ipc.NAME_UNITS_MOST)
 
-// How far an entry set has been taken in.
+// An entry set while it is being read.
 Set :: struct {
 	left:       int, // secondary entries still to come; 0: there is no set
 	taken:      int,
@@ -56,9 +56,9 @@ Set :: struct {
 	modified_10ms: u8,
 }
 
-// Goes to a place that an earlier look at this directory has given, unless it is there.
+// Moves to an entry index that an earlier Next returned.
 dir_seek :: proc "contextless" (d: ^Dir, index: u64) -> bool {
-	wanted := int(min(index, DIR_BYTES_MOST / ENTRY_BYTES)) // never the -1 of a place that is not known
+	wanted := int(min(index, DIR_BYTES_MOST / ENTRY_BYTES)) // never -1, which marks an unknown position
 	if d.index == wanted && !d.failed {
 		return true
 	}
@@ -71,7 +71,7 @@ dir_seek :: proc "contextless" (d: ^Dir, index: u64) -> bool {
 	return !d.failed
 }
 
-// Whether a directory that came to its end may have had more.
+// Whether a finished listing may lack entries.
 dir_is_broken :: proc "contextless" (d: ^Dir) -> bool {
 	return d.failed || d.damaged
 }
@@ -137,7 +137,7 @@ dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 	return false
 }
 
-// A zone that is not known counts as ours, which is UTC.
+// A time without a valid zone is taken as UTC.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#7410-utcoffset-fields
 @(private="file")
 modified_at :: proc "contextless" (f: ^File_Entry) -> i64 {
@@ -214,7 +214,7 @@ name_utf8 :: proc "contextless" (e: ^Entry, into: []u8) -> (count: int) {
 	return
 }
 
-// Turns a name into upper case, as it is looked for, and returns the hash of that.
+// Converts a name to upper case in place, for comparing, and returns its NameHash.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#764-namehash-field
 name_upper :: proc "contextless" (units: []u16) -> (hash: u16) {
 	for &u in units {
@@ -237,7 +237,7 @@ name_matches :: proc "contextless" (e: ^Entry, units: []u16, hash: u16) -> bool 
 	return true
 }
 
-// Looks on in a directory for a name in upper case. If it is there, g_entry has it.
+// Searches the rest of a directory for an upper-case name. The match is left in g_entry.
 dir_find :: proc "contextless" (d: ^Dir, units: []u16, hash: u16) -> bool {
 	for dir_next(d, &g_entry) {
 		if name_matches(&g_entry, units, hash) {

@@ -7,11 +7,11 @@ package fat_service
 import "lib:fs/fat"
 import "lib:ipc"
 
-// Where sectors are kept in the memory it shares with the disk, behind what a file is read into
+// The buffer shared with the disk: file data first, then one cached FAT sector and one directory sector
 TABLE_AT  :: ipc.FILE_BYTES
 SECTOR_AT :: ipc.FILE_BYTES + ipc.SECTOR_BYTES_MOST
 
-// A file or directory, and the place of a reader in it.
+// A file or directory, with the read position in its cluster chain.
 File :: struct {
 	using chain:  fat.Chain,
 	size:         u32, // bytes; 0 for a directory
@@ -20,14 +20,14 @@ File :: struct {
 	modified:     i64, // as in ipc.Fs_Channel; its zone is not on the disk, so it is taken as UTC
 }
 
-g_table_sector: u32 // the sector at TABLE_AT; 0, the boot sector, means none
-g_move := ipc.block_move // how it is read: tests have a disk of their own
-g_disk: ^ipc.Block_Channel // the disk, and the memory that everything is read into
+g_table_sector: u32 // the FAT sector cached at TABLE_AT; 0: none
+g_move := ipc.block_move // replaced by tests, which have a disk in memory
+g_disk: ^ipc.Block_Channel // the channel to the disk, with the shared buffer
 g_volume: fat.Volume
-g_dir: Dir // what was opened last: its file, and the place in it if that is a directory
+g_dir: Dir // the result of the last open()
 g_entry: Entry
 g_dirs: [ipc.CLIENTS_MOST]Dir // what each client has open
-g_sector_client: int // the client whose directory has its sector at SECTOR_AT, or -1
+g_sector_client: int // whose directory sector is at SECTOR_AT, or -1
 
 when !#config(HOST, false) { // the tests have the other service too, and one name for both cannot be
 	@(export, link_name="program_main")
@@ -49,7 +49,7 @@ when !#config(HOST, false) { // the tests have the other service too, and one na
 	}
 }
 
-// A ipc.Fs_Handler.
+// An ipc.Fs_Handler.
 request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.Fs_Op, path, name: string) -> ipc.Fs_Error {
 	d := &g_dirs[client]
 	#partial switch op {
@@ -66,7 +66,7 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 			return .Not_Open
 		}
 		if g_sector_client != client {
-			d.index = -1 // so that its sector is read again
+			d.index = -1 // forces dir_seek to read its sector again
 			g_sector_client = client
 		}
 		if !dir_seek(d, c.offset) || !dir_next(d, &g_entry) {
@@ -90,7 +90,7 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 	return .None
 }
 
-// Asks for whole sectors and waits until they are at `into` in the memory it shares with the disk.
+// Reads whole sectors to `into` in the shared buffer, and waits for them.
 sectors_read :: proc "contextless" (first: u64, count: u32, into: int) -> bool {
 	per := g_volume.sector_size / g_disk.block_size
 	return g_move(.Read, first * u64(per), count * per, into)

@@ -7,39 +7,39 @@ package exfat
 import "lib:fs/fat"
 import "lib:ipc"
 
-// Where sectors are kept in the memory it shares with the disk, behind what a file is read into
+// The buffer shared with the disk: file data first, then one cached FAT sector and one directory sector
 TABLE_AT  :: ipc.FILE_BYTES
 SECTOR_AT :: ipc.FILE_BYTES + ipc.SECTOR_BYTES_MOST
 #assert(BOOT_REGION_SECTORS * ipc.SECTOR_BYTES_MOST <= ipc.FILE_BYTES)
 
 Volume :: struct {
 	using heap:  fat.Heap,
-	table_start: u64, // the sector of the allocation table in use
+	table_start: u64, // first sector of the active FAT
 	root:        u32,
-	table_sector: u64, // the one at TABLE_AT; 0, the boot sector, means none
-	table_dirty:  bool, // it is newer than the disk
+	table_sector: u64, // the FAT sector cached at TABLE_AT; 0: none
+	table_dirty:  bool, // that sector has changes the disk does not have yet
 	writable:    bool,
 }
 
-// A file or directory, and the place of a reader in it.
+// A file or directory, with the read position in its cluster chain.
 File :: struct {
 	using chain:  fat.Chain, // contiguous: NoFatChain
 	size:         u64, // bytes
-	valid:        u64, // of those, how many have been written
+	valid:        u64, // ValidDataLength: bytes beyond it read as zeros
 	is_directory: bool,
 	is_root:      bool,
-	modified:     i64, // as in ipc.Fs_Channel
-	modified_10ms: u8, // and how far into the two seconds that it counts in
+	modified:     i64, // Unix seconds, UTC; 0: not known
+	modified_10ms: u8, // Last10msIncrement, 0 to 199
 }
 
-g_disk: ^ipc.Block_Channel // the disk, and the memory that everything is read into
-g_move := ipc.block_move // how it is read and written: tests have a disk of their own
+g_disk: ^ipc.Block_Channel // the channel to the disk, with the shared buffer
+g_move := ipc.block_move // replaced by tests, which have a disk in memory
 g_volume: Volume
-g_dir: Dir // what was opened last: its file, and the place in it if that is a directory
+g_dir: Dir // the result of the last open()
 g_entry: Entry
 g_dirs: [ipc.CLIENTS_MOST]Dir // what each client has open
-g_sector_client: int // the client whose directory has its sector at SECTOR_AT, or -1
-g_parent_slot: Dir_Slot // where the entry set of what is open is; nothing for the root
+g_sector_client: int // whose directory sector is at SECTOR_AT, or -1
+g_parent_slot: Dir_Slot // the entry set of the last open(); empty for the root
 g_upcase: [0x10000]u16
 
 @(export, link_name="program_main")
@@ -60,7 +60,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 	ipc.fs_serve(request_handle, proc "contextless" (client: int) {
 		if draft := draft_of(client); draft != nil {
-			g_sector_client = -1 // this needs SECTOR_AT, where somebody else may be in the middle of a directory
+			g_sector_client = -1 // draft_finish uses SECTOR_AT
 			draft_finish(draft, keep = false)
 		}
 		g_dirs[client] = {}
@@ -68,7 +68,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	})
 }
 
-// A ipc.Fs_Handler.
+// An ipc.Fs_Handler.
 request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.Fs_Op, path, name: string) -> ipc.Fs_Error {
 	d := &g_dirs[client]
 	if op != .Next {
@@ -87,7 +87,7 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 		d^ = {}
 		open(path) or_return
 		f := &g_dir.file
-		// Whatever takes the name of a file has other clusters, as those of the old one are only free after that.
+		// A replacement never has the same first cluster: the old clusters are only freed once it is in place.
 		contents := u64(f.modified_10ms) << 32 | u64(f.first)
 		ipc.fs_opened(c, op, {file_size(f), f.modified, contents}, f.is_directory) or_return
 		d^ = g_dir
@@ -97,7 +97,7 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 			return .Not_Open
 		}
 		if g_sector_client != client {
-			d.index = -1 // so that its sector is read again
+			d.index = -1 // forces dir_seek to read its sector again
 			g_sector_client = client
 		}
 		if !dir_seek(d, c.offset) || !dir_next(d, &g_entry) {
@@ -136,7 +136,7 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 	return .None
 }
 
-// Whoever has a file open that is gone now cannot read on: its clusters may be another's, and its place too.
+// Closes a removed or replaced file for all its readers: its clusters and entry set may be reused.
 readers_close :: proc "contextless" (old: File, slot: Dir_Slot) {
 	for &d in g_dirs {
 		if d.is_open && (d.place == place_of(slot) || old.first != 0 && d.file.first == old.first) {
@@ -145,7 +145,7 @@ readers_close :: proc "contextless" (old: File, slot: Dir_Slot) {
 	}
 }
 
-// Whoever has a file or directory open goes along with it to another place.
+// Keeps a moved file or directory open for its readers.
 readers_move :: proc "contextless" (from, to: Dir_Slot) {
 	for &d in g_dirs {
 		if d.is_open && d.place == place_of(from) {
@@ -158,13 +158,13 @@ file_size :: proc "contextless" (f: ^File) -> u64 {
 	return 0 if f.is_directory else f.size
 }
 
-// Asks for whole sectors and waits until they are at `into` in the memory it shares with the disk.
+// Reads whole sectors to `into` in the shared buffer, and waits for them.
 sectors_read :: proc "contextless" (first: u64, count: u32, into: int) -> bool {
 	per := g_volume.sector_size / g_disk.block_size
 	return disk_move(.Read, first * u64(per), count * per, into)
 }
 
-// Finds the layout of the volume: from the main boot region, or if that is damaged or cannot be read from the backup.
+// Reads the layout of the volume from the main boot region, or from the backup if the main one is damaged or unreadable.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#3-main-and-backup-boot-regions
 volume_open :: proc "contextless" () -> ipc.Fs_Error {
 	if g_disk.block_size < 512 || g_disk.block_size > ipc.SECTOR_BYTES_MOST || g_disk.block_size & (g_disk.block_size - 1) != 0 || g_disk.blocks == 0 {
@@ -175,14 +175,14 @@ volume_open :: proc "contextless" () -> ipc.Fs_Error {
 	named := there && string(main.name[:]) == FILE_SYSTEM_NAME
 	// Only the main sector's flags are current, even if the rest of its region is damaged.
 	second := named && main.flags & FLAGS_ACTIVE_FAT != 0
-	one := main.fats == 1 // with two, only the transactions of another specification may write
+	one := main.fats == 1 // two FATs are TexFAT, which needs transactions to write
 	if named && region_check(0, main.sector_shift, second) {
 		g_volume.writable = one
 		return .None
 	}
-	for shift in u8(9) ..= 12 { // the backup's place depends on the sector size, which is in doubt
+	for shift in u8(9) ..= 12 { // the backup's location depends on the sector size, so try each
 		if region_check(BACKUP_REGION_AT, shift, second) {
-			// Which of two tables is in use, only the main sector knows. The other one may lead to the wrong clusters.
+			// Only the main sector says which of two FATs is active, and the stale one leads to wrong clusters.
 			return .None if there || main.fats == 1 else .Broken
 		}
 	}
@@ -273,7 +273,7 @@ table_entry :: proc "contextless" (cluster: u32) -> (entry: ^u32, ok: bool) {
 	return &([^]u32)(&g_disk.data.bytes[TABLE_AT])[cluster % per], true
 }
 
-// The cluster that is number `index` of the file; 0 if its chain ends before that.
+// The cluster at `index` in the chain of the file, or 0 if the chain is shorter.
 chain_cluster :: proc "contextless" (f: ^File, index: u64) -> (cluster: u32, ok: bool) {
 	return fat.chain_cluster(&g_volume, table_next, f, index)
 }
@@ -360,8 +360,8 @@ root_file :: proc "contextless" () -> File {
 	return {first = g_volume.root, size = DIR_BYTES_MOST, is_directory = true, is_root = true}
 }
 
-// How much of the root directory is searched for them, our choice: 32768 entries. Whoever makes a volume puts them there
-// first. A damaged one could otherwise have us read 256 MiB, a sector at a time, while init waits for this service.
+// How much of the root is searched for the bitmap and up-case table, our choice: 32768 entries. Formatters put them
+// first. A damaged volume could otherwise make us read 256 MiB, a sector at a time, while init waits.
 ROOT_LOOK_MOST :: u64(1) << 20
 
 // The entry of the root directory for the bitmap or the up-case table, which have the same fields at the

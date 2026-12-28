@@ -5,13 +5,13 @@ import "lib:fs/fat"
 import "lib:ipc"
 import "lib:time"
 
-// The place of a reader in a directory. The sector it is in stays at SECTOR_AT.
+// A position in a directory. The sector it is in stays at SECTOR_AT.
 Dir :: struct {
 	file:   File,
 	index:  int, // of the next 32-byte entry
 	done:   bool,
 	failed: bool, // the directory ended early: the disk failed or its chain is broken
-	is_open: bool, // by a client. All else is zero for an empty file too
+	is_open: bool, // by a client; needed as an empty file is all zeros
 }
 
 #assert(fat.NAME_UNITS_MOST <= ipc.NAME_UNITS_MOST)
@@ -31,9 +31,9 @@ entry_name :: proc "contextless" (e: ^Entry) -> string {
 	return string(e.name_bytes[:e.name_count])
 }
 
-// Goes to a place that an earlier look at this directory has given, unless it is there.
+// Moves to an entry index that an earlier Next returned.
 dir_seek :: proc "contextless" (d: ^Dir, index: u64) -> bool {
-	wanted := int(min(index, fat.DIR_ENTRIES_MOST)) // never the -1 of a place that is not known
+	wanted := int(min(index, fat.DIR_ENTRIES_MOST)) // never -1, which marks an unknown position
 	if d.index == wanted && !d.failed {
 		return true
 	}
@@ -139,7 +139,7 @@ entry_fill :: proc "contextless" (e: ^Entry, short: ^fat.Dir_Entry) {
 CASE_LOWER_STEM :: 0x08
 CASE_LOWER_EXTENSION :: 0x10
 
-// Whether a path can have it. A short one takes the place of a long one that is not.
+// Whether a path can contain the name. If a long name fails this, the short one is used.
 name_is_good :: proc "contextless" (units: []u16) -> bool {
 	if len(units) == 0 || units[0] == '.' && (len(units) == 1 || len(units) == 2 && units[1] == '.') {
 		return false
