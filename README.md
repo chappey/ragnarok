@@ -14,7 +14,7 @@ The kernel is small; the project is not. Most of the code is in the programs and
 
 It already boots to a working desktop with a tiling and floating window manager, terminal, text editor, file browser, PDF and Markdown reader, web browser (JavaScript is off until you allow it for a site), screen recorder, image and media tools, music and video player, HTTPS and SSH networking, a sandboxed WebAssembly runner, classic games (including DOOM and chess), a raven that shows you around, and Unix-style text and archive utilities. See [what works today](docs/architecture.md#today) for the full breakdown.
 
-Ragnarök has only been run inside QEMU, never on physical hardware. The drivers follow the published hardware specifications, but until they have met real devices, treat them as untested. Correctness relies on build-time `#assert`s, strict vet checks, and interactive verification in QEMU.
+Ragnarök has only been run inside QEMU, never on physical hardware. The drivers follow the published hardware specifications, but until they have met real devices, treat them as untested. Correctness relies on build-time `#assert`s, strict vet checks, and self-tests in QEMU.
 
 ![Ragnarök desktop: splash in terminal on the left, Hacker News in browse top-right, and live OpenStreetMap tiles in maps bottom-right](docs/screenshot.png)
 
@@ -42,6 +42,7 @@ The build tool is an Odin program in `meta/`. Run it from the repository root to
 odin run meta             # compile everything and build the bootable disk image
 odin run meta -- run      # build if needed and boot the desktop in QEMU
 odin run meta -- check    # type-check everything with all vet flags and verify docs
+odin run meta -- self-test # build, then boot in QEMU and try the basics
 odin run meta -- help     # see all commands (debugging, headless VMs, host RPC)
 ```
 

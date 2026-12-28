@@ -1,0 +1,19 @@
+# Windows open, take keys, and close.
+wait window terminal
+key super+r
+wait window launcher
+type calc
+shows calculator
+key enter
+wait window calc
+wait gone launcher
+key super+c
+wait gone calc
+open files 1:/
+shows bookmarks.ini
+click notes/
+key enter
+shows 1:/notes
+key super+c
+wait gone files
+wait ended files

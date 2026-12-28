@@ -28,8 +28,8 @@ WINDOW :: []string{
 }
 
 // The card is there all the same, so that programs find what they do on other machines.
-HEADLESS :: []string{
-	"-serial", "stdio", "-audiodev", "none,id=sound", "-device", "intel-hda", "-device", "hda-output,audiodev=sound",
+SILENT :: []string{
+	"-audiodev", "none,id=sound", "-device", "intel-hda", "-device", "hda-output,audiodev=sound",
 }
 
 // A card that draws in 3D needs a display that has OpenGL, also when nobody sees it.
@@ -38,7 +38,7 @@ window :: proc(o: Options, more: []string) -> []string {
 }
 
 headless :: proc(o: Options) -> []string {
-	return concat({"-display", "egl-headless" if o.machine.gpu else "none"}, HEADLESS)
+	return concat({"-display", "egl-headless" if o.machine.gpu else "none", "-serial", "stdio"}, SILENT)
 }
 
 USAGE :: `Commands:
@@ -53,6 +53,9 @@ USAGE :: `Commands:
     --rebuild       build all of it anew, or --force
     --all           also the programs that are put away
   check      have the compiler look at everything, also at meta/ for Windows and Linux, without building
+  self-test  build the system, boot it on 1 core and on 8, and have it go through the scripts in meta/self-test
+    --script=<name> [--cores=<n>]
+                    only that one, with what was built last
   usb        make build/usb.img, to be written to a USB stick as it is; it has the system and a
              disk for files, and a machine that starts from it leaves its own disks alone
     --wifi-ssid=<name> [--wifi-pass-file=<path>]
@@ -130,6 +133,8 @@ main :: proc() {
 		debug(options_read(rest, builds = true, profile = .Debug))
 	case "check":
 		check(rest)
+	case "self-test":
+		self_test(rest)
 	case "keygen":
 		key_make()
 	case "clean":

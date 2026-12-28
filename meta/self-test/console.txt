@@ -1,0 +1,4 @@
+# A long line that comes over COM1 at once arrives whole.
+wait window terminal
+console echo abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789 | sed "s/^a/A/"
+prints Abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789
