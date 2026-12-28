@@ -1,8 +1,7 @@
 #+vet !unused-procedures
 /*
-Takes XML apart into tags and text, one after another, with no memory of its own. XML 1.0, 2.4 to 2.8 and 3.1:
-https://www.w3.org/TR/xml/#syntax. It does not ask whether a document is well formed. What cannot be a tag is text,
-so nothing is lost, and nothing is looked for twice, so the time is that of the length.
+A tokenizer for XML 1.0, 2.4 to 2.8 and 3.1: https://www.w3.org/TR/xml/#syntax. It allocates nothing and does not check
+that a document is well formed: what cannot be a tag is returned as text. Runs in linear time, as no search is repeated.
 */
 package xml
 
@@ -11,19 +10,19 @@ import "lib:fmt"
 
 Token :: struct {
 	kind:       enum u8 {Text, Open, Close},
-	prefix:     string, // what is in front of a colon in the name, or none
-	name:       string, // without that
+	prefix:     string, // the namespace prefix, before the colon
+	name:       string, // without the prefix
 	attributes: string,
 	text:       string,
 	is_empty:   bool, // <br/>, for which no Close comes
-	is_raw:     bool, // text without references
+	is_raw:     bool, // from CDATA, so & is not a reference
 }
 
 Scanner :: struct {
 	text: string,
 	at:   int,
-	ends: [enum u8 {Comment, Data, Instruction, Doctype}]bool, // there are no more of these ends
-	is_part: bool, // more follows, so that what may go on behind the end of `text` waits there, at `at`
+	ends: [enum u8 {Comment, Data, Instruction, Doctype}]bool, // none of these ends follows, so don't search again
+	is_part: bool, // more text will follow: a token that may be incomplete is not returned, and `at` stays before it
 }
 
 token_next :: proc "contextless" (s: ^Scanner) -> (t: Token, ok: bool) {
@@ -64,7 +63,7 @@ token_next :: proc "contextless" (s: ^Scanner) -> (t: Token, ok: bool) {
 			s.ends = {}
 			return
 		}
-		if end == 0 { // only a sign
+		if end == 0 { // a < that begins no tag
 			s.at += 1
 			return {text = rest[:1]}, true
 		}
@@ -73,7 +72,7 @@ token_next :: proc "contextless" (s: ^Scanner) -> (t: Token, ok: bool) {
 	return
 }
 
-// Whether a < can be no tag, whatever follows: another one comes before it ends.
+// Whether a < can't begin a tag, whatever text follows, because another < comes before its >.
 @(private = "file")
 sign_alone :: proc "contextless" (text: string) -> bool {
 	if len(text) < 2 || text[1] == '!' || text[1] == '?' {
@@ -91,7 +90,7 @@ begins :: proc "contextless" (text, start: string) -> bool {
 	return len(text) >= len(start) && text[:len(start)] == start
 }
 
-// The place behind the next `end`, or 0
+// Returns the index after the next `end`, or 0. Sets `none` if there is none, and then never searches again.
 end_find :: proc "contextless" (text: string, from: int, end: string, none: ^bool) -> int {
 	if !none^ {
 		for at in from ..= len(text) - len(end) {
@@ -104,7 +103,7 @@ end_find :: proc "contextless" (text: string, from: int, end: string, none: ^boo
 	return 0
 }
 
-// It can have declarations in brackets, with a > of their own.
+// Declarations in brackets can contain a > themselves.
 @(private = "file")
 doctype_end :: proc "contextless" (text: string) -> int {
 	inside, quote := false, u8(0)
@@ -121,7 +120,7 @@ doctype_end :: proc "contextless" (text: string) -> int {
 	return 0
 }
 
-// No < can be in a tag, not even in quotes. 3.1, "No < in Attribute Values"
+// A tag contains no <, not even in quotes. 3.1, "No < in Attribute Values"
 @(private = "file")
 tag_read :: proc "contextless" (text: string) -> (t: Token, end: int) {
 	at := 1
@@ -158,7 +157,7 @@ tag_read :: proc "contextless" (text: string) -> (t: Token, end: int) {
 	return {}, 0
 }
 
-// The value as it is written, with its references
+// Returns the raw value of an attribute, with references not decoded.
 attribute :: proc "contextless" (attributes, name: string) -> (value: string, ok: bool) {
 	at := 0
 	for key, one in attribute_next(attributes, &at) {
@@ -169,7 +168,7 @@ attribute :: proc "contextless" (attributes, name: string) -> (value: string, ok
 	return
 }
 
-// One after another, from `at` 0 on. What has no value is passed over.
+// Iterates over attributes, starting with `at` 0. Attributes without a value are skipped.
 attribute_next :: proc "contextless" (attributes: string, at_: ^int) -> (key, value: string, ok: bool) {
 	at := at_^
 	defer at_^ = at
@@ -215,7 +214,7 @@ attribute_next :: proc "contextless" (attributes: string, at_: ^int) -> (key, va
 
 // -- Characters --
 
-// The next one, and moves on. What is no UTF-8 counts as Windows-1252, which old texts have.
+// Decodes the next character and moves `at`. Bytes that are not valid UTF-8 are read as Windows-1252, for old files.
 char_next :: proc "contextless" (text: string, at: ^int, has_references := false) -> rune {
 	if has_references && text[at^] == '&' {
 		if c, bytes := reference_read(text[at^:]); bytes > 0 {
@@ -231,7 +230,7 @@ char_next :: proc "contextless" (text: string, at: ^int, has_references := false
 	return c
 }
 
-// 0x80 to 0x9F are no characters in Unicode, but were in Windows-1252. 0 for the five that never were any.
+// Maps 0x80 to 0x9F, control characters in Unicode, to what Windows-1252 has there. 0 for the five it leaves undefined.
 @(private = "file")
 windows_char :: proc "contextless" (c: rune) -> rune {
 	@(static, rodata)
@@ -270,8 +269,8 @@ g_names := [?]Name{
 REFERENCE_BYTES :: 32 // our choice
 
 /*
-&#8212; &#x2014; and names: the five of XML, and the common ones that the document types of XHTML define. 4.1 and 4.6:
-https://www.w3.org/TR/xml/#sec-references. No bytes if it is none that is known.
+Decodes a reference such as &#8212;, &#x2014;, or &amp;. Known names are the five of XML and the common ones of XHTML.
+4.1 and 4.6: https://www.w3.org/TR/xml/#sec-references. `bytes` is 0 if it is unknown or invalid.
 */
 reference_read :: proc "contextless" (text: string) -> (c: rune, bytes: int) {
 	end := 1
@@ -322,7 +321,7 @@ reference_read :: proc "contextless" (text: string) -> (c: rune, bytes: int) {
 	return 0, 0
 }
 
-// Every end of a line becomes a '\n', in the same memory. XML 1.0, 2.11
+// Converts every line end to \n, in place. XML 1.0, 2.11
 newlines_unify :: proc "contextless" (text: []u8) -> string {
 	count := 0
 	for at := 0; at < len(text); at += 1 {

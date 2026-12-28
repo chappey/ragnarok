@@ -4,9 +4,8 @@ package dsa
 import "base:intrinsics"
 
 /*
-Memory handed out in order and never returned piece by piece: only all of it, by `arena.used = 0`, or all since
-a Temp_Arena began. The memory is the caller's, such as from ipc.memory_new. kernel/dsa has the same one, as the
-two never import each other. Foundations 3
+A bump allocator over memory of the caller, such as from ipc.memory_new. Blocks are not freed one by one: `used = 0`
+frees all, and arena_temp_end all since arena_temp_begin. kernel/dsa has the same one. Foundations 3
 */
 Arena :: struct {
 	memory: []u8,
@@ -20,7 +19,7 @@ arena_push :: proc "contextless" (a: ^Arena, size, align: int) -> []u8 {
 	return block
 }
 
-// The same with whatever was in the memory before.
+// Like arena_push, but the memory is not zeroed.
 arena_reserve :: proc "contextless" (a: ^Arena, size, align: int) -> []u8 {
 	start := uintptr(raw_data(a.memory)) + uintptr(a.used)
 	padding := int(-start & uintptr(align - 1))
@@ -33,8 +32,8 @@ arena_reserve :: proc "contextless" (a: ^Arena, size, align: int) -> []u8 {
 	return block
 }
 
-// How full an arena was, to go back to: `temp := arena_temp_begin(&a)`, then `defer arena_temp_end(temp)`. They
-// nest, and end in the opposite order.
+// A point to go back to: `temp := arena_temp_begin(&a)`, then `defer arena_temp_end(temp)`. They can nest, and must end
+// in reverse order.
 Temp_Arena :: struct {
 	arena: ^Arena,
 	used:  int,

@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 /*
-JSON: texts from outside are checked as a whole and then read where they lie, and new ones go out piece by
-piece. Nothing is copied or kept, so nothing needs memory. Follows RFC 8259. Services 24
+JSON without allocations. `parse` validates a whole text, and values are then read in place. A Writer hands out new
+text piece by piece. RFC 8259, Services 24
 */
 package json
 
@@ -9,10 +9,10 @@ import "lib:encoding/base64"
 import "lib:encoding/hex"
 import "lib:fmt"
 
-DEPTH_MOST :: 32 // our choice: arrays and objects within each other. RFC 8259, 9
+DEPTH_MOST :: 32 // our choice: how deep arrays and objects nest, which bounds recursion. RFC 8259, 9 allows a limit
 
 Kind :: enum u8 {
-	None, // there is no such value
+	None, // no value
 	Null,
 	False,
 	True,
@@ -22,13 +22,13 @@ Kind :: enum u8 {
 	Object,
 }
 
-// A value of a checked text, from its first character to its last.
+// A value within a validated text, with its quotes or brackets
 Value :: struct {
 	kind: Kind,
 	text: []u8,
 }
 
-// Checks all of a text, which is one value. RFC 8259, 2
+// Validates a text, which must be exactly one value. RFC 8259, 2
 parse :: proc "contextless" (text: []u8) -> (v: Value, ok: bool) {
 	start := space_skip(text, 0)
 	end := value_end(text, start, 0) or_return
@@ -38,7 +38,7 @@ parse :: proc "contextless" (text: []u8) -> (v: Value, ok: bool) {
 	return value_make(text[start:end]), true
 }
 
-// Goes through an array or an object.
+// Iterates over an array or an object: `it := json.iterator(v)`, then `for name, value in json.next(&it)`.
 Iterator :: struct {
 	text: []u8,
 	at:   int,
@@ -48,12 +48,12 @@ iterator :: proc "contextless" (v: Value) -> Iterator {
 	return {text = v.text} if v.kind >= .Array else {}
 }
 
-// The next value, and its name in an object. Names can repeat: that is for the caller to refuse.
+// In an array, `name` has the kind .None. Duplicate names are not refused here; the caller has to.
 next :: proc "contextless" (e: ^Iterator) -> (name, v: Value, ok: bool) {
 	if e.at >= len(e.text) {
 		return
 	}
-	start := space_skip(e.text, e.at + 1) // behind the bracket or comma
+	start := space_skip(e.text, e.at + 1) // after the bracket or comma
 	if start >= len(e.text) || e.text[start] == ']' || e.text[start] == '}' {
 		return
 	}
@@ -67,7 +67,7 @@ next :: proc "contextless" (e: ^Iterator) -> (name, v: Value, ok: bool) {
 	return name, value_make(e.text[start:end]), true
 }
 
-// The characters of a string, written to `into`. Not ok if it is none, or if there is no room.
+// Decodes a string into `into`. Not ok if the value is no string or `into` is too small.
 text_read :: proc "contextless" (v: Value, into: []u8) -> (text: string, ok: bool) {
 	if v.kind != .Text {
 		return
@@ -85,7 +85,7 @@ text_read :: proc "contextless" (v: Value, into: []u8) -> (text: string, ok: boo
 	return string(into[:count]), true
 }
 
-// Compares character by character, however each is written. RFC 8259, 8.3
+// Compares decoded characters, so escapes don't matter. RFC 8259, 8.3
 text_is :: proc "contextless" (v: Value, text: string) -> bool {
 	if v.kind != .Text {
 		return false
@@ -103,14 +103,15 @@ text_is :: proc "contextless" (v: Value, text: string) -> bool {
 	return len(rest) == 0
 }
 
-// The bytes that a string has in base64, with padding, written to `into`
+// Decodes a string of base64, with padding, into `into`.
 base64_read :: proc "contextless" (v: Value, into: []u8) -> (bytes: []u8, ok: bool) {
 	if v.kind != .Text {
 		return
 	}
 	return base64.decode(into, string(v.text[1:len(v.text) - 1]))
 }
-// Only whole numbers without a sign, a fraction or an exponent, which every implementation reads alike.
+
+// Reads an unsigned integer below 2^53, without fraction or exponent: the range that all implementations agree on.
 // RFC 8259, 6
 number_read :: proc "contextless" (v: Value) -> (number: u64, ok: bool) {
 	if v.kind != .Number {
@@ -120,7 +121,7 @@ number_read :: proc "contextless" (v: Value) -> (number: u64, ok: bool) {
 	return number, ok && number < 1 << 53
 }
 
-// -- The grammar. Each returns where what it has read ends --
+// -- Validation. Each returns the end of what it has read --
 
 @(private)
 value_make :: proc "contextless" (text: []u8) -> Value {
@@ -241,7 +242,7 @@ text_end :: proc "contextless" (text: []u8, start: int) -> (end: int, ok: bool) 
 		if c == '"' {
 			return at + 1, true
 		}
-		if c >= ' ' && c < 0x80 && c != '\\' { // most of them, and there can be a megabyte
+		if c >= ' ' && c < 0x80 && c != '\\' { // fast path, as a string can have a megabyte
 			at += 1
 			continue
 		}
@@ -250,7 +251,7 @@ text_end :: proc "contextless" (text: []u8, start: int) -> (end: int, ok: bool) 
 	return
 }
 
-// One character of a string, which can be written as itself or behind a backslash.
+// Decodes one character of a string, plain or escaped.
 @(private)
 character_read :: proc "contextless" (text: []u8, at: int) -> (c: rune, end: int, ok: bool) {
 	if text[at] < ' ' {
@@ -278,7 +279,7 @@ character_read :: proc "contextless" (text: []u8, at: int) -> (c: rune, end: int
 		if c < 0xD800 || c > 0xDFFF {
 			return c, end, true
 		}
-		// Two halves of one character. Half of one is no character, and is refused. RFC 8259, 8.2
+		// A surrogate pair. A lone surrogate is refused. RFC 8259, 8.2
 		if c >= 0xDC00 || end + 2 > len(text) || text[end] != '\\' || text[end + 1] != 'u' {
 			return 0, 0, false
 		}

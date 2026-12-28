@@ -1,6 +1,6 @@
 #+vet !unused-procedures
-// Numbers, letters and characters, from text and to text. Nothing is allocated.
-package lib_fmt // core:fmt is in meta/ too, and no two packages can have one name
+// Formats and parses numbers, compares ASCII text, and converts UTF-8 and UTF-16. Nothing is allocated.
+package lib_fmt // not fmt: meta/ also uses core:fmt, and package names must be unique
 
 format_u64 :: proc "contextless" (buffer: ^[20]u8, value: u64) -> string {
 	value, at := value, len(buffer)
@@ -14,7 +14,7 @@ format_u64 :: proc "contextless" (buffer: ^[20]u8, value: u64) -> string {
 	}
 }
 
-// The number that a text begins with, and how many digits it has. One that is too large is the largest.
+// Reads the decimal number at the start of a text, and returns how many digits it has. Overflow gives max(u64).
 read_u64 :: proc "contextless" (text: string) -> (value: u64, digits: int) {
 	for digits < len(text) && text[digits] >= '0' && text[digits] <= '9' {
 		digit := u64(text[digits] - '0')
@@ -24,7 +24,7 @@ read_u64 :: proc "contextless" (text: string) -> (value: u64, digits: int) {
 	return
 }
 
-// A text that is a number and nothing else
+// Parses a text that is only decimal digits. Overflow gives max(u64) and is ok, so callers check their own limit.
 parse_u64 :: proc "contextless" (text: string) -> (value: u64, ok: bool) {
 	digits: int
 	value, digits = read_u64(text)
@@ -33,7 +33,7 @@ parse_u64 :: proc "contextless" (text: string) -> (value: u64, ok: bool) {
 
 // -- Parts of a text --
 
-// Without the spaces and tabs around it
+// Removes spaces and tabs from both ends.
 trim :: proc "contextless" (text: string) -> string {
 	first, end := 0, len(text)
 	for first < end && (text[first] == ' ' || text[first] == '\t') {
@@ -45,7 +45,7 @@ trim :: proc "contextless" (text: string) -> string {
 	return text[first:end]
 }
 
-// Without the spaces, ends of lines and other control characters around it
+// Removes spaces and control characters, line ends among them, from both ends.
 trim_controls :: proc "contextless" (text: string) -> string {
 	first, end := 0, len(text)
 	for first < end && text[first] <= ' ' {
@@ -67,12 +67,12 @@ is_letter :: proc "contextless" (c: u8) -> bool {
 	return c | 0x20 >= 'a' && c | 0x20 <= 'z'
 }
 
-// Space, tab, line feed, vertical tab, form feed, and carriage return, as in C. Formats that differ have their own.
+// The white space of C's isspace: also \t, \n, \v, \f, and \r. Formats that define it differently have their own test.
 is_space :: proc "contextless" (c: u8) -> bool {
 	return c == ' ' || c >= '\t' && c <= '\r'
 }
 
-// -- Without regard to case, of ASCII letters only --
+// -- Ignoring the case of ASCII letters --
 
 lower :: proc "contextless" (c: u8) -> u8 {
 	return c + 32 if c >= 'A' && c <= 'Z' else c
@@ -90,7 +90,7 @@ ends_fold :: proc "contextless" (text, end: string) -> bool {
 	return len(text) >= len(end) && equal_fold(text[len(text) - len(end):], end)
 }
 
-// The order for lists of names, without regard to the case of ASCII letters.
+// Whether a sorts before b.
 before_fold :: proc "contextless" (a, b: string) -> bool {
 	for i in 0 ..< min(len(a), len(b)) {
 		if lower(a[i]) != lower(b[i]) {
@@ -100,7 +100,7 @@ before_fold :: proc "contextless" (a, b: string) -> bool {
 	return len(a) < len(b)
 }
 
-// The order of names for people: without regard to case, and with 2 in front of 10. Of paths, a folder stays together.
+// Natural order, for lists that people read: a2 sorts before a10. A / sorts first, which keeps a folder's paths together.
 before_natural :: proc "contextless" (a, b: string) -> bool {
 	i, j := 0, 0
 	for i < len(a) && j < len(b) {
@@ -123,7 +123,8 @@ before_natural :: proc "contextless" (a, b: string) -> bool {
 	}
 	return len(a) - i < len(b) - j
 }
-// Where the part first is in the text, or -1
+
+// The index of the first match, or -1
 find_fold :: proc "contextless" (text, part: string) -> int {
 	outer: for start in 0 ..= len(text) - len(part) {
 		for i in 0 ..< len(part) {
@@ -138,8 +139,7 @@ find_fold :: proc "contextless" (text, part: string) -> int {
 
 // -- UTF-8. RFC 3629, 3 and 4 --
 
-// The first character of some bytes. `count` is 0 if there is none, or it is not in the one form that UTF-8
-// has for it.
+// Decodes the first character. `count` is 0 if there is none or it is not valid UTF-8; overlong forms are not.
 utf8_read :: #force_no_inline proc "contextless" (bytes: []u8) -> (c: rune, count: int) {
 	if len(bytes) == 0 {
 		return
@@ -167,7 +167,7 @@ utf8_read :: #force_no_inline proc "contextless" (bytes: []u8) -> (c: rune, coun
 	return
 }
 
-// The first character of some UTF-16, as names on disks have it. Half of a pair comes out as it is. RFC 2781, 2.2
+// Decodes the first character. A lone surrogate, which names on disks can have, is returned as it is. RFC 2781, 2.2
 utf16_read :: proc "contextless" (units: []u16) -> (c: rune, count: int) {
 	if len(units) == 0 {
 		return
@@ -179,7 +179,7 @@ utf16_read :: proc "contextless" (units: []u16) -> (c: rune, count: int) {
 	return
 }
 
-// UTF-8 as UTF-16. False if there is no room for all of it. RFC 2781, 2.1
+// Converts UTF-8 to UTF-16. Not ok if `into` is too small. RFC 2781, 2.1
 utf16_put :: proc "contextless" (text: string, into: []u16) -> (length: int, ok: bool) {
 	for c in text {
 		pair := [2]u16{u16(c), 0}

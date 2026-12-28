@@ -98,7 +98,8 @@ line_end :: proc "contextless" (text: string, at: int) -> int {
 	return 2 if text[at] == '\r' && text[at + 1] == '\n' else 0
 }
 
-// The parts of a quoted cell, which together are its text: `at := 0`, then `for part in csv.unquote_next(cell.text, &at)`.
+// Iterates over the parts of a quoted cell, which together are its text: `at := 0`, then
+// `for part in csv.unquote_next(cell.text, &at)`.
 unquote_next :: proc "contextless" (text: string, at: ^int) -> (part: string, ok: bool) {
 	if at^ >= len(text) {
 		return

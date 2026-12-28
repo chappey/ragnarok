@@ -1,10 +1,10 @@
 #+vet !unused-procedures
 package dsa
 
-// `before` says whether a has to come before b. For two that are alike it is false both ways.
+// `before` is a strict order: whether a sorts before b, and false both ways for equal items.
 
-// Heapsort: https://xlinux.nist.gov/dads/HTML/heapSort.html. It needs no memory, and is never slow for a bad
-// order. Those that are alike can end up in any order, unless `before` decides by something else as well.
+// Heapsort: https://xlinux.nist.gov/dads/HTML/heapSort.html. In place, and O(n log n) for
+// any input. Not stable: equal items end up in any order, unless `before` compares something else as well.
 sort :: proc "contextless" (items: []$T, before: proc "contextless" (a, b: ^T) -> bool) {
 	for i := len(items) / 2 - 1; i >= 0; i -= 1 {
 		heap_sink(items, i, before)
@@ -15,7 +15,7 @@ sort :: proc "contextless" (items: []$T, before: proc "contextless" (a, b: ^T) -
 	}
 }
 
-// Moves an item down until none below it has to come behind it.
+// Restores the heap below `from`: moves the item there down until no child sorts after it.
 @(private)
 heap_sink :: proc "contextless" (heap: []$T, from: int, before: proc "contextless" (a, b: ^T) -> bool) {
 	at := from
@@ -35,8 +35,8 @@ heap_sink :: proc "contextless" (heap: []$T, from: int, before: proc "contextles
 	}
 }
 
-// Insertion sort: https://xlinux.nist.gov/dads/HTML/insertionSort.html. Those that are alike keep their order,
-// and what is almost sorted takes no time. For a hundred or so: twice as many take four times as long.
+// Insertion sort: https://xlinux.nist.gov/dads/HTML/insertionSort.html. Stable, and fast for a list
+// that is almost sorted. O(n^2) otherwise, so for about a hundred items at most.
 sort_few :: proc "contextless" (items: []$T, before: proc "contextless" (a, b: ^T) -> bool) {
 	for i in 1 ..< len(items) {
 		item := items[i]

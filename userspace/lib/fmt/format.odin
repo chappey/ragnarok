@@ -3,21 +3,19 @@ package lib_fmt
 
 import "../encoding/hex"
 
-
 /*
-Text from a pattern and values, into memory of the caller, as in C and core:fmt:
+Formats values into a buffer of the caller, as C and core:fmt do:
 
   %s   a string
-  %i   a whole number of any size
-  %x   the same in hexadecimal, with all digits that its type has: a u8 has two
-  %f   a float with three digits behind the point, or as 1.234e+20 if it is very large
+  %i   an integer of any type
+  %x   the same in hexadecimal, padded to the width of its type: two digits for a u8
+  %f   a float with three decimals, or as 1.234e+20 if it is very large
   %v   any of these, a rune or a bool
   %%   %
 
-After Micro-fmt by Jakub Tomšů: https://gist.github.com/jakubtomsu/4ec74e2250ced5bf27f038d844ca2fec. That one
-allocates, and also takes structures apart by their type information, which would be in every program then. This one
-does neither. What does not fit is cut at a whole character. A value that is missing or of the wrong type shows as
-%!i, and one too many as %! at the end.
+After Micro-fmt by Jakub Tomšů: https://gist.github.com/jakubtomsu/4ec74e2250ced5bf27f038d844ca2fec, without its
+allocation, and without printing structures, which would put their type information into every program. A text that is
+too long is cut between two characters. A missing value or one of the wrong type shows as %!i, an extra one as %!.
 */
 bprintf :: proc "contextless" (buffer: []u8, format: string, args: ..any) -> string {
 	o := Output{bytes = buffer}
@@ -54,7 +52,7 @@ bprintf :: proc "contextless" (buffer: []u8, format: string, args: ..any) -> str
 	return string(buffer[:o.count])
 }
 
-// A text that grows. What has no more room is left out.
+// A buffer that text is appended to. What doesn't fit is dropped.
 Output :: struct {
 	bytes:  []u8,
 	count:  int,
@@ -85,7 +83,7 @@ number_put :: proc "contextless" (o: ^Output, value: u64, least := 1) {
 	string_put(o, digits)
 }
 
-// False if the verb is not for such a value.
+// False if the verb does not apply to the type.
 @(private)
 value_put :: proc "contextless" (o: ^Output, value: any, verb: u8) -> bool {
 	switch v in value {
@@ -122,7 +120,7 @@ value_put :: proc "contextless" (o: ^Output, value: any, verb: u8) -> bool {
 	return false
 }
 
-// `bits` are those of the number, with its sign in all above.
+// `bits` is the number, sign-extended to 64 bits.
 @(private)
 integer_put :: proc "contextless" (o: ^Output, bits: u64, is_negative: bool, hex_digits: int, verb: u8) -> bool {
 	switch verb {
@@ -157,7 +155,7 @@ float_put :: proc "contextless" (o: ^Output, value: f64, verb: u8) -> bool {
 		string_put(o, "Inf")
 		return true
 	}
-	if size >= 1e15 { // three more digits would not be exact, or not fit
+	if size >= 1e15 { // above this, three decimals are not exact or overflow a u64
 		for size >= 9.9995 {
 			size /= 10
 			exponent += 1

@@ -5,13 +5,13 @@ import "lib:encoding/base64"
 import "lib:encoding/hex"
 import "lib:fmt"
 
-// Writes a text, always on one line. The caller opens and closes arrays and objects in the right order, and
-// this sees to commas and to what has to be escaped. RFC 8259, 10
+// Writes JSON on a single line. The caller must begin and end arrays and objects in the right order; commas and
+// escapes are added here. RFC 8259, 10
 
 Writer :: struct {
-	put:        proc "contextless" (bytes: []u8), // takes the next bytes, which are valid until it returns
-	comma:      bool, // a value came before, on the same level
-	rest:       [3]u8, // of base64
+	put:        proc "contextless" (bytes: []u8), // receives the next bytes, valid only until it returns
+	comma:      bool, // the next value needs a comma before it
+	rest:       [3]u8, // bytes that base64_add has not written yet
 	rest_count: int,
 }
 
@@ -31,18 +31,18 @@ array_end :: proc "contextless" (w: ^Writer) {
 	end(w, "]")
 }
 
-// In an object, before each value.
+// Writes the name of the next value of an object.
 name :: proc "contextless" (w: ^Writer, text: string) {
 	text_put(w, text)
 	put(w, ":")
 	w.comma = false
 }
 
-// Bytes that are not UTF-8 become U+FFFD, one for each.
+// Writes a string. Each byte that is not valid UTF-8 becomes U+FFFD.
 text_put :: proc "contextless" (w: ^Writer, text: string) {
 	bytes := transmute([]u8)text
 	begin(w, `"`)
-	start := 0 // of what can go out as it is
+	start := 0 // of the bytes that need no escape
 	for at := 0; at < len(bytes); {
 		c, count := fmt.utf8_read(bytes[at:])
 		if count > 0 && c >= ' ' && c != '"' && c != '\\' {
@@ -75,14 +75,14 @@ bool_put :: proc "contextless" (w: ^Writer, value: bool) {
 	raw_put(w, transmute([]u8)string("true" if value else "false"))
 }
 
-// A value that is JSON already.
+// Writes a value that is JSON already.
 raw_put :: proc "contextless" (w: ^Writer, value: []u8) {
 	begin(w, "")
 	w.put(value)
 	w.comma = true
 }
 
-// Any bytes as a string, in as many pieces as one likes: base64 with padding. RFC 4648, 4
+// Writes bytes as a string of base64 with padding: base64_begin, any number of base64_add, base64_end. RFC 4648, 4
 base64_begin :: proc "contextless" (w: ^Writer) {
 	begin(w, `"`)
 	w.rest_count = 0

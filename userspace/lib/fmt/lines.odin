@@ -1,9 +1,9 @@
 #+vet !unused-procedures
 package lib_fmt
 
-// Texts of lines that a person may also have written: a change leaves every other byte as it was.
+// Edits text files that people write too: each change leaves all other bytes as they were.
 
-// The line that begins there, without its LF or CRLF, and where the next one begins.
+// Returns the line that starts at `at`, without its LF or CRLF, and where the next line starts.
 line_at :: proc "contextless" (text: string, at: int) -> (line: string, end: int) {
 	end = at
 	for end < len(text) && text[end] != '\n' {
@@ -19,7 +19,7 @@ line_at :: proc "contextless" (text: string, at: int) -> (line: string, end: int
 	return
 }
 
-// The text with one more line at its end, which ends as its first one does. False if there is no room.
+// Appends a line, with the same line end as the first line has. Not ok if `into` is too small.
 line_add :: proc "contextless" (text, line: string, into: []u8) -> (count: int, ok: bool) {
 	first, end := line_at(text, 0)
 	newline := "\r\n" if end - len(first) == 2 else "\n"
@@ -36,14 +36,14 @@ line_add :: proc "contextless" (text, line: string, into: []u8) -> (count: int, 
 	return count, true
 }
 
-// The text without the line that begins there. `into` has to be as large as the text.
+// Removes the line that starts at `at`. `into` must be at least as large as the text.
 line_remove :: proc "contextless" (text: string, at: int, into: []u8) -> (count: int) {
 	_, end := line_at(text, at)
 	count = copy(into, text[:at])
 	return count + copy(into[count:], text[end:])
 }
 
-// Where such a line begins: at `near` if it is still there, else the first one. -1 if there is none.
+// Returns where an equal line starts: `near` if it is still there, otherwise the first one, or -1.
 line_find :: proc "contextless" (text, line: string, near: int) -> int {
 	found := -1
 	for at := 0; at < len(text); {

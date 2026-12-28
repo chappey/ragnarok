@@ -1,15 +1,14 @@
 #+vet !unused-procedures
 /*
-Settings as text: "key = value" in lines, below the title of a "[section]". There is one way to read each line,
-and one that is not understood is passed over, so whatever a person has typed costs at most what is wrong.
-The caller owns the text and all that points into it. Services 38
+INI files: lines of "key = value" below "[section]" titles. A line that is not understood is skipped, so a mistake
+costs only that line. The caller owns the text, and all results point into it. Services 38
 */
 package ini
 
 import "../hex"
 import "../../fmt"
 
-BYTES_MOST :: 64 * 1024 // our choice: of a whole file, unless the caller has another limit
+BYTES_MOST :: 64 * 1024 // our choice, for a file whose caller sets no other limit
 
 // -- Reading --
 
@@ -17,16 +16,16 @@ Reader :: struct {
 	text:    string,
 	at:      int,
 	section: string,
-	lost:    bool, // the last title was not understood, so nobody knows whose the keys below it are
+	lost:    bool, // the last title was invalid, so the section of the keys below it is unknown
 }
 
-// Nothing is read of a text that is too large.
+// A text longer than `most` reads as empty.
 reader :: proc "contextless" (text: string, most := BYTES_MOST) -> Reader {
 	return {text = text if len(text) <= most else ""}
 }
 
-// The next key and its value, with the section they are in, which is "" above the first title. A key that is
-// there twice comes twice: the last one counts.
+// Returns the next key and value. `section` is "" above the first title. A duplicate key is returned each time, and the
+// last one counts.
 next :: proc "contextless" (r: ^Reader) -> (section, key, value: string, ok: bool) {
 	for {
 		line := line_next(r) or_break
@@ -40,11 +39,11 @@ next :: proc "contextless" (r: ^Reader) -> (section, key, value: string, ok: boo
 @(private)
 Line :: struct {
 	kind:       enum u8 {
-		Other, // nothing, a comment, or what is not understood
+		Other, // empty, a comment, or not understood
 		Title,
 		Key,
 	},
-	whole:      string, // with its end
+	whole:      string, // with its line end
 	key, value: string,
 }
 
@@ -98,7 +97,7 @@ is_space :: proc "contextless" (c: u8) -> bool {
 	return c == ' ' || c == '\t'
 }
 
-// Whether it is UTF-8 without control characters, but for tabs.
+// Whether a text is valid UTF-8 without control characters other than tabs
 @(private)
 is_text :: proc "contextless" (text: string) -> bool {
 	for at := 0; at < len(text); {
@@ -121,13 +120,13 @@ is_name :: proc "contextless" (text: string) -> bool {
 	return text != ""
 }
 
-// -- Values. Not ok if there is anything else in them --
+// -- Values. Not ok unless the whole text is one --
 
 parse_i64 :: proc "contextless" (text: string) -> (value: i64, ok: bool) {
 	negative := len(text) > 0 && text[0] == '-'
 	digits := text[1:] if negative else text
 	size := fmt.parse_u64(digits) or_return
-	if size > u64(max(i64)) || len(digits) > 19 { // and so the smallest of all is refused as well
+	if size > u64(max(i64)) || len(digits) > 19 { // refuses min(i64) too, for simplicity
 		return
 	}
 	return -i64(size) if negative else i64(size), true
@@ -137,7 +136,7 @@ parse_bool :: proc "contextless" (text: string) -> (value, ok: bool) {
 	return text == "true", text == "true" || text == "false"
 }
 
-// "#RRGGBB" as 0x00RRGGBB
+// Parses "#RRGGBB" into 0x00RRGGBB.
 parse_color :: proc "contextless" (text: string) -> (color: u32, ok: bool) {
 	if len(text) != 7 || text[0] != '#' {
 		return
@@ -163,14 +162,14 @@ Error :: enum u8 {
 }
 
 Writer :: struct {
-	into:    []u8, // by the caller
-	most:    int, // of bytes, for a file that may be larger than BYTES_MOST. 0 is that
-	count:   int, // bytes that are there
-	section: string, // as it stands in there, since the caller may put the next title where this one was
+	into:    []u8, // memory of the caller
+	most:    int, // limit in bytes, for a file larger than BYTES_MOST. 0 means BYTES_MOST
+	count:   int, // bytes written
+	section: string, // points into `into`, as the caller may reuse the memory of the title it passed
 }
 
-// Adds a key, and the title in front of it if it is another section than before. Refuses what `next` would not
-// give back as it was. After an error the text is as before.
+// Appends a key, after a title if the section changes. Refuses anything that `next` would not return unchanged.
+// Nothing is written after an error.
 put :: proc "contextless" (w: ^Writer, section, key, value: string) -> Error {
 	if section != w.section && (!is_name(section) || !is_whole(section)) {
 		return .Bad_Section
@@ -202,7 +201,7 @@ put :: proc "contextless" (w: ^Writer, section, key, value: string) -> Error {
 	return .None
 }
 
-// What can be put of a line that somebody typed: without blanks at its ends, and cut off between two characters.
+// Makes a typed line fit as a value: trims it, and cuts it to `most` bytes between two characters.
 value_fit :: proc "contextless" (text: string, most: int) -> string {
 	whole := fmt.trim(text)
 	count := min(len(whole), most)
@@ -212,7 +211,7 @@ value_fit :: proc "contextless" (text: string, most: int) -> string {
 	return fmt.trim(whole[:count])
 }
 
-// A line for people.
+// Writes a comment line.
 put_comment :: proc "contextless" (w: ^Writer, text: string) -> Error {
 	if !is_text(text) {
 		return .Bad_Value
@@ -238,17 +237,17 @@ add :: proc "contextless" (w: ^Writer, parts: ..string) -> bool {
 	return true
 }
 
-// -- Writing what others have a part in --
+// -- Changing a file that others write to --
 
-// Copies all lines but those of one section, as they are, so that this can be written anew behind them. After an error
-// the text is as before.
+// Copies all lines except those of the section `own`, so that the caller can write it anew after them. Nothing is
+// written after an error.
 put_others :: proc "contextless" (w: ^Writer, text, own: string) -> Error {
-	if len(text) > BYTES_MOST { // the reader would find nothing in it
+	if len(text) > BYTES_MOST { // the reader would take it for empty
 		return .Full
 	}
 	before := w^
 	r := reader(text)
-	end := w.count // of the last line that says something
+	end := w.count // of the last line that is not blank
 	for {
 		line := line_next(&r) or_break
 		if r.section == own && !r.lost {
@@ -262,14 +261,14 @@ put_others :: proc "contextless" (w: ^Writer, text, own: string) -> Error {
 			end = w.count
 		}
 	}
-	w.count, w.section = end, "" // `put` puts an empty line in front of a title
+	w.count, w.section = end, "" // `put` adds a blank line before a title
 	return .None
 }
 
 /*
-Puts the keys of `new`, which is as this package writes it, into `old`, and leaves all else there as it is: comments, the
-order, and keys that `new` does not know. Only in the section `whole` those go. A key that was not there yet comes to the
-end of its section. After an error the text is as before.
+Updates `old` with the keys of `new`, a text written by this package. Comments, order, and keys that `new` lacks are
+kept, except in the section `whole`, where keys that `new` lacks are removed. A new key goes to the end of its section.
+Nothing is written after an error.
 */
 put_merged :: proc "contextless" (w: ^Writer, old, new: string, whole := "") -> Error {
 	if max(len(old), len(new)) > BYTES_MOST {
@@ -286,7 +285,7 @@ put_merged :: proc "contextless" (w: ^Writer, old, new: string, whole := "") -> 
 @(private)
 merge :: proc "contextless" (w: ^Writer, old, new, whole: string) -> bool {
 	r := reader(old)
-	waits := 0 // from here on are empty lines and comments, which can belong to the next title
+	waits := 0 // start of the blank lines and comments not copied yet, which may belong to the next title
 	section, lost := "", false
 	for {
 		start := r.at
@@ -316,7 +315,7 @@ merge :: proc "contextless" (w: ^Writer, old, new, whole: string) -> bool {
 		}
 		waits = r.at
 	}
-	// Sections that are not there at all
+	// Sections that `old` lacks
 	n := reader(new)
 	w.section = ""
 	for name, key, value in next(&n) {
@@ -329,14 +328,14 @@ merge :: proc "contextless" (w: ^Writer, old, new, whole: string) -> bool {
 	return true
 }
 
-// At the end of a section: the keys that it has nowhere. `above` is what is in front of that, so that a section that is
-// there twice gets them once.
+// Adds the keys that a section lacks, at its end. `above` is `old` up to there: if the section continues further down,
+// they are added there instead.
 @(private)
 merge_missing :: proc "contextless" (w: ^Writer, above, old, new, section: string) -> bool {
 	r := reader(old[len(above):])
 	for {
 		line := line_next(&r) or_break
-		if line.kind == .Title && !r.lost && r.section == section { // it goes on further down
+		if line.kind == .Title && !r.lost && r.section == section { // it continues
 			return true
 		}
 	}
@@ -352,7 +351,7 @@ merge_missing :: proc "contextless" (w: ^Writer, above, old, new, section: strin
 	return true
 }
 
-// The value that counts.
+// Returns the last value of a key, which is the one that counts.
 @(private)
 find :: proc "contextless" (text, section, key: string) -> (value: string, ok: bool) {
 	r := reader(text)
@@ -385,7 +384,7 @@ trim_end :: proc "contextless" (text: string) -> string {
 	return text[:end]
 }
 
-// The last one of a file may have no end yet.
+// Appends whole lines, and the line end that the last line of a file may lack.
 @(private)
 line_add :: proc "contextless" (w: ^Writer, lines: string) -> bool {
 	return add(w, lines, "" if lines == "" || lines[len(lines) - 1] == '\n' else "\n")
