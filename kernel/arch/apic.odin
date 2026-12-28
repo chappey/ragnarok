@@ -73,7 +73,7 @@ apic_init :: proc "contextless" (timer_vector: u8) {
 
 // Raises a vector on one core, which may be this one.
 apic_interrupt :: proc "contextless" (apic: u32, vector: u8) {
-	mfence() // what the other core will look at must be there first
+	msr_fence() // the other core must see what we wrote before the interrupt
 	wrmsr(APIC_COMMAND, u64(apic) << 32 | u64(vector))
 }
 

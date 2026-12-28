@@ -50,6 +50,8 @@ foreign {
 	hlt               :: proc "c" () ---
 	pause    :: proc "c" () ---
 	mfence   :: proc "c" () ---
+	@(private)
+	msr_fence :: proc "c" () ---
 	poweroff :: proc "c" () ---
 }
 

@@ -136,7 +136,7 @@ start_prepare :: proc "contextless" (pages: u64, root: ^[512]u64) {
 start_core :: proc "contextless" (pages: u64, apic: u32, c: ^Core, stack: u64, entry: proc "c" (c: ^Core) -> !) {
 	data := (^Start_Data)(uintptr(pages + 0x1000))
 	data.stack, data.core, data.entry = stack, c, entry
-	mfence()
+	msr_fence()
 	target := u64(apic) << 32
 	wrmsr(APIC_COMMAND, target | IPI_INIT)
 	delay(10_000)

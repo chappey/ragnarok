@@ -423,6 +423,14 @@ arch_mfence:
     mfence
     ret
 
+; Makes earlier stores visible before a WRMSR to the x2APIC, which does not serialize. MFENCE alone is
+; enough on AMD (APM vol. 2, 16.11.2), but not on Intel (SDM vol. 3, 13.12.3)
+global arch_msr_fence
+arch_msr_fence:
+    mfence
+    lfence
+    ret
+
 global arch_poweroff
 arch_poweroff:
     ; QEMU / OVMF ACPI S5 poweroff across PIIX4 (0x404), Q35 (0x604), and Bochs (0xB004)
