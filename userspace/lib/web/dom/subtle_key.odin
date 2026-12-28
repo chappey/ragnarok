@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package dom
 
+import "base:intrinsics"
 import "lib:crypto/certificate"
 import "lib:crypto/curve"
 import "lib:crypto/secret"
@@ -14,7 +15,8 @@ the memory of the VM like everything else of the page. https://w3c.github.io/web
 // The slots of a CryptoKey. The last two are UNDEFINED until a script asks for them.
 @(private)
 K_ALGORITHM, K_HASH, K_CURVE, K_TYPE, K_EXPORTS, K_USES, K_BYTES, K_POINT, K_ABOUT, K_USAGES :: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
-// K_BYTES is the secret, or of a public key the point; K_POINT is the point of a private key, or UNDEFINED.
+// K_BYTES is the secret, or of a public key the point; K_POINT is the point of a private key, or UNDEFINED. Of RSA, K_BYTES is the
+// RSAPublicKey or RSAPrivateKey in DER.
 
 @(private)
 Key_Type :: enum i32 {Secret, Private, Public}
@@ -113,6 +115,8 @@ uses_most :: proc "contextless" (algorithm: Algorithm, type: Key_Type) -> Key_Us
 	case .Pbkdf2, .Hkdf: return {.Derive_Key, .Derive_Bits}
 	case .Ecdsa:         return {.Sign} if type == .Private else {.Verify}
 	case .Ecdh:          return {.Derive_Key, .Derive_Bits} if type == .Private else {}
+	case .Rsa_Oaep:      return {.Decrypt, .Unwrap} if type == .Private else {.Encrypt, .Wrap}
+	case .Rsa_Pss, .Rsa_Pkcs1: return {.Sign} if type == .Private else {.Verify}
 	}
 	return {}
 }
@@ -197,6 +201,20 @@ crypto_key_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 			value_put(vm, about, "length", bits) or_return
 		case .Ecdsa, .Ecdh:
 			text_put(vm, about, "namedCurve", CURVE_NAMES[key_curve(key)]) or_return
+		case .Rsa_Oaep, .Rsa_Pss, .Rsa_Pkcs1: // https://w3c.github.io/webcrypto/#RsaHashedKeyAlgorithm-dictionary
+			parts, _ := rsa_read(bytes_of(slot(key, K_BYTES)^), key_type(key))
+			modulus, exponent := parts[.Modulus], parts[.Exponent]
+			count := 8 * len(modulus) - int(intrinsics.count_leading_zeros(modulus[0]))
+			value_put(vm, about, "modulusLength", js.int_value(i32(count))) or_return
+			b := js.vm_new_buffer(vm, len(exponent)) or_return
+			js.keep(vm, js.object_value(b))
+			copy(b.bytes[:b.length], exponent)
+			view := js.vm_new_view(vm, .Uint8, b, 0, len(exponent)) or_return
+			value_put(vm, about, "publicExponent", js.object_value(view)) or_return
+			inner := js.plain_new(vm)
+			(inner != nil) or_return
+			value_put(vm, about, "hash", js.object_value(inner)) or_return
+			text_put(vm, inner, "name", ALGORITHM_NAMES[key_hash(key)]) or_return
 		}
 		slot(key, K_ABOUT)^ = js.object_value(about)
 		return js.object_value(about), true
@@ -306,7 +324,7 @@ subtle_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		exports := js.to_boolean(args[3])
 		uses := uses_take(vm, args[4]) or_return
 		p := params_take(d, args[2], .Import) or_return
-		is_curve := p.algorithm == .Ecdsa || p.algorithm == .Ecdh
+		is_curve, is_rsa := p.algorithm == .Ecdsa || p.algorithm == .Ecdh, algorithm_is_rsa(p.algorithm)
 		if format == .Jwk {
 			if p.algorithm == .Pbkdf2 || p.algorithm == .Hkdf {
 				return js.UNDEFINED, throw_dom(d, .Not_Supported, "A key of this algorithm has no such format")
@@ -314,15 +332,19 @@ subtle_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 			if is_curve {
 				return key_import_curve_jwk(d, p, args[1], exports, uses)
 			}
+			if is_rsa {
+				return key_import_rsa_jwk(d, p, args[1], exports, uses)
+			}
 			return key_import_jwk(d, p, args[1], exports, uses)
 		}
 		bytes := bytes_of(args[1])
-		if !is_curve {
-			if format != .Raw {
-				return js.UNDEFINED, throw_dom(d, .Not_Supported, "A key of this algorithm has no such format")
-			}
+		if is_rsa && format == .Raw || !is_curve && !is_rsa && format != .Raw {
+			return js.UNDEFINED, throw_dom(d, .Not_Supported, "A key of this algorithm has no such format")
+		}
+		if !is_curve && !is_rsa {
 			return key_import_raw(d, p, bytes, exports, uses)
 		}
+		about_wanted := RSA_DER if is_rsa else CURVE_DER[p.curve]
 		switch format {
 		case .Raw, .Jwk:
 			return key_import_point(d, p, bytes, exports, uses)
@@ -331,8 +353,11 @@ subtle_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 			inner := certificate.Der{data = certificate.der_read(&outer, certificate.SEQUENCE)}
 			about := certificate.der_read(&inner, certificate.SEQUENCE)
 			point := certificate.der_bytes(&inner)
-			if !certificate.der_done(&outer) || !certificate.der_done(&inner) || string(about) != CURVE_DER[p.curve] {
+			if !certificate.der_done(&outer) || !certificate.der_done(&inner) || string(about) != about_wanted {
 				return js.UNDEFINED, key_refuse(d)
+			}
+			if is_rsa {
+				return key_import_rsa(d, p, .Public, point, exports, uses)
 			}
 			return key_import_point(d, p, point, exports, uses)
 		case .Pkcs8: // https://www.rfc-editor.org/rfc/rfc5208.html#section-5 around https://www.rfc-editor.org/rfc/rfc5915.html#section-3
@@ -341,6 +366,12 @@ subtle_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 			version := certificate.der_unsigned(&inner)
 			about := certificate.der_read(&inner, certificate.SEQUENCE)
 			text := certificate.Der{data = certificate.der_read(&inner, certificate.OCTET_STRING)}
+			if is_rsa {
+				if !certificate.der_done(&outer) || inner.failed || string(about) != about_wanted || len(version) != 1 || version[0] != 0 {
+					return js.UNDEFINED, key_refuse(d)
+				}
+				return key_import_rsa(d, p, .Private, text.data, exports, uses)
+			}
 			key := certificate.Der{data = certificate.der_read(&text, certificate.SEQUENCE)}
 			key_version := certificate.der_unsigned(&key)
 			number := certificate.der_read(&key, certificate.OCTET_STRING)
@@ -355,7 +386,7 @@ subtle_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 				point = certificate.der_bytes(&shown)
 				key.failed |= !certificate.der_done(&shown)
 			}
-			if outer.failed || inner.failed || !certificate.der_done(&text) || !certificate.der_done(&key) || string(about) != CURVE_DER[p.curve] ||
+			if outer.failed || inner.failed || !certificate.der_done(&text) || !certificate.der_done(&key) || string(about) != about_wanted ||
 			   len(version) != 1 || version[0] != 0 || len(key_version) != 1 || key_version[0] != 1 {
 				return js.UNDEFINED, key_refuse(d)
 			}
@@ -407,6 +438,61 @@ key_import_number :: proc "contextless" (d: ^Dom, p: Crypto_Params, number, poin
 		return js.UNDEFINED, key_refuse(d)
 	}
 	return key_new(d, p, .Private, exports, uses, number, made)
+}
+
+// -- RSA --
+
+// What a key is made of, in the order of https://www.rfc-editor.org/rfc/rfc8017.html#appendix-A.1.2. A public one has the first two.
+@(private="file")
+Rsa_Part :: enum u8 {Modulus, Exponent, Secret, Prime_1, Prime_2, Exponent_1, Exponent_2, Coefficient}
+
+// Their names in https://www.rfc-editor.org/rfc/rfc7518.html#section-6.3
+@(private="file", rodata)
+RSA_NAMES := [Rsa_Part]string {
+	.Modulus = "n", .Exponent = "e", .Secret = "d", .Prime_1 = "p", .Prime_2 = "q", .Exponent_1 = "dp", .Exponent_2 = "dq", .Coefficient = "qi",
+}
+
+@(private="file")
+algorithm_is_rsa :: proc "contextless" (algorithm: Algorithm) -> bool {
+	return algorithm == .Rsa_Oaep || algorithm == .Rsa_Pss || algorithm == .Rsa_Pkcs1
+}
+
+@(private="file")
+rsa_last :: proc "contextless" (type: Key_Type) -> Rsa_Part {
+	return .Coefficient if type == .Private else .Exponent
+}
+
+// An RSAPublicKey or RSAPrivateKey with two primes. Whether the numbers of a private key belong together is not checked, as nothing
+// here computes with them yet.
+@(private="file")
+rsa_read :: proc "contextless" (bytes: []u8, type: Key_Type) -> (parts: [Rsa_Part][]u8, ok: bool) {
+	outer := certificate.Der{data = bytes}
+	list := certificate.Der{data = certificate.der_read(&outer, certificate.SEQUENCE)}
+	if type == .Private {
+		version := certificate.der_unsigned(&list)
+		if len(version) != 1 || version[0] != 0 {
+			return
+		}
+	}
+	for part in Rsa_Part.Modulus ..= rsa_last(type) {
+		number := certificate.der_unsigned(&list)
+		if len(number) == 0 || number[0] == 0 || len(number) > curve.RSA_BYTES_MOST {
+			return
+		}
+		parts[part] = number
+	}
+	n, e := parts[.Modulus], parts[.Exponent]
+	is_odd := n[len(n) - 1] & e[len(e) - 1] & 1 == 1
+	return parts, certificate.der_done(&outer) && certificate.der_done(&list) && is_odd && (len(e) > 1 || e[0] >= 3)
+}
+
+@(private="file")
+key_import_rsa :: proc "contextless" (d: ^Dom, p: Crypto_Params, type: Key_Type, bytes: []u8, exports: bool, uses: Key_Uses) -> (key: Value, ok: bool) {
+	uses_check(d, uses, uses_most(p.algorithm, type), type == .Private) or_return
+	if _, is_key := rsa_read(bytes, type); !is_key {
+		return js.UNDEFINED, key_refuse(d)
+	}
+	return key_new(d, p, type, exports, uses, bytes)
 }
 
 // -- JSON Web Keys: https://www.rfc-editor.org/rfc/rfc7517 --
@@ -494,6 +580,27 @@ jwk_algorithm :: proc "contextless" (algorithm, digest: Algorithm, bytes: int) -
 		case .Sha384: return "HS384"
 		case .Sha512: return "HS512"
 		}
+	case .Rsa_Oaep:
+		#partial switch digest {
+		case .Sha1:   return "RSA-OAEP"
+		case .Sha256: return "RSA-OAEP-256"
+		case .Sha384: return "RSA-OAEP-384"
+		case .Sha512: return "RSA-OAEP-512"
+		}
+	case .Rsa_Pss:
+		#partial switch digest {
+		case .Sha1:   return "PS1"
+		case .Sha256: return "PS256"
+		case .Sha384: return "PS384"
+		case .Sha512: return "PS512"
+		}
+	case .Rsa_Pkcs1:
+		#partial switch digest {
+		case .Sha1:   return "RS1"
+		case .Sha256: return "RS256"
+		case .Sha384: return "RS384"
+		case .Sha512: return "RS512"
+		}
 	}
 	return ""
 }
@@ -541,6 +648,39 @@ key_import_curve_jwk :: proc "contextless" (d: ^Dom, p: Crypto_Params, o: Value,
 	return key_import_point(d, p, point[:1 + 2 * size], exports, uses)
 }
 
+// https://www.rfc-editor.org/rfc/rfc7518.html#section-6.3
+@(private="file")
+key_import_rsa_jwk :: proc "contextless" (d: ^Dom, p: Crypto_Params, o: Value, exports: bool, uses: Key_Uses) -> (key: Value, ok: bool) {
+	vm := &d.vm
+	type := Key_Type.Private if (option_get(vm, o, RSA_NAMES[.Secret]) or_return) != js.UNDEFINED else .Public
+	uses_check(d, uses, uses_most(p.algorithm, type), type == .Private) or_return
+	jwk_check(d, o, "RSA", jwk_algorithm(p.algorithm, p.hash, 0), "enc" if p.algorithm == .Rsa_Oaep else "sig", exports, uses) or_return
+	if type == .Private && (option_get(vm, o, "oth") or_return) != js.UNDEFINED {
+		return js.UNDEFINED, throw_dom(d, .Not_Supported, "Only keys with two primes are known here")
+	}
+	w := Der_Back{at = len(Der_Back{}.room)}
+	number: [curve.RSA_BYTES_MOST]u8
+	defer secret.wipe(&w)
+	defer secret.wipe(&number)
+	for i := int(rsa_last(type)); i >= 0; i -= 1 {
+		bytes, _ := jwk_bytes(d, o, RSA_NAMES[Rsa_Part(i)], number[:]) or_return
+		if len(bytes) == 0 || bytes[0] == 0 { // it has to be as short as it can be
+			return js.UNDEFINED, key_refuse(d)
+		}
+		end := w.at
+		der_put(&w, string(bytes))
+		if bytes[0] & 0x80 != 0 {
+			der_put(&w, "\x00") // or it would be negative
+		}
+		der_head(&w, certificate.INTEGER, end)
+	}
+	if type == .Private {
+		der_put(&w, "\x02\x01\x00")
+	}
+	der_head(&w, certificate.SEQUENCE, len(w.room))
+	return key_import_rsa(d, p, type, w.room[w.at:], exports, uses)
+}
+
 // -- Writing --
 
 // What says that a key is a point on this curve, in DER: https://www.rfc-editor.org/rfc/rfc5480.html#section-2.1.1
@@ -550,10 +690,14 @@ CURVE_DER := [curve.Curve]string {
 	.P384 = "\x06\x07\x2A\x86\x48\xCE\x3D\x02\x01\x06\x05\x2B\x81\x04\x00\x22",
 }
 
+// And that it is one of RSA: https://www.rfc-editor.org/rfc/rfc8017.html#appendix-A.1
+@(private="file")
+RSA_DER :: "\x06\x09\x2A\x86\x48\x86\xF7\x0D\x01\x01\x01\x05\x00"
+
 // Written from its end to its front, so that all lengths are known: what is in an element first, then its head.
 @(private="file")
 Der_Back :: struct {
-	room: [256]u8, // more than a key of P-384 takes
+	room: [len(Rsa_Part) * (curve.RSA_BYTES_MOST + 5) + 64]u8, // each number with its head and a zero, and what is around them
 	at:   int,
 }
 
@@ -567,15 +711,18 @@ der_put :: proc "contextless" (w: ^Der_Back, bytes: string) {
 @(private="file")
 der_head :: proc "contextless" (w: ^Der_Back, tag: u8, end: int) {
 	length := end - w.at
-	head := [3]u8{tag, u8(length), 0}
+	head := [4]u8{tag, u8(length), 0, 0}
 	count := 2
-	if length >= 0x80 {
-		head = {tag, 0x81, u8(length)}
+	if length >= 0x100 {
+		head = {tag, 0x82, u8(length >> 8), u8(length)}
+		count = 4
+	} else if length >= 0x80 {
+		head = {tag, 0x81, u8(length), 0}
 		count = 3
 	}
 	der_put(w, string(head[:count]))
 }
-#assert(size_of(Der_Back{}.room) <= 256) // so that one byte is enough for a length
+#assert(size_of(Der_Back{}.room) <= 0xFFFF) // so that two bytes are enough for a length
 
 @(private)
 subtle_export :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
@@ -587,20 +734,21 @@ subtle_export :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		format := format_take(vm, args[0]) or_return
 		key := key_given(vm, args[1]) or_return
 		algorithm, type := key_algorithm(key), key_type(key)
-		is_curve := algorithm == .Ecdsa || algorithm == .Ecdh
-		if algorithm == .Pbkdf2 || algorithm == .Hkdf || !is_curve && (format == .Spki || format == .Pkcs8) {
+		is_curve, is_rsa := algorithm == .Ecdsa || algorithm == .Ecdh, algorithm_is_rsa(algorithm)
+		if algorithm == .Pbkdf2 || algorithm == .Hkdf || is_rsa && format == .Raw || !is_curve && !is_rsa && (format == .Spki || format == .Pkcs8) {
 			return js.UNDEFINED, throw_dom(d, .Not_Supported, "A key of this algorithm has no such format")
 		}
 		if slot(key, K_EXPORTS)^ != js.TRUE {
 			return js.UNDEFINED, throw_dom(d, .Invalid_Access, "The key may not be exported")
 		}
-		if is_curve && format != .Jwk && (format == .Pkcs8) != (type == .Private) {
+		if (is_curve || is_rsa) && format != .Jwk && (format == .Pkcs8) != (type == .Private) {
 			return js.UNDEFINED, throw_dom(d, .Invalid_Access, "The other key of the pair has this format")
 		}
 		bytes := bytes_of(slot(key, K_BYTES)^)
 		w := Der_Back{at = len(Der_Back{}.room)}
 		defer secret.wipe(&w)
 		end := w.at
+		about := RSA_DER if is_rsa else CURVE_DER[key_curve(key)]
 		switch format {
 		case .Raw:
 			return buffer_from(d, bytes)
@@ -608,21 +756,25 @@ subtle_export :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 			der_put(&w, string(bytes))
 			der_put(&w, "\x00") // no bit is left over
 			der_head(&w, certificate.BIT_STRING, end)
-			about_put(&w, key_curve(key))
+			about_put(&w, about)
 			der_head(&w, certificate.SEQUENCE, end)
 			return buffer_from(d, w.room[w.at:])
 		case .Pkcs8:
-			der_put(&w, string(bytes_of(slot(key, K_POINT)^)))
-			der_put(&w, "\x00")
-			der_head(&w, certificate.BIT_STRING, end)
-			der_head(&w, certificate.CONTEXT | certificate.CONSTRUCTED | 1, end)
-			middle := w.at
-			der_put(&w, string(bytes))
-			der_head(&w, certificate.OCTET_STRING, middle)
-			der_put(&w, "\x02\x01\x01")
-			der_head(&w, certificate.SEQUENCE, end)
+			if is_rsa {
+				der_put(&w, string(bytes))
+			} else {
+				der_put(&w, string(bytes_of(slot(key, K_POINT)^)))
+				der_put(&w, "\x00")
+				der_head(&w, certificate.BIT_STRING, end)
+				der_head(&w, certificate.CONTEXT | certificate.CONSTRUCTED | 1, end)
+				middle := w.at
+				der_put(&w, string(bytes))
+				der_head(&w, certificate.OCTET_STRING, middle)
+				der_put(&w, "\x02\x01\x01")
+				der_head(&w, certificate.SEQUENCE, end)
+			}
 			der_head(&w, certificate.OCTET_STRING, end)
-			about_put(&w, key_curve(key))
+			about_put(&w, about)
 			der_put(&w, "\x02\x01\x00")
 			der_head(&w, certificate.SEQUENCE, end)
 			return buffer_from(d, w.room[w.at:])
@@ -630,7 +782,14 @@ subtle_export :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 			o := js.plain_new(vm)
 			(o != nil) or_return
 			js.keep(vm, js.object_value(o))
-			if !is_curve {
+			if is_rsa {
+				text_put(vm, o, "kty", "RSA") or_return
+				text_put(vm, o, "alg", jwk_algorithm(algorithm, key_hash(key), 0)) or_return
+				parts, _ := rsa_read(bytes, type)
+				for part in Rsa_Part.Modulus ..= rsa_last(type) {
+					value_put(vm, o, RSA_NAMES[part], js.base64_text(vm, parts[part], true, true) or_return) or_return
+				}
+			} else if !is_curve {
 				text_put(vm, o, "kty", "oct") or_return
 				value_put(vm, o, "k", js.base64_text(vm, bytes, true, true) or_return) or_return
 				text_put(vm, o, "alg", jwk_algorithm(algorithm, key_hash(key), len(bytes))) or_return
@@ -650,9 +809,9 @@ subtle_export :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		return
 	}
 
-	about_put :: proc "contextless" (w: ^Der_Back, which: curve.Curve) {
+	about_put :: proc "contextless" (w: ^Der_Back, about: string) {
 		end := w.at
-		der_put(w, CURVE_DER[which])
+		der_put(w, about)
 		der_head(w, certificate.SEQUENCE, end)
 	}
 }

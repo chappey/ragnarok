@@ -14,8 +14,8 @@ import "lib:web/js"
 promises that come back are already decided. Keys and how they are written are in subtle_key.odin.
 https://w3c.github.io/webcrypto/
 
-Left out: `wrapKey` and `unwrapKey`, Ed25519, X25519, RSA for signatures, AES-KW, AES with 192 bits, P-521, tags of AES-GCM below 128
-bits and nonces of it that do not have 96, HKDF with SHA-1. A key cannot be cloned, so none can be in a database or a message.
+Left out: `wrapKey` and `unwrapKey`, Ed25519, X25519, all of RSA but reading and writing its keys, AES-KW, AES with 192 bits, P-521, tags of
+AES-GCM below 128 bits and nonces of it that do not have 96, HKDF with SHA-1. A key cannot be cloned, so none can be in a database or a message.
 */
 
 @(private)
@@ -24,6 +24,7 @@ Algorithm :: enum i32 {
 	Sha1, Sha256, Sha384, Sha512,
 	Aes_Cbc, Aes_Ctr, Aes_Gcm,
 	Hmac, Pbkdf2, Hkdf, Ecdsa, Ecdh,
+	Rsa_Oaep, Rsa_Pss, Rsa_Pkcs1,
 }
 
 @(private, rodata)
@@ -31,6 +32,7 @@ ALGORITHM_NAMES := [Algorithm]string {
 	.None = "", .Sha1 = "SHA-1", .Sha256 = "SHA-256", .Sha384 = "SHA-384", .Sha512 = "SHA-512",
 	.Aes_Cbc = "AES-CBC", .Aes_Ctr = "AES-CTR", .Aes_Gcm = "AES-GCM",
 	.Hmac = "HMAC", .Pbkdf2 = "PBKDF2", .Hkdf = "HKDF", .Ecdsa = "ECDSA", .Ecdh = "ECDH",
+	.Rsa_Oaep = "RSA-OAEP", .Rsa_Pss = "RSA-PSS", .Rsa_Pkcs1 = "RSASSA-PKCS1-v1_5",
 }
 
 // What an algorithm is asked for. Decrypting is Encrypt here, and verifying Sign, as they take the same.
@@ -43,6 +45,7 @@ ALGORITHM_OPS := [Algorithm]bit_set[Crypto_Op] {
 	.Aes_Cbc = {.Generate, .Import, .Encrypt, .Length}, .Aes_Ctr = {.Generate, .Import, .Encrypt, .Length}, .Aes_Gcm = {.Generate, .Import, .Encrypt, .Length},
 	.Hmac = {.Generate, .Import, .Sign, .Length}, .Pbkdf2 = {.Import, .Derive, .Length}, .Hkdf = {.Import, .Derive, .Length},
 	.Ecdsa = {.Generate, .Import, .Sign}, .Ecdh = {.Generate, .Import, .Derive},
+	.Rsa_Oaep = {.Import}, .Rsa_Pss = {.Import}, .Rsa_Pkcs1 = {.Import},
 }
 
 // What a script has said about it. The values are kept until the native returns.
@@ -188,6 +191,8 @@ params_take :: proc "contextless" (d: ^Dom, v: Value, op: Crypto_Op) -> (p: Cryp
 				return p, js.throw_type(vm, "`public` is not a CryptoKey")
 			}
 		}
+	case .Rsa_Oaep, .Rsa_Pss, .Rsa_Pkcs1:
+		p.hash = hash_take(d, v) or_return
 	}
 	return p, true
 }
