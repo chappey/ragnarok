@@ -844,7 +844,7 @@ apps := [?]App {
 	{
 		name     = "maps",
 		about    = "a map of the world, from OpenStreetMap or your own tiles",
-		category = .Utilities,
+		category = .Accessories,
 		args     = {{"folder", .Folder, .Optional, false}},
 		grants   = {.Net, .Clipboard},
 		alone    = true,
@@ -852,14 +852,14 @@ apps := [?]App {
 	{
 		name     = "calc",
 		about    = "a calculator, also for hex and binary",
-		category = .Utilities,
+		category = .Accessories,
 		grants   = {.Clipboard},
 		alone    = true,
 	},
 	{
 		name     = "calendar",
 		about    = "a calendar with your events",
-		category = .Utilities,
+		category = .Accessories,
 		grants   = {.Clipboard},
 		alone    = true,
 	},
@@ -872,14 +872,14 @@ apps := [?]App {
 	{
 		name     = "clock",
 		about    = "world clocks, alarms, a stopwatch and timers",
-		category = .Utilities,
+		category = .Accessories,
 		grants   = {.Audio, .Clipboard},
 		alone    = true,
 	},
 	{
 		name     = "compare",
 		about    = "show how two text files or folders differ, and merge them",
-		category = .Utilities,
+		category = .Accessories,
 		args     = {{"old", .Either, .Optional, false}, {"new", .Either, .Optional, false}},
 		alone    = true,
 	},
@@ -901,7 +901,7 @@ apps := [?]App {
 	{
 		name     = "edit",
 		about    = "a text editor, with a tab for each file; from a folder it opens more",
-		category = .Utilities,
+		category = .Accessories,
 		args     = {{"path", .Either_New, .Any, false}},
 		alone    = true,
 	},
@@ -923,14 +923,14 @@ apps := [?]App {
 	{
 		name     = "glyphs",
 		about    = "all characters of the font, to copy",
-		category = .Utilities,
+		category = .Accessories,
 		grants   = {.Clipboard},
 		alone    = true,
 	},
 	{
 		name     = "inspect",
 		about    = "look at the bytes of a file and change them",
-		category = .Utilities,
+		category = .Accessories,
 		args     = {{"path", .Path, .Optional, false}},
 		grants   = {.Clipboard},
 		alone    = true,
@@ -951,7 +951,7 @@ apps := [?]App {
 	{
 		name     = "notes",
 		about    = "write notes, and tick off tasks in them",
-		category = .Utilities,
+		category = .Accessories,
 		args     = {{"folder", .Folder, .Optional, false}},
 		grants   = {.Launch, .Clipboard},
 		alone    = true,
@@ -977,7 +977,7 @@ apps := [?]App {
 	{
 		name     = "browse",
 		about    = "read pages of the web, or an HTML file",
-		category = .Utilities,
+		category = .Accessories,
 		args     = {{"page", .Page, .Optional, false}},
 		grants   = {.Net},
 		alone    = true,
@@ -1001,7 +1001,7 @@ apps := [?]App {
 	{
 		name     = "sheet",
 		about    = "a spreadsheet with formulas and charts, also for CSV files",
-		category = .Utilities,
+		category = .Accessories,
 		args     = {{"path", .Either_New, .Optional, false}},
 		grants   = {.Clipboard},
 		makes    = "sheets",

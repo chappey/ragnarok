@@ -119,7 +119,7 @@ Utility :: struct {
 // Where the launcher lists an app.
 Category :: enum u8 {
 	System,
-	Utilities,
+	Accessories,
 	Media,
 	Games,
 	Programs, // what is not of the system
@@ -127,11 +127,11 @@ Category :: enum u8 {
 
 @(rodata)
 category_names := [Category]string {
-	.System    = "System",
-	.Utilities = "Utilities",
-	.Media     = "Media",
-	.Games     = "Games",
-	.Programs  = "Programs",
+	.System      = "System",
+	.Accessories = "Accessories",
+	.Media       = "Media",
+	.Games       = "Games",
+	.Programs    = "Programs",
 }
 
 // A program with a window, for a person.

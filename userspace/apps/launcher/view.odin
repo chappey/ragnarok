@@ -151,10 +151,10 @@ item_color :: proc "contextless" (item: ^Item) -> u32 {
 		return theme.MUTED_HI
 	}
 	switch item.category {
-	case .System:    return theme.ACCENT
-	case .Utilities: return theme.OK
-	case .Media:     return theme.WARN
-	case .Games:     return theme.CODE_CONSTANT
+	case .System:      return theme.ACCENT
+	case .Accessories: return theme.OK
+	case .Media:       return theme.WARN
+	case .Games:       return theme.CODE_CONSTANT
 	case .Programs:
 	}
 	return theme.MUTED_HI

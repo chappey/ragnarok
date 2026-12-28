@@ -473,7 +473,7 @@ signature_bytes :: proc(key: ^Public_Key) -> (bytes: int, ok: bool)
 ## 22 Utility & App Registry: `userspace/lib/system/registry`
 
 - **22.1 Separation:** Utilities have no window and emit plain text; apps own a window (Architecture, "Utilities vs. Apps").
-- **22.2 Single source of truth:** Each utility or app has one constant `Entry` specifying name, summary, options, arguments, and required capabilities, or, for a utility that does several things, `verbs`: an `Entry` for each first word. Each app has a `Category` for the launcher (`System`, `Utilities`, `Media`, `Games`; `Programs` is for those in `/programs` on other volumes).
+- **22.2 Single source of truth:** Each utility or app has one constant `Entry` specifying name, summary, options, arguments, and required capabilities, or, for a utility that does several things, `verbs`: an `Entry` for each first word. Each app has a `Category` for the launcher (`System`, `Accessories`, `Media`, `Games`; `Programs` is for those in `/programs` on other volumes).
 - **22.3 Utility kinds:** `Stream` (between two pipes, in `tools` or in the `program` that the entry names), `Builtin` (executed by the terminal/runner), and `Prompt` (interactive terminal state such as `cd`, `help`, `run`, `exit`).
 - **22.4 Metadata, not authority:** Required capability flags tell runners what to request; they never bypass Security 3.1 or 3.14.
 - **22.5 Option syntax:** Short flags (`-a`, `-abc`, `-fval`, `-f val`, but a path is always a word of its own), long flags (`--flag`), and `--` option terminator. For `head` and `tail`, `-5` is short for `-n 5`. Utilities with zero defined options treat leading `-` arguments as plain text.
