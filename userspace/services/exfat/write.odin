@@ -31,9 +31,9 @@ g_drafts: [DRAFTS_MOST]Draft
 g_writes, g_failures: u64 // since the start, so that a check notices them
 
 // Which clusters are taken, and what it means for the volume that some change is not complete.
-g_taken: struct {
+g_alloc: struct {
 	bitmap:    File,
-	kept:      u64, // the sector at BITMAP_AT; 0 means none
+	sector:    u64, // the one at BITMAP_AT; 0 means none
 	dirty:     bool, // it is newer than the disk
 	next:      u32, // the cluster to try first: behind the last one taken, so that what was freed stays as it was for long
 	changes:   int, // begun and not ended, each draft among them
@@ -41,7 +41,7 @@ g_taken: struct {
 }
 
 // The change to a directory that is going on. There is one at a time, from its first step to its last.
-g_new: struct {
+g_change: struct {
 	above:      Dir_Slot, // the entry set of the parent directory itself
 	using slot: Dir_Slot, // the entry set that the change is about, or the room for one
 	exists:     bool, // it was there before
@@ -54,7 +54,7 @@ g_new: struct {
 // Finds what a change is about: the directory, and what `path` names in it if that is there. Every
 // change begins here.
 change_find :: proc "contextless" (path: string) -> ipc.Fs_Error {
-	n := &g_new
+	n := &g_change
 	n^ = {}
 	slash := len(path)
 	for slash > 0 && path[slash - 1] != '/' {
@@ -69,13 +69,13 @@ change_find :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	if g_dir.file.size % u64(g_volume.cluster_bytes) != 0 { // a damaged folder, whose entries we would lose
 		return .Broken
 	}
-	n.parent, n.above = g_dir.file, g_above
+	n.parent, n.above = g_dir.file, g_parent_slot
 	return change_name(path[slash:])
 }
 
 // Looks for a name in the directory of the change.
 change_name :: proc "contextless" (name: string) -> ipc.Fs_Error {
-	n := &g_new
+	n := &g_change
 	n.exists = false
 	ok: bool
 	if n.length, ok = fmt.utf16_put(name, n.name[:]); !ok || !name_allowed(name) {
@@ -95,27 +95,27 @@ change_name :: proc "contextless" (name: string) -> ipc.Fs_Error {
 }
 
 change_begin :: proc "contextless" () -> bool {
-	if g_taken.changes == 0 {
-		g_taken = {next = max(g_taken.next, 2)}
+	if g_alloc.changes == 0 {
+		g_alloc = {next = max(g_alloc.next, 2)}
 		bitmap_find() or_return
 		dirty_set(true) or_return
 	}
-	g_taken.changes += 1
+	g_alloc.changes += 1
 	return true
 }
 
 // Every change that began ends here, also one that failed. A broken one may be half on the disk, and then the volume
 // says so for good.
 change_end :: proc "contextless" (error: ipc.Fs_Error) -> ipc.Fs_Error {
-	g_taken.changes -= 1
-	g_taken.stays_dirty ||= error == .Broken
-	good := caches_write() && (g_taken.changes > 0 || dirty_set(false))
+	g_alloc.changes -= 1
+	g_alloc.stays_dirty ||= error == .Broken
+	good := caches_write() && (g_alloc.changes > 0 || dirty_set(false))
 	return error if good else .Broken
 }
 
 // How many entries the name of the change takes, and the two before it.
 name_entries :: proc "contextless" () -> int {
-	return 2 + math.ceil_div(g_new.length, NAME_ENTRY_UNITS)
+	return 2 + math.ceil_div(g_change.length, NAME_ENTRY_UNITS)
 }
 
 draft_of :: proc "contextless" (client: int) -> ^Draft {
@@ -129,7 +129,7 @@ draft_of :: proc "contextless" (client: int) -> ^Draft {
 
 // Whether somebody writes a file of that name, which nobody else may change then: whoever has one open can look at
 // the old one and be sure that it stays the same until the new one takes its place.
-draft_there :: proc "contextless" (path: string) -> bool {
+draft_is_open :: proc "contextless" (path: string) -> bool {
 	for &d in g_drafts {
 		if d.open {
 			if there, below := path_leads(path, string(d.path[:d.path_count])); there && !below {
@@ -172,17 +172,17 @@ path_leads :: proc "contextless" (to, path: string) -> (there, below: bool) #opt
 	}
 }
 
-// Whether there can be a file of that name, new or in place of one. Leaves what is there in g_new.
+// Whether there can be a file of that name, new or in place of one. Leaves what is there in g_change.
 file_find :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	if error := change_find(path); error != .None {
 		return error
 	}
-	return .Refused if g_new.exists && (g_new.old.is_directory || g_new.attributes & ATTR_READ_ONLY != 0) else .None
+	return .Refused if g_change.exists && (g_change.old.is_directory || g_change.attributes & ATTR_READ_ONLY != 0) else .None
 }
 
 // Begins a file for a client, which has no other one open.
-create :: proc "contextless" (client: int, path: string) -> ipc.Fs_Error {
-	if draft_of(client) != nil || draft_there(path) {
+draft_create :: proc "contextless" (client: int, path: string) -> ipc.Fs_Error {
+	if draft_of(client) != nil || draft_is_open(path) {
 		return .Busy
 	}
 	for &d in g_drafts {
@@ -203,7 +203,7 @@ create :: proc "contextless" (client: int, path: string) -> ipc.Fs_Error {
 }
 
 // Adds the first `count` bytes of that memory. All but the last chunk have FILE_BYTES.
-append_chunk :: proc "contextless" (d: ^Draft, count: int) -> (error: ipc.Fs_Error) {
+draft_append :: proc "contextless" (d: ^Draft, count: int) -> (error: ipc.Fs_Error) {
 	v, f := &g_volume, &d.file
 	if d.is_broken {
 		return .Broken
@@ -213,11 +213,11 @@ append_chunk :: proc "contextless" (d: ^Draft, count: int) -> (error: ipc.Fs_Err
 		return .Refused
 	}
 	sector := int(v.sector_size)
-	bytes_clear(s.data.bytes[count:min(math.ceil_div(count, sector) * sector, ipc.FILE_BYTES)])
+	bytes_clear(g_disk.data.bytes[count:min(math.ceil_div(count, sector) * sector, ipc.FILE_BYTES)])
 	for done := 0; done < count; {
 		within := f.size % u64(v.cluster_bytes)
 		if within == 0 {
-			cluster := cluster_take() or_return
+			cluster := cluster_alloc() or_return
 			if !table_set(cluster, ENTRY_END) || (d.last != 0 && !table_set(d.last, cluster)) {
 				return .Broken
 			}
@@ -238,7 +238,7 @@ append_chunk :: proc "contextless" (d: ^Draft, count: int) -> (error: ipc.Fs_Err
 }
 
 // Writes over `bytes` of a draft from `offset` on, which must all be there already.
-patch_chunk :: proc "contextless" (d: ^Draft, offset: u64, bytes: []u8) -> (error: ipc.Fs_Error) {
+draft_patch :: proc "contextless" (d: ^Draft, offset: u64, bytes: []u8) -> (error: ipc.Fs_Error) {
 	if d.is_broken {
 		return .Broken
 	}
@@ -253,7 +253,7 @@ patch_chunk :: proc "contextless" (d: ^Draft, offset: u64, bytes: []u8) -> (erro
 		if !ok || !sectors_read(sector, 1, SECTOR_AT) {
 			return .Broken
 		}
-		done += copy(s.data.bytes[SECTOR_AT:][at % size:size], bytes[done:])
+		done += copy(g_disk.data.bytes[SECTOR_AT:][at % size:size], bytes[done:])
 		if !sectors_write(sector, 1, SECTOR_AT) {
 			return .Broken
 		}
@@ -263,12 +263,12 @@ patch_chunk :: proc "contextless" (d: ^Draft, offset: u64, bytes: []u8) -> (erro
 
 // Ends a file: gives it its name, or forgets it.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#81-recommended-write-ordering
-finish :: proc "contextless" (d: ^Draft, keep: bool, modified: i64 = 0) -> ipc.Fs_Error {
+draft_finish :: proc "contextless" (d: ^Draft, keep: bool, modified: i64 = 0) -> ipc.Fs_Error {
 	d.open = false
 	error := ipc.Fs_Error.Broken if keep else .None
 	may_have_name := false
 	if keep && !d.is_broken {
-		error = draft_name(d, modified)
+		error = draft_commit(d, modified)
 		may_have_name = error == .None || error == .Broken // if the disk failed then, its clusters stay taken
 	}
 	if !may_have_name && d.file.first != 0 && !clusters_free(d.file) {
@@ -278,26 +278,26 @@ finish :: proc "contextless" (d: ^Draft, keep: bool, modified: i64 = 0) -> ipc.F
 }
 
 // The directory is looked at anew, as other changes may have come between.
-draft_name :: proc "contextless" (d: ^Draft, modified: i64) -> ipc.Fs_Error {
-	n := &g_new
+draft_commit :: proc "contextless" (d: ^Draft, modified: i64) -> ipc.Fs_Error {
+	n := &g_change
 	if error := file_find(string(d.path[:d.path_count])); error != .None {
 		return error
 	}
 	if !n.exists {
 		n.entries = name_entries()
-		if error := room_find(); error != .None {
+		if error := slots_find(); error != .None {
 			return error
 		}
 	}
 	// What the name leads to must be there before it, and so must the room for it.
-	return .None if caches_flush() && file_name(d.file, modified) && (!n.exists || old_free()) else .Broken
+	return .None if caches_flush() && file_commit(d.file, modified) && (!n.exists || old_clusters_free()) else .Broken
 }
 
 // -- The disk --
 
 // Asks for whole sectors to be written from `from` in the memory it shares with the disk.
 sectors_write :: proc "contextless" (first: u64, count: u32, from: int) -> bool {
-	per := g_volume.sector_size / s.block_size
+	per := g_volume.sector_size / g_disk.block_size
 	return disk_move(.Write, first * u64(per), count * per, from)
 }
 
@@ -307,7 +307,7 @@ disk_move :: proc "contextless" (op: ipc.Block_Op, first: u64, count: u32, at: i
 	g_writes += 1 if op == .Write else 0
 	if !good {
 		g_failures += 1
-		g_taken.stays_dirty = true
+		g_alloc.stays_dirty = true
 		g_free.is_known = false // what is in memory of the bitmap may never get to the disk
 	}
 	return good
@@ -323,12 +323,12 @@ disk_flush :: proc "contextless" () -> bool {
 dirty_set :: proc "contextless" (dirty: bool) -> bool {
 	disk_flush() or_return
 	sectors_read(0, 1, SECTOR_AT) or_return
-	b := (^Boot_Sector)(&s.data.bytes[SECTOR_AT])
+	b := (^Boot_Sector)(&g_disk.data.bytes[SECTOR_AT])
 	if dirty {
-		g_taken.stays_dirty = b.flags & FLAGS_DIRTY != 0
+		g_alloc.stays_dirty = b.flags & FLAGS_DIRTY != 0
 		b.flags |= FLAGS_DIRTY
 		b.percent_in_use = 0xFF // not known
-	} else if !g_taken.stays_dirty {
+	} else if !g_alloc.stays_dirty {
 		b.flags &~= FLAGS_DIRTY
 	}
 	sectors_write(0, 1, SECTOR_AT) or_return
@@ -337,9 +337,9 @@ dirty_set :: proc "contextless" (dirty: bool) -> bool {
 
 caches_write :: proc "contextless" () -> bool {
 	table_write() or_return
-	if g_taken.dirty {
-		sectors_write(g_taken.kept, 1, BITMAP_AT) or_return
-		g_taken.dirty = false
+	if g_alloc.dirty {
+		sectors_write(g_alloc.sector, 1, BITMAP_AT) or_return
+		g_alloc.dirty = false
 	}
 	return true
 }
@@ -354,14 +354,14 @@ caches_flush :: proc "contextless" () -> bool {
 table_set :: proc "contextless" (cluster, next: u32) -> bool {
 	entry := table_entry(cluster) or_return
 	entry^ = next
-	g_volume.kept_dirty = true
+	g_volume.table_dirty = true
 	return true
 }
 
 table_write :: proc "contextless" () -> bool {
-	if g_volume.kept_dirty {
-		sectors_write(g_volume.kept, 1, TABLE_AT) or_return
-		g_volume.kept_dirty = false
+	if g_volume.table_dirty {
+		sectors_write(g_volume.table_sector, 1, TABLE_AT) or_return
+		g_volume.table_dirty = false
 	}
 	return true
 }
@@ -372,7 +372,7 @@ bitmap_find :: proc "contextless" () -> bool {
 	if entry == nil || entry.bytes < (u64(g_volume.clusters) + 7) / 8 {
 		return false
 	}
-	g_taken.bitmap = {first = entry.first, size = entry.bytes}
+	g_alloc.bitmap = {first = entry.first, size = entry.bytes}
 	return true
 }
 
@@ -380,18 +380,18 @@ bitmap_find :: proc "contextless" () -> bool {
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#715-allocation-bitmap
 bitmap_byte :: proc "contextless" (cluster: u32) -> (byte: ^u8, ok: bool) {
 	offset := u64(cluster - 2) / 8
-	sector := sector_find(&g_taken.bitmap, offset) or_return
-	if sector != g_taken.kept {
+	sector := sector_find(&g_alloc.bitmap, offset) or_return
+	if sector != g_alloc.sector {
 		caches_write() or_return
-		g_taken.kept = 0
+		g_alloc.sector = 0
 		sectors_read(sector, 1, BITMAP_AT) or_return
-		g_taken.kept = sector
+		g_alloc.sector = sector
 	}
-	return &s.data.bytes[BITMAP_AT + int(offset % u64(g_volume.sector_size))], true
+	return &g_disk.data.bytes[BITMAP_AT + int(offset % u64(g_volume.sector_size))], true
 }
 
-cluster_take :: proc "contextless" () -> (cluster: u32, error: ipc.Fs_Error) {
-	n, v := &g_taken, &g_volume
+cluster_alloc :: proc "contextless" () -> (cluster: u32, error: ipc.Fs_Error) {
+	n, v := &g_alloc, &g_volume
 	for tried := u32(0); tried < v.clusters; {
 		cluster = n.next
 		byte, ok := bitmap_byte(cluster)
@@ -428,21 +428,21 @@ clusters_free :: proc "contextless" (file: File, kept: u64 = 0) -> bool {
 		byte, bit := bitmap_byte(cluster) or_return, u8(1) << ((cluster - 2) % 8)
 		g_free.clusters += 1 if byte^ & bit != 0 else 0
 		byte^ &~= bit
-		g_taken.dirty = true
+		g_alloc.dirty = true
 	}
 	return true
 }
 
 // Frees the clusters of what the change took away, unless another name in the directory has them too:
 // a power cut in the middle of a change of name leaves both.
-old_free :: proc "contextless" () -> bool {
-	readers_forget(g_new.old, g_new.slot)
+old_clusters_free :: proc "contextless" () -> bool {
+	readers_close(g_change.old, g_change.slot)
 	shared := old_shared() or_return
-	return shared || clusters_free(g_new.old)
+	return shared || clusters_free(g_change.old)
 }
 
 old_shared :: proc "contextless" () -> (shared, ok: bool) {
-	n := &g_new
+	n := &g_change
 	d := Dir{file = n.parent}
 	for dir_next(&d, &g_entry) {
 		if g_entry.file.first == n.old.first && g_entry.index != n.index {
@@ -465,8 +465,8 @@ sector_find :: proc "contextless" (f: ^File, offset: u64) -> (sector: u64, ok: b
 }
 
 // Finds unused entries in a row for a new set. The directory grows if it has to.
-room_find :: proc "contextless" () -> ipc.Fs_Error {
-	n, v := &g_new, &g_volume
+slots_find :: proc "contextless" () -> ipc.Fs_Error {
+	n, v := &g_change, &g_volume
 	run := 0
 	ended := false
 	for index := 0; ; index += 1 {
@@ -486,7 +486,7 @@ room_find :: proc "contextless" () -> ipc.Fs_Error {
 				}
 			}
 		}
-		type := &s.data.bytes[SECTOR_AT + at]
+		type := &g_disk.data.bytes[SECTOR_AT + at]
 		if ended && type^ != TYPE_END { // would come back to life behind the new set
 			return .Broken
 		}
@@ -509,18 +509,18 @@ room_find :: proc "contextless" () -> ipc.Fs_Error {
 // Has the directory end in the next sector and not in this one, before anything of the set is there.
 // `offset` is that of the last entry of the sector, which lies at SECTOR_AT.
 end_move :: proc "contextless" (offset: u64) -> bool {
-	entries := s.data.bytes[SECTOR_AT:][:g_volume.sector_size]
+	entries := g_disk.data.bytes[SECTOR_AT:][:g_volume.sector_size]
 	for i := len(entries) - ENTRY_BYTES; i >= 0 && entries[i] == TYPE_END; i -= ENTRY_BYTES {
 		entries[i] = TYPE_FILE &~ TYPE_IN_USE
 	}
-	sector := sector_find(&g_new.parent, offset) or_return
+	sector := sector_find(&g_change.parent, offset) or_return
 	return sectors_write(sector, 1, SECTOR_AT) && disk_flush()
 }
 
 // Adds a cluster of zeroes to the directory, `end` bytes long until now, and leaves the first sector
 // of it at SECTOR_AT. All but the root have their length in their own entry set, which changes last.
 parent_grow :: proc "contextless" (end: u64) -> ipc.Fs_Error {
-	n, v := &g_new, &g_volume
+	n, v := &g_change, &g_volume
 	p := &n.parent
 	if end >= DIR_BYTES_MOST {
 		return .Full
@@ -533,7 +533,7 @@ parent_grow :: proc "contextless" (end: u64) -> ipc.Fs_Error {
 			return .Broken
 		}
 	}
-	cluster, error := cluster_take()
+	cluster, error := cluster_alloc()
 	if error != .None {
 		return error
 	}
@@ -558,7 +558,7 @@ parent_grow :: proc "contextless" (end: u64) -> ipc.Fs_Error {
 		if !set_write(n.above, set) {
 			return .Broken
 		}
-		bytes_clear(s.data.bytes[SECTOR_AT:][:ipc.SECTOR_BYTES_MOST])
+		bytes_clear(g_disk.data.bytes[SECTOR_AT:][:ipc.SECTOR_BYTES_MOST])
 	}
 	return .None
 }
@@ -573,7 +573,7 @@ chain_make :: proc "contextless" (f: ^File, clusters: u32) -> bool {
 }
 
 cluster_clear :: proc "contextless" (cluster: u32) -> bool {
-	bytes_clear(s.data.bytes[SECTOR_AT:][:ipc.SECTOR_BYTES_MOST])
+	bytes_clear(g_disk.data.bytes[SECTOR_AT:][:ipc.SECTOR_BYTES_MOST])
 	for i in 0 ..< u64(g_volume.cluster_bytes / g_volume.sector_size) {
 		sectors_write(fat.cluster_sector(&g_volume, cluster) + i, 1, SECTOR_AT) or_return
 	}
@@ -594,7 +594,7 @@ set_read :: proc "contextless" (p: Dir_Slot) -> (set: []u8, ok: bool) {
 		offset := u64(p.index) * ENTRY_BYTES + u64(done)
 		sector := sector_find(&p.parent, offset) or_return
 		sectors_read(sector, 1, SECTOR_AT) or_return
-		done += copy(set[done:], s.data.bytes[SECTOR_AT:][offset % size:size])
+		done += copy(set[done:], g_disk.data.bytes[SECTOR_AT:][offset % size:size])
 	}
 	return set, len(set) >= 3 * ENTRY_BYTES && set[0] == TYPE_FILE && set[ENTRY_BYTES] == TYPE_STREAM
 }
@@ -623,7 +623,7 @@ set_contents :: proc "contextless" (set: []u8, first: u32, bytes: u64) {
 }
 
 set_name :: proc "contextless" (set: []u8) {
-	n := &g_new
+	n := &g_change
 	stream := (^Stream_Entry)(&set[ENTRY_BYTES])
 	stream.name_length, stream.name_hash = u8(n.length), n.hash
 	for i := 0; i * NAME_ENTRY_UNITS < n.length; i += 1 {
@@ -644,7 +644,7 @@ set_write :: proc "contextless" (p: Dir_Slot, set: []u8) -> bool {
 		from := max(start, (end - 1) / size * size)
 		sector := sector_find(&p.parent, from) or_return
 		sectors_read(sector, 1, SECTOR_AT) or_return
-		copy(s.data.bytes[SECTOR_AT + int(from % size):], set[from - start:end - start])
+		copy(g_disk.data.bytes[SECTOR_AT + int(from % size):], set[from - start:end - start])
 		sectors_write(sector, 1, SECTOR_AT) or_return
 		disk_flush() or_return
 		end = from
@@ -662,7 +662,7 @@ set_remove :: proc "contextless" (p: Dir_Slot) -> bool {
 		sector := sector_find(&p.parent, offset) or_return
 		sectors_read(sector, 1, SECTOR_AT) or_return
 		for at := int(offset % u64(size)); at < size && i < p.entries; at += ENTRY_BYTES {
-			s.data.bytes[SECTOR_AT + at] &~= TYPE_IN_USE
+			g_disk.data.bytes[SECTOR_AT + at] &~= TYPE_IN_USE
 			i += 1
 		}
 		sectors_write(sector, 1, SECTOR_AT) or_return
@@ -672,8 +672,8 @@ set_remove :: proc "contextless" (p: Dir_Slot) -> bool {
 }
 
 // Gives the new file its name.
-file_name :: proc "contextless" (contents: File, modified: i64) -> bool {
-	n := &g_new
+file_commit :: proc "contextless" (contents: File, modified: i64) -> bool {
+	n := &g_change
 	set: []u8
 	if n.exists { // its name, and what else belongs to it, stay
 		set = set_read(n.slot) or_return

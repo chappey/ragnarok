@@ -16,8 +16,8 @@ Volume :: struct {
 	using heap:  fat.Heap,
 	table_start: u64, // the sector of the allocation table in use
 	root:        u32,
-	kept:        u64, // the sector at TABLE_AT; 0, the boot sector, means none
-	kept_dirty:  bool, // it is newer than the disk
+	table_sector: u64, // the one at TABLE_AT; 0, the boot sector, means none
+	table_dirty:  bool, // it is newer than the disk
 	writable:    bool,
 }
 
@@ -32,14 +32,14 @@ File :: struct {
 	modified_10ms: u8, // and how far into the two seconds that it counts in
 }
 
-s: ^ipc.Block_Channel // the disk, and the memory that everything is read into
+g_disk: ^ipc.Block_Channel // the disk, and the memory that everything is read into
 g_move := ipc.block_move // how it is read and written: tests have a disk of their own
 g_volume: Volume
 g_dir: Dir // what was opened last: its file, and the place in it if that is a directory
 g_entry: Entry
 g_dirs: [ipc.CLIENTS_MOST]Dir // what each client has open
-g_looking: int // the client whose directory has its sector at SECTOR_AT, or -1
-g_above: Dir_Slot // where the entry set of what is open is; nothing for the root
+g_sector_client: int // the client whose directory has its sector at SECTOR_AT, or -1
+g_parent_slot: Dir_Slot // where the entry set of what is open is; nothing for the root
 g_upcase: [0x10000]u16
 
 @(export, link_name="program_main")
@@ -47,7 +47,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	ipc.start_open(start)
 	error := ipc.Fs_Error.No_Volume
 	if ipc.block_open() {
-		s = ipc.g_block
+		g_disk = ipc.g_block
 		error = volume_open()
 		if error == .None && !upcase_open() {
 			error = .Broken
@@ -60,11 +60,11 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 	ipc.fs_serve(request_handle, proc "contextless" (client: int) {
 		if draft := draft_of(client); draft != nil {
-			g_looking = -1 // this needs SECTOR_AT, where somebody else may be in the middle of a directory
-			finish(draft, keep = false)
+			g_sector_client = -1 // this needs SECTOR_AT, where somebody else may be in the middle of a directory
+			draft_finish(draft, keep = false)
 		}
 		g_dirs[client] = {}
-		check_leave(client)
+		check_cancel(client)
 	})
 }
 
@@ -72,7 +72,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.Fs_Op, path, name: string) -> ipc.Fs_Error {
 	d := &g_dirs[client]
 	if op != .Next {
-		g_looking = -1
+		g_sector_client = -1
 	}
 	#partial switch op {
 	case .Create, .Remove, .Rename, .Make_Directory, .Move, .Write_At, .Truncate:
@@ -91,14 +91,14 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 		contents := u64(f.modified_10ms) << 32 | u64(f.first)
 		ipc.fs_opened(c, op, {file_size(f), f.modified, contents}, f.is_directory) or_return
 		d^ = g_dir
-		d.is_open, d.place = true, place_of(g_above)
+		d.is_open, d.place = true, place_of(g_parent_slot)
 	case .Next:
 		if !d.is_open {
 			return .Not_Open
 		}
-		if g_looking != client {
+		if g_sector_client != client {
 			d.index = -1 // so that its sector is read again
-			g_looking = client
+			g_sector_client = client
 		}
 		if !dir_seek(d, c.offset) || !dir_next(d, &g_entry) {
 			return .Broken if dir_is_broken(d) else .Not_Found
@@ -112,17 +112,17 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 			return .Not_Open
 		}
 		count, ok := read(&d.file, c.offset, int(min(c.count, ipc.FILE_BYTES)))
-		c.count = u32(copy(c.data.bytes[:], s.data.bytes[:count]))
+		c.count = u32(copy(c.data.bytes[:], g_disk.data.bytes[:count]))
 		return .None if ok else .Broken
 	case .Write:
 		count := int(min(c.count, ipc.FILE_BYTES))
-		copy(s.data.bytes[:], c.data.bytes[:count])
-		return append_chunk(draft, count) if draft != nil else .Not_Open
+		copy(g_disk.data.bytes[:], c.data.bytes[:count])
+		return draft_append(draft, count) if draft != nil else .Not_Open
 	case .Patch:
-		return patch_chunk(draft, c.offset, c.data.bytes[:min(c.count, ipc.FILE_BYTES)]) if draft != nil else .Not_Open
+		return draft_patch(draft, c.offset, c.data.bytes[:min(c.count, ipc.FILE_BYTES)]) if draft != nil else .Not_Open
 	case .Keep, .Forget:
-		return finish(draft, op == .Keep, c.modified) if draft != nil else .Not_Open
-	case .Create:         return create(client, path)
+		return draft_finish(draft, op == .Keep, c.modified) if draft != nil else .Not_Open
+	case .Create:         return draft_create(client, path)
 	case .Remove:         return remove(path)
 	case .Rename:         return rename(path, name)
 	case .Make_Directory: return make_directory(path, c.modified)
@@ -137,7 +137,7 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 }
 
 // Whoever has a file open that is gone now cannot read on: its clusters may be another's, and its place too.
-readers_forget :: proc "contextless" (old: File, slot: Dir_Slot) {
+readers_close :: proc "contextless" (old: File, slot: Dir_Slot) {
 	for &d in g_dirs {
 		if d.is_open && (d.place == place_of(slot) || old.first != 0 && d.file.first == old.first) {
 			d = {}
@@ -160,18 +160,18 @@ file_size :: proc "contextless" (f: ^File) -> u64 {
 
 // Asks for whole sectors and waits until they are at `into` in the memory it shares with the disk.
 sectors_read :: proc "contextless" (first: u64, count: u32, into: int) -> bool {
-	per := g_volume.sector_size / s.block_size
+	per := g_volume.sector_size / g_disk.block_size
 	return disk_move(.Read, first * u64(per), count * per, into)
 }
 
 // Finds the layout of the volume: from the main boot region, or if that is damaged or cannot be read from the backup.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#3-main-and-backup-boot-regions
 volume_open :: proc "contextless" () -> ipc.Fs_Error {
-	if s.block_size < 512 || s.block_size > ipc.SECTOR_BYTES_MOST || s.block_size & (s.block_size - 1) != 0 || s.blocks == 0 {
+	if g_disk.block_size < 512 || g_disk.block_size > ipc.SECTOR_BYTES_MOST || g_disk.block_size & (g_disk.block_size - 1) != 0 || g_disk.blocks == 0 {
 		return .No_Volume
 	}
 	there := g_move(.Read, 0, 1, 0)
-	main := (^Boot_Sector)(&s.data.bytes[0]) // and then the backup
+	main := (^Boot_Sector)(&g_disk.data.bytes[0]) // and then the backup
 	named := there && string(main.name[:]) == FILE_SYSTEM_NAME
 	// Only the main sector's flags are current, even if the rest of its region is damaged.
 	second := named && main.flags & FLAGS_ACTIVE_FAT != 0
@@ -196,11 +196,11 @@ region_check :: proc "contextless" (first: u64, shift: u8, second: bool) -> bool
 		return false
 	}
 	sector := u32(1) << shift
-	if sector < s.block_size {
+	if sector < g_disk.block_size {
 		return false
 	}
-	per := u64(sector / s.block_size)
-	if (first + BOOT_REGION_SECTORS) * per > s.blocks ||
+	per := u64(sector / g_disk.block_size)
+	if (first + BOOT_REGION_SECTORS) * per > g_disk.blocks ||
 	   !g_move(.Read, first * per, u32(BOOT_REGION_SECTORS * per), 0) {
 		return false
 	}
@@ -208,17 +208,17 @@ region_check :: proc "contextless" (first: u64, shift: u8, second: bool) -> bool
 	sum := u32(0)
 	for i in 0 ..< int(sector) * (BOOT_REGION_SECTORS - 1) {
 		if i != 106 && i != 107 && i != 112 { // VolumeFlags and PercentInUse
-			sum = sum_32(sum, s.data.bytes[i])
+			sum = sum_32(sum, g_disk.data.bytes[i])
 		}
 	}
-	sums := ([^]u32)(&s.data.bytes[int(sector) * (BOOT_REGION_SECTORS - 1)])
+	sums := ([^]u32)(&g_disk.data.bytes[int(sector) * (BOOT_REGION_SECTORS - 1)])
 	for i in 0 ..< int(sector / 4) {
 		if sums[i] != sum {
 			return false
 		}
 	}
-	b := (^Boot_Sector)(&s.data.bytes[0])
-	return b.sector_shift == shift && volume_check(&g_volume, b, s.blocks / per, second)
+	b := (^Boot_Sector)(&g_disk.data.bytes[0])
+	return b.sector_shift == shift && volume_check(&g_volume, b, g_disk.blocks / per, second)
 }
 
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#31-main-and-backup-boot-sector-sub-regions
@@ -264,13 +264,13 @@ table_entry :: proc "contextless" (cluster: u32) -> (entry: ^u32, ok: bool) {
 	v := &g_volume
 	per := v.sector_size / 4
 	sector := v.table_start + u64(cluster / per)
-	if v.kept != sector {
+	if v.table_sector != sector {
 		table_write() or_return
-		v.kept = 0
+		v.table_sector = 0
 		sectors_read(sector, 1, TABLE_AT) or_return
-		v.kept = sector
+		v.table_sector = sector
 	}
-	return &([^]u32)(&s.data.bytes[TABLE_AT])[cluster % per], true
+	return &([^]u32)(&g_disk.data.bytes[TABLE_AT])[cluster % per], true
 }
 
 // The cluster that is number `index` of the file; 0 if its chain ends before that.
@@ -281,7 +281,7 @@ chain_cluster :: proc "contextless" (f: ^File, index: u64) -> (cluster: u32, ok:
 // Brings `length` bytes of the file's clusters to `into` in the memory it shares with the disk, less only where the
 // chain ends.
 chain_read :: proc "contextless" (f: ^File, offset: u64, into, length: int) -> (count: int, ok: bool) {
-	return fat.chain_read({&g_volume, table_next, sectors_read, s.data.bytes[:], SECTOR_AT}, f, offset, into, length)
+	return fat.chain_read({&g_volume, table_next, sectors_read, g_disk.data.bytes[:], SECTOR_AT}, f, offset, into, length)
 }
 
 // Reads the file from `offset` on to the start of that memory: up to its end, so 0 there and
@@ -297,7 +297,7 @@ read :: proc "contextless" (file: ^File, offset: u64, length: int) -> (count: in
 	if count != written {
 		return count, false
 	}
-	bytes_clear(s.data.bytes[written:want])
+	bytes_clear(g_disk.data.bytes[written:want])
 	return want, true
 }
 
@@ -325,10 +325,10 @@ upcase_open :: proc "contextless" () -> bool {
 		if count != part {
 			return false
 		}
-		for byte in s.data.bytes[:part] {
+		for byte in g_disk.data.bytes[:part] {
 			sum = sum_32(sum, byte)
 		}
-		for u, i in ([^]u16)(&s.data.bytes[0])[:part / 2] {
+		for u, i in ([^]u16)(&g_disk.data.bytes[0])[:part / 2] {
 			last := offset + u64(i) * 2 + 2 == bytes // as the last mapping, 0xFFFF is itself
 			switch {
 			case run:
@@ -376,7 +376,7 @@ root_entry_find :: proc "contextless" (type: u8) -> ^Upcase_Entry {
 				return nil
 			}
 		}
-		entry := (^Upcase_Entry)(&s.data.bytes[SECTOR_AT + at])
+		entry := (^Upcase_Entry)(&g_disk.data.bytes[SECTOR_AT + at])
 		if entry.type == type {
 			return entry
 		}

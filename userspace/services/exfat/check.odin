@@ -126,7 +126,7 @@ check :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, repairs: bool) -> 
 		k.report.state = .Changed
 	} else {
 		if !k.on {
-			if g_taken.changes > 0 {
+			if g_alloc.changes > 0 {
 				return .Busy
 			}
 			check_begin(client) or_return
@@ -148,7 +148,7 @@ check :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, repairs: bool) -> 
 	return .None
 }
 
-check_leave :: proc "contextless" (client: int) {
+check_cancel :: proc "contextless" (client: int) {
 	if g_check.on && g_check.client == client {
 		check_end()
 	}
@@ -156,8 +156,8 @@ check_leave :: proc "contextless" (client: int) {
 
 check_end :: proc "contextless" () {
 	if k := &g_check; k.on {
-		repair_leave()
-		lost_forget()
+		repair_end()
+		lost_free()
 		g_check_memory(raw_data(k.seen), len(k.seen) * 8)
 		k.on = false
 	}
@@ -173,7 +173,7 @@ check_begin :: proc "contextless" (client: int) -> ipc.Fs_Error {
 	if g_failures != failures || !sectors_read(0, 1, SECTOR_AT) {
 		return .Broken
 	}
-	marked := (^Boot_Sector)(&s.data.bytes[SECTOR_AT]).flags & FLAGS_DIRTY != 0
+	marked := (^Boot_Sector)(&g_disk.data.bytes[SECTOR_AT]).flags & FLAGS_DIRTY != 0
 	words := min(math.ceil_div(int(v.clusters), 64), g_check_bytes / 8)
 	seen := g_check_memory(nil, words * 8)
 	for seen == nil && words > CHECK_BYTES_LEAST / 8 {
@@ -201,9 +201,9 @@ walk_begin :: proc "contextless" () {
 }
 
 // Has the check begin again, with what a repair has done so far.
-check_again :: proc "contextless" () {
+check_restart :: proc "contextless" () {
 	k := &g_check
-	lost_forget()
+	lost_free()
 	intrinsics.mem_zero(raw_data(k.seen), len(k.seen) * 8)
 	r := k.report
 	k.report = {
@@ -229,10 +229,10 @@ check_step :: proc "contextless" () -> bool {
 			case .Walk: k.phase, k.at = .Compare, 0
 			case .Name:
 				pairs_find() or_return
-				looked() or_return
+				check_conclude() or_return
 			case .Cut:
-				repair_leave() or_return
-				check_again()
+				repair_end() or_return
+				check_restart()
 			}
 		case .Compare:
 			if part_compare() or_return {
@@ -252,13 +252,13 @@ check_step :: proc "contextless" () -> bool {
 				k.phase = .Name
 				walk_begin()
 			} else {
-				looked() or_return
+				check_conclude() or_return
 			}
 		case .Link:  lost_link() or_return
 		case .Count:
 			if !(lost_count() or_return) {
 				k.phase = .Done
-				repair_choose() or_return
+				repair_plan() or_return
 			}
 		case .Build: folder_build() or_return
 		case .Chain: pieces_chain() or_return
@@ -280,11 +280,11 @@ check_state :: proc "contextless" () -> ipc.Fs_Check_State {
 
 // All is known but what the lost clusters are.
 @(private="file")
-looked :: proc "contextless" () -> bool {
+check_conclude :: proc "contextless" () -> bool {
 	k := &g_check
 	k.phase = .Done
 	if check_state() != .Lost {
-		return repair_choose()
+		return repair_plan()
 	}
 	if len(k.seen) * 64 < int(g_volume.clusters) || !lost_begin() {
 		k.report.problem = .No_Memory
@@ -351,7 +351,7 @@ set_name_read :: proc "contextless" (into: []u8) -> int {
 
 // Notes that something leads to a cluster.
 @(private="file")
-cluster_see :: proc "contextless" (cluster: u32) {
+cluster_mark :: proc "contextless" (cluster: u32) {
 	k := &g_check
 	r := &k.report
 	k.steps += 1
@@ -395,7 +395,7 @@ walk_on :: proc "contextless" () -> (more, ok: bool) {
 		return true, chain_follow()
 	}
 	if k.entry < k.entries {
-		entry_see()
+		entry_follow()
 		return true, true
 	}
 	if k.enters {
@@ -412,7 +412,7 @@ walk_on :: proc "contextless" () -> (more, ok: bool) {
 		k.sector = 0
 		return k.level >= 0, true
 	}
-	return true, set_see(d, raw)
+	return true, set_parse(d, raw)
 }
 
 // An entry of the current folder, or nil behind its end.
@@ -440,13 +440,13 @@ entry_read :: proc "contextless" (index: int) -> (raw: []u8, ok: bool) {
 		}
 		k.sector = first + 1
 	}
-	return s.data.bytes[SECTOR_AT + offset % size:][:ENTRY_BYTES], true
+	return g_disk.data.bytes[SECTOR_AT + offset % size:][:ENTRY_BYTES], true
 }
 
 // Takes in what begins at that entry. Only what is whole is followed.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#6-directory-structure
 @(private="file")
-set_see :: proc "contextless" (d: ^Check_Dir, raw: []u8) -> bool {
+set_parse :: proc "contextless" (d: ^Check_Dir, raw: []u8) -> bool {
 	k := &g_check
 	type := raw[0]
 	d.index += 1
@@ -517,7 +517,7 @@ file_is_whole :: proc "contextless" (entries: int) -> bool {
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#634-generalprimaryflags-field
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#642-generalsecondaryflags-field
 @(private="file")
-entry_see :: proc "contextless" () {
+entry_follow :: proc "contextless" () {
 	k, v := &g_check, &g_volume
 	raw := g_set[k.entry * ENTRY_BYTES:][:ENTRY_BYTES]
 	x := (^Stream_Entry)(raw_data(raw))
@@ -604,7 +604,7 @@ chain_follow :: proc "contextless" () -> bool {
 	k, v := &g_check, &g_volume
 	c := &k.chain
 	for k.moves < CHECK_MOVES && k.steps < CHECK_STEP {
-		cluster_see(c.cluster)
+		cluster_mark(c.cluster)
 		c.left -= 1
 		if c.left == 0 {
 			c.on = false
@@ -652,7 +652,7 @@ check_table :: proc "contextless" (cluster: u32) -> (next: u32, ok: bool) {
 		sectors_read(sector, u32(math.ceil_div(bytes, u64(v.sector_size))), CHECK_PART) or_return
 		k.table = first + 1
 	}
-	return ([^]u32)(&s.data.bytes[CHECK_PART])[cluster - first], true
+	return ([^]u32)(&g_disk.data.bytes[CHECK_PART])[cluster - first], true
 }
 
 // Compares the next part of the bitmap with what was seen. False once there is none.
@@ -671,13 +671,13 @@ part_compare :: proc "contextless" () -> (more, ok: bool) {
 	}
 	bits := min(end - k.at, CHECK_PART * 8)
 	bytes := int(math.ceil_div(bits, 8))
-	bytes_clear(s.data.bytes[:math.ceil_div(bytes, 8) * 8])
+	bytes_clear(g_disk.data.bytes[:math.ceil_div(bytes, 8) * 8])
 	k.moves += 1
 	if count, good := chain_read(&k.bitmap, u64(k.base + k.at) / 8, 0, bytes); !good || count != bytes {
 		r.damaged = max(r.damaged, 1) // the walk has told of it
 		return false, g_failures == k.failures
 	}
-	for word, i in ([^]u64)(&s.data.bytes[0])[:math.ceil_div(bytes, 8)] {
+	for word, i in ([^]u64)(&g_disk.data.bytes[0])[:math.ceil_div(bytes, 8)] {
 		at := k.at + u32(i) * 64
 		mask := ~u64(0) if end - at >= 64 else 1 << (end - at) - 1
 		seen := k.seen[at / 64]

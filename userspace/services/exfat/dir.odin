@@ -97,7 +97,7 @@ dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 			}
 		}
 		d.index += 1
-		raw := s.data.bytes[SECTOR_AT + at:][:ENTRY_BYTES]
+		raw := g_disk.data.bytes[SECTOR_AT + at:][:ENTRY_BYTES]
 		type := raw[0]
 		if type == TYPE_END {
 			break
@@ -249,7 +249,7 @@ dir_find :: proc "contextless" (d: ^Dir, units: []u16, hash: u16) -> bool {
 
 // Opens the file or directory at `path`, names separated by '/'; an empty path is the root.
 open :: proc "contextless" (path: string) -> ipc.Fs_Error {
-	g_dir, g_above = {}, {}
+	g_dir, g_parent_slot = {}, {}
 	g_dir.file = root_file()
 	path := path
 	for name in ipc.path_next(&path) {
@@ -259,7 +259,7 @@ open :: proc "contextless" (path: string) -> ipc.Fs_Error {
 		if !ok || !dir_find(&g_dir, units[:length], hash) {
 			return .Broken if dir_is_broken(&g_dir) else .Not_Found
 		}
-		g_above = {g_dir.file, g_entry.index, g_entry.entries}
+		g_parent_slot = {g_dir.file, g_entry.index, g_entry.entries}
 		g_dir = {file = g_entry.file}
 	}
 	return .None

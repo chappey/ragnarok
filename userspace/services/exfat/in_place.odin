@@ -5,14 +5,14 @@ import "lib:math"
 
 /*
 Changes to a file that has its name already, without a copy of it. What is written goes over what was there, so a power
-cut can leave a part of it: only create and finish are all or nothing. The volume itself stays sound, as the entry set
+cut can leave a part of it: only draft_create and draft_finish are all or nothing. The volume itself stays sound, as the entry set
 changes last if the file grows, and first if it shrinks. Services 3.8
 https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#81-recommended-write-ordering
 */
 
 write_at :: proc "contextless" (path: string, offset: u64, bytes: []u8) -> ipc.Fs_Error {
 	place_find(path) or_return
-	f := g_new.old
+	f := g_change.old
 	end := offset + u64(len(bytes))
 	if offset > f.size || end < offset {
 		return .Refused
@@ -30,16 +30,16 @@ write_at :: proc "contextless" (path: string, offset: u64, bytes: []u8) -> ipc.F
 	}
 	// Another system may have left a part that was never written and reads as zeros.
 	// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#765-validdatalength-field
-	if offset > f.valid && !bytes_put(&f, f.valid, nil, offset - f.valid) || !bytes_put(&f, offset, bytes, u64(len(bytes))) {
+	if offset > f.valid && !bytes_write(&f, f.valid, nil, offset - f.valid) || !bytes_write(&f, offset, bytes, u64(len(bytes))) {
 		return change_end(.Broken)
 	}
 	f.valid = max(f.valid, end)
-	return change_end(.None if caches_flush() && place_keep(&f) else .Broken)
+	return change_end(.None if caches_flush() && entry_update(&f) else .Broken)
 }
 
 truncate :: proc "contextless" (path: string, size: u64) -> ipc.Fs_Error {
 	place_find(path) or_return
-	old := g_new.old
+	old := g_change.old
 	if size >= old.size {
 		return .None
 	}
@@ -56,7 +56,7 @@ truncate :: proc "contextless" (path: string, size: u64) -> ipc.Fs_Error {
 	} else if last, ok = chain_cluster(&old, kept - 1); !ok || last == 0 {
 		return change_end(.Broken)
 	}
-	if !place_keep(&f) {
+	if !entry_update(&f) {
 		return change_end(.Broken)
 	}
 	if !shared {
@@ -69,15 +69,15 @@ truncate :: proc "contextless" (path: string, size: u64) -> ipc.Fs_Error {
 
 @(private="file")
 place_find :: proc "contextless" (path: string) -> ipc.Fs_Error {
-	if draft_there(path) {
+	if draft_is_open(path) {
 		return .Busy
 	}
 	file_find(path) or_return
-	if !g_new.exists {
+	if !g_change.exists {
 		return .Not_Found
 	}
 	// A length that no file here can have is damaged, and what lies there may be of others.
-	return .None if g_new.old.size <= u64(g_volume.clusters) * u64(g_volume.cluster_bytes) else .Broken
+	return .None if g_change.old.size <= u64(g_volume.clusters) * u64(g_volume.cluster_bytes) else .Broken
 }
 
 // Gives a file the clusters for that many bytes. What it had until then stays as it is on the disk.
@@ -99,7 +99,7 @@ file_grow :: proc "contextless" (f: ^File, size: u64) -> ipc.Fs_Error {
 	new: File
 	at := u32(0)
 	for _ in have ..< want {
-		cluster, error := cluster_take()
+		cluster, error := cluster_alloc()
 		if error != .None {
 			return error if new.first == 0 || clusters_free(new) else .Broken
 		}
@@ -122,7 +122,7 @@ file_grow :: proc "contextless" (f: ^File, size: u64) -> ipc.Fs_Error {
 
 // Writes `count` bytes into the clusters of a file, or zeros if there are none.
 @(private="file")
-bytes_put :: proc "contextless" (f: ^File, offset: u64, bytes: []u8, count: u64) -> bool {
+bytes_write :: proc "contextless" (f: ^File, offset: u64, bytes: []u8, count: u64) -> bool {
 	size := u64(g_volume.sector_size)
 	for done := u64(0); done < count; {
 		at := offset + done
@@ -131,11 +131,11 @@ bytes_put :: proc "contextless" (f: ^File, offset: u64, bytes: []u8, count: u64)
 		part := min(count - done, size - skip)
 		if part < size { // the rest of the sector stays
 			sectors_read(sector, 1, SECTOR_AT) or_return
-			part_put(s.data.bytes[SECTOR_AT + int(skip):][:part], bytes, done)
+			part_fill(g_disk.data.bytes[SECTOR_AT + int(skip):][:part], bytes, done)
 			sectors_write(sector, 1, SECTOR_AT) or_return
 		} else {
 			part = min(count - done, u64(g_volume.cluster_bytes) - at % u64(g_volume.cluster_bytes), ipc.FILE_BYTES) / size * size
-			part_put(s.data.bytes[:part], bytes, done)
+			part_fill(g_disk.data.bytes[:part], bytes, done)
 			sectors_write(sector, u32(part / size), 0) or_return
 		}
 		done += part
@@ -144,7 +144,7 @@ bytes_put :: proc "contextless" (f: ^File, offset: u64, bytes: []u8, count: u64)
 }
 
 @(private="file")
-part_put :: proc "contextless" (into, bytes: []u8, from: u64) {
+part_fill :: proc "contextless" (into, bytes: []u8, from: u64) {
 	if bytes == nil {
 		bytes_clear(into)
 	} else {
@@ -154,8 +154,8 @@ part_put :: proc "contextless" (into, bytes: []u8, from: u64) {
 
 // Writes where the contents are and when they changed, and tells those who have the file open.
 @(private="file")
-place_keep :: proc "contextless" (f: ^File) -> bool {
-	n := &g_new
+entry_update :: proc "contextless" (f: ^File) -> bool {
+	n := &g_change
 	set := set_read(n.slot) or_return
 	set_changed(set)
 	set_contents(set, f.first, f.size)

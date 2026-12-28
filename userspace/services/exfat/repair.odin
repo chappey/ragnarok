@@ -58,7 +58,7 @@ repair_holds :: proc "contextless" () -> bool {
 }
 
 // Ends the change that is going on, if there is one. What has no name yet is given back.
-repair_leave :: proc "contextless" () -> bool {
+repair_end :: proc "contextless" () -> bool {
 	p := &g_check.repair
 	if !p.is_open {
 		return true
@@ -70,12 +70,12 @@ repair_leave :: proc "contextless" () -> bool {
 }
 
 // What to do about what was found. Nothing, for a check alone, and where anything is in doubt.
-repair_choose :: proc "contextless" () -> bool {
+repair_plan :: proc "contextless" () -> bool {
 	k := &g_check
 	p, r := &k.repair, &k.report
 	state := check_state()
 	if state == .Lost && r.problem == .None {
-		folder_look() or_return
+		folder_pick() or_return
 	}
 	if !p.on || p.rounds == REPAIR_ROUNDS {
 		return true
@@ -83,7 +83,7 @@ repair_choose :: proc "contextless" () -> bool {
 	p.rounds += 1
 	switch {
 	case state == .Damaged:
-		return r.pairs == 0 || pair_part()
+		return r.pairs == 0 || pair_remove()
 	case r.tails > 0:
 		p.is_open = change_begin()
 		k.phase, k.table = .Cut, 0
@@ -92,7 +92,7 @@ repair_choose :: proc "contextless" () -> bool {
 	case state == .Lost && r.problem == .None:
 		return folder_begin()
 	case state == .Sound && bool(r.is_marked):
-		g_taken.stays_dirty = false
+		g_alloc.stays_dirty = false
 		dirty_set(false) or_return
 		r.is_marked, r.is_cleared = false, true
 	}
@@ -172,7 +172,7 @@ sets_are_same :: proc "contextless" (slots: ^[2]Dir_Slot) -> (same, ok: bool) {
 
 // Takes the second name of the first pair away. Its clusters stay as they are.
 @(private="file")
-pair_part :: proc "contextless" () -> bool {
+pair_remove :: proc "contextless" () -> bool {
 	k := &g_check
 	r := &k.report
 	if !change_begin() {
@@ -186,7 +186,7 @@ pair_part :: proc "contextless" () -> bool {
 		r.removed[r.removed_count] = r.places[0]
 		r.removed_count += 1
 	}
-	check_again()
+	check_restart()
 	return true
 }
 
@@ -210,7 +210,7 @@ lost_begin :: proc "contextless" () -> bool {
 	return true
 }
 
-lost_forget :: proc "contextless" () {
+lost_free :: proc "contextless" () {
 	p := &g_check.repair
 	if p.links != nil {
 		g_check_memory(raw_data(p.links), len(p.links) * 8)
@@ -310,7 +310,7 @@ found_path :: proc "contextless" (buffer: []u8) -> string {
 
 // Finds a name that is not taken, and whether there is room.
 @(private="file")
-folder_look :: proc "contextless" () -> bool {
+folder_pick :: proc "contextless" () -> bool {
 	k, bytes := &g_check, u64(g_volume.cluster_bytes)
 	p, r := &k.repair, &k.report
 	if int(r.pieces) > len(p.pieces) {
@@ -334,7 +334,7 @@ folder_look :: proc "contextless" () -> bool {
 		if change_find(found_path(path[:])) != .None {
 			return false
 		}
-		if !g_new.exists {
+		if !g_change.exists {
 			break
 		}
 	}
@@ -360,7 +360,7 @@ folder_build :: proc "contextless" () -> bool {
 	}
 	within := f.size % u64(v.cluster_bytes)
 	if within == 0 {
-		cluster, error := cluster_take()
+		cluster, error := cluster_alloc()
 		if error != .None || !table_set(cluster, ENTRY_END) || p.last != 0 && !table_set(p.last, cluster) {
 			return false
 		}
@@ -368,7 +368,7 @@ folder_build :: proc "contextless" () -> bool {
 		p.last = cluster
 	}
 	part := min(u64(v.cluster_bytes) - within, CHECK_PART)
-	entries := ([^][ENTRY_BYTES]u8)(&s.data.bytes[0])[:part / ENTRY_BYTES]
+	entries := ([^][ENTRY_BYTES]u8)(&g_disk.data.bytes[0])[:part / ENTRY_BYTES]
 	for &entry, i in entries {
 		n := int(f.size / ENTRY_BYTES) + i
 		entry = {}
@@ -386,7 +386,7 @@ folder_build :: proc "contextless" () -> bool {
 piece_set :: proc "contextless" (number: int) -> (set: [3 * ENTRY_BYTES]u8) {
 	piece := g_check.repair.pieces[number]
 	buffer: [NAME_ENTRY_UNITS]u8
-	n := &g_new
+	n := &g_change
 	n.length, _ = fmt.utf16_put(fmt.bprintf(buffer[:], "piece-%i", number + 1), n.name[:])
 	upper := n.name
 	n.hash = name_upper(upper[:n.length])
@@ -429,17 +429,17 @@ pieces_chain :: proc "contextless" () -> bool {
 
 // Until now nothing led to the folder, so the volume was as before, but for some more lost clusters if the power goes.
 folder_name :: proc "contextless" () -> bool {
-	k, n := &g_check, &g_new
+	k, n := &g_check, &g_change
 	p, r := &k.repair, &k.report
 	path: [16]u8
 	if change_find(found_path(path[:])) != .None || n.exists {
 		return false
 	}
 	n.entries = name_entries()
-	if error := room_find(); error != .None {
+	if error := slots_find(); error != .None {
 		r.problem = .No_Room
 		k.phase = .Done
-		return error == .Full && repair_leave()
+		return error == .Full && repair_end()
 	}
 	if !caches_flush() {
 		return false
@@ -451,7 +451,7 @@ folder_name :: proc "contextless" () -> bool {
 		return false
 	}
 	r.made, r.made_in = r.pieces, u32(p.found)
-	repair_leave() or_return
-	check_again()
+	repair_end() or_return
+	check_restart()
 	return true
 }

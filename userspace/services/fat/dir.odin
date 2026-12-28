@@ -69,7 +69,7 @@ dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 			}
 		}
 		d.index += 1
-		short := (^fat.Dir_Entry)(&s.data.bytes[SECTOR_AT + at])
+		short := (^fat.Dir_Entry)(&g_disk.data.bytes[SECTOR_AT + at])
 		switch {
 		case short.name[0] == fat.NAME_END:
 			d.done = true

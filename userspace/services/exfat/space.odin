@@ -28,14 +28,14 @@ free_count :: proc "contextless" () -> bool {
 	bytes, taken := (clusters + 7) / 8, u64(0)
 	for offset := u64(0); offset < bytes; offset += ipc.FILE_BYTES {
 		part := int(min(bytes - offset, ipc.FILE_BYTES))
-		if count := chain_read(&g_taken.bitmap, offset, 0, part) or_return; count != part {
+		if count := chain_read(&g_alloc.bitmap, offset, 0, part) or_return; count != part {
 			return false
 		}
 		if used := clusters - offset * 8; used < u64(part) * 8 && used % 8 != 0 { // the bits behind the last cluster mean nothing
-			s.data.bytes[part - 1] &= 1 << (used % 8) - 1
+			g_disk.data.bytes[part - 1] &= 1 << (used % 8) - 1
 		}
-		bytes_clear(s.data.bytes[part:min(part + 8, ipc.FILE_BYTES)])
-		for word in ([^]u64)(&s.data.bytes[0])[:(part + 7) / 8] {
+		bytes_clear(g_disk.data.bytes[part:min(part + 8, ipc.FILE_BYTES)])
+		for word in ([^]u64)(&g_disk.data.bytes[0])[:(part + 7) / 8] {
 			taken += intrinsics.count_ones(word)
 		}
 	}
