@@ -91,4 +91,4 @@ Window management uses the `Super` key: `Super+Q` opens a terminal, `Super+R` op
 
 ## License
 
-Ragnarök is under the [MIT license](LICENSE). Material from others keeps its own: a `LICENSE` file in the same folder says what it is, where it is from, and on what terms. `odin run meta -- check` fails if fonts or data tables have none.
+Ragnarök is under the [MIT license](LICENSE). Material from others keeps its own: a `LICENSE` file in the same folder says what it is, where it is from, and on what terms. The system has all of them in `0:/licenses/`. `odin run meta -- check` fails if fonts or data tables have none.

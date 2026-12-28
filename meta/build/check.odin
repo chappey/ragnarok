@@ -62,7 +62,7 @@ licenses_check :: proc(folder: string) -> (faults: int) {
 		switch {
 		case info.type == .Directory:
 			faults += licenses_check(fmt.tprintf("%s/%s", folder, info.name))
-		case strings.has_prefix(info.name, "LICENSE"):
+		case is_license(info.name):
 			licensed = true
 		case strings.has_suffix(info.name, ".bin"), strings.has_suffix(info.name, ".ttf"):
 			material = info.name

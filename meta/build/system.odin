@@ -3,6 +3,7 @@ package build
 import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
+import "core:path/slashpath"
 import "core:slice"
 import "core:strings"
 import "core:time"
@@ -80,7 +81,12 @@ system_files :: proc(firmware: []disk.Node, o: Options) -> []disk.Node {
 	}
 	tree: [dynamic]disk.Node
 	append(&tree, disk.Node{name = "programs", children = programs[:]}) // first, for system_sign
-	append(&tree, ..folder_nodes("base"))
+	for node in folder_nodes("base") {
+		if !is_license(node.name) { // which comes with the others
+			append(&tree, node)
+		}
+	}
+	append(&tree, disk.Node{name = "licenses", children = licenses_nodes()})
 	append(&tree, disk.Node{name = "docs", children = documents[:]}, disk.Node{name = "man", children = pages_nodes(o)}, disk.Node{name = "symbols", children = names[:]})
 	if firmware != nil {
 		append(&tree, disk.Node{name = "firmware", children = firmware})
@@ -88,6 +94,43 @@ system_files :: proc(firmware: []disk.Node, o: Options) -> []disk.Node {
 	boot := slice.clone([]disk.Node{{name = "BOOTX64.EFI", data = host.read_file(EFI)}})
 	append(&tree, disk.Node{name = "EFI", children = slice.clone([]disk.Node{{name = "BOOT", children = boot}})})
 	return tree[:]
+}
+
+// Every LICENSE of the repository, called after its folder or what follows LICENSE-, as the terms of fonts and tables ask
+// for: these are inside of our programs.
+licenses_nodes :: proc() -> []disk.Node {
+	add_below :: proc(folder: string, nodes: ^[dynamic]disk.Node) {
+		infos, err := os.read_all_directory_by_path(folder, context.allocator)
+		if err != nil {
+			host.fail("cannot read %s: %v", folder, err)
+		}
+		slice.sort_by(infos, proc(a, b: os.File_Info) -> bool { return a.name < b.name })
+		for info in infos {
+			path := fmt.tprintf("%s/%s", folder, info.name)
+			if info.type == .Directory {
+				add_below(path, nodes)
+			} else if is_license(info.name) {
+				about := strings.trim_prefix(info.name, "LICENSE-") if info.name != "LICENSE" else slashpath.base(folder, false)
+				name := fmt.tprintf("%s.txt", strings.to_lower(about))
+				for node in nodes {
+					if node.name == name {
+						host.fail("two licenses would be called %s: %s is one", name, path)
+					}
+				}
+				append(nodes, disk.Node{name = name, data = host.read_file(path)})
+			}
+		}
+	}
+	nodes: [dynamic]disk.Node
+	append(&nodes, disk.Node{name = "ragnarok.txt", data = host.read_file("LICENSE")})
+	for folder in ([?]string{"base", "kernel", "userspace"}) {
+		add_below(folder, &nodes)
+	}
+	return nodes[:]
+}
+
+is_license :: proc(name: string) -> bool {
+	return name == "LICENSE" || strings.has_prefix(name, "LICENSE-")
 }
 
 // What is in a folder of this computer, by name, so that the same files give the same image.
