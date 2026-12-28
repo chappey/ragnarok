@@ -392,7 +392,7 @@ range_clear :: proc "contextless" (s: ^Sheet, range: formulas.Range, formats: bo
 
 format_set :: proc "contextless" (s: ^Sheet, range: formulas.Range, format: Format) -> bool {
 	columns, rows := formulas.range_size(range)
-	if columns * rows > CELLS_MOST { // whole columns: only what is there
+	if columns * rows >= CELLS_MOST { // whole columns, of which one alone would take all cells: only what is there
 		each: Each
 		for c in cell_each(s, range, &each) {
 			cell_set(s, c.at, text_of(s, c.source), format) or_return

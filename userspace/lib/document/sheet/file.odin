@@ -326,7 +326,7 @@ line_read :: proc "contextless" (s: ^Sheet, line: string, f: ^Reader) -> Read_Er
 	case "format":
 		r, ok := formulas.reference_read(word)
 		style := word_next(&rest)
-		if !ok || r.is_broken || r.prefix > 0 || r.is_columns || r.count != len(word) {
+		if !ok || r.is_broken || r.prefix > 0 || r.count != len(word) {
 			return .Bad_Line
 		}
 		format: Format
