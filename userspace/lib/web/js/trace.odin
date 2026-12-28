@@ -310,18 +310,22 @@ error_capture_stack_trace :: proc "contextless" (vm: ^VM, this: Value, args: []V
 	return UNDEFINED, define(vm, o, key, text, HIDDEN)
 }
 
-// Whoever sets it gets a property of the object itself. Unlike as proposed, that can be anything, as in browsers.
+// Whoever sets it gets a property of the object itself. Only a string can be set, also where nothing is given.
 // https://tc39.es/proposal-error-stack-accessor/#sec-set-error.prototype.stack
 @(private)
 error_stack_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	if !is_object(this) || this == object_value(vm.protos[.Error]) {
 		return UNDEFINED, throw_type(vm, "Cannot set the stack of this value")
 	}
+	v := arg(args, 0)
+	if !is_string(v) {
+		return UNDEFINED, throw_type(vm, "The stack of an error must be a string")
+	}
 	key := key_of(vm, "stack") or_return
 	_, has := find_own(vm, as_object(this), key)
 	(vm.error == .None) or_return
 	if has {
-		return UNDEFINED, set(vm, this, key, arg(args, 0))
+		return UNDEFINED, set(vm, this, key, v)
 	}
-	return UNDEFINED, define(vm, as_object(this), key, arg(args, 0))
+	return UNDEFINED, define(vm, as_object(this), key, v)
 }
