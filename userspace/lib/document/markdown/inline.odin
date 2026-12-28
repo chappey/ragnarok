@@ -16,6 +16,13 @@ paragraph_add :: proc "contextless" (m: ^Reader, line: string) {
 		end -= 1
 	}
 	if m.count > 0 {
+		signs := 0
+		for signs < m.count && m.paragraph[m.count - 1 - signs] == '\\' {
+			signs += 1
+		}
+		if signs % 2 == 1 { // it ends the line, unless that is the last one. 6.7
+			m.paragraph[m.count - 1] = '\n'
+		}
 		byte_add(m, ' ')
 	}
 	for i in 0 ..< end {
@@ -23,8 +30,6 @@ paragraph_add :: proc "contextless" (m: ^Reader, line: string) {
 	}
 	if len(line) - end >= 2 { // 6.7
 		byte_add(m, '\n')
-	} else if end > 0 && line[end - 1] == '\\' && m.count > 1 && m.paragraph[m.count - 2] != '\\' {
-		m.paragraph[m.count - 1] = '\n'
 	}
 }
 
@@ -447,8 +452,14 @@ target_find :: proc "contextless" (text: string) -> (end: int, address: string) 
 	at := spaces_skip(text, 1)
 	first := at
 	if at < len(text) && text[at] == '<' {
-		for at < len(text) && text[at] != '>' {
-			at += 1
+		for at += 1; at < len(text) && text[at] != '>'; at += 1 {
+			switch text[at] {
+			case '\\': at += 1
+			case '<':  return 0, ""
+			}
+		}
+		if at >= len(text) {
+			return 0, ""
 		}
 		address = text[first + 1:at]
 		at += 1
