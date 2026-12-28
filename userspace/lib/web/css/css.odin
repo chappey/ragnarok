@@ -76,7 +76,7 @@ Words :: enum u8 {
 	Border_Top_Style, Border_Right_Style, Border_Bottom_Style, Border_Left_Style,
 	Flex_Direction, Flex_Wrap, Justify_Content, Align_Items, Align_Self, Align_Content,
 	Table_Layout, Vertical_Align, Background_Repeat, Background_Attachment,
-	Visibility, Font_Style, Text_Align, Text_Transform, White_Space, Overflow_Wrap, Word_Break,
+	Visibility, Font_Style, Text_Align, Text_Align_Last, Text_Transform, White_Space, Overflow_Wrap, Word_Break,
 	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side, Justify_Items, Justify_Self, Grid_Flow,
 	Clip, Clip_Path, // hidden if they leave nothing
 	Text_Overflow,
@@ -85,7 +85,7 @@ Words :: enum u8 {
 	Scrollbar_Width,
 }
 WORDS_INHERITED :: bit_set[Words; u64] {
-	.Visibility, .Font_Style, .Text_Align, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .List_Style_Type,
+	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .List_Style_Type,
 	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events,
 }
 
@@ -316,6 +316,7 @@ Sheets :: struct {
 	repeats:      bool, // this sheet comes again, so only the order of its layers counts
 	is_state:     Is_State, // nil: nothing is, but what the page says is checked
 	has_state:    proc "contextless" (user_ptr: rawptr, id: Id, name: string) -> bool, // one that a script gave its element
+	letters:      Letters, // nil: a letter is half as high and as wide as its font is large
 	user_ptr:     rawptr,
 	animated:     proc "contextless" (user_ptr: rawptr, id: Id, index: int) -> string, // declarations from the animations that a script made for an element, each in its turn, and "" after the last
 	animated_user_ptr: rawptr,
@@ -336,6 +337,8 @@ Sheets :: struct {
 }
 
 Is_State :: #type proc "contextless" (user_ptr: rawptr, id: Id, state: State) -> bool
+// How high an x is and how wide a 0, in pixels, for the units ex and ch. https://www.w3.org/TR/css-values-4/#font-relative-lengths
+Letters :: #type proc "contextless" (user_ptr: rawptr, family: Family, size: f32) -> (high, wide: f32)
 QUOTES_MOST :: 32 // our choice
 
 Visited :: #type proc "contextless" (user_ptr: rawptr, id: Id) -> bool

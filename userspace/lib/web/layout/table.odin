@@ -588,15 +588,19 @@ columns_take :: proc "contextless" (l: ^Layout, g: ^Grid, box: u32, at: ^int) {
 		}
 		return
 	}
-	v := style(l, box).length[.Width]
+	s := style(l, box)
+	v, least, most := s.length[.Width], s.length[.Min_Width], s.length[.Max_Width]
 	for _ in 0 ..< int(l.boxes[box].columns) {
 		if at^ == COLUMNS_MOST {
 			return
 		}
+		if least.kind == .Length && least.part == 0 {
+			col(g, .Least, at^)^ = max(least.px, 0)
+		}
 		if v.kind == .Length && v.part != 0 {
 			col(g, .Percent, at^)^ = f32(v.part) / 10000
 		} else if v.kind == .Length {
-			col(g, .Fixed, at^)^ = v.px
+			col(g, .Fixed, at^)^ = min(v.px, most.px) if most.kind == .Length && most.part == 0 else v.px
 		}
 		at^ += 1
 	}
@@ -763,7 +767,8 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 	left := b.pad[.Left] + g.space_x
 	rows := Rows{table = box}
 	first_row, group := true, u32(0)
-	known, _ := height_from(l, box, .Height, -1)
+	asked, _ := height_from(l, box, .Height, -1)
+	known := height_limit(l, box, asked, -1)
 	row_count := 0
 	for row := row_next(l, &rows); row != 0; row = row_next(l, &rows) {
 		row_count += 1
@@ -846,6 +851,7 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 	}
 	bottom := y + b.pad[.Bottom]
 	natural := bottom
+	free := max(asked, bottom - b.above) + b.above
 	if h >= 0 { // that of all, with the captions
 		known = max(h - b.above - under, 0)
 	}
@@ -893,7 +899,7 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 		}
 	}
 	b.below = bottom - b.h
-	l.content_h = natural + b.below
+	l.content_h, l.free_h = natural + b.below, free + b.below
 	b.h = bottom
 	_ = s
 }

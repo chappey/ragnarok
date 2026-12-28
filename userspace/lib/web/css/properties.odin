@@ -252,6 +252,7 @@ KNOWN := [?]Known {
 	{"stroke-width", Property(P_OTHERS + int(Others.Stroke_Width)), .None},
 	{"table-layout", Property(P_WORDS + int(Words.Table_Layout)), .None},
 	{"text-align", Property(P_WORDS + int(Words.Text_Align)), .None},
+	{"text-align-last", Property(P_WORDS + int(Words.Text_Align_Last)), .None},
 	{"text-decoration", 0, .Text_Decoration},
 	{"text-decoration-color", Property(P_OTHERS + int(Others.Decoration_Color)), .None},
 	{"text-decoration-line", Property(P_OTHERS + int(Others.Decoration)), .None},
@@ -361,6 +362,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Clip, .Clip_Path: return false // clip_read
 	case .Visibility: return w == .Visible || w == .Hidden || w == .Collapse
 	case .Font_Style: return w == .Normal || w == .Italic || w == .Oblique
+	case .Text_Align_Last: return w == .Auto || word_fits(.Text_Align, w)
 	case .Text_Align: return w == .Left || w == .Right || w == .Center || w == .Justify || w == .Start || w == .End
 	case .Text_Transform: return w == .None || w == .Capitalize || w == .Uppercase || w == .Lowercase
 	case .White_Space: return w == .Normal || w == .Pre || w == .Nowrap || w == .Pre_Wrap || w == .Pre_Line || w == .Break_Spaces

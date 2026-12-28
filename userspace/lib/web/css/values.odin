@@ -37,6 +37,7 @@ Sizes :: struct {
 	near: [2]u16, // Style.near
 	color:  u32, // what currentcolor is
 	origin: ^Source_Color, // what the names of its parts stand for in a calculation, if there is one
+	family: Family, // of the font
 }
 
 // https://www.w3.org/TR/css-values-4/#lengths
@@ -50,7 +51,12 @@ in_pixels :: proc "contextless" (c: ^Sheets, number: f32, unit: Unit, s: ^Sizes)
 	case .Px:  return number
 	case .Em:  return number * s.font
 	case .Rem: return number * s.root
-	case .Ex, .Ch: return number * s.font / 2
+	case .Ex, .Ch:
+		if c.letters == nil {
+			return number * s.font / 2
+		}
+		high, wide := c.letters(c.user_ptr, s.family, s.font)
+		return number * (high if unit == .Ex else wide)
 	case .Lh:  return number * s.line
 	case .Vw:  return number * c.width / 100
 	case .Vh:  return number * c.height / 100

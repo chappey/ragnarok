@@ -19,6 +19,7 @@ Font :: struct {
 	ascent:       i32, // these three in font units
 	descent:      i32,
 	line_gap:     i32,
+	x_height:     i32, // of a small letter in font units, or 0 if the font does not say it
 	long_loca:    bool,
 }
 
@@ -105,6 +106,9 @@ tables_open :: proc "contextless" (file: []u8) -> (f: Font, ok: bool) {
 	os2 := table_find(file, "OS/2")
 	if len(os2) >= 78 && get_u16(os2, 62) & 0x80 != 0 {
 		f.ascent, f.descent, f.line_gap = get_i16(os2, 68), -get_i16(os2, 70), get_i16(os2, 72)
+	}
+	if len(os2) >= 88 && get_u16(os2, 0) >= 2 { // https://learn.microsoft.com/en-us/typography/opentype/spec/os2#sxheight
+		f.x_height = max(get_i16(os2, 86), 0)
 	}
 	return f, true
 }

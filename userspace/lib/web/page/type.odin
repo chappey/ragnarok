@@ -57,9 +57,15 @@ is_strong :: proc "contextless" (s: ^css.Style) -> bool {
 	return s.weight >= 600
 }
 
+// Letters are only drawn in whole sizes.
+@(private)
+face_size :: #force_inline proc "contextless" (size: f32) -> i32 {
+	return i32(clamp(size + 0.5, 4, 200))
+}
+
 @(private)
 face_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> ^Face {
-	size := i32(clamp(s.size + 0.5, 4, 200))
+	size := face_size(s.size)
 	strong := is_strong(s) && s.family in t.has_bold
 	if last := &t.faces[t.last]; last.size == size && last.family == s.family && last.strong == strong {
 		return last

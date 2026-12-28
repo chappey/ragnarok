@@ -141,6 +141,7 @@ Out :: struct {
 	ends:     bit_set[End; u8],
 	frame:    u16,
 	inner:    u16, // Bars: the frame that they are for
+	ground:   u8, // while the list is made: it goes behind the text of the Group with that level. 0: it does not
 	style:    u32,
 	node:     Id,
 	x, y, w, h: f32,
@@ -216,11 +217,13 @@ Layout :: struct {
 	box_count, item_count, frag_count, float_count, column_count, waiting_count, frame_count, text_used: int,
 	laid, laid_most: int, // boxes and words so far, some more than once, and when that ends: see may_repeat
 	content_h: f32, // how high what is in the last box was, with its borders, whatever height was asked for
+	free_h:   f32, // how high the last table is without its least and greatest height
 	content_w: f32, // how wide the lines of the last flex container were, with its borders, if they stand beside each other
 	vague:    int, // heights so far that are a part of another one
 	spaced:   bool, // the text so far ends in a space
 	counters: css.Counters, // at the element that is being built
 	last_found: u32, // the box that box_of found the last time
+	group:    Group, // that is being shown
 	letter:   u32, // the style of the element whose ::first-letter is in the next text, or 0
 	clamp:    Clamp, // of the box around what is laid out
 }

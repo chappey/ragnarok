@@ -613,7 +613,7 @@ picture_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s
 		}
 	}
 	tag := p.d.nodes[node].tag
-	if tag == .Svg || r.w < 4 || r.h < 4 {
+	if tag == .Svg || tag == .Canvas || tag == .Iframe && !has_document(p, node) || r.w < 4 || r.h < 4 {
 		return
 	}
 	// A frame, with what stands for the picture in it
@@ -630,6 +630,14 @@ picture_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s
 	if r.h >= int(f.ascent + f.descent) {
 		text_draw(&p.type, draw.clipped(to, draw.inset(r, 1)), s, (r.x + 3) * 64, r.y + 1 + int(f.ascent), alt, s.color[.Color])
 	}
+}
+
+// Whether an <iframe> has more in it than about:blank. https://html.spec.whatwg.org/multipage/iframe-embed-object.html#the-iframe-element
+@(private)
+has_document :: proc "contextless" (p: ^Page, node: Id) -> bool {
+	src, _ := html.attr(&p.d, node, "src")
+	_, is_inside := html.attr(&p.d, node, "srcdoc")
+	return is_inside || src != "" && !html.same(src, "about:blank")
 }
 
 @(private)

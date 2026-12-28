@@ -8,6 +8,8 @@ From boxes to the list of what to draw, back to front. https://www.w3.org/TR/CSS
 
 In each stacking context: its own box, what has a negative z-index, all in the flow, floats, and then the positioned
 boxes by their z-index. Floats come after all lines and not before them, which looks the same, as they lie beside them.
+Of what is in the flow, the backgrounds of all blocks go behind all text and pictures. That only shows where a block lies
+on others, so the list has the order of the page unless there is such a place.
 */
 
 @(private)
@@ -29,9 +31,73 @@ Late :: struct {
 @(private)
 FLOAT :: -1
 
+// What is drawn as one: a stacking context, a float, and what stands in a line, a flex container or a grid
+@(private)
+Group :: struct {
+	level: u8, // how many groups are around it, with itself
+	mixed: bool, // a background lies on something before it, and has to go behind that
+	from:  int, // where in the list the box itself ends, or -1 as long as it is not there
+	front: Area, // around all in it so far that backgrounds go behind
+	whole: Area, // around all of it
+}
+
+@(private)
+Area :: struct {
+	x0, y0, x1, y1: f32,
+}
+@(private)
+AREA_NONE :: Area{1e9, 1e9, -1e9, -1e9}
+
+@(private)
+area_add :: #force_inline proc "contextless" (a: ^Area, b: Area) {
+	a^ = {min(a.x0, b.x0), min(a.y0, b.y0), max(a.x1, b.x1), max(a.y1, b.y1)}
+}
+
+// Shows a box and what is in it, as far as that does not wait for the context around it, as a group.
+@(private)
+group_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, one: Late, now: bool) {
+	around := l.group
+	l.group = {level = min(around.level, 254) + 1, from = -1, front = AREA_NONE, whole = AREA_NONE}
+	box_show(l, sh, one.box, one.x, one.y, one.frame, now)
+	if l.group.mixed {
+		grounds_first(l, l.group.from, l.group.level)
+	}
+	whole := l.group.whole
+	l.group = around
+	area_add(&l.group.front, whole)
+	area_add(&l.group.whole, whole)
+}
+
+// Moves the backgrounds of a group before the rest of it, which waits behind the end of the list for that. If there is no
+// room, all stays where it is.
+@(private)
+grounds_first :: proc "contextless" (l: ^Layout, from: int, level: u8) {
+	rest := l.outs[l.out_count:]
+	count := 0
+	for &out in l.outs[from:l.out_count] {
+		count += int(out.ground != level)
+	}
+	if count > len(rest) {
+		return
+	}
+	at := from
+	count = 0
+	for i in from ..< l.out_count {
+		if l.outs[i].ground == level {
+			l.outs[at] = l.outs[i]
+			at += 1
+		} else {
+			rest[count] = l.outs[i]
+			count += 1
+		}
+	}
+	copy(l.outs[at:], rest[:count])
+}
+
 @(private)
 page_show :: proc "contextless" (l: ^Layout, root, owner: u32) {
 	sh := Shower{owner = owner}
+	l.group = {}
 	context_show(l, &sh, {box = root})
 }
 
@@ -39,7 +105,7 @@ page_show :: proc "contextless" (l: ^Layout, root, owner: u32) {
 @(private)
 context_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, one: Late) {
 	first := sh.count
-	box_show(l, sh, one.box, one.x, one.y, one.frame, true)
+	group_show(l, sh, one, true)
 	back := sh.back
 	for done := first; done < sh.count; done += 1 { // more of them can be found on the way
 		best := done
@@ -57,7 +123,7 @@ context_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, on
 			context_show(l, sh, next)
 			sh.count = waits
 		} else {
-			box_show(l, sh, next.box, next.x, next.y, next.frame, true)
+			group_show(l, sh, next, true)
 		}
 		if next.order < FLOAT { // behind all others but the box itself, and before those that went there already
 			if start > back {
@@ -106,6 +172,18 @@ out_add :: proc "contextless" (l: ^Layout, out: Out) {
 	l.out_count += 1
 	if out.w > 0 {
 		extent_note(l, out.frame, {out.x, out.y, out.w, out.h})
+	}
+	if out.w <= 0 || out.h <= 0 {
+		return
+	}
+	g, area := &l.group, Area{out.x, out.y, out.x + out.w, out.y + out.h}
+	area_add(&g.whole, area)
+	if out.ground == 0 {
+		area_add(&g.front, area)
+	} else {
+		NEAR :: 0.01
+		f := g.front
+		g.mixed |= area.x0 + NEAR < f.x1 && f.x0 + NEAR < area.x1 && area.y0 + NEAR < f.y1 && f.y0 + NEAR < area.y1
 	}
 }
 
@@ -174,6 +252,9 @@ box_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, box: u
 	if now {
 		sh.back = l.out_count
 	}
+	if l.group.from < 0 {
+		l.group.from, l.group.front = l.out_count, AREA_NONE
+	}
 	b := &l.boxes[box]
 	b.frame, b.is_shown = place.frame, ok || b.kind == .Picture || b.kind == .Control
 	if !ok {
@@ -182,7 +263,7 @@ box_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, box: u
 	if b.kind == .Lines {
 		for i in 0 ..< b.frag_count {
 			if inner := frag_show(l, b.frag_first + i, &place); inner != 0 {
-				box_show(l, sh, inner, place.x, place.y, place.frame, false)
+				group_show(l, sh, {box = inner, x = place.x, y = place.y, frame = place.frame}, false)
 			}
 		}
 		for number := b.item; number != 0; number = l.items[number].next {
@@ -193,7 +274,11 @@ box_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, box: u
 		return
 	}
 	for child := b.first; child != 0; child = l.boxes[child].next {
-		box_show(l, sh, child, place.x, place.y, place.frame, false)
+		if b.kind == .Flex || b.kind == .Grid { // https://www.w3.org/TR/css-flexbox-1/#painting
+			group_show(l, sh, {box = child, x = place.x, y = place.y, frame = place.frame}, false)
+		} else {
+			box_show(l, sh, child, place.x, place.y, place.frame, false)
+		}
 	}
 	if style(l, box).word[.Visibility] == .Visible {
 		outline_show(l, b.style, own, {place.x, place.y, b.w, b.h})
@@ -341,7 +426,9 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		if is_row && (!has_ground(s) || is_spaced(l, table_of(l, place.box))) {
 			// its borders are for the cells, and so is its background if there is something between them
 		} else if (is_seen(s) || s.shadowed) && b.style != sh.owner || (b.style == sh.owner && border_seen(s)) {
-			out_add(l, out)
+			ground := out
+			ground.ground = l.group.level if !css.is_text_ground(l.c, s) else 0 // that is only seen through the text behind it
+			out_add(l, ground)
 		} else if b.node == l.d.html || b.node == l.d.body {
 			l.page_height = max(l.page_height, min(out.y + out.h, 1e6))
 		}
@@ -427,7 +514,7 @@ part_show :: proc "contextless" (l: ^Layout, box, cell: u32, around_x, around_y,
 		return
 	}
 	out_add(l, {
-		kind = .Back, ends = {.Part}, frame = frame, style = b.style, node = b.node, x = x, y = y, w = l.boxes[cell].w, h = l.boxes[cell].h,
+		kind = .Back, ends = {.Part}, frame = frame, ground = l.group.level, style = b.style, node = b.node, x = x, y = y, w = l.boxes[cell].w, h = l.boxes[cell].h,
 		gap_x = around_x + b.x, baseline = around_y + b.y, gap_w = b.w, gap_h = b.h,
 	})
 }

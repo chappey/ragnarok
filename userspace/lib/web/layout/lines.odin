@@ -157,10 +157,34 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 		case .Out:
 		}
 	}
-	if indent := length(style(l, box).length[.Text_Indent], 0); indent > 0 {
+	if indent := indent_of(l, box, 0); indent > 0 {
 		most += indent
 	}
 	return max(least, word), max(most, line) + floated
+}
+
+// How far in the first line begins. Lines behind another box in the same block are not the first ones of it.
+// https://www.w3.org/TR/css-text-3/#text-indent-property
+@(private)
+indent_of :: proc "contextless" (l: ^Layout, box: u32, around: f32) -> f32 {
+	if above := &l.boxes[l.boxes[box].parent]; above.kind == .Block || above.kind == .Cell || above.kind == .Caption {
+		for at := l.boxes[above.first].next if above.has_legend else above.first; at != box && at != 0; at = l.boxes[at].next {
+			if k := &l.boxes[at]; !k.out && !k.floats && (k.kind != .Lines || k.solid) {
+				return 0
+			}
+		}
+	}
+	return length(style(l, box).length[.Text_Indent], around)
+}
+
+// What the ends of inline elements right behind an item take in the line, as it cannot be broken before them
+@(private)
+ends_behind :: proc "contextless" (l: ^Layout, item: ^Item, around: f32) -> (wide: f32) {
+	for number := item.next; number != 0 && l.items[number].kind == .Close; number = l.items[number].next {
+		edge, margin := item_edges(l, &l.items[number], around)
+		wide += edge + margin
+	}
+	return
 }
 
 @(private)
@@ -385,7 +409,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	least_height := max(strut.ascent + strut.descent, 1)
 	line := Line{first = l.frag_count, reach = REACH_NONE}
 	line_begin(l, f, &line, x, around, top, least_height)
-	line.x = length(own.length[.Text_Indent], around)
+	line.x = indent_of(l, box, around)
 	mark := Mark{}
 	above := u32(0)
 	number := b.item
@@ -449,7 +473,8 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 				solid, end, breaks, ends_line := word_next(item.text, at, wrap)
 				wide := l.measure(l.user_ptr, s, item.text[at:solid])
 				room = line.right - line.left
-				if line.x + wide > room + 0.01 && solid > at && (line.filled || room < around) {
+				ends := ends_behind(l, item, around) if end == len(item.text) && end == solid else 0
+				if line.x + wide + ends > room + 0.01 && solid > at && (line.filled || room < around) {
 					if mark.item != 0 && wrap.wraps || (mark.item != 0 && mark.item != number) {
 						// Back to where it could be broken
 						number, at, above = mark.item, mark.at, mark.above
@@ -771,7 +796,11 @@ line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool,
 	}
 	spare := line.right - line.left - (line.x - line.spaces)
 	shift := line.left
-	#partial switch own.word[.Text_Align] {
+	align := own.word[.Text_Align]
+	if last := own.word[.Text_Align_Last]; forced && last != .Auto { // https://www.w3.org/TR/css-text-3/#text-align-last-property
+		align = last
+	}
+	#partial switch align {
 	case .Center: shift += max(spare, 0) / 2
 	case .Right, .End: shift += max(spare, 0)
 	}

@@ -484,14 +484,14 @@ flex_begin_column :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) {
 		lay_alone(l, item, f.room, w, -1, -1)
 		k.definite = false
 	}
-	content := l.content_h
+	content, own := l.content_h, l.free_h
 	if k.kind == .Picture || k.kind == .Control {
 		content = by_width if by_width >= 0 else k.h
 	}
 	k.base = base if is_known else content
 	k.floor = upright(k.pad)
 	if k.kind == .Table { // it is never smaller than its cells
-		k.base = max(k.base, content) if h >= 0 else k.h
+		k.base = max(k.base, content) if h >= 0 else own
 		k.floor = content
 		return
 	}

@@ -60,7 +60,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Flex_Direction: return .Row
 	case .Flex_Wrap: return .Nowrap
 	case .Justify_Content, .Align_Items, .Align_Content, .Font_Style, .White_Space, .Overflow_Wrap, .Word_Break: return .Normal
-	case .Align_Self, .Table_Layout: return .Auto
+	case .Align_Self, .Table_Layout, .Text_Align_Last: return .Auto
 	case .Justify_Items: return .Normal
 	case .Justify_Self: return .Auto
 	case .Grid_Flow: return .Row
@@ -455,15 +455,17 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 	s := &c.styles[made]
 	from := &c.styles[above]
 	// The size of the font first: other lengths can depend on it.
-	sizes := Sizes{from.size, c.root_size, line_of(from), s.near, from.color[.Color], nil}
+	sizes := Sizes{from.size, c.root_size, line_of(from), s.near, from.color[.Color], nil, from.family}
 	if id != 0 && id == c.d.html {
 		sizes.root = 16 * c.zoom
 	}
 	size_at := int(of_other(.Font_Size))
+	family_at := int(of_other(.Font_Family))
 	line_at := int(of_other(.Line_Height))
 	color_at := int(of_color(.Color))
 	apply(c, s, from, size_at, &sizes)
-	sizes.font = s.size
+	apply(c, s, from, family_at, &sizes)
+	sizes.font, sizes.family = s.size, s.family
 	if id != 0 && id == c.d.html {
 		sizes.root = s.size
 	}
@@ -475,7 +477,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		s.color[p] = s.color[.Color]
 	}
 	for i in 0 ..< PROPERTIES {
-		if c.winners[i] != nil && i != size_at && i != line_at && i != color_at && !animation_is(Property(i)) {
+		if c.winners[i] != nil && i != size_at && i != family_at && i != line_at && i != color_at && !animation_is(Property(i)) {
 			apply(c, s, from, i, &sizes)
 		}
 	}

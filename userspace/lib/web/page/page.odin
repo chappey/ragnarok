@@ -135,7 +135,7 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files, sifts := false) -> boo
 	}
 	c := &p.c
 	c.bytes, c.selectors, c.parts, c.decls = p.sheets[:], p.selectors[:], p.parts[:], p.decls[:]
-	c.is_state, c.has_state, c.user_ptr = is_state, has_state, p
+	c.is_state, c.has_state, c.letters, c.user_ptr = is_state, has_state, letters, p
 	if sifts {
 		css.sift_open(c, p.names[:])
 	}
@@ -222,6 +222,20 @@ outs :: proc "contextless" (p: ^Page) -> []layout.Out {
 @(private)
 measure :: proc "contextless" (user_ptr: rawptr, s: ^css.Style, text: string) -> f32 {
 	return f32(text_wide(&(^Page)(user_ptr).type, s, text)) / 64
+}
+
+// For the units ex and ch. The latter is as wide as the text of the page has it, which is only as large as a whole number.
+@(private)
+letters :: proc "contextless" (user_ptr: rawptr, family: css.Family, size: f32) -> (high, wide: f32) {
+	if size < 0.5 { // as is_hidden has it
+		return
+	}
+	f := &(^Page)(user_ptr).type.fonts[family]
+	high = size * f32(f.x_height) / f32(f.units_per_em) if f.x_height > 0 else size / 2
+	if zero := font.glyph_find(f, '0'); zero != 0 {
+		return high, f32(font.advance(f, zero, face_size(size))) / 64
+	}
+	return high, size / 2
 }
 
 @(private)
