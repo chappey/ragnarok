@@ -14,7 +14,7 @@ calls*, and one way for programs to talk to each other.
 | `welcome.html`                            | `browse`  |
 | `arbo_wild_hunt.webp`, `ragnarok.ico`     | `view`    |
 | `raven_alpha.png`, `valknut_alpha.webp`   | `view`    |
-| `horn.wav`                                | `play`    |
+| `../music/horn.wav`                       | `play`    |
 | `samples.zip`                             | `files`   |
 | `before.txt` and `after.txt`              | `compare` |
 | `mandel.wasm`                             | `wasm`    |

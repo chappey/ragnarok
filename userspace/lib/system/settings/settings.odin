@@ -15,7 +15,7 @@ import "lib:ui/theme"
 
 Settings :: struct {
 	theme:           theme.Name,
-	wallpaper:       [ipc.NAME_BYTES_MOST + 32]u8, // such as "0:/WALLPAPERS/AURORA.PNG"; empty: the one of the system
+	wallpaper:       [ipc.NAME_BYTES_MOST + 32]u8, // such as "0:/wallpapers/aurora.png"; empty: the one of the system
 	wallpaper_count: int,
 	font_percent:    int, // of the size that suits the screen
 	bar_bottom:      bool, // or else it is at the top

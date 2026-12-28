@@ -567,84 +567,66 @@ nodes_name :: proc(nodes: []Node, folder: string, parts: ^[dynamic]string) {
 	}
 }
 
-// Something to open in each app, from meta/assets. Read-only in 0:/samples.
-SAMPLES :: []string{
-	"welcome.md", "welcome.html", "quick_tour.md", "handbook.epub", "rfc1149_avian_ip.pdf", "tcpip_field_ref.pdf", "voluspa_edda.pdf",
-	"arbo_wild_hunt.webp", "ragnarok.ico", "raven_alpha.png", "valknut.gif", "valknut.jpg", "valknut_alpha.webp", "horn.wav",
-	"after.txt", "before.txt", "changes.patch", "example.ini", "havamal.txt.gz", "runes.csv", "samples.zip", "worlds.json",
-	"mandel.odin", "mandel.wasm", "pictures.rk", "events.txt", "yule_feast.sheet", "yule_market.xlsx", "yule_plan.docx",
-}
-
-// All files of the volume that the machine starts from, but for their signed list. `firmware` is for devices that
-// have none of their own, or nil.
+// All files of the volume that the machine starts from, but for their signed list: what is in base/ as it is, and what is
+// made or lies elsewhere. `firmware` is for devices that have none of their own, or nil.
 system_files :: proc(firmware: []Node, o: Build_Options) -> []Node {
 	programs: [dynamic]Node
 	for name in programs_of(o)[EMBEDDED:] {
-		append(&programs, Node{
-			name = fmt.tprintf("%s.EXE", strings.to_upper(name)),
-			data = read_file(program_exe(name)),
-		})
+		append(&programs, Node{name = fmt.tprintf("%s.exe", name), data = read_file(program_exe(name))})
 	}
 	append(&programs,
-		Node{name = "FONT.TTF", data = read_file("userspace/lib/draw/font/JetBrainsMono-Regular.ttf")},
-		Node{name = "SANS.TTF", data = read_file("userspace/lib/draw/font/LiberationSans-Regular.ttf")},
-		Node{name = "SERIF.TTF", data = read_file("userspace/lib/draw/font/LiberationSerif-Regular.ttf")},
-		Node{name = "SANSBOLD.TTF", data = read_file("userspace/lib/draw/font/LiberationSans-Bold.ttf")},
-		Node{name = "SERIFBLD.TTF", data = read_file("userspace/lib/draw/font/LiberationSerif-Bold.ttf")},
+		Node{name = "font.ttf", data = read_file("userspace/lib/draw/font/JetBrainsMono-Regular.ttf")},
+		Node{name = "sans.ttf", data = read_file("userspace/lib/draw/font/LiberationSans-Regular.ttf")},
+		Node{name = "serif.ttf", data = read_file("userspace/lib/draw/font/LiberationSerif-Regular.ttf")},
+		Node{name = "sansbold.ttf", data = read_file("userspace/lib/draw/font/LiberationSans-Bold.ttf")},
+		Node{name = "serifbld.ttf", data = read_file("userspace/lib/draw/font/LiberationSerif-Bold.ttf")},
 	)
-	wallpapers := []Node{
-		{name = "VALKNUT.SVG", data = read_file("meta/assets/valknut.svg")},
-		{name = "DEFAULT.PNG", data = read_file("meta/assets/default_wallpaper.png")},
-		{name = "AURORA.PNG", data = read_file("meta/assets/aurora.png")},
-	}
-	music := []Node{
-		{name = "VALKYRIES.FLAC", data = read_file("meta/assets/valkyries.flac")},
-		{name = "GOTTERDAMMERUNG.FLAC", data = read_file("meta/assets/gotterdammerung.flac")},
-		{name = "HORN.WAV", data = read_file("meta/assets/horn.wav")},
-		{name = "WAGNER.M3U", data = read_file("meta/assets/wagner.m3u")},
-	}
-	videos := []Node{
-		{name = "GOTTERDAMMERUNG.MKV", data = read_file("meta/assets/gotterdammerung.mkv")},
-	}
-	samples: [dynamic]Node
-	for name in SAMPLES {
-		append(&samples, Node{name = name, data = read_file(fmt.tprintf("meta/assets/%s", name))})
-	}
 	documents: [dynamic]Node
 	for name in manual.documents {
-		append(&documents, Node{
-			name = fmt.tprintf("%s.MD", strings.to_upper(name)),
-			data = read_file(fmt.tprintf("docs/%s.md", strings.to_lower(name))),
-		})
+		file := fmt.tprintf("%s.md", strings.to_lower(name))
+		append(&documents, Node{name = file, data = read_file(fmt.tprintf("docs/%s", file))})
 	}
 	names: [dynamic]Node
 	for name in concat(programs_of(o), {KERNEL}) {
-		append(&names, Node{name = fmt.tprintf("%s.SYM", strings.to_upper(name)), data = read_file(symbols_path(name))})
+		append(&names, Node{name = fmt.tprintf("%s.sym", name), data = read_file(symbols_path(name))})
 	}
 	tree: [dynamic]Node
-	append(&tree,
-		Node{name = "PROGRAMS", children = programs[:]},
-		Node{name = "WALLPAPERS", children = slice.clone(wallpapers)},
-		Node{name = "MUSIC", children = slice.clone(music)},
-		Node{name = "VIDEOS", children = slice.clone(videos)},
-		Node{name = "SAMPLES", children = samples[:]},
-		Node{name = "DOCS", children = documents[:]},
-		Node{name = "SYMBOLS", children = names[:]},
-	)
+	append(&tree, Node{name = "programs", children = programs[:]}) // first, for system_sign
+	append(&tree, ..folder_nodes("base"))
+	append(&tree, Node{name = "docs", children = documents[:]}, Node{name = "symbols", children = names[:]})
 	if firmware != nil {
-		append(&tree, Node{name = "FIRMWARE", children = firmware})
+		append(&tree, Node{name = "firmware", children = firmware})
 	}
 	boot := slice.clone([]Node{{name = "BOOTX64.EFI", data = read_file(EFI)}})
 	append(&tree, Node{name = "EFI", children = slice.clone([]Node{{name = "BOOT", children = boot}})})
 	return tree[:]
 }
 
+// What is in a folder of this computer, by name, so that the same files give the same image.
+folder_nodes :: proc(folder: string) -> []Node {
+	infos, err := os.read_all_directory_by_path(folder, context.allocator)
+	if err != nil {
+		fail("cannot read %s: %v", folder, err)
+	}
+	slice.sort_by(infos, proc(a, b: os.File_Info) -> bool { return a.name < b.name })
+	nodes := make([]Node, len(infos))
+	for info, i in infos {
+		path := fmt.tprintf("%s/%s", folder, info.name)
+		nodes[i] = {name = info.name}
+		if info.type == .Directory {
+			nodes[i].children = folder_nodes(path)
+		} else {
+			nodes[i].data = read_file(path)
+		}
+	}
+	return nodes
+}
 // Adds the signed list of all files to the programs.
 system_sign :: proc(files: []Node, key: ^Signing_Key, key_path: string) -> []Node {
 	tree := slice.clone(files)
 	programs: [dynamic]Node
 	append(&programs, ..files[0].children)
-	append(&programs, Node{name = "MANIFEST", data = manifest_make(key, key_path, files)})
+	append(&programs, Node{name = "manifest", data = manifest_make(key, key_path, files)})
 	tree[0].children = programs[:]
 	return tree
 }

@@ -10,8 +10,8 @@ wait gone launcher
 key super+c
 wait gone calc
 open files 0:/
-shows SAMPLES/
-click SAMPLES/
+shows samples/
+click samples/
 key enter
 shows welcome.html
 key super+c

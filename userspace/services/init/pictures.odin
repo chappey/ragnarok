@@ -75,7 +75,7 @@ backdrop_ended :: proc "contextless" (number: int, good: bool) {
 }
 
 BACKDROP_US      :: 30_000_000 // our choice: a picture that takes longer to draw never comes
-BACKDROP_DEFAULT :: "WALLPAPERS/VALKNUT.SVG"
+BACKDROP_DEFAULT :: "wallpapers/valknut.svg"
 
 // What the window manager read in the settings: a picture in the folder for them on any volume, or nothing for the
 // usual one. The window manager gets to see no more than what `wallpaper` makes of it. Services 39
@@ -107,7 +107,7 @@ backdrop_choose :: proc "contextless" (text: string) -> ipc.Fs_Error {
 	return .None
 }
 
-// The picture for as long as nobody has chosen another: it is on the volume with /PROGRAMS/.
+// The picture for as long as nobody has chosen another: it is on the volume with /programs/.
 backdrop_default :: proc "contextless" () {
 	b := &g_backdrop
 	if b.count == 0 && g_boot >= 0 {

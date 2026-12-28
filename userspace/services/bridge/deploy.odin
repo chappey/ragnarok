@@ -86,13 +86,13 @@ part_write :: proc "contextless" (files: ^ipc.Files, path, offset, data: json.Va
 	count := copy(name[:], ipc.UPDATE_FOLDER + "/")
 	text, ok := json.text_read(path, name[count:])
 	if !ok || text == "" || text[0] == '.' {
-		return refuse("path is one of the new system, such as PROGRAMS/WM.EXE")
+		return refuse("path is one of the new system, such as programs/wm.exe")
 	}
 	for &c in name[count:][:len(text)] {
 		switch c {
 		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '.', '-', '_':
 		case '/': c = '+'
-		case:     return refuse("path is one of the new system, such as PROGRAMS/WM.EXE")
+		case:     return refuse("path is one of the new system, such as programs/wm.exe")
 		}
 	}
 	at, at_ok := json.number_read(offset)

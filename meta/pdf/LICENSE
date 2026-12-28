@@ -1,0 +1,10 @@
+The Typst sources of three PDF files in base/samples, and two pictures for
+them. base/LICENSE says where the texts come from.
+
+rackham_norns.jpg, rackham_ravens.jpg
+  Arthur Rackham (1867-1939), "The Norns vanish" and "The ravens of Wotan",
+  plates of Richard Wagner, Siegfried & The Twilight of the Gods, London
+  1911, cut to 484x470 and 476x380. They are in voluspa_edda.pdf.
+  Source: https://www.gutenberg.org/ebooks/49507
+  License: Public Domain (published before 1931, and the artist died more
+  than 70 years ago)

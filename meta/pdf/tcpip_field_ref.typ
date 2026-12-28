@@ -1,5 +1,5 @@
 // The source of tcpip_field_ref.pdf:
-//   typst compile --ignore-system-fonts --creation-timestamp 0 tcpip_field_ref.typ
+//   typst compile --ignore-system-fonts --creation-timestamp 0 tcpip_field_ref.typ ../../base/samples/tcpip_field_ref.pdf
 // All of it follows RFC 791 and RFC 793 as they were published in September 1981. Later RFCs have changed some of it.
 #set document(title: "TCP/IP Field Reference: RFC 791 and RFC 793", author: "Ragnarök, from RFC 791 and RFC 793", date: none)
 #set page(paper: "a5", margin: (x: 14mm, top: 17mm, bottom: 16mm), numbering: "1", header: context {

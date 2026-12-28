@@ -153,7 +153,7 @@ firmware_tree :: proc(path := "") -> []Node {
 	if path == "" && !os.exists(from) {
 		return nil
 	}
-	return slice.clone([]Node{{name = "IWL8265.UCODE", data = read_file(from)}})
+	return slice.clone([]Node{{name = "iwl8265.ucode", data = read_file(from)}})
 }
 
 // The secret that a machine and this computer share.

@@ -567,11 +567,11 @@ Font_File :: struct {
 
 font_load :: proc "contextless" (name: ipc.Font_Name) -> Font_File {
 	@(static, rodata) paths := [ipc.Font_Name]string{
-		.Mono       = ipc.PROGRAMS_FOLDER + "/FONT.TTF",
-		.Sans       = ipc.PROGRAMS_FOLDER + "/SANS.TTF",
-		.Serif      = ipc.PROGRAMS_FOLDER + "/SERIF.TTF",
-		.Sans_Bold  = ipc.PROGRAMS_FOLDER + "/SANSBOLD.TTF",
-		.Serif_Bold = ipc.PROGRAMS_FOLDER + "/SERIFBLD.TTF",
+		.Mono       = ipc.PROGRAMS_FOLDER + "/font.ttf",
+		.Sans       = ipc.PROGRAMS_FOLDER + "/sans.ttf",
+		.Serif      = ipc.PROGRAMS_FOLDER + "/serif.ttf",
+		.Sans_Bold  = ipc.PROGRAMS_FOLDER + "/sansbold.ttf",
+		.Serif_Bold = ipc.PROGRAMS_FOLDER + "/serifbld.ttf",
 	}
 	font := &g_fonts[name]
 	if !font.tried {
@@ -586,7 +586,7 @@ font_load :: proc "contextless" (name: ipc.Font_Name) -> Font_File {
 
 // -- Images of programs --
 
-// Those from /PROGRAMS/, which nobody can change while we run.
+// Those from /programs/, which nobody can change while we run.
 g_images: [48]struct {
 	name:   [32]u8,
 	count:  int,
@@ -634,7 +634,7 @@ images_forget :: proc "contextless" (number: int) {
 	}
 }
 
-// By a name in /PROGRAMS/, of letters, digits, - and _, so that it cannot lead anywhere else.
+// By a name in /programs/, of letters, digits, - and _, so that it cannot lead anywhere else.
 image_named :: proc "contextless" (name: string) -> sys.Handle {
 	g_start_error = .Not_Found
 	if len(name) > len(g_images[0].name) {
@@ -654,7 +654,7 @@ image_named :: proc "contextless" (name: string) -> sys.Handle {
 	path: [64]u8
 	count := copy(path[:], ipc.PROGRAMS_FOLDER + "/")
 	count += copy(path[count:], name)
-	count += copy(path[count:], ".EXE")
+	count += copy(path[count:], ".exe")
 	region, _ := file_load(g_boot, string(path[:count]))
 	if region != 0 {
 		@(static) next: int // where the oldest is, once all are taken

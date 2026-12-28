@@ -275,7 +275,7 @@ program_forget :: proc "contextless" (number: int) {
 	g_programs[number] = {}
 }
 
-// From a name in /PROGRAMS/, or a path: without the folder and the ending, and in small letters.
+// From a name in /programs/, or a path: without the folder and the ending, and in small letters.
 name_set :: proc "contextless" (number: int, path: string) {
 	name := &g_programs[number].name
 	name^ = {}

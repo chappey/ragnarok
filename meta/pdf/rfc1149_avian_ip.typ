@@ -1,5 +1,5 @@
 // The source of rfc1149_avian_ip.pdf:
-//   typst compile --ignore-system-fonts --creation-timestamp 0 rfc1149_avian_ip.typ
+//   typst compile --ignore-system-fonts --creation-timestamp 0 rfc1149_avian_ip.typ ../../base/samples/rfc1149_avian_ip.pdf
 // The two RFCs are word for word as the IETF has them. What is ours says so.
 #set document(title: "IP over Avian Carriers: RFC 1149 and RFC 2549", author: "D. Waitzman", date: none)
 #set page(paper: "a5", margin: (x: 15mm, top: 17mm, bottom: 16mm), numbering: "1", header: context {

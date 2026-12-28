@@ -1,5 +1,5 @@
 // The source of voluspa_edda.pdf:
-//   typst compile --ignore-system-fonts --font-path ../../userspace/lib/draw/font --font-path <folder> --creation-timestamp 0 --no-pdf-tags voluspa_edda.typ
+//   typst compile --ignore-system-fonts --font-path ../../userspace/lib/draw/font --font-path <folder> --creation-timestamp 0 --no-pdf-tags voluspa_edda.typ ../../base/samples/voluspa_edda.pdf
 // No font of ours or of typst has runes, so <folder> holds NotoSansRunic-Regular.ttf, version 2.002, hinted, from
 // https://github.com/notofonts/runic (SIL Open Font License 1.1). Tags would make the file 60 KiB larger, and nothing
 // here reads them. rackham_norns.jpg and rackham_ravens.jpg stand beside this file.

@@ -42,7 +42,7 @@ System :: struct #align (4096) {
 	ok:                b32,
 }
 
-FIRMWARE_FILE :: "FIRMWARE/IWL8265.UCODE" // on the volume of the system, if whoever made that had it
+FIRMWARE_FILE :: "firmware/iwl8265.ucode" // on the volume of the system, if whoever made that had it
 
 // No region: the machine has no such thing.
 Interface :: struct {

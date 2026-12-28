@@ -716,7 +716,7 @@ utilities := [Id]Utility {
 		program = "splash",
 		grants  = {.Telemetry},
 		wants   = {.Net},
-		looks   = {"PROGRAMS", "settings.ini"},
+		looks   = {"programs", "settings.ini"},
 		colors  = true,
 	},
 	.Http = {

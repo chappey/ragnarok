@@ -101,7 +101,7 @@ g_methods := [?]Method {
 		{"begin", `true`},
 		{"finish", `false`},
 		{"restart", `false`},
-		{"path", `"PROGRAMS/WM.EXE"`},
+		{"path", `"programs/wm.exe"`},
 		{"offset", `0`},
 		{"data", `"base64"`},
 	}, deploy},

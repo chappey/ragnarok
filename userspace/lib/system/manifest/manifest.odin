@@ -9,7 +9,7 @@ import "../../crypto/hash"
 import "../../crypto/lms"
 import "../../fmt"
 
-PATH :: "PROGRAMS/MANIFEST"
+PATH :: "programs/manifest"
 FILE_BYTES_MOST :: 32 * 1024 // our choice
 
 // The file is a signature, and behind it these.

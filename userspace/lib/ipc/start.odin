@@ -211,7 +211,7 @@ App :: enum u32 {
 	Remind, // no window: it says when it is time for something
 }
 
-// The program that each of them is, as a name in /PROGRAMS/.
+// The program that each of them is, as a name in /programs/.
 @(rodata)
 app_names := [App]string {
 	.Terminal = "terminal", .Files = "files", .Launcher = "launcher", .Monitor = "monitor", .Doom = "doom", .Mines = "mines",
@@ -271,7 +271,7 @@ Request :: struct {
 	error:      Fs_Error, // the response
 	text_count: u32,
 	// Run: for each program its file, its arguments, each with a 0 behind it, and one more 0. The file is
-	// a name in /PROGRAMS/. Or else it, and any argument, is a file that the caller can use: FILE_MARK,
+	// a name in /programs/. Or else it, and any argument, is a file that the caller can use: FILE_MARK,
 	// the number of its connection to a folder or that file, a colon, and the path from there. The
 	// program gets a connection to that file, and as the argument its whole path. The same with
 	// FOLDER_MARK for a folder, and with the other two for one that it can only read. Security 3.3

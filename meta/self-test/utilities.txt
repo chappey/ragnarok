@@ -8,4 +8,4 @@ run tar x 1:/ravens.tar.gz 1:/nest
 run cat 1:/nest/ravens.txt
 says two ravens
 run ls 0:/
-says PROGRAMS
+says programs

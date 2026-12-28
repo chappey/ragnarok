@@ -1,5 +1,5 @@
-Samples in the default system image (build/ragnarok.img) and on the files
-disk, so that every app has something to open out of the box.
+What is in this folder is on the system volume (0:/) as it is: samples,
+music, videos and wallpapers.
 
 aurora.png
   Aurora borealis over Flakstad in the Lofoten islands, Norway, 2017, cut
@@ -60,7 +60,7 @@ gotterdammerung.mkv
   License: Public Domain (PD-Art: a faithful copy of a painting whose artist
   died more than 100 years ago)
 
-voluspa_edda.typ, voluspa_edda.pdf
+voluspa_edda.pdf
   Made for Ragnarok (MIT) from works in the public domain:
   Voluspa in Old Norse, 17 stanzas, from Sophus Bugge (1833-1907), Norroen
   fornkvaedi, Christiania 1867, pages 1 to 11
@@ -72,10 +72,10 @@ voluspa_edda.typ, voluspa_edda.pdf
   License of the sources: Public Domain (published before 1931, and their
   authors died more than 70 years ago)
 
-rackham_norns.jpg, rackham_ravens.jpg
+Two pictures in voluspa_edda.pdf
   Arthur Rackham (1867-1939), "The Norns vanish" and "The ravens of Wotan",
   plates of Richard Wagner, Siegfried & The Twilight of the Gods, London
-  1911, cut to 484x470 and 476x380. They are in voluspa_edda.pdf.
+  1911, cut to 484x470 and 476x380.
   Source: https://www.gutenberg.org/ebooks/49507
   License: Public Domain (published before 1931, and the artist died more
   than 70 years ago)
@@ -87,7 +87,7 @@ havamal.txt.gz, samples.zip (edda/havamal.txt), welcome.html (one stanza)
   License: Public Domain (published before 1931, and the author died more
   than 70 years ago). All else in these files was made for Ragnarok (MIT).
 
-rfc1149_avian_ip.typ, rfc1149_avian_ip.pdf
+rfc1149_avian_ip.pdf
   The full text of two RFCs by David Waitzman, set anew, with a cover and
   field notes made for Ragnarok (MIT).
   RFC 1149, A Standard for the Transmission of IP Datagrams on Avian
@@ -99,7 +99,7 @@ rfc1149_avian_ip.typ, rfc1149_avian_ip.pdf
   License: may be copied and distributed without restriction, with the
   copyright notice and the Full Copyright Statement, which are both in it.
 
-tcpip_field_ref.typ, tcpip_field_ref.pdf
+tcpip_field_ref.pdf
   Made for Ragnarok (MIT) after RFC 791, Internet Protocol, and RFC 793,
   Transmission Control Protocol, September 1981, which were written for the
   Defense Advanced Research Projects Agency. The figures are drawn anew.
