@@ -1,7 +1,6 @@
 /*
-The virtio graphics card: shows pictures that lie in memory, and a pointer above them. Some also draw in
-3D, see render.odin. The card has its own copy of the picture, and nothing on the screen changes before a new part is complete.
-Each monitor shows another part of the same picture.
+The virtio GPU driver: copies a picture from memory to the device and shows it with a hardware cursor. Each monitor
+shows a part of the same picture. render.odin has the 3D part.
 Follows Virtio 1.2. One thread calls everything here except stop. Drivers 4
 */
 package virtio_gpu
@@ -13,18 +12,18 @@ import "kernel:pci"
 import "kernel:thread"
 import "kernel:virtio"
 
-PARTS_MOST :: 12 // our choice
+PARTS_MOST :: 12 // our choice: changed rectangles in one frame
 MONITORS_MOST :: 2 // our choice
 POINTER_SIZE :: 64 // pixels each way. https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3790006
 
 @(private)
-REQUESTS_MOST :: 2 * PARTS_MOST + 4 // with all that a new size takes
+REQUESTS_MOST :: 2 * PARTS_MOST + 4 // enough for a frame, and for a change of the size
 @(private)
-REQUEST_BYTES :: 96 // the longest one
+REQUEST_BYTES :: 96 // the largest request
 @(private)
-MOVES_MOST :: 8 // our choice: of the pointer, on their way
+MOVES_MOST :: 8 // our choice: cursor commands in flight
 @(private)
-WIDTH_MOST :: 7680 // our choice, of all monitors together
+WIDTH_MOST :: 7680 // our choice: for all monitors together
 @(private)
 RESPONSE_US :: 2_000_000 // our choice: the specification sets no limit
 
@@ -33,8 +32,8 @@ Rect :: struct {
 }
 
 Monitor :: struct {
-	scanout: u32, // which connector of the card
-	r:       Rect, // of the picture
+	scanout: u32, // scanout number
+	r:       Rect, // the part of the picture that it shows
 }
 
 Monitors :: struct {
@@ -42,7 +41,7 @@ Monitors :: struct {
 	count: int,
 }
 
-// What the card reads and writes besides pixels
+// DMA memory besides the pixels
 @(private)
 Buffers :: struct {
 	requests:  [REQUESTS_MOST][REQUEST_BYTES]u8,
@@ -56,7 +55,7 @@ Buffers :: struct {
 Resource :: enum u32 {
 	None,
 	Pointer,
-	First, // the picture is one of these two, and the other while its size changes
+	First, // the picture alternates between these two when its size changes
 	Second,
 }
 
@@ -69,30 +68,29 @@ g_arrived: ^thread.Event
 @(private)
 g_buffers: ^Buffers
 @(private)
-g_requests: int // put together, not sent yet
+g_requests: int // requests in the batch that is being built
 @(private)
-g_moving: [MOVES_MOST]bool // the card has that one
+g_moving: [MOVES_MOST]bool // whether each cursor command is in flight
 @(private)
-g_pointer: Resource // its image, or None while it is hidden
+g_pointer: Resource // the cursor image, or None while it is hidden
 @(private)
 g_on: bool
 @(private)
-g_pixels, g_pixels_most: u64 // where the picture is, and how many can be there
+g_pixels, g_pixels_most: u64 // address of the picture, and its maximum number of pixels
 @(private)
 g_picture: Resource
 @(private)
 g_width, g_height: u32
 @(private)
-g_monitors, g_monitors_shown: Monitors // as they are now, and at the last new picture
+g_monitors, g_monitors_shown: Monitors // the current layout, and the one in use by the picture
 @(private)
-g_scanouts: u32 // connectors that the card has
+g_scanouts: u32 // number of scanouts
 @(private)
-g_pointer_on: u32 // the one that shows the pointer
+g_pointer_on: u32 // the scanout that shows the cursor
 
 /*
-Starts the first card there is. The picture is at `pixels`, its rows without gaps, and the one of the
-pointer at `pointer`, with an alpha channel; both are whole pages. `arrived` is raised when the card has
-something to say.
+Starts the first virtio GPU. `pixels` is the address of the picture, with no gaps between rows, and `pointer` that of the
+cursor image, with alpha. Both must be page-aligned. The device's interrupts raise `arrived`.
 */
 open :: proc "contextless" (pixels, pixels_most, pointer: u64, arrived: ^thread.Event) -> bool {
 	dev := virtio.find(TYPE)
@@ -134,7 +132,7 @@ card_start :: proc "contextless" (dev: ^pci.Device, pointer: u64) -> (ok: bool) 
 	return requests_send()
 }
 
-// Takes the screen from the card and gives it back to the firmware's framebuffer, for a panic.
+// Resets the device, which returns the screen to the firmware's framebuffer. For a panic.
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3840007
 stop :: proc "contextless" () {
 	if g_on {
@@ -143,7 +141,7 @@ stop :: proc "contextless" () {
 	}
 }
 
-// Whether the size of the screen may have changed since the last call.
+// Whether the monitors may have changed since the last call.
 display_changed :: proc "contextless" () -> bool {
 	if !g_on || arch.mmio_read32(g_device.config + EVENTS_READ) & EVENT_DISPLAY == 0 {
 		return false
@@ -152,7 +150,7 @@ display_changed :: proc "contextless" () -> bool {
 	return true
 }
 
-// What monitors there are and the size they want, side by side in one picture. One for which that has no room stays dark.
+// Arranges the monitors side by side in one picture, at their preferred sizes. One that does not fit stays dark.
 monitors :: proc "contextless" () -> (m: Monitors, width, height: u32, ok: bool) {
 	request(Header, .Get_Display_Info)
 	requests_send() or_return
@@ -176,7 +174,8 @@ monitors :: proc "contextless" () -> (m: Monitors, width, height: u32, ok: bool)
 	g_monitors = m
 	return m, width, height, true
 }
-// Shows parts of the picture. If it or the monitors have another size than the last time, all of it is new.
+
+// Shows the changed parts of the picture, or all of it if its size or the monitors have changed.
 show :: proc "contextless" (width, height: u32, parts: []Rect) -> bool {
 	if width == 0 || height == 0 || u64(width) * u64(height) > g_pixels_most || len(parts) > PARTS_MOST {
 		return false
@@ -191,7 +190,7 @@ show :: proc "contextless" (width, height: u32, parts: []Rect) -> bool {
 		transfer(g_picture, r, width)
 	}
 	transfers := g_requests
-	for i in 0 ..< transfers { // all of them are complete before the first is seen
+	for i in 0 ..< transfers { // after all transfers, so that the frame appears at once
 		r := (^Transfer)(&g_buffers.requests[i]).r
 		flush := request(Flush, .Resource_Flush)
 		flush.r, flush.resource = r, u32(g_picture)
@@ -199,7 +198,7 @@ show :: proc "contextless" (width, height: u32, parts: []Rect) -> bool {
 	return requests_send()
 }
 
-// The old one stays on the screen until the new one is there.
+// Creates a resource with the new size and switches to it. The old one stays on the screen until then.
 @(private)
 picture_replace :: proc "contextless" (width, height: u32) -> bool {
 	old := g_picture
@@ -210,9 +209,9 @@ picture_replace :: proc "contextless" (width, height: u32) -> bool {
 	on := g_monitors
 	for i in 0 ..< min(g_scanouts, MONITORS_MOST) {
 		scanout := request(Scanout, .Set_Scanout)
-		scanout.scanout = i // with no resource, it is dark
+		scanout.scanout = i // resource 0 disables the scanout
 		for m in on.list[:on.count] {
-			// The program may not know of the latest size yet.
+			// The program may still use the previous size.
 			if m.scanout == i && m.r.x < width {
 				scanout.resource = u32(new)
 				scanout.r = {m.r.x, 0, min(m.r.width, width - m.r.x), min(m.r.height, height)}
@@ -248,12 +247,11 @@ transfer :: proc "contextless" (resource: Resource, r: Rect, pitch: u32) {
 	t.offset = (u64(r.y) * u64(pitch) + u64(r.x)) * size_of(u32)
 }
 
-// -- The pointer: a queue of its own in the card --
+// -- The cursor, which has its own queue --
 
-// Has the card take a new image of the pointer. False if too many moves are on their way: try again. A card
-// that is out of use takes anything. A hidden one has no image, as in Linux; the specification does not say how.
-// An image that is all transparent would not do: QEMU then ties the mouse of the host to a pointer that stands still,
-// and its motion ends at the edge of the screen.
+// Updates the cursor image. False if too many commands are in flight; then try again. Always true once the device has
+// failed. A hidden cursor uses resource 0, as in Linux, as the specification does not say how to hide it. A transparent
+// image does not work: QEMU then ties the host mouse to a cursor that does not move, and it stops at the screen edge.
 pointer_change :: proc "contextless" (x, y: u32, hidden: bool) -> bool {
 	g_pointer = .None if hidden else .Pointer
 	if !hidden {
@@ -267,7 +265,7 @@ pointer_move :: proc "contextless" (x, y: u32) -> bool {
 	return pointer_place(x, y, .Move_Cursor)
 }
 
-// Finds the monitor. Each has a pointer of its own, so the one it leaves gets none.
+// Sends the cursor to the monitor at `x`. Each scanout has its own cursor, so it is hidden on the previous one.
 @(private)
 pointer_place :: proc "contextless" (x, y: u32, command: Command) -> bool {
 	on := g_monitors_shown.list[0]
@@ -286,7 +284,7 @@ pointer_place :: proc "contextless" (x, y: u32, command: Command) -> bool {
 	return true
 }
 
-// False if too many are on their way: try again after `arrived`.
+// False if too many commands are in flight. Try again after `arrived`.
 @(private)
 pointer_send :: proc "contextless" (command: Command, scanout, x, y: u32, image: Resource) -> bool {
 	for {
@@ -308,7 +306,7 @@ pointer_send :: proc "contextless" (command: Command, scanout, x, y: u32, image:
 	return false
 }
 
-// -- Commands: some are put together, and then all are sent and waited for --
+// -- Requests, which are sent in batches --
 
 @(private)
 request :: proc "contextless" ($T: typeid, type: Command) -> ^T {
@@ -319,8 +317,8 @@ request :: proc "contextless" ($T: typeid, type: Command) -> ^T {
 	r^ = {}
 	header := (^Header)(r)
 	header.type = type
-	// One that draws in 3D goes on while it responds, but it has read the picture by then. With a fence it would only
-	// respond once a timer of QEMU finds all of its work done, which takes some 24 ms for each request.
+	// A device with 3D responds before its rendering is done, but it has read the transferred memory by then. A fence would
+	// delay each response by about 24 ms, as QEMU polls for finished work with a timer.
 	if g_device.features & FEATURE_VIRGL == 0 {
 		header.flags = FLAG_FENCE
 	}
@@ -335,7 +333,8 @@ request :: proc "contextless" ($T: typeid, type: Command) -> ^T {
 	return r
 }
 
-// False if one of them failed. A card that does not respond is not used again, as it may still write.
+// Sends the batch and waits for it. False if a request failed. A device that does not respond is reset and not used again,
+// as it could still write to memory.
 @(private)
 requests_send :: proc "contextless" (limit_us := u64(RESPONSE_US)) -> bool {
 	count := g_requests

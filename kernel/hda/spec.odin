@@ -8,7 +8,7 @@ GCTL :: 0x08
 STATESTS :: 0x0E // 16 bits
 INTCTL :: 0x20
 
-// The ring of commands to the codecs. High Definition Audio 1.0a, 3.3.18 to 3.3.24
+// The command ring (CORB). High Definition Audio 1.0a, 3.3.18 to 3.3.24
 CORBLBASE :: 0x40
 CORBUBASE :: 0x44
 CORBWP :: 0x48 // 16 bits
@@ -16,7 +16,7 @@ CORBRP :: 0x4A // 16 bits
 CORBCTL :: 0x4C // 8 bits
 CORBSIZE :: 0x4E // 8 bits
 
-// The ring of their responses. High Definition Audio 1.0a, 3.3.25 to 3.3.31
+// The response ring (RIRB). High Definition Audio 1.0a, 3.3.25 to 3.3.31
 RIRBLBASE :: 0x50
 RIRBUBASE :: 0x54
 RIRBWP :: 0x58 // 16 bits

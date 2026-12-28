@@ -5,15 +5,15 @@ package virtio_gpu
 
 TYPE :: 16 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3660001
 
-FEATURE_VIRGL :: 1 << 0 // it draws in 3D. https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3680003
+FEATURE_VIRGL :: 1 << 0 // 3D rendering. https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3680003
 
-// The numbers of the queues and their sizes, which are our choice. https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3670002
+// Queue numbers, and queue sizes (our choice). https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3670002
 CONTROL :: 0
 CURSOR :: 1
 CONTROL_SIZE :: 64
 CURSOR_SIZE :: 16
 
-// Offsets in its configuration. https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3690004
+// Offsets in the device configuration. https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-3690004
 EVENTS_READ :: 0
 EVENTS_CLEAR :: 4
 NUM_SCANOUTS :: 8
@@ -43,7 +43,7 @@ Command :: enum u32 {
 	Ok_No_Data = 0x1100,
 	Ok_Display_Info,
 }
-FLAG_FENCE :: 1 // the response comes when it is done
+FLAG_FENCE :: 1 // respond only when the command is complete
 
 Header :: struct {
 	type:     Command,
@@ -65,7 +65,7 @@ Display_Info :: struct {
 }
 #assert(size_of(Display_Info) == 408)
 
-FORMAT_B8G8R8A8 :: 1 // as bytes, which is 0xAARRGGBB
+FORMAT_B8G8R8A8 :: 1 // in byte order, so 0xAARRGGBB as a u32
 FORMAT_B8G8R8X8 :: 2
 Create :: struct {
 	header:        Header,
@@ -125,7 +125,7 @@ Cursor :: struct {
 }
 #assert(size_of(Cursor) == 56)
 
-// The commands for 3D. Virtio 1.2 has only their numbers and leaves the structures to the header of Linux.
+// 3D commands. Virtio 1.2 only gives their numbers; the structures are from the Linux header.
 // https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/virtio_gpu.h
 Context_Create :: struct {
 	using header: Header,
@@ -148,7 +148,7 @@ Create_3D :: struct {
 	target, format, bind: u32,
 	width, height, depth: u32,
 	layers:               u32,
-	levels:               u32, // the last one: 0 if there is only the picture itself
+	levels:               u32, // the last mipmap level, 0 without mipmaps
 	samples:              u32,
 	_:                    [2]u32,
 }
@@ -166,7 +166,7 @@ Transfer_3D :: struct {
 
 Submit :: struct {
 	using header: Header,
-	bytes:        u32, // of words, which follow in a descriptor of their own
+	bytes:        u32, // size of the command stream, which has its own descriptor
 	_:            u32,
 }
 #assert(size_of(Submit) == 32)

@@ -1,7 +1,6 @@
 /*
-The screen before the first program and after the last: plain text straight into the framebuffer. In
-between it belongs to the window manager. A full one goes on at the top, as moving text up would mean
-to read the framebuffer.
+The text console for boot and panics. In between, the window manager owns the screen. A full screen
+continues at the top, as scrolling would have to read the framebuffer, which is slow.
 */
 package display
 
@@ -25,12 +24,12 @@ color_set :: proc "contextless" (fg, bg: u32) {
 	g_fg, g_bg = fg, bg
 }
 
-// Goes to the top, over whatever is there.
+// Moves to the top without clearing.
 reset :: proc "contextless" () {
 	g_x, g_y = 0, 0
 }
 
-// To COM1 too
+// Writes to the screen and to COM1.
 putc :: proc "contextless" (c: u8) {
 	if c == '\n' {
 		log.serial_putc('\r')
@@ -48,13 +47,13 @@ draw :: proc "contextless" (c: u8) {
 		row_clear(g_x, cols)
 		g_x = 0
 		g_y = (g_y + 1) % max(rows, 1)
-		row_clear(0, cols) // it can have older text
+		row_clear(0, cols) // the row may have old text
 	}
 	if c != '\n' && g_y < rows {
 		cell_draw(g_x, g_y, c, g_fg, g_bg)
 		g_x += 1
 	}
-	arch.mfence() // the framebuffer is write-combining: push out what is still buffered
+	arch.mfence() // flush the write-combining buffers
 }
 
 @(private)

@@ -56,10 +56,10 @@ Host :: struct {
 	ports:       u8,
 	dma_map:     proc "contextless" (host: ^Host, start, bytes: u64), // lets the controller access these pages
 	port_status: proc "contextless" (host: ^Host, port: u8) -> (connected, changed: bool), // changed since the last call
-	port_enable: proc "contextless" (host: ^Host, port: u8, reset: bool) -> Speed, // .None on failure. Without `reset`, resets only if necessary
-	address:     proc "contextless" (host: ^Host, route: Route, memory: ^dsa.Arena) -> (device: u8, ok: bool), // if not ok, `device` may still need a release, unless it is 0
-	detach:      proc "contextless" (host: ^Host, device: u8), // ends all reports and fails all transfers, including pending ones
-	release:     proc "contextless" (host: ^Host, device: u8) -> bool, // call after `detach`. On failure the controller still uses the memory
+	port_enable: proc "contextless" (host: ^Host, port: u8, reset: bool) -> Speed, // .None on failure
+	address:     proc "contextless" (host: ^Host, route: Route, memory: ^dsa.Arena) -> (device: u8, ok: bool), // `device` can be set without ok; release it
+	detach:      proc "contextless" (host: ^Host, device: u8), // fails all transfers, and ends reports
+	release:     proc "contextless" (host: ^Host, device: u8) -> bool, // after detach. False: the memory is still in use
 	packet_size: proc "contextless" (host: ^Host, device: u8, bytes: u16) -> bool,
 	hub:         proc "contextless" (host: ^Host, device: u8, ports: u8, think_time: u8) -> bool,
 	control:     proc "contextless" (host: ^Host, device: u8, setup: Setup, data: []u8) -> bool,

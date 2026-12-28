@@ -1,9 +1,10 @@
 #+private
-// Finds the way from an output pin of a codec to a converter and sets it up. A codec that answers nonsense costs a bounded number of verbs.
+// Finds and sets up a path from an output pin of a codec to a converter. The number of verbs is bounded, even if a codec
+// returns invalid data.
 package hda
 
 NODES :: 128 // a node has a 7 bit number. High Definition Audio 1.0a, 7.1.2
-LINKS_MOST :: 32 // our choice: inputs of one widget that are looked at
+LINKS_MOST :: 32 // our choice: inputs of one widget; the rest are ignored
 
 // High Definition Audio 1.0a, 7.3.3 (verbs) and 7.3.4 (parameters)
 PARAMETER :: 0xF00_00
@@ -35,11 +36,11 @@ WIDGET_POWER :: 1 << 10
 
 // Pin capabilities. High Definition Audio 1.0a, 7.3.4.9
 PIN_PRESENCE :: 1 << 2
-PIN_HEADPHONES :: 1 << 3 // it can drive them
+PIN_HEADPHONES :: 1 << 3 // has a headphone amplifier
 PIN_OUTPUT :: 1 << 4
 
-PIN_OUT :: 1 << 6 // of the pin control. High Definition Audio 1.0a, 7.3.3.13
-JACK_OVERRIDE :: 1 << 8 // the pin cannot tell after all. High Definition Audio 1.0a, 7.3.3.31
+PIN_OUT :: 1 << 6 // output enable, in the pin control. High Definition Audio 1.0a, 7.3.3.13
+JACK_OVERRIDE :: 1 << 8 // presence detection does not work. High Definition Audio 1.0a, 7.3.3.31
 SENSE_PRESENT :: 1 << 31 // High Definition Audio 1.0a, 7.3.3.15
 
 Widget_Type :: enum u32 {
@@ -53,7 +54,7 @@ FORMAT_48K_16_STEREO :: 0x0011 // High Definition Audio 1.0a, 3.7.1
 ATTENUATION :: 12 * 4 // our choice: 12 dB below full, counted in steps of 0.25 dB
 
 Path :: struct {
-	key:     u32, // how much the pin is wanted; 0 is no path
+	key:     u32, // priority of the pin, 0 for no path
 	group:   u8, // the audio function group
 	count:   int,
 	nodes:   [NODES]u8, // the pin first, the converter last
@@ -68,7 +69,7 @@ widget_type :: proc "contextless" (caps: u32) -> Widget_Type {
 	return Widget_Type((caps >> 20) & 0xF)
 }
 
-// The nodes that a root or function group node has below it, within the numbers there are.
+// Returns the range of child nodes of the root or of a function group.
 // High Definition Audio 1.0a, 7.3.4.3
 children :: proc "contextless" (codec: ^Codec, node: u8) -> (first, end: int) {
 	value := parameter(codec, node, NODE_COUNT)
@@ -77,7 +78,7 @@ children :: proc "contextless" (codec: ^Codec, node: u8) -> (first, end: int) {
 	return
 }
 
-// Reads the inputs of a widget, ranges written out. High Definition Audio 1.0a, 7.1.2 and 7.3.3.3
+// Reads the connection list of a widget, with ranges expanded. High Definition Audio 1.0a, 7.1.2 and 7.3.3.3
 connections :: proc "contextless" (codec: ^Codec, node: u8, into: ^[LINKS_MOST]u8) -> (count: int) {
 	length := parameter(codec, node, LIST_LENGTH)
 	long := length & 0x80 != 0
@@ -92,7 +93,7 @@ connections :: proc "contextless" (codec: ^Codec, node: u8, into: ^[LINKS_MOST]u
 		value := entry &~ range_bit
 		first := previous + 1 if entry & range_bit != 0 && previous != 0 else value
 		for v := first; v <= value && count < len(into); v += 1 {
-			into[count] = u8(v) if v < NODES else 0 // it keeps its place; 0 is no widget
+			into[count] = u8(v) if v < NODES else 0 // 0 marks an invalid entry, as the index must stay correct
 			count += 1
 		}
 		previous = value
@@ -100,8 +101,8 @@ connections :: proc "contextless" (codec: ^Codec, node: u8, into: ^[LINKS_MOST]u
 	return
 }
 
-// Looks for the shortest way from the pin through selectors and mixers to an analog converter.
-// Every node is visited once, so loops end.
+// Finds the shortest path from the pin to an analog converter, through selectors and mixers. A breadth-first search that
+// visits every node once.
 path_find :: proc "contextless" (codec: ^Codec, first, end: int, pin: u8, path: ^Path) -> bool {
 	queue, parent, pick: [NODES]u8
 	queue[0] = pin
@@ -143,9 +144,9 @@ path_find :: proc "contextless" (codec: ^Codec, first, end: int, pin: u8, path: 
 	return false
 }
 
-// Puts into `best` the most wanted path of the codec, if it beats the one there. Speakers come
-// before line out and headphones, then the order the pins' defaults give. With `jack`, only headphones
-// count whose pin can tell if something is plugged in. Drivers 9.2 and 9.4
+// Replaces `best` if the codec has a path with a higher priority: speakers, then line out, then headphones, and then the
+// order in the configuration defaults. With `jack`, only considers headphone pins with presence detection. Drivers 9.2
+// and 9.4
 // High Definition Audio 1.0a, 7.3.3.31 (the default) and 7.3.4.9 (pin capabilities)
 route_find :: proc "contextless" (codec: ^Codec, best: ^Path, jack := false) -> (found: bool) {
 	group, groups_end := children(codec, 0)
@@ -189,8 +190,8 @@ route_find :: proc "contextless" (codec: ^Codec, best: ^Path, jack := false) -> 
 	return
 }
 
-// Unmutes one amplifier with as much of `quarters` of a decibel below 0 dB as it has, and
-// returns the rest. High Definition Audio 1.0a, 7.3.3.7 and 7.3.4.10
+// Unmutes an amplifier and applies as much of the attenuation as it supports. `quarters` is in quarters of a decibel.
+// Returns the rest. High Definition Audio 1.0a, 7.3.3.7 and 7.3.4.10
 amplifier_set :: proc "contextless" (codec: ^Codec, group, node: u8, caps, id, payload: u32, quarters: int) -> int {
 	amp := parameter(codec, node if caps & WIDGET_AMP_OVERRIDE != 0 else group, id)
 	zero := int(amp & 0x7F) // the step that means 0 dB
@@ -205,7 +206,7 @@ amplifier_set :: proc "contextless" (codec: ^Codec, group, node: u8, caps, id, p
 route_apply :: proc "contextless" (codec: ^Codec, path: ^Path, stream: u32) {
 	verb_send(codec, path.group, POWER_STATE) // D0
 	quarters := ATTENUATION
-	// From the converter towards the pin, so that the attenuation is as early as it can be.
+	// From the converter to the pin, so that the attenuation is applied as early as possible.
 	for i := path.count - 1; i >= 0; i -= 1 {
 		node := path.nodes[i]
 		caps := parameter(codec, node, WIDGET_CAPS)
@@ -214,7 +215,7 @@ route_apply :: proc "contextless" (codec: ^Codec, path: ^Path, stream: u32) {
 			verb_send(codec, node, POWER_STATE)
 		}
 		if i < path.count - 1 {
-			if type == .Mixer { // all its inputs are summed, each through an amplifier
+			if type == .Mixer { // it adds all inputs, each with its own amplifier
 				if caps & WIDGET_IN_AMP != 0 && path.picks[i] < 16 {
 					amplifier_set(codec, path.group, node, caps, INPUT_AMP_CAPS, 0x4000 | u32(path.picks[i]) << 8, 0)
 				}
@@ -241,16 +242,17 @@ route_apply :: proc "contextless" (codec: ^Codec, path: ^Path, stream: u32) {
 	}
 }
 
-// Whether something is in the jack of a pin. High Definition Audio 1.0a, 7.3.3.15
+// Whether something is plugged into the jack of a pin. High Definition Audio 1.0a, 7.3.3.15
 jack_is_plugged :: proc "contextless" (codec: ^Codec, pin: u8) -> bool {
 	return verb_send(codec, pin, PIN_SENSE) & SENSE_PRESENT != 0
 }
 
-// Lets the speakers play or not. The headphones always do, as nobody hears an empty jack.
+// Enables or disables the speaker pin. The headphone pin is always enabled.
 speakers_enable :: proc "contextless" (codec: ^Codec, path: ^Path, on: bool) {
 	verb_send(codec, path.nodes[0], PIN_CONTROL | (PIN_OUT if on else 0))
 }
-// Writes down the pins of a codec that lead somewhere.
+
+// Records the connected pins of a codec in g_pins.
 pins_record :: proc "contextless" (codec: ^Codec) {
 	vendor := parameter(codec, 0, 0x00) // 7.3.4.1
 	group, groups_end := children(codec, 0)

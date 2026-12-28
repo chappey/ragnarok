@@ -1,6 +1,6 @@
 /*
-What we use of the firmware before leaving it: the framebuffer, the memory map
-and the tables it left us. Follows UEFI 2.11. Imports nothing.
+The use of UEFI during boot: the loaded image, the framebuffer, the memory map
+and the exit from boot services. Follows UEFI 2.11. Imports nothing.
 */
 package uefi
 
@@ -14,9 +14,9 @@ Framebuffer :: struct {
 }
 
 Image :: struct {
-	base, size: u64, // where the firmware put the kernel
-	medium:     Medium, // where it had it from
-	partition:  GUID, // the same, or zeroes if that has none of its own
+	base, size: u64, // where the firmware loaded the kernel
+	medium:     Medium, // the medium it was loaded from
+	partition:  GUID, // its GPT partition, or zero if it has none
 }
 
 Medium :: enum u8 {
@@ -27,7 +27,7 @@ Medium :: enum u8 {
 
 Memory_Map :: struct {
 	bytes:  []u8,
-	stride: int, // from one descriptor to the next, which may exceed the struct
+	stride: int, // bytes from one descriptor to the next, which may exceed the struct
 }
 
 @(private)
@@ -46,7 +46,7 @@ image_find :: proc "c" (handle: Handle, bs: ^Boot_Services) -> Image {
 
 @(private)
 boot_device_find :: proc "c" (device: Handle, bs: ^Boot_Services) -> (medium: Medium, partition: GUID) {
-	NODES_MOST :: 64 // our choice: ten would be many
+	NODES_MOST :: 64 // our choice: real paths have fewer than ten
 	guid := DEVICE_PATH_PROTOCOL_GUID
 	raw: rawptr
 	if device == nil || bs.handle_protocol(device, &guid, &raw) != SUCCESS || raw == nil {
@@ -74,7 +74,7 @@ boot_device_find :: proc "c" (device: Handle, bs: ^Boot_Services) -> (medium: Me
 		}
 		at += length
 	}
-	return .Usb if usb else .Unknown, {} // what was not read to its end proves nothing
+	return .Usb if usb else .Unknown, {} // the path did not end, so do not trust its partition
 }
 
 framebuffer_open :: proc "c" (bs: ^Boot_Services) -> (fb: Framebuffer) {
@@ -88,7 +88,7 @@ framebuffer_open :: proc "c" (bs: ^Boot_Services) -> (fb: Framebuffer) {
 		return
 	}
 	info := gop.mode.info
-	// Red first or blue first. The others have odd masks or no framebuffer. UEFI 2.11, 12.9.2
+	// Only RGBX and BGRX. The other formats have custom masks or no framebuffer. UEFI 2.11, 12.9.2
 	if info.pixel_format > 1 {
 		return
 	}
@@ -101,8 +101,8 @@ framebuffer_open :: proc "c" (bs: ^Boot_Services) -> (fb: Framebuffer) {
 	}
 }
 
-// Takes the machine over from the firmware. The map key goes stale if the firmware changes the
-// map meanwhile, so ask again and retry once.
+// Exits boot services. The map key is stale if the firmware has changed the map in between, so
+// retry once with a new one.
 // https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html#efi-boot-services-exitbootservices
 boot_services_exit :: proc "c" (image: Handle, bs: ^Boot_Services) -> (memory_map: Memory_Map, ok: bool) {
 	for _ in 0 ..< 2 {

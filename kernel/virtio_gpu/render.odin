@@ -6,17 +6,17 @@ import "kernel:pci"
 import "lib:ipc"
 
 /*
-Work in 3D for one program, on a card that has it. The program says what it wants by numbers, and each is checked here
-before the card gets it. What it draws is a stream of words that is not read here: it reaches only the resources of its own
-context, never the picture on the screen. All addresses that the card gets come from here. Drivers 4.11
+3D rendering for one program, if the device supports virgl. The kernel checks every command before the device gets it,
+and supplies all addresses. It does not check the virgl command stream: that can only reach the resources of its own
+context, never the picture on the screen. Drivers 4.11
 */
 
 @(private="file")
-STREAMS_MOST :: CONTROL_SIZE - 2 * REQUESTS_MOST // descriptors that no request needs, one for the words of each Submit
+STREAMS_MOST :: CONTROL_SIZE - 2 * REQUESTS_MOST // the descriptors left over by requests, one for the words of each Submit
 @(private="file")
-CARD_BYTES_MOST :: 1 << 30 // our choice, of its own memory
+CARD_BYTES_MOST :: 1 << 30 // our choice: limit for all resources
 @(private="file")
-RENDER_US :: 10_000_000 // our choice: the first use of a shader has it compiled
+RENDER_US :: 10_000_000 // our choice: long enough to compile shaders
 @(private="file")
 CONTEXT :: 1
 
@@ -25,20 +25,20 @@ g_card: ^ipc.Gpu_Card
 @(private="file")
 g_data_bytes: u64
 @(private="file")
-g_streams: int // in the requests that are not sent yet
+g_streams: int // Submits in the batch that is being built
 @(private="file")
 g_has_context: bool
 @(private="file")
-g_bytes: u64 // of the card, in resources
+g_bytes: u64 // the size of all resources
 @(private="file")
-g_resources: [ipc.GPU_RESOURCES_MOST]ipc.Gpu_Made // without layers it is a free row
+g_resources: [ipc.GPU_RESOURCES_MOST]ipc.Gpu_Made // a row with 0 layers is free
 
-// Whether the card that shows the screen also draws in 3D
+// Whether the device supports 3D
 is_renderer :: proc "contextless" () -> bool {
 	return g_on && g_device.features & FEATURE_VIRGL != 0
 }
 
-// Makes what is shared with the program, with so many bytes for pixels, textures and the like. Only during boot
+// Allocates the memory shared with the program, with `data_bytes` for transfers. Only during boot
 render_open :: proc "contextless" (data_bytes: u64) -> (card: ^ipc.Gpu_Card, pages: u64) {
 	g_data_bytes = data_bytes
 	pages = memory.pages_of(u64(offset_of(ipc.Gpu_Card, data)) + data_bytes)
@@ -47,7 +47,7 @@ render_open :: proc "contextless" (data_bytes: u64) -> (card: ^ipc.Gpu_Card, pag
 	return g_card, pages
 }
 
-// Does what the program has listed. If anything of it fails the card may have done a part, and only Reset helps.
+// Runs the commands that the program has listed. After a failure some may have run, and the program must send Reset.
 render :: proc "contextless" () -> bool {
 	count := intrinsics.volatile_load(&g_card.count)
 	if count > ipc.GPU_COMMANDS_MOST {
@@ -55,7 +55,7 @@ render :: proc "contextless" () -> bool {
 	}
 	good := true
 	for i in 0 ..< count {
-		c := intrinsics.volatile_load(&g_card.commands[i]) // our copy, as the program can still write there
+		c := intrinsics.volatile_load(&g_card.commands[i]) // copy it before the checks, as the program can still write to it
 		render_room() or_return
 		if good = render_command(&c); !good {
 			break
@@ -70,7 +70,7 @@ render_send :: proc "contextless" () -> bool {
 	return requests_send(RENDER_US)
 }
 
-// Room for all that one command can need
+// Makes room for the requests of one command, by sending the batch if necessary.
 @(private="file")
 render_room :: proc "contextless" () -> bool {
 	return g_requests + 3 <= REQUESTS_MOST && g_streams < STREAMS_MOST || render_send()
@@ -131,7 +131,7 @@ render_command :: proc "contextless" (c: ^ipc.Gpu_Command) -> bool {
 	return false
 }
 
-// Forgets all that a program has made, also one that has ended, and begins anew.
+// Destroys the context and all resources, including those of a program that has ended, and creates a new context.
 @(private="file")
 context_reset :: proc "contextless" () -> bool {
 	if g_has_context {
@@ -146,7 +146,7 @@ context_reset :: proc "contextless" () -> bool {
 		}
 	}
 	g_bytes = 0
-	render_send() // one that could not be made cannot be given back either, which is no harm
+	render_send() // ignore errors: a resource whose creation failed cannot be released
 	create := request(Context_Create, .Context_Create)
 	create.context_id = CONTEXT
 	g_has_context = render_send()
@@ -168,7 +168,7 @@ resource_3d_create :: proc "contextless" (c: ^ipc.Gpu_Command, r: ^ipc.Gpu_Made)
 	create.resource, create.target, create.format, create.bind = c.resource, u32(c.shape), u32(c.format), transmute(u32)c.binds
 	create.width, create.height, create.depth, create.layers = c.width, c.height, 1, c.layers
 	create.levels, create.samples = c.levels, c.samples
-	// All of them have the same memory behind them, and each transfer says where in it.
+	// All resources share one backing memory, and each transfer has an offset into it.
 	attach := request(Attach, .Resource_Attach_Backing)
 	attach.resource, attach.entries = c.resource, 1
 	attach.address, attach.length = u64(uintptr(&g_card.data)), u32(g_data_bytes)

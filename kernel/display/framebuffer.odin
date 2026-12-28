@@ -3,7 +3,7 @@ package display
 import "kernel:arch"
 import "kernel:uefi"
 
-// The framebuffer. It is write-combining, so it is only ever written. A read is very slow.
+// The framebuffer. It is mapped write-combining, so reads are very slow, and nothing here reads it.
 
 @(private)
 GLYPH :: 8 // the font's width and height
@@ -11,11 +11,11 @@ GLYPH :: 8 // the font's width and height
 LINE :: 10 // the height of a cell
 
 @(private)
-g_screen: uefi.Framebuffer // the zero one without a usable screen
+g_screen: uefi.Framebuffer // zero without a usable screen
 @(private)
 g_scale: u32 // pixels per font pixel, each way
 
-// Takes a mapped framebuffer. It is not cleared, which takes long before the firmware's page tables are gone.
+// Uses a mapped framebuffer. Does not clear it, as that is slow under the firmware's page tables.
 init :: proc "contextless" (screen: uefi.Framebuffer) {
 	g_screen = {}
 	if screen.pixels == nil || screen.pitch < screen.width {
@@ -25,7 +25,7 @@ init :: proc "contextless" (screen: uefi.Framebuffer) {
 	g_scale = max((screen.height + 300) / 600, 1)
 }
 
-// All of it, also the border that no cell covers
+// Clears the whole screen, including the border outside the cells.
 clear :: proc "contextless" () {
 	screen := g_screen
 	reset()

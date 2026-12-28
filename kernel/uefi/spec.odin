@@ -35,11 +35,11 @@ DEVICE_PATH_PROTOCOL_GUID :: GUID{
 	{0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B},
 }
 
-// One step on the way to a device; its data follows.
+// The header of a device path node. Its data follows.
 // https://uefi.org/specs/UEFI/2.11/10_Protocols_Device_Path_Protocol.html#generic-device-path-node-structure
 Path_Node :: struct {
 	type, subtype: u8,
-	length:        [2]u8, // of all of it, low byte first
+	length:        [2]u8, // of the whole node, little-endian
 }
 #assert(size_of(Path_Node) == 4)
 
@@ -64,7 +64,7 @@ Path_Hard_Drive :: struct #packed {
 
 PATH_MEDIA      :: u8(4)
 PATH_HARD_DRIVE :: u8(1)
-SIGNATURE_GUID  :: u8(2) // the one of the partition in a GPT
+SIGNATURE_GUID  :: u8(2) // the signature is a GPT partition GUID
 
 // https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html#industry-standard-configuration-tables
 ACPI_20_TABLE_GUID :: GUID{
@@ -172,7 +172,7 @@ Configuration_Table :: struct {
 }
 
 // https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html#efi-boot-services-table
-// Only what we call has a name, and nothing after the last of those is listed.
+// Only the services in use have names. The list ends after the last of them.
 Boot_Services :: struct {
 	hdr:                Table_Header,
 	_:                  [4]rawptr, // task priorities, and pages

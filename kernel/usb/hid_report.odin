@@ -230,7 +230,7 @@ global_item :: proc "contextless" (p: ^Parser, item: Item) -> bool {
 local_item :: proc "contextless" (p: ^Parser, item: Item) {
 	l := &p.locals
 	switch item.tag {
-	case 0x08: // Usage; four bytes carry the page as well
+	case 0x08: // Usage. Four bytes include the page
 		page := u16(item.data >> 16) if item.size == 4 else 0
 		if !l.delimited || !l.chosen {
 			usage_add(l, page, u16(item.data), u16(item.data))

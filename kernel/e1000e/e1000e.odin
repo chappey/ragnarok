@@ -1,7 +1,7 @@
 /*
-Intel's gigabit network cards: the 82574L, the 82540EM of many virtual machines, and the part that chipsets have,
-for which the I219 is the PHY. Follows the 82574 datasheet 2.7 and the I217 datasheet, as named in spec.odin. No
-checksums, segments, VLANs or more than one queue, and wake-up stays as the firmware left it. Drivers 11
+Intel gigabit Ethernet: the 82574L, the 82540EM of many virtual machines, and the controller in chipsets with an I219
+PHY. Follows the 82574 and I217 datasheets, see spec.odin. One queue per direction, no offloads, and wake-on-LAN stays as
+the firmware left it. Drivers 11
 */
 package e1000e
 
@@ -14,30 +14,30 @@ import "kernel:pci"
 import "kernel:thread"
 
 @(private)
-ENTRIES :: 128 // our choice: more than the slots, so a ring is never full. 82574, 7.1.8 wants a multiple of 8
+ENTRIES :: 128 // our choice: more than the slots, so a ring is never full. Must be a multiple of 8. 82574, 7.1.8
 @(private)
-WAIT_MS :: 100 // our choice, for every wait but the next
+WAIT_MS :: 100 // our choice: for all other waits
 @(private)
 FLAG_MS :: 1_000 // our choice: the firmware may hold the PHY this long
 @(private)
-POLL_US :: 2_000 // our choice: 64 slots fill in 0.8 ms at full speed, and the only such card is an emulated one
+POLL_US :: 2_000 // our choice: slower than 64 slots can fill (0.8 ms), but the only card that needs it is emulated
 @(private)
-INTERVAL :: 200 // our choice: 51 us at least between two interrupts. 82574, 10.2.4.2
+INTERVAL :: 200 // our choice: at least 51 us between interrupts. 82574, 10.2.4.2
 
 @(private)
 Kind :: enum u8 {
-	Old, // on plain PCI: no messages
-	Own, // a card of its own
-	Chipset, // shares its PHY with the firmware of the management engine
+	Old, // PCI, without MSI
+	Own, // PCI Express card
+	Chipset, // shares its PHY with the management engine
 }
 
 @(private)
 Ring :: struct {
-	descriptors: [^]Descriptor, // the card writes to it
+	descriptors: [^]Descriptor, // written by the card
 	slots:       ^card.Slots,
 	slot_of:     [ENTRIES]u8,
 	in_use:        [card.SLOTS]bool,
-	first, next: u32, // the oldest the card has, and the first it does not
+	first, next: u32, // the oldest entry that the card owns, and the next to submit
 	tail:        u64, // the register
 }
 
@@ -52,9 +52,9 @@ g_dev: ^pci.Device
 @(private)
 g_kind: Kind
 @(private)
-g_mac: [2]u32 // as the card has it
+g_mac: [2]u32 // the values of RAL0 and RAH0
 @(private)
-g_vector: u8 // 0: it is looked at instead
+g_vector: u8 // 0: the card is polled
 
 @(private)
 kind_of :: proc "contextless" (dev: pci.Device) -> (kind: Kind, ok: bool) {
@@ -65,12 +65,12 @@ kind_of :: proc "contextless" (dev: pci.Device) -> (kind: Kind, ok: bool) {
 	case 0x100E:                         return .Old, true // 82540EM
 	case 0x10D3:                         return .Own, true // 82574L
 	case 0x15B7, 0x15B8, 0x15D7, 0x15D8: return .Chipset, true // I219-LM and I219-V, two of each
-	case 0x15BB, 0x15BC, 0x15BD, 0x15BE: return .Chipset, true // the same in the chipsets after those
+	case 0x15BB, 0x15BC, 0x15BD, 0x15BE: return .Chipset, true // the same for later chipsets
 	}
 	return
 }
 
-// Starts the first card there is. `arrived` is raised when a slot of either direction can be taken.
+// Starts the first supported card. Its interrupts raise `arrived`.
 open :: proc "contextless" (receive, send: ^card.Slots, arrived: ^thread.Event) -> (c: card.Card, ok: bool) {
 	for &dev in pci.g_devs {
 		kind := kind_of(dev) or_continue
@@ -102,14 +102,14 @@ card_start :: proc "contextless" (dev: ^pci.Device, kind: Kind, slots: [card.Dir
 	}
 	pci.device_enable(dev, "e1000e")
 
-	// The address is in the card's memory, and the firmware or the card has put it here.
+	// The card or the firmware has loaded the MAC address into these registers. Save it, as the reset may clear it.
 	low, high := register_read(RAL0), register_read(RAH0)
 	reset(kind) or_return
 	if register_read(RAH0) & RAH_VALID != 0 {
 		low, high = register_read(RAL0), register_read(RAH0)
 	}
 	c.mac = {u8(low), u8(low >> 8), u8(low >> 16), u8(low >> 24), u8(high), u8(high >> 8)}
-	if (low == 0 && high & 0xFFFF == 0) || low & 1 != 0 { // none, or one of a group
+	if (low == 0 && high & 0xFFFF == 0) || low & 1 != 0 { // zero, or a multicast address
 		log.line("WARN", "e1000e: the card has no valid MAC address")
 		return
 	}
@@ -124,7 +124,7 @@ card_start :: proc "contextless" (dev: ^pci.Device, kind: Kind, slots: [card.Dir
 
 	c.link = &g_link
 	c.submit, c.notify, c.reap, c.interrupt_ack, c.close, c.reopen = submit, notify, reap, interrupt_ack, close, reopen
-	// Plain MSI, as every cause then arrives without a table of its own. 82574, 7.4.1
+	// MSI, not MSI-X, as that would need a mapping of causes to vectors. 82574, 7.4.1
 	if kind != .Old {
 		g_vector = thread.vector_alloc("e1000e", arrived)
 		if g_vector != 0 && !pci.msi_enable(dev, g_vector) {
@@ -138,7 +138,7 @@ card_start :: proc "contextless" (dev: ^pci.Device, kind: Kind, slots: [card.Dir
 	return c, true
 }
 
-// All that a reset has undone. The rings are empty.
+// Sets the registers after a reset. The rings must be empty.
 @(private)
 registers_set :: proc "contextless" () {
 	register_write(RAL0, g_mac[0])
@@ -150,7 +150,7 @@ registers_set :: proc "contextless" () {
 	if g_kind == .Own {
 		register_write(GCR, register_read(GCR) | GCR_BIT_22)
 	}
-	register_write(CTRL, register_read(CTRL) &~ CTRL_FORCE | CTRL_LINK_UP) // the PHY says how fast. 82574, 4.6.3.2
+	register_write(CTRL, register_read(CTRL) &~ CTRL_FORCE | CTRL_LINK_UP) // use the speed that the PHY negotiates. 82574, 4.6.3.2
 	phy_power_up(g_kind)
 
 	for ring in g_rings {
@@ -162,7 +162,7 @@ registers_set :: proc "contextless" () {
 		register_write(ring.tail, 0)
 	}
 
-	// Gaps between frames, the first for full duplex. 82574, 4.6.6; I217, 11.1.2.4.2
+	// Inter-packet gaps. 82574, 4.6.6; I217, 11.1.2.4.2
 	register_write(TIPG, 10 | 10 << 10 | 10 << 20 if g_kind == .Old else 8 | 8 << 10 | 7 << 20)
 	register_write(TCTL, TCTL_ON | TCTL_PAD | TCTL_COLLISIONS)
 	register_write(RCTL, RCTL_ON | RCTL_MULTICAST | RCTL_BROADCAST | RCTL_STRIP_CRC)
@@ -170,20 +170,19 @@ registers_set :: proc "contextless" () {
 	register_write(IMS, CAUSE_SENT | CAUSE_LINK | CAUSE_FEW | CAUSE_OVERRUN | CAUSE_RECEIVED)
 }
 
-// Mask, stop both ways, and take what was still told: the vector and the slots are for another card from here on.
+// Masks and clears all interrupts and stops DMA, as another card uses the vector and the slots from here on.
 // 82574, 4.6.1 and 10.2.4.1
 @(private)
 close :: proc "contextless" () {
 	register_write(IMC, max(u32))
 	register_write(RCTL, 0)
 	register_write(TCTL, TCTL_PAD)
-	register_read(ICR) // which also waits for the writes above
+	register_read(ICR) // also flushes the posted writes above
 	pci.dma_disable(g_dev)
 	g_link = false
 }
 
-// Its interrupt is off until registers_set, and it may only use memory again after the reset has made it forget the
-// slots of before.
+// DMA is only enabled after the reset, which drops the old slots. The interrupt stays masked until registers_set.
 @(private)
 reopen :: proc "contextless" () -> bool {
 	reset(g_kind) or_return
@@ -199,7 +198,7 @@ reopen :: proc "contextless" () -> bool {
 	return true
 }
 
-// Stops what the firmware left running, and resets all but the PHY. 82574, 4.6.1 and 4.6.2; I217, 11.1.2.2.1
+// Stops DMA and resets the card, but not the PHY. 82574, 4.6.1 and 4.6.2; I217, 11.1.2.2.1
 @(private)
 reset :: proc "contextless" (kind: Kind) -> bool {
 	register_write(IMC, max(u32))
@@ -207,21 +206,21 @@ reset :: proc "contextless" (kind: Kind) -> bool {
 	register_write(TCTL, TCTL_PAD)
 	if kind != .Old {
 		register_write(CTRL, register_read(CTRL) | CTRL_MASTER_DISABLE)
-		log.mmio_wait32("Network card stop", g_registers + STATUS, STATUS_MASTER, 0, WAIT_MS) // carry on regardless
+		log.mmio_wait32("Network card stop", g_registers + STATUS, STATUS_MASTER, 0, WAIT_MS) // reset even if it does not stop
 	}
-	// The reset gives the flag back.
+	// The reset releases the flag.
 	if kind == .Chipset {
 		swflag_acquire()
 	}
 	register_write(CTRL, register_read(CTRL) | CTRL_RESET)
-	thread.sleep_ms(20) // 1 us before the next access, and the card reads its memory again. Our choice
+	thread.sleep_ms(20) // our choice: 1 us is required before the next access, and the card also reloads its NVM
 	log.mmio_wait32("Network card reset", g_registers + CTRL, CTRL_RESET, 0, WAIT_MS) or_return
 	register_write(IMC, max(u32))
 	register_read(ICR)
 	return true
 }
 
-// Asks for the registers that hardware, firmware and we share. I217, 11.1.2.2.17
+// Acquires the registers that are shared with the hardware and the firmware. I217, 11.1.2.2.17
 @(private)
 swflag_acquire :: proc "contextless" () -> bool {
 	end := arch.tsc_us() + FLAG_MS * 1000
@@ -245,7 +244,7 @@ swflag_release :: proc "contextless" () {
 	register_write(EXTCNF_CTRL, register_read(EXTCNF_CTRL) &~ SOFTWARE_FLAG)
 }
 
-// Turns the PHY on, if it is off. Everything else about the link it settles itself.
+// Powers up the PHY if necessary. It negotiates the link on its own.
 @(private)
 phy_power_up :: proc "contextless" (kind: Kind) {
 	if kind == .Chipset && !swflag_acquire() {
@@ -286,7 +285,7 @@ submit :: proc "contextless" (direction: card.Direction, slot: u32, bytes: u32 =
 	}
 }
 
-// The tail is the first entry that the card may not touch. 82574, 7.1.8 and 7.2.4
+// The tail is the first entry that the card does not own. 82574, 7.1.8 and 7.2.4
 @(private)
 notify :: proc "contextless" (direction: card.Direction) {
 	ring := &g_rings[direction]
@@ -319,7 +318,7 @@ reap :: proc "contextless" (direction: card.Direction) -> (slot: u32, bytes: u32
 	return slot, bytes, true
 }
 
-// Reading the causes clears them, and only then does the card send another message. 82574, 10.2.4.1
+// Reading ICR clears the causes, which allows the next interrupt. 82574, 10.2.4.1
 @(private)
 interrupt_ack :: proc "contextless" () {
 	register_read(ICR)

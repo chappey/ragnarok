@@ -1,6 +1,6 @@
 #+private
-// Registers and descriptors of Intel's gigabit cards. No logic. 82574 GbE Controller Family Datasheet 2.7, and for
-// the part inside the chipset, Intel Ethernet Controller I217 Datasheet ("I217"), whose registers later ones keep.
+// Registers and descriptors of Intel gigabit Ethernet. No logic. "82574": 82574 GbE Controller Family Datasheet 2.7.
+// "I217": Intel Ethernet Controller I217 Datasheet, for the controller in chipsets; later ones have the same registers.
 package e1000e
 
 // 82574, 10.2.1, and I217, 11.1.2
@@ -26,7 +26,7 @@ TDBAH :: 0x03804
 TDLEN :: 0x03808
 TDH :: 0x03810
 TDT :: 0x03818
-MTA :: 0x05200 // 128 of them
+MTA :: 0x05200 // 128 registers
 RAL0 :: 0x05400
 RAH0 :: 0x05404
 GCR :: 0x05B00
@@ -35,7 +35,7 @@ REGISTERS_BYTES :: 0x20000 // 82574, 9.1.1
 // 82574, 10.2.2.1, and I217, 11.1.2.2.1
 CTRL_MASTER_DISABLE :: u32(1) << 2
 CTRL_LINK_UP :: u32(1) << 6 // SLU
-CTRL_FORCE :: u32(3) << 11 // the speed and the duplex, by software
+CTRL_FORCE :: u32(3) << 11 // force speed and duplex
 CTRL_RESET :: u32(1) << 26
 
 // 82574, 10.2.2.2, and I217, 11.1.2.2.2
@@ -43,7 +43,7 @@ STATUS_LINK :: u32(1) << 1
 STATUS_MASTER :: u32(1) << 19
 
 // 82574, 10.2.2.7, and I217, 11.1.2.2.5
-MDIC_PHY :: u32(1) << 21 // where the registers of IEEE 802.3 are, in each of the cards
+MDIC_PHY :: u32(1) << 21 // PHY address 1, which has the IEEE 802.3 registers on all of these cards
 MDIC_WRITE :: u32(1) << 26
 MDIC_READ :: u32(2) << 26
 MDIC_READY :: u32(1) << 28
@@ -59,8 +59,8 @@ CAUSE_FEW :: u32(1) << 4 // RXDMT0
 CAUSE_OVERRUN :: u32(1) << 6 // RXO
 CAUSE_RECEIVED :: u32(1) << 7 // RXT0
 
-// 82574, 10.2.5.1, and I217, 11.1.2.3.1. The buffers have 2048 bytes and frames above 1522 are dropped, both by
-// leaving their bits 0.
+// 82574, 10.2.5.1, and I217, 11.1.2.3.1. With the other bits 0, buffers have 2048 bytes and frames above 1522 bytes
+// are dropped.
 RCTL_ON :: u32(1) << 1
 RCTL_MULTICAST :: u32(1) << 4
 RCTL_BROADCAST :: u32(1) << 15
@@ -69,7 +69,7 @@ RCTL_STRIP_CRC :: u32(1) << 26
 // 82574, 10.2.6.1, and I217, 11.1.2.4.1
 TCTL_ON :: u32(1) << 1
 TCTL_PAD :: u32(1) << 3
-TCTL_COLLISIONS :: u32(15) << 4 | u32(0x3F) << 12 // the tries that IEEE 802.3 wants, and the distance
+TCTL_COLLISIONS :: u32(15) << 4 | u32(0x3F) << 12 // collision threshold and collision distance
 
 RAH_VALID :: u32(1) << 31 // I217, 11.1.2.3.22
 
@@ -80,11 +80,11 @@ PHY_ISOLATED :: u32(1) << 10
 PHY_OFF :: u32(1) << 11
 PHY_NEGOTIATE :: u32(1) << 12
 
-// The simplest form of both. 82574, 7.1.3 and 7.2.10.1
+// The legacy descriptor, for both directions. 82574, 7.1.3 and 7.2.10.1
 Descriptor :: struct {
 	address: u64,
 	length:  u16,
-	more:    u16, // to receive a checksum; to send, the command in the upper half
+	more:    u16, // receive: the checksum. Send: the command, in the upper byte
 	status:  u8,
 	errors:  u8,
 	special: u16,
@@ -92,5 +92,5 @@ Descriptor :: struct {
 #assert(size_of(Descriptor) == 16)
 
 STATUS_DONE :: 1 << 0
-STATUS_LAST :: 1 << 1 // the frame ends in this one
-COMMAND :: u16(1 << 0 | 1 << 1 | 1 << 3) << 8 // the whole frame, append the CRC, and report
+STATUS_LAST :: 1 << 1 // end of packet
+COMMAND :: u16(1 << 0 | 1 << 1 | 1 << 3) << 8 // end of packet, insert the CRC, report status

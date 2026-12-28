@@ -1,6 +1,6 @@
 /*
-The HD Audio driver: finds the codecs of every controller, picks the best output pin among them
-and plays what `audio` queues. Follows High Definition Audio 1.0a. Others call init once. Drivers 9
+The HD Audio driver: picks the best output pin among the codecs of all controllers and plays the
+samples of `audio` there. Follows High Definition Audio 1.0a. Call init once. Drivers 9
 */
 package hda
 
@@ -12,11 +12,11 @@ import "kernel:pci"
 import "kernel:thread"
 
 @(private)
-RESET_MS :: 100 // our choice for every register handshake; they take microseconds
+RESET_MS :: 100 // our choice: for every register wait; they take microseconds
 @(private)
-VERB_US :: 10_000 // our choice: a codec answers in the next frame of 21 microseconds
+VERB_US :: 10_000 // our choice: a codec responds in the next frame, 21 microseconds
 @(private)
-VERBS_MOST :: 4096 // our choice: several times what walking a large codec takes
+VERBS_MOST :: 4096 // our choice: several times what a large codec needs
 
 @(private)
 PERIOD_BYTES :: memory.PAGE_SIZE // 21 ms
@@ -25,11 +25,11 @@ PERIODS :: 4
 @(private)
 BUFFER_BYTES :: PERIODS * PERIOD_BYTES
 @(private)
-IDLE_PERIODS :: 16 // our choice: silent ones before the stream stops, a third of a second
+IDLE_PERIODS :: 16 // our choice: silent periods before the stream stops, a third of a second
 @(private)
-STUCK_US :: 1_000_000 // our choice: a running stream that no longer moves is given up
+STUCK_US :: 1_000_000 // our choice: a stream without progress is given up
 @(private)
-JACK_MS :: 300 // our choice: how often the headphone jack is looked at
+JACK_MS :: 300 // our choice: how often the headphone jack is polled
 @(private)
 STREAM_TAG :: 1 // High Definition Audio 1.0a, 3.3.35: 0 means unused
 
@@ -38,10 +38,10 @@ Controller :: struct {
 	device:    ^pci.Device,
 	registers: u64,
 	corb:      [^]u32,
-	rirb:      u64, // pairs of a response and where it came from
+	rirb:      u64, // entries of a response and its source
 	entries:   u32, // of each ring
-	written:   u32, // the last command's place
-	read:      u32, // the last response's place
+	written:   u32, // index of the last command
+	read:      u32, // index of the last response read
 }
 
 @(private)
@@ -49,7 +49,7 @@ Codec :: struct {
 	controller: ^Controller,
 	address:    u32,
 	verbs:      int,
-	lost:       bool, // it did not answer
+	lost:       bool, // it did not respond, so it gets no more verbs
 }
 
 @(private)
@@ -59,7 +59,7 @@ Output :: struct {
 	path:   Path,
 }
 
-// The headphones next to the speakers that play, and who asks about them.
+// Headphone detection: the codec to poll, and the paths of both outputs
 @(private)
 Jack :: struct {
 	controller: Controller,
@@ -68,12 +68,12 @@ Jack :: struct {
 	headphones: Path,
 }
 
-// A pin with a place on the case, to be shown.
+// A connected pin, for display
 Pin :: struct {
 	codec:  u32, // vendor and device
 	node:   u8,
-	config: u32, // where it is and what for. High Definition Audio 1.0a, 7.3.3.31
-	plays:  bool, // it gets the sound
+	config: u32, // configuration default: location and device. High Definition Audio 1.0a, 7.3.3.31
+	plays:  bool, // it is in use as an output
 }
 
 PINS_MOST :: 32 // our choice
@@ -81,9 +81,9 @@ g_pins: [PINS_MOST]Pin
 g_pin_count: int
 
 @(private)
-g_interrupt: thread.Event // the stream's
+g_interrupt: thread.Event // from the stream
 @(private)
-g_rings: u64 // one page for both rings, of one controller at a time
+g_rings: u64 // a page for both rings, used by one controller at a time
 @(private)
 g_stream: u64 // the registers of the output stream
 @(private)
@@ -120,7 +120,7 @@ init :: proc "contextless" () {
 	}
 }
 
-// Resets the controller, starts its rings and returns a bit for each codec that is there.
+// Resets the controller, starts its rings and returns a bitmap of its codecs.
 // High Definition Audio 1.0a, 4.2 to 4.4 and 5.5.1
 @(private)
 controller_start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> (codecs: u32) {
@@ -130,19 +130,19 @@ controller_start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> (co
 		return
 	}
 	pci.device_enable(dev, "hda")
-	pci.no_snoop_disable(dev) // our buffers are cached, so the device has to look in the caches
+	pci.no_snoop_disable(dev) // our buffers are cached, so its DMA must snoop
 	capabilities := arch.mmio_read16(c.registers + GCAP)
 	streams := u64(capabilities >> 12 + (capabilities >> 8) & 0xF + (capabilities >> 3) & 0x1F)
 	if !memory.is_mapped(c.registers, STREAMS + streams * STREAM_STRIDE) {
 		log.line("WARN", "HDA: invalid controller registers")
 		return
 	}
-	if capabilities & 1 == 0 { // 3.3.2 (64OK): our buffers may lie above 4 GiB
+	if capabilities & 1 == 0 { // 3.3.2 (64OK): buffers may be above 4 GiB
 		log.line("WARN", "HDA: the controller has no 64-bit addresses")
 		return
 	}
 
-	// Nothing may be running when the controller goes into reset. 3.3.7
+	// All DMA must be stopped before a reset. 3.3.7
 	if !rings_stop(c) {
 		return
 	}
@@ -153,7 +153,7 @@ controller_start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> (co
 			return
 		}
 	}
-	arch.mmio_write16(c.registers + STATESTS, 0x7FFF) // old news would outlive the reset
+	arch.mmio_write16(c.registers + STATESTS, 0x7FFF) // clear it, as it keeps its value over the reset
 	arch.mmio_write32(c.registers + GCTL, 0)
 	if !log.mmio_wait32("HDA reset", c.registers + GCTL, 1, 0, RESET_MS) {
 		return
@@ -188,10 +188,10 @@ rings_stop :: proc "contextless" (c: ^Controller) -> bool {
 @(private)
 rings_start :: proc "contextless" (c: ^Controller) -> bool {
 	if g_rings == 0 {
-		g_rings = memory.boot_push_pages(1) // the same for whichever controller has a use for it
+		g_rings = memory.boot_push_pages(1) // reused for the next controller
 	}
 	pci.dma_map(c.device, g_rings, memory.PAGE_SIZE)
-	// Take the largest of 256, 16 and 2 entries that both rings have. 3.3.24 and 3.3.31
+	// Use the largest size that both rings support: 256, 16 or 2 entries. 3.3.24 and 3.3.31
 	sizes := arch.mmio_read8(c.registers + CORBSIZE) & arch.mmio_read8(c.registers + RIRBSIZE)
 	size: u8 = 2 if sizes & 0x40 != 0 else 1 if sizes & 0x20 != 0 else 0
 	c.entries = 256 if size == 2 else 16 if size == 1 else 2
@@ -202,7 +202,7 @@ rings_start :: proc "contextless" (c: ^Controller) -> bool {
 	arch.mmio_write8(c.registers + CORBSIZE, size)
 	arch.mmio_write32(c.registers + CORBLBASE, u32(g_rings))
 	arch.mmio_write32(c.registers + CORBUBASE, u32(g_rings >> 32))
-	// The read pointer's reset is shown by a 1 and then a 0, but not every controller shows the 1.
+	// The bit should read 1 once the pointer is reset, but not every controller does that, so continue after 100 us.
 	arch.mmio_write16(c.registers + CORBRP, 1 << 15)
 	for end := arch.tsc_us() + 100; arch.mmio_read16(c.registers + CORBRP) >> 15 == 0 && arch.tsc_us() < end; {
 		arch.pause()
@@ -216,16 +216,16 @@ rings_start :: proc "contextless" (c: ^Controller) -> bool {
 	arch.mmio_write16(c.registers + RIRBWP, 1 << 15) // reset
 	arch.mmio_write16(c.registers + RINTCNT, 1)
 
-	// The controller interrupt stays off: responses are looked for. But without the flag that
-	// RINTCTL sets, and us clearing it, some controllers stop taking commands.
+	// Responses are polled, so the controller interrupt stays off. RINTCTL is still set and its flag cleared, as some
+	// controllers stop processing commands otherwise.
 	arch.mmio_write8(c.registers + CORBCTL, 1 << 1)
 	arch.mmio_write8(c.registers + RIRBCTL, 1 << 1 | 1 << 0)
 	return log.mmio_wait32("HDA command ring start", c.registers + CORBCTL, 1 << 1, 1 << 1, RESET_MS) &&
 	       log.mmio_wait32("HDA response ring start", c.registers + RIRBCTL, 1 << 1, 1 << 1, RESET_MS)
 }
 
-// Sends a verb (bits 19:0) to a node and waits the microseconds its response takes. A codec that stays
-// silent gives 0, and is not asked again. High Definition Audio 1.0a, 3.7, 4.4.1.4 and 4.4.2
+// Sends a verb (bits 19:0) to a node and polls for the response. Returns 0 on a timeout, and from then on for that
+// codec. High Definition Audio 1.0a, 3.7, 4.4.1.4 and 4.4.2
 @(private)
 verb_send :: proc "contextless" (k: ^Codec, node: u8, verb: u32) -> u32 {
 	c := k.controller
@@ -247,7 +247,7 @@ verb_send :: proc "contextless" (k: ^Codec, node: u8, verb: u32) -> u32 {
 			response := arch.mmio_read32(c.rirb + u64(c.read) * 8)
 			from := arch.mmio_read32(c.rirb + u64(c.read) * 8 + 4)
 			arch.mmio_write8(c.registers + RIRBSTS, 1 << 2 | 1 << 0)
-			if from & 0x1F == k.address { // the codec, and not unsolicited
+			if from & 0x1F == k.address { // from this codec, and solicited
 				return response
 			}
 		}
@@ -261,7 +261,7 @@ verb_send :: proc "contextless" (k: ^Codec, node: u8, verb: u32) -> u32 {
 	return 0
 }
 
-// Sets up the chosen path, the stream that feeds it and the thread that fills the stream.
+// Sets up the chosen path and its stream, and starts the threads.
 @(private)
 output_open :: proc "contextless" (out: ^Output) {
 	c := &g_jack.controller
@@ -290,7 +290,7 @@ output_open :: proc "contextless" (out: ^Output) {
 		g_jack.speakers = out.path
 		route_apply(codec, &g_jack.headphones, STREAM_TAG)
 	} else {
-		rings_stop(c) // nothing more to say to the codec
+		rings_stop(c) // no more verbs
 	}
 	if codec.lost {
 		return
@@ -318,15 +318,15 @@ output_open :: proc "contextless" (out: ^Output) {
 }
 
 /*
-Moves the sound between the speakers and the headphones. It asks rather than being told, as an answer
-nobody asked for needs the interrupt of the controller, whose vector the stream has.
+Turns the speakers off while headphones are connected. It polls, as unsolicited responses need the controller
+interrupt, which shares its vector with the stream.
 */
 @(private)
 jack_run :: proc "contextless" () -> ! {
 	codec := &g_jack.codec
 	used := false
 	for !codec.lost {
-		codec.verbs = 0 // the limit is for a graph without an end
+		codec.verbs = 0 // that limit is only for walking a codec
 		now := jack_is_plugged(codec, g_jack.headphones.nodes[0])
 		if now != used && !codec.lost {
 			used = now
@@ -342,7 +342,7 @@ jack_run :: proc "contextless" () -> ! {
 	}
 }
 
-// Resets the stream, so that it starts at the start of the buffer, and describes it again.
+// Resets the stream to the start of the buffer, and sets its registers again.
 // High Definition Audio 1.0a, 3.3.35 (SRST) and 4.5.3
 @(private)
 stream_prepare :: proc "contextless" () -> bool {
@@ -364,9 +364,8 @@ stream_prepare :: proc "contextless" () -> bool {
 }
 
 /*
-Keeps the buffer filled while there are samples. It starts silent, which gives the producer a
-period to get ahead, and every period the controller is done with is filled again, to be played
-after the others.
+Keeps the cyclic buffer filled while there are samples. It starts with silence, which gives the producer
+time to get ahead. Each period that has been played is filled again.
 High Definition Audio 1.0a, 4.5.4 and 4.5.6
 */
 @(private)
@@ -388,11 +387,11 @@ run :: proc "contextless" () -> ! {
 		moved := arch.tsc_us()
 		for silent < IDLE_PERIODS && arch.tsc_us() - moved < STUCK_US {
 			thread.wait(&g_interrupt, moved + STUCK_US)
-			// Before looking. The status is written as a byte of its own, 4.5.6: in the 32 bit
-			// register QEMU takes the ones as they are, and never stops interrupting.
+			// Clear the status before reading the position. Write it as a byte, 4.5.6: with a 32-bit write, QEMU stores the
+			// ones instead of clearing the bits, and the interrupt never ends.
 			arch.mmio_write8(g_stream + SD_STS, SD_STATUS_ALL)
-			// A period is only free once the position has passed it. The interrupt may come a FIFO's
-			// length earlier; then the period waits for the next one. 3.3.36 and 3.3.37
+			// A period is free once the position has passed it. The interrupt may come earlier, by the length of the FIFO;
+			// then the next interrupt handles the period. 3.3.36 and 3.3.37
 			playing := int(arch.mmio_read32(g_stream + SD_LPIB) % BUFFER_BYTES / PERIOD_BYTES)
 			for next != playing {
 				period := g_frames[next * frames:][:frames]

@@ -1,6 +1,6 @@
 /*
-The sound output: 48 kHz 16 bit stereo, from a ring that a program fills and one driver empties. The
-driver: open, wait_readable, read, close. Others: ring. Drivers 9
+Audio output: a ring of 48 kHz 16-bit stereo frames that a program fills and one driver reads. For the
+driver: open, wait_readable, read, close. For the rest of the kernel: ring. Drivers 9
 */
 package audio
 
@@ -12,20 +12,20 @@ import "lib:ipc"
 Frame :: ipc.Frame // Drivers 9.1
 
 @(private)
-g_ring: ^ipc.Audio_Ring // nil until there is an output
+g_ring: ^ipc.Audio_Ring // nil without an output
 @(private)
-g_read: u64 // our count, as a program can write what it likes to the shared one
+g_read: u64 // the private read count, as the program can overwrite the shared one
 
-g_writable: thread.Event // room in the ring
-g_queued:   thread.Event // raised by whoever has written to it
+g_writable: thread.Event // raised when the driver has read from the ring
+g_queued:   thread.Event // raised after a write to the ring
 
-// For a driver that has an output, during boot and once.
+// Allocates the ring. A driver with an output calls it once, during boot.
 open :: proc "contextless" () {
 	#assert(size_of(ipc.Audio_Ring) % memory.PAGE_SIZE == 0)
 	g_ring = (^ipc.Audio_Ring)(uintptr(memory.boot_push_pages(size_of(ipc.Audio_Ring) / memory.PAGE_SIZE)))
 }
 
-// For the driver whose device stopped working: from now on everything is taken and nothing heard.
+// Discards all samples from now on. For a driver whose device has failed.
 close :: proc "contextless" () -> ! {
 	silence: [1024]Frame
 	for {
@@ -39,18 +39,18 @@ ring :: proc "contextless" () -> ^ipc.Audio_Ring {
 	return g_ring
 }
 
-// For the driver that has stopped: returns when there is something to read. While it runs it does
-// not wait here, so a write wakes nobody and does not take the writer's core from it.
+// Waits until there are samples. The driver only calls it while its stream is stopped. While the stream runs, a write
+// wakes no thread.
 wait_readable :: proc "contextless" () {
 	for intrinsics.atomic_load_explicit(&g_ring.written.count, .Acquire) == g_read {
 		thread.wait(&g_queued)
 	}
 }
 
-// For the driver: fills the start of `into` and returns how far.
+// Reads up to len(into) frames and returns the count.
 read :: proc "contextless" (into: []Frame) -> (count: int) {
 	ready := intrinsics.atomic_load_explicit(&g_ring.written.count, .Acquire) - g_read
-	if ready > ipc.AUDIO_FRAMES { // that cannot be: begin anew from there
+	if ready > ipc.AUDIO_FRAMES { // invalid count: skip to it
 		g_read += ready
 		ready = 0
 	}
