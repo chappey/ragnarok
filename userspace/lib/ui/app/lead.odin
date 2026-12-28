@@ -27,8 +27,8 @@ address_open :: proc "contextless" (address: string) -> bool {
 			count += 1
 			continue
 		}
-		bytes[count], bytes[count + 1], bytes[count + 2] = '%', hex.digit(c >> 4, true), hex.digit(c, true)
-		count += 3
+		code := hex.percent_encode(c)
+		count += copy(bytes[count:], code[:])
 	}
 	return ipc.lead(.Address, string(bytes[:count]))
 }

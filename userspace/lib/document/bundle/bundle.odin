@@ -207,13 +207,10 @@ path_resolve :: proc "contextless" (into: []u8, base, href: string) -> (path: st
 		if href[at] == '#' || href[at] == '?' {
 			break
 		}
-		if href[at] == '%' && at + 2 < len(href) {
-			high, low := hex.digit_value(href[at + 1]), hex.digit_value(href[at + 2])
-			if high < 16 && low < 16 {
-				add(into, &count, &name, high << 4 | low) or_return
-				at += 3
-				continue
-			}
+		if coded, size := hex.percent_next(href[at:]); size > 1 {
+			add(into, &count, &name, coded) or_return
+			at += size
+			continue
 		}
 		bytes, size := utf8.encode_rune(xml.char_next(href, &at, true))
 		for c in bytes[:size] {

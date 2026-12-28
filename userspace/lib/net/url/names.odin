@@ -7,9 +7,9 @@ import "lib:text/unicode"
 import "lib:text/utf8"
 
 /*
-Names of sites in all languages. On the wire, in cookies, and wherever something is kept for a site there is only the name in
-ASCII, as host_ascii makes it: `münchen.de` is `xn--mnchen-3ya.de`. host_shown makes a text out of that for people, and nothing
-may ever read that text again. https://www.unicode.org/reports/tr46/#Processing. Services 57.4, Security 3.39
+Host names outside ASCII (IDNA). Requests, cookies, and everything stored for a site use only the ASCII form that host_ascii
+returns: `xn--mnchen-3ya.de` for `münchen.de`. host_shown converts it back for display. Never parse its result again.
+https://www.unicode.org/reports/tr46/#Processing. Services 57.4, Security 3.39
 */
 
 HOST_BYTES :: 253 // https://www.rfc-editor.org/rfc/rfc1035.html#section-3.1: 255 with the lengths of its first and last part
@@ -23,13 +23,13 @@ Name :: struct {
 	count: int,
 }
 
-// Why there can be no such name. It is then not looked up in any other form.
+// Why a host name is invalid. It must not be looked up in another form then.
 Fault :: enum {
 	None,
 	Too_Long,
-	Letter, // one that no name has, or not there
-	Coding, // what is behind an xn-- is not what the rules make of any name
-	Order, // letters from left to right and from right to left are mixed
+	Letter, // a character that is not allowed, or not allowed there
+	Coding, // the part after an xn-- is not valid Punycode, or not the form that host_ascii would write
+	Order, // mixes left-to-right and right-to-left letters
 }
 
 @(rodata)
@@ -41,8 +41,8 @@ fault_texts := [Fault]string {
 	.Order    = "The name of the host mixes letters from left to right and from right to left",
 }
 
-// The host in an address as others know it, whatever language it is written in, with small letters. One that is in ASCII
-// already stays as it is but for that, unless it has an xn--, as browsers do it: https://url.spec.whatwg.org/#idna
+// The ASCII form of a host, in lower case and with %XX decoded. As in browsers, a host that is in ASCII already is not
+// checked further, unless it has an xn-- or a %XX: https://url.spec.whatwg.org/#idna
 host_ascii :: proc "contextless" (into: []u8, host: string) -> (text: string, fault: Fault) {
 	bytes: [RUNES * 4]u8
 	if len(host) > len(bytes) {
@@ -50,17 +50,15 @@ host_ascii :: proc "contextless" (into: []u8, host: string) -> (text: string, fa
 	}
 	count := 0
 	is_ascii, was_coded := !has_coded(host), false
-	for i := 0; i < len(host); i += 1 { // https://url.spec.whatwg.org/#host-parsing, 5
-		c := host[i]
-		if c == '%' && i + 2 < len(host) {
-			high, low := hex.digit_value(host[i + 1]), hex.digit_value(host[i + 2])
-			if high >= 16 || low >= 16 {
+	for i := 0; i < len(host); { // https://url.spec.whatwg.org/#host-parsing, 5
+		c, size := hex.percent_next(host[i:])
+		if host[i] == '%' {
+			if size == 1 {
 				return "", .Letter
 			}
-			c = high << 4 | low
-			i += 2
 			was_coded = true
 		}
+		i += size
 		is_ascii &&= c < 0x80
 		bytes[count] = c + 32 if c >= 'A' && c <= 'Z' else c
 		count += 1
@@ -82,7 +80,7 @@ host_ascii :: proc "contextless" (into: []u8, host: string) -> (text: string, fa
 	return name_write(into, &n)
 }
 
-// Why there can be no host as the one of an address on the web, for whoever has to say that it leads nowhere
+// What is wrong with the host of a URL, for an error message
 address_fault :: proc "contextless" (address: string) -> Fault {
 	host := split(address).authority
 	if host == "" || host[0] == '[' {

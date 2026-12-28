@@ -537,7 +537,7 @@ paper_link :: proc "contextless" (p: ^Paper, x, y, w, h: f64, uri: string) {
 		piece := [3]u8{uri[i], 0, 0}
 		count := 1
 		if uri[i] <= ' ' || uri[i] >= 0x7F {
-			piece, count = {'%', hex.digit(uri[i] >> 4, true), hex.digit(uri[i], true)}, 3
+			piece, count = hex.percent_encode(uri[i]), 3
 		}
 		if p.uri_count + count > len(p.uris) {
 			paper_fail(p, .Too_Long)

@@ -127,7 +127,7 @@ link_follow :: proc "contextless" (index: int) {
 			}
 			return
 		}
-		name.count = percent_read(name.bytes[:], target)
+		name.count = len(hex.percent_decode(name.bytes[:], target))
 	} else {
 		name = name_of(target)
 	}
@@ -184,19 +184,3 @@ heading_pick :: proc "contextless" (heading: string) {
 	message_set("There is no such heading")
 }
 
-// Takes the %20 out of an address. Returns how many bytes there are.
-percent_read :: proc "contextless" (into: []u8, text: string) -> (count: int) {
-	for at := 0; at < len(text) && count < len(into); {
-		c := text[at]
-		at += 1
-		if c == '%' && at + 1 < len(text) {
-			if high, low := hex.digit_value(text[at]), hex.digit_value(text[at + 1]); high < 16 && low < 16 {
-				c = high << 4 | low
-				at += 2
-			}
-		}
-		into[count] = c
-		count += 1
-	}
-	return
-}

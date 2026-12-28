@@ -64,3 +64,32 @@ digits_count :: proc "contextless" (value: u64) -> (count: int) {
 	}
 	return
 }
+
+// -- Percent-encoding, as in addresses: https://url.spec.whatwg.org/#percent-encoded-bytes --
+
+// The byte at the front of `text`, which is not empty, and how many characters it takes: 3 for a % with two digits, else 1.
+percent_next :: proc "contextless" (text: string) -> (byte: u8, size: int) {
+	if text[0] == '%' && len(text) >= 3 {
+		high, low := digit_value(text[1]), digit_value(text[2])
+		if high != NO_DIGIT && low != NO_DIGIT {
+			return high << 4 | low, 3
+		}
+	}
+	return text[0], 1
+}
+
+// Decodes as much of `text` as fits. A % without two digits stays as it is.
+percent_decode :: proc "contextless" (into: []u8, text: string) -> string {
+	at, count := 0, 0
+	for at < len(text) && count < len(into) {
+		byte, size := percent_next(text[at:])
+		into[count] = byte
+		count += 1
+		at += size
+	}
+	return string(into[:count])
+}
+
+percent_encode :: proc "contextless" (byte: u8) -> [3]u8 {
+	return {'%', digit(byte >> 4, true), digit(byte, true)}
+}

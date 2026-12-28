@@ -332,18 +332,9 @@ path_fits :: proc "contextless" (pattern, path: string) -> bool {
 // The next byte, and of `%41` the one that it stands for
 @(private)
 byte_next :: proc "contextless" (text: ^string) -> (c: u16) {
-	c = u16(text[0])
-	if c == '%' && len(text) >= 3 {
-		if high, low := hex.digit_value(text[1]), hex.digit_value(text[2]); high < 16 && low < 16 {
-			c = u16(high << 4 | low)
-			if c == '/' { // which does not end a part of the path then
-				c |= 0x100
-			}
-			text^ = text[2:]
-		}
-	}
-	text^ = text[1:]
-	return
+	byte, size := hex.percent_next(text^)
+	text^ = text[size:]
+	return u16(byte) | (0x100 if byte == '/' && size > 1 else 0) // %2F does not end a part of the path
 }
 
 // -- Words --

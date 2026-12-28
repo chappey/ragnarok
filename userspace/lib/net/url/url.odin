@@ -1,9 +1,14 @@
 #+vet !unused-procedures
 /*
-Addresses on the web. RFC 3986 (January 2005): the five parts (3 and Appendix B), and where a reference leads (5.2).
-Left out: names of users in an authority, which no address of http may have (RFC 9110, 4.2.4), and all schemes for
-`parse` but http and https. Services 57
+URLs, after RFC 3986 (January 2005): splitting one into its five parts (3 and Appendix B), and resolving a reference against
+a base (5.2). `parse` takes only http and https, and refuses user names (RFC 9110, 4.2.4). Services 57
 https://www.rfc-editor.org/rfc/rfc3986.html
+
+  url.odin          split, parse, resolve
+  data.odin         data: URLs
+  names.odin        host names outside ASCII (IDNA), with their tables in names_table.odin and punycode.odin
+
+Percent-encoding is in lib:encoding/hex. The URL class for scripts has a parser of its own, lib:web/js/url.odin.
 */
 package url
 
@@ -13,10 +18,10 @@ import "lib:strings"
 
 BYTES_MOST :: 8192 // our choice, and at least 8000: https://www.rfc-editor.org/rfc/rfc9110.html#section-4.1
 
-// A page on the web, ready to be asked for.
+// What a request needs. The strings are slices of the text that was parsed.
 Url :: struct {
-	secure:    bool,
-	authority: string, // host and port as they were written
+	secure:    bool, // https
+	authority: string, // host and port as written
 	host:      string, // without the brackets of an IPv6 address
 	port:      u16,
 	path:      string, // with the query
@@ -348,8 +353,8 @@ write :: proc "contextless" (w: ^Writer, text: string) {
 			return
 		}
 		if strange {
-			w.into[w.count], w.into[w.count + 1], w.into[w.count + 2] = '%', hex.digit(c >> 4, true), hex.digit(c, true)
-			w.count += 3
+			code := hex.percent_encode(c)
+			w.count += copy(w.into[w.count:], code[:])
 		} else {
 			w.into[w.count] = c
 			w.count += 1

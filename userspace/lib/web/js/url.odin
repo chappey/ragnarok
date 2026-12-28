@@ -382,11 +382,11 @@ host_put :: proc "contextless" (b: ^Builder, host: string, special: bool) -> boo
 	for i := 0; i < len(host); i += 1 {
 		c := host[i]
 		if c == '%' && special {
-			if i + 2 >= len(host) || digit_of(host[i + 1]) > 15 || digit_of(host[i + 2]) > 15 {
+			size: int
+			if c, size = hex.percent_next(host[i:]); size == 1 {
 				return false
 			}
-			c = u8(digit_of(host[i + 1]) << 4 | digit_of(host[i + 2]))
-			i += 2
+			i += size - 1
 		}
 		if c <= ' ' || c == 0x7F || index_any("#/:<>?@[\\]^|", string([]u8{c})) < 12 || special && (c == '%' || c >= 0x80) {
 			return false
@@ -935,16 +935,11 @@ query_read :: proc "contextless" (vm: ^VM, list: ^Array, query: string) -> bool 
 			bytes := raw_new(vm, u8, max(len(part), 1))
 			(bytes != nil) or_return
 			count := 0
-			for i := 0; i < len(part); i += 1 {
-				c := part[i]
-				if c == '+' {
-					c = ' '
-				} else if c == '%' && i + 2 < len(part) && digit_of(part[i + 1]) < 16 && digit_of(part[i + 2]) < 16 {
-					c = u8(digit_of(part[i + 1]) << 4 | digit_of(part[i + 2]))
-					i += 2
-				}
-				bytes[count] = c
+			for i := 0; i < len(part); {
+				c, size := hex.percent_next(part[i:])
+				bytes[count] = ' ' if part[i] == '+' else c
 				count += 1
+				i += size
 			}
 			s := string_new(vm, string(bytes[:count]))
 			(s != nil) or_return

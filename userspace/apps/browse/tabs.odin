@@ -386,7 +386,7 @@ address_typed :: proc "contextless" (typed: string) {
 		// The only site that this program knows by itself, and only for what is plainly not an address
 		address_set(&a, "https://html.duckduckgo.com/html/?q=")
 		for c in transmute([]u8)(text[1:] if text[0] == '?' else text) {
-			part: [3]u8 = {'%', hex.digit(c >> 4, true), hex.digit(c, true)}
+			part := hex.percent_encode(c)
 			a.count += copy(a.bytes[a.count:], part[:] if c != ' ' else transmute([]u8)string("+"))
 		}
 	case:

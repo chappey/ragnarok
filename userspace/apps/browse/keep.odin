@@ -759,14 +759,9 @@ name_make :: proc "contextless" (how, address: string) {
 	s := &g_saving
 	buffer: [96]u8
 	count := 0
-	for i := 0; i < len(name) && count < len(buffer); i += 1 {
-		c := name[i]
-		if c == '%' && i + 2 < len(name) {
-			if high, low := hex.digit_value(name[i + 1]), hex.digit_value(name[i + 2]); high < 16 && low < 16 {
-				c = high << 4 | low
-				i += 2
-			}
-		}
+	for i := 0; i < len(name) && count < len(buffer); {
+		c, size := hex.percent_next(name[i:])
+		i += size
 		// What no file can be called, all that is not ASCII, and a dot in front, which would hide it
 		if c < ' ' || c > '~' || strings.contains_byte("\"*/:<>?\\|", c) || count == 0 && (c == '.' || c == ' ') {
 			c = '_'

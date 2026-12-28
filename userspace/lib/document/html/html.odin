@@ -399,7 +399,7 @@ address_put :: proc "contextless" (w: ^Writer, address: []u8) {
 		case '&':  w.put("&amp;")
 		case '\'': w.put("&#x27;")
 		case 0 ..= ' ', '"', '<', '>', '\\', '[', ']', '^', '`', '{', '|', '}', 0x7F ..= 0xFF:
-			code := [3]u8{'%', hex.digit(c >> 4, true), hex.digit(c, true)}
+			code := hex.percent_encode(c)
 			w.put(string(code[:]))
 		case:
 			one := [1]u8{c}

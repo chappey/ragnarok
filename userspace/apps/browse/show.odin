@@ -453,19 +453,7 @@ fragment_go :: proc "contextless" () {
 		return
 	}
 	name: [256]u8
-	count := 0
-	for i := 1; i < len(rest) && count < len(name); i += 1 {
-		c := rest[i]
-		if c == '%' && i + 2 < len(rest) {
-			if high, low := hex.digit_value(rest[i + 1]), hex.digit_value(rest[i + 2]); high < 16 && low < 16 {
-				c = high << 4 | low
-				i += 2
-			}
-		}
-		name[count] = c
-		count += 1
-	}
-	y, ok := page.place_of(g_page, string(name[:count]))
+	y, ok := page.place_of(g_page, hex.percent_decode(name[:], rest[1:]))
 	if !ok {
 		y, ok = page.place_of(g_page, rest[1:])
 	}

@@ -180,19 +180,7 @@ link_run :: proc "contextless" (d: ^Dom, address: string) -> bool {
 	if d.ended != .None || len(text) > len(buffer) || !is_allowed(d, .Link, 0, whole) {
 		return true
 	}
-	count := 0
-	for i := 0; i < len(text); i += 1 {
-		c := text[i]
-		if c == '%' && i + 2 < len(text) {
-			if high, low := hex.digit_value(text[i + 1]), hex.digit_value(text[i + 2]); high < 16 && low < 16 {
-				c = high << 4 | low
-				i += 2
-			}
-		}
-		buffer[count] = c
-		count += 1
-	}
-	script_do(d, 0, string(buffer[:count]), d.address)
+	script_do(d, 0, hex.percent_decode(buffer[:], text), d.address)
 	jobs_run(d)
 	return true
 }

@@ -5,15 +5,13 @@ import "lib:encoding/base64"
 import "lib:encoding/hex"
 import "lib:strings"
 
-/*
-Addresses that hold what they are for themselves: https://www.rfc-editor.org/rfc/rfc2397.html#section-3
-and https://fetch.spec.whatwg.org/#data-url-processor
-*/
+// data: URLs, which contain the resource itself: https://www.rfc-editor.org/rfc/rfc2397.html#section-3
+// and https://fetch.spec.whatwg.org/#data-url-processor
 
 Data :: struct {
-	type:      string, // as it stands there, such as text/plain;charset=utf-8, or ""
+	type:      string, // the media type as written, such as text/plain;charset=utf-8, or ""
 	is_base64: bool,
-	rest:      string, // what `data_next` has not read yet
+	rest:      string, // still encoded; `data_next` takes from it
 }
 
 is_data :: proc "contextless" (text: string) -> bool {
@@ -45,27 +43,18 @@ data_open :: proc "contextless" (text: string) -> (d: Data, ok: bool) {
 	return d, true
 }
 
-// The next bytes of it, at least one unless it is over. `into` has room for 3 or more; all fits if that is as long as `rest`.
-// False if this is no Base64.
+// Decodes the next bytes. `into` holds at least 3, and everything fits if it is as long as `rest`. `count` is 0 only at the end.
+// False if the Base64 is invalid.
 data_next :: proc "contextless" (d: ^Data, into: []u8) -> (count: int, ok: bool) {
 	if d.is_base64 {
 		return base64_next(d, into)
 	}
-	// https://url.spec.whatwg.org/#percent-decode
-	at := 0
-	for at < len(d.rest) && count < len(into) {
-		into[count] = d.rest[at]
-		if d.rest[at] == '%' && at + 2 < len(d.rest) {
-			high, low := hex.digit_value(d.rest[at + 1]), hex.digit_value(d.rest[at + 2])
-			if high < 16 && low < 16 {
-				into[count] = high << 4 | low
-				at += 2
-			}
-		}
-		at += 1
+	for d.rest != "" && count < len(into) {
+		c, size := hex.percent_next(d.rest)
+		into[count] = c
 		count += 1
+		d.rest = d.rest[size:]
 	}
-	d.rest = d.rest[at:]
 	return count, true
 }
 
@@ -76,15 +65,8 @@ base64_next :: proc "contextless" (d: ^Data, into: []u8) -> (count: int, ok: boo
 	group: u32
 	bits, at := 0, 0
 	for at < len(d.rest) && (bits > 0 || count + 3 <= len(into)) { // it stops only where a group of four letters ends
-		c := d.rest[at]
-		at += 1
-		if c == '%' && at + 1 < len(d.rest) {
-			high, low := hex.digit_value(d.rest[at]), hex.digit_value(d.rest[at + 1])
-			if high < 16 && low < 16 {
-				c = high << 4 | low
-				at += 2
-			}
-		}
+		c, size := hex.percent_next(d.rest[at:])
+		at += size
 		switch c {
 		case ' ', '\t', '\n', '\r', '\f', '=': continue
 		}
