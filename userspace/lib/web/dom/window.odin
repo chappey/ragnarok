@@ -723,7 +723,7 @@ scripts_start :: proc "contextless" (d: ^Dom, first, last: Id) -> bool {
 			continue
 		}
 		_, has := attr_of(d, id, "src")
-		if !has && doc.nodes[id].first == 0 {
+		if !has && !has_own_text(d, id) { // it can still get some, and is run then
 			continue
 		}
 		fresh_clear(d, id)
@@ -743,6 +743,19 @@ scripts_start :: proc "contextless" (d: ^Dom, first, last: Id) -> bool {
 	return true
 }
 
+// What is in elements in a <script> does not count.
+@(private = "file")
+has_own_text :: proc "contextless" (d: ^Dom, id: Id) -> bool {
+	doc := doc(d)
+	for at := doc.nodes[id].first; at != 0; at = doc.nodes[at].next {
+		spend(d, 1)
+		if n := &doc.nodes[at]; n.kind == .Text && n.text.count > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // Runs what stands in a <script>, if the page may have it.
 @(private)
 script_inline :: proc "contextless" (d: ^Dom, id: Id) -> bool {
@@ -755,7 +768,7 @@ script_inline :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 	if n.first == n.last && doc.nodes[n.first].kind == .Text {
 		text = html.text_of(doc, doc.nodes[n.first].text)
 	} else {
-		v := text_in(d, id) or_return
+		v := text_in(d, id, only_own = true) or_return
 		js.keep(&d.vm, v)
 		taken := 0
 		text = text_take(d, js.as_string(v), &taken) or_return

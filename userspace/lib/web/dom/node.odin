@@ -451,12 +451,13 @@ clone_make :: proc "contextless" (d: ^Dom, id: Id, deep: bool) -> (made: Id, ok:
 	return made, true
 }
 
-// All text in a node. https://dom.spec.whatwg.org/#concept-descendant-text-content
+// All text in a node, or only what stands right in it: https://dom.spec.whatwg.org/#concept-child-text-content
+// https://dom.spec.whatwg.org/#concept-descendant-text-content
 @(private)
-text_in :: proc "contextless" (d: ^Dom, top: Id) -> (v: Value, ok: bool) {
+text_in :: proc "contextless" (d: ^Dom, top: Id, only_own := false) -> (v: Value, ok: bool) {
 	doc := doc(d)
 	size, only, count := 0, Id(0), 0
-	for at := html.following(doc, top, top); at != 0; at = html.following(doc, at, top) {
+	for at := html.following(doc, top, top); at != 0; at = html.following(doc, at, top, only_own) {
 		spend(d, 2) // as it is done twice
 		if n := &doc.nodes[at]; n.kind == .Text {
 			size += int(n.text.count)
@@ -475,7 +476,7 @@ text_in :: proc "contextless" (d: ^Dom, top: Id) -> (v: Value, ok: bool) {
 		}
 	}
 	at_byte := doc.used
-	for at := html.following(doc, top, top); at != 0; at = html.following(doc, at, top) {
+	for at := html.following(doc, top, top); at != 0; at = html.following(doc, at, top, only_own) {
 		if n := &doc.nodes[at]; n.kind == .Text {
 			at_byte += copy(doc.bytes[at_byte:], html.text_of(doc, n.text))
 		}

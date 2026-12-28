@@ -205,7 +205,7 @@ import_map_take :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 	work :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 		vm := &d.vm
 		id := (^Id)(data)^
-		text := text_in(d, id) or_return
+		text := text_in(d, id, only_own = true) or_return
 		js.keep(vm, text)
 		taken := 0
 		if !is_allowed(d, .Inline, id, text_take(d, js.as_string(text), &taken) or_return) {
@@ -530,7 +530,7 @@ module_begin :: proc "contextless" (d: ^Dom, script: html.Ref, by_parser: bool) 
 	work :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 		r := (^Module_Root)(data)
 		id := html.find(doc(d), r.node)
-		v := text_in(d, id) or_return
+		v := text_in(d, id, only_own = true) or_return
 		js.keep(&d.vm, v)
 		taken := 0
 		text := text_take(d, js.as_string(v), &taken) or_return
