@@ -186,6 +186,7 @@ events_run :: proc "contextless" () -> ! {
 			arch.mmio_write64(m.registers + EVENT_HEAD, tail)
 		}
 		if status & STATUS_FULL != 0 { // a full log stays off until it is started again. 2.5.1
+			log.mmio_wait32("IOMMU event log", m.registers + IOMMU_STATUS, STATUS_LOGGING, 0, 100) // our choice
 			control := arch.mmio_read64(m.registers + CONTROL)
 			arch.mmio_write64(m.registers + CONTROL, control &~ CONTROL_LOG)
 			arch.mmio_write64(m.registers + IOMMU_STATUS, STATUS_FULL)

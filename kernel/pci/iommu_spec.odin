@@ -20,6 +20,7 @@ CONTROL_LOG    :: u64(1) << 2 // the event log alone
 FEATURE_ALL    :: u64(1) << 6 // IASup: knows INVALIDATE_ALL
 STATUS_FULL    :: u64(1) << 0 // EventOverflow
 STATUS_EVENTS  :: u64(1) << 1 | STATUS_FULL // EventLogInt as well; both cleared by ones
+STATUS_LOGGING :: u32(1) << 3 // EventLogRun
 
 // 2.2.2.1. Entries are indexed by bus, slot and function in 16 bits.
 Device_Entry :: struct #align (32) {
