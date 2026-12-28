@@ -67,10 +67,10 @@ Clip :: struct {
 
 SETTINGS_FILE :: "settings.ini" // on the first volume that can be written
 ALARMS_FILE   :: "alarms.ini" // the same, of `clock`. Services 91
-WELCOME_FILE  :: "samples/welcome.html" // there as well, for `browse`
+WELCOME_FILE  :: "samples/welcome.html" // on the system volume, for `browse`
 SETTINGS_NETWORK :: "network" // an argument for `settings`: the section to begin with
 SAMPLE_FILE   :: "samples/voluspa_edda.pdf" // there as well, for `read`
-UPDATE_FOLDER :: ".ragnarok/update" // there as well: files of a new system, with '+' for '/' in their names. Services 73
+UPDATE_FOLDER :: ".ragnarok/update" // on the first volume that can be written: files of a new system, with '+' for '/' in their names. Services 73
 MESH_FILE       :: ".ragnarok/mesh.ini" // there as well. With it the machine is part of a mesh. Services 76
 NODE_KEY_FILE   :: ".ragnarok/node.key" // there as well: its key in that, 64 digits
 PUPPET_KEY_FILE :: ".ragnarok/puppet.key" // there as well: 32 bytes. With it the machine can be driven over the network. Security 3.24

@@ -240,7 +240,7 @@ App :: struct {
 	folder:  string,
 	overlay: bool, // its window is above the tiles, in the middle
 	corner:  bool, // or above them in the corner of the screen, and it gets the settings to keep its own there
-	shows:   string, // one file on the first volume that can be written, only to read
+	shows:   string, // one file on the system volume, only to read
 	cells:   [2]u16, // enough for its window, in characters. It floats then. Services 5.18
 	finds:   bool, // the first volume that can be written as well, for what the user looks for there
 	keeps:   string, // a folder that it can write to, on one volume
@@ -387,8 +387,8 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 	if app.corner {
 		first_link(number, ipc.SETTINGS_FILE, writable = true) or_return
 	}
-	if app.shows != "" {
-		first_link(number, app.shows, writable = false) or_return
+	if app.shows != "" && !system_link(number, app.shows) {
+		return false
 	}
 	if app.reminds {
 		return first_link(number, ipc.ALARMS_FILE, writable = false) && link_new(number, g_wm, .Agenda, size_of(ipc.Agenda)) != nil
@@ -444,13 +444,15 @@ browser_connect :: proc "contextless" (number: int) -> bool {
 			if files_link(number, i, "sites", single = false, writable = true) == nil {
 				return false
 			}
-			if files_link(number, i, ipc.WELCOME_FILE, single = true, writable = false) == nil {
-				return false
-			}
 			break
 		}
 	}
-	return g_net < 0 || net_link(number) != nil
+	return system_link(number, ipc.WELCOME_FILE) && (g_net < 0 || net_link(number) != nil)
+}
+
+// One file on the volume that the machine started from, only to read.
+system_link :: proc "contextless" (number: int, file: string) -> bool {
+	return g_boot < 0 || files_link(number, g_boot, file, single = true, writable = false) != nil
 }
 
 // Pictures of the screen, the sound of all, the file with the settings, and its folder once more, as it can write two

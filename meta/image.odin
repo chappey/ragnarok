@@ -21,7 +21,7 @@ END_OF_CHAIN :: 0x0FFF_FFFF
 GUID_ESP  :: [16]u8{0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11, 0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B}
 
 Node :: struct {
-	name:     string, // upper case, and more than 8.3 is fine
+	name:     string, // ASCII. On FAT, one that is not 8.3 in upper case gets a long name
 	data:     []u8,
 	children: []Node, // non-nil for directories
 }
@@ -249,7 +249,7 @@ write_dir :: proc(vol: ^Volume, nodes: []Node, parent: u32, label := "") -> u32 
 		stem, _, ext := strings.partition(n.name, ".")
 		short := fmt.tprintf("%-8s%-3s", stem, ext)
 		if long_entries(n.name) > 0 {
-			short = fmt.tprintf("%-8s%-3s", fmt.tprintf("%s~%d", stem[:min(len(stem), 5)], i), ext[:min(len(ext), 3)])
+			short = strings.to_upper(fmt.tprintf("%-8s%-3s", fmt.tprintf("%s~%d", stem[:min(len(stem), 5)], i), ext[:min(len(ext), 3)]))
 			put_long_name(buf, &pos, n.name, short)
 		}
 		put_entry(buf, &pos, short, attr, first, u32(len(n.data)))
@@ -262,7 +262,8 @@ LONG_UNITS :: 13 // characters in one entry of a long name
 // How many entries a name needs in front of its own.
 long_entries :: proc(name: string) -> int {
 	stem, _, ext := strings.partition(name, ".")
-	return 0 if len(stem) <= 8 && len(ext) <= 3 else (len(name) + LONG_UNITS - 1) / LONG_UNITS
+	is_short := len(stem) <= 8 && len(ext) <= 3 && name == strings.to_upper(name)
+	return 0 if is_short else (len(name) + LONG_UNITS - 1) / LONG_UNITS
 }
 
 // Microsoft FAT 1.03, "FAT Long Directory Entries": the end of the name comes first.

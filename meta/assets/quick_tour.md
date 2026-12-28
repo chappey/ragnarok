@@ -3,7 +3,7 @@
 - [x] Start Ragnarök
 - [ ] `Super+R` opens the launcher: type a name, or `= 6 * 7`
 - [ ] `Super+Q` opens a terminal. Try `splash`, then `help`
-- [ ] `Super+E` opens files. All samples are in `1:/samples`
+- [ ] `Super+E` opens files. All samples are in `0:/samples`
 - [ ] `Super+/` lists every key
 
 ## Windows
@@ -13,4 +13,4 @@
 - `Super+M` puts it away, `Super+Shift+M` shows what was put away
 - `Super+Shift+F` makes it large, `Super+F` fills the whole screen
 
-This note is `1:/notes/quick_tour.md`. `Space` ticks a line off.
+Samples are read-only. Copy this one to `1:/notes`, and `notes` lets `Space` tick a line off.

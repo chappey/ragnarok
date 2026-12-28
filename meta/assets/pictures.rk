@@ -1,6 +1,6 @@
 // Tells of each picture in a folder, and makes a small copy of it.
-//   shell 1:/samples/pictures.rk [folder] [width]
-folder := "1:/samples"
+//   shell 0:/samples/pictures.rk [folder] [width]
+folder := "0:/samples"
 width := 160
 if $# >= 1 { folder = $1 }
 if $# >= 2 { width = $2 }

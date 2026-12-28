@@ -2,10 +2,10 @@ package meta
 
 import "core:fmt"
 import "core:os"
-import "core:time"
+
 import "core:unicode"
 
-// The disk that Ragnarok may write to: one partition of its own type, with an exFAT volume that has the samples.
+// The disk for the user's files, 1:/ in the system: one partition of our own type, with an exFAT volume.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification
 
 FILES_IMAGE   :: "build/files.img" // kept by `meta -- clean`, like lms.key
@@ -16,63 +16,9 @@ FAT_OFFSET    :: 24 // sectors
 // block.OUR_TYPE, as it is on the disk
 GUID_OURS :: [16]u8{0x6E, 0xF7, 0x1E, 0x21, 0x28, 0x31, 0xEE, 0x47, 0x8C, 0x92, 0x6C, 0xD7, 0x2A, 0x22, 0x21, 0x31}
 
-EMPTY_IMAGE   :: CACHE_DIR + "/empty.img" // for ephemeral machines: only what every new disk has
+EMPTY_IMAGE   :: CACHE_DIR + "/empty.img" // for ephemeral machines
 
-// What every new disk has, for something to open in each app. From there on it is the user's.
-samples_tree :: proc() -> []Node {
-	nodes := make([]Node, 5)
-	nodes[0] = {name = "bookmarks.ini", data = read_file("meta/assets/bookmarks.ini")}
-	nodes[1] = {name = "samples", children = sample_files({
-		"rfc1149_avian_ip.pdf", "voluspa_edda.pdf", "tcpip_field_ref.pdf", "welcome.md", "handbook.epub", "welcome.html", "valknut.jpg", "valknut.gif", "samples.zip",
-		"before.txt", "after.txt", "changes.patch", "mandel.odin", "mandel.wasm", "pictures.rk", "worlds.json", "example.ini",
-		"raven_alpha.png", "valknut_alpha.webp", "arbo_wild_hunt.webp", "ragnarok.ico", "horn.wav", "havamal.txt.gz", "runes.csv", "yule_plan.docx",
-	})}
-	nodes[2] = {name = "notes", children = sample_files({"quick_tour.md"})}
-	nodes[3] = {name = "calendar", children = sample_files({"events.txt"})}
-	nodes[4] = {name = "sheets", children = sample_files({"yule_feast.sheet", "yule_market.xlsx"})}
-	return nodes
-}
-
-@(private = "file")
-sample_files :: proc(names: []string) -> []Node {
-	nodes := make([]Node, len(names))
-	for name, i in names {
-		nodes[i] = {name = name, data = read_file(fmt.tprintf("meta/assets/%s", name))}
-	}
-	return nodes
-}
-
-// The disk of ephemeral machines is made again once a sample has changed. If one of them has it open, the next will.
-empty_image_make :: proc() {
-	made, missing := os.modification_time_by_path(EMPTY_IMAGE)
-	if missing == nil {
-		files, err := os.read_all_directory_by_path("meta/assets", context.allocator)
-		if err != nil {
-			fail("cannot read meta/assets: %v", err)
-		}
-		for file in files {
-			if time.diff(made, file.modification_time) > 0 {
-				os.remove(EMPTY_IMAGE)
-				break
-			}
-		}
-	}
-	files_image_make(EMPTY_IMAGE)
-}
-
-// Makes a disk with the samples, or brings what is new of them to the one that is there.
-files_image_open :: proc(path: string) {
-	if os.exists(path) {
-		samples_bring(path)
-		return
-	}
-	names: [dynamic]string
-	tree_names(samples_tree(), "", &names)
-	given_write(path, names[:]) // first: without the disk it means nothing
-	files_image_make(path)
-}
-
-// Makes the disk of the user again, without anything that was on it.
+// Replaces the user's disk with an empty one.
 files_image_reset :: proc() {
 	if host_is_written(FILES_IMAGE) {
 		fail("a machine is using %s", FILES_IMAGE)
@@ -82,11 +28,11 @@ files_image_reset :: proc() {
 			fail("cannot delete %s: %v", FILES_IMAGE, err)
 		}
 	}
-	files_image_open(FILES_IMAGE)
-	fmt.printfln("Made a new %s with only the samples on it", FILES_IMAGE)
+	files_image_make(FILES_IMAGE)
+	fmt.printfln("Made a new, empty %s", FILES_IMAGE)
 }
 
-// Makes a disk with the samples, unless there is one.
+// Makes an empty disk, unless the file exists.
 files_image_make :: proc(path: string) {
 	if os.exists(path) {
 		return
@@ -94,7 +40,7 @@ files_image_make :: proc(path: string) {
 	img := make([]u8, FILES_SIZE)
 	files: Partition = {type = GUID_OURS, label = "FILES", guid = guid_fixed(3)}
 	write_gpt(img, {&files}, guid_fixed(4))
-	exfat_volume_make(files, samples_tree())
+	exfat_volume_make(files, nil)
 	// Whole or not at all, as others may be waiting to start from it.
 	new := fmt.tprintf("%s.%d", path, os.get_pid())
 	if path == EMPTY_IMAGE {
@@ -223,7 +169,7 @@ entries_put :: proc(v: ^Files_Volume, into: []u8, nodes: []Node) {
 		}
 		set := entry_set(n, first, len(data))
 		if at + len(set) > len(into) {
-			fail("too many samples in a folder: %s", n.name)
+			fail("too many files in a folder: %s", n.name)
 		}
 		at += copy(into[at:], set)
 	}
@@ -234,7 +180,7 @@ entries_put :: proc(v: ^Files_Volume, into: []u8, nodes: []Node) {
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#76-stream-extension-directory-entry
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#77-file-name-directory-entry
 entry_set :: proc(n: Node, first, size: int) -> []u8 {
-	STAMP :: u32((2026 - 1980) << 25 | 12 << 21 | 24 << 16 | 12 << 11) // our choice: so that the same samples give the same disk
+	STAMP :: u32((2026 - 1980) << 25 | 12 << 21 | 24 << 16 | 12 << 11) // our choice: fixed, so that the same files give the same disk
 	names := (len(n.name) + 14) / 15
 	set := make([]u8, (2 + names) * 32)
 	set[0], set[1] = 0x85, u8(1 + names)

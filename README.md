@@ -50,7 +50,7 @@ QEMU uses software emulation by default, so you do not need to enable Hyper-V, K
 
 ## Trying It Out
 
-Inside the terminal, run `help` to see all available utilities and apps. Your own files are saved on a persistent disk image (`build/files.img`, created automatically on the first run), bundled sample media lives on `0:/`, and there is something for every app in `1:/samples/`. Each build adds new samples to that disk and leaves your own files alone. `odin run meta -- --reset-files` replaces it with a fresh disk, deleting everything on the old one.
+Inside the terminal, run `help` to see all available utilities and apps. The system is `0:/`, which is read-only and has music, videos, wallpapers, and something to open in every app in `0:/samples/`. Your own files are on `1:/`, a disk image that builds leave alone (`build/files.img`, created on the first run). `odin run meta -- --reset-files` replaces it with an empty one, deleting everything on it.
 
 ```
 splash
@@ -59,16 +59,16 @@ doc services 22.13
 play 0:/music
 play 0:/videos/gotterdammerung.mkv
 view 0:/wallpapers/aurora.png
-read 1:/samples/voluspa_edda.pdf
-read 1:/samples/rfc1149_avian_ip.pdf
-compare 1:/samples/before.txt 1:/samples/after.txt
+read 0:/samples/voluspa_edda.pdf
+read 0:/samples/rfc1149_avian_ip.pdf
+compare 0:/samples/before.txt 0:/samples/after.txt
 wget https://example.com > page.html
 browse https://news.ycombinator.com
 http -i -d "name=value" https://example.com/form
 ssh user@host
-wasm 1:/samples/mandel.wasm
-shell 1:/samples/pictures.rk
-for f in $(find 1:/samples -name "*.pdf") { pdf info $f }
+wasm 0:/samples/mandel.wasm
+shell 0:/samples/pictures.rk
+for f in $(find 0:/samples -name "*.pdf") { pdf info $f }
 wasm --watch notes.md --dir 1:/ make-pdf.wasm notes.md notes.pdf
 grep -o '<[a-z0-9]+' page.html | sort -u > tags.txt
 ```

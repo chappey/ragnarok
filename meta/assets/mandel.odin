@@ -1,6 +1,6 @@
 // Draws the Mandelbrot set with letters. This is the source of mandel.wasm:
 //   odin build mandel.odin -file -target:wasi_wasm32 -o:size -no-bounds-check -source-code-locations:none
-// Run it with: wasm 1:/samples/mandel.wasm
+// Run it with: wasm 0:/samples/mandel.wasm
 package mandel
 
 import "core:sys/wasm/wasi"

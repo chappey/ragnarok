@@ -97,7 +97,7 @@ USAGE :: `Commands:
              signed with a key for just that build, as this one has only 1024 signatures
   clean      delete all in build/ but the keys, the firmware and files.img
   --reset-files
-             delete build/files.img WITH ALL FILES ON IT, and make a new one with the samples
+             delete build/files.img WITH ALL FILES ON IT, and make a new, empty one
 
 Other tools:
   odin run meta/ota -- help   remote RPC, pairing, OTA deploy, and mesh networking
@@ -169,9 +169,7 @@ build :: proc(args: []string) {
 		return
 	}
 	system_build(o, signs, firmware)
-	if os.exists(FILES_IMAGE) && !host_is_written(FILES_IMAGE) {
-		samples_bring(FILES_IMAGE)
-	}
+
 }
 
 fail :: proc(format: string, args: ..any) -> ! {
@@ -366,11 +364,7 @@ prepare_vm :: proc(o: Options) -> []string {
 		}
 		system_build(o.build, o.sign)
 	}
-	if files == EMPTY_IMAGE {
-		empty_image_make()
-	} else if !o.ephemeral { // which only reads it
-		files_image_open(files)
-	}
+	files_image_make(files)
 	// Its own copy, so that the next build can replace the image while this machine runs.
 	system := fmt.tprintf("%s/ragnarok.img", vm_folder())
 	image_write(system, read_file(SYSTEM_IMAGE), passing = true)
@@ -469,7 +463,7 @@ clean :: proc() {
 		}
 		switch {
 		case file.name == KEY_NAME, file.name == PUPPET_NAME, file.name == MESH_NAME, file.name == "firmware",
-			strings.has_prefix(file.name, "files.img"):
+			file.name == "files.img":
 			continue
 		case file.name == "cache":
 			cached, cache_err := os.read_all_directory_by_path(file.fullpath, context.allocator)

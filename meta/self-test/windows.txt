@@ -9,11 +9,11 @@ wait window calc
 wait gone launcher
 key super+c
 wait gone calc
-open files 1:/
-shows bookmarks.ini
-click notes/
+open files 0:/
+shows SAMPLES/
+click SAMPLES/
 key enter
-shows 1:/notes
+shows welcome.html
 key super+c
 wait gone files
 wait ended files

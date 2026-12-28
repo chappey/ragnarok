@@ -20,17 +20,17 @@ calls*, and one way for programs to talk to each other.
 | `mandel.wasm`                             | `wasm`    |
 | `pictures.rk`                             | `shell`   |
 
-And in a terminal, after `cd 1:/samples`:
+And in a terminal, after `cd 0:/samples`:
 
 ```sh
 gunzip havamal.txt.gz | head
 cut -d , -f 1,4,7- runes.csv
-cp before.txt bread.txt
-patch bread.txt changes.patch
+cp before.txt 1:/bread.txt
+patch 1:/bread.txt changes.patch
 ```
 ## Lists
 
-1. Open this file in `edit`
+1. Samples are read-only, so copy this file to `1:/` and open the copy in `edit`
 2. Change a line, and save it with `:w`
 3. Watch `read` show the change by itself
 

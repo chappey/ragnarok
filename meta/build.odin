@@ -567,6 +567,14 @@ nodes_name :: proc(nodes: []Node, folder: string, parts: ^[dynamic]string) {
 	}
 }
 
+// Something to open in each app, from meta/assets. Read-only in 0:/samples.
+SAMPLES :: []string{
+	"welcome.md", "welcome.html", "quick_tour.md", "handbook.epub", "rfc1149_avian_ip.pdf", "tcpip_field_ref.pdf", "voluspa_edda.pdf",
+	"arbo_wild_hunt.webp", "ragnarok.ico", "raven_alpha.png", "valknut.gif", "valknut.jpg", "valknut_alpha.webp", "horn.wav",
+	"after.txt", "before.txt", "changes.patch", "example.ini", "havamal.txt.gz", "runes.csv", "samples.zip", "worlds.json",
+	"mandel.odin", "mandel.wasm", "pictures.rk", "events.txt", "yule_feast.sheet", "yule_market.xlsx", "yule_plan.docx",
+}
+
 // All files of the volume that the machine starts from, but for their signed list. `firmware` is for devices that
 // have none of their own, or nil.
 system_files :: proc(firmware: []Node, o: Build_Options) -> []Node {
@@ -598,6 +606,10 @@ system_files :: proc(firmware: []Node, o: Build_Options) -> []Node {
 	videos := []Node{
 		{name = "GOTTERDAMMERUNG.MKV", data = read_file("meta/assets/gotterdammerung.mkv")},
 	}
+	samples: [dynamic]Node
+	for name in SAMPLES {
+		append(&samples, Node{name = name, data = read_file(fmt.tprintf("meta/assets/%s", name))})
+	}
 	documents: [dynamic]Node
 	for name in manual.documents {
 		append(&documents, Node{
@@ -615,6 +627,7 @@ system_files :: proc(firmware: []Node, o: Build_Options) -> []Node {
 		Node{name = "WALLPAPERS", children = slice.clone(wallpapers)},
 		Node{name = "MUSIC", children = slice.clone(music)},
 		Node{name = "VIDEOS", children = slice.clone(videos)},
+		Node{name = "SAMPLES", children = samples[:]},
 		Node{name = "DOCS", children = documents[:]},
 		Node{name = "SYMBOLS", children = names[:]},
 	)

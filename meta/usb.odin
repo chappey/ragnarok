@@ -60,7 +60,7 @@ usb_image_make :: proc(args: []string) {
 
 	hidden: [dynamic]Node
 	files: [dynamic]Node
-	append(&files, ..samples_tree())
+
 	if !bare {
 		append(&hidden, Node{name = PUPPET_NAME, data = puppet_key(make = true)})
 		append(&files, Node{name = ".ragnarok", children = hidden[:]})

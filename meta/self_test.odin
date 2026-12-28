@@ -62,7 +62,7 @@ self_test :: proc(args: []string) {
 		return
 	}
 	system_build(o, false)
-	empty_image_make() // once, before all of them want it
+	files_image_make(EMPTY_IMAGE) // once, before all of them want it
 	scripts_run()
 }
 

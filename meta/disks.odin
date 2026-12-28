@@ -219,9 +219,9 @@ file_stem :: proc(path: string) -> string {
 	return stem
 }
 
-// Makes the disk of a name, with `nodes` on its first volume. The same names give the same GUIDs, as on a stick that was
-// changed by another computer.
-disk_make :: proc(d: Disk_Options, path: string, nodes: []Node) {
+// Makes the disk of a name, with empty volumes. The same names give the same GUIDs, as on a stick that was changed by
+// another computer.
+disk_make :: proc(d: Disk_Options, path: string) {
 	img := make([]u8, d.size)
 	defer delete(img)
 	room := (d.size >> 20) - 2 // without the tables
@@ -243,14 +243,14 @@ disk_make :: proc(d: Disk_Options, path: string, nodes: []Node) {
 	case .None: parts[0].bytes, parts[0].size = img, len(img)
 	}
 	for kind, i in d.volumes {
-		files := nodes if i == 0 else {}
+
 		if kind == .Fat {
 			if parts[i].size < FAT_LEAST {
 				fail("a volume with FAT32 has at least 36M, and there are %s for each here", size_text(i64(parts[i].size)))
 			}
-			fat_volume_make(parts[i], files)
+			fat_volume_make(parts[i], nil)
 		} else {
-			exfat_volume_make(parts[i], files, d.free if kind == .Ours else -1)
+			exfat_volume_make(parts[i], nil, d.free if kind == .Ours else -1)
 		}
 	}
 	image_write(path, img, passing = true)
@@ -283,7 +283,7 @@ machine_arguments :: proc(m: Machine_Options, ephemeral: bool) -> []string {
 	for d in m.disks {
 		path := disk_path(d, ephemeral)
 		if d.path == "" {
-			disk_make(d, path, nil)
+			disk_make(d, path)
 		} else if ephemeral {
 			if err := os.copy_file(path, d.path); err != nil {
 				fail("cannot copy %s: %v", d.path, err)

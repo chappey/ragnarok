@@ -30,7 +30,7 @@ g_steps := [?]Step {
 	{"The terminal", {
 		"`Super+Q`, and you are in. `splash` is for the show,",
 		"`hw` tells what this machine is made of, and there is",
-		"a script to take apart: `1:/samples/pictures.rk`.",
+		"a script to take apart: `0:/samples/pictures.rk`.",
 	}, .Terminal},
 	{"The web", {
 		"`browse` runs no scripts at all, so pages hold still.",
@@ -40,7 +40,7 @@ g_steps := [?]Step {
 	{"Documents", {
 		"`read` opens PDFs and books: `Tab` for the contents,",
 		"`i` for dark pages. Try the poem that this system is",
-		"named after: `1:/samples/voluspa_edda.pdf`.",
+		"named after: `0:/samples/voluspa_edda.pdf`.",
 	}, .Read},
 	{"Pictures and sound", {
 		"`Super+S` saves the screen, `Super+Shift+S` a part.",

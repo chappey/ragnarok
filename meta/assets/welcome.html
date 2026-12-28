@@ -81,11 +81,11 @@ blockquote { margin: 1em 0; padding-left: 1em; border-left: 4px solid var(--ice)
 
 <h2 id="code">A little code</h2>
 <p>For a terminal. The lines are wider than the page: with <kbd>Shift</kbd>, the wheel moves them sideways.</p>
-<pre>gunzip 1:/samples/havamal.txt.gz | grep -n friend                       // unpack some old advice, and look for a word
-cut -d , -f 1,4,6 1:/samples/runes.csv | grep Hagall | sort -n -r       // the second row of the runes, from its end
-diff 1:/samples/before.txt 1:/samples/after.txt                         // what changes.patch would do to before.txt
+<pre>gunzip 0:/samples/havamal.txt.gz | grep -n friend                       // unpack some old advice, and look for a word
+cut -d , -f 1,4,6 0:/samples/runes.csv | grep Hagall | sort -n -r       // the second row of the runes, from its end
+diff 0:/samples/before.txt 0:/samples/after.txt                         // what changes.patch would do to before.txt
 
-for name in $(find 1:/samples -name "*.webp") {
+for name in $(find 0:/samples -name "*.webp") {
 	img info $name
 }</pre>
 
