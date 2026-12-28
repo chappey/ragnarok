@@ -226,11 +226,13 @@ reset :: proc "contextless" (kind: Kind) -> bool {
 swflag_acquire :: proc "contextless" () -> bool {
 	end := arch.tsc_us() + FLAG_MS * 1000
 	for {
+		is_late := arch.tsc_us() >= end // before the read, as in log.mmio_wait32
 		register_write(EXTCNF_CTRL, register_read(EXTCNF_CTRL) | SOFTWARE_FLAG)
 		if register_read(EXTCNF_CTRL) & SOFTWARE_FLAG != 0 {
 			return true
 		}
-		if arch.tsc_us() >= end {
+		if is_late {
+			swflag_release() // a grant that comes later would lock out the firmware
 			log.line("WARN", "e1000e: the firmware keeps the PHY")
 			return false
 		}
