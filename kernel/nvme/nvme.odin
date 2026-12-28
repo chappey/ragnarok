@@ -1,6 +1,12 @@
 /*
-The NVMe driver: a queue pair with its own interrupt for each core. Follows NVMe Base 2.4 and
-NVM Command Set 1.3. Others call init; the disks then appear in block.
+The NVMe driver, with a queue pair and an interrupt for each core. Follows NVMe Base 2.4 and NVM Command Set 1.3.
+Call init once; it registers the disks with block.
+
+queue.odin     queue pairs, and reads and writes through them
+recovery.odin  resets a controller that does not respond
+health.odin    the SMART / Health log
+stop.odin      shutdown before power off
+spec.odin      registers and structures
 */
 package nvme
 
@@ -16,45 +22,45 @@ import "kernel:thread"
 @(private)
 MAX_CTRLS :: 4
 @(private)
-DEPTH_MOST :: u16(32) // our choice: more wait for a free slot; a page holds 64 commands
+DEPTH_MOST :: u16(32) // our choice: further commands wait for a slot; a page holds 64
 @(private)
-PAIRS_MOST :: 64 // our choice: more cores than that share
+PAIRS_MOST :: 64 // our choice: beyond that, cores share pairs
 @(private)
-VECTORS_RESERVED :: 32 // our choice: left for the drivers that start later
+VECTORS_RESERVED :: 32 // our choice: for drivers that start later
 @(private)
-TRANSFER_MOST :: u64(1) << 20 // our choice: bytes in one command; its PRP list fits one page
+TRANSFER_MOST :: u64(1) << 20 // our choice: bytes per command; the PRP list fits in one page
 #assert(TRANSFER_MOST / PAGE <= PAGE / 8)
 
 @(private)
 COMMAND_MS :: u64(30_000) // our choice: the specification sets no limit
 @(private)
-SCAN_MS :: u64(2_000) // our choice: how long the start waits for the partitions of one disk
+SCAN_MS :: u64(2_000) // our choice: how long boot waits for the partitions of one disk
 
 @(private)
 Ctrl :: struct {
 	device:      ^pci.Device,
 	bar0:        u64,
-	stride:      u64, // from one doorbell to the next
-	ready_ms:    u64, // what it may take to start or stop
+	stride:      u64, // bytes between doorbells
+	ready_ms:    u64, // timeout for CSTS.RDY to change
 	admin:       Queue,
 	pairs:       []Pair,
 	block_size:  u32,
 	ns_blocks:   u64,
-	blocks_most: u64, // in one command
-	recovery:    thread.Mutex, // held while it is being reset. Covers the next one and lost
+	blocks_most: u64, // per command
+	recovery:    thread.Mutex, // held during a reset. Covers `restarting` and `lost`
 	restarting:  bool,
-	stopping:    bool, // the machine is about to lose its power
-	stop_ms:     u64, // what a normal shutdown may take
-	lost:        bool, // it is out of use for good
+	stopping:    bool, // the machine is shutting down
+	stop_ms:     u64, // timeout for a normal shutdown
+	lost:        bool, // permanently offline
 	resets:      int, // since a command last succeeded
-	errors:      u64, // commands that it said have failed
-	scan:        ^block.Scan, // for its partitions
-	scanned:      thread.Event, // they are known
+	errors:      u64, // commands completed with an error
+	scan:        ^block.Scan, // for reading its partition table
+	scanned:      thread.Event, // raised once its partitions are known
 	// Covered by recovery too. Drivers 8.9
 	health:       Health,
-	health_page:  u64, // where the controller writes it
-	health_us:    u64, // when it was asked last
-	health_asked: bool, // and has not answered yet
+	health_page:  u64, // the buffer for the log page
+	health_us:    u64, // time of the last request
+	health_asked: bool, // a request is in flight
 }
 
 @(private)
@@ -62,13 +68,12 @@ g_ctrls: [MAX_CTRLS]Ctrl
 @(private)
 g_count: int
 @(private)
-g_scans: int // the controllers whose disk is given to block, or was
+g_scans: int // controllers whose scan thread has started
 
-// Runs one admin command. Its completions interrupt through message 0, as pair 0 does. During a reset the
-// threads of pair 0 still need that event, so then it only looks from time to time.
-// One that fails runs again if that may help, as the whole disk would be missing for one passing error. All that we send
-// allows it: a queue that was refused is not there, and only the first success sets the number of queues. One without an
-// answer never does: it may still be under way. Drivers 8.5; NVMe Base 2.4, 4.2.3 and 5.2.30.1.5
+// Runs one admin command, and retries transient errors, as otherwise one of them could cost the whole disk. All the
+// commands that we send are safe to repeat: a queue that failed to be created does not exist, and only the first success
+// sets the number of queues. A command that timed out is not retried, as it may still be running.
+// Drivers 8.5; NVMe Base 2.4, 4.2.3 and 5.2.30.1.5
 @(private)
 admin_run :: proc "contextless" (c: ^Ctrl, cmd: SQE) -> (dw0: u32, ok: bool) {
 	began := arch.tsc_us()
@@ -87,6 +92,8 @@ admin_run :: proc "contextless" (c: ^Ctrl, cmd: SQE) -> (dw0: u32, ok: bool) {
 	}
 }
 
+// Runs an admin command once. Its completion interrupts through message 0, which pair 0 shares. During a reset the
+// threads of pair 0 need that event, so this polls instead.
 @(private)
 admin_once :: proc "contextless" (c: ^Ctrl, cmd: SQE) -> (CQE, bool) {
 	cmd := cmd
@@ -109,7 +116,7 @@ admin_once :: proc "contextless" (c: ^Ctrl, cmd: SQE) -> (CQE, bool) {
 	}
 }
 
-// Sends one of the device's messages to an event on a core.
+// Routes an MSI-X entry of the device to an event, on a core.
 @(private)
 irq_route :: proc "contextless" (table: pci.Msix, entry: int, s: ^thread.Event, core: u32) -> bool {
 	vector := thread.vector_alloc("NVMe", s)
@@ -131,27 +138,27 @@ pair_create :: proc "contextless" (c: ^Ctrl, i: int, depth: u16) -> bool {
 	return pair_connect(c, i)
 }
 
-// Tells the controller about the queues of a pair, which are empty. NVMe Base 2.4, 5.3.1 and 5.3.2
+// Creates the queues of a pair on the controller. They must be empty. NVMe Base 2.4, 5.3.1 and 5.3.2
 @(private)
 pair_connect :: proc "contextless" (c: ^Ctrl, i: int) -> bool {
 	p := &c.pairs[i]
 	qid := u32(i + 1)
 	size := u32(p.queue.depth - 1) << 16 | qid
-	// Interrupts through message i, and the queue is physically contiguous.
+	// Interrupt vector i, interrupts enabled, physically contiguous
 	admin_run(c, {opcode = ADMIN_CREATE_CQ, prp1 = u64(uintptr(p.queue.cq)), cdw10 = size, cdw11 = u32(i) << 16 | 1 << 1 | 1}) or_return
-	// Its completions go to the queue just made.
+	// Completes to the queue just created
 	_, ok := admin_run(c, {opcode = ADMIN_CREATE_SQ, prp1 = u64(uintptr(p.queue.sq)), cdw10 = size, cdw11 = qid << 16 | 1})
 	return ok
 }
 
-// Turns the controller off, and waits until it is. NVMe Base 2.4, 3.1.4 (CC.EN and CSTS.RDY)
+// Disables the controller, and waits until it has stopped. NVMe Base 2.4, 3.1.4 (CC.EN and CSTS.RDY)
 @(private)
 ctrl_disable :: proc "contextless" (c: ^Ctrl) -> bool {
 	cc := arch.mmio_read32(c.bar0 + CC)
 	if cc & 1 != 0 {
 		arch.mmio_write32(c.bar0 + CC, cc &~ 1)
 	}
-	// An earlier reset may still be running, so wait even if it was off.
+	// An earlier reset may still be running, so wait even if it was disabled.
 	return ready_wait(c, 0)
 }
 
@@ -177,22 +184,22 @@ ready_wait :: proc "contextless" (c: ^Ctrl, want: u32) -> bool {
 	}
 }
 
-// Starts a controller that is off, with its admin queues, which are empty.
+// Enables a disabled controller. Its admin queues must be empty.
 @(private)
 ctrl_enable :: proc "contextless" (c: ^Ctrl) -> bool {
 	arch.mmio_write32(c.bar0 + AQA, u32(DEPTH_MOST - 1) << 16 | u32(DEPTH_MOST - 1))
 	arch.mmio_write64(c.bar0 + ASQ, u64(uintptr(c.admin.sq)))
 	arch.mmio_write64(c.bar0 + ACQ, u64(uintptr(c.admin.cq)))
-	arch.mmio_write32(c.bar0 + CC, 4 << 20 | 6 << 16 | 1) // 16 and 64 bytes an entry, and on
+	arch.mmio_write32(c.bar0 + CC, 4 << 20 | 6 << 16 | 1) // IOCQES 16 bytes, IOSQES 64 bytes, EN
 	return ready_wait(c, 1)
 }
 
-// Learns how much a command may move, and what namespace 1 is.
+// Reads the transfer limit and the format of namespace 1.
 @(private)
 ctrl_identify :: proc "contextless" (c: ^Ctrl) -> bool {
 	page := pci.dma_alloc(c.device, 1)
 	data := ([^]u8)(uintptr(page))
-	// The largest transfer, as a power of two of the smallest page; 0 is no limit.
+	// The largest transfer, as a power of two in units of the minimum page size. 0 means no limit.
 	// NVMe Base 2.4, 5.2.14.2.1 (MDTS)
 	admin_run(c, {opcode = ADMIN_IDENTIFY, prp1 = page, cdw10 = IDENTIFY_CONTROLLER}) or_return
 	transfer := TRANSFER_MOST
@@ -204,7 +211,7 @@ ctrl_identify :: proc "contextless" (c: ^Ctrl) -> bool {
 	// NVMe NVM Command Set 1.3, 4.1.5.1
 	admin_run(c, {opcode = ADMIN_IDENTIFY, nsid = 1, prp1 = page, cdw10 = IDENTIFY_NAMESPACE}) or_return
 	c.ns_blocks = (^u64)(uintptr(page))^
-	// The upper index bits count only with more than 16 formats.
+	// The upper bits of the index are valid only with more than 16 formats.
 	format := data[26] & 0x0F
 	if data[25] >= 16 {
 		format |= ((data[26] >> 5) & 3) << 4
@@ -221,7 +228,7 @@ ctrl_identify :: proc "contextless" (c: ^Ctrl) -> bool {
 	return true
 }
 
-// Asks for a pair of queues for each of ours. Returns how many we may make.
+// Requests a queue pair for each of c.pairs. Returns how many the controller grants.
 @(private)
 pairs_request :: proc "contextless" (c: ^Ctrl) -> int {
 	// Both numbers are 0-based. NVMe Base 2.4, 5.2.30.1.5
@@ -234,7 +241,7 @@ pairs_request :: proc "contextless" (c: ^Ctrl) -> int {
 	return min(len(c.pairs), int(min(granted & 0xFFFF, granted >> 16)) + 1)
 }
 
-// Makes the I/O queue pairs, each with its message to its core, and keeps those that worked.
+// Creates the I/O queue pairs, each with an interrupt on its core, and keeps those that succeeded.
 @(private)
 pairs_create :: proc "contextless" (c: ^Ctrl, table: pci.Msix, cores: []u32, depth: u16) -> bool {
 	made, most := 0, pairs_request(c)
@@ -252,7 +259,7 @@ pairs_create :: proc "contextless" (c: ^Ctrl, table: pci.Msix, cores: []u32, dep
 	return made > 0
 }
 
-// The cores that a message can reach: those that run, with an APIC ID of 8 bits.
+// The cores that MSI-X can target: those that are running and have an 8-bit APIC ID.
 @(private)
 cores_reachable :: proc "contextless" (into: []u32) -> (count: int) {
 	for i in 0 ..< thread.g_running {
@@ -272,7 +279,7 @@ ctrl_add :: proc "contextless" (dev: ^pci.Device) {
 	c := &g_ctrls[g_count]
 	c^ = {}
 	if !ctrl_start(c, dev) {
-		if c.bar0 != 0 { // no wait, as it may be one that does not answer
+		if c.bar0 != 0 { // without waiting, as it may not respond
 			arch.mmio_write32(c.bar0 + CC, arch.mmio_read32(c.bar0 + CC) &~ 1)
 		}
 		pci.dma_disable(dev)
@@ -286,7 +293,7 @@ ctrl_add :: proc "contextless" (dev: ^pci.Device) {
 	}
 }
 
-// Gives the disk of one controller to block. In a thread of its own, as this reads from it. Drivers 5.8
+// Registers the disk of one controller with block. Runs in its own thread, as this reads from the disk. Drivers 5.8
 @(private)
 ctrl_scan :: proc "contextless" () -> ! {
 	c := &g_ctrls[intrinsics.atomic_add(&g_scans, 1)]
@@ -295,7 +302,7 @@ ctrl_scan :: proc "contextless" () -> ! {
 	}
 	thread.raise(&c.scanned)
 	@(static) never: thread.Event
-	for { // a thread of the kernel does not end
+	for { // kernel threads cannot exit
 		thread.wait(&never)
 	}
 }
@@ -336,7 +343,7 @@ ctrl_start :: proc "contextless" (c: ^Ctrl, dev: ^pci.Device) -> bool {
 		log.line("WARN", "NVMe: no MSI-X, or no core that it can interrupt")
 		return false
 	}
-	// The controller chooses how far apart the doorbells are. Two for each queue pair, and for the admin queues
+	// Two doorbells for each queue pair and for the admin queues, at a stride that the controller defines
 	for want > 0 && !memory.is_mapped(bar0 + DOORBELLS, 2 * u64(want + 1) * c.stride) {
 		want -= 1
 	}
@@ -345,7 +352,7 @@ ctrl_start :: proc "contextless" (c: ^Ctrl, dev: ^pci.Device) -> bool {
 		return false
 	}
 	c.pairs = memory.boot_push(Pair, want)
-	if !irq_route(table, 0, &c.pairs[0].irq, cores[0]) { // the admin queue's as well
+	if !irq_route(table, 0, &c.pairs[0].irq, cores[0]) { // shared with the admin queue
 		log.line("WARN", "NVMe: no free interrupt vector")
 		return false
 	}

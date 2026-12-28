@@ -36,17 +36,17 @@ CSTS_SHUTDOWN_DONE :: u32(2 << 2)
 
 DOORBELLS :: u64(0x1000) // NVMe PCIe Transport 1.4, 3.1.2
 
-// What a controller tells about its own condition, over its whole life. NVMe Base 2.4, 5.2.13.1.3 (Figure 213)
+// SMART / Health Information, over the lifetime of the controller. NVMe Base 2.4, 5.2.13.1.3 (Figure 213)
 Health_Log :: struct #packed {
 	warnings:    u8, // Critical Warning
 	kelvins:     u16, // Composite Temperature
-	spare:       u8, // percent, and where it is too little
+	spare:       u8, // Available Spare in percent, and its threshold
 	spare_least: u8,
-	used:        u8, // percent of the wear that its maker reckons with; it may be more than 100
+	used:        u8, // Percentage Used of the rated endurance; may exceed 100
 	_:           [26]u8,
-	read:        u128, // in thousands of 512 bytes
+	read:        u128, // in units of 1000 * 512 bytes
 	written:     u128,
-	_:           [3]u128, // commands, and how long it was busy
+	_:           [3]u128, // read commands, write commands, busy time
 	starts:      u128,
 	hours:       u128,
 	power_cuts:  u128, // Unexpected Power Losses

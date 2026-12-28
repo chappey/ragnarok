@@ -4,17 +4,17 @@ import "base:intrinsics"
 import "kernel:arch"
 import "kernel:thread"
 
-// How worn and how healthy a disk is, as its controller tells. Asked now and then, and never waited for, as others
-// need what the telemetry says while a disk does not answer. Drivers 8.9
+// The SMART / Health log of a disk. Read periodically and never waited for, as the telemetry must not block on a disk
+// that does not respond. Drivers 8.9
 
 @(private)
 HEALTH_US :: u64(60_000_000) // our choice: the wear changes once an hour at most, the temperature sooner
 
 Health :: struct {
 	is_known:           bool,
-	is_lost:            bool, // it was given up. Drivers 8.6
+	is_lost:            bool, // the disk is offline. Drivers 8.6
 	warnings:           u8, // the bits of Critical Warning. NVMe Base 2.4, 5.2.13.1.3
-	degrees:            u32, // Celsius; 0: it does not say
+	degrees:            u32, // Celsius, or 0 if not reported
 	spare, spare_least: u32, // percent
 	used:               u32, // percent; may be more than 100
 	written:            u64, // bytes
@@ -23,12 +23,12 @@ Health :: struct {
 	errors:             u64,
 }
 
-// The command, for which the queue must be free of others.
+// The Get Log Page command. The admin queue must have no other command in flight.
 @(private)
 health_command :: proc "contextless" (c: ^Ctrl) -> SQE {
 	return {
 		opcode = ADMIN_GET_LOG_PAGE,
-		nsid   = max(u32), // all of the controller
+		nsid   = max(u32), // the whole controller
 		prp1   = c.health_page,
 		cdw10  = u32(size_of(Health_Log) / 4 - 1) << 16 | LOG_HEALTH, // 0-based, in dwords
 	}
@@ -41,7 +41,7 @@ health_parse :: proc "contextless" (c: ^Ctrl, ok: bool) {
 	}
 	c.health = {}
 	if !ok {
-		return // it does not know such a log
+		return // the log is not supported
 	}
 	h := (^Health_Log)(uintptr(c.health_page))^
 	c.health = {
@@ -58,7 +58,8 @@ health_parse :: proc "contextless" (c: ^Ctrl, ok: bool) {
 	}
 }
 
-// What the disk with that `driver_data` said last. False if it is no disk of ours. It asks for the next time.
+// Returns the last known health of the disk with that `driver_data`, and starts a refresh if it is due. Not ok if it is
+// not an NVMe disk.
 health :: proc "contextless" (driver_data: rawptr) -> (h: Health, ok: bool) {
 	for &c in g_ctrls[:g_count] {
 		if driver_data == &c {
@@ -71,7 +72,7 @@ health :: proc "contextless" (driver_data: rawptr) -> (h: Health, ok: bool) {
 
 @(private)
 health_refresh :: proc "contextless" (c: ^Ctrl) {
-	if intrinsics.atomic_load(&c.recovery.taken) { // it is being reset, which can take long
+	if intrinsics.atomic_load(&c.recovery.taken) { // a reset is running, which can take long
 		return
 	}
 	thread.mutex_lock(&c.recovery) // a reset uses the same queue
@@ -82,12 +83,12 @@ health_refresh :: proc "contextless" (c: ^Ctrl) {
 	}
 	now := arch.tsc_us()
 	if c.health_asked {
-		// Its interrupt wakes a thread of pair 0, which finds nothing and waits on.
+		// Its interrupt wakes a thread of pair 0, which finds no completion and waits again.
 		if cqe, done := queue_pop(&c.admin); done {
 			health_parse(c, cqe.status >> 1 == 0)
 			c.health_asked = false
 		} else if now >= c.health_us + COMMAND_MS * 1000 {
-			c.health = {} // what it said is too old by now
+			c.health = {} // the last values are out of date
 		}
 	} else if now >= c.health_us + HEALTH_US {
 		cmd := health_command(c)

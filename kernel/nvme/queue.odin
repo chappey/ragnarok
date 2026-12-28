@@ -1,6 +1,6 @@
 /*
-The queues and the commands that go through them. A pair belongs to the threads that hold its lock, and
-the admin queue to the boot thread, and later to whoever resets the controller. recovery.odin does that.
+Queues, and commands through them. The lock of a pair protects its queue. The admin queue belongs to the boot thread, and
+later to the holder of Ctrl.recovery.
 */
 package nvme
 
@@ -36,8 +36,8 @@ Slot_State :: enum u8 {
 Slot :: struct {
 	done:  thread.Event,
 	state: Slot_State,
-	status: u16, // what the controller says of it; 0: all went well
-	ended: bool, // by a reset, and not by the controller
+	status: u16, // status without the phase tag; 0 is success
+	ended: bool, // aborted by a reset, not completed by the controller
 }
 
 // An I/O queue pair with its interrupt. The lock covers queue, slots, leader, dead and closed.
@@ -45,13 +45,13 @@ Slot :: struct {
 Pair :: struct #align (64) {
 	lock:         arch.Lock,
 	queue:        Queue,
-	slots:        []Slot, // one less than the queue is deep, so it never fills. NVMe Base 2.4, 3.3.1.5
-	leader:       int, // the slot plus 1 whose thread waits for the interrupt, or 0
-	dead:         bool, // the controller is being reset, or is lost: the queue is not touched
-	closed:       bool, // no command begins any more, and those that did still end
+	slots:        []Slot, // one less than the depth, so that the queue never overflows. NVMe Base 2.4, 3.3.1.5
+	leader:       int, // 1 + the slot whose thread waits for the interrupt, or 0
+	dead:         bool, // the controller is being reset or is lost: do not touch the queue
+	closed:       bool, // accepts no new commands, but completes those in flight
 	irq:          thread.Event,
-	queued:       int, // threads that found no slot free, and have not got one yet
-	gate:         thread.Mutex, // lets the first of them wait for freed
+	queued:       int, // threads waiting for a free slot
+	gate:         thread.Mutex, // held by the one that waits for `freed`
 	freed:        thread.Event,
 	lists:        u64, // a page of PRP list for each slot
 	bounce:       u64, // one page, for buffers the controller cannot reach
@@ -71,7 +71,7 @@ queue_open :: proc "contextless" (c: ^Ctrl, qid: u64, depth: u16) -> Queue {
 	}
 }
 
-// Makes it empty again, for a controller that is off.
+// Empties the queue. The controller must be disabled.
 @(private)
 queue_reset :: proc "contextless" (q: ^Queue) {
 	intrinsics.mem_zero(q.cq, int(q.depth) * size_of(CQE))
@@ -86,7 +86,7 @@ queue_push :: proc "contextless" (q: ^Queue, cmd: ^SQE) {
 	arch.mmio_write32(q.sq_doorbell, u32(q.sq_tail))
 }
 
-// Takes the next completion, if there is a new one.
+// Takes the next completion, if any, and rings the doorbell.
 @(private)
 queue_pop :: proc "contextless" (q: ^Queue) -> (cqe: CQE, ok: bool) {
 	cqe = cqe_next(q) or_return
@@ -94,11 +94,11 @@ queue_pop :: proc "contextless" (q: ^Queue) -> (cqe: CQE, ok: bool) {
 	return cqe, true
 }
 
-// The same without telling the controller. NVMe Base 2.4, 4.2.4 (the phase tag)
+// Takes the next completion without ringing the doorbell. NVMe Base 2.4, 4.2.4 (the phase tag)
 @(private)
 cqe_next :: proc "contextless" (q: ^Queue) -> (cqe: CQE, ok: bool) {
 	entry := &q.cq[q.cq_head]
-	// The tag is written last, so the rest is read after it.
+	// The phase tag is written last, so read it first.
 	if intrinsics.atomic_load_explicit((^u16)(uintptr(entry) + offset_of(CQE, status)), .Acquire) & 1 != q.phase {
 		return
 	}
@@ -111,7 +111,7 @@ cqe_next :: proc "contextless" (q: ^Queue) -> (cqe: CQE, ok: bool) {
 	return cqe, true
 }
 
-// Points the command at a buffer that is one piece of memory. NVMe Base 2.4, 4.3.1
+// Sets the PRPs for a physically contiguous buffer. NVMe Base 2.4, 4.3.1
 @(private)
 prp_set :: proc "contextless" (cmd: ^SQE, list: [^]u64, address, bytes: u64) {
 	page := address &~ (PAGE - 1)
@@ -127,7 +127,7 @@ prp_set :: proc "contextless" (cmd: ^SQE, list: [^]u64, address, bytes: u64) {
 	}
 }
 
-// Submits one command in a free slot, if there is one. Needs the lock.
+// Submits a command if a slot is free. Needs the lock.
 // NVMe NVM Command Set 1.3, 3.3.4 and 3.3.6; NVMe Base 2.4, 7.2 (Flush)
 @(private)
 slot_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, bytes: u64) -> (id: int, ok: bool) {
@@ -153,12 +153,12 @@ slot_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, b
 	return
 }
 
-// Submits one command, waiting for a slot if all are taken. Fails only if the pair is dead or closed, and has not begun then.
+// Submits a command, waiting for a free slot if necessary. Fails, without submitting, only if the pair is dead or closed.
 @(private)
 pair_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, bytes: u64) -> (id: int, ok: bool) {
 	interrupts := arch.lock(&p.lock)
 	dead := p.dead || p.closed
-	if !dead && p.queued == 0 { // those who wait go first
+	if !dead && p.queued == 0 { // waiting threads go first
 		id, ok = slot_submit(p, opcode, lba, blocks, address, bytes)
 	}
 	if !dead && !ok {
@@ -169,7 +169,7 @@ pair_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, b
 		return
 	}
 
-	// Only one thread waits for freed, so a slot freed before it waits is not missed.
+	// Only one thread at a time waits for `freed`, so no wakeup is lost.
 	thread.mutex_lock(&p.gate)
 	defer thread.mutex_unlock(&p.gate)
 	for {
@@ -189,7 +189,7 @@ pair_submit :: proc "contextless" (p: ^Pair, opcode: u8, lba, blocks, address, b
 	}
 }
 
-// Hands out every new completion, waking their threads but not the caller's. Needs the lock.
+// Processes all new completions and wakes their threads, except the caller's. Needs the lock.
 @(private)
 pair_reap :: proc "contextless" (p: ^Pair, own: int) {
 	for _ in 0 ..< p.queue.depth {
@@ -214,11 +214,10 @@ pair_reap :: proc "contextless" (p: ^Pair, own: int) {
 }
 
 /*
-Waits for the command in a slot. Of the threads that wait on a pair, one leads and waits for the
-interrupt; the others wait for their slot's event, which whoever reaps raises. A thread that
-leaves no leader behind wakes one that still waits, so the interrupt always finds a thread, and
-every completion is handed out. `ended` if a reset came first, and then the buffer is ours again
-as well. Drivers 8.2
+Waits for the command in a slot. Of the threads that wait on a pair, the leader waits for the interrupt, and the others
+wait for the event of their slot, which is raised by the thread that reaps it. If a thread leaves and there is no leader,
+it wakes another one to take over, so that no completion is missed. `ended` if a reset aborted the command. Either way
+the controller no longer uses the buffer. Drivers 8.2
 */
 @(private)
 pair_wait :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) -> (status: u16, ended: bool) {
@@ -264,20 +263,18 @@ pair_wait :: proc "contextless" (c: ^Ctrl, p: ^Pair, id: int) -> (status: u16, e
 @(private)
 TRIES_MOST :: 3 // our choice
 @(private)
-RETRY_MS :: u64(1_000) // our choice: after so long no other try begins, as a disk that takes this long has tried for itself
+RETRY_MS :: u64(1_000) // our choice: no retry after this, as a disk that takes so long has already retried internally
 
-// Whether a command that failed may succeed when it runs again. Reading does no harm, and nobody else writes to the same
-// blocks while the caller waits, so the same data may go there twice. A flush runs only once: the disk may have dropped
-// what it could not write, and then a second one succeeds without it.
-// NVMe Base 2.4, 4.2.3 (DNR). We do not enable retry delays (5.2.30.1.15), so CRD says nothing.
+// Whether a retry may succeed. Reads are safe to repeat, and so are writes, as nobody else writes to the same blocks while
+// the caller waits. A flush is not: the disk may have dropped the data that it failed to write, and a second flush would
+// then succeed. NVMe Base 2.4, 4.2.3 (DNR). We do not enable retry delays (5.2.30.1.15), so CRD is not used.
 @(private)
 is_retryable :: proc "contextless" (opcode: u8, status: u16, tries: int, began: u64) -> bool {
-	#assert(IO_FLUSH == 0) // no admin command that we send, which also ask here
+	#assert(IO_FLUSH == 0) // not the opcode of any admin command that we send, as admin_run calls this too
 	return opcode != IO_FLUSH && status & STATUS_NO_RETRY == 0 && tries < TRIES_MOST && arch.tsc_us() < began + RETRY_MS * 1000
 }
 
-// Says what the disk answered to a command that failed. The first 8 times, and then only when there are twice as many, so
-// that a disk that dies does not push everything else out of the log.
+// Logs a failed command: the first 8, then only at every power of two, so that a dying disk does not flood the log.
 @(private)
 error_log :: proc "contextless" (c: ^Ctrl, opcode: u8, lba, blocks: u64, status: u16, end: string) {
 	number := intrinsics.atomic_add(&c.errors, 1) + 1
@@ -294,7 +291,7 @@ error_log :: proc "contextless" (c: ^Ctrl, opcode: u8, lba, blocks: u64, status:
 	log.line("WARN", "NVMe disk ", u64(disk), ": error ", number, what, lba, " to ", lba + blocks - 1, ": status ", type, " ", code, end)
 }
 
-// Runs one command, again if that may help. One that a reset has ended runs once more, on the new queues. Drivers 8.5
+// Runs one command and retries transient errors. One that a reset aborted runs once more. Drivers 8.5
 @(private)
 pair_run :: proc "contextless" (c: ^Ctrl, p: ^Pair, opcode: u8, lba, blocks, address, bytes: u64) -> bool {
 	began := arch.tsc_us()
@@ -337,7 +334,7 @@ block_read :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, buf:
 	return transfer(dev, IO_READ, lba, count, buf)
 }
 
-// No blocks at all mean: make what was written permanent.
+// A count of 0 flushes the write cache.
 @(private)
 block_write :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, buf: rawptr) -> bool {
 	c := (^Ctrl)(dev.driver_data)
@@ -361,8 +358,7 @@ transfer :: proc "contextless" (dev: ^block.Device, opcode: u8, lba: u64, count:
 	for done := u64(0); done < u64(count); {
 		blocks := min(u64(count) - done, most)
 		bytes := blocks * bs
-		// The pair of this core. The thread may move at any moment, which only means that the
-		// interrupt goes to another core. Drivers 8.1
+		// The pair of this core. If the thread migrates, the interrupt just arrives on another core. Drivers 8.1
 		p := &c.pairs[int(arch.core().index) % len(c.pairs)]
 		rest := ([^]u8)(buf)[done * bs:]
 		if direct {
