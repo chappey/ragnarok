@@ -148,11 +148,12 @@ leave :: proc "contextless" () -> ! {
 	ipc.exit()
 }
 
-// Whether an answer came since fetch_step has looked.
+// Whether fetch_step has something to do: an answer came since it has looked, or a script has asked for something since, and a
+// connection is free.
 @(private = "file")
 fetch_waits :: proc "contextless" () -> bool {
 	for &c in g_connections[:g_connection_count] {
-		if c.busy && !c.leaving && ipc.net_answered(&c.net) {
+		if !c.busy && waiting_next(only_parts = false) != 0 || c.busy && !c.leaving && ipc.net_answered(&c.net) {
 			return true
 		}
 	}

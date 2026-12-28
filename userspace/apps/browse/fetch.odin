@@ -183,8 +183,7 @@ fetch_step :: proc "contextless" (now: u64, only_parts := false) -> (news: bool)
 	return
 }
 
-// Pages first, and then in the order they were asked for.
-@(private = "file")
+// The next one to ask for, or 0: pages first, and then in the order they were asked for.
 waiting_next :: proc "contextless" (only_parts: bool) -> (best: int) {
 	for i in 1 ..< RESOURCES_MOST {
 		r := &g_resources[i]
