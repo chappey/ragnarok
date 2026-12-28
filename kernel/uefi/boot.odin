@@ -40,12 +40,12 @@ image_find :: proc "c" (handle: Handle, bs: ^Boot_Services) -> Image {
 		return {}
 	}
 	loaded := (^Loaded_Image)(raw)
-	medium, partition := origin_of(loaded.device_handle, bs)
+	medium, partition := boot_device_find(loaded.device_handle, bs)
 	return {loaded.image_base, loaded.image_size, medium, partition}
 }
 
 @(private)
-origin_of :: proc "c" (device: Handle, bs: ^Boot_Services) -> (medium: Medium, partition: GUID) {
+boot_device_find :: proc "c" (device: Handle, bs: ^Boot_Services) -> (medium: Medium, partition: GUID) {
 	NODES_MOST :: 64 // our choice: ten would be many
 	guid := DEVICE_PATH_PROTOCOL_GUID
 	raw: rawptr

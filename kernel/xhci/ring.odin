@@ -73,7 +73,7 @@ event_handle :: proc "contextless" (c: ^Controller, event: TRB) {
 	case TRB_COMMAND_EVENT:
 		// Not one that we gave up on, and not the news that the ring has stopped, which names the next command.
 		if code != RING_STOPPED && event.param == intrinsics.atomic_load(&c.command.trb) {
-			reply_give(&c.command, code, number, 0)
+			reply_complete(&c.command, code, number, 0)
 		}
 	case TRB_PORT_EVENT: // xHCI 1.2, 6.4.2.3
 		port_event(c, u8(event.param >> 24))
@@ -85,7 +85,7 @@ event_handle :: proc "contextless" (c: ^Controller, event: TRB) {
 		endpoint := (event.control >> 16) & 0x1F
 		pipe := slot.pipes[endpoint]
 		if pipe == nil {
-			reply_give(&slot.reply, code, number, event.status & 0xFF_FFFF)
+			reply_complete(&slot.reply, code, number, event.status & 0xFF_FFFF)
 			return
 		}
 		if code != DONE && code != DONE_SHORT {
@@ -95,9 +95,9 @@ event_handle :: proc "contextless" (c: ^Controller, event: TRB) {
 		// The ring has nothing but reports, so its entry says which one this is. If it is not the next, we
 		// never heard of those before it, but they are here.
 		at := u32(event.param - u64(uintptr(slot.rings[endpoint].trbs))) / size_of(TRB)
-		taken := pipe.taken
+		taken := pipe.completed
 		skipped := (at + (RING_TRBS - 1) - taken % (RING_TRBS - 1)) % (RING_TRBS - 1)
-		if skipped >= intrinsics.atomic_load(&pipe.asked) - taken {
+		if skipped >= intrinsics.atomic_load(&pipe.queued) - taken {
 			return // of none that we wait for
 		}
 		for _ in 0 ..< skipped {
@@ -107,8 +107,8 @@ event_handle :: proc "contextless" (c: ^Controller, event: TRB) {
 	}
 }
 
-reply_give :: proc "contextless" (reply: ^Reply, code, slot: u8, left: u32) {
-	reply.code, reply.slot, reply.left = code, slot, left
+reply_complete :: proc "contextless" (reply: ^Reply, code, slot: u8, left: u32) {
+	reply.code, reply.slot, reply.remaining = code, slot, left
 	thread.raise(&reply.event)
 }
 

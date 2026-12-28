@@ -28,7 +28,7 @@ Controller :: struct {
 	event_cycle:  u32,
 	command:      Reply,
 	lost:         bool, // its command ring does not even stop any more
-	leaving:      bool, // some slot is
+	detaching:      bool, // some slot is
 	mutex:        thread.Mutex, // one command at a time
 	slots:        []Slot, // by slot number; 0 is not used
 }
@@ -38,8 +38,8 @@ Slot :: struct {
 	route:   usb.Route,
 	storage: ^dsa.Arena, // of the device
 	gone:    bool, // no transfer starts any more
-	leaving: bool, // its pipes are to be let go, and then:
-	left:    thread.Event,
+	detaching: bool, // its pipes are to be let go, and then:
+	detached: thread.Event,
 	input:   u64, // the context that commands read
 	output:  u64, // the context that the controller keeps
 	last:    u32, // the highest endpoint in use
@@ -56,7 +56,7 @@ Reply :: struct {
 	trb:    u64, // the command that it is to, or 0. Not for transfers
 	code:   u8,
 	slot:   u8,
-	left:   u32, // bytes that were not moved
+	remaining: u32, // bytes that were not moved
 }
 
 @(private)
@@ -108,8 +108,8 @@ run :: proc "contextless" () -> ! {
 				event := event_pop(&c) or_break
 				event_handle(&c, event)
 			}
-			if intrinsics.atomic_exchange(&c.leaving, false) {
-				slots_leave(&c)
+			if intrinsics.atomic_exchange(&c.detaching, false) {
+				slots_detach(&c)
 			}
 		}
 		thread.wait(&g_arrived)
@@ -117,17 +117,17 @@ run :: proc "contextless" () -> ! {
 }
 
 @(private)
-slots_leave :: proc "contextless" (c: ^Controller) {
+slots_detach :: proc "contextless" (c: ^Controller) {
 	for &slot in c.slots {
-		if intrinsics.atomic_exchange(&slot.leaving, false) {
+		if intrinsics.atomic_exchange(&slot.detaching, false) {
 			for &pipe in slot.pipes {
 				if pipe != nil {
-					usb.pipe_ended(pipe)
+					usb.pipe_closed(pipe)
 					pipe = nil
 				}
 			}
-			reply_give(&slot.reply, GONE, 0, 0)
-			thread.raise(&slot.left)
+			reply_complete(&slot.reply, GONE, 0, 0)
+			thread.raise(&slot.detached)
 		}
 	}
 }
@@ -142,7 +142,7 @@ port_event :: proc "contextless" (c: ^Controller, port: u8) {
 		for &slot in c.slots {
 			if slot.route.port == port {
 				intrinsics.atomic_store(&slot.gone, true)
-				reply_give(&slot.reply, GONE, 0, 0)
+				reply_complete(&slot.reply, GONE, 0, 0)
 			}
 		}
 	}
@@ -151,7 +151,7 @@ port_event :: proc "contextless" (c: ^Controller, port: u8) {
 
 // xHCI 1.2, 4.22.1 and 7.1
 @(private)
-firmware_leave :: proc "contextless" (registers: u64, capabilities: u32) {
+firmware_handoff :: proc "contextless" (registers: u64, capabilities: u32) {
 	offset := u64(capabilities >> 16) << 2
 	for _ in 0 ..< 32 { // our choice, to get out of a list that loops
 		if offset == 0 || !memory.is_mapped(registers + offset, 8) {
@@ -183,14 +183,14 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 	pci.device_enable(dev, "xhci")
 	c.device = dev
 	capabilities := arch.mmio_read32(registers + HCCPARAMS)
-	registers_find(c, registers, capabilities) or_return
-	firmware_leave(registers, capabilities)
+	registers_init(c, registers, capabilities) or_return
+	firmware_handoff(registers, capabilities)
 	reset(c) or_return
 	if !pci.message_enable(dev, thread.vector_alloc("USB", &g_arrived)) {
 		log.line("WARN", "USB: no MSI-X")
 		return false
 	}
-	memory_give(c, arch.mmio_read32(registers + HCSPARAMS2))
+	memory_init(c, arch.mmio_read32(registers + HCSPARAMS2))
 	arch.mmio_write32(c.operational + USBCMD, 1 << 2 | 1) // run, with interrupts
 	log.mmio_wait32("USB controller start", c.operational + USBSTS, 1, 0, RESET_MS) or_return
 
@@ -206,7 +206,7 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 
 // Finds the parts of the controller's registers, and how many slots and ports it has. xHCI 1.2, 5.3
 @(private)
-registers_find :: proc "contextless" (c: ^Controller, registers: u64, capabilities: u32) -> bool {
+registers_init :: proc "contextless" (c: ^Controller, registers: u64, capabilities: u32) -> bool {
 	limits := arch.mmio_read32(registers + HCSPARAMS1)
 	slots, ports := limits & 0xFF, u8(limits >> 24)
 	c.operational = registers + u64(arch.mmio_read8(registers))
@@ -217,27 +217,27 @@ registers_find :: proc "contextless" (c: ^Controller, registers: u64, capabiliti
 	   !memory.is_mapped(c.operational, PORTSC + u64(ports) * 0x10) ||
 	   !memory.is_mapped(c.doorbells, u64(slots + 1) * 4) ||
 	   !memory.is_mapped(c.runtime, 0x40) {
-		log.line("WARN", "USB: the controller's registers make no sense")
+		log.line("WARN", "USB: invalid controller registers")
 		return false
 	}
 	if capabilities & 1 == 0 { // xHCI 1.2, 5.3.6 (AC64): our buffers may lie above 4 GiB
-		log.line("WARN", "USB: the controller cannot reach all memory")
+		log.line("WARN", "USB: the controller has no 64-bit addresses")
 		return false
 	}
 	c.slots = memory.boot_push(Slot, int(slots) + 1)
 	c.host = {
-		allow       = allow,
+		dma_map     = host_dma_map,
 		ports       = ports,
 		port_status = port_status,
 		port_enable = port_enable,
 		address     = device_address,
-		leave       = device_leave,
+		detach      = device_detach,
 		release     = device_release,
 		packet_size = device_packet_size,
 		hub         = device_hub,
 		control     = device_control,
 		pipe_open   = pipe_open,
-		pipe_ask    = pipe_ask,
+		pipe_refill = pipe_refill,
 		bulk_open   = bulk_open,
 		bulk        = bulk,
 		bulk_reset  = bulk_reset,
@@ -268,7 +268,7 @@ reset :: proc "contextless" (c: ^Controller) -> bool {
 
 // Gives the controller all memory that it works with: contexts, scratchpads, and the two rings.
 @(private)
-memory_give :: proc "contextless" (c: ^Controller, buffers: u32) {
+memory_init :: proc "contextless" (c: ^Controller, buffers: u32) {
 	c.contexts = ([^]u64)(uintptr(pci.dma_alloc(c.device, 1)))
 	// It may use every scratchpad buffer that it asks for. xHCI 1.2, 4.20
 	if count := int((buffers >> 21) & 0x1F << 5 | buffers >> 27); count > 0 {
@@ -297,7 +297,7 @@ memory_give :: proc "contextless" (c: ^Controller, buffers: u32) {
 }
 
 @(private)
-allow :: proc "contextless" (host: ^usb.Host, start, bytes: u64) {
+host_dma_map :: proc "contextless" (host: ^usb.Host, start, bytes: u64) {
 	pci.dma_map((^Controller)(host).device, start, bytes)
 }
 

@@ -55,8 +55,8 @@ Device :: struct {
 	storage:    ^Storage,
 	hub_ports:  u8, // if it is one
 	hub_pipe:   ^Pipe,
-	hub_look:   u32, // the ports that need a look, by number
-	hub_told:   u32, // more of them, from the thread that takes reports
+	hub_pending:   u32, // the ports that need a look, by number
+	hub_reported:   u32, // more of them, from the thread that takes reports
 }
 
 @(private)
@@ -71,7 +71,7 @@ g_changed: thread.Event
 // Adds a controller that runs. Only before start.
 host_add :: proc "contextless" (host: ^Host) {
 	if g_host_count == HOSTS_MOST {
-		log.line("WARN", "USB: no room for another controller")
+		log.line("WARN", "USB: too many controllers")
 		return
 	}
 	g_hosts[g_host_count] = host
@@ -90,7 +90,7 @@ start :: proc "contextless" () {
 		g_devices[i].state.memory = state.bytes[:]
 	}
 	for host in g_hosts[:g_host_count] {
-		host.allow(host, u64(uintptr(raw_data(pages))), DEVICES_MOST * size_of(Device_Memory))
+		host.dma_map(host, u64(uintptr(raw_data(pages))), DEVICES_MOST * size_of(Device_Memory))
 	}
 	thread.start("usb ports", run)
 }
@@ -157,18 +157,18 @@ run :: proc "contextless" () -> ! {
 @(private)
 ports_explore :: proc "contextless" () -> (again: bool) {
 	for &d in g_devices {
-		d.hub_look |= intrinsics.atomic_exchange(&d.hub_told, 0)
+		d.hub_pending |= intrinsics.atomic_exchange(&d.hub_reported, 0)
 	}
 	found := false
 	for host in g_hosts[:g_host_count] {
 		for port in 1 ..= host.ports {
-			found |= port_leave(host, nil, port)
+			found |= port_detach(host, nil, port)
 		}
 	}
 	for &hub in g_devices {
 		for port in 1 ..= hub.hub_ports {
-			if hub.hub_look & (1 << port) != 0 {
-				found |= port_leave(hub.host, &hub, port)
+			if hub.hub_pending & (1 << port) != 0 {
+				found |= port_detach(hub.host, &hub, port)
 			}
 		}
 	}
@@ -176,28 +176,28 @@ ports_explore :: proc "contextless" () -> (again: bool) {
 		thread.sleep_ms(DEBOUNCE_MS)
 		for host in g_hosts[:g_host_count] {
 			for port in 1 ..= host.ports {
-				again |= port_enter(host, nil, port)
+				again |= port_attach(host, nil, port)
 			}
 		}
 	}
 	for &hub in g_devices {
-		if hub.hub_look == 0 {
+		if hub.hub_pending == 0 {
 			continue
 		}
-		look := hub.hub_look
-		hub.hub_look = 0
+		look := hub.hub_pending
+		hub.hub_pending = 0
 		for port in 1 ..= hub.hub_ports {
-			if look & (1 << port) != 0 && port_enter(hub.host, &hub, port) {
-				hub.hub_look |= 1 << port
+			if look & (1 << port) != 0 && port_attach(hub.host, &hub, port) {
+				hub.hub_pending |= 1 << port
 				again = true
 			}
 		}
-		if hub.hub_look == 0 && hub.hub_pipe != nil {
-			hub.host.pipe_ask(hub.host, hub.hub_pipe) // it reports what changed since we looked
+		if hub.hub_pending == 0 && hub.hub_pipe != nil {
+			hub.host.pipe_refill(hub.host, hub.hub_pipe) // it reports what changed since we looked
 		}
 	}
 	for &d in g_devices {
-		again |= intrinsics.atomic_load(&d.hub_told) != 0 // a new hub, whose ports are all new
+		again |= intrinsics.atomic_load(&d.hub_reported) != 0 // a new hub, whose ports are all new
 	}
 	return
 }
@@ -213,14 +213,14 @@ port_status :: proc "contextless" (host: ^Host, hub: ^Device, port: u8) -> (conn
 
 // Ends the device of a port if it is not there any more. True if the port has a new one.
 @(private)
-port_leave :: proc "contextless" (host: ^Host, hub: ^Device, port: u8) -> bool {
+port_detach :: proc "contextless" (host: ^Host, hub: ^Device, port: u8) -> bool {
 	connected, changed, ok := port_status(host, hub, port)
 	if !ok {
 		return false
 	}
 	d := device_at(host, hub, port)
 	if d != nil && (changed || !connected) {
-		device_end(d)
+		device_detach(d)
 		d = nil
 	}
 	return connected && d == nil
@@ -228,7 +228,7 @@ port_leave :: proc "contextless" (host: ^Host, hub: ^Device, port: u8) -> bool {
 
 // Starts the device of a port that has a new one. True if the connection has not settled.
 @(private)
-port_enter :: proc "contextless" (host: ^Host, hub: ^Device, port: u8) -> bool {
+port_attach :: proc "contextless" (host: ^Host, hub: ^Device, port: u8) -> bool {
 	if device_at(host, hub, port) != nil {
 		return false
 	}
@@ -244,7 +244,7 @@ port_enter :: proc "contextless" (host: ^Host, hub: ^Device, port: u8) -> bool {
 		}
 	}
 	if d == nil {
-		log.line("WARN", "USB: no room for another device")
+		log.line("WARN", "USB: too many devices")
 		return false
 	}
 	// A device that does not start keeps its row, so nobody tries again until it is unplugged.
@@ -280,10 +280,10 @@ device_at :: proc "contextless" (host: ^Host, hub: ^Device, port: u8) -> ^Device
 
 // Ends a device and all that is behind it.
 @(private)
-device_end :: proc "contextless" (d: ^Device) {
+device_detach :: proc "contextless" (d: ^Device) {
 	for &child in g_devices {
 		if child.used && child.hub == d {
-			device_end(&child)
+			device_detach(&child)
 		}
 	}
 	device_free(d)
@@ -294,12 +294,12 @@ device_end :: proc "contextless" (d: ^Device) {
 @(private)
 device_free :: proc "contextless" (d: ^Device) -> bool {
 	if d.number != 0 {
-		d.host.leave(d.host, d.number)
+		d.host.detach(d.host, d.number)
 		if d.storage != nil {
-			storage_end(d.storage)
+			storage_detach(d.storage)
 		}
 		if !d.host.release(d.host, d.number) {
-			log.line("WARN", "USB: the controller keeps a device that has left")
+			log.line("WARN", "USB: the controller does not release a removed device")
 			d^ = {used = true}
 			return false
 		}
@@ -345,19 +345,19 @@ pipe_clear_halt :: proc "contextless" (d: ^Device, pipe: ^Pipe) {
 		return
 	}
 	pipe.failures += 1
-	if pipe.failures == FAILURES_MOST || !endpoint_unhalt(d, pipe.endpoint | 0x80) {
+	if pipe.failures == FAILURES_MOST || !endpoint_clear_halt(d, pipe.endpoint | 0x80) {
 		pipe.failures = FAILURES_MOST
-		attach_failed(d.route, "stopped reporting")
+		attach_warn(d.route, "stopped reporting")
 		return
 	}
-	pipe.taken = pipe.asked // what was asked for has gone from the ring
+	pipe.completed = pipe.queued // what was asked for has gone from the ring
 	pipe.failed = false
-	d.host.pipe_ask(d.host, pipe)
+	d.host.pipe_refill(d.host, pipe)
 }
 
 // Both ends forget a stall and start their data toggle over. USB 2.0, 9.4.1 and 9.4.5
 @(private)
-endpoint_unhalt :: proc "contextless" (d: ^Device, address: u8) -> bool {
+endpoint_clear_halt :: proc "contextless" (d: ^Device, address: u8) -> bool {
 	return d.host.bulk_reset(d.host, d.number, address) &&
 	       request(d, 0x02, CLEAR_FEATURE, ENDPOINT_HALT, u16(address))
 }

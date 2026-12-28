@@ -76,14 +76,14 @@ device_address :: proc "contextless" (host: ^usb.Host, route: usb.Route, storage
 }
 
 // The thread that takes reports lets go of the pipes, so that none is used by both.
-device_leave :: proc "contextless" (host: ^usb.Host, device: u8) {
+device_detach :: proc "contextless" (host: ^usb.Host, device: u8) {
 	c := (^Controller)(host)
 	slot := &c.slots[device]
 	intrinsics.atomic_store(&slot.gone, true)
-	intrinsics.atomic_store(&slot.leaving, true)
-	intrinsics.atomic_store(&c.leaving, true)
+	intrinsics.atomic_store(&slot.detaching, true)
+	intrinsics.atomic_store(&c.detaching, true)
 	thread.raise(&g_arrived)
-	thread.wait(&slot.left)
+	thread.wait(&slot.detached)
 }
 
 // Every endpoint must have stopped before its slot is disabled. xHCI 1.2, 4.6.4
@@ -238,7 +238,7 @@ bulk :: proc "contextless" (host: ^usb.Host, device, address: u8, data: []u8) ->
 	if !transfer_wait(c, slot, u32(device), endpoint, &slot.rings[endpoint]) {
 		return 0, .Failed
 	}
-	moved = len(data) - min(int(slot.reply.left), len(data))
+	moved = len(data) - min(int(slot.reply.remaining), len(data))
 	switch slot.reply.code {
 	case DONE, DONE_SHORT: return moved, .Done
 	case STALLED:          return moved, .Stalled
@@ -272,14 +272,14 @@ bulk_reset :: proc "contextless" (host: ^usb.Host, device, address: u8) -> bool 
 
 // Asks for as many reports as there is room for. With two of them, one that we never heard of shows when
 // the other arrives, and the device goes on. xHCI 1.2, 6.4.1.1
-pipe_ask :: proc "contextless" (host: ^usb.Host, pipe: ^usb.Pipe) {
+pipe_refill :: proc "contextless" (host: ^usb.Host, pipe: ^usb.Pipe) {
 	c := (^Controller)(host)
 	endpoint := u32(pipe.endpoint) * 2 + 1
 	ring := &c.slots[pipe.device].rings[endpoint]
-	for pipe.asked - intrinsics.atomic_load(&pipe.taken) < len(pipe.reports) {
-		report := pipe.reports[pipe.asked % len(pipe.reports)]
+	for pipe.queued - intrinsics.atomic_load(&pipe.completed) < len(pipe.reports) {
+		report := pipe.reports[pipe.queued % len(pipe.reports)]
 		ring_push(ring, u64(uintptr(raw_data(report))), u32(len(report)), TRB_NORMAL | TRB_INTERRUPT | TRB_SHORT)
-		intrinsics.atomic_store(&pipe.asked, pipe.asked + 1)
+		intrinsics.atomic_store(&pipe.queued, pipe.queued + 1)
 	}
 	doorbell(c, u32(pipe.device), endpoint)
 }

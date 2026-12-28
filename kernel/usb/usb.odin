@@ -13,7 +13,7 @@ import "kernel:thread"
 DEBOUNCE_MS :: u64(100) // USB 2.0, 7.1.7.3 (TATTDB): a new connection settles
 RECOVERY_MS :: u64(10) // USB 2.0, 7.1.7.5 (TRSTRCY): a device may ignore us after a reset
 
-HUBS_DEEP_MOST :: 5 // USB 2.0, 4.1.1
+HUB_DEPTH_MOST :: 5 // USB 2.0, 4.1.1
 
 // Numbered as xHCI numbers them. xHCI 1.2, 7.2.2.1.1
 Speed :: enum u8 {
@@ -48,17 +48,17 @@ Setup :: struct #packed {
 // One controller, as its driver fills it in. Devices go by the number that address returns.
 Host :: struct {
 	ports:       u8,
-	allow:       proc "contextless" (host: ^Host, start, bytes: u64), // it may use these pages from now on
+	dma_map:     proc "contextless" (host: ^Host, start, bytes: u64), // it may use these pages from now on
 	port_status: proc "contextless" (host: ^Host, port: u8) -> (connected, changed: bool), // changed since the last call
 	port_enable: proc "contextless" (host: ^Host, port: u8, reset: bool) -> Speed, // .None if it fails; without reset only if it must
 	address:     proc "contextless" (host: ^Host, route: Route, memory: ^dsa.Arena) -> (device: u8, ok: bool), // a device even if not ok, or 0
-	leave:       proc "contextless" (host: ^Host, device: u8), // no more reports; every transfer fails, also one that waits
+	detach:      proc "contextless" (host: ^Host, device: u8), // no more reports; every transfer fails, also one that waits
 	release:     proc "contextless" (host: ^Host, device: u8) -> bool, // after that. If it fails, the memory stays in use
 	packet_size: proc "contextless" (host: ^Host, device: u8, bytes: u16) -> bool,
 	hub:         proc "contextless" (host: ^Host, device: u8, ports: u8, think_time: u8) -> bool,
 	control:     proc "contextless" (host: ^Host, device: u8, setup: Setup, data: []u8) -> bool,
 	pipe_open:   proc "contextless" (host: ^Host, pipe: ^Pipe) -> bool,
-	pipe_ask:    proc "contextless" (host: ^Host, pipe: ^Pipe),
+	pipe_refill: proc "contextless" (host: ^Host, pipe: ^Pipe),
 	bulk_open:   proc "contextless" (host: ^Host, device, address: u8, packet: u16, burst: u8) -> bool,
 	bulk:        proc "contextless" (host: ^Host, device, address: u8, data: []u8) -> (moved: int, result: Result), // data in one 64 KiB block
 	bulk_reset:  proc "contextless" (host: ^Host, device, address: u8) -> bool, // after anything but Done
@@ -79,10 +79,10 @@ Pipe :: struct {
 	packet:   u16,
 	burst:    u8, // further packets in the same turn
 	reports:  [2][]u8, // where they go, in turn
-	asked:    u32, // reports, since the start
-	taken:    u32, // of those
+	queued:    u32, // reports, since the start
+	completed: u32, // of those
 	hid:      ^Hid, // what its reports mean, or
-	told:     ^u32, // where a hub's are gathered
+	hub_ports: ^u32, // where a hub's are gathered
 	failed:   bool, // the last one never came, so none is asked for
 	failures: u8, // in a row
 }
@@ -94,7 +94,7 @@ attach :: proc "contextless" (d: ^Device) -> bool {
 	ok: bool
 	d.number, ok = host.address(host, route, &d.memory)
 	if !ok {
-		attach_failed(route, "no address")
+		attach_warn(route, "no address")
 		return false
 	}
 	number := d.number
@@ -109,13 +109,13 @@ attach :: proc "contextless" (d: ^Device) -> bool {
 	// USB 2.0, 5.5.3 and 9.6.1
 	head := descriptor_read(d, DESCRIPTOR_DEVICE, 8) or_else nil
 	if len(head) < 8 || head[1] != DESCRIPTOR_DEVICE {
-		attach_failed(route, "no device descriptor")
+		attach_warn(route, "no device descriptor")
 		return false
 	}
 	class, packet := head[4], u16(head[7])
 	if route.speed == .Full && packet != 8 {
 		if (packet != 16 && packet != 32 && packet != 64) || !host.packet_size(host, number, packet) {
-			attach_failed(route, "bad packet size")
+			attach_warn(route, "bad packet size")
 			return false
 		}
 	}
@@ -127,7 +127,7 @@ attach :: proc "contextless" (d: ^Device) -> bool {
 
 	configuration := configuration_read(d)
 	if configuration == nil {
-		attach_failed(route, "bad configuration")
+		attach_warn(route, "bad configuration")
 		return false
 	}
 	if class == CLASS_HUB {
@@ -136,7 +136,7 @@ attach :: proc "contextless" (d: ^Device) -> bool {
 	}
 	// A device may be a disk and a keyboard at once, so both drivers look at it.
 	if !configuration_set(d, configuration) {
-		attach_failed(route, "the device does not start")
+		attach_warn(route, "cannot configure the device")
 		return false
 	}
 	storage_start(d, configuration)
@@ -146,22 +146,22 @@ attach :: proc "contextless" (d: ^Device) -> bool {
 
 // Takes a finished report, always the oldest that was asked for. Drivers 2.4
 report_arrived :: proc "contextless" (pipe: ^Pipe, bytes: int) {
-	report := pipe.reports[pipe.taken % len(pipe.reports)]
+	report := pipe.reports[pipe.completed % len(pipe.reports)]
 	report = report[:clamp(bytes, 0, len(report))]
 	pipe.failures = 0
-	if pipe.told != nil { // USB 2.0, 11.12.4
+	if pipe.hub_ports != nil { // USB 2.0, 11.12.4
 		ports := u32(0)
 		for b, i in report[:min(len(report), 2)] {
 			ports |= u32(b) << (8 * uint(i))
 		}
-		intrinsics.atomic_or(pipe.told, ports)
-		intrinsics.atomic_store(&pipe.taken, pipe.taken + 1)
+		intrinsics.atomic_or(pipe.hub_ports, ports)
+		intrinsics.atomic_store(&pipe.completed, pipe.completed + 1)
 		ports_changed() // whoever looks at them asks for the next report
 		return
 	}
 	hid_report(pipe.hid, report)
-	intrinsics.atomic_store(&pipe.taken, pipe.taken + 1)
-	pipe.host.pipe_ask(pipe.host, pipe)
+	intrinsics.atomic_store(&pipe.completed, pipe.completed + 1)
+	pipe.host.pipe_refill(pipe.host, pipe)
 }
 
 // A report did not come, and the endpoint has stopped.
@@ -171,14 +171,14 @@ report_failed :: proc "contextless" (pipe: ^Pipe) {
 }
 
 // The last thing about a pipe whose device leaves: what it held down is let go.
-pipe_ended :: proc "contextless" (pipe: ^Pipe) {
+pipe_closed :: proc "contextless" (pipe: ^Pipe) {
 	if pipe.hid != nil {
 		hid_release(pipe.hid)
 	}
 }
 
 @(private)
-attach_failed :: proc "contextless" (route: Route, why: string) {
+attach_warn :: proc "contextless" (route: Route, why: string) {
 	log.line("WARN", "USB: port ", u64(route.port), " route ", log.Hex(route.route_string), ": ", why)
 }
 

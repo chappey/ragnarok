@@ -326,7 +326,7 @@ input_item :: proc "contextless" (p: ^Parser, flags: u32) {
 			field.low += i64(before)
 		}
 		before += length
-		if field.count > 0 && field_understood(field, p.pointer, p.pad) {
+		if field.count > 0 && field_is_supported(field, p.pointer, p.pad) {
 			field_add(p.layout, field, globals.id)
 		}
 	}
@@ -334,7 +334,7 @@ input_item :: proc "contextless" (p: ^Parser, flags: u32) {
 
 // Drivers 7.3
 @(private="file")
-field_understood :: proc "contextless" (field: Field, pointer, pad: bool) -> bool {
+field_is_supported :: proc "contextless" (field: Field, pointer, pad: bool) -> bool {
 	switch field.page {
 	case PAGE_KEYBOARD:
 		return true

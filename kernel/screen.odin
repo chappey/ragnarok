@@ -83,7 +83,7 @@ screen_run :: proc "contextless" () -> ! {
 	warned := false
 	for {
 		busy := false // waiting for the card consumes g_display_wake, so check everything again after that
-		if virtio_gpu.is_news() {
+		if virtio_gpu.display_changed() {
 			busy = true
 			if screen_size_update(g_system) {
 				thread.raise(&g_system_wake)

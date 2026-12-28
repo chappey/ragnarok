@@ -83,7 +83,7 @@ g_picture: Resource
 @(private)
 g_width, g_height: u32
 @(private)
-g_monitors, g_shown_on: Monitors // as they are now, and at the last new picture
+g_monitors, g_monitors_shown: Monitors // as they are now, and at the last new picture
 @(private)
 g_scanouts: u32 // connectors that the card has
 @(private)
@@ -101,7 +101,7 @@ open :: proc "contextless" (pixels, pixels_most, pointer: u64, arrived: ^thread.
 	}
 	g_pixels, g_pixels_most, g_arrived = pixels, pixels_most, arrived
 	if !card_start(dev, pointer) {
-		log.line("WARN", "virtio-gpu: the card does not start")
+		log.line("WARN", "virtio-gpu: cannot start the device")
 		return false
 	}
 	return true
@@ -144,7 +144,7 @@ stop :: proc "contextless" () {
 }
 
 // Whether the size of the screen may have changed since the last call.
-is_news :: proc "contextless" () -> bool {
+display_changed :: proc "contextless" () -> bool {
 	if !g_on || arch.mmio_read32(g_device.config + EVENTS_READ) & EVENT_DISPLAY == 0 {
 		return false
 	}
@@ -181,7 +181,7 @@ show :: proc "contextless" (width, height: u32, parts: []Rect) -> bool {
 	if width == 0 || height == 0 || u64(width) * u64(height) > g_pixels_most || len(parts) > PARTS_MOST {
 		return false
 	}
-	if width != g_width || height != g_height || g_monitors != g_shown_on {
+	if width != g_width || height != g_height || g_monitors != g_monitors_shown {
 		return picture_replace(width, height)
 	}
 	for r in parts {
@@ -223,7 +223,7 @@ picture_replace :: proc "contextless" (width, height: u32) -> bool {
 	flush.r, flush.resource = all, u32(new)
 	ok := requests_send()
 	if ok {
-		g_picture, g_width, g_height, g_shown_on = new, width, height, on
+		g_picture, g_width, g_height, g_monitors_shown = new, width, height, on
 	}
 	if unused := old if ok else new; unused != .None {
 		request(Unref, .Resource_Unref).resource = u32(unused)
@@ -270,8 +270,8 @@ pointer_move :: proc "contextless" (x, y: u32) -> bool {
 // Finds the monitor. Each has a pointer of its own, so the one it leaves gets none.
 @(private)
 pointer_place :: proc "contextless" (x, y: u32, command: Command) -> bool {
-	on := g_shown_on.list[0]
-	for m in g_shown_on.list[:g_shown_on.count] {
+	on := g_monitors_shown.list[0]
+	for m in g_monitors_shown.list[:g_monitors_shown.count] {
 		if x >= m.r.x && x - m.r.x < m.r.width {
 			on = m
 		}

@@ -10,8 +10,8 @@ import "kernel:thread"
 // Powers a hub's ports and leaves them for ports_explore. USB 2.0, 11.24.2; USB 3.2, 10.16.2
 hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	route := d.route
-	if route.depth == HUBS_DEEP_MOST {
-		attach_failed(route, "too many hubs in a row")
+	if route.depth == HUB_DEPTH_MOST {
+		attach_warn(route, "too many hubs in a chain")
 		return
 	}
 	// Before the next response lands on top of the configuration
@@ -27,35 +27,35 @@ hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	}
 	super := route.speed >= .Super
 	if !configuration_set(d, configuration) || (super && !request(d, 0x20, SET_HUB_DEPTH, u16(route.depth), 0)) {
-		attach_failed(route, "the hub does not start")
+		attach_warn(route, "cannot start the hub")
 		return
 	}
 	kind := DESCRIPTOR_HUB_SUPER if super else DESCRIPTOR_HUB
 	head := descriptor_read(d, kind, 8, 0xA0) or_else nil
 	if len(head) < 8 || head[1] != kind || head[2] == 0 {
-		attach_failed(route, "no hub descriptor")
+		attach_warn(route, "no hub descriptor")
 		return
 	}
 	ports := min(head[2], 15) // what a route can name
 	think_time := (head[3] >> 5) & 3 if route.speed == .High else 0
 	power_ms := u64(head[5]) * 2
 	if !d.host.hub(d.host, d.number, ports, think_time) {
-		attach_failed(route, "the controller refuses the hub")
+		attach_warn(route, "the controller refuses the hub")
 		d.refused = true
 		return
 	}
 
 	packet := int(endpoint.packet & 0x7FF)
 	if packet == 0 || packet > HUB_REPORT_MOST {
-		attach_failed(route, "a hub that reports no changes")
+		attach_warn(route, "a hub without an interrupt endpoint")
 		return
 	}
 	d.hub_pipe = device_pipe(d, endpoint)
 	if d.hub_pipe == nil {
-		attach_failed(route, "the hub does not start")
+		attach_warn(route, "cannot start the hub")
 		return
 	}
-	d.hub_pipe.told = &d.hub_told
+	d.hub_pipe.hub_ports = &d.hub_reported
 	for &report in d.hub_pipe.reports {
 		report = d.buffer[d.taken:][:packet]
 		d.taken += HUB_REPORT_MOST
@@ -66,7 +66,7 @@ hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	}
 	thread.sleep_ms(power_ms + DEBOUNCE_MS)
 	d.hub_ports = ports
-	intrinsics.atomic_or(&d.hub_told, 1 << (ports + 1) - 2)
+	intrinsics.atomic_or(&d.hub_reported, 1 << (ports + 1) - 2)
 	ports_changed()
 }
 

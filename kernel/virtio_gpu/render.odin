@@ -106,7 +106,7 @@ render_command :: proc "contextless" (c: ^ipc.Gpu_Command) -> bool {
 	r := &g_resources[row]
 	#partial switch c.op {
 	case .Create:
-		return resource_make(c, r)
+		return resource_3d_create(c, r)
 	case .Release:
 		if r.layers == 0 {
 			return false
@@ -154,7 +154,7 @@ context_reset :: proc "contextless" () -> bool {
 }
 
 @(private="file")
-resource_make :: proc "contextless" (c: ^ipc.Gpu_Command, r: ^ipc.Gpu_Made) -> bool {
+resource_3d_create :: proc "contextless" (c: ^ipc.Gpu_Command, r: ^ipc.Gpu_Made) -> bool {
 	if r.layers != 0 {
 		return false
 	}
