@@ -83,7 +83,7 @@ match_quality :: proc "contextless" (words: ^Words, address, title: string, loos
 
 @(private = "file")
 is_word :: proc "contextless" (c: u8) -> bool {
-	return c >= '0' && c <= '9' || strings.lower(c) >= 'a' && strings.lower(c) <= 'z' || c >= 0x80
+	return c >= '0' && c <= '9' || strings.is_letter(c) || c >= 0x80
 }
 
 // How well one word fits: our choice, all of these numbers.

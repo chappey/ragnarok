@@ -378,7 +378,7 @@ inline_mark :: proc "contextless" (m: ^Reader, text: string, extensions: Extensi
 }
 
 is_sign :: proc "contextless" (c: u8) -> bool {
-	return c > ' ' && c < 0x7F && !(c >= '0' && c <= '9') && !(strings.lower(c) >= 'a' && strings.lower(c) <= 'z')
+	return c > ' ' && c < 0x7F && !(c >= '0' && c <= '9') && !strings.is_letter(c)
 }
 
 // The next run of exactly that length, or -1. 6.1

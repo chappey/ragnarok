@@ -58,7 +58,7 @@ ORIGIN_MOST :: 1 << 40 // pixels from the axes, so that columns stay exact
 
 @(private = "file")
 letter_is :: proc "contextless" (c: u8) -> bool {
-	return strings.lower(c) >= 'a' && strings.lower(c) <= 'z'
+	return strings.is_letter(c)
 }
 
 @(private = "file")

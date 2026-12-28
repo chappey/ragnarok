@@ -139,7 +139,7 @@ tag_read :: proc "contextless" (text: string) -> (t: Token, end: int) {
 		}
 	}
 	t.prefix, t.name = text[start:max(first - 1, start)], text[first:at]
-	if t.name == "" || !(t.name[0] == '_' || t.name[0] >= 0x80 || (strings.lower(t.name[0]) >= 'a' && strings.lower(t.name[0]) <= 'z')) {
+	if t.name == "" || !(t.name[0] == '_' || t.name[0] >= 0x80 || strings.is_letter(t.name[0])) {
 		return {}, 0
 	}
 	first = at

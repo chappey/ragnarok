@@ -124,7 +124,7 @@ place_after :: proc "contextless" (at: int) -> int {
 
 @(private="file")
 is_word_byte :: proc "contextless" (c: u8) -> bool {
-	return c >= '0' && c <= '9' || strings.lower(c) >= 'a' && strings.lower(c) <= 'z' || c >= 0x80 || c == '$'
+	return c >= '0' && c <= '9' || strings.is_letter(c) || c >= 0x80 || c == '$'
 }
 
 @(private="file")

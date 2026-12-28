@@ -146,7 +146,7 @@ number_next :: proc "contextless" (r: ^Reader) -> (value: f64, ok: bool) {
 length_next :: proc "contextless" (r: ^Reader) -> (v: Length, ok: bool) {
 	v.number = number_next(r) or_return
 	first := r.at
-	for r.at < len(r.text) && (r.text[r.at] == '%' || (strings.lower(r.text[r.at]) >= 'a' && strings.lower(r.text[r.at]) <= 'z')) {
+	for r.at < len(r.text) && (r.text[r.at] == '%' || strings.is_letter(r.text[r.at])) {
 		r.at += 1
 	}
 	unit := r.text[first:r.at]
@@ -272,7 +272,7 @@ transform_read :: proc "contextless" (text: string) -> draw.Mat2D {
 	for {
 		gap_skip(&r)
 		first := r.at
-		for r.at < len(text) && strings.lower(text[r.at]) >= 'a' && strings.lower(text[r.at]) <= 'z' {
+		for r.at < len(text) && strings.is_letter(text[r.at]) {
 			r.at += 1
 		}
 		name := text[first:r.at]
@@ -290,7 +290,7 @@ transform_read :: proc "contextless" (text: string) -> draw.Mat2D {
 		count := 0
 		for count < 6 {
 			n[count] = number_next(&r) or_break
-			for r.at < len(text) && strings.lower(text[r.at]) >= 'a' && strings.lower(text[r.at]) <= 'z' { // px or deg
+			for r.at < len(text) && strings.is_letter(text[r.at]) { // px or deg
 				r.at += 1
 			}
 			count += 1

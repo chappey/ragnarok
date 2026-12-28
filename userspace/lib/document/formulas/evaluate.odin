@@ -268,7 +268,7 @@ parentheses_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) 
 @(private="file")
 name_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 	at := p.at
-	for p.at < len(p.text) && strings.lower(p.text[p.at]) >= 'a' && strings.lower(p.text[p.at]) <= 'z' {
+	for p.at < len(p.text) && strings.is_letter(p.text[p.at]) {
 		p.at += 1
 	}
 	name := p.text[at:p.at]

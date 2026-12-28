@@ -259,8 +259,8 @@ units_convert :: proc "contextless" (from, name: string) {
 	number := ""
 	unit: ^Unit
 	for i in 0 ..< len(from) {
-		is_letter := strings.lower(from[i]) >= 'a' && strings.lower(from[i]) <= 'z'
-		if !is_letter || i > 0 && strings.lower(from[i - 1]) >= 'a' && strings.lower(from[i - 1]) <= 'z' {
+		is_letter := strings.is_letter(from[i])
+		if !is_letter || i > 0 && strings.is_letter(from[i - 1]) {
 			continue
 		}
 		if unit = unit_find(from[i:]); unit != nil {

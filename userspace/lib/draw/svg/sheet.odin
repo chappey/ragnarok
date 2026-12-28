@@ -153,7 +153,7 @@ selector_read :: proc "contextless" (text: string) -> (rule: Rule, ok: bool) {
 		} else if at > 0 {
 			return
 		}
-		for at < len(text) && ((strings.lower(text[at]) >= 'a' && strings.lower(text[at]) <= 'z') || text[at] == '-' || text[at] == '_' || text[at] >= 0x80 || (text[at] >= '0' && text[at] <= '9')) {
+		for at < len(text) && (strings.is_letter(text[at]) || text[at] == '-' || text[at] == '_' || text[at] >= 0x80 || (text[at] >= '0' && text[at] <= '9')) {
 			at += 1
 		}
 		name := text[first:at]

@@ -243,7 +243,7 @@ Conversion :: struct {
 
 @(private = "file")
 is_letter :: proc "contextless" (c: u8) -> bool {
-	return (strings.lower(c) >= 'a' && strings.lower(c) <= 'z') || c >= 0x80
+	return strings.is_letter(c) || c >= 0x80
 }
 
 @(private = "file")

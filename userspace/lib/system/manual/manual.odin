@@ -182,5 +182,5 @@ ends :: proc "contextless" (rest: string, number: Number) -> bool {
 
 @(private)
 is_letter :: proc "contextless" (c: u8) -> bool {
-	return strings.lower(c) >= 'a' && strings.lower(c) <= 'z' || c == '_'
+	return strings.is_letter(c) || c == '_'
 }
