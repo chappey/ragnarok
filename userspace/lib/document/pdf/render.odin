@@ -563,19 +563,19 @@ glyph_draw :: proc "contextless" (user_ptr: rawptr, g: ^Glyph) {
 	}
 	switch s.mode {
 	case 1, 2, 5, 6:
-		// The width is in the coordinates of the page, and the path in those of the glyph.
+		// The width and the dashes are in the coordinates of the page, and the path in those of the glyph.
 		scale := draw.mat2d_size(s.ctm) / draw.mat2d_size(m)
 		stroke := stroke_make(s, s.line_width * scale)
-		for &length in s.dash[:s.dash_count] {
+		dashes := s.dash
+		for &length in dashes[:s.dash_count] {
 			length *= scale
 		}
+		stroke.dash = dashes[:s.dash_count]
+		stroke.phase *= scale
 		if s.mode == 2 || s.mode == 6 {
 			shape_both(r, w, s, &r.glyph, m, .Non_Zero, &stroke)
 		} else {
 			shape_paint(r, w, s, &s.stroke, &r.glyph, m, .Non_Zero, &stroke)
-		}
-		for &length in s.dash[:s.dash_count] {
-			length /= scale
 		}
 	}
 	if s.mode >= 4 {
