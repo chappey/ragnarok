@@ -5,12 +5,11 @@ import "kernel:arch"
 import "kernel:interrupt"
 import "kernel:memory"
 
-// What only threads of programs need: they come and go, can be told to stop waiting, and share page
-// tables that change under them.
+// Program threads: unlike kernel threads they end, can be cancelled, and have page tables of their own.
 
-PROGRAM_THREADS_MOST :: 64 // one for each task; each has a stack in the kernel from the boot on
+PROGRAM_THREADS_MOST :: 64 // one for each task; their kernel stacks are allocated at boot
 
-// Starts a thread in a row that is free, under the program's page tables. 0 without room.
+// Starts a thread with the program's page tables. 0 if the table is full.
 program_start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, vspace: memory.Phys_Addr, argument: rawptr, begin: [3]u64) -> Id {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
@@ -27,14 +26,14 @@ program_start :: proc "contextless" (name: string, entry: proc "contextless" () 
 	return 0
 }
 
-// Where the calling thread is to begin in its program.
+// Returns the initial user state of the calling thread: entry, stack pointer, argument.
 begin :: proc "contextless" () -> [3]u64 {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
 	return g_threads_cold[g_core_states[arch.core().index].current].begin
 }
 
-// Ends the calling thread of a program. Its row is free once another thread has the core.
+// Ends the calling program thread. g_lock keeps its row and stack from reuse until the switch is done.
 exit :: proc "contextless" () -> ! {
 	arch.lock(&g_lock)
 	g_threads[g_core_states[arch.core().index].current].state = .None
@@ -42,8 +41,8 @@ exit :: proc "contextless" () -> ! {
 	arch.trap()
 }
 
-// Makes a thread enter the kernel soon if it runs, and return if it waits and may be cancelled, now and
-// from here on.
+// Interrupts a running thread so that it enters the kernel, and ends its cancellable wait. Later
+// cancellable waits return at once too.
 cancel :: proc "contextless" (id: Id) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
@@ -57,13 +56,14 @@ cancel :: proc "contextless" (id: Id) {
 	}
 }
 
-// Returns once no core has anything in its TLB that these page tables no longer say. The caller holds no
-// lock, and interrupts are on, as another core may want the same of this one. AMD64 APM vol. 2, 5.5.3
+// Returns once no core has stale TLB entries for these page tables. The caller must hold no lock and have
+// interrupts on, or two cores that wait for each other would deadlock. AMD64 APM vol. 2, 5.5.3
 tlb_shootdown :: proc "contextless" (vspace: memory.Phys_Addr) {
 	shootdown(vspace, .Flush)
 }
 
-// Moves every core off page tables that are about to go, and the calling thread for good if it used them.
+// Switches every core that has these page tables loaded to the kernel's, so that they can be freed. The
+// calling thread becomes a kernel thread if it used them.
 vspace_leave :: proc "contextless" (vspace: memory.Phys_Addr) {
 	shootdown(vspace, .Leave)
 }
@@ -71,15 +71,15 @@ vspace_leave :: proc "contextless" (vspace: memory.Phys_Addr) {
 @(private)
 Tlb_Request :: enum u32 {
 	None,
-	Flush, // load the same page tables again
-	Leave, // load the kernel's
+	Flush, // reload CR3
+	Leave, // load the kernel's page tables
 }
 
 @(private)
 shootdown :: proc "contextless" (vspace: memory.Phys_Addr, request: Tlb_Request) {
 	others := false
 	{
-		// A core that loads these tables later does so under the lock, and sees what has changed.
+		// A core that loads these tables later does so under g_lock, so it sees the changes.
 		interrupts := arch.lock(&g_lock)
 		defer arch.unlock(&g_lock, interrupts)
 		self := arch.core().index
@@ -99,7 +99,7 @@ shootdown :: proc "contextless" (vspace: memory.Phys_Addr, request: Tlb_Request)
 			}
 		}
 	}
-	if !others { // mostly, as a program has one thread. What other programs are up to is no reason to wait
+	if !others { // the usual case, as a program has one thread
 		return
 	}
 	for &run in g_core_states {
@@ -109,7 +109,7 @@ shootdown :: proc "contextless" (vspace: memory.Phys_Addr, request: Tlb_Request)
 	}
 }
 
-// Does what was asked of this core. Needs g_lock.
+// Carries out the request to the calling core. Needs g_lock.
 @(private)
 tlb_request_handle :: proc "contextless" (run: ^Core_State) {
 	switch run.request {

@@ -1,7 +1,7 @@
 /*
-Threads, and what they wait for. Runs the most urgent ready threads on the cores
-and takes turns among equals. Others call init once, after interrupt.init, then
-start, and wait with an Event, a Mutex or sleep. Foundations 11
+The scheduler: preemptive, by priority, round robin among equals. Call init once,
+after interrupt.init, then start. Threads wait with an Event, a Mutex or sleep_ms.
+Foundations 11
 */
 package thread
 
@@ -12,13 +12,13 @@ import "kernel:log"
 import "kernel:memory"
 
 @(private)
-THREADS_MOST :: 48 // our choice: those of the kernel itself, besides one idle thread a core
+THREADS_MOST :: 48 // our choice: kernel threads, not counting the idle threads
 @(private)
-SLICE_US :: 10_000 // our choice: how long a thread runs while an equal one waits
+SLICE_US :: 10_000 // our choice: the time slice among threads of equal priority
 
 Priority :: enum u8 {
 	Normal,
-	Urgent, // short work that a device waits for
+	Urgent, // short work for a device
 }
 
 State :: enum u8 {
@@ -28,21 +28,20 @@ State :: enum u8 {
 	Waiting,
 }
 
-// The row of a thread. 0 is none; the first ones are the idle threads, each at its core's index plus 1. Not
-// the number of a wait, which is a thread and one of its events.
+// Index into g_threads. 0 is none. The idle thread of core i has i + 1.
 Id :: distinct u32
 
-// What the scheduler reads for every thread.
+// The fields that scheduling needs. The others are in Thread_Cold. Foundations 2.3
 @(private)
 Thread :: struct #align (64) {
-	next, previous: Id, // in the one queue it is in. Foundations 7.1
-	stack:          u64, // where its registers are while it does not run
+	next, previous: Id, // links of the queue it is in. Foundations 7.1
+	stack:          u64, // the stack pointer while it does not run; its registers are saved there
 	deadline_us:    u64, // 0 is none
-	queue:          ^Queue, // or nil
-	vspace:         memory.Phys_Addr, // the page tables of its program, 0 for a thread of the kernel
+	queue:          ^Queue, // the wait queue it is in, or nil
+	vspace:         memory.Phys_Addr, // the page tables of its program, 0 for a kernel thread
 	stack_top:      u64,
-	core:           u32, // where it runs, or did last
-	slice_left_us:  u32, // of its slice
+	core:           u32, // the core it runs on, or last ran on
+	slice_left_us:  u32,
 	state:          State,
 	priority:       Priority,
 	timed_out:      bool,
@@ -54,23 +53,23 @@ Thread_Cold :: struct {
 	name:   string,
 	entry:  proc "contextless" () -> !,
 	argument: rawptr,
-	begin:  [3]u64, // of a program's thread: the address, the stack and the argument
+	begin:  [3]u64, // initial user state of a program thread: entry, stack pointer, argument
 	ran_us: u64,
-	waits:  int, // events it waits for now
-	woken:  int, // which of them was raised
+	waits:  int, // number of events it waits for
+	woken:  int, // index of the event that woke it
 	can_cancel, cancelled: bool,
 }
 
-// What one core does.
+// The scheduler's state for one core.
 @(private)
 Core_State :: struct #align (64) {
-	current:      Id, // its thread, 0 until the core has started
-	vspace:       memory.Phys_Addr, // the page tables it has loaded, 0 for the kernel's
-	request:      Tlb_Request, // what another core wants done about them
+	current:      Id, // the running thread, 0 until the core has started
+	vspace:       memory.Phys_Addr, // the page tables in CR3, 0 for the kernel's
+	request:      Tlb_Request, // set by another core that changed them
 	sleeping:     u32,
-	since_us:     u64, // when the thread got the core
+	since_us:     u64, // when `current` was switched in
 	slice_end_us: u64,
-	sleepers:     []Id, // the threads with a deadline that waited last on this core
+	sleepers:     []Id, // threads with a deadline that blocked on this core, unsorted
 }
 
 @(private)
@@ -78,7 +77,7 @@ Queue :: struct {
 	first, last: Id,
 }
 
-// One lock for everything here: simple, and short enough for a desktop's cores.
+// Guards all scheduler state. One lock is enough for the core count of a desktop.
 @(private)
 g_lock := arch.Lock{rank = .Threads}
 @(private)
@@ -86,19 +85,19 @@ g_threads: []Thread
 @(private)
 g_threads_cold: []Thread_Cold
 @(private)
-g_count:   Id // rows of the kernel in use, without row 0
+g_count:   Id // the last row in use by a kernel thread
 @(private)
-g_programs_first: Id // the row from which on threads of programs are
+g_programs_first: Id // the first row for program threads
 @(private)
 g_core_states:    []Core_State
 @(private)
-g_idle:    []u64 // a bit for each core that has nothing to do and is not yet sent anything
+g_idle:    []u64 // a bit for each core that is idle and has not been sent a reschedule IPI
 @(private)
 g_ready:   [Priority]Queue
 @(private)
 g_reschedule_vector: u8
 
-// Turns the code that calls it into the first thread, then starts the other cores.
+// Makes the caller the first thread, then starts the other cores.
 init :: proc "contextless" () {
 	cores := len(interrupt.g_cores)
 	g_programs_first = Id(1 + cores + THREADS_MOST)
@@ -133,7 +132,7 @@ init :: proc "contextless" () {
 	cores_start_all()
 }
 
-// Starts a thread, if there is room. Only the first thread may call it, during boot.
+// Starts a kernel thread, or logs a warning if the table is full. Only the first thread may call it, during boot.
 start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, priority := Priority.Normal) {
 	if g_count + 1 == g_programs_first {
 		log.line("WARN", "Threads: no room for another")
@@ -154,9 +153,9 @@ stack_new :: proc "contextless" () -> (top, stack: u64) {
 	return top, arch.stack_prepare(top, thread_begin)
 }
 
-// What the calling thread of a program was started with.
+// Returns the `argument` that the calling program thread was started with.
 argument :: proc "contextless" () -> rawptr {
-	// Needs no lock: only this core changes what it runs, and an argument stays as it was at the start.
+	// No lock: only this core changes its `current`, and `argument` never changes while the thread lives.
 	interrupts := arch.interrupts_off()
 	defer if interrupts {
 		arch.sti()
@@ -164,7 +163,7 @@ argument :: proc "contextless" () -> rawptr {
 	return g_threads_cold[g_core_states[arch.core().index].current].argument
 }
 
-// The first thing a new thread runs, with the lock that schedule was called under.
+// The first code of a new thread. Releases the g_lock that schedule still holds.
 @(private)
 thread_begin :: proc "c" () -> ! {
 	entry := g_threads_cold[g_core_states[arch.core().index].current].entry
@@ -186,7 +185,7 @@ Info :: struct {
 	ran_us: u64,
 }
 
-// Describes the threads one by one, from 1. The zero one for a number without a row.
+// Describes the thread in a row, counted from 1. Zero if there is no such row.
 info :: proc "contextless" (number: int) -> (i: Info) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
@@ -203,8 +202,8 @@ info :: proc "contextless" (number: int) -> (i: Info) {
 
 // Everything below needs g_lock.
 
-// Gives this core to the thread that should have it now, and returns when the caller's turn is
-// back. The lock stays held across the switch: the next thread lets go of it.
+// Switches to the most urgent ready thread, and returns when the caller runs again. g_lock stays held
+// across the switch, and the next thread releases it.
 @(private)
 schedule :: proc "contextless" () {
 	index := arch.core().index
@@ -228,7 +227,7 @@ schedule :: proc "contextless" () {
 			return
 		}
 		t.state = .Ready
-		if !is_idle && now < run.slice_end_us { // it gave way to more urgent work, and is still next
+		if !is_idle && now < run.slice_end_us { // preempted: it keeps its turn and the rest of its slice
 			t.slice_left_us = u32(run.slice_end_us - now)
 			queue_push_first(&g_ready[t.priority], old)
 		} else if !is_idle {
@@ -250,19 +249,19 @@ schedule :: proc "contextless" () {
 	g_threads[next].state = .Running
 	g_threads[next].core = index
 	timer_set(run, next == own_idle)
-	// A thread of the kernel runs under any program's tables, as they all hold the kernel's half.
+	// A kernel thread keeps the loaded page tables: every vspace maps the kernel.
 	if vspace := g_threads[next].vspace; vspace != 0 {
 		arch.kernel_stack_set(g_threads[next].stack_top)
 		if vspace != run.vspace {
 			run.vspace = vspace
 			arch.write_cr3(u64(vspace))
-			intrinsics.atomic_store_explicit(&run.request, .None, .Release) // that did it too
+			intrinsics.atomic_store_explicit(&run.request, .None, .Release) // loading CR3 flushed the TLB
 		}
 	}
 	arch.stack_exchange(&g_threads[old].stack, g_threads[next].stack)
 }
 
-// Wakes this core for the first deadline, or at the end of the slice.
+// Sets the timer for the earliest deadline on this core or the end of the slice.
 @(private)
 timer_set :: proc "contextless" (run: ^Core_State, is_idle: bool) {
 	wake := max(u64) if is_idle else run.slice_end_us
@@ -277,7 +276,7 @@ timer_set :: proc "contextless" (run: ^Core_State, is_idle: bool) {
 	arch.apic_timer_start(wake - now if wake > now else 1)
 }
 
-// For interrupt.init.
+// The timer's interrupt handler, for interrupt.init.
 timer_fired :: proc "contextless" (_: rawptr) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
@@ -290,12 +289,12 @@ timer_fired :: proc "contextless" (_: rawptr) {
 			continue
 		}
 		g_threads[id].timed_out = true
-		wake(id) // takes it out of the sleepers, so another one is at i now
+		wake(id) // moves the last sleeper to i
 	}
 	schedule()
 }
 
-// Lets a new or waiting thread run, and tells a core that should run it.
+// Makes a new or waiting thread ready, and sends a reschedule IPI to a core that should run it.
 @(private)
 wake :: proc "contextless" (id: Id) {
 	t := &g_threads[id]
@@ -321,12 +320,12 @@ wake :: proc "contextless" (id: Id) {
 	core, found := core_pick(t)
 	if found {
 		g_idle[core / 64] &~= 1 << (core % 64)
-		arch.ipi_send(interrupt.g_cores[core], g_reschedule_vector) // even if it is this one
+		arch.ipi_send(interrupt.g_cores[core], g_reschedule_vector) // may be this core
 	}
 }
 
-// The core where it ran last if that is idle, as its data may still be there; then any idle
-// one; then one that does less urgent work.
+// Picks the core that the thread last ran on if it is idle, as its caches may still be warm, then any idle
+// core, then one that runs a less urgent thread.
 @(private)
 core_pick :: proc "contextless" (t: ^Thread) -> (core: u32, ok: bool) {
 	if g_idle[t.core / 64] & (1 << (t.core % 64)) != 0 {
@@ -345,7 +344,7 @@ core_pick :: proc "contextless" (t: ^Thread) -> (core: u32, ok: bool) {
 	return
 }
 
-// Stops the calling thread until ready, or false at the deadline; 0 sets none.
+// Blocks the calling thread until wake. False if the deadline passed or it was cancelled. A deadline of 0 is none.
 @(private)
 block :: proc "contextless" (queue: ^Queue, deadline_us: u64, first := false) -> bool {
 	c := arch.core()

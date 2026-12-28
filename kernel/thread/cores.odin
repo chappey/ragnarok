@@ -19,7 +19,7 @@ START_AGAIN_US :: u64(10_000) // our choice
 g_running: u32 = 1 // cores that have started
 
 @(private)
-g_start_clock: u64 // what a starting core read from its clock
+g_start_clock: u64 // the TSC of the core that started last, read as it started
 
 @(private)
 cores_start_all :: proc "contextless" () {
@@ -32,8 +32,8 @@ cores_start_all :: proc "contextless" () {
 	}
 }
 
-// One after the other, as they share the start pages. One that comes after we gave up on it finds all as it was, and
-// joins then.
+// Starts the cores one by one, as they share the start pages. A core that starts after its timeout still finds its
+// stack and startup data in place, and joins late.
 @(private)
 cores_start :: proc "contextless" (pages: u64) {
 	cores := memory.boot_push(arch.Core, len(interrupt.g_cores) - 1)
@@ -54,13 +54,13 @@ cores_start :: proc "contextless" (pages: u64) {
 				again = now + START_AGAIN_US
 			}
 			if now >= began + START_US {
-				// It may still wake up in the start pages, so nobody else can use them.
+				// It may still start and use the start pages, so no other core can have them.
 				log.line("WARN", "Cores: one does not start, so the rest stay off")
 				return
 			}
 			arch.pause()
 		}
-		// Deadlines are shared, so every core must tell the same time. AMD64 APM vol. 2, 13.2.4
+		// Cores compare each other's deadlines, so their TSCs must agree. AMD64 APM vol. 2, 13.2.4
 		if g_start_clock < before || g_start_clock > arch.rdtsc() {
 			log.line("WARN", "Cores: the clocks of two cores differ")
 		}

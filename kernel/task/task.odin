@@ -1,6 +1,6 @@
 /*
-Tasks: programs in Ring 3, each with a vspace, handles and a limit on its memory, and all of that gone
-once its thread has ended. main calls init; the exception handler calls fault. Kernel ABI
+Tasks: programs in Ring 3, each with one thread, a vspace, handles and a memory limit. All of it is freed
+when the thread ends. main calls init, and the exception handler calls fault. Kernel ABI
 */
 package task
 
@@ -16,13 +16,13 @@ TASKS_MOST :: 64 // our choice
 MAPPINGS_MOST :: 128 // our choice, for each task
 #assert(thread.PROGRAM_THREADS_MOST == TASKS_MOST)
 
-// Where a task finds its memory. What lies between is not mapped, so running over an end faults.
-IMAGE_AT  :: memory.Virt_Addr(0x4000_0000_0000) // what every program is linked for
+// The address space of a task. The gaps between are unmapped, so an overrun faults.
+IMAGE_AT  :: memory.Virt_Addr(0x4000_0000_0000) // the link address of every program
 @(private)
 STACK_AT  :: IMAGE_AT + 1 << 30
 SHARED_AT :: IMAGE_AT + 2 << 30
 @(private)
-FREE_AT   :: IMAGE_AT + 4 << 30 // where region_map looks for room
+FREE_AT   :: IMAGE_AT + 4 << 30 // where region_map starts to search for a free range
 
 @(private)
 Mapping :: struct {
@@ -33,26 +33,26 @@ Mapping :: struct {
 }
 
 Task :: struct {
-	name:       string, // for people
-	label:      [16]u8, // where it is if the program brought it
+	name:       string, // for logs
+	label:      [16]u8, // backs `name` if it came from the image
 	// Guarded by g_lock
 	refs:       u32,
 	generation: u32,
 	used:       bool,
 	started:    bool,
-	is_closing: bool, // it gets no more handles
-	has_ended:  bool, // nothing of it is left but this row
-	pages:      u64, // that count against its limit, without page tables
+	is_closing: bool, // handle_add fails from now on
+	has_ended:  bool, // everything but this row is freed
+	pages:      u64, // counted against pages_most, as are the page tables in vspace.tables
 	pages_most: u64,
 	thread_id:  thread.Id, // 0 before it starts and once it ends
-	handles:    []Handle, // the same for whoever has this row next
+	handles:    []Handle, // belongs to the row, and the next task reuses it
 
 	stopping:   bool, // atomic
-	ended:      thread.Event, // raised for good once it is gone
-	// Only its own thread touches these once it runs
+	ended:      thread.Event, // raised once has_ended is set, and stays raised
+	// Only its own thread changes these once it runs
 	vspace:     memory.Vspace,
 	mappings:   [MAPPINGS_MOST]Mapping,
-	begin:      [3]u64, // the entry, the stack and the argument
+	begin:      [3]u64, // entry, stack pointer, argument
 	code:       memory.Code,
 }
 
@@ -71,7 +71,7 @@ init :: proc "contextless" () {
 	interrupt.g_program_interrupted = stopping_check
 }
 
-// How many there are that have not ended.
+// The number of tasks that have not ended.
 count :: proc "contextless" () -> (tasks: u32) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
@@ -81,7 +81,7 @@ count :: proc "contextless" () -> (tasks: u32) {
 	return
 }
 
-// What the program of a thread has. Zero for a thread without one.
+// The memory use of the task with this thread. Zero for a kernel thread.
 memory_of :: proc "contextless" (id: thread.Id) -> (m: ipc.Task_Memory) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
@@ -90,7 +90,7 @@ memory_of :: proc "contextless" (id: thread.Id) -> (m: ipc.Task_Memory) {
 			continue
 		}
 		m.own, m.most = t.pages + t.vspace.tables, t.pages_most
-		for mapping in t.mappings { // it may change them meanwhile, but the rows of regions stay
+		for mapping in t.mappings { // the task may change them meanwhile, but region rows are never freed
 			if r := mapping.region; r != nil && r.owned && (r.owner != u32(i) || r.owner_generation != t.generation) {
 				m.shared += mapping.pages
 			}
@@ -104,8 +104,8 @@ current :: proc "contextless" () -> ^Task {
 	return (^Task)(thread.argument())
 }
 
-// Makes a task of a PE image, with one reference, that does nothing until start. The image may change
-// while this reads it, so every number is read once. Its headers are not mapped.
+// Creates a task from a PE image, with one reference. It runs once start is called. Another task may write to
+// the image meanwhile, so every field is read only once. The headers are not mapped.
 create :: proc "contextless" (name: string, file: ^memory.Region, pages_most: u64) -> (t: ^Task, error: Error) {
 	{
 		interrupts := arch.lock(&g_lock)
@@ -137,10 +137,10 @@ create :: proc "contextless" (name: string, file: ^memory.Region, pages_most: u6
 }
 
 @(private)
-LABEL_AT :: 0x28 // in the DOS header, where PE reserves 20 bytes that nobody uses
+LABEL_AT :: 0x28 // offset of the program's name in the DOS header, in 20 reserved bytes
 
-// Sections in rising order, at least a page apart, and nothing else: no imports and no relocations. All
-// headers are in the first page. Kernel ABI 5.1
+// Accepts only images whose headers fit in the first page, with page-aligned sections in ascending order, no
+// imports and no relocations. Kernel ABI 5.1
 @(private)
 image_load :: proc "contextless" (t: ^Task, file: ^memory.Region) -> Error {
 	first, _ := memory.region_run(file, 0, 1)
@@ -194,7 +194,7 @@ image_load :: proc "contextless" (t: ^Task, file: ^memory.Region) -> Error {
 	return .None
 }
 
-// New zeroed pages that count against the task's limit, as does their index, with one reference.
+// Allocates a region of zeroed pages with one reference. The pages and their page list count against the task's limit.
 @(private)
 region_create :: proc "contextless" (t: ^Task, pages: u64) -> (r: ^memory.Region, error: Error) {
 	{
@@ -203,7 +203,7 @@ region_create :: proc "contextless" (t: ^Task, pages: u64) -> (r: ^memory.Region
 		if pages == 0 {
 			return nil, .Bad_Argument
 		}
-		// First without the index, whose sum could wrap.
+		// Check `pages` alone first, as region_cost could wrap.
 		if used := t.pages + t.vspace.tables; used > t.pages_most || pages > t.pages_most - used || memory.region_cost(pages) > t.pages_most - used {
 			return nil, .No_Memory
 		}
@@ -228,8 +228,8 @@ region_create :: proc "contextless" (t: ^Task, pages: u64) -> (r: ^memory.Region
 	return nil, error
 }
 
-// Lets a task that does not run yet reach a region at SHARED_AT or behind what is there, and tells it
-// where: that is the argument of its entry.
+// Maps a region into a task that has not started, at SHARED_AT or after its last mapping. The task gets SHARED_AT
+// as the argument of its entry point.
 share :: proc "contextless" (t: ^Task, r: ^memory.Region, rights: Rights) -> Error {
 	at := SHARED_AT
 	for m in t.mappings {
@@ -241,7 +241,7 @@ share :: proc "contextless" (t: ^Task, r: ^memory.Region, rights: Rights) -> Err
 	return map_part(t, r, 0, r.pages, at, rights)
 }
 
-// Maps part of a region, which gets a reference for it.
+// Maps part of a region. The mapping holds a reference to it.
 @(private)
 map_part :: proc "contextless" (t: ^Task, r: ^memory.Region, first, pages: u64, at: memory.Virt_Addr, rights: Rights) -> Error {
 	mapping: ^Mapping
@@ -249,7 +249,7 @@ map_part :: proc "contextless" (t: ^Task, r: ^memory.Region, first, pages: u64, 
 		if m.region == nil {
 			mapping = &m
 		} else if at < mapping_end(m) && m.start < at + memory.Virt_Addr(pages * memory.PAGE_SIZE) {
-			return .Bad_Argument // something is there
+			return .Bad_Argument // overlaps another mapping
 		}
 	}
 	if mapping == nil {
@@ -284,7 +284,7 @@ mapping_end :: proc "contextless" (m: Mapping) -> memory.Virt_Addr {
 	return m.start + memory.Virt_Addr(m.pages * memory.PAGE_SIZE)
 }
 
-// Takes a mapping away, on all cores, and then its reference.
+// Removes a mapping, flushes it from every TLB, then drops its reference.
 @(private)
 unmap :: proc "contextless" (t: ^Task, m: ^Mapping) {
 	memory.vspace_unmap(&t.vspace, m.start, m.pages * memory.PAGE_SIZE)
@@ -299,7 +299,7 @@ mapping_drop :: proc "contextless" (m: ^Mapping) {
 	object_unref(r)
 }
 
-// Gives a task something of the kernel's own. Returns its handle there, or 0.
+// Gives a task a handle to an object of the kernel, with a reference of its own. 0 if the table is full.
 grant :: proc "contextless" (t: ^Task, object: Object, rights: Rights) -> u64 {
 	{
 		interrupts := arch.lock(&g_lock)
@@ -326,18 +326,18 @@ start :: proc "contextless" (t: ^Task) -> Error {
 			return .None
 		}
 	}
-	teardown(t) // nobody could ever start it again
+	teardown(t) // `started` is set, so it cannot be started again
 	return .No_Memory
 }
 
 @(private)
 enter :: proc "contextless" () -> ! {
 	b := thread.begin()
-	// As after a call: an empty return address, and room for four arguments above it.
+	// The stack looks as it does after a call: a zero return address, and 32 bytes of shadow space above it.
 	arch.program_enter(b[0], b[1] - 40, b[2])
 }
 
-// Tells a task to end, and returns at once. `ended` is raised when it has.
+// Asks a task to end, without waiting. `ended` is raised once it has.
 stop :: proc "contextless" (t: ^Task) {
 	unused := false
 	{
@@ -356,7 +356,7 @@ stop :: proc "contextless" (t: ^Task) {
 	}
 }
 
-// Ends the calling task if it is to stop.
+// Ends the calling task if stop was called on it.
 @(private)
 stopping_check :: proc "contextless" () {
 	if intrinsics.atomic_load(&current().stopping) {
@@ -367,36 +367,36 @@ stopping_check :: proc "contextless" () {
 // Ends the calling task, and its thread with it.
 @(private)
 exit :: proc "contextless" () -> ! {
-	arch.sti() // other cores may want something of this one
+	arch.sti() // vspace_leave needs interrupts on
 	t := current()
 	{
 		interrupts := arch.lock(&g_lock)
 		defer arch.unlock(&g_lock, interrupts)
-		t.thread_id = 0 // its row can be another task's soon, which stop must not cancel
+		t.thread_id = 0 // the thread's row can be reused soon, and stop must not cancel its next user
 	}
 	teardown(t)
 	thread.exit()
 }
 
-// What the task whose thread this is runs.
+// The image of the calling task, for unwinding.
 code :: proc "contextless" () -> memory.Code {
 	return current().code
 }
 
-// Ends the task whose thread this is, for something that it may not do.
+// Logs why, and ends the calling task.
 fault :: proc "contextless" (why: string) -> ! {
 	t := current()
 	log.line("WARN", "Task ", t.name, ": ", why)
 	exit()
 }
 
-// Gives back all that a task without a thread has, and says that it is over.
+// Frees everything but the row of a task that has no thread, then raises `ended`.
 @(private)
 teardown :: proc "contextless" (t: ^Task) {
 	{
 		interrupts := arch.lock(&g_lock)
 		defer arch.unlock(&g_lock, interrupts)
-		t.is_closing = true // no handle comes in any more
+		t.is_closing = true // no handles can be added now
 	}
 	if t.vspace.root != 0 {
 		thread.vspace_leave(t.vspace.root)
@@ -410,7 +410,7 @@ teardown :: proc "contextless" (t: ^Task) {
 	for handle in 1 ..< u64(len(t.handles)) {
 		handle_close(t, handle)
 	}
-	// Under one lock, as the row can be used again right after it.
+	// All in one locked section: the row can be reused as soon as it ends.
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
 	intrinsics.atomic_store(&t.has_ended, true)

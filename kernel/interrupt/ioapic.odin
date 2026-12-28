@@ -14,7 +14,7 @@ IOAPIC_MASKED  :: u32(1) << 16
 
 IOAPIC :: struct {
 	registers: u64,
-	first:     u32, // the global number of its first pin
+	first:     u32, // the global interrupt number of pin 0
 	pins:      u32,
 }
 

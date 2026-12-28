@@ -1,6 +1,6 @@
 /*
-Finds the cores, hands out interrupt vectors and routes lines and messages to
-them. Drivers claim theirs through thread, which wakes the one that waits.
+Finds the cores, allocates interrupt vectors, and routes interrupt lines and MSIs.
+Drivers allocate vectors with thread.vector_alloc, which raises an Event.
 */
 package interrupt
 
@@ -11,7 +11,7 @@ import "kernel:log"
 import "kernel:memory"
 
 @(private)
-VECTOR_FIRST :: 32 // those below are exceptions
+VECTOR_FIRST :: 32 // 0 to 31 are exceptions
 
 Vector :: struct {
 	name:     string,
@@ -19,19 +19,19 @@ Vector :: struct {
 	argument: rawptr,
 }
 
-g_vectors: [256]Vector // as many as the processor has
+g_vectors: [256]Vector // indexed like the IDT
 
-g_program_interrupted: proc "contextless" () // runs before a program goes on
+g_program_interrupted: proc "contextless" () // called before an interrupt returns to Ring 3
 
 g_counts: [][256]u64 // by core, then by vector
-g_cores: []u32 // the APIC ID of every usable core, this one first
+g_cores: []u32 // the APIC ID of every usable core, the boot core first
 
 @(private)
 g_timer_vector: u8
 @(private)
 g_next := u8(VECTOR_FIRST)
 
-// Replaces the interrupt controllers of the PC with those of the MADT.
+// Masks the 8259s and all IOAPIC pins, then starts the local APIC of the boot core.
 init :: proc "contextless" (timer: proc "contextless" (argument: rawptr)) {
 	// Both 8259s may still be wired up beside the IOAPIC, so mask all their lines.
 	// https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#platforms-with-apic-and-dual-8259-support
@@ -58,19 +58,19 @@ init :: proc "contextless" (timer: proc "contextless" (argument: rawptr)) {
 	arch.apic_init(g_timer_vector)
 	cores_find()
 	g_counts = memory.boot_push([256]u64, len(g_cores))
-	if arch.apic_id() > 0xFF { // lines and messages have 8 bits for it without an IOMMU
+	if arch.apic_id() > 0xFF { // without interrupt remapping, the destination has 8 bits
 		log.line("WARN", "Interrupts: this core is out of reach for devices")
 	}
 	arch.sti()
 }
 
-// Gets the interrupt controller of a core that has just started ready.
+// Starts the local APIC of the calling core.
 core_enter :: proc "contextless" () {
 	arch.apic_init(g_timer_vector)
 	arch.sti()
 }
 
-// Counts the cores, then writes them down.
+// Fills g_cores from the MADT: the first pass counts, the second stores.
 @(private)
 cores_find :: proc "contextless" () {
 	first := arch.apic_id()
@@ -112,12 +112,12 @@ core_id :: proc "contextless" (kind: u8, body: dsa.Reader) -> (id: u32, ok: bool
 		dsa.reader_skip(&r, 2)
 		id = dsa.reader_read(&r, u32)
 		flags = dsa.reader_read(&r, u32)
-		ok = id > 0xFE && id != max(u32) // the smaller ones have an entry of the other kind
+		ok = id > 0xFE && id != max(u32) // smaller IDs have a MADT_CORE entry
 	}
 	return id, ok && !r.failed && flags & 1 != 0
 }
 
-// Returns a vector nobody else has, or 0 when they have run out.
+// Returns an unused vector, or 0 if there is none. Vectors are never freed.
 vector_alloc :: proc "contextless" (name: string, handler: proc "contextless" (argument: rawptr), argument: rawptr = nil) -> u8 {
 	if g_next == arch.VECTOR_SPURIOUS {
 		return 0
@@ -128,16 +128,16 @@ vector_alloc :: proc "contextless" (name: string, handler: proc "contextless" (a
 	return vector
 }
 
-// How many more vector_alloc can hand out.
+// The number of vectors that vector_alloc can still return.
 vectors_free :: proc "contextless" () -> int {
 	return int(arch.VECTOR_SPURIOUS - g_next)
 }
 
-// Sends one of the 16 lines of the original PC to a vector on this core. `shared` is for the one of ACPI, which may have any
-// global number, and which line_close can end.
+// Routes an ISA IRQ to a vector on the calling core. `shared` is for the ACPI interrupt (SCI), which can have any global
+// number and which line_close masks again.
 line_route :: proc "contextless" (line: u16, vector: u8, shared := false) -> bool {
-	// A line has the global number it always had, active high and by edge, unless overridden. That of ACPI is active low
-	// and by level. ACPI 6.6, table 5.9 (SCI_INT)
+	// Unless overridden, an ISA IRQ keeps its number and is active high and edge-triggered. The SCI is active low and
+	// level-triggered. ACPI 6.6, table 5.9 (SCI_INT)
 	// https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#interrupt-source-override-structure
 	global, flags := u32(line), u16(0)
 	table := acpi.g_madt
@@ -159,7 +159,7 @@ line_route :: proc "contextless" (line: u16, vector: u8, shared := false) -> boo
 		entry |= 1 << 13 // active low
 	}
 	if (flags >> 2) & 3 == 3 || (flags >> 2) & 3 == 0 && shared {
-		entry |= 1 << 15 // by level
+		entry |= 1 << 15 // level-triggered
 	}
 
 	table = acpi.g_madt
@@ -185,7 +185,7 @@ line_route :: proc "contextless" (line: u16, vector: u8, shared := false) -> boo
 }
 
 @(private)
-g_shared: IOAPIC // where the shared line is
+g_shared: IOAPIC // the one with the shared line
 @(private)
 g_shared_pin: u32
 
@@ -193,8 +193,8 @@ line_close :: proc "contextless" () {
 	ioapic_write(g_shared, g_shared_pin, IOAPIC_MASKED)
 }
 
-// What a device must write, and where, to raise the vector on a core: edge, fixed delivery. The
-// core is an index into g_cores, and its APIC ID must fit in 8 bits.
+// Returns the MSI address and data for a vector on a core: edge-triggered, fixed delivery. The core is an
+// index into g_cores, and its APIC ID must fit in 8 bits.
 // Intel SDM vol. 3, 13.11.1 and 13.11.2
 msi_compose :: proc "contextless" (vector: u8, core: u32) -> (address: u64, data: u32) {
 	return 0xFEE0_0000 | u64(g_cores[core] & 0xFF) << 12, u32(vector)
@@ -206,7 +206,7 @@ interrupt_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	if f.vector == u64(arch.VECTOR_SPURIOUS) { // AMD64 APM vol. 2, 16.4.7
 		return
 	}
-	arch.apic_eoi() // before the handler, as that may go on with another thread
+	arch.apic_eoi() // before the handler, which may switch threads
 	if vector := g_vectors[f.vector]; vector.handler != nil {
 		vector.handler(vector.argument)
 	}

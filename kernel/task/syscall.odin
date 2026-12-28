@@ -5,16 +5,15 @@ import "kernel:memory"
 import "kernel:thread"
 import "lib:sys"
 
-// The calls of a program, all there will ever be. Each argument comes from outside, so any number may be
-// in it: a wrong one gives an error and changes nothing. Kernel ABI 4
+// The system calls. Arguments are untrusted: a bad one returns an error and changes nothing. Kernel ABI 4
 
 Error :: sys.Error
 
-g_init: ^Task // the only one that may make tasks
+g_init: ^Task // the only task that may create tasks
 
 @(export, link_name="syscall_handler")
 syscall_handler :: proc "c" (call: sys.Call, a, b, c: u64) -> i64 {
-	arch.sti() // a call can take long, and other cores may want this one to flush its TLB
+	arch.sti() // a call can take long, and must not hold up a TLB shootdown
 	t := current()
 	result: i64
 	switch call {
@@ -32,11 +31,11 @@ syscall_handler :: proc "c" (call: sys.Call, a, b, c: u64) -> i64 {
 	case:               result = i64(Error.Bad_Argument)
 	}
 	stopping_check()
-	arch.cli() // until the program is back on its own stack
+	arch.cli() // until the return has switched to the user stack
 	return result
 }
 
-// Gives the caller a handle to something new, or takes that back if there is no room.
+// Returns a handle to a new object, or drops the object if the table is full.
 @(private)
 handle_install :: proc "contextless" (t: ^Task, object: Object, rights: Rights) -> i64 {
 	if handle := handle_add(t, object, rights); handle != 0 {
@@ -60,7 +59,7 @@ event_raise :: proc "contextless" (t: ^Task, handle: u64) -> Error {
 	return .None
 }
 
-// The list may hold tasks too: those count as raised once they have ended. Kernel ABI 3.4
+// Waits for events and tasks. A task counts as raised once it has ended. Kernel ABI 3.4
 @(private)
 event_wait :: proc "contextless" (t: ^Task, list, count, deadline_us: u64) -> i64 {
 	if count > thread.WAITS_MOST || (count == 0 && deadline_us == 0) || list % size_of(u32) != 0 {
@@ -74,7 +73,7 @@ event_wait :: proc "contextless" (t: ^Task, list, count, deadline_us: u64) -> i6
 		}
 		handles[i] = (^u32)(uintptr(at))^
 	}
-	events: [thread.WAITS_MOST]^thread.Event = --- // only as far as the list goes
+	events: [thread.WAITS_MOST]^thread.Event = --- // only the first `count` are set
 	objects: [thread.WAITS_MOST]Object = ---
 	kept, wrong := wait_handles_lookup(t, handles[:count], events[:], objects[:])
 	defer objects_unref(objects[:kept])
@@ -85,7 +84,8 @@ event_wait :: proc "contextless" (t: ^Task, list, count, deadline_us: u64) -> i6
 	return i64(index) if index >= 0 else i64(Error.Timeout)
 }
 
-// What the handles stand for, up to the first that is wrong, each with one more reference.
+// Looks up events and tasks, and takes a reference to each. Stops at the first bad handle; `kept` counts
+// the references taken.
 @(private)
 wait_handles_lookup :: proc "contextless" (t: ^Task, handles: []u32, events: []^thread.Event, objects: []Object) -> (kept: int, error: Error) {
 	interrupts := arch.lock(&g_lock)
@@ -103,7 +103,7 @@ wait_handles_lookup :: proc "contextless" (t: ^Task, handles: []u32, events: []^
 	return len(handles), .None
 }
 
-// What a program has written can never run: only create maps code, from an image it has checked.
+// The region never gets the Execute right: only create maps code, from an image it has checked.
 // Kernel ABI 3.3, Security 4.1
 @(private)
 region_new :: proc "contextless" (t: ^Task, pages: u64) -> i64 {
@@ -127,7 +127,7 @@ region_map :: proc "contextless" (t: ^Task, handle, address, rights: u64) -> i64
 	if at == 0 {
 		at = space_find(t, r.pages)
 	}
-	// Before any sum, so that none can wrap.
+	// Checked before any addition, which could wrap.
 	if at < memory.VSPACE_START || at > memory.VSPACE_END || r.pages > u64(memory.VSPACE_END - at) / memory.PAGE_SIZE {
 		return i64(Error.Bad_Argument)
 	}
@@ -135,7 +135,7 @@ region_map :: proc "contextless" (t: ^Task, handle, address, rights: u64) -> i64
 	return i64(at) if error == .None else i64(error)
 }
 
-// The first room for that many pages from FREE_AT on, with a page free on both sides.
+// Returns the first free range of that many pages from FREE_AT on, with an unmapped page on both sides.
 @(private)
 space_find :: proc "contextless" (t: ^Task, pages: u64) -> memory.Virt_Addr {
 	at := FREE_AT
@@ -150,7 +150,7 @@ space_find :: proc "contextless" (t: ^Task, pages: u64) -> memory.Virt_Addr {
 	return at
 }
 
-// Only all that one region_map made, so that a region is mapped whole or not at all.
+// Unmaps exactly one earlier region_map: part of a mapping cannot be unmapped.
 @(private)
 region_unmap :: proc "contextless" (t: ^Task, address, pages: u64) -> Error {
 	for &m in t.mappings {
@@ -208,7 +208,7 @@ task_grant :: proc "contextless" (t: ^Task, to, handle, rights: u64) -> i64 {
 		object = e
 	} else if r, no_region := object_find(memory.Region, t, handle, wanted + {.Grant}); no_region == .None {
 		object = r
-	} else { // of a kind that can be granted, but not like this, or not at all
+	} else { // Denied if the handle exists but lacks a right
 		return i64(Error.Denied if no_event == .Denied || no_region == .Denied else Error.Bad_Handle)
 	}
 	if slot := handle_add(child, object, wanted); slot != 0 {

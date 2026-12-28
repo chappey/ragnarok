@@ -5,10 +5,10 @@ import "kernel:memory"
 import "kernel:thread"
 import "lib:sys"
 
-// What handles stand for, and who still holds it. Kernel ABI 2 and 3
+// Handles, and the reference counts of the objects behind them. Kernel ABI 2 and 3
 
-// Our choices, for each task, with handle 0 that is none. The first one is init, which holds one for each connection
-// between two others.
+// Our choices: handles for each task, including handle 0, which is none. The first task is init, which holds one for
+// each connection between two others.
 HANDLES_MOST      :: 256
 HANDLES_MOST_INIT :: 1024
 
@@ -26,11 +26,11 @@ Handle :: struct {
 	rights: Rights,
 }
 
-// Guards all handle tables, all counts of references, and which thread a task has.
+// Guards all handle tables and reference counts, and Task.thread_id.
 @(private)
 g_lock := arch.Lock{rank = .Objects}
 @(private)
-g_events: []thread.Event // enough for every handle there can be, so one is always free
+g_events: []thread.Event // as many as there can be handles
 @(private)
 g_event_next: int
 
@@ -58,7 +58,7 @@ object_ref :: proc "contextless" (object: Object) { // needs g_lock
 	}
 }
 
-// One reference fewer. The last one frees what is behind it.
+// Drops a reference, and frees the object with the last one.
 @(private)
 object_unref :: proc "contextless" (object: Object) {
 	pages: memory.Region
@@ -80,7 +80,7 @@ object_unref :: proc "contextless" (object: Object) {
 		case ^Task:
 			o.refs -= 1
 			if o.refs == 0 && !o.started {
-				o.started, unused = true, o // so that nobody else finds it unused
+				o.started, unused = true, o // so that stop does not tear it down as well
 			} else if o.refs == 0 && o.has_ended {
 				o.used = false
 			}
@@ -94,7 +94,7 @@ object_unref :: proc "contextless" (object: Object) {
 	}
 }
 
-// The same for many. Events have nothing to free, so all of them go under one lock.
+// Drops one reference to each object. Events have nothing to free, so they share one locked section.
 @(private)
 objects_unref :: proc "contextless" (objects: []Object) {
 	{
@@ -114,7 +114,7 @@ objects_unref :: proc "contextless" (objects: []Object) {
 	}
 }
 
-// The object behind a handle, if it is of that kind and has the rights, with one more reference.
+// Looks up a handle of type T with at least these rights, and takes a reference to its object.
 @(private)
 object_find :: proc "contextless" ($T: typeid, t: ^Task, handle: u64, rights: Rights) -> (object: ^T, error: Error) {
 	interrupts := arch.lock(&g_lock)
@@ -126,7 +126,7 @@ object_find :: proc "contextless" ($T: typeid, t: ^Task, handle: u64, rights: Ri
 	return
 }
 
-// The same without a reference, so that it is only good for as long as the caller holds g_lock.
+// Like object_find without the reference: the object is only valid while the caller holds g_lock.
 @(private)
 handle_lookup :: proc "contextless" ($T: typeid, t: ^Task, handle: u64, rights: Rights) -> (object: ^T, error: Error) {
 	if handle >= u64(len(t.handles)) {
@@ -143,7 +143,7 @@ handle_lookup :: proc "contextless" ($T: typeid, t: ^Task, handle: u64, rights: 
 	return found, .None
 }
 
-// Gives a task a handle, which takes over the caller's reference if there is room, or 0.
+// Adds a handle, which takes over the caller's reference. Returns 0 and takes nothing if the table is full.
 @(private)
 handle_add :: proc "contextless" (t: ^Task, object: Object, rights: Rights) -> (handle: u64) {
 	interrupts := arch.lock(&g_lock)
