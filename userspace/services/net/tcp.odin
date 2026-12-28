@@ -227,11 +227,24 @@ tcp_take :: proc "contextless" (c: ^Connection, into: []u8) -> int {
 	n := copy(into, c.in_bytes[c.in_first:][:min(c.in_count, IN_BYTES - c.in_first)])
 	c.in_first = (c.in_first + u32(n)) % IN_BYTES
 	c.in_count -= u32(n)
-	// https://www.rfc-editor.org/rfc/rfc9293.html#section-3.8.6.2.2: tell only of windows worth using
-	if c.state == .Open && !c.peer_finished && c.in_next + IN_BYTES - c.in_count - c.in_edge >= IN_BYTES / 4 {
+	// https://www.rfc-editor.org/rfc/rfc9293.html#section-3.8.6.2.2: announce a larger window only once it has grown by a
+	// quarter. An ACK that repeats the last one would count as a duplicate, and three of those as a lost segment.
+	largest := min(IN_BYTES, 0xFFFF << window_scale(c))
+	if c.state == .Open && !c.peer_finished && i32(c.in_next + window_free(c) - c.in_edge) >= i32(largest / 4) {
 		c.ack_due = true
 	}
 	return n
+}
+
+// By how many bits the windows that we announce are shifted
+window_scale :: proc "contextless" (c: ^Connection) -> uint {
+	return IN_SCALE if c.scales else 0
+}
+
+// The window that we can announce now, in bytes
+window_free :: proc "contextless" (c: ^Connection) -> u32 {
+	scale := window_scale(c)
+	return min((IN_BYTES - c.in_count) >> scale, 0xFFFF) << scale
 }
 
 // Says that we are done. If there is more to come, that is nobody's any more, and the other side hears it.
@@ -436,10 +449,9 @@ segment_send :: proc "contextless" (c: ^Connection, sequence, length: u32, flags
 		}
 	} else {
 		header.ack = u32be(c.in_next)
-		scale := uint(IN_SCALE if c.scales else 0)
-		window := min((IN_BYTES - c.in_count) >> scale, 0xFFFF)
-		header.window = u16be(window)
-		c.in_edge = c.in_next + window << scale
+		window := window_free(c)
+		header.window = u16be(window >> window_scale(c))
+		c.in_edge = c.in_next + window
 		c.ack_due = false
 		if length == 0 { // one with data does not count as a repeated one
 			at += sack_put(c, p.body[at:])
@@ -601,6 +613,11 @@ ack_in :: proc "contextless" (c: ^Connection, header: ^Tcp, options: []u8, lengt
 		repeated(c)
 	}
 	if after(sequence, c.window_seq) || (sequence == c.window_seq && !after(c.window_ack, ack)) {
+		if c.window == 0 && told > 0 && c.next == c.una + 1 {
+			// The window opens, and the byte that probed it was dropped. Send it again now, not when the timer fires, which can
+			// take a minute after many probes.
+			c.next, c.due = c.una, 0
+		}
 		c.window, c.window_seq, c.window_ack = told, sequence, ack
 		if told == 0 {
 			c.tries = 0 // it lives and is only busy
