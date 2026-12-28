@@ -1,15 +1,15 @@
 package net
 
 /*
-Where an address is: on the internet, at home, or neither. A page from the internet has scripts, and those ask through
-this machine, so they would reach the router and all else at home. So a program can say that a request may only go to a
-public address, and it hears whether an answer came from home. Services 4.27, Security 3.34
+Whether an address is on the internet, at home, or neither. Scripts of a page run on this machine, so they could reach the
+router and other hosts at home. So a program can restrict a request to public addresses, and learns whether an answer
+came from home. Services 4.27, Security 3.34
 */
 
 Place :: enum u8 {
 	Public,
 	Home, // this machine, its link, or a network that nobody on the internet reaches
-	Other, // neither. A request for public ones does not go there, but it may be a stranger, so it is not trusted as home
+	Other, // neither: not allowed for public requests, and not trusted as home either
 }
 
 NOT_PUBLIC :: "That address is not on the internet"
@@ -27,7 +27,7 @@ Range :: struct {
 g_ranges := [?]Range {
 	{0x00_00_00_00, 8, .Other},
 	{0x0A_00_00_00, 8, .Home},
-	{0x64_40_00_00, 10, .Other}, // between a provider and its customers, so strangers are there, too
+	{0x64_40_00_00, 10, .Other}, // shared by a provider and its customers, so strangers use it too
 	{0x7F_00_00_00, 8, .Home},
 	{0xA9_FE_00_00, 16, .Home},
 	{0xAC_10_00_00, 12, .Home},
@@ -42,7 +42,7 @@ g_ranges := [?]Range {
 	{0xE0_00_00_00, 4, .Other},
 }
 
-// By what the address says, whatever network we are in.
+// From the address alone, whatever network we are in.
 place_of :: proc "contextless" (a: Address) -> Place {
 	// A gateway turns those that begin with 64:ff9b:: into IPv4: https://www.rfc-editor.org/rfc/rfc6890.html#section-2.2.3
 	if is_v4(a) || transmute(u128be)a >> 32 == 0x64_FF9B << 64 {
@@ -67,12 +67,12 @@ place_of :: proc "contextless" (a: Address) -> Place {
 	return .Public
 }
 
-// The same from where we are: with IPv6 each host at home has an address that looks public.
+// Also counts hosts on our link as home: with IPv6 they have addresses that look public.
 place_now :: proc "contextless" (a: Address) -> Place {
 	return .Home if is_near(a) else place_of(a)
 }
 
-// Whether the job that runs may have a connection there.
+// Whether the current job may connect there.
 may_reach :: proc "contextless" (a: Address) -> bool {
 	return !g_job.is_public || place_now(a) == .Public
 }

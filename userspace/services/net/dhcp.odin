@@ -32,7 +32,7 @@ Dhcp_Offer :: struct {
 	kind:                   Dhcp_Kind,
 	lease:                  V4,
 	server:                 [4]u8,
-	seconds, renew, rebind: u64, // how long, and when to ask for more; 0: it does not say
+	seconds, renew, rebind: u64, // the lease time, T1 and T2; 0: not given
 }
 
 g_dhcp: struct {
@@ -41,14 +41,14 @@ g_dhcp: struct {
 	id:               u32,
 	due:              u64,
 	server, offered:  [4]u8,
-	requested:        u64, // when the lease was requested, as it counts from there
+	requested:        u64, // the lease time counts from this request
 	rebind, end:      u64,
 }
 
 SECOND :: 1_000_000
 RETRY_LEAST_US :: 10 * SECOND // our choice
 
-// Another network, or none: all that the last one told us is worth nothing.
+// Forgets everything learned from the last network.
 network_reset :: proc "contextless" () {
 	address_set({})
 	g_dhcp, g_v6 = {}, {}
@@ -94,9 +94,9 @@ dhcp_tick :: proc "contextless" () -> (due: u64) {
 	return d.due
 }
 
-// Somebody waits for the network, and it is gone: the cable may have been out, or be in another network now. So it begins
-// anew, but not more often than each 10 s, instead of waiting up to a minute. An address that we have is only confirmed,
-// by whatever server there is, and stays until one says no. https://www.rfc-editor.org/rfc/rfc2131.html#section-3.7
+// Retries at once, at most every 10 s, because somebody waits for the network. The cable may have been unplugged, or be in
+// another network now. An address that we have is confirmed with any server, and stays until one refuses it.
+// https://www.rfc-editor.org/rfc/rfc2131.html#section-3.7
 dhcp_retry :: proc "contextless" () {
 	d := &g_dhcp
 	at := now()
@@ -166,11 +166,11 @@ dhcp_in :: proc "contextless" (from, to: Address, datagram: []u8) {
 		   ~mask & (~mask + 1) != 0 { // the mask has a hole
 			return
 		}
-		if mask == 0 { // it does not say, so only we are near, and all else is behind the router
+		if mask == 0 { // not given: treat every other host as behind the router
 			lease.mask = 255
 		}
 		address_set(lease)
-		if offer.server != {} { // it has to say who it is, but some do not, and we still know whom we asked
+		if offer.server != {} { // required, but some servers omit it. Then keep the one we asked
 			d.server = offer.server
 		}
 		d.state = .Bound
@@ -186,7 +186,7 @@ dhcp_in :: proc "contextless" (from, to: Address, datagram: []u8) {
 	}
 }
 
-// All that we understand; the address is not among them. https://www.rfc-editor.org/rfc/rfc2132.html#section-2
+// Reads the options we use. The address is in the fixed header instead. https://www.rfc-editor.org/rfc/rfc2132.html#section-2
 dhcp_options_read :: proc "contextless" (data: []u8) -> (offer: Dhcp_Offer, ok: bool) {
 	options := data
 	for len(options) > 0 && options[0] != 255 {
@@ -217,7 +217,7 @@ dhcp_options_read :: proc "contextless" (data: []u8) -> (offer: Dhcp_Offer, ok: 
 	return offer, true
 }
 
-// Takes on an address, or none, and shows it as the status of the service.
+// Sets or clears our address, and shows it as the status of the service.
 @(private="file")
 address_set :: proc "contextless" (lease: V4) {
 	if lease.address != g_v4.address || lease.dns != g_v4.dns {

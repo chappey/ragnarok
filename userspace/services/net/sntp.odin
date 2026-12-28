@@ -3,13 +3,13 @@ package net
 import "lib:ipc"
 
 /*
-Asks a time server what time it is: https://www.rfc-editor.org/rfc/rfc4330.html, 4 and 5. Whoever is on
-the way can change the answer, so by itself it moves the clock by no more than a day. Anybody else would
-have to guess 64 bits and a port. The time goes to init, which tells all programs. Services 4.9
+Sets the clock from a time server, https://www.rfc-editor.org/rfc/rfc4330.html, 4 and 5. Hosts on the way can forge the
+answer, so without a user asking, the clock moves by at most a day. Others would have to guess 64 bits and a port. init
+passes the time on to all programs. Services 4.9
 */
 
 NTP_PORT      :: 123
-NTP_HOST      :: "time.cloudflare.com" // our choice: it is there for everybody
+NTP_HOST      :: "time.cloudflare.com" // our choice: a public server
 SYNC_US       :: 2 * SECOND // our choice, for one answer
 SYNC_NEXT_US  :: 16384 * SECOND // our choice, after an answer, and at most after none. Section 10 wants 15 s or more
 SYNC_RETRY_US :: 64 * SECOND // after the first failure, and then twice as long each time
@@ -24,20 +24,20 @@ g_sync: struct {
 	asked:    u64, // when, or 0
 	waiting:  bool,
 	by_user:  bool,
-	busy:     bool, // a job asks
+	busy:     bool, // a job is asking
 	problem:  string, // of the last try
-	due:      u64, // when to ask by ourselves
-	tries:    uint, // that failed, since one did not
-	refused:  [4]Address, // servers that want no more questions from us
+	due:      u64, // when to ask again without a user
+	tries:    uint, // failures since the last success
+	refused:  [4]Address, // servers that sent a kiss of death, section 8
 	refusals: uint,
-	// What we have
+	// The last success
 	source:   Address, // 0: only the clock of the machine
 	stratum:  u8,
 	synced:   u64, // when
 	step:     i64, // seconds that the clock was moved by
 }
 
-// Begins a job that asks again when it is time to.
+// Starts a job when the next sync is due.
 sync_tick :: proc "contextless" () -> (due: u64) {
 	y := &g_sync
 	if y.busy || g_v4.address == {} && g_v6.address == {} {
@@ -46,11 +46,11 @@ sync_tick :: proc "contextless" () -> (due: u64) {
 	if now() < y.due {
 		return y.due
 	}
-	job_start(nil, .Sync) // if there is no room, whoever has it wakes us
+	job_start(nil, .Sync) // without a free job, the next one that ends wakes us
 	return 0
 }
 
-// Asks this server, or else the usual one, and waits.
+// Asks `host`, or the default server if it is empty, and waits for the answer.
 sync :: proc "contextless" (host: string, by_user: bool) -> string {
 	y := &g_sync
 	for y.busy {
@@ -121,8 +121,8 @@ sync_begin :: proc "contextless" (host: string, by_user: bool) -> string {
 		return "The network card is busy"
 	}
 	y.server, y.port, y.nonce = to[0], u16(49152 + random() % 16384), u64be(random())
-	y.by_user, y.waiting = by_user && g_job.client.tunes, true // others that ask are a program, and stay within a day
-	// The server sends back what we say our time is, so that can be a number that nobody knows.
+	y.by_user, y.waiting = by_user && g_job.client.tunes, true // other clients are programs, and stay within a day
+	// The server returns our transmit time, so we send a random number there to recognize the answer.
 	(^Ntp)(raw_data(udp_begin(&p, y.port, NTP_PORT)))^ = {leap_version_mode = 4 << 3 | 3, transmit = y.nonce}
 	udp_send(&p, size_of(Ntp))
 	y.asked = now()
@@ -151,7 +151,7 @@ is_refused :: proc "contextless" (server: Address) -> bool {
 	return false
 }
 
-// Whatever is not the answer to our question is as if it had not come. Section 5, items 1 to 3
+// Ignores everything but the answer to our question. Section 5, items 1 to 3
 sntp_in :: proc "contextless" (from: Address, port_from, port_to: u16, data: []u8) {
 	y := &g_sync
 	if !y.waiting || from != y.server || port_from != NTP_PORT || port_to != y.port || len(data) < size_of(Ntp) {
@@ -164,8 +164,8 @@ sntp_in :: proc "contextless" (from: Address, port_from, port_to: u16, data: []u
 	sync_end(answer_use(&answer, now()))
 }
 
-// Items 4 and 5, and the bounds of our own. Item 4 says to refuse a leap indicator of 0, but the table above
-// it has that for every answer that is good; what it means is 3, a server that does not know the time.
+// Items 4 and 5, and our own limits. Item 4 says to refuse a leap indicator of 0, but the table above it uses 0 for good
+// answers. It must mean 3, a server whose clock is not synchronized.
 @(private="file")
 answer_use :: proc "contextless" (answer: ^Ntp, arrived: u64) -> string {
 	y := &g_sync
@@ -185,7 +185,7 @@ answer_use :: proc "contextless" (answer: ^Ntp, arrived: u64) -> string {
 		return "The answer of the time server makes no sense, or took too long"
 	}
 	start := (sent + delay / 2 - i64(arrived) + SECOND / 2) / SECOND // to the nearest second
-	@(static) first: i64 // the clock of the machine, so that many small steps do not add up
+	@(static) first: i64 // the clock at the start, so that many small steps do not add up
 	if first == 0 {
 		first = ipc.g_start.clock.unix_start
 	}
@@ -214,7 +214,7 @@ ntp_us :: proc "contextless" (time: u64) -> i64 {
 	return seconds * SECOND + i64((time & 0xFFFF_FFFF) * SECOND >> 32)
 }
 
-// For `net`
+// For the command `net`
 sync_status :: proc "contextless" () {
 	y := &g_sync
 	put("\n  clock  ")

@@ -1,7 +1,7 @@
 /*
-The network service: everything from Ethernet frames up to a page on the web, in one thread. It serves up to 16
-requests at once (job.odin), and `main` waits for all of them and the card. Nothing listens unless init has given a
-program that right (listen.odin). Services 4
+The network service: the whole stack from Ethernet frames to HTTP, in one thread. Up to 16 requests run at once as jobs
+(job.odin), and the main loop waits for them and the card. Only a program that init allows can listen (listen.odin).
+Services 4
 */
 package net
 
@@ -18,20 +18,20 @@ Client :: struct {
 	id:      u32,
 	region:  sys.Handle,
 	peer:    sys.Handle,
-	gone:    bool, // but its request is still being served
-	limited: bool, // it can only ask how the network is
-	raw:     bool, // it can open connections that are not for pages
-	listens: bool, // it can wait for connections from others
-	routed:  bool, // also from beyond our link, if it asks for that. Security 3.31
-	tunes:   bool, // it can say which wireless network we are in
-	port:    u16, // where it does, or 0
-	far:     bool, // it has asked for that there
-	job:     ^Job, // that serves its request, or nil
+	gone:    bool, // disconnected, but its request is still being served
+	limited: bool, // it may only ask for the status
+	raw:     bool, // it may open TCP connections
+	listens: bool, // it may accept connections
+	routed:  bool, // it may also accept them from beyond our link. Security 3.31
+	tunes:   bool, // it may choose the wireless network
+	port:    u16, // that it listens on, or 0
+	far:     bool, // it listens for hosts beyond our link
+	job:     ^Job, // serving its request, or nil
 	stream:  ^Connection, // from Tcp_Open, or nil
-	tls:     ^Tls, // of the stream if it is secure, or nil
-	socket:  ^Socket, // from Ws_Open, over that stream as long as there is one, or nil
+	tls:     ^Tls, // of the stream, or nil if it is not secure
+	socket:  ^Socket, // from Ws_Open, over `stream`, or nil
 	starved: bool, // its last Tcp_Recv or Ws_Recv found nothing
-	stuffed: bool, // its last Tcp_Send or Ws_Send had not enough room
+	stuffed: bool, // its last Tcp_Send or Ws_Send did not fit
 }
 
 g_card: ^ipc.Net_Card
@@ -39,9 +39,9 @@ g_card_notify: sys.Handle
 g_clients: [ipc.CLIENTS_MOST]Client
 g_received_read: u64
 g_sent: u64
-g_sending: bool // the card has not been told yet
+g_sending: bool // the card has not been notified yet
 
-// The tests on a host link several programs into one, and only one can have that name.
+// Host tests link several programs into one, where only one can be called program_main.
 @(export, link_name="program_main" when ODIN_OS == .Freestanding else "net_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	ipc.start_open(start)
@@ -49,7 +49,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	if g_card == nil {
 		ipc.exit("There is no network card")
 	}
-	// We may not be the first: go on where the kernel is.
+	// After a restart of this service, go on where the kernel is.
 	g_received_read, g_sent = g_card.received.count, g_card.sent_seen.count
 	intrinsics.atomic_store(&g_card.sent.count, g_sent)
 	intrinsics.atomic_store(&g_card.received_read.count, g_received_read)
@@ -57,7 +57,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	first := 0
 	for {
 		g_again = false
-		for i in 0 ..< len(g_clients) { // not always the same first
+		for i in 0 ..< len(g_clients) { // starting at another one each time, to be fair
 			c := &g_clients[(first + i) % len(g_clients)]
 			if c.channel != nil && c.job == nil && intrinsics.atomic_load(&c.channel.turn) == .Requested {
 				request_begin(c)
@@ -80,7 +80,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 }
 
-// Answers what takes no time, and begins a job for the rest. If there is no room for one, the request stays.
+// Answers quick requests at once and starts a job for the others. Without a free job, the request stays pending.
 request_begin :: proc "contextless" (c: ^Client) {
 	channel := c.channel
 	op := intrinsics.volatile_load(&channel.op)
@@ -90,7 +90,7 @@ request_begin :: proc "contextless" (c: ^Client) {
 	if !c.raw && (op == .Tcp_Open || !c.listens && op >= .Tcp_Send && op <= .Tcp_Close) {
 		op = REFUSED
 	}
-	if c.socket != nil && op >= .Tcp_Send && op <= .Tcp_Close { // what goes over it is ours to write
+	if c.socket != nil && op >= .Tcp_Send && op <= .Tcp_Close { // only we write to the stream of a WebSocket
 		op = REFUSED
 	}
 	if !c.listens && (op == .Tcp_Listen || op == .Tcp_Accept) {
@@ -120,9 +120,9 @@ request_begin :: proc "contextless" (c: ^Client) {
 	}
 }
 
-REFUSED :: max(ipc.Net_Op) + ipc.Net_Op(1) // no request at all, or none for this client
+REFUSED :: max(ipc.Net_Op) + ipc.Net_Op(1) // an unknown request, or one that this client may not make
 
-// In a job of its own
+// Serves the request of the current job.
 request_serve :: proc "contextless" () {
 	j := g_job
 	text := string(j.text[:j.text_count])
@@ -156,7 +156,7 @@ request_serve :: proc "contextless" () {
 	}
 	if !j.dropped {
 		if problem != "" || j.op != .Ws_Open && j.op != .Ping {
-			j.data_count = 0 // a part of a page that did not become whole
+			j.data_count = 0 // drop what is left of an incomplete page
 		}
 		put(problem)
 		respond(j.client, .Failed if problem != "" else .End, j.data_count)
@@ -202,10 +202,10 @@ client_add :: proc "contextless" (m: ^ipc.Message) {
 		}
 		c = {channel = channel, id = m.id, region = m.region, peer = m.peer, limited = !bool(m.writable), raw = bool(m.raw), listens = bool(m.listens), routed = bool(m.routed), tunes = bool(m.tunes)}
 		if m.restored {
-			if intrinsics.atomic_load(&channel.turn) == .Requested { // it may be what ended us
+			if intrinsics.atomic_load(&channel.turn) == .Requested { // it may have caused the failure, so it is not tried again
 				respond(&c, .Failed, copy(channel.data[:], "The network service failed and was started again"))
 			} else {
-				client_notify(&c) // what it had open is gone, and it may wait for that
+				client_notify(&c) // its connections are gone, and it may be waiting on one
 			}
 		}
 		return
@@ -215,7 +215,7 @@ client_add :: proc "contextless" (m: ^ipc.Message) {
 
 GONE :: "The program that asked has ended"
 
-// Whoever asked has ended meanwhile, and others may be waiting for their turn.
+// Whether the client of the current job has ended, so that the job can stop early.
 client_is_gone :: proc "contextless" () -> bool {
 	return g_job.client != nil && g_job.client.gone
 }
@@ -227,7 +227,7 @@ client_close :: proc "contextless" (c: ^Client) {
 	c^ = {}
 }
 
-// Hands over what is in `data`, which is empty then. False if the client does not want the rest.
+// Sends `data` to the client, empties it and waits for the next request. False if the client does not want the rest.
 chunk_send :: proc "contextless" (kind: ipc.Response) -> bool {
 	j := g_job
 	c := j.client
@@ -247,12 +247,12 @@ respond :: proc "contextless" (c: ^Client, kind: ipc.Response, data_count: int) 
 	sys.event_raise(c.peer)
 }
 
-// Microseconds, on the kernel's clock
+// Microseconds since boot
 now :: proc "contextless" () -> u64 {
 	return ipc.now_us()
 }
 
-// Ports, sequence numbers and the keys of TLS. Without random numbers all of them could be guessed. Services 12.6
+// For ports, sequence numbers and TLS keys, which nobody may guess. Services 12.6
 random :: proc "contextless" () -> (value: u64) {
 	if !generator.fill(([^]u8)(&value)[:size_of(value)]) {
 		ipc.exit("The processor gives no random numbers")
@@ -260,7 +260,7 @@ random :: proc "contextless" () -> (value: u64) {
 	return
 }
 
-// Takes in the frames that have arrived.
+// Processes the frames that have arrived.
 frames_receive :: proc "contextless" () {
 	for _ in 0 ..< ipc.SLOTS {
 		if intrinsics.atomic_load_explicit(&g_card.received.count, .Acquire) == g_received_read {
@@ -289,7 +289,7 @@ frames_flush :: proc "contextless" () {
 	}
 }
 
-// Where the next frame goes; nil if the card is behind, or there is no network.
+// The buffer for the next frame, or nil if the card is behind or there is no network.
 frame_begin :: proc "contextless" () -> []u8 {
 	slot := slot_free()
 	if slot == nil || !g_up {
@@ -302,7 +302,7 @@ frame_send :: proc "contextless" (length: int) {
 	length := length
 	if g_card.is_radio {
 		length = wifi_wrap(slot_free(), length)
-		if length == 0 { // the network is gone meanwhile
+		if length == 0 { // the network went away meanwhile
 			return
 		}
 	}
@@ -328,7 +328,7 @@ frame_in :: proc "contextless" (frame: []u8) {
 		return
 	}
 	header := (^Ethernet)(raw_data(frame))
-	if header.to != g_card.mac && header.to[0] & 1 == 0 { // for another
+	if header.to != g_card.mac && header.to[0] & 1 == 0 { // for another host
 		return
 	}
 	switch header.type {
@@ -338,7 +338,7 @@ frame_in :: proc "contextless" (frame: []u8) {
 	}
 }
 
-// For `net`
+// For the command `net`
 status :: proc "contextless" () {
 	put("  mac    ")
 	put_mac(g_card.mac)

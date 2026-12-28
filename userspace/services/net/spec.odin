@@ -1,6 +1,6 @@
 package net
 
-// What the headers on the wire look like. All their numbers are big endian.
+// The packet headers. All numbers are big endian.
 
 ETHERNET_BYTES :: 14 // https://www.rfc-editor.org/rfc/rfc894.html
 Ethernet :: struct #packed {

@@ -2,7 +2,7 @@ package net
 
 import "base:intrinsics"
 
-// IPv6 addresses, made from what routers announce, and Neighbor Discovery.
+// IPv6 autoconfiguration from router advertisements, and Neighbor Discovery.
 
 // https://www.rfc-editor.org/rfc/rfc4861.html#section-4 (the messages) and 10 (the numbers)
 ROUTER_SOLICIT   :: 133
@@ -13,9 +13,9 @@ SOLICITS_MOST    :: 3
 SOLICIT_US       :: 4 * SECOND
 
 g_v6: struct {
-	link:        Address, // of this link only; 0: none, or another host has it too
-	link_from:   u64, // when we may use it, after nobody claimed it
-	address:     Address, // for everywhere; 0: none
+	link:        Address, // link-local; 0: none, or another host has the same
+	link_from:   u64, // usable from then on, if no other host claims it
+	address:     Address, // from the prefix of the router; 0: none
 	from, until: u64,
 	preferred_until: u64, // after that, another prefix takes its place
 	on_link:     bool, // hosts with the same prefix are on this link
@@ -38,7 +38,7 @@ router_tick :: proc "contextless" () -> (due: u64) {
 		return v.due
 	}
 	if v.solicits == 0 {
-		// The interface half is random, so it tells nobody the MAC address.
+		// The interface half is random, so it does not reveal the MAC address.
 		v.link = transmute(Address)[2]u64be{0xFE80 << 48, u64be(random())}
 		v.link_from = at + REQUEST_US
 		solicit_send({}, v.link)
@@ -82,7 +82,7 @@ route_v6 :: proc "contextless" (to: Address) -> (from, next: Address, ok: bool) 
 	return v.address, v.router, v.router != {}
 }
 
-// Asks who has an address; from nobody, whether anybody has.
+// Asks for the MAC address of `target`. With `from` 0, it checks whether another host uses our address.
 solicit_send :: proc "contextless" (from, target: Address) {
 	// https://www.rfc-editor.org/rfc/rfc4291.html#section-2.7.1 (Solicited-Node Address)
 	to := Address{0 = 0xFF, 1 = 2, 11 = 1, 12 = 0xFF, 13 = target[13], 14 = target[14], 15 = target[15]}
@@ -94,7 +94,7 @@ solicit_send :: proc "contextless" (from, target: Address) {
 	neighbor_send(&p, SOLICIT, 0, target, 1 if from != {} else 0)
 }
 
-// Says that an address is ours: to whoever asked, or to all if that was nobody.
+// Announces that `target` is ours: to the host that asked, or to all if it has no address yet.
 advertise_send :: proc "contextless" (target, to: Address, mac: [6]u8) {
 	p: Packet
 	if packet_begin_from(&p, target, to, mac, PROTOCOL_ICMPV6, 255) {
@@ -102,7 +102,7 @@ advertise_send :: proc "contextless" (target, to: Address, mac: [6]u8) {
 	}
 }
 
-// The two messages differ in their flags, and in the option with our MAC address, which 0 leaves out.
+// Sends either message. `option` is the type of the option with our MAC address, or 0 for none.
 // https://www.rfc-editor.org/rfc/rfc4861.html#section-4.3, and 4.4
 neighbor_send :: proc "contextless" (p: ^Packet, type, flags: u8, target: Address, option: u8) {
 	intrinsics.mem_zero(raw_data(p.body), 32)
@@ -180,7 +180,7 @@ address_drop :: proc "contextless" (address: Address) {
 	}
 }
 
-// Steps through options of 8 byte units. https://www.rfc-editor.org/rfc/rfc4861.html#section-4.6
+// Splits off the next option. Lengths count units of 8 bytes. https://www.rfc-editor.org/rfc/rfc4861.html#section-4.6
 option_next :: proc "contextless" (options: ^[]u8) -> (option: []u8, ok: bool) {
 	if len(options) < 8 {
 		return
@@ -238,7 +238,7 @@ router_in :: proc "contextless" (from: Address, body: []u8) {
 			}
 			v.preferred_until = at + preferred * SECOND
 			v.on_link = option[3] & 0x80 != 0
-			// A forged message must not end an address at once, so less than two hours is not believed.
+			// A forged message must not end an address at once, so it cannot cut the lifetime below two hours.
 			if hours := u64(2 * 3600); valid > hours || at + valid * SECOND > v.until {
 				v.until = at + valid * SECOND
 			} else {
@@ -247,7 +247,7 @@ router_in :: proc "contextless" (from: Address, body: []u8) {
 		case option[0] == 25 && len(option) >= 24: // https://www.rfc-editor.org/rfc/rfc8106.html#section-6.2
 			server: Address
 			copy(server[:], option[8:24])
-			if seconds := u64((^u32be)(raw_data(option[4:]))^); seconds != 0 { // the last one goes first, and there is one place
+			if seconds := u64((^u32be)(raw_data(option[4:]))^); seconds != 0 { // there is room for one, so the last wins
 				v.dns, v.dns_until = server, at + seconds * SECOND
 			} else if server == v.dns {
 				v.dns, v.dns_until = {}, 0
@@ -290,7 +290,7 @@ ipv6_in :: proc "contextless" (packet: []u8) {
 		return
 	}
 	// The hop limit proves that it comes from this link. https://www.rfc-editor.org/rfc/rfc4861.html#section-7.1, and 6.1.2
-	// We want it without headers in between as well, which have no use there.
+	// Such messages never need extension headers, so we refuse them with any.
 	from_link := header.hops == 255 && header.protocol == PROTOCOL_ICMPV6
 	transport_in(header.from, to, protocol, body, from_link)
 }

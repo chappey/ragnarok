@@ -2,14 +2,14 @@ package net
 
 import "base:intrinsics"
 
-// IPv4 addresses are held as IPv6 has them, https://www.rfc-editor.org/rfc/rfc4291.html#section-2.5.5.2
+// IPv4 addresses are stored as IPv4-mapped IPv6 addresses, https://www.rfc-editor.org/rfc/rfc4291.html#section-2.5.5.2
 Address :: [16]u8
 
 HOPS :: 64 // https://www.rfc-editor.org/rfc/rfc1122.html, 3.2.1.7, leaves the number to us
 
 BROADCAST :: [4]u8{255, 255, 255, 255}
 
-// What DHCP told us. RFC 2131
+// The lease from DHCP, RFC 2131
 V4 :: struct {
 	address: [4]u8, // 0: none
 	mask:    [4]u8,
@@ -40,7 +40,7 @@ Packet :: struct {
 	protocol: u8,
 }
 
-// Our address towards another, and who gets the frame.
+// Our address for packets to `to`, and the next hop: the host itself or the router.
 route :: proc "contextless" (to: Address) -> (from, next: Address, ok: bool) {
 	if !is_v4(to) {
 		return route_v6(to)
@@ -59,7 +59,7 @@ route :: proc "contextless" (to: Address) -> (from, next: Address, ok: bool) {
 	return mapped(g_v4.address), next, true
 }
 
-// Starts a packet with all the headers below the protocol's own. False if it cannot go out now.
+// Starts a packet and fills in the Ethernet and IP headers. False if it cannot be sent now.
 packet_begin :: proc "contextless" (p: ^Packet, to: Address, protocol: u8, hops: u8 = HOPS) -> bool {
 	from, next := route(to) or_return
 	mac := neighbor_mac(next) or_return
@@ -77,7 +77,7 @@ packet_begin_from :: proc "contextless" (p: ^Packet, from, to: Address, mac: [6]
 		p.body = p.frame[ETHERNET_BYTES + size_of(Ipv4):]
 		(^Ipv4)(raw_data(p.frame[ETHERNET_BYTES:]))^ = {
 			version_words = 0x45,
-			id            = u16be(random()), // a router may cut it up, https://www.rfc-editor.org/rfc/rfc6864.html#section-4
+			id            = u16be(random()), // a router may fragment it, https://www.rfc-editor.org/rfc/rfc6864.html#section-4
 			hops          = hops,
 			protocol      = protocol,
 			from          = v4_of(from),
@@ -96,7 +96,7 @@ packet_begin_from :: proc "contextless" (p: ^Packet, from, to: Address, mac: [6]
 	return true
 }
 
-// Sends it with `length` bytes of body, after filling in the lengths and checksums.
+// Fills in the lengths and checksums, and sends the packet with `length` bytes of body.
 packet_send :: proc "contextless" (p: ^Packet, length: int) {
 	body := p.body[:length]
 	at := 2 // in ICMP
@@ -139,8 +139,8 @@ checksum_end :: proc "contextless" (sum: u64) -> u16be {
 	return u16be(~u16(sum))
 }
 
-// With the pseudo header: https://www.rfc-editor.org/rfc/rfc8200.html#section-8.1; RFC 768 and
-// RFC 9293 have the same for IPv4, where the words that a mapped address adds are always the same.
+// Includes the pseudo header, https://www.rfc-editor.org/rfc/rfc8200.html#section-8.1. RFC 768 and RFC 9293 define the
+// same one for IPv4, without the mapped prefix. ICMP for IPv4 has none.
 transport_checksum :: proc "contextless" (from, to: Address, protocol: u8, body: []u8) -> u16be {
 	sum := checksum_add(0, body)
 	if protocol != PROTOCOL_ICMP {
@@ -175,7 +175,7 @@ ipv4_in :: proc "contextless" (packet: []u8) {
 	transport_in(mapped(header.from), mapped(header.to), header.protocol, body, false)
 }
 
-// `from_link` if it is IPv6 and nobody can have passed it on to this link.
+// `from_link`: it is IPv6, and its hop limit proves that no router forwarded it.
 transport_in :: proc "contextless" (from, to: Address, protocol: u8, body: []u8, from_link: bool) {
 	if len(body) < size_of(Udp) || (protocol != PROTOCOL_UDP && transport_checksum(from, to, protocol, body) != 0) {
 		return
@@ -193,7 +193,7 @@ transport_in :: proc "contextless" (from, to: Address, protocol: u8, body: []u8,
 	}
 }
 
-// Checks a datagram and returns what is in it.
+// Checks the length and checksum of a datagram, and returns its data.
 udp_open :: proc "contextless" (from, to: Address, datagram: []u8) -> (data: []u8, ok: bool) {
 	header := (^Udp)(raw_data(datagram))
 	length := int(header.length)
@@ -232,7 +232,7 @@ icmp_in :: proc "contextless" (from, to: Address, body: []u8, types: Icmp_Types,
 	case types.reply:
 		echo_finish(header, from, .Reply)
 	case types.unreachable, types.exceeded:
-		// It holds the start of the packet that did not arrive.
+		// It quotes the start of the packet that was not delivered.
 		inner := body[size_of(Icmp):]
 		skip := size_of(Ipv4) if is_v4(to) else size_of(Ipv6)
 		if len(inner) < skip + 8 {

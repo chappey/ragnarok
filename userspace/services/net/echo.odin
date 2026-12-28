@@ -5,7 +5,7 @@ import "lib:ipc"
 
 /*
 Echoes, https://www.rfc-editor.org/rfc/rfc792.html and https://www.rfc-editor.org/rfc/rfc4443.html#section-4.1. Each
-request is for one of them. `ping` and `net trace` in the terminal count them, and wait in between. Services 4.33
+request sends one. `ping` and `net trace` count them and wait in between. Services 4.33
 */
 
 ECHO_US :: 1 * SECOND // our choice: the longest wait
@@ -52,7 +52,7 @@ ping :: proc "contextless" (host: string) -> string {
 	return ""
 }
 
-// Tells the job that waits for the echo, if it is one of ours. Only the first response counts.
+// Gives the result to the job that waits for this echo, if any. Only the first response counts.
 echo_finish :: proc "contextless" (sent: ^Icmp, by: Address, result: ipc.Ping_Result) {
 	for j in g_jobs {
 		if j != nil && j.sp != 0 && j.op == .Ping && sent.id == j.echo.id && sent.sequence == j.echo.sequence && j.echo.ended == 0 {

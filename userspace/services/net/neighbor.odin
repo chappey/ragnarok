@@ -1,6 +1,6 @@
 package net
 
-// Who has which address on the link: ARP and Neighbor Discovery fill the same table.
+// The MAC addresses of hosts on the link. ARP and Neighbor Discovery fill the same table.
 
 NEIGHBORS     :: 16 // our choice
 FRESH_US      :: 30_000_000 // https://www.rfc-editor.org/rfc/rfc4861.html#section-10, REACHABLE_TIME
@@ -19,8 +19,8 @@ Neighbor :: struct {
 
 g_neighbors: [NEIGHBORS]Neighbor
 
-// The MAC address of a host on the link. It asks when that is not known or old, and an old reply
-// serves until nobody confirms it.
+// The MAC address of a host on the link. Sends a request if it is unknown or old. An old one stays in use until
+// REQUESTS_MOST requests went unanswered.
 neighbor_mac :: proc "contextless" (address: Address) -> (mac: [6]u8, ok: bool) {
 	if is_v4(address) && v4_of(address) == BROADCAST {
 		return 255, true
@@ -64,7 +64,7 @@ neighbor_find :: proc "contextless" (address: Address) -> ^Neighbor {
 	return nil
 }
 
-// Takes news only of those we asked about, so nobody can fill the table.
+// Updates only hosts we asked about, so that nobody can fill the table.
 neighbor_learn :: proc "contextless" (address: Address, mac: [6]u8) {
 	if n := neighbor_find(address); n != nil && mac[0] & 1 == 0 {
 		n.mac, n.known, n.requests = mac, true, 0
@@ -72,11 +72,11 @@ neighbor_learn :: proc "contextless" (address: Address, mac: [6]u8) {
 	}
 }
 
-ROUTE_US      :: (REQUESTS_MOST + 1) * REQUEST_US // until nobody on the way will answer any more
+ROUTE_US      :: (REQUESTS_MOST + 1) * REQUEST_US // after that, the next hop will not answer any more
 ROUTE_POLL_US :: REQUEST_US / 10 // our choice: how often to look
 
-// Whether packets to the address can go out now. If not, it asks for what is missing, unless there is a problem that
-// does not go away.
+// Whether packets to the address can be sent now. If not, it requests what is missing, or returns a problem that waiting
+// does not solve.
 route_check :: proc "contextless" (to: Address) -> (ready: bool, problem: string) {
 	_, next, ok := route(to)
 	if !ok {
@@ -93,13 +93,13 @@ route_check :: proc "contextless" (to: Address) -> (ready: bool, problem: string
 	return
 }
 
-// What to say when that took ROUTE_US.
+// The error after waiting for ROUTE_US
 route_problem :: proc "contextless" (to: Address) -> string {
 	_, _, ok := route(to)
 	return "The next host on the way does not answer" if ok else "No network address yet"
 }
 
-// Waits until packets to the address can go out.
+// Waits until packets to the address can be sent.
 route_wait :: proc "contextless" (to: Address) -> string {
 	end := now() + ROUTE_US
 	for {
