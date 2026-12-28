@@ -39,17 +39,17 @@ parse :: proc "contextless" (text: []u8) -> (v: Value, ok: bool) {
 }
 
 // Goes through an array or an object.
-Each :: struct {
+Iterator :: struct {
 	text: []u8,
 	at:   int,
 }
 
-each :: proc "contextless" (v: Value) -> Each {
+iterator :: proc "contextless" (v: Value) -> Iterator {
 	return {text = v.text} if v.kind >= .Array else {}
 }
 
 // The next value, and its name in an object. Names can repeat: that is for the caller to refuse.
-next :: proc "contextless" (e: ^Each) -> (name, v: Value, ok: bool) {
+next :: proc "contextless" (e: ^Iterator) -> (name, v: Value, ok: bool) {
 	if e.at >= len(e.text) {
 		return
 	}

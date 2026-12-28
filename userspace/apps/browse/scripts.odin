@@ -747,7 +747,7 @@ modules_take :: proc "contextless" (d: ^dom.Dom, owner: int) -> bool {
 		asked, came := address_text(&part.asked), address_text(&part.url)
 		is_fine := owner_allows(owner, {kind = .Address, address = came, nonce = string(one.nonce[:one.nonce_count]), by_parser = one.by_parser, moved = asked != came})
 		data := resource_bytes(part)
-		_, skip := charset.marked(data)
+		_, skip := charset.bom_read(data)
 		text, fits := script_text(part, data, skip, .Utf8) // whatever its server says
 		name: Address
 		address_set(&name, came)
@@ -831,12 +831,12 @@ run_do :: proc "contextless" (r: ^Run) {
 		return
 	}
 	// https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-classic-script
-	encoding, skip := charset.marked(data)
+	encoding, skip := charset.bom_read(data)
 	if skip == 0 {
 		encoding = part.charset
 		if encoding == .Unknown {
 			named, _ := html.attr(&g_page.d, node, "charset")
-			encoding = charset.find(named, .Unknown)
+			encoding = charset.encoding_find(named, .Unknown)
 		}
 		if encoding == .Unknown {
 			encoding = g_page.d.charset

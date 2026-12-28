@@ -31,7 +31,7 @@ sheet_read :: proc "contextless" (c: ^Sheets, text: string, number: u32, said :=
 // How a sheet is encoded, and how many bytes in front only say that. https://www.w3.org/TR/css-syntax-3/#input-byte-stream
 @(private)
 encoding_of :: proc "contextless" (c: ^Sheets, text: string, server: charset.Encoding) -> (encoding: charset.Encoding, skip: int) {
-	if encoding, skip = charset.marked(transmute([]u8)text); skip > 0 {
+	if encoding, skip = charset.bom_read(transmute([]u8)text); skip > 0 {
 		return
 	}
 	if server != .Unknown {
@@ -41,7 +41,7 @@ encoding_of :: proc "contextless" (c: ^Sheets, text: string, server: charset.Enc
 	if len(text) > len(RULE) && text[:len(RULE)] == RULE {
 		for i in len(RULE) ..< min(len(text), 1024) {
 			if text[i] == '"' {
-				encoding = charset.find(text[len(RULE):i])
+				encoding = charset.encoding_find(text[len(RULE):i])
 				break
 			}
 		}

@@ -71,7 +71,7 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 		return refuse("name is an app, or a path to a program")
 	}
 	flags := given_flags(given) or_return
-	each := json.each(args)
+	each := json.iterator(args)
 	if app := registry.app_find(name); app != nil {
 		if app.overlay || flags != {} || given.dir.kind != .None || given.file.kind != .None {
 			return refuse("Only the window manager opens that" if app.overlay else "An app is given its args, and what it needs anyway")
@@ -204,7 +204,7 @@ screenshot :: proc "contextless" (params: []json.Value) -> bool {
 		if rect.kind != .Array {
 			return refuse(RECT)
 		}
-		each, count := json.each(rect), 0
+		each, count := json.iterator(rect), 0
 		for _, side in json.next(&each) {
 			value, ok := json.number_read(side)
 			if !ok || count == 4 {

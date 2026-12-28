@@ -236,7 +236,7 @@ text_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64, pat
 	d.is_cut = error != .None
 	d.mark = bytes_mark(memory[:count])
 	bytes := memory[:min(count, TEXT_BYTES)]
-	encoding, mark := charset.marked(bytes)
+	encoding, mark := charset.bom_read(bytes)
 	if mark == 0 { // or else it says itself what it is. https://encoding.spec.whatwg.org/#decode
 		encoding = g_encoding
 	}

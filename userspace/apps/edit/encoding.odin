@@ -33,7 +33,7 @@ Written :: struct {
 // The text that is in a file, and how it is written there: what the user has chosen, or what its first bytes say.
 // `memory` is for the caller to free, unless it is nil. `trouble` if there is no text, and why.
 text_in :: proc "contextless" (file: []u8) -> (text: []u8, how: Written, memory: [^]u8, room: int, trouble: string) {
-	encoding, mark := charset.marked(file)
+	encoding, mark := charset.bom_read(file)
 	is_16 :: proc "contextless" (e: charset.Encoding) -> bool {
 		return e == .Utf16_Le || e == .Utf16_Be
 	}
@@ -90,7 +90,7 @@ file_of_text :: proc "contextless" () -> (file: []u8, memory: [^]u8, room: int, 
 
 // Whether a file has what is in the text on show.
 is_in_file :: proc "contextless" (file: []u8) -> bool {
-	encoding, mark := charset.marked(file)
+	encoding, mark := charset.bom_read(file)
 	if g.has_mark && encoding != g.encoding {
 		return false
 	}
@@ -112,7 +112,7 @@ encoding_note :: proc "contextless" () -> string {
 
 // `:decode`: reads the file as another encoding, or without one as what its first bytes say.
 decode_as :: proc "contextless" (label: string) {
-	encoding := charset.find(label, .Unknown)
+	encoding := charset.encoding_find(label, .Unknown)
 	switch {
 	case g.slot == nil:
 		status_set("This text has no file yet")
@@ -150,7 +150,7 @@ decode_as :: proc "contextless" (label: string) {
 
 // `:encode`: the text is saved as this from now on. UTF-16 gets a mark, as nothing else tells it apart.
 encode_as :: proc "contextless" (label: string) {
-	encoding := charset.find(label, .Unknown)
+	encoding := charset.encoding_find(label, .Unknown)
 	if encoding == .Unknown {
 		status_set(UNKNOWN)
 		return

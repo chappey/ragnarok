@@ -17,7 +17,7 @@ charset_in :: proc "contextless" (value: string) -> charset.Encoding {
 			at += 1
 		}
 		if at < len(value) && value[at] == '=' {
-			return charset.find(value[at + 1:])
+			return charset.encoding_find(value[at + 1:])
 		}
 	}
 	return .Unknown
@@ -47,7 +47,7 @@ charset_guess :: proc "contextless" (data: []u8) -> charset.Encoding {
 // Puts a file into d.bytes. https://html.spec.whatwg.org/multipage/parsing.html#preprocessing-the-input-stream
 @(private)
 input_take :: proc "contextless" (d: ^Document, data: []u8, said: charset.Encoding) {
-	kind, size := charset.marked(data)
+	kind, size := charset.bom_read(data)
 	if size == 0 {
 		kind = said if said != .Unknown else charset_guess(data)
 	}

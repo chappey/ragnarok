@@ -67,7 +67,7 @@ call :: proc "contextless" (params: []json.Value) -> bool {
 		return refuse("tools is a list of lists, each a name and its arguments")
 	}
 	first := true
-	each := json.each(tools)
+	each := json.iterator(tools)
 	for _, words in json.next(&each) {
 		if !first && !ipc.run_add("|") {
 			return refuse(TOO_LONG)
@@ -76,7 +76,7 @@ call :: proc "contextless" (params: []json.Value) -> bool {
 		if words.kind != .Array {
 			return refuse("tools is a list of lists, each a name and its arguments")
 		}
-		inner := json.each(words)
+		inner := json.iterator(words)
 		for _, word in json.next(&inner) {
 			word_add("=", word) or_return
 		}
@@ -173,7 +173,7 @@ given_add :: proc "contextless" (g: Given) -> bool {
 		if list.kind != .Array {
 			return refuse("dir and file are lists of paths")
 		}
-		each := json.each(list)
+		each := json.iterator(list)
 		for _, path in json.next(&each) {
 			path_give(path, .Folder if i == 0 else .Path) or_return
 		}

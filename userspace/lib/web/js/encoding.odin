@@ -171,10 +171,10 @@ text_decoder_new :: proc "contextless" (vm: ^VM, label, options: Value, proto: ^
 			for i in from ..< to {
 				c := unit_at(s, i)
 				buffer[i - from] = u8(min(c, 0x7F))
-				is_plain &&= c != ' ' && c != '"' && c != '\'' && c != ';' // which charset.find skips
+				is_plain &&= c != ' ' && c != '"' && c != '\'' && c != ';' // which charset.encoding_find skips
 			}
 			if is_plain {
-				encoding = charset.find(string(buffer[:to - from]), .Unknown)
+				encoding = charset.encoding_find(string(buffer[:to - from]), .Unknown)
 			}
 		}
 		if encoding == .Unknown {

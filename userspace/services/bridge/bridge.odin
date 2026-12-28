@@ -400,7 +400,7 @@ members :: proc "contextless" (v: json.Value, params: []Param, into: []json.Valu
 	if v.kind != .Object {
 		return refuse("An object was expected")
 	}
-	each := json.each(v)
+	each := json.iterator(v)
 	next: for name, value in json.next(&each) {
 		for known, i in params {
 			if json.text_is(name, known.name) {

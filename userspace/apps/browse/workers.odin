@@ -246,7 +246,7 @@ import_script :: proc "contextless" (user_ptr: rawptr, address: string) -> (text
 		return
 	}
 	data := resource_bytes(part)
-	_, skip := charset.marked(data)
+	_, skip := charset.bom_read(data)
 	return script_text(part, data, skip, .Utf8)
 }
 
@@ -413,7 +413,7 @@ worker_start :: proc "contextless" (w: ^Worker) -> bool {
 	text, fits := string(w.text), true
 	if part != nil {
 		data := resource_bytes(part)
-		_, skip := charset.marked(data)
+		_, skip := charset.bom_read(data)
 		text, fits = script_text(part, data, skip, .Utf8)
 	}
 	if !fits {
@@ -436,7 +436,7 @@ worker_module_text :: proc "contextless" (owner: int) -> (text: string, ok: bool
 	part := resource_of(w.key)
 	(part != nil) or_return
 	data := resource_bytes(part)
-	_, skip := charset.marked(data)
+	_, skip := charset.bom_read(data)
 	return script_text(part, data, skip, .Utf8)
 }
 

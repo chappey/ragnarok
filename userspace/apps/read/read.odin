@@ -778,7 +778,7 @@ encoding_ask :: proc "contextless" () {
 // Reads the text as another encoding, or as what it says itself. It is kept with the place.
 @(private = "file")
 encoding_choose :: proc "contextless" (label: string) {
-	encoding := charset.find(label, .Unknown)
+	encoding := charset.encoding_find(label, .Unknown)
 	if encoding == .Unknown && label != "" {
 		g_message = "Such as utf-8, utf-16, windows-1252, or koi8-r"
 		return

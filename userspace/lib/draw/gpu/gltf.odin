@@ -137,7 +137,7 @@ glb_read :: proc "contextless" (b: ^Build, whole: []u8) -> Load_Error {
 	if g.root, ok = json.parse(text); !ok || g.root.kind != .Object {
 		return .Bad_Text
 	}
-	extensions := json.each(member(g.root, "extensionsRequired")) // 3.12
+	extensions := json.iterator(member(g.root, "extensionsRequired")) // 3.12
 	for _, name in json.next(&extensions) {
 		// The first is only about numbers that are read here anyway, and without the others it only looks a little different.
 		if !json.text_is(name, "KHR_mesh_quantization") && !json.text_is(name, "KHR_materials_unlit") && !json.text_is(name, "KHR_materials_emissive_strength") {
@@ -152,13 +152,13 @@ glb_read :: proc "contextless" (b: ^Build, whole: []u8) -> Load_Error {
 	// Finding one of these in the text goes through all in front of it, so it is done once for each.
 	meshes := member(g.root, "meshes")
 	g.meshes = work_make(b, json.Value, items_count(meshes)) or_return
-	each_mesh := json.each(meshes)
+	each_mesh := json.iterator(meshes)
 	for &mesh in g.meshes {
 		_, mesh, _ = json.next(&each_mesh)
 	}
 	nodes := member(g.root, "nodes")
 	g.nodes = work_make(b, Gltf_Node, items_count(nodes)) or_return
-	each := json.each(nodes)
+	each := json.iterator(nodes)
 	for &node in g.nodes {
 		_, node.value, _ = json.next(&each)
 	}
@@ -222,7 +222,7 @@ member :: proc "contextless" (v: json.Value, name: string) -> json.Value {
 	if v.kind != .Object {
 		return {}
 	}
-	each := json.each(v)
+	each := json.iterator(v)
 	for key, value in json.next(&each) {
 		if json.text_is(key, name) {
 			return value
@@ -236,7 +236,7 @@ item_at :: proc "contextless" (v: json.Value, index: int) -> json.Value {
 	if v.kind != .Array || index < 0 {
 		return {}
 	}
-	each := json.each(v)
+	each := json.iterator(v)
 	i := 0
 	for _, value in json.next(&each) {
 		if i == index {
@@ -252,7 +252,7 @@ items_count :: proc "contextless" (v: json.Value) -> (count: int) {
 	if v.kind != .Array {
 		return
 	}
-	each := json.each(v)
+	each := json.iterator(v)
 	for _ in json.next(&each) {
 		count += 1
 	}
@@ -301,7 +301,7 @@ floats_of :: proc "contextless" (v: json.Value, to: []f32) -> Load_Error {
 	if items_count(v) != len(to) {
 		return .Bad_Text
 	}
-	each := json.each(v)
+	each := json.iterator(v)
 	for &number in to {
 		_, value, _ := json.next(&each)
 		number = float_of(value, 0) or_return
@@ -316,7 +316,7 @@ views_read :: proc "contextless" (g: ^Glb) -> Load_Error {
 	g.views = work_make(g.b, View, items_count(list)) or_return
 	first := item_at(member(g.root, "buffers"), 0)
 	inside := member(first, "uri").kind == .None // 3.6.1.2: only the first buffer can be in this file
-	each := json.each(list)
+	each := json.iterator(list)
 	for &view in g.views {
 		_, value, _ := json.next(&each)
 		buffer := number_of(member(value, "buffer"), -1) or_return
@@ -341,7 +341,7 @@ views_read :: proc "contextless" (g: ^Glb) -> Load_Error {
 accessors_read :: proc "contextless" (g: ^Glb) -> Load_Error {
 	list := member(g.root, "accessors")
 	g.accessors = work_make(g.b, Accessor, items_count(list)) or_return
-	each := json.each(list)
+	each := json.iterator(list)
 	for &a in g.accessors {
 		_, value, _ := json.next(&each)
 		a.wrong = accessor_read(g, &a, value)
@@ -459,7 +459,7 @@ nodes_walk :: proc "contextless" (g: ^Glb, roots: json.Value) -> Load_Error {
 		if list.kind != .Array {
 			return .None
 		}
-		each := json.each(list)
+		each := json.iterator(list)
 		for _, value in json.next(&each) {
 			number := number_of(value, -1) or_return
 			if number < 0 || number >= len(g.nodes) || g.nodes[number].seen {
@@ -510,7 +510,7 @@ mesh_read :: proc "contextless" (g: ^Glb, number: int, place: Mat4) -> Load_Erro
 	if number < 0 || number >= len(g.meshes) || g.meshes[number].kind != .Object {
 		return .Bad_Index
 	}
-	each := json.each(member(g.meshes[number], "primitives"))
+	each := json.iterator(member(g.meshes[number], "primitives"))
 	for _, primitive in json.next(&each) {
 		d := Gltf_Draw{place = place}
 		d.mode = number_of(member(primitive, "mode"), 4) or_return
@@ -637,7 +637,7 @@ materials_read :: proc "contextless" (g: ^Glb) -> Load_Error {
 	list := member(g.root, "materials")
 	g.material_count = items_count(list)
 	g.materials = work_make(g.b, Gltf_Material, min(g.material_count, MATERIALS_MOST) + 1) or_return
-	each := json.each(list)
+	each := json.iterator(list)
 	for &m, i in g.materials {
 		m.material = MATERIAL
 		m.material.metallic, m.material.roughness = 1, 1 // 5.22

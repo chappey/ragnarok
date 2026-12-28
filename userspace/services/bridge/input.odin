@@ -64,7 +64,7 @@ input :: proc "contextless" (params: []json.Value) -> bool {
 		if modifiers.kind != .Array {
 			return refuse(MODIFIERS)
 		}
-		each := json.each(modifiers)
+		each := json.iterator(modifiers)
 		for _, value in json.next(&each) {
 			word, _ := json.text_read(value, name[:])
 			code, _ := key_usage(word) or_return
@@ -101,7 +101,7 @@ input :: proc "contextless" (params: []json.Value) -> bool {
 		if place.kind != .Array {
 			return refuse(PLACE)
 		}
-		each := json.each(place)
+		each := json.iterator(place)
 		for _, value in json.next(&each) {
 			side, ok := json.number_read(value)
 			if !ok || count == 2 || side > 32767 {

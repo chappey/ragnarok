@@ -164,7 +164,7 @@ pick_follow :: proc "contextless" (v: json.Value, picks: []Pick) {
 	}
 	p, rest := picks[0], picks[1:]
 	at := json.Value{.Null, transmute([]u8)null} // what is missing is null, and so is all that is in it
-	each := json.each(v)
+	each := json.iterator(v)
 	switch p.kind {
 	case .Name:
 		if v.kind != .Object && v.kind != .Null {
@@ -200,7 +200,7 @@ pick_follow :: proc "contextless" (v: json.Value, picks: []Pick) {
 }
 
 items_count :: proc "contextless" (v: json.Value) -> (count: int) {
-	each := json.each(v)
+	each := json.iterator(v)
 	for _ in json.next(&each) {
 		count += 1
 	}
@@ -244,7 +244,7 @@ keys_put :: proc "contextless" (v: json.Value) {
 	if v.kind < .Array {
 		json_fail(CODE_NO_FIT, kind_text(v.kind), " has no keys")
 	}
-	each := json.each(v)
+	each := json.iterator(v)
 	count := 0
 	if !g_as.raw {
 		put("[")

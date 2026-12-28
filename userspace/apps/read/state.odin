@@ -187,7 +187,7 @@ state_encoding :: proc "contextless" () -> charset.Encoding {
 			}
 			is_ours = fmt.equal_fold(value, path)
 		} else if is_ours && section == "document" && key == "encoding" {
-			return charset.find(value, .Unknown)
+			return charset.encoding_find(value, .Unknown)
 		}
 	}
 	return .Unknown
@@ -230,7 +230,7 @@ state_begin :: proc "contextless" (d: ^Document) {
 				place, _ = place_fit(d, place)
 				place_keep(place)
 			}
-		case "encoding": kept = charset.find(value, .Unknown)
+		case "encoding": kept = charset.encoding_find(value, .Unknown)
 		case "view":
 			for word in word_take(&value) {
 				switch word {

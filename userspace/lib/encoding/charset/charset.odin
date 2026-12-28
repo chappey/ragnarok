@@ -9,7 +9,7 @@ import "lib:fmt"
 
 // https://encoding.spec.whatwg.org/#concept-encoding-get. `other` is for a label that is not among ours: with UTF-8 the
 // letters of ASCII are right, at least. What stands around it in a value, such as quotes and a semicolon, does not count.
-find :: proc "contextless" (label: string, other := Encoding.Utf8) -> Encoding {
+encoding_find :: proc "contextless" (label: string, other := Encoding.Utf8) -> Encoding {
 	name := label
 	for len(name) > 0 && (is_space(name[0]) || name[0] == '"' || name[0] == '\'') {
 		name = name[1:]
@@ -42,7 +42,7 @@ is_space :: proc "contextless" (c: u8) -> bool {
 }
 
 // What the first bytes say, and how many those are. https://encoding.spec.whatwg.org/#bom-sniff
-marked :: proc "contextless" (data: []u8) -> (encoding: Encoding, size: int) {
+bom_read :: proc "contextless" (data: []u8) -> (encoding: Encoding, size: int) {
 	switch {
 	case len(data) >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF: return .Utf8, 3
 	case len(data) >= 2 && data[0] == 0xFE && data[1] == 0xFF: return .Utf16_Be, 2
