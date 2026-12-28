@@ -55,8 +55,8 @@ foreign {
 	poweroff :: proc "c" () ---
 }
 
-// Copies as much as both have, which must not overlap, and returns how much that was. For anything large: the
-// built-in copy ends in a loop of Odin's runtime that moves one byte at a time.
+// Copies min(len(to), len(from)) bytes and returns that count. The slices must not overlap.
+// Use it for large copies: the built-in copy ends in a runtime loop that moves one byte at a time.
 bytes_copy :: proc "contextless" (to, from: []u8) -> int {
 	bytes := min(len(to), len(from))
 	bytes_move(raw_data(to), raw_data(from), bytes)

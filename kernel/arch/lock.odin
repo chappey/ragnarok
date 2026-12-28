@@ -2,9 +2,9 @@ package arch
 
 import "base:intrinsics"
 
-// Keeps other cores, and interrupts on this one, out of a few instructions. Foundations 9
+// Ticket spinlocks that also turn off interrupts on this core. Foundations 9
 
-// In the order a core may take them.
+// A core may only take a lock of a higher rank than all it holds.
 Rank :: enum u32 {
 	Log,
 	Queue, // a driver's queue; it raises events while it holds it
@@ -20,20 +20,20 @@ Lock :: struct {
 	rank:    Rank,
 }
 
-// Why this core stopped itself by a trap, for whoever shows that. "" if it did not.
+// Why stop() was called, for the panic screen. "" if it was not.
 g_stop_reason: string
 
-// Ends all work after an error of the kernel in the lowest parts, where nothing can be logged.
+// Panics from code too low-level to log: the trap leads to the exception handler.
 stop :: proc "contextless" (why: string) -> ! {
 	g_locks_on = false
 	g_stop_reason = why
 	trap()
 }
 
-// Off until each core knows itself, and again in a panic, when the holder may never let go.
+// Off until core() works, and again in a panic, when a holder may never release.
 g_locks_on: bool
 
-// Returns whether interrupts were on, for unlock.
+// Returns whether interrupts were on, to pass to unlock.
 lock :: proc "contextless" (l: ^Lock) -> (interrupts: bool) {
 	interrupts = interrupts_off()
 	if !g_locks_on {

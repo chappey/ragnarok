@@ -5,19 +5,18 @@ package arch
 // AMD64 APM vol. 2, 5.4.1
 PAGE_PRESENT    :: u64(1) << 0
 PAGE_WRITE      :: u64(1) << 1
-PAGE_PROGRAM    :: u64(1) << 2 // programs may use it; needed at every level
+PAGE_PROGRAM    :: u64(1) << 2 // user-accessible; must be set at every level
 PAGE_LARGE      :: u64(1) << 7
 PAGE_GLOBAL     :: u64(1) << 8
 PAGE_NO_EXECUTE :: u64(1) << 63
 PAGE_ADDRESS    :: u64(0x000F_FFFF_FFFF_F000)
 
-// The memory types that paging_enable puts in the PAT. An entry selects one with its PWT and PCD
-// bits, which sit in the same place for every page size; with neither it is write-back.
-// AMD64 APM vol. 2, 7.8.2
+// PWT and PCD, which select an entry of PAT_TYPES and sit at the same bits for every page size. With
+// neither, a page is write-back. AMD64 APM vol. 2, 7.8.2
 PAGE_WRITE_COMBINING :: u64(1) << 3
 PAGE_UNCACHED        :: u64(3) << 3
 
-// AMD64 APM vol. 2, 7.8.1: write-back, write-combining, UC-, uncached, then the same again.
+// From entry 0: write-back, write-combining, UC-, uncached, then the same again. AMD64 APM vol. 2, 7.8.1
 @(private)
 PAT_TYPES :: u64(0x0007_0106_0007_0106)
 
@@ -51,7 +50,7 @@ CR4_SMAP :: u64(1) << 21
 @(private)
 CR4_CET  :: u64(1) << 23
 
-// What the maker calls the processor. It ends at a 0, and is empty if it does not say.
+// The processor brand string, NUL-terminated. Empty if the processor does not report one.
 // AMD64 APM vol. 3, E.4.1 and E.4.3
 cpu_name :: proc "contextless" () -> (name: [48]u8) {
 	most: [4]u32
@@ -66,7 +65,7 @@ cpu_name :: proc "contextless" () -> (name: [48]u8) {
 	return
 }
 
-// Names a processor feature we cannot do without that is missing, or returns "".
+// Returns the name of a required processor feature that is missing, or "".
 // AMD64 APM vol. 3, E.3.2, E.3.6 and E.4.2
 cpu_missing_feature :: proc "contextless" () -> string {
 	standard, structured, extended: [4]u32
@@ -75,10 +74,10 @@ cpu_missing_feature :: proc "contextless" () -> string {
 	cpuid(0x8000_0001, 0, &extended)
 	switch {
 	case standard[2] & (1 << 21) == 0:   return "x2APIC"
-	case standard[2] & (1 << 9) == 0:    return "SSSE3" // this and the next two for the ciphers of TLS
+	case standard[2] & (1 << 9) == 0:    return "SSSE3" // this and the next two: TLS ciphers
 	case standard[2] & (1 << 1) == 0:    return "PCLMULQDQ"
 	case standard[2] & (1 << 25) == 0:   return "AES"
-	case standard[2] & (1 << 30) == 0:   return "RDRAND" // for keys: programs have nothing else to seed from
+	case standard[2] & (1 << 30) == 0:   return "RDRAND" // the only seed that programs have for keys
 	case structured[1] & (1 << 7) == 0:  return "SMEP"
 	case structured[1] & (1 << 20) == 0: return "SMAP"
 	case extended[3] & (1 << 20) == 0:   return "NX"
@@ -92,11 +91,11 @@ paging_levels :: proc "contextless" () -> int {
 	return 5 if read_cr4() & CR4_LA57 != 0 else 4
 }
 
-// Switches to our page tables. The caches and the TLB must not keep anything typed by the old PAT.
+// Switches to our page tables. Flushes the caches and the TLB, as neither may keep types of the old PAT.
 // AMD64 APM vol. 2, 7.8.7
 paging_enable :: proc "contextless" (root: u64) {
 	wrmsr(MSR_EFER, rdmsr(MSR_EFER) | EFER_NXE)
-	// Without the last two, programs cannot use AVX, whose registers we do not save, or set GS.
+	// OSXSAVE off: programs cannot use AVX, whose registers we do not save. FSGSBASE off: WRGSBASE faults.
 	cr4 := read_cr4() &~ (CR4_PGE | CR4_CET | CR4_OSXSAVE | CR4_FSGSBASE)
 	write_cr4(cr4)
 	wbinvd()

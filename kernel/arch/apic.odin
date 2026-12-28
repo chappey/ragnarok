@@ -36,9 +36,9 @@ VECTOR_SPURIOUS :: u8(0xFF)
 g_apic_timer_khz: u64
 
 @(private)
-g_apic_thermal := LVT_MASKED // what every core does when it gets hot
+g_apic_thermal := LVT_MASKED // the thermal LVT entry of every core
 
-// Takes over the controller with every local source masked but the NMI and what the firmware does about heat.
+// Enables the controller and masks every local source but the NMI and the thermal interrupt of the firmware.
 // AMD64 APM vol. 2, 16.9.1: the two mode bits are set one after the other.
 apic_init :: proc "contextless" (timer_vector: u8) {
 	mode := rdmsr(MSR_APIC_BASE)
@@ -46,7 +46,8 @@ apic_init :: proc "contextless" (timer_vector: u8) {
 		wrmsr(MSR_APIC_BASE, mode | 1 << 11)
 		wrmsr(MSR_APIC_BASE, mode | 1 << 11 | 1 << 10)
 	}
-	// If the firmware has this interrupt sent to itself, to cool the machine, it stays so. Only the first core has it.
+	// Firmware may route the thermal interrupt to itself, to cool the machine. Keep that. Only the first core has the
+	// setting, so the others copy it.
 	// https://github.com/torvalds/linux/blob/v6.12/drivers/thermal/intel/therm_throt.c#L732-L744
 	if thermal := rdmsr(APIC_LVT_THERMAL); g_apic_timer_khz == 0 && thermal & LVT_MODE != LVT_FIXED {
 		g_apic_thermal = thermal
@@ -93,7 +94,7 @@ apic_end :: proc "contextless" () {
 	wrmsr(APIC_END, 0)
 }
 
-// Starts the timer over. 0 stops it. A wait too long for the counter ends early.
+// Restarts the timer. 0 stops it. A wait longer than the counter can hold fires early.
 apic_timer_start :: proc "contextless" (us: u64) {
 	ticks := min(us, 1 << 32) * g_apic_timer_khz / 1000
 	wrmsr(APIC_TIMER_START, clamp(ticks, 1, 0xFFFF_FFFF) if us > 0 else 0)

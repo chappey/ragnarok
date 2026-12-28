@@ -1,19 +1,18 @@
 package arch
 
-// The thermal sensors inside processors of Intel. Those of AMD are not in the core, but behind registers
-// of the chipset that differ by model. Intel SDM vol. 3, 17.8.5 and 17.9
+// Thermal sensors of Intel processors. Those of AMD are not read, as they are behind chipset registers that
+// differ by model. Intel SDM vol. 3, 17.8.5 and 17.9
 
 @(private) MSR_THERM_STATUS         :: u32(0x19C)
 @(private) MSR_PACKAGE_THERM_STATUS :: u32(0x1B1)
 @(private) MSR_TEMPERATURE_TARGET   :: u32(0x1A2) // Intel SDM vol. 4, 2.11
 
 Temperatures :: struct {
-	core, whole: int, // of the core that asked, and the hottest place in the processor, in degrees Celsius
-	limit:       int, // where the processor slows itself down
+	core, whole: int, // this core, and the whole package, in degrees Celsius
+	limit:       int, // where the processor throttles
 }
 
-// Not ok if the processor does not say. A hypervisor may announce the sensors and still fault on their
-// registers, so there is no use in asking under one.
+// Not ok without sensors, or under a hypervisor, which may announce them and still fault on their registers.
 temperatures_read :: proc "contextless" () -> (t: Temperatures, ok: bool) {
 	most, features, sensors: [4]u32
 	cpuid(0, 0, &most)
@@ -23,7 +22,7 @@ temperatures_read :: proc "contextless" () -> (t: Temperatures, ok: bool) {
 		return
 	}
 	cpuid(6, 0, &sensors)
-	if sensors[0] & (1 << 0) == 0 || sensors[0] & (1 << 6) == 0 { // one in each core, and one for all
+	if sensors[0] & (1 << 0) == 0 || sensors[0] & (1 << 6) == 0 { // per core, and for the package
 		return
 	}
 	// Both count down from the limit.

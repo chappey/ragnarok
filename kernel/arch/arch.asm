@@ -1,4 +1,4 @@
-; arch.asm — Minimal x86_64 Win64 ABI hardware I/O & CPU primitives for Ring-0 Ragnarök
+; Instructions that Odin cannot express, and the entry points of interrupts, system calls and cores.
 ; Win64 ABI: args in RCX, RDX, R8, R9; return in RAX
 ; https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention#callercallee-saved-registers
 
@@ -181,8 +181,8 @@ arch_stack_switch:
     call rdx
     ud2
 
-; Saves what a call must keep and all x87 and SSE registers, stores rsp at rcx, and goes on where
-; the stack in rdx left off. So no program finds the registers of another.
+; Switches stacks: pushes the callee-saved registers and the x87 and SSE state, stores rsp at rcx, then
+; restores the same from the stack in rdx. No program sees the registers of another.
 global arch_stack_exchange
 arch_stack_exchange:
     push rbx
@@ -209,7 +209,7 @@ arch_stack_exchange:
     pop rbx
     ret
 
-; Where a new stack goes on first: calls the procedure in rbx
+; Where stack_exchange returns to on a new stack: calls the procedure in rbx
 global arch_stack_begin
 arch_stack_begin:
     sub rsp, 32
@@ -260,7 +260,7 @@ align 16
 %endrep
 
 isr_common:
-    ; A program can change GS, and AC, which lets the kernel touch its pages
+    ; A program controls GS and AC, and AC would let the kernel touch user pages
     test byte [rsp + 24], 3 ; CS
     jz .from_kernel
     swapgs
@@ -286,7 +286,7 @@ isr_common:
     mov rcx, rsp
     mov rbx, rsp
     and rsp, -16
-    ; The handlers may use the SSE registers that a call is free to change
+    ; The handlers may clobber the volatile SSE registers
     sub rsp, 32 + 6 * 16
 %assign i 0
 %rep 6
@@ -329,8 +329,8 @@ isr_common:
 .to_kernel:
     iretq
 
-; Begins a program: at rcx, on the stack rdx, with r8 as its argument and nothing of the kernel's
-; in any other register
+; Enters a program at rcx, on the stack rdx, with r8 as its argument. Clears every other register, so
+; that nothing of the kernel leaks
 global arch_program_enter
 arch_program_enter:
     cli
@@ -361,8 +361,8 @@ arch_program_enter:
     iretq
 
 ; Where SYSCALL arrives, with interrupts off: the number in eax, up to three arguments in r10, rdx and r8.
-; The stack is still the program's. The answer goes back in rax, and the other registers that a call may
-; change go back empty. AMD64 APM vol. 2, 6.1.1
+; The stack is still the program's. Returns the result in rax and zeroes the other volatile registers.
+; AMD64 APM vol. 2, 6.1.1
 global arch_syscall_entry
 arch_syscall_entry:
     swapgs
@@ -443,7 +443,7 @@ arch_poweroff:
     out dx, ax
     ret
 
-; Returns the core that runs this. Only sure to be right while interrupts are off
+; The current core. Only reliable while interrupts are off
 global arch_core
 arch_core:
     mov rax, [gs:0]
@@ -463,8 +463,8 @@ global arch_trap
 arch_trap:
     ud2
 
-; Where a core starts, copied to a page below 1 MiB. The page after it is Start_Data, which holds
-; everything that depends on the address. AMD64 APM vol. 2, 14.6.1
+; Startup code of the other cores, copied to a page below 1 MiB. Everything that depends on the address
+; is in Start_Data, on the next page. AMD64 APM vol. 2, 14.6.1
 bits 16
 start_16:
     cli

@@ -1,6 +1,6 @@
 package arch
 
-// AMD64 APM vol. 2, 8.9.3, below the registers that isr_common pushes
+// The registers that isr_common pushes, then the processor's own frame. AMD64 APM vol. 2, 8.9.3
 Interrupt_Frame :: struct #packed {
 	rax, rbx, rcx, rdx:       u64,
 	rsi, rdi, rbp:            u64,
@@ -37,7 +37,7 @@ TSS :: struct #packed {
 }
 #assert(size_of(TSS) == 104)
 
-// Faults that get a known good stack, as the current one may be what broke. AMD64 APM vol. 2, 8.9.4
+// Exceptions that get a stack of their own, as the current one may be broken. AMD64 APM vol. 2, 8.9.4
 IST_VECTORS :: [?]u8{2, 8, 18} // NMI, #DF, #MC
 
 @(private)
@@ -86,7 +86,7 @@ interrupts_init :: proc "contextless" () {
 	}
 }
 
-// Gives each of IST_VECTORS a stack of its own on this core, by the address it starts down from.
+// Sets this core's stack for each of IST_VECTORS. `tops` are their upper ends.
 interrupt_stacks_set :: proc "contextless" (tops: [len(IST_VECTORS)]u64) {
 	c := core()
 	for vector, i in IST_VECTORS {

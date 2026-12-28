@@ -1,12 +1,12 @@
 package arch
 
-// What each core has for itself, and how a core that waits for its first instruction gets it.
+// Per-core state, and starting the other cores.
 
 Core :: struct #align (64) {
-	self:  ^Core, // first, as core reads it through GS
+	self:  ^Core, // first: core() loads it from GS:0
 	index: u32, // 0 is the core that booted
-	ranks: u32, // the locks it holds, a bit for each rank. Foundations 9.3
-	program_stack: u64, // of the program that makes a system call, for its first instructions
+	ranks: u32, // of the locks it holds, one bit each. Foundations 9.3
+	program_stack: u64, // the program's RSP, saved by syscall_entry
 	gdt:   [7]u64,
 	tss:   TSS,
 }
@@ -31,7 +31,7 @@ MSR_SFMASK :: u32(0xC000_0084)
 @(private)
 SYSCALL_CLEARS :: u64(0x4_4700) // AC, NT, DF, IF and TF of RFLAGS. AMD64 APM vol. 2, 3.1.6
 
-// Gives the core that runs this its own tables. core works from here on.
+// Loads this core's GDT, IDT, GS base and system call entry. core() works from here on.
 core_load :: proc "contextless" (c: ^Core) {
 	c.self = c
 	c.gdt = GDT
@@ -40,7 +40,7 @@ core_load :: proc "contextless" (c: ^Core) {
 	idtr := Table_Register{limit = size_of(g_idt) - 1, base = u64(uintptr(&g_idt))}
 	load_idt(&idtr)
 	wrmsr(MSR_GS_BASE, u64(uintptr(c)))
-	wrmsr(MSR_KERNEL_GS_BASE, 0) // the program's, until swapgs
+	wrmsr(MSR_KERNEL_GS_BASE, 0) // the program's GS base, while the kernel runs
 
 	// AMD64 APM vol. 2, 6.1.1. SYSRET takes SS from 8 past its selector and CS from 16 past it.
 	wrmsr(MSR_EFER, rdmsr(MSR_EFER) | EFER_SCE)
@@ -49,12 +49,12 @@ core_load :: proc "contextless" (c: ^Core) {
 	wrmsr(MSR_SFMASK, SYSCALL_CLEARS)
 }
 
-// The stack on which the kernel is entered from the program that runs next on this core.
+// Sets the stack on which this core enters the kernel from a program.
 kernel_stack_set :: proc "contextless" (top: u64) {
 	core().tss.rsp[0] = top
 }
 
-// What stack_exchange leaves on a stack.
+// The frame that stack_exchange pushes.
 @(private)
 Kept :: struct #packed {
 	fcw:                u16, // the FXSAVE area. AMD64 APM vol. 2, 11.4.4
@@ -82,7 +82,7 @@ stack_prepare :: proc "contextless" (top: u64, entry: proc "c" () -> !) -> u64 {
 	return u64(uintptr(kept))
 }
 
-// The page after the start code, which reads it by these offsets.
+// The page after the startup code. arch.asm reads it by offset.
 @(private)
 Start_Data :: struct #packed {
 	gdt:       [4]u64, // empty, 64-bit code, data, 32-bit code
@@ -112,7 +112,7 @@ Far_Pointer :: struct #packed {
 
 START_PAGES :: 3 // code, Start_Data, and a top page table that 32-bit code can load
 
-// Fills in the low pages where other cores start. They take over this core's settings.
+// Fills the startup pages below 1 MiB. Other cores inherit this core's control registers.
 start_prepare :: proc "contextless" (pages: u64, root: ^[512]u64) {
 	first := ([^]u8)(uintptr(start_code(0)))
 	copy(([^]u8)(uintptr(pages))[:4096], first[:start_code(3) - start_code(0)])
@@ -127,11 +127,11 @@ start_prepare :: proc "contextless" (pages: u64, root: ^[512]u64) {
 		cr0       = u32(read_cr0()),
 		cr3       = u32(pages + 0x2000),
 		cr4       = u32(read_cr4()),
-		efer      = u32(rdmsr(MSR_EFER)) &~ (1 << 10), // LMA is not ours to set
+		efer      = u32(rdmsr(MSR_EFER)) &~ (1 << 10), // LMA: the processor sets it when paging turns on
 	}
 }
 
-// Starts one core at `entry`. It must have left the low pages before the next one starts.
+// Starts one core at `entry`. The startup pages are shared, so it must have left them before the next one starts.
 // AMD64 APM vol. 2, 16.5; the waits are those of Intel SDM vol. 3, 11.4.4
 start_core :: proc "contextless" (pages: u64, apic: u32, c: ^Core, stack: u64, entry: proc "c" (c: ^Core) -> !) {
 	data := (^Start_Data)(uintptr(pages + 0x1000))
@@ -146,7 +146,7 @@ start_core :: proc "contextless" (pages: u64, apic: u32, c: ^Core, stack: u64, e
 	}
 }
 
-// For a core that was not ready for it yet: nobody else sends it again. Intel SDM vol. 3, 13.6.1
+// Resends the startup IPI to a core that was not ready for it: the hardware does not. Intel SDM vol. 3, 13.6.1
 start_core_again :: proc "contextless" (pages: u64, apic: u32) {
 	wrmsr(APIC_COMMAND, u64(apic) << 32 | IPI_START | pages >> 12)
 }

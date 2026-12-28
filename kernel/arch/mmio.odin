@@ -26,6 +26,7 @@ mmio_write32 :: proc "contextless" (addr: u64, val: u32) {
 	intrinsics.volatile_store((^u32)(uintptr(addr)), val)
 }
 
+// Two 32-bit accesses, low half first, so not atomic. The same goes for mmio_write64.
 mmio_read64 :: proc "contextless" (addr: u64) -> u64 {
 	lo := u64(mmio_read32(addr))
 	hi := u64(mmio_read32(addr + 4))

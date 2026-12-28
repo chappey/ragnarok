@@ -20,10 +20,10 @@ tsc_init :: proc "contextless" () {
 @(private)
 CALIBRATE_TRIES :: 5 // our choice
 
-// Measures the TSC against the timer behind the port. `runs` is false when that timer does not.
-// Firmware or a hypervisor can hold the processor up at any point. Between a look at the timer and one at the TSC that
-// makes the clock wrong, and nothing in the result says so. So the TSC is read on both sides of the timer, and what
-// passed there may be a hundredth of the whole at most. Not `exact`: it was more each time, and the best one counts.
+// Measures the TSC against the ACPI timer at this port. `runs` is false if that timer does not count.
+// Firmware or a hypervisor can pause the processor between reading the two, which would skew the result unnoticed.
+// So the TSC is read before and after the timer, and that gap may be at most 1 % of the measurement. If no
+// try manages that, the best one counts and `exact` is false.
 tsc_calibrate :: proc "contextless" (pm_timer_port: u16) -> (runs, exact: bool) {
 	if pm_timer_port == 0 {
 		return
@@ -41,7 +41,7 @@ tsc_calibrate :: proc "contextless" (pm_timer_port: u16) -> (runs, exact: bool) 
 	return true, false
 }
 
-// One try. `doubt` is how far it can be off, in thousandths.
+// One try. `doubt` is the largest possible error, in thousandths.
 @(private)
 tsc_measure :: proc "contextless" (pm_timer_port: u16) -> (khz, doubt: u64, runs: bool) {
 	first, start, unsure := pm_timer_read(pm_timer_port)
@@ -50,7 +50,7 @@ tsc_measure :: proc "contextless" (pm_timer_port: u16) -> (khz, doubt: u64, runs
 		count, now, late := pm_timer_read(pm_timer_port)
 		passed, cycles := (count - first) & PM_TIMER_MASK, now - start
 		if passed >= CALIBRATE_TICKS {
-			if now - last > cycles / 2 { // held up for most of it, and the timer may have gone around meanwhile
+			if now - last > cycles / 2 { // paused for most of it, so the timer may have wrapped
 				return cycles * PM_TIMER_HZ / (u64(passed) * 1000), 1000, true
 			}
 			return cycles * PM_TIMER_HZ / (u64(passed) * 1000), (unsure + late) * 1000 / max(cycles, 1), true
@@ -63,7 +63,7 @@ tsc_measure :: proc "contextless" (pm_timer_port: u16) -> (khz, doubt: u64, runs
 	}
 }
 
-// The timer, the TSC in the middle of that, and how long it took.
+// Reads the timer. `at` is the TSC halfway through the read, and `took` its length in cycles.
 @(private)
 pm_timer_read :: proc "contextless" (port: u16) -> (count: u32, at, took: u64) {
 	before := rdtsc()
@@ -72,7 +72,7 @@ pm_timer_read :: proc "contextless" (port: u16) -> (count: u32, at, took: u64) {
 	return count, before + took / 2, took
 }
 
-// Whether the processor says that the TSC keeps its rate in all power states. QEMU without a hypervisor never says so.
+// Whether the TSC keeps its rate in all power states. QEMU without a hypervisor never reports it.
 // AMD64 APM vol. 3, E.4.6
 tsc_is_invariant :: proc "contextless" () -> bool {
 	most, power: [4]u32
