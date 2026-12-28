@@ -2,8 +2,8 @@ package browse
 
 import "lib:draw"
 import "lib:draw/image"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/theme"
 import "lib:web/page"
@@ -91,9 +91,9 @@ popup_picture_save :: proc "contextless" () {
 		count += copy(how[count:], name[:min(len(name), 80)] if name != "" else "picture")
 		switch {
 		case image.is_gif(data):                      count += copy(how[count:], ".gif")
-		case fmt.starts_fold(string(data), "\x89PNG"): count += copy(how[count:], ".png")
-		case fmt.starts_fold(string(data), "\xFF\xD8"): count += copy(how[count:], ".jpg")
-		case fmt.starts_fold(string(data), "RIFF"):    count += copy(how[count:], ".webp")
+		case strings.starts_fold(string(data), "\x89PNG"): count += copy(how[count:], ".png")
+		case strings.starts_fold(string(data), "\xFF\xD8"): count += copy(how[count:], ".jpg")
+		case strings.starts_fold(string(data), "RIFF"):    count += copy(how[count:], ".webp")
 		case r.vector:                                count += copy(how[count:], ".svg")
 		}
 	}

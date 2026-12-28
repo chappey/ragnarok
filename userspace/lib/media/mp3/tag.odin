@@ -1,6 +1,6 @@
 package mp3
 
-import "lib:fmt"
+import "lib:text/utf8"
 
 /*
 What is around the sound: ID3v2 in front of it, ID3v1 and APEv2 behind it, and in the first frame, which is silent then,
@@ -217,7 +217,7 @@ text_read :: proc "contextless" (text: ^Text, field: []u8) {
 				c = 0xFFFD
 			}
 		case 3:
-			if c, count = fmt.utf8_read(rest); count == 0 {
+			if c, count = utf8.decode_rune(rest); count == 0 {
 				c, count = 0xFFFD, 1
 			}
 		case:
@@ -238,7 +238,7 @@ utf_16_unit :: proc "contextless" (b: []u8, big: bool) -> rune {
 // Adds a character. False if there is no more room.
 @(private)
 text_put :: proc "contextless" (text: ^Text, c: rune) -> bool {
-	bytes, count := fmt.utf8_put(c if c >= ' ' && c != 0x7F else ' ')
+	bytes, count := utf8.encode_rune(c if c >= ' ' && c != 0x7F else ' ')
 	if text.count + count > len(text.bytes) {
 		return false
 	}

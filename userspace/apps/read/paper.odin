@@ -4,8 +4,8 @@ import "lib:document/model"
 import "lib:document/pdf_export"
 import "lib:document/pdf"
 import "lib:encoding/xml"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:ui"
 
 // A text as a PDF. lib:document/pdf gives it its pages, and here it is said what each block of the book is.
@@ -133,7 +133,7 @@ block_get :: proc "contextless" (user_ptr: rawptr, index: int) -> (to: pdf.Prose
 	case model.DONE:   to.marker = pdf.PROSE_DONE
 	case:
 		digits: [20]u8
-		count := copy(g_marker[:], fmt.format_u64(&digits, u64(block.number)))
+		count := copy(g_marker[:], strconv.format_u64(&digits, u64(block.number)))
 		g_marker[count] = '.'
 		to.marker = string(g_marker[:count + 1])
 	}

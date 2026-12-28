@@ -7,6 +7,7 @@ import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
+import "lib:strings"
 import "lib:ui/app"
 import "lib:ui/game"
 
@@ -189,27 +190,27 @@ cheat_look :: proc "contextless" () {
 	}
 	p, text := &g_player, string(typed[:])
 	switch {
-	case fmt.ends_fold(text, "iddqd"):
+	case strings.ends_fold(text, "iddqd"):
 		p.god = !p.god
 		thing.health = 100
 		message_show("Nothing hurts you" if p.god else "You can be hurt again")
-	case fmt.ends_fold(text, "idkfa"), fmt.ends_fold(text, "idfa"):
+	case strings.ends_fold(text, "idkfa"), strings.ends_fold(text, "idfa"):
 		p.weapons = ~{}
 		for &count, ammo in p.ammo {
 			count = p.ammo_most[ammo]
 		}
 		p.armor, p.armor_kind = 200, 2
-		if fmt.ends_fold(text, "idkfa") {
+		if strings.ends_fold(text, "idkfa") {
 			p.keys = {.Blue_Card, .Yellow_Card, .Red_Card}
 		}
 		message_show("You have everything")
-	case fmt.ends_fold(text, "idspispopd"):
+	case strings.ends_fold(text, "idspispopd"):
 		thing.flags ~= {.Ghost}
 		message_show("Walls do not stop you" if .Ghost in thing.flags else "Walls stop you again")
-	case fmt.ends_fold(text, "iddt"):
+	case strings.ends_fold(text, "iddt"):
 		p.powers[.Map] = RATE
 		message_show("You see the whole map")
-	case fmt.ends_fold(text[:len(text) - 2], "idclev"):
+	case strings.ends_fold(text[:len(text) - 2], "idclev"):
 		episode, map_number := int(typed[14]) - '0', int(typed[15]) - '0'
 		if level_exists(episode, map_number) {
 			typed = {}
@@ -282,7 +283,7 @@ wad_find :: proc "contextless" (files: ^ipc.Files) {
 		}
 		c := files.channel
 		name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
-		if !c.is_directory && fmt.ends_fold(name, ".wad") && (count == 0 || name < string(first[:count])) {
+		if !c.is_directory && strings.ends_fold(name, ".wad") && (count == 0 || name < string(first[:count])) {
 			count = copy(first[:], name)
 		}
 	}

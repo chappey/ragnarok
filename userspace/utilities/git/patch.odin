@@ -1,8 +1,8 @@
 package git_tool
 
-import "lib:fmt"
 import "lib:git"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/utility"
 import "lib:text/diff"
 
@@ -215,7 +215,7 @@ side_read :: proc "contextless" (path: string, side: ^Side, number: int, old: []
 		return nil, .Too_Large
 	}
 	bytes = bytes_keep(&g_sides[number], data)
-	if g_store.settings.line_ends != .Kept && fmt.find_fold(string(old), "\r\n") < 0 {
+	if g_store.settings.line_ends != .Kept && strings.find_fold(string(old), "\r\n") < 0 {
 		bytes = git.line_ends_cut(bytes)
 	}
 	side.id = git.object_hash(.Blob, bytes)

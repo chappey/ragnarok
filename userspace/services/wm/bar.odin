@@ -2,8 +2,8 @@ package wm
 
 import "base:intrinsics"
 import "lib:draw"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:sys"
 import "lib:time"
 import "lib:ui"
@@ -609,6 +609,6 @@ volume_mute :: proc "contextless" () {
 
 // From a status such as "80%". Somebody else may have set it.
 volume_told :: proc "contextless" (status: string) {
-	percent, _ := fmt.read_u64(status)
+	percent, _ := strconv.read_u64(status)
 	g_volume = int(min(percent, 100))
 }

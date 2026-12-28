@@ -5,8 +5,8 @@ was typed and the options of a utility all come from here, so no other list of t
 */
 package registry
 
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 
 // What a word means.
 Type :: enum u8 {
@@ -160,7 +160,7 @@ app_give :: proc "contextless" (f: ^ipc.Files, path: string, folder, reads: bool
 }
 
 is_playlist :: proc "contextless" (path: string) -> bool {
-	return fmt.ends_fold(path, ".m3u") || fmt.ends_fold(path, ".m3u8")
+	return strings.ends_fold(path, ".m3u") || strings.ends_fold(path, ".m3u8")
 }
 
 // -- Looking things up --
@@ -273,7 +273,7 @@ arg_for :: proc "contextless" (e: ^Entry, place: int, word: string) -> (arg: Arg
 
 // True for "https://host/path" and the like, which no path can be.
 is_address :: proc "contextless" (word: string) -> bool {
-	return fmt.find_fold(word, "://") > 0
+	return strings.find_fold(word, "://") > 0
 }
 
 // Whether it is user@host:path. A path here has its : before any @.

@@ -5,14 +5,15 @@ import "lib:document/bundle"
 import "lib:document/model"
 import "lib:document/xhtml"
 import "lib:encoding/xml"
-import "lib:fmt"
+import "lib:strings"
+import "lib:text/utf8"
 
 // What is in a paragraph, a heading or a cell: emphasis, code, links and references. CommonMark 0.31.2, 6
 
 @(private)
 paragraph_add :: proc "contextless" (m: ^Reader, line: string) {
 	end := len(line)
-	for end > 0 && fmt.is_space(line[end - 1]) {
+	for end > 0 && strings.is_space(line[end - 1]) {
 		end -= 1
 	}
 	if m.count > 0 {
@@ -140,7 +141,7 @@ link_add :: proc "contextless" (d: ^model.Document, from: int, address: string, 
 		if has_signs && address[at] == '\\' && at + 1 < len(address) && is_sign(address[at + 1]) {
 			at += 1
 		}
-		bytes, count := fmt.utf8_put(xml.char_next(address, &at, has_signs))
+		bytes, count := utf8.encode_rune(xml.char_next(address, &at, has_signs))
 		if d.address_count + count > len(d.addresses) {
 			break
 		}
@@ -377,7 +378,7 @@ inline_mark :: proc "contextless" (m: ^Reader, text: string, extensions: Extensi
 }
 
 is_sign :: proc "contextless" (c: u8) -> bool {
-	return c > ' ' && c < 0x7F && !(c >= '0' && c <= '9') && !(fmt.lower(c) >= 'a' && fmt.lower(c) <= 'z')
+	return c > ' ' && c < 0x7F && !(c >= '0' && c <= '9') && !(strings.lower(c) >= 'a' && strings.lower(c) <= 'z')
 }
 
 // The next run of exactly that length, or -1. 6.1
@@ -407,7 +408,7 @@ tag_find :: proc "contextless" (text: string) -> (end: int, is_address: bool) {
 		if text[end] == '<' {
 			return 0, false
 		}
-		spaces ||= fmt.is_space(text[end])
+		spaces ||= strings.is_space(text[end])
 	}
 	if end == min(len(text), TARGET_BYTES) || end < 2 {
 		return 0, false
@@ -415,7 +416,7 @@ tag_find :: proc "contextless" (text: string) -> (end: int, is_address: bool) {
 	inside := text[1:end]
 	first := 1 if inside[0] == '/' else 0
 	name := first
-	loop: for ; name < len(inside) && !fmt.is_space(inside[name]); name += 1 {
+	loop: for ; name < len(inside) && !strings.is_space(inside[name]); name += 1 {
 		switch inside[name] {
 		case '+', '-', '.': // in the scheme of an address. 6.5
 		case:
@@ -427,7 +428,7 @@ tag_find :: proc "contextless" (text: string) -> (end: int, is_address: bool) {
 	if name < len(inside) && inside[name] == ':' && name >= 2 && !spaces {
 		return end + 1, true
 	}
-	if name == len(inside) || fmt.is_space(inside[name]) || inside[name] == '/' {
+	if name == len(inside) || strings.is_space(inside[name]) || inside[name] == '/' {
 		if _, known := xhtml.element_find(inside[first:name]); known {
 			return end + 1, false
 		}
@@ -444,7 +445,7 @@ target_find :: proc "contextless" (text: string) -> (end: int, address: string) 
 	}
 	spaces_skip :: proc "contextless" (text: string, from: int) -> int {
 		at := from
-		for at < len(text) && fmt.is_space(text[at]) {
+		for at < len(text) && strings.is_space(text[at]) {
 			at += 1
 		}
 		return at
@@ -465,7 +466,7 @@ target_find :: proc "contextless" (text: string) -> (end: int, address: string) 
 		at += 1
 	} else {
 		depth := 0
-		loop: for ; at < len(text) && !fmt.is_space(text[at]); at += 1 {
+		loop: for ; at < len(text) && !strings.is_space(text[at]); at += 1 {
 			switch text[at] {
 			case '\\': at += 1
 			case '(':  depth += 1

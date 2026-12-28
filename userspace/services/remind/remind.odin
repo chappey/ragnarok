@@ -7,6 +7,7 @@ package remind
 import "base:intrinsics"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:sys"
 import "lib:system/alarms"
 import "lib:system/calendar"
@@ -279,7 +280,7 @@ today_find :: proc "contextless" (date: calendar.Date) {
 	number, days := calendar.day_number(date), calendar.days_in(date)
 	count := 0
 	for at := 0; at < g_text_count && count < len(found); {
-		line, end := fmt.line_at(text_now(), at)
+		line, end := strings.line_at(text_now(), at)
 		if e, error := calendar.line_parse(line); error == .None && calendar.falls_on(e, date, number, days) {
 			e.line = i32(at)
 			found[count] = e
@@ -322,7 +323,7 @@ month_find :: proc "contextless" (year, month: int) -> (found: u32) {
 	first := calendar.Date{year, month, 1}
 	number, days := calendar.day_number(first), calendar.days_in(first)
 	for at := 0; at < g_text_count; {
-		line, end := fmt.line_at(text_now(), at)
+		line, end := strings.line_at(text_now(), at)
 		if e, error := calendar.line_parse(line); error == .None && e.first < number + i32(days) && e.last >= number {
 			for day in 0 ..< days {
 				if calendar.falls_on(e, {year, month, day + 1}, number + i32(day), days) {

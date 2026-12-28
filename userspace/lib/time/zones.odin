@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package lib_time
 
-import fmt "../fmt"
+import "../strings"
 
 /*
 Cities for the clock of the user as well as for those of other places. What their clocks show is in zone_table.odin.
@@ -79,7 +79,7 @@ CITIES := [?]City { // from west to east, our choice
 // By its name, whatever the case of its letters.
 city_find :: proc "contextless" (name: string) -> (index: int, ok: bool) {
 	for city, i in CITIES {
-		if fmt.equal_fold(city.name, name) {
+		if strings.equal_fold(city.name, name) {
 			return i, true
 		}
 	}

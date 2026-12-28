@@ -2,7 +2,7 @@
 package git
 
 import "lib:crypto/hash"
-import "lib:fmt"
+import "lib:strings"
 
 /*
 The index: every file that the next commit would have, with the size and time that it had among the working
@@ -235,7 +235,7 @@ whole_tree :: proc "contextless" (text: string, count: int) -> (id: Id, ok: bool
 path_hash :: proc "contextless" (path: string) -> (h: u32) {
 	h = 0x811C9DC5 // FNV-1a
 	for i in 0 ..< len(path) {
-		h = (h ~ u32(fmt.lower(path[i]))) * 0x01000193
+		h = (h ~ u32(strings.lower(path[i]))) * 0x01000193
 	}
 	return h ~ h >> 15
 }
@@ -278,7 +278,7 @@ index_at :: proc "contextless" (x: ^Index, path: string) -> int {
 		if x.entries[at].path == path {
 			return at
 		}
-		if found < 0 && fmt.equal_fold(x.entries[at].path, path) {
+		if found < 0 && strings.equal_fold(x.entries[at].path, path) {
 			found = at
 		}
 	}
@@ -299,7 +299,7 @@ index_has_below :: proc "contextless" (x: ^Index, folder: string) -> bool {
 	return false
 
 	is_below :: proc "contextless" (path, folder: string) -> bool {
-		return len(path) > len(folder) && path[len(folder)] == '/' && fmt.equal_fold(path[:len(folder)], folder)
+		return len(path) > len(folder) && path[len(folder)] == '/' && strings.equal_fold(path[:len(folder)], folder)
 	}
 }
 

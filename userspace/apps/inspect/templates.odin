@@ -3,6 +3,7 @@ package inspect
 import "base:intrinsics"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:text/utf8"
 import "lib:time"
 
 /*
@@ -538,7 +539,7 @@ value_text :: proc "contextless" (n: ^Node, buffer: []u8) -> string {
 characters_write :: proc "contextless" (bytes: []u8, buffer: []u8, more := false) -> string {
 	at, count := 0, 0
 	for at < len(bytes) && bytes[at] != 0 && count + 4 <= len(buffer) {
-		c, used := fmt.utf8_read(bytes[at:])
+		c, used := utf8.decode_rune(bytes[at:])
 		if used == 0 || c < ' ' || (c >= 0x7F && c < 0xA0) {
 			if used == 0 && more && len(bytes) - at < 4 {
 				break // cut off in the middle of a character

@@ -1,8 +1,8 @@
 package bridge
 
 import "lib:encoding/json"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:system/registry"
 
 // Windows, and the programs behind them. Services 24.6
@@ -39,7 +39,7 @@ windows :: proc "contextless" (_: []json.Value) -> bool {
 
 window_put :: proc "contextless" (window: ^ipc.Desktop_Window) {
 	number: [20]u8
-	place := fmt.format_u64(&number, u64(window.workspace) + 1)
+	place := strconv.format_u64(&number, u64(window.workspace) + 1)
 	#partial switch window.workspace {
 	case .Scratchpad: place = "scratchpad"
 	case .Minimized:  place = "minimized"
@@ -211,7 +211,7 @@ screenshot :: proc "contextless" (params: []json.Value) -> bool {
 				return refuse(RECT)
 			}
 			number: [20]u8
-			ipc.run_add(fmt.format_u64(&number, value))
+			ipc.run_add(strconv.format_u64(&number, value))
 			count += 1
 		}
 		if count != 4 {

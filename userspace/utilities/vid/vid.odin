@@ -20,6 +20,7 @@ import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
 import "lib:media/mkv"
+import "lib:strconv"
 import "lib:system/utility"
 
 QUALITY       :: 90 // our choice, of pictures that are made anew
@@ -344,7 +345,7 @@ distance :: proc "contextless" (a, b: u64) -> u64 {
 // -- Words --
 
 number :: proc "contextless" (index: int) -> int {
-	value, ok := fmt.parse_u64(g_words[index].text)
+	value, ok := strconv.parse_u64(g_words[index].text)
 	if !ok || value > image.SIDE_MOST {
 		utility.fail(g_words[index].text, " is not a number that fits here")
 	}
@@ -357,7 +358,7 @@ time_us :: proc "contextless" (index: int) -> u64 {
 }
 
 time_read :: proc "contextless" (text: string) -> u64 {
-	value, ok := fmt.parse_u64(text)
+	value, ok := strconv.parse_u64(text)
 	if !ok || value > MS_MOST {
 		utility.fail(text, " is not a time in milliseconds")
 	}
@@ -370,11 +371,11 @@ ms_of :: proc "contextless" (us: u64) -> u64 {
 
 // A number with up to three decimals, in thousandths.
 decimal :: proc "contextless" (text: string) -> u64 {
-	whole, digits := fmt.read_u64(text)
+	whole, digits := strconv.read_u64(text)
 	rest := text[digits:]
 	part, places := u64(0), 0
 	if len(rest) > 1 && rest[0] == '.' {
-		part, places = fmt.read_u64(rest[1:])
+		part, places = strconv.read_u64(rest[1:])
 		rest = rest[1 + places:]
 	}
 	if digits == 0 || rest != "" || places > 3 || whole > 1 << 20 {
@@ -395,10 +396,10 @@ number_option :: proc "contextless" (name: string, other, least, most: int) -> i
 	if !given {
 		return other
 	}
-	value, ok := fmt.parse_u64(word.text)
+	value, ok := strconv.parse_u64(word.text)
 	if !ok || value < u64(least) || value > u64(most) {
 		a, b: [20]u8
-		utility.fail("--", name, " goes from ", fmt.format_u64(&a, u64(least)), " to ", fmt.format_u64(&b, u64(most)))
+		utility.fail("--", name, " goes from ", strconv.format_u64(&a, u64(least)), " to ", strconv.format_u64(&b, u64(most)))
 	}
 	return int(value)
 }

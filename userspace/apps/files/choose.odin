@@ -4,6 +4,7 @@ import "lib:draw"
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/launch"
 import "lib:ui"
 import "lib:ui/app"
@@ -66,9 +67,9 @@ choose_open :: proc "contextless" () -> bool {
 		case word == "many":                    c.many = true
 		case word == "writes":                  c.writes = true
 		case word == "folder":                  c.folder = true
-		case fmt.starts_fold(word, "for="):     c.who = name_clean(word[len("for="):])
-		case fmt.starts_fold(word, "endings="): endings_clean(word[len("endings="):])
-		case fmt.starts_fold(word, "name="):    c.name = name_clean(word[len("name="):])
+		case strings.starts_fold(word, "for="):     c.who = name_clean(word[len("for="):])
+		case strings.starts_fold(word, "endings="): endings_clean(word[len("endings="):])
+		case strings.starts_fold(word, "name="):    c.name = name_clean(word[len("name="):])
 		}
 	}
 	if c.folder {
@@ -194,7 +195,7 @@ ending_next :: proc "contextless" (at: ^int) -> (ending: string, ok: bool) {
 ending_fits :: proc "contextless" (name: string) -> bool {
 	at := 0
 	for ending in ending_next(&at) {
-		if fmt.ends_fold(name, ending) {
+		if strings.ends_fold(name, ending) {
 			return true
 		}
 	}

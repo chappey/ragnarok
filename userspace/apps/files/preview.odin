@@ -6,8 +6,9 @@ import "lib:document/pdf"
 import "lib:draw"
 import "lib:dsa"
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
+import "lib:text/utf8"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -135,7 +136,7 @@ look_key :: proc "contextless" () -> (key, place: u64) {
 	name := entry.name
 	if entry.is_folder {
 		key_add_number(&key, g.seen)
-	} else if picture_named(name) || fmt.ends_fold(name, ".pdf") {
+	} else if picture_named(name) || strings.ends_fold(name, ".pdf") {
 		key_add_number(&key, u64(g_look.area.x))
 		key_add_number(&key, u64(g_look.area.y))
 		key_add_number(&key, u64(theme.g_name))
@@ -213,9 +214,9 @@ look_make :: proc "contextless" () -> bool {
 		ui.phrase_number(&l.about, u64(whole.x))
 		ui.phrase_add(&l.about, " x ")
 		ui.phrase_number(&l.about, u64(whole.y))
-	case fmt.ends_fold(ui.field_text(&name), ".pdf"):
+	case strings.ends_fold(ui.field_text(&name), ".pdf"):
 		return pdf_look(files, int(min(size, LOOK_PDF + 1)))
-	case fmt.ends_fold(ui.field_text(&name), ".zip") || fmt.ends_fold(ui.field_text(&name), ".epub"): // a book is one too
+	case strings.ends_fold(ui.field_text(&name), ".zip") || strings.ends_fold(ui.field_text(&name), ".epub"): // a book is one too
 		zip_look(files, size)
 	case:
 		text_look(files, ui.field_text(&name))
@@ -277,7 +278,7 @@ text_look :: proc "contextless" (files: ^ipc.Files, name: string) {
 @(private="file")
 is_text :: proc "contextless" (bytes: []u8) -> bool {
 	for at := 0; at < len(bytes); {
-		c, count := fmt.utf8_read(bytes[at:])
+		c, count := utf8.decode_rune(bytes[at:])
 		if count == 0 {
 			return at > 0 && len(bytes) == ipc.FILE_BYTES && len(bytes) - at < 4
 		}

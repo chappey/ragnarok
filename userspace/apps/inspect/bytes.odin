@@ -1,7 +1,8 @@
 package inspect
 
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
 
 /*
 The bytes of the file, of which only a part is in memory, what was written over them, and the edits in between. Pure:
@@ -270,8 +271,8 @@ redo :: proc "contextless" () -> (at: int, ok: bool) {
 
 // Such as 496 or 0x1F0. One that is too large is the largest.
 offset_parse :: proc "contextless" (text: string) -> (offset: u64, ok: bool) {
-	if len(text) < 2 || text[0] != '0' || fmt.lower(text[1]) != 'x' {
-		return fmt.parse_u64(text)
+	if len(text) < 2 || text[0] != '0' || strings.lower(text[1]) != 'x' {
+		return strconv.parse_u64(text)
 	}
 	for i in 2 ..< len(text) {
 		digit := hex.digit_value(text[i])

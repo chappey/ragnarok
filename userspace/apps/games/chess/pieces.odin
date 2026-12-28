@@ -5,8 +5,8 @@ primitives of lib:draw, and then brought down so that the edges are smooth.
 package chess
 
 import "lib:draw"
-import "lib:fmt"
 import "lib:math"
+import "lib:strconv"
 
 UNITS       :: 200 // of the shapes, along a square
 SIZE_MOST   :: 128 // our choice: pixels of the largest piece
@@ -163,7 +163,7 @@ shapes_draw :: proc "contextless" (to: draw.Surface, text: string, grown: int, p
 			return
 		}
 		letter = '0'
-		value, digits := fmt.read_u64(text^)
+		value, digits := strconv.read_u64(text^)
 		if digits == 0 {
 			letter, digits = text[0], 1
 		}

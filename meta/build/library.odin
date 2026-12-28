@@ -17,7 +17,7 @@ OWNERS := []Owner {
 	{`"0123456789abcdef"`, "userspace/lib/encoding/hex"},
 	{`"0123456789ABCDEF"`, "userspace/lib/encoding/hex"},
 	{"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "userspace/lib/encoding/base64"},
-	{"is_digit :: proc", "userspace/lib/fmt"},
+	{"is_digit :: proc", "userspace/lib/strings"},
 }
 
 @(private = "file")

@@ -2,7 +2,8 @@
 package ipc
 
 import "base:intrinsics"
-import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
 import "lib:sys"
 
 /*
@@ -140,8 +141,8 @@ Lead_Kind :: enum u32 {
 address_read :: proc "contextless" (text: string) -> (host: string, ok: bool) {
 	rest := ""
 	switch {
-	case fmt.starts_fold(text, "https://"): rest = text[len("https://"):]
-	case fmt.starts_fold(text, "http://"):  rest = text[len("http://"):]
+	case strings.starts_fold(text, "https://"): rest = text[len("https://"):]
+	case strings.starts_fold(text, "http://"):  rest = text[len("http://"):]
 	}
 	if rest == "" || len(text) > LEAD_BYTES {
 		return
@@ -633,7 +634,7 @@ drag_begin :: proc "contextless" (label: string) {
 drag_give :: proc "contextless" (f: ^Files, path: string, folder: bool) -> bool {
 	d := &g_window.drag
 	number: [20]u8
-	digits := fmt.format_u64(&number, u64(f.id))
+	digits := strconv.format_u64(&number, u64(f.id))
 	if int(d.text_count) + len(digits) + len(path) + 3 > len(d.text) {
 		return false
 	}

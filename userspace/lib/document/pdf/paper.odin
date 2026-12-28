@@ -6,8 +6,8 @@ import "lib:compress/inflate"
 import "lib:draw"
 import "lib:draw/font"
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:math"
+import "lib:strconv"
 
 /*
 A new document, made page by page: text that can be searched and copied, lines, shapes, pictures, links, and a table of
@@ -885,7 +885,7 @@ stream_text :: proc "contextless" (p: ^Paper, text: string) {
 @(private)
 stream_number :: proc "contextless" (p: ^Paper, value: u64) {
 	digits: [20]u8
-	stream_text(p, fmt.format_u64(&digits, value))
+	stream_text(p, strconv.format_u64(&digits, value))
 }
 
 @(private)

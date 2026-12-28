@@ -13,7 +13,7 @@ package git
 
 import "lib:crypto/hash"
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:strings"
 
 DIR :: ".git"
 
@@ -326,7 +326,7 @@ is_path :: proc "contextless" (path: string) -> bool {
 			continue
 		}
 		name := path[start:end]
-		if name == "" || name == "." || name == ".." || fmt.equal_fold(name, DIR) {
+		if name == "" || name == "." || name == ".." || strings.equal_fold(name, DIR) {
 			return false
 		}
 		start = end + 1
@@ -364,7 +364,7 @@ path_is_safe :: proc "contextless" (path: string) -> bool {
 			if c == ':' || c == '\\' {
 				break
 			}
-			if count < len(bad) ? fmt.lower(c) != bad[count] : c != ' ' && c != '.' {
+			if count < len(bad) ? strings.lower(c) != bad[count] : c != ' ' && c != '.' {
 				return false
 			}
 			count = min(count + 1, len(bad))
@@ -399,25 +399,25 @@ settings_read :: proc "contextless" (s: ^Store) -> Error {
 	strange := false
 	buffer: [256]u8
 	for key, value in config_next(&r, buffer[:]) {
-		yes := fmt.equal_fold(value, "true") || fmt.equal_fold(value, "yes") || fmt.equal_fold(value, "on") || value == "1"
-		if fmt.equal_fold(r.section, "core") {
+		yes := strings.equal_fold(value, "true") || strings.equal_fold(value, "yes") || strings.equal_fold(value, "on") || value == "1"
+		if strings.equal_fold(r.section, "core") {
 			switch {
-			case fmt.equal_fold(key, "filemode"):   s.settings.file_mode = yes
-			case fmt.equal_fold(key, "ignorecase"): s.settings.ignore_case = yes
-			case fmt.equal_fold(key, "autocrlf"):   s.settings.line_ends = .Changed if yes || fmt.equal_fold(value, "input") else .Kept
-			case fmt.equal_fold(key, "repositoryformatversion"):
+			case strings.equal_fold(key, "filemode"):   s.settings.file_mode = yes
+			case strings.equal_fold(key, "ignorecase"): s.settings.ignore_case = yes
+			case strings.equal_fold(key, "autocrlf"):   s.settings.line_ends = .Changed if yes || strings.equal_fold(value, "input") else .Kept
+			case strings.equal_fold(key, "repositoryformatversion"):
 				ok: bool
 				version, ok = number_read(value)
 				strange |= !ok
 			}
-		} else if fmt.equal_fold(r.section, "extensions") {
+		} else if strings.equal_fold(r.section, "extensions") {
 			// Those that change nothing for whoever only reads what we read
 			known := false
 			for name in ([?]string{"noop", "preciousobjects", "partialclone", "worktreeconfig", "relativeworktrees"}) {
-				known |= fmt.equal_fold(key, name)
+				known |= strings.equal_fold(key, name)
 			}
-			known |= fmt.equal_fold(key, "objectformat") && fmt.equal_fold(value, "sha1")
-			known |= fmt.equal_fold(key, "refstorage") && fmt.equal_fold(value, "files")
+			known |= strings.equal_fold(key, "objectformat") && strings.equal_fold(value, "sha1")
+			known |= strings.equal_fold(key, "refstorage") && strings.equal_fold(value, "files")
 			strange |= !known
 		}
 	}

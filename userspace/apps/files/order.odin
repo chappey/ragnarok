@@ -3,6 +3,7 @@ package files
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/keys"
 import "lib:ui/theme"
@@ -42,8 +43,8 @@ entry_before :: proc "contextless" (a, b: ^Entry, sort: Sort, descending: bool) 
 		}
 	case .Extension:
 		p, q := ending_of(x.name), ending_of(y.name)
-		if !a.is_folder && !fmt.equal_fold(p, q) {
-			return fmt.before_fold(p, q)
+		if !a.is_folder && !strings.equal_fold(p, q) {
+			return strings.before_fold(p, q)
 		}
 	}
 	return name_before(a.name, b.name)
@@ -51,10 +52,10 @@ entry_before :: proc "contextless" (a, b: ^Entry, sort: Sort, descending: bool) 
 
 // As people count: 2 in front of 10.
 name_before :: proc "contextless" (a, b: string) -> bool {
-	if fmt.before_natural(a, b) {
+	if strings.before_natural(a, b) {
 		return true
 	}
-	return !fmt.before_natural(b, a) && a < b
+	return !strings.before_natural(b, a) && a < b
 }
 
 // Where the ending of a name begins, with its point, or the end of the name. One in front makes a hidden file.
@@ -160,7 +161,7 @@ kind_text :: proc "contextless" (name: string, is_folder: bool) -> string {
 		{".sheet", "Spreadsheet"}, {".csv", "CSV table"}, {".tsv", "TSV table"}, {".xlsx", "Workbook"}, {".xlsm", "Workbook"}, {".docx", "Text document"}, {".docm", "Text document"}, {".synth", "Sounds and loops"}, {".song", "Song"}, {".mod", "Tracker module"}, {".xm", "Tracker module"}, {".wad", "DOOM game data"}, {".exe", "Program"}, {".wasm", "WebAssembly module"}, {".rk", "Shell script"}, {".typ", "Typst text"},
 	}
 	for k in KINDS {
-		if fmt.ends_fold(name, k.ending) {
+		if strings.ends_fold(name, k.ending) {
 			return k.kind
 		}
 	}

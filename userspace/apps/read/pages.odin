@@ -3,9 +3,9 @@ package read
 import "lib:document/model"
 import "lib:document/pdf"
 import "lib:draw"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:text/regex"
+import "lib:text/utf8"
 import "lib:ui/theme"
 
 /*
@@ -350,7 +350,7 @@ sheet_mark :: proc "contextless" (s: ^Sheet) {
 	s.marked, s.match_count = g_pattern_number, 0
 	size := 0
 	for c in s.chars[:s.count] {
-		bytes, count := fmt.utf8_put(' ' if c.letter == '\n' else c.letter)
+		bytes, count := utf8.encode_rune(' ' if c.letter == '\n' else c.letter)
 		size += copy(g_text[size:], bytes[:count])
 	}
 	text := g_text[:size]

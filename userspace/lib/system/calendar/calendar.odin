@@ -2,7 +2,9 @@
 package lib_calendar
 
 import "lib:dsa"
-import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
+import "lib:text/utf8"
 import "lib:time"
 
 /*
@@ -88,29 +90,29 @@ What :: struct {
 // `[HH:MM [minutes]] title`
 what_parse :: proc "contextless" (text: string) -> (what: What, error: Error) {
 	what.begin = ALL_DAY
-	rest := fmt.trim(text)
+	rest := strings.trim(text)
 	word := word_first(rest)
-	if hour, digits := fmt.read_u64(word); digits > 0 && digits < len(word) && word[digits] == ':' {
-		minute, more := fmt.read_u64(word[digits + 1:])
+	if hour, digits := strconv.read_u64(word); digits > 0 && digits < len(word) && word[digits] == ':' {
+		minute, more := strconv.read_u64(word[digits + 1:])
 		if digits > 2 || more != 2 || digits + 1 + more != len(word) || hour > 23 || minute > 59 {
 			return what, .Time
 		}
 		what.begin = int(hour * 60 + minute)
-		rest = fmt.trim(rest[len(word):])
+		rest = strings.trim(rest[len(word):])
 		word = word_first(rest)
-		if minutes, ok := fmt.parse_u64(word); ok {
+		if minutes, ok := strconv.parse_u64(word); ok {
 			if minutes > MINUTES_MOST {
 				return what, .Minutes
 			}
 			what.minutes = int(minutes)
-			rest = fmt.trim(rest[len(word):])
+			rest = strings.trim(rest[len(word):])
 		}
 	}
 	if rest == "" {
 		return what, .Title
 	}
 	for at := 0; at < len(rest); {
-		c, count := fmt.utf8_read(transmute([]u8)rest[at:])
+		c, count := utf8.decode_rune(transmute([]u8)rest[at:])
 		if count == 0 || c < ' ' || c == 0x7F {
 			return what, .Characters
 		}
@@ -122,7 +124,7 @@ what_parse :: proc "contextless" (text: string) -> (what: What, error: Error) {
 
 // What the user types for a day: the same, with a `*` in front for every year, or with a word like `/2week`.
 input_parse :: proc "contextless" (text: string) -> (what: What, error: Error) {
-	rest := fmt.trim(text)
+	rest := strings.trim(text)
 	repeat: Repeat
 	if rest != "" && rest[0] == '*' {
 		repeat.unit = .Always
@@ -142,7 +144,7 @@ is_repeat :: proc "contextless" (word: string) -> bool {
 		return false
 	}
 	rest := word[1:]
-	_, digits := fmt.read_u64(rest)
+	_, digits := strconv.read_u64(rest)
 	_, count := unit_read(rest[digits:])
 	return count > 0
 }
@@ -166,7 +168,7 @@ unit_read :: proc "contextless" (text: string) -> (unit: Unit, count: int) {
 repeat_parse :: proc "contextless" (word: string) -> (repeat: Repeat, error: Error) {
 	rest := word[1:]
 	repeat.every = 1
-	if every, digits := fmt.read_u64(rest); digits > 0 {
+	if every, digits := strconv.read_u64(rest); digits > 0 {
 		if every < 1 || every > EVERY_MOST {
 			return repeat, .Repeat
 		}
@@ -270,7 +272,7 @@ text_read :: proc "contextless" (text: string, events: []Event, categories: ^Cat
 		categories.count = 0
 	}
 	for at := 0; at < len(text); {
-		line, end := fmt.line_at(text, at)
+		line, end := strings.line_at(text, at)
 		number += 1
 		if e, error := line_parse(line); error == .None && count < len(events) {
 			e.line = i32(at)
@@ -279,7 +281,7 @@ text_read :: proc "contextless" (text: string, events: []Event, categories: ^Cat
 			}
 			events[count] = e
 			count += 1
-		} else if word := fmt.trim(line); word != "" && word[0] != '#' {
+		} else if word := strings.trim(line); word != "" && word[0] != '#' {
 			if strange == 0 {
 				strange_first = number
 			}
@@ -300,7 +302,7 @@ line_text :: proc "contextless" (text: string, e: Event) -> string {
 }
 
 title_text :: proc "contextless" (text: string, e: Event) -> string {
-	return fmt.trim(line_text(text, e)[e.title:])
+	return strings.trim(line_text(text, e)[e.title:])
 }
 
 @(private)
@@ -323,7 +325,7 @@ digits_take :: proc "contextless" (text: ^string, count: int) -> (value: int, er
 	if len(text) < count {
 		return 0, .Date
 	}
-	number, ok := fmt.parse_u64(text[:count])
+	number, ok := strconv.parse_u64(text[:count])
 	text^ = text[count:]
 	return int(number), .None if ok else .Date
 }
@@ -394,7 +396,7 @@ repeat_put :: proc "contextless" (into: []u8, at: ^int, repeat: Repeat) {
 @(private)
 digits_put :: proc "contextless" (into: []u8, at: ^int, value, least: int) {
 	buffer: [20]u8
-	digits := fmt.format_u64(&buffer, u64(max(value, 0)))
+	digits := strconv.format_u64(&buffer, u64(max(value, 0)))
 	for _ in len(digits) ..< least {
 		at^ += copy(into[at^:], "0")
 	}
@@ -403,7 +405,7 @@ digits_put :: proc "contextless" (into: []u8, at: ^int, value, least: int) {
 
 // The text with another line in place of the one that begins there, which keeps its end. False if there is no room.
 text_replace :: proc "contextless" (text: string, at: int, line: string, into: []u8) -> (count: int, ok: bool) {
-	old, _ := fmt.line_at(text, at)
+	old, _ := strings.line_at(text, at)
 	if len(text) - len(old) + len(line) > len(into) {
 		return
 	}

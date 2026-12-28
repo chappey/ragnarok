@@ -2,7 +2,7 @@ package notes
 
 import "lib:document/pdf"
 import "lib:document/pdf_export"
-import "lib:fmt"
+import "lib:strings"
 import "lib:ui"
 
 /*
@@ -67,7 +67,7 @@ title_make :: proc "contextless" (into: ^ui.Field) {
 		}
 	}
 	name := ui.field_text(&g_open.name)
-	ui.field_set(into, name[:len(name) - 3 if fmt.ends_fold(name, ".md") else len(name) - 4])
+	ui.field_set(into, name[:len(name) - 3 if strings.ends_fold(name, ".md") else len(name) - 4])
 }
 
 @(private = "file")
@@ -179,7 +179,7 @@ look_get :: proc "contextless" (_: rawptr, index, at: int) -> (look: pdf.Prose_L
 			place = min(place, int(l.to))
 			target := text[l.target:l.target_end]
 			for scheme in ([3]string{"https://", "http://", "mailto:"}) { // no other can be followed on paper
-				look.uri = target if l.kind == .Address && fmt.starts_fold(target, scheme) else look.uri
+				look.uri = target if l.kind == .Address && strings.starts_fold(target, scheme) else look.uri
 			}
 		}
 	}

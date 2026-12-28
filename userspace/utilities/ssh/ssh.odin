@@ -10,6 +10,8 @@ import "lib:crypto/random"
 import "lib:fmt"
 import "lib:ipc"
 import ssh "lib:net/ssh"
+import "lib:strconv"
+import "lib:strings"
 import "lib:sys"
 import "lib:system/utility"
 
@@ -91,7 +93,7 @@ connect :: proc "contextless" (whom: string) {
 	typed, given := utility.option("p")
 	if text := typed.text if given else alias.port; text != "" || given {
 		ok: bool
-		if port, ok = fmt.parse_u64(text); !ok || port == 0 || port > 0xFFFF {
+		if port, ok = strconv.parse_u64(text); !ok || port == 0 || port > 0xFFFF {
 			stop("there is no port ", text)
 		}
 	}
@@ -166,7 +168,7 @@ alias_take :: proc "contextless" () -> (alias: Alias) {
 	alias, line, ok = config_find(string(file_read(utility.g_made, CONFIG, file[:])), name)
 	if !ok {
 		number: [20]u8
-		stop("line ", fmt.format_u64(&number, u64(line)), " of 1:/.ssh/config makes no sense")
+		stop("line ", strconv.format_u64(&number, u64(line)), " of 1:/.ssh/config makes no sense")
 	}
 	if alias.host != "" {
 		@(static) host: [256]u8
@@ -293,7 +295,7 @@ host_check :: proc "contextless" (name: string, known: []u8) {
 		utility.put("\r\n\r\nWhoever looks after it can tell whether that is right.\r\n")
 		answer: [16]u8
 		count := ask("Connect, and remember the key? (yes or no) ", answer[:])
-		if !fmt.equal_fold(string(answer[:count]), "yes") {
+		if !strings.equal_fold(string(answer[:count]), "yes") {
 			stop("not connected")
 		}
 	}
@@ -317,7 +319,7 @@ key_open :: proc "contextless" (told: string) {
 	files, path, name := utility.g_made, KEY, "1:/.ssh/" + KEY
 	switch {
 	case given: files, path, name = chosen.files, "", chosen.text
-	case fmt.equal_fold(told, "none"): return
+	case strings.equal_fold(told, "none"): return
 	case told != "":
 		if path, given = key_path(told); !given {
 			stop("an IdentityFile has to be in 1:/.ssh, and this one is not: ", told)
@@ -427,7 +429,7 @@ ask :: proc "contextless" (question: string, into: []u8, shown := true) -> (coun
 			}
 			number: [20]u8
 			utility.put("That is too long. There is room for ")
-			utility.put(fmt.format_u64(&number, u64(len(into))))
+			utility.put(strconv.format_u64(&number, u64(len(into))))
 			utility.put(" bytes.\r\n")
 			utility.put(question)
 			count, is_long = 0, false

@@ -3,6 +3,7 @@ package ssh
 import "lib:fmt"
 import "lib:ipc"
 import ssh "lib:net/ssh"
+import "lib:strconv"
 import "lib:system/registry"
 import "lib:system/utility"
 
@@ -150,7 +151,7 @@ receive :: proc "contextless" (to: utility.Word) -> (size: u64) {
 			for end < len(text) && text[end] != ' ' {
 				end += 1
 			}
-			if seconds, ok := fmt.parse_u64(text[1:end]); ok && seconds <= u64(max(i64)) {
+			if seconds, ok := strconv.parse_u64(text[1:end]); ok && seconds <= u64(max(i64)) {
 				modified = i64(seconds)
 			}
 			put_all({0})
@@ -169,7 +170,7 @@ receive :: proc "contextless" (to: utility.Word) -> (size: u64) {
 		end += 1
 	}
 	ok: bool
-	size, ok = fmt.parse_u64(digits[:end])
+	size, ok = strconv.parse_u64(digits[:end])
 	if text == "" || text[0] != 'C' || !ok {
 		stop("not a file" if text != "" && text[0] == 'D' else "the server sent an invalid scp response")
 	}

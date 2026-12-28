@@ -3,8 +3,8 @@ package js
 import "base:intrinsics"
 import "lib:encoding/charset"
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:encoding/base64"
+import "lib:text/utf8"
 
 // Text as bytes and bytes as text, and random ones: https://encoding.spec.whatwg.org/, atob and btoa, and what of
 // https://w3c.github.io/webcrypto/ gives random bytes.
@@ -117,7 +117,7 @@ units_encode :: proc "contextless" (vm: ^VM, s: ^String, into: []u8, is_count :=
 			next = read + PORTION
 		}
 		c, units := rune_at(s, read)
-		code, size := fmt.utf8_put(0xFFFD if c >= 0xD800 && c < 0xE000 else c)
+		code, size := utf8.encode_rune(0xFFFD if c >= 0xD800 && c < 0xE000 else c)
 		if !is_count {
 			if written + size > len(into) {
 				break

@@ -4,6 +4,7 @@ import "lib:draw"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/launch"
 import "lib:ui"
 import "lib:ui/app"
@@ -258,7 +259,7 @@ filter_apply :: proc "contextless" () {
 	was := int(g.shown[g.list.picked]) if g.list.picked < g.list.count else -1
 	g.list = {picked = g.list.picked}
 	for index in g.order[:g.count] {
-		if fmt.find_fold(g.entries[index].name, part) >= 0 && choose_shows(&g.entries[index]) {
+		if strings.find_fold(g.entries[index].name, part) >= 0 && choose_shows(&g.entries[index]) {
 			if int(index) == was {
 				g.list.picked = g.list.count
 			}
@@ -373,7 +374,7 @@ picked_edit :: proc "contextless" () {
 	if g.list.count == 0 || g.at == TOP || picked_entry().is_folder {
 		message_set("Only a file can be edited")
 	} else if path, ok := path_join(picked_entry().name); ok {
-		program_start("paint" if fmt.ends_fold(picked_entry().name, ".png") else "edit", path)
+		program_start("paint" if strings.ends_fold(picked_entry().name, ".png") else "edit", path)
 	}
 }
 

@@ -1,8 +1,8 @@
 package play
 
-import "lib:fmt"
 import "lib:ipc"
 import "lib:media/midi"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/app"
 
@@ -99,7 +99,7 @@ entry_add :: proc "contextless" (folder: ^Path, c: ^ipc.Fs_Channel) -> bool {
 	is_folder := bool(c.is_directory)
 	ends := is_folder
 	for ending in ([?]string{".mp3", ".flac", ".wav", ".mkv", ".mid", ".midi"}) {
-		ends ||= fmt.ends_fold(name, ending)
+		ends ||= strings.ends_fold(name, ending)
 	}
 	if !ends {
 		return true
@@ -131,7 +131,7 @@ track_before :: proc "contextless" (a, b: ^Track) -> bool {
 	if a.given != b.given {
 		return a.given < b.given
 	}
-	return fmt.before_natural(path_of(a), path_of(b))
+	return strings.before_natural(path_of(a), path_of(b))
 }
 
 // The name of the file, without the folders.

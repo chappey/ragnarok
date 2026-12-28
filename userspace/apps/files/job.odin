@@ -5,6 +5,7 @@ import "lib:draw"
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -625,7 +626,7 @@ paste_one :: proc "contextless" (from: ^ipc.Files, source: string, to: ^ipc.File
 	full: [PATH_MOST + 32]u8
 	above := string(full[:copy(full[:], path_full(g_held.at, source))])
 	here := path_full(g.at, path_now())
-	if fmt.starts_fold(here, above) && (len(here) == len(above) || here[len(above)] == '/') {
+	if strings.starts_fold(here, above) && (len(here) == len(above) || here[len(above)] == '/') {
 		return job_fail("A folder cannot go into itself: ", .Refused, name)
 	}
 	if g_held_cut && from == to {

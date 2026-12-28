@@ -1,7 +1,7 @@
 package svg
 
 import "lib:encoding/xml"
-import "lib:fmt"
+import "lib:strings"
 
 // What the elements of a drawing are called, and the sheets in it
 
@@ -129,7 +129,7 @@ rules_read :: proc "contextless" (d: ^Drawing, text: string) {
 blank_skip :: proc "contextless" (text: string) -> string {
 	rest := text
 	for rest != "" {
-		if fmt.is_space(rest[0]) || rest[0] == '}' {
+		if strings.is_space(rest[0]) || rest[0] == '}' {
 			rest = rest[1:]
 		} else if xml.begins(rest, "/*") {
 			none := false
@@ -153,7 +153,7 @@ selector_read :: proc "contextless" (text: string) -> (rule: Rule, ok: bool) {
 		} else if at > 0 {
 			return
 		}
-		for at < len(text) && ((fmt.lower(text[at]) >= 'a' && fmt.lower(text[at]) <= 'z') || text[at] == '-' || text[at] == '_' || text[at] >= 0x80 || (text[at] >= '0' && text[at] <= '9')) {
+		for at < len(text) && ((strings.lower(text[at]) >= 'a' && strings.lower(text[at]) <= 'z') || text[at] == '-' || text[at] == '_' || text[at] >= 0x80 || (text[at] >= '0' && text[at] <= '9')) {
 			at += 1
 		}
 		name := text[first:at]

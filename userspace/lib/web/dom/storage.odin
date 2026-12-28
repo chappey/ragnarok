@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package dom
 
-import "lib:fmt"
+import "lib:strconv"
 import "lib:web/html"
 import "lib:web/js"
 
@@ -199,7 +199,7 @@ storage_keys :: proc "contextless" (vm: ^VM, h: ^js.Host, list: ^js.Array, all: 
 		key, _, next := store_next(s, at) or_break
 		js.burn(vm, 1) or_return
 		v: Value
-		if number, digits := fmt.read_u64(key); digits == len(key) && digits > 0 && number < 1 << 31 && (digits == 1 || key[0] != '0') {
+		if number, digits := strconv.read_u64(key); digits == len(key) && digits > 0 && number < 1 << 31 && (digits == 1 || key[0] != '0') {
 			v = js.int_value(i32(number)) // as the engine asks for it
 		} else {
 			v = text_value(vm, key) or_return

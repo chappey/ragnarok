@@ -3,6 +3,7 @@ package drums
 
 import "lib:encoding/ini"
 import "lib:fmt"
+import "lib:strings"
 
 /*
 As a part of a file with text (Services 38). A pattern is a section, and a drum in it a line, with a sign for each step:
@@ -82,7 +83,7 @@ read :: proc "contextless" (b: ^Beat, section, key, value: string) -> bool {
 					continue
 				}
 				number := value
-				if fmt.ends_fold(value, " off") {
+				if strings.ends_fold(value, " off") {
 					number = value[:len(value) - 4]
 					b.muted += {i}
 				}

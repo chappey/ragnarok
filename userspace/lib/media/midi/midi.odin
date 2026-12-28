@@ -11,7 +11,7 @@ is not free. A file is not trusted: a track ends at the first byte that makes no
 */
 package midi
 
-import "lib:fmt"
+import "lib:text/utf8"
 
 RATE :: 48000 // frames of a second, as in lib:media/synth
 
@@ -326,7 +326,7 @@ number_read :: proc "contextless" (bytes: []u8) -> (value: u32) {
 title_set :: proc "contextless" (s: ^Song, data: []u8) {
 	utf_8 := true
 	for rest := data; len(rest) > 0; {
-		_, count := fmt.utf8_read(rest)
+		_, count := utf8.decode_rune(rest)
 		if count == 0 {
 			utf_8 = false
 			break
@@ -336,10 +336,10 @@ title_set :: proc "contextless" (s: ^Song, data: []u8) {
 	for rest := data; len(rest) > 0; {
 		c, count := rune(rest[0]), 1
 		if utf_8 {
-			c, count = fmt.utf8_read(rest)
+			c, count = utf8.decode_rune(rest)
 		}
 		rest = rest[max(count, 1):]
-		bytes, size := fmt.utf8_put(c if c >= ' ' && c != 0x7F else ' ')
+		bytes, size := utf8.encode_rune(c if c >= ' ' && c != 0x7F else ' ')
 		if s.title_count + size > len(s.title) {
 			break
 		}

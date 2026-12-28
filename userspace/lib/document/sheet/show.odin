@@ -4,6 +4,7 @@ package lib_sheet
 import "lib:document/formulas"
 import "lib:fmt"
 import "lib:math"
+import "lib:strings"
 
 // What a cell looks like, and finding one by that.
 
@@ -207,7 +208,7 @@ find_next :: proc "contextless" (s: ^Sheet, text: string, from: formulas.Cell, b
 			continue
 		}
 		buffer: [SHOW_BYTES]u8
-		if fmt.find_fold(text_of(s, c.source), text) >= 0 || fmt.find_fold(cell_show(s, c, WIDTH_MOST, true, &buffer), text) >= 0 {
+		if strings.find_fold(text_of(s, c.source), text) >= 0 || strings.find_fold(cell_show(s, c, WIDTH_MOST, true, &buffer), text) >= 0 {
 			return c.at, true
 		}
 	}

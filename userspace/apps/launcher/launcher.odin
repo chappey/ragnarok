@@ -17,6 +17,8 @@ package launcher
 
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:system/launch"
 import "lib:system/registry"
 import "lib:ui"
@@ -139,7 +141,7 @@ apps_read :: proc "contextless" () {
 			file := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
 			ending := ""
 			for candidate in endings {
-				if fmt.ends_fold(file, candidate) {
+				if strings.ends_fold(file, candidate) {
 					ending = candidate
 				}
 			}
@@ -167,7 +169,7 @@ apps_read :: proc "contextless" () {
 app_alone :: proc "contextless" (name: string) -> ^registry.App {
 	at := 0
 	for app in registry.app_next(&at) {
-		if app.alone && fmt.equal_fold(name, app.name) {
+		if app.alone && strings.equal_fold(name, app.name) {
 			return app
 		}
 	}
@@ -181,7 +183,7 @@ args_read :: proc "contextless" () {
 		if arg == "wallpapers" {
 			g_wallpapers = true
 		}
-		number, digits := fmt.read_u64(arg)
+		number, digits := strconv.read_u64(arg)
 
 		if digits > 0 && digits < len(arg) && arg[digits] == ' ' && number <= u64(max(u32)) {
 			item_add({tab = .Windows, number = u32(number), icon = .Window}, arg[digits + 1:])
@@ -197,7 +199,7 @@ tab_now :: proc "contextless" () -> Tab {
 // What was typed, without a > in front.
 item_query :: proc "contextless" () -> string {
 	text := ui.field_text(&g_query)
-	return fmt.trim_controls(text[1:]) if !g_wallpapers && text != "" && text[0] == '>' else fmt.trim_controls(text)
+	return strings.trim_controls(text[1:]) if !g_wallpapers && text != "" && text[0] == '>' else strings.trim_controls(text)
 }
 
 matches_find :: proc "contextless" () {
@@ -253,7 +255,7 @@ item_score :: proc "contextless" (item: ^Item, query: string) -> i16 {
 	if ok {
 		tier = tier_of(marks, len(query))
 	}
-	if tier < .Elsewhere && (fmt.find_fold(item.about, query) >= 0 || item.tab == .Apps && !g_wallpapers && fmt.find_fold(registry.category_names[item.category], query) >= 0) {
+	if tier < .Elsewhere && (strings.find_fold(item.about, query) >= 0 || item.tab == .Apps && !g_wallpapers && strings.find_fold(registry.category_names[item.category], query) >= 0) {
 		tier, points = .Elsewhere, 0
 	}
 	return score_make(tier, points + bonus)
@@ -356,7 +358,7 @@ item_open :: proc "contextless" (item: ^Item) {
 		if item.folder == 0 && !g_wallpapers {
 			// Volumes may list in capitals, but a program of the system is called in lower case.
 			for &character in item.name[:item.length] {
-				character = fmt.lower(character)
+				character = strings.lower(character)
 			}
 			recent_add(name)
 			if entry := registry.app_find(name); entry != nil && entry.direct {

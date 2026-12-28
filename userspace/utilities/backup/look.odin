@@ -3,6 +3,7 @@ package backup
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:system/utility"
 
 // What a backup has: which runs there are, whether all copies are what the lists say, and an end to old runs.
@@ -212,7 +213,7 @@ version_check :: proc "contextless" (line: Line, run: u64) {
 forget :: proc "contextless" (from: utility.Word, text: string) {
 	runs_read(from.files, from.text)
 	change_begin(from)
-	number, _ := fmt.parse_u64(text)
+	number, _ := strconv.parse_u64(text)
 	if run := run_find(number); run == nil || !run.has_list {
 		utility.fail("no completed backup ", text, ". `backup list` shows them")
 	}

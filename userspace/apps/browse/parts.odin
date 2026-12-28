@@ -5,9 +5,9 @@ import "lib:draw"
 import "lib:draw/image"
 import "lib:draw/svg"
 import "lib:encoding/charset"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:net/url"
+import "lib:strings"
 import "lib:web/css"
 import "lib:web/dom"
 import "lib:web/html"
@@ -524,7 +524,7 @@ picture_find :: proc "contextless" (node: html.Id, address: string, sheet: int, 
 	if reference == "" {
 		return
 	}
-	if fmt.starts_fold(reference, "data:") {
+	if strings.starts_fold(reference, "data:") {
 		k = data_picture(reference) or_return
 		slot^ = {name, k, kept}
 		if r := resource_of(k); !r.tried {
@@ -596,7 +596,7 @@ picture_pixels :: proc "contextless" (img: html.Ref) -> (s: draw.Surface, is_our
 		}
 	}
 	from := address_text(&r.url)
-	if fmt.starts_fold(from, "data:") {
+	if strings.starts_fold(from, "data:") {
 		return s, true
 	}
 	page, is_web_page := url.parse(page_address())

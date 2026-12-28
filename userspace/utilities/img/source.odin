@@ -3,9 +3,9 @@ package img
 import "lib:draw"
 import "lib:draw/font"
 import "lib:draw/image"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:system/utility"
+import "lib:text/utf8"
 
 shape_source :: proc "contextless" (y: int, into: []u32) {
 	image.shape_row(&g_picture, g_shape, y, into)
@@ -123,7 +123,7 @@ mark_source :: proc "contextless" (y: int, into: []u32) {
 	case m.drawer != nil:
 		x := m.a.x
 		for rest := transmute([]u8)m.text; len(rest) > 0; {
-			character, count := fmt.utf8_read(rest)
+			character, count := utf8.decode_rune(rest)
 			if count == 0 {
 				character, count = '?', 1
 			}

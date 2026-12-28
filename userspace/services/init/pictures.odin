@@ -1,8 +1,9 @@
 package init
 
 import "base:intrinsics"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:sys"
 
 // Pictures passed between the window manager and short-lived programs: the backdrop and screenshots. The
@@ -82,13 +83,13 @@ backdrop_set :: proc "contextless" (text: string) -> ipc.Fs_Error {
 	FOLDER :: "wallpapers/"
 	b: Backdrop
 	if text != "" {
-		number, digits := fmt.read_u64(text)
+		number, digits := strconv.read_u64(text)
 		rest := text[digits:]
 		if digits == 0 || len(rest) < 2 || rest[:2] != ":/" {
 			return .Refused
 		}
 		path := rest[2:]
-		if len(path) > len(b.path) || len(path) < len(FOLDER) || !fmt.equal_fold(path[:len(FOLDER)], FOLDER) || !ipc.path_is_below(path) {
+		if len(path) > len(b.path) || len(path) < len(FOLDER) || !strings.equal_fold(path[:len(FOLDER)], FOLDER) || !ipc.path_is_below(path) {
 			return .Refused
 		}
 		for v, i in g_volumes {

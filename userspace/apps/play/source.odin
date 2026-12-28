@@ -1,12 +1,12 @@
 package play
 
 import "base:intrinsics"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:media/flac"
 import "lib:media/midi"
 import "lib:media/mp3"
 import "lib:media/wave"
+import "lib:strings"
 import "lib:ui/app"
 
 // From the file to the mixer: blocks of samples, resampled to its rate, and cut to 16 bits.
@@ -101,7 +101,7 @@ source_open :: proc "contextless" (t: ^Track) -> (wrong: string) {
 		}
 		s.rate, s.channels, s.depth, s.total = midi.RATE, 2, 16, u64(g_midi.player.total)
 		s.stride = CHUNK
-	} else if string(head[:]) != "fLaC" && !fmt.ends_fold(track_name(t), ".flac") {
+	} else if string(head[:]) != "fLaC" && !strings.ends_fold(track_name(t), ".flac") {
 		s.format = .Mp3
 		d := &s.mp3
 		if error := mp3.open(d, source_read, t, size, (^[mp3.SAMPLES_MOST]i64)(g_samples)); error != .None {

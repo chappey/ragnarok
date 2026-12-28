@@ -5,7 +5,8 @@ byte order mark. https://encoding.spec.whatwg.org/. Services 61.2
 */
 package charset
 
-import "lib:fmt"
+import "lib:strings"
+import "lib:text/utf8"
 
 // https://encoding.spec.whatwg.org/#concept-encoding-get. Returns `other` for an unknown label;
 // as UTF-8, at least its ASCII is right. Quotes around the label, and anything after a semicolon, are ignored.
@@ -26,7 +27,7 @@ encoding_find :: proc "contextless" (label: string, other := Encoding.Utf8) -> E
 		from := 0
 		for i in 0 ..= len(labels) {
 			if i == len(labels) || labels[i] == ' ' {
-				if fmt.equal_fold(name, labels[from:i]) {
+				if strings.equal_fold(name, labels[from:i]) {
 					return encoding
 				}
 				from = i + 1
@@ -106,7 +107,7 @@ read :: proc "contextless" (data: []u8, encoding: Encoding) -> (c: rune, size: i
 // Encodes a character. `size` is 0 if the encoding lacks it. https://encoding.spec.whatwg.org/#single-byte-encoder
 put :: proc "contextless" (c: rune, encoding: Encoding) -> (bytes: [4]u8, size: int) {
 	#partial switch encoding {
-	case .Utf8, .Unknown: return fmt.utf8_put(c)
+	case .Utf8, .Unknown: return utf8.encode_rune(c)
 	case .Utf16_Le, .Utf16_Be:
 		units: [2]u16
 		count := 1
@@ -136,7 +137,7 @@ put :: proc "contextless" (c: rune, encoding: Encoding) -> (bytes: [4]u8, size: 
 // lacks, or that no longer fits, or -1. UTF-16 can need twice as many bytes as the text has.
 encode :: proc "contextless" (into: []u8, text: []u8, encoding: Encoding) -> (count, wrong: int) {
 	for at := 0; at < len(text); {
-		c, size := fmt.utf8_read(text[at:])
+		c, size := utf8.decode_rune(text[at:])
 		if size == 0 {
 			return count, at
 		}
@@ -154,7 +155,7 @@ encode :: proc "contextless" (into: []u8, text: []u8, encoding: Encoding) -> (co
 is_same :: proc "contextless" (data, text: []u8, encoding: Encoding) -> bool {
 	done := 0
 	for at := 0; at < len(text); {
-		c, size := fmt.utf8_read(text[at:])
+		c, size := utf8.decode_rune(text[at:])
 		if size == 0 {
 			return false
 		}
@@ -193,7 +194,7 @@ decode :: proc "contextless" (into: []u8, data: []u8, encoding: Encoding, keeps_
 			count += 1
 			continue
 		}
-		bytes, wide := fmt.utf8_put(c)
+		bytes, wide := utf8.encode_rune(c)
 		if count + wide > len(into) {
 			return count, true
 		}

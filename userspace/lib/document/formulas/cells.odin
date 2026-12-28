@@ -1,8 +1,8 @@
 #+vet !unused-procedures
 package lib_formulas
 
-import "lib:fmt"
 import "lib:math"
+import "lib:strings"
 
 /*
 What a formula of a spreadsheet has beyond a line of `calc`: cells, texts, true and false, comparisons and functions with
@@ -162,7 +162,7 @@ KNOWN := [Sheet_Function]Known {
 // What stands behind the name of a function, or nothing if there is none of that name
 function_about :: proc "contextless" (name: string) -> string {
 	for known in KNOWN {
-		if fmt.equal_fold(name, known.name) {
+		if strings.equal_fold(name, known.name) {
 			return known.about
 		}
 	}
@@ -188,13 +188,13 @@ is_simple :: proc "contextless" (name: string) -> bool {
 @(private="file")
 simple_find :: proc "contextless" (name: string) -> (function: Function, ok: bool) {
 	switch {
-	case fmt.equal_fold(name, "abs"):  return .Abs, true
-	case fmt.equal_fold(name, "sqrt"): return .Sqrt, true
-	case fmt.equal_fold(name, "exp"):  return .Exp, true
-	case fmt.equal_fold(name, "ln"):   return .Ln, true
-	case fmt.equal_fold(name, "sin"):  return .Sin, true
-	case fmt.equal_fold(name, "cos"):  return .Cos, true
-	case fmt.equal_fold(name, "tan"):  return .Tan, true
+	case strings.equal_fold(name, "abs"):  return .Abs, true
+	case strings.equal_fold(name, "sqrt"): return .Sqrt, true
+	case strings.equal_fold(name, "exp"):  return .Exp, true
+	case strings.equal_fold(name, "ln"):   return .Ln, true
+	case strings.equal_fold(name, "sin"):  return .Sin, true
+	case strings.equal_fold(name, "cos"):  return .Cos, true
+	case strings.equal_fold(name, "tan"):  return .Tan, true
 	}
 	return
 }
@@ -230,7 +230,7 @@ error_code :: proc "contextless" (error: Error) -> string {
 // The error whose code a text begins with, if a formula can have it as a value. ECMA-376-1, 18.17.2.1 and 18.17.3
 error_read :: proc "contextless" (text: string) -> Error {
 	for error in ([?]Error{.Zero_Division, .Not_Number, .No_Cell, .Unknown_Name, .Not_Found, .Too_Large}) {
-		if code := error_code(error); len(text) >= len(code) && fmt.equal_fold(text[:len(code)], code) {
+		if code := error_code(error); len(text) >= len(code) && strings.equal_fold(text[:len(code)], code) {
 			return error
 		}
 	}
@@ -372,7 +372,7 @@ folded :: proc "contextless" (text: string, at: int) -> u8 {
 	if c >= 0x80 && c <= 0x9E && c != 0x97 && at > 0 && text[at - 1] == 0xC3 {
 		return c + 0x20
 	}
-	return fmt.lower(c)
+	return strings.lower(c)
 }
 
 @(private)
@@ -482,7 +482,7 @@ cells_value_read :: proc "contextless" (p: ^Parser, c: u8) -> (value: Value, ok:
 	name := p.text[at:p.at]
 	has_arguments := next(p) == '('
 	if !has_arguments {
-		if is_true := fmt.equal_fold(name, "true"); is_true || fmt.equal_fold(name, "false") {
+		if is_true := strings.equal_fold(name, "true"); is_true || strings.equal_fold(name, "false") {
 			return boolean_value(is_true), true
 		}
 	}
@@ -497,7 +497,7 @@ cells_value_read :: proc "contextless" (p: ^Parser, c: u8) -> (value: Value, ok:
 		return number_check(p, function_apply(function, value.number), at)
 	}
 	for known, function in KNOWN {
-		if fmt.equal_fold(name, known.name) {
+		if strings.equal_fold(name, known.name) {
 			if !has_arguments {
 				return {}, fail(p, .No_Argument, p.at)
 			}

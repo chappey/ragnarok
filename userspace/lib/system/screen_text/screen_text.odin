@@ -7,9 +7,9 @@ package screen_text
 import "lib:draw"
 import "lib:dsa"
 import "lib:draw/font"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
+import "lib:text/utf8"
 
 GLYPHS_MOST :: 16_384 // our choice: a screen full of small text
 
@@ -161,7 +161,7 @@ piece_write :: proc "contextless" (into: []u8, line: []Glyph, fresh: bool) -> (c
 	for &g, i in line {
 		// One space is a sixth of a line high at least, in any font that we have
 		spaces := i > 0 && gap(&line[i - 1], &g) * 6 >= int(g.height)
-		bytes, n := fmt.utf8_put(g.character)
+		bytes, n := utf8.encode_rune(g.character)
 		if count + n + 1 > len(into) || count + n + 1 > int(max(u16)) {
 			g_cut = true
 			return 0, false

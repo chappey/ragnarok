@@ -3,6 +3,8 @@ package launcher
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:system/config"
 
 // Which apps the user opens, how often and when last, in a file of the user. They stand in a strip at the top, and
@@ -46,7 +48,7 @@ recent_take :: proc "contextless" (text: string) {
 		if section != "recent" || g_recent_count == RECENT_MOST {
 			continue
 		}
-		launches, digits := fmt.read_u64(value)
+		launches, digits := strconv.read_u64(value)
 		if digits == 0 || digits == len(value) || value[digits] != ' ' {
 			continue
 		}
@@ -74,7 +76,7 @@ strip_make :: proc "contextless" () {
 	now := ipc.now_unix()
 	for &r in g_recent[:g_recent_count] {
 		for &item, index in g_items[:g_item_count] {
-			if item.tab != .Apps || item.folder != 0 || !fmt.equal_fold(item_name(&item), r.name) {
+			if item.tab != .Apps || item.folder != 0 || !strings.equal_fold(item_name(&item), r.name) {
 				continue
 			}
 			item.habit = habit(&r, now)

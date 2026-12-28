@@ -2,9 +2,9 @@ package read
 
 import "lib:document/model"
 import "lib:encoding/xml"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:text/regex"
+import "lib:text/utf8"
 import "lib:ui"
 
 /*
@@ -393,7 +393,7 @@ selection_copy :: proc "contextless" () {
 			chars := page_chars(d, page)
 			from, until := selection_range(page, len(chars))
 			for c in chars[min(from, len(chars)):max(until, min(from, len(chars)))] {
-				bytes, length := fmt.utf8_put(c.letter)
+				bytes, length := utf8.encode_rune(c.letter)
 				put(&count, &is_cut, bytes[:length])
 			}
 			if page < end.unit {

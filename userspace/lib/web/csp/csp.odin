@@ -11,8 +11,9 @@ package csp
 import "lib:crypto/hash"
 import "lib:encoding/base64"
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:net/url"
+import "lib:strconv"
+import "lib:strings"
 
 Kind :: enum u8 {
 	Inline, // the text of a <script>
@@ -74,7 +75,7 @@ needed :: proc "contextless" (into: []u8, text: string) -> (count: int, ok: bool
 			rule := cut(&policy, ';')
 			after := rule
 			name := word_next(&after)
-			if fmt.starts_fold(name, "script-src") || fmt.equal_fold(name, "default-src") || fmt.equal_fold(name, "connect-src") || fmt.equal_fold(name, "worker-src") || fmt.equal_fold(name, "child-src") || fmt.equal_fold(name, "sandbox") {
+			if strings.starts_fold(name, "script-src") || strings.equal_fold(name, "default-src") || strings.equal_fold(name, "connect-src") || strings.equal_fold(name, "worker-src") || strings.equal_fold(name, "child-src") || strings.equal_fold(name, "sandbox") {
 				put(into, &count, rule, ';') or_return
 			}
 		}
@@ -142,14 +143,14 @@ allows_one :: proc "contextless" (policy: string, ask: Ask, in_page: bool) -> bo
 		words := cut(&rest, ';')
 		name := word_next(&words)
 		// https://html.spec.whatwg.org/multipage/browsers.html#attr-iframe-sandbox-allow-scripts
-		if !in_page && fmt.equal_fold(name, "sandbox") && !has_word(words, "allow-scripts") {
+		if !in_page && strings.equal_fold(name, "sandbox") && !has_word(words, "allow-scripts") {
 			return false
 		}
 		for one, i in names {
 			if i == 0 && ask.kind == .Eval { // https://www.w3.org/TR/CSP3/#can-compile-strings
 				continue
 			}
-			if i < best && fmt.equal_fold(name, one) { // of two with one name the first counts, as `i` is no less then
+			if i < best && strings.equal_fold(name, one) { // of two with one name the first counts, as `i` is no less then
 				list, has, best = words, true, i
 			}
 		}
@@ -173,8 +174,8 @@ allows_text :: proc "contextless" (list: string, ask: Ask) -> bool {
 	rest := list
 	for word := word_next(&rest); word != ""; word = word_next(&rest) {
 		_, _, is_hash := hash_read(word)
-		is_strict ||= is_hash || is_nonce(word) || fmt.equal_fold(word, "'strict-dynamic'")
-		all ||= fmt.equal_fold(word, "'unsafe-inline'")
+		is_strict ||= is_hash || is_nonce(word) || strings.equal_fold(word, "'strict-dynamic'")
+		all ||= strings.equal_fold(word, "'unsafe-inline'")
 	}
 	if all && !is_strict {
 		return true
@@ -228,22 +229,22 @@ is_listed :: proc "contextless" (list: string, ask: Ask) -> bool {
 @(private)
 fits :: proc "contextless" (word: string, ask: Ask) -> bool {
 	if url.is_data(ask.address) { // which not even * allows
-		return fmt.equal_fold(word, "data:")
+		return strings.equal_fold(word, "data:")
 	}
-	if fmt.starts_fold(ask.address, "blob:") {
-		return fmt.equal_fold(word, "blob:")
+	if strings.starts_fold(ask.address, "blob:") {
+		return strings.equal_fold(word, "blob:")
 	}
 	to, is_web := url.parse(ask.address)
 	from, _ := url.parse(ask.page)
-	if !is_web || !fmt.starts_fold(ask.address, "http") {
+	if !is_web || !strings.starts_fold(ask.address, "http") {
 		return false
 	}
 	if word == "*" {
 		return true
 	}
-	if fmt.equal_fold(word, "'self'") {
+	if strings.equal_fold(word, "'self'") {
 		usual := from.port == (443 if from.secure else 80) && to.port == (443 if to.secure else 80)
-		return fmt.equal_fold(from.host, to.host) && (from.port == to.port || usual) && (to.secure || !from.secure)
+		return strings.equal_fold(from.host, to.host) && (from.port == to.port || usual) && (to.secure || !from.secure)
 	}
 	if word[0] == '\'' {
 		return false
@@ -288,8 +289,8 @@ fits :: proc "contextless" (word: string, ask: Ask) -> bool {
 
 @(private)
 scheme_known :: proc "contextless" (scheme: string) -> (secure, ok: bool) {
-	secure = fmt.equal_fold(scheme, "https") || fmt.equal_fold(scheme, "wss")
-	return secure, secure || fmt.equal_fold(scheme, "http") || fmt.equal_fold(scheme, "ws")
+	secure = strings.equal_fold(scheme, "https") || strings.equal_fold(scheme, "wss")
+	return secure, secure || strings.equal_fold(scheme, "http") || strings.equal_fold(scheme, "ws")
 }
 
 // https://www.w3.org/TR/CSP3/#match-hosts
@@ -299,9 +300,9 @@ host_fits :: proc "contextless" (pattern, host: string) -> bool {
 		return true
 	}
 	if len(pattern) > 2 && pattern[:2] == "*." {
-		return len(host) > len(pattern) - 1 && fmt.ends_fold(host, pattern[1:])
+		return len(host) > len(pattern) - 1 && strings.ends_fold(host, pattern[1:])
 	}
-	return pattern != "" && fmt.equal_fold(pattern, host)
+	return pattern != "" && strings.equal_fold(pattern, host)
 }
 
 // https://www.w3.org/TR/CSP3/#match-ports
@@ -311,7 +312,7 @@ port_fits :: proc "contextless" (pattern: string, to: url.Url) -> bool {
 	case "":  return to.port == (443 if to.secure else 80)
 	case "*": return true
 	}
-	port, ok := fmt.parse_u64(pattern)
+	port, ok := strconv.parse_u64(pattern)
 	return ok && (port == u64(to.port) || port == 80 && to.secure && to.port == 443)
 }
 
@@ -349,7 +350,7 @@ byte_next :: proc "contextless" (text: ^string) -> (c: u16) {
 
 @(private)
 is_nonce :: proc "contextless" (word: string) -> bool {
-	return len(word) > 8 && fmt.starts_fold(word, "'nonce-") && word[len(word) - 1] == '\''
+	return len(word) > 8 && strings.starts_fold(word, "'nonce-") && word[len(word) - 1] == '\''
 }
 
 @(private)
@@ -371,7 +372,7 @@ hash_read :: proc "contextless" (word: string) -> (kind: hash.Kind, digest: stri
 	}
 	names := [hash.Kind]string{.Sha256 = "'sha256-", .Sha384 = "'sha384-", .Sha512 = "'sha512-"}
 	for name, one in names {
-		if fmt.starts_fold(word, name) {
+		if strings.starts_fold(word, name) {
 			return one, word[len(name):len(word) - 1], true
 		}
 	}
@@ -404,7 +405,7 @@ is_digest :: proc "contextless" (text: string, digest: []u8) -> bool {
 has_word :: proc "contextless" (list, word: string) -> bool {
 	rest := list
 	for one := word_next(&rest); one != ""; one = word_next(&rest) {
-		if fmt.equal_fold(one, word) {
+		if strings.equal_fold(one, word) {
 			return true
 		}
 	}
@@ -414,11 +415,11 @@ has_word :: proc "contextless" (list, word: string) -> bool {
 @(private)
 word_next :: proc "contextless" (text: ^string) -> string {
 	rest := text^
-	for rest != "" && fmt.is_space(rest[0]) {
+	for rest != "" && strings.is_space(rest[0]) {
 		rest = rest[1:]
 	}
 	end := 0
-	for end < len(rest) && !fmt.is_space(rest[end]) {
+	for end < len(rest) && !strings.is_space(rest[end]) {
 		end += 1
 	}
 	text^ = rest[end:]

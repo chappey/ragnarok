@@ -1,8 +1,8 @@
 package read
 
 import "lib:draw"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -30,7 +30,7 @@ is_known :: proc "contextless" (name: string) -> bool {
 	first := 0
 	for i in 0 ..= len(endings) {
 		if i == len(endings) || endings[i] == ' ' {
-			if fmt.ends_fold(name, endings[first:i]) {
+			if strings.ends_fold(name, endings[first:i]) {
 				return true
 			}
 			first = i + 1
@@ -75,7 +75,7 @@ picker_read :: proc "contextless" () {
 			continue
 		}
 		at := g_picker.count
-		for at > 0 && fmt.before_fold(name, ui.field_text(&g_pick[at - 1])) {
+		for at > 0 && strings.before_fold(name, ui.field_text(&g_pick[at - 1])) {
 			g_pick[at] = g_pick[at - 1]
 			at -= 1
 		}

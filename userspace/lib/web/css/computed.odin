@@ -1,7 +1,8 @@
 #+vet !unused-procedures
 package css
 
-import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
 
 /*
 The value that a property has for an element, as a script reads it. https://drafts.csswg.org/cssom/#resolved-values
@@ -46,7 +47,7 @@ number_put :: proc "contextless" (t: ^Text, value: f32) {
 	}
 	thousands := u64(min(f64(value), 1e15) * 1000 + 0.5)
 	digits: [20]u8
-	put(t, fmt.format_u64(&digits, thousands / 1000))
+	put(t, strconv.format_u64(&digits, thousands / 1000))
 	if rest := thousands % 1000; rest != 0 {
 		point := [4]u8{'.', '0' + u8(rest / 100), '0' + u8(rest / 10 % 10), '0' + u8(rest % 10)}
 		end := 4
@@ -116,7 +117,7 @@ color_put :: proc "contextless" (t: ^Text, color: u32) {
 
 @(private = "file")
 span_put :: proc "contextless" (c: ^Sheets, t: ^Text, s: Span, other: string) {
-	text := fmt.trim(text_of(c, s))
+	text := strings.trim(text_of(c, s))
 	put(t, text if text != "" else other)
 }
 
@@ -130,7 +131,7 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 	if len(name) > 2 && name[:2] == "--" {
 		c.find_left = FIND_STEPS_MOST
 		value, _, _ := custom_find(c, name, s.scope, true)
-		return fmt.trim(text_of(c, value)), true
+		return strings.trim(text_of(c, value)), true
 	}
 	p, short, ok := property_find(name)
 	if !ok {

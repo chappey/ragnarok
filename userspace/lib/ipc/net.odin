@@ -2,7 +2,7 @@
 package ipc
 
 import "base:intrinsics"
-import "lib:fmt"
+import "lib:strings"
 import "lib:sys"
 
 /*
@@ -268,7 +268,7 @@ http_field :: proc "contextless" (head, name: string, at: ^int) -> (value: strin
 		}
 		line := head[at^:end]
 		at^ = end + 1
-		if len(line) > len(name) && line[len(name)] == ':' && fmt.equal_fold(line[:len(name)], name) {
+		if len(line) > len(name) && line[len(name)] == ':' && strings.equal_fold(line[:len(name)], name) {
 			value = line[len(name) + 1:]
 			for value != "" && value[0] <= ' ' {
 				value = value[1:]

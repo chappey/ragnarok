@@ -2,6 +2,7 @@ package browse
 
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:web/css"
 import "lib:web/html"
 import "lib:web/page"
@@ -54,7 +55,7 @@ put_costs :: proc "contextless" (w: ^Text_Writer) {
 		put(w, fmt.bprintf(line[:], "<p>%i errors in scripts:<ul>", g_script_wrongs))
 		known := string(g_script_wrong[:g_script_wrong_count])
 		for at := 0; at < len(known); {
-			text, end := fmt.line_at(known, at)
+			text, end := strings.line_at(known, at)
 			put(w, "<li>")
 			put_html(w, text)
 			at = end

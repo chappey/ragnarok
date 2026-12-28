@@ -5,6 +5,7 @@ import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
 import "lib:math"
+import "lib:strings"
 import "lib:system/utility"
 
 /*
@@ -182,7 +183,7 @@ source_read :: proc "contextless" () {
 		why := ""
 		switch {
 		case entry.path == TRASH:
-		case fmt.equal_fold(entry.name, STAGED): why = "nothing of that name can be saved, as the backup uses it itself"
+		case strings.equal_fold(entry.name, STAGED): why = "nothing of that name can be saved, as the backup uses it itself"
 		case !path_is_good(entry.path):          why = "that name cannot be saved"
 		case:
 			source_add(entry)

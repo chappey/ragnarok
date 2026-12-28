@@ -1,7 +1,8 @@
 package inspect
 
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:strconv"
+import "lib:text/utf8"
 
 // What the bytes at the cursor are when they are read as numbers or as a character. Pure: no window, no state.
 
@@ -83,7 +84,7 @@ reading_text :: proc "contextless" (reading: Reading, bytes: []u8) -> (text: Tex
 			text_add(&text, " " if i == 3 else "")
 		}
 	case .Utf8:
-		c, count := fmt.utf8_read(bytes)
+		c, count := utf8.decode_rune(bytes)
 		if count == 0 {
 			return
 		}
@@ -116,7 +117,7 @@ signed_add :: proc "contextless" (text: ^Text, value: u64, bits: uint) {
 		value = -value & (max(u64) >> (64 - bits))
 	}
 	buffer: [20]u8
-	text_add(text, fmt.format_u64(&buffer, value))
+	text_add(text, strconv.format_u64(&buffer, value))
 }
 
 // -- Floats --
@@ -304,7 +305,7 @@ decimal_write :: proc "contextless" (text: ^Text, d: ^Decimal, most: int) {
 		exponent := d.point - 1
 		text_add(text, "e-" if exponent < 0 else "e+")
 		buffer: [20]u8
-		text_add(text, fmt.format_u64(&buffer, u64(abs(exponent))))
+		text_add(text, strconv.format_u64(&buffer, u64(abs(exponent))))
 	case d.point <= 0:
 		text_add(text, "0.")
 		text_add(text, zeroes[:-d.point])

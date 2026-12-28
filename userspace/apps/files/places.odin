@@ -2,8 +2,8 @@ package files
 
 import "lib:draw"
 import "lib:encoding/ini"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/config"
 import "lib:ui"
 import "lib:ui/app"
@@ -176,7 +176,7 @@ view_take :: proc "contextless" (text: string, only_pins: bool) {
 				}
 			case "sort":
 				for name, sort in SORT_NAMES {
-					g_view.sort = sort if fmt.equal_fold(name, value) else g_view.sort
+					g_view.sort = sort if strings.equal_fold(name, value) else g_view.sort
 				}
 			case "descending":
 				g_view.descending = ini.parse_bool(value) or_else g_view.descending
@@ -235,7 +235,7 @@ view_keep :: proc "contextless" (edit: proc "contextless" (data: rawptr) = nil, 
 @(private="file")
 pin_find :: proc "contextless" (path: string) -> int {
 	for &pin, i in g_pins[:g_pin_count] {
-		if fmt.equal_fold(ui.field_text(&pin), path) {
+		if strings.equal_fold(ui.field_text(&pin), path) {
 			return i
 		}
 	}
@@ -364,7 +364,7 @@ side_draw :: proc "contextless" (r: draw.Rect) -> int {
 				}
 			}
 		}
-		is_here := fmt.equal_fold(path, here)
+		is_here := strings.equal_fold(path, here)
 		ui.label(&g_ui, row, text, theme.FG_HI if is_here else theme.FG if draw.contains(row, g_ui.pointer) else theme.MUTED_HI, .Tail)
 		if is_here {
 			draw.fill(g_ui.surface, {r.x + 1, row.y + 2, theme.BORDER_SIZE, row.h - 4}, theme.ACCENT)

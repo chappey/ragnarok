@@ -7,7 +7,8 @@ package json
 
 import "lib:encoding/base64"
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:strconv"
+import "lib:text/utf8"
 
 DEPTH_MOST :: 32 // our choice: how deep arrays and objects nest, which bounds recursion. RFC 8259, 9 allows a limit
 
@@ -76,7 +77,7 @@ text_read :: proc "contextless" (v: Value, into: []u8) -> (text: string, ok: boo
 	for at := 1; at < len(v.text) - 1; {
 		c: rune
 		c, at = character_read(v.text, at) or_return
-		bytes, n := fmt.utf8_put(c)
+		bytes, n := utf8.encode_rune(c)
 		if count + n > len(into) {
 			return
 		}
@@ -94,7 +95,7 @@ text_is :: proc "contextless" (v: Value, text: string) -> bool {
 	for at := 1; at < len(v.text) - 1; {
 		c: rune
 		c, at = character_read(v.text, at) or_return
-		wanted, n := fmt.utf8_read(rest)
+		wanted, n := utf8.decode_rune(rest)
 		if n == 0 || c != wanted {
 			return false
 		}
@@ -117,7 +118,7 @@ number_read :: proc "contextless" (v: Value) -> (number: u64, ok: bool) {
 	if v.kind != .Number {
 		return
 	}
-	number, ok = fmt.parse_u64(string(v.text))
+	number, ok = strconv.parse_u64(string(v.text))
 	return number, ok && number < 1 << 53
 }
 
@@ -259,7 +260,7 @@ character_read :: proc "contextless" (text: []u8, at: int) -> (c: rune, end: int
 	}
 	if text[at] != '\\' {
 		n: int
-		c, n = fmt.utf8_read(text[at:])
+		c, n = utf8.decode_rune(text[at:])
 		return c, at + n, n > 0
 	}
 	if at + 1 >= len(text) {

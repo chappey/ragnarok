@@ -1,7 +1,8 @@
 #+vet !unused-procedures
 package git
 
-import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
 
 /*
 Makes a commit of what the index has. The objects are written first, and the branch last: until that is written nobody
@@ -64,7 +65,7 @@ commit :: proc "contextless" (s: ^Store, c: ^Committing) -> Error {
 		n += copy(bytes[n:], c.who)
 		n += copy(bytes[n:], " ")
 		digits: [20]u8
-		n += copy(bytes[n:], fmt.format_u64(&digits, u64(max(c.time, 0))))
+		n += copy(bytes[n:], strconv.format_u64(&digits, u64(max(c.time, 0))))
 		zone := abs(c.offset_min)
 		n += copy(bytes[n:], []u8{' ', '-' if c.offset_min < 0 else '+', '0' + u8(zone / 600), '0' + u8(zone / 60 % 10), '0' + u8(zone % 60 / 10), '0' + u8(zone % 10)})
 	}
@@ -266,12 +267,12 @@ person_write :: proc "contextless" (config: string, buffer: []u8) -> (who: strin
 	r := Config{rest = config}
 	value: [256]u8
 	for key, text in config_next(&r, value[:]) {
-		if !fmt.equal_fold(r.section, "user") {
+		if !strings.equal_fold(r.section, "user") {
 			continue
 		}
 		switch {
-		case fmt.equal_fold(key, "name"):  name_count = copy(name[:], text)
-		case fmt.equal_fold(key, "email"): address_count = copy(address[:], text)
+		case strings.equal_fold(key, "name"):  name_count = copy(name[:], text)
+		case strings.equal_fold(key, "email"): address_count = copy(address[:], text)
 		}
 	}
 	for part in ([?]string{string(name[:name_count]), string(address[:address_count])}) {

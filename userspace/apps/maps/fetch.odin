@@ -1,8 +1,9 @@
 package maps
 
 import "base:intrinsics"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:ui/app"
 
 /*
@@ -292,17 +293,17 @@ fresh_seconds :: proc "contextless" (head: string) -> i64 {
 	NAME :: "max-age="
 	at := 0
 	how, _ := ipc.http_field(head, "Cache-Control", &at)
-	begins := fmt.find_fold(how, NAME)
+	begins := strings.find_fold(how, NAME)
 	if begins < 0 {
 		return FRESH_USUAL
 	}
-	seconds, digits := fmt.read_u64(how[begins + len(NAME):])
+	seconds, digits := strconv.read_u64(how[begins + len(NAME):])
 	if digits == 0 {
 		return FRESH_USUAL
 	}
 	at = 0
 	old, _ := ipc.http_field(head, "Age", &at)
-	age, _ := fmt.read_u64(old)
+	age, _ := strconv.read_u64(old)
 	return clamp(i64(min(seconds, 1 << 40)) - i64(min(age, 1 << 40)), 0, FRESH_MOST)
 }
 

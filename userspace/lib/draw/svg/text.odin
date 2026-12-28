@@ -2,8 +2,8 @@ package svg
 
 import "lib:draw"
 import "lib:draw/font"
-import "lib:fmt"
 import "lib:encoding/xml"
+import "lib:strings"
 
 /*
 Text in lines, letter by letter, in one of the fonts that the caller has. https://www.w3.org/TR/SVG2/text.html
@@ -282,7 +282,7 @@ font_read :: proc "contextless" (s: ^State, value: string) {
 family_find :: proc "contextless" (names: string) -> Family {
 	has :: proc "contextless" (text, part: string) -> bool {
 		for at in 0 ..= len(text) - len(part) {
-			if fmt.starts_fold(text[at:], part) {
+			if strings.starts_fold(text[at:], part) {
 				return true
 			}
 		}

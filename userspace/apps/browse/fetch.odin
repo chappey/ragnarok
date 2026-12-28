@@ -5,6 +5,8 @@ import "lib:fmt"
 import "lib:ipc"
 import "lib:net/cookie"
 import "lib:net/url"
+import "lib:strconv"
+import "lib:strings"
 import "lib:ui/app"
 import "lib:web/cors"
 import "lib:web/viewer"
@@ -451,13 +453,13 @@ head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, sta
 	r.type, r.charset = viewer.type_read(value)
 	at = 0
 	size, _ := ipc.http_field(head, "Content-Length", &at)
-	bytes, _ := fmt.parse_u64(size)
+	bytes, _ := strconv.parse_u64(size)
 	r.expected = int(min(bytes, 1 << 40))
 	r.status, r.near = status, bool(c.net.channel.near)
 	r.state = .Body
 	at = 0
 	exact, _ := ipc.http_field(head, "X-Content-Type-Options", &at)
-	r.exact = fmt.starts_fold(exact, "nosniff")
+	r.exact = strings.starts_fold(exact, "nosniff")
 	if !r.part || r.worker {
 		policy_take(r, head)
 	}
@@ -470,7 +472,7 @@ head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, sta
 	}
 	at = 0
 	how, _ := ipc.http_field(head, "Content-Disposition", &at) // https://www.rfc-editor.org/rfc/rfc6266.html#section-4.2
-	if fmt.starts_fold(how, "attachment") || r.type == .Other && status == 200 {
+	if strings.starts_fold(how, "attachment") || r.type == .Other && status == 200 {
 		if why := save_begin(c.key, how, address_text(&r.url), r.expected); why != "" {
 			failed(c, why)
 			return true
@@ -481,5 +483,5 @@ head_take :: proc "contextless" (c: ^Connection, r: ^Resource, head: string, sta
 }
 
 is_web :: proc "contextless" (address: string) -> bool {
-	return fmt.starts_fold(address, "http://") || fmt.starts_fold(address, "https://")
+	return strings.starts_fold(address, "http://") || strings.starts_fold(address, "https://")
 }

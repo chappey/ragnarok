@@ -1,8 +1,8 @@
 package git_tool
 
-import "lib:fmt"
 import "lib:git"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:system/utility"
 import "lib:time"
 
@@ -28,7 +28,7 @@ log_put :: proc "contextless" () {
 	most := max(u64)
 	if word, given := utility.option("n"); given {
 		ok: bool
-		if most, ok = fmt.parse_u64(word.text); !ok {
+		if most, ok = strconv.parse_u64(word.text); !ok {
 			utility.fail("-n needs a number, not ", word.text)
 		}
 	}

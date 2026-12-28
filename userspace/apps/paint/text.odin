@@ -2,8 +2,8 @@ package paint
 
 import "lib:draw"
 import "lib:draw/font"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:text/utf8"
 import "lib:ui"
 
 // Text that is being typed on the canvas. It is one change, painted anew for each key.
@@ -48,7 +48,7 @@ text_show :: proc "contextless" () {
 	pen, baseline := 0, g_text_at.y + int(m.ascent + 63) / 64 // the pen in 1/64 pixel
 	bytes := g_text.bytes[:g_text.count]
 	for len(bytes) > 0 {
-		c, count := fmt.utf8_read(bytes)
+		c, count := utf8.decode_rune(bytes)
 		bytes = bytes[max(count, 1):]
 		if c == '\n' {
 			pen = 0

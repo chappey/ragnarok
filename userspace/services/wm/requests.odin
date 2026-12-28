@@ -3,6 +3,7 @@ package wm
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:system/settings"
 
 /*
@@ -236,7 +237,7 @@ request_send :: proc "contextless" (r: Request) {
 	if !draw.is_empty(r.part) {
 		for side in ([4]int{r.part.x, r.part.y, r.part.w, r.part.h}) {
 			number: [20]u8
-			ipc.run_add(fmt.format_u64(&number, u64(side)))
+			ipc.run_add(strconv.format_u64(&number, u64(side)))
 		}
 	}
 	if r.op == .Backdrop {

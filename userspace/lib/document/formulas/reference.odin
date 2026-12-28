@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package lib_formulas
 
-import "lib:fmt"
+import "lib:strings"
 
 // Names of cells in a formula, such as B2, $B2, B2:C9 and B:B, and finding them in one. In front of each can be the name of
 // another sheet and a !, such as Costs!B2 or 'Year 2026'!B2:C9: in quotes if it has more than letters, digits, _ and dots,
@@ -141,7 +141,7 @@ prefix_write :: proc "contextless" (into: []u8, name: string) -> string {
 	}
 	needs_quotes |= digits == len(name) && letters <= 3 && letters < digits
 	for word in ([5]string{"r", "c", "rc", "true", "false"}) {
-		needs_quotes |= fmt.equal_fold(name, word)
+		needs_quotes |= strings.equal_fold(name, word)
 	}
 	count := 0
 	if needs_quotes {

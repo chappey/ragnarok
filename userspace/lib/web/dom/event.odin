@@ -3,6 +3,7 @@ package dom
 
 import "lib:fmt"
 import "lib:net/url"
+import "lib:strings"
 import "lib:web/html"
 import "lib:web/js"
 
@@ -1034,7 +1035,7 @@ complaint_make :: proc "contextless" (d: ^Dom, caught: js.Caught) -> bool {
 is_muted :: proc "contextless" (d: ^Dom, name: string) -> bool {
 	page, has_page := url.parse(d.address)
 	from, has_from := url.parse(name)
-	is_web := fmt.starts_fold(name, "http://") || fmt.starts_fold(name, "https://") // else it is a name that we gave
+	is_web := strings.starts_fold(name, "http://") || strings.starts_fold(name, "https://") // else it is a name that we gave
 	return is_web && !(has_page && has_from && url.same_origin(page, from))
 }
 

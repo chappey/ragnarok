@@ -2,8 +2,9 @@
 package url
 
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:strings"
 import "lib:text/unicode"
+import "lib:text/utf8"
 
 /*
 Names of sites in all languages. On the wire, in cookies, and wherever something is kept for a site there is only the name in
@@ -98,7 +99,7 @@ address_fault :: proc "contextless" (address: string) -> Fault {
 // Whether a part of the host claims to be in Punycode
 has_coded :: proc "contextless" (host: string) -> bool {
 	for i in 0 ..< len(host) {
-		if (i == 0 || host[i - 1] == '.') && fmt.starts_fold(host[i:], "xn--") {
+		if (i == 0 || host[i - 1] == '.') && strings.starts_fold(host[i:], "xn--") {
 			return true
 		}
 	}
@@ -126,7 +127,7 @@ host_shown :: proc "contextless" (into: []u8, host: string) -> (text: string, is
 	}
 	count := 0
 	for r in n.runes[:n.count] {
-		bytes, size := fmt.utf8_put(rune(r))
+		bytes, size := utf8.encode_rune(rune(r))
 		if count + size > len(into) {
 			return host, false
 		}

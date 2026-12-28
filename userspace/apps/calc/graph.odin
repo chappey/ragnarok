@@ -1,8 +1,8 @@
 package calc
 
 import "lib:document/formulas"
-import "lib:fmt"
 import "lib:math"
+import "lib:strings"
 
 /*
 Functions of x: what is typed becomes a text for lib:document/formulas, in which `ans` is the x, and that is worked out once for each
@@ -58,7 +58,7 @@ ORIGIN_MOST :: 1 << 40 // pixels from the axes, so that columns stay exact
 
 @(private = "file")
 letter_is :: proc "contextless" (c: u8) -> bool {
-	return fmt.lower(c) >= 'a' && fmt.lower(c) <= 'z'
+	return strings.lower(c) >= 'a' && strings.lower(c) <= 'z'
 }
 
 @(private = "file")
@@ -114,9 +114,9 @@ function_set :: proc "contextless" (f: ^Function, typed: string) {
 			begins = true
 			name := typed[at:end]
 			switch {
-			case fmt.equal_fold(name, "x"):                               replaced, ends = "ans", true
-			case fmt.equal_fold(name, "e") || fmt.equal_fold(name, "pi"): ends = true
-			case fmt.equal_fold(name, "ans"): // there is none here
+			case strings.equal_fold(name, "x"):                               replaced, ends = "ans", true
+			case strings.equal_fold(name, "e") || strings.equal_fold(name, "pi"): ends = true
+			case strings.equal_fold(name, "ans"): // there is none here
 				f.error, f.error_at = .Unknown_Name, at
 				return
 			}
@@ -125,7 +125,7 @@ function_set :: proc "contextless" (f: ^Function, typed: string) {
 				end += 1
 			}
 			// An exponent, but 2e is 2 * e
-			if power := end + 1; end < len(typed) && fmt.lower(typed[end]) == 'e' {
+			if power := end + 1; end < len(typed) && strings.lower(typed[end]) == 'e' {
 				if power < len(typed) && (typed[power] == '-' || typed[power] == '+') {
 					power += 1
 				}

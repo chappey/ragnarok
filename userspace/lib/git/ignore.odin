@@ -2,7 +2,7 @@
 package git
 
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:strings"
 
 // Which files nobody wants to hear of: the lines of .gitignore in each folder, and of .git/info/exclude. gitignore(5)
 
@@ -147,7 +147,7 @@ glob_fits :: proc "contextless" (pattern, path: string, ignore_case := false) ->
 @(private)
 one_fits :: proc "contextless" (pattern: string, at: int, c: u8, ignore_case: bool) -> (fits: bool, next: int) {
 	same :: proc "contextless" (a, b: u8, ignore_case: bool) -> bool {
-		return a == b || (ignore_case && fmt.lower(a) == fmt.lower(b))
+		return a == b || (ignore_case && strings.lower(a) == strings.lower(b))
 	}
 	switch pattern[at] {
 	case '?':
@@ -188,7 +188,7 @@ one_fits :: proc "contextless" (pattern: string, at: int, c: u8, ignore_case: bo
 				}
 			}
 			fits |= c >= low && c <= high
-			fits |= ignore_case && (fmt.lower(c) >= low && fmt.lower(c) <= high || upper(c) >= low && upper(c) <= high)
+			fits |= ignore_case && (strings.lower(c) >= low && strings.lower(c) <= high || upper(c) >= low && upper(c) <= high)
 		}
 		if i >= len(pattern) {
 			return false, at // it has no end

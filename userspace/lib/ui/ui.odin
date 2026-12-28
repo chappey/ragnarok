@@ -8,8 +8,8 @@ package ui
 import "base:intrinsics"
 import "lib:draw"
 import "lib:draw/font"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:text/utf8"
 import "lib:ui/keys"
 import "lib:ui/theme"
 
@@ -294,7 +294,7 @@ field_paste :: proc "contextless" (f: ^Field, text: []u8, lines := false) {
 			return
 		}
 		gap = false
-		bytes, count := fmt.utf8_put(c)
+		bytes, count := utf8.encode_rune(c)
 		if !field_put(f, string(bytes[:count])) {
 			return
 		}

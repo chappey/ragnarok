@@ -2,7 +2,8 @@
 package ipc
 
 import "base:intrinsics"
-import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
 import "lib:sys"
 
 /*
@@ -231,7 +232,7 @@ PROGRAMS_FOLDER :: "programs"
 is_started_from :: proc "contextless" (path: string) -> bool {
 	rest := path
 	name, _ := path_next(&rest)
-	return fmt.equal_fold(name, SYSTEM_FOLDER) || fmt.equal_fold(name, PROGRAMS_FOLDER)
+	return strings.equal_fold(name, SYSTEM_FOLDER) || strings.equal_fold(name, PROGRAMS_FOLDER)
 }
 
 GPU_LINK_BYTES :: 9 << 20 // our choice. See lib:draw/gpu, which nothing here has to know
@@ -532,7 +533,7 @@ run_add :: proc "contextless" (parts: ..string) -> bool {
 run_give :: proc "contextless" (f: ^Files, path: string, folder := false, read_only := false) -> bool {
 	number: [20]u8
 	mark := ("\x04" if folder else "\x03") if read_only else ("\x02" if folder else "\x01")
-	return run_put(mark, fmt.format_u64(&number, u64(f.id)), ":", path)
+	return run_put(mark, strconv.format_u64(&number, u64(f.id)), ":", path)
 }
 #assert(FILE_MARK == 1 && FOLDER_MARK == 2 && FILE_READ_MARK == 3 && FOLDER_READ_MARK == 4)
 

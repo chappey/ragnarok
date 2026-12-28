@@ -3,9 +3,9 @@ package browse
 import "base:intrinsics"
 import "lib:encoding/charset"
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:net/url"
+import "lib:strings"
 import "lib:ui/app"
 import "lib:web/viewer"
 
@@ -223,7 +223,7 @@ tab_detach :: proc "contextless" (number: int) {
 		note_set("This page is the answer to a form, so it cannot move to another window")
 		return
 	}
-	if fmt.starts_fold(address, SOURCE) {
+	if strings.starts_fold(address, SOURCE) {
 		address = address[len(SOURCE):]
 	}
 	if window_new(address, unkept) {
@@ -235,7 +235,7 @@ tab_detach :: proc "contextless" (number: int) {
 @(private = "file")
 closed_keep :: proc "contextless" (t: ^Tab) {
 	address := address_text(&t.entries[t.at].address if t.count > 0 else &t.address)
-	if fmt.starts_fold(address, SOURCE) {
+	if strings.starts_fold(address, SOURCE) {
 		address = address[len(SOURCE):]
 	}
 	if address == "" || address == START {
@@ -375,13 +375,13 @@ address_typed :: proc "contextless" (typed: string) {
 	a: Address
 	names := [Drawer]string{.Bookmarks = "about:bookmarks", .History = "about:history", .Downloads = "about:downloads", .Keys = "about:keys"}
 	for name, kind in names {
-		if fmt.equal_fold(text, name) {
+		if strings.equal_fold(text, name) {
 			drawer_flip(kind)
 			return
 		}
 	}
 	switch {
-	case is_web(text), fmt.starts_fold(text, "about:"): address_set(&a, text)
+	case is_web(text), strings.starts_fold(text, "about:"): address_set(&a, text)
 	case text[0] == '?' || ipc.has(text, ' '):
 		// The only site that this program knows by itself, and only for what is plainly not an address
 		address_set(&a, "https://html.duckduckgo.com/html/?q=")
@@ -395,7 +395,7 @@ address_typed :: proc "contextless" (typed: string) {
 		whole := a
 		plain, _ := url.resolve(whole.bytes[:], "", address_text(&a))
 		if at, ok := url.parse(plain); ok { // a machine nearby seldom has a certificate
-			secure = at.port == 80 && !is_number(at.host) && !fmt.equal_fold(at.host, "localhost")
+			secure = at.port == 80 && !is_number(at.host) && !strings.equal_fold(at.host, "localhost")
 		}
 		address_set(&a, "https://" if secure else "http://", text)
 	}
@@ -461,7 +461,7 @@ navigate :: proc "contextless" (number: int, address, referer: string, post := f
 		return
 	}
 	target := address_text(&a)
-	if fmt.starts_fold(target, "about:") { // only from us or from who types it: address_from takes no such link
+	if strings.starts_fold(target, "about:") { // only from us or from who types it: address_from takes no such link
 		if to < 0 {
 			if number == g_tab {
 				page_leave()
@@ -622,12 +622,12 @@ title_guess :: proc "contextless" (t: ^Tab, r: ^Resource) {
 	t.title_count = copy(t.title[:], address_text(&r.url))
 	data := string(resource_bytes(r))
 	data = data[:min(len(data), 32 * 1024)]
-	from := fmt.find_fold(data, "<title>")
+	from := strings.find_fold(data, "<title>")
 	if from < 0 {
 		return
 	}
 	rest := data[from + 7:]
-	end := fmt.find_fold(rest, "</title>")
+	end := strings.find_fold(rest, "</title>")
 	if end > 0 {
 		t.title_count = 0
 		for c in transmute([]u8)rest[:end] {

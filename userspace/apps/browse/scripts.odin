@@ -2,11 +2,12 @@ package browse
 
 import "base:intrinsics"
 import "lib:encoding/charset"
+import "lib:fmt"
+import "lib:strings"
 import "lib:web/csp"
 import "lib:crypto/random"
 import "lib:web/dom"
 import "lib:draw"
-import "lib:fmt"
 import "lib:web/html"
 import "lib:ipc"
 import "lib:web/js"
@@ -239,10 +240,10 @@ vm_set :: proc "contextless" (vm: ^js.VM) {
 
 wrong_add :: proc "contextless" (text: string) {
 	g_script_wrongs += 1
-	line, _ := fmt.line_at(text[:min(len(text), 300)], 0)
+	line, _ := strings.line_at(text[:min(len(text), 300)], 0)
 	known := string(g_script_wrong[:g_script_wrong_count])
 	for at := 0; at < len(known); {
-		same, end := fmt.line_at(known, at)
+		same, end := strings.line_at(known, at)
 		if same == line {
 			return
 		}

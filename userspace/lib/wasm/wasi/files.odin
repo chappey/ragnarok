@@ -1,8 +1,8 @@
 package wasi
 
 import "base:intrinsics"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 
 /*
 Files and folders. A file that is there is read and changed on the disk, a part at a time. One that is made or emptied is
@@ -465,7 +465,7 @@ path_read :: proc "contextless" (w: ^Wasi, fd, at, count: u64, p: ^Path) -> Errn
 @(private)
 path_node :: proc "contextless" (w: ^Wasi, p: ^Path) -> ^Node {
 	for &n in w.nodes {
-		if n.users > 0 && !n.is_folder && !n.gone && n.folder == p.folder && fmt.equal_fold(node_path(&n), path_text(p)) {
+		if n.users > 0 && !n.is_folder && !n.gone && n.folder == p.folder && strings.equal_fold(node_path(&n), path_text(p)) {
 			return &n
 		}
 	}
@@ -480,7 +480,7 @@ path_writable :: proc "contextless" (w: ^Wasi, p: ^Path) -> Errno {
 // How much of `path` is `folder` and the slash behind it, or 0 if it does not lie in there.
 @(private)
 path_within :: proc "contextless" (path, folder: string) -> int {
-	if len(path) > len(folder) && path[len(folder)] == '/' && fmt.equal_fold(path[:len(folder)], folder) {
+	if len(path) > len(folder) && path[len(folder)] == '/' && strings.equal_fold(path[:len(folder)], folder) {
 		return len(folder) + 1
 	}
 	return 0
@@ -644,7 +644,7 @@ path_rename :: proc "contextless" (w: ^Wasi, v: []u64) -> Errno {
 			return .Nametoolong
 		}
 	}
-	if !fmt.equal_fold(path_text(&from), path_text(&to)) {
+	if !strings.equal_fold(path_text(&from), path_text(&to)) {
 		old := path_node(w, &to)
 		if old != nil && is_folder {
 			return .Notdir
@@ -690,7 +690,7 @@ is_ascii :: proc "contextless" (text: string) -> bool {
 @(private)
 node_move :: proc "contextless" (n: ^Node, from, to: string) {
 	within := path_within(node_path(n), from)
-	if within == 0 && !fmt.equal_fold(node_path(n), from) {
+	if within == 0 && !strings.equal_fold(node_path(n), from) {
 		return
 	}
 	rest: [ipc.PATH_BYTES_MOST]u8

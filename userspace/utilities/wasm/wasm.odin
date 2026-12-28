@@ -6,8 +6,8 @@ package wasm_tool
 
 import "base:intrinsics"
 import "lib:crypto/random"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:sys"
 import "lib:system/utility"
 import "lib:wasm"
@@ -172,7 +172,7 @@ linear_make :: proc "contextless" () {
 	limit := u64(MEMORY_USUAL)
 	if word, given := utility.option("mem"); given {
 		ok: bool
-		limit, ok = fmt.parse_u64(word.text)
+		limit, ok = strconv.parse_u64(word.text)
 		if !ok || limit < 1 || limit > MEMORY_MOST {
 			utility.fail("--mem is 1 to 96 MiB")
 		}

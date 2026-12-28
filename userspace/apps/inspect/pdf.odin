@@ -1,6 +1,8 @@
 package inspect
 
 import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
 
 // The frame of a PDF file: its header, the tables or streams that say where the objects are, and its trailers, from the
 // last one back. Section numbers are those of ISO 32000-1:2008.
@@ -122,10 +124,10 @@ pair_next :: proc "contextless" (b: []u8, at: int) -> (key: string, value, end: 
 
 @(private="file")
 number_of :: proc "contextless" (b: []u8, from: int) -> (value: int, ok: bool) {
-	if from >= len(b) || !fmt.is_digit(b[from]) {
+	if from >= len(b) || !strings.is_digit(b[from]) {
 		return
 	}
-	whole, _ := fmt.read_u64(string(b[from:min(len(b), from + 19)]))
+	whole, _ := strconv.read_u64(string(b[from:min(len(b), from + 19)]))
 	return int(min(whole, u64(max(int) / 4))), true
 }
 
@@ -180,7 +182,7 @@ pdf_step :: proc "contextless" (index: u32) {
 		case string(b[from:end]) == "xref": // 7.5.4
 			node_add(index, "Cross-reference table", n.next_at + from, end - from)
 			n.next_at, n.extra, n.state = n.next_at + end, int(Phase.Table), .Reading
-		case from < len(b) && fmt.is_digit(b[from]): // 7.5.8, an object: two numbers, `obj`, and a dictionary
+		case from < len(b) && strings.is_digit(b[from]): // 7.5.8, an object: two numbers, `obj`, and a dictionary
 			_, end = token_next(b, end)
 			_, end = token_next(b, end)
 			dictionary_add(index, "Cross-reference stream", b, n.next_at, from, end)

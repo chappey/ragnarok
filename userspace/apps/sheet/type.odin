@@ -2,7 +2,7 @@ package sheet
 
 import "lib:document/formulas"
 import "lib:document/sheet"
-import "lib:fmt"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -124,7 +124,7 @@ place_after :: proc "contextless" (at: int) -> int {
 
 @(private="file")
 is_word_byte :: proc "contextless" (c: u8) -> bool {
-	return c >= '0' && c <= '9' || fmt.lower(c) >= 'a' && fmt.lower(c) <= 'z' || c >= 0x80 || c == '$'
+	return c >= '0' && c <= '9' || strings.lower(c) >= 'a' && strings.lower(c) <= 'z' || c >= 0x80 || c == '$'
 }
 
 @(private="file")
@@ -324,7 +324,7 @@ name_offered :: proc "contextless" () -> (name: string, count: int) {
 	}
 	for i := 0; ; i += 1 {
 		known, _ := formulas.function_name(i) or_break
-		if fmt.starts_fold(known, typed) {
+		if strings.starts_fold(known, typed) {
 			return known, len(typed)
 		}
 	}

@@ -1,7 +1,7 @@
 package terminal
 
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/registry"
 import "lib:terminal/line"
 
@@ -292,7 +292,7 @@ way_add :: proc "contextless" (word: string, follows: u8, about: string, parts: 
 		count += copy(joined[count:], part)
 	}
 	name := joined[:count]
-	if !(fmt.find_fold(string(name), word) >= 0 if w.anywhere else fmt.starts_fold(string(name), word)) {
+	if !(strings.find_fold(string(name), word) >= 0 if w.anywhere else strings.starts_fold(string(name), word)) {
 		return
 	}
 	for c in name {
@@ -304,7 +304,7 @@ way_add :: proc "contextless" (word: string, follows: u8, about: string, parts: 
 		w.common_count = copy(w.common[:], name)
 	}
 	same := 0
-	for same < min(w.common_count, count) && fmt.lower(w.common[same]) == fmt.lower(name[same]) {
+	for same < min(w.common_count, count) && strings.lower(w.common[same]) == strings.lower(name[same]) {
 		same += 1
 	}
 	w.common_count, w.last = same, follows

@@ -1,7 +1,8 @@
 package edit
 
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:ui/theme"
 
 /*
@@ -94,7 +95,7 @@ language_of :: proc "contextless" (path: string) -> Language {
 		{".c", .C}, {".h", .C}, {".cc", .C}, {".cpp", .C}, {".hpp", .C}, {".glsl", .C},
 	}
 	for e in ENDINGS {
-		if fmt.ends_fold(path, e.ending) {
+		if strings.ends_fold(path, e.ending) {
 			return e.language
 		}
 	}
@@ -341,7 +342,7 @@ markdown_token :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> (end:
 		if starts(text, at, "- ") || starts(text, at, "* ") || starts(text, at, "+ ") {
 			return at + 1, .Keyword
 		}
-		_, digits := fmt.read_u64(string(text[at:]))
+		_, digits := strconv.read_u64(string(text[at:]))
 		if digits > 0 && (starts(text, at + digits, ". ") || starts(text, at + digits, ") ")) {
 			return at + digits + 1, .Keyword
 		}

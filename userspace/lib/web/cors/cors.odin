@@ -6,7 +6,7 @@ https://fetch.spec.whatwg.org/#http-cors-protocol
 */
 package cors
 
-import "lib:fmt"
+import "lib:strings"
 
 NAMES_MOST :: 32 // our choice: fields of one request that need permission
 
@@ -14,7 +14,7 @@ NAMES_MOST :: 32 // our choice: fields of one request that need permission
 field_next :: proc "contextless" (head: string, at: ^int) -> (name, value: string, ok: bool) {
 	for at^ < len(head) {
 		line: string
-		line, at^ = fmt.line_at(head, at^)
+		line, at^ = strings.line_at(head, at^)
 		for i in 0 ..< len(line) {
 			if line[i] == ':' {
 				return line[:i], trim(line[i + 1:]), true
@@ -58,14 +58,14 @@ is_forbidden :: proc "contextless" (name, value: string) -> bool {
 		"cookie", "cookie2", "date", "dnt", "expect", "host", "keep-alive", "origin", "referer", "set-cookie", "te", "trailer",
 		"transfer-encoding", "upgrade", "via",
 	}) {
-		if fmt.equal_fold(name, one) {
+		if strings.equal_fold(name, one) {
 			return true
 		}
 	}
-	if fmt.starts_fold(name, "proxy-") || fmt.starts_fold(name, "sec-") {
+	if strings.starts_fold(name, "proxy-") || strings.starts_fold(name, "sec-") {
 		return true
 	}
-	if fmt.equal_fold(name, "x-http-method") || fmt.equal_fold(name, "x-http-method-override") || fmt.equal_fold(name, "x-method-override") {
+	if strings.equal_fold(name, "x-http-method") || strings.equal_fold(name, "x-http-method-override") || strings.equal_fold(name, "x-method-override") {
 		rest := value
 		for rest != "" {
 			if is_forbidden_method(item_next(&rest)) {
@@ -78,7 +78,7 @@ is_forbidden :: proc "contextless" (name, value: string) -> bool {
 
 // https://fetch.spec.whatwg.org/#forbidden-method
 is_forbidden_method :: proc "contextless" (method: string) -> bool {
-	return fmt.equal_fold(method, "CONNECT") || fmt.equal_fold(method, "TRACE") || fmt.equal_fold(method, "TRACK")
+	return strings.equal_fold(method, "CONNECT") || strings.equal_fold(method, "TRACE") || strings.equal_fold(method, "TRACK")
 }
 
 // https://fetch.spec.whatwg.org/#cors-safelisted-method
@@ -91,8 +91,8 @@ is_plain :: proc "contextless" (name, value: string) -> bool {
 	if len(value) > 128 {
 		return false
 	}
-	is_accept := fmt.equal_fold(name, "accept")
-	is_type := fmt.equal_fold(name, "content-type")
+	is_accept := strings.equal_fold(name, "accept")
+	is_type := strings.equal_fold(name, "content-type")
 	switch {
 	case is_accept, is_type:
 		for c in transmute([]u8)value { // https://fetch.spec.whatwg.org/#cors-unsafe-request-header-byte
@@ -114,8 +114,8 @@ is_plain :: proc "contextless" (name, value: string) -> bool {
 				break
 			}
 		}
-		return fmt.equal_fold(kind, "application/x-www-form-urlencoded") || fmt.equal_fold(kind, "multipart/form-data") || fmt.equal_fold(kind, "text/plain")
-	case fmt.equal_fold(name, "accept-language"), fmt.equal_fold(name, "content-language"):
+		return strings.equal_fold(kind, "application/x-www-form-urlencoded") || strings.equal_fold(kind, "multipart/form-data") || strings.equal_fold(kind, "text/plain")
+	case strings.equal_fold(name, "accept-language"), strings.equal_fold(name, "content-language"):
 		for c in transmute([]u8)value {
 			switch c {
 			case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', ' ', '*', ',', '-', '.', ';', '=':
@@ -123,8 +123,8 @@ is_plain :: proc "contextless" (name, value: string) -> bool {
 			}
 		}
 		return true
-	case fmt.equal_fold(name, "range"): // one with a beginning, and maybe an end
-		if !fmt.starts_fold(value, "bytes=") || len(value) < 8 || value[6] < '0' || value[6] > '9' {
+	case strings.equal_fold(name, "range"): // one with a beginning, and maybe an end
+		if !strings.starts_fold(value, "bytes=") || len(value) < 8 || value[6] < '0' || value[6] > '9' {
 			return false
 		}
 		lines := 0
@@ -184,7 +184,7 @@ names_write :: proc "contextless" (fields: string, into: []u8) -> (text: string,
 	}
 	at := 0
 	for name, i in names[:count] {
-		if i > 0 && fmt.equal_fold(name, names[i - 1]) {
+		if i > 0 && strings.equal_fold(name, names[i - 1]) {
 			continue
 		}
 		if at + len(name) + 1 > len(into) {
@@ -192,7 +192,7 @@ names_write :: proc "contextless" (fields: string, into: []u8) -> (text: string,
 		}
 		at += copy(into[at:], "," if at > 0 else "")
 		for c in transmute([]u8)name {
-			into[at] = fmt.lower(c)
+			into[at] = strings.lower(c)
 			at += 1
 		}
 	}
@@ -201,7 +201,7 @@ names_write :: proc "contextless" (fields: string, into: []u8) -> (text: string,
 
 is_before :: proc "contextless" (a, b: string) -> bool {
 	for i in 0 ..< min(len(a), len(b)) {
-		if x, y := fmt.lower(a[i]), fmt.lower(b[i]); x != y {
+		if x, y := strings.lower(a[i]), strings.lower(b[i]); x != y {
 			return x < y
 		}
 	}
@@ -249,7 +249,7 @@ allows_use :: proc "contextless" (head, method, fields: string, with: bool) -> b
 // Whether a page may see that field of an answer from another server. https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name
 is_shown :: proc "contextless" (head, name: string, with: bool) -> bool {
 	for one in ([?]string{"cache-control", "content-language", "content-length", "content-type", "expires", "last-modified", "pragma"}) {
-		if fmt.equal_fold(name, one) {
+		if strings.equal_fold(name, one) {
 			return true
 		}
 	}
@@ -260,7 +260,7 @@ is_shown :: proc "contextless" (head, name: string, with: bool) -> bool {
 only :: proc "contextless" (head, name: string) -> (value: string, count: int) {
 	at := 0
 	for one, said in field_next(head, &at) {
-		if fmt.equal_fold(one, name) {
+		if strings.equal_fold(one, name) {
 			value = said
 			count += 1
 		}
@@ -272,13 +272,13 @@ only :: proc "contextless" (head, name: string) -> (value: string, count: int) {
 is_listed :: proc "contextless" (head, list, word: string, with, folds: bool) -> bool {
 	at := 0
 	for name, value in field_next(head, &at) {
-		if !fmt.equal_fold(name, list) {
+		if !strings.equal_fold(name, list) {
 			continue
 		}
 		rest := value
 		for rest != "" {
 			one := item_next(&rest)
-			if one == "*" && !with || one == word || folds && fmt.equal_fold(one, word) {
+			if one == "*" && !with || one == word || folds && strings.equal_fold(one, word) {
 				return true
 			}
 		}

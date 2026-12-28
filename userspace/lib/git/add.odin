@@ -2,7 +2,7 @@
 package git
 
 import "lib:crypto/hash"
-import "lib:fmt"
+import "lib:strings"
 
 /*
 Puts working files into the index: those that are new, those that have changed, and none in place of those that are
@@ -205,7 +205,7 @@ folders_match :: proc "contextless" (x: ^Index, path: string) {
 			continue
 		}
 		for e in x.entries {
-			if len(e.path) > end && e.path[end] == '/' && fmt.equal_fold(e.path[:end], path[:end]) {
+			if len(e.path) > end && e.path[end] == '/' && strings.equal_fold(e.path[:end], path[:end]) {
 				copy(([^]u8)(raw_data(path))[:end], e.path[:end])
 				break
 			}

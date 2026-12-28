@@ -1,7 +1,7 @@
 package storage
 
 import "lib:draw"
-import "lib:fmt"
+import "lib:strings"
 import "lib:ui/theme"
 
 // What files are for, by how their names end: how much of each there is in every folder, and the largest files of all, so
@@ -75,7 +75,7 @@ kind_of :: proc "contextless" (name: string) -> Kind {
 		return .Other
 	}
 	for e in ENDINGS {
-		if len(e.ending) == len(ending) && fmt.equal_fold(e.ending, ending) {
+		if len(e.ending) == len(ending) && strings.equal_fold(e.ending, ending) {
 			return e.kind
 		}
 	}
@@ -159,7 +159,7 @@ kept_add :: proc "contextless" (folder: int, name: string, kind: Kind, size: u64
 // After a file of that folder is gone
 kept_remove :: proc "contextless" (folder: int, name: string) {
 	for &k in g_kept[:g_kept_count] {
-		if int(k.folder) == folder && (kept_name(&k) == name || k.name_count > KEPT_NAME_BYTES - 4 && fmt.starts_fold(name, kept_name(&k))) {
+		if int(k.folder) == folder && (kept_name(&k) == name || k.name_count > KEPT_NAME_BYTES - 4 && strings.starts_fold(name, kept_name(&k))) {
 			k.folder = NONE
 			return
 		}

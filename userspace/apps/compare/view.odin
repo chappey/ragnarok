@@ -2,7 +2,7 @@ package compare
 
 import "lib:draw"
 import "lib:draw/font"
-import "lib:fmt"
+import "lib:strconv"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -413,7 +413,7 @@ line_draw :: proc "contextless" (r: draw.Rect, line: []u8, marks: []Mark, note: 
 }
 digits_of :: proc "contextless" (value: int) -> int {
 	buffer: [20]u8
-	return max(len(fmt.format_u64(&buffer, u64(value))), 3)
+	return max(len(strconv.format_u64(&buffer, u64(value))), 3)
 }
 
 // -- The map --

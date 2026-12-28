@@ -17,6 +17,8 @@ package lib_alarms
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:system/config"
 import "lib:time"
 
@@ -115,14 +117,14 @@ alarm_parse :: proc "contextless" (text: string) -> (a: Alarm, ok: bool) {
 // `7:00`, `7:00pm`, `7pm`, or the last two with a space before that
 @(private)
 clock_parse :: proc "contextless" (word: string, rest: ^string) -> (minute: int, ok: bool) {
-	hour, digits := fmt.read_u64(word)
+	hour, digits := strconv.read_u64(word)
 	if digits == 0 || digits > 2 {
 		return
 	}
 	left, minutes := word[digits:], u64(0)
 	has_minutes := left != "" && left[0] == ':'
 	if has_minutes {
-		minutes, digits = fmt.read_u64(left[1:])
+		minutes, digits = strconv.read_u64(left[1:])
 		if digits != 2 || minutes > 59 {
 			return
 		}
@@ -130,15 +132,15 @@ clock_parse :: proc "contextless" (word: string, rest: ^string) -> (minute: int,
 	}
 	if left == "" {
 		after := rest^
-		if next := word_take(&after); fmt.equal_fold(next, "am") || fmt.equal_fold(next, "pm") {
+		if next := word_take(&after); strings.equal_fold(next, "am") || strings.equal_fold(next, "pm") {
 			left, rest^ = next, after
 		}
 	}
 	switch {
 	case left == "": return int(hour * 60 + minutes), has_minutes && hour < 24
 	case hour < 1 || hour > 12:
-	case fmt.equal_fold(left, "am"): return int(hour % 12 * 60 + minutes), true
-	case fmt.equal_fold(left, "pm"): return int((hour % 12 + 12) * 60 + minutes), true
+	case strings.equal_fold(left, "am"): return int(hour % 12 * 60 + minutes), true
+	case strings.equal_fold(left, "pm"): return int((hour % 12 + 12) * 60 + minutes), true
 	}
 	return
 }
@@ -150,9 +152,9 @@ day_names := [7]string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 @(private)
 days_parse :: proc "contextless" (word: string) -> (days: Days, ok: bool) {
 	switch {
-	case fmt.equal_fold(word, "daily"):    return DAILY, true
-	case fmt.equal_fold(word, "weekdays"): return WEEKDAYS, true
-	case fmt.equal_fold(word, "weekend"):  return WEEKEND, true
+	case strings.equal_fold(word, "daily"):    return DAILY, true
+	case strings.equal_fold(word, "weekdays"): return WEEKDAYS, true
+	case strings.equal_fold(word, "weekend"):  return WEEKEND, true
 	}
 	for rest := word; rest != ""; {
 		end := 0
@@ -161,7 +163,7 @@ days_parse :: proc "contextless" (word: string) -> (days: Days, ok: bool) {
 		}
 		found := false
 		for name, i in day_names {
-			if fmt.equal_fold(rest[:end], name) {
+			if strings.equal_fold(rest[:end], name) {
 				days += {i}
 				found = true
 			}
@@ -179,9 +181,9 @@ date_parse :: proc "contextless" (word: string) -> (date: i64, ok: bool) {
 	if len(word) != len("2026-12-26") || word[4] != '-' || word[7] != '-' {
 		return
 	}
-	year := fmt.parse_u64(word[:4]) or_return
-	month := fmt.parse_u64(word[5:7]) or_return
-	day := fmt.parse_u64(word[8:]) or_return
+	year := strconv.parse_u64(word[:4]) or_return
+	month := strconv.parse_u64(word[5:7]) or_return
+	day := strconv.parse_u64(word[8:]) or_return
 	if year < 1970 || month < 1 || month > 12 || day < 1 || day > u64(time.days_in_month(u32(year), u32(month))) {
 		return
 	}
@@ -199,15 +201,15 @@ timer_parse :: proc "contextless" (text: string) -> (t: Timer, ok: bool) {
 		t.end_unix = ini.parse_i64(word_take(&rest)) or_return
 	case "rests":
 		t.state = .Rests
-		left := fmt.parse_u64(word_take(&rest)) or_return
+		left := strconv.parse_u64(word_take(&rest)) or_return
 		t.rest_s = int(min(left, DAY))
 	case: return
 	}
-	total := fmt.parse_u64(word_take(&rest)) or_return
+	total := strconv.parse_u64(word_take(&rest)) or_return
 	turn := word_take(&rest)
 	for name, is_break in ([2]string{"work", "break"}) {
 		if len(turn) > len(name) && turn[:len(name)] == name {
-			round := fmt.parse_u64(turn[len(name):]) or_return
+			round := strconv.parse_u64(turn[len(name):]) or_return
 			t.round, t.is_break = int(clamp(round, 1, ROUNDS_MOST)), is_break == 1
 		}
 	}
@@ -311,10 +313,10 @@ write :: proc "contextless" (w: ^ini.Writer, all: ^All) -> ini.Error {
 	number: [20]u8
 	line: [160]u8
 	for &a, i in all.alarms[:all.alarm_count] {
-		ini.put(w, "alarms", fmt.format_u64(&number, u64(i + 1)), alarm_text(line[:], &a)) or_return
+		ini.put(w, "alarms", strconv.format_u64(&number, u64(i + 1)), alarm_text(line[:], &a)) or_return
 	}
 	for &t, i in all.timers[:all.timer_count] {
-		ini.put(w, "timers", fmt.format_u64(&number, u64(i + 1)), timer_text(line[:], &t)) or_return
+		ini.put(w, "timers", strconv.format_u64(&number, u64(i + 1)), timer_text(line[:], &t)) or_return
 	}
 	return .None
 }

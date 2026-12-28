@@ -3,6 +3,9 @@ package browse
 import "lib:dsa"
 import "lib:encoding/ini"
 import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
+import "lib:text/utf8"
 import lib_time "lib:time"
 
 /*
@@ -70,7 +73,7 @@ The address as it is kept: without a name and a password in front of the host, a
 hand over what logs one in. Not ok if it is not for the web, too long, or has what no address has.
 */
 address_clean :: proc "contextless" (into: []u8, address: string) -> (text: string, ok: bool) {
-	start := 7 if fmt.starts_fold(address, "http://") else 8 if fmt.starts_fold(address, "https://") else 0
+	start := 7 if strings.starts_fold(address, "http://") else 8 if strings.starts_fold(address, "https://") else 0
 	if start == 0 {
 		return
 	}
@@ -127,7 +130,7 @@ site_of :: proc "contextless" (into: ^[SITE_BYTES]u8, address: string) -> string
 		if c <= ' ' || c > '~' {
 			return ""
 		}
-		into[i] = fmt.lower(c)
+		into[i] = strings.lower(c)
 	}
 	return string(into[:end])
 }
@@ -135,7 +138,7 @@ site_of :: proc "contextless" (into: ^[SITE_BYTES]u8, address: string) -> string
 // Copies a title without what is no text, or would turn the line around it, and no more than one space at a time.
 title_clean :: proc "contextless" (into: []u8, title: string) -> (count: int) {
 	for at := 0; at < len(title); {
-		c, size := fmt.utf8_read(transmute([]u8)title[at:])
+		c, size := utf8.decode_rune(transmute([]u8)title[at:])
 		if size == 0 {
 			at += 1
 			continue
@@ -149,7 +152,7 @@ title_clean :: proc "contextless" (into: []u8, title: string) -> (count: int) {
 			c = ' '
 		case 0x200B ..= 0x200F, 0x2028 ..= 0x202E, 0x2060 ..= 0x206F, 0xFEFF, 0xFFFD: continue
 		}
-		bytes, length := fmt.utf8_put(c)
+		bytes, length := utf8.encode_rune(c)
 		if count + length > len(into) {
 			break
 		}
@@ -165,7 +168,7 @@ title_clean :: proc "contextless" (into: []u8, title: string) -> (count: int) {
 title_set :: proc "contextless" (v: ^Visit, title: string) -> (is_new: bool) {
 	text: [TITLE_BYTES]u8
 	// Without a title the address stands in for it, and that is there anyway.
-	count := title_clean(text[:], title) if !fmt.starts_fold(title, "http://") && !fmt.starts_fold(title, "https://") else 0
+	count := title_clean(text[:], title) if !strings.starts_fold(title, "http://") && !strings.starts_fold(title, "https://") else 0
 	if count == 0 || string(text[:count]) == visit_title(v) {
 		return false
 	}
@@ -364,7 +367,7 @@ history_merge :: proc "contextless" (text: string) {
 // The number that a text begins with, and what comes behind the space after it
 @(private = "file")
 number_take :: proc "contextless" (text: ^string) -> (value: i64, ok: bool) {
-	number, digits := fmt.read_u64(text^)
+	number, digits := strconv.read_u64(text^)
 	if digits == 0 || digits == len(text) || text[digits] != ' ' {
 		return
 	}

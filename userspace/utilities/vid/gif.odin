@@ -1,9 +1,9 @@
 package vid
 
 import "lib:draw/image"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:media/mkv"
+import "lib:strings"
 import "lib:system/utility"
 
 /*
@@ -53,7 +53,7 @@ gif :: proc "contextless" () {
 		}
 	}
 	out, _ := utility.option("o")
-	if !fmt.ends_fold(out.text, ".gif") {
+	if !strings.ends_fold(out.text, ".gif") {
 		utility.fail(out.text, ": the name has to end in .gif")
 	}
 	i := &g_in

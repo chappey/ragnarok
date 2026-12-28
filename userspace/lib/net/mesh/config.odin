@@ -3,7 +3,7 @@ package mesh
 
 import "../../encoding/hex"
 import "../../encoding/ini"
-import "../../fmt"
+import "../../strconv"
 
 /*
 mesh.ini: who this machine is, and who may do what here. It has no secrets, as the key of the machine is in a file beside
@@ -79,7 +79,7 @@ config_read :: proc "contextless" (c: ^Config, text: string) -> string {
 					return "hub_key is a key, of 64 digits"
 				}
 			case "listen":
-				port, ok := fmt.parse_u64(value)
+				port, ok := strconv.parse_u64(value)
 				if !ok || port == 0 || port > 65535 {
 					return "listen is a port"
 				}
@@ -214,7 +214,7 @@ address_read :: proc "contextless" (text: string) -> (host: string, port: u16, o
 	bracket := len(text) > 0 && text[0] == '['
 	port = PORT
 	if colons == 1 || bracket && colon > 0 && text[colon - 1] == ']' {
-		value, good := fmt.parse_u64(text[colon + 1:])
+		value, good := strconv.parse_u64(text[colon + 1:])
 		if !good || value == 0 || value > 65535 {
 			return
 		}

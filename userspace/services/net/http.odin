@@ -9,6 +9,7 @@ import "lib:ipc"
 import "lib:net/h2"
 import "lib:net/url"
 import "lib:net/websocket"
+import "lib:strings"
 import "lib:sys"
 
 /*
@@ -114,7 +115,7 @@ address_problem :: proc "contextless" (address: string) -> string {
 get :: proc "contextless" (text: string) -> string {
 	r := &g_job.request
 	whole: [url.BYTES_MOST + 8]u8 // A person can leave out the scheme.
-	start := 0 if fmt.starts_fold(text, "http://") || fmt.starts_fold(text, "https://") else copy(whole[:], "http://")
+	start := 0 if strings.starts_fold(text, "http://") || strings.starts_fold(text, "https://") else copy(whole[:], "http://")
 	start += copy(whole[start:], text)
 	address, whole_fits := url.resolve(r.url[0][:], "", string(whole[:start]))
 	if !whole_fits {
@@ -135,7 +136,7 @@ get :: proc "contextless" (text: string) -> string {
 			return "The page moved to a URL that is too long"
 		}
 		_, good := url.parse(next)
-		if !good || !(fmt.starts_fold(next, "http://") || fmt.starts_fold(next, "https://")) {
+		if !good || !(strings.starts_fold(next, "http://") || strings.starts_fold(next, "https://")) {
 			return "The page moved to where we cannot go"
 		}
 		which ~= 1
@@ -184,7 +185,7 @@ fields_check :: proc "contextless" (fields: string) -> bool {
 			}
 		}
 		for ours in ([?]string{"Host", "Connection", "Content-Length", "Transfer-Encoding", "TE", "Trailer", "Upgrade", "Expect", "Accept-Encoding", "Keep-Alive", "Proxy-Connection", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Extensions", "Sec-WebSocket-Accept"}) {
-			if fmt.equal_fold(line[:colon], ours) {
+			if strings.equal_fold(line[:colon], ours) {
 				return false
 			}
 		}
@@ -538,7 +539,7 @@ head_read :: proc "contextless" (r: ^Response) -> (head: Head, problem: string) 
 				r.stays = false
 				continue
 			}
-			if name := fmt.trim(line[:colon]); len(name) < colon { // https://www.rfc-editor.org/rfc/rfc9112.html#section-5.1
+			if name := strings.trim(line[:colon]); len(name) < colon { // https://www.rfc-editor.org/rfc/rfc9112.html#section-5.1
 				r.stays = false
 				line = line[:len(name) + copy(r.line[len(name):], line[colon:])]
 			}
@@ -562,39 +563,39 @@ field_in :: proc "contextless" (r: ^Response, head: ^Head, line: string) -> (pro
 	if colon <= 0 {
 		return BROKEN
 	}
-	name, value := line[:colon], fmt.trim(line[colon + 1:])
+	name, value := line[:colon], strings.trim(line[colon + 1:])
 	switch {
-	case fmt.equal_fold(name, "Content-Length"):
+	case strings.equal_fold(name, "Content-Length"):
 		number, digits := number_parse(value, 10)
 		if digits == 0 || digits != len(value) || (head.length >= 0 && head.length != i64(number)) {
 			return BROKEN
 		}
 		head.length = i64(number)
-	case fmt.equal_fold(name, "Transfer-Encoding"):
-		if !fmt.equal_fold(value, "chunked") {
+	case strings.equal_fold(name, "Transfer-Encoding"):
+		if !strings.equal_fold(value, "chunked") {
 			return PACKED
 		}
 		if head.chunked { // https://www.rfc-editor.org/rfc/rfc9112.html#section-6.1
 			return BROKEN
 		}
 		head.chunked = true
-	case fmt.equal_fold(name, "Connection"): // https://www.rfc-editor.org/rfc/rfc9112.html#section-9.6
+	case strings.equal_fold(name, "Connection"): // https://www.rfc-editor.org/rfc/rfc9112.html#section-9.6
 		for rest := value; rest != ""; {
 			end := find(rest, ',')
-			r.stays &&= !fmt.equal_fold(fmt.trim(rest[:end] if end >= 0 else rest), "close")
+			r.stays &&= !strings.equal_fold(strings.trim(rest[:end] if end >= 0 else rest), "close")
 			rest = rest[end + 1:] if end >= 0 else ""
 		}
-	case fmt.equal_fold(name, "Content-Encoding"): // https://www.rfc-editor.org/rfc/rfc9110.html#section-8.4
+	case strings.equal_fold(name, "Content-Encoding"): // https://www.rfc-editor.org/rfc/rfc9110.html#section-8.4
 		switch {
-		case fmt.equal_fold(value, "identity"):
-		case head.packing == .None && (fmt.equal_fold(value, "gzip") || fmt.equal_fold(value, "x-gzip")):
+		case strings.equal_fold(value, "identity"):
+		case head.packing == .None && (strings.equal_fold(value, "gzip") || strings.equal_fold(value, "x-gzip")):
 			head.packing = .Gzip
-		case head.packing == .None && fmt.equal_fold(value, "br"): // https://www.rfc-editor.org/rfc/rfc7932.html#section-13
+		case head.packing == .None && strings.equal_fold(value, "br"): // https://www.rfc-editor.org/rfc/rfc7932.html#section-13
 			head.packing = .Brotli
 		case:
 			head.packing = .Unknown
 		}
-	case fmt.equal_fold(name, "Location"):
+	case strings.equal_fold(name, "Location"):
 		if len(value) <= len(r.location) {
 			head.location = string(r.location[:copy(r.location[:], value)])
 		}

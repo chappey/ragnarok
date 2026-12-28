@@ -2,6 +2,7 @@ package http
 
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:system/utility"
 
 /*
@@ -31,7 +32,7 @@ bar_begin :: proc "contextless" (name, head: string) {
 	_, is_packed := ipc.http_field(head, "Content-Encoding", &at) // the length is that of the packed page
 	at = 0
 	if length, there := ipc.http_field(head, "Content-Length", &at); there && !is_packed {
-		b.size, _ = fmt.parse_u64(length)
+		b.size, _ = strconv.parse_u64(length)
 	}
 	if room := g_columns - len(name) - len(" [] 1023.9 MiB "); b.size > 0 && room >= 8 {
 		b.columns = min(BAR_COLUMNS, room)

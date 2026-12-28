@@ -1,9 +1,10 @@
 package browse
 
-import "lib:fmt"
 import "lib:ipc"
 import "lib:net/cookie"
 import "lib:net/url"
+import "lib:strconv"
+import "lib:strings"
 import "lib:web/cors"
 import "lib:web/dom"
 
@@ -224,7 +225,7 @@ takes_cookies :: proc "contextless" (c: ^Connection, call: ^Script_Call, page: u
 has_field :: proc "contextless" (fields: string, name: string) -> bool {
 	at := 0
 	for one in cors.field_next(fields, &at) {
-		if fmt.equal_fold(one, name) {
+		if strings.equal_fold(one, name) {
 			return true
 		}
 	}
@@ -236,12 +237,12 @@ fields_remove :: proc "contextless" (call: ^Script_Call, names: ..string) {
 	count, at := 0, 0
 	for at < len(call.fields) {
 		from := at
-		_, at = fmt.line_at(string(call.fields), at)
+		_, at = strings.line_at(string(call.fields), at)
 		first := 0
 		name, _, has := cors.field_next(string(call.fields[from:at]), &first)
 		stays := true
 		for one in names {
-			stays &&= !has || !fmt.equal_fold(name, one)
+			stays &&= !has || !strings.equal_fold(name, one)
 		}
 		if stays {
 			count += copy(call.fields[count:], call.fields[from:at])
@@ -344,7 +345,7 @@ call_head_take :: proc "contextless" (c: ^Connection, r: ^Resource, call: ^Scrip
 	}
 	at = 0
 	size, _ := ipc.http_field(head, "Content-Length", &at)
-	bytes, _ := fmt.parse_u64(size)
+	bytes, _ := strconv.parse_u64(size)
 	r.expected = int(min(bytes, 1 << 40))
 	r.status, r.state = status, .Body
 	call.kind = .Cors if shares else .Opaque if c.tainted || !url.same_origin(page, c.from) else .Basic
@@ -358,7 +359,7 @@ call_head_take :: proc "contextless" (c: ^Connection, r: ^Resource, call: ^Scrip
 	call.head = memory[:2 * len(head)]
 	at = 0
 	for name, value in cors.field_next(head, &at) {
-		if fmt.equal_fold(name, "set-cookie") || fmt.equal_fold(name, "set-cookie2") || shares && !cors.is_shown(head, name, with) {
+		if strings.equal_fold(name, "set-cookie") || strings.equal_fold(name, "set-cookie2") || shares && !cors.is_shown(head, name, with) {
 			continue
 		}
 		if call.head_count + len(name) + len(value) + 4 > len(call.head) {

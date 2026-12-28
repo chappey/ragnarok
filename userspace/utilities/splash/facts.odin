@@ -2,6 +2,7 @@ package splash
 
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:sys"
 import "lib:system/settings"
 import "lib:system/utility"
@@ -113,7 +114,7 @@ programs_count :: proc "contextless" (folder: ^ipc.Files) -> (count: int) {
 			break
 		}
 		c := folder.channel
-		if !c.is_directory && fmt.ends_fold(string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)]), ".exe") {
+		if !c.is_directory && strings.ends_fold(string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)]), ".exe") {
 			count += 1
 		}
 	}

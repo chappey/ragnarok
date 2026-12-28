@@ -12,8 +12,8 @@ refused, by a rule of thumb instead of the list of public suffixes.
 */
 package cookie
 
-import "lib:fmt"
 import "lib:net/url"
+import "lib:strings"
 import "lib:time"
 
 COOKIES_MOST :: 256 // our choice
@@ -97,11 +97,11 @@ receive :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64
 	at := index(pair, '=')
 	// One without a name is fine for all browsers. https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.6
 	if at < 0 {
-		value = fmt.trim(pair)
+		value = strings.trim(pair)
 	} else {
-		name, value = fmt.trim(pair[:at]), fmt.trim(pair[at + 1:])
+		name, value = strings.trim(pair[:at]), strings.trim(pair[at + 1:])
 	}
-	if name == "" && (value == "" || fmt.starts_fold(value, "__Secure-") || fmt.starts_fold(value, "__Host-")) { // which would look like a name
+	if name == "" && (value == "" || strings.starts_fold(value, "__Secure-") || strings.starts_fold(value, "__Host-")) { // which would look like a name
 		return false
 	}
 	if len(name) + len(value) > PAIR_MOST || !is_plain(field) {
@@ -114,34 +114,34 @@ receive :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64
 	for rest != "" {
 		part: string
 		part, rest = cut(rest, ';')
-		key, content := fmt.trim(part), ""
+		key, content := strings.trim(part), ""
 		if at = index(part, '='); at >= 0 {
-			key, content = fmt.trim(part[:at]), fmt.trim(part[at + 1:])
+			key, content = strings.trim(part[:at]), strings.trim(part[at + 1:])
 		}
 		if len(content) > VALUE_MOST {
 			continue
 		}
 		switch {
-		case fmt.equal_fold(key, "Expires"):
+		case strings.equal_fold(key, "Expires"):
 			if t, ok := date_read(content); ok {
 				expires, has_expires = clamp(t, 1, now + AGE_MOST), true // 0 is the usual way to delete one, and here it means no date
 			}
-		case fmt.equal_fold(key, "Max-Age"): // https://www.rfc-editor.org/rfc/rfc6265.html#section-5.2.2
+		case strings.equal_fold(key, "Max-Age"): // https://www.rfc-editor.org/rfc/rfc6265.html#section-5.2.2
 			if n, ok := number_read(content); ok {
 				age, has_age = n, true
 			}
-		case fmt.equal_fold(key, "Domain"):
+		case strings.equal_fold(key, "Domain"):
 			domain = content[1:] if content != "" && content[0] == '.' else content
-		case fmt.equal_fold(key, "Path"): path = content if content != "" && content[0] == '/' else ""
-		case fmt.equal_fold(key, "Secure"): traits.secure = true
-		case fmt.equal_fold(key, "HttpOnly"): traits.http_only = true
-		case fmt.equal_fold(key, "SameSite"): // https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.6.7
-			traits.same_site = .None if fmt.equal_fold(content, "None") else .Strict if fmt.equal_fold(content, "Strict") else .Lax
+		case strings.equal_fold(key, "Path"): path = content if content != "" && content[0] == '/' else ""
+		case strings.equal_fold(key, "Secure"): traits.secure = true
+		case strings.equal_fold(key, "HttpOnly"): traits.http_only = true
+		case strings.equal_fold(key, "SameSite"): // https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.6.7
+			traits.same_site = .None if strings.equal_fold(content, "None") else .Strict if strings.equal_fold(content, "Strict") else .Lax
 		}
 	}
 	// https://www.rfc-editor.org/rfc/rfc6265.html#section-5.3
-	traits.host_only = domain == "" || fmt.equal_fold(domain, from.host)
-	if fmt.equal_fold(domain, from.host) && domain != "" && !is_address(domain) && !is_shared(domain) {
+	traits.host_only = domain == "" || strings.equal_fold(domain, from.host)
+	if strings.equal_fold(domain, from.host) && domain != "" && !is_address(domain) && !is_shared(domain) {
 		traits.host_only = false
 	}
 	if domain != "" && (!domain_match(from.host, domain) || (is_shared(domain) && !traits.host_only)) {
@@ -151,7 +151,7 @@ receive :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64
 		return false
 	}
 	// https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html#section-5.4
-	if fmt.starts_fold(name, "__Secure-") && !traits.secure || fmt.starts_fold(name, "__Host-") && (!traits.secure || domain != "" || path != "/") {
+	if strings.starts_fold(name, "__Secure-") && !traits.secure || strings.starts_fold(name, "__Host-") && (!traits.secure || domain != "" || path != "/") {
 		return false
 	}
 	if domain == "" {
@@ -184,7 +184,7 @@ put :: proc "contextless" (jar: ^Jar, host, path, name, value: string, expires, 
 	slot: ^Cookie
 	made := u64(0)
 	for &c in jar.cookies {
-		if !c.is_there || !fmt.equal_fold(host_of(&c), host) || path_of(&c) != path || name_of(&c) != name {
+		if !c.is_there || !strings.equal_fold(host_of(&c), host) || path_of(&c) != path || name_of(&c) != name {
 			continue
 		}
 		if by_script && c.http_only && (c.expires == 0 || c.expires > now) { // our choice: nor beside it, for the host if that was for the domain
@@ -211,7 +211,7 @@ put :: proc "contextless" (jar: ^Jar, host, path, name, value: string, expires, 
 	jar.changes += 1 if expires != 0 || slot.is_there && slot.expires != 0 else 0
 	count := copy(slot.bytes[:], host)
 	for &c in slot.bytes[:count] {
-		c = fmt.lower(c)
+		c = strings.lower(c)
 	}
 	count += copy(slot.bytes[count:], path)
 	count += copy(slot.bytes[count:], name)
@@ -241,7 +241,7 @@ room_make :: proc "contextless" (jar: ^Jar, host: string, now: i64, by_script: b
 		if can_go && (oldest == nil || c.used < oldest.used) {
 			oldest = &c
 		}
-		if fmt.equal_fold(host_of(&c), host) {
+		if strings.equal_fold(host_of(&c), host) {
 			count += 1
 			if !can_go {
 				continue
@@ -319,7 +319,7 @@ fits :: proc "contextless" (c: ^Cookie, to: url.Url, asked: Asked, now: i64) -> 
 		}
 	}
 	host := host_of(c)
-	return (fmt.equal_fold(to.host, host) if c.host_only else domain_match(to.host, host)) && path_match(to.path, path_of(c))
+	return (strings.equal_fold(to.host, host) if c.host_only else domain_match(to.host, host)) && path_match(to.path, path_of(c))
 }
 
 // Forgets all, or only those of a host.
@@ -334,10 +334,10 @@ clear :: proc "contextless" (jar: ^Jar) {
 
 // https://www.rfc-editor.org/rfc/rfc6265.html#section-5.1.3
 domain_match :: proc "contextless" (host, domain: string) -> bool {
-	if fmt.equal_fold(host, domain) {
+	if strings.equal_fold(host, domain) {
 		return true
 	}
-	return domain != "" && len(host) > len(domain) && fmt.ends_fold(host, domain) && host[len(host) - len(domain) - 1] == '.' && !is_address(host)
+	return domain != "" && len(host) > len(domain) && strings.ends_fold(host, domain) && host[len(host) - len(domain) - 1] == '.' && !is_address(host)
 }
 
 // https://www.rfc-editor.org/rfc/rfc6265.html#section-5.1.4
@@ -376,11 +376,11 @@ same_site :: proc "contextless" (a, b: url.Url) -> bool {
 	if a.secure != b.secure {
 		return false
 	}
-	if fmt.equal_fold(a.host, b.host) {
+	if strings.equal_fold(a.host, b.host) {
 		return true
 	}
 	x, y := site_of(a.host), site_of(b.host)
-	return x != "" && fmt.equal_fold(x, y)
+	return x != "" && strings.equal_fold(x, y)
 }
 
 @(private)
@@ -414,7 +414,7 @@ is_shared :: proc "contextless" (domain: string) -> bool {
 		return false
 	}
 	for known in ([?]string{"co", "com", "net", "org", "gov", "edu", "ac", "or", "ne", "go", "gob", "nom", "mil", "sch", "ltd", "plc", "me", "id", "web", "ad", "in", "info"}) {
-		if fmt.equal_fold(domain[:dot], known) {
+		if strings.equal_fold(domain[:dot], known) {
 			return true
 		}
 	}
@@ -466,7 +466,7 @@ date_read :: proc "contextless" (text: string) -> (unix: i64, ok: bool) {
 		if !has_month && len(token) >= 3 {
 			names := "janfebmaraprmayjunjulaugsepoctnovdec"
 			for i in 0 ..< 12 {
-				if fmt.equal_fold(token[:3], names[i * 3:][:3]) {
+				if strings.equal_fold(token[:3], names[i * 3:][:3]) {
 					month, has_month = i + 1, true
 				}
 			}

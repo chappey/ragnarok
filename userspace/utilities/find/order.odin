@@ -1,9 +1,9 @@
 package find
 
 import "lib:dsa"
-import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/utility"
 
 /*
@@ -64,8 +64,8 @@ order_show :: proc "contextless" () {
 // As `files` has them: 2 before 10, and letters in either case. No two are alike, so the order is always the same.
 @(private="file")
 by_name :: proc "contextless" (a, b: ^Kept) -> bool {
-	if fmt.before_natural(a.path, b.path) != fmt.before_natural(b.path, a.path) {
-		return fmt.before_natural(a.path, b.path)
+	if strings.before_natural(a.path, b.path) != strings.before_natural(b.path, a.path) {
+		return strings.before_natural(a.path, b.path)
 	}
 	return a.path < b.path
 }

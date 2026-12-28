@@ -2,10 +2,12 @@ package tools
 
 import "lib:dsa"
 import comma "lib:encoding/csv"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:terminal/vt"
 import "lib:text/regex"
+import "lib:text/utf8"
 
 /*
 Picks, sorts and shows the columns of a CSV file, which is held as a whole: its text, and lists of its cells and rows.
@@ -128,7 +130,7 @@ csv_read :: proc "contextless" (text: []u8) {
 
 line_fail :: proc "contextless" (line: int, problem: string) -> ! {
 	digits: [20]u8
-	fail(file_title(), ", line ", fmt.format_u64(&digits, u64(line)), ": ", problem)
+	fail(file_title(), ", line ", strconv.format_u64(&digits, u64(line)), ": ", problem)
 }
 // A row that is too short has nothing in its other columns.
 cell :: proc "contextless" (row: Row, column: int) -> []u8 {
@@ -179,7 +181,7 @@ column_find :: proc "contextless" (word: string) -> int {
 	for any_case in ([2]bool{false, true}) {
 		for i in 0 ..< int(c.rows[0].count) {
 			name := string(cell(c.rows[0], i))
-			if name == word || any_case && fmt.equal_fold(name, word) {
+			if name == word || any_case && strings.equal_fold(name, word) {
 				c.header = true
 				return i
 			}
@@ -190,7 +192,7 @@ column_find :: proc "contextless" (word: string) -> int {
 
 column_fail :: proc "contextless" (word: string) -> ! {
 	digits: [20]u8
-	fail("no column ", word, ": there are ", fmt.format_u64(&digits, u64(g_csv.widest)), ", and the first line has their names, if any")
+	fail("no column ", word, ": there are ", strconv.format_u64(&digits, u64(g_csv.widest)), ", and the first line has their names, if any")
 }
 
 rows_filter :: proc "contextless" (rule: string) {
@@ -330,7 +332,7 @@ shown_next :: proc "contextless" (text: []u8, at: ^int) -> (shown: string, width
 		return
 	}
 	start := at^
-	c, count := fmt.utf8_read(text[start:])
+	c, count := utf8.decode_rune(text[start:])
 	at^ += max(count, 1)
 	switch {
 	case count == 0:                                     return "\uFFFD", 1, true

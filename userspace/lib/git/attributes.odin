@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package git
 
-import "lib:fmt"
+import "lib:strings"
 
 /*
 What .gitattributes say about a file on its way into the repository: whether its lines are to end with \n, and whether it
@@ -154,7 +154,7 @@ attributes_read :: proc "contextless" (r: ^Attribute_Rule, text, path: string, i
 			case "binary":                r.text = .Unset if sign != '-' && sign != '!' else .Unsaid
 			case "eol":                   r.eol = is_set
 			case "filter":                r.filter = is_set
-			case "working-tree-encoding": r.code = is_set && !fmt.equal_fold(value, "UTF-8")
+			case "working-tree-encoding": r.code = is_set && !strings.equal_fold(value, "UTF-8")
 			case "ident":                 r.ident = is_set
 			}
 		}

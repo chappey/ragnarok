@@ -1,8 +1,9 @@
 package storage
 
 import "lib:dsa"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:system/launch"
 import "lib:ui"
 import "lib:ui/app"
@@ -159,7 +160,7 @@ spot_text :: proc "contextless" (s: ^Spot, into: ^Spot_Text) -> string {
 	f := spot_folder(s)
 	root, path := string(f.root[:f.root_count]), spot_path(s)
 	number: [20]u8
-	text_set(into, fmt.format_u64(&number, u64(f.files.volume)), ":/", root, "/" if root != "" && path != "" else "", path)
+	text_set(into, strconv.format_u64(&number, u64(f.files.volume)), ":/", root, "/" if root != "" && path != "" else "", path)
 	return text_of(into)
 }
 
@@ -235,7 +236,7 @@ items_sort :: proc "contextless" (l: ^Items) {
 		if (a.kind == .Folder) != (b.kind == .Folder) {
 			return a.kind == .Folder
 		}
-		return fmt.before_fold(a.name, b.name)
+		return strings.before_fold(a.name, b.name)
 	})
 }
 
@@ -378,7 +379,7 @@ contents_read :: proc "contextless" () {
 	b.contents_unread = false
 	digits: [20]u8
 	tool_begin("list")
-	fits := ipc.run_add("--at") && ipc.run_add(fmt.format_u64(&digits, b.run))
+	fits := ipc.run_add("--at") && ipc.run_add(strconv.format_u64(&digits, b.run))
 	fits &&= ipc.run_add("--in") && ipc.run_add("/", text_of(&b.inside)) // a path could begin like an option
 	tool_start(.Contents, fits && tool_give(&b.target, true))
 	b.contents_unread = b.task != .Contents
@@ -387,7 +388,7 @@ contents_read :: proc "contextless" () {
 missed_read :: proc "contextless" (run: u64) {
 	b := g_backup
 	digits: [20]u8
-	number := fmt.format_u64(&digits, run)
+	number := strconv.format_u64(&digits, run)
 	report_begin("Not saved in run ", number)
 	tool_begin("list")
 	fits := ipc.run_add("--missed") && ipc.run_add("--at") && ipc.run_add(number)
@@ -418,7 +419,7 @@ restore_begin :: proc "contextless" (over: bool) {
 	digits: [20]u8
 	report_begin("What went wrong", "")
 	tool_begin("restore")
-	fits := ipc.run_add("--at") && ipc.run_add(fmt.format_u64(&digits, b.run))
+	fits := ipc.run_add("--at") && ipc.run_add(strconv.format_u64(&digits, b.run))
 	if over {
 		fits &&= ipc.run_add("--over")
 	}
@@ -502,7 +503,7 @@ field_next :: proc "contextless" (rest: ^string) -> (field: string) {
 
 @(private = "file")
 number_next :: proc "contextless" (rest: ^string) -> u64 {
-	number, _ := fmt.parse_u64(field_next(rest))
+	number, _ := strconv.parse_u64(field_next(rest))
 	return number
 }
 
@@ -535,7 +536,7 @@ line_take :: proc "contextless" (line: string) {
 		if missed != "" && missed[len(missed) - 1] == '+' {
 			run.is_cut, missed = true, missed[:len(missed) - 1]
 		}
-		run.missed, _ = fmt.parse_u64(missed)
+		run.missed, _ = strconv.parse_u64(missed)
 		run_add(run)
 		text_set(&b.made_of, rest)
 	case "cut":

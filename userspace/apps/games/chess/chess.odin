@@ -3,8 +3,8 @@
 package chess
 
 import "base:intrinsics"
-import "lib:ui/app"
 import "lib:fmt"
+import "lib:ui/app"
 import "lib:ipc"
 import "lib:ui/keys"
 import "lib:math"

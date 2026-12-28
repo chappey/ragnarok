@@ -13,7 +13,7 @@ import "lib:compress/zip"
 import "lib:document/bundle"
 import "lib:dsa"
 import "lib:encoding/xml"
-import "lib:fmt"
+import "lib:text/utf8"
 
 // Our choices
 LIST_BYTES    :: 1 << 20 // the names of the parts
@@ -359,7 +359,7 @@ text_put :: proc "contextless" (into: []u8, count: ^int, t: ^xml.Token) -> bool 
 			i += 1
 			continue
 		}
-		bytes, size := fmt.utf8_put(xml.char_next(t.text, &i, !t.is_raw))
+		bytes, size := utf8.encode_rune(xml.char_next(t.text, &i, !t.is_raw))
 		if count^ + size > len(into) {
 			return false
 		}

@@ -9,7 +9,7 @@ programs (Host). The grammar is our own. Services 70
 */
 package shell
 
-import "lib:fmt"
+import "lib:strings"
 
 // All of these are our choice.
 SOURCE_BYTES :: 128 * 1024 // of the scripts that run, and of lines that made a procedure
@@ -252,7 +252,7 @@ output_add :: proc "contextless" (m: ^Machine, data: []u8) {
 }
 
 is_script :: proc "contextless" (word: string) -> bool {
-	return fmt.ends_fold(word, ".rk") || fmt.ends_fold(word, ".shell")
+	return strings.ends_fold(word, ".rk") || strings.ends_fold(word, ".shell")
 }
 
 // -- Errors --

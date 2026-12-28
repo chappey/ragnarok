@@ -1,5 +1,5 @@
 #+vet !unused-procedures
-package lib_fmt
+package lib_strings
 
 // Edits text files that people write too: each change leaves all other bytes as they were.
 

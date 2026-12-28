@@ -2,8 +2,8 @@ package bridge
 
 import "base:intrinsics"
 import "lib:encoding/json"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:sys"
 import "lib:system/hardware"
 import "lib:ui/keys"
@@ -128,7 +128,7 @@ input :: proc "contextless" (params: []json.Value) -> bool {
 	if scroll.kind != .None {
 		number := string(scroll.text)
 		up := number == "" || number[0] != '-'
-		value, ok := fmt.parse_u64(number if up else number[1:])
+		value, ok := strconv.parse_u64(number if up else number[1:])
 		if scroll.kind != .Number || !ok || value > 100 {
 			return refuse("scroll is a number of lines up from -100 to 100")
 		}

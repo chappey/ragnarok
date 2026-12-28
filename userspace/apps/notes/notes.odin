@@ -15,8 +15,8 @@ package notes
 
 import "base:intrinsics"
 import "lib:document/pdf_export"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/launch"
 import "lib:system/registry"
 import "lib:ui"
@@ -345,7 +345,7 @@ filter_key :: proc "contextless" (key: keys.Key) {
 	case keys.CONTROL | 'n', keys.CONTROL | 'p':                   move_key(key)
 	case keys.TAB:
 		for &tag in g_tags[g_tags_now].items[:g_tags[g_tags_now].count] {
-			if typed := tag_typed(); typed != "" && fmt.starts_fold(tag_text(&tag), typed[1:]) {
+			if typed := tag_typed(); typed != "" && strings.starts_fold(tag_text(&tag), typed[1:]) {
 				tag_complete(tag_text(&tag))
 				found_pick()
 				break

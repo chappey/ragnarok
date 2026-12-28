@@ -1,7 +1,7 @@
 package browse
 
 import "lib:draw"
-import "lib:fmt"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/theme"
 
@@ -132,7 +132,7 @@ letter_draw :: proc "contextless" (c: ^ui.Context, place: draw.Rect, address, ti
 	grounds := [?]u32{theme.ACCENT, theme.OK, theme.WARN, theme.ERR, theme.CODE_NUMBER, theme.CODE_CONSTANT}
 	ground, color := grounds[address_hash(address_host(address)) % len(grounds)], theme.ON_ACCENT
 	for known in g_known {
-		if fmt.equal_fold(address_host(address), known.host) {
+		if strings.equal_fold(address_host(address), known.host) {
 			ground, color = known.ground, known.text
 		}
 	}

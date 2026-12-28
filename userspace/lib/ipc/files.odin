@@ -3,6 +3,7 @@ package ipc
 
 import "base:intrinsics"
 import "lib:fmt"
+import "lib:strings"
 import "lib:sys"
 
 /*
@@ -771,7 +772,7 @@ path_covers :: proc "contextless" (above, path: string) -> bool {
 		return false
 	}
 	for i in 0 ..< len(above) {
-		if above[i] < 0x80 && path[i] < 0x80 && fmt.lower(above[i]) != fmt.lower(path[i]) {
+		if above[i] < 0x80 && path[i] < 0x80 && strings.lower(above[i]) != strings.lower(path[i]) {
 			return false
 		}
 	}

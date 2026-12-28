@@ -6,7 +6,7 @@ are followed at once, so the time is at most the text times the pattern, whateve
 package regex
 
 import "base:intrinsics"
-import "lib:fmt"
+import "lib:text/utf8"
 
 INSTS_MOST  :: 1024 // our choice
 RANGES_MOST :: 512 // our choice, of all sets in brackets together
@@ -243,7 +243,7 @@ character :: proc "contextless" (text: []u8, at: int) -> (c: rune, bytes: int) {
 	if at >= len(text) {
 		return 0, 0
 	}
-	if c, bytes = fmt.utf8_read(text[at:]); bytes == 0 {
+	if c, bytes = utf8.decode_rune(text[at:]); bytes == 0 {
 		return BROKEN, 1
 	}
 	return

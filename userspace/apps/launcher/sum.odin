@@ -1,8 +1,8 @@
 package launcher
 
 import "lib:document/formulas"
-import "lib:fmt"
 import "lib:math"
+import "lib:strings"
 
 // What stands behind =: a sum as `calc` does it, one unit in another, or a whole number in other bases.
 
@@ -142,7 +142,7 @@ unit_find :: proc "contextless" (name: string) -> (found: ^Unit) {
 			if one == name {
 				return &u
 			}
-			if found == nil && fmt.equal_fold(one, name) {
+			if found == nil && strings.equal_fold(one, name) {
 				found = &u
 			}
 		}
@@ -154,7 +154,7 @@ unit_find :: proc "contextless" (name: string) -> (found: ^Unit) {
 word_first :: proc "contextless" (text: string) -> (word, rest: string) {
 	for i in 0 ..< len(text) {
 		if text[i] == ' ' {
-			return text[:i], fmt.trim_controls(text[i:])
+			return text[:i], strings.trim_controls(text[i:])
 		}
 	}
 	return text, ""
@@ -162,10 +162,10 @@ word_first :: proc "contextless" (text: string) -> (word, rest: string) {
 
 @(private = "file")
 word_last :: proc "contextless" (text: string) -> (rest, word: string) {
-	whole := fmt.trim_controls(text)
+	whole := strings.trim_controls(text)
 	for i := len(whole) - 1; i >= 0; i -= 1 {
 		if whole[i] == ' ' {
-			return fmt.trim_controls(whole[:i]), whole[i + 1:]
+			return strings.trim_controls(whole[:i]), whole[i + 1:]
 		}
 	}
 	return "", whole
@@ -194,10 +194,10 @@ sum_find :: proc "contextless" () {
 	if rest, last := word_last(text); rest != "" {
 		if before, between := word_last(rest); before != "" && is_between(between) {
 			switch {
-			case fmt.equal_fold(last, "hex"): only, is_only, text = .Hex, true, before
-			case fmt.equal_fold(last, "bin"): only, is_only, text = .Bin, true, before
-			case fmt.equal_fold(last, "oct"): only, is_only, text = .Oct, true, before
-			case fmt.equal_fold(last, "dec"): only, is_only, text = .Dec, true, before
+			case strings.equal_fold(last, "hex"): only, is_only, text = .Hex, true, before
+			case strings.equal_fold(last, "bin"): only, is_only, text = .Bin, true, before
+			case strings.equal_fold(last, "oct"): only, is_only, text = .Oct, true, before
+			case strings.equal_fold(last, "dec"): only, is_only, text = .Dec, true, before
 			case:
 				units_convert(before, last)
 				return
@@ -239,12 +239,12 @@ sum_find :: proc "contextless" () {
 
 @(private = "file")
 is_between :: proc "contextless" (word: string) -> bool {
-	return fmt.equal_fold(word, "to") || fmt.equal_fold(word, "in") || fmt.equal_fold(word, "as") || word == "->"
+	return strings.equal_fold(word, "to") || strings.equal_fold(word, "in") || strings.equal_fold(word, "as") || word == "->"
 }
 
 @(private = "file")
 has_base :: proc "contextless" (text: string) -> bool {
-	return fmt.find_fold(text, "0x") >= 0 || fmt.find_fold(text, "0b") >= 0 || fmt.find_fold(text, "0o") >= 0
+	return strings.find_fold(text, "0x") >= 0 || strings.find_fold(text, "0b") >= 0 || strings.find_fold(text, "0o") >= 0
 }
 
 // `from` is "72 F", "72F" or "(2 + 3) km".
@@ -259,12 +259,12 @@ units_convert :: proc "contextless" (from, name: string) {
 	number := ""
 	unit: ^Unit
 	for i in 0 ..< len(from) {
-		is_letter := fmt.lower(from[i]) >= 'a' && fmt.lower(from[i]) <= 'z'
-		if !is_letter || i > 0 && fmt.lower(from[i - 1]) >= 'a' && fmt.lower(from[i - 1]) <= 'z' {
+		is_letter := strings.lower(from[i]) >= 'a' && strings.lower(from[i]) <= 'z'
+		if !is_letter || i > 0 && strings.lower(from[i - 1]) >= 'a' && strings.lower(from[i - 1]) <= 'z' {
 			continue
 		}
 		if unit = unit_find(from[i:]); unit != nil {
-			number = fmt.trim_controls(from[:i])
+			number = strings.trim_controls(from[:i])
 			break
 		}
 	}

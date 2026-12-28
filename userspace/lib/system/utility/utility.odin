@@ -2,8 +2,8 @@
 package utility
 
 import "base:intrinsics"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:sys"
 import "lib:system/registry"
 
@@ -341,7 +341,7 @@ open_line :: proc "contextless" () {
 
 put_number :: proc "contextless" (value: u64, width := 0) {
 	buffer: [20]u8
-	digits := fmt.format_u64(&buffer, value)
+	digits := strconv.format_u64(&buffer, value)
 	for _ in len(digits) ..< width {
 		put(" ")
 	}

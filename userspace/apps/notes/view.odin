@@ -2,10 +2,11 @@ package notes
 
 import "lib:document/pdf_export"
 import "lib:draw"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/settings"
 import "lib:text/regex"
+import "lib:text/utf8"
 import "lib:time"
 import "lib:ui"
 import "lib:ui/app"
@@ -133,7 +134,7 @@ tags_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect) -> (clicked: 
 	typed := tag_typed() if g_mode == .Filter else ""
 	count := 0
 	for &tag, i in t.items[:t.count] { // while one is typed, those that it can become
-		if typed == "" || fmt.starts_fold(tag_text(&tag), typed[1:]) {
+		if typed == "" || strings.starts_fold(tag_text(&tag), typed[1:]) {
 			shown[count] = u16(i)
 			count += 1
 		}
@@ -271,7 +272,7 @@ list_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect) -> ui.Click {
 		if ui.columns(c, ui.text_columns(name)) > row.w {
 			ui.label(c, draw.split_right(&row, ui.columns(c, 2)), "..", theme.MUTED)
 		}
-		stem := len(name) - (3 if fmt.ends_fold(name, ".md") else 4)
+		stem := len(name) - (3 if strings.ends_fold(name, ".md") else 4)
 		ui.label_next(c, &row, name[:stem], theme.FG_HI if index == g_list.picked else theme.FG)
 		ui.label(c, row, name[stem:], theme.MUTED_HI)
 	}
@@ -416,7 +417,7 @@ row_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, row: ^Row, line: ^
 				used += copy(cells[used:], " ")
 			}
 		} else {
-			put, count := fmt.utf8_put(letter)
+			put, count := utf8.encode_rune(letter)
 			used += copy(cells[used:], put[:count])
 			solid = next if letter != ' ' else solid
 		}

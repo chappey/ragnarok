@@ -5,8 +5,9 @@ import "lib:document/model"
 import "lib:document/office"
 import "lib:document/pdf"
 import "lib:encoding/xml"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
+import "lib:text/utf8"
 import "lib:ui"
 
 // Texts of office programs. lib:document/office hands out what is in them, and here it becomes blocks.
@@ -77,7 +78,7 @@ g_place_count: int
 office_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64, name: string) -> bool {
 	is_text := false
 	for ending in ([4]string{".docx", ".docm", ".dotx", ".dotm"}) {
-		is_text ||= fmt.ends_fold(name, ending)
+		is_text ||= strings.ends_fold(name, ending)
 	}
 	error: office.Error
 	for _ in 0 ..< 2 { // the name says only what to try first
@@ -324,7 +325,7 @@ piece_put :: proc "contextless" (user_ptr: rawptr, p: ^office.Piece) -> bool {
 				link.target = text_hash(p.text, p.is_raw)
 			}
 			for at := 0; at < len(p.text); {
-				bytes, count := fmt.utf8_put(xml.char_next(p.text, &at, !p.is_raw))
+				bytes, count := utf8.encode_rune(xml.char_next(p.text, &at, !p.is_raw))
 				if b.address_count + count > len(b.addresses) || int(link.count) + count > office.ADDRESS_BYTES {
 					break
 				}
@@ -452,7 +453,7 @@ text_hash :: proc "contextless" (text: string, is_raw: bool) -> u32 {
 	bytes: [256]u8
 	count := 0
 	for at := 0; at < len(text); {
-		letter, length := fmt.utf8_put(xml.char_next(text, &at, !is_raw))
+		letter, length := utf8.encode_rune(xml.char_next(text, &at, !is_raw))
 		if count + length > len(bytes) {
 			break
 		}
@@ -538,7 +539,7 @@ picture_put :: proc "contextless" (r: ^Reader, p: ^office.Piece) {
 @(private = "file")
 about_take :: proc "contextless" (into: []u8, p: ^office.Piece) -> (count: int) {
 	for at := 0; at < len(p.about); {
-		bytes, length := fmt.utf8_put(xml.char_next(p.about, &at, !p.is_raw))
+		bytes, length := utf8.encode_rune(xml.char_next(p.about, &at, !p.is_raw))
 		if count + length > len(into) {
 			break
 		}

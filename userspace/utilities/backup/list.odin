@@ -4,6 +4,7 @@ import "lib:crypto/hash"
 import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 
 /*
 The list of a run: every file and folder that the backup had at its end, one in a line, with the path last, as it can
@@ -82,7 +83,7 @@ list_read :: proc "contextless" (text: string) -> (l: List, ok: bool) {
 		if at := len(number) - len(AND_MORE); at > 0 && number[at:] == AND_MORE {
 			l.is_cut, number = true, number[:at]
 		}
-		l.missed = fmt.parse_u64(number) or_return
+		l.missed = strconv.parse_u64(number) or_return
 	}
 	l.folder = header_line(&rest, "folder ") or_return
 	l.entries = rest
@@ -118,7 +119,7 @@ line_next :: proc "contextless" (rest: ^string) -> (line: Line, ok: bool) {
 		line.is_folder = true
 	case "file":
 		line.digest = digest_read(text_until(&text, ' ') or_return) or_return
-		line.size = fmt.parse_u64(text_until(&text, ' ') or_return) or_return
+		line.size = strconv.parse_u64(text_until(&text, ' ') or_return) or_return
 	case "missing":
 		word := text_until(&text, ' ') or_return
 		for name, why in missed_words {
@@ -183,7 +184,7 @@ digest_read :: proc "contextless" (text: string) -> (digest: [32]u8, ok: bool) {
 
 @(private="file")
 time_read :: proc "contextless" (text: ^string) -> (seconds: i64, ok: bool) {
-	number := fmt.parse_u64(text_until(text, ' ') or_return) or_return
+	number := strconv.parse_u64(text_until(text, ' ') or_return) or_return
 	return i64(number), number <= u64(max(i64))
 }
 
@@ -198,7 +199,7 @@ header_line :: proc "contextless" (rest: ^string, name: string) -> (value: strin
 
 @(private="file")
 header_number :: proc "contextless" (rest: ^string, name: string) -> (value: u64, ok: bool) {
-	return fmt.parse_u64(header_line(rest, name) or_return)
+	return strconv.parse_u64(header_line(rest, name) or_return)
 }
 
 // Takes what is in front of the next `sign` off, and that too.

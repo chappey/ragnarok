@@ -8,6 +8,7 @@ import "lib:media/music_ui"
 import "lib:media/song"
 import "lib:media/synth"
 import "lib:media/wave"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/theme"
@@ -48,7 +49,7 @@ recordings_are_held :: proc "contextless" () -> bool {
 }
 
 is_recording :: proc "contextless" (name: string) -> bool {
-	return fmt.ends_fold(name, ".wav") || fmt.ends_fold(name, ".flac")
+	return strings.ends_fold(name, ".wav") || strings.ends_fold(name, ".flac")
 }
 
 // -- Loading --
@@ -112,7 +113,7 @@ recording_load :: proc "contextless" (file: app.Folder) {
 
 	heard_end_all()
 	name := music_ui.folder_name(&file)
-	name = name[:len(name) - (5 if fmt.ends_fold(name, ".flac") else 4 if fmt.ends_fold(name, ".wav") else 0)]
+	name = name[:len(name) - (5 if strings.ends_fold(name, ".flac") else 4 if strings.ends_fold(name, ".wav") else 0)]
 	g_instrument = number
 	p := synth.patch_default()
 	synth.param_set(&p, .Attack, 1)

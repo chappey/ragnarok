@@ -1,8 +1,8 @@
 package compare
 
 import "lib:dsa"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui/app"
 
 /*
@@ -329,8 +329,8 @@ found_before :: proc "contextless" (a, b: ^Found) -> bool {
 	if a.is_folder != b.is_folder {
 		return a.is_folder
 	}
-	if !fmt.equal_fold(found_name(a), found_name(b)) {
-		return fmt.before_fold(found_name(a), found_name(b))
+	if !strings.equal_fold(found_name(a), found_name(b)) {
+		return strings.before_fold(found_name(a), found_name(b))
 	}
 	return a.side < b.side
 }
@@ -356,7 +356,7 @@ found_add :: proc "contextless" (parent: u32) {
 		// exFAT and FAT32 take names that differ only in the case of letters for the same.
 		if i < len(found) {
 			other := &found[i]
-			if other.side != f.side && other.is_folder == f.is_folder && fmt.equal_fold(found_name(f), found_name(other)) {
+			if other.side != f.side && other.is_folder == f.is_folder && strings.equal_fold(found_name(f), found_name(other)) {
 				e.has[other.side], e.sizes[other.side] = true, other.size
 				i += 1
 			}

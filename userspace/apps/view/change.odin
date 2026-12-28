@@ -4,6 +4,8 @@ import "lib:draw"
 import "lib:draw/image"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:ui/app"
 import "lib:ui/theme"
 
@@ -212,7 +214,7 @@ copy_save_as :: proc "contextless" (file: ^app.Folder) {
 		return
 	}
 	path := string(file.root[:file.root_count])
-	is_jpeg := fmt.ends_fold(path, ".jpg") || fmt.ends_fold(path, ".jpeg")
+	is_jpeg := strings.ends_fold(path, ".jpg") || strings.ends_fold(path, ".jpeg")
 	if error := picture_save(&file.files, "", is_jpeg); error != .None {
 		note_set(true, "Not saved: ", ipc.fs_error_text(error))
 	} else {
@@ -235,7 +237,7 @@ copy_save :: proc "contextless" () {
 	for number in 1 ..= COPIES_MOST {
 		digits: [20]u8
 		count := 0
-		for part in ([5]string{g_beside_path, name, "_edit", fmt.format_u64(&digits, u64(number)) if number > 1 else "", ".jpg" if g_picture.is_jpeg else ".png"}) {
+		for part in ([5]string{g_beside_path, name, "_edit", strconv.format_u64(&digits, u64(number)) if number > 1 else "", ".jpg" if g_picture.is_jpeg else ".png"}) {
 			if count + len(part) > len(path) {
 				note_set(true, "Not saved: the name is too long")
 				return

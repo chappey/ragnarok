@@ -2,8 +2,8 @@
 package dom
 
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:net/url"
+import "lib:strings"
 import "lib:web/csp"
 import "lib:web/html"
 import "lib:web/js"
@@ -172,7 +172,7 @@ link_run :: proc "contextless" (d: ^Dom, address: string) -> bool {
 	for whole != "" && whole[0] <= ' ' {
 		whole = whole[1:]
 	}
-	if !fmt.starts_fold(whole, SCHEME) {
+	if !strings.starts_fold(whole, SCHEME) {
 		return false
 	}
 	buffer: [url.BYTES_MOST]u8

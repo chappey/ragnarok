@@ -3,6 +3,7 @@ package init
 import "base:intrinsics"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:sys"
 
 // Requests of programs. A program's name and origin count for nothing: it can delegate what it holds
@@ -656,7 +657,7 @@ connections. The path is appended to the root of that connection and cannot cont
 leads out of it. Security 3.3
 */
 delegation_find :: proc "contextless" (caller: int, word: string, into: []u8) -> (found: Delegation, error: ipc.Fs_Error) {
-	id, digits := fmt.read_u64(word[1:])
+	id, digits := strconv.read_u64(word[1:])
 	at := 1 + digits
 	if at >= len(word) || word[at] != ':' {
 		return {}, .Refused

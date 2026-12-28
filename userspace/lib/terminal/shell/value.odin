@@ -1,6 +1,6 @@
 package shell
 
-import "lib:fmt"
+import "lib:strconv"
 
 // -- Words --
 
@@ -277,7 +277,7 @@ parse_number :: proc "contextless" (text: string) -> (value: i64, ok: bool) {
 	if len(digits) > 18 { // which always fit
 		return
 	}
-	number := fmt.parse_u64(digits) or_return
+	number := strconv.parse_u64(digits) or_return
 	return -i64(number) if minus else i64(number), true
 }
 
@@ -289,7 +289,7 @@ number_of :: proc "contextless" (m: ^Machine, text: string) -> (value: i64, ok: 
 
 @(private)
 number_text :: proc "contextless" (digits: ^[20]u8, value: i64) -> string {
-	text := fmt.format_u64(digits, u64(abs(value)))
+	text := strconv.format_u64(digits, u64(abs(value)))
 	if value >= 0 {
 		return text
 	}

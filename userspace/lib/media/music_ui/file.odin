@@ -2,11 +2,11 @@
 package music_ui
 
 import "lib:encoding/ini"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:media/flac"
 import "lib:media/synth"
 import "lib:media/wave"
+import "lib:strings"
 import "lib:ui/app"
 
 name_of :: proc "contextless" (path: string) -> string {
@@ -160,7 +160,7 @@ g_exports: bool // more of the sound waits then too, as each step takes time fro
 export_begin :: proc "contextless" (e: ^Export, file: app.Folder) -> (wrong: string) {
 	e.file, e.at = file, 0
 	name := folder_name(&e.file)
-	if fmt.ends_fold(name, ".flac") {
+	if strings.ends_fold(name, ".flac") {
 		at, failed := ipc.memory_try(size_of(Packer))
 		if failed != .None {
 			ipc.files_leave(&e.file.files)

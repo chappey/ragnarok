@@ -3,8 +3,8 @@ package lib_sheet
 
 import "lib:document/formulas"
 import "lib:document/office"
-import "lib:fmt"
 import "lib:math"
+import "lib:strings"
 
 /*
 The sheets of a workbook of another program, or one of them, as lib:document/office takes it apart. What a formula means here is told
@@ -124,7 +124,7 @@ The format that is closest to a code of another program, by the part of it for p
 a unit that is not known here. Colors, brackets around what is below 0, and the order of a date do not count.
 */
 format_of_code :: proc "contextless" (code: string) -> (format: Format, is_near: bool) {
-	if code == "" || fmt.starts_fold(code, "General") {
+	if code == "" || strings.starts_fold(code, "General") {
 		return
 	}
 	digits, whole_zeroes, places := 0, 0, 0
@@ -216,10 +216,10 @@ format_of_code :: proc "contextless" (code: string) -> (format: Format, is_near:
 				last = 'm'
 			}
 		case 'A', 'a': // AM/PM or A/P
-			if i + 4 < len(code) && fmt.equal_fold(code[i:][:5], "AM/PM") {
+			if i + 4 < len(code) && strings.equal_fold(code[i:][:5], "AM/PM") {
 				i += 4
 				times = true
-			} else if i + 2 < len(code) && fmt.equal_fold(code[i:][:3], "A/P") {
+			} else if i + 2 < len(code) && strings.equal_fold(code[i:][:3], "A/P") {
 				i += 2
 				times = true
 			}
@@ -753,13 +753,13 @@ sheet_check :: proc "contextless" (t: ^Translation, quoted: string) -> bool {
 function_known :: proc "contextless" (word: string) -> string {
 	word := word
 	for prefix in ([2]string{"_xlfn.", "_xlws."}) { // in front of all that is newer than the format
-		if fmt.starts_fold(word, prefix) {
+		if strings.starts_fold(word, prefix) {
 			word = word[len(prefix):]
 		}
 	}
 	switch {
-	case fmt.equal_fold(word, "CONCATENATE"): return "CONCAT"
-	case fmt.equal_fold(word, "STDEV.S"):     return "STDEV"
+	case strings.equal_fold(word, "CONCATENATE"): return "CONCAT"
+	case strings.equal_fold(word, "STDEV.S"):     return "STDEV"
 	}
 	return word
 }
@@ -809,7 +809,7 @@ name_translate :: proc "contextless" (t: ^Translation, word: string, in_range: b
 	}
 	if count := letters - first; count >= 1 && count <= 3 && (is_row || in_range && letters == len(word)) {
 		// The last cell there is behind the last one here, but a range up to it means everything
-		if in_range && fmt.equal_fold(word[first:letters], "XFD") {
+		if in_range && strings.equal_fold(word[first:letters], "XFD") {
 			translation_put(t, "$ZZ" if first > 0 else "ZZ") or_return
 		} else {
 			translation_put(t, word[:letters]) or_return
@@ -820,13 +820,13 @@ name_translate :: proc "contextless" (t: ^Translation, word: string, in_range: b
 		}
 		return translation_put(t, word[letters:])
 	}
-	if fmt.equal_fold(word, "TRUE") || fmt.equal_fold(word, "FALSE") {
+	if strings.equal_fold(word, "TRUE") || strings.equal_fold(word, "FALSE") {
 		return translation_put(t, word)
 	}
 	order := t.m.sheets[t.m.index].order
 	found: ^office.Name
 	for &name in t.m.names[:t.m.name_count] {
-		if fmt.equal_fold(name.name, word) && (name.order == order || name.order < 0 && found == nil) {
+		if strings.equal_fold(name.name, word) && (name.order == order || name.order < 0 && found == nil) {
 			found = &name
 		}
 	}

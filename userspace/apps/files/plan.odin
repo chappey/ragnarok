@@ -1,7 +1,8 @@
 package files
 
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:ui"
 
 /*
@@ -66,10 +67,10 @@ Name_Table :: [2 * ENTRIES_MOST]struct {
 table_place :: proc "contextless" (t: ^Name_Table, text: string) -> int {
 	hash := u64(0xCBF29CE484222325) // FNV-1a, http://www.isthe.com/chongo/tech/comp/fnv/
 	for i in 0 ..< len(text) {
-		hash = (hash ~ u64(fmt.lower(text[i]))) * 0x100000001B3
+		hash = (hash ~ u64(strings.lower(text[i]))) * 0x100000001B3
 	}
 	at := int((hash ~ hash >> 32) % u64(len(t)))
-	for t[at].name != "" && !fmt.equal_fold(t[at].name, text) {
+	for t[at].name != "" && !strings.equal_fold(t[at].name, text) {
 		at = (at + 1) % len(t)
 	}
 	return at
@@ -121,9 +122,9 @@ rename_apply :: proc "contextless" (rule: ^Rule, old: string, is_folder: bool, i
 	}
 	add(&name, number[:first], &ok)
 	if first < len(number) {
-		value, _ := fmt.read_u64(number[first:])
+		value, _ := strconv.read_u64(number[first:])
 		buffer: [20]u8
-		digits := fmt.format_u64(&buffer, value + u64(index))
+		digits := strconv.format_u64(&buffer, value + u64(index))
 		for _ in len(digits) ..< len(number) - first {
 			add(&name, "0", &ok)
 		}

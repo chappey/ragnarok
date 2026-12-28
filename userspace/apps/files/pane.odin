@@ -1,7 +1,7 @@
 package files
 
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/app"
 
@@ -120,7 +120,7 @@ path_show :: proc "contextless" (whole: string) {
 		longest := -1
 		for i in 0 ..< app.g_folder_count {
 			root := path_full(i, "")
-			if len(root) <= longest || !fmt.starts_fold(text, root) {
+			if len(root) <= longest || !strings.starts_fold(text, root) {
 				continue
 			}
 			rest := text[len(root):]

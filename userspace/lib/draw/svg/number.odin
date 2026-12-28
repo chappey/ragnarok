@@ -2,8 +2,8 @@ package svg
 
 import "lib:draw"
 import "lib:encoding/xml"
-import "lib:fmt"
 import "lib:math"
+import "lib:strings"
 
 // Numbers, lengths, and what is made of them
 
@@ -33,10 +33,10 @@ Direction :: enum u8 {
 @(private)
 trimmed :: proc "contextless" (text: string) -> string {
 	from, to := 0, len(text)
-	for from < to && fmt.is_space(text[from]) {
+	for from < to && strings.is_space(text[from]) {
 		from += 1
 	}
-	for to > from && fmt.is_space(text[to - 1]) {
+	for to > from && strings.is_space(text[to - 1]) {
 		to -= 1
 	}
 	return text[from:to]
@@ -59,7 +59,7 @@ part_take :: proc "contextless" (text: ^string, sign: u8) -> (part: string) {
 
 @(private)
 same :: proc "contextless" (text, word: string) -> bool {
-	return fmt.equal_fold(text, word)
+	return strings.equal_fold(text, word)
 }
 
 // Spaces, and one comma
@@ -70,7 +70,7 @@ gap_skip :: proc "contextless" (r: ^Reader) {
 		c := r.text[r.at]
 		if c == ',' && !comma {
 			comma = true
-		} else if !fmt.is_space(c) {
+		} else if !strings.is_space(c) {
 			return
 		}
 		r.at += 1
@@ -146,7 +146,7 @@ number_next :: proc "contextless" (r: ^Reader) -> (value: f64, ok: bool) {
 length_next :: proc "contextless" (r: ^Reader) -> (v: Length, ok: bool) {
 	v.number = number_next(r) or_return
 	first := r.at
-	for r.at < len(r.text) && (r.text[r.at] == '%' || (fmt.lower(r.text[r.at]) >= 'a' && fmt.lower(r.text[r.at]) <= 'z')) {
+	for r.at < len(r.text) && (r.text[r.at] == '%' || (strings.lower(r.text[r.at]) >= 'a' && strings.lower(r.text[r.at]) <= 'z')) {
 		r.at += 1
 	}
 	unit := r.text[first:r.at]
@@ -272,14 +272,14 @@ transform_read :: proc "contextless" (text: string) -> draw.Mat2D {
 	for {
 		gap_skip(&r)
 		first := r.at
-		for r.at < len(text) && fmt.lower(text[r.at]) >= 'a' && fmt.lower(text[r.at]) <= 'z' {
+		for r.at < len(text) && strings.lower(text[r.at]) >= 'a' && strings.lower(text[r.at]) <= 'z' {
 			r.at += 1
 		}
 		name := text[first:r.at]
 		if name == "" {
 			break
 		}
-		for r.at < len(text) && fmt.is_space(text[r.at]) {
+		for r.at < len(text) && strings.is_space(text[r.at]) {
 			r.at += 1
 		}
 		if r.at == len(text) || text[r.at] != '(' {
@@ -290,7 +290,7 @@ transform_read :: proc "contextless" (text: string) -> draw.Mat2D {
 		count := 0
 		for count < 6 {
 			n[count] = number_next(&r) or_break
-			for r.at < len(text) && fmt.lower(text[r.at]) >= 'a' && fmt.lower(text[r.at]) <= 'z' { // px or deg
+			for r.at < len(text) && strings.lower(text[r.at]) >= 'a' && strings.lower(text[r.at]) <= 'z' { // px or deg
 				r.at += 1
 			}
 			count += 1

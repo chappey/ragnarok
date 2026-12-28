@@ -3,7 +3,8 @@ package json
 
 import "lib:encoding/base64"
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:strconv"
+import "lib:text/utf8"
 
 // Writes JSON on a single line. The caller must begin and end arrays and objects in the right order; commas and
 // escapes are added here. RFC 8259, 10
@@ -44,7 +45,7 @@ text_put :: proc "contextless" (w: ^Writer, text: string) {
 	begin(w, `"`)
 	start := 0 // of the bytes that need no escape
 	for at := 0; at < len(bytes); {
-		c, count := fmt.utf8_read(bytes[at:])
+		c, count := utf8.decode_rune(bytes[at:])
 		if count > 0 && c >= ' ' && c != '"' && c != '\\' {
 			at += count
 			continue
@@ -68,7 +69,7 @@ text_put :: proc "contextless" (w: ^Writer, text: string) {
 
 number_put :: proc "contextless" (w: ^Writer, value: u64) {
 	digits: [20]u8
-	raw_put(w, transmute([]u8)fmt.format_u64(&digits, value))
+	raw_put(w, transmute([]u8)strconv.format_u64(&digits, value))
 }
 
 bool_put :: proc "contextless" (w: ^Writer, value: bool) {

@@ -5,6 +5,8 @@ import "lib:encoding/charset"
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:system/config"
 import "lib:ui/app"
 
@@ -83,7 +85,7 @@ document_path :: proc "contextless" (into: []u8) -> string {
 		path = string(into[:count + copy(into[count:], below)])
 	}
 	own: [32]u8
-	return "" if fmt.equal_fold(path, app.folder_path(state_file(), own[:])) else path
+	return "" if strings.equal_fold(path, app.folder_path(state_file(), own[:])) else path
 }
 
 // -- As text --
@@ -107,7 +109,7 @@ word_take :: proc "contextless" (text: ^string) -> (word: string, ok: bool) {
 @(private = "file")
 number_take :: proc "contextless" (text: ^string) -> (number: int, ok: bool) {
 	word := word_take(text) or_return
-	value := fmt.parse_u64(word) or_return
+	value := strconv.parse_u64(word) or_return
 	return int(min(value, 1 << 40)), true
 }
 
@@ -185,7 +187,7 @@ state_encoding :: proc "contextless" () -> charset.Encoding {
 			if is_ours {
 				break
 			}
-			is_ours = fmt.equal_fold(value, path)
+			is_ours = strings.equal_fold(value, path)
 		} else if is_ours && section == "document" && key == "encoding" {
 			return charset.encoding_find(value, .Unknown)
 		}
@@ -218,7 +220,7 @@ state_begin :: proc "contextless" (d: ^Document) {
 				break
 			}
 			number += 1
-			is_ours = fmt.equal_fold(value, path)
+			is_ours = strings.equal_fold(value, path)
 			continue
 		}
 		if !is_ours {
@@ -242,7 +244,7 @@ state_begin :: proc "contextless" (d: ^Document) {
 				case "cover": g_cover = true
 				case "even":  g_cover = false
 				case:
-					if percent, ok := fmt.parse_u64(word); ok {
+					if percent, ok := strconv.parse_u64(word); ok {
 						g_percent = int(clamp(percent, 10, 800))
 					}
 				}
@@ -362,7 +364,7 @@ others_put :: proc "contextless" (w: ^ini.Writer, text, path: string) {
 				return
 			}
 			values = {}
-			if !fmt.equal_fold(value, path) {
+			if !strings.equal_fold(value, path) {
 				values[0] = value
 			}
 			continue

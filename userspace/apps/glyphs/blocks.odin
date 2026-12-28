@@ -1,7 +1,7 @@
 package glyphs
 
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:strings"
 
 // Which characters there are, in groups by their Unicode block, and how those lie in lines of cells. Without a window.
 
@@ -128,7 +128,7 @@ filter_matches :: proc "contextless" (text: string, character: rune) -> bool {
 		}
 		return false
 	}
-	if len(text) == 0 || fmt.equal_fold(text, "U+") || fmt.find_fold(block_name(character), text) >= 0 {
+	if len(text) == 0 || strings.equal_fold(text, "U+") || strings.find_fold(block_name(character), text) >= 0 {
 		return true
 	}
 	code, digits := code_read(text)
@@ -137,13 +137,13 @@ filter_matches :: proc "contextless" (text: string, character: rune) -> bool {
 	}
 	buffer: [6]u8
 	own := code_text(&buffer, character)
-	return code == character || len(own) >= digits && fmt.equal_fold(own[:digits], text[len(text) - digits:])
+	return code == character || len(own) >= digits && strings.equal_fold(own[:digits], text[len(text) - digits:])
 }
 
 // The character whose code a text is, and how many digits that has: 0 if it is none.
 code_read :: proc "contextless" (text: string) -> (code: rune, digits: int) {
 	text := text
-	if len(text) > 2 && fmt.equal_fold(text[:2], "U+") {
+	if len(text) > 2 && strings.equal_fold(text[:2], "U+") {
 		text = text[2:]
 	}
 	if len(text) > 6 {

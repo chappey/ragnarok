@@ -1,8 +1,8 @@
 package browse
 
+import "lib:strconv"
 import "lib:ui/app"
 import "lib:draw"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:ui/keys"
 import "lib:system/launch"
@@ -595,7 +595,7 @@ is_saved_now :: proc "contextless" (f: ^Listed) -> bool {
 @(private = "file")
 put_number :: proc "contextless" (w: ^Text_Writer, value: u64, least := 1) {
 	digits: [20]u8
-	text := fmt.format_u64(&digits, value)
+	text := strconv.format_u64(&digits, value)
 	for _ in len(text) ..< least {
 		put(w, "0")
 	}

@@ -1,7 +1,7 @@
 package compare
 
-import "lib:fmt"
 import "lib:text/diff"
+import "lib:text/utf8"
 
 // What stands in each row, from two texts that were compared. Nothing here knows of a window.
 
@@ -163,7 +163,7 @@ character_next :: proc "contextless" (line: []u8, column: int) -> (c: rune, afte
 	if len(line) == 0 {
 		return 0, column, 0
 	}
-	c, bytes = fmt.utf8_read(line)
+	c, bytes = utf8.decode_rune(line)
 	if bytes == 0 {
 		return 0, column + 1, 1
 	}
@@ -198,7 +198,7 @@ text_measure :: proc "contextless" (bytes: []u8) -> (m: Measure, error: Text_Err
 		line, kind := line_cut(bytes[start:end])
 		column := 0
 		for at := 0; at < len(line); {
-			if _, count := fmt.utf8_read(line[at:]); count == 0 {
+			if _, count := utf8.decode_rune(line[at:]); count == 0 {
 				return {}, .Not_Utf8
 			}
 			_, after, count := character_next(line[at:], column)

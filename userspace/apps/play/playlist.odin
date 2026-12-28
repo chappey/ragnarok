@@ -1,8 +1,8 @@
 package play
 
-import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
+import "lib:strings"
 import "lib:system/registry"
 import "lib:ui/app"
 
@@ -60,7 +60,7 @@ playlist_read :: proc "contextless" (name: string) {
 		return
 	}
 	rest := string(text[:count])
-	if fmt.starts_fold(rest, "\uFEFF") { // which there must not be, but is
+	if strings.starts_fold(rest, "\uFEFF") { // which there must not be, but is
 		rest = rest[len("\uFEFF"):]
 	}
 	left_out := 0

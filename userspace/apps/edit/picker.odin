@@ -1,9 +1,10 @@
 package edit
 
 import "lib:dsa"
-import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:text/regex"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -297,7 +298,7 @@ word_score :: proc "contextless" (name, word: string, from, last_name: int) -> (
 	// The first place where all of it has come, and back from there to where it begins the latest
 	at, found := from, 0
 	for ; at < len(name) && found < len(word); at += 1 {
-		found += 1 if fmt.lower(name[at]) == fmt.lower(word[found]) else 0
+		found += 1 if strings.lower(name[at]) == strings.lower(word[found]) else 0
 	}
 	if found < len(word) {
 		return
@@ -305,11 +306,11 @@ word_score :: proc "contextless" (name, word: string, from, last_name: int) -> (
 	start := at
 	for found > 0 {
 		start -= 1
-		found -= 1 if fmt.lower(name[start]) == fmt.lower(word[found - 1]) else 0
+		found -= 1 if strings.lower(name[start]) == strings.lower(word[found - 1]) else 0
 	}
 	run := i32(0)
 	for i := start; i < len(name) && found < len(word); i += 1 {
-		if fmt.lower(name[i]) != fmt.lower(word[found]) {
+		if strings.lower(name[i]) != strings.lower(word[found]) {
 			run = 0
 			score -= 1
 			continue
@@ -364,7 +365,7 @@ look_on :: proc "contextless" (end_us: u64) {
 			digits: [20]u8
 			file := p.m.files[p.looked]
 			path := string(p.m.names[file.name:][:file.name_count])
-			if !hit_add({at = i32(p.at) + found[0], line = i32(p.line), file = i32(p.looked)}, path, ":", fmt.format_u64(&digits, u64(p.line + 1)), "  ", string(line[start:stop])) {
+			if !hit_add({at = i32(p.at) + found[0], line = i32(p.line), file = i32(p.looked)}, path, ":", strconv.format_u64(&digits, u64(p.line + 1)), "  ", string(line[start:stop])) {
 				p.is_looking = false
 				return
 			}

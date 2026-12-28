@@ -3,6 +3,8 @@ package maps
 import "lib:draw/image"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:ui/app"
 import "lib:ui/theme"
 
@@ -84,11 +86,11 @@ folder_load :: proc "contextless" () {
 			g_levels[number] = true
 		}
 	}
-	defer g_streams = g_fetch_count > 0 && (g_attribution_count == 0 || fmt.find_fold(string(g_attribution[:g_attribution_count]), "openstreetmap") >= 0)
+	defer g_streams = g_fetch_count > 0 && (g_attribution_count == 0 || strings.find_fold(string(g_attribution[:g_attribution_count]), "openstreetmap") >= 0)
 	if ipc.fs_call(f, .Open, ATTRIBUTION_FILE) == .None && !f.channel.is_directory {
 		if data, error := ipc.fs_read(f, 0, LINE_BYTES_MOST); error == .None {
-			line, _ := fmt.line_at(string(data), 0)
-			g_attribution_count = copy(g_attribution[:], text_cut(fmt.trim(line), LINE_SHOWN_BYTES))
+			line, _ := strings.line_at(string(data), 0)
+			g_attribution_count = copy(g_attribution[:], text_cut(strings.trim(line), LINE_SHOWN_BYTES))
 		}
 	}
 }
@@ -125,7 +127,7 @@ number_next :: proc "contextless" (f: ^ipc.Files, folders: bool) -> (number: int
 		g_entries += 1
 		c := f.channel
 		name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
-		value, digits := fmt.read_u64(name)
+		value, digits := strconv.read_u64(name)
 		if bool(c.is_directory) != folders || digits == 0 || digits > 7 || digits > 1 && name[0] == '0' {
 			continue
 		}
@@ -434,7 +436,7 @@ pin_add :: proc "contextless" (place: Place, name: string) -> Pins_Error {
 	}
 	pins_take() or_return
 	line: [LINE_BYTES_MOST]u8
-	count, ok := fmt.line_add(string(g_text[:g_text_count]), pin_write(&line, place, name), g_next[:])
+	count, ok := strings.line_add(string(g_text[:g_text_count]), pin_write(&line, place, name), g_next[:])
 	if !ok {
 		pins_leave()
 		return .Full
@@ -450,12 +452,12 @@ pin_remove :: proc "contextless" (pin: Pin) -> Pins_Error {
 	buffer: [LINE_BYTES_MOST]u8 // the text is read again
 	line := string(buffer[:copy(buffer[:], g_text[pin.line:][:pin.line_count])])
 	pins_take() or_return
-	at := fmt.line_find(string(g_text[:g_text_count]), line, int(pin.line))
+	at := strings.line_find(string(g_text[:g_text_count]), line, int(pin.line))
 	if at < 0 {
 		pins_leave()
 		return .Gone
 	}
-	return pins_save(fmt.line_remove(string(g_text[:g_text_count]), at, g_next[:]))
+	return pins_save(strings.line_remove(string(g_text[:g_text_count]), at, g_next[:]))
 }
 
 // Puts the first bytes of g_next in place of the file, all of them or nothing.

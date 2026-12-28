@@ -1,8 +1,8 @@
 package notes
 
 import "lib:document/markdown"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:text/utf8"
 
 /*
 The text of a note: what each line is, where long ones wrap, and the changes to it. It knows nothing of files or
@@ -98,7 +98,7 @@ column_after :: proc "contextless" (column: int, c: rune) -> int {
 
 // A byte that is no UTF-8 is a character by itself. There has to be one.
 character :: proc "contextless" (text: string) -> (c: rune, bytes: int) {
-	if c, bytes = fmt.utf8_read(transmute([]u8)text); bytes == 0 {
+	if c, bytes = utf8.decode_rune(transmute([]u8)text); bytes == 0 {
 		return 0xFFFD, 1
 	}
 	return

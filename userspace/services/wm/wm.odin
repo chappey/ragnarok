@@ -9,6 +9,7 @@ import "lib:draw"
 import "lib:draw/font"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:sys"
 import "lib:ui/keys"
 import "lib:ui/theme"
@@ -586,7 +587,7 @@ launcher_response :: proc "contextless" (text: string) {
 		clip_add(&clip)
 		tell("Copied", rest, false)
 	case "window":
-		id, _ := fmt.read_u64(rest)
+		id, _ := strconv.read_u64(rest)
 		window_go(u32(id))
 	}
 }

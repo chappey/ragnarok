@@ -6,6 +6,7 @@ caller gives `receive` what came in, and sends what is in `out`. Each response g
 package h2
 
 import "lib:fmt"
+import "lib:strings"
 
 STREAMS_MOST     :: 16 // our choice: requests at once over one connection
 FRAME_BYTES_MOST :: 16384 // https://www.rfc-editor.org/rfc/rfc9113.html#section-4.2: the least that all have to take
@@ -255,7 +256,7 @@ line_write :: proc "contextless" (c: ^Connection, w: ^Writer, line: string) {
 	if colon == len(line) || colon == 0 || colon > len(c.text) {
 		return
 	}
-	name, value := name_lower(c.text[:], line[:colon]), fmt.trim(line[colon + 1:])
+	name, value := name_lower(c.text[:], line[:colon]), strings.trim(line[colon + 1:])
 	switch name {
 	case "cookie": // one by one, so that a new one does not send all again. RFC 9113, 8.2.3
 		for value != "" {
@@ -263,7 +264,7 @@ line_write :: proc "contextless" (c: ^Connection, w: ^Writer, line: string) {
 			for end < len(value) && value[end] != ';' {
 				end += 1
 			}
-			if one := fmt.trim(value[:end]); one != "" {
+			if one := strings.trim(value[:end]); one != "" {
 				field_write(&c.encoder, w, {name, one}, .Yes if len(one) >= SECRET_LEAST else .Never)
 			}
 			value = value[min(end + 1, len(value)):]
@@ -552,7 +553,7 @@ block_read :: proc "contextless" (c: ^Connection, s: ^Stream) {
 	d := Decoder{table = &c.decoded, data = c.block[:c.block_count], text = c.text[:]}
 	for one in field_next(&d) {
 		// The standard forbids spaces around a value: 8.2.1. But www.weather.gov sends some, and other browsers take them.
-		f := Field{one.name, fmt.trim(one.value)}
+		f := Field{one.name, strings.trim(one.value)}
 		size += len(f.name) + len(f.value) + ENTRY_BYTES
 		if size > 2 * BLOCK_BYTES_MOST { // a few bytes can name long fields again and again. RFC 9113, 10.5.1
 			fail(c, .Enhance_Your_Calm)

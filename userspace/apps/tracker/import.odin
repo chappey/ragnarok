@@ -1,9 +1,9 @@
 package tracker
 
-import "lib:fmt"
 import "lib:ipc"
 import "lib:media/music_ui"
 import "lib:media/song"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/app"
 
@@ -14,7 +14,7 @@ IMPORT_ENDINGS :: ".mod .xm"
 g_imported: ui.Phrase // the name of the file that the song came from, while it has none of its own
 
 is_module :: proc "contextless" (name: string) -> bool {
-	return fmt.ends_fold(name, ".mod") || fmt.ends_fold(name, ".xm")
+	return strings.ends_fold(name, ".mod") || strings.ends_fold(name, ".xm")
 }
 
 // What a new .song file could be called
@@ -25,7 +25,7 @@ song_suggested :: proc "contextless" () -> string {
 		return "my song" + ENDING
 	}
 	text = {}
-	ui.phrase_add(&text, name[:len(name) - (3 if fmt.ends_fold(name, ".xm") else 4)], ENDING)
+	ui.phrase_add(&text, name[:len(name) - (3 if strings.ends_fold(name, ".xm") else 4)], ENDING)
 	return ui.phrase_text(&text)
 }
 

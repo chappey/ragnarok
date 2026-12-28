@@ -2,6 +2,8 @@ package terminal
 
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 
 // Names of files as they are typed: "name", "folder/name", "/name" from the top of the current
 // partition and "1:/name" from the top of another. * and ? in the last part stand for what is there.
@@ -67,7 +69,7 @@ path_below :: proc "contextless" (r: ^Reach, path: string) -> (below: string, ok
 	if len(path) < n || (len(path) > n && (r.single || path[n] != '/')) {
 		return
 	}
-	if !fmt.equal_fold(string(r.root[:n]), path[:n]) {
+	if !strings.equal_fold(string(r.root[:n]), path[:n]) {
 		return
 	}
 	return path[min(n + 1, len(path)):], true
@@ -92,7 +94,7 @@ path_find :: proc "contextless" (p: ^Path, text: string) -> bool {
 
 path_read :: proc "contextless" (p: ^Path, text: string) -> bool {
 	rest := text
-	number, digits := fmt.read_u64(text)
+	number, digits := strconv.read_u64(text)
 	if digits > 0 && digits < len(text) && text[digits] == ':' {
 		p.volume = u32(min(number, u64(max(u32)))) // the largest of which no volume has
 		p.count = 0
@@ -177,7 +179,7 @@ name_fits :: proc "contextless" (pattern, name: string) -> bool {
 			for n + 1 < len(name) && name[n + 1] & 0xC0 == 0x80 {
 				n += 1
 			}
-		case p < len(pattern) && fmt.lower(pattern[p]) == fmt.lower(name[n]):
+		case p < len(pattern) && strings.lower(pattern[p]) == strings.lower(name[n]):
 		case star >= 0:
 			star_n += 1
 			p, n = star + 1, star_n

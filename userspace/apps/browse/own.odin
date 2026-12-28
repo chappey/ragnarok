@@ -1,7 +1,7 @@
 package browse
 
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:strings"
 import "lib:ui/theme"
 import "lib:web/viewer"
 
@@ -73,9 +73,9 @@ own_page :: proc "contextless" (w: ^Text_Writer, address: string, post: bool) {
 	}
 	title, about := "", ""
 	switch {
-	case fmt.starts_fold(address, "about:"):
+	case strings.starts_fold(address, "about:"):
 		title, about = "There is no such page", "Bookmarks, history and downloads are in the menu at the top right."
-	case fmt.starts_fold(address, SOURCE) && !post:
+	case strings.starts_fold(address, SOURCE) && !post:
 		title, about = "This source is not there any more", "Go back to the page, and press <kbd>Ctrl+U</kbd> there."
 	case post:
 		title, about = "This page is not there any more", "It was the answer to a form. Go back, and send that again if you want to."

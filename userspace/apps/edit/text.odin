@@ -1,8 +1,8 @@
 package edit
 
 import "base:intrinsics"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:text/utf8"
 
 /*
 The text: bytes in a row. An edit is any number of changes at once, one for each cursor, and all of them are made in
@@ -269,7 +269,7 @@ character :: proc "contextless" (at: int) -> (c: rune, bytes: int) {
 	if at >= g.count {
 		return 0, 0
 	}
-	if c, bytes = fmt.utf8_read(g.text[at:g.count]); bytes == 0 {
+	if c, bytes = utf8.decode_rune(g.text[at:g.count]); bytes == 0 {
 		return 0xFFFD, 1
 	}
 	return

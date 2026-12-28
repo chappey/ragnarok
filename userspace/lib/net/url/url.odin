@@ -8,7 +8,8 @@ https://www.rfc-editor.org/rfc/rfc3986.html
 package url
 
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
 
 BYTES_MOST :: 8192 // our choice, and at least 8000: https://www.rfc-editor.org/rfc/rfc9110.html#section-4.1
 
@@ -25,9 +26,9 @@ Url :: struct {
 parse :: proc "contextless" (text: string) -> (url: Url, ok: bool) {
 	rest := text
 	url.port = 80
-	if fmt.starts_fold(rest, "http://") {
+	if strings.starts_fold(rest, "http://") {
 		rest = rest[7:]
-	} else if fmt.starts_fold(rest, "https://") {
+	} else if strings.starts_fold(rest, "https://") {
 		rest = rest[8:]
 		url.secure, url.port = true, 443
 	} else if web_scheme(split(rest).scheme) { // or a machine called http would be asked
@@ -63,7 +64,7 @@ parse :: proc "contextless" (text: string) -> (url: Url, ok: bool) {
 		}
 	}
 	if len(rest) > 1 {
-		port, digits := fmt.read_u64(rest[1:])
+		port, digits := strconv.read_u64(rest[1:])
 		if rest[0] != ':' || digits != len(rest) - 1 || port == 0 || port > 65535 {
 			return
 		}
@@ -84,7 +85,7 @@ parse :: proc "contextless" (text: string) -> (url: Url, ok: bool) {
 
 @(private)
 web_scheme :: proc "contextless" (scheme: string) -> bool {
-	return fmt.equal_fold(scheme, "http") || fmt.equal_fold(scheme, "https")
+	return strings.equal_fold(scheme, "http") || strings.equal_fold(scheme, "https")
 }
 
 /*
@@ -116,7 +117,7 @@ number_ok :: proc "contextless" (host: string) -> bool {
 			return false
 		}
 		part := rest if dot < 0 else rest[:dot]
-		value, digits := fmt.read_u64(part)
+		value, digits := strconv.read_u64(part)
 		if digits == 0 || digits != len(part) || value > 255 || digits > 1 && part[0] == '0' {
 			return false
 		}
@@ -128,7 +129,7 @@ number_ok :: proc "contextless" (host: string) -> bool {
 // If both have the same scheme, host and port: what one of them gets, the other may have as well.
 // https://www.rfc-editor.org/rfc/rfc9110.html#section-4.3.1
 same_origin :: proc "contextless" (a, b: Url) -> bool {
-	return a.secure == b.secure && a.port == b.port && fmt.equal_fold(a.host, b.host)
+	return a.secure == b.secure && a.port == b.port && strings.equal_fold(a.host, b.host)
 }
 
 // Appendix B. A part that is not there differs from one that is empty.
@@ -179,11 +180,11 @@ resolve :: proc "contextless" (into: []u8, base, reference: string) -> (text: st
 
 // The same with another way to such a name, for a program that is too small to carry the tables: Services 57.4
 resolve_with :: proc "contextless" (into: []u8, base, reference: string, host_reader: Host_Reader) -> (text: string, ok: bool) {
-	b, r := split(base), split(fmt.trim_controls(reference))
+	b, r := split(base), split(strings.trim_controls(reference))
 	bytes: [BYTES_MOST]u8
 	if len(reference) <= len(bytes) { // of the web, a longer one fits nowhere
 		w := Writer{into = bytes[:], plain = true}
-		write(&w, fmt.trim_controls(reference))
+		write(&w, strings.trim_controls(reference))
 		r = split(string(bytes[:w.count]))
 		if web_scheme(r.scheme if r.has_scheme else b.scheme) {
 			for &c in bytes[:w.count] {
@@ -193,7 +194,7 @@ resolve_with :: proc "contextless" (into: []u8, base, reference: string, host_re
 				c = '/' if c == '\\' else c
 			}
 			r = split(string(bytes[:w.count]))
-			if r.has_scheme && !r.has_authority && fmt.equal_fold(r.scheme, b.scheme) {
+			if r.has_scheme && !r.has_authority && strings.equal_fold(r.scheme, b.scheme) {
 				r.has_scheme = false
 			} else if r.has_authority && r.authority == "" || r.has_scheme && !r.has_authority {
 				start := 0

@@ -3,8 +3,9 @@ package dom
 
 import "base:intrinsics"
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:net/url"
+import "lib:strings"
+import "lib:text/utf8"
 import "lib:web/cors"
 import "lib:web/html"
 import "lib:web/js"
@@ -195,7 +196,7 @@ field_name :: proc "contextless" (vm: ^VM, v: Value) -> (name: Value, ok: bool) 
 		return js.UNDEFINED, js.throw_type(vm, "Invalid header name")
 	}
 	for c, i in transmute([]u8)text {
-		buffer[i] = fmt.lower(c)
+		buffer[i] = strings.lower(c)
 	}
 	return text_value(vm, string(buffer[:len(text)]))
 }
@@ -207,7 +208,7 @@ field_value :: proc "contextless" (vm: ^VM, v: Value) -> (value: Value, ok: bool
 	spend(of(vm), len(text) / 16)
 	text = cors.trim(text)
 	for rest := transmute([]u8)text; len(rest) > 0; {
-		c, size := fmt.utf8_read(rest)
+		c, size := utf8.decode_rune(rest)
 		if size == 0 || c > 0xFF || c == 0 || c == '\r' || c == '\n' {
 			return js.UNDEFINED, js.throw_type(vm, "Invalid header value")
 		}
@@ -951,7 +952,7 @@ method_take :: proc "contextless" (vm: ^VM, v: Value) -> (method: Value, ok: boo
 		return js.UNDEFINED, js.throw_type(vm, "'%s' is no valid HTTP method", text)
 	}
 	for one in ([?]string{"GET", "POST", "HEAD", "PUT", "DELETE", "OPTIONS"}) {
-		if fmt.equal_fold(one, text) {
+		if strings.equal_fold(one, text) {
 			return text_value(vm, one)
 		}
 	}
@@ -1272,7 +1273,7 @@ ask_send :: proc "contextless" (d: ^Dom, c: Call, fields: ^js.Array, body, owner
 			at += copy(lines.bytes[at:lines.length], name)
 			at += copy(lines.bytes[at:lines.length], ": ")
 			for rest := transmute([]u8)value; len(rest) > 0; { // one byte for each character
-				r, size := fmt.utf8_read(rest)
+				r, size := utf8.decode_rune(rest)
 				lines.bytes[at] = u8(r)
 				at += 1
 				rest = rest[max(size, 1):]
@@ -1488,7 +1489,7 @@ fields_read :: proc "contextless" (vm: ^VM, list: ^js.Array, fields: string) -> 
 			continue
 		}
 		for c, i in transmute([]u8)name {
-			buffer[i] = fmt.lower(c)
+			buffer[i] = strings.lower(c)
 		}
 		a := text_value(vm, string(buffer[:len(name)])) or_return
 		js.keep(vm, a)

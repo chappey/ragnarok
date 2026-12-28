@@ -1,11 +1,11 @@
 package terminal
 
 import "base:intrinsics"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
 import "lib:system/registry"
 import "lib:terminal/vt"
+import "lib:text/utf8"
 import "lib:ui/keys"
 import "lib:ui/theme"
 
@@ -302,7 +302,7 @@ lent_copy :: proc "contextless" (from, to: u64, bytes: []u8, already: int) -> (c
 				return
 			}
 			if .Second not_in cell.marks {
-				character, length := fmt.utf8_put(cell.character if cell.character != 0 else ' ')
+				character, length := utf8.encode_rune(cell.character if cell.character != 0 else ' ')
 				count += copy(bytes[count:], character[:length])
 			}
 		}

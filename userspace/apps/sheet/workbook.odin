@@ -1,9 +1,10 @@
 package sheet
 
+import "lib:strconv"
+import "lib:strings"
 import "lib:ui/app"
 import "lib:document/formulas"
 import "lib:draw"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:document/pdf_export"
 import "lib:ui/keys"
@@ -43,7 +44,7 @@ g_report: struct {
 
 is_workbook_name :: proc "contextless" (name: string) -> bool {
 	for ending in ([4]string{".xlsx", ".xlsm", ".xltx", ".xltm"}) {
-		if fmt.ends_fold(name, ending) {
+		if strings.ends_fold(name, ending) {
 			return true
 		}
 	}
@@ -274,7 +275,7 @@ report_add :: proc "contextless" (parts: ..string) {
 @(private="file")
 report_count :: proc "contextless" (count: int, one, more: string) {
 	digits: [20]u8
-	report_add(fmt.format_u64(&digits, u64(count)), " ", one if count == 1 else more)
+	report_add(strconv.format_u64(&digits, u64(count)), " ", one if count == 1 else more)
 }
 
 // With the name of its sheet if there are several
@@ -400,7 +401,7 @@ report_rows :: proc "contextless" (width: int) -> (count: int) {
 			columns += 1 if text[end] & 0xC0 != 0x80 else 0
 			end += 1
 		}
-		if end < len(text) && text[end] != '\n' && !fmt.is_space(text[end]) && last > at {
+		if end < len(text) && text[end] != '\n' && !strings.is_space(text[end]) && last > at {
 			end = last
 		}
 		g_report.rows[count] = {at, end}

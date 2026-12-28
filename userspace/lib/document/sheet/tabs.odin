@@ -3,6 +3,8 @@ package lib_sheet
 
 import "lib:document/formulas"
 import "lib:fmt"
+import "lib:strings"
+import "lib:text/utf8"
 
 /*
 Several sheets in one file. All cells are in one store with one graph and one list of changes, and each knows which sheet it is
@@ -105,8 +107,8 @@ lower :: proc "contextless" (c: rune) -> rune {
 names_equal :: proc "contextless" (a, b: string) -> bool {
 	x, y := a, b
 	for len(x) > 0 && len(y) > 0 {
-		c, c_count := fmt.utf8_read(transmute([]u8)x)
-		d, d_count := fmt.utf8_read(transmute([]u8)y)
+		c, c_count := utf8.decode_rune(transmute([]u8)x)
+		d, d_count := utf8.decode_rune(transmute([]u8)y)
 		if c_count == 0 || d_count == 0 || lower(c) != lower(d) {
 			return false
 		}
@@ -152,7 +154,7 @@ tab_read :: proc "contextless" (s: ^Sheet, formula: string, start: int, r: formu
 name_check :: proc "contextless" (s: ^Sheet, name: string, own: ^Tab = nil) -> Name_Fault {
 	units, blank := 0, true
 	for at := 0; at < len(name); {
-		c, count := fmt.utf8_read((transmute([]u8)name)[at:])
+		c, count := utf8.decode_rune((transmute([]u8)name)[at:])
 		switch {
 		case count == 0 || c < ' ' || c == 0x7F: return .Sign
 		case c == '[' || c == ']' || c == ':' || c == '*' || c == '?' || c == '/' || c == '\\': return .Sign
@@ -165,7 +167,7 @@ name_check :: proc "contextless" (s: ^Sheet, name: string, own: ^Tab = nil) -> N
 	case blank:                                         return .Blank
 	case units > NAME_UNITS_MOST:                       return .Long
 	case name[0] == '\'' || name[len(name) - 1] == '\'': return .Quote
-	case fmt.equal_fold(name, "History"):               return .History
+	case strings.equal_fold(name, "History"):               return .History
 	}
 	if other := tab_find(s, name); other != nil && other != own {
 		return .Taken
@@ -203,7 +205,7 @@ name_make :: proc "contextless" (s: ^Sheet, wanted: string, into: ^[NAME_BYTES]u
 	kept: [NAME_BYTES]u8
 	count, units := 0, 0
 	for at := 0; at < len(wanted); {
-		c, size := fmt.utf8_read((transmute([]u8)wanted)[at:])
+		c, size := utf8.decode_rune((transmute([]u8)wanted)[at:])
 		part := wanted[at:][:max(size, 1)]
 		at += len(part)
 		if size == 0 || c < ' ' || c == 0x7F || c == '[' || c == ']' || c == ':' || c == '*' || c == '?' || c == '/' || c == '\\' || c == '\'' && units == 0 {

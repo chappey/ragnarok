@@ -1,8 +1,8 @@
 #+vet !unused-procedures
 package lib_formulas
 
-import "lib:fmt"
 import "lib:math"
+import "lib:strconv"
 import "lib:time"
 
 // Numbers rounded in decimal, as people do it: 2.675 has a 5 there for them, though the f64 is a bit below.
@@ -224,6 +224,6 @@ exponent_format :: proc "contextless" (buffer: ^[FORMAT_BYTES]u8, number: f64, d
 	count += copy(buffer[count:], front)
 	count += copy(buffer[count:], "e-" if exponent < 0 else "e")
 	digits_buffer: [20]u8
-	count += copy(buffer[count:], fmt.format_u64(&digits_buffer, u64(abs(exponent))))
+	count += copy(buffer[count:], strconv.format_u64(&digits_buffer, u64(abs(exponent))))
 	return string(buffer[:count])
 }

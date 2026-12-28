@@ -1,8 +1,8 @@
 package storage
 
 import "lib:dsa"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/launch"
 import "lib:ui"
 import "lib:ui/app"
@@ -253,8 +253,8 @@ row_before :: proc "contextless" (a, b: ^Row) -> bool {
 		return a^ < b^
 	}
 	x, y := row_name(a^), row_name(b^)
-	if fmt.before_fold(x, y) || fmt.before_fold(y, x) {
-		return fmt.before_fold(x, y)
+	if strings.before_fold(x, y) || strings.before_fold(y, x) {
+		return strings.before_fold(x, y)
 	}
 	return a^ < b^
 }
@@ -281,7 +281,7 @@ rows_build :: proc "contextless" () {
 	map_forget()
 	if g_wanted_count > 0 && !g_files_due && !g_listing.shows {
 		for i in 0 ..< g_file_count {
-			if fmt.starts_fold(file_name(i), string(g_wanted[:g_wanted_count])) {
+			if strings.starts_fold(file_name(i), string(g_wanted[:g_wanted_count])) {
 				g_followed = Row(FOLDERS_MOST + i)
 				break
 			}
@@ -415,7 +415,7 @@ row_remove :: proc "contextless" (how: Asks) {
 	} else if error := ipc.fs_call(files, .Remove, path_text(&path)); error != .None {
 		message_set("Cannot delete it: ", ipc.fs_error_text(error))
 		return
-	} else if fmt.equal_fold(above, TRASH_FILES) && app.g_folders[g_folders[g_open].given].root_count == 0 {
+	} else if strings.equal_fold(above, TRASH_FILES) && app.g_folders[g_folders[g_open].given].root_count == 0 {
 		trash_note_remove(files, name)
 	}
 	count, size, missed := 1, row_size(row), 0

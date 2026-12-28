@@ -1,8 +1,9 @@
 #+vet !unused-procedures
 package js
 
-import "lib:fmt"
 import "lib:math"
+import "lib:strconv"
+import "lib:strings"
 
 /*
 Date: https://262.ecma-international.org/11.0/#sec-date-objects
@@ -395,7 +396,7 @@ DATE_FORMS := [Date_Form]Method {
 @(private="file")
 put_digits :: proc "contextless" (b: ^Builder, number: f64, least: int) {
 	buffer: [20]u8
-	text := fmt.format_u64(&buffer, u64(abs(number)))
+	text := strconv.format_u64(&buffer, u64(abs(number)))
 	for _ in len(text) ..< least {
 		put_unit(b, '0')
 	}
@@ -702,7 +703,7 @@ zone_named :: proc "contextless" (word: string) -> (hours: int, ok: bool) {
 		{"MST", -7}, {"MDT", -6}, {"PST", -8}, {"PDT", -7},
 	}
 	for zone in ZONES {
-		if fmt.equal_fold(zone.name, word) {
+		if strings.equal_fold(zone.name, word) {
 			return zone.hours, true
 		}
 	}
@@ -753,7 +754,7 @@ loose_time :: proc "contextless" (text: string) -> (t: f64, is_local, ok: bool) 
 			case wants_minutes: zone, wants_minutes = zone + number, false
 			case number < limit:
 				times[time_count], time_count = number, 4
-				if next := peek(&r); !is_end(&r) && !fmt.is_space(next) && next != '+' && next != '-' && next | 0x20 != 'z' {
+				if next := peek(&r); !is_end(&r) && !strings.is_space(next) && next != '+' && next != '-' && next | 0x20 != 'z' {
 					return
 				}
 			case count == len(numbers): return
@@ -771,14 +772,14 @@ loose_time :: proc "contextless" (text: string) -> (t: f64, is_local, ok: bool) 
 			word := text[start:r.at]
 			is_month := false
 			for name, i in MONTHS {
-				if fmt.starts_fold(word, name) {
+				if strings.starts_fold(word, name) {
 					month, is_month = i, true
 				}
 			}
 			hours, is_zone := zone_named(word)
 			switch {
 			case is_month: take(&r, '-')
-			case time_count > 0 && (fmt.equal_fold(word, "am") || fmt.equal_fold(word, "pm")): half = 12 if word[0] | 0x20 == 'p' else 0
+			case time_count > 0 && (strings.equal_fold(word, "am") || strings.equal_fold(word, "pm")): half = 12 if word[0] | 0x20 == 'p' else 0
 			case is_zone && has_number: zone_sign, zone, wants_minutes = -1 if hours < 0 else 1, abs(hours) * 60, false
 			case has_number || peek(&r) >= '0' && peek(&r) <= '9': return
 			}

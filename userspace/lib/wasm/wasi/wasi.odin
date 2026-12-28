@@ -10,8 +10,8 @@ its output and one for its input. Services 67
 package wasi
 
 import "base:intrinsics"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:wasm"
 
 MODULE       :: "wasi_snapshot_preview1" // #wasi_snapshot_preview1
@@ -475,7 +475,7 @@ errno_text :: proc "contextless" (error: Errno) -> string {
 path_hash :: proc "contextless" (folder: int, path: string, name := "") -> u64 {
 	add :: proc "contextless" (hash: ^u64, text: string) {
 		for i in 0 ..< len(text) {
-			hash^ = (hash^ ~ u64(fmt.lower(text[i]))) * 1099511628211
+			hash^ = (hash^ ~ u64(strings.lower(text[i]))) * 1099511628211
 		}
 	}
 	hash := u64(14695981039346656037) ~ u64(folder + 1)

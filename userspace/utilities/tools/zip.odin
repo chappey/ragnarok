@@ -1,8 +1,8 @@
 package tools
 
 import "lib:compress/inflate"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/utility"
 import archive "lib:compress/zip"
 
@@ -27,7 +27,7 @@ lists_begin :: proc "contextless" () {
 name_hash :: proc "contextless" (name: string) -> u64 {
 	hash := u64(0xCBF29CE484222325) // FNV-1a
 	for c in transmute([]u8)name {
-		hash = (hash ~ u64(fmt.lower(c))) * 0x100000001B3
+		hash = (hash ~ u64(strings.lower(c))) * 0x100000001B3
 	}
 	return max(hash &~ 1, 2)
 }

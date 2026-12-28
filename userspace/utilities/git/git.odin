@@ -12,9 +12,9 @@ Try: git log --oneline -5
 */
 package git_tool
 
-import "lib:fmt"
 import "lib:git"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/utility"
 
 g_store: git.Store
@@ -141,7 +141,7 @@ revision_add :: proc "contextless" (text: string) -> bool {
 		g_revision_count += 1
 		return true
 	}
-	if at := fmt.find_fold(text, ".."); at >= 0 && text != ".." && !git.begins(text, "../") {
+	if at := strings.find_fold(text, ".."); at >= 0 && text != ".." && !git.begins(text, "../") {
 		if git.begins(text[at:], "...") {
 			utility.fail("three dots are not supported, only two: ", text)
 		}

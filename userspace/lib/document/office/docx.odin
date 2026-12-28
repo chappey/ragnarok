@@ -6,7 +6,9 @@ import "lib:document/bundle"
 import "lib:document/formulas"
 import "lib:encoding/hex"
 import "lib:encoding/xml"
-import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
+import "lib:text/utf8"
 
 /*
 Texts: ECMA-376-1, clause 17. The main part has paragraphs (17.3.1) of runs (17.3.2) and tables (17.4). What a paragraph is, a
@@ -444,11 +446,11 @@ looks_read :: proc "contextless" (d: ^Document, path: string) -> Error {
 		switch t.name {
 		case "name":
 			name := value_of(&t)
-			if is_paragraph && fmt.starts_fold(name, "heading ") && len(name) == 9 && name[8] >= '1' && name[8] <= '9' {
+			if is_paragraph && strings.starts_fold(name, "heading ") && len(name) == 9 && name[8] >= '1' && name[8] <= '9' {
 				style.outline = i8(name[8] - '1') if style.outline < 0 else style.outline
 			}
-			style.is_title = is_paragraph && fmt.equal_fold(name, "title")
-			style.is_quote = is_paragraph && (fmt.equal_fold(name, "quote") || fmt.equal_fold(name, "intense quote") || fmt.equal_fold(name, "quotations"))
+			style.is_title = is_paragraph && strings.equal_fold(name, "title")
+			style.is_quote = is_paragraph && (strings.equal_fold(name, "quote") || strings.equal_fold(name, "intense quote") || strings.equal_fold(name, "quotations"))
 		case "basedOn":    style.based_on = id_hash(value_of(&t))
 		case "outlineLvl": style.outline = i8(integer_value(&t, 0, 9, 9))
 		case "ilvl":       style.level = i8(integer_value(&t, 0, LEVELS - 1, 0))
@@ -703,7 +705,7 @@ number_write :: proc "contextless" (into: []u8, value: int, format: Number_Forma
 		}
 		if format == .Roman_Small {
 			for &c in into[:count] {
-				c = fmt.lower(c)
+				c = strings.lower(c)
 			}
 		}
 		return
@@ -723,7 +725,7 @@ number_write :: proc "contextless" (into: []u8, value: int, format: Number_Forma
 	case .Decimal:
 	}
 	digits: [20]u8
-	return count + copy(into[count:], fmt.format_u64(&digits, u64(max(value, 0))))
+	return count + copy(into[count:], strconv.format_u64(&digits, u64(max(value, 0))))
 }
 
 // -- The text --
@@ -936,7 +938,7 @@ link_hand :: proc "contextless" (d: ^Document, address: string, is_inside: bool,
 code_take :: proc "contextless" (d: ^Document, code: string) -> (is_link: bool, error: Error) {
 	at := 0
 	word :: proc "contextless" (code: string, at: ^int) -> string {
-		for at^ < len(code) && fmt.is_space(code[at^]) {
+		for at^ < len(code) && strings.is_space(code[at^]) {
 			at^ += 1
 		}
 		first := at^
@@ -949,12 +951,12 @@ code_take :: proc "contextless" (d: ^Document, code: string) -> (is_link: bool, 
 			at^ = min(at^ + 1, len(code))
 			return text
 		}
-		for at^ < len(code) && !fmt.is_space(code[at^]) {
+		for at^ < len(code) && !strings.is_space(code[at^]) {
 			at^ += 1
 		}
 		return code[first:at^]
 	}
-	if !fmt.equal_fold(word(code, &at), "HYPERLINK") {
+	if !strings.equal_fold(word(code, &at), "HYPERLINK") {
 		return
 	}
 	address, place := "", ""
@@ -1061,7 +1063,7 @@ vml_length :: proc "contextless" (style, name: string) -> int {
 		}
 		one := formulas.trim(style[first:at])
 		at += 1
-		if !fmt.starts_fold(one, name) || len(one) <= len(name) || one[len(name)] != ':' {
+		if !strings.starts_fold(one, name) || len(one) <= len(name) || one[len(name)] != ':' {
 			continue
 		}
 		value := formulas.trim(one[len(name) + 1:])
@@ -1089,7 +1091,7 @@ vml_length :: proc "contextless" (style, name: string) -> int {
 @(private = "file")
 symbol_of :: proc "contextless" (font: string, code: int) -> string {
 	code := code & 0xFF if code >= 0xF000 && code <= 0xF0FF else code
-	if fmt.starts_fold(font, "Wingdings") {
+	if strings.starts_fold(font, "Wingdings") {
 		switch code {
 		case 0x6C, 0x9F:       return "•"
 		case 0x6E, 0xA7:       return "■"
@@ -1101,7 +1103,7 @@ symbol_of :: proc "contextless" (font: string, code: int) -> string {
 		}
 		return "□"
 	}
-	if fmt.equal_fold(font, "Symbol") {
+	if strings.equal_fold(font, "Symbol") {
 		switch code {
 		case 0x61: return "α"
 		case 0x62: return "β"
@@ -1281,7 +1283,7 @@ element_open :: proc "contextless" (d: ^Document, t: ^xml.Token) -> Error {
 			return text_hand(d, sign)
 		}
 		if code >= ' ' {
-			bytes, count := fmt.utf8_put(rune(code))
+			bytes, count := utf8.encode_rune(rune(code))
 			return text_hand(d, string(bytes[:count]))
 		}
 	case "del", "moveFrom":

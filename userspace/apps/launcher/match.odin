@@ -1,6 +1,6 @@
 package launcher
 
-import "lib:fmt"
+import "lib:strings"
 
 /*
 How well a name fits what was typed: the letters have to be in it in that order, and count for more side by side or
@@ -44,10 +44,10 @@ fuzzy :: proc "contextless" (text, query: string) -> (points: int, marks: Marks,
 	count := min(len(text), TEXT_MOST)
 	at := 0
 	for i := 0; i < count && at < len(query); i += 1 { // most names end here
-		at += 1 if fmt.lower(text[i]) == fmt.lower(query[at]) else 0
+		at += 1 if strings.lower(text[i]) == strings.lower(query[at]) else 0
 	}
 	if at < len(query) || len(query) > QUERY_MOST {
-		first := fmt.find_fold(text[:count], query)
+		first := strings.find_fold(text[:count], query)
 		if first < 0 {
 			return
 		}
@@ -60,7 +60,7 @@ fuzzy :: proc "contextless" (text, query: string) -> (points: int, marks: Marks,
 	@(static) best: [QUERY_MOST][TEXT_MOST]i16 // with this letter of the query at that one of the text
 	@(static) from: [QUERY_MOST][TEXT_MOST]u8 // where the letter before is then
 	for i in 0 ..< len(query) {
-		wanted := fmt.lower(query[i])
+		wanted := strings.lower(query[i])
 		far, far_at := i16(NOTHING), 0 // the best for the letter before, if others lie between
 		for j in 0 ..< count {
 			if i > 0 && j >= 2 {
@@ -70,7 +70,7 @@ fuzzy :: proc "contextless" (text, query: string) -> (points: int, marks: Marks,
 				far -= SKIPPED if far > NOTHING else 0
 			}
 			best[i][j] = NOTHING
-			if fmt.lower(text[j]) != wanted {
+			if strings.lower(text[j]) != wanted {
 				continue
 			}
 			own := i16(LETTER)

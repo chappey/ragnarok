@@ -2,8 +2,9 @@
 package lib_formulas
 
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:math"
+import "lib:strconv"
+import "lib:strings"
 
 // What a line of text comes to. It knows nothing of a window, and any text is safe: its length and how deep it
 // nests are bounded, and what has no result is an Error with its place. With cells it is a formula of a spreadsheet, of
@@ -267,20 +268,20 @@ parentheses_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) 
 @(private="file")
 name_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 	at := p.at
-	for p.at < len(p.text) && fmt.lower(p.text[p.at]) >= 'a' && fmt.lower(p.text[p.at]) <= 'z' {
+	for p.at < len(p.text) && strings.lower(p.text[p.at]) >= 'a' && strings.lower(p.text[p.at]) <= 'z' {
 		p.at += 1
 	}
 	name := p.text[at:p.at]
-	if fmt.equal_fold(name, "ans") {
+	if strings.equal_fold(name, "ans") {
 		return {number = p.ans.number, bits = p.ans.bits & mask(p.width)}, true
 	}
 	if p.mode == .Standard {
 		switch {
-		case fmt.equal_fold(name, "pi"): return {number = math.PI}, true
-		case fmt.equal_fold(name, "e"):  return {number = math.E}, true
+		case strings.equal_fold(name, "pi"): return {number = math.PI}, true
+		case strings.equal_fold(name, "e"):  return {number = math.E}, true
 		}
 		for known, function in FUNCTIONS {
-			if fmt.equal_fold(name, known) {
+			if strings.equal_fold(name, known) {
 				if next(p) != '(' {
 					return {}, fail(p, .No_Argument, p.at)
 				}
@@ -392,7 +393,7 @@ literal_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 	at := p.at
 	base := u64(10)
 	if p.text[at] == '0' && at + 1 < len(p.text) {
-		switch fmt.lower(p.text[at + 1]) {
+		switch strings.lower(p.text[at + 1]) {
 		case 'x': base = 16
 		case 'b': base = 2
 		case 'o': base = 8
@@ -448,11 +449,11 @@ decimal_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 	if !any {
 		return {}, fail(p, .Unfinished if p.at == len(p.text) else .Unexpected, p.at)
 	}
-	if p.at < len(p.text) && fmt.lower(p.text[p.at]) == 'e' {
+	if p.at < len(p.text) && strings.lower(p.text[p.at]) == 'e' {
 		start := p.at + 1
 		minus := start < len(p.text) && p.text[start] == '-'
 		start += 1 if minus || start < len(p.text) && p.text[start] == '+' else 0
-		if size, count := fmt.read_u64(p.text[start:]); count > 0 {
+		if size, count := strconv.read_u64(p.text[start:]); count > 0 {
 			exponent += int(min(size, 9999)) * (-1 if minus else 1)
 			p.at = start + count
 		}

@@ -1,6 +1,6 @@
 package edit
 
-import "lib:fmt"
+import "lib:strings"
 
 /*
 The smaller languages. As in syntax.odin, each procedure says where the token at a place ends and what it is. They know
@@ -94,7 +94,7 @@ css_token :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> (end: int,
 		return dashed_end(text, from + 1), .Constant
 	case c == '#':
 		return dashed_end(text, from + 1), .Number if l.depth > 0 else .Name
-	case fmt.is_digit(c) || (c == '.' && from + 1 < len(text) && fmt.is_digit(text[from + 1])):
+	case strings.is_digit(c) || (c == '.' && from + 1 < len(text) && strings.is_digit(text[from + 1])):
 		for end = from + 1; end < len(text) && (is_name(text[end]) || text[end] == '.' || text[end] == '%'); {
 			end += 1
 		}
@@ -301,7 +301,7 @@ shell_token :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> (end: in
 	}
 	digits := true
 	for d in text[from:end] {
-		digits &&= fmt.is_digit(d)
+		digits &&= strings.is_digit(d)
 	}
 	return end, .Number if digits else .Plain
 }
@@ -332,7 +332,7 @@ c_token :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> (end: int, t
 		return name_end(text, space_end(text, from + 1)), .Directive
 	case c == '<' && c_includes(text[l.start:from]):
 		return until(text, from, ">") + 1, .String
-	case fmt.is_digit(c):
+	case strings.is_digit(c):
 		for end = from + 1; end < len(text) && (is_name(text[end]) || text[end] == '.' || text[end] == '\''); {
 			end += 1
 		}

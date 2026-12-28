@@ -1,6 +1,6 @@
 package browse
 
-import "lib:fmt"
+import "lib:strings"
 
 /*
 How well a page fits what is being typed, for the list below the address and the search of the drawer. Letters of
@@ -36,7 +36,7 @@ words_of :: proc "contextless" (text: string) -> (w: Words) {
 address_plain :: proc "contextless" (address: string) -> string {
 	rest := address
 	for start in ([3]string{"https://", "http://", "www."}) {
-		if len(rest) > len(start) && fmt.starts_fold(rest, start) {
+		if len(rest) > len(start) && strings.starts_fold(rest, start) {
 			rest = rest[len(start):]
 		}
 	}
@@ -47,7 +47,7 @@ address_plain :: proc "contextless" (address: string) -> string {
 address_host :: proc "contextless" (address: string) -> string {
 	plain := address
 	for start in ([2]string{"https://", "http://"}) {
-		if fmt.starts_fold(plain, start) {
+		if strings.starts_fold(plain, start) {
 			plain = plain[len(start):]
 		}
 	}
@@ -78,23 +78,23 @@ match_quality :: proc "contextless" (words: ^Words, address, title: string, loos
 		return 0
 	}
 	is_front := len(plain) <= host + 1
-	return sum / words.count + (20 if is_front && fmt.starts_fold(plain, words.texts[0]) else 0)
+	return sum / words.count + (20 if is_front && strings.starts_fold(plain, words.texts[0]) else 0)
 }
 
 @(private = "file")
 is_word :: proc "contextless" (c: u8) -> bool {
-	return c >= '0' && c <= '9' || fmt.lower(c) >= 'a' && fmt.lower(c) <= 'z' || c >= 0x80
+	return c >= '0' && c <= '9' || strings.lower(c) >= 'a' && strings.lower(c) <= 'z' || c >= 0x80
 }
 
 // How well one word fits: our choice, all of these numbers.
 @(private = "file")
 word_quality :: proc "contextless" (word, plain: string, host: int, title: string, loosely: bool) -> int {
-	if fmt.starts_fold(plain, word) {
+	if strings.starts_fold(plain, word) {
 		return 100
 	}
 	best := 0
 	for from := 0; from < len(plain); { // each place in the address that has it
-		at := fmt.find_fold(plain[from:], word)
+		at := strings.find_fold(plain[from:], word)
 		if at < 0 {
 			break
 		}
@@ -107,7 +107,7 @@ word_quality :: proc "contextless" (word, plain: string, host: int, title: strin
 		from = at + 1
 	}
 	for from := 0; from < len(title); {
-		at := fmt.find_fold(title[from:], word)
+		at := strings.find_fold(title[from:], word)
 		if at < 0 {
 			break
 		}
@@ -140,7 +140,7 @@ begins_words :: proc "contextless" (letters, title: string) -> bool {
 		}
 		at := first
 		for i in 0 ..< len(letters) {
-			if at >= len(title) || fmt.lower(title[at]) != fmt.lower(letters[i]) {
+			if at >= len(title) || strings.lower(title[at]) != strings.lower(letters[i]) {
 				continue next
 			}
 			for at < len(title) && is_word(title[at]) {
@@ -162,7 +162,7 @@ scattered :: proc "contextless" (word, text: string) -> int {
 	for from := 0; from < len(text); {
 		end, found := from, 0
 		for end < len(text) && found < len(word) {
-			found += int(fmt.lower(text[end]) == fmt.lower(word[found]))
+			found += int(strings.lower(text[end]) == strings.lower(word[found]))
 			end += 1
 		}
 		if found < len(word) {
@@ -171,7 +171,7 @@ scattered :: proc "contextless" (word, text: string) -> int {
 		start := end // and back, for the shortest that ends there
 		for found > 0 {
 			start -= 1
-			found -= int(fmt.lower(text[start]) == fmt.lower(word[found - 1]))
+			found -= int(strings.lower(text[start]) == strings.lower(word[found - 1]))
 		}
 		if length := end - start; length <= 3 * len(word) { // our choice: or a long address would fit everything
 			best = max(best, 10 + 20 * len(word) / length)

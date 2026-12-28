@@ -1,7 +1,7 @@
 package css
 
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:strings"
 import "lib:web/html"
 
 // Takes a style sheet apart. https://www.w3.org/TR/css-syntax-3/#tokenization
@@ -57,7 +57,7 @@ is_name_start :: proc "contextless" (c: u8) -> bool {
 
 @(private)
 is_name :: proc "contextless" (c: u8) -> bool {
-	return is_name_start(c) || fmt.is_digit(c) || c == '-'
+	return is_name_start(c) || strings.is_digit(c) || c == '-'
 }
 
 // https://www.w3.org/TR/css-syntax-3/#would-start-an-identifier
@@ -75,9 +75,9 @@ is_ident_next :: proc "contextless" (r: ^Reader, ahead := 0) -> bool {
 is_number_next :: proc "contextless" (r: ^Reader) -> bool {
 	a, b := peek(r), peek(r, 1)
 	if a == '+' || a == '-' {
-		return fmt.is_digit(b) || (b == '.' && fmt.is_digit(peek(r, 2)))
+		return strings.is_digit(b) || (b == '.' && strings.is_digit(peek(r, 2)))
 	}
-	return fmt.is_digit(a) || (a == '.' && fmt.is_digit(b))
+	return strings.is_digit(a) || (a == '.' && strings.is_digit(b))
 }
 
 // https://www.w3.org/TR/css-syntax-3/#consume-token
@@ -326,26 +326,26 @@ number_take :: proc "contextless" (r: ^Reader) -> (value: f32, whole: bool) {
 		sign = -1 if c == '-' else 1
 		r.at += 1
 	}
-	for r.at < r.end && fmt.is_digit(b[r.at]) {
+	for r.at < r.end && strings.is_digit(b[r.at]) {
 		sum = min(sum * 10 + f64(b[r.at] - '0'), 1e12)
 		r.at += 1
 	}
-	if peek(r) == '.' && fmt.is_digit(peek(r, 1)) {
+	if peek(r) == '.' && strings.is_digit(peek(r, 1)) {
 		whole = false
 		r.at += 1
 		part := f64(0.1)
-		for r.at < r.end && fmt.is_digit(b[r.at]) {
+		for r.at < r.end && strings.is_digit(b[r.at]) {
 			sum += part * f64(b[r.at] - '0')
 			part /= 10
 			r.at += 1
 		}
 	}
-	if c := peek(r); (c == 'e' || c == 'E') && (fmt.is_digit(peek(r, 1)) || ((peek(r, 1) == '-' || peek(r, 1) == '+') && fmt.is_digit(peek(r, 2)))) {
+	if c := peek(r); (c == 'e' || c == 'E') && (strings.is_digit(peek(r, 1)) || ((peek(r, 1) == '-' || peek(r, 1) == '+') && strings.is_digit(peek(r, 2)))) {
 		whole = false
 		less := peek(r, 1) == '-'
-		r.at += 1 if fmt.is_digit(peek(r, 1)) else 2
+		r.at += 1 if strings.is_digit(peek(r, 1)) else 2
 		power := 0
-		for r.at < r.end && fmt.is_digit(b[r.at]) {
+		for r.at < r.end && strings.is_digit(b[r.at]) {
 			power = min(power * 10 + int(b[r.at] - '0'), 30)
 			r.at += 1
 		}

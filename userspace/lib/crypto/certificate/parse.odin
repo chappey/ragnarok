@@ -2,7 +2,8 @@
 // slice of the certificate. RFC 5280, 4: https://www.rfc-editor.org/rfc/rfc5280.html#section-4
 package certificate
 
-import "../../fmt"
+import "../../strconv"
+import "../../strings"
 import "../../time"
 import "../curve"
 
@@ -275,7 +276,7 @@ issuer_url_read :: proc "contextless" (value: ^Der) -> string {
 		one := Der{data = der_read(&list, SEQUENCE)}
 		method := der_read(&one, OID)
 		tag, name, _ := der_next(&one)
-		if string(method) == OID_ISSUERS && tag == URI && fmt.starts_fold(string(name), START) {
+		if string(method) == OID_ISSUERS && tag == URI && strings.starts_fold(string(name), START) {
 			return string(name)
 		}
 	}
@@ -290,8 +291,8 @@ time_read :: proc "contextless" (d: ^Der) -> (seconds: i64, ok: bool) {
 	if (tag != UTC_TIME && tag != GENERALIZED_TIME) || len(text) != year_digits + 11 || text[len(text) - 1] != 'Z' {
 		return
 	}
-	year, year_count := fmt.read_u64(string(text[:year_digits]))
-	rest, rest_count := fmt.read_u64(string(text[year_digits:]))
+	year, year_count := strconv.read_u64(string(text[:year_digits]))
+	rest, rest_count := strconv.read_u64(string(text[year_digits:]))
 	if year_count != year_digits || rest_count != 10 {
 		return
 	}

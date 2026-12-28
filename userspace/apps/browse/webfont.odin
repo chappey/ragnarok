@@ -4,9 +4,9 @@ import "base:intrinsics"
 import "lib:compress/brotli"
 import "lib:draw/font"
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:net/url"
+import "lib:strings"
 import "lib:web/css"
 import "lib:web/html"
 
@@ -283,7 +283,7 @@ sheet_scan :: proc "contextless" (text: string, sheet: int) {
 			}
 		case '}':
 			if head != "" {
-				if fmt.starts_fold(head, "@font-face") {
+				if strings.starts_fold(head, "@font-face") {
 					face_read(text[start:i], sheet)
 				} else if head[0] != '@' {
 					names_read(head, text[start:i])
@@ -341,7 +341,7 @@ name_hash :: proc "contextless" (name: string) -> (h: u64) {
 	}
 	h = 0xCBF2_9CE4_8422_2325
 	for c in transmute([]u8)plain {
-		h = (h ~ u64(fmt.lower(c))) * 0x100_0000_01B3
+		h = (h ~ u64(strings.lower(c))) * 0x100_0000_01B3
 	}
 	return max(h, 1)
 }
@@ -367,17 +367,17 @@ near_of :: proc "contextless" (list: string) -> (near: css.Family, ok: bool) {
 	at := 0
 	for name in part_next(list, &at) {
 		for word in ([6]string{"mono", "courier", "consol", "menlo", "code", "icon"}) {
-			if fmt.find_fold(name, word) >= 0 {
+			if strings.find_fold(name, word) >= 0 {
 				return
 			}
 		}
 		for word in ([12]string{"sans", "arial", "helvetica", "verdana", "tahoma", "system-ui", "segoe", "roboto", "calibri", "geneva", "inter", "ubuntu"}) {
-			if fmt.find_fold(name, word) >= 0 {
+			if strings.find_fold(name, word) >= 0 {
 				return .Sans, true
 			}
 		}
 		for word in ([8]string{"serif", "georgia", "times", "palatino", "garamond", "cambria", "charter", "baskerville"}) {
-			if fmt.find_fold(name, word) >= 0 {
+			if strings.find_fold(name, word) >= 0 {
 				return .Serif, true
 			}
 		}
@@ -399,7 +399,7 @@ names_read :: proc "contextless" (selector, body: string) {
 		if !is_variable && !html.same(name, "font-family") {
 			continue
 		}
-		if fmt.starts_fold(value, "var(") {
+		if strings.starts_fold(value, "var(") {
 			end := 4
 			for end < len(value) && value[end] != ')' && value[end] != ',' {
 				end += 1
@@ -443,7 +443,7 @@ face_read :: proc "contextless" (body: string, sheet: int) {
 		switch {
 		case html.same(name, "font-family"): r.family = name_hash(value)
 		case html.same(name, "font-style"):
-			if !fmt.starts_fold(value, "normal") { // text that leans is made from the upright one
+			if !strings.starts_fold(value, "normal") { // text that leans is made from the upright one
 				return
 			}
 		case html.same(name, "font-weight"):
@@ -455,7 +455,7 @@ face_read :: proc "contextless" (body: string, sheet: int) {
 		case html.same(name, "src"):
 			from := 0
 			for part in part_next(value, &from) {
-				start := fmt.find_fold(part, "url(")
+				start := strings.find_fold(part, "url(")
 				if start < 0 {
 					continue
 				}
@@ -469,9 +469,9 @@ face_read :: proc "contextless" (body: string, sheet: int) {
 				}
 				fits := 0
 				switch {
-				case fmt.starts_fold(link, "data:"):
-				case fmt.find_fold(part, "woff2") >= 0: fits = 2
-				case fmt.find_fold(part, "truetype") >= 0, fmt.find_fold(part, ".ttf") >= 0: fits = 1
+				case strings.starts_fold(link, "data:"):
+				case strings.find_fold(part, "woff2") >= 0: fits = 2
+				case strings.find_fold(part, "truetype") >= 0, strings.find_fold(part, ".ttf") >= 0: fits = 1
 				}
 				if fits > best {
 					text, ok := url.resolve(r.address.bytes[:], sheet_address(sheet), link)
@@ -489,7 +489,7 @@ face_read :: proc "contextless" (body: string, sheet: int) {
 // One number, or two for a font that has all between them. https://www.w3.org/TR/css-fonts-4/#font-prop-desc
 @(private = "file")
 weight_read :: proc "contextless" (value: string) -> (least, most: int) {
-	if fmt.starts_fold(value, "bold") {
+	if strings.starts_fold(value, "bold") {
 		return 700, 700
 	}
 	numbers := [2]int{400, 0}

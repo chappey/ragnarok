@@ -1,9 +1,10 @@
 package sheet
 
+import "lib:fmt"
+import "lib:strings"
 import "lib:ui/app"
 import "lib:document/formulas"
 import "lib:dsa"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:document/pdf_export"
 import "lib:ui/keys"
@@ -65,16 +66,16 @@ g_save: ipc.Save
 g_output: [4096]u8
 
 is_csv_name :: proc "contextless" (name: string) -> bool {
-	return fmt.ends_fold(name, ".csv") || fmt.ends_fold(name, ".tsv")
+	return strings.ends_fold(name, ".csv") || strings.ends_fold(name, ".tsv")
 }
 
 // What a file of that name is written as
 kind_of :: proc "contextless" (name: string) -> enum u8 {Sheet, Csv, Workbook} {
-	return .Csv if is_csv_name(name) else .Workbook if fmt.ends_fold(name, ".xlsx") else .Sheet
+	return .Csv if is_csv_name(name) else .Workbook if strings.ends_fold(name, ".xlsx") else .Sheet
 }
 
 is_sheet_name :: proc "contextless" (name: string) -> bool {
-	return fmt.ends_fold(name, ".sheet") || is_csv_name(name)
+	return strings.ends_fold(name, ".sheet") || is_csv_name(name)
 }
 
 // Finds out what was given, and shows it. Returns why it cannot, or "".
@@ -213,11 +214,11 @@ file_load :: proc "contextless" (files: ^ipc.Files, name: string, is_single: boo
 	line: int
 	is_text := false
 	now_set()
-	if sheet.is_sheet(data[:count]) || fmt.ends_fold(name, ".sheet") && count > 0 {
+	if sheet.is_sheet(data[:count]) || strings.ends_fold(name, ".sheet") && count > 0 {
 		read, line = sheet.file_read(&g_sheet, data[:count])
 	} else {
 		is_text = true
-		g_csv, read, line = sheet.csv_read(&g_sheet, data[:count], '\t' if fmt.ends_fold(name, ".tsv") else 0)
+		g_csv, read, line = sheet.csv_read(&g_sheet, data[:count], '\t' if strings.ends_fold(name, ".tsv") else 0)
 	}
 	if read != .None {
 		ui.phrase_add(&said, "Line ")
@@ -352,11 +353,11 @@ list_show :: proc "contextless" () {
 		note_set(true, ipc.fs_error_text(error))
 	}
 	dsa.sort(g_entries[:g_entry_count], proc "contextless" (a, b: ^Entry) -> bool {
-		return fmt.before_natural(entry_name(a), entry_name(b))
+		return strings.before_natural(entry_name(a), entry_name(b))
 	})
 	g_list = {count = g_entry_count + 1}
 	for i in 0 ..< g_entry_count { // the one that was open stays picked
-		if fmt.equal_fold(entry_name(&g_entries[i]), ui.field_text(&g_name)) {
+		if strings.equal_fold(entry_name(&g_entries[i]), ui.field_text(&g_name)) {
 			g_list.picked = i + 1
 		}
 	}
@@ -513,8 +514,8 @@ save_chosen :: proc "contextless" (file: app.Folder) {
 	ui.field_set(&g_name, name_of(&g_chosen))
 	g_files, g_single, g_kept, g_loss_told = &g_chosen.files, true, false, false
 	name := ui.field_text(&g_name)
-	if is_csv_name(name) && (!was_csv || fmt.ends_fold(name, ".tsv")) {
-		g_csv = {separator = '\t' if fmt.ends_fold(name, ".tsv") else ';' if g_sheet.comma else ',', crlf = true}
+	if is_csv_name(name) && (!was_csv || strings.ends_fold(name, ".tsv")) {
+		g_csv = {separator = '\t' if strings.ends_fold(name, ".tsv") else ';' if g_sheet.comma else ',', crlf = true}
 	}
 	save()
 	if g_question == .None && !g_save_waits {

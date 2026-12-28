@@ -1,7 +1,7 @@
 package js
 
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:text/utf8"
 
 // The lexical grammar. The parser says where a slash begins a regular expression, and where a brace goes on with a template.
 // https://262.ecma-international.org/11.0/#sec-ecmascript-language-lexical-grammar
@@ -151,7 +151,7 @@ space_skip :: proc "contextless" (l: ^Lexer) {
 				return
 			}
 		case 0x80 ..= 0xFF:
-			r, size := fmt.utf8_read(transmute([]u8)l.source[l.at:])
+			r, size := utf8.decode_rune(transmute([]u8)l.source[l.at:])
 			if size == 0 || r > 0xFFFF || !is_space(u16(r)) {
 				return
 			}

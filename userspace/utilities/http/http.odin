@@ -10,10 +10,11 @@ it has no part in what is trusted. Services 58
 package http
 
 import "base:intrinsics"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:net/cookie"
 import "lib:net/url"
+import "lib:strconv"
+import "lib:strings"
 import "lib:system/utility"
 
 WAIT_US    :: u64(60_000_000) // our choice: for one part of the answer
@@ -89,7 +90,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	again := u64(0)
 	if count, wanted := utility.option("retry"); wanted {
 		ok: bool
-		if again, ok = fmt.parse_u64(count.text); !ok || again > TRIES_MOST {
+		if again, ok = strconv.parse_u64(count.text); !ok || again > TRIES_MOST {
 			utility.fail("--retry needs a number up to 100, not ", count.text)
 		}
 	}
@@ -159,7 +160,7 @@ request_try :: proc "contextless" (first: ^Request, is_last: bool) -> (done: boo
 pause_asked :: proc "contextless" (head: string) -> u64 {
 	at := 0
 	value, _ := ipc.http_field(head, "Retry-After", &at)
-	if seconds, digits := fmt.read_u64(value); digits > 0 && digits == len(value) {
+	if seconds, digits := strconv.read_u64(value); digits > 0 && digits == len(value) {
 		return seconds
 	}
 	then, _ := cookie.date_read(value)
@@ -220,7 +221,7 @@ host_read :: proc "contextless" (into: []u8, host: string) -> (text: string, fau
 }
 
 is_web :: proc "contextless" (address: string) -> bool {
-	return fmt.starts_fold(address, "http://") || fmt.starts_fold(address, "https://")
+	return strings.starts_fold(address, "http://") || strings.starts_fold(address, "https://")
 }
 
 // -- The answer --
@@ -332,7 +333,7 @@ body_more :: proc "contextless" (into: []u8, at: u64) -> int {
 
 method_read :: proc "contextless" (text: string) -> ipc.Http_Method {
 	for name, method in ipc.http_method_names {
-		if fmt.equal_fold(name, text) {
+		if strings.equal_fold(name, text) {
 			return method
 		}
 	}
@@ -385,9 +386,9 @@ fields_make :: proc "contextless" (r: ^Request, to: url.Url) -> string {
 				break
 			}
 		}
-		is_cookie := fmt.equal_fold(name, "Cookie")
-		if r.is_bare && fmt.starts_fold(name, "Content-") ||
-		   r.is_away && (is_cookie || fmt.equal_fold(name, "Authorization") || fmt.equal_fold(name, "Referer") || fmt.equal_fold(name, "Origin")) {
+		is_cookie := strings.equal_fold(name, "Cookie")
+		if r.is_bare && strings.starts_fold(name, "Content-") ||
+		   r.is_away && (is_cookie || strings.equal_fold(name, "Authorization") || strings.equal_fold(name, "Referer") || strings.equal_fold(name, "Origin")) {
 			continue
 		}
 		has_cookie ||= is_cookie

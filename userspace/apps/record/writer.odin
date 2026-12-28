@@ -1,8 +1,9 @@
 package record
 
-import "lib:fmt"
 import "lib:ipc"
 import "lib:media/mkv"
+import "lib:strconv"
+import "lib:strings"
 import "lib:time"
 import "lib:ui"
 
@@ -64,7 +65,7 @@ name_find :: proc "contextless" (w: ^Writer, kind, wish: string) -> ipc.Fs_Error
 	stem: ui.Phrase
 	ending := ".mkv"
 	if wish != "" {
-		ending = "" if fmt.ends_fold(wish, ".mkv") else ".mkv"
+		ending = "" if strings.ends_fold(wish, ".mkv") else ".mkv"
 	} else {
 		ui.phrase_add(&stem, kind)
 		for part, i in time.date(ipc.now_unix()) {
@@ -76,7 +77,7 @@ name_find :: proc "contextless" (w: ^Writer, kind, wish: string) -> ipc.Fs_Error
 	for number in 1 ..= NAMES {
 		digits: [20]u8
 		n.count = 0
-		for part in ([5]string{wish, ui.phrase_text(&stem), "_" if number > 1 else "", fmt.format_u64(&digits, u64(number)) if number > 1 else "", ending}) {
+		for part in ([5]string{wish, ui.phrase_text(&stem), "_" if number > 1 else "", strconv.format_u64(&digits, u64(number)) if number > 1 else "", ending}) {
 			n.count += u32(copy(n.bytes[n.count:], part))
 		}
 		if error := ipc.fs_call(w.files, .Open, name_text(n)); error != .None {

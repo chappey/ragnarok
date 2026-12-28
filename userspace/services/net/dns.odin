@@ -1,7 +1,7 @@
 package net
 
-import "lib:fmt"
 import "lib:net/url"
+import "lib:strings"
 
 /*
 The DNS resolver and its cache. A name has one row, and all jobs that want it share its two questions, for IPv4 and IPv6.
@@ -250,7 +250,7 @@ name_open :: proc "contextless" (host: string, tries: int) -> (n: ^Name, problem
 		}
 	}
 	for &other in g_names {
-		if other.count > 0 && fmt.equal_fold(string(other.text[:other.count]), host) {
+		if other.count > 0 && strings.equal_fold(string(other.text[:other.count]), host) {
 			n = &other
 			break
 		}
@@ -258,7 +258,7 @@ name_open :: proc "contextless" (host: string, tries: int) -> (n: ^Name, problem
 			n = &other
 		}
 	}
-	if !fmt.equal_fold(string(n.text[:n.count]), host) {
+	if !strings.equal_fold(string(n.text[:n.count]), host) {
 		n^ = {}
 		n.count = copy(n.text[:], host)
 	}
@@ -465,7 +465,7 @@ answer_read :: proc "contextless" (n: ^Name, family: Family, data: []u8, over_tc
 	count := 0
 	at := size_of(Dns)
 	question, ok := name_read(data, &at, &names[0])
-	if !ok || !fmt.equal_fold(question, string(n.text[:n.count])) || len(data) - at < 4 ||
+	if !ok || !strings.equal_fold(question, string(n.text[:n.count])) || len(data) - at < 4 ||
 	   (^Dns_Type)(raw_data(data[at:]))^ != asked || (^u16be)(raw_data(data[at + 2:]))^ != 1 {
 		return .Foreign
 	}
@@ -514,7 +514,7 @@ answer_read :: proc "contextless" (n: ^Name, family: Family, data: []u8, over_tc
 				none = min(life, u32((^u32be)(raw_data(value[length - 4:]))^), NONE_SECONDS_MOST)
 				break
 			}
-		} else if code == 0 && class == 1 && fmt.equal_fold(owner, wanted) {
+		} else if code == 0 && class == 1 && strings.equal_fold(owner, wanted) {
 			address: Address
 			switch {
 			case type == asked && asked == .A && length == 4:

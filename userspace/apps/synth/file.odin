@@ -7,6 +7,7 @@ import "lib:media/drums"
 import "lib:media/music_ui"
 import "lib:media/song"
 import "lib:media/synth"
+import "lib:strings"
 import "lib:ui/app"
 
 /*
@@ -137,7 +138,7 @@ song_open :: proc "contextless" (file: app.Folder) {
 		message_set("Not opened: ", ipc.fs_error_text(failed), wrong = true)
 		return
 	case .Not_Ours:
-		if fmt.ends_fold(music_ui.folder_name(&file), ".song") { // for its patterns and recordings there is no place here
+		if strings.ends_fold(music_ui.folder_name(&file), ".song") { // for its patterns and recordings there is no place here
 			message_set("Not opened: a .song is for tracker. Only its sounds would fit in here", wrong = true)
 			return
 		}
@@ -326,7 +327,7 @@ export_begin :: proc "contextless" () {
 export_write :: proc "contextless" (file: app.Folder) {
 	w := &g_export
 	file := file
-	if fmt.ends_fold(music_ui.folder_name(&file), ".song") {
+	if strings.ends_fold(music_ui.folder_name(&file), ".song") {
 		beat_write(file)
 		return
 	}

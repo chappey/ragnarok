@@ -1,7 +1,7 @@
 package files
 
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/app"
 
@@ -127,7 +127,7 @@ drop_take :: proc "contextless" () {
 		full: [PATH_MOST + 32]u8
 		above := app.folder_path(&f, full[:])
 		here := path_full(g.at, path_now())
-		if fmt.starts_fold(here, above) && (len(here) == len(above) || here[len(above)] == '/') {
+		if strings.starts_fold(here, above) && (len(here) == len(above) || here[len(above)] == '/') {
 			job_fail("A folder cannot go into itself: ", .Refused, name)
 			break
 		}

@@ -2,7 +2,7 @@
 // common name. RFC 9525, 6.3: https://www.rfc-editor.org/rfc/rfc9525.html#section-6.3
 package certificate
 
-import "../../fmt"
+import "../../strings"
 
 NAME_BYTES_MOST :: 253 // of a domain name written with dots
 
@@ -23,12 +23,12 @@ server_named :: proc "contextless" (alt_names: []u8, name: string) -> bool {
 			continue
 		}
 		presented := string(body)
-		if fmt.equal_fold(presented, name) {
+		if strings.equal_fold(presented, name) {
 			return true
 		}
 		// A wildcard is the whole leftmost label and stands for one label. We also ask for two
 		// labels after it, so that "*.com" names nothing.
-		if len(presented) > 2 && presented[:2] == "*." && fmt.equal_fold(presented[1:], name[first_dot:]) {
+		if len(presented) > 2 && presented[:2] == "*." && strings.equal_fold(presented[1:], name[first_dot:]) {
 			for c in body[2:] {
 				if c == '.' {
 					return true

@@ -15,8 +15,9 @@ import "lib:draw/font"
 import "lib:draw/image"
 import "lib:draw/svg"
 import "lib:encoding/ini"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:system/utility"
 
 QUALITY    :: 85 // our choice, of a JPEG
@@ -286,7 +287,7 @@ number :: proc "contextless" (index: int) -> int {
 
 number_read :: proc "contextless" (text: string) -> (value: int, ok: bool) {
 	below := len(text) > 0 && text[0] == '-'
-	amount := fmt.parse_u64(text[1:] if below else text) or_return
+	amount := strconv.parse_u64(text[1:] if below else text) or_return
 	return -int(amount) if below else int(amount), amount <= OFFSET_MOST
 }
 
@@ -365,7 +366,7 @@ drawing_draw :: proc "contextless" (d: ^svg.Drawing, name: string, size: [2]int)
 	if size.x * size.y > DRAWING_PIXELS {
 		utility.fail(name, ": a drawing becomes a picture of at most 16 million pixels")
 	}
-	if fmt.find_fold(d.text, "<text") >= 0 {
+	if strings.find_fold(d.text, "<text") >= 0 {
 		@(static) fonts: [svg.Family]font.Font
 		@(static, rodata) FONTS := [svg.Family]ipc.Font_Name{.Sans = .Sans, .Serif = .Serif, .Mono = .Mono}
 		for which, family in FONTS {
@@ -392,8 +393,8 @@ Source :: #type proc "contextless" (y: int, into: []u32)
 // Writes the file behind -o, of the kind that its name says.
 save :: proc "contextless" (width, height: int, source: Source) {
 	out, _ := utility.option("o")
-	jpeg := fmt.ends_fold(out.text, ".jpg") || fmt.ends_fold(out.text, ".jpeg")
-	if !jpeg && !fmt.ends_fold(out.text, ".png") {
+	jpeg := strings.ends_fold(out.text, ".jpg") || strings.ends_fold(out.text, ".jpeg")
+	if !jpeg && !strings.ends_fold(out.text, ".png") {
 		utility.fail(out.text, ": the name has to end in .png, .jpg or .jpeg")
 	}
 	quality := QUALITY

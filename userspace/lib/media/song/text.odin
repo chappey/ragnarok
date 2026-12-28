@@ -5,6 +5,7 @@ import "lib:encoding/hex"
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:media/synth"
+import "lib:strconv"
 
 /*
 A song as text (Services 38), so that two versions of one can be compared line by line. A row is a line with its number, and has
@@ -96,12 +97,12 @@ head_write :: proc "contextless" (s: ^Song, w: ^ini.Writer) -> ini.Error {
 	if s.title_count > 0 {
 		ini.put(w, HEAD, "title", title_text(s)) or_return
 	}
-	ini.put(w, HEAD, "tempo", fmt.format_u64(&digits, u64(s.tempo))) or_return
-	ini.put(w, HEAD, "speed", fmt.format_u64(&digits, u64(s.speed))) or_return
+	ini.put(w, HEAD, "tempo", strconv.format_u64(&digits, u64(s.tempo))) or_return
+	ini.put(w, HEAD, "speed", strconv.format_u64(&digits, u64(s.speed))) or_return
 	line: [ORDER_MOST * 4]u8
 	count := 0
 	for number in s.order[:s.order_count] {
-		add(line[:], &count, " " if count > 0 else "", fmt.format_u64(&digits, u64(number) + 1))
+		add(line[:], &count, " " if count > 0 else "", strconv.format_u64(&digits, u64(number) + 1))
 	}
 	ini.put(w, HEAD, "order", string(line[:count])) or_return
 	recordings := 0
@@ -109,7 +110,7 @@ head_write :: proc "contextless" (s: ^Song, w: ^ini.Writer) -> ini.Error {
 		recordings += 1 if len(sample.frames) > 0 else 0
 	}
 	if recordings > 0 { // so that it is seen if the file was cut off
-		ini.put(w, HEAD, "recordings", fmt.format_u64(&digits, u64(recordings))) or_return
+		ini.put(w, HEAD, "recordings", strconv.format_u64(&digits, u64(recordings))) or_return
 	}
 	section: [24]u8
 	for &p, i in s.patches {
@@ -132,16 +133,16 @@ pattern_write :: proc "contextless" (s: ^Song, w: ^ini.Writer, number: int) -> i
 			if cell == {} {
 				continue
 			}
-			add(line[:], &count, ", " if count > 0 else "", fmt.format_u64(&digits, u64(track) + 1))
+			add(line[:], &count, ", " if count > 0 else "", strconv.format_u64(&digits, u64(track) + 1))
 			if cell.key != 0 {
 				name: [3]u8
 				add(line[:], &count, " ", key_text(cell.key, &name))
 			}
 			if cell.instrument != 0 {
-				add(line[:], &count, " i", fmt.format_u64(&digits, u64(cell.instrument)))
+				add(line[:], &count, " i", strconv.format_u64(&digits, u64(cell.instrument)))
 			}
 			if cell.volume != 0 {
-				add(line[:], &count, " v", fmt.format_u64(&digits, u64(cell.volume) - 1))
+				add(line[:], &count, " v", strconv.format_u64(&digits, u64(cell.volume) - 1))
 			}
 			if cell.effect != 0 || cell.value != 0 {
 				three: [3]u8

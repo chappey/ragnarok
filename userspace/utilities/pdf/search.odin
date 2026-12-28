@@ -1,10 +1,11 @@
 package pdf
 
 import "lib:document/pdf"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:system/utility"
 import "lib:text/regex"
+import "lib:text/utf8"
 
 // The lines of all pages that match a pattern, as `12:3: text`. Lines count as `pdf text 12` has them. Services 55.19
 
@@ -30,7 +31,7 @@ search_put :: proc "contextless" (text: string) {
 		number, length := 1, 0
 		for i in 0 ..= count {
 			if i < count && chars[i].letter != '\n' {
-				bytes, n := fmt.utf8_put(max(chars[i].letter, ' '))
+				bytes, n := utf8.encode_rune(max(chars[i].letter, ' '))
 				length += copy(line[length:], bytes[:n])
 				continue
 			}
@@ -47,7 +48,7 @@ search_put :: proc "contextless" (text: string) {
 	}
 	if bad != .None {
 		digits: [20]u8
-		utility.fail(g_name, ": page ", fmt.format_u64(&digits, u64(bad_page)), ": ", pdf.error_text(bad))
+		utility.fail(g_name, ": page ", strconv.format_u64(&digits, u64(bad_page)), ": ", pdf.error_text(bad))
 	}
 	if !found {
 		utility.finish(1) // as grep does

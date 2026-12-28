@@ -7,8 +7,8 @@ nothing else. Services 65
 package browse
 
 import "lib:draw"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:system/launch"
 import "lib:ui"
 import "lib:ui/app"
@@ -214,7 +214,7 @@ zoom_set :: proc "contextless" (percent: int) {
 	zoom_keep(site_of(&site, page_address()), g_zoom)
 	history_touch()
 	digits: [20]u8
-	note_set("Zoom ", fmt.format_u64(&digits, u64(g_zoom)), "%")
+	note_set("Zoom ", strconv.format_u64(&digits, u64(g_zoom)), "%")
 	page_now(.Styles)
 }
 

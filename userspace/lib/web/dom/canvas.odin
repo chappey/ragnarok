@@ -7,8 +7,8 @@ import "lib:draw/image"
 import "lib:draw/svg"
 import "lib:encoding/base64"
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:math"
+import "lib:strconv"
 import "lib:web/canvas"
 import "lib:web/css"
 import "lib:web/html"
@@ -1091,7 +1091,7 @@ color_text :: proc "contextless" (vm: ^VM, color: u32) -> (v: Value, ok: bool) {
 	number: [20]u8
 	at := copy(buffer[:], "rgba(")
 	for shift in ([3]u32{16, 8, 0}) {
-		at += copy(buffer[at:], fmt.format_u64(&number, u64(color >> shift & 255)))
+		at += copy(buffer[at:], strconv.format_u64(&number, u64(color >> shift & 255)))
 		at += copy(buffer[at:], ", ")
 	}
 	at += copy(buffer[at:], "0")

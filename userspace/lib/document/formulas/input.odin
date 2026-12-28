@@ -1,8 +1,9 @@
 #+vet !unused-procedures
 package lib_formulas
 
-import "lib:fmt"
 import "lib:math"
+import "lib:strconv"
+import "lib:strings"
 import "lib:time"
 
 /*
@@ -36,11 +37,11 @@ input_read :: proc "contextless" (text: string, comma := false) -> Value {
 	}
 	switch c := short[0]; {
 	case c | 0x20 == 't' || c | 0x20 == 'f':
-		if fmt.equal_fold(short, "true") || fmt.equal_fold(short, "false") {
+		if strings.equal_fold(short, "true") || strings.equal_fold(short, "false") {
 			return boolean_value(c | 0x20 == 't')
 		}
 		return as_text
-	case fmt.is_digit(c):
+	case strings.is_digit(c):
 		if value, ok := date_read(short); ok {
 			return value
 		}
@@ -84,7 +85,7 @@ number_read :: proc "contextless" (text: string, comma: bool) -> (number: f64, o
 	at, digits, dropped := 0, u64(0), 0
 	whole, since, grouped := 0, 0, false
 	for ; at < len(rest); at += 1 {
-		if c := rest[at]; fmt.is_digit(c) {
+		if c := rest[at]; strings.is_digit(c) {
 			whole, since = whole + 1, since + 1
 			digits = digits * 10 + u64(c - '0') if whole <= 15 else digits
 		} else if c == group && whole > 0 && (whole <= 3 if !grouped else since == 3) {
@@ -98,7 +99,7 @@ number_read :: proc "contextless" (text: string, comma: bool) -> (number: f64, o
 	}
 	decimals := 0
 	if at < len(rest) && rest[at] == point {
-		for at += 1; at < len(rest) && fmt.is_digit(rest[at]); at += 1 {
+		for at += 1; at < len(rest) && strings.is_digit(rest[at]); at += 1 {
 			decimals += 1
 			if digits < 1e17 {
 				digits = digits * 10 + u64(rest[at] - '0')
@@ -116,7 +117,7 @@ number_read :: proc "contextless" (text: string, comma: bool) -> (number: f64, o
 			below = rest[at] == '-'
 			at += 1
 		}
-		size, count := fmt.read_u64(rest[at:])
+		size, count := strconv.read_u64(rest[at:])
 		if count == 0 {
 			return
 		}
@@ -164,7 +165,7 @@ date_read :: proc "contextless" (text: string) -> (value: Value, ok: bool) {
 			sign = text[at]
 			at += 1
 		}
-		part, counts[i] = fmt.read_u64(text[at:])
+		part, counts[i] = strconv.read_u64(text[at:])
 		at += counts[i]
 	}
 	if sign == '.' {
@@ -194,7 +195,7 @@ date_read :: proc "contextless" (text: string) -> (value: Value, ok: bool) {
 // 14:30, 14:30:05 or 2:30 PM, or 31:15 for how long something took. `count` is 0 if there is none.
 @(private)
 time_read :: proc "contextless" (text: string) -> (value: Value, count: int) {
-	hours, digits := fmt.read_u64(text)
+	hours, digits := strconv.read_u64(text)
 	at := digits
 	if digits < 1 || digits > 4 {
 		return
@@ -207,7 +208,7 @@ time_read :: proc "contextless" (text: string) -> (value: Value, count: int) {
 			}
 			break
 		}
-		part, two := fmt.read_u64(text[at + 1:])
+		part, two := strconv.read_u64(text[at + 1:])
 		if two != 2 || part > 59 {
 			return
 		}
@@ -216,7 +217,7 @@ time_read :: proc "contextless" (text: string) -> (value: Value, count: int) {
 	}
 	rest := text[at:]
 	blank := 1 if rest != "" && rest[0] == ' ' else 0
-	if fmt.equal_fold(rest[blank:], "am") || fmt.equal_fold(rest[blank:], "pm") {
+	if strings.equal_fold(rest[blank:], "am") || strings.equal_fold(rest[blank:], "pm") {
 		if hours < 1 || hours > 12 {
 			return
 		}

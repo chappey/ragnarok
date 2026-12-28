@@ -3,7 +3,8 @@ package read
 import "lib:document/model"
 import "lib:draw"
 import "lib:encoding/xml"
-import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/theme"
 
@@ -176,7 +177,7 @@ line_wrap :: proc "contextless" (f: ^Flow, block: ^model.Block, from, room: int)
 dash_ends :: proc "contextless" (text: []u8) -> bool {
 	n := len(text)
 	if text[n - 1] == '-' {
-		before := fmt.lower(text[n - 2])
+		before := strings.lower(text[n - 2])
 		return (before >= 'a' && before <= 'z') || before >= 0x80
 	}
 	return n > 3 && text[n - 3] == 0xE2 && text[n - 2] == 0x80 && (text[n - 1] == 0x93 || text[n - 1] == 0x94) // – and —
@@ -424,7 +425,7 @@ marker_draw :: proc "contextless" (to: draw.Surface, block: ^model.Block, x, y: 
 		ui.task_box(to, {x - size - (char_width(.Body, ' ', false) >> 6) - 2, y - g_type[.Body].ascent * 36 / 100 - size / 2, size, size}, block.number == model.DONE)
 		return
 	case:
-		text, has_dot = fmt.format_u64(&digits, u64(block.number)), true
+		text, has_dot = strconv.format_u64(&digits, u64(block.number)), true
 	}
 	width := char_width(.Body, ' ', false)
 	if has_dot {

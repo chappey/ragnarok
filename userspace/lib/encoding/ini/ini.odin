@@ -5,8 +5,10 @@ costs only that line. The caller owns the text, and all results point into it. S
 */
 package ini
 
+import "../../strconv"
+import "../../strings"
+import "../../text/utf8"
 import "../hex"
-import "../../fmt"
 
 BYTES_MOST :: 64 * 1024 // our choice, for a file whose caller sets no other limit
 
@@ -60,7 +62,7 @@ line_next :: proc "contextless" (r: ^Reader) -> (l: Line, ok: bool) {
 	}
 	if line[0] == '[' {
 		end := max(len(line) - 1, 1)
-		name := fmt.trim(line[1:end])
+		name := strings.trim(line[1:end])
 		r.lost = line[end:] != "]" || !is_name(name)
 		r.section = name
 		l.kind = .Title
@@ -68,7 +70,7 @@ line_next :: proc "contextless" (r: ^Reader) -> (l: Line, ok: bool) {
 	}
 	for i in 0 ..< len(line) {
 		if line[i] == '=' {
-			l.key, l.value = fmt.trim(line[:i]), fmt.trim(line[i + 1:])
+			l.key, l.value = strings.trim(line[:i]), strings.trim(line[i + 1:])
 			break
 		}
 	}
@@ -89,7 +91,7 @@ line_take :: proc "contextless" (r: ^Reader) -> string {
 	if len(line) > 0 && line[len(line) - 1] == '\r' {
 		line = line[:len(line) - 1]
 	}
-	return fmt.trim(line)
+	return strings.trim(line)
 }
 
 @(private)
@@ -101,7 +103,7 @@ is_space :: proc "contextless" (c: u8) -> bool {
 @(private)
 is_text :: proc "contextless" (text: string) -> bool {
 	for at := 0; at < len(text); {
-		c, count := fmt.utf8_read(transmute([]u8)text[at:])
+		c, count := utf8.decode_rune(transmute([]u8)text[at:])
 		if count == 0 || c < ' ' && c != '\t' || c == 0x7F {
 			return false
 		}
@@ -125,7 +127,7 @@ is_name :: proc "contextless" (text: string) -> bool {
 parse_i64 :: proc "contextless" (text: string) -> (value: i64, ok: bool) {
 	negative := len(text) > 0 && text[0] == '-'
 	digits := text[1:] if negative else text
-	size := fmt.parse_u64(digits) or_return
+	size := strconv.parse_u64(digits) or_return
 	if size > u64(max(i64)) || len(digits) > 19 { // refuses min(i64) too, for simplicity
 		return
 	}
@@ -203,12 +205,12 @@ put :: proc "contextless" (w: ^Writer, section, key, value: string) -> Error {
 
 // Makes a typed line fit as a value: trims it, and cuts it to `most` bytes between two characters.
 value_fit :: proc "contextless" (text: string, most: int) -> string {
-	whole := fmt.trim(text)
+	whole := strings.trim(text)
 	count := min(len(whole), most)
 	for count > 0 && count < len(whole) && whole[count] & 0xC0 == 0x80 {
 		count -= 1
 	}
-	return fmt.trim(whole[:count])
+	return strings.trim(whole[:count])
 }
 
 // Writes a comment line.
@@ -221,7 +223,7 @@ put_comment :: proc "contextless" (w: ^Writer, text: string) -> Error {
 
 @(private)
 is_whole :: proc "contextless" (text: string) -> bool {
-	return fmt.trim(text) == text && is_text(text)
+	return strings.trim(text) == text && is_text(text)
 }
 
 @(private)

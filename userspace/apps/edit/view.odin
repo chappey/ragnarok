@@ -3,6 +3,7 @@ package edit
 import "lib:draw/font"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:ui/app"
 import "lib:ui/theme"
 
@@ -288,7 +289,7 @@ cursor_draw :: proc "contextless" (cell: ^font.Cell, focus, is_primary: bool) {
 @(private="file")
 put_number :: proc "contextless" (line: []font.Cell, number: int, color: u32) {
 	buffer: [20]u8
-	digits := fmt.format_u64(&buffer, u64(number))
+	digits := strconv.format_u64(&buffer, u64(number))
 	digits = digits[max(len(digits) - GUTTER + 1, 0):]
 	app.put(line, GUTTER - 1 - len(digits), digits, color)
 }

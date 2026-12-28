@@ -3,9 +3,9 @@ package browse
 import "base:intrinsics"
 import "lib:crypto/random"
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:net/url"
+import "lib:strings"
 import "lib:ui/keys"
 import "lib:web/dom"
 import "lib:web/html"
@@ -448,7 +448,7 @@ file_sends :: proc "contextless" (_: rawptr, node: html.Id, into: []u8) -> (name
 		{".pdf", "application/pdf"}, {".txt", "text/plain"}, {".html", "text/html"}, {".json", "application/json"}, {".zip", "application/zip"},
 	}
 	for known in types {
-		type = known[1] if fmt.ends_fold(name, known[0]) else type
+		type = known[1] if strings.ends_fold(name, known[0]) else type
 	}
 	if name == "" || into == nil {
 		return name, type, 0, true

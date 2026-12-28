@@ -1,7 +1,7 @@
 package terminal
 
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:system/registry"
 
 // `ping` and `net trace`: the network service sends one echo for each request, and these count. Services 4.33
@@ -50,10 +50,10 @@ command_ping :: proc "contextless" (args: []string) {
 		kind, _ := registry.word_read(&reader, arg)
 		#partial switch kind {
 		case .Operand: host = arg
-		case .Value:   most, is_number = fmt.parse_u64(arg)
+		case .Value:   most, is_number = strconv.parse_u64(arg)
 		case .Option:
 			if len(arg) > 2 {
-				most, is_number = fmt.parse_u64(arg[2:]) // -c4
+				most, is_number = strconv.parse_u64(arg[2:]) // -c4
 			}
 		}
 	}

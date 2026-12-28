@@ -3,8 +3,8 @@ package settings
 import "lib:draw"
 import "lib:draw/image"
 import "lib:draw/svg"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui/theme"
 
 /*
@@ -37,7 +37,7 @@ picture_shown :: proc "contextless" () -> int {
 	}
 	if g_settings.wallpaper_count == 0 {
 		for i in 1 ..< g_pictures.count {
-			if path := picture_path(i); path[0] == '0' && fmt.ends_fold(path, SYSTEM_OWN) {
+			if path := picture_path(i); path[0] == '0' && strings.ends_fold(path, SYSTEM_OWN) {
 				return i
 			}
 		}
@@ -85,7 +85,7 @@ small_make :: proc "contextless" (p: ^Picture) -> bool {
 	}
 	to := draw.surface(&g_small_pixels[0], SMALL_WIDTH, SMALL_WIDTH, g_small.size.y)
 	draw.fill(to, to.clip, theme.BG)
-	if fmt.ends_fold(name, ".svg") {
+	if strings.ends_fold(name, ".svg") {
 		drawing, _, _ := svg.file_open(files, name)
 		if drawing == nil {
 			return false

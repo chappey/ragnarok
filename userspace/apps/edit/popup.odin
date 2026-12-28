@@ -2,6 +2,7 @@ package edit
 
 import "lib:draw/font"
 import "lib:fmt"
+import "lib:text/utf8"
 import "lib:ui/app"
 import "lib:ui/theme"
 
@@ -336,7 +337,7 @@ preview_draw :: proc "contextless" (r: Rect) {
 			}
 			column := 1
 			for i := at; i < end && column < len(cells); {
-				c, bytes := fmt.utf8_read(text[i:end])
+				c, bytes := utf8.decode_rune(text[i:end])
 				if bytes == 0 {
 					c, bytes = 0xFFFD, 1
 				}

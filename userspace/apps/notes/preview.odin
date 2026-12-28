@@ -2,8 +2,8 @@ package notes
 
 import "lib:draw"
 import "lib:draw/font"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:text/utf8"
 import "lib:ui"
 import "lib:ui/theme"
 
@@ -195,7 +195,7 @@ looks_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, row: ^Sheet_Row,
 					used += copy(cells[used:], " ")
 				}
 			} else {
-				put, count := fmt.utf8_put(letter)
+				put, count := utf8.encode_rune(letter)
 				used += copy(cells[used:], put[:count])
 			}
 			column = next

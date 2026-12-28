@@ -1,7 +1,7 @@
 package calc
 
 import "base:intrinsics"
-import "lib:fmt"
+import "lib:strings"
 
 /*
 Units: "5 km to mi". A unit is a fraction of whole numbers, as all of these are exact by definition:
@@ -166,7 +166,7 @@ unit_find :: proc "contextless" (name: string) -> ^Unit {
 			}
 			if one := unit.names[at:end]; one == name {
 				return &unit
-			} else if found == nil && fmt.equal_fold(one, name) {
+			} else if found == nil && strings.equal_fold(one, name) {
 				found = &unit
 			}
 			at = end + 1
@@ -243,7 +243,7 @@ Conversion :: struct {
 
 @(private = "file")
 is_letter :: proc "contextless" (c: u8) -> bool {
-	return (fmt.lower(c) >= 'a' && fmt.lower(c) <= 'z') || c >= 0x80
+	return (strings.lower(c) >= 'a' && strings.lower(c) <= 'z') || c >= 0x80
 }
 
 @(private = "file")
@@ -264,7 +264,7 @@ conversion_read :: proc "contextless" (text: string) -> (c: Conversion, ok: bool
 	rest, to, between, from: string
 	rest, to = word_last(text)
 	rest, between = word_last(rest)
-	if !fmt.equal_fold(between, "to") && !fmt.equal_fold(between, "in") && !fmt.equal_fold(between, "as") && between != "->" {
+	if !strings.equal_fold(between, "to") && !strings.equal_fold(between, "in") && !strings.equal_fold(between, "as") && between != "->" {
 		return
 	}
 	if rest, from = word_last(rest); from == "" {

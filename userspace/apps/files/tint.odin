@@ -1,6 +1,6 @@
 package files
 
-import "lib:fmt"
+import "lib:strings"
 import "lib:ui/theme"
 
 /*
@@ -39,7 +39,7 @@ dialect_of :: proc "contextless" (name: string) -> Dialect {
 		{".html", .Markup}, {".htm", .Markup}, {".xml", .Markup}, {".md", .Markdown}, {".markdown", .Markdown},
 	}
 	for e in ENDINGS {
-		if fmt.ends_fold(name, e.ending) {
+		if strings.ends_fold(name, e.ending) {
 			return e.dialect
 		}
 	}

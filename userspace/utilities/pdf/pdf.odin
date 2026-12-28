@@ -12,7 +12,10 @@ import "lib:draw"
 import "lib:draw/image"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:system/utility"
+import "lib:text/utf8"
 
 FILE_BYTES_MOST :: 72 << 20 // our choice. The rest of our 128 MiB is for the tables of such a file, and the text
 CHARS_MOST      :: 1 << 18 // our choice, of one page
@@ -124,7 +127,7 @@ info_put :: proc "contextless" () {
 	version: [3]u8
 	line_put("version", pdf.version_text(&g_document, &version))
 	digits: [20]u8
-	line_put("pages", fmt.format_u64(&digits, u64(pdf.page_count(&g_document))))
+	line_put("pages", strconv.format_u64(&digits, u64(pdf.page_count(&g_document))))
 	// The size of the first, as nearly all have the same
 	first := pdf.page_size(&g_document, 0)
 	others := 0
@@ -193,14 +196,14 @@ text_put :: proc "contextless" (range: string) {
 			utility.put("\n")
 		}
 		for c in chars[:count] {
-			bytes, length := fmt.utf8_put(c.letter)
+			bytes, length := utf8.encode_rune(c.letter)
 			utility.put(bytes[:length])
 		}
 		if count > 0 && chars[count - 1].letter != '\n' {
 			utility.put("\n")
 		}
 		if error != .None {
-			utility.fail(g_name, ": page ", fmt.format_u64(&digits, u64(page + 1)), ": ", pdf.error_text(error))
+			utility.fail(g_name, ": page ", strconv.format_u64(&digits, u64(page + 1)), ": ", pdf.error_text(error))
 		}
 	}
 }
@@ -210,18 +213,18 @@ text_put :: proc "contextless" (range: string) {
 // A page of any size, in bands that are drawn one after the other, so that the picture is never in memory as a whole.
 page_save :: proc "contextless" (word: string) {
 	out, _ := utility.option("o")
-	if !fmt.ends_fold(out.text, ".png") {
+	if !strings.ends_fold(out.text, ".png") {
 		utility.fail(out.text, ": the name has to end in .png")
 	}
 	dpi := u64(DPI)
 	if value, given := utility.option("dpi"); given {
 		digits: int
-		dpi, digits = fmt.read_u64(value.text)
+		dpi, digits = strconv.read_u64(value.text)
 		if digits != len(value.text) || dpi < 1 || dpi > DPI_MOST {
 			utility.fail("--dpi goes from 1 to 1200, not to ", value.text)
 		}
 	}
-	_, digits := fmt.read_u64(word)
+	_, digits := strconv.read_u64(word)
 	if digits != len(word) {
 		utility.fail("no page: ", word)
 	}
@@ -275,8 +278,8 @@ pages_read :: proc "contextless" (range: string) -> (first, last: int) {
 			break
 		}
 	}
-	a, a_digits := fmt.read_u64(from)
-	b, b_digits := fmt.read_u64(to)
+	a, a_digits := strconv.read_u64(from)
+	b, b_digits := strconv.read_u64(to)
 	if len(to) == 0 && len(from) < len(range) {
 		b = u64(count)
 	}
@@ -285,7 +288,7 @@ pages_read :: proc "contextless" (range: string) -> (first, last: int) {
 	}
 	if a > u64(count) {
 		digits: [20]u8
-		utility.fail(g_name, ": it only has ", fmt.format_u64(&digits, u64(count)), " page" if count == 1 else " pages")
+		utility.fail(g_name, ": it only has ", strconv.format_u64(&digits, u64(count)), " page" if count == 1 else " pages")
 	}
 	return int(a) - 1, int(min(b, u64(count))) - 1
 }

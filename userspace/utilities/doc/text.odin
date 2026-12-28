@@ -3,8 +3,8 @@ package doc
 import "lib:document/markdown"
 import "lib:document/model"
 import "lib:document/terminal"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/utility"
 
 LINE_BYTES :: 8192 // our choice: of a title or a paragraph that was found
@@ -63,7 +63,7 @@ excerpt_put :: proc "contextless" (plain: string, words: []utility.Word, used: i
 	}
 	at, count := 0, 0
 	for w in words {
-		if found := fmt.find_fold(plain, w.text); found >= 0 && (count == 0 || found < at) {
+		if found := strings.find_fold(plain, w.text); found >= 0 && (count == 0 || found < at) {
 			at, count = found, len(w.text)
 		}
 	}

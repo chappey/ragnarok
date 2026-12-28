@@ -3,7 +3,7 @@ package git
 
 import "lib:compress/inflate"
 import "lib:crypto/hash"
-import "lib:fmt"
+import "lib:strconv"
 
 // Objects: each is a commit, a tree, a blob or a tag, and its name is the hash of what it is and has.
 
@@ -70,7 +70,7 @@ header_write :: proc "contextless" (buffer: ^[32]u8, kind: Kind, size: u64) -> [
 	n := copy(buffer[:], kind_names[kind])
 	buffer[n] = ' '
 	n += 1
-	n += copy(buffer[n:], fmt.format_u64(&digits, size))
+	n += copy(buffer[n:], strconv.format_u64(&digits, size))
 	buffer[n] = 0
 	return buffer[:n + 1]
 }
@@ -130,7 +130,7 @@ loose_read :: proc "contextless" (s: ^Store, id: Id) -> (kind: Kind, data: []u8,
 @(private)
 digits_count :: proc "contextless" (value: u64) -> int {
 	digits: [20]u8
-	return len(fmt.format_u64(&digits, value))
+	return len(strconv.format_u64(&digits, value))
 }
 
 @(private)

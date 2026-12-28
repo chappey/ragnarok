@@ -2,7 +2,7 @@
 package lib_pdf
 
 import "base:intrinsics"
-import "lib:fmt"
+import "lib:strconv"
 
 /*
 What any new file is made of: objects one after the other, each with a number, and at the end the table that says where they
@@ -99,7 +99,7 @@ out_real :: proc "contextless" (o: ^Output, value: f64) {
 
 out_number :: proc "contextless" (o: ^Output, value: u64) {
 	digits: [20]u8
-	out_text(o, fmt.format_u64(&digits, value))
+	out_text(o, strconv.format_u64(&digits, value))
 }
 
 out_text :: proc "contextless" (o: ^Output, text: string) {
@@ -120,7 +120,7 @@ real_write :: proc "contextless" (buffer: ^[REAL_BYTES]u8, value: f64) -> string
 	count := copy(buffer[:], " -" if value < 0 else " ")
 	millionths := u64(min(abs(value), 1e12) * 1e6 + 0.5)
 	digits: [20]u8
-	count += copy(buffer[count:], fmt.format_u64(&digits, millionths / 1_000_000))
+	count += copy(buffer[count:], strconv.format_u64(&digits, millionths / 1_000_000))
 	if rest := millionths % 1_000_000; rest != 0 {
 		buffer[count] = '.'
 		for unit := u64(100_000); rest > 0; unit /= 10 {

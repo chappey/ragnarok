@@ -2,7 +2,7 @@
 package dom
 
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:strings"
 import "lib:web/js"
 
 /*
@@ -290,7 +290,7 @@ form_value :: proc "contextless" (d: ^Dom, v, name: Value) -> (value: Value, ok:
 file_name :: proc "contextless" (vm: ^VM, h: ^js.Host) -> (name, type: string, ok: bool) {
 	name = js.string_utf8(vm, js.as_string(slot(h, O_NAME)^)) or_return
 	type = js.string_utf8(vm, js.as_string(slot(h, O_TYPE)^)) or_return
-	return name, type if fmt.trim(type) != "" else "application/octet-stream", true
+	return name, type if strings.trim(type) != "" else "application/octet-stream", true
 }
 
 // -- Addresses of Blobs -- https://w3c.github.io/FileAPI/#url

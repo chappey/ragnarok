@@ -7,8 +7,8 @@ package screenshot
 
 import "base:intrinsics"
 import "lib:draw/image"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:sys"
 import "lib:time"
 
@@ -87,7 +87,7 @@ part_read :: proc "contextless" () -> (part: [4]i32) {
 		if !there && i == 0 {
 			return
 		}
-		value, ok := fmt.parse_u64(word)
+		value, ok := strconv.parse_u64(word)
 		if !ok || value > 1 << 15 {
 			ipc.exit("A part is x, y, width and height")
 		}

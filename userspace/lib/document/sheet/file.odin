@@ -3,6 +3,7 @@ package lib_sheet
 
 import "lib:document/formulas"
 import "lib:fmt"
+import "lib:strconv"
 
 /*
 The file of a sheet with all that it has. A line for each thing, in an order that only depends on the sheet, so that two
@@ -293,8 +294,8 @@ line_read :: proc "contextless" (s: ^Sheet, line: string, f: ^Reader) -> Read_Er
 		s.comma = word == "comma"
 		return .None if s.comma && s.filled == 0 else .Bad_Line
 	case "freeze":
-		column, column_ok := fmt.parse_u64(word)
-		row, row_ok := fmt.parse_u64(word_next(&rest))
+		column, column_ok := strconv.parse_u64(word)
+		row, row_ok := strconv.parse_u64(word_next(&rest))
 		if !column_ok || !row_ok || column >= formulas.COLUMNS_MOST || row >= formulas.ROWS_MOST || rest != "" {
 			return .Bad_Line
 		}
@@ -308,7 +309,7 @@ line_read :: proc "contextless" (s: ^Sheet, line: string, f: ^Reader) -> Read_Er
 			}
 			column = (column + (1 if i > 0 else 0)) * 26 + int(word[i] - 'A')
 		}
-		width, ok := fmt.parse_u64(rest)
+		width, ok := strconv.parse_u64(rest)
 		if column < 0 || !ok || width < 1 || width > WIDTH_MOST {
 			return .Bad_Line
 		}
@@ -338,7 +339,7 @@ line_read :: proc "contextless" (s: ^Sheet, line: string, f: ^Reader) -> Read_Er
 			return .Bad_Line
 		}
 		if format.style in STYLES_WITH_PLACES {
-			places, places_ok := fmt.parse_u64(rest)
+			places, places_ok := strconv.parse_u64(rest)
 			if !places_ok || places > formulas.PLACES_MOST {
 				return .Bad_Line
 			}

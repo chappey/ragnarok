@@ -1,8 +1,8 @@
 package gpu
 
 import "lib:dsa"
-import "lib:fmt"
 import "lib:math"
+import "lib:strings"
 
 /*
 Wavefront OBJ, and MTL for its materials: http://www.martinreddy.net/gfx/3d/OBJ.spec and
@@ -400,7 +400,7 @@ mtl_read :: proc "contextless" (file: []u8, materials: []Obj_Material, count: ^i
 obj_picture :: proc "contextless" (b: ^Build, before: []Obj_Material, m: ^Obj_Material) -> Texture {
 	name := string(m.picture[:m.picture_count])
 	for &other in before {
-		if other.texture != 0 && fmt.equal_fold(string(other.picture[:other.picture_count]), name) {
+		if other.texture != 0 && strings.equal_fold(string(other.picture[:other.picture_count]), name) {
 			return other.texture
 		}
 	}

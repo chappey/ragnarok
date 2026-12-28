@@ -4,7 +4,7 @@ package lib_sheet
 import "lib:document/formulas"
 import "lib:encoding/csv"
 import "lib:encoding/xml"
-import "lib:fmt"
+import "lib:text/utf8"
 
 /*
 CSV as https://www.rfc-editor.org/rfc/rfc4180.html#section-2 has it, and as it is found: with semicolons or tabs instead
@@ -53,7 +53,7 @@ csv_read :: proc "contextless" (s: ^Sheet, data: []u8, separator: u8 = 0) -> (ho
 			i += 1
 			continue
 		}
-		_, count := fmt.utf8_read(data[i:])
+		_, count := utf8.decode_rune(data[i:])
 		how.is_latin |= count == 0
 		i += max(count, 1)
 	}
@@ -121,7 +121,7 @@ csv_text_add :: proc "contextless" (s: ^Sheet, count: ^int, text: string, is_quo
 			i += 1
 			continue
 		}
-		bytes, size := fmt.utf8_put(xml.char_next(text, &i))
+		bytes, size := utf8.encode_rune(xml.char_next(text, &i))
 		for b in bytes[:size] {
 			put(s, count, b)
 		}

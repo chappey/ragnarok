@@ -5,6 +5,7 @@ import "lib:draw/image"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:sys"
 import "lib:ui"
 import "lib:ui/app"
@@ -113,7 +114,7 @@ single_open :: proc "contextless" (given: ^app.Folder) -> string {
 		return ipc.fs_error_text(error)
 	}
 	if error == .Not_Found || given.channel.size == 0 {
-		if !fmt.ends_fold(path, ".png") && !is_jpeg_name(path) {
+		if !strings.ends_fold(path, ".png") && !is_jpeg_name(path) {
 			return "The name of a new picture has to end with .png or .jpg"
 		}
 		if !canvas_open(NEW_WIDTH, NEW_HEIGHT) {
@@ -139,7 +140,7 @@ folder_read :: proc "contextless" () {
 		}
 		c := g_files.channel
 		name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
-		if c.is_directory || !(fmt.ends_fold(name, ".png") || is_jpeg_name(name) || fmt.ends_fold(name, ".gif") || fmt.ends_fold(name, ".webp")) {
+		if c.is_directory || !(strings.ends_fold(name, ".png") || is_jpeg_name(name) || strings.ends_fold(name, ".gif") || strings.ends_fold(name, ".webp")) {
 			continue
 		}
 		if g_entry_count < PICTURES_MOST && g_names_count + len(name) <= NAMES_BYTES {
@@ -152,18 +153,18 @@ folder_read :: proc "contextless" () {
 		note_set(true, ipc.fs_error_text(error))
 	}
 	dsa.sort(g_entries[:g_entry_count], proc "contextless" (a, b: ^Entry) -> bool {
-		return fmt.before_fold(entry_name(a), entry_name(b))
+		return strings.before_fold(entry_name(a), entry_name(b))
 	})
 	g_list = {count = g_entry_count + 1}
 	for i in 0 ..< g_entry_count { // the one that was open stays picked
-		if fmt.equal_fold(entry_name(&g_entries[i]), ui.field_text(&g_name)) {
+		if strings.equal_fold(entry_name(&g_entries[i]), ui.field_text(&g_name)) {
 			g_list.picked = i + 1
 		}
 	}
 }
 
 is_jpeg_name :: proc "contextless" (name: string) -> bool {
-	return fmt.ends_fold(name, ".jpg") || fmt.ends_fold(name, ".jpeg")
+	return strings.ends_fold(name, ".jpg") || strings.ends_fold(name, ".jpeg")
 }
 
 entry_name :: proc "contextless" (e: ^Entry) -> string {
@@ -494,7 +495,7 @@ ENDINGS_SAVED :: ".png .jpg .jpeg"
 
 save_ask :: proc "contextless" () {
 	name := g_name
-	if text := ui.field_text(&name); !fmt.ends_fold(text, ".png") && !is_jpeg_name(text) {
+	if text := ui.field_text(&name); !strings.ends_fold(text, ".png") && !is_jpeg_name(text) {
 		for i in 1 ..= min(5, len(text)) {
 			if text[len(text) - i] == '.' {
 				name.count -= i

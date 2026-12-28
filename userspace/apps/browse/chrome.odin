@@ -1,8 +1,8 @@
 package browse
 
 import "lib:draw"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/theme"
@@ -321,8 +321,8 @@ field_draw :: proc "contextless" (c: ^ui.Context, field: draw.Rect, wish: ^Wish)
 		ui.label_next(c, &inside, "Loading  ", theme.MUTED_HI)
 	case text == LOCAL: draw.icon(c.surface, inset_square(mark, size), .Folder, theme.MUTED_HI)
 	case !has_page:     sign_draw(c.surface, mark, .Code, size, theme.MUTED_HI) // nobody has sent what is there
-	case fmt.starts_fold(text, "https://"): sign_draw(c.surface, mark, .Lock, size, theme.MUTED_HI)
-	case fmt.starts_fold(text, "http://"): // whoever is on the way can read and change it
+	case strings.starts_fold(text, "https://"): sign_draw(c.surface, mark, .Lock, size, theme.MUTED_HI)
+	case strings.starts_fold(text, "http://"): // whoever is on the way can read and change it
 		sign_draw(c.surface, mark, .Shield, size, theme.WARN)
 		ui.label_next(c, &inside, "Not secure  ", theme.WARN)
 	case: sign_draw(c.surface, mark, .Code, size, theme.MUTED_HI)
@@ -335,7 +335,7 @@ field_draw :: proc "contextless" (c: ^ui.Context, field: draw.Rect, wish: ^Wish)
 		path: [ipc.PATH_BYTES_MOST + 8]u8
 		ui.label(c, inside, app.folder_path(g_local, path[:]), theme.FG)
 	case is_web(text): // the host is what tells whose page it is
-		rest := text[8 if fmt.starts_fold(text, "https://") else 7:]
+		rest := text[8 if strings.starts_fold(text, "https://") else 7:]
 		end := 0
 		for end < len(rest) && rest[end] != '/' && rest[end] != '?' && rest[end] != '#' {
 			end += 1

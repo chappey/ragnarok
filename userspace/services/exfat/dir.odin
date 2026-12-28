@@ -1,8 +1,9 @@
 package exfat
 
-import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
+import "lib:text/utf16"
+import "lib:text/utf8"
 import "lib:time"
 
 // A position in a directory. The sector it is in stays at SECTOR_AT.
@@ -200,12 +201,12 @@ set_add :: proc "contextless" (set: ^Set, e: ^Entry, raw: []u8) -> bool {
 // half of a surrogate pair, comes out as '?'.
 name_utf8 :: proc "contextless" (e: ^Entry, into: []u8) -> (count: int) {
 	for i := 0; i < e.length; {
-		c, taken := fmt.utf16_read(e.units[i:e.length])
+		c, taken := utf16.decode_rune(e.units[i:e.length])
 		i += taken
 		if c < 0x20 || c == '/' || (c >= 0xD800 && c <= 0xDFFF) {
 			c = '?'
 		}
-		character, length := fmt.utf8_put(c)
+		character, length := utf8.encode_rune(c)
 		if count + length > len(into) {
 			break
 		}
@@ -254,7 +255,7 @@ open :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	path := path
 	for name in ipc.path_next(&path) {
 		units: [NAME_UNITS_MOST]u16
-		length, ok := fmt.utf16_put(name, units[:])
+		length, ok := utf16.encode_string(units[:], name)
 		hash := name_upper(units[:length])
 		if !ok || !dir_find(&g_dir, units[:length], hash) {
 			return .Broken if dir_is_broken(&g_dir) else .Not_Found

@@ -1,8 +1,9 @@
 package fat_service
 
-import "lib:fmt"
 import "lib:fs/fat"
 import "lib:ipc"
+import "lib:text/utf16"
+import "lib:text/utf8"
 import "lib:time"
 
 // A position in a directory. The sector it is in stays at SECTOR_AT.
@@ -145,7 +146,7 @@ name_is_good :: proc "contextless" (units: []u16) -> bool {
 		return false
 	}
 	for i := 0; i < len(units); {
-		c, count := fmt.utf16_read(units[i:])
+		c, count := utf16.decode_rune(units[i:])
 		if c < 0x20 || c >= 0x7F && c < 0xA0 || c == '/' || c >= 0xD800 && c <= 0xDFFF {
 			return false
 		}
@@ -156,8 +157,8 @@ name_is_good :: proc "contextless" (units: []u16) -> bool {
 
 name_utf8 :: proc "contextless" (units: []u16, into: []u8) -> (count: int) {
 	for i := 0; i < len(units); {
-		c, taken := fmt.utf16_read(units[i:])
-		bytes, size := fmt.utf8_put(c)
+		c, taken := utf16.decode_rune(units[i:])
+		bytes, size := utf8.encode_rune(c)
 		count += copy(into[count:], bytes[:size])
 		i += taken
 	}
@@ -224,7 +225,7 @@ open :: proc "contextless" (path: string) -> ipc.Fs_Error {
 	path := path
 	for name in ipc.path_next(&path) {
 		units: [fat.NAME_UNITS_MOST]u16
-		length, fits := fmt.utf16_put(name, units[:])
+		length, fits := utf16.encode_string(units[:], name)
 		if !fits {
 			return .Not_Found
 		}

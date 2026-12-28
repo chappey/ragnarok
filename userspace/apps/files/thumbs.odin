@@ -3,8 +3,8 @@ package files
 import "lib:draw"
 import "lib:draw/image"
 import "lib:draw/svg"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/theme"
@@ -98,7 +98,7 @@ name_draw :: proc "contextless" (r: draw.Rect, name: string, color: u32) {
 
 picture_named :: proc "contextless" (name: string) -> bool {
 	for ending in ([?]string{".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico"}) {
-		if fmt.ends_fold(name, ending) {
+		if strings.ends_fold(name, ending) {
 			return true
 		}
 	}
@@ -223,7 +223,7 @@ picture_make :: proc "contextless" (files: ^ipc.Files, path: string, room: draw.
 	if !memory_fits(bytes) {
 		return
 	}
-	if fmt.ends_fold(path, ".svg") {
+	if strings.ends_fold(path, ".svg") {
 		drawing, _, _ := svg.file_open(files, path)
 		if drawing == nil {
 			return

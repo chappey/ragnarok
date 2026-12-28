@@ -1,6 +1,6 @@
 package ssh
 
-import "lib:fmt"
+import "lib:strings"
 
 /*
 Other names for machines, in 1:/.ssh/config, with who to be there and how. The lines are those of OpenSSH, as its
@@ -42,7 +42,7 @@ config_find :: proc "contextless" (file, name: string) -> (a: Alias, line: int, 
 		key, values := words[0], words[1:count]
 		value := &a.host
 		switch {
-		case fmt.equal_fold(key, "Host"):
+		case strings.equal_fold(key, "Host"):
 			fits = false
 			for pattern in values {
 				is_not := pattern != "" && pattern[0] == '!'
@@ -59,13 +59,13 @@ config_find :: proc "contextless" (file, name: string) -> (a: Alias, line: int, 
 				return
 			}
 			continue
-		case fmt.equal_fold(key, "Match"): // of its conditions we only know that all is all
-			fits = len(values) == 1 && fmt.equal_fold(values[0], "all")
+		case strings.equal_fold(key, "Match"): // of its conditions we only know that all is all
+			fits = len(values) == 1 && strings.equal_fold(values[0], "all")
 			continue
-		case fmt.equal_fold(key, "HostName"):
-		case fmt.equal_fold(key, "User"):         value = &a.user
-		case fmt.equal_fold(key, "Port"):         value = &a.port
-		case fmt.equal_fold(key, "IdentityFile"): value = &a.key
+		case strings.equal_fold(key, "HostName"):
+		case strings.equal_fold(key, "User"):         value = &a.user
+		case strings.equal_fold(key, "Port"):         value = &a.port
+		case strings.equal_fold(key, "IdentityFile"): value = &a.key
 		case:                                     continue // there are a hundred more, with values of all kinds
 		}
 		if !whole || len(values) != 1 || values[0] == "" {

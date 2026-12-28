@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package lib_time
 
-import fmt "../fmt"
+import "../fmt"
 
 /*
 How all programs say a day or a time to the user. What they take is a date where the user is, from date_with_offset, and

@@ -3,6 +3,7 @@ package edit
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:text/utf8"
 import "lib:ui/keys"
 
 // What is done with all that is selected. Each of these is one edit, however many selections there are.
@@ -35,7 +36,7 @@ text_of :: proc "contextless" (from, to: int) -> string {
 last_character :: proc "contextless" (text: string) -> int {
 	at := len(text)
 	for back in 1 ..= min(4, at) {
-		if _, bytes := fmt.utf8_read(transmute([]u8)text[at - back:]); bytes == back {
+		if _, bytes := utf8.decode_rune(transmute([]u8)text[at - back:]); bytes == back {
 			return at - back
 		}
 	}
@@ -249,7 +250,7 @@ case_change :: proc "contextless" (to_case: Case) {
 			is_lower := c >= 'a' && c <= 'z' || c >= 0xE0 && c <= 0xFE && c != 0xF7
 			is_upper := c >= 'A' && c <= 'Z' || c >= 0xC0 && c <= 0xDE && c != 0xD7
 			if bytes <= 2 && (is_lower && to_case != .Lower || is_upper && to_case != .Upper) {
-				new, count := fmt.utf8_put(c - 32 if is_lower else c + 32)
+				new, count := utf8.encode_rune(c - 32 if is_lower else c + 32)
 				edit_put(string(new[:count]))
 			} else {
 				edit_put(text_of(at, at + bytes))

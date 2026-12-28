@@ -3,7 +3,8 @@ package lib_pdf
 
 import "lib:dsa"
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:strings"
+import "lib:text/utf8"
 
 /*
 Objects, 7.3, are read in place: a Value is a piece of the file, or of an object stream in the cache, and what is
@@ -121,7 +122,7 @@ begins_with :: proc "contextless" (bytes: []u8, at: int, what: string) -> bool {
 digits_read :: proc "contextless" (bytes: []u8, at: ^int) -> (value: int, ok: bool) {
 	i := blanks_skip(bytes, at^)
 	first := i
-	for i < len(bytes) && fmt.is_digit(bytes[i]) {
+	for i < len(bytes) && strings.is_digit(bytes[i]) {
 		if value < 1 << 52 {
 			value = value * 10 + int(bytes[i] - '0')
 		}
@@ -210,7 +211,7 @@ number_read :: proc "contextless" (bytes: []u8, from: int) -> (v: Value, next: i
 	if is_negative {
 		v.number = -v.number
 	}
-	if is_real || !fmt.is_digit(bytes[from]) {
+	if is_real || !strings.is_digit(bytes[from]) {
 		return v, at, at == len(bytes)
 	}
 	// "12 0 R"
@@ -219,7 +220,7 @@ number_read :: proc "contextless" (bytes: []u8, from: int) -> (v: Value, next: i
 		i += 1
 	}
 	digits := i
-	for i < len(bytes) && fmt.is_digit(bytes[i]) && i - digits < 6 {
+	for i < len(bytes) && strings.is_digit(bytes[i]) && i - digits < 6 {
 		i += 1
 	}
 	if i > digits && digits > at {
@@ -610,16 +611,16 @@ text_decode :: proc "contextless" (v: Value, buffer: []u8) -> string {
 		if is_control(letter) {
 			letter = ' '
 		}
-		utf8, bytes := fmt.utf8_put(letter)
+		encoded, bytes := utf8.encode_rune(letter)
 		if count + bytes > len(buffer) {
 			break
 		}
-		count += copy(buffer[count:], utf8[:bytes])
+		count += copy(buffer[count:], encoded[:bytes])
 	}
 	if coding == .Utf_8 { // it has to be true, and whole at its end
 		good := 0
 		for good < count {
-			letter, bytes := fmt.utf8_read(buffer[good:count])
+			letter, bytes := utf8.decode_rune(buffer[good:count])
 			if bytes == 0 {
 				break
 			}

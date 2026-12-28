@@ -1,6 +1,6 @@
 package clock
 
-import "lib:fmt"
+import "lib:strconv"
 import "lib:system/alarms"
 
 // The stopwatch and the timers, without a window. The caller tells them what time it is, in microseconds.
@@ -125,7 +125,7 @@ duration_parse :: proc "contextless" (word: string) -> (us: u64, ok: bool) {
 	parts: [3]u64
 	count := 0
 	for rest != "" {
-		number, digits := fmt.read_u64(rest)
+		number, digits := strconv.read_u64(rest)
 		if digits == 0 || number > MOST {
 			return 0, false
 		}

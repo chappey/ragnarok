@@ -1,8 +1,8 @@
 package mines
 
 import "lib:encoding/ini"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:system/config"
 import "lib:ui/app"
 
@@ -78,7 +78,7 @@ best_put :: proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> i
 	for time, i in g_best {
 		if time > 0 {
 			digits: [20]u8
-			ini.put(w, "mines", KEYS[i], fmt.format_u64(&digits, u64(time))) or_return
+			ini.put(w, "mines", KEYS[i], strconv.format_u64(&digits, u64(time))) or_return
 		}
 	}
 	return .None

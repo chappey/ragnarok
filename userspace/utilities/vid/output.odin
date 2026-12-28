@@ -2,9 +2,9 @@ package vid
 
 import "lib:draw/image"
 import "lib:dsa"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:media/mkv"
+import "lib:strings"
 import "lib:system/utility"
 
 MUX_BYTES :: 2 << 20 // our choice
@@ -19,7 +19,7 @@ g_out: struct {
 
 out_name :: proc "contextless" () -> utility.Word {
 	out, _ := utility.option("o")
-	if !fmt.ends_fold(out.text, ".mkv") {
+	if !strings.ends_fold(out.text, ".mkv") {
 		utility.fail(out.text, ": the name has to end in .mkv")
 	}
 	return out
@@ -198,7 +198,7 @@ names_read :: proc "contextless" (folder: utility.Word) -> []string {
 			utility.fail(folder.text, ": ", ipc.fs_error_text(error))
 		}
 		name := string(f.channel.name[:min(f.channel.name_count, ipc.NAME_BYTES_MOST)])
-		if f.channel.is_directory || (!fmt.ends_fold(name, ".png") && !fmt.ends_fold(name, ".jpg") && !fmt.ends_fold(name, ".jpeg")) {
+		if f.channel.is_directory || (!strings.ends_fold(name, ".png") && !strings.ends_fold(name, ".jpg") && !strings.ends_fold(name, ".jpeg")) {
 			continue
 		}
 		if count == FRAMES_MOST || used + len(name) > NAMES_BYTES {
@@ -212,7 +212,7 @@ names_read :: proc "contextless" (folder: utility.Word) -> []string {
 		utility.fail(folder.text, ": there are no PNG or JPEG files in it")
 	}
 	dsa.sort(names[:count], proc "contextless" (a, b: ^string) -> bool {
-		return fmt.before_natural(a^, b^)
+		return strings.before_natural(a^, b^)
 	})
 	return names[:count]
 }

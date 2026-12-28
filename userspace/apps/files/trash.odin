@@ -2,6 +2,7 @@ package files
 
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/app"
 
@@ -37,7 +38,7 @@ trash_shown :: proc "contextless" () -> bool {
 // Whether something that is deleted here can go to the trash. It cannot go there twice.
 trash_there :: proc "contextless" () -> bool {
 	path := path_now()
-	is_in := fmt.starts_fold(path, TRASH) && (len(path) == len(TRASH) || path[len(TRASH)] == '/')
+	is_in := strings.starts_fold(path, TRASH) && (len(path) == len(TRASH) || path[len(TRASH)] == '/')
 	return app.g_folders[g.at].root_count == 0 && !is_in
 }
 

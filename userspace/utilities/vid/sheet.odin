@@ -6,6 +6,7 @@ import "lib:draw/image"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:media/mkv"
+import "lib:strings"
 import "lib:system/utility"
 
 // One picture that shows all of a video: some from even places in it, each with its time below. Services 53.8
@@ -118,8 +119,8 @@ height_shown :: proc "contextless" (t: ^mkv.Track, width: int) -> int {
 
 still_name :: proc "contextless" () -> (out: utility.Word, jpeg: bool) {
 	out, _ = utility.option("o")
-	jpeg = fmt.ends_fold(out.text, ".jpg") || fmt.ends_fold(out.text, ".jpeg")
-	if !jpeg && !fmt.ends_fold(out.text, ".png") {
+	jpeg = strings.ends_fold(out.text, ".jpg") || strings.ends_fold(out.text, ".jpeg")
+	if !jpeg && !strings.ends_fold(out.text, ".png") {
 		utility.fail(out.text, ": the name has to end in .png, .jpg or .jpeg")
 	}
 	return

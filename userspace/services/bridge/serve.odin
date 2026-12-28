@@ -3,6 +3,7 @@ package bridge
 import "lib:fmt"
 import "lib:ipc"
 import "lib:net/mesh"
+import "lib:strings"
 
 /*
 What is done for other machines, a stream for each thing. None has more than the list lets it: `fs` and `cpu` reach the
@@ -145,7 +146,7 @@ export_find :: proc "contextless" (peer: ^mesh.Peer, path: string) -> (files: ^i
 export_root :: proc "contextless" (e: mesh.Export) -> (files: ^ipc.Files, root: string) {
 	files, root, _ = path_split(e.path)
 	rest := root
-	if first, _ := ipc.path_next(&rest); first == "" || fmt.equal_fold(first, MESH_FOLDER) {
+	if first, _ := ipc.path_next(&rest); first == "" || strings.equal_fold(first, MESH_FOLDER) {
 		return nil, ""
 	}
 	return

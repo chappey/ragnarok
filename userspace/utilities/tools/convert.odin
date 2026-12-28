@@ -7,8 +7,8 @@ import "lib:document/plain"
 import "lib:document/terminal"
 import "lib:document/xhtml"
 import "lib:encoding/xml"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 
 /*
 Documents from one format to another, as pandoc does it (https://pandoc.org/MANUAL.html): a reader makes the document model
@@ -93,9 +93,9 @@ from_find :: proc "contextless" () -> From {
 	}
 	name := file_title()
 	for ending in ([?]string{".html", ".htm", ".xhtml"}) {
-		if fmt.ends_fold(name, ending) {
+		if strings.ends_fold(name, ending) {
 			return .Html
 		}
 	}
-	return .Markdown if name == "-" || fmt.ends_fold(name, ".md") || fmt.ends_fold(name, ".markdown") else .Text
+	return .Markdown if name == "-" || strings.ends_fold(name, ".md") || strings.ends_fold(name, ".markdown") else .Text
 }

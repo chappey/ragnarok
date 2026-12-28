@@ -7,8 +7,8 @@ import "lib:document/plain"
 import "lib:draw"
 import "lib:encoding/charset"
 import "lib:encoding/xml"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui"
 
 /*
@@ -137,15 +137,15 @@ document_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, path, name
 	g_versions += 1
 	d.version = g_versions
 	switch {
-	case fmt.ends_fold(name, ".pdf") || head_has(head, "%PDF-"):
+	case strings.ends_fold(name, ".pdf") || head_has(head, "%PDF-"):
 		return paged_load(d, files, size)
-	case !fmt.ends_fold(name, ".epub") && office.is_office(head) && !head_has(head, "application/epub+zip"):
+	case !strings.ends_fold(name, ".epub") && office.is_office(head) && !head_has(head, "application/epub+zip"):
 		d.mark = size * 0x9E37_79B9_7F4A_7C15 ~ u64(modified)
 		if !book_take(d, TEXT_BYTES) {
 			return false
 		}
 		office_load(d, files, size, name) or_return
-	case fmt.ends_fold(name, ".epub"), xml.begins(head, "PK\x03\x04"):
+	case strings.ends_fold(name, ".epub"), xml.begins(head, "PK\x03\x04"):
 		d.mark = size * 0x9E37_79B9_7F4A_7C15 ~ u64(modified)
 		if !book_take(d, TEXT_BYTES) {
 			return false
@@ -221,7 +221,7 @@ links_take :: proc "contextless" (d: ^Document) -> bool {
 text_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64, path, name: string) -> bool {
 	most := int(min(size, TEXT_BYTES)) + 1
 	book_take(d, min(most * 2 + 4096, TEXT_BYTES)) or_return // tables get wider, and tabs
-	is_markdown := fmt.ends_fold(name, ".md") || fmt.ends_fold(name, ".markdown")
+	is_markdown := strings.ends_fold(name, ".md") || strings.ends_fold(name, ".markdown")
 	if is_markdown && !links_take(d) {
 		return wrong_set("There is not enough memory for it")
 	}

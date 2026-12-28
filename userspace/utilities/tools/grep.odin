@@ -1,6 +1,6 @@
 package tools
 
-import "lib:fmt"
+import "lib:strconv"
 import "lib:text/regex"
 
 g_machine: regex.Machine
@@ -179,7 +179,7 @@ line_prefix :: proc "contextless" (number: u64, mark := ":") {
 	file_prefix(mark)
 	if g_flags['n'] {
 		digits: [20]u8
-		put_colored(fmt.format_u64(&digits, number), .Green, g_context.colored)
+		put_colored(strconv.format_u64(&digits, number), .Green, g_context.colored)
 		put_colored(mark, .Cyan, g_context.colored)
 	}
 }

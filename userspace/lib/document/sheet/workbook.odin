@@ -6,6 +6,7 @@ import "lib:document/formulas"
 import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:math"
+import "lib:strings"
 
 /*
 All sheets as a workbook for other programs: an archive (ECMA-376-2) with the parts that ECMA-376-1, clause 18 and its schema
@@ -688,7 +689,7 @@ tell_value :: proc "contextless" (t: ^Teller) -> bool {
 		t.at += 1
 	}
 	name := t.text[first:t.at]
-	tell(t, "_xlfn." if fmt.equal_fold(name, "CONCAT") else "") or_return // it is newer than the format
+	tell(t, "_xlfn." if strings.equal_fold(name, "CONCAT") else "") or_return // it is newer than the format
 	for i in 0 ..< len(name) {
 		upper := [1]u8{name[i] - 0x20 if name[i] >= 'a' && name[i] <= 'z' else name[i]}
 		tell(t, string(upper[:])) or_return
@@ -708,7 +709,7 @@ tell_value :: proc "contextless" (t: ^Teller) -> bool {
 		}
 	}
 	t.at += 1
-	is_round := fmt.equal_fold(name, "ROUND") || fmt.equal_fold(name, "ROUNDUP") || fmt.equal_fold(name, "ROUNDDOWN")
+	is_round := strings.equal_fold(name, "ROUND") || strings.equal_fold(name, "ROUNDUP") || strings.equal_fold(name, "ROUNDDOWN")
 	return tell(t, ",0)" if is_round && arguments == 1 else ")") // which nobody can leave out there
 }
 

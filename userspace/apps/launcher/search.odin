@@ -3,6 +3,7 @@ package launcher
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/launch"
 import "lib:ui"
 import "lib:ui/app"
@@ -63,7 +64,7 @@ search :: proc "contextless" () -> Search {
 }
 
 search_text :: proc "contextless" () -> string {
-	return fmt.trim_controls(ui.field_text(&g_query)[1:])
+	return strings.trim_controls(ui.field_text(&g_query)[1:])
 }
 
 // The user's volume, or nil if none can be written.
@@ -137,7 +138,7 @@ notes_read :: proc "contextless" () {
 	for ipc.fs_call(files, .Next) == .None {
 		c := files.channel
 		name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
-		if c.is_directory || !(fmt.ends_fold(name, ".md") || fmt.ends_fold(name, ".txt")) {
+		if c.is_directory || !(strings.ends_fold(name, ".md") || strings.ends_fold(name, ".txt")) {
 			continue
 		}
 		if g_notes.count == NOTES_MOST || used + len(name) > len(texts) {
@@ -193,7 +194,7 @@ search_find :: proc "contextless" () {
 		if ok {
 			tier = tier_of(marks, len(text))
 		}
-		if tier < .Elsewhere && fmt.find_fold(hit.path if hit.text == "" else hit.text, text) >= 0 {
+		if tier < .Elsewhere && strings.find_fold(hit.path if hit.text == "" else hit.text, text) >= 0 {
 			tier, points = .Elsewhere, 0
 		}
 		g_scores[i] = score_make(tier, points)
@@ -204,10 +205,10 @@ search_find :: proc "contextless" () {
 
 // The line of a note that has the text, if its name does not.
 note_line :: proc "contextless" (hit: ^Hit, text: string) -> string {
-	if text == "" || fmt.find_fold(hit.name, text) >= 0 {
+	if text == "" || strings.find_fold(hit.name, text) >= 0 {
 		return ""
 	}
-	at := fmt.find_fold(hit.text, text)
+	at := strings.find_fold(hit.text, text)
 	return line_at(hit.text, at) if at >= 0 else ""
 }
 
@@ -219,7 +220,7 @@ note_line :: proc "contextless" (hit: ^Hit, text: string) -> string {
 	for to < len(text) && text[to] != '\n' {
 		to += 1
 	}
-	return fmt.trim_controls(text[from:to])
+	return strings.trim_controls(text[from:to])
 }
 
 // False if there is nothing to choose, or if it does not start.

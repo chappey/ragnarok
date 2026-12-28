@@ -13,6 +13,7 @@ import "lib:draw"
 import "lib:draw/font"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:text/utf8"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -211,7 +212,7 @@ block_move :: proc "contextless" (by: int) {
 
 copy_picked :: proc "contextless" () {
 	if g_set.count > 0 {
-		bytes, count := fmt.utf8_put(picked())
+		bytes, count := utf8.encode_rune(picked())
 		ipc.clip_copy(bytes[:count])
 		g_copied = true
 		state_change({kind = .Copied, character = picked()})
@@ -393,7 +394,7 @@ status_draw :: proc "contextless" (r: draw.Rect) {
 		code: [6]u8
 		ui.phrase_add(&text, code_text(&code, picked()))
 		if !is_blank(picked()) {
-			bytes, count := fmt.utf8_put(picked())
+			bytes, count := utf8.encode_rune(picked())
 			ui.phrase_add(&text, "  ", string(bytes[:count]))
 		}
 		ui.label(c, r, ui.phrase_text(&text), theme.OK)
@@ -505,7 +506,7 @@ code_draw :: proc "contextless" (r: draw.Rect) {
 bytes_draw :: proc "contextless" (r: draw.Rect) {
 	r := r
 	ui.label_next(&g_ui, &r, "UTF-8 ", theme.MUTED_HI)
-	bytes, count := fmt.utf8_put(picked())
+	bytes, count := utf8.encode_rune(picked())
 	for byte in bytes[:count] {
 		digits: [4]u8
 		text := fmt.bprintf(digits[:], " %x", byte)

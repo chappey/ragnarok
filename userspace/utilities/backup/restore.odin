@@ -5,6 +5,7 @@ import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
 import "lib:math"
+import "lib:strconv"
 import "lib:system/utility"
 
 /*
@@ -79,7 +80,7 @@ restore :: proc "contextless" (from, to: utility.Word, paths: []utility.Word) {
 run_choose :: proc "contextless" (text: string, chosen: bool) -> List {
 	run := run_last()
 	if chosen {
-		number, _ := fmt.parse_u64(text)
+		number, _ := strconv.parse_u64(text)
 		run = run_find(number)
 		if run == nil || !run.has_list {
 			utility.fail("no completed backup ", text, ". `backup list` shows them")

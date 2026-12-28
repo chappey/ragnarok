@@ -9,7 +9,7 @@ has to find them. Services 93
 package viewer
 
 import "lib:encoding/charset"
-import "lib:fmt"
+import "lib:strings"
 import "lib:web/feed"
 import "lib:web/html"
 
@@ -61,12 +61,12 @@ type_read :: proc "contextless" (value: string) -> (type: Type, said: charset.En
 	said = html.charset_in(value)
 	switch {
 	case value == "": type = .Unknown
-	case fmt.equal_fold(kind, "text/html"), fmt.equal_fold(kind, "application/xhtml+xml"): type = .Html
-	case fmt.equal_fold(kind, "text/css"): type = .Css
-	case fmt.starts_fold(kind, "image/"): type = .Picture
-	case fmt.ends_fold(kind, "xml"): type = .Xml
-	case fmt.ends_fold(kind, "javascript"), fmt.ends_fold(kind, "ecmascript"): type = .Script
-	case fmt.starts_fold(kind, "text/"), fmt.equal_fold(kind, "application/json"): type = .Text
+	case strings.equal_fold(kind, "text/html"), strings.equal_fold(kind, "application/xhtml+xml"): type = .Html
+	case strings.equal_fold(kind, "text/css"): type = .Css
+	case strings.starts_fold(kind, "image/"): type = .Picture
+	case strings.ends_fold(kind, "xml"): type = .Xml
+	case strings.ends_fold(kind, "javascript"), strings.ends_fold(kind, "ecmascript"): type = .Script
+	case strings.starts_fold(kind, "text/"), strings.equal_fold(kind, "application/json"): type = .Text
 	case: type = .Other
 	}
 	return
@@ -81,7 +81,7 @@ type_found :: proc "contextless" (type: Type, start: []u8) -> Type {
 	if feed.is_feed(transmute([]u8)start) {
 		return .Xml
 	}
-	return .Html if type != .Css && (fmt.find_fold(start, "<html") >= 0 || fmt.find_fold(start, "<!doctype html") >= 0) else .Text
+	return .Html if type != .Css && (strings.find_fold(start, "<html") >= 0 || strings.find_fold(start, "<!doctype html") >= 0) else .Text
 }
 
 // An answer of a server, or a file

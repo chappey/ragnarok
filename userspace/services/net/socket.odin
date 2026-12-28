@@ -1,10 +1,10 @@
 package net
 
 import "base:intrinsics"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:net/url"
 import "lib:net/websocket"
+import "lib:strings"
 
 /*
 WebSockets, one for each channel. A job opens one, and then the main loop looks after it, where nothing waits. What is
@@ -49,8 +49,8 @@ socket_open :: proc "contextless" (c: ^Client, text: string) -> string {
 	j := g_job
 	r, q := &j.response, &j.request
 	stream_close(c)
-	secure := fmt.starts_fold(text, "wss://")
-	if !secure && !fmt.starts_fold(text, "ws://") {
+	secure := strings.starts_fold(text, "wss://")
+	if !secure && !strings.starts_fold(text, "ws://") {
 		return NO_URL
 	}
 	rest := text[6 if secure else 5:]
@@ -145,7 +145,7 @@ host_is_busy :: proc "contextless" (server: ^Server) -> bool {
 			continue
 		}
 		other := &j.response.server
-		if fmt.equal_fold(string(other.host[:other.count]), string(server.host[:server.count])) {
+		if strings.equal_fold(string(other.host[:other.count]), string(server.host[:server.count])) {
 			return true
 		}
 	}
@@ -161,7 +161,7 @@ response_check :: proc "contextless" (head, sent, key: string) -> string {
 	accept, _ := ipc.http_field(head, "Sec-WebSocket-Accept", &at)
 	_, twice := ipc.http_field(head, "Sec-WebSocket-Accept", &at) // which 11.3.3 forbids
 	right := websocket.accept_make(key)
-	if !fmt.equal_fold(upgrade, "websocket") || !field_lists(head, "Connection", "upgrade", any_case = true) || accept != string(right[:]) || twice {
+	if !strings.equal_fold(upgrade, "websocket") || !field_lists(head, "Connection", "upgrade", any_case = true) || accept != string(right[:]) || twice {
 		return "The server does not know WebSockets"
 	}
 	at = 0
@@ -186,8 +186,8 @@ field_lists :: proc "contextless" (fields, name, wanted: string, any_case: bool)
 	for value in ipc.http_field(fields, name, &at) {
 		for rest := value; rest != ""; {
 			end := find(rest, ',')
-			item := fmt.trim(rest[:end] if end >= 0 else rest)
-			if item == wanted || any_case && fmt.equal_fold(item, wanted) {
+			item := strings.trim(rest[:end] if end >= 0 else rest)
+			if item == wanted || any_case && strings.equal_fold(item, wanted) {
 				return true
 			}
 			rest = rest[end + 1:] if end >= 0 else ""

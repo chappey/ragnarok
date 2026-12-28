@@ -1,6 +1,8 @@
 package terminal
 
 import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
 import "lib:system/launch"
 import "lib:system/registry"
 import "lib:ui/keys"
@@ -67,7 +69,7 @@ find_key :: proc "contextless" (key: keys.Key) {
 	} else if key == keys.CONTROL | 'u' {
 		f.count = 0
 	} else if key >= ' ' && key <= '~' && f.count < len(f.text) {
-		f.text[f.count] = rune(fmt.lower(u8(key)))
+		f.text[f.count] = rune(strings.lower(u8(key)))
 		f.count += 1
 	} else {
 		return
@@ -83,7 +85,7 @@ find_fits :: proc "contextless" (at: u64) -> bool {
 	for want, i in f.text[:f.count] {
 		c := glyph_at(at + u64(i)).character
 		if c < 0x80 {
-			c = rune(fmt.lower(u8(c)))
+			c = rune(strings.lower(u8(c)))
 		}
 		if c != want {
 			return false
@@ -211,8 +213,8 @@ link_at :: proc "contextless" (at: u64, bytes: []u8) -> (from, to: u64, text: st
 		count += 1
 	}
 	text = string(bytes[:count])
-	if !fmt.starts_fold(text, "http://") && !fmt.starts_fold(text, "https://") {
-		_, digits := fmt.read_u64(text)
+	if !strings.starts_fold(text, "http://") && !strings.starts_fold(text, "https://") {
+		_, digits := strconv.read_u64(text)
 		if digits == 0 || digits + 1 >= len(text) || text[digits:digits + 2] != ":/" {
 			return 0, 0, ""
 		}

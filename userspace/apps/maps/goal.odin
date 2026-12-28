@@ -1,6 +1,7 @@
 package maps
 
-import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
 
 /*
 Places as people write them. North or south comes first unless letters say otherwise:
@@ -29,7 +30,7 @@ Half :: struct {
 }
 
 goal_parse :: proc "contextless" (text: string) -> (goal: Goal, ok: bool) {
-	rest := fmt.trim(text)
+	rest := strings.trim(text)
 	goal.level = -1
 	if at := text_find(rest, "map="); at >= 0 { // the end of an address of openstreetmap.org
 		rest = rest[at + len("map="):]
@@ -45,7 +46,7 @@ goal_parse :: proc "contextless" (text: string) -> (goal: Goal, ok: bool) {
 		for i in 0 ..< len(rest) {
 			if rest[i] == ';' || rest[i] == '?' {
 				if at := text_find(rest[i:], "z="); at >= 0 {
-					if z, digits := fmt.read_u64(rest[i + at + 2:]); digits > 0 && z <= LEVEL_MOST {
+					if z, digits := strconv.read_u64(rest[i + at + 2:]); digits > 0 && z <= LEVEL_MOST {
 						goal.level = int(z)
 					}
 				}
@@ -80,17 +81,17 @@ level_parse :: proc "contextless" (text: string) -> (goal: Goal, ok: bool) {
 			if count == len(parts) {
 				return
 			}
-			parts[count] = fmt.trim(text[from:i])
+			parts[count] = strings.trim(text[from:i])
 			count, from = count + 1, i + 1
 		}
 	}
-	z, is_level := fmt.parse_u64(parts[0])
+	z, is_level := strconv.parse_u64(parts[0])
 	if count != 3 || !is_level || z > LEVEL_MOST {
 		return
 	}
 	goal.level = int(z)
-	x, x_ok := fmt.parse_u64(parts[1])
-	y, y_ok := fmt.parse_u64(parts[2])
+	x, x_ok := strconv.parse_u64(parts[1])
+	y, y_ok := strconv.parse_u64(parts[2])
 	if x_ok && y_ok {
 		side := u64(1) << uint(z)
 		if x >= side || y >= side {

@@ -1,209 +1,176 @@
 #+vet !unused-procedures
-// Formats and parses numbers, compares ASCII text, and converts UTF-8 and UTF-16. Nothing is allocated.
+// Formats values and sizes as text. Nothing is allocated.
 package lib_fmt // not fmt: meta/ also uses core:fmt, and package names must be unique
 
-format_u64 :: proc "contextless" (buffer: ^[20]u8, value: u64) -> string {
-	value, at := value, len(buffer)
-	for {
-		at -= 1
-		buffer[at] = u8('0' + value % 10)
-		value /= 10
-		if value == 0 {
-			return string(buffer[at:])
-		}
-	}
-}
+import "../encoding/hex"
+import "../strconv"
+import "../text/utf8"
 
-// Reads the decimal number at the start of a text, and returns how many digits it has. Overflow gives max(u64).
-read_u64 :: proc "contextless" (text: string) -> (value: u64, digits: int) {
-	for digits < len(text) && text[digits] >= '0' && text[digits] <= '9' {
-		digit := u64(text[digits] - '0')
-		value = value * 10 + digit if value <= (max(u64) - digit) / 10 else max(u64)
-		digits += 1
-	}
-	return
-}
+/*
+Formats values into a buffer of the caller, as C and core:fmt do:
 
-// Parses a text that is only decimal digits. Overflow gives max(u64) and is ok, so callers check their own limit.
-parse_u64 :: proc "contextless" (text: string) -> (value: u64, ok: bool) {
-	digits: int
-	value, digits = read_u64(text)
-	return value, digits > 0 && digits == len(text)
-}
+  %s   a string
+  %i   an integer of any type
+  %x   the same in hexadecimal, padded to the width of its type: two digits for a u8
+  %f   a float with three decimals, or as 1.234e+20 if it is very large
+  %v   any of these, a rune or a bool
+  %%   %
 
-// -- Parts of a text --
-
-// Removes spaces and tabs from both ends.
-trim :: proc "contextless" (text: string) -> string {
-	first, end := 0, len(text)
-	for first < end && (text[first] == ' ' || text[first] == '\t') {
-		first += 1
-	}
-	for end > first && (text[end - 1] == ' ' || text[end - 1] == '\t') {
-		end -= 1
-	}
-	return text[first:end]
-}
-
-// Removes spaces and control characters, line ends among them, from both ends.
-trim_controls :: proc "contextless" (text: string) -> string {
-	first, end := 0, len(text)
-	for first < end && text[first] <= ' ' {
-		first += 1
-	}
-	for end > first && text[end - 1] <= ' ' {
-		end -= 1
-	}
-	return text[first:end]
-}
-
-// -- Kinds of bytes in ASCII --
-
-is_digit :: proc "contextless" (c: u8) -> bool {
-	return c >= '0' && c <= '9'
-}
-
-is_letter :: proc "contextless" (c: u8) -> bool {
-	return c | 0x20 >= 'a' && c | 0x20 <= 'z'
-}
-
-// The white space of C's isspace: also \t, \n, \v, \f, and \r. Formats that define it differently have their own test.
-is_space :: proc "contextless" (c: u8) -> bool {
-	return c == ' ' || c >= '\t' && c <= '\r'
-}
-
-// -- Ignoring the case of ASCII letters --
-
-lower :: proc "contextless" (c: u8) -> u8 {
-	return c + 32 if c >= 'A' && c <= 'Z' else c
-}
-
-equal_fold :: proc "contextless" (a, b: string) -> bool {
-	return len(a) == len(b) && find_fold(a, b) == 0
-}
-
-starts_fold :: proc "contextless" (text, start: string) -> bool {
-	return len(text) >= len(start) && equal_fold(text[:len(start)], start)
-}
-
-ends_fold :: proc "contextless" (text, end: string) -> bool {
-	return len(text) >= len(end) && equal_fold(text[len(text) - len(end):], end)
-}
-
-// Whether a sorts before b.
-before_fold :: proc "contextless" (a, b: string) -> bool {
-	for i in 0 ..< min(len(a), len(b)) {
-		if lower(a[i]) != lower(b[i]) {
-			return lower(a[i]) < lower(b[i])
-		}
-	}
-	return len(a) < len(b)
-}
-
-// Natural order, for lists that people read: a2 sorts before a10. A / sorts first, which keeps a folder's paths together.
-before_natural :: proc "contextless" (a, b: string) -> bool {
-	i, j := 0, 0
-	for i < len(a) && j < len(b) {
-		if a[i] >= '0' && a[i] <= '9' && b[j] >= '0' && b[j] <= '9' {
-			v, v_digits := read_u64(a[i:])
-			w, w_digits := read_u64(b[j:])
-			if v != w {
-				return v < w
-			}
-			i += v_digits
-			j += w_digits
+After Micro-fmt by Jakub Tomšů: https://gist.github.com/jakubtomsu/4ec74e2250ced5bf27f038d844ca2fec, without its
+allocation, and without printing structures, which would put their type information into every program. A text that is
+too long is cut between two characters. A missing value or one of the wrong type shows as %!i, an extra one as %!.
+*/
+bprintf :: proc "contextless" (buffer: []u8, format: string, args: ..any) -> string {
+	o := Output{bytes = buffer}
+	used := 0
+	for at := 0; at < len(format); at += 1 {
+		if format[at] != '%' || at + 1 == len(format) {
+			byte_put(&o, format[at])
 			continue
 		}
-		p, q := lower(a[i]), lower(b[j])
-		if p != q {
-			return p == '/' || (q != '/' && p < q)
+		at += 1
+		if format[at] == '%' {
+			byte_put(&o, '%')
+			continue
 		}
-		i += 1
-		j += 1
+		if used == len(args) || !value_put(&o, args[used], format[at]) {
+			string_put(&o, "%!")
+			byte_put(&o, format[at])
+		}
+		used = min(used + 1, len(args))
 	}
-	return len(a) - i < len(b) - j
+	if used < len(args) {
+		string_put(&o, "%!")
+	}
+	if o.is_cut {
+		start := o.count
+		for start > 0 && buffer[start - 1] & 0xC0 == 0x80 {
+			start -= 1
+		}
+		start = max(start - 1, 0)
+		if _, size := utf8.decode_rune(buffer[start:o.count]); size != o.count - start {
+			o.count = start
+		}
+	}
+	return string(buffer[:o.count])
 }
 
-// The index of the first match, or -1
-find_fold :: proc "contextless" (text, part: string) -> int {
-	outer: for start in 0 ..= len(text) - len(part) {
-		for i in 0 ..< len(part) {
-			if lower(text[start + i]) != lower(part[i]) {
-				continue outer
-			}
-		}
-		return start
-	}
-	return -1
+// A buffer that text is appended to. What doesn't fit is dropped.
+Output :: struct {
+	bytes:  []u8,
+	count:  int,
+	is_cut: bool, // it was full, and takes no more
 }
 
-// -- UTF-8. RFC 3629, 3 and 4 --
-
-// Decodes the first character. `count` is 0 if there is none or it is not valid UTF-8; overlong forms are not.
-utf8_read :: #force_no_inline proc "contextless" (bytes: []u8) -> (c: rune, count: int) {
-	if len(bytes) == 0 {
+byte_put :: proc "contextless" (o: ^Output, byte: u8) {
+	if o.is_cut || o.count == len(o.bytes) {
+		o.is_cut = true
 		return
 	}
-	first := bytes[0]
-	least := rune(0)
-	switch {
-	case first < 0x80:         return rune(first), 1
-	case first & 0xE0 == 0xC0: c, count, least = rune(first & 0x1F), 2, 0x80
-	case first & 0xF0 == 0xE0: c, count, least = rune(first & 0x0F), 3, 0x800
-	case first & 0xF8 == 0xF0: c, count, least = rune(first & 0x07), 4, 0x10000
-	}
-	if count == 0 || count > len(bytes) {
-		return 0, 0
-	}
-	for b in bytes[1:count] {
-		if b & 0xC0 != 0x80 {
-			return 0, 0
-		}
-		c = c << 6 | rune(b & 0x3F)
-	}
-	if c < least || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF) {
-		return 0, 0
-	}
-	return
+	o.bytes[o.count] = byte
+	o.count += 1
 }
 
-// Decodes the first character. A lone surrogate, which names on disks can have, is returned as it is. RFC 2781, 2.2
-utf16_read :: proc "contextless" (units: []u16) -> (c: rune, count: int) {
-	if len(units) == 0 {
-		return
+string_put :: proc "contextless" (o: ^Output, text: string) {
+	for i in 0 ..< len(text) {
+		byte_put(o, text[i])
 	}
-	c, count = rune(units[0]), 1
-	if c >= 0xD800 && c < 0xDC00 && len(units) > 1 && units[1] >= 0xDC00 && units[1] <= 0xDFFF {
-		c, count = 0x10000 + (c - 0xD800) << 10 + (rune(units[1]) - 0xDC00), 2
-	}
-	return
 }
 
-// Converts UTF-8 to UTF-16. Not ok if `into` is too small. RFC 2781, 2.1
-utf16_put :: proc "contextless" (text: string, into: []u16) -> (length: int, ok: bool) {
-	for c in text {
-		pair := [2]u16{u16(c), 0}
-		count := 1
-		if c >= 0x10000 {
-			pair = {u16(0xD800 + (c - 0x10000) >> 10), u16(0xDC00 + (c - 0x10000) & 0x3FF)}
-			count = 2
-		}
-		if length + count > len(into) {
-			return length, false
-		}
-		length += copy(into[length:], pair[:count])
+number_put :: proc "contextless" (o: ^Output, value: u64, least := 1) {
+	buffer: [20]u8
+	digits := strconv.format_u64(&buffer, value)
+	for _ in len(digits) ..< least {
+		byte_put(o, '0')
 	}
-	return length, true
+	string_put(o, digits)
 }
 
-utf8_put :: proc "contextless" (c: rune) -> (bytes: [4]u8, count: int) {
-	if c < 0x80 {
-		return {0 = u8(c)}, 1
+// False if the verb does not apply to the type.
+@(private)
+value_put :: proc "contextless" (o: ^Output, value: any, verb: u8) -> bool {
+	switch v in value {
+	case string:
+		if verb == 's' || verb == 'v' {
+			string_put(o, v)
+			return true
+		}
+	case bool:
+		if verb == 'v' {
+			string_put(o, "true" if v else "false")
+			return true
+		}
+	case rune:
+		if verb == 'v' {
+			bytes, count := utf8.encode_rune(v)
+			string_put(o, string(bytes[:count]))
+			return true
+		}
+	case f32: return float_put(o, f64(v), verb)
+	case f64: return float_put(o, v, verb)
+	case u8:  return integer_put(o, u64(v), false, 2, verb)
+	case u16: return integer_put(o, u64(v), false, 4, verb)
+	case u32: return integer_put(o, u64(v), false, 8, verb)
+	case u64: return integer_put(o, v, false, 16, verb)
+	case i8:  return integer_put(o, u64(v), v < 0, 2, verb)
+	case i16: return integer_put(o, u64(v), v < 0, 4, verb)
+	case i32: return integer_put(o, u64(v), v < 0, 8, verb)
+	case i64: return integer_put(o, u64(v), v < 0, 16, verb)
+	case int: return integer_put(o, u64(v), v < 0, 16, verb)
+	case uint:    return integer_put(o, u64(v), false, 16, verb)
+	case uintptr: return integer_put(o, u64(v), false, 16, verb)
 	}
-	count = 2 if c < 0x800 else 3 if c < 0x10000 else 4
-	for i in 0 ..< count {
-		bytes[i] = 0x80 | u8(c >> uint(6 * (count - 1 - i))) & 0x3F
+	return false
+}
+
+// `bits` is the number, sign-extended to 64 bits.
+@(private)
+integer_put :: proc "contextless" (o: ^Output, bits: u64, is_negative: bool, hex_digits: int, verb: u8) -> bool {
+	switch verb {
+	case 'i', 'v':
+		if is_negative {
+			byte_put(o, '-')
+		}
+		number_put(o, -bits if is_negative else bits)
+	case 'x':
+		for i := hex_digits - 1; i >= 0; i -= 1 {
+			byte_put(o, hex.digit(u8(bits >> uint(i * 4))))
+		}
+	case: return false
 	}
-	bytes[0] = u8(u32(0xF00) >> uint(count)) | u8(c >> uint(6 * (count - 1)))
-	return
+	return true
+}
+
+@(private)
+float_put :: proc "contextless" (o: ^Output, value: f64, verb: u8) -> bool {
+	if verb != 'f' && verb != 'v' {
+		return false
+	}
+	if value != value {
+		string_put(o, "NaN")
+		return true
+	}
+	size, exponent := abs(value), 0
+	if value < 0 {
+		byte_put(o, '-')
+	}
+	if size > max(f64) {
+		string_put(o, "Inf")
+		return true
+	}
+	if size >= 1e15 { // above this, three decimals are not exact or overflow a u64
+		for size >= 9.9995 {
+			size /= 10
+			exponent += 1
+		}
+	}
+	thousandths := u64(size * 1000 + 0.5)
+	number_put(o, thousandths / 1000)
+	byte_put(o, '.')
+	number_put(o, thousandths % 1000, 3)
+	if exponent > 0 {
+		string_put(o, "e+")
+		number_put(o, u64(exponent))
+	}
+	return true
 }

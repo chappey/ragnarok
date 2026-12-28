@@ -3,6 +3,7 @@ package tetris
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:ui/game"
 import "lib:ui/theme"
 
@@ -162,7 +163,7 @@ score_draw :: proc "contextless" (canvas: draw.Surface, side: ^draw.Rect, cell: 
 	score := panel_draw(canvas, side, count * each, cell)
 	for entry in entries[:count] {
 		digits: [20]u8
-		value := fmt.format_u64(&digits, u64(entry.value))
+		value := strconv.format_u64(&digits, u64(entry.value))
 		if is_narrow {
 			line_draw(canvas, draw.split_top(&score, line_height()), entry.name)
 		}

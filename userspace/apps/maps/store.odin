@@ -2,6 +2,7 @@ package maps
 
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 
 /*
 What the tile server gave, kept in the folder beside the pins, so that a place seen before is there at once and without a
@@ -57,7 +58,7 @@ store_open :: proc "contextless" (f: ^ipc.Files, root: string) {
 	for at > 0 && root[at - 1] != '/' {
 		at -= 1
 	}
-	if f == nil || !f.writable || !fmt.equal_fold(root[at:], STORE_FOLDER) {
+	if f == nil || !f.writable || !strings.equal_fold(root[at:], STORE_FOLDER) {
 		return
 	}
 	error := ipc.fs_call(f, .Open, STORE_FILE)

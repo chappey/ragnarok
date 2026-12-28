@@ -2,6 +2,7 @@ package edit
 
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:text/regex"
 import "lib:ui/keys"
 
@@ -234,7 +235,7 @@ prompt_take :: proc "contextless" () {
 }
 
 line_go :: proc "contextless" (text: string) {
-	line, ok := fmt.parse_u64(text)
+	line, ok := strconv.parse_u64(text)
 	if !ok {
 		status_set("Unknown command")
 		return
@@ -391,7 +392,7 @@ command :: proc "contextless" (text: string) {
 	case "sort":   pieces_sort(reverse = rest == "-r" || rest == "--reverse")
 	case "sort!":  pieces_sort(reverse = true)
 	case "reflow":
-		width, ok := fmt.parse_u64(rest)
+		width, ok := strconv.parse_u64(rest)
 		lines_reflow(int(clamp(width, 10, 1000)) if ok else REFLOW_WIDTH)
 	case "set":    option_set(rest)
 	case: line_go(text)
@@ -429,7 +430,7 @@ option_set :: proc "contextless" (text: string) {
 			break
 		}
 	}
-	number, is_number := fmt.parse_u64(rest)
+	number, is_number := strconv.parse_u64(rest)
 	switch name {
 	case "tabwidth", "tw":
 		if !is_number || number < 1 || number > INDENT_MOST {

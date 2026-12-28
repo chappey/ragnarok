@@ -2,10 +2,11 @@ package bridge
 
 import "base:intrinsics"
 import "lib:encoding/json"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:sys"
 import "lib:system/registry"
+import "lib:text/utf8"
 
 /*
 Lines of utilities. A terminal without a window does each, and init starts it as it starts anything else that
@@ -132,7 +133,7 @@ word_add :: proc "contextless" (mark: string, word: json.Value) -> bool {
 
 is_text :: proc "contextless" (bytes: []u8) -> bool {
 	for rest := bytes; len(rest) > 0; {
-		_, count := fmt.utf8_read(rest)
+		_, count := utf8.decode_rune(rest)
 		if count == 0 {
 			return false
 		}
@@ -208,7 +209,7 @@ path_give :: proc "contextless" (path: json.Value, type: registry.Type, read_onl
 
 // The volume that a path begins with, and the way down from the top of that.
 path_split :: proc "contextless" (text: string) -> (files: ^ipc.Files, below, why: string) {
-	volume, at := fmt.read_u64(text)
+	volume, at := strconv.read_u64(text)
 	if at == 0 || at > 3 || at >= len(text) || text[at] != ':' {
 		return nil, "", "A path begins with the number of its volume, such as 1:/notes, and not like "
 	}

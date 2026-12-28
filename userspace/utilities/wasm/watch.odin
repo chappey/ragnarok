@@ -1,7 +1,7 @@
 package wasm_tool
 
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:system/utility"
 
 @(private="file")
@@ -50,9 +50,9 @@ run_told :: proc "contextless" (name: string) {
 		say(error)
 	}
 	digits: [2][20]u8
-	took := fmt.format_u64(&digits[0], (ipc.now_us() - begun) / 1000)
+	took := strconv.format_u64(&digits[0], (ipc.now_us() - begun) / 1000)
 	if code != 0 {
-		say("failed with ", fmt.format_u64(&digits[1], u64(code)), " after ", took, " ms. Waiting for ", name)
+		say("failed with ", strconv.format_u64(&digits[1], u64(code)), " after ", took, " ms. Waiting for ", name)
 	} else {
 		say("done in ", took, " ms. Waiting for ", name)
 	}

@@ -3,7 +3,8 @@ package markdown
 
 import "lib:document/model"
 import "lib:encoding/xml"
-import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
 
 /*
 Reads Markdown: CommonMark 0.31.2 (https://spec.commonmark.org/0.31.2/), by its appendix "A parsing strategy", with the
@@ -144,7 +145,7 @@ indent_take :: proc "contextless" (c: ^Cursor, columns: int) {
 @(private)
 rest_of :: proc "contextless" (c: ^Cursor) -> string {
 	at := c.at
-	for at < len(c.line) && fmt.is_space(c.line[at]) {
+	for at < len(c.line) && strings.is_space(c.line[at]) {
 		at += 1
 	}
 	return c.line[at:]
@@ -278,7 +279,7 @@ line_read :: proc "contextless" (m: ^Reader) {
 		if done, width := task_read(rest); width > 0 && !model.is_blank(rest[width:]) {
 			m.stack[m.depth - 1].shape.number = model.DONE if done else model.TASK
 			shape_set(m)
-			for fmt.is_space(rest[width]) {
+			for strings.is_space(rest[width]) {
 				width += 1
 			}
 			paragraph_add(m, rest[width:])
@@ -407,20 +408,20 @@ heading_level :: proc "contextless" (rest: string) -> int {
 	for level < len(rest) && rest[level] == '#' {
 		level += 1
 	}
-	return level if level <= 6 && (level == len(rest) || fmt.is_space(rest[level])) else 0
+	return level if level <= 6 && (level == len(rest) || strings.is_space(rest[level])) else 0
 }
 
 // Without the # that can close it. 4.2
 heading_text :: proc "contextless" (text: string) -> string {
 	end := len(text)
-	for end > 0 && fmt.is_space(text[end - 1]) {
+	for end > 0 && strings.is_space(text[end - 1]) {
 		end -= 1
 	}
 	signs := end
 	for signs > 0 && text[signs - 1] == '#' {
 		signs -= 1
 	}
-	return text[:signs] if signs == 0 || fmt.is_space(text[signs - 1]) else text[:end]
+	return text[:signs] if signs == 0 || strings.is_space(text[signs - 1]) else text[:end]
 }
 
 @(private)
@@ -440,7 +441,7 @@ is_thematic :: proc "contextless" (rest: string) -> bool {
 	for i in 0 ..< len(rest) {
 		if rest[i] == rest[0] {
 			count += 1
-		} else if !fmt.is_space(rest[i]) {
+		} else if !strings.is_space(rest[i]) {
 			return false
 		}
 	}
@@ -466,7 +467,7 @@ fence_length :: proc "contextless" (rest: string) -> int {
 
 // What an item of a list begins with. 5.2
 marker_read :: proc "contextless" (rest: string) -> (sign: u8, width: int, number: u32) {
-	value, digits := fmt.read_u64(rest)
+	value, digits := strconv.read_u64(rest)
 	if digits > 9 || digits == len(rest) {
 		return
 	}
@@ -483,7 +484,7 @@ marker_read :: proc "contextless" (rest: string) -> (sign: u8, width: int, numbe
 		number = model.BULLET
 	case: return 0, 0, 0
 	}
-	if digits + 1 < len(rest) && !fmt.is_space(rest[digits + 1]) {
+	if digits + 1 < len(rest) && !strings.is_space(rest[digits + 1]) {
 		return 0, 0, 0
 	}
 	return sign, digits + 1, number
@@ -491,7 +492,7 @@ marker_read :: proc "contextless" (rest: string) -> (sign: u8, width: int, numbe
 
 // The width of [ ] or [x] at the start of an item, or 0. GitHub Flavored Markdown 0.29, 5.3
 task_read :: proc "contextless" (rest: string) -> (done: bool, width: int) {
-	if len(rest) < 3 || rest[0] != '[' || rest[2] != ']' || (len(rest) > 3 && !fmt.is_space(rest[3])) {
+	if len(rest) < 3 || rest[0] != '[' || rest[2] != ']' || (len(rest) > 3 && !strings.is_space(rest[3])) {
 		return
 	}
 	switch rest[1] {
@@ -534,7 +535,7 @@ table_starts :: proc "contextless" (m: ^Reader, rest: string) -> bool {
 @(private)
 row_read :: proc "contextless" (m: ^Reader, line: string, style: model.Style) {
 	line := line
-	for len(line) > 0 && fmt.is_space(line[len(line) - 1]) {
+	for len(line) > 0 && strings.is_space(line[len(line) - 1]) {
 		line = line[:len(line) - 1]
 	}
 	if xml.begins(line, "|") {

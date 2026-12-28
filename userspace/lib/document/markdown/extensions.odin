@@ -2,7 +2,7 @@
 package markdown
 
 import "lib:document/model"
-import "lib:fmt"
+import "lib:strings"
 
 /*
 What a format has beyond CommonMark is switched on one by one, as in pandoc, whose names are behind each
@@ -75,7 +75,7 @@ wiki_link_read :: proc "contextless" (text: string) -> (l: Wiki_Link) {
 @(private)
 bare_address_end :: proc "contextless" (text: string, at: int, in_brackets: bool) -> int {
 	rest := text[at:]
-	begin := 8 if fmt.starts_fold(rest, "https://") else 7 if fmt.starts_fold(rest, "http://") else 0
+	begin := 8 if strings.starts_fold(rest, "https://") else 7 if strings.starts_fold(rest, "http://") else 0
 	if begin == 0 {
 		return at
 	}

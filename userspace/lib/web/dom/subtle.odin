@@ -5,8 +5,8 @@ import "lib:crypto/cipher"
 import "lib:crypto/curve"
 import "lib:crypto/hash"
 import "lib:crypto/secret"
-import "lib:fmt"
 import "lib:net/url"
+import "lib:strings"
 import "lib:web/js"
 
 /*
@@ -61,7 +61,7 @@ Crypto_Params :: struct {
 @(private)
 is_secure :: proc "contextless" (address: string) -> bool {
 	address := address
-	if fmt.starts_fold(address, "blob:") {
+	if strings.starts_fold(address, "blob:") {
 		address = address[len("blob:"):]
 	}
 	p := url.split(address)
@@ -72,7 +72,7 @@ is_secure :: proc "contextless" (address: string) -> bool {
 	}
 	host := host_of(p.authority)
 	if len(host) > 0 && host[0] == '[' {
-		return host == "[::1]" || fmt.starts_fold(host, "[::1]:")
+		return host == "[::1]" || strings.starts_fold(host, "[::1]:")
 	}
 	for c, i in transmute([]u8)host {
 		if c == ':' {
@@ -81,12 +81,12 @@ is_secure :: proc "contextless" (address: string) -> bool {
 		}
 	}
 	// An address of four numbers has its usual form by now, so nothing else can begin with this and be a name
-	return host == "localhost" || fmt.ends_fold(host, ".localhost") || is_loopback(host)
+	return host == "localhost" || strings.ends_fold(host, ".localhost") || is_loopback(host)
 }
 
 @(private="file")
 is_loopback :: proc "contextless" (host: string) -> bool {
-	if !fmt.starts_fold(host, "127.") {
+	if !strings.starts_fold(host, "127.") {
 		return false
 	}
 	for c in transmute([]u8)host {
@@ -119,7 +119,7 @@ algorithm_take :: proc "contextless" (vm: ^VM, v: Value) -> (algorithm: Algorith
 	js.keep(vm, js.string_value(s))
 	text := js.string_utf8(vm, s) or_return
 	for known, which in ALGORITHM_NAMES {
-		if which != .None && fmt.equal_fold(text, known) {
+		if which != .None && strings.equal_fold(text, known) {
 			return which, true
 		}
 	}

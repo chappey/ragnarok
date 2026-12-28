@@ -3,7 +3,7 @@ package url
 
 import "lib:encoding/base64"
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:strings"
 
 /*
 Addresses that hold what they are for themselves: https://www.rfc-editor.org/rfc/rfc2397.html#section-3
@@ -17,7 +17,7 @@ Data :: struct {
 }
 
 is_data :: proc "contextless" (text: string) -> bool {
-	return fmt.starts_fold(text, "data:")
+	return strings.starts_fold(text, "data:")
 }
 
 data_open :: proc "contextless" (text: string) -> (d: Data, ok: bool) {
@@ -34,7 +34,7 @@ data_open :: proc "contextless" (text: string) -> (d: Data, ok: bool) {
 		d.rest = d.rest[:hash]
 	}
 	WORD :: "base64"
-	if at := len(d.type) - len(WORD); at > 0 && fmt.equal_fold(d.type[at:], WORD) {
+	if at := len(d.type) - len(WORD); at > 0 && strings.equal_fold(d.type[at:], WORD) {
 		for at > 0 && d.type[at - 1] == ' ' {
 			at -= 1
 		}

@@ -1,7 +1,7 @@
 package calendar
 
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/calendar"
 import "lib:ui/app"
 
@@ -110,7 +110,7 @@ store_leave :: proc "contextless" () {
 
 store_add :: proc "contextless" (line: string) -> Store_Error {
 	store_take() or_return
-	count, ok := fmt.line_add(text_now(), line, g_next[:])
+	count, ok := strings.line_add(text_now(), line, g_next[:])
 	if !ok {
 		store_leave()
 		return .Full
@@ -123,7 +123,7 @@ store_add :: proc "contextless" (line: string) -> Store_Error {
 // Writes another line in place of one that was `at` there when the user saw it.
 store_change :: proc "contextless" (old: string, at: int, line: string) -> Store_Error {
 	store_take() or_return
-	place := fmt.line_find(text_now(), old, at)
+	place := strings.line_find(text_now(), old, at)
 	if place < 0 {
 		store_leave()
 		return .Gone
@@ -141,12 +141,12 @@ store_change :: proc "contextless" (old: string, at: int, line: string) -> Store
 // `at` is where the line was when the user saw it.
 store_remove :: proc "contextless" (line: string, at: int) -> Store_Error {
 	store_take() or_return
-	place := fmt.line_find(text_now(), line, at)
+	place := strings.line_find(text_now(), line, at)
 	if place < 0 {
 		store_leave()
 		return .Gone
 	}
-	return store_save(fmt.line_remove(text_now(), place, g_next[:]))
+	return store_save(strings.line_remove(text_now(), place, g_next[:]))
 }
 
 // Puts the first bytes of g_next in place of the file, all of them or nothing.

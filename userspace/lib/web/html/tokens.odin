@@ -1,7 +1,7 @@
 package html
 
 import "lib:encoding/charset"
-import "lib:fmt"
+import "lib:text/utf8"
 
 // Takes the text of a page apart. https://html.spec.whatwg.org/multipage/parsing.html#tokenization
 // The states there are places in the procedures here, and are named where they begin.
@@ -483,7 +483,7 @@ decoded :: proc "contextless" (t: ^Tokens, from, to: int, references, in_attribu
 		if b[at] == 0 {
 			at += 1
 			if in_attribute || t.nulls {
-				bytes, size := fmt.utf8_put(0xFFFD)
+				bytes, size := utf8.encode_rune(0xFFFD)
 				decoded_add(&w, bytes[:size], at)
 			}
 			continue
@@ -559,7 +559,7 @@ reference_take :: proc "contextless" (t: ^Tokens, text: []u8, in_attribute: bool
 			c, _ := charset.read({u8(value)}, .Windows_1252)
 			value = u32(c)
 		}
-		bytes, size := fmt.utf8_put(rune(value))
+		bytes, size := utf8.encode_rune(rune(value))
 		count = copy(meant[:], bytes[:size])
 		return meant, count, at
 	}
@@ -602,7 +602,7 @@ reference_take :: proc "contextless" (t: ^Tokens, text: []u8, in_attribute: bool
 			case '0' ..= '9': value = value << 4 | rune(c - '0')
 			case 'A' ..= 'F': value = value << 4 | rune(c - 'A' + 10)
 			case:
-				bytes, size := fmt.utf8_put(value)
+				bytes, size := utf8.encode_rune(value)
 				count += copy(meant[count:], bytes[:size])
 				value = 0
 				if c != ',' {

@@ -4,7 +4,8 @@ package cookie
 import "lib:crypto/hash"
 import "lib:encoding/hex"
 import "lib:encoding/ini"
-import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
 
 /*
 Cookies in a file, which several windows have open. None of them can write over what another has put there: each knows
@@ -48,7 +49,7 @@ file_next :: proc "contextless" (r: ^File_Reader) -> (k: Kept, ok: bool) {
 		case "name_hex":  k.name = hex_read(r, value, &good)
 		case "value_hex": k.value = hex_read(r, value, &good)
 		case "expires":
-			seconds, is_number := fmt.parse_u64(value)
+			seconds, is_number := strconv.parse_u64(value)
 			k.expires = i64(seconds)
 			good &&= is_number && seconds < 1 << 40
 		case "flags": // the last line of each
@@ -79,7 +80,7 @@ file_write :: proc "contextless" (jar: ^Jar, into: []u8, now: i64, with_short :=
 		text_put(&w, "path", "path_hex", path_of(&c))
 		text_put(&w, "name", "name_hex", name_of(&c))
 		text_put(&w, "value", "value_hex", value_of(&c))
-		ini.put(&w, "cookie", "expires", fmt.format_u64(&digits, u64(c.expires)))
+		ini.put(&w, "cookie", "expires", strconv.format_u64(&digits, u64(c.expires)))
 		ini.put(&w, "cookie", "flags", traits_write(c.traits, &flags))
 		count += 1 + w.count
 	}
@@ -159,7 +160,7 @@ merge :: proc "contextless" (jar: ^Jar, seen: ^Seen, text: string, now: i64) -> 
 		was := mark_find(old, m.key)
 		ours: ^Cookie
 		for &c in jar.cookies {
-			if c.is_there && c.host_only == k.host_only && fmt.equal_fold(host_of(&c), k.host) && path_of(&c) == k.path && name_of(&c) == k.name {
+			if c.is_there && c.host_only == k.host_only && strings.equal_fold(host_of(&c), k.host) && path_of(&c) == k.path && name_of(&c) == k.name {
 				ours = &c
 				break
 			}
@@ -224,7 +225,7 @@ mark :: proc "contextless" (host, path, name, value: string, expires: i64, trait
 	h: hash.Sha256
 	hash.sha256_begin(&h)
 	for c in transmute([]u8)host {
-		hash.sha256_add(&h, {fmt.lower(c)})
+		hash.sha256_add(&h, {strings.lower(c)})
 	}
 	hash.sha256_add(&h, {0})
 	hash.sha256_add(&h, transmute([]u8)path)

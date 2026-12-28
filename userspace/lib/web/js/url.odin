@@ -2,8 +2,9 @@
 package js
 
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:strconv"
 import "lib:text/unicode"
+import "lib:text/utf8"
 
 /*
 URL and URLSearchParams: https://url.spec.whatwg.org/
@@ -624,7 +625,7 @@ address_put :: proc "contextless" (b: ^Builder, text: string, base: ^Address) ->
 		}
 		at.port = u32(b.count)
 		if p.port != "" {
-			port, size := fmt.read_u64(p.port)
+			port, size := strconv.read_u64(p.port)
 			if size != len(p.port) || port > 65535 {
 				return at, false
 			}
@@ -828,7 +829,7 @@ part_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 
 @(private="file")
 digits_size :: proc "contextless" (text: string) -> int {
-	_, size := fmt.read_u64(text)
+	_, size := strconv.read_u64(text)
 	return size
 }
 
@@ -967,7 +968,7 @@ query_write :: proc "contextless" (vm: ^VM, list: ^Array) -> (result: Value, ok:
 		for at := 0; at < int(s.length); {
 			c, units := rune_at(s, at)
 			at += units
-			bytes, size := fmt.utf8_put(0xFFFD if c >= 0xD800 && c < 0xE000 else c)
+			bytes, size := utf8.encode_rune(0xFFFD if c >= 0xD800 && c < 0xE000 else c)
 			for byte in bytes[:size] {
 				switch byte {
 				case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '*', '-', '.', '_': put_unit(&b, u16(byte))

@@ -2,6 +2,7 @@ package terminal
 
 import "lib:fmt"
 import "lib:ipc"
+import "lib:text/utf8"
 import "lib:ui/keys"
 import "lib:ui/theme"
 
@@ -201,7 +202,7 @@ selection_copy :: proc "contextless" () -> (copied: int) {
 		if count + 4 > len(bytes) {
 			break
 		}
-		character, length := fmt.utf8_put(glyph_at(at).character)
+		character, length := utf8.encode_rune(glyph_at(at).character)
 		count += copy(bytes[count:], character[:length])
 		copied += 1
 	}

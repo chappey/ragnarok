@@ -2,8 +2,8 @@ package solitaire
 
 import "lib:draw"
 import "lib:encoding/ini"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:system/config"
 import "lib:ui"
 import "lib:ui/app"
@@ -57,7 +57,7 @@ stats_read :: proc "contextless" (text: string) -> (s: Stats) {
 			continue
 		}
 		for name, i in KEYS {
-			if number, ok := fmt.parse_u64(value); ok && key == name && number <= COUNT_MOST {
+			if number, ok := strconv.parse_u64(value); ok && key == name && number <= COUNT_MOST {
 				stat_of(&s, i)^ = int(number)
 			}
 		}
@@ -114,7 +114,7 @@ stats_put :: proc "contextless" (text: string, w: ^ini.Writer, data: rawptr) -> 
 	g_stats = s
 	for name, i in KEYS {
 		digits: [20]u8
-		ini.put(w, "solitaire", name, fmt.format_u64(&digits, u64(stat_of(&s, i)^))) or_return
+		ini.put(w, "solitaire", name, strconv.format_u64(&digits, u64(stat_of(&s, i)^))) or_return
 	}
 	return .None
 }

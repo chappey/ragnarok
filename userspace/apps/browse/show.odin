@@ -1,8 +1,8 @@
 package browse
 
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui/theme"
 import "lib:net/url"
 import "lib:web/html"
@@ -624,7 +624,7 @@ find_all :: proc "contextless" () {
 	text := string(all[:count])
 	out := 0
 	for at := 0; at + len(what) <= count; {
-		if fmt.lower(text[at]) != fmt.lower(what[0]) || !fmt.equal_fold(text[at:][:len(what)], what) {
+		if strings.lower(text[at]) != strings.lower(what[0]) || !strings.equal_fold(text[at:][:len(what)], what) {
 			at += 1
 			continue
 		}

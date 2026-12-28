@@ -1,8 +1,8 @@
 package notes
 
 import "lib:dsa"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/app"
 
@@ -79,7 +79,7 @@ line_rows :: proc "contextless" (index: int) -> (first, after: int) {
 }
 
 is_note :: proc "contextless" (name: string) -> bool {
-	return fmt.ends_fold(name, ".md") || fmt.ends_fold(name, ".txt")
+	return strings.ends_fold(name, ".md") || strings.ends_fold(name, ".txt")
 }
 
 name_of :: proc "contextless" (text: string) -> (name: Name) {
@@ -124,13 +124,13 @@ list_read :: proc "contextless" (pick: string) {
 		message_set("Cannot read the folder: ", ipc.fs_error_text(error))
 	}
 	dsa.sort(g_notes[:g_count], proc "contextless" (a, b: ^Note) -> bool {
-		return fmt.before_fold(a.name, b.name)
+		return strings.before_fold(a.name, b.name)
 	})
 	// The texts of those that are still the same need no reading. Both lists have the same order.
 	at := 0
 	for &note in g_notes[:g_count] {
 		name := note.name
-		for at < before && fmt.before_fold(g_notes_before[at].name, name) {
+		for at < before && strings.before_fold(g_notes_before[at].name, name) {
 			at += 1
 		}
 		if at == before {

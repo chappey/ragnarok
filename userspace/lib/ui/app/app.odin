@@ -10,6 +10,7 @@ import "lib:draw"
 import "lib:draw/font"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:sys"
 import "lib:system/screen_text"
 import "lib:system/settings"
@@ -466,7 +467,7 @@ put :: proc "contextless" (cells: []font.Cell, column: int, text: string, color 
 
 put_number :: proc "contextless" (cells: []font.Cell, column: int, value: u64, width := 0, color := theme.FG) -> int {
 	buffer: [20]u8
-	digits := fmt.format_u64(&buffer, value)
+	digits := strconv.format_u64(&buffer, value)
 	return font.grid_put(cells, column + max(width - len(digits), 0), digits, color)
 }
 

@@ -2,8 +2,8 @@
 package js
 
 import "base:intrinsics"
-import "lib:fmt"
 import "lib:math"
+import "lib:strconv"
 
 // Numbers from text and to text
 
@@ -145,7 +145,7 @@ digit_put :: proc "contextless" (d: ^Decimal, buffer: []u8, at: ^int, index: int
 exponent_put :: proc "contextless" (buffer: []u8, at: ^int, exponent: int) {
 	digits: [20]u8
 	at^ += copy(buffer[at^:], "e-" if exponent < 0 else "e+")
-	at^ += copy(buffer[at^:], fmt.format_u64(&digits, u64(abs(exponent))))
+	at^ += copy(buffer[at^:], strconv.format_u64(&digits, u64(abs(exponent))))
 }
 
 // The digits in front of the point and `behind` after it
@@ -358,7 +358,7 @@ integer_text :: proc "contextless" (buffer: []u8, number: i64) -> string {
 		buffer[0] = '-'
 		at = 1
 	}
-	at += copy(buffer[at:], fmt.format_u64(&digits, u64(abs(number))))
+	at += copy(buffer[at:], strconv.format_u64(&digits, u64(abs(number))))
 	return string(buffer[:at])
 }
 
@@ -409,7 +409,7 @@ decimal_parse :: proc "contextless" (text: string) -> (number: f64, size: int) {
 			down = text[at] == '-'
 			at += 1
 		}
-		if value, length := fmt.read_u64(text[at:]); length > 0 {
+		if value, length := strconv.read_u64(text[at:]); length > 0 {
 			by := int(min(value, 1 << 30))
 			exponent += -by if down else by
 			size = at + length

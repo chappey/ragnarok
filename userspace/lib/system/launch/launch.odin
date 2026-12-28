@@ -2,8 +2,8 @@
 // Which app a file is for, and starting an app with a file or folder of ours. Services 23.2
 package launch
 
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/registry"
 import "lib:system/settings"
 import "lib:ui/app"
@@ -75,7 +75,7 @@ app_takes_file :: proc "contextless" (a: ^registry.App) -> bool {
 app_for :: proc "contextless" (path: string) -> string {
 	ending := ending_of(path)
 	for &o in g_opens.items[:g_opens.count] {
-		if fmt.equal_fold(settings.open_text(o.ending[:]), ending) {
+		if strings.equal_fold(settings.open_text(o.ending[:]), ending) {
 			if a := registry.app_find(settings.open_text(o.app[:])); a != nil && app_takes_file(a) {
 				return a.name
 			}
@@ -98,7 +98,7 @@ usual_for :: proc "contextless" (path: string) -> string {
 		{".wad", "doom"},
 	}
 	for e in ENDINGS {
-		if fmt.ends_fold(path, e.ending) {
+		if strings.ends_fold(path, e.ending) {
 			return e.app
 		}
 	}
@@ -115,7 +115,7 @@ Archive :: enum u8 {
 // What kind of archive a file of that name is, and its ending.
 archive_of :: proc "contextless" (path: string) -> (kind: Archive, ending: string) {
 	for e in ([?]string{".zip", ".tar", ".tar.gz", ".tgz", ".tar.zst"}) {
-		if fmt.ends_fold(path, e) {
+		if strings.ends_fold(path, e) {
 			return .Zip if e == ".zip" else .Tar, e
 		}
 	}

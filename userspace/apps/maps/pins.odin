@@ -1,6 +1,7 @@
 package maps
 
-import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
 
 /*
 The text with the pins, a line for each: latitude, longitude and a name. Services 51.7
@@ -30,7 +31,7 @@ Pin :: struct {
 // Finds the pins of a text.
 pins_read :: proc "contextless" (text: string, pins: []Pin) -> (count: int) {
 	for at := 0; at < len(text) && count < len(pins); {
-		line, end := fmt.line_at(text, at)
+		line, end := strings.line_at(text, at)
 		if place, name, ok := pin_parse(line); ok {
 			from := end if name == "" else at + int(uintptr(raw_data(name)) - uintptr(raw_data(line)))
 			pins[count] = {place, i32(from), i32(len(name)), i32(at), i32(len(line))}
@@ -46,7 +47,7 @@ pin_parse :: proc "contextless" (line: string) -> (place: Place, name: string, o
 	if len(line) > LINE_BYTES_MOST {
 		return
 	}
-	rest := fmt.trim(line)
+	rest := strings.trim(line)
 	lat, lon := word_take(&rest), word_take(&rest)
 	place.lat = degrees_parse(lat, 90) or_return
 	place.lon = degrees_parse(lon, 180) or_return
@@ -60,14 +61,14 @@ degrees_parse :: proc "contextless" (word: string, most: f64) -> (value: f64, ok
 	if below || digits != "" && digits[0] == '+' {
 		digits = digits[1:]
 	}
-	whole, count := fmt.read_u64(digits)
+	whole, count := strconv.read_u64(digits)
 	if count == 0 || count > DIGITS_MOST {
 		return
 	}
 	value = f64(whole)
 	if count < len(digits) {
 		rest := digits[count + 1:]
-		part, more := fmt.read_u64(rest)
+		part, more := strconv.read_u64(rest)
 		if digits[count] != '.' || more == 0 || more != len(rest) || more > DIGITS_MOST {
 			return
 		}
@@ -88,9 +89,9 @@ degrees_write :: proc "contextless" (into: []u8, value: f64) -> int {
 		count += copy(into, "-")
 	}
 	buffer: [20]u8
-	count += copy(into[count:], fmt.format_u64(&buffer, parts / DECIMALS_ONE))
+	count += copy(into[count:], strconv.format_u64(&buffer, parts / DECIMALS_ONE))
 	count += copy(into[count:], ".")
-	digits := fmt.format_u64(&buffer, parts % DECIMALS_ONE)
+	digits := strconv.format_u64(&buffer, parts % DECIMALS_ONE)
 	for _ in len(digits) ..< DECIMALS {
 		count += copy(into[count:], "0")
 	}
@@ -114,7 +115,7 @@ word_take :: proc "contextless" (text: ^string) -> string {
 		end += 1
 	}
 	word := text[:end]
-	text^ = fmt.trim(text[end:])
+	text^ = strings.trim(text[end:])
 	return word
 }
 

@@ -14,7 +14,7 @@ no scripts.
 package feed
 
 import "lib:encoding/xml"
-import "lib:fmt"
+import "lib:strings"
 
 // The parts of an entry, or of the whole feed
 @(private)
@@ -115,11 +115,11 @@ page_make :: proc "contextless" (data: []u8, into: []u8) -> (count: int, ok: boo
 		if parts[part].text == "" {
 			parts[part], kinds[part] = content, type
 			if part == .Link && links == "" {
-				links = fmt.trim_controls(content.text)
+				links = strings.trim_controls(content.text)
 			}
 			if part == .Guid && links == "" { // https://www.rssboard.org/rss-specification#ltguidgtSubelementOfLtitemgt
-				if permanent, _ := xml.attribute(t.attributes, "isPermaLink"); permanent != "false" && xml.begins(fmt.trim_controls(content.text), "http") {
-					links = fmt.trim_controls(content.text)
+				if permanent, _ := xml.attribute(t.attributes, "isPermaLink"); permanent != "false" && xml.begins(strings.trim_controls(content.text), "http") {
+					links = strings.trim_controls(content.text)
 				}
 			}
 		}
@@ -325,7 +325,7 @@ inside :: proc "contextless" (s: ^xml.Scanner, open: xml.Token) -> (content: Con
 				return
 			}
 		case .Text:
-			if depth == 1 && fmt.trim_controls(content.text) == "" {
+			if depth == 1 && strings.trim_controls(content.text) == "" {
 				content.text = t.text
 			}
 		}

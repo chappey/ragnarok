@@ -10,8 +10,8 @@ there is. Run it with: run --telemetry monitor
 package monitor
 
 import "lib:dsa"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -248,7 +248,7 @@ threads_list :: proc "contextless" () {
 			continue
 		}
 		g_thread_all += 1
-		if filter == "" || fmt.find_fold(name, filter) >= 0 {
+		if filter == "" || strings.find_fold(name, filter) >= 0 {
 			g_threads[g_thread_count] = entry
 			g_thread_count += 1
 		}

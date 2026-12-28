@@ -1,9 +1,9 @@
 package settings
 
 import "base:intrinsics"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
+import "lib:strconv"
 import "lib:sys"
 import "lib:ui/app"
 
@@ -33,7 +33,7 @@ volume_look :: proc "contextless" () {
 	told := ipc.g_start.audio_status
 	if told != g_volume_told {
 		g_volume_told = told
-		percent, _ := fmt.read_u64(ipc.name_text(&told))
+		percent, _ := strconv.read_u64(ipc.name_text(&told))
 		g_volume = int(min(percent, 100))
 	}
 }

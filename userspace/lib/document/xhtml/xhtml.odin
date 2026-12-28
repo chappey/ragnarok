@@ -3,7 +3,8 @@ package xhtml
 
 import "lib:document/model"
 import "lib:encoding/xml"
-import "lib:fmt"
+import "lib:strconv"
+import "lib:strings"
 
 // The text of an XHTML document. Whatever has no line here is only looked through for what is in it.
 
@@ -56,7 +57,7 @@ g_elements := [?]Element_Name{
 
 element_find :: proc "contextless" (name: string) -> (element: Element, known: bool) {
 	for one in g_elements {
-		if fmt.equal_fold(one.name, name) {
+		if strings.equal_fold(one.name, name) {
 			return one.element, true
 		}
 	}
@@ -105,7 +106,7 @@ read :: proc "contextless" (d: ^model.Document, text: string) {
 			continue
 		}
 		if hidden != "" {
-			if t.kind != .Text && !t.is_empty && fmt.equal_fold(t.name, hidden) {
+			if t.kind != .Text && !t.is_empty && strings.equal_fold(t.name, hidden) {
 				hidden_depth += 1 if t.kind == .Open else -1
 				hidden = hidden if hidden_depth > 0 else ""
 			}
@@ -197,7 +198,7 @@ element_open :: proc "contextless" (r: ^Reader, element: Element, t: xml.Token) 
 		frame_push(r, element)
 		if element == .Numbers && r.too_deep == 0 {
 			if start, ok := xml.attribute(t.attributes, "start"); ok {
-				value, _ := fmt.read_u64(start)
+				value, _ := strconv.read_u64(start)
 				r.frames[r.depth - 1].number = u32(clamp(value, 1, 1 << 30) - 1)
 			}
 		}

@@ -1,8 +1,8 @@
 package scene
 
 import "lib:draw/gpu"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:sys"
 import "lib:ui/app"
 
@@ -31,7 +31,7 @@ file_show :: proc "contextless" () -> bool {
 	g_first = -1
 	for &f, i in app.g_folders[:app.g_folder_count] {
 		name := string(f.root[:f.root_count])
-		if fmt.ends_fold(name, ".obj") || fmt.ends_fold(name, ".glb") {
+		if strings.ends_fold(name, ".obj") || strings.ends_fold(name, ".glb") {
 			g_first = i
 			break
 		}
@@ -124,7 +124,7 @@ file_beside :: proc "contextless" (user_ptr: rawptr, name: string) -> []u8 {
 		if i == g_first || error == "" {
 			continue
 		}
-		if fmt.equal_fold(name_last(string(f.root[:f.root_count])), name_last(path)) {
+		if strings.equal_fold(name_last(string(f.root[:f.root_count])), name_last(path)) {
 			g_beside, g_beside_bytes, error = file_read(&f, "", BESIDE_BYTES_MOST)
 			continue
 		}

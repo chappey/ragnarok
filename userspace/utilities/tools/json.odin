@@ -1,8 +1,8 @@
 package tools
 
 import "lib:encoding/json"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 
 /*
 Picks values out of JSON by a path, in the words of jq. The text is checked as a whole first and then only cut into
@@ -142,7 +142,7 @@ filter_fail :: proc "contextless" (text: string, at: int) -> ! {
 
 // Unlike in jq a dash can be in a name without quotes, as there is nothing to subtract here.
 is_name :: proc "contextless" (c: u8) -> bool {
-	return c == '_' || c == '-' || c >= '0' && c <= '9' || fmt.lower(c) >= 'a' && fmt.lower(c) <= 'z' || c >= 0x80
+	return c == '_' || c == '-' || c >= '0' && c <= '9' || strings.lower(c) >= 'a' && strings.lower(c) <= 'z' || c >= 0x80
 }
 
 // Behind the text in quotes that begins at `at`

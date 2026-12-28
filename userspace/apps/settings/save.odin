@@ -2,6 +2,7 @@ package settings
 
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/settings"
 import "lib:ui"
 import "lib:ui/app"
@@ -130,7 +131,7 @@ lists_find :: proc "contextless" () {
 	g_cities.picked = g_settings.city
 	g_pictures.picked = 0
 	for i in 1 ..< g_pictures.count {
-		if fmt.equal_fold(picture_path(i), settings.wallpaper_text(&g_settings)) {
+		if strings.equal_fold(picture_path(i), settings.wallpaper_text(&g_settings)) {
 			g_pictures.picked = i
 		}
 	}
@@ -147,7 +148,7 @@ pictures_find :: proc "contextless" () {
 			}
 			c := f.channel
 			name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
-			if c.is_directory || !(fmt.ends_fold(name, ".png") || fmt.ends_fold(name, ".jpg") || fmt.ends_fold(name, ".jpeg") || fmt.ends_fold(name, ".gif") || fmt.ends_fold(name, ".webp") || fmt.ends_fold(name, ".svg")) {
+			if c.is_directory || !(strings.ends_fold(name, ".png") || strings.ends_fold(name, ".jpg") || strings.ends_fold(name, ".jpeg") || strings.ends_fold(name, ".gif") || strings.ends_fold(name, ".webp") || strings.ends_fold(name, ".svg")) {
 				continue
 			}
 			p := &g_picture[g_pictures.count]

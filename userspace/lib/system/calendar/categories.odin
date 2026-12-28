@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package lib_calendar
 
-import "lib:fmt"
+import "lib:strings"
 
 /*
 Categories are words like `#work` in the titles, as in notes, so the file needs no list of them and older ones have
@@ -46,7 +46,7 @@ category_find :: proc "contextless" (title: string) -> string {
 title_short :: proc "contextless" (title: string) -> string {
 	name := category_find(title)
 	if end := len(title) - len(name) - 1; name != "" && title[end + 1:] == name && end > 0 {
-		return fmt.trim(title[:end])
+		return strings.trim(title[:end])
 	}
 	return title
 }

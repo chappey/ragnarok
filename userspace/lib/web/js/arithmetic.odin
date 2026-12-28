@@ -3,8 +3,8 @@ package js
 
 import "base:intrinsics"
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:math"
+import "lib:text/utf8"
 
 // Number and Math, and the functions of the global object that read text
 // https://262.ecma-international.org/11.0/#sec-number-objects
@@ -296,7 +296,7 @@ encode :: proc "contextless" (vm: ^VM, v: Value, plain: string) -> (result: Valu
 		if c >= 0xD800 && c < 0xE000 {
 			return UNDEFINED, throw_error(vm, .Uri_Error, "URI malformed")
 		}
-		bytes, size := fmt.utf8_put(c)
+		bytes, size := utf8.encode_rune(c)
 		for byte in bytes[:size] {
 			put_unit(&b, '%')
 			put_unit(&b, u16(hex.digit(byte >> 4, true)))
@@ -345,7 +345,7 @@ decode :: proc "contextless" (vm: ^VM, v: Value, left: string) -> (result: Value
 			count += 1
 			at += 3
 		}
-		c, length := fmt.utf8_read(bytes[:size])
+		c, length := utf8.decode_rune(bytes[:size])
 		if length != size {
 			return UNDEFINED, throw_error(vm, .Uri_Error, "URI malformed")
 		}

@@ -1,7 +1,7 @@
 package browse
 
 import "lib:draw"
-import "lib:fmt"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/keys"
 import "lib:ui/theme"
@@ -251,7 +251,7 @@ hints_key :: proc "contextless" (key: keys.Key, repeats: bool) -> bool {
 		if repeats || g_hints.typed_count == LABEL_MOST {
 			return true
 		}
-		g_hints.typed[g_hints.typed_count] = fmt.lower(u8(key))
+		g_hints.typed[g_hints.typed_count] = strings.lower(u8(key))
 		g_hints.typed_count += 1
 		for &h in g_items[:g_item_count] {
 			if is_typed(&h) {

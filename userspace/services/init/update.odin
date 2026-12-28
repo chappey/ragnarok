@@ -1,7 +1,7 @@
 package init
 
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:sys"
 
 // Installs a new system that a bridge has put on the first writable volume. The program `update` does the
@@ -106,7 +106,7 @@ efi_is_ours :: proc "contextless" (volume: int) -> bool {
 			return error == .Not_Found
 		}
 		at = c.offset
-		if !fmt.equal_fold(string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)]), "BOOT") {
+		if !strings.equal_fold(string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)]), "BOOT") {
 			return false
 		}
 	}

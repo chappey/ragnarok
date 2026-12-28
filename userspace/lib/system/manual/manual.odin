@@ -5,7 +5,8 @@ The documents in docs/ and their sections: which section a line begins, and whic
 */
 package manual
 
-import "../../fmt"
+import "../../strconv"
+import "../../strings"
 
 // By name. Their files in docs/ have the same names in small letters, and .md behind them.
 @(rodata)
@@ -68,13 +69,13 @@ mark_read :: proc "contextless" (line: string) -> (m: Mark, ok: bool) {
 // The number that a text begins with, and how many characters it has. A point at the end is not part of it.
 number_read :: proc "contextless" (text: string) -> (number: Number, count: int) {
 	DIGITS_MOST :: 4
-	section, digits := fmt.read_u64(text)
+	section, digits := strconv.read_u64(text)
 	if digits == 0 || digits > DIGITS_MOST || section == 0 {
 		return
 	}
 	number.section, count = int(section), digits
 	if count < len(text) && text[count] == '.' {
-		point, more := fmt.read_u64(text[count + 1:])
+		point, more := strconv.read_u64(text[count + 1:])
 		if more > 0 && more <= DIGITS_MOST && point > 0 {
 			number.point = int(point)
 			count += 1 + more
@@ -127,7 +128,7 @@ next :: proc "contextless" (r: ^Reader) -> (c: Citation, ok: bool) {
 		}
 		rest := r.text[at:]
 		for name, i in documents {
-			if len(rest) <= len(name) || rest[len(name)] != ' ' || !fmt.equal_fold(rest[:len(name)], name) {
+			if len(rest) <= len(name) || rest[len(name)] != ' ' || !strings.equal_fold(rest[:len(name)], name) {
 				continue
 			}
 			number, count := number_read(rest[len(name) + 1:])
@@ -145,11 +146,11 @@ next :: proc "contextless" (r: ^Reader) -> (c: Citation, ok: bool) {
 // The document of a name in any case, with or without its ending.
 document_find :: proc "contextless" (name: string) -> (index: int, ok: bool) {
 	name := name
-	if fmt.ends_fold(name, ".md") {
+	if strings.ends_fold(name, ".md") {
 		name = name[:len(name) - 3]
 	}
 	for d, i in documents {
-		if fmt.equal_fold(d, name) {
+		if strings.equal_fold(d, name) {
 			return i, true
 		}
 	}
@@ -181,5 +182,5 @@ ends :: proc "contextless" (rest: string, number: Number) -> bool {
 
 @(private)
 is_letter :: proc "contextless" (c: u8) -> bool {
-	return fmt.lower(c) >= 'a' && fmt.lower(c) <= 'z' || c == '_'
+	return strings.lower(c) >= 'a' && strings.lower(c) <= 'z' || c == '_'
 }

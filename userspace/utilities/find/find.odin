@@ -10,6 +10,8 @@ package find
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:system/utility"
 import "lib:text/regex"
 
@@ -50,7 +52,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	deepest := u64(max(int))
 	if by_depth {
 		ok: bool
-		if deepest, ok = fmt.parse_u64(depth.text); !ok || deepest == 0 {
+		if deepest, ok = strconv.parse_u64(depth.text); !ok || deepest == 0 {
 			utility.fail("-maxdepth needs a number from 1 on, not ", depth.text)
 		}
 	}
@@ -159,7 +161,7 @@ size_read :: proc "contextless" (text: string) -> (size: Size, ok: bool) {
 		case 'g', 'G': shift = 30
 		}
 	}
-	number := fmt.parse_u64(rest[:len(rest) - 1] if shift > 0 else rest) or_return
+	number := strconv.parse_u64(rest[:len(rest) - 1] if shift > 0 else rest) or_return
 	size.bytes = number << shift
 	return size, number <= max(u64) >> shift
 }
@@ -187,7 +189,7 @@ name_fits :: proc "contextless" (glob, name: string) -> bool {
 			for n < len(name) && name[n] & 0xC0 == 0x80 { // all of the character
 				n += 1
 			}
-		case g < len(glob) && fmt.lower(glob[g]) == fmt.lower(name[n]):
+		case g < len(glob) && strings.lower(glob[g]) == strings.lower(name[n]):
 			g += 1
 			n += 1
 		case star >= 0:

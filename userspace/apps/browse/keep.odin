@@ -6,6 +6,8 @@ import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:net/cookie"
+import "lib:strconv"
+import "lib:strings"
 import "lib:system/settings"
 import "lib:ui/app"
 
@@ -247,7 +249,7 @@ bookmarks_load :: proc "contextless" () {
 		case "url":
 			address := value
 			path: [ipc.PATH_BYTES_MOST + 8]u8
-			if g_local != nil && fmt.equal_fold(value, app.folder_path(g_local, path[:])) {
+			if g_local != nil && strings.equal_fold(value, app.folder_path(g_local, path[:])) {
 				address = LOCAL
 			} else if !is_web(value) {
 				address = ""
@@ -271,7 +273,7 @@ bookmarks_load :: proc "contextless" () {
 	}
 	if beyond > 0 {
 		digits: [20]u8
-		note_set(fmt.format_u64(&digits, u64(beyond)), " bookmarks are not shown, as there is no room, but stay in " + BOOKMARKS_FILE)
+		note_set(strconv.format_u64(&digits, u64(beyond)), " bookmarks are not shown, as there is no room, but stay in " + BOOKMARKS_FILE)
 	}
 }
 
@@ -630,7 +632,7 @@ saves_list :: proc "contextless" () -> (more: bool, error: ipc.Fs_Error) {
 		to.name_count = copy(to.name[:], c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
 	}
 	dsa.sort(g_listed[:g_listed_count], proc "contextless" (a, b: ^Listed) -> bool {
-		return a.modified > b.modified if a.modified != b.modified else fmt.before_fold(string(a.name[:a.name_count]), string(b.name[:b.name_count]))
+		return a.modified > b.modified if a.modified != b.modified else strings.before_fold(string(a.name[:a.name_count]), string(b.name[:b.name_count]))
 	})
 	return
 }
@@ -720,7 +722,7 @@ save_end :: proc "contextless" (why: string) {
 @(private = "file")
 name_make :: proc "contextless" (how, address: string) {
 	name := ""
-	if at := fmt.find_fold(how, "filename="); at >= 0 {
+	if at := strings.find_fold(how, "filename="); at >= 0 {
 		name = how[at + 9:]
 		if name != "" && name[0] == '"' {
 			name = name[1:]
@@ -805,7 +807,7 @@ local_load :: proc "contextless" (e: ^Entry) {
 	e.key = k
 	r.stale = true // nothing can ask for it
 	path := string(g_local.root[:g_local.root_count])
-	r.type = .Html if fmt.ends_fold(path, ".html") || fmt.ends_fold(path, ".htm") || fmt.ends_fold(path, ".xhtml") else .Unknown
+	r.type = .Html if strings.ends_fold(path, ".html") || strings.ends_fold(path, ".htm") || strings.ends_fold(path, ".xhtml") else .Unknown
 	error := ipc.fs_call(&g_local.files, .Open)
 	for error == .None {
 		data: []u8
@@ -817,7 +819,7 @@ local_load :: proc "contextless" (e: ^Entry) {
 			error = .Full
 		}
 	}
-	if fmt.equal_fold(path, ipc.WELCOME_FILE) {
+	if strings.equal_fold(path, ipc.WELCOME_FILE) {
 		look: [512]u8
 		w := Text_Writer{into = look[:]}
 		put_theme(&w)

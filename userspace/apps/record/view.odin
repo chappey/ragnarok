@@ -3,6 +3,7 @@ package record
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/theme"
@@ -293,7 +294,7 @@ choice_draw :: proc "contextless" (c: ^ui.Context, area: ^draw.Rect, name: strin
 	r := row_take(c, area, name)
 	for value in values {
 		buffer: [20]u8
-		if button_next(c, &r, area, fmt.format_u64(&buffer, u64(value)), option^ == value) {
+		if button_next(c, &r, area, strconv.format_u64(&buffer, u64(value)), option^ == value) {
 			option_set(option, value)
 		}
 	}

@@ -5,6 +5,7 @@ import "lib:fmt"
 import "lib:fs/fat"
 import "lib:ipc"
 import "lib:math"
+import "lib:text/utf16"
 
 /*
 Repairs what a check has found where nothing can be lost by it. It frees no cluster and overwrites no file.
@@ -387,7 +388,7 @@ piece_set :: proc "contextless" (number: int) -> (set: [3 * ENTRY_BYTES]u8) {
 	piece := g_check.repair.pieces[number]
 	buffer: [NAME_ENTRY_UNITS]u8
 	n := &g_change
-	n.length, _ = fmt.utf16_put(fmt.bprintf(buffer[:], "piece-%i", number + 1), n.name[:])
+	n.length, _ = utf16.encode_string(n.name[:], fmt.bprintf(buffer[:], "piece-%i", number + 1))
 	upper := n.name
 	n.hash = name_upper(upper[:n.length])
 	made := set_make(ATTR_ARCHIVE)

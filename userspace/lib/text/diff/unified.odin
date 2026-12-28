@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package diff
 
-import "lib:fmt"
+import "lib:strconv"
 
 // Unified diffs: "--- old", "+++ new", and for each place "@@ -line,count +line,count @@" and its lines, with
 // ' ', '-' or '+' in front. POSIX.1-2024, diff, "Diff -u or -U Output Format". What is said of a last line without
@@ -137,7 +137,7 @@ range_write :: proc "contextless" (start, count: int, put: Put) {
 @(private)
 number_write :: proc "contextless" (value: int, put: Put) {
 	digits: [20]u8
-	string_put(fmt.format_u64(&digits, u64(value)), put)
+	string_put(strconv.format_u64(&digits, u64(value)), put)
 }
 
 // -- Applying --
@@ -406,7 +406,7 @@ range_read :: proc "contextless" (text: ^string, mark: u8) -> (before, count: in
 
 @(private)
 number_take :: proc "contextless" (text: ^string) -> (value: int, ok: bool) {
-	number, digits := fmt.read_u64(text^)
+	number, digits := strconv.read_u64(text^)
 	text^ = text[digits:]
 	return int(number), digits > 0 && digits <= 10
 }

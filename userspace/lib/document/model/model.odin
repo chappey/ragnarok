@@ -5,7 +5,8 @@ format into blocks and spans, and a writer needs to know only those. Flat arrays
 */
 package model
 
-import "lib:fmt"
+import "lib:strings"
+import "lib:text/utf8"
 
 LEFT_MOST   :: 32 // our choice: columns that a block can be moved in
 TAB_COLUMNS :: 4
@@ -168,7 +169,7 @@ char_put :: proc "contextless" (d: ^Document, c: rune, style: Style = {}) {
 		}
 	}
 	breaks := d.breaks if d.keeps_spaces else min(d.breaks, 2)
-	bytes, count := fmt.utf8_put(c)
+	bytes, count := utf8.encode_rune(c)
 	if d.count + breaks + d.spaces + count > len(d.text) {
 		d.is_cut = true
 	}
@@ -207,7 +208,7 @@ cell_end :: proc "contextless" (d: ^Document) {
 }
 
 title_put :: proc "contextless" (d: ^Document, c: rune) {
-	bytes, count := fmt.utf8_put(c)
+	bytes, count := utf8.encode_rune(c)
 	if c >= ' ' && d.title_count + count <= len(d.title) {
 		d.title_count += copy(d.title[d.title_count:], bytes[:count])
 	}
@@ -264,7 +265,7 @@ line_end :: proc "contextless" (text: string, from: int) -> int {
 
 is_blank :: proc "contextless" (text: string) -> bool {
 	for i in 0 ..< len(text) {
-		if !fmt.is_space(text[i]) {
+		if !strings.is_space(text[i]) {
 			return false
 		}
 	}

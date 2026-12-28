@@ -3,7 +3,8 @@ package js
 
 import "base:intrinsics"
 import "base:runtime"
-import "lib:fmt"
+import "lib:strconv"
+import "lib:text/utf8"
 
 // https://262.ecma-international.org/11.0/#sec-ecmascript-language-types-string-type
 STRING_MOST  :: 1 << 28 // our choice: characters. The specification only wants an integer that is exact
@@ -84,7 +85,7 @@ string_new :: proc "contextless" (vm: ^VM, text: string, halves := false) -> ^St
 // surrogates in it, which UTF-8 cannot say. `string_utf8` writes that as if it could, and with `halves` it is read again.
 @(private)
 rune_next :: proc "contextless" (text: ^string, halves := false) -> rune {
-	c, size := fmt.utf8_read(transmute([]u8)text^)
+	c, size := utf8.decode_rune(transmute([]u8)text^)
 	if size == 0 && halves && len(text) >= 3 && text[0] == 0xED && text[1] >= 0xA0 && text[1] < 0xC0 && text[2] & 0xC0 == 0x80 {
 		c, size = 0xD000 | rune(text[1] & 0x3F) << 6 | rune(text[2] & 0x3F), 3
 	}
@@ -140,7 +141,7 @@ string_text :: proc "contextless" (s: ^String, buffer: []u8, halves := false) ->
 	count := 0
 	for at := 0; at < int(s.length); {
 		c, units := rune_at(s, at)
-		bytes, size := fmt.utf8_put(0xFFFD if !halves && c >= 0xD800 && c < 0xE000 else c)
+		bytes, size := utf8.encode_rune(0xFFFD if !halves && c >= 0xD800 && c < 0xE000 else c)
 		if count + size > len(buffer) {
 			break
 		}
@@ -174,7 +175,7 @@ string_bytes :: proc "contextless" (s: ^String) -> (count: int) {
 	if .Wide in s.flags {
 		for at := 0; at < int(s.length); {
 			c, units := rune_at(s, at)
-			_, size := fmt.utf8_put(c)
+			_, size := utf8.encode_rune(c)
 			count += size
 			at += units
 		}
@@ -500,7 +501,7 @@ https://262.ecma-international.org/11.0/#sec-object-type
 @(private)
 key_from_string :: proc "contextless" (vm: ^VM, s: ^String) -> (key: Value, ok: bool) {
 	if s.length > 0 && s.length <= 10 && .Wide not_in s.flags && narrow(s)[0] <= '9' && narrow(s)[0] >= '0' {
-		if number, is_whole := fmt.parse_u64(string(narrow(s)[:s.length])); is_whole {
+		if number, is_whole := strconv.parse_u64(string(narrow(s)[:s.length])); is_whole {
 			if number < 1 << 31 && (narrow(s)[0] != '0' || s.length == 1) {
 				return int_value(i32(number)), true
 			}

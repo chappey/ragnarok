@@ -2,8 +2,8 @@
 package js
 
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:math"
+import "lib:text/utf8"
 
 // JSON
 // https://262.ecma-international.org/11.0/#sec-json-object
@@ -44,7 +44,7 @@ unexpected :: proc "contextless" (r: ^Reader) -> bool {
 	if r.at >= int(r.s.length) {
 		return throw_error(r.vm, .Syntax_Error, "Unexpected end of JSON input")
 	}
-	bytes, size := fmt.utf8_put(rune(unit_at(r.s, r.at)))
+	bytes, size := utf8.encode_rune(rune(unit_at(r.s, r.at)))
 	return throw_error(r.vm, .Syntax_Error, "Unexpected token '%s' in JSON at position %i", string(bytes[:size]), r.at)
 }
 

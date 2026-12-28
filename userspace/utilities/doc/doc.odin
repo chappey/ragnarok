@@ -12,6 +12,7 @@ import "lib:document/terminal"
 import "lib:encoding/xml"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/manual"
 import "lib:system/utility"
 
@@ -215,7 +216,7 @@ title_is :: proc "contextless" (title: string, words: []utility.Word) -> bool {
 			}
 			at += 1
 		}
-		if !fmt.starts_fold(title[at:], w.text) {
+		if !strings.starts_fold(title[at:], w.text) {
 			return false
 		}
 		at += len(w.text)
@@ -282,7 +283,7 @@ words_find :: proc "contextless" (name, text: string, words: []utility.Word, tit
 
 has_all :: proc "contextless" (text: string, words: []utility.Word) -> bool {
 	for w in words {
-		if fmt.find_fold(text, w.text) < 0 {
+		if strings.find_fold(text, w.text) < 0 {
 			return false
 		}
 	}

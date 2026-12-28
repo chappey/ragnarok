@@ -6,7 +6,8 @@ that a document is well formed: what cannot be a tag is returned as text. Runs i
 package xml
 
 import "lib:encoding/hex"
-import "lib:fmt"
+import "lib:strings"
+import "lib:text/utf8"
 
 Token :: struct {
 	kind:       enum u8 {Text, Open, Close},
@@ -131,14 +132,14 @@ tag_read :: proc "contextless" (text: string) -> (t: Token, end: int) {
 	}
 	start := at
 	first := at
-	for at < len(text) && !fmt.is_space(text[at]) && text[at] != '/' && text[at] != '>' && text[at] != '<' {
+	for at < len(text) && !strings.is_space(text[at]) && text[at] != '/' && text[at] != '>' && text[at] != '<' {
 		at += 1
 		if text[at - 1] == ':' {
 			first = at
 		}
 	}
 	t.prefix, t.name = text[start:max(first - 1, start)], text[first:at]
-	if t.name == "" || !(t.name[0] == '_' || t.name[0] >= 0x80 || (fmt.lower(t.name[0]) >= 'a' && fmt.lower(t.name[0]) <= 'z')) {
+	if t.name == "" || !(t.name[0] == '_' || t.name[0] >= 0x80 || (strings.lower(t.name[0]) >= 'a' && strings.lower(t.name[0]) <= 'z')) {
 		return {}, 0
 	}
 	first = at
@@ -173,25 +174,25 @@ attribute_next :: proc "contextless" (attributes: string, at_: ^int) -> (key, va
 	at := at_^
 	defer at_^ = at
 	for {
-		for at < len(attributes) && (fmt.is_space(attributes[at]) || attributes[at] == '/' || attributes[at] == '=') {
+		for at < len(attributes) && (strings.is_space(attributes[at]) || attributes[at] == '/' || attributes[at] == '=') {
 			at += 1
 		}
 		first := at
-		for at < len(attributes) && !fmt.is_space(attributes[at]) && attributes[at] != '=' {
+		for at < len(attributes) && !strings.is_space(attributes[at]) && attributes[at] != '=' {
 			at += 1
 		}
 		if at == first {
 			return
 		}
 		key = attributes[first:at]
-		for at < len(attributes) && fmt.is_space(attributes[at]) {
+		for at < len(attributes) && strings.is_space(attributes[at]) {
 			at += 1
 		}
 		if at == len(attributes) || attributes[at] != '=' {
 			continue
 		}
 		at += 1
-		for at < len(attributes) && fmt.is_space(attributes[at]) {
+		for at < len(attributes) && strings.is_space(attributes[at]) {
 			at += 1
 		}
 		if at == len(attributes) {
@@ -203,7 +204,7 @@ attribute_next :: proc "contextless" (attributes: string, at_: ^int) -> (key, va
 			at += 1
 		}
 		first = at
-		for at < len(attributes) && (attributes[at] != quote if quoted else !fmt.is_space(attributes[at])) {
+		for at < len(attributes) && (attributes[at] != quote if quoted else !strings.is_space(attributes[at])) {
 			at += 1
 		}
 		value = attributes[first:at]
@@ -222,7 +223,7 @@ char_next :: proc "contextless" (text: string, at: ^int, has_references := false
 			return c
 		}
 	}
-	c, bytes := fmt.utf8_read(transmute([]u8)text[at^:])
+	c, bytes := utf8.decode_rune(transmute([]u8)text[at^:])
 	if bytes == 0 {
 		c, bytes = windows_char(rune(text[at^])), 1
 	}
@@ -283,7 +284,7 @@ reference_read :: proc "contextless" (text: string) -> (c: rune, bytes: int) {
 	name := text[1:end]
 	bytes = end + 1
 	if name[0] == '#' {
-		is_hex := len(name) > 1 && fmt.lower(name[1]) == 'x'
+		is_hex := len(name) > 1 && strings.lower(name[1]) == 'x'
 		digits := name[2:] if is_hex else name[1:]
 		value := u32(0)
 		for i in 0 ..< len(digits) {

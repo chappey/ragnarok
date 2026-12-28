@@ -1,8 +1,8 @@
 package update
 
-import "lib:fmt"
 import "lib:fs/fat"
 import "lib:ipc"
+import "lib:strings"
 
 // Where a file of the new system is read from: the folder that it was brought to, or, if it is not there, the system that
 // runs. Neither is trusted: whoever reads here compares the hash. Services 73.8
@@ -112,7 +112,7 @@ entry_find :: proc "contextless" (folder: u32, name: string) -> (found: fat.Dir_
 			}
 			text: [fat.NAME_UNITS_MOST]u8
 			has := fat.name_ascii(&long, entry.name, &text)
-			if entry.attributes & fat.ATTR_VOLUME_ID == 0 && fmt.equal_fold(has, name) {
+			if entry.attributes & fat.ATTR_VOLUME_ID == 0 && strings.equal_fold(has, name) {
 				return entry, .None
 			}
 		}

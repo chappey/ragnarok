@@ -2,8 +2,8 @@
 package lib_formulas
 
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:math"
+import "lib:strconv"
 
 // Numbers from text and to text
 
@@ -45,7 +45,7 @@ number_format :: proc "contextless" (buffer: ^[FORMAT_BYTES]u8, number: f64) -> 
 		value /= 10
 	}
 	digits_buffer: [20]u8
-	digits := fmt.format_u64(&digits_buffer, value)
+	digits := strconv.format_u64(&digits_buffer, value)
 	plain := exponent >= PLAIN_LEAST && exponent < DIGITS_MOST
 	whole := exponent + 1 if plain else 1 // digits in front of the point
 	if whole <= 0 {
@@ -66,7 +66,7 @@ number_format :: proc "contextless" (buffer: ^[FORMAT_BYTES]u8, number: f64) -> 
 	}
 	if !plain {
 		add(&o, "e-" if exponent < 0 else "e")
-		add(&o, fmt.format_u64(&digits_buffer, u64(abs(exponent))))
+		add(&o, strconv.format_u64(&digits_buffer, u64(abs(exponent))))
 	}
 	return string(buffer[:o.count])
 }
@@ -82,7 +82,7 @@ bits_format :: proc "contextless" (buffer: ^[FORMAT_BYTES]u8, bits: u64, width: 
 		negative := is_negative(bits, width, signed)
 		add(&o, "-" if negative else "")
 		decimal: [20]u8
-		add(&o, fmt.format_u64(&decimal, -bits & mask(width) if negative else bits))
+		add(&o, strconv.format_u64(&decimal, -bits & mask(width) if negative else bits))
 		return string(buffer[:o.count])
 	case .Hex: shift = 4
 	case .Oct: shift = 3

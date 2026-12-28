@@ -5,6 +5,7 @@ import "lib:document/markdown"
 import "lib:document/model"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/manual"
 import "lib:ui/app"
 
@@ -42,7 +43,7 @@ cites_begin :: proc "contextless" (files: ^ipc.Files, path, name, text: string) 
 	g := &g_cites
 	g.count, g.others = 0, {}
 	g.own, g.is_ours = manual.document_find(name)
-	if g.is_ours &&= fmt.ends_fold(name, ".md"); !g.is_ours {
+	if g.is_ours &&= strings.ends_fold(name, ".md"); !g.is_ours {
 		return
 	}
 	fenced := false
@@ -75,7 +76,7 @@ cites_begin :: proc "contextless" (files: ^ipc.Files, path, name, text: string) 
 file_of :: proc "contextless" (document: int, buffer: ^[32]u8) -> string {
 	name := fmt.bprintf(buffer[:], "%s.md", manual.documents[document])
 	for &c in buffer[:len(name)] {
-		c = fmt.lower(c)
+		c = strings.lower(c)
 	}
 	return name
 }
@@ -168,7 +169,7 @@ cited_open :: proc "contextless" (link: string) -> bool {
 		}
 	}
 	other, ok := manual.document_find(file)
-	if !ok || !g_cites.is_ours || other not_in g_cites.others || !fmt.ends_fold(file, ".md") {
+	if !ok || !g_cites.is_ours || other not_in g_cites.others || !strings.ends_fold(file, ".md") {
 		return false
 	}
 	trail, count := g_trail, g_trail_count

@@ -10,7 +10,8 @@ import "lib:compress/inflate"
 import "lib:compress/zip"
 import "lib:encoding/hex"
 import "lib:encoding/xml"
-import "lib:fmt"
+import "lib:strings"
+import "lib:text/utf8"
 
 PATH_MOST   :: 1024 // our choice, as the next
 WINDOW_LEAST :: 256 << 10 // for `tokens`: a tag or a text between two is never longer in a file that makes sense
@@ -51,7 +52,7 @@ find :: proc "contextless" (p: ^Package, path: string) -> (entry: zip.Entry, ok:
 	for i in 0 ..< p.archive.entries {
 		if p.hashes[i] == hash {
 			at := int(p.places[i])
-			if entry, _ = zip.entry_next(&p.archive, &at); !entry.is_folder && fmt.equal_fold(entry.name, path) {
+			if entry, _ = zip.entry_next(&p.archive, &at); !entry.is_folder && strings.equal_fold(entry.name, path) {
 				return entry, true
 			}
 		}
@@ -157,7 +158,7 @@ state_of :: proc "contextless" (error: zip.Error) -> State {
 name_hash :: proc "contextless" (name: string) -> u32 {
 	hash := u32(2166136261)
 	for i in 0 ..< len(name) {
-		hash = (hash ~ u32(fmt.lower(name[i]))) * 16777619
+		hash = (hash ~ u32(strings.lower(name[i]))) * 16777619
 	}
 	return hash
 }
@@ -225,7 +226,7 @@ path_resolve :: proc "contextless" (into: []u8, base, href: string) -> (path: st
 				continue
 			}
 		}
-		bytes, size := fmt.utf8_put(xml.char_next(href, &at, true))
+		bytes, size := utf8.encode_rune(xml.char_next(href, &at, true))
 		for c in bytes[:size] {
 			add(into, &count, &name, c) or_return
 		}

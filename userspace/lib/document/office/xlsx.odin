@@ -5,8 +5,10 @@ import "lib:compress/zip"
 import "lib:document/bundle"
 import "lib:encoding/hex"
 import "lib:encoding/xml"
-import "lib:fmt"
 import "lib:math"
+import "lib:strconv"
+import "lib:strings"
+import "lib:text/utf8"
 
 /*
 Workbooks: ECMA-376-1, clause 18. The main part names the sheets (18.2), and each is a part of its own (18.3) whose cells
@@ -137,7 +139,7 @@ workbook_open :: proc "contextless" (w: ^Workbook, size: u64, read: zip.Read, us
 	w.is_1904, w.computes_anew, w.wants_blank, w.open, w.extras = false, false, false, 0, {}
 	file_open(w, size, read, user_ptr, memory, watch) or_return
 	main := main_path(w)
-	if fmt.ends_fold(main, ".bin") {
+	if strings.ends_fold(main, ".bin") {
 		return .Binary
 	}
 	styles_path := ""
@@ -460,7 +462,7 @@ escapes_read :: proc "contextless" (text: []u8) -> (count: int) {
 			if value >= 0 && (value < 0xD800 || value > 0xDFFF) {
 				i += 7
 				if value >= ' ' || value == '\n' || value == '\t' {
-					bytes, size := fmt.utf8_put(value)
+					bytes, size := utf8.encode_rune(value)
 					count += copy(text[count:], bytes[:size])
 				}
 				continue
@@ -712,14 +714,14 @@ number_read :: proc "contextless" (text: string) -> (number: f64, ok: bool) {
 		if at < len(text) && (text[at] == '-' || text[at] == '+') {
 			at += 1
 		}
-		size, read := fmt.read_u64(text[at:])
+		size, read := strconv.read_u64(text[at:])
 		if read == 0 {
 			return
 		}
 		at += read
 		exponent += int(min(size, 9999)) * (-1 if below else 1)
 	}
-	for at < len(text) && fmt.is_space(text[at]) {
+	for at < len(text) && strings.is_space(text[at]) {
 		at += 1
 	}
 	number = math.from_decimal(digits, exponent)

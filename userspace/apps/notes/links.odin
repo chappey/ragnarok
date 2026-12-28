@@ -1,8 +1,8 @@
 package notes
 
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:time"
 import "lib:ui"
 import "lib:ui/app"
@@ -23,13 +23,13 @@ g_choice_count: int
 // The note of that name, with or without its ending, or -1.
 note_find :: proc "contextless" (name: string) -> int {
 	for &note, i in g_notes[:g_count] {
-		if fmt.equal_fold(note.name, name) {
+		if strings.equal_fold(note.name, name) {
 			return i
 		}
 	}
 	for &note, i in g_notes[:g_count] {
 		whole := note.name
-		if stem := whole[:len(whole) - (3 if fmt.ends_fold(whole, ".md") else 4)]; fmt.equal_fold(stem, name) {
+		if stem := whole[:len(whole) - (3 if strings.ends_fold(whole, ".md") else 4)]; strings.equal_fold(stem, name) {
 			return i
 		}
 	}
@@ -121,7 +121,7 @@ link_follow :: proc "contextless" (index: int) {
 	target := text_now()[link.target:link.target_end]
 	name: Name
 	if link.kind == .Address {
-		if fmt.find_fold(target, ":") >= 0 {
+		if strings.find_fold(target, ":") >= 0 {
 			if !app.address_open(target) { // or else the user is asked
 				message_set("It leads out of here: ", target[:min(len(target), len(g_message) - 32)])
 			}
@@ -176,7 +176,7 @@ offer_answer :: proc "contextless" (answer: ui.Answer) {
 heading_pick :: proc "contextless" (heading: string) {
 	text := text_now()
 	for line, i in g_page.lines[:g_page.line_count] {
-		if line.kind == .Heading && fmt.equal_fold(blanks_trim(text[line.content:line.end]), heading) {
+		if line.kind == .Heading && strings.equal_fold(blanks_trim(text[line.content:line.end]), heading) {
 			line_pick(i)
 			return
 		}

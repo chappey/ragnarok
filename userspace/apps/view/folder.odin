@@ -1,8 +1,8 @@
 package view
 
 import "lib:dsa"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui/app"
 
 // The pictures to go through: one file, or those in a folder in the order that `files` shows them. The folder is
@@ -72,15 +72,15 @@ pictures_find :: proc "contextless" () {
 	if app.g_folder_count > 1 && second.volume == first.volume {
 		if root := second.root_count; root == 0 {
 			g_beside, g_beside_path = &second.files, path[:start]
-		} else if start > root && fmt.equal_fold(string(second.root[:root]), path[:root]) && path[root] == '/' {
+		} else if start > root && strings.equal_fold(string(second.root[:root]), path[:root]) && path[root] == '/' {
 			g_beside, g_beside_path = &second.files, path[root + 1:start]
 		}
 	}
 	// A terminal gives the folder that it is in, wherever the picture is.
-	if app.g_folder_count > 1 && second.volume == first.volume && fmt.equal_fold(string(second.root[:second.root_count]), above) {
+	if app.g_folder_count > 1 && second.volume == first.volume && strings.equal_fold(string(second.root[:second.root_count]), above) {
 		folder_read(&second.files)
 		for i in 0 ..< g_count {
-			if fmt.equal_fold(name_text(&g_pictures[i]), name) {
+			if strings.equal_fold(name_text(&g_pictures[i]), name) {
 				g_now = i
 				return
 			}
@@ -99,11 +99,11 @@ folder_read :: proc "contextless" (f: ^ipc.Files) {
 	for left := ENTRIES_MOST; left > 0 && ipc.fs_call(f, .Next) == .None; left -= 1 {
 		c := f.channel
 		name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
-		if !c.is_directory && (fmt.ends_fold(name, ".png") || fmt.ends_fold(name, ".jpg") || fmt.ends_fold(name, ".jpeg") || fmt.ends_fold(name, ".gif") || fmt.ends_fold(name, ".webp") || fmt.ends_fold(name, ".ico") || fmt.ends_fold(name, ".svg")) {
+		if !c.is_directory && (strings.ends_fold(name, ".png") || strings.ends_fold(name, ".jpg") || strings.ends_fold(name, ".jpeg") || strings.ends_fold(name, ".gif") || strings.ends_fold(name, ".webp") || strings.ends_fold(name, ".ico") || strings.ends_fold(name, ".svg")) {
 			name_add(name)
 		}
 	}
 	dsa.sort(g_pictures[:g_count], proc "contextless" (a, b: ^Name) -> bool {
-		return fmt.before_fold(name_text(a), name_text(b))
+		return strings.before_fold(name_text(a), name_text(b))
 	})
 }

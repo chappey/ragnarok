@@ -234,7 +234,10 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:terminal/shell` | Shell language, for the prompt and scripts | |
 | `lib:terminal/line` | Line editor and command history | |
 | `lib:ui/keys` | HID usage codes to characters/modifiers | HID Usage Tables |
-| `lib:fmt` | Buffer formatting (`bprintf`), integer/UTF-8 conversion, case-folding | Unicode ch. 3 |
+| `lib:fmt` | Buffer formatting (`bprintf`) | |
+| `lib:strconv` | Decimal numbers to text and back | |
+| `lib:strings` | Trimming, comparing, lines | |
+| `lib:text/utf8`, `utf16` | Characters to bytes and back | RFC 3629, RFC 2781 |
 | `lib:time` | Unix timestamps and calendar dates, weekdays, UTC offsets, cities, and the time zones of the world by their names with what their clocks have shown since 1970, in 36 KB (`zones.bin`) | IANA tz database |
 | `lib:system/calendar` | The text of a calendar: its lines, on which days they are, and changes that leave the rest of it as it was | (Services 41.3) |
 | `lib:system/alarms` | Alarms and timers as text, when they are due, and their bells | (Services 91) |

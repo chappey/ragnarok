@@ -3,7 +3,7 @@ package canvas
 
 import "lib:draw"
 import "lib:draw/font"
-import "lib:fmt"
+import "lib:strings"
 import "lib:web/css"
 import "lib:web/layout"
 
@@ -29,11 +29,11 @@ font_parse :: proc "contextless" (text: string) -> (f: Font, ok: bool) {
 	f = {family = .Serif}
 	at := 0
 	for {
-		for at < len(text) && fmt.is_space(text[at]) {
+		for at < len(text) && strings.is_space(text[at]) {
 			at += 1
 		}
 		from := at
-		for at < len(text) && !fmt.is_space(text[at]) {
+		for at < len(text) && !strings.is_space(text[at]) {
 			at += 1
 		}
 		word := text[from:at]
@@ -103,7 +103,7 @@ number_read :: proc "contextless" (text: string) -> (number: f64, count: int) {
 @(private)
 letter_next :: proc "contextless" (fs: ^Fonts, f: ^Font, text: string, at: ^int) -> (from: ^font.Font, glyph: u16, scale, step: f64) {
 	c := layout.char_next(text, at)
-	if fmt.is_space(u8(c)) && c < 128 {
+	if strings.is_space(u8(c)) && c < 128 {
 		c = ' '
 	}
 	from = &fs.bold[f.family] if f.is_bold && f.family in fs.has_bold else &fs.regular[f.family]

@@ -1,7 +1,7 @@
 package browse
 
 import "lib:draw"
-import "lib:fmt"
+import "lib:strconv"
 import "lib:ui"
 import "lib:ui/keys"
 import "lib:ui/theme"
@@ -122,7 +122,7 @@ zoom_draw :: proc "contextless" (c: ^ui.Context, inside: ^draw.Rect, wish: ^Wish
 		switch part {
 		case 0: sign_draw(c.surface, r, .Plus, sign_size(c) - 2, theme.FG)
 		case 1:
-			ui.phrase_add(&p, fmt.format_u64(&digits, u64(g_zoom)), "%")
+			ui.phrase_add(&p, strconv.format_u64(&digits, u64(g_zoom)), "%")
 			ui.label(c, r, ui.phrase_text(&p), theme.FG_HI, .Center)
 		case 2: draw.line_smooth(c.surface, {f32(r.x + r.w / 2) - 4, f32(r.y) + f32(r.h) / 2}, {f32(r.x + r.w / 2) + 4, f32(r.y) + f32(r.h) / 2}, 1.4, theme.FG)
 		}

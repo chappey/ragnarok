@@ -1,7 +1,7 @@
 package storage
 
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui/app"
 
 // The trash of a volume, as `files` keeps it: what was deleted lies in one folder, and in another a small file for each
@@ -35,7 +35,7 @@ path_set :: proc "contextless" (p: ^Path, parts: ..string) -> bool {
 
 // Whether a path is that of the trash, or of something in it.
 in_trash :: proc "contextless" (path: string) -> bool {
-	return fmt.starts_fold(path, TRASH) && (len(path) == len(TRASH) || path[len(TRASH)] == '/')
+	return strings.starts_fold(path, TRASH) && (len(path) == len(TRASH) || path[len(TRASH)] == '/')
 }
 
 // Whether something in the folder that is shown can go to the trash.
@@ -104,7 +104,7 @@ trash_count :: proc "contextless" (given: int, files: int, size: u64, missed: in
 	find :: proc "contextless" (parent: int, name: string) -> int {
 		first, end := folders_in(parent)
 		for at in first ..< end {
-			if !g_folders[at].is_removed && fmt.equal_fold(folder_name(at), name) {
+			if !g_folders[at].is_removed && strings.equal_fold(folder_name(at), name) {
 				return at
 			}
 		}

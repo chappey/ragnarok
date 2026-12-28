@@ -16,9 +16,9 @@ A map from tiles in a folder, as OpenStreetMap and others have them, and from th
 package maps
 
 import "lib:draw"
-import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
+import "lib:strings"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/keys"
@@ -346,10 +346,10 @@ typing_key :: proc "contextless" (key: keys.Key) {
 	case keys.ESCAPE: g_typing = .None
 	case keys.ENTER:
 		if g_typing == .Goal {
-			goal_go(fmt.trim(ui.field_text(&g_typed)))
+			goal_go(strings.trim(ui.field_text(&g_typed)))
 			return
 		}
-		name := fmt.trim(ui.field_text(&g_typed))
+		name := strings.trim(ui.field_text(&g_typed))
 		if name == "" {
 			g_message, g_message_good = "A pin needs a name", false
 			return

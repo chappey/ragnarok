@@ -2,8 +2,8 @@ package notes
 
 import "lib:document/markdown"
 import "lib:dsa"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:text/regex"
 import "lib:ui"
 
@@ -143,7 +143,7 @@ texts_step :: proc "contextless" () -> bool {
 		}
 	}
 	dsa.sort(t.items[:t.count], proc "contextless" (a, b: ^Tag) -> bool {
-		return a.notes > b.notes || (a.notes == b.notes && fmt.before_fold(tag_text(a), tag_text(b)))
+		return a.notes > b.notes || (a.notes == b.notes && strings.before_fold(tag_text(a), tag_text(b)))
 	})
 	g_tags_now, g_tags_known = 1 - g_tags_now, true
 	return true
@@ -197,10 +197,10 @@ tags_count :: proc "contextless" (t: ^Tags, text: string, note: int) {
 	for tag in text_tag_next(&r) {
 		hash := u32(2166136261) // FNV-1a
 		for i in 0 ..< len(tag) {
-			hash = (hash ~ u32(fmt.lower(tag[i]))) * 16777619
+			hash = (hash ~ u32(strings.lower(tag[i]))) * 16777619
 		}
 		slot := int(hash % len(t.slots)) // half of them stay free, so this ends
-		for t.slots[slot] != 0 && !fmt.equal_fold(tag_text(&t.items[t.slots[slot] - 1]), tag) {
+		for t.slots[slot] != 0 && !strings.equal_fold(tag_text(&t.items[t.slots[slot] - 1]), tag) {
 			slot = (slot + 1) % len(t.slots)
 		}
 		if t.slots[slot] == 0 {
@@ -221,7 +221,7 @@ tags_count :: proc "contextless" (t: ^Tags, text: string, note: int) {
 
 // Whether a tag is one that the filter wants: #a also stands for #a/b.
 tag_fits :: proc "contextless" (tag, wanted: string, is_whole: bool) -> bool {
-	return fmt.starts_fold(tag, wanted) && (!is_whole || len(tag) == len(wanted) || tag[len(wanted)] == '/')
+	return strings.starts_fold(tag, wanted) && (!is_whole || len(tag) == len(wanted) || tag[len(wanted)] == '/')
 }
 
 tag_is_wanted :: proc "contextless" (tag: string) -> bool {
@@ -279,7 +279,7 @@ tag_complete :: proc "contextless" (tag: string) {
 // Filters by a tag alone, or not any more if that is so already.
 tag_switch :: proc "contextless" (tag: string) {
 	name := name_of(tag) // it may be of a note that is about to be closed
-	is_on := g_wanted_count == 1 && !g_filters && fmt.equal_fold(g_wanted[0].tag, tag)
+	is_on := g_wanted_count == 1 && !g_filters && strings.equal_fold(g_wanted[0].tag, tag)
 	g_filter.count = 0
 	if is_on {
 		filter_apply(ui.field_text(&g_open.name))

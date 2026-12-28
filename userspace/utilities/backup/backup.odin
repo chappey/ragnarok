@@ -15,6 +15,8 @@ import "lib:dsa"
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
+import "lib:strconv"
+import "lib:strings"
 import "lib:system/utility"
 import "lib:time"
 
@@ -211,7 +213,7 @@ path_make :: proc "contextless" (slot: int, parts: ..string) -> string {
 
 older_path :: proc "contextless" (slot: int, run: u64, path := "") -> string {
 	digits: [20]u8
-	return path_make(slot, OLDER, "/", fmt.format_u64(&digits, run), "/" if path != "" else "", path)
+	return path_make(slot, OLDER, "/", strconv.format_u64(&digits, run), "/" if path != "" else "", path)
 }
 
 now_path :: proc "contextless" (slot: int, path: string) -> string {
@@ -224,7 +226,7 @@ copy_path :: proc "contextless" (slot: int, e: ^Entry) -> string {
 
 list_path :: proc "contextless" (run: u64) -> string {
 	digits: [20]u8
-	return path_make(0, LISTS, "/", fmt.format_u64(&digits, run), LIST_END)
+	return path_make(0, LISTS, "/", strconv.format_u64(&digits, run), LIST_END)
 }
 
 size_text :: proc "contextless" (buffer: []u8, bytes: u64) -> string {
@@ -253,7 +255,7 @@ is_within :: proc "contextless" (path, folder: string) -> bool {
 	for len(outer) > 0 && outer[len(outer) - 1] == '/' {
 		outer = outer[:len(outer) - 1]
 	}
-	return fmt.starts_fold(inner, outer) && (len(inner) == len(outer) || inner[len(outer)] == '/')
+	return strings.starts_fold(inner, outer) && (len(inner) == len(outer) || inner[len(outer)] == '/')
 }
 
 // The folder of the backup in a word: "2:/" is "2:/backup".
@@ -281,9 +283,9 @@ runs_read :: proc "contextless" (files: ^ipc.Files, name: string) {
 			if folder == LISTS && len(text) > len(LIST_END) && text[len(text) - len(LIST_END):] == LIST_END {
 				text = text[:len(text) - len(LIST_END)]
 			}
-			number, ok := fmt.parse_u64(text)
+			number, ok := strconv.parse_u64(text)
 			digits: [20]u8
-			if !ok || number == 0 || fmt.format_u64(&digits, number) != text || bool(c.is_directory) != (folder == OLDER) {
+			if !ok || number == 0 || strconv.format_u64(&digits, number) != text || bool(c.is_directory) != (folder == OLDER) {
 				continue // nothing of ours
 			}
 			run := run_find(number)
@@ -383,7 +385,7 @@ folder as what they became, where a removal finds that out by itself.
 moves_finish :: proc "contextless" (run: u64) {
 	digits: [20]u8
 	buffer: [64]u8
-	root := fmt.bprintf(buffer[:], "%s/%s", OLDER, fmt.format_u64(&digits, run))
+	root := fmt.bprintf(buffer[:], "%s/%s", OLDER, strconv.format_u64(&digits, run))
 	skip := len(root) + 1
 	walk.begin(&g_walk, g_files, root, g_walk_memory, hidden = true)
 	for entry in walk.next(&g_walk) {

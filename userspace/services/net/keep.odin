@@ -2,7 +2,7 @@ package net
 
 import "base:intrinsics"
 import "lib:crypto/hash"
-import "lib:fmt"
+import "lib:strings"
 
 /*
 What stays after a page, so that the next one from the same server comes sooner: the connection for a while, and after
@@ -57,7 +57,7 @@ server_set :: proc "contextless" (s: ^Server, host: string, port: u16, secure: b
 }
 
 server_same :: proc "contextless" (a, b: ^Server) -> bool {
-	return a.port == b.port && a.secure == b.secure && fmt.equal_fold(string(a.host[:a.count]), string(b.host[:b.count]))
+	return a.port == b.port && a.secure == b.secure && strings.equal_fold(string(a.host[:a.count]), string(b.host[:b.count]))
 }
 
 // Leaves a connection for the next request to the same server. All of the last response has been read.

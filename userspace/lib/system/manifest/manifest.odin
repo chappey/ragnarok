@@ -7,7 +7,7 @@ package manifest
 
 import "../../crypto/hash"
 import "../../crypto/lms"
-import "../../fmt"
+import "../../strings"
 
 PATH :: "programs/manifest"
 FILE_BYTES_MOST :: 32 * 1024 // our choice
@@ -34,7 +34,7 @@ open :: proc "contextless" (file: []u8, key: ^lms.Public_Key) -> (entries: []Ent
 check :: proc "contextless" (entries: []Entry, path: string, data: []u8) -> bool {
 	for &entry in entries {
 		length := min(len(path), len(entry.path) - 1)
-		if entry.path[length] != 0 || !fmt.equal_fold(string(entry.path[:length]), path) { // Drivers 10.3
+		if entry.path[length] != 0 || !strings.equal_fold(string(entry.path[:length]), path) { // Drivers 10.3
 			continue
 		}
 		h: hash.Sha256

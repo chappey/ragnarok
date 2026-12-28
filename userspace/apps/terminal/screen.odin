@@ -4,8 +4,8 @@ import "base:intrinsics"
 import "lib:draw"
 import "lib:draw/font"
 import "lib:encoding/hex"
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:sys"
 import "lib:system/screen_text"
 import "lib:ui/theme"
@@ -160,7 +160,7 @@ out_text :: proc "contextless" (text: []u8) {
 
 out_u64 :: proc "contextless" (value: u64, width := 0) {
 	buffer: [20]u8
-	text := fmt.format_u64(&buffer, value)
+	text := strconv.format_u64(&buffer, value)
 	for _ in len(text) ..< width {
 		out_putc(' ')
 	}

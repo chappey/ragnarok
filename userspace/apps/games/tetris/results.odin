@@ -3,6 +3,7 @@ package tetris
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:system/config"
 import "lib:ui/app"
 
@@ -67,7 +68,7 @@ result_parse :: proc "contextless" (text: string) -> (r: Result, ok: bool) {
 	rest := text
 	numbers: [3]int
 	for &number, i in numbers {
-		value, digits := fmt.read_u64(rest)
+		value, digits := strconv.read_u64(rest)
 		if digits == 0 || value > NUMBER_MOST || (len(rest) == digits) != (i == 2) || i < 2 && rest[digits] != ' ' {
 			return
 		}

@@ -1,6 +1,6 @@
 package tools
 
-import "lib:fmt"
+import "lib:strconv"
 
 // Where the parts of a line of text begin and end
 
@@ -28,7 +28,7 @@ word_end :: proc "contextless" (text: []u8, at: int) -> int {
 }
 
 digits_end :: proc "contextless" (text: string, at: int) -> int {
-	_, digits := fmt.read_u64(text[at:])
+	_, digits := strconv.read_u64(text[at:])
 	return at + digits
 }
 
@@ -50,6 +50,6 @@ character_end :: proc "contextless" (text: []u8, at: int) -> int {
 }
 
 number_read :: proc "contextless" (text: string) -> (value: int, ok: bool) {
-	number, whole := fmt.parse_u64(text)
+	number, whole := strconv.parse_u64(text)
 	return int(min(number, 1 << 50)), whole
 }

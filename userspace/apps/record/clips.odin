@@ -1,7 +1,7 @@
 package record
 
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/launch"
 import "lib:system/registry"
 import "lib:ui"
@@ -32,7 +32,7 @@ clips_read :: proc "contextless" () {
 		}
 		c := f.channel
 		name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
-		if c.is_directory || !fmt.ends_fold(name, ".mkv") {
+		if c.is_directory || !strings.ends_fold(name, ".mkv") {
 			continue
 		}
 		at := g_clips.count

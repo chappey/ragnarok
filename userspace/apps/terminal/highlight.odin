@@ -1,7 +1,7 @@
 package terminal
 
-import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:system/registry"
 import "lib:text/regex"
 
@@ -138,6 +138,6 @@ prefix_bytes :: proc "contextless" (text: string) -> (at: int) {
 // The bytes of "1:" at the start of a path, or 0.
 @(private="file")
 volume_prefix :: proc "contextless" (text: string) -> int {
-	_, digits := fmt.read_u64(text)
+	_, digits := strconv.read_u64(text)
 	return digits + 1 if digits > 0 && digits < len(text) && text[digits] == ':' else 0
 }

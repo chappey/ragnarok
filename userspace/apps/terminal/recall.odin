@@ -3,6 +3,7 @@ package terminal
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:terminal/line"
 import "lib:ui/keys"
 import "lib:ui/theme"
@@ -269,19 +270,19 @@ word_at :: proc "contextless" (text: string, from: int) -> string {
 // where they begin the latest.
 @(private="file")
 word_find :: proc "contextless" (text, word: string) -> (start: int, ok: bool) {
-	if at := fmt.find_fold(text, word); at >= 0 {
+	if at := strings.find_fold(text, word); at >= 0 {
 		return at, true
 	}
 	at, found := 0, 0
 	for ; at < len(text) && found < len(word); at += 1 {
-		found += 1 if fmt.lower(text[at]) == fmt.lower(word[found]) else 0
+		found += 1 if strings.lower(text[at]) == strings.lower(word[found]) else 0
 	}
 	if found < len(word) {
 		return
 	}
 	for found > 0 {
 		at -= 1
-		found -= 1 if fmt.lower(text[at]) == fmt.lower(word[found - 1]) else 0
+		found -= 1 if strings.lower(text[at]) == strings.lower(word[found - 1]) else 0
 	}
 	return at, true
 }
@@ -291,7 +292,7 @@ word_score :: proc "contextless" (text, word: string, start: int, marks: ^[line.
 	found := 0
 	run := i32(0)
 	for i := start; i < len(text) && found < len(word); i += 1 {
-		if fmt.lower(text[i]) != fmt.lower(word[found]) {
+		if strings.lower(text[i]) != strings.lower(word[found]) {
 			run = 0
 			score -= 1
 			continue

@@ -2,6 +2,7 @@ package doc
 
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:system/registry"
 import "lib:system/utility"
 
@@ -75,7 +76,7 @@ page_read :: proc "contextless" (name: string, memory: []u8) {
 	}
 	rest := string(memory[:count])
 	for text := rest; text != ""; text = rest {
-		if fmt.starts_fold(text, "## ") {
+		if strings.starts_fold(text, "## ") {
 			page_put(text)
 			return
 		}

@@ -8,6 +8,7 @@ package lib_settings // the program settings is there too, and no two packages c
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strconv"
 import "lib:system/config"
 import "lib:time"
 import "lib:ui/keys"
@@ -368,14 +369,14 @@ number_set :: proc "contextless" (to: ^int, value: int, range: [2]int) {
 // "1", "1.5" or "1.25" in percent
 @(private)
 scale_parse :: proc "contextless" (text: string) -> (percent: int, ok: bool) {
-	whole, digits := fmt.read_u64(text)
+	whole, digits := strconv.read_u64(text)
 	rest := text[digits:]
 	if digits == 0 || digits > 3 || (rest != "" && (rest[0] != '.' || len(rest) < 2 || len(rest) > 3)) {
 		return
 	}
 	part := u64(0)
 	if rest != "" {
-		part = fmt.parse_u64(rest[1:]) or_return
+		part = strconv.parse_u64(rest[1:]) or_return
 		part *= 10 if len(rest) == 2 else 1
 	}
 	return int(whole * 100 + part), true

@@ -1,8 +1,8 @@
 package play
 
-import "lib:fmt"
 import "lib:ipc"
 import "lib:media/mkv"
+import "lib:strconv"
 import "lib:ui"
 import "lib:ui/app"
 
@@ -197,7 +197,7 @@ name_find :: proc "contextless" () -> ipc.Fs_Error {
 	n := &g_clip_name
 	for number in 1 ..= CLIPS_MOST {
 		digits: [20]u8
-		tail := [3]string{"_clip", fmt.format_u64(&digits, u64(number)) if number > 1 else "", ".mkv"}
+		tail := [3]string{"_clip", strconv.format_u64(&digits, u64(number)) if number > 1 else "", ".mkv"}
 		n.count = copy(n.bytes[:len(n.bytes) - 16], name[:stem])
 		for part in tail {
 			n.count += copy(n.bytes[n.count:], part)
