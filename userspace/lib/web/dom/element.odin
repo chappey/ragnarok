@@ -326,16 +326,26 @@ Reflect :: struct {
 		Text_Or_Null, // null if the attribute is not there
 		Text_Or_Empty, // to which null is written as no text: https://webidl.spec.whatwg.org/#LegacyNullToEmptyString
 		Url,
+		Url_Or_Page, // the address of the page if there is none
 		Flag,
 		Number,
+		Length, // a number that is not below 0
 		Count, // an unsigned number, which is `base` where it would not fit in a signed one
+		Count_Not_0, // the same, but it cannot be set to 0
+		Count_Or_Base, // the same, but 0 is `base` too
+		Count_Within, // the same, but read as the nearest one from `least` to `most`
+		Count_Shown, // the same, but read as the size that an <input type=image> has in the page
 		Word, // one of `words`, or the first of them
 		Word_Or_Null, // null if the attribute is not there, or if the word is empty
 	},
 	base:  i32, // of a number that is not there
+	least, most: i32,
 	words: string,
+	other: string, // what a word is that is none of `words`, if not the first of them
 }
 
+@(private)
+ENCTYPES :: "application/x-www-form-urlencoded multipart/form-data text/plain"
 @(private)
 INPUT_TYPES :: "text button checkbox color date datetime-local email file hidden image month number password radio range reset search submit tel time url week"
 
@@ -362,13 +372,18 @@ REFLECTS := [?]Reflect {
 	{on = .Base, name = "href", attr = "href", kind = .Url}, {on = .Base, name = "target", attr = "target"},
 	{on = .Button, name = "name", attr = "name"}, {on = .Button, name = "value", attr = "value"}, {on = .Button, name = "disabled", attr = "disabled", kind = .Flag},
 	{on = .Button, name = "type", attr = "type", kind = .Word, words = "submit reset button"},
+	{on = .Button, name = "formAction", attr = "formaction", kind = .Url_Or_Page}, {on = .Button, name = "formTarget", attr = "formtarget"},
+	{on = .Button, name = "formEnctype", attr = "formenctype", kind = .Word, words = " " + ENCTYPES, other = "application/x-www-form-urlencoded"},
+	{on = .Button, name = "formMethod", attr = "formmethod", kind = .Word, words = " get post dialog", other = "get"},
+	{on = .Button, name = "formNoValidate", attr = "formnovalidate", kind = .Flag},
 	{on = .Data, name = "value", attr = "value"}, {on = .Details, name = "open", attr = "open", kind = .Flag}, {on = .Details, name = "name", attr = "name"},
 	{on = .Dialog, name = "open", attr = "open", kind = .Flag},
 	{on = .Embed, name = "src", attr = "src", kind = .Url}, {on = .Embed, name = "type", attr = "type"},
 	{on = .Fieldset, name = "name", attr = "name"}, {on = .Fieldset, name = "disabled", attr = "disabled", kind = .Flag},
-	{on = .Form, name = "name", attr = "name"}, {on = .Form, name = "action", attr = "action", kind = .Url}, {on = .Form, name = "target", attr = "target"},
+	{on = .Form, name = "name", attr = "name"}, {on = .Form, name = "action", attr = "action", kind = .Url_Or_Page}, {on = .Form, name = "target", attr = "target"},
 	{on = .Form, name = "method", attr = "method", kind = .Word, words = "get post dialog"},
-	{on = .Form, name = "enctype", attr = "enctype", kind = .Word, words = "application/x-www-form-urlencoded multipart/form-data text/plain"},
+	{on = .Form, name = "enctype", attr = "enctype", kind = .Word, words = ENCTYPES}, {on = .Form, name = "encoding", attr = "enctype", kind = .Word, words = ENCTYPES},
+	{on = .Form, name = "acceptCharset", attr = "accept-charset"},
 	{on = .Form, name = "autocomplete", attr = "autocomplete", kind = .Word, words = "on off"}, {on = .Form, name = "noValidate", attr = "novalidate", kind = .Flag},
 	{on = .Iframe, name = "src", attr = "src", kind = .Url}, {on = .Iframe, name = "srcdoc", attr = "srcdoc"}, {on = .Iframe, name = "name", attr = "name"},
 	{on = .Iframe, name = "width", attr = "width"}, {on = .Iframe, name = "height", attr = "height"}, {on = .Iframe, name = "allow", attr = "allow"},
@@ -382,8 +397,13 @@ REFLECTS := [?]Reflect {
 	{on = .Input, name = "multiple", attr = "multiple", kind = .Flag}, {on = .Input, name = "accept", attr = "accept"}, {on = .Input, name = "alt", attr = "alt"},
 	{on = .Input, name = "src", attr = "src", kind = .Url}, {on = .Input, name = "min", attr = "min"}, {on = .Input, name = "max", attr = "max"},
 	{on = .Input, name = "step", attr = "step"}, {on = .Input, name = "pattern", attr = "pattern"}, {on = .Input, name = "autocomplete", attr = "autocomplete"},
-	{on = .Input, name = "maxLength", attr = "maxlength", kind = .Number, base = -1}, {on = .Input, name = "minLength", attr = "minlength", kind = .Number, base = -1},
-	{on = .Input, name = "size", attr = "size", kind = .Count, base = 20},
+	{on = .Input, name = "maxLength", attr = "maxlength", kind = .Length, base = -1}, {on = .Input, name = "minLength", attr = "minlength", kind = .Length, base = -1},
+	{on = .Input, name = "size", attr = "size", kind = .Count_Not_0, base = 20}, {on = .Input, name = "dirName", attr = "dirname"},
+	{on = .Input, name = "width", attr = "width", kind = .Count_Shown}, {on = .Input, name = "height", attr = "height", kind = .Count_Shown},
+	{on = .Input, name = "formAction", attr = "formaction", kind = .Url_Or_Page}, {on = .Input, name = "formTarget", attr = "formtarget"},
+	{on = .Input, name = "formEnctype", attr = "formenctype", kind = .Word, words = " " + ENCTYPES, other = "application/x-www-form-urlencoded"},
+	{on = .Input, name = "formMethod", attr = "formmethod", kind = .Word, words = " get post dialog", other = "get"},
+	{on = .Input, name = "formNoValidate", attr = "formnovalidate", kind = .Flag},
 	{on = .Label, name = "htmlFor", attr = "for"},
 	{on = .Li, name = "value", attr = "value", kind = .Number},
 	{on = .Link, name = "href", attr = "href", kind = .Url}, {on = .Link, name = "rel", attr = "rel"}, {on = .Link, name = "media", attr = "media"},
@@ -392,11 +412,11 @@ REFLECTS := [?]Reflect {
 	{on = .Link, name = "integrity", attr = "integrity"},
 	{on = .Map, name = "name", attr = "name"}, {on = .Media, name = "src", attr = "src", kind = .Url}, {on = .Media, name = "autoplay", attr = "autoplay", kind = .Flag},
 	{on = .Media, name = "loop", attr = "loop", kind = .Flag}, {on = .Media, name = "controls", attr = "controls", kind = .Flag},
-	{on = .Media, name = "preload", attr = "preload"}, {on = .Media, name = "defaultMuted", attr = "muted", kind = .Flag},
+	{on = .Media, name = "preload", attr = "preload", kind = .Word, words = "metadata none auto", other = "auto"},
+	{on = .Media, name = "loading", attr = "loading", kind = .Word, words = "eager lazy"}, {on = .Media, name = "defaultMuted", attr = "muted", kind = .Flag},
 	{on = .Canvas, name = "width", attr = "width", kind = .Count, base = 300}, {on = .Canvas, name = "height", attr = "height", kind = .Count, base = 150},
 	{on = .Meta, name = "name", attr = "name"}, {on = .Meta, name = "content", attr = "content"}, {on = .Meta, name = "httpEquiv", attr = "http-equiv"},
 	{on = .Meta, name = "media", attr = "media"},
-	{on = .Meter, name = "value", attr = "value", kind = .Number},
 	{on = .Mod, name = "cite", attr = "cite", kind = .Url}, {on = .Mod, name = "dateTime", attr = "datetime"},
 	{on = .Object, name = "data", attr = "data", kind = .Url}, {on = .Object, name = "type", attr = "type"}, {on = .Object, name = "name", attr = "name"},
 	{on = .Ol, name = "start", attr = "start", kind = .Number, base = 1}, {on = .Ol, name = "reversed", attr = "reversed", kind = .Flag},
@@ -410,7 +430,7 @@ REFLECTS := [?]Reflect {
 	{on = .Script, name = "integrity", attr = "integrity"}, {on = .Script, name = "charset", attr = "charset"},
 	{on = .Select, name = "name", attr = "name"}, {on = .Select, name = "disabled", attr = "disabled", kind = .Flag},
 	{on = .Select, name = "multiple", attr = "multiple", kind = .Flag}, {on = .Select, name = "required", attr = "required", kind = .Flag},
-	{on = .Select, name = "size", attr = "size", kind = .Count},
+	{on = .Select, name = "size", attr = "size", kind = .Count}, {on = .Select, name = "autocomplete", attr = "autocomplete"},
 	{on = .Slot, name = "name", attr = "name"},
 	{on = .Source, name = "src", attr = "src", kind = .Url}, {on = .Source, name = "type", attr = "type"}, {on = .Source, name = "srcset", attr = "srcset"},
 	{on = .Source, name = "sizes", attr = "sizes"}, {on = .Source, name = "media", attr = "media"},
@@ -420,21 +440,24 @@ REFLECTS := [?]Reflect {
 	{on = .Template, name = "shadowRootClonable", attr = "shadowrootclonable", kind = .Flag},
 	{on = .Template, name = "shadowRootSerializable", attr = "shadowrootserializable", kind = .Flag},
 	{on = .Table, name = "border", attr = "border"}, {on = .Table, name = "width", attr = "width"},
-	{on = .Cell, name = "colSpan", attr = "colspan", kind = .Count, base = 1}, {on = .Cell, name = "rowSpan", attr = "rowspan", kind = .Count, base = 1},
+	{on = .Cell, name = "colSpan", attr = "colspan", kind = .Count_Within, base = 1, least = 1, most = 1000}, // https://html.spec.whatwg.org/multipage/tables.html#dom-tdth-colspan
+	{on = .Cell, name = "rowSpan", attr = "rowspan", kind = .Count_Within, base = 1, least = 0, most = 65534},
 	{on = .Cell, name = "headers", attr = "headers"}, {on = .Cell, name = "abbr", attr = "abbr"}, {on = .Cell, name = "scope", attr = "scope", kind = .Word, words = " row col rowgroup colgroup"},
-	{on = .Col, name = "span", attr = "span", kind = .Count, base = 1},
+	{on = .Col, name = "span", attr = "span", kind = .Count_Within, base = 1, least = 1, most = 1000},
 	{on = .Textarea, name = "name", attr = "name"}, {on = .Textarea, name = "placeholder", attr = "placeholder"},
 	{on = .Textarea, name = "disabled", attr = "disabled", kind = .Flag}, {on = .Textarea, name = "readOnly", attr = "readonly", kind = .Flag},
-	{on = .Textarea, name = "required", attr = "required", kind = .Flag}, {on = .Textarea, name = "rows", attr = "rows", kind = .Count, base = 2},
-	{on = .Textarea, name = "cols", attr = "cols", kind = .Count, base = 20}, {on = .Textarea, name = "maxLength", attr = "maxlength", kind = .Number, base = -1},
+	{on = .Textarea, name = "required", attr = "required", kind = .Flag}, {on = .Textarea, name = "rows", attr = "rows", kind = .Count_Or_Base, base = 2},
+	{on = .Textarea, name = "cols", attr = "cols", kind = .Count_Or_Base, base = 20}, {on = .Textarea, name = "maxLength", attr = "maxlength", kind = .Length, base = -1},
+	{on = .Textarea, name = "minLength", attr = "minlength", kind = .Length, base = -1}, {on = .Textarea, name = "autocomplete", attr = "autocomplete"},
+	{on = .Textarea, name = "dirName", attr = "dirname"}, {on = .Textarea, name = "wrap", attr = "wrap"},
 	{on = .Time, name = "dateTime", attr = "datetime"},
-	{on = .Track, name = "src", attr = "src", kind = .Url}, {on = .Track, name = "kind", attr = "kind"}, {on = .Track, name = "label", attr = "label"},
+	{on = .Track, name = "src", attr = "src", kind = .Url}, {on = .Track, name = "kind", attr = "kind", kind = .Word, words = "subtitles captions descriptions chapters metadata", other = "metadata"}, {on = .Track, name = "label", attr = "label"},
 	// And those that say how things look, which pages from before CSS have
 	{on = .Anchor, name = "charset", attr = "charset"}, {on = .Anchor, name = "coords", attr = "coords"}, {on = .Anchor, name = "ping", attr = "ping"},
 	{on = .Anchor, name = "rev", attr = "rev"}, {on = .Anchor, name = "shape", attr = "shape"},
 	{on = .Anchor, name = "referrerPolicy", attr = "referrerpolicy", kind = .Word, words = REFERRERS},
 	{on = .Area, name = "referrerPolicy", attr = "referrerpolicy", kind = .Word, words = REFERRERS}, {on = .Area, name = "download", attr = "download"},
-	{on = .Area, name = "ping", attr = "ping"}, {on = .Area, name = "rel", attr = "rel"}, {on = .Body, name = "aLink", attr = "alink", kind = .Text_Or_Empty},
+	{on = .Area, name = "noHref", attr = "nohref", kind = .Flag}, {on = .Area, name = "ping", attr = "ping"}, {on = .Area, name = "rel", attr = "rel"}, {on = .Body, name = "aLink", attr = "alink", kind = .Text_Or_Empty},
 	{on = .Body, name = "background", attr = "background"}, {on = .Body, name = "bgColor", attr = "bgcolor", kind = .Text_Or_Empty}, {on = .Body, name = "link", attr = "link", kind = .Text_Or_Empty},
 	{on = .Body, name = "text", attr = "text", kind = .Text_Or_Empty}, {on = .Body, name = "vLink", attr = "vlink", kind = .Text_Or_Empty}, {on = .Br, name = "clear", attr = "clear"},
 	{on = .Caption, name = "align", attr = "align"}, {on = .Cell, name = "align", attr = "align"}, {on = .Cell, name = "axis", attr = "axis"},
@@ -458,6 +481,10 @@ REFLECTS := [?]Reflect {
 	{on = .Marquee, name = "hspace", attr = "hspace", kind = .Count}, {on = .Marquee, name = "scrollAmount", attr = "scrollamount", kind = .Count, base = 6},
 	{on = .Marquee, name = "scrollDelay", attr = "scrolldelay", kind = .Count, base = 85}, {on = .Marquee, name = "trueSpeed", attr = "truespeed", kind = .Flag},
 	{on = .Marquee, name = "vspace", attr = "vspace", kind = .Count}, {on = .Marquee, name = "width", attr = "width"},
+	{on = .Document, name = "dir", attr = "dir", kind = .Word, words = " ltr rtl auto"}, {on = .Document, name = "fgColor", attr = "text", kind = .Text_Or_Empty},
+	{on = .Document, name = "linkColor", attr = "link", kind = .Text_Or_Empty}, {on = .Document, name = "vlinkColor", attr = "vlink", kind = .Text_Or_Empty},
+	{on = .Document, name = "alinkColor", attr = "alink", kind = .Text_Or_Empty}, {on = .Document, name = "bgColor", attr = "bgcolor", kind = .Text_Or_Empty},
+	{on = .Html, name = "version", attr = "version"},
 	{on = .Html_Element, name = "enterKeyHint", attr = "enterkeyhint", kind = .Word, words = " enter done go next previous search send"},
 	{on = .Html_Element, name = "inputMode", attr = "inputmode", kind = .Word, words = " none text tel url email numeric decimal search"},
 	{on = .Iframe, name = "align", attr = "align"}, {on = .Iframe, name = "frameBorder", attr = "frameborder"}, {on = .Iframe, name = "marginHeight", attr = "marginheight", kind = .Text_Or_Empty},
@@ -478,11 +505,13 @@ REFLECTS := [?]Reflect {
 	{on = .Meta, name = "scheme", attr = "scheme"}, {on = .Object, name = "align", attr = "align"}, {on = .Object, name = "archive", attr = "archive"},
 	{on = .Object, name = "border", attr = "border", kind = .Text_Or_Empty}, {on = .Object, name = "code", attr = "code"}, {on = .Object, name = "codeType", attr = "codetype"},
 	{on = .Object, name = "height", attr = "height"}, {on = .Object, name = "standby", attr = "standby"}, {on = .Object, name = "useMap", attr = "usemap"},
+	{on = .Object, name = "codeBase", attr = "codebase", kind = .Url}, {on = .Object, name = "hspace", attr = "hspace", kind = .Count},
+	{on = .Object, name = "vspace", attr = "vspace", kind = .Count}, {on = .Param, name = "type", attr = "type"}, {on = .Param, name = "valueType", attr = "valuetype"},
 	{on = .Object, name = "width", attr = "width"}, {on = .Object, name = "declare", attr = "declare", kind = .Flag}, {on = .Ol, name = "compact", attr = "compact", kind = .Flag},
 	{on = .Paragraph, name = "align", attr = "align"}, {on = .Pre, name = "width", attr = "width", kind = .Number}, {on = .Row, name = "align", attr = "align"},
 	{on = .Row, name = "bgColor", attr = "bgcolor", kind = .Text_Or_Empty}, {on = .Row, name = "ch", attr = "char"}, {on = .Row, name = "chOff", attr = "charoff"},
 	{on = .Row, name = "vAlign", attr = "valign"}, {on = .Script, name = "referrerPolicy", attr = "referrerpolicy", kind = .Word, words = REFERRERS},
-	{on = .Script, name = "event", attr = "event"}, {on = .Section, name = "align", attr = "align"}, {on = .Section, name = "ch", attr = "char"},
+	{on = .Script, name = "event", attr = "event"}, {on = .Script, name = "htmlFor", attr = "for"}, {on = .Section, name = "align", attr = "align"}, {on = .Section, name = "ch", attr = "char"},
 	{on = .Section, name = "chOff", attr = "charoff"}, {on = .Section, name = "vAlign", attr = "valign"}, {on = .Table, name = "align", attr = "align"},
 	{on = .Table, name = "bgColor", attr = "bgcolor", kind = .Text_Or_Empty}, {on = .Table, name = "cellPadding", attr = "cellpadding", kind = .Text_Or_Empty}, {on = .Table, name = "cellSpacing", attr = "cellspacing", kind = .Text_Or_Empty},
 	{on = .Table, name = "frame", attr = "frame"}, {on = .Table, name = "rules", attr = "rules"}, {on = .Table, name = "summary", attr = "summary"},
@@ -536,10 +565,25 @@ REFLECTS := [?]Reflect {
 	{on = .Element, name = "ariaSort", attr = "aria-sort", kind = .Word_Or_Null, words = "none ascending descending other"},
 }
 
+// The element that has the attribute. For a document it is one in there, or 0: https://html.spec.whatwg.org/multipage/obsolete.html#dom-document-fgcolor
+@(private)
+reflect_this :: proc "contextless" (vm: ^VM, this: Value, r: ^Reflect) -> (d: ^Dom, id: Id, ok: bool) {
+	if r.on != .Document {
+		return this_element(vm, this)
+	}
+	d, id = this_document(vm, this) or_return
+	tag := html.Tag.Html if r.name == "dir" else .Body
+	id = document_part(d, id, tag)
+	return d, id if doc(d).nodes[id].tag == tag else 0, true // and not a <frameset>
+}
+
 @(private)
 reflect_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	r := &REFLECTS[js.as_int(vm.callee.data[0])]
-	d, id := this_element(vm, this) or_return
+	d, id := reflect_this(vm, this, r) or_return
+	if id == 0 {
+		return vm.names[.Empty], true
+	}
 	value, has := attr_of(d, id, r.attr)
 	switch r.kind {
 	case .Text, .Text_Or_Empty:
@@ -548,24 +592,41 @@ reflect_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 			return js.NULL, true
 		}
 	case .Flag: return js.bool_value(has), true
-	case .Url:
+	case .Url, .Url_Or_Page:
+		if value == "" && r.kind == .Url_Or_Page {
+			return text_value(vm, d.address)
+		}
 		if has {
 			buffer: [url.BYTES_MOST]u8
 			if whole, fine := address_of(d, buffer[:], value); fine {
 				return text_value(vm, whole)
 			}
 		}
-	case .Number, .Count:
+	case .Number, .Length, .Count, .Count_Not_0, .Count_Or_Base, .Count_Within:
 		number, is_one := whole_read(value)
-		if r.on == .Cell || r.on == .Col { // https://html.spec.whatwg.org/multipage/tables.html#dom-tdth-colspan
-			number = clamp(number, 0 if r.name == "rowSpan" else 1, 65534 if r.name == "rowSpan" else 1000)
+		#partial switch r.kind {
+		case .Number:
+		case .Count_Not_0, .Count_Or_Base: is_one &&= number > 0
+		case .Count_Within:
+			is_one = number > 0 || is_one && number == 0 // one that is too large counts
+			number = clamp(number, r.least, r.most)
+		case: is_one &&= number >= 0
 		}
-		return js.int_value(number if is_one && (number >= 0 || r.on == .Li || r.on == .Ol) else r.base), true
+		return js.int_value(number if is_one else r.base), true
+	case .Count_Shown: // https://html.spec.whatwg.org/multipage/input.html#dom-input-width
+		if html.control_of(doc(d), id) != .Image {
+			return js.int_value(0), true
+		}
+		size := size_of_element(d, id, .Client_Width if r.name == "width" else .Client_Height)
+		return js.int_value(i32(js_round(size / zoom_of(d)))), true
 	case .Word, .Word_Or_Null:
 		if !has && r.kind == .Word_Or_Null {
 			return js.NULL, true
 		}
-		word, _ := word_of(r.words, value)
+		word, known := word_of(r.words, value)
+		if has && r.other != "" && (!known || word == "") {
+			word = r.other
+		}
 		if word == "" && r.kind == .Word_Or_Null {
 			return js.NULL, true
 		}
@@ -594,6 +655,7 @@ word_of :: proc "contextless" (words, value: string) -> (word: string, known: bo
 	return first, false
 }
 
+// One that is too large is not `ok`, but `number` is as near to it as there is.
 // https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-integers
 @(private)
 whole_read :: proc "contextless" (text: string) -> (number: i32, ok: bool) {
@@ -610,17 +672,43 @@ whole_read :: proc "contextless" (text: string) -> (number: i32, ok: bool) {
 	for ; at < len(text) && html.is_digit(text[at]); at += 1 {
 		value = value * 10 + i64(text[at] - '0')
 		if value > i64(max(i32)) + i64(is_negative) {
-			return 0, false
+			return min(i32) if is_negative else max(i32), false
 		}
 		ok = true
 	}
 	return i32(-value if is_negative else value), ok
 }
 
+// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-floating-point-number-values
+@(private)
+double_read :: proc "contextless" (text: string) -> (number: f64, ok: bool) {
+	at := 0
+	for at < len(text) && html.is_space(text[at]) {
+		at += 1
+	}
+	size: int
+	number, size = js.decimal_parse(text[at:])
+	return number, size > 0 && number - number == 0 // which it is not for "Infinity" and what is too large
+}
+
+@(private)
+double_of :: proc "contextless" (d: ^Dom, id: Id, name: string, missing: f64) -> f64 {
+	text, has := attr_of(d, id, name)
+	if !has {
+		return missing
+	}
+	spend(d, 4 + len(text) / 16)
+	number, ok := double_read(text)
+	return number if ok else missing
+}
+
 @(private)
 reflect_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	r := &REFLECTS[js.as_int(vm.callee.data[0])]
-	d, id := this_element(vm, this) or_return
+	d, id := reflect_this(vm, this, r) or_return
+	if id == 0 {
+		return js.UNDEFINED, true
+	}
 	v := js.arg(args, 0)
 	#partial switch r.kind {
 	case .Flag:
@@ -629,9 +717,21 @@ reflect_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 		}
 		return js.UNDEFINED, attr_drop(d, id, r.attr)
 	case .Number: v = js.int_value(js.to_int32(vm, v) or_return)
-	case .Count:
+	case .Length:
 		number := js.to_int32(vm, v) or_return
-		v = js.int_value(number if number >= 0 else r.base) // below 0 is what is over 2147483647 as an unsigned one
+		if number < 0 {
+			return js.UNDEFINED, throw_dom(d, .Index_Size, "A length cannot be below 0")
+		}
+		v = js.int_value(number)
+	case .Count, .Count_Not_0, .Count_Or_Base, .Count_Within, .Count_Shown:
+		number := js.to_int32(vm, v) or_return
+		if number == 0 && r.kind == .Count_Not_0 {
+			return js.UNDEFINED, throw_dom(d, .Index_Size, "This cannot be 0")
+		}
+		if number < 0 || number == 0 && r.kind == .Count_Or_Base { // below 0 is what is over 2147483647 as an unsigned one
+			number = r.base
+		}
+		v = js.int_value(number)
 	case .Text_Or_Empty:
 		if v == js.NULL {
 			v = vm.names[.Empty]

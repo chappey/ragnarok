@@ -57,7 +57,7 @@ holds :: proc "contextless" (d: ^Dom, id: Id) -> (text: string, is_on: bool) {
 
 @(private)
 Control_Get :: enum i32 {
-	Value, Checked, Start, End, Form, Labels, Label_Control, Label_Form, Type, Select_Value, Select_Index, Select_Length, Option_Value, Option_Selected, Option_Index,
+	Value, Checked, Start, End, Form, Labels, Label_Control, Label_Form, Type, Select_Value, Select_Index, Select_Length, Option_Value, Option_Selected, Option_Index, Option_Label,
 }
 
 @(private)
@@ -118,6 +118,11 @@ control_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 		}
 		return js.int_value(i32(count)), true
 	case .Option_Value: return option_value(d, id)
+	case .Option_Label: // https://html.spec.whatwg.org/multipage/form-elements.html#dom-option-label
+		if label, _ := attr_of(d, id, "label"); label != "" {
+			return text_value(vm, label)
+		}
+		return option_text(d, id)
 	case .Option_Selected:
 		list := select_of(d, id)
 		return js.bool_value(choice_of(d, list) == id if list != 0 else has_attr(d, id, "selected")), true
@@ -187,6 +192,7 @@ control_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 		}
 		act(d, id, {act = .Choice, other = at})
 	case .Option_Value: return js.UNDEFINED, attr_from(d, id, "value", v)
+	case .Option_Label: return js.UNDEFINED, attr_from(d, id, "label", v)
 	case .Option_Selected:
 		list := select_of(d, id)
 		is_on := js.to_boolean(v)
@@ -349,6 +355,66 @@ option_text :: proc "contextless" (d: ^Dom, id: Id) -> (v: Value, ok: bool) {
 option_get_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, id := this_element(vm, this) or_return
 	return option_text(d, id)
+}
+
+// -- Meter and progress --
+
+@(private)
+Gauge_Get :: enum i32 {
+	Value, Min, Max, Low, High, Optimum, Position,
+}
+
+@(private, rodata)
+GAUGE_ATTRS := [Gauge_Get]string{.Value = "value", .Min = "min", .Max = "max", .Low = "low", .High = "high", .Optimum = "optimum", .Position = ""}
+
+// https://html.spec.whatwg.org/multipage/form-elements.html#the-meter-element
+@(private)
+meter_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	what := Gauge_Get(js.as_int(vm.callee.data[0]))
+	d, id := this_element(vm, this) or_return
+	least := double_of(d, id, "min", 0)
+	most := max(double_of(d, id, "max", 1), least)
+	number: f64
+	switch what {
+	case .Min: number = least
+	case .Max: number = most
+	case .Value, .Position: number = clamp(double_of(d, id, "value", 0), least, most)
+	case .Low, .High:
+		number = clamp(double_of(d, id, "low", least), least, most)
+		if what == .High {
+			number = clamp(double_of(d, id, "high", most), number, most)
+		}
+	case .Optimum: number = clamp(double_of(d, id, "optimum", least + (most - least) / 2), least, most)
+	}
+	return js.number_value(number), true
+}
+
+// https://html.spec.whatwg.org/multipage/form-elements.html#the-progress-element
+@(private)
+progress_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	what := Gauge_Get(js.as_int(vm.callee.data[0]))
+	d, id := this_element(vm, this) or_return
+	most := double_of(d, id, "max", 1)
+	most = most if most > 0 else 1
+	if what == .Max {
+		return js.number_value(most), true
+	}
+	if what == .Position && !has_attr(d, id, "value") { // nobody knows how far it is
+		return js.int_value(-1), true
+	}
+	number := clamp(double_of(d, id, "value", 0), 0, most)
+	return js.number_value(number / most if what == .Position else number), true
+}
+
+@(private)
+gauge_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	what := Gauge_Get(js.as_int(vm.callee.data[0]))
+	d, id := this_element(vm, this) or_return
+	number := finite_in(vm, js.arg(args, 0)) or_return
+	if what == .Max && doc(d).nodes[id].tag == .Progress && number <= 0 {
+		return js.UNDEFINED, true
+	}
+	return js.UNDEFINED, attr_from(d, id, GAUGE_ATTRS[what], js.number_value(number))
 }
 
 // -- Forms and labels --

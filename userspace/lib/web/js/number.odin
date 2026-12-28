@@ -364,7 +364,6 @@ integer_text :: proc "contextless" (buffer: []u8, number: i64) -> string {
 
 // The decimal number that a text begins with, StrDecimalLiteral. `size` is 0 if there is none.
 // https://262.ecma-international.org/11.0/#sec-tonumber-applied-to-the-string-type
-@(private)
 decimal_parse :: proc "contextless" (text: string) -> (number: f64, size: int) {
 	at := 0
 	negative := false

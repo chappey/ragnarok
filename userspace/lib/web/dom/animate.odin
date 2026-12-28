@@ -64,7 +64,7 @@ name_in :: proc "contextless" (vm: ^VM, v: Value, names: []string, other: i32) -
 	return 0, js.throw_type(vm, "An animation has no such setting")
 }
 
-@(private = "file")
+@(private)
 finite_in :: proc "contextless" (vm: ^VM, v: Value) -> (number: f64, ok: bool) {
 	number = js.to_number(vm, v) or_return
 	return number, number - number == 0 || js.throw_type(vm, "That is no finite number")

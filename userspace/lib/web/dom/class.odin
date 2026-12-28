@@ -348,6 +348,8 @@ classes_fill :: proc "contextless" () {
 		case .Slot:     of(which, SLOT_METHODS[:], {})
 		case .Template: of(which, {}, TEMPLATE_ROWS[:])
 		case .Option:   of(which, {}, OPTION_ROWS[:])
+		case .Meter:    of(which, {}, METER_ROWS[:])
+		case .Progress: of(which, {}, PROGRESS_ROWS[:])
 		case .Media:    of(which, PLAYER_METHODS[:], PLAYER_ROWS[:])
 		case .Video:    of(which, {}, VIDEO_ROWS[:])
 		case .Canvas:   of(which, CANVAS_METHODS[:], {})
@@ -854,7 +856,16 @@ SELECT_ROWS := [?]js.Accessor_Row {
 OPTION_ROWS := [?]js.Accessor_Row {
 	{"form", control_get, nil, i32(Control_Get.Form)}, {"index", control_get, nil, i32(Control_Get.Option_Index)},
 	{"selected", control_get, control_set, i32(Control_Get.Option_Selected)}, {"text", option_get_text, node_value_set, i32(Node_Get.Text)},
-	{"value", control_get, control_set, i32(Control_Get.Option_Value)},
+	{"value", control_get, control_set, i32(Control_Get.Option_Value)}, {"label", control_get, control_set, i32(Control_Get.Option_Label)},
+}
+@(private)
+METER_ROWS := [?]js.Accessor_Row {
+	{"value", meter_get, gauge_set, i32(Gauge_Get.Value)}, {"min", meter_get, gauge_set, i32(Gauge_Get.Min)}, {"max", meter_get, gauge_set, i32(Gauge_Get.Max)},
+	{"low", meter_get, gauge_set, i32(Gauge_Get.Low)}, {"high", meter_get, gauge_set, i32(Gauge_Get.High)}, {"optimum", meter_get, gauge_set, i32(Gauge_Get.Optimum)},
+}
+@(private)
+PROGRESS_ROWS := [?]js.Accessor_Row {
+	{"value", progress_get, gauge_set, i32(Gauge_Get.Value)}, {"max", progress_get, gauge_set, i32(Gauge_Get.Max)}, {"position", progress_get, nil, i32(Gauge_Get.Position)},
 }
 @(private)
 OUTPUT_ROWS := [?]js.Accessor_Row {
