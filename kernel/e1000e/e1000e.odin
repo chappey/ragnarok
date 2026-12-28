@@ -36,7 +36,7 @@ Ring :: struct {
 	descriptors: [^]Descriptor, // the card writes to it
 	slots:       ^card.Slots,
 	slot_of:     [ENTRIES]u8,
-	lent:        [card.SLOTS]bool,
+	in_use:        [card.SLOTS]bool,
 	first, next: u32, // the oldest the card has, and the first it does not
 	tail:        u64, // the register
 }
@@ -77,7 +77,7 @@ open :: proc "contextless" (receive, send: ^card.Slots, arrived: ^thread.Event) 
 		if c, ok = card_start(&dev, kind, {.Receive = receive, .Send = send}, arrived); ok {
 			return
 		}
-		log.line("WARN", "e1000e: the card does not start")
+		log.line("WARN", "e1000e: cannot start the card")
 		pci.dma_disable(&dev)
 	}
 	return {}, false
@@ -110,7 +110,7 @@ card_start :: proc "contextless" (dev: ^pci.Device, kind: Kind, slots: [card.Dir
 	}
 	c.mac = {u8(low), u8(low >> 8), u8(low >> 16), u8(low >> 24), u8(high), u8(high >> 8)}
 	if (low == 0 && high & 0xFFFF == 0) || low & 1 != 0 { // none, or one of a group
-		log.line("WARN", "e1000e: the card has no address")
+		log.line("WARN", "e1000e: the card has no valid MAC address")
 		return
 	}
 	g_dev, g_kind, g_mac = dev, kind, {low, high & 0xFFFF | RAH_VALID}
@@ -123,7 +123,7 @@ card_start :: proc "contextless" (dev: ^pci.Device, kind: Kind, slots: [card.Dir
 	}
 
 	c.link = &g_link
-	c.submit, c.notify, c.reap, c.hear, c.close, c.reopen = submit, notify, reap, hear, close, reopen
+	c.submit, c.notify, c.reap, c.interrupt_ack, c.close, c.reopen = submit, notify, reap, interrupt_ack, close, reopen
 	// Plain MSI, as every cause then arrives without a table of its own. 82574, 7.4.1
 	if kind != .Old {
 		g_vector = thread.vector_alloc("e1000e", arrived)
@@ -151,7 +151,7 @@ registers_set :: proc "contextless" () {
 		register_write(GCR, register_read(GCR) | GCR_BIT_22)
 	}
 	register_write(CTRL, register_read(CTRL) &~ CTRL_FORCE | CTRL_LINK_UP) // the PHY says how fast. 82574, 4.6.3.2
-	phy_wake(g_kind)
+	phy_power_up(g_kind)
 
 	for ring in g_rings {
 		registers, base := ring.tail - (RDT - RDBAL), u64(uintptr(ring.descriptors))
@@ -189,7 +189,7 @@ reopen :: proc "contextless" () -> bool {
 	reset(g_kind) or_return
 	pci.device_enable(g_dev, "e1000e")
 	for &ring in g_rings {
-		ring.lent, ring.first, ring.next = {}, 0, 0
+		ring.in_use, ring.first, ring.next = {}, 0, 0
 		intrinsics.mem_zero_volatile(ring.descriptors, ENTRIES * size_of(Descriptor))
 	}
 	if g_vector != 0 {
@@ -233,7 +233,7 @@ swflag_acquire :: proc "contextless" () -> bool {
 		}
 		if is_late {
 			swflag_release() // a grant that comes later would lock out the firmware
-			log.line("WARN", "e1000e: the firmware keeps the PHY")
+			log.line("WARN", "e1000e: the firmware does not release the PHY")
 			return false
 		}
 		thread.sleep_ms(1)
@@ -247,12 +247,12 @@ swflag_release :: proc "contextless" () {
 
 // Turns the PHY on, if it is off. Everything else about the link it settles itself.
 @(private)
-phy_wake :: proc "contextless" (kind: Kind) {
+phy_power_up :: proc "contextless" (kind: Kind) {
 	if kind == .Chipset && !swflag_acquire() {
 		return
 	}
-	if value, ok := phy_move(MDIC_READ | PHY_CONTROL << 16); ok && value & (PHY_OFF | PHY_ISOLATED) != 0 {
-		phy_move(MDIC_WRITE | PHY_CONTROL << 16 | value &~ (PHY_OFF | PHY_ISOLATED) | PHY_NEGOTIATE | PHY_RENEGOTIATE)
+	if value, ok := mdic_access(MDIC_READ | PHY_CONTROL << 16); ok && value & (PHY_OFF | PHY_ISOLATED) != 0 {
+		mdic_access(MDIC_WRITE | PHY_CONTROL << 16 | value &~ (PHY_OFF | PHY_ISOLATED) | PHY_NEGOTIATE | PHY_RENEGOTIATE)
 	}
 	if kind == .Chipset {
 		swflag_release()
@@ -260,7 +260,7 @@ phy_wake :: proc "contextless" (kind: Kind) {
 }
 
 @(private)
-phy_move :: proc "contextless" (command: u32) -> (value: u32, ok: bool) {
+mdic_access :: proc "contextless" (command: u32) -> (value: u32, ok: bool) {
 	register_write(MDIC, command | MDIC_PHY)
 	if !log.mmio_wait32("Network card PHY", g_registers + MDIC, MDIC_READY, MDIC_READY, WAIT_MS) {
 		return
@@ -272,10 +272,10 @@ phy_move :: proc "contextless" (command: u32) -> (value: u32, ok: bool) {
 @(private)
 submit :: proc "contextless" (direction: card.Direction, slot: u32, bytes: u32 = 0) {
 	ring := &g_rings[direction]
-	if slot >= card.SLOTS || ring.lent[slot] {
+	if slot >= card.SLOTS || ring.in_use[slot] {
 		return
 	}
-	ring.lent[slot] = true
+	ring.in_use[slot] = true
 	at := ring.next % ENTRIES
 	ring.slot_of[at] = u8(slot)
 	ring.next += 1
@@ -308,7 +308,7 @@ reap :: proc "contextless" (direction: card.Direction) -> (slot: u32, bytes: u32
 	}
 	slot = u32(ring.slot_of[at])
 	ring.first += 1
-	ring.lent[slot] = false
+	ring.in_use[slot] = false
 	if direction == .Receive {
 		length := u32(intrinsics.volatile_load(&d.length))
 		if status & STATUS_LAST != 0 && intrinsics.volatile_load(&d.errors) == 0 &&
@@ -321,7 +321,7 @@ reap :: proc "contextless" (direction: card.Direction) -> (slot: u32, bytes: u32
 
 // Reading the causes clears them, and only then does the card send another message. 82574, 10.2.4.1
 @(private)
-hear :: proc "contextless" () {
+interrupt_ack :: proc "contextless" () {
 	register_read(ICR)
 	up := register_read(STATUS) & STATUS_LINK != 0
 	if up != g_link {

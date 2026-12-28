@@ -106,7 +106,7 @@ init :: proc "contextless" () {
 				continue
 			}
 			codec := Codec{controller = &c, address = address}
-			pins_note(&codec)
+			pins_record(&codec)
 			if route_find(&codec, &best.path) {
 				best.device, best.codec = &dev, address
 			}
@@ -134,11 +134,11 @@ controller_start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> (co
 	capabilities := arch.mmio_read16(c.registers + GCAP)
 	streams := u64(capabilities >> 12 + (capabilities >> 8) & 0xF + (capabilities >> 3) & 0x1F)
 	if !memory.is_mapped(c.registers, STREAMS + streams * STREAM_STRIDE) {
-		log.line("WARN", "HDA: the controller's registers make no sense")
+		log.line("WARN", "HDA: invalid controller registers")
 		return
 	}
 	if capabilities & 1 == 0 { // 3.3.2 (64OK): our buffers may lie above 4 GiB
-		log.line("WARN", "HDA: the controller cannot reach all memory")
+		log.line("WARN", "HDA: the controller has no 64-bit addresses")
 		return
 	}
 
@@ -256,7 +256,7 @@ verb_send :: proc "contextless" (k: ^Codec, node: u8, verb: u32) -> u32 {
 		}
 		arch.pause()
 	}
-	log.line("WARN", "HDA: a codec does not answer")
+	log.line("WARN", "HDA: a codec does not respond")
 	k.lost = true
 	return 0
 }
@@ -327,15 +327,15 @@ jack_run :: proc "contextless" () -> ! {
 	used := false
 	for !codec.lost {
 		codec.verbs = 0 // the limit is for a graph without an end
-		now := jack_used(codec, g_jack.headphones.nodes[0])
+		now := jack_is_plugged(codec, g_jack.headphones.nodes[0])
 		if now != used && !codec.lost {
 			used = now
-			speakers_set(codec, &g_jack.speakers, !used)
-			log.line("INFO", "Audio: headphones in" if used else "Audio: headphones out")
+			speakers_enable(codec, &g_jack.speakers, !used)
+			log.line("INFO", "Audio: headphones connected" if used else "Audio: headphones disconnected")
 		}
 		thread.sleep_ms(JACK_MS)
 	}
-	log.line("WARN", "Audio: the headphone jack is not watched any more")
+	log.line("WARN", "Audio: headphone detection stopped")
 	never: thread.Event
 	for {
 		thread.wait(&never)
@@ -412,6 +412,6 @@ run :: proc "contextless" () -> ! {
 			break
 		}
 	}
-	log.line("WARN", "Audio: the stream stopped moving")
+	log.line("WARN", "Audio: the stream stalled")
 	audio.close()
 }

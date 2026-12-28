@@ -433,8 +433,8 @@ card_run :: proc "contextless" () -> ! {
 		has_cable := g_card_wired.link == nil || g_card_wired.link^
 		for !has_cable && arch.tsc_us() < end {
 			thread.wait(&g_card_wake, arch.tsc_us() + 100_000)
-			if g_card_wired.hear != nil {
-				g_card_wired.hear()
+			if g_card_wired.interrupt_ack != nil {
+				g_card_wired.interrupt_ack()
 			}
 			has_cable = g_card_wired.link^
 		}
@@ -452,12 +452,12 @@ card_run :: proc "contextless" () -> ! {
 			poll_us = min(poll_us, CABLE_LOOK_US) if poll_us != 0 else CABLE_LOOK_US
 		}
 		thread.wait(&g_card_wake, arch.tsc_us() + poll_us if poll_us != 0 else 0)
-		if g_card_driver.hear != nil {
-			g_card_driver.hear()
+		if g_card_driver.interrupt_ack != nil {
+			g_card_driver.interrupt_ack()
 		}
 		if has_both {
 			if g_card_driver.radio != nil {
-				g_card_wired.hear()
+				g_card_wired.interrupt_ack()
 			}
 			if card_should_switch() {
 				card_switch()

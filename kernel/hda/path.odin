@@ -242,16 +242,16 @@ route_apply :: proc "contextless" (codec: ^Codec, path: ^Path, stream: u32) {
 }
 
 // Whether something is in the jack of a pin. High Definition Audio 1.0a, 7.3.3.15
-jack_used :: proc "contextless" (codec: ^Codec, pin: u8) -> bool {
+jack_is_plugged :: proc "contextless" (codec: ^Codec, pin: u8) -> bool {
 	return verb_send(codec, pin, PIN_SENSE) & SENSE_PRESENT != 0
 }
 
 // Lets the speakers play or not. The headphones always do, as nobody hears an empty jack.
-speakers_set :: proc "contextless" (codec: ^Codec, path: ^Path, on: bool) {
+speakers_enable :: proc "contextless" (codec: ^Codec, path: ^Path, on: bool) {
 	verb_send(codec, path.nodes[0], PIN_CONTROL | (PIN_OUT if on else 0))
 }
 // Writes down the pins of a codec that lead somewhere.
-pins_note :: proc "contextless" (codec: ^Codec) {
+pins_record :: proc "contextless" (codec: ^Codec) {
 	vendor := parameter(codec, 0, 0x00) // 7.3.4.1
 	group, groups_end := children(codec, 0)
 	for ; group < groups_end; group += 1 {

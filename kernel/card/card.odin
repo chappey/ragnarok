@@ -31,7 +31,7 @@ Card :: struct {
 	reap:    proc "contextless" (direction: Direction) -> (slot: u32, bytes: u32, ok: bool),
 
 	// Before looking for slots: hears the card out, so that it interrupts again. Or nil.
-	hear:    proc "contextless" (),
+	interrupt_ack: proc "contextless" (),
 
 	// Stops it, so that it writes nothing and interrupts nobody any more. Or nil. One with a cable can still be
 	// heard after that, and tells whether it is connected.

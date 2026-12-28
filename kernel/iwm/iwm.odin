@@ -145,7 +145,7 @@ open :: proc "contextless" (receive, send: ^card.Slots, arrived: ^thread.Event) 
 		g.calibration = memory.boot_push(u8, CALIBRATION_BYTES)
 		g.radio = {state = .Waiting, firmware_most = FIRMWARE_BYTES_MOST, firmware_take = firmware_take, ask = ask}
 		POLL_US :: 1_000_000 // our choice: to see that nothing hangs, whose limits are 5 s and more
-		return {link = &g.link, poll_us = POLL_US, submit = submit, notify = notify, reap = reap, hear = hear, close = close, reopen = reopen, radio = &g.radio}, true
+		return {link = &g.link, poll_us = POLL_US, submit = submit, notify = notify, reap = reap, interrupt_ack = interrupt_ack, close = close, reopen = reopen, radio = &g.radio}, true
 	}
 	return
 }
@@ -192,7 +192,7 @@ firmware_take :: proc "contextless" (file: []u8) -> bool {
 }
 
 @(private)
-hear :: proc "contextless" () {
+interrupt_ack :: proc "contextless" () {
 	FAILURES_MOST :: 5 // our choice, in a row
 	SENDING_US    :: 5_000_000 // our choice: how long a frame may take
 	STABLE_US     :: 60_000_000 // our choice: after that it counts as well
