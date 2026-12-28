@@ -1,11 +1,11 @@
 package record
 
-import "lib:app"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 NAME_COLUMNS :: 9 // our choice, as is all below
 PICTURE_PART :: 45 // percent of the height

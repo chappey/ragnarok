@@ -1,6 +1,6 @@
 package compare
 
-import "lib:diff"
+import "lib:text/diff"
 
 /*
 The changes, and which of them were copied to the other side. The texts themselves stay as they were read: what a side

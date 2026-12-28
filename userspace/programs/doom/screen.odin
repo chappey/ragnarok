@@ -1,10 +1,10 @@
 package doom
 
-import "lib:app"
 import "lib:draw"
-import "lib:game"
 import "lib:math"
 import "lib:sys"
+import "lib:ui/app"
+import "lib:ui/game"
 
 // What everything is drawn on: numbers of colors, which a palette turns into light at the very end. So the whole
 // screen can turn red at once.
@@ -49,12 +49,12 @@ screen_light :: proc "contextless" (screen: ^Screen, palette: ^Palette) -> draw.
 }
 
 /*
-Puts the colors into the window. lib:game would give each pixel of the window the nearest one of the screen, and at
+Puts the colors into the window. lib:ui/game would give each pixel of the window the nearest one of the screen, and at
 most sizes some would be wider than others, which flickers when the player turns. Here a pixel that lies on two gets a
 part of both, and all others stay sharp.
 
-So `canvas` is left alone, and lib:game, which only shows what is new in it, shows nothing. But when the window is
-another one, or the theme, lib:game blanks it and shows the canvas once more. A picture for another window therefore
+So `canvas` is left alone, and lib:ui/game, which only shows what is new in it, shows nothing. But when the window is
+another one, or the theme, lib:ui/game blanks it and shows the canvas once more. A picture for another window therefore
 goes through the canvas, as does any but the first of a pause, since no other may follow. A tick later all is sharp.
 */
 light_show :: proc "contextless" (canvas: draw.Surface) {
@@ -66,7 +66,7 @@ light_show :: proc "contextless" (canvas: draw.Surface) {
 		copy(canvas.pixels[:WIDTH * HEIGHT], g_light[:])
 		return
 	}
-	if target.pixels[0] & MARK == 0 { // lib:game has drawn over it since
+	if target.pixels[0] & MARK == 0 { // lib:ui/game has drawn over it since
 		g_is_sharp = false
 	}
 	top, end := HEIGHT, 0

@@ -2,8 +2,8 @@ package wm
 
 import "lib:draw"
 import "lib:ipc"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 // Alt+Tab: small pictures of the windows of the workspace, the last used first. Letting go of Alt goes to the marked
 // one. It is a menu of its own kind. Services 5.19

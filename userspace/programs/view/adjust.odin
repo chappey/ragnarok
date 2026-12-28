@@ -1,6 +1,6 @@
 package view
 
-import "lib:image"
+import "lib:draw/image"
 
 /*
 Brightness, contrast and the negative, and going back through all that was changed. The pixels stay as the file has them:

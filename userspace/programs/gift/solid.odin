@@ -1,9 +1,9 @@
 package gift
 
-import "lib:gpu"
+import "lib:draw/gpu"
 import "lib:math"
 
-// What is solid: mountains along a fjord, an island in it, and what stands there. Metal is drawn by lib:gpu, the rest as facets.
+// What is solid: mountains along a fjord, an island in it, and what stands there. Metal is drawn by lib:draw/gpu, the rest as facets.
 
 WATER :: -1.5
 

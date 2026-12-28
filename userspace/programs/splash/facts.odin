@@ -2,10 +2,10 @@ package splash
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:settings"
 import "lib:sys"
-import "lib:theme"
-import "lib:tool"
+import "lib:system/settings"
+import "lib:system/tool"
+import "lib:ui/theme"
 
 FACTS_MOST    :: 16
 RULE_COLUMNS  :: 34 // our choice

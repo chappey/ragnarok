@@ -2,8 +2,8 @@ package record
 
 import "lib:draw"
 import "lib:ipc"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 /*
 Three seconds between the wish and the recording. Nothing is recorded meanwhile, and the bar shows no light. Only the

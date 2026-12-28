@@ -1,8 +1,8 @@
 package browse
 
-import "lib:font"
+import "lib:draw/font"
+import "lib:net/url"
 import "lib:ui"
-import "lib:url"
 
 /*
 Names of sites in all languages, for people. Everything else here has only the name in ASCII, and nothing reads what this

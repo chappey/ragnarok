@@ -5,7 +5,7 @@ import "lib:math"
 import "lib:sys"
 
 /*
-The picture, and what is done to it without lib:gpu: points of light, a glow around all that is bright, water that shows
+The picture, and what is done to it without lib:draw/gpu: points of light, a glow around all that is bright, water that shows
 what stands above it, and making it as large as the window. An emulator adds whole numbers fast, and 16 bytes at a time
 nearly as fast as one, but calls a function for each number with a point. So nothing here has one in a loop.
 */
@@ -34,7 +34,7 @@ Canvas :: struct {
 	width, height: int,
 	small_width, small_height: int,
 	pixels: [^]u32,
-	depth:  []i32, // as lib:gpu wants it, with what it knows of each block behind it
+	depth:  []i32, // as lib:draw/gpu wants it, with what it knows of each block behind it
 }
 
 g_canvas: Canvas
@@ -46,7 +46,7 @@ g_lines: [2][WIDE_MOST + 16]u32
 g_near: [4096]u32 // 2^30 / z, for z below 4096
 g_far: [4096]u32 // the same for 32 z
 
-FAR_DEPTH :: 1 << 30 // as in lib:gpu
+FAR_DEPTH :: 1 << 30 // as in lib:draw/gpu
 
 // How points come onto the picture: rows of a matrix with 14 bits behind the point, the first two times the focal length.
 View :: struct {
@@ -84,7 +84,7 @@ view_make :: proc "contextless" (eye, target: math.Vector3, roll, focal: f32, mi
 	}
 	v.x, v.y, v.z = row(v.right, eye, focal), row(v.up, eye, -focal), row(v.ahead, eye, 1)
 	v.cx, v.cy = i64(middle.x * 65536), i64(middle.y * 65536)
-	// As the picture of lib:gpu has it: (far + near) / (far - near) - 2 * far * near / (far - near) / z, in half
+	// As the picture of lib:draw/gpu has it: (far + near) / (far - near) - 2 * far * near / (far - near) / z, in half
 	v.depth_from = i64(FAR_DEPTH * (0.5 * (far + near) / (far - near) + 0.5))
 	v.depth_by = i64(f64(FAR_DEPTH) * f64(far) * f64(near) / f64(far - near) * PLACES / (1 << 30) * 65536)
 	return

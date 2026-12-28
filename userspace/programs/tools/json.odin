@@ -1,8 +1,8 @@
 package tools
 
+import "lib:encoding/json"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:json"
 
 /*
 Picks values out of JSON by a path, in the words of jq. The text is checked as a whole first and then only cut into
@@ -52,7 +52,7 @@ json_fail :: proc "contextless" (code: u32, parts: ..string) -> ! {
 	fail(..parts)
 }
 
-// lib:json only says that something is wrong.
+// lib:encoding/json only says that something is wrong.
 json_problem :: proc "contextless" (text: []u8) -> string {
 	depth, within, empty := 0, false, true
 	for at := 0; at < len(text); at += 1 {

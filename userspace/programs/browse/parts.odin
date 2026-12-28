@@ -1,17 +1,17 @@
 package browse
 
 import "base:intrinsics"
-import "lib:charset"
-import "lib:css"
-import "lib:dom"
 import "lib:draw"
+import "lib:draw/image"
+import "lib:draw/svg"
+import "lib:encoding/charset"
 import "lib:fmt"
-import "lib:html"
-import "lib:image"
 import "lib:ipc"
-import "lib:page"
-import "lib:svg"
-import "lib:url"
+import "lib:net/url"
+import "lib:web/css"
+import "lib:web/dom"
+import "lib:web/html"
+import "lib:web/page"
 
 /*
 What belongs to the page in front and comes by itself: its style sheets, and the pictures in sight. The page is there
@@ -452,7 +452,7 @@ sources_forget :: proc "contextless" () {
 	}
 }
 
-// For lib:page. Asks for what is painted and not there.
+// For lib:web/page. Asks for what is painted and not there.
 picture_of :: proc "contextless" (_: rawptr, ask: page.Picture_Ask) -> (p: page.Picture, ok: bool) {
 	if ask.node != 0 && g_page.d.nodes[ask.node].tag == .Svg {
 		p.surface, ok = inline_picture(ask)

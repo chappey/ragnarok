@@ -1,14 +1,14 @@
 package sheet
 
-import "lib:app"
-import "lib:calc"
+import "lib:ui/app"
+import "lib:document/calc"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:paper"
-import "lib:keys"
-import "lib:office"
-import "lib:sheet"
+import "lib:document/paper"
+import "lib:ui/keys"
+import "lib:document/office"
+import "lib:document/sheet"
 import "lib:ui"
 
 /*

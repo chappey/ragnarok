@@ -2,8 +2,8 @@ package wm
 
 import "base:intrinsics"
 import "lib:ipc"
-import "lib:settings"
 import "lib:sys"
+import "lib:system/settings"
 
 /*
 What `remind` has to tell: the events and alarms of the user when it is time, and which days have events, for the month

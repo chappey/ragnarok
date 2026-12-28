@@ -8,7 +8,7 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import "../userspace/lib/cite"
+import "../userspace/lib/system/cite"
 
 // Compiles the kernel and the programs, and packs them into a system. Only what has changed, see deps.odin.
 
@@ -42,7 +42,7 @@ KERNEL :: "kernel"
 PROGRAMS :: []string{"init", "fat", "exfat", "net", "audio", "gpu", "wm", "terminal", "edit", "tools", "img", "vid", "rec", "pdf", "find", "backup", "doc", "crash", "git", "http", "ssh", "wasm", "splash", "launcher", "files", "view", "play", "synth", "tracker", "monitor", "settings", "doom", "mines", "tetris", "solitaire", "chess", "calendar", "calc", "clock", "remind", "notes", "glyphs", "guide", "compare", "inspect", "maps", "storage", "read", "browse", "paint", "sheet", "wallpaper", "screenshot", "record", "scene", "gift", "bridge", "update"}
 EMBEDDED :: 2
 // Programs that are put away, each with its name moved here from PROGRAMS: 'check' still looks at them, so that they do
-// not rot, but no system has them, and what is in lib:tool about them counts for nothing. --all builds them all the same.
+// not rot, but no system has them, and what is in lib:system/tool about them counts for nothing. --all builds them all the same.
 AWAY :: []string{}
 
 RECIPE :: "2" // our choice: another one when what is done to a target changes in another way than its commands
@@ -168,14 +168,14 @@ programs_of :: proc(o: Build_Options) -> []string {
 	return concat(PROGRAMS, AWAY if o.all else nil)
 }
 
-// Tells lib:tool what is put away. Only a program that has that library wants to know, and the compiler takes a name
+// Tells lib:system/tool what is put away. Only a program that has that library wants to know, and the compiler takes a name
 // that nobody asks for as a mistake.
 away_flags :: proc(s: ^Sources, folder: string, o: Build_Options) -> []string {
 	if o.all || len(AWAY) == 0 {
 		return nil
 	}
 	for path in files_behind(s, package_files(s, folder)) {
-		if strings.has_prefix(path, "userspace/lib/tool/") {
+		if strings.has_prefix(path, "userspace/lib/system/tool/") {
 			return slice.clone([]string{fmt.tprintf("-define:AWAY=%s", strings.join(AWAY, ","))})
 		}
 	}
@@ -207,9 +207,9 @@ kernel_job :: proc(s: ^Sources, vet: string, profile: Profile) -> Job {
 // All that a program will ever have, in bytes
 STACK :: 256 << 10
 /*
-The layout of a page calls itself for each box in a box, up to lib:layout's DEPTH_MOST. The deepest pages that we could
+The layout of a page calls itself for each box in a box, up to lib:web/layout's DEPTH_MOST. The deepest pages that we could
 make took 213 KiB for that, and 355 KiB with --fast. A script of the page can ask for a layout while it has used all of
-its own part, which is lib:js's STACK_BYTES and 48 KiB for natives, as some put together two addresses of 8 KiB each.
+its own part, which is lib:web/js's STACK_BYTES and 48 KiB for natives, as some put together two addresses of 8 KiB each.
 */
 STACK_SCRIPT :: 176 << 10
 STACK_BROWSE :: 496 << 10 + STACK_SCRIPT
@@ -566,11 +566,11 @@ system_files :: proc(firmware: []Node, o: Build_Options) -> []Node {
 		})
 	}
 	append(&programs,
-		Node{name = "FONT.TTF", data = read_file("userspace/lib/font/JetBrainsMono-Regular.ttf")},
-		Node{name = "SANS.TTF", data = read_file("userspace/lib/font/LiberationSans-Regular.ttf")},
-		Node{name = "SERIF.TTF", data = read_file("userspace/lib/font/LiberationSerif-Regular.ttf")},
-		Node{name = "SANSBOLD.TTF", data = read_file("userspace/lib/font/LiberationSans-Bold.ttf")},
-		Node{name = "SERIFBLD.TTF", data = read_file("userspace/lib/font/LiberationSerif-Bold.ttf")},
+		Node{name = "FONT.TTF", data = read_file("userspace/lib/draw/font/JetBrainsMono-Regular.ttf")},
+		Node{name = "SANS.TTF", data = read_file("userspace/lib/draw/font/LiberationSans-Regular.ttf")},
+		Node{name = "SERIF.TTF", data = read_file("userspace/lib/draw/font/LiberationSerif-Regular.ttf")},
+		Node{name = "SANSBOLD.TTF", data = read_file("userspace/lib/draw/font/LiberationSans-Bold.ttf")},
+		Node{name = "SERIFBLD.TTF", data = read_file("userspace/lib/draw/font/LiberationSerif-Bold.ttf")},
 	)
 	wallpapers := []Node{
 		{name = "VALKNUT.SVG", data = read_file("meta/assets/valknut.svg")},

@@ -6,7 +6,7 @@ package tools
 
 import "lib:crypto/hash"
 import "lib:ipc"
-import "lib:tool"
+import "lib:system/tool"
 
 WORK_BYTES :: 8 * 1024 * 1024 // our choice
 

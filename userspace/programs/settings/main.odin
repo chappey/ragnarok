@@ -13,12 +13,12 @@ file for that, the names of the pictures for behind the windows, and what it sho
 */
 package settings
 
-import "lib:app"
 import "lib:ipc"
-import "lib:keys"
-import "lib:settings"
+import "lib:system/settings"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 Section :: enum {
 	Appearance,

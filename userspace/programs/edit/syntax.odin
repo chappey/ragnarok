@@ -2,7 +2,7 @@ package edit
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:theme"
+import "lib:ui/theme"
 
 /*
 Colors for programs and other texts; languages.odin has the smaller ones. This only takes a text apart into words,

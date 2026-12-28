@@ -14,12 +14,12 @@ once something has happened. Services 54
 package record
 
 import "base:intrinsics"
-import "lib:app"
 import "lib:ipc"
-import "lib:keys"
-import "lib:settings"
 import "lib:sys"
+import "lib:system/settings"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 TICK_US :: u64(100_000) // our choice: how often the sound is looked at
 

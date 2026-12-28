@@ -1,14 +1,14 @@
 package settings
 
-import "lib:app"
 import "lib:crypto/random"
 import "lib:crypto/secret"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // How this machine is connected, and who can drive it from elsewhere. `init` has the key and does what is said here.
 // Services 24.12, 40.8, Security 3.24

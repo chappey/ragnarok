@@ -1,7 +1,7 @@
 package git_tool
 
 import "lib:git"
-import "lib:tool"
+import "lib:system/tool"
 
 g_status: git.Status
 

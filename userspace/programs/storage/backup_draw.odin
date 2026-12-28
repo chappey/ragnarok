@@ -1,12 +1,12 @@
 package storage
 
-import "lib:app"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:theme"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // Characters
 LABEL_WIDTH :: 10

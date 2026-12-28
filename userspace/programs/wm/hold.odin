@@ -3,9 +3,9 @@ package wm
 import "base:intrinsics"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 Whoever opens a program goes on typing before its window is there, and means that window. So from then on the keys wait

@@ -7,8 +7,8 @@ package crash
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:symbols"
-import "lib:tool"
+import "lib:system/symbols"
+import "lib:system/tool"
 
 TABLE_BYTES_MOST :: 1 << 20 // our choice: the largest has some 100 KiB
 LOG_BYTES_MOST   :: 1 << 20 // our choice: init ends a file at half of that

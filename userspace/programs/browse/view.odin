@@ -1,12 +1,12 @@
 package browse
 
-import "lib:app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:page"
-import "lib:theme"
+import "lib:net/url"
 import "lib:ui"
-import "lib:url"
+import "lib:ui/app"
+import "lib:ui/theme"
+import "lib:web/page"
 
 // The window from top to bottom, what lies over the page, and what is said at the bottom.
 

@@ -25,12 +25,12 @@ Try: run --file /a.pdf read
 */
 package read
 
-import "lib:app"
-import "lib:charset"
+import "lib:document/paper"
+import "lib:encoding/charset"
 import "lib:ipc"
-import "lib:keys"
-import "lib:paper"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 // Our choices
 LINE_PIXELS   :: 60 // of a key, or a step of the wheel

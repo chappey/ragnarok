@@ -1,11 +1,11 @@
 package bridge
 
 import "base:intrinsics"
+import "lib:encoding/json"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:json"
 import "lib:sys"
-import "lib:tool"
+import "lib:system/tool"
 
 /*
 Lines of tools. A terminal without a window does each, and init starts it as it starts anything else that

@@ -1,7 +1,7 @@
 package read
 
+import "lib:encoding/xml"
 import "lib:fmt"
-import "lib:xml"
 
 // The text of an XHTML document. Whatever has no line here is only looked through for what is in it.
 

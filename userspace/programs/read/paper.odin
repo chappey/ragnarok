@@ -1,13 +1,13 @@
 package read
 
+import "lib:document/paper"
+import "lib:document/pdf"
+import "lib:encoding/xml"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:paper"
-import "lib:pdf"
 import "lib:ui"
-import "lib:xml"
 
-// A text as a PDF. lib:pdf gives it its pages, and here it is said what each block of the book is.
+// A text as a PDF. lib:document/pdf gives it its pages, and here it is said what each block of the book is.
 
 @(private = "file")
 g_marker: [24]u8

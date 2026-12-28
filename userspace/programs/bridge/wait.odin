@@ -1,7 +1,7 @@
 package bridge
 
+import "lib:encoding/json"
 import "lib:ipc"
-import "lib:json"
 
 /*
 Waiting for something, so that whoever drives the machine need not ask again and again. It tells nothing that `windows`,

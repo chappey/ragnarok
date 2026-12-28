@@ -1,11 +1,11 @@
 package browse
 
-import "lib:app"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // What is above the page and never comes from one: the tabs, and the bar with the address. Services 65.17
 

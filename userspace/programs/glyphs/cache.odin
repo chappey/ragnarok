@@ -1,9 +1,9 @@
 package glyphs
 
 import "lib:draw"
-import "lib:font"
+import "lib:draw/font"
 import "lib:ipc"
-import "lib:theme"
+import "lib:ui/theme"
 
 /*
 The font that the characters are from, and the coverage of glyphs that were drawn, so that the pointer, the keys and the

@@ -2,8 +2,8 @@ package edit
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
-import "lib:pattern"
+import "lib:text/pattern"
+import "lib:ui/keys"
 
 /*
 Replacing what a pattern matches, after a question for each match or all at once. What is new is put together

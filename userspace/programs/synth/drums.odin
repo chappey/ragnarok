@@ -1,13 +1,13 @@
 package synth_app
 
-import "lib:app"
-import "lib:beat"
 import "lib:draw"
 import "lib:ipc"
-import "lib:keys"
-import "lib:studio"
-import "lib:theme"
+import "lib:media/beat"
+import "lib:media/studio"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // The drum machine: a second page of the window, on the same clock as the loops, which goes on behind the first one.
 

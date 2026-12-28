@@ -1,12 +1,12 @@
 package files
 
-import "lib:app"
 import "lib:draw"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:opener"
+import "lib:system/opener"
 import "lib:ui"
+import "lib:ui/app"
 
 ENTRIES_MOST :: 4096
 PATH_MOST    :: ipc.PATH_BYTES_MOST

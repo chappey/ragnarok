@@ -1,10 +1,10 @@
 package pdf
 
+import "lib:document/pdf"
+import "lib:draw/image"
 import "lib:fmt"
-import "lib:image"
 import "lib:ipc"
-import "lib:pdf"
-import "lib:tool"
+import "lib:system/tool"
 
 /*
 The pictures that are in a PDF as they are there, and not as a page shows them: ISO 32000-1, 8.9.5. A JPEG goes into a
@@ -237,7 +237,7 @@ picture_open :: proc "contextless" (p: ^Picture, v: pdf.Value) -> string {
 	return ""
 }
 
-// 8.6. What a file says about the exact colors of a device is not used, as in lib:pdf.
+// 8.6. What a file says about the exact colors of a device is not used, as in lib:document/pdf.
 space_read :: proc "contextless" (p: ^Picture, given: pdf.Value) -> bool {
 	d := &g_document
 	if p.colors = space_colors(given); p.colors > 0 {

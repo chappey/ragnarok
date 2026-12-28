@@ -1,9 +1,9 @@
 package http
 
-import "lib:cookie"
 import "lib:ipc"
-import "lib:tool"
-import "lib:url"
+import "lib:net/cookie"
+import "lib:net/url"
+import "lib:system/tool"
 
 /*
 Cookies between calls: -b reads them from a file and -c writes them. The file is as that of `browse`, which can read

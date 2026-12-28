@@ -1,11 +1,11 @@
 package launcher
 
-import "lib:app"
 import "lib:fmt"
+import "lib:fs/walk"
 import "lib:ipc"
-import "lib:opener"
+import "lib:system/opener"
 import "lib:ui"
-import "lib:walk"
+import "lib:ui/app"
 
 // What the first character makes of the rest: a sum, files on the user's volume, or notes. Services 5.20
 

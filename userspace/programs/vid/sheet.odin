@@ -1,12 +1,12 @@
 package vid
 
 import "lib:draw"
+import "lib:draw/font"
+import "lib:draw/image"
 import "lib:fmt"
-import "lib:font"
-import "lib:image"
 import "lib:ipc"
-import "lib:mkv"
-import "lib:tool"
+import "lib:media/mkv"
+import "lib:system/tool"
 
 // One picture that shows all of a video: some from even places in it, each with its time below. Services 53.8
 

@@ -1,11 +1,11 @@
 package browse
 
-import "lib:cookie"
-import "lib:cors"
-import "lib:dom"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:url"
+import "lib:net/cookie"
+import "lib:net/url"
+import "lib:web/cors"
+import "lib:web/dom"
 
 /*
 What the scripts of the page ask servers for, with `fetch` and XMLHttpRequest. Each is a resource like the parts of a page,

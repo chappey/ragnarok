@@ -15,7 +15,7 @@ package git_tool
 import "lib:fmt"
 import "lib:git"
 import "lib:ipc"
-import "lib:tool"
+import "lib:system/tool"
 
 g_store: git.Store
 g_near: ^ipc.Files // the folder that has .git in it

@@ -1,11 +1,11 @@
 package calc
 
-import "lib:calc"
+import "lib:document/calc"
 import "lib:fmt"
 import "lib:math"
 
 /*
-Functions of x: what is typed becomes a text for lib:calc, in which `ans` is the x, and that is worked out once for each
+Functions of x: what is typed becomes a text for lib:document/calc, in which `ans` is the x, and that is worked out once for each
 column of pixels. Columns are numbered from where x is 0, so those that are known stay as the picture moves. It knows
 nothing of a window. Services 43
 */

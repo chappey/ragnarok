@@ -1,11 +1,11 @@
 package tracker
 
-import "lib:app"
 import "lib:ipc"
-import "lib:song"
-import "lib:studio"
-import "lib:synth"
-import "lib:wave"
+import "lib:media/song"
+import "lib:media/studio"
+import "lib:media/synth"
+import "lib:media/wave"
+import "lib:ui/app"
 
 // The song as a WAV or FLAC file, written in short parts while one goes on.
 

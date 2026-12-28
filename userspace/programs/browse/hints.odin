@@ -2,12 +2,12 @@ package browse
 
 import "lib:draw"
 import "lib:fmt"
-import "lib:html"
-import "lib:keys"
-import "lib:layout"
-import "lib:page"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
+import "lib:web/html"
+import "lib:web/layout"
+import "lib:web/page"
 
 /*
 Following links without the mouse: each thing in sight that a click does something to gets a few letters, and typing them

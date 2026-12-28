@@ -1,9 +1,9 @@
 package files
 
-import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:ui"
+import "lib:ui/app"
 
 // The trash of a volume: what was deleted lies in one folder of it, and in another a small file for each of them says
 // where it was. Only whoever has the volume as a whole can get there. Services 23.9

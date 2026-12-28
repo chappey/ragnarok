@@ -1,12 +1,12 @@
 package browse
 
-import "lib:app"
-import "lib:cookie"
 import "lib:dsa"
+import "lib:encoding/ini"
 import "lib:fmt"
-import "lib:ini"
 import "lib:ipc"
-import "lib:settings"
+import "lib:net/cookie"
+import "lib:system/settings"
+import "lib:ui/app"
 
 /*
 What stays after the window is closed: bookmarks, whether they have a bar, the cookies that are meant to, where the user

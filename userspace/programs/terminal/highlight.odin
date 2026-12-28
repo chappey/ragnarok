@@ -2,8 +2,8 @@ package terminal
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:pattern"
-import "lib:tool"
+import "lib:system/tool"
+import "lib:text/pattern"
 
 /*
 Colors for what grep prints into a window. The tool says nothing about them, so that what goes through a

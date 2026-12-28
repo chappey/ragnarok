@@ -1,10 +1,10 @@
 package browse
 
-import "lib:css"
 import "lib:fmt"
-import "lib:html"
 import "lib:ipc"
-import "lib:page"
+import "lib:web/css"
+import "lib:web/html"
+import "lib:web/page"
 
 /*
 What pages cost: how long each part of the work took, how full the tables are, and what memory is left. `about:memory` shows

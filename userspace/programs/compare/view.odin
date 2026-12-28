@@ -1,12 +1,12 @@
 package compare
 
-import "lib:app"
 import "lib:draw"
+import "lib:draw/font"
 import "lib:fmt"
-import "lib:font"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // The window with two texts.
 

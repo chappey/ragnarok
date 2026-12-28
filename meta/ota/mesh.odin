@@ -1,6 +1,6 @@
 package ota
 
-import "../../userspace/lib/mesh"
+import "../../userspace/lib/net/mesh"
 import "core:crypto"
 import "core:fmt"
 import "core:mem"
@@ -13,7 +13,7 @@ import "base:runtime"
 
 /*
 This computer as a part of a mesh: the hub that others connect to, or somebody who wants something of a machine, through
-the hub or straight. All of the protocol is lib:mesh, the same code as in the bridge. Services 76
+the hub or straight. All of the protocol is lib:net/mesh, the same code as in the bridge. Services 76
 */
 
 MESH_NAME    :: "mesh"

@@ -2,8 +2,8 @@ package terminal
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
-import "lib:theme"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 Selecting what was printed. With the mouse: a drag, two clicks for a word, three for a line, and Shift with a click to go

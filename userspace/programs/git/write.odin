@@ -3,8 +3,8 @@ package git_tool
 import "lib:fmt"
 import "lib:git"
 import "lib:ipc"
-import "lib:settings"
-import "lib:tool"
+import "lib:system/settings"
+import "lib:system/tool"
 
 g_save: ipc.Save
 g_adding: git.Adding

@@ -9,7 +9,7 @@ import "base:intrinsics"
 import generator "lib:crypto/random"
 import "lib:ipc"
 import "lib:sys"
-import "lib:wifi"
+import "lib:net/wifi"
 
 PATIENCE_US :: u64(10_000_000) // our choice: how long a client may leave a response unread
 

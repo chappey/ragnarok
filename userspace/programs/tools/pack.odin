@@ -1,6 +1,6 @@
 package tools
 
-import "lib:inflate"
+import "lib:compress/inflate"
 import "lib:ipc"
 
 // gzip: one file after another becomes a member of its own. Services 7.9

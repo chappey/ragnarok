@@ -8,10 +8,10 @@ they are. Services 56
 package find
 
 import "lib:fmt"
+import "lib:fs/walk"
 import "lib:ipc"
-import "lib:pattern"
-import "lib:tool"
-import "lib:walk"
+import "lib:system/tool"
+import "lib:text/pattern"
 
 // Our choices
 MEMORY     :: 4 << 20 // for the names of one folder, and the folders that wait

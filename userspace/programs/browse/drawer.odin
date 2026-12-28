@@ -1,12 +1,12 @@
 package browse
 
-import "lib:app"
+import "lib:ui/app"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
-import "lib:opener"
-import "lib:theme"
+import "lib:ui/keys"
+import "lib:system/opener"
+import "lib:ui/theme"
 import lib_time "lib:time"
 import "lib:ui"
 

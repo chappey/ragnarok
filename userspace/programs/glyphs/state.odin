@@ -1,9 +1,9 @@
 package glyphs
 
-import "lib:app"
-import "lib:ini"
+import "lib:encoding/ini"
 import "lib:ipc"
-import "lib:keep"
+import "lib:system/keep"
+import "lib:ui/app"
 
 /*
 What stays after the window is closed: the characters that the user keeps, those that were copied last, and the font. All

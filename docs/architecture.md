@@ -16,7 +16,7 @@ Three working rules guide the kernel right now:
 
 **The QEMU caveat.** So far, Ragnarök has only ever booted and run under QEMU (software emulation, TCG), and the drivers for a real wireless card and for the network chip of real laptops have never met one. Writing against hardware standards keeps us from baking QEMU assumptions in on purpose, but it proves nothing about real machines. Real firmware, real ACPI tables, Intel IOMMUs, and misbehaving NVMe/xHCI/HDA controllers will turn up bugs that QEMU simply does not model. Until this boots on actual x86-64 hardware, treat every driver as tested in emulation and unverified on silicon.
 
-**Out of scope for now:** POSIX compatibility, a scripting language for the system itself (`lib:js` is only for web pages), multi-user accounts, BIOS boot, 32-bit code, and drivers for real graphics cards (huge, with vendor firmware blobs). `lib:gpu` draws 3D on the processor (Services 77), or on the card of the computer that runs the machine, by way of QEMU's virtio card (Services 96).
+**Out of scope for now:** POSIX compatibility, a scripting language for the system itself (`lib:web/js` is only for web pages), multi-user accounts, BIOS boot, 32-bit code, and drivers for real graphics cards (huge, with vendor firmware blobs). `lib:draw/gpu` draws 3D on the processor (Services 77), or on the card of the computer that runs the machine, by way of QEMU's virtio card (Services 96).
 
 ## Today
 
@@ -112,7 +112,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `play` | Media player for MP3, FLAC, WAV, MIDI, Matroska with MJPEG, and playlists | WAVE, RFC 9559 |
 | `doom` | Clean-room DOOM 1 engine from WAD data | Unofficial DOOM Specs 1.666 |
 | `mines` | Minesweeper | |
-| `tetris` | Falling pieces, and the larger example of `lib:game` | Tetris Guideline |
+| `tetris` | Falling pieces, and the larger example of `lib:ui/game` | Tetris Guideline |
 | `solitaire` | Klondike, the card game | |
 | `chess` | Chess against the computer or for two at one machine | FIDE Laws of Chess |
 | `calendar` | Calendar with events in a text file | |
@@ -148,86 +148,86 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `doc` | What these documents say, by section or by words | |
 | `git` | The history of a git repository, what has changed in it, and new commits | gitformat-pack(5), gitformat-index(5) |
 | `http` | HTTP client with method, headers, and body | RFC 9110 |
-| `lib:vt` | Terminal emulation: escape sequences to a screen of cells | ECMA-48, xterm |
+| `lib:terminal/vt` | Terminal emulation: escape sequences to a screen of cells | ECMA-48, xterm |
 | `ssh` | SSH client: `ssh`, `scp`, `ssh-keygen` | RFC 4251 to 4254 |
-| `lib:ssh` | The client side of SSH 2, without input or output | RFC 4251 to 4254, 8731, 8709 |
-| `lib:h2` | HTTP/2 client and HPACK, without input or output | RFC 9113, RFC 7541 |
-| `lib:websocket` | WebSocket frames and handshake values for a client, without input or output | RFC 6455 |
-| `lib:url` | URL parsing, reference resolution, and names of sites in all languages | RFC 3986, UTS #46, RFC 3492 |
-| `lib:xml` | XML tokenizer | XML 1.0 |
-| `lib:charset` | Texts in older encodings and UTF-16: finding out which, and their characters | WHATWG Encoding Standard |
-| `lib:html` | HTML parser, DOM tree, and form submission | HTML Living Standard |
-| `lib:css` | CSS parser, selector matching, and cascade | CSS Syntax 3, Selectors 4, Cascade 4, Containment 3 |
-| `lib:layout` | Layout: block, inline, float, table, flex, and grid | CSS 2.2, Flexible Box Layout 1 |
-| `lib:page` | Web page rendering and hit testing | |
-| `lib:unicode` | Characters of Unicode 17.0.0: their case and properties (`unicode.bin`, 30 KB), and the forms of a text, as normalization makes them (`forms.bin`, 33 KB). Pure steps on a slice of the caller; a program that needs only one of the two carries only that | UAX #15 and #44 |
-| `lib:js` | JavaScript for web pages: compiler, interpreter, and garbage collector within memory of a fixed size. Numbers in an `ArrayBuffer` have their lowest byte first, unless a `DataView` is asked for the other order, and of a NaN only that it is one is kept. A `Proxy` of an object of the host is not that object to the host, as in browsers. A BigInt has 2^20 bits at most, as the time to multiply or print one grows with the square of its size: that takes up to 2 seconds. Temporal has the calendar of ISO 8601, and the time zones of `lib:time`. `Temporal.Now` has the clock and the zone of `Date`. Intl speaks American English only: another language gets `en-US`, as the specification has it, and `resolvedOptions()` says so. It has `Collator`, `DateTimeFormat`, `DisplayNames`, `DurationFormat`, `ListFormat`, `Locale`, `NumberFormat`, `PluralRules`, `RelativeTimeFormat`, `Segmenter` and `getCanonicalLocales`, but not `supportedValuesOf`. `DateTimeFormat` writes dates of the calendars `gregory` and `iso8601`, and finds the name of a time zone as it is today: one that the zone had before is not known. `Locale` takes tags of any language. What is likely or usual for one is only known if it has two letters, old names of languages and regions stay as they are, and there is no `getTimeZones`. `DisplayNames` has all regions, the languages with two letters and few others, the scripts of those, and currencies that are in use. `Segmenter` follows UAX #29 without a dictionary, so each Chinese, Hiragana or Thai character is a word. `Collator`, and `localeCompare` with it, has the order of the Unicode Collation Algorithm for Latin, Greek and Cyrillic letters, digits and punctuation; other scripts follow in the order of their code points, and other symbols come in that order between punctuation and currencies. The host finds and fetches modules, and gives them to the VM by number: a small one takes 2.7 KiB, and none runs if one of those that it needs is missing or has no export of that name | ECMA-262, 11th edition, and later ones for the parts of classes and some of the library; ECMA-402, 12th edition, and CLDR 48; URL, Encoding and Web Cryptography (random bytes) Standards; UTS #51. *(Trade-off: a function is compiled when it is first called. Libraries load in 3.6 to 11 times the size of their source instead of 14 to 37 times, but those that call many functions at once take 17 to 48 % longer: vue 11.5 ms instead of 8.6.)* |
-| `lib:dom` | What scripts see of a page: nodes, events, timers and the window, between `lib:js` and `lib:page` | DOM, HTML, and DOM Parsing Standards |
-| `lib:cite` | Sections of these documents, and what cites them | |
-| `lib:cookie` | Cookie storage and matching | RFC 6265, draft-ietf-httpbis-rfc6265bis-22 |
-| `lib:csp` | Which scripts the policy of a page allows, and whom they may ask | CSP Level 3 |
-| `lib:cors` | What a page may send to other servers, and see of their answers | Fetch Standard |
-| `lib:wrap` | What a server sent as a page for `browse`, and whether that may have scripts | |
-| `lib:feed` | Converts RSS and Atom feeds to a page | RSS 2.0, Atom (RFC 4287) |
+| `lib:net/ssh` | The client side of SSH 2, without input or output | RFC 4251 to 4254, 8731, 8709 |
+| `lib:net/h2` | HTTP/2 client and HPACK, without input or output | RFC 9113, RFC 7541 |
+| `lib:net/websocket` | WebSocket frames and handshake values for a client, without input or output | RFC 6455 |
+| `lib:net/url` | URL parsing, reference resolution, and names of sites in all languages | RFC 3986, UTS #46, RFC 3492 |
+| `lib:encoding/xml` | XML tokenizer | XML 1.0 |
+| `lib:encoding/charset` | Texts in older encodings and UTF-16: finding out which, and their characters | WHATWG Encoding Standard |
+| `lib:web/html` | HTML parser, DOM tree, and form submission | HTML Living Standard |
+| `lib:web/css` | CSS parser, selector matching, and cascade | CSS Syntax 3, Selectors 4, Cascade 4, Containment 3 |
+| `lib:web/layout` | Layout: block, inline, float, table, flex, and grid | CSS 2.2, Flexible Box Layout 1 |
+| `lib:web/page` | Web page rendering and hit testing | |
+| `lib:text/unicode` | Characters of Unicode 17.0.0: their case and properties (`unicode.bin`, 30 KB), and the forms of a text, as normalization makes them (`forms.bin`, 33 KB). Pure steps on a slice of the caller; a program that needs only one of the two carries only that | UAX #15 and #44 |
+| `lib:web/js` | JavaScript for web pages: compiler, interpreter, and garbage collector within memory of a fixed size. Numbers in an `ArrayBuffer` have their lowest byte first, unless a `DataView` is asked for the other order, and of a NaN only that it is one is kept. A `Proxy` of an object of the host is not that object to the host, as in browsers. A BigInt has 2^20 bits at most, as the time to multiply or print one grows with the square of its size: that takes up to 2 seconds. Temporal has the calendar of ISO 8601, and the time zones of `lib:time`. `Temporal.Now` has the clock and the zone of `Date`. Intl speaks American English only: another language gets `en-US`, as the specification has it, and `resolvedOptions()` says so. It has `Collator`, `DateTimeFormat`, `DisplayNames`, `DurationFormat`, `ListFormat`, `Locale`, `NumberFormat`, `PluralRules`, `RelativeTimeFormat`, `Segmenter` and `getCanonicalLocales`, but not `supportedValuesOf`. `DateTimeFormat` writes dates of the calendars `gregory` and `iso8601`, and finds the name of a time zone as it is today: one that the zone had before is not known. `Locale` takes tags of any language. What is likely or usual for one is only known if it has two letters, old names of languages and regions stay as they are, and there is no `getTimeZones`. `DisplayNames` has all regions, the languages with two letters and few others, the scripts of those, and currencies that are in use. `Segmenter` follows UAX #29 without a dictionary, so each Chinese, Hiragana or Thai character is a word. `Collator`, and `localeCompare` with it, has the order of the Unicode Collation Algorithm for Latin, Greek and Cyrillic letters, digits and punctuation; other scripts follow in the order of their code points, and other symbols come in that order between punctuation and currencies. The host finds and fetches modules, and gives them to the VM by number: a small one takes 2.7 KiB, and none runs if one of those that it needs is missing or has no export of that name | ECMA-262, 11th edition, and later ones for the parts of classes and some of the library; ECMA-402, 12th edition, and CLDR 48; URL, Encoding and Web Cryptography (random bytes) Standards; UTS #51. *(Trade-off: a function is compiled when it is first called. Libraries load in 3.6 to 11 times the size of their source instead of 14 to 37 times, but those that call many functions at once take 17 to 48 % longer: vue 11.5 ms instead of 8.6.)* |
+| `lib:web/dom` | What scripts see of a page: nodes, events, timers and the window, between `lib:web/js` and `lib:web/page` | DOM, HTML, and DOM Parsing Standards |
+| `lib:system/cite` | Sections of these documents, and what cites them | |
+| `lib:net/cookie` | Cookie storage and matching | RFC 6265, draft-ietf-httpbis-rfc6265bis-22 |
+| `lib:web/csp` | Which scripts the policy of a page allows, and whom they may ask | CSP Level 3 |
+| `lib:web/cors` | What a page may send to other servers, and see of their answers | Fetch Standard |
+| `lib:web/wrap` | What a server sent as a page for `browse`, and whether that may have scripts | |
+| `lib:web/feed` | Converts RSS and Atom feeds to a page | RSS 2.0, Atom (RFC 4287) |
 | `lib:wasm` | WebAssembly validator and interpreter | WebAssembly Core 2.0 |
 | `lib:wasm/wasi` | WASI host functions: files, clocks, arguments | WASI preview 1 |
 | `wasm` | Runs a WebAssembly program, once or each time a file changes | WASI preview 1 |
 | `splash` | System information next to a logo | |
-| `lib:walk` | Recursive directory traversal | |
-| `lib:calc` | Expression evaluation and number formatting; with cells, the formulas of a spreadsheet | |
-| `lib:sheet` | Sheets of cells: what depends on what, changes that can be undone, their files, and their pages on paper | RFC 4180 |
-| `lib:opener` | File type associations and launching | |
-| `lib:pattern` | Linear-time regular expressions | POSIX.1-2024 ERE |
+| `lib:fs/walk` | Recursive directory traversal | |
+| `lib:document/calc` | Expression evaluation and number formatting; with cells, the formulas of a spreadsheet | |
+| `lib:document/sheet` | Sheets of cells: what depends on what, changes that can be undone, their files, and their pages on paper | RFC 4180 |
+| `lib:system/opener` | File type associations and launching | |
+| `lib:text/pattern` | Linear-time regular expressions | POSIX.1-2024 ERE |
 | `lib:crypto` | Hashes, AEAD ciphers, X25519/ECDSA/RSA, ML-KEM-768, X.509, LMS | FIPS / RFCs |
-| `lib:fat` | FAT structures, reading along chains of clusters, also for exFAT, and replacing whole folders of a FAT32 volume at once | Microsoft FAT |
-| `lib:mesh` | Encrypted links between machines, streams over them, and passing them on through a hub; also used by `meta` | RFC 7748, 8032, 8439, 5869, 10024, FIPS 203 |
-| `lib:wifi` | Joining a Wi-Fi network, its keys, and frames to and from Ethernet | IEEE 802.11-2020, RFC 1042 |
-| `lib:machine` | The report on the hardware that `hw` prints | |
-| `lib:manifest` | Signed manifest verification for what `init` loads | |
-| `lib:image` | PNG and JPEG, decoders (also progressive) and encoders (baseline), and decoders for GIF, WebP and ICO | PNG, ITU-T T.81, JFIF, GIF89a, RFC 9649, RFC 6386 |
-| `lib:svg` | Draws SVG at any size: shapes, groups, gradients, patterns, and text | SVG 2, CSS Transforms 1 |
-| `lib:flac` | FLAC decoder and encoder, and 48 kHz sinc resampler | RFC 9639 |
-| `lib:mp3` | MP3 decoder with tags | RFC 5219, ID3v2 (Services 81.2) |
-| `lib:midi` | Standard MIDI Files, and playing them with `lib:synth` | (Services 84.1) |
-| `lib:beat` | A drum machine: patterns of steps, when each begins, and playing them | (Services 95) |
-| `lib:song` | Songs of patterns on 16 tracks, as text and as sound | (Services 88) |
-| `lib:studio` | What the programs that make music share: when a sound is heard, letter keys as a piano, sliders for a sound, writing WAV and FLAC files | (Services 85) |
-| `lib:symbols` | Names of procedures by their addresses, and the crashes in a log | LEB128 |
-| `lib:synth` | Instruments, from notes to samples | (Services 82) |
-| `lib:wave` | WAV reader, and the head of such a file | RIFF, WAVEFORMATEXTENSIBLE |
-| `lib:mkv` | Streaming Matroska demuxer and muxer | RFC 8794, RFC 9559 |
-| `lib:ini` | Settings as text: strict reader and writer | |
-| `lib:keep` | Changing such a file that other programs write too | |
-| `lib:json` | Zero-allocation JSON reader and streaming writer | RFC 8259 |
-| `lib:inflate` | DEFLATE, zlib, and gzip decompression/compression | RFC 1950, 1951, 1952 |
-| `lib:brotli` | Brotli decompression | RFC 7932 |
-| `lib:zstd` | Zstandard decompression, without dictionaries, for `tar`. `net` does not use it, as servers that have it nearly always have Brotli too, which is smaller | RFC 8878 |
-| `lib:zip` | ZIP archive reader | PKWARE APPNOTE.TXT |
-| `lib:tar` | tar archives, reading and writing | POSIX.1-2017, pax |
-| `lib:office` | Files of office programs: the cells of a workbook with their formulas and formats, and the paragraphs, lists, tables, notes, and pictures of a text | ECMA-376 |
-| `lib:parts` | Archives whose parts name each other, such as EPUB books: finding, loading, and taking them apart as XML | EPUB 3.3 |
-| `lib:pdf` | PDF reader: pages as pictures, text with places, outline, links; and a writer of new documents | ISO 32000-1 |
-| `lib:diff` | Myers O(ND) diff and streaming unified patch applier | Myers 1986, POSIX |
+| `lib:fs/fat` | FAT structures, reading along chains of clusters, also for exFAT, and replacing whole folders of a FAT32 volume at once | Microsoft FAT |
+| `lib:net/mesh` | Encrypted links between machines, streams over them, and passing them on through a hub; also used by `meta` | RFC 7748, 8032, 8439, 5869, 10024, FIPS 203 |
+| `lib:net/wifi` | Joining a Wi-Fi network, its keys, and frames to and from Ethernet | IEEE 802.11-2020, RFC 1042 |
+| `lib:system/machine` | The report on the hardware that `hw` prints | |
+| `lib:system/manifest` | Signed manifest verification for what `init` loads | |
+| `lib:draw/image` | PNG and JPEG, decoders (also progressive) and encoders (baseline), and decoders for GIF, WebP and ICO | PNG, ITU-T T.81, JFIF, GIF89a, RFC 9649, RFC 6386 |
+| `lib:draw/svg` | Draws SVG at any size: shapes, groups, gradients, patterns, and text | SVG 2, CSS Transforms 1 |
+| `lib:media/flac` | FLAC decoder and encoder, and 48 kHz sinc resampler | RFC 9639 |
+| `lib:media/mp3` | MP3 decoder with tags | RFC 5219, ID3v2 (Services 81.2) |
+| `lib:media/midi` | Standard MIDI Files, and playing them with `lib:media/synth` | (Services 84.1) |
+| `lib:media/beat` | A drum machine: patterns of steps, when each begins, and playing them | (Services 95) |
+| `lib:media/song` | Songs of patterns on 16 tracks, as text and as sound | (Services 88) |
+| `lib:media/studio` | What the programs that make music share: when a sound is heard, letter keys as a piano, sliders for a sound, writing WAV and FLAC files | (Services 85) |
+| `lib:system/symbols` | Names of procedures by their addresses, and the crashes in a log | LEB128 |
+| `lib:media/synth` | Instruments, from notes to samples | (Services 82) |
+| `lib:media/wave` | WAV reader, and the head of such a file | RIFF, WAVEFORMATEXTENSIBLE |
+| `lib:media/mkv` | Streaming Matroska demuxer and muxer | RFC 8794, RFC 9559 |
+| `lib:encoding/ini` | Settings as text: strict reader and writer | |
+| `lib:system/keep` | Changing such a file that other programs write too | |
+| `lib:encoding/json` | Zero-allocation JSON reader and streaming writer | RFC 8259 |
+| `lib:compress/inflate` | DEFLATE, zlib, and gzip decompression/compression | RFC 1950, 1951, 1952 |
+| `lib:compress/brotli` | Brotli decompression | RFC 7932 |
+| `lib:compress/zstd` | Zstandard decompression, without dictionaries, for `tar`. `net` does not use it, as servers that have it nearly always have Brotli too, which is smaller | RFC 8878 |
+| `lib:compress/zip` | ZIP archive reader | PKWARE APPNOTE.TXT |
+| `lib:compress/tar` | tar archives, reading and writing | POSIX.1-2017, pax |
+| `lib:document/office` | Files of office programs: the cells of a workbook with their formulas and formats, and the paragraphs, lists, tables, notes, and pictures of a text | ECMA-376 |
+| `lib:document/parts` | Archives whose parts name each other, such as EPUB books: finding, loading, and taking them apart as XML | EPUB 3.3 |
+| `lib:document/pdf` | PDF reader: pages as pictures, text with places, outline, links; and a writer of new documents | ISO 32000-1 |
+| `lib:text/diff` | Myers O(ND) diff and streaming unified patch applier | Myers 1986, POSIX |
 | `lib:git` | Reads repositories of git: objects, packs, refs, history, the index, and the state of the working files | gitformat-pack(5), gitformat-loose(5), gitformat-index(5), gitignore(5) |
 | `lib:draw` | Software 2D rasterizer with linear-light blending, and antialiased paths, strokes, and clips | sRGB, ISO 32000 |
-| `lib:canvas` | Drawing on transparent ground for `<canvas>`: ways to mix colors, pictures, patterns, text | Compositing 1, HTML (Services 97) |
-| `lib:gpu` | 3D pictures from lists of commands, drawn in software in tiles or by the service `gpu`; shadows, light, and models from OBJ and GLB files | glTF 2.0, Wavefront OBJ and MTL |
-| `lib:font` | TrueType outline rasterizer, monospace cell grid, TrueType, CFF, and Type 1 outlines as paths, fonts of only some glyphs, and unpacking WOFF2 | OpenType, WOFF2, Adobe #5176, #5177, Adobe Type 1 Font Format |
+| `lib:web/canvas` | Drawing on transparent ground for `<canvas>`: ways to mix colors, pictures, patterns, text | Compositing 1, HTML (Services 97) |
+| `lib:draw/gpu` | 3D pictures from lists of commands, drawn in software in tiles or by the service `gpu`; shadows, light, and models from OBJ and GLB files | glTF 2.0, Wavefront OBJ and MTL |
+| `lib:draw/font` | TrueType outline rasterizer, monospace cell grid, TrueType, CFF, and Type 1 outlines as paths, fonts of only some glyphs, and unpacking WOFF2 | OpenType, WOFF2, Adobe #5176, #5177, Adobe Type 1 Font Format |
 | `lib:ui` | Immediate-mode widgets (panels, lists, buttons, sliders, dialogs) | |
-| `lib:shown` | What a picture shows as text, for the bridge | |
-| `lib:app` | Common event loop and window boilerplate for GUI apps | |
-| `lib:paper` | Saving a text as a PDF: which paper, where to, and writing it | |
-| `lib:game` | Fixed-timestep loop, scaled canvas, input snapshots, and audio mixing | Fix Your Timestep |
-| `lib:theme` | Shared UI palettes and spacing constants | |
-| `lib:settings` | User preferences, from `1:/settings.ini` | |
-| `lib:tool` | Static registry of all tools and apps | |
-| `lib:shell` | Shell language, for the prompt and scripts | |
-| `lib:line` | Line editor and command history | |
-| `lib:keys` | HID usage codes to characters/modifiers | HID Usage Tables |
+| `lib:system/shown` | What a picture shows as text, for the bridge | |
+| `lib:ui/app` | Common event loop and window boilerplate for GUI apps | |
+| `lib:document/paper` | Saving a text as a PDF: which paper, where to, and writing it | |
+| `lib:ui/game` | Fixed-timestep loop, scaled canvas, input snapshots, and audio mixing | Fix Your Timestep |
+| `lib:ui/theme` | Shared UI palettes and spacing constants | |
+| `lib:system/settings` | User preferences, from `1:/settings.ini` | |
+| `lib:system/tool` | Static registry of all tools and apps | |
+| `lib:terminal/shell` | Shell language, for the prompt and scripts | |
+| `lib:terminal/line` | Line editor and command history | |
+| `lib:ui/keys` | HID usage codes to characters/modifiers | HID Usage Tables |
 | `lib:fmt` | Buffer formatting (`bprintf`), integer/UTF-8 conversion, case-folding | Unicode ch. 3 |
 | `lib:time` | Unix timestamps and calendar dates, weekdays, UTC offsets, cities, and the time zones of the world by their names with what their clocks have shown since 1970, in 36 KB (`zones.bin`) | IANA tz database |
-| `lib:events` | The text of a calendar: its lines, on which days they are, and changes that leave the rest of it as it was | (Services 41.3) |
-| `lib:alarms` | Alarms and timers as text, when they are due, and their bells | (Services 91) |
+| `lib:system/events` | The text of a calendar: its lines, on which days they are, and changes that leave the rest of it as it was | (Services 41.3) |
+| `lib:system/alarms` | Alarms and timers as text, when they are due, and their bells | (Services 91) |
 | `lib:math` | Transcendentals, vectors, matrices, quaternions, shapes, PRNG, noise | NIST DLMF, 3D Math Primer |
 | `lib:dsa` | Shared userspace heapsort, insertion sort, `Arena`, and generational `Pool` | NIST DADS |
 
@@ -238,7 +238,7 @@ Every user-facing program is either a tool or an app, never a hybrid:
 - **Tools** (`ls`, `grep`, `wget`, `mem`, etc.) take arguments or byte streams, emit plain text with no escape sequences, and exit. Because output has no terminal formatting mixed into it, the same command works for a human, a pipe stage, or an external host script over the bridge.
 - **Apps** (`terminal`, `edit`, `files`, `launcher`, `monitor`, `settings`, `view`, `play`, `doom`, `mines`, `tetris`, `solitaire`, `chess`, `calendar`, `calc`, `clock`, `notes`, `glyphs`, `guide`, `compare`, `inspect`, `maps`, `storage`, `read`, `browse`, `paint`, `sheet`, `record`, `scene`, `gift`, `synth`, `tracker`) own a window and interact with a person. They never participate in shell pipelines.
 
-Both are registered in `lib:tool` with their name, description, options, arguments, and required capabilities. Help text, tab completion, argument validation, and the launcher all read that single table so documentation and dispatch cannot drift apart (Services 22).
+Both are registered in `lib:system/tool` with their name, description, options, arguments, and required capabilities. Help text, tab completion, argument validation, and the launcher all read that single table so documentation and dispatch cannot drift apart (Services 22).
 
 ### Boundaries Between Packages
 
@@ -257,7 +257,7 @@ Both are registered in `lib:tool` with their name, description, options, argumen
 - **Worktrees share** (`meta/shared.odin`): What one has built, another with the same sources, commands and tools takes. So after a rebase only what is new to all is built. It lies in `ragnarok-built` in the folder of git, up to 512 MiB, those unused for longest go first, and it can be deleted at any time. `--rebuild` takes nothing from it, and the kernel and `init` are built everywhere, as each worktree has its own key. *(Trade-off: whoever can write to that folder could put a program into the system of another worktree, but they could change its sources as well.)*
 - **A few at a time:** at most 8 compilers run at once (`-j<n>`), those that took longest the last time first.
 - **Three profiles:** `--release` (`-o:speed`) is the default and what `usb` and `deploy` make. `--fast` (`-o:minimal`) takes a few seconds for everything, but its programs are slower and their stack frames somewhat larger. `--debug` is for a debugger. The release kernel has no DWARF line numbers, as the compiler makes other code with `-debug`; on `--fast` or `--debug` builds, `llvm-symbolizer --obj=build/cache/BOOTX64.EFI <0x140000000 + OFF>` resolves kernel panic offsets.
-- **Programs that are put away:** A program in `AWAY` instead of `PROGRAMS` (`meta/build.odin`) stays in the repository and is still checked, but no system has it. Moving its name from one list to the other is all there is to do: `meta` tells `lib:tool`, whose `app_next` and `app_find` leave it out, so the launcher, the terminal and the bridge do not know it either. `build --all` builds a system with those as well. *(This works for apps that the launcher starts by itself (Services 5.10). One that the window manager opens has a line there too, which nothing asks for then. `browse`, `edit`, `files`, `play` and `view` cannot be put away, as other programs open them by name.)*
+- **Programs that are put away:** A program in `AWAY` instead of `PROGRAMS` (`meta/build.odin`) stays in the repository and is still checked, but no system has it. Moving its name from one list to the other is all there is to do: `meta` tells `lib:system/tool`, whose `app_next` and `app_find` leave it out, so the launcher, the terminal and the bridge do not know it either. `build --all` builds a system with those as well. *(This works for apps that the launcher starts by itself (Services 5.10). One that the window manager opens has a line there too, which nothing asks for then. `browse`, `edit`, `files`, `play` and `view` cannot be put away, as other programs open them by name.)*
 - **Checks:** `odin run meta -- check` type-checks every package with all vet flags, cross-checks `meta` for Windows and Linux, and verifies all document citations ([Contributing](../CONTRIBUTING.md#before-each-commit)).
 
 Host-specific code is isolated to `meta/host_windows.odin` and `meta/host_linux.odin`. The Linux file type-checks, though it has not yet been run on a real Linux host.

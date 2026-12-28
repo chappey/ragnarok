@@ -10,7 +10,7 @@ Everything needed to write, build, and run a userspace program on Ragnarök. Tog
 
 | `run` option | Grants | Access via |
 |---|---|---|
-| `--file <path>`, `--dir <path>` | One file or directory subtree (repeatable; missing paths are still opened so `.Open` reports status; `lib:app` stores up to 9) | `app.g_folders` (in argument order) |
+| `--file <path>`, `--dir <path>` | One file or directory subtree (repeatable; missing paths are still opened so `.Open` reports status; `lib:ui/app` stores up to 9) | `app.g_folders` (in argument order) |
 | `--net`, `--audio` | Network service, audio playback stream | `ipc/net.odin`, `ipc/audio.odin` |
 | `--tcp` | The same, with connections of any kind as well (Services 4.14) | `ipc/net.odin` |
 | `--telemetry` | Kernel telemetry and `wm` frame counters | `ipc.telemetry_map()`, `ipc.desktop_map()` |
@@ -37,10 +37,10 @@ Everything needed to write, build, and run a userspace program on Ragnarök. Tog
 // Lists a folder. Try: run --dir / /programs/hello.exe
 package hello
 
-import "lib:app"
+import "lib:ui/app"
 import "lib:ipc"
-import "lib:keys"
-import "lib:theme"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 g_picked: int
 
@@ -88,7 +88,7 @@ draw :: proc "contextless" () {
 
 *(A real program reads the directory once into its own buffer rather than re-listing it on every redraw.)*
 
-## 4 Window Boilerplate: `lib:app`
+## 4 Window Boilerplate: `lib:ui/app`
 
 ```
 open       (start, title)                       initializes window; exits if no window was granted
@@ -104,10 +104,10 @@ Globals:   g_grid, g_target, g_folders, g_folder_count, g_trouble[:g_trouble_cou
 ```
 
 - **4.1 Keys:** `key: keys.Key` is the key that was pressed or repeats, or `0`. Characters of a US keyboard are their ASCII codes, and Enter, Tab, Backspace and Escape too (`\n`, `\t`, `0x08`, `0x1B`, also as `keys.ENTER`, `TAB`, `BACKSPACE`, `ESCAPE`). `UP`, `DOWN`, `LEFT`, `RIGHT`, `HOME`, `END`, `PAGE_UP`, `PAGE_DOWN` and `DELETE` are above `0xFF`, so they are no character and no Control key. Modifiers are bits on top: `case keys.CONTROL | 'd':` (always with the small letter), `keys.ALT | 'b'`. `SHIFT` is only set on the keys that move and `DELETE`, as characters show it already. A `case` matches exactly, so `keys.LEFT` is the arrow without modifiers. `u8(key)` is the character once `key` is known to be in `' ' ..= '~'`. The raw HID usage is in `event.code`. `Super` is reserved for `wm`.
-- **4.2 Events:** `event.kind` is `.Key`, `.Button` (`code == 1` is left button, `down`), `.Motion`, `.Wheel` (`y` lines, positive = up), `.Focus`, `.Blur`, `.Paste` (payload in `ipc.clip_pasted()`), `.Drop` (after `ipc.drop_accept(.Reads)`: files in `app.g_dropped[:app.g_dropped_count]`, which `app.dropped_take()` puts in the place of `g_folders` and `app.dropped_forget()` gives back), `.Chosen` (4.6), `.Pad` and `.Stick` (game pads; `lib:game` keeps their state for you), or `.Motion_Relative`. `ipc.clip_copy(bytes)` and `ipc.clip_request()` require `--clipboard`; user-triggered `Super+Shift+V` paste always works. Pictures go by `app.image_begin`, `image_copy`, `image_paste` and `image_close`, with the same right. `.Button` and `.Motion` coordinates are window-relative pixels. Calling `ipc.mouse_capture(true)` requests pointer lock starting after the next key/click in the window, delivering `.Motion_Relative`; `Super` or `ipc.mouse_capture(false)` ends it. During long work, pump `app.next()` periodically so window close remains responsive.
+- **4.2 Events:** `event.kind` is `.Key`, `.Button` (`code == 1` is left button, `down`), `.Motion`, `.Wheel` (`y` lines, positive = up), `.Focus`, `.Blur`, `.Paste` (payload in `ipc.clip_pasted()`), `.Drop` (after `ipc.drop_accept(.Reads)`: files in `app.g_dropped[:app.g_dropped_count]`, which `app.dropped_take()` puts in the place of `g_folders` and `app.dropped_forget()` gives back), `.Chosen` (4.6), `.Pad` and `.Stick` (game pads; `lib:ui/game` keeps their state for you), or `.Motion_Relative`. `ipc.clip_copy(bytes)` and `ipc.clip_request()` require `--clipboard`; user-triggered `Super+Shift+V` paste always works. Pictures go by `app.image_begin`, `image_copy`, `image_paste` and `image_close`, with the same right. `.Button` and `.Motion` coordinates are window-relative pixels. Calling `ipc.mouse_capture(true)` requests pointer lock starting after the next key/click in the window, delivering `.Motion_Relative`; `Super` or `ipc.mouse_capture(false)` ends it. During long work, pump `app.next()` periodically so window close remains responsive.
 - **4.3 Direct pixel drawing:** Each `font.Cell` holds `character`, `color`, `ground`, and `cursor` (`.Block`, `.Bar`, `.Underline`). For raw pixel rendering, write `0x00RRGGBB` values into `app.g_target.pixels[y * pitch + x]` between `app.begin()` and `ipc.window_show(0, height)` (skipping `app.end()`, and redrawing completely since the cell grid does not track raw pixel dirty state). `lib:draw` and `font.text_put` draw directly onto `app.g_target`.
 - **4.4 Text and resizing:** UTF-8, one cell per code point, no terminal escape codes. `put_number` right-aligns a `u64` in `width` cells. Window dimensions can change at any time (roughly a few cells up to ~160x40); check `g_grid.rows`/`columns` after each `begin()`.
-- **4.5 Visual conventions:** Pull colors from `lib:theme` when you draw, as the user can change them at any time (`BG`, `SURFACE`, `SELECTED`, `HOVER`, `FG`, `FG_HI`, `MUTED`, `MUTED_HI`, `BORDER`, `ACCENT`, `OK`, `WARN`, `ERR`). Standard app keys follow Helix/Vim (`h j k l`, `g`/`G`, `/`, `q`/Escape), with the bottom row as a `SURFACE` status bar.
+- **4.5 Visual conventions:** Pull colors from `lib:ui/theme` when you draw, as the user can change them at any time (`BG`, `SURFACE`, `SELECTED`, `HOVER`, `FG`, `FG_HI`, `MUTED`, `MUTED_HI`, `BORDER`, `ACCENT`, `OK`, `WARN`, `ERR`). Standard app keys follow Helix/Vim (`h j k l`, `g`/`G`, `/`, `q`/Escape), with the bottom row as a `SURFACE` status bar.
 - **4.6 Asking for a file:** `app.choose_open(".txt .md")`, with `writes = true` to change it and `many = true` for up to 8, or `app.choose_save("report.txt", ".txt")`. `app.choose_folder()` asks for a folder with all below it, with `writes = true` to change that. Call them when a key or a button says so, within 2 s, or they are refused. They return at once, and a `.Chosen` event follows in any case. There is one wish at a time: until that event they return `false` and change nothing (`app.is_choosing()`), so note what a wish is for only if they return `true`. Whoever takes events without `app.next` asks `app.chosen_counts(event)` about each `.Chosen`. Then `app.chosen_take()` returns the next file as an `app.Folder`, or `ok = false` if the user took none. Its files are opened by the path `""`, and `root` says where it is. What is in a folder has a path from there, such as `"notes/a.txt"`. A program that takes what is dropped calls `app.chosen_drop()` instead, and goes on as with a `.Drop`. To save, `ipc.save_begin(&save, &file.files, "")` writes it whole or not at all; that it is there already the user knows. `ipc.files_leave(&file.files)` gives it back, which matters, as a program gets only 16 at a time. No `--dir` is needed for this (Services 5.30).
 - **4.7 Leading out:** `app.address_open("https://...")` asks the user to open that in `browse`, and `app.place_show(&f.files, path)` shows a file or folder below one of `app.g_folders` in `files`; for a file from `chosen_take` it takes that itself, `app.place_show(&file)`. Neither needs a right, both count only within 2 s of a key or a click, and nothing comes back. They return `false` for what is no address, too long, or in none of the folders. Services 5.31, Security 3.35
 
@@ -131,11 +131,11 @@ Use the cell grid for text-heavy apps (`terminal`, `edit`). For panels, buttons,
 // Three rows to pick from. Try: run /programs/pick.exe
 package pick
 
-import "lib:app"
+import "lib:ui/app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:keys"
-import "lib:theme"
+import "lib:ui/keys"
+import "lib:ui/theme"
 import "lib:ui"
 
 @(rodata)
@@ -197,19 +197,19 @@ view_draw :: proc "contextless" () {
 - **5.4 `ui.Phrase`:** 128-byte fixed buffer for building short UI labels (`phrase_add`, `phrase_number`, `phrase_text`).
 - **5.5 Redraw efficiency:** `ui.event` returns `false` for pointer motion that crosses no interactive region, keeping idle apps asleep. `app.frame_end` diffs against the previous frame and flushes only changed rows. Set `app.g_meanwhile` to run periodic work (e.g., refilling audio) between heavy frame steps. For custom shapes on `g_ui.surface`, use `lib:draw` (`fill`, `rounded_rect`, `stroke`, `line`, `circle`, `triangle`, `blit`, `stretch`, `sprite`).
 
-## 6 Games: `lib:game`
+## 6 Games: `lib:ui/game`
 
-Real-time apps use `lib:game` instead of `lib:app` (Services 31). A short but complete example follows; `userspace/programs/tetris` is the larger one, with sound, pause, and a canvas as large as the window (Services 35).
+Real-time apps use `lib:ui/game` instead of `lib:ui/app` (Services 31). A short but complete example follows; `userspace/programs/tetris` is the larger one, with sound, pause, and a canvas as large as the window (Services 35).
 
 ```odin
 // Arrows move it. Try: run /programs/dot.exe
 package dot
 
 import "lib:draw"
-import "lib:game"
+import "lib:ui/game"
 import "lib:ipc"
 import "lib:math"
-import "lib:theme"
+import "lib:ui/theme"
 
 g_place := math.Vector2{160, 100}
 

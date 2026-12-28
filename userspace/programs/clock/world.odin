@@ -3,9 +3,9 @@ package clock
 import "lib:draw"
 import "lib:ipc"
 import "lib:math"
-import "lib:theme"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/theme"
 
 CARD_COLUMNS :: 25 // our choice: the least that a city needs, with its border
 CARDS_MOST   :: 4 // our choice: in a row

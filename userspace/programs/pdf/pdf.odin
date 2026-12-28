@@ -7,12 +7,12 @@ What is in a PDF, for the prompt, a pipe, and the bridge, and new ones from its 
 */
 package pdf
 
+import "lib:document/pdf"
 import "lib:draw"
+import "lib:draw/image"
 import "lib:fmt"
-import "lib:image"
 import "lib:ipc"
-import "lib:pdf"
-import "lib:tool"
+import "lib:system/tool"
 
 FILE_BYTES_MOST :: 72 << 20 // our choice. The rest of our 128 MiB is for the tables of such a file, and the text
 CHARS_MOST      :: 1 << 18 // our choice, of one page

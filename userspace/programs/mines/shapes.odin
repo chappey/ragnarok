@@ -2,7 +2,7 @@ package mines
 
 import "lib:draw"
 import "lib:math"
-import "lib:theme"
+import "lib:ui/theme"
 
 // Flags and mines as paths, on a square of 16 units, so that they have smooth edges at any size.
 

@@ -1,12 +1,12 @@
 package settings
 
-import "lib:app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:settings"
-import "lib:theme"
+import "lib:system/settings"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 SIDE_COLUMNS  :: 17 // our choice, as are all of these
 NAME_COLUMNS  :: 20

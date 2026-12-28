@@ -2,8 +2,8 @@ package edit
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
-import "lib:pattern"
+import "lib:text/pattern"
+import "lib:ui/keys"
 
 // The last line: commands, and what else is typed there.
 

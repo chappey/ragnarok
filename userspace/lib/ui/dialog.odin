@@ -2,8 +2,8 @@
 package ui
 
 import "lib:draw"
-import "lib:keys"
-import "lib:theme"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // A question that lies on top of the window, and is all that the pointer reaches until it is answered.
 // While there is one: dialog_begin, everything else, dialog.

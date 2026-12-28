@@ -1,6 +1,6 @@
 /*
 An instrument to play with the keys of the computer: 14 sounds to begin with, all that makes them up to turn, and phrases that
-repeat while one plays over them. lib:synth makes the sound. Services 83
+repeat while one plays over them. lib:media/synth makes the sound. Services 83
 
   synth.odin  the window, the keys, and what is asked before something is lost
   piano.odin  from keys to notes, chords and arpeggios
@@ -12,13 +12,13 @@ repeat while one plays over them. lib:synth makes the sound. Services 83
 */
 package synth_app
 
-import "lib:app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:keys"
-import "lib:studio"
-import "lib:synth"
+import "lib:media/studio"
+import "lib:media/synth"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 PICTURE_US :: 50_000 // our choice: between two pictures while something sounds
 

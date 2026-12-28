@@ -1,10 +1,10 @@
 package play
 
-import "lib:app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // The notes that are heard now, as bars. They come from the stream to the mixer, so they are in step with the sound
 // and cost no second look at the file.

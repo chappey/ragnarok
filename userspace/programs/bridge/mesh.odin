@@ -4,11 +4,11 @@ import "base:intrinsics"
 import "lib:crypto/random"
 import "lib:crypto/secret"
 import "lib:ipc"
-import "lib:mesh"
+import "lib:net/mesh"
 
 /*
 This machine as a part of a mesh: it stays connected to the hub that mesh.ini names, others can connect to it if that
-says so, and it does for each machine what the list lets that one have. lib:mesh knows what is said; this moves the
+says so, and it does for each machine what the list lets that one have. lib:net/mesh knows what is said; this moves the
 bytes, and gives each stream to who looks after it. Nothing here waits for one machine while another wants something,
 but for the one method of the bridge that is being done, and links go on during that, too. Services 76
 */

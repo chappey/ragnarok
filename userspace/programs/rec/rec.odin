@@ -6,7 +6,7 @@ package rec
 import "base:intrinsics"
 import "lib:ipc"
 import "lib:sys"
-import "lib:tool"
+import "lib:system/tool"
 
 WAIT_US :: u64(120_000_000) // our choice: a file may have to be written
 

@@ -1,14 +1,14 @@
 package guide
 
 import "base:intrinsics"
-import "lib:app"
 import "lib:draw"
-import "lib:font"
+import "lib:draw/font"
 import "lib:ipc"
 import "lib:math"
 import "lib:sys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // The picture: the raven at the bottom right, and above it what it says. The rest is clear. It is only as large as
 // it has to be, as the window manager works harder where it is.

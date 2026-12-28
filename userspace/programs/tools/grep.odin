@@ -1,7 +1,7 @@
 package tools
 
 import "lib:fmt"
-import "lib:pattern"
+import "lib:text/pattern"
 
 g_machine: pattern.Machine
 

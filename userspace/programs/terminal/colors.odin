@@ -1,7 +1,7 @@
 package terminal
 
-import "lib:theme"
-import "lib:vt"
+import "lib:terminal/vt"
+import "lib:ui/theme"
 
 /*
 Colors that a tool puts out among its text, if it is registered as one that does and has a window at its other end:

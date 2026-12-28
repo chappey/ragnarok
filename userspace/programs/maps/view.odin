@@ -1,12 +1,12 @@
 package maps
 
-import "lib:app"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 PIN_HEIGHT    :: 16 // pixels from the point to the middle of the head, our choice as all of these
 PIN_RADIUS    :: 7

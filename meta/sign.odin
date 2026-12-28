@@ -7,7 +7,7 @@ import "core:os"
 import "core:strings"
 import "../userspace/lib/crypto/hash"
 import "../userspace/lib/crypto/lms"
-import "../userspace/lib/manifest"
+import "../userspace/lib/system/manifest"
 
 // Signs the files of the system. One key is for the builds of this computer: init has its public half in it, so a new key
 // each time would mean a new kernel each time. It has 32 signatures, and then there is another. The key that stays is for

@@ -11,13 +11,13 @@ needs no second place in memory. The new file only takes its place once it is co
 */
 package img
 
+import "lib:draw/font"
+import "lib:draw/image"
+import "lib:draw/svg"
+import "lib:encoding/ini"
 import "lib:fmt"
-import "lib:font"
-import "lib:image"
-import "lib:ini"
 import "lib:ipc"
-import "lib:svg"
-import "lib:tool"
+import "lib:system/tool"
 
 QUALITY    :: 85 // our choice, of a JPEG
 PAPER      :: u32(0xFFFFFF) // our choice: behind what is transparent, in a JPEG

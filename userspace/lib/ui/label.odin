@@ -2,9 +2,9 @@
 package ui
 
 import "lib:draw"
+import "lib:draw/font"
 import "lib:fmt"
-import "lib:font"
-import "lib:theme"
+import "lib:ui/theme"
 
 // Text in one line, in the middle of the height that it is given, and never outside of that.
 

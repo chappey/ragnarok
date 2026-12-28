@@ -1,7 +1,7 @@
 package paint
 
 import "lib:draw"
-import "lib:font"
+import "lib:draw/font"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:ui"

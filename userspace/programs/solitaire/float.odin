@@ -1,9 +1,9 @@
 package solitaire
 
-import "lib:app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:theme"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 /*
 Cards above the table: those that the pointer holds, and those that glide to their place after a move. They belong to

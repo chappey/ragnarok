@@ -1,10 +1,10 @@
 package settings
 
-import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:settings"
+import "lib:system/settings"
 import "lib:ui"
+import "lib:ui/app"
 
 PICTURES_MOST :: 256 // our choice
 ENTRIES_MOST  :: 4096 // our choice: looked at in a folder, as a damaged one may have no end

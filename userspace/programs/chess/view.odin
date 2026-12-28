@@ -1,11 +1,11 @@
 // The window: the board, and beside or around it whatever else there is room for.
 package chess
 
-import "lib:app"
 import "lib:draw"
 import "lib:fmt"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 LIGHT_SQUARE :: 0xB4BFD0
 DARK_SQUARE  :: 0x647C9F

@@ -3,8 +3,8 @@ package init
 import "base:intrinsics"
 import "lib:crypto/lms"
 import "lib:ipc"
-import "lib:manifest"
 import "lib:sys"
+import "lib:system/manifest"
 
 // The volume that the system is on. It is the one with a list of files that whoever built this kernel has
 // signed, and of what is there only that list counts. Services 21, Security 5.1

@@ -1,7 +1,7 @@
 package exfat
 
-import "lib:fat"
 import "lib:fmt"
+import "lib:fs/fat"
 import "lib:ipc"
 import "lib:math"
 import "lib:time"

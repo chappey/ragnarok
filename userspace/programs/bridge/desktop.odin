@@ -1,9 +1,9 @@
 package bridge
 
+import "lib:encoding/json"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:json"
-import "lib:tool"
+import "lib:system/tool"
 
 // Windows, and the programs behind them. Services 24.6
 

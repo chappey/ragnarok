@@ -1,16 +1,16 @@
 package read
 
+import "lib:document/pdf"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:pattern"
-import "lib:pdf"
-import "lib:theme"
+import "lib:text/pattern"
+import "lib:ui/theme"
 
 /*
 The pages of a PDF: where each is, in rows of one or two, and the letters and links of those in sight.
 
-lib:pdf does one thing at a time. While it draws a page nothing else may ask it, so view_draw only uses what is kept:
+lib:document/pdf does one thing at a time. While it draws a page nothing else may ask it, so view_draw only uses what is kept:
 the tiles of tiles.odin, and the sheets here.
 */
 

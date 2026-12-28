@@ -1,8 +1,8 @@
 package browse
 
 import "lib:fmt"
-import "lib:theme"
-import "lib:wrap"
+import "lib:ui/theme"
+import "lib:web/wrap"
 
 /*
 The pages that come from here: the empty tab, whose document has nothing but a title, and what is said in place of a page.

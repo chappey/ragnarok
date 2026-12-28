@@ -2,7 +2,7 @@ package http
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:tool"
+import "lib:system/tool"
 
 /*
 How far a file is, for a person: one line that only grows, as a tool cannot go back on it without taking the whole

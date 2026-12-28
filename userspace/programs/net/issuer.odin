@@ -1,7 +1,7 @@
 package net
 
 import "lib:crypto/certificate"
-import "lib:url"
+import "lib:net/url"
 
 /*
 Certificates that a server should have sent and did not. Its own says where that of its issuer is. That is fetched

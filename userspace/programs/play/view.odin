@@ -1,11 +1,11 @@
 package play
 
-import "lib:app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 The window from the top: the stage, which has what the track is about; the spectrum; the queue; and the bar to control

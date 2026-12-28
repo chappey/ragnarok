@@ -2,9 +2,9 @@ package net
 
 import "base:intrinsics"
 import "lib:fmt"
-import "lib:h2"
 import "lib:ipc"
-import "lib:url"
+import "lib:net/h2"
+import "lib:net/url"
 
 /*
 HTTP/2: one connection to a server that all jobs share, each with a stream of its own. What comes in is taken by

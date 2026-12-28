@@ -3,9 +3,9 @@ package wm
 import "base:intrinsics"
 import "lib:draw"
 import "lib:ipc"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 A program leads the user to something that it cannot open itself: a place on a disk, which `files` shows, or an address of

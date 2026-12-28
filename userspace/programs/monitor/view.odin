@@ -1,12 +1,12 @@
 package monitor
 
-import "lib:app"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 LINES_FOR_TABS :: 10 // of text, below which the names of the pages give way
 WIDE_COLUMNS   :: 90 // from here on memory is beside the processor

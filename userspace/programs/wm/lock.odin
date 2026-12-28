@@ -2,14 +2,14 @@ package wm
 
 import "base:intrinsics"
 import "lib:draw"
-import "lib:font"
+import "lib:draw/font"
 import "lib:ipc"
-import "lib:keys"
-import "lib:settings"
 import "lib:sys"
-import "lib:theme"
+import "lib:system/settings"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 The lock: a dark screen with the time, over everything and also in pictures of the screen. Until it opens no key and no

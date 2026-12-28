@@ -1,14 +1,14 @@
 package sheet
 
-import "lib:app"
+import "lib:document/paper"
+import "lib:document/pdf"
+import "lib:document/sheet"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:paper"
-import "lib:pdf"
-import "lib:sheet"
 import "lib:ui"
+import "lib:ui/app"
 
-// The sheet as a PDF. lib:sheet makes the pages, and lib:paper has the panel, the file and the steps.
+// The sheet as a PDF. lib:document/sheet makes the pages, and lib:document/paper has the panel, the file and the steps.
 
 g_plan: sheet.Page_Plan
 @(private = "file")

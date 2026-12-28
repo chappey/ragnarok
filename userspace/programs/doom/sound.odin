@@ -1,9 +1,9 @@
 package doom
 
 import "lib:dsa"
-import "lib:game"
 import "lib:ipc"
 import "lib:math"
+import "lib:ui/game"
 
 // The noises of the game: 8 bits, 11025 times a second, in lumps whose names begin with DS. DOOM Specs 7-2
 

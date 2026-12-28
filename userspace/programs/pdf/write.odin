@@ -1,8 +1,8 @@
 package pdf
 
+import "lib:document/pdf"
 import "lib:ipc"
-import "lib:pdf"
-import "lib:tool"
+import "lib:system/tool"
 
 /*
 A new PDF from pages of others. An object is written as soon as it is found, with a number of its own, and all that it

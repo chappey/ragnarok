@@ -1,11 +1,11 @@
 package storage
 
-import "lib:app"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:opener"
+import "lib:system/opener"
 import "lib:ui"
+import "lib:ui/app"
 
 /*
 Lists folders, one after another, as a connection has only one open: every folder once for the table, and the one that

@@ -11,12 +11,12 @@ A hex editor. It writes over the bytes of one file, which keeps its length, and 
 package inspect
 
 import "base:intrinsics"
-import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
-import "lib:settings"
+import "lib:system/settings"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 Mode :: enum u8 {
 	Move,

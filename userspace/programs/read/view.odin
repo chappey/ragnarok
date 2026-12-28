@@ -1,13 +1,13 @@
 package read
 
-import "lib:app"
-import "lib:charset"
+import "lib:document/paper"
+import "lib:document/pdf"
 import "lib:draw"
+import "lib:encoding/charset"
 import "lib:ipc"
-import "lib:paper"
-import "lib:pdf"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // Our choices, in characters
 OUTLINE_COLUMNS :: 34
@@ -35,7 +35,7 @@ draw_contains_area :: proc "contextless" (at: [2]int) -> bool {
 	return draw.contains(g_area, at)
 }
 
-// It asks nothing of lib:pdf, as a page may be half drawn.
+// It asks nothing of lib:document/pdf, as a page may be half drawn.
 view_draw :: proc "contextless" () {
 	if !app.frame_begin(&g_ui) {
 		return

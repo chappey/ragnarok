@@ -1,17 +1,17 @@
 /*
-A spreadsheet. lib:sheet has the cells, what they come to and their files; here is what the user does with them. type.odin
+A spreadsheet. lib:document/sheet has the cells, what they come to and their files; here is what the user does with them. type.odin
 has the cell that is being typed, copy.odin the clipboard, files.odin the list, opening and saving, view.odin the window,
 tabs.odin the sheets below it, paper.odin saving as a PDF, and chart.odin the chart. Services 80
 */
 package sheet
 
-import "lib:app"
-import "lib:calc"
+import "lib:document/calc"
+import "lib:document/paper"
+import "lib:document/sheet"
 import "lib:ipc"
-import "lib:keys"
-import "lib:paper"
-import "lib:sheet"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 Mode :: enum u8 {
 	List, // of the files in the folder
@@ -86,7 +86,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	app.open(start, "sheet")
 	app.g_closes = .Later
 	ipc.drop_accept(.Writes)
-	for &m in start.messages.items { // lib:app has taken them, but they are still there
+	for &m in start.messages.items { // lib:ui/app has taken them, but they are still there
 		g_has_clipboard |= m.kind == .Connect && m.service == .Window && bool(m.clipboard)
 	}
 	if !sheet.make_empty(&g_sheet, {memory_take, memory_drop}) {

@@ -1,9 +1,9 @@
 package view
 
-import "lib:app"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:ui/app"
 
 // The pictures to go through: one file, or those in a folder in the order that `files` shows them. The folder is
 // also where copies are saved.

@@ -3,8 +3,8 @@ package git_tool
 import "lib:fmt"
 import "lib:git"
 import "lib:ipc"
+import "lib:system/tool"
 import "lib:time"
-import "lib:tool"
 
 REFS_MOST :: 4096 // our choice
 

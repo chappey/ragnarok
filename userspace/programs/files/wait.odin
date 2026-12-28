@@ -1,11 +1,11 @@
 package files
 
-import "lib:app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 A disk that fails can take two minutes for one request. Until then the window is drawn, says which volume it waits for, and

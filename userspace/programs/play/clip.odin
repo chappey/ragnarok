@@ -1,10 +1,10 @@
 package play
 
-import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:mkv"
+import "lib:media/mkv"
 import "lib:ui"
+import "lib:ui/app"
 
 /*
 Two marks in a track. What is between them can be played over and over, and for a video it can be saved: as a file of

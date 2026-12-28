@@ -3,10 +3,10 @@ package wm
 import "base:intrinsics"
 import "lib:draw"
 import "lib:ipc"
-import "lib:keys"
 import "lib:sys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 The mixer, below the speaker in the bar: how loud all is, and each program that has played something. The sound service

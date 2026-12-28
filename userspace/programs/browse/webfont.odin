@@ -1,16 +1,16 @@
 package browse
 
 import "base:intrinsics"
-import "lib:brotli"
-import "lib:css"
+import "lib:compress/brotli"
+import "lib:draw/font"
 import "lib:fmt"
-import "lib:font"
-import "lib:html"
 import "lib:ipc"
-import "lib:url"
+import "lib:net/url"
+import "lib:web/css"
+import "lib:web/html"
 
 /*
-Fonts that a page brings along. lib:css knows no names of fonts, only what comes near them, so the one of the text takes
+Fonts that a page brings along. lib:web/css knows no names of fonts, only what comes near them, so the one of the text takes
 the place of our font without serifs or of that with them, as far as it has the letters. The font with a fixed width stays,
 as all others look there for what they do not have. https://www.w3.org/TR/css-fonts-4/#font-face-rule
 */
@@ -190,7 +190,7 @@ font_take :: proc "contextless" (s: ^Slot, r: ^Resource, near: int) {
 	}
 	f, ok := font.open(file)
 	if !ok || font.glyph_find(&f, 'a') == 0 || font.glyph_find(&f, 'A') == 0 {
-		return // one of signs, or one that lib:font does not read
+		return // one of signs, or one that lib:draw/font does not read
 	}
 	if high := f.ascent + f.descent; high < f.units_per_em / 2 || high > 3 * f.units_per_em || abs(f.ascent) > 4 * f.units_per_em {
 		return // no line of text looks like that
@@ -360,7 +360,7 @@ part_next :: proc "contextless" (list: string, at: ^int) -> (part: string, ok: b
 	return trimmed(list[from:i]), true
 }
 
-// Which of our fonts a list of names leads to, as family_find of lib:css has it. Not ok for the one with a fixed width.
+// Which of our fonts a list of names leads to, as family_find of lib:web/css has it. Not ok for the one with a fixed width.
 @(private = "file")
 near_of :: proc "contextless" (list: string) -> (near: css.Family, ok: bool) {
 	at := 0

@@ -7,8 +7,8 @@ import "core:os"
 import "core:strings"
 import "core:time"
 import "../../userspace/lib/crypto/lms"
-import "../../userspace/lib/fat"
-import "../../userspace/lib/manifest"
+import "../../userspace/lib/fs/fat"
+import "../../userspace/lib/system/manifest"
 
 // Builds the signed system via `meta` and puts it on a machine that runs, in place of the one there. The machine only
 // takes what the key has signed that its own system was signed with, and it keeps the files that it has already. Services 73

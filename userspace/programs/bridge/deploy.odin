@@ -1,8 +1,8 @@
 package bridge
 
+import "lib:encoding/json"
 import "lib:ipc"
-import "lib:json"
-import "lib:manifest"
+import "lib:system/manifest"
 
 // Brings the files of another system, and has init put it in place of this one. What is not signed gets no further
 // than the folder that it is brought to. Services 73

@@ -1,7 +1,7 @@
 package gpu_service
 
 import "base:intrinsics"
-import "lib:gpu"
+import "lib:draw/gpu"
 import "lib:ipc"
 
 /*
@@ -209,7 +209,7 @@ rasterizer_make :: proc "contextless" (w: ^Work, handle: u32, cull: gpu.Cull, wi
 	case .Front: kind |= 1 << 8
 	case .None:
 	}
-	// As in lib:gpu: so many times the slope, and as many 4096ths of all depth. The card counts depth in 2^24 steps.
+	// As in lib:draw/gpu: so many times the slope, and as many 4096ths of all depth. The card counts depth in 2^24 steps.
 	STEPS :: (1 << 24) / 4096
 	units, slope := bias * STEPS, bias
 	if wires { // a little nearer than what they are the edges of

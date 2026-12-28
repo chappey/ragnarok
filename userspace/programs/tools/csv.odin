@@ -3,8 +3,8 @@ package tools
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:pattern"
-import "lib:vt"
+import "lib:terminal/vt"
+import "lib:text/pattern"
 
 /*
 Picks, sorts and shows the columns of a CSV file, which is held as a whole: its text, and lists of its cells and rows.

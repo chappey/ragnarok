@@ -1,7 +1,7 @@
 package read
 
 import "lib:ipc"
-import "lib:pattern"
+import "lib:text/pattern"
 import "lib:ui"
 
 /*

@@ -2,10 +2,10 @@ package backup
 
 import "lib:crypto/hash"
 import "lib:fmt"
+import "lib:fs/walk"
 import "lib:ipc"
 import "lib:math"
-import "lib:tool"
-import "lib:walk"
+import "lib:system/tool"
 
 /*
 Files as they were at a run, into any folder. Each gets its name only if it has what the list says, so a restore that

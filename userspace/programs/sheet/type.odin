@@ -1,11 +1,11 @@
 package sheet
 
-import "lib:app"
-import "lib:calc"
+import "lib:document/calc"
+import "lib:document/sheet"
 import "lib:fmt"
-import "lib:keys"
-import "lib:sheet"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 /*
 The cell that is being typed. A formula can take the names of cells from the grid: where one can stand, the arrows and the

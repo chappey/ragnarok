@@ -1,7 +1,7 @@
 package update
 
-import "lib:fat"
 import "lib:fmt"
+import "lib:fs/fat"
 import "lib:ipc"
 
 // Where a file of the new system is read from: the folder that it was brought to, or, if it is not there, the system that

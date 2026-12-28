@@ -1,13 +1,13 @@
 package paint
 
-import "lib:app"
 import "lib:draw"
+import "lib:draw/image"
 import "lib:dsa"
 import "lib:fmt"
-import "lib:image"
 import "lib:ipc"
 import "lib:sys"
 import "lib:ui"
+import "lib:ui/app"
 
 /*
 The picture as a file: one that was given by itself, which need not be there yet, one in the folder for pictures, or any

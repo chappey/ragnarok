@@ -1,10 +1,10 @@
 package read
 
-import "lib:app"
-import "lib:cite"
+import "lib:document/parts"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:parts"
+import "lib:system/cite"
+import "lib:ui/app"
 
 /*
 Our own documents cite each other, as in "Services 22.13", and here that becomes a link. A document is one of ours if it has

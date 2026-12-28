@@ -1,20 +1,20 @@
 package sheet
 
-import "lib:app"
-import "lib:calc"
+import "lib:ui/app"
+import "lib:document/calc"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:paper"
-import "lib:keys"
-import "lib:office"
-import "lib:sheet"
-import "lib:theme"
+import "lib:document/paper"
+import "lib:ui/keys"
+import "lib:document/office"
+import "lib:document/sheet"
+import "lib:ui/theme"
 import "lib:ui"
-import "lib:xml"
+import "lib:encoding/xml"
 
 /*
-Workbooks of other programs (.xlsx). lib:sheet reads all sheets of them into ours. Here is the choice of one if they are too
+Workbooks of other programs (.xlsx). lib:document/sheet reads all sheets of them into ours. Here is the choice of one if they are too
 much together, and the list of what did not come along. The file that was opened is never written to by itself: it becomes a new .sheet.
 */
 

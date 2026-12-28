@@ -6,8 +6,8 @@ and sees nothing else of the screen. With a pipe instead of the folder, the pict
 package screenshot
 
 import "base:intrinsics"
+import "lib:draw/image"
 import "lib:fmt"
-import "lib:image"
 import "lib:ipc"
 import "lib:sys"
 import "lib:time"

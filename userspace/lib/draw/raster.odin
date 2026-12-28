@@ -464,7 +464,7 @@ group_add :: proc "contextless" (r: ^Raster, row: ^Row, group: []Piece, top, win
 	}
 }
 
-// As lib:font does it: the order on lines through the middle of each band counts for all of it.
+// As lib:draw/font does it: the order on lines through the middle of each band counts for all of it.
 @(private)
 group_sample :: proc "contextless" (r: ^Raster, row: ^Row, group: []Piece, top, winding: i32, samples: i32) {
 	height := 256 / samples

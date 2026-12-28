@@ -1,10 +1,10 @@
 package browse
 
 import "base:intrinsics"
-import "lib:charset"
+import "lib:encoding/charset"
 import "lib:ipc"
-import "lib:url"
-import "lib:wrap"
+import "lib:net/url"
+import "lib:web/wrap"
 
 /*
 What came from servers, as long as there is room: pages, sheets and pictures. The bytes of each are a chain of blocks,

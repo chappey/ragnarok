@@ -2,10 +2,10 @@ package wm
 
 import "lib:draw"
 import "lib:ipc"
-import "lib:keys"
-import "lib:theme"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // The month, below the clock in the bar, with a dot for each day that has events and those that are left today: `remind`
 // tells us, as we never read the calendar. A click on a day opens it there. Services 5.6, 91

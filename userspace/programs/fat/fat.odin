@@ -4,7 +4,7 @@ It has no way to a disk but to ask for blocks of its one partition. Drivers 10
 */
 package fat_service
 
-import "lib:fat"
+import "lib:fs/fat"
 import "lib:ipc"
 
 // Where sectors are kept in the memory it shares with the disk, behind what a file is read into

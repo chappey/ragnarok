@@ -1,8 +1,8 @@
 package exfat
 
 import "base:intrinsics"
-import "lib:fat"
 import "lib:fmt"
+import "lib:fs/fat"
 import "lib:ipc"
 import "lib:math"
 

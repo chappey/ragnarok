@@ -3,10 +3,10 @@ package wm
 import "base:intrinsics"
 import "lib:draw"
 import "lib:ipc"
-import "lib:settings"
-import "lib:theme"
+import "lib:system/settings"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/theme"
 
 /*
 What programs have to say to a user who may not look at them: for a while at the top right of the screen, and in a

@@ -1,6 +1,6 @@
 package inspect
 
-import "lib:inflate"
+import "lib:compress/inflate"
 
 // PNG pictures, still and animated. https://www.w3.org/TR/png-3/
 

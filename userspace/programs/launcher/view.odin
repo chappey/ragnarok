@@ -1,11 +1,11 @@
 package launcher
 
-import "lib:app"
 import "lib:draw"
-import "lib:opener"
-import "lib:theme"
-import "lib:tool"
+import "lib:system/opener"
+import "lib:system/tool"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // The picture: a field to type in, the apps of every day, the list, and at the bottom the tabs.
 

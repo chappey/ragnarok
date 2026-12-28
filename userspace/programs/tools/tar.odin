@@ -1,13 +1,13 @@
 package tools
 
-import "lib:inflate"
+import "lib:compress/inflate"
 import "lib:ipc"
-import archive "lib:tar"
-import "lib:tool"
-import "lib:walk"
-import "lib:zstd"
+import archive "lib:compress/tar"
+import "lib:system/tool"
+import "lib:fs/walk"
+import "lib:compress/zstd"
 
-// tar archives, also packed with gzip or Zstandard. lib:tar reads them and checks every name. As they can only be read from
+// tar archives, also packed with gzip or Zstandard. lib:compress/tar reads them and checks every name. As they can only be read from
 // the front, all of one is gone through before the first file is written, and then once more. Services 7.15
 
 NAMES_MOST :: NAMES_SLOTS / 2 // of files and of the folders that they are in

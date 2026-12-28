@@ -1,6 +1,6 @@
 package launcher
 
-import "lib:calc"
+import "lib:document/calc"
 import "lib:fmt"
 import "lib:math"
 

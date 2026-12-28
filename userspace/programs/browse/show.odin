@@ -1,11 +1,11 @@
 package browse
 
 import "lib:fmt"
-import "lib:html"
 import "lib:ipc"
-import "lib:layout"
-import "lib:page"
-import "lib:url"
+import "lib:net/url"
+import "lib:web/html"
+import "lib:web/layout"
+import "lib:web/page"
 
 // The page in front: from its entry to a tree, its places on the window, and what is found or selected in it.
 
@@ -492,7 +492,7 @@ out_of :: proc "contextless" (node: html.Id) -> ^layout.Out {
 
 // -- Links --
 
-// For lib:css
+// For lib:web/css
 link_visited :: proc "contextless" (_: rawptr, node: html.Id) -> bool {
 	href, _ := html.attr(&g_page.d, node, "href")
 	a: Address
@@ -719,7 +719,7 @@ selection_copy :: proc "contextless" () {
 	}
 }
 
-// Tells lib:page what to mark, of what is in sight.
+// Tells lib:web/page what to mark, of what is in sight.
 marks_make :: proc "contextless" () {
 	p := g_page
 	p.mark_count = 0

@@ -9,14 +9,14 @@ Minesweeper. Services 34
 */
 package mines
 
-import "lib:app"
 import "lib:draw"
-import "lib:font"
+import "lib:draw/font"
 import "lib:ipc"
-import "lib:keys"
 import "lib:math"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 CELL_MOST    :: 48 // pixels, our choice
 CELL_LEAST   :: 5

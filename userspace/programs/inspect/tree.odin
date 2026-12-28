@@ -1,9 +1,9 @@
 package inspect
 
 import "lib:draw"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // The tree of what the file consists of, beside its bytes or, in a narrow window, in their place.
 

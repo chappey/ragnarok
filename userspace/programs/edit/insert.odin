@@ -1,7 +1,7 @@
 package edit
 
 import "lib:ipc"
-import "lib:keys"
+import "lib:ui/keys"
 
 // Typing, at all cursors at once.
 

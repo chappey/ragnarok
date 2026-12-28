@@ -1,12 +1,12 @@
 package read
 
-import "lib:charset"
+import "lib:document/office"
 import "lib:draw"
+import "lib:encoding/charset"
+import "lib:encoding/xml"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:office"
 import "lib:ui"
-import "lib:xml"
 
 /*
 What is shown: a book of lines or a file of pages. There are two of them, one on show and one that a new version of

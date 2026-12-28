@@ -63,7 +63,7 @@ scan :: proc "contextless" (name: []u8) -> bool {
 	return true
 }
 
-// The elements are those that lib:wifi reads in the frames of others. The firmware writes the channel into its element.
+// The elements are those that lib:net/wifi reads in the frames of others. The firmware writes the channel into its element.
 probe_fill :: proc "contextless" (p: ^Scan_Probe) {
 	PROBE_REQUEST      :: 0x40
 	ELEMENT_NAME       :: 0

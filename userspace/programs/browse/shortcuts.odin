@@ -1,12 +1,12 @@
 package browse
 
-import "lib:app"
 import "lib:ipc"
-import "lib:keys"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 // The keys that do the same wherever the keyboard is, as people know them from other browsers. Services 65.22
 
-// The key with Shift also where lib:keys leaves it out: letters with Control or Alt, and those that every text has.
+// The key with Shift also where lib:ui/keys leaves it out: letters with Control or Alt, and those that every text has.
 key_with_shift :: proc "contextless" (key: keys.Key) -> keys.Key {
 	with := key & (keys.CONTROL | keys.ALT)
 	plain := key &~ with

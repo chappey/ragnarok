@@ -1,9 +1,9 @@
 package browse
 
-import "lib:css"
-import "lib:html"
-import "lib:keys"
-import "lib:page"
+import "lib:ui/keys"
+import "lib:web/css"
+import "lib:web/html"
+import "lib:web/page"
 
 // Moving through what a field holds by its rows as they are seen, and by clicks. Services 65.5
 
@@ -14,7 +14,7 @@ Row :: struct {
 }
 
 @(private = "file")
-EDGE :: 2 // pixels left of the text, as lib:page draws it
+EDGE :: 2 // pixels left of the text, as lib:web/page draws it
 @(private = "file")
 g_wish: f32 // how far from the left Up and Down want to stay, or -1
 

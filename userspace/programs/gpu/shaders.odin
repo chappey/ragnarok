@@ -1,12 +1,12 @@
 package gpu_service
 
-import "lib:gpu"
+import "lib:draw/gpu"
 
 /*
 All shaders that there are, in the assembly of TGSI: https://docs.mesa3d.org/gallium/tgsi.html. No program can bring one, as
 what the card is told ends in a compiler on the computer that runs this machine. Security 3.40
 
-They do for each pixel what shade.odin in lib:gpu does at the corners of blocks, with the same formulas and in the same
+They do for each pixel what shade.odin in lib:draw/gpu does at the corners of blocks, with the same formulas and in the same
 order, so that both backends make the same picture. A shader is put together from parts, and the parts agree on this:
 
   TEMP[0]   where it is in the world       TEMP[4]   to the eye, and in w the square of how far

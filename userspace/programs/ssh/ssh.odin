@@ -1,6 +1,6 @@
 /*
 Work on another machine: a shell or a command there (ssh), a file to or from it (scp), and the key that proves who
-one is (ssh-keygen). lib:ssh knows the protocol; here are the connection, the questions to a person, and the files.
+one is (ssh-keygen). lib:net/ssh knows the protocol; here are the connection, the questions to a person, and the files.
 Services 59
 */
 package ssh
@@ -9,9 +9,9 @@ import "base:intrinsics"
 import "lib:crypto/random"
 import "lib:fmt"
 import "lib:ipc"
-import ssh "lib:ssh"
+import ssh "lib:net/ssh"
 import "lib:sys"
-import "lib:tool"
+import "lib:system/tool"
 
 PORT          :: 22 // https://www.rfc-editor.org/rfc/rfc4253.html#section-4.1
 KNOWN         :: "known_hosts" // in the folder 1:/.ssh, as others call them too

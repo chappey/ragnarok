@@ -4,13 +4,13 @@ import "core:fmt"
 import "core:slice"
 import "core:strings"
 
-NAMES :: "userspace/lib/url/names.bin"
+NAMES :: "userspace/lib/net/url/names.bin"
 
 /*
-Makes what lib:url needs for names of sites in all languages from files that lie side by side in one folder. From
+Makes what lib:net/url needs for names of sites in all languages from files that lie side by side in one folder. From
 https://www.unicode.org/Public/17.0.0/: idna/IdnaMappingTable.txt; UnicodeData.txt, Scripts.txt, ScriptExtensions.txt,
 extracted/DerivedBidiClass.txt and extracted/DerivedJoiningType.txt in ucd/. confusables.txt is from .../Public/security/latest/.
-userspace/lib/url/names_table.odin reads what comes out and says what is in it.
+userspace/lib/net/url/names_table.odin reads what comes out and says what is in it.
 */
 names_make :: proc(folder: string) {
 	u := Unicode{folder = folder}

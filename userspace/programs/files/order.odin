@@ -3,9 +3,9 @@ package files
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // The order of a folder, and the small menu that chooses it. Services 23.14
 

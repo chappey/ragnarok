@@ -1,11 +1,11 @@
 package tracker
 
-import "lib:app"
 import "lib:draw"
-import "lib:song"
-import "lib:studio"
-import "lib:theme"
+import "lib:media/song"
+import "lib:media/studio"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // The page with all that makes up the sound that is picked. The letters only play here, and a change is heard in the song at once.
 

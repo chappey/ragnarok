@@ -1,9 +1,9 @@
 package tools
 
-import "lib:diff"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:tool"
+import "lib:system/tool"
+import "lib:text/diff"
 
 // Differences between texts, and what applies them. Services 7.8, 26
 

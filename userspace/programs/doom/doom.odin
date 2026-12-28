@@ -2,13 +2,13 @@
 // Try: put doom1.wad in /doom, and choose doom in the launcher
 package doom
 
-import "lib:app"
 import "lib:draw"
 import "lib:dsa"
 import "lib:fmt"
-import "lib:game"
 import "lib:ipc"
 import "lib:math"
+import "lib:ui/app"
+import "lib:ui/game"
 
 RATE      :: 35 // ticks in a second
 WAD_BYTES :: 32 * 1024 * 1024 // our choice

@@ -1,7 +1,7 @@
 package clock
 
-import "lib:alarms"
 import "lib:fmt"
+import "lib:system/alarms"
 
 // The stopwatch and the timers, without a window. The caller tells them what time it is, in microseconds.
 

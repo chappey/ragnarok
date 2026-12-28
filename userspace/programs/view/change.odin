@@ -1,11 +1,11 @@
 package view
 
-import "lib:app"
 import "lib:draw"
+import "lib:draw/image"
 import "lib:fmt"
-import "lib:image"
 import "lib:ipc"
-import "lib:theme"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // Cutting, turning and mirroring what is shown, and saving that beside the original, which stays as it is.
 

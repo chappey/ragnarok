@@ -1,14 +1,14 @@
 package gift
 
 import "base:intrinsics"
-import "lib:app"
 import "lib:draw"
+import "lib:draw/font"
+import "lib:draw/gpu"
 import "lib:fmt"
-import "lib:font"
-import "lib:gpu"
 import "lib:ipc"
-import "lib:keys"
 import "lib:math"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 /*
 A gift, to be opened on Christmas.

@@ -1,14 +1,14 @@
 package files
 
-import "lib:app"
 import "lib:draw"
+import "lib:encoding/ini"
 import "lib:fmt"
-import "lib:ini"
 import "lib:ipc"
-import "lib:keys"
-import "lib:opener"
-import "lib:theme"
+import "lib:system/opener"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 Choosing a file or folder for another program, which the window manager starts this one for. It looks the same but for the line at

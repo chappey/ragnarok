@@ -1,16 +1,16 @@
 package tracker
 
-import "lib:app"
 import "lib:draw"
-import "lib:flac"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:song"
-import "lib:studio"
-import "lib:synth"
-import "lib:theme"
+import "lib:media/flac"
+import "lib:media/song"
+import "lib:media/studio"
+import "lib:media/synth"
+import "lib:media/wave"
 import "lib:ui"
-import "lib:wave"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // Recordings as sounds: from WAV and FLAC files into the song, and their part of the page of a sound. The memory for them is
 // only there while a song has any.

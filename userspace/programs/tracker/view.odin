@@ -1,13 +1,13 @@
 package tracker
 
-import "lib:app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:song"
-import "lib:studio"
-import "lib:synth"
-import "lib:theme"
+import "lib:media/song"
+import "lib:media/studio"
+import "lib:media/synth"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // From top to bottom: the song and what it sounds like, the order of its patterns, how to write, the pattern, and at its side
 // the sounds.

@@ -1,7 +1,7 @@
 package synth_app
 
-import "lib:beat"
-import "lib:synth"
+import "lib:media/beat"
+import "lib:media/synth"
 
 /*
 Phrases that repeat while one plays over them. All of them run on one clock, the song, which counts frames. The first one says

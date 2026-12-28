@@ -1,8 +1,8 @@
 package edit
 
 import "lib:ipc"
-import "lib:keys"
-import "lib:pattern"
+import "lib:text/pattern"
+import "lib:ui/keys"
 
 // Finding things: a pattern in the whole text or in what is selected, a character, the other one of two brackets.
 

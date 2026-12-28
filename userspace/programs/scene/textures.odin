@@ -1,6 +1,6 @@
 package scene
 
-import "lib:gpu"
+import "lib:draw/gpu"
 import "lib:math"
 
 // Surfaces that come from a formula. They repeat without a seam, as the noise in them does.

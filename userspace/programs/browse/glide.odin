@@ -1,8 +1,8 @@
 package browse
 
-import "lib:html"
 import "lib:ipc"
-import "lib:page"
+import "lib:web/html"
+import "lib:web/page"
 
 /*
 Moving the page, or a box in it, over a few pictures, so that the eye can follow. Where it goes is known from the start,

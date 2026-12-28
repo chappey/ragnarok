@@ -1,9 +1,9 @@
 package browse
 
 import "lib:draw"
-import "lib:html"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
+import "lib:web/html"
 
 /*
 The small pictures of sites, on tabs, before the address and beside bookmarks. They are kept in the one size that they

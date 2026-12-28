@@ -1,7 +1,7 @@
 package edit
 
-import "lib:diff"
 import "lib:ipc"
+import "lib:text/diff"
 
 /*
 What has changed since the text was read or saved, line by line, for the marks beside the numbers. A copy of the file

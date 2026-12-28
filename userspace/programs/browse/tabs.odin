@@ -1,12 +1,12 @@
 package browse
 
 import "base:intrinsics"
-import "lib:app"
-import "lib:charset"
+import "lib:encoding/charset"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:url"
-import "lib:wrap"
+import "lib:net/url"
+import "lib:ui/app"
+import "lib:web/wrap"
 
 /*
 Tabs, and where each has been. Only the tab in front has its page as a tree; the others only know what they showed, and
@@ -17,7 +17,7 @@ TABS_MOST    :: 12 // our choice
 ENTRIES_MOST :: 24 // our choice: pages that one can go back to
 TITLE_BYTES  :: 96
 
-// As much of a title as there is room for. With a part of a character or a blank at the end lib:ini would not take it.
+// As much of a title as there is room for. With a part of a character or a blank at the end lib:encoding/ini would not take it.
 title_cut :: proc "contextless" (title: string) -> string {
 	count := min(len(title), TITLE_BYTES)
 	for count > 0 && (count < len(title) && title[count] & 0xC0 == 0x80 || title[count - 1] == ' ') {

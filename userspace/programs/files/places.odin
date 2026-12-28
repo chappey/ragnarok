@@ -1,14 +1,14 @@
 package files
 
-import "lib:app"
 import "lib:draw"
+import "lib:encoding/ini"
 import "lib:fmt"
-import "lib:ini"
 import "lib:ipc"
-import "lib:keep"
-import "lib:keys"
-import "lib:theme"
+import "lib:system/keep"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 The places at the left side: the folders that were given, those that apps keep their files in as far as they are there,

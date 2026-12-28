@@ -1,6 +1,6 @@
 package scene
 
-import "lib:gpu"
+import "lib:draw/gpu"
 import "lib:math"
 
 // What is there to see, and how a picture of it is drawn. Knows nothing of a window.

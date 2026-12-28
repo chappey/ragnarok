@@ -1,9 +1,9 @@
 package files
 
-import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:ui"
+import "lib:ui/app"
 
 // Two folders side by side, what others change in them, and going to a path that is typed. Services 23.10, 23.12
 

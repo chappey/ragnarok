@@ -1,10 +1,10 @@
 package play
 
-import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
-import "lib:tool"
+import "lib:system/tool"
+import "lib:ui/app"
 
 /*
 Playlists, and what follows what.

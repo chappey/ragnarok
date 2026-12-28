@@ -5,10 +5,10 @@ that it was given, each in a tab, and can reach nothing else. Services 8
 package edit
 
 import "base:intrinsics"
-import "lib:app"
 import "lib:ipc"
-import "lib:keys"
-import "lib:settings"
+import "lib:system/settings"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 Mode :: enum u8 {
 	Normal,

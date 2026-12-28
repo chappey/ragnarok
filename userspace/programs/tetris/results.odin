@@ -1,10 +1,10 @@
 package tetris
 
-import "lib:app"
+import "lib:encoding/ini"
 import "lib:fmt"
-import "lib:ini"
 import "lib:ipc"
-import "lib:keep"
+import "lib:system/keep"
+import "lib:ui/app"
 
 // The best games. One that ends is new until the file has it, so it is not lost if another window writes that just then.
 

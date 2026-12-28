@@ -1,0 +1,543 @@
+#+vet !unused-procedures
+/*
+Style sheets: which look each element of a page has. Services 62
+
+CSS Syntax 3, of December 2021     https://www.w3.org/TR/css-syntax-3/
+Selectors 4, of January 2026       https://www.w3.org/TR/selectors-4/
+Cascading and Inheritance 5, of January 2022  https://www.w3.org/TR/css-cascade-5/
+Conditional Rules 3, of August 2024           https://www.w3.org/TR/css-conditional-3/
+Nesting 1, of January 2026                    https://www.w3.org/TR/css-nesting-1/
+Environment Variables 1, of September 2025    https://www.w3.org/TR/css-env-1/
+Values and Units 4                 https://www.w3.org/TR/css-values-4/
+Custom Properties 1                https://www.w3.org/TR/css-variables-1/
+Grid Layout 1, of March 2025       https://www.w3.org/TR/css-grid-1/
+Media Queries 4                    https://www.w3.org/TR/mediaqueries-4/
+Backgrounds and Borders 3          https://www.w3.org/TR/css-backgrounds-3/
+Masking 1, for mask-image, and what is clipped away   https://www.w3.org/TR/css-masking-1/
+Transforms 1, in the plane         https://www.w3.org/TR/css-transforms-1/
+Sizing 4, for aspect-ratio         https://www.w3.org/TR/css-sizing-4/
+Containment 3, for @container, of August 2022 https://www.w3.org/TR/css-contain-3/
+Lists and Counters 3, of November 2020        https://www.w3.org/TR/css-lists-3/
+Animations 1, of March 2023        https://www.w3.org/TR/css-animations-1/
+
+The parts that pages made of text need. Left out: movement, filters, columns, fonts from the network,
+@scope and revert-layer. A property or value that is not known here is passed over, as the syntax wants it, and what
+stood there before it counts.
+*/
+package css
+
+import "lib:encoding/charset"
+import "lib:web/html"
+
+Span :: html.Span // of Sheets.bytes
+Id   :: html.Id
+
+// A length, or a word in its place
+Len :: struct {
+	px:   f32,
+	part: i16, // in 1/100 of a percent of something that only the layout knows
+	kind: Len_Kind,
+}
+#assert(size_of(Len) == 8)
+
+Len_Kind :: enum u8 {
+	Length,
+	Auto,
+	None, // no limit
+	Min_Content,
+	Max_Content,
+	Fit_Content,
+}
+
+Side :: enum u8 {
+	Top,
+	Right,
+	Bottom,
+	Left,
+}
+
+// Properties are one of these four kinds, and those of the fourth have fields of their own.
+Lengths :: enum u8 {
+	Width, Height, Min_Width, Min_Height, Max_Width, Max_Height,
+	Top, Right, Bottom, Left,
+	Margin_Top, Margin_Right, Margin_Bottom, Margin_Left,
+	Padding_Top, Padding_Right, Padding_Bottom, Padding_Left,
+	Border_Top_Width, Border_Right_Width, Border_Bottom_Width, Border_Left_Width,
+	Radius_Top_Left, Radius_Top_Right, Radius_Bottom_Right, Radius_Bottom_Left,
+	Flex_Basis, Row_Gap, Column_Gap,
+	Background_X, Background_Y,
+	Vertical_Shift, // with the word baseline
+	Text_Indent, Letter_Spacing, Word_Spacing, Spacing_X, Spacing_Y, // the last two: border-spacing
+}
+LENGTHS_INHERITED :: bit_set[Lengths; u64]{.Text_Indent, .Letter_Spacing, .Word_Spacing, .Spacing_X, .Spacing_Y}
+
+Words :: enum u8 {
+	Display, Position, Float, Clear, Overflow_X, Overflow_Y, Box_Sizing,
+	Border_Top_Style, Border_Right_Style, Border_Bottom_Style, Border_Left_Style,
+	Flex_Direction, Flex_Wrap, Justify_Content, Align_Items, Align_Self, Align_Content,
+	Table_Layout, Vertical_Align, Background_Repeat, Background_Attachment,
+	Visibility, Font_Style, Text_Align, Text_Transform, White_Space, Overflow_Wrap, Word_Break,
+	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side, Justify_Items, Justify_Self, Grid_Flow,
+	Clip, Clip_Path, // hidden if they leave nothing
+	Text_Overflow,
+	Box_Orient, // of a -webkit-box, vertical or horizontal
+	Pointer_Events, // none if it lets the pointer through
+	Scrollbar_Width,
+}
+WORDS_INHERITED :: bit_set[Words; u64] {
+	.Visibility, .Font_Style, .Text_Align, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .List_Style_Type,
+	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events,
+}
+
+Colors :: enum u8 {
+	Border_Top_Color, Border_Right_Color, Border_Bottom_Color, Border_Left_Color, Background_Color, Color,
+}
+
+Others :: enum u8 {
+	Font_Size, Font_Weight, Font_Family, Line_Height, Flex_Grow, Flex_Shrink, Order, Opacity, Z_Index, Decoration,
+	Decoration_Color, Decoration_Style, Decoration_Thickness, Underline_Offset,
+	Background_Image, Mask, Content,
+	Grid_Columns, Grid_Rows, Grid_Auto_Columns, Grid_Auto_Rows, Grid_Areas, Column_Start, Column_End, Row_Start, Row_End,
+	Background_Size, Mask_Size, Mask_Position, Mask_Repeat, Fill, Stroke, Stroke_Width,
+	Transform, Translate, Rotate, Scale, Transform_Origin,
+	Box_Shadow, Object_Fit, Object_Position, Background_Origin, Background_Clip,
+	Container_Type, Container_Name, Aspect_Ratio, Counter_Reset, Counter_Increment, Counter_Set,
+	Outline_Style, Outline_Width, Outline_Offset, Outline_Color, // the style is worked out first
+	Quotes,
+	Animation_Name, Animation_Duration, Animation_Delay, Animation_Count, Animation_Direction, Animation_Fill, Animation_Play, // see animate.odin
+	Line_Clamp,
+	Text_Shadow,
+}
+
+// All of them in one row
+@(private)
+Property :: distinct u8
+@(private)
+P_WORDS  :: len(Lengths)
+@(private)
+P_COLORS :: P_WORDS + len(Words)
+@(private)
+P_OTHERS :: P_COLORS + len(Colors)
+@(private)
+PROPERTIES :: P_OTHERS + len(Others)
+
+@(private)
+of_length :: #force_inline proc "contextless" (p: Lengths) -> Property {
+	return Property(p)
+}
+@(private)
+of_word :: #force_inline proc "contextless" (p: Words) -> Property {
+	return Property(P_WORDS + int(p))
+}
+@(private)
+of_color :: #force_inline proc "contextless" (p: Colors) -> Property {
+	return Property(P_COLORS + int(p))
+}
+@(private)
+of_other :: #force_inline proc "contextless" (p: Others) -> Property {
+	return Property(P_OTHERS + int(p))
+}
+
+Family :: enum u8 {
+	Sans,
+	Serif,
+	Mono,
+	Icons, // a font of the page that draws one picture for the name of it. We only leave its place
+}
+
+Decoration :: enum u8 {
+	Underline,
+	Overline,
+	Through,
+}
+
+// How the lines at a text look: as the element says that they are from. https://www.w3.org/TR/css-text-decor-4/#line-decoration
+Line_Look :: struct {
+	color:         u32,
+	has_color:     bool, // else it is that of the text, until the style is done
+	style:         Line_Style,
+	is_auto:       bit_set[Line_Measure; u8],
+	thick, offset: f32, // in pixels, the latter from the baseline down
+	size, up:      f32, // of the font of that element, and how far the text stands above its baseline
+}
+
+Line_Style :: enum u8 {
+	Solid,
+	Double,
+	Dotted,
+	Dashed,
+	Wavy,
+}
+
+Line_Measure :: enum u8 {
+	Thick,
+	Offset,
+}
+
+// How one element looks
+Style :: struct {
+	length:      [Lengths]Len,
+	color:       [Colors]u32, // 0xAARRGGBB
+	word:        [Words]Word,
+	size:        f32, // of the font, in pixels
+	line:        f32, // the height of a line in pixels, if line_factor is 0
+	line_factor: f32, // that many times the size, or LINE_NORMAL
+	weight:      u16,
+	family:      Family,
+	decoration:  bit_set[Decoration; u8],
+	look:        Line_Look, // of those lines
+	under:       f32, // text-underline-offset for the lines of this element and those in it, or UNDER_AUTO
+	grow, shrink, opacity: f32,
+	order, z:    i16,
+	z_auto:      bool,
+	quotes:      u8, // its place in Sheets.quotes, or 0
+	clamp:       u8, // the lines that it shows, or 0 for all
+	letter:      u8, // how much further on the style of its ::first-letter is, or 0
+	picture:     Span, // all layers of the background, for grounds_of
+	shadowed:    bool,
+	text_shadow: Span, // for text_shadows_of
+	masked:      bool, // the background is only to be seen through a picture, that of Rare.mask
+	content:     Span, // for ::before and ::after, with \" \" around texts, as it stands in the sheet
+	before, after: u32, // the styles of those two, or 0
+	scope:       u32, // of custom properties
+	rare:        u32, // its place in Sheets.rares, or 0
+	near:        [2]u16, // the containers around it whose width and whose height is known, or 0
+}
+
+LINE_NORMAL :: f32(-1) // the height of a line is what the font wants
+UNDER_AUTO  :: f32(-1e6) // a line under a text is where the font wants it
+
+// What few elements have. All of it is as in a sheet, and empty if that says nothing.
+Rare :: struct {
+	columns, rows, auto_columns, auto_rows, areas: Span, // of a grid, for tracks_read and areas_read
+	lines: [4]Span, // in a grid, for line_read: first and last column, first and last row
+	ground_size, ground_origin, mask, mask_size, mask_at, mask_repeat: Span, // see ground.odin
+	fill, stroke, stroke_width: Span, // of a part of an SVG drawing
+	transform, translate, rotate, scale, origin: Span, // see move.odin
+	shadow, fit, fit_at, ground_clip: Span, // see shine.odin
+	counter_reset, counter_increment, counter_set: Span, // see counters.odin
+	ratio:      f32, // aspect-ratio: how wide it is for its height, or 0
+	ratio_auto: b32, // a picture keeps its own, if it has one
+	outline:    Outline,
+	container_name: Span, // see container.odin
+	container:  u16, // its place in Sheets.containers, or 0
+	contains:   Contain,
+	_:          u8,
+}
+
+// A line around a box that takes no room. https://www.w3.org/TR/css-ui-4/#outline-props
+Outline :: struct {
+	width, offset: f32,
+	color: u32,
+	style: Word, // .None, also if none was asked for
+}
+
+rare_of :: #force_inline proc "contextless" (c: ^Sheets, s: ^Style) -> ^Rare {
+	return &c.rares[s.rare]
+}
+
+NONE :: Span{} // `content: none`, and no picture
+
+// Memory of the caller for all style sheets of a page and the styles of its elements
+Sheets :: struct {
+	bytes:        []u8,
+	used:         int,
+	selectors:    []Selector,
+	selector_count: int,
+	parts:        []Part,
+	signs:        []u64, // what each selector speaks of, see sign.odin
+	sign_count:   int, // so many are made
+	sign_names:   [64]u64, // a bit for each name that any of them has, by its hash
+	sign_all:     bool, // one of them is too deep to look into
+	part_count:   int,
+	decls:        []Decl,
+	decl_count:   int,
+	styles:       []Style, // 0 is what the root inherits
+	style_count:  int,
+	made_count:   int, // those of elements. Behind them are the ones that lib:web/layout adds, which begin again each time
+	rares:        []Rare, // 0 is empty
+	rare_count:   int,
+	scopes:       []Scope,
+	scope_count:  int,
+	customs:      []Custom,
+	custom_count: int,
+	shared:       [SHARED]u32, // scopes by a hash of what is in them: see scope_share
+	imports:      [IMPORTS_MOST]Import,
+	import_count: int,
+	sheet_ends:   [SHEETS_MOST]Sheet_End, // where the text of each ends in `bytes`
+	sheet_count:  int,
+	cut:          bool, // there was no room for all of it
+	width, height: f32, // of the window
+	zoom:         f32, // how large a pixel of a sheet is
+	origin:       Origin, // of what is being read
+	layer:        u16, // and its layer, or 0
+	layers:       [LAYERS_MOST]Layer, // 0 is for all that is in none
+	layer_count:  int,
+	nest:         Nest, // the rule around the one that is being read
+	queries:      [QUERIES_MOST]Query, // from 1 on
+	query_count:  int,
+	query:        u16, // the @container around the rule that is being read, or 0
+	containers:   [CONTAINERS_MOST]Container, // from 1 on
+	container_count: int,
+	quotes:       [QUOTES_MOST]Span, // the marks for each depth in turn; 0 is for ours, and 1 is without any
+	quotes_count: int,
+	has_near:     bool, // a length is a part of one of them
+	in_has:       bool, // a :has() is being read
+	scope:        Id, // of the Question that is being asked, or 0
+	scripts:      bool, // of the page are run. For the caller to set
+	local:        u16, // the sheet for shadow trees that is being read, or 0. See shadow.odin
+	locals:       [LOCALS_MOST]u64, // the keys of those
+	local_count:  int,
+	uses:         [USES_MOST]Use,
+	use_count:    int,
+	has_context:  bool, // some rule has a :host-context()
+	root, host:   Id, // of the shadow tree whose rules are held against an element, or 0
+	item_name:    Span, // of the counter of list items, if a sheet asks for that
+	passed_over:  bool, // a value had something in it that is not known here
+	asked:        [ASKED_MOST]Asked, // the media queries that the sheets have, and what came out
+	asked_count:  int, // or more
+	buckets:      [BUCKETS]u32,
+	above:        Above, // while styles are made
+	marks:        Marks, // by marks_open: what has to be made again
+	has_letters:  bool, // some element has a ::first-letter
+	shows_attrs:  bool, // the text of some ::before or ::after has an attr()
+	registered:   [REGISTERED_MOST]Registered,
+	registered_count: int,
+	keyframes:    [KEYFRAMES_MOST]Keyframes,
+	keyframes_count: int,
+	own_scope:    u32, // the variables that the element itself sets, while its style is made, or 0
+	d:            ^html.Document,
+	plain:        bool, // by the caller: what the elements say about their own looks does not count
+	is_visited:   Visited,
+	names:        []u64, // see sift.odin. Empty: all rules are kept
+	missed:       []u64,
+	misses, sifts, lacks: bool, // one bit of `missed` is set; rules are left out now; and one of those is needed
+	repeats:      bool, // this sheet comes again, so only the order of its layers counts
+	is_state:     Is_State, // nil: nothing is, but what the page says is checked
+	has_state:    proc "contextless" (user_ptr: rawptr, id: Id, name: string) -> bool, // one that a script gave its element
+	user_ptr:     rawptr,
+	animated:     proc "contextless" (user_ptr: rawptr, id: Id, index: int) -> string, // declarations from the animations that a script made for an element, each in its turn, and "" after the last
+	animated_user_ptr: rawptr,
+	root_size:    f32,
+	steps:        int, // of selectors, for this element
+	all_steps:    int,
+	work:         int, // grows with all that is looked at for selectors, so that a caller can say what something cost
+	has_left:     int, // how much more :has() can look at
+	animate_left: int, // and how much more animations can
+	find_left:    int, // how many more variables are looked at
+	anchor:       Id, // the element that a :has() is looked at for
+	is_made:      bool, // the styles were, since `begin`
+	sheets_used, sheets_decls: int, // `used` and `decl_count` before that
+	winners:      [PROPERTIES]^Decl,
+	expanded:     ^Decl, // whose longhands are at the end of `decls`
+	expanded_at, expanded_count: int,
+	replaced:     int, // variables of it
+}
+
+Is_State :: #type proc "contextless" (user_ptr: rawptr, id: Id, state: State) -> bool
+QUOTES_MOST :: 32 // our choice
+
+Visited :: #type proc "contextless" (user_ptr: rawptr, id: Id) -> bool
+
+IMPORTS_MOST :: 32 // our choice
+ASKED_MOST   :: 1024 // our choice: with more, a window of another size reads all sheets again
+LAYERS_MOST  :: 128 // our choice. Those beyond count as the layer around them
+SHEETS_MOST  :: 128 // our choice: whose pictures are found. There can be more
+@(private)
+BUCKETS      :: 1024
+@(private)
+SHARED       :: 512
+
+@(private)
+Asked :: struct {
+	media: Span,
+	fits:  bool,
+}
+
+@(private)
+Sheet_End :: struct {
+	end, number: u32,
+}
+
+// A sheet that has to come before the one that asked for it
+Import :: struct {
+	url:   Span,
+	sheet: u32, // the number that the caller gave the sheet
+	layer: Span, // the name of the layer it goes into, for sheet_add
+	layered: bool, // it goes into one, which has no name if that is empty
+}
+
+// https://www.w3.org/TR/css-cascade-5/#layering
+@(private)
+Layer :: struct {
+	name:   Span,
+	parent: u16,
+	rank:   u16, // what is in a higher one wins
+}
+
+// What & stands for. https://www.w3.org/TR/css-nesting-1/#nest-selector
+@(private)
+Nest :: struct {
+	inside:      bool,
+	list:        u32, // selectors as in :is()
+	specificity: u32,
+}
+
+@(private)
+Origin :: enum u8 {
+	Browser,
+	Author,
+}
+
+Scope :: struct {
+	parent, first, count: u32,
+}
+
+// One variable that an element sets, or all of a rule that it takes them from
+Custom :: struct {
+	name, value:  Span, // of one from the element itself, whose declarations are not kept
+	first, count: u32, // or where they are among the declarations. There can be others between them
+	important:    bool, // of those only the ones that are, or only the others
+}
+
+REGISTERED_MOST :: 256 // our choice: Tailwind 4 has some 80 of them
+
+// What an @property says of a variable
+@(private)
+Registered :: struct {
+	name, initial: Span,
+	inherits:      bool,
+	has_initial:   bool, // which can be empty
+}
+
+text_of :: proc "contextless" (c: ^Sheets, s: Span) -> string {
+	return string(c.bytes[s.at:][:s.count])
+}
+
+@(private)
+span :: proc "contextless" (from, to: int) -> Span {
+	return {u32(from), u32(to - from)}
+}
+
+// Adds text behind all other.
+@(private)
+keep :: proc "contextless" (c: ^Sheets, text: string) -> Span {
+	if c.used + len(text) > len(c.bytes) {
+		c.cut = true
+		return {}
+	}
+	at := c.used
+	copy(c.bytes[at:], text)
+	c.used += len(text)
+	return span(at, c.used)
+}
+
+// Without any sheet or style: all that `question_begin` needs
+empty :: proc "contextless" (c: ^Sheets, d: ^html.Document) {
+	c.d = d
+	c.used, c.selector_count, c.part_count = 1, 1, 0
+	c.sign_count, c.sign_names, c.sign_all = 1, {}, false
+	c.cut, c.is_made = false, false
+	c.local, c.root, c.host = 0, 0, 0
+}
+
+// Begins anew, for a window of that size.
+begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, zoom := f32(1)) {
+	empty(c, d)
+	c.zoom = zoom
+	c.decl_count, c.style_count = 0, 0
+	c.scope_count, c.custom_count, c.import_count, c.sheet_count = 1, 0, 0, 0
+	c.shows_attrs = false
+	c.layer, c.layer_count, c.layers[0], c.nest = 0, 1, {}, {}
+	c.item_name = {}
+	c.query, c.query_count, c.container_count, c.has_near = 0, 1, 1, false
+	c.quotes_count, c.asked_count, c.registered_count = 2, 0, 0
+	c.keyframes_count = 0
+	c.in_has, c.anchor, c.has_left = false, 0, HAS_ALL_STEPS_MOST
+	trees_forget(c)
+	c.animate_left = ANIMATE_STEPS_MOST
+	c.buckets = {}
+	c.width, c.height = width, height
+	sift_begin(c)
+	c.origin = .Browser
+	sheet_read(c, DEFAULTS, 0)
+	if d.quirks {
+		sheet_read(c, DEFAULTS_QUIRKS, 0)
+	}
+	if c.scripts {
+		sheet_read(c, "noscript { display: none !important }", 0)
+	}
+	c.origin = .Author
+}
+
+/*
+Another size of the window or of all that is in it. False if the sheets have to be read again, from `begin` on, as another
+part of them counts now. If not, it is enough to make the styles.
+*/
+resize :: proc "contextless" (c: ^Sheets, width, height: f32, zoom := f32(1)) -> bool {
+	if c.width == width && c.height == height && c.zoom == zoom {
+		return true
+	}
+	if c.asked_count > len(c.asked) {
+		return false
+	}
+	c.width, c.height, c.zoom = width, height, zoom
+	for one in c.asked[:c.asked_count] {
+		if media_fits(c, int(one.media.at), int(one.media.at + one.media.count)) != one.fits {
+			return false
+		}
+	}
+	c.container_count = 1 // how large they are now is not known
+	return true
+}
+
+// Adds a sheet of the page, behind the others. `number` is only for its imports and pictures, and `layer` for a sheet
+// that was imported into one. For one with a file of its own `said` is what the server says about it, or .Unknown.
+// `comes_again`: the same one follows once more, in the same layer, so that all of its rules win over those of this one.
+sheet_add :: proc "contextless" (c: ^Sheets, text: string, number := 0, layer := "", layered := false, said := charset.Encoding.Utf8, comes_again := false) {
+	if c.sheet_count == 0 {
+		c.sheet_ends[0] = {u32(c.used), 0} // our own
+		c.sheet_count = 1
+	}
+	if layered {
+		at := c.used
+		name := keep(c, layer)
+		c.layer = layer_of(c, at, at + int(name.count))
+	}
+	c.repeats = comes_again
+	sheet_read(c, text, u32(number), said)
+	c.repeats = false
+	c.layer = 0
+	if last := &c.sheet_ends[c.sheet_count - 1]; int(last.number) == number { // as when each rule comes on its own
+		last.end = u32(c.used)
+	} else if c.sheet_count < SHEETS_MOST {
+		c.sheet_ends[c.sheet_count] = {u32(c.used), u32(number)}
+		c.sheet_count += 1
+	}
+}
+
+// The number of the sheet that a text stands in, as its URLs are relative to that. 0 for what is not from a sheet,
+// and for what came together from variables.
+sheet_of :: proc "contextless" (c: ^Sheets, s: Span) -> int {
+	for sheet in c.sheet_ends[:c.sheet_count] {
+		if s.at < sheet.end {
+			return int(sheet.number)
+		}
+	}
+	return 0
+}
+
+// Whether a sheet with that attribute `media` counts now. Ask it when that is to be added.
+sheet_fits :: proc "contextless" (c: ^Sheets, media: string) -> bool {
+	kept := keep(c, media)
+	return media_asked(c, int(kept.at), int(kept.at + kept.count))
+}
+
+// Whether a list of media queries, as an attribute has it, fits this window.
+media_matches :: proc "contextless" (c: ^Sheets, text: string) -> bool {
+	at := c.used
+	keep(c, text)
+	fits := media_fits(c, at, c.used)
+	c.used = at
+	return fits
+}

@@ -1,12 +1,12 @@
 package files
 
-import "lib:app"
 import "lib:draw"
-import "lib:keys"
-import "lib:opener"
-import "lib:theme"
-import "lib:tool"
+import "lib:system/opener"
+import "lib:system/tool"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // Opening a file with another app than the usual one, once or from now on. Services 23.21
 

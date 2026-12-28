@@ -1,7 +1,7 @@
 package read
 
 import "lib:draw"
-import "lib:font"
+import "lib:draw/font"
 import "lib:ipc"
 
 /*

@@ -1,8 +1,8 @@
 package read
 
-import "lib:parts"
-import "lib:xml"
-import "lib:zip"
+import "lib:compress/zip"
+import "lib:document/parts"
+import "lib:encoding/xml"
 
 /*
 The text of an EPUB book, which is a ZIP archive with a list of its parts and their order. EPUB 3.3, 4.2.6.3.1 and 5.7:

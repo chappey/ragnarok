@@ -6,11 +6,11 @@ package wallpaper
 
 import "base:intrinsics"
 import "lib:draw"
-import "lib:image"
+import "lib:draw/image"
+import "lib:draw/svg"
 import "lib:ipc"
-import "lib:svg"
 import "lib:sys"
-import "lib:theme"
+import "lib:ui/theme"
 
 @(export, link_name="program_main")
 program_main :: proc "c" (start: ^ipc.Start) -> ! {

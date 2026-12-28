@@ -1,11 +1,11 @@
 package sheet
 
-import "lib:calc"
+import "lib:document/calc"
+import "lib:document/sheet"
 import "lib:draw"
 import "lib:ipc"
-import "lib:sheet"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 /*
 The sheets of a file below the grid. The window has a cursor and a place for the open one, and keeps those of the others here.

@@ -1,14 +1,14 @@
 package files
 
-import "lib:app"
 import "lib:draw"
+import "lib:fs/walk"
 import "lib:ipc"
-import "lib:keys"
-import "lib:settings"
-import "lib:theme"
+import "lib:system/settings"
 import "lib:time"
 import "lib:ui"
-import "lib:walk"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // What there is to know about the picked entry, or about all that are marked. What is in folders is counted in short
 // slices, so the window stays awake. Services 23.16

@@ -3,7 +3,7 @@ package notes
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:pattern"
+import "lib:text/pattern"
 import "lib:ui"
 
 // The texts of all notes in memory, the tags in them, and the filter, which looks into both.

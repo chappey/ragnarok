@@ -2,9 +2,9 @@ package tetris
 
 import "lib:draw"
 import "lib:fmt"
-import "lib:game"
 import "lib:ipc"
-import "lib:theme"
+import "lib:ui/game"
+import "lib:ui/theme"
 
 // All is measured in cells of the board, so it is the same picture in a window of any size. Only the text stays large
 // enough to read.
@@ -31,7 +31,7 @@ g_drawn: struct { // what the last picture was drawn for
 	theme:         theme.Name,
 }
 
-g_text: int // pixels of one em in this picture, as lib:game keeps the characters of one size
+g_text: int // pixels of one em in this picture, as lib:ui/game keeps the characters of one size
 
 view_draw :: proc "contextless" (canvas: draw.Surface) {
 	paused := (g_paused || game.is_paused()) && !g_game.over

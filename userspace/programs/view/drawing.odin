@@ -1,7 +1,7 @@
 package view
 
-import "lib:image"
-import "lib:svg"
+import "lib:draw/image"
+import "lib:draw/svg"
 
 // SVG. The picture of it is drawn anew for each size of the window and each zoom, so it stays sharp. To be cut,
 // turned, mirrored, copied or saved it is fixed: a picture like the others, in the size that the file gives it.

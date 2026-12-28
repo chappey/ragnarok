@@ -1,9 +1,9 @@
 package bridge
 
+import "lib:encoding/json"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:json"
-import "lib:tool"
+import "lib:system/tool"
 
 // All that somebody needs to know who has never seen this system. It comes from the registry, so it is
 // always what the prompt has as well. Services 22, 24.4

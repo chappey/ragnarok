@@ -3,9 +3,9 @@ package terminal
 import "base:intrinsics"
 import "lib:ipc"
 import "lib:sys"
-import "lib:keys"
+import "lib:ui/keys"
 import "lib:ui"
-import "lib:wifi/typed"
+import "lib:net/wifi/typed"
 
 // `wifi`: the network service does all of it, and this asks and waits. Services 4.18
 

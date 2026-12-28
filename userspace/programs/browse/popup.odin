@@ -1,12 +1,12 @@
 package browse
 
 import "lib:draw"
+import "lib:draw/image"
 import "lib:fmt"
-import "lib:image"
 import "lib:ipc"
-import "lib:page"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
+import "lib:web/page"
 
 // The menu of a bookmark, a tab or what is on the page, which the right button opens beside it. Services 65.17, 65.25, 65.28
 

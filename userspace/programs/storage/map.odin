@@ -2,8 +2,8 @@ package storage
 
 import "lib:draw"
 import "lib:ipc"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 /*
 Draws the map of tiles.odin. The picture of it is kept, so the pointer only puts a frame on it: a new one is made when

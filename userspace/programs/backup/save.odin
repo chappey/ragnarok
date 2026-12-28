@@ -2,10 +2,10 @@ package backup
 
 import "lib:crypto/hash"
 import "lib:fmt"
+import "lib:fs/walk"
 import "lib:ipc"
 import "lib:math"
-import "lib:tool"
-import "lib:walk"
+import "lib:system/tool"
 
 /*
 One run: it finds out what has changed since the last one, and only then changes the backup. What leaves now/ goes to

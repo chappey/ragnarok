@@ -1,9 +1,9 @@
 package clock
 
-import "lib:app"
 import "lib:draw"
-import "lib:font"
+import "lib:draw/font"
 import "lib:ui"
+import "lib:ui/app"
 
 /*
 Digits of any size. A font.Renderer ends at 48 pixels, so these come straight from the outlines of the font of the

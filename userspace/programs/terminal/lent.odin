@@ -3,11 +3,11 @@ package terminal
 import "base:intrinsics"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
 import "lib:sys"
-import "lib:theme"
-import "lib:tool"
-import "lib:vt"
+import "lib:system/tool"
+import "lib:terminal/vt"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 A program that `talks` can have the whole screen and all keys, until it gives them back or ends. The title says which
@@ -17,7 +17,7 @@ Services 9.14
 
 LENT       :: u64(1) << 63 // in g_places: the rest is a cell of its screen, and not one of our own characters
 LENT_BYTES :: 2 * size_of(vt.Cell) * CELLS_MOST
-CELLS_MOST :: 48 * 1024 // as lib:font has
+CELLS_MOST :: 48 * 1024 // as lib:draw/font has
 LENT_PART  :: 8 * 1024 // our choice: how much of its output is taken between two looks at the keys
 
 g_lent: struct {

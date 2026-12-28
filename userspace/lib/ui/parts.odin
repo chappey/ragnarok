@@ -2,7 +2,7 @@
 package ui
 
 import "lib:draw"
-import "lib:theme"
+import "lib:ui/theme"
 
 // Parts beside those that nearly every window has.
 

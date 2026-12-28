@@ -3,7 +3,7 @@ package edit
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
+import "lib:ui/keys"
 
 // What is done with all that is selected. Each of these is one edit, however many selections there are.
 

@@ -8,12 +8,12 @@ Calculator, with a mode for programmers. Services 43
 */
 package calc
 
-import "lib:app"
-import "lib:calc"
+import "lib:document/calc"
 import "lib:ipc"
-import "lib:keys"
 import "lib:math"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 ENTRIES_MOST :: 100 // our choice: in the history of each mode. The oldest one goes first
 WHOLE_MOST   :: f64(1 << 53) // up to here an f64 has every whole number

@@ -1,9 +1,9 @@
 package read
 
 import "lib:draw"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // All pages of a PDF as small pictures, to go to one of them. They are tiles like any others, so only those in sight
 // are drawn, and what has no room goes.

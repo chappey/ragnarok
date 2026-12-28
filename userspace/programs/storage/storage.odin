@@ -9,10 +9,10 @@ What takes the space on a disk: every folder with all that is in it, the largest
 */
 package storage
 
-import "lib:app"
 import "lib:ipc"
-import "lib:keys"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 WORK_US :: 15_000 // our choice: between two looks at what the user does
 SHOW_US :: 250_000 // our choice: between two pictures while it reads

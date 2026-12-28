@@ -1,9 +1,9 @@
 package img
 
-import "lib:image"
+import "lib:draw/image"
 import "lib:ipc"
 import "lib:math"
-import "lib:tool"
+import "lib:system/tool"
 
 /*
 A blur by the bell curve, across each row and then down over the rows, which are kept in a ring. So it needs no

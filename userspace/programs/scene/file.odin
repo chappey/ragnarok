@@ -1,10 +1,10 @@
 package scene
 
-import "lib:app"
+import "lib:draw/gpu"
 import "lib:fmt"
-import "lib:gpu"
 import "lib:ipc"
 import "lib:sys"
+import "lib:ui/app"
 
 /*
 A model from a file: the first thing that the program was given. An OBJ names other files with its materials and pictures.

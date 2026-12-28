@@ -1,10 +1,10 @@
 package browse
 
 import "lib:draw"
-import "lib:html"
+import "lib:draw/svg"
 import "lib:ipc"
-import "lib:page"
-import "lib:svg"
+import "lib:web/html"
+import "lib:web/page"
 
 /*
 SVG drawings: files, those in data URLs, and those that stand in the page. Each is drawn in just the size in which it is

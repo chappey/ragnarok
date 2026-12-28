@@ -1,6 +1,6 @@
 package edit
 
-import "lib:charset"
+import "lib:encoding/charset"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"

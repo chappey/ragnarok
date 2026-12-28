@@ -1,13 +1,13 @@
 package browse
 
-import "lib:app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:keys"
-import "lib:page"
 import "lib:sys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
+import "lib:web/page"
 
 /*
 Memory that the machine may not have, as all programs together can want more than there is. ipc.memory_new ends the

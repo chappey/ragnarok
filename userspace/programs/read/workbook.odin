@@ -1,9 +1,9 @@
 package read
 
+import "lib:document/office"
+import "lib:document/sheet"
+import "lib:encoding/xml"
 import "lib:ipc"
-import "lib:office"
-import "lib:sheet"
-import "lib:xml"
 
 // Workbooks of office programs, only to look at: each sheet is a heading and a table of the results that are in the file.
 
@@ -78,7 +78,7 @@ text_add :: proc "contextless" (b: ^Book, text: string) {
 	}
 }
 
-// lib:office calls it as it goes through the file, also where there is nothing to show.
+// lib:document/office calls it as it goes through the file, also where there is nothing to show.
 office_watch :: proc "contextless" (_: rawptr) -> bool {
 	loading_check()
 	return true

@@ -1,10 +1,10 @@
 package storage
 
-import "lib:app"
 import "lib:draw"
 import "lib:fmt"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // Characters
 SIZE_WIDTH  :: 12

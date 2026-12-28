@@ -5,9 +5,9 @@ import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
-import "lib:theme"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/theme"
 
 // The bar: a few pills at one side of each monitor, with the desktop between them and a little behind them. Services 5.6
 

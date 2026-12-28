@@ -2,10 +2,10 @@ package terminal
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:shell"
+import "lib:terminal/shell"
 
 /*
-What was typed goes to lib:shell, which takes it apart and says what to run. A script does what a person at this
+What was typed goes to lib:terminal/shell, which takes it apart and says what to run. A script does what a person at this
 prompt could do, and no more. Services 9.3, 70
 */
 

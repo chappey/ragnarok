@@ -1,13 +1,13 @@
 package play
 
 import "base:intrinsics"
-import "lib:app"
-import "lib:flac"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:midi"
-import "lib:mp3"
-import "lib:wave"
+import "lib:media/flac"
+import "lib:media/midi"
+import "lib:media/mp3"
+import "lib:media/wave"
+import "lib:ui/app"
 
 // From the file to the mixer: blocks of samples, resampled to its rate, and cut to 16 bits.
 

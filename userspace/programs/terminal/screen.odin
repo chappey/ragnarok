@@ -2,12 +2,12 @@ package terminal
 
 import "base:intrinsics"
 import "lib:draw"
+import "lib:draw/font"
 import "lib:fmt"
-import "lib:font"
 import "lib:ipc"
-import "lib:shown"
 import "lib:sys"
-import "lib:theme"
+import "lib:system/shown"
+import "lib:ui/theme"
 
 /*
 What is shown: all that was printed, in one long row of characters that the window breaks into lines

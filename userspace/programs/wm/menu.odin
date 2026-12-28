@@ -2,9 +2,9 @@ package wm
 
 import "lib:draw"
 import "lib:ipc"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // What the window manager shows itself above everything: a list to pick from, or to read.
 

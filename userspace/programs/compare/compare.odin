@@ -12,11 +12,11 @@ Shows how two texts or two folders differ, and copies changes from one text to t
 */
 package compare
 
-import "lib:app"
-import "lib:diff"
 import "lib:ipc"
-import "lib:keys"
+import "lib:text/diff"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 ASIDE      :: 8 // our choice: columns that a key moves
 WORK_US    :: 8_000 // our choice: of comparing folders, between two looks at the keys

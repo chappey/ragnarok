@@ -1,11 +1,11 @@
 package settings
 
 import "base:intrinsics"
-import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
 import "lib:sys"
+import "lib:ui/app"
 
 // What is not in the file: sound, and what the network and the kernel tell.
 

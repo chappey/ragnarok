@@ -1,7 +1,7 @@
 package vid
 
-import "lib:mkv"
-import "lib:tool"
+import "lib:media/mkv"
+import "lib:system/tool"
 
 /*
 Out of black at the start of a video, and into black at its end, with the sound. Pictures between the two stay as they

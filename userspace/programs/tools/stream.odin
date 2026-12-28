@@ -3,7 +3,7 @@ package tools
 import "base:intrinsics"
 import "lib:ipc"
 import "lib:sys"
-import "lib:tool"
+import "lib:system/tool"
 
 // Input in chunks, and lines of text. Services 7.3
 
@@ -163,7 +163,7 @@ at_end :: proc "contextless" () -> bool {
 	return g_from == g_to
 }
 
-// The rest is in lib:tool, for tools in programs of their own as well.
+// The rest is in lib:system/tool, for tools in programs of their own as well.
 put         :: tool.put
 put_bytes   :: tool.put_bytes
 put_line    :: tool.put_line

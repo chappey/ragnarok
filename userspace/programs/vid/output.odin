@@ -1,11 +1,11 @@
 package vid
 
+import "lib:draw/image"
 import "lib:dsa"
 import "lib:fmt"
-import "lib:image"
 import "lib:ipc"
-import "lib:mkv"
-import "lib:tool"
+import "lib:media/mkv"
+import "lib:system/tool"
 
 MUX_BYTES :: 2 << 20 // our choice
 

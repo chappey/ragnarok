@@ -14,14 +14,14 @@ Notes and tasks: the .md and .txt files of one folder, each change of which is s
 package notes
 
 import "base:intrinsics"
-import "lib:app"
+import "lib:document/paper"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
-import "lib:opener"
-import "lib:paper"
-import "lib:tool"
+import "lib:system/opener"
+import "lib:system/tool"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 SETTLE_US :: u64(200_000) // our choice: after a change from elsewhere, as many of them come together
 
@@ -164,7 +164,7 @@ message_set :: proc "contextless" (parts: ..string) {
 	}
 }
 
-// Counts the programs of ours that have ended. lib:app takes these messages when it draws, but they stay in the ring.
+// Counts the programs of ours that have ended. lib:ui/app takes these messages when it draws, but they stay in the ring.
 edits_ended :: proc "contextless" () -> (any: bool) {
 	q := &ipc.g_start.messages
 	pushed := intrinsics.atomic_load(&q.pushed)

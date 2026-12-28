@@ -1,9 +1,9 @@
 package maps
 
 import "base:intrinsics"
-import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:ui/app"
 
 /*
 Tiles from the server of OpenStreetMap, as its policy asks: only those in sight, few at a time, with a name that says who

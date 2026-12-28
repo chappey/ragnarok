@@ -1,5 +1,5 @@
 /*
-Shows 3D models, and three scenes of its own that try out lib:gpu. Services 78
+Shows 3D models, and three scenes of its own that try out lib:draw/gpu. Services 78
 
   scene.odin     the window, the keys and the mouse, and what is written over the picture
   stage.odin     what is there to see, and how it is drawn
@@ -10,16 +10,16 @@ Shows 3D models, and three scenes of its own that try out lib:gpu. Services 78
 package scene
 
 import "base:intrinsics"
-import "lib:app"
 import "lib:draw"
+import "lib:draw/font"
+import "lib:draw/gpu"
 import "lib:fmt"
-import "lib:font"
-import "lib:gpu"
 import "lib:ipc"
-import "lib:keys"
 import "lib:math"
 import "lib:sys"
-import "lib:theme"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 CONTEXT_BYTES :: 27 << 20 // our choice, for models and textures. Without a card, the backend needs its own besides
 PICTURE_US    :: 1_000_000 / 60 // our choice: no more pictures than that

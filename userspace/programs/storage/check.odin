@@ -1,8 +1,8 @@
 package storage
 
-import "lib:app"
 import "lib:ipc"
 import "lib:ui"
+import "lib:ui/app"
 
 /*
 A volume on which a change was cut short, as by a power cut, is marked. This says so, has its service look over all of it,

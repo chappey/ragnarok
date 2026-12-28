@@ -1,13 +1,13 @@
 package files
 
-import "lib:app"
 import "lib:draw"
+import "lib:draw/image"
+import "lib:draw/svg"
 import "lib:fmt"
-import "lib:image"
 import "lib:ipc"
-import "lib:svg"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 /*
 Folders as tiles, with small pictures of the pictures in them. Up to a fixed number of those is kept, in memory that

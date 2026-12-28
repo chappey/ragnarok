@@ -2,7 +2,7 @@ package record
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:mkv"
+import "lib:media/mkv"
 import "lib:time"
 import "lib:ui"
 

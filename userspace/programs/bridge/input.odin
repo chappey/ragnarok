@@ -1,12 +1,12 @@
 package bridge
 
 import "base:intrinsics"
+import "lib:encoding/json"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:json"
-import "lib:keys"
-import "lib:machine"
 import "lib:sys"
+import "lib:system/machine"
+import "lib:ui/keys"
 
 // Keys and the mouse, as if somebody sat there, and what the machine says about itself. Services 24.11
 

@@ -4,8 +4,8 @@ import "base:intrinsics"
 import "lib:math"
 
 /*
-Surfaces of one color each, which lib:gpu would light at every corner of 8 by 8 pixels. Here a face gets its light once, and
-its rows are filled four pixels at a time, which is ten times as fast in an emulator. The depths are those of lib:gpu, so
+Surfaces of one color each, which lib:draw/gpu would light at every corner of 8 by 8 pixels. Here a face gets its light once, and
+its rows are filled four pixels at a time, which is ten times as fast in an emulator. The depths are those of lib:draw/gpu, so
 both can draw into one picture.
 */
 
@@ -68,7 +68,7 @@ facets_measure :: proc "contextless" (f: ^Facets) {
 	f.center, f.radius = (low + high) / 2, math.length(high - low) / 2
 }
 
-// What light makes of each face. The screen shows about the root of light, as in lib:gpu.
+// What light makes of each face. The screen shows about the root of light, as in lib:draw/gpu.
 facets_light :: proc "contextless" (f: ^Facets, w: ^Weather) {
 	for &face in f.faces[:f.face_count] {
 		n := math.Vector3{f32(face.normal.x), f32(face.normal.y), f32(face.normal.z)} / 127
@@ -114,7 +114,7 @@ facets_draw :: proc "contextless" (v: ^View, f: ^Facets, w: ^Weather, some: []Fa
 			continue
 		}
 		color := face.lit
-		if fog_by > 0 { // as in lib:gpu: x / (1 + x), of the square of the distance
+		if fog_by > 0 { // as in lib:draw/gpu: x / (1 + x), of the square of the distance
 			x := max((a.away + b.away + c.away) / 3, 0) * fog_by >> 16 // of 1024
 			x = x * x >> 10
 			color = colors_mix(color, fog, u32(x * 256 / (1024 + x)))

@@ -3,11 +3,11 @@
 // Each file here has one part of that; draw.odin puts the window together.
 package files
 
-import "lib:app"
+import "lib:ui/app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:opener"
-import "lib:keys"
+import "lib:system/opener"
+import "lib:ui/keys"
 import "lib:ui"
 
 // What the keys go to: the list, or a line that is being typed or answered.

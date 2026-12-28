@@ -1,0 +1,822 @@
+#+vet !unused-procedures
+/*
+Where everything on a page goes: from the tree and the styles of its elements to a list of what to draw. Services 63
+
+CSS 2.2, of April 2016             https://www.w3.org/TR/CSS22/
+Display 3, Box Model 3, Sizing 3   https://www.w3.org/TR/css-display-3/ https://www.w3.org/TR/css-box-3/ https://www.w3.org/TR/css-sizing-3/
+Flexible Box Layout 1              https://www.w3.org/TR/css-flexbox-1/
+Grid Layout 1, of March 2025       https://www.w3.org/TR/css-grid-1/
+Positioned Layout 3, Text 3        https://www.w3.org/TR/css-position-3/ https://www.w3.org/TR/css-text-3/
+Sizing 4, for aspect-ratio         https://www.w3.org/TR/css-sizing-4/
+Overflow 3, Transforms 1           https://www.w3.org/TR/css-overflow-3/ https://www.w3.org/TR/css-transforms-1/
+
+Blocks with margins that collapse, floats, lines, tables, flex containers, grids and positioned boxes. Left out:
+columns, text from right to left, and justified text.
+What scrolls, stays in sight or is transformed is laid out as if it did not, and has a Frame that says so.
+
+The library knows neither fonts nor pictures; it asks for their sizes. All lengths are in pixels.
+*/
+package layout
+
+import "lib:web/css"
+import "lib:web/html"
+
+Id :: html.Id
+
+Kind :: enum u8 {
+	Block, // it has other blocks in it
+	Lines, // text and what stands in it, of the block around it
+	Table,
+	Group,
+	Row,
+	Cell,
+	Caption,
+	Column,
+	Flex,
+	Grid,
+	Picture, // anything that brings its own size
+	Control,
+}
+
+Box :: struct {
+	node:    Id, // 0: nobody wrote it
+	style:   u32,
+	kind:    Kind,
+	solid:   bool, // Lines: there is something in it to see
+	floats, out: bool, // it floats, or is positioned
+	waits:   bool, // it is in Layout.waiting
+	has_legend: bool, // and that is the first child
+	sized:   bool, // `least` and `most` are known
+	line_wide: bool, // in a line
+	shared:  bool, // its borders collapse with those beside it
+	is_flat: bool, // the margins above and below it are one
+	vague:   bool, // in a flex container: a height in it is a part of another one
+	definite: bool, // there too: it was laid out for the height that it has
+	fixed:   bool, // there too: `flexed` is the last word. Positioned: its area of a grid is (flexed, base, w, h), see areas_give
+	has_columns: bool, // Table: some of its children are columns
+	depth:   u8,
+	columns, rows: u16, // that a cell or a column spans
+	column, row: u16, // where a cell or an item of a grid begins
+	parent, first, last, next: u32,
+	x, y, w, h: f32, // the border box, from that of the parent
+	margin:  [css.Side]f32,
+	pad:     [css.Side]f32, // border and padding
+	inner:   f32, // `least` for what is in it alone, whatever width was asked for
+	least, most: f32, // widths of the border box: as narrow as it can be, and as wide as it wants to be
+	baseline: f32, // of the first line, from the top, or -1
+	last_line: f32, // of the last one
+	flexed, base, floor: f32, // in a flex container: the width it gets, and those that it begins with and stops at
+
+	above, below: f32, // Table: the heights of the captions over and under it
+	item:    u32, // Lines: the first item. Others: the inline element around it, or 0
+	frag_first, frag_count: u32, // Lines: its frags. Grid with a position: those in it that are in Layout.waiting
+	frame:   u16, // of what is in it
+	is_shown: bool, // `frame` is known
+	edges:   [css.Side]u8, // the widths of the borders that it shares, a half of which is in `pad`
+}
+
+Item_Kind :: enum u8 {
+	Text,
+	Open, // an inline element begins
+	Close,
+	Atom, // a box in a line
+	Float,
+	Out, // a positioned box, which only leaves its place here
+	Break, // <br>
+	Chance, // <wbr>
+}
+
+Item :: struct {
+	kind:  Item_Kind,
+	again: bool, // Open: it began before the block that stands in front of these lines
+	node:  Id,
+	style: u32,
+	box:   u32,
+	next:  u32,
+	above: u32, // the Open around it
+	frag:  u32, // Open: what draws its box in this line, or 0
+	text:  string,
+}
+
+// A part of a line, from the corner of its Lines
+Frag :: struct {
+	kind:  Out_Kind,
+	ends:  bit_set[End; u8],
+	apart: u8, // 0, or which one of Line.apart its baseline is from, or ALONE
+	node:  Id,
+	style: u32,
+	box:   u32,
+	above: u32, // the inline element that it is of, or 0
+	x, y, w, h: f32, // y is the way up from the baseline until the line is done
+	ascent: f32,
+	text:  string,
+}
+
+End :: enum u8 { // of the box of an inline element: which ends are in this line
+	Left,
+	Right,
+	To_Top, // a box hangs from the top of the line, or stands on its bottom
+	To_Bottom,
+	Bare, // Back: the borders are not to be seen here, as in a row or a table whose cells draw them
+	Shared, // Back: a half of each border is outside of the box
+	Part, // Back: only what a cell shows of the background of a larger box, see `gap_x`
+}
+
+Out_Kind :: enum u8 {
+	Back, // background and borders of a box
+	Text,
+	Picture,
+	Control,
+	Marker, // of a list. Without text it is a disc, a circle or a square
+	Bars, // to see how far a box is scrolled
+	Outline, // around a box or a part of an inline element
+}
+
+// Something to draw, on the page
+Out :: struct {
+	kind:     Out_Kind,
+	ends:     bit_set[End; u8],
+	frame:    u16,
+	inner:    u16, // Bars: the frame that they are for
+	style:    u32,
+	node:     Id,
+	x, y, w, h: f32,
+	baseline: f32, // from y. Part: the y of the larger box
+	gap_x, gap_w: f32, // Back: where a legend breaks its upper border. Part: the larger box
+	gap_h:    f32,
+	text:     string,
+}
+
+Rect :: struct {
+	x, y, w, h: f32,
+}
+
+Frame_Kind :: enum u8 {
+	Cut, // only what is inside of it is seen
+	Scroll, // and what is in it can be moved
+	Fixed, // it stays where it is in the window
+	Sticky, // it stays in sight as long as the box around it is
+	Moved, // by a transform
+}
+
+// What is done to all that has it as its frame, or as one around that
+Frame :: struct {
+	kind:    Frame_Kind,
+	outer:   u16, // 0 is the page
+	node:    Id,
+	style:   u32,
+	using rect: Rect, // Cut and Scroll: the padding box. Sticky and Moved: the border box
+	all_w, all_h: f32, // Cut and Scroll: how large it is inside
+	limit:   Rect, // Sticky: where it can be
+	m:       css.Matrix, // Moved
+}
+
+Float :: struct {
+	left:   bool,
+	box:    u32,
+	x0, x1, y0, y1: f32, // with margins
+}
+
+Measure :: #type proc "contextless" (user_ptr: rawptr, s: ^css.Style, text: string) -> f32
+// The heights of a font above and below the baseline
+Metrics :: #type proc "contextless" (user_ptr: rawptr, s: ^css.Style) -> (ascent, descent: f32)
+// How large a picture is, if that is known. If it is `loose`, only how wide it is for its height.
+Picture_Size :: #type proc "contextless" (user_ptr: rawptr, node: Id) -> (w, h: f32, loose, ok: bool)
+
+Layout :: struct {
+	// From the caller, with memory for all of it
+	d:        ^html.Document,
+	c:        ^css.Sheets,
+	measure:  Measure,
+	metrics:  Metrics,
+	picture_size: Picture_Size,
+	values:   html.Value, // what the controls hold, or nil
+	user_ptr: rawptr,
+	boxes:    []Box,
+	items:    []Item,
+	frags:    []Frag,
+	outs:     []Out,
+	floats:   []Float,
+	columns:  []f32,
+	waiting:  []u32,
+	frames:   []Frame,
+	texts:    []u8, // the text of the page as it is shown
+	width, height: f32, // of the window
+	// The result
+	out_count: int,
+	page_width, page_height: f32,
+	ground:   u32, // the color of the page
+	ground_style: u32, // whose background that is, with its pictures, or 0
+	ground_at: Rect, // and the padding box that they begin at
+	cut:      bool, // there was no room for all of it
+	// While it runs
+	box_count, item_count, frag_count, float_count, column_count, waiting_count, frame_count, text_used: int,
+	laid, laid_most: int, // boxes and words so far, some more than once, and when that ends: see may_repeat
+	content_h: f32, // how high what is in the last box was, with its borders, whatever height was asked for
+	vague:    int, // heights so far that are a part of another one
+	spaced:   bool, // the text so far ends in a space
+	counters: css.Counters, // at the element that is being built
+	last_found: u32, // the box that box_of found the last time
+	letter:   u32, // the style of the element whose ::first-letter is in the next text, or 0
+	clamp:    Clamp, // of the box around what is laid out
+}
+
+// Of a box that only shows so many lines: the last of those. https://www.w3.org/TR/css-overflow-4/#webkit-line-clamp
+@(private)
+Clamp :: struct {
+	left:   int, // lines that it still shows
+	over:   bool, // there are more
+	lines:  u32, // the box that the line is in, or 0
+	first, dots: int, // its frags, the last of which is for the dots, or 0 if they are there
+	right, bottom: f32, // where it ends, from the corner of `lines`
+}
+
+DEPTH_MOST :: 140 // our choice, for the stack that meta/build.odin gives browse: boxes in boxes. What is deeper stands right in the last one
+
+ROUNDS_MOST :: 4 // our choice: how often containers in containers can change what is in them
+
+// Lays out a page, or only what is in `top`. If styles ask how large the containers are, it makes the styles again once
+// that is known. A container is as wide as if it was empty, so one round is enough for all that are not in another one.
+// https://www.w3.org/TR/css-contain-3/#container-queries
+page_lay :: proc "contextless" (l: ^Layout, top := Id(0)) {
+	once_lay(l, top)
+	for _ in 0 ..< ROUNDS_MOST {
+		if !containers_tell(l) {
+			break
+		}
+		css.styles_make(l.c)
+		once_lay(l, top)
+	}
+}
+
+// True if some style has to change for it.
+@(private)
+containers_tell :: proc "contextless" (l: ^Layout) -> (changed: bool) {
+	if l.c.container_count < 2 {
+		return
+	}
+	for &b in l.boxes[1:max(l.box_count, 1)] {
+		if type := contains(l, &b); type != .None {
+			w, h := max(b.w - across(b.pad), 0), max(b.h - upright(b.pad), 0)
+			changed |= css.container_size(l.c, css.rare_of(l.c, &l.c.styles[b.style]).container, w, h if type == .Both else 0)
+		}
+	}
+	return css.containers_end(l.c) || changed
+}
+
+// Whether the size of a box has nothing to do with what is in it. https://www.w3.org/TR/css-contain-3/#containment-types
+@(private)
+contains :: proc "contextless" (l: ^Layout, b: ^Box) -> css.Contain {
+	#partial switch b.kind {
+	case .Block, .Flex, .Grid: return css.rare_of(l.c, &l.c.styles[b.style]).contains if b.node != 0 else .None
+	}
+	return .None
+}
+
+@(private)
+once_lay :: proc "contextless" (l: ^Layout, top: Id) {
+	l.box_count, l.item_count, l.frag_count, l.float_count, l.column_count = 1, 1, 1, 0, 0
+	l.waiting_count, l.frame_count, l.text_used, l.out_count = 0, 1, 0, 0
+	l.c.style_count = l.c.made_count
+	l.cut, l.laid, l.laid_most = false, 0, 0
+	l.frames[0] = {rect = {-1e7, -1e7, 2e7, 2e7}}
+	l.page_width, l.page_height = l.width, 0
+	top := top if top != 0 else l.d.html
+	if top == 0 || l.d.nodes[top].user == 0 {
+		l.ground, l.ground_style = 0xFF_FFFFFF, 0
+		return
+	}
+	l.boxes[0] = {}
+	l.items[0], l.frags[0] = {}, {}
+	root := box_new(l, 0, l.d.nodes[top].user, .Block, top)
+	l.counters.count, l.counters.quoted, l.letter = 0, 0, 0
+	used := l.c.used // names of counters can take some
+	css.counters_enter(l.c, &l.counters, style(l, root), top, html.flat_parent(l.d, top))
+	children_build(l, root, top)
+	l.c.used = used
+	l.laid_most = REPEATS_MOST * (l.box_count + l.item_count + l.text_used / 4) // about as many words as that
+	lay_alone(l, root, l.width, height_around = l.height)
+	l.boxes[root].x = l.boxes[root].margin[.Left]
+	if s := style(l, root); is_auto(s.length[.Margin_Left]) && is_auto(s.length[.Margin_Right]) {
+		l.boxes[root].x = max((l.width - l.boxes[root].w) / 2, 0) // https://www.w3.org/TR/CSS22/visudet.html#blockwidth
+	}
+	l.boxes[root].y = l.boxes[root].margin[.Top]
+	for i := 0; i < l.waiting_count; i += 1 {
+		waiting_lay(l, l.waiting[i])
+	}
+	// https://www.w3.org/TR/css-backgrounds-3/#body-background
+	l.ground, l.ground_style = 0xFF_FFFFFF, 0
+	owner := u32(0)
+	for id in ([2]Id{l.d.html, l.d.body}) {
+		if id == 0 || l.d.nodes[id].user == 0 {
+			continue
+		}
+		if s := css.style_of(l.c, id); s.color[.Background_Color] >> 24 != 0 || s.picture.count > 0 {
+			l.ground = s.color[.Background_Color] if s.color[.Background_Color] >> 24 != 0 else l.ground
+			owner = l.d.nodes[id].user
+			break
+		}
+	}
+	if owner != 0 { // https://www.w3.org/TR/css-backgrounds-3/#root-background
+		b, s := &l.boxes[root], style(l, root)
+		left, top := s.length[.Border_Left_Width].px, s.length[.Border_Top_Width].px
+		l.ground_style = owner
+		l.ground_at = {b.x + left, b.y + top, b.w - left - s.length[.Border_Right_Width].px, b.h - top - s.length[.Border_Bottom_Width].px}
+	}
+	page_show(l, root, owner)
+}
+
+// The color of the page after a change to no more than colors
+ground_color :: proc "contextless" (l: ^Layout) {
+	if l.ground_style != 0 {
+		if color := l.c.styles[l.ground_style].color[.Background_Color]; color >> 24 != 0 {
+			l.ground = color
+		}
+	}
+}
+
+REPEATS_MOST :: 8 // our choice
+
+// Whether a box can be laid out once more, as its place turned out to be another one than was thought. Boxes in each
+// other that all want that double the time with each level. So it is one budget for the page, counted in the work that
+// it costs, whichever box it is for: once it is spent, each box keeps what it has, and what is left is laid out once.
+// A limit for each box would not do, as those multiply.
+@(private)
+may_repeat :: #force_inline proc "contextless" (l: ^Layout) -> bool {
+	return l.laid < l.laid_most
+}
+
+@(private)
+style :: #force_inline proc "contextless" (l: ^Layout, box: u32) -> ^css.Style {
+	return &l.c.styles[l.boxes[box].style]
+}
+
+@(private)
+box_new :: proc "contextless" (l: ^Layout, parent, style_: u32, kind: Kind, node: Id) -> u32 {
+	if l.box_count == len(l.boxes) {
+		l.cut = true
+		return 0
+	}
+	number := u32(l.box_count)
+	l.box_count += 1
+	l.boxes[number] = {node = node, style = style_, kind = kind, parent = parent, columns = 1, rows = 1, baseline = -1, last_line = -1}
+	if parent != 0 {
+		l.boxes[number].depth = l.boxes[parent].depth + 1
+		box_append(l, parent, number)
+	}
+	return number
+}
+
+@(private)
+box_append :: proc "contextless" (l: ^Layout, parent, number: u32) {
+	p := &l.boxes[parent]
+	if p.last != 0 {
+		l.boxes[p.last].next = number
+	} else {
+		p.first = number
+	}
+	p.last = number
+}
+
+// -- Lengths --
+
+@(private)
+length :: #force_inline proc "contextless" (v: css.Len, of: f32) -> f32 {
+	return v.px + f32(v.part) * of / 10000 if v.kind == .Length else 0
+}
+
+@(private)
+is_auto :: #force_inline proc "contextless" (v: css.Len) -> bool {
+	return v.kind != .Length
+}
+
+// Whether a height is known: it has to be in pixels, or a part of something that is known.
+@(private)
+height_of :: proc "contextless" (v: css.Len, of: f32) -> (h: f32, ok: bool) {
+	if v.kind != .Length || (v.part != 0 && of < 0) {
+		return
+	}
+	return length(v, max(of, 0)), true
+}
+
+// Works out margins, borders and paddings from the width around. https://www.w3.org/TR/css-box-3/#box-model
+@(private)
+edges_make :: proc "contextless" (l: ^Layout, box: u32, around: f32) {
+	b := &l.boxes[box]
+	s := style(l, box)
+	b.margin, b.pad = {}, {}
+	if b.kind == .Lines {
+		return
+	}
+	is_collapsed := b.kind == .Table && s.word[.Border_Collapse] == .Collapse
+	if is_collapsed && !b.shared {
+		edges_share(l, box)
+	}
+	for side in css.Side {
+		border := length(s.length[css.Lengths(int(css.Lengths.Border_Top_Width) + int(side))], 0)
+		b.pad[side] = max(length(s.length[css.Lengths(int(css.Lengths.Padding_Top) + int(side))], around), 0) + (border if !b.shared else f32(b.edges[side]) / 2)
+		b.margin[side] = length(s.length[css.Lengths(int(css.Lengths.Margin_Top) + int(side))], around)
+	}
+	if b.kind == .Cell || b.kind == .Row || b.kind == .Group {
+		b.margin = {}
+	}
+	if b.kind == .Row || b.kind == .Group {
+		b.pad = {}
+	} else if is_collapsed { // it has no padding
+		for side in css.Side {
+			b.pad[side] = f32(b.edges[side]) / 2
+		}
+	}
+}
+
+@(private)
+across :: #force_inline proc "contextless" (v: [css.Side]f32) -> f32 {
+	return v[.Left] + v[.Right]
+}
+
+@(private)
+upright :: #force_inline proc "contextless" (v: [css.Side]f32) -> f32 {
+	return v[.Top] + v[.Bottom]
+}
+
+// A width of the border box from a property, or false if it does not say.
+// https://www.w3.org/TR/css-sizing-3/#box-sizing
+@(private)
+width_from :: proc "contextless" (l: ^Layout, box: u32, p: css.Lengths, around: f32) -> (w: f32, ok: bool) {
+	b := &l.boxes[box]
+	s := style(l, box)
+	v := s.length[p]
+	#partial switch v.kind {
+	case .Auto, .None: return
+	case .Min_Content, .Max_Content, .Fit_Content:
+		widths_find(l, box)
+		w = b.least if v.kind == .Min_Content else b.most if v.kind == .Max_Content else clamp(around - across(b.margin), b.least, max(b.most, b.least))
+		return w, true
+	}
+	w = max(length(v, around), 0)
+	if s.word[.Box_Sizing] == .Border_Box {
+		w = max(w, across(b.pad))
+	} else {
+		w += across(b.pad)
+	}
+	return w, true
+}
+
+@(private)
+width_limit :: proc "contextless" (l: ^Layout, box: u32, w, around: f32) -> f32 {
+	w := w
+	if most, ok := width_from(l, box, .Max_Width, around); ok {
+		w = min(w, most)
+	}
+	if least, ok := width_from(l, box, .Min_Width, around); ok {
+		w = max(w, least)
+	}
+	return max(w, across(l.boxes[box].pad))
+}
+
+// -- A width for a height: https://www.w3.org/TR/css-sizing-4/#aspect-ratio --
+
+// How wide a box is for its height, or 0 if nobody says so. Pictures are for picture_measure, and what is in a table
+// has the size that the table gives it.
+@(private)
+ratio_of :: proc "contextless" (l: ^Layout, box: u32) -> f32 {
+	#partial switch l.boxes[box].kind {
+	case .Block, .Flex, .Grid: return css.rare_of(l.c, style(l, box)).ratio
+	}
+	return 0
+}
+
+// Whether the ratio is that of the border box and not of what is in it
+@(private)
+ratio_outside :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	s := style(l, box)
+	return s.word[.Box_Sizing] == .Border_Box && !css.rare_of(l.c, s).ratio_auto
+}
+
+@(private)
+width_by :: proc "contextless" (l: ^Layout, box: u32, ratio, h: f32) -> f32 {
+	b := &l.boxes[box]
+	if ratio_outside(l, box) {
+		return max(h * ratio, across(b.pad))
+	}
+	return max(h - upright(b.pad), 0) * ratio + across(b.pad)
+}
+
+@(private)
+height_by :: proc "contextless" (l: ^Layout, box: u32, ratio, w: f32) -> f32 {
+	b := &l.boxes[box]
+	if ratio_outside(l, box) {
+		return max(w / ratio, upright(b.pad))
+	}
+	return max(w - across(b.pad), 0) / ratio + upright(b.pad)
+}
+
+// The width that follows from a height that is known, `h` or that of the style. What is in the box still fits.
+// https://www.w3.org/TR/css-sizing-4/#aspect-ratio-minimum
+@(private)
+width_ratio :: proc "contextless" (l: ^Layout, box: u32, h, height_around, around: f32) -> (w: f32, ok: bool) {
+	ratio := ratio_of(l, box)
+	if ratio == 0 {
+		return
+	}
+	h := h
+	if h < 0 {
+		h = height_from(l, box, .Height, height_around) or_return
+		h = height_limit(l, box, h, height_around)
+	}
+	w = width_by(l, box, ratio, h)
+	if s := style(l, box); s.length[.Min_Width].kind == .Auto && !scrolls(s.word[.Overflow_X]) {
+		widths_find(l, box)
+		edges_make(l, box, around)
+		w = max(w, l.boxes[box].inner)
+	}
+	return w, true
+}
+
+// Whether what is in a box can be moved in it, so that the box can be smaller. https://www.w3.org/TR/css-overflow-3/#scroll-container
+@(private)
+scrolls :: #force_inline proc "contextless" (overflow: css.Word) -> bool {
+	return overflow != .Visible && overflow != .Clip
+}
+
+// Whether a height that comes from the ratio gives way to what is in the box
+@(private)
+height_gives :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	s := style(l, box)
+	return s.length[.Min_Height].kind == .Auto && !scrolls(s.word[.Overflow_Y])
+}
+
+// The same for the height. `around` is -1 if that is not known.
+@(private)
+height_from :: proc "contextless" (l: ^Layout, box: u32, p: css.Lengths, around: f32) -> (h: f32, ok: bool) {
+	b := &l.boxes[box]
+	s := style(l, box)
+	if v := s.length[p]; v.kind == .Length && v.part != 0 {
+		l.vague += 1
+		if around < 0 {
+			return
+		}
+	}
+	h = height_of(s.length[p], around) or_return
+	if s.word[.Box_Sizing] == .Border_Box {
+		h = max(h, upright(b.pad))
+	} else {
+		h = max(h, 0) + upright(b.pad)
+	}
+	return h, true
+}
+
+@(private)
+height_limit :: proc "contextless" (l: ^Layout, box: u32, h, around: f32) -> f32 {
+	h := h
+	if most, ok := height_from(l, box, .Max_Height, around); ok {
+		h = min(h, most)
+	}
+	if least, ok := height_from(l, box, .Min_Height, around); ok {
+		h = max(h, least)
+	}
+	return max(h, upright(l.boxes[box].pad))
+}
+
+// -- How wide a box wants to be: https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes --
+
+@(private)
+widths_find :: proc "contextless" (l: ^Layout, box: u32) {
+	b := &l.boxes[box]
+	if b.sized {
+		return
+	}
+	b.sized = true
+	b.least, b.most = 0, 0
+	edges_make(l, box, 0)
+	s := style(l, box)
+	least, most: f32
+	switch b.kind if contains(l, b) == .None else .Column {
+	case .Lines: least, most = lines_widths(l, box)
+	case .Block, .Cell, .Caption:
+		beside := f32(0) // floats stand next to each other
+		for child := b.first; child != 0; child = l.boxes[child].next {
+			k := &l.boxes[child]
+			if k.out {
+				continue
+			}
+			widths_find(l, child)
+			extra := across(k.margin)
+			least = max(least, k.least + extra)
+			if k.floats {
+				beside += k.most + extra
+				most = max(most, beside)
+			} else {
+				most = max(most, k.most + extra + (beside if k.kind == .Lines else 0))
+				beside = 0 if k.kind != .Lines else beside
+			}
+		}
+	case .Flex: // https://www.w3.org/TR/css-flexbox-1/#intrinsic-sizes
+		is_row := s.word[.Flex_Direction] == .Row || s.word[.Flex_Direction] == .Row_Reverse
+		wraps := s.word[.Flex_Wrap] != .Nowrap
+		gap := length(s.length[.Column_Gap], 0)
+		count := 0
+		for child := b.first; child != 0; child = l.boxes[child].next {
+			k := &l.boxes[child]
+			if k.out {
+				continue
+			}
+			widths_find(l, child)
+			extra := across(k.margin)
+			if is_row {
+				between := gap if count > 0 else 0
+				lo, hi := flex_widths(l, child)
+				least = max(least, lo + extra) if wraps else least + lo + extra + between
+				most += hi + extra + between
+			} else {
+				least = max(least, k.least + extra)
+				most = max(most, k.most + extra)
+			}
+			count += 1
+		}
+	case .Grid: least, most = grid_widths(l, box)
+	case .Table: least, most = table_widths(l, box)
+	case .Picture, .Control:
+		w, _ := picture_measure(l, box, 0, -1)
+		least, most = w, w
+		if s.length[.Max_Width].part != 0 || s.length[.Width].part != 0 {
+			least = 0
+		}
+		b.least, b.most, b.inner = least, most, least
+		return
+	case .Group, .Row, .Column:
+	}
+	if b.kind != .Table {
+		least += across(b.pad)
+		most += across(b.pad)
+	}
+	b.inner = least
+	if v := s.length[.Width]; b.kind != .Lines && v.kind == .Length && v.part == 0 {
+		w, _ := width_from(l, box, .Width, 0)
+		if b.kind == .Table || b.kind == .Cell {
+			w = max(w, least)
+			least = w if b.kind == .Table else least
+		} else {
+			least = w
+		}
+		most = w
+	}
+	if v := s.length[.Height]; b.kind != .Lines && s.length[.Width].kind == .Auto && v.kind == .Length && v.part == 0 {
+		if ratio := ratio_of(l, box); ratio > 0 {
+			h, _ := height_from(l, box, .Height, -1)
+			w := width_by(l, box, ratio, height_limit(l, box, h, -1))
+			if s.length[.Min_Width].kind == .Auto && !scrolls(s.word[.Overflow_X]) {
+				w = max(w, least)
+			}
+			least, most = w, w
+		}
+	}
+	if b.kind != .Lines {
+		if v := s.length[.Max_Width]; v.kind == .Length && v.part == 0 {
+			w, _ := width_from(l, box, .Max_Width, 0)
+			least, most = min(least, w), min(most, w)
+		}
+		if v := s.length[.Min_Width]; v.kind == .Length && v.part == 0 {
+			w, _ := width_from(l, box, .Min_Width, 0)
+			least, most = max(least, w), max(most, w)
+		}
+	}
+	b.least, b.most = least, max(least, most)
+}
+
+// https://www.w3.org/TR/CSS22/visudet.html#float-width: as wide as it wants to be, if there is that much room
+@(private)
+shrink :: proc "contextless" (l: ^Layout, box: u32, room: f32) -> f32 {
+	widths_find(l, box)
+	b := &l.boxes[box]
+	return min(max(b.least, room), b.most)
+}
+
+// The size of the border box of a picture or a control.
+// https://www.w3.org/TR/CSS22/visudet.html#inline-replaced-width
+@(private)
+picture_measure :: proc "contextless" (l: ^Layout, box: u32, around, height_around: f32, free := false) -> (w, h: f32) {
+	b := &l.boxes[box]
+	s := style(l, box)
+	own_w, own_h: f32
+	ratio, loose := false, false
+	if b.kind == .Control {
+		own_w, own_h = control_measure(l, box)
+	} else {
+		own_w, own_h, loose, ratio = l.picture_size(l.user_ptr, b.node)
+		if !ratio {
+			own_w, own_h = 0, 0
+			tag := l.d.nodes[b.node].tag
+			if alt, _ := html.attr(l.d, b.node, "alt"); tag == .Img && alt != "" {
+				ascent, descent := l.metrics(l.user_ptr, s)
+				own_w, own_h = min(l.measure(l.user_ptr, s, alt) + 6, 300), ascent + descent + 2
+			}
+			// The attributes say what will be there. https://html.spec.whatwg.org/multipage/rendering.html#map-to-the-aspect-ratio-property
+			attr_w, _ := html.attr(l.d, b.node, "width")
+			attr_h, _ := html.attr(l.d, b.node, "height")
+			if aw, ah := html_number(attr_w, 0), html_number(attr_h, 0); aw > 0 && ah > 0 {
+				own_w, own_h, ratio = f32(aw) * l.c.zoom, f32(ah) * l.c.zoom, true
+			} else if tag == .Iframe || tag == .Video || tag == .Object || tag == .Embed || tag == .Canvas || tag == .Svg {
+				own_w, own_h = 300, 150 // https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes
+			}
+		}
+	}
+	ratio &= own_w > 0 && own_h > 0
+	if rare := css.rare_of(l.c, s); b.kind == .Picture && rare.ratio > 0 && !(ratio && rare.ratio_auto) {
+		if own_w == 0 {
+			own_w = own_h * rare.ratio if own_h > 0 else 300 // https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes
+		}
+		own_h, ratio = own_w / rare.ratio, true
+	}
+	is_w, is_h: bool
+	if !free {
+		w, is_w = width_from(l, box, .Width, around)
+	}
+	h, is_h = height_from(l, box, .Height, height_around)
+	pw, ph := across(b.pad), upright(b.pad)
+	if loose && ratio && !is_w && !is_h { // as wide as there is room: https://www.w3.org/TR/CSS22/visudet.html#inline-replaced-width
+		wide := max(around - pw - across(b.margin), 0) if around > 0 else 300
+		own_w, own_h = wide, wide * own_h / own_w
+	}
+	if !is_w {
+		w = (h - ph) * own_w / own_h + pw if is_h && ratio else own_w + pw
+	}
+	limits := !free && (around > 0 || s.length[.Max_Width].part == 0)
+	wide := width_limit(l, box, w, around) if limits else w
+	if !is_h {
+		h = (wide - pw) * own_h / own_w + ph if ratio else own_h + ph
+	}
+	w = wide
+	tall := height_limit(l, box, h, height_around)
+	if tall != h && !is_w && ratio {
+		by := (tall - ph) * own_w / own_h + pw
+		w = min(w, by) if tall < h else max(w, by)
+		w = width_limit(l, box, w, around) if limits else w
+	}
+	return w, tall
+}
+
+html_number :: proc "contextless" (text: string, other: int) -> int {
+	value, digits := 0, 0
+	for c in transmute([]u8)text {
+		if c < '0' || c > '9' {
+			break
+		}
+		value = min(value * 10 + int(c - '0'), 30000)
+		digits += 1
+	}
+	return value if digits > 0 else other
+}
+
+// Without borders. The sizes are our choice, near those of others.
+@(private)
+control_measure :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32) {
+	b := &l.boxes[box]
+	s := style(l, box)
+	ascent, descent := l.metrics(l.user_ptr, s)
+	line := max(css.line_of(s), ascent + descent)
+	letter := l.measure(l.user_ptr, s, "0")
+	attr := proc "contextless" (l: ^Layout, node: Id, name: string, other: int) -> f32 {
+		value, _ := html.attr(l.d, node, name)
+		return f32(max(html_number(value, other), 1))
+	}
+	switch kind := html.control_of(l.d, b.node); kind {
+	case .Checkbox, .Radio: return 13, 13
+	case .Area: return attr(l, b.node, "cols", 20) * letter + 4, attr(l, b.node, "rows", 2) * line
+	case .Submit, .Reset, .Button, .Image, .File:
+		file := ""
+		if kind == .File && l.values != nil {
+			file, _ = l.values(l.user_ptr, b.node)
+		}
+		return l.measure(l.user_ptr, s, button_label(l.d, b.node, file)), line
+	case .Select:
+		rows := attr(l, b.node, "size", 1)
+		for id := html.following(l.d, b.node, b.node); id != 0; id = html.following(l.d, id, b.node) {
+			if l.d.nodes[id].tag == .Option {
+				text: [128]u8
+				w = max(w, l.measure(l.user_ptr, s, string(text[:html.text_collect(l.d, id, text[:])])))
+			}
+		}
+		return min(w, 400) + 18, line * rows
+	case .None, .Text, .Password, .Hidden, .Custom:
+	}
+	return attr(l, b.node, "size", 20) * letter + 4, line
+}
+
+// `file` is the name of the one that was chosen, which is not in the tree, as a page could read it there.
+button_label :: proc "contextless" (d: ^html.Document, node: Id, file: string) -> string {
+	if html.control_of(d, node) == .File { // https://html.spec.whatwg.org/multipage/input.html#file-upload-state-(type=file)
+		return file if file != "" else "Choose a file"
+	}
+	if value, ok := html.attr(d, node, "value"); ok {
+		return value
+	}
+	#partial switch html.control_of(d, node) {
+	case .Submit: return "Submit"
+	case .Reset:  return "Reset"
+	case .Image:
+		alt, _ := html.attr(d, node, "alt")
+		return alt
+	}
+	return ""
+}

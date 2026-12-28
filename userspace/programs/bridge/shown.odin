@@ -1,13 +1,13 @@
 package bridge
 
 import "base:intrinsics"
+import "lib:encoding/json"
 import "lib:ipc"
-import "lib:json"
 import "lib:sys"
 
 // What a window shows as text, and where. It is what a screenshot shows, without having to read a picture. Services 24.15
 
-SHOWN_US :: u64(5_000_000) // our choice: a program that draws no text by lib:font, or is busy, does not answer
+SHOWN_US :: u64(5_000_000) // our choice: a program that draws no text by lib:draw/font, or is busy, does not answer
 
 g_shown: ipc.Clip // our copy, as the window manager could write there again
 

@@ -1,14 +1,14 @@
 package view
 
-import "lib:app"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
-import "lib:settings"
-import "lib:theme"
+import "lib:system/settings"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // What there is to know about the picture, on top of it: how often each number of red, green and blue is there, as it is
 // shown now, and what the file says.

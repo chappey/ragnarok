@@ -2,20 +2,20 @@ package terminal
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:line"
-import "lib:tool"
+import "lib:system/tool"
+import "lib:terminal/line"
 
 /*
 Tab: finishes the word before the cursor as far as there is only one way to go on, and otherwise lists the
 ways. The registry says what can stand there: a tool, an option, a file or a folder. Behind a $ it is a variable of
-lib:shell. If nothing begins like the word, what has it somewhere will do. Services 9.9
+lib:terminal/shell. If nothing begins like the word, what has it somewhere will do. Services 9.9
 */
 
 NAMES_BYTES  :: 16 * 1024 // our choice: of names that are listed
 ENTRIES_MOST :: 4096 // looked at in a folder, as a damaged one may have no end
 ABOUTS_MOST  :: 24 // our choice: ways that each have a line, with what they are about
 
-// The part of a line that is being typed, taken apart as lib:shell does.
+// The part of a line that is being typed, taken apart as lib:terminal/shell does.
 Typed :: struct {
 	words:  []string, // before it, of the same command
 	word:   string, // without its quotes

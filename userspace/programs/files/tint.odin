@@ -1,7 +1,7 @@
 package files
 
 import "lib:fmt"
-import "lib:theme"
+import "lib:ui/theme"
 
 /*
 Colors for the text in the preview. It tells comments, strings, numbers and the commonest keywords apart and nothing

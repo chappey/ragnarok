@@ -2,8 +2,8 @@
 package ui
 
 import "lib:draw"
-import "lib:keys"
-import "lib:theme"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // A List whose entries are tiles, as many side by side as there is room for. All else is as in list.odin.
 

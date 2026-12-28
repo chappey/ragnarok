@@ -2,7 +2,7 @@ package edit
 
 import "lib:dsa"
 import "lib:ipc"
-import "lib:keys"
+import "lib:ui/keys"
 
 /*
 What is selected: ranges of the text in order, none over another, and one of them the primary one, which the view

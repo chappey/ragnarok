@@ -2,8 +2,8 @@ package paint
 
 import "lib:draw"
 import "lib:math"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 // The canvas in the window: which part of it, how large, and what is drawn on top
 

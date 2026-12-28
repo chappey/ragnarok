@@ -1,9 +1,9 @@
 #+vet !unused-procedures
 package git
 
+import "lib:compress/inflate"
 import "lib:crypto/hash"
 import "lib:fmt"
-import "lib:inflate"
 
 // Objects: each is a commit, a tree, a blob or a tag, and its name is the hash of what it is and has.
 

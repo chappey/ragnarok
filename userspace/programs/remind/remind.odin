@@ -5,11 +5,11 @@ the window manager shows what it has to say. Services 91
 package remind
 
 import "base:intrinsics"
-import "lib:alarms"
-import "lib:events"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
+import "lib:system/alarms"
+import "lib:system/events"
 import "lib:time"
 
 SETTLE_US :: u64(200_000) // our choice: a file has to be quiet for so long before it is read

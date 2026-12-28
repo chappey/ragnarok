@@ -1,6 +1,6 @@
 package http
 
-import "lib:json"
+import "lib:encoding/json"
 
 /*
 JSON as one types it, without quotes: {name:bob,age:5,tags:[a,b]}. A word that JSON knows stays what it is there (a

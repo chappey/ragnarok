@@ -3,8 +3,8 @@ package clock
 import "lib:draw"
 import "lib:ipc"
 import "lib:math"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 // A face with hands, drawn from lines and curves at any size.
 

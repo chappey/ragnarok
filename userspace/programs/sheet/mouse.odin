@@ -1,12 +1,12 @@
 package sheet
 
-import "lib:app"
-import "lib:calc"
+import "lib:document/calc"
+import "lib:document/paper"
+import "lib:document/sheet"
 import "lib:draw"
 import "lib:ipc"
-import "lib:paper"
-import "lib:sheet"
 import "lib:ui"
+import "lib:ui/app"
 
 // What the mouse does in the grid. Buttons are in view.odin.
 

@@ -11,7 +11,7 @@ A machine whose card has no 3D has no such service, and programs then draw by th
 package gpu_service
 
 import "base:intrinsics"
-import "lib:gpu"
+import "lib:draw/gpu"
 import "lib:ipc"
 import "lib:sys"
 

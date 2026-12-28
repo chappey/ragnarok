@@ -1,14 +1,14 @@
 package read
 
+import "lib:document/office"
+import "lib:document/parts"
+import "lib:document/pdf"
+import "lib:encoding/xml"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:office"
-import "lib:parts"
-import "lib:pdf"
 import "lib:ui"
-import "lib:xml"
 
-// Texts of office programs. lib:office hands out what is in them, and here it becomes blocks.
+// Texts of office programs. lib:document/office hands out what is in them, and here it becomes blocks.
 
 // Our choices
 

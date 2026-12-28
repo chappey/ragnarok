@@ -1,13 +1,13 @@
 package synth_app
 
-import "lib:app"
-import "lib:beat"
+import "lib:encoding/ini"
 import "lib:fmt"
-import "lib:ini"
 import "lib:ipc"
-import "lib:song"
-import "lib:studio"
-import "lib:synth"
+import "lib:media/beat"
+import "lib:media/song"
+import "lib:media/studio"
+import "lib:media/synth"
+import "lib:ui/app"
 
 /*
 A .synth file has the instruments that were changed and the loops with theirs, as text (Services 38), and is written whole.
@@ -389,7 +389,7 @@ beat_write :: proc "contextless" (to: app.Folder) {
 			error = song.pattern_write(s, &w, number)
 		}
 	}
-	if error != .None { // cannot be, as the test of lib:beat writes the largest one
+	if error != .None { // cannot be, as the test of lib:media/beat writes the largest one
 		message_set("Not written: it is too long as text", wrong = true)
 		return
 	}

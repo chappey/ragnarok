@@ -12,7 +12,7 @@ package splash
 import "base:intrinsics"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:tool"
+import "lib:system/tool"
 
 GAP :: 3 // our choice: columns between the emblem and the facts
 

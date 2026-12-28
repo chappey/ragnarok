@@ -1,10 +1,10 @@
 package tracker
 
-import "lib:app"
 import "lib:ipc"
-import "lib:song"
-import "lib:studio"
-import "lib:synth"
+import "lib:media/song"
+import "lib:media/studio"
+import "lib:media/synth"
+import "lib:ui/app"
 
 // What is heard: the song, and the notes that are being written. It is heard some 170 ms after it is made (Services 6.3), so
 // whatever shows the place in the song goes by `row_heard`.

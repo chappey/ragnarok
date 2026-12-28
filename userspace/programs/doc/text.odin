@@ -1,7 +1,7 @@
 package doc
 
 import "lib:fmt"
-import "lib:tool"
+import "lib:system/tool"
 
 g_columns: int // of the screen; 0: there is none, and lines are as long as they are
 g_colors: bool

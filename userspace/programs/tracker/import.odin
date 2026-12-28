@@ -1,11 +1,11 @@
 package tracker
 
-import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:song"
-import "lib:studio"
+import "lib:media/song"
+import "lib:media/studio"
 import "lib:ui"
+import "lib:ui/app"
 
 // MOD and XM files, which become songs of ours. They are only read: what is saved is a new .song file.
 

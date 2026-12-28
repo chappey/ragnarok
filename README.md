@@ -90,4 +90,4 @@ Window management uses the `Super` key: `Super+Q` opens a terminal, `Super+R` op
 
 ## License
 
-MIT. See [LICENSE](LICENSE). JetBrains Mono ([license](userspace/lib/font/LICENSE)) and Liberation Sans and Serif ([license](userspace/lib/font/LICENSE-Liberation)) are bundled under the SIL Open Font License, and sample media credits are in [meta/assets/LICENSE](meta/assets/LICENSE). `lib:pdf` contains glyph names and font metrics from Adobe ([notice](userspace/lib/pdf/NOTICE.txt)), `lib:brotli` the dictionary of RFC 7932, and `net` a list of certificate authorities derived from Mozilla's (MPL 2.0).
+MIT. See [LICENSE](LICENSE). JetBrains Mono ([license](userspace/lib/draw/font/LICENSE)) and Liberation Sans and Serif ([license](userspace/lib/draw/font/LICENSE-Liberation)) are bundled under the SIL Open Font License, and sample media credits are in [meta/assets/LICENSE](meta/assets/LICENSE). `lib:document/pdf` contains glyph names and font metrics from Adobe ([notice](userspace/lib/document/pdf/NOTICE.txt)), `lib:compress/brotli` the dictionary of RFC 7932, and `net` a list of certificate authorities derived from Mozilla's (MPL 2.0).

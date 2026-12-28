@@ -1,10 +1,10 @@
 package vid
 
-import "lib:flac"
-import "lib:image"
+import "lib:draw/image"
 import "lib:ipc"
-import "lib:mkv"
-import "lib:tool"
+import "lib:media/flac"
+import "lib:media/mkv"
+import "lib:system/tool"
 
 PACKET_BYTES :: 8 << 20 // our choice: the largest packet, of a picture or of sound
 PIXELS_MOST  :: 4096 * 2304 // our choice: 36 MiB, as in play

@@ -6,7 +6,7 @@ import "core:os"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
-import "../userspace/lib/symbols"
+import "../userspace/lib/system/symbols"
 
 /*
 The names of the procedures of each program and of the kernel, for `crash` on the machine. They come from the COFF

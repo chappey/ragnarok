@@ -1,8 +1,8 @@
 #+vet !unused-procedures
 package git
 
+import "lib:compress/inflate"
 import "lib:crypto/hash"
-import "lib:inflate"
 
 /*
 Writing, so that a power cut at any point leaves a repository that every git takes. Each file comes as a whole or not at

@@ -2,13 +2,13 @@
 // a card in cards.odin and how it moves in float.odin, and how all games went in stats.odin. Services 36
 package solitaire
 
-import "lib:app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:keys"
 import "lib:math"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 DOUBLE_US   :: 400_000 // our choice: a second click within this time sends the card home
 DRAG_LEAST  :: 4 // pixels, our choice: a click moves the pointer by less

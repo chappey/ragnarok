@@ -1,10 +1,10 @@
 package read
 
 import "lib:draw"
+import "lib:encoding/xml"
 import "lib:fmt"
-import "lib:theme"
 import "lib:ui"
-import "lib:xml"
+import "lib:ui/theme"
 
 /*
 The lines of a book: its blocks, wrapped to a width in pixels, each kind in a type of its own. They are made anew when

@@ -1,7 +1,7 @@
 package read
 
+import "lib:encoding/xml"
 import "lib:fmt"
-import "lib:xml"
 
 // Plain text. An empty line ends a paragraph, and there is no more to know, so the rest are guesses.
 

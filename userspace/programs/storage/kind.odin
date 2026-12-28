@@ -2,7 +2,7 @@ package storage
 
 import "lib:draw"
 import "lib:fmt"
-import "lib:theme"
+import "lib:ui/theme"
 
 // What files are for, by how their names end: how much of each there is in every folder, and the largest files of all, so
 // that a map can show what is deep below without all names in memory.

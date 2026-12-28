@@ -3,8 +3,8 @@ package wm
 import "base:intrinsics"
 import "lib:draw"
 import "lib:ipc"
-import "lib:settings"
 import "lib:sys"
+import "lib:system/settings"
 
 /*
 The corner of the screen, where `guide` stands above the windows. It is none of them: it gets no keys, no tile and no

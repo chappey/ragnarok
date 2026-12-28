@@ -4,7 +4,7 @@ import "base:intrinsics"
 import "lib:draw"
 import "lib:ipc"
 import "lib:sys"
-import "lib:theme"
+import "lib:ui/theme"
 
 // Drawing: any part of the screen, row by row, each finished in memory before the screen gets it.
 

@@ -2,13 +2,13 @@ package browse
 
 import "base:intrinsics"
 import "lib:crypto/random"
-import "lib:dom"
 import "lib:fmt"
-import "lib:html"
 import "lib:ipc"
-import "lib:keys"
-import "lib:page"
-import "lib:url"
+import "lib:net/url"
+import "lib:ui/keys"
+import "lib:web/dom"
+import "lib:web/html"
+import "lib:web/page"
 
 /*
 What the user does to the controls of a page. The tree stays as it came: what is different from it stands here, and
@@ -269,7 +269,7 @@ has_text :: proc "contextless" (node: html.Id) -> bool {
 	return false
 }
 
-// For lib:page: what a control shows.
+// For lib:web/page: what a control shows.
 control_shows :: proc "contextless" (_: rawptr, node: html.Id) -> (value: string, ok: bool) {
 	d := &g_page.d
 	if html.control_of(d, node) == .Select {
@@ -282,7 +282,7 @@ control_shows :: proc "contextless" (_: rawptr, node: html.Id) -> (value: string
 	return control_sends(nil, node)
 }
 
-// For lib:html: what it sends.
+// For lib:web/html: what it sends.
 control_sends :: proc "contextless" (_: rawptr, node: html.Id) -> (value: string, ok: bool) {
 	d := &g_page.d
 	kind := html.control_of(d, node)
@@ -438,7 +438,7 @@ files_open :: proc "contextless" (node: html.Id) {
 	}
 }
 
-// For lib:html: what a control for files sends.
+// For lib:web/html: what a control for files sends.
 @(private = "file")
 file_sends :: proc "contextless" (_: rawptr, node: html.Id, into: []u8) -> (name, type: string, count: int, ok: bool) {
 	name, _ = control_sends(nil, node)

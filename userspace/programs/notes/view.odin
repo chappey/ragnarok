@@ -1,15 +1,15 @@
 package notes
 
-import "lib:app"
+import "lib:document/paper"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:paper"
-import "lib:pattern"
-import "lib:settings"
-import "lib:theme"
+import "lib:system/settings"
+import "lib:text/pattern"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 LIST_COLUMNS :: 34 // our choice, as are all of these: with the border
 LIST_LEAST   :: 24

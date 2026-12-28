@@ -1,10 +1,10 @@
 package pdf
 
+import "lib:document/pdf"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:pattern"
-import "lib:pdf"
-import "lib:tool"
+import "lib:system/tool"
+import "lib:text/pattern"
 
 // The lines of all pages that match a pattern, as `12:3: text`. Lines count as `pdf text 12` has them. Services 55.19
 

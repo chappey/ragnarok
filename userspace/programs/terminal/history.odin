@@ -1,8 +1,8 @@
 package terminal
 
 import "lib:ipc"
-import "lib:line"
 import "lib:sys"
+import "lib:terminal/line"
 
 /*
 The lines that were typed, in a file that all windows share: one on each line of it, the newest at the end, and none

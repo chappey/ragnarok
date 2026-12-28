@@ -1,14 +1,14 @@
 package net
 
 import "base:intrinsics"
+import "lib:encoding/ini"
 import "lib:fmt"
-import "lib:ini"
 import "lib:ipc"
-import "lib:wifi"
+import "lib:net/wifi"
 
 /*
 With a card that has no cable: which networks there are, joining one and staying in it. The card goes where it is told,
-lib:wifi speaks with the access point, and what is below here only sees Ethernet. Services 4.18
+lib:net/wifi speaks with the access point, and what is below here only sees Ethernet. Services 4.18
 */
 
 NEAR        :: 48 // our choice: access points to know at a time

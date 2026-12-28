@@ -1,9 +1,9 @@
 package glyphs
 
 import "lib:draw"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // The row above the characters: which font they are from, those that the user keeps, and those that were copied last.
 // Only what the font on show has is there.

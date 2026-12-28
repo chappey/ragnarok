@@ -2,7 +2,7 @@ package terminal
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:tool"
+import "lib:system/tool"
 
 // Files, by way of the services of their volumes. Their responses are not trusted either. Services 3
 

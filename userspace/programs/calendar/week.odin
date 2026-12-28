@@ -1,12 +1,12 @@
 package calendar
 
 import "lib:draw"
-import "lib:events"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:theme"
+import "lib:system/events"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/theme"
 
 // A week with the hours down its side: events are as high as they last, and those at the same time stand side by side.
 

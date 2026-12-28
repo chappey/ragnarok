@@ -196,7 +196,7 @@ line_ask :: proc(question: string) -> string {
 	return strings.trim_right(string(line[:]), "\r")
 }
 
-// As lib:ini reads it: one line each, and spaces around a value do not count.
+// As lib:encoding/ini reads it: one line each, and spaces around a value do not count.
 @(private = "file")
 wifi_settings :: proc(ssid, pass: string) -> []u8 {
 	for value in ([]string{ssid, pass}) {
@@ -207,7 +207,7 @@ wifi_settings :: proc(ssid, pass: string) -> []u8 {
 	if len(ssid) > 32 { // IEEE Std 802.11-2020, 9.4.2.2
 		fail("the name of a wireless network has at most 32 bytes")
 	}
-	is_key := len(pass) == 64 // or characters. As in userspace/lib/wifi/typed; IEEE Std 802.11-2020, J.4
+	is_key := len(pass) == 64 // or characters. As in userspace/lib/net/wifi/typed; IEEE Std 802.11-2020, J.4
 	for c in transmute([]u8)pass {
 		if is_key ? strings.index_byte("0123456789abcdef", c | 0x20) < 0 : c < ' ' || c > '~' {
 			fail("a passphrase has only ASCII characters, and a key of 64 only hexadecimal digits")

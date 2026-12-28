@@ -9,7 +9,7 @@ import "lib:crypto/random"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
-import "lib:tool"
+import "lib:system/tool"
 import "lib:wasm"
 import "lib:wasm/wasi"
 

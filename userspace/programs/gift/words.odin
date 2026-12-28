@@ -1,9 +1,9 @@
 package gift
 
-import "lib:app"
 import "lib:draw"
-import "lib:font"
+import "lib:draw/font"
 import "lib:math"
+import "lib:ui/app"
 
 // Words: some are written on the picture, and some are made of lights that come together or fall apart.
 

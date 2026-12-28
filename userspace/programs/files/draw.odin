@@ -1,13 +1,13 @@
 package files
 
-import "lib:app"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
-import "lib:theme"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // Characters
 SIZE_WIDTH :: 13

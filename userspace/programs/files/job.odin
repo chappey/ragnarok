@@ -1,13 +1,13 @@
 package files
 
-import "lib:app"
+import "lib:compress/zip"
 import "lib:draw"
 import "lib:fmt"
+import "lib:fs/walk"
 import "lib:ipc"
-import "lib:keys"
 import "lib:ui"
-import "lib:walk"
-import "lib:zip"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 // What is done with several files and folders at once, or with all that is in a folder. It is done in one go, and
 // job_breathe looks at the window now and then, so that the user can stop it. Services 23.7

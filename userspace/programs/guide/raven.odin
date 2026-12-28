@@ -1,8 +1,8 @@
 package guide
 
 import "lib:draw"
+import "lib:draw/svg"
 import "lib:math"
-import "lib:svg"
 
 // The raven: one drawing of flat areas and lines, whose head and wing turn. That makes all of its poses, at any size.
 

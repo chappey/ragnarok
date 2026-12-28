@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package git
 
-import "lib:inflate"
+import "lib:compress/inflate"
 
 /*
 Packs: many objects in one file, with an index beside it that is sorted by their names. Most of them are kept

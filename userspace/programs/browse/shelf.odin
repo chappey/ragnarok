@@ -2,8 +2,8 @@ package browse
 
 import "lib:draw"
 import "lib:fmt"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 // The bookmarks in a row below the address. Services 65.17
 

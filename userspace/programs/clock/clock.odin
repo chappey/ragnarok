@@ -11,12 +11,12 @@ World clocks, alarms, a stopwatch and timers. Services 44
 */
 package clock
 
-import "lib:alarms"
-import "lib:app"
 import "lib:ipc"
-import "lib:keys"
+import "lib:system/alarms"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 Tab :: enum {
 	World,

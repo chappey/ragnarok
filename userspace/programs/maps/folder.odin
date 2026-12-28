@@ -1,10 +1,10 @@
 package maps
 
-import "lib:app"
+import "lib:draw/image"
 import "lib:fmt"
-import "lib:image"
 import "lib:ipc"
-import "lib:theme"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // The folder: which levels it has, its tiles, the pins, and to whom the map is owed.
 

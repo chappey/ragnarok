@@ -1,13 +1,13 @@
 package doom
 
-import "lib:game"
 import "lib:ipc"
 import "lib:math"
-import "lib:synth"
+import "lib:media/synth"
+import "lib:ui/game"
 
 /*
 Music: a list of notes in the MUS format, played on what a sound card of 1993 had. GENMIDI has the settings of its
-chip for each instrument, and lib:synth has that chip.
+chip for each instrument, and lib:media/synth has that chip.
 https://moddingwiki.shikadi.net/wiki/MUS_Format and https://moddingwiki.shikadi.net/wiki/OP2_Bank_Format
 */
 

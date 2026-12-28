@@ -1,7 +1,7 @@
 package fat_service
 
-import "lib:fat"
 import "lib:fmt"
+import "lib:fs/fat"
 import "lib:ipc"
 import "lib:time"
 

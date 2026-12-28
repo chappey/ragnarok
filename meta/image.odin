@@ -4,11 +4,11 @@ import "core:crypto"
 import "core:fmt"
 import "core:hash"
 import "core:strings"
-import "../userspace/lib/fat"
+import "../userspace/lib/fs/fat"
 
 // Writes GPT disk images and FAT32 volumes, entirely in memory.
 
-IMAGE_SIZE :: 128 * 1024 * 1024 // our choice: room for two systems, see lib:fat replace. FAT32 needs at least 65,525 clusters
+IMAGE_SIZE :: 128 * 1024 * 1024 // our choice: room for two systems, see lib:fs/fat replace. FAT32 needs at least 65,525 clusters
 USB_SIZE   :: 1024 * 1024 + IMAGE_SIZE + FILES_SIZE + 1024 * 1024 // both volumes, with room for the tables
 LABEL      :: "RAGNAROK"
 SECTOR     :: 512

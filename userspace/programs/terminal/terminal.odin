@@ -8,10 +8,10 @@ package terminal
 import "base:intrinsics"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
-import "lib:line"
-import "lib:settings"
 import "lib:sys"
+import "lib:system/settings"
+import "lib:terminal/line"
+import "lib:ui/keys"
 
 g_serial: ^ipc.Serial // or a window
 g_serial_notify: sys.Handle

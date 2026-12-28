@@ -1,7 +1,7 @@
 package browse
 
 import "lib:draw"
-import "lib:svg"
+import "lib:draw/svg"
 
 // The signs that lib:draw has not, lines in a square of 16 by 16 like those there, and the mark of the empty tab.
 

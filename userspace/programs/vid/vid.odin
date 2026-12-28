@@ -15,12 +15,12 @@ loudness does.
 */
 package vid
 
+import "lib:draw/image"
 import "lib:fmt"
-import "lib:image"
 import "lib:ipc"
 import "lib:math"
-import "lib:mkv"
-import "lib:tool"
+import "lib:media/mkv"
+import "lib:system/tool"
 
 QUALITY       :: 90 // our choice, of pictures that are made anew
 STILL_QUALITY :: 95 // our choice, of one that is taken out as a JPEG

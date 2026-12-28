@@ -1,8 +1,8 @@
 package browse
 
 import "lib:draw"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 // What an empty tab shows: a place to type, and the first of the bookmarks as cards. Nothing on it is asked for from the
 // network. Services 65.17

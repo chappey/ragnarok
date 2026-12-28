@@ -1,9 +1,9 @@
 package files
 
-import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:ui"
+import "lib:ui/app"
 
 // Taking entries to other windows by the mouse, and what others let go here. Services 5.21
 

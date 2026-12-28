@@ -1,11 +1,11 @@
 package img
 
 import "lib:draw"
+import "lib:draw/font"
+import "lib:draw/image"
 import "lib:fmt"
-import "lib:font"
-import "lib:image"
 import "lib:ipc"
-import "lib:tool"
+import "lib:system/tool"
 
 shape_source :: proc "contextless" (y: int, into: []u32) {
 	image.shape_row(&g_picture, g_shape, y, into)

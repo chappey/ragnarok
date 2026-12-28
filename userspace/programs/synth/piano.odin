@@ -1,8 +1,8 @@
 package synth_app
 
-import "lib:synth"
+import "lib:media/synth"
 
-// From keys to notes: the letter keys by lib:studio, chords and arpeggios of them, and what is held.
+// From keys to notes: the letter keys by lib:media/studio, chords and arpeggios of them, and what is held.
 PIANO_KEYS :: 32 // from a C on, two octaves and a half
 MIDDLE     :: 48 // the note of the first one, the C below the middle one
 

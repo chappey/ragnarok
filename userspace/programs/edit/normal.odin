@@ -1,7 +1,7 @@
 package edit
 
 import "lib:ipc"
-import "lib:keys"
+import "lib:ui/keys"
 
 // What the keys do in normal and select mode.
 

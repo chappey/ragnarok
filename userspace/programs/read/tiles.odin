@@ -1,9 +1,9 @@
 package read
 
+import "lib:document/pdf"
 import "lib:draw"
 import "lib:ipc"
-import "lib:pdf"
-import "lib:theme"
+import "lib:ui/theme"
 
 /*
 What was drawn of the pages of a PDF. A page is one tile if it has room there, or else one for each strip of it. Tiles

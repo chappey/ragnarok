@@ -1,13 +1,13 @@
 package calendar
 
-import "lib:app"
 import "lib:draw"
-import "lib:events"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:theme"
+import "lib:system/events"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 WIDE_COLUMNS   :: 64 // our choice, as are all of these: from here on the day is beside the month, else below it
 WEEK_WIDE_COLUMNS :: 100

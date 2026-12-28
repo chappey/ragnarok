@@ -2,10 +2,10 @@ package wm
 
 import "lib:draw"
 import "lib:ipc"
-import "lib:keys"
 import "lib:sys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 The way to a restart or to switching off: every window is asked to close, as by Super+C, and the machine goes on once none

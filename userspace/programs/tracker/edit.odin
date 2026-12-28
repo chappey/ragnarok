@@ -1,7 +1,7 @@
 package tracker
 
-import "lib:song"
-import "lib:synth"
+import "lib:media/song"
+import "lib:media/synth"
 import "lib:ui"
 
 // Where the cursor is, what the keys write there, and the changes for undo and redo.

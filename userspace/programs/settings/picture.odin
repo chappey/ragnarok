@@ -1,11 +1,11 @@
 package settings
 
 import "lib:draw"
+import "lib:draw/image"
+import "lib:draw/svg"
 import "lib:fmt"
-import "lib:image"
 import "lib:ipc"
-import "lib:svg"
-import "lib:theme"
+import "lib:ui/theme"
 
 /*
 The wallpaper for the preview, in one small size that covers a screen as the real one does. It is read once the user has

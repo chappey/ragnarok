@@ -1,12 +1,12 @@
 package calc
 
-import "lib:app"
-import "lib:calc"
+import "lib:document/calc"
 import "lib:draw"
-import "lib:font"
+import "lib:draw/font"
 import "lib:ipc"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 LINES_LEAST    :: 2 // our choice: of the history, before the pad gets any room
 PAD_ROWS       :: 5

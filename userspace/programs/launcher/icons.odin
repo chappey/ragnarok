@@ -1,7 +1,7 @@
 package launcher
 
 import "lib:draw"
-import "lib:svg"
+import "lib:draw/svg"
 
 // Lines on a grid of 16, drawn at the size of the text.
 

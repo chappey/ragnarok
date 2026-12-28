@@ -1,10 +1,10 @@
 package vid
 
-import "lib:flac"
 import "lib:ipc"
-import "lib:mkv"
-import "lib:tool"
-import "lib:wave"
+import "lib:media/flac"
+import "lib:media/mkv"
+import "lib:media/wave"
+import "lib:system/tool"
 
 /*
 Sound that has to become other sound: that of a WAV or FLAC file, or of another video, or the same at another speed.

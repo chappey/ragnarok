@@ -4,7 +4,7 @@ writes one whole file at a time. Services 3
 */
 package exfat
 
-import "lib:fat"
+import "lib:fs/fat"
 import "lib:ipc"
 
 // Where sectors are kept in the memory it shares with the disk, behind what a file is read into

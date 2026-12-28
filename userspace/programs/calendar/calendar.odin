@@ -2,20 +2,20 @@
 A calendar: a month, a week, or what comes next, the events of a day beside it, and a text file for them. Services 41
 
   calendar.odin    what is chosen, and the keys
-  store.odin       the file. lib:events reads its lines
+  store.odin       the file. lib:system/events reads its lines
   view.odin        the window, the month, and the day
   week.odin        seven days with their hours
   agenda.odin      a list of what comes next
 */
 package calendar
 
-import "lib:app"
-import "lib:events"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
+import "lib:system/events"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 CELLS       :: 6 * 7 // enough for every month
 CELL_EVENTS :: 5 // our choice: as many at most are named in the month

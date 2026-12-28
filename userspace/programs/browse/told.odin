@@ -1,11 +1,11 @@
 package browse
 
-import "lib:app"
-import "lib:dom"
-import "lib:html"
-import "lib:keys"
-import "lib:page"
-import "lib:url"
+import "lib:net/url"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:web/dom"
+import "lib:web/html"
+import "lib:web/page"
 
 /*
 What the user does, told to the scripts of the page. What a script can cancel is told at once, and its caller has to look

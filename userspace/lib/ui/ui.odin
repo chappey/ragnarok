@@ -7,11 +7,11 @@ package ui
 
 import "base:intrinsics"
 import "lib:draw"
+import "lib:draw/font"
 import "lib:fmt"
-import "lib:font"
 import "lib:ipc"
-import "lib:keys"
-import "lib:theme"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 SPOTS_MOST  :: 64 // our choice: parts that look different with the pointer on them
 FIELD_BYTES :: 765 // as long as the name of a file
@@ -301,7 +301,7 @@ field_paste :: proc "contextless" (f: ^Field, text: []u8, lines := false) {
 	}
 }
 
-// Types into it, with the keys of readline as in lib:line. False if the key does nothing there. Nothing can be selected
+// Types into it, with the keys of readline as in lib:terminal/line. False if the key does nothing there. Nothing can be selected
 // in it, so Ctrl+C and Ctrl+X take all of it. What Ctrl+V asks for comes as a Paste, for field_paste.
 field_key :: proc "contextless" (f: ^Field, key: keys.Key) -> bool {
 	text, at := field_text(f), field_at(f)
@@ -367,7 +367,7 @@ character_end :: proc "contextless" (text: string, at: int) -> int {
 	return at
 }
 
-// Words end at spaces and at the ends of lines, as in lib:line.
+// Words end at spaces and at the ends of lines, as in lib:terminal/line.
 @(private)
 word_start :: proc "contextless" (text: string, at: int) -> int {
 	at := at

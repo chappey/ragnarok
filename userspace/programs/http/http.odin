@@ -10,11 +10,11 @@ it has no part in what is trusted. Services 58
 package http
 
 import "base:intrinsics"
-import "lib:cookie"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:tool"
-import "lib:url"
+import "lib:net/cookie"
+import "lib:net/url"
+import "lib:system/tool"
 
 WAIT_US    :: u64(60_000_000) // our choice: for one part of the answer
 MOVES_MOST :: 5 // our choice, as for the network service

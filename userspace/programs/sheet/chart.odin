@@ -1,11 +1,11 @@
 package sheet
 
-import "lib:calc"
+import "lib:document/calc"
+import "lib:document/sheet"
 import "lib:draw"
 import "lib:math"
-import "lib:sheet"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 g_chart: sheet.Chart_Data
 g_plot: draw.Rect // where the pointer is over one of so many places

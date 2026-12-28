@@ -1,7 +1,7 @@
 package net
 
 import "lib:fmt"
-import "lib:url"
+import "lib:net/url"
 
 /*
 Asks the configured servers for the addresses of hosts, and keeps the answers for as long as they say. A name has one

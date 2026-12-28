@@ -6,12 +6,12 @@ package wm
 
 import "base:intrinsics"
 import "lib:draw"
+import "lib:draw/font"
 import "lib:fmt"
-import "lib:font"
 import "lib:ipc"
-import "lib:keys"
 import "lib:sys"
-import "lib:theme"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 WINDOWS :: 44 // our choice, and more than init lets programs run beside its services
 

@@ -2,9 +2,9 @@ package terminal
 
 import "base:intrinsics"
 import "lib:ipc"
-import "lib:machine"
 import "lib:sys"
-import "lib:tool"
+import "lib:system/machine"
+import "lib:system/tool"
 
 // What does the work of each tool. Those without are programs between pipes. The compiler wants all of them.
 g_runners := [tool.Id]proc "contextless" (args: []string) {
@@ -37,7 +37,7 @@ g_runners := [tool.Id]proc "contextless" (args: []string) {
 	.Reboot    = command_reboot,
 	.Halt      = command_halt,
 	.Echo      = command_echo,
-	.Shell     = nil, // lib:shell does it before it comes here
+	.Shell     = nil, // lib:terminal/shell does it before it comes here
 	.Help      = command_help,
 	.Cd        = command_cd,
 	.Run       = command_run,

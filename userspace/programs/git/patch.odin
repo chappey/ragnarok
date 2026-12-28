@@ -1,10 +1,10 @@
 package git_tool
 
-import "lib:diff"
 import "lib:fmt"
 import "lib:git"
 import "lib:ipc"
-import "lib:tool"
+import "lib:system/tool"
+import "lib:text/diff"
 
 // Our choices
 SIDE_BYTES_MOST :: 12 << 20 // of a file that is compared

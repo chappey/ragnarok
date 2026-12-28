@@ -1,10 +1,10 @@
 package vid
 
+import "lib:draw/image"
 import "lib:fmt"
-import "lib:image"
 import "lib:ipc"
-import "lib:mkv"
-import "lib:tool"
+import "lib:media/mkv"
+import "lib:system/tool"
 
 /*
 GIF files that move. https://www.w3.org/Graphics/GIF/spec-gif89a.txt (version 89a, July 1990), whose sections have no

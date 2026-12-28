@@ -1,20 +1,20 @@
 /*
 Shows pages of the web, and runs their scripts only on sites where the user wants that, as most of what is made of text does
-not need them. Reading a page is done by lib:html, lib:css, lib:layout and lib:page, and scripts by lib:js and lib:dom; all
+not need them. Reading a page is done by lib:web/html, lib:web/css, lib:web/layout and lib:web/page, and scripts by lib:web/js and lib:web/dom; all
 of that, and with it whatever a server sends, stays in this program, which has the network, a few places on the disk and
 nothing else. Services 65
 */
 package browse
 
-import "lib:app"
 import "lib:draw"
 import "lib:fmt"
-import "lib:html"
 import "lib:ipc"
-import "lib:keys"
-import "lib:opener"
-import "lib:page"
+import "lib:system/opener"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:web/html"
+import "lib:web/page"
 
 LINE_PIXELS :: 60 // our choice: one step
 WHEEL_PIXELS :: 100 // our choice: one of the wheel

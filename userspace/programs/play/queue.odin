@@ -1,10 +1,10 @@
 package play
 
-import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:midi"
+import "lib:media/midi"
 import "lib:ui"
+import "lib:ui/app"
 
 // All files that can be played, in the order of their paths. The folders were given only to read.
 

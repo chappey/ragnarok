@@ -1,13 +1,13 @@
 package browse
 
 import "base:intrinsics"
-import "lib:charset"
-import "lib:csp"
-import "lib:dom"
+import "lib:encoding/charset"
 import "lib:fmt"
-import "lib:html"
 import "lib:ipc"
-import "lib:url"
+import "lib:net/url"
+import "lib:web/csp"
+import "lib:web/dom"
+import "lib:web/html"
 
 /*
 The workers of the page on show. Services 65.36, Security 3.23

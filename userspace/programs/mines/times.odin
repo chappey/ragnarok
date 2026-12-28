@@ -1,10 +1,10 @@
 package mines
 
-import "lib:app"
+import "lib:encoding/ini"
 import "lib:fmt"
-import "lib:ini"
 import "lib:ipc"
-import "lib:keep"
+import "lib:system/keep"
+import "lib:ui/app"
 
 // The best time of each level that has a name, in milliseconds. 0: it was never won.
 

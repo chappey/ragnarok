@@ -1,8 +1,8 @@
 package img
 
-import "lib:image"
+import "lib:draw/image"
 import "lib:ipc"
-import "lib:tool"
+import "lib:system/tool"
 
 /*
 Many pictures in one, in rows. Each column is as wide as its widest picture and each row as high as its highest, and a
@@ -127,4 +127,4 @@ size_read :: proc "contextless" (word: tool.Word) -> (size: [2]int, bytes: int) 
 	return {picture.width, picture.height}, file_bytes + picture.work + 4 * picture.width * picture.height
 }
 
-DRAWING_WORK :: 16 << 20 // our choice, for what lib:svg takes besides
+DRAWING_WORK :: 16 << 20 // our choice, for what lib:draw/svg takes besides

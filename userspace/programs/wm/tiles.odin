@@ -3,9 +3,9 @@ package wm
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:settings"
 import "lib:sys"
-import "lib:theme"
+import "lib:system/settings"
+import "lib:ui/theme"
 
 // Tiles: each workspace is a tree whose leaves are windows. A node splits its place along the longer
 // side it has when it is made, so a new window takes half of the one that had the focus.

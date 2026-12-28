@@ -5,14 +5,14 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 
-UNICODE :: "userspace/lib/unicode/unicode.bin"
-FORMS   :: "userspace/lib/unicode/forms.bin"
+UNICODE :: "userspace/lib/text/unicode/unicode.bin"
+FORMS   :: "userspace/lib/text/unicode/forms.bin"
 
 /*
-Makes what lib:unicode knows of the characters of Unicode from files of the Unicode Character Database. They lie side by side in
+Makes what lib:text/unicode knows of the characters of Unicode from files of the Unicode Character Database. They lie side by side in
 one folder, though the site has some of them in folders of their own: https://www.unicode.org/Public/17.0.0/ucd/, extracted/
 and emoji/ in it, and https://www.unicode.org/Public/17.0.0/emoji/ for the two with sequences. unicode.odin and forms.odin in
-userspace/lib/unicode read what comes out and say what is in it.
+userspace/lib/text/unicode read what comes out and say what is in it.
 
 A set of characters is a list of the places where it begins or ends, in order. The one of a property is given by what is
 different from another set, which is the general categories that are most like it or an earlier property, whichever takes
@@ -118,7 +118,7 @@ sections_write :: proc(path: string, out: [$E][dynamic]u8) {
 }
 
 @(private)
-Section :: enum { // as in unicode.odin of lib:unicode
+Section :: enum { // as in unicode.odin of lib:text/unicode
 	Categories,
 	Items,
 	Fold,
@@ -520,7 +520,7 @@ EMOJI := [?]string {
 	"RGI_Emoji_ZWJ_Sequence",
 }
 
-// Characters that take one byte, as in unicode.odin of lib:unicode. The first two are one of the five colours of skin, and one that
+// Characters that take one byte, as in unicode.odin of lib:text/unicode. The first two are one of the five colours of skin, and one that
 // is not that of the first.
 @(private="file")
 OFTEN := [?]int{0, 0, 0x200D, 0xFE0F, 0x20E3, 0x1F468, 0x1F469, 0x1F9D1, 0x2640, 0x2642, 0x2764, 0x1F91D, 0x1F48B, 0x1F466, 0x1F467, 0x27A1}

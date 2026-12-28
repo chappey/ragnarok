@@ -5,7 +5,7 @@ import "core:os"
 import "core:path/slashpath"
 import "core:slice"
 import "core:strings"
-import "../userspace/lib/cite"
+import "../userspace/lib/system/cite"
 
 /*
 Whether what cites our documents is right: every "Services 22.13" in the sources and the documents names a section that
@@ -65,7 +65,7 @@ docs_check :: proc() -> (faults: int) {
 	for name, i in cite.documents {
 		d, there := known[fmt.tprintf("docs/%s.md", strings.to_lower(name))]
 		if !there {
-			fail("docs/ has no %s, which lib:cite names", name)
+			fail("docs/ has no %s, which lib:system/cite names", name)
 		}
 		cited[i] = d
 	}

@@ -1,8 +1,8 @@
 package browse
 
 import "lib:draw"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 // Dragging a tab: along the others to another place, or away from them to a window of its own. Services 65.25
 

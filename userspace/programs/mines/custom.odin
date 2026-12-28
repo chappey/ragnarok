@@ -1,9 +1,9 @@
 package mines
 
 import "lib:draw"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // A board of any size: a panel in place of the board that asks for three numbers.
 

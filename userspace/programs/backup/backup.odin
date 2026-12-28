@@ -13,10 +13,10 @@ package backup
 import "lib:crypto/hash"
 import "lib:dsa"
 import "lib:fmt"
+import "lib:fs/walk"
 import "lib:ipc"
+import "lib:system/tool"
 import "lib:time"
-import "lib:tool"
-import "lib:walk"
 
 /*
 What a backup has on its disk, in a folder of this name:

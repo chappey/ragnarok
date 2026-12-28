@@ -1,10 +1,10 @@
 package read
 
+import "lib:document/office"
 import "lib:draw"
-import "lib:image"
+import "lib:draw/image"
 import "lib:ipc"
-import "lib:office"
-import "lib:theme"
+import "lib:ui/theme"
 
 /*
 Pictures in a text. They are decoded once, not larger than a window shows them, and made to fit when they are first

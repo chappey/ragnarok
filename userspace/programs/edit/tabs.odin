@@ -1,9 +1,9 @@
 package edit
 
 import "base:intrinsics"
-import "lib:app"
-import "lib:charset"
+import "lib:encoding/charset"
 import "lib:ipc"
+import "lib:ui/app"
 
 /*
 The files that are open, each in a tab with a text, a selection and an undo log of its own. A tab reaches its file

@@ -2,9 +2,9 @@ package browse
 
 import "lib:draw"
 import "lib:ipc"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 The list below the address while one is typed: bookmarks and pages from before that fit it. It is only an offer: what was

@@ -1,9 +1,9 @@
 package compare
 
-import "lib:app"
-import "lib:diff"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:text/diff"
+import "lib:ui/app"
 
 // The two texts. A file is only ever saved over what was read from it: if anything else has changed it, it stays.
 

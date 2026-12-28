@@ -1,7 +1,7 @@
 package tetris
 
-import "lib:game"
 import "lib:math"
+import "lib:ui/game"
 
 /*
 What is heard is worked out at the start, as the sound chips of old consoles made it: pulses, a triangle and noise,

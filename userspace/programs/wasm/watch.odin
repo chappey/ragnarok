@@ -2,7 +2,7 @@ package wasm_tool
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:tool"
+import "lib:system/tool"
 
 @(private="file")
 NEVER :: ~u64(0) // the hash of nothing that was looked at

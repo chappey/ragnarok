@@ -1,16 +1,16 @@
 package files
 
 import "base:intrinsics"
-import "lib:app"
+import "lib:compress/zip"
+import "lib:document/pdf"
 import "lib:draw"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
-import "lib:pdf"
-import "lib:theme"
 import "lib:ui"
-import "lib:zip"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 What the picked entry looks like, at the right side: the beginning of a text, a picture, the first page of a PDF, or the

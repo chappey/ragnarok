@@ -2,7 +2,7 @@ package wm
 
 import "base:intrinsics"
 import "lib:draw"
-import "lib:font"
+import "lib:draw/font"
 import "lib:ipc"
 import "lib:sys"
 

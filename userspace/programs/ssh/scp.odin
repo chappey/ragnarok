@@ -2,8 +2,8 @@ package ssh
 
 import "lib:fmt"
 import "lib:ipc"
-import ssh "lib:ssh"
-import "lib:tool"
+import ssh "lib:net/ssh"
+import "lib:system/tool"
 
 /*
 One file there or back. The program `scp` at the other end does its half, and is told so by -t (to) or -f (from), as

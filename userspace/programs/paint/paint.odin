@@ -5,14 +5,14 @@ Services 49
 */
 package paint
 
-import "lib:app"
 import "lib:draw"
+import "lib:draw/font"
 import "lib:fmt"
-import "lib:font"
 import "lib:ipc"
-import "lib:keys"
-import "lib:settings"
+import "lib:system/settings"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 Mode :: enum u8 {
 	List, // of the pictures in the folder

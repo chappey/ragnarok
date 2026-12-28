@@ -2,9 +2,9 @@ package browse
 
 import "lib:draw"
 import "lib:fmt"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // The menu of the window, below its button at the right. Services 65.17
 

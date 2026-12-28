@@ -1,9 +1,9 @@
 package paint
 
 import "lib:draw"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // The side of the window: any color, the recent ones, and the layers. Where there is no room beside the canvas, it
 // takes the place of that, and if it is too low for both halves, it shows one of them at a time.

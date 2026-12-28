@@ -3,7 +3,7 @@ package wm
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:settings"
+import "lib:system/settings"
 
 /*
 Requests to init, which go out one after another while everything here goes on. One can wait for a disk that hangs, so

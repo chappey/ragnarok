@@ -2,7 +2,7 @@ package doom
 
 import "lib:dsa"
 import "lib:draw"
-import "lib:game"
+import "lib:ui/game"
 import "lib:math"
 
 // The map of what the player has seen, or of everything with the computer's own.

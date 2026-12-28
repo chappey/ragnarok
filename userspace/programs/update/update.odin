@@ -11,9 +11,9 @@ package update
 
 import "lib:crypto/hash"
 import "lib:crypto/lms"
-import "lib:fat"
+import "lib:fs/fat"
 import "lib:ipc"
-import "lib:manifest"
+import "lib:system/manifest"
 
 KERNEL :: "EFI/BOOT/BOOTX64.EFI" // a list without it is not of a whole system
 

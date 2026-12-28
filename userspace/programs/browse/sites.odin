@@ -1,11 +1,11 @@
 package browse
 
-import "lib:app"
-import "lib:cookie"
 import "lib:crypto/hash"
-import "lib:dom"
 import "lib:ipc"
-import "lib:url"
+import "lib:net/cookie"
+import "lib:net/url"
+import "lib:ui/app"
+import "lib:web/dom"
 
 /*
 What sites keep here by their scripts. localStorage is a file for each site in 1:/sites/, whose name is a digest of the

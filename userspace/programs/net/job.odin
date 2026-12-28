@@ -1,10 +1,10 @@
 package net
 
 import "base:intrinsics"
-import "lib:brotli"
-import "lib:h2"
-import "lib:inflate"
+import "lib:compress/brotli"
+import "lib:compress/inflate"
 import "lib:ipc"
+import "lib:net/h2"
 import "lib:sys"
 
 /*

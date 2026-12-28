@@ -7,9 +7,9 @@ import "core:os"
 
 USAGE :: `Commands:
   roots <file>     remake the list of trusted authorities from a PEM bundle
-  unicode <folder> remake what lib:unicode knows of characters from the Unicode Character Database
+  unicode <folder> remake what lib:text/unicode knows of characters from the Unicode Character Database
   zones <folder>   remake the time zones of lib:time from the source of the tz database
-  names <folder>   remake what lib:url needs for names of sites in all languages (see meta/gen/names.odin)
+  names <folder>   remake what lib:net/url needs for names of sites in all languages (see meta/gen/names.odin)
 `
 
 main :: proc() {

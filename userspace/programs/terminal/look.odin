@@ -1,10 +1,10 @@
 package terminal
 
 import "lib:fmt"
-import "lib:keys"
-import "lib:opener"
-import "lib:theme"
-import "lib:tool"
+import "lib:system/opener"
+import "lib:system/tool"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // Looking through all that was printed, and opening addresses and paths in it with a click. Services 9.17, 9.18
 

@@ -1,11 +1,11 @@
 package play
 
 import "lib:draw"
-import "lib:flac"
-import "lib:image"
+import "lib:draw/image"
 import "lib:ipc"
-import "lib:mkv"
-import "lib:wave"
+import "lib:media/flac"
+import "lib:media/mkv"
+import "lib:media/wave"
 
 /*
 Matroska files. The sound sets the pace: to keep the mixer supplied the file is read well ahead, and of each

@@ -1,10 +1,10 @@
 package synth_app
 
-import "lib:app"
-import "lib:beat"
 import "lib:ipc"
-import "lib:studio"
-import "lib:synth"
+import "lib:media/beat"
+import "lib:media/studio"
+import "lib:media/synth"
+import "lib:ui/app"
 
 /*
 What is heard: the notes of the keys, the loops, and a metronome, put into the stream just in time. Whatever shows the song, or

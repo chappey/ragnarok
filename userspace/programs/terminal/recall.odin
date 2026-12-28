@@ -3,13 +3,13 @@ package terminal
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
-import "lib:line"
-import "lib:theme"
+import "lib:terminal/line"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 Ctrl+R in a window: the lines that were typed before, here and in other windows, of which those that fit what is typed
-stand above that, the best one lowest. At COM1, lib:line looks for one after another instead. Services 9.20
+stand above that, the best one lowest. At COM1, lib:terminal/line looks for one after another instead. Services 9.20
 */
 
 RECALL_ROWS :: 12 // our choice: lines on show at most

@@ -1,7 +1,7 @@
 package browse
 
-import "lib:dom"
 import "lib:ipc"
+import "lib:web/dom"
 
 /*
 What the page's site keeps with IndexedDB: a file for each site in 1:/sites/, named as that of localStorage with ".db"

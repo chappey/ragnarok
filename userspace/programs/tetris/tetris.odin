@@ -1,10 +1,10 @@
-// Tetris, and the larger example of lib:game in docs/program.md: the loop and the keys are here, what is heard in
+// Tetris, and the larger example of lib:ui/game in docs/program.md: the loop and the keys are here, what is heard in
 // sound.odin, what is seen in view.odin, the best games in results.odin and scores.odin, and the game itself in
 // rules.odin. Services 35
 package tetris
 
-import "lib:game"
 import "lib:ipc"
+import "lib:ui/game"
 
 REPEAT_AFTER :: 10 // ticks that Left or Right is down, as in the Guideline
 REPEAT_EVERY :: 2
@@ -12,7 +12,7 @@ STICK_COUNTS :: 0.6 // of the way to a side, as a direction
 TELL_TICKS   :: RATE * 3 / 2 // our choice: for as long is what a piece has earned over the board
 
 g_game: Game
-g_paused: bool // by the player. Without the keys, lib:game pauses by itself
+g_paused: bool // by the player. Without the keys, lib:ui/game pauses by itself
 g_shows_best: bool // the best games are over the board, and the game waits
 g_told: Feat
 g_told_ticks: int // still to show it

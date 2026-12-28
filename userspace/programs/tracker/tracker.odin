@@ -1,6 +1,6 @@
 /*
 A music studio in one window: notes are written into patterns, row by row on 16 tracks, and the patterns are put in an order.
-lib:song has the song and plays it with lib:synth. Services 89
+lib:media/song has the song and plays it with lib:media/synth. Services 89
 
   tracker.odin    the window, the keys, and what is asked before something is lost
   edit.odin       the cursor, writing into a pattern and into the order, changing a sound, undo
@@ -14,13 +14,13 @@ lib:song has the song and plays it with lib:synth. Services 89
 */
 package tracker
 
-import "lib:app"
 import "lib:ipc"
-import "lib:keys"
-import "lib:song"
-import "lib:studio"
-import "lib:synth"
+import "lib:media/song"
+import "lib:media/studio"
+import "lib:media/synth"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 PICTURE_US :: 100_000 // our choice: between two pictures while something sounds. A new row is shown at once
 

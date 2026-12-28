@@ -2,10 +2,10 @@ package maps
 
 import "lib:draw"
 import "lib:ipc"
-import "lib:keys"
 import "lib:math"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // The ruler: a line over several places, along the shortest way between each two, which is a curve on the map.
 

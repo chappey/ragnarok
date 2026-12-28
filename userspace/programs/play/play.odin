@@ -14,10 +14,10 @@ Plays MP3, FLAC, WAV, MIDI and Matroska files: those it was given, and all in th
 package play
 
 import "base:intrinsics"
-import "lib:app"
 import "lib:ipc"
-import "lib:keys"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 STEP_US     :: u64(5_000_000) // what Left and Right move by
 VOLUME_STEP :: 5

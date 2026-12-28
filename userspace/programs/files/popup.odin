@@ -1,8 +1,8 @@
 package files
 
 import "lib:draw"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 // A window of our own on top of the list, for more than a yes or no. As with ui.dialog, ui.dialog_begin comes first, then
 // all that is behind it, then this. A press from before it was there does not count.

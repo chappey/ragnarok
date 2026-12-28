@@ -1,10 +1,10 @@
 package solitaire
 
-import "lib:app"
 import "lib:draw"
-import "lib:font"
+import "lib:draw/font"
 import "lib:math"
-import "lib:theme"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // What a card looks like, at any size. The suits are shapes made here, since the font is too small for the large
 // ones and has them with the thin strokes of text.

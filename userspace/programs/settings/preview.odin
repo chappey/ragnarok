@@ -1,11 +1,11 @@
 package settings
 
 import "lib:draw"
-import "lib:font"
-import "lib:image"
+import "lib:draw/font"
+import "lib:draw/image"
 import "lib:ipc"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 // What a choice looks like, before it is saved as well as after. Each has a rule for when there is no room: then it is
 // left out.

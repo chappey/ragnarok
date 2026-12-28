@@ -1,9 +1,9 @@
 package compare
 
-import "lib:app"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:ui/app"
 
 /*
 What two folders have, and whether it is the same. Folders are listed and files read in short steps, first those further

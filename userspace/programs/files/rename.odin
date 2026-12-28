@@ -1,11 +1,11 @@
 package files
 
-import "lib:app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // The window for renaming many files: it shows what each would be called while the rule is typed. If something goes wrong
 // on the way, it stays and says what every one of them is called now. Services 23.15

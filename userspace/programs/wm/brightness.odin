@@ -3,8 +3,8 @@ package wm
 import "base:intrinsics"
 import "lib:draw"
 import "lib:ipc"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 /*
 How bright the screen is: every pixel is made darker on its way there, so it works with any screen, but the light behind

@@ -1,10 +1,10 @@
 package edit
 
-import "lib:app"
+import "lib:draw/font"
 import "lib:fmt"
-import "lib:font"
 import "lib:ipc"
-import "lib:theme"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // The picture.
 

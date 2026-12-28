@@ -1,14 +1,14 @@
 package net
 
 import "base:intrinsics"
-import "lib:brotli"
+import "lib:compress/brotli"
+import "lib:compress/inflate"
 import "lib:fmt"
-import "lib:h2"
-import "lib:inflate"
 import "lib:ipc"
+import "lib:net/h2"
+import "lib:net/url"
+import "lib:net/websocket"
 import "lib:sys"
-import "lib:url"
-import "lib:websocket"
 
 /*
 HTTP/1.1 for a client: RFC 9112 (June 2022) for how it is written, and RFC 9110 for what it means. A connection is used

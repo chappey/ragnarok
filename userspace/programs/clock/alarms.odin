@@ -1,12 +1,12 @@
 package clock
 
-import "lib:alarms"
-import "lib:app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:theme"
+import "lib:system/alarms"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 /*
 The alarms, which `remind` lets ring, so that they need no window. The file has them, and the timers while no window

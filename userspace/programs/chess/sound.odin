@@ -2,9 +2,9 @@
 // there is nothing, and the game is the same.
 package chess
 
-import "lib:app"
 import "lib:ipc"
 import "lib:math"
+import "lib:ui/app"
 
 Sound :: enum u8 {
 	Move,

@@ -1,11 +1,11 @@
 package notes
 
 import "lib:draw"
+import "lib:draw/font"
 import "lib:fmt"
-import "lib:font"
 import "lib:ipc"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 // The preview: the open note as markdown.odin lays it out, beside its text or in the place of that.
 

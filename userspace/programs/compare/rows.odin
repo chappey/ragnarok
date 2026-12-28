@@ -1,7 +1,7 @@
 package compare
 
-import "lib:diff"
 import "lib:fmt"
+import "lib:text/diff"
 
 // What stands in each row, from two texts that were compared. Nothing here knows of a window.
 

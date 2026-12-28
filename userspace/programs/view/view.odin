@@ -13,18 +13,18 @@ Try: run --file /a.png view
 */
 package view
 
-import "lib:app"
 import "lib:draw"
+import "lib:draw/font"
+import "lib:draw/image"
+import "lib:draw/svg"
 import "lib:fmt"
-import "lib:font"
-import "lib:image"
 import "lib:ipc"
-import "lib:keys"
 import "lib:math"
-import "lib:shown"
-import "lib:svg"
 import "lib:sys"
-import "lib:theme"
+import "lib:system/shown"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 ONE          :: 1 << 16 // zoom 1:1, in 16.16
 SCREEN_MOST  :: 8192

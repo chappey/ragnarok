@@ -1,7 +1,7 @@
 package doom
 
 import "lib:fmt"
-import "lib:game"
+import "lib:ui/game"
 
 // Between two levels: how it went, and at the end of an episode what became of it. The words are ours.
 

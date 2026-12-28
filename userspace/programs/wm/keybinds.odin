@@ -1,7 +1,7 @@
 package wm
 
 import "lib:ipc"
-import "lib:keys"
+import "lib:ui/keys"
 
 // Keys and the mouse. HID Usage Tables 1.7, 10
 

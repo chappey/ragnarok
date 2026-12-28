@@ -9,14 +9,14 @@ All characters that a font of the system has, to look at and to copy. Services 4
 */
 package glyphs
 
-import "lib:app"
 import "lib:draw"
+import "lib:draw/font"
 import "lib:fmt"
-import "lib:font"
 import "lib:ipc"
-import "lib:keys"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 SIDE_COLUMNS  :: 28 // our choice: of text, what is beside the characters
 STRIP_LINES   :: 4 // of text, what is below them in a narrow window

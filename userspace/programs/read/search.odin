@@ -1,10 +1,10 @@
 package read
 
+import "lib:encoding/xml"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:pattern"
+import "lib:text/pattern"
 import "lib:ui"
-import "lib:xml"
 
 /*
 The search, and what is selected. Counting all matches is in tally.odin. Pages are looked through one at a time between
@@ -222,7 +222,7 @@ page_search :: proc "contextless" () {
 	s.from = -1 if s.forward else max(int)
 }
 
-// Where the match is that was gone to, in pixels from the start of the document. It asks lib:pdf for the letters.
+// Where the match is that was gone to, in pixels from the start of the document. It asks lib:document/pdf for the letters.
 found_height :: proc "contextless" () -> (y, high: int, ok: bool) {
 	d := document()
 	if g_found.unit < 0 {

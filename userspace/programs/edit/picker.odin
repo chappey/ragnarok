@@ -1,12 +1,12 @@
 package edit
 
-import "lib:app"
 import "lib:dsa"
 import "lib:fmt"
+import "lib:fs/walk"
 import "lib:ipc"
-import "lib:keys"
-import "lib:pattern"
-import "lib:walk"
+import "lib:text/pattern"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 /*
 Choosing from a list by typing a part of it: the files of the folder, those that are open, what is in this one, or

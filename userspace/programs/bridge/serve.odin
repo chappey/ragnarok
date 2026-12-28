@@ -2,7 +2,7 @@ package bridge
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:mesh"
+import "lib:net/mesh"
 
 /*
 What is done for other machines, a stream for each thing. None has more than the list lets it: `fs` and `cpu` reach the

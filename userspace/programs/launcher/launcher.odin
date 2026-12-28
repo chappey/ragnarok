@@ -15,13 +15,13 @@ of them goes behind the windows. Services 5.10, 5.20
 */
 package launcher
 
-import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
-import "lib:opener"
-import "lib:tool"
+import "lib:system/opener"
+import "lib:system/tool"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 HEADER       :: ITEMS_MOST
 NAME_MOST    :: 64

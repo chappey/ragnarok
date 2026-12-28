@@ -1,17 +1,17 @@
 package sheet
 
-import "lib:app"
-import "lib:calc"
+import "lib:ui/app"
+import "lib:document/calc"
 import "lib:draw"
 import "lib:ipc"
-import "lib:paper"
-import "lib:keys"
-import "lib:sheet"
-import "lib:theme"
+import "lib:document/paper"
+import "lib:ui/keys"
+import "lib:document/sheet"
+import "lib:ui/theme"
 import "lib:ui"
 
 /*
-The window. Only what is in sight is looked at, and lib:app shows only the rows of pixels that are new. Where the columns
+The window. Only what is in sight is looked at, and lib:ui/app shows only the rows of pixels that are new. Where the columns
 and rows are in the last picture is kept, as mouse.odin has to know what a click was for.
 */
 

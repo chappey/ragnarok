@@ -1,7 +1,7 @@
 package tools
 
 import "lib:ipc"
-import "lib:pattern"
+import "lib:text/pattern"
 
 /*
 A script of `sed` is some commands with ; between them. Each has at most two addresses in front, a line

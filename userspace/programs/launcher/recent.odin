@@ -1,9 +1,9 @@
 package launcher
 
+import "lib:encoding/ini"
 import "lib:fmt"
-import "lib:ini"
 import "lib:ipc"
-import "lib:keep"
+import "lib:system/keep"
 
 // Which apps the user opens, how often and when last, in a file of the user. They stand in a strip at the top, and
 // come first among those that fit equally well.

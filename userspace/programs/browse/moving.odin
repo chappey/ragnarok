@@ -1,6 +1,6 @@
 package browse
 
-import "lib:image"
+import "lib:draw/image"
 import "lib:ipc"
 
 /*

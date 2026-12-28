@@ -9,12 +9,12 @@ there is. Run it with: run --telemetry monitor
 */
 package monitor
 
-import "lib:app"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 SECOND        :: 1_000_000
 ENTRIES_MOST  :: max(ipc.THREADS_MOST, ipc.VECTORS_MOST)

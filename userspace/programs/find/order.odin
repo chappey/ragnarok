@@ -2,9 +2,9 @@ package find
 
 import "lib:dsa"
 import "lib:fmt"
+import "lib:fs/walk"
 import "lib:ipc"
-import "lib:tool"
-import "lib:walk"
+import "lib:system/tool"
 
 /*
 All that fits is kept until the end of the walk, in memory of a fixed size: entries from its front, and their paths

@@ -2,12 +2,12 @@ package terminal
 
 import "base:intrinsics"
 import "lib:ipc"
-import "lib:shell"
 import "lib:sys"
-import "lib:tool"
+import "lib:system/tool"
+import "lib:terminal/shell"
 
 /*
-A line of lib:shell: a command or program, more programs behind |, and files behind < and >. This feeds the
+A line of lib:terminal/shell: a command or program, more programs behind |, and files behind < and >. This feeds the
 first program with files or with what a command prints, takes what comes out of the last, and trusts
 neither. Services 7
 */

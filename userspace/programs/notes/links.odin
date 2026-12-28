@@ -1,11 +1,11 @@
 package notes
 
-import "lib:app"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 // From note to note: where links lead, the way back, and the note of the day.
 

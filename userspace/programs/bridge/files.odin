@@ -1,7 +1,7 @@
 package bridge
 
+import "lib:encoding/json"
 import "lib:ipc"
-import "lib:json"
 
 /*
 Files of any size, in parts. A request holds 1 MiB and a line of tools puts out as much, so for more than that each part

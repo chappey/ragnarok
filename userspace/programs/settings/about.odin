@@ -1,13 +1,13 @@
 package settings
 
-import "lib:app"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:machine"
 import "lib:sys"
-import "lib:theme"
+import "lib:system/machine"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // The system and the machine, from the same places as `splash` has it. What cannot be found out has no line. Services 68.2
 

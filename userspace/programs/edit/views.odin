@@ -1,8 +1,8 @@
 package edit
 
 import "base:intrinsics"
-import "lib:app"
-import "lib:keys"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 /*
 The parts that the window is split into. Each shows a text, with selections and a place of its own, so the same text

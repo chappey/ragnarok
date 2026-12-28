@@ -1,8 +1,8 @@
 package browse
 
 import "lib:dsa"
+import "lib:encoding/ini"
 import "lib:fmt"
-import "lib:ini"
 import lib_time "lib:time"
 
 /*
@@ -308,7 +308,7 @@ history_merge :: proc "contextless" (text: string) {
 			one.is_there = false
 		}
 	}
-	for rest := text; rest != ""; { // lib:ini reads no more than so much at once
+	for rest := text; rest != ""; { // lib:encoding/ini reads no more than so much at once
 		end := len(rest)
 		if end > ini.BYTES_MOST {
 			end = ini.BYTES_MOST
@@ -446,7 +446,7 @@ site_read :: proc "contextless" (s: ^Sites, address: string, value: int) {
 history_write :: proc "contextless" (into: []u8) -> (count: int) {
 	w := ini.Writer{into = into}
 	add :: proc "contextless" (w: ^ini.Writer, count: ^int, key, value: string) {
-		if ini.put(w, "", key, value) == .Full { // a part of lib:ini is, but there is more room
+		if ini.put(w, "", key, value) == .Full { // a part of lib:encoding/ini is, but there is more room
 			count^ += w.count
 			w^ = {into = w.into[w.count:]}
 			ini.put(w, "", key, value)

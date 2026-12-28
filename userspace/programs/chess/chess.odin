@@ -3,12 +3,12 @@
 package chess
 
 import "base:intrinsics"
-import "lib:app"
+import "lib:ui/app"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
+import "lib:ui/keys"
 import "lib:math"
-import "lib:theme"
+import "lib:ui/theme"
 import lib_time "lib:time"
 import "lib:ui"
 

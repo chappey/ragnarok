@@ -2,7 +2,7 @@ package edit
 
 import "lib:dsa"
 import "lib:ipc"
-import "lib:keys"
+import "lib:ui/keys"
 
 // Things in the text that can be selected as a whole: words, paragraphs, what is in brackets or quotes, functions.
 

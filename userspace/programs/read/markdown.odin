@@ -1,8 +1,8 @@
 package read
 
+import "lib:document/parts"
+import "lib:encoding/xml"
 import "lib:fmt"
-import "lib:parts"
-import "lib:xml"
 
 /*
 Markdown as in CommonMark 0.31.2, by its appendix "A parsing strategy": first the lines become blocks, then the text of

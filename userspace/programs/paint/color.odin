@@ -1,6 +1,6 @@
 package paint
 
-import "lib:theme"
+import "lib:ui/theme"
 
 // The colors to paint with and to choose from. All are 0x00RRGGBB.
 

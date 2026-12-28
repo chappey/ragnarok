@@ -10,12 +10,12 @@ The window manager gives it the place, and it never gets the keys. Services 75
 package guide
 
 import "base:intrinsics"
-import "lib:app"
 import "lib:ipc"
 import "lib:math"
-import "lib:settings"
 import "lib:sys"
+import "lib:system/settings"
 import "lib:ui"
+import "lib:ui/app"
 
 Bubble :: enum {
 	None,

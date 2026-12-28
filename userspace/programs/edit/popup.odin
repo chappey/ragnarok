@@ -1,9 +1,9 @@
 package edit
 
-import "lib:app"
+import "lib:draw/font"
 import "lib:fmt"
-import "lib:font"
-import "lib:theme"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 // What lies over the text for a while: the keys that can come next, commands, and lists to pick from.
 

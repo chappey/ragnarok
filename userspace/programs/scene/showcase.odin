@@ -1,6 +1,6 @@
 package scene
 
-import "lib:gpu"
+import "lib:draw/gpu"
 import "lib:math"
 
 // The scenes that need no file

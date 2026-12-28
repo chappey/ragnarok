@@ -21,8 +21,8 @@ Services 24 and 76, Security 3.11
 package bridge
 
 import "base:intrinsics"
+import "lib:encoding/json"
 import "lib:ipc"
-import "lib:json"
 import "lib:sys"
 
 FRAME_BYTES_MOST :: 1 << 20 // our choice: one request

@@ -2,8 +2,8 @@ package ssh
 
 import "base:intrinsics"
 import "lib:ipc"
-import ssh "lib:ssh"
-import "lib:tool"
+import ssh "lib:net/ssh"
+import "lib:system/tool"
 
 // Makes the one key of this machine, in the format of OpenSSH and without a passphrase: whoever can read the file has
 // it, so no program but these gets the folder that it is in. Services 59.6

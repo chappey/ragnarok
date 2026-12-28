@@ -1,7 +1,7 @@
 package doom
 
 import "lib:fmt"
-import "lib:game"
+import "lib:ui/game"
 
 // The menu, over whatever else is on the screen. The game waits meanwhile.
 

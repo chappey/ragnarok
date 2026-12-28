@@ -1,12 +1,12 @@
 package tools
 
+import "lib:compress/inflate"
 import "lib:fmt"
-import "lib:inflate"
 import "lib:ipc"
-import "lib:tool"
-import archive "lib:zip"
+import "lib:system/tool"
+import archive "lib:compress/zip"
 
-// ZIP archives. PKWARE's APPNOTE.TXT, 4.3 for the parts and 4.4 for what is in them. lib:zip reads and writes them. Every name
+// ZIP archives. PKWARE's APPNOTE.TXT, 4.3 for the parts and 4.4 for what is in them. lib:compress/zip reads and writes them. Every name
 // is checked before the first file is written, and so is every byte. Services 7.10
 
 LIST_BYTES  :: 4 << 20 // our choice: of the central directory

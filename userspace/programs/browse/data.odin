@@ -1,6 +1,6 @@
 package browse
 
-import "lib:url"
+import "lib:net/url"
 
 /*
 Pictures that are in the page itself, as data URLs: https://www.rfc-editor.org/rfc/rfc2397.html#section-3

@@ -15,13 +15,13 @@ A map from tiles in a folder, as OpenStreetMap and others have them, and from th
 */
 package maps
 
-import "lib:app"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
 import "lib:math"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 PAN_PIXELS :: 64 // our choice: a key moves by that much
 START_PLACE :: Place{40, 10} // our choice: Europe, with the north of it in sight

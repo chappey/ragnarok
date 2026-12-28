@@ -1,9 +1,9 @@
 package backup
 
 import "lib:fmt"
+import "lib:fs/walk"
 import "lib:ipc"
-import "lib:tool"
-import "lib:walk"
+import "lib:system/tool"
 
 // What a backup has: which runs there are, whether all copies are what the lists say, and an end to old runs.
 // Services 86.6, 86.7

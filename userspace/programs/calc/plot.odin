@@ -1,12 +1,12 @@
 package calc
 
-import "lib:calc"
+import "lib:document/calc"
 import "lib:draw"
 import "lib:ipc"
-import "lib:keys"
 import "lib:math"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 // The mode with graphs: a line for the picked function, all of them as buttons, and the picture. Services 43
 

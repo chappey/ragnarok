@@ -1,8 +1,8 @@
 package wm
 
 import "lib:draw"
-import "lib:svg"
-import "lib:theme"
+import "lib:draw/svg"
+import "lib:ui/theme"
 
 // The small pictures in the bar: lines and areas in a square of 16 by 16, so they are sharp at any size of the text.
 

@@ -1,11 +1,11 @@
 package clock
 
-import "lib:app"
 import "lib:draw"
 import "lib:ipc"
-import "lib:theme"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 @(rodata)
 tab_names := [Tab]string{.World = "World", .Alarm = "Alarms", .Stopwatch = "Stopwatch", .Timer = "Timer"}

@@ -1,11 +1,11 @@
 package read
 
-import "lib:app"
-import "lib:charset"
+import "lib:encoding/charset"
+import "lib:encoding/ini"
 import "lib:fmt"
-import "lib:ini"
 import "lib:ipc"
-import "lib:keep"
+import "lib:system/keep"
+import "lib:ui/app"
 
 /*
 Where each document was left: the place, the zoom and the marks, in a file that init gives this program besides what it

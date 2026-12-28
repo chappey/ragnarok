@@ -1,8 +1,8 @@
 package sheet
 
-import "lib:calc"
+import "lib:document/calc"
+import "lib:document/sheet"
 import "lib:ipc"
-import "lib:sheet"
 import "lib:ui"
 
 /*

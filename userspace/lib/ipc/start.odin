@@ -97,7 +97,7 @@ Service :: enum u32 {
 	Image, // a Picture of 0xAARRGGBB for the clipboard or from it. To the window manager `code` is the window
 	Agenda, // an Agenda, by the window manager
 	Renderer, // a Gpu_Card
-	Gpu, // a Channel of lib:gpu, of GPU_LINK_BYTES
+	Gpu, // a Channel of lib:draw/gpu, of GPU_LINK_BYTES
 }
 
 Message :: struct {
@@ -234,7 +234,7 @@ is_started_from :: proc "contextless" (path: string) -> bool {
 	return fmt.equal_fold(name, SYSTEM_FOLDER) || fmt.equal_fold(name, PROGRAMS_FOLDER)
 }
 
-GPU_LINK_BYTES :: 9 << 20 // our choice. See lib:gpu, which nothing here has to know
+GPU_LINK_BYTES :: 9 << 20 // our choice. See lib:draw/gpu, which nothing here has to know
 
 NETS_MOST   :: 12 // our choice: connections to the network for one program
 STAGES_MOST :: 4 // our choice: programs in a row, each reading what the one before writes

@@ -2,8 +2,8 @@
 package ui
 
 import "lib:draw"
-import "lib:keys"
-import "lib:theme"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 A list of any length, of which one row is picked. The caller has the entries, and draws those in sight. Other

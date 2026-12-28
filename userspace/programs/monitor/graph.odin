@@ -2,8 +2,8 @@ package monitor
 
 import "lib:draw"
 import "lib:fmt"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 // What was measured in the last minutes, and how it looks: a line through one point for each second, the last one at the
 // right, over a ground that fades.

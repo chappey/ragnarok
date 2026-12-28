@@ -1,13 +1,13 @@
 package solitaire
 
-import "lib:app"
 import "lib:draw"
+import "lib:encoding/ini"
 import "lib:fmt"
-import "lib:ini"
 import "lib:ipc"
-import "lib:keep"
-import "lib:theme"
+import "lib:system/keep"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/theme"
 
 /*
 How the games went. One counts once a card has been moved in it: as won, or as lost if the player deals anew or leaves.

@@ -1,14 +1,14 @@
 package files
 
-import "lib:app"
+import "lib:compress/zip"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
-import "lib:opener"
-import "lib:theme"
+import "lib:system/opener"
 import "lib:ui"
-import "lib:zip"
+import "lib:ui/app"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 What is in an archive. Of a ZIP file only the list of files is read here, and of a tar archive, which has none, nothing: the

@@ -1,7 +1,7 @@
 package inspect
 
-import "lib:app"
 import "lib:ipc"
+import "lib:ui/app"
 
 // Loading and saving. Only what was changed is written, where it is, and never over a file that somebody else has changed.
 

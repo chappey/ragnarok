@@ -3,8 +3,8 @@ package wm
 import "base:intrinsics"
 import "lib:draw"
 import "lib:ipc"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 /*
 Files that the user takes from one window to another. The program that they come from says what they are and what to

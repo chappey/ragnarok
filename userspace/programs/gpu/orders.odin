@@ -1,7 +1,7 @@
 package gpu_service
 
 import "base:intrinsics"
-import "lib:gpu"
+import "lib:draw/gpu"
 import "lib:ipc"
 import "lib:math"
 

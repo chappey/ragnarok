@@ -1,6 +1,6 @@
 package record
 
-import "lib:settings"
+import "lib:system/settings"
 
 /*
 How loud the sound is in the file. What is heard stays as it is. Louder than a file can hold is never cut off, which

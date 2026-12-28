@@ -1,12 +1,12 @@
 package storage
 
-import "lib:app"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
-import "lib:opener"
+import "lib:system/opener"
 import "lib:ui"
+import "lib:ui/app"
+import "lib:ui/keys"
 
 /*
 Backups. All the work is done by the tool `backup`, as in a terminal: it is started for each step, with only the folders

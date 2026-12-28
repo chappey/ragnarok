@@ -1,10 +1,10 @@
 package calendar
 
 import "lib:draw"
-import "lib:events"
-import "lib:theme"
+import "lib:system/events"
 import "lib:time"
 import "lib:ui"
+import "lib:ui/theme"
 
 // What comes next, from a day on, as one list.
 

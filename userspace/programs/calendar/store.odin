@@ -1,9 +1,9 @@
 package calendar
 
-import "lib:app"
-import "lib:events"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:system/events"
+import "lib:ui/app"
 
 // The one file. Each change reads it again first, so what somebody else has written there meanwhile stays.
 

@@ -75,7 +75,7 @@ MESH_FILE       :: ".ragnarok/mesh.ini" // there as well. With it the machine is
 NODE_KEY_FILE   :: ".ragnarok/node.key" // there as well: its key in that, 64 digits
 PUPPET_KEY_FILE :: ".ragnarok/puppet.key" // there as well: 32 bytes. With it the machine can be driven over the network. Security 3.24
 
-// What the user has chosen, as far as programs need it. See lib:settings, which keeps it
+// What the user has chosen, as far as programs need it. See lib:system/settings, which keeps it
 Preferences :: struct {
 	theme:           u32, // a theme.Name
 	repeat_first_ms: u32, // until a key that is held repeats, and between two of them. 0: as usual

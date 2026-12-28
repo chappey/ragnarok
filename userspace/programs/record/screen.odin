@@ -2,7 +2,7 @@ package record
 
 import "base:intrinsics"
 import "lib:draw"
-import "lib:image"
+import "lib:draw/image"
 import "lib:ipc"
 import "lib:sys"
 

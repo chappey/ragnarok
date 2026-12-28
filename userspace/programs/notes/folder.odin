@@ -1,10 +1,10 @@
 package notes
 
-import "lib:app"
 import "lib:dsa"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:ui"
+import "lib:ui/app"
 
 /*
 The folder: which notes there are, which of them a filter lets through, and the one that is open. Others can change

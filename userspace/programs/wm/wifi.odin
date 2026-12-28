@@ -4,11 +4,11 @@ import "base:intrinsics"
 import "lib:draw"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:keys"
+import "lib:net/wifi/typed"
 import "lib:sys"
-import "lib:theme"
 import "lib:ui"
-import "lib:wifi/typed"
+import "lib:ui/keys"
+import "lib:ui/theme"
 
 /*
 The wireless networks, below the icon for the network: which there are, and joining one. The network service does all of

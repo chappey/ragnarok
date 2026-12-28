@@ -2,8 +2,8 @@ package init
 
 import "base:intrinsics"
 import "lib:ipc"
-import "lib:manifest"
 import "lib:sys"
+import "lib:system/manifest"
 
 // Volumes: each partition gets the service that can read it, and what we load ourselves comes through
 // those too. Services 2.4

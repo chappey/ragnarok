@@ -5,7 +5,7 @@ import "lib:draw"
 import "lib:ipc"
 import "lib:math"
 import "lib:sys"
-import "lib:theme"
+import "lib:ui/theme"
 
 // Windows above the tiles of their workspace, each where the user has put it. Services 5.18
 

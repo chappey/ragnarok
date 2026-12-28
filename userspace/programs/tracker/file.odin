@@ -1,14 +1,14 @@
 package tracker
 
-import "lib:app"
-import "lib:ini"
+import "lib:encoding/ini"
 import "lib:ipc"
-import "lib:song"
-import "lib:studio"
-import "lib:synth"
+import "lib:media/song"
+import "lib:media/studio"
+import "lib:media/synth"
 import "lib:ui"
+import "lib:ui/app"
 
-// A .song file is the text that lib:song makes, and is written whole. It goes only where the user says.
+// A .song file is the text that lib:media/song makes, and is written whole. It goes only where the user says.
 
 ENDING :: ".song"
 

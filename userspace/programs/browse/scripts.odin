@@ -1,22 +1,22 @@
 package browse
 
 import "base:intrinsics"
-import "lib:charset"
-import "lib:csp"
+import "lib:encoding/charset"
+import "lib:web/csp"
 import "lib:crypto/random"
-import "lib:dom"
+import "lib:web/dom"
 import "lib:draw"
 import "lib:fmt"
-import "lib:html"
+import "lib:web/html"
 import "lib:ipc"
-import "lib:js"
-import "lib:layout"
-import "lib:page"
+import "lib:web/js"
+import "lib:web/layout"
+import "lib:web/page"
 import "lib:time"
-import "lib:url"
+import "lib:net/url"
 
 /*
-The scripts of the page in front, if the user lets its site run them. lib:dom has what they see and lib:js runs them; here is
+The scripts of the page in front, if the user lets its site run them. lib:web/dom has what they see and lib:web/js runs them; here is
 when, for how long, with which memory, and which of them. Services 65.30, Security 3.22
 
 - They only run in a page that a site has sent as HTML. That is decided once, before the page is read (`page_bytes`), and any
@@ -61,7 +61,7 @@ Run :: struct {
 	key:       Key,
 	turn:      Turn,
 	by_parser: bool,
-	module:    enum u8 {No, New, Begun}, // a module, for which lib:dom knows what it waits for: `root`
+	module:    enum u8 {No, New, Begun}, // a module, for which lib:web/dom knows what it waits for: `root`
 	root:      int,
 	serial:    u32,
 }
@@ -69,7 +69,7 @@ Run :: struct {
 // The text of a module that is on its way
 @(private = "file")
 Module_Part :: struct {
-	module:    int, // of lib:dom, or 0 if this one is free
+	module:    int, // of lib:web/dom, or 0 if this one is free
 	owner:     int, // see owner_of
 	is_first:  bool, // the one that a worker begins with, which is there
 	key:       Key,
@@ -156,7 +156,7 @@ scripts_open :: proc "contextless" (is_site: bool) -> bool {
 	return true
 }
 
-// The page was given to lib:page, with `scripts`, and none of it was read yet.
+// The page was given to lib:web/page, with `scripts`, and none of it was read yet.
 scripts_start :: proc "contextless" () {
 	s := &g_scripts
 	address_set(&s.address, address_text(&entry().address))
@@ -720,7 +720,7 @@ module_ask :: proc "contextless" (user_ptr: rawptr, module: int, address, nonce:
 	return .Later if busy > 0 else .Refused
 }
 
-// Gives one of the texts that came to lib:dom.
+// Gives one of the texts that came to lib:web/dom.
 // https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-single-module-script
 modules_take :: proc "contextless" (d: ^dom.Dom, owner: int) -> bool {
 	for &m in g_module_parts {

@@ -1,10 +1,10 @@
 package wm
 
 import "base:intrinsics"
-import "lib:ini"
+import "lib:encoding/ini"
 import "lib:ipc"
-import "lib:settings"
-import "lib:theme"
+import "lib:system/settings"
+import "lib:ui/theme"
 
 // What the user has chosen, from the one file that we can read. We never wait for its volume: a request goes out,
 // and its response is looked at when we wake for it. Services 39, Security 3.8

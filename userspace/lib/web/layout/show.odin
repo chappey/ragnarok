@@ -1,0 +1,498 @@
+package layout
+
+import "lib:web/css"
+import "lib:web/html"
+
+/*
+From boxes to the list of what to draw, back to front. https://www.w3.org/TR/CSS22/zindex.html#painting-order
+
+In each stacking context: its own box, what has a negative z-index, all in the flow, floats, and then the positioned
+boxes by their z-index. Floats come after all lines and not before them, which looks the same, as they lie beside them.
+*/
+
+@(private)
+Shower :: struct {
+	owner:  u32, // the style whose background is that of the page
+	later:  [1024]Late, // our choice: floats and positioned boxes, of all contexts that are not done yet
+	count:  int,
+	back:   int, // how many were drawn after the box itself of the last context
+}
+
+@(private)
+Late :: struct {
+	box:   u32,
+	order: i32, // twice the z-index, or FLOAT
+	frame: u16,
+	x, y:  f32, // of the parent
+}
+
+@(private)
+FLOAT :: -1
+
+@(private)
+page_show :: proc "contextless" (l: ^Layout, root, owner: u32) {
+	sh := Shower{owner = owner}
+	context_show(l, &sh, {box = root})
+}
+
+// Shows a box and then those in it that had to wait. Those of a box that is no context wait for the one around it.
+@(private)
+context_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, one: Late) {
+	first := sh.count
+	box_show(l, sh, one.box, one.x, one.y, one.frame, true)
+	back := sh.back
+	for done := first; done < sh.count; done += 1 { // more of them can be found on the way
+		best := done
+		for i in done + 1 ..< sh.count {
+			if sh.later[i].order < sh.later[best].order {
+				best = i
+			}
+		}
+		next := sh.later[best]
+		copy(sh.later[done + 1:best + 1], sh.later[done:best])
+		sh.later[done] = next
+		start := l.out_count
+		if is_context(l, next.box) {
+			waits := sh.count
+			context_show(l, sh, next)
+			sh.count = waits
+		} else {
+			box_show(l, sh, next.box, next.x, next.y, next.frame, true)
+		}
+		if next.order < FLOAT { // behind all others but the box itself, and before those that went there already
+			if start > back {
+				turn(l.outs[back:start])
+				turn(l.outs[start:l.out_count])
+				turn(l.outs[back:l.out_count])
+			}
+			back += l.out_count - start
+		}
+	}
+	sh.count = first
+}
+
+@(private)
+turn :: proc "contextless" (outs: []Out) {
+	for i, j := 0, len(outs) - 1; i < j; i, j = i + 1, j - 1 {
+		outs[i], outs[j] = outs[j], outs[i]
+	}
+}
+
+// https://www.w3.org/TR/CSS22/zindex.html#stacking-defs
+@(private)
+is_context :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	s := style(l, box)
+	return !s.z_auto && is_layered(l, box) || s.word[.Position] == .Fixed || s.word[.Position] == .Sticky || s.opacity < 1 || css.moves(l.c, s)
+}
+
+// Whether its z-index counts
+@(private)
+is_layered :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	b := &l.boxes[box]
+	if style(l, box).word[.Position] != .Static {
+		return true
+	}
+	around := l.boxes[b.parent].kind
+	return around == .Flex || around == .Grid
+}
+
+@(private)
+out_add :: proc "contextless" (l: ^Layout, out: Out) {
+	if l.out_count == len(l.outs) {
+		l.cut = true
+		return
+	}
+	l.outs[l.out_count] = out
+	l.out_count += 1
+	if out.w > 0 {
+		extent_note(l, out.frame, {out.x, out.y, out.w, out.h})
+	}
+}
+
+// What there is to scroll to. https://www.w3.org/TR/css-overflow-3/#scrollable
+@(private)
+extent_note :: proc "contextless" (l: ^Layout, frame: u16, r: Rect) {
+	r := r
+	at := frame
+	for {
+		f := &l.frames[at]
+		switch f.kind {
+		case .Cut:
+			f.all_w = max(f.all_w, r.x + r.w - f.x)
+			f.all_h = max(f.all_h, r.y + r.h - f.y)
+			right, bottom := min(r.x + r.w, f.x + f.w), min(r.y + r.h, f.y + f.h)
+			r.x, r.y = max(r.x, f.x), max(r.y, f.y)
+			r.w, r.h = right - r.x, bottom - r.y
+			if r.w <= 0 || r.h < 0 {
+				return
+			}
+		case .Scroll:
+			f.all_w = max(f.all_w, r.x + r.w - f.x)
+			f.all_h = max(f.all_h, r.y + r.h - f.y)
+			return
+		case .Fixed: return
+		case .Sticky:
+		case .Moved: r = rect_moved(f.m, r)
+		}
+		if at == 0 {
+			break
+		}
+		at = f.outer // always one that was there before
+	}
+	if r.x + r.w > 0 && r.y + r.h > 0 {
+		l.page_width = max(l.page_width, r.x + r.w)
+		l.page_height = max(l.page_height, r.y + r.h)
+	}
+}
+
+// The box around a rectangle that was transformed
+rect_moved :: proc "contextless" (m: css.Matrix, r: Rect) -> Rect {
+	x0, y0, x1, y1 := f32(1e9), f32(1e9), f32(-1e9), f32(-1e9)
+	for corner in ([4][2]f32{{r.x, r.y}, {r.x + r.w, r.y}, {r.x, r.y + r.h}, {r.x + r.w, r.y + r.h}}) {
+		x, y := m[0] * corner.x + m[2] * corner.y + m[4], m[1] * corner.x + m[3] * corner.y + m[5]
+		x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+	}
+	return {x0, y0, x1 - x0, y1 - y0}
+}
+
+// Another frame within `outer`, or that one itself if there is no room
+@(private)
+frame_add :: proc "contextless" (l: ^Layout, frame: Frame) -> u16 {
+	if l.frame_count >= min(len(l.frames), 65535) {
+		return frame.outer
+	}
+	l.frames[l.frame_count] = frame
+	l.frame_count += 1
+	return u16(l.frame_count - 1)
+}
+
+// Shows a box and what is in it. This calls itself for each level of the page, so all that takes room is in others.
+@(private)
+box_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, box: u32, x, y: f32, frame: u16, now: bool) {
+	place := Late{box = box, frame = frame, x = x, y = y}
+	own, ok := box_begin(l, sh, &place, now)
+	if now {
+		sh.back = l.out_count
+	}
+	b := &l.boxes[box]
+	b.frame, b.is_shown = place.frame, ok || b.kind == .Picture || b.kind == .Control
+	if !ok {
+		return
+	}
+	if b.kind == .Lines {
+		for i in 0 ..< b.frag_count {
+			if inner := frag_show(l, b.frag_first + i, &place); inner != 0 {
+				box_show(l, sh, inner, place.x, place.y, place.frame, false)
+			}
+		}
+		for number := b.item; number != 0; number = l.items[number].next {
+			if item := &l.items[number]; item.kind == .Float || item.kind == .Out {
+				box_show(l, sh, item.box, place.x, place.y, place.frame, false)
+			}
+		}
+		return
+	}
+	for child := b.first; child != 0; child = l.boxes[child].next {
+		box_show(l, sh, child, place.x, place.y, place.frame, false)
+	}
+	if style(l, box).word[.Visibility] == .Visible {
+		outline_show(l, b.style, own, {place.x, place.y, b.w, b.h})
+	}
+	if place.frame != own && l.frames[place.frame].kind == .Scroll {
+		bars_show(l, own, place.frame, b.pad[.Bottom])
+	}
+}
+
+// Nothing below the pointer is an outline, so it has no node.
+@(private)
+outline_show :: proc "contextless" (l: ^Layout, style_: u32, frame: u16, r: Rect) {
+	s := &l.c.styles[style_]
+	if s.rare == 0 {
+		return
+	}
+	if o := &css.rare_of(l.c, s).outline; o.style != .None && o.width > 0 {
+		out := o.width + max(o.offset, -min(r.w, r.h) / 2)
+		out_add(l, {kind = .Outline, frame = frame, style = style_, x = r.x - out, y = r.y - out, w = r.w + 2 * out, h = r.h + 2 * out})
+	}
+}
+
+@(private)
+bars_show :: #force_no_inline proc "contextless" (l: ^Layout, outer, frame: u16, below: f32) {
+	f := &l.frames[frame]
+	if f.all_h > f.h {
+		f.all_h += below // https://www.w3.org/TR/css-overflow-3/#scrollable
+	}
+	out_add(l, {kind = .Bars, frame = outer, inner = frame, style = f.style, node = f.node, x = f.x, y = f.y, w = f.w, h = f.h})
+}
+
+// Shows one piece of a line, or returns the box that it stands for.
+@(private)
+frag_show :: #force_no_inline proc "contextless" (l: ^Layout, number: u32, place: ^Late) -> u32 {
+	frag := &l.frags[number]
+	if frag.box != 0 {
+		return frag.box
+	}
+	dx, dy := moved_by(l, frag.above, l.boxes[place.box].parent)
+	if frag.kind == .Text && frag.text == "" { // what an end with dots has left out
+		return 0
+	}
+	if s := &l.c.styles[frag.style]; s.word[.Visibility] == .Visible && s.opacity >= 0.05 {
+		out_add(l, {
+			kind = frag.kind, ends = frag.ends, frame = place.frame, style = frag.style, node = frag.node,
+			x = place.x + frag.x + dx, y = place.y + frag.y + dy, w = frag.w, h = frag.h, baseline = frag.ascent, text = frag.text,
+		})
+		if frag.kind == .Back {
+			outline_show(l, frag.style, place.frame, {place.x + frag.x + dx, place.y + frag.y + dy, frag.w, frag.h})
+		}
+	}
+	return 0
+}
+
+/*
+Shows the box itself. `place` is that of its parent, and becomes that of what is in it; `own` is the frame of the box.
+False if there is no more to show.
+*/
+@(private)
+box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place: ^Late, now: bool) -> (own: u16, ok: bool) {
+	b := &l.boxes[place.box]
+	s := style(l, place.box)
+	if b.kind == .Column {
+		return
+	}
+	if b.kind == .Lines {
+		place.x += b.x
+		place.y += b.y
+		return place.frame, true
+	}
+	position := s.word[.Position]
+	is_cut := s.word[.Clip_Path] == .Hidden || s.word[.Clip] == .Hidden && (position == .Absolute || position == .Fixed)
+	if s.opacity < 0.05 || is_cut {
+		return
+	}
+	is_moved := css.moves(l.c, s)
+	if !now && sh.count < len(sh.later) && b.kind != .Cell && b.kind != .Row {
+		is_late := position != .Static || is_moved || s.opacity < 1 || !s.z_auto && is_layered(l, place.box)
+		if is_late || b.floats {
+			if position == .Absolute || position == .Fixed { // nothing cuts it off between it and that box
+				holder, _ := holder_of(l, place.box)
+				place.frame = l.boxes[holder].frame if holder != 0 else 0
+			}
+			place.order = FLOAT
+			if is_late {
+				place.order = 0 if s.z_auto || !is_layered(l, place.box) else 2 * i32(s.z)
+			}
+			sh.later[sh.count] = place^
+			sh.count += 1
+			return
+		}
+	}
+	px, py := place.x, place.y
+	place.x += b.x
+	place.y += b.y
+	if b.item != 0 || position == .Relative {
+		around := l.boxes[b.parent].parent if l.boxes[b.parent].kind == .Lines else b.parent
+		dx, dy := moved_by(l, b.item, around)
+		if position == .Relative {
+			x, y := relative_by(l, s, around)
+			dx, dy = dx + x, dy + y
+		}
+		place.x += dx
+		place.y += dy
+	}
+	x, y := place.x, place.y
+	frame := Frame{outer = place.frame, node = b.node, style = b.style, rect = {x, y, b.w, b.h}}
+	if position == .Fixed && place.frame == 0 { // else it is in one that is transformed
+		frame.kind = .Fixed
+		place.frame = frame_add(l, frame)
+		frame.outer = place.frame
+	} else if position == .Sticky && b.parent != 0 { // https://www.w3.org/TR/css-position-3/#sticky-pos
+		parent := &l.boxes[b.parent]
+		frame.kind = .Sticky
+		frame.limit = {px + parent.pad[.Left], py + parent.pad[.Top], parent.w - across(parent.pad), parent.h - upright(parent.pad)}
+		place.frame = frame_add(l, frame)
+		frame.outer = place.frame
+	}
+	if is_moved {
+		m := css.moved(l.c, s, b.w, b.h)
+		if m != css.MATRIX_ONE {
+			frame.kind = .Moved
+			frame.m = css.matrix_join(css.matrix_join({1, 0, 0, 1, -x, -y}, m), {1, 0, 0, 1, x, y})
+			place.frame = frame_add(l, frame)
+			frame.outer = place.frame
+		}
+	}
+	own = place.frame
+	if b.w > 0 && b.h > 0 && b.node != l.d.html && b.node != l.d.body { // also if there is nothing of it to see
+		extent_note(l, own, {x, y, b.w, b.h})
+	}
+	if s.word[.Visibility] == .Visible {
+		is_row := b.kind == .Row || b.kind == .Group
+		if b.kind == .Cell {
+			cell_grounds(l, place.box, px, py, x, y, own)
+		}
+		out := Out{kind = .Back, ends = {.Left, .Right}, frame = own, style = b.style, node = b.node, x = x, y = y + b.above, w = b.w, h = b.h - b.above - b.below}
+		if b.shared || is_row {
+			out.ends += {.Shared} if b.kind == .Cell else {.Bare}
+		}
+		if b.has_legend {
+			k := &l.boxes[b.first]
+			out.gap_x, out.gap_w = x + k.x, k.w
+		}
+		if is_row && (!has_ground(s) || is_spaced(l, table_of(l, place.box))) {
+			// its borders are for the cells, and so is its background if there is something between them
+		} else if (is_seen(s) || s.shadowed) && b.style != sh.owner || (b.style == sh.owner && border_seen(s)) {
+			out_add(l, out)
+		} else if b.node == l.d.html || b.node == l.d.body {
+			l.page_height = max(l.page_height, min(out.y + out.h, 1e6))
+		}
+		if b.kind == .Picture || b.kind == .Control {
+			out.kind = .Picture if b.kind == .Picture else .Control
+			out.x += b.pad[.Left]
+			out.y += b.pad[.Top]
+			out.w -= across(b.pad)
+			out.h -= upright(b.pad)
+			out_add(l, out)
+			outline_show(l, b.style, own, {x, y, b.w, b.h})
+			return own, false
+		}
+		if s.word[.Display] == .List_Item && b.node != 0 && s.word[.List_Style_Type] != .None && !marker_is_text(s) {
+			marker_show(l, place.box, x, y, own)
+		}
+	}
+	// https://www.w3.org/TR/css-overflow-3/#overflow-control. That of the page itself is the one of the window.
+	across_, down := s.word[.Overflow_X], s.word[.Overflow_Y]
+	if across_ == .Visible && down == .Visible || b.node == l.d.html || b.node == l.d.body || b.kind == .Row || b.kind == .Group {
+		return own, true
+	}
+	wide := s.length[.Border_Left_Width].px
+	high := s.length[.Border_Top_Width].px
+	frame.kind = .Scroll if across_ == .Auto || across_ == .Scroll || down == .Auto || down == .Scroll else .Cut
+	frame.rect = {x + wide, y + high, max(b.w - wide - s.length[.Border_Right_Width].px, 0), max(b.h - high - s.length[.Border_Bottom_Width].px, 0)}
+	place.frame = frame_add(l, frame)
+	return own, true
+}
+
+// -- Backgrounds in tables: https://www.w3.org/TR/CSS22/tables.html#table-layers --
+
+@(private)
+has_ground :: #force_inline proc "contextless" (s: ^css.Style) -> bool {
+	return s.color[.Background_Color] >> 24 != 0 || s.picture.count > 0
+}
+
+@(private)
+is_spaced :: proc "contextless" (l: ^Layout, table: u32) -> bool {
+	s := style(l, table)
+	return s.word[.Border_Collapse] != .Collapse && (s.length[.Spacing_X].px > 0 || s.length[.Spacing_Y].px > 0)
+}
+
+// The table that a row or a group is in
+@(private)
+table_of :: proc "contextless" (l: ^Layout, box: u32) -> u32 {
+	parent := l.boxes[box].parent
+	return l.boxes[parent].parent if l.boxes[parent].kind == .Group else parent
+}
+
+// What a cell shows of its column and row and of the groups around them. `row_x` and `row_y` are where its row is.
+@(private)
+cell_grounds :: proc "contextless" (l: ^Layout, cell: u32, row_x, row_y, x, y: f32, frame: u16) {
+	row := l.boxes[cell].parent
+	table := table_of(l, row)
+	around := l.boxes[row].parent
+	group := around if around != table else 0
+	group_x, group_y := row_x - l.boxes[row].x, row_y - l.boxes[row].y
+	table_x, table_y := group_x, group_y
+	if group != 0 {
+		table_x, table_y = group_x - l.boxes[group].x, group_y - l.boxes[group].y
+	}
+	if l.boxes[table].has_columns {
+		if column := column_at(l, table, int(l.boxes[cell].column)); column != 0 {
+			if above := column_group(l, table, column); above != 0 {
+				part_show(l, above, cell, table_x, table_y, x, y, frame)
+			}
+			part_show(l, column, cell, table_x, table_y, x, y, frame)
+		}
+	}
+	if is_spaced(l, table) {
+		if group != 0 {
+			part_show(l, group, cell, table_x, table_y, x, y, frame)
+		}
+		part_show(l, row, cell, group_x, group_y, x, y, frame)
+	}
+}
+
+@(private)
+part_show :: proc "contextless" (l: ^Layout, box, cell: u32, around_x, around_y, x, y: f32, frame: u16) {
+	b := &l.boxes[box]
+	if s := style(l, box); !has_ground(s) || s.word[.Visibility] != .Visible {
+		return
+	}
+	out_add(l, {
+		kind = .Back, ends = {.Part}, frame = frame, style = b.style, node = b.node, x = x, y = y, w = l.boxes[cell].w, h = l.boxes[cell].h,
+		gap_x = around_x + b.x, baseline = around_y + b.y, gap_w = b.w, gap_h = b.h,
+	})
+}
+
+@(private)
+border_seen :: proc "contextless" (s: ^css.Style) -> bool {
+	return s.length[.Border_Top_Width].px + s.length[.Border_Right_Width].px + s.length[.Border_Bottom_Width].px + s.length[.Border_Left_Width].px > 0
+}
+
+// The triangle of a <summary>. https://www.w3.org/TR/css-counter-styles-3/#disclosure-open
+@(private)
+is_disclosure :: proc "contextless" (type: css.Word) -> bool {
+	return type == .Disclosure_Closed || type == .Disclosure_Open
+}
+
+// Whether the marker stands in the first line, and has its place there
+@(private)
+marker_is_text :: proc "contextless" (s: ^css.Style) -> bool {
+	return s.word[.Display] == .List_Item && s.word[.List_Style_Position] == .Inside && is_disclosure(s.word[.List_Style_Type])
+}
+
+// The number or dot of a list item. https://www.w3.org/TR/css-lists-3/#markers
+@(private)
+marker_show :: proc "contextless" (l: ^Layout, box: u32, x, y: f32, frame: u16) {
+	b := &l.boxes[box]
+	s := style(l, box)
+	ascent, descent := l.metrics(l.user_ptr, s)
+	baseline := b.baseline if b.baseline >= 0 else ascent
+	type := s.word[.List_Style_Type]
+	out := Out{kind = .Marker, frame = frame, style = b.style, node = b.node, y = y + baseline - ascent, h = ascent + descent, baseline = ascent}
+	if type != .Disc && type != .Circle && type != .Square {
+		number := item_number(l.d, b.node)
+		start := l.text_used
+		count := css.number_write(type, number, l.texts[start:])
+		count += copy(l.texts[start + count:], " " if is_disclosure(type) else ". ")
+		l.text_used += count
+		out.text = string(l.texts[start:][:count])
+		out.w = l.measure(l.user_ptr, s, out.text)
+		out.x = x - out.w
+	} else {
+		out.w = s.size * 0.4
+		out.x = x - s.size * 0.9
+	}
+	if s.word[.List_Style_Position] == .Inside {
+		out.x = x + b.pad[.Left] - out.w - 4 // the text does not make room for it
+	}
+	out_add(l, out)
+}
+
+// https://html.spec.whatwg.org/multipage/grouping-content.html#ordinal-value
+@(private)
+item_number :: proc "contextless" (d: ^html.Document, id: Id) -> int {
+	number := 1
+	back := 0
+	for at := id; at != 0; at = d.nodes[at].before {
+		if d.nodes[at].tag != .Li || d.nodes[at].kind != .Element {
+			continue
+		}
+		if value, ok := html.attr(d, at, "value"); ok {
+			return html_number(value, 1) + back
+		}
+		back += 1
+	}
+	if value, ok := html.attr(d, d.nodes[id].parent, "start"); ok {
+		number = html_number(value, 1)
+	}
+	return number + back - 1
+}

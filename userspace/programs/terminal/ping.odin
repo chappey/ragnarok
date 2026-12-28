@@ -2,7 +2,7 @@ package terminal
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:tool"
+import "lib:system/tool"
 
 // `ping` and `net trace`: the network service sends one echo for each request, and these count. Services 4.33
 

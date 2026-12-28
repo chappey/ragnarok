@@ -3,12 +3,12 @@ package net
 import "base:intrinsics"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:url"
-import "lib:websocket"
+import "lib:net/url"
+import "lib:net/websocket"
 
 /*
 WebSockets, one for each channel. A job opens one, and then the main loop looks after it, where nothing waits. What is
-said between the two sides to keep it going stays here: the client only has messages. lib:websocket knows the frames.
+said between the two sides to keep it going stays here: the client only has messages. lib:net/websocket knows the frames.
 Services 4.28
 https://www.rfc-editor.org/rfc/rfc6455.html
 */

@@ -2,8 +2,8 @@ package launcher
 
 import "lib:fmt"
 import "lib:ipc"
-import "lib:settings"
-import "lib:theme"
+import "lib:system/settings"
+import "lib:ui/theme"
 
 // What the desktop does at a word, behind > or in the tab for it. Some are up to the window manager, which hears of
 // them by our exit status, and some are lines in the file with the settings.

@@ -4,7 +4,7 @@ import "base:intrinsics"
 import "lib:draw"
 import "lib:ipc"
 import "lib:sys"
-import "lib:theme"
+import "lib:ui/theme"
 
 // Pictures from and for programs that init starts: what is behind the windows, and what is on the screen.
 // Services 17

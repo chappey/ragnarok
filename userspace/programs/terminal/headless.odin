@@ -2,8 +2,8 @@ package terminal
 
 import "base:intrinsics"
 import "lib:ipc"
-import "lib:shell"
-import "lib:tool"
+import "lib:system/tool"
+import "lib:terminal/shell"
 
 /*
 One line without a person, for whoever starts the terminal between two pipes instead of with a window. It

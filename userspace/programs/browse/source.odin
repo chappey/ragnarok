@@ -1,7 +1,7 @@
 package browse
 
-import "lib:css"
-import "lib:html"
+import "lib:web/css"
+import "lib:web/html"
 
 // Which picture an <img> shows, out of those that the page has for windows and screens of all kinds. Services 65.26
 

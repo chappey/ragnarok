@@ -7,10 +7,10 @@ Try: doc services 22.13
 */
 package doc
 
-import "lib:cite"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:tool"
+import "lib:system/cite"
+import "lib:system/tool"
 
 // Our choices
 MEMORY        :: 4 << 20 // for one document
@@ -208,7 +208,7 @@ section_put :: proc "contextless" (text: string, number: cite.Number, words: []t
 	return within
 }
 
-// Whether a title is made of just these words, up to a colon: "Tools: `userspace/lib/tool`" is called Tools.
+// Whether a title is made of just these words, up to a colon: "Tools: `userspace/lib/system/tool`" is called Tools.
 title_is :: proc "contextless" (title: string, words: []tool.Word) -> bool {
 	title := title
 	for i in 0 ..< len(title) {

@@ -2,9 +2,9 @@ package monitor
 
 import "lib:draw"
 import "lib:ipc"
-import "lib:machine"
-import "lib:theme"
+import "lib:system/machine"
 import "lib:ui"
+import "lib:ui/theme"
 
 // The same report as from `hw`, which only needs the telemetry. A line that is too long goes on in the next one.
 

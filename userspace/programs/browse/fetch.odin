@@ -1,13 +1,13 @@
 package browse
 
 import "base:intrinsics"
-import "lib:app"
-import "lib:cookie"
-import "lib:cors"
 import "lib:fmt"
 import "lib:ipc"
-import "lib:url"
-import "lib:wrap"
+import "lib:net/cookie"
+import "lib:net/url"
+import "lib:ui/app"
+import "lib:web/cors"
+import "lib:web/wrap"
 
 /*
 Asking servers, several at once. The network service speaks HTTP; what a browser adds to that is here: cookies, where a

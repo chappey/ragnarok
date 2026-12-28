@@ -1,10 +1,10 @@
 package wm
 
 import "lib:draw"
-import "lib:font"
+import "lib:draw/font"
 import "lib:ipc"
-import "lib:theme"
 import "lib:ui"
+import "lib:ui/theme"
 
 /*
 Choosing a part of the screen with the mouse, for a picture of it (Super+Shift+S) or to record it. Until that ends all
