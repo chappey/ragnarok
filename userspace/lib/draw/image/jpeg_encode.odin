@@ -308,6 +308,7 @@ tile_fill :: proc "contextless" (e: ^Jpeg_Encoder, from: [^]u32, pitch, count, r
 		}
 	}
 }
+
 @(private)
 Shift :: #simd[8]u32
 

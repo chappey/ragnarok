@@ -308,6 +308,7 @@ floats_of :: proc "contextless" (v: json.Value, to: []f32) -> Load_Error {
 	}
 	return .None
 }
+
 // -- Numbers in the binary part. 3.6 --
 
 @(private)

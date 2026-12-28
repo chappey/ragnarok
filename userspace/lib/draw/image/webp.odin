@@ -271,6 +271,7 @@ Webp_Prefix :: struct {
 	single:    u16,
 	is_single: bool, // which takes no bits
 }
+
 @(private)
 Webp_Group :: [5]Webp_Prefix // green with lengths and the cache, red, blue, alpha, and distances
 

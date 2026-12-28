@@ -44,6 +44,7 @@ Vp8_Plane :: struct {
 	pixels: []u8, // with a row above and VP8_EDGE columns on both sides
 	stride: int,
 }
+
 @(private)
 VP8_EDGE :: 16
 

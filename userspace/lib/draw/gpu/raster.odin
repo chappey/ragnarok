@@ -443,6 +443,7 @@ corner_light :: proc "contextless" (s: ^Soft, to: ^Shade, world: Four, shares: [
 	}
 	light_find(s, xyz(world), normal, tint, to)
 }
+
 // A place in the picture of the sun, moved to its border if it is outside: just before the middle of the last pixel, as
 // each lookup also takes the pixels to the right and below.
 @(private)
@@ -718,6 +719,7 @@ patch_sunlight :: proc "contextless" (s: ^Soft, q: ^Patch) -> Sunlight {
 	z0, z1 := reach(q.depth, q.depth_x, q.depth_y)
 	return shadow_ask(s, {x0, y0, z0}, {x1, y1, z1})
 }
+
 // -- The loops over pixels --
 
 @(private)
