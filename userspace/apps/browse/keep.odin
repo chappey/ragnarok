@@ -816,6 +816,12 @@ local_load :: proc "contextless" (e: ^Entry) {
 			error = .Full
 		}
 	}
+	if fmt.equal_fold(path, ipc.WELCOME_FILE) {
+		look: [512]u8
+		w := Text_Writer{into = look[:]}
+		put_theme(&w)
+		resource_add(r, look[:w.count])
+	}
 	r.state = .Done
 	if error != .None {
 		tab_wrong(tab(), "The file cannot be read: ", ipc.fs_error_text(error))

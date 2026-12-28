@@ -2,6 +2,7 @@ package browse
 
 import "lib:fmt"
 import "lib:ipc"
+import "lib:ui/theme"
 import "lib:net/url"
 import "lib:web/html"
 import "lib:web/layout"
@@ -80,6 +81,16 @@ blank_show :: proc "contextless" () {
 	page_now(.Looks)
 }
 
+g_page_theme: theme.Name // that the page was made with
+
+// Makes the pages that are ours again when the user takes another theme.
+theme_step :: proc "contextless" () {
+	if e := entry(); e != nil && g_page_theme != theme.g_name && !is_web(address_text(&e.address)) {
+		scroll_keep()
+		page_show()
+	}
+}
+
 page_show :: proc "contextless" () {
 	t := tab()
 	e := entry()
@@ -93,8 +104,9 @@ page_show :: proc "contextless" () {
 	}
 	glide_stop()
 	hints_end()
-	if address_text(&e.address) == LOCAL && resource_of(e.key) == nil && g_local != nil {
-		local_load(e)
+	g_page_theme = theme.g_name
+	if address_text(&e.address) == LOCAL && g_local != nil {
+		local_load(e) // each time, as it has the colors of the theme in it
 	}
 	reading_begin(e)
 	if e.pushed { // what is there was sent for another address

@@ -110,6 +110,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if scripts_step(now) {
 			idle = false
 		}
+		theme_step()
 		page_step(now)
 		if picture_again() {
 			g_view_due = true

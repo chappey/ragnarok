@@ -4,105 +4,137 @@
 <meta charset="utf-8">
 <title>Welcome to Ragnarök</title>
 <style>
-:root { --night: #1e1f22; --fire: #ffbe46; --embers: #f55f2d; --ice: #6ecdf5; --edge: #ddd6c8 }
-body { max-width: 46em; margin: 0 auto; padding: 1.5em; font-family: sans-serif; line-height: 1.55; color: #2a2c30; background: #faf8f4 }
-header { display: flex; align-items: center; gap: 1.2em; padding: 1em 1.2em; background: var(--night); color: #f3efe6; border-radius: 6px }
-header h1 { margin: 0; font-size: 1.8em; font-weight: bold }
-header p { margin: .2em 0 0; color: var(--fire) }
-h2 { margin-top: 1.6em; border-bottom: 2px solid var(--embers); padding-bottom: .2em; font-weight: bold }
-a { color: #1a5fb4 }
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(11em, 1fr)); gap: 1em }
-.card { padding: .8em 1em; background: #fff; border: 1px solid var(--edge); border-top: 4px solid var(--ice); border-radius: 4px }
-.card h3 { display: flex; align-items: center; gap: .5em; margin: 0 0 .3em; font-weight: bold }
-.card p { margin: 0 }
-.card.calls { border-top-color: var(--embers) }
-.card.trust { border-top-color: var(--fire) }
-.card.wide { grid-column: 1 / -1; display: grid; grid-template-columns: 15em 1fr; gap: 1.2em; align-items: center; border-top-color: var(--night) }
-@media (max-width: 36em) { .card.wide { grid-template-columns: 1fr } }
-.card img { display: block; width: 100%; height: auto; border-radius: 4px }
-.icon { width: 1.4em; height: 1.4em; color: #24628f }
-.calls .icon { color: #94260f }
-.trust .icon { color: #a8661c }
-table { border-collapse: collapse; width: 100% }
-th, td { text-align: left; padding: .4em .7em; border: 1px solid var(--edge) }
-th { background: #efe9dc }
-pre { background: var(--night); color: #ced0d6; padding: .9em 1.1em; overflow-x: auto; border-radius: 4px }
-kbd { background: #eee6d6; padding: .1em .4em; border-radius: 3px }
-.fold { padding: .7em 1em; background: #fff; border: 1px solid var(--edge); border-radius: 4px }
-.fold label { font-weight: bold }
-.fold .inside, .fold .less, .fold input:checked ~ label .more { display: none }
-.fold input:checked ~ .inside { display: block }
-.fold input:checked ~ label .less { display: inline }
-blockquote { margin: 1em 0; padding-left: 1em; border-left: 4px solid var(--ice) }
+/* browse sets these to the colors of the system's theme. Elsewhere this page is dark. */
+:root {
+	--bg: #161920; --surface: #20242c; --hover: #282d38; --line: #343b48; --fg: #c0c7d4; --fg-hi: #d8dee9; --muted: #8c95a6;
+	--accent: #62b0ff; --on-accent: #11151c; --ok: #5db075; --warn: #e5a94c; --err: #e05d6c;
+	--code-keyword: #cf8e6d; --code-string: #6aab73; --code-number: #2aacb8;
+}
+* { box-sizing: border-box }
+body { max-width: 54em; margin: 0 auto; padding: 2.5em 1.5em 4em; font-family: sans-serif; line-height: 1.55; color: var(--fg); background: var(--bg) }
+h1, h2, h3, b, th { color: var(--fg-hi); font-weight: bold }
+h2 { margin: 2.2em 0 .7em; font-size: 1.3em }
+h3 { margin: 0 0 .5em; font-size: 1em }
+p { margin: 0 0 .8em }
+a { color: var(--accent); text-decoration: none; &:hover { text-decoration: underline } }
+.muted { color: var(--muted) }
+kbd, code { padding: .1em .4em; border-radius: 4px; background: var(--hover); font-family: monospace; font-size: .9em }
+
+header { display: flex; align-items: center; gap: 1.5em }
+header h1 { margin: 0; font-size: 2em; line-height: 1.2 }
+header p { margin: .3em 0 0 }
+#a { fill: var(--accent) }
+#b { fill: color-mix(in srgb, var(--accent) 65%, var(--bg)) }
+#c { fill: color-mix(in srgb, var(--accent) 35%, var(--fg)) }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(15em, 1fr)); gap: 1em }
+.card { padding: 1em 1.1em; border: 1px solid var(--line); border-radius: 8px; background: var(--surface) }
+.card > :last-child { margin-bottom: 0 }
+
+.swatches { display: flex; gap: .4em; height: 2.4em; margin-bottom: .8em }
+.swatches i { flex: 1; border-radius: 4px; background: color-mix(in oklch, var(--accent), var(--c)) }
+.fade { height: 2.4em; margin-bottom: .8em; border-radius: 4px; background: linear-gradient(90deg, var(--accent), var(--ok), var(--warn), var(--err)) }
+.tilt { display: flex; justify-content: center; gap: 1.2em; height: 2.4em; margin-bottom: .8em }
+.tilt i { width: 2.2em; height: 2.2em; border-radius: 6px; background: var(--accent); box-shadow: 0 3px 8px rgb(0 0 0 / .4); transform: rotate(var(--r)) }
+
+.tabs { padding: 0; overflow: hidden }
+.tabs input { position: absolute; opacity: 0 }
+.tabs nav { display: flex; border-bottom: 1px solid var(--line) }
+.tabs label { padding: .6em 1.1em; color: var(--muted); &:hover { background: var(--hover) } }
+.tabs section { display: none; padding: 1em 1.1em }
+.tabs:has(#t1:checked) .t1, .tabs:has(#t2:checked) .t2, .tabs:has(#t3:checked) .t3 { display: block }
+.tabs:has(#t1:checked) [for=t1], .tabs:has(#t2:checked) [for=t2], .tabs:has(#t3:checked) [for=t3] { color: var(--fg-hi); box-shadow: inset 0 -2px var(--accent) }
+
+details { margin-top: 1em }
+summary { color: var(--fg-hi) }
+blockquote { margin: 1em 0; padding-left: 1em; border-left: 3px solid var(--accent) }
+form { display: flex; gap: .6em; flex-wrap: wrap }
+input[type=search] { flex: 1; min-width: 12em; padding: .5em .7em; border: 1px solid var(--line); border-radius: 6px; color: var(--fg-hi); background: var(--bg); font-size: 1em }
+input[type=search]:focus { border-color: var(--accent) }
+button { padding: .5em 1.2em; border: 0; border-radius: 6px; color: var(--on-accent); background: var(--accent); font-size: 1em }
+
+table { width: 100%; border-collapse: collapse }
+td { padding: .5em .6em; border-top: 1px solid var(--line); vertical-align: top }
+td:first-child { width: 13em }
+tr:first-child td { border-top: 0 }
+pre { margin: 0; padding: 1em 1.1em; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); line-height: 1.5 }
+pre i { font-style: normal; color: var(--muted) }
+pre b { font-weight: normal; color: var(--code-keyword) }
+pre q { quotes: none; color: var(--code-string) }
+ul { margin: 0; padding-left: 1.2em }
 </style>
 </head>
 <body>
 <header>
-<svg width="96" height="89" viewBox="0 0 517 478" role="img" aria-label="A valknut">
-<defs>
-<linearGradient id="fire" gradientUnits="userSpaceOnUse" x1="0" y1="301.32" x2="0" y2="658.08"><stop offset="0" stop-color="#ffbe46"/><stop offset="1" stop-color="#a8661c"/></linearGradient>
-<linearGradient id="embers" gradientUnits="userSpaceOnUse" x1="0" y1="421.92" x2="0" y2="778.68"><stop offset="0" stop-color="#f55f2d"/><stop offset="1" stop-color="#94260f"/></linearGradient>
-<linearGradient id="ice" gradientUnits="userSpaceOnUse" x1="0" y1="361.62" x2="0" y2="718.38"><stop offset="0" stop-color="#6ecdf5"/><stop offset="1" stop-color="#24628f"/></linearGradient>
-<symbol id="valknut" viewBox="694 301 517 478">
-<path fill="url(#fire)" d="M1026.5 658.08H798.83L912.67 460.92l17.32 30-79.2 137.16h158.39zM940.38 412.92l64.43-111.6 205.98 356.76h-128.86l-17.32-30h94.22L1004.81 361.32l-47.11 81.6z"/>
-<path fill="url(#embers)" d="M1146.36 667.08l64.43 111.6H798.83l64.44-111.6h34.64l-47.12 81.6h308.04l-47.11-81.6zM890.98 619.08l113.83-197.16 113.84 197.16h-34.64l-79.2-137.16-79.19 137.16z"/>
-<path fill="url(#ice)" d="M992.52 521.22l113.83 197.16H878.68l17.32-30h158.39L975.2 551.22zM823.26 718.38H694.39l205.98-356.76 64.43 111.6-17.32 30-47.11-81.6-154.02 266.76h94.23z"/>
-</symbol>
-<symbol id="handle" viewBox="0 0 24 24"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M12 12l9 9M17 17l3-3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
-<symbol id="call" viewBox="0 0 24 24"><path d="M4 12h13M12 6l6 6-6 6M21 3v18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-<symbol id="shield" viewBox="0 0 24 24"><path d="M12 2.5L4 5.5v6c0 5 3.4 8.4 8 10 4.6-1.6 8-5 8-10v-6z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/></symbol>
-</defs>
-<use href="#valknut" width="517" height="478"/>
+<svg width="104" height="96" viewBox="694 301 517 478" role="img" aria-label="A valknut">
+<path id="a" d="M1026.5 658.08H798.83L912.67 460.92l17.32 30-79.2 137.16h158.39zM940.38 412.92l64.43-111.6 205.98 356.76h-128.86l-17.32-30h94.22L1004.81 361.32l-47.11 81.6z"/>
+<path id="b" d="M1146.36 667.08l64.43 111.6H798.83l64.44-111.6h34.64l-47.12 81.6h308.04l-47.11-81.6zM890.98 619.08l113.83-197.16 113.84 197.16h-34.64l-79.2-137.16-79.19 137.16z"/>
+<path id="c" d="M992.52 521.22l113.83 197.16H878.68l17.32-30h158.39L975.2 551.22zM823.26 718.38H694.39l205.98-356.76 64.43 111.6-17.32 30-47.11-81.6-154.02 266.76h94.23z"/>
 </svg>
-<div><h1>Welcome to Ragnarök</h1><p>This page came with the system. It needs no network.</p></div>
+<div><h1>Welcome to Ragnarök</h1><p class="muted">This page came with the system. It works offline, without a single script, and follows your theme.</p></div>
 </header>
 
-<p>You are reading it in <b>browse</b>, which shows the web without scripts. Jump to <a href="#cards">the cards</a>,
-<a href="#keys">the keys</a>, <a href="#code">the code</a>, or <a href="#more">what is folded away</a>.</p>
-
-<h2 id="cards">Three ideas</h2>
+<h2>What pages can look like</h2>
 <div class="cards">
-<div class="card"><h3><svg class="icon"><use href="#handle"/></svg>Handles</h3><p>There are three kinds: an event, a region of memory, and a task.</p></div>
-<div class="card calls"><h3><svg class="icon"><use href="#call"/></svg>Calls</h3><p>The kernel has eleven of them. Files and windows are the work of programs.</p></div>
-<div class="card trust"><h3><svg class="icon"><use href="#shield"/></svg>Trust</h3><p>A program can only touch what somebody has handed to it.</p></div>
-<div class="card wide"><img alt="The valknut on a dark ground" width="480" height="270" src="data:image/webp;base64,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">
-<div><h3>One file</h3><p>This picture is a WebP, and it is written into the page itself. The signs above are drawings in it. So there is nothing to fetch.</p></div></div>
+<div class="card"><h3>Colors</h3>
+<div class="swatches"><i style="--c: var(--ok) 0%"></i><i style="--c: var(--ok) 30%"></i><i style="--c: var(--ok) 60%"></i><i style="--c: var(--ok) 100%"></i></div>
+<p>Variables, and <code>color-mix()</code> in any color space of CSS.</p></div>
+<div class="card"><h3>Gradients</h3>
+<div class="fade"></div>
+<p>Drawn at the size of the box, like the SVG at the top.</p></div>
+<div class="card"><h3>Shapes</h3>
+<div class="tilt"><i style="--r: 0deg"></i><i style="--r: 15deg"></i><i style="--r: 30deg"></i><i style="--r: 45deg"></i></div>
+<p>Round corners, shadows and transforms.</p></div>
 </div>
 
-<h2 id="keys">Keys to begin with</h2>
+<h2>What works without scripts</h2>
+<div class="card tabs">
+<input type="radio" name="t" id="t1" checked><input type="radio" name="t" id="t2"><input type="radio" name="t" id="t3">
+<nav><label for="t1">Tabs</label><label for="t2">Layout</label><label for="t3">Text</label></nav>
+<section class="t1"><p>These tabs are three radio buttons and <code>:has()</code>. Click another one.</p></section>
+<section class="t2"><p>Flexbox, grid, tables, floats, sticky boxes and container queries. Make the window narrow, and the cards above move below each other.</p></section>
+<section class="t3"><p>Völuspá, Ελληνικά, Кириллица: Latin, Greek and Cyrillic, in serif, sans and fixed width.</p></section>
+</div>
+<details class="card"><summary>An old poem, folded up</summary>
+<blockquote>Now do I see the earth anew<br>Rise all green from the waves again;<br>The cataracts fall, and the eagle flies,<br>And fish he catches beneath the cliffs.</blockquote>
+<p class="muted">Stanza 59 of <i>Völuspá</i>, in the English of Henry Adams Bellows, 1923. More of it is in <b>voluspa_edda.pdf</b>, beside this page.</p>
+</details>
+
+<h2>Try a form</h2>
+<form action="https://en.wikipedia.org/w/index.php">
+<input type="search" name="search" placeholder="Search Wikipedia" aria-label="Search Wikipedia" required><button>Search</button>
+</form>
+
+<h2>Keys worth knowing</h2>
+<div class="card">
 <table>
-<tr><th>Key</th><th>What it does</th></tr>
-<tr><td><kbd>Super+R</kbd></td><td>Opens the launcher</td></tr>
-<tr><td><kbd>Super+Q</kbd></td><td>Opens a terminal</td></tr>
-<tr><td><kbd>Super+V</kbd></td><td>Lets a window float, or puts it back</td></tr>
-<tr><td><kbd>Ctrl+L</kbd></td><td>Types an address here</td></tr>
-<tr><td><kbd>R</kbd></td><td>Shows only the text of this page</td></tr>
+<tr><td><kbd>Ctrl+L</kbd></td><td>Type an address, or words to search for</td></tr>
+<tr><td><kbd>f</kbd></td><td>Put letters on all links, and type them instead of clicking</td></tr>
+<tr><td><kbd>/</kbd></td><td>Find in the page</td></tr>
+<tr><td><kbd>R</kbd></td><td>Show only the text of an article</td></tr>
+<tr><td><kbd>J</kbd></td><td>Turn scripts on or off for the site you are on</td></tr>
+<tr><td><kbd>Ctrl+D</kbd></td><td>Keep the page as a bookmark</td></tr>
+<tr><td><kbd>Ctrl+U</kbd></td><td>Show the source, also of this page</td></tr>
 </table>
+</div>
 
-<h2 id="code">A little code</h2>
-<p>For a terminal. The lines are wider than the page: with <kbd>Shift</kbd>, the wheel moves them sideways.</p>
-<pre>gunzip 0:/samples/havamal.txt.gz | grep -n friend                       // unpack some old advice, and look for a word
-cut -d , -f 1,4,6 0:/samples/runes.csv | grep Hagall | sort -n -r       // the second row of the runes, from its end
-diff 0:/samples/before.txt 0:/samples/after.txt                         // what changes.patch would do to before.txt
+<h2>What to expect of the web</h2>
+<div class="cards">
+<div class="card"><h3>Works</h3><ul><li>News, forums, encyclopedias, documentation</li><li>Logging in, forms, downloads, feeds</li><li>PNG, JPEG, GIF, WebP and SVG</li><li>Scripts, on the sites where you allow them</li></ul></div>
+<div class="card"><h3>Does not</h3><ul><li>Video and sound</li><li>Pages inside pages (frames)</li><li>AVIF pictures</li><li>Text from right to left</li></ul></div>
+</div>
 
-for name in $(find 0:/samples -name "*.webp") {
+<h2>In a terminal</h2>
+<pre><i>// Unpack some old advice, and look for a word</i>
+gunzip 0:/samples/havamal.txt.gz | grep -n friend
+<i>// See what changes.patch would do to before.txt</i>
+diff 0:/samples/before.txt 0:/samples/after.txt
+<i>// Ask every WebP picture for its size</i>
+<b>for</b> name <b>in</b> $(find 0:/samples -name <q>"*.webp"</q>) {
 	img info $name
 }</pre>
 
-<h2 id="more">Folded away</h2>
-<div class="fold">
-<input type="checkbox" id="unfold"> <label for="unfold"><span class="more">Show how the old poem goes on</span><span class="less">Fold it up again</span></label>
-<div class="inside">
-<blockquote>Now do I see the earth anew<br>Rise all green from the waves again;<br>The cataracts fall, and the eagle flies,<br>And fish he catches beneath the cliffs.</blockquote>
-<p>Stanza 59 of <i>Völuspá</i>, in the English of Henry Adams Bellows, 1923. More of it is in <b>voluspa_edda.pdf</b>, beside this page. This part opens and closes with CSS alone.</p>
-</div>
-</div>
-
 <h2>Further out</h2>
-<ul>
-<li><a href="https://news.ycombinator.com">Hacker News</a></li>
-<li><a href="https://lobste.rs">Lobsters</a></li>
-<li><a href="https://en.wikipedia.org/wiki/Valknut">What a valknut is</a></li>
-</ul>
+<p><a href="https://news.ycombinator.com">Hacker News</a> · <a href="https://lobste.rs">Lobsters</a> · <a href="https://en.wikipedia.org/wiki/Valknut">What a valknut is</a></p>
 </body>
 </html>

@@ -355,7 +355,6 @@ local_open :: proc "contextless" (new_tab := false) -> (number: int, ok: bool) {
 	}
 	page_leave()
 	entry_add(tab(), LOCAL, {})
-	local_load(entry())
 	page_show()
 	return g_tab, true
 }
@@ -528,7 +527,6 @@ reload :: proc "contextless" (whole := false) {
 	}
 	if address_text(&e.address) == LOCAL {
 		scroll_keep()
-		local_load(e)
 		page_show()
 		return
 	}

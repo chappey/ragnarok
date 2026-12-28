@@ -18,17 +18,39 @@ Text_Writer :: viewer.Writer
 put :: viewer.put
 put_html :: viewer.put_html
 
+@(private = "file")
+put_color :: proc "contextless" (w: ^Text_Writer, color: u32) {
+	hex := "0123456789ABCDEF"
+	text: [6]u8
+	for &c, i in text {
+		c = hex[color >> uint(20 - 4 * i) & 15]
+	}
+	put(w, "#", string(text[:]))
+}
+
+// The colors of the window as CSS variables, for ipc.WELCOME_FILE only: a site must not learn the theme.
+put_theme :: proc "contextless" (w: ^Text_Writer) {
+	colors := [?]struct {
+		name:  string,
+		color: u32,
+	} {
+		{"bg", theme.BG}, {"surface", theme.SURFACE}, {"hover", theme.HOVER}, {"line", theme.LINE},
+		{"fg", theme.FG}, {"fg-hi", theme.FG_HI}, {"muted", theme.MUTED_HI},
+		{"accent", theme.ACCENT}, {"on-accent", theme.ON_ACCENT}, {"ok", theme.OK}, {"warn", theme.WARN}, {"err", theme.ERR},
+		{"code-keyword", theme.CODE_KEYWORD}, {"code-string", theme.CODE_STRING}, {"code-number", theme.CODE_NUMBER},
+	}
+	put(w, "<style>:root{")
+	for c in colors {
+		put(w, "--", c.name, ":")
+		put_color(w, c.color)
+		put(w, ";")
+	}
+	put(w, "}</style>")
+}
+
 // In the colors of the window, so that nobody takes it for a page of the web
 @(private = "file")
 put_look :: proc "contextless" (w: ^Text_Writer) {
-	put_color :: proc "contextless" (w: ^Text_Writer, color: u32) {
-		hex := "0123456789ABCDEF"
-		text: [6]u8
-		for &c, i in text {
-			c = hex[color >> uint(20 - 4 * i) & 15]
-		}
-		put(w, "#", string(text[:]))
-	}
 	put(w, "<style>body{max-width:40em;margin:4em auto;padding:0 1em;line-height:1.5;background:")
 	put_color(w, theme.BG)
 	put(w, ";color:")
