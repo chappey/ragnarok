@@ -1555,7 +1555,6 @@ error_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 }
 
 // All that something iterable gives
-@(private)
 list_iterate :: proc "contextless" (vm: ^VM, from: Value) -> (list: ^Array, ok: bool) {
 	iterator, next := iterator_open(vm, from) or_return
 	list = array_new(vm)

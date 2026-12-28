@@ -420,7 +420,7 @@ fragment_make :: proc "contextless" (d: ^Dom) -> (id: Id, ok: bool) {
 @(private)
 clone_make :: proc "contextless" (d: ^Dom, id: Id, deep: bool) -> (made: Id, ok: bool) {
 	doc := doc(d)
-	if deep {
+	if deep || doc.nodes[id].shadow != 0 {
 		load_of(d, id) // for what it costs
 		js.burn(&d.vm, 1) or_return
 	}
@@ -442,10 +442,11 @@ clone_make :: proc "contextless" (d: ^Dom, id: Id, deep: bool) -> (made: Id, ok:
 			if bit(d.fresh[:], at) {
 				fresh_set(d, to)
 			}
-			if !deep {
+			has_copy := doc.nodes[to].shadow != 0
+			if !deep && !has_copy && at == id {
 				break
 			}
-			at, to = following_deep(doc, at, id), following_deep(doc, to, made)
+			at, to = following_deep(doc, at, id, doc.nodes[at].shadow != 0 && !has_copy), following_deep(doc, to, made)
 		}
 	}
 	return made, true

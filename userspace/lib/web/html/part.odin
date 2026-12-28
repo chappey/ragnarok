@@ -62,13 +62,13 @@ fragment_read :: proc "contextless" (p: ^Parser, d: ^Document, host: Id, text: s
 	return fragment
 }
 
-@(private="file")
+@(private)
 Writer :: struct {
 	into:  []u8,
 	count: int, // also of what had no room
 }
 
-@(private="file")
+@(private)
 write :: proc "contextless" (w: ^Writer, texts: ..string) {
 	for text in texts {
 		if w.count < len(w.into) {
@@ -102,30 +102,52 @@ write_escaped :: proc "contextless" (w: ^Writer, text: string, in_attribute: boo
 
 /*
 Writes what is in a node, and with `itself` that too, as HTML. Returns how many bytes that are, or some number above that of
-`into` if that is too small.
+`into` if that is too small. Shadow trees with one of the flags in `shown` come too, each in front of the children of its host.
 https://html.spec.whatwg.org/multipage/parsing.html#serialising-html-fragments
 */
-serialize :: proc "contextless" (d: ^Document, top: Id, into: []u8, itself := false) -> int {
+serialize :: proc "contextless" (d: ^Document, top: Id, into: []u8, itself := false, shown := Shadow_Flags{}) -> int {
+	// The first node in this one, or 0
+	enter :: proc "contextless" (d: ^Document, w: ^Writer, id: Id, shown: Shadow_Flags) -> Id {
+		if is_void(d, id) {
+			return 0
+		}
+		if root := d.nodes[id].shadow; root != 0 && shadow_flags(d, root)^ & shown != {} {
+			shadow_tag(d, w, root)
+			if first := d.nodes[root].first; first != 0 {
+				return first
+			}
+			write(w, "</template>")
+		}
+		return d.nodes[inside(d, id)].first
+	}
 	w := Writer{into = into}
 	if itself {
 		node_write(d, &w, top)
 	}
-	if !is_void(d, top) {
-		for at := d.nodes[inside(d, top)].first; at != 0 && w.count <= len(into); {
-			node_write(d, &w, at)
-			if first := d.nodes[inside(d, at)].first; first != 0 && !is_void(d, at) {
-				at = first
-				continue
-			}
-			end_write(d, &w, at)
-			for at != top && d.nodes[at].next == 0 {
-				at = around_in(d, at, top)
-				if at != top {
-					end_write(d, &w, at)
+	for at := enter(d, &w, top, shown); at != 0 && w.count <= len(into); {
+		node_write(d, &w, at)
+		if first := enter(d, &w, at, shown); first != 0 {
+			at = first
+			continue
+		}
+		end_write(d, &w, at)
+		next := d.nodes[at].next
+		for next == 0 {
+			root := d.nodes[at].parent
+			at = around_in(d, at, top)
+			if root != top && host_of(d, root) != 0 { // the children of the host are behind its shadow tree
+				write(&w, "</template>")
+				if next = d.nodes[at].first; next != 0 {
+					break
 				}
 			}
-			at = d.nodes[at].next if at != top else 0
+			if at == top {
+				break
+			}
+			end_write(d, &w, at)
+			next = d.nodes[at].next
 		}
+		at = next
 	}
 	if itself {
 		end_write(d, &w, top)

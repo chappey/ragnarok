@@ -11,8 +11,7 @@ Shadow trees for scripts. https://dom.spec.whatwg.org/#interface-shadowroot
 lib:web/html has the trees, and lib:web/css their styles. Here is what a script can do with them, what an event says to those outside
 of a tree, and which sheets a script gave to one.
 
-Left out: `slotAssignment: "manual"`, copies of shadow trees by `cloneNode`, and `getHTML` with the
-shadow trees in it.
+Left out: `slotAssignment: "manual"`.
 */
 
 // Which list of `Dom.adoptions` a tree has is in what its root keeps above the flags.
@@ -338,10 +337,43 @@ node_set_html :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	return js.UNDEFINED, fragment_put(d, fragment, id if host != 0 else html.inside(doc(d), id), 0, true)
 }
 
+// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-element-gethtml
 @(private)
 node_get_html :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	ask :: proc "contextless" (d: ^Dom, roots: []Value, wanted: bool) {
+		for v in roots {
+			root, _ := node_in(d, v)
+			flags := html.shadow_flags(doc(d), root)
+			flags^ = flags^ + {.Asked} if wanted else flags^ - {.Asked}
+		}
+	}
 	d, id := this_node(vm, this) or_return
-	return markup_of(d, id, false)
+	options := js.arg(args, 0)
+	if js.is_nullish(options) {
+		return markup_of(d, id, false)
+	}
+	if !js.is_object(options) {
+		return js.UNDEFINED, js.throw_type(vm, "Argument 1 is not an object")
+	}
+	shown := html.Shadow_Flags{.Asked}
+	if js.to_boolean(option_get(vm, options, "serializableShadowRoots") or_return) {
+		shown += {.Serializable}
+	}
+	roots: []Value
+	if from := js.keep(vm, option_get(vm, options, "shadowRoots") or_return); from != js.UNDEFINED {
+		list := js.list_iterate(vm, from) or_return
+		js.keep(vm, js.object_value(list))
+		roots = list.items[:list.count]
+		js.burn(vm, len(roots)) or_return
+		for v in roots {
+			if root, is_node := node_in(d, v); !is_node || html.host_of(doc(d), root) == 0 {
+				return js.UNDEFINED, js.throw_type(vm, "`shadowRoots` has something that is not a ShadowRoot")
+			}
+		}
+	}
+	ask(d, roots, true)
+	defer ask(d, roots, false)
+	return markup_of(d, id, false, shown)
 }
 
 // -- What those outside see --

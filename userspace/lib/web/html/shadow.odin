@@ -19,6 +19,7 @@ Shadow_Flag :: enum u32 {
 	Clonable,
 	Serializable,
 	Declared, // it came with the page, and no script has asked for it yet
+	Asked, // `serialize` is to write it. Only set while that runs
 }
 
 Shadow_Flags :: bit_set[Shadow_Flag; u32]
@@ -63,6 +64,16 @@ shadow_set :: proc "contextless" (d: ^Document, host, root: Id, flags: Shadow_Fl
 	shadow_flags(d, root)^ = flags
 	d.nodes[host].shadow = root
 	slots_assign(d, host)
+}
+
+// The <template> that would make this shadow tree, up to what is in it
+@(private)
+shadow_tag :: proc "contextless" (d: ^Document, w: ^Writer, root: Id) {
+	flags := shadow_flags(d, root)^
+	write(w, "<template shadowrootmode=\"", "closed" if .Closed in flags else "open", "\"")
+	write(w, " shadowrootdelegatesfocus=\"\"" if .Delegates in flags else "")
+	write(w, " shadowrootserializable=\"\"" if .Serializable in flags else "")
+	write(w, " shadowrootclonable=\"\"" if .Clonable in flags else "", ">")
 }
 
 // The host of the shadow tree that this is the root of, or 0

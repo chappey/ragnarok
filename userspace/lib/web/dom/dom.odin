@@ -631,10 +631,10 @@ above :: #force_inline proc "contextless" (doc: ^html.Document, id: Id) -> Id {
 	return n.content if n.kind == .Fragment else n.parent
 }
 
-// The next node within `top`, also in what a <template> has, and in shadow trees
+// The next node within `top`, also in what a <template> has, and in shadow trees. `past_inner`: not in those of this one
 @(private)
-following_deep :: proc "contextless" (doc: ^html.Document, id, top: Id) -> Id {
-	if inner := html.inner(doc, id); inner != id {
+following_deep :: proc "contextless" (doc: ^html.Document, id, top: Id, past_inner := false) -> Id {
+	if inner := html.inner(doc, id); inner != id && !past_inner {
 		return inner
 	}
 	if first := doc.nodes[id].first; first != 0 {

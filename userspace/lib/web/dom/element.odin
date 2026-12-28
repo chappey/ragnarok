@@ -412,6 +412,10 @@ REFLECTS := [?]Reflect {
 	{on = .Source, name = "src", attr = "src", kind = .Url}, {on = .Source, name = "type", attr = "type"}, {on = .Source, name = "srcset", attr = "srcset"},
 	{on = .Source, name = "sizes", attr = "sizes"}, {on = .Source, name = "media", attr = "media"},
 	{on = .Style, name = "media", attr = "media"}, {on = .Style, name = "type", attr = "type"},
+	{on = .Template, name = "shadowRootMode", attr = "shadowrootmode", kind = .Word, words = " open closed"},
+	{on = .Template, name = "shadowRootDelegatesFocus", attr = "shadowrootdelegatesfocus", kind = .Flag},
+	{on = .Template, name = "shadowRootClonable", attr = "shadowrootclonable", kind = .Flag},
+	{on = .Template, name = "shadowRootSerializable", attr = "shadowrootserializable", kind = .Flag},
 	{on = .Table, name = "border", attr = "border"}, {on = .Table, name = "width", attr = "width"},
 	{on = .Cell, name = "colSpan", attr = "colspan", kind = .Number, base = 1}, {on = .Cell, name = "rowSpan", attr = "rowspan", kind = .Number, base = 1},
 	{on = .Cell, name = "headers", attr = "headers"}, {on = .Cell, name = "abbr", attr = "abbr"}, {on = .Cell, name = "scope", attr = "scope", kind = .Word, words = " row col rowgroup colgroup"},
@@ -610,14 +614,14 @@ element_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 
 // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#fragment-serializing-algorithm-steps
 @(private)
-markup_of :: proc "contextless" (d: ^Dom, id: Id, itself: bool) -> (v: Value, ok: bool) {
+markup_of :: proc "contextless" (d: ^Dom, id: Id, itself: bool, shown := html.Shadow_Flags{}) -> (v: Value, ok: bool) {
 	doc := doc(d)
 	load_of(d, id) // for what it costs
-	size := html.serialize(doc, id, doc.bytes[doc.used:], itself)
+	size := html.serialize(doc, id, doc.bytes[doc.used:], itself, shown)
 	js.burn(&d.vm, size / 4) or_return
 	if doc.used + size > len(doc.bytes) {
 		room_make(d)
-		size = html.serialize(doc, id, doc.bytes[doc.used:], itself)
+		size = html.serialize(doc, id, doc.bytes[doc.used:], itself, shown)
 		js.burn(&d.vm, size / 4) or_return
 		if doc.used + size > len(doc.bytes) {
 			return js.UNDEFINED, no_room(d)

@@ -125,7 +125,8 @@ span_new :: proc "contextless" (d: ^Document, text: string) -> (s: Span, ok: boo
 	return s, true
 }
 
-// Another node like that one, with all that is in it if `deep`. Attributes are copied when one of the two changes.
+// Another node like that one, with all that is in it if `deep`. Attributes are copied when one of the two changes. A shadow
+// tree that is `Clonable` always comes along, with all that is in it.
 // https://dom.spec.whatwg.org/#concept-node-clone
 clone :: proc "contextless" (d: ^Document, id: Id, deep := false) -> Id {
 	one :: proc "contextless" (d: ^Document, id: Id) -> Id {
@@ -133,19 +134,36 @@ clone :: proc "contextless" (d: ^Document, id: Id, deep := false) -> Id {
 		if n.attr_count > 0 {
 			n.marks += {.Shares}
 		}
-		return node_new(d, {kind = n.kind, tag = n.tag, space = n.space, text = n.text if has_text(n) else {},
+		made := node_new(d, {kind = n.kind, tag = n.tag, space = n.space, text = n.text if has_text(n) else {},
 			attrs = n.attrs, attr_count = n.attr_count, marks = n.marks & {.Shares}})
+		if made == 0 || n.shadow == 0 {
+			return made
+		}
+		flags := shadow_flags(d, n.shadow)^ & {.Closed, .Delegates, .Clonable, .Serializable, .Declared}
+		if .Clonable in flags && shadow_attach(d, made, flags) == 0 {
+			tree_free(d, made)
+			return 0
+		}
+		return made
+	}
+	// What is in a node and in its copy apart from their children. A shadow tree that is not copied does not count.
+	parts :: proc "contextless" (d: ^Document, from, to: Id) -> (source, into: Id) {
+		if d.nodes[to].shadow != 0 {
+			return d.nodes[from].shadow, d.nodes[to].shadow
+		}
+		return inside(d, from), inside(d, to)
 	}
 	made := one(d, id)
-	if !deep || made == 0 {
+	if made == 0 || !deep && d.nodes[made].shadow == 0 {
 		return made
 	}
 	from, to := id, made
 	is_through := false // with what is in the content of `from`
 	for {
-		next, up := d.nodes[inside(d, from)].first, inside(d, to)
-		if inside(d, from) != from && (next == 0 || is_through) { // a <template> can have children of its own as well
-			next, up = d.nodes[from].first, to
+		source, up := parts(d, from, to)
+		next := d.nodes[source].first
+		if source != from && (next == 0 || is_through) { // a <template> can have children of its own as well, and a host mostly has
+			next, up = d.nodes[from].first if deep || from != id else 0, to
 		}
 		is_through = false
 		for next == 0 {
