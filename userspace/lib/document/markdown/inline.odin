@@ -216,7 +216,9 @@ hide :: proc "contextless" (m: ^Reader, from, end: int) {
 @(private)
 Bracket :: struct {
 	at:       int,
+	runs:     int, // how many there were in front of it
 	is_image: bool,
+	is_dead:  bool, // a link has no other link in it
 }
 
 // Finds out what each byte is: a letter, or a sign for something else.
@@ -250,6 +252,11 @@ inline_mark :: proc "contextless" (m: ^Reader, text: string) {
 						marks = {.Code, .As_Is}
 					}
 					hide(m, end, end + length)
+					first, last := at + length, end - 1
+					if last - first > 1 && text[first] == ' ' && text[last] == ' ' && !model.is_blank(text[first:end]) {
+						hide(m, first, first + 1)
+						hide(m, last, end)
+					}
 					length = end + length - at
 				} else {
 					no_ticks[length] = true
@@ -283,7 +290,7 @@ inline_mark :: proc "contextless" (m: ^Reader, text: string) {
 				copy(brackets[:], brackets[1:])
 				bracket_count -= 1
 			}
-			brackets[bracket_count] = {at, is_image}
+			brackets[bracket_count] = {at = at, runs = run_count, is_image = is_image}
 			bracket_count += 1
 		case ']':
 			if bracket_count == 0 {
@@ -291,6 +298,9 @@ inline_mark :: proc "contextless" (m: ^Reader, text: string) {
 			}
 			bracket_count -= 1
 			one := brackets[bracket_count]
+			if one.is_dead {
+				break
+			}
 			if end, _ := target_find(rest[1:]); end > 0 {
 				style := Marks{.Emphasis} if one.is_image else {.Link}
 				hide(m, one.at, one.at + (2 if one.is_image else 1))
@@ -298,6 +308,11 @@ inline_mark :: proc "contextless" (m: ^Reader, text: string) {
 				m.marks[one.at] += {.On} + style
 				m.marks[at] += {.Off} + style
 				length = 1 + end
+				emphasis_match(m, m.runs[one.runs:run_count]) // none goes on behind the link
+				run_count = one.runs
+				for &outer in brackets[:bracket_count if !one.is_image else 0] {
+					outer.is_dead ||= !outer.is_image
+				}
 			}
 		case '*', '_':
 			for length < len(rest) && rest[length] == rest[0] {
