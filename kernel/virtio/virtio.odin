@@ -99,11 +99,11 @@ start :: proc "contextless" (dev: ^pci.Device, config_bytes: u64, wanted: u32, n
 		return
 	}
 	pci.enable_mmio_dma(dev, name)
-	reset(&d) or_return
-	arch.mmio_write8(d.common + STATUS, ACKNOWLEDGE | DRIVER)
 	defer if !ok {
 		fail(&d)
 	}
+	reset(&d) or_return
+	arch.mmio_write8(d.common + STATUS, ACKNOWLEDGE | DRIVER)
 
 	for want, word in ([2]u32{wanted, FEATURE_VERSION_1}) {
 		arch.mmio_write32(d.common + DEVICE_FEATURE_SELECT, u32(word))
@@ -154,7 +154,7 @@ ready :: proc "contextless" (d: ^Device) {
 }
 
 fail :: proc "contextless" (d: ^Device) {
-	arch.mmio_write8(d.common + STATUS, FAILED)
+	arch.mmio_write8(d.common + STATUS, arch.mmio_read8(d.common + STATUS) | FAILED) // a driver may not clear bits. 2.1.1
 	pci.dma_forbid(d.pci)
 }
 
