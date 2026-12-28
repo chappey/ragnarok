@@ -21,7 +21,7 @@ remove :: proc "contextless" (path: string) -> ipc.Fs_Error {
 		if dir_next(&d, &g_entry) {
 			return .Not_Empty
 		}
-		if d.failed {
+		if dir_is_broken(&d) {
 			return .Broken
 		}
 	}

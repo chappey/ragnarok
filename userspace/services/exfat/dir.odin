@@ -10,7 +10,8 @@ Dir :: struct {
 	file:   File,
 	index:  int, // of the next 32-byte entry
 	done:   bool,
-	failed: bool, // something was damaged: entries may be missing, or the directory ended early
+	failed: bool, // the last read failed; the next one tries again
+	damaged: bool, // since it was opened: entries may be missing, or the directory ended early
 	is_open: bool, // by a client. All else is zero for an empty file too
 	place:  Place, // of what is open
 }
@@ -58,7 +59,7 @@ Set :: struct {
 // Goes to a place that an earlier look at this directory has given, unless it is there.
 dir_seek :: proc "contextless" (d: ^Dir, index: u64) -> bool {
 	wanted := int(min(index, DIR_BYTES_MOST / ENTRY_BYTES)) // never the -1 of a place that is not known
-	if d.index == wanted {
+	if d.index == wanted && !d.failed {
 		return true
 	}
 	d.index, d.done, d.failed = wanted, false, false
@@ -70,7 +71,12 @@ dir_seek :: proc "contextless" (d: ^Dir, index: u64) -> bool {
 	return !d.failed
 }
 
-// The next file or directory. False at the end, and d.failed then says if anything was damaged.
+// Whether a directory that came to its end may have had more.
+dir_is_broken :: proc "contextless" (d: ^Dir) -> bool {
+	return d.failed || d.damaged
+}
+
+// The next file or directory. False at the end, and dir_is_broken then says if entries may be missing.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#6-directory-structure
 dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 	set: Set
@@ -78,13 +84,14 @@ dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 		offset := u64(d.index) * ENTRY_BYTES
 		at := int(offset % u64(g_volume.sector_size))
 		if offset >= d.file.size {
-			d.failed |= d.file.is_root // its chain is longer than any directory
+			d.damaged |= d.file.is_root // its chain is longer than any directory
 			break
 		}
 		if at == 0 {
 			count, ok := chain_read(&d.file, offset, SECTOR_AT, int(g_volume.sector_size))
 			// Only the root's chain says where it ends; the others have a length.
-			d.failed |= !ok || (count == 0 && !d.file.is_root)
+			d.failed = !ok
+			d.damaged |= ok && count == 0 && !d.file.is_root
 			if !ok || count == 0 {
 				break
 			}
@@ -100,32 +107,32 @@ dir_next :: proc "contextless" (d: ^Dir, e: ^Entry) -> bool {
 				if set_add(&set, e, raw) {
 					return true
 				}
-				d.failed |= set.left < 0
+				d.damaged |= set.left < 0
 				continue
 			}
-			d.failed = true // the set is shorter than it says
+			d.damaged = true // the set is shorter than it says
 			set = {}
 		}
 		switch {
 		case type == TYPE_FILE:
 			f := (^File_Entry)(raw_data(raw))
 			if f.secondary < 2 {
-				d.failed = true
+				d.damaged = true
 				continue
 			}
 			e.index, e.entries, e.attributes = d.index - 1, 1 + int(f.secondary), f.attributes
 			set = {left = int(f.secondary), sum = set_sum(raw), want = f.checksum, attributes = f.attributes, modified = modified_at(f), modified_10ms = f.modified_10ms}
 		case type == TYPE_IN_USE:
-			d.failed = true
+			d.damaged = true
 		case type & TYPE_IN_USE != 0 && type & (TYPE_SECONDARY | TYPE_BENIGN) == 0:
 			// https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#82-implications-of-unrecognized-directory-entries
 			if !d.file.is_root || type > TYPE_LABEL {
-				d.failed = true
+				d.damaged = true
 				d.done = true
 			}
 		}
 	}
-	d.failed |= set.left > 0
+	d.damaged |= set.left > 0
 	d.done = true
 	return false
 }
@@ -250,7 +257,7 @@ open :: proc "contextless" (path: string) -> ipc.Fs_Error {
 		length, ok := fmt.utf16_put(name, units[:])
 		hash := name_upper(units[:length])
 		if !ok || !dir_find(&g_dir, units[:length], hash) {
-			return .Broken if g_dir.failed else .Not_Found
+			return .Broken if dir_is_broken(&g_dir) else .Not_Found
 		}
 		g_above = {g_dir.file, g_entry.index, g_entry.entries}
 		g_dir = {file = g_entry.file}

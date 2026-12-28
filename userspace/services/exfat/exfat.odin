@@ -101,7 +101,7 @@ request_handle :: proc "contextless" (client: int, c: ^ipc.Fs_Channel, op: ipc.F
 			g_looking = client
 		}
 		if !dir_seek(d, c.offset) || !dir_next(d, &g_entry) {
-			return .Broken if d.failed else .Not_Found
+			return .Broken if dir_is_broken(d) else .Not_Found
 		}
 		c.size, c.is_directory = file_size(&g_entry.file), b32(g_entry.file.is_directory)
 		c.modified = g_entry.file.modified
@@ -274,8 +274,8 @@ table_entry :: proc "contextless" (cluster: u32) -> (entry: ^u32, ok: bool) {
 }
 
 // The cluster that is number `index` of the file; 0 if its chain ends before that.
-chain_cluster :: proc "contextless" (f: ^File, index: u32) -> (cluster: u32, ok: bool) {
-	return fat.chain_cluster(&g_volume, table_next, f, u64(index))
+chain_cluster :: proc "contextless" (f: ^File, index: u64) -> (cluster: u32, ok: bool) {
+	return fat.chain_cluster(&g_volume, table_next, f, index)
 }
 
 // Brings `length` bytes of the file's clusters to `into` in the memory it shares with the disk, less only where the

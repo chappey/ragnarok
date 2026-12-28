@@ -53,7 +53,7 @@ truncate :: proc "contextless" (path: string, size: u64) -> ipc.Fs_Error {
 	last := u32(0)
 	if kept == 0 {
 		f.first, f.contiguous = 0, false
-	} else if last, ok = chain_cluster(&old, u32(kept - 1)); !ok || last == 0 {
+	} else if last, ok = chain_cluster(&old, kept - 1); !ok || last == 0 {
 		return change_end(.Broken)
 	}
 	if !place_keep(&f) {
@@ -73,7 +73,11 @@ place_find :: proc "contextless" (path: string) -> ipc.Fs_Error {
 		return .Busy
 	}
 	file_find(path) or_return
-	return .None if g_new.exists else .Not_Found
+	if !g_new.exists {
+		return .Not_Found
+	}
+	// A length that no file here can have is damaged, and what lies there may be of others.
+	return .None if g_new.old.size <= u64(g_volume.clusters) * u64(g_volume.cluster_bytes) else .Broken
 }
 
 // Gives a file the clusters for that many bytes. What it had until then stays as it is on the disk.
@@ -88,7 +92,7 @@ file_grow :: proc "contextless" (f: ^File, size: u64) -> ipc.Fs_Error {
 	last := u32(0)
 	if have > 0 {
 		ok: bool
-		if last, ok = chain_cluster(f, u32(have - 1)); !ok || last == 0 {
+		if last, ok = chain_cluster(f, have - 1); !ok || last == 0 {
 			return .Broken
 		}
 	}

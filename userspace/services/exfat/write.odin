@@ -85,7 +85,7 @@ change_name :: proc "contextless" (name: string) -> ipc.Fs_Error {
 	n.hash = name_upper(units[:n.length])
 	d := Dir{file = n.parent}
 	n.exists = dir_find(&d, units[:n.length], n.hash)
-	if d.failed {
+	if dir_is_broken(&d) {
 		return .Broken
 	}
 	if n.exists {
@@ -416,8 +416,12 @@ cluster_take :: proc "contextless" () -> (cluster: u32, error: ipc.Fs_Error) {
 // Frees the clusters of a file, all or those behind the first `kept`. What the table says of a free one means nothing, so it stays.
 clusters_free :: proc "contextless" (file: File, kept: u64 = 0) -> bool {
 	file := file
-	for i := kept; i * u64(g_volume.cluster_bytes) < file.size; i += 1 {
-		cluster := chain_cluster(&file, u32(i)) or_return
+	bytes := u64(g_volume.cluster_bytes)
+	if file.contiguous && file.size > 0 { // one with a damaged length would free those of others, up to the end of the volume
+		chain_cluster(&file, (file.size - 1) / bytes) or_return
+	}
+	for i := kept; i * bytes < file.size; i += 1 {
+		cluster := chain_cluster(&file, i) or_return
 		if cluster == 0 {
 			return false
 		}
@@ -445,7 +449,7 @@ old_shared :: proc "contextless" () -> (shared, ok: bool) {
 			return true, true
 		}
 	}
-	return false, !d.failed
+	return false, !dir_is_broken(&d)
 }
 
 // -- The directory --
@@ -453,7 +457,7 @@ old_shared :: proc "contextless" () -> (shared, ok: bool) {
 // Where a byte of a file or directory is on the disk.
 sector_find :: proc "contextless" (f: ^File, offset: u64) -> (sector: u64, ok: bool) {
 	v := &g_volume
-	cluster := chain_cluster(f, u32(offset / u64(v.cluster_bytes))) or_return
+	cluster := chain_cluster(f, offset / u64(v.cluster_bytes)) or_return
 	if cluster == 0 {
 		return
 	}
@@ -525,7 +529,7 @@ parent_grow :: proc "contextless" (end: u64) -> ipc.Fs_Error {
 	last := u32(0)
 	if count > 0 {
 		ok: bool
-		if last, ok = chain_cluster(p, count - 1); !ok || last == 0 {
+		if last, ok = chain_cluster(p, u64(count) - 1); !ok || last == 0 {
 			return .Broken
 		}
 	}

@@ -34,7 +34,7 @@ entry_name :: proc "contextless" (e: ^Entry) -> string {
 // Goes to a place that an earlier look at this directory has given, unless it is there.
 dir_seek :: proc "contextless" (d: ^Dir, index: u64) -> bool {
 	wanted := int(min(index, fat.DIR_ENTRIES_MOST)) // never the -1 of a place that is not known
-	if d.index == wanted {
+	if d.index == wanted && !d.failed {
 		return true
 	}
 	d.index, d.done, d.failed = wanted, false, false
