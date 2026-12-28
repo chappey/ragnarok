@@ -39,8 +39,8 @@ Shared :: struct #align (PAGE) {
 	frames:       [ENTRIES]Entry,
 	unused:       [ENTRIES]Entry,
 	paging:       [PAGING_BLOCKS][PAGING_BLOCK_BYTES]u8,
-	paging_proof: [PAGE]u8,
-	warm:         [PAGE]u8,
+	paging_signature: [PAGE]u8,
+	keep_warm:         [PAGE]u8,
 	command:      [PAGE]u8,
 	receive_ring: [ENTRIES]u32,
 	lengths:      Lengths,
@@ -48,7 +48,7 @@ Shared :: struct #align (PAGE) {
 	heads:        [ENTRIES][HEAD_BYTES]u8,
 }
 #assert(offset_of(Shared, commands) % 256 == 0 && offset_of(Shared, frames) % 256 == 0 && offset_of(Shared, unused) % 256 == 0)
-#assert(offset_of(Shared, paging) % PAGE == 0 && offset_of(Shared, paging_proof) % PAGE == 0 && offset_of(Shared, warm) % PAGE == 0)
+#assert(offset_of(Shared, paging) % PAGE == 0 && offset_of(Shared, paging_signature) % PAGE == 0 && offset_of(Shared, keep_warm) % PAGE == 0)
 #assert(offset_of(Shared, receive_ring) % 256 == 0 && offset_of(Shared, lengths) % 1024 == 0 && offset_of(Shared, report) % 16 == 0)
 
 @(private)
@@ -85,11 +85,11 @@ Iwm :: struct {
 	is_loaded, is_alive, is_calibrated: bool,
 	scheduler_base: u32,
 	command_at:     int,
-	is_waiting, is_answered, has_failed: bool,
-	answer:         [PAGE]u8,
-	answer_bytes:   int,
+	is_waiting, has_response, has_failed: bool,
+	response:         [PAGE]u8,
+	response_bytes:   int,
 	receive_at:     int,
-	about:          Frame_About, // of the next frame
+	phy_info:          Phy_Info, // of the next frame
 	frame_at, frame_done: int,
 	frame_slots:    [ENTRIES]u8,
 	sent_us:        u64,
@@ -102,7 +102,7 @@ Iwm :: struct {
 	time_event:     u32,
 	antennas:       struct {send, receive: u32},
 	scan_is_over:   bool,
-	cool_us:        u64, // it does not start before that
+	cooldown_until_us:        u64, // it does not start before that
 	join:           card.Radio_Request,
 	beacon:         Beacon,
 	rate:           Rate,
@@ -131,19 +131,19 @@ open :: proc "contextless" (receive, send: ^card.Slots, arrived: ^thread.Event) 
 		slots := [2]u64{u64(uintptr(receive)), u64(uintptr(send))}
 		HIGHEST :: 1 << 36 // what its addresses can say
 		if start + size_of(Shared) > HIGHEST || max(slots[0], slots[1]) + size_of(card.Slots) > HIGHEST {
-			log.line("WARN", "[iwm] The memory is out of the card's reach")
+			log.line("WARN", "[iwm] The buffers are above the 36-bit DMA limit")
 			pci.dma_disable(&dev)
 			continue
 		}
 		pci.dma_map(&dev, slots[1], size_of(card.Slots)) // it never writes into slots itself
 		if !pci.msi_enable(&dev, thread.vector_alloc("iwm", arrived)) {
-			log.line("WARN", "[iwm] The card cannot send messages")
+			log.line("WARN", "[iwm] Cannot enable MSI")
 			pci.dma_disable(&dev)
 			continue
 		}
 		g.shared = (^Shared)(uintptr(start))
 		g.calibration = memory.boot_push(u8, CALIBRATION_BYTES)
-		g.radio = {state = .Waiting, firmware_most = FIRMWARE_BYTES_MOST, firmware_take = firmware_take, ask = ask}
+		g.radio = {state = .Waiting, firmware_most = FIRMWARE_BYTES_MOST, firmware_load = firmware_load, request = request}
 		POLL_US :: 1_000_000 // our choice: to see that nothing hangs, whose limits are 5 s and more
 		return {link = &g.link, poll_us = POLL_US, submit = submit, notify = notify, reap = reap, interrupt_ack = interrupt_ack, close = close, reopen = reopen, radio = &g.radio}, true
 	}
@@ -170,19 +170,19 @@ reopen :: proc "contextless" () -> bool {
 
 // Another thread calls it, once.
 @(private)
-firmware_take :: proc "contextless" (file: []u8) -> bool {
+firmware_load :: proc "contextless" (file: []u8) -> bool {
 	if intrinsics.atomic_load(&g.radio.state) != .Waiting {
 		return false
 	}
-	f, error := firmware_read(file)
+	f, error := firmware_parse(file)
 	reasons := [Firmware_Error]string{
 		.None         = "",
-		.Not_Firmware = "it is none, or damaged",
-		.Another_Kind = "another kind or revision than 36",
-		.Too_Large    = "it is too large",
+		.Invalid = "not a firmware file, or damaged",
+		.Unsupported = "unsupported variant, or not revision 36",
+		.Too_Large    = "too large",
 	}
 	if error != .None {
-		log.line("WARN", "[iwm] The firmware cannot be used: ", reasons[error])
+		log.line("WARN", "[iwm] Cannot use the firmware: ", reasons[error])
 		return false
 	}
 	g.file, g.firmware = file, f
@@ -200,7 +200,7 @@ interrupt_ack :: proc "contextless" () {
 	switch intrinsics.atomic_load(&g.radio.state) {
 	case .None, .Waiting, .Failed:
 	case .Starting:
-		if now < g.cool_us {
+		if now < g.cooldown_until_us {
 			return
 		}
 		if start() {
@@ -220,7 +220,7 @@ interrupt_ack :: proc "contextless" () {
 			g.failures += 1
 			if g.failures == FAILURES_MOST {
 				state = .Failed
-				log.line("WARN", "[iwm] The card does not start")
+				log.line("WARN", "[iwm] Cannot start the card")
 			}
 		}
 		intrinsics.atomic_store(&g.radio.state, state)
@@ -230,7 +230,7 @@ interrupt_ack :: proc "contextless" () {
 			thread.raise(g.event)
 		}
 	case .Ready:
-		look()
+		interrupts_handle()
 		if g.scan_until_us != 0 && now > g.scan_until_us {
 			scan_stop()
 		}
@@ -241,7 +241,7 @@ interrupt_ack :: proc "contextless" () {
 			g.is_dead = true
 		}
 		if g.is_dead || !is_radio_on() {
-			log.line("INFO", "[iwm] Starting the card again")
+			log.line("INFO", "[iwm] Restarting the card")
 			halt()
 			intrinsics.atomic_store(&g.radio.state, .Starting)
 			thread.raise(g.event)
@@ -307,7 +307,7 @@ nic_lock :: proc "contextless" () -> bool {
 	if g.accesses == 0 {
 		set(CONTROL, CONTROL_ACCESS)
 		pause_us(2)
-		if !poll(CONTROL, CONTROL_CLOCK_READY | CONTROL_SLEEPS, CONTROL_CLOCK_READY, 150_000) {
+		if !poll(CONTROL, CONTROL_CLOCK_READY | CONTROL_GOING_TO_SLEEP, CONTROL_CLOCK_READY, 150_000) {
 			clear(CONTROL, CONTROL_ACCESS)
 			log.line("WARN", "[iwm] The card does not wake up")
 			g.is_dead = true
@@ -328,14 +328,14 @@ nic_unlock :: proc "contextless" () {
 
 @(private)
 prph_read :: proc "contextless" (at: u32) -> u32 {
-	write(INNER_READ_AT, at & 0xFFFFF | INNER_WORD)
-	return read(INNER_READ)
+	write(PRPH_READ_ADDRESS, at & 0xFFFFF | PRPH_WORD)
+	return read(PRPH_READ_DATA)
 }
 
 @(private)
 prph_write :: proc "contextless" (at, value: u32) {
-	write(INNER_WRITE_AT, at & 0xFFFFF | INNER_WORD)
-	write(INNER_WRITE, value)
+	write(PRPH_WRITE_ADDRESS, at & 0xFFFFF | PRPH_WORD)
+	write(PRPH_WRITE_DATA, value)
 }
 
 @(private)
@@ -371,7 +371,7 @@ card_prepare :: proc "contextless" () -> bool {
 		}
 		pause_us(25_000)
 	}
-	log.line("WARN", "[iwm] Something else holds the card")
+	log.line("WARN", "[iwm] The management engine does not release the card")
 	return false
 }
 
@@ -392,7 +392,7 @@ clocks_start :: proc "contextless" () -> bool {
 	}
 	set(CONTROL, CONTROL_INIT_DONE)
 	if !poll(CONTROL, CONTROL_CLOCK_READY, CONTROL_CLOCK_READY, 25_000) {
-		log.line("WARN", "[iwm] The card's clock does not start")
+		log.line("WARN", "[iwm] The clock of the card does not start")
 		return false
 	}
 	return true
@@ -419,7 +419,7 @@ halt :: proc "contextless" () {
 	write(INT_DMA, 0xFFFF_FFFF)
 	g.accesses = 0
 	if nic_lock() {
-		prph_write(INNER_SCHEDULER_ON, 0)
+		prph_write(PRPH_SCHEDULER_ON, 0)
 		for channel in u64(0) ..< SEND_CHANNELS {
 			write(SEND_CHANNEL + channel * 0x20, 0)
 			idle := u32(1) << (16 + channel)
@@ -488,8 +488,8 @@ engine_start :: proc "contextless" () -> bool {
 	arch.mmio_write8(g.registers + INT_COALESCE, 0x40)
 	write(RECEIVE_WRITE, 8)
 
-	prph_write(INNER_SCHEDULER_ON, 0)
-	write(WARM_BASE, u32(u64(uintptr(&s.warm)) >> 4))
+	prph_write(PRPH_SCHEDULER_ON, 0)
+	write(KEEP_WARM_BASE, u32(u64(uintptr(&s.keep_warm)) >> 4))
 	g.command_at, g.frame_at, g.frame_done = 0, 0, 0
 	for queue in u64(0) ..< QUEUES {
 		entries := &s.unused
@@ -505,7 +505,7 @@ engine_start :: proc "contextless" () -> bool {
 		}
 		write(at, u32(u64(uintptr(entries)) >> 8))
 	}
-	prph_write(INNER_SCHEDULER_CONTROL, prph_read(INNER_SCHEDULER_CONTROL) | 1 << 18 | 1 << 0)
+	prph_write(PRPH_SCHEDULER_CONTROL, prph_read(PRPH_SCHEDULER_CONTROL) | 1 << 18 | 1 << 0)
 	set(SHADOW, 0x800F_FFFF)
 	return true
 }
@@ -525,14 +525,14 @@ program_start :: proc "contextless" (program: Program) -> bool {
 	g.is_alive, g.is_calibrated = false, false
 
 	nic_lock() or_return
-	prph_write(INNER_CPU_RESET, INNER_CPU_RELEASE)
+	prph_write(PRPH_CPU_RESET, PRPH_CPU_RELEASE)
 	nic_unlock()
-	parts_load(p.parts[:p.first], 0, 0xFFFF) or_return
-	parts_load(p.parts[p.first + 1:p.second], 16, 0xFFFF_FFFF) or_return
+	sections_load(p.sections[:p.first], 0, 0xFFFF) or_return
+	sections_load(p.sections[p.first + 1:p.second], 16, 0xFFFF_FFFF) or_return
 	g.interrupts = INT_ALL
 	write(INT_MASK, g.interrupts)
 	if !wait(&g.is_alive, 1000) {
-		log.line("WARN", "[iwm] The firmware does not start. Is it the one for this card?")
+		log.line("WARN", "[iwm] The firmware does not start. Is it for this card?")
 		return false
 	}
 	scheduler_start() or_return
@@ -540,11 +540,11 @@ program_start :: proc "contextless" (program: Program) -> bool {
 }
 
 @(private)
-parts_load :: proc "contextless" (parts: []Part, shift: uint, all: u32) -> bool {
-	for part, i in parts {
+sections_load :: proc "contextless" (sections: []Section, shift: uint, all: u32) -> bool {
+	for part, i in sections {
 		for at := u32(0); at < part.size; at += LOAD_BYTES {
 			piece := g.file[part.at + at:][:min(part.size - at, LOAD_BYTES)]
-			piece_load(part.target + at, piece) or_return
+			chunk_load(part.target + at, piece) or_return
 		}
 		nic_lock() or_return
 		set(LOAD_PROGRESS, (1 << uint(i + 1) - 1) << shift)
@@ -557,13 +557,13 @@ parts_load :: proc "contextless" (parts: []Part, shift: uint, all: u32) -> bool 
 }
 
 @(private)
-piece_load :: proc "contextless" (target: u32, piece: []u8) -> bool {
+chunk_load :: proc "contextless" (target: u32, piece: []u8) -> bool {
 	is_wide := target >= 0x40000 && target <= 0x57FFF
 	copy(g.shared.load[:], piece)
 	from := u64(uintptr(&g.shared.load))
 	nic_lock() or_return
 	if is_wide {
-		prph_write(INNER_WIDE_ADDRESS, prph_read(INNER_WIDE_ADDRESS) | 1)
+		prph_write(PRPH_WIDE_ADDRESS, prph_read(PRPH_WIDE_ADDRESS) | 1)
 	}
 	g.is_loaded = false
 	arch.mfence()
@@ -576,12 +576,12 @@ piece_load :: proc "contextless" (target: u32, piece: []u8) -> bool {
 	write(CONTROL_AT, SEND_ON | SEND_INTERRUPTS)
 	nic_unlock()
 	if !wait(&g.is_loaded, 1000) {
-		log.line("WARN", "[iwm] The card does not take its firmware")
+		log.line("WARN", "[iwm] Cannot load the firmware into the card")
 		return false
 	}
 	if is_wide {
 		nic_lock() or_return
-		prph_write(INNER_WIDE_ADDRESS, prph_read(INNER_WIDE_ADDRESS) &~ 1)
+		prph_write(PRPH_WIDE_ADDRESS, prph_read(PRPH_WIDE_ADDRESS) &~ 1)
 		nic_unlock()
 	}
 	return true
@@ -593,26 +593,26 @@ scheduler_start :: proc "contextless" () -> bool {
 	WINDOW :: 64
 	nic_lock() or_return
 	defer nic_unlock()
-	write(MEMORY_WRITE_AT, g.scheduler_base + SCHEDULER_CONTEXTS)
+	write(MEMORY_WRITE_ADDRESS, g.scheduler_base + SCHEDULER_CONTEXTS)
 	for _ in 0 ..< (SCHEDULER_END - SCHEDULER_CONTEXTS) / 4 {
-		write(MEMORY_WRITE, 0)
+		write(MEMORY_WRITE_DATA, 0)
 	}
-	prph_write(INNER_SCHEDULER_BASE, u32(u64(uintptr(&g.shared.lengths)) >> 10))
-	prph_write(INNER_QUEUE_CHAIN, 0)
+	prph_write(PRPH_SCHEDULER_BASE, u32(u64(uintptr(&g.shared.lengths)) >> 10))
+	prph_write(PRPH_QUEUE_CHAIN, 0)
 
 	STATE_CHANGE :: 0x017F_0000
 	q := u32(QUEUE_COMMANDS)
 	write(DOORBELL, q << 8)
-	prph_write(INNER_QUEUE_STATE + 4 * q, 1 << 19)
-	prph_write(INNER_QUEUE_AGGREGATES, prph_read(INNER_QUEUE_AGGREGATES) &~ (1 << q))
-	prph_write(INNER_QUEUE_READ + 4 * q, 0)
-	write(MEMORY_WRITE_AT, g.scheduler_base + SCHEDULER_CONTEXTS + 8 * q)
-	write(MEMORY_WRITE, 0)
-	write(MEMORY_WRITE, WINDOW | WINDOW << 16)
-	prph_write(INNER_QUEUE_STATE + 4 * q, 1 << 3 | FIFO_COMMANDS | 1 << 4 | STATE_CHANGE)
-	prph_write(INNER_QUEUE_ENABLE, prph_read(INNER_QUEUE_ENABLE) | 1 << q)
+	prph_write(PRPH_QUEUE_STATE + 4 * q, 1 << 19)
+	prph_write(PRPH_QUEUE_AGGREGATES, prph_read(PRPH_QUEUE_AGGREGATES) &~ (1 << q))
+	prph_write(PRPH_QUEUE_READ + 4 * q, 0)
+	write(MEMORY_WRITE_ADDRESS, g.scheduler_base + SCHEDULER_CONTEXTS + 8 * q)
+	write(MEMORY_WRITE_DATA, 0)
+	write(MEMORY_WRITE_DATA, WINDOW | WINDOW << 16)
+	prph_write(PRPH_QUEUE_STATE + 4 * q, 1 << 3 | FIFO_COMMANDS | 1 << 4 | STATE_CHANGE)
+	prph_write(PRPH_QUEUE_ENABLE, prph_read(PRPH_QUEUE_ENABLE) | 1 << q)
 
-	prph_write(INNER_SCHEDULER_ON, 0xFF)
+	prph_write(PRPH_SCHEDULER_ON, 0xFF)
 	for channel in u64(0) ..< SEND_CHANNELS {
 		write(SEND_CHANNEL + channel * 0x20, SEND_ON | SEND_CREDIT)
 	}
@@ -622,11 +622,11 @@ scheduler_start :: proc "contextless" () -> bool {
 
 // Part of the program stays in our memory, and the card fetches what it needs of it.
 @(private)
-paging_send :: proc "contextless" (p: ^Parts) -> bool {
+paging_send :: proc "contextless" (p: ^Sections) -> bool {
 	PAGES_IN_BLOCK :: PAGING_BLOCK_BYTES / PAGE
 	s := g.shared
-	proof, image := p.parts[p.second + 1], p.parts[p.second + 2]
-	copy(s.paging_proof[:], g.file[proof.at:][:proof.size])
+	proof, image := p.sections[p.second + 1], p.sections[p.second + 2]
+	copy(s.paging_signature[:], g.file[proof.at:][:proof.size])
 	copy(([^]u8)(&s.paging)[:size_of(s.paging)], g.file[image.at:][:g.firmware.paging_bytes])
 	pages := g.firmware.paging_bytes / PAGE
 	blocks := (pages + PAGES_IN_BLOCK - 1) / PAGES_IN_BLOCK
@@ -635,12 +635,12 @@ paging_send :: proc "contextless" (p: ^Parts) -> bool {
 		block_size = 15,
 		blocks     = blocks,
 	}
-	c.pages[0] = u32(u64(uintptr(&s.paging_proof)) / PAGE)
+	c.pages[0] = u32(u64(uintptr(&s.paging_signature)) / PAGE)
 	for i in 0 ..< blocks {
 		c.pages[1 + i] = u32(u64(uintptr(&s.paging[i])) / PAGE)
 	}
 	arch.mfence()
-	return tell(PAGING, &c)
+	return command_send(PAGING, &c)
 }
 
 // -- From power to ready --
@@ -651,7 +651,7 @@ start :: proc "contextless" () -> bool {
 		power_up() or_return
 		revision_read() or_return
 		program_start(.Init) or_return
-		storage_read() or_return
+		nvm_read() or_return
 		g.is_known = true
 		halt()
 	}
@@ -673,28 +673,28 @@ revision_read :: proc "contextless" () -> bool {
 	g.step = read(REVISION) & 3
 	nic_lock() or_return
 	defer nic_unlock()
-	prph_write(INNER_CLOCKS, prph_read(INNER_CLOCKS) | 1 << 31)
-	if prph_read(INNER_REVISION) >> 24 & 0xF == 3 {
+	prph_write(PRPH_CLOCKS, prph_read(PRPH_CLOCKS) | 1 << 31)
+	if prph_read(PRPH_REVISION) >> 24 & 0xF == 3 {
 		g.step = STEP_C
 	}
 	return true
 }
 
 @(private)
-storage_part_read :: proc "contextless" (type: u16, into: []u8) -> (bytes: int) {
+nvm_section_read :: proc "contextless" (type: u16, into: []u8) -> (bytes: int) {
 	for bytes < len(into) {
-		c := Storage_Command{type = type, offset = u16(bytes), length = STORAGE_BYTES}
-		answer, ok := command(STORAGE_ACCESS, ([^]u8)(&c)[:size_of(c)])
-		if !ok || len(answer) < size_of(Storage_Answer) {
+		c := Nvm_Command{type = type, offset = u16(bytes), length = NVM_BYTES}
+		response, ok := command(NVM_ACCESS, ([^]u8)(&c)[:size_of(c)])
+		if !ok || len(response) < size_of(Nvm_Response) {
 			return
 		}
-		a := (^Storage_Answer)(raw_data(answer))^
-		data := answer[size_of(Storage_Answer):]
-		if a.status != 0 || int(a.offset) != bytes || int(a.length) > min(len(data), STORAGE_BYTES) {
+		a := (^Nvm_Response)(raw_data(response))^
+		data := response[size_of(Nvm_Response):]
+		if a.status != 0 || int(a.offset) != bytes || int(a.length) > min(len(data), NVM_BYTES) {
 			return
 		}
 		bytes += copy(into[bytes:], data[:a.length])
-		if a.length < STORAGE_BYTES {
+		if a.length < NVM_BYTES {
 			return
 		}
 	}
@@ -703,10 +703,10 @@ storage_part_read :: proc "contextless" (type: u16, into: []u8) -> (bytes: int) 
 
 // Who the card is, and what it may do: the address, the bands, the channels.
 @(private)
-storage_read :: proc "contextless" () -> bool {
-	@(static) data: [2 * STORAGE_BYTES]u8 // too large for the stack
+nvm_read :: proc "contextless" () -> bool {
+	@(static) data: [2 * NVM_BYTES]u8 // too large for the stack
 	kind: [8]u8
-	storage_part_read(STORAGE_KIND, kind[:])
+	nvm_section_read(NVM_SKU, kind[:])
 	// Nothing said means all that the firmware can do.
 	g.antennas = {u32(kind[3] & 3), u32(kind[3] >> 4 & 3)}
 	g.antennas.send = ANTENNAS_BOTH if g.antennas.send == 0 else g.antennas.send
@@ -716,7 +716,7 @@ storage_read :: proc "contextless" () -> bool {
 		return false
 	}
 
-	bytes := storage_part_read(STORAGE_CHANNELS, data[:])
+	bytes := nvm_section_read(NVM_CHANNELS, data[:])
 	CHANNEL_ALLOWED :: 1
 	g.channel_count = 0
 	index := 0
@@ -738,31 +738,31 @@ storage_read :: proc "contextless" () -> bool {
 		channel_add(channel, data[:bytes], &index, bands & 2 != 0)
 	}
 	version: [2]u8
-	storage_part_read(STORAGE_VERSION, version[:])
+	nvm_section_read(NVM_VERSION, version[:])
 	regulated_at := 2 * (0x4C7 if int(version[0]) | int(version[1]) << 8 < 0xE39 else 0x507)
 	g.is_regulated = bytes > regulated_at && data[regulated_at] & 7 != 0
 
 	// The address that somebody gave it counts before that of the factory.
 	RESERVED :: [6]u8{0x02, 0xCC, 0xAA, 0xFF, 0xEE, 0x00}
 	override: [8]u8
-	given := storage_part_read(STORAGE_MAC, override[:]) == len(override)
+	given := nvm_section_read(NVM_MAC, override[:]) == len(override)
 	g.mac = (^[6]u8)(&override[2])^
-	if !given || !mac_is_right(g.mac) || g.mac == RESERVED {
+	if !given || !mac_is_valid(g.mac) || g.mac == RESERVED {
 		nic_lock() or_return
-		addresses := INNER_MAC
+		addresses := PRPH_MAC
 		high, low := prph_read(addresses[0]), prph_read(addresses[1])
 		nic_unlock()
 		g.mac = {u8(high >> 24), u8(high >> 16), u8(high >> 8), u8(high), u8(low >> 8), u8(low)}
 	}
-	if !mac_is_right(g.mac) || g.channel_count == 0 {
-		log.line("WARN", "[iwm] The card does not know its address or channels")
+	if !mac_is_valid(g.mac) || g.channel_count == 0 {
+		log.line("WARN", "[iwm] The card has no valid MAC address or channels")
 		return false
 	}
 	return !g.is_dead
 }
 
 @(private)
-mac_is_right :: proc "contextless" (mac: [6]u8) -> bool {
+mac_is_valid :: proc "contextless" (mac: [6]u8) -> bool {
 	return mac != {} && mac[0] & 1 == 0
 }
 
@@ -770,13 +770,13 @@ mac_is_right :: proc "contextless" (mac: [6]u8) -> bool {
 phy_config :: proc "contextless" (program: Program) -> bool {
 	c := g.firmware.programs[program].calibrations
 	p := Phy_Config{g.firmware.kind, c[0], c[1]}
-	return tell(PHY_CONFIG, &p)
+	return command_send(PHY_CONFIG, &p)
 }
 
 @(private)
 antennas :: proc "contextless" () -> bool {
 	send := g.antennas.send
-	return tell(ANTENNAS, &send)
+	return command_send(ANTENNAS, &send)
 }
 
 // The first program measures the radio, and tells the results for us to give them to the second.
@@ -787,14 +787,14 @@ calibrate :: proc "contextless" () -> bool {
 	antennas() or_return
 	phy_config(.Init) or_return
 	if !wait(&g.is_calibrated, 2000) || g.calibration_bytes == 0 {
-		log.line("WARN", "[iwm] The radio cannot be calibrated")
+		log.line("WARN", "[iwm] The radio calibration failed")
 		return false
 	}
 	return true
 }
 
 @(private)
-calibration_keep :: proc "contextless" (body: []u8) {
+calibration_store :: proc "contextless" (body: []u8) {
 	if len(body) < size_of(Calibration) {
 		return
 	}
@@ -844,11 +844,11 @@ regular_configure :: proc "contextless" () -> bool {
 	}
 	phy_config(.Regular) or_return
 	bluetooth := [2]u32{3, 1 << 4} // it shares the antennas, and 5 GHz is ours alone
-	tell(BLUETOOTH, &bluetooth) or_return
+	command_send(BLUETOOTH, &bluetooth) or_return
 	command_queue := u32(QUEUE_COMMANDS)
-	tell(COMMAND_QUEUE, &command_queue) or_return
+	command_send(COMMAND_QUEUE, &command_queue) or_return
 
-	queue_open(QUEUE_SCAN, SCAN_STATION, FIFO_GROUPS, FRAME_KIND_NONE) or_return
+	queue_open(QUEUE_SCAN, SCAN_STATION, FIFO_MULTICAST, FRAME_KIND_NONE) or_return
 	scanner := Station_Command{
 		station        = SCAN_STATION,
 		type           = STATION_TYPE_SCAN,
@@ -863,17 +863,17 @@ regular_configure :: proc "contextless" () -> bool {
 	// PCI Express Device Control 2, bit 10: the link tells how long it may sleep
 	if capability, ok := pci.capability_find(g.dev, 0x10); ok && arch.config_read32(g.dev.config + capability + 0x28) & (1 << 10) != 0 {
 		latency := [8]u32{0 = 1}
-		tell(LATENCY, &latency) // it can also do without
+		command_send(LATENCY, &latency) // it can also do without
 		if g.is_dead {
 			return false
 		}
 	}
 	heat: [5]u32 // the firmware knows best
-	tell(HEAT_LIMITS, &heat) or_return
+	command_send(THERMAL_LIMITS, &heat) or_return
 	device_power() or_return
 	if g.is_regulated {
 		country := Country{code = COUNTRY_WORLD, source = COUNTRY_SOURCE}
-		tell(COUNTRY, &country) or_return
+		command_send(COUNTRY, &country) or_return
 	}
 	s := Scan_Config{
 		flags          = SCAN_CONFIG_FLAGS | u32(g.channel_count) << 26,
@@ -885,15 +885,15 @@ regular_configure :: proc "contextless" () -> bool {
 		station        = SCAN_STATION,
 		channels       = g.channels,
 	}
-	tell(SCAN_CONFIG, &s) or_return
+	command_send(SCAN_CONFIG, &s) or_return
 	queue_open(QUEUE_FRAMES, OUR_STATION, FIFO_BEST_EFFORT, 0) or_return
 	beacons: [11]u32 // we want to hear all of them
-	return tell(BEACON_FILTER, &beacons)
+	return command_send(BEACON_FILTER, &beacons)
 }
 
 @(private)
 queue_open :: proc "contextless" (queue, station, fifo, kind: u8) -> bool {
 	write(DOORBELL, u32(queue) << 8)
 	c := Queue_Config{station = station, kind = kind, queue = queue, enable = 1, fifo = fifo, window = 64}
-	return tell(QUEUE_CONFIG, &c)
+	return command_send(QUEUE_CONFIG, &c)
 }

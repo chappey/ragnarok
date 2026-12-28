@@ -82,13 +82,13 @@ Radio :: struct {
 	starts:        u32, // how often it became ready. Each start loses all earlier requests
 	scans:         u32, // completed scans
 	losses:        u32, // how often the access point was lost
-	heard:         [SLOTS]Heard, // reception data for the frame in each slot
+	rx_info:         [SLOTS]Rx_Info, // reception data for the frame in each slot
 	firmware_most: int, // maximum size of the firmware file
-	firmware_take: proc "contextless" (file: []u8) -> bool, // the file must stay in memory
-	ask:           proc "contextless" (r: ^Radio_Request) -> bool,
+	firmware_load: proc "contextless" (file: []u8) -> bool, // the file must stay in memory
+	request:           proc "contextless" (r: ^Radio_Request) -> bool,
 }
 
-Heard :: struct {
+Rx_Info :: struct {
 	channel: u8,
 	signal:  i8, // dBm
 }

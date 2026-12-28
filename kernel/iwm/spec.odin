@@ -47,7 +47,7 @@ RESET_MASTER_STOP  :: 0x200
 CONTROL_CLOCK_READY :: 1 << 0
 CONTROL_INIT_DONE   :: 1 << 2
 CONTROL_ACCESS      :: 1 << 3 // stay awake: we use the inner registers
-CONTROL_SLEEPS      :: 1 << 4
+CONTROL_GOING_TO_SLEEP      :: 1 << 4
 CONTROL_RADIO_ON    :: 1 << 27 // the switch of the machine allows it
 
 CONFIG_READY        :: 1 << 22
@@ -64,30 +64,30 @@ LED_ON  :: 0x60
 LED_OFF :: 0x20
 
 // Behind a window: the inner memory, and the inner registers
-MEMORY_READ_AT  :: 0x40C
-MEMORY_WRITE_AT :: 0x410
-MEMORY_WRITE    :: 0x418
-INNER_WRITE_AT  :: 0x444
-INNER_READ_AT   :: 0x448
-INNER_WRITE     :: 0x44C
-INNER_READ      :: 0x450
-INNER_WORD      :: 3 << 24 // all four bytes
+MEMORY_READ_ADDRESS  :: 0x40C
+MEMORY_WRITE_ADDRESS :: 0x410
+MEMORY_WRITE_DATA    :: 0x418
+PRPH_WRITE_ADDRESS  :: 0x444
+PRPH_READ_ADDRESS   :: 0x448
+PRPH_WRITE_DATA     :: 0x44C
+PRPH_READ_DATA      :: 0x450
+PRPH_WORD      :: 3 << 24 // all four bytes
 DOORBELL        :: 0x460 // queue << 8 | the first entry that is not ready
 
-INNER_CPU_RESET      :: 0x00300C
-INNER_CPU_RELEASE    :: 1 << 24
-INNER_WIDE_ADDRESS   :: 0xA01FF8 // bit 0: for memory from 0x40000 to 0x57FFF
-INNER_SCHEDULER_BASE :: 0xA02C08 // of the table of lengths, >> 10
-INNER_SCHEDULER_ON   :: 0xA02C10 // which FIFOs
-INNER_QUEUE_READ     :: 0xA02C68 // + 4 for each queue
-INNER_QUEUE_STATE    :: 0xA02D0C // + 4 for each queue
-INNER_SCHEDULER_CONTROL :: 0xA02DA8
-INNER_QUEUE_CHAIN    :: 0xA02E44
-INNER_QUEUE_AGGREGATES :: 0xA02E48
-INNER_QUEUE_ENABLE   :: 0xA02E54
-INNER_CLOCKS         :: 0xA03030
-INNER_MAC            :: [2]u32{0xA03080, 0xA03084}
-INNER_REVISION       :: 0xA200B0
+PRPH_CPU_RESET      :: 0x00300C
+PRPH_CPU_RELEASE    :: 1 << 24
+PRPH_WIDE_ADDRESS   :: 0xA01FF8 // bit 0: for memory from 0x40000 to 0x57FFF
+PRPH_SCHEDULER_BASE :: 0xA02C08 // of the table of lengths, >> 10
+PRPH_SCHEDULER_ON   :: 0xA02C10 // which FIFOs
+PRPH_QUEUE_READ     :: 0xA02C68 // + 4 for each queue
+PRPH_QUEUE_STATE    :: 0xA02D0C // + 4 for each queue
+PRPH_SCHEDULER_CONTROL :: 0xA02DA8
+PRPH_QUEUE_CHAIN    :: 0xA02E44
+PRPH_QUEUE_AGGREGATES :: 0xA02E48
+PRPH_QUEUE_ENABLE   :: 0xA02E54
+PRPH_CLOCKS         :: 0xA03030
+PRPH_MAC            :: [2]u32{0xA03080, 0xA03084}
+PRPH_REVISION       :: 0xA200B0
 
 SCHEDULER_CONTEXTS :: 0x600 // in the inner memory, from the scheduler's base; 8 for each queue
 SCHEDULER_END      :: 0x808
@@ -96,7 +96,7 @@ SCHEDULER_END      :: 0x808
 QUEUE_BASES    :: 0x19D0 // of queues 0 to 15, >> 8
 QUEUE_BASES_16 :: 0x1BF0 // of 16 to 19
 QUEUE_BASES_20 :: 0x1B20
-WARM_BASE      :: 0x197C // >> 4: a page that the card reads to keep the link awake
+KEEP_WARM_BASE      :: 0x197C // >> 4: a page that the card reads to keep the link awake
 
 LOAD_CHANNEL   :: 9
 LOAD_TARGET    :: 0x19C8
@@ -136,7 +136,7 @@ QUEUE_SCAN     :: 1 // the firmware's own frames
 QUEUE_FRAMES   :: 5 // the first of those that a station may have
 
 FIFO_BEST_EFFORT :: 1
-FIFO_GROUPS      :: 5
+FIFO_MULTICAST      :: 5
 FIFO_COMMANDS    :: 7
 
 Piece :: struct #packed {
@@ -170,7 +170,7 @@ Command_Head_Wide :: struct #packed { // of a group that is not 0
 }
 #assert(size_of(Command_Head_Wide) == 8)
 
-NOT_AN_ANSWER :: 1 << 7
+NOT_A_RESPONSE :: 1 << 7
 FAILED        :: 1 << 6 // in the group of an answer
 
 // What the card writes into a receive buffer, several after each other
@@ -209,15 +209,15 @@ PHY_CONFIG       :: 0x6A
 CALIBRATED       :: 0x6B
 CALIBRATION      :: 0x6C
 DEVICE_POWER     :: 0x77
-STORAGE_ACCESS   :: 0x88
+NVM_ACCESS   :: 0x88
 ANTENNAS         :: 0x98
 BLUETOOTH        :: 0x9B
 BEACONS_MISSED   :: 0xA2
 MAC_POWER        :: 0xA9
-FRAME_ABOUT      :: 0xC0
+PHY_INFO      :: 0xC0
 FRAME_RECEIVED   :: 0xC1
 COUNTRY          :: 0xC8
-GROUPS_FILTER    :: 0xD0
+MULTICAST_FILTER    :: 0xD0
 SMART_FIFO       :: 0xD1
 BEACON_FILTER    :: 0xD2
 LATENCY          :: 0xEE
@@ -225,8 +225,8 @@ SCAN_CONFIG      :: 0x10C
 SCAN             :: 0x10D
 SCAN_ABORT       :: 0x10E
 PAGING           :: 0x14F
-HEAT_LIMITS      :: 0x404
-HEAT_CRITICAL    :: 0x4FE
+THERMAL_LIMITS      :: 0x404
+THERMAL_CRITICAL    :: 0x4FE
 COMMAND_QUEUE    :: 0x500
 
 ACTION_ADD    :: 1
@@ -258,18 +258,18 @@ Paging_Command :: struct #packed {
 }
 PAGING_FLAGS :: 1 << 9 | 1 << 8 // secured and enabled; the pages in the last block are added
 
-Storage_Command :: struct #packed {
+Nvm_Command :: struct #packed {
 	op, target:           u8, // 0: read, from the cache
 	type, offset, length: u16,
 }
-Storage_Answer :: struct #packed {
+Nvm_Response :: struct #packed {
 	offset, length, type, status: u16,
 }
-STORAGE_VERSION  :: 1 // which begins with that
-STORAGE_CHANNELS :: 3
-STORAGE_MAC      :: 11
-STORAGE_KIND     :: 12
-STORAGE_BYTES    :: 2048 // at a time
+NVM_VERSION  :: 1 // which begins with that
+NVM_CHANNELS :: 3
+NVM_MAC      :: 11
+NVM_SKU     :: 12
+NVM_BYTES    :: 2048 // at a time
 
 Phy_Config :: struct #packed {
 	kind:        u32,
@@ -370,8 +370,8 @@ Scan_Channel :: struct #packed {
 }
 #assert(offset_of(Scan_Command, channels) == 48 && size_of(Scan_Command) == 48 + CHANNELS_MOST * 8 + 12 + 528 + 680)
 SCAN_GENERAL :: 1 << 2 | 1 << 5 | 1 << 13 // pass all, say when it ends, adapt the time
-SCAN_LISTENS :: 1 << 3 // and never sends
-SCAN_ASKS    :: 1 << 4 // for a network that we are about to join
+SCAN_PASSIVE :: 1 << 3 // and never sends
+SCAN_PROBES    :: 1 << 4 // for a network that we are about to join
 
 Edca :: struct #packed {
 	window_least, window_most: u16,
@@ -411,7 +411,7 @@ Mac_Context :: struct #packed {
 MAC_TYPE_STATION  :: 5
 MAC_SHORT_PREAMBLE :: 1 << 5
 MAC_SHORT_SLOT     :: 1 << 4
-FILTER_GROUPS     :: 1 << 2
+FILTER_MULTICAST     :: 1 << 2
 FILTER_BEACONS    :: 1 << 6
 
 Binding :: struct #packed {
@@ -486,7 +486,7 @@ Time_Event :: struct #packed {
 	policy:       u16,
 }
 #assert(size_of(Time_Event) == 36)
-Time_Event_Answer :: struct #packed {
+Time_Event_Response :: struct #packed {
 	status, id, unique, mac: u32,
 }
 Time_Event_Note :: struct #packed {
@@ -512,7 +512,7 @@ Smart_Fifo :: struct #packed {
 SMART_FIFO_FULL :: 1
 SMART_FIFO_OFF  :: 3
 
-Groups_Filter :: struct #packed {
+Multicast_Filter :: struct #packed {
 	own, port, count, all: u8,
 	bssid:                 [6]u8,
 	_:                     u16,
@@ -573,7 +573,7 @@ Frame_Sent :: struct #packed {
 }
 #assert(offset_of(Frame_Sent, status) == 36 && size_of(Frame_Sent) == 44)
 
-Frame_About :: struct #packed {
+Phy_Info :: struct #packed {
 	_:       u8,
 	_:       [3]u8,
 	time:    u32, // by the card's clock, in us
@@ -583,9 +583,9 @@ Frame_About :: struct #packed {
 	energy:  [4]u8, // for each antenna: -dBm, or 0
 	_:       [36]u8,
 }
-#assert(offset_of(Frame_About, channel) == 22 && offset_of(Frame_About, energy) == 28 && size_of(Frame_About) == 68)
+#assert(offset_of(Phy_Info, channel) == 22 && offset_of(Phy_Info, energy) == 28 && size_of(Phy_Info) == 68)
 
-RECEIVED_WHOLE :: 1 << 0 | 1 << 1 // the checksum is right, and nothing was lost
+RECEIVED_OK :: 1 << 0 | 1 << 1 // the checksum is right, and nothing was lost
 
 Beacons_Missed :: struct #packed {
 	mac:   u32,

@@ -7,7 +7,7 @@ import "base:intrinsics"
 import "kernel:arch"
 import "kernel:card"
 
-ask :: proc "contextless" (r: ^card.Radio_Request) -> bool {
+request :: proc "contextless" (r: ^card.Radio_Request) -> bool {
 	if g.radio.state != .Ready || g.is_dead {
 		return false
 	}
@@ -36,7 +36,7 @@ scan :: proc "contextless" (name: []u8) -> bool {
 	s = {
 		priority      = HIGH,
 		priority_too  = HIGH,
-		general       = SCAN_GENERAL | SCAN_LISTENS,
+		general       = SCAN_GENERAL | SCAN_PASSIVE,
 		dwell         = {10, 110, 44},
 		networks      = {2, 10},
 		budget        = 300,
@@ -49,7 +49,7 @@ scan :: proc "contextless" (name: []u8) -> bool {
 		s.channels[i] = {channel = channel, times = 1}
 	}
 	if len(name) > 0 && !g.is_joined {
-		s.general, s.budget = SCAN_GENERAL | SCAN_ASKS, 100
+		s.general, s.budget = SCAN_GENERAL | SCAN_PROBES, 100
 		for &channel in s.channels[:g.channel_count] {
 			channel.flags = 1 << 0 // the first name
 		}
@@ -58,7 +58,7 @@ scan :: proc "contextless" (name: []u8) -> bool {
 		probe_fill(&s.probe)
 	}
 	s.plans[0].times = 1
-	tell(SCAN, &s) or_return
+	command_send(SCAN, &s) or_return
 	g.scan_until_us = arch.tsc_us() + SCAN_US_MOST
 	return true
 }
@@ -106,7 +106,7 @@ scan_stop :: proc "contextless" () {
 		g.scan_is_over = false
 		nothing: [2]u32
 		// It says that the scan has ended, which must not be taken for the end of the next one.
-		if !tell(SCAN_ABORT, &nothing) || !wait(&g.scan_is_over, 500) {
+		if !command_send(SCAN_ABORT, &nothing) || !wait(&g.scan_is_over, 500) {
 			scan_ended()
 		}
 	}
@@ -123,7 +123,7 @@ phy_context :: proc "contextless" (id: u32, action: u32, channel: u8) -> bool {
 		send_chains    = g.antennas.send,
 		receive_chains = g.antennas.receive << 1 | RECEIVE_CHAINS_ONE,
 	}
-	return tell(PHY_CONTEXT, &c)
+	return command_send(PHY_CONTEXT, &c)
 }
 
 join :: proc "contextless" (r: card.Radio_Request) -> bool {
@@ -148,7 +148,7 @@ join :: proc "contextless" (r: card.Radio_Request) -> bool {
 	leave() or_return
 	g.join = r
 	g.beacon = {}
-	rate_begin()
+	rate_init()
 
 	phy_context(0, ACTION_MODIFY, r.channel) or_return
 	rate_table_send() // it may be too early for the firmware, and comes again later
@@ -165,11 +165,11 @@ join :: proc "contextless" (r: card.Radio_Request) -> bool {
 	// Without it the card would not stay on the channel until we are associated.
 	JOIN_UNITS :: 900 // our choice: enough for asking three times
 	t := Time_Event{action = ACTION_ADD, delay_most = u32(r.interval) / 2, interval = 1, duration = JOIN_UNITS, repeat = 1, policy = TIME_EVENT_NOW}
-	answer := command(TIME_EVENT, ([^]u8)(&t)[:size_of(t)]) or_return
-	if len(answer) < size_of(Time_Event_Answer) {
+	response := command(TIME_EVENT, ([^]u8)(&t)[:size_of(t)]) or_return
+	if len(response) < size_of(Time_Event_Response) {
 		return false
 	}
-	a := (^Time_Event_Answer)(raw_data(answer))^
+	a := (^Time_Event_Response)(raw_data(response))^
 	if a.status != 0 {
 		return false
 	}
@@ -194,14 +194,14 @@ associated :: proc "contextless" (id: u16) -> bool {
 	station(true) or_return
 	mac_context(ACTION_MODIFY) or_return
 	smart_fifo(SMART_FIFO_FULL) or_return
-	groups := Groups_Filter{own = 1, all = 1, bssid = g.join.bssid}
-	tell(GROUPS_FILTER, &groups) or_return
+	groups := Multicast_Filter{own = 1, all = 1, bssid = g.join.bssid}
+	command_send(MULTICAST_FILTER, &groups) or_return
 	device_power() or_return
 
 	// The card sends something now and then, so that the access point does not forget us.
 	units := 3 * u32(max(g.join.dtim, 1)) * u32(g.join.interval)
 	power := Mac_Power{flags = 1, keep_alive = u16(max((units + 999) / 1000, 25))}
-	tell(MAC_POWER, &power) or_return
+	command_send(MAC_POWER, &power) or_return
 
 	quota_send(QUOTA_ALL) or_return
 	rate_table_send() or_return
@@ -216,7 +216,7 @@ quota_send :: proc "contextless" (ours: u32) -> bool {
 		b.id = NONE
 	}
 	quota.bindings[0] = {quota = ours}
-	return tell(TIME_QUOTA, &quota)
+	return command_send(TIME_QUOTA, &quota)
 }
 
 leave :: proc "contextless" () -> bool {
@@ -230,7 +230,7 @@ leave :: proc "contextless" () -> bool {
 	}
 	if g.has_time_event {
 		t := Time_Event{action = ACTION_REMOVE, id = g.time_event}
-		tell(TIME_EVENT, &t) or_return
+		command_send(TIME_EVENT, &t) or_return
 		g.has_time_event = false
 	}
 	if g.has_station {
@@ -241,14 +241,14 @@ leave :: proc "contextless" () -> bool {
 			_:       u16,
 		}
 		f := Flush{station = OUR_STATION, kinds = 0xFFFF}
-		tell(FRAMES_FLUSH, &f) or_return
+		command_send(FRAMES_FLUSH, &f) or_return
 		if !frames_wait() {
 			g.is_dead = true
 			return false
 		}
 		drain(false) or_return
 		remove := u32(OUR_STATION)
-		tell(STATION_REMOVE, &remove) or_return
+		command_send(STATION_REMOVE, &remove) or_return
 		g.has_station = false
 	}
 	g.is_joined = false
@@ -280,7 +280,7 @@ frames_wait :: proc "contextless" () -> bool {
 
 mac_context :: proc "contextless" (action: u32) -> bool {
 	j := &g.join
-	b, ofdm := rates_for_answers(j.rates_basic)
+	b, ofdm := ack_rates(j.rates_basic)
 	m := Mac_Context{
 		action         = action,
 		type           = MAC_TYPE_STATION,
@@ -290,7 +290,7 @@ mac_context :: proc "contextless" (action: u32) -> bool {
 		rates_g        = ofdm,
 		short_preamble = MAC_SHORT_PREAMBLE if j.short_preamble else 0,
 		short_slot     = MAC_SHORT_SLOT if j.short_slot else 0,
-		filter         = FILTER_GROUPS,
+		filter         = FILTER_MULTICAST,
 		// What is usual where the access point says nothing. IEEE 802.11-2020, 9.4.2.28; background goes first here
 		edca = {
 			0 = {15, 1023, 7, 1 << 0, 0},
@@ -315,12 +315,12 @@ mac_context :: proc "contextless" (action: u32) -> bool {
 		m.listen = 10
 		m.member_id = u32(j.id)
 	}
-	return tell(MAC_CONTEXT, &m)
+	return command_send(MAC_CONTEXT, &m)
 }
 
 binding :: proc "contextless" (action: u32) -> bool {
 	b := Binding{action = action, macs = {0, NONE, NONE}}
-	status, ok := tell_status(BINDING, &b)
+	status, ok := command_status(BINDING, &b)
 	return ok && status == 0
 }
 
@@ -346,7 +346,7 @@ drain :: proc "contextless" (on: bool) -> bool {
 }
 
 station_send :: proc "contextless" (s: ^Station_Command) -> bool {
-	status, ok := tell_status(STATION_ADD, s)
+	status, ok := command_status(STATION_ADD, s)
 	return ok && status & 0xFF == STATION_OK
 }
 
@@ -360,12 +360,12 @@ smart_fifo :: proc "contextless" (state: u32) -> bool {
 	if state == SMART_FIFO_FULL {
 		s.full[2] = {10_016, 2016} // for groups
 	}
-	return tell(SMART_FIFO, &s)
+	return command_send(SMART_FIFO, &s)
 }
 
 device_power :: proc "contextless" () -> bool {
 	flags := u32(1) // it may save power
-	return tell(DEVICE_POWER, &flags)
+	return command_send(DEVICE_POWER, &flags)
 }
 
 // -- Beacons of our network --
@@ -377,7 +377,7 @@ Beacon :: struct {
 	before: u8, // how many beacons come before the next one of those
 }
 
-beacon_keep :: proc "contextless" (frame: []u8) {
+beacon_update :: proc "contextless" (frame: []u8) {
 	// IEEE 802.11-2020, 9.2.4.1 and 9.3.3.2: a timestamp, an interval, capabilities and then elements
 	BEACON   :: 0x80
 	ELEMENTS :: FRAME_HEAD_BYTES + 8 + 2 + 2
@@ -391,7 +391,7 @@ beacon_keep :: proc "contextless" (frame: []u8) {
 			return
 		}
 		if rest[0] == ELEMENT_TIM && bytes >= 4 {
-			g.beacon = {g.about.time, intrinsics.unaligned_load((^u64)(&frame[FRAME_HEAD_BYTES])), rest[3], rest[2]}
+			g.beacon = {g.phy_info.time, intrinsics.unaligned_load((^u64)(&frame[FRAME_HEAD_BYTES])), rest[3], rest[2]}
 			return
 		}
 		rest = rest[bytes:]
@@ -419,7 +419,7 @@ rate_code :: proc "contextless" (rate: int) -> u32 {
 
 // Acknowledgements go out at a rate that every member must have, or at one that every such radio has: 1 Mbit/s with
 // all below the lowest of those, and 6, 12 and 24 Mbit/s. IEEE 802.11-2020, 10.6.6.5
-rates_for_answers :: proc "contextless" (basic: u16) -> (b, ofdm: u32) {
+ack_rates :: proc "contextless" (basic: u16) -> (b, ofdm: u32) {
 	OFDM_ALWAYS :: [?]uint{0, 2, 4}
 	b = u32(basic) & (1 << RATES_B - 1)
 	if b != 0 {
@@ -446,7 +446,7 @@ Rate :: struct {
 }
 
 // Begins in the middle: most rooms allow it, and it is quickly left.
-rate_begin :: proc "contextless" () {
+rate_init :: proc "contextless" () {
 	BEGIN :: 8 // 24 Mbit/s
 	g.rate = {now = rate_lowest(g.join.rates)}
 	for rate in 0 ..= BEGIN {
@@ -457,7 +457,7 @@ rate_begin :: proc "contextless" () {
 }
 
 // One step down if every third frame needed another try, and one step up after a while with hardly any.
-rate_learn :: proc "contextless" (failures: int, is_ok: bool) {
+rate_update :: proc "contextless" (failures: int, is_ok: bool) {
 	r := &g.rate
 	r.frames += 1
 	r.failures += min(failures, 2) if is_ok else 2
@@ -502,5 +502,5 @@ rate_table_send :: proc "contextless" () -> bool {
 		}
 	}
 	g.rate.is_new = false
-	return tell(RATE_TABLE, &t)
+	return command_send(RATE_TABLE, &t)
 }

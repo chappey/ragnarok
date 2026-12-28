@@ -150,7 +150,7 @@ system_request_handle :: proc "contextless" (s: ^ipc.System) {
 	case .Firmware:
 		bytes := u64(intrinsics.volatile_load(&s.firmware_bytes))
 		if g_card_firmware != 0 && bytes <= g_card_firmware_pages * memory.PAGE_SIZE {
-			s.ok = b32(g_card_radio.radio.firmware_take(([^]u8)(uintptr(g_card_firmware))[:bytes]))
+			s.ok = b32(g_card_radio.radio.firmware_load(([^]u8)(uintptr(g_card_firmware))[:bytes]))
 		}
 	case .Bind:
 		channel := intrinsics.volatile_load(&s.channel)
@@ -497,7 +497,7 @@ radio_update :: proc "contextless" (n: ^ipc.Net_Card, r: ^card.Radio) -> (news: 
 			name_count     = q.name_count,
 			name           = q.name,
 		}
-		n.radio.ok = b32(r.ask(&request))
+		n.radio.ok = b32(r.request(&request))
 		intrinsics.atomic_store_explicit(&n.radio.answered, asked, .Release)
 		news = true
 	}
@@ -529,8 +529,8 @@ frames_move :: proc "contextless" (n: ^ipc.Net_Card) -> (news: bool) {
 	for {
 		slot, length := c.reap(.Receive) or_break
 		g_card_slots[g_received & MASK] = slot
-		heard := c.radio.heard[slot] if c.radio != nil else {}
-		n.received_list[g_received & MASK] = {slot, length, heard.channel, heard.signal}
+		info := c.radio.rx_info[slot] if c.radio != nil else {}
+		n.received_list[g_received & MASK] = {slot, length, info.channel, info.signal}
 		g_received += 1
 		news = true
 	}
