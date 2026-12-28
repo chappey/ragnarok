@@ -46,14 +46,14 @@ g_dhcp: struct {
 }
 
 SECOND :: 1_000_000
-HURRY_US :: 10 * SECOND // our choice
+RETRY_LEAST_US :: 10 * SECOND // our choice
 
 // Another network, or none: all that the last one told us is worth nothing.
-network_forget :: proc "contextless" () {
+network_reset :: proc "contextless" () {
 	address_set({})
 	g_dhcp, g_v6 = {}, {}
 	g_neighbors = {}
-	names_forget()
+	names_expire()
 }
 
 dhcp_tick :: proc "contextless" () -> (due: u64) {
@@ -97,10 +97,10 @@ dhcp_tick :: proc "contextless" () -> (due: u64) {
 // Somebody waits for the network, and it is gone: the cable may have been out, or be in another network now. So it begins
 // anew, but not more often than each 10 s, instead of waiting up to a minute. An address that we have is only confirmed,
 // by whatever server there is, and stays until one says no. https://www.rfc-editor.org/rfc/rfc2131.html#section-3.7
-dhcp_hurry :: proc "contextless" () {
+dhcp_retry :: proc "contextless" () {
 	d := &g_dhcp
 	at := now()
-	if d.state == .Requesting || d.due <= at || at < d.requested + HURRY_US {
+	if d.state == .Requesting || d.due <= at || at < d.requested + RETRY_LEAST_US {
 		return
 	}
 	if d.state != .Selecting {
@@ -221,7 +221,7 @@ dhcp_options_read :: proc "contextless" (data: []u8) -> (offer: Dhcp_Offer, ok: 
 @(private="file")
 address_set :: proc "contextless" (lease: V4) {
 	if lease.address != g_v4.address || lease.dns != g_v4.dns {
-		names_forget()
+		names_expire()
 	}
 	g_v4 = lease
 	if lease.address == {} {

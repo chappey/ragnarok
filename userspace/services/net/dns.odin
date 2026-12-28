@@ -134,7 +134,7 @@ family_other :: proc "contextless" (family: Family) -> Family {
 }
 
 // For `net host`: what is used for a name here, who said so, and how long that stays.
-host_show :: proc "contextless" (host: string) -> string {
+host_report :: proc "contextless" (host: string) -> string {
 	if _, ok := address_parse(host); ok {
 		return "That is an address already"
 	}
@@ -197,7 +197,7 @@ name_problem :: proc "contextless" (n: ^Name) -> string {
 }
 
 // The name of a host as others know it, in place of the one that somebody typed. Addresses stay, and so does nothing.
-host_take :: proc "contextless" (into: []u8, host: string) -> (name, problem: string) {
+host_to_ascii :: proc "contextless" (into: []u8, host: string) -> (name, problem: string) {
 	if _, ok := address_parse(host); ok || host == "" {
 		return host, ""
 	}
@@ -206,7 +206,7 @@ host_take :: proc "contextless" (into: []u8, host: string) -> (name, problem: st
 	return name, url.fault_texts[fault]
 }
 
-name_ok :: proc "contextless" (name: string) -> bool {
+name_is_valid :: proc "contextless" (name: string) -> bool {
 	label := 0
 	for c in transmute([]u8)name {
 		switch c {
@@ -230,7 +230,7 @@ name_ok :: proc "contextless" (name: string) -> bool {
 // The row of a name, with questions for what is not known or too old. Whoever gets it counts among its users, and
 // calls question_step until there are results.
 name_open :: proc "contextless" (host: string, tries: int) -> (n: ^Name, problem: string) {
-	if !name_ok(host) {
+	if !name_is_valid(host) {
 		return nil, "That is not the name of a host"
 	}
 	if url.has_coded(host) { // an xn-- that no rule makes is one that somebody could take for another
@@ -243,7 +243,7 @@ name_open :: proc "contextless" (host: string, tries: int) -> (n: ^Name, problem
 		if now() >= end {
 			return nil, "No name server"
 		}
-		dhcp_hurry()
+		dhcp_retry()
 		pump(end)
 		if client_is_gone() {
 			return nil, GONE
@@ -280,7 +280,7 @@ name_open :: proc "contextless" (host: string, tries: int) -> (n: ^Name, problem
 }
 
 // What the last network said may be wrong in this one.
-names_forget :: proc "contextless" () {
+names_expire :: proc "contextless" () {
 	for &n in g_names {
 		n.best = nil
 		for &q in n.questions {
@@ -320,7 +320,7 @@ question_step :: proc "contextless" (n: ^Name, family: Family) -> (due: u64) {
 		if q.unready == 0 {
 			q.unready = at
 		}
-		q.due = at + ROUTE_LOOK_US
+		q.due = at + ROUTE_POLL_US
 		if problem != "" || at - q.unready >= ROUTE_US {
 			q.tries += 1
 			q.unready = 0

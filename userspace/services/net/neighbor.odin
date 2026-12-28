@@ -49,7 +49,7 @@ neighbor_mac :: proc "contextless" (address: Address) -> (mac: [6]u8, ok: bool) 
 		if is_v4(address) {
 			arp_send(1, {}, address)
 		} else {
-			solicit(g_v6.link, address)
+			solicit_send(g_v6.link, address)
 		}
 	}
 	return n.mac, n.known
@@ -73,7 +73,7 @@ neighbor_learn :: proc "contextless" (address: Address, mac: [6]u8) {
 }
 
 ROUTE_US      :: (REQUESTS_MOST + 1) * REQUEST_US // until nobody on the way will answer any more
-ROUTE_LOOK_US :: REQUEST_US / 10 // our choice: how often to look
+ROUTE_POLL_US :: REQUEST_US / 10 // our choice: how often to look
 
 // Whether packets to the address can go out now. If not, it asks for what is missing, unless there is a problem that
 // does not go away.
@@ -83,12 +83,12 @@ route_check :: proc "contextless" (to: Address) -> (ready: bool, problem: string
 		if !is_v4(to) {
 			return false, "No route to that address"
 		}
-		dhcp_hurry()
+		dhcp_retry()
 		return
 	}
 	_, ready = neighbor_mac(next)
 	if n := neighbor_find(next); !ready && next == mapped(g_v4.router) && n != nil && n.requests > REQUESTS_MOST {
-		dhcp_hurry()
+		dhcp_retry()
 	}
 	return
 }
@@ -100,7 +100,7 @@ route_problem :: proc "contextless" (to: Address) -> string {
 }
 
 // Waits until packets to the address can go out.
-route_ready :: proc "contextless" (to: Address) -> string {
+route_wait :: proc "contextless" (to: Address) -> string {
 	end := now() + ROUTE_US
 	for {
 		if ready, problem := route_check(to); ready || problem != "" {
@@ -110,7 +110,7 @@ route_ready :: proc "contextless" (to: Address) -> string {
 		if at >= end {
 			return route_problem(to)
 		}
-		pump(min(at + ROUTE_LOOK_US, end))
+		pump(min(at + ROUTE_POLL_US, end))
 	}
 }
 

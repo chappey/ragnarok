@@ -76,7 +76,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			ipc.wake_wait(due)
 			messages_read()
 		}
-		frames_take()
+		frames_receive()
 	}
 }
 
@@ -85,16 +85,16 @@ request_begin :: proc "contextless" (c: ^Client) {
 	channel := c.channel
 	op := intrinsics.volatile_load(&channel.op)
 	if c.limited && op != .None && op != .Cancel && op != .More && op != .Status && (op < .Wifi || op > .Wifi_Leave) {
-		op = NOTHING
+		op = REFUSED
 	}
 	if !c.raw && (op == .Tcp_Open || !c.listens && op >= .Tcp_Send && op <= .Tcp_Close) {
-		op = NOTHING
+		op = REFUSED
 	}
 	if c.socket != nil && op >= .Tcp_Send && op <= .Tcp_Close { // what goes over it is ours to write
-		op = NOTHING
+		op = REFUSED
 	}
 	if !c.listens && (op == .Tcp_Listen || op == .Tcp_Accept) {
-		op = NOTHING
+		op = REFUSED
 	}
 	#partial switch op {
 	case .None, .Cancel:
@@ -120,7 +120,7 @@ request_begin :: proc "contextless" (c: ^Client) {
 	}
 }
 
-NOTHING :: max(ipc.Net_Op) + ipc.Net_Op(1) // no request at all, or none for this client
+REFUSED :: max(ipc.Net_Op) + ipc.Net_Op(1) // no request at all, or none for this client
 
 // In a job of its own
 request_serve :: proc "contextless" () {
@@ -129,7 +129,7 @@ request_serve :: proc "contextless" () {
 	problem := ""
 	#partial switch j.op {
 	case .Ping, .Host, .Sync, .Tcp_Open, .Name:
-		if text, problem = host_take(j.text[:], text); problem != "" {
+		if text, problem = host_to_ascii(j.text[:], text); problem != "" {
 			put(problem)
 			respond(j.client, .Failed, j.data_count)
 			return
@@ -139,7 +139,7 @@ request_serve :: proc "contextless" () {
 	case .More:     problem = "The answer took too long to read"
 	case .Status:   status()
 	case .Ping:     problem = ping(text)
-	case .Host:     problem = host_show(text)
+	case .Host:     problem = host_report(text)
 	case .Get:      problem = get(text)
 	case .Http:     problem = http(text)
 	case .Sync:
@@ -261,7 +261,7 @@ random :: proc "contextless" () -> (value: u64) {
 }
 
 // Takes in the frames that have arrived.
-frames_take :: proc "contextless" () {
+frames_receive :: proc "contextless" () {
 	for _ in 0 ..< ipc.SLOTS {
 		if intrinsics.atomic_load_explicit(&g_card.received.count, .Acquire) == g_received_read {
 			break

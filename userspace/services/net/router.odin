@@ -41,7 +41,7 @@ router_tick :: proc "contextless" () -> (due: u64) {
 		// The interface half is random, so it tells nobody the MAC address.
 		v.link = transmute(Address)[2]u64be{0xFE80 << 48, u64be(random())}
 		v.link_from = at + REQUEST_US
-		solicit({}, v.link)
+		solicit_send({}, v.link)
 	}
 	if v.router_until != 0 && at >= v.router_until {
 		v.router, v.router_until = {}, 0
@@ -83,7 +83,7 @@ route_v6 :: proc "contextless" (to: Address) -> (from, next: Address, ok: bool) 
 }
 
 // Asks who has an address; from nobody, whether anybody has.
-solicit :: proc "contextless" (from, target: Address) {
+solicit_send :: proc "contextless" (from, target: Address) {
 	// https://www.rfc-editor.org/rfc/rfc4291.html#section-2.7.1 (Solicited-Node Address)
 	to := Address{0 = 0xFF, 1 = 2, 11 = 1, 12 = 0xFF, 13 = target[13], 14 = target[14], 15 = target[15]}
 	p: Packet
@@ -95,7 +95,7 @@ solicit :: proc "contextless" (from, target: Address) {
 }
 
 // Says that an address is ours: to whoever asked, or to all if that was nobody.
-advertise :: proc "contextless" (target, to: Address, mac: [6]u8) {
+advertise_send :: proc "contextless" (target, to: Address, mac: [6]u8) {
 	p: Packet
 	if packet_begin_from(&p, target, to, mac, PROTOCOL_ICMPV6, 255) {
 		neighbor_send(&p, ADVERTISE, 0x60 if to != ALL_NODES else 0x20, target, 2) // solicited, override
@@ -138,7 +138,7 @@ ndp_in :: proc "contextless" (from: Address, body: []u8) {
 		tentative := target == v.link && now() < v.link_from || target == v.address && now() < v.from
 		if body[0] == ADVERTISE {
 			if ours { // https://www.rfc-editor.org/rfc/rfc4862.html#section-5.4.4
-				address_give_up(target)
+				address_drop(target)
 			} else if has_mac {
 				neighbor_learn(target, mac)
 			}
@@ -149,13 +149,13 @@ ndp_in :: proc "contextless" (from: Address, body: []u8) {
 		}
 		if tentative {
 			if from == {} {
-				address_give_up(target)
+				address_drop(target)
 			}
 			return
 		}
 		if from == {} {
 			mac, _ = neighbor_mac(ALL_NODES)
-			advertise(target, ALL_NODES, mac)
+			advertise_send(target, ALL_NODES, mac)
 			return
 		}
 		if has_mac {
@@ -163,7 +163,7 @@ ndp_in :: proc "contextless" (from: Address, body: []u8) {
 		} else {
 			mac, _ = neighbor_mac(ALL_NODES)
 		}
-		advertise(target, from, mac)
+		advertise_send(target, from, mac)
 	case ROUTER_ADVERTISE:
 		if len(body) >= 16 && from[0] == 0xFE && from[1] & 0xC0 == 0x80 {
 			router_in(from, body)
@@ -171,7 +171,7 @@ ndp_in :: proc "contextless" (from: Address, body: []u8) {
 	}
 }
 
-address_give_up :: proc "contextless" (address: Address) {
+address_drop :: proc "contextless" (address: Address) {
 	if address == g_v6.link {
 		g_v6.link = {}
 	}
@@ -234,7 +234,7 @@ router_in :: proc "contextless" (from: Address, body: []u8) {
 				}
 				v.address = transmute(Address)[2]u64be{prefix, (transmute([2]u64be)v.link)[1]}
 				v.from, v.until = at + REQUEST_US, 0
-				solicit({}, v.address)
+				solicit_send({}, v.address)
 			}
 			v.preferred_until = at + preferred * SECOND
 			v.on_link = option[3] & 0x80 != 0

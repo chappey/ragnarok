@@ -223,14 +223,14 @@ attempt_step :: proc "contextless" (a: ^Attempt, all: []Attempt, port: u16) -> (
 			if problem != "" {
 				a.state = .Over
 			}
-			return at + ROUTE_LOOK_US, problem, false
+			return at + ROUTE_POLL_US, problem, false
 		}
 		own := 0
 		for other in all {
 			own += int(other.state == .Opening)
 		}
 		if own >= ATTEMPTS_SURE && !connection_spare() {
-			return at + ROUTE_LOOK_US, "", true
+			return at + ROUTE_POLL_US, "", true
 		}
 		a.opened = at
 		a.c, problem = tcp_open(a.to, port)

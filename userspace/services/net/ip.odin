@@ -230,7 +230,7 @@ icmp_in :: proc "contextless" (from, to: Address, body: []u8, types: Icmp_Types,
 			packet_send(&p, len(body))
 		}
 	case types.reply:
-		echo_ended(header, from, .Reply)
+		echo_finish(header, from, .Reply)
 	case types.unreachable, types.exceeded:
 		// It holds the start of the packet that did not arrive.
 		inner := body[size_of(Icmp):]
@@ -252,7 +252,7 @@ icmp_in :: proc "contextless" (from, to: Address, body: []u8, types: Icmp_Types,
 			}
 		case PROTOCOL_ICMP, PROTOCOL_ICMPV6:
 			if sent := (^Icmp)(raw_data(inner[skip:])); sent.type == types.request {
-				echo_ended(sent, from, .No_Way if header.type == types.unreachable else .Too_Far)
+				echo_finish(sent, from, .No_Way if header.type == types.unreachable else .Too_Far)
 			}
 		}
 	case:

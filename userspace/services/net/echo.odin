@@ -24,7 +24,7 @@ ping :: proc "contextless" (host: string) -> string {
 	if problem := host_find(host, &to); problem != "" {
 		return problem
 	}
-	if problem := route_ready(to[0]); problem != "" {
+	if problem := route_wait(to[0]); problem != "" {
 		return problem
 	}
 	echo := &g_job.echo
@@ -53,7 +53,7 @@ ping :: proc "contextless" (host: string) -> string {
 }
 
 // Tells the job that waits for the echo, if it is one of ours. Only the first response counts.
-echo_ended :: proc "contextless" (sent: ^Icmp, by: Address, result: ipc.Ping_Result) {
+echo_finish :: proc "contextless" (sent: ^Icmp, by: Address, result: ipc.Ping_Result) {
 	for j in g_jobs {
 		if j != nil && j.sp != 0 && j.op == .Ping && sent.id == j.echo.id && sent.sequence == j.echo.sequence && j.echo.ended == 0 {
 			j.echo.ended, j.echo.by, j.echo.result = now(), by, result

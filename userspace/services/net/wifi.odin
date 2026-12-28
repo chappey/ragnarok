@@ -237,7 +237,7 @@ join_begin :: proc "contextless" (n: ^wifi.Network) {
 @(private = "file")
 link_up :: proc "contextless" () {
 	w := &g_wifi
-	network_forget()
+	network_reset()
 	g_up = true
 	w.tries, w.problem = 0, ""
 	if w.by_user {
@@ -250,7 +250,7 @@ link_up :: proc "contextless" () {
 link_down :: proc "contextless" () {
 	if g_up {
 		g_up = false
-		network_forget()
+		network_reset()
 	}
 }
 

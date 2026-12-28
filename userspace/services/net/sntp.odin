@@ -113,7 +113,7 @@ sync_begin :: proc "contextless" (host: string, by_user: bool) -> string {
 	if y.asked != 0 && to[0] == y.server && now() - y.asked < SYNC_LEAST_US {
 		return "That server was asked just now. Wait 15 seconds"
 	}
-	if problem := route_ready(to[0]); problem != "" {
+	if problem := route_wait(to[0]); problem != "" {
 		return problem
 	}
 	p: Packet
