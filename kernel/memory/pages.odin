@@ -206,7 +206,7 @@ pages_mark :: proc "contextless" (first_page: Phys_Addr, count: u64, taken: bool
 		}
 		break
 	}
-	arch.stop("A page is taken or freed twice")
+	arch.panic("A page is taken or freed twice")
 }
 
 // Allocates zeroed, contiguous pages that are never freed, also suited for DMA. Stops the boot if there are none.

@@ -50,7 +50,7 @@ event_new :: proc "contextless" () -> ^thread.Event {
 }
 
 @(private)
-object_keep :: proc "contextless" (object: Object) { // needs g_lock
+object_ref :: proc "contextless" (object: Object) { // needs g_lock
 	switch o in object {
 	case ^thread.Event:  o.refs += 1
 	case ^memory.Region: o.refs += 1
@@ -60,7 +60,7 @@ object_keep :: proc "contextless" (object: Object) { // needs g_lock
 
 // One reference fewer. The last one frees what is behind it.
 @(private)
-object_drop :: proc "contextless" (object: Object) {
+object_unref :: proc "contextless" (object: Object) {
 	pages: memory.Region
 	unused: ^Task
 	{
@@ -96,7 +96,7 @@ object_drop :: proc "contextless" (object: Object) {
 
 // The same for many. Events have nothing to free, so all of them go under one lock.
 @(private)
-objects_drop :: proc "contextless" (objects: []Object) {
+objects_unref :: proc "contextless" (objects: []Object) {
 	{
 		interrupts := arch.lock(&g_lock)
 		defer arch.unlock(&g_lock, interrupts)
@@ -109,7 +109,7 @@ objects_drop :: proc "contextless" (objects: []Object) {
 	}
 	for object in objects {
 		if object != nil {
-			object_drop(object)
+			object_unref(object)
 		}
 	}
 }
@@ -119,16 +119,16 @@ objects_drop :: proc "contextless" (objects: []Object) {
 object_find :: proc "contextless" ($T: typeid, t: ^Task, handle: u64, rights: Rights) -> (object: ^T, error: Error) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
-	object, error = handle_look(T, t, handle, rights)
+	object, error = handle_lookup(T, t, handle, rights)
 	if error == .None {
-		object_keep(object)
+		object_ref(object)
 	}
 	return
 }
 
 // The same without a reference, so that it is only good for as long as the caller holds g_lock.
 @(private)
-handle_look :: proc "contextless" ($T: typeid, t: ^Task, handle: u64, rights: Rights) -> (object: ^T, error: Error) {
+handle_lookup :: proc "contextless" ($T: typeid, t: ^Task, handle: u64, rights: Rights) -> (object: ^T, error: Error) {
 	if handle >= u64(len(t.handles)) {
 		return nil, .Bad_Handle
 	}
@@ -172,6 +172,6 @@ handle_close :: proc "contextless" (t: ^Task, handle: u64) -> Error {
 		object = t.handles[handle].object
 		t.handles[handle] = {}
 	}
-	object_drop(object)
+	object_unref(object)
 	return .None
 }

@@ -73,7 +73,7 @@ apic_init :: proc "contextless" (timer_vector: u8) {
 }
 
 // Raises a vector on one core, which may be this one.
-apic_interrupt :: proc "contextless" (apic: u32, vector: u8) {
+ipi_send :: proc "contextless" (apic: u32, vector: u8) {
 	msr_fence() // the other core must see what we wrote before the interrupt
 	wrmsr(APIC_COMMAND, u64(apic) << 32 | u64(vector))
 }
@@ -90,7 +90,7 @@ apic_id :: proc "contextless" () -> u32 {
 }
 
 // Tells the controller that the current interrupt has been handled.
-apic_end :: proc "contextless" () {
+apic_eoi :: proc "contextless" () {
 	wrmsr(APIC_END, 0)
 }
 

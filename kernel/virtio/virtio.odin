@@ -123,7 +123,7 @@ start :: proc "contextless" (dev: ^pci.Device, config_bytes: u64, wanted: u32, n
 		return
 	}
 
-	vector := thread.vector_claim(name, arrived)
+	vector := thread.vector_alloc(name, arrived)
 	if vector == 0 {
 		return
 	}

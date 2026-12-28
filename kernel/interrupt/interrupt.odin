@@ -54,7 +54,7 @@ init :: proc "contextless" (timer: proc "contextless" (argument: rawptr)) {
 		}
 	}
 	g_vectors[arch.VECTOR_SPURIOUS].name = "spurious"
-	g_timer_vector = vector_claim("timer", timer)
+	g_timer_vector = vector_alloc("timer", timer)
 	arch.apic_init(g_timer_vector)
 	cores_find()
 	g_counts = memory.boot_push([256]u64, len(g_cores))
@@ -118,7 +118,7 @@ core_id :: proc "contextless" (kind: u8, body: dsa.Reader) -> (id: u32, ok: bool
 }
 
 // Returns a vector nobody else has, or 0 when they have run out.
-vector_claim :: proc "contextless" (name: string, handler: proc "contextless" (argument: rawptr), argument: rawptr = nil) -> u8 {
+vector_alloc :: proc "contextless" (name: string, handler: proc "contextless" (argument: rawptr), argument: rawptr = nil) -> u8 {
 	if g_next == arch.VECTOR_SPURIOUS {
 		return 0
 	}
@@ -128,7 +128,7 @@ vector_claim :: proc "contextless" (name: string, handler: proc "contextless" (a
 	return vector
 }
 
-// How many more vector_claim can hand out.
+// How many more vector_alloc can hand out.
 vectors_free :: proc "contextless" () -> int {
 	return int(arch.VECTOR_SPURIOUS - g_next)
 }
@@ -196,7 +196,7 @@ line_close :: proc "contextless" () {
 // What a device must write, and where, to raise the vector on a core: edge, fixed delivery. The
 // core is an index into g_cores, and its APIC ID must fit in 8 bits.
 // Intel SDM vol. 3, 13.11.1 and 13.11.2
-message :: proc "contextless" (vector: u8, core: u32) -> (address: u64, data: u32) {
+msi_compose :: proc "contextless" (vector: u8, core: u32) -> (address: u64, data: u32) {
 	return 0xFEE0_0000 | u64(g_cores[core] & 0xFF) << 12, u32(vector)
 }
 
@@ -206,7 +206,7 @@ interrupt_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	if f.vector == u64(arch.VECTOR_SPURIOUS) { // AMD64 APM vol. 2, 16.4.7
 		return
 	}
-	arch.apic_end() // before the handler, as that may go on with another thread
+	arch.apic_eoi() // before the handler, as that may go on with another thread
 	if vector := g_vectors[f.vector]; vector.handler != nil {
 		vector.handler(vector.argument)
 	}

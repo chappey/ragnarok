@@ -186,7 +186,7 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 	registers_find(c, registers, capabilities) or_return
 	firmware_leave(registers, capabilities)
 	reset(c) or_return
-	if !pci.message_enable(dev, thread.vector_claim("USB", &g_arrived)) {
+	if !pci.message_enable(dev, thread.vector_alloc("USB", &g_arrived)) {
 		log.line("WARN", "USB: no MSI-X")
 		return false
 	}

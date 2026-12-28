@@ -7,7 +7,7 @@ import "kernel:dsa"
 import "kernel:log"
 import "kernel:thread"
 
-// Powers a hub's ports and leaves them for ports_look. USB 2.0, 11.24.2; USB 3.2, 10.16.2
+// Powers a hub's ports and leaves them for ports_explore. USB 2.0, 11.24.2; USB 3.2, 10.16.2
 hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	route := d.route
 	if route.depth == HUBS_DEEP_MOST {

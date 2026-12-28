@@ -113,11 +113,11 @@ kernel_main :: proc "c" () -> ! {
 
 	thread.init()
 	task.init()
-	if log.g_serial_present && interrupt.line_route(4, thread.vector_claim("COM1", &g_console_wake)) {
+	if log.g_serial_present && interrupt.line_route(4, thread.vector_alloc("COM1", &g_console_wake)) {
 		log.serial_interrupts_on()
 	}
 	if acpi.g_hears_button {
-		vector := interrupt.vector_claim("ACPI", proc "contextless" (_: rawptr) {
+		vector := interrupt.vector_alloc("ACPI", proc "contextless" (_: rawptr) {
 			if !acpi.button_interrupt() {
 				interrupt.line_close()
 			}

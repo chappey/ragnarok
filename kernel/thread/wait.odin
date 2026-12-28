@@ -32,7 +32,7 @@ raise :: proc "contextless" (e: ^Event) {
 	for e.first != 0 {
 		id := Id(e.first / WAITS_MOST)
 		g_details[id].woken = int(e.first % WAITS_MOST)
-		ready(id)
+		wake(id)
 		if !e.forever {
 			break
 		}
@@ -76,7 +76,7 @@ wait_any :: proc "contextless" (list: []^Event, deadline_us: u64 = 0, can_cancel
 	d.waits, d.can_cancel = len(events), can_cancel
 	defer d.can_cancel = false
 	if !block(nil, deadline_us) {
-		waits_end(id) // the deadline may have passed before it slept
+		waits_remove(id) // the deadline may have passed before it slept
 		return -1
 	}
 	return d.woken
@@ -84,7 +84,7 @@ wait_any :: proc "contextless" (list: []^Event, deadline_us: u64 = 0, can_cancel
 
 // Takes a thread away from every event that it waits for.
 @(private)
-waits_end :: proc "contextless" (id: Id) {
+waits_remove :: proc "contextless" (id: Id) {
 	for &w in g_waits[u32(id) * WAITS_MOST:][:g_details[id].waits] {
 		if w.previous != 0 {
 			g_waits[w.previous].next = w.next
@@ -101,8 +101,8 @@ waits_end :: proc "contextless" (id: Id) {
 }
 
 // Returns a vector that raises the event, or 0 when they have run out.
-vector_claim :: proc "contextless" (name: string, e: ^Event) -> u8 {
-	return interrupt.vector_claim(name, proc "contextless" (e: rawptr) {
+vector_alloc :: proc "contextless" (name: string, e: ^Event) -> u8 {
+	return interrupt.vector_alloc(name, proc "contextless" (e: rawptr) {
 		raise((^Event)(e))
 	}, e)
 }
@@ -155,6 +155,6 @@ mutex_unlock :: proc "contextless" (m: ^Mutex) {
 		m.taken = false
 	}
 	if m.waiting.first != 0 {
-		ready(m.waiting.first)
+		wake(m.waiting.first)
 	}
 }

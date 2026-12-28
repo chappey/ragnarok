@@ -145,7 +145,7 @@ iommu_init :: proc "contextless" () {
 	arch.mmio_write64(registers + EVENT_BASE, u64(uintptr(m.events)) | LENGTH_256)
 	for &dev in g_devs {
 		if device_number(&dev) == number {
-			message_enable(&dev, thread.vector_claim("IOMMU", &m.happened))
+			message_enable(&dev, thread.vector_alloc("IOMMU", &m.happened))
 		}
 	}
 	// How the firmware wants the four bits for the bus. 5.2.2.1, table 92

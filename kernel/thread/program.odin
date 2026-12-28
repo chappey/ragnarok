@@ -21,7 +21,7 @@ program_start :: proc "contextless" (name: string, entry: proc "contextless" () 
 		}
 		t^ = {stack_top = t.stack_top, stack = arch.stack_prepare(t.stack_top, thread_begin), vspace = vspace}
 		g_details[id] = {name = name, entry = entry, argument = argument, begin = begin}
-		ready(id)
+		wake(id)
 		return id
 	}
 	return 0
@@ -35,7 +35,7 @@ begin :: proc "contextless" () -> [3]u64 {
 }
 
 // Ends the calling thread of a program. Its row is free once another thread has the core.
-end :: proc "contextless" () -> ! {
+exit :: proc "contextless" () -> ! {
 	arch.lock(&g_lock)
 	g_threads[g_runs[arch.core().index].current].state = .None
 	schedule()
@@ -51,9 +51,9 @@ cancel :: proc "contextless" (id: Id) {
 	d.cancelled = true
 	if t.state == .Waiting && d.can_cancel {
 		t.timed_out = true
-		ready(id)
+		wake(id)
 	} else if t.state == .Running && t.core != arch.core().index {
-		arch.apic_interrupt(interrupt.g_cores[t.core], g_reschedule_vector)
+		arch.ipi_send(interrupt.g_cores[t.core], g_reschedule_vector)
 	}
 }
 
@@ -95,7 +95,7 @@ shootdown :: proc "contextless" (vspace: memory.Phys_Addr, request: Tlb_Request)
 				tlb_request_handle(&run)
 			} else {
 				others = true
-				arch.apic_interrupt(interrupt.g_cores[i], g_reschedule_vector)
+				arch.ipi_send(interrupt.g_cores[i], g_reschedule_vector)
 			}
 		}
 	}

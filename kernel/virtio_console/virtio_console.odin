@@ -34,7 +34,7 @@ Queue :: struct {
 @(private)
 g_queues: [Direction]Queue
 
-is_there :: proc "contextless" () -> bool {
+is_present :: proc "contextless" () -> bool {
 	return virtio.find(TYPE, older = 0x1003) != nil
 }
 

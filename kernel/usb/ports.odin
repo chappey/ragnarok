@@ -136,7 +136,7 @@ run :: proc "contextless" () -> ! {
 	for {
 		again := true // a port with a loose contact changes without end, and the rest still needs us
 		for round := 0; again && round < ROUNDS_MOST; round += 1 {
-			again = ports_look()
+			again = ports_explore()
 		}
 		waiting := false
 		for &d in g_devices {
@@ -144,7 +144,7 @@ run :: proc "contextless" () -> ! {
 				continue
 			}
 			for pipe in d.pipes[:d.pipe_count] {
-				pipe_mend(&d, pipe)
+				pipe_clear_halt(&d, pipe)
 			}
 			waiting |= d.storage != nil && storage_poll(d.storage)
 		}
@@ -155,7 +155,7 @@ run :: proc "contextless" () -> ! {
 
 // Ends what has left, then starts what is new. True if there is more to look at.
 @(private)
-ports_look :: proc "contextless" () -> (again: bool) {
+ports_explore :: proc "contextless" () -> (again: bool) {
 	for &d in g_devices {
 		d.hub_look |= intrinsics.atomic_exchange(&d.hub_told, 0)
 	}
@@ -340,7 +340,7 @@ device_pipe :: proc "contextless" (d: ^Device, e: Endpoint_Descriptor) -> ^Pipe 
 
 // Gets a pipe going again whose last report was lost.
 @(private)
-pipe_mend :: proc "contextless" (d: ^Device, pipe: ^Pipe) {
+pipe_clear_halt :: proc "contextless" (d: ^Device, pipe: ^Pipe) {
 	if !intrinsics.atomic_load(&pipe.failed) || pipe.failures == FAILURES_MOST {
 		return
 	}

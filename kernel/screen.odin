@@ -27,7 +27,7 @@ g_gpu_arrived:    thread.Event
 screen_start :: proc "contextless" (init: ^task.Task, s: ^ipc.System) {
 	d := shared_new(ipc.Display)
 	g_display = d
-	if virtio_gpu.is_there() {
+	if virtio_gpu.is_present() {
 		pages := min(memory.pages_of(SCREEN_PIXELS_MOST * size_of(u32)), memory.g_pages_free / 8) // our choice
 		pixels := memory.boot_push_pages(int(pages))
 		if virtio_gpu.open(pixels, pages * memory.PAGE_SIZE / size_of(u32), u64(uintptr(&d.pointer_image)), &g_display_wake) && screen_size_take(s) {

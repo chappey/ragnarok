@@ -126,7 +126,7 @@ card_start :: proc "contextless" (dev: ^pci.Device, kind: Kind, slots: [card.Dir
 	c.submit, c.notify, c.reap, c.hear, c.close, c.reopen = submit, notify, reap, hear, close, reopen
 	// Plain MSI, as every cause then arrives without a table of its own. 82574, 7.4.1
 	if kind != .Old {
-		g_vector = thread.vector_claim("e1000e", arrived)
+		g_vector = thread.vector_alloc("e1000e", arrived)
 		if g_vector != 0 && !pci.msi_enable(dev, g_vector) {
 			g_vector = 0
 		}
@@ -211,7 +211,7 @@ reset :: proc "contextless" (kind: Kind) -> bool {
 	}
 	// The reset gives the flag back.
 	if kind == .Chipset {
-		flag_take()
+		swflag_acquire()
 	}
 	register_write(CTRL, register_read(CTRL) | CTRL_RESET)
 	thread.sleep_ms(20) // 1 us before the next access, and the card reads its memory again. Our choice
@@ -223,7 +223,7 @@ reset :: proc "contextless" (kind: Kind) -> bool {
 
 // Asks for the registers that hardware, firmware and we share. I217, 11.1.2.2.17
 @(private)
-flag_take :: proc "contextless" () -> bool {
+swflag_acquire :: proc "contextless" () -> bool {
 	end := arch.tsc_us() + FLAG_MS * 1000
 	for {
 		register_write(EXTCNF_CTRL, register_read(EXTCNF_CTRL) | SOFTWARE_FLAG)
@@ -239,21 +239,21 @@ flag_take :: proc "contextless" () -> bool {
 }
 
 @(private)
-flag_give :: proc "contextless" () {
+swflag_release :: proc "contextless" () {
 	register_write(EXTCNF_CTRL, register_read(EXTCNF_CTRL) &~ SOFTWARE_FLAG)
 }
 
 // Turns the PHY on, if it is off. Everything else about the link it settles itself.
 @(private)
 phy_wake :: proc "contextless" (kind: Kind) {
-	if kind == .Chipset && !flag_take() {
+	if kind == .Chipset && !swflag_acquire() {
 		return
 	}
 	if value, ok := phy_move(MDIC_READ | PHY_CONTROL << 16); ok && value & (PHY_OFF | PHY_ISOLATED) != 0 {
 		phy_move(MDIC_WRITE | PHY_CONTROL << 16 | value &~ (PHY_OFF | PHY_ISOLATED) | PHY_NEGOTIATE | PHY_RENEGOTIATE)
 	}
 	if kind == .Chipset {
-		flag_give()
+		swflag_release()
 	}
 }
 

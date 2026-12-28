@@ -7,7 +7,7 @@ One caveat applies across this entire document: **every driver here has only bee
 ## 1 Common Driver Rules
 
 - **1.1 Discovery:** Each PCI driver scans `pci` for its own devices during `init`. A device that fails initialization logs an error and is skipped so boot continues. The virtio drivers omit `init`; `kernel` calls `open`, which claims the first matching device.
-- **1.2 Registration:** Drivers register discovered hardware with the owning class subsystem (`block` for disks, `usb` for USB controllers/devices). Callers never query drivers directly, except for virtio presence checks (`is_there`).
+- **1.2 Registration:** Drivers register discovered hardware with the owning class subsystem (`block` for disks, `usb` for USB controllers/devices). Callers never query drivers directly, except for virtio presence checks (`is_present`).
 - **1.3 Memory:** Driver storage comes from the boot arena, sized from hardware-reported capabilities clamped to an explicit upper bound.
 - **1.4 Waiting:** Drivers block on a `thread.Event` with a microsecond deadline raised by the ISR (Foundations 11). Busy-spinning is only allowed for microsecond-scale register handshakes, still with an explicit time limit.
 

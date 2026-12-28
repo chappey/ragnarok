@@ -576,7 +576,7 @@ g_host_received, g_host_read: u64 // bytes passed on, and how many of those were
 g_host_sent:                  u64 // bytes the device is done with
 
 host_start :: proc "contextless" () -> ^ipc.Host_Channel {
-	if !virtio_console.is_there() {
+	if !virtio_console.is_present() {
 		return nil
 	}
 	h := shared_new(ipc.Host_Channel)

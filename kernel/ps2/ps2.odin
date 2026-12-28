@@ -157,7 +157,7 @@ controller_start :: proc "contextless" () -> bool {
 	}
 
 	config = config &~ (FIRST_OFF | SECOND_OFF)
-	vector := thread.vector_claim("PS/2", &g_arrived)
+	vector := thread.vector_alloc("PS/2", &g_arrived)
 	if interrupt.line_route(1, vector) {
 		config |= FIRST_INTERRUPT
 	}

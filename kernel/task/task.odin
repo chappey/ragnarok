@@ -130,7 +130,7 @@ create :: proc "contextless" (name: string, file: ^memory.Region, pages_most: u6
 		error = image_load(t, file)
 	}
 	if error != .None {
-		object_drop(t)
+		object_unref(t)
 		return nil, error
 	}
 	return t, .None
@@ -162,7 +162,7 @@ image_load :: proc "contextless" (t: ^Task, file: ^memory.Region) -> Error {
 		t.name = string(t.label[:count])
 	}
 	image := region_create(t, memory.pages_of(u64(pe.size))) or_return
-	defer object_drop(image)
+	defer object_unref(image)
 	entered := false
 	end := u64(memory.PAGE_SIZE) // the headers
 	for {
@@ -187,7 +187,7 @@ image_load :: proc "contextless" (t: ^Task, file: ^memory.Region) -> Error {
 		return .Bad_Image
 	}
 	stack := region_create(t, memory.pages_of(pe.stack)) or_return
-	defer object_drop(stack)
+	defer object_unref(stack)
 	map_part(t, stack, 0, stack.pages, STACK_AT, {.Read, .Write}) or_return
 	t.code = {u64(IMAGE_AT), u64(pe.size), pe.functions, pe.functions_bytes, &t.vspace}
 	t.begin = {u64(IMAGE_AT) + u64(pe.entry), u64(STACK_AT) + stack.pages * memory.PAGE_SIZE, 0}
@@ -296,7 +296,7 @@ unmap :: proc "contextless" (t: ^Task, m: ^Mapping) {
 mapping_drop :: proc "contextless" (m: ^Mapping) {
 	r := m.region
 	m^ = {}
-	object_drop(r)
+	object_unref(r)
 }
 
 // Gives a task something of the kernel's own. Returns its handle there, or 0.
@@ -304,11 +304,11 @@ grant :: proc "contextless" (t: ^Task, object: Object, rights: Rights) -> u64 {
 	{
 		interrupts := arch.lock(&g_lock)
 		defer arch.unlock(&g_lock, interrupts)
-		object_keep(object)
+		object_ref(object)
 	}
 	handle := handle_add(t, object, rights)
 	if handle == 0 {
-		object_drop(object)
+		object_unref(object)
 	}
 	return handle
 }
@@ -375,7 +375,7 @@ exit :: proc "contextless" () -> ! {
 		t.thread_id = 0 // its row can be another task's soon, which stop must not cancel
 	}
 	teardown(t)
-	thread.end()
+	thread.exit()
 }
 
 // What the task whose thread this is runs.

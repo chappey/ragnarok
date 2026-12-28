@@ -113,7 +113,7 @@ init :: proc "contextless" () {
 		g_count += 1
 		g_details[g_count] = {name = "idle", entry = idle}
 	}
-	g_reschedule_vector = interrupt.vector_claim("reschedule", proc "contextless" (_: rawptr) {
+	g_reschedule_vector = interrupt.vector_alloc("reschedule", proc "contextless" (_: rawptr) {
 		interrupts := arch.lock(&g_lock)
 		tlb_request_handle(&g_runs[arch.core().index])
 		schedule()
@@ -145,7 +145,7 @@ start :: proc "contextless" (name: string, entry: proc "contextless" () -> !, pr
 	g_count += 1
 	g_threads[g_count] = {stack = stack, stack_top = top, priority = priority}
 	g_details[g_count] = {name = name, entry = entry}
-	ready(g_count)
+	wake(g_count)
 }
 
 @(private)
@@ -290,20 +290,20 @@ timer_fired :: proc "contextless" (_: rawptr) {
 			continue
 		}
 		g_threads[id].timed_out = true
-		ready(id) // takes it out of the sleepers, so another one is at i now
+		wake(id) // takes it out of the sleepers, so another one is at i now
 	}
 	schedule()
 }
 
 // Lets a new or waiting thread run, and tells a core that should run it.
 @(private)
-ready :: proc "contextless" (id: Id) {
+wake :: proc "contextless" (id: Id) {
 	t := &g_threads[id]
 	if t.waits_in != nil {
 		queue_remove(t.waits_in, id)
 		t.waits_in = nil
 	}
-	waits_end(id)
+	waits_remove(id)
 	if t.deadline_us != 0 {
 		run := &g_runs[t.core]
 		for &sleeper in run.sleepers[:run.sleeping] {
@@ -318,17 +318,17 @@ ready :: proc "contextless" (id: Id) {
 	t.state, t.left_us = .Ready, SLICE_US
 	queue_push(&g_ready[t.priority], id)
 
-	core, found := core_for(t)
+	core, found := core_pick(t)
 	if found {
 		g_idle[core / 64] &~= 1 << (core % 64)
-		arch.apic_interrupt(interrupt.g_cores[core], g_reschedule_vector) // even if it is this one
+		arch.ipi_send(interrupt.g_cores[core], g_reschedule_vector) // even if it is this one
 	}
 }
 
 // The core where it ran last if that is idle, as its data may still be there; then any idle
 // one; then one that does less urgent work.
 @(private)
-core_for :: proc "contextless" (t: ^Thread) -> (core: u32, ok: bool) {
+core_pick :: proc "contextless" (t: ^Thread) -> (core: u32, ok: bool) {
 	if g_idle[t.core / 64] & (1 << (t.core % 64)) != 0 {
 		return t.core, true
 	}
@@ -350,7 +350,7 @@ core_for :: proc "contextless" (t: ^Thread) -> (core: u32, ok: bool) {
 block :: proc "contextless" (queue: ^Queue, deadline_us: u64, first := false) -> bool {
 	c := arch.core()
 	if c.ranks != 1 << u32(arch.Rank.Threads) {
-		arch.stop("A thread waits while it holds a lock")
+		arch.panic("A thread waits while it holds a lock")
 	}
 	if deadline_us != 0 && arch.tsc_us() >= deadline_us {
 		return false

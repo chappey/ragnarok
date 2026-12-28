@@ -136,7 +136,7 @@ open :: proc "contextless" (receive, send: ^card.Slots, arrived: ^thread.Event) 
 			continue
 		}
 		pci.dma_allow(&dev, slots[1], size_of(card.Slots)) // it never writes into slots itself
-		if !pci.msi_enable(&dev, thread.vector_claim("iwm", arrived)) {
+		if !pci.msi_enable(&dev, thread.vector_alloc("iwm", arrived)) {
 			log.line("WARN", "[iwm] The card cannot send messages")
 			pci.dma_forbid(&dev)
 			continue
@@ -303,7 +303,7 @@ poll :: proc "contextless" (at: u64, mask, want: u32, us: u64) -> bool {
 
 // What is behind the window sleeps, unless we ask it not to. Several may ask at once.
 @(private)
-access_take :: proc "contextless" () -> bool {
+nic_lock :: proc "contextless" () -> bool {
 	if g.accesses == 0 {
 		set(CONTROL, CONTROL_ACCESS)
 		pause_us(2)
@@ -319,7 +319,7 @@ access_take :: proc "contextless" () -> bool {
 }
 
 @(private)
-access_drop :: proc "contextless" () {
+nic_unlock :: proc "contextless" () {
 	g.accesses -= 1
 	if g.accesses == 0 {
 		clear(CONTROL, CONTROL_ACCESS)
@@ -327,13 +327,13 @@ access_drop :: proc "contextless" () {
 }
 
 @(private)
-inner_read :: proc "contextless" (at: u32) -> u32 {
+prph_read :: proc "contextless" (at: u32) -> u32 {
 	write(INNER_READ_AT, at & 0xFFFFF | INNER_WORD)
 	return read(INNER_READ)
 }
 
 @(private)
-inner_write :: proc "contextless" (at, value: u32) {
+prph_write :: proc "contextless" (at, value: u32) {
 	write(INNER_WRITE_AT, at & 0xFFFFF | INNER_WORD)
 	write(INNER_WRITE, value)
 }
@@ -418,15 +418,15 @@ halt :: proc "contextless" () {
 	write(INT, 0xFFFF_FFFF)
 	write(INT_DMA, 0xFFFF_FFFF)
 	g.accesses = 0
-	if access_take() {
-		inner_write(INNER_SCHEDULER_ON, 0)
+	if nic_lock() {
+		prph_write(INNER_SCHEDULER_ON, 0)
 		for channel in u64(0) ..< SEND_CHANNELS {
 			write(SEND_CHANNEL + channel * 0x20, 0)
 			idle := u32(1) << (16 + channel)
 			poll(SEND_STATUS, idle, idle, 4000)
 		}
 		receive_stop()
-		access_drop()
+		nic_unlock()
 	}
 	clear(CONTROL, CONTROL_ACCESS)
 
@@ -469,8 +469,8 @@ engine_start :: proc "contextless" () -> bool {
 	write(CONFIG, read(CONFIG) &~ CONFIG_KIND_MASK | config)
 
 	s := g.shared
-	access_take() or_return
-	defer access_drop()
+	nic_lock() or_return
+	defer nic_unlock()
 	receive_stop()
 	s.report = {}
 	g.receive_at = 0
@@ -488,7 +488,7 @@ engine_start :: proc "contextless" () -> bool {
 	arch.mmio_write8(g.registers + INT_COALESCE, 0x40)
 	write(RECEIVE_WRITE, 8)
 
-	inner_write(INNER_SCHEDULER_ON, 0)
+	prph_write(INNER_SCHEDULER_ON, 0)
 	write(WARM_BASE, u32(u64(uintptr(&s.warm)) >> 4))
 	g.command_at, g.frame_at, g.frame_done = 0, 0, 0
 	for queue in u64(0) ..< QUEUES {
@@ -505,7 +505,7 @@ engine_start :: proc "contextless" () -> bool {
 		}
 		write(at, u32(u64(uintptr(entries)) >> 8))
 	}
-	inner_write(INNER_SCHEDULER_CONTROL, inner_read(INNER_SCHEDULER_CONTROL) | 1 << 18 | 1 << 0)
+	prph_write(INNER_SCHEDULER_CONTROL, prph_read(INNER_SCHEDULER_CONTROL) | 1 << 18 | 1 << 0)
 	set(SHADOW, 0x800F_FFFF)
 	return true
 }
@@ -524,9 +524,9 @@ program_start :: proc "contextless" (program: Program) -> bool {
 	write(RADIO_OFF_CLEAR, 2)
 	g.is_alive, g.is_calibrated = false, false
 
-	access_take() or_return
-	inner_write(INNER_CPU_RESET, INNER_CPU_RELEASE)
-	access_drop()
+	nic_lock() or_return
+	prph_write(INNER_CPU_RESET, INNER_CPU_RELEASE)
+	nic_unlock()
 	parts_load(p.parts[:p.first], 0, 0xFFFF) or_return
 	parts_load(p.parts[p.first + 1:p.second], 16, 0xFFFF_FFFF) or_return
 	g.interrupts = INT_ALL
@@ -546,13 +546,13 @@ parts_load :: proc "contextless" (parts: []Part, shift: uint, all: u32) -> bool 
 			piece := g.file[part.at + at:][:min(part.size - at, LOAD_BYTES)]
 			piece_load(part.target + at, piece) or_return
 		}
-		access_take() or_return
+		nic_lock() or_return
 		set(LOAD_PROGRESS, (1 << uint(i + 1) - 1) << shift)
-		access_drop()
+		nic_unlock()
 	}
-	access_take() or_return
+	nic_lock() or_return
 	write(LOAD_PROGRESS, all)
-	access_drop()
+	nic_unlock()
 	return true
 }
 
@@ -561,9 +561,9 @@ piece_load :: proc "contextless" (target: u32, piece: []u8) -> bool {
 	is_wide := target >= 0x40000 && target <= 0x57FFF
 	copy(g.shared.load[:], piece)
 	from := u64(uintptr(&g.shared.load))
-	access_take() or_return
+	nic_lock() or_return
 	if is_wide {
-		inner_write(INNER_WIDE_ADDRESS, inner_read(INNER_WIDE_ADDRESS) | 1)
+		prph_write(INNER_WIDE_ADDRESS, prph_read(INNER_WIDE_ADDRESS) | 1)
 	}
 	g.is_loaded = false
 	arch.mfence()
@@ -574,15 +574,15 @@ piece_load :: proc "contextless" (target: u32, piece: []u8) -> bool {
 	write(LOAD_SIZE, u32(from >> 32) << 28 | u32(len(piece)))
 	write(LOAD_STATE, LOAD_STATE_ONE)
 	write(CONTROL_AT, SEND_ON | SEND_INTERRUPTS)
-	access_drop()
+	nic_unlock()
 	if !wait(&g.is_loaded, 1000) {
 		log.line("WARN", "[iwm] The card does not take its firmware")
 		return false
 	}
 	if is_wide {
-		access_take() or_return
-		inner_write(INNER_WIDE_ADDRESS, inner_read(INNER_WIDE_ADDRESS) &~ 1)
-		access_drop()
+		nic_lock() or_return
+		prph_write(INNER_WIDE_ADDRESS, prph_read(INNER_WIDE_ADDRESS) &~ 1)
+		nic_unlock()
 	}
 	return true
 }
@@ -591,28 +591,28 @@ piece_load :: proc "contextless" (target: u32, piece: []u8) -> bool {
 @(private)
 scheduler_start :: proc "contextless" () -> bool {
 	WINDOW :: 64
-	access_take() or_return
-	defer access_drop()
+	nic_lock() or_return
+	defer nic_unlock()
 	write(MEMORY_WRITE_AT, g.scheduler_base + SCHEDULER_CONTEXTS)
 	for _ in 0 ..< (SCHEDULER_END - SCHEDULER_CONTEXTS) / 4 {
 		write(MEMORY_WRITE, 0)
 	}
-	inner_write(INNER_SCHEDULER_BASE, u32(u64(uintptr(&g.shared.lengths)) >> 10))
-	inner_write(INNER_QUEUE_CHAIN, 0)
+	prph_write(INNER_SCHEDULER_BASE, u32(u64(uintptr(&g.shared.lengths)) >> 10))
+	prph_write(INNER_QUEUE_CHAIN, 0)
 
 	STATE_CHANGE :: 0x017F_0000
 	q := u32(QUEUE_COMMANDS)
 	write(DOORBELL, q << 8)
-	inner_write(INNER_QUEUE_STATE + 4 * q, 1 << 19)
-	inner_write(INNER_QUEUE_AGGREGATES, inner_read(INNER_QUEUE_AGGREGATES) &~ (1 << q))
-	inner_write(INNER_QUEUE_READ + 4 * q, 0)
+	prph_write(INNER_QUEUE_STATE + 4 * q, 1 << 19)
+	prph_write(INNER_QUEUE_AGGREGATES, prph_read(INNER_QUEUE_AGGREGATES) &~ (1 << q))
+	prph_write(INNER_QUEUE_READ + 4 * q, 0)
 	write(MEMORY_WRITE_AT, g.scheduler_base + SCHEDULER_CONTEXTS + 8 * q)
 	write(MEMORY_WRITE, 0)
 	write(MEMORY_WRITE, WINDOW | WINDOW << 16)
-	inner_write(INNER_QUEUE_STATE + 4 * q, 1 << 3 | FIFO_COMMANDS | 1 << 4 | STATE_CHANGE)
-	inner_write(INNER_QUEUE_ENABLE, inner_read(INNER_QUEUE_ENABLE) | 1 << q)
+	prph_write(INNER_QUEUE_STATE + 4 * q, 1 << 3 | FIFO_COMMANDS | 1 << 4 | STATE_CHANGE)
+	prph_write(INNER_QUEUE_ENABLE, prph_read(INNER_QUEUE_ENABLE) | 1 << q)
 
-	inner_write(INNER_SCHEDULER_ON, 0xFF)
+	prph_write(INNER_SCHEDULER_ON, 0xFF)
 	for channel in u64(0) ..< SEND_CHANNELS {
 		write(SEND_CHANNEL + channel * 0x20, SEND_ON | SEND_CREDIT)
 	}
@@ -671,10 +671,10 @@ start :: proc "contextless" () -> bool {
 revision_read :: proc "contextless" () -> bool {
 	STEP_C :: 2
 	g.step = read(REVISION) & 3
-	access_take() or_return
-	defer access_drop()
-	inner_write(INNER_CLOCKS, inner_read(INNER_CLOCKS) | 1 << 31)
-	if inner_read(INNER_REVISION) >> 24 & 0xF == 3 {
+	nic_lock() or_return
+	defer nic_unlock()
+	prph_write(INNER_CLOCKS, prph_read(INNER_CLOCKS) | 1 << 31)
+	if prph_read(INNER_REVISION) >> 24 & 0xF == 3 {
 		g.step = STEP_C
 	}
 	return true
@@ -748,10 +748,10 @@ storage_read :: proc "contextless" () -> bool {
 	given := storage_part_read(STORAGE_MAC, override[:]) == len(override)
 	g.mac = (^[6]u8)(&override[2])^
 	if !given || !mac_is_right(g.mac) || g.mac == RESERVED {
-		access_take() or_return
+		nic_lock() or_return
 		addresses := INNER_MAC
-		high, low := inner_read(addresses[0]), inner_read(addresses[1])
-		access_drop()
+		high, low := prph_read(addresses[0]), prph_read(addresses[1])
+		nic_unlock()
 		g.mac = {u8(high >> 24), u8(high >> 16), u8(high >> 8), u8(high), u8(low >> 8), u8(low)}
 	}
 	if !mac_is_right(g.mac) || g.channel_count == 0 {

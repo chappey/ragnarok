@@ -107,7 +107,7 @@ open :: proc "contextless" (pixels, pixels_most, pointer: u64, arrived: ^thread.
 	return true
 }
 
-is_there :: proc "contextless" () -> bool {
+is_present :: proc "contextless" () -> bool {
 	return virtio.find(TYPE) != nil
 }
 

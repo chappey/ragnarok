@@ -112,7 +112,7 @@ msix_route :: proc "contextless" (m: Msix, entry: int, vector: u8, core: u32) {
 	if entry < 0 || entry >= m.entries {
 		return
 	}
-	address, data := interrupt.message(vector, core)
+	address, data := interrupt.msi_compose(vector, core)
 	at := m.table + u64(entry) * 16
 	arch.mmio_write32(at, u32(address))
 	arch.mmio_write32(at + 4, u32(address >> 32))
@@ -143,7 +143,7 @@ msi_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
 	}
 	control := arch.config_read32(dev.config + capability)
 	wide := control & (1 << 23) != 0
-	address, data := interrupt.message(vector, arch.core().index)
+	address, data := interrupt.msi_compose(vector, arch.core().index)
 	arch.config_write32(dev.config + capability + 4, u32(address))
 	if wide {
 		arch.config_write32(dev.config + capability + 8, u32(address >> 32))

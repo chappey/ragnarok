@@ -20,11 +20,11 @@ Lock :: struct {
 	rank:    Rank,
 }
 
-// Why stop() was called, for the panic screen. "" if it was not.
+// Why panic() was called, for the panic screen. "" if it was not.
 g_stop_reason: string
 
 // Panics from code too low-level to log: the trap leads to the exception handler.
-stop :: proc "contextless" (why: string) -> ! {
+panic :: proc "contextless" (why: string) -> ! {
 	g_locks_on = false
 	g_stop_reason = why
 	trap()
@@ -41,7 +41,7 @@ lock :: proc "contextless" (l: ^Lock) -> (interrupts: bool) {
 	}
 	c := core()
 	if c.ranks >> u32(l.rank) != 0 {
-		stop("Locks are taken out of order")
+		panic("Locks are taken out of order")
 	}
 	c.ranks |= 1 << u32(l.rank)
 	ticket := intrinsics.atomic_add_explicit(&l.next, 1, .Relaxed)

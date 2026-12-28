@@ -111,7 +111,7 @@ admin_once :: proc "contextless" (c: ^Ctrl, cmd: SQE) -> (CQE, bool) {
 // Sends one of the device's messages to an event on a core.
 @(private)
 irq_route :: proc "contextless" (table: pci.Msix, entry: int, s: ^thread.Event, core: u32) -> bool {
-	vector := thread.vector_claim("NVMe", s)
+	vector := thread.vector_alloc("NVMe", s)
 	if vector == 0 {
 		return false
 	}

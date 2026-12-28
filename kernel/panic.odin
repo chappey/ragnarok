@@ -135,7 +135,7 @@ callers_log :: proc "contextless" (f: ^arch.Interrupt_Frame) {
 
 // Ends the machine's work for something that no program can put right.
 panic :: proc "contextless" (why: string) -> ! {
-	arch.stop(why)
+	arch.panic(why)
 }
 
 panic_begin :: proc "contextless" () {
