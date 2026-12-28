@@ -99,8 +99,12 @@ commands_finish :: proc "contextless" () {
 	m.waits += 1
 	command_send(COMPLETION_WAIT | u64(uintptr(&m.done)), m.waits)
 	end := arch.tsc_us() + 1_000_000
-	for intrinsics.volatile_load(&m.done) != m.waits {
-		if arch.tsc_us() > end {
+	for {
+		is_late := arch.tsc_us() >= end // before the read, as in log.mmio_wait32
+		if intrinsics.volatile_load(&m.done) == m.waits {
+			return
+		}
+		if is_late {
 			log.line("WARN", "Timeout: IOMMU command")
 			return
 		}

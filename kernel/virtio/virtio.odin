@@ -137,13 +137,16 @@ start :: proc "contextless" (dev: ^pci.Device, config_bytes: u64, wanted: u32, n
 reset :: proc "contextless" (d: ^Device) -> bool {
 	arch.mmio_write8(d.common + STATUS, 0)
 	end := arch.tsc_us() + RESET_MS * 1000
-	for arch.mmio_read8(d.common + STATUS) != 0 {
-		if arch.tsc_us() > end {
+	for {
+		is_late := arch.tsc_us() >= end // before the read, as in log.mmio_wait32
+		if arch.mmio_read8(d.common + STATUS) == 0 {
+			return true
+		}
+		if is_late {
 			return false
 		}
 		arch.pause()
 	}
-	return true
 }
 
 ready :: proc "contextless" (d: ^Device) {
