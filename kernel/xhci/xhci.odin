@@ -1,7 +1,4 @@
-/*
-The xHCI driver: finds every controller, starts it and gives it to usb. Follows
-xHCI 1.2. Others call init once.
-*/
+// The xHCI driver: starts every controller and adds it to usb. Follows xHCI 1.2. Call init once.
 package xhci
 
 import "base:intrinsics"
@@ -15,7 +12,7 @@ import "kernel:usb"
 
 @(private)
 Controller :: struct {
-	using host:   usb.Host, // first, so that a Host is a Controller
+	using host:   usb.Host, // first, so that a ^Host can be cast to a ^Controller
 	device:       ^pci.Device,
 	operational:  u64,
 	runtime:      u64,
@@ -27,8 +24,8 @@ Controller :: struct {
 	event_at:     u32,
 	event_cycle:  u32,
 	command:      Reply,
-	lost:         bool, // its command ring does not even stop any more
-	detaching:      bool, // some slot is
+	lost:         bool, // its command ring does not stop, so the controller is unusable
+	detaching:      bool, // a slot is being detached
 	mutex:        thread.Mutex, // one command at a time
 	slots:        []Slot, // by slot number; 0 is not used
 }
@@ -36,27 +33,27 @@ Controller :: struct {
 @(private)
 Slot :: struct {
 	route:   usb.Route,
-	storage: ^dsa.Arena, // of the device
-	gone:    bool, // no transfer starts any more
-	detaching: bool, // its pipes are to be let go, and then:
+	storage: ^dsa.Arena, // owned by the device
+	gone:    bool, // no new transfers
+	detaching: bool, // its pipes must be closed, which raises:
 	detached: thread.Event,
-	input:   u64, // the context that commands read
-	output:  u64, // the context that the controller keeps
+	input:   u64, // the input context
+	output:  u64, // the output context
 	last:    u32, // the highest endpoint in use
 	control: Ring,
-	reply:   Reply, // to the one control or bulk transfer that is running
+	reply:   Reply, // of the pending control or bulk transfer
 	pipes:   [32]^usb.Pipe,
 	rings:   [32]Ring, // by endpoint index, as pipes
 }
 
-// What came back for something we wait for.
+// The completion of a command or a transfer
 @(private)
 Reply :: struct {
 	event:  thread.Event,
-	trb:    u64, // the command that it is to, or 0. Not for transfers
+	trb:    u64, // the address of the pending command, or 0. Unused for transfers
 	code:   u8,
 	slot:   u8,
-	remaining: u32, // bytes that were not moved
+	remaining: u32, // bytes that were not transferred
 }
 
 @(private)
@@ -64,7 +61,7 @@ g_controllers: []Controller
 @(private)
 g_count:       int
 @(private)
-g_arrived:      thread.Event // some controller has reported something
+g_arrived:      thread.Event // raised by the interrupts of all controllers
 
 @(private)
 is_xhci :: proc "contextless" (dev: pci.Device) -> bool {
@@ -98,8 +95,8 @@ init :: proc "contextless" () {
 	}
 }
 
-// Handles what the controllers report, and never waits for a transfer itself. One thread for all of them, so
-// that input has a single producer.
+// Handles the events of all controllers. It never waits for a transfer. One thread for all of them makes it the single
+// producer of input.
 @(private)
 run :: proc "contextless" () -> ! {
 	for {
@@ -132,7 +129,7 @@ slots_detach :: proc "contextless" (c: ^Controller) {
 	}
 }
 
-// Wakes whoever waits for a device behind a port that lost it. The rest is up to usb.
+// Fails the pending transfers of a device that was unplugged. usb does the rest.
 @(private)
 port_event :: proc "contextless" (c: ^Controller, port: u8) {
 	if port == 0 || port > c.ports {
@@ -153,16 +150,16 @@ port_event :: proc "contextless" (c: ^Controller, port: u8) {
 @(private)
 firmware_handoff :: proc "contextless" (registers: u64, capabilities: u32) {
 	offset := u64(capabilities >> 16) << 2
-	for _ in 0 ..< 32 { // our choice, to get out of a list that loops
+	for _ in 0 ..< 32 { // our choice, in case the list loops
 		if offset == 0 || !memory.is_mapped(registers + offset, 8) {
 			return
 		}
 		value := arch.mmio_read32(registers + offset)
 		if value & 0xFF == 1 {
 			arch.mmio_write32(registers + offset, value | 1 << 24)
-			// Firmware that never answers must not cost us the keyboard, so carry on regardless.
+			// Continue even if the firmware does not respond, as the keyboard may need this controller.
 			log.mmio_wait32("USB handoff from firmware", registers + offset, 1 << 16, 0, HANDOFF_MS)
-			arch.mmio_write32(registers + offset + 4, 0xE000_0000) // no more SMIs, nor any that waits. 7.1.2
+			arch.mmio_write32(registers + offset + 4, 0xE000_0000) // disable SMIs and clear pending ones. 7.1.2
 			return
 		}
 		next := u64((value >> 8) & 0xFF) << 2
@@ -204,7 +201,7 @@ start :: proc "contextless" (c: ^Controller, dev: ^pci.Device) -> bool {
 	return true
 }
 
-// Finds the parts of the controller's registers, and how many slots and ports it has. xHCI 1.2, 5.3
+// Locates the register sets, and reads the number of slots and ports. xHCI 1.2, 5.3
 @(private)
 registers_init :: proc "contextless" (c: ^Controller, registers: u64, capabilities: u32) -> bool {
 	limits := arch.mmio_read32(registers + HCSPARAMS1)
@@ -220,7 +217,7 @@ registers_init :: proc "contextless" (c: ^Controller, registers: u64, capabiliti
 		log.line("WARN", "USB: invalid controller registers")
 		return false
 	}
-	if capabilities & 1 == 0 { // xHCI 1.2, 5.3.6 (AC64): our buffers may lie above 4 GiB
+	if capabilities & 1 == 0 { // xHCI 1.2, 5.3.6 (AC64): buffers may be above 4 GiB
 		log.line("WARN", "USB: the controller has no 64-bit addresses")
 		return false
 	}
@@ -248,17 +245,17 @@ registers_init :: proc "contextless" (c: ^Controller, registers: u64, capabiliti
 // Stops and resets the controller. xHCI 1.2, 4.2 and 5.4
 @(private)
 reset :: proc "contextless" (c: ^Controller) -> bool {
-	// Write no operational register while the controller is not ready.
+	// Operational registers must not be written while the controller is not ready.
 	log.mmio_wait32("USB controller ready", c.operational + USBSTS, 1 << 11, 0, RESET_MS) or_return
 	arch.mmio_write32(c.operational + USBCMD, arch.mmio_read32(c.operational + USBCMD) &~ 1)
 	log.mmio_wait32("USB controller halt", c.operational + USBSTS, 1, 1, HALT_MS) or_return
 	arch.mmio_write32(c.operational + USBCMD, 1 << 1)
-	// Those of Intel can stop the whole machine if a register is read sooner.
+	// Intel controllers can hang the machine if a register is read sooner.
 	// https://github.com/torvalds/linux/blob/v6.12/drivers/usb/host/xhci.c#L217-L225
 	thread.sleep_ms(1)
 	log.mmio_wait32("USB controller reset", c.operational + USBCMD, 1 << 1, 0, RESET_MS) or_return
 	log.mmio_wait32("USB controller ready", c.operational + USBSTS, 1 << 11, 0, RESET_MS) or_return
-	// Scratchpad buffers are pages of the controller's own size. xHCI 1.2, 5.4.3
+	// Scratchpad buffers have the controller's page size. xHCI 1.2, 5.4.3
 	if arch.mmio_read32(c.operational + PAGES) & 1 == 0 {
 		log.line("WARN", "USB: no support for 4 KiB pages")
 		return false
@@ -266,11 +263,11 @@ reset :: proc "contextless" (c: ^Controller) -> bool {
 	return true
 }
 
-// Gives the controller all memory that it works with: contexts, scratchpads, and the two rings.
+// Allocates and sets up the contexts, the scratchpad buffers, the command ring and the event ring.
 @(private)
 memory_init :: proc "contextless" (c: ^Controller, buffers: u32) {
 	c.contexts = ([^]u64)(uintptr(pci.dma_alloc(c.device, 1)))
-	// It may use every scratchpad buffer that it asks for. xHCI 1.2, 4.20
+	// The controller needs all scratchpad buffers that it requests. xHCI 1.2, 4.20
 	if count := int((buffers >> 21) & 0x1F << 5 | buffers >> 27); count > 0 {
 		list := ([^]u64)(uintptr(pci.dma_alloc(c.device, int(memory.pages_of(u64(count) * 8)))))
 		for i in 0 ..< count {
@@ -292,7 +289,7 @@ memory_init :: proc "contextless" (c: ^Controller, buffers: u32) {
 	arch.mmio_write64(c.runtime + ERDP, segments.ring_base)
 	arch.mmio_write64(c.runtime + ERSTBA, u64(uintptr(segments)))
 	arch.mmio_write32(c.runtime + IMOD, 0) // no delay
-	arch.mmio_write32(c.runtime + IMAN, 3) // on, and clear what is pending. xHCI 1.2, 5.5.2.1
+	arch.mmio_write32(c.runtime + IMAN, 3) // enable, and clear a pending interrupt. xHCI 1.2, 5.5.2.1
 	arch.mfence()
 }
 
@@ -306,15 +303,15 @@ port_address :: proc "contextless" (c: ^Controller, port: u8) -> u64 {
 	return c.operational + PORTSC + u64(port - 1) * 0x10
 }
 
-// True if the link of a USB 3 port is stuck where only a warm reset gets it out. A port of USB 2 never says
-// so. xHCI 1.2, 4.19.8 and 5.4.8
+// Whether the link of a USB 3 port is in a state that only a warm reset ends. Never true for a USB 2 port.
+// xHCI 1.2, 4.19.8 and 5.4.8
 @(private)
 port_is_stuck :: proc "contextless" (status: u32) -> bool {
 	link := (status >> 5) & 0xF
 	return status & PORT_COLD != 0 || (status & PORT_POWER != 0 && (link == LINK_INACTIVE || link == LINK_COMPLIANCE))
 }
 
-// Clears every change it sees, as the next one is reported only then. xHCI 1.2, 4.19.2
+// Clears all change bits, as the next change is reported only then. xHCI 1.2, 4.19.2
 @(private)
 port_status :: proc "contextless" (host: ^usb.Host, port: u8) -> (connected, changed: bool) {
 	address := port_address((^Controller)(host), port)
@@ -322,7 +319,7 @@ port_status :: proc "contextless" (host: ^usb.Host, port: u8) -> (connected, cha
 	if status & PORT_CHANGES != 0 {
 		arch.mmio_write32(address, status & (PORT_KEEP | PORT_CHANGES))
 	}
-	// The port reports once the reset is done. If that did not help it is left alone, or this would go on forever.
+	// The end of the reset causes a port event. A port that is still stuck then is ignored, to avoid an endless loop.
 	if port_is_stuck(status) && status & (PORT_RESET | PORT_RESET_DONE) == 0 {
 		arch.mmio_write32(address, status & PORT_KEEP | PORT_WARM)
 		return false, false
@@ -335,11 +332,11 @@ port_status :: proc "contextless" (host: ^usb.Host, port: u8) -> (connected, cha
 port_enable :: proc "contextless" (host: ^usb.Host, port: u8, reset: bool) -> usb.Speed {
 	address := port_address((^Controller)(host), port)
 	status := arch.mmio_read32(address)
-	if reset || status & PORT_ENABLED == 0 { // a USB 2 port; the others enable themselves
+	if reset || status & PORT_ENABLED == 0 { // a USB 2 port; USB 3 ports enable themselves
 		arch.mmio_write32(address, status & PORT_KEEP | PORT_RESET)
 		end := arch.tsc_us() + RESET_MS * 1000
 		for {
-			thread.sleep_ms(usb.RECOVERY_MS) // also what the device needs once it is enabled
+			thread.sleep_ms(usb.RECOVERY_MS) // also the recovery time that the device needs
 			is_late := arch.tsc_us() >= end // before the read, as in log.mmio_wait32
 			status = arch.mmio_read32(address)
 			if status & (PORT_RESET | PORT_ENABLED) == PORT_ENABLED {

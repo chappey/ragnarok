@@ -8,9 +8,9 @@ import "kernel:memory"
 import "kernel:thread"
 import "kernel:usb"
 
-// The procedures of usb.Host. Drivers 2.1
+// Implements usb.Host. Drivers 2.1
 
-// One doubleword of an input context: the control context, the slot, then each endpoint.
+// Returns a doubleword of an input context. `part` 0 is the control context, 1 the slot, then the endpoints.
 // xHCI 1.2, 6.2.5
 input_word :: proc "contextless" (c: ^Controller, slot: ^Slot, part: u32, word: u64) -> ^u32 {
 	return (^u32)(uintptr(slot.input + u64(part) * c.context_size + word * 4))
@@ -22,7 +22,7 @@ input_begin :: proc "contextless" (c: ^Controller, slot: ^Slot, parts: u32) {
 	input_word(c, slot, 0, 1)^ = parts
 }
 
-// Copies the slot as the controller knows it, with room for the endpoints in use.
+// Copies the output slot context, with Context Entries set for the endpoints in use.
 input_slot :: proc "contextless" (c: ^Controller, slot: ^Slot) {
 	known := ([^]u32)(uintptr(slot.output))
 	input_word(c, slot, 1, 0)^ = known[0] & 0x07FF_FFFF | slot.last << 27
@@ -46,7 +46,7 @@ device_address :: proc "contextless" (host: ^usb.Host, route: usb.Route, storage
 		return
 	}
 	number := command(c, 0, TRB_ENABLE_SLOT) or_return
-	if number == 0 || int(number) >= len(c.slots) || c.contexts[number] != 0 { // none, or one that is in use
+	if number == 0 || int(number) >= len(c.slots) || c.contexts[number] != 0 { // invalid, or already in use
 		return
 	}
 	slot := &c.slots[number]
@@ -75,7 +75,7 @@ device_address :: proc "contextless" (host: ^usb.Host, route: usb.Route, storage
 	return number, ok
 }
 
-// The thread that takes reports lets go of the pipes, so that none is used by both.
+// The event thread closes the pipes, so that no pipe is used by two threads.
 device_detach :: proc "contextless" (host: ^usb.Host, device: u8) {
 	c := (^Controller)(host)
 	slot := &c.slots[device]
@@ -95,7 +95,7 @@ device_release :: proc "contextless" (host: ^usb.Host, device: u8) -> bool {
 			command(c, 0, TRB_STOP_ENDPOINT | endpoint << 16 | u32(device) << 24) // refused if it has stopped
 		}
 	}
-	// If only the answer to the first one was lost, the second finds nothing to do. xHCI 1.2, 4.6.4
+	// The second try finds the slot disabled if only the first completion was lost. xHCI 1.2, 4.6.4
 	control := TRB_DISABLE_SLOT | u32(device) << 24
 	if _, ok := command(c, 0, control); !ok {
 		if _, ok = command(c, 0, control); !ok && c.command.code != NOT_ENABLED {
@@ -107,8 +107,8 @@ device_release :: proc "contextless" (host: ^usb.Host, device: u8) -> bool {
 	return true
 }
 
-// Waits for the transfer just started. If nothing comes the endpoint is stopped, and what it still
-// reports arrives before the answer to that. xHCI 1.2, 4.6.9 and 4.6.10
+// Waits for the transfer that was just started. On a timeout it stops the endpoint. A late transfer event arrives
+// before the completion of that command. xHCI 1.2, 4.6.9 and 4.6.10
 transfer_wait :: proc "contextless" (c: ^Controller, slot: ^Slot, device, endpoint: u32, ring: ^Ring) -> bool {
 	doorbell(c, device, endpoint)
 	if reply_wait(&slot.reply) {
@@ -116,7 +116,7 @@ transfer_wait :: proc "contextless" (c: ^Controller, slot: ^Slot, device, endpoi
 	}
 	command(c, 0, TRB_STOP_ENDPOINT | endpoint << 16 | device << 24)
 	endpoint_reset(c, slot, device, endpoint, ring)
-	thread.wait(&slot.reply.event, 1) // forgets it
+	thread.wait(&slot.reply.event, 1) // clears the event
 	return false
 }
 
@@ -159,7 +159,7 @@ device_control :: proc "contextless" (host: ^usb.Host, device: u8, setup: usb.Se
 	if len(data) > 0 {
 		ring_push(&slot.control, u64(uintptr(raw_data(data))), u32(len(data)), TRB_DATA | (TRB_IN if reads else 0))
 	}
-	// The status goes the other way than the data did.
+	// The status stage has the opposite direction of the data stage.
 	ring_push(&slot.control, 0, 0, TRB_STATUS | TRB_INTERRUPT | (0 if reads && len(data) > 0 else TRB_IN))
 	if !transfer_wait(c, slot, u32(device), 1, &slot.control) {
 		return false
@@ -167,11 +167,11 @@ device_control :: proc "contextless" (host: ^usb.Host, device: u8, setup: usb.Se
 	if slot.reply.code == DONE || slot.reply.code == DONE_SHORT {
 		return true
 	}
-	endpoint_reset(c, slot, u32(device), 1, &slot.control) // a request that is refused halts it
+	endpoint_reset(c, slot, u32(device), 1, &slot.control) // a stalled request halts the endpoint
 	return false
 }
 
-// Gets a halted endpoint going again, past the transfer that failed. xHCI 1.2, 4.6.8 and 4.6.10
+// Restarts a halted endpoint after the failed transfer. xHCI 1.2, 4.6.8 and 4.6.10
 endpoint_reset :: proc "contextless" (c: ^Controller, slot: ^Slot, device, endpoint: u32, ring: ^Ring) -> bool {
 	command(c, 0, TRB_RESET_ENDPOINT | endpoint << 16 | device << 24)
 	_, ok := command(c, ring_dequeue(ring), TRB_SET_DEQUEUE | endpoint << 16 | device << 24)
@@ -215,7 +215,7 @@ pipe_open :: proc "contextless" (host: ^usb.Host, pipe: ^usb.Pipe) -> bool {
 	return true
 }
 
-// The index of an endpoint by its address, whose top bit is set if it sends. xHCI 1.2, 4.5.1
+// Converts an endpoint address, whose top bit is set for IN, to the endpoint's device context index. xHCI 1.2, 4.5.1
 endpoint_index :: proc "contextless" (address: u8) -> u32 {
 	return u32(address & 0xF) * 2 + u32(address >> 7)
 }
@@ -253,8 +253,8 @@ bulk_reset :: proc "contextless" (host: ^usb.Host, device, address: u8) -> bool 
 	if known[0] & 7 == ENDPOINT_HALTED {
 		return endpoint_reset(c, slot, u32(device), endpoint, &slot.rings[endpoint])
 	}
-	// An endpoint that is not halted starts its data toggle over only when it is dropped and
-	// added again. xHCI 1.2, 4.6.8
+	// The data toggle of an endpoint that is not halted is only reset by dropping and adding the
+	// endpoint. xHCI 1.2, 4.6.8
 	command(c, 0, TRB_STOP_ENDPOINT | endpoint << 16 | u32(device) << 24) // refused if it has stopped
 	input_begin(c, slot, 1 << 0 | 1 << endpoint)
 	input_word(c, slot, 0, 0)^ = 1 << endpoint
@@ -270,8 +270,8 @@ bulk_reset :: proc "contextless" (host: ^usb.Host, device, address: u8) -> bool 
 	return ok
 }
 
-// Asks for as many reports as there is room for. With two of them, one that we never heard of shows when
-// the other arrives, and the device goes on. xHCI 1.2, 6.4.1.1
+// Queues all free report buffers. With at least two, a lost event is noticed when the next report arrives, and the
+// device keeps working. xHCI 1.2, 6.4.1.1
 pipe_refill :: proc "contextless" (host: ^usb.Host, pipe: ^usb.Pipe) {
 	c := (^Controller)(host)
 	endpoint := u32(pipe.endpoint) * 2 + 1

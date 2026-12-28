@@ -1,8 +1,8 @@
 #+private
 package usb
 
-// USB disks: Bulk-Only Transport with SCSI commands, each unit a disk of block. A
-// device has one mutex, one command at a time and one buffer for its data. Drivers 6
+// USB disks: SCSI commands over Bulk-Only Transport. Each logical unit is a disk of the block package. A device
+// runs one command at a time, under a mutex, with one data buffer. Drivers 6
 
 import "kernel:arch"
 import "kernel:block"
@@ -10,9 +10,9 @@ import "kernel:dsa"
 import "kernel:log"
 import "kernel:thread"
 
-BOUNCE_BYTES :: 64 * 1024 // the most one bulk transfer may carry. Drivers 2.3
-READY_TRIES  :: 3 // our choice: the first question after a reset is always refused
-BROKEN_MOST  :: 3 // our choice: failures of the transport before a unit is given up
+BOUNCE_BYTES :: 64 * 1024 // the most that one bulk transfer moves. Drivers 2.3
+READY_TRIES  :: 3 // our choice: the first command after a reset always fails
+BROKEN_MOST  :: 3 // our choice: transport failures before a unit is given up
 
 Storage :: struct {
 	mutex:     thread.Mutex,
@@ -21,24 +21,24 @@ Storage :: struct {
 	into:      u8, // the endpoint addresses
 	out:       u8,
 	tag:       u32,
-	wrappers:  []u8, // the command wrapper, then the status wrapper at WRAPPER_GAP
+	wrappers:  []u8, // the command wrapper, and at WRAPPER_GAP the status wrapper
 	bounce:    []u8, // aligned to its size, so that it never crosses a 64 KiB boundary
 	units:     [LUNS_MOST]Unit,
 	waiting:   bit_set[0 ..< LUNS_MOST], // units that are not ready
-	open:      bit_set[0 ..< LUNS_MOST], // units that block has, or is about to get. Under the mutex, as is the next
-	gone:      bit_set[0 ..< LUNS_MOST], // of those, the ones whose medium is not there any more, or may be another one
-	broken:    int, // failures in a row while they were asked
-	sense:     u8, // the key of why the last command was refused, 0 for none, or SENSE_UNKNOWN
+	open:      bit_set[0 ..< LUNS_MOST], // units added to block, or about to be. This and `gone` need the mutex
+	gone:      bit_set[0 ..< LUNS_MOST], // open units whose medium was removed or may have changed
+	broken:    int, // failures in a row while polling
+	sense:     u8, // the sense key of the last command, 0 for none, or SENSE_UNKNOWN
 }
 
 WRAPPER_GAP :: 64
 
-// What block knows as one disk.
+// One logical unit, a disk of block
 Unit :: struct {
 	storage: ^Storage,
 	lun:     u8,
-	disk:    block.Disk, // the zero one until it is ready
-	no_sync: bool, // it does not know SYNCHRONIZE CACHE
+	disk:    block.Disk, // zero until the unit is ready
+	no_sync: bool, // SYNCHRONIZE CACHE is not supported
 }
 
 Bulk_Endpoint :: struct {
@@ -58,7 +58,7 @@ Outcome :: enum u8 {
 	Broken, // the transport failed, and has been reset
 }
 
-// The interface of a disk, and its two endpoints. An address is 0 if the endpoint is missing.
+// The mass storage interface and its bulk endpoints. The address of a missing endpoint is 0.
 Storage_Interface :: struct {
 	number:    u8,
 	into, out: Bulk_Endpoint,
@@ -102,11 +102,11 @@ storage_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	}
 }
 
-// The first interface that speaks as we do, with the first endpoint of each direction.
+// Finds the first interface with a supported protocol, and its first endpoint of each direction.
 // USB Mass Storage Class Bulk-Only Transport 1.0, 4
 storage_find :: proc "contextless" (configuration: []u8, super: bool) -> (found: Storage_Interface, ok: bool) {
-	inside := false // the descriptors are of that interface
-	last: ^Bulk_Endpoint // the one a companion descriptor would belong to
+	inside := false // within that interface
+	last: ^Bulk_Endpoint // the endpoint that a companion descriptor describes
 	r := dsa.Reader{data = configuration}
 	for r.at < len(r.data) {
 		type, body := descriptor_next(&r) or_break
@@ -142,9 +142,9 @@ storage_find :: proc "contextless" (configuration: []u8, super: bool) -> (found:
 	return
 }
 
-// Asks how many units there are, and which of them are disks.
+// Finds the logical units that are disks.
 units_find :: proc "contextless" (s: ^Storage) {
-	// A device with one unit may refuse the question. Bulk-Only Transport 1.0, 3.2
+	// A device with one unit may stall this request. Bulk-Only Transport 1.0, 3.2
 	d := s.device
 	highest := d.buffer[d.taken + 128:][:1]
 	d.taken += 192 // the wrappers and this byte stay ours
@@ -162,14 +162,14 @@ units_find :: proc "contextless" (s: ^Storage) {
 	}
 }
 
-// Takes the disks away whose medium has gone, and asks the units that are not ready, such as a card reader without a
-// card. True if some are left. Drivers 6.4
+// Removes disks whose medium is gone, and polls the units that are not ready, such as an empty card reader. True if
+// some are still not ready. Drivers 6.4
 storage_poll :: proc "contextless" (s: ^Storage) -> bool {
 	for lun in 0 ..< LUNS_MOST {
 		thread.mutex_lock(&s.mutex)
 		is_gone := lun in s.gone
 		thread.mutex_unlock(&s.mutex)
-		if is_gone { // until block has let go of it, every read and write fails
+		if is_gone { // reads and writes fail until block has removed the disk
 			log.line("INFO", "USB: the medium of a disk was removed or changed")
 			block.unregister(s.units[lun].disk)
 			s.units[lun] = {}
@@ -207,7 +207,7 @@ storage_poll :: proc "contextless" (s: ^Storage) -> bool {
 	return s.waiting != {}
 }
 
-// After leave, so whoever still reads fails soon.
+// Called after host.detach, so that pending reads fail soon.
 storage_detach :: proc "contextless" (s: ^Storage) {
 	for unit in s.units {
 		if unit.disk != {} {
@@ -219,10 +219,10 @@ storage_detach :: proc "contextless" (s: ^Storage) {
 @(private)
 g_scan: block.Scan
 
-// Learns the size of a unit and gives it to block.
+// Reads the size of a unit and adds it to block.
 unit_open :: proc "contextless" (s: ^Storage, lun: u8) {
 	last, block_size, ok := unit_size(s, lun)
-	// The size in bytes must fit 64 bits.
+	// The size in bytes must fit in 64 bits.
 	if !ok || block_size < 512 || block_size > 4096 || block_size & (block_size - 1) != 0 ||
 	   last >= max(u64) / u64(block_size) {
 		log.line("WARN", "USB: a disk has an invalid size")
@@ -231,7 +231,7 @@ unit_open :: proc "contextless" (s: ^Storage, lun: u8) {
 	unit := &s.units[lun]
 	unit.storage, unit.lun = s, lun
 	thread.mutex_lock(&s.mutex)
-	s.open += {int(lun)} // from here on nothing goes to another medium than the one with this size
+	s.open += {int(lun)} // from here on, a changed medium is detected and gets no commands
 	thread.mutex_unlock(&s.mutex)
 	unit.disk, ok = block.register({"usb", unit, block_size, last + 1, storage_read, storage_write, nil}, &g_scan)
 	if !ok {
@@ -274,11 +274,11 @@ storage_write :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32, b
 	if unit.no_sync {
 		return true
 	}
-	command := Block_Command_10{code = SYNCHRONIZE_CACHE_10} // from block 0 on, and 0 blocks are all
+	command := Block_Command_10{code = SYNCHRONIZE_CACHE_10} // block 0 and a count of 0 mean the whole disk
 	if storage_command(unit.storage, unit.lun, ([^]u8)(&command)[:size_of(command)], 0) {
 		return true
 	}
-	// Many sticks have no cache to speak of, and do not know the command. Then a write that was accepted is all there is.
+	// Many flash drives do not support the command. For those, a completed write has to be enough.
 	unit.no_sync = unit.storage.sense == SENSE_ILLEGAL
 	if unit.no_sync {
 		log.line("INFO", "USB: a disk does not support SYNCHRONIZE CACHE")
@@ -300,7 +300,7 @@ storage_transfer :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32
 		memory := ([^]u8)(buf)[int(done) * int(dev.block_size):][:bytes]
 
 		thread.mutex_lock(&s.mutex)
-		defer thread.mutex_unlock(&s.mutex) // at the end of this turn
+		defer thread.mutex_unlock(&s.mutex) // at the end of each iteration
 		if int(unit.lun) in s.gone {
 			return false
 		}
@@ -329,8 +329,8 @@ storage_transfer :: proc "contextless" (dev: ^block.Device, lba: u64, count: u32
 
 /*
 A command that must move all of its data, tried once more if it does not. Drivers 6.3
-But not if the medium of an open unit may be another one by now: block still has the partitions of the old one, and the
-second try would write to the new one by them. Drivers 6.4
+It does not retry if the medium of an open unit may have changed: block still has the partitions of the old medium, and
+the retry would write to the new one at those offsets. Drivers 6.4
 */
 storage_command :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, bytes: int, direction := Direction.In) -> bool {
 	for _ in 0 ..< 2 {
@@ -343,7 +343,7 @@ storage_command :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, byte
 			storage_sense(s, lun)
 			if int(lun) in s.open && (s.sense == SENSE_NOT_READY || s.sense == SENSE_ATTENTION || s.sense == SENSE_UNKNOWN) {
 				s.gone += {int(lun)}
-				ports_changed() // storage_poll does the rest, as whoever is here is one of those it waits for
+				ports_changed() // storage_poll removes the disk, as it has to wait for this caller
 				break
 			}
 		}
@@ -351,7 +351,7 @@ storage_command :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, byte
 	return false
 }
 
-// Takes what the device has to say about a failure, which also clears it. Leaves the key in s.sense.
+// Reads the sense data of a failure, which also clears it, and sets s.sense.
 storage_sense :: proc "contextless" (s: ^Storage, lun: u8) {
 	command := [6]u8{REQUEST_SENSE, 0, 0, 0, SENSE_BYTES, 0}
 	moved, outcome := storage_transport(s, lun, command[:], SENSE_BYTES)
@@ -359,7 +359,7 @@ storage_sense :: proc "contextless" (s: ^Storage, lun: u8) {
 }
 
 /*
-One command: its wrapper, its data into or out of the start of the bounce buffer, its status.
+Runs one command: command wrapper, data to or from the start of the bounce buffer, status wrapper.
 USB Mass Storage Class Bulk-Only Transport 1.0, 5.3, 6.3 and 6.5
 */
 storage_transport :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, bytes: int, direction := Direction.In) -> (moved: int, outcome: Outcome) {
@@ -383,7 +383,7 @@ storage_transport :: proc "contextless" (s: ^Storage, lun: u8, command: []u8, by
 	if bytes > 0 {
 		endpoint := s.into if direction == .In else s.out
 		moved, result = storage_bulk(s, endpoint, s.bounce[:bytes])
-		// A device may end its data early with a stall; the status still follows.
+		// A device may stall to end the data stage early. The status still follows.
 		if result == .Failed || (result == .Stalled && !endpoint_clear_halt(s.device, endpoint)) {
 			storage_reset(s)
 			return 0, .Broken

@@ -4,7 +4,7 @@ package xhci
 HALT_MS    :: u64(16) // xHCI 1.2, 5.4.1.1
 HANDOFF_MS :: u64(1_000) // xHCI 1.2, 4.22.1
 REPLY_MS   :: u64(5_000) // xHCI 1.2, 4.6.1 for commands; USB 2.0, 9.2.6.1 for requests
-ABORT_MS   :: u64(10) // our choice: for the answers that come before the ring stops
+ABORT_MS   :: u64(10) // our choice: for the completions that precede the stop
 RESET_MS   :: u64(1_000) // our choice: the specification sets no limit
 
 // xHCI 1.2, 6.4.6
@@ -37,11 +37,11 @@ TRB_IN        :: u32(1) << 16
 ENDPOINT_HALTED :: u32(2) // the state in an endpoint context. xHCI 1.2, 6.2.3
 
 // xHCI 1.2, 6.4.5
-GONE       :: u8(0) // ours, as the controller never sends it: the device has left
+GONE       :: u8(0) // Invalid, which the controller never sends. We use it for a removed device
 DONE       :: u8(1)
 STALLED    :: u8(6)
 DONE_SHORT :: u8(13)
-NOT_ENABLED :: u8(11) // of a command for a slot that is not in use
+NOT_ENABLED :: u8(11) // Slot Not Enabled Error
 RING_STOPPED :: u8(24)
 
 // xHCI 1.2, 4.11.1
@@ -85,12 +85,12 @@ PORT_CONNECTED :: u32(1) << 0
 PORT_ENABLED   :: u32(1) << 1
 PORT_RESET     :: u32(1) << 4
 PORT_POWER     :: u32(1) << 9
-PORT_COLD      :: u32(1) << 24 // something is there, but the link never came up. xHCI 1.2, 4.19.8
-PORT_RESET_DONE :: u32(1) << 19 | u32(1) << 21 // a warm one, or either
+PORT_COLD      :: u32(1) << 24 // Cold Attach Status: a device is there, but the link did not come up. xHCI 1.2, 4.19.8
+PORT_RESET_DONE :: u32(1) << 19 | u32(1) << 21 // warm reset, or any reset
 PORT_WARM      :: u32(1) << 31 // a warm reset. xHCI 1.2, 4.19.5.1
 LINK_INACTIVE  :: u32(6) // the link states, bits 5 to 8, that only a warm reset ends
 LINK_COMPLIANCE :: u32(10)
-PORT_KEEP      :: u32(0x0E00_C3E0) // the bits a write must repeat
+PORT_KEEP      :: u32(0x0E00_C3E0) // the bits that a write must preserve
 PORT_NEW       :: u32(1) << 17 // the connection changed
 PORT_CHANGES   :: u32(0x00FE_0000) // cleared by writing ones
 

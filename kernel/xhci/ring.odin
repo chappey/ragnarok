@@ -10,14 +10,14 @@ import "kernel:usb"
 
 RING_TRBS :: u32(memory.PAGE_SIZE / size_of(TRB))
 
-// Work for the controller. A cycle bit in each entry says whose it is. xHCI 1.2, 4.9.2
+// A command or transfer ring. The cycle bit of an entry says whether the controller owns it. xHCI 1.2, 4.9.2
 Ring :: struct {
 	trbs:  [^]TRB,
 	at:    u32,
 	cycle: u32,
 }
 
-// On a page of zeroes.
+// Initializes a ring on a zeroed page.
 ring_init :: proc "contextless" (r: ^Ring, page: u64) {
 	r^ = {trbs = ([^]TRB)(uintptr(page)), cycle = 1}
 }
@@ -25,10 +25,10 @@ ring_init :: proc "contextless" (r: ^Ring, page: u64) {
 ring_push :: proc "contextless" (r: ^Ring, param: u64, status, control: u32) {
 	entry := &r.trbs[r.at]
 	entry.param, entry.status = param, status
-	arch.mfence() // the cycle bit hands the entry over, so it goes last
+	arch.mfence() // write the cycle bit last, as it passes the entry to the controller
 	entry.control = control | r.cycle
 	r.at += 1
-	if r.at == RING_TRBS - 1 { // the last entry leads back to the first
+	if r.at == RING_TRBS - 1 { // the last entry is a link to the first
 		link := &r.trbs[r.at]
 		link.param, link.status = u64(uintptr(r.trbs)), 0
 		arch.mfence()
@@ -38,7 +38,7 @@ ring_push :: proc "contextless" (r: ^Ring, param: u64, status, control: u32) {
 	}
 }
 
-// Where the controller would find the next entry.
+// The address of the next entry, with its cycle bit
 ring_dequeue :: proc "contextless" (r: ^Ring) -> u64 {
 	return u64(uintptr(&r.trbs[r.at])) | u64(r.cycle)
 }
@@ -52,7 +52,7 @@ doorbell :: proc "contextless" (c: ^Controller, slot, endpoint: u32) {
 // xHCI 1.2, 4.9.4 and 5.5.2.3.3
 event_pop :: proc "contextless" (c: ^Controller) -> (event: TRB, ok: bool) {
 	entry := &c.events[c.event_at]
-	// The cycle bit is written last, so the rest is read after it.
+	// The controller writes the cycle bit last, so read the rest after it.
 	if intrinsics.atomic_load_explicit((^u32)(uintptr(entry) + offset_of(TRB, control)), .Acquire) & TRB_CYCLE != c.event_cycle {
 		return
 	}
@@ -66,12 +66,12 @@ event_pop :: proc "contextless" (c: ^Controller) -> (event: TRB, ok: bool) {
 	return event, true
 }
 
-// Gives an event to whoever it is for, waiting or not. xHCI 1.2, 6.4.2.1 and 6.4.2.2
+// Dispatches an event. xHCI 1.2, 6.4.2.1 and 6.4.2.2
 event_handle :: proc "contextless" (c: ^Controller, event: TRB) {
 	code, number := u8(event.status >> 24), u8(event.control >> 24)
 	switch event.control & TRB_TYPE {
 	case TRB_COMMAND_EVENT:
-		// Not one that we gave up on, and not the news that the ring has stopped, which names the next command.
+		// Ignore commands that timed out, and the Command Ring Stopped event, which has the address of the next command.
 		if code != RING_STOPPED && event.param == intrinsics.atomic_load(&c.command.trb) {
 			reply_complete(&c.command, code, number, 0)
 		}
@@ -92,13 +92,13 @@ event_handle :: proc "contextless" (c: ^Controller, event: TRB) {
 			usb.report_failed(pipe)
 			return
 		}
-		// The ring has nothing but reports, so its entry says which one this is. If it is not the next, we
-		// never heard of those before it, but they are here.
+		// The ring only has reports, so the entry gives the index of this one. If it is not the next, the events of
+		// the reports before it were lost, but their data has arrived.
 		at := u32(event.param - u64(uintptr(slot.rings[endpoint].trbs))) / size_of(TRB)
 		taken := pipe.completed
 		skipped := (at + (RING_TRBS - 1) - taken % (RING_TRBS - 1)) % (RING_TRBS - 1)
 		if skipped >= intrinsics.atomic_load(&pipe.queued) - taken {
-			return // of none that we wait for
+			return // not one that is pending
 		}
 		for _ in 0 ..< skipped {
 			usb.report_arrived(pipe, len(pipe.reports[0]))
@@ -112,7 +112,7 @@ reply_complete :: proc "contextless" (reply: ^Reply, code, slot: u8, left: u32) 
 	thread.raise(&reply.event)
 }
 
-// Waits for the one answer that is due.
+// Waits for the pending completion.
 reply_wait :: proc "contextless" (reply: ^Reply) -> bool {
 	if thread.wait(&reply.event, arch.tsc_us() + REPLY_MS * 1000) {
 		return true
@@ -136,14 +136,14 @@ command :: proc "contextless" (c: ^Controller, param: u64, control: u32) -> (slo
 	return c.command.slot, ok && c.command.code == DONE
 }
 
-// Gets the command ring going again after an answer that did not come: the command may hang, or only its
-// answer was lost. The next doorbell starts the ring behind it. True if the answer came after all.
+// Aborts a command that timed out, or whose completion was lost. The next doorbell restarts the ring after it. True if
+// the completion arrived after all.
 // xHCI 1.2, 4.6.1.2
 command_abort :: proc "contextless" (c: ^Controller) -> bool {
 	if arch.mmio_read32(c.operational + CRCR) & COMMAND_RUNNING != 0 {
 		arch.mmio_write64(c.operational + CRCR, u64(COMMAND_ABORT))
 		if !log.mmio_wait32("USB command ring", c.operational + CRCR, COMMAND_RUNNING, 0, REPLY_MS) {
-			c.lost = true // only a reset of the controller, with all its devices, would help
+			c.lost = true // only a reset of the controller and all its devices would help
 			return false
 		}
 	}

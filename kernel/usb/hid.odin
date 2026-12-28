@@ -7,21 +7,21 @@ import "kernel:input"
 INTERFACES_MOST :: 8 // HID interfaces of one device; a gaming keyboard or a receiver has two or three
 REPORT_DESCRIPTOR_MOST :: 1536 // our choice: twice what an elaborate receiver sends
 
-// What one interface's reports mean, and what was down at the last of them.
+// The report layout of an interface, and the keys and buttons down in its last reports
 Hid :: struct {
 	layout:  Layout,
-	keys:    [REPORT_IDS_MOST]Key_Set, // by report ID, so that one report does not release
-	buttons: [REPORT_IDS_MOST]u32, // what another holds down
+	keys:    [REPORT_IDS_MOST]Key_Set, // by report ID, so that one report does not release what
+	buttons: [REPORT_IDS_MOST]u32, // another still holds down
 	pad:     Pad_State,
-	vendor:  u16, // of a pad
+	vendor:  u16, // for a game pad
 }
 
-// One HID interface, as the configuration tells of it.
+// One HID interface in the configuration
 Interface :: struct {
 	number:     u8,
 	boot:       u8, // 1 a boot keyboard, 2 a boot mouse. HID 1.11, 4.2 and 4.3
 	descriptor: u16, // bytes of its report descriptor
-	endpoint:   Endpoint_Descriptor, // the zero one if none sends reports
+	endpoint:   Endpoint_Descriptor, // zero without an interrupt IN endpoint
 	pipe:       ^Pipe,
 }
 
@@ -39,7 +39,7 @@ BOOT_MOUSE := [?]u8 {
 	0x09, 0x31, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x02, 0x81, 0x06, 0xC0,
 }
 
-// Starts every HID interface of a device whose reports we understand.
+// Starts every HID interface of a device that has a supported report.
 hid_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	found: [INTERFACES_MOST]Interface
 	count := interfaces_find(configuration, &found)
@@ -82,7 +82,7 @@ interfaces_find :: proc "contextless" (configuration: []u8, found: ^[INTERFACES_
 			}
 		case DESCRIPTOR_ENDPOINT:
 			endpoint, ok := endpoint_read(body)
-			if ok && endpoint_reports(endpoint) && current != nil && current.endpoint == {} { // one is enough
+			if ok && endpoint_reports(endpoint) && current != nil && current.endpoint == {} { // use only the first
 				current.endpoint = endpoint
 			}
 		}
@@ -90,10 +90,10 @@ interfaces_find :: proc "contextless" (configuration: []u8, found: ^[INTERFACES_
 	return
 }
 
-// Finds out what an interface reports, and asks for the first report.
+// Reads the report descriptor of an interface and opens its pipe.
 interface_start :: proc "contextless" (d: ^Device, interface: Interface) {
 	pipe, number := interface.pipe, u16(interface.number)
-	// The descriptor is read where the reports will go, which leaves the configuration whole.
+	// Reads the descriptor into the report buffers, so that it does not overwrite the configuration.
 	free := d.buffer[d.taken:]
 	layout: Layout
 	usable := false
@@ -114,14 +114,14 @@ interface_start :: proc "contextless" (d: ^Device, interface: Interface) {
 		case 2: usable = report_parse(BOOT_MOUSE[:], &layout)
 		}
 	}
-	// A report longer than a packet must be asked for whole. HID 1.11, 8.4
+	// The buffer must hold a whole report, even if it is longer than a packet. HID 1.11, 8.4
 	size := max(int(pipe.packet), layout.longest)
 	if !usable || size > len(free) {
 		return
 	}
 
-	// Only boot devices have two protocols, and one that stays in the wrong one is no use
-	// to the boot format; a mouse may refuse to be told what it does anyway. HID 1.11, 7.2.6
+	// Only boot devices have two protocols. With the boot layout, a failure means that the reports cannot be parsed. A
+	// mouse may refuse the request for the protocol that it already uses. HID 1.11, 7.2.6
 	if interface.boot != 0 && !request(d, 0x21, SET_PROTOCOL, u16(!boot), number) && boot {
 		attach_warn(d.route, "no boot protocol")
 		return
@@ -150,7 +150,7 @@ interface_start :: proc "contextless" (d: ^Device, interface: Interface) {
 	d.host.pipe_refill(d.host, pipe)
 }
 
-// Pushes what a report changed: modifiers first, then keys let go, then keys pressed.
+// Pushes the changes in a report: modifiers first, then released keys, then pressed keys.
 hid_report :: proc "contextless" (hid: ^Hid, report: []u8) {
 	values, ok := report_decode(&hid.layout, report)
 	if !ok {

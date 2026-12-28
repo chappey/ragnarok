@@ -1,14 +1,14 @@
 #+private
 package usb
 
-// HID report descriptors: where keys, buttons and axes are in a report. Drivers 7
+// Parses HID report descriptors, which say where keys, buttons and axes are in a report. Drivers 7
 // Follows HID 1.11 and the HID Usage Tables 1.7
 
 import "kernel:dsa"
 
-REPORT_BYTES_MOST :: 1024 // our choice: a field that ends further in is dropped
+REPORT_BYTES_MOST :: 1024 // our choice: fields that end beyond this are ignored
 FIELDS_MOST :: 32 // our choice, for one interface; a keyboard with a mouse has under ten
-REPORT_IDS_MOST :: 8 // our choice: reports of one interface with something we understand
+REPORT_IDS_MOST :: 8 // our choice: supported reports of one interface
 USAGE_RANGES_MOST :: 32 // our choice, for one item
 PUSH_MOST :: 4 // our choice
 
@@ -30,23 +30,23 @@ USAGE_HAT      :: u16(0x39)
 
 USAGE_ACCELERATOR :: u16(0xC4)
 USAGE_BRAKE       :: u16(0xC5)
-USAGE_ROLLOVER :: u16(0x01) // more keys are down than the keyboard can tell
+USAGE_ROLLOVER :: u16(0x01) // more keys are down than the keyboard can report
 
-// Some elements of one main item: their usages run from first to last.
+// Consecutive elements of one main item, with usages from first to last
 Field :: struct {
 	at:          u32, // in bits, after the report ID
 	count:       u32,
 	size:        u8, // in bits, 1 to 32
 	report:      u8, // its row in Layout.reports
-	array:       bool, // an element names a usage, instead of being its value
+	array:       bool, // each element holds a usage, not a value
 	relative:    bool,
-	pad:         bool, // of a game pad, see hid_pad.odin
+	pad:         bool, // belongs to a game pad, see hid_pad.odin
 	page:        u16,
 	first, last: u16,
 	low, high:   i64, // the logical range. In an array, low stands for `first`
 }
 
-// What a report descriptor says, as far as we understand it.
+// The supported contents of a report descriptor
 Layout :: struct {
 	fields:       [FIELDS_MOST]Field,
 	field_count:  int,
@@ -54,17 +54,17 @@ Layout :: struct {
 	report_count: int,
 	numbered:     bool, // every report begins with its ID
 	longest:      int, // bytes of the longest input report, with the ID
-	kind:         Pad_Kind, // if it is a pad
+	kind:         Pad_Kind, // for a game pad
 }
 
 Key_Set :: [4]u64 // one bit for each usage of the keyboard page up to 255
 
-// What one report says.
+// The state in one report
 Values :: struct {
 	report:        int, // which of Layout.ids
 	keys:          Key_Set,
 	buttons:       u32, // button 1 in the lowest bit
-	keys_valid:    bool, // the report tells all about its keys
+	keys_valid:    bool, // the report has complete key state
 	buttons_valid: bool,
 	x, y, wheel:   i16,
 	pad:           Pad_Values,
@@ -81,11 +81,11 @@ Globals :: struct {
 
 @(private="file")
 Usage_Range :: struct {
-	page:        u16, // 0 is the page in force at the main item
+	page:        u16, // 0: use the global page at the main item
 	first, last: u16,
 }
 
-// Local items, gone after each main item. HID 1.11, 6.2.2.8
+// Local items, reset after each main item. HID 1.11, 6.2.2.8
 @(private="file")
 Locals :: struct {
 	ranges:       [USAGE_RANGES_MOST]Usage_Range,
@@ -94,9 +94,9 @@ Locals :: struct {
 	maximum:      u32,
 	has_minimum:  bool,
 	has_maximum:  bool,
-	extended:     bool, // the minimum had a page of its own
+	extended:     bool, // the minimum included a usage page
 	delimited:    bool,
-	chosen:       bool, // the delimited set has given its usage
+	chosen:       bool, // a usage of the delimited set was already used
 }
 
 // One item of a descriptor. HID 1.11, 6.2.2.2
@@ -115,13 +115,13 @@ Parser :: struct {
 	pushed:  [PUSH_MOST]Globals,
 	pushes:  int,
 	locals:  Locals,
-	bits:    [256]u32, // taken so far by the input report of each ID
+	bits:    [256]u32, // the current size of the input report of each ID
 	depth:   int, // of collections
 	pointer: bool, // inside an application collection of a mouse or a pointer
-	pad:     bool, // or of a game pad or a joystick
+	pad:     bool, // inside one of a game pad or a joystick
 }
 
-// Reads a report descriptor. False if nothing in it is of use. HID 1.11, 6.2.2
+// Parses a report descriptor. False if it has no supported field. HID 1.11, 6.2.2
 report_parse :: proc "contextless" (descriptor: []u8, layout: ^Layout) -> bool {
 	layout^ = {}
 	p := Parser{layout = layout}
@@ -195,7 +195,7 @@ main_item :: proc "contextless" (p: ^Parser, item: Item) {
 	}
 }
 
-// False if a descriptor pushes more than we keep. HID 1.11, 6.2.2.7
+// False if the stack of pushed items overflows. HID 1.11, 6.2.2.7
 @(private="file")
 global_item :: proc "contextless" (p: ^Parser, item: Item) -> bool {
 	g := &p.globals
@@ -262,7 +262,7 @@ usage_add :: proc "contextless" (locals: ^Locals, page, first, last: u16) {
 	}
 }
 
-// Takes a Usage Minimum and Maximum once both are there, in either order.
+// Adds a usage range once both the minimum and the maximum are known, in either order.
 @(private="file")
 range_add :: proc "contextless" (locals: ^Locals) {
 	if !locals.has_minimum || !locals.has_maximum {
@@ -276,12 +276,12 @@ range_add :: proc "contextless" (locals: ^Locals) {
 	}
 }
 
-// Moves past the data of an Input item, and notes the parts of it we understand.
+// Records the supported fields of an Input item, and advances past its data.
 @(private="file")
 input_item :: proc "contextless" (p: ^Parser, flags: u32) {
 	globals, locals := &p.globals, &p.locals
 	bits := &p.bits[globals.id]
-	// Far beyond any report we read, and far from overflowing.
+	// Far above any supported report, and far below an overflow
 	BITS_MOST :: u64(1) << 20
 	at := u64(bits^)
 	size, count := u64(globals.size), u64(globals.count)
@@ -291,7 +291,7 @@ input_item :: proc "contextless" (p: ^Parser, flags: u32) {
 	if constant || size == 0 || size > 32 || at >= REPORT_BYTES_MOST * 8 {
 		return
 	}
-	// The ID takes the first byte of the longest report.
+	// The report ID adds a byte.
 	count = min(count, ((REPORT_BYTES_MOST - 1) * 8 - min(at, (REPORT_BYTES_MOST - 1) * 8)) / size)
 
 	// A maximum such as 255 written in one byte reads as -1. HID 1.11, 6.2.2.7
@@ -300,7 +300,7 @@ input_item :: proc "contextless" (p: ^Parser, flags: u32) {
 		high = globals.high_unsigned
 	}
 
-	before := u64(0) // usages of the ranges gone by
+	before := u64(0) // usages in the previous ranges
 	for range, i in locals.ranges[:locals.count] {
 		length := u64(range.last - range.first) + 1
 		field := Field {
@@ -315,7 +315,7 @@ input_item :: proc "contextless" (p: ^Parser, flags: u32) {
 			high     = high,
 		}
 		if variable {
-			// One element for each usage, and the rest go with the last one.
+			// One usage for each element. Further elements use the last usage.
 			if before >= count {
 				break
 			}
@@ -376,7 +376,7 @@ field_add :: proc "contextless" (layout: ^Layout, field: Field, id: u8) {
 	layout.field_count += 1
 }
 
-// Walks one report. False if it is none that we understand. HID 1.11, 8
+// Parses one report. False if it is not a supported one. HID 1.11, 8
 report_decode :: proc "contextless" (layout: ^Layout, report: []u8) -> (values: Values, ok: bool) {
 	data := report
 	id := u8(0)
@@ -404,7 +404,7 @@ report_decode :: proc "contextless" (layout: ^Layout, report: []u8) -> (values: 
 		size := int(field.size)
 		for i in 0 ..< int(field.count) {
 			at := int(field.at) + i * size
-			if at + size > len(data) * 8 { // the report is shorter than it should be
+			if at + size > len(data) * 8 { // the report is too short
 				keys_cut ||= field.page == PAGE_KEYBOARD
 				buttons_cut ||= field.page == PAGE_BUTTON
 				pad_cut ||= field.pad
@@ -418,7 +418,7 @@ report_decode :: proc "contextless" (layout: ^Layout, report: []u8) -> (values: 
 			if field.array {
 				usage = i64(field.first) + value - field.low
 				if value < field.low || value > field.high || usage > i64(field.last) {
-					continue // no control. HID 1.11, 6.2.2.5
+					continue // a null value. HID 1.11, 6.2.2.5
 				}
 			} else {
 				usage = min(i64(field.first) + i64(i), i64(field.last))
@@ -455,7 +455,7 @@ report_decode :: proc "contextless" (layout: ^Layout, report: []u8) -> (values: 
 	return values, true
 }
 
-// The unsigned number in `size` bits from bit `at` on, which lie inside data. HID 1.11, 5.8
+// Reads `size` bits at bit `at` as an unsigned number. The caller checks the bounds. HID 1.11, 5.8
 @(private="file")
 bits_read :: proc "contextless" (data: []u8, at, size: int) -> i64 {
 	gathered := u64(0)
