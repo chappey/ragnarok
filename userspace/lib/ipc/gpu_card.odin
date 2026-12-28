@@ -1,8 +1,8 @@
 #+vet !unused-procedures
 package ipc
 
-// What a Gpu_Command may say of sizes and places. The kernel asks this before the card gets anything. It needs no machine,
-// so a test on a host can as well. Kernel ABI 6.8, Drivers 4.11
+// Validates the sizes and offsets of a Gpu_Command. The kernel calls this before it passes a command to the graphics card.
+// Kernel ABI 6.8, Drivers 4.11
 
 GPU_LEVELS_MOST  :: 14 // smaller copies: as many as a side of GPU_SIDE_MOST has
 GPU_SAMPLES_MOST :: 8
@@ -60,8 +60,8 @@ gpu_make_check :: proc "contextless" (c: ^Gpu_Command) -> (made: Gpu_Made, ok: b
 }
 
 /*
-Whether all that a Put or Get names is there, in the resource and in the `data_bytes` that are shared. Places are taken away
-from sizes and never added to each other, as a sum of two u32 can start again at 0.
+Whether a Put or Get stays within the resource and within the `data_bytes` of shared memory. It subtracts offsets from
+sizes instead of adding a count to an offset, as the sum of two u32 can overflow.
 */
 gpu_move_check :: proc "contextless" (c: ^Gpu_Command, made: Gpu_Made, data_bytes: u64) -> bool {
 	if made.layers == 0 || c.level > made.levels || made.samples > 1 { // of one with several samples only a copy can be read

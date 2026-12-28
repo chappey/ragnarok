@@ -6,77 +6,77 @@ import "lib:filepath"
 import "lib:fmt"
 import "lib:strings"
 import "lib:sys"
+import "lib:text/utf8"
 
 /*
-Files: a client sends requests to the service of a volume. Both write the same page, by turns. The
-service keeps what the client has open. Services 3
+Files: requests of a client to the service of one volume, FAT or exFAT. Client and service share a Fs_Channel and take
+turns. Each client has at most one file or folder open for reading and one new file being written. Services 3
 */
 
 PATH_BYTES_MOST :: 1024 // our choice
-NAME_UNITS_MOST :: 255 // of UTF-16, on FAT32 and exFAT
-NAME_BYTES_MOST :: 3 * NAME_UNITS_MOST // of UTF-8: what takes four bytes there is two units
-FILE_BYTES      :: 64 * 1024 // what one Read or Write moves
+NAME_UNITS_MOST :: 255 // UTF-16 units, on FAT32 and exFAT
+NAME_BYTES_MOST :: 3 * NAME_UNITS_MOST // in UTF-8: a character of four bytes is two units
+FILE_BYTES      :: 64 * 1024 // the most that one Read or Write moves
 
 Fs_Op :: enum u32 {
 	None,
 	Open, // the file or folder at `path`
-	Next, // the next entry of the open folder from the place `offset` on, which then is the place after it
-	Read, // `count` bytes of the open file from `offset` on
-	Create, // a file at `path`, in place of one that is there
-	Write, // add the first `count` bytes of `data` to it: FILE_BYTES, or less in the last chunk
-	Patch, // write the first `count` bytes of `data` over what was written to it, from `offset` on
-	Keep, // its end: from now on it is there. Or
-	Forget, // everything is as it was
+	Next, // reads the entry at `offset` of the open folder, and sets `offset` to the one after it
+	Read, // up to `count` bytes of the open file, from `offset`
+	Create, // begins a new file for `path`. A file already there stays until Keep
+	Write, // appends `count` bytes of `data` to the new file: FILE_BYTES in all chunks but the last
+	Patch, // overwrites `count` bytes of the new file, from `offset`
+	Keep, // puts the new file in place, dated `modified`
+	Forget, // drops the new file
 	Remove, // the file or empty folder at `path`
-	Rename, // what is at `path`, to `name` in the same folder
-	Make_Directory, // an empty one at `path`
-	Move, // what is at `path`, to the path that is the first `count` bytes of `data`, with all in it
-	Write_At, // the first `count` bytes of `data` into the file at `path` itself, from `offset` on, which is its end at most
-	Truncate, // cuts the file at `path` to `offset` bytes, or fewer if it has fewer
-	Reopen, // the file or folder at `path`, if it still is what `opened` says, see fs_call
-	Room, // how many bytes the volume has, in `size`, how many are free, in `offset`, and how many it gives at a time, in `count`
-	Check, // goes on with looking over the whole volume for damage, or begins. `data` then has a Fs_Check. With `count` 1: stop
-	Repair, // the same, and then puts right what can be without losing anything
+	Rename, // `path` to `name`, in the same folder
+	Make_Directory, // at `path`
+	Move, // `path`, with everything in it, to the path in the first `count` bytes of `data`
+	Write_At, // writes `count` bytes of `data` into the file at `path`, in place. `offset` is at most the file's size
+	Truncate, // cuts the file at `path` to `offset` bytes. A shorter file stays as it is
+	Reopen, // opens `path` only if it still matches `opened`, see fs_call
+	Room, // returns the volume's bytes in `size`, the free ones in `offset`, and those of a cluster in `count`
+	Check, // begins or continues a check of the whole volume, and returns a Fs_Check in `data`. `count` 1 stops it
+	Repair, // as Check, then fixes what can be fixed without losing data
 }
 
 Fs_Error :: enum u32 {
 	None,
-	No_Volume, // the partition holds no volume that the service reads; from init: none can be written, for what needs one
-	Not_Found, // or, after Next, the end of the folder
+	No_Volume, // the partition has no FAT or exFAT volume. From init: no volume is writable
+	Not_Found, // for Next: the end of the folder
 	Broken, // the disk failed or the volume is damaged
-	Refused, // nothing can be written there or have that name
-	Exists, // something has that name already
+	Refused, // not writable, not allowed, or not a valid name
+	Exists,
 	Not_Empty,
 	Full,
-	Busy, // that file is being written, or the client already writes one, or too many are being written there
-	No_Memory, // from init: for what was to be started or connected
-	Not_Open, // what was open to read or to write is not any more: another file took its name, or the service started again
+	Busy, // the file is being written, the client or the service has no room for another new file, or the caller gave up
+	No_Memory, // from init, when starting or connecting something
+	Not_Open, // the open or new file is gone: it was replaced, or the service restarted
 }
 
-// Tells a file or folder from another that has its path later.
+// Tells whether a path still leads to the same file or folder.
 Fs_Identity :: struct {
-	size:     u64, // as in the channel
+	size:     u64,
 	modified: i64,
-	contents: u64, // other ones have another number, also if size and time are the same
+	contents: u64, // chosen by the service. Differs for a replacement even if size and time are equal
 }
 
 Fs_Channel :: struct #align (4096) {
 	turn:         Turn,
 	op:           Fs_Op,
 	error:        Fs_Error,
-	count:        u32, // of a Read; in the response, what there was
+	count:        u32, // bytes wanted by Read, and in the response the bytes read
 	offset:       u64,
-	size:         u64, // the response to Open and Next
+	size:         u64, // response to Open and Next
 	is_directory: b32,
 	path_count:   u32,
-	name_count:   u32, // in the response to Next, and for Rename
+	name_count:   u32, // response to Next, or set for Rename
 	path:         [PATH_BYTES_MOST]u8,
 	name:         [NAME_BYTES_MOST]u8,
-	// Seconds since 1970 in UTC. In the response to Open and Next 0 is not known; for Keep and Make_Directory it is now.
-	modified:     i64,
-	generation:   u64, // rises when something at or below what the client was given has changed, see fs_watch
-	watches:      b32, // by the client: it wants to be woken then
-	// What the last Open has found, and by which path. They outlive the service, for Reopen.
+	modified:     i64, // Unix seconds, UTC. 0: unknown after Open and Next, the current time for Keep and Make_Directory
+	generation:   u64, // rises with each change at or below the client's root, see fs_watch
+	watches:      b32, // by the client: wake it when `generation` rises
+	// The last Open, for Reopen. Kept here because the channel outlives the service.
 	opened:            Fs_Identity,
 	opened_path_count: u32,
 	opened_path:       [PATH_BYTES_MOST]u8,
@@ -102,11 +102,11 @@ fs_error_text :: proc "contextless" (error: Fs_Error) -> string {
 		.No_Memory = "Not enough memory",
 		.Not_Open  = "The file was replaced, or its volume restarted",
 	}
-	return texts[error] if error <= max(Fs_Error) else texts[.Broken] // it may come from outside
+	return texts[error] if error <= max(Fs_Error) else texts[.Broken] // shared memory can hold any value
 }
 
-// True for a path that can only lead down from wherever it is put: names with a slash between them, and
-// none of them empty, "." or "..". Security 3.3
+// Whether a path cannot leave the folder it is appended to: names separated by single slashes, none of them "." or
+// "..". The empty path is the folder itself. Security 3.3
 path_is_below :: proc "contextless" (path: string) -> bool {
 	start := 0
 	for end in 0 ..= len(path) {
@@ -121,7 +121,7 @@ path_is_below :: proc "contextless" (path: string) -> bool {
 	return true
 }
 
-// Takes the first name off a path of names with a slash between them. False once there is none.
+// Splits the first name off `path`. False once `path` is empty.
 path_next :: proc "contextless" (path: ^string) -> (name: string, ok: bool) {
 	if path^ == "" {
 		return
@@ -135,7 +135,7 @@ path_next :: proc "contextless" (path: ^string) -> (name: string, ok: bool) {
 	return rest[:end], true
 }
 
-// How long a name is on a volume, which is what counts against NAME_UNITS_MOST.
+// The length of a name in UTF-16 units, as volumes count it. The limit is NAME_UNITS_MOST.
 name_units :: proc "contextless" (name: string) -> (count: int) {
 	for c in name {
 		count += 1 if c < 0x10000 else 2
@@ -143,7 +143,7 @@ name_units :: proc "contextless" (name: string) -> (count: int) {
 	return
 }
 
-// The start of a name that has so many units at most, up to a whole character.
+// Cuts a name to at most `units` UTF-16 units, never within a character.
 name_cut :: proc "contextless" (name: string, units: int) -> string {
 	left := units
 	for c, at in name {
@@ -155,37 +155,37 @@ name_cut :: proc "contextless" (name: string, units: int) -> string {
 	return name
 }
 
-// A name for what may not take the place of something: "a-2.txt" is the second for "a.txt". The part in front of the
-// number is cut if the volume could not take the name otherwise, with `room` for more units behind it.
+// Makes an alternative to a name that is taken: number 2 of "a.txt" is "a-2.txt", and number 1 the name itself. Cuts the
+// part before the number so that the result, plus `room` units for the caller to append, fits into NAME_UNITS_MOST.
 name_numbered :: proc "contextless" (into: ^[NAME_BYTES_MOST]u8, name: string, number: int, room := 0) -> string {
 	dot := len(name) - len(filepath.ext(name))
 	digits: [16]u8
 	behind := fmt.bprintf(digits[:], "-%i", number) if number > 1 else ""
 	left := NAME_UNITS_MOST - room - len(behind)
-	if name_units(name[dot:]) >= left { // that is no ending of a file
+	if name_units(name[dot:]) >= left { // too long for an extension: cut it like the rest
 		dot = len(name)
 	}
 	return fmt.bprintf(into[:], "%s%s%s", name_cut(name[:dot], left - name_units(name[dot:])), behind, name[dot:])
 }
 
 /*
-Many names one after another, as lists of files have them: most take 20 bytes or so, and none of them 765. What names_add
-returns stays where it is until names_clear, which keeps the memory. For up to NAMES_MOST names.
+An arena for up to NAMES_MOST file names. It grows by blocks, as most names take about 20 bytes but any may take
+NAME_BYTES_MOST. Names stay in place until names_clear, which keeps the blocks for reuse.
 */
 Names :: struct {
-	parts: [5][^]u8, // of NAMES_LEAST bytes, and each has twice as many as the one before
-	at:    int, // the part that is being filled
-	used:  int, // bytes of that
+	parts: [5][^]u8, // NAMES_LEAST bytes in the first, and twice as many in each next one
+	at:    int, // the block being filled
+	used:  int, // bytes used in it
 }
 NAMES_MOST  :: 4096
 NAMES_LEAST :: 128 << 10
-#assert(NAMES_LEAST * 31 >= (NAMES_MOST + 5) * NAME_BYTES_MOST) // all parts, each with room left for a name that did not fit
+#assert(NAMES_LEAST * 31 >= (NAMES_MOST + 5) * NAME_BYTES_MOST) // each block may waste the space of one name at its end
 
 names_clear :: proc "contextless" (n: ^Names) {
 	n.at, n.used = 0, 0
 }
 
-// What it has taken so far.
+// The bytes of all blocks allocated so far.
 names_memory :: proc "contextless" (n: ^Names) -> (bytes: int) {
 	for part, i in n.parts {
 		bytes += NAMES_LEAST << uint(i) if part != nil else 0
@@ -208,14 +208,14 @@ names_add :: proc "contextless" (n: ^Names, name: string) -> string {
 
 // -- The client --
 
-// A connection to one volume, as its message told.
+// A connection to one volume.
 Files :: struct {
 	id:       u32,
-	volume:   u32,
+	volume:   u32, // the partition's number
 	writable: bool,
 	peer:     sys.Handle,
 	region:   sys.Handle,
-	channel:  ^Fs_Channel, // nil: there is none
+	channel:  ^Fs_Channel, // nil: not connected
 }
 
 files_open :: proc "contextless" (m: ^Message) -> Files {
@@ -227,7 +227,7 @@ files_close :: proc "contextless" (f: ^Files) {
 	f^ = {}
 }
 
-// Gives a connection back for good, so that there is room for others.
+// Closes a connection and tells init, which frees its slot. files_close alone is for one that init has ended.
 files_leave :: proc "contextless" (f: ^Files) {
 	if f.channel != nil {
 		g_start.request.id = f.id
@@ -237,45 +237,46 @@ files_leave :: proc "contextless" (f: ^Files) {
 }
 
 /*
-One request and its response. A service that ends meanwhile is started again, and responds Broken. It knows nothing of
-what was open, so a Read or Next opens that once more and goes on, but only if it is still the same. If not, that is
-Not_Open, and never what an end looks like. Services 3.9
+Sends one request and waits for its response. If the service crashes, init restarts it, and the new one has nothing open:
+Read and Next then reopen the same file and try once more. If it was replaced meanwhile, they return Not_Open, so that
+nobody takes that for the end of the file. All other requests return Broken. Services 3.9
 */
 fs_call :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "", modified: i64 = 0) -> Fs_Error {
 	c := f.channel
 	if c == nil || (op != .Read && op != .Next) {
 		return fs_call_once(f, op, path, name, modified)
 	}
-	offset, count := c.offset, c.count // a service that ended in the middle may have written there
+	offset, count := c.offset, c.count // the service may overwrite them before it crashes
 	error := fs_call_once(f, op)
 	if error != .Not_Open {
 		return error
 	}
-	if fs_call_once(f, .Reopen, string(c.opened_path[:min(c.opened_path_count, PATH_BYTES_MOST)])) != .None {
-		return .Not_Open
+	error = fs_call_once(f, .Reopen, string(c.opened_path[:min(c.opened_path_count, PATH_BYTES_MOST)]))
+	if error != .None {
+		return .Busy if error == .Busy else .Not_Open // Busy: g_fs_wait gave up, and the file may still be the same
 	}
 	c.offset, c.count = offset, count
 	return fs_call_once(f, op)
 }
 
 /*
-What a program does while a volume has not responded since `since_us`, so that a disk that hangs does not stop its window:
-sleep until anything happens, and take in what needs no volume. The connection in use has to stay as it is. False gives up,
-which only what changes nothing can: that is Busy. What is asked for next on this connection first waits until the volume has
-responded after all, in the same way. nil: only sleep. Services 3.14
+Called instead of sleeping while a volume has not responded since `since_us`, so that a program's window survives a disk
+that hangs. It has to sleep until the next event, and may handle whatever does not use the connection g_fs_waited.
+Returning false gives up: a request that only reads then returns Busy, and any other goes on waiting. The next request on
+that connection first waits for the late response. nil: only sleep. Services 3.14
 */
 g_fs_wait: proc "contextless" (since_us: u64) -> bool
-g_fs_waited: Files // the connection that it is called for
+g_fs_waited: Files // the connection that g_fs_wait is called for
 
-// Whether nothing on the volume changes by it, so that it can be given up.
+// Whether an operation leaves the volume as it is, so that a caller can give it up.
 fs_only_reads :: proc "contextless" (op: Fs_Op) -> bool {
 	return op == .Open || op == .Reopen || op == .Next || op == .Read || op == .Room
 }
 
 /*
-Busy until a request that was given up has its response, which is thrown away here. Until then the service may still write
-to the channel. So whoever puts something there before fs_begin asks this first: else a late response could take the place
-of the path that a file is moved to, or of the bytes that go into it.
+Returns Busy while a request that was given up has no response yet, and drops that response once it is there. Call this
+or fs_await before writing to the channel: until then the service may still write there, and could overwrite the target of
+a Move or the bytes of a Write.
 */
 fs_free :: proc "contextless" (f: ^Files) -> Fs_Error {
 	if f.channel == nil {
@@ -288,7 +289,7 @@ fs_free :: proc "contextless" (f: ^Files) -> Fs_Error {
 	return .None
 }
 
-// The same, but it waits for that response as for any other. Busy if that was given up as well.
+// As fs_free, but waits for the late response. Busy if g_fs_wait gives that up as well.
 fs_await :: proc "contextless" (f: ^Files) -> (error: Fs_Error) {
 	error = fs_free(f)
 	if error != .Busy || g_fs_wait == nil {
@@ -301,7 +302,7 @@ fs_await :: proc "contextless" (f: ^Files) -> (error: Fs_Error) {
 			break
 		}
 	}
-	sys.event_raise(g_start.wake) // whatever else that was for
+	sys.event_raise(g_start.wake) // the wait may have consumed an event meant for the main loop
 	return
 }
 
@@ -319,11 +320,11 @@ fs_call_once :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := ""
 			return .Busy
 		}
 	}
-	sys.event_raise(g_start.wake) // whatever else that was for
+	sys.event_raise(g_start.wake) // as in fs_await
 	return fs_end(f)
 }
 
-// Gives a file or folder another place on the volume, or in what the client was given of it.
+// Moves a file or folder. Both paths start at what the client was given.
 fs_move :: proc "contextless" (f: ^Files, from, to: string) -> Fs_Error {
 	if f.channel == nil || len(to) > PATH_BYTES_MOST {
 		return .Refused
@@ -333,8 +334,8 @@ fs_move :: proc "contextless" (f: ^Files, from, to: string) -> Fs_Error {
 	return fs_call(f, .Move, from)
 }
 
-// Writes over a part of a file, or on at its end. It is no whole new file as with Create: if the power goes in the
-// middle, a part of it is there. Services 3.8
+// Overwrites part of a file in place, or appends to it. Not atomic: a power cut can leave part of the bytes written.
+// Services 3.8
 fs_write_at :: proc "contextless" (f: ^Files, path: string, offset: u64, bytes: []u8) -> Fs_Error {
 	fs_await(f) or_return
 	for done := 0; done < len(bytes); {
@@ -346,42 +347,41 @@ fs_write_at :: proc "contextless" (f: ^Files, path: string, offset: u64, bytes: 
 	return .None
 }
 
-// How much there is on a volume, for whoever has all of it.
 Fs_Room :: struct {
 	total, free: u64, // bytes
-	unit:        u64, // whatever takes room takes a multiple of that
+	unit:        u64, // bytes of a cluster: files and folders take whole ones
 }
 
-// Nobody else learns that, and neither does anybody of a volume that is never written: that is Refused. It changes
-// nothing about what is open. Services 3.10
+// Returns the size of a volume and its free space. Refused unless init allows it for this connection (Message.room), and
+// for a volume that is never written. What is open stays open. Services 3.10
 fs_room :: proc "contextless" (f: ^Files) -> (room: Fs_Room, error: Fs_Error) {
 	fs_call(f, .Room) or_return
 	c := f.channel
 	return {c.size, min(c.offset, c.size), max(u64(c.count), 1)}, .None
 }
 
-// What was found on a volume so far, and what Repair has done there. Services 3.11, 3.12
+// The findings of a Check so far, and what Repair has done. Services 3.11, 3.12
 Fs_Check :: struct {
 	state:       Fs_Check_State,
-	place_count: u32,
-	done, all:   u64, // clusters looked at, about
+	place_count: u32, // of `places`
+	done, all:   u64, // clusters, for a progress bar: not exact
 	files, folders: u64,
 	unit:        u64, // bytes of a cluster
-	lost:        u64, // clusters that are taken, and nothing leads there
-	bad:         u64, // those among them that the disk is said not to keep, which is as it should be
-	free:        u64, // clusters that something leads to, and that are marked as free
-	shared:      u64, // clusters that something led to before
-	damaged:     u64, // folders and files of which not all can be known
-	tails:       u64, // files whose chain of clusters goes on behind their end, which harms nothing
-	is_marked:   b32, // a change to the volume did not come to its end
-	// What Repair would do, or could not:
-	pieces:      u32, // files that it makes of the lost clusters
-	pairs:       u32, // of two names for the same file, one goes. The places say which: Twice
+	lost:        u64, // clusters marked as used that belong to no file
+	bad:         u64, // clusters marked as bad, which is not damage
+	free:        u64, // clusters of a file that are marked as free
+	shared:      u64, // clusters that belong to more than one file
+	damaged:     u64, // files and folders that cannot be read as a whole
+	tails:       u64, // files with clusters past their end, which is harmless
+	is_marked:   b32, // the volume is marked dirty: a change was interrupted
+	// What Repair would do, or why it cannot:
+	pieces:      u32, // files that it would make from the lost clusters
+	pairs:       u32, // files with two names, of which it would remove one. See Twice
 	problem:     Fs_Problem,
-	// What it did:
-	made:        u32, // files, of lost clusters
-	made_in:     u32, // the folder for them is found-<this>
-	is_cleared:  b32, // the volume is not marked any more
+	// What Repair did:
+	made:        u32, // files made from lost clusters
+	made_in:     u32, // the number in their folder's name, found-<number>
+	is_cleared:  b32, // it removed the dirty mark
 	removed_count: u32,
 	removed:     [CHECK_PAIRS]Fs_Place,
 	places:      [CHECK_PLACES]Fs_Place,
@@ -389,42 +389,42 @@ Fs_Check :: struct {
 #assert(size_of(Fs_Check) <= FILE_BYTES)
 
 CHECK_PLACES :: 16 // our choice: more than anybody reads
-CHECK_PAIRS :: 4 // our choice: one power cut leaves one at most
-CHECK_PATH_BYTES :: 256 // our choice: a longer path is cut at its start
+CHECK_PAIRS :: 4 // our choice: one power cut leaves at most one
+CHECK_PATH_BYTES :: 256 // our choice: a longer path loses its start
 
 Fs_Check_State :: enum u32 {
 	Going,
 	Sound,
-	Lost, // only clusters that nothing leads to
-	Damaged, // more than that, so nobody can be sure which clusters are lost
-	Changed, // somebody wrote to the volume meanwhile, so nothing is known
+	Lost, // the only fault is lost clusters
+	Damaged, // other faults too, so the count of lost clusters cannot be trusted
+	Changed, // the volume was written meanwhile, which voids the result
 }
 
-// Why Repair leaves lost clusters as they are
+// Why Repair cannot recover the lost clusters
 Fs_Problem :: enum u32 {
 	None,
-	No_Room, // for the folder
-	Too_Many, // files, or folders of that name
+	No_Room, // for the folder found-<number>
+	Too_Many, // files to make, or folders with such a name
 	No_Memory,
 }
 
 Fs_Place :: struct {
 	kind:  Fs_Place_Kind,
-	count: [2]u32,
-	path:  [2][CHECK_PATH_BYTES]u8, // from the top of the volume. The second is for Shared
+	count: [2]u32, // bytes in each `path`
+	path:  [2][CHECK_PATH_BYTES]u8, // from the root of the volume. The second only for Shared and Twice
 }
 
 Fs_Place_Kind :: enum u32 {
-	Entry, // a folder with an entry that makes no sense
-	Chain, // a file or folder whose clusters are not all there
-	Deep, // a folder too far down to look into
-	Free, // its clusters are marked as free, so the next file takes them
-	Shared, // two that have the same clusters
-	Twice, // that too, but only the names differ, as when the power goes while a file is moved. The first one stays
+	Entry, // a folder with an invalid entry
+	Chain, // a file or folder with a broken cluster chain
+	Deep, // a folder nested too deeply to check
+	Free, // its clusters are marked as free, so a new file would overwrite them
+	Shared, // two files that share clusters
+	Twice, // one file with two names, as after a power cut during a move. Repair keeps the first
 }
 
-// One step of it, after which others get their turn. It is over once `state` is not Going. Only for whoever has a whole
-// volume. Busy while a file is being written there, or if another program is looking.
+// Runs one step of a check, so that other clients get their turn between two steps. Call it while `state` is Going.
+// Only for a client with a whole volume. Busy while a file is being written, or another program checks the volume.
 fs_check :: proc "contextless" (f: ^Files, stop := false) -> (check: ^Fs_Check, error: Fs_Error) {
 	fs_await(f) or_return
 	f.channel.count = 1 if stop else 0
@@ -432,22 +432,20 @@ fs_check :: proc "contextless" (f: ^Files, stop := false) -> (check: ^Fs_Check, 
 	return (^Fs_Check)(&f.channel.data), .None
 }
 
-// The same, but it changes the volume, and nobody else can until it is over. Ask the user first, with what fs_check says.
+// As fs_check, but also repairs, and blocks all other writes until it is done. Show the user the result of fs_check first.
 fs_repair :: proc "contextless" (f: ^Files) -> (check: ^Fs_Check, error: Fs_Error) {
-	if f.channel == nil {
-		return nil, .Broken
-	}
 	fs_call(f, .Repair) or_return
 	return (^Fs_Check)(&f.channel.data), .None
 }
 
+// Cuts a file in place. A file that is shorter already stays as it is.
 fs_truncate :: proc "contextless" (f: ^Files, path: string, size: u64) -> Fs_Error {
 	fs_await(f) or_return
 	f.channel.offset = size
 	return fs_call(f, .Truncate, path)
 }
 
-// The same for whoever cannot wait: fs_begin, and once fs_busy says no, fs_end.
+// Sends a request without waiting. Call fs_end for the result once fs_busy returns false.
 fs_begin :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "", modified: i64 = 0) -> Fs_Error {
 	c := f.channel
 	if c == nil {
@@ -460,7 +458,7 @@ fs_begin :: proc "contextless" (f: ^Files, op: Fs_Op, path := "", name := "", mo
 	c.op = op
 	c.path_count = u32(copy(c.path[:], path))
 	if op == .Keep || op == .Make_Directory {
-		c.modified = modified // or else what the last Open found would still be there
+		c.modified = modified // always, as the date of the last Open is still there
 	}
 	if op == .Rename {
 		c.name_count = u32(copy(c.name[:], name))
@@ -486,7 +484,7 @@ fs_end :: proc "contextless" (f: ^Files) -> Fs_Error {
 	return error if responded else .Broken
 }
 
-// The next chunk of the open file, from `offset` on; empty at its end. It stays until the next call.
+// Reads up to `bytes` of the open file from `offset`. Empty at its end. `data` is in the channel: the next call overwrites it.
 fs_read :: proc "contextless" (f: ^Files, offset: u64, bytes := FILE_BYTES) -> (data: []u8, error: Fs_Error) {
 	fs_await(f) or_return
 	c := f.channel
@@ -495,8 +493,7 @@ fs_read :: proc "contextless" (f: ^Files, offset: u64, bytes := FILE_BYTES) -> (
 	return c.data.bytes[:min(c.count, FILE_BYTES)] if error == .None else nil, error
 }
 
-// Reads the file that is open from its start, until `into` is full or the file ends. If there is an error, what
-// came before it is there.
+// Reads the open file from its start until `into` is full or the file ends. After an error, `count` bytes are valid.
 fs_load :: proc "contextless" (f: ^Files, into: []u8) -> (count: int, error: Fs_Error) {
 	for count < len(into) {
 		data := fs_read(f, u64(count), min(len(into) - count, FILE_BYTES)) or_return
@@ -508,8 +505,8 @@ fs_load :: proc "contextless" (f: ^Files, into: []u8) -> (count: int, error: Fs_
 	return
 }
 
-// Reads all of `into` from the file that is open, from `offset` on, or fails. It is what the readers of `.zip`, `.docx` and
-// `.xlsx` call for their bytes, so the ^Files comes as a rawptr.
+// Fills `into` from the open file at `offset`, or fails. `files` is a ^Files, passed as a rawptr because this is the read
+// callback of the readers for .zip, .docx and .xlsx.
 fs_fill :: proc "contextless" (files: rawptr, offset: u64, into: []u8) -> bool {
 	for done := 0; done < len(into); {
 		data, error := fs_read((^Files)(files), offset + u64(done), min(len(into) - done, FILE_BYTES))
@@ -521,17 +518,7 @@ fs_fill :: proc "contextless" (files: rawptr, offset: u64, into: []u8) -> bool {
 	return true
 }
 
-// Saves a file of at most FILE_BYTES as a whole, or leaves what was there.
-fs_save :: proc "contextless" (f: ^Files, path, text: string) -> Fs_Error {
-	fs_call(f, .Create, path) or_return
-	f.channel.count = u32(copy(f.channel.data.bytes[:], text))
-	if error := fs_call(f, .Write); error != .None {
-		fs_call(f, .Forget)
-		return error
-	}
-	return fs_call(f, .Keep)
-}
-// Has the service wake this program when the file changes, or something in the folder. `seen` is for fs_changed.
+// Asks the service to wake this program when anything at or below what it was given changes. Pass `seen` to fs_changed.
 fs_watch :: proc "contextless" (f: ^Files) -> (seen: u64) {
 	if f.channel == nil {
 		return 0
@@ -540,8 +527,8 @@ fs_watch :: proc "contextless" (f: ^Files) -> (seen: u64) {
 	return intrinsics.atomic_load(&f.channel.generation)
 }
 
-// Whether something has changed since the last time that this said so. What was open may be another file by now, or
-// gone: a Read of that is Not_Open, so Open it again.
+// Whether anything changed since `seen`, which it updates. The open file may be replaced by then: Read returns Not_Open,
+// so Open it again.
 fs_changed :: proc "contextless" (f: ^Files, seen: ^u64) -> bool {
 	if f.channel == nil {
 		return false
@@ -559,21 +546,22 @@ CLIENTS_MOST :: 64 // our choice
 @(private)
 Fs_Client :: struct {
 	using files: Files,
-	single:      bool,
-	room:        bool, // it may ask how much there is
+	single:      bool, // `root` is one file, not a folder
+	room:        bool, // it may use Room
 	root_count:  int,
-	root:        [PATH_BYTES_MOST]u8, // what the client is confined to
-	making:      [PATH_BYTES_MOST]u8, // the path of its last Create, which a Keep does not say again
+	root:        [PATH_BYTES_MOST]u8, // the client is confined to this path and what is below
+	making:      [PATH_BYTES_MOST]u8, // the path of its last Create, for Keep, which comes without one
 	making_count: int,
 }
 
 @(private)
 g_clients: [CLIENTS_MOST]Fs_Client
 
-// Handles one request: with `path` from the top of the volume, and data in the channel.
+// Handles one request that fs_request_handle allowed. `path` starts at the root of the volume. For Move `name` is the
+// target, also from the root.
 Fs_Handler :: #type proc "contextless" (client: int, c: ^Fs_Channel, op: Fs_Op, path, name: string) -> Fs_Error
 
-// Serves whoever init connects, for ever. `gone` is told of a client that left.
+// The main loop of a file system service. Calls `gone` when a client disconnects.
 fs_serve :: proc "contextless" (handler: Fs_Handler, gone: proc "contextless" (client: int)) -> ! {
 	for {
 		for m in message_pop() {
@@ -614,12 +602,12 @@ fs_client_add :: proc "contextless" (m: ^Message) {
 		}
 		client = {files = files, single = bool(m.single), room = bool(m.room)}
 		client.root_count = copy(client.root[:], m.text[:min(m.text_count, PATH_BYTES_MOST)])
-		// A request to the one before us: what it knew of this client is gone.
+		// The service has crashed and this is its next run, which does not know what the client had open.
 		if m.restored {
-			fs_tell(&client) // it may have ended between a change and telling of it
+			fs_tell(&client) // the crash may have come between a change and its fs_tell
 			if intrinsics.atomic_load(&client.channel.turn) == .Requested {
 				op := intrinsics.volatile_load(&client.channel.op)
-				fs_respond(&client, .Not_Open if op == .Read || op == .Next else .Broken) // those two can be done again
+				fs_respond(&client, .Not_Open if op == .Read || op == .Next else .Broken) // fs_call repeats these two
 			}
 		}
 		return
@@ -627,7 +615,7 @@ fs_client_add :: proc "contextless" (m: ^Message) {
 	connection_drop(m)
 }
 
-// The response to Open and Reopen, once the service has found what is at the path.
+// Completes an Open or Reopen: `found` is what is at the path now.
 fs_opened :: proc "contextless" (c: ^Fs_Channel, op: Fs_Op, found: Fs_Identity, is_directory: bool) -> Fs_Error {
 	if op == .Reopen {
 		return .None if intrinsics.volatile_load(&c.opened) == found else .Not_Open
@@ -644,6 +632,7 @@ fs_respond :: proc "contextless" (client: ^Fs_Client, error: Fs_Error) {
 	sys.event_raise(client.peer)
 }
 
+// Checks a request against the client's rights and root, passes it to `handler`, and tells watching clients of the change.
 @(private)
 fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handler: Fs_Handler) -> Fs_Error {
 	@(static) path: [PATH_BYTES_MOST]u8
@@ -656,7 +645,7 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 		if !client.room {
 			return .Refused
 		}
-	case .Check, .Repair: // tells names from everywhere
+	case .Check, .Repair: // both report paths from the whole volume
 		if client.single || client.root_count > 0 || op == .Repair && !client.writable {
 			return .Refused
 		}
@@ -665,7 +654,7 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 			return .Refused
 		}
 	}
-	// Our own copies, as the client can still write there. What it asks for goes behind its root.
+	// Check private copies, as the client can still change the channel. Its paths are appended to its root.
 	at := copy(path[:], client.root[:client.root_count])
 	given := int(min(intrinsics.volatile_load(&c.path_count), PATH_BYTES_MOST))
 	if given > 0 {
@@ -703,7 +692,7 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 	}
 	if at == 0 || (at == client.root_count && !client.single) {
 		#partial switch op {
-		case .Create, .Remove, .Rename, .Make_Directory, .Move, .Write_At, .Truncate: return .Refused // its root itself
+		case .Create, .Remove, .Rename, .Make_Directory, .Move, .Write_At, .Truncate: return .Refused // never the root itself
 		}
 	}
 	if client.single && (op == .Rename || op == .Move) {
@@ -715,7 +704,7 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 		case .Create:
 			client.making_count = copy(client.making[:], path[:at])
 		case .Repair:
-			fs_change_tell("") // it can be anywhere
+			fs_change_tell("") // Repair can change any path
 		case .Keep:
 			fs_change_tell(string(client.making[:client.making_count]))
 		case .Remove, .Make_Directory, .Write_At, .Truncate:
@@ -736,8 +725,8 @@ fs_request_handle :: proc "contextless" (client: ^Fs_Client, number: int, handle
 	return error
 }
 
-// Tells of a change to all clients that could see it anyway, and to nobody else: that something happens elsewhere
-// on the volume is not theirs to know. Security 3.3
+// Tells the clients whose root is above or below the changed path. Others must not learn that something happens elsewhere
+// on the volume. Security 3.3
 @(private)
 fs_change_tell :: proc "contextless" (path: string) {
 	for &client in g_clients {
@@ -756,22 +745,28 @@ fs_tell :: proc "contextless" (client: ^Fs_Client) {
 	}
 }
 
-// Whether `path` is `above` or below it. The case of letters makes no difference on these volumes; of those that are
-// not ASCII only the length is compared, so a client may be told of too much, but never of too little.
+// Whether `path` is `above` or below it, ignoring case. Any two characters outside ASCII count as equal, since only the
+// volume knows its up-case table: a client may be told of a change that is not its own, but never misses one. It compares
+// characters and not bytes, as the two cases of a letter can differ in length: Ⱥ takes two bytes and ⱥ three.
 @(private)
 path_covers :: proc "contextless" (above, path: string) -> bool {
 	if above == "" {
 		return true
 	}
-	if len(path) < len(above) || (len(path) > len(above) && path[len(above)] != '/') {
-		return false
-	}
-	for i in 0 ..< len(above) {
-		if above[i] < 0x80 && path[i] < 0x80 && strings.lower(above[i]) != strings.lower(path[i]) {
+	rest := path
+	for wanted in above {
+		if rest == "" {
 			return false
 		}
+		given, count := utf8.decode_rune(transmute([]u8)rest)
+		if wanted < 0x80 || given < 0x80 {
+			if wanted >= 0x80 || given >= 0x80 || strings.lower(u8(wanted)) != strings.lower(u8(given)) {
+				return false
+			}
+		}
+		rest = rest[count:]
 	}
-	return true
+	return rest == "" || rest[0] == '/'
 }
 
 // -- The disk below a service --
@@ -780,7 +775,7 @@ g_block: ^Block_Channel
 @(private)
 g_block_notify, g_block_arrived: sys.Handle
 
-// Finds the channel among the first messages.
+// Connects to the disk channel among the messages that init sent before the service started.
 block_open :: proc "contextless" () -> bool {
 	for m in message_pop() {
 		if m.kind == .Connect && m.service == .Block {
@@ -795,10 +790,10 @@ block_connect :: proc "contextless" (m: ^Message) -> bool {
 	return g_block != nil
 }
 
-// Moves whole blocks between the disk and `at` in the channel's data.
+// Reads or writes `count` blocks from `first`. `at` is the byte offset in the channel's data.
 block_move :: proc "contextless" (op: Block_Op, first: u64, count: u32, at: int) -> bool {
 	b := g_block
-	for intrinsics.atomic_load(&b.turn) == .Requested { // by the one before us
+	for intrinsics.atomic_load(&b.turn) == .Requested { // a request of the service's previous run
 		sys.event_wait(g_block_arrived)
 	}
 	b.op, b.first, b.count, b.at = op, first, count, u32(at)

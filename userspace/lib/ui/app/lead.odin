@@ -3,6 +3,7 @@ package app
 
 import "lib:encoding/hex"
 import "lib:ipc"
+import "lib:strings"
 
 /*
 Leading the user to something outside of the program, for which it needs no right: an address of the web, which they see
@@ -17,7 +18,7 @@ address_open :: proc "contextless" (address: string) -> bool {
 	count := 0
 	for i in 0 ..< len(address) {
 		c := address[i]
-		coded := c <= ' ' || c > '~' || ipc.has("\"<>\\^`{|}", c)
+		coded := c <= ' ' || c > '~' || strings.contains_byte("\"<>\\^`{|}", c)
 		if count + (3 if coded else 1) > len(bytes) {
 			return false
 		}

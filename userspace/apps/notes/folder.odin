@@ -355,7 +355,7 @@ note_make :: proc "contextless" (text: string) -> bool {
 		}
 		name.count += copy(name.bytes[name.count:], ".md")
 	}
-	if ipc.has(text, '/') {
+	if strings.contains_byte(text, '/') {
 		message_set("A name cannot have a slash")
 		return false
 	}

@@ -404,7 +404,7 @@ change_allowed :: proc "contextless" () -> bool {
 
 // False, with the reason in the status line, if that cannot be the name of anything.
 name_usable :: proc "contextless" (name: string) -> bool {
-	if ipc.has(name, '/') {
+	if strings.contains_byte(name, '/') {
 		message_set("A name cannot have a slash")
 		return false
 	}

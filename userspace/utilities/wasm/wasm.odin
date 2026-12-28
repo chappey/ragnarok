@@ -8,6 +8,7 @@ import "base:intrinsics"
 import "lib:crypto/random"
 import "lib:ipc"
 import "lib:strconv"
+import "lib:strings"
 import "lib:sys"
 import "lib:system/utility"
 import "lib:wasm"
@@ -48,7 +49,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	g_wasi.args = g_args[:len(words)]
 	count, at := 0, 0
 	for value in utility.option_next("env", &at) {
-		if !ipc.has(value.text, '=') {
+		if !strings.contains_byte(value.text, '=') {
 			utility.fail("--env needs NAME=value, and not ", value.text)
 		}
 		g_env[count] = value.text

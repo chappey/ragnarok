@@ -309,7 +309,7 @@ found_take :: proc "contextless" (c: ^ipc.Fs_Channel) -> bool {
 		size       = c.size,
 	}
 	kept := g_names[g_names_count:][:copy(g_names[g_names_count:], name)]
-	if len(kept) == 0 || !ipc.path_is_below(string(kept)) || ipc.has(string(kept), '/') { // no service should say that
+	if len(kept) == 0 || !ipc.path_is_below(string(kept)) || strings.contains_byte(string(kept), '/') { // no service should say that
 		return true
 	}
 	g_found[g_found_count] = found

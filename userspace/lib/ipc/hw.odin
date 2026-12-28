@@ -1,8 +1,16 @@
 #+vet !unused-procedures
 /*
-What two sides of shared memory tell each other: types, limits and the few procedures that keep both
-sides honest. Either side may write anything there at any time, so each value is read once and
-checked. Services 1
+The protocols between programs, services and the kernel: the layouts of shared memory, their limits, and the procedures
+for both sides. The other side can write anything there at any time, so read each value once, and check it. Services 1
+
+files, save    file system channels, and writing whole files
+start          what init gives a program, messages, and requests to init
+stream         pipes
+window, shown  windows, the clipboard, and a window's text for the bridge
+net            requests to the network service
+audio, record  sound, screen recording
+agenda         reminders on the desktop
+hw, gpu_card   the kernel's hardware interfaces and telemetry
 */
 package ipc
 
@@ -10,13 +18,13 @@ import "lib:sys"
 
 // -- The hardware interfaces, which init gets from the kernel: six, and `host` and `gpu` on some machines. Kernel ABI 6 --
 
-// The first thing init sees. Its own events are raised by the kernel, the others by init.
+// The page that the kernel starts init with, and by which init sends it requests
 System :: struct #align (4096) {
-	wake:              sys.Handle, // to init: a response, or disks have come or gone
-	notify:            sys.Handle, // from init: a request in this page
+	wake:              sys.Handle, // raised by the kernel: a response, or a disk was added or removed
+	notify:            sys.Handle, // raised by init: a request in this page
 	telemetry:         sys.Handle, // a Telemetry
-	telemetry_notify:  sys.Handle, // from whoever reads it: make it new
-	fat:               sys.Handle, // the program that reads what the machine started from
+	telemetry_notify:  sys.Handle, // raised by its readers: update it
+	fat:               sys.Handle, // the image of `fat`, which reads the boot volume
 	block:             [BLOCK_CHANNELS]Interface,
 	net:               Interface, // a Net_Card
 	input:             Interface, // an Input
@@ -25,7 +33,7 @@ System :: struct #align (4096) {
 	serial:            Interface, // a Serial
 	host:              Interface, // a Host_Channel, only if whoever runs the machine attached one
 	gpu:               Interface, // a Gpu_Card, only if the graphics card draws in 3D
-	firmware:          sys.Handle, // where to put FIRMWARE_FILE, if there is a card that needs it, and room for
+	firmware:          sys.Handle, // memory for FIRMWARE_FILE, if there is a card that needs it
 	firmware_pages:    u64,
 	pixels:            sys.Handle, // of the screen
 	pixels_pages:      u64,
@@ -37,14 +45,14 @@ System :: struct #align (4096) {
 	channel:           u32, // Bind
 	partition:         u32,
 	writable:          b32,
-	system:            b32, // Bind: it may also write what the machine started from
+	system:            b32, // Bind: the channel may also write the boot volume
 	firmware_bytes:    u32, // Firmware
 	ok:                b32,
 }
 
-FIRMWARE_FILE :: "firmware/iwl8265.ucode" // on the volume of the system, if whoever made that had it
+FIRMWARE_FILE :: "firmware/iwl8265.ucode" // on the system volume, if the build included it
 
-// No region: the machine has no such thing.
+// One hardware interface. `region` is 0 if the machine has no such device.
 Interface :: struct {
 	region:  sys.Handle,
 	arrived: sys.Handle, // raised by the kernel
@@ -54,32 +62,32 @@ Interface :: struct {
 
 System_Op :: enum u32 {
 	None,
-	Bind, // `channel` reads `partition` from now on, and writes it if it may
+	Bind, // connects the block channel `channel` to `partition`, for reading, and for writing if `writable`
 	Reboot,
 	Halt,
-	Firmware, // it is there
+	Firmware, // the firmware has been loaded into `firmware`
 }
 
-// Whose turn it is in a page that two sides take turns with.
+// The state of a request channel, which says whose turn it is to write there
 Turn :: enum u32 {
-	Idle, // the client's
-	Requested, // the server's
-	Responded, // the client's
-	Closed, // by init: nobody responds any more
-	Handled, // the server's, which is at it. Only in a Start: before that the client can cancel what it has requested
+	Idle, // the client may send a request
+	Requested, // the server has to respond
+	Responded, // the client has to take the response
+	Closed, // set by init: the server is gone for good
+	Handled, // the server has begun, so the client can no longer cancel. Only used for requests to init
 }
 
 Clock :: struct {
-	start:      u64, // the TSC at 0 of the kernel's clock
-	khz:        u64,
-	unix_start: i64, // seconds from 1970 to that
+	start:      u64, // the TSC when the kernel's clock was 0
+	khz:        u64, // the TSC's frequency
+	unix_start: i64, // the Unix time at that moment
 }
 
 Screen :: struct {
 	width, height: u32,
 	pitch:         u32, // pixels from one row to the next
 	red_first:     b32,
-	direct:        b32, // what is written there is seen at once: there are no pictures to give, and no pointer
+	direct:        b32, // the pixels are the framebuffer itself: writes show at once, with no Display.given and no hardware cursor
 	monitor_count: u32, // at least 1
 	monitors:      [MONITORS_MOST]Part, // what each of them shows: they are side by side, from the left, all at the top
 }
@@ -128,7 +136,7 @@ SECTOR_BYTES_MOST :: 4096
 
 Block_Op :: enum u32 {
 	Read, // into `data`
-	Write, // from there. No blocks at all mean: make what was written permanent
+	Write, // from `data`. With `count` 0: flush the disk's write cache
 }
 
 Block_Channel :: struct #align (4096) {

@@ -1,6 +1,7 @@
 package edit
 
 import "lib:ipc"
+import "lib:strings"
 import "lib:text/regex"
 import "lib:ui/keys"
 
@@ -53,7 +54,7 @@ search_selected :: proc "contextless" () {
 		if g.text[at] == '\n' {
 			break
 		}
-		special := ipc.has("\\^$.|?*+()[]{}", g.text[at])
+		special := strings.contains_byte("\\^$.|?*+()[]{}", g.text[at])
 		if count + 2 > len(g_search) {
 			status_set("That is too long to look for")
 			return

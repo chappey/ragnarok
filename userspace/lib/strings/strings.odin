@@ -28,6 +28,15 @@ trim_controls :: proc "contextless" (text: string) -> string {
 	return text[first:end]
 }
 
+contains_byte :: proc "contextless" (text: string, wanted: u8) -> bool {
+	for i in 0 ..< len(text) {
+		if text[i] == wanted {
+			return true
+		}
+	}
+	return false
+}
+
 // -- Kinds of bytes in ASCII --
 
 is_digit :: proc "contextless" (c: u8) -> bool {

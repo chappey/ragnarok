@@ -2,7 +2,6 @@ package terminal
 
 import "lib:dsa"
 import "lib:fmt"
-import "lib:ipc"
 import "lib:strings"
 import "lib:terminal/line"
 import "lib:ui/keys"
@@ -300,7 +299,7 @@ word_score :: proc "contextless" (text, word: string, start: int, marks: ^[line.
 		found += 1
 		score += 16 + min(run, 4) * 6
 		run += 1
-		if i == 0 || ipc.has(" /_-.:|", text[i - 1]) {
+		if i == 0 || strings.contains_byte(" /_-.:|", text[i - 1]) {
 			score += 12
 		}
 		if marks != nil && i < len(marks) {

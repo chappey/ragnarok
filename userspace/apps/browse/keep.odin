@@ -768,7 +768,7 @@ name_make :: proc "contextless" (how, address: string) {
 			}
 		}
 		// What no file can be called, all that is not ASCII, and a dot in front, which would hide it
-		if c < ' ' || c > '~' || ipc.has("\"*/:<>?\\|", c) || count == 0 && (c == '.' || c == ' ') {
+		if c < ' ' || c > '~' || strings.contains_byte("\"*/:<>?\\|", c) || count == 0 && (c == '.' || c == ' ') {
 			c = '_'
 		}
 		buffer[count] = c

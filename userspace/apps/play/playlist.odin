@@ -36,7 +36,7 @@ g_empties: int // how many tracks, one after another, ended without a sound
 playlist_name :: proc "contextless" () -> string {
 	at := 0
 	for word in ipc.arg_next(&at) {
-		if registry.is_playlist(word) && !ipc.has(word, '/') {
+		if registry.is_playlist(word) && !strings.contains_byte(word, '/') {
 			return word
 		}
 	}
@@ -127,7 +127,7 @@ entry_name :: proc "contextless" (line, title: string) -> bool {
 	if len(path) > 2 && path[0] == '.' && path[1] == '/' {
 		path = path[2:]
 	}
-	if !ipc.path_is_below(string(path)) || ipc.has(string(path), ':') {
+	if !ipc.path_is_below(string(path)) || strings.contains_byte(string(path), ':') {
 		return false
 	}
 	at := g_names_count + len(line) - len(path)

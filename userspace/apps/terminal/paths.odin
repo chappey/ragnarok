@@ -197,7 +197,7 @@ name_fits :: proc "contextless" (pattern, name: string) -> bool {
 }
 
 has_pattern :: proc "contextless" (text: string) -> bool {
-	return ipc.has(text, '*') || ipc.has(text, '?')
+	return strings.contains_byte(text, '*') || strings.contains_byte(text, '?')
 }
 
 // Finds one file or folder after another that some words name.

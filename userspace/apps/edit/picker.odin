@@ -318,7 +318,7 @@ word_score :: proc "contextless" (name, word: string, from, last_name: int) -> (
 		found += 1
 		score += 16 + min(run, 4) * 6
 		run += 1
-		if i == 0 || ipc.has("/_-. :", name[i - 1]) || name[i] >= 'A' && name[i] <= 'Z' && name[i - 1] >= 'a' {
+		if i == 0 || strings.contains_byte("/_-. :", name[i - 1]) || name[i] >= 'A' && name[i] <= 'Z' && name[i - 1] >= 'a' {
 			score += 12
 		}
 	}

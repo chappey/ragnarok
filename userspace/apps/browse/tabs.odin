@@ -382,7 +382,7 @@ address_typed :: proc "contextless" (typed: string) {
 	}
 	switch {
 	case is_web(text), strings.starts_fold(text, "about:"): address_set(&a, text)
-	case text[0] == '?' || ipc.has(text, ' '):
+	case text[0] == '?' || strings.contains_byte(text, ' '):
 		// The only site that this program knows by itself, and only for what is plainly not an address
 		address_set(&a, "https://html.duckduckgo.com/html/?q=")
 		for c in transmute([]u8)(text[1:] if text[0] == '?' else text) {
@@ -703,7 +703,7 @@ page_save :: proc "contextless" () {
 	case .Html: ending = ".html"
 	case .Xml:  ending = ".xml"
 	case .Text, .Script: // its address has one, or else this says which program is for it
-		ending = ".txt" if !ipc.has(last_name(address_text(&r.url)), '.') else ""
+		ending = ".txt" if !strings.contains_byte(last_name(address_text(&r.url)), '.') else ""
 	}
 	if ending != "" {
 		title: [80]u8
@@ -717,7 +717,7 @@ page_save :: proc "contextless" () {
 			length = copy(title[:], host_of(address_text(&r.url)))
 		}
 		for &c in title[:length] { // these have a meaning for name_make
-			c = '_' if ipc.has("\"%/;\\", c) else c
+			c = '_' if strings.contains_byte("\"%/;\\", c) else c
 		}
 		count = copy(how[:], "filename=\"")
 		count += copy(how[count:], title[:length])

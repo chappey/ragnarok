@@ -5,12 +5,11 @@ import "base:intrinsics"
 import "lib:sys"
 
 /*
-What a window shows, as text: the bridge asks the window manager, and that the program. Nobody else can ask, as only the
-bridge has a Remote. The answer goes through `copied`, where the program put text for the window manager before, so no
-window is larger for it. Services 24.15
+Reads the text that a window shows, for the bridge: it asks the window manager, which asks the program. Only the bridge can
+ask, as nobody else has a Remote. The answer reuses the clipboard buffer Window.copied, to save memory. Services 24.15
 */
 
-SHOWN_LOST :: max(u32) // instead of a count: the clipboard had not taken yet what is in `copied`
+SHOWN_LOST :: max(u32) // instead of a count: `copied` still holds text that the clipboard has not taken
 
 // Between the window manager and a program, in a Window
 Shown :: struct {
@@ -41,7 +40,7 @@ Remote_Shown :: struct {
 	text:   Clip,
 }
 
-// One line of the answer has one or more of these, with a gap between them. Its text follows it.
+// The header of one run of text in the answer, followed by its bytes. A line consists of one or more runs.
 Shown_Piece :: struct #packed {
 	new_line:      b8,
 	count:         u16, // bytes
@@ -54,7 +53,7 @@ shown_is_asked :: proc "contextless" () -> bool {
 	return w != nil && intrinsics.atomic_load(&w.shown.asks) != w.shown.told
 }
 
-// Where the answer goes. None if there is no room at the moment: shown_tell says so then.
+// The buffer for the answer, or nil while the clipboard still needs it: then answer with SHOWN_LOST.
 shown_room :: proc "contextless" () -> []u8 {
 	w := g_window
 	return w.copied.bytes[:] if w.shown.copies == w.copies else nil

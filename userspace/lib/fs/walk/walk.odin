@@ -7,6 +7,7 @@ read is passed over and counted, and what has no room is said to be missing. Ser
 package walk
 
 import "lib:ipc"
+import "lib:strings"
 
 ENTRIES_MOST :: 1 << 20 // our choice: looked at in all, as a damaged volume may have no end
 BYTES_LEAST  :: 64 * 1024 // of memory: some of the longest paths
@@ -136,7 +137,7 @@ folder_read :: proc "contextless" (w: ^Walk) {
 		w.looked += 1
 		c := w.files.channel
 		name := string(c.name[:min(c.name_count, ipc.NAME_BYTES_MOST)])
-		if name == "" || name == "." || name == ".." || ipc.has(name, '/') || (name[0] == '.' && !w.hidden) {
+		if name == "" || name == "." || name == ".." || strings.contains_byte(name, '/') || (name[0] == '.' && !w.hidden) {
 			continue
 		}
 		if w.end + size_of(Held) + len(name) > len(w.list) || w.folder + len(name) > len(w.path) {

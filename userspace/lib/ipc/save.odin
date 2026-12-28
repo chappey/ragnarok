@@ -4,15 +4,15 @@ package ipc
 import "lib:sys"
 
 /*
-A new file that comes in pieces of any size: save_begin, save_put, then save_keep, which gives it its name, or
-save_forget. After an error all calls do nothing, and save_keep returns the first one. Services 3.3
+Writes a new file in pieces of any size: save_begin, save_put, then save_keep, which puts it in place, or save_forget.
+The first error stays in Save.error: later calls write nothing, and save_keep drops the file and returns it. Services 3.3
 */
 
 Save :: struct {
 	files: ^Files,
 	error: Fs_Error,
 	count: int, // bytes in `chunk`
-	chunk: [FILE_BYTES]u8, // not the memory of the channel, as a file can be read from there meanwhile
+	chunk: [FILE_BYTES]u8, // a buffer of its own, so that the channel is free for reading another file meanwhile
 }
 
 save_begin :: proc "contextless" (s: ^Save, f: ^Files, path: string) -> Fs_Error {
@@ -33,7 +33,8 @@ save_put :: proc "contextless" (s: ^Save, data: []u8) -> bool {
 	return s.error == .None
 }
 
-// Writes over what was put before. Nothing can be put behind that.
+// Overwrites bytes that were put before, such as a size in the header. No save_put may follow: only the last chunk of a
+// file can be shorter than FILE_BYTES.
 save_patch :: proc "contextless" (s: ^Save, offset: u64, data: []u8) -> bool {
 	save_flush(s)
 	for done := 0; s.error == .None && done < len(data); {
@@ -46,7 +47,7 @@ save_patch :: proc "contextless" (s: ^Save, offset: u64, data: []u8) -> bool {
 	return s.error == .None
 }
 
-// With modified it has that date, as the copy of a file should, and not that of now.
+// `modified` is the date for a copied file, in Unix seconds. 0: the current time.
 save_keep :: proc "contextless" (s: ^Save, modified: i64 = 0) -> Fs_Error {
 	save_flush(s)
 	if s.error == .None {
@@ -71,13 +72,13 @@ save_flush :: proc "contextless" (s: ^Save) {
 	s.count = 0
 }
 
-// -- A file whose new text is all there --
+// -- Replacing a file whose new contents are all in memory --
 
 REPLACE_WAIT_US :: u64(100_000) // our choice: another program writes a small file in a few milliseconds
 REPLACE_STEP_US :: u64(5_000)
 
-// From here on nobody else can write that file, until replace_end or Forget. So what it has now can be read, and stays so.
-// Waits a little for whoever is writing it.
+// Locks the file against other writers until replace_end or Forget, so that a program can read it, change it and write it
+// back. Waits up to REPLACE_WAIT_US for another writer to finish.
 replace_begin :: proc "contextless" (f: ^Files, path: string) -> (error: Fs_Error) {
 	woken := false
 	until := now_us() + REPLACE_WAIT_US
@@ -91,13 +92,13 @@ replace_begin :: proc "contextless" (f: ^Files, path: string) -> (error: Fs_Erro
 			woken |= sys.event_wait(g_start.wake, next) == .None
 		}
 	}
-	if woken { // for something else, which has to find it raised
+	if woken { // the event was meant for the main loop
 		sys.event_raise(g_start.wake)
 	}
 	return
 }
 
-// Puts these bytes in place of the file, all of them or nothing.
+// Replaces the file with `bytes`. After an error the old file is still there.
 replace_end :: proc "contextless" (f: ^Files, bytes: []u8) -> (error: Fs_Error) {
 	for at := 0; error == .None; {
 		c := f.channel
@@ -113,6 +114,7 @@ replace_end :: proc "contextless" (f: ^Files, bytes: []u8) -> (error: Fs_Error) 
 	return end if error == .None else error
 }
 
+// Replaces or creates a file with one call.
 replace :: proc "contextless" (f: ^Files, path: string, bytes: []u8) -> Fs_Error {
 	replace_begin(f, path) or_return
 	return replace_end(f, bytes)

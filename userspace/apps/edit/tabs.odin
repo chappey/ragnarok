@@ -4,6 +4,7 @@ import "base:intrinsics"
 import "lib:encoding/charset"
 import "lib:filepath"
 import "lib:ipc"
+import "lib:strings"
 import "lib:ui/app"
 
 /*
@@ -263,7 +264,7 @@ below_of :: proc "contextless" (b: ^Buffer) -> string {
 // What was typed for Ctrl+T: a path in one of the folders that we were given, or all of it from the volume on.
 slot_find :: proc "contextless" (path: string) -> (slot: ^app.Folder, below: string) {
 	buffer: [ipc.PATH_BYTES_MOST + 16]u8
-	whole := ipc.has(path, ':')
+	whole := strings.contains_byte(path, ':')
 	for &f, i in app.g_folders[:app.g_folder_count] {
 		if !g_is_folder[i] || f.channel == nil {
 			continue

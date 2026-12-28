@@ -3,7 +3,6 @@ package files
 import "lib:draw"
 import "lib:filepath"
 import "lib:fmt"
-import "lib:ipc"
 import "lib:strings"
 import "lib:system/launch"
 import "lib:ui"
@@ -160,5 +159,5 @@ kind_text :: proc "contextless" (name: string, is_folder: bool) -> string {
 	}
 	@(static) other: [NAME_MOST + 8]u8
 	ending := launch.ending_of(name)
-	return fmt.bprintf(other[:], "%s file", ending) if ending != "" && !ipc.has(ending, ' ') else "File"
+	return fmt.bprintf(other[:], "%s file", ending) if ending != "" && !strings.contains_byte(ending, ' ') else "File"
 }

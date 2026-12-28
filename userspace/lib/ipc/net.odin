@@ -6,63 +6,71 @@ import "lib:strings"
 import "lib:sys"
 
 /*
-The network: the response to a request comes in chunks, each of which the client asks for. One channel does one thing
-at a time, and a program that wants several at once asks init for more channels. Services 4
+Requests to the network service. A long response comes in chunks: the client asks for each next one with More. A channel
+handles one request at a time, so a program that needs several asks init for more channels. Services 4
 */
 
 Net_Op :: enum u32 {
 	None,
-	Status, // describe the network
-	Ping, // one echo of the host in `text`, which ends after `hops` hosts on the way, or 0. The response is an End, with a Ping_Result as its `status`, the microseconds as `taken`, the address in `text`, and that of who responded in `data`
-	Host, // what the name in `text` stands for, as Notes for a person
-	Get, // the page at the URL in `text`, for a person: all but the page itself is a Note or a failure
-	More, // go on after a response
-	Cancel, // no more of it. This gets no response
-	Sync, // set the clock by the time server in `text`, or by the usual one
-	Http, // the same as Get for a program: see `method`. First comes a Head, whatever the status is
-	Name, // how the host in `text` is written for all but people: `münchen.de` is `xn--mnchen-3ya.de`. The response is an End with that in `text`. Only this service needs what it takes to know that. Services 57.4
-	// One connection, which lasts until Tcp_Close or another Tcp_Open. The last three never wait.
-	Tcp_Open, // to `port` of the host in `text`, with TLS if it is to be `secure`
-	Tcp_Send, // `data`. The response is an End, with how much of it was `taken`
-	Tcp_Recv, // the response is a Body, with nothing in it if there is nothing now, or an End if there never will be
+	Status, // a description of the network, for a person
+	/*
+	Sends one echo request to the host in `text`. `hops` is its hop limit, or 0 for the default. The End has a Ping_Result in
+	`status`, the microseconds in `taken`, the host's address in `text`, and the address that responded in `data`.
+	*/
+	Ping,
+	Host, // looks up the name in `text`, and describes the result in Notes
+	Get, // fetches the URL in `text` for a person: anything but the page itself comes as a Note or Failed
+	More, // asks for the next chunk of the response
+	Cancel, // ends the request. Has no response
+	Sync, // sets the clock from the time server in `text`, or from the default one
+	Http, // as Get, but for a program: uses `method`, and always responds with a Head first
+	Name, // converts the host in `text` to its ASCII form: `münchen.de` to `xn--mnchen-3ya.de`. Services 57.4
+	// One TCP connection per channel, until Tcp_Close or the next Tcp_Open. Only Tcp_Open waits
+	Tcp_Open, // to `port` of the host in `text`, through TLS if `secure`
+	Tcp_Send, // sends from `data`. The End has the number of bytes `taken`
+	Tcp_Recv, // returns a Body, which is empty if nothing has arrived, or an End if the other side has closed
 	Tcp_Close,
-	// For those that may: the network can reach them. Neither of these waits
-	Tcp_Listen, // at `port` of this machine, for hosts on the same link, or with `routed` for any
-	Tcp_Accept, // the response is an End, with the address in `data`, if there was a connection, which is the one of this channel now; or an empty Body, and `news` rises when there is one
-	// One WebSocket, for whoever may ask for pages. It lasts until its end is received, another Ws_Open, or the client goes
-	// away. The last three never wait. Services 4.28
-	Ws_Open, // at the ws: or wss: URL in `text`, with fields for the header in `data` as for Http, and maybe `public_only`. The response is an End with the `status` and the fields of the server, and only 101 means that it is open
-	Ws_Send, // `data`, which is of the `kind` and maybe the end of its message. The response is an End, with how much was `taken`: the rest is still to be sent. Or an empty Body if there is no room at all, and `news` rises when there is
-	Ws_Recv, // the response is a Body with a part of a message of the `kind`, up to all of `data`, and `is_last` if it ends there; with the kind None if there is nothing now; or an End, with the code in `status` and the reason in `data`: 1006 if the connection broke
-	Ws_Close, // with the code in `status`, or 0, and the reason in `data`. What the server still sends comes with Ws_Recv, and then an End
-	// For those that may say which wireless network this machine is in. None of these waits
-	Wifi, // the response is an End, with a Wifi in `data`
-	Wifi_Scan, // look for networks
-	Wifi_Join, // the one in `text`, with a 0 and its passphrase behind it. Without one, the passphrase that is known
-	Wifi_Leave, // and stay out, until the machine starts again
+	// Needs Message.listens. Neither waits
+	Tcp_Listen, // on `port`, for hosts on the local link, or with `routed` for all
+	Tcp_Accept, // makes a waiting connection that of the channel: an End with its address in `data`. Or an empty Body, and `news` rises when one arrives
+	// One WebSocket per channel, until its End is received, the next Ws_Open, or the client disconnects. Only Ws_Open waits.
+	// Services 4.28
+	Ws_Open, // to the ws: or wss: URL in `text`, with header fields in `data` as for Http. The End has the server's `status` and fields. Only 101 means open
+	Ws_Send, // sends from `data`, part of a message of this `kind`. The End has the bytes `taken`: send the rest again. An empty Body means no room, and `news` rises when there is some
+	/*
+	Returns a Body with part of a message: `kind` is None if nothing has arrived, and `is_last` marks the message's end. Or
+	an End, with the close code in `status` and the reason in `data`. The code is 1006 if the connection broke.
+	*/
+	Ws_Recv,
+	Ws_Close, // with the code in `status`, or 0, and the reason in `data`. Go on with Ws_Recv until the End
+	// Needs Message.tunes. None of these waits
+	Wifi, // returns a Wifi in `data`
+	Wifi_Scan, // starts a scan
+	Wifi_Join, // joins the network in `text`, which may be followed by a 0 and a passphrase. Without one, uses the saved passphrase
+	Wifi_Leave, // disconnects, until the next start of the machine
 }
 
 Ping_Result :: enum u32 {
-	Silent, // for a second
+	Silent, // no response within a second
 	Reply,
-	Too_Far, // the one that responded did not pass it on, as it had seen `hops` hosts
-	No_Way, // it does not know how to
+	Too_Far, // the hop limit ran out at the host that responded
+	No_Way, // the host that responded has no route
 }
 
 Ws_Kind :: enum u32 {
 	None,
-	Text, // UTF-8, which net has checked. A character can be cut between two parts, but not at the end of the message
+	Text, // UTF-8, validated by the service. A character can be split between two parts of a message
 	Binary,
 }
 
-WIFI_NETWORKS_MOST :: 32 // our choice: those with another name than the others
-WIFI_FILE :: "wifi.ini" // where the settings are: the network to join when the machine starts
+WIFI_NETWORKS_MOST :: 32 // our choice: networks with different names
+WIFI_FILE :: "wifi.ini" // beside the settings: the network to join at startup
 
 Wifi_State :: enum u32 {
 	None, // there is no wireless card, or a cable is used
 	Starting,
 	No_Firmware, // the card needs FIRMWARE_FILE
-	Blocked, // by a switch of the machine
+	Blocked, // by the machine's radio switch
 	Failed,
 	Idle,
 	Connecting,
@@ -72,11 +80,11 @@ Wifi_State :: enum u32 {
 Wifi_Security :: enum u8 {
 	Open,
 	Wpa2, // with a passphrase
-	Other, // nothing we can do
+	Other, // not supported
 }
 
 Wifi_Network :: struct {
-	name:       [32]u8, // any bytes at all
+	name:       [32]u8, // the SSID, which can hold any bytes
 	name_count: u8,
 	channel:    u8,
 	signal:     i8, // dBm
@@ -86,23 +94,23 @@ Wifi_Network :: struct {
 Wifi :: struct {
 	state:         Wifi_State,
 	is_scanning:   b32,
-	scans:         u32, // how many have ended
+	scans:         u32, // completed scans
 	problem_count: u32,
-	problem:       [96]u8, // why it did not work the last time
-	save_error:    Fs_Error, // why the network that somebody has just joined is not in wifi.ini
-	current:       Wifi_Network, // that we are in, or want to be in
+	problem:       [96]u8, // why the last attempt to connect failed
+	save_error:    Fs_Error, // why the network just joined could not be saved in WIFI_FILE
+	current:       Wifi_Network, // the network in use, or the one it tries to join
 	count:         u32,
 	networks:      [WIFI_NETWORKS_MOST]Wifi_Network, // the strongest first
 }
 
-// What `data` holds. More may follow after a Note, a Head, a Body or a Want.
+// What `data` holds. After a Note, Head, Body or Want the client goes on with More.
 Response :: enum u32 {
-	End, // nothing: that was all
-	Note, // a line for whoever reads along
+	End, // the response is complete
+	Note, // a line of progress, for a person
 	Body, // a part of the page
-	Failed, // a line saying why. Nothing follows
-	Head, // the fields of the header, as lines. `status` is the number of the server, and `text` where the page was
-	Want, // nothing: put the next part of the body into `data`, and say More
+	Failed, // the reason, as a line. Nothing follows
+	Head, // the header fields, as lines. `status` is the HTTP status, and `text` the final URL after redirects
+	Want, // the service needs the next part of the request's body: put it into `data`
 }
 
 // https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3, and PATCH of https://www.rfc-editor.org/rfc/rfc5789.html
@@ -116,7 +124,6 @@ Http_Method :: enum u32 {
 	Options,
 }
 
-// How they are written, which is all that a server ever sees of one.
 @(rodata)
 http_method_names := [Http_Method]string {
 	.Get     = "GET",
@@ -128,15 +135,15 @@ http_method_names := [Http_Method]string {
 	.Options = "OPTIONS",
 }
 
-// Whether a request can have a body. What GET and HEAD would say with one means nothing.
+// Whether a request may have a body. For GET and HEAD a body has no defined meaning.
 // https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.1
 http_can_have_body :: proc "contextless" (method: Http_Method) -> bool {
 	return method != .Get && method != .Head
 }
 
-NET_TEXT_BYTES_MOST :: 8192 // an address, see lib:net/url
+NET_TEXT_BYTES_MOST :: 8192 // the longest URL, see lib:net/url
 NET_DATA_BYTES      :: 64 * 1024
-NET_HEAD_BYTES_MOST :: 16 * 1024 // our choice: the fields of a request
+NET_HEAD_BYTES_MOST :: 16 * 1024 // our choice: header fields of a request
 
 Net_Channel :: struct #align (4096) {
 	turn:       Turn,
@@ -144,28 +151,28 @@ Net_Channel :: struct #align (4096) {
 	response:   Response,
 	text_count: u32,
 	data_count: u32,
-	// Http, from the client: `data` begins with fields for the header, each a line with \r\n behind it, and then has the
-	// first part of a body
+	// Http, from the client: `data` holds header fields, each a line ending with \r\n, then the first part of the body
 	method:     Http_Method,
-	public_only: b32, // for Tcp_Open, too: fail if the host is not on the internet. For what a page from there asks for
+	public_only: b32, // fail unless the host is on the public internet, for requests that a public page makes. Also for Tcp_Open and Ws_Open
 	head_count: u32, // bytes of the fields
 	body_bytes: u64, // of the whole body
 	// To the client
 	status:     u32,
-	near:       b32, // with a Head: it came from home, so what it asks for can be at home, too
+	near:       b32, // with a Head: the page came from the local network, so its requests need no `public_only`
 	taken:      u32,
-	news:       u32, // rises when a Tcp_Recv or Ws_Recv that found nothing would find something, or there is room after a Tcp_Send or Ws_Send that had too little
-	port:       u32, // from the client
-	hops:       u32, // from the client, for Ping
-	secure:     b32, // from the client, for Tcp_Open: the certificate has to be for that host, and all goes through TLS 1.3
-	kind:       Ws_Kind, // both ways, for Ws_Send and Ws_Recv
+	news:       u32, // rises when it is worth repeating a Recv or Accept that found nothing, or a Send that had too little room
+	// From the client
+	port:       u32,
+	hops:       u32, // for Ping
+	secure:     b32, // for Tcp_Open: use TLS 1.3, with a certificate that is valid for the host
+	kind:       Ws_Kind, // both ways, as is the next, for Ws_Send and Ws_Recv
 	is_last:    b32,
-	routed:     b32, // from the client, for Tcp_Listen: hosts beyond our link can connect, too. Only for those that may. Security 3.31
+	routed:     b32, // for Tcp_Listen: accept hosts beyond the local link. Needs Message.routed. Security 3.31
 	text:       [NET_TEXT_BYTES_MOST]u8,
 	data:       [NET_DATA_BYTES]u8,
 }
 
-// A client's end of one
+// A client's side of a Net_Channel
 Net :: struct {
 	channel: ^Net_Channel,
 	id:      u32,
@@ -177,7 +184,8 @@ net_open :: proc "contextless" (m: ^Message) -> Net {
 	return {connect(Net_Channel, m), m.id, m.region, m.peer}
 }
 
-// Sends a request that is in the channel. The response is there once net_answered says so.
+// Sends a request, whose other fields are in the channel already. The response is there once net_answered returns true.
+// False if `text` is too long.
 net_ask :: proc "contextless" (n: ^Net, op: Net_Op, text := "") -> bool {
 	c := n.channel
 	if op != .More {
@@ -196,7 +204,7 @@ net_answered :: proc "contextless" (n: ^Net) -> bool {
 	return intrinsics.atomic_load(&n.channel.turn) == .Responded
 }
 
-// The name of a host as others know it, for a program that has to keep or compare it, or why there is none. It waits.
+// Converts a host to its ASCII form, for storing or comparing it, and waits for the result. `problem` says why it failed.
 net_name :: proc "contextless" (n: ^Net, host: string, into: []u8) -> (name, problem: string) {
 	if !net_ask(n, .Name, host) {
 		return "", "The name of the host is too long"
@@ -219,7 +227,8 @@ net_data :: proc "contextless" (n: ^Net) -> []u8 {
 	return n.channel.data[:min(n.channel.data_count, NET_DATA_BYTES)]
 }
 
-// Asks for a page, or with `public_only` for one that is on the internet. `body` is as much of it as fits, and the service then wants the rest. Returns how much that was.
+// Sends an HTTP request. Returns how many bytes of `body` fit into it: the service asks for the rest with Want. With only
+// the first part in `body`, `body_bytes` is the size of the whole.
 http_ask :: proc "contextless" (n: ^Net, method: Http_Method, url, fields: string, body: []u8 = nil, body_bytes: u64 = 0, public_only := false) -> (taken: int, ok: bool) {
 	c := n.channel
 	if len(fields) > NET_HEAD_BYTES_MOST {
@@ -233,7 +242,7 @@ http_ask :: proc "contextless" (n: ^Net, method: Http_Method, url, fields: strin
 	return taken, net_ask(n, .Http, url)
 }
 
-// Opens a WebSocket.
+// False if `url` or `fields` is too long.
 ws_open :: proc "contextless" (n: ^Net, url, fields: string, public_only: bool) -> bool {
 	c := n.channel
 	if len(fields) > NET_HEAD_BYTES_MOST {
@@ -245,7 +254,7 @@ ws_open :: proc "contextless" (n: ^Net, url, fields: string, public_only: bool) 
 	return net_ask(n, .Ws_Open, url)
 }
 
-// Sends as much of a message as fits.
+// Sends as much of `data` as fits into one request. The rest of the message goes into the next.
 ws_send :: proc "contextless" (n: ^Net, kind: Ws_Kind, data: []u8, is_last: bool) {
 	c := n.channel
 	c.data_count = u32(copy(c.data[:], data))
@@ -259,7 +268,7 @@ ws_close :: proc "contextless" (n: ^Net, code: u32 = 0, reason := "") {
 	net_ask(n, .Ws_Close)
 }
 
-// The next value of a field in a Head, from `at` on.
+// Finds the next field called `name` in a Head, for fields that can occur more than once. Start with `at` 0.
 http_field :: proc "contextless" (head, name: string, at: ^int) -> (value: string, ok: bool) {
 	for at^ < len(head) {
 		end := at^
@@ -269,14 +278,7 @@ http_field :: proc "contextless" (head, name: string, at: ^int) -> (value: strin
 		line := head[at^:end]
 		at^ = end + 1
 		if len(line) > len(name) && line[len(name)] == ':' && strings.equal_fold(line[:len(name)], name) {
-			value = line[len(name) + 1:]
-			for value != "" && value[0] <= ' ' {
-				value = value[1:]
-			}
-			for value != "" && value[len(value) - 1] <= ' ' {
-				value = value[:len(value) - 1]
-			}
-			return value, true
+			return strings.trim_controls(line[len(name) + 1:]), true
 		}
 	}
 	return

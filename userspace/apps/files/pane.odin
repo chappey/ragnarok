@@ -108,7 +108,7 @@ path_show :: proc "contextless" (whole: string) {
 	}
 	at := g.at
 	below: Path_Text
-	if ipc.has(text, ':') {
+	if strings.contains_byte(text, ':') {
 		at = TOP
 		if text[len(text) - 1] == ':' { // 1: is 1:/
 			typed.count, typed.after = len(text), 0

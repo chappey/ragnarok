@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 /*
-The eleven calls of the kernel, with the types that the kernel takes them by. Everything else goes
-through memory that programs share. What is negative is an Error. Kernel ABI 4
+The eleven system calls and their types. Everything else goes through shared memory, see lib:ipc. A negative result is an
+Error. Kernel ABI 4
 */
 package sys
 
@@ -10,15 +10,15 @@ PAGE_BYTES :: 4096
 Handle :: distinct u32 // 0 is none
 
 Right :: enum u32 {
-	Read, // map to read; wait for
-	Write, // map to write; raise; start, stop and grant to
-	Execute, // map to execute. No handle has it: only task_new maps code. Kernel ABI 3.3
-	Write_Combining, // map to write so, and in no other way
-	Grant, // pass on
+	Read, // map a region for reading; wait for an event or a task
+	Write, // map a region for writing; raise an event; start, stop and grant to a task
+	Execute, // no handle ever has it: only task_new maps code. Kernel ABI 3.3
+	Write_Combining, // map a region for writing, only with that memory type
+	Grant, // pass the handle on to another task
 }
 Rights :: bit_set[Right; u32]
 
-// What a call gives back that did not work. Everything else is 0 or above. Kernel ABI 4.2
+// Kernel ABI 4.2
 Error :: enum i64 {
 	None         = 0,
 	Bad_Handle   = -1,
@@ -65,8 +65,9 @@ event_raise :: proc "contextless" (event: Handle) -> Error {
 	return Error(call(.Event_Raise, u64(event)))
 }
 
-// Returns which of up to 64 events was raised, or tasks has ended, and takes an event back. The deadline
-// is in microseconds of the kernel's clock; 0 is never. The index is -1 with an error.
+// Waits for one of up to 64 events or tasks. Returns the index of the event that was raised, which is reset, or of the
+// task that has ended. The deadline is in microseconds of the kernel's clock, and 0 means none. With an error the index
+// is -1.
 event_wait_any :: proc "contextless" (list: []Handle, deadline_us: u64 = 0) -> (index: int, error: Error) {
 	result := call(.Event_Wait, u64(uintptr(raw_data(list))), u64(len(list)), deadline_us)
 	if result < 0 {
@@ -85,7 +86,7 @@ region_new :: proc "contextless" (pages: u64) -> (Handle, Error) {
 	return handle_or_error(call(.Region_New, pages))
 }
 
-// The kernel chooses an address if none is given.
+// Maps a whole region. With `address` 0 the kernel chooses where.
 region_map :: proc "contextless" (region: Handle, rights: Rights, address: u64 = 0) -> (at: rawptr, error: Error) {
 	result := call(.Region_Map, u64(region), address, u64(transmute(u32)rights))
 	if result < 0 {
@@ -98,12 +99,12 @@ region_unmap :: proc "contextless" (at: rawptr, pages: u64) -> Error {
 	return Error(call(.Region_Unmap, u64(uintptr(at)), pages))
 }
 
-// Only init may. The shared region, if any, is mapped where the argument of program_main points.
+// Creates a task that does not run yet. Only init may. `shared` is mapped into it, and program_main gets its address.
 task_new :: proc "contextless" (image, shared: Handle, pages_most: u64) -> (Handle, Error) {
 	return handle_or_error(call(.Task_New, u64(image), u64(shared), pages_most))
 }
 
-// Returns the handle that the task has now.
+// Gives a task a handle to the same object. Returns its number in that task.
 task_grant :: proc "contextless" (task, handle: Handle, rights: Rights) -> (Handle, Error) {
 	return handle_or_error(call(.Task_Grant, u64(task), u64(handle), u64(transmute(u32)rights)))
 }
@@ -112,12 +113,12 @@ task_start :: proc "contextless" (task: Handle) -> Error {
 	return Error(call(.Task_Run, u64(task), 1))
 }
 
-// Returns at once; wait for the task to know that it has ended.
+// Ends a task, without waiting for it. Wait on the handle to know that it has ended.
 task_stop :: proc "contextless" (task: Handle) -> Error {
 	return Error(call(.Task_Run, u64(task), 0))
 }
 
-// Ends the calling task, with all that it has.
+// Ends the calling task. The kernel frees everything it has.
 task_exit :: proc "contextless" () -> ! {
 	call(.Task_Exit)
 	for {}

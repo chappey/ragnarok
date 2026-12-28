@@ -254,7 +254,7 @@ text_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64, pat
 	} else {
 		text = xml.newlines_unify(bytes)
 	}
-	if ipc.has(text, 0) {
+	if strings.contains_byte(text, 0) {
 		return wrong_set("Not a text file, or in another encoding: E picks one")
 	}
 	if is_markdown {

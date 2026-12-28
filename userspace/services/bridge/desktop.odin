@@ -3,6 +3,7 @@ package bridge
 import "lib:encoding/json"
 import "lib:ipc"
 import "lib:strconv"
+import "lib:strings"
 import "lib:system/registry"
 
 // Windows, and the programs behind them. Services 24.6
@@ -124,7 +125,7 @@ open :: proc "contextless" (params: []json.Value) -> bool {
 		}
 	} else {
 		ipc.run_begin(flags)
-		if ipc.has(name, ':') {
+		if strings.contains_byte(name, ':') {
 			path_give(title, .Path) or_return
 		} else if !ipc.run_add(name) {
 			return refuse("name is an app, or a path to a program")

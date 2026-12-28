@@ -104,7 +104,7 @@ picks_trash :: proc "contextless" () {
 			break
 		}
 		job_name(name)
-		if error := ipc.fs_save(files, path_text(&note), path_text(&source)); error != .None {
+		if error := ipc.replace(files, path_text(&note), transmute([]u8)path_text(&source)); error != .None {
 			job_fail("Cannot write to the trash: ", error)
 			break
 		}

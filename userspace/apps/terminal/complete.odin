@@ -423,7 +423,7 @@ part_next :: proc "contextless" (at: ^int) -> string {
 // Whether a command in the line has a passphrase among its words, by what the registry calls them.
 has_passphrase :: proc "contextless" (text: string) -> bool {
 	for end in 0 ..= len(text) {
-		if end < len(text) && !ipc.has(";|&<>(){}#", text[end]) {
+		if end < len(text) && !strings.contains_byte(";|&<>(){}#", text[end]) {
 			continue
 		}
 		t := typed_read(text[:end])

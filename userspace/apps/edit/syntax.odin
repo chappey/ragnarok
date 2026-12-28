@@ -1,6 +1,5 @@
 package edit
 
-import "lib:ipc"
 import "lib:strconv"
 import "lib:strings"
 import "lib:ui/theme"
@@ -381,7 +380,7 @@ markdown_token :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> (end:
 	case '|':
 		return from + 1, .Comment
 	}
-	for end = from + 1; end < len(text) && !ipc.has("`*[(|", text[end]); {
+	for end = from + 1; end < len(text) && !strings.contains_byte("`*[(|", text[end]); {
 		end += 1
 	}
 	return end, .Plain

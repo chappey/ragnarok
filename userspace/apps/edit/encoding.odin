@@ -3,6 +3,7 @@ package edit
 import "lib:encoding/charset"
 import "lib:fmt"
 import "lib:ipc"
+import "lib:strings"
 import "lib:sys"
 
 /*
@@ -104,7 +105,7 @@ encoding_note :: proc "contextless" () -> string {
 		return "Its encoding has errors, so these are the bytes as they are"
 	}
 	text := g.text[:g.count]
-	if g.encoding != .Utf8 || g.chosen != .Unknown || charset.is_utf8(text) || ipc.has(string(text), 0) {
+	if g.encoding != .Utf8 || g.chosen != .Unknown || charset.is_utf8(text) || strings.contains_byte(string(text), 0) {
 		return ""
 	}
 	return "Not UTF-8: ':decode windows-1252', or another, makes it readable"

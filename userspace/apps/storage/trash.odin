@@ -78,7 +78,7 @@ trash_put :: proc "contextless" (files: ^ipc.Files, path, name: string) -> bool 
 	}
 	@(static) target, note: Path
 	free_name(files, name, &target, &note) or_return
-	if error := ipc.fs_save(files, path_text(&note), path); error != .None {
+	if error := ipc.replace(files, path_text(&note), transmute([]u8)path); error != .None {
 		message_set("Cannot write to the trash: ", ipc.fs_error_text(error))
 		return false
 	}

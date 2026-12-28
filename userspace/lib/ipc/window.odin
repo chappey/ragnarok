@@ -7,30 +7,30 @@ import "lib:strings"
 import "lib:sys"
 
 /*
-Windows: a program shares one region with the window manager, a Window and behind it its picture. It
-draws, and gets keys, the mouse and the size it should have. Services 5
+Windows: a program and the window manager share one region, which holds a Window and then its pixels. The program draws
+there, and receives input events and the size that the window should have. Services 5
 */
 
 Event_Kind :: enum u8 {
 	None,
 	Key, // `code` is a HID usage
-	Button, // `code` is its number, x and y where the pointer is
-	Motion, // to where the pointer is now
-	Motion_Relative, // by that much, while the window holds the mouse, see mouse_capture
-	Wheel, // y lines up
-	Focus, // the keys come here from now on. `code` has Caps Lock and Num Lock, see keys.locks
-	Blur, // the keys go elsewhere now, so none is down any more
-	Close, // the user asks for the end
-	Paste, // the user gives the text in `clip`
-	Pad, // a button of a game pad: `code` is a Pad_Button
-	Stick, // of a game pad, 0 the left and 1 the right one. x and y tell where it is, right and down up to 32704
-	Drop, // the user lets files go here, to which there are connections by now: x and y as with a Button
-	Point, // from a Remote, to the window manager: the pointer goes to x, y on the screen
-	Day, // to `calendar`: the user wants to see the day `y` % 100 of the month `y` / 100 of the year `x`
-	Chosen, // the answer to the Choice with the number `x`: `code` files, to which there are connections by now. 0: none
+	Button, // `code` is the mouse button, x and y the pointer's position
+	Motion, // x and y are the pointer's new position
+	Motion_Relative, // x and y are the distance moved, while the window holds the mouse, see mouse_capture
+	Wheel, // by y lines, up if positive
+	Focus, // the window has the keyboard focus. `code` holds Caps Lock and Num Lock, see keys.locks
+	Blur, // the window has lost the focus: treat all keys as released
+	Close, // the user wants to close the window
+	Paste, // the text is in `pasted`
+	Pad, // a gamepad button: `code` is a Pad_Button
+	Stick, // a gamepad stick: `code` 0 is the left one, 1 the right. x and y are its position, positive to the right and down, up to 32704
+	Drop, // the user dropped files at x, y. Their Files connections came before this event
+	Point, // from a Remote to the window manager: moves the pointer to x, y on the screen
+	Day, // to `calendar`: show day `y` % 100 of month `y` / 100 in year `x`
+	Chosen, // the answer to the Choice with number `x`: `code` files, whose connections came before this event. 0: cancelled
 }
 
-// By where they are, as every maker prints something else on them. All pads together are one.
+// Named by position, as the labels differ between makers. All connected gamepads act as one.
 Pad_Button :: enum u8 {
 	None,
 	South, East, West, North, // of the four under the right thumb
@@ -66,64 +66,67 @@ Clip :: struct {
 	bytes: [CLIP_BYTES_MOST]u8,
 }
 
-SETTINGS_FILE :: "settings.ini" // on the first volume that can be written
-ALARMS_FILE   :: "alarms.ini" // the same, of `clock`. Services 91
-WELCOME_FILE  :: "samples/welcome.html" // on the system volume, for `browse`
-SETTINGS_NETWORK :: "network" // an argument for `settings`: the section to begin with
-SAMPLE_FILE   :: "samples/voluspa_edda.pdf" // there as well, for `read`
-UPDATE_FOLDER :: ".ragnarok/update" // on the first volume that can be written: files of a new system, with '+' for '/' in their names. Services 73
-MESH_FILE       :: ".ragnarok/mesh.ini" // there as well. With it the machine is part of a mesh. Services 76
-NODE_KEY_FILE   :: ".ragnarok/node.key" // there as well: its key in that, 64 digits
-PUPPET_KEY_FILE :: ".ragnarok/puppet.key" // there as well: 32 bytes. With it the machine can be driven over the network. Security 3.24
+// On the system volume
+WELCOME_FILE  :: "samples/welcome.html" // for `browse`
+SAMPLE_FILE   :: "samples/voluspa_edda.pdf" // for `read`
+// On the first writable volume
+SETTINGS_FILE   :: "settings.ini"
+ALARMS_FILE     :: "alarms.ini" // written by `clock`. Services 91
+UPDATE_FOLDER   :: ".ragnarok/update" // the files of a new system, with '+' for '/' in their names. Services 73
+MESH_FILE       :: ".ragnarok/mesh.ini" // makes this machine part of a mesh. Services 76
+NODE_KEY_FILE   :: ".ragnarok/node.key" // its key in the mesh, 64 hexadecimal digits
+PUPPET_KEY_FILE :: ".ragnarok/puppet.key" // 32 bytes. Allows control of this machine over the network. Security 3.24
 
-// What the user has chosen, as far as programs need it. See lib:system/settings, which keeps it
+SETTINGS_NETWORK :: "network" // an argument for `settings`: the section to show first
+
+// The settings that every program with a window needs. lib:system/settings reads and writes them.
 Preferences :: struct {
 	theme:           u32, // a theme.Name
-	repeat_first_ms: u32, // until a key that is held repeats, and between two of them. 0: as usual
-	repeat_next_ms:  u32,
-	utc_offset_min:  i32, // of the user now
-	city:            u32, // whose clock that is, and 1 more than its place in time.CITIES. 0: none, the offset is always the same
+	repeat_first_ms: u32, // from a key press to its first repeat. 0: the default, also for the next
+	repeat_next_ms:  u32, // between two repeats
+	utc_offset_min:  i32, // the present offset of local time
+	city:            u32, // an index in time.CITIES plus 1, for the time zone. 0: none, so the offset never changes
 	hour_24:         b32,
 }
 
-// Something for a user who may look elsewhere. The window manager shows it for a while. Services 5.17
-NOTES      :: 4 // our choice: that can wait for it
+// Notifications, which the window manager shows for a while over all windows. Services 5.17
+NOTES      :: 4 // our choice: how many can wait to be shown
 NOTE_BYTES :: 160 // our choice
 
-// Files that the user takes to another window. Services 5.21
+// Files dragged to another window. Services 5.21
 DRAG_BYTES :: 2048 // our choice
-DROPS_MOST :: 8 // our choice: files and folders at once
+DROPS_MOST :: 8 // our choice: files and folders in one drag
 
 Drag :: struct {
 	text_count:  u32,
-	text:        [DRAG_BYTES]u8, // as in a Run: a mark, the number of our connection, a path below it, and a 0
+	text:        [DRAG_BYTES]u8, // the files, each as in Request.text: a mark, a connection's id, a colon, a path, and a 0
 	label_count: u32,
-	label:       [48]u8, // ASCII, for beside the pointer
+	label:       [48]u8, // ASCII, shown beside the pointer
 }
 
-// A file or folder that a program asks the user for, by way of the window manager. Services 5.30
+// A request for the file chooser. Services 5.30
 Choice :: struct {
 	kind:          Choice_Kind,
-	writes:        b32, // not Save: it wants to change them as well
+	writes:        b32, // Open, Open_Many and Folder: also ask for write access
 	endings_count: u32,
-	endings:       [ENDINGS_BYTES]u8, // of the files that fit, with a space between, such as ".png .jpg". None: all do
+	endings:       [ENDINGS_BYTES]u8, // the extensions to show, separated by spaces: ".png .jpg". Empty: all files
 	name_count:    u32,
-	name:          [NAME_BYTES_MOST]u8, // Save: one that the user may take
+	name:          [NAME_BYTES_MOST]u8, // Save: the suggested name
 }
 
 Choice_Kind :: enum u32 {
 	Open,
 	Open_Many, // up to DROPS_MOST
-	Save, // it need not be there yet, and the user knows if it is
-	Asked, // the one before, in memory that the window has no more. It only wants the answer to that
-	Folder, // with all below it
+	Save, // a new file, or one that the user agreed to replace
+	Asked, // only repeats the last request, which was lost with the window's old memory. See choice_ask
+	Folder, // with everything in it
 }
 
 ENDINGS_BYTES :: 128 // our choice
 
-LEAD_BYTES :: 1024 // our choice: so that a card on the screen has room for all of it
+LEAD_BYTES :: 1024 // our choice: the card on the screen can show all of it
 
-// Something outside of a program that it leads the user to, by way of the window manager. Services 5.31
+// A web address or file that a program asks the window manager to open in another program. Services 5.31
 Lead :: struct {
 	kind:  Lead_Kind,
 	count: u32,
@@ -131,12 +134,12 @@ Lead :: struct {
 }
 
 Lead_Kind :: enum u32 {
-	Address, // of the web. The user sees all of it before `browse` opens it
-	Place, // a file or a folder, such as 1:/notes/a.md, which `files` shows
+	Address, // an http or https URL. The user confirms it before `browse` opens it
+	Place, // a file or folder for `files` to show, such as 1:/notes/a.md
 }
 
-// Whether that is an address of the web that shows as what it is, and which part of it is the host. Only characters that
-// one can see, and nothing in front of the host that could be taken for it. A browser reads \ as /, as this does not.
+// Returns the host of an http or https URL. Not ok unless a user can judge the URL by looking at it: only printable ASCII,
+// no user name before the host, and no \, which browsers read as /.
 // https://url.spec.whatwg.org/#invalid-reverse-solidus
 address_read :: proc "contextless" (text: string) -> (host: string, ok: bool) {
 	rest := ""
@@ -158,14 +161,14 @@ address_read :: proc "contextless" (text: string) -> (host: string, ok: bool) {
 		}
 	}
 	host = rest[:end]
-	return host, host != "" && host[0] != ':' && !has(host, '@') && !has(host, '%')
+	return host, host != "" && host[0] != ':' && !strings.contains_byte(host, '@') && !strings.contains_byte(host, '%')
 }
 
-// What a window does with files that are let go over it
+// The access that a window wants to files dropped on it
 Accepts :: enum u32 {
 	None,
 	Reads,
-	Writes, // it can change them as well, as far as whoever they come from can
+	Writes, // write access too, if the program they come from has it
 }
 
 Note :: struct {
@@ -174,95 +177,95 @@ Note :: struct {
 	text:   [NOTE_BYTES]u8, // ASCII
 }
 
-// What a guide to the desktop can wait for, and do in place of the user. Services 75
+// The actions that `guide` waits for the user to do, or does for them. Services 75
 Deed :: enum u32 {
-	Bar, // another workspace, or a click on the bar
+	Bar, // switched the workspace or clicked the bar
 	Launcher,
 	Float,
 	Terminal,
 	Browse,
-	Read, // a document is on show
-	Picture, // of the screen
-	Settings, // only a wish: nothing waits for it
+	Read, // opened a document
+	Picture, // took a screenshot
+	Settings, // only as a wish: it is never counted in `deeds`
 }
 
-// Between the window manager and the one program in the corner of the screen
+// Shared by the window manager and the program in the corner of the screen, which is `guide`
 Corner :: struct {
 	// By the window manager
-	focus:  Name, // the program with the keys. Never its title
+	focus:  Name, // the program with the keyboard focus. Never its title, which can be private
 	deeds:  [Deed]u32, // how often each was done
 	// By the program
-	wish:   Deed, // to do it. Only the first one after each click in the corner counts
-	wishes: u32, // rises with each
+	wish:   Deed, // the action to do for the user. Only the first after each click in the corner counts
+	wishes: u32, // rises with each wish
 }
 
-// Where a window is, for a window manager that has to start again. A program could change it, and only its own window
-// would be elsewhere then.
+// Where a window is, so that a restarted window manager can put it back. A program can change these, but only moves its
+// own window by that.
 Kept :: struct {
 	known:     b32,
 	workspace: u32,
 	floats:    b32,
-	focused:   b32, // the last on that workspace with the keys
-	shown:     b32, // that workspace has them now
-	place:     [4]i32, // if it floats or did: x, y, width and height, from the corner of its monitor
+	focused:   b32, // it was the last on its workspace with the focus
+	shown:     b32, // its workspace was the active one
+	place:     [4]i32, // its last floating position: x, y, width and height, relative to its monitor
 }
 
+// Counts such as `copies` signal the window manager: they rise after the field they belong to was written.
 Window :: struct #align (4096) {
 	// By the window manager
 	events:        Events,
-	preferences:   Preferences, // before the first size
-	width, height: u32, // the size it should have
-	text_size:     u32, // pixels for one em
-	pasted:        Clip,
+	preferences:   Preferences, // set before the first size
+	width, height: u32, // the size that the program should draw
+	text_size:     u32, // pixels per em
+	pasted:        Clip, // for the event Paste
 	// By the program
-	drawn_width:   u32, // the size of the picture, whose rows follow each other without gaps
+	drawn_width:   u32, // the size of the picture. Its rows have no gaps
 	drawn_height:  u32,
-	changed:       u64, // rows, see window_change
+	changed:       u64, // the new rows, see window_change
 	title_count:   u32,
 	title:         [64]u8, // ASCII
-	copies:        u32, // rises when `copied` has something new for the clipboard
+	copies:        u32, // offers `copied` to the clipboard
 	copied:        Clip,
-	pastes:        u32, // rises to ask for a Paste, which only a program with the clipboard and the keys gets
-	captures:      b32, // it would like to hold the mouse, see mouse_capture
-	saves:         u32, // rises when it has changed the file with the settings. That is read again then, and no more
-	notes:         u32, // rises with each in `note`, which go around
+	pastes:        u32, // asks for a Paste, see clip_request
+	captures:      b32, // it wants to hold the mouse, see mouse_capture
+	saves:         u32, // it has changed SETTINGS_FILE, which the window manager then reads again
+	notes:         u32, // the notifications so far. The next goes to `note` at this count modulo NOTES
 	note:          [NOTES]Note,
-	drags:         u32, // rises when the user begins to drag what is in `drag`
+	drags:         u32, // the user begins to drag `drag`
 	drag:          Drag,
 	accepts:       Accepts,
-	plays:         b32, // there is sound from it, and the title says what
-	corner:        Corner, // if it is there: its pixels are 0xAARRGGBB then, and their number is up to the program
+	plays:         b32, // it plays sound, and its title says what
+	corner:        Corner, // for a window in the corner. Its pixels are 0xAARRGGBB, and the program chooses its size
 	using cost:    Cost, // see window_drawn
-	// What came later is at the end, so that programs from before it still fit
+	// Append new fields here, so that older programs still match the layout
 	kept:          Kept, // by the window manager
 	shown:         Shown, // by both
-	choices:       u32, // rises when the program asks for what is in `choice`
+	choices:       u32, // asks for `choice`
 	choice:        Choice,
-	picks:         u32, // by the program that the window manager has the user choose with: rises when that is in `drag`
-	leads:         u32, // rises when the program wants the user to see what is in `lead`
+	picks:         u32, // by the file chooser: the user's choice is in `drag`
+	leads:         u32, // asks to open `lead`
 	lead:          Lead,
-	begins:        u32, // by the launcher: rises when it starts what the user has chosen. For all others it does nothing
-	begun:         u32, // the run, if it has asked init itself, or 0: what its status says when it ends
-	choice_number: i16, // by the program: of `choice`, for the answer
+	begins:        u32, // by the launcher: it starts a program. Ignored from others, see begins_tell
+	begun:         u32,
+	choice_number: i16, // the number of `choice`, returned in Chosen
 }
 
-// What the pictures of a program cost it, as it says itself.
+// What drawing costs a program, as measured by itself
 Cost :: struct {
-	draws:     u64, // pictures that had something new
-	last_us:   u32, // the last one, from its beginning until it was shown
+	draws:     u64, // pictures shown
+	last_us:   u32, // the time to draw the last one
 	max_us:    u32,
-	rows_last: u32, // of pixels, that it said are new
+	rows_last: u32, // the changed rows of the last one
 }
 
-// All of the screen as one picture: from a program that draws what is behind the windows, or for one that
-// saves what is to be seen, or a part of it. Its pixels follow it, as with a Window. Services 17
+// A picture of the whole screen, followed by its pixels: the wallpaper, or a screenshot of all or a part. Services 17
 Picture :: struct #align (4096) {
-	// By whoever draws it
+	// By the side that draws
 	width, height: u32,
 	ready:         b32,
-	// By whoever wants to have a picture of the screen
-	part:          [4]i32, // x, y, width and height. Zeroes: all of it
-	wished:        b32, // that is there
+	// By the side that wants a screenshot
+	part:          [4]i32, // x, y, width and height. All 0: the whole screen
+	wished:        b32, // `part` is set
 }
 
 picture_pixels :: proc "contextless" (p: ^Picture) -> [^]u32 {
@@ -271,7 +274,7 @@ picture_pixels :: proc "contextless" (p: ^Picture) -> [^]u32 {
 
 IMAGE_BYTES :: 8 << 20 // our choice: the largest picture on the clipboard, 1920 x 1080 and a little more
 
-// Whether a picture of that size, which the other side has told, is all in the memory that it has.
+// Whether a Picture of that size fits into a region of `pages`. Ask this before using a size from the other side.
 picture_fits :: proc "contextless" (width, height: int, pages: u32) -> bool {
 	return width > 0 && height > 0 && width <= 1 << 15 && height <= 1 << 15 &&
 	       width * height * size_of(u32) <= int(pages) * sys.PAGE_BYTES - size_of(Picture)
@@ -281,7 +284,7 @@ pixels :: proc "contextless" (w: ^Window) -> [^]u32 { // 0x00RRGGBB
 	return ([^]u32)(uintptr(w) + size_of(Window))
 }
 
-// False if the other side is so far behind that no more than `keep` places are free.
+// Adds an event. False if the ring has only `keep` free places left, which are reserved for more important events.
 event_push :: proc "contextless" (e: ^Events, event: Event, keep: u64 = 0) -> bool {
 	at := e.pushed
 	if at - intrinsics.atomic_load(&e.popped) >= EVENTS_MOST - keep {
@@ -302,7 +305,8 @@ event_pop :: proc "contextless" (e: ^Events) -> (event: Event, ok: bool) {
 	return event, true
 }
 
-// Says that rows of the picture are new, which adds to what was not taken yet.
+// Marks the rows from `top` up to `end` as new. Joins them with rows that the window manager has not taken yet: `changed`
+// holds one range, with `top` in the upper half.
 window_change :: proc "contextless" (w: ^Window, top, end: int) {
 	old := intrinsics.atomic_load(&w.changed)
 	for {
@@ -323,12 +327,12 @@ window_change_take :: proc "contextless" (w: ^Window) -> (top, end: int) {
 	return int(rows >> 32), int(rows & 0xFFFF_FFFF)
 }
 
-// What windows there are, for whoever drives the desktop from outside, and what it costs to show them, for
-// whoever has the telemetry. Only the window manager writes either. Services 5.14
+// The list of windows for the bridge, or the cost of drawing for programs with the telemetry. Only the window manager
+// writes it. Services 5.14
 DESKTOP_WINDOWS :: 44
 
 Desktop :: struct #align (4096) {
-	version: u64, // rises with every change, and is odd meanwhile
+	version: u64, // a sequence lock: odd while `now` is being written
 	using now: Desktop_State,
 }
 
@@ -336,46 +340,46 @@ Desktop_State :: struct {
 	width, height: u32, // of the screen
 	count:         u32,
 	windows:       [DESKTOP_WINDOWS]Desktop_Window,
-	// These, and the cost of each window: only with the telemetry, which has no titles instead
+	// These and the cost of each window are only set for the telemetry, which gets no titles
 	frames:             u64,
-	pixels_flushed:     u64, // of all frames together
+	pixels_flushed:     u64, // in all frames together
 	compose_last_us:    u32,
 	compose_max_us:     u32,
-	flush_wait_last_us: u32, // until the card was done with the last one that it is done with
+	flush_wait_last_us: u32, // how long the graphics card took for the last frame it finished
 }
 
 Desktop_Window :: struct {
 	id:            u32,
 	workspace:     Workspace,
-	focused:       b32, // it has the keys
+	focused:       b32,
 	x, y:          i32, // of its picture
-	width, height: u32, // 0 if it is not to be seen
+	width, height: u32, // 0 if it is not visible
 	title_count:   u32,
 	title:         [64]u8, // ASCII
 	using cost:    Cost,
 }
 
-// What whoever drives the machine from outside shares with the window manager. Services 24.6
+// Shared by the bridge and the window manager, to control the desktop from outside. Services 24.6
 Remote :: struct #align (4096) {
 	desktop: Desktop, // by the window manager
-	events:  Events, // to it, as if they came from a keyboard and a mouse
-	room:    u64, // by the window manager: how many keys the window that gets them has room for, and above ROOM_BITS how many of `events` it had taken by then
+	events:  Events, // by the bridge: handled like those of a keyboard and a mouse
+	room:    u64, // by the window manager. The low ROOM_BITS: how many key events the focused window has room for. Above them: `events.popped` at that time
 	shown:   Remote_Shown,
 }
 
 ROOM_BITS  :: 16
-ROOM_NEVER :: 1 << ROOM_BITS - 1 // in place of the room: what was typed was dropped, and so is what follows it
+ROOM_NEVER :: 1 << ROOM_BITS - 1 // instead of the room: the keys were dropped, and those that follow will be too
 
-Workspace :: enum u32 { // below these: its number, from 0
+Workspace :: enum u32 { // 0 to 9 are the numbered workspaces
 	Scratchpad = 10,
 	Minimized,
-	Overlay, // above all of them
+	Overlay, // above all workspaces
 }
 
 DESKTOP_TRIES :: 1000 // our choice: many times as long as one desktop_write
 
-// What the window manager last told, never half of it: if it is stopped in the middle of writing, this is what was read
-// the time before. All 0 if there is none.
+// Returns a consistent copy of the state, valid until the next call. If the window manager crashed while writing, that is
+// the copy of the last call. All 0 if `d` is nil.
 desktop_read :: proc "contextless" (d: ^Desktop) -> ^Desktop_State {
 	@(static) state, copied: Desktop_State
 	if d == nil {
@@ -415,15 +419,15 @@ g_window_region: sys.Handle
 @(private)
 g_window_pages: u64
 @(private)
-g_window_pixels: int // that fit
-g_window_id: u32 // as the window manager knows it
+g_window_pixels: int // how many the region has room for
+g_window_id: u32 // the window manager's number for it
 g_window_corner: bool // it is in the corner of the screen
-g_window_clipboard: bool // it can use the clipboard. What the user picks from its history comes without that as well
+g_window_clipboard: bool // it may use the clipboard by itself. A Paste that the user picks from the history always comes
 @(private)
 g_window_stale: bool // see window_repaint
 
-// Takes the window, or more memory for the same one: then only its title and its wish for the mouse stay, and all is
-// drawn anew.
+// Takes the window from its Connect message. A second one brings larger memory for the same window: that keeps only what
+// is copied here, such as the title, so the program has to draw everything again.
 window_open :: proc "contextless" (m: ^Message) {
 	new := connect(Window, m)
 	if old := g_window; old != nil {
@@ -440,8 +444,8 @@ window_open :: proc "contextless" (m: ^Message) {
 	g_window_pixels = (int(m.pages) * sys.PAGE_BYTES - size_of(Window)) / size_of(u32)
 }
 
-// Takes on the size that the window manager wants. `new`: the picture is another one, all of it to draw.
-// Not ok while there is no size. If it is drawn elsewhere first, `later`, then window_resized has to follow.
+// Adopts the size that the window manager wants. `new`: draw everything again. Not ok while there is no usable size. With
+// `later` the program draws into another buffer first, and calls window_blank and window_resized itself.
 window_resize :: proc "contextless" (later := false) -> (width, height: int, new, ok: bool) {
 	w := g_window
 	width, height = int(intrinsics.volatile_load(&w.width)), int(intrinsics.volatile_load(&w.height))
@@ -457,24 +461,24 @@ window_resize :: proc "contextless" (later := false) -> (width, height: int, new
 	return width, height, new, true
 }
 
-// No row is read from here on, so that none is at the wrong width.
+// Stops the window manager from reading pixels, which would have the wrong width during a resize. window_resized ends that.
 window_blank :: proc "contextless" () {
 	intrinsics.atomic_store_explicit(&g_window.drawn_width, 0, .Relaxed)
 	intrinsics.atomic_thread_fence(.Release) // before any new pixel
 }
 
-// Whoever reads the new width, with .Acquire, also sees the height and the pixels.
+// Publishes the new size. The width goes last: a reader that loads it with .Acquire also sees the height and the pixels.
 window_resized :: proc "contextless" (width, height: int) {
 	g_window.drawn_height = u32(height)
 	intrinsics.atomic_store_explicit(&g_window.drawn_width, u32(width), .Release)
 }
 
-// How many pixels the window can ever have: those of the screen.
+// The most pixels that the window's present memory can hold.
 window_pixels_most :: proc "contextless" () -> int {
 	return g_window_pixels
 }
 
-// Pixels for one em. It can change with the size.
+// Pixels per em. It can change together with the window's size.
 window_text_size :: proc "contextless" () -> int {
 	return int(clamp(intrinsics.volatile_load(&g_window.text_size), 8, 48))
 }
@@ -483,24 +487,25 @@ window_preferences :: proc "contextless" () -> Preferences {
 	return intrinsics.volatile_load(&g_window.preferences)
 }
 
-// The next picture is a new one, as if it had another size.
+// Makes the next window_resize return `new`, so that everything is drawn again.
 window_repaint :: proc "contextless" () {
 	g_window_stale = true
 }
 
-// Tells the window manager that the file with the settings is another one.
+// Tells the window manager to read SETTINGS_FILE again.
 settings_saved :: proc "contextless" () {
 	intrinsics.atomic_add(&g_window.saves, 1)
 	sys.event_raise(g_window_peer)
 }
 
-// Shows what was drawn since the last time.
+// Shows the rows from `top` up to `end`, which were just drawn.
 window_show :: proc "contextless" (top, end: int) {
 	window_change(g_window, top, end)
 	sys.event_raise(g_window_peer)
 }
 
-// Counts a picture that was begun then. Before window_show, so that the window manager sees it with that.
+// Records the cost of a picture whose drawing began at `began_us`. Call it before window_show, which wakes the window
+// manager.
 window_drawn :: proc "contextless" (began_us: u64, rows: int) {
 	w := g_window
 	w.last_us = u32(now_us() - began_us)
@@ -509,7 +514,7 @@ window_drawn :: proc "contextless" (began_us: u64, rows: int) {
 	w.draws += 1
 }
 
-// Says something that the user should see, wherever they are. Not for what the window shows anyway.
+// Shows a notification, whatever window the user is in. Not for what the program's own window shows anyway.
 window_note :: proc "contextless" (parts: ..string, failed := false) {
 	w := g_window
 	if w == nil {
@@ -530,14 +535,14 @@ window_title :: proc "contextless" (text: string) {
 	w.title_count = u32(ascii_put(w.title[:], text))
 }
 
-// Writes text as the window manager shows it, which is in ASCII only: other characters as what is nearest to them. Ends
-// at a whole one if there is no room for more.
+// Converts text to ASCII, which is all that the window manager shows: other characters become the closest letters, or '?'.
+// Stops at the first character that does not fit.
 @(private)
 ascii_put :: proc "contextless" (into: []u8, text: string) -> (count: int) {
 	for character in text {
 		one := [1]u8{ascii_fold(character)}
 		letters := string(one[:])
-		switch character { // those that are written as several
+		switch character { // those that become more than one letter
 		case 'Þ':      letters = "Th"
 		case 'þ':      letters = "th"
 		case 'Æ', 'Ǽ': letters = "Ae"
@@ -600,9 +605,9 @@ ascii_fold :: proc "contextless" (r: rune) -> u8 {
 	return '?'
 }
 
-// Asks to hold the mouse, or lets go of it: no pointer is seen then, and the mouse tells by how much it moved instead
-// of where it is. That is a wish, which stays. It holds from a key or a click in the window until the user presses
-// Super or the keys go elsewhere, and there is nothing to be told: a Motion_Relative only comes while it holds.
+// Asks to capture the mouse, or releases it. While it is captured, the pointer is hidden and movement comes as
+// Motion_Relative. The wish stays set, but the capture only begins with a key or click in the window, and pauses when the
+// user presses Super or the window loses the focus. The program is not told of either.
 mouse_capture :: proc "contextless" (wish: bool) {
 	if bool(g_window.captures) != wish {
 		intrinsics.volatile_store(&g_window.captures, b32(wish))
@@ -610,7 +615,7 @@ mouse_capture :: proc "contextless" (wish: bool) {
 	}
 }
 
-// Says whether it plays what the title says.
+// Says whether the program is playing what its title names.
 window_playing :: proc "contextless" (plays: bool) {
 	if bool(g_window.plays) != plays {
 		intrinsics.volatile_store(&g_window.plays, b32(plays))
@@ -618,19 +623,19 @@ window_playing :: proc "contextless" (plays: bool) {
 	}
 }
 
-// Says which files can be let go here.
+// Sets what access the window wants to files dropped on it.
 drop_accept :: proc "contextless" (accepts: Accepts) {
 	intrinsics.volatile_store(&g_window.accepts, accepts)
 }
 
-// Puts together what the user drags out of the window: drag_begin, drag_give for each, and drag_show, all while the
-// button is down. Whoever gets it in the end gets connections to just these, by way of init.
+// Starts a drag out of the window: call drag_begin, drag_give for each file, then drag_show, all while the button is down.
+// init then connects the program that they are dropped on to these files only.
 drag_begin :: proc "contextless" (label: string) {
 	d := &g_window.drag
 	d.text_count, d.label_count = 0, u32(ascii_put(d.label[:], label))
 }
 
-// False if there is no room for it.
+// Adds a file or folder. False if there is no room.
 drag_give :: proc "contextless" (f: ^Files, path: string, folder: bool) -> bool {
 	d := &g_window.drag
 	number: [20]u8
@@ -649,17 +654,20 @@ drag_show :: proc "contextless" () {
 	sys.event_raise(g_window_peer)
 }
 
-// Says that the files put together by drag_begin and drag_give are what the user has chosen. Only the window manager's
-// own chooser is heard.
+// Returns the user's choice from the file chooser, as put together with drag_begin and drag_give. The window manager
+// ignores this from any other program.
 picks_show :: proc "contextless" () {
 	intrinsics.atomic_add(&g_window.picks, 1)
 	sys.event_raise(g_window_peer)
 }
 
-// Asks the user for a file or folder. The answer is always a Chosen with that number, and nothing more can be asked before it. It
-// counts as one without a file unless the window has the keys and the user has just pressed one or clicked there. It can
-// come twice if the window manager starts again or the window gets larger memory, so each wish needs another number, and
-// after larger memory the program asks for the answer with .Asked and the same one. Security 3.32
+/*
+Opens the file chooser. The answer is always a Chosen event with the same number, and the next request has to wait for it.
+The answer has no file unless the window has the focus and the user has just pressed a key or clicked there.
+
+The answer can come twice, after a restart of the window manager or when the window gets larger memory, so use another
+number for each request. After larger memory, ask again with .Asked and the same number. Security 3.32
+*/
 choice_ask :: proc "contextless" (kind: Choice_Kind, number: i16, endings := "", name := "", writes := false) {
 	c := &g_window.choice
 	g_window.choice_number = number
@@ -669,9 +677,9 @@ choice_ask :: proc "contextless" (kind: Choice_Kind, number: i16, endings := "",
 	sys.event_raise(g_window_peer)
 }
 
-// Leads the user to an address of the web, which they see and have to agree to, or to a file or folder in `files`. The
-// program does not learn what comes of it. False if it cannot be shown. As with a choice, it counts only if the window
-// has the keys and the user has just pressed one or clicked there. Security 3.35
+// Asks the window manager to open a web address, which the user has to confirm, or to show a file or folder in `files`. The
+// program does not learn the outcome. False if the text is too long or no valid address. As with choice_ask, it needs the
+// focus and a recent key press or click. Security 3.35
 lead :: proc "contextless" (kind: Lead_Kind, text: string) -> bool {
 	l := &g_window.lead
 	if _, ok := address_read(text); len(text) > len(l.text) || kind == .Address && !ok {
@@ -683,8 +691,8 @@ lead :: proc "contextless" (kind: Lead_Kind, text: string) -> bool {
 	return true
 }
 
-// From the launcher: what the user types from here on is for the window of that run, or of what our status names if it is 0.
-// Take no more events after that. Services 5.32
+// For the launcher: sends the keys typed from now on to the window of the program it started. `run` is the id from init, or 0
+// if the launcher names the program in its exit status instead. It must take no more events after this. Services 5.32
 begins_tell :: proc "contextless" (run: u32 = 0) {
 	g_window.begun = run
 	intrinsics.atomic_add(&g_window.begins, 1)
@@ -694,20 +702,20 @@ begins_tell :: proc "contextless" (run: u32 = 0) {
 // Offers text to the clipboard.
 clip_copy :: proc "contextless" (text: []u8) {
 	w := g_window
-	w.shown.told = 0 // what was there is no answer any more
+	w.shown.told = 0 // this overwrites the answer to `shown`, see shown.odin
 	w.copied.count = u32(copy(w.copied.bytes[:], text))
 	intrinsics.atomic_add(&w.copies, 1)
 	sys.event_raise(g_window_peer)
 }
 
-// Asks for what is on the clipboard, which comes as a Paste. It counts only if the window has the keys and the user has
-// just pressed one or clicked there. Security 3.9
+// Asks for the clipboard's text, which arrives with a Paste event. As with choice_ask, it needs the focus and a recent key
+// press or click. Security 3.9
 clip_request :: proc "contextless" () {
 	intrinsics.atomic_add(&g_window.pastes, 1)
 	sys.event_raise(g_window_peer)
 }
 
-// What came with a Paste.
+// The text of the last Paste event.
 clip_pasted :: proc "contextless" () -> []u8 {
 	return g_window.pasted.bytes[:min(g_window.pasted.count, CLIP_BYTES_MOST)]
 }

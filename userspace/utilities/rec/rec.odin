@@ -5,6 +5,7 @@ package rec
 
 import "base:intrinsics"
 import "lib:ipc"
+import "lib:strings"
 import "lib:sys"
 import "lib:system/utility"
 
@@ -31,7 +32,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	}
 	if verb == "save" && len(words) > 0 {
 		name := words[0].text
-		if len(name) > len(r.name.bytes) || ipc.has(name, '/') || ipc.has(name, ':') {
+		if len(name) > len(r.name.bytes) || strings.contains_byte(name, '/') || strings.contains_byte(name, ':') {
 			utility.fail("that is not a name: it goes to the folder videos")
 		}
 		r.name.count = u32(copy(r.name.bytes[:], name))

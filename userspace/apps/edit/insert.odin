@@ -1,6 +1,6 @@
 package edit
 
-import "lib:ipc"
+import "lib:strings"
 import "lib:ui/keys"
 
 // Typing, at all cursors at once.
@@ -247,7 +247,7 @@ lines_break :: proc "contextless" () {
 		start := line_start(from)
 		indent := string(g.text[start:min(text_start(from), from)])
 		opened := is_opened(start, from)
-		closed := opened && to < g.count && ipc.has(")]}", g.text[to])
+		closed := opened && to < g.count && strings.contains_byte(")]}", g.text[to])
 		switch {
 		case closed: // a line of its own between the two, and the closing one below
 			edit_open(from, to)
@@ -272,7 +272,7 @@ is_opened :: proc "contextless" (start, at: int) -> bool {
 	for last > start && class(last) == .Space {
 		last -= 1
 	}
-	return last >= start && ipc.has("([{", g.text[last])
+	return last >= start && strings.contains_byte("([{", g.text[last])
 }
 
 // Begins new lines above or below those with a cursor.

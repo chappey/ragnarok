@@ -1,7 +1,7 @@
 package edit
 
 import "lib:dsa"
-import "lib:ipc"
+import "lib:strings"
 import "lib:ui/keys"
 
 // Things in the text that can be selected as a whole: words, paragraphs, what is in brackets or quotes, functions.
@@ -566,7 +566,7 @@ symbol_next :: proc "contextless" (line: ^int, in_code: ^bool) -> (s: Symbol, ok
 			}
 		case .Html:
 			at := text_start(start)
-			if at + 3 < end && text[at] == '<' && ipc.has("hH", text[at + 1]) && text[at + 2] >= '1' && text[at + 2] <= '6' {
+			if at + 3 < end && text[at] == '<' && strings.contains_byte("hH", text[at + 1]) && text[at + 2] >= '1' && text[at + 2] <= '6' {
 				s.name, s.kind = string(text[at:end]), "heading"
 				return s, true
 			}

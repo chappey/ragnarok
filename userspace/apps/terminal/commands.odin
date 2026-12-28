@@ -2,6 +2,7 @@ package terminal
 
 import "base:intrinsics"
 import "lib:ipc"
+import "lib:strings"
 import "lib:sys"
 import "lib:system/hardware"
 import "lib:system/registry"
@@ -137,7 +138,7 @@ flags_help :: proc "contextless" (entry: ^registry.Entry) {
 
 // A path, and not a word that was meant as a command.
 is_program :: proc "contextless" (word: string) -> bool {
-	return ipc.has(word, '/') || ipc.has(word, '.') || ipc.has(word, ':')
+	return strings.contains_byte(word, '/') || strings.contains_byte(word, '.') || strings.contains_byte(word, ':')
 }
 
 // Adds a file or folder to the request to init, by our connection to its volume.

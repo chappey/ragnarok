@@ -339,8 +339,9 @@ disk_resize :: proc "contextless" (w: ^Wasi, n: ^Node, size: u64) -> Errno {
 		_, error := disk_write(w, n, n.size, nil, size - n.size)
 		return error
 	}
-	w.folders[n.folder].files.channel.offset = size
-	disk_call(w, n.folder, .Truncate, node_path(n)) or_return
+	f := &w.folders[n.folder]
+	f.opened, f.count = 0, 0 // as in disk_call
+	errno_of(ipc.fs_truncate(f.files, node_path(n), size)) or_return
 	n.size, n.modified = size, ipc.now_unix()
 	return .Success
 }

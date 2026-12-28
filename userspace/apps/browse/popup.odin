@@ -86,7 +86,7 @@ popup_picture_save :: proc "contextless" () {
 	address, data := picture_address(), resource_bytes(r)
 	how: [128]u8
 	count := 0
-	if name := last_name(address); !ipc.has(name, '.') { // then what it is says which program is for it
+	if name := last_name(address); !strings.contains_byte(name, '.') { // then what it is says which program is for it
 		count = copy(how[:], "filename=")
 		count += copy(how[count:], name[:min(len(name), 80)] if name != "" else "picture")
 		switch {

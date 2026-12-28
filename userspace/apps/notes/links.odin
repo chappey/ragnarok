@@ -149,7 +149,7 @@ link_follow :: proc "contextless" (index: int) {
 		return
 	}
 	for i in 0 ..< len(note) {
-		if note[i] < ' ' || ipc.has("\\:*?\"<>|", note[i]) {
+		if note[i] < ' ' || strings.contains_byte("\\:*?\"<>|", note[i]) {
 			message_set("There is no such note, and none can have that name")
 			return
 		}
