@@ -1,7 +1,6 @@
 package net
 
 import "base:intrinsics"
-import "lib:fmt"
 
 /*
 Connections that others open to us, at a port that a client with the right to do so listens at. After
@@ -126,16 +125,6 @@ listener_accept :: proc "contextless" (c: ^Client) {
 	stream_close(c)
 	c.stream, s.listener, s.until = s, nil, 0
 	c.starved, c.stuffed = false, false
-	respond(c, .End, len(address_text(s.to, c.channel.data[:])))
-}
-
-address_text :: proc "contextless" (a: Address, into: []u8) -> string {
-	if is_v4(a) {
-		return fmt.bprintf(into, "%i.%i.%i.%i", a[12], a[13], a[14], a[15])
-	}
-	count := 0
-	for i in 0 ..< 8 {
-		count += len(fmt.bprintf(into[count:], "%s%x%x", "" if i == 0 else ":", a[2 * i], a[2 * i + 1]))
-	}
-	return string(into[:count])
+	text: [ADDRESS_TEXT_BYTES]u8
+	respond(c, .End, copy(c.channel.data[:], address_text(s.to, &text)))
 }

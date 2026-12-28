@@ -1,6 +1,7 @@
 package net
 
 import "lib:encoding/hex"
+import "lib:fmt"
 import "lib:strconv"
 
 // Text for the client to show goes to the end of `data`; what does not fit is lost.
@@ -14,26 +15,22 @@ put_number :: proc "contextless" (value: u64) {
 	put(strconv.format_u64(&digits, value))
 }
 
-put_hex :: proc "contextless" (value: u16, digits_least := 1) {
-	digits: [4]u8
-	put(hex.format(digits[:max(hex.digits_count(u64(value)), digits_least)], u64(value)))
+put_mac :: proc "contextless" (mac: [6]u8) {
+	text: [17]u8
+	put(fmt.bprintf(text[:], "%x:%x:%x:%x:%x:%x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]))
 }
 
-put_mac :: proc "contextless" (mac: [6]u8) {
-	for b, i in mac {
-		put("" if i == 0 else ":")
-		put_hex(u16(b), 2)
-	}
+put_address :: proc "contextless" (a: Address) {
+	text: [ADDRESS_TEXT_BYTES]u8
+	put(address_text(a, &text))
 }
+
+ADDRESS_TEXT_BYTES :: 8 * 4 + 7 // eight groups of IPv6 with colons between them
 
 // https://www.rfc-editor.org/rfc/rfc5952.html#section-4
-put_address :: proc "contextless" (a: Address) {
+address_text :: proc "contextless" (a: Address, into: ^[ADDRESS_TEXT_BYTES]u8) -> string {
 	if is_v4(a) {
-		for b, i in v4_of(a) {
-			put("" if i == 0 else ".")
-			put_number(u64(b))
-		}
-		return
+		return fmt.bprintf(into[:], "%i.%i.%i.%i", a[12], a[13], a[14], a[15])
 	}
 	// The longest run of zeroes, of at least two groups
 	groups := transmute([8]u16be)a
@@ -47,15 +44,18 @@ put_address :: proc "contextless" (a: Address) {
 			run_at, run = start, length
 		}
 	}
+	count := 0
 	for i := 0; i < 8; i += 1 {
 		if i == run_at {
-			put("::")
+			count += copy(into[count:], "::")
 			i += run - 1
 			continue
 		}
-		put("" if i == 0 || i == run_at + run else ":")
-		put_hex(u16(groups[i]))
+		count += copy(into[count:], "" if i == 0 || i == run_at + run else ":")
+		group := u64(groups[i])
+		count += len(hex.format(into[count:][:hex.digits_count(group)], group))
 	}
+	return string(into[:count])
 }
 
 // https://www.rfc-editor.org/rfc/rfc4291.html#section-2.2, and four numbers with dots
