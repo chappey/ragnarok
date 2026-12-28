@@ -143,11 +143,12 @@ hkdf_expand :: proc "contextless" (kind: Kind, key, info, out: []u8) -> bool {
 	return true
 }
 
-PBKDF2_PART :: 1000 // our choice: iterations until `go_on` is asked
+PBKDF2_PART :: 1000 // our choice: iterations between two calls of `go_on`
 
 /*
-A key of the size of `out` from a password. Many iterations take long, so `go_on` is asked now and then whether anybody still
-waits; false if it said no, and then `out` is of no use. RFC 8018, section 5.2: https://www.rfc-editor.org/rfc/rfc8018.html#section-5.2
+Derives a key of len(out) bytes from a password. `iterations` is at least 1. Many iterations take long, so `go_on` is called after
+every PBKDF2_PART of them. If it returns false, so does this, and `out` is incomplete.
+RFC 8018, section 5.2: https://www.rfc-editor.org/rfc/rfc8018.html#section-5.2
 */
 pbkdf2 :: proc "contextless" (
 	kind: Kind, password, salt: []u8, iterations: int, out: []u8,
@@ -159,20 +160,23 @@ pbkdf2 :: proc "contextless" (
 		keyed: Hmac(Word)
 		hmac_begin(&keyed, kind, password)
 		bytes := digest_bytes(kind)
+		salted := keyed // hashed once, as a script can choose a long salt and many blocks
+		sha2_add(&salted.inner, salt)
+		done := 0 // iterations of all blocks, as many blocks of few iterations take long too
 		for i := 0; i * bytes < len(out); i += 1 {
 			u, sum: [DIGEST_BYTES_MOST]u8
-			m := keyed
-			sha2_add(&m.inner, salt)
-			number := transmute([4]u8)u32be(i + 1)
-			sha2_add(&m.inner, number[:])
-			hmac_end(&m, &u)
-			sum = u
-			for round in 1 ..< iterations {
-				if round % PBKDF2_PART == 0 && go_on != nil && !go_on(user_ptr) {
+			for round in 0 ..< iterations {
+				done += 1
+				if done % PBKDF2_PART == 0 && go_on != nil && !go_on(user_ptr) {
 					return false
 				}
-				m = keyed
-				sha2_add(&m.inner, u[:bytes])
+				m := salted if round == 0 else keyed
+				if round == 0 {
+					number := transmute([4]u8)u32be(i + 1)
+					sha2_add(&m.inner, number[:])
+				} else {
+					sha2_add(&m.inner, u[:bytes])
+				}
 				hmac_end(&m, &u)
 				for &b, at in sum[:bytes] {
 					b ~= u[at]

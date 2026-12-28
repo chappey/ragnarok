@@ -9,7 +9,7 @@ import "../secret"
 // SHA-256 works on words of 32 bits, SHA-384 on words of 64. All else is shared.
 Sha2 :: struct($Word: typeid) {
 	state:  [8]Word,
-	block:  [16 * size_of(Word)]u8, // what has not made a whole block yet
+	block:  [16 * size_of(Word)]u8, // input that does not fill a block yet
 	length: u64, // of all that was added, in bytes
 }
 
@@ -49,7 +49,7 @@ sha384_add :: proc "contextless" (h: ^Sha384, data: []u8) {
 	sha2_add(h, data)
 }
 
-// The hash is spent afterwards, and nothing is left in it: begin again, or end a copy to go on with this one.
+// Wipes the state. To get the digest so far and go on adding, end a copy.
 sha256_end :: proc "contextless" (h: ^Sha256) -> (digest: [32]u8) {
 	sha2_end(h, digest[:])
 	return

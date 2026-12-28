@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 /*
-Random bytes for keys and nonces. RDRAND seeds a ChaCha20 key, and each use of the key replaces it, so what is in memory
-later does not tell what was handed out before. Services 12.6
+Random bytes for keys and nonces: ChaCha20 with a key seeded from RDRAND. Each batch replaces the key, so the state in memory
+does not reveal earlier output. Services 12.6
 */
 package random
 
@@ -41,7 +41,7 @@ fill :: proc "contextless" (into: []u8) -> bool {
 	return true
 }
 
-// The time stamp counter is no entropy to count on. It only keeps two programs apart if RDRAND repeats itself.
+// The time stamp counter does not count as entropy. It only gives two programs different keys if RDRAND is broken and repeats.
 @(private)
 seed :: proc "contextless" () -> bool {
 	words: [SEED_WORDS + 1]u64

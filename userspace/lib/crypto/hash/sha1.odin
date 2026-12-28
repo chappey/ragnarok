@@ -1,6 +1,8 @@
 #+vet !unused-procedures
-// SHA-1, and HMAC, PBKDF2 and the PRF of 802.11 over it. Collisions of SHA-1 are known, so it is only here for the
-// keys of Wi-Fi, which are made this way and do not depend on that. Services 11.3
+/*
+SHA-1, and HMAC, PBKDF2 and the PRF of 802.11 over it. Collisions of SHA-1 are known, so it is only for formats and protocols
+that prescribe it: Wi-Fi keys, git, the WebSocket handshake, and WebCrypto. Services 11.3
+*/
 package lib_crypto_hash
 
 import "base:intrinsics"
@@ -11,7 +13,7 @@ SHA1_BYTES :: 20
 // The caller owns it, and may copy it.
 Sha1 :: struct {
 	state:  [5]u32,
-	block:  [64]u8, // what has not made a whole block yet
+	block:  [64]u8, // input that does not fill a block yet
 	length: u64, // of all that was added, in bytes
 }
 
@@ -37,7 +39,7 @@ sha1_add :: proc "contextless" (h: ^Sha1, data: []u8) {
 	copy(h.block[:], data)
 }
 
-// The hash is spent afterwards, and nothing is left in it.
+// Wipes the state.
 sha1_end :: proc "contextless" (h: ^Sha1) -> (digest: [SHA1_BYTES]u8) {
 	// FIPS 180-4, 5.1.1: a one, zeroes, and the length in bits at the end of a block
 	bits := h.length * 8
@@ -141,29 +143,42 @@ hmac_sha1 :: proc "contextless" (key, data: []u8) -> [SHA1_BYTES]u8 {
 	}
 }
 
-// PBKDF2 with HMAC-SHA1: a key of the size of `out`. RFC 8018, section 5.2
-pbkdf2_sha1 :: proc "contextless" (password, salt: []u8, iterations: int, out: []u8) {
-	derive(password, salt, iterations, out)
+// PBKDF2 with HMAC-SHA1. `go_on` and the result are as for `pbkdf2`. RFC 8018, section 5.2
+pbkdf2_sha1 :: proc "contextless" (
+	password, salt: []u8, iterations: int, out: []u8, go_on: proc "contextless" (user_ptr: rawptr) -> bool = nil, user_ptr: rawptr = nil,
+) -> (ok: bool) {
+	ok = derive(password, salt, iterations, out, go_on, user_ptr)
 	secret.stack_wipe(STACK_BYTES)
+	return
 
-	derive :: #force_no_inline proc "contextless" (password, salt: []u8, iterations: int, out: []u8) {
+	derive :: #force_no_inline proc "contextless" (
+		password, salt: []u8, iterations: int, out: []u8, go_on: proc "contextless" (user_ptr: rawptr) -> bool, user_ptr: rawptr,
+	) -> bool {
 		keyed: Hmac_Sha1
 		hmac_sha1_begin(&keyed, password)
+		salted := keyed
+		sha1_add(&salted.inner, salt)
+		done := 0 // iterations of all blocks
 		for i := 0; i * SHA1_BYTES < len(out); i += 1 {
-			m := keyed
-			sha1_add(&m.inner, salt)
-			number := transmute([4]u8)u32be(i + 1)
-			sha1_add(&m.inner, number[:])
-			u := hmac_sha1_end(&m)
-			sum := u
-			for _ in 1 ..< iterations {
-				m = keyed
-				sha1_add(&m.inner, u[:])
+			u, sum: [SHA1_BYTES]u8
+			for round in 0 ..< iterations {
+				done += 1
+				if done % PBKDF2_PART == 0 && go_on != nil && !go_on(user_ptr) {
+					return false
+				}
+				m := salted if round == 0 else keyed
+				if round == 0 {
+					number := transmute([4]u8)u32be(i + 1)
+					sha1_add(&m.inner, number[:])
+				} else {
+					sha1_add(&m.inner, u[:])
+				}
 				u = hmac_sha1_end(&m)
 				sum ~= u
 			}
 			copy(out[i * SHA1_BYTES:], sum[:])
 		}
+		return true
 	}
 }
 

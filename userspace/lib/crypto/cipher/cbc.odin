@@ -1,6 +1,6 @@
 #+vet !unused-procedures
-// AES-128 and AES-256 in CBC and CTR mode, for file formats and for scripts that ask for them. Neither tells anybody whether
-// the data was changed, so no protocol here uses them. ISO 32000-1, 7.6.2 has CBC for PDF. Services 12.5
+// AES-128 and AES-256 in CBC and CTR mode, for PDF (ISO 32000-1, 7.6.2) and WebCrypto. Neither mode detects changed data, so
+// no protocol here uses them. Services 12.5
 package cipher
 
 import "base:intrinsics"
@@ -8,8 +8,8 @@ import "../secret"
 
 Cbc :: struct {
 	rounds: [ROUND_KEYS_MOST]Block, // of the equivalent inverse cipher
-	last:   int, // of them that is used
-	before: Block, // what the next block is mixed with
+	last:   int, // index of the last round key in use
+	before: Block, // the previous ciphertext block, at first the initialization vector
 }
 
 // The secret has 16 or 32 bytes, and `first`, the initialization vector, 16.
@@ -31,7 +31,7 @@ cbc_open :: proc "contextless" (c: ^Cbc, from, into: []u8) {
 	}
 }
 
-// Whole blocks only, in place. `before` is the initialization vector, and afterwards what the next blocks go on with.
+// Whole blocks only, in place. `before` is the initialization vector. Afterwards it is the last ciphertext block, to continue with.
 // SP 800-38A, 6.2
 cbc_seal :: proc "contextless" (k: ^Key, before: ^[16]u8, data: []u8) {
 	block := [1]Block{intrinsics.unaligned_load((^Block)(before))}
@@ -45,8 +45,8 @@ cbc_seal :: proc "contextless" (k: ^Key, before: ^[16]u8, data: []u8) {
 }
 
 /*
-Encrypts and decrypts, in place. The last `bits` bits of `first` count the blocks and begin at 0 again after the highest number,
-and those before them stay. A block of the counter must never be used twice with one key. SP 800-38A, 6.5 and B.1
+Encrypts and decrypts, in place. `first` is the first counter block. Its low `bits` bits count up and wrap to 0, and the others
+stay fixed. A counter block must never be used twice with one key. SP 800-38A, 6.5 and B.1
 */
 ctr_xor :: proc "contextless" (k: ^Key, first: [16]u8, bits: uint, data: []u8) {
 	data := data

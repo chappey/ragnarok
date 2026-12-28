@@ -1,7 +1,7 @@
 /*
-Arithmetic modulo an odd number, on 64 bit limbs, least significant first, for signatures and ecdh.odin. mod_mul, mod_add
-and mod_sub take the same time whatever the values are, as some are secret there; mod_power does for any base, and not
-for any exponent. All else is for numbers that everybody may know. Services 13.2
+Arithmetic modulo an odd number, on 64-bit limbs, least significant first, for RSA, ECDSA and ECDH. Constant time, as the values
+can be secret: mod_mul, mod_add, mod_sub, big_add, big_add_if, big_sub, big_store and number_load. mod_power is constant time in
+the base, but not in the exponent. Everything else is only for public numbers. Services 13.2
 */
 package curve
 

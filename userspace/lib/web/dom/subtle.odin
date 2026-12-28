@@ -607,13 +607,11 @@ derive :: proc "contextless" (d: ^Dom, p: Crypto_Params, key: ^js.Host, length: 
 		return result, hash.hkdf_expand(kind, middle[:hash.digest_bytes(kind)], bytes_of(p.extra), room) || throw_dom(d, .Operation, "The hash cannot give so many bits")
 	}
 	// https://w3c.github.io/webcrypto/#pbkdf2-operations
-	if !is_there {
-		js.burn(vm, p.iterations * (len(room) / hash.SHA1_BYTES + 1) * ROUND_COST) or_return
-		hash.pbkdf2_sha1(raw, salt, p.iterations, room)
-		return result, true
+	go_on :: proc "contextless" (user_ptr: rawptr) -> bool {
+		return js.burn((^VM)(user_ptr), hash.PBKDF2_PART * ROUND_COST) // if false, it has set the error of the script
 	}
-	// Without memory of its own, `burn` can end the script here, which has thrown then
-	return result, hash.pbkdf2(kind, raw, salt, p.iterations, room, proc "contextless" (user_ptr: rawptr) -> bool {
-		return js.burn((^VM)(user_ptr), hash.PBKDF2_PART * ROUND_COST)
-	}, vm)
+	if !is_there {
+		return result, hash.pbkdf2_sha1(raw, salt, p.iterations, room, go_on, vm)
+	}
+	return result, hash.pbkdf2(kind, raw, salt, p.iterations, room, go_on, vm)
 }

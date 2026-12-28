@@ -12,7 +12,7 @@ Kind :: enum u8 {Aes_128_Gcm, Chacha20_Poly1305, Aes_256_Gcm}
 Key :: struct {
 	kind:   Kind,
 	rounds: [ROUND_KEYS_MOST]Block, // AES round keys
-	last:   int, // of them that is used
+	last:   int, // index of the last round key in use
 	powers: [4]Block, // of the GHASH key, the first power first
 	chacha: [8]u32,
 }
