@@ -5,7 +5,8 @@ import "base:intrinsics"
 import "lib:draw"
 import "lib:draw/image"
 import "lib:draw/svg"
-import "lib:encoding/json"
+import "lib:encoding/base64"
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:math"
 import "lib:web/canvas"
@@ -1083,11 +1084,8 @@ context_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 color_text :: proc "contextless" (vm: ^VM, color: u32) -> (v: Value, ok: bool) {
 	buffer: [48]u8
 	if color >> 24 == 255 {
-		@(static, rodata) digits := "0123456789abcdef"
 		buffer[0] = '#'
-		for i in 0 ..< 6 {
-			buffer[1 + i] = digits[color >> u32(20 - 4 * i) & 15]
-		}
+		hex.format(buffer[1:7], u64(color))
 		return text_value(vm, string(buffer[:7]))
 	}
 	number: [20]u8
@@ -1596,18 +1594,10 @@ canvas_address :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 		return text_value(vm, "data:,")
 	}
 	HEAD :: "data:image/png;base64,"
-	b := js.vm_new_buffer(vm, len(HEAD) + (size + 2) / 3 * 4) or_return
-	at := copy(b.bytes[:b.length], HEAD)
-	for i := 0; i < size; i += 3 {
-		three: [3]u8
-		count := copy(three[:], file.bytes[i:min(i + 3, size)])
-		four := json.base64_four(three)
-		for j in count + 1 ..< 4 {
-			four[j] = '='
-		}
-		at += copy(b.bytes[at:b.length], four[:])
-	}
-	return text_value(vm, string(b.bytes[:at]))
+	b := js.vm_new_buffer(vm, len(HEAD) + base64.encoded_size(size)) or_return
+	copy(b.bytes[:b.length], HEAD)
+	base64.encode(b.bytes[len(HEAD):b.length], file.bytes[:size])
+	return text_value(vm, string(b.bytes[:b.length]))
 }
 
 @(private)

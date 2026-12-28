@@ -1,5 +1,6 @@
 package inspect
 
+import "lib:encoding/hex"
 import "lib:fmt"
 
 // What the bytes at the cursor are when they are read as numbers or as a character. Pure: no window, no state.
@@ -44,13 +45,7 @@ text_add :: proc "contextless" (t: ^Text, part: string) {
 
 // Digits in capitals, as many as the buffer has room for.
 hex_format :: proc "contextless" (buffer: []u8, value: u64) -> string {
-	value := value
-	#reverse for &c in buffer {
-		digit := u8(value & 15)
-		c = digit + ('0' if digit < 10 else 'A' - 10)
-		value >>= 4
-	}
-	return string(buffer)
+	return hex.format(buffer, value, upper = true)
 }
 
 // Reads the first of `bytes`. False if there are too few, or if they are no character.

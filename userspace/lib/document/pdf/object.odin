@@ -2,6 +2,7 @@
 package lib_pdf
 
 import "lib:dsa"
+import "lib:encoding/hex"
 import "lib:fmt"
 
 /*
@@ -63,10 +64,6 @@ integer :: proc "contextless" (v: Value, other := 0) -> int {
 
 // -- The text, 7.2 --
 
-is_digit :: proc "contextless" (c: u8) -> bool {
-	return c >= '0' && c <= '9'
-}
-
 is_blank :: proc "contextless" (c: u8) -> bool {
 	return c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '\f' || c == 0
 }
@@ -124,7 +121,7 @@ begins_with :: proc "contextless" (bytes: []u8, at: int, what: string) -> bool {
 digits_read :: proc "contextless" (bytes: []u8, at: ^int) -> (value: int, ok: bool) {
 	i := blanks_skip(bytes, at^)
 	first := i
-	for i < len(bytes) && is_digit(bytes[i]) {
+	for i < len(bytes) && fmt.is_digit(bytes[i]) {
 		if value < 1 << 52 {
 			value = value * 10 + int(bytes[i] - '0')
 		}
@@ -213,7 +210,7 @@ number_read :: proc "contextless" (bytes: []u8, from: int) -> (v: Value, next: i
 	if is_negative {
 		v.number = -v.number
 	}
-	if is_real || !is_digit(bytes[from]) {
+	if is_real || !fmt.is_digit(bytes[from]) {
 		return v, at, at == len(bytes)
 	}
 	// "12 0 R"
@@ -222,7 +219,7 @@ number_read :: proc "contextless" (bytes: []u8, from: int) -> (v: Value, next: i
 		i += 1
 	}
 	digits := i
-	for i < len(bytes) && is_digit(bytes[i]) && i - digits < 6 {
+	for i < len(bytes) && fmt.is_digit(bytes[i]) && i - digits < 6 {
 		i += 1
 	}
 	if i > digits && digits > at {
@@ -419,7 +416,7 @@ name_byte :: proc "contextless" (data: []u8, at: ^int) -> (c: u8, ok: bool) {
 	}
 	at^ += 1
 	if data[i] == '#' && i + 2 < len(data) {
-		high, low := fmt.hex_digit(data[i + 1]), fmt.hex_digit(data[i + 2])
+		high, low := hex.digit_value(data[i + 1]), hex.digit_value(data[i + 2])
 		if high < 16 && low < 16 {
 			at^ += 2
 			return high << 4 | low, true
@@ -464,7 +461,7 @@ string_byte :: proc "contextless" (v: Value, at: ^int) -> (c: u8, ok: bool) {
 	if v.kind == .Hex {
 		digits := 0
 		for digits < 2 && at^ < len(data) {
-			if digit := fmt.hex_digit(data[at^]); digit < 16 {
+			if digit := hex.digit_value(data[at^]); digit < 16 {
 				c = c << 4 | digit
 				digits += 1
 			}

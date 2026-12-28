@@ -2,6 +2,7 @@ package browse
 
 import "base:intrinsics"
 import "lib:crypto/random"
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:net/url"
@@ -896,11 +897,7 @@ form_send :: proc "contextless" (form, by: html.Id, asks := true) {
 				return
 			}
 			length = copy(boundary[:], "----RagnarokForm")
-			hex := "0123456789abcdef"
-			for c in dice {
-				boundary[length], boundary[length + 1] = hex[c >> 4], hex[c & 15]
-				length += 2
-			}
+			length += len(hex.encode(boundary[length:], dice[:]))
 			sized: bool
 			if file_bytes, sized = files_size(form); !sized {
 				return

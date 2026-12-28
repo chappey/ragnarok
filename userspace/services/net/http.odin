@@ -3,6 +3,7 @@ package net
 import "base:intrinsics"
 import "lib:compress/brotli"
 import "lib:compress/inflate"
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:net/h2"
@@ -193,7 +194,7 @@ fields_check :: proc "contextless" (fields: string) -> bool {
 
 number_parse :: proc "contextless" (text: string, base: u64) -> (value: u64, digits: int) {
 	for digits < len(text) {
-		digit := u64(fmt.hex_digit(text[digits]))
+		digit := u64(hex.digit_value(text[digits]))
 		if digit >= base || value > 1 << 58 {
 			break
 		}

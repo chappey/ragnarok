@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package mesh
 
+import "../../encoding/hex"
 import "../../encoding/ini"
 import "../../fmt"
 
@@ -188,21 +189,15 @@ key_read :: proc "contextless" (text: string) -> (key: Public_Key, ok: bool) {
 	if len(text) != 2 * KEY_BYTES {
 		return
 	}
-	for i in 0 ..< len(text) {
-		digit := fmt.hex_digit(text[i])
-		if digit > 15 {
-			return {}, false
-		}
-		key[i / 2] = key[i / 2] << 4 | digit
+	if _, ok = hex.decode(key[:], text); !ok {
+		return {}, false
 	}
 	return key, key != {}
 }
 
 key_text :: proc "contextless" (key: Public_Key) -> (text: [2 * KEY_BYTES]u8) {
-	digits := "0123456789abcdef"
-	for b, i in key {
-		text[2 * i], text[2 * i + 1] = digits[b >> 4], digits[b & 15]
-	}
+	key := key
+	hex.encode(text[:], key[:])
 	return
 }
 

@@ -1,5 +1,6 @@
 package browse
 
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:ui/theme"
@@ -456,7 +457,7 @@ fragment_go :: proc "contextless" () {
 	for i := 1; i < len(rest) && count < len(name); i += 1 {
 		c := rest[i]
 		if c == '%' && i + 2 < len(rest) {
-			if high, low := fmt.hex_digit(rest[i + 1]), fmt.hex_digit(rest[i + 2]); high < 16 && low < 16 {
+			if high, low := hex.digit_value(rest[i + 1]), hex.digit_value(rest[i + 2]); high < 16 && low < 16 {
 				c = high << 4 | low
 				i += 2
 			}

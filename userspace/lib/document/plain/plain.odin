@@ -58,7 +58,7 @@ paragraph_read :: proc "contextless" (d: ^model.Document, text: string, widest: 
 		}
 		at = min(end + 1, len(text))
 		word := at
-		for word < len(text) && !xml.is_space(text[word]) {
+		for word < len(text) && !fmt.is_space(text[word]) {
 			word += 1
 		}
 		if widest > 0 && word > at && columns_of(line) + 1 + columns_of(text[at:word]) > widest {
@@ -85,7 +85,7 @@ columns_seen :: proc "contextless" (line: string) -> bool {
 		if line[i] == '\t' || line[i] == '|' {
 			return seen || line[i] == '|'
 		}
-		if !xml.is_space(line[i]) {
+		if !fmt.is_space(line[i]) {
 			if seen && run >= 3 {
 				return true
 			}
@@ -102,7 +102,7 @@ columns_seen :: proc "contextless" (line: string) -> bool {
 is_chapter :: proc "contextless" (line: string) -> bool {
 	@(static, rodata) WORDS := [?]string{"chapter ", "part ", "book ", "act "}
 	first := 0
-	for first < len(line) && xml.is_space(line[first]) {
+	for first < len(line) && fmt.is_space(line[first]) {
 		first += 1
 	}
 	line := line
@@ -119,7 +119,7 @@ is_chapter :: proc "contextless" (line: string) -> bool {
 			switch line[at] {
 			case '0' ..= '9':                       digits += 1
 			case 'I', 'V', 'X', 'L', 'C', 'D', 'M': romans += 1
-			case:                                   return (digits > 0) != (romans > 0) && (xml.is_space(line[at]) || line[at] == '.' || line[at] == ':')
+			case:                                   return (digits > 0) != (romans > 0) && (fmt.is_space(line[at]) || line[at] == '.' || line[at] == ':')
 			}
 		}
 		return (digits > 0) != (romans > 0)

@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package dom
 
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:net/url"
 import "lib:web/csp"
@@ -183,7 +184,7 @@ link_run :: proc "contextless" (d: ^Dom, address: string) -> bool {
 	for i := 0; i < len(text); i += 1 {
 		c := text[i]
 		if c == '%' && i + 2 < len(text) {
-			if high, low := fmt.hex_digit(text[i + 1]), fmt.hex_digit(text[i + 2]); high < 16 && low < 16 {
+			if high, low := hex.digit_value(text[i + 1]), hex.digit_value(text[i + 2]); high < 16 && low < 16 {
 				c = high << 4 | low
 				i += 2
 			}

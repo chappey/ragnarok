@@ -1,6 +1,9 @@
 #+vet !unused-procedures
 package js
 
+import "lib:encoding/base64"
+import "lib:encoding/hex"
+
 // Bytes as base64 and hexadecimal digits, and back, by the methods of Uint8Array. atob and btoa are in encoding.odin.
 // https://262.ecma-international.org/17.0/#sec-uint8array.frombase64
 // https://www.rfc-editor.org/rfc/rfc4648
@@ -101,8 +104,8 @@ base64_read :: proc "contextless" (vm: ^VM, s: ^String, o: Base64_Options, into:
 	bits, digits, padding := u32(0), 0, 0
 	for i in 0 ..< length {
 		burn_portion(vm, i, length, 3) or_return
-		value: u32
-		switch c := unit_at(s, i); c {
+		c := unit_at(s, i)
+		switch c {
 		case ' ', '\t', '\n', '\f', '\r': continue
 		case '=':
 			padding += 1
@@ -110,23 +113,18 @@ base64_read :: proc "contextless" (vm: ^VM, s: ^String, o: Base64_Options, into:
 				return read, written, base64_refuse(vm)
 			}
 			continue
-		case 'A' ..= 'Z': value = u32(c - 'A')
-		case 'a' ..= 'z': value = u32(c - 'a') + 26
-		case '0' ..= '9': value = u32(c - '0') + 52
-		case:
-			switch c {
-			case '-' if o.is_url else '+': value = 62
-			case '_' if o.is_url else '/': value = 63
-			case: return read, written, base64_refuse(vm)
-			}
+		case '+', '/': c = 0 if o.is_url else c
+		case '-':      c = '+' if o.is_url else c
+		case '_':      c = '/' if o.is_url else c
 		}
-		if padding > 0 {
+		value := base64.digit_value(u8(c)) if c < 0x80 else base64.NO_DIGIT
+		if padding > 0 || value == base64.NO_DIGIT {
 			return read, written, base64_refuse(vm)
 		}
 		if digits >= 2 && most - written == digits - 1 {
 			return read, written, true
 		}
-		bits = bits << 6 | value
+		bits = bits << 6 | u32(value)
 		digits += 1
 		if digits == 4 {
 			put(into, &written, bits, 3)
@@ -243,25 +241,15 @@ bytes_to_base64 :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 // These bytes must be in a block that a script can still reach, or be kept.
 base64_text :: proc "contextless" (vm: ^VM, bytes: []u8, for_url := false, omits_padding := false) -> (result: Value, ok: bool) {
 	count := len(bytes)
-	length := (count + 2) / 3 * 4
-	if omits_padding {
-		length = (count * 4 + 2) / 3
-	}
+	length := base64.encoded_size(count, !omits_padding)
 	s := string_reserve(vm, length, false)
 	(s != nil) or_return
-	digits := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" if for_url else BASE64
+	letters := base64.LETTERS_URL if for_url else base64.LETTERS
 	text := narrow(s)
 	for i := 0; i < count; i += 3 {
 		burn_portion(vm, i / 3, (count + 2) / 3, 3) or_return
-		bits := u32(0)
-		for j in 0 ..< 3 {
-			bits = bits << 8 | (u32(bytes[i + j]) if i + j < count else 0)
-		}
-		for j in 0 ..< 4 {
-			if at := i / 3 * 4 + j; at < length {
-				text[at] = digits[bits >> uint(18 - 6 * j) & 0x3F] if i + j <= count else '='
-			}
-		}
+		four := base64.encode_group(bytes[i:min(i + 3, count)], letters)
+		copy(text[i / 3 * 4:length], four[:])
 	}
 	return string_value(s), true
 }
@@ -269,7 +257,6 @@ base64_text :: proc "contextless" (vm: ^VM, bytes: []u8, for_url := false, omits
 // https://262.ecma-international.org/17.0/#sec-uint8array.prototype.tohex
 @(private="file")
 bytes_to_hex :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	DIGITS := "0123456789abcdef"
 	this_bytes(vm, this) or_return
 	v, count := view_check(vm, this) or_return
 	s := string_reserve(vm, count * 2, false)
@@ -277,8 +264,8 @@ bytes_to_hex :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	bytes, text := view_bytes(v), narrow(s)
 	for i in 0 ..< count {
 		burn_portion(vm, i, count, 3) or_return
-		text[i * 2] = DIGITS[bytes[i] >> 4]
-		text[i * 2 + 1] = DIGITS[bytes[i] & 15]
+		text[i * 2] = hex.digit(bytes[i] >> 4)
+		text[i * 2 + 1] = hex.digit(bytes[i])
 	}
 	return string_value(s), true
 }

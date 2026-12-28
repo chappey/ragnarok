@@ -7,7 +7,7 @@ package paint
 
 import "lib:draw"
 import "lib:draw/font"
-import "lib:fmt"
+import "lib:encoding/hex"
 import "lib:ipc"
 import "lib:system/settings"
 import "lib:ui"
@@ -706,7 +706,7 @@ color_enter :: proc "contextless" () {
 	value: u32
 	good := len(text) == 6
 	for i in 0 ..< len(text) {
-		digit := fmt.hex_digit(text[i])
+		digit := hex.digit_value(text[i])
 		good &&= digit < 16
 		value = value << 4 | u32(digit & 15)
 	}
@@ -718,11 +718,8 @@ color_enter :: proc "contextless" () {
 }
 
 color_text :: proc "contextless" (buffer: ^[7]u8, color: u32) -> string {
-	@(static, rodata) DIGITS := "0123456789ABCDEF"
 	buffer[0] = '#'
-	for i in 0 ..< 6 {
-		buffer[1 + i] = DIGITS[color >> uint(20 - 4 * i) & 15]
-	}
+	hex.format(buffer[1:], u64(color), upper = true)
 	return string(buffer[:])
 }
 

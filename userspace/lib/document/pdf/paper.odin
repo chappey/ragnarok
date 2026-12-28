@@ -5,6 +5,7 @@ import "base:intrinsics"
 import "lib:compress/inflate"
 import "lib:draw"
 import "lib:draw/font"
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:math"
 
@@ -535,7 +536,7 @@ paper_link :: proc "contextless" (p: ^Paper, x, y, w, h: f64, uri: string) {
 		piece := [3]u8{uri[i], 0, 0}
 		count := 1
 		if uri[i] <= ' ' || uri[i] >= 0x7F {
-			piece, count = {'%', hex_digit(uri[i] >> 4), hex_digit(uri[i] & 15)}, 3
+			piece, count = {'%', hex.digit(uri[i] >> 4, true), hex.digit(uri[i], true)}, 3
 		}
 		if p.uri_count + count > len(p.uris) {
 			paper_fail(p, .Too_Long)
@@ -889,7 +890,8 @@ stream_number :: proc "contextless" (p: ^Paper, value: u64) {
 
 @(private)
 stream_hex :: proc "contextless" (p: ^Paper, value: u16) {
-	digits := hex_u16(value)
+	digits: [4]u8
+	hex.format(digits[:], u64(value), upper = true)
 	stream_bytes_put(p, digits[:])
 }
 
@@ -983,16 +985,6 @@ thousandths :: proc "contextless" (value: f64) -> f64 {
 }
 
 @(private)
-hex_digit :: proc "contextless" (value: u8) -> u8 {
-	return '0' + value if value < 10 else 'A' + value - 10
-}
-
-@(private)
-hex_u16 :: proc "contextless" (value: u16) -> [4]u8 {
-	return {hex_digit(u8(value >> 12)), hex_digit(u8(value >> 8 & 15)), hex_digit(u8(value >> 4 & 15)), hex_digit(u8(value & 15))}
-}
-
-@(private)
 utf_16 :: proc "contextless" (letter: rune) -> (units: [2]u16, count: int) {
 	c := u32(letter)
 	if c < 0x10000 {
@@ -1006,7 +998,7 @@ utf_16 :: proc "contextless" (letter: rune) -> (units: [2]u16, count: int) {
 out_hex :: proc "contextless" (o: ^Output, bytes: []u8) {
 	out_text(o, "<")
 	for b in bytes {
-		out_bytes(o, {hex_digit(b >> 4), hex_digit(b & 15)})
+		out_bytes(o, {hex.digit(b >> 4, true), hex.digit(b, true)})
 	}
 	out_text(o, ">")
 }
@@ -1018,8 +1010,8 @@ out_unicode :: proc "contextless" (o: ^Output, text: string) {
 	for letter in text {
 		units, count := utf_16(letter)
 		for unit in units[:count] {
-			digits := hex_u16(unit)
-			out_bytes(o, digits[:])
+			digits: [4]u8
+			out_text(o, hex.format(digits[:], u64(unit), upper = true))
 		}
 	}
 	out_text(o, ">")

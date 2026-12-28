@@ -33,10 +33,10 @@ Direction :: enum u8 {
 @(private)
 trimmed :: proc "contextless" (text: string) -> string {
 	from, to := 0, len(text)
-	for from < to && xml.is_space(text[from]) {
+	for from < to && fmt.is_space(text[from]) {
 		from += 1
 	}
-	for to > from && xml.is_space(text[to - 1]) {
+	for to > from && fmt.is_space(text[to - 1]) {
 		to -= 1
 	}
 	return text[from:to]
@@ -70,7 +70,7 @@ gap_skip :: proc "contextless" (r: ^Reader) {
 		c := r.text[r.at]
 		if c == ',' && !comma {
 			comma = true
-		} else if !xml.is_space(c) {
+		} else if !fmt.is_space(c) {
 			return
 		}
 		r.at += 1
@@ -279,7 +279,7 @@ transform_read :: proc "contextless" (text: string) -> draw.Mat2D {
 		if name == "" {
 			break
 		}
-		for r.at < len(text) && xml.is_space(text[r.at]) {
+		for r.at < len(text) && fmt.is_space(text[r.at]) {
 			r.at += 1
 		}
 		if r.at == len(text) || text[r.at] != '(' {

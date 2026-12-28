@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package css
 
+import "lib:fmt"
 import "lib:web/html"
 
 // Selectors. https://www.w3.org/TR/selectors-4/
@@ -617,7 +618,7 @@ nth_read :: proc "contextless" (text: string) -> (step, offset: i16, ok: bool) {
 			sign = -1 if s[at^] == '-' else 1
 			at^ += 1
 		}
-		for at^ < len(s) && is_digit(s[at^]) {
+		for at^ < len(s) && fmt.is_digit(s[at^]) {
 			value = min(value * 10 + int(s[at^] - '0'), 30000)
 			digits += 1
 			at^ += 1

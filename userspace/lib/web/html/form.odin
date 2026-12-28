@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package html
 
+import "lib:encoding/hex"
+
 // What a form sends. https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#constructing-the-form-data-set
 // Left out: several files of one control, names with _charset_, and dirname.
 
@@ -337,7 +339,6 @@ encode_and :: proc "contextless" (w: ^Encoder) {
 // https://url.spec.whatwg.org/#concept-urlencoded-serializer, where lines end in \r\n.
 @(private)
 encode :: proc "contextless" (w: ^Encoder, text: string) {
-	hex := "0123456789ABCDEF"
 	for i in 0 ..< len(text) {
 		c := text[i]
 		switch c {
@@ -348,8 +349,8 @@ encode :: proc "contextless" (w: ^Encoder, text: string) {
 				encode(w, "\r")
 			}
 			encode_byte(w, '%')
-			encode_byte(w, hex[c >> 4])
-			encode_byte(w, hex[c & 15])
+			encode_byte(w, hex.digit(c >> 4, true))
+			encode_byte(w, hex.digit(c, true))
 		}
 	}
 }

@@ -8,6 +8,7 @@ package lib_bundle
 
 import "lib:compress/inflate"
 import "lib:compress/zip"
+import "lib:encoding/hex"
 import "lib:encoding/xml"
 import "lib:fmt"
 
@@ -217,7 +218,7 @@ path_resolve :: proc "contextless" (into: []u8, base, href: string) -> (path: st
 			break
 		}
 		if href[at] == '%' && at + 2 < len(href) {
-			high, low := fmt.hex_digit(href[at + 1]), fmt.hex_digit(href[at + 2])
+			high, low := hex.digit_value(href[at + 1]), hex.digit_value(href[at + 2])
 			if high < 16 && low < 16 {
 				add(into, &count, &name, high << 4 | low) or_return
 				at += 3

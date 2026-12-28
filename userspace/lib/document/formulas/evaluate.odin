@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package lib_formulas
 
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:math"
 
@@ -403,7 +404,7 @@ literal_read :: proc "contextless" (p: ^Parser) -> (value: Value, ok: bool) {
 	p.at += 2 if base != 10 else 0
 	first, bits := p.at, u64(0)
 	for ; p.at < len(p.text); p.at += 1 {
-		digit := u64(fmt.hex_digit(p.text[p.at]))
+		digit := u64(hex.digit_value(p.text[p.at]))
 		if digit >= base {
 			break
 		}

@@ -12,6 +12,7 @@ and the encodings for Chinese, Japanese and Korean.
 package html
 
 import "lib:encoding/charset"
+import "lib:fmt"
 
 Id :: distinct u32 // of a node. 0 is none
 
@@ -191,17 +192,11 @@ is_space :: proc "contextless" (c: u8) -> bool {
 	return c == ' ' || c == '\n' || c == '\t' || c == '\f' || c == '\r'
 }
 
-lower :: proc "contextless" (c: u8) -> u8 {
-	return c + 32 if c >= 'A' && c <= 'Z' else c
-}
+lower :: fmt.lower
 
-is_letter :: proc "contextless" (c: u8) -> bool {
-	return lower(c) >= 'a' && lower(c) <= 'z'
-}
+is_letter :: fmt.is_letter
 
-is_digit :: proc "contextless" (c: u8) -> bool {
-	return c >= '0' && c <= '9'
-}
+is_digit :: fmt.is_digit
 
 // Whether two are the same but for capitals.
 same :: proc "contextless" (a, b: string) -> bool {

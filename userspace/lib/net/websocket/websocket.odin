@@ -7,7 +7,7 @@ https://www.rfc-editor.org/rfc/rfc6455.html
 package websocket
 
 import "lib:crypto/hash"
-import "lib:encoding/json"
+import "lib:encoding/base64"
 
 MESSAGE_BYTES_MOST :: 64 << 20 // our choice, 10.4: parts are passed on as they come, so this only ends what has no end
 CONTROL_BYTES_MOST :: 125 // 5.5
@@ -265,7 +265,7 @@ ACCEPT_BYTES :: 28
 
 key_make :: proc "contextless" (random: [16]u8) -> (key: [KEY_BYTES]u8) {
 	random := random
-	base64(random[:], key[:])
+	base64.encode(key[:], random[:])
 	return
 }
 
@@ -276,22 +276,8 @@ accept_make :: proc "contextless" (key: string) -> (accept: [ACCEPT_BYTES]u8) {
 	hash.sha1_add(&h, transmute([]u8)key)
 	hash.sha1_add(&h, transmute([]u8)string("258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
 	digest := hash.sha1_end(&h)
-	base64(digest[:], accept[:])
+	base64.encode(accept[:], digest[:])
 	return
-}
-
-// https://www.rfc-editor.org/rfc/rfc4648.html#section-4
-@(private)
-base64 :: proc "contextless" (bytes, into: []u8) {
-	for at := 0; at < len(bytes); at += 3 {
-		three: [3]u8
-		n := copy(three[:], bytes[at:])
-		four := json.base64_four(three)
-		for i in n + 1 ..< 4 {
-			four[i] = '='
-		}
-		copy(into[at / 3 * 4:], four[:])
-	}
 }
 
 // -- Text that comes in parts --

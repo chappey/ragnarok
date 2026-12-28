@@ -1,6 +1,7 @@
 package browse
 
 import "lib:dsa"
+import "lib:encoding/hex"
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:ipc"
@@ -759,7 +760,7 @@ name_make :: proc "contextless" (how, address: string) {
 	for i := 0; i < len(name) && count < len(buffer); i += 1 {
 		c := name[i]
 		if c == '%' && i + 2 < len(name) {
-			if high, low := fmt.hex_digit(name[i + 1]), fmt.hex_digit(name[i + 2]); high < 16 && low < 16 {
+			if high, low := hex.digit_value(name[i + 1]), hex.digit_value(name[i + 2]); high < 16 && low < 16 {
 				c = high << 4 | low
 				i += 2
 			}

@@ -5,7 +5,6 @@ format into blocks and spans, and a writer needs to know only those. Flat arrays
 */
 package model
 
-import "lib:encoding/xml"
 import "lib:fmt"
 
 LEFT_MOST   :: 32 // our choice: columns that a block can be moved in
@@ -265,7 +264,7 @@ line_end :: proc "contextless" (text: string, from: int) -> int {
 
 is_blank :: proc "contextless" (text: string) -> bool {
 	for i in 0 ..< len(text) {
-		if !xml.is_space(text[i]) {
+		if !fmt.is_space(text[i]) {
 			return false
 		}
 	}

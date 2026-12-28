@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package app
 
+import "lib:encoding/hex"
 import "lib:ipc"
 
 /*
@@ -25,14 +26,11 @@ address_open :: proc "contextless" (address: string) -> bool {
 			count += 1
 			continue
 		}
-		bytes[count], bytes[count + 1], bytes[count + 2] = '%', HEX[c >> 4], HEX[c & 15]
+		bytes[count], bytes[count + 1], bytes[count + 2] = '%', hex.digit(c >> 4, true), hex.digit(c, true)
 		count += 3
 	}
 	return ipc.lead(.Address, string(bytes[:count]))
 }
-
-@(private = "file", rodata)
-HEX := "0123456789ABCDEF"
 
 // Shows a file or folder in `files`, by its path below what we were given or have taken with chosen_take. "": that itself
 place_show :: proc {

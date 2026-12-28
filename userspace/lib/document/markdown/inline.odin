@@ -12,7 +12,7 @@ import "lib:fmt"
 @(private)
 paragraph_add :: proc "contextless" (m: ^Reader, line: string) {
 	end := len(line)
-	for end > 0 && xml.is_space(line[end - 1]) {
+	for end > 0 && fmt.is_space(line[end - 1]) {
 		end -= 1
 	}
 	if m.count > 0 {
@@ -407,7 +407,7 @@ tag_find :: proc "contextless" (text: string) -> (end: int, is_address: bool) {
 		if text[end] == '<' {
 			return 0, false
 		}
-		spaces ||= xml.is_space(text[end])
+		spaces ||= fmt.is_space(text[end])
 	}
 	if end == min(len(text), TARGET_BYTES) || end < 2 {
 		return 0, false
@@ -415,7 +415,7 @@ tag_find :: proc "contextless" (text: string) -> (end: int, is_address: bool) {
 	inside := text[1:end]
 	first := 1 if inside[0] == '/' else 0
 	name := first
-	loop: for ; name < len(inside) && !xml.is_space(inside[name]); name += 1 {
+	loop: for ; name < len(inside) && !fmt.is_space(inside[name]); name += 1 {
 		switch inside[name] {
 		case '+', '-', '.': // in the scheme of an address. 6.5
 		case:
@@ -427,7 +427,7 @@ tag_find :: proc "contextless" (text: string) -> (end: int, is_address: bool) {
 	if name < len(inside) && inside[name] == ':' && name >= 2 && !spaces {
 		return end + 1, true
 	}
-	if name == len(inside) || xml.is_space(inside[name]) || inside[name] == '/' {
+	if name == len(inside) || fmt.is_space(inside[name]) || inside[name] == '/' {
 		if _, known := xhtml.element_find(inside[first:name]); known {
 			return end + 1, false
 		}
@@ -444,7 +444,7 @@ target_find :: proc "contextless" (text: string) -> (end: int, address: string) 
 	}
 	spaces_skip :: proc "contextless" (text: string, from: int) -> int {
 		at := from
-		for at < len(text) && xml.is_space(text[at]) {
+		for at < len(text) && fmt.is_space(text[at]) {
 			at += 1
 		}
 		return at
@@ -465,7 +465,7 @@ target_find :: proc "contextless" (text: string) -> (end: int, address: string) 
 		at += 1
 	} else {
 		depth := 0
-		loop: for ; at < len(text) && !xml.is_space(text[at]); at += 1 {
+		loop: for ; at < len(text) && !fmt.is_space(text[at]); at += 1 {
 			switch text[at] {
 			case '\\': at += 1
 			case '(':  depth += 1

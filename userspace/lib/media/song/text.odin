@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package song
 
+import "lib:encoding/hex"
 import "lib:encoding/ini"
 import "lib:fmt"
 import "lib:media/synth"
@@ -58,20 +59,6 @@ key_read :: proc "contextless" (text: string) -> (key: u8, ok: bool) {
 			number := (int(text[2] - '0') + 1) * 12 + i
 			return u8(number), number <= KEY_MOST
 		}
-	}
-	return
-}
-
-hex_digit :: proc "contextless" (value: u8) -> u8 {
-	digits := "0123456789ABCDEF"
-	return digits[value & 15]
-}
-
-hex_read :: proc "contextless" (c: u8) -> (value: u8, ok: bool) {
-	switch c {
-	case '0' ..= '9': return c - '0', true
-	case 'A' ..= 'F': return c - 'A' + 10, true
-	case 'a' ..= 'f': return c - 'a' + 10, true
 	}
 	return
 }
@@ -157,8 +144,8 @@ pattern_write :: proc "contextless" (s: ^Song, w: ^ini.Writer, number: int) -> i
 				add(line[:], &count, " v", fmt.format_u64(&digits, u64(cell.volume) - 1))
 			}
 			if cell.effect != 0 || cell.value != 0 {
-				hex := [3]u8{hex_digit(cell.effect), hex_digit(cell.value >> 4), hex_digit(cell.value)}
-				add(line[:], &count, " ", string(hex[:]))
+				three: [3]u8
+				add(line[:], &count, " ", hex.format(three[:], u64(cell.effect) << 8 | u64(cell.value), upper = true))
 			}
 		}
 		if count > 0 {
@@ -237,10 +224,8 @@ cell_read :: proc "contextless" (row: ^[TRACKS]Cell, text: string) {
 				cell.volume = u8(n) + 1
 			}
 		} else if len(word) == 3 {
-			effect, a := hex_read(word[0])
-			high, b := hex_read(word[1])
-			low, c := hex_read(word[2])
-			if a && b && c {
+			effect, high, low := hex.digit_value(word[0]), hex.digit_value(word[1]), hex.digit_value(word[2])
+			if effect | high | low < 16 {
 				cell.effect, cell.value = effect, high << 4 | low
 			}
 		}

@@ -5,6 +5,8 @@ piece. Nothing is copied or kept, so nothing needs memory. Follows RFC 8259. Ser
 */
 package json
 
+import "lib:encoding/base64"
+import "lib:encoding/hex"
 import "lib:fmt"
 
 DEPTH_MOST :: 32 // our choice: arrays and objects within each other. RFC 8259, 9
@@ -101,77 +103,13 @@ text_is :: proc "contextless" (v: Value, text: string) -> bool {
 	return len(rest) == 0
 }
 
-@(private)
-NO_BASE64 :: 0x80
-
-@(private, rodata)
-g_base64 := [256]u8 { // what each letter stands for
-	0 ..= 42      = NO_BASE64,
-	'+'           = 62,
-	44 ..= 46     = NO_BASE64,
-	'/'           = 63,
-	'0'           = 52, '1' = 53, '2' = 54, '3' = 55, '4' = 56, '5' = 57, '6' = 58, '7' = 59, '8' = 60, '9' = 61,
-	58 ..= 64     = NO_BASE64,
-	'A'           = 0, 'B' = 1, 'C' = 2, 'D' = 3, 'E' = 4, 'F' = 5, 'G' = 6, 'H' = 7, 'I' = 8, 'J' = 9, 'K' = 10, 'L' = 11, 'M' = 12,
-	'N'           = 13, 'O' = 14, 'P' = 15, 'Q' = 16, 'R' = 17, 'S' = 18, 'T' = 19, 'U' = 20, 'V' = 21, 'W' = 22, 'X' = 23, 'Y' = 24, 'Z' = 25,
-	91 ..= 96     = NO_BASE64,
-	'a'           = 26, 'b' = 27, 'c' = 28, 'd' = 29, 'e' = 30, 'f' = 31, 'g' = 32, 'h' = 33, 'i' = 34, 'j' = 35, 'k' = 36, 'l' = 37, 'm' = 38,
-	'n'           = 39, 'o' = 40, 'p' = 41, 'q' = 42, 'r' = 43, 's' = 44, 't' = 45, 'u' = 46, 'v' = 47, 'w' = 48, 'x' = 49, 'y' = 50, 'z' = 51,
-	123 ..= 255   = NO_BASE64,
-}
-
-// The bytes that a string has in base64, written to `into`: with padding, and without anything else between.
-// https://www.rfc-editor.org/rfc/rfc4648.html#section-4
+// The bytes that a string has in base64, with padding, written to `into`
 base64_read :: proc "contextless" (v: Value, into: []u8) -> (bytes: []u8, ok: bool) {
 	if v.kind != .Text {
 		return
 	}
-	return base64_bytes(string(v.text[1:len(v.text) - 1]), into)
+	return base64.decode(into, string(v.text[1:len(v.text) - 1]))
 }
-
-// The same for letters that are in no JSON
-base64_bytes :: proc "contextless" (text: string, into: []u8) -> (bytes: []u8, ok: bool) {
-	if len(text) % 4 != 0 {
-		return
-	}
-	letters := transmute([]u8)text
-	for _ in 0 ..< 2 {
-		if len(letters) > 0 && letters[len(letters) - 1] == '=' {
-			letters = letters[:len(letters) - 1]
-		}
-	}
-	count := len(letters) * 3 / 4
-	if count > len(into) {
-		return
-	}
-	at := 0
-	// Four at a time, as that can be a megabyte
-	for len(letters) >= 4 {
-		a, b, c, d := g_base64[letters[0]], g_base64[letters[1]], g_base64[letters[2]], g_base64[letters[3]]
-		if (a | b | c | d) & NO_BASE64 != 0 {
-			return
-		}
-		bits := u32(a) << 18 | u32(b) << 12 | u32(c) << 6 | u32(d)
-		three := into[at:][:3]
-		three[0], three[1], three[2] = u8(bits >> 16), u8(bits >> 8), u8(bits)
-		at += 3
-		letters = letters[4:]
-	}
-	group: u32
-	for c, i in letters {
-		value := g_base64[c]
-		if value == NO_BASE64 {
-			return
-		}
-		group = group << 6 | u32(value)
-		if i % 4 > 0 {
-			into[at] = u8(group >> uint(6 - i % 4 * 2))
-			at += 1
-		}
-	}
-	return into[:at], true
-}
-
 // Only whole numbers without a sign, a fraction or an exponent, which every implementation reads alike.
 // RFC 8259, 6
 number_read :: proc "contextless" (v: Value) -> (number: u64, ok: bool) {
@@ -357,7 +295,7 @@ unit_read :: proc "contextless" (text: []u8, at: int) -> (unit: rune, ok: bool) 
 		return
 	}
 	for c in text[at:][:4] {
-		digit := fmt.hex_digit(c)
+		digit := hex.digit_value(c)
 		if digit > 15 {
 			return 0, false
 		}

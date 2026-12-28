@@ -753,7 +753,7 @@ loose_time :: proc "contextless" (text: string) -> (t: f64, is_local, ok: bool) 
 			case wants_minutes: zone, wants_minutes = zone + number, false
 			case number < limit:
 				times[time_count], time_count = number, 4
-				if next := peek(&r); !is_end(&r) && !is_blank(next) && next != '+' && next != '-' && next | 0x20 != 'z' {
+				if next := peek(&r); !is_end(&r) && !fmt.is_space(next) && next != '+' && next != '-' && next | 0x20 != 'z' {
 					return
 				}
 			case count == len(numbers): return
@@ -851,7 +851,3 @@ is_end :: proc "contextless" (r: ^Reader) -> bool {
 	return r.at == len(r.text)
 }
 
-@(private="file")
-is_blank :: proc "contextless" (c: u8) -> bool {
-	return c == ' ' || c >= 9 && c <= 13
-}

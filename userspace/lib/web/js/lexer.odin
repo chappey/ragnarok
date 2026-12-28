@@ -1,5 +1,6 @@
 package js
 
+import "lib:encoding/hex"
 import "lib:fmt"
 
 // The lexical grammar. The parser says where a slash begins a regular expression, and where a brace goes on with a template.
@@ -328,8 +329,8 @@ unicode_read :: proc "contextless" (l: ^Lexer) -> (r: rune, ok: bool) {
 	if peek(l) == '{' {
 		l.at += 1
 		digits := 0
-		for ; fmt.hex_digit(peek(l)) < 16; digits += 1 {
-			r = min(r * 16 + rune(fmt.hex_digit(peek(l))), 0x110000)
+		for ; hex.digit_value(peek(l)) < 16; digits += 1 {
+			r = min(r * 16 + rune(hex.digit_value(peek(l))), 0x110000)
 			l.at += 1
 		}
 		ok = peek(l) == '}' && digits > 0 && r <= 0x10FFFF
@@ -342,7 +343,7 @@ unicode_read :: proc "contextless" (l: ^Lexer) -> (r: rune, ok: bool) {
 @(private="file")
 hex_read :: proc "contextless" (l: ^Lexer, digits: int) -> (r: rune, ok: bool) {
 	for _ in 0 ..< digits {
-		digit := fmt.hex_digit(peek(l))
+		digit := hex.digit_value(peek(l))
 		if digit > 15 {
 			return
 		}
@@ -387,7 +388,7 @@ number_read :: proc "contextless" (l: ^Lexer) {
 				}
 				buffer[count] = text[i]
 				count += 1
-			} else if most := u32(15 if radix != 0 else 9); is_old || i + 1 == end || u32(fmt.hex_digit(text[i - 1])) > most || u32(fmt.hex_digit(text[i + 1])) > most || radix != 0 && i == 2 {
+			} else if most := u32(15 if radix != 0 else 9); is_old || i + 1 == end || u32(hex.digit_value(text[i - 1])) > most || u32(hex.digit_value(text[i + 1])) > most || radix != 0 && i == 2 {
 				lexer_fail(l, "Numeric separators are not allowed here")
 				return
 			}

@@ -34,11 +34,6 @@ is_regular :: proc "contextless" (c: u8) -> bool {
 	return !is_space(c)
 }
 
-@(private="file")
-is_digit :: proc "contextless" (c: u8) -> bool {
-	return c >= '0' && c <= '9'
-}
-
 // The next token from `at` on, without comments; both are the end if there is none. A whole string is one, and so is a
 // name with its slash. 7.2 and 7.3
 @(private="file")
@@ -127,7 +122,7 @@ pair_next :: proc "contextless" (b: []u8, at: int) -> (key: string, value, end: 
 
 @(private="file")
 number_of :: proc "contextless" (b: []u8, from: int) -> (value: int, ok: bool) {
-	if from >= len(b) || !is_digit(b[from]) {
+	if from >= len(b) || !fmt.is_digit(b[from]) {
 		return
 	}
 	whole, _ := fmt.read_u64(string(b[from:min(len(b), from + 19)]))
@@ -185,7 +180,7 @@ pdf_step :: proc "contextless" (index: u32) {
 		case string(b[from:end]) == "xref": // 7.5.4
 			node_add(index, "Cross-reference table", n.next_at + from, end - from)
 			n.next_at, n.extra, n.state = n.next_at + end, int(Phase.Table), .Reading
-		case from < len(b) && is_digit(b[from]): // 7.5.8, an object: two numbers, `obj`, and a dictionary
+		case from < len(b) && fmt.is_digit(b[from]): // 7.5.8, an object: two numbers, `obj`, and a dictionary
 			_, end = token_next(b, end)
 			_, end = token_next(b, end)
 			dictionary_add(index, "Cross-reference stream", b, n.next_at, from, end)

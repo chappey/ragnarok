@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package url
 
+import "lib:encoding/base64"
+import "lib:encoding/hex"
 import "lib:fmt"
 
 /*
@@ -54,7 +56,7 @@ data_next :: proc "contextless" (d: ^Data, into: []u8) -> (count: int, ok: bool)
 	for at < len(d.rest) && count < len(into) {
 		into[count] = d.rest[at]
 		if d.rest[at] == '%' && at + 2 < len(d.rest) {
-			high, low := fmt.hex_digit(d.rest[at + 1]), fmt.hex_digit(d.rest[at + 2])
+			high, low := hex.digit_value(d.rest[at + 1]), hex.digit_value(d.rest[at + 2])
 			if high < 16 && low < 16 {
 				into[count] = high << 4 | low
 				at += 2
@@ -74,24 +76,21 @@ base64_next :: proc "contextless" (d: ^Data, into: []u8) -> (count: int, ok: boo
 	group: u32
 	bits, at := 0, 0
 	for at < len(d.rest) && (bits > 0 || count + 3 <= len(into)) { // it stops only where a group of four letters ends
-		value: u8
 		c := d.rest[at]
 		at += 1
 		if c == '%' && at + 1 < len(d.rest) {
-			high, low := fmt.hex_digit(d.rest[at]), fmt.hex_digit(d.rest[at + 1])
+			high, low := hex.digit_value(d.rest[at]), hex.digit_value(d.rest[at + 1])
 			if high < 16 && low < 16 {
 				c = high << 4 | low
 				at += 2
 			}
 		}
 		switch c {
-		case 'A' ..= 'Z': value = c - 'A'
-		case 'a' ..= 'z': value = c - 'a' + 26
-		case '0' ..= '9': value = c - '0' + 52
-		case '+':         value = 62
-		case '/':         value = 63
 		case ' ', '\t', '\n', '\r', '\f', '=': continue
-		case:             return count, false
+		}
+		value := base64.digit_value(c)
+		if value == base64.NO_DIGIT {
+			return count, false
 		}
 		group = group << 6 | u32(value)
 		bits += 6

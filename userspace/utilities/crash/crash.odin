@@ -5,6 +5,7 @@ Try: crash 1:/boot.prev.log
 */
 package crash
 
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:system/symbols"
@@ -106,19 +107,9 @@ address_put :: proc "contextless" (at: u64) {
 }
 
 hex_put :: proc "contextless" (value: u64) {
-	digits := "0123456789abcdef"
 	text: [16]u8
-	at, rest := len(text), value
-	for {
-		at -= 1
-		text[at] = digits[rest & 15]
-		rest >>= 4
-		if rest == 0 {
-			break
-		}
-	}
 	utility.put("0x")
-	utility.put(text[at:])
+	utility.put(hex.format(text[:hex.digits_count(value)], value))
 	utility.put("\n")
 }
 

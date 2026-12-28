@@ -1,5 +1,6 @@
 package inspect
 
+import "lib:encoding/hex"
 import "lib:fmt"
 
 /*
@@ -273,7 +274,7 @@ offset_parse :: proc "contextless" (text: string) -> (offset: u64, ok: bool) {
 		return fmt.parse_u64(text)
 	}
 	for i in 2 ..< len(text) {
-		digit := fmt.hex_digit(text[i])
+		digit := hex.digit_value(text[i])
 		if digit > 15 {
 			return 0, false
 		}
@@ -305,7 +306,7 @@ pattern_parse :: proc "contextless" (text: string) -> (p: Pattern, error: Patter
 			if text[i] == ' ' && !half {
 				continue
 			}
-			digit := fmt.hex_digit(text[i])
+			digit := hex.digit_value(text[i])
 			if digit > 15 {
 				return p, .Half_Byte if text[i] == ' ' else .Not_Hex
 			}

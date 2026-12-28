@@ -1,6 +1,7 @@
 package browse
 
 import "lib:crypto/hash"
+import "lib:encoding/hex"
 import "lib:ipc"
 import "lib:net/cookie"
 import "lib:net/url"
@@ -93,10 +94,7 @@ sessions_forget :: proc "contextless" (tab: u32) {
 // The name of a file that belongs to a site
 site_path :: proc "contextless" (buffer: ^[40]u8, site: []u8, end := "") -> string {
 	digest := hash.digest_of(.Sha256, site)
-	hex := "0123456789abcdef"
-	for &c, i in buffer[:32] {
-		c = hex[digest[i / 2] >> (4 if i % 2 == 0 else 0) & 15]
-	}
+	hex.encode(buffer[:32], digest[:16])
 	return string(buffer[:32 + copy(buffer[32:], end)])
 }
 

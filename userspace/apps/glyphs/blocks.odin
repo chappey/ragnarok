@@ -1,5 +1,6 @@
 package glyphs
 
+import "lib:encoding/hex"
 import "lib:fmt"
 
 // Which characters there are, in groups by their Unicode block, and how those lie in lines of cells. Without a window.
@@ -149,7 +150,7 @@ code_read :: proc "contextless" (text: string) -> (code: rune, digits: int) {
 		return
 	}
 	for i in 0 ..< len(text) {
-		digit := fmt.hex_digit(text[i])
+		digit := hex.digit_value(text[i])
 		if digit > 15 {
 			return 0, 0
 		}
@@ -160,12 +161,8 @@ code_read :: proc "contextless" (text: string) -> (code: rune, digits: int) {
 
 // As Unicode writes it: at least four digits.
 code_text :: proc "contextless" (buffer: ^[6]u8, character: rune) -> string {
-	digits := "0123456789ABCDEF"
 	count := 6 if character > 0xFFFFF else 5 if character > 0xFFFF else 4
-	for i in 0 ..< count {
-		buffer[i] = digits[character >> uint(4 * (count - 1 - i)) & 15]
-	}
-	return string(buffer[:count])
+	return hex.format(buffer[:count], u64(character), upper = true)
 }
 
 // Where a character is in the set, or -1

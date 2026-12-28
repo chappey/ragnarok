@@ -3,6 +3,7 @@ package lib_office
 
 import "lib:compress/zip"
 import "lib:document/bundle"
+import "lib:encoding/hex"
 import "lib:encoding/xml"
 import "lib:fmt"
 import "lib:math"
@@ -453,7 +454,7 @@ escapes_read :: proc "contextless" (text: []u8) -> (count: int) {
 		if text[i] == '_' && i + 7 <= len(text) && text[i + 1] == 'x' && text[i + 6] == '_' {
 			value := rune(0)
 			for c in text[i + 2:][:4] {
-				digit := fmt.hex_digit(c)
+				digit := hex.digit_value(c)
 				value = value << 4 | rune(digit) if value >= 0 && digit < 16 else -1
 			}
 			if value >= 0 && (value < 0xD800 || value > 0xDFFF) {
@@ -718,7 +719,7 @@ number_read :: proc "contextless" (text: string) -> (number: f64, ok: bool) {
 		at += read
 		exponent += int(min(size, 9999)) * (-1 if below else 1)
 	}
-	for at < len(text) && xml.is_space(text[at]) {
+	for at < len(text) && fmt.is_space(text[at]) {
 		at += 1
 	}
 	number = math.from_decimal(digits, exponent)

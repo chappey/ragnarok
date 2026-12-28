@@ -5,6 +5,7 @@ and each that runs is a program of its own, from bytes to bytes. Services 7
 package tools
 
 import "lib:crypto/hash"
+import digits "lib:encoding/hex"
 import "lib:ipc"
 import "lib:system/registry"
 import "lib:system/utility"
@@ -289,8 +290,6 @@ wc :: proc "contextless" () {
 	}
 }
 
-HEX := "0123456789abcdef"
-
 hex :: proc "contextless" () {
 	for file_next() {
 		title()
@@ -316,15 +315,12 @@ hex :: proc "contextless" () {
 
 hex_line :: proc "contextless" (offset: u64, row: []u8) {
 	shown: [80]u8
-	for i in 0 ..< 8 {
-		shown[i] = HEX[offset >> uint(28 - i * 4) & 15]
-	}
-	at := 8
+	at := len(digits.format(shown[:8], offset))
 	for i in 0 ..< 16 {
 		at += copy(shown[at:], "  " if i % 8 == 0 else " ")
 		at += copy(shown[at:], "  ")
 		if i < len(row) {
-			shown[at - 2], shown[at - 1] = HEX[row[i] >> 4], HEX[row[i] & 15]
+			digits.format(shown[at - 2:at], u64(row[i]))
 		}
 	}
 	at += copy(shown[at:], "  ")
@@ -343,10 +339,8 @@ sha256 :: proc "contextless" () {
 			hash.sha256_add(&sum, data)
 		}
 		digest := hash.sha256_end(&sum)
-		for byte in digest {
-			put(HEX[byte >> 4:][:1])
-			put(HEX[byte & 15:][:1])
-		}
+		text: [2 * len(digest)]u8
+		put(digits.encode(text[:], digest[:]))
 		put("  ")
 		put(file_title())
 		put("\n")

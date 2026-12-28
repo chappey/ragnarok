@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package dom
 
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:web/js"
 
@@ -315,11 +316,7 @@ blob_address_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 	count := copy(buffer[:], BLOB_SCHEME)
 	count += len(origin_write(d.address, buffer[count:512]))
 	count += copy(buffer[count:], "/00000000-0000-4000-8000-")
-	digits := "0123456789abcdef"
-	for i in 0 ..< 12 {
-		buffer[count] = digits[u64(d.blob_serial) >> uint(44 - 4 * i) & 15]
-		count += 1
-	}
+	count += len(hex.format(buffer[count:][:12], u64(d.blob_serial)))
 	result = text_value(vm, string(buffer[:count])) or_return
 	js.keep(vm, result)
 	return result, js.array_push_all(vm, d.blobs, result, args[0])

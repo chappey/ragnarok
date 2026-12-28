@@ -1,5 +1,6 @@
 package notes
 
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:time"
@@ -189,7 +190,7 @@ percent_read :: proc "contextless" (into: []u8, text: string) -> (count: int) {
 		c := text[at]
 		at += 1
 		if c == '%' && at + 1 < len(text) {
-			if high, low := fmt.hex_digit(text[at]), fmt.hex_digit(text[at + 1]); high < 16 && low < 16 {
+			if high, low := hex.digit_value(text[at]), hex.digit_value(text[at + 1]); high < 16 && low < 16 {
 				c = high << 4 | low
 				at += 2
 			}

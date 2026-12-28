@@ -3,7 +3,7 @@ package settings
 import "lib:crypto/random"
 import "lib:crypto/secret"
 import "lib:draw"
-import "lib:fmt"
+import "lib:encoding/hex"
 import "lib:ipc"
 import "lib:ui"
 import "lib:ui/app"
@@ -76,7 +76,7 @@ remote_type :: proc "contextless" () {
 		if c == ' ' {
 			continue
 		}
-		digit := fmt.hex_digit(c)
+		digit := hex.digit_value(c)
 		if digit > 15 || count == 2 * KEY_BYTES {
 			good = false
 			break
@@ -105,7 +105,7 @@ remote_key :: proc "contextless" (key: keys.Key) -> bool {
 
 remote_paste :: proc "contextless" () {
 	for c in ipc.clip_pasted() {
-		if fmt.hex_digit(c) <= 15 {
+		if hex.digit_value(c) <= 15 {
 			one := [1]u8{c}
 			ui.field_put(&g_remote.typed, string(one[:]))
 		}
@@ -114,9 +114,9 @@ remote_paste :: proc "contextless" () {
 
 @(private = "file")
 key_text :: proc "contextless" (p: ^ui.Phrase, bytes: []u8) {
-	digits := "0123456789abcdef"
 	for b, i in bytes {
-		ui.phrase_add(p, " " if i > 0 && i % 4 == 0 else "", digits[b >> 4:][:1], digits[b & 15:][:1])
+		digits: [2]u8
+		ui.phrase_add(p, " " if i > 0 && i % 4 == 0 else "", hex.format(digits[:], u64(b)))
 	}
 }
 

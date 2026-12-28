@@ -4,6 +4,7 @@ package lib_pdf
 import "base:intrinsics"
 import "lib:draw/font"
 import "lib:dsa"
+import "lib:fmt"
 
 /*
 What a font says about its text, 9.5 to 9.10: which codes a string has, how wide each is, and which letters it
@@ -309,7 +310,7 @@ sign_find :: proc "contextless" (standard: Standard_Font, name: string, letter: 
 	}
 	number := 0
 	for i in 1 ..< len(name) {
-		if !is_digit(name[i]) || i > 3 {
+		if !fmt.is_digit(name[i]) || i > 3 {
 			return
 		}
 		number = number * 10 + int(name[i] - '0')
@@ -425,7 +426,7 @@ glyph_letter :: proc "contextless" (name: string, code: int) -> u16 {
 	digits := len(name)
 	value := 0
 	scale := 1
-	for digits > 0 && is_digit(name[digits - 1]) && scale < 10000 {
+	for digits > 0 && fmt.is_digit(name[digits - 1]) && scale < 10000 {
 		digits -= 1
 		value += int(name[digits] - '0') * scale
 		scale *= 10

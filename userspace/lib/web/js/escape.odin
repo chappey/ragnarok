@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package js
 
+import "lib:encoding/hex"
+
 // RegExp.escape: a text as the part of a pattern that matches it and nothing else
 // https://262.ecma-international.org/16.0/#sec-regexp.escape
 
@@ -60,11 +62,10 @@ escaped_put :: proc "contextless" (b: ^Builder, unit: u16) {
 
 @(private="file")
 put_hex :: proc "contextless" (b: ^Builder, unit: u16) {
-	DIGITS := "0123456789abcdef"
 	is_short := unit <= 0xFF
 	put_unit(b, '\\')
 	put_unit(b, 'x' if is_short else 'u')
 	for shift := 4 if is_short else 12; shift >= 0; shift -= 4 {
-		put_unit(b, u16(DIGITS[unit >> uint(shift) & 0xF]))
+		put_unit(b, u16(hex.digit(u8(unit >> uint(shift)))))
 	}
 }

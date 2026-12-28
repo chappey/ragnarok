@@ -3,6 +3,7 @@ package terminal
 import "base:intrinsics"
 import "lib:draw"
 import "lib:draw/font"
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
@@ -167,10 +168,8 @@ out_u64 :: proc "contextless" (value: u64, width := 0) {
 }
 
 out_hex :: proc "contextless" (value: u64, digits: int) {
-	letters := "0123456789abcdef"
-	for i := digits - 1; i >= 0; i -= 1 {
-		out_putc(letters[value >> u64(i * 4) & 15])
-	}
+	text: [16]u8
+	out_puts(hex.format(text[:digits], value))
 }
 
 // -- The screen itself --

@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package git
 
+import "lib:encoding/hex"
 import "lib:fmt"
 
 // Which files nobody wants to hear of: the lines of .gitignore in each folder, and of .git/info/exclude. gitignore(5)
@@ -215,7 +216,7 @@ class_has :: proc "contextless" (name: string, c: u8) -> bool {
 	case "space":  return c == ' ' || (c >= 9 && c <= 13)
 	case "blank":  return c == ' ' || c == '\t'
 	case "punct":  return c > ' ' && c < 0x7F && !is_small && !is_big && !is_digit
-	case "xdigit": return fmt.hex_digit(c) < 16
+	case "xdigit": return hex.digit_value(c) < 16
 	case "print":  return c >= ' ' && c < 0x7F
 	case "graph":  return c > ' ' && c < 0x7F
 	case "cntrl":  return c < ' ' || c == 0x7F

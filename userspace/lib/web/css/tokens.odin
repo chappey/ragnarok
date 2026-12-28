@@ -1,5 +1,6 @@
 package css
 
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:web/html"
 
@@ -55,13 +56,8 @@ is_name_start :: proc "contextless" (c: u8) -> bool {
 }
 
 @(private)
-is_digit :: proc "contextless" (c: u8) -> bool {
-	return c >= '0' && c <= '9'
-}
-
-@(private)
 is_name :: proc "contextless" (c: u8) -> bool {
-	return is_name_start(c) || is_digit(c) || c == '-'
+	return is_name_start(c) || fmt.is_digit(c) || c == '-'
 }
 
 // https://www.w3.org/TR/css-syntax-3/#would-start-an-identifier
@@ -79,9 +75,9 @@ is_ident_next :: proc "contextless" (r: ^Reader, ahead := 0) -> bool {
 is_number_next :: proc "contextless" (r: ^Reader) -> bool {
 	a, b := peek(r), peek(r, 1)
 	if a == '+' || a == '-' {
-		return is_digit(b) || (b == '.' && is_digit(peek(r, 2)))
+		return fmt.is_digit(b) || (b == '.' && fmt.is_digit(peek(r, 2)))
 	}
-	return is_digit(a) || (a == '.' && is_digit(b))
+	return fmt.is_digit(a) || (a == '.' && fmt.is_digit(b))
 }
 
 // https://www.w3.org/TR/css-syntax-3/#consume-token
@@ -183,7 +179,7 @@ name_take :: proc "contextless" (r: ^Reader) -> Span {
 		if c == '\\' && peek(r, 1) != '\n' {
 			escaped = true
 			digits := r.at + 1
-			for r.at += 1; r.at < r.end && r.at < digits + 6 && fmt.hex_digit(r.c.bytes[r.at]) < 16; r.at += 1 {}
+			for r.at += 1; r.at < r.end && r.at < digits + 6 && hex.digit_value(r.c.bytes[r.at]) < 16; r.at += 1 {}
 			if r.at == digits {
 				r.at = min(r.at + 1, r.end)
 			} else {
@@ -267,7 +263,7 @@ unescaped :: proc "contextless" (c: ^Sheets, from, to: int) -> Span {
 		}
 		value, digits := rune(0), 0
 		for at < to && digits < 6 {
-			digit := fmt.hex_digit(c.bytes[at])
+			digit := hex.digit_value(c.bytes[at])
 			if digit > 15 {
 				break
 			}
@@ -330,26 +326,26 @@ number_take :: proc "contextless" (r: ^Reader) -> (value: f32, whole: bool) {
 		sign = -1 if c == '-' else 1
 		r.at += 1
 	}
-	for r.at < r.end && is_digit(b[r.at]) {
+	for r.at < r.end && fmt.is_digit(b[r.at]) {
 		sum = min(sum * 10 + f64(b[r.at] - '0'), 1e12)
 		r.at += 1
 	}
-	if peek(r) == '.' && is_digit(peek(r, 1)) {
+	if peek(r) == '.' && fmt.is_digit(peek(r, 1)) {
 		whole = false
 		r.at += 1
 		part := f64(0.1)
-		for r.at < r.end && is_digit(b[r.at]) {
+		for r.at < r.end && fmt.is_digit(b[r.at]) {
 			sum += part * f64(b[r.at] - '0')
 			part /= 10
 			r.at += 1
 		}
 	}
-	if c := peek(r); (c == 'e' || c == 'E') && (is_digit(peek(r, 1)) || ((peek(r, 1) == '-' || peek(r, 1) == '+') && is_digit(peek(r, 2)))) {
+	if c := peek(r); (c == 'e' || c == 'E') && (fmt.is_digit(peek(r, 1)) || ((peek(r, 1) == '-' || peek(r, 1) == '+') && fmt.is_digit(peek(r, 2)))) {
 		whole = false
 		less := peek(r, 1) == '-'
-		r.at += 1 if is_digit(peek(r, 1)) else 2
+		r.at += 1 if fmt.is_digit(peek(r, 1)) else 2
 		power := 0
-		for r.at < r.end && is_digit(b[r.at]) {
+		for r.at < r.end && fmt.is_digit(b[r.at]) {
 			power = min(power * 10 + int(b[r.at] - '0'), 30)
 			r.at += 1
 		}

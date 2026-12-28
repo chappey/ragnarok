@@ -16,11 +16,6 @@ DATE_LEAST :: -693593 // 0001-01-01
 DATE_MOST  :: 2958465 // 9999-12-31
 DAYS_400_YEARS :: 146097 // after which the calendar repeats
 
-@(private)
-is_digit :: proc "contextless" (c: u8) -> bool {
-	return c >= '0' && c <= '9'
-}
-
 trim :: proc "contextless" (text: string) -> string {
 	first, end := 0, len(text)
 	for first < end && text[first] == ' ' {
@@ -45,7 +40,7 @@ input_read :: proc "contextless" (text: string, comma := false) -> Value {
 			return boolean_value(c | 0x20 == 't')
 		}
 		return as_text
-	case is_digit(c):
+	case fmt.is_digit(c):
 		if value, ok := date_read(short); ok {
 			return value
 		}
@@ -89,7 +84,7 @@ number_read :: proc "contextless" (text: string, comma: bool) -> (number: f64, o
 	at, digits, dropped := 0, u64(0), 0
 	whole, since, grouped := 0, 0, false
 	for ; at < len(rest); at += 1 {
-		if c := rest[at]; is_digit(c) {
+		if c := rest[at]; fmt.is_digit(c) {
 			whole, since = whole + 1, since + 1
 			digits = digits * 10 + u64(c - '0') if whole <= 15 else digits
 		} else if c == group && whole > 0 && (whole <= 3 if !grouped else since == 3) {
@@ -103,7 +98,7 @@ number_read :: proc "contextless" (text: string, comma: bool) -> (number: f64, o
 	}
 	decimals := 0
 	if at < len(rest) && rest[at] == point {
-		for at += 1; at < len(rest) && is_digit(rest[at]); at += 1 {
+		for at += 1; at < len(rest) && fmt.is_digit(rest[at]); at += 1 {
 			decimals += 1
 			if digits < 1e17 {
 				digits = digits * 10 + u64(rest[at] - '0')

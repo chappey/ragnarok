@@ -3,6 +3,7 @@ package git
 
 import "lib:compress/inflate"
 import "lib:crypto/hash"
+import "lib:dsa"
 
 /*
 Writing, so that a power cut at any point leaves a repository that every git takes. Each file comes as a whole or not at
@@ -175,7 +176,7 @@ gitformat-index(5), and "Use of index and Racy Git problem" in the technical not
 change once more and look the same, so it gets the size 0, and whoever reads it looks into the file.
 */
 index_write :: proc "contextless" (s: ^Store, x: ^Index, dropped: []bool, added: []Index_Entry, began: i64) -> Error {
-	sort(added, proc "contextless" (a, b: ^Index_Entry) -> bool {
+	dsa.sort(added, proc "contextless" (a, b: ^Index_Entry) -> bool {
 		return compare_bytes(a.path, b.path) < 0
 	})
 	for a, i in added {

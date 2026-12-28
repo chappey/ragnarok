@@ -1,8 +1,8 @@
 #+vet !unused-procedures
 package song
 
+import "lib:encoding/base64"
 import "lib:encoding/ini"
-import "lib:encoding/json"
 import "lib:fmt"
 import "lib:media/flac"
 import "lib:media/synth"
@@ -165,17 +165,7 @@ recording_write :: proc "contextless" (s: ^Song, e: ^flac.Encoder, w: ^ini.Write
 	letters: [BLOCK_TEXT]u8
 	e.rate, e.number = synth.RATE, 0 // each stands for itself. The rate they have is said above
 	packed := bytes[:min(flac.frame_write(e, both[:count], bytes[:]), BLOCK_BYTES)]
-	at := 0
-	for i := 0; i < len(packed); i += 3 {
-		three: [3]u8
-		n := copy(three[:], packed[i:])
-		four := json.base64_four(three)
-		for &c in four[n + 1:] {
-			c = '='
-		}
-		at += copy(letters[at:], four[:])
-	}
-	return ini.put(w, title, fmt.bprintf(text[:], "%i", line - 1), string(letters[:at]))
+	return ini.put(w, title, fmt.bprintf(text[:], "%i", line - 1), base64.encode(letters[:], packed))
 }
 
 // How many the file says it has, for whoever has to find memory for them first
@@ -247,7 +237,7 @@ recording_read :: proc "contextless" (r: ^Recordings_Reader, s: ^Song, number: i
 		}
 		r.blocks[number] += 1
 		bytes: [BLOCK_BYTES + 2]u8
-		packed, good := json.base64_bytes(value, bytes[:])
+		packed, good := base64.decode(bytes[:], value)
 		into := sample.frames[at:][:min(len(sample.frames) - at, BLOCK)]
 		count := 0
 		if good {

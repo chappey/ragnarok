@@ -17,6 +17,7 @@ import "lib:draw"
 import "lib:draw/font"
 import "lib:draw/image"
 import "lib:draw/svg"
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:math"
@@ -366,11 +367,8 @@ pixel_shown :: #force_inline proc "contextless" (at: int) -> [3]u32 {
 }
 
 color_text :: proc "contextless" (buffer: []u8, color: u32) -> string {
-	@(static, rodata) DIGITS := "0123456789ABCDEF"
 	buffer[0] = '#'
-	for i in 0 ..< 6 {
-		buffer[1 + i] = DIGITS[color >> uint(20 - 4 * i) & 15]
-	}
+	hex.format(buffer[1:7], u64(color), upper = true)
 	return string(buffer[:7])
 }
 

@@ -11,7 +11,7 @@ A hex editor. It writes over the bytes of one file, which keeps its length, and 
 package inspect
 
 import "base:intrinsics"
-import "lib:fmt"
+import "lib:encoding/hex"
 import "lib:ipc"
 import "lib:system/settings"
 import "lib:ui"
@@ -389,7 +389,7 @@ edit_key :: proc "contextless" (key: keys.Key) {
 		}
 		return
 	}
-	digit := fmt.hex_digit(u8(key))
+	digit := hex.digit_value(u8(key))
 	if digit > 15 {
 		status_set("Type 0 to 9 or A to F, or change to the text with Tab")
 		return

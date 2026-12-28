@@ -2,6 +2,7 @@
 package cookie
 
 import "lib:crypto/hash"
+import "lib:encoding/hex"
 import "lib:encoding/ini"
 import "lib:fmt"
 
@@ -91,33 +92,19 @@ text_put :: proc "contextless" (w: ^ini.Writer, key, key_hex, text: string) {
 	if ini.put(w, "cookie", key, text) == .None {
 		return
 	}
-	hex: [2 * BYTES_MOST]u8
-	for c, i in transmute([]u8)text {
-		hex[2 * i], hex[2 * i + 1] = HEX[c >> 4], HEX[c & 15]
-	}
-	ini.put(w, "cookie", key_hex, string(hex[:2 * len(text)]))
+	digits: [2 * BYTES_MOST]u8
+	ini.put(w, "cookie", key_hex, hex.encode(digits[:], transmute([]u8)text))
 }
-
-@(private = "file", rodata)
-HEX := [16]u8{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'}
 
 @(private = "file")
 hex_read :: proc "contextless" (r: ^File_Reader, text: string, good: ^bool) -> string {
-	from := r.count
-	if len(text) % 2 != 0 || len(text) / 2 > len(r.room) - from {
+	bytes, ok := hex.decode(r.room[r.count:], text)
+	if !ok {
 		good^ = false
 		return ""
 	}
-	for i := 0; i < len(text); i += 2 {
-		high, low := fmt.hex_digit(text[i]), fmt.hex_digit(text[i + 1])
-		if high > 15 || low > 15 {
-			good^ = false
-			return ""
-		}
-		r.room[r.count] = high << 4 | low
-		r.count += 1
-	}
-	return string(r.room[from:r.count])
+	r.count += len(bytes)
+	return string(bytes)
 }
 
 // -- With others --

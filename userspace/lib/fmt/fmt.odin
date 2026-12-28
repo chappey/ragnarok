@@ -31,16 +31,6 @@ parse_u64 :: proc "contextless" (text: string) -> (value: u64, ok: bool) {
 	return value, digits > 0 && digits == len(text)
 }
 
-// More than 15 if it is none
-hex_digit :: proc "contextless" (c: u8) -> u8 {
-	switch c {
-	case '0' ..= '9': return c - '0'
-	case 'a' ..= 'f': return c - 'a' + 10
-	case 'A' ..= 'F': return c - 'A' + 10
-	}
-	return 255
-}
-
 // -- Parts of a text --
 
 // Without the spaces and tabs around it
@@ -65,6 +55,21 @@ trim_controls :: proc "contextless" (text: string) -> string {
 		end -= 1
 	}
 	return text[first:end]
+}
+
+// -- Kinds of bytes in ASCII --
+
+is_digit :: proc "contextless" (c: u8) -> bool {
+	return c >= '0' && c <= '9'
+}
+
+is_letter :: proc "contextless" (c: u8) -> bool {
+	return c | 0x20 >= 'a' && c | 0x20 <= 'z'
+}
+
+// Space, tab, line feed, vertical tab, form feed, and carriage return, as in C. Formats that differ have their own.
+is_space :: proc "contextless" (c: u8) -> bool {
+	return c == ' ' || c >= '\t' && c <= '\r'
 }
 
 // -- Without regard to case, of ASCII letters only --

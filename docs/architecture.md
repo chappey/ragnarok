@@ -200,6 +200,9 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:encoding/ini` | Settings as text: strict reader and writer | |
 | `lib:system/config` | Changing such a file that other programs write too | |
 | `lib:encoding/json` | Zero-allocation JSON reader and streaming writer | RFC 8259 |
+| `lib:encoding/base64` | Bytes as base64 and back | RFC 4648 |
+| `lib:encoding/hex` | Bytes and numbers as hexadecimal digits and back | |
+| `lib:encoding/csv` | The cells of a CSV file, and how they are quoted | RFC 4180 |
 | `lib:compress/inflate` | DEFLATE, zlib, and gzip decompression/compression | RFC 1950, 1951, 1952 |
 | `lib:compress/brotli` | Brotli decompression | RFC 7932 |
 | `lib:compress/zstd` | Zstandard decompression, without dictionaries, for `tar`. `net` does not use it, as servers that have it nearly always have Brotli too, which is smaller | RFC 8878 |

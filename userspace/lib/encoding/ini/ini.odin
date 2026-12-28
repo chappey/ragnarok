@@ -6,6 +6,7 @@ The caller owns the text and all that points into it. Services 38
 */
 package ini
 
+import "../hex"
 import "../../fmt"
 
 BYTES_MOST :: 64 * 1024 // our choice: of a whole file, unless the caller has another limit
@@ -142,7 +143,7 @@ parse_color :: proc "contextless" (text: string) -> (color: u32, ok: bool) {
 		return
 	}
 	for i in 1 ..< 7 {
-		digit := fmt.hex_digit(text[i])
+		digit := hex.digit_value(text[i])
 		if digit > 15 {
 			return 0, false
 		}

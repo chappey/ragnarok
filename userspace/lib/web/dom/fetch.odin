@@ -2,6 +2,7 @@
 package dom
 
 import "base:intrinsics"
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:net/url"
 import "lib:web/cors"
@@ -650,12 +651,7 @@ body_take :: proc "contextless" (d: ^Dom, v: Value) -> (body, type: Value, ok: b
 		random: [12]u8
 		js.random_fill(vm, random[:]) or_return
 
-		for byte in random {
-			for half in ([2]u8{byte >> 4, byte & 15}) {
-				buffer[count] = half + '0' if half < 10 else half - 10 + 'a'
-				count += 1
-			}
-		}
+		count += len(hex.encode(buffer[count:], random[:]))
 		type = text_value(vm, string(buffer[:count])) or_return
 		js.keep(vm, type)
 		body = form_write(vm, list_in(h), string(buffer[len(START):count])) or_return

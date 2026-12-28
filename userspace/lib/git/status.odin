@@ -2,6 +2,7 @@
 package git
 
 import "lib:crypto/hash"
+import "lib:dsa"
 import "lib:fmt"
 
 /*
@@ -94,7 +95,7 @@ status_scan :: proc "contextless" (st: ^Status, paths: []string, new_ones: bool)
 			folder_scan(st, f, paths, new_ones) or_return
 		}
 	}
-	sort(st.untracked[:st.untracked_count], untracked_before)
+	dsa.sort(st.untracked[:st.untracked_count], untracked_before)
 	return .None
 }
 

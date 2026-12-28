@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package js
 
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:math"
 
@@ -481,7 +482,6 @@ Writer :: struct {
 // https://262.ecma-international.org/11.0/#sec-quotejsonstring
 @(private="file")
 text_put :: proc "contextless" (b: ^Builder, s: ^String) {
-	DIGITS := "0123456789abcdef"
 	put_unit(b, '"')
 	from := 0
 	for at in 0 ..< int(s.length) {
@@ -518,7 +518,7 @@ text_put :: proc "contextless" (b: ^Builder, s: ^String) {
 		}
 		put_unit(b, 'u')
 		for shift := uint(12);; shift -= 4 {
-			put_unit(b, u16(DIGITS[c >> shift & 15]))
+			put_unit(b, u16(hex.digit(u8(c >> shift))))
 			if shift == 0 {
 				break
 			}

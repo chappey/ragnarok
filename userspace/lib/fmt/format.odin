@@ -1,6 +1,9 @@
 #+vet !unused-procedures
 package lib_fmt
 
+import "../encoding/hex"
+
+
 /*
 Text from a pattern and values, into memory of the caller, as in C and core:fmt:
 
@@ -130,8 +133,7 @@ integer_put :: proc "contextless" (o: ^Output, bits: u64, is_negative: bool, hex
 		number_put(o, -bits if is_negative else bits)
 	case 'x':
 		for i := hex_digits - 1; i >= 0; i -= 1 {
-			digit := u8(bits >> uint(i * 4)) & 15
-			byte_put(o, digit + ('0' if digit < 10 else 'a' - 10))
+			byte_put(o, hex.digit(u8(bits >> uint(i * 4))))
 		}
 	case: return false
 	}

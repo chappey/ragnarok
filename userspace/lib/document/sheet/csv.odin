@@ -2,6 +2,7 @@
 package lib_sheet
 
 import "lib:document/formulas"
+import "lib:encoding/csv"
 import "lib:encoding/xml"
 import "lib:fmt"
 
@@ -58,60 +59,19 @@ csv_read :: proc "contextless" (s: ^Sheet, data: []u8, separator: u8 = 0) -> (ho
 	}
 	how.separator = separator if separator != 0 else separator_find(data)
 	s.comma = how.separator == ';' && decimals_find(data)
-	text := string(data)
 	at := formulas.Cell{}
-	line = 1
 	graph_stale(s) // nothing reads anything here
-	for i := 0; i < len(text); {
+	r := csv.reader(string(data), how.separator)
+	for cell in csv.next(&r) {
+		line = cell.line
 		count := 0
-		put :: proc "contextless" (s: ^Sheet, count: ^int, c: u8) {
-			if count^ < CELL_TEXT_MOST + 1 {
-				s.made[count^] = c
-				count^ += 1
-			}
-		}
-		take :: proc "contextless" (s: ^Sheet, count: ^int, text: string, i: ^int, is_latin: bool) {
-			if text[i^] < 0x80 || !is_latin {
-				put(s, count, text[i^])
-				i^ += 1
-				return
-			}
-			bytes, size := fmt.utf8_put(xml.char_next(text, i))
-			for b in bytes[:size] {
-				put(s, count, b)
-			}
-		}
-		if text[i] == '"' {
-			first := line
-			i += 1
-			for {
-				if i == len(text) {
-					return how, .Quote_Open, first
-				}
-				if text[i] == '"' {
-					if i + 1 == len(text) || text[i + 1] != '"' {
-						break
-					}
-					i += 1
-				} else if text[i] == '\n' {
-					line += 1
-				} else if text[i] == '\r' && i + 1 < len(text) && text[i + 1] == '\n' { // one line break is one character
-					i += 1
-					continue
-				}
-				take(s, &count, text, &i, how.is_latin)
-			}
-			i += 1
-			if i < len(text) && text[i] != how.separator && text[i] != '\n' && !(text[i] == '\r' && (i + 1 == len(text) || text[i + 1] == '\n')) {
-				return how, .Quote_Text, line
+		if cell.is_quoted {
+			from := 0
+			for part in csv.unquote_next(cell.text, &from) {
+				csv_text_add(s, &count, part, true, how.is_latin)
 			}
 		} else {
-			for i < len(text) && text[i] != how.separator && text[i] != '\n' {
-				if text[i] == '\r' && (i + 1 == len(text) || text[i + 1] == '\n') {
-					break
-				}
-				take(s, &count, text, &i, how.is_latin)
-			}
+			csv_text_add(s, &count, cell.text, false, how.is_latin)
 		}
 		if count > 0 {
 			if at.column >= formulas.COLUMNS_MOST || at.row >= formulas.ROWS_MOST {
@@ -129,27 +89,44 @@ csv_read :: proc "contextless" (s: ^Sheet, data: []u8, separator: u8 = 0) -> (ho
 				return how, .No_Room, line
 			}
 		}
-		if i < len(text) && text[i] == how.separator {
-			i += 1
-			at.column += 1
-			continue
-		}
-		if i < len(text) && text[i] == '\r' {
-			i += 1
-			how.crlf = true
-		}
-		if i < len(text) {
-			i += 1
-			line += 1
-			at = {0, at.row + 1}
-		}
+		how.crlf |= cell.has_cr
+		at = {0, at.row + 1} if cell.ends_row else {at.column + 1, at.row}
 	}
-	graph_make(s)
+	switch r.error {
+	case .None:
+	case .Quote_Open: return how, .Quote_Open, r.line
+	case .Quote_Text: return how, .Quote_Text, r.line
+	}	graph_make(s)
 	compute_all(s)
 	history_clear(s)
 	return how, .None, 0
 }
 
+// Adds a part of a cell to `made`, as UTF-8. In quotes one line break is one character.
+@(private="file")
+csv_text_add :: proc "contextless" (s: ^Sheet, count: ^int, text: string, is_quoted, is_latin: bool) {
+	put :: proc "contextless" (s: ^Sheet, count: ^int, c: u8) {
+		if count^ < CELL_TEXT_MOST + 1 {
+			s.made[count^] = c
+			count^ += 1
+		}
+	}
+	for i := 0; i < len(text); {
+		if is_quoted && text[i] == '\r' && i + 1 < len(text) && text[i + 1] == '\n' {
+			i += 1
+			continue
+		}
+		if text[i] < 0x80 || !is_latin {
+			put(s, count, text[i])
+			i += 1
+			continue
+		}
+		bytes, size := fmt.utf8_put(xml.char_next(text, &i))
+		for b in bytes[:size] {
+			put(s, count, b)
+		}
+	}
+}
 // The one that is as often in each of the first lines, and more often than the others. A comma if there is none.
 @(private="file")
 separator_find :: proc "contextless" (data: []u8) -> u8 {
@@ -323,26 +300,17 @@ csv_size :: proc "contextless" (s: ^Sheet) -> (bytes: int) {
 
 @(private="file")
 cell_put_out :: proc "contextless" (o: ^Output, text: string, separator: u8, needs_quotes: bool) {
-	needs_quotes := needs_quotes
-	for i in 0 ..< len(text) {
-		needs_quotes |= text[i] == '"' || text[i] == separator || text[i] == '\n' || text[i] == '\r'
-	}
-	if !needs_quotes {
+	if !csv.needs_quotes(text, separator) && !needs_quotes {
 		output_put(o, text)
 		return
 	}
 	output_put(o, "\"")
-	first := 0
-	for i in 0 ..< len(text) {
-		if text[i] == '"' {
-			output_put(o, text[first:i + 1])
-			first = i // so that it comes twice
-		}
+	at := 0
+	for part in csv.quote_next(text, &at) {
+		output_put(o, part)
 	}
-	output_put(o, text[first:])
 	output_put(o, "\"")
 }
-
 // The cells of a range between separators, and rows between line breaks, without one at the end.
 range_write :: proc "contextless" (s: ^Sheet, range: formulas.Range, separator: u8, quotes: bool, o: ^Output, shown := false) {
 	between := [1]u8{separator}

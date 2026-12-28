@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package js
 
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:text/unicode"
 
@@ -285,7 +286,6 @@ split :: proc "contextless" (text: string, base: ^Address, lower: []u8) -> (p: P
 // https://url.spec.whatwg.org/#percent-encoded-bytes
 @(private="file")
 encoded_put :: proc "contextless" (b: ^Builder, text, strange: string) {
-	DIGITS := "0123456789ABCDEF"
 	next: for c in transmute([]u8)text {
 		is_strange := c <= ' ' || c >= 0x7F
 		for s in transmute([]u8)strange {
@@ -293,8 +293,8 @@ encoded_put :: proc "contextless" (b: ^Builder, text, strange: string) {
 		}
 		if is_strange {
 			put_unit(b, '%')
-			put_unit(b, u16(DIGITS[c >> 4]))
-			put_unit(b, u16(DIGITS[c & 15]))
+			put_unit(b, u16(hex.digit(c >> 4, true)))
+			put_unit(b, u16(hex.digit(c, true)))
 		} else {
 			put_unit(b, u16(c))
 		}
@@ -958,7 +958,6 @@ query_read :: proc "contextless" (vm: ^VM, list: ^Array, query: string) -> bool 
 // https://url.spec.whatwg.org/#urlencoded-serializing
 @(private="file")
 query_write :: proc "contextless" (vm: ^VM, list: ^Array) -> (result: Value, ok: bool) {
-	DIGITS := "0123456789ABCDEF"
 	b := builder(vm)
 	for v, i in list.items[:list.count] {
 		if i > 0 {
@@ -975,8 +974,8 @@ query_write :: proc "contextless" (vm: ^VM, list: ^Array) -> (result: Value, ok:
 				case ' ': put_unit(&b, '+')
 				case:
 					put_unit(&b, '%')
-					put_unit(&b, u16(DIGITS[byte >> 4]))
-					put_unit(&b, u16(DIGITS[byte & 15]))
+					put_unit(&b, u16(hex.digit(byte >> 4, true)))
+					put_unit(&b, u16(hex.digit(byte, true)))
 				}
 			}
 		}

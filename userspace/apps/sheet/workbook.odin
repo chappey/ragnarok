@@ -11,7 +11,6 @@ import "lib:document/office"
 import "lib:document/sheet"
 import "lib:ui/theme"
 import "lib:ui"
-import "lib:encoding/xml"
 
 /*
 Workbooks of other programs (.xlsx). lib:document/sheet reads all sheets of them into ours. Here is the choice of one if they are too
@@ -401,7 +400,7 @@ report_rows :: proc "contextless" (width: int) -> (count: int) {
 			columns += 1 if text[end] & 0xC0 != 0x80 else 0
 			end += 1
 		}
-		if end < len(text) && text[end] != '\n' && !xml.is_space(text[end]) && last > at {
+		if end < len(text) && text[end] != '\n' && !fmt.is_space(text[end]) && last > at {
 			end = last
 		}
 		g_report.rows[count] = {at, end}

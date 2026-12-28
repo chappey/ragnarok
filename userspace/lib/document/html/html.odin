@@ -2,6 +2,7 @@
 package html
 
 import "lib:document/model"
+import "lib:encoding/hex"
 import "lib:fmt"
 
 /*
@@ -393,13 +394,12 @@ escape_put :: proc "contextless" (w: ^Writer, text: []u8, has_breaks := false) {
 // What cannot stand in an address is written as %XX, as RFC 3986 has it.
 @(private)
 address_put :: proc "contextless" (w: ^Writer, address: []u8) {
-	HEX := "0123456789ABCDEF"
 	for c in address {
 		switch c {
 		case '&':  w.put("&amp;")
 		case '\'': w.put("&#x27;")
 		case 0 ..= ' ', '"', '<', '>', '\\', '[', ']', '^', '`', '{', '|', '}', 0x7F ..= 0xFF:
-			code := [3]u8{'%', HEX[c >> 4], HEX[c & 15]}
+			code := [3]u8{'%', hex.digit(c >> 4, true), hex.digit(c, true)}
 			w.put(string(code[:]))
 		case:
 			one := [1]u8{c}

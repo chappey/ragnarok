@@ -1,5 +1,7 @@
 package symbols
 
+import "../../encoding/hex"
+
 ADDRESSES_MOST :: 17 // where it stopped, and the callers that the kernel names (kernel/panic.odin)
 
 // A program that the processor has ended, as the log of the kernel has it.
@@ -69,13 +71,13 @@ hex_read :: proc "contextless" (text: string) -> (value: u64, count: int) {
 	count = from
 	digits := 0
 	for count < len(text) {
-		digit: u8
-		switch text[count] {
-		case '0' ..= '9': digit = text[count] - '0'
-		case 'a' ..= 'f': digit = text[count] - 'a' + 10
-		case 'A' ..= 'F': digit = text[count] - 'A' + 10
-		case '_':         count += 1; continue
-		case:             return value, count if digits > 0 else 0
+		if text[count] == '_' {
+			count += 1
+			continue
+		}
+		digit := hex.digit_value(text[count])
+		if digit == hex.NO_DIGIT {
+			break
 		}
 		digits += 1
 		if digits > 16 {

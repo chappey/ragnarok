@@ -2,6 +2,7 @@ package browse
 
 import "base:intrinsics"
 import "lib:encoding/charset"
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:net/url"
@@ -384,9 +385,8 @@ address_typed :: proc "contextless" (typed: string) {
 	case text[0] == '?' || ipc.has(text, ' '):
 		// The only site that this program knows by itself, and only for what is plainly not an address
 		address_set(&a, "https://html.duckduckgo.com/html/?q=")
-		hex := "0123456789ABCDEF"
 		for c in transmute([]u8)(text[1:] if text[0] == '?' else text) {
-			part: [3]u8 = {'%', hex[c >> 4], hex[c & 15]}
+			part: [3]u8 = {'%', hex.digit(c >> 4, true), hex.digit(c, true)}
 			a.count += copy(a.bytes[a.count:], part[:] if c != ' ' else transmute([]u8)string("+"))
 		}
 	case:

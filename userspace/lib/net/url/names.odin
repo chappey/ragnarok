@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package url
 
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:text/unicode"
 
@@ -51,7 +52,7 @@ host_ascii :: proc "contextless" (into: []u8, host: string) -> (text: string, fa
 	for i := 0; i < len(host); i += 1 { // https://url.spec.whatwg.org/#host-parsing, 5
 		c := host[i]
 		if c == '%' && i + 2 < len(host) {
-			high, low := fmt.hex_digit(host[i + 1]), fmt.hex_digit(host[i + 2])
+			high, low := hex.digit_value(host[i + 1]), hex.digit_value(host[i + 2])
 			if high >= 16 || low >= 16 {
 				return "", .Letter
 			}

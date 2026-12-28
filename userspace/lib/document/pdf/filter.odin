@@ -5,6 +5,7 @@ import "base:intrinsics"
 import "lib:compress/inflate"
 import "lib:draw/image"
 import "lib:dsa"
+import "lib:encoding/hex"
 
 /*
 What is in a stream, 7.3.8, through its filters, 7.4. Each is a stage that pulls from the one before, so nobody
@@ -389,12 +390,9 @@ ascii_hex_next :: proc "contextless" (user_ptr: rawptr) -> []u8 {
 				h.is_over = true
 				break
 			}
-			digit := u8(0)
-			switch c {
-			case '0' ..= '9': digit = c - '0'
-			case 'a' ..= 'f': digit = c - 'a' + 10
-			case 'A' ..= 'F': digit = c - 'A' + 10
-			case:             continue
+			digit := hex.digit_value(c)
+			if digit == hex.NO_DIGIT {
+				continue
 			}
 			value = value << 4 | digit
 			digits += 1

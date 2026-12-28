@@ -129,7 +129,7 @@ rules_read :: proc "contextless" (d: ^Drawing, text: string) {
 blank_skip :: proc "contextless" (text: string) -> string {
 	rest := text
 	for rest != "" {
-		if xml.is_space(rest[0]) || rest[0] == '}' {
+		if fmt.is_space(rest[0]) || rest[0] == '}' {
 			rest = rest[1:]
 		} else if xml.begins(rest, "/*") {
 			none := false

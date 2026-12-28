@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package js
 
+import "lib:fmt"
 import "lib:time"
 
 // What Temporal reads and writes as text: https://tc39.es/proposal-temporal/#sec-temporal-iso8601grammar
@@ -65,16 +66,6 @@ next :: proc "contextless" (r: ^Iso_Reader) -> u8 {
 }
 
 @(private="file")
-is_digit :: proc "contextless" (c: u8) -> bool {
-	return c >= '0' && c <= '9'
-}
-
-@(private="file")
-is_alpha :: proc "contextless" (c: u8) -> bool {
-	return c | 0x20 >= 'a' && c | 0x20 <= 'z'
-}
-
-@(private="file")
 is_end :: proc "contextless" (r: ^Iso_Reader) -> bool {
 	return r.at == len(r.text)
 }
@@ -99,7 +90,7 @@ skip :: proc "contextless" (r: ^Iso_Reader, any_of: string) -> bool {
 number_read :: proc "contextless" (r: ^Iso_Reader, count: int) -> (number: int, ok: bool) {
 	for _ in 0 ..< count {
 		c := next(r)
-		if !is_digit(c) {
+		if !fmt.is_digit(c) {
 			return 0, false
 		}
 		number = number * 10 + int(c - '0')
@@ -115,7 +106,7 @@ fraction_read :: proc "contextless" (r: ^Iso_Reader) -> (ns: i64, is_there: bool
 		return 0, false, true
 	}
 	count: int
-	for ; is_digit(next(r)); count += 1 {
+	for ; fmt.is_digit(next(r)); count += 1 {
 		if count == 9 {
 			return
 		}
@@ -161,13 +152,13 @@ clock_read :: proc "contextless" (r: ^Iso_Reader, second_most: int) -> (time: i6
 	(hour <= 23) or_return
 	time = i64(hour) * UNIT_NS[.Hour]
 	is_extended := skip(r, ":")
-	if !is_extended && !is_digit(next(r)) {
+	if !is_extended && !fmt.is_digit(next(r)) {
 		return time, false, false, true
 	}
 	minute := number_read(r, 2) or_return
 	(minute <= 59) or_return
 	time += i64(minute) * UNIT_NS[.Minute]
-	if !(skip(r, ":") if is_extended else is_digit(next(r))) {
+	if !(skip(r, ":") if is_extended else fmt.is_digit(next(r))) {
 		return time, true, false, true
 	}
 	second := number_read(r, 2) or_return
@@ -202,7 +193,7 @@ zone_read :: proc "contextless" (r: ^Iso_Reader) -> bool {
 	for {
 		for start := r.at; ; r.at += 1 {
 			c := next(r)
-			if !(is_alpha(c) || c == '.' || c == '_' || r.at > start && (is_digit(c) || c == '-' || c == '+')) {
+			if !(fmt.is_letter(c) || c == '.' || c == '_' || r.at > start && (fmt.is_digit(c) || c == '-' || c == '+')) {
 				(r.at > start) or_return
 				break
 			}
@@ -232,7 +223,7 @@ notes_read :: proc "contextless" (r: ^Iso_Reader, p: ^Iso_Text) -> bool {
 		from := r.at
 		for {
 			c := next(r)
-			if !(c >= 'a' && c <= 'z' || c == '_' || r.at > from && (is_digit(c) || c == '-')) {
+			if !(c >= 'a' && c <= 'z' || c == '_' || r.at > from && (fmt.is_digit(c) || c == '-')) {
 				break
 			}
 			r.at += 1
@@ -257,7 +248,7 @@ notes_read :: proc "contextless" (r: ^Iso_Reader, p: ^Iso_Text) -> bool {
 value_read :: proc "contextless" (r: ^Iso_Reader) -> bool {
 	for {
 		start := r.at
-		for is_alpha(next(r)) || is_digit(next(r)) {
+		for fmt.is_letter(next(r)) || fmt.is_digit(next(r)) {
 			r.at += 1
 		}
 		(r.at > start) or_return
@@ -451,7 +442,7 @@ duration_parse :: proc "contextless" (text: string) -> (parts: Duration_Parts, o
 		}
 		start := r.at
 		number: i128
-		for ; is_digit(next(&r)); r.at += 1 {
+		for ; fmt.is_digit(next(&r)); r.at += 1 {
 			number = number * 10 + i128(next(&r) - '0') if number < MOST else MOST
 		}
 		(r.at > start) or_return

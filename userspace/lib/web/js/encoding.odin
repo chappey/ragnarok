@@ -2,7 +2,9 @@ package js
 
 import "base:intrinsics"
 import "lib:encoding/charset"
+import "lib:encoding/hex"
 import "lib:fmt"
+import "lib:encoding/base64"
 
 // Text as bytes and bytes as text, and random ones: https://encoding.spec.whatwg.org/, atob and btoa, and what of
 // https://w3c.github.io/webcrypto/ gives random bytes.
@@ -359,9 +361,6 @@ decoder_wrong :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, b: ^Builder) -> 
 BASE64_METHODS := [?]Method{{"atob", base64_decode, 1}, {"btoa", base64_encode, 1}}
 
 @(private)
-BASE64 :: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-
-@(private)
 encoding_setup :: proc "contextless" (vm: ^VM) -> bool {
 	return methods_add(vm, vm.global, BASE64_METHODS[:])
 }
@@ -377,22 +376,20 @@ base64_encode :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	length := int(s.length)
 	made := string_reserve(vm, (length + 2) / 3 * 4, false)
 	(made != nil) or_return
-	digits := BASE64
 	text, at := narrow(made), 0
 	for i := 0; i < length; i += 3 {
 		burn_portion(vm, i / 3, (length + 2) / 3, 3) or_return
-		bits := u32(0)
-		for j in 0 ..< 3 {
-			unit := unit_at(s, i + j) if i + j < length else 0
+		three: [3]u8
+		count := min(length - i, 3)
+		for j in 0 ..< count {
+			unit := unit_at(s, i + j)
 			if unit > 0xFF {
 				return UNDEFINED, throw_named(vm, "InvalidCharacterError", "The string to be encoded contains characters outside of the Latin1 range.")
 			}
-			bits = bits << 8 | u32(unit)
+			three[j] = u8(unit)
 		}
-		for j in 0 ..< 4 {
-			text[at + j] = digits[bits >> uint(18 - 6 * j) & 0x3F] if i + j <= length else '='
-		}
-		at += 4
+		four := base64.encode_group(three[:count])
+		at += copy(text[at:][:4], four[:])
 	}
 	return string_value(made), true
 }
@@ -410,24 +407,19 @@ base64_decode :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	is_right := true
 	for i in 0 ..< int(s.length) {
 		burn_portion(vm, i, int(s.length), 3) or_return
-		value: u32
-		switch c := unit_at(s, i); c {
+		c := unit_at(s, i)
+		switch c {
 		case ' ', '\t', '\n', '\f', '\r': continue
-		case 'A' ..= 'Z': value = u32(c - 'A')
-		case 'a' ..= 'z': value = u32(c - 'a') + 26
-		case '0' ..= '9': value = u32(c - '0') + 52
-		case '+':         value = 62
-		case '/':         value = 63
 		case '=':
 			padding += 1
 			continue
-		case: is_right = false
 		}
-		if padding > 0 || !is_right {
+		value := base64.digit_value(u8(c)) if c < 0x80 else base64.NO_DIGIT
+		if padding > 0 || value == base64.NO_DIGIT {
 			is_right = false
 			break
 		}
-		bits = bits << 6 | value
+		bits = bits << 6 | u32(value)
 		digits += 1
 		if digits % 4 == 0 {
 			for shift in ([3]uint{16, 8, 0}) {
@@ -505,7 +497,6 @@ crypto_uuid :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	random_fill(vm, bytes[:]) or_return
 	bytes[6] = bytes[6] & 0xF | 0x40
 	bytes[8] = bytes[8] & 0x3F | 0x80
-	digits := "0123456789abcdef"
 	text: [36]u8
 	at := 0
 	for byte, i in bytes {
@@ -513,7 +504,7 @@ crypto_uuid :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 			text[at] = '-'
 			at += 1
 		}
-		text[at], text[at + 1] = digits[byte >> 4], digits[byte & 0xF]
+		text[at], text[at + 1] = hex.digit(byte >> 4), hex.digit(byte)
 		at += 2
 	}
 	s := string_new(vm, string(text[:]))

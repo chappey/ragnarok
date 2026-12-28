@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package dom
 
+import "lib:encoding/hex"
 import "lib:web/css"
 import "lib:web/html"
 import "lib:web/js"
@@ -446,8 +447,7 @@ css_escape :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 				into[count] = '0' + c >> 4
 				count += 1
 			}
-			digits := "0123456789abcdef"
-			into[count], into[count + 1] = digits[c & 15], ' '
+			into[count], into[count + 1] = hex.digit(c), ' '
 			count += 2
 		case c == '-' && len(text) == 1 || c < 0x80 && !html.is_letter(c) && !html.is_digit(c) && c != '-' && c != '_':
 			into[count], into[count + 1] = '\\', c

@@ -6,6 +6,7 @@ so nothing is lost, and nothing is looked for twice, so the time is that of the 
 */
 package xml
 
+import "lib:encoding/hex"
 import "lib:fmt"
 
 Token :: struct {
@@ -120,10 +121,6 @@ doctype_end :: proc "contextless" (text: string) -> int {
 	return 0
 }
 
-is_space :: proc "contextless" (c: u8) -> bool {
-	return c == ' ' || (c >= '\t' && c <= '\r')
-}
-
 // No < can be in a tag, not even in quotes. 3.1, "No < in Attribute Values"
 @(private = "file")
 tag_read :: proc "contextless" (text: string) -> (t: Token, end: int) {
@@ -135,7 +132,7 @@ tag_read :: proc "contextless" (text: string) -> (t: Token, end: int) {
 	}
 	start := at
 	first := at
-	for at < len(text) && !is_space(text[at]) && text[at] != '/' && text[at] != '>' && text[at] != '<' {
+	for at < len(text) && !fmt.is_space(text[at]) && text[at] != '/' && text[at] != '>' && text[at] != '<' {
 		at += 1
 		if text[at - 1] == ':' {
 			first = at
@@ -177,25 +174,25 @@ attribute_next :: proc "contextless" (attributes: string, at_: ^int) -> (key, va
 	at := at_^
 	defer at_^ = at
 	for {
-		for at < len(attributes) && (is_space(attributes[at]) || attributes[at] == '/' || attributes[at] == '=') {
+		for at < len(attributes) && (fmt.is_space(attributes[at]) || attributes[at] == '/' || attributes[at] == '=') {
 			at += 1
 		}
 		first := at
-		for at < len(attributes) && !is_space(attributes[at]) && attributes[at] != '=' {
+		for at < len(attributes) && !fmt.is_space(attributes[at]) && attributes[at] != '=' {
 			at += 1
 		}
 		if at == first {
 			return
 		}
 		key = attributes[first:at]
-		for at < len(attributes) && is_space(attributes[at]) {
+		for at < len(attributes) && fmt.is_space(attributes[at]) {
 			at += 1
 		}
 		if at == len(attributes) || attributes[at] != '=' {
 			continue
 		}
 		at += 1
-		for at < len(attributes) && is_space(attributes[at]) {
+		for at < len(attributes) && fmt.is_space(attributes[at]) {
 			at += 1
 		}
 		if at == len(attributes) {
@@ -207,7 +204,7 @@ attribute_next :: proc "contextless" (attributes: string, at_: ^int) -> (key, va
 			at += 1
 		}
 		first = at
-		for at < len(attributes) && (attributes[at] != quote if quoted else !is_space(attributes[at])) {
+		for at < len(attributes) && (attributes[at] != quote if quoted else !fmt.is_space(attributes[at])) {
 			at += 1
 		}
 		value = attributes[first:at]
@@ -291,7 +288,7 @@ reference_read :: proc "contextless" (text: string) -> (c: rune, bytes: int) {
 		digits := name[2:] if is_hex else name[1:]
 		value := u32(0)
 		for i in 0 ..< len(digits) {
-			digit := u32(fmt.hex_digit(digits[i]))
+			digit := u32(hex.digit_value(digits[i]))
 			if digit >= (16 if is_hex else 10) {
 				return 0, 0
 			}

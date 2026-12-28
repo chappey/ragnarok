@@ -7,6 +7,7 @@ package lib_pdf
 
 import "lib:draw"
 import "lib:dsa"
+import "lib:fmt"
 
 BYTES_MOST        :: 1 << 32 - 1 // our choice: offsets have 32 bits
 MEMORY_BYTES_GOOD :: 16 << 20 // our choice, for `open`: enough for any file with up to some 300,000 objects
@@ -109,7 +110,7 @@ open :: proc "contextless" (d: ^Document, bytes, memory: []u8, password := "") -
 		return .Not_Pdf
 	}
 	d.start = at
-	if at + 8 <= len(bytes) && is_digit(bytes[at + 5]) && is_digit(bytes[at + 7]) {
+	if at + 8 <= len(bytes) && fmt.is_digit(bytes[at + 5]) && fmt.is_digit(bytes[at + 7]) {
 		d.version = {bytes[at + 5], bytes[at + 7]}
 	}
 	work_begin(d, WORK_OPEN)
@@ -142,7 +143,7 @@ version_text :: proc "contextless" (d: ^Document, buffer: ^[3]u8) -> string {
 	work_begin(d, WORK_PAGE)
 	buffer^ = {d.version[0], '.', d.version[1]}
 	if v := get(d, get(d, d.trailer, "Root"), "Version"); v.kind == .Name && len(v.data) == 3 && v.data[1] == '.' {
-		if is_digit(v.data[0]) && is_digit(v.data[2]) && string(v.data) > string(buffer[:]) {
+		if fmt.is_digit(v.data[0]) && fmt.is_digit(v.data[2]) && string(v.data) > string(buffer[:]) {
 			copy(buffer[:], v.data)
 		}
 	}

@@ -5,6 +5,7 @@ import "lib:compress/zip"
 import "lib:document/pdf"
 import "lib:draw"
 import "lib:dsa"
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:ui"
@@ -695,21 +696,18 @@ bytes_draw :: proc "contextless" (area: draw.Rect) {
 	room := area.w / g_ui.text.width
 	each := 16 if room >= 71 else 8 if room >= 39 else 4
 	l.top = clamp(l.top, 0, max((l.count + each - 1) / each - l.rows, 0))
-	@(static, rodata) DIGITS := "0123456789ABCDEF"
 	for from := l.top * each; from < min(l.count, (l.top + l.rows) * each); from += each {
 		row := ui.line_take(&g_ui, &area)
 		place, numbers, signs: ui.Phrase
-		for shift := uint(16); shift > 0; {
-			shift -= 4
-			ui.phrase_add(&place, DIGITS[from >> shift & 15:][:1])
-		}
+		digits: [4]u8
+		ui.phrase_add(&place, hex.format(digits[:], u64(from), upper = true))
 		for i in from ..< from + each {
 			if i >= l.count {
 				ui.phrase_add(&numbers, "   ")
 				continue
 			}
 			b := l.bytes[i]
-			ui.phrase_add(&numbers, DIGITS[b >> 4:][:1], DIGITS[b & 15:][:1], " ")
+			ui.phrase_add(&numbers, hex.format(digits[:2], u64(b), upper = true), " ")
 			ui.phrase_add(&signs, string(l.bytes[i:][:1]) if b >= ' ' && b < 0x7F else ".")
 		}
 		ui.phrase_add(&place, "  ")

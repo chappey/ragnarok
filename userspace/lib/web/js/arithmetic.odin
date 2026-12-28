@@ -2,6 +2,7 @@
 package js
 
 import "base:intrinsics"
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:math"
 
@@ -276,7 +277,6 @@ parse_int :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 // https://262.ecma-international.org/11.0/#sec-encode
 @(private="file")
 encode :: proc "contextless" (vm: ^VM, v: Value, plain: string) -> (result: Value, ok: bool) {
-	DIGITS := "0123456789ABCDEF"
 	s := to_string(vm, v) or_return
 	burn(vm, int(s.length) >> 3) or_return
 	b := builder(vm, int(s.length) + 16)
@@ -299,8 +299,8 @@ encode :: proc "contextless" (vm: ^VM, v: Value, plain: string) -> (result: Valu
 		bytes, size := fmt.utf8_put(c)
 		for byte in bytes[:size] {
 			put_unit(&b, '%')
-			put_unit(&b, u16(DIGITS[byte >> 4]))
-			put_unit(&b, u16(DIGITS[byte & 15]))
+			put_unit(&b, u16(hex.digit(byte >> 4, true)))
+			put_unit(&b, u16(hex.digit(byte, true)))
 		}
 	}
 	return builder_done(&b)
@@ -386,7 +386,6 @@ decode_uri_component :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 // https://262.ecma-international.org/11.0/#sec-escape-string
 @(private="file")
 escape :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	DIGITS := "0123456789ABCDEF"
 	s := to_string(vm, arg(args, 0)) or_return
 	burn(vm, int(s.length) >> 3) or_return
 	b := builder(vm, int(s.length) + 16)
@@ -400,11 +399,11 @@ escape :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: V
 		put_unit(&b, '%')
 		if c > 0xFF {
 			put_unit(&b, 'u')
-			put_unit(&b, u16(DIGITS[c >> 12]))
-			put_unit(&b, u16(DIGITS[c >> 8 & 15]))
+			put_unit(&b, u16(hex.digit(u8(c >> 12), true)))
+			put_unit(&b, u16(hex.digit(u8(c >> 8), true)))
 		}
-		put_unit(&b, u16(DIGITS[c >> 4 & 15]))
-		put_unit(&b, u16(DIGITS[c & 15]))
+		put_unit(&b, u16(hex.digit(u8(c >> 4), true)))
+		put_unit(&b, u16(hex.digit(u8(c), true)))
 	}
 	return builder_done(&b)
 }

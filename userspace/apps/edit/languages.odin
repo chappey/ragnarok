@@ -1,5 +1,7 @@
 package edit
 
+import "lib:fmt"
+
 /*
 The smaller languages. As in syntax.odin, each procedure says where the token at a place ends and what it is. They know
 just enough for that: what is wrong in a text gets some color all the same.
@@ -12,11 +14,6 @@ space_end :: proc "contextless" (text: []u8, from: int) -> int {
 		at += 1
 	}
 	return at
-}
-
-@(private="file")
-is_digit :: proc "contextless" (c: u8) -> bool {
-	return c >= '0' && c <= '9'
 }
 
 // Behind the quote that ends what begins at a place, or the end of the line. ok is false if there is none.
@@ -97,7 +94,7 @@ css_token :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> (end: int,
 		return dashed_end(text, from + 1), .Constant
 	case c == '#':
 		return dashed_end(text, from + 1), .Number if l.depth > 0 else .Name
-	case is_digit(c) || (c == '.' && from + 1 < len(text) && is_digit(text[from + 1])):
+	case fmt.is_digit(c) || (c == '.' && from + 1 < len(text) && fmt.is_digit(text[from + 1])):
 		for end = from + 1; end < len(text) && (is_name(text[end]) || text[end] == '.' || text[end] == '%'); {
 			end += 1
 		}
@@ -304,7 +301,7 @@ shell_token :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> (end: in
 	}
 	digits := true
 	for d in text[from:end] {
-		digits &&= is_digit(d)
+		digits &&= fmt.is_digit(d)
 	}
 	return end, .Number if digits else .Plain
 }
@@ -335,7 +332,7 @@ c_token :: proc "contextless" (l: ^Lexer, text: []u8, from: int) -> (end: int, t
 		return name_end(text, space_end(text, from + 1)), .Directive
 	case c == '<' && c_includes(text[l.start:from]):
 		return until(text, from, ">") + 1, .String
-	case is_digit(c):
+	case fmt.is_digit(c):
 		for end = from + 1; end < len(text) && (is_name(text[end]) || text[end] == '.' || text[end] == '\''); {
 			end += 1
 		}

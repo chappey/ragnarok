@@ -2,6 +2,7 @@
 package lib_pdf
 
 import "lib:dsa"
+import "lib:fmt"
 
 /*
 Where each object is: by the tables and streams that the file has for it, 7.5.4 to 7.5.8, or, if they are wrong,
@@ -541,7 +542,7 @@ number_before :: proc "contextless" (bytes: []u8, end: int) -> (at: int, ok: boo
 		at -= 1
 	}
 	last := at
-	for at > 0 && is_digit(bytes[at - 1]) && last - at < 10 {
+	for at > 0 && fmt.is_digit(bytes[at - 1]) && last - at < 10 {
 		at -= 1
 	}
 	return at, at < last

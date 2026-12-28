@@ -1,6 +1,7 @@
 package backup
 
 import "lib:crypto/hash"
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:ipc"
 
@@ -167,11 +168,8 @@ digest_of :: proc "contextless" (text: string) -> [32]u8 {
 }
 
 digest_text :: proc "contextless" (into: ^[64]u8, digest: [32]u8) -> string {
-	@(static, rodata) digits := [16]u8{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'}
-	for byte, i in digest {
-		into[2 * i], into[2 * i + 1] = digits[byte >> 4], digits[byte & 15]
-	}
-	return string(into[:])
+	digest := digest
+	return hex.encode(into[:], digest[:])
 }
 
 @(private="file")
@@ -179,14 +177,8 @@ digest_read :: proc "contextless" (text: string) -> (digest: [32]u8, ok: bool) {
 	if len(text) != 64 {
 		return
 	}
-	for &byte, i in digest {
-		high, low := fmt.hex_digit(text[2 * i]), fmt.hex_digit(text[2 * i + 1])
-		if high > 15 || low > 15 {
-			return
-		}
-		byte = high << 4 | low
-	}
-	return digest, true
+	_, ok = hex.decode(digest[:], text)
+	return
 }
 
 @(private="file")

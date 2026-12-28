@@ -2,6 +2,7 @@
 package font
 
 import "lib:draw"
+import "lib:encoding/hex"
 
 /*
 Type 1 fonts, as older documents embed them: a PostScript program, of which half is encrypted. Nothing here runs
@@ -59,7 +60,7 @@ type1_open :: proc "contextless" (file: []u8, index: []Type1_Entry) -> (f: Type1
 	// 7.2: it is hexadecimal if the first four bytes are digits of that
 	is_hex := true
 	for c in file[start:][:4] {
-		is_hex &&= type1_hex(c) < 16
+		is_hex &&= hex.digit_value(c) < 16
 	}
 	key := u16(55665)
 	end := start
@@ -67,7 +68,7 @@ type1_open :: proc "contextless" (file: []u8, index: []Type1_Entry) -> (f: Type1
 		have := false
 		high: u8
 		for c in file[start:] {
-			digit := type1_hex(c)
+			digit := hex.digit_value(c)
 			if digit > 15 {
 				if type1_is_blank(c) {
 					continue
@@ -197,16 +198,6 @@ type1_entry :: proc "contextless" (f: ^Type1, at: ^int) -> (entry: Type1_Entry, 
 @(private)
 type1_is_blank :: proc "contextless" (c: u8) -> bool {
 	return c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '\f' || c == 0
-}
-
-@(private)
-type1_hex :: proc "contextless" (c: u8) -> u8 {
-	switch c {
-	case '0' ..= '9': return c - '0'
-	case 'a' ..= 'f': return c - 'a' + 10
-	case 'A' ..= 'F': return c - 'A' + 10
-	}
-	return 16
 }
 
 @(private)

@@ -1,6 +1,7 @@
 package tracker
 
 import "lib:draw"
+import "lib:encoding/hex"
 import "lib:ipc"
 import "lib:media/music_ui"
 import "lib:media/song"
@@ -335,7 +336,7 @@ cell_draw :: proc "contextless" (c: ^ui.Context, r: draw.Rect, cell: song.Cell, 
 		two(text[7:], cell.volume - 1)
 	}
 	if cell.effect != 0 || cell.value != 0 {
-		text[10], text[11], text[12] = song.hex_digit(cell.effect), song.hex_digit(cell.value >> 4), song.hex_digit(cell.value)
+		text[10], text[11], text[12] = hex.digit(cell.effect, true), hex.digit(cell.value >> 4, true), hex.digit(cell.value, true)
 	}
 	column := ui.columns(c, 1)
 	if cell == {} {

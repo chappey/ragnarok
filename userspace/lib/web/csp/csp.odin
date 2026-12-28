@@ -9,7 +9,8 @@ What cannot be read allows nothing. Left out: every other kind of part, `report-
 package csp
 
 import "lib:crypto/hash"
-import "lib:encoding/json"
+import "lib:encoding/base64"
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:net/url"
 
@@ -332,7 +333,7 @@ path_fits :: proc "contextless" (pattern, path: string) -> bool {
 byte_next :: proc "contextless" (text: ^string) -> (c: u16) {
 	c = u16(text[0])
 	if c == '%' && len(text) >= 3 {
-		if high, low := fmt.hex_digit(text[1]), fmt.hex_digit(text[2]); high < 16 && low < 16 {
+		if high, low := hex.digit_value(text[1]), hex.digit_value(text[2]); high < 16 && low < 16 {
 			c = u16(high << 4 | low)
 			if c == '/' { // which does not end a part of the path then
 				c |= 0x100
@@ -382,11 +383,9 @@ hash_read :: proc "contextless" (word: string) -> (kind: hash.Kind, digest: stri
 is_digest :: proc "contextless" (text: string, digest: []u8) -> bool {
 	at := 0
 	for i := 0; i < len(digest); i += 3 {
-		three: [3]u8
-		count := copy(three[:], digest[i:])
-		four := json.base64_four(three)
-		for c, j in four {
-			if j > count { // the rest is only there to fill it up
+		four := base64.encode_group(digest[i:min(i + 3, len(digest))])
+		for c in four {
+			if c == '=' {
 				break
 			}
 			if at == len(text) || c != ('+' if text[at] == '-' else '/' if text[at] == '_' else text[at]) {
@@ -415,20 +414,15 @@ has_word :: proc "contextless" (list, word: string) -> bool {
 @(private)
 word_next :: proc "contextless" (text: ^string) -> string {
 	rest := text^
-	for rest != "" && is_space(rest[0]) {
+	for rest != "" && fmt.is_space(rest[0]) {
 		rest = rest[1:]
 	}
 	end := 0
-	for end < len(rest) && !is_space(rest[end]) {
+	for end < len(rest) && !fmt.is_space(rest[end]) {
 		end += 1
 	}
 	text^ = rest[end:]
 	return rest[:end]
-}
-
-@(private)
-is_space :: proc "contextless" (c: u8) -> bool {
-	return c == ' ' || c >= 9 && c <= 13
 }
 
 // What is in front of the next such character, which goes with it

@@ -1,6 +1,7 @@
 package settings
 
 import "lib:draw"
+import "lib:encoding/hex"
 import "lib:ipc"
 import "lib:system/settings"
 import "lib:time"
@@ -467,9 +468,6 @@ time_add :: proc "contextless" (p: ^ui.Phrase, offset_min: int, hour_24: bool) {
 }
 
 hex_add :: proc "contextless" (p: ^ui.Phrase, value: u16) {
-	digits := "0123456789ABCDEF"
-	for shift := 12; shift >= 0; shift -= 4 {
-		at := int(value >> uint(shift) & 15)
-		ui.phrase_add(p, digits[at:at + 1])
-	}
+	digits: [4]u8
+	ui.phrase_add(p, hex.format(digits[:], u64(value), upper = true))
 }

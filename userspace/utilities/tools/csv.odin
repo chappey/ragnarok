@@ -1,6 +1,7 @@
 package tools
 
 import "lib:dsa"
+import comma "lib:encoding/csv"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:terminal/vt"
@@ -73,7 +74,7 @@ csv :: proc "contextless" () {
 		for i in 0 ..< count {
 			text := cell(row, c.columns[i] if c.picked > 0 else i)
 			put("," if i > 0 else "")
-			cell_quoted(text, alone = count == 1)
+			cell_quoted(string(text), is_alone = count == 1)
 		}
 		put("\n")
 	}
@@ -93,81 +94,42 @@ csv_read :: proc "contextless" (text: []u8) {
 	c.text = text
 	c.cells = ([^]Cell)(ipc.memory_new(cells * size_of(Cell)))[:cells]
 	c.rows = ([^]Row)(ipc.memory_new(lines * size_of(Row)))[:lines]
-	cell_count, row_count := 0, 0
-	line := u64(1)
-	first := 0
-	for at := 0; at < len(text); {
-		if first == cell_count {
-			if skipped := line_end(text, at); skipped > at {
-				at = skipped
-				line += 1
-				continue
+	cell_count, row_count, first := 0, 0, 0
+	r := comma.reader(string(text))
+	for found in comma.next(&r) {
+		if found.ends_row && first == cell_count && found.text == "" && !found.is_quoted {
+			continue
+		}
+		start := int(uintptr(raw_data(found.text)) - uintptr(raw_data(text)))
+		count := len(found.text)
+		if found.is_quoted {
+			count = 0
+			at := 0
+			for part in comma.unquote_next(found.text, &at) {
+				count += copy(text[start + count:], part)
 			}
 		}
-		start, end := at, at
-		if text[at] == '"' {
-			start, end, at = at + 1, at + 1, at + 1
-			began := line
-			for {
-				if at == len(text) {
-					line_fail(began, "a quote that nothing ends")
-				}
-				byte := text[at]
-				at += 1
-				if byte == '"' {
-					if at == len(text) || text[at] != '"' {
-						break
-					}
-					at += 1
-				}
-				line += 1 if byte == '\n' else 0
-				text[end] = byte
-				end += 1
-			}
-			if at < len(text) && text[at] != ',' && line_end(text, at) == at {
-				line_fail(line, "text between the end of a quote and the next comma")
-			}
-		} else {
-			for at < len(text) && text[at] != ',' && line_end(text, at) == at {
-				at += 1
-			}
-			end = at
-		}
-		c.cells[cell_count] = {u32(start), u32(end - start)}
+		c.cells[cell_count] = {u32(start), u32(count)}
 		cell_count += 1
-		if at < len(text) && text[at] == ',' {
-			at += 1
-			if at < len(text) {
-				continue
-			}
-			c.cells[cell_count] = {u32(at), 0} // the file ends behind a comma
-			cell_count += 1
+		if found.ends_row {
+			c.rows[row_count] = {u32(first), u32(cell_count - first)}
+			c.widest = max(c.widest, cell_count - first)
+			row_count += 1
+			first = cell_count
 		}
-		if at < len(text) {
-			at = line_end(text, at)
-			line += 1
-		}
-		c.rows[row_count] = {u32(first), u32(cell_count - first)}
-		c.widest = max(c.widest, cell_count - first)
-		row_count += 1
-		first = cell_count
+	}
+	switch r.error {
+	case .None:
+	case .Quote_Open: line_fail(r.line, "a quote that nothing ends")
+	case .Quote_Text: line_fail(r.line, "text between the end of a quote and the next comma")
 	}
 	c.rows = c.rows[:row_count]
 }
 
-// Behind the end of a line that is at `at`, or `at` itself if there is none.
-line_end :: proc "contextless" (text: []u8, at: int) -> int {
-	if text[at] == '\n' {
-		return at + 1
-	}
-	return at + 2 if text[at] == '\r' && at + 1 < len(text) && text[at + 1] == '\n' else at
-}
-
-line_fail :: proc "contextless" (line: u64, problem: string) -> ! {
+line_fail :: proc "contextless" (line: int, problem: string) -> ! {
 	digits: [20]u8
-	fail(file_title(), ", line ", fmt.format_u64(&digits, line), ": ", problem)
+	fail(file_title(), ", line ", fmt.format_u64(&digits, u64(line)), ": ", problem)
 }
-
 // A row that is too short has nothing in its other columns.
 cell :: proc "contextless" (row: Row, column: int) -> []u8 {
 	if column >= int(row.count) {
@@ -297,28 +259,18 @@ digits_only :: proc "contextless" (text: []u8, at: int) -> int {
 
 // -- As CSV --
 
-// In quotes only if it has to be. A row of one empty cell would else be an empty line, which is no row.
-cell_quoted :: proc "contextless" (text: []u8, alone: bool) {
-	needed := alone && len(text) == 0
-	for byte in text {
-		needed ||= byte == ',' || byte == '"' || byte == '\r' || byte == '\n'
-	}
-	if !needed {
+cell_quoted :: proc "contextless" (text: string, is_alone: bool) {
+	if !comma.needs_quotes(text, is_alone = is_alone) {
 		put(text)
 		return
 	}
 	put("\"")
-	for at := 0; at < len(text); {
-		end := min(byte_find(string(text), at, '"') + 1, len(text))
-		put(text[at:end])
-		if text[end - 1] == '"' {
-			put("\"")
-		}
-		at = end
+	at := 0
+	for part in comma.quote_next(text, &at) {
+		put(part)
 	}
 	put("\"")
 }
-
 // -- As a table --
 
 table_put :: proc "contextless" () {

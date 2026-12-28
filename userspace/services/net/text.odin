@@ -1,5 +1,6 @@
 package net
 
+import "lib:encoding/hex"
 import "lib:fmt"
 
 // Text for the client to show goes to the end of `data`; what does not fit is lost.
@@ -15,14 +16,7 @@ put_number :: proc "contextless" (value: u64) {
 
 put_hex :: proc "contextless" (value: u16, digits_least := 1) {
 	digits: [4]u8
-	at, left := len(digits), value
-	for left != 0 || len(digits) - at < digits_least {
-		at -= 1
-		digit := u8(left & 15)
-		digits[at] = digit + ('0' if digit < 10 else 'a' - 10)
-		left >>= 4
-	}
-	put(string(digits[at:]))
+	put(hex.format(digits[:max(hex.digits_count(u64(value)), digits_least)], u64(value)))
 }
 
 put_mac :: proc "contextless" (mac: [6]u8) {
@@ -82,7 +76,7 @@ address_parse :: proc "contextless" (text: string) -> (a: Address, ok: bool) {
 		}
 		value, digits := u32(0), 0
 		for digits < len(rest) && rest[digits] != ':' {
-			digit := fmt.hex_digit(rest[digits])
+			digit := hex.digit_value(rest[digits])
 			if digit > 15 || digits == 4 {
 				return
 			}

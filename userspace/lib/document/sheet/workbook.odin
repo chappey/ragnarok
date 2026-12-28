@@ -3,6 +3,7 @@ package lib_sheet
 
 import "lib:compress/zip"
 import "lib:document/formulas"
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:math"
 
@@ -244,7 +245,7 @@ is_escape :: proc "contextless" (text: string) -> bool {
 		return false
 	}
 	for i in 2 ..< 6 {
-		if fmt.hex_digit(text[i]) >= 16 {
+		if hex.digit_value(text[i]) >= 16 {
 			return false
 		}
 	}

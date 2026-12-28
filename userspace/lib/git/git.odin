@@ -12,6 +12,7 @@ gitrepository-layout(5), gitrevisions(7) and gitignore(5).
 package git
 
 import "lib:crypto/hash"
+import "lib:encoding/hex"
 import "lib:fmt"
 
 DIR :: ".git"
@@ -231,22 +232,13 @@ id_read :: proc "contextless" (text: string) -> (id: Id, ok: bool) {
 	if len(text) < ID_DIGITS {
 		return
 	}
-	for i in 0 ..< ID_DIGITS {
-		digit := fmt.hex_digit(text[i])
-		if digit > 15 {
-			return {}, false
-		}
-		id[i / 2] = id[i / 2] << 4 | u8(digit)
-	}
-	return id, true
+	_, ok = hex.decode(id[:], text[:ID_DIGITS])
+	return id if ok else {}, ok
 }
 
 id_write :: proc "contextless" (id: Id, text: ^[ID_DIGITS]u8) -> string {
-	digits := "0123456789abcdef"
-	for b, i in id {
-		text[2 * i], text[2 * i + 1] = digits[b >> 4], digits[b & 15]
-	}
-	return string(text[:])
+	id := id
+	return hex.encode(text[:], id[:])
 }
 
 // As their bytes are sorted
@@ -258,36 +250,6 @@ compare_bytes :: proc "contextless" (a, b: string) -> int {
 		}
 	}
 	return len(a) - len(b)
-}
-
-// -- Sorting --
-
-// A heap sort, as nobody knows how many there are.
-@(private)
-sort :: proc "contextless" (list: []$T, before: proc "contextless" (a, b: ^T) -> bool) {
-	down :: proc "contextless" (list: []T, from: int, before: proc "contextless" (a, b: ^T) -> bool) {
-		i := from
-		for {
-			last := i
-			for child in 2 * i + 1 ..= 2 * i + 2 {
-				if child < len(list) && before(&list[last], &list[child]) {
-					last = child
-				}
-			}
-			if last == i {
-				return
-			}
-			list[i], list[last] = list[last], list[i]
-			i = last
-		}
-	}
-	for i := len(list) / 2 - 1; i >= 0; i -= 1 {
-		down(list, i, before)
-	}
-	for end := len(list) - 1; end > 0; end -= 1 {
-		list[0], list[end] = list[end], list[0]
-		down(list[:end], 0, before)
-	}
 }
 
 // -- Text --

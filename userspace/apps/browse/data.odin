@@ -1,5 +1,6 @@
 package browse
 
+import "lib:encoding/hex"
 import "lib:net/url"
 
 /*
@@ -12,11 +13,7 @@ data_picture :: proc "contextless" (reference: string) -> (k: Key, ok: bool) {
 	// It is far too long to be an address, so its hash stands for it.
 	name: [len("data:") + 16]u8
 	at := copy(name[:], "data:")
-	hash := address_hash(reference)
-	hex := "0123456789abcdef"
-	for i in 0 ..< uint(16) {
-		name[at + int(i)] = hex[hash >> (60 - 4 * i) & 15]
-	}
+	hex.format(name[at:], address_hash(reference))
 	if k, ok = resource_find(string(name[:])); ok {
 		return
 	}

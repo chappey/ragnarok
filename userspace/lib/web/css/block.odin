@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package css
 
+import "lib:encoding/hex"
 import "lib:web/html"
 
 /*
@@ -992,8 +993,7 @@ out_string :: proc "contextless" (b: ^Block, text: string) {
 			from = i
 		case 1 ..= 0x1F, 0x7F:
 			out(b, text[from:i])
-			digits := "0123456789abcdef"
-			code := [4]u8{'\\', '0' + text[i] >> 4, digits[text[i] & 15], ' '}
+			code := [4]u8{'\\', '0' + text[i] >> 4, hex.digit(text[i]), ' '}
 			if text[i] < 0x10 {
 				out(b, "\\")
 				out(b, string(code[2:]))

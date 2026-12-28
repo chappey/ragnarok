@@ -1,5 +1,6 @@
 package browse
 
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:ui/theme"
 import "lib:web/viewer"
@@ -20,12 +21,8 @@ put_html :: viewer.put_html
 
 @(private = "file")
 put_color :: proc "contextless" (w: ^Text_Writer, color: u32) {
-	hex := "0123456789ABCDEF"
 	text: [6]u8
-	for &c, i in text {
-		c = hex[color >> uint(20 - 4 * i) & 15]
-	}
-	put(w, "#", string(text[:]))
+	put(w, "#", hex.format(text[:], u64(color), upper = true))
 }
 
 // The colors of the window as CSS variables, for ipc.WELCOME_FILE only: a site must not learn the theme.

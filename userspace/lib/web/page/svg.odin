@@ -1,5 +1,6 @@
 package page
 
+import "lib:encoding/hex"
 import "lib:web/css"
 import "lib:web/html"
 
@@ -118,11 +119,7 @@ put_number :: proc "contextless" (w: ^Svg_Text, value: int) {
 put_color :: proc "contextless" (w: ^Svg_Text, color: u32) {
 	text: [9]u8
 	text[0] = '#'
-	digits := "0123456789abcdef"
-	all := color << 8 | color >> 24
-	for i in 0 ..< uint(8) {
-		text[i + 1] = digits[all >> (28 - 4 * i) & 15]
-	}
+	hex.format(text[1:], u64(color << 8 | color >> 24))
 	put(w, string(text[:]))
 }
 

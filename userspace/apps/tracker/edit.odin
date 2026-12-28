@@ -1,5 +1,6 @@
 package tracker
 
+import "lib:encoding/hex"
 import "lib:media/song"
 import "lib:media/synth"
 import "lib:ui"
@@ -90,9 +91,9 @@ note_write :: proc "contextless" (key: u8) {
 }
 
 digit_write :: proc "contextless" (c: u8) {
-	digit, ok := song.hex_read(c)
+	digit := hex.digit_value(c)
 	decimal := g_field < .Effect
-	if !ok || decimal && digit > 9 {
+	if digit > (9 if decimal else 15) {
 		return
 	}
 	cell := cell_here()

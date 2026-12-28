@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package lib_formulas
 
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:math"
 
@@ -90,9 +91,8 @@ bits_format :: proc "contextless" (buffer: ^[FORMAT_BYTES]u8, bits: u64, width: 
 	rest, first := bits, len(digits_buffer)
 	least := int(width) if grouped && base == .Bin else 1
 	for rest != 0 || len(digits_buffer) - first < least {
-		digit := u8(rest & (1 << shift - 1))
 		first -= 1
-		digits_buffer[first] = digit + ('0' if digit < 10 else 'a' - 10)
+		digits_buffer[first] = hex.digit(u8(rest & (1 << shift - 1)))
 		rest >>= shift
 	}
 	if !grouped {

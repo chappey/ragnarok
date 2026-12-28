@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package git
 
-import "lib:fmt"
+import "lib:encoding/hex"
 
 // Names of commits: branches, tags and HEAD, each a file or a line in packed-refs, and what people type to tell which
 // commit they mean. gitrepository-layout(5), gitrevisions(7)
@@ -270,7 +270,7 @@ start_find :: proc "contextless" (s: ^Store, text: string) -> (id: Id, error: Er
 	}
 	low: Id
 	for i in 0 ..< len(text) {
-		digit := fmt.hex_digit(text[i])
+		digit := hex.digit_value(text[i])
 		if digit > 15 {
 			return {}, .Missing
 		}

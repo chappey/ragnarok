@@ -4,6 +4,7 @@ package lib_office
 import "lib:compress/zip"
 import "lib:document/bundle"
 import "lib:document/formulas"
+import "lib:encoding/hex"
 import "lib:encoding/xml"
 import "lib:fmt"
 
@@ -935,7 +936,7 @@ link_hand :: proc "contextless" (d: ^Document, address: string, is_inside: bool,
 code_take :: proc "contextless" (d: ^Document, code: string) -> (is_link: bool, error: Error) {
 	at := 0
 	word :: proc "contextless" (code: string, at: ^int) -> string {
-		for at^ < len(code) && xml.is_space(code[at^]) {
+		for at^ < len(code) && fmt.is_space(code[at^]) {
 			at^ += 1
 		}
 		first := at^
@@ -948,7 +949,7 @@ code_take :: proc "contextless" (d: ^Document, code: string) -> (is_link: bool, 
 			at^ = min(at^ + 1, len(code))
 			return text
 		}
-		for at^ < len(code) && !xml.is_space(code[at^]) {
+		for at^ < len(code) && !fmt.is_space(code[at^]) {
 			at^ += 1
 		}
 		return code[first:at^]
@@ -1270,7 +1271,7 @@ element_open :: proc "contextless" (d: ^Document, t: ^xml.Token) -> Error {
 		code := 0
 		text := attribute_prefixed(t.attributes, "char")
 		for i in 0 ..< min(len(text), 5) {
-			digit := fmt.hex_digit(text[i])
+			digit := hex.digit_value(text[i])
 			if digit >= 16 {
 				return .None
 			}

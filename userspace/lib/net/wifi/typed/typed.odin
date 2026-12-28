@@ -1,7 +1,7 @@
 package typed
 
+import "lib:encoding/hex"
 import "lib:encoding/ini"
-import "lib:fmt"
 
 // What a person may type for a wireless network, for all who ask for it. Apart from lib:net/wifi, as they join none.
 
@@ -17,7 +17,7 @@ passphrase_is_good :: proc "contextless" (text: string) -> bool {
 		return false
 	}
 	for c in transmute([]u8)text {
-		if len(text) == 64 ? fmt.hex_digit(c) > 15 : c < ' ' || c > '~' {
+		if len(text) == 64 ? hex.digit_value(c) > 15 : c < ' ' || c > '~' {
 			return false
 		}
 	}

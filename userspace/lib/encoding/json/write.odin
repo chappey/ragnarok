@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package json
 
+import "lib:encoding/base64"
+import "lib:encoding/hex"
 import "lib:fmt"
 
 // Writes a text, always on one line. The caller opens and closes arrays and objects in the right order, and
@@ -55,8 +57,7 @@ text_put :: proc "contextless" (w: ^Writer, text: string) {
 		case c == '\r':  put(w, `\r`)
 		case c == '\t':  put(w, `\t`)
 		case:
-			digits := "0123456789abcdef"
-			w.put({'\\', 'u', '0', '0', digits[c >> 4], digits[c & 15]})
+			w.put({'\\', 'u', '0', '0', hex.digit(u8(c) >> 4), hex.digit(u8(c))})
 		}
 		at += 1
 		start = at
@@ -96,7 +97,7 @@ base64_add :: proc "contextless" (w: ^Writer, bytes: []u8) {
 		if w.rest_count < 3 {
 			continue
 		}
-		four := base64_four(w.rest)
+		four := base64.encode_group(w.rest[:])
 		count += copy(out[count:], four[:])
 		w.rest_count = 0
 		if count == len(out) {
@@ -109,26 +110,10 @@ base64_add :: proc "contextless" (w: ^Writer, bytes: []u8) {
 
 base64_end :: proc "contextless" (w: ^Writer) {
 	if n := w.rest_count; n > 0 {
-		for &b in w.rest[n:] {
-			b = 0
-		}
-		four := base64_four(w.rest)
-		for &c in four[n + 1:] {
-			c = '='
-		}
+		four := base64.encode_group(w.rest[:n])
 		w.put(four[:])
 	}
 	end(w, `"`)
-}
-
-// One group of https://www.rfc-editor.org/rfc/rfc4648.html#section-4, without what stands for bytes that are missing
-base64_four :: proc "contextless" (three: [3]u8) -> (four: [4]u8) {
-	letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	bits := u32(three[0]) << 16 | u32(three[1]) << 8 | u32(three[2])
-	for &c, i in four {
-		c = letters[bits >> uint(18 - 6 * i) & 63]
-	}
-	return
 }
 
 @(private)

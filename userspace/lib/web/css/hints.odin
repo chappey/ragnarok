@@ -1,5 +1,6 @@
 package css
 
+import "lib:fmt"
 import "lib:web/html"
 
 // What old attributes say about the looks of an element, as if a sheet in front of all others of the page said it.
@@ -186,14 +187,14 @@ number_read :: proc "contextless" (text: string) -> (value: f32, percent, ok: bo
 	if at < len(text) && text[at] == '+' {
 		at += 1
 	}
-	for at < len(text) && is_digit(text[at]) {
+	for at < len(text) && fmt.is_digit(text[at]) {
 		value = min(value * 10 + f32(text[at] - '0'), 1e6)
 		at += 1
 		ok = true
 	}
 	if ok && at + 1 < len(text) && text[at] == '.' {
 		part := f32(0.1)
-		for at += 1; at < len(text) && is_digit(text[at]); at += 1 {
+		for at += 1; at < len(text) && fmt.is_digit(text[at]); at += 1 {
 			value += part * f32(text[at] - '0')
 			part /= 10
 		}

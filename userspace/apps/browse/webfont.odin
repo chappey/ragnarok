@@ -3,6 +3,7 @@ package browse
 import "base:intrinsics"
 import "lib:compress/brotli"
 import "lib:draw/font"
+import "lib:encoding/hex"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:net/url"
@@ -523,8 +524,8 @@ range_has :: proc "contextless" (value: string, letter: u32) -> bool {
 			switch {
 			case c == '-' && which == 0: which, ends[1] = 1, 0
 			case c == '?': ends = {ends[0] << 4, ends[1] << 4 | 15}
-			case fmt.hex_digit(c) < 16:
-				digit := u32(fmt.hex_digit(c))
+			case hex.digit_value(c) < 16:
+				digit := u32(hex.digit_value(c))
 				ends[which] = ends[which] << 4 | digit
 				if which == 0 {
 					ends[1] = ends[0]

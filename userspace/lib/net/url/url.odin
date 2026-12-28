@@ -7,6 +7,7 @@ https://www.rfc-editor.org/rfc/rfc3986.html
 */
 package url
 
+import "lib:encoding/hex"
 import "lib:fmt"
 
 BYTES_MOST :: 8192 // our choice, and at least 8000: https://www.rfc-editor.org/rfc/rfc9110.html#section-4.1
@@ -72,7 +73,7 @@ parse :: proc "contextless" (text: string) -> (url: Url, ok: bool) {
 	}
 	is_literal := url.authority != "" && url.authority[0] == '[' // 3.2.2: only for addresses with colons
 	for c in transmute([]u8)url.host {
-		if is_literal && c != ':' && c != '.' && fmt.hex_digit(c) >= 16 {
+		if is_literal && c != ':' && c != '.' && hex.digit_value(c) >= 16 {
 			return
 		}
 	}
@@ -104,7 +105,7 @@ number_ok :: proc "contextless" (host: string) -> bool {
 	label := host[last:end]
 	is_hex := len(label) >= 2 && label[0] == '0' && label[1] | 32 == 'x'
 	for c in transmute([]u8)label[2 if is_hex else 0:] {
-		if fmt.hex_digit(c) >= (16 if is_hex else 10) {
+		if hex.digit_value(c) >= (16 if is_hex else 10) {
 			return true // a name
 		}
 	}
@@ -336,7 +337,6 @@ Writer :: struct {
 
 @(private)
 write :: proc "contextless" (w: ^Writer, text: string) {
-	digits := "0123456789ABCDEF"
 	for c in transmute([]u8)text {
 		if c == '\t' || c == '\n' || c == '\r' { // https://url.spec.whatwg.org/#concept-basic-url-parser, 3
 			continue
@@ -347,7 +347,7 @@ write :: proc "contextless" (w: ^Writer, text: string) {
 			return
 		}
 		if strange {
-			w.into[w.count], w.into[w.count + 1], w.into[w.count + 2] = '%', digits[c >> 4], digits[c & 15]
+			w.into[w.count], w.into[w.count + 1], w.into[w.count + 2] = '%', hex.digit(c >> 4, true), hex.digit(c, true)
 			w.count += 3
 		} else {
 			w.into[w.count] = c
