@@ -29,6 +29,7 @@ run_fill :: #force_inline proc "contextless" (to: [^]u32, count: int, color: u32
 		pixel = color
 	}
 }
+
 // blend_plain for four at once. `part` is of 255, for each its own.
 @(private)
 four_blend :: #force_inline proc "contextless" (a, b, part: Four) -> Four {

@@ -64,6 +64,7 @@ text_resize :: proc "contextless" (t: ^Renderer, size: int) -> bool {
 	}
 	return true
 }
+
 // The coverage of a character, row after row, each `width` and a margin on both sides.
 @(private)
 slot_get :: proc "contextless" (t: ^Renderer, character: rune) -> []u8 {

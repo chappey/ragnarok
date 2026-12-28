@@ -544,7 +544,6 @@ area_add :: proc "contextless" (r: ^Raster, row: ^Row, low, high, height: i32) {
 
 // -- Pixels --
 
-
 @(private)
 level_of :: proc "contextless" (sum: i32) -> u8 {
 	return u8((clamp(sum >> 9, 0, FULL >> 9) * 255 + 1 << 15) >> 16)

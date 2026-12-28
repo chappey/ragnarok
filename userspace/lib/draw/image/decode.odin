@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 /*
-PNG pictures, read in full and written in one form. jpeg.odin has JPEG pictures, and gif.odin GIF ones. Section numbers are those of RFC 2083, or of W3C's
-third edition (https://www.w3.org/TR/png-3/) where that is named. The caller has all the memory.
+PNG pictures, read in full and written in one form. The other kinds have a file each. Section numbers are those of RFC 2083,
+or of W3C's third edition (https://www.w3.org/TR/png-3/) where that is named. The caller has all the memory.
 */
 package image
 
@@ -112,6 +112,7 @@ Pass :: struct {
 	step_x, step_y:            int,
 	block_width, block_height: int,
 }
+
 // Adam7 (2.6) and, last, no interlace.
 @(rodata)
 @(private)

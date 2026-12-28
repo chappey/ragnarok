@@ -24,6 +24,7 @@ Gradient :: struct {
 	parts:     [GRADIENT_STOPS_MOST]f32, // where each stop is, from 0 to 1 and in order
 	colors:    [GRADIENT_STOPS_MOST][4]f32, // red, green, blue and alpha, up to 255
 }
+
 // Between two stops the numbers of sRGB are mixed. Neighbors are rounded in different ways, as a slow gradient would
 // show steps.
 gradient_shade :: proc "contextless" (user_ptr: rawptr, x, y: int, colors: []u32) {

@@ -202,7 +202,6 @@ file_build :: proc "contextless" (tables: []Table, flavor: u32, stream, into: []
 	}
 	if hmtx != nil && hmtx.version == 1 {
 		widths_build(&w, tables, hmtx, stream) or_return
-		pad(&w, 4)
 	}
 	end := w.at
 
@@ -533,6 +532,7 @@ widths_build :: proc "contextless" (w: ^Writer, tables: []Table, hmtx: ^Table, s
 		u16_put(w, int(get_u16(outlines, from + 2)) if to > from else 0)
 	}
 	hmtx.count = w.at - hmtx.to
+	pad(w, 4) // the sum of the table goes over it too
 	return .Damaged if r.bad else .Too_Long if w.full else .None
 }
 

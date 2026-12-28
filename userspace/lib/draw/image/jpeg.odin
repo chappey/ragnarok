@@ -4,11 +4,11 @@ package image
 import "base:intrinsics"
 
 /*
-JPEG pictures: baseline and progressive, 8 bits, gray, YCbCr or RGB. Section numbers are those of ITU-T T.81;
-the colors are those of JFIF 1.02, and which ones a file has is told as in ITU-T T.872. Every table and length in the file may be a lie. The rows in front of a
-damaged place are kept. The frames of an MJPEG video are such pictures too, but may leave out the Huffman
-tables, and then the typical ones of K.3 are meant. This file reads a picture that has all in one scan;
-jpeg_scans.odin has those with several.
+JPEG pictures: baseline and progressive, 8 bits, gray, YCbCr or RGB. Section numbers are those of ITU-T T.81; the colors are
+those of JFIF 1.02, and which ones a file has is told as in ITU-T T.872. Every table and length in the file may be a lie. The
+rows in front of a damaged place are kept. The frames of an MJPEG video are such pictures too, but may leave out the Huffman
+tables, and then the typical ones of K.3 are meant. This file reads a picture that has all in one scan; jpeg_scans.odin has
+those with several.
 */
 
 @(private)
