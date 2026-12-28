@@ -202,7 +202,7 @@ song_read :: proc "contextless" (text: string) -> (mixed: bit_set[Mixed]) {
 			}
 			continue
 		}
-		if i, ok := music_ui.section_number(section, "instrument ", len(g_patches)); ok {
+		if i, ok := ini.section_number(section, "instrument ", len(g_patches)); ok {
 			number := patch_key(key) or_continue
 			if number in has_keys[i] {
 				is_over[i] = true
@@ -212,7 +212,7 @@ song_read :: proc "contextless" (text: string) -> (mixed: bit_set[Mixed]) {
 			if !is_over[i] {
 				synth.patch_read(&g_patches[i], key, value)
 			}
-		} else if i, ok = music_ui.section_number(section, "loop ", TRACKS); ok {
+		} else if i, ok = ini.section_number(section, "loop ", TRACKS); ok {
 			if i != titled {
 				titled, place = i, i
 			}

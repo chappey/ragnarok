@@ -153,6 +153,15 @@ parse_color :: proc "contextless" (text: string) -> (color: u32, ok: bool) {
 	return color, true
 }
 
+// The place, from 0, of a section with a number from 1 to `most` behind its name: "loop 3" is 2 for "loop ".
+section_number :: proc "contextless" (section, name: string, most: int) -> (number: int, ok: bool) {
+	if len(section) <= len(name) || section[:len(name)] != name {
+		return
+	}
+	n := parse_i64(section[len(name):]) or_return
+	return int(n) - 1, n >= 1 && n <= i64(most)
+}
+
 // -- Writing --
 
 Error :: enum u8 {

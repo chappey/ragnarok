@@ -108,15 +108,6 @@ work_end :: proc "contextless" () {
 	g_ahead = AHEAD_FILE if g_exports else AHEAD
 }
 
-// "loop 3" is 2.
-section_number :: proc "contextless" (section, name: string, most: int) -> (number: int, ok: bool) {
-	if len(section) <= len(name) || section[:len(name)] != name {
-		return
-	}
-	n := ini.parse_i64(section[len(name):]) or_return
-	return int(n) - 1, n >= 1 && n <= i64(most)
-}
-
 // -- Files with sound --
 
 EXPORT_ENDINGS :: ".wav .flac"

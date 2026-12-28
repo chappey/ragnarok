@@ -187,16 +187,16 @@ read :: proc "contextless" (s: ^Song, text: string, recordings: ^Recordings = ni
 				}
 				s.order_count = max(count, 1)
 			}
-		} else if i, ok := number_behind(section, "instrument ", INSTRUMENTS); ok {
+		} else if i, ok := ini.section_number(section, "instrument ", INSTRUMENTS); ok {
 			synth.patch_read(&s.patches[i], key, value)
-		} else if i, ok = number_behind(section, "pattern ", PATTERNS_MOST); ok {
+		} else if i, ok = ini.section_number(section, "pattern ", PATTERNS_MOST); ok {
 			if row, good := ini.parse_i64(key); good && row >= 0 && row < ROWS {
 				rest := value
 				for part in word_next(&rest, ',') {
 					cell_read(&s.patterns[i][row], part)
 				}
 			}
-		} else if i, ok = number_behind(section, "recording ", INSTRUMENTS); ok {
+		} else if i, ok = ini.section_number(section, "recording ", INSTRUMENTS); ok {
 			recording_read(&recorded, s, i, key, value)
 		}
 	}
@@ -251,14 +251,4 @@ word_next :: proc "contextless" (rest: ^string, end: u8) -> (word: string, ok: b
 		}
 	}
 	return "", false
-}
-
-// "pattern 3" is 2.
-@(private="file")
-number_behind :: proc "contextless" (section, name: string, most: int) -> (number: int, ok: bool) {
-	if len(section) <= len(name) || section[:len(name)] != name {
-		return
-	}
-	n := ini.parse_i64(section[len(name):]) or_return
-	return int(n) - 1, n >= 1 && n <= i64(most)
 }
