@@ -238,6 +238,7 @@ import_done :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	if !m.is_named {
 		l := linker_make(vm) or_return
 		names_make(&l, m) or_return
+		names_make_all(&l) or_return // of those that it exports with `export * as`, which nobody has needed before
 	}
 	return result, true
 }
