@@ -324,9 +324,11 @@ Reflect :: struct {
 	kind:  enum u8 {
 		Text,
 		Text_Or_Null, // null if the attribute is not there
+		Text_Or_Empty, // to which null is written as no text: https://webidl.spec.whatwg.org/#LegacyNullToEmptyString
 		Url,
 		Flag,
 		Number,
+		Count, // an unsigned number, which is `base` where it would not fit in a signed one
 		Word, // one of `words`, or the first of them
 		Word_Or_Null, // null if the attribute is not there, or if the word is empty
 	},
@@ -381,7 +383,7 @@ REFLECTS := [?]Reflect {
 	{on = .Input, name = "src", attr = "src", kind = .Url}, {on = .Input, name = "min", attr = "min"}, {on = .Input, name = "max", attr = "max"},
 	{on = .Input, name = "step", attr = "step"}, {on = .Input, name = "pattern", attr = "pattern"}, {on = .Input, name = "autocomplete", attr = "autocomplete"},
 	{on = .Input, name = "maxLength", attr = "maxlength", kind = .Number, base = -1}, {on = .Input, name = "minLength", attr = "minlength", kind = .Number, base = -1},
-	{on = .Input, name = "size", attr = "size", kind = .Number, base = 20},
+	{on = .Input, name = "size", attr = "size", kind = .Count, base = 20},
 	{on = .Label, name = "htmlFor", attr = "for"},
 	{on = .Li, name = "value", attr = "value", kind = .Number},
 	{on = .Link, name = "href", attr = "href", kind = .Url}, {on = .Link, name = "rel", attr = "rel"}, {on = .Link, name = "media", attr = "media"},
@@ -391,7 +393,7 @@ REFLECTS := [?]Reflect {
 	{on = .Map, name = "name", attr = "name"}, {on = .Media, name = "src", attr = "src", kind = .Url}, {on = .Media, name = "autoplay", attr = "autoplay", kind = .Flag},
 	{on = .Media, name = "loop", attr = "loop", kind = .Flag}, {on = .Media, name = "controls", attr = "controls", kind = .Flag},
 	{on = .Media, name = "preload", attr = "preload"}, {on = .Media, name = "defaultMuted", attr = "muted", kind = .Flag},
-	{on = .Canvas, name = "width", attr = "width", kind = .Number, base = 300}, {on = .Canvas, name = "height", attr = "height", kind = .Number, base = 150},
+	{on = .Canvas, name = "width", attr = "width", kind = .Count, base = 300}, {on = .Canvas, name = "height", attr = "height", kind = .Count, base = 150},
 	{on = .Meta, name = "name", attr = "name"}, {on = .Meta, name = "content", attr = "content"}, {on = .Meta, name = "httpEquiv", attr = "http-equiv"},
 	{on = .Meta, name = "media", attr = "media"},
 	{on = .Meter, name = "value", attr = "value", kind = .Number},
@@ -408,7 +410,7 @@ REFLECTS := [?]Reflect {
 	{on = .Script, name = "integrity", attr = "integrity"}, {on = .Script, name = "charset", attr = "charset"},
 	{on = .Select, name = "name", attr = "name"}, {on = .Select, name = "disabled", attr = "disabled", kind = .Flag},
 	{on = .Select, name = "multiple", attr = "multiple", kind = .Flag}, {on = .Select, name = "required", attr = "required", kind = .Flag},
-	{on = .Select, name = "size", attr = "size", kind = .Number},
+	{on = .Select, name = "size", attr = "size", kind = .Count},
 	{on = .Slot, name = "name", attr = "name"},
 	{on = .Source, name = "src", attr = "src", kind = .Url}, {on = .Source, name = "type", attr = "type"}, {on = .Source, name = "srcset", attr = "srcset"},
 	{on = .Source, name = "sizes", attr = "sizes"}, {on = .Source, name = "media", attr = "media"},
@@ -418,13 +420,13 @@ REFLECTS := [?]Reflect {
 	{on = .Template, name = "shadowRootClonable", attr = "shadowrootclonable", kind = .Flag},
 	{on = .Template, name = "shadowRootSerializable", attr = "shadowrootserializable", kind = .Flag},
 	{on = .Table, name = "border", attr = "border"}, {on = .Table, name = "width", attr = "width"},
-	{on = .Cell, name = "colSpan", attr = "colspan", kind = .Number, base = 1}, {on = .Cell, name = "rowSpan", attr = "rowspan", kind = .Number, base = 1},
+	{on = .Cell, name = "colSpan", attr = "colspan", kind = .Count, base = 1}, {on = .Cell, name = "rowSpan", attr = "rowspan", kind = .Count, base = 1},
 	{on = .Cell, name = "headers", attr = "headers"}, {on = .Cell, name = "abbr", attr = "abbr"}, {on = .Cell, name = "scope", attr = "scope", kind = .Word, words = " row col rowgroup colgroup"},
-	{on = .Col, name = "span", attr = "span", kind = .Number, base = 1},
+	{on = .Col, name = "span", attr = "span", kind = .Count, base = 1},
 	{on = .Textarea, name = "name", attr = "name"}, {on = .Textarea, name = "placeholder", attr = "placeholder"},
 	{on = .Textarea, name = "disabled", attr = "disabled", kind = .Flag}, {on = .Textarea, name = "readOnly", attr = "readonly", kind = .Flag},
-	{on = .Textarea, name = "required", attr = "required", kind = .Flag}, {on = .Textarea, name = "rows", attr = "rows", kind = .Number, base = 2},
-	{on = .Textarea, name = "cols", attr = "cols", kind = .Number, base = 20}, {on = .Textarea, name = "maxLength", attr = "maxlength", kind = .Number, base = -1},
+	{on = .Textarea, name = "required", attr = "required", kind = .Flag}, {on = .Textarea, name = "rows", attr = "rows", kind = .Count, base = 2},
+	{on = .Textarea, name = "cols", attr = "cols", kind = .Count, base = 20}, {on = .Textarea, name = "maxLength", attr = "maxlength", kind = .Number, base = -1},
 	{on = .Time, name = "dateTime", attr = "datetime"},
 	{on = .Track, name = "src", attr = "src", kind = .Url}, {on = .Track, name = "kind", attr = "kind"}, {on = .Track, name = "label", attr = "label"},
 	// And those that say how things look, which pages from before CSS have
@@ -432,11 +434,11 @@ REFLECTS := [?]Reflect {
 	{on = .Anchor, name = "rev", attr = "rev"}, {on = .Anchor, name = "shape", attr = "shape"},
 	{on = .Anchor, name = "referrerPolicy", attr = "referrerpolicy", kind = .Word, words = REFERRERS},
 	{on = .Area, name = "referrerPolicy", attr = "referrerpolicy", kind = .Word, words = REFERRERS}, {on = .Area, name = "download", attr = "download"},
-	{on = .Area, name = "ping", attr = "ping"}, {on = .Area, name = "rel", attr = "rel"}, {on = .Body, name = "aLink", attr = "alink"},
-	{on = .Body, name = "background", attr = "background"}, {on = .Body, name = "bgColor", attr = "bgcolor"}, {on = .Body, name = "link", attr = "link"},
-	{on = .Body, name = "text", attr = "text"}, {on = .Body, name = "vLink", attr = "vlink"}, {on = .Br, name = "clear", attr = "clear"},
+	{on = .Area, name = "ping", attr = "ping"}, {on = .Area, name = "rel", attr = "rel"}, {on = .Body, name = "aLink", attr = "alink", kind = .Text_Or_Empty},
+	{on = .Body, name = "background", attr = "background"}, {on = .Body, name = "bgColor", attr = "bgcolor", kind = .Text_Or_Empty}, {on = .Body, name = "link", attr = "link", kind = .Text_Or_Empty},
+	{on = .Body, name = "text", attr = "text", kind = .Text_Or_Empty}, {on = .Body, name = "vLink", attr = "vlink", kind = .Text_Or_Empty}, {on = .Br, name = "clear", attr = "clear"},
 	{on = .Caption, name = "align", attr = "align"}, {on = .Cell, name = "align", attr = "align"}, {on = .Cell, name = "axis", attr = "axis"},
-	{on = .Cell, name = "bgColor", attr = "bgcolor"}, {on = .Cell, name = "ch", attr = "char"}, {on = .Cell, name = "chOff", attr = "charoff"},
+	{on = .Cell, name = "bgColor", attr = "bgcolor", kind = .Text_Or_Empty}, {on = .Cell, name = "ch", attr = "char"}, {on = .Cell, name = "chOff", attr = "charoff"},
 	{on = .Cell, name = "height", attr = "height"}, {on = .Cell, name = "vAlign", attr = "valign"}, {on = .Cell, name = "width", attr = "width"},
 	{on = .Cell, name = "noWrap", attr = "nowrap", kind = .Flag}, {on = .Col, name = "align", attr = "align"}, {on = .Col, name = "ch", attr = "char"},
 	{on = .Col, name = "chOff", attr = "charoff"}, {on = .Col, name = "vAlign", attr = "valign"}, {on = .Col, name = "width", attr = "width"},
@@ -444,16 +446,28 @@ REFLECTS := [?]Reflect {
 	{on = .Embed, name = "height", attr = "height"}, {on = .Embed, name = "name", attr = "name"}, {on = .Embed, name = "width", attr = "width"},
 	{on = .Heading, name = "align", attr = "align"}, {on = .Hr, name = "align", attr = "align"}, {on = .Hr, name = "color", attr = "color"},
 	{on = .Hr, name = "size", attr = "size"}, {on = .Hr, name = "width", attr = "width"}, {on = .Hr, name = "noShade", attr = "noshade", kind = .Flag},
+	{on = .Directory, name = "compact", attr = "compact", kind = .Flag}, {on = .Font, name = "color", attr = "color", kind = .Text_Or_Empty},
+	{on = .Font, name = "face", attr = "face"}, {on = .Font, name = "size", attr = "size"}, {on = .Frame, name = "name", attr = "name"},
+	{on = .Frame, name = "scrolling", attr = "scrolling"}, {on = .Frame, name = "src", attr = "src", kind = .Url},
+	{on = .Frame, name = "frameBorder", attr = "frameborder"}, {on = .Frame, name = "longDesc", attr = "longdesc", kind = .Url},
+	{on = .Frame, name = "noResize", attr = "noresize", kind = .Flag}, {on = .Frame, name = "marginHeight", attr = "marginheight", kind = .Text_Or_Empty},
+	{on = .Frame, name = "marginWidth", attr = "marginwidth", kind = .Text_Or_Empty}, {on = .Frameset, name = "cols", attr = "cols"},
+	{on = .Frameset, name = "rows", attr = "rows"},
+	{on = .Marquee, name = "behavior", attr = "behavior", kind = .Word, words = "scroll slide alternate"}, {on = .Marquee, name = "bgColor", attr = "bgcolor"},
+	{on = .Marquee, name = "direction", attr = "direction", kind = .Word, words = "left right up down"}, {on = .Marquee, name = "height", attr = "height"},
+	{on = .Marquee, name = "hspace", attr = "hspace", kind = .Count}, {on = .Marquee, name = "scrollAmount", attr = "scrollamount", kind = .Count, base = 6},
+	{on = .Marquee, name = "scrollDelay", attr = "scrolldelay", kind = .Count, base = 85}, {on = .Marquee, name = "trueSpeed", attr = "truespeed", kind = .Flag},
+	{on = .Marquee, name = "vspace", attr = "vspace", kind = .Count}, {on = .Marquee, name = "width", attr = "width"},
 	{on = .Html_Element, name = "enterKeyHint", attr = "enterkeyhint", kind = .Word, words = " enter done go next previous search send"},
 	{on = .Html_Element, name = "inputMode", attr = "inputmode", kind = .Word, words = " none text tel url email numeric decimal search"},
-	{on = .Iframe, name = "align", attr = "align"}, {on = .Iframe, name = "frameBorder", attr = "frameborder"}, {on = .Iframe, name = "marginHeight", attr = "marginheight"},
-	{on = .Iframe, name = "marginWidth", attr = "marginwidth"}, {on = .Iframe, name = "scrolling", attr = "scrolling"},
+	{on = .Iframe, name = "align", attr = "align"}, {on = .Iframe, name = "frameBorder", attr = "frameborder"}, {on = .Iframe, name = "marginHeight", attr = "marginheight", kind = .Text_Or_Empty},
+	{on = .Iframe, name = "marginWidth", attr = "marginwidth", kind = .Text_Or_Empty}, {on = .Iframe, name = "scrolling", attr = "scrolling"},
 	{on = .Iframe, name = "allowFullscreen", attr = "allowfullscreen", kind = .Flag}, {on = .Iframe, name = "longDesc", attr = "longdesc", kind = .Url},
 	{on = .Iframe, name = "referrerPolicy", attr = "referrerpolicy", kind = .Word, words = REFERRERS},
 	{on = .Iframe, name = "loading", attr = "loading", kind = .Word, words = "eager lazy"}, {on = .Image, name = "align", attr = "align"},
-	{on = .Image, name = "border", attr = "border"}, {on = .Image, name = "height", attr = "height", kind = .Number},
-	{on = .Image, name = "hspace", attr = "hspace", kind = .Number}, {on = .Image, name = "vspace", attr = "vspace", kind = .Number},
-	{on = .Image, name = "width", attr = "width", kind = .Number}, {on = .Image, name = "longDesc", attr = "longdesc", kind = .Url},
+	{on = .Image, name = "border", attr = "border", kind = .Text_Or_Empty}, {on = .Image, name = "height", attr = "height", kind = .Count},
+	{on = .Image, name = "hspace", attr = "hspace", kind = .Count}, {on = .Image, name = "vspace", attr = "vspace", kind = .Count},
+	{on = .Image, name = "width", attr = "width", kind = .Count}, {on = .Image, name = "longDesc", attr = "longdesc", kind = .Url},
 	{on = .Image, name = "lowsrc", attr = "lowsrc", kind = .Url}, {on = .Image, name = "crossOrigin", attr = "crossorigin", kind = .Word_Or_Null, words = CROSS_ORIGINS},
 	{on = .Image, name = "decoding", attr = "decoding", kind = .Word, words = "auto sync async"},
 	{on = .Image, name = "referrerPolicy", attr = "referrerpolicy", kind = .Word, words = REFERRERS}, {on = .Input, name = "align", attr = "align"},
@@ -462,19 +476,19 @@ REFLECTS := [?]Reflect {
 	{on = .Link, name = "referrerPolicy", attr = "referrerpolicy", kind = .Word, words = REFERRERS},
 	{on = .Media, name = "crossOrigin", attr = "crossorigin", kind = .Word_Or_Null, words = CROSS_ORIGINS}, {on = .Menu, name = "compact", attr = "compact", kind = .Flag},
 	{on = .Meta, name = "scheme", attr = "scheme"}, {on = .Object, name = "align", attr = "align"}, {on = .Object, name = "archive", attr = "archive"},
-	{on = .Object, name = "border", attr = "border"}, {on = .Object, name = "code", attr = "code"}, {on = .Object, name = "codeType", attr = "codetype"},
+	{on = .Object, name = "border", attr = "border", kind = .Text_Or_Empty}, {on = .Object, name = "code", attr = "code"}, {on = .Object, name = "codeType", attr = "codetype"},
 	{on = .Object, name = "height", attr = "height"}, {on = .Object, name = "standby", attr = "standby"}, {on = .Object, name = "useMap", attr = "usemap"},
 	{on = .Object, name = "width", attr = "width"}, {on = .Object, name = "declare", attr = "declare", kind = .Flag}, {on = .Ol, name = "compact", attr = "compact", kind = .Flag},
 	{on = .Paragraph, name = "align", attr = "align"}, {on = .Pre, name = "width", attr = "width", kind = .Number}, {on = .Row, name = "align", attr = "align"},
-	{on = .Row, name = "bgColor", attr = "bgcolor"}, {on = .Row, name = "ch", attr = "char"}, {on = .Row, name = "chOff", attr = "charoff"},
+	{on = .Row, name = "bgColor", attr = "bgcolor", kind = .Text_Or_Empty}, {on = .Row, name = "ch", attr = "char"}, {on = .Row, name = "chOff", attr = "charoff"},
 	{on = .Row, name = "vAlign", attr = "valign"}, {on = .Script, name = "referrerPolicy", attr = "referrerpolicy", kind = .Word, words = REFERRERS},
 	{on = .Script, name = "event", attr = "event"}, {on = .Section, name = "align", attr = "align"}, {on = .Section, name = "ch", attr = "char"},
 	{on = .Section, name = "chOff", attr = "charoff"}, {on = .Section, name = "vAlign", attr = "valign"}, {on = .Table, name = "align", attr = "align"},
-	{on = .Table, name = "bgColor", attr = "bgcolor"}, {on = .Table, name = "cellPadding", attr = "cellpadding"}, {on = .Table, name = "cellSpacing", attr = "cellspacing"},
+	{on = .Table, name = "bgColor", attr = "bgcolor", kind = .Text_Or_Empty}, {on = .Table, name = "cellPadding", attr = "cellpadding", kind = .Text_Or_Empty}, {on = .Table, name = "cellSpacing", attr = "cellspacing", kind = .Text_Or_Empty},
 	{on = .Table, name = "frame", attr = "frame"}, {on = .Table, name = "rules", attr = "rules"}, {on = .Table, name = "summary", attr = "summary"},
 	{on = .Track, name = "srclang", attr = "srclang"}, {on = .Track, name = "default", attr = "default", kind = .Flag},
 	{on = .Ul, name = "compact", attr = "compact", kind = .Flag}, {on = .Ul, name = "type", attr = "type"}, {on = .Video, name = "poster", attr = "poster", kind = .Url},
-	{on = .Video, name = "height", attr = "height", kind = .Number}, {on = .Video, name = "width", attr = "width", kind = .Number},
+	{on = .Video, name = "height", attr = "height", kind = .Count}, {on = .Video, name = "width", attr = "width", kind = .Count},
 	{on = .Video, name = "playsInline", attr = "playsinline", kind = .Flag},
 	// https://w3c.github.io/aria/#ARIAMixin
 	// Those with words are as https://github.com/w3c/aria/pull/2484 has them, but one that is not there is null, as in ARIA.
@@ -528,7 +542,7 @@ reflect_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	d, id := this_element(vm, this) or_return
 	value, has := attr_of(d, id, r.attr)
 	switch r.kind {
-	case .Text:
+	case .Text, .Text_Or_Empty:
 	case .Text_Or_Null:
 		if !has {
 			return js.NULL, true
@@ -541,7 +555,7 @@ reflect_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 				return text_value(vm, whole)
 			}
 		}
-	case .Number:
+	case .Number, .Count:
 		number, is_one := whole_read(value)
 		if r.on == .Cell || r.on == .Col { // https://html.spec.whatwg.org/multipage/tables.html#dom-tdth-colspan
 			number = clamp(number, 0 if r.name == "rowSpan" else 1, 65534 if r.name == "rowSpan" else 1000)
@@ -615,6 +629,13 @@ reflect_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 		}
 		return js.UNDEFINED, attr_drop(d, id, r.attr)
 	case .Number: v = js.int_value(js.to_int32(vm, v) or_return)
+	case .Count:
+		number := js.to_int32(vm, v) or_return
+		v = js.int_value(number if number >= 0 else r.base) // below 0 is what is over 2147483647 as an unsigned one
+	case .Text_Or_Empty:
+		if v == js.NULL {
+			v = vm.names[.Empty]
+		}
 	case .Text_Or_Null, .Word_Or_Null:
 		if js.is_nullish(v) {
 			return js.UNDEFINED, attr_drop(d, id, r.attr)
