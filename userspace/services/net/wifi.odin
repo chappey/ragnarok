@@ -259,6 +259,7 @@ link_down :: proc "contextless" () {
 wish :: proc "contextless" (name, pass: string, by_user: bool) {
 	w := &g_wifi
 	wish_end()
+	w.name, w.pass = {}, {} // whoever compares names looks at all the bytes
 	w.name_count, w.pass_count = copy(w.name[:], name), copy(w.pass[:], pass)
 	w.wanted, w.by_user, w.since, w.save_error = true, by_user, now(), .None
 }
