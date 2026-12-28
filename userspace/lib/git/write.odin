@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package git
 
+import "lib:checksum"
 import "lib:compress/inflate"
 import "lib:crypto/hash"
 import "lib:dsa"
@@ -123,7 +124,7 @@ object_begin :: proc "contextless" (s: ^Store, id: Id, kind: Kind, size: u64) ->
 
 @(private)
 object_put :: proc "contextless" (s: ^Store, data: []u8) {
-	s.packing.sum = inflate.adler_32(data, s.packing.sum)
+	s.packing.sum = checksum.adler32(data, s.packing.sum)
 	inflate.encode_put(&s.packing.encoder, data)
 }
 

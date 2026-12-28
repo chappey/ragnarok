@@ -1,6 +1,7 @@
 package backup
 
 import "lib:crypto/hash"
+import "lib:filepath"
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
@@ -373,7 +374,7 @@ leaves_move :: proc "contextless" () {
 		if !e.has_copy {
 			continue
 		}
-		if above := find(&g_table, path_above(e.path)); above != nil && above.left {
+		if above := find(&g_table, filepath.dir(e.path)); above != nil && above.left {
 			e.left = true
 		} else if e.leaves {
 			put_aside(g_run, e.path)
@@ -388,7 +389,7 @@ leaves_move :: proc "contextless" () {
 
 @(private="file")
 folder_copy :: proc "contextless" (e: ^Entry) {
-	if parent := find(&g_table, path_above(e.path)); parent != nil && !parent.has_copy {
+	if parent := find(&g_table, filepath.dir(e.path)); parent != nil && !parent.has_copy {
 		miss(.Name, e.path, "the folder that it is in is not there")
 		return
 	}
@@ -405,7 +406,7 @@ folder_copy :: proc "contextless" (e: ^Entry) {
 @(private="file")
 file_copy :: proc "contextless" (e: ^Entry) {
 	@(static) buffer: [ipc.PATH_BYTES_MOST]u8
-	above := path_above(e.path)
+	above := filepath.dir(e.path)
 	if parent := find(&g_table, above); parent != nil && !parent.has_copy {
 		miss(.Name, e.path, "the folder that it is in is not there")
 		return

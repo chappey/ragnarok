@@ -2,6 +2,7 @@ package edit
 
 import "base:intrinsics"
 import "lib:encoding/charset"
+import "lib:filepath"
 import "lib:ipc"
 import "lib:ui/app"
 
@@ -426,12 +427,7 @@ choose_save :: proc "contextless" () {
 	name := "untitled.txt"
 	if g.slot != nil {
 		name = g.path
-		for i := len(name) - 1; i >= 0; i -= 1 {
-			if name[i] == '/' {
-				name = name[i + 1:]
-				break
-			}
-		}
+		name = filepath.base(name)
 	}
 	if app.choose_save(name) {
 		g_saves = g

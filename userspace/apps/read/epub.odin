@@ -1,5 +1,6 @@
 package read
 
+import "lib:checksum"
 import "lib:compress/zip"
 import "lib:document/bundle"
 import "lib:document/model"
@@ -132,7 +133,7 @@ epub_read :: proc "contextless" (e: ^Epub, b: ^model.Document, size: u64, read: 
 			item.id, _ = xml.attribute(t.attributes, "id")
 			item.href, _ = xml.attribute(t.attributes, "href")
 			item.type, _ = xml.attribute(t.attributes, "media-type")
-			item.hash = bundle.name_hash(item.id)
+			item.hash = checksum.fnv32a_fold(item.id)
 			e.item_count += 1
 		case "spine": seen_spine = true
 		case "itemref":
@@ -192,7 +193,7 @@ chapter_read :: proc "contextless" (e: ^Epub, b: ^model.Document, item: ^Item, b
 
 @(private = "file")
 item_find :: proc "contextless" (e: ^Epub, id: string) -> ^Item {
-	hash := bundle.name_hash(id)
+	hash := checksum.fnv32a_fold(id)
 	for &item in e.items[:e.item_count] {
 		if item.hash == hash && item.id == id {
 			return &item

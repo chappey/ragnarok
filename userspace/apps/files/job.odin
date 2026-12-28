@@ -2,6 +2,7 @@ package files
 
 import "lib:compress/zip"
 import "lib:draw"
+import "lib:filepath"
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
@@ -725,12 +726,7 @@ picks_pack :: proc "contextless" () {
 	name, _ := picks_next(&g_picks, &at)
 	if at < g_picks.count {
 		name = path_now()
-		for i := len(name) - 1; i >= 0; i -= 1 {
-			if name[i] == '/' {
-				name = name[i + 1:]
-				break
-			}
-		}
+		name = filepath.base(name)
 		name = name if name != "" else "files"
 	}
 	text: [NAME_MOST + 8]u8

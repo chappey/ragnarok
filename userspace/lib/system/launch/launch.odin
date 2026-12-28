@@ -2,6 +2,7 @@
 // Which app a file is for, and starting an app with a file or folder of ours. Services 23.2
 package launch
 
+import "lib:filepath"
 import "lib:ipc"
 import "lib:strings"
 import "lib:system/registry"
@@ -57,12 +58,8 @@ choice_keep :: proc "contextless" (volume: ^ipc.Files, path, program: string) ->
 
 // Without the point, or "".
 ending_of :: proc "contextless" (path: string) -> string {
-	for i := len(path) - 1; i > 0 && path[i] != '/'; i -= 1 {
-		if path[i] == '.' {
-			return path[i + 1:] if path[i - 1] != '/' else ""
-		}
-	}
-	return ""
+	ext := filepath.ext(path)
+	return ext[min(1, len(ext)):]
 }
 
 // Whether an app can be started with one file.
@@ -122,15 +119,6 @@ archive_of :: proc "contextless" (path: string) -> (kind: Archive, ending: strin
 	return
 }
 
-// The part of a path in front of its last name.
-folder_of :: proc "contextless" (path: string) -> string {
-	slash := len(path)
-	for slash > 0 && path[slash - 1] != '/' {
-		slash -= 1
-	}
-	return path[:max(slash - 1, 0)]
-}
-
 // Opens an app with a file or folder below one that we were given, and with `word` if there is one. An app that also
 // wants a folder, as `doom` does for saved games and `view` for the next picture, gets the one that the file is in.
 // Returns why it does not work, until the next call, or "".
@@ -150,7 +138,7 @@ start :: proc "contextless" (program: string, files: ^ipc.Files, path: string, f
 	ipc.run_add(program)
 	fits := registry.app_give(files, path, folder, entry.reads)
 	if len(entry.args) > 1 && entry.args[1].type == .Folder {
-		fits &&= ipc.run_give(files, folder_of(path), true)
+		fits &&= ipc.run_give(files, filepath.dir(path), true)
 	}
 	if entry.makes != "" {
 		first, _ := app.volume_first()

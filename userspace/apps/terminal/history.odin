@@ -1,5 +1,6 @@
 package terminal
 
+import "lib:checksum"
 import "lib:ipc"
 import "lib:sys"
 import "lib:terminal/line"
@@ -68,15 +69,6 @@ past_line :: proc "contextless" (p: ^Past, i: int) -> string {
 	return string(p.text[l.at:][:l.count])
 }
 
-@(private="file")
-hash_of :: proc "contextless" (text: string) -> (hash: u32) {
-	hash = 0x811C9DC5 // FNV-1a
-	for i in 0 ..< len(text) {
-		hash = (hash ~ u32(text[i])) * 0x01000193
-	}
-	return
-}
-
 // Whether a line can be typed here, and is one to keep.
 @(private="file")
 is_kept :: proc "contextless" (text: string) -> bool {
@@ -107,7 +99,7 @@ past_read :: proc "contextless" (p: ^Past, bytes: int) {
 		if !is_kept(text) {
 			continue
 		}
-		hash := hash_of(text)
+		hash := checksum.fnv32a(text)
 		is_known := false
 		for l, i in p.lines[:p.count] {
 			if l.hash == hash && past_line(p, i) == text {

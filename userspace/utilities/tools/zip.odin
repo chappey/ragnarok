@@ -1,8 +1,9 @@
 package tools
 
+import "lib:checksum"
 import "lib:compress/inflate"
+import "lib:filepath"
 import "lib:ipc"
-import "lib:strings"
 import "lib:system/utility"
 import archive "lib:compress/zip"
 
@@ -25,10 +26,7 @@ lists_begin :: proc "contextless" () {
 
 // Letters of ASCII are the same in either case, as they are on a volume.
 name_hash :: proc "contextless" (name: string) -> u64 {
-	hash := u64(0xCBF29CE484222325) // FNV-1a
-	for c in transmute([]u8)name {
-		hash = (hash ~ u64(strings.lower(c))) * 0x100000001B3
-	}
+	hash := checksum.fnv64a_fold(name)
 	return max(hash &~ 1, 2)
 }
 
@@ -222,7 +220,7 @@ unzip :: proc "contextless" () {
 
 	for at := 0; at < len(g_archive.list); {
 		e := entry_next(&at)
-		folders_make(folder, e.name if e.is_folder else name_above(e.name), e.modified if e.is_folder else 0)
+		folders_make(folder, e.name if e.is_folder else filepath.dir(e.name), e.modified if e.is_folder else 0)
 		if !e.is_folder {
 			if ipc.fs_call(folder, .Open, e.name) != .Not_Found { // the volume knows more letters that are the same
 				archive_fail("there is one already: ", e.name)
@@ -239,18 +237,9 @@ unzip :: proc "contextless" () {
 	}
 }
 
-name_above :: proc "contextless" (name: string) -> string {
-	for i := len(name) - 1; i > 0; i -= 1 {
-		if name[i] == '/' {
-			return name[:i]
-		}
-	}
-	return ""
-}
-
 // A file cannot be the folder of another as well.
 folders_check :: proc "contextless" (folder: ^ipc.Files, e: ^Entry) {
-	for above := name_above(e.name); above != ""; above = name_above(above) {
+	for above := filepath.dir(e.name); above != ""; above = filepath.dir(above) {
 		if found, is_folder := name_find(above); found && !is_folder {
 			archive_fail("a file in it is also a folder: ", above)
 		}

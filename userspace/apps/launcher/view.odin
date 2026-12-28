@@ -1,6 +1,7 @@
 package launcher
 
 import "lib:draw"
+import "lib:filepath"
 import "lib:system/launch"
 import "lib:system/registry"
 import "lib:ui"
@@ -337,7 +338,7 @@ hit_draw :: proc "contextless" (r: draw.Rect, index: int, is_picked: bool) {
 	if r.w >= ui.columns(c, 2 * ABOUT_LEAST) {
 		left = draw.split_left(&r, min(ui.columns(c, FILE_COLUMNS), r.w * 6 / 10))
 		left.w -= c.text.width
-		about := note_line(hit, query) if kind == .Notes else launch.folder_of(hit.path)
+		about := note_line(hit, query) if kind == .Notes else filepath.dir(hit.path)
 		about_marks := found_marks(about, query) if is_apart(marks, query) else Marks{}
 		text_draw(r, about, theme.ON_ACCENT if is_picked else theme.MUTED_HI, about_marks, mark, is_picked)
 	}

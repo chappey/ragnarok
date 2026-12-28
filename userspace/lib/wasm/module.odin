@@ -1,6 +1,7 @@
 package wasm
 
 import "base:intrinsics"
+import "lib:checksum"
 import "lib:dsa"
 
 /*
@@ -494,10 +495,7 @@ names_differ :: proc "contextless" (m: ^Module) -> (error: Error) {
 	}
 	table := push(m, u32, size) or_return
 	for e, i in m.exports {
-		hash := u32(2166136261) // FNV-1a, http://www.isthe.com/chongo/tech/comp/fnv/
-		for j in 0 ..< len(e.name) {
-			hash = (hash ~ u32(e.name[j])) * 16777619
-		}
+		hash := checksum.fnv32a(e.name)
 		at := int(hash) & (size - 1)
 		for tries := 0; table[at] != 0; tries += 1 {
 			if m.exports[table[at] - 1].name == e.name {

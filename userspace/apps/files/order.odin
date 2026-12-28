@@ -1,9 +1,11 @@
 package files
 
 import "lib:draw"
+import "lib:filepath"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:strings"
+import "lib:system/launch"
 import "lib:ui"
 import "lib:ui/keys"
 import "lib:ui/theme"
@@ -42,7 +44,7 @@ entry_before :: proc "contextless" (a, b: ^Entry, sort: Sort, descending: bool) 
 			return x.modified < y.modified
 		}
 	case .Extension:
-		p, q := ending_of(x.name), ending_of(y.name)
+		p, q := launch.ending_of(x.name), launch.ending_of(y.name)
 		if !a.is_folder && !strings.equal_fold(p, q) {
 			return strings.before_fold(p, q)
 		}
@@ -60,16 +62,7 @@ name_before :: proc "contextless" (a, b: string) -> bool {
 
 // Where the ending of a name begins, with its point, or the end of the name. One in front makes a hidden file.
 ending_at :: proc "contextless" (name: string) -> int {
-	for i := len(name) - 1; i > 0; i -= 1 {
-		if name[i] == '.' {
-			return i
-		}
-	}
-	return len(name)
-}
-
-ending_of :: proc "contextless" (name: string) -> string {
-	return name[min(ending_at(name) + 1, len(name)):]
+	return len(name) - len(filepath.ext(name))
 }
 
 // -- The menu --
@@ -166,6 +159,6 @@ kind_text :: proc "contextless" (name: string, is_folder: bool) -> string {
 		}
 	}
 	@(static) other: [NAME_MOST + 8]u8
-	ending := ending_of(name)
+	ending := launch.ending_of(name)
 	return fmt.bprintf(other[:], "%s file", ending) if ending != "" && !ipc.has(ending, ' ') else "File"
 }

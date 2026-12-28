@@ -1,5 +1,6 @@
 package dom
 
+import "lib:checksum"
 import "lib:net/url"
 import "lib:web/html"
 import "lib:web/js"
@@ -297,19 +298,10 @@ address_like :: proc "contextless" (d: ^Dom, name, base: string, buffer: []u8) -
 
 // -- Modules --
 
-@(private)
-hash_of :: proc "contextless" (text: string) -> (hash: u64) { // FNV-1a
-	hash = 0xCBF29CE484222325
-	for i in 0 ..< len(text) {
-		hash = (hash ~ u64(text[i])) * 0x100000001B3
-	}
-	return
-}
-
 // The module at an address, which is asked for if nobody has yet. 0 if there are too many.
 @(private)
 module_want :: proc "contextless" (d: ^Dom, address: string, from: Module) -> (at: u16) {
-	hash := hash_of(address)
+	hash := checksum.fnv64a(address)
 	names := list_at(&d.vm, &d.module_names)
 	if names == nil {
 		return

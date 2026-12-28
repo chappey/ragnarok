@@ -1,6 +1,8 @@
 #+vet !unused-procedures
 package inflate
 
+import "../../checksum"
+
 // gzip, RFC 1952: one or more members, each of them a DEFLATE stream with a header, a CRC-32 and a length.
 
 @(private)
@@ -23,7 +25,7 @@ number_read :: proc "contextless" (d: ^Decoder, bytes: uint) -> (value: u32) {
 gzip_header_read :: proc "contextless" (d: ^Decoder) {
 	header_byte :: proc "contextless" (d: ^Decoder) -> u8 {
 		b := [1]u8{u8(bits_read(d, 8))}
-		d.checksum = crc_32(b[:], d.checksum)
+		d.checksum = checksum.crc32(b[:], d.checksum)
 		return b[0]
 	}
 	d.checksum = 0

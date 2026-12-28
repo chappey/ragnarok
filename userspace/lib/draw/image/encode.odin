@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package image
 
+import "../../checksum"
 import "../../compress/inflate"
 
 // Writes a PNG picture: 8 bit RGB, no filter, no interlace. It is compressed as a zlib stream,
@@ -68,7 +69,7 @@ png_row :: proc "contextless" (e: ^Encoder, row: []u32) {
 
 @(private)
 plain_put :: proc "contextless" (e: ^Encoder, bytes: []u8) {
-	e.adler = inflate.adler_32(bytes, e.adler)
+	e.adler = checksum.adler32(bytes, e.adler)
 	inflate.encode_put(&e.stream, bytes)
 }
 
@@ -93,7 +94,7 @@ chunk_send :: proc "contextless" (e: ^Encoder, name: string) {
 	count := e.chunk_count
 	(^u32be)(raw_data(e.chunk[:4]))^ = u32be(count)
 	copy(e.chunk[4:8], name)
-	(^u32be)(raw_data(e.chunk[8 + count:][:4]))^ = u32be(inflate.crc_32(e.chunk[4:8 + count]))
+	(^u32be)(raw_data(e.chunk[8 + count:][:4]))^ = u32be(checksum.crc32(e.chunk[4:8 + count]))
 	send(e, e.chunk[:12 + count])
 	e.chunk_count = 0
 }

@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package zip
 
+import "lib:checksum"
 import "lib:compress/inflate"
 import "lib:time"
 
@@ -65,7 +66,7 @@ write_whole :: proc "contextless" (w: ^Writer, name: string, modified: i64, data
 		used: int,
 	}
 	size := u64(len(data))
-	e := Entry{name = name, method = STORED, crc = inflate.crc_32(data), size = size, packed_size = size}
+	e := Entry{name = name, method = STORED, crc = checksum.crc32(data), size = size, packed_size = size}
 	to := Into{room = room[:min(len(room), len(data))]}
 	inflate.encode_begin(&w.encoder, proc "contextless" (user_ptr: rawptr, bytes: []u8) -> bool {
 		to := (^Into)(user_ptr)
@@ -100,7 +101,7 @@ write_file :: proc "contextless" (w: ^Writer, name: string, modified: i64) -> Wr
 write_data :: proc "contextless" (w: ^Writer, data: []u8) -> Write_Error {
 	if w.error == .None {
 		row := w.list[w.used:]
-		number_store(row[16:], inflate.crc_32(data, number_load(row[16:], 4)), 4)
+		number_store(row[16:], checksum.crc32(data, number_load(row[16:], 4)), 4)
 		size := u64(number_load(row[24:], 4)) + u64(len(data))
 		if size >= BYTES_MOST {
 			w.error = .Too_Long

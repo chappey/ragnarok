@@ -5,6 +5,8 @@ caller has all the memory and says how much work a comparison may be. Services 2
 */
 package diff
 
+import "lib:checksum"
+
 Line :: struct {
 	start:   u32, // in the text
 	hash:    u32,
@@ -21,24 +23,19 @@ Text :: struct {
 // Finds the lines. Not ok if there are more than fit into `lines`.
 text_split :: proc "contextless" (bytes: []u8, lines: []Line) -> (text: Text, ok: bool) {
 	text = {bytes = bytes, lines = lines}
-	hash := HASH_FIRST
 	start := 0
 	for c, i in bytes {
-		hash = (hash ~ u32(c)) * 0x01000193 // FNV-1a
 		if c == '\n' || i == len(bytes) - 1 {
 			if text.count == len(lines) {
 				return text, false
 			}
-			lines[text.count] = {start = u32(start), hash = hash}
+			lines[text.count] = {start = u32(start), hash = checksum.fnv32a(string(bytes[start:i + 1]))}
 			text.count += 1
-			hash, start = HASH_FIRST, i + 1
+			start = i + 1
 		}
 	}
 	return text, true
 }
-
-@(private)
-HASH_FIRST :: u32(0x811C9DC5)
 
 // A line with its newline
 @(private)

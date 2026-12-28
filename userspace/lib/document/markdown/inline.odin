@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 package markdown
 
-import "lib:document/bundle"
+import "lib:checksum"
 import "lib:document/model"
 import "lib:document/xhtml"
 import "lib:encoding/xml"
@@ -149,7 +149,7 @@ link_add :: proc "contextless" (d: ^model.Document, from: int, address: string, 
 	}
 	link.count = u32(d.address_count) - link.address
 	if text := string(d.addresses[link.address:d.address_count]); xml.begins(text, "#") {
-		link.target = max(bundle.name_hash(text[1:]), 1)
+		link.target = max(checksum.fnv32a_fold(text[1:]), 1)
 	}
 	d.link_count += 1
 }
@@ -198,12 +198,12 @@ heading_hash :: proc "contextless" (d: ^model.Document, block: model.Block) -> u
 			length += 1
 		}
 	}
-	return max(bundle.name_hash(string(name[:length])), 1)
+	return max(checksum.fnv32a_fold(string(name[:length])), 1)
 }
 
 // The block of the heading that a link such as #first-steps leads to
 heading_find :: proc "contextless" (d: ^model.Document, name: string) -> (index: int, ok: bool) {
-	wanted := max(bundle.name_hash(name), 1)
+	wanted := max(checksum.fnv32a_fold(name), 1)
 	for block, i in d.blocks[:d.block_count] {
 		if block.kind == .Heading && heading_hash(d, block) == wanted {
 			return i, true

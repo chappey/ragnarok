@@ -1,5 +1,6 @@
 package svg
 
+import "lib:checksum"
 import "lib:draw"
 import "lib:encoding/xml"
 import "lib:web/css"
@@ -97,7 +98,7 @@ gradient_read :: proc "contextless" (g: ^Gradient, attributes: string) {
 	at := 0
 	for key, value in xml.attribute_next(attributes, &at) {
 		switch key {
-		case "id": g.id, g.hash = value, name_hash(value)
+		case "id": g.id, g.hash = value, checksum.fnv32a(value)
 		case "href", "xlink:href":
 			if xml.begins(value, "#") && (g.link == "" || key == "href") {
 				g.link = value[1:]
@@ -170,7 +171,7 @@ gradient_find :: proc "contextless" (r: ^Render, id: string) -> ^Gradient {
 	if id == "" {
 		return nil
 	}
-	hash := name_hash(id)
+	hash := checksum.fnv32a(id)
 	charge(r, r.d.gradient_count / 4 + len(id))
 	for &g in r.d.gradients[:r.d.gradient_count] {
 		if g.hash == hash && is_name(r, g.id, id) {

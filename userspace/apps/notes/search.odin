@@ -1,5 +1,6 @@
 package notes
 
+import "lib:checksum"
 import "lib:document/markdown"
 import "lib:dsa"
 import "lib:ipc"
@@ -195,10 +196,7 @@ text_tag_next :: proc "contextless" (r: ^Tag_Reader) -> (tag: string, ok: bool) 
 tags_count :: proc "contextless" (t: ^Tags, text: string, note: int) {
 	r := Tag_Reader{text = text, at = text_begin(text)}
 	for tag in text_tag_next(&r) {
-		hash := u32(2166136261) // FNV-1a
-		for i in 0 ..< len(tag) {
-			hash = (hash ~ u32(strings.lower(tag[i]))) * 16777619
-		}
+		hash := checksum.fnv32a_fold(tag)
 		slot := int(hash % len(t.slots)) // half of them stay free, so this ends
 		for t.slots[slot] != 0 && !strings.equal_fold(tag_text(&t.items[t.slots[slot] - 1]), tag) {
 			slot = (slot + 1) % len(t.slots)

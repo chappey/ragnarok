@@ -27,6 +27,7 @@ package read
 
 import "lib:document/pdf_export"
 import "lib:encoding/charset"
+import "lib:filepath"
 import "lib:ipc"
 import "lib:ui"
 import "lib:ui/app"
@@ -244,7 +245,7 @@ chosen_open :: proc "contextless" () {
 	document_drop(document())
 	chosen_drop()
 	g_chosen = file
-	g_name = name_of(string(g_chosen.root[:g_chosen.root_count]))
+	g_name = filepath.base(string(g_chosen.root[:g_chosen.root_count]))
 	file_open("")
 }
 
@@ -262,24 +263,15 @@ begin :: proc "contextless" () {
 		picker_read()
 		return
 	}
-	g_name = name_of(string(folder.root[:folder.root_count]))
+	g_name = filepath.base(string(folder.root[:folder.root_count]))
 	file_open("")
-}
-
-name_of :: proc "contextless" (path: string) -> string {
-	for i := len(path) - 1; i >= 0; i -= 1 {
-		if path[i] == '/' {
-			return path[i + 1:]
-		}
-	}
-	return path
 }
 
 // Shows another file, from its start, or `again` the one that could not be shown.
 file_open :: proc "contextless" (path: string, again := false) {
 	g_path_count = copy(g_path[:], path)
 	if path != "" {
-		g_name = name_of(string(g_path[:g_path_count]))
+		g_name = filepath.base(string(g_path[:g_path_count]))
 	}
 	ipc.window_title(g_name)
 	document_drop(document())

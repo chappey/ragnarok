@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package lib_calendar
 
+import "lib:checksum"
 import "lib:strings"
 
 /*
@@ -57,12 +58,11 @@ category_of :: proc "contextless" (all: ^Categories, name: string) -> u8 {
 		return 0
 	}
 	new: Category
-	hash := u32(2166136261) // FNV-1a, for which any other would do
+	hash := checksum.fnv32a_fold(name[:min(len(name), CATEGORY_BYTES_MOST)])
 	for i in 0 ..< min(len(name), CATEGORY_BYTES_MOST) {
 		c := name[i]
 		new.bytes[i] = c + 32 if c >= 'A' && c <= 'Z' else c
 		new.count += 1
-		hash = (hash ~ u32(new.bytes[i])) * 16777619
 	}
 	taken: [CATEGORY_COLORS]bool
 	for &old, i in all.items[:all.count] {

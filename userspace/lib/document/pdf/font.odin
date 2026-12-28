@@ -2,6 +2,7 @@
 package lib_pdf
 
 import "base:intrinsics"
+import "lib:checksum"
 import "lib:draw/font"
 import "lib:dsa"
 import "lib:strings"
@@ -131,11 +132,7 @@ font_of :: proc "contextless" (w: ^Walk, s: ^State) -> ^Font {
 // FNV-1a, with a bit that no number of an object has.
 @(private)
 dsa_hash :: proc "contextless" (bytes: []u8) -> u64 {
-	hash := u64(0xCBF29CE484222325)
-	for c in bytes {
-		hash = (hash ~ u64(c)) * 0x100000001B3
-	}
-	return hash | 1 << 63
+	return checksum.fnv64a(string(bytes)) | 1 << 63
 }
 
 @(private)

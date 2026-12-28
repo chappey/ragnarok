@@ -6,6 +6,7 @@ third edition (https://www.w3.org/TR/png-3/) where that is named. The caller has
 package image
 
 import "base:intrinsics"
+import "../../checksum"
 import "../../compress/inflate"
 
 // Reads a picture into three bytes per pixel, with its transparency apart or blended over a ground color, and
@@ -150,7 +151,7 @@ png_header :: proc "contextless" (data: []u8) -> (picture: Picture, error: Error
 	if len(data) < HEADER_BYTES {
 		return {}, .Truncated
 	}
-	if number_read(data[8:]) != 13 || string(data[12:16]) != "IHDR" || inflate.crc_32(data[12:29]) != number_read(data[29:]) {
+	if number_read(data[8:]) != 13 || string(data[12:16]) != "IHDR" || checksum.crc32(data[12:29]) != number_read(data[29:]) {
 		return {}, .Bad_Header
 	}
 	width, height := number_read(data[16:]), number_read(data[20:])
@@ -218,7 +219,7 @@ chunks_read :: proc "contextless" (d: ^Decoder, data: []u8) -> (idat: []u8, erro
 		rest := len(data) - at - 8
 		whole := length <= rest - 4
 		body := data[at + 8:at + 8 + min(length, rest)]
-		good := whole && inflate.crc_32(data[at + 4:at + 8 + length]) == number_read(data[at + 8 + length:])
+		good := whole && checksum.crc32(data[at + 4:at + 8 + length]) == number_read(data[at + 8 + length:])
 		critical := data[at + 4] & 32 == 0 // 3.3
 		if !whole {
 			note(d, .Truncated)

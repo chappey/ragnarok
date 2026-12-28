@@ -1,5 +1,6 @@
 package launcher
 
+import "lib:filepath"
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
@@ -244,7 +245,7 @@ search_choose :: proc "contextless" () -> bool {
 	case:
 		app := launch.app_for(hit.name)
 		if app == "files" {
-			g_wrong = launch.start(app, files, launch.folder_of(hit.path), folder = true)
+			g_wrong = launch.start(app, files, filepath.dir(hit.path), folder = true)
 		} else {
 			g_wrong = launch.start(app, files, hit.path)
 		}

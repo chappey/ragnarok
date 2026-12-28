@@ -2,6 +2,7 @@
 package ipc
 
 import "base:intrinsics"
+import "lib:filepath"
 import "lib:fmt"
 import "lib:strings"
 import "lib:sys"
@@ -157,13 +158,7 @@ name_cut :: proc "contextless" (name: string, units: int) -> string {
 // A name for what may not take the place of something: "a-2.txt" is the second for "a.txt". The part in front of the
 // number is cut if the volume could not take the name otherwise, with `room` for more units behind it.
 name_numbered :: proc "contextless" (into: ^[NAME_BYTES_MOST]u8, name: string, number: int, room := 0) -> string {
-	dot := len(name)
-	for i := len(name) - 1; i > 0; i -= 1 {
-		if name[i] == '.' {
-			dot = i
-			break
-		}
-	}
+	dot := len(name) - len(filepath.ext(name))
 	digits: [16]u8
 	behind := fmt.bprintf(digits[:], "-%i", number) if number > 1 else ""
 	left := NAME_UNITS_MOST - room - len(behind)

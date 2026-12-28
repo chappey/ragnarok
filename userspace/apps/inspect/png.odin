@@ -1,6 +1,6 @@
 package inspect
 
-import "lib:compress/inflate"
+import "lib:checksum"
 
 // PNG pictures, still and animated. https://www.w3.org/TR/png-3/
 
@@ -76,7 +76,7 @@ check_step :: proc "contextless" () -> bool {
 	end := n.at + n.size - 4
 	if n.check == .Waiting && c.at < end {
 		count := bytes_get(c.at, g_scan[:min(end - c.at, SCAN_BYTES)])
-		c.crc = inflate.crc_32(g_scan[:count], c.crc)
+		c.crc = checksum.crc32(g_scan[:count], c.crc)
 		c.at += count
 		if count > 0 {
 			return true

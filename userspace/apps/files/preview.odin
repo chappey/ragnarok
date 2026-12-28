@@ -1,6 +1,7 @@
 package files
 
 import "base:intrinsics"
+import "lib:checksum"
 import "lib:compress/zip"
 import "lib:document/pdf"
 import "lib:draw"
@@ -107,19 +108,10 @@ look_at :: proc "contextless" () -> (at: int, path: string, entry: ^Entry, ok: b
 	return g.at, path, entry, ok
 }
 
-key_add :: proc "contextless" (key: ^u64, bytes: string) { // FNV-1a, http://www.isthe.com/chongo/tech/comp/fnv/
-	for i in 0 ..< len(bytes) {
-		key^ = (key^ ~ u64(bytes[i])) * 0x100000001B3
-	}
-}
-
 key_add_number :: proc "contextless" (key: ^u64, number: u64) {
-	for shift := uint(0); shift < 64; shift += 8 {
-		key^ = (key^ ~ (number >> shift & 0xFF)) * 0x100000001B3
-	}
+	bytes := transmute([8]u8)number
+	key^ = checksum.fnv64a(string(bytes[:]), key^)
 }
-
-KEY_START :: u64(0xCBF29CE484222325)
 
 @(private="file")
 look_key :: proc "contextless" () -> (key, place: u64) {
@@ -127,8 +119,8 @@ look_key :: proc "contextless" () -> (key, place: u64) {
 	if entry == nil {
 		return 0, 0
 	}
-	key = KEY_START
-	key_add(&key, path)
+	key = checksum.FNV64
+	key = checksum.fnv64a(path, key)
 	key_add_number(&key, u64(at))
 	place = max(key, 1)
 	key_add_number(&key, u64(entry.modified))

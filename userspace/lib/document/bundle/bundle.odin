@@ -6,10 +6,12 @@ missing or too long is said, and no path leads out of the archive. No system cal
 */
 package lib_bundle
 
+import "lib:checksum"
 import "lib:compress/inflate"
 import "lib:compress/zip"
 import "lib:encoding/hex"
 import "lib:encoding/xml"
+import "lib:filepath"
 import "lib:strings"
 import "lib:text/utf8"
 
@@ -41,14 +43,14 @@ open :: proc "contextless" (p: ^Package, size: u64, read: zip.Read, user_ptr: ra
 	for i in 0 ..< p.archive.entries {
 		p.places[i] = u32(at)
 		entry, _ := zip.entry_next(&p.archive, &at)
-		p.hashes[i] = name_hash(entry.name)
+		p.hashes[i] = checksum.fnv32a_fold(entry.name)
 	}
 	return .None
 }
 
 // The entry of that path, whatever the case of its letters: some files do not write a name twice in the same way.
 find :: proc "contextless" (p: ^Package, path: string) -> (entry: zip.Entry, ok: bool) {
-	hash := name_hash(path)
+	hash := checksum.fnv32a_fold(path)
 	for i in 0 ..< p.archive.entries {
 		if p.hashes[i] == hash {
 			at := int(p.places[i])
@@ -154,22 +156,9 @@ state_of :: proc "contextless" (error: zip.Error) -> State {
 	return .Damaged
 }
 
-// FNV-1a, in small letters
-name_hash :: proc "contextless" (name: string) -> u32 {
-	hash := u32(2166136261)
-	for i in 0 ..< len(name) {
-		hash = (hash ~ u32(strings.lower(name[i]))) * 16777619
-	}
-	return hash
-}
-
 // The part of a path in front of its last name, with the slash
 folder_of :: proc "contextless" (path: string) -> string {
-	end := len(path)
-	for end > 0 && path[end - 1] != '/' {
-		end -= 1
-	}
-	return path[:end]
+	return path[:len(path) - len(filepath.base(path))]
 }
 /*
 The path in the archive that an address in a file of the folder `base` means, which ends with a slash. EPUB 3.3, 4.2.5

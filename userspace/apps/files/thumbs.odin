@@ -1,10 +1,12 @@
 package files
 
+import "lib:checksum"
 import "lib:draw"
 import "lib:draw/image"
 import "lib:draw/svg"
 import "lib:ipc"
 import "lib:strings"
+import "lib:system/launch"
 import "lib:ui"
 import "lib:ui/app"
 import "lib:ui/theme"
@@ -118,15 +120,7 @@ sign_draw :: proc "contextless" (r: draw.Rect, entry: ^Entry) {
 	}
 	draw.rounded_rect(to, {middle.x - 26, middle.y - 34, 52, 68}, 5, theme.BORDER_HI)
 	draw.rounded_rect(to, {middle.x - 25, middle.y - 33, 50, 66}, 4, theme.SURFACE)
-	name := entry.name
-	dot := len(name)
-	for i := len(name) - 1; i > 0; i -= 1 {
-		if name[i] == '.' {
-			dot = i + 1
-			break
-		}
-	}
-	if ending := name[dot:]; len(ending) <= 5 {
+	if ending := launch.ending_of(entry.name); len(ending) <= 5 {
 		ui.label(&g_ui, {middle.x - 25, middle.y - 33, 50, 66}, ending, theme.MUTED_HI, .Center)
 	}
 }
@@ -138,8 +132,8 @@ thumb_find :: proc "contextless" (entry: ^Entry, number: int) -> ^Thumb {
 	if !ok {
 		return nil
 	}
-	key := KEY_START
-	key_add(&key, path)
+	key := checksum.FNV64
+	key = checksum.fnv64a(path, key)
 	for value in ([4]u64{u64(g.at), u64(entry.modified), entry.size, u64(theme.g_name)}) { // the theme is the ground behind it
 		key_add_number(&key, value)
 	}

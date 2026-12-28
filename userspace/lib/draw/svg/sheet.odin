@@ -1,5 +1,6 @@
 package svg
 
+import "lib:checksum"
 import "lib:encoding/xml"
 import "lib:strings"
 
@@ -22,20 +23,10 @@ Id :: struct {
 id_add :: proc "contextless" (d: ^Drawing, attributes: string, at: int) {
 	if d.id_count < IDS_MOST {
 		if name, ok := xml.attribute(attributes, "id"); ok && name != "" {
-			d.ids[d.id_count] = {name, name_hash(name), at}
+			d.ids[d.id_count] = {name, checksum.fnv32a(name), at}
 			d.id_count += 1
 		}
 	}
-}
-
-// FNV-1a: http://www.isthe.com/chongo/tech/comp/fnv/
-@(private)
-name_hash :: proc "contextless" (name: string) -> u32 {
-	hash := u32(0x811C9DC5)
-	for i in 0 ..< len(name) {
-		hash = (hash ~ u32(name[i])) * 0x01000193
-	}
-	return hash
 }
 
 // Each shape can ask for one, so all that is done for it counts.
@@ -44,7 +35,7 @@ id_find :: proc "contextless" (r: ^Render, name: string) -> ^Id {
 	if name == "" {
 		return nil
 	}
-	hash := name_hash(name)
+	hash := checksum.fnv32a(name)
 	charge(r, r.d.id_count / 4 + len(name)) // a number is looked at in less time than a pixel is drawn
 	for &one in r.d.ids[:r.d.id_count] {
 		if one.hash == hash && is_name(r, one.name, name) {

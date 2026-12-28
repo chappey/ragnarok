@@ -1,6 +1,7 @@
 package backup
 
 import "lib:crypto/hash"
+import "lib:filepath"
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
@@ -237,7 +238,7 @@ copy_restore :: proc "contextless" (e: ^Entry, line: Line) -> (found: bool, erro
 	}
 	save := &utility.g_save
 	error = ipc.save_begin(save, g_target, line.path)
-	if above := path_above(line.path); error == .Not_Found && above != "" { // if only some paths are wanted
+	if above := filepath.dir(line.path); error == .Not_Found && above != "" { // if only some paths are wanted
 		folders_make(g_target, above) or_return
 		error = ipc.save_begin(save, g_target, line.path)
 	}

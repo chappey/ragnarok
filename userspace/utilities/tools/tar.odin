@@ -1,6 +1,7 @@
 package tools
 
 import "lib:compress/inflate"
+import "lib:filepath"
 import "lib:ipc"
 import archive "lib:compress/tar"
 import "lib:system/utility"
@@ -67,7 +68,7 @@ tar_unpack :: proc "contextless" () {
 		if error != .None && error != .Not_Found {
 			archive_fail(e.name, ": ", ipc.fs_error_text(error))
 		}
-		for above := name_above(e.name); above != ""; above = name_above(above) {
+		for above := filepath.dir(e.name); above != ""; above = filepath.dir(above) {
 			if ipc.fs_call(folder, .Open, above) == .None && !folder.channel.is_directory {
 				archive_fail("there is a file instead of a folder: ", above)
 			}
@@ -81,7 +82,7 @@ tar_unpack :: proc "contextless" () {
 		case .Folder:
 			folders_make(folder, e.name, e.modified)
 		case .File:
-			folders_make(folder, name_above(e.name), 0)
+			folders_make(folder, filepath.dir(e.name), 0)
 			if ipc.fs_call(folder, .Open, e.name) != .Not_Found { // the volume knows more letters that are the same
 				archive_fail("there is one already: ", e.name)
 			}
@@ -104,7 +105,7 @@ tar_name_add :: proc "contextless" (name: string, is_folder: bool) {
 		archive_fail("a name is there twice: ", name)
 	}
 	name_count(name, is_folder)
-	for above := name_above(name); above != ""; above = name_above(above) {
+	for above := filepath.dir(name); above != ""; above = filepath.dir(above) {
 		found, was_folder = name_find(above)
 		if found && !was_folder {
 			archive_fail("a file in it is also a folder: ", above)

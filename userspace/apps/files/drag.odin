@@ -1,5 +1,6 @@
 package files
 
+import "lib:filepath"
 import "lib:ipc"
 import "lib:strings"
 import "lib:ui"
@@ -113,13 +114,7 @@ drop_take :: proc "contextless" () {
 	to := &app.g_folders[g.at].files
 	for &f in app.g_dropped[:app.g_dropped_count] {
 		path := string(f.root[:f.root_count])
-		name := path
-		for i := len(path) - 1; i >= 0; i -= 1 {
-			if path[i] == '/' {
-				name = path[i + 1:]
-				break
-			}
-		}
+		name := filepath.base(path)
 		if name == "" {
 			job_fail("A whole volume cannot be copied", .Refused)
 			break

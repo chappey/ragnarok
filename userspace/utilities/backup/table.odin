@@ -1,5 +1,6 @@
 package backup
 
+import "lib:checksum"
 import "lib:dsa"
 import "lib:ipc"
 
@@ -107,19 +108,7 @@ grow :: proc "contextless" (t: ^Table) {
 
 @(private="file")
 path_hash :: proc "contextless" (path: string) -> u64 {
-	hash := u64(0xCBF29CE484222325) // FNV-1a
-	for c in transmute([]u8)path {
-		hash = (hash ~ u64(c)) * 0x100000001B3
-	}
+	hash := checksum.fnv64a(path)
 	return hash ~ hash >> 32
 }
 
-// The folder that a path is in, or "" for one at the top.
-path_above :: proc "contextless" (path: string) -> string {
-	for i := len(path) - 1; i > 0; i -= 1 {
-		if path[i] == '/' {
-			return path[:i]
-		}
-	}
-	return ""
-}

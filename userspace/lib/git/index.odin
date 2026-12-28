@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package git
 
+import "lib:checksum"
 import "lib:crypto/hash"
 import "lib:strings"
 
@@ -233,10 +234,7 @@ whole_tree :: proc "contextless" (text: string, count: int) -> (id: Id, ok: bool
 
 @(private)
 path_hash :: proc "contextless" (path: string) -> (h: u32) {
-	h = 0x811C9DC5 // FNV-1a
-	for i in 0 ..< len(path) {
-		h = (h ~ u32(strings.lower(path[i]))) * 0x01000193
-	}
+	h = checksum.fnv32a_fold(path)
 	return h ~ h >> 15
 }
 

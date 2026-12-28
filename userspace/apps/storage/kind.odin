@@ -2,6 +2,7 @@ package storage
 
 import "lib:draw"
 import "lib:strings"
+import "lib:system/launch"
 import "lib:ui/theme"
 
 // What files are for, by how their names end: how much of each there is in every folder, and the largest files of all, so
@@ -64,13 +65,7 @@ kind_of :: proc "contextless" (name: string) -> Kind {
 		{"exe", .Program}, {"dll", .Program}, {"efi", .Program}, {"sys", .Program}, {"so", .Program}, {"wasm", .Program}, {"lib", .Program},
 		{"obj", .Program}, {"o", .Program}, {"a", .Program}, {"pdb", .Program}, {"bin", .Program}, {"msi", .Program},
 	}
-	ending := ""
-	for i := len(name) - 1; i > 0; i -= 1 {
-		if name[i] == '.' {
-			ending = name[i + 1:]
-			break
-		}
-	}
+	ending := launch.ending_of(name)
 	if ending == "" || len(ending) > 4 {
 		return .Other
 	}

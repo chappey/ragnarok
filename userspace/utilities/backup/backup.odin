@@ -12,6 +12,7 @@ package backup
 
 import "lib:crypto/hash"
 import "lib:dsa"
+import "lib:filepath"
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
@@ -415,7 +416,7 @@ put_aside :: proc "contextless" (run: u64, path: string) {
 	from, to := now_path(0, path), older_path(1, run, path)
 	error := ipc.fs_move(g_files, from, to)
 	if error == .Not_Found { // the folders on the way
-		target_check(folders_make(g_files, path_above(to)), to)
+		target_check(folders_make(g_files, filepath.dir(to)), to)
 		error = ipc.fs_move(g_files, from, to)
 	}
 	target_check(error, from)

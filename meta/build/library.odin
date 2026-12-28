@@ -17,6 +17,9 @@ OWNERS := []Owner {
 	{`"0123456789abcdef"`, "userspace/lib/encoding/hex"},
 	{`"0123456789ABCDEF"`, "userspace/lib/encoding/hex"},
 	{"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "userspace/lib/encoding/base64"},
+	{"0xEDB88320", "userspace/lib/checksum"},
+	{"0x811C9DC5", "userspace/lib/checksum"},
+	{"0xCBF29CE484222325", "userspace/lib/checksum"},
 	{"is_digit :: proc", "userspace/lib/strings"},
 }
 

@@ -1,5 +1,6 @@
 package dom
 
+import "lib:checksum"
 import "lib:web/html"
 import "lib:web/js"
 import "lib:web/page"
@@ -99,7 +100,7 @@ def_of :: proc "contextless" (d: ^Dom, name: string) -> int {
 	if d.def_count == 0 || len(name) > 256 || !has_dash(name) {
 		return 0
 	}
-	hash := hash_of(name)
+	hash := checksum.fnv64a(name)
 	for at := hash % len(d.def_places); d.def_places[at] != 0; at = (at + 1) % len(d.def_places) {
 		def := int(d.def_places[at])
 		buffer: [256]u8
@@ -237,7 +238,7 @@ customs_define :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	list := list_at(vm, &d.defs)
 	(list != nil) or_return
 	js.array_push_all(vm, list, ..parts[:]) or_return
-	hash := hash_of(name)
+	hash := checksum.fnv64a(name)
 	d.def_hashes[d.def_count] = hash
 	d.def_count += 1
 	d.has_fields |= parts[Def.Is_Field] == js.TRUE

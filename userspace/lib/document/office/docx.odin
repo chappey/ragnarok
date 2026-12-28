@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package lib_office
 
+import "lib:checksum"
 import "lib:compress/zip"
 import "lib:document/bundle"
 import "lib:document/formulas"
@@ -353,7 +354,7 @@ integer_value :: proc "contextless" (t: ^xml.Token, least, most, otherwise: int)
 
 @(private = "file")
 id_hash :: proc "contextless" (id: string) -> u32 {
-	return max(bundle.name_hash(id), 1) if id != "" else 0
+	return max(checksum.fnv32a_fold(id), 1) if id != "" else 0
 }
 
 @(private = "file")

@@ -1,6 +1,7 @@
 package doom
 
 import "base:intrinsics"
+import "lib:checksum"
 import "lib:ipc"
 
 /*
@@ -34,19 +35,6 @@ can_save :: proc "contextless" () -> bool {
 	return g_saves != nil && g_saves.writable
 }
 
-// FNV-1a: http://www.isthe.com/chongo/tech/comp/fnv/
-@(private="file")
-sum_add :: proc "contextless" (sum: u64, bytes: []u8) -> u64 {
-	sum := sum
-	for c in bytes {
-		sum = (sum ~ u64(c)) * 0x100000001b3
-	}
-	return sum
-}
-
-@(private="file")
-SUM_START :: 0xcbf29ce484222325
-
 @(private="file")
 bytes_of :: proc "contextless" (value: ^$T) -> []u8 {
 	return ([^]u8)(value)[:size_of(T)]
@@ -68,14 +56,14 @@ pieces :: proc "contextless" () -> [10][]u8 {
 @(private="file")
 header_now :: proc "contextless" () -> (header: Save_Header) {
 	copy(header.magic[:], MAGIC)
-	header.sizes = SUM_START
+	header.sizes = checksum.FNV64
 	for size in ([?]int{size_of(World), size_of(Player), size_of(Thing), size_of(Mover), size_of(Light), size_of(Sector), size_of(Side), size_of(Line), len(Kind), len(Noise)}) {
-		header.sizes = (header.sizes ~ u64(size)) * 0x100000001b3
+		header.sizes = (header.sizes ~ u64(size)) * checksum.FNV64_PRIME
 	}
-	header.wad = SUM_START
+	header.wad = checksum.FNV64
 	for &lump in g_wad.lumps {
 		size := len(lump.bytes)
-		header.wad = sum_add(sum_add(header.wad, lump.name[:]), bytes_of(&size))
+		header.wad = checksum.fnv64a(string(bytes_of(&size)), checksum.fnv64a(string(lump.name[:]), header.wad))
 	}
 	return
 }
@@ -125,7 +113,7 @@ game_save :: proc "contextless" (slot: int) -> (wrong: string) {
 		at += copy(g_memory[at:], piece)
 	}
 	header.count = u64(at - size_of(Save_Header))
-	header.sum = sum_add(SUM_START, g_memory[size_of(Save_Header):at])
+	header.sum = checksum.fnv64a(string(g_memory[size_of(Save_Header):at]))
 	header.episode, header.map_number = i32(g_level.episode), i32(g_level.map_number)
 	header.skill, header.seconds = i32(g_world.skill), i32(g_world.ticks / RATE)
 	copy(g_memory, bytes_of(&header))
@@ -154,7 +142,7 @@ game_load :: proc "contextless" (slot: int) -> (wrong: string) {
 	now := header_now()
 	body := g_memory[size_of(Save_Header):count]
 	if header.magic != now.magic || header.sizes != now.sizes || header.wad != now.wad || header.count != u64(len(body)) ||
-	   header.sum != sum_add(SUM_START, body) || !level_exists(int(header.episode), int(header.map_number)) {
+	   header.sum != checksum.fnv64a(string(body)) || !level_exists(int(header.episode), int(header.map_number)) {
 		return BAD
 	}
 	level_load(int(header.episode), int(header.map_number))

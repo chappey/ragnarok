@@ -2,6 +2,7 @@
 package music_ui
 
 import "lib:encoding/ini"
+import "lib:filepath"
 import "lib:ipc"
 import "lib:media/flac"
 import "lib:media/synth"
@@ -9,17 +10,8 @@ import "lib:media/wave"
 import "lib:strings"
 import "lib:ui/app"
 
-name_of :: proc "contextless" (path: string) -> string {
-	for i := len(path) - 1; i >= 0; i -= 1 {
-		if path[i] == '/' {
-			return path[i + 1:]
-		}
-	}
-	return path
-}
-
 folder_name :: proc "contextless" (file: ^app.Folder) -> string {
-	return name_of(string(file.root[:file.root_count]))
+	return filepath.base(string(file.root[:file.root_count]))
 }
 
 // -- Files with text --

@@ -1,5 +1,6 @@
 package tools
 
+import "lib:checksum"
 import "lib:compress/inflate"
 import "lib:ipc"
 
@@ -43,7 +44,7 @@ more :: proc "contextless" (_: rawptr) -> []u8 {
 pack_next :: proc "contextless" () -> (crc: u32, count: int) {
 	inflate.encode_begin(&g_encoder, put_packed)
 	for data in chunk_next() {
-		crc = inflate.crc_32(data, crc)
+		crc = checksum.crc32(data, crc)
 		count += len(data)
 		inflate.encode_put(&g_encoder, data)
 	}

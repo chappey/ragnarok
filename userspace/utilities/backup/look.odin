@@ -1,5 +1,6 @@
 package backup
 
+import "lib:filepath"
 import "lib:fmt"
 import "lib:fs/walk"
 import "lib:ipc"
@@ -91,7 +92,7 @@ contents_list :: proc "contextless" (l: List, folder: string, only_missed: bool)
 			}
 			named += 1
 		} else {
-			if path_above(line.path) != folder {
+			if filepath.dir(line.path) != folder {
 				continue
 			}
 			name = name[len(folder) + 1 if folder != "" else 0:]

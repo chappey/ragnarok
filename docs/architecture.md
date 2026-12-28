@@ -237,6 +237,8 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:fmt` | Buffer formatting (`bprintf`) | |
 | `lib:strconv` | Decimal numbers to text and back | |
 | `lib:strings` | Trimming, comparing, lines | |
+| `lib:filepath` | The last name, the folder and the ending of a path | |
+| `lib:checksum` | CRC-32, Adler-32, FNV-1a | RFC 1952, RFC 1950 |
 | `lib:text/utf8`, `utf16` | Characters to bytes and back | RFC 3629, RFC 2781 |
 | `lib:time` | Unix timestamps and calendar dates, weekdays, UTC offsets, cities, and the time zones of the world by their names with what their clocks have shown since 1970, in 36 KB (`zones.bin`) | IANA tz database |
 | `lib:system/calendar` | The text of a calendar: its lines, on which days they are, and changes that leave the rest of it as it was | (Services 41.3) |

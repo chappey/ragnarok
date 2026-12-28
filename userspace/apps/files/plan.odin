@@ -1,5 +1,6 @@
 package files
 
+import "lib:checksum"
 import "lib:ipc"
 import "lib:strconv"
 import "lib:strings"
@@ -65,10 +66,7 @@ Name_Table :: [2 * ENTRIES_MOST]struct {
 // Gives the place of a name in a table, which is free if the name is not there.
 @(private="file")
 table_place :: proc "contextless" (t: ^Name_Table, text: string) -> int {
-	hash := u64(0xCBF29CE484222325) // FNV-1a, http://www.isthe.com/chongo/tech/comp/fnv/
-	for i in 0 ..< len(text) {
-		hash = (hash ~ u64(strings.lower(text[i]))) * 0x100000001B3
-	}
+	hash := checksum.fnv64a_fold(text)
 	at := int((hash ~ hash >> 32) % u64(len(t)))
 	for t[at].name != "" && !strings.equal_fold(t[at].name, text) {
 		at = (at + 1) % len(t)

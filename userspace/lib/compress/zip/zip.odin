@@ -12,6 +12,7 @@ error, and never read. Needs no memory but what the caller has. Services 7.10
 */
 package zip
 
+import "lib:checksum"
 import "lib:compress/inflate"
 import "lib:ipc"
 import "lib:time"
@@ -270,7 +271,7 @@ entry_unpack :: proc "contextless" (a: ^Archive, e: ^Entry, d: ^inflate.Decoder,
 	crc := u32(0)
 	if e.method == STORED {
 		for data := data_more(a); len(data) > 0; data = data_more(a) {
-			crc = inflate.crc_32(data, crc)
+			crc = checksum.crc32(data, crc)
 			if put != nil && !put(user_ptr, data) {
 				return .Stopped
 			}

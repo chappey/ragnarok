@@ -2,6 +2,7 @@
 package lib_pdf
 
 import "base:intrinsics"
+import "lib:checksum"
 import "lib:compress/inflate"
 import "lib:draw"
 import "lib:draw/font"
@@ -797,7 +798,7 @@ unicode_write :: proc "contextless" (p: ^Paper, f: ^Paper_Font) {
 // Six letters by what the subset has, 9.6.4, and the name that the font has for others.
 @(private)
 font_name :: proc "contextless" (f: ^Paper_Font, buffer: ^[70]u8) -> string {
-	hash := inflate.crc_32(([^]u8)(&f.letters)[:f.count * size_of(rune)])
+	hash := checksum.crc32(([^]u8)(&f.letters)[:f.count * size_of(rune)])
 	for &letter in buffer[:6] {
 		letter = 'A' + u8(hash % 26)
 		hash /= 26
@@ -872,7 +873,7 @@ stream_end :: proc "contextless" (p: ^Paper) {
 @(private)
 stream_bytes_put :: proc "contextless" (p: ^Paper, bytes: []u8) {
 	if !p.out.is_failed {
-		p.adler = inflate.adler_32(bytes, p.adler)
+		p.adler = checksum.adler32(bytes, p.adler)
 		inflate.encode_put(&p.packer, bytes)
 	}
 }

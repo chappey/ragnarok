@@ -1,6 +1,6 @@
 package read
 
-import "lib:document/bundle"
+import "lib:checksum"
 import "lib:document/markdown"
 import "lib:document/model"
 import "lib:fmt"
@@ -154,7 +154,7 @@ section_anchor :: proc "contextless" (b: ^model.Document, block: ^model.Block) -
 @(private = "file")
 section_hash :: proc "contextless" (number: manual.Number) -> u32 {
 	buffer: [24]u8
-	return max(bundle.name_hash(fmt.bprintf(buffer[:], "\x01%i.%i", number.section, number.point)), 1)
+	return max(checksum.fnv32a_fold(fmt.bprintf(buffer[:], "\x01%i.%i", number.section, number.point)), 1)
 }
 
 // Follows a link such as services.md#22.13 to another of our documents. False if it is none.

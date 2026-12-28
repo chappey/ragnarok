@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package css
 
+import "lib:checksum"
 import "lib:strings"
 import "lib:web/html"
 
@@ -646,11 +647,7 @@ nth_read :: proc "contextless" (text: string) -> (step, offset: i16, ok: bool) {
 
 @(private)
 hash :: proc "contextless" (kind: Part_Kind, text: string) -> u32 {
-	h := 0x811C_9DC5 ~ u32(kind)
-	for c in transmute([]u8)text {
-		h = (h ~ u32(c)) * 0x0100_0193
-	}
-	return h
+	return checksum.fnv32a(text, checksum.FNV32 ~ u32(kind))
 }
 
 // Where the rules with that hash are. Each sheet for shadow trees has its own, so that no element looks at those of others.

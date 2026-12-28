@@ -3,6 +3,7 @@ package lib_pdf_export
 
 import "lib:document/pdf"
 import "lib:draw"
+import "lib:filepath"
 import "lib:ipc"
 import "lib:sys"
 import "lib:ui"
@@ -139,18 +140,7 @@ g_save: ipc.Save
 
 @(private)
 file_name :: proc "contextless" () -> string {
-	return name_last(string(g_file.bytes[:g_file.count]))
-}
-
-// What stands behind the last / of a path
-@(private)
-name_last :: proc "contextless" (path: string) -> string {
-	for i := len(path) - 1; i >= 0; i -= 1 {
-		if path[i] == '/' {
-			return path[i + 1:]
-		}
-	}
-	return path
+	return filepath.base(string(g_file.bytes[:g_file.count]))
 }
 
 // Whoever has the time in 12 hours, and lives in the Americas, most likely has the paper from there.
@@ -161,13 +151,7 @@ prefers_letter :: proc "contextless" () -> bool {
 
 // The name of a file with another ending
 name_make :: proc "contextless" (file: string) -> (name: ui.Field) {
-	stem := file
-	for i := len(file) - 1; i > 0; i -= 1 {
-		if file[i] == '.' {
-			stem = file[:i]
-			break
-		}
-	}
+	stem := file[:len(file) - len(filepath.ext(file))]
 	ui.field_set(&name, ipc.name_cut(stem, ipc.NAME_UNITS_MOST - 4))
 	ui.field_put(&name, ".pdf")
 	return
@@ -457,7 +441,7 @@ write_end :: proc "contextless" (source: Source) {
 		trouble_say("Not saved: ", ipc.fs_error_text(error))
 		return
 	}
-	ui.phrase_add(&g_note, "Saved ", name_last(string(w.target.root[:w.target.root_count])), ", ")
+	ui.phrase_add(&g_note, "Saved ", filepath.base(string(w.target.root[:w.target.root_count])), ", ")
 	pages_say(&g_note, w.pages)
 	if pages, ok := source.(Pages); ok {
 		pages.about(&g_note)

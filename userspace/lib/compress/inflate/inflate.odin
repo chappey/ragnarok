@@ -5,6 +5,7 @@ The caller owns the state, pulls the output in chunks, and gives the input piece
 */
 package inflate
 
+import "../../checksum"
 import "base:intrinsics"
 
 RING_BYTES  :: 65536
@@ -178,7 +179,7 @@ trailer_read :: proc "contextless" (d: ^Decoder) {
 checksum_update :: proc "contextless" (d: ^Decoder) {
 	at := d.summed & (RING_BYTES - 1)
 	bytes := d.ring[at:at + d.written - d.summed]
-	d.checksum = adler_32(bytes, d.checksum) if d.format == .Zlib else crc_32(bytes, d.checksum)
+	d.checksum = checksum.adler32(bytes, d.checksum) if d.format == .Zlib else checksum.crc32(bytes, d.checksum)
 	d.summed = d.written
 }
 
