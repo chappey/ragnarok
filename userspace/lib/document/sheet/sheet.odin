@@ -204,8 +204,11 @@ text_put :: proc "contextless" (s: ^Sheet, text: string) -> (put: Text, ok: bool
 	if text == "" {
 		return {}, true
 	}
+	before := raw_data(r.items)
 	texts_room(s, len(text) + s.held, text) or_return
-	copy(r.items[r.count:], text)
+	if raw_data(r.items) == before { // or else it went along, and what was one of the old ones is gone
+		copy(r.items[r.count:], text)
+	}
 	put = {u32(r.count), u32(len(text))}
 	r.count += len(text)
 	return put, true
