@@ -1,5 +1,5 @@
 #+vet !unused-procedures
-package lib_calc
+package lib_formulas
 
 /*
 One formula can read all cells of a sheet hundreds of times, and nobody can wait for that. So whoever has the cells may stop

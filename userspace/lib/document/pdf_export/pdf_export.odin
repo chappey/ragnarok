@@ -1,5 +1,5 @@
 #+vet !unused-procedures
-package lib_paper
+package lib_pdf_export
 
 import "lib:document/pdf"
 import "lib:draw"

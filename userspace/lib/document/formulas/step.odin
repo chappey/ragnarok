@@ -1,5 +1,5 @@
 #+vet !unused-procedures
-package lib_calc
+package lib_formulas
 
 import "lib:math"
 

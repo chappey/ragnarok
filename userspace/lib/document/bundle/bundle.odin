@@ -4,7 +4,7 @@ ZIP archives whose parts name each other: EPUB books and the files of office pro
 loaded into memory of the caller or taken apart as XML while it is unpacked. Nothing in it is believed: what is damaged,
 missing or too long is said, and no path leads out of the archive. No system calls.
 */
-package lib_parts
+package lib_bundle
 
 import "lib:compress/inflate"
 import "lib:compress/zip"

@@ -1,5 +1,5 @@
 #+vet !unused-procedures
-package lib_events
+package lib_calendar
 
 import "lib:fmt"
 
