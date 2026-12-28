@@ -323,11 +323,12 @@ Reflect :: struct {
 	name, attr: string,
 	kind:  enum u8 {
 		Text,
+		Text_Or_Null, // null if the attribute is not there
 		Url,
 		Flag,
 		Number,
 		Word, // one of `words`, or the first of them
-		Word_Or_Null, // null if the attribute is not there
+		Word_Or_Null, // null if the attribute is not there, or if the word is empty
 	},
 	base:  i32, // of a number that is not there
 	words: string,
@@ -475,6 +476,50 @@ REFLECTS := [?]Reflect {
 	{on = .Ul, name = "compact", attr = "compact", kind = .Flag}, {on = .Ul, name = "type", attr = "type"}, {on = .Video, name = "poster", attr = "poster", kind = .Url},
 	{on = .Video, name = "height", attr = "height", kind = .Number}, {on = .Video, name = "width", attr = "width", kind = .Number},
 	{on = .Video, name = "playsInline", attr = "playsinline", kind = .Flag},
+	// https://w3c.github.io/aria/#ARIAMixin
+	// Those with words are as https://github.com/w3c/aria/pull/2484 has them, but one that is not there is null, as in ARIA.
+	{on = .Element, name = "role", attr = "role", kind = .Text_Or_Null}, {on = .Element, name = "ariaBrailleLabel", attr = "aria-braillelabel", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaBrailleRoleDescription", attr = "aria-brailleroledescription", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaColCount", attr = "aria-colcount", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaColIndex", attr = "aria-colindex", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaColIndexText", attr = "aria-colindextext", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaColSpan", attr = "aria-colspan", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaDescription", attr = "aria-description", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaKeyShortcuts", attr = "aria-keyshortcuts", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaLabel", attr = "aria-label", kind = .Text_Or_Null}, {on = .Element, name = "ariaLevel", attr = "aria-level", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaPlaceholder", attr = "aria-placeholder", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaPosInSet", attr = "aria-posinset", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaRelevant", attr = "aria-relevant", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaRoleDescription", attr = "aria-roledescription", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaRowCount", attr = "aria-rowcount", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaRowIndex", attr = "aria-rowindex", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaRowIndexText", attr = "aria-rowindextext", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaRowSpan", attr = "aria-rowspan", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaSetSize", attr = "aria-setsize", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaValueMax", attr = "aria-valuemax", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaValueMin", attr = "aria-valuemin", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaValueNow", attr = "aria-valuenow", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaValueText", attr = "aria-valuetext", kind = .Text_Or_Null},
+	{on = .Element, name = "ariaAtomic", attr = "aria-atomic", kind = .Word_Or_Null, words = "false true"},
+	{on = .Element, name = "ariaAutoComplete", attr = "aria-autocomplete", kind = .Word_Or_Null, words = "none inline list both"},
+	{on = .Element, name = "ariaBusy", attr = "aria-busy", kind = .Word_Or_Null, words = "false true"},
+	{on = .Element, name = "ariaChecked", attr = "aria-checked", kind = .Word_Or_Null, words = " true false mixed"},
+	{on = .Element, name = "ariaCurrent", attr = "aria-current", kind = .Word_Or_Null, words = "true false page step location date time"},
+	{on = .Element, name = "ariaDisabled", attr = "aria-disabled", kind = .Word_Or_Null, words = "false true"},
+	{on = .Element, name = "ariaExpanded", attr = "aria-expanded", kind = .Word_Or_Null, words = " true false"},
+	{on = .Element, name = "ariaHasPopup", attr = "aria-haspopup", kind = .Word_Or_Null, words = "false true menu dialog listbox tree grid"},
+	{on = .Element, name = "ariaHidden", attr = "aria-hidden", kind = .Word_Or_Null, words = "false true"},
+	{on = .Element, name = "ariaInvalid", attr = "aria-invalid", kind = .Word_Or_Null, words = "true false spelling grammar"},
+	{on = .Element, name = "ariaLive", attr = "aria-live", kind = .Word_Or_Null, words = "off polite assertive"},
+	{on = .Element, name = "ariaModal", attr = "aria-modal", kind = .Word_Or_Null, words = "false true"},
+	{on = .Element, name = "ariaMultiLine", attr = "aria-multiline", kind = .Word_Or_Null, words = "false true"},
+	{on = .Element, name = "ariaMultiSelectable", attr = "aria-multiselectable", kind = .Word_Or_Null, words = "false true"},
+	{on = .Element, name = "ariaOrientation", attr = "aria-orientation", kind = .Word_Or_Null, words = " horizontal vertical"},
+	{on = .Element, name = "ariaPressed", attr = "aria-pressed", kind = .Word_Or_Null, words = " true false mixed"},
+	{on = .Element, name = "ariaReadOnly", attr = "aria-readonly", kind = .Word_Or_Null, words = "false true"},
+	{on = .Element, name = "ariaRequired", attr = "aria-required", kind = .Word_Or_Null, words = "false true"},
+	{on = .Element, name = "ariaSelected", attr = "aria-selected", kind = .Word_Or_Null, words = " true false"},
+	{on = .Element, name = "ariaSort", attr = "aria-sort", kind = .Word_Or_Null, words = "none ascending descending other"},
 }
 
 @(private)
@@ -484,6 +529,10 @@ reflect_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	value, has := attr_of(d, id, r.attr)
 	switch r.kind {
 	case .Text:
+	case .Text_Or_Null:
+		if !has {
+			return js.NULL, true
+		}
 	case .Flag: return js.bool_value(has), true
 	case .Url:
 		if has {
@@ -503,6 +552,9 @@ reflect_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 			return js.NULL, true
 		}
 		word, _ := word_of(r.words, value)
+		if word == "" && r.kind == .Word_Or_Null {
+			return js.NULL, true
+		}
 		return text_value(vm, word)
 	}
 	return text_value(vm, value)
@@ -563,7 +615,7 @@ reflect_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 		}
 		return js.UNDEFINED, attr_drop(d, id, r.attr)
 	case .Number: v = js.int_value(js.to_int32(vm, v) or_return)
-	case .Word_Or_Null:
+	case .Text_Or_Null, .Word_Or_Null:
 		if js.is_nullish(v) {
 			return js.UNDEFINED, attr_drop(d, id, r.attr)
 		}
