@@ -1665,7 +1665,7 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 | `doc` | The documents |
 | `doc services` | The headings of one, with their numbers |
 | `doc services 22.13`, `doc abi 4` | That point, or all of that section |
-| `doc style naming lexicon` | The section with that title, for those without a number |
+| `doc coding-style file headers` | The section with that title, for those without a number |
 | `doc 22.13` | Which documents have that number |
 | `doc tcp_listen`, `doc wallpaper picture` | Where all of the words are in one paragraph: a line for each, with its section, first those that have them in their title |
 | `doc services wallpaper` | The same in one document |

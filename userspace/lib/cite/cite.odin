@@ -9,7 +9,7 @@ import "../fmt"
 
 // By name. Their files in docs/ have the same names in small letters, and .md behind them.
 @(rodata)
-documents := [?]string{"ABI", "Architecture", "Drivers", "Foundations", "Interfaces", "Program", "Security", "Services", "Style"}
+documents := [?]string{"ABI", "Architecture", "Coding-Style", "Drivers", "Foundations", "Interfaces", "Program", "Security", "Services"}
 
 // 22 or 22.13. The zero value is none.
 Number :: struct {

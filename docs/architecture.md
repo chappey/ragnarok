@@ -23,7 +23,7 @@ Three working rules guide the kernel right now:
 | Area | Current state |
 |---|---|
 | Boot | UEFI application; exits boot services and takes over the machine |
-| Size | About 350,000 lines of Odin (December 2026): 18,000 in the kernel with its drivers, the rest in userspace and `meta/` |
+| Size | About 390,000 lines of Odin (December 2026): 18,000 in the kernel with its drivers, the rest in userspace and `meta/` |
 | Memory | Custom x86-64 page tables covering RAM; W^X enforced, guard pages on stacks, one boot arena carved from the largest free memory run (never freed) |
 | Devices | AMD IOMMU isolates DMA per device where present; Intel IOMMU not yet implemented |
 | Cores | All cores run from one shared ready queue; 10 ms round-robin preemption at equal priority |
@@ -67,8 +67,8 @@ The goal of package boundaries is to keep each subsystem understandable on its o
 | `arch` | CPU instructions, GDT/IDT, page-table bits, interrupt/syscall entry, TSC, local APIC, ticket spinlocks | AMD64 APM |
 | `log` | Kernel log buffer, COM1 output, integer formatting, bounded timeout waits | PC16550D |
 | `uefi` | Boot services handover, memory map, firmware framebuffer | UEFI |
-| `acpi` | Table discovery/parsing, power-off, reset, and batteries behind the embedded controller | ACPI |
 | `memory` | Physical page bitmap, virtual address spaces, DMA buffers, PE loader | AMD64 APM vol. 2 ch. 5; PE |
+| `acpi` | Table discovery/parsing, power-off, reset, and batteries behind the embedded controller | ACPI |
 | `interrupt` | Core list, interrupt vector allocation, IOAPIC | ACPI, 82093AA |
 | `thread` | SMP bring-up, scheduler, events, mutexes, TLB shootdown | AMD64 APM |
 | `pci` | Config space, BARs, MSI-X/MSI, AMD IOMMU | PCI Express, AMD IOMMU |
@@ -243,7 +243,7 @@ Both are registered in `lib:tool` with their name, description, options, argumen
 ### Boundaries Between Packages
 
 - Drivers never import each other. They communicate through the shared registries (`block`, `input`, `usb`, `audio`) or get wired together in `kernel`.
-- The primary file of a package states its public interface and what it owns. Internal helpers are either marked `@(private)` (when protecting real invariants or hiding backend glue) or prefixed with `_` to signal "internal, no stability contract." Don't lock down internals out of habit when nobody else owns the codebase.
+- The primary file of a package states its public interface and what it owns. What other packages must not use is marked `@(private)`.
 - Spec-mandated wire formats and hardware register layouts go in `spec.odin` with spec citations and `#assert` size/offset checks, separate from logic.
 - Only `memory` hands out physical/virtual memory, and only `arch` and `lib:sys` hold assembly, with two narrow exceptions for single CPU instructions: AES/PCLMUL in `lib:crypto/cipher`, and `RDRAND` in `lib:crypto/random`.
 
@@ -258,6 +258,6 @@ Both are registered in `lib:tool` with their name, description, options, argumen
 - **A few at a time:** at most 8 compilers run at once (`-j<n>`), those that took longest the last time first.
 - **Three profiles:** `--release` (`-o:speed`) is the default and what `usb` and `deploy` make. `--fast` (`-o:minimal`) takes a few seconds for everything, but its programs are slower and their stack frames somewhat larger. `--debug` is for a debugger. The release kernel has no DWARF line numbers, as the compiler makes other code with `-debug`; on `--fast` or `--debug` builds, `llvm-symbolizer --obj=build/cache/BOOTX64.EFI <0x140000000 + OFF>` resolves kernel panic offsets.
 - **Programs that are put away:** A program in `AWAY` instead of `PROGRAMS` (`meta/build.odin`) stays in the repository and is still checked, but no system has it. Moving its name from one list to the other is all there is to do: `meta` tells `lib:tool`, whose `app_next` and `app_find` leave it out, so the launcher, the terminal and the bridge do not know it either. `build --all` builds a system with those as well. *(This works for apps that the launcher starts by itself (Services 5.10). One that the window manager opens has a line there too, which nothing asks for then. `browse`, `edit`, `files`, `play` and `view` cannot be put away, as other programs open them by name.)*
-- **Checks:** `odin run meta -- check` type-checks every package with all vet flags, cross-checks `meta` for Windows and Linux, and verifies all document citations ([Style](style.md#correctness-and-verification)).
+- **Checks:** `odin run meta -- check` type-checks every package with all vet flags, cross-checks `meta` for Windows and Linux, and verifies all document citations ([Contributing](../CONTRIBUTING.md#before-each-commit)).
 
 Host-specific code is isolated to `meta/host_windows.odin` and `meta/host_linux.odin`. The Linux file type-checks, though it has not yet been run on a real Linux host.

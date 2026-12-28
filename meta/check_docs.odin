@@ -32,7 +32,7 @@ docs_check :: proc() -> (faults: int) {
 	known: map[string]Document
 	cited: [len(cite.documents)]Document
 	paths: [dynamic]string
-	append(&paths, "README.md")
+	append(&paths, "README.md", "CONTRIBUTING.md")
 	for folder in DOCS_FOLDERS {
 		files_below(folder, &paths)
 	}

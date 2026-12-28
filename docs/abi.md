@@ -13,7 +13,7 @@ This interface is small because the kernel delegates almost everything to usersp
 
 ## 2 Handles
 
-- **2.1** A handle is a `u32` from `1` to `255` local to the task's handle table. `0` is invalid/none. Allocation always picks the lowest free slot.
+- **2.1** A handle is a `u32` from `1` to `255` (`1023` for `init`) local to the task's handle table. `0` is invalid/none. Allocation always picks the lowest free slot.
 - **2.2** Each handle references an `Event`, `Region`, or `Task` with a `Rights` bitmask. The underlying kernel object lives until every handle, mapping, and active wait referencing it is gone.
 
 | Right | Bit | `Event` | `Region` | `Task` |

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Checks a commit message: "Category: Summary", 72 columns, no merges.
-# The rules are in docs/style.md, "Commits".
+# The rules are in CONTRIBUTING.md, "Commits".
 # Enable once per clone: git config core.hooksPath .githooks
 
 file=$1

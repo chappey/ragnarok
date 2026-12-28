@@ -141,7 +141,7 @@ Short-duration mutual exclusion between CPU cores.
 
 | Structure | Why it is not here yet |
 |---|---|
-| Balanced tree / maple tree | A task has at most 64 mappings; a linear scan over 64 entries is faster and simpler than a tree. |
+| Balanced tree / maple tree | A task has at most 128 mappings, and a linear scan over so few is simple and fast enough. |
 | Timer heap | Each core keeps a short list of sleeping threads; `N` is small. |
 | Growable dynamic array | Fixed boot capacities (1.3). |
 

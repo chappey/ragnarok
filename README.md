@@ -8,7 +8,7 @@
 
 A single-user x86-64 desktop operating system written from scratch in [Odin](https://odin-lang.org).
 
-The kernel has 11 syscalls and about 15,000 lines of code, including its device drivers, which run in Ring 0. Filesystems, networking, audio mixing, and the window manager are separate Ring 3 programs. A program starts with no access to anything and can only use the files, devices, and windows it was explicitly given.
+The kernel has 11 syscalls and about 18,000 lines, including its device drivers, which run in Ring 0. Filesystems, networking, audio mixing, and the window manager are separate Ring 3 programs. A program starts with no access to anything and can only use the files, devices, and windows it was explicitly given.
 
 The kernel interface is small; the project is not. As of December 2026 the repository has about 390,000 lines of Odin, most of it in 58 programs and the libraries they share. The web browser and its HTML, CSS, and layout libraries alone are larger than the kernel.
 
@@ -84,7 +84,8 @@ Window management uses the `Super` key: `Super+Q` opens a terminal, `Super+R` op
 - [Writing a program](docs/program.md): guide to building apps and tools for Ragnarök
 - [Security](docs/security.md): threat model, capability grants, and known gaps
 - [Services](docs/services.md): specifications for every userspace service, library, and built-in program
-- [Style](docs/style.md): coding, naming, verification, and commit conventions
+- [Coding style](docs/coding-style.md): names, comments, and other conventions of the code
+- [Contributing](CONTRIBUTING.md): checks, reviews, and commits
 - Editor setup: [OLS](docs/setup/ols.md) and [Helix](docs/setup/helix.md)
 
 ## License
