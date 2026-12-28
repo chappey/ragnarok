@@ -29,7 +29,7 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 	log.serial_puts("\n=== Ragnarok ===\n")
 
 	if st.con_out != nil {
-		st.con_out->clear_screen() // of what the firmware says about starting us
+		st.con_out->clear_screen() // removes the firmware's boot messages
 	}
 	bs := st.boot_services
 
@@ -48,7 +48,7 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 
 	memory_map, left := uefi.boot_services_exit(image_handle, bs)
 	arch.cli()
-	display.init(g_framebuffer) // there may be no COM1
+	display.init(g_framebuffer) // before any error, as there may be no COM1
 	if !left {
 		boot_panic("ExitBootServices failed")
 	}
@@ -84,7 +84,8 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 	arch.stack_switch(memory.stack_push(BOOT_STACK_PAGES), kernel_main)
 }
 
-// Before there is a clock, or any way to handle an exception.
+// For errors before the clock and the exception handler work. Powers off only if COM1 has the message; otherwise the
+// screen must stay readable.
 boot_panic :: proc "contextless" (why: string) -> ! {
 	display.puts("ERR: ")
 	display.puts(why)
@@ -92,12 +93,12 @@ boot_panic :: proc "contextless" (why: string) -> ! {
 	if log.g_serial_present {
 		acpi.poweroff()
 	}
-	for { // or nobody could read it
+	for {
 		arch.hlt()
 	}
 }
 
-// Runs on our own stack and page tables; nothing of the firmware is left.
+// Runs on the kernel's own stack and page tables.
 kernel_main :: proc "c" () -> ! {
 	memory.arena_place()
 	fb := g_framebuffer
@@ -141,8 +142,7 @@ kernel_main :: proc "c" () -> ! {
 	pci.init()
 	log.line("INFO", "PCI enumerated ", u64(len(pci.g_devs)), " devices")
 
-	// A system on a stick is a guest: the disks inside belong to another one, so their controller is not even
-	// started. Drivers 8.7
+	// Booted from a USB drive, the internal disks belong to another system, so leave their controller off. Drivers 8.7
 	if g_image.medium == .Other {
 		nvme.init()
 	} else {

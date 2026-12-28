@@ -3,22 +3,22 @@ package kernel
 import "kernel:arch"
 import "kernel:memory"
 
-// Who called whom, from the tables that the compiler adds for each procedure: there are no frame pointers to follow.
-// https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64
-// Not done: a stop in the last instructions of a procedure, after it gave up its stack, hides one caller.
-// For a program all of it, tables too, is whatever that wrote there: each number is read once, at an address that is
-// looked up first, and every loop has an end.
+/*
+Unwinds the stack with the compiler's unwind tables, as there are no frame pointers. The tables and stack of a program are
+untrusted: every value is read once, through a checked address, and every loop is bounded. Epilogues are not handled: a
+stop in one hides one caller. https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64
+*/
 
 Runtime_Function :: struct {
-	begin, end, unwind: u32, // from the start of the image
+	begin, end, unwind: u32, // offsets into the image
 }
 
 // https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64#struct-unwind_info
 Unwind_Info :: struct {
 	version_flags: u8, // 3 and 5 bits
 	prolog:        u8,
-	count:         u8, // of codes
-	frame:         u8, // a register, and what it is above RSP in units of 16
+	count:         u8, // number of unwind codes
+	frame:         u8, // frame register in bits 3:0, and its offset from RSP in units of 16 bytes in bits 7:4
 }
 UNWIND_CHAINED :: u8(4)
 
@@ -39,8 +39,8 @@ Unwind_Op :: enum u8 {
 Walk :: struct {
 	using image: memory.Code,
 	rip:       u64,
-	registers: [16]u64, // in the order of the instruction set. The fourth is RSP
-	inner:     bool, // stopped by itself, and not in a call
+	registers: [16]u64, // by register number, so RSP is at 4
+	inner:     bool, // the innermost frame, whose RIP is not a return address
 }
 
 RSP :: 4
@@ -49,11 +49,11 @@ walk_begin :: proc "contextless" (f: ^arch.Interrupt_Frame, image: memory.Code) 
 	return {image, f.rip, {f.rax, f.rcx, f.rdx, f.rbx, f.rsp, f.rbp, f.rsi, f.rdi, f.r8, f.r9, f.r10, f.r11, f.r12, f.r13, f.r14, f.r15}, true}
 }
 
-// Goes to the caller. False at the end, or where the stack makes no sense.
+// Moves to the caller. False at the end of the stack, or if it cannot be followed.
 // https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64#unwind-procedure
 walk_up :: proc "contextless" (w: ^Walk) -> bool {
 	if w.rip - w.base < w.size {
-		at := u32(w.rip - w.base) - (0 if w.inner else 1) // a call can be the last instruction
+		at := u32(w.rip - w.base) - (0 if w.inner else 1) // a return address can be past the end of its procedure
 		if f, found := function_at(w, at); found {
 			past := at - f.begin if w.inner else max(u32)
 			for depth := 0; f != {} && depth < 8; depth += 1 {
@@ -63,7 +63,7 @@ walk_up :: proc "contextless" (w: ^Walk) -> bool {
 		} else {
 			unlisted_unwind(w)
 		}
-	} else if !w.inner { // or it called something that is no code, and that has not touched the stack
+	} else if !w.inner { // the innermost RIP may be a bad call target, with the return address on top of the stack
 		return false
 	}
 	w.rip = walk_read(w, w.registers[RSP], u64) or_return
@@ -72,12 +72,12 @@ walk_up :: proc "contextless" (w: ^Walk) -> bool {
 	return w.rip - w.base < w.size
 }
 
-UNLISTED_WORDS :: u64(32) // our choice: more than a failed check has
-UNLISTED_BYTES :: u64(1024) // our choice: of the code of one
+UNLISTED_WORDS :: u64(32) // our choice: stack words to search, more than a failed bounds check uses
+UNLISTED_BYTES :: u64(1024) // our choice: the longest code of an unlisted procedure
 
-// The compiler lists neither what never moves the stack nor what never returns, such as a failed check of bounds, which
-// has old numbers in its part of the stack. So the caller is the first address there that is behind a call to right here.
-// Without one it is on top, as for what is only called through a pointer.
+// Finds the return address of a procedure without unwind data: one that never moves the stack, or never returns, such as a
+// failed bounds check, whose stack can hold stale values. Takes the first value that follows a call to this procedure. If
+// there is none, as after a call through a pointer, the return address is taken from the top of the stack.
 unlisted_unwind :: proc "contextless" (w: ^Walk) {
 	for i in 0 ..< UNLISTED_WORDS {
 		back, ok := walk_read(w, w.registers[RSP] + i * 8, u64)
@@ -87,7 +87,7 @@ unlisted_unwind :: proc "contextless" (w: ^Walk) {
 		if back - w.base >= w.size {
 			continue
 		}
-		call: [5]u8 // E8, and how far from behind it. AMD64 APM vol. 3, 3, CALL (Near)
+		call: [5]u8 // E8, then the target relative to the next instruction. AMD64 APM vol. 3, 3, CALL (Near)
 		for &byte, at in call {
 			byte, _ = walk_read(w, back - 5 + u64(at), u8)
 		}
@@ -99,7 +99,7 @@ unlisted_unwind :: proc "contextless" (w: ^Walk) {
 	}
 }
 
-// Not found: one that never moves the stack, or never returns.
+// Binary search for the procedure at an offset. Not found if it has no unwind data.
 function_at :: proc "contextless" (w: ^Walk, at: u32) -> (f: Runtime_Function, found: bool) {
 	low, high := u64(0), u64(w.functions_bytes) / size_of(Runtime_Function)
 	for low < high {
@@ -123,12 +123,12 @@ function_read :: proc "contextless" (w: ^Walk, at: u64) -> (f: Runtime_Function,
 	return f, true
 }
 
-// Takes back what the first `past` bytes of a procedure did to the stack. Returns the entry that this one goes on from.
+// Reverses the prologue operations within the first `past` bytes of a procedure. Returns the chained entry, or zero.
 unwind_codes_apply :: proc "contextless" (w: ^Walk, f: Runtime_Function, past: u32) -> (chained: Runtime_Function, ok: bool) {
 	start := w.base + u64(f.unwind)
 	info := transmute(Unwind_Info)walk_read(w, start, u32) or_return
 	codes := start + size_of(Unwind_Info)
-	word :: proc "contextless" (w: ^Walk, codes: u64, i: int) -> u64 { // 0 where nothing is
+	word :: proc "contextless" (w: ^Walk, codes: u64, i: int) -> u64 { // 0 if it cannot be read
 		value, _ := walk_read(w, codes + u64(i) * 2, u16)
 		return u64(value)
 	}
@@ -140,7 +140,7 @@ unwind_codes_apply :: proc "contextless" (w: ^Walk, f: Runtime_Function, past: u
 	for i := 0; i < int(info.count); {
 		code := transmute([2]u8)walk_read(w, codes + u64(i) * 2, u16) or_return
 		op, extra := Unwind_Op(code[1] & 15), code[1] >> 4
-		done := u32(code[0]) <= past // it ran before the stop
+		done := u32(code[0]) <= past // it had run when the procedure stopped
 		next := i + 1
 		switch op {
 		case .Push:
@@ -181,8 +181,8 @@ unwind_codes_apply :: proc "contextless" (w: ^Walk, f: Runtime_Function, past: u
 	return {}, true
 }
 
-// A number at a multiple of its size, so that it is in one page. That of a program is read where it is in RAM, as the
-// processor keeps the kernel from its addresses. Foundations 13.3
+// Reads an aligned value, which therefore lies in one page. Reads a program's memory through its physical address, as SMAP
+// blocks its virtual ones. Foundations 13.3
 walk_read :: proc "contextless" (w: ^Walk, at: u64, $T: typeid) -> (value: T, ok: bool) {
 	if at % size_of(T) != 0 {
 		return

@@ -9,19 +9,19 @@ import "kernel:thread"
 import "kernel:virtio_gpu"
 import "lib:ipc"
 
-// The screen as programs see it: pixels, and a page to say what is new. A graphics card is told of every
-// picture; without one the pixels are the firmware's framebuffer. Kernel ABI 6.3, Drivers 4
+// The screen as programs see it: pixels, and a page that says which parts changed. virtio-gpu is told of every
+// frame; without it, the pixels are the firmware's framebuffer. Kernel ABI 6.3, Drivers 4
 
 SCREEN_PIXELS_MOST :: 3840 * 2160 // our choice
-GPU_DATA_MOST :: 40 << 20 // our choice: a picture of that size, and what goes to the card meanwhile
+GPU_DATA_MOST :: 40 << 20 // our choice: a frame of SCREEN_PIXELS_MOST and the commands sent with it
 
 #assert(ipc.PARTS_MOST == virtio_gpu.PARTS_MOST && ipc.POINTER_SIZE == virtio_gpu.POINTER_SIZE)
 #assert(size_of(ipc.Part) == size_of(virtio_gpu.Rect) && ipc.MONITORS_MOST == virtio_gpu.MONITORS_MOST)
 
 g_display:         ^ipc.Display
-g_display_wake:    thread.Event // by the card, or the program
-g_display_arrived: thread.Event // for the program
-g_gpu:            ^ipc.Gpu_Card // nil: the card has no 3D
+g_display_wake:    thread.Event // raised by the card or the program
+g_display_arrived: thread.Event // raised for the program
+g_gpu:            ^ipc.Gpu_Card // nil if the card has no 3D
 g_gpu_arrived:    thread.Event
 
 screen_start :: proc "contextless" (init: ^task.Task, s: ^ipc.System) {
@@ -53,14 +53,14 @@ screen_start :: proc "contextless" (init: ^task.Task, s: ^ipc.System) {
 	}
 }
 
-// The log, until a program shows its first picture
+// Draws the log until a program shows its first frame.
 screen_log :: proc "contextless" (c: u8) {
 	if d := g_display; d == nil || intrinsics.atomic_load(&d.given.count) == 0 {
 		display.draw(c)
 	}
 }
 
-// Writes down what size the screen wants now.
+// Updates the screen size and monitor layout from the card. False if the card does not answer.
 screen_size_update :: proc "contextless" (s: ^ipc.System) -> bool {
 	monitors, width, height := virtio_gpu.monitors() or_return
 	new := ipc.Screen{width = width, height = height, pitch = width, monitor_count = u32(monitors.count)}
@@ -82,7 +82,7 @@ screen_run :: proc "contextless" () -> ! {
 	pointer, shapes := [2]u16{}, u32(0)
 	warned := false
 	for {
-		busy := false // after waiting for the card, look again, as that takes back events of others
+		busy := false // waiting for the card consumes g_display_wake, so check everything again after that
 		if virtio_gpu.is_news() {
 			busy = true
 			if screen_size_update(g_system) {
@@ -100,13 +100,13 @@ screen_run :: proc "contextless" () -> ! {
 		}
 		if given := intrinsics.atomic_load(&d.given.count); given != shown {
 			busy = true
-			parts: [ipc.PARTS_MOST]virtio_gpu.Rect // our copy, as the program can still write there
+			parts: [ipc.PARTS_MOST]virtio_gpu.Rect // a private copy, as the program can still write to the original
 			for &part, i in parts {
 				part = virtio_gpu.Rect(intrinsics.volatile_load(&d.parts[i]))
 			}
 			count := min(intrinsics.volatile_load(&d.part_count), ipc.PARTS_MOST)
 			ok := virtio_gpu.show(intrinsics.volatile_load(&d.width), intrinsics.volatile_load(&d.height), parts[:count])
-			if !ok && !warned { // once, as the program could fill the log
+			if !ok && !warned { // once, so that a program cannot flood the log
 				log.line("WARN", "Screen: a frame could not be shown")
 				warned = true
 			}
@@ -126,7 +126,7 @@ screen_run :: proc "contextless" () -> ! {
 	}
 }
 
-// Before the first line of a panic: from now on the framebuffer is what is seen.
+// Switches the screen back to the firmware's framebuffer, for a panic.
 screen_panic :: proc "contextless" () {
 	virtio_gpu.stop()
 	display.reset()

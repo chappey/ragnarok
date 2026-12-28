@@ -15,7 +15,7 @@ import "kernel:thread"
 import "kernel:usb"
 import "lib:ipc"
 
-// What the kernel knows of the machine, written down whenever somebody asks for it. Only to be read.
+// Fills a read-only page with the state of the system whenever a program asks for it.
 
 g_telemetry:        ^ipc.Telemetry
 g_telemetry_notify: thread.Event
@@ -26,9 +26,9 @@ telemetry_start :: proc "contextless" () -> ^ipc.Telemetry {
 	return g_telemetry
 }
 
-BATTERIES_US :: u64(30_000_000) // our choice: the controller is slow, and so is a battery
+BATTERIES_US :: u64(30_000_000) // our choice: the controller is slow to answer, and a battery slow to change
 
-// What the embedded controller said last, asked every now and then
+// Returns the state of the batteries, read from the embedded controller at most every BATTERIES_US.
 @(private = "file")
 batteries :: proc "contextless" () -> [ipc.BATTERIES_MOST]ipc.Battery_Info {
 	@(static) known: [ipc.BATTERIES_MOST]ipc.Battery_Info
@@ -55,7 +55,7 @@ batteries :: proc "contextless" () -> [ipc.BATTERIES_MOST]ipc.Battery_Info {
 
 telemetry_fill :: proc "contextless" () {
 	t := g_telemetry
-	charge := batteries() // before anybody who reads has to wait for us
+	charge := batteries() // slow, so before `version` makes readers wait
 	intrinsics.atomic_add(&t.version, 1)
 	t.now_us = arch.tsc_us()
 	t.pages_free, t.pages_all = memory.g_pages_free, memory.g_pages_all
@@ -139,7 +139,7 @@ telemetry_fill :: proc "contextless" () {
 		}
 	}
 	for &row, i in t.partitions {
-		now: ipc.Partition_Info // whole before it is there: init takes an empty row for a disk that was pulled out
+		now: ipc.Partition_Info // built first, then stored: init takes an empty row for a disk that was removed
 		if p, there := block.partition_at(u64(i)); there {
 			now = {
 				name       = p.name,

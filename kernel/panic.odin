@@ -7,7 +7,7 @@ import "kernel:log"
 import "kernel:memory"
 import "kernel:task"
 
-// The exception handler: a breakpoint resumes, a task ends, anything else is a panic.
+// The exception handler: a breakpoint resumes, an exception in a program ends its task, and any other is a panic.
 
 // AMD64 APM vol. 2, 8.2
 g_exc_names := [32]string{
@@ -66,9 +66,9 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	}
 
 	name := g_exc_names[f.vector] if f.vector < 32 else "Unknown Exception"
-	if f.cs & 3 != 0 && f.vector != 2 && f.vector != 8 && f.vector != 18 { // those are the machine's
+	if f.cs & 3 != 0 && f.vector != 2 && f.vector != 8 && f.vector != 18 { // NMI, #DF and #MC are not the program's fault
 		cr2 := arch.read_cr2()
-		arch.sti() // the program has stopped for good, and other cores may want something of this one
+		arch.sti() // the task does not resume, and must not hold up a TLB shootdown
 		log.line("WARN", name, " at RIP=", log.Hex(f.rip), " CR2=", log.Hex(cr2), " ERR=", log.Hex(f.err_code), " RSP=", log.Hex(f.rsp))
 		stack_trace_log(f)
 		task.fault("ended by the processor")
@@ -108,7 +108,7 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 		image.functions, image.functions_bytes = pe.functions, pe.functions_bytes
 	}
 	w := walk_begin(f, image)
-	for i := 0; i < CALLERS_MOST && walk_up(&w); i += 1 { // from the start of the image, as meta sym shows them
+	for i := 0; i < CALLERS_MOST && walk_up(&w); i += 1 { // as offsets into the image, for meta sym
 		display.put_digits(w.rip - 1 - g_image.base)
 		display.puts("\n  " if i % 4 == 3 else "  ")
 	}
@@ -116,9 +116,11 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 	panic_end()
 }
 
-CALLERS_MOST :: 16 // our choice. Each is in its call and not behind it, where another procedure can begin
+// Our choice. Traces print the return address minus 1, which is inside the call: the return address itself can belong to
+// the next procedure.
+CALLERS_MOST :: 16
 
-// Who called what a program was doing. No registers, as they can hold a key, and the log gets to the disk.
+// Logs the call stack of a program. Leaves out the registers: they can hold keys, and the log is written to disk.
 stack_trace_log :: proc "contextless" (f: ^arch.Interrupt_Frame) {
 	parts: [1 + 2 * CALLERS_MOST]log.Part
 	parts[0] = "  called from"
@@ -133,20 +135,20 @@ stack_trace_log :: proc "contextless" (f: ^arch.Interrupt_Frame) {
 	}
 }
 
-// Ends the machine's work for something that no program can put right.
+// Halts the system for an error that it cannot recover from.
 panic :: proc "contextless" (why: string) -> ! {
 	arch.panic(why)
 }
 
 panic_begin :: proc "contextless" () {
 	arch.cli()
-	if intrinsics.atomic_exchange(&g_panicking, true) { // another core was first, and stops us
+	if intrinsics.atomic_exchange(&g_panicking, true) { // another core is already in a panic
 		for {
 			arch.hlt()
 		}
 	}
 	arch.apic_stop_others()
-	arch.g_locks_on = false // whoever holds one has stopped
+	arch.g_locks_on = false // a stopped core may hold one
 	screen_panic()
 	display.color_set(display.COL_WHITE, display.COL_RED)
 	display.puts("\n!!! RAGNAROK KERNEL PANIC !!!\n")

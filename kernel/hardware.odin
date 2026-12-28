@@ -20,28 +20,27 @@ import "kernel:virtio_net"
 import "lib:ipc"
 import "lib:sys"
 
-// The hardware as init sees it: six interfaces, and a seventh if whoever runs the machine
-// attached a channel to it. Each is some memory and events. The drivers know nothing of programs, and
-// nothing that a program writes there is trusted. Kernel ABI 6
+// Connects the drivers to init, through shared memory and events for each kind of hardware. The drivers know
+// nothing of programs, and nothing a program writes there is trusted. Kernel ABI 6
 
 g_system:         ^ipc.System
 g_system_wake:    thread.Event
 g_system_notify:  thread.Event
-g_console_wake:   thread.Event // a key, the mouse, COM1, or a program that wants something put there
+g_console_wake:   thread.Event // raised on input, COM1 interrupts, and serial output from a program
 
 g_channels: [ipc.BLOCK_CHANNELS]Channel
 
 Channel :: struct {
-	mutex:           thread.Mutex, // held while the disk moves something
+	mutex:           thread.Mutex, // held during disk I/O
 	memory:          ^ipc.Block_Channel,
 	arrived, notify: thread.Event,
 	number:          u64,
-	partition:       block.Partition, // the zero one while it is not bound
+	partition:       block.Partition, // zero while unbound
 	writable:        bool,
-	system:          bool, // it is what the machine started from, to be replaced
+	system:          bool, // may write to the boot partition, to replace the system
 }
 
-// Whole zeroed pages that the kernel shares, and never frees.
+// Allocates zeroed whole pages to share with a program. Never freed.
 shared_alloc :: proc "contextless" ($T: typeid) -> ^T {
 	return (^T)(uintptr(memory.boot_push_pages(int(memory.pages_of(size_of(T))))))
 }
@@ -63,7 +62,7 @@ hardware_run :: proc "contextless" () -> ! {
 	task.g_init = init
 
 	RAISE :: task.Rights{.Write, .Grant}
-	s.wake = auto_cast task.grant(init, &g_system_wake, {.Read, .Write, .Grant}) // its programs raise it too
+	s.wake = auto_cast task.grant(init, &g_system_wake, {.Read, .Write, .Grant}) // programs that init starts raise it too
 	s.notify = auto_cast task.grant(init, &g_system_notify, RAISE)
 	s.telemetry = region_grant(init, telemetry_start(), size_of(ipc.Telemetry), {.Read, .Grant})
 	s.telemetry_notify = auto_cast task.grant(init, &g_telemetry_notify, RAISE)
@@ -112,7 +111,7 @@ hardware_run :: proc "contextless" () -> ! {
 	}
 }
 
-// A program that is part of the kernel, in whole pages.
+// Copies a program embedded in the kernel to whole pages.
 image_region :: proc "contextless" (image: []u8) -> ^memory.Region {
 	pages := memory.pages_of(u64(len(image)))
 	start := memory.boot_push_pages(int(pages))
@@ -165,8 +164,8 @@ system_request_handle :: proc "contextless" (s: ^ipc.System) {
 
 // -- block --
 
-// Points a channel at another partition. False if there is none, or if the disk still has the last command: that can
-// take 30 s, and nothing here waits for it.
+// Binds a channel to a partition. False if there is no such partition, or if a request is still running: that can take
+// 30 s, and the caller must not block.
 channel_bind :: proc "contextless" (c: ^Channel, number: u64, writable, system: bool) -> (there: bool) {
 	if !thread.mutex_try(&c.mutex) {
 		return false
@@ -192,7 +191,7 @@ block_run :: proc "contextless" () -> ! {
 			continue
 		}
 		thread.mutex_lock(&c.mutex)
-		// channel_bind may have been faster, and the request was for the partition before
+		// channel_bind may have run first, which cancels a request to the old partition.
 		if intrinsics.atomic_load(&c.memory.turn) != .Requested {
 			thread.mutex_unlock(&c.mutex)
 			continue
@@ -240,7 +239,7 @@ console_run :: proc "contextless" () -> ! {
 			ipc.event_push(&g_input.events, input_event(event))
 			news = true
 		}
-		if acpi.button_take() { // as the key for it on a keyboard. HID Usage Tables 1.7, 10
+		if acpi.button_take() { // reported as the keyboard's power key. HID Usage Tables 1.7, 10
 			ipc.event_push(&g_input.events, {kind = .Key, code = KEY_POWER, down = true})
 			ipc.event_push(&g_input.events, {kind = .Key, code = KEY_POWER})
 			news = true
@@ -252,7 +251,7 @@ console_run :: proc "contextless" () -> ! {
 		s := g_serial
 		serial_receive(s, &typed)
 		if ready := intrinsics.atomic_load(&s.put.count) - put; ready > ipc.SERIAL_BYTES {
-			put += ready // that cannot be: begin anew from there
+			put += ready // an invalid count: skip to it
 		} else {
 			for _ in 0 ..< ready {
 				log.serial_putc(s.put_bytes[put % ipc.SERIAL_BYTES])
@@ -267,12 +266,12 @@ console_run :: proc "contextless" () -> ! {
 	}
 }
 
-// Passes on what has arrived at COM1. `typed` counts it.
+// Moves received bytes from COM1 to the shared ring. `typed` is the kernel's own copy of the ring's count.
 serial_receive :: proc "contextless" (s: ^ipc.Serial, typed: ^u64) {
 	news := false
 	for {
 		byte := log.serial_poll_char() or_break
-		if typed^ - intrinsics.atomic_load(&s.typed_read.count) < ipc.SERIAL_BYTES { // or it is lost
+		if typed^ - intrinsics.atomic_load(&s.typed_read.count) < ipc.SERIAL_BYTES { // dropped if the ring is full
 			s.typed_bytes[typed^ % ipc.SERIAL_BYTES] = byte
 			typed^ += 1
 			news = true
@@ -303,21 +302,21 @@ input_event :: proc "contextless" (event: input.Event) -> ipc.Event {
 #assert(ipc.SLOTS == card.SLOTS && ipc.SLOT_BYTES == card.SLOT_BYTES && ipc.FRAME_AT == card.HEADER_BYTES)
 
 g_card:         ^ipc.Net_Card
-g_card_driver:  card.Card // the one in use
-g_card_wired:   card.Card // if there is one with a cable
-g_card_radio:   card.Card // and one without
-g_card_is_chosen: bool // between the two
-g_card_change_us: u64 // since when the other one would be the better one; 0: it is not
-g_card_firmware: memory.Phys_Addr // where init puts that of the radio, which stays there for each new start; or 0
+g_card_driver:  card.Card // the active card
+g_card_wired:   card.Card // zero if there is none
+g_card_radio:   card.Card // zero if there is none
+g_card_is_chosen: bool // g_card_driver is set
+g_card_change_us: u64 // since when the inactive card has been the better one, or 0
+g_card_firmware: memory.Phys_Addr // the radio's firmware, written by init and kept for restarts, or 0
 g_card_firmware_pages: u64
-g_card_wake:    thread.Event // by the card, or the service
-g_card_arrived: thread.Event // for the service
+g_card_wake:    thread.Event // raised by the card or the service
+g_card_arrived: thread.Event // raised for the service
 
-// Our side of the two rings. The service can write what it likes to the shared counts, so ours are here.
-g_received, g_given: u64 // frames passed on, and how many of those slots the card has again
-g_sent, g_done:      u64 // frames the card got, and the first it may still be sending
-g_card_slots:        [ipc.SLOTS]u32 // of the frames passed on, at their count
-g_finished:          [ipc.SLOTS]bool // sent, but one before it is not
+// The kernel's private counts for the two rings, as the service can write anything to the shared ones. Foundations 5
+g_received, g_given: u64 // frames passed to the service, and how many of their slots went back to the card
+g_sent, g_done:      u64 // frames submitted to the card, and how many of them are finished, in order
+g_card_slots:        [ipc.SLOTS]u32 // the slot of each frame passed on, at its count
+g_finished:          [ipc.SLOTS]bool // slots sent out of order, waiting for an earlier one
 
 card_start :: proc "contextless" () -> ^ipc.Net_Card {
 	n := shared_alloc(ipc.Net_Card)
@@ -336,14 +335,14 @@ card_start :: proc "contextless" () -> ^ipc.Net_Card {
 		g_card_firmware = memory.Phys_Addr(memory.boot_push_pages(int(g_card_firmware_pages)))
 	}
 	g_card = n
-	if !radio || !wired { // or the thread finds out which it will be
+	if !radio || !wired { // with both, card_run chooses
 		card_activate(g_card_radio if radio else g_card_wired)
 	}
 	thread.start("card", card_run)
 	return n
 }
 
-// Only one of two is in use at a time. It gets all slots but those that the service still has.
+// Makes a card the active one, and gives it all receive slots that the service does not hold.
 card_activate :: proc "contextless" (c: card.Card) {
 	g_card_driver = c
 	n := g_card
@@ -367,9 +366,9 @@ card_activate :: proc "contextless" (c: card.Card) {
 	g_card_is_chosen, g_card_change_us = true, 0
 }
 
-// Whether the other one of two should take over: the cable has been gone for a while, or is there again. Drivers 16.6
+// Whether to switch cards, as the cable has been unplugged or plugged in for long enough. Drivers 16.6
 card_should_switch :: proc "contextless" () -> bool {
-	GONE_US  :: 3_000_000 // our choice, as is the next: a cable that is loose for a moment is no reason
+	GONE_US  :: 3_000_000 // our choice, as is the next: ignores a brief loss of the link
 	THERE_US :: 1_000_000
 	has_cable := g_card_wired.link^
 	if has_cable == (g_card_driver.radio == nil) {
@@ -383,10 +382,10 @@ card_should_switch :: proc "contextless" () -> bool {
 	return now - g_card_change_us > (THERE_US if has_cable else GONE_US)
 }
 
-// Changes to the other card. The service must neither take a frame of one for one of the other nor send one there, so
-// it first says that it is done with what it has.
+// Switches to the other card. Waits until the service has acknowledged the switch, so that it does not mix up frames
+// of the two cards.
 card_switch :: proc "contextless" () {
-	SERVICE_US :: 1_000_000 // our choice: one that is not there, or hangs, does not hold us up
+	SERVICE_US :: 1_000_000 // our choice: a missing or hung service must not block the switch
 	n, to_radio := g_card, g_card_driver.radio == nil
 	frames_move(n)
 	g_card_driver.close()
@@ -404,7 +403,7 @@ card_switch :: proc "contextless" () {
 	if read := intrinsics.atomic_load(&n.received_read.count); read - g_given <= g_received - g_given {
 		g_given = read
 	}
-	// Nobody sends what the card before had not sent yet, and nobody does what was asked of it.
+	// Drops frames that the old card had not sent, and fails a pending radio request.
 	if sent := intrinsics.atomic_load(&n.sent.count); sent - g_sent <= ipc.SLOTS - (g_sent - g_done) {
 		g_sent = sent
 	}
@@ -415,7 +414,7 @@ card_switch :: proc "contextless" () {
 	intrinsics.atomic_store(&n.radio.answered, intrinsics.atomic_load(&n.asked))
 
 	to := g_card_radio if to_radio else g_card_wired
-	if !to.reopen() { // only one with a cable says so
+	if !to.reopen() { // only a wired card reports failure
 		log.line("WARN", "Network: the wired card failed to restart")
 		g_card_wired = {}
 		to = g_card_radio
@@ -424,7 +423,7 @@ card_switch :: proc "contextless" () {
 	log.line("INFO", "Network: using the wireless card" if to.radio != nil else "Network: using the wired card")
 	card_activate(to)
 	thread.raise(&g_card_arrived)
-	thread.raise(&g_card_wake) // it has to be heard, or a radio does not start
+	thread.raise(&g_card_wake) // runs card_run again, which a radio needs to start
 }
 
 card_run :: proc "contextless" () -> ! {
@@ -439,13 +438,13 @@ card_run :: proc "contextless" () -> ! {
 			}
 			has_cable = g_card_wired.link^
 		}
-		if !has_cable && g_card_wired.close != nil { // or it would go on to wake us, and to look for slots
+		if !has_cable && g_card_wired.close != nil { // or it would keep raising g_card_wake and asking for slots
 			g_card_wired.close()
 		}
 		card_activate(g_card_wired if has_cable else g_card_radio)
 		thread.raise(&g_card_arrived)
 	}
-	CABLE_LOOK_US :: 500_000 // our choice: a card that is stopped cannot tell us that it has a cable again
+	CABLE_LOOK_US :: 500_000 // our choice; a stopped card raises no interrupt for a new link, so poll
 	for {
 		has_both := g_card_radio.radio != nil && g_card_wired.reopen != nil
 		poll_us := g_card_driver.poll_us
@@ -465,7 +464,7 @@ card_run :: proc "contextless" () -> ! {
 				continue
 			}
 		}
-		news := frames_move(g_card) // first, so that a radio says its last words before it leaves
+		news := frames_move(g_card) // first, so that pending frames go out before the radio leaves its network
 		if g_card_driver.radio != nil && radio_update(g_card, g_card_driver.radio) {
 			news = true
 			frames_move(g_card)
@@ -480,7 +479,7 @@ card_run :: proc "contextless" () -> ! {
 #assert(u32(max(ipc.Radio_Op)) == u32(max(card.Radio_Op)) && u32(ipc.Radio_Op.Associated) == u32(card.Radio_Op.Associated))
 #assert(ipc.RADIO_FRAME_BYTES_MOST == card.RADIO_FRAME_BYTES_MOST)
 
-// Does what the service asks of a radio, and says how that is. True if there is news.
+// Carries out the service's radio request, if any, and publishes the radio's state. True if anything changed.
 radio_update :: proc "contextless" (n: ^ipc.Net_Card, r: ^card.Radio) -> (news: bool) {
 	if asked := intrinsics.atomic_load_explicit(&n.asked, .Acquire); asked != n.radio.answered {
 		q := intrinsics.volatile_load(&n.request)
@@ -512,13 +511,13 @@ radio_update :: proc "contextless" (n: ^ipc.Net_Card, r: ^card.Radio) -> (news: 
 	intrinsics.atomic_store(&n.is_ready, b32(r.starts > 0))
 	return
 }
-// Moves what can be moved in both directions. True if there is news for the service.
+// Moves frames in both directions between the card and the shared rings. True if the service has something new.
 frames_move :: proc "contextless" (n: ^ipc.Net_Card) -> (news: bool) {
 	MASK :: ipc.SLOTS - 1
 	c := &g_card_driver
 	bytes_most := u32(card.FRAME_BYTES_MOST if c.radio == nil else card.RADIO_FRAME_BYTES_MOST)
 
-	// A count that is not between ours is a lie, and changes nothing.
+	// Ignore a count outside the range that the kernel's own counts allow.
 	read := intrinsics.atomic_load_explicit(&n.received_read.count, .Acquire)
 	if back := read - g_given; back != 0 && back <= g_received - g_given {
 		for _ in 0 ..< back {
@@ -568,12 +567,12 @@ frames_move :: proc "contextless" (n: ^ipc.Net_Card) -> (news: bool) {
 // -- host: bytes in both directions, and no protocol. Drivers 14 --
 
 g_host:         ^ipc.Host_Channel
-g_host_wake:    thread.Event // by the device, or the program
-g_host_arrived: thread.Event // for the program
+g_host_wake:    thread.Event // raised by the device or the program
+g_host_arrived: thread.Event // raised for the program
 
-// Our side of the two rings, for the same reason as those of the card.
-g_host_received, g_host_read: u64 // bytes passed on, and how many of those were read
-g_host_sent:                  u64 // bytes the device is done with
+// The kernel's private counts, as for the network card.
+g_host_received, g_host_read: u64 // bytes passed to the program, and how many of them it has read
+g_host_sent:                  u64 // bytes the device has sent
 
 host_start :: proc "contextless" () -> ^ipc.Host_Channel {
 	if !virtio_console.is_present() {
@@ -598,11 +597,11 @@ host_run :: proc "contextless" () -> ! {
 	}
 }
 
-// Moves what can be moved in both directions. True if there is news for the program.
+// Moves bytes in both directions between the device and the shared rings. True if the program has something new.
 host_bytes_move :: proc "contextless" (h: ^ipc.Host_Channel) -> (news: bool) {
 	SIZE :: ipc.HOST_BYTES
 
-	// A count that is not between ours is a lie, and changes nothing.
+	// Ignore a count outside the range that the kernel's own counts allow.
 	read := intrinsics.atomic_load_explicit(&h.received_read.count, .Acquire)
 	if read - g_host_read <= g_host_received - g_host_read {
 		g_host_read = read
