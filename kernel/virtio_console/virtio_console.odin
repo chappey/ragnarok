@@ -1,7 +1,6 @@
 /*
-The virtio console: a channel of bytes to whoever runs the machine, if they attach one. It moves them
-between the device and memory whose owner decides what they mean. One thread calls open and then, for
-each direction, submit and reap. Follows Virtio 1.2. Drivers 14
+The virtio console: a byte channel to the host. Moves bytes between the device and the buffers of its client. One thread
+calls open and then, for each direction, submit and reap. Follows Virtio 1.2. Drivers 14
 */
 package virtio_console
 
@@ -13,22 +12,22 @@ import "kernel:virtio"
 @(private)
 TYPE :: 3 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-2910001
 @(private)
-CONFIG_BYTES :: 4 // the size of the console, which is not wanted either
+CONFIG_BYTES :: 4 // columns and rows, unused
 @(private)
-QUEUE_SIZE :: 2 // only one is in use, but some devices have no queues of one
+QUEUE_SIZE :: 2 // only one is used, but some devices reject a size of 1
 
 Direction :: enum u16 { // the numbers of the queues, https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-2920002
 	Receive,
 	Send,
 }
 
-// One piece of memory is lent to the device at a time, so the bytes stay in order and nothing has to be
-// copied. https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-2980006
+// Only one buffer is submitted at a time, which keeps the bytes in order without copying.
+// https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-2980006
 @(private)
 Queue :: struct {
 	using queue: virtio.Queue,
 	memory:      []u8,
-	lent:        u32, // bytes; 0 while the device has nothing
+	lent:        u32, // bytes submitted, or 0
 }
 
 @(private)
@@ -38,7 +37,7 @@ is_present :: proc "contextless" () -> bool {
 	return virtio.find(TYPE, older = 0x1003) != nil
 }
 
-// Starts the first console there is. `arrived` is raised when something of either direction can be reaped.
+// Starts the first console. `arrived` is raised when either direction can be reaped.
 open :: proc "contextless" (receive, send: []u8, arrived: ^thread.Event) -> bool {
 	dev := virtio.find(TYPE, older = 0x1003)
 	if dev == nil {
@@ -70,7 +69,7 @@ is_lent :: proc "contextless" (direction: Direction) -> bool {
 	return g_queues[direction].lent != 0
 }
 
-// Lends the device a piece of the memory: to fill it as far as it can, or to send all of it.
+// Submits a part of the buffer: to be filled as far as possible, or to be sent completely.
 submit :: proc "contextless" (direction: Direction, at, bytes: u64) {
 	q := &g_queues[direction]
 	size := u64(len(q.memory))
@@ -87,7 +86,7 @@ submit :: proc "contextless" (direction: Direction, at, bytes: u64) {
 	virtio.notify(q)
 }
 
-// Gets the memory back, and how many bytes of it were filled or sent; 0 if the device made no sense.
+// Takes back the submitted part, with the number of bytes received or sent. 0 if the device reports an invalid length.
 reap :: proc "contextless" (direction: Direction) -> (bytes: u64, ok: bool) {
 	q := &g_queues[direction]
 	for {

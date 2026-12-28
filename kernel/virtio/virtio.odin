@@ -1,6 +1,6 @@
 /*
-What all virtio devices share: how one is found and started, and its queues. Follows Virtio 1.2. A
-driver says what it wants, fills the descriptors and has the memory they lead to. Drivers 4, 11 and 14
+What all virtio devices share: discovery, initialization and split virtqueues. Follows Virtio 1.2. The driver fills the
+descriptors and owns the buffers. Drivers 4, 11 and 14
 */
 package virtio
 
@@ -17,10 +17,10 @@ QUEUE_MOST :: 128 // our choice: descriptors, a power of two
 Device :: struct {
 	pci:        ^pci.Device,
 	common:     u64,
-	config:     u64, // what only its type has
+	config:     u64, // the device-specific configuration
 	notify:     u64,
 	multiplier: u64,
-	features:   u32, // the first 32 that both sides know
+	features:   u32, // the first 32 that were negotiated
 }
 
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-430005
@@ -32,7 +32,7 @@ Descriptor :: struct {
 }
 #assert(size_of(Descriptor) == 16)
 DESCRIPTOR_NEXT :: 1
-DESCRIPTOR_WRITE :: 2 // by the device
+DESCRIPTOR_WRITE :: 2 // the device writes to this buffer
 
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-540008
 @(private)
@@ -46,8 +46,8 @@ Used :: struct {
 Queue :: struct {
 	number:      u16,
 	size:        u16, // descriptors
-	submitted:   u16, // count of what the device got, as it counts them
-	reaped:      u16,
+	submitted:   u16, // the available index, wraps around
+	reaped:      u16, // the used index up to which we have read
 	doorbell:    u64,
 	descriptors: [^]Descriptor,
 	available:   [^]u16, // flags, index, ring
@@ -55,7 +55,7 @@ Queue :: struct {
 	used:        [^]Used,
 }
 
-// The first device of a type. Some types have an older number as well.
+// Finds the first device of a type. `older` is its transitional device ID, if it has one.
 find :: proc "contextless" (type: u16, older: u16 = 0) -> ^pci.Device {
 	for &dev in pci.g_devs {
 		if dev.vendor_id == VENDOR && (dev.device_id == DEVICE + type || (older != 0 && dev.device_id == older)) {
@@ -65,7 +65,7 @@ find :: proc "contextless" (type: u16, older: u16 = 0) -> ^pci.Device {
 	return nil
 }
 
-// The first structure of a kind that lies in memory, and what follows it in the list.
+// Finds the first usable structure of a kind in a memory BAR. `extra` is the dword after the capability.
 @(private)
 structure_find :: proc "contextless" (dev: ^pci.Device, kind: Structure, bytes: u64) -> (address, extra: u64) {
 	at := u64(0)
@@ -86,9 +86,10 @@ structure_find :: proc "contextless" (dev: ^pci.Device, kind: Structure, bytes: 
 }
 
 /*
-Starts a device up to where its queues can be opened; `ready` or `fail` has to follow. It has to offer
-all the features that are `wanted`; those that are `liked` are taken if it has them. All its interrupts raise `arrived`; those for a change of its
-configuration only if `watch`. https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-1080001 (the order of steps)
+Initializes a device up to the point where its queues can be opened. The caller must then call `ready` or `fail`.
+`wanted` features are required, `liked` ones optional. All interrupts raise `arrived`, but configuration changes only
+if `watch` is set.
+https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-1080001 (the order of steps)
 */
 start :: proc "contextless" (dev: ^pci.Device, config_bytes: u64, wanted: u32, name: string, arrived: ^thread.Event, watch := false, liked: u32 = 0) -> (d: Device, ok: bool) {
 	d.pci = dev
@@ -133,7 +134,7 @@ start :: proc "contextless" (dev: ^pci.Device, config_bytes: u64, wanted: u32, n
 	return d, true
 }
 
-// Stops the device and has it forget everything. False if it does not.
+// Resets the device. False on a timeout.
 reset :: proc "contextless" (d: ^Device) -> bool {
 	arch.mmio_write8(d.common + STATUS, 0)
 	end := arch.tsc_us() + RESET_MS * 1000
@@ -175,7 +176,7 @@ queue_open :: proc "contextless" (d: ^Device, number, size: u16) -> (q: Queue, o
 		return
 	}
 
-	// Each part at most 2 KiB, so all fit one page, at alignments of 16, 2 and 4.
+	// All three parts fit in one page, at alignments of 16, 2 and 4.
 	#assert(QUEUE_MOST * size_of(Descriptor) <= 2048 && 6 + QUEUE_MOST * size_of(Used) <= 1536)
 	page := pci.dma_alloc(d.pci, 1)
 	q.descriptors = ([^]Descriptor)(uintptr(page))
@@ -189,7 +190,7 @@ queue_open :: proc "contextless" (d: ^Device, number, size: u16) -> (q: Queue, o
 	return q, true
 }
 
-// Lends the device what a descriptor leads to. It looks at the next notify.
+// Hands a descriptor chain to the device, which sees it after the next notify.
 queue_submit :: proc "contextless" (q: ^Queue, head: u16) {
 	q.available[2 + q.submitted & (q.size - 1)] = head
 	q.submitted += 1
@@ -201,7 +202,7 @@ notify :: proc "contextless" (q: ^Queue) {
 	arch.mmio_write16(q.doorbell, q.number)
 }
 
-// Something the device is done with. Whether it was lent at all is for the driver to check.
+// Takes the next completed chain. The driver must check that it had submitted `head`.
 queue_reap :: proc "contextless" (q: ^Queue) -> (head, bytes: u32, ok: bool) {
 	if q.reaped == intrinsics.atomic_load_explicit(q.used_index, .Acquire) {
 		return

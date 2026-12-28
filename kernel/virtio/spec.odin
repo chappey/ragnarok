@@ -5,7 +5,7 @@ package virtio
 
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-1180001
 VENDOR :: 0x1AF4
-DEVICE :: 0x1040 // and the number of the type
+DEVICE :: 0x1040 // plus the device type
 
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-1240004
 CAPABILITY :: 0x09
@@ -45,4 +45,4 @@ NO_VECTOR :: 0xFFFF // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.
 // Feature bits: the second word starts at bit 32.
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-2200003
 FEATURE_VERSION_1 :: 1 << (32 - 32)
-FEATURE_ACCESS_PLATFORM :: 1 << (33 - 32) // it goes through the IOMMU like any device
+FEATURE_ACCESS_PLATFORM :: 1 << (33 - 32) // its DMA goes through the IOMMU

@@ -1,7 +1,7 @@
 #+private
 package pci
 
-// What the AMD IOMMU specification lays out: 48882, revision 3.11.
+// Registers and structures of the AMD IOMMU specification, 48882, revision 3.11.
 
 // 3.4.1
 DEVICE_TABLE   :: 0x0000
@@ -26,13 +26,13 @@ STATUS_LOGGING :: u32(1) << 3 // EventLogRun
 Device_Entry :: struct #align (32) {
 	pages:  u64,
 	domain: u64,
-	rest:   [2]u64, // interrupts, which pass as they are while these are zero
+	rest:   [2]u64, // interrupt remapping, off while zero
 }
 #assert(size_of(Device_Entry) == 32)
 DEVICE_ENTRIES :: 1 << 16
 ENTRY_VALID    :: u64(1) << 1 | 1 << 0 // TV and V: translate, with the levels in bits 9 to 11
 
-// 2.2.3, the bits that differ from the processor's page tables
+// 2.2.3, the bits that differ from the CPU's page tables
 IO_PRESENT   :: u64(1) << 0
 IO_ACCESS    :: u64(1) << 62 | 1 << 61 // write and read; also in a Device_Entry
 IO_LEVELS    :: 4 // 48 bits of address
@@ -47,4 +47,4 @@ EVERY_PAGE       :: u64(0x7FFF_FFFF_FFFF_F003) // the second word of INVALIDATE_
 
 EVENT_PAGE_FAULT :: 2 // bits 60 to 63 of its first word. 2.5.3
 
-BLOCK_HARDWARE :: 0x10 // the first of three forms, all alike up to the address. 5.2.2.1
+BLOCK_HARDWARE :: 0x10 // IVHD type 10h. The other types have the same layout up to the address. 5.2.2.1

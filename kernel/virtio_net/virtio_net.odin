@@ -1,7 +1,6 @@
 /*
-The virtio network card: moves whole frames between it and slots of memory, whose owner decides what
-is in them. Follows Virtio 1.2. One thread calls open and then, for each direction, submit and reap.
-Drivers 11
+The virtio network card. Moves whole frames between the device and the slots of its client. One thread calls open and
+then, for each direction, submit and reap. Follows Virtio 1.2. Drivers 11
 */
 package virtio_net
 
@@ -22,18 +21,17 @@ FEATURE_MAC :: 1 << 5 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v
 // https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html#x1-2190002
 #assert(u16(card.Direction.Receive) == 0 && u16(card.Direction.Send) == 1)
 
-// A slot is lent while the card has it.
 @(private)
 Queue :: struct {
 	using queue: virtio.Queue,
 	stride:      u16, // descriptors of a slot: one to receive, two to send
-	lent:        [card.SLOTS]bool,
+	lent:        [card.SLOTS]bool, // submitted to the device
 }
 
 @(private)
 g_queues: [card.Direction]Queue
 
-// Starts the first card there is. `arrived` is raised when a slot of either direction can be taken.
+// Starts the first card. `arrived` is raised when either direction can be reaped.
 open :: proc "contextless" (receive, send: ^card.Slots, arrived: ^thread.Event) -> (c: card.Card, ok: bool) {
 	dev := virtio.find(TYPE, older = 0x1000)
 	if dev == nil {
@@ -56,7 +54,7 @@ card_start :: proc "contextless" (dev: ^pci.Device, slots: [card.Direction]^card
 	for direction in slots {
 		pci.dma_map(dev, u64(uintptr(direction)), size_of(card.Slots))
 	}
-	header := pci.dma_alloc(dev, 1) // always zero: a whole frame with nothing left to do
+	header := pci.dma_alloc(dev, 1) // always zero: no checksum or segmentation offload
 	for &q, direction in g_queues {
 		q.stride = 1 if direction == .Receive else 2
 		q.queue = virtio.queue_open(&d, u16(direction), card.SLOTS * q.stride) or_return
@@ -77,8 +75,7 @@ card_start :: proc "contextless" (dev: ^pci.Device, slots: [card.Direction]^card
 	return mac, true
 }
 
-// Lends a slot to the card: to fill it, or to send the `bytes` of frame in it. The card looks at the
-// next notify.
+// Submits a slot: to receive into, or to send a frame of `bytes`. The card sees it after the next notify.
 submit :: proc "contextless" (direction: card.Direction, slot: u32, bytes: u32 = 0) {
 	q := &g_queues[direction]
 	if slot >= card.SLOTS || q.lent[slot] {
@@ -96,7 +93,7 @@ notify :: proc "contextless" (direction: card.Direction) {
 	virtio.notify(&g_queues[direction])
 }
 
-// Gets a slot back, and how long the frame in it is; 0 if the card made no sense.
+// Takes back a slot, with the length of its frame. 0 if the card reports an invalid length.
 reap :: proc "contextless" (direction: card.Direction) -> (slot: u32, bytes: u32, ok: bool) {
 	q := &g_queues[direction]
 	for {

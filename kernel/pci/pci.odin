@@ -1,7 +1,9 @@
 /*
-Finds PCI devices and reads their configuration. Others call init once, look
-through g_devs, then use device_enable, bar_map and message_enable, or msix_open and msix_route.
-Memory for a device comes from dma_alloc, or is allowed with dma_map.
+Finds PCI devices and configures them. A driver finds its device in g_devs, then calls device_enable, bar_map, and
+message_enable or msix_open and msix_route. Memory for DMA comes from dma_alloc, or is mapped with dma_map.
+
+iommu.odin       DMA mappings and the AMD IOMMU
+iommu_spec.odin  its registers and structures
 */
 package pci
 
@@ -13,7 +15,7 @@ import "kernel:log"
 import "kernel:memory"
 
 Device :: struct {
-	config:    u64, // where its configuration space is mapped
+	config:    u64, // address of its configuration space
 	bus:       u8,
 	slot:      u8,
 	func:      u8,
@@ -22,14 +24,14 @@ Device :: struct {
 	class:     u8,
 	subclass:  u8,
 	progif:    u8,
-	driver:    string, // who drives it, or ""
+	driver:    string, // the name of its driver, or ""
 }
 
-g_devs: []Device // as many as the first scan counts
+g_devs: []Device // sized by a first scan
 @(private)
 g_count: int
 
-// Maps the registers behind a memory BAR and returns their address, or 0 if there are none.
+// Maps a memory BAR and returns its address, or 0 if it is empty or an I/O BAR.
 bar_map :: proc "contextless" (dev: ^Device, index: u8) -> u64 {
 	offset := u64(0x10 + index * 4)
 	low := arch.config_read32(dev.config + offset)
@@ -39,7 +41,7 @@ bar_map :: proc "contextless" (dev: ^Device, index: u8) -> u64 {
 	wide := (low >> 1) & 3 == 2 && index < 5
 	high := arch.config_read32(dev.config + offset + 4) if wide else 0
 
-	// Written with ones, a BAR keeps only the bits above its size. It must not decode meanwhile.
+	// After writing ones, a BAR reads back as the mask of its size. Decoding must be off meanwhile.
 	command := arch.config_read32(dev.config + 0x04)
 	arch.config_write32(dev.config + 0x04, command & 0xFFFC)
 	mask := u64(0xFFFF_FFFF) << 32
@@ -57,14 +59,14 @@ bar_map :: proc "contextless" (dev: ^Device, index: u8) -> u64 {
 	return address if memory.device_map(address, ~mask + 1, .Uncached) else 0
 }
 
-// Finds a capability by its ID, the first or the next one `after` another. NVMe over PCIe 1.4, 3.8
-// shows the list; PCI Express itself is not public.
+// Finds the first capability with an ID, or the next one after the offset `after`. NVMe over PCIe 1.4, 3.8 shows the
+// list, as the PCI Express specification is not public.
 capability_find :: proc "contextless" (dev: ^Device, id: u8, after: u64 = 0) -> (offset: u64, ok: bool) {
-	if arch.config_read32(dev.config + 0x04) & (1 << 20) == 0 { // the device has no list
+	if arch.config_read32(dev.config + 0x04) & (1 << 20) == 0 { // no capabilities list
 		return
 	}
 	offset = u64(arch.config_read32(dev.config + (after if after != 0 else 0x34)) >> (8 if after != 0 else 0) & 0xFC)
-	for _ in 0 ..< 48 { // more would not fit, so the list is a loop
+	for _ in 0 ..< 48 { // more would not fit, so the list has a cycle
 		if offset < 0x40 {
 			return
 		}
@@ -77,13 +79,13 @@ capability_find :: proc "contextless" (dev: ^Device, id: u8, after: u64 = 0) -> 
 	return
 }
 
-// A device's table of messages, with MSI-X turned on.
+// The MSI-X table of a device
 Msix :: struct {
 	table:   u64,
 	entries: int,
 }
 
-// Turns MSI-X on with every entry masked.
+// Enables MSI-X with every entry masked.
 // xHCI 1.2, 5.2.8.2 and 5.2.8.5 (the table); NVMe over PCIe 1.4, 3.8.4 (the registers)
 msix_open :: proc "contextless" (dev: ^Device) -> (m: Msix, ok: bool) {
 	capability := capability_find(dev, 0x11) or_return
@@ -99,7 +101,7 @@ msix_open :: proc "contextless" (dev: ^Device) -> (m: Msix, ok: bool) {
 		return
 	}
 
-	arch.config_write32(dev.config + capability, control | 1 << 31 | 1 << 30) // on, all masked
+	arch.config_write32(dev.config + capability, control | 1 << 31 | 1 << 30) // enabled, with the function mask set
 	for entry in 0 ..< entries {
 		arch.mmio_write32(table + entry * 16 + 12, 1)
 	}
@@ -107,7 +109,7 @@ msix_open :: proc "contextless" (dev: ^Device) -> (m: Msix, ok: bool) {
 	return {table, int(entries)}, true
 }
 
-// Sends the messages of one entry to the vector on a core, by its index in interrupt.g_cores.
+// Routes an entry to a vector on a core and unmasks it. `core` is an index into interrupt.g_cores.
 msix_route :: proc "contextless" (m: Msix, entry: int, vector: u8, core: u32) {
 	if entry < 0 || entry >= m.entries {
 		return
@@ -120,8 +122,8 @@ msix_route :: proc "contextless" (m: Msix, entry: int, vector: u8, core: u32) {
 	arch.mmio_write32(at + 12, 0)
 }
 
-// Sends the device's first message to the vector on this core, and keeps the others masked. A
-// device without MSI-X gets its one message of plain MSI.
+// Routes the device's first MSI-X message to the vector on this core and keeps the others masked. Falls back to MSI
+// with one message.
 message_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
 	if vector == 0 {
 		return false
@@ -134,8 +136,8 @@ message_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
 	return true
 }
 
-// NVMe over PCIe 1.4, 3.8.3 (the registers). It does not show where the data goes without 64 bit
-// addresses: that is in the PCI Local Bus Specification, which is not public.
+// NVMe over PCIe 1.4, 3.8.3 (the registers). The layout without 64-bit addresses is only in the PCI Local Bus
+// Specification, which is not public.
 msi_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
 	capability, ok := capability_find(dev, 0x05)
 	if !ok {
@@ -149,30 +151,29 @@ msi_enable :: proc "contextless" (dev: ^Device, vector: u8) -> bool {
 		arch.config_write32(dev.config + capability + 8, u32(address >> 32))
 	}
 	arch.config_write32(dev.config + capability + (12 if wide else 8), data)
-	arch.config_write32(dev.config + capability, control &~ (7 << 20) | 1 << 16) // one message, on
+	arch.config_write32(dev.config + capability, control &~ (7 << 20) | 1 << 16) // one message, enabled
 	return true
 }
 
-// Makes a PCI Express device keep its accesses coherent with the processor's caches.
+// Makes a PCI Express device snoop the CPU caches on every access.
 // NVMe over PCIe 1.4, 3.8.5.4 (Enable No Snoop)
 no_snoop_disable :: proc "contextless" (dev: ^Device) {
 	if capability, ok := capability_find(dev, 0x10); ok {
 		control := arch.config_read32(dev.config + capability + 8)
-		arch.config_write32(dev.config + capability + 8, control & 0xFFFF &~ (1 << 11)) // the status stays
+		arch.config_write32(dev.config + capability + 8, control & 0xFFFF &~ (1 << 11)) // zeroes leave the status bits unchanged
 	}
 }
 
-// Enable Bus Master (bit 2) and Memory Space (bit 1) in PCI Command register
+// Sets Bus Master (bit 2) and Memory Space (bit 1) in the Command register, and records the driver.
 device_enable :: proc "contextless" (dev: ^Device, driver: string) {
 	dev.driver = driver
-	cmd := arch.config_read32(dev.config + 0x04) & 0xFFFF // the status above is cleared by ones
+	cmd := arch.config_read32(dev.config + 0x04) & 0xFFFF // writing ones would clear status bits
 	arch.config_write32(dev.config + 0x04, cmd | 1 << 2 | 1 << 1)
 }
 
-// Clears Bus Master, so that nothing the device still wants to write reaches memory. The read
-// returns after the writes that were on their way.
+// Clears Bus Master, so that the device can no longer access memory. The read flushes writes that are in transit.
 dma_disable :: proc "contextless" (dev: ^Device) {
-	cmd := arch.config_read32(dev.config + 0x04) & 0xFFFF // the status above is cleared by ones
+	cmd := arch.config_read32(dev.config + 0x04) & 0xFFFF // writing ones would clear status bits
 	arch.config_write32(dev.config + 0x04, cmd &~ (1 << 2))
 	arch.config_read32(dev.config + 0x04)
 }
@@ -201,8 +202,8 @@ scan_function :: proc "contextless" (bus, slot, func: u8, config: u64) {
 	}
 }
 
-// Finds every device through the MCFG table, which says where each bus has its configuration
-// space. The table's layout is in the PCI Firmware Specification, which is not public.
+// Finds every device through the configuration space that the MCFG table describes. The layout of the table is in the
+// PCI Firmware Specification, which is not public.
 @(private)
 scan :: proc "contextless" () {
 	table := acpi.g_mcfg
