@@ -41,7 +41,7 @@ charset_guess :: proc "contextless" (data: []u8) -> charset.Encoding {
 		}
 	}
 	// A page that says nothing is an old one, unless all in it is valid.
-	return .Utf8 if charset.is_utf8(data) else .Windows_1252
+	return .Utf8 if charset.is_utf8(data, may_be_cut = true) else .Windows_1252
 }
 
 // Puts a file into d.bytes. https://html.spec.whatwg.org/multipage/parsing.html#preprocessing-the-input-stream

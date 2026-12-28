@@ -51,11 +51,12 @@ marked :: proc "contextless" (data: []u8) -> (encoding: Encoding, size: int) {
 	return
 }
 
-is_utf8 :: proc "contextless" (data: []u8) -> bool {
+// With `may_be_cut` the last character may lack its last bytes, as in the first part of a file.
+is_utf8 :: proc "contextless" (data: []u8, may_be_cut := false) -> bool {
 	for at := 0; at < len(data); {
 		_, size, ok := utf8_read(data[at:])
 		if !ok {
-			return len(data) - at < 4 // cut off in the middle of one
+			return may_be_cut && size == len(data) - at && data[at] >= 0xC2 && data[at] <= 0xF4
 		}
 		at += size
 	}

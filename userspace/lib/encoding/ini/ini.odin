@@ -103,7 +103,7 @@ is_space :: proc "contextless" (c: u8) -> bool {
 is_text :: proc "contextless" (text: string) -> bool {
 	for at := 0; at < len(text); {
 		c, count := fmt.utf8_read(transmute([]u8)text[at:])
-		if (c < ' ' && c != '\t') || c == 0x7F || (c == 0xFFFD && (count != 3 || text[at:][:3] != "\uFFFD")) {
+		if count == 0 || c < ' ' && c != '\t' || c == 0x7F {
 			return false
 		}
 		at += count
@@ -243,6 +243,9 @@ add :: proc "contextless" (w: ^Writer, parts: ..string) -> bool {
 // Copies all lines but those of one section, as they are, so that this can be written anew behind them. After an error
 // the text is as before.
 put_others :: proc "contextless" (w: ^Writer, text, own: string) -> Error {
+	if len(text) > BYTES_MOST { // the reader would find nothing in it
+		return .Full
+	}
 	before := w^
 	r := reader(text)
 	end := w.count // of the last line that says something
@@ -269,6 +272,9 @@ order, and keys that `new` does not know. Only in the section `whole` those go. 
 end of its section. After an error the text is as before.
 */
 put_merged :: proc "contextless" (w: ^Writer, old, new: string, whole := "") -> Error {
+	if max(len(old), len(new)) > BYTES_MOST {
+		return .Full
+	}
 	before := w^
 	if !merge(w, old, new, whole) {
 		w^ = before
