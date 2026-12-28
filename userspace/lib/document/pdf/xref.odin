@@ -2,6 +2,7 @@
 package lib_pdf
 
 import "lib:dsa"
+import "lib:strconv"
 import "lib:strings"
 
 /*
@@ -480,14 +481,8 @@ rebuild :: proc "contextless" (d: ^Document) -> Error {
 root_text :: proc "contextless" (d: ^Document, number: u32) -> []u8 {
 	text := dsa.arena_reserve(&d.arena, 32, 1)
 	count := copy(text, "/Root ")
-	digits: [10]u8
-	at, n := len(digits), number
-	for at > 0 && (n > 0 || at == len(digits)) {
-		at -= 1
-		digits[at] = '0' + u8(n % 10)
-		n /= 10
-	}
-	count += copy(text[count:], digits[at:])
+	digits: [20]u8
+	count += copy(text[count:], strconv.format_u64(&digits, u64(number)))
 	count += copy(text[count:], " 0 R")
 	return text[:count]
 }

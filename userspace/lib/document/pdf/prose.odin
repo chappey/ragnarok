@@ -3,6 +3,7 @@ package lib_pdf
 
 import "lib:draw/font"
 import "lib:encoding/xml"
+import "lib:strconv"
 import "lib:ui/theme"
 
 /*
@@ -228,9 +229,10 @@ page_open :: proc "contextless" (t: ^Prose) {
 		return
 	}
 	buffer: [48]u8
-	count := number_put(buffer[:], 0, t.page)
+	digits: [20]u8
+	count := copy(buffer[:], strconv.format_u64(&digits, u64(t.page)))
 	count += copy(buffer[count:], " / ")
-	count = number_put(buffer[:], count, t.pages)
+	count += copy(buffer[count:], strconv.format_u64(&digits, u64(t.pages)))
 	text := string(buffer[:count])
 	y := t.size.y - PROSE_EDGE / 2
 	width := paper_text_width(t.p, t.fonts[.Sans], PROSE_SMALL, text)
@@ -245,21 +247,6 @@ page_open :: proc "contextless" (t: ^Prose) {
 		end = at
 	}
 	paper_text(t.p, t.fonts[.Sans], PROSE_SMALL, PROSE_EDGE, y, look_light().muted_hi, t.title[:end])
-}
-
-@(private = "file")
-number_put :: proc "contextless" (into: []u8, from, value: int) -> int {
-	digits: [20]u8
-	at, rest := len(digits), value
-	for {
-		at -= 1
-		digits[at] = '0' + u8(rest % 10)
-		rest /= 10
-		if rest == 0 {
-			break
-		}
-	}
-	return from + copy(into[from:], digits[at:])
 }
 
 @(private = "file")
