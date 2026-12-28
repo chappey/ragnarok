@@ -1,6 +1,6 @@
 #+vet !unused-procedures
 /*
-Base64 between bytes and text, in memory of the caller. https://www.rfc-editor.org/rfc/rfc4648.html. Services 98.2
+Base64 between bytes and text, in memory of the caller. https://www.rfc-editor.org/rfc/rfc4648.html.
 lib:net/ssh has its own, which takes the same time for every letter, as private keys are written in base64 too.
 */
 package base64

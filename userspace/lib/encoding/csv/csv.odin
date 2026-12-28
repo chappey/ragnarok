@@ -2,7 +2,7 @@
 /*
 Tables as text: cells between commas, rows between line ends. https://www.rfc-editor.org/rfc/rfc4180.html#section-2, but
 the separator can be another byte, a line may end without a CR, and rows can differ in length. Nothing is copied: a cell
-points into the text. Services 98.4
+points into the text.
 */
 package csv
 

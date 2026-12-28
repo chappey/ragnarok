@@ -1,5 +1,5 @@
 #+vet !unused-procedures
-// Hexadecimal digits, for bytes and for numbers, in memory of the caller. Services 98.3
+// Hexadecimal digits, for bytes and for numbers, in memory of the caller
 package hex
 
 NO_DIGIT :: 0xFF

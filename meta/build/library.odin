@@ -4,7 +4,7 @@ import "core:fmt"
 import "core:strings"
 import "../host"
 
-// Rules of docs/library-design.md for the sources in userspace/ that can be seen without understanding them.
+// Rules for the sources in userspace/ that can be checked line by line: one owner for each table, and the form of `Later`.
 
 @(private = "file")
 Owner :: struct {

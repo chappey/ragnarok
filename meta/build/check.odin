@@ -47,7 +47,7 @@ check :: proc(args: []string) {
 		host.fail("%d faults in the pages of man", misshapen)
 	}
 	if scattered > 0 {
-		host.fail("%d faults against docs/library-design.md", scattered)
+		host.fail("%d lines break the rules for libraries", scattered)
 	}
 	if unlicensed > 0 {
 		host.fail("%d folders have material from others and no LICENSE", unlicensed)
