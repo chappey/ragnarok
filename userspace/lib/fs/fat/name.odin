@@ -2,26 +2,28 @@
 package lib_fat
 
 /*
-The names in a folder: each entry has a short one, and may have a long one in the entries in front of it. A system that
-does not know long names can leave some behind that belong to nothing, so whoever reads a folder goes by these.
+File names in a directory. Each file has an entry with a short name, and the entries before that can have parts of a long name.
+Systems that do not know long names can leave such parts without their file, so they must be checked before use.
 Microsoft FAT 1.03, "FAT Long Directory Entries"
+
+Call long_add for each long name entry, long_forget for each deleted entry, and long_end or name_ascii for the entry of a file.
 */
 
 NAME_UNITS_MOST :: 255 // "Name Limits and Character Sets"
 
-// A long name as far as it has been put together
+// A long name, assembled from its entries
 Long_Name :: struct {
 	units:    [NAME_UNITS_MOST]u16, // UTF-16
 	length:   int, // 0: there is none
-	next:     int, // the order that must come next, counting down; 0 after the last on the disk
-	checksum: u8,
+	next:     int, // the order that the next entry must have. They count down on the disk, so 0 means complete
+	checksum: u8, // of the short name that it belongs to
 }
 
 long_forget :: proc "contextless" (n: ^Long_Name) {
 	n.length, n.next = 0, 0
 }
 
-// Takes the next entry, or drops them all if it does not continue those before it.
+// Adds the next entry. If it does not continue the entries before it, the whole name is discarded.
 long_add :: proc "contextless" (n: ^Long_Name, l: ^Long_Entry) {
 	order := int(l.order &~ ORDER_LAST)
 	last := l.order & ORDER_LAST != 0
@@ -57,8 +59,8 @@ long_add :: proc "contextless" (n: ^Long_Name, l: ^Long_Entry) {
 	n.next -= 1
 }
 
-// How long the name of an entry with this short one is, or 0: they must all be there and be meant for it. The next entry
-// begins without any.
+// Returns the length of the long name of the file with this short name, or 0 if it has none, or an incomplete one, or one that
+// belongs to another file. `units` keeps the name, but the next file starts without one.
 long_end :: proc "contextless" (n: ^Long_Name, short: [11]u8) -> (length: int) {
 	if n.next == 0 && n.checksum == short_sum(short) {
 		length = n.length
@@ -67,7 +69,7 @@ long_end :: proc "contextless" (n: ^Long_Name, short: [11]u8) -> (length: int) {
 	return
 }
 
-// Of a short name, as each part of a long one has it
+// The checksum of a short name, which each entry of its long name contains
 short_sum :: proc "contextless" (name: [11]u8) -> (sum: u8) {
 	for c in name {
 		sum = (sum >> 1 | sum << 7) + c
@@ -75,7 +77,8 @@ short_sum :: proc "contextless" (name: [11]u8) -> (sum: u8) {
 	return
 }
 
-// A short name with its dot. Microsoft FAT 1.03, "FAT 32 Byte Directory Entry Structure": 8 and 3, padded with spaces.
+// Converts a short name to the usual form with a dot. On the disk it has 8 and 3 characters, padded with spaces.
+// Microsoft FAT 1.03, "FAT 32 Byte Directory Entry Structure"
 short_text :: proc "contextless" (name: [11]u8, into: ^[12]u8) -> (length: int) {
 	name := name
 	if name[0] == NAME_E5 {
@@ -95,8 +98,8 @@ short_text :: proc "contextless" (name: [11]u8, into: ^[12]u8) -> (length: int) 
 	return
 }
 
-// What an entry is called, the long name if it has one, for whoever only knows names in ASCII: all else becomes '?', which
-// no name has. Like long_end, it ends the long one.
+// Returns the name of a file in ASCII, the long one if it has one. Other characters become '?', which no file name can contain.
+// This includes the call of long_end.
 name_ascii :: proc "contextless" (n: ^Long_Name, short: [11]u8, into: ^[NAME_UNITS_MOST]u8) -> string {
 	length := long_end(n, short)
 	for unit, i in n.units[:length] {

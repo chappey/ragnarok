@@ -1,43 +1,44 @@
 #+vet !unused-procedures
 package lib_fat
 
-// Reading along the chains of clusters of FAT, which exFAT has too. Drivers 10.4
+// Reading files and directories, which are chains of clusters. FAT and exFAT share this. Drivers 10.4
 
-// Where the clusters of a volume are. Sector numbers count from its start, in its own sectors.
+// Where the clusters of a volume are. Sector numbers count from the start of the volume, in units of sector_size.
 Heap :: struct {
 	sector_size:   u32,
 	cluster_bytes: u32,
-	heap_start:    u64, // the sector of cluster 2
-	clusters:      u32, // numbered 2 to clusters + 1
+	heap_start:    u64, // the first sector of cluster 2
+	clusters:      u32, // how many there are. They have the numbers 2 to clusters + 1
 }
 
-// The clusters of a file or directory, and the place of a reader in them.
+// The clusters of a file or directory, and the current position in them
 Chain :: struct {
 	first:      u32, // cluster
-	contiguous: bool, // of exFAT: they follow each other, and the table does not have them
-	// The cluster last found, so that reading on does not walk the chain from the start.
+	contiguous: bool, // only on exFAT: the clusters are consecutive, and not in the allocation table
+	// The cluster found last, so that reading on does not start again from the beginning
 	at_index:   u32,
-	at_cluster: u32, // 0: none
-	mark:       u32, // a cluster passed earlier: meeting it again is a loop
+	at_cluster: u32, // 0: none yet
+	mark:       u32, // an earlier cluster of the chain. Finding it again means that the chain is a loop
 }
 
-// The cluster that follows in the table, or 0 where a chain ends. False for anything else: free, bad or outside the volume.
+// Looks up the next cluster of a chain in the allocation table, or 0 at its end. Not ok if the entry is invalid: free, bad or
+// outside the volume.
 Table_Next :: #type proc "contextless" (cluster: u32) -> (next: u32, ok: bool)
 
 Chain_Disk :: struct {
 	heap:         ^Heap,
 	table_next:   Table_Next,
-	sectors_read: proc "contextless" (first: u64, count: u32, into: int) -> bool, // waits until they are at `into` in `bytes`
-	bytes:        []u8,
-	sector_at:    int, // where in `bytes` there is room for one sector
+	sectors_read: proc "contextless" (first: u64, count: u32, into: int) -> bool, // reads to the offset `into` in `bytes`, and waits
+	bytes:        []u8, // memory that the disk can write to
+	sector_at:    int, // the offset of a buffer for one sector in `bytes`
 }
 
-// The first sector of a cluster.
+// The first sector of a cluster
 cluster_sector :: proc "contextless" (h: ^Heap, cluster: u32) -> u64 {
 	return h.heap_start + u64(cluster - 2) * u64(h.cluster_bytes / h.sector_size)
 }
 
-// The cluster that is number `index` of the chain; 0 if it ends before that.
+// Finds the cluster at `index` in a chain, or 0 if the chain is shorter. Not ok if the chain is damaged.
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#6342-nofatchain-field
 chain_cluster :: proc "contextless" (h: ^Heap, table_next: Table_Next, c: ^Chain, index: u64) -> (cluster: u32, ok: bool) {
 	last := u64(h.clusters) + 1
@@ -56,7 +57,7 @@ chain_cluster :: proc "contextless" (h: ^Heap, table_next: Table_Next, c: ^Chain
 		if next == 0 {
 			return 0, true
 		}
-		// A loop: the mark moves up at every power of two, so one of any length comes back to it.
+		// Detect loops: `mark` moves to the current cluster at each power of two, so a loop of any length gets back to it.
 		if next == c.mark || c.at_index + 1 >= h.clusters {
 			return
 		}
@@ -69,8 +70,8 @@ chain_cluster :: proc "contextless" (h: ^Heap, table_next: Table_Next, c: ^Chain
 	return c.at_cluster, true
 }
 
-// Brings `length` bytes of the chain to `into` in the memory of the disk, less only where it ends.
-// What is not a whole sector passes through `sector_at`, where a single sector may also stay.
+// Reads `length` bytes from a chain to the offset `into` in `d.bytes`. `count` is only less if the chain ends before that. Parts of
+// a sector go through the buffer at `sector_at`, which may also be `into` when reading a single sector.
 chain_read :: proc "contextless" (d: Chain_Disk, c: ^Chain, offset: u64, into, length: int) -> (count: int, ok: bool) {
 	sector_size, cluster_size := int(d.heap.sector_size), int(d.heap.cluster_bytes)
 	for count < length {
@@ -83,8 +84,8 @@ chain_read :: proc "contextless" (d: Chain_Disk, c: ^Chain, offset: u64, into, l
 		within := int(at % u64(cluster_size))
 		sector := cluster_sector(d.heap, cluster) + u64(within / sector_size)
 		skip := within % sector_size
-		// A disk can only write at multiples of 512, so behind a part of a sector the rest lands a little further on, where
-		// there still is room, and moves up.
+		// A disk can only write to multiples of 512. After a partial sector the target is not aligned, so read to the next
+		// multiple of 512, and then move the data down.
 		to := (into + count + 511) &~ 511
 		whole := (into + length - to) / sector_size * sector_size
 		if skip != 0 || whole <= 0 {
@@ -92,13 +93,13 @@ chain_read :: proc "contextless" (d: Chain_Disk, c: ^Chain, offset: u64, into, l
 			count += copy(d.bytes[into + count:into + length], d.bytes[d.sector_at + skip:][:sector_size - skip])
 			continue
 		}
-		// With as many clusters behind it as follow each other on the disk, as each command takes about as long. The place in
-		// the chain, which is only walked forwards, is never beyond what comes next: it stops there, or at the end of these.
+		// Read as many consecutive clusters as possible with one command, as the time per command hardly depends on its size.
+		// This moves the position of the chain at most to the cluster that is needed next, so no part is walked twice.
 		run := cluster_size - within
 		for ; run < whole; run += cluster_size {
 			index += 1
 			next, good := chain_cluster(d.heap, d.table_next, c, index)
-			if !good || next != cluster + 1 { // the next round says what is wrong
+			if !good || next != cluster + 1 { // the next iteration returns the error, if it is one
 				break
 			}
 			cluster = next
