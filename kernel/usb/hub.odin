@@ -7,14 +7,14 @@ import "kernel:dsa"
 import "kernel:log"
 import "kernel:thread"
 
-// Powers a hub's ports and leaves them for ports_explore. USB 2.0, 11.24.2; USB 3.2, 10.16.2
+// Configures a hub and powers its ports. ports_explore does the rest. USB 2.0, 11.24.2; USB 3.2, 10.16.2
 hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 	route := d.route
 	if route.depth == HUB_DEPTH_MOST {
 		attach_warn(route, "too many hubs in a chain")
 		return
 	}
-	// Before the next response lands on top of the configuration
+	// Read this first, as the next response overwrites the configuration
 	endpoint: Endpoint_Descriptor
 	r := dsa.Reader{data = configuration}
 	for r.at < len(r.data) && endpoint == {} {
@@ -36,7 +36,7 @@ hub_start :: proc "contextless" (d: ^Device, configuration: []u8) {
 		attach_warn(route, "no hub descriptor")
 		return
 	}
-	ports := min(head[2], 15) // what a route can name
+	ports := min(head[2], 15) // the most that a route string can address
 	think_time := (head[3] >> 5) & 3 if route.speed == .High else 0
 	power_ms := u64(head[5]) * 2
 	if !d.host.hub(d.host, d.number, ports, think_time) {
@@ -86,7 +86,7 @@ hub_route :: proc "contextless" (d: ^Device, port: u8, speed: Speed) -> Route {
 	return child
 }
 
-// Resets the device on a port and returns its speed, or .None if there is none that works.
+// Resets the device on a port and returns its speed, or .None on failure.
 hub_port_enable :: proc "contextless" (d: ^Device, port: u8, reset: bool) -> Speed {
 	status, _, _ := hub_port_read(d, port)
 	if status & PORT_CONNECTED == 0 {
@@ -126,11 +126,11 @@ hub_port_read :: proc "contextless" (d: ^Device, port: u8) -> (status, changes: 
 	return u16(data[0]) | u16(data[1]) << 8, u16(data[2]) | u16(data[3]) << 8, true
 }
 
-// Also clears what changed, or the hub would report it for ever.
+// Reads the status of a port and clears its change bits, as the hub keeps reporting them otherwise.
 hub_port_status :: proc "contextless" (d: ^Device, port: u8) -> (connected, changed, ok: bool) {
 	status, changes: u16
 	status, changes, ok = hub_port_read(d, port)
-	// USB 2.0, 11.24.2.7.2; USB 3.2, 10.16.2.6.2, whose last three have features of their own
+	// USB 2.0, 11.24.2.7.2; USB 3.2, 10.16.2.6.2, which adds the last three
 	features := [8]u16{16, 17, 18, 19, 20, 29, 25, 26}
 	for feature, i in features {
 		if changes & (1 << uint(i)) != 0 {

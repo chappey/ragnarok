@@ -1,7 +1,7 @@
 package usb
 
-// What is plugged in where. One thread looks at every port that says it changed, of controllers and
-// hubs alike, and starts and ends the devices behind them. Drivers 2.2
+// Hotplug. One thread handles all port changes, of controllers and hubs, and attaches and detaches the devices.
+// Drivers 2.2
 
 import "base:intrinsics"
 import "kernel:arch"
@@ -14,22 +14,22 @@ import "kernel:thread"
 HOSTS_MOST :: 8 // our choice
 DEVICES_MOST :: 32 // our choice, over all controllers
 @(private)
-PIPES_MOST :: INTERFACES_MOST + 1 // our choice: one an interface, and a hub's
+PIPES_MOST :: INTERFACES_MOST + 1 // our choice: one for each interface, and one for a hub
 @(private)
-FAILURES_MOST :: 3 // our choice: reports lost in a row before we stop asking
+FAILURES_MOST :: 3 // our choice: failed reports in a row before the pipe is given up
 @(private)
-ROUNDS_MOST :: 5 // our choice: how often the ports are looked at in a row while some still change
+ROUNDS_MOST :: 5 // our choice: scans in a row while ports still change
 @(private)
-POLL_US :: u64(1_000_000) // our choice: how often a drive without a medium is asked again
+POLL_US :: u64(1_000_000) // our choice: how often a drive without a medium is polled
 
-// What a device needs until it is unplugged, in one piece. Foundations 1.1
-// This one the controllers can write to, so nothing in it is believed.
+// The memory of a device, freed as a whole when it is removed. Foundations 1.1
+// This part is accessible by the controller through DMA, so its contents are not trusted.
 @(private)
 Device_Memory :: struct #align (BOUNCE_BYTES) {
 	bytes: [2 * BOUNCE_BYTES]u8,
 }
 
-// And this is only ours.
+// This part is private to the kernel.
 @(private)
 Device_State :: struct {
 	bytes: [PIPES_MOST * (size_of(Pipe) + size_of(Hid)) + size_of(Storage) + 64]u8,
@@ -49,14 +49,14 @@ Device :: struct {
 	taken:      int, // bytes of the buffer
 	vendor:     u16,
 	product:    u16,
-	refused:    bool, // the controller did not do something it should be able to do
+	refused:    bool, // the controller rejected a command, so a retry may help
 	pipes:      [PIPES_MOST]^Pipe,
 	pipe_count: int,
 	storage:    ^Storage,
-	hub_ports:  u8, // if it is one
+	hub_ports:  u8, // 0 if it is not a hub
 	hub_pipe:   ^Pipe,
-	hub_pending:   u32, // the ports that need a look, by number
-	hub_reported:   u32, // more of them, from the thread that takes reports
+	hub_pending:   u32, // bitmap of ports to examine
+	hub_reported:   u32, // further ports, set by the thread that handles reports
 }
 
 @(private)
@@ -68,7 +68,7 @@ g_devices: []Device
 @(private)
 g_changed: thread.Event
 
-// Adds a controller that runs. Only before start.
+// Adds a running controller. Only before start.
 host_add :: proc "contextless" (host: ^Host) {
 	if g_host_count == HOSTS_MOST {
 		log.line("WARN", "USB: too many controllers")
@@ -78,7 +78,7 @@ host_add :: proc "contextless" (host: ^Host) {
 	g_host_count += 1
 }
 
-// Starts what is plugged in, and does not wait for it.
+// Starts the thread that attaches devices, and does not wait for it.
 start :: proc "contextless" () {
 	if g_host_count == 0 {
 		return
@@ -96,7 +96,7 @@ start :: proc "contextless" () {
 }
 
 Kind :: enum u8 {
-	Unused, // nothing here drives it
+	Unused, // no driver
 	Hub,
 	Disk,
 	Input,
@@ -109,7 +109,7 @@ Info :: struct {
 	kind:            Kind,
 }
 
-// What is in a row of the devices, to be shown. It may change meanwhile, so half of it can be of the last one.
+// Describes the device in a row, for display. Not synchronized, so it may mix two devices if the row changes meanwhile.
 info :: proc "contextless" (row: int) -> (i: Info, ok: bool) {
 	if row < 0 || row >= len(g_devices) || !g_devices[row].used {
 		return
@@ -125,7 +125,7 @@ info :: proc "contextless" (row: int) -> (i: Info, ok: bool) {
 	return i, true
 }
 
-// Says that a port of a controller may have changed.
+// Signals that a port may have changed.
 ports_changed :: proc "contextless" () {
 	thread.raise(&g_changed)
 }
@@ -134,7 +134,7 @@ ports_changed :: proc "contextless" () {
 run :: proc "contextless" () -> ! {
 	thread.sleep_ms(DEBOUNCE_MS) // the reset of the controllers dropped every connection
 	for {
-		again := true // a port with a loose contact changes without end, and the rest still needs us
+		again := true // a port with a loose contact keeps changing, and must not starve the rest
 		for round := 0; again && round < ROUNDS_MOST; round += 1 {
 			again = ports_explore()
 		}
@@ -153,7 +153,7 @@ run :: proc "contextless" () -> ! {
 	}
 }
 
-// Ends what has left, then starts what is new. True if there is more to look at.
+// Detaches removed devices, then attaches new ones. True if there are more changes.
 @(private)
 ports_explore :: proc "contextless" () -> (again: bool) {
 	for &d in g_devices {
@@ -193,11 +193,11 @@ ports_explore :: proc "contextless" () -> (again: bool) {
 			}
 		}
 		if hub.hub_pending == 0 && hub.hub_pipe != nil {
-			hub.host.pipe_refill(hub.host, hub.hub_pipe) // it reports what changed since we looked
+			hub.host.pipe_refill(hub.host, hub.hub_pipe) // it reports changes since the last scan
 		}
 	}
 	for &d in g_devices {
-		again |= intrinsics.atomic_load(&d.hub_reported) != 0 // a new hub, whose ports are all new
+		again |= intrinsics.atomic_load(&d.hub_reported) != 0 // a new hub marks all of its ports
 	}
 	return
 }
@@ -211,7 +211,7 @@ port_status :: proc "contextless" (host: ^Host, hub: ^Device, port: u8) -> (conn
 	return connected, changed, true
 }
 
-// Ends the device of a port if it is not there any more. True if the port has a new one.
+// Detaches the device of a port if it was removed. True if the port has a new one.
 @(private)
 port_detach :: proc "contextless" (host: ^Host, hub: ^Device, port: u8) -> bool {
 	connected, changed, ok := port_status(host, hub, port)
@@ -226,7 +226,7 @@ port_detach :: proc "contextless" (host: ^Host, hub: ^Device, port: u8) -> bool 
 	return connected && d == nil
 }
 
-// Starts the device of a port that has a new one. True if the connection has not settled.
+// Attaches the new device of a port. True if the connection has not settled.
 @(private)
 port_attach :: proc "contextless" (host: ^Host, hub: ^Device, port: u8) -> bool {
 	if device_at(host, hub, port) != nil {
@@ -247,7 +247,7 @@ port_attach :: proc "contextless" (host: ^Host, hub: ^Device, port: u8) -> bool 
 		log.line("WARN", "USB: too many devices")
 		return false
 	}
-	// A device that does not start keeps its row, so nobody tries again until it is unplugged.
+	// A device that fails keeps its row, so that it is not tried again until it is unplugged.
 	for attempt in 0 ..< 2 {
 		if attempt > 0 && !device_free(d) {
 			return false
@@ -278,7 +278,7 @@ device_at :: proc "contextless" (host: ^Host, hub: ^Device, port: u8) -> ^Device
 	return nil
 }
 
-// Ends a device and all that is behind it.
+// Detaches a device and all devices behind it.
 @(private)
 device_detach :: proc "contextless" (d: ^Device) {
 	for &child in g_devices {
@@ -289,8 +289,8 @@ device_detach :: proc "contextless" (d: ^Device) {
 	device_free(d)
 }
 
-// First nobody uses the device any more, then the controller lets go of its memory, and only then
-// is that free. If the controller does not, the row is lost. False then.
+// Stops all use of the device, has the controller release it, and only then frees its memory. If the controller does not
+// release it, returns false, and the row stays in use forever.
 @(private)
 device_free :: proc "contextless" (d: ^Device) -> bool {
 	if d.number != 0 {
@@ -308,13 +308,13 @@ device_free :: proc "contextless" (d: ^Device) -> bool {
 	return true
 }
 
-// Zeroed storage that lasts as long as the device, or nil.
+// Allocates zeroed memory with the lifetime of the device, or returns nil.
 @(private)
 device_push :: proc "contextless" (d: ^Device, $T: typeid) -> ^T {
 	return (^T)(raw_data(dsa.arena_push(&d.state, size_of(T), align_of(T))))
 }
 
-// Opens an endpoint that sends reports.
+// Opens an interrupt IN endpoint.
 @(private)
 device_pipe :: proc "contextless" (d: ^Device, e: Endpoint_Descriptor) -> ^Pipe {
 	pipe := device_push(d, Pipe)
@@ -338,7 +338,7 @@ device_pipe :: proc "contextless" (d: ^Device, e: Endpoint_Descriptor) -> ^Pipe 
 	return pipe
 }
 
-// Gets a pipe going again whose last report was lost.
+// Restarts a pipe after a failed report.
 @(private)
 pipe_clear_halt :: proc "contextless" (d: ^Device, pipe: ^Pipe) {
 	if !intrinsics.atomic_load(&pipe.failed) || pipe.failures == FAILURES_MOST {
@@ -350,12 +350,12 @@ pipe_clear_halt :: proc "contextless" (d: ^Device, pipe: ^Pipe) {
 		attach_warn(d.route, "stopped reporting")
 		return
 	}
-	pipe.completed = pipe.queued // what was asked for has gone from the ring
+	pipe.completed = pipe.queued // the reset has dropped the buffers from the ring
 	pipe.failed = false
 	d.host.pipe_refill(d.host, pipe)
 }
 
-// Both ends forget a stall and start their data toggle over. USB 2.0, 9.4.1 and 9.4.5
+// Clears a halt and resets the data toggle, on the host and on the device. USB 2.0, 9.4.1 and 9.4.5
 @(private)
 endpoint_clear_halt :: proc "contextless" (d: ^Device, address: u8) -> bool {
 	return d.host.bulk_reset(d.host, d.number, address) &&

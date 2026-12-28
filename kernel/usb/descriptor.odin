@@ -1,11 +1,11 @@
 #+private
 package usb
 
-// Descriptors: what a device says about itself, read one after the other out of its configuration.
+// Parses the descriptors in a configuration.
 
 import "kernel:dsa"
 
-// Takes the next one off. Its reader starts after the length and the type. USB 2.0, 9.5
+// Reads the next descriptor. `body` starts after the length and the type. USB 2.0, 9.5
 descriptor_next :: proc "contextless" (r: ^dsa.Reader) -> (type: u8, body: dsa.Reader, ok: bool) {
 	start := r.at
 	length := int(dsa.reader_read(r, u8))
@@ -25,7 +25,7 @@ interface_read :: proc "contextless" (body: dsa.Reader) -> (d: Interface_Descrip
 	r := body
 	d.number = dsa.reader_read(&r, u8)
 	d.alternate = dsa.reader_read(&r, u8)
-	dsa.reader_skip(&r, 1) // how many endpoints
+	dsa.reader_skip(&r, 1) // bNumEndpoints
 	d.class = dsa.reader_read(&r, u8)
 	d.subclass = dsa.reader_read(&r, u8)
 	d.protocol = dsa.reader_read(&r, u8)
@@ -34,7 +34,7 @@ interface_read :: proc "contextless" (body: dsa.Reader) -> (d: Interface_Descrip
 
 // USB 2.0, 9.6.6
 Endpoint_Descriptor :: struct {
-	address:  u8, // the top bit is set if it sends
+	address:  u8, // the top bit is set for IN
 	kind:     Endpoint_Kind,
 	packet:   u16, // wMaxPacketSize
 	interval: u8,
@@ -47,7 +47,7 @@ Endpoint_Kind :: enum u8 {
 	Interrupt,
 }
 
-// Not ok if it has no number or takes nothing.
+// Not ok if the endpoint number or the packet size is 0.
 endpoint_read :: proc "contextless" (body: dsa.Reader) -> (d: Endpoint_Descriptor, ok: bool) {
 	r := body
 	d.address = dsa.reader_read(&r, u8)
@@ -57,7 +57,7 @@ endpoint_read :: proc "contextless" (body: dsa.Reader) -> (d: Endpoint_Descripto
 	return d, !r.failed && d.address & 0xF != 0 && d.packet & 0x7FF != 0
 }
 
-// Whether it is one that keyboards, mice and hubs report by.
+// Whether this is an interrupt IN endpoint, as keyboards, mice and hubs use.
 endpoint_reports :: proc "contextless" (d: Endpoint_Descriptor) -> bool {
 	return d.kind == .Interrupt && d.address & 0x80 != 0
 }
