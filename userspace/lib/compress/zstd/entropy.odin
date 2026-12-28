@@ -2,39 +2,41 @@ package zstd
 
 import "base:intrinsics"
 
-// Bits that are read from the end to the front, and the two codes that are made of them: Huffman for literals, and FSE for
-// all else. https://www.rfc-editor.org/rfc/rfc8878.html#section-4
+// Bit streams, which are read from the end to the start, and the two kinds of codes in them: Huffman for literals, and FSE
+// ("finite state entropy") for all else. https://www.rfc-editor.org/rfc/rfc8878.html#section-4
 
 @(private)
-PAD :: 8 // bytes behind what is read, so that 8 can always be loaded
+PAD :: 8 // readable bytes after the end of a bit stream, so that 8 bytes can always be loaded at once
 
 @(private)
 HUFFMAN_BITS_MOST :: 11 // https://www.rfc-editor.org/rfc/rfc8878.html#section-4.2.1
 
 @(private)
 Huffman_Cell :: struct {
-	symbol, bits: u8,
+	symbol, bits: u8, // `bits` is the length of the symbol's code
 }
 
+// A state of an FSE decoder. The next state is `base` plus the value of the next `bits` bits.
 @(private)
 Code_Cell :: struct {
 	base:         u16,
 	symbol, bits: u8,
 }
 
+// An FSE code
 @(private)
 Code :: struct {
-	bits:  uint, // of a state
+	bits:  uint, // the first state is a number of so many bits, and there are 1 << bits states
 	cells: [512]Code_Cell,
 }
 
 @(private)
 Bits :: struct {
-	data: [^]u8, // has PAD bytes more than are read
-	left: int, // bits. Less than 0 once more were read than there are; those are 0
+	data: [^]u8, // followed by PAD more bytes
+	left: int, // bits not yet read. Negative after reading past the start, which gives zeros
 }
 
-// The highest 1 of the last byte only marks where the bits end.
+// Starts to read data[from:end] backwards. The highest 1 bit of the last byte marks the end, and is not part of the data.
 @(private)
 bits_begin :: proc "contextless" (s: ^Bits, data: []u8, from, end: int) -> bool {
 	if end <= from || end + PAD > len(data) || data[end - 1] == 0 {
@@ -45,7 +47,7 @@ bits_begin :: proc "contextless" (s: ^Bits, data: []u8, from, end: int) -> bool 
 	return true
 }
 
-// The next bits, which are not taken yet. At most 32
+// Returns the next bits without consuming them. At most 32
 @(private)
 bits_look :: #force_inline proc "contextless" (s: ^Bits, count: uint) -> u64 {
 	at := s.left - int(count)
@@ -66,12 +68,12 @@ bits_read :: #force_inline proc "contextless" (s: ^Bits, count: uint) -> u64 {
 	return value
 }
 
-// Reads a code for up to `symbols` symbols, and returns how many bytes that took: 0 if it is wrong.
-// https://www.rfc-editor.org/rfc/rfc8878.html#section-4.1.1
+// Reads the description of an FSE code for up to `symbols` symbols: the share of the states that each symbol has. Returns the
+// number of bytes read, or 0 if it is invalid. https://www.rfc-editor.org/rfc/rfc8878.html#section-4.1.1
 @(private)
 code_read :: proc "contextless" (code: ^Code, data: []u8, symbols: int, bits_most: uint) -> (used: int) {
 	shares: [256]i16
-	at := uint(0) // bits
+	at := uint(0) // offset in bits. This part is read forwards
 	next :: proc "contextless" (data: []u8, at, count: uint) -> int {
 		value := u32(0)
 		for i in 0 ..< uint(3) {
@@ -92,7 +94,8 @@ code_read :: proc "contextless" (code: ^Code, data: []u8, symbols: int, bits_mos
 		if count >= symbols {
 			return 0
 		}
-		// From 0 to left + 1. The small ones take a bit less, as many as there are too many in that many bits.
+		// The value is from 0 to left + 1. `wide` bits could hold `small` values more than that, so the lowest `small` values
+		// are stored with one bit less.
 		wide := uint(64 - intrinsics.count_leading_zeros(u64(left + 1)))
 		small := 1 << wide - 1 - (left + 1)
 		value := next(data, at, wide)
@@ -112,7 +115,7 @@ code_read :: proc "contextless" (code: ^Code, data: []u8, symbols: int, bits_mos
 		for share == 0 {
 			more := next(data, at, 2)
 			at += 2
-			count += more // those are 0 already
+			count += more // more symbols with a share of 0
 			if more < 3 {
 				break
 			}
@@ -129,7 +132,8 @@ code_read :: proc "contextless" (code: ^Code, data: []u8, symbols: int, bits_mos
 	return used
 }
 
-// Makes the table from the shares, which are 1 << bits in all. -1 is for the least that there can be.
+// Builds the states from the share of each symbol. The shares add up to 1 << bits, where -1 counts as 1: it stands for a
+// probability below that of one state. https://www.rfc-editor.org/rfc/rfc8878.html#section-4.1.1
 @(private)
 code_make :: proc "contextless" (code: ^Code, shares: []i16, bits: uint) {
 	size := 1 << bits
@@ -167,8 +171,8 @@ code_make :: proc "contextless" (code: ^Code, shares: []i16, bits: uint) {
 	}
 }
 
-// Reads the code of the literals, and returns how many bytes that took: 0 if it is wrong.
-// https://www.rfc-editor.org/rfc/rfc8878.html#section-4.2.1. `data` lies in the block, so there is PAD behind it.
+// Reads the Huffman code of the literals. Returns the number of bytes read, or 0 if it is invalid. `data` must be a part of
+// `d.block`, so that PAD bytes follow it. https://www.rfc-editor.org/rfc/rfc8878.html#section-4.2.1
 @(private)
 huffman_read :: proc "contextless" (d: ^Decoder, data: []u8) -> (used: int) {
 	weights: [256]u8
@@ -202,7 +206,7 @@ huffman_read :: proc "contextless" (d: ^Decoder, data: []u8) -> (used: int) {
 		if s.left < 0 {
 			return 0
 		}
-		// The two take turns, until one wants more than there is. Then the other has the last.
+		// Two decoders take turns, until one runs out of bits. Then the current state of the other gives the last weight.
 		for turn := 0;; turn ~= 1 {
 			if count == 254 {
 				return 0
@@ -218,7 +222,8 @@ huffman_read :: proc "contextless" (d: ^Decoder, data: []u8) -> (used: int) {
 			}
 		}
 	}
-	// The last one is not told, as it is what lacks to a power of two.
+	// A symbol of weight w has 1 << (w - 1) cells of the table. The weight of the last symbol is not stored, as it must fill
+	// the table up to a power of two.
 	sum := 0
 	for w in weights[:count] {
 		if w > HUFFMAN_BITS_MOST {
@@ -239,7 +244,7 @@ huffman_read :: proc "contextless" (d: ^Decoder, data: []u8) -> (used: int) {
 	weights[count] = u8(intrinsics.count_trailing_zeros(lacks)) + 1
 	count += 1
 
-	// Those with the lowest weight come first, and take one cell each.
+	// The cells are sorted by weight, the lowest first, and then by symbol.
 	at := 0
 	for w in 1 ..= bits {
 		for weight, symbol in weights[:count] {
@@ -255,7 +260,7 @@ huffman_read :: proc "contextless" (d: ^Decoder, data: []u8) -> (used: int) {
 	return used
 }
 
-// Unpacks one stream, which has to give exactly that. https://www.rfc-editor.org/rfc/rfc8878.html#section-4.2.2
+// Decompresses one Huffman stream, which must fill `into` exactly. https://www.rfc-editor.org/rfc/rfc8878.html#section-4.2.2
 @(private)
 huffman_unpack :: proc "contextless" (d: ^Decoder, from, end: int, into: []u8) -> bool {
 	s: Bits
@@ -264,7 +269,7 @@ huffman_unpack :: proc "contextless" (d: ^Decoder, from, end: int, into: []u8) -
 	}
 	bits := d.huffman_bits
 	i := 0
-	// Four at a time, as they have at most 44 bits
+	// Four symbols per load of 56 bits, as they take at most 4 * 11
 	for ; i + 4 <= len(into) && s.left >= 64; i += 4 {
 		at := s.left - 56
 		have := u64(intrinsics.unaligned_load((^u64le)(s.data[at >> 3:]))) << (8 - uint(at & 7))

@@ -2,14 +2,14 @@ package zstd
 
 import "base:intrinsics"
 
-// XXH64 with the seed 0, of which the checksum of a frame is the low half.
+// XXH64 with a seed of 0. The checksum of a frame is its lower 32 bits.
 // https://github.com/Cyan4973/xxHash/blob/dev/doc/xxhash_spec.md#xxh64-algorithm-description
 
 @(private)
 Hash :: struct {
 	lanes: [4]u64,
 	bytes: u64,
-	rest:  [32]u8, // what did not fill all four lanes, which only the end may leave
+	rest:  [32]u8, // the last bytes % 32 of the input
 }
 
 @(private, rodata)
@@ -30,7 +30,7 @@ hash_round :: #force_inline proc "contextless" (lane, value: u64) -> u64 {
 	return rotated(lane + value * 0xC2B2AE3D27D4EB4F, 31) * 0x9E3779B185EBCA87
 }
 
-// All but the last call give a multiple of 32 bytes.
+// Adds data. In all calls but the last, its length must be a multiple of 32.
 @(private)
 hash_put :: proc "contextless" (h: ^Hash, data: []u8) {
 	h.bytes += u64(len(data))

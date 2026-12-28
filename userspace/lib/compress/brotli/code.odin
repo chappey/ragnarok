@@ -3,12 +3,14 @@ package brotli
 import "base:intrinsics"
 
 /*
-Prefix codes, https://www.rfc-editor.org/rfc/rfc7932.html#section-3, and what chooses between them. A block can have 768
-codes, so they lie in one pool behind each other, each with only the symbols it has:
+Prefix codes, https://www.rfc-editor.org/rfc/rfc7932.html#section-3, and the block types and contexts that select one. A block
+can have 768 codes for data, so they are packed into one array, Decoder.pool, each with only as many symbols as it uses:
 
-	[1 << FAST_BITS] symbol << 4 | length, for the bits that come next, or LONG for a longer code
-	[16]             how many symbols have each length
-	[...]            the symbols, by length and then by value
+	[1 << FAST_BITS] by the next bits of input: symbol << 4 | length, or LONG if the code is longer than FAST_BITS
+	[16]             the number of symbols with each code length
+	[...]            the symbols, sorted by code length and then by value
+
+A code is referred to by its offset in the pool.
 */
 
 @(private)
@@ -17,11 +19,13 @@ FAST_BITS  :: 8 // our choice
 CODE_HEAD  :: 1 << FAST_BITS + 16
 @(private)
 LONG       :: 0xFFFF
+// For the most codes that can exist at once, all with their whole alphabets: the codes for block types and block counts of the
+// three kinds, one for a context map, and those for data
 @(private)
 POOL_COUNT :: (3 * 2 + 1 + 3 * TYPES_MOST) * CODE_HEAD + 3 * (TYPES_MOST + 2 + COUNTS) + TYPES_MOST + 16 +
 	TYPES_MOST * (256 + COMMANDS + DISTANCES_MOST)
 
-// The next symbol of a code
+// Reads the next symbol.
 @(private)
 symbol_read :: #force_inline proc "contextless" (d: ^Decoder, code: int) -> int {
 	if d.bit_count < 15 {
@@ -35,6 +39,7 @@ symbol_read :: #force_inline proc "contextless" (d: ^Decoder, code: int) -> int 
 	return symbol_long(d, code)
 }
 
+// The same one bit at a time, for longer codes, and near the end of the input
 @(private)
 symbol_long :: #force_no_inline proc "contextless" (d: ^Decoder, code: int) -> int {
 	counts := d.pool[code + 1 << FAST_BITS:][:16]
@@ -48,11 +53,11 @@ symbol_long :: #force_no_inline proc "contextless" (d: ^Decoder, code: int) -> i
 		}
 		index, first, value = index + count, (first + count) << 1, value << 1
 	}
-	note(d, .Truncated) // as a code is always complete
+	note(d, .Truncated) // the only possible reason, as code_read only accepts complete codes
 	return 0
 }
 
-// For what comes next in a table of 1 << bits entries: symbol << 4 | length. Longer codes are left out.
+// Fills a lookup table with 1 << bits entries of symbol << 4 | length. Entries of longer codes are not changed.
 // https://www.rfc-editor.org/rfc/rfc7932.html#section-3.2
 @(private)
 table_fill :: proc "contextless" (table: []u16, bits: uint, lengths: []u8, counts: []u16) {
@@ -69,14 +74,14 @@ table_fill :: proc "contextless" (table: []u16, bits: uint, lengths: []u8, count
 		if uint(length) > bits {
 			continue
 		}
-		// Codes are packed from their most significant bit, so the index is reversed.
+		// Codes are stored with the most significant bit first, unlike all other numbers, so the index is bit-reversed.
 		for i := int(intrinsics.reverse_bits(u16(value)) >> (16 - uint(length))); i < len(table); i += 1 << uint(length) {
 			table[i] = u16(symbol << 4) | u16(length)
 		}
 	}
 }
 
-// From lengths that make a complete code. Returns its place in the pool.
+// Adds the code with these lengths to the pool, and returns its offset. The lengths must make a complete code.
 @(private)
 code_make :: proc "contextless" (d: ^Decoder, lengths: []u8) -> (code: int) {
 	code = d.pool_used
@@ -107,7 +112,7 @@ code_make :: proc "contextless" (d: ^Decoder, lengths: []u8) -> (code: int) {
 	return
 }
 
-// A code of one symbol, which takes no bits
+// Adds a code with only one symbol, which takes 0 bits. Its counts are never read, as no entry is LONG.
 @(private)
 code_single :: proc "contextless" (d: ^Decoder, symbol: int) -> (code: int) {
 	code = d.pool_used
@@ -118,6 +123,7 @@ code_single :: proc "contextless" (d: ^Decoder, symbol: int) -> (code: int) {
 	return
 }
 
+// Reads the description of a code for `alphabet` symbols, and adds it to the pool. Returns 0 after an error.
 @(private)
 code_read :: proc "contextless" (d: ^Decoder, alphabet: int) -> (code: int) {
 	if d.error != .None {
@@ -188,7 +194,7 @@ code_read :: proc "contextless" (d: ^Decoder, alphabet: int) -> (code: int) {
 	case:
 		table_fill(table[:], 5, short[:], counts[:])
 	}
-	left := 32768 // of what all codes together have to fill
+	left := 32768 // of the code space, in units of a code of 15 bits. A complete code uses all of it
 	previous, repeated, repeats := u8(8), 0, 0
 	for at := 0; at < alphabet && left > 0; {
 		if d.bit_count < 5 {
@@ -212,7 +218,7 @@ code_read :: proc "contextless" (d: ^Decoder, alphabet: int) -> (code: int) {
 			}
 			continue
 		}
-		// The same again only makes the count larger that is there already.
+		// A repeat symbol right after the same one does not start a new run, but extends the count of the last one.
 		bits := uint(symbol - 14)
 		was := repeats if repeated == symbol else 0
 		repeats = (was - 2) << bits if was > 0 else 0
@@ -248,6 +254,7 @@ BLOCK_COUNTS := [COUNTS]Extra{
 	{145, 5}, {177, 5}, {209, 5}, {241, 6}, {305, 6}, {369, 7}, {497, 8}, {753, 9}, {1265, 10}, {2289, 11}, {4337, 12}, {8433, 13}, {16625, 24},
 }
 
+// Reads the number of block types of one kind, and the codes for switching between them if there are several.
 @(private)
 blocks_open :: proc "contextless" (d: ^Decoder, b: ^Blocks) {
 	b^ = {types = number_read(d), before = 1, left = max(int)}
@@ -267,6 +274,7 @@ block_count :: proc "contextless" (d: ^Decoder, b: ^Blocks) -> int {
 	return int(extra.base) + bits_read(d, uint(extra.bits))
 }
 
+// Begins the next block of one kind.
 @(private)
 block_switch :: #force_no_inline proc "contextless" (d: ^Decoder, b: ^Blocks) {
 	type := symbol_read(d, b.type_code)
@@ -279,7 +287,7 @@ block_switch :: #force_no_inline proc "contextless" (d: ^Decoder, b: ^Blocks) {
 	b.left = block_count(d, b)
 }
 
-// A context map, and how many codes it has. https://www.rfc-editor.org/rfc/rfc7932.html#section-7.3
+// Reads a context map, and returns the number of codes that it refers to. https://www.rfc-editor.org/rfc/rfc7932.html#section-7.3
 @(private)
 map_read :: proc "contextless" (d: ^Decoder, to: []u8) -> (trees: int) {
 	for &tree in to {
@@ -311,7 +319,7 @@ map_read :: proc "contextless" (d: ^Decoder, to: []u8) -> (trees: int) {
 		}
 	}
 	d.pool_used = pool
-	if bits_read(d, 1) == 1 { // each is the place of a tree in a list where the last one used is in front
+	if bits_read(d, 1) == 1 { // undo the move-to-front transform
 		front: [256]u8
 		for &tree, i in front {
 			tree = u8(i)
@@ -328,7 +336,8 @@ map_read :: proc "contextless" (d: ^Decoder, to: []u8) -> (trees: int) {
 	return
 }
 
-// https://www.rfc-editor.org/rfc/rfc7932.html#section-7.1, where the tables are written out
+// The context of a literal, from 0 to 63: computed from the last byte, `one`, and the one before it, `two`.
+// https://www.rfc-editor.org/rfc/rfc7932.html#section-7.1, which also has the tables
 @(private)
 context_of :: #force_inline proc "contextless" (mode, one, two: u8) -> int {
 	switch mode {

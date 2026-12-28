@@ -165,7 +165,7 @@ tar_begin :: proc "contextless" () {
 		inflate.decode_begin(&g_decoder, .Gzip, nil, inflate.UNPACKED_BYTES_MOST, tar_read)
 	case starts(first, "\x28\xB5\x2F\xFD"): // https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1
 		g_unpacker = .Zstd
-		zstd.decode_begin(&g_zstd, nil, g.work[:zstd.RING_MOST], inflate.UNPACKED_BYTES_MOST, tar_read)
+		zstd.decode_begin(&g_zstd, nil, g.work[:zstd.RING_BYTES], inflate.UNPACKED_BYTES_MOST, tar_read)
 	case starts(first, "BZh"), starts(first, "\xFD7zXZ"):
 		archive_fail("packed with bzip2 or xz, which are not known here")
 	}
@@ -178,7 +178,7 @@ tar_begin :: proc "contextless" () {
 		return
 	})
 }
-#assert(zstd.RING_MOST <= WORK_BYTES)
+#assert(zstd.RING_BYTES <= WORK_BYTES)
 
 // The next bytes of the file as it is
 tar_read :: proc "contextless" (_: rawptr) -> []u8 {

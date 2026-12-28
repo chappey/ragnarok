@@ -1,24 +1,29 @@
 #+vet !unused-procedures
 /*
-Decompresses Zstandard, RFC 8878, which some sites and many archives are packed with. As lib:compress/brotli: the caller owns the
-state and the ring, pulls the output in chunks, and gives the input piece by piece or at once.
+Decompresses Zstandard, RFC 8878, a common format of archives. As in lib:compress/inflate, input and output are streams, and
+the caller provides all memory: the Decoder, and a ring buffer with the last output, which matches copy from. Dictionaries
+are not supported.
+
+  zstd.odin       frames and blocks, and writing the output
+  sequences.odin  the content of a compressed block
+  entropy.odin    Huffman and FSE codes
+  hash.odin       the checksum
 */
 package zstd
 
 import "base:intrinsics"
 
-CHUNK_BYTES :: 32768 // our choice: of the output at a time
-RING_LEAST  :: 2 * CHUNK_BYTES
-RING_MOST   :: 1 << 23 // https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.1.2 recommends to take 8 MiB
-BLOCK_MOST  :: 128 << 10 // https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.2.4
+CHUNK_BYTES :: 32768 // our choice: output per call of decode_next
+RING_BYTES  :: 1 << 23 // the largest window that https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.1.2 recommends to support
+BLOCK_MOST  :: 128 << 10 // the most output of a block. https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.2.4
 
 Error :: enum u8 {
 	None,
 	Bad_Data,
 	Truncated,
 	Too_Long, // more than the limit
-	No_Memory, // the ring did not grow, or would have to be larger than RING_MOST
-	Dictionary, // it needs one, which we do not have
+	No_Memory, // the window is larger than the ring
+	Dictionary, // the stream needs one
 }
 
 error_text :: proc "contextless" (error: Error) -> string {
@@ -33,99 +38,83 @@ error_text :: proc "contextless" (error: Error) -> string {
 	return "an unknown error"
 }
 
-// Gives the next piece of the input, which is valid until the next call. An empty one is the end.
+// Returns the next piece of the input, which has to stay valid until the next call. An empty one means the end.
 Read :: proc "contextless" (user_ptr: rawptr) -> []u8
 
-// Gives a ring of that many bytes that begins with all of the old one, or nil.
-Grow :: proc "contextless" (user_ptr: rawptr, ring: []u8, bytes: int) -> []u8
-
-// One stream that is being read. Some 270 KiB: never on the stack.
+// The state of decompressing one stream. About 270 KiB, so keep it in a global or allocate it: it is too large for the stack.
 Decoder :: struct {
-	// For the caller, once there are no more chunks
-	error:        Error, // the first thing found wrong; it ends all loops
-	written:      int, // bytes of the output
-	taken:        int, // bytes of the input
+	// Results, valid once decode_next has returned false
+	error:        Error, // the first error found
+	written:      int, // bytes of output
+	taken:        int, // bytes of input
 
 	stage:        enum u8 {Frame, Block, Raw, Rle, Sequence, Literals, Copy, Frame_End, Ended},
-	limit:        int, // of the output
-	hash:         Hash, // of this frame
-	hashed:       int, // so much of the output is in it
+	limit:        int, // the most bytes of output
+	hash:         Hash, // of this frame's output
+	hashed:       int, // bytes of output that `hash` covers so far
 
-	// Of the frame
-	has_frame:    bool, // there was one
+	// The current frame. A stream can have several, which are independent
+	has_frame:    bool, // there was at least one frame
 	has_checksum: bool,
-	size:         int, // of its output, or -1 if it does not say
-	start:        int, // where its output begins, which is always at the front of the ring
-	window:       int, // how far back a distance reaches
-	repeats:      [3]int, // distances, the most recent one first
-	has_huffman:  bool, // there was a block with one, and of the others with one too
-	has_codes:    bit_set[Code_Kind],
+	size:         int, // of its output, or -1 if unknown
+	start:        int, // where its output begins. That is always written to the start of the ring
+	window:       int, // the greatest distance of a match
+	repeats:      [3]int, // recent distances, which have short codes
+	has_huffman:  bool, // an earlier block had a Huffman code, so later ones can use it again
+	has_codes:    bit_set[Code_Kind], // the same for `codes`
 
-	// Of the block
+	// The current block
 	is_last:      bool,
-	left:         int, // bytes to come of a raw one or of one byte again and again, or that one of sequences may still give
-	value:        u8,
-	sequences:    int, // to come
-	states:       [Code_Kind]u32,
-	stream:       Bits,
-	literals:     []u8, // that are left
-	inserts:      int, // of them to come, before
-	copies:       int, // bytes from further back
+	left:         int, // bytes left of a Raw or Rle block. For a compressed one, how much more output is allowed
+	value:        u8, // the byte that an Rle block repeats
+	sequences:    int, // not yet read
+	states:       [Code_Kind]u32, // of the FSE decoders: an index in Code.cells
+	stream:       Bits, // the sequences
+	literals:     []u8, // not yet written
+	inserts:      int, // literals left of this sequence
+	copies:       int, // bytes left to copy after them
 	distance:     int,
 
-	input:        []u8, // the piece that is being read
-	at:           int, // in it
-	read:         Read, // for the next one, or nil if that was all
-	grow:         Grow,
+	input:        []u8, // the current piece
+	at:           int, // the next byte of it
+	read:         Read, // returns the next piece. nil after the end
 	user_ptr:     rawptr,
 	ring:         []u8,
 
-	huffman:      [1 << HUFFMAN_BITS_MOST]Huffman_Cell,
-	huffman_bits: uint,
+	huffman:      [1 << HUFFMAN_BITS_MOST]Huffman_Cell, // by the next bits
+	huffman_bits: uint, // the longest code, and so the number of bits for `huffman`
 	codes:        [Code_Kind]Code,
-	block:        [BLOCK_MOST + PAD]u8, // as it came, as most of it is read backwards
-	unpacked:     [BLOCK_MOST]u8, // literals
+	block:        [BLOCK_MOST + PAD]u8, // a whole compressed block, as most of it is read backwards
+	unpacked:     [BLOCK_MOST]u8, // its literals, if they are compressed
 }
 
 /*
-Unpacks `input`, and then what `read` gives, to at most `limit` bytes. Whatever `d` was used for before is forgotten.
-The ring has a power of two of bytes, and RING_LEAST or more. It grows up to the window of the stream.
+Starts to decompress `input`, followed by all pieces that `read` returns. More than `limit` bytes of output are an error.
+The size of the ring must be a power of two. With RING_BYTES it is large enough for all usual streams. A Decoder can be
+reused at any time.
 
-	zstd.decode_begin(&g_decoder, nil, ring, limit, read, grow)
+	zstd.decode_begin(&g_decoder, nil, ring, limit, read)
 	for chunk in zstd.decode_next(&g_decoder) {}
-	if g_decoder.error != .None {} // and then the chunks were no good
+	if g_decoder.error != .None {} // then the chunks before cannot be trusted either
 */
-decode_begin :: proc "contextless" (d: ^Decoder, input, ring: []u8, limit: int, read: Read = nil, grow: Grow = nil, user_ptr: rawptr = nil) {
+decode_begin :: proc "contextless" (d: ^Decoder, input, ring: []u8, limit: int, read: Read = nil, user_ptr: rawptr = nil) {
 	d.error, d.stage, d.has_frame = .None, .Frame, false
 	d.written, d.taken, d.start, d.hashed, d.limit = 0, 0, 0, 0, limit
-	d.input, d.at, d.read, d.grow, d.user_ptr = input, 0, read, grow, user_ptr
-	d.window = 0
+	d.input, d.at, d.read, d.user_ptr = input, 0, read, user_ptr
 	d.ring = ring
-	if len(ring) < RING_LEAST || len(ring) & (len(ring) - 1) != 0 {
+	if len(ring) < 2 * CHUNK_BYTES || len(ring) & (len(ring) - 1) != 0 {
 		note(d, .No_Memory)
 	}
 }
 
-// The next chunk of the output, valid until the next call. False once there are no more: look at `d.error` then.
-// All but the last of a frame have CHUNK_BYTES, and what was good before an error still comes.
+// Returns the next chunk of output, valid until the next call. Not ok at the end or after an error: check `d.error` then.
+// All chunks but the last of a frame have CHUNK_BYTES. Output from before an error is still returned.
 decode_next :: proc "contextless" (d: ^Decoder) -> (chunk: []u8, ok: bool) {
 	from := d.written
-	// All is still at its own place in a ring that was never full, so it can become larger.
-	if d.error == .None && d.stage != .Ended && from - d.start == len(d.ring) && len(d.ring) < d.window {
-		ring: []u8
-		if d.grow != nil {
-			ring = d.grow(d.user_ptr, d.ring, 2 * len(d.ring))
-		}
-		if len(ring) != 2 * len(d.ring) {
-			note(d, .No_Memory)
-			return
-		}
-		d.ring = ring
-	}
 	end := min(from + CHUNK_BYTES, d.limit)
 	for d.error == .None && d.stage != .Ended && d.written < from + CHUNK_BYTES {
 		#partial switch d.stage {
-		case .Raw, .Rle, .Literals, .Copy: // all of these have something to write
+		case .Raw, .Rle, .Literals, .Copy: // more output follows
 			if d.written == d.limit {
 				note(d, .Too_Long)
 				continue
@@ -133,7 +122,7 @@ decode_next :: proc "contextless" (d: ^Decoder) -> (chunk: []u8, ok: bool) {
 		}
 		switch d.stage {
 		case .Frame:
-			if d.written > from { // the next one begins at the front of the ring
+			if d.written > from { // return this first, as the next frame starts at the beginning of the ring
 				at := (from - d.start) & (len(d.ring) - 1)
 				return d.ring[at:][:d.written - from], true
 			}
@@ -154,7 +143,7 @@ decode_next :: proc "contextless" (d: ^Decoder) -> (chunk: []u8, ok: bool) {
 	return d.ring[at:][:d.written - from], d.written > from
 }
 
-// Only the first thing found wrong is kept, as the rest tends to follow from it.
+// Keeps only the first error, as later ones are usually consequences of it.
 @(private)
 note :: proc "contextless" (d: ^Decoder, error: Error) {
 	if d.error == .None {
@@ -162,7 +151,7 @@ note :: proc "contextless" (d: ^Decoder, error: Error) {
 	}
 }
 
-// Takes up to `count` bytes that came, and none only if there will be no more.
+// Returns up to `count` bytes of input, as many as the current piece has. Empty only at the end of the input
 @(private)
 input_take :: proc "contextless" (d: ^Decoder, count: int) -> []u8 {
 	if d.at == len(d.input) && d.read != nil {
@@ -190,7 +179,7 @@ input_read :: proc "contextless" (d: ^Decoder, into: []u8) -> bool {
 	return true
 }
 
-// At most 8 bytes, the least first
+// Reads a little-endian number of up to 8 bytes.
 @(private)
 number_read :: proc "contextless" (d: ^Decoder, bytes: int) -> u64 {
 	data: [8]u8
@@ -198,7 +187,8 @@ number_read :: proc "contextless" (d: ^Decoder, bytes: int) -> u64 {
 	return u64(transmute(u64le)data)
 }
 
-// https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.1, or a frame to skip, or the end
+// Reads the header of a frame, or skips a frame with user data, or notices the end of the stream.
+// https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.1
 @(private)
 frame_begin :: proc "contextless" (d: ^Decoder) {
 	first := input_take(d, 1)
@@ -264,7 +254,7 @@ frame_begin :: proc "contextless" (d: ^Decoder) {
 	} else {
 		d.size = -1
 	}
-	if window > RING_MOST {
+	if window > u64(len(d.ring)) {
 		note(d, .No_Memory)
 		return
 	}
@@ -277,7 +267,7 @@ frame_begin :: proc "contextless" (d: ^Decoder) {
 	d.stage = .Block
 }
 
-// https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1
+// Checks the size and checksum of a frame. https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1
 @(private)
 frame_end :: proc "contextless" (d: ^Decoder) {
 	output_hash(d)
@@ -290,7 +280,8 @@ frame_end :: proc "contextless" (d: ^Decoder) {
 	d.stage = .Frame
 }
 
-// Only the end of a frame may leave something that is not a multiple of 32 bytes, and chunks begin at one.
+// Adds the output since the last call to the checksum. That is a whole chunk, or less at the end of a frame, so hash_put always
+// gets a multiple of 32 bytes before the last call.
 @(private)
 output_hash :: proc "contextless" (d: ^Decoder) {
 	if d.has_checksum && d.written > d.hashed {
@@ -356,12 +347,8 @@ raw_read :: proc "contextless" (d: ^Decoder, end: int) {
 @(private)
 rle_write :: proc "contextless" (d: ^Decoder, end: int) {
 	count := min(d.left, end - d.written)
-	into := d.ring[(d.written - d.start) & (len(d.ring) - 1):][:count]
-	intrinsics.mem_zero(raw_data(into), count)
-	if d.value != 0 {
-		for &b in into {
-			b = d.value
-		}
+	for &b in d.ring[(d.written - d.start) & (len(d.ring) - 1):][:count] {
+		b = d.value
 	}
 	d.written += count
 	d.left -= count
@@ -370,7 +357,7 @@ rle_write :: proc "contextless" (d: ^Decoder, end: int) {
 	}
 }
 
-// The literals of a sequence, or what is left behind the last one
+// Writes the literals of a sequence, or those after the last sequence.
 @(private)
 literals_write :: proc "contextless" (d: ^Decoder, end: int) {
 	count := min(d.inserts, end - d.written)
@@ -383,6 +370,7 @@ literals_write :: proc "contextless" (d: ^Decoder, end: int) {
 	}
 }
 
+// Goes on after the literals of a sequence, or after the last literals of a block.
 @(private)
 insert_end :: #force_inline proc "contextless" (d: ^Decoder) {
 	if d.copies > 0 {
@@ -392,11 +380,12 @@ insert_end :: #force_inline proc "contextless" (d: ^Decoder) {
 		}
 		d.stage = .Copy
 	} else {
-		block_end(d) // every sequence copies something
+		block_end(d) // a sequence always copies at least 3 bytes, so these were the last literals
 	}
 }
 
-// https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.4. The bytes can overlap: a distance of 1 repeats one.
+// Copies the match of a sequence. Its source can overlap the output, which then repeats: a distance of 1 repeats one byte.
+// https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.4
 @(private)
 copy_write :: proc "contextless" (d: ^Decoder, end: int) {
 	mask := len(d.ring) - 1

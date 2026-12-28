@@ -1,23 +1,23 @@
 #+vet !unused-procedures
 /*
-Decompresses Brotli, RFC 7932, which the web and WOFF2 fonts are packed with. As lib:compress/inflate: the caller owns the state,
-pulls the output in chunks, and gives the input piece by piece or at once. It also owns the ring, which is as large as
-what was unpacked so far, up to the window of the stream: 16 MiB at the most.
+Decompresses Brotli, RFC 7932, the format of WOFF2 fonts and many web pages. As in lib:compress/inflate, input and output are
+streams, and the caller provides all memory: the Decoder, and a ring buffer with the last output, which matches copy from. The
+ring can start small and grow with the output, up to the window size of the stream, which is at most 16 MiB.
 */
 package brotli
 
 import "base:intrinsics"
 
-CHUNK_BYTES :: 32768 // our choice: of the output at a time
+CHUNK_BYTES :: 32768 // our choice: output per call of decode_next
 RING_LEAST  :: 2 * CHUNK_BYTES
-RING_MOST   :: 1 << 24 // https://www.rfc-editor.org/rfc/rfc7932.html#section-9.1
+RING_MOST   :: 1 << 24 // the largest window. https://www.rfc-editor.org/rfc/rfc7932.html#section-9.1
 
 Error :: enum u8 {
 	None,
 	Bad_Data,
 	Truncated,
 	Too_Long, // more than the limit
-	No_Memory, // the ring did not grow
+	No_Memory, // `grow` failed, or there is none
 }
 
 error_text :: proc "contextless" (error: Error) -> string {
@@ -31,22 +31,24 @@ error_text :: proc "contextless" (error: Error) -> string {
 	return "an unknown error"
 }
 
-// Gives the next piece of the input, which is valid until the next call. An empty one is the end.
+// Returns the next piece of the input, which has to stay valid until the next call. An empty one means the end.
 Read :: proc "contextless" (user_ptr: rawptr) -> []u8
 
-// Gives a ring of that many bytes that begins with all of the old one, or nil.
+// Returns a ring of `bytes` bytes that starts with a copy of the old one, or nil if that fails.
 Grow :: proc "contextless" (user_ptr: rawptr, ring: []u8, bytes: int) -> []u8
 
-// Literals, insert-and-copy lengths, and distances. https://www.rfc-editor.org/rfc/rfc7932.html#section-6
+// What the symbols of the three alphabets stand for. A Command is an insert-and-copy length: how many literals follow, and how
+// many bytes to copy after them.
 @(private)
 Kind :: enum {Literal, Command, Distance}
 
+// The symbols of each kind come in blocks, whose type selects the code: https://www.rfc-editor.org/rfc/rfc7932.html#section-6
 @(private)
 Blocks :: struct {
-	types:            int,
-	type, before:     int, // the one now, and that before it
-	left:             int, // elements to come of this block
-	type_code, count_code: int,
+	types:            int, // how many there are
+	type, before:     int, // of the current block, and of the previous one
+	left:             int, // symbols left in this block
+	type_code, count_code: int, // for block switches. Offsets in `pool`
 }
 
 @(private)
@@ -56,57 +58,59 @@ COMMANDS       :: 704 // https://www.rfc-editor.org/rfc/rfc7932.html#section-5
 @(private)
 DISTANCES_MOST :: 16 + 15 << 3 + 48 << 3 // https://www.rfc-editor.org/rfc/rfc7932.html#section-4
 @(private)
-COUNTS         :: 26
+COUNTS         :: 26 // symbols for the length of a block. https://www.rfc-editor.org/rfc/rfc7932.html#section-6
 
-// One stream that is being read. Some 1.2 MiB, as a stream may have that many codes: never on the stack.
+// The state of decompressing one stream. About 1.2 MiB, most of it for the codes, so keep it in a global or allocate it: it is
+// too large for the stack.
 Decoder :: struct {
-	// For the caller, once there are no more chunks
-	error:         Error, // the first thing found wrong; it ends all loops
-	written:       int, // bytes of the output
-	taken:         int, // bytes of the input; those behind the stream are not in it once it has ended
+	// Results, valid once decode_next has returned false
+	error:         Error, // the first error found
+	written:       int, // bytes of output
+	taken:         int, // bytes of input up to the end of the stream, without any data that follows it
 
 	stage:         enum u8 {Header, Block, Stored, Command, Literals, Distance, Copy, Word, Ended},
-	is_last:       bool, // this block
-	limit:         int, // of the output
-	window:        int, // how far back a distance reaches
-	window_whole:  int, // the power of two that it is just short of
-	left:          int, // bytes to come of this block
-	inserts:       int, // literals to come of this command
-	copies:        int, // and then bytes from further back, or of `word`
+	is_last:       bool, // the current block is the last one
+	limit:         int, // the most bytes of output
+	window:        int, // the greatest distance of a match. A greater one means a word of the dictionary
+	window_whole:  int, // window + 16, a power of two, and the largest ring needed
+	left:          int, // bytes of output left of this block
+	inserts:       int, // literals left of this command
+	copies:        int, // bytes left to copy after them, from the ring or from `word`
 	distance:      int,
-	repeats:       bool, // the distance is the last one
+	repeats:       bool, // this command uses the last distance again, so no distance symbol follows
 	last:          [4]int, // distances, the most recent one first
 	blocks:        [Kind]Blocks,
-	postfix:       uint,
-	direct:        int, // distances with a symbol of their own
+	postfix:       uint, // low bits of a distance that are part of the symbol. Section 4 of the RFC
+	direct:        int, // the number of distances that have a symbol of their own
 	literal_trees: int,
-	modes:         [TYPES_MOST]u8,
-	literal_map:   [TYPES_MOST * 64]u8,
-	distance_map:  [TYPES_MOST * 4]u8,
-	literal_codes, command_codes, distance_codes: [TYPES_MOST]u32, // places in `pool`
-	word:          [WORD_MOST]u8,
+	modes:         [TYPES_MOST]u8, // how context_of works for each type of literal block
+	literal_map:   [TYPES_MOST * 64]u8, // by block type and context: the index in literal_codes
+	distance_map:  [TYPES_MOST * 4]u8, // the same for distance_codes
+	literal_codes, command_codes, distance_codes: [TYPES_MOST]u32, // offsets in `pool`
+	word:          [WORD_MOST]u8, // from the dictionary, see word.odin
 	word_count:    int,
 
-	input:         []u8, // the piece that is being read
-	at:            int, // in it
-	before:        int, // bytes in the pieces before
-	read:          Read, // for the next one, or nil if that was all
+	input:         []u8, // the current piece
+	at:            int, // the next byte of it
+	before:        int, // bytes in all earlier pieces
+	read:          Read, // returns the next piece. nil after the end
 	grow:          Grow,
 	user_ptr:      rawptr,
-	bits:          u64,
-	bit_count:     uint,
+	bits:          u64, // read ahead from the input, the next one lowest
+	bit_count:     uint, // how many of them are valid. There can be other bits above
 	ring:          []u8,
-	pool:          [POOL_COUNT]u16, // see code.odin
+	pool:          [POOL_COUNT]u16, // all codes of the block, see code.odin
 	pool_used:     int,
 }
 
 /*
-Unpacks `input`, and then what `read` gives, to at most `limit` bytes. Whatever `d` was used for before is forgotten.
-The ring has a power of two of bytes, and RING_LEAST or more. If it is as large as all of the output, that is in it.
+Starts to decompress `input`, followed by all pieces that `read` returns. More than `limit` bytes of output are an error.
+The size of the ring must be a power of two, and at least RING_LEAST. If all output fits into the ring, it is there at the
+end, from the start of the ring, and `grow` is not needed. A Decoder can be reused at any time.
 
 	brotli.decode_begin(&g_decoder, nil, ring, limit, read, grow)
 	for chunk in brotli.decode_next(&g_decoder) {}
-	if g_decoder.error != .None {} // and then the chunks were no good
+	if g_decoder.error != .None {} // then the chunks before cannot be trusted either
 */
 decode_begin :: proc "contextless" (d: ^Decoder, input, ring: []u8, limit: int, read: Read = nil, grow: Grow = nil, user_ptr: rawptr = nil) {
 	d.error, d.stage, d.is_last = .None, .Header, false
@@ -120,27 +124,20 @@ decode_begin :: proc "contextless" (d: ^Decoder, input, ring: []u8, limit: int, 
 	}
 }
 
-// The next chunk of the output, valid until the next call. False once there are no more: look at `d.error` then.
-// All but the last have CHUNK_BYTES, and what was good before an error still comes.
+// Returns the next chunk of output, valid until the next call. Not ok at the end or after an error: check `d.error` then.
+// All chunks but the last have CHUNK_BYTES. Output from before an error is still returned.
 decode_next :: proc "contextless" (d: ^Decoder) -> (chunk: []u8, ok: bool) {
 	from := d.written
-	// All is still at its own place in a ring that was never full, so it can become larger.
-	if d.error == .None && d.stage != .Ended && from == len(d.ring) && from < d.window_whole {
-		ring: []u8
-		if d.grow != nil {
-			ring = d.grow(d.user_ptr, d.ring, 2 * from)
-		}
-		if len(ring) != 2 * from {
-			note(d, .No_Memory)
-			return
-		}
-		d.ring = ring
-	}
 	end := min(from + CHUNK_BYTES, d.limit)
 	for d.error == .None && d.stage != .Ended && d.written < from + CHUNK_BYTES {
-		if d.written == d.limit && d.left > 0 {
-			note(d, .Too_Long)
-			break
+		if d.left > 0 { // more output follows
+			if d.written == d.limit {
+				note(d, .Too_Long)
+				break
+			}
+			if d.written == len(d.ring) && len(d.ring) < d.window_whole && !ring_grow(d) {
+				break
+			}
 		}
 		switch d.stage {
 		case .Header:   header_read(d)
@@ -159,7 +156,22 @@ decode_next :: proc "contextless" (d: ^Decoder) -> (chunk: []u8, ok: bool) {
 	return d.ring[at:at + d.written - from], d.written > from
 }
 
-// Only the first thing found wrong is kept, as the rest tends to follow from it.
+// Doubles the ring when it is full for the first time. Nothing has wrapped around yet, so all output keeps its offset.
+@(private)
+ring_grow :: proc "contextless" (d: ^Decoder) -> bool {
+	ring: []u8
+	if d.grow != nil {
+		ring = d.grow(d.user_ptr, d.ring, 2 * len(d.ring))
+	}
+	if len(ring) != 2 * len(d.ring) {
+		note(d, .No_Memory)
+		return false
+	}
+	d.ring = ring
+	return true
+}
+
+// Keeps only the first error, as later ones are usually consequences of it.
 @(private)
 note :: proc "contextless" (d: ^Decoder, error: Error) {
 	if d.error == .None {
@@ -167,7 +179,7 @@ note :: proc "contextless" (d: ^Decoder, error: Error) {
 	}
 }
 
-// Has 56 bits at hand, or all that are left. The first bit is the least of its byte: 1.5.1 of the RFC.
+// Refills `bits` to at least 56, or to all that are left. The least significant bit of each byte comes first: 1.5.1 of the RFC.
 @(private)
 bits_fill :: #force_inline proc "contextless" (d: ^Decoder) {
 	if len(d.input) - d.at >= 8 {
@@ -181,7 +193,7 @@ bits_fill :: #force_inline proc "contextless" (d: ^Decoder) {
 
 @(private)
 bits_fill_slow :: #force_no_inline proc "contextless" (d: ^Decoder) {
-	// The fast way leaves the start of the next byte above those that count.
+	// Clear the bits above bit_count: the fast path has loaded a part of the next byte there.
 	d.bits &= 1 << d.bit_count - 1
 	for d.bit_count <= 55 {
 		if d.at == len(d.input) {
@@ -201,7 +213,7 @@ bits_fill_slow :: #force_no_inline proc "contextless" (d: ^Decoder) {
 	}
 }
 
-// At most 24
+// Reads a number of up to 24 bits.
 @(private)
 bits_read :: #force_inline proc "contextless" (d: ^Decoder, count: uint) -> int {
 	if d.bit_count < count {
@@ -222,7 +234,7 @@ bits_drop :: #force_inline proc "contextless" (d: ^Decoder, count: uint) {
 	d.bit_count -= count
 }
 
-// To the next byte. What is skipped has to be 0.
+// Skips to the start of the next byte. The skipped bits must be 0.
 @(private)
 bits_align :: proc "contextless" (d: ^Decoder) {
 	if bits_read(d, d.bit_count % 8) != 0 {
@@ -230,7 +242,7 @@ bits_align :: proc "contextless" (d: ^Decoder) {
 	}
 }
 
-// https://www.rfc-editor.org/rfc/rfc7932.html#section-9.1
+// Reads the stream header, which only has the size of the window. https://www.rfc-editor.org/rfc/rfc7932.html#section-9.1
 @(private)
 header_read :: proc "contextless" (d: ^Decoder) {
 	bits := uint(16)
@@ -251,7 +263,7 @@ header_read :: proc "contextless" (d: ^Decoder) {
 	d.stage = .Block
 }
 
-// 1 to 256, for how many there are of something. https://www.rfc-editor.org/rfc/rfc7932.html#section-9.2
+// Reads the number of block types or trees, from 1 to 256. https://www.rfc-editor.org/rfc/rfc7932.html#section-9.2
 @(private)
 number_read :: proc "contextless" (d: ^Decoder) -> int {
 	if bits_read(d, 1) == 0 {
@@ -261,7 +273,7 @@ number_read :: proc "contextless" (d: ^Decoder) -> int {
 	return 1 + 1 << bits + bits_read(d, bits)
 }
 
-// https://www.rfc-editor.org/rfc/rfc7932.html#section-9.2
+// Reads the header of a meta-block, with all its codes. https://www.rfc-editor.org/rfc/rfc7932.html#section-9.2
 @(private)
 block_begin :: proc "contextless" (d: ^Decoder) {
 	if d.is_last {
@@ -271,10 +283,10 @@ block_begin :: proc "contextless" (d: ^Decoder) {
 	}
 	d.is_last = bits_read(d, 1) == 1
 	if d.is_last && bits_read(d, 1) == 1 {
-		return // and it is empty
+		return // the last block is empty
 	}
 	nibbles := uint(bits_read(d, 2)) + 4
-	if nibbles == 7 { // nothing for the output
+	if nibbles == 7 { // metadata, which is skipped
 		if bits_read(d, 1) != 0 {
 			note(d, .Bad_Data)
 		}
@@ -324,17 +336,18 @@ block_begin :: proc "contextless" (d: ^Decoder) {
 	d.left, d.stage = size + 1, .Command
 }
 
-// Behind the last byte of a block or of a command
+// Goes on after the last byte of a command, which may also be the last of the block.
 @(private)
 command_end :: #force_inline proc "contextless" (d: ^Decoder) {
 	d.stage = .Block if d.left == 0 else .Command
 }
 
+// Copies an uncompressed block, until `written` reaches `end`.
 @(private)
 stored_read :: proc "contextless" (d: ^Decoder, end: int) {
 	mask := len(d.ring) - 1
 	for d.left > 0 && d.written < end && d.error == .None {
-		if d.bit_count == 0 && d.at < len(d.input) { // all that is there at once
+		if d.bit_count == 0 && d.at < len(d.input) { // copy as much as possible at once
 			n := min(d.left, end - d.written, len(d.input) - d.at)
 			copy(d.ring[d.written & mask:][:n], d.input[d.at:])
 			d.at += n
@@ -344,7 +357,7 @@ stored_read :: proc "contextless" (d: ^Decoder, end: int) {
 			continue
 		}
 		value: int
-		if d.bit_count >= 8 { // without bits_read, which would take more from the input
+		if d.bit_count >= 8 { // use up the bits read ahead, so that bit_count gets to 0
 			value = int(d.bits & 255)
 			bits_drop(d, 8)
 		} else {
@@ -361,12 +374,13 @@ stored_read :: proc "contextless" (d: ^Decoder, end: int) {
 	}
 }
 
-// https://www.rfc-editor.org/rfc/rfc7932.html#section-5
+// A symbol for a range of numbers: `base` plus the value of `bits` extra bits
 @(private)
 Extra :: struct {
 	base: u32,
 	bits: u8,
 }
+// Insert and copy lengths. https://www.rfc-editor.org/rfc/rfc7932.html#section-5
 @(rodata)
 @(private)
 INSERTS := [24]Extra{
@@ -379,7 +393,7 @@ COPIES := [24]Extra{
 	{2, 0}, {3, 0}, {4, 0}, {5, 0}, {6, 0}, {7, 0}, {8, 0}, {9, 0}, {10, 1}, {12, 1}, {14, 2}, {18, 2},
 	{22, 3}, {30, 3}, {38, 4}, {54, 4}, {70, 5}, {102, 5}, {134, 6}, {198, 7}, {326, 8}, {582, 9}, {1094, 10}, {2118, 24},
 }
-// The first insert and copy code of each 64 symbols
+// The first index in INSERTS and in COPIES for each group of 64 command symbols
 @(rodata)
 @(private)
 CELLS := [11][2]u8{{0, 0}, {0, 8}, {0, 0}, {0, 8}, {8, 0}, {8, 8}, {0, 16}, {16, 0}, {8, 16}, {16, 8}, {16, 16}}
@@ -404,12 +418,13 @@ command_read :: proc "contextless" (d: ^Decoder) {
 	d.stage = .Literals
 }
 
+// Decodes the literals of a command, until `written` reaches `end`.
 @(private)
 literals_read :: proc "contextless" (d: ^Decoder, end: int) {
 	b := &d.blocks[.Literal]
 	mask := len(d.ring) - 1
-	one := d.ring[(d.written - 1) & mask] if d.written > 0 else 0
-	two := d.ring[(d.written - 2) & mask] if d.written > 1 else 0
+	one := d.ring[(d.written - 1) & mask] if d.written > 0 else 0 // the last byte, for the context
+	two := d.ring[(d.written - 2) & mask] if d.written > 1 else 0 // and the one before it
 	for d.inserts > 0 && d.written < end && d.error == .None {
 		if b.left == 0 {
 			block_switch(d, b)
@@ -418,7 +433,7 @@ literals_read :: proc "contextless" (d: ^Decoder, end: int) {
 		d.inserts -= n
 		d.left -= n
 		b.left -= n
-		to := d.ring[d.written & mask:][:n] // a chunk never goes over the end of the ring
+		to := d.ring[d.written & mask:][:n] // a chunk never crosses the end of the ring
 		d.written += n
 		if d.literal_trees == 1 {
 			code := int(d.literal_codes[0])
@@ -444,6 +459,7 @@ literals_read :: proc "contextless" (d: ^Decoder, end: int) {
 	}
 }
 
+// Reads the distance of a match, or finds the word of the dictionary that it stands for.
 // https://www.rfc-editor.org/rfc/rfc7932.html#section-4
 @(private)
 distance_read :: proc "contextless" (d: ^Decoder) {
@@ -499,7 +515,7 @@ copy_far :: proc "contextless" (d: ^Decoder, end: int) {
 	at, from := d.written & (len(d.ring) - 1), (d.written - d.distance) & (len(d.ring) - 1)
 	if from + n <= len(d.ring) && d.distance >= n {
 		copy(d.ring[at:][:n], d.ring[from:][:n])
-	} else { // it may overlap what it writes, which then repeats
+	} else { // the source wraps around, or overlaps the output, which then repeats
 		for i in 0 ..< n {
 			d.ring[at + i] = d.ring[(from + i) & (len(d.ring) - 1)]
 		}

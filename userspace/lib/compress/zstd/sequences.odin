@@ -1,18 +1,20 @@
 package zstd
 
-// The two parts of a compressed block: its literals, and the sequences that say how many of them to write and what to
-// copy from further back in between. https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.3
+// The two parts of a compressed block: the literals, and the sequences. Each sequence is a number of literals to write, followed
+// by a match to copy from earlier output. https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.3
 
+// The three numbers of a sequence, each with an FSE code of its own: literals to write, distance and length of the match
 // https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.3.2.1
 @(private)
 Code_Kind :: enum u8 {Literals, Distance, Copy}
 
 @(private, rodata)
-SYMBOLS := [Code_Kind]int{.Literals = 36, .Distance = 32, .Copy = 53}
+SYMBOLS := [Code_Kind]int{.Literals = 36, .Distance = 32, .Copy = 53} // the size of each alphabet
 
 @(private, rodata)
-CELL_BITS_MOST := [Code_Kind]uint{.Literals = 9, .Distance = 8, .Copy = 9}
+CELL_BITS_MOST := [Code_Kind]uint{.Literals = 9, .Distance = 8, .Copy = 9} // the most for Code.bits
 
+// A symbol for a range of lengths: `base` plus the value of `bits` extra bits
 @(private)
 Length :: struct {
 	base: u32,
@@ -34,7 +36,7 @@ COPY_LENGTHS := [53]Length {
 	{1027, 10}, {2051, 11}, {4099, 12}, {8195, 13}, {16387, 14}, {32771, 15}, {65539, 16},
 }
 
-// https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.3.2.2
+// The predefined codes, for blocks that do not bring their own. https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.3.2.2
 @(private, rodata)
 LITERALS_USUAL := [36]i16 {
 	4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1, -1,
@@ -49,7 +51,7 @@ COPIES_USUAL := [53]i16 {
 	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1,
 }
 
-// Unpacks the literals of a block with `size` bytes, and returns where the sequences are, or `size` after an error.
+// Decompresses the literals of a block of `size` bytes. Returns the offset of the sequences, or `size` after an error.
 // https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.3.1
 @(private)
 literals_begin :: proc "contextless" (d: ^Decoder, size: int) -> (at: int) {
@@ -111,7 +113,7 @@ literals_begin :: proc "contextless" (d: ^Decoder, size: int) -> (at: int) {
 	if format == 0 {
 		return end if huffman_unpack(d, at, end, d.literals) else bad(d, size)
 	}
-	// Four streams side by side. https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.3.1.6
+	// Four streams, each for a quarter of the literals. https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.3.1.6
 	each := (count + 3) / 4
 	if end - at < 6 || 3 * each > count {
 		return bad(d, size)
@@ -131,7 +133,7 @@ literals_begin :: proc "contextless" (d: ^Decoder, size: int) -> (at: int) {
 	return end
 }
 
-// https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.3.2.1
+// Reads the number of sequences and their codes. https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.3.2.1
 @(private)
 sequences_begin :: proc "contextless" (d: ^Decoder, from, size: int) {
 	if d.error != .None {
@@ -203,11 +205,12 @@ sequences_begin :: proc "contextless" (d: ^Decoder, from, size: int) {
 		note(d, .Bad_Data)
 		return
 	}
-	for kind in Code_Kind { // in the order of the RFC
+	for kind in Code_Kind { // the enum has the order in which the states are stored
 		d.states[kind] = u32(bits_read(&d.stream, d.codes[kind].bits))
 	}
 }
 
+// Reads the next sequence. After the last one, the rest of the literals follows.
 // https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.3.2.1.2
 @(private)
 sequence_read :: proc "contextless" (d: ^Decoder) {
@@ -244,7 +247,7 @@ sequence_read :: proc "contextless" (d: ^Decoder) {
 		note(d, .Bad_Data)
 		return
 	}
-	// https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.5
+	// 1 to 3 stand for one of the recent distances: https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1.5
 	r := &d.repeats
 	if distance > 3 {
 		r^ = {distance - 3, r[0], r[1]}

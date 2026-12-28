@@ -1,18 +1,19 @@
 package brotli
 
-// The words that a stream may take without having written them. https://www.rfc-editor.org/rfc/rfc7932.html#section-8
+// The static dictionary: common words that a stream can copy as if they had been in the output before.
+// https://www.rfc-editor.org/rfc/rfc7932.html#section-8
 
-// Appendix A, 122784 bytes: all of 4 letters behind each other, then those of 5, and so on.
+// Appendix A, 122784 bytes: all words of 4 bytes, then those of 5, and so on, without separators
 @(rodata)
 @(private)
 DICTIONARY := #load("dictionary.bin")
 
 @(rodata)
 @(private)
-INDEX_BITS := [25]u8{0, 0, 0, 0, 10, 10, 11, 11, 10, 10, 10, 10, 10, 9, 9, 8, 7, 7, 8, 7, 7, 6, 6, 5, 5}
+INDEX_BITS := [25]u8{0, 0, 0, 0, 10, 10, 11, 11, 10, 10, 10, 10, 10, 9, 9, 8, 7, 7, 8, 7, 7, 6, 6, 5, 5} // log2 of the number of words, by length
 
 @(private)
-WORD_MOST :: 24 + 13
+WORD_MOST :: 24 + 13 // the longest word, with the longest prefix and suffix
 
 @(private)
 Change :: enum u8 {Identity, Ferment_First, Ferment_All, Omit_First, Omit_Last}
@@ -21,11 +22,11 @@ Change :: enum u8 {Identity, Ferment_First, Ferment_All, Omit_First, Omit_Last}
 Transform :: struct {
 	prefix: string,
 	change: Change,
-	count:  u8, // bytes that are left out
+	count:  u8, // bytes to omit
 	suffix: string,
 }
 
-// Makes the word of `length` bytes with that number. False if there is none.
+// Puts a word into `d.word`. The number selects one of the words with that length, and a transform. False if it is too large.
 @(private)
 word_make :: proc "contextless" (d: ^Decoder, length, number: int) -> bool {
 	d.word_count = 0
@@ -60,7 +61,8 @@ word_make :: proc "contextless" (d: ^Decoder, length, number: int) -> bool {
 	return true
 }
 
-// Makes the first letter a capital, more or less, and says how many bytes it has.
+// Converts the first character to upper case, and returns its length in bytes. It is only right for ASCII and some other
+// letters, but the format defines it this way.
 @(private)
 ferment :: proc "contextless" (word: []u8) -> int {
 	switch {
