@@ -4,14 +4,14 @@ import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
 
-// Puts another system in place of ours, which a bridge has brought to the volume with the settings. A program of its
-// own does it, as it needs a lot that nothing else here does. It checks the signature itself. Services 73
+// Installs a new system that a bridge has put on the first writable volume. The program `update` does the
+// work and checks the signature itself. Services 73
 
-UPDATE_US :: u64(600_000_000) // our choice: for a slow stick
+UPDATE_US :: u64(600_000_000) // our choice: for a slow USB stick
 
-g_update_waits: bool // until the machine stops
+g_update_waits: bool // an update is to be installed when the machine stops
 
-// Without `writes` it only looks whether all is there and signed.
+// Runs `update`. Without `writes` it only checks that everything is there and signed.
 update_run :: proc "contextless" (writes: bool) -> ipc.Fs_Error {
 	own, boot := volume_own(), g_boot
 	if own < 0 || boot < 0 {
@@ -21,7 +21,7 @@ update_run :: proc "contextless" (writes: bool) -> ipc.Fs_Error {
 	if image == 0 {
 		return g_start_error
 	}
-	if !efi_is_ours(boot) { // also for one that waits: later there is nobody to tell
+	if !efi_is_ours(boot) { // checked also without `writes`, as later nobody would see the error
 		return .Exists
 	}
 	number := program_new(.Program, image, nil, -1)
@@ -32,17 +32,18 @@ update_run :: proc "contextless" (writes: bool) -> ipc.Fs_Error {
 		program_discard(number)
 		return g_start_error
 	}
-	// What was not brought is as it is here. One that writes reads that by itself.
+	// Unchanged files are not sent, so they are read from the current system. With `writes`, `update` reads them
+	// from the partition itself.
 	if !writes && files_link(number, boot, "", single = false, writable = false) == nil {
 		program_discard(number)
 		return g_start_error
 	}
 	if writes {
 		partition := g_volumes[boot].number
-		volume_detach(boot) // nobody reads there while it changes, and wait finds it again if we go on
+		volume_detach(boot) // nothing may read it while it changes. `wait` attaches it again
 		s.channel, s.partition, s.writable, s.system = u32(boot), partition, true, true
 		good := kernel_request(.Bind)
-		for end := ipc.now_us() + READY_US; !good && ipc.now_us() < end; { // until the disk is done with the last command
+		for end := ipc.now_us() + READY_US; !good && ipc.now_us() < end; { // until the last command is done
 			sys.event_wait(s.wake, ipc.now_us() + 10_000)
 			good = kernel_request(.Bind)
 		}
@@ -63,7 +64,7 @@ update_run :: proc "contextless" (writes: bool) -> ipc.Fs_Error {
 	return .None if good else error if error != .None else .Broken
 }
 
-// Puts the one that waits in place, as the machine is about to stop, and removes what was brought for it.
+// Installs a waiting update as the machine stops, and removes its files.
 update_finish :: proc "contextless" () {
 	if !g_update_waits {
 		return
@@ -92,7 +93,7 @@ update_finish :: proc "contextless" () {
 	volume_call(own, .Remove, ipc.UPDATE_FOLDER)
 }
 
-// Whether nothing but us starts from there. What belongs to another system would go with the folder.
+// Whether /EFI/ has nothing but BOOT. The update replaces the folder, and another system's loader with it.
 efi_is_ours :: proc "contextless" (volume: int) -> bool {
 	c := g_volumes[volume].files.channel
 	if volume_call(volume, .Open, ipc.SYSTEM_FOLDER) != .None {

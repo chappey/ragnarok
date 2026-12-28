@@ -4,21 +4,21 @@ import "base:intrinsics"
 import "lib:ipc"
 import "lib:sys"
 
-// What the kernel says, in a file where the settings are: a machine without COM1 has no other place that keeps it.
-// The disk is never waited for, as one that stands still may take 30 s for each command. Services 2.9, Drivers 8.4
+// Writes the kernel log to boot.log on the first writable volume, for machines without COM1. init never
+// waits for this disk, as a failing one may take 30 s for each command. Services 2.9, Drivers 8.4
 
 LOG_PATH       :: "boot.log"
-LOG_PATH_PREV  :: "boot.prev.log" // of the start before
-LOG_BYTES_MOST :: u64(512 * 1024) // our choice: of a file, so that a device that fails all day does not fill the disk
-LOG_END_US     :: u64(40_000_000) // our choice: for the last of it, so that one command can fail and be done again
+LOG_PATH_PREV  :: "boot.prev.log" // of the previous boot
+LOG_BYTES_MOST :: u64(512 * 1024) // our choice: of the file, so that endless errors do not fill the disk
+LOG_END_US     :: u64(40_000_000) // our choice: for the last lines, enough for one command to fail and be retried
 
 g_log: struct {
-	files:          ipc.Files, // a connection of its own, so that whoever loads something does not get in between
+	files:          ipc.Files, // a separate connection, so that loads do not interfere
 	volume:         int, // that it leads to
-	step:           enum { // what the service was asked for last
+	step:           enum { // the request on its way
 		None,
-		Look, // for the file of the start before
-		Clear, // the name that it gets
+		Look, // for the file of the previous boot
+		Clear, // the older file with that name
 		Rename,
 		Create,
 		Keep,
@@ -28,11 +28,11 @@ g_log: struct {
 	error:          ipc.Fs_Error, // of the last one
 	number, serial: u32, // of the partition where the file is
 	began:          bool,
-	end, size:      u64, // of the log, as far as the file has it, and of the file
+	end, size:      u64, // how much of the log the file has, and the size of the file
 	end_next, size_next: u64, // the same after this Write
 }
 
-// Goes on once the service has responded. If nothing goes on, `begins` lets it look for something new.
+// Does the next step once the service has responded. If none is under way, `begins` allows a new one.
 log_update :: proc "contextless" (begins: bool) {
 	l := &g_log
 	if l.step == .None {
@@ -42,7 +42,7 @@ log_update :: proc "contextless" (begins: bool) {
 		return
 	}
 	if ipc.fs_busy(&l.files) {
-		if ipc.now_us() - l.asked_us > CALL_US { // as in volume_call. It starts again, and says Broken
+		if ipc.now_us() - l.asked_us > CALL_US { // as in volume_wait. Its replacement responds Broken
 			l.asked_us = ipc.now_us()
 			sys.task_stop(g_programs[g_volumes[l.volume].program].task)
 		}
@@ -59,7 +59,7 @@ log_update :: proc "contextless" (begins: bool) {
 			log_request(.Create, .Create, LOG_PATH)
 		}
 	case .Clear:
-		log_request(.Rename, .Rename, LOG_PATH, LOG_PATH_PREV) // whatever came of it: there may have been none
+		log_request(.Rename, .Rename, LOG_PATH, LOG_PATH_PREV) // whatever the error: there may have been none
 	case .Rename:
 		log_request(.Create, .Create, LOG_PATH)
 	case .Create:
@@ -78,7 +78,7 @@ log_update :: proc "contextless" (begins: bool) {
 	case .Write:
 		if l.error == .None {
 			l.end, l.size = l.end_next, l.size_next
-		} else if l.error == .Not_Found { // the user has deleted it, so it begins again
+		} else if l.error == .Not_Found { // the user has deleted it, so make a new one
 			log_request(.Create, .Create, LOG_PATH)
 		}
 	}
@@ -124,7 +124,7 @@ log_begin :: proc "contextless" () {
 	}
 }
 
-// Forgets the connection, which is over.
+// Unmaps and forgets the connection, which has ended.
 log_close :: proc "contextless" () {
 	if g_log.files.channel != nil {
 		sys.region_unmap(g_log.files.channel, size_of(ipc.Fs_Channel) / sys.PAGE_BYTES)
@@ -132,7 +132,7 @@ log_close :: proc "contextless" () {
 	g_log.files, g_log.step, g_log.error = {}, .None, .Broken
 }
 
-// Adds what the file does not have yet.
+// Appends what the file does not have yet.
 log_write :: proc "contextless" () {
 	l := &g_log
 	c := l.files.channel
@@ -145,13 +145,13 @@ log_write :: proc "contextless" () {
 	#assert(ipc.LOG_BYTES + len(LOST) <= ipc.FILE_BYTES)
 	fresh := u32(min(end - l.end, u64(count)))
 	used := u32(0)
-	if end - l.end > u64(count) { // more than the kernel keeps
+	if end - l.end > u64(count) { // some of it was overwritten in the kernel's buffer
 		used = u32(copy(c.data.bytes[:], LOST))
 	}
 	copy(c.data.bytes[used:], g_telemetry.log[count - fresh:count])
 	used += fresh
 	intrinsics.atomic_thread_fence(.Acquire)
-	if intrinsics.atomic_load(&g_telemetry.version) != version { // it was made new meanwhile. The next time, then
+	if intrinsics.atomic_load(&g_telemetry.version) != version { // it changed during the copy, so try again later
 		return
 	}
 	c.offset, c.count = l.size, used
@@ -159,13 +159,13 @@ log_write :: proc "contextless" () {
 	log_request(.Write, .Write_At, LOG_PATH)
 }
 
-// The last of it, before the machine stops. A disk that does not answer cannot keep it from that. Everything else goes
-// on meanwhile, as the service may have to start again.
+// Writes the last lines before the machine stops, for at most LOG_END_US. Everything else goes on meanwhile,
+// as the service may have to restart.
 log_finish :: proc "contextless" () {
 	ipc.telemetry_refresh(g_telemetry)
 	end := ipc.now_us() + LOG_END_US
-	for tries := 2; tries > 0 && ipc.now_us() < end; { // no more, or a volume that is full would keep it for so long
-		log_update(begins = false) // a step that is done, or there would be no new one
+	for tries := 2; tries > 0 && ipc.now_us() < end; { // only a few, as a full volume fails each time
+		log_update(begins = false) // completes a step that is done, so that the next line can begin one
 		log_update(begins = true)
 		if g_log.step == .None {
 			return

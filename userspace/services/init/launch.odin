@@ -5,12 +5,12 @@ import "lib:fmt"
 import "lib:ipc"
 import "lib:sys"
 
-// What programs ask for. Nobody is trusted for what it is or where it came from: a program can pass on
-// what it has itself, and nothing else. Security 3
+// Requests of programs. A program's name and origin count for nothing: it can delegate what it holds
+// itself, and nothing else. Security 3
 
-FILES_MOST :: 16 // our choice: files and folders that one program is started with
+FILES_MOST :: 16 // our choice: files and folders passed to one program at its start
 
-// Handles all that are there. False if there were none, or only such that wait.
+// Handles all pending requests. False if there were none, or all are waiting for a disk.
 requests_handle :: proc "contextless" () -> (any: bool) {
 	for &p, i in g_programs {
 		requested := false
@@ -18,7 +18,7 @@ requests_handle :: proc "contextless" () -> (any: bool) {
 			_, requested = intrinsics.atomic_compare_exchange_strong(&p.start.request.turn, ipc.Turn.Requested, ipc.Turn.Handled)
 		}
 		if !requested {
-			images_release(i) // it may have cancelled its request
+			images_release(i) // it may have cancelled
 			continue
 		}
 		op := intrinsics.volatile_load(&p.start.request.op)
@@ -26,7 +26,7 @@ requests_handle :: proc "contextless" () -> (any: bool) {
 		error := request_handle(i, op, &p.start.request)
 		waits := g_waits
 		g_can_wait, g_waits = false, false
-		if waits { // for a disk. It is done anew once there is news, or cancelled
+		if waits { // for a disk. It is retried after the next event, unless cancelled
 			if p.start != nil {
 				intrinsics.atomic_store(&p.start.request.turn, .Requested)
 			}
@@ -44,7 +44,7 @@ requests_handle :: proc "contextless" () -> (any: bool) {
 	return
 }
 
-// Lets a program go on that waits for what it has asked for.
+// Responds to a program's request.
 request_end :: proc "contextless" (p: ^Program, error: ipc.Fs_Error) {
 	p.start.request.error = error
 	intrinsics.atomic_store(&p.start.request.turn, .Responded)
@@ -56,7 +56,7 @@ request_handle :: proc "contextless" (number: int, op: ipc.Init_Op, r: ^ipc.Requ
 	id := intrinsics.volatile_load(&r.id)
 	switch op {
 	case .None:
-	case .Ready: // requests_handle goes on with it. A service that started again says it as well
+	case .Ready: // requests_handle does the rest. A restarted service sends it too
 		return r.error
 	case .Run:
 		return run(number, r) if .Launch in p.grants else .Refused
@@ -68,18 +68,18 @@ request_handle :: proc "contextless" (number: int, op: ipc.Init_Op, r: ^ipc.Requ
 		count := copy(args[:], r.text[:min(intrinsics.volatile_load(&r.text_count), ipc.ARGS_BYTES_MOST)])
 		run, error := app_start(ipc.App(id), number, args[:count])
 		if g_waits || error != .None {
-			return error // and nothing is written, as the request may still be needed
+			return error // `r` stays as it is, as the request may be retried
 		}
 		r.id = run
 	case .Stop:
 		found := false
-		for child, i in g_programs { // what the caller has started
+		for child, i in g_programs { // the caller's own children
 			if child.task != 0 && child.parent == number && child.run == id && id != 0 {
 				program_stop(i)
 				found = true
 			}
 		}
-		if .Stop_Windows in p.grants { // or the program behind a window
+		if .Stop_Windows in p.grants { // or the owner of a window
 			for &link in g_links {
 				if link.id == id && link.service == .Window {
 					program_stop(link.client)
@@ -100,13 +100,13 @@ request_handle :: proc "contextless" (number: int, op: ipc.Init_Op, r: ^ipc.Requ
 			}
 		}
 		return .None if link_new(number, g_wm, .Image, size_of(ipc.Picture) + int(id)) != nil else .Full
-	case .Net: // it does not get more this way than it has
+	case .Net: // another connection with the rights of those it has
 		have, raw, routed := 0, false, false
 		for link in g_links {
 			if link.id != 0 && link.client == number && link.service == .Net && link.writable {
 				have += 1
 				raw ||= link.raw && !link.listens
-				routed ||= link.routed // of the mesh: that one needs a connection for each machine, and all of them can do the same
+				routed ||= link.routed // the mesh needs one for each machine, all with the same rights
 			}
 		}
 		if have == 0 {
@@ -138,7 +138,7 @@ request_handle :: proc "contextless" (number: int, op: ipc.Init_Op, r: ^ipc.Requ
 		at := 0
 		word, _ := ipc.word_next(path[:copy(path[:], r.text[:min(intrinsics.volatile_load(&r.text_count), len(path))])], &at)
 		return backdrop_set(word)
-	case .Font: // for anyone: all can read it, and nobody can change it. Security 3.17
+	case .Font: // for any program, read-only. Security 3.17
 		if id > u32(max(ipc.Font_Name)) {
 			return .Refused
 		}
@@ -151,7 +151,7 @@ request_handle :: proc "contextless" (number: int, op: ipc.Init_Op, r: ^ipc.Requ
 			return .Full
 		}
 		r.id, r.text_count = u32(there), font.bytes
-	case .Reboot, .Halt: // the user, in a menu or at a prompt
+	case .Reboot, .Halt: // from the power menu or a terminal
 		if .Power not_in p.grants {
 			return .Refused
 		}
@@ -172,7 +172,7 @@ request_handle :: proc "contextless" (number: int, op: ipc.Init_Op, r: ^ipc.Requ
 			kernel_request(.Reboot)
 			return .Broken
 		}
-		update_run(writes = false) or_return // it says what is wrong while everything still is as it was
+		update_run(writes = false) or_return // checks everything before anything changes
 		if id == 0 {
 			g_update_waits = true
 			return .None
@@ -184,13 +184,13 @@ request_handle :: proc "contextless" (number: int, op: ipc.Init_Op, r: ^ipc.Requ
 	return .None
 }
 
-// Our choice: files and folders that one program has been given while it runs. It gives back what it is done with. So
-// one that never does cannot take all the connections that a volume can have.
+// Our choice: files and folders that a running program can be given and has not closed yet, so that one
+// program cannot use up a volume's connections.
 GIVEN_MOST :: 2 * ipc.DROPS_MOST
 
-// The user has dragged files from one window to another, or has chosen them there for it. What they are is what the first
-// program said, and it can only name what it has itself; that it was the user, and to where, is what the window manager
-// says. A file need not be there yet: the other one can make it then, and nothing beside it. Security 3.19, 3.32
+// Gives files to a running program, after the user dropped them on its window or picked them in the chooser. The
+// window manager vouches for the user and the target. The source program names the files, and can only name what it
+// holds itself. A file need not exist: the target can then create it, and nothing beside it. Security 3.19, 3.32
 files_delegate :: proc "contextless" (r: ^ipc.Request, how: ipc.Given) -> ipc.Fs_Error {
 	from, to := -1, -1
 	for link in g_links {
@@ -219,7 +219,7 @@ files_delegate :: proc "contextless" (r: ^ipc.Request, how: ipc.Given) -> ipc.Fs
 		}
 		d := delegation_find(from, word, path[:]) or_return
 		if how == .Chosen && !d.single && d.writable && !reads && ipc.is_started_from(d.path) {
-			return .Refused // the chooser says so before
+			return .Refused // the chooser refuses it too
 		}
 		want := Link{volume = d.volume, single = d.single, writable = d.writable && !reads, given = how}
 		if has + int(given) >= GIVEN_MOST || link_new(to, g_volumes[d.volume].program, .Files, size_of(ipc.Fs_Channel), want, d.path) == nil {
@@ -230,31 +230,31 @@ files_delegate :: proc "contextless" (r: ^ipc.Request, how: ipc.Given) -> ipc.Fs
 	return .None
 }
 
-// -- Programs of the system that the window manager opens. This table is all it can ask for --
+// -- Apps: the only programs that the window manager can open --
 
-// What each gets. Its program is in ipc.app_names
+// What each app gets. Its program is in ipc.app_names
 App :: struct {
 	kind:    Kind,
-	grants:  ipc.Run_Flags, // .Audio: if the machine has a sound card
-	folders: bool, // it gets `folder` of every volume, first the one that the machine started from
+	grants:  ipc.Run_Flags, // .Audio only if there is a sound card
+	folders: bool, // `folder` on every volume, the system volume first
 	folder:  string,
-	overlay: bool, // its window is above the tiles, in the middle
-	corner:  bool, // or above them in the corner of the screen, and it gets the settings to keep its own there
-	shows:   string, // one file on the system volume, only to read
-	cells:   [2]u16, // enough for its window, in characters. It floats then. Services 5.18
-	finds:   bool, // the first volume that can be written as well, for what the user looks for there
-	keeps:   string, // a folder that it can write to, on one volume
-	screen:  bool, // no window: it gets a picture of the screen
-	records: bool, // it gets all that is to be seen and heard, and the settings to keep its own there
-	browses: bool, // it gets the network, and what it keeps of the web
-	state:   string, // one file of its own that it can write, at the top of that volume
-	online:  bool, // it gets the network, and learns whether there is one
-	reminds: bool, // no window: it only reads what it `keeps`, and the alarms, and tells the window manager
-	chooses: bool, // it changes the settings, and gets what it needs for that and nothing else of the user
+	overlay: bool, // its window is centred above the tiles
+	corner:  bool, // its window is in the corner above the tiles; it can write the settings
+	shows:   string, // one file on the system volume, read-only
+	cells:   [2]u16, // the size of a floating window, in characters. Services 5.18
+	finds:   bool, // also the whole first writable volume, to search it
+	keeps:   string, // its folder on the first writable volume
+	screen:  bool, // no window: gets a screenshot
+	records: bool, // gets the screen and all sound, and can write the settings
+	browses: bool, // gets the network and the browser's files
+	state:   string, // its writable file at the top of the first writable volume
+	online:  bool, // gets the network and its status
+	reminds: bool, // no window: reads its folder and the alarms, and sends reminders to the window manager
+	chooses: bool, // writes the settings, with chooser_connect
 }
 
-READ_STATE_FILE :: "read_state.ini" // of `read`, which finds it by this name. Services 50.17
-SCORES_FILE     :: "scores.ini" // which the games share. Services 35.8
+READ_STATE_FILE :: "read_state.ini" // `read` finds it by this name. Services 50.17
+SCORES_FILE     :: "scores.ini" // shared by the games. Services 35.8
 
 @(rodata)
 APPS := [ipc.App]App {
@@ -293,7 +293,7 @@ APPS := [ipc.App]App {
 	.Remind     = {kind = .Program, grants = {.Audio}, keeps = "calendar", reminds = true},
 }
 
-// By the name of a program of the system, or of a connection that stands for a file
+// The share of memory for a program, by its name in a request
 memory_part :: proc "contextless" (name: string) -> int {
 	return MEMORY_PART_BROWSE if name == "browse" else MEMORY_PART
 }
@@ -305,7 +305,7 @@ app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id
 		return 0, g_start_error
 	}
 	if own := volume_own(); app.keeps != "" && own >= 0 {
-		// A volume is asked for one thing at a time, and all of this is done anew until both are there.
+		// A volume does one thing at a time, and all of this is retried until both folders exist.
 		@(static) has_sites: bool
 		if app.browses && !has_sites {
 			folder_make(own, "sites")
@@ -317,7 +317,7 @@ app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id
 		if g_waits {
 			return 0, .Busy
 		}
-		has_sites = false // the user may delete it, so the next one looks again
+		has_sites = false // the user may delete the folder, so the next start checks again
 	}
 	number := program_new(app.kind, image, args, parent, brief = app.overlay || app.screen, part = memory_part(name))
 	if number < 0 {
@@ -327,7 +327,7 @@ app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id
 	id = g_next_id
 	g_programs[number].run = id
 	name_set(number, name)
-	if !app_connect(number, app) || g_waits { // all of it is done anew then
+	if !app_connect(number, app) || g_waits { // all of it is retried then
 		program_discard(number)
 		return 0, g_start_error
 	}
@@ -336,7 +336,7 @@ app_start :: proc "contextless" (which: ipc.App, parent: int, args: []u8) -> (id
 }
 
 app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
-	g_programs[number].grants = app.grants - {.Audio} // the connection stands for that
+	g_programs[number].grants = app.grants - {.Audio} // that right is a connection
 	if app.kind == .Terminal {
 		terminal_links(number) or_return
 	} else if .Telemetry in app.grants {
@@ -396,7 +396,7 @@ app_connect :: proc "contextless" (number: int, app: ^App) -> bool {
 	return picture_link(number, .Screenshot) if app.screen else window_link(number, app.overlay, app.corner, app.cells)
 }
 
-// One file on the first volume that can be written. Without such a volume there is nothing to give.
+// One file on the first writable volume. No such volume is no error.
 first_link :: proc "contextless" (number: int, file: string, writable: bool) -> bool {
 	for v, i in g_volumes {
 		if v.state == .Ready && v.writable {
@@ -406,7 +406,7 @@ first_link :: proc "contextless" (number: int, file: string, writable: bool) -> 
 	return true
 }
 
-// The file with the settings, the pictures for behind the windows, the volume of all, and how the network is.
+// For `settings`: the settings file, the wallpapers, the master volume, and the status of the network.
 // Security 3.8
 chooser_connect :: proc "contextless" (number: int) -> bool {
 	p := &g_programs[number]
@@ -431,8 +431,8 @@ chooser_connect :: proc "contextless" (number: int) -> bool {
 	return (g_net < 0 || net_link(number, only_status = true) != nil) && (g_audio < 0 || audio_link(number, loud = true))
 }
 
-// The network, three files and a folder of its own, which are the bookmarks, the cookies, the history and what sites keep,
-// that nobody else who is started by name gets to see, and the settings, to keep its own there. It can read one page from the disk as well. Security 3.22
+// For `browse`: the network, its bookmarks, cookies, history and site data, which no other app gets,
+// the settings file, and the welcome page read-only. Security 3.22
 browser_connect :: proc "contextless" (number: int) -> bool {
 	for v, i in g_volumes {
 		if v.state == .Ready && v.writable {
@@ -450,13 +450,13 @@ browser_connect :: proc "contextless" (number: int) -> bool {
 	return system_link(number, ipc.WELCOME_FILE) && (g_net < 0 || net_link(number) != nil)
 }
 
-// One file on the volume that the machine started from, only to read.
+// One file on the system volume, read-only.
 system_link :: proc "contextless" (number: int, file: string) -> bool {
 	return g_boot < 0 || files_link(number, g_boot, file, single = true, writable = false) != nil
 }
 
-// Pictures of the screen, the sound of all, the file with the settings, and its folder once more, as it can write two
-// files at once, by which it can also ask how long there is room. Security 3.18
+// For `record`: the screen, all sound, the settings file, and a second connection to its folder, as it
+// writes two files at once. That one can also ask for the free space. Security 3.18
 recorder_connect :: proc "contextless" (number: int, folder: string) -> bool {
 	return first_link(number, ipc.SETTINGS_FILE, writable = true) &&
 	       keeping_connect(number, folder, room = true) &&
@@ -464,7 +464,7 @@ recorder_connect :: proc "contextless" (number: int, folder: string) -> bool {
 	       (g_audio < 0 || link_new(number, g_audio, .Tap, size_of(ipc.Audio_Tap)) != nil)
 }
 
-// The folder where an app keeps its files, on the first volume that can be written. app_start has made it.
+// An app's folder on the first writable volume. app_start has made it.
 keeping_connect :: proc "contextless" (number: int, folder: string, room := false, writable := true) -> bool {
 	for v, i in g_volumes {
 		if v.state == .Ready && v.writable {
@@ -475,16 +475,16 @@ keeping_connect :: proc "contextless" (number: int, folder: string, room := fals
 	return false
 }
 
-// -- Programs that others start --
+// -- Programs that other programs start --
 
-// What a program can pass on. Security 3.4
+// What a program can delegate. Security 3.4
 flags_held :: proc "contextless" (number: int) -> ipc.Run_Flags {
-	held := g_programs[number].grants - NEVER_PASSED + {.Pipes, .Read_Only} // those only lead to whoever asks, or take away
+	held := g_programs[number].grants - NEVER_PASSED + {.Pipes, .Read_Only} // these give nothing beyond the caller
 	for &link in g_links {
 		if link.id != 0 && link.client == number {
 			#partial switch link.service {
 			case .Net:
-				if link.writable { // or else it only sees the state of the network
+				if link.writable { // otherwise it can only read the status
 					held += {.Net, .Tcp} if link.raw else {.Net}
 				}
 			case .Audio: held += {.Audio}
@@ -494,7 +494,7 @@ flags_held :: proc "contextless" (number: int) -> ipc.Run_Flags {
 	return held
 }
 
-// Starts up to STAGES_MOST programs in a row, or none of them.
+// Starts a pipeline of up to STAGES_MOST programs, or none of them.
 run :: proc "contextless" (parent: int, r: ^ipc.Request) -> ipc.Fs_Error {
 	@(static) text: [ipc.ARGS_BYTES_MOST]u8 // our copy, as the caller can still write there
 	count := copy(text[:], r.text[:min(intrinsics.volatile_load(&r.text_count), ipc.ARGS_BYTES_MOST)])
@@ -502,7 +502,7 @@ run :: proc "contextless" (parent: int, r: ^ipc.Request) -> ipc.Fs_Error {
 	if stages < 1 || stages > ipc.STAGES_MOST || (stages > 1 && .Pipes not_in flags) || flags - flags_held(parent) != {} {
 		return .Refused
 	}
-	if .Wallpaper in flags && (flags != {.Wallpaper} || stages != 1) { // whoever draws that has nothing else
+	if .Wallpaper in flags && (flags != {.Wallpaper} || stages != 1) { // it gets nothing else
 		return .Refused
 	}
 	g_next_id += 1
@@ -524,7 +524,7 @@ run :: proc "contextless" (parent: int, r: ^ipc.Request) -> ipc.Fs_Error {
 		error = g_start_error
 	}
 	for number in made[:have] {
-		if error == .None && !g_waits { // or all of it is done anew
+		if error == .None && !g_waits { // otherwise all of it is retried
 			program_start(number)
 		} else {
 			program_discard(number)
@@ -534,14 +534,14 @@ run :: proc "contextless" (parent: int, r: ^ipc.Request) -> ipc.Fs_Error {
 	return error
 }
 
-// Part of a volume that a caller has named by a connection of its own.
+// A file or folder that a caller delegates, named through a connection of its own.
 Delegation :: struct {
 	volume:           int,
 	single, writable: bool,
 	path:             string, // from the top of the volume
 }
 
-// Makes the next program of a request, up to its first instruction, with all that it is given.
+// Creates the next program of a request with all that it is given, ready to start.
 stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, flags: ipc.Run_Flags) -> (number: int, error: ipc.Fs_Error) {
 	@(static) args: [ipc.ARGS_BYTES_MOST]u8
 	name, there := ipc.word_next(text, at)
@@ -556,18 +556,17 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 		path: [ipc.PATH_BYTES_MOST]u8
 		file := delegation_find(parent, name, path[:]) or_return
 		image = image_load(parent, file.volume, file.path)
-	case name == "terminal" && .Pipes not_in flags: // it has more than anybody else could pass on
+	case name == "terminal" && .Pipes not_in flags: // it gets more than most callers hold
 		if k := g_programs[parent].kind; k != .Terminal && k not_in BRIDGES {
 			return -1, .Refused
 		}
 		kind = .Terminal
 		image = image_named(name)
 	case:
-		// The clipboard comes with a name: only these ask for it by their own keys, and
-		// `browse` and `bridge` start them without it.
+		// These get the clipboard by name, as `browse` and `bridge` start them without holding it.
 		grants += {.Clipboard} if name == "edit" || name == "view" || name == "read" || name == "browse" || name == "sheet" else {}
 		image = image_named(name)
-		recalls = name == "read" // where its documents were left is for it alone, too. Security 3.28
+		recalls = name == "read" // only it gets the file with the reading positions. Security 3.28
 	}
 	if image == 0 {
 		return -1, g_start_error
@@ -591,8 +590,8 @@ stage_new :: proc "contextless" (parent: int, id: u32, text: []u8, at: ^int, fla
 	return number, .None
 }
 
-// Reads the arguments of one program, up to an empty word or the end of the request. What the caller
-// names by a connection is written as a whole path for people, and collected in `delegations`.
+// Reads the arguments of one program, up to an empty word or the end of the request. Files and folders
+// become full paths in `args`, to be shown, and are collected in `delegations`.
 args_read :: proc "contextless" (parent: int, text: []u8, at: ^int, args: []u8, delegations: ^[FILES_MOST]Delegation) -> (used, count: int, error: ipc.Fs_Error) {
 	path: [ipc.PATH_BYTES_MOST]u8
 	for {
@@ -615,7 +614,7 @@ args_read :: proc "contextless" (parent: int, text: []u8, at: ^int, args: []u8, 
 			used += copy(args[used:], word)
 		}
 		if used == len(args) {
-			return 0, 0, .Refused // it may have been cut
+			return 0, 0, .Refused // it may have been truncated
 		}
 		args[used] = 0
 		used += 1
@@ -648,9 +647,9 @@ stage_connect :: proc "contextless" (number: int, delegations: []Delegation, fla
 }
 
 /*
-Finds what a caller means by "<mark><number of its connection>:<path below it>". The number is worth
-nothing in the hands of another program. The path goes behind the root of that connection, and as no
-part of it can lead up, there is nothing to compare and no name to be mistaken about. Security 3.3
+Resolves "<mark><connection id>:<path below it>" of a caller. The id only counts for the caller's own
+connections. The path is appended to the root of that connection and cannot contain "..", so it never
+leads out of it. Security 3.3
 */
 delegation_find :: proc "contextless" (caller: int, word: string, into: []u8) -> (found: Delegation, error: ipc.Fs_Error) {
 	id, digits := fmt.read_u64(word[1:])
@@ -680,7 +679,7 @@ delegation_find :: proc "contextless" (caller: int, word: string, into: []u8) ->
 	return {}, .Refused
 }
 
-// Asks the kernel. Kernel ABI 6.4
+// Sends a request to the kernel and waits for the response. Kernel ABI 6.4
 kernel_request :: proc "contextless" (op: ipc.System_Op) -> bool {
 	s.op = op
 	intrinsics.atomic_store(&s.turn, .Requested)

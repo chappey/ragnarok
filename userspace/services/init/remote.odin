@@ -4,12 +4,12 @@ import "base:intrinsics"
 import "lib:ipc"
 import "lib:sys"
 
-// The second bridge, which whoever has a key can drive this machine with over the network. The user turns it on and off
-// in `settings`, and it is on after a start if there is a key. Services 24.12, 40.8, Security 3.24
+// Remote control over the network, for whoever has the key. The user turns it on and off in `settings`,
+// and it is on after a boot if the key file exists. Services 24.12, 40.8, Security 3.24
 
 REMOTE_KEY_BYTES :: 32
 
-// Whether this machine was set up to be driven over the network: by a file where the settings are.
+// Whether remote control was set up: the key file is on the first writable volume.
 remote_key_is_there :: proc "contextless" () -> bool {
 	own := volume_own()
 	return own >= 0 && volume_call(own, .Open, ipc.PUPPET_KEY_FILE) == .None && g_volumes[own].files.channel.size == REMOTE_KEY_BYTES
@@ -21,7 +21,7 @@ remote_start :: proc "contextless" () {
 	}
 }
 
-// For a machine that was set up as part of a mesh. Services 76
+// Starts the mesh, if its file is on the first writable volume. Services 76
 mesh_start :: proc "contextless" () {
 	own := volume_own()
 	if g_net >= 0 && own >= 0 && volume_call(own, .Open, ipc.MESH_FILE) == .None {
@@ -29,14 +29,14 @@ mesh_start :: proc "contextless" () {
 	}
 }
 
-// Returns once it is gone, and with it everybody who was connected.
+// Stops the bridge and with it all its connections, and waits for its end.
 remote_stop :: proc "contextless" () {
 	number := g_puppet
 	if number < 0 {
 		return
 	}
-	g_puppet = -1 // so that it does not start again
-	if p := &g_programs[number]; p.task == 0 { // it had ended, and waited for that
+	g_puppet = -1 // so that it is not restarted
+	if p := &g_programs[number]; p.task == 0 { // it had ended and was about to restart
 		program_free(number)
 	} else {
 		program_stop(number)
@@ -46,7 +46,7 @@ remote_stop :: proc "contextless" () {
 	}
 }
 
-// For `settings`, which has nothing of this itself: neither the file nor the folder that it is in.
+// Handles requests of `settings`, which itself can access neither the key file nor its folder.
 remote_handle :: proc "contextless" (p: ^Program, r: ^ipc.Request) -> ipc.Fs_Error {
 	if .Remote not_in p.grants {
 		return .Refused
@@ -75,7 +75,7 @@ remote_handle :: proc "contextless" (p: ^Program, r: ^ipc.Request) -> ipc.Fs_Err
 		if error != .None {
 			return error
 		}
-		remote_stop() // or whoever is connected with the old key would stay
+		remote_stop() // ends connections made with the old key
 		remote_start()
 	case ipc.REMOTE_OFF:
 		remote_stop()

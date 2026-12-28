@@ -6,25 +6,25 @@ import "lib:ipc"
 import "lib:sys"
 import "lib:system/manifest"
 
-// The volume that the system is on. It is the one with a list of files that whoever built this kernel has
-// signed, and of what is there only that list counts. Services 21, Security 5.1
+// The system volume: the one whose manifest, a list of files, is signed with the key of this kernel. Only
+// files on that list are used from it. Services 21, Security 5.1
 
-// The key that meta/ has made for this build
+// The public key that meta/ has made for this build
 @(rodata)
 g_key := #load("../../../build/cache/lms.pub")
 
-g_boot: int // the volume of the system, or -1
-g_signed: []manifest.Entry // in memory of its own
+g_boot: int // the system volume, or -1
+g_signed: []manifest.Entry // in a mapping of its own
 g_start_error: ipc.Fs_Error // why the last file_load, image_named, program_new, link_new or keeping_connect has failed
-g_looked_at: [ipc.PARTITIONS_MOST]u32 // the serial of each partition that was no use while we had no system
+g_looked_at: [ipc.PARTITIONS_MOST]u32 // serials of partitions already searched for the system
 
-// Whether the system is on this volume. Before anything is loaded from there.
+// Reads and checks the manifest of a volume. True if the system is on it.
 system_open :: proc "contextless" (volume: int) -> bool {
 	region, bytes := file_read(volume, manifest.PATH)
 	if region == 0 {
 		return false
 	}
-	sys.handle_close(region) // the mapping keeps it
+	sys.handle_close(region) // the mapping keeps the memory
 	signed: []manifest.Entry
 	ok := len(bytes) <= manifest.FILE_BYTES_MOST && len(g_key) == size_of(lms.Public_Key)
 	if ok {
@@ -35,7 +35,7 @@ system_open :: proc "contextless" (volume: int) -> bool {
 		serial_write("Skipping a volume: its " + manifest.PATH + " is not signed for this kernel")
 		return false
 	}
-	if g_signed != nil { // of the same volume, before it was gone for a while
+	if g_signed != nil { // from before the system volume was away
 		at := uintptr(raw_data(g_signed)) &~ (sys.PAGE_BYTES - 1)
 		sys.region_unmap(rawptr(at), pages_of(u64(uintptr(raw_data(g_signed)) - at) + u64(len(g_signed) * size_of(manifest.Entry))))
 	}
@@ -43,8 +43,8 @@ system_open :: proc "contextless" (volume: int) -> bool {
 	return true
 }
 
-// Tells whoever is at COM1. There may be no window manager to show it, and once a terminal is there, that
-// one tells why something did not start.
+// Writes a line to COM1, as there may be no window manager to show it. Not while a terminal runs there,
+// which reports errors itself.
 serial_write :: proc "contextless" (parts: ..string) {
 	if s.serial.region == 0 || (g_serial >= 0 && g_programs[g_serial].task != 0) {
 		return
@@ -57,7 +57,7 @@ serial_write :: proc "contextless" (parts: ..string) {
 	count := serial.put.count
 	put :: proc "contextless" (serial: ^ipc.Serial, count: ^u64, text: string) {
 		for c in transmute([]u8)text {
-			if count^ - intrinsics.atomic_load(&serial.put_read.count) < ipc.SERIAL_BYTES { // or it is lost
+			if count^ - intrinsics.atomic_load(&serial.put_read.count) < ipc.SERIAL_BYTES { // otherwise it is lost
 				serial.put_bytes[count^ % ipc.SERIAL_BYTES] = c
 				count^ += 1
 			}
