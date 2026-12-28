@@ -16,10 +16,11 @@ user looks for the file in a window of the system, and then a Chosen event comes
 		}
 
 What comes is the one file and nothing beside it: its path in the connection is "", and `root` says where it is, for the
-title. To save, it need not be there yet. A folder of choose_folder has more in it, and its paths go on from there. Without an answer from the user, or if the program asks at another moment, the
-event comes as well, and there is nothing to take. There is one wish at a time: until its event has come, all others return
-false and change nothing. So what a program notes about its wish, it notes only if that was taken. docs/program.md 4.6,
-Security 3.32
+title. To save, it need not be there yet. A folder of choose_folder has more in it, and its paths go on from there.
+
+Without an answer from the user, or if the program asks at another moment, the event comes as well, and there is nothing to
+take. There is one wish at a time: until its event has come, all others return false and change nothing. So what a program
+notes about its wish, it notes only if that was taken. docs/program.md 4.6, Security 3.32
 */
 
 g_chosen: [ipc.DROPS_MOST]Folder

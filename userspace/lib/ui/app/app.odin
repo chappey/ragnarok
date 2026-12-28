@@ -272,10 +272,10 @@ wait :: proc "contextless" (deadline_us: u64 = 0) {
 
 /*
 Whether the window has another size than its picture, can be seen again after a picture was left out, or is asked what it
-shows. Programs draw when
-they are woken for nothing, but what wakes them for this can come together with an event that changes nothing, such as a key
-that goes up. So `wait` returns at once if this is so. It does that once until the next event, and not until they have
-drawn: the picture of `guide` always has another size than its corner, and it would never sleep.
+shows. Programs draw when they are woken for nothing, but what wakes them for this can come together with an event that
+changes nothing, such as a key that goes up. So `wait` returns at once if this is so. It does that once until the next
+event, and not until they have drawn: the picture of `guide` always has another size than its corner, and it would never
+sleep.
 
 Only a program that waits by other means has to ask.
 */
@@ -450,6 +450,7 @@ is_same :: proc "contextless" (a, b: [^]u32, count: int) -> bool {
 	}
 	return true
 }
+
 // A row of the grid, with a ground of its own if one is given. It is empty below the last row.
 row :: proc "contextless" (number: int, ground := theme.BG) -> []font.Cell {
 	cells := font.grid_row(&g_grid, number)
