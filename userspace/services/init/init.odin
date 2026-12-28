@@ -151,19 +151,21 @@ services_start :: proc "contextless" () {
 
 // Sleeps until something needs us, and looks after what has ended.
 wait :: proc "contextless" () {
-	list: [1 + PROGRAMS_MOST]sys.Handle
-	whose: [1 + PROGRAMS_MOST]int
-	list[0] = s.wake
-	count := 1
+	list: [PROGRAMS_MOST + 1]sys.Handle
+	whose: [PROGRAMS_MOST]int
+	count := 0
 	for p, i in g_programs {
 		if p.task != 0 {
 			list[count], whose[count] = p.task, i
 			count += 1
 		}
 	}
+	// Last, as the kernel reports the first that is raised: a program that raises this one all the time
+	// must not hide those that end.
+	list[count] = s.wake
 	@(static) tick: u64
-	index, error := sys.event_wait_any(list[:count], ipc.now_us() + TICK_US)
-	if index > 0 {
+	index, error := sys.event_wait_any(list[:count + 1], ipc.now_us() + TICK_US)
+	if index >= 0 && index < count {
 		program_ended(whose[index])
 	}
 	now := ipc.now_us()

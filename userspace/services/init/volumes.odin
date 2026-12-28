@@ -226,9 +226,9 @@ volume_files :: proc "contextless" (number: int) -> ipc.Files {
 program_is_ready :: proc "contextless" (p: ^Program, limit_us: u64) -> bool {
 	r := &p.start.request
 	end := ipc.now_us() + limit_us
-	list := [2]sys.Handle{s.wake, p.task}
+	list := [2]sys.Handle{p.task, s.wake} // in this order, as in wait
 	for intrinsics.atomic_load(&r.turn) != .Requested {
-		if index, error := sys.event_wait_any(list[:], end); index != 0 || error != .None {
+		if index, error := sys.event_wait_any(list[:], end); index != 1 || error != .None {
 			return false
 		}
 	}
@@ -297,29 +297,40 @@ volume_call :: proc "contextless" (number: int, op: ipc.Fs_Op, path := "") -> ip
 volume_wait :: proc "contextless" (number: int) {
 	v := &g_volumes[number]
 	p := &g_programs[v.program]
-	list := [2]sys.Handle{s.wake, 0}
+	list := [2]sys.Handle{0, s.wake} // in this order, as in wait
+	ends := 0
 	for end := ipc.now_us() + CALL_US; ipc.fs_busy(&v.files); {
 		if p.task == 0 {
 			p.again_us = 0
-			if !service_start(v.program) {
+			// The one that took its place ended too, so the disk is to blame. wait goes on trying.
+			if ends > 1 || !service_start(v.program) {
+				p.again_us = ipc.now_us() + 1_000_000
 				v.files.channel.error = .Broken
 				intrinsics.atomic_store(&v.files.channel.turn, .Responded)
 				break
 			}
 		}
-		list[1] = p.task
+		list[0] = p.task
 		index, error := sys.event_wait_any(list[:], end)
 		if error == .Timeout {
 			sys.task_stop(p.task) // the next one responds Broken
 			end = ipc.now_us() + CALL_US
 		}
-		if index == 1 {
+		if index == 0 {
+			ends += 1
 			program_ended(v.program)
-		} else if p.start.request.turn == .Requested && p.start.request.op == .Ready { // one that started again
-			request_end(p, p.start.request.error)
+		} else {
+			ready_respond(p)
 		}
 	}
 	sys.event_raise(s.wake) // whatever else that was for
+}
+
+// Lets a service go on that has started again, where requests_handle does not get to it.
+ready_respond :: proc "contextless" (p: ^Program) {
+	if p.start != nil && intrinsics.atomic_load(&p.start.request.turn) == .Requested && p.start.request.op == .Ready {
+		request_end(p, p.start.request.error)
+	}
 }
 
 // The volume with the settings, which is the first that can be written, or -1.
@@ -574,7 +585,7 @@ font_load :: proc "contextless" (name: ipc.Font_Name) -> Font_File {
 		.Serif_Bold = ipc.PROGRAMS_FOLDER + "/serifbld.ttf",
 	}
 	font := &g_fonts[name]
-	if !font.tried {
+	if !font.tried && g_boot >= 0 { // without the volume of the system nothing was tried
 		region, bytes := file_load(g_boot, paths[name])
 		if g_waits {
 			return {}

@@ -165,11 +165,15 @@ log_finish :: proc "contextless" () {
 	ipc.telemetry_refresh(g_telemetry)
 	end := ipc.now_us() + LOG_END_US
 	for tries := 2; tries > 0 && ipc.now_us() < end; { // no more, or a volume that is full would keep it for so long
+		log_follow(begins = false) // a step that is done, or there would be no new one
 		log_follow(begins = true)
 		if g_log.step == .None {
 			return
 		}
 		wait()
+		if v := &g_volumes[g_log.volume]; v.state == .Ready {
+			ready_respond(&g_programs[v.program])
+		}
 		if g_log.step == .None && g_log.error != .None {
 			tries -= 1
 		}
