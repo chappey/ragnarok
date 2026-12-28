@@ -5,6 +5,7 @@ was typed and the options of a utility all come from here, so no other list of t
 */
 package registry
 
+import "lib:filepath"
 import "lib:ipc"
 import "lib:strings"
 
@@ -152,11 +153,7 @@ app_give :: proc "contextless" (f: ^ipc.Files, path: string, folder, reads: bool
 	if folder || !is_playlist(path) {
 		return ipc.run_give(f, path, folder, reads)
 	}
-	slash := len(path)
-	for slash > 0 && path[slash - 1] != '/' {
-		slash -= 1
-	}
-	return ipc.run_give(f, path[:max(slash - 1, 0)], true, reads) && ipc.run_add(path[slash:])
+	return ipc.run_give(f, filepath.dir(path), true, reads) && ipc.run_add(filepath.base(path))
 }
 
 is_playlist :: proc "contextless" (path: string) -> bool {
