@@ -93,7 +93,9 @@ The goal of package boundaries is to keep each subsystem understandable on its o
 
 All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 
-- `userspace/programs/`: one directory per executable program.
+- `userspace/services/`: programs that nobody starts by hand, from `init` to helpers such as `screenshot`.
+- `userspace/utilities/`: command-line programs. The small ones share the program `tools`.
+- `userspace/apps/`: programs with a window, and the games among them in `apps/games/`.
 - `userspace/lib/`: shared libraries imported via `lib:`. The kernel imports only the shared ABI/IPC definitions from `lib:sys` and `lib:ipc`, the single helper `ipc.event_push`, and compiler runtime stubs (`sys/compiler.odin`).
 
 | Program or library | Responsibility | Primary reference |

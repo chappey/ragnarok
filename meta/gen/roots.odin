@@ -6,7 +6,7 @@ import "core:strings"
 import "core:time"
 import "../../userspace/lib/crypto/certificate"
 
-ROOTS :: "userspace/programs/net/roots.bin"
+ROOTS :: "userspace/services/net/roots.bin"
 
 // Makes the list of authorities that TLS trusts from a PEM bundle, such as the one of Mozilla that
 // comes with Git and curl. Each is the DER of its name and of its key, with 16 bits of length before

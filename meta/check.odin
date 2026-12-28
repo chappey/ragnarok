@@ -28,7 +28,7 @@ check :: proc(args: []string) {
 	vet := vet_packages(&s)
 	jobs: [dynamic]Job
 	for name in names {
-		folder := fmt.tprintf("userspace/programs/%s", name)
+		folder := fmt.tprintf("%s/%s", program_folder(name), name)
 		append(&jobs, check_job(name, {folder}, FLAGS, {vet}, away_flags(&s, folder, o)))
 	}
 	append(&jobs, check_job(KERNEL, {"kernel"}, FLAGS, {vet}))

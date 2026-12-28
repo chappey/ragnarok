@@ -199,7 +199,7 @@ view_draw :: proc "contextless" () {
 
 ## 6 Games: `lib:ui/game`
 
-Real-time apps use `lib:ui/game` instead of `lib:ui/app` (Services 31). A short but complete example follows; `userspace/programs/tetris` is the larger one, with sound, pause, and a canvas as large as the window (Services 35).
+Real-time apps use `lib:ui/game` instead of `lib:ui/app` (Services 31). A short but complete example follows; `userspace/apps/games/tetris` is the larger one, with sound, pause, and a canvas as large as the window (Services 35).
 
 ```odin
 // Arrows move it. Try: run /programs/dot.exe

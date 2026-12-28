@@ -52,7 +52,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **3.13 Names and paths:** A name has up to 255 units of UTF-16, as FAT32 and exFAT count them, and so up to 765 bytes of UTF-8: `ipc.name_units` counts and `ipc.name_cut` cuts by units, never in the middle of a character. `ipc.name_numbered` makes the name of a second `a.txt`, `a-2.txt`, and shortens the part in front if it has to. A path has up to 1024 bytes, so two such names in one another can be too long. Then every request says `Refused`; `find`, `storage`, `compare`, and `play` say that something was left out, and `Rename` gives no name that nobody could say again. The check of a volume (3.11) looks into such folders all the same.
 - **3.14 A disk that hangs:** A request sleeps until the volume has responded, and a disk that fails can take half a minute or more for that. A program with a window sets `ipc.g_fs_wait`, which is then called in place of the sleep, over and over: it draws and takes keys, but leaves its messages where they are, as one of them could take away the connection that is in use. It can give up what only reads. That request then says `Busy`. What is asked for next on that connection waits in the same way until the volume has responded after all, and can be given up too, even if it writes, as nothing of it has begun; that late response is thrown away, and nothing is put into the channel for the next request before (`fs_free`); nothing that writes is ever given up, or the program would not know what became of it. Whoever wants to go on with something else meanwhile takes `fs_begin`, `fs_busy` and `fs_end`.
 
-## 4 Network Stack: `userspace/programs/net`
+## 4 Network Stack: `userspace/services/net`
 
 - **4.1 Scope:** Single-threaded full stack from raw Ethernet frames up: ARP, IPv4, IPv6 + NDP, ICMP, UDP, DHCP, DNS, SNTP, TCP, TLS 1.3 (section 10), HTTP/1.1 and HTTP/2 (4.21). The kernel only passes Ethernet frames (Drivers 11).
 - **4.2 Who can listen:** Only a program that `init` gave that right (4.17). None that the user starts can get it, and nothing listens on a machine that was not set up for it.
@@ -164,7 +164,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **6.4 Flush on seek/pause:** `audio_take_back` discards unmixed samples and applies a 5 ms fade-out on audio already committed to hardware.
 - **6.5 Listening:** `record` gets a read-only ring with what is sent to the card, after the volume. A sample has its place by when it is due on the kernel's clock, so silence need not be written, and a listener that was late still knows what belongs to which time. Nobody waits for a listener, which can only miss something.
 
-## 7 Stream Tools: `userspace/programs/tools`
+## 7 Stream Tools: `userspace/utilities/tools`
 
 - **7.1 Included tools:** `grep`, `sed`, `head`, `tail`, `cut`, `wc`, `sort`, `hex`, `sha256`, `diff`, `patch`, `gzip`, `gunzip`, `zip`, `unzip`, `tar`, `json`, `csv`. Pure byte filters receive no paths or filesystem handles; only `patch`, `unzip`, and `tar` receive a confined connection to their single target file, archive, or output directory (22.8).
 - **7.2 Multi-call binary:** All tools compile into one executable; each pipeline stage spawns its own isolated task.
@@ -182,7 +182,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **7.14 `csv`:** `csv [--header] [--cols 1,3-5] [--sort 2] [--filter 2=pattern] [--table] [file]` reads CSV by [RFC 4180, 2](https://www.rfc-editor.org/rfc/rfc4180.html#section-2), also without the CR, and puts out CSV with quotes only where they are needed, or a table. A column is a number or a name; a name means that the first line has those, as `--header` does, which then stays on top. Sorting puts numbers first, by value, and then texts by their bytes; `-` in front of the column turns that around, and rows that are alike keep their order. The pattern is one of `lib:text/pattern` and may match anywhere in the cell. Rows may be of any length, an empty line is no row, and a quote that does not end, or has text behind it, is an error with its line. A table has numbers at the right, `¶` for a line break in a cell, and `…` behind 99 characters. Limits: a million lines, 4 million cells, and 256 columns that are picked or in a table.
 - **7.15 `tar`:** `tar x <file> [folder]` unpacks an archive as it is, with gzip, or with Zstandard, told apart by its first bytes; `tar t` lists it, and `tar c <file or folder>` puts out one, for `| gzip >` and a path. `lib:compress/tar` reads ustar and [pax](https://pubs.opengroup.org/onlinepubs/9699919799/utilities/pax.html#tag_20_92_13), and the long names and large sizes of GNU `tar`. As with `unzip` (7.10) the whole archive is read first, and nothing is written if a name is absolute, has `..` or a sign that no name may have, comes twice, is a file and a folder, or is there already, or if the archive breaks off, has a wrong checksum, or unpacks to more than 1 GiB. There is no flag to replace files: unpack into a new folder. Links and devices are left out, each with a line that says so and never where a link leads, and a file behind the name of a link gets a real folder. Refused are files with holes, records for all files that would change a name or a size, bzip2, and xz. Owners and rights are neither kept nor written; dates are. *(Trade-off: what is unpacked is unpacked twice, which costs time and saves a list of what to undo.)*
 
-## 8 Text Editor: `userspace/programs/edit`
+## 8 Text Editor: `userspace/apps/edit`
 
 - **8.1 Scope:** `edit <path...>` opens up to 8 files of up to 4 MiB, each in a tab. Without one, as from the launcher, it begins with an empty text.
 - **8.2 Confinement:** Receives a filesystem connection for each file, restricted to it. A folder can be given too, and only below that can `Ctrl+T` open more. With nothing but a folder it begins with the list of its files (8.15). A file that is dropped on the window, or that the user chooses (8.16), comes with a connection of its own, and gets a tab.
@@ -249,7 +249,7 @@ Specifications for Ragnarök's userspace services, libraries, and built-in progr
 - **9.23 `repair`:** `repair <volume>` checks it as 9.22 does, and says what could be put right (3.12) and why the rest cannot; it writes nothing. `repair --yes <volume>` does it, and tells the names that it took away and the folder it made. It fails if anything is still wrong then.
 - **9.24 A disk that hangs:** The window draws and takes keys whatever a volume does (3.14), and a line that needs none of that volume runs at once. What was typed meanwhile waits for its turn. Ctrl+C gives up a command that reads, but not one that is saving, until the volume has responded. A new window has its prompt before the history is there: Up leads to it once it is read. `exit`, `reboot` and closing the window wait up to 2 seconds for the history, and what is not written by then is lost.
 
-## 10 TLS 1.3: `userspace/programs/net/tls.odin`
+## 10 TLS 1.3: `userspace/services/net/tls.odin`
 
 - **10.1 Suites:** TLS 1.3 client only. Key exchange: X25519MLKEM768 (25.2), and for servers without it X25519, P-256 and P-384 (13.5) in this order of ours. Ciphers: AES-256-GCM-SHA384, AES-128-GCM-SHA256, ChaCha20-Poly1305-SHA256. Requires CPU AES-NI, PCLMULQDQ, SSSE3, and RDRAND (verified at boot).
 - **10.2 Strict verification:** Never transmits application data or ignores bad certificates.
@@ -495,7 +495,7 @@ fail       :: proc(parts: ..string) -> !
 finish     :: proc(code: u32 = 0) -> !
 ```
 
-## 23 File Browser: `userspace/programs/files`
+## 23 File Browser: `userspace/apps/files`
 
 - **23.1 Listing:** Displays one folder at a time (folders first, with size and time of the last change), up to 4096 entries, in an order that the user chooses (23.14). Their names lie one after another in memory (`Names` in `lib:ipc`), so a list takes 0.3 MiB and not the 3 MiB that names of the greatest length would need. A folder that cannot be read says why in place of its list until it is read again, and one that breaks off in the middle says that not all of it is there: neither looks like an empty folder.
 - **23.2 Navigation:** `j k G`, arrows, Home/End, Page Up/Down, `l`/Enter to open, `h` parent directory, `Ctrl+R` refresh, `q` quit, `P` play audio, `v` read a file in `read`, `e` edit: a `.png` in `paint`, any other file in `edit`. Opens files into (`lib:system/opener`, the same table as for the launcher) `edit`, `read` (`.pdf`, `.md`, `.txt`, `.epub`), `view` (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.ico`, `.svg`), `play` (`.mp3`, `.flac`, `.wav`, `.mid`, `.midi`, `.mkv`, `.m3u`, `.m3u8`), `browse` (`.html`, `.htm`, without the network), `sheet` (`.csv`, `.tsv`, `.sheet`), `scene` (`.obj`, `.glb`), `synth` (`.synth`), or `doom` with single-file confinement, and with `x` any file into `inspect` (46) in the same way; `doom` and `view` also get the folder that the file is in, to save games and to go on to the next picture, and `scene` gets it to read the materials and pictures that an `.obj` names.
@@ -521,7 +521,7 @@ finish     :: proc(code: u32 = 0) -> !
 - **23.22 A disk that hangs:** After 0.2 s without a response the window is drawn all the same, and from 2 s on it says which volume does not respond (3.14). Escape gives up whatever only reads, and so do the keys and clicks that lead elsewhere (`h`, `b`, `Tab`, a click); closing the window ends the program. All other keys are dropped, as they would be done to a list that nobody has seen yet. A folder that was given up shows no part of its list, but that its volume does not respond, and is read once it does. Nothing that writes is given up: a change, or a copy in which the disk that it goes to hangs, comes to its end first, and the window closes after that and says so. If the disk that is copied *from* hangs, Escape stops the copy at once and what was written of the file goes away. Where another program asks for a file (23.20), Escape and closing end it at any time, as all that is written there is a try, a new folder, or which folder it was. The preview, small pictures, places, free room, and the list of volumes do without a volume that takes more than 2 s, or as soon as a key is pressed, and leave it out until it has responded, so the others can be used. *(Trade-off: one request at a time, so what is asked of a volume that is only slow waits for the end of what was given up there.)*
 - **23.23 Giving a folder:** For a program that wants a folder (5.30), only folders are shown, and the one that is open is the one that it gets. The button names it: `Give documents (12 files)` if that is all, or `Give documents and all below`, as nobody waits here for a whole tree to be counted. `Ctrl+Enter` does the same; Enter only goes into the picked folder, so no habit of Enter gives anything. The bottom has the whole path. A program that only reads can have any folder. One that wants to change it gets none on a volume that can only be read, and none that something is started from (`ipc.is_started_from`); the user is told why. One more question comes before the top of a volume, and before a folder with a name that begins with a point in its path or right in it, or with more than 4096 entries, as keys and passphrases are in such. We look for those anew when the user gives it, and not at what was read before.
 
-## 24 Host Bridge & JSON: `userspace/programs/bridge` and `userspace/lib/encoding/json`
+## 24 Host Bridge & JSON: `userspace/services/bridge` and `userspace/lib/encoding/json`
 
 - **24.1 Purpose:** Lets host scripts, tests, and agents drive a running VM over virtio console (`odin run meta -- run --rpc`, default `127.0.0.1:47110`; Drivers 14). Only started when a virtio console is attached. Because QEMU binds the socket before guest boot finishes, clients poll a harmless method like `windows` until `bridge` answers.
 - **24.2 Wire format:** Line-delimited JSON-RPC (`{"id":1,"method":"call","params":{...}}`), handled sequentially, 1 MiB max line. Unknown or duplicate keys return an error. `meta` compacts multi-line params to one line and rejects unescaped control characters (RFC 8259, 7).
@@ -534,7 +534,7 @@ finish     :: proc(code: u32 = 0) -> !
 - **24.9 Left out:** Concurrent requests, also while `wait` waits, as QEMU lets only one client into the channel at a time; unsolicited server events; and delegating `Launch` or `Clipboard`. So `calc`, `glyphs`, `paint`, and `sheet` cannot copy or paste if `open` started them.
 - **24.10 Parallel ephemeral VMs:** Build once (`odin run meta` + `odin build meta -out:build/rk.exe`), then run as many isolated headless instances as needed on separate `--rpc=<port>` ports (Drivers 13.4), or with `--rpc=auto`, which finds a free one and prints it. Send `halt` over COM1 to shut down. Rebuilding while VMs run is fine: each has its own copy of the system.
 - **24.11 `input` and `log`:** `input` moves the pointer to `mouse_move` `[x, y]`, presses `mouse_button` and `key` with `modifiers` around them, turns the wheel by `scroll` lines, and types `text`, in that order. `hold_ms` keeps the key down for a while, as games want it, and `down` does only one half of a press, for dragging. It answers once `wm` has taken all of it, so a `screenshot` that follows shows what it did, unless the program is slower. Only what a US keyboard has can be typed. A window has room for 256 events, some 110 letters, and what comes faster than it reads would be lost. So `wm` says in the `Remote` how much room there is, and `bridge` waits for it: 5 s if the window reads nothing, 20 s for all of a text. If that is not enough, the answer is not `ok` and says why, and `typed` is how many characters were given to the window, so that whoever asked can send the rest. Keys with `Super` and the mouse do not wait, so a window that hangs can still be closed. `log` has what the kernel has said, how many bytes that is since the start (`log_end`), and what `hw` tells (72). `deploy` brings another system (73).
-- **24.12 Over the network:** If `1:/.ragnarok/puppet.key` is there when the machine starts, or once the user turns it on in `settings` (40.8), `init` starts `bridge` once more, and that one listens at TCP port 47110 on whatever network there is, for hosts on the same link (4.17). Without that file of 32 bytes nothing listens. Both sides have to prove that they have it before anything is read as a request, and all that follows is encrypted, with a new key for each connection (`userspace/programs/bridge/lan.odin` has the steps). The methods are the same, without the flow control of 24.3, as TCP has its own. One connection at a time, which ends after a minute of silence and lets go of what it held down. From this computer: `odin run meta/ota -- rpc --host=<ip> windows`. *(Trade-off: the steps are ours and not TLS, because both sides have one secret and there is nobody to sign certificates. They only use what TLS 1.3 uses too.)*
+- **24.12 Over the network:** If `1:/.ragnarok/puppet.key` is there when the machine starts, or once the user turns it on in `settings` (40.8), `init` starts `bridge` once more, and that one listens at TCP port 47110 on whatever network there is, for hosts on the same link (4.17). Without that file of 32 bytes nothing listens. Both sides have to prove that they have it before anything is read as a request, and all that follows is encrypted, with a new key for each connection (`userspace/services/bridge/lan.odin` has the steps). The methods are the same, without the flow control of 24.3, as TCP has its own. One connection at a time, which ends after a minute of silence and lets go of what it held down. From this computer: `odin run meta/ota -- rpc --host=<ip> windows`. *(Trade-off: the steps are ours and not TLS, because both sides have one secret and there is nobody to sign certificates. They only use what TLS 1.3 uses too.)*
 - **24.13 `wait`:** Answers as soon as all that is named is true at once, or after `timeout_ms` (default 10 s, at most 10 min), so nobody has to sleep and ask again: `window` is there with that in its title, `gone` is not, no program `ended` runs, the `log` of the kernel has a text, from the byte `log_from` on, a `volume` such as `2:/` is there or `volume_gone`, or no window has drawn for `still_ms`. With `window`, only that one has to be still. Returns `ok`, `status` (`done`/`timeout`), what was missing in `stderr`, the window, the `line` of the log, and `log_end`, to be the next `log_from`; a restart begins that count anew. It looks 20 times a second. *(Trade-off: still means what the windows say that they draw (5.14), not pixels: the bar draws its load each second, and `guide` blinks. A program that is busy but draws nothing for that long counts as still, too. It tells nothing that `windows`, `log`, `threads` and `perf` do not, so the bridge got no new right.)*
 - **24.14 `file_read` and `file_write`:** Files of any size, in parts, as a request holds 1 MiB and `call` puts out as much. Both take a `path` and an `offset`. `file_read` returns up to `count` bytes (4 MiB at most) in base64, the `size` of the file, and a `version` that is another number once the file was replaced, so that nobody puts parts of two files together. `file_write` takes parts of whole 64 KiB in order from offset 0, one file at a time. The new file takes the place of an old one only with the part that says `last`; if the next part does not come for 30 s, all is as it was. They reach the volumes that `call` can name, and no more. From this computer: `rpc get 1:/a.mkv a.mkv` and `rpc put a.mkv 1:/a.mkv`. *(Trade-off: base64 costs a third more, but every request stays a line of JSON.)*
 - **24.15 `text`:** What a window shows, as text: the one with the keys, or that with `id`. Returns `pieces` in the order of reading, each with its `text`, whether it begins a `new_line`, and its place in the window, so that it can be clicked; two pieces in a line have a gap between them that is wider than a space. `cut` says that there was more than 64 KiB, or 16,384 characters. The bridge asks `wm`, and that asks the program, which draws its picture once more. Meanwhile `lib:draw/font` names each character that it draws to `lib:system/shown`, which keeps those of which something is still to be seen in the picture once that is whole: not what was clipped, covered or has the color of its ground. The answer takes the way of a copy to the clipboard, but `wm` never puts it there. Programs do nothing for it if they draw with `lib:ui/app`; one that decides itself when to draw has to ask `app.is_picture_due` or `ipc.shown_is_asked`. When nobody asks, all that is left of this is one comparison for each character that is drawn. *(Trade-off: it is told by drawing and not by the parts of `lib:ui`, so it works for terminals, pages and documents too, but nobody learns what is a button. Pictures, PDF pages, large digits, and all that a program or `wm` draws without `lib:draw/font` are left out, and so is what a program puts together elsewhere first, as `view` does with its status line. If another window covers a part of this one, that part is told all the same.)*
@@ -613,7 +613,7 @@ resample        :: proc(r: ^Resampler, from, to: [][2]i32) -> (used, made: int)
 resample_rest   :: proc(r: ^Resampler) -> int
 ```
 
-## 28 Media Player: `userspace/programs/play`
+## 28 Media Player: `userspace/apps/play`
 
 - **28.1 Input:** `play <file|folder>` plays one file or recursively collects `.mp3` (81), `.flac`, `.wav` (8–32 bit PCM, up to 8 channels), `.mid` and `.midi` (84) and `.mkv` (MJPEG pictures with FLAC or PCM sound, 33) sorted naturally (`2` before `10`). A playlist is the third kind (28.12). Also launched from `files` (23.2). From the launcher it begins with nothing, and `O` asks for up to 8 files (5.30), which take the place of all there was, as those do that are dropped on it. A playlist cannot be chosen, as the files that it names would not come with it.
 - **28.2 Isolation:** Read-only file/folder access, its own audio stream, and a folder for clips (Security 3.13). Opens and displays status even without a sound card.
@@ -674,7 +674,7 @@ resample_rest   :: proc(r: ^Resampler) -> int
 - **31.7 Mouse capture:** `mouse_capture(want)` deduplicates state changes so games can simply call it every tick with their desired state; `motion()` returns per-tick deltas (5.15).
 - **31.8 Game pads:** `is_down`, `was_pressed`, and `was_released` also take a `game.Pad`, whose buttons go by where they are (`South` is A on one pad and a cross on another), and `stick(.Left)` tells where a stick is, up to a length of 1 and exactly 0 around the middle. The kernel makes all pads look alike (Drivers 7.5), `wm` gives them to the window with the keys, and all pads together are one. *(Trade-off: two people cannot play against each other, and the triggers are only buttons.)*
 
-## 32 DOOM: `userspace/programs/doom`
+## 32 DOOM: `userspace/apps/games/doom`
 
 - **32.1 Clean-room implementation:** Built from Matt Fell's Unofficial DOOM Specs 1.666 (`https://www.gamers.org/dEngine/doom/spec/uds.1666.txt`), not from id Software's GPL source. WAD files are not bundled. From the launcher, reads the first WAD in `/doom` on the first writable volume (creating `/doom` if absent); from the terminal, `doom [wad_or_dir] [save_dir]`.
 - **32.2 Loading:** Loads the entire WAD into memory (up to 32 MiB), validates directory bounds on open, and validates individual lump structures on use. All wall textures share one arena, sized from the WAD so that each fits once: they are composed when first drawn and stay. Entering a level therefore never needs more memory than the first one did.
@@ -723,7 +723,7 @@ mux_packet    :: proc(m: ^Muxer, track: int, time_ms: u64, bytes: []u8, keyframe
 mux_end       :: proc(m: ^Muxer, end_ms: u64) -> Mux_Error
 ```
 
-## 34 Minesweeper: `userspace/programs/mines`
+## 34 Minesweeper: `userspace/apps/games/mines`
 
 - **34.1 Levels:** Beginner (9x9, 10 mines), Intermediate (16x16, 40), and Expert (30x16, 99), by `1`–`3` or the buttons at the bottom. `4` asks for columns, rows, and mines, up to 60x40, with nine cells left free at least. `r` or the button at the top begins anew.
 - **34.2 First cell:** The mines are laid when the first cell is opened, and never in that cell or around it, so every game begins with an area and not with a guess. Every other choice of cells is as likely (Knuth's Algorithm S, with `lib:math`'s `Random`).
@@ -736,7 +736,7 @@ mux_end       :: proc(m: ^Muxer, end_ms: u64) -> Mux_Error
 - **34.9 Best times:** Those of the three levels are in `[mines]` of `scores.ini` (35.8), in milliseconds. That file and a window are all that it gets (Security 3.8).
 - **34.10 Left out:** Question marks, sound, and boards that can always be solved without a guess.
 
-## 35 Tetris: `userspace/programs/tetris`
+## 35 Tetris: `userspace/apps/games/tetris`
 
 - **35.1 Parts:** `rules.odin` is the game without a window, keys, or sound: `game_step` takes what the player wants in one tick and returns what happened as a set of `Effect`s. Each effect has a sound (`sound.odin`), and a tick without any needs no new picture (`view.odin`). `tetris.odin` has the loop and the keys.
 - **35.2 Rules:** Those of the Tetris Guideline as `https://tetris.wiki/Tetris_Guideline` tells them. 10 by 20 cells with 4 hidden rows above, and pieces in bags of seven with the next five shown. A piece stays 0.5 s after it has landed; moving or turning it begins that time anew, but 15 times at most until it gets lower. The game is over when a new piece has no room, or when one stays entirely above what is shown.
@@ -748,7 +748,7 @@ mux_end       :: proc(m: ^Muxer, end_ms: u64) -> Mux_Error
 - **35.8 Best games:** `scores.ini` on the first writable volume is shared by the games: each has a section, and leaves the others as they are. It reads the file again once nobody else can write it, so two windows lose nothing. If it has no room for what a game would put there (it has 64 KiB at most, 38), it stays as it is and the game says that nothing was saved. `[tetris]` has the ten best games with their score, lines, and level. A game that ends because its window is closed does not count. Started from a prompt a game has no such file, and its results last as long as the window.
 - **35.9 Left out:** Music, choosing a level, and changing the keys.
 
-## 36 Solitaire: `userspace/programs/solitaire`
+## 36 Solitaire: `userspace/apps/games/solitaire`
 
 - **36.1 Game:** Klondike with one deck. It gets a window and `scores.ini` (35.8, Security 3.8), where `[solitaire]` counts games, wins, streaks, and the fewest moves; a game counts once a card was moved. No game itself is saved, and every deal is random, so not each can be won. A card can come back from its foundation. The stock can be gone through without limit.
 - **36.2 Mouse:** Cards are dragged, one or a run, and go to the pile that would take them and that they cover most of; without one they go back. Or a click chooses and a second one places. A double click sends a card home, that is, to its foundation. A click on the stock deals, and on the empty stock turns the waste over.
@@ -760,7 +760,7 @@ mux_end       :: proc(m: ^Muxer, end_ms: u64) -> Mux_Error
 - **36.8 By itself:** Once no card is hidden and the stock can be used one by one, the rest goes home without the player. Hints look only at what the player can see and at the stock.
 - **36.9 Left out:** Points, a clock, telling when a game is lost, saved games, and other kinds of solitaire.
 
-## 37 Chess: `userspace/programs/chess`
+## 37 Chess: `userspace/apps/games/chess`
 
 - **37.1 Parts:** `rules.odin` (positions, legal moves, the end of a game), `search.odin` (the computer's move), `worth.odin` (what a position is worth), and `pgn.odin` know nothing of a window or a clock. `pieces.odin` draws the pieces, `view.odin` the window, `sound.odin` makes the sounds, and `chess.odin` takes the input.
 - **37.2 Rules:** The FIDE Laws of Chess of 2023 with castling, en passant, and promotion to any piece. A game ends by checkmate, stalemate, or a dead position, as far as the pieces left tell. The third time the same position appears, or 50 moves of each side without a capture or a pawn move, is a draw at once, although the Laws want a player to claim it (9.2, 9.3). Two positions are only the same if castling and en passant are possible in both.
@@ -832,7 +832,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **39.5 Wallpaper:** `wm` hands the path to `init` (`Backdrop`), which has it drawn as any other (17.4). It takes only paths in `/wallpapers/`.
 - **39.6 Time:** The offset is for the eyes only. Files, the network, and all that programs tell each other stay in UTC, and so do names of files with a time in them, what tools print, and dates inside of a file in `inspect`. Lists show `2026-12-25 14:05` or `2026-12-25 2:05 PM`, titles `Friday, 25 December`. With a `city` the offset follows it: `wm` works out the one of now from the table in `lib:time`, looks again whenever it wakes, and tells the windows when summer time begins or ends. `settings.date_here` gives the date of another time with the offset that the city had then, so a file from July keeps its hour in December. What `calendar` keeps are days and hours as the user sees them, with no offset, so they do not move. *(Trade-off: the table knows 57 cities and only the rules of today; pages in `browse` and the tables of `sheet` use the offset of now for all times.)*
 
-## 40 Settings App: `userspace/programs/settings`
+## 40 Settings App: `userspace/apps/settings`
 
 - **40.1 Sections:** Appearance, Bar & Desktop, Time, Audio, Input, Files, Capture, Browse, Guide, and Network, and About at the left, what is in the chosen one at the right, with a small picture of what it leads to: the desktop, what a held key types, how far the pointer goes, or a picture in the quality of a recording. A change is saved and seen at once; a slider saves when it is let go. `record` and `browse` take theirs when they are opened next, and the window says so. There is nothing to confirm but restarting, powering off (5.29), and a new key.
 - **40.2 Keys:** `j`/`k`, `Tab` or `Shift+Tab` go through the sections. Enter or `l` goes into one: there `j`/`k` move from row to row, `h`/`l` change the value, Enter presses a button, and Escape goes back. Page Up and Page Down scroll About. `q` quits.
@@ -845,7 +845,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **40.9 Files:** Lists the endings for which the user has chosen an app (23.21), and Enter or the button forgets the picked one.
 - **40.10 Time:** The list has all cities with their offsets of today, and before them "None" for an offset that never changes. Who pulls the slider wants such a one, so that gives the city up.
 
-## 41 Calendar: `userspace/programs/calendar`
+## 41 Calendar: `userspace/apps/calendar`
 
 - **41.1 Window:** The week with its hours, an agenda of what comes, or the month with its weeks from Sunday to Saturday, and the chosen day with its events beside it, or below it in a narrow window. The day is left out if there is no room for it. In large cells the events of a day have their titles, in small ones a dot each, up to three. Words like `#work` in a title are categories, each with a color from its letters.
 - **41.2 Keys:** Arrows or `h j k l` move the day, `[` and `]` (or Page Up and Page Down) the month, `{` and `}` the year, `g` and `G` go to the ends of the month, and `t` to today. `m`, `w`, and `a` show the month, the week, and the agenda. `Tab` picks the next event of the day, `n` or Enter adds one, `e` changes the picked one, `d` deletes it after a question, `c` shows one category alone, `q` quits. The wheel goes through the months. The years are 1 to 9999.
@@ -871,7 +871,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **41.11 Isolation:** Its one folder and a window (Security 3.8). From a prompt it has no folder, and only shows the days, but `run --dir /calendar 0:/programs/calendar.exe` gives it one.
 - **41.12 Left out:** Leaving out one day of a repeated event, events over several days, zones, iCalendar files, and a search (use `grep`).
 
-## 42 Notes: `userspace/programs/notes`
+## 42 Notes: `userspace/apps/notes`
 
 - **42.1 Files:** The `.md` and `.txt` files in `/notes/` on the first writable volume, which is made if it is not there, or in the folder that is named at a prompt (`notes 1:/lists`). The launcher adds the name of a note to begin with (5.20). Up to 1024 of them are listed by name; subfolders and other files are left out. There is no format of its own, so `edit` and `grep` work on them as well.
 - **42.2 Saving:** Every change is saved at once, as a whole new file (`Create`, `Write`, `Keep`). There is no key for it, and closing the window loses nothing: a line that is being typed is saved as well. If that is not possible, the window stays and says why, and Escape drops the line. Only the bytes of the line that is changed become others: line ends of either kind, a byte order mark, and bytes that are no UTF-8 stay as they are.
@@ -889,7 +889,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **42.14 Left out:** Subfolders, renaming (`files` does it), more than one step of undo, dates and reminders for tasks, tables, and pictures.
 - **42.15 As a PDF:** `Ctrl+P` makes pages of the open note (55.25, 55.26) that look as the preview does: headings, which are the contents too, lists, quotes, code, and links to the web. Links to other notes are plain text. Tasks have `□` or `✓` in front, and what is done is struck through. Each line stays a line, but lines of a paragraph count as one block, so none of them is alone on a page. The title is the heading that the note begins with, or else its name.
 
-## 43 Calculator: `userspace/programs/calc`
+## 43 Calculator: `userspace/apps/calc`
 
 - **43.1 Parts:** In `lib:document/calc`, which the launcher uses too (5.20), `evaluate.odin` turns a text into a value or an `Error` with its place, and `format.odin` numbers into text and back. Neither knows of a window. In the program, `calc.odin` has the input and the history, `units.odin` the units, `graph.odin` and `plot.odin` the graphs, `view.odin` the window.
 - **43.2 Standard:** `f64`, with `+ - * / %`, `^`, parentheses, `sin cos tan sqrt log ln exp abs floor ceil`, `pi`, `e`, and `ans`, the last result. `log` is to the base 10, angles are in radians, and `%` is the remainder with the sign of the left side. `^` goes from right to left and binds tighter than a sign in front of it: `-2^2` is -4, `2^3^2` is 512, and `2^-1` is 0.5. A product needs its `*`, and a function its parentheses.
@@ -907,7 +907,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **43.14 Formulas:** `lib:document/calc` is also what `sheet` computes with (section 80). Given a `Cells`, it reads the names of cells and ranges, texts, comparisons, and functions with several arguments (`cells.odin`, `reference.odin`), rounds in decimal (`decimal.odin`), and tells numbers, dates, and texts apart (`input.odin`). In front of a cell can be the name of another sheet, `Costs!B2` or `'Year 2026'!B2` (ECMA-376-1, 18.17.2.3), which the `Cells` find. With a `Progress`, a formula can be stopped within a range and goes on there when it is evaluated again (`progress.odin`). Without `Cells`, as in `calc` and in the launcher, none of that is there.
 - **43.15 Left out:** Moving the cursor within the line, degrees, inverse functions, variables but for that `x`, memory keys, fractions, numbers of more than 64 bits, and a history that outlives the window.
 
-## 44 Clock: `userspace/programs/clock`
+## 44 Clock: `userspace/apps/clock`
 
 - **44.1 Parts:** `timers.odin` (how the stopwatch and the timers count) knows nothing of a window, so a host program can check it. The cities and their daylight saving time are in `lib:time`, as the desktop has them too (39.6). `digits.odin` draws large digits, `face.odin` the hands, `alarms.odin` has the list of alarms and what is kept of the timers, `view.odin` draws the window, and `clock.odin` has the keys and decides when to wake.
 - **44.2 World:** The user's own time and date, by the offset and the 12 or 24 hours of the settings (39.4), as digits and as a face with hands, and up to 57 cities from west to east, which `c` chooses; at first there are twelve. Each has its offset to UTC as it is today and `+1 d` or `-1 d` if its date is another one. They are cards with the digits below or beside the name, or a list to scroll with `j`/`k` in a small window.
@@ -922,7 +922,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **44.11 Closing:** Timers that run, are paused, or have a name go on without the window: they are written down when it closes, `remind` rings for them, and the next window takes them back out of the file. *(Trade-off: a clock that is killed instead of closed takes its timers with it.)*
 - **44.12 Left out:** Putting an alarm off for some minutes, and keeping the stopwatch and the chosen cities after the window is closed.
 
-## 45 Disk Usage: `userspace/programs/storage`
+## 45 Disk Usage: `userspace/apps/storage`
 
 - **45.1 Parts:** `tree.odin` (the table of folders and their sums) knows nothing of a window or a disk. `tiles.odin` lays out the rectangles and `map.odin` draws them, `trash.odin` moves things to the trash, `scan.odin` fills the table and makes the list, `draw.odin` draws the window, and `storage.odin` takes the input. `backup.odin` and `backup_draw.odin` are the window for backups (86.14).
 - **45.2 What it shows:** The folders and files of one folder, the largest first, each with its size, its share of that folder, a bar for the share, and how many files are in it. Started from the launcher it has all volumes, and begins with a list of them; `storage [folder]` shows that folder, or the current one. A narrow window leaves out the number of files, then the bar, then the share.
@@ -938,7 +938,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **45.12 Free space:** The status line says how much of the volume is free, for the picked one in the list of all, as it was when all was read or something was deleted here (3.10).
 - **45.13 After a power cut:** If a volume is marked because a change was cut short (3.4), the status line says so, and has a button `Check`. That (or `c`, on any volume) looks over all of it (3.11), shows how far it is, and Escape stops it. If something can be put right, a question says what, and only a yes has it done (3.12). A volume that is damaged beyond that is left alone, and the line says how to find out more.
 
-## 46 Hex Editor: `userspace/programs/inspect`
+## 46 Hex Editor: `userspace/apps/inspect`
 
 - **46.1 Scope:** `inspect <path>` shows a file of any size as offsets, bytes in hexadecimal, and text, and writes over its bytes. The file keeps its length. Only 16 MiB of it are in memory at a time.
 - **46.2 Confinement:** Gets that single file and a window, as `edit` does, and the clipboard for the lines where something is typed (Security 3.8). It is started from a terminal, by `x` in `files`, or from the launcher, and then with nothing. Where a volume can only be read, so can the file. `O` asks the user for another file (5.30), which takes the place of this one unless that has changes, and `S` for where to save it as another one, up to 16 MiB. It goes on with that one. `F` shows the file in `files` (5.31).
@@ -954,7 +954,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **46.12 Bookmarks:** `m` sets one on the byte or takes it away, and `[`/`]` go from one to another, up to 64. They last as long as the window.
 - **46.13 Left out:** Inserting and deleting bytes, since most binary formats have offsets in them that would no longer be right; selecting bytes, and copying and pasting them.
 
-## 47 Comparing Files: `userspace/programs/compare`
+## 47 Comparing Files: `userspace/apps/compare`
 
 - **47.1 Start:** `compare <old> <new>` from a terminal, with two files or two folders, or from the launcher with nothing. `O` asks the user for texts (5.30), only to read: two take the place of both, the one that was changed longer ago as the old one, and one is the new one. Without an old one it is that, and `O` asks again. It begins at the first change.
 - **47.2 Rows:** `rows.odin` makes them from what `lib:text/diff` marked (26), and knows nothing of a window. In a change the first removed line stands opposite the first added one, and so on; the side with fewer lines stays blank. Both sides share one row number and one column, so they cannot get out of step.
@@ -970,7 +970,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **47.12 Folders:** All that is in the two, with what is only in one, and files of one size compared by their bytes, a little at a time. Enter opens two texts, `q` leads back, and `z` hides what is the same.
 - **47.13 Left out:** Finding text, typing into the texts, copying whole files between folders, and following a file that changes.
 
-## 48 Character Map: `userspace/programs/glyphs`
+## 48 Character Map: `userspace/apps/glyphs`
 
 - **48.1 Parts:** `blocks.odin` (the blocks, the filter, and how characters lie in lines of cells) knows nothing of a window. `cache.odin` keeps the glyphs that were drawn, `state.odin` what the user keeps. `glyphs.odin` draws and takes the input.
 - **48.2 Characters:** All that `lib:draw/font` finds a glyph for in the font that every window is given, asked once at the start for each code up to U+10FFFF. That takes a few hundredths of a second, so `lib:draw/font` needs no way to list them. At most 8192 are kept; the system's font has 1363.
@@ -985,7 +985,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **48.11 Fonts:** JetBrains Mono, Liberation Sans and Liberation Serif, in cells of one size. What the font on show lacks is not in the row, but stays kept.
 - **48.12 Left out:** Names of single characters, and copying several at once.
 
-## 49 Paint: `userspace/programs/paint`
+## 49 Paint: `userspace/apps/paint`
 
 - **49.1 Parts:** `tiles.odin` has the memory for pixels, `layers.odin` the layers and how they are put together, `canvas.odin` the strokes and shapes, `fill.odin` filling, `select.odin` and `text.odin` what their names say, and `history.odin` undo and redo. None of these knows of a file. `picture.odin` has the files, `view.odin`, `zoom.odin`, `panel.odin`, and `color.odin` the window, and `paint.odin` the keys and the pointer.
 - **49.2 Canvas and layers:** 800x600 pixels for a new picture, and up to 4096 each way and 8 Mi pixels in all for one that is opened. Pixels are in 64x64 tiles from one pool of up to 80 MiB, and a tile that is the same in two places is there once, so a copy of a layer costs nothing until it changes. There are up to 8 layers in a picture of up to 1920x1080, 3 at 2560x1440, and one at 3840x2160, which cannot be faded: a full layer has to find room for a change to all of it. The status line says so when there is no room. `N` adds a layer, `D` copies it, `M` merges it with the one below, `v` hides it, `Shift+Delete` deletes it, Page Up and Page Down go to another, and with `Shift` move it. The side has all of that too, and a slider for how much it covers.
@@ -1002,7 +1002,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **49.13 Selecting:** `m` and pulling selects a box, and `Ctrl+A` all. What is painted then stays inside of it. Pulling it, or arrows (with `Shift` by 10), move what is in it; `H` and `V` flip it, `<` and `>` turn it by a quarter, or the whole layer if nothing is selected. It floats meanwhile, so no step loses pixels, until Enter, `Ctrl+D`, or another tool. `Ctrl+C`, `Ctrl+X`, and `Ctrl+V` use the picture on the clipboard (5.22): what is pasted floats too, and in the list it begins a new picture of that size. Escape ends what is being pulled, then the selection, and only then the program.
 - **49.14 Left out:** Selections of other shapes, turning by any angle, stretching, cropping, other sizes for new pictures, and files with layers.
 
-## 50 Reader: `userspace/programs/read`
+## 50 Reader: `userspace/apps/read`
 
 - **50.1 Files:** `read <file> [words]` shows PDFs, Markdown (`.md`, `.markdown`), EPUB books, texts and workbooks of office programs (`.docx`, 50.19, and `.xlsx`, 50.18), and plain text, which are known by their name or by how they begin. In `files`, `.pdf`, `.md`, `.txt`, `.epub` and `.docx` open in it, and `v` reads any file. It gets that one file, read-only, a window, and the clipboard (Security 3.8). Started by itself it lists the files of `documents/` on the first writable volume, and `o` comes back to that list. `O` or `Ctrl+O` opens a file from anywhere by the user's choice (5.30), also if it was started without any, and `F` shows in `files` where the one on show is. Either way it also gets `read_state.ini`, which it can write (50.17).
 - **50.2 One model for text:** `plain.odin`, `markdown.odin`, and `xhtml.odin` all turn a text into the blocks of `book.odin`: a kind, a level, a range of the text, and spans of emphasis, code, and links. Wrapping, search, and the window know only those. None of these files knows of a window. A PDF is shown page by page as `lib:document/pdf` draws it (55).
@@ -1026,7 +1026,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **50.20 As a PDF:** `Ctrl+P` makes pages of any text that is shown here, Markdown, `.docx`, books, workbooks, and plain text, as 55.25 and 55.26 have it: with its headings as the contents, its pictures, and tables whose cells wrap, which the window does not do. A chapter of a book begins a page. The title is that of the book, or the heading that the text begins with, or else the name of the file. Links to the web can be followed; those to places in the file are plain text. What was selected or found is not marked, and the zoom does not count. The 95 pages of this document take less than 2 s in QEMU, and the 1590 of one with 6 MiB 12 s. If the file changes meanwhile, the new version is shown after that.
 - **50.21 These documents** (90) cite each other, and in `read` "Services 22.13", or "(22.13)" for a section of the same document, is a link to where that begins. A document counts as one of them by its name, and only sections that it has are links in it, so what other specifications have is not. A citation of another document, or a link such as `[abi.md](abi.md)`, is one if `read` was given the folder, as by `read 0:/docs`, and that document is in it: with a single file there is nothing else that it may open (Security 3). `[` or Backspace leads back, also to the document before. In a PDF (50.20) they are plain text.
 
-## 51 Map Viewer: `userspace/programs/maps`
+## 51 Map Viewer: `userspace/apps/maps`
 
 - **51.1 Parts:** `mercator.odin` turns places into pixels and back, `cache.odin` says which tiles stay in memory, `pins.odin` reads and writes lines of `pins.txt`, `goal.odin` reads places that are typed, `sphere.odin` measures. `fetch.odin` asks the server, and `store.odin` keeps what it gave (51.15). None of the first five knows of a window or a file. `folder.odin` has the files, `maps.odin` the keys and the mouse, `view.odin` the window.
 - **51.2 Tiles:** `<z>/<x>/<y>.png`, `.jpg` or `.jpeg` in `/maps/` on the first writable volume, or in the folder that a terminal is in. This is the layout of [OpenStreetMap](https://wiki.openstreetmap.org/wiki/Slippy_map_tilenames), with y from the north. A tile has 256x256 pixels and at most 1 MiB, and what is in it counts, not its name. One that is missing, damaged, of another size, or not readable is shown as such, with its number. Without any level, and without a server (51.15), the window says how the folder has to look.
@@ -1049,7 +1049,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **51.14 Measuring:** `m`, and then clicks or Enter, up to 64 places; Backspace takes the last one back, and `m` or Escape ends it. Lengths are great circles on a sphere, up to 0.5 % off. The scale at the bottom left holds for the middle of the window.
 - **51.15 Tiles from the network:** What is in sight and not in the folder comes from `https://tile.openstreetmap.org/<z>/<x>/<y>.png`, by its [policy](https://operations.osmfoundation.org/policies/tiles/): at most 4 at a time, the nearest to the middle first, once the map has been still for 120 ms, and never one that is out of sight; what leaves the window meanwhile is cancelled. `User-Agent` names the program. A tile is asked for again only when the time that the server gave it is over (7 days if it gave none, 30 at most), with its `ETag`, and the old one is shown until then. Three dots mark those on their way, over the part of a higher level. After a failure `Offline` is in the bar, and one tile at a time is tried again after 2 seconds, then twice as long up to a minute. If the server refuses, nothing more is asked until `R`. What came is kept as `<z>/<x>/<y>.png`, up to 4096 tiles and 128 MiB, and those fetched longest ago go first, also when the disk is full. The list of them is `tiles.idx`: a header of 16 bytes and 80 for each tile. Only files on that list are ever replaced or deleted, never your own. Tiles are kept only in a folder with the name `maps`, as a terminal hands over whichever folder it is in. If `attribution.txt` names somebody other than OpenStreetMap, nothing is fetched, so that two maps are never mixed.
 
-## 52 Changing pictures: `userspace/programs/img`
+## 52 Changing pictures: `userspace/utilities/img`
 
 - **52.1 One step for each start:** `img <verb> <in> ... -o <out>`: `info`, `crop`, `resize`, `rotate`, `flip`, `pad`, `border`, `overlay`, `montage`, `annotate`, `adjust`, `blur`, `sharpen`, `invert`, and `convert`. `<in>` can be all that `lib:draw/image` reads, or an SVG (52.10). The ending of the new name says if it is a PNG or a JPEG (`--quality`, 85 unless given). It is a program of its own (22.10), so that `tools` does not carry the decoders.
 - **52.2 Whole or not at all:** The new file takes its place once it is complete (3.3), so `<out>` may be `<in>`. A damaged picture is refused, as nobody would see the damage in what comes out; `info` tells what is wrong and ends with code 1.
@@ -1062,7 +1062,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **52.9 `montage`:** `img montage <files...> --cols <n> [--gap 8] -o <out>` puts up to 15 pictures into one, in rows, so that somebody can look at all of them at once. A column is as wide as its widest picture and a row as high as its highest, on white. If the whole would have more than 8 million pixels, or fewer if a large picture needs the room, all get smaller by the same part.
 - **52.10 SVG:** `lib:draw/svg` (69) draws it once, at the size it asks for or that `--width` and `--height` of `convert` say; one of them alone keeps the proportions. At most 16 million pixels. The other kinds of pictures refuse these options and point to `resize`.
 
-## 53 Changing videos: `userspace/programs/vid`
+## 53 Changing videos: `userspace/utilities/vid`
 
 - **53.1 One step for each start:** `vid <verb> <in> ... -o <out.mkv>`, a program of its own like `img` (52.1), for files that `lib:media/mkv` reads (33.1): `info`, `trim`, `concat`, `frame`, `frames`, `crop`, `resize`, `speed`, `mute`, `audio`, `fade`, `sheet`, and `gif`. Times are in milliseconds.
 - **53.2 Without loss:** `trim`, `concat`, `mute`, and `audio` copy the pictures as they are, and so does `speed`, which only changes when they are due. `trim` starts and ends at any picture, as each of MJPEG stands for itself (33.12). `crop` and `resize` decode and encode each picture anew (`--quality`, 85 unless given), and `fade` those that change.
@@ -1075,7 +1075,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **53.9 `gif`:** `vid gif <in> [--fps 10] [--width 480] -o <out.gif>` writes [GIF89a](https://www.w3.org/Graphics/GIF/spec-gif89a.txt) that begins again for ever, without the sound. Each picture has a palette of its own with 255 colors, found by cutting the box of colors that is wrong by the most until there are enough. The 256th leaves what is there: only what has changed is written, and nothing at all if nothing did. The times are rounded one by one to hundredths of a second, so the errors do not add up. At most 50 pictures a second, as many programs show faster ones slowly, and 4 million pixels. *(Trade-off: no dithering, so soft gradients get steps, but still areas stay still and files are smaller.)*
 - **53.10 `fade`:** `vid fade <in> [--in <ms>] [--out <ms>] -o <out.mkv>` comes out of black and silence and goes back into them, in a straight line. The pictures between are copied as they are. One that stays for long, as in recordings (54.2), becomes one every 40 ms while it fades, and the last is all black. A first pass finds the end, so nothing is held in memory.
 
-## 54 Recording: `userspace/programs/record` and `userspace/programs/rec`
+## 54 Recording: `userspace/apps/record` and `userspace/utilities/rec`
 
 - **54.1 Two ways:** `record` writes what is seen and heard to a file until it is told to stop, or keeps the last seconds in memory, from which a replay can be saved after something has happened. Both can run at once. Nothing of it runs before `record` is open, and it takes the memory for pictures (28 MiB with the sound) only while one of the two is on.
 - **54.2 Pictures from `wm`:** `record` wishes for one, and `wm` writes it into memory that both share as soon as something has changed since the last. So a screen on which nothing moves costs nothing, and the file has pictures of varying length. `wm` never waits. It makes the picture smaller if the screen is higher than `max_height`, taking the mean of what each new pixel covers, and draws the pointer into it if that is wished for.
@@ -1090,7 +1090,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **54.11 Left out:** Microphones, sound of single programs, several sources in one picture, streaming, and codecs that use what pictures have in common: files are larger, but every picture can be cut at, and encoding stays simple.
 - **54.12 Room:** Beside the state stands how long there is room at the rate of the pictures that are kept now, and the sound with them, or while nothing is kept how much is free. A screen on which much moves needs more, so the time changes. Below a minute it is a warning. `record` has only its folder, and is told this by a mark that `init` gives to one of its connections (Security 3.18).
 
-## 55 PDF: `userspace/lib/document/pdf` and `userspace/programs/pdf`
+## 55 PDF: `userspace/lib/document/pdf` and `userspace/utilities/pdf`
 
 - **55.1 Shape:** ISO 32000-1. `open(d, bytes, memory)` takes the whole file and one block of memory; everything about a file is in its `Document`, nothing is global, so a reader can open a new version while the old one is on show. The bytes are never changed. The library knows no window, no file and no `ipc`.
 - **55.2 Objects are read in place:** A `Value` is a piece of the file, and what is in it is found by going through its text again. *(Trade-off: a dictionary is searched from its start each time, but nothing is built, freed or limited in number.)* Object streams (7.5.7) are unpacked into a ring that is a quarter of the memory. A value from there is good until about half of the ring was filled again; `hold` makes a copy for longer.
@@ -1119,7 +1119,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **55.25 Text on pages:** `Prose` (`prose.odin`) gives a text its lines and pages: headings, paragraphs, lists, quotes with their bars, code, tables, lines across, and pictures. The program is asked for each block and for the look of its letters, so nothing is copied and a text has no limit but that of the pages. A heading goes to the next page with the first lines below it, a paragraph never leaves one line alone on a page, blanks and empty lines around a text do not count unless it is code, and a row of a table stays whole if a page has room for it. The columns of a table are as wide as their texts, or share the page by how much is in them, and their texts wrap. Leaning letters are the upright ones, slanted. Below each page are the title and its number, if there are several. The same code counts the pages first, for `3 / 12`. Both can be done in steps of so many letters, which end between two pages of a paragraph or two rows of a table, and give the same bytes. *(Trade-off: lines end where words do, so the right edge is not straight, and the names of the columns are not on each page.)*
 - **55.26 Saving a text as a PDF:** `lib:document/paper` does it the same way in each program. `Ctrl+P` shows A4 and Letter, each with the number of pages that the text takes, or `…` until that is known, Enter takes one, and then the user chooses where to save (5.30). The first one offered is Letter for who has 12 hours on the clock and lives in the Americas. The program only says what the text is (`pdf.Prose_Source`), or makes the pages itself (`paper.Pages`), as `sheet` does (80.25), which has each paper across too, and a line below them for only a part of it, which `o` turns on. The file is written as a whole or not at all, and always in the colors of the light theme, and then the bar says `Saved plan.pdf, 3 pages`. A long text is counted and written in steps of 30 ms between which the program looks at its events, so it can be moved, resized and closed. A panel shows which page it is at, and Escape or closing the window gives up, with the file that was there before as it was. If another text is open by the time the file is chosen, nothing is written, as its name was chosen for the first one. What goes wrong stands in that panel too, in as many lines as it needs, until the next key or click.
 
-## 56 Finding files: `userspace/lib/fs/walk` and `userspace/programs/find`
+## 56 Finding files: `userspace/lib/fs/walk` and `userspace/utilities/find`
 
 - **56.1 `find`:** `find [dir] [-name <glob>] [-grep <pattern>] [-type f|d] [-size [+|-]<n>[k|M|G]] [-maxdepth <n>] [-sort size|name|time]` prints the paths below a folder, or the current one, that fit all that is asked. In a glob `*` is any characters and `?` one, and letters match in either case, as on the disk. `-grep` takes the patterns of `grep` (`lib:text/pattern`) and names each file that has a matching line. The code is 0 if anything was found, 1 if not, and 2 if a part could not be read or did not fit, after all the rest was printed.
 - **56.2 Long options:** One dash is enough for them, for `find` as its users know it. A word that names no long option as a whole is still read as letters.
@@ -1139,7 +1139,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **57.5 Names for people:** `host_shown` gives the readable form of a name, or the name as it is if anything is in doubt: Security 3.39 has the rule. What it gives is only ever for the eye and never read back. *(Trade-off: a name with letters from right to left stays in ASCII, so readers of Arabic or Hebrew see only its `xn--` form. No line of text here puts such letters in order, and in the wrong one they would show another name.)*
 - **57.6 `names.bin`** (47 KiB) has what becomes of each character and, for the rule, its script, its direction, and whether it looks like one of ASCII. `odin run meta/gen -- names <folder>` makes it from files of Unicode 17.0.0; `meta/gen/names.odin` says which.
 
-## 58 Asking servers: `userspace/programs/http`
+## 58 Asking servers: `userspace/utilities/http`
 
 - **58.1 `http`:** `http [-X method] [-H field] [-d text | --data-file file | --json json] [-b file] [-c file] [--retry n] [-i] [-L] [-o file] <url>`. The words are those of `curl`. A body makes it a POST of the type `application/x-www-form-urlencoded`, unless `-X` or a `-H` says otherwise. `-H` can come many times.
 - **58.2 Codes:** An answer such as 404 is an answer: it is printed, and `-i` shows the status. Only a request without an answer fails, or one whose answer is cut short, and then `-o` leaves no file.
@@ -1150,7 +1150,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **58.7 `--retry <n>`:** Up to so many tries more, if there was no answer for whatever reason, or if it was 408, 429, or 5xx. It waits 1, 2, 4 seconds and so on, 60 at most, or as long as `Retry-After` says; if that is more than 60, the answer counts. Nothing of a failed try is put out, and an answer that breaks off is not tried again, as a part of it is out already. *(Trade-off: as with `curl`, this repeats a POST too, which RFC 9110, 9.2.2 leaves to whoever knows that it does no harm: here that is who types it.)*
 - **58.8 Moves and progress:** With `-L` it goes to where the page has moved itself, up to 5 times, by the rules of [RFC 9110, 15.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.4), so that each step can set and get cookies. With `-o`, alone at a prompt in a window, a line shows how far the file is, and its size at the end. On such a screen an escape in what a server sends is shown as a dot, so that only tools have colors.
 
-## 59 Other machines: `userspace/lib/net/ssh`, `userspace/programs/ssh`
+## 59 Other machines: `userspace/lib/net/ssh`, `userspace/utilities/ssh`
 
 - **59.1 `ssh`:** `ssh [-p port] [-i key] [-t] [user@]host [command]`. Without a command it is a shell with a screen of xterm (9.14). With one, its output goes through the pipe like that of any tool, its exit code is the code of the line, and what comes in front of it is its input. `-t` gives a command a screen too.
 - **59.2 Protocol:** SSH 2 (RFC 4251 to 4254), with one key exchange (Curve25519 with SHA-256), three ciphers (ChaCha20-Poly1305, AES-256-GCM, AES-128-GCM), host keys of three kinds (Ed25519, ECDSA P-256, RSA with SHA-256), the strict key exchange that stops the Terrapin attack, and new keys after each GiB. `lib:net/ssh` does no input or output: it takes bytes and returns events and bytes, so all of what a server sends is parsed in a program that has one connection and one folder.
@@ -1224,7 +1224,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **64.11 Conformance:** Layout and HTML parsing conformance against web-platform-tests (CSS 2, flexbox, grid, HTML parsing) lives in the external test repository.
 - **64.12 What lets the pointer through:** With `pointer-events: none` a part of the page is looked through for hovering, clicks, the wheel and the letters on links, and what is below it gets them. A part with `inert` takes the keyboard no more either, whatever is said within it. *(Trade-off: its text can still be selected and found.)*
 
-## 65 Web Browser: `userspace/programs/browse`
+## 65 Web Browser: `userspace/apps/browse`
 
 - **65.1 What it is for:** Reading: news, forums, encyclopedias and documentation, with logging in and answering where a site only needs forms for that. Scripts run on the sites for which the user has turned them on (65.30). *(Trade-off: without them sites that are programs do not work, and a button that needs one says so.)* What it knows of HTML and CSS is in 61 to 64.
 - **65.2 The window:** Tabs, up to 12, and below them back, on, reload, the address, reading, the star, downloads and the menu. All of that and what opens over the page is drawn by the window itself and is no page (65.23). The address is always that of the page on show: where a link leads only gets there with the answer, and until then the line at the bottom names the host, or else a page could pass for a slow site that it links to. An empty tab has nothing that could pass for a site, so it shows at once what was asked for, after `Loading` and without a lock. `Ctrl+L` or `o` types an address, or words, which go to the HTML page of DuckDuckGo, the one site that is built in. While one types, bookmarks and pages from before that fit are listed below (65.21). A host without `https://` in front is asked safely; an IP address, `localhost`, or one with a port is not, as machines nearby seldom have a certificate.
@@ -1284,7 +1284,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **66.10 Limits:** 65,535 locals and operands for a function, 1,000 parameters or results, and 16,384 blocks within blocks.
 - **66.11 Left out:** Vectors, threads, exceptions, tail calls, garbage collection, several memories, memories of 64 bits, components, and the text format.
 
-## 67 WASI and the tool `wasm`: `userspace/lib/wasm/wasi`, `userspace/programs/wasm`
+## 67 WASI and the tool `wasm`: `userspace/lib/wasm/wasi`, `userspace/utilities/wasm`
 
 - **67.1 What it runs:** Programs for the command line made for [WASI preview 1](https://github.com/WebAssembly/WASI/blob/wasi-0.1/preview1/docs.md), as compilers call it `wasm32-wasip1` or `wasi_wasm32`. `wasm --dir 1:/work prog.wasm in.txt` runs one. What comes behind the module is for the module; with `--` before them, also words that begin with a dash and come before any other.
 - **67.2 Parts:** `lib:wasm/wasi` is all 46 functions on top of `ipc`, and the tool has the words, the memory and the pipes. `lib:wasm` below them knows neither.
@@ -1298,7 +1298,7 @@ put_comment :: proc(w: ^Writer, text: string) -> Error
 - **67.10 Speed:** In QEMU without help of the processor, 150 to 370 million instructions of WebAssembly a second, and some ten times that where the processor runs it itself. That was measured before instructions shared procedures (66.4), which made ten test programs 1.6 times as fast in the mean. Opening a module of 1.6 MB takes 5 ms there.
 - **67.11 Left out:** Sockets, signals, links, setting the times of a file, and giving up rights: these functions are there and say that they are not supported. Preview 2 and its components.
 
-## 68 About the Machine: `userspace/programs/splash`
+## 68 About the Machine: `userspace/utilities/splash`
 
 - **68.1 What it shows:** An emblem, a valknut, and beside it the version, the time since the start, tasks, screen, theme, processor, memory, programs, and network, then the 16 colors of the terminal.
 - **68.2 Where it is from:** Telemetry (5.14), the screen in its `Start`, `settings.ini`, a count of the `.exe` files in `PROGRAMS`, and the network service. What cannot be found out has no line. So a program that runs it without the network or the volumes sees fewer lines, and never a guess.
@@ -1383,7 +1383,7 @@ station_wrap    :: proc(s: ^Station, buffer: []u8, length: int) -> (frame: []u8)
 station_end     :: proc(s: ^Station)
 ```
 
-## 75 Guide: `userspace/programs/guide`
+## 75 Guide: `userspace/apps/guide`
 
 - **75.1 Parts:** `guide.odin` decides what to do and when, `tour.odin` has the texts, `bubble.odin` makes the picture, and `raven.odin` draws the raven from a few paths. It blinks in steps, tilts its head while there is a bubble or the pointer is on it, and is pleased when a step is done. All that is one drawing with the head, the wing, and the eyelid moved.
 - **75.2 The corner:** `init` marks its window with `corner`, and `wm` keeps it apart from all others (`corner.odin`): no tile, no place in `Alt+Tab`, the launcher, or what a bridge sees, and never the keys. A click there takes the focus from nobody. It stands at the bottom right of the first monitor, above the windows and below the launcher and menus, and is away while a window is fullscreen.
@@ -1449,7 +1449,7 @@ odin run meta/ota -- mesh deploy --peer=laptop --reboot
 - **77.8 Models:** `model_load` reads Wavefront OBJ with MTL, and binary glTF 2.0 (`.glb`) with everything in the one file. A number that cannot be read, an index to nothing, or a file that breaks off is an error, and nothing of the model stays. A picture or list of materials that is missing only counts in `textures_lost`. Skins, animations, compressed meshes, curves, and maps other than the color are left out.
 - **77.9 Limits:** Targets of 4096 pixels a side, textures of 1024 (a larger picture is made smaller), 65,536 vertices in a buffer (a larger model gets several), 512 buffers, and 64 textures and pipelines.
 
-## 78 3D Viewer: `userspace/programs/scene`
+## 78 3D Viewer: `userspace/apps/scene`
 
 - **78.1 What it shows:** A model from an `.obj` or `.glb` file, or one of three scenes made in code: a valknut above a rune stone by a fjord, spheres from plastic to metal and smooth to rough, and tori around a cube. Files come from `files`, the terminal (`scene model.obj`), or by dropping them on the window. If one cannot be shown the window says why, and shows the first scene.
 - **78.2 Files beside a model:** An OBJ names its materials, and those name pictures. They are only looked for in the folder that came with it, or among what was dropped together, never by an absolute path. A model has at most 24 MiB and each file beside it 12 MiB, so that all of it fits into the 128 MiB of a program.
@@ -1461,7 +1461,7 @@ odin run meta/ota -- mesh deploy --peer=laptop --reboot
 
 ---
 
-## 79 A Gift: `userspace/programs/gift`
+## 79 A Gift: `userspace/apps/gift`
 
 - **79.1 What it is:** A gift, to be opened on Christmas. It takes a little more than three minutes, with sound, and stays open after that.
 - **79.2 Keys:** `Escape` or `q` ends it at any time, `m` turns the sound off and on, `Space` holds it, `1` to `8` go to one of its parts, the arrows left and right go a bar back or on, and `f` shows how fast it is.
@@ -1469,7 +1469,7 @@ odin run meta/ota -- mesh deploy --peer=laptop --reboot
 
 ---
 
-## 80 Spreadsheet: `userspace/programs/sheet`, `userspace/lib/document/sheet`
+## 80 Spreadsheet: `userspace/apps/sheet`, `userspace/lib/document/sheet`
 
 - **80.1 Parts:** `lib:document/calc` reads and computes one formula (43.14). `lib:document/sheet` has the cells and makes no system call, so `tests/sheet.odin` runs it on any computer: `sheet.odin` the store, `tabs.odin` its sheets, `graph.odin` the order of computing, `change.odin` what a user does and undoes, `show.odin` what a cell looks like, `csv.odin`, `file.odin`, `office.odin` and `workbook.odin` the files. The program has the rest: `sheet.odin` the keys, `type.odin` the cell that is typed, `mouse.odin`, `copy.odin` the clipboard, `files.odin` everything about names and folders, `view.odin` and `chart.odin` the window.
 - **80.2 Size:** Columns `A` to `ZZ` and 262144 rows, and up to 64 sheets, in which 262144 cells can be filled together, with 24 MiB of text and 32767 bytes in one. Only filled cells take memory. A file of more than 32 MiB is refused with the reason, and so is a change for which there is no room: all of it is taken back.
@@ -1533,7 +1533,7 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 - **82.7 Cost:** In QEMU without hardware help, a voice takes 0.3 % of one core, 0.4 % with a filter, and 0.6 % with two waves, a filter, chorus and room. 32 of the latter take 20 %. Chorus and room by themselves take 1 %, and nothing once they are silent.
 - **82.8 Checked by numbers only:** Pitch, aliases, steps at the ends of notes, and the peak were measured, and `tests/synth.odin` guards the most of that. Whether the patches please is for ears to say.
 
-## 83 Playing: `userspace/programs/synth`
+## 83 Playing: `userspace/apps/synth`
 
 - **83.1 The keys:** `Z` to `M` and `Q` to `]` are the white keys of a piano, and the rows above them the black ones. It goes by where a key is and not by what it types, so it is the same with every layout. Shift is the pedal, `Left` and `Right` change the octave, and the piano in the window can be played with the pointer. `Tab` makes a chord of each key: of the white keys only (chords in C, which always fit each other), major, or minor. `Enter` plays what is held one after the other, four notes a beat, and `` ` `` is a metronome. Every one of these is a button too.
 - **83.2 Sounds:** The 14 patches of `lib:media/synth` (82.6) are all there, `Up` and `Down` go through them, and each number of a patch has a slider with its unit. What makes no difference with the others as they are is gray. A change is heard at once, also in a note that sounds. `F2` gives a sound another name, and a button brings the original back.
@@ -1558,7 +1558,7 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 - **85.2 Keys and sliders:** The letter keys as a piano (83.1), and a slider for each number of a patch of `lib:media/synth`, gray where it makes no difference. `envelopes_draw` shows both envelopes as curves with points to pull, and `scroll_begin` and `scroll_end` move what is higher than the window.
 - **85.3 Files:** A file with text (38) is only taken if it begins with its section and version, and is written whole or not at all. Meanwhile 0.34 s of sound wait instead of 21 ms, as one step can take 150 ms, so a key that is pressed right then is heard that much later. A WAV or FLAC file is written in parts while the program goes on, and gets its length at the end; one that is given up leaves nothing. What FLAC needs for that, 147 KiB, is only there meanwhile.
 
-## 86 Backup: `userspace/programs/backup`
+## 86 Backup: `userspace/utilities/backup`
 
 - **86.1 `backup`** keeps copies of a folder on another disk as plain files, so that any system that reads exFAT can get at them without it.
 
@@ -1640,7 +1640,7 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 - **88.8 What gets lost:** `lost` says it, and `tracker` shows it: channels beyond 16 (those with the fewest notes), patterns beyond 64, sounds beyond 63, an effect in the volume column of a cell that has another one, and the effects that are not in 88.3, such as repeated rows, panning and global volume. Panning of sounds, envelopes for panning, vibrato of an instrument and the filter of the Amiga are left out without a word. Pitches are not held within the range that the Amiga had.
 - **88.9 Compared:** `libopenmpt`, as `ffmpeg` has it, played twelve files that we made, each with one voice. Notes, slides to a note and slides in even steps were within 22 cents of it, apart from the 20 ms in which a note begins and pitches above the range of the Amiga; MOD files sound 17 cents higher here in all, as that description counts from 8363 Hz. One row of a steep slide in an XM file can be further off on its way. The loudness was the same but for one factor for all of it. 100,000 damaged files gave songs within their bounds or none. No file that somebody else made has been tried.
 
-## 89 Writing Songs: `userspace/programs/tracker`
+## 89 Writing Songs: `userspace/apps/tracker`
 
 - **89.1 What is there so far:** Writing, playing, making the sounds, recordings as sounds, WAV and FLAC files of a song, and songs from MOD and XM files. It opens with a song of ours, so that `Space` has something to play.
 - **89.2 Writing:** The letters are a piano as in `synth` (83.1), and write the note where the cursor is, with the sound that is picked. `1` ends a note. To the right of the note are the sound, the volume and the effect, as digits. After each the cursor goes down by as many rows as `F4` says. `Ctrl+C`, `Ctrl+X` and `Ctrl+V` take a whole track of a pattern.
@@ -1655,7 +1655,7 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 - **89.11 Songs of other trackers:** `Ctrl+O` opens MOD and XM files as well (88.7), up to 16 MiB, and so do `files` and a drop on the window. They are only read, and `Ctrl+S` makes a new `.song` file. The status bar says what kinds of things had no place and are left out. A file that is no song at all leaves the one that is open alone.
 - **89.12 What it costs:** The first song takes some 40 % of one core in QEMU without hardware help, and 17 % while the window is out of sight. Most of the rest is the picture, so there are at most ten in a second and one for each new row. Nobody has heard any of it.
 
-## 90 These Documents: `userspace/programs/doc`, `userspace/lib/system/cite`
+## 90 These Documents: `userspace/utilities/doc`, `userspace/lib/system/cite`
 
 - **90.1 Where they are:** Every system has the files of `docs/` in `0:/docs/`, some 560 KB, and `read` opens them as it does any Markdown. How to set up an editor on another computer is not among them.
 - **90.2 `doc`:** What is asked for comes by its section, as a comment or another document names it, or by words:
@@ -1676,7 +1676,7 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 - **90.5 `lib:system/cite`:** Which section a line begins (`mark_read`), and which sections a text cites (`next`), as in "Services 22.2, 22.5 and Security 3". A number alone counts only behind another one, and one without a point only if no word follows it, as "Services 3.7, 512 bytes" cites one section. It needs no system, so `meta` uses it too: `check` fails if anything in the repository cites a section that is not there, if two sections have one number, or if a link between documents leads nowhere. In the documents (22.13) alone is a section of the same one, so for another specification its name is there as well.
 - **90.6 Left out:** Opening `read` from here, as a tool cannot start a program, and sections of other specifications.
 
-## 91 Reminders and Alarms: `userspace/programs/remind`, `userspace/lib/system/alarms`
+## 91 Reminders and Alarms: `userspace/services/remind`, `userspace/lib/system/alarms`
 
 - **91.1 Purpose:** Events are told and alarms and timers ring whether or not a window is open. `remind` is a program without one: `wm` opens it from the fixed table as soon as the settings are read from a volume, and again at most once a minute if it has ended. If that happens three times in a row, as with too little memory, `wm` leaves it at that until the settings are read again, and tells the user only of the first. A run of an hour begins a new row. The next `wm` takes over the `remind` that runs. Nobody else does it, so nothing is told twice: `calendar` says nothing itself, and a timer is either in the window of `clock` or in the file (44.11).
 - **91.2 What it tells:** At its start and at midnight, the first event of the day that is still to come and how many more there are. When an event begins, its title with one chime, which do-not-disturb leaves out. When an alarm or a timer is due, its name and the bells of `clock` for a minute, also with do-not-disturb, as the user has set it for just this. The sound ends with a click on the notice, when the list of notices opens, and with any key at the lock (5.27).
@@ -1697,7 +1697,7 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 - **91.6 What `wm` gets:** The page `Agenda`: the days with events of the month that is on show, a bit each, up to five lines of today, and a ring of notices. `wm` tells it the month, the time zone, whether it is quiet, and how often the user has silenced it.
 - **91.7 Left out:** Reminders some time before an event, an alarm while the machine is off, and what was due while it was.
 
-## 92 Names of Procedures: `userspace/lib/system/symbols`, `userspace/programs/crash`
+## 92 Names of Procedures: `userspace/lib/system/symbols`, `userspace/utilities/crash`
 
 - **92.1 Tables:** `0:/symbols/` has a file for each program and one for the kernel, with every procedure and where it begins, in all builds. `meta` takes them from the object files, as the images have none. All of them together are some 260 KB: a name has only what is different from the one in front of it, and none has the types that a procedure was made for.
 - **92.2 What they cannot say:** A procedure that the compiler has put into its caller has no place of its own, and a release has many such, so often the name is that of a caller further up. Lines are not there: only `-debug` makes them, it makes other code as well, and they would take several MB.
@@ -1710,7 +1710,7 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 - **93.1 What it does:** Makes a page of what a server sent. HTML stays as it is, a feed goes through `lib:web/feed`, a text comes behind `<plaintext>`, which nothing ends, and a picture gets a page of its own; without a type it looks at the first bytes. `put_html` writes text so that it means nothing else.
 - **93.2 Who may have scripts:** `page_of` says `is_site` only for HTML that a site has sent as HTML. All that is made here can have in it what strangers wrote, such as the entries of a feed, and stands under the address of the site, so it never has scripts, whatever the user has turned on. That goes by where a page comes from and not by what is in it, so no filter has to find each way to write a script. `tests/wrap.odin` has all kinds.
 
-## 94 Git: `userspace/lib/git`, `userspace/programs/git`
+## 94 Git: `userspace/lib/git`, `userspace/utilities/git`
 
 - **94.1 What it is for:** Looking at the history of a source tree, and at what has changed in it, and recording that, without another system. It never changes the working files.
 
@@ -1745,7 +1745,7 @@ channel_samples :: proc(d: ^Decoder, channel: int) -> []i64
 - **95.4 As a song:** `to_song` makes a song of `lib:media/song` (88) of the chain: each drum is a sound and a track, and each step a row. The swing becomes a delay of whole ticks, of which a row has 6, so it is up to a twelfth of a step off.
 - **95.5 Checked:** `tests/beat.odin` goes through whole chains at five tempos and four swings, and finds each step at its frame and none twice, reads back what was written, and looks in the sound for the frame at which a drum begins.
 
-## 96 The Graphics Card: `userspace/programs/gpu`
+## 96 The Graphics Card: `userspace/services/gpu`
 
 - **96.1 What it is:** The one program that gives the graphics card work in 3D (Kernel ABI 6.8), for all others. `init` starts it only if the card can do that, which is QEMU's `virtio-vga-gl` (`run --gpu`), and then links it to programs that hold `Gpu`, as `scene` does. A program does not see any of this: `lib:ui/app` gets the way there, `lib:draw/gpu` uses it, and without one it draws by itself.
 - **96.2 A turn:** What a program and the service share is a list of up to 640 orders and 9 MiB for vertices, texels, and pictures. The program fills it, the service does all of it or stops at the first order that is wrong, and hands it back. Programs with a turn to do are served one after the other.

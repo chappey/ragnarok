@@ -13,7 +13,7 @@ import "core:time"
 // programs on this computer reach it: they have all that the user of that machine has. Services 24
 
 RPC_PORT     :: 47110 // our choice
-CREDIT_BYTES :: 32 * 1024 // as in userspace/programs/bridge
+CREDIT_BYTES :: 32 * 1024 // as in userspace/services/bridge
 READY_WAIT   :: 250 * time.Millisecond // our choice: what is sent before the bridge runs is lost, so this is how late we notice it
 READY_TRIES  :: 240 // our choice: a minute, and a machine starts in less
 ANSWER_LIMIT :: 11 * time.Minute // the longest a call may take is ten

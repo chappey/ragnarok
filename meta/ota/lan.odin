@@ -11,7 +11,7 @@ import "core:net"
 import "core:time"
 
 // Our end of the encrypted channel to a machine on the network, if both have the same key. What goes over it is
-// described where the other end is, in userspace/programs/bridge/lan.odin. Services 24.12
+// described where the other end is, in userspace/services/bridge/lan.odin. Services 24.12
 
 LAN_MAGIC   :: "ragnarok puppet1"
 RECORD_MOST :: 16 * 1024

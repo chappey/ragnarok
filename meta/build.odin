@@ -155,13 +155,25 @@ build_targets :: proc(o: Build_Options, only: []string = nil) {
 	jobs: [dynamic]Job
 	for name, i in names {
 		if only == nil || slice.contains(only, name) || has_kernel && i < EMBEDDED {
-			append(&jobs, program_job(&s, name, "userspace/programs", vet, o))
+			append(&jobs, program_job(&s, name, program_folder(name), vet, o))
 		}
 	}
 	if has_kernel {
 		append(&jobs, kernel_job(&s, vet, o.profile))
 	}
 	targets_run(&s, jobs[:], o, began)
+}
+
+// Where the folder of a program is.
+PROGRAM_FOLDERS :: []string{"userspace/services", "userspace/utilities", "userspace/apps", "userspace/apps/games"}
+
+program_folder :: proc(name: string) -> string {
+	for folder in PROGRAM_FOLDERS {
+		if os.is_dir(fmt.tprintf("%s/%s", folder, name)) {
+			return folder
+		}
+	}
+	fail("there is no folder for the program '%s' in %s", name, strings.join(PROGRAM_FOLDERS, ", "))
 }
 
 programs_of :: proc(o: Build_Options) -> []string {
