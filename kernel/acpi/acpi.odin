@@ -1,7 +1,9 @@
 /*
-Finds the ACPI tables, and powers the machine off or resets it with them. Follows ACPI 6.6.
-Others call init, before the firmware is left, then poweroff or reboot,
-and read g_timer_port, g_mcfg and, with madt_next, g_madt, or g_ivrs. ec.odin asks about batteries.
+Finds the ACPI tables, and uses them to power off or reset the machine. Follows ACPI 6.6, without an AML interpreter.
+Call init before ExitBootServices.
+
+button.odin  the fixed power button
+ec.odin      the embedded controller, for batteries
 */
 package acpi
 
@@ -24,29 +26,29 @@ g_slp_typa: u16
 g_slp_typb: u16
 g_can_poweroff:    bool // poweroff knows how
 
-// Ports that say what has happened, and in their second half what of it may interrupt or wake the machine.
+// An event register block: status bits in the first half, enable bits in the second.
 @(private)
 Event_Block :: struct {
-	port, bytes: u16, // 0 if the machine has none
+	port, bytes: u16, // 0 if absent
 }
 @(private)
 g_events: [4]Event_Block // PM1a, PM1b, GPE0 and GPE1
 
 @(private)
-g_reset_port:    u16 // the reset register if it is a port, or 0
+g_reset_port:    u16 // RESET_REG in I/O space, or 0
 @(private)
-g_reset_address: u64 // or if it is in memory, or 0
+g_reset_address: u64 // RESET_REG in memory, or 0
 @(private)
 g_reset_value:   u8
 
-g_has_8042: bool // the controller for a keyboard that is no USB one
+g_has_8042: bool // the PS/2 controller
 
-g_timer_port: u16 // the power management timer, 0 when the machine has none
+g_timer_port: u16 // the power management timer, or 0
 
-// The tables' entries, or empty when the machine has none.
+// Positioned at the first entry. Empty if the table is absent.
 g_mcfg: dsa.Reader
 g_madt: dsa.Reader
-g_ivrs: dsa.Reader // what describes an AMD IOMMU
+g_ivrs: dsa.Reader // describes AMD IOMMUs
 
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#multiple-apic-description-table-madt-format
 MADT_LAPIC     :: u8(0)
@@ -54,7 +56,7 @@ MADT_IOAPIC   :: u8(1)
 MADT_OVERRIDE :: u8(2)
 MADT_X2APIC :: u8(9)
 
-// Takes the next entry off a copy of g_madt. Its reader starts after the type and the length.
+// Reads the next entry from a copy of g_madt. `body` starts after the type and length.
 madt_next :: proc "contextless" (r: ^dsa.Reader) -> (kind: u8, body: dsa.Reader, ok: bool) {
 	start := r.at
 	kind = dsa.reader_read(r, u8)
@@ -106,7 +108,7 @@ sleep_type_read :: proc "contextless" (r: ^dsa.Reader) -> (value: u16, ok: bool)
 	return value, !r.failed
 }
 
-// Finds the \_S5 package by its bytes, as we have no AML interpreter.
+// Finds the \_S5 package by searching for its bytes, as there is no AML interpreter.
 // https://uefi.org/specs/ACPI/6.6/07_Power_and_Performance_Mgmt.html#system-s5-state-soft-off
 @(private)
 s5_parse :: proc "contextless" (dsdt: dsa.Reader) -> (typa, typb: u16, ok: bool) {
@@ -115,7 +117,7 @@ s5_parse :: proc "contextless" (dsdt: dsa.Reader) -> (typa, typb: u16, ok: bool)
 		if string(aml[i:][:4]) != "_S5_" {
 			continue
 		}
-		// A NameOp or a path must come before the name, or this is not its definition.
+		// A definition has a NameOp or a path before the name.
 		if aml[i - 1] != 0x08 && aml[i - 1] != '\\' && aml[i - 1] != '.' {
 			continue
 		}
@@ -123,7 +125,7 @@ s5_parse :: proc "contextless" (dsdt: dsa.Reader) -> (typa, typb: u16, ok: bool)
 		if dsa.reader_read(&r, u8) != 0x12 { // PackageOp
 			continue
 		}
-		// PkgLength: the top 2 bits count the extra length bytes. NumElements follows it.
+		// PkgLength: the top 2 bits count its extra bytes. NumElements follows.
 		// https://uefi.org/specs/ACPI/6.6/20_AML_Specification.html#package-length-encoding
 		extra := int(dsa.reader_read(&r, u8) >> 6)
 		dsa.reader_skip(&r, extra + 1)
@@ -137,7 +139,7 @@ s5_parse :: proc "contextless" (dsdt: dsa.Reader) -> (typa, typb: u16, ok: bool)
 	return
 }
 
-// Reads a 12-byte Generic Address. The result is 0 unless it holds an I/O port we can use.
+// Reads a 12-byte Generic Address Structure. Returns 0 unless it is a valid I/O port.
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#generic-address-structure-gas
 @(private)
 gas_port_read :: proc "contextless" (r: ^dsa.Reader) -> u16 {
@@ -147,7 +149,7 @@ gas_port_read :: proc "contextless" (r: ^dsa.Reader) -> u16 {
 	return u16(address) if space == 1 && address <= 0xFFFF else 0
 }
 
-// The 64-bit fields win over the 32-bit ones. Old tables end before them, so they read as 0.
+// The 64-bit X_ fields take precedence. Old tables end before them, so they read as 0.
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#fixed-acpi-description-table-fadt
 @(private)
 fadt_parse :: proc "contextless" (table: dsa.Reader) {
@@ -166,14 +168,14 @@ fadt_parse :: proc "contextless" (table: dsa.Reader) {
 	g_sci, g_smi_port = dsa.reader_read(&r, u16), u16(dsa.reader_read(&r, u32))
 	g_smi_enable = dsa.reader_read(&r, u8) // ACPI_ENABLE
 	g_timer_port = timer
-	// Tables before version 3 have no IAPC_BOOT_ARCH, and the machines with those all have one.
+	// Before version 3 there is no IAPC_BOOT_ARCH, and every machine has an 8042.
 	r.at = 109
 	flags := dsa.reader_read(&r, u16)
 	g_has_8042 = r.failed || table.data[8] < 3 || flags & (1 << 1) != 0
 	r.failed = false
 	r.at = 112
 	features := dsa.reader_read(&r, u32)
-	g_has_button = !r.failed && features & (1 << 4 | 1 << 20) == 0 // PWR_BUTTON, that it is no fixed one, and HW_REDUCED_ACPI
+	g_has_button = !r.failed && features & (1 << 4 | 1 << 20) == 0 // PWR_BUTTON (set: not a fixed button) and HW_REDUCED_ACPI
 	if features & (1 << 10) != 0 { // RESET_REG_SUP
 		as_port := r
 		g_reset_port = gas_port_read(&as_port)
@@ -203,7 +205,7 @@ fadt_parse :: proc "contextless" (table: dsa.Reader) {
 	if pm1a == 0 {
 		return
 	}
-	// Where the FADT has the 32-bit address, the 64-bit one and the length of each.
+	// FADT offsets of each block: 32-bit address, 64-bit address, length
 	FIELDS :: [len(g_events)][3]int{{56, 148, 88}, {60, 160, 88}, {80, 220, 92}, {84, 232, 93}}
 	for at, i in FIELDS {
 		narrow := dsa.Reader{data = table.data, at = at[0]}
@@ -224,7 +226,7 @@ fadt_parse :: proc "contextless" (table: dsa.Reader) {
 	}
 }
 
-// Walks a root table, whose entries are addresses of type T. True once it has found the FADT.
+// Opens the tables that a root table points to, with addresses of type T. True if the FADT is among them.
 @(private)
 root_walk :: proc "contextless" (root: dsa.Reader, $T: typeid) -> (found: bool) {
 	r := root
@@ -243,14 +245,14 @@ root_walk :: proc "contextless" (root: dsa.Reader, $T: typeid) -> (found: bool) 
 		}
 		if madt, ok := table_open(addr, "APIC"); ok {
 			g_madt = madt
-			dsa.reader_skip(&g_madt, 8) // the APIC's address, and flags
+			dsa.reader_skip(&g_madt, 8) // the local APIC's address, and flags
 		}
 		if ecdt, ok := table_open(addr, "ECDT"); ok {
 			ecdt_parse(ecdt)
 		}
 		if ivrs, ok := table_open(addr, "IVRS"); ok {
 			g_ivrs = ivrs
-			dsa.reader_skip(&g_ivrs, 12) // about all IOMMUs, and reserved
+			dsa.reader_skip(&g_ivrs, 12) // IVinfo, and reserved
 		}
 	}
 }
@@ -288,15 +290,15 @@ init :: proc "contextless" (st: ^uefi.System_Table) {
 	}
 }
 
-// Forgets every event, and lets no general-purpose one wake the machine, or one that has already happened could
-// start it again at once.
+// Clears all pending events and disables the general-purpose ones. Otherwise one that is pending could wake the
+// machine right after it powers off.
 // https://uefi.org/specs/ACPI/6.6/04_ACPI_Hardware_Specification.html#general-purpose-event-register-blocks
 @(private)
 events_clear :: proc "contextless" () {
 	for b, i in g_events {
 		switch {
 		case b.port == 0 || b.bytes < 2:
-		case i < 2: // PM1: ones clear, and what the firmware lets wake it stays
+		case i < 2: // PM1: write 1 to clear, and restore the firmware's wake sources
 			arch.outw(b.port, arch.inw(b.port))
 			if g_firmware_enables[i] != 0 {
 				arch.outw(b.port + b.bytes / 2, g_firmware_enables[i])
@@ -317,9 +319,9 @@ SLEEP_TYPE   :: u16(7 << 10)
 SLEEP_ENABLE :: u16(1 << 13)
 
 @(private)
-OFF_US :: 10_000_000 // our choice, and that of Linux: some chipsets are slow to look
+OFF_US :: 10_000_000 // our choice, as in Linux: some chipsets react slowly
 
-// Keeps every bit but those about sleep.
+// Writes SLP_TYP and SLP_EN, and preserves the other bits.
 // https://uefi.org/specs/ACPI/6.6/04_ACPI_Hardware_Specification.html#pm1-control-registers-2
 @(private)
 sleep_set :: proc "contextless" (enable: u16) {
@@ -330,8 +332,8 @@ sleep_set :: proc "contextless" (enable: u16) {
 }
 
 /*
-Returns only if the machine stays on. The type goes first and alone, as some hardware needs that. The _PTS
-method that should run before is AML, for which we have no interpreter.
+Returns only on failure. SLP_TYP is written once without SLP_EN first, as some hardware needs that. The _PTS method
+should run before, but it is AML.
 https://uefi.org/specs/ACPI/6.6/16_Waking_and_Sleeping.html#transitioning-from-the-working-to-the-soft-off-state
 https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/acpica/hwsleep.c
 */
@@ -342,7 +344,7 @@ poweroff :: proc "contextless" () {
 		sleep_set(0)
 		sleep_set(SLEEP_ENABLE)
 	} else {
-		arch.poweroff() // through the ports of virtual machines
+		arch.poweroff() // the ports of common emulators
 	}
 	arch.delay(OFF_US)
 }
@@ -351,9 +353,8 @@ poweroff :: proc "contextless" () {
 RESET_US :: 50_000 // our choice: a reset takes effect at once, or within a millisecond
 
 /*
-Starts the machine over, with the first of these that works: the register that the FADT names, the chipset's
-own, the keyboard controller, and a fault while handling a fault. A register in the configuration space
-of PCI is left out, as the chipset's does the same.
+Resets the machine by the first method that works: RESET_REG, the chipset's reset control register, the 8042, and a
+triple fault. A RESET_REG in PCI configuration space is not supported, as the chipset register does the same.
 https://uefi.org/specs/ACPI/6.6/04_ACPI_Hardware_Specification.html#reset-register
 https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/reboot.c
 */
@@ -361,7 +362,7 @@ reboot :: proc "contextless" () -> ! {
 	CHIPSET  :: 0xCF9
 	KEYBOARD :: 0x64
 	arch.cli()
-	arch.write_cr3(u64(memory.root())) // those of a program would lack what is mapped only now
+	arch.write_cr3(u64(memory.root())) // a task's page tables lack what device_map adds below
 	if g_reset_port != 0 {
 		arch.outb(g_reset_port, g_reset_value)
 		arch.delay(RESET_US)
@@ -371,20 +372,20 @@ reboot :: proc "contextless" () -> ! {
 	}
 
 	kept := arch.inb(CHIPSET) &~ 6
-	arch.outb(CHIPSET, kept | 2) // the kind of reset, and then the reset
+	arch.outb(CHIPSET, kept | 2) // select a hard reset, then trigger it
 	arch.delay(50)
 	arch.outb(CHIPSET, kept | 6)
 	arch.delay(RESET_US)
 
 	if g_has_8042 {
-		for end := arch.tsc_us() + RESET_US; arch.inb(KEYBOARD) & 2 != 0 && arch.tsc_us() < end; { // it still reads
+		for end := arch.tsc_us() + RESET_US; arch.inb(KEYBOARD) & 2 != 0 && arch.tsc_us() < end; { // input buffer full
 			arch.pause()
 		}
 		arch.outb(KEYBOARD, 0xFE)
 		arch.delay(RESET_US)
 	}
 
-	nothing: [10]u8 // a table without a single handler
+	nothing: [10]u8 // an IDT with no entries
 	arch.load_idt(&nothing)
 	arch.trap()
 }

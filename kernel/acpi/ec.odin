@@ -4,28 +4,27 @@ import "kernel:arch"
 import "kernel:dsa"
 
 /*
-The embedded controller of a laptop, which knows about its batteries. Which byte of it says what is up to the
-methods _BIF and _BST, in AML that we cannot run, so batteries_read knows the layout of one family only.
-The only byte of its memory that is written is the one that chooses what it shows of a battery, and without a
-controller no port is touched.
+A laptop's embedded controller, for the state of its batteries. The layout of its memory is defined by the AML methods
+_BIF and _BST, which we cannot run, so only one family of laptops is supported. Of its memory only the byte that
+selects a battery is written. Without a controller no port is accessed.
 https://uefi.org/specs/ACPI/6.6/12_Embedded_Controller_Interface_Specification.html
 */
 
-g_ec_control: u16 // the ports of the controller, or 0 if there is none
+g_ec_control: u16 // EC_SC, or 0 without a controller
 g_ec_data:    u16
 @(private)
-g_ec_is_h8:   bool // it has the layout that batteries_read knows
+g_ec_is_h8:   bool // its memory has the layout that batteries_read expects
 
 @(private)
-EC_OUTPUT_FULL :: u8(1 << 0) // a byte for us
+EC_OUTPUT_FULL :: u8(1 << 0) // OBF: a byte to read
 @(private)
-EC_INPUT_FULL  :: u8(1 << 1) // it has not read ours yet
+EC_INPUT_FULL  :: u8(1 << 1) // IBF: it has not read the last byte
 @(private)
 EC_READ        :: u8(0x80)
 @(private)
 EC_WRITE       :: u8(0x81)
 @(private)
-EC_US          :: 50_000 // our choice: it answers within about a millisecond
+EC_US          :: 50_000 // our choice: it usually responds within a millisecond
 
 // https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#embedded-controller-boot-resources-table-ecdt
 @(private)
@@ -37,11 +36,11 @@ ecdt_parse :: proc "contextless" (table: dsa.Reader) {
 	}
 }
 
-// Without that table: a device PNP0C09 in the DSDT, followed by its two ports, which are always the same.
+// Without an ECDT: searches the DSDT for the device PNP0C09, followed by its two usual ports.
 // https://uefi.org/specs/ACPI/6.6/06_Device_Configuration.html#i-o-port-descriptor
 @(private)
 ec_find :: proc "contextless" (dsdt: []u8) {
-	DEVICE  := [?]u8{0x0C, 0x41, 0xD0, 0x0C, 0x09} // a DWord with the compressed ID
+	DEVICE  := [?]u8{0x0C, 0x41, 0xD0, 0x0C, 0x09} // a DWordPrefix and the EISA ID
 	DATA    := [?]u8{0x47, 0x01, 0x62, 0x00, 0x62, 0x00}
 	CONTROL := [?]u8{0x47, 0x01, 0x66, 0x00, 0x66, 0x00}
 	HOTKEYS := "HKEY"
@@ -55,7 +54,7 @@ ec_find :: proc "contextless" (dsdt: []u8) {
 		g_ec_control, g_ec_data = 0x66, 0x62
 	}
 	_, has_hotkeys := bytes_find(dsdt, transmute([]u8)HOTKEYS)
-	MAKER := [6]u8{0x4C, 0x45, 0x4E, 0x4F, 0x56, 0x4F} // OEMID: whose firmware has a controller with that layout
+	MAKER := [6]u8{0x4C, 0x45, 0x4E, 0x4F, 0x56, 0x4F} // the OEMID of the family with that layout
 	g_ec_is_h8 = string(dsdt[10:16]) == string(MAKER[:]) && has_hotkeys
 }
 
@@ -88,7 +87,7 @@ ec_wait :: proc "contextless" (mask, want: u8) -> bool {
 // https://uefi.org/specs/ACPI/6.6/12_Embedded_Controller_Interface_Specification.html#read-embedded-controller-rd-ec-0x80
 @(private)
 ec_read :: proc "contextless" (address: u8) -> (value: u8, ok: bool) {
-	ec_wait(EC_INPUT_FULL | EC_OUTPUT_FULL, 0) or_return // or the firmware is talking to it
+	ec_wait(EC_INPUT_FULL | EC_OUTPUT_FULL, 0) or_return // the firmware may be using it
 	arch.outb(g_ec_control, EC_READ)
 	ec_wait(EC_INPUT_FULL, 0) or_return
 	arch.outb(g_ec_data, address)
@@ -112,7 +111,7 @@ Battery :: struct {
 	is_present, is_charging, is_discharging: bool,
 }
 
-// Not ok if there is no controller, it does not answer, or its layout is not known.
+// Not ok without a controller, on a timeout, or if the layout is unknown.
 // The layout: h8/acpi/battery.asl in src/ec/ of coreboot 26.12
 batteries_read :: proc "contextless" () -> (batteries: [2]Battery, ok: bool) {
 	BATTERIES_AT :: 0x38
@@ -122,23 +121,23 @@ batteries_read :: proc "contextless" () -> (batteries: [2]Battery, ok: bool) {
 	for &b, i in batteries {
 		state := ec_read(BATTERIES_AT + u8(i)) or_return
 		b = {state & (1 << 7) != 0, state & (1 << 5) != 0, state & (1 << 6) != 0}
-		if b.is_charging && b.is_discharging { // no battery does both, so this is another layout
+		if b.is_charging && b.is_discharging { // contradictory, so the layout is a different one
 			return {}, false
 		}
 	}
 	return batteries, true
 }
 
-BATTERY_MS :: 20 // our choice: some controllers need a while until they show another battery
+BATTERY_MS :: 20 // our choice: some controllers are slow to switch
 
-// Has the controller show one of the batteries. After BATTERY_MS battery_charge can read it.
+// Selects the battery that battery_charge reads, BATTERY_MS later.
 // The layout: h8/acpi/ec.asl in src/ec/ of coreboot 26.12
 battery_select :: proc "contextless" (i: int) -> bool {
-	PAGE_AT :: 0x81 // the battery in the high half, and in the low one what of it: 0 is how full it is
+	PAGE_AT :: 0x81 // high nibble: battery; low nibble: page, 0 for the charge
 	return g_ec_control != 0 && g_ec_is_h8 && ec_write(PAGE_AT, u8(i << 4))
 }
 
-// Both in the same unit, which differs by battery. Not ok if they make no sense.
+// Both values have the same unit, which depends on the battery. Not ok if they are implausible.
 battery_charge :: proc "contextless" () -> (left, full: u32, ok: bool) {
 	CHARGE_AT :: 0xA0
 	bytes: [4]u8
@@ -146,5 +145,5 @@ battery_charge :: proc "contextless" () -> (left, full: u32, ok: bool) {
 		b = ec_read(CHARGE_AT + u8(i)) or_return
 	}
 	left, full = u32(bytes[0]) | u32(bytes[1]) << 8, u32(bytes[2]) | u32(bytes[3]) << 8
-	return left, full, full != 0 && full != 0xFFFF && left <= full + full / 8 // an old one can have a little more
+	return left, full, full != 0 && full != 0xFFFF && left <= full + full / 8 // a worn battery can report slightly more than full
 }

@@ -1,7 +1,6 @@
 /*
-Disks without a GUID Partition Table, as most sticks and cards are: with a Master Boot Record, or with one volume on all
-of it. Nothing here has a checksum, so each number is held against the size of the disk. It only reads, through whoever
-calls it. Drivers 5.7
+Finds the volumes of disks without a GPT, such as most USB sticks: from a Master Boot Record, or one volume that fills
+the disk. Nothing here has a checksum, so every number is checked against the size of the disk. Drivers 5.7
 
 The Master Boot Record is as in Microsoft's "How Basic Disks and Volumes Work":
 https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2003/cc739412(v=ws.10)
@@ -11,16 +10,16 @@ package mbr
 import "base:intrinsics"
 
 RANGES_MOST :: 4 + LINKS_MOST
-LINKS_MOST  :: 128 // tables of an extended partition; no more drives than that are in one, as the text above says
+LINKS_MOST  :: 128 // logical drives in an extended partition, at most, according to the text above
 
 // Reads one block, of which `sector` gets the first 512 bytes.
 Read :: proc "contextless" (user_ptr: rawptr, lba: u64, sector: ^[512]u8) -> bool
 
 Kind :: enum {
-	None, // nothing that this knows
-	Gpt, // it has only what stands for a GPT, whatever became of that
+	None, // not recognized
+	Gpt, // a protective MBR, even if the GPT itself is invalid
 	Table,
-	Volume, // all of the disk is one
+	Volume, // one volume without a table
 }
 
 // Blocks of the disk, both inclusive
@@ -32,14 +31,14 @@ Layout :: struct {
 	kind:    Kind,
 	ranges:  [RANGES_MOST]Range,
 	count:   int,
-	skipped: int, // that are not on the disk, or not in the extended partition that has them
-	links:   [LINKS_MOST]u64, // blocks with a table that were followed
+	skipped: int, // ranges outside the disk or their extended partition
+	links:   [LINKS_MOST]u64, // tables already read
 	link_count: int,
 }
 
 @(private)
 Entry :: struct #packed {
-	flag:   u8, // 0x80 for one to start from, or else 0
+	flag:   u8, // 0x80 if bootable, else 0
 	unused: [3]u8,
 	type:   u8, // the "System ID"
 	last:   [3]u8,
@@ -54,7 +53,7 @@ TYPE_GPT :: u8(0xEE)
 
 @(private)
 is_extended :: proc "contextless" (type: u8) -> bool {
-	return type == 0x05 || type == 0x0F || type == 0x85 // the last one is of Linux
+	return type == 0x05 || type == 0x0F || type == 0x85 // 0x85 is from Linux
 }
 
 @(private)
@@ -65,8 +64,8 @@ table_read :: proc "contextless" (sector: ^[512]u8) -> (entries: [4]Entry, ok: b
 	return intrinsics.unaligned_load((^[4]Entry)(&sector[ENTRIES_AT])), true
 }
 
-// Whether that is the first sector of a FAT or exFAT volume, from what no code to start a machine has at these places.
-// Their services check all of it. A FAT volume ends in the same two bytes as a table, so this has to be asked first.
+// Whether this is the boot sector of a FAT or exFAT volume, by fields that boot code would not match by chance. Check
+// this before reading a table, as both have the same signature. The file system services validate the rest.
 // Microsoft FAT 1.03, "Boot Sector and BPB Structure"
 // https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification#31-main-and-backup-boot-sector-sub-regions
 is_volume :: proc "contextless" (sector: ^[512]u8) -> bool {
@@ -90,15 +89,15 @@ is_volume :: proc "contextless" (sector: ^[512]u8) -> bool {
 	   sector[21] != 0xF0 && sector[21] < 0xF8 {
 		return false
 	}
-	root, small, large := u16_at(sector, 17), u16_at(sector, 19), u16_at(sector, 32) | u16_at(sector, 34) // sectors of all
-	if u16_at(sector, 22) != 0 { // the sectors of a table, of FAT12 and FAT16
+	root, small, large := u16_at(sector, 17), u16_at(sector, 19), u16_at(sector, 32) | u16_at(sector, 34) // total sectors, 16 and 32 bits
+	if u16_at(sector, 22) != 0 { // sectors per FAT, on FAT12 and FAT16
 		return root != 0 && small | large != 0
 	}
 	return root == 0 && small == 0 && large != 0 && u16_at(sector, 36) | u16_at(sector, 38) != 0
 }
 
-// Looks at a disk of so many blocks. Whatever is on it, `ranges` are on the disk, and this reads at most 1 + LINKS_MOST
-// blocks. The ranges can overlap.
+// Finds the volumes of a disk with `blocks` blocks. The ranges are always within the disk, but can overlap. Reads at most
+// 1 + LINKS_MOST blocks.
 layout_read :: proc "contextless" (l: ^Layout, blocks: u64, read: Read, user_ptr: rawptr) {
 	l.kind, l.count, l.skipped, l.link_count = .None, 0, 0, 0
 	sector: [512]u8
@@ -119,7 +118,7 @@ layout_read :: proc "contextless" (l: ^Layout, blocks: u64, read: Read, user_ptr
 			l.kind = .Gpt
 			return
 		}
-		if e.flag & 0x7F != 0 { // then these are not entries, but part of something else, such as a volume of a kind that we do not know
+		if e.flag & 0x7F != 0 { // not a partition table, but perhaps an unknown file system
 			return
 		}
 		any ||= e.type != 0
@@ -153,10 +152,9 @@ range_add :: proc "contextless" (l: ^Layout, range: Range) {
 	}
 }
 
-// The drives in an extended partition: each has a table in front of it, whose first entry is the drive and whose second
-// one leads to the next table. The drive counts from its own table, and the next table from the start of the extended
-// partition. That is how Linux reads them (block/partitions/msdos.c, parse_extended), as the text of Microsoft leaves it
-// open. No table is read twice, so a circle ends.
+// Adds the logical drives of an extended partition. Each has its own table: the first entry is the drive, relative to
+// that table, and the second links to the next table, relative to the extended partition. The specification leaves this
+// open; it follows Linux (block/partitions/msdos.c, parse_extended). No table is read twice, so a cycle ends.
 @(private)
 chain_follow :: proc "contextless" (l: ^Layout, extended: Range, read: Read, user_ptr: rawptr) {
 	for at := extended.first; l.link_count < len(l.links); {

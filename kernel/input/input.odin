@@ -1,6 +1,6 @@
 /*
-What people do with keyboards, mice and game pads, whichever driver saw it. Drivers push
-events; one reader takes them with pop. Others call init before any driver starts. Drivers 3
+The queue of input events from all keyboards, mice and game pads. Drivers push, and one reader pops.
+Call init before any driver starts. Drivers 3
 */
 package input
 
@@ -17,7 +17,7 @@ Key :: struct {
 }
 
 Button :: struct {
-	number: u8, // 1 is the primary one. HID Usage Tables 1.7, 12
+	number: u8, // 1 is the primary button. HID Usage Tables 1.7, 12
 	down:   bool,
 }
 
@@ -29,10 +29,10 @@ Wheel :: struct {
 	lines: i16, // up, away from the user. HID Usage Tables 1.7, 4.3
 }
 
-// The buttons of a game pad by where they are, as every maker prints something else on them
+// Game pad buttons by position, as the labels differ between makers
 Pad_Button :: enum u8 {
 	None,
-	South, East, West, North, // of the four under the right thumb
+	South, East, West, North, // the four under the right thumb
 	Shoulder_Left, Shoulder_Right,
 	Trigger_Left, Trigger_Right,
 	Select, Start,
@@ -47,7 +47,7 @@ Pad :: struct {
 }
 
 Stick :: struct {
-	number: u8, // 0 the left one, 1 the right one
+	number: u8, // 0 left, 1 right
 	x, y:   i16, // right and down
 }
 

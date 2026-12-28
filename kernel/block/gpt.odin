@@ -1,6 +1,6 @@
 /*
-The GUID Partition Table of a disk, read when the disk is registered. Drivers 5
-One without it is looked at by block/mbr.
+Reads the GUID Partition Table of a disk when it is registered. Drivers 5
+A disk without one is read by block/mbr.
 */
 package block
 
@@ -32,24 +32,24 @@ Partition_Doubt :: enum u32 {
 }
 
 Partition :: struct {
-	disk:        Disk, // the zero one while the row is free
+	disk:        Disk, // {} while the row is free
 	block_size:  u32, // of the disk
 	type_guid:   uefi.GUID,
 	guid:        uefi.GUID, // its own
 	first_block: u64,
 	last_block:  u64, // inclusive
 	doubt:       Partition_Doubt,
-	failed:      u32, // reads and writes of its volume since the disk came
+	failed:      u32, // failed reads and writes since the disk was added
 	name:        [GPT_NAME_UNITS]u8, // ASCII, ends early at a 0
 }
 
-PARTITIONS_MOST :: GPT_ENTRIES_MOST // our choice: any one disk fits
+PARTITIONS_MOST :: GPT_ENTRIES_MOST // our choice: enough for the largest table
 
 @(private)
 g_partitions: [PARTITIONS_MOST]Partition
 
-// Where a table is read to, one at a time. A driver whose disks may be read at the same time has one for each, so that
-// none waits for another. Drivers 5.8
+// The buffers for reading one partition table. A driver that registers disks concurrently has one for each, so that no
+// disk waits for another. Drivers 5.8
 Scan :: struct {
 	mutex:  thread.Mutex,
 	disk:   Disk,
@@ -76,8 +76,7 @@ partition_at :: proc "contextless" (number: u64) -> (p: Partition, ok: bool) {
 	return g_partitions[number], true
 }
 
-// Counts a read or write of a volume that failed, so that whoever looks for the volume learns why it is not there, or not
-// whole. Drivers 5.9
+// Counts a failed read or write of a volume, to explain why the volume is missing or incomplete. Drivers 5.9
 partition_failed :: proc "contextless" (number: u64, p: Partition) {
 	interrupts := arch.lock(&g_lock)
 	defer arch.unlock(&g_lock, interrupts)
@@ -86,8 +85,8 @@ partition_failed :: proc "contextless" (number: u64, p: Partition) {
 	}
 }
 
-// Drivers 5.2: the copy at the end of the disk stands in for a bad first one, unless the first block says that the disk
-// got something else since then. 5.7
+// Falls back to the backup GPT at the end of the disk if the primary is invalid, unless the MBR shows that the disk was
+// repartitioned since. Drivers 5.2 and 5.7
 @(private)
 partitions_add :: proc "contextless" (l: ^Scan, disk: Disk) {
 	thread.mutex_lock(&l.mutex)
@@ -122,7 +121,7 @@ partitions_add :: proc "contextless" (l: ^Scan, disk: Disk) {
 	}
 	interrupts := arch.lock(&g_lock)
 	if !ok {
-		g_rows[disk.row].is_unread = l.failed // or it may just have none
+		g_rows[disk.row].is_unread = l.failed // otherwise it just has no table
 		arch.unlock(&g_lock, interrupts)
 		return
 	}
@@ -139,8 +138,7 @@ partitions_add :: proc "contextless" (l: ^Scan, disk: Disk) {
 	}
 }
 
-// Puts what a disk without a GPT has into l.found. Nobody may ever write there: it has no type of ours, and the doubt says
-// so once more.
+// Puts the volumes of a disk without a GPT into l.found. They are never writable: the type is not ours, and `doubt` is set.
 @(private)
 mbr_scan :: proc "contextless" (l: ^Scan, dev: Device) -> (found, skipped: int) {
 	mbr.layout_read(&l.layout, dev.total_blocks, proc "contextless" (user_ptr: rawptr, lba: u64, sector: ^[512]u8) -> bool {
@@ -163,12 +161,12 @@ mbr_scan :: proc "contextless" (l: ^Scan, dev: Device) -> (found, skipped: int) 
 }
 
 @(private)
-MBR_ENTRIES_AT :: 446 // of 16 bytes, with the type at the fifth. Four, and then the signature
+MBR_ENTRIES_AT :: 446 // four of 16 bytes, with the type at offset 4, then the signature
 @(private)
-MBR_PROTECTIVE :: u8(0xEE) // the type for "a GPT is here", as meta/disk/gpt.odin writes it
+MBR_PROTECTIVE :: u8(0xEE) // as meta/disk/gpt.odin writes it
 
-// Whether the first block has partitions of the older kind, and none that stands for the GPT. Then something gave the
-// disk a new table and left ours behind. That it counts more than the GPT is our choice. Drivers 5.6
+// Whether the MBR has partitions but no protective entry. Then some tool repartitioned the disk and left a stale GPT.
+// Trusting the MBR over the GPT is our choice. Drivers 5.6
 @(private)
 mbr_replaced_gpt :: proc "contextless" (l: ^Scan) -> bool {
 	if !scan_read(l, 0) || l.block[510] != 0x55 || l.block[511] != 0xAA {
@@ -185,7 +183,7 @@ mbr_replaced_gpt :: proc "contextless" (l: ^Scan) -> bool {
 	return any
 }
 
-// Marks those that share blocks with another one: a write to the one would change the other. Drivers 5.6
+// Marks partitions that share blocks, as a write to one would corrupt the other. Drivers 5.6
 @(private)
 overlaps_mark :: proc "contextless" (partitions: []Partition) -> (any: bool) {
 	for &p, i in partitions {
@@ -198,7 +196,7 @@ overlaps_mark :: proc "contextless" (partitions: []Partition) -> (any: bool) {
 	return
 }
 
-// Under g_lock.
+// Needs g_lock.
 @(private)
 partitions_remove :: proc "contextless" (disk: Disk) {
 	for &row in g_partitions {
@@ -208,7 +206,7 @@ partitions_remove :: proc "contextless" (disk: Disk) {
 	}
 }
 
-// What we need of a header.
+// The header fields that we use
 @(private)
 Gpt_Header :: struct {
 	first_usable, last_usable: u64,
@@ -242,14 +240,14 @@ table_read :: proc "contextless" (l: ^Scan, dev: Device, lba: u64) -> (found, sk
 			} else {
 				p.disk, p.block_size = l.disk, dev.block_size
 			}
-			l.found[found] = p // no more than entries, which are at most GPT_ENTRIES_MOST
+			l.found[found] = p // in bounds, as header_read limits entry_count
 			found += 1
 		}
 	}
 	if ~crc != h.entries_crc {
 		return 0, 0, false
 	}
-	if overlaps_mark(l.found[:found]) { // also with those that are skipped
+	if overlaps_mark(l.found[:found]) { // including the skipped ones
 		log.line("WARN", "GPT: overlapping partitions, treating them as read-only")
 	}
 	all := found
@@ -277,7 +275,7 @@ header_read :: proc "contextless" (l: ^Scan, dev: Device, lba: u64) -> (h: Gpt_H
 	header_crc := dsa.reader_read(&r, u32)
 	dsa.reader_skip(&r, 4)
 	my_lba := dsa.reader_read(&r, u64)
-	dsa.reader_skip(&r, 8) // the other header
+	dsa.reader_skip(&r, 8) // AlternateLBA
 	h.first_usable = dsa.reader_read(&r, u64)
 	h.last_usable = dsa.reader_read(&r, u64)
 	dsa.reader_skip(&r, 16) // disk GUID
@@ -334,7 +332,7 @@ entry_read :: proc "contextless" (bytes: []u8) -> (p: Partition) {
 }
 
 // https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html#efi-table-header
-// UEFI's CRC32 is the CCITT one, polynomial 0x04C11DB7, taken here bit by bit from the low end.
+// CRC-32 with the polynomial 0x04C11DB7, reflected, one bit at a time.
 @(private)
 crc32_add :: proc "contextless" (crc: u32, bytes: []u8) -> u32 {
 	crc := crc

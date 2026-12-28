@@ -2,17 +2,17 @@ package ps2
 
 import "kernel:input"
 
-// Scan codes to the numbers that USB has for the same keys, which is what everyone above knows.
+// Translates scan codes to USB HID usages, which the rest of the system uses.
 // https://download.microsoft.com/download/1/6/1/161ba512-40e2-4cc9-843a-923143f3456c/translate.pdf
 
 @(private)
 Keyboard :: struct {
-	set_2:    bool, // or 1
+	set_2:    bool, // scan code set 2, not 1
 	extended: bool, // after 0xE0
 	released: bool, // after 0xF0, in set 2
-	paused:   bool, // after 0xE1: the one key that has a sequence of its own
-	skip:     int, // bytes that are left of that
-	down:     [4]u64, // by usage
+	paused:   bool, // after 0xE1, which only Pause sends
+	skip:     int, // bytes left of the Pause sequence
+	down:     [4]u64, // bitmap by usage
 }
 
 @(private)
@@ -24,7 +24,7 @@ keyboard_decode :: proc "contextless" (k: ^Keyboard, byte: u8) {
 	if k.paused { // E1 1D 45 and E1 9D C5 in set 1, E1 14 77 and E1 F0 14 F0 77 in set 2
 		k.paused = false
 		k.skip = 3 if byte == 0xF0 else 1
-		if byte == 0x1D || byte == 0x14 { // it does not tell when it is let go
+		if byte == 0x1D || byte == 0x14 { // Pause sends no release
 			key_set(k, USAGE_PAUSE, true)
 			key_set(k, USAGE_PAUSE, false)
 		}
@@ -55,7 +55,7 @@ keyboard_decode :: proc "contextless" (k: ^Keyboard, byte: u8) {
 	}
 }
 
-// Without those that a key which is held repeats.
+// Pushes an event if the state changed, which drops the repeats of a held key.
 @(private)
 key_set :: proc "contextless" (k: ^Keyboard, usage: u8, down: bool) {
 	word, bit := &k.down[usage / 64], u64(1) << (usage % 64)
@@ -68,7 +68,7 @@ key_set :: proc "contextless" (k: ^Keyboard, usage: u8, down: bool) {
 @(private)
 USAGE_PAUSE :: u8(0x48)
 
-// Of set 1
+// Set 1 to usages
 @(private, rodata)
 g_usages := [128]u8 {
 	0x00, 0x29, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2D, 0x2E, 0x2A, 0x2B,
@@ -81,7 +81,7 @@ g_usages := [128]u8 {
 	0x88, 0x00, 0x00, 0x87, 0x00, 0x00, 0x73, 0x93, 0x92, 0x8A, 0x00, 0x8B, 0x00, 0x89, 0x85, 0x00,
 }
 
-// Of a code after 0xE0. The shifts that come with some keys, for software that is older than those, are none of ours.
+// Usages of codes after 0xE0. The fake shifts that some of these keys send have none.
 @(private)
 extended_usage :: proc "contextless" (code: u8) -> u8 {
 	switch code {
@@ -108,7 +108,7 @@ extended_usage :: proc "contextless" (code: u8) -> u8 {
 	return 0
 }
 
-// The code of set 1 for each of set 2, as a controller of type 1 translates them
+// Set 2 to set 1, as a controller with translation does it
 @(private, rodata)
 g_set_2 := [0x85]u8 {
 	0x00, 0x43, 0x41, 0x3F, 0x3D, 0x3B, 0x3C, 0x58, 0x64, 0x44, 0x42, 0x40, 0x3E, 0x0F, 0x29, 0x59,

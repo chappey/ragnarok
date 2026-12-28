@@ -1,12 +1,11 @@
 /*
-The keyboard and the pointing device of a laptop, behind the controller that the PC has had since the PS/2. What they
-do goes to `input`, as from USB. Drivers 15
+The PS/2 keyboard and pointing device, as built into laptops, behind an 8042 controller. Drivers 15
 
 Follows the IBM PS/2 Hardware Interface Technical Reference, Common Interfaces, October 1990: the chapters on the
 keyboard and auxiliary device controller, and on keyboards.
 https://www.mirrorservice.org/sites/www.bitsavers.org/pdf/ibm/pc/ps2/84F9735_PS2_Hardware_Interface_Technical_Reference_Common_Interfaces_Oct90.pdf
 For the pointing device: https://users.utcluj.ro/~baruch/sie/labor/PS2/PS-2_Mouse_Interface.htm
-Not done: the lights of the keyboard, passwords, and what touchpads can do beyond being a mouse.
+Not supported: keyboard LEDs, passwords, and touchpad features beyond a mouse.
 */
 package ps2
 
@@ -24,11 +23,11 @@ COMMAND :: u16(0x64) // read: the status
 
 // The status. Page 6
 @(private)
-OUTPUT_FULL :: u8(1) << 0 // there is something for us
+OUTPUT_FULL :: u8(1) << 0 // a byte to read
 @(private)
-INPUT_FULL  :: u8(1) << 1 // it has not read what we wrote
+INPUT_FULL  :: u8(1) << 1 // it has not read the last byte
 @(private)
-FROM_SECOND :: u8(1) << 5 // what is there is from the pointing device
+FROM_SECOND :: u8(1) << 5 // the byte to read is from the pointing device
 
 // Commands to the controller. Pages 9 to 13
 @(private)
@@ -56,7 +55,7 @@ FIRST_OFF        :: u8(1) << 4
 @(private)
 SECOND_OFF       :: u8(1) << 5
 @(private)
-TRANSLATE        :: u8(1) << 6 // what the keyboard sends, to scan code set 1
+TRANSLATE        :: u8(1) << 6 // scan codes to set 1
 
 // Commands to the devices
 @(private)
@@ -73,9 +72,9 @@ ACKNOWLEDGED :: u8(0xFA)
 @(private)
 WAIT_MS     :: 50 // our choice, for one byte; a device has 25 ms to respond
 @(private)
-BYTES_MOST  :: 64 // our choice: more in one go is no device, but a port that nothing is behind
+BYTES_MOST  :: 64 // our choice: more at once means that nothing is behind the port
 @(private)
-PACKET_US   :: u64(100_000) // our choice: what comes later is not of the same packet
+PACKET_US   :: u64(100_000) // our choice: a longer gap starts a new packet
 
 @(private)
 g_arrived:  thread.Event
@@ -84,9 +83,9 @@ g_keyboard: Keyboard
 @(private)
 g_mouse:    Mouse
 
-// Does not wait for the devices, which can take a while, or not be there.
+// Runs in its own thread, as absent or slow devices take a while to time out.
 init :: proc "contextless" () {
-	if !acpi.g_has_8042 || arch.inb(COMMAND) == 0xFF { // nothing drives the bus
+	if !acpi.g_has_8042 || arch.inb(COMMAND) == 0xFF { // a floating bus
 		return
 	}
 	thread.start("ps2", run)
@@ -117,7 +116,7 @@ run :: proc "contextless" () -> ! {
 	}
 }
 
-// Both are off while we talk to one of them, so that what the other one sends is not taken for a response.
+// Each device is configured with the other one disabled, so that its data is not mistaken for a response.
 @(private)
 controller_start :: proc "contextless" () -> bool {
 	command(FIRST_DISABLE) or_return
@@ -132,7 +131,7 @@ controller_start :: proc "contextless" () -> bool {
 	config = config &~ (FIRST_INTERRUPT | SECOND_INTERRUPT) | TRANSLATE | FIRST_OFF | SECOND_OFF
 	config_write(config) or_return
 	config = config_read() or_return
-	g_keyboard.set_2 = config & TRANSLATE == 0 // a controller of type 2 cannot. Page 10
+	g_keyboard.set_2 = config & TRANSLATE == 0 // a type 2 controller cannot translate. Page 10
 
 	command(FIRST_ENABLE) or_return
 	first := device_command(SET_DEFAULTS, false) && device_command(ENABLE, false)
@@ -141,7 +140,7 @@ controller_start :: proc "contextless" () -> bool {
 	command(SECOND_ENABLE) or_return
 	second := device_command(SET_DEFAULTS, true)
 	if second {
-		// One with a wheel says so after these three rates, and then sends four bytes instead of three.
+		// After these three rates a mouse with a wheel changes its ID to 3 and sends 4-byte packets.
 		for rate in ([3]u8{200, 100, 80}) {
 			if device_command(SET_RATE, true) {
 				device_command(rate, true)
@@ -202,14 +201,14 @@ data_read :: proc "contextless" () -> (byte: u8, ok: bool) {
 	return arch.inb(DATA), true
 }
 
-// Sends a byte to one of the devices, and waits until it says that it has it.
+// Sends a byte to a device and waits for its acknowledgement.
 @(private)
 device_command :: proc "contextless" (byte: u8, second: bool) -> bool {
 	if second {
 		command(WRITE_TO_SECOND) or_return
 	}
 	data_write(byte) or_return
-	for _ in 0 ..< 4 { // something from before can still be on its way
+	for _ in 0 ..< 4 { // skips data that was already in transit
 		response := data_read() or_return
 		if response == ACKNOWLEDGED {
 			return true
@@ -240,16 +239,16 @@ Mouse :: struct {
 	count:     int,
 	last_us:   u64, // when its last byte came
 	buttons:   u8,
-	scrolls:   bool, // the middle button is down, and is no click any more
-	way:       [2]int, // since it went down, or that has not become a line yet; right and up
+	scrolls:   bool, // the middle button is held to scroll, so its release is not a click
+	way:       [2]int, // movement since the button went down, or not yet turned into lines; right and up
 }
 
 @(private)
 MIDDLE       :: u8(1) << 2
 @(private)
-SCROLL_BEGIN :: 6 // our choice, as is the next: a hand that only clicks moves it less
+SCROLL_BEGIN :: 6 // our choice, as is the next: a click moves it less
 @(private)
-SCROLL_LINE  :: 12 // of its way for each line
+SCROLL_LINE  :: 12 // movement per line
 
 // "Movement Data Packet", and "Mouse Extensions" for the fourth byte
 @(private)
@@ -258,7 +257,7 @@ mouse_decode :: proc "contextless" (m: ^Mouse, byte: u8, now: u64) {
 		m.count = 0
 	}
 	m.last_us = now
-	if m.count == 0 && byte & 0x08 == 0 { // always set in the first one: we are in the middle of a packet
+	if m.count == 0 && byte & 0x08 == 0 { // always set in the first byte, so this one is not
 		return
 	}
 	m.packet[m.count] = byte
@@ -277,7 +276,7 @@ mouse_decode :: proc "contextless" (m: ^Mouse, byte: u8, now: u64) {
 	}
 	x := i16(p[1]) - (256 if p[0] & 0x10 != 0 else 0)
 	y := i16(p[2]) - (256 if p[0] & 0x20 != 0 else 0) // up
-	if p[0] & 0xC0 != 0 { // it went further than it can say
+	if p[0] & 0xC0 != 0 { // overflow
 		x, y = 0, 0
 	}
 	if (buttons | m.buttons) & MIDDLE != 0 {
@@ -291,8 +290,8 @@ mouse_decode :: proc "contextless" (m: ^Mouse, byte: u8, now: u64) {
 	}
 }
 
-// While the middle button is down moving scrolls, and the pointer stays where it is, as a stick between the keys has no
-// wheel. So whether it is a click is only known when the button goes up.
+// Moving with the middle button held scrolls, as a pointing stick has no wheel. So a click is only known, and
+// reported, on release.
 @(private)
 middle_button_update :: proc "contextless" (m: ^Mouse, down: bool, by: [2]int) {
 	if m.buttons & MIDDLE == 0 {
