@@ -241,6 +241,7 @@ verb_send :: proc "contextless" (k: ^Codec, node: u8, verb: u32) -> u32 {
 
 	end := arch.tsc_us() + VERB_US
 	for {
+		is_late := arch.tsc_us() >= end // before the read, as in log.mmio_wait32
 		for c.read != u32(arch.mmio_read16(c.registers + RIRBWP)) & mask {
 			c.read = (c.read + 1) & mask
 			response := arch.mmio_read32(c.rirb + u64(c.read) * 8)
@@ -250,7 +251,7 @@ verb_send :: proc "contextless" (k: ^Codec, node: u8, verb: u32) -> u32 {
 				return response
 			}
 		}
-		if arch.tsc_us() >= end {
+		if is_late {
 			break
 		}
 		arch.pause()
