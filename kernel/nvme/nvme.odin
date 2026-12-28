@@ -93,10 +93,11 @@ admin_once :: proc "contextless" (c: ^Ctrl, cmd: SQE) -> (CQE, bool) {
 	queue_push(&c.admin, &cmd)
 	end := arch.tsc_us() + COMMAND_MS * 1000
 	for {
+		is_late := arch.tsc_us() >= end // before the look at the queue, as in log.mmio_wait32
 		if cqe, done := queue_pop(&c.admin); done {
 			return cqe, true
 		}
-		if arch.tsc_us() >= end {
+		if is_late {
 			log.line("WARN", "Timeout: NVMe admin command")
 			return {}, false
 		}
@@ -159,6 +160,7 @@ ctrl_disable :: proc "contextless" (c: ^Ctrl) -> bool {
 ready_wait :: proc "contextless" (c: ^Ctrl, want: u32) -> bool {
 	end := arch.tsc_us() + c.ready_ms * 1000
 	for {
+		is_late := arch.tsc_us() >= end // before the read, as in log.mmio_wait32
 		status := arch.mmio_read32(c.bar0 + CSTS)
 		if status == max(u32) || (want == 1 && status & CSTS_FATAL != 0) {
 			log.line("WARN", "NVMe: the controller has failed or is gone")
@@ -167,7 +169,7 @@ ready_wait :: proc "contextless" (c: ^Ctrl, want: u32) -> bool {
 		if status & 1 == want {
 			return true
 		}
-		if arch.tsc_us() >= end {
+		if is_late {
 			log.line("WARN", "Timeout: NVMe ", "start" if want == 1 else "stop", " after ", c.ready_ms, " ms")
 			return false
 		}

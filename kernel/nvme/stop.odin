@@ -42,11 +42,12 @@ stop :: proc "contextless" () {
 	}
 	for &c in g_ctrls[:g_count] {
 		for !c.lost {
+			is_late := arch.tsc_us() >= started + c.stop_ms * 1000 // before the read, as in log.mmio_wait32
 			status := arch.mmio_read32(c.bar0 + CSTS)
 			if status == max(u32) || status & CSTS_SHUTDOWN == CSTS_SHUTDOWN_DONE {
 				break
 			}
-			if arch.tsc_us() >= started + c.stop_ms * 1000 {
+			if is_late {
 				log.line("WARN", "Timeout: NVMe shutdown after ", c.stop_ms, " ms")
 				break
 			}
