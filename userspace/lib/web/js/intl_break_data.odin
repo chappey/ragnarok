@@ -6,7 +6,7 @@ https://www.unicode.org/reports/tr29/#Default_Grapheme_Cluster_Table
 https://www.unicode.org/reports/tr29/#Table_Word_Break_Property_Values
 
 From GraphemeBreakProperty.txt, WordBreakProperty.txt, emoji-data.txt (Extended_Pictographic) and DerivedCoreProperties.txt
-(Indic_Conjunct_Break and Alphabetic) of Unicode 17. Its licence is in NOTICE.txt.
+(Indic_Conjunct_Break and Alphabetic) of Unicode 17. Its licence is in LICENSE.
 
 BREAK_STARTS has the first character of each run, and BREAK_CLASSES a letter for it, that counts from A in BREAK_PAIRS. From
 BREAK_HIGH on 0x10000 has to be added. Behind 0x1FFFF there are only the marks at 0xE0000, for which break_class has no need of

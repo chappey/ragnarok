@@ -1,0 +1,4 @@
+zones.bin was made by `odin run meta/gen -- zones` from the tz database:
+https://www.iana.org/time-zones
+
+The data files of that database are in the public domain.

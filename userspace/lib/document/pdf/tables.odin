@@ -3,7 +3,7 @@ package lib_pdf
 /*
 Numbers that come from elsewhere: encodings, ISO 32000-1, Annex D, as Unicode; names of glyphs, from the Adobe
 Glyph List; and the widths of the standard 14 fonts, from Adobe's Core 14 AFM files, made smaller. For the
-last two see NOTICE.txt.
+last two see LICENSE.
 */
 
 // StandardEncoding. D.2

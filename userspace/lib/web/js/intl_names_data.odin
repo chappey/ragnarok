@@ -1,7 +1,7 @@
 package js
 
 /*
-What Intl.DisplayNames has names for, from the files of CLDR 48 in cldr-localenames-full/main/en. Its licence is in NOTICE.txt.
+What Intl.DisplayNames has names for, from the files of CLDR 48 in cldr-localenames-full/main/en. Its licence is in LICENSE.
 Those of currencies are in intl_data.odin.
 */
 

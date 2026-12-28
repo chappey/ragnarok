@@ -1,0 +1,7 @@
+roots.bin has the names and public keys of the certificate authorities that
+Mozilla trusts. It was made by `odin run meta/gen -- roots` from Mozilla's list as
+a PEM bundle, which comes with Git and curl: https://curl.se/docs/caextract.html
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.

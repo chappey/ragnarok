@@ -1,6 +1,6 @@
 package js
 
-// What Intl.Locale knows of languages, scripts and regions, from the files of CLDR 48 in cldr-core. Its licence is in NOTICE.txt.
+// What Intl.Locale knows of languages, scripts and regions, from the files of CLDR 48 in cldr-core. Its licence is in LICENSE.
 
 /*
 "likelySubtags" of supplemental/likelySubtags.json: what a tag most likely means that leaves something out. Each record has a

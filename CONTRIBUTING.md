@@ -4,7 +4,7 @@ How a change gets into this repository. How code should look is in [docs/coding-
 
 ## Before Each Commit
 
-1. `odin run meta -- check` compiles every package with all vet flags, for both hosts, and checks that every document citation leads somewhere (Services 90.5).
+1. `odin run meta -- check` compiles every package with all vet flags, for both hosts, and checks that every document citation leads somewhere (Services 90.5) and that fonts and data tables have a `LICENSE` beside them.
 2. `odin run meta` builds the system.
 3. `odin run meta -- run --ephemeral` boots it in QEMU. Use what you changed.
 

@@ -4,7 +4,7 @@ package js
 /*
 The order of characters, for Intl.Collator: what allkeys_CLDR.txt of CLDR 48 says of U+0000 to U+052F (Latin, Greek and Cyrillic
 letters, accents) and U+2000 to U+20CF (punctuation, currencies), with the numbers made small:
-https://github.com/unicode-org/cldr/blob/release-48/common/uca/allkeys_CLDR.txt. NOTICE.txt has the licence.
+https://github.com/unicode-org/cldr/blob/release-48/common/uca/allkeys_CLDR.txt. LICENSE has the licence.
 
 A weight has in its lower 10 bits what a character is, from WEIGHT_LETTER on, or the number of an accent, from 1 on. The 5 above
 are what form of that it is, such as a large letter: the third weight of the file. 0 is a character that does not count, or that

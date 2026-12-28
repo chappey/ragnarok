@@ -8,9 +8,9 @@
 
 A single-user x86-64 desktop operating system written from scratch in [Odin](https://odin-lang.org).
 
-The kernel has 11 syscalls and about 18,000 lines, including its device drivers, which run in Ring 0. Filesystems, networking, audio mixing, and the window manager are separate Ring 3 programs. A program starts with no access to anything and can only use the files, devices, and windows it was explicitly given.
+The kernel has 11 syscalls. Its device drivers run in Ring 0. Filesystems, networking, audio mixing, and the window manager are separate Ring 3 programs. A program starts with no access to anything and can only use the files, devices, and windows it was explicitly given.
 
-The kernel interface is small; the project is not. As of December 2026 the repository has about 390,000 lines of Odin, most of it in 58 programs and the libraries they share. The web browser and its HTML, CSS, and layout libraries alone are larger than the kernel.
+The kernel is small; the project is not. Most of the code is in the programs and the libraries they share, and the web browser alone is larger than the kernel.
 
 It already boots to a working desktop with a tiling and floating window manager, terminal, text editor, file browser, PDF and Markdown reader, web browser (JavaScript is off until you allow it for a site), screen recorder, image and media tools, music and video player, HTTPS and SSH networking, a sandboxed WebAssembly runner, classic games (including DOOM and chess), a raven that shows you around, and Unix-style text and archive utilities. See [what works today](docs/architecture.md#today) for the full breakdown.
 
@@ -90,4 +90,4 @@ Window management uses the `Super` key: `Super+Q` opens a terminal, `Super+R` op
 
 ## License
 
-MIT. See [LICENSE](LICENSE). JetBrains Mono ([license](userspace/lib/draw/font/LICENSE)) and Liberation Sans and Serif ([license](userspace/lib/draw/font/LICENSE-Liberation)) are bundled under the SIL Open Font License, and sample media credits are in [meta/assets/LICENSE](meta/assets/LICENSE). `lib:document/pdf` contains glyph names and font metrics from Adobe ([notice](userspace/lib/document/pdf/NOTICE.txt)), `lib:compress/brotli` the dictionary of RFC 7932, and `net` a list of certificate authorities derived from Mozilla's (MPL 2.0).
+Ragnarök is under the [MIT license](LICENSE). Material from others keeps its own: a `LICENSE` file in the same folder says what it is, where it is from, and on what terms. `odin run meta -- check` fails if fonts or data tables have none.

@@ -3,9 +3,10 @@ package meta
 import "core:fmt"
 import "core:os"
 import "core:slice"
+import "core:strings"
 import "core:time"
 
-// Compiles every package with all vet flags, for both hosts, without building an image, and checks document citations.
+// Compiles every package with all vet flags, for both hosts, without building an image, and checks document citations and licenses.
 
 check :: proc(args: []string) {
 	o, rest := build_options_take(args)
@@ -18,6 +19,7 @@ check :: proc(args: []string) {
 		key_open(BUILD_KEY_FILE)
 	}
 	faults := docs_check()
+	unlicensed := licenses_check("kernel") + licenses_check("userspace")
 	names := concat(PROGRAMS, AWAY)
 	for name in names[:EMBEDDED] {
 		if path := program_exe(name); !os.exists(path) {
@@ -37,7 +39,35 @@ check :: proc(args: []string) {
 		jobs_fail(jobs[:])
 	}
 	docs_fail(faults)
+	if unlicensed > 0 {
+		fail("%d folders have material from others and no LICENSE", unlicensed)
+	}
 	fmt.printfln("  check   %d targets  [%.1fs]", len(jobs), time.duration_seconds(time.tick_since(began)))
+}
+
+// Fonts and data tables come from others, so a LICENSE has to be in the same folder. Returns how many folders have none.
+licenses_check :: proc(folder: string) -> (faults: int) {
+	infos, err := os.read_all_directory_by_path(folder, context.allocator)
+	if err != nil {
+		fail("cannot read %s: %v", folder, err)
+	}
+	material: string
+	licensed := false
+	for info in infos {
+		switch {
+		case info.type == .Directory:
+			faults += licenses_check(fmt.tprintf("%s/%s", folder, info.name))
+		case strings.has_prefix(info.name, "LICENSE"):
+			licensed = true
+		case strings.has_suffix(info.name, ".bin"), strings.has_suffix(info.name, ".ttf"):
+			material = info.name
+		}
+	}
+	if material != "" && !licensed {
+		fmt.eprintfln("%s: %s has no LICENSE beside it", folder, material)
+		faults += 1
+	}
+	return
 }
 
 // What a build of the system does not look at.

@@ -106,14 +106,9 @@ tcpip_field_ref.typ, tcpip_field_ref.pdf
   Source: https://www.rfc-editor.org/rfc/rfc791.html
   Source: https://www.rfc-editor.org/rfc/rfc793.html
 
-Everything else here was made for Ragnarok and has its license (MIT):
-after.txt, before.txt, bookmarks.ini, changes.patch, events.txt,
-example.ini, handbook.epub, horn.wav (Siegfried's horn call by Richard
-Wagner, 1813-1883, synthesised), mandel.odin, mandel.wasm, pictures.rk,
-quick_tour.md, ragnarok.ico, raven_alpha.png, runes.csv, samples.zip,
-valknut.gif, valknut.jpg, valknut.svg, valknut_alpha.webp, wagner.m3u,
-welcome.html, welcome.md, worlds.json, yule_feast.sheet, yule_market.xlsx,
-yule_plan.docx.
+Everything else here was made for Ragnarok and has its license (MIT). The
+melody of horn.wav is Siegfried's horn call by Richard Wagner (1813-1883),
+synthesised.
 
 The PDF files have parts of fonts in them: Liberation Sans, JetBrains Mono,
 Libertinus Serif and Noto Sans Runic (SIL Open Font License 1.1), New

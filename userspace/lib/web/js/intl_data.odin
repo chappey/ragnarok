@@ -2,7 +2,7 @@ package js
 
 /*
 What Intl knows of American English. All of it was typed from the Common Locale Data Repository, release 48, whose licence is
-the one in NOTICE.txt: https://github.com/unicode-org/cldr-json/tree/48.0.0/cldr-json
+the one in LICENSE: https://github.com/unicode-org/cldr-json/tree/48.0.0/cldr-json
 
 Each table is one text, as that takes a third of the room of a list of strings. Its records end with a semicolon.
 */
