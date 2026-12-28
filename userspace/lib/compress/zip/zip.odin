@@ -1,8 +1,10 @@
 #+vet !unused-procedures
 /*
-Reads ZIP archives. PKWARE's APPNOTE.TXT, 4.3 for the parts and 4.4 for what is in them. No encryption, no
-Zip64, one file. An archive comes from anywhere, so nothing in it is believed: what does not fit together is an
-error, and never read. Needs no memory but what the caller has. Services 7.10
+Reads ZIP archives, and write.odin writes them. The numbers in comments are sections of PKWARE's APPNOTE.TXT: 4.3 for the
+structure, 4.4 for the fields. Encryption, Zip64 and archives in several parts are not supported.
+
+Archives are untrusted: all offsets, sizes and names are checked, and any contradiction is an error. The caller provides all
+memory. Services 7.10
 
 	about, error := zip.open(&g_archive, size, read, nil, room)
 	for at := 0; at < len(g_archive.list); {
@@ -25,19 +27,20 @@ LOCAL_BYTES    :: 30
 CENTRAL_BYTES  :: 46
 END_BYTES      :: 22
 
-// 4.4.4
+// Flags. 4.4.4
 ENCRYPTED    :: 1 << 0
-DESCRIBED    :: 1 << 3 // CRC and sizes come behind the data
-MASKED       :: 1 << 13
+DESCRIBED    :: 1 << 3 // the CRC and sizes are in a data descriptor after the data
+MASKED       :: 1 << 13 // the headers are encrypted
 NAME_IS_UTF8 :: 1 << 11
 
-DEFLATED :: 8 // the method. 4.4.5
+// Compression methods. 4.4.5
+DEFLATED :: 8
 STORED   :: 0
 
-ENTRIES_MOST  :: 65534 // 4.4.21: 65535 means that Zip64 has the number
-COMMENT_BYTES :: 65535 // 4.4.12
+ENTRIES_MOST  :: 65534 // 65535 means that the number is in a Zip64 record. 4.4.21
+COMMENT_BYTES :: 65535 // the longest comment. 4.4.12
 ROOM_LEAST    :: END_BYTES + COMMENT_BYTES
-UNITS_MOST    :: 255 // of UTF-16 in one part of a name, as on our volumes
+UNITS_MOST    :: 255 // UTF-16 code units in one part of a path, the limit of FAT and exFAT
 CHUNK_BYTES   :: 16 * 1024 // our choice
 
 Error :: enum {
@@ -54,10 +57,10 @@ Error :: enum {
 	Encrypted,
 	Unknown_Method,
 	Lists_Differ,
-	Data_Damaged, // the decoder may know more
+	Data_Damaged, // the `error` of the Decoder has the details
 	Wrong_Length,
 	Wrong_Sum,
-	Stopped, // by whoever takes the bytes
+	Stopped, // `put` returned false
 }
 
 error_text :: proc "contextless" (error: Error) -> string {
@@ -83,34 +86,35 @@ error_text :: proc "contextless" (error: Error) -> string {
 	return ""
 }
 
-// Fills `into` with what is at `offset` in the file. False if it cannot.
+// Fills `into` from `offset` in the archive file. False if that fails.
 Read :: proc "contextless" (user_ptr: rawptr, offset: u64, into: []u8) -> bool
 
-// Takes the next bytes of a file. False to stop.
+// Receives the next bytes of output, valid only during the call. Returning false stops.
 Put :: proc "contextless" (user_ptr: rawptr, bytes: []u8) -> bool
 
 Archive :: struct {
 	read:     Read,
 	user_ptr: rawptr,
 	size:     u64,
-	list:     []u8, // the central directory, in memory of the caller
-	list_at:  u64,
+	list:     []u8, // the central directory, in the `room` that the caller passed to open
+	list_at:  u64, // its offset in the file
 	entries:  int,
-	at, end:  u64, // of the data that is being unpacked
-	broken:   bool, // while it was read
+	at, end:  u64, // the part of the entry's data that is not yet read, as offsets in the file
+	broken:   bool, // `read` failed for that data
 	chunk:    [CHUNK_BYTES]u8,
 }
 
 Entry :: struct {
-	name:              string, // without a slash at the end, in memory of the caller
+	name:              string, // without the slash at the end of a folder. Points into Archive.list
 	flags, method:     u32,
 	crc:               u32,
 	packed_size, size: u64,
-	header_at:         u64, // the local one
-	modified:          i64, // seconds since 1970, or 0 if it does not say. Taken for UTC, as nothing tells the zone
+	header_at:         u64, // the offset of the local header
+	modified:          i64, // Unix time, or 0 if unknown. The format has no time zone, so it is taken for UTC
 	is_folder:         bool,
 }
 
+// Reads a little-endian number of up to 4 bytes.
 number_load :: proc "contextless" (at: []u8, bytes: uint) -> (value: u32) {
 	for i in 0 ..< bytes {
 		value |= u32(at[i]) << (8 * i)
@@ -119,9 +123,10 @@ number_load :: proc "contextless" (at: []u8, bytes: uint) -> (value: u32) {
 }
 
 /*
-Whether the name of a file in an archive is good. It has to lead down from the folder that we unpack to: no part
-is empty, "." or "..", so it does not begin with a slash either. A backslash or a colon would mean more on other
-systems, and the rest is what no volume of ours can have. 4.4.17.1, Security 3.12
+Checks that the name of an entry is safe to extract, for tar archives too. The path must stay below the target folder: no
+part may be empty, "." or "..", which also rules out a slash at the start. It rejects all characters that FAT and exFAT do
+not allow, among them the backslash and colon, which other systems could take for a separator or drive. 4.4.17.1,
+Security 3.12
 */
 name_check :: proc "contextless" (name: string) -> Error {
 	if name == "" || !ipc.path_is_below(name) {
@@ -133,7 +138,7 @@ name_check :: proc "contextless" (name: string) -> Error {
 		case '/':
 			units = 0
 			continue
-		case 0 ..< ' ', 0x7F, '\\', ':', '*', '?', '"', '<', '>', '|', 0xFFFD: // the last for what is no UTF-8
+		case 0 ..< ' ', 0x7F, '\\', ':', '*', '?', '"', '<', '>', '|', 0xFFFD: // the last stands for invalid UTF-8
 			return .Name_Sign
 		}
 		units += 1 if r < 0x10000 else 2
@@ -153,14 +158,13 @@ archive_read :: proc "contextless" (a: ^Archive, at: u64, into: []u8) -> Error {
 }
 
 /*
-Finds the end of the central directory, 4.3.16, brings that into `room`, and looks at every entry in it. `room` has
-at least ROOM_LEAST bytes, and as many as the longest directory that is wanted. `about` is the name of the entry
-that something is wrong with, if it is one.
+Loads the central directory into `room`, and checks every entry in it. `room` needs at least ROOM_LEAST bytes, and limits the
+size of the directory. If the error is about one entry, `about` is its name.
 */
 open :: proc "contextless" (a: ^Archive, size: u64, read: Read, user_ptr: rawptr, room: []u8) -> (about: string, error: Error) {
 	a.read, a.user_ptr, a.size, a.list, a.entries = read, user_ptr, size, nil, 0
-	// A comment can be behind it, and only that. In front is the directory, so that nothing in a comment that looks
-	// like the end is taken for it.
+	// Search backwards for the end record, 4.3.16. Only a comment can follow it, which must reach exactly to the end of the
+	// file. A comment could contain a fake record, so the directory must also end right before the record.
 	tail := room[:min(size, ROOM_LEAST)]
 	archive_read(a, size - u64(len(tail)), tail) or_return
 	at := len(tail) - END_BYTES
@@ -205,7 +209,8 @@ open :: proc "contextless" (a: ^Archive, size: u64, read: Read, user_ptr: rawptr
 	return "", .None
 }
 
-// Takes the one at `at` in the central directory, and moves that to the next. 4.3.12
+// Reads the entry at offset `at` in Archive.list, and moves `at` to the next one. Start with 0, until `at` is the length of
+// the list. 4.3.12
 entry_next :: proc "contextless" (a: ^Archive, at: ^int) -> (e: Entry, error: Error) {
 	row := a.list[clamp(at^, 0, len(a.list)):]
 	if len(row) < CENTRAL_BYTES || number_load(row, 4) != CENTRAL_HEADER {
@@ -243,13 +248,13 @@ entry_next :: proc "contextless" (a: ^Archive, at: ^int) -> (e: Entry, error: Er
 	return
 }
 
-// Unpacks one file, and checks that both headers and the data agree. Only after `None` was all that came good.
-// Without `put` it only checks. 4.3.7
+// Unpacks one file to `put`, and checks that its two headers and the data agree. The output can only be trusted once this
+// returns None. Without `put` it only checks. 4.3.7
 entry_unpack :: proc "contextless" (a: ^Archive, e: ^Entry, d: ^inflate.Decoder, put: Put = nil, user_ptr: rawptr = nil) -> Error {
 	header: [LOCAL_BYTES]u8
 	archive_read(a, e.header_at, header[:]) or_return
 	name_size := int(number_load(header[26:], 2))
-	// The list has a slash behind a folder.
+	// entry_next has removed the slash from the name of a folder.
 	if name_size != len(e.name) + (1 if e.is_folder else 0) || name_size > len(a.chunk) {
 		return .Lists_Differ
 	}
@@ -300,7 +305,7 @@ entry_unpack :: proc "contextless" (a: ^Archive, e: ^Entry, d: ^inflate.Decoder,
 	return .None if crc == e.crc else .Wrong_Sum
 }
 
-// The next chunk of the data of a file
+// Reads the next chunk of an entry's data. An inflate.Read, with the Archive as its user_ptr
 @(private)
 data_more :: proc "contextless" (user_ptr: rawptr) -> []u8 {
 	a := (^Archive)(user_ptr)

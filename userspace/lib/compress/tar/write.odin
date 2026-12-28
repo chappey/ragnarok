@@ -3,11 +3,11 @@ package tar
 import "lib:fmt"
 import "lib:ipc"
 
-HEAD_BYTES_MOST :: 2 * BLOCK + (ipc.PATH_BYTES_MOST + 2 * BLOCK) / BLOCK * BLOCK // of an entry with a long name
-SIZE_MOST       :: 1 << 33 - 1 // 11 octal digits
+HEAD_BYTES_MOST :: 2 * BLOCK + (ipc.PATH_BYTES_MOST + 2 * BLOCK) / BLOCK * BLOCK // two headers, and the record with a long name
+SIZE_MOST       :: 1 << 33 - 1 // the largest number of 11 octal digits
 
-// What stands in front of the data of a file, or all of a folder. Behind the data comes padding(size) of zeros, and behind
-// the last entry END_BYTES of them. Nil if it cannot be said.
+// Makes the header of a file or folder. Write it, then the data of the file, then padding(size) zero bytes. After the last
+// entry, write END_BYTES zero bytes. nil if the size, name or kind is not possible.
 head_make :: proc "contextless" (into: ^[HEAD_BYTES_MOST]u8, e: Entry) -> []u8 {
 	name: [ipc.PATH_BYTES_MOST + 1]u8
 	count := copy(name[:ipc.PATH_BYTES_MOST], e.name)
@@ -21,7 +21,7 @@ head_make :: proc "contextless" (into: ^[HEAD_BYTES_MOST]u8, e: Entry) -> []u8 {
 	into^ = {}
 	at := 0
 	if count > len(Header{}.name) {
-		// "pax Extended Header": a record begins with its own length, which has to count itself.
+		// The name goes into a pax record, see record_next. The length at its start includes its own digits.
 		record := into[BLOCK:]
 		length := count + len(" path=\n")
 		digits := 1

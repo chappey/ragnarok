@@ -2,11 +2,11 @@ package inflate
 
 import "base:intrinsics"
 
-// The codes of a block that is written: how long each is, by how often its symbol comes, and how a block tells that.
-// RFC 1951, 3.2.2, 3.2.7. The codes of one that is read are in inflate.odin.
+// Huffman codes for compression: building them from the frequency of each symbol, and writing their lengths at the start of a
+// block. RFC 1951, 3.2.2 and 3.2.7. For decompression, see huffman_build.
 
 @(private)
-LITERALS :: 288 // two of which are never used. 3.2.6
+LITERALS :: 288 // symbols for bytes, lengths and the end of the block. The last two are never used. 3.2.6
 @(private)
 DISTANCES :: 32
 @(private)
@@ -19,25 +19,26 @@ LENGTH_CODE_MOST :: 7
 @(private)
 Codes :: struct($N: int) {
 	lengths: [N]u8,
-	codes:   [N]u16, // the first bit in the low one
+	codes:   [N]u16, // bit-reversed, so that the first bit is the lowest
 }
 
-// 3.2.6
+// The code lengths of the fixed code for literals. 3.2.6
 @(private)
 fixed_length :: #force_inline proc "contextless" (symbol: int) -> u8 {
 	return 8 if symbol < 144 else 9 if symbol < 256 else 7 if symbol < 280 else 8
 }
 
 /*
-Makes the shortest codes of at most `most` bits. That of Huffman comes from joining the two rarest again and again, for
-which two rows are enough if the symbols are in order: that of the symbols, and that of what was joined, as this comes
-in order by itself. If some codes are too long then, shorter ones make room for them, which is not always the best way,
-but nearly.
+Builds a code of at most `most` bits per symbol from how often each symbol occurs.
+
+Huffman's algorithm joins the two rarest nodes until one is left. With the symbols sorted, that needs no heap but two queues:
+the symbols, and the joined nodes, which are created in ascending order. If the tree is deeper than `most`, the codes that are
+too long are cut to `most`, and shorter ones become longer until all fit. The result can be slightly longer than the optimum.
 */
 @(private)
 codes_make :: proc "contextless" (c: ^Codes($N), counts: ^[N]u32, most: int) {
 	c^ = {}
-	order: [N]u32 // the count << 9 | the symbol. A block has less than 2^15 symbols
+	order: [N]u32 // count << 9 | symbol. This fits, as a block has less than 2^15 symbols
 	used := 0
 	for count, symbol in counts {
 		if count > 0 {
@@ -45,7 +46,7 @@ codes_make :: proc "contextless" (c: ^Codes($N), counts: ^[N]u32, most: int) {
 			used += 1
 		}
 	}
-	// A code with less than two symbols is allowed for distances only (3.2.7), and not every program knows that.
+	// Always use at least two symbols: a code with fewer is only allowed for distances (3.2.7), and some decoders reject it.
 	for symbol := 0; used < 2; symbol += 1 {
 		if counts[symbol] == 0 {
 			order[used] = 1 << 9 | u32(symbol)
@@ -54,8 +55,8 @@ codes_make :: proc "contextless" (c: ^Codes($N), counts: ^[N]u32, most: int) {
 	}
 	sort_up(order[:used])
 
-	weights: [N]u32 // of what was joined
-	parents: [2 * N]u16 // the symbols, and behind them what was joined
+	weights: [N]u32 // of the joined nodes
+	parents: [2 * N]u16 // of the symbols, followed by the joined nodes
 	leaf, node := 0, 0
 	for made in 0 ..< used - 1 {
 		for _ in 0 ..< 2 {
@@ -72,18 +73,18 @@ codes_make :: proc "contextless" (c: ^Codes($N), counts: ^[N]u32, most: int) {
 	}
 	depths: [N]u8
 	of_length: [CODE_MOST + 1]int
-	for i := used - 3; i >= 0; i -= 1 { // the last one is the top
+	for i := used - 3; i >= 0; i -= 1 { // from the root down. The root is the last node, with depth 0
 		depths[i] = depths[parents[used + i]] + 1
 	}
 	for i in 0 ..< used {
 		of_length[min(int(depths[parents[i]]) + 1, most)] += 1
 	}
 
-	taken := 0 // of the room for codes, in those of `most` bits
+	taken := 0 // the share of the code space in use, in units of a code of `most` bits: at most 1 << most
 	for count, length in of_length[:most + 1] {
 		taken += count << uint(most - length) if length > 0 else 0
 	}
-	for ; taken > 1 << uint(most); taken -= 1 { // one of them goes below a shorter one
+	for ; taken > 1 << uint(most); taken -= 1 { // make one shorter code longer by a bit, and move a longest one beside it
 		length := most - 1
 		for of_length[length] == 0 {
 			length -= 1
@@ -92,7 +93,7 @@ codes_make :: proc "contextless" (c: ^Codes($N), counts: ^[N]u32, most: int) {
 		of_length[length] -= 1
 		of_length[length + 1] += 2
 	}
-	next := 0 // the rarest get the longest
+	next := 0 // the rarest symbols get the longest codes
 	for length := most; length > 0; length -= 1 {
 		for symbol in order[next:][:of_length[length]] {
 			c.lengths[symbol & 511] = u8(length)
@@ -102,7 +103,7 @@ codes_make :: proc "contextless" (c: ^Codes($N), counts: ^[N]u32, most: int) {
 	codes_number(c)
 }
 
-// 3.2.2
+// Assigns the canonical codes for the lengths. 3.2.2
 @(private)
 codes_number :: proc "contextless" (c: ^Codes($N)) {
 	next: [CODE_MOST + 2]u16
@@ -122,7 +123,7 @@ codes_number :: proc "contextless" (c: ^Codes($N)) {
 	}
 }
 
-// Shellsort, as there are a few hundred at most
+// Shellsort, which is short, and fast enough for a few hundred items
 @(private)
 sort_up :: proc "contextless" (items: []u32) {
 	for step in ([?]int{121, 40, 13, 4, 1}) {
@@ -137,17 +138,19 @@ sort_up :: proc "contextless" (items: []u32) {
 	}
 }
 
-// What stands in front of a block with its own codes. 3.2.7
+// The start of a block with its own codes: the code lengths of both, run-length encoded, and those compressed with a third
+// Huffman code. 3.2.7
 @(private)
 Lengths :: struct {
-	literals, distances: int, // how many lengths there are
-	symbols:             [LITERALS + DISTANCES][2]u8, // 0 to 18, and what the bits behind it say
+	literals, distances: int, // the number of lengths for each code, without the unused symbols at the end
+	symbols:             [LITERALS + DISTANCES][2]u8, // the run-length encoding: a symbol from 0 to 18, and the value of its extra bits
 	count:               int,
-	codes:               Codes(19),
-	sent:                int, // of the lengths of those codes
-	cost:                int, // bits of all that, with the head of the block
+	codes:               Codes(19), // for these symbols
+	sent:                int, // how many lengths of `codes` are written, in LENGTH_ORDER
+	cost:                int, // the size of all this in bits, with the 3 bits of the block header
 }
 
+// The order in which the lengths of the third code are stored: those that are often 0 come last, and are left out
 @(rodata)
 @(private)
 LENGTH_ORDER := [19]u8{16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15}

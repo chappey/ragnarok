@@ -3,15 +3,15 @@ package inflate
 
 import "../../checksum"
 
-// gzip, RFC 1952: one or more members, each of them a DEFLATE stream with a header, a CRC-32 and a length.
+// The gzip format, RFC 1952: one or more members, each a header, a DEFLATE stream, a CRC-32 and a length.
 
 @(private)
-GZIP_NAME :: "\x1f\x8b\x08" // the only method there is. RFC 1952, 2.3.1
+GZIP_MAGIC :: "\x1f\x8b\x08" // with the compression method, as 8 is the only one. RFC 1952, 2.3.1
 
 @(rodata)
-GZIP_HEADER := [10]u8{0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 255} // for writing: no name, no time, no system
+GZIP_HEADER := [10]u8{0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 255} // for writing: without a name or time, and with an unknown system
 
-// The least significant byte comes first. RFC 1952, 2.1
+// Reads a little-endian number. RFC 1952, 2.1
 @(private)
 number_read :: proc "contextless" (d: ^Decoder, bytes: uint) -> (value: u32) {
 	for i in 0 ..< bytes {
@@ -33,8 +33,8 @@ gzip_header_read :: proc "contextless" (d: ^Decoder) {
 	for &b in fixed {
 		b = header_byte(d)
 	}
-	if string(fixed[:3]) != GZIP_NAME {
-		note(d, .Trailing_Data if d.is_last else .Not_Gzip) // behind a member, or at the start
+	if string(fixed[:3]) != GZIP_MAGIC {
+		note(d, .Trailing_Data if d.is_last else .Not_Gzip) // is_last is only set after a first member
 	}
 	flags := fixed[3]
 	if flags & 0xE0 != 0 {
@@ -47,7 +47,7 @@ gzip_header_read :: proc "contextless" (d: ^Decoder) {
 			header_byte(d)
 		}
 	}
-	for flag in ([2]u8{8, 16}) { // a name and a comment, each with a 0 behind it
+	for flag in ([2]u8{8, 16}) { // skip the name and the comment, both 0-terminated
 		for flags & flag != 0 && d.error == .None && header_byte(d) != 0 {}
 	}
 	if flags & 2 != 0 {

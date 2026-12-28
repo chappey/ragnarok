@@ -6,10 +6,8 @@ import "lib:compress/inflate"
 import "lib:time"
 
 /*
-Writes ZIP archives, from the first byte to the last, so it needs no way back in the file. PKWARE's APPNOTE.TXT,
-version 6.3.11, https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT: the local headers (4.3.7), the data
-descriptors (4.3.9) of files too long for the memory, the central directory (4.3.12), and its end record (4.3.16).
-Left out: Zip64, encryption, comments, and all methods but DEFLATE and none.
+Writes ZIP archives as a stream, without seeking back in the output. PKWARE's APPNOTE.TXT, version 6.3.11,
+https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT. Zip64, encryption and comments are not supported.
 
 	zip.write_begin(&w, put, nil, list)
 	zip.write_whole(&w, "a.txt", unix, bytes, room)      a file that is in memory; or
@@ -17,16 +15,16 @@ Left out: Zip64, encryption, comments, and all methods but DEFLATE and none.
 	zip.write_folder(&w, "c", unix)
 	zip.write_end(&w)
 
-After an error all calls do nothing, and return it again.
+After an error, all further calls do nothing and return the same error. So it is enough to check that of write_end.
 */
 
-VERSION      :: 20 // needed for DEFLATE and folders. 4.4.3.2
-IS_DIRECTORY :: 0x10 // in the external attributes, as in MS-DOS. 4.4.15
-BYTES_MOST   :: 0xFFFFFFFF // of a file, and of the archive: as many as mean Zip64. 4.4.8, 4.4.9, 4.4.24
+VERSION      :: 20 // 2.0, the lowest version that has DEFLATE and folders. 4.4.3.2
+IS_DIRECTORY :: 0x10 // the MS-DOS attribute, in the external attributes. 4.4.15
+BYTES_MOST   :: 0xFFFFFFFF // sizes and offsets must be below this, which stands for Zip64. 4.4.8, 4.4.9, 4.4.24
 
 Write_Error :: enum {
 	None,
-	Stopped, // by whoever takes the bytes
+	Stopped, // `put` returned false
 	Too_Many,
 	Too_Long,
 }
@@ -44,11 +42,11 @@ write_error_text :: proc "contextless" (error: Write_Error) -> string {
 Writer :: struct {
 	put:      Put,
 	user_ptr: rawptr,
-	list:     []u8, // the central directory, in memory of the caller
-	used:     int,
+	list:     []u8, // memory of the caller for the central directory, which is written last
+	used:     int, // bytes of it in use
 	entries:  int,
-	at:       u64, // bytes that were put out
-	data_at:  u64, // where those of the file that is being written begin
+	at:       u64, // bytes written so far
+	data_at:  u64, // the offset of the current file's data
 	error:    Write_Error,
 	encoder:  inflate.Encoder,
 }
@@ -58,8 +56,8 @@ write_begin :: proc "contextless" (w: ^Writer, put: Put, user_ptr: rawptr, list:
 	w.used, w.entries, w.at, w.error = 0, 0, 0, .None
 }
 
-// `room` is for the packed bytes: if they do not fit there or save nothing, the file goes in as it is. `modified` is
-// in seconds since 1970, or 0 if nobody knows.
+// Adds a file that is in memory. `room` is for its compressed data: if that does not fit or is not smaller, the file is
+// stored uncompressed. `modified` is Unix time, or 0 if unknown.
 write_whole :: proc "contextless" (w: ^Writer, name: string, modified: i64, data, room: []u8) -> Write_Error {
 	Into :: struct {
 		room: []u8,
@@ -85,7 +83,8 @@ write_whole :: proc "contextless" (w: ^Writer, name: string, modified: i64, data
 	return w.error
 }
 
-// The sum and the sizes follow behind the data. 4.3.9
+// Begins a file whose data comes in pieces. Its CRC and sizes are only known at the end, so they go into a data descriptor
+// after the data. 4.3.9
 write_file :: proc "contextless" (w: ^Writer, name: string, modified: i64) -> Write_Error {
 	e := Entry{name = name, method = DEFLATED, flags = DESCRIBED}
 	local_write(w, &e, modified) or_return
@@ -157,13 +156,14 @@ bytes_write :: proc "contextless" (w: ^Writer, bytes: []u8) {
 	}
 }
 
-// Puts out the local header, and begins the row of the central directory with the same numbers.
+// Writes the local header, and fills in the same fields of the entry's row in the central directory. If the sizes are already
+// known, that completes the row. Otherwise write_file_end does.
 @(private)
 local_write :: proc "contextless" (w: ^Writer, e: ^Entry, modified: i64) -> Write_Error {
 	if w.error != .None {
 		return w.error
 	}
-	length := len(e.name) + (1 if e.is_folder else 0) // the slash that marks a folder, which has no data. 4.3.8
+	length := len(e.name) + (1 if e.is_folder else 0) // a slash at the end marks a folder. 4.3.8
 	if w.entries == ENTRIES_MOST || length > 0xFFFF || w.used + CENTRAL_BYTES + length > len(w.list) {
 		w.error = .Too_Many
 		return w.error
@@ -207,10 +207,10 @@ row_end :: proc "contextless" (w: ^Writer) -> Write_Error {
 	return w.error
 }
 
-NO_DATE :: (1 << 5 | 1) << 16 // 1980-01-01, the first there is: from those who know no other
+NO_DATE :: (1 << 5 | 1) << 16 // 1980-01-01 0:00, the earliest possible, which many programs write if the date is unknown
 
-// The time in the lower 16 bits and the date above, in UTC as we have no other. 4.4.6 only names the format; its
-// fields are in https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-dosdatetimetofiletime
+// Converts to MS-DOS format, in UTC: the time in the lower 16 bits, the date in the upper. 4.4.6 only names it. The fields are
+// in https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-dosdatetimetofiletime
 @(private)
 date_packed :: proc "contextless" (unix: i64) -> u32 {
 	d := time.date(unix)

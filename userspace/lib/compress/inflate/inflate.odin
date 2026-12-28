@@ -1,7 +1,12 @@
 #+vet !unused-procedures
 /*
-Decompresses what was packed with DEFLATE, RFC 1951, by itself or within zlib (RFC 1950) or gzip (gzip.odin).
-The caller owns the state, pulls the output in chunks, and gives the input piece by piece or at once.
+DEFLATE, RFC 1951, in both directions, and the zlib (RFC 1950) and gzip (RFC 1952) formats around it. The caller provides
+the memory for a Decoder or Encoder. Input and output are streams, so neither has to fit into memory.
+
+  inflate.odin  decompression
+  gzip.odin     the gzip header
+  deflate.odin  compression: finding matches, and writing blocks
+  huffman.odin  building the Huffman codes for compression
 */
 package inflate
 
@@ -9,9 +14,9 @@ import "../../checksum"
 import "base:intrinsics"
 
 RING_BYTES  :: 65536
-CHUNK_BYTES :: RING_BYTES / 2 // of the output at a time, and as far back as a distance reaches
-FAST_BITS   :: 10
-UNPACKED_BYTES_MOST :: 1 << 30 // our choice, for callers who do not know how much it will be: a small file can hold far more
+CHUNK_BYTES :: RING_BYTES / 2 // of output per call of decode_next. Also the greatest distance of a match
+FAST_BITS   :: 10 // our choice: codes up to this length are decoded with one table lookup
+UNPACKED_BYTES_MOST :: 1 << 30 // our choice: a `limit` for callers who do not know the size, against decompression bombs
 
 Error :: enum u8 {
 	None,
@@ -42,63 +47,64 @@ error_text :: proc "contextless" (error: Error) -> string {
 
 Format :: enum u8 {Raw, Zlib, Gzip}
 
-// Gives the next piece of the input, which is valid until the next call. An empty one is the end.
+// Returns the next piece of the input, which has to stay valid until the next call. An empty one means the end.
 Read :: proc "contextless" (user_ptr: rawptr) -> []u8
 
-// A canonical Huffman code, RFC 1951, 3.2.2. Short codes are also in a table, for speed.
+// A canonical Huffman code for decoding. RFC 1951, 3.2.2
 Huffman :: struct {
-	count:  [16]u16,
-	symbol: [288]u16,
-	fast:   [1 << FAST_BITS]u16, // symbol << 4 | length, or 0 for a longer code
+	count:  [16]u16, // codes of each length
+	symbol: [288]u16, // in the order of their codes
+	fast:   [1 << FAST_BITS]u16, // by the next bits of input: symbol << 4 | length, or 0 if the code is longer than FAST_BITS
 }
 
-// One stream that is being read. Some 70 KiB: a global, or memory of its own, and never on the stack.
+// The state of decompressing one stream. About 70 KiB, so keep it in a global or allocate it: it is too large for the stack.
 Decoder :: struct {
-	// For the caller, once there are no more chunks
-	error:               Error, // the first thing found wrong; it ends all loops
-	written:             int, // bytes of the output
-	taken:               int, // bytes of the input; those behind the stream are not in it once it has ended
-	checksum:            u32, // Adler-32 for zlib, or else CRC-32
+	// Results, valid once decode_next has returned false
+	error:               Error, // the first error found
+	written:             int, // bytes of output
+	taken:               int, // bytes of input up to the end of the stream, without any data that follows it
+	checksum:            u32, // of the output: Adler-32 for zlib, CRC-32 for raw and gzip
 
 	stage:               enum u8 {Header, Block, Stored, Coded, Trailer, Ended},
 	format:              Format,
-	is_last:             bool, // this block, or the one before if none has begun
-	is_fixed:            bool, // it has the fixed codes
-	limit:               int, // of the output
-	start:               int, // where the member of a gzip file begins in the output
-	summed:              int, // bytes of the output that are in `checksum`
-	left:                int, // bytes to come of a stored block, or of a match
+	is_last:             bool, // the current block is the last one
+	is_fixed:            bool, // the block uses the fixed codes instead of `literals` and `distances`
+	limit:               int, // the most bytes of output
+	start:               int, // where the current gzip member begins in the output. Matches cannot reach further back
+	summed:              int, // bytes of output that `checksum` covers so far
+	left:                int, // bytes left of a stored block, or of a match
 	distance:            int, // of that match
-	input:               []u8, // the piece that is being read
-	at:                  int, // in it
-	read:                Read, // for the next one, or nil if that was all
+	input:               []u8, // the current piece
+	at:                  int, // the next byte of it
+	read:                Read, // returns the next piece. nil after the end
 	user_ptr:            rawptr,
-	bits:                u64,
+	bits:                u64, // read ahead from the input, the next one lowest
 	bit_count:           uint,
 	literals, distances: Huffman, // of the block
-	ring:                [RING_BYTES]u8,
+	ring:                [RING_BYTES]u8, // the last output: chunks for the caller, and the source of matches
 }
 
 @(private)
-g_fixed_literals, g_fixed_distances: Huffman // the same for all, and built once
+g_fixed_literals, g_fixed_distances: Huffman // built by the first use, see fixed_codes_build
 
 /*
-Unpacks `input`, and then what `read` gives, to at most `limit` bytes. Whatever `d` was used for before is forgotten.
+Starts to decompress `input`, followed by all pieces that `read` returns. More than `limit` bytes of output are an error.
+A Decoder can be reused at any time.
 
 	inflate.decode_begin(&g_decoder, .Gzip, nil, limit, read)
 	for chunk in inflate.decode_next(&g_decoder) {}
-	if g_decoder.error != .None {} // and then the chunks were no good
+	if g_decoder.error != .None {} // then the chunks before cannot be trusted either
 */
 decode_begin :: proc "contextless" (d: ^Decoder, format: Format, input: []u8, limit: int, read: Read = nil, user_ptr: rawptr = nil) {
-	// Field by field, as a literal of the whole would be built on the stack.
+	// Field by field, as `d^ = {...}` would build the whole struct on the stack.
 	d.error, d.stage, d.format, d.is_last = .None, .Header, format, false
 	d.written, d.taken, d.start, d.summed, d.left, d.limit = 0, 0, 0, 0, 0, limit
 	d.input, d.at, d.read, d.user_ptr = input, 0, read, user_ptr
 	d.bits, d.bit_count = 0, 0
 }
 
-// The next chunk of the output, valid until the next call. False once there are no more: look at `d.error` then.
-// All but the last have CHUNK_BYTES, and what was good before an error still comes.
+// Returns the next chunk of output, valid until the next call. Not ok at the end or after an error: check `d.error` then.
+// All chunks but the last have CHUNK_BYTES. Output from before an error is still returned.
 decode_next :: proc "contextless" (d: ^Decoder) -> (chunk: []u8, ok: bool) {
 	from := d.written
 	end := from + CHUNK_BYTES
@@ -117,7 +123,7 @@ decode_next :: proc "contextless" (d: ^Decoder) -> (chunk: []u8, ok: bool) {
 	return d.ring[at:at + d.written - from], d.written > from
 }
 
-// Only the first thing found wrong is kept, as the rest tends to follow from it.
+// Keeps only the first error, as later ones are usually consequences of it.
 @(private)
 note :: proc "contextless" (d: ^Decoder, error: Error) {
 	if d.error == .None {
@@ -174,7 +180,7 @@ trailer_read :: proc "contextless" (d: ^Decoder) {
 	}
 }
 
-// What is new never crosses a multiple of CHUNK_BYTES.
+// The output since the last call is contiguous in the ring, as decode_next stops at each multiple of CHUNK_BYTES.
 @(private)
 checksum_update :: proc "contextless" (d: ^Decoder) {
 	at := d.summed & (RING_BYTES - 1)
@@ -193,7 +199,7 @@ byte_put :: proc "contextless" (d: ^Decoder, value: u8) {
 	d.written += 1
 }
 
-// Bits fill each byte from its least significant end (RFC 1951, 3.1.1). A count of 0 only refills.
+// Reads up to 32 bits, the least significant bit of each byte first: RFC 1951, 3.1.1. A count of 0 only refills `d.bits`.
 @(private)
 bits_read :: proc "contextless" (d: ^Decoder, count: uint) -> u32 {
 	for d.bit_count <= 56 {
@@ -227,7 +233,8 @@ bits_drop :: proc "contextless" (d: ^Decoder, count: uint) {
 	d.bit_count -= count
 }
 
-// From the lengths (3.2.2). Only a code of at most one symbol may be incomplete (3.2.7).
+// Builds a code from the length of each symbol's code, 0 for an unused symbol: 3.2.2. False if the lengths are impossible or
+// leave codes unused, which is only allowed with at most one symbol: 3.2.7.
 @(private)
 huffman_build :: proc "contextless" (h: ^Huffman, lengths: []u8) -> bool {
 	h.count, h.fast = {}, {}
@@ -261,7 +268,7 @@ huffman_build :: proc "contextless" (h: ^Huffman, lengths: []u8) -> bool {
 		if length > FAST_BITS {
 			continue
 		}
-		// Codes are packed from their most significant bit, so the index is reversed.
+		// Codes are stored with the most significant bit first, unlike all other numbers, so the index is bit-reversed.
 		reversed := int(intrinsics.reverse_bits(u16(value)) >> (16 - uint(length)))
 		for i := reversed; i < len(h.fast); i += 1 << uint(length) {
 			h.fast[i] = u16(symbol << 4) | u16(length)
@@ -270,7 +277,7 @@ huffman_build :: proc "contextless" (h: ^Huffman, lengths: []u8) -> bool {
 	return true
 }
 
-// The next symbol, which must be below `most`; 0 if something is wrong.
+// Reads the next symbol. One of `most` or above is an error, and then this returns 0.
 @(private)
 symbol_read :: proc "contextless" (d: ^Decoder, h: ^Huffman, most: int) -> int {
 	bits_read(d, 0)
@@ -281,7 +288,7 @@ symbol_read :: proc "contextless" (d: ^Decoder, h: ^Huffman, most: int) -> int {
 	}
 	symbol, length := symbol_long(h, d.bits)
 	if length == 0 || length > d.bit_count {
-		note(d, .Truncated if d.bit_count < 15 else .Bad_Data) // that few are left only at the end
+		note(d, .Truncated if d.bit_count < 15 else .Bad_Data) // bits_read has refilled, so fewer than 15 bits mean the end of the input
 		return 0
 	}
 	if symbol >= most {
@@ -292,7 +299,8 @@ symbol_read :: proc "contextless" (d: ^Decoder, h: ^Huffman, most: int) -> int {
 	return symbol
 }
 
-// The symbol that `bits` begin with, one bit after the other, and how many it takes. 0 if there is none.
+// Decodes the symbol at the start of `bits` one bit at a time, for codes longer than FAST_BITS. `taken` is the length of its
+// code, or 0 if no code matches.
 @(private)
 symbol_long :: proc "contextless" (h: ^Huffman, bits: u64) -> (symbol: int, taken: uint) {
 	code, first, index := 0, 0, 0
@@ -334,11 +342,11 @@ block_begin :: proc "contextless" (d: ^Decoder) {
 	}
 }
 
-// Up to `end` in the output. RFC 1951, 3.2.4
+// Copies a stored block, until `written` reaches `end`. RFC 1951, 3.2.4
 @(private)
 stored_read :: proc "contextless" (d: ^Decoder, end: int) {
 	for d.left > 0 && d.written < end && d.error == .None {
-		if d.bit_count == 0 && d.at < len(d.input) && d.written < d.limit { // all that is there at once
+		if d.bit_count == 0 && d.at < len(d.input) && d.written < d.limit { // copy as much as possible at once
 			n := min(d.left, end - d.written, d.limit - d.written, len(d.input) - d.at)
 			copy(d.ring[d.written & (RING_BYTES - 1):][:n], d.input[d.at:])
 			d.at += n
@@ -348,7 +356,7 @@ stored_read :: proc "contextless" (d: ^Decoder, end: int) {
 			continue
 		}
 		value: u32
-		if d.bit_count >= 8 { // without bits_read, which would take more from the input
+		if d.bit_count >= 8 { // not with bits_read: it would refill, and bit_count would never get to 0
 			value = u32(d.bits & 255)
 			bits_drop(d, 8)
 		} else {
@@ -364,43 +372,37 @@ stored_read :: proc "contextless" (d: ^Decoder, end: int) {
 	}
 }
 
-// RFC 1951, 3.2.6. Built once, as a file can have millions of empty blocks.
+// RFC 1951, 3.2.6. Only the first call builds them: a malicious file can have millions of empty blocks.
 @(private)
 fixed_codes_build :: proc "contextless" () {
 	if g_fixed_literals.count[8] != 0 {
 		return
 	}
-	lengths: [320]u8 // of 288 literals and 32 distances
-	for &length, i in lengths {
-		switch i {
-		case 0 ..< 144:   length = 8
-		case 144 ..< 256: length = 9
-		case 256 ..< 280: length = 7
-		case 280 ..< 288: length = 8
-		case:             length = 5
-		}
+	lengths: [LITERALS]u8
+	for &length, symbol in lengths {
+		length = fixed_length(symbol)
 	}
-	huffman_build(&g_fixed_literals, lengths[:288])
-	huffman_build(&g_fixed_distances, lengths[288:])
+	huffman_build(&g_fixed_literals, lengths[:])
+	lengths = 5
+	huffman_build(&g_fixed_distances, lengths[:DISTANCES])
 }
 
-// RFC 1951, 3.2.7
+// Reads the two codes at the start of a block with dynamic codes. RFC 1951, 3.2.7
 @(private)
 codes_read :: proc "contextless" (d: ^Decoder) {
-	@(static, rodata) ORDER := [19]u8{16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15}
 	literals := int(bits_read(d, 5)) + 257
 	total := literals + int(bits_read(d, 5)) + 1
 	short: [19]u8
-	short_count := int(bits_read(d, 4)) + 4 // a bound in the loop would be read each time
+	short_count := int(bits_read(d, 4)) + 4 // not in the loop's range, which is evaluated on each iteration
 	for i in 0 ..< short_count {
-		short[ORDER[i]] = u8(bits_read(d, 3))
+		short[LENGTH_ORDER[i]] = u8(bits_read(d, 3))
 	}
-	length_code := &d.distances // which come last, when this one is no longer needed
+	length_code := &d.distances // reuses its memory, as the distance code is built last
 	if literals > 286 || !huffman_build(length_code, short[:]) {
 		note(d, .Bad_Data)
 		return
 	}
-	// Both alphabets are one sequence, so a repeat may cross from one into the other.
+	// The lengths of both codes are one sequence, and a repeat may cross from one into the other.
 	lengths: [286 + 32]u8
 	for at := 0; at < total && d.error == .None; {
 		symbol := symbol_read(d, length_code, 19)
@@ -419,14 +421,14 @@ codes_read :: proc "contextless" (d: ^Decoder) {
 		}
 		at += repeat
 	}
-	// 256 ends the block, so a code without it could not end.
-	if lengths[256] == 0 || !huffman_build(&d.literals, lengths[:literals]) ||
+	// Without a code for END_OF_BLOCK the block could never end.
+	if lengths[END_OF_BLOCK] == 0 || !huffman_build(&d.literals, lengths[:literals]) ||
 	   !huffman_build(&d.distances, lengths[literals:total]) {
 		note(d, .Bad_Data)
 	}
 }
 
-// 3.2.5
+// Lengths and distances: the base value of each symbol, and the number of extra bits to add to it. 3.2.5
 @(rodata)
 @(private)
 LENGTH_BASE := [29]u16{
@@ -452,13 +454,13 @@ DISTANCE_EXTRA := [30]u8{
 	9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
 }
 
-// Up to `end` in the output, or to that of the block. RFC 1951, 3.2.5
+// Decodes a block with Huffman codes, until its end or until `written` reaches `end`. RFC 1951, 3.2.5
 @(private)
 coded_read :: proc "contextless" (d: ^Decoder, end: int) {
 	literals := &g_fixed_literals if d.is_fixed else &d.literals
 	distances := &g_fixed_distances if d.is_fixed else &d.distances
 	for {
-		// The rest of a match. Byte by byte, since it may overlap what it writes (3.2.3).
+		// The rest of a match. Byte by byte, as its source may overlap the output (3.2.3).
 		for ; d.left > 0 && d.written < end && d.error == .None; d.left -= 1 {
 			byte_put(d, d.ring[(d.written - d.distance) & (RING_BYTES - 1)])
 		}
@@ -493,14 +495,16 @@ coded_read :: proc "contextless" (d: ^Decoder, end: int) {
 }
 
 @(private)
-FAST_INPUT :: 8 // bytes that are read at once
+FAST_INPUT :: 8 // bytes that a refill reads at once
 @(private)
-FAST_OUTPUT :: 258 + 8 // the longest match, and what copying eight bytes at a time writes behind it
+FAST_OUTPUT :: 258 + 8 // the longest match, and how far the copy in steps of 8 bytes can write past its end
 
 /*
-The same for as long as there is so much input and room that nothing can run out within a symbol. The bits are kept in
-registers, and 48 are enough for a match: 15 + 5 for the length, and 15 + 13 for the distance. A match may write too
-much, as that place comes next anyway, and nothing looks as far back as what was there.
+The fast path of coded_read. It runs while at least FAST_INPUT bytes of input and FAST_OUTPUT bytes of room are left, so it
+need not check for either within a symbol. It has no bounds checks: `ring` is a raw pointer.
+
+48 bits are enough for one match: 15 + 5 for its length, and 15 + 13 for its distance. A copy may write up to 8 bytes past
+the end of the match. The next symbols overwrite those, and what was there before is too old to be the source of a match.
 */
 @(private)
 coded_read_fast :: proc "contextless" (d: ^Decoder, literals, distances: ^Huffman, end: int) {
@@ -573,7 +577,7 @@ coded_read_fast :: proc "contextless" (d: ^Decoder, literals, distances: ^Huffma
 		to := ring[written & (RING_BYTES - 1):]
 		from_at := (written - distance) & (RING_BYTES - 1)
 		written += size
-		if from_at > RING_BYTES - FAST_OUTPUT { // it goes on at the start of the ring
+		if from_at > RING_BYTES - FAST_OUTPUT { // the source may wrap around the end of the ring
 			for i in 0 ..< size {
 				to[i] = ring[(from_at + i) & (RING_BYTES - 1)]
 			}
@@ -581,12 +585,12 @@ coded_read_fast :: proc "contextless" (d: ^Decoder, literals, distances: ^Huffma
 		}
 		from := ring[from_at:]
 		done := 0
-		if distance < 8 { // what is copied overlaps, so it repeats. 3.2.3
+		if distance < 8 { // the source overlaps the output, so the output repeats with a period of `distance`. 3.2.3
 			for i in 0 ..< 8 {
 				to[i] = from[i]
 			}
 			done = 8
-			// Behind eight bytes it also repeats after the first multiple of the distance that is no less than those.
+			// Any multiple of the distance is a period too. Go on with the smallest one that is at least 8.
 			from = to[-((7 + distance) / distance * distance):]
 		}
 		for ; done < size; done += 8 {

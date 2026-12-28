@@ -1,14 +1,14 @@
 #+vet !unused-procedures
 /*
-Reads and writes tar archives: ustar and pax of POSIX.1-2017, and the long names of GNU tar. It is one stream from the
-front to the back, unpacked by whoever calls. An archive comes from anywhere, so no name is handed out unchecked.
+Reads and writes tar archives: the ustar and pax formats of POSIX.1-2017, and GNU tar's long names. It works on a stream, and
+the caller decompresses that first. Archives are untrusted, so all names are checked before they are returned.
 https://pubs.opengroup.org/onlinepubs/9699919799/utilities/pax.html#tag_20_92_13_06. Services 7.15
 
 	tar.read_begin(&g_reader, next)
 	for entry in tar.entry_next(&g_reader) {
-		for part in tar.data_next(&g_reader) {} // or not
+		for part in tar.data_next(&g_reader) {} // optional: entry_next skips the rest
 	}
-	if g_reader.error != .None {} // and then it breaks off, or worse
+	if g_reader.error != .None {} // then some entries are missing
 */
 package tar
 
@@ -16,19 +16,19 @@ import "lib:compress/zip"
 import "lib:ipc"
 
 BLOCK         :: 512
-RECORDS_BYTES :: 64 << 10 // our choice: of what stands in front of an entry to say more about it
+RECORDS_BYTES :: 64 << 10 // our choice: the longest extended header, which precedes an entry and has more fields for it
 
 Error :: enum u8 {
 	None,
 	Not_Tar,
 	Cut_Off,
-	Damaged, // a header has a wrong sum or no sense
+	Damaged, // a header has a wrong checksum or invalid fields
 	Name_Leads_Out,
 	Name_Sign,
 	Name_Too_Long,
-	Sparse, // files with holes, which say their size elsewhere
+	Sparse, // a file with holes, which is not supported
 	Records_Too_Long,
-	Unknown_Records,
+	Unknown_Records, // a global extended header sets the name, size or time of all files
 }
 
 error_text :: proc "contextless" (error: Error) -> string {
@@ -47,34 +47,34 @@ error_text :: proc "contextless" (error: Error) -> string {
 	return ""
 }
 
-// Gives the next piece of the archive, unpacked, which is valid until the next call. An empty one is the end.
+// Returns the next piece of the decompressed archive, which has to stay valid until the next call. An empty one means the end.
 Read :: proc "contextless" (user_ptr: rawptr) -> []u8
 
 Kind :: enum u8 {
 	File,
 	Folder,
-	Link, // to another name, in the archive or anywhere
-	Other, // devices and what we do not know
+	Link, // a hard or symbolic link
+	Other, // a device, or an unknown type
 }
 
 Entry :: struct {
-	name:     string, // without a slash at the end. It is valid until the next entry
-	size:     u64, // of a file
-	modified: i64, // seconds since 1970, or 0
+	name:     string, // without a slash at the end. Valid until the next call of entry_next
+	size:     u64, // 0 for anything but a file
+	modified: i64, // Unix time, or 0 if unknown
 	kind:     Kind,
 }
 
 Reader :: struct {
-	error:    Error, // the first thing found wrong; it ends all loops
-	about:    string, // the name of what it is about, if there is one
+	error:    Error, // the first error found
+	about:    string, // the name of the last entry, for the message
 	read:     Read,
 	user_ptr: rawptr,
-	piece:    []u8, // what has not been looked at yet
-	left:     u64, // of the data of the entry
-	pad:      u64, // behind it
-	entries:  int,
+	piece:    []u8, // the rest of the current piece
+	left:     u64, // bytes left of the entry's data
+	pad:      u64, // bytes of padding after it, up to a multiple of BLOCK
+	entries:  int, // headers read so far
 	ended:    bool,
-	name:     [ipc.PATH_BYTES_MOST + 2]u8, // and room for a slash and to see that it is too long
+	name:     [ipc.PATH_BYTES_MOST + 2]u8, // two more than allowed: for a slash at the end, and to notice longer names
 	records:  [RECORDS_BYTES]u8,
 }
 
@@ -105,10 +105,11 @@ read_begin :: proc "contextless" (r: ^Reader, read: Read, user_ptr: rawptr = nil
 	r.left, r.pad, r.entries, r.ended = 0, 0, 0, false
 }
 
-// The next entry, whatever is left of the one before. False at the end, or if something is wrong: look at `r.error` then.
-// All has been read then, so whoever unpacks the archive knows whether that was whole.
+// Returns the next entry, and skips any data left of the one before. Not ok at the end or after an error: check `r.error`
+// then. At the end it also reads the rest of the stream, so that a decompressor gets to verify its checksum.
 entry_next :: proc "contextless" (r: ^Reader) -> (e: Entry, ok: bool) {
-	path: string // from what stands in front
+	// From the extended headers before the entry, these override its own fields
+	path: string
 	size, modified: Maybe(u64)
 	for r.error == .None && !r.ended {
 		for r.left > 0 && r.error == .None {
@@ -120,7 +121,7 @@ entry_next :: proc "contextless" (r: ^Reader) -> (e: Entry, ok: bool) {
 		if !take(r, (^[BLOCK]u8)(&h)[:]) {
 			return
 		}
-		if is_zero(&h) { // two of them are the end, but some write only one
+		if is_zero(&h) { // the standard requires two zero blocks at the end, but some programs write only one
 			r.ended = true
 			for len(r.piece) > 0 || more(r) {
 				r.piece = nil
@@ -157,7 +158,7 @@ entry_next :: proc "contextless" (r: ^Reader) -> (e: Entry, ok: bool) {
 					}
 					size = n
 				case "mtime":
-					n, _ := digits_read(value[:find(value, '.')]) // before 1970 there is nothing that we could keep
+					n, _ := digits_read(value[:find(value, '.')]) // drops the fraction. Negative times fail, and become 0
 					modified = n
 				case:
 					is_ours = false
@@ -167,17 +168,17 @@ entry_next :: proc "contextless" (r: ^Reader) -> (e: Entry, ok: bool) {
 						return
 					}
 				}
-				if is_ours && h.type == 'g' { // it would be for all files that follow
+				if is_ours && h.type == 'g' { // a global header applies to all files that follow
 					note(r, .Unknown_Records)
 					return
 				}
 			}
 			continue
-		case 'L': // GNU: the name of the next one
+		case 'L': // GNU: the name of the next entry
 			text := all_read(r) or_return
 			path = name_keep(r, string(text[:find(string(text), 0)]))
 			continue
-		case 'K': // the same for where a link leads
+		case 'K': // GNU: the target of the next entry, a link
 			all_read(r) or_return
 			continue
 		case 'S':
@@ -204,7 +205,7 @@ entry_next :: proc "contextless" (r: ^Reader) -> (e: Entry, ok: bool) {
 		case '1', '2':    e.kind = .Link
 		case '5':         e.kind = .Folder
 		}
-		// Before POSIX a folder was only known by its slash.
+		// Formats older than ustar mark a folder only by the slash at the end.
 		slashed := len(path) > 0 && path[len(path) - 1] == '/'
 		if e.kind == .File && slashed {
 			e.kind = .Folder
@@ -222,13 +223,13 @@ entry_next :: proc "contextless" (r: ^Reader) -> (e: Entry, ok: bool) {
 			r.left = n
 			r.pad = (BLOCK - r.left % BLOCK) % BLOCK
 		}
-		if e.kind == .Link && h.type == '2' || e.kind == .Folder { // they have no data, whatever they say
+		if e.kind == .Link && h.type == '2' || e.kind == .Folder { // these cannot have data
 			if r.left != 0 {
 				note(r, .Damaged)
 				return
 			}
 		}
-		if (path == "." || path == "") && e.kind == .Folder { // where all of it goes
+		if (path == "." || path == "") && e.kind == .Folder { // the root folder itself, as from `tar c .`: skip it
 			path, size, modified = "", nil, nil
 			continue
 		}
@@ -254,7 +255,7 @@ entry_next :: proc "contextless" (r: ^Reader) -> (e: Entry, ok: bool) {
 	return
 }
 
-// The next part of what is in the entry, valid until the next call. False at its end.
+// Returns the next part of the entry's data, valid until the next call. Not ok at its end or after an error.
 data_next :: proc "contextless" (r: ^Reader) -> (part: []u8, ok: bool) {
 	if r.error != .None || r.left == 0 {
 		return
@@ -310,7 +311,7 @@ skip :: proc "contextless" (r: ^Reader, count: u64) {
 	}
 }
 
-// All of an entry that says something about the next one
+// Reads all data of an extended header into `records`.
 @(private)
 all_read :: proc "contextless" (r: ^Reader) -> (data: []u8, ok: bool) {
 	if r.left > RECORDS_BYTES {
@@ -322,13 +323,13 @@ all_read :: proc "contextless" (r: ^Reader) -> (data: []u8, ok: bool) {
 	return data, take(r, data)
 }
 
-// Keeps it while more is read. One that is too long stays so.
+// Copies a name to `r.name`, where it outlives the current piece. One that is too long is cut, but remains longer than allowed.
 @(private)
 name_keep :: proc "contextless" (r: ^Reader, name: string) -> string {
 	return string(r.name[:copy(r.name[:], name)])
 }
 
-// "%d %s=%s\n" with the length of all of that in front
+// Splits off the first record of a pax header: "%d %s=%s\n" with the length of the whole record, a key and a value
 @(private)
 record_next :: proc "contextless" (records: ^[]u8) -> (key, value: string, ok: bool) {
 	text := string(records^)
@@ -350,10 +351,10 @@ record_next :: proc "contextless" (records: ^[]u8) -> (key, value: string, ok: b
 sum_fits :: proc "contextless" (h: ^Header) -> bool {
 	told, ok := number_read(h.sum[:]).?
 	sum, signed := header_sum(h)
-	return ok && (told == u64(sum) || told == u64(signed)) // old programs took the bytes for signed ones
+	return ok && (told == u64(sum) || told == u64(signed)) // some old programs summed signed bytes
 }
 
-// The bytes, with those of the sum itself as spaces
+// The sum of all bytes of the header, with the checksum field itself counted as spaces
 @(private)
 header_sum :: proc "contextless" (h: ^Header) -> (sum: u32, signed: i32) {
 	for byte, i in (^[BLOCK]u8)(h) {
@@ -367,8 +368,8 @@ header_sum :: proc "contextless" (h: ^Header) -> (sum: u32, signed: i32) {
 	return
 }
 
-// Octal digits between spaces and zeros, or, from GNU tar, the number itself with the highest bit set. Not one that is
-// less than 0.
+// Reads a number of a header: octal digits, or GNU tar's big-endian binary format, which has the highest bit set. nil if it
+// is invalid or negative.
 @(private)
 number_read :: proc "contextless" (field: []u8) -> Maybe(u64) {
 	value := u64(0)
@@ -418,7 +419,7 @@ is_zero :: proc "contextless" (h: ^Header) -> bool {
 	return true
 }
 
-// Where it is first, or the length.
+// The index of the first such byte, or the length of the text, so that text[:find(...)] always works
 @(private)
 find :: proc "contextless" (text: string, byte: u8) -> int {
 	for i in 0 ..< len(text) {

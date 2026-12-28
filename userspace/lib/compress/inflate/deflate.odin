@@ -4,14 +4,14 @@ package inflate
 import "base:intrinsics"
 
 /*
-Compresses with DEFLATE, RFC 1951, https://www.rfc-editor.org/rfc/rfc1951.html. The data is given piece by piece, so it
-need not be in memory at once. Matches are found as its section 4 suggests, with chains of places that have the same
-hash, and by looking whether the next byte begins a longer one. Each block is stored, or has the fixed codes or its own
-(huffman.odin), by what is shortest.
+Compresses with DEFLATE: https://www.rfc-editor.org/rfc/rfc1951.html. Matches are found as its section 4 suggests: hash chains
+link the positions whose next three bytes have the same hash, and a match is only taken if the next byte does not start a
+longer one ("lazy matching"). Each block is written in the shortest of three forms: stored, with the fixed Huffman codes, or
+with codes of its own.
 */
 
 @(private)
-WINDOW :: 32768 // as far back as a distance reaches. RFC 1951, 2
+WINDOW :: 32768 // the greatest distance of a match. RFC 1951, 2
 @(private)
 MATCH_LEAST :: 3 // 3.2.5
 @(private)
@@ -19,28 +19,28 @@ MATCH_MOST :: 258
 @(private)
 HASH_BITS :: 15
 @(private)
-SYMBOLS_MOST :: 16384 // our choice: in a block
+SYMBOLS_MOST :: 16384 // our choice: symbols per block
 @(private)
-FAR :: 4096 // our choice: a match of three bytes from further away takes more bits than the bytes
+FAR :: 4096 // our choice: from this distance on, a match of three bytes usually takes more bits than the bytes themselves
 @(private)
-ENOUGH :: 8 // our choice: with a match that long, one byte further only a few places are tried
+ENOUGH :: 8 // our choice: after a match of this length, the search at the next byte only makes a quarter of the tries
 @(private)
-STORED_MOST :: 65535 // 3.2.4
+STORED_MOST :: 65535 // bytes in a stored block. 3.2.4
 
-// Takes the next bytes that come out, which are valid until it returns. False ends the writing.
+// Receives the next bytes of compressed output, valid only during the call. Returning false ends the compression.
 Write :: proc "contextless" (user_ptr: rawptr, bytes: []u8) -> bool
 
-// How long to look for matches
+// How long to search for matches
 Effort :: enum u8 {
 	Normal,
-	Fast, // for pictures, which gain little from more
+	Fast, // for images, where a longer search gains little
 }
 
 @(private)
 Search :: struct {
-	tries: int, // places of a chain
-	good:  int, // with a match that long, the next byte is not tried
-	great: int, // and a match that long is taken at once
+	tries: int, // positions of a hash chain to compare
+	good:  int, // a match of this length is taken without a search at the next byte
+	great: int, // a match of this length ends the search in the chain
 }
 
 @(rodata)
@@ -50,36 +50,37 @@ SEARCHES := [Effort]Search { // our choice, by measuring
 	.Fast   = {tries = 6, good = 0, great = 32},
 }
 
-// One stream that is being written. Some 330 KiB: a global, or memory of its own, and never on the stack.
+// The state of compressing one stream. About 330 KiB, so keep it in a global or allocate it: it is too large for the stack.
 Encoder :: struct {
 	write:           Write,
 	user_ptr:        rawptr,
 	failed:          bool,
 	effort:          Effort,
-	packed_bytes:    [4096]u8, // not yet handed to `write`
+	packed_bytes:    [4096]u8, // output not yet passed to `write`
 	packed_count:    int,
-	bits:            u64, // not yet in there, the first in the low bit
+	bits:            u64, // output not yet in packed_bytes, the first bit lowest
 	bit_count:       uint, // less than 32
-	plain:           [2 * WINDOW]u8, // what was packed last, and what is still to be packed
+	plain:           [2 * WINDOW]u8, // input: the last WINDOW bytes already compressed, then those still to compress
 	plain_count:     int,
-	packed:          int,
-	hashed:          int, // up to there `heads` and `links` know the places
-	base:            u32, // what to add to a place in `plain` so that it stays the same when that moves
-	heads:           [1 << HASH_BITS]u32, // the last place with that hash
-	links:           [WINDOW]u16, // of each place, how far back the one before it with that hash is, or 0
-	// The block
-	block_from:      int, // where it begins in `plain`, or less than 0 if that is gone
+	packed:          int, // the first byte of `plain` that is not yet compressed
+	hashed:          int, // the first byte of `plain` that is not yet in `heads` and `links`
+	base:            u32, // index in `plain` + base = position in the whole input. Only positions survive when `plain` moves
+	heads:           [1 << HASH_BITS]u32, // the last position with each hash
+	links:           [WINDOW]u16, // for each position modulo WINDOW: how far back the previous one with the same hash is, or 0
+	// The current block
+	block_from:      int, // where it begins in `plain`. Negative if those bytes are gone, so that it cannot be stored
 	symbols:         [SYMBOLS_MOST]u32, // a byte, or a distance << 16 | length
 	symbol_count:    int,
 	literal_counts:  [LITERALS]u32,
 	distance_counts: [DISTANCES]u32,
 }
 
-// Whatever `e` was used for before is forgotten.
+// Starts a raw DEFLATE stream: the caller writes the header and checksum of zlib or gzip. An Encoder can be reused at any
+// time.
 encode_begin :: proc "contextless" (e: ^Encoder, write: Write, user_ptr: rawptr = nil, effort := Effort.Normal) {
 	e.write, e.user_ptr, e.failed, e.effort = write, user_ptr, false, effort
 	e.packed_count, e.bits, e.bit_count, e.plain_count, e.packed, e.hashed = 0, 0, 0, 0, 0, 0
-	e.base = WINDOW + 1 // so that a head of 0 is too far away
+	e.base = WINDOW + 1 // so that an empty head, 0, is always out of reach
 	intrinsics.mem_zero(&e.heads, size_of(e.heads))
 	block_clear(e)
 }
@@ -95,7 +96,7 @@ encode_put :: proc "contextless" (e: ^Encoder, data: []u8) {
 	}
 }
 
-// False if any of it could not be written.
+// Compresses the rest. False if any call of `write` failed.
 encode_end :: proc "contextless" (e: ^Encoder) -> bool {
 	plain_pack(e, last = true)
 	block_put(e, last = true)
@@ -124,8 +125,8 @@ packed_send :: proc "contextless" (e: ^Encoder) {
 	e.packed_count = 0
 }
 
-// Packs what is there, and then keeps as much of it as a distance reaches back. Unless it is the `last`,
-// the end waits, as it may be the start of a longer match.
+// Compresses the bytes in `plain`, and then moves the last WINDOW of them to its start, to make room. Except for the `last`
+// call, it leaves the final bytes for the next time, as a match there could go on in the next input.
 @(private)
 plain_pack :: proc "contextless" (e: ^Encoder, last: bool) {
 	end := e.plain_count if last else e.plain_count - MATCH_MOST - 1
@@ -170,19 +171,19 @@ hash_at :: #force_inline proc "contextless" (e: ^Encoder, at: int) -> u32 {
 	return three * 0x9E3779B1 >> (32 - HASH_BITS)
 }
 
-// Makes all places in front of `at` known.
+// Adds all bytes before `at` to the hash chains.
 @(private)
 hash_up_to :: #force_inline proc "contextless" (e: ^Encoder, at: int) {
 	for ; e.hashed < min(at, e.plain_count - MATCH_LEAST + 1); e.hashed += 1 {
 		place := u32(e.hashed) + e.base
 		head := &e.heads[hash_at(e, e.hashed)]
-		back := place - head^ // this may wrap after 4 GiB, and then only leads to bytes that are not the same
+		back := place - head^ // can be wrong once positions wrap at 4 GiB, but match_find compares the bytes anyway
 		e.links[place % WINDOW] = u16(back) if back <= WINDOW else 0
 		head^ = place
 	}
 }
 
-// The longest match for what is at `at`, if it is longer than `least`. Of several it is the nearest.
+// Finds the longest match for the bytes at `at`, and the nearest of several. A length of 0 if none is longer than `least`
 @(private)
 match_find :: proc "contextless" (e: ^Encoder, at, least: int, search: Search) -> (length, distance: int) {
 	hash_up_to(e, at)
@@ -261,7 +262,7 @@ block_clear :: proc "contextless" (e: ^Encoder) {
 	e.block_from = e.packed
 }
 
-// `behind` is the place behind what the symbol stands for.
+// `behind` is the index in `plain` after the bytes that the symbol stands for.
 @(private)
 symbol_add :: #force_inline proc "contextless" (e: ^Encoder, symbol: u32, behind: int) {
 	e.symbols[e.symbol_count] = symbol
@@ -280,8 +281,8 @@ symbol_add :: #force_inline proc "contextless" (e: ^Encoder, symbol: u32, behind
 	}
 }
 
-// 3.2.5. In both tables each code but the first ones covers twice as many values as those a few before it: four codes for
-// the same count of extra bits with lengths, and two with distances.
+// Splits a length or distance into its symbol and the extra bits: 3.2.5. This computes the tables there: after the first few
+// symbols, the number of extra bits grows by one every four symbols for lengths, and every two for distances.
 @(private)
 length_split :: #force_inline proc "contextless" (length: u32) -> (code, more: u32, extra: uint) {
 	if length == MATCH_MOST {
@@ -299,7 +300,7 @@ distance_split :: #force_inline proc "contextless" (distance: u32) -> (code, mor
 	return u32(extra) * 2 + rest >> extra, rest & (1 << extra - 1), extra
 }
 
-// Puts out the symbols, up to `e.packed`, in the shortest of the three ways.
+// Writes the current block in the shortest of the three forms, and begins the next one.
 @(private)
 block_put :: proc "contextless" (e: ^Encoder, last: bool) {
 	literals: Codes(LITERALS)
