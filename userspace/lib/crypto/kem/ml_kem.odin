@@ -1,8 +1,8 @@
 #+vet !unused-procedures
 /*
-ML-KEM-768: two sides agree on a secret that a quantum computer cannot find either. FIPS 203. No branch and
-no index depends on a secret, and nothing is divided. It owns the memory that it works in, and leaves
-nothing there. Services 25
+ML-KEM-768, a key exchange that also withstands quantum computers. FIPS 203. It is constant time: no branch and no index
+depends on a secret, and nothing is divided. It works in a global buffer, which it wipes afterwards, so only one thread of
+a program can use it. Services 25
 */
 package kem
 

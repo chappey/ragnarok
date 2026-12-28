@@ -13,7 +13,7 @@ Public_Key :: struct {
 	modulus, exponent, point: []u8, // slices of the certificate
 }
 
-// A certificate we trust, as far as we need it: DER of its name and of its SubjectPublicKeyInfo.
+// A trusted root: the DER of its name and of its SubjectPublicKeyInfo
 Root :: struct {
 	subject, key: []u8,
 }
@@ -63,8 +63,8 @@ chain_check :: proc "contextless" (chain: [][]u8, server: string, now: i64, root
 	return leaf.key, .None
 }
 
-// Which one of a chain without a path to a root lacks its issuer, and where that one says that it is: empty if it does
-// not. What is found there has to be one: is_issuer. RFC 5280, 4.2.2.1
+// The certificate at which a chain without a path to a root ends, and the URL that it names for its issuer: empty if it does
+// not. Check what is downloaded from there with is_issuer. RFC 5280, 4.2.2.1
 issuer_lacking :: proc "contextless" (chain: [][]u8, now: i64) -> (at: int, url: string) {
 	count := min(len(chain), CHAIN_MOST)
 	all: [CHAIN_MOST]Certificate
@@ -85,7 +85,7 @@ issuer_lacking :: proc "contextless" (chain: [][]u8, now: i64) -> (at: int, url:
 	return
 }
 
-// Whether `issuer` has signed `child`, and may. The name alone says nothing, as anybody can make one with that.
+// Whether `issuer` signed `child` and is allowed to. Comparing names is not enough, as anybody can make a certificate with any name.
 is_issuer :: proc "contextless" (issuer, child: []u8, now: i64) -> bool {
 	above, below: Certificate
 	above.error = certificate_read(issuer, &above)
