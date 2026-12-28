@@ -160,6 +160,7 @@ state_of :: proc "contextless" (error: zip.Error) -> State {
 folder_of :: proc "contextless" (path: string) -> string {
 	return path[:len(path) - len(filepath.base(path))]
 }
+
 /*
 The path in the archive that an address in a file of the folder `base` means, which ends with a slash. EPUB 3.3, 4.2.5
 and 5.2: https://www.w3.org/TR/epub-33/#sec-container-iri. False if it is too long, leads out of the archive, or out
