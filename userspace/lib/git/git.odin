@@ -1,10 +1,9 @@
 #+vet !unused-procedures
 /*
-Reads repositories of git: objects, packs, refs, the history, the index and what differs. Nothing that a
-repository says is ever run: no hook, filter or alias. A repository is input from
-strangers, so sizes, depths and steps have limits, and an object counts only if it has the hash that is its
-name. Files and memory come through a Host, and
-only who gives a Writer as well can change anything. Services 94
+Reads repositories of git: objects, packs, refs, the history, the index and what differs. Nothing that a repository says is
+ever run: no hook, filter or alias. A repository is input from strangers, so sizes, depths and steps have limits, and an
+object counts only if it has the hash that is its name. Files and memory come through a Host, and only who gives a Writer as
+well can change anything. Services 94
 
 The formats are those that git's own manual has: gitformat-pack(5), gitformat-loose(5), gitformat-index(5),
 gitrepository-layout(5), gitrevisions(7) and gitignore(5).
@@ -13,6 +12,7 @@ package git
 
 import "lib:crypto/hash"
 import "lib:encoding/hex"
+import "lib:strconv"
 import "lib:strings"
 
 DIR :: ".git"
@@ -242,7 +242,6 @@ id_write :: proc "contextless" (id: Id, text: ^[ID_DIGITS]u8) -> string {
 }
 
 // As their bytes are sorted
-@(private)
 compare_bytes :: proc "contextless" (a, b: string) -> int {
 	for i in 0 ..< min(len(a), len(b)) {
 		if a[i] != b[i] {
@@ -255,7 +254,6 @@ compare_bytes :: proc "contextless" (a, b: string) -> int {
 // -- Text --
 
 // Takes a line off, without its end.
-@(private)
 line_next :: proc "contextless" (rest: ^string) -> (line: string, ok: bool) {
 	if rest^ == "" {
 		return
@@ -280,18 +278,10 @@ begins :: proc "contextless" (text, start: string) -> bool {
 	return len(text) >= len(start) && text[:len(start)] == start
 }
 
+// Whether a path is somewhere below a folder, which is not "".
 @(private)
-number_read :: proc "contextless" (text: string) -> (value: u64, ok: bool) {
-	if len(text) == 0 || len(text) > 18 {
-		return
-	}
-	for i in 0 ..< len(text) {
-		if text[i] < '0' || text[i] > '9' {
-			return
-		}
-		value = value * 10 + u64(text[i] - '0')
-	}
-	return value, true
+is_below :: proc "contextless" (path, folder: string) -> bool {
+	return len(path) > len(folder) && path[len(folder)] == '/' && path[:len(folder)] == folder
 }
 
 @(private)
@@ -392,7 +382,7 @@ settings_read :: proc "contextless" (s: ^Store) -> Error {
 			case strings.equal_fold(key, "autocrlf"):   s.settings.line_ends = .Changed if yes || strings.equal_fold(value, "input") else .Kept
 			case strings.equal_fold(key, "repositoryformatversion"):
 				ok: bool
-				version, ok = number_read(value)
+				version, ok = strconv.parse_u64(value)
 				strange |= !ok
 			}
 		} else if strings.equal_fold(r.section, "extensions") {

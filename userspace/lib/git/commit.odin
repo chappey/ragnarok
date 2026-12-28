@@ -204,10 +204,6 @@ tree_write :: proc "contextless" (s: ^Store, x: ^Index, about: ^string) -> (id: 
 	about^ = ""
 	return
 
-	is_below :: proc "contextless" (path, folder: string) -> bool {
-		return len(path) > len(folder) && path[len(folder)] == '/' && path[:len(folder)] == folder
-	}
-
 	// Writes the innermost folder, and puts it into the one it is in.
 	level_end :: proc "contextless" (w: ^Tree_Writer, path: string) -> Error {
 		w.depth -= 1

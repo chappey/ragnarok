@@ -110,7 +110,7 @@ loose_read :: proc "contextless" (s: ^Store, id: Id) -> (kind: Kind, data: []u8,
 	header := to_first(string(rest[:min(len(rest), 32)]), 0)
 	name := to_first(header, ' ')
 	kind = kind_find(name)
-	size, ok := number_read(header[min(len(name) + 1, len(header)):])
+	size, ok := strconv.parse_u64(header[min(len(name) + 1, len(header)):])
 	if kind == .None || !ok || len(header) == min(len(rest), 32) {
 		return .None, nil, .Damaged
 	}
@@ -226,13 +226,13 @@ person_read :: proc "contextless" (text: string) -> (p: Person) {
 	digits := to_first(rest, ' ')
 	zone := strings.trim_controls(rest[len(digits):])
 	is_before := begins(digits, "-")
-	seconds, ok := number_read(digits[1 if is_before else 0:])
+	seconds, ok := strconv.parse_u64(digits[1 if is_before else 0:])
 	if !ok || seconds > 1 << 37 { // some 4000 years
 		return
 	}
 	p.time = -i64(seconds) if is_before else i64(seconds)
 	if len(zone) == 5 && (zone[0] == '+' || zone[0] == '-') {
-		if value, fine := number_read(zone[1:]); fine && value % 100 < 60 && value < 2400 {
+		if value, fine := strconv.parse_u64(zone[1:]); fine && value % 100 < 60 && value < 2400 {
 			p.offset_min = int(value / 100 * 60 + value % 100)
 			p.offset_min *= -1 if zone[0] == '-' else 1
 		}

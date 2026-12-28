@@ -173,8 +173,10 @@ INDEX_LOCK :: DIR + "/index.lock" // of another git
 Writes the index anew: what it had, without those that are `dropped`, and with what is `added`, which this sorts. An
 entry that is added takes the place of all with its path, and of what cannot be beside it, as a file and a folder with one
 name cannot. `began` is when whoever calls this began to look at the working files.
-gitformat-index(5), and "Use of index and Racy Git problem" in the technical notes of git: a file that was written in the second in which the index was could
-change once more and look the same, so it gets the size 0, and whoever reads it looks into the file.
+
+A file that was written in the same second as the index could change once more and look the same, so it gets the size 0, and
+whoever reads it looks into the file. gitformat-index(5), and "Use of index and Racy Git problem" in the technical notes of
+git
 */
 index_write :: proc "contextless" (s: ^Store, x: ^Index, dropped: []bool, added: []Index_Entry, began: i64) -> Error {
 	dsa.sort(added, proc "contextless" (a, b: ^Index_Entry) -> bool {
@@ -191,7 +193,7 @@ index_write :: proc "contextless" (s: ^Store, x: ^Index, dropped: []bool, added:
 				}
 			}
 		}
-		for at := index_below(x, a.path); at < len(x.entries) && is_in(x.entries[at].path, a.path); at += 1 {
+		for at := index_below(x, a.path); at < len(x.entries) && is_below(x.entries[at].path, a.path); at += 1 {
 			dropped[at] = true
 		}
 	}
@@ -235,10 +237,6 @@ index_write :: proc "contextless" (s: ^Store, x: ^Index, dropped: []bool, added:
 	}
 	file_give(s, w.buffer)
 	return file_end(s, w.error)
-
-	is_in :: proc "contextless" (path, folder: string) -> bool {
-		return len(path) > len(folder) && path[len(folder)] == '/' && path[:len(folder)] == folder
-	}
 }
 
 // The first entry that is not before a path.

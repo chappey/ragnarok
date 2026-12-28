@@ -151,7 +151,7 @@ two_put :: proc "contextless" (value: u32) {
 message_put :: proc "contextless" (message, before: string) {
 	rest := message
 	empty, is_first := 0, true
-	for line in line_next(&rest) {
+	for line in git.line_next(&rest) {
 		text := line
 		for len(text) > 0 && text[len(text) - 1] <= ' ' {
 			text = text[:len(text) - 1]
@@ -186,24 +186,11 @@ message_put :: proc "contextless" (message, before: string) {
 	}
 }
 
-line_next :: proc "contextless" (rest: ^string) -> (line: string, ok: bool) {
-	if rest^ == "" {
-		return
-	}
-	end := 0
-	for end < len(rest^) && rest[end] != '\n' {
-		end += 1
-	}
-	line = rest[:end]
-	rest^ = rest[min(end + 1, len(rest^)):]
-	return line, true
-}
-
 // The lines up to the first empty one, as one.
 subject_put :: proc "contextless" (message: string) {
 	rest := message
 	is_first := true
-	for line in line_next(&rest) {
+	for line in git.line_next(&rest) {
 		end := len(line)
 		for end > 0 && line[end - 1] <= ' ' {
 			end -= 1
@@ -369,20 +356,11 @@ refs_read :: proc "contextless" (always := false) {
 	for i in 1 ..< g_ref_count { // by their names
 		ref := g_refs[i]
 		j := i
-		for ; j > 0 && is_before(ref.name, g_refs[j - 1].name); j -= 1 {
+		for ; j > 0 && git.compare_bytes(ref.name, g_refs[j - 1].name) < 0; j -= 1 {
 			g_refs[j] = g_refs[j - 1]
 		}
 		g_refs[j] = ref
 	}
-}
-
-is_before :: proc "contextless" (a, b: string) -> bool {
-	for i in 0 ..< min(len(a), len(b)) {
-		if a[i] != b[i] {
-			return a[i] < b[i]
-		}
-	}
-	return len(a) < len(b)
 }
 
 // Behind a commit, what its names are.

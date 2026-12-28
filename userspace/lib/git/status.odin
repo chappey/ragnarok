@@ -285,6 +285,7 @@ untracked_before :: proc "contextless" (a, b: ^Untracked) -> bool {
 	}
 	return next(a, n) < next(b, n)
 }
+
 // -- One working file --
 
 @(private)
@@ -385,6 +386,7 @@ work_next :: proc "contextless" (s: ^Store, f: ^Work_File, buffer: []u8) -> (byt
 	f.last = last
 	return
 }
+
 // -- What to tell --
 
 // Two letters as in "git status --short": what the index has different from HEAD, and the working files from the index.

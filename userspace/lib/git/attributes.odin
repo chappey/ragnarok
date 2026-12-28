@@ -55,7 +55,10 @@ attributes_of :: proc "contextless" (s: ^Store, a: ^Attributes, path: string) ->
 		a.own = file_load(s, DIR + "/info/attributes", missing = true) or_return
 		a.is_own = true
 	}
-	for a.count > 0 && !holds(a.levels[a.count - 1].folder, path) {
+	for a.count > 0 {
+		if folder := a.levels[a.count - 1].folder; folder == "" || is_below(path, folder) {
+			break
+		}
 		a.count -= 1
 		file_give(s, a.levels[a.count].bytes)
 	}
@@ -77,10 +80,6 @@ attributes_of :: proc "contextless" (s: ^Store, a: ^Attributes, path: string) ->
 	}
 	attributes_read(&r, string(a.own), path, s.settings.ignore_case)
 	return
-
-	holds :: proc "contextless" (folder, path: string) -> bool {
-		return folder == "" || (len(path) > len(folder) && path[len(folder)] == '/' && path[:len(folder)] == folder)
-	}
 }
 
 @(private)

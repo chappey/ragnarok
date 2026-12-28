@@ -320,6 +320,7 @@ path_put :: proc "contextless" (before, path: string, with_blanks := false) {
 	buffer: [git.QUOTED_BYTES_MOST]u8
 	put(git.path_quote(before, path, &buffer, with_blanks, for_screen = g_columns > 0))
 }
+
 id_put :: proc "contextless" (id: git.Id) {
 	text: [git.ID_DIGITS]u8
 	put(git.id_write(id, &text))

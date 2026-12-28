@@ -3,6 +3,7 @@ package git
 
 import "lib:checksum"
 import "lib:crypto/hash"
+import "lib:strconv"
 import "lib:strings"
 
 /*
@@ -221,9 +222,9 @@ whole_tree :: proc "contextless" (text: string, count: int) -> (id: Id, ok: bool
 		return
 	}
 	line := to_first(text[1:], '\n')
-	files, is_number := number_read(to_first(line, ' '))
+	files, is_number := strconv.parse_u64(to_first(line, ' '))
 	rest := text[1 + len(line):]
-	if !is_number || int(files) != count || len(rest) < 1 + ID_BYTES {
+	if !is_number || files != u64(count) || len(rest) < 1 + ID_BYTES {
 		return
 	}
 	copy(id[:], rest[1:])
@@ -283,22 +284,18 @@ index_at :: proc "contextless" (x: ^Index, path: string) -> int {
 	return found
 }
 
-// Whether there is anything in a folder. `ignore_case`: also if it is written otherwise, which looks at all of them.
+// Whether there is anything in a folder, also if the index has its name in other case, for which all entries are looked at.
 index_has_below :: proc "contextless" (x: ^Index, folder: string) -> bool {
 	low := index_below(x, folder)
 	if low < len(x.entries) && is_below(x.entries[low].path, folder) {
 		return true
 	}
 	for e in x.entries {
-		if is_below(e.path, folder) {
+		if len(e.path) > len(folder) && e.path[len(folder)] == '/' && strings.equal_fold(e.path[:len(folder)], folder) {
 			return true
 		}
 	}
 	return false
-
-	is_below :: proc "contextless" (path, folder: string) -> bool {
-		return len(path) > len(folder) && path[len(folder)] == '/' && strings.equal_fold(path[:len(folder)], folder)
-	}
 }
 
 // Where the files in a folder begin, or would.

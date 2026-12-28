@@ -2,6 +2,7 @@
 package git
 
 import "lib:encoding/hex"
+import "lib:strconv"
 import "lib:strings"
 
 // Names of commits: branches, tags and HEAD, each a file or a line in packed-refs, and what people type to tell which
@@ -199,18 +200,11 @@ revision_read :: proc "contextless" (s: ^Store, text: string) -> (id: Id, error:
 			id, _ = peel(s, id, kind) or_return
 			continue
 		}
-		digits := 0
-		for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
-			digits += 1
+		number, digits := strconv.read_u64(rest)
+		if digits == 0 {
+			number = 1
 		}
-		number := u64(1)
-		if digits > 0 {
-			ok: bool
-			if number, ok = number_read(rest[:digits]); !ok {
-				return id, .Missing
-			}
-			rest = rest[digits:]
-		}
+		rest = rest[digits:]
 		if rest != "" && rest[0] != '~' && rest[0] != '^' {
 			return id, .Missing
 		}
