@@ -24,6 +24,7 @@ USAGE :: `Commands:
     --rebuild       build all of it anew, or --force
     --all           also the programs that are put away
   check      have the compiler look at everything, also at meta/ for Windows and Linux, without building
+  later      list what the libraries leave out for now, and when it will be needed
   self-test  build the system, boot it on 1 core and on 8, and have it go through the scripts in meta/self-test
     --script=<name> [--cores=<n>]
                     only that one, with what was built last
@@ -102,6 +103,8 @@ main :: proc() {
 		vm.debug(vm.options_read(rest, builds = true, profile = .Debug))
 	case "check":
 		build.check(rest)
+	case "later":
+		build.later_list()
 	case "self-test":
 		self_test.self_test(rest)
 	case "keygen":

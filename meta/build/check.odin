@@ -7,7 +7,8 @@ import "core:strings"
 import "core:time"
 import "../host"
 
-// Compiles every package with all vet flags, for both hosts, without building an image, and checks document citations and licenses.
+// Compiles every package with all vet flags, for both hosts, without building an image, and checks document citations, licenses, and
+// the rules for libraries.
 
 check :: proc(args: []string) {
 	o, rest := options_take(args)
@@ -21,6 +22,7 @@ check :: proc(args: []string) {
 	}
 	faults := docs_check()
 	misshapen := pages_check()
+	scattered := library_check()
 	unlicensed := licenses_check("kernel") + licenses_check("userspace")
 	names := host.concat(PROGRAMS, AWAY)
 	for name in names[:EMBEDDED] {
@@ -43,6 +45,9 @@ check :: proc(args: []string) {
 	docs_fail(faults)
 	if misshapen > 0 {
 		host.fail("%d faults in the pages of man", misshapen)
+	}
+	if scattered > 0 {
+		host.fail("%d faults against docs/library-design.md", scattered)
 	}
 	if unlicensed > 0 {
 		host.fail("%d folders have material from others and no LICENSE", unlicensed)

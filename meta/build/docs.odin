@@ -170,7 +170,6 @@ number_text :: proc(n: manual.Number) -> string {
 }
 
 // All files below a folder that can cite something.
-@(private = "file")
 files_below :: proc(folder: string, paths: ^[dynamic]string) {
 	infos, err := os.read_all_directory_by_path(folder, context.allocator)
 	if err != nil {

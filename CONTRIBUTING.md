@@ -1,6 +1,6 @@
 # Contributing
 
-How a change gets into this repository. How code should look is in [docs/coding-style.md](docs/coding-style.md).
+How a change gets into this repository. How code should look is in [docs/coding-style.md](docs/coding-style.md), and what belongs into a library in [docs/library-design.md](docs/library-design.md).
 
 ## Before Each Commit
 
