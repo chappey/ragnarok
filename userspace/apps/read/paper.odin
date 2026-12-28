@@ -1,7 +1,8 @@
 package read
 
-import "lib:document/pdf"
+import "lib:document/model"
 import "lib:document/pdf_export"
+import "lib:document/pdf"
 import "lib:encoding/xml"
 import "lib:fmt"
 import "lib:ipc"
@@ -108,7 +109,7 @@ block_get :: proc "contextless" (user_ptr: rawptr, index: int) -> (to: pdf.Prose
 		bars       = block.bars,
 		gap        = int(block.gap),
 		table      = int(block.table),
-		opens_page = block.gap >= GAP_CHAPTER, // a chapter of a book
+		opens_page = block.gap >= model.GAP_CHAPTER, // a chapter of a book
 		is_entry   = block.kind == .Heading || block.opens_chapter,
 		level      = int(block.level),
 	}
@@ -127,9 +128,9 @@ block_get :: proc "contextless" (user_ptr: rawptr, index: int) -> (to: pdf.Prose
 	}
 	switch block.number {
 	case 0:      to.marker = string(block.marker[:block.marker_count])
-	case BULLET: to.marker = "•" if block.left <= 3 else "◦"
-	case TASK:   to.marker = pdf.PROSE_TASK
-	case DONE:   to.marker = pdf.PROSE_DONE
+	case model.BULLET: to.marker = "•" if block.left <= 3 else "◦"
+	case model.TASK:   to.marker = pdf.PROSE_TASK
+	case model.DONE:   to.marker = pdf.PROSE_DONE
 	case:
 		digits: [20]u8
 		count := copy(g_marker[:], fmt.format_u64(&digits, u64(block.number)))
@@ -144,10 +145,10 @@ look_get :: proc "contextless" (user_ptr: rawptr, index, at: int) -> (look: pdf.
 	f := &(^Document)(user_ptr).flow
 	block := &f.blocks[index]
 	place, end := int(block.first) + at, int(block.end)
-	if block.number == DONE && block.kind != .Picture {
+	if block.number == model.DONE && block.kind != .Picture {
 		look.style = {.Struck, .Muted}
 	}
-	if span := span_find(f, place); span < f.span_count {
+	if span := model.span_find(f, place); span < f.span_count {
 		if s := f.spans[span]; int(s.first) > place {
 			end = min(end, int(s.first))
 		} else {

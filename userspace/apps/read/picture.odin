@@ -1,5 +1,6 @@
 package read
 
+import "lib:document/model"
 import "lib:document/office"
 import "lib:draw"
 import "lib:draw/image"
@@ -39,7 +40,7 @@ Fitted :: struct {
 }
 
 // How large it is in the window
-picture_size :: proc "contextless" (f: ^Flow, block: ^Block) -> (size: [2]int) {
+picture_size :: proc "contextless" (f: ^Flow, block: ^model.Block) -> (size: [2]int) {
 	p := &f.pictures[block.number]
 	size = p.natural if p.natural.x > 0 && p.natural.y > 0 else p.size
 	size = size * f.size / 16 // our choice: 1/96 of an inch is a pixel for letters of that size
@@ -154,7 +155,7 @@ picture_decode :: proc "contextless" (bytes: []u8, head: image.Picture, by: int,
 }
 
 // Draws one, made to fit if there is room for that, or else as it comes.
-picture_draw :: proc "contextless" (d: ^Document, to: draw.Surface, block: ^Block, x, y: int, is_found: bool) {
+picture_draw :: proc "contextless" (d: ^Document, to: draw.Surface, block: ^model.Block, x, y: int, is_found: bool) {
 	f := &d.flow
 	p, size := &f.pictures[block.number], picture_size(f, block)
 	if is_found {

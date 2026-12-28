@@ -1,5 +1,6 @@
 package read
 
+import "lib:document/model"
 import "lib:encoding/charset"
 import "lib:encoding/ini"
 import "lib:fmt"
@@ -138,7 +139,7 @@ place_fit :: proc "contextless" (d: ^Document, p: Place) -> (fits: Place, is_the
 	for at > 0 && d.flow.text[at] & 0xC0 == 0x80 {
 		at -= 1
 	}
-	return {block_of(&d.flow, at), at, p.part}, p.at < d.flow.count
+	return {model.block_find(&d.flow, at), at, p.part}, p.at < d.flow.count
 }
 
 @(private = "file")

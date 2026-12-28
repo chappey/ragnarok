@@ -1,6 +1,9 @@
 package read
 
+import "lib:document/markdown"
+import "lib:document/model"
 import "lib:document/office"
+import "lib:document/plain"
 import "lib:draw"
 import "lib:encoding/charset"
 import "lib:encoding/xml"
@@ -72,7 +75,7 @@ g_versions: u32
 g_taken: int // bytes of all pieces, and of the tiles
 g_wrong: ui.Phrase // why the last one could not be loaded
 g_epub: Epub
-g_markdown: Markdown
+g_markdown: markdown.Reader
 g_encoding: charset.Encoding // that the user wants a text read as which does not say itself; .Unknown: UTF-8
 
 document :: proc "contextless" () -> ^Document {
@@ -190,10 +193,10 @@ head_has :: proc "contextless" (head, what: string) -> bool {
 @(private = "file")
 book_take :: proc "contextless" (d: ^Document, bytes: int) -> bool {
 	blocks, spans := min(bytes / 2 + 16, BLOCKS_MOST), min(bytes / 2 + 16, SPANS_MOST)
-	steps := (bytes + (int(GAP_CHAPTER) + 1) * blocks) / INDEX_LINES + 2
+	steps := (bytes + (int(model.GAP_CHAPTER) + 1) * blocks) / INDEX_LINES + 2
 	text_at := piece_take(d, bytes)
-	blocks_at := ([^]Block)(piece_take(d, blocks * size_of(Block)))
-	spans_at := ([^]Span)(piece_take(d, spans * size_of(Span)))
+	blocks_at := ([^]model.Block)(piece_take(d, blocks * size_of(model.Block)))
+	spans_at := ([^]model.Span)(piece_take(d, spans * size_of(model.Span)))
 	index_at := ([^]Step)(piece_take(d, steps * size_of(Step)))
 	if text_at == nil || blocks_at == nil || spans_at == nil || index_at == nil {
 		return wrong_set("There is not enough memory for it")
@@ -204,7 +207,7 @@ book_take :: proc "contextless" (d: ^Document, bytes: int) -> bool {
 
 // Room for its links
 links_take :: proc "contextless" (d: ^Document) -> bool {
-	links_at := ([^]Link)(piece_take(d, REFERENCES_MOST * size_of(Link)))
+	links_at := ([^]model.Link)(piece_take(d, REFERENCES_MOST * size_of(model.Link)))
 	addresses_at := piece_take(d, ADDRESS_BYTES)
 	if links_at == nil || addresses_at == nil {
 		return false
@@ -256,9 +259,9 @@ text_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64, pat
 	}
 	if is_markdown {
 		cites_begin(files, path, name, text)
-		markdown_read(&g_markdown, &d.flow, text)
+		markdown.read(&g_markdown, &d.flow, text, CITE_HOOKS)
 	} else {
-		plain_read(&d.flow, text)
+		plain.read(&d.flow, text)
 	}
 	d.flow.is_cut ||= count > TEXT_BYTES
 	if raw_data(text) != raw_data(bytes) { // it was in another encoding
@@ -360,7 +363,7 @@ place_moved :: proc "contextless" (old, new: ^Document, c: Change, p: Place) -> 
 		}
 	}
 	p.at = clamp(p.at, 0, max(len(b) - 1, 0))
-	p.unit = block_of(&new.flow, p.at)
+	p.unit = model.block_find(&new.flow, p.at)
 	return p
 }
 

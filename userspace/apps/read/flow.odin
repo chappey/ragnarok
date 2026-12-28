@@ -1,5 +1,6 @@
 package read
 
+import "lib:document/model"
 import "lib:draw"
 import "lib:encoding/xml"
 import "lib:fmt"
@@ -27,7 +28,7 @@ Step :: struct {
 }
 
 Flow :: struct {
-	using book: Book,
+	using content: model.Document,
 	index:       []Step,
 	steps:       int, // of `index` that are used
 	width:       int, // 0: there are no lines yet
@@ -48,7 +49,7 @@ Line :: struct {
 	is_first:   bool, // of its block
 }
 
-type_of :: proc "contextless" (block: ^Block) -> Type_Name {
+type_of :: proc "contextless" (block: ^model.Block) -> Type_Name {
 	switch block.kind {
 	case .Heading:              return .Title if block.level == 1 else .Section if block.level == 2 else .Part
 	case .Code, .Row:           return .Code
@@ -67,12 +68,12 @@ line_height :: proc "contextless" (name: Type_Name) -> int {
 }
 
 // The pixels in front of a block. In a very narrow window they give way to the text.
-left_of :: proc "contextless" (block: ^Block, width: int) -> int {
+left_of :: proc "contextless" (block: ^model.Block, width: int) -> int {
 	return min(int(block.left) * int(g_type[.Body].size) * 6 / 10, width / 3)
 }
 
 // By how much every line of a block but the first is moved in further
-hang_of :: proc "contextless" (block: ^Block, width: int) -> int {
+hang_of :: proc "contextless" (block: ^model.Block, width: int) -> int {
 	size := int(g_type[.Body].size)
 	return size if block.kind == .Row && width >= 16 * size else 0
 }
@@ -80,18 +81,18 @@ hang_of :: proc "contextless" (block: ^Block, width: int) -> int {
 // Letters as they are drawn: goes through the text of a block along with its spans.
 Pen :: struct {
 	f:     ^Flow,
-	block: ^Block,
+	block: ^model.Block,
 	base:  Type_Name,
 	span:  int,
-	style: Style,
+	style: model.Style,
 	table: ^Table, // of a row that begins here, or nil
 	sign:  int, // the next one of it
 	x:     int, // so far, in 1/64 of a pixel
 	skip:  int, // how much of the width of the letter is in front of it
 }
 
-pen_open :: proc "contextless" (f: ^Flow, block: ^Block, at: int) -> Pen {
-	p := Pen{f = f, block = block, base = type_of(block), span = span_find(f, at)}
+pen_open :: proc "contextless" (f: ^Flow, block: ^model.Block, at: int) -> Pen {
+	p := Pen{f = f, block = block, base = type_of(block), span = model.span_find(f, at)}
 	if block.table > 0 && at == int(block.first) {
 		p.table = &f.tables[block.table - 1]
 	}
@@ -114,7 +115,7 @@ pen_next :: proc "contextless" (p: ^Pen, at: ^int) -> (char: rune, name: Type_Na
 	name = .Code if .Code in p.style && p.base == .Body else p.base
 	width = char_width(name, char, .Strong in p.style || p.block.kind == .Heading)
 	p.skip = 0
-	if p.table != nil && char == CELL_SIGN && p.sign < p.table.count {
+	if p.table != nil && char == model.CELL_SIGN && p.sign < p.table.count {
 		p.skip = max(p.table.stops[p.sign] - p.x, 0)
 		p.sign += 1
 	}
@@ -126,7 +127,7 @@ pen_next :: proc "contextless" (p: ^Pen, at: ^int) -> (char: rune, name: Type_Na
 // Ends a line behind the last word that has room, and says where the next begins. Only spaces and a '\n' are ever
 // between the two. A word that is longer than the line is broken.
 @(private = "file")
-line_wrap :: proc "contextless" (f: ^Flow, block: ^Block, from, room: int) -> (end, next: int) {
+line_wrap :: proc "contextless" (f: ^Flow, block: ^model.Block, from, room: int) -> (end, next: int) {
 	pen := pen_open(f, block, from)
 	whole_words, stop := block.kind != .Code, int(block.end)
 	text := f.text
@@ -401,7 +402,7 @@ line_draw :: proc "contextless" (d: ^Document, to: draw.Surface, line: Line, pag
 			}
 			pen_x += width
 		}
-		if pass == 1 && block.number == DONE {
+		if pass == 1 && block.number == model.DONE {
 			draw.fill(to, {x, pen_y - g_type[name].ascent * 3 / 10, pen_x >> 6 - x, 1}, theme.MUTED_HI)
 		}
 	}
@@ -412,15 +413,15 @@ line_draw :: proc "contextless" (d: ^Document, to: draw.Surface, line: Line, pag
 }
 
 @(private = "file")
-marker_draw :: proc "contextless" (to: draw.Surface, block: ^Block, x, y: int) {
+marker_draw :: proc "contextless" (to: draw.Surface, block: ^model.Block, x, y: int) {
 	digits: [20]u8
 	text, has_dot := "•" if block.left <= 3 else "◦", false
 	switch block.number {
 	case 0: text = string(block.marker[:block.marker_count])
-	case BULLET:
-	case TASK, DONE:
+	case model.BULLET:
+	case model.TASK, model.DONE:
 		size := g_type[.Body].ascent * 7 / 8 // our choice, in the middle of the small letters
-		ui.task_box(to, {x - size - (char_width(.Body, ' ', false) >> 6) - 2, y - g_type[.Body].ascent * 36 / 100 - size / 2, size, size}, block.number == DONE)
+		ui.task_box(to, {x - size - (char_width(.Body, ' ', false) >> 6) - 2, y - g_type[.Body].ascent * 36 / 100 - size / 2, size, size}, block.number == model.DONE)
 		return
 	case:
 		text, has_dot = fmt.format_u64(&digits, u64(block.number)), true
@@ -444,14 +445,14 @@ marker_draw :: proc "contextless" (to: draw.Surface, block: ^Block, x, y: int) {
 }
 
 @(private = "file")
-color_of :: proc "contextless" (block: ^Block, style: Style, char: rune) -> u32 {
+color_of :: proc "contextless" (block: ^model.Block, style: model.Style, char: rune) -> u32 {
 	switch {
 	case .Link in style:       return theme.ACCENT
-	case block.number == DONE: return theme.MUTED_HI
+	case block.number == model.DONE: return theme.MUTED_HI
 	case .Code in style: return theme.CODE_STRING
 	case block.kind == .Heading:
 		return theme.FG_HI if block.level > 2 else theme.ACCENT
-	case block.kind == .Row && char == CELL_SIGN: return theme.MUTED
+	case block.kind == .Row && char == model.CELL_SIGN: return theme.MUTED
 	case .Strong in style:                        return theme.FG_HI
 	}
 	return theme.FG

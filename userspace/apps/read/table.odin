@@ -1,5 +1,7 @@
 package read
 
+import "lib:document/model"
+
 /*
 Tables of a book, whose rows are blocks of text with a sign between two cells. Here the signs of all rows come to stand
 one below the other: a sign is moved to the right by what its cell lacks. The text stays as it is, so the search and
@@ -49,7 +51,7 @@ tables_settle :: proc "contextless" (f: ^Flow) {
 			column, x := 0, 0
 			for at := int(block.first); at < int(block.end) && !is_wide; {
 				char, _, width := pen_next(&pen, &at)
-				if char != CELL_SIGN {
+				if char != model.CELL_SIGN {
 					x += width
 					continue
 				}
@@ -62,7 +64,7 @@ tables_settle :: proc "contextless" (f: ^Flow) {
 				count = max(count, column)
 			}
 		}
-		sign, x := char_width(.Code, CELL_SIGN, false), 0
+		sign, x := char_width(.Code, model.CELL_SIGN, false), 0
 		room := (f.width - left_of(&f.blocks[t.first], f.width)) * 64
 		for i in 0 ..< (count if !is_wide else 0) {
 			x += cells[i]

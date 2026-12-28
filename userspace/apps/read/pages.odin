@@ -1,5 +1,6 @@
 package read
 
+import "lib:document/model"
 import "lib:document/pdf"
 import "lib:draw"
 import "lib:fmt"
@@ -141,7 +142,7 @@ paged_load :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64) ->
 
 target_place :: proc "contextless" (t: pdf.Target) -> Place {
 	if document().form == .Lines { // it is a byte of the text there
-		return {block_of(&document().flow, t.page), t.page, 0}
+		return {model.block_find(&document().flow, t.page), t.page, 0}
 	}
 	return {t.page, 0, max(t.y - 8, 0) if t.has_y else 0}
 }

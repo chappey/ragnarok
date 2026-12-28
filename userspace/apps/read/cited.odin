@@ -1,6 +1,8 @@
 package read
 
 import "lib:document/bundle"
+import "lib:document/markdown"
+import "lib:document/model"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:system/manual"
@@ -22,6 +24,8 @@ g_cites: struct {
 	others:   bit_set[0 ..< len(manual.documents); u16], // that can be opened
 	sections: [SECTIONS_MOST]manual.Number,
 	count:    int,
+	reader:   manual.Reader, // of the paragraph that is being read
+	address:  [64]u8, // of its last link
 }
 @(private = "file")
 g_trail: [TRAIL_MOST]struct { // the documents that led here
@@ -76,12 +80,33 @@ file_of :: proc "contextless" (document: int, buffer: ^[32]u8) -> string {
 	return name
 }
 
-cites_reader :: proc "contextless" (text: string) -> manual.Reader {
-	return {text = text if g_cites.is_ours else "", has_own = true}
+// What Markdown asks for while it reads one of our documents
+CITE_HOOKS :: markdown.Hooks{cites_read, cite_link_next, section_anchor}
+
+@(private = "file")
+cites_read :: proc "contextless" (text: string) {
+	g_cites.reader = {text = text if g_cites.is_ours else "", has_own = true}
+}
+
+// The next citation as a link, such as services.md#22.13
+@(private = "file")
+cite_link_next :: proc "contextless" () -> (link: markdown.Auto_Link, ok: bool) {
+	g := &g_cites
+	c := cite_next(&g.reader) or_return
+	is_own := c.document == manual.OWN || c.document == g.own
+	buffer: [32]u8
+	name := file_of(g.own if is_own else c.document, &buffer)
+	link = {first = c.from, end = c.to, target = section_hash(c.number) if is_own else 0}
+	link.address = fmt.bprintf(g.address[:], "%s#%i", name, c.number.section)
+	if c.number.point > 0 {
+		link.address = fmt.bprintf(g.address[:], "%s#%i.%i", name, c.number.section, c.number.point)
+	}
+	return link, true
 }
 
 // The next citation that leads somewhere
-cites_next :: proc "contextless" (r: ^manual.Reader) -> (c: manual.Citation, ok: bool) {
+@(private = "file")
+cite_next :: proc "contextless" (r: ^manual.Reader) -> (c: manual.Citation, ok: bool) {
 	next: for {
 		c = manual.next(r) or_return
 		if c.document != manual.OWN && c.document != g_cites.own {
@@ -98,31 +123,15 @@ cites_next :: proc "contextless" (r: ^manual.Reader) -> (c: manual.Citation, ok:
 	}
 }
 
-// A link from there to the end of the book so far
-cites_put :: proc "contextless" (b: ^Book, from: int, c: manual.Citation) {
-	buffer: [32]u8
-	address: [64]u8
-	name := file_of(g_cites.own if c.document == manual.OWN else c.document, &buffer)
-	text := fmt.bprintf(address[:], "%s#%i", name, c.number.section)
-	if c.number.point > 0 {
-		text = fmt.bprintf(address[:], "%s#%i.%i", name, c.number.section, c.number.point)
-	}
-	count := b.link_count
-	link_make(b, from, text, has_signs = false)
-	if b.link_count > count && (c.document == manual.OWN || c.document == g_cites.own) {
-		b.links[count].target = section_hash(c.number)
-	}
-}
-
 // The number that a block begins with, if it is a heading or if that is in strong letters. Zero if there is none.
-section_of :: proc "contextless" (b: ^Book, block: ^Block) -> (number: manual.Number) {
+section_of :: proc "contextless" (b: ^model.Document, block: ^model.Block) -> (number: manual.Number) {
 	first := int(block.first)
 	text := string(b.text[first:block.end])
 	if text == "" || text[0] < '1' || text[0] > '9' {
 		return
 	}
 	if block.kind != .Heading {
-		span := span_find(b, first)
+		span := model.span_find(b, first)
 		if span == b.span_count || int(b.spans[span].first) > first || .Strong not_in b.spans[span].style {
 			return
 		}
@@ -134,7 +143,14 @@ section_of :: proc "contextless" (b: ^Book, block: ^Block) -> (number: manual.Nu
 	return
 }
 
+@(private = "file")
+section_anchor :: proc "contextless" (b: ^model.Document, block: ^model.Block) -> u32 {
+	number := section_of(b, block)
+	return section_hash(number) if number != {} else 0
+}
+
 // No heading has a name such as these.
+@(private = "file")
 section_hash :: proc "contextless" (number: manual.Number) -> u32 {
 	buffer: [24]u8
 	return max(bundle.name_hash(fmt.bprintf(buffer[:], "\x01%i.%i", number.section, number.point)), 1)
@@ -172,7 +188,9 @@ cited_open :: proc "contextless" (link: string) -> bool {
 	if _, digits := manual.number_read(anchor); digits == len(anchor) {
 		place = section_find(d, anchor)
 	} else {
-		place = heading_find(&d.flow, anchor)
+		if i, found := markdown.heading_find(&d.flow, anchor); found {
+			place = {i, int(d.flow.blocks[i].first), 0}
+		}
 	}
 	g_note = ""
 	if place == {} {

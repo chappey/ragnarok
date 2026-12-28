@@ -1,6 +1,7 @@
 package read
 
 import "lib:document/bundle"
+import "lib:document/model"
 import "lib:document/office"
 import "lib:document/pdf"
 import "lib:encoding/xml"
@@ -31,7 +32,7 @@ Spot :: struct {
 Held :: struct {
 	value: u32,
 	kind:  enum u8 {Letter, Line, Link, Link_End, Place},
-	style: Style,
+	style: model.Style,
 }
 
 @(private = "file")
@@ -128,7 +129,7 @@ word_read :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64) -> 
 	if b.block_count == 0 && error != .None && error != .Stopped {
 		return error, office.error_text(w, error)
 	}
-	block_end(b)
+	model.block_end(b)
 	b.next = {}
 	b.is_cut ||= error == .Too_Long
 	b.damaged += 1 if error != .None && error != .Stopped && error != .Too_Long else 0
@@ -161,10 +162,10 @@ put :: proc "contextless" (r: ^Reader, h: Held) {
 }
 
 @(private = "file")
-held_do :: proc "contextless" (b: ^Book, h: Held) {
+held_do :: proc "contextless" (b: ^model.Document, h: Held) {
 	switch h.kind {
-	case .Letter: letter_put(b, rune(h.value), h.style)
-	case .Line:   break_put(b)
+	case .Letter: model.char_put(b, rune(h.value), h.style)
+	case .Line:   model.break_put(b)
 	case .Link: // all of it is known but where it begins, which matters once it is counted
 		b.links[h.value].first = u32(b.count)
 	case .Link_End: b.links[h.value].end = u32(b.count)
@@ -188,26 +189,26 @@ cell_begin :: proc "contextless" (r: ^Reader, columns: int) {
 @(private = "file")
 row_flush :: proc "contextless" (r: ^Reader) {
 	b := r.b
-	block_end(b)
+	model.block_end(b)
 	is_form := r.columns > SPANS_SHOWN && 2 * r.cell_count <= r.columns // most of its cells take several columns
 	for cell in r.cells[:r.cell_count if is_form else 0] { // so each stands alone
 		b.next = {}
 		for h in g_held[cell.at:cell.end] {
 			if h.kind == .Line {
-				block_end(b)
+				model.block_end(b)
 			} else {
 				held_do(b, h)
 			}
 		}
-		block_end(b)
+		model.block_end(b)
 	}
 	for is_more := !is_form; is_more && !b.is_cut; {
 		is_more = false
-		block_end(b)
+		model.block_end(b)
 		b.next = {kind = .Row}
 		for &cell in r.cells[:r.cell_count] {
 			for _ in 0 ..< cell.columns {
-				cell_end(b)
+				model.cell_end(b)
 			}
 			for cell.at < cell.end {
 				h := g_held[cell.at]
@@ -220,12 +221,12 @@ row_flush :: proc "contextless" (r: ^Reader) {
 			is_more |= cell.at < cell.end
 		}
 	}
-	block_end(b)
+	model.block_end(b)
 	r.cell_count, g_held_count, r.has_text = 0, 0, false
 }
 
 @(private = "file")
-text_put :: proc "contextless" (r: ^Reader, text: string, style: Style = {}, is_raw := true) {
+text_put :: proc "contextless" (r: ^Reader, text: string, style: model.Style = {}, is_raw := true) {
 	for at := 0; at < len(text); {
 		put(r, {value = u32(xml.char_next(text, &at, !is_raw)), style = style})
 	}
@@ -235,7 +236,7 @@ text_put :: proc "contextless" (r: ^Reader, text: string, style: Style = {}, is_
 @(private = "file")
 boundary :: proc "contextless" (r: ^Reader) {
 	if !r.in_row {
-		block_end(r.b)
+		model.block_end(r.b)
 	} else if r.has_text {
 		put(r, {kind = .Line})
 		r.has_text = false
@@ -250,11 +251,11 @@ piece_put :: proc "contextless" (user_ptr: rawptr, p: ^office.Piece) -> bool {
 	case .Paragraph: paragraph_begin(r, p)
 	case .Paragraph_End:
 		if !r.in_row && !b.is_open && r.left == 0 {
-			gap_want(b, 1) // an empty one is there for its room
+			model.gap_want(b, 1) // an empty one is there for its room
 		}
 		boundary(r)
 	case .Text:
-		style: Style
+		style: model.Style
 		style += {.Strong} if .Strong in p.look || r.is_strong else {}
 		style += {.Emphasis} if .Emphasis in p.look else {}
 		style += {.Link} if r.in_link else {}
@@ -269,7 +270,7 @@ piece_put :: proc "contextless" (user_ptr: rawptr, p: ^office.Piece) -> bool {
 		if r.in_row {
 			boundary(r)
 		} else {
-			break_put(b)
+			model.break_put(b)
 		}
 	case .Table:
 		is_grid := p.number > 1
@@ -279,8 +280,8 @@ piece_put :: proc "contextless" (user_ptr: rawptr, p: ^office.Piece) -> bool {
 			r.grids += 1
 			if r.grids == 1 {
 				r.columns = p.number
-				block_end(b)
-				gap_want(b, 1)
+				model.block_end(b)
+				model.gap_want(b, 1)
 			}
 		}
 	case .Table_End:
@@ -288,7 +289,7 @@ piece_put :: proc "contextless" (user_ptr: rawptr, p: ^office.Piece) -> bool {
 		if r.tables[r.table_count] {
 			r.grids -= 1
 			if r.grids == 0 {
-				gap_want(b, 1)
+				model.gap_want(b, 1)
 				r.left = 0
 			}
 		}
@@ -341,7 +342,7 @@ piece_put :: proc "contextless" (user_ptr: rawptr, p: ^office.Piece) -> bool {
 			r.in_link = true
 			put(r, {kind = .Link, value = u32(b.link_count)})
 		}
-		LINK :: Style{.Link}
+		LINK :: model.Style{.Link}
 		text_put(r, "[", LINK)
 		text_put(r, p.text, LINK)
 		text_put(r, "]", LINK)
@@ -351,11 +352,11 @@ piece_put :: proc "contextless" (user_ptr: rawptr, p: ^office.Piece) -> bool {
 	case .Note_Text:
 		if !r.has_notes {
 			r.has_notes = true
-			block_end(b)
+			model.block_end(b)
 			b.next = {}
-			rule_put(b)
+			model.rule_put(b)
 		}
-		block_end(b)
+		model.block_end(b)
 		put(r, {kind = .Place, value = note_hash(p.text)})
 		r.note_count = copy(r.note[:len(r.note) - 1], p.text)
 		r.note_count += copy(r.note[r.note_count:], ".")
@@ -380,21 +381,21 @@ paragraph_begin :: proc "contextless" (r: ^Reader, p: ^office.Piece) {
 	left := p.left if p.left > 0 || note == "" else 1
 	marker := "" // for the text, as it has no room in front, or that is taken
 	if p.is_apart && !(left > 0 && r.left > 0) || (left > 0) != (r.left > 0) {
-		gap_want(b, 1)
+		model.gap_want(b, 1)
 	}
 	r.left = left
 	switch {
 	case p.level > 0:
 		b.next.kind, b.next.level = .Heading, u8(min(p.level, 6))
-		gap_want(b, 1)
+		model.gap_want(b, 1)
 		marker = "" if p.number == office.BULLET else p.marker
 		r.left = 0
 	case p.number == office.BULLET:
-		b.next.number = BULLET
-		b.next.left = u8(min(3 * left, LEFT_MOST))
+		b.next.number = model.BULLET
+		b.next.left = u8(min(3 * left, model.LEFT_MOST))
 	case p.left > 0:
 		columns := 4 if len(p.marker) <= 3 else len(p.marker) + 2
-		b.next.left = u8(min(4 * (left - 1) + min(columns, 10), LEFT_MOST))
+		b.next.left = u8(min(4 * (left - 1) + min(columns, 10), model.LEFT_MOST))
 		if len(p.marker) <= len(b.next.marker) {
 			b.next.marker_count = u8(copy(b.next.marker[:], p.marker))
 		} else {
@@ -408,7 +409,7 @@ paragraph_begin :: proc "contextless" (r: ^Reader, p: ^office.Piece) {
 		}
 	}
 	if p.is_quote {
-		quote_shape(&b.next)
+		model.quote_indent(&b.next)
 	}
 	marker_put(r, note)
 	marker_put(r, marker)
@@ -559,12 +560,12 @@ picture_name :: proc "contextless" (r: ^Reader, kind, about: string) {
 @(private = "file")
 picture_block :: proc "contextless" (r: ^Reader, index: int) {
 	b := r.b
-	block_end(b)
+	model.block_end(b)
 	kept := b.next
 	b.next = {kind = .Picture, number = u32(index), left = kept.left, bars = kept.bars}
 	p := &b.pictures[index]
 	picture_name(r, "Picture", string(p.about[:p.about_count]))
-	block_end(b)
+	model.block_end(b)
 	b.next = kept
 }
 
@@ -592,8 +593,8 @@ losses_put :: proc "contextless" (d: ^Document) {
 		return
 	}
 	b.next = {}
-	rule_put(b)
-	EMPHASIS :: Style{.Emphasis}
+	model.rule_put(b)
+	EMPHASIS :: model.Style{.Emphasis}
 	r := Reader{d = d, b = b}
 	text_put(&r, "Somebody has still to accept or reject changes in it. They are shown as if all were accepted. " if .Changes in d.extras else "", EMPHASIS)
 	text_put(&r, "Its equations are written in one line. " if .Equations in d.extras else "", EMPHASIS)
@@ -603,5 +604,5 @@ losses_put :: proc "contextless" (d: ^Document) {
 		text_put(&r, ui.phrase_text(&hidden), EMPHASIS)
 		text_put(&r, ".", EMPHASIS)
 	}
-	block_end(b)
+	model.block_end(b)
 }

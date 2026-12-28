@@ -1,5 +1,6 @@
-package read
+package xhtml
 
+import "lib:document/model"
 import "lib:encoding/xml"
 import "lib:fmt"
 
@@ -67,7 +68,7 @@ FRAMES_MOST :: 32 // our choice: elements within each other that change how a bl
 @(private = "file")
 Frame :: struct {
 	element: Element,
-	shape:   Block,
+	shape:   model.Block,
 	keeps:   bool,
 	number:  u32, // of the last item in this list
 	in_row:  bool,
@@ -76,7 +77,7 @@ Frame :: struct {
 
 @(private = "file")
 Reader :: struct {
-	b:          ^Book,
+	d:          ^model.Document,
 	frames:     [FRAMES_MOST]Frame,
 	depth:      int,
 	too_deep:   int, // open elements that have no frame
@@ -86,14 +87,14 @@ Reader :: struct {
 	cell_start: int, // in the text
 }
 
-xhtml_read :: proc "contextless" (b: ^Book, text: string) {
-	r := Reader{b = b}
+read :: proc "contextless" (d: ^model.Document, text: string) {
+	r := Reader{d = d}
 	s := xml.Scanner{text = text}
-	b.next, b.keeps_spaces = {}, false
+	d.next, d.keeps_spaces = {}, false
 	hidden: string // the element whose text does not count
 	hidden_at, hidden_depth := 0, 0
 	never_hidden := false
-	for !b.is_cut {
+	for !d.is_cut {
 		t, ok := xml.token_next(&s)
 		if !ok {
 			if hidden == "" {
@@ -110,13 +111,13 @@ xhtml_read :: proc "contextless" (b: ^Book, text: string) {
 			continue
 		}
 		if t.kind == .Text {
-			style: Style
+			style: model.Style
 			style += {.Strong} if r.open[.Strong] > 0 else {}
 			style += {.Emphasis} if r.open[.Emphasis] > 0 else {}
 			style += {.Code} if r.open[.Code] > 0 else {}
 			style += {.Link} if r.open[.Link] > 0 else {}
 			for at := 0; at < len(t.text); {
-				letter_put(b, xml.char_next(t.text, &at, !t.is_raw), style)
+				model.char_put(d, xml.char_next(t.text, &at, !t.is_raw), style)
 			}
 			continue
 		}
@@ -134,18 +135,18 @@ xhtml_read :: proc "contextless" (b: ^Book, text: string) {
 			}
 		}
 	}
-	block_end(b)
-	b.next, b.keeps_spaces = {}, false
+	model.block_end(d)
+	d.next, d.keeps_spaces = {}, false
 }
 
 // Ends the block. In a table all of a row is one, so there it only ends the line.
 @(private = "file")
 boundary :: proc "contextless" (r: ^Reader, gap: u8 = 0) {
 	if !r.in_row {
-		block_end(r.b)
-		gap_want(r.b, gap)
-	} else if r.b.count > r.cell_start && r.b.breaks == 0 && r.b.cells == 0 {
-		break_put(r.b)
+		model.block_end(r.d)
+		model.gap_want(r.d, gap)
+	} else if r.d.count > r.cell_start && r.d.breaks == 0 && r.d.cells == 0 {
+		model.break_put(r.d)
 	}
 }
 
@@ -155,7 +156,7 @@ frame_push :: proc "contextless" (r: ^Reader, element: Element) {
 		r.too_deep += 1
 		return
 	}
-	r.frames[r.depth] = {element, r.b.next, r.b.keeps_spaces, 0, r.in_row, r.cells}
+	r.frames[r.depth] = {element, r.d.next, r.d.keeps_spaces, 0, r.in_row, r.cells}
 	r.depth += 1
 }
 
@@ -168,8 +169,8 @@ frame_pop :: proc "contextless" (r: ^Reader, element: Element) {
 	}
 	for at := r.depth - 1; at >= 0; at -= 1 {
 		if f := &r.frames[at]; f.element == element {
-			r.b.next, r.b.keeps_spaces, r.in_row, r.cells = f.shape, f.keeps, f.in_row, f.cells
-			r.b.next.number = 0
+			r.d.next, r.d.keeps_spaces, r.in_row, r.cells = f.shape, f.keeps, f.in_row, f.cells
+			r.d.next.number = 0
 			r.depth = at
 			return
 		}
@@ -178,8 +179,8 @@ frame_pop :: proc "contextless" (r: ^Reader, element: Element) {
 
 @(private = "file")
 element_open :: proc "contextless" (r: ^Reader, element: Element, t: xml.Token) {
-	b := r.b
-	shape := &b.next
+	d := r.d
+	shape := &d.next
 	switch element {
 	case .None, .Hidden:
 	case .Block:     boundary(r)
@@ -201,50 +202,50 @@ element_open :: proc "contextless" (r: ^Reader, element: Element, t: xml.Token) 
 		}
 	case .Item:
 		boundary(r)
-		number := BULLET
+		number := model.BULLET
 		if list := list_top(r); list != nil && list.element == .Numbers {
 			list.number += 1
 			number = list.number
 		}
 		frame_push(r, element)
-		item_shape(shape, number)
+		model.item_indent(shape, number)
 	case .Term:
 		boundary(r, 1)
 		r.open[.Strong] += 1
 	case .Definition:
 		boundary(r)
 		frame_push(r, element)
-		shape.left = min(shape.left + 4, LEFT_MOST)
+		shape.left = min(shape.left + 4, model.LEFT_MOST)
 	case .Quote:
 		boundary(r, 1)
 		frame_push(r, element)
-		quote_shape(shape)
+		model.quote_indent(shape)
 	case .Code_Block:
 		boundary(r, 1)
 		frame_push(r, element)
 		if !r.in_row {
 			shape.kind = .Code
-			b.keeps_spaces = true
+			d.keeps_spaces = true
 		}
 	case .Table: boundary(r, 1)
 	case .Row:
 		frame_push(r, element)
-		block_end(b)
+		model.block_end(d)
 		shape.kind = .Row
-		r.in_row, r.cells, r.cell_start = true, 0, b.count
+		r.in_row, r.cells, r.cell_start = true, 0, d.count
 	case .Cell, .Head_Cell:
 		if r.in_row {
 			if r.cells > 0 {
-				cell_end(b)
+				model.cell_end(d)
 			}
 			r.cells += 1
-			r.cell_start = b.count
+			r.cell_start = d.count
 		}
 		r.open[.Strong] += 1 if element == .Head_Cell else 0
-	case .Break: break_put(b)
+	case .Break: model.break_put(d)
 	case .Rule:
 		if !r.in_row {
-			rule_put(b)
+			model.rule_put(d)
 		}
 	case .Strong, .Emphasis, .Code, .Link: r.open[element] += 1
 	}
@@ -268,7 +269,7 @@ element_close :: proc "contextless" (r: ^Reader, element: Element) {
 		boundary(r)
 		frame_pop(r, element)
 	case .Row:
-		block_end(r.b)
+		model.block_end(r.d)
 		frame_pop(r, element)
 	case .Term, .Head_Cell:
 		if element == .Term {
@@ -287,18 +288,4 @@ list_top :: proc "contextless" (r: ^Reader) -> ^Frame {
 		}
 	}
 	return nil
-}
-
-// -- What Markdown shares --
-
-item_shape :: proc "contextless" (shape: ^Block, number: u32) {
-	shape.left = min(shape.left + (3 if number == BULLET else 4 if number < 100 else 6), LEFT_MOST)
-	shape.number = number
-}
-
-quote_shape :: proc "contextless" (shape: ^Block) {
-	if shape.left < LEFT_MOST - 1 {
-		shape.bars |= 1 << shape.left
-		shape.left += 2
-	}
 }

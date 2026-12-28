@@ -1,5 +1,6 @@
-package read
+package plain
 
+import "lib:document/model"
 import "lib:encoding/xml"
 import "lib:fmt"
 
@@ -9,25 +10,25 @@ import "lib:fmt"
 WRAPPED_LEAST :: 50
 WRAPPED_MOST  :: 85
 
-plain_read :: proc "contextless" (b: ^Book, text: string) {
-	b.next = {}
-	b.keeps_spaces = true
-	for at := 0; at < len(text) && !b.is_cut; {
+read :: proc "contextless" (d: ^model.Document, text: string) {
+	d.next = {}
+	d.keeps_spaces = true
+	for at := 0; at < len(text) && !d.is_cut; {
 		empty := 0
 		for at < len(text) {
-			end := line_end(text, at)
-			if !is_blank(text[at:end]) {
+			end := model.line_end(text, at)
+			if !model.is_blank(text[at:end]) {
 				break
 			}
 			at = min(end + 1, len(text))
 			empty += 1
 		}
-		gap_want(b, u8(min(empty, 2)))
+		model.gap_want(d, u8(min(empty, 2)))
 		first := at
 		widest, lines, has_columns := 0, 0, false
 		for at < len(text) {
-			end := line_end(text, at)
-			if is_blank(text[at:end]) {
+			end := model.line_end(text, at)
+			if model.is_blank(text[at:end]) {
 				break
 			}
 			widest = max(widest, columns_of(text[at:end]))
@@ -36,24 +37,24 @@ plain_read :: proc "contextless" (b: ^Book, text: string) {
 			lines += 1
 		}
 		paragraph := text[first:at]
-		b.next.kind, b.next.level = .Paragraph, 0
+		d.next.kind, d.next.level = .Paragraph, 0
 		if lines == 1 && is_chapter(paragraph) {
-			b.next.kind, b.next.level = .Heading, 1
+			d.next.kind, d.next.level = .Heading, 1
 		}
-		paragraph_read(b, paragraph, 0 if has_columns || widest < WRAPPED_LEAST || widest > WRAPPED_MOST else widest)
-		block_end(b)
+		paragraph_read(d, paragraph, 0 if has_columns || widest < WRAPPED_LEAST || widest > WRAPPED_MOST else widest)
+		model.block_end(d)
 	}
-	b.keeps_spaces = false
+	d.keeps_spaces = false
 }
 
 // Lines are joined again where one ended only because the next word had no room. `widest` is 0 if none did.
 @(private = "file")
-paragraph_read :: proc "contextless" (b: ^Book, text: string, widest: int) {
+paragraph_read :: proc "contextless" (d: ^model.Document, text: string, widest: int) {
 	for at := 0; at < len(text); {
-		end := line_end(text, at)
+		end := model.line_end(text, at)
 		line := text[at:end]
 		for i := 0; i < len(line); {
-			letter_put(b, xml.char_next(line, &i))
+			model.char_put(d, xml.char_next(line, &i))
 		}
 		at = min(end + 1, len(text))
 		word := at
@@ -61,28 +62,11 @@ paragraph_read :: proc "contextless" (b: ^Book, text: string, widest: int) {
 			word += 1
 		}
 		if widest > 0 && word > at && columns_of(line) + 1 + columns_of(text[at:word]) > widest {
-			letter_put(b, ' ')
+			model.char_put(d, ' ')
 		} else {
-			break_put(b)
+			model.break_put(d)
 		}
 	}
-}
-
-line_end :: proc "contextless" (text: string, from: int) -> int {
-	at := from
-	for at < len(text) && text[at] != '\n' {
-		at += 1
-	}
-	return at
-}
-
-is_blank :: proc "contextless" (text: string) -> bool {
-	for i in 0 ..< len(text) {
-		if !xml.is_space(text[i]) {
-			return false
-		}
-	}
-	return true
 }
 
 @(private = "file")

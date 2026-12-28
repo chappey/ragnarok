@@ -1,5 +1,6 @@
 package read
 
+import "lib:document/model"
 import "lib:encoding/xml"
 import "lib:fmt"
 import "lib:ipc"
@@ -113,7 +114,7 @@ section_find :: proc "contextless" (d: ^Document, number: string) -> Place {
 	for block, i in b.blocks[:b.block_count if d.form == .Lines else 0] {
 		if has_number(string(b.text[block.first:block.end]), number) {
 			first := int(block.first)
-			if span := span_find(b, first); span < b.span_count && int(b.spans[span].first) <= first && .Strong in b.spans[span].style {
+			if span := model.span_find(b, first); span < b.span_count && int(b.spans[span].first) <= first && .Strong in b.spans[span].style {
 				return {i, first, 0}
 			}
 		}
@@ -236,7 +237,7 @@ found_height :: proc "contextless" () -> (y, high: int, ok: bool) {
 		box, scale := chars[g_found.at].box, d.paged.scales[g_found.unit]
 		return d.paged.tops[g_found.unit] + int(box.y0 * scale), int((box.y1 - box.y0) * scale), true
 	}
-	return flow_find(&d.flow, block_of(&d.flow, g_found.at), g_found.at).y, line_height(.Body), true
+	return flow_find(&d.flow, model.block_find(&d.flow, g_found.at), g_found.at).y, line_height(.Body), true
 }
 
 // Whether it can be seen, or will be once the window does not move any more.
@@ -251,7 +252,7 @@ lines_search :: proc "contextless" (d: ^Document, forward: bool, start: Place) {
 	b := &d.flow
 	block, from := start.unit, start.at
 	if found_is_in_sight() {
-		block, from = block_of(b, g_found.at), g_found_end if forward else g_found.at
+		block, from = model.block_find(b, g_found.at), g_found_end if forward else g_found.at
 	}
 	until := ipc.now_us() + SEARCH_US
 	for step in 0 ..= b.block_count { // the first block twice: for what is on its other side
@@ -305,7 +306,7 @@ marks_begin :: proc "contextless" () {
 
 // Finds the first match that reaches into a line. Only that much is looked through, so it does not take long in a
 // block of any length, but a match that is longer can be missed.
-marks_seek :: proc "contextless" (f: ^Flow, block: ^Block, line: Line) -> (mark: [2]int) {
+marks_seek :: proc "contextless" (f: ^Flow, block: ^model.Block, line: Line) -> (mark: [2]int) {
 	if !g_marking {
 		return -1
 	}
@@ -320,7 +321,7 @@ marks_seek :: proc "contextless" (f: ^Flow, block: ^Block, line: Line) -> (mark:
 	return
 }
 
-mark_next :: proc "contextless" (f: ^Flow, block: ^Block, line: Line, from: int) -> [2]int {
+mark_next :: proc "contextless" (f: ^Flow, block: ^model.Block, line: Line, from: int) -> [2]int {
 	first := int(block.first)
 	text := f.text[first:min(line.end + MARK_REACH, int(block.end))]
 	for next := from - first; ipc.now_us() < g_marks_until; {
@@ -404,7 +405,7 @@ selection_copy :: proc "contextless" () {
 		}
 	} else {
 		b := &d.flow
-		for i in block_of(b, first.at) ..< b.block_count {
+		for i in model.block_find(b, first.at) ..< b.block_count {
 			block := &b.blocks[i]
 			if int(block.first) >= end.at {
 				break

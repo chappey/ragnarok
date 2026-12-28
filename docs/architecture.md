@@ -205,6 +205,10 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:compress/zstd` | Zstandard decompression, without dictionaries, for `tar`. `net` does not use it, as servers that have it nearly always have Brotli too, which is smaller | RFC 8878 |
 | `lib:compress/zip` | ZIP archive reader | PKWARE APPNOTE.TXT |
 | `lib:compress/tar` | tar archives, reading and writing | POSIX.1-2017, pax |
+| `lib:document/model` | The document model between readers and writers: blocks and spans in flat arrays | after pandoc's AST |
+| `lib:document/markdown` | Markdown reader | CommonMark 0.31.2, GFM 0.29 |
+| `lib:document/xhtml` | XHTML reader | |
+| `lib:document/plain` | Plain text reader | |
 | `lib:document/office` | Files of office programs: the cells of a workbook with their formulas and formats, and the paragraphs, lists, tables, notes, and pictures of a text | ECMA-376 |
 | `lib:document/bundle` | Archives whose parts name each other, such as EPUB books: finding, loading, and taking them apart as XML | EPUB 3.3 |
 | `lib:document/pdf` | PDF reader: pages as pictures, text with places, outline, links; and a writer of new documents | ISO 32000-1 |

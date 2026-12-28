@@ -1,5 +1,6 @@
 package read
 
+import "lib:document/model"
 import "lib:document/office"
 import "lib:document/sheet"
 import "lib:encoding/xml"
@@ -11,7 +12,7 @@ GAP_CELLS_MOST :: COLUMNS_MOST // our choice: signs between two cells that are f
 
 @(private = "file")
 Rows :: struct {
-	b:           ^Book,
+	b:           ^model.Document,
 	m:           ^sheet.Import,
 	hour_24:     bool,
 	row, column: int, // of the last cell
@@ -35,16 +36,16 @@ workbook_read :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64)
 		if b.is_cut {
 			break
 		}
-		gap_want(b, GAP_CHAPTER)
+		model.gap_want(b, model.GAP_CHAPTER)
 		b.next = {kind = .Heading, level = 1}
 		text_add(b, one.name)
 		text_add(b, " (hidden)" if one.is_hidden else "")
-		block_end(b)
-		gap_want(b, 1)
+		model.block_end(b)
+		model.gap_want(b, 1)
 		b.next = {kind = .Row}
 		r.row, r.column = -1, 0
 		error = office.workbook_read(m, i, &r, cell_add)
-		block_end(b)
+		model.block_end(b)
 		b.damaged += 1 if error != .None && error != .Stopped else 0
 		error = .None
 	}
@@ -59,11 +60,11 @@ workbook_read :: proc "contextless" (d: ^Document, files: ^ipc.Files, size: u64)
 cell_add :: proc "contextless" (user_ptr: rawptr, c: ^office.Cell) -> bool {
 	r := (^Rows)(user_ptr)
 	if c.row != r.row {
-		block_end(r.b)
+		model.block_end(r.b)
 		r.row, r.column = c.row, 0
 	}
 	for _ in 0 ..< min(c.column - r.column, GAP_CELLS_MOST) {
-		cell_end(r.b)
+		model.cell_end(r.b)
 	}
 	r.column = c.column
 	buffer: [sheet.SHOW_BYTES]u8
@@ -72,9 +73,9 @@ cell_add :: proc "contextless" (user_ptr: rawptr, c: ^office.Cell) -> bool {
 }
 
 @(private = "file")
-text_add :: proc "contextless" (b: ^Book, text: string) {
+text_add :: proc "contextless" (b: ^model.Document, text: string) {
 	for at := 0; at < len(text); {
-		letter_put(b, xml.char_next(text, &at, false))
+		model.char_put(b, xml.char_next(text, &at, false))
 	}
 }
 

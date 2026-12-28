@@ -2,6 +2,8 @@ package read
 
 import "lib:compress/zip"
 import "lib:document/bundle"
+import "lib:document/model"
+import "lib:document/xhtml"
 import "lib:encoding/xml"
 
 /*
@@ -72,7 +74,7 @@ Epub :: struct {
 }
 
 // `meanwhile` is called now and then, if it is set. `memory` has EPUB_BYTES, and nothing of it is needed afterwards.
-epub_read :: proc "contextless" (e: ^Epub, b: ^Book, size: u64, read: zip.Read, user_ptr: rawptr, memory: []u8, meanwhile: proc "contextless" () = nil) -> Error {
+epub_read :: proc "contextless" (e: ^Epub, b: ^model.Document, size: u64, read: zip.Read, user_ptr: rawptr, memory: []u8, meanwhile: proc "contextless" () = nil) -> Error {
 	if error := bundle.open(&e.parts, size, read, user_ptr, memory[:LIST_BYTES]); error != .None {
 		return error
 	}
@@ -113,7 +115,7 @@ epub_read :: proc "contextless" (e: ^Epub, b: ^Book, size: u64, read: zip.Read, 
 		if t.kind != .Open {
 			if t.kind == .Text && in_title {
 				for i := 0; i < len(t.text); {
-					title_put(b, xml.char_next(t.text, &i, !t.is_raw))
+					model.title_put(b, xml.char_next(t.text, &i, !t.is_raw))
 				}
 			}
 			in_title &&= t.kind == .Text
@@ -153,7 +155,7 @@ epub_read :: proc "contextless" (e: ^Epub, b: ^Book, size: u64, read: zip.Read, 
 }
 
 @(private = "file")
-chapter_read :: proc "contextless" (e: ^Epub, b: ^Book, item: ^Item, base: string, room: []u8) {
+chapter_read :: proc "contextless" (e: ^Epub, b: ^model.Document, item: ^Item, base: string, room: []u8) {
 	switch item.type {
 	case "application/xhtml+xml", "text/html", "application/x-dtbook+xml", "text/x-oeb1-document", "":
 	case: return // a picture
@@ -171,8 +173,8 @@ chapter_read :: proc "contextless" (e: ^Epub, b: ^Book, item: ^Item, base: strin
 		return
 	}
 	first := b.block_count
-	gap_want(b, GAP_CHAPTER)
-	xhtml_read(b, text)
+	model.gap_want(b, model.GAP_CHAPTER)
+	xhtml.read(b, text)
 	b.damaged += 1 if state == .Damaged else 0
 	b.is_cut ||= state == .Cut
 	for block in b.blocks[first:b.block_count] {

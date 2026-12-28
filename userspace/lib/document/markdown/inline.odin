@@ -1,0 +1,497 @@
+package markdown
+
+import "lib:document/bundle"
+import "lib:document/model"
+import "lib:document/xhtml"
+import "lib:encoding/xml"
+import "lib:fmt"
+
+// What is in a paragraph, a heading or a cell: emphasis, code, links and references. CommonMark 0.31.2, 6
+
+@(private)
+paragraph_add :: proc "contextless" (m: ^Reader, line: string) {
+	end := len(line)
+	for end > 0 && xml.is_space(line[end - 1]) {
+		end -= 1
+	}
+	if m.count > 0 {
+		byte_add(m, ' ')
+	}
+	for i in 0 ..< end {
+		byte_add(m, line[i])
+	}
+	if len(line) - end >= 2 { // 6.7
+		byte_add(m, '\n')
+	} else if end > 0 && line[end - 1] == '\\' && m.count > 1 && m.paragraph[m.count - 2] != '\\' {
+		m.paragraph[m.count - 1] = '\n'
+	}
+}
+
+// When there is no more room, all but the last word goes on.
+@(private)
+byte_add :: proc "contextless" (m: ^Reader, c: u8) {
+	if m.count == INLINE_BYTES {
+		cut := INLINE_BYTES
+		for cut > 0 && m.paragraph[cut - 1] != ' ' {
+			cut -= 1
+		}
+		if cut == 0 { // one word. No character may be cut
+			cut = INLINE_BYTES - 1
+			for cut > INLINE_BYTES - 4 && m.paragraph[cut] & 0xC0 == 0x80 {
+				cut -= 1
+			}
+		}
+		m.count = cut
+		inline_flush(m)
+		m.count = copy(m.paragraph[:], m.paragraph[cut:])
+	}
+	m.paragraph[m.count] = c
+	m.count += 1
+}
+
+// Adds the text to the document, whose block stays open.
+@(private)
+inline_flush :: proc "contextless" (m: ^Reader, base: model.Style = {}) {
+	text := string(m.paragraph[:m.count])
+	m.count = 0
+	inline_mark(m, text)
+	auto: Auto_Link
+	is_auto := false
+	if m.hooks.link_next != nil {
+		m.hooks.links_begin(text)
+		auto, is_auto = m.hooks.link_next()
+	}
+	auto_from := -1 // in the document, once it has begun
+	strong, emphasis, links := 0, 0, 0
+	link_from, link_open := 0, 0 // in the document, and in the text
+	for at := 0; at < len(text); {
+		marks := m.marks[at]
+		by := 1 if .On in marks else -1 if .Off in marks else 0
+		strong += by if .Strong in marks else 0
+		emphasis += by if .Emphasis in marks else 0
+		if .Link in marks && by != 0 {
+			links += by
+			if links == 1 && by == 1 {
+				link_from, link_open = m.d.count, at
+			} else if links == 0 && text[at] == ']' {
+				_, address := target_find(text[at + 1:])
+				link_add(m.d, link_from, address, has_signs = true)
+			} else if links == 0 { // <so>
+				link_add(m.d, link_from, text[link_open + 1:at], has_signs = false)
+			}
+		}
+		if .Break in marks || (text[at] == '\n' && .Hidden not_in marks) {
+			model.break_put(m.d)
+			at += 1
+			continue
+		}
+		if .Hidden in marks {
+			at += 1
+			continue
+		}
+		if is_auto && at >= auto.first && auto_from < 0 {
+			if at == auto.first && links == 0 && .Code not_in marks {
+				auto_from = m.d.count
+			} else {
+				auto, is_auto = m.hooks.link_next()
+			}
+		}
+		style := base
+		style += {.Link} if auto_from >= 0 else {}
+		style += {.Strong} if strong > 0 else {}
+		style += {.Emphasis} if emphasis > 0 else {}
+		style += {.Link} if links > 0 else {}
+		style += {.Code} if .Code in marks else {}
+		model.char_put(m.d, xml.char_next(text, &at, .As_Is not_in marks), style)
+		if auto_from >= 0 && at >= auto.end {
+			count := m.d.link_count
+			link_add(m.d, auto_from, auto.address, has_signs = false)
+			if m.d.link_count > count && auto.target != 0 {
+				m.d.links[count].target = auto.target
+			}
+			auto, is_auto = m.hooks.link_next()
+			auto_from = -1
+		}
+	}
+}
+
+// A link from there to the end of the document so far. In an address \ and references stand for other signs. 6.3
+link_add :: proc "contextless" (d: ^model.Document, from: int, address: string, has_signs: bool) {
+	if address == "" || d.link_count == len(d.links) || d.address_count + len(address) + 4 > len(d.addresses) {
+		return
+	}
+	SIGN :: "│"
+	first := from // behind what came with its first letter
+	for first < d.count && (d.text[first] <= ' ' || xml.begins(string(d.text[first:d.count]), SIGN)) {
+		first += 1 if d.text[first] <= ' ' else len(SIGN)
+	}
+	if first >= d.count {
+		return
+	}
+	link := &d.links[d.link_count]
+	link^ = {first = u32(first), end = u32(d.count), address = u32(d.address_count)}
+	for at := 0; at < len(address); {
+		if has_signs && address[at] == '\\' && at + 1 < len(address) && is_sign(address[at + 1]) {
+			at += 1
+		}
+		bytes, count := fmt.utf8_put(xml.char_next(address, &at, has_signs))
+		if d.address_count + count > len(d.addresses) {
+			break
+		}
+		d.address_count += copy(d.addresses[d.address_count:], bytes[:count])
+	}
+	link.count = u32(d.address_count) - link.address
+	if text := string(d.addresses[link.address:d.address_count]); xml.begins(text, "#") {
+		link.target = max(bundle.name_hash(text[1:]), 1)
+	}
+	d.link_count += 1
+}
+
+// Links such as #first-steps lead to the heading "First steps", as on GitHub: blanks become -, and most signs are left out.
+@(private)
+links_resolve :: proc "contextless" (m: ^Reader) {
+	d := m.d
+	HEADINGS :: 4096 // our choice, as in the list of them
+	places: [HEADINGS]struct {
+		hash, at: u32,
+	}
+	count := 0
+	for &block in d.blocks[:d.block_count] {
+		if block.kind == .Heading && count < HEADINGS {
+			places[count] = {heading_hash(d, block), block.first}
+			count += 1
+		}
+		if m.hooks.anchor == nil || count == HEADINGS {
+			continue
+		}
+		if hash := m.hooks.anchor(d, &block); hash != 0 {
+			places[count] = {hash, block.first}
+			count += 1
+		}
+	}
+	for &link in d.links[:d.link_count] {
+		wanted := link.target
+		link.target = 0
+		for place in places[:count if wanted != 0 else 0] {
+			if place.hash == wanted {
+				link.target = place.at + 1
+				break
+			}
+		}
+	}
+}
+
+@(private)
+heading_hash :: proc "contextless" (d: ^model.Document, block: model.Block) -> u32 {
+	name: [256]u8
+	length := 0
+	for c in d.text[block.first:block.end] {
+		if length < len(name) && (!is_sign(c) || c == '-' || c == '_') {
+			name[length] = '-' if c == ' ' else c
+			length += 1
+		}
+	}
+	return max(bundle.name_hash(string(name[:length])), 1)
+}
+
+// The block of the heading that a link such as #first-steps leads to
+heading_find :: proc "contextless" (d: ^model.Document, name: string) -> (index: int, ok: bool) {
+	wanted := max(bundle.name_hash(name), 1)
+	for block, i in d.blocks[:d.block_count] {
+		if block.kind == .Heading && heading_hash(d, block) == wanted {
+			return i, true
+		}
+	}
+	return
+}
+
+@(private)
+hide :: proc "contextless" (m: ^Reader, from, end: int) {
+	for &marks in m.marks[from:end] {
+		marks = {.Hidden}
+	}
+}
+
+@(private)
+Bracket :: struct {
+	at:       int,
+	is_image: bool,
+}
+
+// Finds out what each byte is: a letter, or a sign for something else.
+@(private)
+inline_mark :: proc "contextless" (m: ^Reader, text: string) {
+	for &marks in m.marks[:len(text)] {
+		marks = {}
+	}
+	run_count := 0
+	brackets: [BRACKETS_MOST]Bracket
+	bracket_count := 0
+	no_ticks: [TICKS_MOST + 1]bool // no more runs of that length
+	no_comment := false
+	for at := 0; at < len(text); {
+		rest := text[at:]
+		length := 1
+		switch rest[0] {
+		case '\\':
+			if len(rest) > 1 && is_sign(rest[1]) {
+				m.marks[at], m.marks[at + 1] = {.Hidden}, {.As_Is}
+				length = 2
+			}
+		case '`':
+			for length < len(rest) && rest[length] == '`' {
+				length += 1
+			}
+			if length <= TICKS_MOST && !no_ticks[length] {
+				if end := ticks_find(text, at + length, length); end >= 0 {
+					hide(m, at, at + length)
+					for &marks in m.marks[at + length:end] {
+						marks = {.Code, .As_Is}
+					}
+					hide(m, end, end + length)
+					length = end + length - at
+				} else {
+					no_ticks[length] = true
+				}
+			}
+		case '<':
+			if xml.begins(rest, "<!--") {
+				if end := xml.end_find(rest, 4, "-->", &no_comment); end > 0 {
+					hide(m, at, at + end)
+					length = end
+				}
+			} else if end, is_address := tag_find(rest); end > 0 {
+				hide(m, at, at + end)
+				if is_address {
+					for &marks in m.marks[at + 1:at + end - 1] {
+						marks = {.As_Is}
+					}
+					m.marks[at], m.marks[at + end - 1] = {.Hidden, .On, .Link}, {.Hidden, .Off, .Link}
+				} else if element, _ := xhtml.element_find(rest[1:3]); element == .Break {
+					m.marks[at] += {.Break}
+				}
+				length = end
+			}
+		case '[', '!':
+			is_image := rest[0] == '!'
+			if is_image && !xml.begins(rest, "![") {
+				break
+			}
+			length = 2 if is_image else 1
+			if bracket_count == BRACKETS_MOST {
+				copy(brackets[:], brackets[1:])
+				bracket_count -= 1
+			}
+			brackets[bracket_count] = {at, is_image}
+			bracket_count += 1
+		case ']':
+			if bracket_count == 0 {
+				break
+			}
+			bracket_count -= 1
+			one := brackets[bracket_count]
+			if end, _ := target_find(rest[1:]); end > 0 {
+				style := Marks{.Emphasis} if one.is_image else {.Link}
+				hide(m, one.at, one.at + (2 if one.is_image else 1))
+				hide(m, at, at + 1 + end)
+				m.marks[one.at] += {.On} + style
+				m.marks[at] += {.Off} + style
+				length = 1 + end
+			}
+		case '*', '_':
+			for length < len(rest) && rest[length] == rest[0] {
+				length += 1
+			}
+			if run_count < RUNS_MOST {
+				m.runs[run_count] = run_make(text, at, length)
+				run_count += 1
+			}
+		}
+		at += length
+	}
+	emphasis_match(m, m.runs[:run_count])
+}
+
+@(private)
+is_sign :: proc "contextless" (c: u8) -> bool {
+	return c > ' ' && c < 0x7F && !(c >= '0' && c <= '9') && !(fmt.lower(c) >= 'a' && fmt.lower(c) <= 'z')
+}
+
+// The next run of exactly that length, or -1. 6.1
+@(private)
+ticks_find :: proc "contextless" (text: string, from, length: int) -> int {
+	for at := from; at < len(text); {
+		if text[at] != '`' {
+			at += 1
+			continue
+		}
+		first := at
+		for at < len(text) && text[at] == '`' {
+			at += 1
+		}
+		if at - first == length {
+			return first
+		}
+	}
+	return -1
+}
+
+// <https://a.b>, or a tag of HTML that is known: any other could be meant as text, like List<Item>. 6.5 and 6.6
+@(private)
+tag_find :: proc "contextless" (text: string) -> (end: int, is_address: bool) {
+	spaces := false
+	end = 1
+	for ; end < min(len(text), TARGET_BYTES) && text[end] != '>'; end += 1 {
+		if text[end] == '<' {
+			return 0, false
+		}
+		spaces ||= xml.is_space(text[end])
+	}
+	if end == min(len(text), TARGET_BYTES) || end < 2 {
+		return 0, false
+	}
+	inside := text[1:end]
+	first := 1 if inside[0] == '/' else 0
+	name := first
+	for name < len(inside) && (is_sign(inside[name]) == false) && !xml.is_space(inside[name]) {
+		name += 1
+	}
+	if name < len(inside) && inside[name] == ':' && name >= 2 && !spaces {
+		return end + 1, true
+	}
+	if name == len(inside) || xml.is_space(inside[name]) || inside[name] == '/' {
+		if _, known := xhtml.element_find(inside[first:name]); known {
+			return end + 1, false
+		}
+	}
+	return 0, false
+}
+
+// The end of (address "title") behind the text of a link, or 0, and the address. 6.3
+@(private)
+target_find :: proc "contextless" (text: string) -> (end: int, address: string) {
+	text := text
+	text = text[:min(len(text), TARGET_BYTES)]
+	if !xml.begins(text, "(") {
+		return
+	}
+	spaces_skip :: proc "contextless" (text: string, from: int) -> int {
+		at := from
+		for at < len(text) && xml.is_space(text[at]) {
+			at += 1
+		}
+		return at
+	}
+	at := spaces_skip(text, 1)
+	first := at
+	if at < len(text) && text[at] == '<' {
+		for at < len(text) && text[at] != '>' {
+			at += 1
+		}
+		address = text[first + 1:at]
+		at += 1
+	} else {
+		depth := 0
+		loop: for ; at < len(text) && !xml.is_space(text[at]); at += 1 {
+			switch text[at] {
+			case '\\': at += 1
+			case '(':  depth += 1
+			case ')':
+				if depth == 0 {
+					break loop
+				}
+				depth -= 1
+			}
+		}
+		address = text[first:min(at, len(text))]
+	}
+	behind := spaces_skip(text, at)
+	if behind > at && behind < len(text) && (text[behind] == '"' || text[behind] == '\'' || text[behind] == '(') {
+		quote := text[behind] if text[behind] != '(' else ')'
+		at = behind + 1
+		for at < len(text) && text[at] != quote {
+			at += 2 if text[at] == '\\' else 1
+		}
+		behind = spaces_skip(text, at + 1)
+	}
+	return behind + 1 if behind < len(text) && text[behind] == ')' else 0, address
+}
+
+@(private)
+Side :: enum u8 {
+	Space,
+	Sign,
+	Letter,
+}
+
+@(private)
+side_of :: proc "contextless" (c: rune) -> Side {
+	switch c {
+	case 0 ..= ' ', 0xA0, 0x2000 ..= 0x200A, 0x3000: return .Space
+	case 0xA1 ..= 0xA9, 0xAB ..= 0xB1, 0xB4, 0xB6 ..= 0xB8, 0xBB, 0xBF, 0xD7, 0xF7, 0x2010 ..= 0x2BFF, 0x3001 ..= 0x3003: return .Sign
+	}
+	return .Sign if c < 0x80 && is_sign(u8(c)) else .Letter
+}
+
+// Whether a run can begin or end emphasis, by what is on its two sides. 6.2
+@(private)
+run_make :: proc "contextless" (text: string, at, length: int) -> Run {
+	before, behind := Side.Space, Side.Space
+	if at > 0 {
+		first := at - 1
+		for first > 0 && text[first] & 0xC0 == 0x80 {
+			first -= 1
+		}
+		before = side_of(xml.char_next(text, &first))
+	}
+	if end := at + length; end < len(text) {
+		behind = side_of(xml.char_next(text, &end))
+	}
+	left := behind != .Space && (behind == .Letter || before != .Letter)
+	right := before != .Space && (before == .Letter || behind != .Letter)
+	is_bar := text[at] == '_'
+	return {
+		at     = at,
+		count  = length,
+		length = length,
+		sign   = text[at],
+		opens  = left && (!is_bar || !right || before == .Sign),
+		closes = right && (!is_bar || !left || behind == .Sign),
+	}
+}
+
+// The appendix, "process emphasis". Pairs are marked at their two ends only.
+@(private)
+emphasis_match :: proc "contextless" (m: ^Reader, runs: []Run) {
+	for &closer, i in runs {
+		for closer.count > 0 && closer.closes {
+			at := i - 1
+			for ; at >= 0; at -= 1 {
+				o := &runs[at]
+				if o.count == 0 || !o.opens || o.sign != closer.sign {
+					continue
+				}
+				if (o.closes || closer.opens) && (o.length + closer.length) % 3 == 0 && (o.length % 3 != 0 || closer.length % 3 != 0) {
+					continue
+				}
+				break
+			}
+			if at < 0 {
+				break
+			}
+			opener := &runs[at]
+			used := 2 if min(opener.count, closer.count) >= 2 else 1
+			style := Marks{.Strong} if used == 2 else {.Emphasis}
+			opener.count -= used
+			hide(m, opener.at + opener.count, opener.at + opener.count + used)
+			hide(m, closer.at, closer.at + used)
+			m.marks[opener.at + opener.count] += {.On} + style
+			m.marks[closer.at] += {.Off} + style
+			closer.at += used
+			closer.count -= used
+			for &between in runs[at + 1:i] {
+				between.count = 0
+			}
+		}
+	}
+}
