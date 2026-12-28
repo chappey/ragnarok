@@ -15,6 +15,7 @@ package wasm
 
 import "base:intrinsics"
 import "lib:dsa"
+import "lib:text/utf8"
 
 PAGE_BYTES         :: 65536 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#memory-instances
 PAGES_MOST         :: 65536 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#valid-memtype
@@ -534,31 +535,13 @@ read_bytes :: proc "contextless" (r: ^Reader, count: int) -> []u8 {
 @(private)
 read_name :: proc "contextless" (r: ^Reader) -> string {
 	bytes := read_bytes(r, int(read_u32(r)))
-	for i := 0; i < len(bytes); {
-		first := bytes[i]
-		more, least := 0, u32(0)
-		switch first {
-		case 0 ..= 0x7F:
-		case 0xC2 ..= 0xDF: more, least = 1, 0x80
-		case 0xE0 ..= 0xEF: more, least = 2, 0x800
-		case 0xF0 ..= 0xF4: more, least = 3, 0x10000
-		case:
+	for rest := bytes; len(rest) > 0; {
+		_, count := utf8.decode_rune(rest)
+		if count == 0 {
 			r.failed = true
 			return ""
 		}
-		value := u32(first) & (0x7F >> uint(more + 1 if more > 0 else 0))
-		for j in 1 ..= more {
-			if i + j >= len(bytes) || bytes[i + j] & 0xC0 != 0x80 {
-				r.failed = true
-				return ""
-			}
-			value = value << 6 | u32(bytes[i + j] & 0x3F)
-		}
-		if value < least || value > 0x10FFFF || (value >= 0xD800 && value < 0xE000) {
-			r.failed = true
-			return ""
-		}
-		i += 1 + more
+		rest = rest[count:]
 	}
 	return string(bytes)
 }
