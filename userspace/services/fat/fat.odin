@@ -33,12 +33,14 @@ when !#config(HOST, false) { // the tests have the other service too, and one na
 	@(export, link_name="program_main")
 	program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		ipc.start_open(start)
-		good := ipc.block_open()
-		s = ipc.g_block
-		good = good && volume_open()
-		start.request.error = .None if good else .No_Volume
+		error := ipc.Fs_Error.No_Volume
+		if ipc.block_open() {
+			s = ipc.g_block
+			error = volume_open()
+		}
+		start.request.error = error
 		ipc.request(.Ready)
-		if !good {
+		if error != .None {
 			ipc.exit()
 		}
 		ipc.fs_serve(request_handle, proc "contextless" (client: int) {
@@ -94,8 +96,14 @@ sectors_read :: proc "contextless" (first: u64, count: u32, into: int) -> bool {
 	return g_move(.Read, first * u64(per), count * per, into)
 }
 
-volume_open :: proc "contextless" () -> bool {
-	return s.blocks > 0 && g_move(.Read, 0, 1, SECTOR_AT) && fat.volume_check(&g_volume, (^fat.Boot_Sector)(&s.data.bytes[SECTOR_AT]), s.block_size, s.blocks)
+volume_open :: proc "contextless" () -> ipc.Fs_Error {
+	if s.blocks == 0 {
+		return .No_Volume
+	}
+	if !g_move(.Read, 0, 1, SECTOR_AT) {
+		return .Broken // the disk failed, so what is on it is unknown
+	}
+	return .None if fat.volume_check(&g_volume, (^fat.Boot_Sector)(&s.data.bytes[SECTOR_AT]), s.block_size, s.blocks) else .No_Volume
 }
 
 // A fat.Table_Next. Microsoft FAT 1.03, "FAT Type Determination"

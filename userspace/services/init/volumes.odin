@@ -22,6 +22,7 @@ Volume :: struct {
 	program:   int,
 	files:     ipc.Files, // init's own connection
 	asked_us:  u64, // since when it is Starting
+	fat_broken: bool, // `fat` could not read it
 	broken:    int, // failed reads in a row
 	again_us:  u64, // when to probe it again after such a failure
 	told:      bool, // the user was told
@@ -162,20 +163,27 @@ volumes_pending :: proc "contextless" () -> bool {
 	return false
 }
 
-// Its service has ended before it was Ready, or could not start. With `broken` the disk or what is on it is to blame, and
-// not that it is another format. It is looked at a few times, as that may pass, and then the user is told: else a volume
-// that is failing would look like none. Services 2.4
+// The service of a volume ended before it was Ready, or could not start. `broken`: it could not read the disk or the
+// volume is damaged, rather than of another format. That may pass, so it is probed a few times before the user is told,
+// and until the system is found for as long as it takes. Services 2.4
 volume_start_failed :: proc "contextless" (number: int, broken := false) {
 	v := &g_volumes[number]
 	v.state = .Unread
-	if broken {
+	if !g_began && g_boot < 0 {
+		if broken { // it may be the system volume
+			volume_retry(number)
+		} else {
+			volume_skip(number)
+		}
+		return
+	}
+	if v.is_fat {
+		v.fat_broken = broken // `exfat` is tried next, and both count as one failure
+	} else if broken || v.fat_broken {
 		v.broken, v.again_us = v.broken + 1, ipc.now_us() + BROKEN_US
 		if v.broken == BROKEN_MOST {
 			serial_write("A volume cannot be read, skipping it")
 		}
-	}
-	if !g_began && g_boot < 0 {
-		volume_skip(number)
 	}
 }
 
