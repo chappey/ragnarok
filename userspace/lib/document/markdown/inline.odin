@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 package markdown
 
 import "lib:document/bundle"

@@ -3,10 +3,12 @@ The documents of the system at a prompt: a section by its number, or where some 
 Try: doc services 22.13
 
   doc.odin   what was asked for, and reading the documents
-  text.odin  Markdown as lines of a terminal
+  text.odin  putting out Markdown
 */
 package doc
 
+import "lib:document/terminal"
+import "lib:encoding/xml"
 import "lib:fmt"
 import "lib:ipc"
 import "lib:system/manual"
@@ -26,8 +28,7 @@ g_words: []utility.Word
 program_main :: proc "c" (start: ^ipc.Start) -> ! {
 	_, _, words := utility.open(start)
 	columns, _ := utility.screen_size()
-	g_columns = max(columns - 1, 0) // a line that fills the last one would leave an empty one behind it
-	g_colors = columns > 0
+	g_out = {put = utility.put_string, columns = max(columns - 1, 0)} // a full last column would leave an empty line
 	g_files = utility.g_looked[0]
 	g_memory = ipc.memory_new(MEMORY)[:MEMORY]
 	there := false
@@ -109,7 +110,7 @@ document_read :: proc "contextless" (index: int) -> string {
 	if error != .None {
 		utility.fail(manual.documents[index], ": ", ipc.fs_error_text(error))
 	}
-	return string(g_memory[:count])
+	return xml.newlines_unify(g_memory[:count])
 }
 
 // The next line of a text, without its end.
@@ -123,9 +124,6 @@ line_next :: proc "contextless" (rest: ^string) -> (line: string, ok: bool) {
 	}
 	line = rest[:end]
 	rest^ = rest[min(end + 1, len(rest^)):]
-	if end > 0 && line[end - 1] == '\r' {
-		line = line[:end - 1]
-	}
 	return line, true
 }
 
@@ -146,7 +144,7 @@ documents_list :: proc "contextless" () {
 			}
 		}
 		label_put(name, {})
-		text_put(m.title, 0, wraps = false)
+		title_write(m.title)
 		buffer: [32]u8
 		utility.put(fmt.bprintf(buffer[:], ", %i sections\n", sections))
 	}
@@ -162,50 +160,37 @@ contents_put :: proc "contextless" (text: string) {
 			continue
 		}
 		label_put("  " if m.level > 2 else "", m.number, 8)
-		text_put(m.title, 0, wraps = false)
+		title_write(m.title)
 		utility.put("\n")
 	}
 }
 
 // Prints the section with a number, or the one that is called like the words, up to the next one of its kind.
 section_put :: proc "contextless" (text: string, number: manual.Number, words: []utility.Word) -> bool {
-	rest, fenced, within, level := text, false, false, 0
-	for line in line_next(&rest) {
-		is_edge := is_fence(line)
+	rest, fenced := text, false
+	first, end, level := -1, len(text), 0
+	for {
+		at := len(text) - len(rest)
+		line := line_next(&rest) or_break
+		fenced ~= is_fence(line)
 		m, is_mark := manual.mark_read(line)
-		is_mark &&= !fenced // code can have lines that look like headings
-		if is_mark && within && (level == 0 || (m.level > 0 && m.level <= level)) {
-			return true
-		}
-		if !within {
-			fenced ~= is_edge
-			if !is_mark || (m.number != number if number != {} else !title_is(m.title, words)) {
-				continue
-			}
-			within, level = true, m.level
-		}
-		if is_mark && m.level > 0 {
-			if m.number != {} {
-				label_put("", m.number, 0)
-				utility.put(" ")
-			}
-			text_put(m.title, 0, bold = true)
-			utility.put("\n")
+		if !is_mark || fenced { // code can have lines that look like headings
 			continue
 		}
-		if within && (fenced || is_edge) {
-			fenced ~= is_edge
-			if !is_edge {
-				utility.put("    ")
-				utility.put(line)
-				utility.put("\n")
+		if first >= 0 {
+			if level == 0 || (m.level > 0 && m.level <= level) {
+				end = at
+				break
 			}
-			continue
+		} else if m.number == number if number != {} else title_is(m.title, words) {
+			first, level = at, m.level
 		}
-		text_put(line, indent_of(line))
-		utility.put("\n")
 	}
-	return within
+	if first < 0 {
+		return false
+	}
+	section_write(text[first:end])
+	return true
 }
 
 // Whether a title is made of just these words, up to a colon: "Tools: `userspace/lib/system/registry`" is called Utilities.
@@ -239,11 +224,10 @@ number_find :: proc "contextless" (name, text: string, number: manual.Number) ->
 		fenced ~= is_fence(line)
 		if m, ok := manual.mark_read(line); ok && !fenced && m.number == number {
 			label_put(name, number)
-			buffer: [8192]u8
 			if m.title != "" {
-				text_put(m.title, 0, wraps = false)
+				title_write(m.title)
 			} else {
-				excerpt_put(text_strip(m.rest, buffer[:]), nil, LABEL_BYTES)
+				excerpt_put(line_text(m.rest), nil, LABEL_BYTES)
 			}
 			utility.put("\n")
 			found = true
@@ -266,7 +250,7 @@ words_find :: proc "contextless" (name, text: string, words: []utility.Word, tit
 				if titles {
 					found = true
 					label_put(name, m.number)
-					text_put(m.title, 0, wraps = false)
+					title_write(m.title)
 					utility.put("\n")
 				}
 				continue
@@ -278,17 +262,14 @@ words_find :: proc "contextless" (name, text: string, words: []utility.Word, tit
 		}
 		found = true
 		label_put(name, last.number)
-		buffer: [8192]u8
-		plain := text_strip(shown, buffer[:])
 		used := LABEL_BYTES
 		if last.title != "" && (last.number == {} || is_mark) {
-			title_buffer: [256]u8
-			title := text_strip(last.title, title_buffer[:])
+			title := line_text(last.title)
 			utility.put(title)
 			utility.put(": ")
 			used += len(title) + 2
 		}
-		excerpt_put(plain, words, used)
+		excerpt_put(line_text(shown), words, used)
 		utility.put("\n")
 	}
 	return
@@ -313,11 +294,11 @@ label_put :: proc "contextless" (name: string, number: manual.Number, width := L
 		text = fmt.bprintf(digits[:], "%i", number.section)
 	}
 	between := " " if name != "" && text != "" else ""
-	style_put(code = true)
+	terminal.style_set(&g_out, {.Code} if g_out.columns > 0 else {})
 	utility.put(name)
 	utility.put(between)
 	utility.put(text)
-	style_put()
+	terminal.style_set(&g_out, {})
 	for _ in len(name) + len(between) + len(text) ..< width {
 		utility.put(" ")
 	}
