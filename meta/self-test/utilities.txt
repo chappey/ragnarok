@@ -9,3 +9,7 @@ run cat 1:/nest/ravens.txt
 says two ravens
 run ls 0:/
 says programs
+run echo "# Two *ravens*" | convert
+says <h1>Two <em>ravens</em></h1>
+run echo "# Two *ravens*" | convert | convert -f html -t text
+says Two ravens

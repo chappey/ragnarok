@@ -33,6 +33,7 @@ Id :: enum u8 {
 	Tar,
 	Json,
 	Csv,
+	Convert,
 	Img, // the first in a program of its own
 	Vid,
 	Rec,
@@ -331,6 +332,17 @@ utilities := [Id]Utility {
 			{name = "cols", about = "which columns, by number or name, such as 1,3", value = "columns"},
 			{name = "sort", about = "by this column, or backwards with a - in front", value = "column"},
 			{name = "filter", about = "only lines where a column matches a pattern", value = "column=pattern"},
+		},
+		kind   = .Stream,
+		grants = {.Read},
+	},
+	.Convert = {
+		name   = "convert",
+		about  = "documents from one format to another: from Markdown, HTML and text to HTML and text",
+		args   = {{"path", .Path, .Optional, false}},
+		flags  = {
+			{name = "f", about = "what it is, if its name does not say so: markdown, html or text", value = "format"},
+			{name = "t", about = "what it becomes: html, or text", value = "format"},
 		},
 		kind   = .Stream,
 		grants = {.Read},
