@@ -57,11 +57,11 @@ walk_up :: proc "contextless" (w: ^Walk) -> bool {
 		if f, found := function_at(w, at); found {
 			past := at - f.begin if w.inner else max(u32)
 			for depth := 0; f != {} && depth < 8; depth += 1 {
-				f = codes_undo(w, f, past) or_return
+				f = unwind_codes_apply(w, f, past) or_return
 				past = max(u32)
 			}
 		} else {
-			unlisted_leave(w)
+			unlisted_unwind(w)
 		}
 	} else if !w.inner { // or it called something that is no code, and that has not touched the stack
 		return false
@@ -78,7 +78,7 @@ UNLISTED_BYTES :: u64(1024) // our choice: of the code of one
 // The compiler lists neither what never moves the stack nor what never returns, such as a failed check of bounds, which
 // has old numbers in its part of the stack. So the caller is the first address there that is behind a call to right here.
 // Without one it is on top, as for what is only called through a pointer.
-unlisted_leave :: proc "contextless" (w: ^Walk) {
+unlisted_unwind :: proc "contextless" (w: ^Walk) {
 	for i in 0 ..< UNLISTED_WORDS {
 		back, ok := walk_read(w, w.registers[RSP] + i * 8, u64)
 		if !ok {
@@ -124,7 +124,7 @@ function_read :: proc "contextless" (w: ^Walk, at: u64) -> (f: Runtime_Function,
 }
 
 // Takes back what the first `past` bytes of a procedure did to the stack. Returns the entry that this one goes on from.
-codes_undo :: proc "contextless" (w: ^Walk, f: Runtime_Function, past: u32) -> (chained: Runtime_Function, ok: bool) {
+unwind_codes_apply :: proc "contextless" (w: ^Walk, f: Runtime_Function, past: u32) -> (chained: Runtime_Function, ok: bool) {
 	start := w.base + u64(f.unwind)
 	info := transmute(Unwind_Info)walk_read(w, start, u32) or_return
 	codes := start + size_of(Unwind_Info)

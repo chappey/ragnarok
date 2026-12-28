@@ -42,7 +42,7 @@ Channel :: struct {
 }
 
 // Whole zeroed pages that the kernel shares, and never frees.
-shared_new :: proc "contextless" ($T: typeid) -> ^T {
+shared_alloc :: proc "contextless" ($T: typeid) -> ^T {
 	return (^T)(uintptr(memory.boot_push_pages(int(memory.pages_of(size_of(T))))))
 }
 
@@ -51,7 +51,7 @@ hardware_run :: proc "contextless" () -> ! {
 	@(static, rodata) init_image := #load("../build/programs/init.exe")
 	@(static, rodata) fat_image := #load("../build/programs/fat.exe")
 
-	s := shared_new(ipc.System)
+	s := shared_alloc(ipc.System)
 	g_system = s
 	init, error := task.create("init", image_region(init_image), memory.g_pages_all)
 	if error == .None {
@@ -72,26 +72,26 @@ hardware_run :: proc "contextless" () -> ! {
 	s.fat = auto_cast task.grant(init, image_region(fat_image), {.Read})
 
 	for &c, i in g_channels {
-		c.memory = shared_new(ipc.Block_Channel)
+		c.memory = shared_alloc(ipc.Block_Channel)
 		block.buffer_allow(u64(uintptr(&c.memory.data)), size_of(ipc.Block_Data))
-		s.block[i] = interface(init, c.memory, size_of(ipc.Block_Channel), &c.arrived, &c.notify)
+		s.block[i] = interface_grant(init, c.memory, size_of(ipc.Block_Channel), &c.arrived, &c.notify)
 		thread.start("block", block_run)
 	}
 	if shared := card_start(); shared != nil {
-		s.net = interface(init, shared, size_of(ipc.Net_Card), &g_card_arrived, &g_card_wake)
+		s.net = interface_grant(init, shared, size_of(ipc.Net_Card), &g_card_arrived, &g_card_wake)
 	}
 	if g_card_firmware != 0 {
 		s.firmware = auto_cast task.grant(init, memory.region_open(g_card_firmware, g_card_firmware_pages), {.Read, .Write})
 		s.firmware_pages = g_card_firmware_pages
 	}
 	if ring := audio.ring(); ring != nil {
-		s.audio = interface(init, ring, size_of(ipc.Audio_Ring), &audio.g_writable, &audio.g_queued)
+		s.audio = interface_grant(init, ring, size_of(ipc.Audio_Ring), &audio.g_writable, &audio.g_queued)
 	}
-	g_input, g_serial = shared_new(ipc.Input), shared_new(ipc.Serial)
-	s.input = interface(init, g_input, size_of(ipc.Input), &g_input_arrived, &g_console_wake)
-	s.serial = interface(init, g_serial, size_of(ipc.Serial), &g_serial_arrived, &g_console_wake)
+	g_input, g_serial = shared_alloc(ipc.Input), shared_alloc(ipc.Serial)
+	s.input = interface_grant(init, g_input, size_of(ipc.Input), &g_input_arrived, &g_console_wake)
+	s.serial = interface_grant(init, g_serial, size_of(ipc.Serial), &g_serial_arrived, &g_console_wake)
 	if channel := host_start(); channel != nil {
-		s.host = interface(init, channel, size_of(ipc.Host_Channel), &g_host_arrived, &g_host_wake)
+		s.host = interface_grant(init, channel, size_of(ipc.Host_Channel), &g_host_arrived, &g_host_wake)
 	}
 	screen_start(init, s)
 	thread.start("console", console_run)
@@ -125,7 +125,7 @@ region_grant :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int,
 	return auto_cast task.grant(init, r, rights)
 }
 
-interface :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int, arrived, notify: ^thread.Event) -> ipc.Interface {
+interface_grant :: proc "contextless" (init: ^task.Task, start: rawptr, bytes: int, arrived, notify: ^thread.Event) -> ipc.Interface {
 	return {
 		region  = region_grant(init, start, bytes, {.Read, .Write, .Grant}),
 		arrived = auto_cast task.grant(init, arrived, {.Read, .Grant}),
@@ -250,14 +250,14 @@ console_run :: proc "contextless" () -> ! {
 		}
 
 		s := g_serial
-		serial_take(s, &typed)
+		serial_receive(s, &typed)
 		if ready := intrinsics.atomic_load(&s.put.count) - put; ready > ipc.SERIAL_BYTES {
 			put += ready // that cannot be: begin anew from there
 		} else {
 			for _ in 0 ..< ready {
 				log.serial_putc(s.put_bytes[put % ipc.SERIAL_BYTES])
 				put += 1
-				serial_take(s, &typed) // the port holds 16 bytes, and as many arrive while 16 leave
+				serial_receive(s, &typed) // the port holds 16 bytes, and as many arrive while 16 leave
 			}
 			if ready > 0 {
 				intrinsics.atomic_store(&s.put_read.count, put)
@@ -268,7 +268,7 @@ console_run :: proc "contextless" () -> ! {
 }
 
 // Passes on what has arrived at COM1. `typed` counts it.
-serial_take :: proc "contextless" (s: ^ipc.Serial, typed: ^u64) {
+serial_receive :: proc "contextless" (s: ^ipc.Serial, typed: ^u64) {
 	news := false
 	for {
 		byte := log.serial_poll_char() or_break
@@ -320,7 +320,7 @@ g_card_slots:        [ipc.SLOTS]u32 // of the frames passed on, at their count
 g_finished:          [ipc.SLOTS]bool // sent, but one before it is not
 
 card_start :: proc "contextless" () -> ^ipc.Net_Card {
-	n := shared_new(ipc.Net_Card)
+	n := shared_alloc(ipc.Net_Card)
 	receive, send := (^card.Slots)(&n.received_data.slots), (^card.Slots)(&n.sent_data.slots)
 	wired, radio: bool
 	g_card_wired, wired = virtio_net.open(receive, send, &g_card_wake)
@@ -337,14 +337,14 @@ card_start :: proc "contextless" () -> ^ipc.Net_Card {
 	}
 	g_card = n
 	if !radio || !wired { // or the thread finds out which it will be
-		card_begin(g_card_radio if radio else g_card_wired)
+		card_activate(g_card_radio if radio else g_card_wired)
 	}
 	thread.start("card", card_run)
 	return n
 }
 
 // Only one of two is in use at a time. It gets all slots but those that the service still has.
-card_begin :: proc "contextless" (c: card.Card) {
+card_activate :: proc "contextless" (c: card.Card) {
 	g_card_driver = c
 	n := g_card
 	if c.radio != nil {
@@ -368,7 +368,7 @@ card_begin :: proc "contextless" (c: card.Card) {
 }
 
 // Whether the other one of two should take over: the cable has been gone for a while, or is there again. Drivers 16.6
-card_is_wrong :: proc "contextless" () -> bool {
+card_should_switch :: proc "contextless" () -> bool {
 	GONE_US  :: 3_000_000 // our choice, as is the next: a cable that is loose for a moment is no reason
 	THERE_US :: 1_000_000
 	has_cable := g_card_wired.link^
@@ -422,7 +422,7 @@ card_switch :: proc "contextless" () {
 		to.reopen()
 	}
 	log.line("INFO", "Network: using the wireless card" if to.radio != nil else "Network: using the cable")
-	card_begin(to)
+	card_activate(to)
 	thread.raise(&g_card_arrived)
 	thread.raise(&g_card_wake) // it has to be heard, or a radio does not start
 }
@@ -442,7 +442,7 @@ card_run :: proc "contextless" () -> ! {
 		if !has_cable && g_card_wired.close != nil { // or it would go on to wake us, and to look for slots
 			g_card_wired.close()
 		}
-		card_begin(g_card_wired if has_cable else g_card_radio)
+		card_activate(g_card_wired if has_cable else g_card_radio)
 		thread.raise(&g_card_arrived)
 	}
 	CABLE_LOOK_US :: 500_000 // our choice: a card that is stopped cannot tell us that it has a cable again
@@ -460,13 +460,13 @@ card_run :: proc "contextless" () -> ! {
 			if g_card_driver.radio != nil {
 				g_card_wired.hear()
 			}
-			if card_is_wrong() {
+			if card_should_switch() {
 				card_switch()
 				continue
 			}
 		}
 		news := frames_move(g_card) // first, so that a radio says its last words before it leaves
-		if g_card_driver.radio != nil && radio_tell(g_card, g_card_driver.radio) {
+		if g_card_driver.radio != nil && radio_update(g_card, g_card_driver.radio) {
 			news = true
 			frames_move(g_card)
 		}
@@ -481,7 +481,7 @@ card_run :: proc "contextless" () -> ! {
 #assert(ipc.RADIO_FRAME_BYTES_MOST == card.RADIO_FRAME_BYTES_MOST)
 
 // Does what the service asks of a radio, and says how that is. True if there is news.
-radio_tell :: proc "contextless" (n: ^ipc.Net_Card, r: ^card.Radio) -> (news: bool) {
+radio_update :: proc "contextless" (n: ^ipc.Net_Card, r: ^card.Radio) -> (news: bool) {
 	if asked := intrinsics.atomic_load_explicit(&n.asked, .Acquire); asked != n.radio.answered {
 		q := intrinsics.volatile_load(&n.request)
 		request := card.Radio_Request{
@@ -579,12 +579,12 @@ host_start :: proc "contextless" () -> ^ipc.Host_Channel {
 	if !virtio_console.is_present() {
 		return nil
 	}
-	h := shared_new(ipc.Host_Channel)
+	h := shared_alloc(ipc.Host_Channel)
 	if !virtio_console.open(h.received_data.bytes[:], h.sent_data.bytes[:], &g_host_wake) {
 		return nil
 	}
 	g_host = h
-	bytes_move(h)
+	host_bytes_move(h)
 	thread.start("host", host_run)
 	return h
 }
@@ -592,14 +592,14 @@ host_start :: proc "contextless" () -> ^ipc.Host_Channel {
 host_run :: proc "contextless" () -> ! {
 	for {
 		thread.wait(&g_host_wake)
-		if bytes_move(g_host) {
+		if host_bytes_move(g_host) {
 			thread.raise(&g_host_arrived)
 		}
 	}
 }
 
 // Moves what can be moved in both directions. True if there is news for the program.
-bytes_move :: proc "contextless" (h: ^ipc.Host_Channel) -> (news: bool) {
+host_bytes_move :: proc "contextless" (h: ^ipc.Host_Channel) -> (news: bool) {
 	SIZE :: ipc.HOST_BYTES
 
 	// A count that is not between ours is a lie, and changes nothing.

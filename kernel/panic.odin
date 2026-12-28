@@ -70,7 +70,7 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 		cr2 := arch.read_cr2()
 		arch.sti() // the program has stopped for good, and other cores may want something of this one
 		log.line("WARN", name, " at RIP=", log.Hex(f.rip), " CR2=", log.Hex(cr2), " ERR=", log.Hex(f.err_code), " RSP=", log.Hex(f.rsp))
-		callers_log(f)
+		stack_trace_log(f)
 		task.fault("ended by the processor")
 	}
 
@@ -119,7 +119,7 @@ exception_handler :: proc "c" (f: ^arch.Interrupt_Frame) {
 CALLERS_MOST :: 16 // our choice. Each is in its call and not behind it, where another procedure can begin
 
 // Who called what a program was doing. No registers, as they can hold a key, and the log gets to the disk.
-callers_log :: proc "contextless" (f: ^arch.Interrupt_Frame) {
+stack_trace_log :: proc "contextless" (f: ^arch.Interrupt_Frame) {
 	parts: [1 + 2 * CALLERS_MOST]log.Part
 	parts[0] = "  called from"
 	count := 1

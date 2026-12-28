@@ -21,7 +21,7 @@ g_telemetry:        ^ipc.Telemetry
 g_telemetry_notify: thread.Event
 
 telemetry_start :: proc "contextless" () -> ^ipc.Telemetry {
-	g_telemetry = shared_new(ipc.Telemetry)
+	g_telemetry = shared_alloc(ipc.Telemetry)
 	telemetry_fill()
 	return g_telemetry
 }

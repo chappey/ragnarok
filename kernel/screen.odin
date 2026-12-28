@@ -25,19 +25,19 @@ g_gpu:            ^ipc.Gpu_Card // nil: the card has no 3D
 g_gpu_arrived:    thread.Event
 
 screen_start :: proc "contextless" (init: ^task.Task, s: ^ipc.System) {
-	d := shared_new(ipc.Display)
+	d := shared_alloc(ipc.Display)
 	g_display = d
 	if virtio_gpu.is_present() {
 		pages := min(memory.pages_of(SCREEN_PIXELS_MOST * size_of(u32)), memory.g_pages_free / 8) // our choice
 		pixels := memory.boot_push_pages(int(pages))
-		if virtio_gpu.open(pixels, pages * memory.PAGE_SIZE / size_of(u32), u64(uintptr(&d.pointer_image)), &g_display_wake) && screen_size_take(s) {
+		if virtio_gpu.open(pixels, pages * memory.PAGE_SIZE / size_of(u32), u64(uintptr(&d.pointer_image)), &g_display_wake) && screen_size_update(s) {
 			bytes := int(pages * memory.PAGE_SIZE)
 			s.pixels, s.pixels_pages = region_grant(init, rawptr(uintptr(pixels)), bytes, {.Read, .Write, .Grant}), pages
-			s.display = interface(init, d, size_of(ipc.Display), &g_display_arrived, &g_display_wake)
+			s.display = interface_grant(init, d, size_of(ipc.Display), &g_display_arrived, &g_display_wake)
 			if virtio_gpu.is_renderer() {
 				card, card_pages := virtio_gpu.render_open(min(GPU_DATA_MOST, memory.g_pages_free / 16 * memory.PAGE_SIZE)) // our choice
 				g_gpu = card
-				s.gpu = interface(init, card, int(card_pages * memory.PAGE_SIZE), &g_gpu_arrived, &g_display_wake)
+				s.gpu = interface_grant(init, card, int(card_pages * memory.PAGE_SIZE), &g_gpu_arrived, &g_display_wake)
 			}
 			thread.start("screen", screen_run)
 			return
@@ -47,7 +47,7 @@ screen_start :: proc "contextless" (init: ^task.Task, s: ^ipc.System) {
 	if fb := g_framebuffer; fb.pixels != nil && fb.pitch >= fb.width && u64(uintptr(fb.pixels)) % memory.PAGE_SIZE == 0 {
 		bytes := int(fb.pitch) * int(fb.height) * size_of(u32)
 		s.pixels, s.pixels_pages = region_grant(init, fb.pixels, bytes, {.Write_Combining, .Grant}), memory.pages_of(u64(bytes))
-		s.display = interface(init, d, size_of(ipc.Display), &g_display_arrived, &g_display_wake)
+		s.display = interface_grant(init, d, size_of(ipc.Display), &g_display_arrived, &g_display_wake)
 		s.screen = {width = fb.width, height = fb.height, pitch = fb.pitch, red_first = b32(fb.red_first), direct = true, monitor_count = 1}
 		s.screen.monitors[0] = {0, 0, fb.width, fb.height}
 	}
@@ -61,7 +61,7 @@ screen_log :: proc "contextless" (c: u8) {
 }
 
 // Writes down what size the screen wants now.
-screen_size_take :: proc "contextless" (s: ^ipc.System) -> bool {
+screen_size_update :: proc "contextless" (s: ^ipc.System) -> bool {
 	monitors, width, height := virtio_gpu.monitors() or_return
 	new := ipc.Screen{width = width, height = height, pitch = width, monitor_count = u32(monitors.count)}
 	for m, i in monitors.list[:monitors.count] {
@@ -85,7 +85,7 @@ screen_run :: proc "contextless" () -> ! {
 		busy := false // after waiting for the card, look again, as that takes back events of others
 		if virtio_gpu.is_news() {
 			busy = true
-			if screen_size_take(g_system) {
+			if screen_size_update(g_system) {
 				thread.raise(&g_system_wake)
 			}
 		}

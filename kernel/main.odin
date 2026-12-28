@@ -50,13 +50,13 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 	arch.cli()
 	display.init(g_framebuffer) // there may be no COM1
 	if !left {
-		boot_give_up("the firmware would not hand over the machine")
+		boot_panic("the firmware would not hand over the machine")
 	}
 	log.show_on(display.draw)
 	arch.tsc_init()
 	clock_runs, clock_is_exact := arch.tsc_calibrate(acpi.g_timer_port)
 	if !clock_runs {
-		boot_give_up("the ACPI timer does not run, so there is no clock")
+		boot_panic("the ACPI timer does not run, so there is no clock")
 	}
 	arch.interrupts_init()
 	arch.core_load(&arch.g_first_core)
@@ -85,7 +85,7 @@ efi_main :: proc "c" (image_handle: uefi.Handle, st: ^uefi.System_Table) -> uefi
 }
 
 // Before there is a clock, or any way to handle an exception.
-boot_give_up :: proc "contextless" (why: string) -> ! {
+boot_panic :: proc "contextless" (why: string) -> ! {
 	display.puts("ERR: ")
 	display.puts(why)
 	display.putc('\n')
