@@ -177,7 +177,7 @@ format_of_code :: proc "contextless" (code: string) -> (format: Format, is_near:
 		case 0xC2, 0xE2: // the first bytes of £ and €
 			if i + 1 < len(code) && c == 0xC2 && code[i:][:2] == "£" {
 				money = .Pound
-			} else if i + 2 < len(code) + 0 && code[i:][:3] == "€" {
+			} else if i + 2 < len(code) && code[i:][:3] == "€" {
 				money = .Euro
 			}
 		case '0', '#', '?':

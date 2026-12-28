@@ -96,7 +96,8 @@ csv_read :: proc "contextless" (s: ^Sheet, data: []u8, separator: u8 = 0) -> (ho
 	case .None:
 	case .Quote_Open: return how, .Quote_Open, r.line
 	case .Quote_Text: return how, .Quote_Text, r.line
-	}	graph_make(s)
+	}
+	graph_make(s)
 	compute_all(s)
 	history_clear(s)
 	return how, .None, 0
@@ -127,6 +128,7 @@ csv_text_add :: proc "contextless" (s: ^Sheet, count: ^int, text: string, is_quo
 		}
 	}
 }
+
 // The one that is as often in each of the first lines, and more often than the others. A comma if there is none.
 @(private="file")
 separator_find :: proc "contextless" (data: []u8) -> u8 {
@@ -311,6 +313,7 @@ cell_put_out :: proc "contextless" (o: ^Output, text: string, separator: u8, nee
 	}
 	output_put(o, "\"")
 }
+
 // The cells of a range between separators, and rows between line breaks, without one at the end.
 range_write :: proc "contextless" (s: ^Sheet, range: formulas.Range, separator: u8, quotes: bool, o: ^Output, shown := false) {
 	between := [1]u8{separator}
