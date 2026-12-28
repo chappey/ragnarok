@@ -1,12 +1,12 @@
 /*
-The data structures that more than one package uses. They know nothing of the kernel or the hardware,
-and import only base:intrinsics. Foundations 3, 5 and 8
+Data structures shared by several packages. They do not depend on the kernel or the hardware, and import only
+base:intrinsics. Foundations 3, 5 and 8
 */
 package dsa
 
 import "base:intrinsics"
 
-// Memory handed out in order and never returned piece by piece. Foundations 3
+// A bump allocator: single blocks are never freed. Foundations 3
 
 Arena :: struct {
 	memory: []u8,
@@ -20,7 +20,7 @@ arena_push :: proc "contextless" (a: ^Arena, size, align: int) -> []u8 {
 	return block
 }
 
-// The same with whatever was in the memory before.
+// Like arena_push, but does not zero the memory.
 arena_reserve :: proc "contextless" (a: ^Arena, size, align: int) -> []u8 {
 	start := uintptr(raw_data(a.memory)) + uintptr(a.used)
 	padding := int(-start & uintptr(align - 1))

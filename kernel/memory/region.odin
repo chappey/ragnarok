@@ -2,44 +2,44 @@ package memory
 
 import "kernel:arch"
 
-// Whole pages that programs map and pass on. `task` counts who still has one. Kernel ABI 3.2
+// Regions: the shareable memory objects of programs. `task` manages `refs`. Kernel ABI 3.2
 
-// The pages of a program lie wherever one was free, so that no hole in RAM is too small to be used.
-// Those of the kernel and of devices follow one another. Foundations 1.2
+// The pages of a program can be scattered, so that no hole in RAM is too small to be used. Those of the kernel and of
+// devices are contiguous. Foundations 1.2
 Region :: struct {
-	start:           Phys_Addr, // of the first page, if they follow one another
-	index:           Phys_Addr, // else a page of their addresses, or above LEAF_PAGES a page of the addresses of those
+	start:           Phys_Addr, // of the first page, if they are contiguous
+	index:           Phys_Addr, // else a page of page addresses (a leaf), or above LEAF_PAGES pages a page of leaf addresses
 	pages:           u64,
 	refs:            u32, // handles and mappings; 0 is a free row
-	owned:           bool, // its pages came from pages_alloc and go back there
-	owner:           u32, // the task whose limit they count against, and
+	owned:           bool, // its pages are from the page allocator and are freed with it
+	owner:           u32, // the task whose quota they count against
 	owner_generation: u32,
 }
 
 @(private)
 g_regions:      []Region
 @(private)
-g_region_next:  int // where to look for a free row first
+g_region_next:  int // where the search for a free row begins
 @(private)
 g_regions_lock := arch.Lock{rank = .Memory}
 
-// `most` must cover every handle and mapping there can be, so that a row is always left.
+// `most` must cover every possible handle and mapping, so that a row is always free.
 regions_init :: proc "contextless" (most: int) {
 	g_regions = boot_push(Region, most)
 }
 
 @(private)
-LEAF_PAGES :: u64(PAGE_SIZE / size_of(u64)) // addresses in a page of the index
+LEAF_PAGES :: u64(PAGE_SIZE / size_of(u64)) // addresses in a leaf
 
 REGION_PAGES_MOST :: LEAF_PAGES * LEAF_PAGES // 1 GiB
 
-// What a region takes from RAM, with its index.
+// Pages that a region takes from RAM, including its index.
 region_cost :: proc "contextless" (pages: u64) -> u64 {
 	leaves := (pages + LEAF_PAGES - 1) / LEAF_PAGES
 	return pages + (leaves if pages > 1 else 0) + (1 if leaves > 1 else 0)
 }
 
-// Takes zeroed pages for a region that has none. False, and it has none still, if there are too few.
+// Allocates zeroed pages for an empty region. Returns false and leaves it empty if there are too few.
 region_fill :: proc "contextless" (r: ^Region, pages: u64) -> bool {
 	r.owned = true
 	if pages == 1 {
@@ -69,7 +69,7 @@ region_fill :: proc "contextless" (r: ^Region, pages: u64) -> bool {
 	return true
 }
 
-// Gives back all pages of a region that was filled, perhaps only in part. Nothing may reach them any more.
+// Frees all pages of a region, also one that was filled only in part. Nothing may still reach them.
 region_empty :: proc "contextless" (r: ^Region) {
 	for at := u64(0); at < r.pages; {
 		start, count := region_run(r, at, r.pages - at)
@@ -91,8 +91,8 @@ region_empty :: proc "contextless" (r: ^Region) {
 	r.start, r.index, r.pages = 0, 0, 0
 }
 
-// Where a page of a region is, and how many of the `want` from there follow it in RAM. 0 for pages that a
-// region does not have, which only region_empty can meet.
+// Finds a page of a region, and how many of the `want` pages from there are contiguous. `start` is 0 for pages that were
+// never allocated, which only region_empty can meet.
 region_run :: proc "contextless" (r: ^Region, page, want: u64) -> (start: Phys_Addr, count: u64) {
 	if r.index == 0 {
 		return r.start + Phys_Addr(page * PAGE_SIZE), want
@@ -113,7 +113,7 @@ region_run :: proc "contextless" (r: ^Region, page, want: u64) -> (start: Phys_A
 	return
 }
 
-// Copies bytes between regions. Both must have them.
+// Copies bytes between regions. Both ranges must be within their region.
 region_copy :: proc "contextless" (to: ^Region, to_at: u64, from: ^Region, from_at, size: u64) {
 	for done := u64(0); done < size; {
 		a, b := to_at + done, from_at + done
@@ -125,7 +125,7 @@ region_copy :: proc "contextless" (to: ^Region, to_at: u64, from: ^Region, from_
 	}
 }
 
-// A row for memory that the caller has, with one reference. Nil if all rows are in use.
+// Creates a region for contiguous pages of the caller, with one reference. Returns nil if all rows are in use.
 region_open :: proc "contextless" (start: Phys_Addr, pages: u64) -> ^Region {
 	interrupts := arch.lock(&g_regions_lock)
 	defer arch.unlock(&g_regions_lock, interrupts)

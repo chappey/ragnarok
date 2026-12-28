@@ -1,6 +1,6 @@
 package log
 
-// Numbers as text, written into the caller's buffer.
+// Formats numbers into the caller's buffer.
 
 format_u64 :: proc "contextless" (buf: ^[20]u8, value: u64) -> string {
 	v := value

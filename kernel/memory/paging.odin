@@ -4,8 +4,7 @@ import "kernel:arch"
 import "kernel:log"
 import "kernel:uefi"
 
-// The kernel's page tables. Every address equals its physical one, no page is both writable and
-// executable, and what we do not know to be memory or a device is not mapped.
+// The kernel's page tables: an identity map of RAM and known devices only, with no page both writable and executable.
 
 @(private)
 DATA      :: arch.PAGE_PRESENT | arch.PAGE_GLOBAL | arch.PAGE_WRITE | arch.PAGE_NO_EXECUTE
@@ -24,7 +23,7 @@ g_root:   [^]u64
 @(private)
 g_levels: int
 
-// The bytes that one entry covers, counting levels up from 0 for a 4 KiB page.
+// Bytes that one entry covers. Level 0 is a 4 KiB page.
 @(private)
 entry_span :: proc "contextless" (level: int) -> u64 {
 	return u64(PAGE_SIZE) << uint(9 * level)
@@ -40,9 +39,12 @@ map_range :: proc "contextless" (start, size, flags: u64) {
 	map_to(nil, Virt_Addr(start), Phys_Addr(start), size, flags)
 }
 
-// Maps whole pages with the largest entries that fit, replacing what was there; no flags unmaps.
-// A large page that is only partly replaced is split first. Those of a program are all small, so that
-// taking one away never needs memory; without it for a table, false. AMD64 APM vol. 2, 5.3.3 to 5.3.5
+/*
+Maps whole pages, replacing earlier mappings. `flags` of 0 unmaps. Returns false without memory for a table.
+
+The kernel (nil `v`) uses the largest pages that fit, and splits a large page that is replaced only in part. Programs only
+get 4 KiB pages, so unmapping never has to split one and cannot run out of memory. AMD64 APM vol. 2, 5.3.3 to 5.3.5
+*/
 @(private)
 map_to :: proc "contextless" (v: ^Vspace, start: Virt_Addr, physical: Phys_Addr, size, flags: u64) -> bool {
 	root := g_root if v == nil else ([^]u64)(uintptr(v.root))
@@ -55,14 +57,14 @@ map_to :: proc "contextless" (v: ^Vspace, start: Virt_Addr, physical: Phys_Addr,
 			old := entry^
 			is_table := level > 0 && old & arch.PAGE_PRESENT != 0 && old & arch.PAGE_LARGE == 0
 
-			if flags == 0 && old & arch.PAGE_PRESENT == 0 { // nothing to unmap, so nothing to build tables for
+			if flags == 0 && old & arch.PAGE_PRESENT == 0 { // nothing is mapped below this entry
 				done += span - u64(address) % span
 				break
 			}
 			if level == 0 || (v == nil && level <= 2 && !is_table && (u64(address) | u64(target)) % span == 0 && size - done >= span) {
 				large := arch.PAGE_LARGE if level > 0 else 0
 				entry^ = u64(target) | flags | large if flags != 0 else 0
-				if v == nil && old & arch.PAGE_PRESENT != 0 { // a program's go with one shootdown for all of them
+				if v == nil && old & arch.PAGE_PRESENT != 0 { // for programs, the caller sends one shootdown for the whole range
 					arch.invlpg(u64(address))
 				}
 				done += span
@@ -87,7 +89,7 @@ map_to :: proc "contextless" (v: ^Vspace, start: Virt_Addr, physical: Phys_Addr,
 	return true
 }
 
-// Returns the entry that maps the address, or 0.
+// Returns the entry of any level that maps the address, or 0.
 @(private)
 entry_find :: proc "contextless" (root: [^]u64, address: Virt_Addr) -> u64 {
 	table := root
@@ -115,7 +117,7 @@ is_mapped :: proc "contextless" (start, size: u64) -> bool {
 	return true
 }
 
-// Makes a device's memory reachable. Refuses a range the device cannot really have.
+// Maps the registers or memory of a device. Refuses a range that overlaps RAM or that no device can have.
 device_map :: proc "contextless" (address, size: u64, caching: Caching) -> bool {
 	start := address / PAGE_SIZE * PAGE_SIZE
 	end := pages_of(address + size) * PAGE_SIZE
@@ -133,15 +135,15 @@ device_map :: proc "contextless" (address, size: u64, caching: Caching) -> bool 
 	return true
 }
 
-// Returns the top of a new stack. The page under it is not mapped, so running over it faults.
+// Returns the top of a new stack. The page below it is unmapped, so an overflow faults.
 stack_push :: proc "contextless" (pages: int) -> u64 {
 	bottom := boot_push_pages(pages + 1)
 	map_range(bottom, PAGE_SIZE, 0)
 	return bottom + u64(pages + 1) * PAGE_SIZE
 }
 
-// Runs `start` for other cores, which begin in the first of the start pages. It stays executable: a core that comes late
-// has no way yet to handle a fault there, and that would reset the machine. AMD64 APM vol. 2, 8.2.9
+// Writes the startup code of other cores to the first start page and calls `start` with its address. The page stays
+// executable: a core that starts late has no IDT yet, so a fault there would reset the machine. AMD64 APM vol. 2, 8.2.9
 start_pages_use :: proc "contextless" (start: proc "contextless" (pages: u64)) {
 	map_range(g_start_pages, PAGE_SIZE, DATA)
 	arch.start_prepare(g_start_pages, (^[512]u64)(g_root))
@@ -149,17 +151,17 @@ start_pages_use :: proc "contextless" (start: proc "contextless" (pages: u64)) {
 	start(g_start_pages)
 }
 
-// The kernel's own page tables, which hold no program.
+// The kernel's own page tables, without a program.
 root :: proc "contextless" () -> Phys_Addr {
 	return Phys_Addr(uintptr(g_root))
 }
 
-// Switches a core that has just started to the kernel's page tables.
+// Loads the kernel's page tables on a core that has just started.
 core_enter :: proc "contextless" () {
 	arch.paging_enable(u64(uintptr(g_root)))
 }
 
-// Gives each section of the kernel only the access it asks for.
+// Maps each section of the kernel image with only the access it asks for.
 @(private)
 image_map :: proc "contextless" (image: uefi.Image) -> bool {
 	pe := pe_open(([^]u8)(uintptr(image.base))[:PAGE_SIZE]) or_return

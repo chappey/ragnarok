@@ -2,12 +2,12 @@ package dsa
 
 import "base:intrinsics"
 
-// Reads through bytes the kernel did not write. Foundations 8
+// A bounds-checked cursor over untrusted bytes. Foundations 8
 
 Reader :: struct {
 	data:   []u8,
 	at:     int,
-	failed: bool, // sticks once a read passes the end
+	failed: bool, // set by a read past the end, and never cleared
 }
 
 // The next little-endian integer, or 0 past the end.

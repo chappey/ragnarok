@@ -2,27 +2,27 @@ package memory
 
 import "kernel:arch"
 
-// The page tables of programs. Each has its own upper half and shares the kernel's lower one, which
-// it cannot use, so entering the kernel switches nothing.
+// The page tables of programs. Each maps the kernel's half too, without access from Ring 3, so entering the kernel does
+// not switch page tables.
 
-VSPACE_START :: Virt_Addr(1) << 46 // below this everything is the kernel's
+VSPACE_START :: Virt_Addr(1) << 46 // everything below belongs to the kernel
 VSPACE_END   :: Virt_Addr(1) << 47
 
 Access :: enum u8 {
 	Read,
 	Write,
 	Execute,
-	Write_Combining, // the screen
+	Write_Combining, // a framebuffer
 }
 
 Vspace :: struct {
 	root:        Phys_Addr, // 0 if there is none
-	tables:      u64, // pages it has taken for its page tables
+	tables:      u64, // pages allocated for its page tables
 	tables_most: u64,
 }
 
-// Makes new page tables. The kernel must have mapped all it will ever map: a later entry in its
-// top table would be missing here. False without memory for them.
+// Creates page tables that share the kernel's lower ones. The kernel's top table is copied, so an entry added to it later
+// would be missing here. Returns false without memory.
 vspace_create :: proc "contextless" (tables_most: u64) -> (v: Vspace, ok: bool) {
 	v.tables_most = tables_most
 	v.root = table_new(&v)
@@ -30,7 +30,7 @@ vspace_create :: proc "contextless" (tables_most: u64) -> (v: Vspace, ok: bool) 
 		return
 	}
 	from, to := g_root, ([^]u64)(uintptr(v.root))
-	if g_levels == 5 { // both halves are in the first entry of the fifth level
+	if g_levels == 5 { // both halves are within the first entry of level 5
 		child := table_new(&v)
 		if child == 0 {
 			pages_free(v.root, 1)
@@ -44,7 +44,8 @@ vspace_create :: proc "contextless" (tables_most: u64) -> (v: Vspace, ok: bool) 
 	return v, true
 }
 
-// A zeroed page for a table: the kernel's own come from the boot arena. 0 if there is none.
+// Allocates a zeroed table: from the boot arena for the kernel (nil), else within the limit of `v`. Returns 0 without
+// memory.
 @(private)
 table_new :: proc "contextless" (v: ^Vspace) -> (table: Phys_Addr) {
 	if v == nil {
@@ -59,8 +60,13 @@ table_new :: proc "contextless" (v: ^Vspace) -> (table: Phys_Addr) {
 	return
 }
 
-// Lets a program reach whole pages at an address of its own. Refuses one outside its half, and stops
-// halfway if there is no memory for the tables.
+/*
+Maps whole pages for a program. Refuses addresses outside its half. If there is no memory for a table, it returns false
+and leaves the part that is mapped already.
+
+The last page is never mapped: a SYSCALL at the very end of the lower canonical half would return to a non-canonical
+address, where SYSRET faults in Ring 0 on Intel processors.
+*/
 vspace_map :: proc "contextless" (v: ^Vspace, address: Virt_Addr, physical: Phys_Addr, size: u64, access: Access) -> bool {
 	if address < VSPACE_START || address > VSPACE_END - PAGE_SIZE || size > u64(VSPACE_END - PAGE_SIZE - address) || (u64(address) | u64(physical)) % PAGE_SIZE != 0 {
 		return false
@@ -75,12 +81,12 @@ vspace_map :: proc "contextless" (v: ^Vspace, address: Virt_Addr, physical: Phys
 	return map_to(v, address, physical, pages_of(size) * PAGE_SIZE, flags)
 }
 
-// Takes whole pages away from a program. What cores still have in their TLB is the caller's to flush.
+// Unmaps whole pages of a program. The caller flushes the TLBs.
 vspace_unmap :: proc "contextless" (v: ^Vspace, address: Virt_Addr, size: u64) {
 	map_to(v, address, 0, size, 0)
 }
 
-// Gives back all page tables, but none of the memory they map. No core may use them any more.
+// Frees all page tables, but not the memory they map. No core may still use them.
 vspace_destroy :: proc "contextless" (v: ^Vspace) {
 	top := v.root
 	if g_levels == 5 {
@@ -91,7 +97,7 @@ vspace_destroy :: proc "contextless" (v: ^Vspace) {
 	v^ = {}
 }
 
-// At most four deep, one for each level.
+// Recurses at most four deep, once for each level.
 @(private)
 table_free :: proc "contextless" (table: Phys_Addr, level, first, end: int) {
 	if level > 0 {
@@ -104,7 +110,7 @@ table_free :: proc "contextless" (table: Phys_Addr, level, first, end: int) {
 	pages_free(table, 1)
 }
 
-// Where in physical memory something is that a program can read, or not ok.
+// Translates an address of a program. Not ok if nothing is mapped there.
 vspace_find :: proc "contextless" (v: ^Vspace, address: Virt_Addr) -> (physical: Phys_Addr, ok: bool) {
 	if address < VSPACE_START || address >= VSPACE_END {
 		return

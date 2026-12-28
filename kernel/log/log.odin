@@ -10,11 +10,11 @@ LOG_CAP :: u64(16384)
 @(private)
 g_log_buf: [LOG_CAP]u8
 @(private)
-g_log_count: u64 // of all bytes ever. A byte is at its count modulo LOG_CAP
+g_log_count: u64 // bytes logged since boot; the next one goes to this modulo LOG_CAP
 @(private)
 g_log_lock := arch.Lock{rank = .Log}
 
-g_screen: proc "contextless" (c: u8) // gets each byte too, or nil
+g_screen: proc "contextless" (c: u8) // also receives each byte, unless nil
 
 Hex :: distinct u64
 Hex_Byte :: distinct u8
@@ -22,11 +22,11 @@ Hex_Byte :: distinct u8
 Part :: union {
 	string,
 	u64,
-	Hex, // with all its digits
+	Hex, // all 16 digits
 	Hex_Byte,
 }
 
-// Adds a line, made of parts. It holds the lock for all of it, so that lines of two cores do not mix.
+// Logs one line. Holds the lock throughout, so that lines from different cores do not interleave.
 line :: proc "contextless" (level: string, parts: ..Part) {
 	interrupts := arch.lock(&g_log_lock)
 	defer arch.unlock(&g_log_lock, interrupts)
@@ -63,8 +63,8 @@ line :: proc "contextless" (level: string, parts: ..Part) {
 	putc('\n')
 }
 
-// Copies the newest bytes that fit, oldest first. Lines that arrive meanwhile may garble it.
-// `end`: how many there were ever.
+// Copies the newest bytes that fit, oldest first. Takes no lock, so a line logged meanwhile may garble the result.
+// `end` is the number of bytes logged since boot.
 read :: proc "contextless" (into: []u8) -> (count: int, end: u64) {
 	end = g_log_count
 	count = int(min(end, LOG_CAP, u64(len(into))))
@@ -74,7 +74,7 @@ read :: proc "contextless" (into: []u8) -> (count: int, end: u64) {
 	return
 }
 
-// Shows the log on a screen from now on, and first what it has already.
+// Replays the log to a screen, then sends it every new byte.
 show_on :: proc "contextless" (screen: proc "contextless" (c: u8)) {
 	interrupts := arch.lock(&g_log_lock)
 	defer arch.unlock(&g_log_lock, interrupts)
@@ -84,7 +84,7 @@ show_on :: proc "contextless" (screen: proc "contextless" (c: u8)) {
 	g_screen = screen
 }
 
-// Everything below needs g_log_lock.
+// The caller of everything below holds g_log_lock.
 
 @(private)
 putc :: proc "contextless" (c: u8) {

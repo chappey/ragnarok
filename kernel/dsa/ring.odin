@@ -2,19 +2,19 @@ package dsa
 
 import "base:intrinsics"
 
-// Items handed from one producer to one consumer, which may be on different cores. Foundations 5
+// A lock-free queue for one producer and one consumer, which may be on different cores. Foundations 5
 
 Ring :: struct($T: typeid) {
-	items: []T, // a power of two of them
+	items: []T, // the length is a power of two
 	write: Ring_Side,
 	read:  Ring_Side,
 }
 
-// What one side writes, on a cache line of its own.
+// The fields that one side writes, on a cache line of its own so that the two do not contend.
 @(private)
 Ring_Side :: struct #align (64) {
-	count: u64, // items it has passed since the start
-	seen:  u64, // the other side's count when last looked at
+	count: u64, // items pushed or popped since the start, never wrapped
+	seen:  u64, // cached count of the other side, to touch its cache line less often
 }
 #assert(size_of(Ring_Side) == 64)
 

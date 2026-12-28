@@ -10,14 +10,14 @@ Pe :: struct {
 	entry:    u32, // from the base, like every offset here
 	size:     u32, // in memory
 	stack:    u64, // bytes it asks for
-	imports:  u32, // bytes of those, and
-	relocations: u32,
-	functions, functions_bytes: u32, // the table of all procedures, for whoever follows the stack
-	sections: dsa.Reader, // failed after the last one if they were cut off
-	left:     int,
+	imports:  u32, // bytes of the import table
+	relocations: u32, // and of the relocation table
+	functions, functions_bytes: u32, // the exception directory, for unwinding
+	sections: dsa.Reader, // `failed` is set if the headers were cut off
+	left:     int, // section headers not read yet
 }
 
-// What whoever follows a stack has to know of the image that runs on it
+// What the unwinder needs to know of an image
 Code :: struct {
 	base, size: u64,
 	functions, functions_bytes: u32, // from the base, as in Pe
@@ -54,7 +54,7 @@ pe_open :: proc "contextless" (image: []u8) -> (pe: Pe, ok: bool) {
 	r.at = start + 72
 	pe.stack = dsa.reader_read(&r, u64)
 	r.at = start + 108
-	if directories := dsa.reader_read(&r, u32); directories > 1 { // each 8 bytes, with the size last
+	if directories := dsa.reader_read(&r, u32); directories > 1 { // each has a u32 address and a u32 size
 		r.at = start + 112 + 1 * 8 + 4
 		pe.imports = dsa.reader_read(&r, u32)
 		if directories > 3 {
@@ -67,7 +67,7 @@ pe_open :: proc "contextless" (image: []u8) -> (pe: Pe, ok: bool) {
 			pe.relocations = dsa.reader_read(&r, u32)
 		}
 	}
-	// "PE" with two zeros, then 64-bit addresses
+	// "PE\0\0", then PE32+
 	return pe, !r.failed && !pe.sections.failed && signature == 0x4550 && kind == 0x20B
 }
 
