@@ -1,14 +1,15 @@
 #+vet !unused-procedures
 /*
-Cookies: what a server asked to be told again. RFC 6265 (April 2011): reading Set-Cookie (5.2), which requests get them
-(5.1, 5.4), and how they are kept (5.3). Where its successor, a draft of December 2025, says otherwise, that counts, as
-browsers do what it says. Services 65
+Cookies, after RFC 6265 (April 2011): parsing Set-Cookie (5.2), storing cookies (5.3), and choosing those for a request
+(5.1, 5.4). Where the draft of its successor (December 2025) differs, we follow the draft, as browsers do. Services 65
 https://www.rfc-editor.org/rfc/rfc6265.html
 https://www.ietf.org/archive/id/draft-ietf-httpbis-rfc6265bis-22.html
 
-Our choices beyond it: a cookie only goes along with what the page asks of its own host, as the caller says; SameSite
-counts as in browsers, where Lax is the usual; and a domain that looks like all of a country's or a kind of site's is
-refused, by a rule of thumb instead of the list of public suffixes.
+Our choices: a cookie without SameSite counts as Lax, and a cookie for a public suffix, such as co.uk, is refused. For that
+is_shared has a rule of thumb instead of the list of public suffixes.
+
+  cookie.odin       the jar, and matching
+  file.odin         the jar in a file that several windows share
 */
 package cookie
 
@@ -140,10 +141,7 @@ receive :: proc "contextless" (jar: ^Jar, from: url.Url, field: string, now: i64
 		}
 	}
 	// https://www.rfc-editor.org/rfc/rfc6265.html#section-5.3
-	traits.host_only = domain == "" || strings.equal_fold(domain, from.host)
-	if strings.equal_fold(domain, from.host) && domain != "" && !is_address(domain) && !is_shared(domain) {
-		traits.host_only = false
-	}
+	traits.host_only = domain == "" || strings.equal_fold(domain, from.host) && (is_address(domain) || is_shared(domain))
 	if domain != "" && (!domain_match(from.host, domain) || (is_shared(domain) && !traits.host_only)) {
 		return false
 	}
@@ -267,15 +265,13 @@ script_header :: proc "contextless" (jar: ^Jar, at: url.Url, now: i64, into: []u
 
 @(private)
 retrieve :: proc "contextless" (jar: ^Jar, to: url.Url, asked: Asked, now: i64, into: []u8, by_script: bool) -> string {
-	taken: bit_set[0 ..< 128; u128]
-	taken_more: bit_set[0 ..< 128; u128]
-	#assert(COOKIES_MOST == 256)
+	taken: [COOKIES_MOST]bool
 	count := 0
 	for {
 		// The one with the longest path that is not in it yet, and of those the first that was made
 		best := -1
 		for &c, i in jar.cookies {
-			if (i < 128 && i in taken) || (i >= 128 && i - 128 in taken_more) || by_script && c.http_only || !fits(&c, to, asked, now) {
+			if taken[i] || by_script && c.http_only || !fits(&c, to, asked, now) {
 				continue
 			}
 			if best < 0 || c.path_count > jar.cookies[best].path_count || c.path_count == jar.cookies[best].path_count && c.made < jar.cookies[best].made {
@@ -285,11 +281,7 @@ retrieve :: proc "contextless" (jar: ^Jar, to: url.Url, asked: Asked, now: i64, 
 		if best < 0 {
 			return string(into[:count])
 		}
-		if best < 128 {
-			taken += {best}
-		} else {
-			taken_more += {best - 128}
-		}
+		taken[best] = true
 		c := &jar.cookies[best]
 		if count + c.name_count + c.value_count + 3 > len(into) {
 			continue
