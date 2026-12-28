@@ -67,8 +67,9 @@ number_read :: proc "contextless" (text: string, comma: bool) -> (number: f64, o
 		}
 	}
 	sign_take(&rest, &minus)
+	has_sign := len(rest) < len(text)
 	has_money := money_take(&rest, false)
-	if has_money && len(rest) == len(text) - (1 if text[0] == '$' else len("€")) {
+	if has_money && !has_sign {
 		sign_take(&rest, &minus)
 	}
 	is_percent := false
