@@ -30,6 +30,7 @@ Frame :: struct {
 	is_sent:  bool, // somewhere, and `frame_arrive` will see to that
 	delays:   bool, // the page waits with its `load` for where this went last
 	by_form:  bool, // that is the answer to a form
+	is_held:  bool, // an empty file came for it, and it is seen to after the `load` of the page: frames_settle
 	asked:    html.Ref, // the element whose `src` the program was asked for: the frame itself, or `asker`
 	asker:    ^js.Host, // an <iframe> in no document, whose `src` is where a script or a form sent this one. nil: none was needed
 	state:    Frame_State,
@@ -438,7 +439,7 @@ root_for_new :: proc "contextless" (vm: ^VM) -> Id {
 @(private)
 frame_go :: proc "contextless" (d: ^Dom, f: ^Frame, address: Value, delays: bool) -> bool {
 	d.frame_serial += 1
-	f.serial, f.asked, f.waits, f.delays, f.by_form = d.frame_serial, {}, {}, delays, false
+	f.serial, f.asked, f.waits, f.delays, f.by_form, f.is_held = d.frame_serial, {}, {}, delays, false, false
 	_ = later(d, frame_arrive, slot(f.window, W_ELEMENT)^, js.int_value(i32(f.serial)), address) or_return
 	f.is_sent = true
 	return true
@@ -461,6 +462,36 @@ frames_loading :: proc "contextless" (d: ^Dom) -> bool {
 		}
 	}
 	return false
+}
+
+// The page does not wait for a file with nothing in it, as we do not know what that is. Until its `load` such a frame keeps the
+// empty document that it began with, and then it is like any other that has no page.
+@(private)
+frames_settle :: proc "contextless" (d: ^Dom) {
+	settle :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+		d := of(vm)
+		element, _ := node_in(d, args[0])
+		f := frame_find(d, element)
+		if f == nil || f.serial != u32(js.as_int(args[1])) {
+			return js.UNDEFINED, true
+		}
+		is_empty: bool
+		address := frame_wants(d, element, &is_empty) or_return
+		js.keep(vm, address)
+		return js.UNDEFINED, frame_show(d, f, element, address, nil)
+	}
+	for i in 0 ..< d.frame_count {
+		f := &d.frames[i]
+		if f.element.id == 0 || !f.is_held {
+			continue
+		}
+		f.is_held = false
+		as_native(d, proc "contextless" (d: ^Dom, data: rawptr) -> bool {
+			f := (^Frame)(data)
+			_, ok := later(d, settle, slot(f.window, W_ELEMENT)^, js.int_value(i32(f.serial)))
+			return ok
+		}, f)
+	}
 }
 
 /*
@@ -557,7 +588,12 @@ frame_came :: proc "contextless" (d: ^Dom, page: Frame_Page) {
 		if element == 0 {
 			return true
 		}
+		is_own := f.asked == f.element
 		f.asked = {}
+		if page.is_empty && !page.is_there && is_own && f.delays && d.state != .Complete {
+			f.is_held = true
+			return true
+		}
 		is_empty: bool
 		address := frame_wants(d, html.find(doc(d), page.asked), &is_empty) or_return
 		js.keep(&d.vm, address)

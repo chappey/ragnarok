@@ -989,6 +989,7 @@ load_send :: proc "contextless" (d: ^Dom) {
 			return entry_tell(d, js.object_value(page))
 		}, nil)
 	}
+	frames_settle(d)
 }
 
 // -- Document --
