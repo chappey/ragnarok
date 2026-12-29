@@ -11,10 +11,7 @@ server_named :: proc "contextless" (alt_names: []u8, name: string) -> bool {
 	if !name_usable(name) {
 		return false
 	}
-	first_dot := 0
-	for first_dot < len(name) && name[first_dot] != '.' {
-		first_dot += 1
-	}
+	first_dot := label_length(name)
 
 	names := Der{data = alt_names}
 	for der_more(&names) {
@@ -37,6 +34,14 @@ server_named :: proc "contextless" (alt_names: []u8, name: string) -> bool {
 		}
 	}
 	return false
+}
+
+// Of the leftmost label, without a dot.
+label_length :: proc "contextless" (name: string) -> (length: int) {
+	for length < len(name) && name[length] != '.' {
+		length += 1
+	}
+	return
 }
 
 // Labels of letters, digits, '-' and '_', none empty, the last not a number as in 192.0.2.1.

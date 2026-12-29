@@ -8,9 +8,13 @@ BIT_STRING       :: 0x03
 OCTET_STRING     :: 0x04
 NULL             :: 0x05
 OID              :: 0x06
+UTF8_STRING      :: 0x0C
+PRINTABLE_STRING :: 0x13
+IA5_STRING       :: 0x16
 UTC_TIME         :: 0x17
 GENERALIZED_TIME :: 0x18
 SEQUENCE         :: 0x30
+SET              :: 0x31
 CONTEXT          :: 0x80 // added to the number of a tagged field
 CONSTRUCTED      :: 0x20
 

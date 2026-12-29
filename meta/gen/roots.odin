@@ -10,7 +10,7 @@ ROOTS :: "userspace/services/net/roots.bin"
 
 // Makes the list of authorities that TLS trusts from a PEM bundle, such as the one of Mozilla that
 // comes with Git and curl. Each is the DER of its name and of its key, with 16 bits of length before
-// either. Those with a key that we cannot check are left out.
+// either. Those with a key that we cannot check are left out, and those with name constraints, which would be lost.
 roots_make :: proc(bundle: string) {
 	out: [dynamic]u8
 	kept, left := 0, 0
@@ -26,7 +26,7 @@ roots_make :: proc(bundle: string) {
 		rest = rest[end + len("-----END CERTIFICATE-----"):]
 		data, err := base64.decode(text)
 		c: certificate.Certificate
-		if err != nil || certificate.certificate_read(data, &c) != .None || c.not_after < time.time_to_unix(time.now()) {
+		if err != nil || certificate.certificate_read(data, &c) != .None || .Name_Constraints in c.present || c.not_after < time.time_to_unix(time.now()) {
 			left += 1
 			continue
 		}

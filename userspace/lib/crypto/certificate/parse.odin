@@ -24,7 +24,7 @@ OID_EC               :: "\x2a\x86\x48\xce\x3d\x02\x01"
 OID_P256             :: "\x2a\x86\x48\xce\x3d\x03\x01\x07"
 OID_P384             :: "\x2b\x81\x04\x00\x22"
 
-Extension :: enum u8 {Key_Usage, Alt_Name, Constraints, Purposes}
+Extension :: enum u8 {Key_Usage, Alt_Name, Constraints, Name_Constraints, Purposes}
 
 Certificate :: struct {
 	signed:      []u8, // TBSCertificate with its header: what the signature is over
@@ -33,6 +33,8 @@ Certificate :: struct {
 	issuer:      []u8, // names with their headers, compared byte for byte
 	subject:     []u8,
 	alt_names:   []u8, // what is in the GeneralNames; empty if there are none
+	permitted:   []u8, // what is in the GeneralSubtrees that limit the names below it; empty if there are none
+	excluded:    []u8,
 	key:         Public_Key,
 	key_info:    []u8, // SubjectPublicKeyInfo with its header
 	not_before:  i64,
@@ -173,8 +175,7 @@ key_read :: proc "contextless" (info: []u8) -> (key: Public_Key, error: Error) {
 }
 
 // RFC 5280, 4.2: https://www.rfc-editor.org/rfc/rfc5280.html#section-4.2
-// A critical extension that is not read here fails the certificate. So does any name constraint,
-// critical or not: it limits what an issuer may name, and we do not enforce it.
+// A critical extension that is not read here fails the certificate.
 extensions_read :: proc "contextless" (c: ^Certificate, data: []u8) -> Error {
 	list := Der{data = data}
 	error := Error.None
@@ -198,8 +199,7 @@ extensions_read :: proc "contextless" (c: ^Certificate, data: []u8) -> Error {
 		case OID_PURPOSES:
 			kind, good = .Purposes, purposes_read(c, &value)
 		case OID_NAME_CONSTRAINTS:
-			error = .Unsupported
-			continue
+			kind, good = .Name_Constraints, name_constraints_read(c, &value)
 		case OID_ACCESS:
 			if c.issuer_url == "" {
 				c.issuer_url = issuer_url_read(&value)
@@ -219,7 +219,11 @@ extensions_read :: proc "contextless" (c: ^Certificate, data: []u8) -> Error {
 		}
 		c.present += {kind}
 	}
-	return .Malformed if list.failed else error
+	// RFC 5280, 4.2.1.10: only an issuer may have name constraints.
+	if list.failed || .Name_Constraints in c.present && !c.is_ca {
+		return .Malformed
+	}
+	return error
 }
 
 // RFC 5280, 4.2.1.3

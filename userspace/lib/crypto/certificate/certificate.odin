@@ -99,10 +99,11 @@ issued_by :: proc "contextless" (child, issuer: ^Certificate, now: i64) -> bool 
 }
 
 /*
-Looks for a path from all[0] to a root. The only thing that depends on the way to a certificate is
-how many intermediates are below it, and fewer is never worse. So each certificate is taken once, the
-one with the fewest first, and at most CHAIN_MOST * CHAIN_MOST signatures are checked among them,
-whatever names and loops the server made up.
+Looks for a path from all[0] to a root. Two things depend on the way to a certificate: how many
+intermediates are below it, and their names, which an issuer above may not allow. Each certificate is
+taken once, by the shortest way that all issuers on it allow, so at most CHAIN_MOST * CHAIN_MOST
+signatures are checked among them, whatever names and loops the server made up. What is lost is a path
+that needs a longer way to a certificate because of the constraints of one further up.
 
 Where there is no path, the error is the first reason a certificate with the right name was not good.
 */
@@ -115,6 +116,8 @@ path_find :: proc "contextless" (all: []Certificate, now: i64, roots: []Root) ->
 	}
 
 	below: [CHAIN_MOST]int // intermediates between the first certificate and this one
+	child: [CHAIN_MOST]int // the one that it was reached from
+	compared_left := COMPARED_MOST
 	reached, taken: bit_set[0 ..< CHAIN_MOST]
 	reached = {0}
 	for {
@@ -157,12 +160,15 @@ path_find :: proc "contextless" (all: []Certificate, now: i64, roots: []Root) ->
 			if why == .None {
 				why = signature_check(c, issuer.key)
 			}
+			if why == .None {
+				why = constraints_check(issuer, all, child[:], at, &compared_left)
+			}
 			if why != .None {
 				note(&error, why)
 				continue
 			}
 			reached += {j}
-			below[j] = next
+			below[j], child[j] = next, at
 		}
 	}
 }
