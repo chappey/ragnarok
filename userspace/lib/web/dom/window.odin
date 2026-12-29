@@ -1072,12 +1072,17 @@ document_create_element :: proc "contextless" (vm: ^VM, this: Value, args: []Val
 	d, root := this_document(vm, this) or_return
 	s := arg_string(vm, args, 0) or_return
 	buffer: [256]u8
-	name, fits := name_take(s, &buffer, true)
+	type, is_xml := attr_of(d, root, "type")
+	has_space := !is_xml || type == "application/xhtml+xml"
+	name, fits := name_take(s, &buffer, !is_xml)
 	if !fits || !is_element_name(name) {
 		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid element name")
 	}
-	if def := def_of(d, name); def != 0 {
+	if def := def_of(d, name) if has_space else 0; def != 0 {
 		return custom_in(d, root, def)
+	}
+	if is_xml {
+		return made_in(d, root, element_make_named(d, {name, name, html.SPACES[.None] if has_space else ""}) or_return)
 	}
 	return made_in(d, root, element_make(d, name) or_return)
 }
@@ -1091,45 +1096,17 @@ custom_in :: proc "contextless" (d: ^Dom, root: Id, def: int) -> (result: Value,
 	return result, true
 }
 
-// The elements here are of three namespaces. One of another is taken for one of HTML that nobody knows.
 @(private)
 document_create_element_ns :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 2) or_return
 	d, root := this_document(vm, this) or_return
-	space := html.Space.None
-	has_space := !js.is_nullish(args[0])
-	if has_space {
-		s := arg_string(vm, args, 0) or_return
-		has_space = s.length > 0
-		buffer: [64]u8
-		text := js.string_text(s, buffer[:])
-		for one, i in html.SPACES {
-			space = i if one == text else space
-		}
-	}
-	s := arg_string(vm, args, 1) or_return
-	buffer: [256]u8
-	name, fits := name_take(s, &buffer, space != .None)
-	for c, i in transmute([]u8)name {
-		if c == ':' {
-			if i == 0 || i + 1 == len(name) {
-				fits = false
-			} else if !has_space {
-				return js.UNDEFINED, throw_dom(d, .Namespace, "A prefix needs a namespace")
-			}
-			name = name[i + 1:]
-			break
-		}
-	}
-	if !fits || !is_element_name(name) {
-		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid element name")
-	}
-	if def := def_of(d, name) if space == .None else 0; def != 0 {
+	buffer: Key_Buffer
+	name := name_extract(d, args, &buffer, false) or_return
+	if def := def_of(d, name.local) if name.space == html.SPACES[.None] else 0; def != 0 {
 		return custom_in(d, root, def)
 	}
-	return made_in(d, root, element_make(d, name, space) or_return)
+	return made_in(d, root, element_make_named(d, name) or_return)
 }
-
 @(private)
 document_create_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
@@ -1137,6 +1114,25 @@ document_create_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 	s := arg_string(vm, args, 0) or_return
 	taken := 0
 	return made_in(d, root, text_make(d, text_take(d, s, &taken) or_return) or_return)
+}
+
+// https://dom.spec.whatwg.org/#dom-document-createcdatasection
+@(private)
+document_create_cdata :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	need(vm, args, 1) or_return
+	d, root := this_document(vm, this) or_return
+	s := arg_string(vm, args, 0) or_return
+	if is_html_document(d, root) {
+		return js.UNDEFINED, throw_dom(d, .Not_Supported, "HTML has no CDATA sections")
+	}
+	taken := 0
+	text := text_take(d, s, &taken) or_return
+	if has_text(text, "]]>") {
+		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "This would end the CDATA section")
+	}
+	id := text_make(d, text) or_return
+	doc(d).nodes[id].marks += {.Cdata}
+	return made_in(d, root, id)
 }
 
 @(private)
@@ -1157,19 +1153,30 @@ document_create_fragment :: proc "contextless" (vm: ^VM, this: Value, args: []Va
 @(private)
 document_create_attribute :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
-	d, _ := this_document(vm, this) or_return
+	d, root := this_document(vm, this) or_return
 	buffer: [256]u8
-	name, fits := arg_attr_name(d, args, 0, &buffer) or_return
+	name, fits := arg_attr_name(d, args, 0, &buffer, is_html_document(d, root)) or_return
 	if !fits || !is_attr_name(name) {
 		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid attribute name")
 	}
-	return attr_make(d, js.NULL, name)
+	return attr_make(d, js.NULL, {name, name, ""}, this)
+}
+
+@(private)
+document_create_attribute_ns :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	need(vm, args, 2) or_return
+	d, _ := this_document(vm, this) or_return
+	buffer: Key_Buffer
+	return attr_make(d, js.NULL, name_extract(d, args, &buffer, true) or_return, this)
 }
 
 @(private)
 document_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
 	d, root := this_document(vm, this) or_return
+	if h, is_attr := attr_in(args[0]); is_attr {
+		return attr_clone(d, h, root)
+	}
 	id := arg_node(vm, args, 0) or_return
 	if doc(d).nodes[id].kind == .Document {
 		return js.UNDEFINED, throw_dom(d, .Not_Supported, "A document cannot be in another one")
@@ -1187,6 +1194,10 @@ document_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 document_adopt :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
 	d, root := this_document(vm, this) or_return
+	if h, is_attr := attr_in(args[0]); is_attr {
+		attr_adopt(d, h, this)
+		return args[0], true
+	}
 	id := arg_node(vm, args, 0) or_return
 	if doc(d).nodes[id].kind == .Document {
 		return js.UNDEFINED, throw_dom(d, .Not_Supported, "A document cannot be in another one")
@@ -1244,10 +1255,17 @@ document_read :: proc "contextless" (d: ^Dom, text: ^js.String, quirks: ^bool, s
 	return document_of(d, markup_read(d, 0, text, shadows, quirks) or_return)
 }
 
+// `is_xml` makes it an XMLDocument, which only few of the documents with XML are.
 @(private)
-document_of :: proc "contextless" (d: ^Dom, fragment: Id) -> (root: Id, v: Value, ok: bool) {
+document_of :: proc "contextless" (d: ^Dom, fragment: Id, is_xml := false) -> (root: Id, v: Value, ok: bool) {
 	doc(d).nodes[fragment].kind = .Document
 	d.has_documents = true
+	if is_xml {
+		own := Held{fragment, d.held}
+		d.held = &own
+		defer d.held = own.before
+		document_note(d, fragment, "xml", "") or_return
+	}
 	v = wrap(d, fragment) or_return // from here on it is kept
 	return fragment, v, true
 }
@@ -1257,30 +1275,38 @@ document_of :: proc "contextless" (d: ^Dom, fragment: Id) -> (root: Id, v: Value
 implementation_create_document :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 2) or_return
 	d := of(vm)
-	root, v := document_empty(d) or_return
-	if kind := js.arg(args, 2); !js.is_nullish(kind) {
-		id := arg_node(vm, args, 2) or_return
-		if doc(d).nodes[id].kind != .Doctype {
-			return js.UNDEFINED, js.throw_type(vm, "Argument 3 is not a DocumentType")
-		}
-		take_out(d, id)
-		html.link(doc(d), id, root, 0)
-	}
+	root, v := document_of(d, fragment_make(d) or_return, is_xml = true) or_return
+	space := args[0]
 	type := "application/xml"
-	if !js.is_nullish(args[0]) { // https://dom.spec.whatwg.org/#dom-domimplementation-createdocument, step 7
-		s := js.to_string(vm, args[0]) or_return
+	if !js.is_nullish(space) { // https://dom.spec.whatwg.org/#dom-domimplementation-createdocument, step 7
+		s := js.to_string(vm, space) or_return
+		space = js.string_value(s)
 		short: [64]u8
 		switch js.string_text(s, short[:]) {
 		case html.SPACES[.None]: type = "application/xhtml+xml"
 		case html.SPACES[.Svg]:  type = "image/svg+xml"
 		}
 	}
-	document_note(d, root, "type", type) or_return
 	name := js.to_string(vm, args[1] if args[1] != js.NULL else vm.names[.Empty]) or_return
+	doctype := Id(0)
+	if kind := js.arg(args, 2); !js.is_nullish(kind) {
+		doctype = arg_node(vm, args, 2) or_return
+		if doc(d).nodes[doctype].kind != .Doctype {
+			return js.UNDEFINED, js.throw_type(vm, "Argument 3 is not a DocumentType")
+		}
+	}
+	document_note(d, root, "type", type) or_return
+	top := Id(0)
 	if name.length > 0 {
-		made := document_create_element_ns(vm, v, {args[0], js.string_value(name)}) or_return
-		id, _ := node_in(d, made)
-		html.link(doc(d), id, root, 0)
+		made := document_create_element_ns(vm, v, {space, js.string_value(name)}) or_return
+		top, _ = node_in(d, made)
+	}
+	if doctype != 0 {
+		take_out(d, doctype)
+		html.link(doc(d), doctype, root, 0)
+	}
+	if top != 0 {
+		html.link(doc(d), top, root, 0)
 	}
 	return v, true
 }
@@ -1464,7 +1490,7 @@ walker_ask :: proc "contextless" (d: ^Dom, h: ^js.Host, held: ^js.Array, id: Id)
 	}
 	js.burn(vm, 1) or_return
 	show := u32(js.as_int(slot(h, 1)^))
-	if show >> u32(NODE_TYPES[doc(d).nodes[id].kind] - 1) & 1 == 0 {
+	if show >> u32(node_type(&doc(d).nodes[id]) - 1) & 1 == 0 {
 		return 3, true
 	}
 	filter := slot(h, 2)^

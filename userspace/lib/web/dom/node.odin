@@ -16,6 +16,11 @@ DEPTH_MOST :: html.DEPTH_MOST
 NODE_TYPES := [html.Kind]i32{.Document = 9, .Element = 1, .Text = 3, .Comment = 8, .Doctype = 10, .Instruction = 7, .Fragment = 11, .Free = 0}
 
 @(private)
+node_type :: proc "contextless" (n: ^html.Node) -> i32 {
+	return 4 if .Cdata in n.marks else NODE_TYPES[n.kind]
+}
+
+@(private)
 is_in_page :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 	at := id
 	for at != 0 {
@@ -596,16 +601,30 @@ Node_Get :: enum i32 {
 @(private)
 node_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	what := Node_Get(js.as_int(vm.callee.data[0]))
+	if h, is_host := js.as_host(this); is_host && what_of(h) == .Attr { // which has no children, and is in no tree
+		d := of(vm)
+		#partial switch what {
+		case .Owner: return wrap(d, attr_document(d, h))
+		case .Base:
+			buffer: [url.BYTES_MOST]u8
+			return text_value(vm, base_of(d, buffer[:], attr_document(d, h)))
+		case .Is_Connected:
+			room: Key_Buffer
+			element, _ := attr_owner(d, h, &room)
+			return js.bool_value(element != 0 && is_connected(d, element)), true
+		case .Parent, .Parent_Element, .First, .Last, .Before, .Next: return js.NULL, true
+		}
+	}
 	d, id := this_node(vm, this) or_return
 	doc := doc(d)
 	n := &doc.nodes[id]
 	to: Id
 	switch what {
-	case .Type: return js.int_value(NODE_TYPES[n.kind]), true
+	case .Type: return js.int_value(node_type(n)), true
 	case .Name:
 		switch n.kind {
 		case .Element:  return tag_name(d, id)
-		case .Text:     return text_value(vm, "#text")
+		case .Text:     return text_value(vm, "#cdata-section" if .Cdata in n.marks else "#text")
 		case .Comment:  return text_value(vm, "#comment")
 		case .Document: return text_value(vm, "#document")
 		case .Fragment: return text_value(vm, "#document-fragment")
@@ -756,6 +775,9 @@ node_has_child_nodes :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 
 @(private)
 node_clone :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	if h, is_attr := attr_in(this); is_attr {
+		return attr_clone(of(vm), h, attr_document(of(vm), h))
+	}
 	d, id := this_node(vm, this) or_return
 	if doc(d).nodes[id].kind == .Document {
 		return document_clone(d, id, js.to_boolean(js.arg(args, 0)))
@@ -802,15 +824,34 @@ node_contains :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 @(private)
 node_is_same :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
-	_, id := this_node(vm, this) or_return
-	return js.bool_value(id == (arg_node_or_null(vm, args, 0) or_return)), true
+	_, is_attr := attr_in(this)
+	id: Id
+	if !is_attr {
+		_, id = this_node(vm, this) or_return
+	}
+	if _, other_is := attr_in(args[0]); other_is {
+		return js.bool_value(this == args[0]), true
+	}
+	other := arg_node_or_null(vm, args, 0) or_return
+	return js.bool_value(!is_attr && id == other), true
 }
 
 // https://dom.spec.whatwg.org/#concept-node-equals
 @(private)
 node_is_equal :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
+	if a, is_attr := attr_in(this); is_attr {
+		b, other_is := attr_in(args[0])
+		if !other_is {
+			_ = arg_node_or_null(vm, args, 0) or_return
+			return js.FALSE, true
+		}
+		return js.bool_value(attr_is_equal(of(vm), a, b) or_return), true
+	}
 	d, first := this_node(vm, this) or_return
+	if _, other_is := attr_in(args[0]); other_is {
+		return js.FALSE, true
+	}
 	second := arg_node_or_null(vm, args, 0) or_return
 	if second == 0 {
 		return js.FALSE, true
@@ -820,7 +861,7 @@ node_is_equal :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		doc := doc(d)
 		x, y := &doc.nodes[a], &doc.nodes[b]
 		spend(d, x.text.count / 64)
-		if x.kind != y.kind || x.kind != .Document && x.attr_count != y.attr_count || (x.first == 0) != (y.first == 0) || !is_top && (x.next == 0) != (y.next == 0) {
+		if node_type(x) != node_type(y) || x.kind != .Document && x.attr_count != y.attr_count || (x.first == 0) != (y.first == 0) || !is_top && (x.next == 0) != (y.next == 0) {
 			return false
 		}
 		#partial switch x.kind {
@@ -830,13 +871,14 @@ node_is_equal :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 			three, four := html.pair_of(doc, b)
 			return one == three && two == four && html.text_of(doc, x.text) == html.text_of(doc, y.text)
 		case .Element:
-			if x.space != y.space || html.name_of(doc, a) != html.name_of(doc, b) {
+			if x.tag != y.tag || html.element_name(doc, a) != html.element_name(doc, b) {
 				return false
 			}
-			for one in doc.attrs[x.attrs:][:x.attr_count] {
-				value, has := attr_of(d, b, html.text_of(doc, one.name))
-				spend(d, 1 + len(value) / 64)
-				if !has || value != html.text_of(doc, one.value) {
+			for one, i in doc.attrs[x.attrs:][:x.attr_count] {
+				name := html.attr_name(doc, a, i)
+				at := html.attr_find_in(doc, b, name.space, name.local)
+				spend(d, 1 + one.value.count / 64 + u32(y.attr_count >> 1))
+				if at < 0 || html.text_of(doc, doc.attrs[int(y.attrs) + at].value) != html.text_of(doc, one.value) {
 					return false
 				}
 			}
@@ -906,7 +948,7 @@ node_normalize :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	for at := html.following(doc, top, top); at != 0; {
 		js.burn(vm, 1) or_return
 		n := &doc.nodes[at]
-		if n.kind != .Text {
+		if n.kind != .Text || .Cdata in n.marks {
 			at = html.following(doc, at, top)
 			continue
 		}
@@ -918,7 +960,7 @@ node_normalize :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 			continue
 		}
 		size, more := int(n.text.count), false
-		for next := n.next; next != 0 && doc.nodes[next].kind == .Text; next = doc.nodes[next].next {
+		for next := n.next; next != 0 && node_type(&doc.nodes[next]) == 3; next = doc.nodes[next].next {
 			size += int(doc.nodes[next].text.count)
 			more = true
 			spend(d, 2) // as it is done twice
@@ -933,7 +975,7 @@ node_normalize :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 			}
 			from, length := doc.used, units_in(html.text_of(doc, n.text)) if d.live_count > 0 else 0
 			doc.used += copy(doc.bytes[doc.used:], html.text_of(doc, n.text))
-			for next := n.next; next != 0 && doc.nodes[next].kind == .Text; next = n.next {
+			for next := n.next; next != 0 && node_type(&doc.nodes[next]) == 3; next = n.next {
 				doc.used += copy(doc.bytes[doc.used:], html.text_of(doc, doc.nodes[next].text))
 				if d.live_count > 0 {
 					lives_moved(d, next, -1, at, length - 1, gone = next)
@@ -948,59 +990,6 @@ node_normalize :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 		at = html.following(doc, at, top)
 	}
 	return js.UNDEFINED, true
-}
-
-@(private)
-node_lookup_prefix :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	need(vm, args, 1) or_return
-	this_node(vm, this) or_return
-	return js.NULL, true // no element here has a prefix
-}
-
-@(private)
-space_around :: proc "contextless" (d: ^Dom, id: Id) -> string {
-	doc := doc(d)
-	at := id
-	if doc.nodes[at].kind == .Document {
-		at = doc.html
-	}
-	for at != 0 && doc.nodes[at].kind != .Element {
-		at = doc.nodes[at].parent
-	}
-	return html.SPACES[doc.nodes[at].space] if at != 0 else ""
-}
-
-@(private)
-node_lookup_space :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	need(vm, args, 1) or_return
-	d, id := this_node(vm, this) or_return
-	if !js.is_nullish(args[0]) {
-		s := js.to_string(vm, args[0]) or_return
-		buffer: [8]u8
-		switch js.string_text(s, buffer[:]) {
-		case "": 
-		case "xml":   return text_value(vm, "http://www.w3.org/XML/1998/namespace")
-		case "xmlns": return text_value(vm, "http://www.w3.org/2000/xmlns/")
-		case:         return js.NULL, true
-		}
-	}
-	space := space_around(d, id)
-	if space == "" {
-		return js.NULL, true
-	}
-	return text_value(vm, space)
-}
-
-@(private)
-node_is_default_space :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	need(vm, args, 1) or_return
-	d, id := this_node(vm, this) or_return
-	if js.is_nullish(args[0]) {
-		return js.bool_value(space_around(d, id) == ""), true
-	}
-	s := js.to_string(vm, args[0]) or_return
-	buffer: [128]u8
-	return js.bool_value(js.string_text(s, buffer[:]) == space_around(d, id)), true
 }
 
 // -- ParentNode and ChildNode --

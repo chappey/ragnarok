@@ -23,7 +23,7 @@ Interface :: enum u8 {
 	Rejection_Event, Message_Event, Hash_Event, Pop_Event, Progress_Event, Submit_Event,
 	Close_Event, Page_Event, Version_Event, Storage_Event, Animation_Event, Transition_Event, Playback_Event, Toggle_Event, Form_Data_Event, Clipboard_Event, Drag_Event,
 	Element_Internals, Validity_State, Custom_State_Set,
-	Abstract_Range, Range, Static_Range, Selection, Node_Iterator, Cdata,
+	Abstract_Range, Range, Static_Range, Selection, Node_Iterator, Cdata, Xml_Document,
 	Audio_Maker, Option_Maker, File_Reader, Path, Context_2D, Canvas_Gradient, Canvas_Pattern, Image_Data, Text_Metrics, Worker, Worker_Scope,
 	Performance_Entry, Performance_Mark, Performance_Measure, Performance_Navigation, Performance_Observer, Performance_List,
 	Animation, Animation_Effect, Keyframe_Effect, Animation_Timeline, Document_Timeline,
@@ -94,7 +94,7 @@ KINDS := [Interface]Kind {
 	.Error_Event = {"ErrorEvent", .Event}, .Rejection_Event = {"PromiseRejectionEvent", .Event}, .Message_Event = {"MessageEvent", .Event},
 	.Hash_Event = {"HashChangeEvent", .Event}, .Pop_Event = {"PopStateEvent", .Event}, .Progress_Event = {"ProgressEvent", .Event}, .Submit_Event = {"SubmitEvent", .Event},
 	.Abstract_Range = {"AbstractRange", .None}, .Range = {"Range", .Abstract_Range}, .Static_Range = {"StaticRange", .Abstract_Range},
-	.Selection = {"Selection", .None}, .Node_Iterator = {"NodeIterator", .None}, .Cdata = {"CDATASection", .Text}, // which no page here has
+	.Selection = {"Selection", .None}, .Node_Iterator = {"NodeIterator", .None}, .Cdata = {"CDATASection", .Text}, .Xml_Document = {"XMLDocument", .Document},
 	.Close_Event = {"CloseEvent", .Event}, .Page_Event = {"PageTransitionEvent", .Event}, .Storage_Event = {"StorageEvent", .Event},
 	.Animation_Event = {"AnimationEvent", .Event}, .Transition_Event = {"TransitionEvent", .Event}, .Toggle_Event = {"ToggleEvent", .Event},
 	.Form_Data_Event = {"FormDataEvent", .Event}, .Clipboard_Event = {"ClipboardEvent", .Event}, .Drag_Event = {"DragEvent", .Mouse_Event},
@@ -123,8 +123,10 @@ KINDS := [Interface]Kind {
 interface_of :: proc "contextless" (doc: ^html.Document, id: Id) -> Interface {
 	n := &doc.nodes[id]
 	switch n.kind {
-	case .Document:    return .Document
-	case .Text:        return .Text
+	case .Document:
+		_, is_xml := html.attr(doc, id, "xml") // see `document_of`
+		return .Xml_Document if is_xml else .Document
+	case .Text:        return .Cdata if .Cdata in n.marks else .Text
 	case .Comment:     return .Comment
 	case .Doctype:     return .Doctype
 	case .Instruction: return .Instruction
@@ -135,6 +137,7 @@ interface_of :: proc "contextless" (doc: ^html.Document, id: Id) -> Interface {
 	switch n.space {
 	case .Svg:  return .Svg_Element
 	case .Math: return .Math_Element
+	case .Other: return .Element
 	case .None:
 	}
 	#partial switch n.tag {
@@ -578,9 +581,11 @@ NODE_CONSTANTS := [?]js.Constant {
 
 @(private)
 ATTR_ROWS := [?]js.Accessor_Row {
-	{"name", attr_get, nil, 0}, {"localName", attr_get, nil, 0}, {"nodeName", attr_get, nil, 0}, {"value", attr_get, attr_set, 1},
-	{"nodeValue", attr_get, attr_set, 1}, {"textContent", attr_get, attr_set, 1}, {"ownerElement", attr_get, nil, 2}, {"specified", attr_get, nil, 3},
-	{"nodeType", attr_get, nil, 4}, {"prefix", attr_get, nil, 5}, {"namespaceURI", attr_get, nil, 5},
+	{"name", attr_get, nil, i32(Attr_Get.Name)}, {"localName", attr_get, nil, i32(Attr_Get.Local)}, {"nodeName", attr_get, nil, i32(Attr_Get.Name)},
+	{"value", attr_get, attr_set, i32(Attr_Get.Value)}, {"nodeValue", attr_get, attr_set, i32(Attr_Get.Value)},
+	{"textContent", attr_get, attr_set, i32(Attr_Get.Value)}, {"ownerElement", attr_get, nil, i32(Attr_Get.Element)},
+	{"specified", attr_get, nil, i32(Attr_Get.Specified)}, {"nodeType", attr_get, nil, i32(Attr_Get.Type)},
+	{"prefix", attr_get, nil, i32(Attr_Get.Prefix)}, {"namespaceURI", attr_get, nil, i32(Attr_Get.Space)},
 }
 
 @(private)
@@ -701,7 +706,7 @@ TIMELINE_ROWS := [?]js.Accessor_Row{{"currentTime", timeline_time, nil, 0}}
 @(private)
 DOCUMENT_METHODS := [?]js.Method {
 	{"getAnimations", node_get_animations, 0},
-	{"adoptNode", document_adopt, 1}, {"append", node_append, 0}, {"close", nothing, 0}, {"createAttribute", document_create_attribute, 1},
+	{"adoptNode", document_adopt, 1}, {"append", node_append, 0}, {"close", nothing, 0}, {"createAttribute", document_create_attribute, 1}, {"createAttributeNS", document_create_attribute_ns, 2}, {"createCDATASection", document_create_cdata, 1},
 	{"createComment", document_create_comment, 1}, {"createDocumentFragment", document_create_fragment, 0}, {"createElement", document_create_element, 1},
 	{"createElementNS", document_create_element_ns, 2}, {"createEvent", document_create_event, 1}, {"createTextNode", document_create_text, 1},
 	{"createProcessingInstruction", document_create_instruction, 2}, {"createTreeWalker", document_create_walker, 1}, {"createNodeIterator", document_create_iterator, 1},
@@ -738,14 +743,14 @@ ELEMENT_METHODS := [?]js.Method {
 	{"animate", element_animate, 1}, {"getAnimations", node_get_animations, 0},
 	{"after", node_after, 0}, {"append", node_append, 0}, {"attachShadow", element_attach_shadow, 1}, {"getHTML", node_get_html, 0}, {"setHTMLUnsafe", node_set_html, 1}, {"before", node_before, 0}, {"closest", element_closest, 1},
 	{"getAttribute", element_get_attribute, 1}, {"getAttributeNS", element_get_attribute_ns, 2}, {"getAttributeNames", element_get_attribute_names, 0},
-	{"getAttributeNode", element_get_attribute_node, 1}, {"getElementsByClassName", node_get_by_class, 1}, {"getElementsByTagName", node_get_by_tag, 1},
+	{"getAttributeNode", element_get_attribute_node, 1}, {"getAttributeNodeNS", element_get_attribute_node_ns, 2}, {"getElementsByClassName", node_get_by_class, 1}, {"getElementsByTagName", node_get_by_tag, 1},
 	{"getElementsByTagNameNS", node_get_by_tag_ns, 2}, {"hasAttribute", element_has_attribute, 1}, {"hasAttributeNS", element_has_attribute_ns, 2},
 	{"hasAttributes", element_has_attributes, 0}, {"insertAdjacentElement", element_insert_beside, 2}, {"insertAdjacentHTML", element_insert_html, 2},
 	{"insertAdjacentText", element_insert_text, 2}, {"matches", element_matches, 1}, {"prepend", node_prepend, 0}, {"querySelector", node_query, 1},
 	{"querySelectorAll", node_query_all, 1}, {"remove", node_remove, 0}, {"removeAttribute", element_remove_attribute, 1},
 	{"removeAttributeNS", element_remove_attribute_ns, 2}, {"removeAttributeNode", element_remove_attribute_node, 1},
 	{"replaceChildren", node_replace_children, 0}, {"replaceWith", node_replace_with, 0}, {"setAttribute", element_set_attribute, 2},
-	{"setAttributeNS", element_set_attribute_ns, 3}, {"setAttributeNode", element_set_attribute_node, 1},
+	{"setAttributeNS", element_set_attribute_ns, 3}, {"setAttributeNode", element_set_attribute_node, 1}, {"setAttributeNodeNS", element_set_attribute_node, 1},
 	{"getBoundingClientRect", element_get_rect, 0}, {"getClientRects", element_get_rects, 0}, {"scroll", element_scroll_to, 0},
 	{"scrollBy", element_scroll_by, 0}, {"scrollIntoView", element_scroll_into_view, 0}, {"scrollTo", element_scroll_to, 0},
 	{"toggleAttribute", element_toggle_attribute, 1}, {"webkitMatchesSelector", element_matches, 1},
@@ -906,7 +911,8 @@ TOKENS_METHODS := [?]js.Method {
 TOKENS_ROWS := [?]js.Accessor_Row{{"length", tokens_get, nil, 0}, {"value", tokens_get, tokens_set, 1}}
 @(private)
 ATTRS_METHODS := [?]js.Method {
-	{"getNamedItem", attrs_get_named, 1}, {"item", attrs_item, 1}, {"removeNamedItem", attrs_remove_named, 1}, {"setNamedItem", attrs_set_named, 1},
+	{"getNamedItem", attrs_get_named, 1}, {"getNamedItemNS", attrs_get_named_ns, 2}, {"item", attrs_item, 1}, {"removeNamedItem", attrs_remove_named, 1},
+	{"removeNamedItemNS", attrs_remove_named_ns, 2}, {"setNamedItem", attrs_set_named, 1}, {"setNamedItemNS", attrs_set_named, 1},
 }
 @(private)
 ATTRS_ROWS := [?]js.Accessor_Row{{"length", attrs_get_length, nil, 0}}

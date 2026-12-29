@@ -41,7 +41,7 @@ Node :: struct {
 	shadow:      Id, // the root of its shadow tree, or 0. See shadow.odin
 	slot:        Id, // which shows it in the shadow tree of its parent, or 0
 	using _: struct #raw_union {
-		text:    Span, // of a Text or Comment, the data of an Instruction, or the name of a Doctype or of an element that is Unknown
+		text:    Span, // of a Text or Comment, the data of an Instruction, or the name of a Doctype or of an element that is Unknown or .Named
 		content: Id, // of a <template>: the Fragment with what is in it, which has the <template> here. Of a shadow root its host,
 		             // and of a <slot> the first that it shows, or 0
 	},
@@ -55,6 +55,9 @@ Marks :: bit_set[Mark; u8]
 Mark :: enum u8 {
 	Shares, // another node may have the same attributes, so none of them is changed in its place
 	Field, // an element of a script that counts as a control of a form
+	Named, // an element whose `text` is its name as a script or an XML document gave it, see namespace.odin
+	Prefixed, // and that has a prefix
+	Cdata, // a Text that is a CDATA section
 }
 
 // The namespace of an element. https://infra.spec.whatwg.org/#namespaces
@@ -62,6 +65,7 @@ Space :: enum u8 {
 	None,
 	Svg,
 	Math,
+	Other, // or none, which its name says: see namespace.odin
 }
 
 Attr :: struct {
@@ -98,17 +102,20 @@ pair_of :: proc "contextless" (d: ^Document, id: Id) -> (first, second: string) 
 	return text_of(d, a.name), text_of(d, a.value)
 }
 
-// How an element is called.
+// How an element is called, without a prefix. `element_name` has all of its name, as a script sees it.
 name_of :: proc "contextless" (d: ^Document, id: Id) -> string {
 	n := &d.nodes[id]
-	return tag_names[n.tag] if n.tag != .Unknown else text_of(d, n.text)
+	if n.tag != .Unknown {
+		return tag_names[n.tag]
+	}
+	return text_of(d, n.text) if .Named not_in n.marks else element_name(d, id).local
 }
 
 // Names lose their capitals, as in HTML, and those of SVG and MathML get them back for whoever needs them.
 // https://html.spec.whatwg.org/multipage/parsing.html#adjust-svg-attributes and creating-elements there
 capital_name :: proc "contextless" (space: Space, name: string) -> string {
 	switch space {
-	case .None:
+	case .None, .Other:
 	case .Math: return "definitionURL" if same(name, "definitionURL") else name
 	case .Svg:
 		for one in SVG_NAMES {

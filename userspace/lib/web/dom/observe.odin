@@ -38,7 +38,7 @@ Change :: struct {
 	added, removed: [2]Id, // the first and the last of them, which are beside each other
 	taken:         ^js.Array, // from `nodes_listed`, in place of `removed`: those that are not in their place any more
 	before, next:  Id,
-	name:          string, // of the attribute
+	name, space:   string, // of the attribute: its local name and its namespace, or ""
 	old:           string,
 	has_old:       bool,
 }
@@ -260,14 +260,15 @@ record_add :: proc "contextless" (d: ^Dom, h: ^js.Host, c: Change, wants_old: bo
 	removed := list_static(d, taken) or_return
 	before := wrap(d, c.before) or_return
 	next := wrap(d, c.next) or_return
-	name, old := js.NULL, js.NULL
+	name, space, old := js.NULL, js.NULL, js.NULL
 	if c.kind == .Attributes {
 		name = text_value(vm, c.name) or_return
+		space = text_value(vm, c.space) or_return if c.space != "" else js.NULL
 	}
 	if wants_old {
 		old = text_value(vm, c.old) or_return
 	}
-	record := record_new(d, .Mutation_Record, .Mutation, &RECORD_CLASS, type, target, added, removed, before, next, name, js.NULL, old) or_return
+	record := record_new(d, .Mutation_Record, .Mutation, &RECORD_CLASS, type, target, added, removed, before, next, name, space, old) or_return
 	if slot(h, O_RECORDS)^ == js.UNDEFINED {
 		list := js.array_new(vm)
 		(list != nil) or_return

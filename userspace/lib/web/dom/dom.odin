@@ -944,6 +944,14 @@ text_value :: proc "contextless" (vm: ^VM, text: string) -> (v: Value, ok: bool)
 	return js.string_value(s), s != nil
 }
 
+@(private)
+text_or_null :: proc "contextless" (vm: ^VM, text: string, has: bool) -> (v: Value, ok: bool) {
+	if !has {
+		return js.NULL, true
+	}
+	return text_value(vm, text)
+}
+
 // -- Errors --
 
 // https://webidl.spec.whatwg.org/#dfn-error-names-table

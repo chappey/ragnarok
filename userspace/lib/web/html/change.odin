@@ -135,7 +135,7 @@ clone :: proc "contextless" (d: ^Document, id: Id, deep := false) -> Id {
 			n.marks += {.Shares}
 		}
 		made := node_new(d, {kind = n.kind, tag = n.tag, space = n.space, text = n.text if has_text(n) else {},
-			attrs = n.attrs, attr_count = n.attr_count, marks = n.marks & {.Shares}})
+			attrs = n.attrs, attr_count = n.attr_count, marks = n.marks & {.Shares, .Named, .Prefixed, .Cdata}})
 		if made == 0 || n.shadow == 0 {
 			return made
 		}
@@ -333,7 +333,7 @@ places_reuse :: proc "contextless" (d: ^Document) {
 
 ATTRS_EACH_MOST :: 256 // our choice: nobody means more
 
-// Gives an attribute another value, or one that was not there. `name` in small letters. False if there is no room.
+// Gives an attribute another value, or one that was not there. `name` is its key, see namespace.odin. False if there is no room.
 attr_set :: proc "contextless" (d: ^Document, id: Id, name, value: string) -> bool {
 	n := &d.nodes[id]
 	old, has := attr(d, id, name)
@@ -396,7 +396,7 @@ attr_flip :: proc "contextless" (d: ^Document, id: Id, name: string) -> bool {
 }
 
 // Makes sure that no other node has the same attributes, and that there is room for one `more`.
-@(private="file")
+@(private)
 attrs_own :: proc "contextless" (d: ^Document, id: Id, more: bool) -> bool {
 	n := &d.nodes[id]
 	count := int(n.attr_count)
@@ -490,7 +490,8 @@ compact :: proc "contextless" (d: ^Document, memory: []u8, p: ^Parser = nil) {
 // Or a name
 @(private="file")
 has_text :: proc "contextless" (n: ^Node) -> bool {
-	return n.kind == .Text || n.kind == .Comment || n.kind == .Instruction || n.kind == .Doctype || n.kind == .Element && n.tag == .Unknown
+	return n.kind == .Text || n.kind == .Comment || n.kind == .Instruction || n.kind == .Doctype ||
+	       n.kind == .Element && (n.tag == .Unknown || .Named in n.marks)
 }
 
 @(private="file")

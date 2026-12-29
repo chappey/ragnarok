@@ -11,10 +11,9 @@ import "lib:web/page"
 // https://dom.spec.whatwg.org/#element-html-uppercased-qualified-name
 @(private)
 tag_name :: proc "contextless" (d: ^Dom, id: Id) -> (v: Value, ok: bool) {
-	n := &doc(d).nodes[id]
-	name := html.name_of(doc(d), id)
-	if n.space != .None {
-		return text_value(&d.vm, html.capital_name(n.space, name))
+	name := html.element_name(doc(d), id).qualified
+	if !is_html_element(d, id) {
+		return text_value(&d.vm, name)
 	}
 	buffer: [256]u8
 	count := copy(buffer[:], name)
@@ -63,15 +62,20 @@ is_attr_name :: proc "contextless" (name: string) -> bool {
 
 // -- Attributes --
 
-// All that follows from a change to an attribute. `before` is what it was, or "".
+// All that follows from a change to an attribute. `name` is its key, so none of another namespace is taken for one that means
+// something here. `before` is what it was, or "".
 @(private)
 attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := true) {
-	change_note(d, {kind = .Attributes, target = id, name = name, old = before, has_old = had})
+	called: html.Name
+	if d.is_watched || d.def_count > 0 {
+		called = html.key_name(doc(d).nodes[id].space, name)
+	}
+	change_note(d, {kind = .Attributes, target = id, name = called.local, space = called.space, old = before, has_old = had})
 	d.version += 1
 	if name == "style" {
 		d.styled = {}
 	}
-	custom_attr_note(d, id, name, before, had)
+	custom_attr_note(d, id, name, called, before, had)
 	tag := doc(d).nodes[id].tag
 	if doc(d).has_shadows && (name == "slot" || name == "name") {
 		host := doc(d).nodes[id].parent if name == "slot" else html.host_of(doc(d), top_of(d, id)) if tag == .Slot else 0
@@ -104,7 +108,7 @@ attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := t
 	}
 }
 
-// `taken` is what `value` takes of the end of the page.
+// `name` is the key of the attribute. `taken` is what `value` takes of the end of the page.
 @(private)
 attr_put :: proc "contextless" (d: ^Dom, id: Id, name, value: string, taken := 0) -> bool {
 	spend(d, len(value) / 64)
@@ -132,6 +136,7 @@ attr_drop :: proc "contextless" (d: ^Dom, id: Id, name: string) -> bool {
 			return true
 		}
 		if html.attr_remove(doc(d), id, name) {
+			attr_left(d, id, name, before) or_return
 			attr_told(d, id, name, before)
 			return true
 		}
@@ -160,9 +165,9 @@ attr_value :: proc "contextless" (d: ^Dom, id: Id, name: string) -> (v: Value, o
 	return text_value(&d.vm, value)
 }
 
-// The name of an attribute, or false if there cannot be one with it
+// The name of an attribute, or false if there cannot be one with it. It loses its capitals if it `folds`.
 @(private)
-arg_attr_name :: proc "contextless" (d: ^Dom, args: []Value, index: int, buffer: ^[256]u8, folds := true) -> (name: string, fits, ok: bool) {
+arg_attr_name :: proc "contextless" (d: ^Dom, args: []Value, index: int, buffer: ^[256]u8, folds: bool) -> (name: string, fits, ok: bool) {
 	s := arg_string(&d.vm, args, index) or_return
 	name, fits = name_take(s, buffer, folds)
 	return name, fits, true
@@ -173,8 +178,19 @@ element_get_attribute :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 	need(vm, args, 1) or_return
 	d, id := this_element(vm, this) or_return
 	buffer: [256]u8
-	name, _ := arg_attr_name(d, args, 0, &buffer) or_return
-	return attr_value(d, id, name)
+	name, _ := arg_attr_name(d, args, 0, &buffer, is_html_element(d, id)) or_return
+	return attr_value_at(d, id, html.attr_find(doc(d), id, name))
+}
+
+// The value of the attribute with that index, or null if it is -1
+@(private)
+attr_value_at :: proc "contextless" (d: ^Dom, id: Id, index: int) -> (v: Value, ok: bool) {
+	n := &doc(d).nodes[id]
+	spend(d, n.attr_count >> 2) // for what looked for it
+	if index < 0 {
+		return js.NULL, true
+	}
+	return text_value(&d.vm, html.text_of(doc(d), doc(d).attrs[int(n.attrs) + index].value))
 }
 
 @(private)
@@ -182,9 +198,9 @@ element_has_attribute :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 	need(vm, args, 1) or_return
 	d, id := this_element(vm, this) or_return
 	buffer: [256]u8
-	name, _ := arg_attr_name(d, args, 0, &buffer) or_return
-	_, has := attr_of(d, id, name)
-	return js.bool_value(has), true
+	name, _ := arg_attr_name(d, args, 0, &buffer, is_html_element(d, id)) or_return
+	spend(d, doc(d).nodes[id].attr_count >> 2)
+	return js.bool_value(html.attr_find(doc(d), id, name) >= 0), true
 }
 
 @(private)
@@ -192,12 +208,14 @@ element_set_attribute :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 	need(vm, args, 2) or_return
 	d, id := this_element(vm, this) or_return
 	buffer: [256]u8
-	name, fits := arg_attr_name(d, args, 0, &buffer) or_return
+	name, fits := arg_attr_name(d, args, 0, &buffer, is_html_element(d, id)) or_return
 	value := arg_string(vm, args, 1) or_return
 	if !fits || !is_attr_name(name) {
 		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid attribute name")
 	}
-	return js.UNDEFINED, attr_from(d, id, name, js.string_value(value))
+	room: Key_Buffer
+	key, _ := key_named(d, id, name, &room)
+	return js.UNDEFINED, attr_from(d, id, key, js.string_value(value))
 }
 
 @(private)
@@ -205,8 +223,10 @@ element_remove_attribute :: proc "contextless" (vm: ^VM, this: Value, args: []Va
 	need(vm, args, 1) or_return
 	d, id := this_element(vm, this) or_return
 	buffer: [256]u8
-	name, _ := arg_attr_name(d, args, 0, &buffer) or_return
-	return js.UNDEFINED, attr_drop(d, id, name)
+	name, _ := arg_attr_name(d, args, 0, &buffer, is_html_element(d, id)) or_return
+	room: Key_Buffer
+	key, has := key_named(d, id, name, &room)
+	return js.UNDEFINED, !has || attr_drop(d, id, key)
 }
 
 @(private)
@@ -214,60 +234,55 @@ element_toggle_attribute :: proc "contextless" (vm: ^VM, this: Value, args: []Va
 	need(vm, args, 1) or_return
 	d, id := this_element(vm, this) or_return
 	buffer: [256]u8
-	name, fits := arg_attr_name(d, args, 0, &buffer) or_return
+	name, fits := arg_attr_name(d, args, 0, &buffer, is_html_element(d, id)) or_return
 	if !fits || !is_attr_name(name) {
 		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid attribute name")
 	}
-	_, has := attr_of(d, id, name)
+	room: Key_Buffer
+	key, has := key_named(d, id, name, &room)
 	force := js.arg(args, 1)
 	wants := !has if force == js.UNDEFINED else js.to_boolean(force)
 	if wants && !has {
-		attr_put(d, id, name, "") or_return
+		attr_put(d, id, key, "") or_return
 	} else if !wants && has {
-		attr_drop(d, id, name) or_return
+		attr_drop(d, id, key) or_return
 	}
 	return js.bool_value(wants), true
 }
 
-// Attributes here have no namespace, so these go by the name alone, and a prefix is a part of that.
 @(private)
 Ns :: enum {
 	Get,
 	Has,
-	Set,
 	Remove,
 }
 
 @(private)
 element_attribute_ns :: proc "contextless" (vm: ^VM, this: Value, args: []Value, what: Ns) -> (result: Value, ok: bool) {
-	need(vm, args, 3 if what == .Set else 2) or_return
+	need(vm, args, 2) or_return
 	d, id := this_element(vm, this) or_return
-	space: ^js.String
-	if !js.is_nullish(args[0]) {
-		space = arg_string(vm, args, 0) or_return
-	}
-	buffer: [256]u8
-	name, fits := arg_attr_name(d, args, 1, &buffer, false) or_return
+	at := attr_asked(d, id, args) or_return
 	switch what {
-	case .Get: return attr_value(d, id, name)
-	case .Has:
-		_, has := attr_of(d, id, name)
-		return js.bool_value(has), true
-	case .Remove: return js.UNDEFINED, attr_drop(d, id, name)
-	case .Set:
-	}
-	value := arg_string(vm, args, 2) or_return
-	if !fits || !is_attr_name(name) {
-		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid attribute name")
-	}
-	if space == nil || space.length == 0 {
-		for c in transmute([]u8)name {
-			if c == ':' {
-				return js.UNDEFINED, throw_dom(d, .Namespace, "A prefix needs a namespace")
-			}
+	case .Get: return attr_value_at(d, id, at)
+	case .Has: return js.bool_value(at >= 0), true
+	case .Remove:
+		if at >= 0 {
+			buffer: Key_Buffer
+			return js.UNDEFINED, attr_drop(d, id, key_copied(d, id, at, &buffer))
 		}
 	}
-	return js.UNDEFINED, attr_from(d, id, name, js.string_value(value))
+	return js.UNDEFINED, true
+}
+
+// The index of the attribute with the namespace and the local name in the first two arguments, or -1
+@(private)
+attr_asked :: proc "contextless" (d: ^Dom, id: Id, args: []Value) -> (index: int, ok: bool) {
+	buffer: Key_Buffer
+	space, has_room := arg_space(d, args, 0, &buffer) or_return
+	short: [256]u8
+	local, fits := arg_attr_name(d, args, 1, &short, false) or_return
+	spend(d, doc(d).nodes[id].attr_count >> 1)
+	return html.attr_find_in(doc(d), id, space, local) if fits && has_room else -1, true
 }
 
 @(private)
@@ -280,7 +295,13 @@ element_has_attribute_ns :: proc "contextless" (vm: ^VM, this: Value, args: []Va
 }
 @(private)
 element_set_attribute_ns :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return element_attribute_ns(vm, this, args, .Set)
+	need(vm, args, 3) or_return
+	d, id := this_element(vm, this) or_return
+	buffer, room: Key_Buffer
+	value := arg_string(vm, args, 2) or_return
+	name := name_extract(d, args, &buffer, true) or_return
+	key, _ := key_in_space(d, id, name, &room)
+	return js.UNDEFINED, attr_from(d, id, key, js.string_value(value))
 }
 @(private)
 element_remove_attribute_ns :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
@@ -300,20 +321,14 @@ element_get_attribute_names :: proc "contextless" (vm: ^VM, this: Value, args: [
 	(list != nil) or_return
 	n := &doc(d).nodes[id]
 	temps := vm.temps_count
-	for i in 0 ..< u32(n.attr_count) {
-		name := text_value(vm, attr_shown(d, id, i)) or_return
+	for i in 0 ..< int(n.attr_count) {
+		name := text_value(vm, html.attr_name(doc(d), id, i).qualified) or_return
 		js.array_push(vm, list, name) or_return
 		vm.temps_count = temps
 	}
 	return js.object_value(list), true
 }
 
-// The name of an attribute as a script sees it
-@(private)
-attr_shown :: proc "contextless" (d: ^Dom, id: Id, index: u32) -> string {
-	n := &doc(d).nodes[id]
-	return html.capital_name(n.space, html.text_of(doc(d), doc(d).attrs[n.attrs + index].name))
-}
 
 // -- Properties that are attributes --
 
@@ -752,8 +767,10 @@ element_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	n := &doc(d).nodes[id]
 	switch what {
 	case 0: return tag_name(d, id)
-	case 1: return text_value(vm, html.capital_name(n.space, html.name_of(doc(d), id)))
-	case 2: return text_value(vm, html.SPACES[n.space])
+	case 1: return text_value(vm, html.element_name(doc(d), id).local)
+	case 2:
+		space := html.element_name(doc(d), id).space
+		return text_or_null(vm, space, space != "")
 	case 3: // of a <script>: https://html.spec.whatwg.org/multipage/scripting.html#dom-script-async
 		_, has := attr_of(d, id, "async")
 		return js.bool_value(has || bit(d.fresh[:], id)), true
@@ -767,7 +784,8 @@ element_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 		}
 		return js.int_value(-1), true
 	}
-	return js.NULL, true // prefix
+	prefix, has := html.prefix_of(html.element_name(doc(d), id))
+	return text_or_null(vm, prefix, has)
 }
 
 @(private)

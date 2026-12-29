@@ -45,7 +45,7 @@ trees_give :: proc "contextless" (p: ^Page, adds: bool) -> bool {
 		css.tree_begin(c, root)
 		for id := d.nodes[root].first; id != 0; id = html.following(d, id, root) {
 			n := &d.nodes[id]
-			if n.kind == .Element && (n.tag == .Style && n.space != .Math || n.tag == .Link && n.space == .None) {
+			if n.kind == .Element && (n.tag == .Style && (n.space == .None || n.space == .Svg) || n.tag == .Link && n.space == .None) {
 				sheet_give(p, root, id, adds) or_return
 			}
 		}

@@ -185,9 +185,15 @@ is_void :: proc "contextless" (d: ^Document, id: Id) -> bool {
 }
 
 @(private="file")
+tag_shown :: proc "contextless" (d: ^Document, id: Id) -> string {
+	name := element_name(d, id)
+	return name.qualified if d.nodes[id].space == .Other else name.local
+}
+
+@(private="file")
 end_write :: proc "contextless" (d: ^Document, w: ^Writer, id: Id) {
 	if n := &d.nodes[id]; n.kind == .Element && !is_void(d, id) {
-		write(w, "</", capital_name(n.space, name_of(d, id)), ">")
+		write(w, "</", tag_shown(d, id), ">")
 	}
 }
 
@@ -211,12 +217,19 @@ node_write :: proc "contextless" (d: ^Document, w: ^Writer, id: Id) {
 		}
 		write_escaped(w, text_of(d, n.text), false)
 	case .Element:
-		write(w, "<", capital_name(n.space, name_of(d, id)))
+		write(w, "<", tag_shown(d, id))
 		for a in d.attrs[n.attrs:][:n.attr_count] {
 			if w.count > len(w.into) {
 				break
 			}
-			write(w, " ", capital_name(n.space, text_of(d, a.name)), "=\"")
+			name := key_name(n.space, text_of(d, a.name))
+			prefix, called := "", name.qualified
+			switch name.space { // one of these has its own prefix here, whatever a script gave it
+			case XML_SPACE:   prefix, called = "xml:", name.local
+			case XLINK_SPACE: prefix, called = "xlink:", name.local
+			case XMLNS_SPACE: prefix, called = "" if name.local == "xmlns" else "xmlns:", name.local
+			}
+			write(w, " ", prefix, called, "=\"")
 			write_escaped(w, text_of(d, a.value), true)
 			write(w, "\"")
 		}

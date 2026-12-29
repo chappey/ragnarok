@@ -65,7 +65,7 @@ Reaction :: enum i32 {
 	Reset, // its form was
 }
 @(private)
-REACTION_VALUES :: 5 // which, the element, and for Changed the name, the old and the new value, for Adopted the old and the new document
+REACTION_VALUES :: 6 // which, the element, and for Changed the name, the old and the new value, and the namespace, for Adopted the old and the new document
 
 @(private)
 CUSTOM_METHODS := [?]js.Method {
@@ -423,7 +423,7 @@ customs_adopted :: proc "contextless" (d: ^Dom, top, from, to: Id) {
 }
 
 @(private)
-reaction_note :: proc "contextless" (d: ^Dom, what: Reaction, id: Id, name := js.UNDEFINED, old := js.UNDEFINED, new := js.UNDEFINED) {
+reaction_note :: proc "contextless" (d: ^Dom, what: Reaction, id: Id, name := js.UNDEFINED, old := js.UNDEFINED, new := js.UNDEFINED, space := js.NULL) {
 	vm := &d.vm
 	mark := vm.temps_count
 	defer vm.temps_count = mark
@@ -431,7 +431,7 @@ reaction_note :: proc "contextless" (d: ^Dom, what: Reaction, id: Id, name := js
 	if list == nil {
 		return
 	}
-	if v, ok := wrap(d, id); ok && js.array_push_all(vm, list, js.int_value(i32(what)), v, name, old, new) {
+	if v, ok := wrap(d, id); ok && js.array_push_all(vm, list, js.int_value(i32(what)), v, name, old, new, space) {
 		vm.host_due = true
 	}
 }
@@ -454,8 +454,9 @@ is_observed :: proc "contextless" (d: ^Dom, def: int, name: string) -> bool {
 	return false
 }
 
+// `name` is the key of the attribute, and `called` what that means.
 @(private)
-custom_attr_note :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had: bool) {
+custom_attr_note :: proc "contextless" (d: ^Dom, id: Id, name: string, called: html.Name, before: string, had: bool) {
 	if d.def_count == 0 || d.ended != .None {
 		return
 	}
@@ -463,7 +464,7 @@ custom_attr_note :: proc "contextless" (d: ^Dom, id: Id, name, before: string, h
 		customs_note(d, id, .Field)
 	}
 	def := custom_of(d, id)
-	if def == 0 || !is_observed(d, def, name) {
+	if def == 0 || !is_observed(d, def, called.local) {
 		return
 	}
 	was := d.is_changing
@@ -479,8 +480,9 @@ custom_attr_note :: proc "contextless" (d: ^Dom, id: Id, name, before: string, h
 	if after, has := attr_of(d, id, name); has {
 		new = js.keep(vm, text_value(vm, after) or_else js.NULL)
 	}
-	if v, ok := text_value(vm, name); ok {
-		reaction_note(d, .Changed, id, js.keep(vm, v), old, new)
+	space := js.keep(vm, text_value(vm, called.space) or_else js.NULL) if called.space != "" else js.NULL
+	if v, ok := text_value(vm, called.local); ok {
+		reaction_note(d, .Changed, id, js.keep(vm, v), old, new, space)
 	}
 }
 
@@ -533,7 +535,7 @@ react :: proc "contextless" (d: ^Dom, what: Reaction, element: Value, more: []Va
 	caught: js.Caught
 	threw: bool
 	if what == .Changed {
-		_, caught, threw = js.vm_call_guarded(&d.vm, f, element, more[0], more[1], more[2], js.NULL) or_return
+		_, caught, threw = js.vm_call_guarded(&d.vm, f, element, more[0], more[1], more[2], more[3]) or_return
 	} else if what == .Adopted {
 		_, caught, threw = js.vm_call_guarded(&d.vm, f, element, more[0], more[1]) or_return
 	} else {
@@ -558,12 +560,12 @@ element_upgrade :: proc "contextless" (d: ^Dom, element: Value) -> bool {
 	(news != nil) or_return
 	js.keep(vm, js.object_value(news))
 	mark := vm.temps_count
-	for i := u32(0); i < u32(doc(d).nodes[id].attr_count); i += 1 {
-		a := doc(d).attrs[doc(d).nodes[id].attrs + i]
-		if name := html.text_of(doc(d), a.name); is_observed(d, def, name) {
-			called := js.keep(vm, text_value(vm, name) or_return)
-			value := js.keep(vm, text_value(vm, html.text_of(doc(d), a.value)) or_return)
-			js.array_push_all(vm, news, called, js.NULL, value) or_return
+	for i := 0; i < int(doc(d).nodes[id].attr_count); i += 1 {
+		if name := html.attr_name(doc(d), id, i); is_observed(d, def, name.local) {
+			called := js.keep(vm, text_value(vm, name.local) or_return)
+			space := js.keep(vm, text_value(vm, name.space) or_return) if name.space != "" else js.NULL
+			value := js.keep(vm, attr_value_at(d, id, i) or_return)
+			js.array_push_all(vm, news, called, js.NULL, value, space) or_return
 			vm.temps_count = mark
 		}
 	}
@@ -582,8 +584,8 @@ element_upgrade :: proc "contextless" (d: ^Dom, element: Value) -> bool {
 		return complain(d, caught)
 	}
 	custom_set(d, id, def)
-	for i := 0; i < int(news.count); i += 3 {
-		react(d, .Changed, element, news.items[i:][:3]) or_return
+	for i := 0; i < int(news.count); i += 4 {
+		react(d, .Changed, element, news.items[i:][:4]) or_return
 	}
 	if was_there {
 		react(d, .Connected, element, nil) or_return

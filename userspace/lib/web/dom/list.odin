@@ -12,7 +12,8 @@ import "lib:web/js"
 List :: enum i32 {
 	Kids, // all that is right in a node
 	Children, // the elements among it
-	Tag,
+	Tag, // the qualified name
+	Tag_Space, // the local name, and behind a NUL the namespace. Each can be `*`
 	Class,
 	Name, // the attribute
 	Forms,
@@ -64,7 +65,8 @@ Wanted :: struct {
 	kind:   List,
 	root:   Id,
 	name:   string,
-	folded: string, // in small letters
+	folded: string, // in small letters. For .Tag_Space the namespace
+	folds:  bool, // for .Tag, if elements of HTML go by that
 	buffers: [2][256]u8,
 	// For .Controls and .Labels
 	top:      Id, // of the tree that the form is in
@@ -76,13 +78,22 @@ Wanted :: struct {
 wanted_of :: proc "contextless" (d: ^Dom, h: ^js.Host, w: ^Wanted) -> bool {
 	w.kind = List(js.as_int(slot(h, L_KIND)^))
 	w.root, _ = node_in(d, slot(h, L_ROOT)^)
-	if what := slot(h, L_WHAT)^; js.is_string(what) {
+	if what := slot(h, L_WHAT)^; w.kind == .Tag_Space {
+		text := js.string_text(js.as_string(what), ([^]u8)(&w.buffers)[:size_of(w.buffers)]) // which `node_get_by_tag_ns` has made to fit
+		for i in 0 ..< len(text) {
+			if text[i] == 0 {
+				w.name, w.folded = text[:i], text[i + 1:]
+				break
+			}
+		}
+	} else if js.is_string(what) {
 		w.name, _ = name_take(js.as_string(what), &w.buffers[0], false)
 		w.folded, _ = name_take(js.as_string(what), &w.buffers[1], true)
 	}
 	if w.kind == .Controls || w.kind == .Labels {
 		w.top = top_of(d, w.root)
 	}
+	w.folds = w.kind == .Tag && (!d.has_documents || is_html_document(d, owner_of(d, w.root)))
 	return w.root != 0
 }
 
@@ -129,7 +140,10 @@ is_wanted :: proc "contextless" (d: ^Dom, w: ^Wanted, id: Id) -> bool {
 		if w.name == "*" {
 			return true
 		}
-		return html.name_of(doc, id) == w.folded if is_plain else html.capital_name(n.space, html.name_of(doc, id)) == w.name
+		return html.element_name(doc, id).qualified == (w.folded if is_plain && w.folds else w.name)
+	case .Tag_Space: // https://dom.spec.whatwg.org/#concept-getelementsbytagnamens
+		name := html.element_name(doc, id)
+		return (w.name == "*" || w.name == name.local) && (w.folded == "*" || w.folded == name.space)
 	case .Class:
 		value, has := attr_of(d, id, "class")
 		if !has {
@@ -378,7 +392,22 @@ node_get_by_tag :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 }
 @(private)
 node_get_by_tag_ns :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return node_get_by(vm, this, args, .Tag, 1)
+	need(vm, args, 2) or_return
+	d, _ := this_node(vm, this) or_return
+	buffer: Key_Buffer
+	space, has_room := arg_space(d, args, 0, &buffer) or_return
+	s := arg_string(vm, args, 1) or_return
+	short: [256]u8
+	local, fits := name_take(s, &short, false)
+	key: [size_of(Wanted{}.buffers)]u8
+	if !fits || !has_room || len(local) + 1 + len(space) > len(key) {
+		return js.UNDEFINED, js.throw_range(vm, "The name is too long")
+	}
+	count := copy(key[:], local) + 1
+	count += copy(key[count:], space)
+	what := js.string_new(vm, string(key[:count]))
+	(what != nil) or_return
+	return list_of(d, this, .Tag_Space, js.string_value(what))
 }
 @(private)
 node_get_by_class :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
@@ -978,24 +1007,36 @@ element_get_attributes :: proc "contextless" (vm: ^VM, this: Value, args: []Valu
 	return js.object_value(h), true
 }
 
-// An Attr is a record: the element that has it or NULL, its name, and its value if no element has it.
+// An Attr is a record: the element that has it or NULL, its name as `key_whole` has it, and if no element has it its value and
+// its document.
+@(private = "file")
+A_ELEMENT, A_KEY, A_VALUE, A_DOCUMENT :: 0, 1, 2, 3
+
 @(private)
-attr_make :: proc "contextless" (d: ^Dom, element: Value, name: string, value := js.UNDEFINED) -> (v: Value, ok: bool) {
+attr_make :: proc "contextless" (d: ^Dom, element: Value, name: html.Name, document := js.UNDEFINED) -> (v: Value, ok: bool) {
 	vm := &d.vm
-	s := js.string_new(vm, name)
+	buffer: Key_Buffer
+	key := key_whole(name, &buffer)
+	s := js.string_new(vm, key)
 	(s != nil) or_return
-	hash := checksum.fnv32a(name) | 1 << 31 // no other kind has that
+	js.keep(vm, js.string_value(s))
 	of_, has := js.as_host(element)
 	if has {
-		if h := kin_find(d, of_, hash); h != nil && js.string_equal(vm, js.as_string(slot(h, 1)^), s) {
+		if h := kin_find(d, of_, attr_hash(key)); h != nil && slot(h, A_ELEMENT)^ == element && js.string_equal(vm, js.as_string(slot(h, A_KEY)^), s) {
 			return js.object_value(h), true
 		}
 	}
-	h := record_new(d, .Attr, .Attr, &RECORD_CLASS, element, js.string_value(s), value) or_return
+	h := record_new(d, .Attr, .Attr, &RECORD_CLASS, element, js.string_value(s), js.UNDEFINED, document) or_return
 	if has {
-		kin_note(d, of_, hash, h)
+		kin_note(d, of_, attr_hash(key), h)
 	}
 	return js.object_value(h), true
+}
+
+// Which kin of its element an Attr is. No other kind has the highest bit.
+@(private = "file")
+attr_hash :: proc "contextless" (key: string) -> u32 {
+	return checksum.fnv32a(key) | 1 << 31
 }
 
 @(private)
@@ -1004,7 +1045,7 @@ attrs_at :: proc "contextless" (d: ^Dom, element: Value, index: int) -> (v: Valu
 	if index < 0 || index >= int(doc(d).nodes[id].attr_count) {
 		return js.NULL, false, true
 	}
-	v = attr_make(d, element, attr_shown(d, id, u32(index))) or_return
+	v = attr_make(d, element, html.attr_name(doc(d), id, index)) or_return
 	return v, true, true
 }
 
@@ -1018,13 +1059,21 @@ attrs_find :: proc "contextless" (vm: ^VM, h: ^js.Host, key: Value) -> (value: V
 	buffer: [256]u8
 	name, fits := name_take(js.as_string(key), &buffer, false)
 	id, _ := node_in(d, slot(h, 0)^)
-	if fits {
-		_, has = attr_of(d, id, name)
-	}
-	if has {
-		value = attr_make(d, slot(h, 0)^, name) or_return
+	if fits && !(has_capital(name) && is_html_element(d, id)) {
+		spend(d, doc(d).nodes[id].attr_count >> 2)
+		value, has = attrs_at(d, slot(h, 0)^, html.attr_find(doc(d), id, name)) or_return
 	}
 	return value, {.Configurable}, has, true
+}
+
+@(private = "file")
+has_capital :: proc "contextless" (name: string) -> bool {
+	for c in transmute([]u8)name {
+		if c >= 'A' && c <= 'Z' {
+			return true
+		}
+	}
+	return false
 }
 
 @(private)
@@ -1036,8 +1085,14 @@ attrs_keys :: proc "contextless" (vm: ^VM, h: ^js.Host, list: ^js.Array, all: bo
 		js.array_push(vm, list, js.count_value(int(i))) or_return
 	}
 	temps := vm.temps_count
-	for i in 0 ..< (count if all else 0) {
-		v := text_value(vm, attr_shown(d, id, i)) or_return
+	folds := is_html_element(d, id)
+	for i in 0 ..< (int(count) if all else 0) {
+		name := html.attr_name(doc(d), id, i).qualified
+		js.burn(vm, 1 + i / 8) or_return
+		if folds && has_capital(name) || html.attr_find(doc(d), id, name) != i { // each name once
+			continue
+		}
+		v := text_value(vm, name) or_return
 		js.array_push(vm, list, v) or_return
 		vm.temps_count = temps
 	}
@@ -1062,12 +1117,19 @@ attrs_item :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 @(private)
 attr_named :: proc "contextless" (d: ^Dom, element: Value, args: []Value, index: int) -> (v: Value, ok: bool) {
 	buffer: [256]u8
-	name, _ := arg_attr_name(d, args, index, &buffer) or_return
 	id, _ := node_in(d, element)
-	if _, has := attr_of(d, id, name); !has {
-		return js.NULL, true
-	}
-	return attr_make(d, element, name)
+	name, _ := arg_attr_name(d, args, index, &buffer, is_html_element(d, id)) or_return
+	spend(d, doc(d).nodes[id].attr_count >> 2)
+	v, _ = attrs_at(d, element, html.attr_find(doc(d), id, name)) or_return
+	return v, true
+}
+
+// The same with a namespace and a local name
+@(private)
+attr_named_in :: proc "contextless" (d: ^Dom, element: Value, args: []Value) -> (v: Value, ok: bool) {
+	id, _ := node_in(d, element)
+	v, _ = attrs_at(d, element, attr_asked(d, id, args) or_return) or_return
+	return v, true
 }
 
 @(private)
@@ -1075,6 +1137,13 @@ attrs_get_named :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 	need(vm, args, 1) or_return
 	d, h := this_record(vm, this, .Attrs) or_return
 	return attr_named(d, slot(h, 0)^, args, 0)
+}
+
+@(private)
+attrs_get_named_ns :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	need(vm, args, 2) or_return
+	d, h := this_record(vm, this, .Attrs) or_return
+	return attr_named_in(d, slot(h, 0)^, args)
 }
 
 @(private)
@@ -1088,7 +1157,18 @@ attrs_set_named :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 attrs_remove_named :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
 	d, h := this_record(vm, this, .Attrs) or_return
-	v := attr_named(d, slot(h, 0)^, args, 0) or_return
+	return attrs_remove(d, attr_named(d, slot(h, 0)^, args, 0) or_return)
+}
+
+@(private)
+attrs_remove_named_ns :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	need(vm, args, 2) or_return
+	d, h := this_record(vm, this, .Attrs) or_return
+	return attrs_remove(d, attr_named_in(d, slot(h, 0)^, args) or_return)
+}
+
+@(private = "file")
+attrs_remove :: proc "contextless" (d: ^Dom, v: Value) -> (result: Value, ok: bool) {
 	if v == js.NULL {
 		return v, throw_dom(d, .Not_Found, "There is no such attribute")
 	}
@@ -1100,6 +1180,13 @@ element_get_attribute_node :: proc "contextless" (vm: ^VM, this: Value, args: []
 	need(vm, args, 1) or_return
 	d, _ := this_element(vm, this) or_return
 	return attr_named(d, this, args, 0)
+}
+
+@(private)
+element_get_attribute_node_ns :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	need(vm, args, 2) or_return
+	d, _ := this_element(vm, this) or_return
+	return attr_named_in(d, this, args)
 }
 
 @(private)
@@ -1123,32 +1210,86 @@ element_remove_attribute_node :: proc "contextless" (vm: ^VM, this: Value, args:
 	return args[0], attr_detach(d, args[0])
 }
 
-// The element that has an Attr, or 0 if that has lost it
+// The element that has an Attr, or 0 if that has lost it, and the key that it has there
 @(private)
-attr_owner :: proc "contextless" (d: ^Dom, h: ^js.Host, buffer: ^[256]u8) -> (id: Id, name: string) {
-	name, _ = name_take(js.as_string(slot(h, 1)^), buffer, false)
-	id, _ = node_in(d, slot(h, 0)^)
-	if id != 0 {
-		if _, has := attr_of(d, id, name); !has {
-			id = 0
-		}
+attr_owner :: proc "contextless" (d: ^Dom, h: ^js.Host, buffer: ^Key_Buffer) -> (id: Id, key: string) {
+	id, _ = node_in(d, slot(h, A_ELEMENT)^)
+	if id == 0 {
+		return
 	}
-	return
+	room: Key_Buffer
+	name := attr_name_of(h, &room)
+	spend(d, doc(d).nodes[id].attr_count >> 1)
+	at := html.attr_find_in(doc(d), id, name.space, name.local)
+	if at < 0 || html.attr_name(doc(d), id, at).qualified != name.qualified {
+		return 0, ""
+	}
+	return id, key_copied(d, id, at, buffer)
+}
+
+@(private = "file")
+attr_name_of :: proc "contextless" (h: ^js.Host, buffer: ^Key_Buffer) -> html.Name {
+	return html.key_name(.Other, js.string_text(js.as_string(slot(h, A_KEY)^), buffer[:]))
+}
+
+// The document of an Attr. https://dom.spec.whatwg.org/#concept-node-document
+@(private)
+attr_document :: proc "contextless" (d: ^Dom, h: ^js.Host) -> Id {
+	buffer: Key_Buffer
+	if id, _ := attr_owner(d, h, &buffer); id != 0 {
+		return owner_of(d, id)
+	}
+	root, has := node_in(d, slot(h, A_DOCUMENT)^)
+	return root if has else html.ROOT
+}
+
+// What an Attr has to know itself once its element does not have it any more
+@(private = "file")
+attr_part :: proc "contextless" (d: ^Dom, h: ^js.Host, id: Id, value: string) -> bool {
+	slot(h, A_VALUE)^ = text_value(&d.vm, value) or_return
+	if d.has_documents {
+		slot(h, A_DOCUMENT)^ = wrap(d, owner_of(d, id)) or_return
+	}
+	slot(h, A_ELEMENT)^ = js.NULL
+	return true
+}
+
+// The attribute `key` was taken from an element. If a script has the Attr of it, that goes on with the value it had.
+@(private)
+attr_left :: proc "contextless" (d: ^Dom, id: Id, key, value: string) -> bool {
+	element := d.wrappers[id]
+	if element == nil {
+		return true
+	}
+	buffer: Key_Buffer
+	name := html.key_name(doc(d).nodes[id].space, key)
+	whole := key_whole(name, &buffer)
+	h := kin_find(d, element, attr_hash(whole))
+	if h == nil || slot(h, A_ELEMENT)^ != js.object_value(element) {
+		return true
+	}
+	room: Key_Buffer
+	if js.string_text(js.as_string(slot(h, A_KEY)^), room[:]) != whole {
+		return true
+	}
+	return attr_part(d, h, id, value)
 }
 
 @(private)
 attr_detach :: proc "contextless" (d: ^Dom, v: Value) -> bool {
 	h, _ := js.as_host(v)
-	buffer: [256]u8
-	id, name := attr_owner(d, h, &buffer)
-	if id != 0 {
-		slot(h, 2)^ = attr_value(d, id, name) or_return
-		attr_drop(d, id, name) or_return
+	buffer: Key_Buffer
+	id, key := attr_owner(d, h, &buffer)
+	if id == 0 {
+		slot(h, A_ELEMENT)^ = js.NULL
+		return true
 	}
-	slot(h, 0)^ = js.NULL
-	return true
+	value, _ := attr_of(d, id, key)
+	attr_part(d, h, id, value) or_return
+	return attr_drop(d, id, key)
 }
 
+// https://dom.spec.whatwg.org/#concept-element-attributes-set. The new one takes the place of an old one with the same name.
 @(private)
 attr_attach :: proc "contextless" (d: ^Dom, element, v: Value) -> (old: Value, ok: bool) {
 	vm := &d.vm
@@ -1157,53 +1298,119 @@ attr_attach :: proc "contextless" (d: ^Dom, element, v: Value) -> (old: Value, o
 		return js.UNDEFINED, js.throw_type(vm, "Argument 1 is not an Attr")
 	}
 	id, _ := node_in(d, element)
-	buffer: [256]u8
-	owner, name := attr_owner(d, h, &buffer)
+	buffer, room: Key_Buffer
+	owner, _ := attr_owner(d, h, &buffer)
 	if owner == id {
 		return v, true
 	}
 	if owner != 0 {
 		return js.UNDEFINED, throw_dom(d, .In_Use_Attribute, "Another element has this attribute")
 	}
+	name := attr_name_of(h, &room)
+	key := html.key_of(doc(d).nodes[id].space, name, buffer[:])
 	old = js.NULL
-	if _, has := attr_of(d, id, name); has {
-		old = attr_make(d, element, name) or_return
-		attr_detach(d, old) or_return
+	if at := html.attr_find_in(doc(d), id, name.space, name.local); at >= 0 {
+		old = attr_make(d, element, html.attr_name(doc(d), id, at)) or_return
+		before, _ := js.as_host(old)
+		attr_part(d, before, id, html.text_of(doc(d), doc(d).attrs[int(doc(d).nodes[id].attrs) + at].value)) or_return
+		if html.attr_key(doc(d), id, at) != key && !html.attr_rename(doc(d), id, at, key) {
+			room_make(d)
+			if !html.attr_rename(doc(d), id, at, key) {
+				return js.UNDEFINED, no_room(d)
+			}
+		}
 	}
-	attr_from(d, id, name, slot(h, 2)^ if slot(h, 2)^ != js.UNDEFINED else vm.names[.Empty]) or_return
-	slot(h, 0)^ = element
+	attr_from(d, id, key, slot(h, A_VALUE)^ if slot(h, A_VALUE)^ != js.UNDEFINED else vm.names[.Empty]) or_return
+	slot(h, A_ELEMENT)^ = element
+	of_, _ := js.as_host(element)
+	kin_note(d, of_, attr_hash(js.string_text(js.as_string(slot(h, A_KEY)^), buffer[:])), h)
 	return old, true
 }
 
 @(private)
+Attr_Get :: enum i32 {
+	Name, Value, Element, Specified, Type, Prefix, Local, Space,
+}
+
+@(private)
 attr_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	what := js.as_int(vm.callee.data[0])
+	what := Attr_Get(js.as_int(vm.callee.data[0]))
 	d, h := this_record(vm, this, .Attr) or_return
-	buffer: [256]u8
-	id, name := attr_owner(d, h, &buffer)
+	buffer: Key_Buffer
 	switch what {
-	case 0: return slot(h, 1)^, true // name, localName, nodeName
-	case 1:
-		if id != 0 {
-			return attr_value(d, id, name)
+	case .Specified: return js.TRUE, true
+	case .Type:      return js.int_value(2), true
+	case .Value, .Element:
+		if what == .Value {
+			return attr_value_of(d, h)
 		}
-		return slot(h, 2)^ if slot(h, 2)^ != js.UNDEFINED else vm.names[.Empty], true
-	case 2: return slot(h, 0)^ if id != 0 else js.NULL, true
-	case 3: return js.TRUE, true // specified
-	case 4: return js.int_value(2), true // nodeType
+		id, _ := attr_owner(d, h, &buffer)
+		return slot(h, A_ELEMENT)^ if id != 0 else js.NULL, true
+	case .Name, .Prefix, .Local, .Space:
 	}
-	return js.NULL, true // prefix, namespaceURI
+	name := attr_name_of(h, &buffer)
+	#partial switch what {
+	case .Name:  return text_value(vm, name.qualified)
+	case .Local: return text_value(vm, name.local)
+	case .Space: return text_or_null(vm, name.space, name.space != "")
+	}
+	prefix, has := html.prefix_of(name)
+	return text_or_null(vm, prefix, has)
 }
 
 @(private)
 attr_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, h := this_record(vm, this, .Attr) or_return
 	s := arg_string(vm, args, 0) or_return
-	buffer: [256]u8
-	id, name := attr_owner(d, h, &buffer)
-	if id != 0 {
-		return js.UNDEFINED, attr_from(d, id, name, js.string_value(s))
+	buffer: Key_Buffer
+	if id, key := attr_owner(d, h, &buffer); id != 0 {
+		return js.UNDEFINED, attr_from(d, id, key, js.string_value(s))
 	}
-	slot(h, 2)^ = js.string_value(s)
+	slot(h, A_VALUE)^ = js.string_value(s)
 	return js.UNDEFINED, true
+}
+
+@(private = "file")
+attr_value_of :: proc "contextless" (d: ^Dom, h: ^js.Host) -> (v: Value, ok: bool) {
+	buffer: Key_Buffer
+	if id, key := attr_owner(d, h, &buffer); id != 0 {
+		return attr_value(d, id, key)
+	}
+	return slot(h, A_VALUE)^ if slot(h, A_VALUE)^ != js.UNDEFINED else d.vm.names[.Empty], true
+}
+
+// The Attr that a value stands for, if it does. It is a Node for a script, but not one of the tree.
+@(private)
+attr_in :: proc "contextless" (v: Value) -> (h: ^js.Host, ok: bool) {
+	h = js.as_host(v) or_return
+	return h, what_of(h) == .Attr
+}
+
+// Another Attr like this one, which no element has
+@(private)
+attr_clone :: proc "contextless" (d: ^Dom, h: ^js.Host, document: Id) -> (v: Value, ok: bool) {
+	buffer: Key_Buffer
+	v = attr_make(d, js.NULL, attr_name_of(h, &buffer), wrap(d, document) or_return) or_return
+	made, _ := js.as_host(v)
+	slot(made, A_VALUE)^ = attr_value_of(d, h) or_return
+	return v, true
+}
+
+// https://dom.spec.whatwg.org/#concept-node-adopt. One that an element has belongs where that is.
+@(private)
+attr_adopt :: proc "contextless" (d: ^Dom, h: ^js.Host, document: Value) {
+	slot(h, A_DOCUMENT)^ = document
+}
+
+// https://dom.spec.whatwg.org/#concept-node-equals
+@(private)
+attr_is_equal :: proc "contextless" (d: ^Dom, a, b: ^js.Host) -> (is_equal, ok: bool) {
+	buffer, room: Key_Buffer
+	one, two := attr_name_of(a, &buffer), attr_name_of(b, &room)
+	if one.space != two.space || one.local != two.local {
+		return false, true
+	}
+	first := js.keep(&d.vm, attr_value_of(d, a) or_return)
+	second := attr_value_of(d, b) or_return
+	return js.string_equal(&d.vm, js.as_string(first), js.as_string(second)), true
 }

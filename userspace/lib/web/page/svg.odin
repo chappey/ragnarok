@@ -144,7 +144,7 @@ node_write :: proc "contextless" (w: ^Svg_Text, top: Id, styled: bool, size := [
 		if n.kind == .Text {
 			put_safe(w, html.text_of(d, n.text))
 		} else if n.kind == .Element {
-			name := html.capital_name(n.space, html.name_of(d, id))
+			name := html.element_name(d, id).local
 			switch name {
 			case "style", "script", "title", "desc", "metadata", "foreignObject", "filter", "mask", "pattern": skip = true
 			}
@@ -185,7 +185,7 @@ node_write :: proc "contextless" (w: ^Svg_Text, top: Id, styled: bool, size := [
 @(private)
 close_write :: proc "contextless" (w: ^Svg_Text, id: Id) {
 	put(w, "</")
-	put(w, html.capital_name(.Svg, html.name_of(&w.p.d, id)))
+	put(w, html.element_name(&w.p.d, id).local)
 	put(w, ">")
 }
 
@@ -196,6 +196,11 @@ attributes_write :: proc "contextless" (w: ^Svg_Text, id: Id, size: [2]int, styl
 	style, has_box := "", false
 	for a in d.attrs[n.attrs:][:n.attr_count] {
 		name, value := html.text_of(d, a.name), html.text_of(d, a.value)
+		if called := html.key_name(n.space, name); called.space == html.XLINK_SPACE && called.local == "href" {
+			name = "xlink:href" // whatever prefix a script gave it
+		} else if called.space != "" && called.space != html.XML_SPACE {
+			continue
+		}
 		if name == "style" {
 			style = value
 			continue

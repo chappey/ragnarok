@@ -928,7 +928,11 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 	}
 	switch p.kind {
 	case .Universal: return true
-	case .Tag: return n.tag == p.tag if p.tag != .Unknown else n.tag == .Unknown && html.same(text_of(c, p.name), html.name_of(d, id))
+	case .Tag:
+		if n.space == .Other && n.tag == .Unknown { // where capitals count
+			return text_of(c, p.name) == html.name_of(d, id)
+		}
+		return n.tag == p.tag if p.tag != .Unknown else n.tag == .Unknown && html.same(text_of(c, p.name), html.name_of(d, id))
 	case .Class:
 		value, _ := attr_of(c, id, "class")
 		c.work += len(value) / 5

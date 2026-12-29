@@ -8,12 +8,8 @@ import "lib:text/utf8"
 XML 1.0 with namespaces, read into the same tree as HTML. Unlike that it allows no mistakes.
 https://www.w3.org/TR/xml/ and https://www.w3.org/TR/xml-names/
 
-Left out: what a document type declares in brackets, so a reference to an entity from there is a mistake here. A CDATA section
-becomes a Text. Elements are of the three namespaces that a Node can have, and one of another is taken for HTML.
+Left out: what a document type declares in brackets, so a reference to an entity from there is a mistake here.
 */
-
-@(rodata)
-SPACES := [Space]string{.None = "http://www.w3.org/1999/xhtml", .Svg = "http://www.w3.org/2000/svg", .Math = "http://www.w3.org/1998/Math/MathML"}
 
 // -- Characters and names --
 
@@ -276,7 +272,8 @@ xml_read :: proc "contextless" (d: ^Document, text: string) -> Id {
 		return 0
 	}
 	top = fragment_new(d)
-	fault, note := element_new(d, "parsererror"), text_new(d, "This is not well-formed XML")
+	fault := element_new_named(d, {"parsererror", "parsererror", "http://www.mozilla.org/newlayout/xml/parsererror.xml"}) // as all browsers have it
+	note := text_new(d, "This is not well-formed XML")
 	if top == 0 || fault == 0 || note == 0 {
 		for id in ([3]Id{top, fault, note}) {
 			tree_free(d, id)
@@ -336,7 +333,7 @@ document_read :: proc "contextless" (d: ^Document, top: Id, text: string, from: 
 		case begins(text, at, "<![CDATA["):
 			end := text_find(text, at + 9, "]]>") or_return
 			(open != top && is_xml_text(text[at + 9:end])) or_return
-			put(d, open, {kind = .Text, text = span(at + 9, end)}) or_return
+			put(d, open, {kind = .Text, marks = {.Cdata}, text = span(at + 9, end)}) or_return
 			at = end + 3
 		case begins(text, at, "<?"):
 			at += 2
@@ -367,11 +364,9 @@ document_read :: proc "contextless" (d: ^Document, top: Id, text: string, from: 
 		case:
 			(open != top || !has_root) or_return
 			has_root = true
-			n: Node
+			id: Id
 			is_empty: bool
-			n, at, is_empty = element_read(d, open, text, at + 1) or_return
-			id := node_new(d, n)
-			(id != 0) or_return
+			id, at, is_empty = element_read(d, open, text, at + 1) or_return
 			link(d, id, inside(d, open), 0)
 			if !is_empty {
 				(depth < DEPTH_MOST) or_return
@@ -427,9 +422,9 @@ doctype_read :: proc "contextless" (d: ^Document, text: string, from: int) -> (n
 	return n, at + 1, true
 }
 
-// https://www.w3.org/TR/xml/#NT-STag, from its name on, and https://www.w3.org/TR/xml/#NT-EmptyElemTag
+// https://www.w3.org/TR/xml/#NT-STag, from its name on, and https://www.w3.org/TR/xml/#NT-EmptyElemTag. The element is nowhere yet.
 @(private = "file")
-element_read :: proc "contextless" (d: ^Document, up: Id, text: string, from: int) -> (n: Node, next: int, is_empty, ok: bool) {
+element_read :: proc "contextless" (d: ^Document, up: Id, text: string, from: int) -> (id: Id, next: int, is_empty, ok: bool) {
 	name_end := from + xml_name(text[from:])
 	(name_end > from) or_return
 	first := d.attr_count
@@ -464,32 +459,40 @@ element_read :: proc "contextless" (d: ^Document, up: Id, text: string, from: in
 	next = at + (2 if is_empty else 1)
 	own := d.attrs[first:d.attr_count]
 
-	prefix, local := name_split(text[from:name_end]) or_return
-	space := space_find(d, own, up, prefix) or_return
-	for a in own {
-		if prefix, _ = name_split(text_of(d, a.name)) or_return; prefix != "" && prefix != "xmlns" {
-			space_find(d, own, up, prefix) or_return
-		}
+	name := Name{qualified = text[from:name_end]}
+	prefix: string
+	prefix, name.local = name_split(name.qualified) or_return
+	name.space = space_find(d, own, up, prefix) or_return
+	id = element_new_named(d, name)
+	if id == 0 {
+		d.cut = true
+		return
 	}
-	for a in own { // They are asked for in small letters, as in HTML.
-		for &c in d.bytes[a.name.at:][:a.name.count] {
-			c = lower(c)
-		}
+	n := &d.nodes[id]
+	n.attrs, n.attr_count = u32(first), u16(len(own))
+	defer if !ok {
+		tree_free(d, id)
 	}
-	name := span(name_end - len(local), name_end)
-	if space != .None { // The same, but its end tag is still to be compared with the name as it is.
+	for &a in own {
+		name = {qualified = text_of(d, a.name)}
+		prefix, name.local = name_split(name.qualified) or_return
+		switch {
+		case prefix == "xmlns" || name.qualified == "xmlns": name.space = XMLNS_SPACE
+		case prefix != "": name.space = space_find(d, own, up, prefix) or_return
+		}
+		buffer: [64]u8
+		if name.space == "" || foreign_space(n.space, name.qualified) == name.space {
+			small := small_name(n.space, name.qualified, buffer[:])
+			copy(d.bytes[a.name.at:][:a.name.count], small)
+			continue
+		}
 		has_room: bool
-		if name, has_room = span_new(d, local); !has_room {
+		if a.name, has_room = key_new(d, name.qualified, name.space); !has_room {
 			d.cut = true
 			return
 		}
-		for &c in d.bytes[name.at:][:name.count] {
-			c = lower(c)
-		}
 	}
-	tag := tag_find(text_of(d, name))
-	n = {kind = .Element, tag = tag, space = space, text = name if tag == .Unknown else {}, attrs = u32(first), attr_count = u16(len(own))}
-	return n, next, is_empty, true
+	return id, next, is_empty, true
 }
 
 // https://www.w3.org/TR/xml-names/#NT-QName
@@ -503,32 +506,25 @@ name_split :: proc "contextless" (name: string) -> (prefix, local: string, ok: b
 	return prefix, local, prefix != "" && is_xml_name(local) && local[0] != ':'
 }
 
-// The namespace that a prefix stands for in an element with these attributes that is about to go into `up`. False if there is none.
-// https://www.w3.org/TR/xml-names/#scoping
+// The namespace that a prefix stands for in an element with these attributes that is about to go into `up`, or "" for none
+// without a prefix. False if the prefix stands for nothing. https://www.w3.org/TR/xml-names/#scoping
 @(private = "file")
-space_find :: proc "contextless" (d: ^Document, own: []Attr, up: Id, prefix: string) -> (space: Space, ok: bool) {
+space_find :: proc "contextless" (d: ^Document, own: []Attr, up: Id, prefix: string) -> (uri: string, ok: bool) {
 	if prefix == "xml" {
-		return .None, true
+		return XML_SPACE, true
 	}
 	attrs := own
 	for at := up; ; at = around(d, at) {
 		d.work += 1 + len(attrs) / 4
 		for a in attrs {
-			name := text_of(d, a.name)
-			is_it := name == "xmlns" if prefix == "" else begins(name, 0, "xmlns:") && same(name[6:], prefix)
-			if !is_it {
-				continue
+			name, _ := key_split(text_of(d, a.name))
+			if name == "xmlns" if prefix == "" else begins(name, 0, "xmlns:") && name[6:] == prefix {
+				uri = text_of(d, a.value)
+				return uri, prefix == "" || uri != ""
 			}
-			value := text_of(d, a.value)
-			for one, i in SPACES {
-				if one == value {
-					return i, true
-				}
-			}
-			return .None, prefix == "" || value != ""
 		}
 		if at == 0 {
-			return .None, prefix == ""
+			return "", prefix == ""
 		}
 		attrs = d.attrs[d.nodes[at].attrs:][:d.nodes[at].attr_count]
 	}
