@@ -7,7 +7,8 @@ import "lib:web/html"
 What a style can name as a picture: an address, a gradient, a color, one out of several, or several at once.
 
 https://www.w3.org/TR/css-images-4/
-Left out: image() with a direction or a part of a picture, element(), a cross-fade() in another, and the old form of -webkit-cross-fade().
+Left out: what filter() does to its picture, as for the property `filter`, image() with a direction or a part of a picture,
+element(), a cross-fade() in another, and the old form of -webkit-cross-fade().
 */
 
 Pick :: struct {
@@ -72,6 +73,27 @@ pick_read :: proc "contextless" (r: ^Reader, t: ^Token, depth := 0) -> (pick: Pi
 				return {fade = span(int(t.at), r.at), density = 1}, true
 			}
 		}
+	case html.same(name, "filter"): // https://www.w3.org/TR/filter-effects-1/#FilterCSSImageValue
+		one := next_solid(r)
+		if one.kind == .String {
+			pick = {url = one.text, density = 1}
+		} else {
+			pick = pick_read(r, &one, depth + 1) or_return
+		}
+		if next_solid(r).kind != .Comma {
+			return
+		}
+		from, end := r.at, 0
+		for level := 1; level > 0; {
+			t := next(r)
+			#partial switch t.kind {
+			case .Open, .Function: level += 1
+			case .Close:           level -= 1
+			case .End:             return
+			}
+			end = int(t.at)
+		}
+		return pick, filters_fit(c, from, end)
 	case html.same(name, "light-dark"): // the first one, as for colors
 		one := next_solid(r)
 		pick = pick_read(r, &one, depth + 1) or_return

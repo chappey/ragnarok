@@ -114,16 +114,26 @@ move_read :: proc "contextless" (c: ^Sheets, property: Property, from, to: int) 
 @(private)
 filter_read :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
 	r := Reader{c, from, to}
-	sizes := Sizes{font = 16, root = 16, line = 18}
 	s := span(from, to)
-	t := next_solid(&r)
-	if t.kind == .Ident {
+	if t := next_solid(&r); t.kind == .Ident {
 		if word_find(text_of(c, t.text)) != .None || next_solid(&r).kind != .End {
 			return false
 		}
 		s = {}
-		t.kind = .End
-	} else if t.kind == .End {
+	} else if !filters_fit(c, from, to) {
+		return false
+	}
+	put(c, of_other(.Filter), {kind = .Text, span = s})
+	return true
+}
+
+// Whether these are the functions of a filter, at least one
+@(private)
+filters_fit :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
+	r := Reader{c, from, to}
+	sizes := Sizes{font = 16, root = 16, line = 18}
+	t := next_solid(&r)
+	if t.kind == .End {
 		return false
 	}
 	for ; t.kind != .End; t = next_solid(&r) {
@@ -145,7 +155,6 @@ filter_read :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
 		}
 		filter_fits(c, text_of(c, t.text), start, end, &sizes) or_return
 	}
-	put(c, of_other(.Filter), {kind = .Text, span = s})
 	return true
 }
 

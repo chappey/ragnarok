@@ -308,10 +308,6 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Re
 		border[.Right] = 0
 	}
 	color := s.color[.Background_Color]
-	if s.masked {
-		mask_paint(p, to, r, s)
-		color = 0
-	}
 	radii: Radii
 	kept: Corners
 	round := is_rounded(s)
@@ -333,6 +329,10 @@ back_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r, around: draw.Re
 	if css.is_text_ground(&p.c, s) {
 		p.text_ground.is_on, p.text_ground.rect, p.text_ground.style = true, r, s
 		return
+	}
+	if s.masked {
+		mask_paint(p, to, r, s)
+		color = 0
 	}
 	inner := draw.Rect{around.x + border[.Left], around.y + border[.Top], around.w - border[.Left] - border[.Right], around.h - border[.Top] - border[.Bottom]}
 	if (color >> 24 > 0 || s.picture.count > 0) && s != &p.styles[p.l.ground_style] { // that one is there already
@@ -507,7 +507,8 @@ tiles_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: 
 	} else if from, whole, ok := url_picture(p, &pick); ok {
 		own = whole
 		if from.loose { // https://www.w3.org/TR/css-images-3/#default-sizing
-			own *= min(room.x / own.x, room.y / own.y)
+			fit := min(room.x / own.x, room.y / own.y)
+			own *= fit if fit > 0 || size.count == 0 else 1 // no room says nothing about its ratio, which a size can need
 		}
 	} else if pick.paint.count == 0 {
 		return
@@ -523,7 +524,8 @@ tiles_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: 
 		if from, is_paint, ok = pick_open(p, s, &pick, one); !ok {
 			return
 		}
-	}	at := r
+	}
+	at := r
 	at.x += int(place.x.px + f32(place.x.part) * f32(r.w - one.x) / 10000)
 	at.y += int(place.y.px + f32(place.y.part) * f32(r.h - one.y) / 10000)
 	across := repeat != .No_Repeat && repeat != .Repeat_Y
