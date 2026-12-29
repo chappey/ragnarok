@@ -3,6 +3,7 @@ package css
 
 import "lib:strconv"
 import "lib:strings"
+import "lib:web/html"
 
 /*
 The value that a property has for an element, as a script reads it. https://drafts.csswg.org/cssom/#resolved-values
@@ -121,6 +122,131 @@ color_put :: proc "contextless" (t: ^Text, color: u32) {
 span_put :: proc "contextless" (c: ^Sheets, t: ^Text, s: Span, other: string) {
 	text := strings.trim(text_of(c, s))
 	put(t, text if text != "" else other)
+}
+
+@(private = "file")
+address_put :: proc "contextless" (t: ^Text, address: string) {
+	put(t, "url(\"")
+	from := 0
+	for i in 0 ..< len(address) {
+		if address[i] == '"' || address[i] == '\\' {
+			put(t, address[from:i])
+			put(t, "\\")
+			from = i
+		}
+	}
+	put(t, address[from:])
+	put(t, "\")")
+}
+
+// The pictures of a background, as they are in the sheet but for image() and image-set(), in which an address can be a
+// string, and a density can have any unit or none. https://www.w3.org/TR/css-images-4/#image-set-notation
+@(private = "file")
+pictures_put :: proc "contextless" (c: ^Sheets, t: ^Text, s: Span) {
+	text := strings.trim(text_of(c, s))
+	if text == "" {
+		put(t, "none")
+		return
+	}
+	used := c.used // a name or a string with an escape in it is a copy
+	defer c.used = used
+	r := Reader{c, int(s.at), int(s.at + s.count)}
+	from := int(next_solid(&r).at)
+	r.at = from
+	to := from + len(text)
+	for {
+		one := next(&r)
+		if one.kind == .End {
+			break
+		}
+		if one.kind != .Function {
+			continue
+		}
+		name := text_of(c, one.text)
+		if !is_set(name) && !html.same(name, "image") {
+			block_skip(&r)
+			continue
+		}
+		put(t, string(c.bytes[from:int(one.at)]))
+		picture_put(c, t, &r, &one)
+		from = r.at
+	}
+	put(t, string(c.bytes[from:max(to, from)]))
+}
+
+// One that begins with `one`, which is a good one
+@(private = "file")
+picture_put :: proc "contextless" (c: ^Sheets, t: ^Text, r: ^Reader, one: ^Token, depth := 0) {
+	name := text_of(c, one.text) if one.kind == .Function else ""
+	if one.kind == .Url || one.kind == .String {
+		address_put(t, text_of(c, one.text))
+		return
+	}
+	is_image := html.same(name, "image")
+	if !is_image && !is_set(name) || depth == 8 {
+		if one.kind == .Function {
+			block_skip(r)
+		}
+		put(t, string(c.bytes[one.at:r.at]))
+		return
+	}
+	sizes := Sizes{font = 16, root = 16, line = 18}
+	if is_image { // an address, a color, or both
+		put(t, "image(")
+		part := next_solid(r)
+		if part.kind == .Url || part.kind == .String {
+			address_put(t, text_of(c, part.text))
+			part = next_solid(r)
+			if part.kind == .Comma {
+				put(t, ", ")
+				part = next_solid(r)
+			}
+		}
+		if part.kind != .Close && part.kind != .End {
+			if tint, ok := tint_read(r, &part, &sizes); ok {
+				color_put(t, color_of(tint))
+			}
+			block_skip(r)
+		}
+		put(t, ")")
+		return
+	}
+	put(t, "image-set(")
+	for {
+		part := next_solid(r)
+		if part.kind == .End {
+			break
+		}
+		picture_put(c, t, r, &part, depth + 1)
+		density := f32(1)
+		type: Span
+		has_type := false
+		for part = next_solid(r); part.kind != .Comma && part.kind != .Close && part.kind != .End; part = next_solid(r) {
+			word := text_of(c, part.text)
+			switch {
+			case part.kind == .Dimension: density = part.number * dots_unit(word)
+			case part.kind != .Function:
+			case html.same(word, "type"):
+				type, has_type = next_solid(r).text, true
+				block_skip(r)
+			case math_is(word): density = max(function_read(r, &sizes, word, 0).px, 0)
+			case: block_skip(r)
+			}
+		}
+		put(t, " ")
+		number_put(t, density)
+		put(t, "dppx")
+		if has_type {
+			put(t, " type(\"")
+			put(t, text_of(c, type))
+			put(t, "\")")
+		}
+		if part.kind != .Comma {
+			break
+		}
+		put(t, ", ")
+	}
+	put(t, ")")
 }
 
 @(private = "file")
@@ -314,7 +440,7 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		case .End in s.skips:               put(t, "end")
 		case:                               put(t, "none")
 		}
-	case .Background_Image: span_put(c, t, s.picture, "none")
+	case .Background_Image: pictures_put(c, t, s.picture)
 	case .Mask:             span_put(c, t, rare.mask, "none")
 	case .Content:          span_put(c, t, s.content, "normal")
 	case .Grid_Columns:     span_put(c, t, rare.columns, "none")

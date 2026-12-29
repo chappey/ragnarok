@@ -562,7 +562,7 @@ node_picture :: proc "contextless" (p: ^Page, ask: Picture_Ask) -> (from: Pictur
 		}
 		reference, density := source_find(p, ask.node) or_return
 		if from, ok = p.pictures(p.user_ptr, {url = reference, size = ask.size, color = ask.color}); ok && density > 0 {
-			from.whole = {max(int(f32(from.whole.x) / density + 0.5), 1), max(int(f32(from.whole.y) / density + 0.5), 1)}
+			from.whole = {int(f32(from.whole.x) / density + 0.5), int(f32(from.whole.y) / density + 0.5)} // which can be nothing
 		}
 		return
 	case .Embed:  name = "src"

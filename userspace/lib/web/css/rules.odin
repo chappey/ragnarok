@@ -269,7 +269,11 @@ at_rule_read :: proc "contextless" (r: ^Reader, name: string, number: u32, depth
 				enters = true
 			}
 			if !enters {
+				at := r.at
 				block_skip(r)
+				if html.same(name, "starting-style") {
+					starting_read(c, at, max(r.at - 1, at))
+				}
 			} else if around != nil {
 				around.depth += 1
 				declarations_read(r, around)

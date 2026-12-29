@@ -280,6 +280,7 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match, pseudo: Pseudo, made, above: u32, owner: Id) {
 	c.winners, c.winner_step = {}, 0
 	c.expanded, c.own_scope = nil, 0
+	c.taint_count = c.starting_taints
 	// Custom properties of this element come first: others need them.
 	inline_first, inline_count := 0, 0
 	hint_first, hint_count := 0, 0
@@ -1119,7 +1120,7 @@ expand :: proc "contextless" (c: ^Sheets, d: ^Decl, p: Property, sizes: ^Sizes) 
 		c.expanded_at, c.expanded_count = c.decl_count, 0
 		at := c.used
 		scope := c.styles[c.style_count - 1].scope
-		c.replaced = 0
+		c.replaced, c.has_taint = 0, false
 		if replaced(c, d.span, scope, scope == c.own_scope, 0, at + TEXT_MOST) && c.used > at {
 			from, to := at, c.used
 			for from < to && html.is_space(c.bytes[from]) {
@@ -1128,7 +1129,7 @@ expand :: proc "contextless" (c: ^Sheets, d: ^Decl, p: Property, sizes: ^Sizes) 
 			for to > from && html.is_space(c.bytes[to - 1]) {
 				to -= 1
 			}
-			if value_read(c, d.property, d.short, from, to, sizes) {
+			if !(c.has_taint && has_address(c, from, to)) && value_read(c, d.property, d.short, from, to, sizes) {
 				c.expanded_count = c.decl_count - c.expanded_at
 			}
 			keeps := false
@@ -1194,6 +1195,7 @@ replaced :: proc "contextless" (c: ^Sheets, s: Span, scope: u32, is_own: bool, d
 			c.used += copy(c.bytes[c.used:], "0px")
 			continue
 		}
+		c.has_taint ||= taint_is(c, text_of(c, name.text))
 		// The variables in it are those of the element that it is from. https://www.w3.org/TR/css-variables-1/#substitute-a-var
 		if value, at, ok := custom_find(c, text_of(c, name.text), scope, is_own); ok && !is_env && replaced(c, value, at, true, depth + 1, most) {
 			continue

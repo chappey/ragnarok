@@ -108,6 +108,9 @@ keyframes_read :: proc "contextless" (c: ^Sheets, name_from, name_to, from, to: 
 		decl_first := c.decl_count
 		inner := Reader{c, inside, max(r.at - 1, inside)}
 		declarations_read(&inner)
+		for &d in c.decls[decl_first:c.decl_count] {
+			c.frames_taint ||= d.kind == .Custom && has_fold(text_of(c, d.more), "attr(")
+		}
 		// Each place in the list is a keyframe with the same declarations.
 		list := Reader{c, begins, ends}
 		for {
@@ -177,6 +180,105 @@ offsets_fit :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
 		}
 		if t.kind != .Comma {
 			return false
+		}
+	}
+}
+
+/*
+A picture must not be asked for with the text of an attribute in its address, or a sheet could tell others what a page has
+there. attr() is not worked out here, so none is made of one. But neither is it seen what an animation or a transition goes
+through before its end. So if the keyframes of an element or an @starting-style give such a text to a variable, it is as if
+that was running: no picture is made of the variable. https://drafts.csswg.org/css-values-5/#attr-security
+*/
+@(private)
+TAINTS_MOST :: 16 // our choice
+
+@(private)
+taint_add :: proc "contextless" (c: ^Sheets, name: string) {
+	hash := name_hash(name)
+	for one in c.taints[:c.taint_count] {
+		if one == hash {
+			return
+		}
+	}
+	if c.taint_count < len(c.taints) {
+		c.taints[c.taint_count] = hash
+		c.taint_count += 1
+	}
+}
+
+@(private)
+taint_is :: proc "contextless" (c: ^Sheets, name: string) -> bool {
+	if c.taint_count == 0 {
+		return false
+	}
+	hash := name_hash(name)
+	for one in c.taints[:c.taint_count] {
+		if one == hash {
+			return true
+		}
+	}
+	return false
+}
+
+// The variables that the rules of an @starting-style give an attr(). Which elements they are for is not looked at.
+// https://drafts.csswg.org/css-transitions-2/#defining-before-change-style
+@(private)
+starting_read :: proc "contextless" (c: ^Sheets, from, to: int) {
+	r := Reader{c, from, to}
+	name: Span
+	for {
+		t := next_solid(&r)
+		#partial switch t.kind {
+		case .End:
+			c.starting_taints = c.taint_count
+			return
+		case .Semicolon, .Close:
+			if t.kind == .Semicolon || t.char == '}' {
+				name = {}
+			}
+		case .Ident:
+			ahead := r
+			if text := text_of(c, t.text); name.count == 0 && len(text) > 2 && text[:2] == "--" && next_solid(&ahead).kind == .Colon {
+				name = t.text
+			}
+		case .Function:
+			if name.count > 0 && html.same(text_of(c, t.text), "attr") {
+				taint_add(c, text_of(c, name))
+			}
+		}
+	}
+}
+
+@(private)
+keyframes_taint :: proc "contextless" (c: ^Sheets, set: ^Keyframes) {
+	for number := set.first; number != 0; number = c.selectors[number].next {
+		s := &c.selectors[number]
+		c.animate_left -= 1 + int(s.decl_count)
+		if c.animate_left < 0 {
+			return
+		}
+		for &d in c.decls[s.decl_first:][:s.decl_count] {
+			if d.kind == .Custom && has_fold(text_of(c, d.more), "attr(") {
+				taint_add(c, text_of(c, d.span))
+			}
+		}
+	}
+}
+
+// Whether a value has a picture in it, or something else that has an address
+@(private)
+has_address :: proc "contextless" (c: ^Sheets, from, to: int) -> bool {
+	r := Reader{c, from, to}
+	for {
+		t := next(&r)
+		#partial switch t.kind {
+		case .End: return false
+		case .Url: return true
+		case .Function:
+			if name := text_of(c, t.text); picture_is(name) || html.same(name, "src") {
+				return true
+			}
 		}
 	}
 }
@@ -438,7 +540,13 @@ animations_apply :: proc "contextless" (c: ^Sheets, made: u32, important: int) {
 			case .Animation_Play:      one.paused = read.paused
 			}
 		}
-		if at, stays := animation_rest(&one); stays && one.name.count > 0 {
+		at, stays := animation_rest(&one)
+		if c.frames_taint && !stays && one.duration > 0 && one.name.count > 0 {
+			if set := keyframes_find(c, text_of(c, one.name)); set != nil {
+				keyframes_taint(c, set)
+			}
+		}
+		if stays && one.name.count > 0 {
 			if set := keyframes_find(c, text_of(c, one.name)); set != nil {
 				keyframe_take(c, set, u32(at * WHOLE + 0.5), important, custom_from)
 			}

@@ -69,7 +69,7 @@ place_of :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span) -> (place: [2
 	pieces: [PIECES_MOST]Piece
 	sizes := sizes_of(c, s)
 	if count, ok := pieces_read(c, int(text.at), int(text.at + text.count), &sizes, &pieces); ok {
-		if both, fits := position_take(c, pieces[:count], &sizes); fits {
+		if both, fits := position_take(c, pieces[:count], &sizes, true); fits {
 			return {length_make(c, &both[0], &sizes), length_make(c, &both[1], &sizes)}
 		}
 	}
@@ -124,6 +124,189 @@ Extent :: enum u8 {
 	Given,
 }
 
+// Whether a gradient has in it what it can have. Behind its (, up to and with its ), or the end of the sheet, which closes it
+// too. gradient_read takes more than that. https://www.w3.org/TR/css-images-4/#gradients
+@(private)
+gradient_fits :: proc "contextless" (r: ^Reader, name: string) -> bool {
+	c := r.c
+	kind := name[10:] if len(name) > 10 && html.same(name[:10], "repeating-") else name
+	is_radial, is_conic := html.same(kind, "radial-gradient"), html.same(kind, "conic-gradient")
+	sizes := Sizes{font = 16, root = 16, line = 18}
+
+	// What comes before the first color: the way it goes and the space that it is mixed in, in any order
+	t := next_solid(r)
+	has_way, has_space := false, false
+	for {
+		if !has_space && word_is(c, &t, "in") {
+			blend_read(r) or_return
+			has_space, t = true, next_solid(r)
+			continue
+		}
+		if has_way {
+			break
+		}
+		switch {
+		case is_radial: has_way = radial_fits(r, &t, &sizes) or_return
+		case is_conic:
+			if word_is(c, &t, "from") {
+				t = next_solid(r)
+				angle_fits(r, &t, &sizes) or_return
+				has_way, t = true, next_solid(r)
+			}
+		case word_is(c, &t, "to"):
+			across, along := false, false
+			for t = next_solid(r); t.kind == .Ident && !word_is(c, &t, "in"); t = next_solid(r) {
+				switch {
+				case !across && (word_is(c, &t, "left") || word_is(c, &t, "right")): across = true
+				case !along && (word_is(c, &t, "top") || word_is(c, &t, "bottom")): along = true
+				case: return false
+				}
+			}
+			if !across && !along {
+				return false
+			}
+			has_way = true
+		case t.kind == .Number, t.kind == .Dimension, t.kind == .Function && math_is(text_of(c, t.text)):
+			angle_fits(r, &t, &sizes) or_return
+			has_way, t = true, next_solid(r)
+		}
+		if (is_radial || is_conic) && word_is(c, &t, "at") {
+			place_fits(r, &t, &sizes) or_return
+			has_way = true
+		}
+		if !has_way {
+			break
+		}
+	}
+	if has_way || has_space {
+		if t.kind != .Comma {
+			return false
+		}
+		t = next_solid(r)
+	}
+
+	// The colors, each with up to two places, and one place alone between two of them as a hint.
+	// https://www.w3.org/TR/css-images-4/#color-stop-syntax
+	sizes.turns = is_conic
+	was_color := false
+	for {
+		has_color, is_closed := false, false // closed: a color stands behind the places
+		places := 0
+		for ; t.kind != .Comma && t.kind != .Close && t.kind != .End; t = next_solid(r) {
+			if t.kind == .Number || t.kind == .Percent || t.kind == .Dimension || t.kind == .Function && math_is(text_of(c, t.text)) {
+				stop_place(r, &t, &sizes, 1) or_return
+				places += 1
+				if places > 2 || is_closed {
+					return false
+				}
+				continue
+			}
+			if has_color {
+				return false
+			}
+			tint_read(r, &t, &sizes) or_return
+			has_color, is_closed = true, places > 0
+		}
+		if !has_color && (!was_color || places != 1) {
+			return false
+		}
+		if t.kind != .Comma {
+			return has_color
+		}
+		was_color, t = has_color, next_solid(r)
+	}
+}
+
+@(private = "file")
+word_is :: proc "contextless" (c: ^Sheets, t: ^Token, word: string) -> bool {
+	return t.kind == .Ident && html.same(text_of(c, t.text), word)
+}
+
+// An angle, for which there is nothing that a percentage could be of
+@(private = "file")
+angle_fits :: proc "contextless" (r: ^Reader, t: ^Token, sizes: ^Sizes) -> bool {
+	#partial switch t.kind {
+	case .Number:    return t.number == 0
+	case .Dimension: return angle_unit(text_of(r.c, t.text)) != 0
+	case .Function:
+		name := text_of(r.c, t.text)
+		if !math_is(name) {
+			return false
+		}
+		sizes.bare = true
+		sum := function_read(r, sizes, name, 0)
+		sizes.bare = false
+		return sum.ok && sum.type == .Angle
+	}
+	return false
+}
+
+// The shape and the size of a radial gradient, in any order, up to the token behind them. `has`: there is one of them.
+// https://www.w3.org/TR/css-images-4/#radial-size
+@(private = "file")
+radial_fits :: proc "contextless" (r: ^Reader, t: ^Token, sizes: ^Sizes) -> (has, ok: bool) {
+	c := r.c
+	is_circle, is_ellipse, has_extent, has_percent := false, false, false, false
+	radii := 0
+	for ; ; t^ = next_solid(r) {
+		is_shape := is_circle || is_ellipse
+		if t.kind == .Number || t.kind == .Percent || t.kind == .Dimension || t.kind == .Function && math_is(text_of(c, t.text)) {
+			if radii > 0 || has_extent {
+				return
+			}
+			for ; t.kind == .Number || t.kind == .Percent || t.kind == .Dimension || t.kind == .Function && math_is(text_of(c, t.text)); t^ = next_solid(r) {
+				if t.number < 0 || radii == 2 {
+					return
+				}
+				if t.kind == .Function {
+					sum := function_read(r, sizes, text_of(c, t.text), 0)
+					if !sum.ok || sum.type != .Length {
+						return
+					}
+					has_percent |= sum.percent != 0
+				} else {
+					stop_place(r, t, sizes, 1) or_return
+					has_percent |= t.kind == .Percent
+				}
+				radii += 1
+			}
+		}
+		switch {
+		case !is_shape && word_is(c, t, "circle"):  is_circle = true
+		case !is_shape && word_is(c, t, "ellipse"): is_ellipse = true
+		case !has_extent && radii == 0 && (word_is(c, t, "closest-side") || word_is(c, t, "closest-corner") || word_is(c, t, "farthest-side") || word_is(c, t, "farthest-corner")):
+			has_extent = true
+		case:
+			fits := radii == 0 || radii == 1 && !is_ellipse && !has_percent || radii == 2 && !is_circle
+			return is_shape || has_extent || radii > 0, fits
+		}
+	}
+}
+
+// The position behind an `at`, up to the token behind it. https://www.w3.org/TR/css-values-4/#typedef-position
+@(private = "file")
+place_fits :: proc "contextless" (r: ^Reader, t: ^Token, sizes: ^Sizes) -> bool {
+	from := r.at
+	loop: for t^ = next_solid(r); ; t^ = next_solid(r) {
+		#partial switch t.kind {
+		case .Ident:
+			if word_is(r.c, t, "in") {
+				break loop
+			}
+		case .Function:
+			if !math_is(text_of(r.c, t.text)) {
+				return false
+			}
+			block_skip(r)
+		case .Number, .Percent, .Dimension:
+		case: break loop
+		}
+	}
+	pieces: [PIECES_MOST]Piece
+	count := pieces_read(r.c, from, int(t.at), sizes, &pieces) or_return
+	_ = position_take(r.c, pieces[:count], sizes) or_return
+	return true
+}
 // Reads one for a box of that size. A color, alone or in image(), is one that is the same everywhere.
 // https://www.w3.org/TR/css-images-4/#gradients
 gradient_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, size: [2]f32) -> (g: Gradient, ok: bool) {

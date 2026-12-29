@@ -420,6 +420,10 @@ Sheets :: struct {
 	registered_count: int,
 	keyframes:    [KEYFRAMES_MOST]Keyframes,
 	keyframes_count: int,
+	taints:       [TAINTS_MOST]u32, // variables that no picture is made of, by the hash of the name: see taint_add
+	taint_count, starting_taints: int, // the first ones are for all elements, and the others for the one whose style is made
+	has_taint:    bool, // one of them is in the value that was read last
+	frames_taint: bool, // some keyframe gives a variable an attr()
 	own_scope:    u32, // the variables that the element itself sets, while its style is made, or 0
 	d:            ^html.Document,
 	plain:        bool, // by the caller: what the elements say about their own looks does not count
@@ -580,6 +584,7 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.query, c.query_count, c.container_count, c.has_near = 0, 1, 1, false
 	c.quotes_count, c.asked_count, c.registered_count = 2, 0, 0
 	c.keyframes_count = 0
+	c.taint_count, c.starting_taints, c.frames_taint = 0, 0, false
 	c.in_has, c.anchor, c.has_left = false, 0, HAS_ALL_STEPS_MOST
 	trees_forget(c)
 	c.animate_left = ANIMATE_STEPS_MOST

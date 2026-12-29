@@ -633,13 +633,15 @@ commands_read :: #force_no_inline proc "contextless" (r: ^Reader, sizes: ^Sizes,
 			}
 			large, sweep := false, false
 			turn: f64
+			has_sweep, has_large, has_turn := false, false, false // each of them can only be said once
 			for ; t.kind == .Ident; t = next_solid(r) {
 				switch {
-				case is_word(r, &t, "cw"):    sweep = true
-				case is_word(r, &t, "ccw"):   sweep = false
-				case is_word(r, &t, "large"): large = true
-				case is_word(r, &t, "small"): large = false
-				case is_word(r, &t, "rotate"):
+				case !has_sweep && (is_word(r, &t, "cw") || is_word(r, &t, "ccw")):
+					has_sweep, sweep = true, is_word(r, &t, "cw")
+				case !has_large && (is_word(r, &t, "large") || is_word(r, &t, "small")):
+					has_large, large = true, is_word(r, &t, "large")
+				case !has_turn && is_word(r, &t, "rotate"):
+					has_turn = true
 					angle := next_solid(r)
 					unit := angle_unit(text_of(r.c, angle.text)) if angle.kind == .Dimension else 0
 					if unit == 0 {

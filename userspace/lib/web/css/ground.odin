@@ -183,7 +183,7 @@ mask_place :: proc "contextless" (c: ^Sheets, s: ^Style) -> (place: [2]Len) {
 	sizes := sizes_of(c, s)
 	if text.count > 0 {
 		if count, ok := pieces_read(c, int(text.at), int(text.at + text.count), &sizes, &pieces); ok {
-			if both, fits := position_take(c, pieces[:count], &sizes); fits {
+			if both, fits := position_take(c, pieces[:count], &sizes, true); fits {
 				return {length_make(c, &both[0], &sizes), length_make(c, &both[1], &sizes)}
 			}
 		}

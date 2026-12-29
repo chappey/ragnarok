@@ -42,6 +42,7 @@ Sizes :: struct {
 	family: Family, // of the font
 	anchors: ^Anchors, // if the value can speak of them
 	turns:  bool, // an angle is a part of a whole turn, as a percentage is: in a conic-gradient()
+	bare:   bool, // there is nothing that a percentage could be of
 }
 
 @(private)
@@ -431,9 +432,12 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	if s != nil && anchors.takes != {} {
 		s.anchors = &anchors
 	}
+	if s != nil {
+		s.bare = short == .None && is_bare(property)
+	}
 	count, ok := pieces_read(c, from, to, s, &pieces)
 	if s != nil {
-		s.anchors = nil
+		s.anchors, s.bare = nil, false
 	}
 	if !ok && !(property == of_other(.Font_Family) && short == .None) {
 		return false
@@ -480,6 +484,13 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 		return position_put(c, pieces[:count], s)
 	}
 	return shorthand_read(c, short, pieces[:count])
+}
+
+// Whether a percentage has no meaning there, not even within a function whose result is none, like sign().
+// https://www.w3.org/TR/css-values-4/#calc-type-checking
+@(private = "file")
+is_bare :: proc "contextless" (p: Property) -> bool {
+	return p == of_length(.Tab_Size) || p == of_other(.Font_Weight) || p >= of_length(.Border_Top_Width) && p <= of_length(.Border_Left_Width)
 }
 
 // Whether counter() and counters() have in them what they can have. https://www.w3.org/TR/css-lists-3/#counter-functions
@@ -1488,7 +1499,11 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 	case .Overflow:       return n <= 2 && longhand_read(c, of_word(.Overflow_X), pieces[:1]) && longhand_read(c, of_word(.Overflow_Y), pieces[n - 1:])
 	case .Place_Content:  return n <= 2 && longhand_read(c, of_word(.Align_Content), pieces[:1]) && longhand_read(c, of_word(.Justify_Content), pieces[n - 1:])
 	case .Text_Decoration: return text_decoration_read(c, pieces)
-	case .Decoration_Inset: return ends_put(c, of_other(.Line_Inset_Start), of_other(.Line_Inset_End), pieces)
+	case .Decoration_Inset: // https://www.w3.org/TR/css-text-decor-4/#text-decoration-inset-property
+		if n == 2 && (pieces[0].d.kind == .Word || pieces[1].d.kind == .Word) { // `auto` is for both
+			return false
+		}
+		return ends_put(c, of_other(.Line_Inset_Start), of_other(.Line_Inset_End), pieces)
 	case .Vertical_Align:
 		d := pieces[0].d
 		if d.kind == .Word {
@@ -1631,59 +1646,97 @@ border_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece) ->
 // https://www.w3.org/TR/css-values-4/#position, of up to four values
 @(private)
 position_put :: proc "contextless" (c: ^Sheets, pieces: []Piece, s: ^Sizes) -> bool {
-	both := position_take(c, pieces, s) or_return
+	both := position_take(c, pieces, s, true) or_return
 	put(c, of_length(.Background_X), both[0])
 	put(c, of_length(.Background_Y), both[1])
 	return true
 }
 
-// With three or four values a length belongs to the side in front of it. How far something is from the right or the bottom
-// needs sizes, so declarations_read has such a value read with its element.
+// One or two are from the left and the top, but two words can stand in any order. With more, a length belongs to the side in
+// front of it, and only a background can have three: `can_miss`. https://www.w3.org/TR/css-backgrounds-3/#typedef-bg-position
+// How far something is from the right or the bottom needs sizes, so declarations_read has such a value read with its element.
 @(private)
-position_take :: proc "contextless" (c: ^Sheets, pieces: []Piece, s: ^Sizes) -> (both: [2]Decl, ok: bool) {
+position_take :: proc "contextless" (c: ^Sheets, pieces: []Piece, s: ^Sizes, can_miss := false) -> (both: [2]Decl, ok: bool) {
 	both = {{kind = .Percent, number = 50}, {kind = .Percent, number = 50}}
 	count := 0
 	for count < len(pieces) && !pieces[count].comma {
 		count += 1
 	}
-	side := Word.None_Such
-	for piece, at in pieces[:count] {
-		d := piece.d
+	side_of :: proc "contextless" (d: ^Decl) -> (axis: int, is_far, ok: bool) { // the axis is -1 for the center
 		if d.kind == .Word {
-			side = d.word
 			#partial switch d.word {
-			case .Left:   both[0].number = 0
-			case .Right:  both[0].number = 100
-			case .Top:    both[1].number = 0
-			case .Bottom: both[1].number = 100
-			case .Center:
-			case: return
+			case .Left:   return 0, false, true
+			case .Right:  return 0, true, true
+			case .Top:    return 1, false, true
+			case .Bottom: return 1, true, true
+			case .Center: return -1, false, true
 			}
-			continue
 		}
-		length_fits(.Background_X, &d) or_return
-		if count <= 2 {
-			both[at] = d
-			continue
-		}
-		#partial switch side {
-		case .Left: both[0] = d
-		case .Top:  both[1] = d
-		case .Right, .Bottom:
-			from_end := Decl{kind = .Percent, number = 100, computed = true}
-			if d.kind == .Percent {
-				from_end.number -= d.number
-				from_end.color = transmute(u32)-transmute(f32)d.color // see length_make
-			} else {
-				sizes := s^ if s != nil else {font = 16, root = 16, line = 18}
-				from_end.color = transmute(u32)-in_pixels(c, d.number, d.unit, &sizes)
-			}
-			both[0 if side == .Right else 1] = from_end
-		case: return
-		}
-		side = .None_Such
+		return
 	}
-	return both, true
+	if count == 0 || count > 4 || count == 3 && !can_miss {
+		return
+	}
+	if count <= 2 {
+		first, _, _ := side_of(&pieces[0].d)
+		turned := first == 1
+		if count == 2 {
+			second, _, second_is := side_of(&pieces[1].d)
+			turned = pieces[0].d.kind == .Word && pieces[1].d.kind == .Word && (turned || second_is && second == 0)
+		}
+		for piece, i in pieces[:count] {
+			d := piece.d
+			axis := 1 - i if turned else i
+			if d.kind == .Word {
+				own, is_far := side_of(&d) or_return
+				if own >= 0 {
+					if own != axis {
+						return
+					}
+					both[axis].number = 100 if is_far else 0
+				}
+				continue
+			}
+			length_fits(.Background_X, &d) or_return
+			both[axis] = d
+		}
+		return both, true
+	}
+	taken: [2]bool
+	centers, lengths := 0, 0
+	for i := 0; i < count; i += 1 {
+		axis, is_far := side_of(&pieces[i].d) or_return
+		if axis < 0 {
+			centers += 1
+			continue
+		}
+		if taken[axis] {
+			return
+		}
+		taken[axis] = true
+		both[axis].number = 100 if is_far else 0
+		if i + 1 == count || pieces[i + 1].d.kind == .Word {
+			continue
+		}
+		i += 1
+		lengths += 1
+		d := pieces[i].d
+		length_fits(.Background_X, &d) or_return
+		if !is_far {
+			both[axis] = d
+			continue
+		}
+		from_end := Decl{kind = .Percent, number = 100, computed = true}
+		if d.kind == .Percent {
+			from_end.number -= d.number
+			from_end.color = transmute(u32)-transmute(f32)d.color // see length_make
+		} else {
+			sizes := s^ if s != nil else {font = 16, root = 16, line = 18}
+			from_end.color = transmute(u32)-in_pixels(c, d.number, d.unit, &sizes)
+		}
+		both[axis] = from_end
+	}
+	return both, lengths == count - 2 && int(taken[0]) + int(taken[1]) + centers == 2
 }
 // https://www.w3.org/TR/css-backgrounds-3/#background: the color, and the place of the first picture
 @(private)

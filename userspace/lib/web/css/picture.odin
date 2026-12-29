@@ -23,7 +23,7 @@ FADES_MOST :: 8 // our choice: pictures in one cross-fade()
 @(private = "file")
 PICKS_DEPTH :: 4 // our choice: pictures within each other
 
-@(private = "file")
+@(private)
 is_set :: proc "contextless" (name: string) -> bool {
 	return html.same(name, "image-set") || html.same(name, "-webkit-image-set")
 }
@@ -47,7 +47,7 @@ pick_read :: proc "contextless" (r: ^Reader, t: ^Token, depth := 0) -> (pick: Pi
 	name := text_of(c, t.text)
 	switch {
 	case gradient_is(name):
-		block_skip(r)
+		gradient_fits(r, name) or_return
 		return {paint = span(int(t.at), r.at), density = 1}, true
 	case html.same(name, "image"): // https://www.w3.org/TR/css-images-4/#image-notation
 		pick.density = 1
@@ -75,11 +75,7 @@ pick_read :: proc "contextless" (r: ^Reader, t: ^Token, depth := 0) -> (pick: Pi
 		}
 	case html.same(name, "filter"): // https://www.w3.org/TR/filter-effects-1/#FilterCSSImageValue
 		one := next_solid(r)
-		if one.kind == .String {
-			pick = {url = one.text, density = 1}
-		} else {
-			pick = pick_read(r, &one, depth + 1) or_return
-		}
+		pick = pick_read(r, &one, depth + 1) or_return
 		if next_solid(r).kind != .Comma {
 			return
 		}

@@ -347,7 +347,7 @@ term_read :: proc "contextless" (r: ^Reader, s: ^Sizes, depth: int) -> (sum: Sum
 	t := next_solid(r)
 	#partial switch t.kind {
 	case .Number:  return {t.number, 0, .Number, true}
-	case .Percent: return {0, t.number, .Length, true}
+	case .Percent: return {0, t.number, .Length, !s.bare}
 	case .Dimension:
 		name := text_of(r.c, t.text)
 		if unit, ok := unit_find(name); ok {

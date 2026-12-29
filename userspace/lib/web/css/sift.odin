@@ -466,6 +466,14 @@ at_rule_sift :: proc "contextless" (c: ^Sheets, text: string, head: int, has_blo
 		}
 		return true
 	}
+	if html.same(name, "starting-style") {
+		if has_fold(text, "attr(") {
+			block := int(keep(c, text[head:]).count)
+			starting_read(c, from, from + block)
+			c.used = from
+		}
+		return true
+	}
 	if depth >= DEPTH_MOST {
 		return true
 	}

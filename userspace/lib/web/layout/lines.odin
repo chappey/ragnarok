@@ -70,7 +70,12 @@ word_next :: proc "contextless" (text: string, at: int, w: Wrap) -> (solid, end:
 		}
 		if blank, glued := blank_at(text, i); blank > 0 {
 			if !w.each {
-				break
+				held := held_blanks(text, i)
+				if held == 0 {
+					break
+				}
+				i, is_sign, is_glued = i + held, false, true
+				continue
 			}
 			i += blank
 			if !glued {

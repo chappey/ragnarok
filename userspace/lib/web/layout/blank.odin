@@ -17,6 +17,9 @@ Blanks :: struct {
 	gone:    f32, // of it, at its end: what is gone
 	gone_at: f32, // where that begins
 	gone_text: ^u8, // and the space itself, or nil if it is in a frag
+	gone_item: ^Item, // the text that it is of
+	gone_up: f32, // how far that is up, and which one of Line.apart that is from
+	gone_apart: u8,
 	loose:   f32, // of it, at its end: what only hangs before a forced break as far as there is no room for it
 }
 
@@ -36,6 +39,26 @@ blank_at :: proc "contextless" (text: string, at: int) -> (size: int, glued: boo
 	case 0x2007, 0x202F: return 3, true
 	}
 	return
+}
+
+// How many bytes those spaces from there on have that the line cannot be broken behind because of the sign that follows. It
+// is so for all but U+0020 and tabs. https://www.unicode.org/reports/tr14/#LB13
+@(private)
+held_blanks :: proc "contextless" (text: string, from: int) -> int {
+	at := from
+	for at < len(text) {
+		size, _ := blank_at(text, at)
+		if size < 3 {
+			break
+		}
+		at += size
+	}
+	if at > from && at < len(text) {
+		switch text[at] {
+		case '!', '?', ')', ']', '}', ',', '.', ':', ';', '/': return at - from
+		}
+	}
+	return 0
 }
 
 // How far it is from a place in a line of the block with the style `own` to the next tab stop.
@@ -144,43 +167,64 @@ blanks_put :: proc "contextless" (l: ^Layout, line: ^Line, own: ^css.Style, frag
 	line.spaces += line.x - gap
 	line.gone, line.gone_at = gone, line.x - gone
 	line.gone_text = &(transmute([]u8)item.text)[to - 1] if gone > 0 && !turned else nil
+	line.gone_item, line.gone_up, line.gone_apart = item, up, apart
 	line.loose = line.loose + line.x - gap if wrap.keeps else 0
 }
 
-// The last space so far is in no frag, as it is gone if the line ends there. Something comes behind it now, so it goes to the text that
-// it stands behind.
+// The last space so far is in no frag, as it is gone if the line ends there. Something comes behind it now, so it goes to the
+// text that it stands behind. If that is another one, as behind an element, it has a frag of its own, or the element would be
+// too wide. Behind a box it stays in none.
 @(private)
 gone_take :: proc "contextless" (l: ^Layout, line: ^Line) {
-	if frag := gone_owner(l, line, 0); frag != nil {
+	if line.gone_text == nil {
+		return
+	}
+	frag, is_same := gone_owner(l, line, 0)
+	if frag == nil {
+		return
+	}
+	if is_same {
 		frag.text = string(raw_data(frag.text)[:len(frag.text) + 1])
 		frag.w += line.gone
+	} else {
+		item := line.gone_item
+		ascent, descent := l.metrics(l.user_ptr, &l.c.styles[item.style])
+		frag_add(l, {
+			kind = .Text, node = item.node, style = item.style, x = line.gone_at, y = line.gone_up + ascent, w = line.gone, h = ascent + descent,
+			ascent = ascent, text = string(([^]u8)(line.gone_text)[:1]), apart = line.gone_apart, level = item.level, above = item.above,
+			gap = item.gap if line.gone_text == raw_data(item.text) else 255,
+		})
 	}
+	line.gone_text = nil
 }
 
 // And back, when the line is broken there after all
 @(private)
 gone_give :: proc "contextless" (l: ^Layout, line: ^Line) {
-	if frag := gone_owner(l, line, 1); frag != nil {
+	if frag, is_same := gone_owner(l, line, 1); is_same {
 		frag.text = frag.text[:len(frag.text) - 1]
 		frag.w -= line.gone
 	}
 }
 
-// The last text in the line, if so many bytes before its end is that space
+// The last text in the line, if so many bytes before its end is that space, and whether the space is of the same text
 @(private = "file")
-gone_owner :: proc "contextless" (l: ^Layout, line: ^Line, before: int) -> ^Frag {
+gone_owner :: proc "contextless" (l: ^Layout, line: ^Line, before: int) -> (frag: ^Frag, is_same: bool) {
 	if line.gone_text == nil {
-		return nil
+		return
 	}
 	at := l.frag_count - 1
 	for at >= line.first && l.frags[at].kind == .Back {
 		at -= 1
 	}
 	if at < line.first || l.frags[at].kind != .Text || len(l.frags[at].text) <= before || l.frags[at].text == "\t" {
-		return nil
+		return
 	}
-	frag := &l.frags[at]
-	return frag if &raw_data(frag.text)[len(frag.text) - before] == line.gone_text else nil
+	last := &l.frags[at]
+	if &raw_data(last.text)[len(last.text) - before] != line.gone_text {
+		return
+	}
+	return last, last.node == line.gone_item.node && last.above == line.gone_item.above
 }
 
 // How much of the end of a line does not count for where it is put

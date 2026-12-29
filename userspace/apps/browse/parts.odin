@@ -501,7 +501,7 @@ picture_of :: proc "contextless" (_: rawptr, ask: page.Picture_Ask) -> (p: page.
 	}
 	p.whole, p.loose = r.whole, r.loose
 	if density != 1 {
-		p.whole = {max(int(f32(r.whole.x) / density + 0.5), 1), max(int(f32(r.whole.y) / density + 0.5), 1)}
+		p.whole = {int(f32(r.whole.x) / density + 0.5), int(f32(r.whole.y) / density + 0.5)} // which can be nothing
 	}
 	return p, true
 }
