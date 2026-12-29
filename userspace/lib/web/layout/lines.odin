@@ -389,7 +389,7 @@ open_draw :: proc "contextless" (l: ^Layout, box, number: u32, line: ^Line, arou
 	bottom := length(s.length[.Padding_Bottom], around) + s.length[.Border_Bottom_Width].px
 	item.frag = frag_add(l, {
 		kind = .Back, node = item.node, style = item.style, x = line.x, y = up + ascent + top, w = -1,
-		h = ascent + descent + top + bottom, ends = {.Left} if begins else {}, apart = apart, level = item.level, above = number,
+		h = ascent + descent + top + bottom, ends = {.Left} if begins else {}, apart = apart, level = item.level, gap = 255, above = number,
 	})
 }
 
@@ -729,6 +729,7 @@ frag_put :: proc "contextless" (l: ^Layout, line: ^Line, frag: ^u32, item: ^Item
 		frag^ = frag_add(l, {
 			kind = .Text, node = item.node, style = item.style, x = line.x, y = up + ascent, w = wide, h = ascent + descent,
 			ascent = ascent, text = item.text[from:to], apart = apart, level = item.level, above = item.above,
+			gap = item.gap if from == 0 else 255,
 		})
 	}
 }
@@ -777,7 +778,7 @@ atom_put :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, number: u32, 
 	} else {
 		apart = ALONE
 	}
-	frag_add(l, {kind = .Picture, box = item.box, x = line.x, y = h - below, w = wide, h = h, ends = ends, apart = apart, level = item.level})
+	frag_add(l, {kind = .Picture, box = item.box, x = line.x, y = h - below, w = wide, h = h, ends = ends, apart = apart, level = item.level, gap = item.gap})
 }
 
 // The free space of a new line

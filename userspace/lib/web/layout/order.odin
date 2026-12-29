@@ -191,6 +191,7 @@ units_read :: proc "contextless" (l: ^Layout, box: u32, from: Spot, units: []Uni
 levels_write :: proc "contextless" (l: ^Layout, units: []Unit, from: Spot, to: ^Spot, base: u8) {
 	at := 0
 	level := base // of what came last
+	gap := u8(255) // the lowest of the signs since the last text: they keep what is around them apart, though they are not in the line
 	next_level :: proc "contextless" (units: []Unit, at: ^int, level: ^u8) -> (seen: bool) {
 		if at^ >= len(units) {
 			return
@@ -216,6 +217,7 @@ levels_write :: proc "contextless" (l: ^Layout, units: []Unit, from: Spot, to: ^
 				item = &l.items[number]
 				start = 0
 			}
+			item.gap, gap = gap, 255
 			end := to.at if number == to.item else len(item.text)
 			has_some := false
 			for place := 0; place < end; {
@@ -240,12 +242,15 @@ levels_write :: proc "contextless" (l: ^Layout, units: []Unit, from: Spot, to: ^
 		case .Open, .Close:
 			_, count := signs_of(&l.c.styles[item.style], item.kind == .Close)
 			for _ in 0 ..< count {
-				next_level(units, &at, &level)
+				if next_level(units, &at, &level) {
+					gap = min(gap, level)
+				}
 			}
 			item.level = level
 		case .Atom:
 			next_level(units, &at, &level)
 			item.level = level
+			item.gap, gap = gap, 255
 		}
 		if number == to.item { // the rest is for the next paragraph
 			return
@@ -266,7 +271,7 @@ item_split :: proc "contextless" (l: ^Layout, number: u32, at: int, to: ^Spot) -
 	l.item_count += 1
 	item := &l.items[number]
 	l.items[made] = item^
-	l.items[made].text = item.text[at:]
+	l.items[made].text, l.items[made].gap = item.text[at:], 255
 	item.text, item.next = item.text[:at], made
 	if to.item == number && to.at > at {
 		to.item, to.at = made, to.at - at
@@ -360,15 +365,24 @@ line_order :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, dots: int) 
 		low = min(low, leaf.level | 1)
 	}
 	for level := int(high); level >= int(low); level -= 1 { // L2
-		for from := 0; from < len(leaves); from += 1 {
+		for from := 0; from < len(leaves); {
 			to := from
-			for to < len(leaves) && int(leaves[to].level) >= level {
+			for to < len(leaves) && int(leaves[to].level) >= level && (to == from || int(leaves[to].gap) >= level) {
 				to += 1
 			}
+			if to == from {
+				from += 1
+				continue
+			}
+			before := leaves[from].gap
 			for i, j := from, to - 1; i < j; i, j = i + 1, j - 1 {
 				leaves[i], leaves[j] = leaves[j], leaves[i]
 			}
-			from = max(from, to)
+			for i := to - 1; i > from; i -= 1 { // what was before a leaf is behind it now
+				leaves[i].gap = leaves[i - 1].gap
+			}
+			leaves[from].gap = before
+			from = to
 		}
 	}
 	// In how many parts each element is now

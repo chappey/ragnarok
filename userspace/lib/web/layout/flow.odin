@@ -821,7 +821,11 @@ static_words :: proc "contextless" (l: ^Layout, parent, box: u32) -> (words: [2]
 	if is_flex && (direction == .Column || direction == .Column_Reverse) {
 		words = {words[1], words[0]}
 	}
-	if !is_flex && columns_back(l, parent) { // the start is at the right
+	at_right := columns_back(l, parent)
+	if is_turned(l, parent) { // Then it is where the first row would be: https://www.w3.org/TR/css-writing-modes-4/#block-flow
+		at_right = s.word[.Writing_Mode] == .Vertical_Rl || s.word[.Writing_Mode] == .Sideways_Rl
+	}
+	if !is_flex && at_right {
 		words[0] = .End if words[0] == .Start else .Start if words[0] == .End || words[0] == .Safe_End else words[0]
 	}
 	return

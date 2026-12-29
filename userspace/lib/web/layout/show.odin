@@ -30,6 +30,8 @@ Late :: struct {
 
 @(private)
 FLOAT :: -1
+@(private)
+DONE :: max(i32) // Late.order, which is even otherwise
 
 // What is drawn as one: a stacking context, a float, and what stands in a line, a flex container or a grid
 @(private)
@@ -107,23 +109,29 @@ context_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, on
 	first := sh.count
 	group_show(l, sh, one, true)
 	back := sh.back
-	for done := first; done < sh.count; done += 1 { // more of them can be found on the way
-		best := done
-		for i in done + 1 ..< sh.count {
-			if sh.later[i].order < sh.later[best].order {
+	for { // they stay in the order of the page, and more of them can be found on the way
+		best := -1
+		for i in first ..< sh.count {
+			if order := sh.later[i].order; order != DONE && (best < 0 || order < sh.later[best].order) {
 				best = i
 			}
 		}
+		if best < 0 {
+			break
+		}
 		next := sh.later[best]
-		copy(sh.later[done + 1:best + 1], sh.later[done:best])
-		sh.later[done] = next
-		start := l.out_count
+		sh.later[best].order = DONE
+		start, waits := l.out_count, sh.count
 		if is_context(l, next.box) {
-			waits := sh.count
 			context_show(l, sh, next)
 			sh.count = waits
 		} else {
 			group_show(l, sh, next, true)
+			if sh.count > waits { // those in it come right behind it
+				turn(sh.later[best + 1:waits])
+				turn(sh.later[waits:sh.count])
+				turn(sh.later[best + 1:sh.count])
+			}
 		}
 		if next.order < FLOAT { // behind all others but the box itself, and before those that went there already
 			if start > back {
@@ -138,9 +146,9 @@ context_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, on
 }
 
 @(private)
-turn :: proc "contextless" (outs: []Out) {
-	for i, j := 0, len(outs) - 1; i < j; i, j = i + 1, j - 1 {
-		outs[i], outs[j] = outs[j], outs[i]
+turn :: proc "contextless" (list: []$T) {
+	for i, j := 0, len(list) - 1; i < j; i, j = i + 1, j - 1 {
+		list[i], list[j] = list[j], list[i]
 	}
 }
 

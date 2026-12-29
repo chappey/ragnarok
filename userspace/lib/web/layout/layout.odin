@@ -99,6 +99,7 @@ Item :: struct {
 	kind:  Item_Kind,
 	again: bool, // Open: it began before the block that stands in front of these lines
 	level: u8, // Lines.turned: which way it runs, see bidi.odin
+	gap:   u8, // the lowest level of the signs between it and what is before, or 255 if there are none
 	node:  Id,
 	style: u32,
 	box:   u32,
@@ -113,7 +114,7 @@ Frag :: struct {
 	kind:  Out_Kind,
 	ends:  bit_set[End; u8],
 	apart: u8, // 0, or which one of Line.apart its baseline is from, or ALONE
-	level: u8, // as that of its item
+	level, gap: u8, // as those of its item
 	parts: u32, // Back: while a line is put in order, how many parts of the box are still to come
 	node:  Id,
 	style: u32,

@@ -222,9 +222,46 @@ text_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, x, y
 		return
 	}
 	f := face_of(t, s)
+	pen := x
+	for end := len(text); end > 0; { // Turned: from the left as well, so each letter with the signs on it by itself
+		start := 0
+		if turned {
+			start = letter_start(text[:end])
+			pen += text_wide(t, s, text[start:end])
+		}
+		right := pen
+		if !letters_draw(t, to, s, f, &pen, y, text[start:end], color, turned) {
+			return
+		}
+		pen = right if turned else pen
+		end = start
+	}
+}
+
+// Where the last letter begins, before the signs that stand on it
+@(private = "file")
+letter_start :: proc "contextless" (text: string) -> (at: int) {
+	at = len(text)
+	for at > 0 {
+		at -= 1
+		for at > 0 && text[at] & 0xC0 == 0x80 {
+			at -= 1
+		}
+		place := at
+		if c := layout.char_next(text, &place); !layout.hangs(c) && !layout.is_unseen(c) {
+			break
+		}
+	}
+	return
+}
+
+// Draws from the pen on, or to the left of it. False if all that follows is beyond the right side.
+@(private = "file")
+letters_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, f: ^Face, x: ^int, y: int, text: string, color: u32, turned: bool) -> bool {
 	strong, leans := is_strong(s) && !f.strong, s.word[.Font_Style] != .Normal
 	letter, space := gaps_of(f, s)
-	pen := x + (text_wide(t, s, text) if turned else 0)
+	pen := x^
+	defer x^ = pen
 	last := 0 // Turned: how wide the letter is that a sign stands on
 	for at := 0; at < len(text); {
 		c := layout.char_next(text, &at)
@@ -247,9 +284,7 @@ text_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, x, y
 		}
 		if c > ' ' && c != 0xA0 && !(c >= 0xE000 && c <= 0xF8FF) { // those are only in fonts of the page
 			if left := place >> 6; left > to.clip.x + to.clip.w {
-				if !turned {
-					return
-				}
+				return false
 			} else if left > to.clip.x - 400 {
 				if g := glyph_get(t, f, c); g != nil && g.width > 0 {
 					glyph_show(t, to, g, (place + 32) >> 6, y, color, strong, leans)
@@ -262,6 +297,7 @@ text_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, x, y
 			}
 		}
 	}
+	return true
 }
 
 @(private)
