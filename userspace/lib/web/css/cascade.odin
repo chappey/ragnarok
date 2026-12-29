@@ -58,7 +58,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	switch p {
 	case .Display: return .Inline
 	case .Position: return .Static
-	case .Float, .Clear, .Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style, .Text_Transform: return .None
+	case .Float, .Clear, .Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style, .Text_Transform, .Hanging_Punctuation: return .None
 	case .Overflow_X, .Overflow_Y, .Visibility, .Clip, .Clip_Path: return .Visible
 	case .Box_Sizing: return .Content_Box
 	case .Flex_Direction: return .Row

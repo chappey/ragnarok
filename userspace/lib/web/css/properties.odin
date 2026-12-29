@@ -225,6 +225,7 @@ KNOWN := [?]Known {
 	{"grid-template-areas", Property(P_OTHERS + int(Others.Grid_Areas)), .None},
 	{"grid-template-columns", Property(P_OTHERS + int(Others.Grid_Columns)), .None},
 	{"grid-template-rows", Property(P_OTHERS + int(Others.Grid_Rows)), .None},
+	{"hanging-punctuation", Property(P_WORDS + int(Words.Hanging_Punctuation)), .None},
 	{"height", Property(Lengths.Height), .None},
 	{"inline-size", Property(Lengths.Width), .None},
 	{"inset", 0, .Inset},
@@ -482,6 +483,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Overflow_Wrap: return w == .Normal || w == .Break_Word || w == .Anywhere
 	case .Word_Break: return w == .Normal || w == .Break_All || w == .Keep_All || w == .Break_Word
 	case .Wrap_Inside: return w == .Auto || w == .Avoid
+	case .Hanging_Punctuation: return w == .None || w == .Last
 	case .Line_Break: return w == .Auto || w == .Loose || w == .Normal || w == .Strict || w == .Anywhere
 	case .List_Style_Type:
 		#partial switch w {

@@ -21,6 +21,7 @@ Blanks :: struct {
 	gone_up: f32, // how far that is up, and which one of Line.apart that is from
 	gone_apart: u8,
 	loose:   f32, // of it, at its end: what only hangs before a forced break as far as there is no room for it
+	hung:    f32, // how much of the sign before it all does not count either: see hung_wide and trimmed_wide
 }
 
 // How many bytes a space or a tab has, or 0 if there is something else. The line cannot be broken behind one that is `glued`.
@@ -92,13 +93,14 @@ wide_of :: proc "contextless" (l: ^Layout, own, s: ^css.Style, text: string, x: 
 }
 
 // As many letters of a word as there is room for, or at least one of them if it is the `first` in the line. `keeps`: a space
-// stays with the letter before it.
+// stays with the letter before it, and so do the signs that is_held says.
 @(private)
-letters_fit :: proc "contextless" (l: ^Layout, own, s: ^css.Style, text: string, x, room: f32, first, keeps: bool) -> (cut: int, wide: f32) {
+letters_fit :: proc "contextless" (l: ^Layout, own, s: ^css.Style, text: string, x, room: f32, first, keeps: bool, w: Wrap) -> (cut: int, wide: f32) {
 	for at := 0; at < len(text); {
-		char_next(text, &at)
+		last := char_next(text, &at)
 		if keeps && at < len(text) {
-			if size, _ := blank_at(text, at); size > 0 {
+			next := at
+			if size, _ := blank_at(text, at); size > 0 || is_held(last, char_next(text, &next), w) {
 				continue
 			}
 		}
@@ -233,7 +235,7 @@ hanging :: proc "contextless" (line: ^Line, forced: bool) -> f32 {
 	if over := line.x - line.right + line.left; forced && line.loose > 0 && over < line.loose {
 		return max(over, 0)
 	}
-	return line.spaces
+	return line.spaces + line.hung
 }
 
 // The box of an inline element does not go around the spaces that are gone from the end of its line, which began at `gap`.

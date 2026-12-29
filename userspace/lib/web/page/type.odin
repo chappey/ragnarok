@@ -241,6 +241,9 @@ char_width :: proc "contextless" (t: ^Type, f: ^Face, char: rune) -> int {
 	}
 	which, glyph := glyph_of(t, f, char)
 	width := font.advance(font_of(t, f, which), glyph, f.size)
+	if glyph == 0 && layout.is_wide(char) { // no font here has those, but all that do make them so wide
+		width = f.size * 64
+	}
 	if char >= 0 && char < WIDTHS {
 		f.widths[char] = u16(clamp(width, 0, 0xFFFE))
 	}

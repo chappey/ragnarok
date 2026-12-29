@@ -87,6 +87,7 @@ Words :: enum u8 {
 	Flex_Direction, Flex_Wrap, Justify_Content, Align_Items, Align_Self, Align_Content,
 	Table_Layout, Vertical_Align, Background_Repeat, Background_Attachment,
 	Visibility, Font_Style, Text_Align, Text_Align_Last, Text_Transform, White_Space, Overflow_Wrap, Word_Break, Line_Break, Wrap_Inside,
+	Hanging_Punctuation, // last if a bracket or quote at the end of a block hangs. The other values are not known here
 	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side, Justify_Items, Justify_Self, Grid_Flow,
 	Lanes_Direction, // which way grid lanes run, and what in them is backwards
 	Lanes_Pack, // dense if later items fill the holes that they leave
@@ -105,7 +106,7 @@ Words :: enum u8 {
 }
 WORDS_INHERITED :: bit_set[Words; u128] {
 	.Font_Caps, .Font_Kerning, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
-	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .Line_Break, .List_Style_Type,
+	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .Line_Break, .Hanging_Punctuation, .List_Style_Type,
 	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events, .Writing_Mode, .Direction,
 }
 

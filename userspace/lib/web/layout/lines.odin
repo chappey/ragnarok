@@ -40,6 +40,7 @@ Wrap :: struct {
 	lines:  bool, // at \n
 	keeps:  bool, // spaces
 	each:   bool, // and behind each of those, which do not hang
+	loose, strict: bool, // see is_held
 }
 
 @(private)
@@ -51,6 +52,7 @@ wrap_of :: proc "contextless" (s: ^css.Style) -> (w: Wrap) {
 	w.each = white == .Break_Spaces
 	w.breaks = s.word[.Overflow_Wrap] != .Normal || s.word[.Word_Break] == .Break_Word
 	w.any = s.word[.Line_Break] == .Anywhere
+	w.loose, w.strict = s.word[.Line_Break] == .Loose, s.word[.Line_Break] == .Strict
 	w.all = s.word[.Word_Break] == .Break_All || w.any
 	return
 }
@@ -63,6 +65,7 @@ word_next :: proc "contextless" (text: string, at: int, w: Wrap) -> (solid, end:
 	i := at
 	is_sign := false // of East Asia: the line can be broken behind it
 	is_glued := false // but not here
+	last: rune
 	for i < len(text) {
 		c := text[i]
 		if c == '\n' && w.lines {
@@ -84,34 +87,29 @@ word_next :: proc "contextless" (text: string, at: int, w: Wrap) -> (solid, end:
 			is_sign, is_glued = false, true
 			continue
 		}
-		if is_sign {
+		next, char := i + 1, rune(c)
+		if c >= 0x80 {
+			next = i
+			char = char_next(text, &next)
+		}
+		is_next := is_east(char)
+		if (is_sign || is_next && i > at && !is_glued) && !is_held(last, char, w) {
 			return i, i, w.wraps, false
 		}
-		size := 1 if c < 0x80 else 2 if c < 0xE0 else 3 if c < 0xF0 else 4
-		// Behind a hyphen in a word, behind U+200B, and around the signs of East Asia
+		// Behind a hyphen in a word, and behind U+200B
 		if c == '-' && i > at && i + 1 < len(text) && html.is_letter(text[i + 1]) {
 			return i + 1, i + 1, w.wraps, false
 		}
-		if c >= 0xE2 && i + size <= len(text) {
-			if c == 0xE2 && text[i + 1] == 0x80 && text[i + 2] == 0x8B {
-				return i, i + 3, w.wraps, false
-			}
-			if c == 0xE2 && text[i + 1] == 0x80 && (text[i + 2] == 0xA8 || text[i + 2] == 0xA9) { // https://www.w3.org/TR/css-text-3/#line-break-details
-				return i, i + 3, false, true
-			}
-			if (c >= 0xE3 && c <= 0xED) || c >= 0xF0 {
-				if i > at && !is_glued {
-					return i, i, w.wraps, false
-				}
-				is_sign = true
-			}
+		switch char {
+		case 0x200B: return i, next, w.wraps, false
+		case 0x2028, 0x2029: return i, next, false, true // https://www.w3.org/TR/css-text-3/#line-break-details
 		}
+		is_sign = is_next || is_sign && hangs(char)
 		is_glued = false
-		i += size
+		i, last = next, char
 	}
-	i = min(i, len(text))
 	solid = i
-	breaks = is_sign
+	breaks = is_sign && !is_held(last, 0, w)
 	for i < len(text) {
 		blank, glued := blank_at(text, i)
 		if blank == 0 {
@@ -153,9 +151,13 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 				}
 				begun = true
 				solid, end, breaks, ends := word_next(item.text, at, w)
-				wide := wide_of(l, own, s, item.text[at:solid], line + spaces)
+				wide := wide_of(l, own, s, item.text[at:solid], line + spaces) - hung_wide(l, box, s, item, at, solid, end)
 				if solid > at {
 					if w.all || (w.breaks && s.word[.Overflow_Wrap] == .Anywhere) {
+						first := at
+						if is_east(char_next(item.text, &first)) {
+							least = max(least, l.measure(l.user_ptr, s, item.text[at:first]))
+						}
 						least = max(least, l.measure(l.user_ptr, s, "M " if w.each && !w.any && !w.breaks else "M"))
 					} else {
 						word += held + wide
@@ -174,7 +176,7 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 						held += blank
 					}
 				}
-				if breaks || ends {
+				if ends || breaks && !(solid == len(item.text) && is_held_behind(l, item, w)) {
 					least = max(least, word)
 					word, held = 0, 0
 				}
@@ -635,8 +637,15 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 				solid, end, breaks, ends_line := word_next(item.text, at, wrap)
 				wide := wide_of(l, own, s, item.text[at:solid], line.left + line.x)
 				room = line.right - line.left
+				hung := hung_wide(l, box, s, item, at, solid, end)
+				if over := line.x + wide - room; hung == 0 && over > 0.01 && wrap.wraps {
+					hung = trimmed_wide(l, s, item.text[at:solid], over)
+				}
+				if line.x + wide - hung <= room + 0.01 {
+					room += hung
+				}
 				if wrap.all && wrap.wraps && line.x + wide > room + 0.01 && solid > at && (mark.item == 0 || depth <= mark.depth) { // it is broken there before the word would go to the next line
-					cut, cut_wide := letters_fit(l, own, s, item.text[at:solid], line.left + line.x, room - line.x, !line.filled && room >= around, !wrap.any)
+					cut, cut_wide := letters_fit(l, own, s, item.text[at:solid], line.left + line.x, room - line.x, !line.filled && room >= around, !wrap.any, wrap)
 					if cut > 0 && at + cut < solid {
 						text_put(l, &line, own, &frag, item, at, at + cut, cut_wide, ascent, descent, up, apart, s)
 						at += cut
@@ -685,7 +694,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 						up, apart = raised(l, &line, box, item.above)
 						continue
 					}
-					cut, cut_wide := letters_fit(l, own, s, item.text[at:solid], line.left + line.x, room - line.x, !line.filled, !wrap.any && !wrap.breaks)
+					cut, cut_wide := letters_fit(l, own, s, item.text[at:solid], line.left + line.x, room - line.x, !line.filled, !wrap.any && !wrap.breaks, wrap)
 					cut += at
 					if cut > at {
 						text_put(l, &line, own, &frag, item, at, cut, cut_wide, ascent, descent, up, apart, s)
@@ -704,6 +713,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 				} else if solid > at {
 					line.bare = (line.bare || !line.filled) && is_baseless(l, item)
 					text_put(l, &line, own, &frag, item, at, solid, wide, ascent, descent, up, apart, s)
+					line.hung = hung
 				}
 				at = solid
 				if stop := before_break(item.text, end) if ends_line else end; stop > at {
@@ -722,7 +732,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 					continue
 				}
 				at = end
-				if breaks && !line.bare {
+				if breaks && !line.bare && !(solid == len(item.text) && is_held_behind(l, item, wrap)) {
 					new := mark_make(l, &line, number, at, above, frag)
 					fits = new if has_room(&line, dots) else fits
 					outer := item.above
