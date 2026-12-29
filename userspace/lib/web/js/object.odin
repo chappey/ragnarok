@@ -12,10 +12,16 @@ buckets_of :: #force_inline proc "contextless" (t: ^Table) -> [^]u32 {
 	return ([^]u32)(t.entries[t.capacity:])
 }
 
+// A power of two, so that a hash finds its bucket without a division.
+@(private="file")
+bucket_count :: #force_inline proc "contextless" (capacity: u32) -> u32 {
+	return 1 << (bits_for(capacity) - 1) if capacity > FEW else 0
+}
+
 @(private="file")
 bucket_of :: #force_inline proc "contextless" (t: ^Table, key: Value) -> ^u32 {
 	hash := hash_mix(u64(key)) if !is_big(key) else big_hash(as_big(key))
-	return &buckets_of(t)[hash & (t.capacity - 1)]
+	return &buckets_of(t)[hash & (bucket_count(t.capacity) - 1)]
 }
 
 // Keys are the same if their bits are.
@@ -73,14 +79,20 @@ table_add :: proc "contextless" (vm: ^VM, t: ^Table, key, value: Value) -> ^Entr
 	return entry
 }
 
-// Twice the room, or the same again if half of the entries were deleted. Those that are left stay in their order.
+// More room, or the same again if half of the entries were deleted. Those that are left stay in their order. Once there are
+// buckets it is half as much more or a third, in turn: 8, 12, 16, 24, 32. With twice as much each time, a script with many
+// objects of the same kind can have half of its memory in room that none of them ever needs.
 @(private="file")
 table_grow :: proc "contextless" (vm: ^VM, t: ^Table) -> bool {
-	capacity := max(t.capacity, 2)
+	capacity := t.capacity
 	if t.live * 2 > t.capacity || t.capacity == 0 {
-		capacity = max(t.capacity * 2, 4)
+		power := u32(1) << bits_for(t.capacity) // the next one
+		capacity = max(power, 4)
+		if t.capacity >= FEW && t.capacity == power / 2 {
+			capacity = power / 4 * 3
+		}
 	}
-	buckets := int(capacity) if capacity > FEW else 0
+	buckets := int(bucket_count(capacity))
 	units := int(capacity) * size_of(Entry) + buckets * size_of(u32)
 	raw := raw_new(vm, u8, units)
 	if raw == nil {
@@ -133,7 +145,7 @@ table_pack :: proc "contextless" (t: ^Table) {
 	for t.capacity > 4 && t.live <= t.capacity / 4 {
 		t.capacity /= 2
 	}
-	buckets := int(t.capacity) if t.capacity > FEW else 0
+	buckets := int(bucket_count(t.capacity))
 	h := header_of(t.entries)
 	size := u32((size_of(Header) + int(t.capacity) * size_of(Entry) + buckets * size_of(u32) + GRANULE - 1) / GRANULE)
 	if size < h.size {

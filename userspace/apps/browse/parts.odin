@@ -282,7 +282,9 @@ word_in :: proc "contextless" (list, word: string) -> bool {
 
 // The address that something in the page leads to.
 address_from :: proc "contextless" (a: ^Address, reference: string) -> bool {
-	text, ok := url.resolve(a.bytes[:], address_text(&g_base), reference)
+	coded: Address
+	meant := charset.query_encode(coded.bytes[:], reference, g_page.d.charset) or_return
+	text, ok := url.resolve(a.bytes[:], address_text(&g_base), meant)
 	a.count = len(text)
 	return ok && is_web(text)
 }
@@ -539,7 +541,10 @@ picture_find :: proc "contextless" (node: html.Id, address: string, sheet: int, 
 		}
 		return k, density, true
 	}
-	a: Address
+	a, coded: Address
+	if node != 0 { // what a sheet says is always in UTF-8
+		reference = charset.query_encode(coded.bytes[:], reference, g_page.d.charset) or_return
+	}
 	text, fits := url.resolve(a.bytes[:], base, reference)
 	a.count = len(text)
 	if !fits || !is_web(text) {

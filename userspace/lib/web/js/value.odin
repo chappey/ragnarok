@@ -312,7 +312,7 @@ Entry :: struct {
 
 // Keys in the order in which they came, with buckets once there are more than a few
 Table :: struct {
-	entries:  [^]Entry, // and behind them `capacity` buckets
+	entries:  [^]Entry, // and behind them the buckets
 	count:    u32, // with the deleted ones
 	live:     u32,
 	capacity: u32,

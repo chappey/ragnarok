@@ -15,8 +15,8 @@ import "lib:text/utf8"
 Text_Decoder :: struct {
 	using object: Object,
 	code:         u32, // in UTF-16 the first half of a pair, or 0
-	needed, seen: u8, // bytes of the character. In UTF-16 `needed` is 1 if there is half of a unit,
-	low, high:    u8, // where the next byte has to be, or 0 for 0x80 to 0xBF. In UTF-16 `low` is that half.
+	needed, seen: u8, // bytes of the character. In UTF-16 `needed` is 1 if there is half of a unit, and in EUC-KR if there is a first byte,
+	low, high:    u8, // where the next byte has to be, or 0 for 0x80 to 0xBF. In these two `low` is that half or byte.
 	encoding:     charset.Encoding,
 	is_fatal:     bool,
 	keeps_mark:   bool, // ignoreBOM, which means that it is not taken out
@@ -295,15 +295,42 @@ text_decode :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, input: Value, goes
 	return builder_done(&b)
 }
 
-// https://encoding.spec.whatwg.org/#single-byte-decoder and https://encoding.spec.whatwg.org/#shared-utf-16-decoder
+// The text of a whole file for the host, that is, without a script that could want to know of errors in it
+string_decoded :: proc "contextless" (vm: ^VM, bytes: []u8, encoding: charset.Encoding) -> (result: Value, ok: bool) {
+	if encoding == .Utf8 || encoding == .Unknown {
+		s := string_new(vm, string(bytes))
+		return string_value(s), s != nil
+	}
+	b := builder(vm, max(len(bytes), 16))
+	for at := 0; at < len(bytes); {
+		c, size := charset.read(bytes[at:], encoding)
+		put_rune(&b, c)
+		at += size
+	}
+	return builder_done(&b)
+}
+
+// https://encoding.spec.whatwg.org/#single-byte-decoder, #shared-utf-16-decoder and #euc-kr-decoder
 @(private="file")
 other_decode :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, bytes: []u8) -> (result: Value, ok: bool) {
 	b := builder(vm, max(len(bytes), 16))
 	is_pairs := d.encoding == .Utf16_Le || d.encoding == .Utf16_Be
-	for &byte, i in bytes {
+	for byte, i in bytes {
 		burn_portion(vm, i, len(bytes), 2) or_return
 		if !is_pairs {
-			if c, _ := charset.read(([^]u8)(&byte)[:1], d.encoding); c != 0xFFFD {
+			given := [2]u8{d.low, byte}
+			from := 0 if d.needed != 0 else 1
+			if from == 1 && charset.is_first(byte, d.encoding) {
+				d.needed, d.low = 1, byte
+				continue
+			}
+			d.needed = 0
+			c, size := charset.read(given[from:], d.encoding)
+			if from + size < len(given) { // the first byte was one alone, and this one is looked at by itself
+				decoder_wrong(vm, d, &b) or_return
+				c = rune(byte)
+			}
+			if c != 0xFFFD {
 				decoded_put(d, &b, c)
 			} else {
 				decoder_wrong(vm, d, &b) or_return
@@ -330,7 +357,7 @@ other_decode :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, bytes: []u8) -> (
 		case:                   decoded_put(d, &b, rune(unit))
 		}
 	}
-	if is_pairs && !d.goes_on && (d.needed != 0 || d.code != 0) {
+	if !d.goes_on && (d.needed != 0 || d.code != 0) {
 		d.code = 0
 		decoder_wrong(vm, d, &b) or_return
 	}

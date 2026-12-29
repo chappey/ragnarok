@@ -1,6 +1,7 @@
 package dom
 
 import "lib:net/url"
+import "lib:web/html"
 import "lib:web/js"
 
 // Where a page has been without being read again. https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-history-interface
@@ -95,7 +96,7 @@ history_state :: proc "contextless" (vm: ^VM, this: Value, args: []Value, push: 
 		taken := 0
 		text := text_take(d, s, &taken) or_return
 		fine: bool
-		whole, fine = address_of(d, buffer[:], text)
+		whole, fine = address_in(d, buffer[:], html.ROOT, text)
 		// Only what the same server could have sent: the bar shows it.
 		if a, b := url.split(whole), url.split(d.address); !fine || a.scheme != b.scheme || a.authority != b.authority || !a.has_authority {
 			return js.UNDEFINED, throw_dom(d, .Security, "A page cannot give itself an address of another site")

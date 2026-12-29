@@ -228,7 +228,7 @@ sheet_of :: proc "contextless" (d: ^Dom, id: Id) -> (v: Value, ok: bool) {
 		}
 		address, _ := attr_of(d, id, "href")
 		buffer: [2048]u8
-		if whole, fine := address_of(d, buffer[:], address); fine {
+		if whole, fine := address_in(d, buffer[:], id, address); fine {
 			href = text_value(vm, whole) or_return
 			js.keep(vm, href)
 		}

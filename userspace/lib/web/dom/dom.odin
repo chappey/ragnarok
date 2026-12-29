@@ -165,7 +165,7 @@ Hooks :: struct {
 	// At least so many bytes right behind the memory that `open` got. How many it gives, or 0. Also in the middle of a script
 	more:      proc "contextless" (user_ptr: rawptr, bytes: int) -> int,
 	// A script that has an address is in the page or in a frame now. It is run with `script_run` when it is there, or else `script_fail` says
-	// so. It can also be an <iframe> or <frame> whose `src` is of this site: then `script_run` wants its page. Asked again for the
+	// so. It can also be an <iframe> or <frame> whose `src` is of this site, and maybe in no document: then `script_run` wants its page. Asked again for the
 	// same one, only the last address counts. `script_address` has it.
 	fetch:     proc "contextless" (user_ptr: rawptr, script: html.Ref),
 	// The text of a module at that address, for which `module_came` is called later. `nonce` is that of the <script> that wants it,
@@ -258,6 +258,7 @@ Dom :: struct {
 	address:   string, // of the page
 	version:   u32, // another one after each change to the tree
 	sheets_due: bool, // a <style> or a <link> changed, so all sheets have to be given to the page again
+	load_due:  bool, // all but the frames has loaded, so `load` comes once they have
 	is_loading: bool, // the parser is not over, or what it waited for did not come yet
 	state:     enum u8 {Loading, Interactive, Complete}, // of `document.readyState`
 
@@ -294,6 +295,7 @@ Dom :: struct {
 	def_count: int,
 	customs:   [page.NODES_MOST]Custom,
 	building:  ^Building,
+	typed:     Value, // the name that the text in a control has at its object, or UNDEFINED. See control.odin
 	hidden:    Value, // the name that the record of an element has at its object, or UNDEFINED. See internals.odin
 	player:    Value, // the same for what a script has set on an <audio> or <video>. See media.odin
 	players:   [PLAYERS_MOST]Player,
@@ -409,7 +411,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	if d.has_documents {
 		intrinsics.mem_zero(&d.owners, size_of(d.owners))
 	}
-	d.has_documents, d.frames, d.frame_count, d.frame_serial = false, {}, 0, 0
+	d.has_documents, d.frames, d.frame_count, d.frame_serial, d.load_due = false, {}, 0, 0, false
 	d.frames_due, d.frames_seen = false, html.ROOT + 1
 	pictures_open(d)
 	asks_open(d)

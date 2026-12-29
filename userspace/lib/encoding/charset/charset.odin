@@ -1,10 +1,11 @@
 #+vet !unused-procedures
 /*
-Converts between UTF-8, UTF-16, and the encodings with one byte per character, and finds an encoding by its label or
+Converts between UTF-8, UTF-16, EUC-KR, and the encodings with one byte per character, and finds an encoding by its label or
 byte order mark. https://encoding.spec.whatwg.org/. Services 61.2
 */
 package charset
 
+import "lib:encoding/hex"
 import "lib:strings"
 import "lib:text/utf8"
 
@@ -100,8 +101,18 @@ read :: proc "contextless" (data: []u8, encoding: Encoding) -> (c: rune, size: i
 	case .Utf8, .Unknown:
 		c, size, _ = utf8_read(data)
 		return
+	case .Euc_Kr:
+		if data[0] >= 0x80 {
+			return euc_kr_read(data)
+		}
+		return rune(data[0]), 1
 	}
 	return rune(data[0]) if data[0] < 0x80 else rune(g_tables[encoding][data[0] - 0x80]), 1
+}
+
+// Whether a byte is the first of two, so that a character can go on in the next part of a text.
+is_first :: proc "contextless" (byte: u8, encoding: Encoding) -> bool {
+	return encoding == .Euc_Kr && byte >= 0x81 && byte <= 0xFE
 }
 
 // Encodes a character. `size` is 0 if the encoding lacks it. https://encoding.spec.whatwg.org/#single-byte-encoder
@@ -123,6 +134,9 @@ put :: proc "contextless" (c: rune, encoding: Encoding) -> (bytes: [4]u8, size: 
 	if c < 0x80 {
 		return {0 = u8(c)}, 1
 	}
+	if encoding == .Euc_Kr {
+		return euc_kr_put(c)
+	}
 	if c != 0xFFFD { // in the tables it marks undefined bytes
 		for other, i in g_tables[encoding] {
 			if rune(other) == c {
@@ -131,6 +145,90 @@ put :: proc "contextless" (c: rune, encoding: Encoding) -> (bytes: [4]u8, size: 
 		}
 	}
 	return
+}
+
+// The encoding of what a page in this one sends. https://encoding.spec.whatwg.org/#get-an-output-encoding
+for_output :: proc "contextless" (encoding: Encoding) -> Encoding {
+	return .Utf8 if encoding == .Unknown || encoding == .Utf16_Le || encoding == .Utf16_Be else encoding
+}
+
+// As `put`, but what the encoding lacks becomes a reference such as &#9731;, as forms and addresses have it.
+// https://encoding.spec.whatwg.org/#error-mode
+put_html :: proc "contextless" (c: rune, encoding: Encoding) -> (bytes: [10]u8, size: int, is_reference: bool) {
+	plain, count := put(c, encoding)
+	if count > 0 {
+		size = copy(bytes[:], plain[:count])
+		return
+	}
+	digits: [7]u8
+	at := len(digits)
+	for rest := u32(c); rest > 0 || at == len(digits); rest /= 10 {
+		at -= 1
+		digits[at] = '0' + u8(rest % 10)
+	}
+	size = copy(bytes[:], "&#")
+	size += copy(bytes[size:], digits[at:])
+	size += copy(bytes[size:], ";")
+	return bytes, size, true
+}
+
+/*
+An address as a page in this encoding means it: in its query, what is not ASCII stands for the bytes that the page would have for
+it, and not for UTF-8 as anywhere else. The result can be `address` itself. Not ok if `into` is too small.
+https://url.spec.whatwg.org/#query-state
+*/
+query_encode :: proc "contextless" (into: []u8, address: string, encoding: Encoding) -> (text: string, ok: bool) {
+	to := for_output(encoding)
+	if to == .Utf8 {
+		return address, true
+	}
+	query, end, scheme := len(address), len(address), -1
+	for c, i in transmute([]u8)address {
+		if c == ':' && scheme < 0 && query == len(address) {
+			scheme = i
+		} else if c == '/' && scheme < 0 {
+			scheme = 0
+		} else if c == '?' && query == len(address) {
+			query = i
+		} else if c == '#' {
+			end = i
+			break
+		}
+	}
+	is_ascii := true
+	for c in transmute([]u8)address[min(query, end):end] {
+		is_ascii &&= c < 0x80
+	}
+	if is_ascii {
+		return address, true
+	}
+	if scheme > 0 { // all others have UTF-8 there
+		name := strings.trim_controls(address[:scheme])
+		if !strings.equal_fold(name, "http") && !strings.equal_fold(name, "https") && !strings.equal_fold(name, "ftp") && !strings.equal_fold(name, "file") {
+			return address, true
+		}
+	}
+	count := copy(into, address[:query])
+	for at := query; at < end; {
+		c, size := utf8.decode_rune(transmute([]u8)address[at:end])
+		at += max(size, 1)
+		bytes, wide, is_reference := put_html(c if size > 0 else 0xFFFD, to)
+		for byte in bytes[:wide] {
+			if byte < 0x80 && (!is_reference || byte >= '0' && byte <= '9') {
+				count += copy(into[count:], string([]u8{byte}))
+			} else {
+				code := hex.percent_encode(byte)
+				count += copy(into[count:], code[:])
+			}
+		}
+		if len(into) - count < 3 * len(bytes) {
+			return "", false
+		}
+	}
+	if len(into) - count < len(address) - end {
+		return "", false
+	}
+	return string(into[:count + copy(into[count:], address[end:])]), true
 }
 
 // Converts UTF-8 to another encoding. `wrong` is the index of the first character that is invalid, that the encoding

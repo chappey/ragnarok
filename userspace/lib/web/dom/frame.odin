@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package dom
 
+import "lib:encoding/charset"
 import "lib:net/url"
 import "lib:strings"
 import "lib:web/html"
@@ -26,7 +27,9 @@ Frame :: struct {
 	scope:    ^js.Scope,
 	runs:     bool, // scripts may run in it
 	is_first: bool, // there is only the empty document in it that it began with
-	is_asked: bool, // the program was asked for its page
+	is_sent:  bool, // somewhere, and `frame_arrive` will see to that
+	asked:    html.Ref, // the element whose `src` the program was asked for: the frame itself, or `asker`
+	asker:    ^js.Host, // an <iframe> in no document, whose `src` is where a script or a form sent this one. nil: none was needed
 	state:    Frame_State,
 	parts:    ^js.Array, // the scripts and frames in it, while they have their turn, one after the other
 	at:       int, // the next of those
@@ -156,6 +159,16 @@ document_address :: proc "contextless" (d: ^Dom, root: Id) -> string {
 	}
 	address, has := attr_of(d, root, "url")
 	return address if has else "about:blank"
+}
+
+// https://dom.spec.whatwg.org/#concept-document-encoding
+@(private)
+document_encoding :: proc "contextless" (d: ^Dom, root: Id) -> charset.Encoding {
+	if root == html.ROOT {
+		return doc(d).charset if doc(d).charset != .Unknown else .Utf8
+	}
+	name, has := attr_of(d, root, "charset")
+	return charset.encoding_find(name) if has else .Utf8
 }
 
 // https://html.spec.whatwg.org/multipage/urls-and-fetching.html#document-base-url, of a document that is not that of the page
@@ -329,7 +342,8 @@ frame_wants :: proc "contextless" (d: ^Dom, element: Id, is_empty: ^bool) -> (ad
 	base, whole: [url.BYTES_MOST]u8
 	goes := "about:blank"
 	if src, _ := attr_of(d, element, "src"); src != "" {
-		if there, fine := resolve(d, whole[:], base_of(d, base[:], owner_of(d, element)), src); fine {
+		root := owner_of(d, element)
+		if there, fine := resolve(d, whole[:], base_of(d, base[:], root), src, document_encoding(d, root)); fine {
 			goes = there
 		}
 	}
@@ -421,13 +435,26 @@ root_for_new :: proc "contextless" (vm: ^VM) -> Id {
 @(private)
 frame_go :: proc "contextless" (d: ^Dom, f: ^Frame, address: Value) -> bool {
 	d.frame_serial += 1
-	f.serial, f.is_asked, f.waits = d.frame_serial, false, {}
+	f.serial, f.asked, f.waits = d.frame_serial, {}, {}
 	_ = later(d, frame_arrive, slot(f.window, W_ELEMENT)^, js.int_value(i32(f.serial)), address) or_return
+	f.is_sent = true
 	return true
 }
 
+// Whether a frame has yet to show what it was sent to, which the page waits for before its own `load`.
+// https://html.spec.whatwg.org/multipage/parsing.html#delay-the-load-event
+@(private)
+frames_loading :: proc "contextless" (d: ^Dom) -> bool {
+	for f in d.frames[:d.frame_count] {
+		if f.element.id != 0 && (f.is_sent || f.asked.id != 0 || f.waits.id != 0) {
+			return true
+		}
+	}
+	return false
+}
+
 /*
-What is here already becomes a document at once: `srcdoc`, an empty one, and a Blob. For a page of this site in `src` the program is
+What is here already becomes a document at once: `srcdoc`, an empty one, and a Blob. For a page of this site the program is
 asked, by `Hooks.fetch`, and `script_run` brings it. All else is not fetched, and is like a page of another site: its window is
 there, but not its document. `load` comes in any case, as it does for a page that failed.
 */
@@ -439,38 +466,51 @@ frame_arrive :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	if f == nil || f.serial != u32(js.as_int(args[1])) {
 		return js.UNDEFINED, true
 	}
-	if frame_is_fetched(d, element, args[2]) or_return {
-		f.is_asked = true
-		d.hooks.fetch(d.hooks.user_ptr, f.element)
-		return js.UNDEFINED, true
+	f.is_sent = false
+	if !frame_is_fetched(d, element, args[2]) {
+		return js.UNDEFINED, frame_show(d, f, element, args[2], nil)
 	}
-	return js.UNDEFINED, frame_show(d, f, element, args[2], nil)
+	is_empty: bool
+	said := frame_wants(d, element, &is_empty) or_return
+	asked := f.element
+	f.asker = nil
+	if said == js.NULL || !js.string_equal(vm, js.as_string(said), js.as_string(args[2])) {
+		// The program goes by `src`, and what that says here is something else.
+		asker := element_make(d, "iframe") or_return
+		v := wrap(d, asker) or_return
+		js.keep(vm, v)
+		owner_set(d, asker, owner_of(d, element))
+		attr_from(d, asker, "src", args[2]) or_return
+		f.asker, _ = js.as_host(v)
+		asked = html.ref_of(doc(d), asker)
+	}
+	f.asked = asked
+	d.hooks.fetch(d.hooks.user_ptr, asked)
+	return js.UNDEFINED, true
 }
 
-// Whether the program is to be asked for the page at an address: one of this site that `src` says, and that the frame is not in
-// already, which would have no end. https://html.spec.whatwg.org/multipage/iframe-embed-object.html#shared-attribute-processing-steps-for-iframe-and-frame-elements
+// Whether the program is to be asked for the page at an address: one of this site that the frame is not in already, which would
+// have no end. https://html.spec.whatwg.org/multipage/iframe-embed-object.html#shared-attribute-processing-steps-for-iframe-and-frame-elements
 @(private)
-frame_is_fetched :: proc "contextless" (d: ^Dom, element: Id, wanted: Value) -> (is: bool, ok: bool) {
+frame_is_fetched :: proc "contextless" (d: ^Dom, element: Id, wanted: Value) -> bool {
 	if wanted == js.NULL || d.hooks.fetch == nil {
-		return false, true
+		return false
 	}
 	address := js.string_text(js.as_string(wanted), nil) // which is ASCII
 	theirs, ours: [512]u8
 	is_web := strings.starts_fold(address, "http://") || strings.starts_fold(address, "https://")
 	if may, _ := frame_may(d, element); !may || !is_web || origin_write(address, theirs[:]) != origin_write(d.address, ours[:]) {
-		return false, true
+		return false
 	}
 	for at := element; at != 0; {
 		root := owner_of(d, at)
 		if without_fragment(document_address(d, root)) == without_fragment(address) {
-			return false, true
+			return false
 		}
 		f := frame_with(d, root)
 		at = html.find(doc(d), f.element) if f != nil else 0
 	}
-	is_empty: bool
-	said := frame_wants(d, element, &is_empty) or_return
-	return said != js.NULL && js.string_equal(&d.vm, js.as_string(said), js.as_string(wanted)), true
+	return true
 }
 
 @(private)
@@ -485,8 +525,9 @@ without_fragment :: proc "contextless" (address: string) -> string {
 
 @(private)
 Frame_Page :: struct {
-	element:    Id,
-	text, name: string,
+	asked:      html.Ref,
+	text, name: string, // the bytes of the page, and where it is from
+	said:       charset.Encoding, // by its server
 	is_there:   bool,
 }
 
@@ -495,19 +536,25 @@ Frame_Page :: struct {
 frame_came :: proc "contextless" (d: ^Dom, page: Frame_Page) {
 	take :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 		page := (^Frame_Page)(data)
-		f := frame_find(d, page.element)
-		if f == nil || !f.is_asked {
+		f: ^Frame
+		for &one in d.frames[:d.frame_count] {
+			if one.element.id != 0 && one.asked == page.asked {
+				f = &one
+			}
+		}
+		element := html.find(doc(d), f.element) if f != nil else 0
+		if element == 0 {
 			return true
 		}
-		f.is_asked = false
+		f.asked = {}
 		is_empty: bool
-		address := frame_wants(d, page.element, &is_empty) or_return
+		address := frame_wants(d, html.find(doc(d), page.asked), &is_empty) or_return
 		js.keep(&d.vm, address)
 		ours, theirs: [512]u8
 		origin := origin_write(page.name, theirs[:])
 		is_ours := origin == "null" || origin == origin_write(d.address, ours[:]) // the program can have a name of its own for it
 		if address == js.NULL || !page.is_there || !is_ours {
-			return frame_show(d, f, page.element, address, nil)
+			return frame_show(d, f, element, address, nil)
 		}
 		if origin != "null" { // its server may have sent us on
 			if said := js.string_text(js.as_string(address), nil); without_fragment(said) != without_fragment(page.name) {
@@ -515,9 +562,15 @@ frame_came :: proc "contextless" (d: ^Dom, page: Frame_Page) {
 				js.keep(&d.vm, address)
 			}
 		}
-		text := text_value(&d.vm, page.text) or_return
+		data := transmute([]u8)page.text
+		encoding, skip := charset.bom_read(data) // as for the page itself: html.input_take
+		if skip == 0 {
+			encoding = page.said if page.said != .Unknown else html.charset_guess(data)
+		}
+		spend(d, len(data) / 32)
+		text := js.string_decoded(&d.vm, data[skip:], encoding) or_return
 		js.keep(&d.vm, text)
-		return frame_show(d, f, page.element, address, js.as_string(text))
+		return frame_show(d, f, element, address, js.as_string(text), encoding)
 	}
 	if d.ended != .None {
 		return
@@ -530,14 +583,14 @@ frame_came :: proc "contextless" (d: ^Dom, page: Frame_Page) {
 	jobs_run(d)
 }
 
-// Whether a text whose type nobody has said is HTML. https://mimesniff.spec.whatwg.org/#identifying-a-resource-with-an-unknown-mime-type
+// Whether a text whose type nobody has said is HTML. Nothing at all is a page with nothing in it, whatever its type. https://mimesniff.spec.whatwg.org/#identifying-a-resource-with-an-unknown-mime-type
 @(private)
 is_markup :: proc "contextless" (text: string) -> bool {
 	rest := text
 	for rest != "" && html.is_space(rest[0]) {
 		rest = rest[1:]
 	}
-	if strings.starts_fold(rest, "<!--") {
+	if rest == "" || strings.starts_fold(rest, "<!--") {
 		return true
 	}
 	for start in ([?]string{"<!doctype html", "<html", "<head", "<script", "<iframe", "<h1", "<div", "<font", "<table", "<a", "<style", "<title", "<b", "<body", "<br", "<p"}) {
@@ -550,9 +603,12 @@ is_markup :: proc "contextless" (text: string) -> bool {
 
 // Has a frame show something else, and begins with the scripts and frames in that. `page` is what was fetched, or nil.
 @(private)
-frame_show :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value, page: ^js.String) -> bool {
+frame_show :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value, page: ^js.String, encoding := charset.Encoding.Utf8) -> bool {
 	vm := &d.vm
 	root := frame_fill(d, f, element, wanted, page) or_return
+	if root != 0 && encoding != .Utf8 {
+		document_note(d, root, "charset", charset.names[encoding]) or_return
+	}
 	if root == 0 {
 		event_send(d, element, "load", {})
 		return vm.error == .None
@@ -758,6 +814,104 @@ frame_attr_note :: proc "contextless" (d: ^Dom, element: Id) {
 	}
 }
 
+// -- Forms --
+
+// The frame that a form goes into, or nil if that is the page or a new window
+// https://html.spec.whatwg.org/multipage/document-sequences.html#the-rules-for-choosing-a-navigable
+@(private = "file")
+form_frame :: proc "contextless" (d: ^Dom, form, by: Id) -> ^Frame {
+	target, has := "", false
+	if by != 0 {
+		target, has = attr_of(d, by, "formtarget")
+	}
+	if !has {
+		target, _ = attr_of(d, form, "target")
+	}
+	if target == "" || html.same(target, "_self") {
+		return frame_around(d, form)
+	}
+	for &f in d.frames[:d.frame_count] {
+		if f.element.id != 0 && target[0] != '_' {
+			if name, _ := attr_of(d, f.element.id, "name"); name == target {
+				return &f
+			}
+		}
+	}
+	return nil
+}
+
+/*
+Sends a form into a frame of this page, without asking the page. False if it goes elsewhere, which is for the program.
+https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm
+Left out: `post`, as Hooks.fetch only asks for pages, and files.
+*/
+@(private)
+form_into_frame :: proc "contextless" (d: ^Dom, form, by: Id) -> (took: bool, ok: bool) {
+	f := form_frame(d, form, by)
+	if f == nil {
+		return false, true
+	}
+	said :: proc "contextless" (d: ^Dom, form, by: Id, name, of_button: string) -> string {
+		if by != 0 {
+			if own, has := attr_of(d, by, of_button); has {
+				return own
+			}
+		}
+		text, _ := attr_of(d, form, name)
+		return text
+	}
+	method := said(d, form, by, "method", "formmethod")
+	if html.same(method, "post") || html.same(method, "dialog") {
+		return false, true
+	}
+	buffer: [url.BYTES_MOST]u8
+	root := owner_of(d, form)
+	address := document_address(d, root)
+	if action := said(d, form, by, "action", "formaction"); action != "" {
+		fine: bool
+		if address, fine = address_in(d, buffer[:], form, action); !fine {
+			return true, true // it leads nowhere
+		}
+	}
+	if scheme := url.split(address).scheme; scheme != "http" && scheme != "https" {
+		return false, true
+	}
+	count := 0
+	for count < len(address) && address[count] != '?' && address[count] != '#' {
+		count += 1
+	}
+	count = copy(buffer[:], address[:count])
+	count += copy(buffer[count:], "?")
+	spend(d, doc(d).node_count)
+	encoding := html.form_encoding(doc(d), form, document_encoding(d, root))
+	size, fits := html.form_encode(doc(d), form, by, sends, d, buffer[count:], encoding = encoding)
+	if !fits {
+		say(d, "A form holds more than an address can have")
+		return true, true
+	}
+	there := text_value(&d.vm, string(buffer[:count + size])) or_return
+	js.keep(&d.vm, there)
+	return true, frame_go(d, f, there)
+}
+
+// The same for a form that the user sends, by a button or with 0 by Enter, after `submit_send`
+submit_frame :: proc "contextless" (d: ^Dom, form, by: Id) -> (took: bool) {
+	Sent_Form :: struct {
+		form, by: Id,
+		took:     bool,
+	}
+	s := Sent_Form{form = form, by = by}
+	if d.ended == .None {
+		as_native(d, proc "contextless" (d: ^Dom, data: rawptr) -> (ok: bool) {
+			s := (^Sent_Form)(data)
+			s.took, ok = form_into_frame(d, s.form, s.by)
+			return
+		}, rawptr(&s))
+		jobs_run(d)
+	}
+	return s.took
+}
+
 // The frames that are in no document any more have none either, nor have those in them.
 // https://html.spec.whatwg.org/multipage/document-sequences.html#destroy-a-child-navigable. Nobody is told by `unload`.
 @(private)
@@ -814,6 +968,9 @@ frames_mark :: proc "contextless" (d: ^Dom) {
 			js.vm_mark(&d.vm, js.scope_value(f.scope))
 			if f.parts != nil {
 				js.vm_mark(&d.vm, js.object_value(f.parts))
+			}
+			if f.asker != nil {
+				js.vm_mark(&d.vm, js.object_value(f.asker))
 			}
 		}
 	}

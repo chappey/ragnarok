@@ -48,9 +48,64 @@ holds :: proc "contextless" (d: ^Dom, id: Id) -> (text: string, is_on: bool) {
 	if d.hooks.sends != nil {
 		return d.hooks.sends(d.hooks.user_ptr, id)
 	}
-	text, _ = attr_of(d, id, "value")
 	_, is_on = attr_of(d, id, "checked")
+	if typed := typed_find(d, id); typed != nil {
+		return string(typed.bytes[:typed.length]), is_on
+	}
+	text, _ = attr_of(d, id, "value")
 	return
+}
+
+// The same as a form sends it, for `html.form_encode`
+@(private)
+sends :: proc "contextless" (user_ptr: rawptr, id: Id) -> (value: string, ok: bool) {
+	d := (^Dom)(user_ptr)
+	value, ok = holds(d, id)
+	kind := html.control_of(doc(d), id)
+	return value, ok || d.hooks.sends == nil && kind != .Checkbox && kind != .Radio
+}
+
+// The text that a script has put into a control, in UTF-8, if the program keeps no controls. Or nil
+@(private = "file")
+typed_find :: proc "contextless" (d: ^Dom, id: Id) -> ^js.Buffer {
+	h := d.wrappers[id]
+	if h == nil || d.typed == js.UNDEFINED {
+		return nil
+	}
+	v := js.hidden_get(h, d.typed)
+	return (^js.Buffer)(js.as_object(v)) if js.is_object(v) else nil
+}
+
+@(private = "file")
+typed_set :: proc "contextless" (d: ^Dom, id: Id, text: string) -> bool {
+	vm := &d.vm
+	if d.typed == js.UNDEFINED {
+		d.typed = js.hidden_name(vm) or_return
+	}
+	element := js.keep(vm, wrap(d, id) or_return)
+	b := js.vm_new_buffer(vm, len(text)) or_return
+	js.keep(vm, js.object_value(b))
+	copy(b.bytes[:b.length], text)
+	h, _ := js.as_host(element)
+	return js.hidden_set(vm, h, d.typed, js.object_value(b))
+}
+
+// The controls of a form hold again what their attributes say.
+@(private = "file")
+typed_reset :: proc "contextless" (d: ^Dom, form: Id) {
+	if d.typed == js.UNDEFINED {
+		return
+	}
+	for h, i in d.wrappers[:doc(d).node_count] {
+		spend(d, 1)
+		if h == nil || typed_find(d, Id(i)) == nil {
+			continue
+		}
+		spend(d, doc(d).node_count)
+		if html.form_of(doc(d), Id(i)) == form {
+			js.hidden_set(&d.vm, h, d.typed, js.UNDEFINED)
+		}
+	}
 }
 
 // -- Input and textarea --
@@ -144,7 +199,12 @@ control_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 		#partial switch kind {
 		case .Text, .Password, .Area:
 			s := text_or_empty(vm, v) or_return
-			act(d, id, {act = .Text, text = js.string_utf8(vm, s) or_return})
+			js.keep(vm, js.string_value(s))
+			text := js.string_utf8(vm, s) or_return
+			if d.hooks.act == nil {
+				return js.UNDEFINED, typed_set(d, id, text)
+			}
+			act(d, id, {act = .Text, text = text})
 		case .File:
 			if s := js.to_string(vm, v) or_return; s.length > 0 {
 				return js.UNDEFINED, throw_dom(d, .Invalid_State, "A script cannot choose a file")
@@ -422,7 +482,9 @@ gauge_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 @(private)
 form_submit :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, id := this_element(vm, this) or_return
-	act(d, id, {act = .Send})
+	if !(form_into_frame(d, id, 0) or_return) {
+		act(d, id, {act = .Send})
+	}
 	return js.UNDEFINED, true
 }
 
@@ -452,6 +514,7 @@ form_reset :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	if dispatch(d, h, e) or_return {
 		id, _ = node_in(d, this)
 		act(d, id, {act = .Reset})
+		typed_reset(d, id)
 		fields_reset(d, id)
 	}
 	return js.UNDEFINED, true

@@ -1,7 +1,9 @@
 #+vet !unused-procedures
 package html
 
+import "lib:encoding/charset"
 import "lib:encoding/hex"
+import "lib:text/utf8"
 
 // What a form sends. https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#constructing-the-form-data-set
 // Left out: several files of one control, names with _charset_, and dirname.
@@ -123,10 +125,29 @@ radio_on :: proc "contextless" (d: ^Document, id: Id, values: Value, user_ptr: r
 // The file that a control has, with what is in it if there is an `into` for that. No name: none was chosen.
 File :: #type proc "contextless" (user_ptr: rawptr, id: Id, into: []u8) -> (name, type: string, count: int, ok: bool)
 
+// The encoding that a form sends its texts in, if its document has this one.
+// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#picking-an-encoding-for-the-form
+form_encoding :: proc "contextless" (d: ^Document, form: Id, own: charset.Encoding) -> charset.Encoding {
+	labels, has := attr(d, form, "accept-charset")
+	if !has {
+		return charset.for_output(own)
+	}
+	for at := 0; at < len(labels); at += 1 {
+		from := at
+		for at < len(labels) && !is_space(labels[at]) {
+			at += 1
+		}
+		if found := charset.encoding_find(labels[from:at], .Unknown); found != .Unknown {
+			return charset.for_output(found)
+		}
+	}
+	return .Utf8
+}
+
 // Writes what a form sends, as application/x-www-form-urlencoded, or with a `boundary` as multipart/form-data. That must
 // not be in anything that is sent, so it is to be random. `by` is the button that was pressed, or 0.
-form_encode :: proc "contextless" (d: ^Document, form, by: Id, value: Value, user_ptr: rawptr, into: []u8, boundary := "", file: File = nil) -> (count: int, ok: bool) {
-	w := Encoder{into = into, ok = true, boundary = boundary}
+form_encode :: proc "contextless" (d: ^Document, form, by: Id, value: Value, user_ptr: rawptr, into: []u8, boundary := "", file: File = nil, encoding := charset.Encoding.Utf8) -> (count: int, ok: bool) {
+	w := Encoder{into = into, ok = true, boundary = boundary, encoding = encoding}
 	own, _ := attr(d, form, "id")
 	top := root_of(d, form)
 	for id := following(d, top, top); id != 0; id = following(d, id, top) {
@@ -244,6 +265,7 @@ Encoder :: struct {
 	count:    int,
 	ok:       bool,
 	boundary: string,
+	encoding: charset.Encoding, // of what is sent
 }
 
 @(private)
@@ -259,11 +281,13 @@ pair_encode :: proc "contextless" (w: ^Encoder, content: string, name: ..string)
 	}
 	part_begin(w, ..name)
 	plain(w, "\r\n\r\n")
-	for i in 0 ..< len(content) {
+	for i := 0; i < len(content); {
 		if content[i] == '\n' && (i == 0 || content[i - 1] != '\r') {
 			encode_byte(w, '\r')
 		}
-		encode_byte(w, content[i])
+		bytes, count, size := letter_encode(w, content[i:])
+		plain(w, string(bytes[:count]))
+		i += size
 	}
 	plain(w, "\r\n")
 }
@@ -309,14 +333,31 @@ plain :: proc "contextless" (w: ^Encoder, parts: ..string) {
 // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data
 @(private)
 quoted :: proc "contextless" (w: ^Encoder, text: string) {
-	for i in 0 ..< len(text) {
+	for i := 0; i < len(text); {
+		bytes, count, size := letter_encode(w, text[i:])
 		switch text[i] {
 		case '"': plain(w, "%22")
 		case '\r': plain(w, "%0D")
 		case '\n': plain(w, "%0A" if i > 0 && text[i - 1] == '\r' else "%0D%0A")
-		case: encode_byte(w, text[i])
+		case: plain(w, string(bytes[:count]))
 		}
+		i += size
 	}
+}
+
+// What is sent for the next letter of a text, or for the next byte of it if that is what is sent. `size` is how much that was.
+@(private)
+letter_encode :: proc "contextless" (w: ^Encoder, text: string) -> (bytes: [10]u8, count, size: int) {
+	if w.encoding == .Utf8 || text[0] < 0x80 {
+		bytes[0] = text[0]
+		return bytes, 1, 1
+	}
+	c: rune
+	if c, size = utf8.decode_rune(transmute([]u8)text); size == 0 {
+		c, size = 0xFFFD, 1
+	}
+	bytes, count, _ = charset.put_html(c, w.encoding)
+	return
 }
 
 @(private)
@@ -339,18 +380,20 @@ encode_and :: proc "contextless" (w: ^Encoder) {
 // https://url.spec.whatwg.org/#concept-urlencoded-serializer, where lines end in \r\n.
 @(private)
 encode :: proc "contextless" (w: ^Encoder, text: string) {
-	for i in 0 ..< len(text) {
-		c := text[i]
-		switch c {
-		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '*', '-', '.', '_': encode_byte(w, c)
-		case ' ': encode_byte(w, '+')
-		case:
-			if c == '\n' && (i == 0 || text[i - 1] != '\r') {
-				encode(w, "\r")
-			}
-			encode_byte(w, '%')
-			encode_byte(w, hex.digit(c >> 4, true))
-			encode_byte(w, hex.digit(c, true))
+	for i := 0; i < len(text); {
+		if text[i] == '\n' && (i == 0 || text[i - 1] != '\r') {
+			plain(w, "%0D")
 		}
+		bytes, count, size := letter_encode(w, text[i:])
+		for c in bytes[:count] {
+			switch c {
+			case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '*', '-', '.', '_': encode_byte(w, c)
+			case ' ': encode_byte(w, '+')
+			case:
+				code := hex.percent_encode(c)
+				plain(w, string(code[:]))
+			}
+		}
+		i += size
 	}
 }

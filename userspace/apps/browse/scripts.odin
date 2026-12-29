@@ -686,6 +686,11 @@ run_add :: proc "contextless" (script: html.Ref, turn: Turn, by_parser: bool) {
 	}
 	base_take()
 	src, _ := html.attr(d, node, "src")
+	coded: Address
+	fits: bool
+	if src, fits = charset.query_encode(coded.bytes[:], src, d.charset); !fits {
+		return // here too
+	}
 	if 6 * g_base.count + 4 * len(src) + 64 > len(g_whole) {
 		return // without a key it counts as one that did not come
 	}
@@ -912,20 +917,14 @@ frame_do :: proc "contextless" (frame: html.Ref, part: ^Resource) {
 		script_missing(frame, string(part.wrong[:part.wrong_count]) if part != nil && part.state == .Failed else "it is no page")
 		return
 	}
-	// As for the page itself: html.charset_guess
 	data := resource_bytes(part)
-	encoding, skip := charset.bom_read(data)
-	if skip == 0 {
-		encoding = part.charset if part.charset != .Unknown else html.charset_guess(data)
-	}
-	text, fits := script_text(part, data, skip, encoding)
-	if !fits {
+	if len(data) != part.count {
 		script_missing(frame, "there is not enough memory")
 		return
 	}
 	name: Address // the part can be gone before its scripts are through
 	address_set(&name, address_text(&part.url))
-	dom.script_run(g_scripts.dom, frame, text, address_text(&name), is_html = true)
+	dom.script_run(g_scripts.dom, frame, string(data), address_text(&name), is_html = true, said = part.charset)
 }
 
 // A part as a script reads it, in g_flat, where `data` is. One in UTF-8 never gets longer, so that can be done in its place.

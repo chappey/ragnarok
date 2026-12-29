@@ -462,16 +462,10 @@ form_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 form_read :: proc "contextless" (d: ^Dom, list: ^js.Array, form, by: Id) -> bool {
 	vm := &d.vm
 	js.burn(vm, int(doc(d).node_count) >> 2) or_return
-	held_by :: proc "contextless" (user_ptr: rawptr, id: Id) -> (value: string, ok: bool) {
-		d := (^Dom)(user_ptr)
-		value, ok = holds(d, id)
-		kind := html.control_of(doc(d), id)
-		return value, ok || d.hooks.sends == nil && kind != .Checkbox && kind != .Radio
-	}
 	for size := 4096; size <= FORM_BYTES_MOST; size *= 8 {
 		b := js.vm_new_buffer(vm, size) or_return
 		js.keep(vm, js.object_value(b))
-		if count, fits := html.form_encode(doc(d), form, by, held_by, d, b.bytes[:size]); fits {
+		if count, fits := html.form_encode(doc(d), form, by, sends, d, b.bytes[:size]); fits {
 			return js.query_read(vm, list, string(b.bytes[:count]))
 		}
 	}

@@ -614,7 +614,7 @@ reflect_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 		}
 		if has {
 			buffer: [url.BYTES_MOST]u8
-			if whole, fine := address_of(d, buffer[:], value); fine {
+			if whole, fine := address_in(d, buffer[:], id, value); fine {
 				return text_value(vm, whole)
 			}
 		}

@@ -228,6 +228,15 @@ told_submit :: proc "contextless" (form, by: ^html.Id) -> bool {
 	return form^ != 0
 }
 
+// Sends a form into a frame of the page, if that is where it goes.
+told_frame :: proc "contextless" (form, by: html.Id) -> bool {
+	if !is_on() {
+		return false
+	}
+	run_begin()
+	return dom.submit_frame(g_scripts.dom, form, by)
+}
+
 // Whether what a form holds is right, which scripts hear of too. `asked` is false if there are none.
 told_check :: proc "contextless" (form, by: ^html.Id) -> (is_fine, asked: bool) {
 	if !is_on() {

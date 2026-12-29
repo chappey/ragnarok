@@ -683,7 +683,11 @@ collect :: proc "contextless" (vm: ^VM) {
 	vm.limit = max(vm.used + min(vm.used, GARBAGE_MOST) + vm.granules / 8, vm.frontier + vm.granules / 32)
 	if vm.limit > vm.granules {
 		heap_grow(vm, vm.limit - vm.granules)
-		vm.limit = min(vm.limit, vm.granules)
+	}
+	// If there is no more to get, then at most half of what is left. Small blocks would take the rest as well, and stay in it
+	// here and there, and a list that grows would find no room though a third of the memory is free.
+	if half := vm.used + (vm.granules - vm.used) / 2; vm.limit > half && (vm.on_more == nil || vm.limit > vm.granules) {
+		vm.limit = min(max(half, vm.frontier + vm.granules / 32), vm.granules)
 	}
 	vm.collections += 1
 	vm.phase = .None
@@ -710,6 +714,7 @@ vm_is_marked :: proc "contextless" (vm: ^VM, v: Value) -> bool {
 sweep :: proc "contextless" (vm: ^VM) {
 	vm.bins, vm.bins_used = {}, 0
 	free_from, blocks: u32 // 0: the block before is in use
+	last: [BINS]u32 // of each list
 	vm.used = 0
 	for at := u32(1); at < vm.frontier; blocks += 1 {
 		h := block_at(vm, at)
@@ -718,7 +723,16 @@ sweep :: proc "contextless" (vm: ^VM) {
 			h.flags -= {.Marked}
 			vm.used += size
 			if free_from != 0 {
-				bin_push(vm, free_from, at - free_from)
+				// Behind the others, so that the lowest are taken first. What is at the end of the heap gets empty then, and
+				// has room for large blocks.
+				bin := bin_of(at - free_from)
+				if last[bin] == 0 {
+					bin_push(vm, free_from, at - free_from)
+				} else {
+					block_at(vm, free_from)^ = {size = at - free_from, kind = .Free}
+					block_at(vm, last[bin]).link = free_from
+				}
+				last[bin] = free_from
 				free_from = 0
 			}
 		} else {

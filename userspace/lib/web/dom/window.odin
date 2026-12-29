@@ -205,8 +205,13 @@ base_of :: proc "contextless" (d: ^Dom, buffer: []u8, root := html.ROOT) -> stri
 
 // The same as a script gets from `new URL`. False as well if it is longer than what we go to. js.address_resolve can need
 // more room than there is here, but not for anything that fits into `buffer`, unless nearly all of it has to be escaped.
+// `encoding` is that of the document that the address stands in.
 @(private)
-resolve :: proc "contextless" (d: ^Dom, buffer: []u8, base, text: string) -> (whole: string, ok: bool) {
+resolve :: proc "contextless" (d: ^Dom, buffer: []u8, base, text: string, encoding := charset.Encoding.Utf8) -> (whole: string, ok: bool) {
+	if charset.for_output(encoding) != .Utf8 {
+		room: [url.BYTES_MOST]u8
+		return resolve(d, buffer, base, charset.query_encode(room[:], text, encoding) or_return)
+	}
 	href, result := js.address_resolve(text, base, d.whole[:])
 	if result != .Valid || len(href) > len(buffer) {
 		return "", false
@@ -220,6 +225,16 @@ address_of :: proc "contextless" (d: ^Dom, buffer: []u8, text: string) -> (whole
 	base: [url.BYTES_MOST]u8
 	spend(d, (len(text) + 2 * len(d.address)) / 8)
 	return resolve(d, buffer, base_of(d, base[:]), text)
+}
+
+// The same as the document of a node means it, which counts from its own base and has an encoding
+// https://html.spec.whatwg.org/multipage/urls-and-fetching.html#encoding-parsing-a-url
+@(private)
+address_in :: proc "contextless" (d: ^Dom, buffer: []u8, id: Id, text: string) -> (whole: string, ok: bool) {
+	base: [url.BYTES_MOST]u8
+	spend(d, (len(text) + 2 * len(d.address)) / 8)
+	root := owner_of(d, id)
+	return resolve(d, buffer, base_of(d, base[:], root), text, document_encoding(d, root))
 }
 
 // https://url.spec.whatwg.org/#concept-url-origin
@@ -260,7 +275,7 @@ link_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	d, id := this_element(vm, this) or_return
 	href, has := attr_of(d, id, "href")
 	buffer: [url.BYTES_MOST]u8
-	whole, fine := address_of(d, buffer[:], href)
+	whole, fine := address_in(d, buffer[:], id, href)
 	if !has || !fine {
 		return text_value(vm, ":" if what == 1 else "")
 	}
@@ -306,18 +321,22 @@ location_go :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	taken := 0
 	text := text_take(d, s, &taken) or_return
 	buffer: [url.BYTES_MOST]u8
-	whole, fine := address_of(d, buffer[:], text)
+	whole, fine := address_in(d, buffer[:], html.ROOT, text)
 	if !fine {
 		return js.UNDEFINED, throw_dom(d, .Syntax, "Invalid URL")
 	}
 	if w := location_window(d, this); w != nil {
 		element, _ := node_in(d, slot(w, W_ELEMENT)^)
-		if f := frame_find(d, element); f != nil && f.window == w {
-			there := text_value(vm, whole) or_return
-			js.keep(vm, there)
-			return js.UNDEFINED, frame_go(d, f, there)
+		f := frame_find(d, element)
+		if f == nil || f.window != w {
+			return js.UNDEFINED, true
 		}
-		return js.UNDEFINED, true
+		if root := html.find(doc(d), f.root); root != 0 && len(without_fragment(whole)) < len(whole) && without_fragment(whole) == without_fragment(document_address(d, root)) {
+			return js.UNDEFINED, document_note(d, root, "url", whole) // a place in the page that is there
+		}
+		there := text_value(vm, whole) or_return
+		js.keep(vm, there)
+		return js.UNDEFINED, frame_go(d, f, there)
 	}
 	if d.hooks.go != nil {
 		d.hooks.go(d.hooks.user_ptr, whole)
@@ -619,6 +638,7 @@ jobs_run :: proc "contextless" (d: ^Dom) {
 		js.vm_drain_microtasks(vm)
 	}
 	base_settle(d)
+	load_send(d)
 }
 
 // `data` is what js.vm_rejection_next gave. https://html.spec.whatwg.org/multipage/webappapis.html#notify-about-rejected-promises
@@ -888,12 +908,13 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 	}
 }
 
-// Runs a script that has come from the network, or a text that belongs to no element. If `script` is a frame, the text is the page
-// for it, from `name`. Whoever does not know that this is HTML does not say so, and then the text has to look like it.
-script_run :: proc "contextless" (d: ^Dom, script: html.Ref, text, name: string, is_html := false) {
+// Runs a script that has come from the network, or a text that belongs to no element. If `script` is a frame, the text is the bytes
+// of the page for it, from `name`, in the encoding that its server has `said` or, as for any page, in the one that is found in it.
+// Whoever does not know that this is HTML does not say so, and then the text has to look like it.
+script_run :: proc "contextless" (d: ^Dom, script: html.Ref, text, name: string, is_html := false, said := charset.Encoding.Unknown) {
 	id := html.find(doc(d), script)
 	if id != 0 && is_frame(&doc(d).nodes[id]) {
-		frame_came(d, {id, text, name, is_html || is_markup(text)})
+		frame_came(d, {script, text, name, said, is_html || is_markup(text)})
 		return
 	}
 	script_do(d, id, text, name)
@@ -907,7 +928,7 @@ script_run :: proc "contextless" (d: ^Dom, script: html.Ref, text, name: string,
 // One that did not come
 script_fail :: proc "contextless" (d: ^Dom, script: html.Ref) {
 	if id := html.find(doc(d), script); id != 0 && is_frame(&doc(d).nodes[id]) {
-		frame_came(d, {element = id})
+		frame_came(d, {asked = script})
 		return
 	} else if id != 0 {
 		event_send(d, id, "error", {})
@@ -919,8 +940,7 @@ script_fail :: proc "contextless" (d: ^Dom, script: html.Ref) {
 script_address :: proc "contextless" (d: ^Dom, script: html.Ref, buffer: []u8) -> (whole: string, ok: bool) {
 	id := html.find(doc(d), script)
 	src := attr_of(d, id, "src") or_return
-	base: [url.BYTES_MOST]u8
-	return resolve(d, buffer, base_of(d, base[:], owner_of(d, id)), src)
+	return address_in(d, buffer, id, src)
 }
 
 // The parser is through. What has `defer` runs after this, and then `read_end` follows.
@@ -940,8 +960,19 @@ read_end :: proc "contextless" (d: ^Dom) {
 	event_send(d, html.ROOT, "DOMContentLoaded", {.Bubbles})
 }
 
-// And all else that the page needs is there.
+// And all else that the page needs is there, but for what is in its frames: the page has loaded once they have.
 load_end :: proc "contextless" (d: ^Dom) {
+	d.load_due = true
+	load_send(d)
+}
+
+// https://html.spec.whatwg.org/multipage/parsing.html#the-end, from where nothing delays the load event any more
+@(private)
+load_send :: proc "contextless" (d: ^Dom) {
+	if !d.load_due || frames_loading(d) {
+		return
+	}
+	d.load_due = false
 	d.state, d.times[1] = .Complete, now(d)
 	event_send(d, html.ROOT, "readystatechange", {})
 	event_send(d, 0, "load", {})
@@ -1019,7 +1050,7 @@ document_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	case .Compat:
 		_, is_quirky := attr_of(d, id, "quirks")
 		return text_value(vm, "BackCompat" if is_quirky || doc.quirks && is_main else "CSS1Compat")
-	case .Charset: return text_value(vm, charset.names[doc.charset if is_main && doc.charset != .Unknown else .Utf8])
+	case .Charset: return text_value(vm, charset.names[document_encoding(d, id)])
 	case .Type:
 		type, has := attr_of(d, id, "type")
 		return text_value(vm, type if has else "text/html")

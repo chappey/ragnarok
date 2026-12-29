@@ -2,6 +2,7 @@ package browse
 
 import "base:intrinsics"
 import "lib:crypto/random"
+import "lib:encoding/charset"
 import "lib:encoding/hex"
 import "lib:ipc"
 import "lib:net/url"
@@ -853,6 +854,9 @@ form_send :: proc "contextless" (form, by: html.Id, asks := true) {
 	if form == 0 || asks && (!form_checked(&form, &by) || !told_submit(&form, &by)) {
 		return
 	}
+	if told_frame(form, by) {
+		return
+	}
 	d := &g_page.d
 	action, _ := html.attr(d, form, "action")
 	method, _ := html.attr(d, form, "method")
@@ -873,9 +877,11 @@ form_send :: proc "contextless" (form, by: html.Id, asks := true) {
 	}
 	address: Address
 	base := address_text(&g_base) if action != "" else page_address()
-	text, ok := url.resolve(address.bytes[:], base, action)
+	coded: Address
+	meant, fits_in := charset.query_encode(coded.bytes[:], action, d.charset)
+	text, ok := url.resolve(address.bytes[:], base, meant)
 	address.count = len(without_fragment(text))
-	if !ok || !is_web(text) {
+	if !ok || !fits_in || !is_web(text) {
 		note_set("This form leads nowhere")
 		return
 	}
@@ -907,7 +913,7 @@ form_send :: proc "contextless" (form, by: html.Id, asks := true) {
 			note_set("These files are more than a form can send from here")
 			return
 		}
-		count, fits := html.form_encode(d, form, by, control_sends, nil, g_post, string(boundary[:length]), file_sends)
+		count, fits := html.form_encode(d, form, by, control_sends, nil, g_post, string(boundary[:length]), file_sends, html.form_encoding(d, form, d.charset))
 		if !fits {
 			post_drop()
 			note_set("A file cannot be read, or that is more than a form can send")
@@ -936,7 +942,7 @@ form_send :: proc "contextless" (form, by: html.Id, asks := true) {
 		address.bytes[address.count] = '?'
 		address.count += 1
 	}
-	count, fits := html.form_encode(d, form, by, control_sends, nil, address.bytes[address.count:], file = file_sends)
+	count, fits := html.form_encode(d, form, by, control_sends, nil, address.bytes[address.count:], file = file_sends, encoding = html.form_encoding(d, form, d.charset))
 	address.count += count
 	if !fits {
 		note_set("That is too long for an address")
