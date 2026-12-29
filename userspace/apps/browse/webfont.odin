@@ -4,7 +4,6 @@ import "base:intrinsics"
 import "lib:checksum"
 import "lib:compress/brotli"
 import "lib:draw/font"
-import "lib:encoding/hex"
 import "lib:ipc"
 import "lib:net/url"
 import "lib:strings"
@@ -434,7 +433,7 @@ face_read :: proc "contextless" (body: string, sheet: int) {
 		case html.same(name, "font-weight"):
 			r.least, r.most = weight_read(value)
 		case html.same(name, "unicode-range"):
-			if !range_has(value, 'a') {
+			if !css.range_has(value, 'a') {
 				return
 			}
 		case html.same(name, "src"):
@@ -493,33 +492,4 @@ weight_read :: proc "contextless" (value: string) -> (least, most: int) {
 		count += 1
 	}
 	return numbers[0], max(numbers[0], numbers[1])
-}
-
-// https://www.w3.org/TR/css-fonts-4/#unicode-range-desc
-@(private = "file")
-range_has :: proc "contextless" (value: string, letter: u32) -> bool {
-	at := 0
-	for part in part_next(value, &at) {
-		if len(part) < 3 || part[0] != 'U' && part[0] != 'u' || part[1] != '+' {
-			continue
-		}
-		ends: [2]u32
-		which := 0
-		for c in transmute([]u8)part[2:] {
-			switch {
-			case c == '-' && which == 0: which, ends[1] = 1, 0
-			case c == '?': ends = {ends[0] << 4, ends[1] << 4 | 15}
-			case hex.digit_value(c) < 16:
-				digit := u32(hex.digit_value(c))
-				ends[which] = ends[which] << 4 | digit
-				if which == 0 {
-					ends[1] = ends[0]
-				}
-			}
-		}
-		if letter >= ends[0] && letter <= ends[1] {
-			return true
-		}
-	}
-	return false
 }

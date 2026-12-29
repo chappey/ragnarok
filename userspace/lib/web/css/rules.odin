@@ -246,6 +246,14 @@ at_rule_read :: proc "contextless" (r: ^Reader, name: string, number: u32, depth
 				}
 				return
 			}
+			if html.same(name, "font-face") {
+				at := r.at
+				block_skip(r)
+				if around == nil {
+					font_face_read(c, at, max(r.at - 1, at))
+				}
+				return
+			}
 			// https://compat.spec.whatwg.org/#css-at-rules
 			if html.same(name, "keyframes") || html.same(name, "-webkit-keyframes") {
 				at := r.at
@@ -343,45 +351,18 @@ property_register :: proc "contextless" (c: ^Sheets, name_from, name_to, from, t
 	has_syntax, is_any, has_inherits := false, false, false
 	r = {c, from, to}
 	for {
-		t := next_solid(&r)
-		if t.kind == .End {
-			break
-		}
-		colon := next_solid(&r) if t.kind == .Ident else t
-		if colon.kind == .Semicolon {
-			continue
-		}
-		is_known := t.kind == .Ident && colon.kind == .Colon
-		for r.at < r.end && html.is_space(c.bytes[r.at]) {
-			r.at += 1
-		}
-		at, last := r.at, r.at
-		first := Token{}
-		count := 0
-		value: for {
-			v := next(&r)
-			#partial switch v.kind {
-			case .End, .Semicolon: break value
-			case .Space: continue
-			case .Open, .Function: block_skip(&r)
-			}
-			first = v if count == 0 else first
-			count += 1
-			last = r.at
-		}
-		descriptor := text_of(c, t.text)
+		d := descriptor_next(&r) or_break
 		switch {
-		case !is_known:
-		case html.same(descriptor, "syntax"):
-			if first.kind == .String && count == 1 {
-				has_syntax, is_any = true, text_of(c, first.text) == "*"
+		case html.same(d.name, "syntax"):
+			if d.first.kind == .String && d.count == 1 {
+				has_syntax, is_any = true, text_of(c, d.first.text) == "*"
 			}
-		case html.same(descriptor, "inherits"):
-			word := text_of(c, first.text) if first.kind == .Ident && count == 1 else ""
+		case html.same(d.name, "inherits"):
+			word := text_of(c, d.first.text) if d.first.kind == .Ident && d.count == 1 else ""
 			if html.same(word, "true") || html.same(word, "false") {
 				one.inherits, has_inherits = html.same(word, "true"), true
 			}
-		case html.same(descriptor, "initial-value"): one.initial, one.has_initial = span(at, last), true
+		case html.same(d.name, "initial-value"): one.initial, one.has_initial = d.value, true
 		}
 	}
 	if !has_syntax || !has_inherits || !is_any && one.initial.count == 0 {
@@ -394,6 +375,49 @@ property_register :: proc "contextless" (c: ^Sheets, name_from, name_to, from, t
 		c.registered_count += 1
 	} else {
 		c.cut = true
+	}
+}
+
+// One line of a rule that is no style, such as @property or @font-face
+@(private)
+Descriptor :: struct {
+	name:  string, // "" if it is none
+	value: Span,
+	first: Token, // of it
+	count: int, // of its parts
+}
+
+@(private)
+descriptor_next :: proc "contextless" (r: ^Reader) -> (d: Descriptor, ok: bool) {
+	c := r.c
+	for {
+		t := next_solid(r)
+		if t.kind == .End {
+			return
+		}
+		colon := next_solid(r) if t.kind == .Ident else t
+		if colon.kind == .Semicolon {
+			continue
+		}
+		if t.kind == .Ident && colon.kind == .Colon {
+			d.name = text_of(c, t.text)
+		}
+		for r.at < r.end && html.is_space(c.bytes[r.at]) {
+			r.at += 1
+		}
+		at := r.at
+		d.value = span(at, at)
+		for {
+			v := next(r)
+			#partial switch v.kind {
+			case .End, .Semicolon: return d, true
+			case .Space: continue
+			case .Open, .Function: block_skip(r)
+			}
+			d.first = v if d.count == 0 else d.first
+			d.count += 1
+			d.value = span(at, r.at)
+		}
 	}
 }
 

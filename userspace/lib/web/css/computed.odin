@@ -332,13 +332,13 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 		if s.word[.Synthesis_Style] == .Oblique_Only { // there is no way to say that
 			break
 		}
-		put(&t, "weight") // that cannot be turned off
-		for look, i in ([3]string{"style", "small-caps", "position"}) {
-			if s.word[Words(int(Words.Synthesis_Style) + i)] == .Auto {
-				put(&t, " ")
+		for look, i in ([4]string{"weight", "style", "small-caps", "position"}) {
+			if s.word[Words(int(Words.Synthesis_Weight) + i)] == .Auto {
+				put(&t, " " if t.count > 0 else "")
 				put(&t, look)
 			}
 		}
+		put(&t, "none" if t.count == 0 else "")
 	case .Vertical_Align:
 		if s.word[.Vertical_Align] == .Baseline && s.length[.Vertical_Shift] != {} {
 			length_put(&t, s.length[.Vertical_Shift])

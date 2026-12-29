@@ -92,7 +92,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Column_Wrap: return .Auto
 	case .Margin_Trim: return .None
 	case .Font_Caps: return .Normal
-	case .Font_Kerning, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position: return .Auto
+	case .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position: return .Auto
 	}
 	return .None
 }
@@ -267,6 +267,7 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 	}
 	s.color[.Color] = from.color[.Color]
 	s.size, s.line, s.line_factor, s.weight, s.family, s.scope = from.size, from.line, from.line_factor, from.weight, from.family, from.scope
+	s.own = from.own
 	s.quotes, s.under, s.skips, s.root_size, s.text_shadow = from.quotes, from.under, from.skips, from.root_size, from.text_shadow
 	s.near = from.near
 	if r := rare_of(c, from); from.rare != 0 && r.contains != .None {
@@ -519,7 +520,7 @@ root_font_first :: proc "contextless" (c: ^Sheets) -> Root_Font {
 
 @(private)
 root_font_of :: proc "contextless" (s: ^Style) -> Root_Font {
-	return {s.size, s.zoom, line_for(s), s.family}
+	return {s.size, s.zoom, line_for(s), s.family, s.own}
 }
 
 // Turns the winners into a style.
@@ -543,13 +544,16 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 	}
 	size_at := int(of_other(.Font_Size))
 	family_at := int(of_other(.Font_Family))
+	weight_at := int(of_other(.Font_Weight))
 	line_at := int(of_other(.Line_Height))
 	color_at := int(of_color(.Color))
 	apply(c, s, from, size_at, &sizes)
 	apply(c, s, from, family_at, &sizes)
-	sizes.font, sizes.family = s.size, s.family
+	apply(c, s, from, weight_at, &sizes)
+	own_font_put(c, s)
+	sizes.font, sizes.family, sizes.own = s.size, s.family, s.own
 	if is_root {
-		sizes.root, sizes.of_root.family = s.size, s.family
+		sizes.root, sizes.of_root.family, sizes.of_root.own = s.size, s.family, s.own
 	}
 	apply(c, s, from, line_at, &sizes)
 	sizes.line = line_for(s)
@@ -562,7 +566,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		s.color[p] = s.color[.Color]
 	}
 	for i in 0 ..< PROPERTIES {
-		if c.winners[i] != nil && i != size_at && i != family_at && i != line_at && i != color_at && i != zoom_at && !animation_is(Property(i)) {
+		if c.winners[i] != nil && i != size_at && i != family_at && i != weight_at && i != line_at && i != color_at && i != zoom_at && !animation_is(Property(i)) {
 			apply(c, s, from, i, &sizes)
 		}
 	}
@@ -955,7 +959,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f3
 	case .Zoom:        s.own_zoom = from.own_zoom
 	case .Font_Size:   s.size = from.size * by
 	case .Font_Weight: s.weight = from.weight
-	case .Font_Family: s.family = from.family
+	case .Font_Family: s.family, s.own = from.family, from.own
 	case .Line_Height: s.line, s.line_factor = from.line * by, from.line_factor
 	case .Flex_Grow:   s.grow = from.grow
 	case .Flex_Shrink: s.shrink = from.shrink
@@ -1064,7 +1068,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 		} else {
 			s.weight = u16(d.number)
 		}
-	case .Font_Family: s.family = Family(clamp(int(d.number), 0, len(Family) - 1))
+	case .Font_Family: s.family, s.own = Family(clamp(int(d.number), 0, len(Family) - 1)), {rule = u8(d.color)}
 	case .Line_Height:
 		s.line, s.line_factor = 0, 0
 		#partial switch d.kind {
@@ -1397,7 +1401,10 @@ style_letter :: proc "contextless" (c: ^Sheets, owner, within: u32) -> u32 {
 		to.line, to.line_factor = near.line, near.line_factor
 	}
 	to.weight = near.weight if from.weight == above.weight else from.weight
-	to.family = near.family if from.family == above.family else from.family
+	if from.family == above.family && from.own.rule == above.own.rule {
+		to.family, to.own = near.family, near.own
+	}
+	own_font_put(c, to)
 	if from.word[.Float] == .None {
 		lines_take(c, to, within)
 	}

@@ -466,6 +466,13 @@ at_rule_sift :: proc "contextless" (c: ^Sheets, text: string, head: int, has_blo
 		}
 		return true
 	}
+	if html.same(name, "font-face") {
+		if inside := text[head + 1:max(len(text) - 1, head + 1)]; !c.repeats && len(inside) <= len(c.bytes) - c.used { // it can have a whole font in it
+			font_face_read(c, from, from + int(keep(c, inside).count))
+			c.used = from
+		}
+		return true
+	}
 	if html.same(name, "starting-style") {
 		if has_fold(text, "attr(") {
 			block := int(keep(c, text[head:]).count)

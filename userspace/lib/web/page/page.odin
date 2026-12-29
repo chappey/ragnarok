@@ -238,13 +238,16 @@ measure :: proc "contextless" (user_ptr: rawptr, s: ^css.Style, text: string) ->
 
 // For the units that a font says. The widths and the line are as the text of the page has them, which is only as large as a whole number.
 @(private)
-letters :: proc "contextless" (user_ptr: rawptr, family: css.Family, size: f32) -> (m: css.Letter_Sizes) {
+letters :: proc "contextless" (user_ptr: rawptr, family: css.Family, own: css.Own_Font, size: f32) -> (m: css.Letter_Sizes) {
+	own := own
+	size := size * own.size if .Size in own.has else size
 	if size < 0.5 { // as is_hidden has it
 		return
 	}
 	f := &(^Page)(user_ptr).type.fonts[family]
-	ascent, descent := reach_of(f, face_size(size))
-	m.line = ascent + descent + css.line_gap(family, size)
+	ascent, descent := reach_of(f, face_size(size), reach_said(&own, size))
+	over, under := css.line_gaps(family, &own, size)
+	m.line = ascent + descent + over + under
 	m.high = size * f32(f.x_height) / f32(f.units_per_em) if f.x_height > 0 else size / 2
 	m.capital = size * f32(f.cap_height if f.cap_height > 0 else f.ascent) / f32(f.units_per_em)
 	m.wide = size / 2

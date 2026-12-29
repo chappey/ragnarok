@@ -42,6 +42,7 @@ Sizes :: struct {
 	color:  u32, // what currentcolor is
 	origin: ^Source_Color, // what the names of its parts stand for in a calculation, if there is one
 	family: Family, // of the font
+	own:    Own_Font,
 	anchors: ^Anchors, // if the value can speak of them
 	turns:  bool, // an angle is a part of a whole turn, as a percentage is: in a conic-gradient()
 	bare:   bool, // there is nothing that a percentage could be of
@@ -67,15 +68,15 @@ in_pixels :: proc "contextless" (c: ^Sheets, number: f32, unit: Unit, s: ^Sizes)
 	case .Px:  return number
 	case .Em:  return number * s.font
 	case .Rem: return number * s.root
-	case .Ex, .Cap, .Ch:    return number * letter_size(c, unit, s.family, s.font)
-	case .Rex, .Rcap, .Rch: return number * letter_size(c, unit, s.of_root.family, s.root)
-	case .Lh: return number * (s.line if s.line >= 0 else letter_size(c, unit, s.family, -s.line))
+	case .Ex, .Cap, .Ch:    return number * letter_size(c, unit, s.family, s.own, s.font)
+	case .Rex, .Rcap, .Rch: return number * letter_size(c, unit, s.of_root.family, s.of_root.own, s.root)
+	case .Lh: return number * (s.line if s.line >= 0 else letter_size(c, unit, s.family, s.own, -s.line))
 	case .Rlh:
-		line, family := s.of_root.line, s.of_root.family
+		line, family, own := s.of_root.line, s.of_root.family, s.of_root.own
 		if s.of_root.size == 0 {
-			line, family = s.line, s.family
+			line, family, own = s.line, s.family, s.own
 		}
-		return number * (line if line >= 0 else letter_size(c, unit, family, -line))
+		return number * (line if line >= 0 else letter_size(c, unit, family, own, -line))
 	case .Vw:  return number * c.width / 100
 	case .Vh:  return number * c.height / 100
 	case .Vmin: return number * min(c.width, c.height) / 100
@@ -100,10 +101,10 @@ in_pixels :: proc "contextless" (c: ^Sheets, number: f32, unit: Unit, s: ^Sizes)
 
 // One of the units that a font says, for letters of that size
 @(private)
-letter_size :: proc "contextless" (c: ^Sheets, unit: Unit, family: Family, size: f32) -> f32 {
+letter_size :: proc "contextless" (c: ^Sheets, unit: Unit, family: Family, own: Own_Font, size: f32) -> f32 {
 	m := Letter_Sizes{high = size / 2, capital = size * 0.7, wide = size / 2, line = size * 1.15}
 	if c.letters != nil {
-		m = c.letters(c.user_ptr, family, size)
+		m = c.letters(c.user_ptr, family, own, size)
 	}
 	#partial switch unit {
 	case .Ex, .Rex:   return m.high
@@ -868,11 +869,11 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 			return false
 		}
 	case .Font_Family:
-		family, ok := family_find(c, pieces)
+		family, rule, ok := family_find(c, pieces)
 		if !ok {
 			return len(pieces) > 0 && false
 		}
-		d = {kind = .Number, number = f32(family)}
+		d = {kind = .Number, number = f32(family), color = u32(rule)}
 	case .Line_Height:
 		if d.kind == .Word && d.word == .Normal {
 			d.kind, d.number = .Number, LINE_NORMAL
@@ -1354,14 +1355,32 @@ ratio_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 	return numbers > 0 || d.word == .Auto
 }
 
-// The first of the names that says which of the three fonts comes near. https://www.w3.org/TR/css-fonts-4/#font-family-prop
+// The first of the names that says which of the three fonts comes near, and Own_Font.rule if the page has some for that name.
+// https://www.w3.org/TR/css-fonts-4/#font-family-prop
 @(private)
-family_find :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (family: Family, ok: bool) {
+family_find :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (family: Family, rule: u8, ok: bool) {
 	for i := 0; i < len(pieces); i += 1 {
 		is_alone := (i == 0 || pieces[i].comma) && (i + 1 == len(pieces) || pieces[i + 1].comma)
 		if is_alone && pieces[i].d.kind != .Text {
 			if family, ok = family_generic(text_of(c, pieces[i].name)); ok {
 				return
+			}
+		}
+		if i == 0 || pieces[i].comma {
+			end := i + 1
+			for end < len(pieces) && !pieces[end].comma {
+				end += 1
+			}
+			is_known := false
+			if !is_alone || pieces[i].d.kind == .Text || !is_font_keyword(text_of(c, pieces[i].name)) {
+				rule, is_known = font_face_find(c, pieces[i:end])
+			}
+			if rule != 0 {
+				return c.font_faces[rule - 1].family, rule, true
+			}
+			if is_known {
+				i = end - 1
+				continue
 			}
 		}
 		if family, ok = family_named(text_of(c, pieces[i].name if pieces[i].d.kind != .Text else pieces[i].d.span)); ok {
@@ -1456,7 +1475,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Font:
 		return p == of_other(.Font_Size) || p == of_other(.Font_Weight) || p == of_other(.Font_Family) || p == of_other(.Line_Height) || p == of_word(.Font_Style) || p == of_word(.Font_Kerning) || covers(.Font_Variant, p)
 	case .Font_Variant:   return p == of_word(.Font_Caps)
-	case .Font_Synthesis: return p >= of_word(.Synthesis_Style) && p <= of_word(.Synthesis_Position)
+	case .Font_Synthesis: return p >= of_word(.Synthesis_Weight) && p <= of_word(.Synthesis_Position)
 	case .List_Style:     return p == of_word(.List_Style_Type) || p == of_word(.List_Style_Position)
 	case .Flex:           return p == of_other(.Flex_Grow) || p == of_other(.Flex_Shrink) || p == of_length(.Flex_Basis)
 	case .Flex_Flow:      return p == of_word(.Flex_Direction) || p == of_word(.Flex_Wrap)
@@ -1883,11 +1902,10 @@ background_read :: proc "contextless" (c: ^Sheets, pieces: []Piece, all: Span, s
 	return true
 }
 
-// none | [ weight || style || small-caps || position ]: https://www.w3.org/TR/css-fonts-4/#font-synthesis. Of these, the weight is made up in any case: see is_doubled in
-// lib:web/page.
+// none | [ weight || style || small-caps || position ]: https://www.w3.org/TR/css-fonts-4/#font-synthesis
 @(private)
 synthesis_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
-	names := [4]string{"weight", "style", "small-caps", "position"} // behind the first, in the order of the properties
+	names := [4]string{"weight", "style", "small-caps", "position"} // in the order of the properties
 	makes: [4]bool
 	if len(pieces) != 1 || pieces[0].d.kind != .Word || pieces[0].d.word != .None {
 		each: for piece in pieces {
@@ -1903,8 +1921,8 @@ synthesis_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 			return false
 		}
 	}
-	for made, i in makes[1:] {
-		put(c, of_word(.Synthesis_Style) + Property(i), {kind = .Word, word = .Auto if made else .None})
+	for made, i in makes {
+		put(c, of_word(.Synthesis_Weight) + Property(i), {kind = .Word, word = .Auto if made else .None})
 	}
 	return true
 }

@@ -28,6 +28,7 @@ Face :: struct {
 	size:    i32,
 	used:    u64,
 	ascent, descent: f32,
+	said:    Reach_Said,
 	hints:   [css.Family]font.Hints,
 	hinted:  bit_set[css.Family],
 	widths:  [WIDTHS]u16, // 0xFFFF: not known yet
@@ -66,28 +67,46 @@ face_size :: #force_inline proc "contextless" (size: f32) -> i32 {
 	return i32(clamp(size + 0.5, 4, 200))
 }
 
+// How far a page says that a font goes up and down, in pixels, or -1 where it says nothing
+@(private)
+Reach_Said :: [2]f32
+
+@(private)
+reach_said :: proc "contextless" (own: ^css.Own_Font, size: f32) -> Reach_Said {
+	return {own.ascent * size if .Ascent in own.has else -1, own.descent * size if .Descent in own.has else -1}
+}
+
 // How far a font goes up and down from a baseline, in whole pixels
 @(private)
-reach_of :: proc "contextless" (f: ^font.Font, size: i32) -> (ascent, descent: f32) {
+reach_of :: proc "contextless" (f: ^font.Font, size: i32, said: Reach_Said) -> (ascent, descent: f32) {
 	m := font.metrics(f, size)
-	return f32(int(m.ascent + 32) / 64), f32(int(m.descent + 32) / 64)
+	ascent, descent = f32(int(m.ascent + 32) / 64), f32(int(m.descent + 32) / 64)
+	if said[0] >= 0 {
+		ascent = f32(int(said[0] + 0.5))
+	}
+	if said[1] >= 0 {
+		descent = f32(int(said[1] + 0.5))
+	}
+	return
 }
 
 @(private)
 face_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> ^Face {
-	return face_at(t, s.family, face_size(s.size), is_strong(s) && s.family in t.has_bold)
+	size := css.letters_size(s)
+	strong := s.own.look == .Bold || s.own.look == .Any && is_strong(s)
+	return face_at(t, s.family, face_size(size), strong && s.family in t.has_bold, reach_said(&s.own, size))
 }
 
 // The one that was asked for last is never the next to make room.
 @(private = "file")
-face_at :: proc "contextless" (t: ^Type, family: css.Family, size: i32, strong: bool) -> ^Face {
-	if last := &t.faces[t.last]; last.size == size && last.family == family && last.strong == strong {
+face_at :: proc "contextless" (t: ^Type, family: css.Family, size: i32, strong: bool, said: Reach_Said) -> ^Face {
+	if last := &t.faces[t.last]; last.size == size && last.family == family && last.strong == strong && last.said == said {
 		return last
 	}
 	t.clock += 1
 	oldest := 0
 	for &f, i in t.faces[:t.face_count] {
-		if f.size == size && f.family == family && f.strong == strong {
+		if f.size == size && f.family == family && f.strong == strong && f.said == said {
 			f.used = t.clock
 			t.last = i
 			return &f
@@ -102,7 +121,8 @@ face_at :: proc "contextless" (t: ^Type, family: css.Family, size: i32, strong: 
 	}
 	f := &t.faces[oldest]
 	f.family, f.strong, f.size, f.used, f.hinted = family, strong, size, t.clock, {}
-	f.ascent, f.descent = reach_of(font_of(t, f, family), size)
+	f.said = said
+	f.ascent, f.descent = reach_of(font_of(t, f, family), size, said)
 	for &w in f.widths {
 		w = 0xFFFF
 	}
@@ -110,10 +130,16 @@ face_at :: proc "contextless" (t: ^Type, family: css.Family, size: i32, strong: 
 	return f
 }
 
-// Whether letters are drawn twice, as there is no bold font for them. A page cannot forbid it: font-synthesis-weight is not known here, as
-// bold text of a fixed width would look like all other.
+// Whether letters are drawn twice, as there is no bold font for them. A page can only forbid it for a font of its own: that there is
+// none of a fixed width is our lack, and bold text would look like all other. https://www.w3.org/TR/css-fonts-4/#font-synthesis-weight
 @(private)
-is_doubled :: #force_inline proc "contextless" (f: ^Face, s: ^css.Style) -> bool {
+is_doubled :: proc "contextless" (f: ^Face, s: ^css.Style) -> bool {
+	switch s.own.look {
+	case .Any:
+	case .Regular:  return is_strong(s) && s.word[.Synthesis_Weight] != .None
+	case .As_It_Is: return false
+	case .Bold:     return !f.strong
+	}
 	return is_strong(s) && !f.strong
 }
 
@@ -154,7 +180,7 @@ writing_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> (w: Writing) {
 	w.face, w.caps = face_of(t, s), s.word[.Font_Caps]
 	w.letter, w.space = gaps_of(w.face, s)
 	if w.caps != .Normal && w.caps != .Titling_Caps && s.word[.Synthesis_Caps] != .None {
-		w.capital = face_at(t, s.family, face_size(s.size * CAPITAL), w.face.strong)
+		w.capital = face_at(t, s.family, face_size(css.letters_size(s) * CAPITAL), w.face.strong, w.face.said)
 		w.capital_gap, _ = gaps_of(w.capital, s)
 	}
 	return
@@ -253,7 +279,7 @@ char_width :: proc "contextless" (t: ^Type, f: ^Face, char: rune) -> int {
 // A size of 0 is how some pages keep a text for those who hear it.
 @(private)
 is_hidden :: #force_inline proc "contextless" (s: ^css.Style) -> bool {
-	return s.size < 0.5
+	return css.letters_size(s) < 0.5
 }
 
 // How wide a text is, in 1/64 of a pixel

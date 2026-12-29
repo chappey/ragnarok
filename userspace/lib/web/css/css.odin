@@ -23,7 +23,7 @@ Anchor Positioning 1, without position-area and @position-try   https://drafts.c
 Multi-column Layout 1, Fragmentation 3        https://www.w3.org/TR/css-multicol-1/ https://www.w3.org/TR/css-break-3/
 Shapes 1, for shape-outside        https://www.w3.org/TR/css-shapes-1/
 Viewport 1, for zoom               https://drafts.csswg.org/css-viewport/
-Fonts 4, without font-size-adjust, font-synthesis-weight and what a font has to have itself, as its small capitals and ligatures   https://www.w3.org/TR/css-fonts-4/
+Fonts 4, without font-size-adjust and what a font has to have itself, as its small capitals and ligatures. For @font-face see face.odin   https://www.w3.org/TR/css-fonts-4/
 
 The parts that pages made of text need. Left out: movement, filters, fonts from the network,
 @scope and revert-layer. A property or value that is not known here is passed over, as the syntax wants it, and what
@@ -102,10 +102,10 @@ Words :: enum u8 {
 	Column_Rule_Break, Row_Rule_Break, Column_Rule_Seen, Row_Rule_Seen, Rule_Overlap, // see lib:web/layout/gaps.odin
 	Font_Caps, // font-variant-caps
 	Font_Kerning, // letters are never moved towards each other here
-	Synthesis_Style, Synthesis_Caps, Synthesis_Position, // none if a look that the font lacks is not made up
+	Synthesis_Weight, Synthesis_Style, Synthesis_Caps, Synthesis_Position, // none if a look that the font lacks is not made up
 }
 WORDS_INHERITED :: bit_set[Words; u128] {
-	.Font_Caps, .Font_Kerning, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
+	.Font_Caps, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
 	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .Line_Break, .Hanging_Punctuation, .List_Style_Type,
 	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events, .Writing_Mode, .Direction,
 }
@@ -226,6 +226,7 @@ Style :: struct {
 	line_factor: f32, // that many times the size, or LINE_NORMAL
 	weight:      u16,
 	family:      Family,
+	own:         Own_Font, // what the page says of it. See letters_size for how large its letters are
 	decoration:  bit_set[Decoration; u8], // the lines at its texts, whichever element they are from
 	look:        Line_Look, // of those that it brings itself
 	lined:       u32, // the style of the next element around it that brings some to its texts, or 0. That one has more of them
@@ -274,11 +275,6 @@ Continue :: enum u8 {
 }
 
 LINE_NORMAL :: f32(-1) // the height of a line is what the font wants
-
-// The gap between lines that Liberation asks for
-line_gap :: proc "contextless" (family: Family, size: f32) -> f32 {
-	return 0 if family == .Mono else size * 0.033
-}
 UNDER_AUTO  :: f32(-1e6) // a line under a text is where the font wants it
 
 // What few elements have. All of it is as in a sheet, and empty if that says nothing.
@@ -426,6 +422,8 @@ Sheets :: struct {
 	shows_attrs:  bool, // the text of some ::before or ::after has an attr()
 	registered:   [REGISTERED_MOST]Registered,
 	registered_count: int,
+	font_faces:   [FONT_FACES_MOST]Font_Face,
+	font_face_count: int,
 	keyframes:    [KEYFRAMES_MOST]Keyframes,
 	keyframes_count: int,
 	taints:       [TAINTS_MOST]u32, // variables that no picture is made of, by the hash of the name: see taint_add
@@ -471,7 +469,7 @@ Sheets :: struct {
 }
 
 Is_State :: #type proc "contextless" (user_ptr: rawptr, id: Id, state: State) -> bool
-Letters :: #type proc "contextless" (user_ptr: rawptr, family: Family, size: f32) -> Letter_Sizes
+Letters :: #type proc "contextless" (user_ptr: rawptr, family: Family, own: Own_Font, size: f32) -> Letter_Sizes
 
 // What the units ex, cap, ch and lh are for a font, in pixels. https://www.w3.org/TR/css-values-4/#font-relative-lengths
 Letter_Sizes :: struct {
@@ -488,6 +486,7 @@ Root_Font :: struct {
 	zoom:   f32, // Style.zoom of that element
 	line:   f32, // as Sizes.line
 	family: Family,
+	own:    Own_Font,
 }
 
 QUOTES_MOST :: 32 // our choice
@@ -606,7 +605,7 @@ begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, 
 	c.layer, c.layer_count, c.layers[0], c.nest = 0, 1, {}, {}
 	c.item_name = {}
 	c.query, c.query_count, c.container_count, c.has_near = 0, 1, 1, false
-	c.quotes_count, c.asked_count, c.registered_count = 2, 0, 0
+	c.quotes_count, c.asked_count, c.registered_count, c.font_face_count = 2, 0, 0, 0
 	c.keyframes_count = 0
 	c.taint_count, c.starting_taints, c.frames_taint = 0, 0, false
 	c.in_has, c.anchor, c.has_left = false, 0, HAS_ALL_STEPS_MOST
