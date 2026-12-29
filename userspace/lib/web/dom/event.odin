@@ -387,7 +387,10 @@ that a value of a script means, or nil.
 */
 @(private)
 target_in :: proc "contextless" (d: ^Dom, v: Value) -> ^js.Host {
-	if js.is_nullish(v) || v == js.vm_global(&d.vm) {
+	if js.is_nullish(v) {
+		return window_running(d)
+	}
+	if v == js.vm_global(&d.vm) {
 		return d.names
 	}
 	h, is_host := js.as_host(v)
@@ -752,7 +755,7 @@ listener_run :: proc "contextless" (d: ^Dom, e: ^js.Host, current: Value, l: ^Li
 		flags_set(e, flags_of(e) + {.Passive})
 	}
 	defer flags_set(e, flags_of(e) - {.Passive})
-	is_error := l.handler && event_kind(e) == .Error_Event && current == js.object_value(d.names)
+	is_error := l.handler && event_kind(e) == .Error_Event && (current == js.object_value(d.names) || window_in(current) != nil)
 	if !js.is_callable(f) {
 		f, this = handle_event_of(d, f), f
 		if f == js.UNDEFINED {
@@ -836,7 +839,7 @@ handler_find :: proc "contextless" (d: ^Dom, h: ^js.Host, type: Value) -> u16 {
 // An attribute `on...` is another one now, or gone.
 @(private)
 handler_forget :: proc "contextless" (d: ^Dom, id: Id, type: string) {
-	h := d.names if is_for_window(d, id, type) else d.wrappers[id]
+	h := window_of(d, id) if is_for_window(d, id, type) else d.wrappers[id]
 	if h == nil {
 		return
 	}
@@ -862,7 +865,11 @@ handler_get :: proc "contextless" (d: ^Dom, h: ^js.Host, type: Value) -> Value {
 		return d.listeners[at].callback
 	}
 	id := doc(d).body
-	if h != d.names {
+	is_window := h == d.names
+	if w := window_in(js.object_value(h)); w != nil {
+		root, _ := node_in(d, slot(w, W_DOCUMENT)^)
+		id, is_window = document_part(d, root, .Body) if root != 0 else 0, true
+	} else if !is_window {
 		id, _ = node_in(d, js.object_value(h))
 	}
 	if id == 0 || !js.is_string(type) || js.as_string(type).length > 20 {
@@ -873,7 +880,8 @@ handler_get :: proc "contextless" (d: ^Dom, h: ^js.Host, type: Value) -> Value {
 	buffer[0], buffer[1] = 'o', 'n'
 	name := string(buffer[:2 + copy(buffer[2:], js.string_text(js.as_string(type), short[:]))])
 	source, has := attr_of(d, id, name)
-	if !has || is_for_window(d, id, name[2:]) != (h == d.names) {
+	scope := scope_of(d, id)
+	if !has || scope == nil || is_for_window(d, id, name[2:]) != is_window {
 		if at != 0 {
 			listener_free(d, at)
 		}
@@ -890,17 +898,17 @@ handler_get :: proc "contextless" (d: ^Dom, h: ^js.Host, type: Value) -> Value {
 		return js.NULL
 	}
 	params := [?]string{"event", "source", "lineno", "colno", "error"}
-	is_error := h == d.names && name == "onerror"
+	is_error := is_window && name == "onerror"
 	// Names in it are those of the element, its form and the document first.
 	scopes := [3]Value{js.UNDEFINED, js.UNDEFINED, js.UNDEFINED}
-	if h != d.names {
-		scopes[0] = wrap(d, html.ROOT) or_else js.UNDEFINED
+	if !is_window {
+		scopes[0] = wrap(d, owner_of(d, id)) or_else js.UNDEFINED
 		if form := html.form_of(doc(d), id) if doc(d).nodes[id].space == .None && html.control_of(doc(d), id) != .None else 0; form != 0 {
 			scopes[1] = wrap(d, form) or_else js.UNDEFINED
 		}
 		scopes[2] = js.object_value(h)
 	}
-	f, error := js.vm_function(vm, name, params[:5 if is_error else 1], source, d.address, 1, ..scopes[:])
+	f, error := js.vm_function(vm, name, params[:5 if is_error else 1], source, document_address(d, owner_of(d, id)), 1, scope, ..scopes[:])
 	if error != .None {
 		if error != .Thrown {
 			return js.NULL
@@ -947,13 +955,7 @@ handler_target :: proc "contextless" (vm: ^VM, this: Value) -> (d: ^Dom, h: ^js.
 	name := HANDLERS[js.as_int(vm.callee.data[0])][2:]
 	d, h = this_target(vm, this) or_return
 	if id, is_node := node_in(d, js.object_value(h)); is_node && is_for_window(d, id, name) {
-		if root := owner_of(d, id); root == html.ROOT {
-			h = d.names
-		} else if f := frame_with(d, root); f != nil {
-			h = f.window
-		} else {
-			h = nil // a document without a window: there is nothing that could hear of it
-		}
+		h = window_of(d, id) // or nil, if there is nothing that could hear of it
 	}
 	type = js.key_of(vm, name) or_return
 	js.keep(vm, type)
@@ -1008,6 +1010,7 @@ complaint_make :: proc "contextless" (d: ^Dom, caught: js.Caught) -> bool {
 	mark := vm.temps_count
 	defer vm.temps_count = mark
 	js.keep(vm, caught.value)
+	js.keep(vm, caught.global)
 	text := error_said(d, caught.value) or_return
 	name := caught.name
 	if !js.is_string(name) {
@@ -1028,7 +1031,8 @@ complaint_make :: proc "contextless" (d: ^Dom, caught: js.Caught) -> bool {
 		slot(e, E_FIELDS + 2)^, slot(e, E_FIELDS + 3)^ = js.int_value(i32(caught.line)), js.int_value(i32(caught.column))
 		slot(e, E_FIELDS + 4)^ = caught.value
 	}
-	is_fine := dispatch(d, d.names, e) or_return
+	w := window_in(caught.global)
+	is_fine := dispatch(d, w if w != nil else d.names, e) or_return
 	if is_fine {
 		place: [256]u8
 		words, from := js.string_text(text, said[:]), js.string_text(js.as_string(name), place[:])

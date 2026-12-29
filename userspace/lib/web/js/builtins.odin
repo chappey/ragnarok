@@ -177,6 +177,8 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	}
 	vm.global = object_new(vm, Object, .Object, vm.protos[.Object])
 	(vm.global != nil) or_return
+	vm.scope = scope_new(vm, vm.global)
+	(vm.scope != nil) or_return
 	vm.jobs = array_new(vm)
 	(vm.jobs != nil) or_return
 	vm.rejections = array_new(vm)
@@ -1125,7 +1127,7 @@ function_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		put_string(&b, s)
 	}
 	params := builder_done(&b) or_return
-	result = function_from_text(vm, traits, "anonymous", as_string(params), body, "", 1) or_return
+	result = function_from_text(vm, traits, "anonymous", as_string(params), body, "", 1, scope_running(vm)) or_return
 	if vm.new_target != UNDEFINED && vm.new_target != object_value(vm.callee) { // super() in a class
 		usual := Proto.Function
 		if traits != {} {
@@ -1146,7 +1148,7 @@ may_evaluate :: proc "contextless" (vm: ^VM) -> bool {
 // `line` is that of the function itself, whose body begins two lines after it.
 // https://262.ecma-international.org/11.0/#sec-createdynamicfunction
 @(private)
-function_from_text :: proc "contextless" (vm: ^VM, traits: bit_set[Code_Flag; u16], name: string, params, body: ^String, source_name: string, line: u32, scopes: ..Value) -> (result: Value, ok: bool) {
+function_from_text :: proc "contextless" (vm: ^VM, traits: bit_set[Code_Flag; u16], name: string, params, body: ^String, source_name: string, line: u32, scope: ^Scope, scopes: ..Value) -> (result: Value, ok: bool) {
 	b := builder(vm)
 	put_text(&b, "(async function" if .Async in traits else "(function")
 	put_text(&b, "* " if .Generator in traits else " ")
@@ -1160,23 +1162,25 @@ function_from_text :: proc "contextless" (vm: ^VM, traits: bit_set[Code_Flag; u1
 	source := builder_done(&b) or_return
 	text := string_utf8(vm, as_string(source), true) or_return
 	size := string_bytes(body) if .Wide in body.flags else int(body.length)
-	f := function_from_source(vm, text, source_name, line, .Function, len(text) - len(END) - size - len("{\n"), len(scopes))
+	f := function_from_source(vm, text, source_name, line, .Function, len(text) - len(END) - size - len("{\n"), len(scopes), scope = scope)
 	(f != nil) or_return
-	return call(vm, object_value(f), object_value(vm.global), ..scopes)
+	return call(vm, object_value(f), object_value(scope.global), ..scopes)
 }
 
-// What it runs only sees the global variables. A call by the name `eval` runs `direct_eval` instead.
+// What it runs only sees the global variables, those of the scope that it was made for. A call by the name `eval` runs
+// `direct_eval` instead.
 // https://262.ecma-international.org/11.0/#sec-eval-x
 @(private)
 global_eval :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	if !is_string(arg(args, 0)) {
 		return arg(args, 0), true
 	}
+	scope := (^Scope)(as_pointer(vm.callee.data[0])) if vm.callee.data[0] != UNDEFINED else vm.scope
 	may_evaluate(vm) or_return
 	text := string_utf8(vm, as_string(args[0]), true) or_return
-	f := function_from_source(vm, text, "", 1, .Eval)
+	f := function_from_source(vm, text, "", 1, .Eval, scope = scope)
 	(f != nil) or_return
-	return call(vm, object_value(f), object_value(vm.global))
+	return call(vm, object_value(f), object_value(scope.global))
 }
 
 // For a call by the name `eval`, once its arguments are there: what is called in its place, which is the same if it is another

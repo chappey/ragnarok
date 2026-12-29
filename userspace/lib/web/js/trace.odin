@@ -24,6 +24,7 @@ Source :: struct {
 	length:       u32,
 	owner:        u32, // a number of the host, for `VM.on_import`. What a script evaluates has the one of that script
 	module:       ^Module, // that it is the text of, or nil
+	scope:        ^Scope, // where its global variables are
 }
 
 Place :: struct {
@@ -58,7 +59,7 @@ source_new :: proc "contextless" (vm: ^VM, text, name: string, line: u32) -> ^So
 	}
 	s := (^Source)(block_new(vm, .Source, size_of(Source) + len(text)))
 	if s != nil {
-		s.name, s.line, s.length = string_value(of), line, u32(len(text))
+		s.name, s.line, s.length, s.scope = string_value(of), line, u32(len(text)), vm.scope
 		intrinsics.mem_copy_non_overlapping(rawptr(uintptr(s) + size_of(Source)), raw_data(text), len(text))
 		vm.fuel -= i64(len(text) >> 6)
 	}
@@ -124,6 +125,15 @@ error_object_new :: proc "contextless" (vm: ^VM, proto: ^Object) -> ^Error_Objec
 		e.stack = UNDEFINED
 	}
 	return e
+}
+
+// The global object of the script that has made an error, or UNDEFINED if that is not known
+vm_error_global :: proc "contextless" (v: Value) -> Value {
+	if !is_object(v) || as_object(v).kind != .Error {
+		return UNDEFINED
+	}
+	e := (^Error_Object)(as_object(v))
+	return object_value(e.trace[0].source.scope.global) if e.steps > 0 && e.trace[0].source != nil else UNDEFINED
 }
 
 // Notes which functions run. `first` goes in front of them, if it is somewhere. The error has to be kept by something.

@@ -81,7 +81,7 @@ begin_call :: proc "contextless" (vm: ^VM, count: int) -> (pushed: bool, ok: boo
 	// https://262.ecma-international.org/11.0/#sec-ordinarycallbindthis
 	if this := vm.stack[at + 1]; !is_object(this) && f.code.traits & {.Strict, .Arrow} == {} {
 		if is_nullish(this) {
-			vm.stack[at + 1] = object_value(vm.global)
+			vm.stack[at + 1] = object_value(f.code.source.scope.global)
 		} else {
 			o := to_object(vm, this) or_return
 			vm.stack[at + 1] = object_value(o)
@@ -560,29 +560,29 @@ value_text :: proc "contextless" (v: Value, buffer: []u8) -> string {
 LEXICAL_HINT :: 1 << 31
 
 @(private="file")
-global_get :: proc "contextless" (vm: ^VM, name: Value, hint: ^u32, maybe: bool) -> (value: Value, ok: bool) {
+global_get :: proc "contextless" (vm: ^VM, scope: ^Scope, name: Value, hint: ^u32, maybe: bool) -> (value: Value, ok: bool) {
 	buffer: [64]u8
-	if entry := table_find(&vm.lexicals, name); entry != nil {
+	if entry := table_find(&scope.lexicals, name); entry != nil {
 		if entry.value == HOLE {
 			return UNDEFINED, throw_error(vm, .Reference_Error, "Cannot access '%s' before initialization", key_text(name, buffer[:]))
 		}
-		hint^ = LEXICAL_HINT | u32((uintptr(entry) - uintptr(vm.lexicals.entries)) / size_of(Entry))
+		hint^ = LEXICAL_HINT | u32((uintptr(entry) - uintptr(scope.lexicals.entries)) / size_of(Entry))
 		return entry.value, true
 	}
-	if entry := table_find(&vm.global.table, name); entry != nil && .Accessor not_in entry.flags {
-		hint^ = u32((uintptr(entry) - uintptr(vm.global.table.entries)) / size_of(Entry))
+	if entry := table_find(&scope.global.table, name); entry != nil && .Accessor not_in entry.flags {
+		hint^ = u32((uintptr(entry) - uintptr(scope.global.table.entries)) / size_of(Entry))
 		return entry.value, true
 	}
-	if !maybe && !has_key(vm, vm.global, name) {
+	if !maybe && !has_key(vm, scope.global, name) {
 		return UNDEFINED, throw_error(vm, .Reference_Error, "%s is not defined", key_text(name, buffer[:]))
 	}
-	return get_from(vm, vm.global, name, object_value(vm.global))
+	return get_from(vm, scope.global, name, object_value(scope.global))
 }
 
 @(private="file")
-global_set :: proc "contextless" (vm: ^VM, name, value: Value, strict: bool) -> bool {
+global_set :: proc "contextless" (vm: ^VM, scope: ^Scope, name, value: Value, strict: bool) -> bool {
 	buffer: [64]u8
-	if entry := table_find(&vm.lexicals, name); entry != nil {
+	if entry := table_find(&scope.lexicals, name); entry != nil {
 		if entry.value == HOLE {
 			return throw_error(vm, .Reference_Error, "Cannot access '%s' before initialization", key_text(name, buffer[:]))
 		}
@@ -592,44 +592,44 @@ global_set :: proc "contextless" (vm: ^VM, name, value: Value, strict: bool) -> 
 		entry.value = value
 		return true
 	}
-	if entry := table_find(&vm.global.table, name); entry != nil && entry.flags & {.Writable, .Accessor} == {.Writable} {
+	if entry := table_find(&scope.global.table, name); entry != nil && entry.flags & {.Writable, .Accessor} == {.Writable} {
 		entry.value = value
 		return true
 	}
-	if strict && !has_key(vm, vm.global, name) {
+	if strict && !has_key(vm, scope.global, name) {
 		return throw_error(vm, .Reference_Error, "%s is not defined", key_text(name, buffer[:]))
 	}
-	return set(vm, object_value(vm.global), name, value, strict)
+	return set(vm, object_value(scope.global), name, value, strict)
 }
 
 // https://262.ecma-international.org/11.0/#sec-globaldeclarationinstantiation
 @(private="file")
-global_define :: proc "contextless" (vm: ^VM, op: Op, name, value: Value, code: ^Code) -> bool {
+global_define :: proc "contextless" (vm: ^VM, scope: ^Scope, op: Op, name, value: Value, code: ^Code) -> bool {
 	buffer: [64]u8
-	lexical := table_find(&vm.lexicals, name)
-	own := table_find(&vm.global.table, name)
+	lexical := table_find(&scope.lexicals, name)
+	own := table_find(&scope.global.table, name)
 	if op == .Define_Lexical || op == .Define_Constant {
 		if lexical != nil || own != nil && .Configurable not_in own.flags {
 			return throw_error(vm, .Syntax_Error, "Identifier '%s' has already been declared", key_text(name, buffer[:]))
 		}
-		entry := table_add(vm, &vm.lexicals, name, HOLE)
+		entry := table_add(vm, &scope.lexicals, name, HOLE)
 		(entry != nil) or_return
 		entry.flags = {.Writable} if op == .Define_Lexical else {}
-		vm.lexical_version += 1
+		scope.lexical_version += 1
 		return true
 	}
 	if lexical != nil {
 		return throw_error(vm, .Syntax_Error, "Identifier '%s' has already been declared", key_text(name, buffer[:]))
 	}
 	if own == nil { // What an `eval` declares can be deleted.
-		return entry_add(vm, vm.global, name, value, PLAIN if .Eval_Vars in code.traits else {.Writable, .Enumerable}) != nil
+		return entry_add(vm, scope.global, name, value, PLAIN if .Eval_Vars in code.traits else {.Writable, .Enumerable}) != nil
 	}
 	if op == .Define_Function {
 		// https://262.ecma-international.org/11.0/#sec-createglobalfunctionbinding
 		if .Configurable in own.flags {
-			return define(vm, vm.global, name, value, PLAIN if .Eval_Vars in code.traits else {.Writable, .Enumerable})
+			return define(vm, scope.global, name, value, PLAIN if .Eval_Vars in code.traits else {.Writable, .Enumerable})
 		}
-		return set(vm, object_value(vm.global), name, value)
+		return set(vm, object_value(scope.global), name, value)
 	}
 	return true
 }
@@ -637,16 +637,16 @@ global_define :: proc "contextless" (vm: ^VM, op: Op, name, value: Value, code: 
 // Whether a script can have a global variable of this name. If not, nothing of its variables is declared.
 // https://262.ecma-international.org/11.0/#sec-candeclareglobalfunction
 @(private="file")
-global_can_define :: proc "contextless" (vm: ^VM, name: Value, kind: Global_Kind) -> bool {
+global_can_define :: proc "contextless" (vm: ^VM, scope: ^Scope, name: Value, kind: Global_Kind) -> bool {
 	buffer: [64]u8
-	own := table_find(&vm.global.table, name)
-	if table_find(&vm.lexicals, name) != nil || kind == .Lexical && own != nil && .Configurable not_in own.flags {
+	own := table_find(&scope.global.table, name)
+	if table_find(&scope.lexicals, name) != nil || kind == .Lexical && own != nil && .Configurable not_in own.flags {
 		return throw_error(vm, .Syntax_Error, "Identifier '%s' has already been declared", key_text(name, buffer[:]))
 	}
 	if kind == .Lexical {
 		return true
 	}
-	can := own != nil || .Closed not_in vm.global.flags
+	can := own != nil || .Closed not_in scope.global.flags
 	if own != nil && kind == .Function && .Configurable not_in own.flags {
 		can = own.flags & {.Accessor, .Writable, .Enumerable} == {.Writable, .Enumerable}
 	}
@@ -894,6 +894,7 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 		code := frame.function.code
 		insts := code.insts
 		constants := code.constants
+		scope := code.source.scope
 		slots := ([^]Value)(&vm.stack[frame.base])
 		sp := ([^]Value)(&vm.stack[vm.top])
 		pc := frame.pc
@@ -1018,11 +1019,11 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					hint, version := insts[pc], insts[pc + 1]
 					pc += 2
 					if hint & LEXICAL_HINT != 0 {
-						sp[0] = vm.lexicals.entries[hint & (LEXICAL_HINT - 1)].value // only there once it has a value
+						sp[0] = scope.lexicals.entries[hint & (LEXICAL_HINT - 1)].value // only there once it has a value
 						sp = sp[1:]
 						continue
 					}
-					if t := &vm.global.table; version == vm.lexical_version && hint < t.count {
+					if t := &scope.global.table; version == scope.lexical_version && hint < t.count {
 						if entry := &t.entries[hint]; entry.key == name && .Accessor not_in entry.flags {
 							sp[0] = entry.value
 							sp = sp[1:]
@@ -1030,8 +1031,8 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 						}
 					}
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
-					insts[pc - 1] = vm.lexical_version
-					v, ok := global_get(vm, name, &insts[pc - 2], op == .Get_Global_Maybe)
+					insts[pc - 1] = scope.lexical_version
+					v, ok := global_get(vm, scope, name, &insts[pc - 2], op == .Get_Global_Maybe)
 					if !ok {
 						break failed
 					}
@@ -1039,17 +1040,17 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					sp = sp[1:]
 				case .Set_Global:
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
-					if !global_set(vm, constants[operand], below(sp, 1)[0], .Strict in code.traits) {
+					if !global_set(vm, scope, constants[operand], below(sp, 1)[0], .Strict in code.traits) {
 						break failed
 					}
 				case .Define_Lexical, .Define_Constant, .Define_Var:
 					vm.top, vm.temps_count = top_of(stack, sp), temps
-					if !global_define(vm, op, constants[operand], UNDEFINED, code) {
+					if !global_define(vm, scope, op, constants[operand], UNDEFINED, code) {
 						break failed
 					}
 				case .Define_Function:
 					vm.top, vm.temps_count = top_of(stack, sp), temps
-					if !global_define(vm, op, constants[operand], below(sp, 1)[0], code) {
+					if !global_define(vm, scope, op, constants[operand], below(sp, 1)[0], code) {
 						break failed
 					}
 					sp = below(sp, 1)
@@ -1057,7 +1058,7 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					kind := Global_Kind(insts[pc])
 					pc += 1
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
-					if !global_can_define(vm, constants[operand], kind) {
+					if !global_can_define(vm, scope, constants[operand], kind) {
 						break failed
 					}
 				case .Define_Inside:
@@ -1070,10 +1071,10 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					sp = below(sp, 1 if is_function else 0)
 				case .Delete_Global:
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
-					deleted := table_find(&vm.lexicals, constants[operand]) == nil
+					deleted := table_find(&scope.lexicals, constants[operand]) == nil
 					if deleted {
 						ok: bool
-						deleted, ok = delete_key(vm, vm.global, constants[operand], false)
+						deleted, ok = delete_key(vm, scope.global, constants[operand], false)
 						if !ok {
 							break failed
 						}
@@ -1082,7 +1083,7 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					sp = sp[1:]
 				case .Eval:
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
-					scope := (^Function)(as_object(below(sp, 1)[0]))
+					inside := (^Function)(as_object(below(sp, 1)[0]))
 					sp = below(sp, 1)
 					text := UNDEFINED
 					f := below(sp, abs(operand) + 2)
@@ -1093,14 +1094,14 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 							text = list.items[0]
 						}
 					}
-					called, ok := direct_eval(vm, f[0], text, scope)
+					called, ok := direct_eval(vm, f[0], text, inside)
 					if !ok {
 						break failed
 					}
 					f[0] = called
 				case .Put_Lexical:
 					sp = below(sp, 1)
-					if entry := table_find(&vm.lexicals, constants[operand]); entry != nil {
+					if entry := table_find(&scope.lexicals, constants[operand]); entry != nil {
 						entry.value = sp[0]
 					}
 				case .Throw_Constant:

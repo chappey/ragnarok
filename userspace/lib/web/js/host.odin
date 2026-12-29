@@ -200,7 +200,11 @@ vm_define_class :: proc "contextless" (vm: ^VM, class: ^Class) -> bool {
 
 // What the engine or a class of the host has as a global variable, unless a script has put something else there. It runs none.
 vm_builtin :: proc "contextless" (vm: ^VM, key: Value) -> (value: Value, has: bool) {
-	if !is_string(key) || table_find(&vm.global.table, key) == nil {
+	if !is_string(key) {
+		return
+	}
+	t := &vm.global.table
+	if entry := table_find(t, key); entry == nil || uintptr(entry) >= uintptr(&t.entries[vm.builtins]) {
 		return
 	}
 	found := find_own(vm, vm.global, key) or_return
@@ -343,6 +347,71 @@ lazy_make :: proc "contextless" (vm: ^VM, entry: ^Entry) -> bool {
 	return true
 }
 
+// -- Scopes --
+
+// Global variables: those of the page, or of a document in a frame of it. All else is shared, as the classes are, so there is one
+// realm. Each script belongs to one of them, with all functions in it and what they evaluate.
+// https://262.ecma-international.org/11.0/#sec-global-environment-records
+Scope :: struct {
+	using header:    Header,
+	global:          ^Object, // whose properties are the variables
+	lexicals:        Table, // what let, const and class declare outside of functions
+	lexical_version: u32, // changes with each of them, as one can hide a property of the global object
+}
+
+@(private)
+scope_new :: proc "contextless" (vm: ^VM, global: ^Object) -> ^Scope {
+	s := (^Scope)(block_new(vm, .Scope, size_of(Scope)))
+	if s != nil {
+		s.global, s.lexical_version = global, 1
+	}
+	return s
+}
+
+// Has scripts run with an object of the host as their global one. `find` of that has to give what `vm_builtin` knows. What was
+// put into it before stays only if it `keeps` that. The host marks the scope while collecting, by `scope_value`.
+vm_scope_new :: proc "contextless" (vm: ^VM, global: ^Object, keeps: bool) -> (scope: ^Scope, ok: bool) {
+	mark := vm.temps_count
+	defer vm.temps_count = mark
+	scope = scope_new(vm, global)
+	(scope != nil) or_return
+	if !keeps {
+		global.table = {}
+	}
+	own := native_new(vm, vm.names[.Eval], global_eval, 1)
+	(own != nil) or_return
+	own.data[0] = scope_value(scope)
+	define(vm, global, vm.names[.Eval], object_value(own), HIDDEN) or_return
+	for name in ([3]string{"undefined", "NaN", "Infinity"}) { // the only ones that `vm_builtin` leaves out
+		key := key_of(vm, name) or_return
+		if table_find(&global.table, key) == nil {
+			(entry_add(vm, global, key, table_find(&vm.global.table, key).value, {}) != nil) or_return
+		}
+	}
+	keep_block(vm, scope)
+	return scope, true
+}
+
+scope_value :: proc "contextless" (scope: ^Scope) -> Value {
+	return pointer_value(.Internal, scope)
+}
+
+// Of the script that runs, or that of the page if none does
+scope_running :: proc "contextless" (vm: ^VM) -> ^Scope {
+	return vm.frames[vm.frame_count - 1].function.code.source.scope if vm.frame_count > 0 else vm.scope
+}
+
+// The global object for a function: of the script that it is from, or that of the page
+vm_global_of :: proc "contextless" (vm: ^VM, f: Value) -> Value {
+	code := (^Function)(as_object(f)).code if is_callable(f) else nil
+	return object_value(code.source.scope.global if code != nil else vm.global)
+}
+
+// All that the global object has by now is for each scope. What the host puts there later is for the page alone.
+vm_builtins_end :: proc "contextless" (vm: ^VM) {
+	vm.builtins = vm.global.table.count
+}
+
 // -- Collecting --
 
 /*
@@ -383,6 +452,7 @@ Caught :: struct {
 	value:        Value,
 	line, column: u32, // 0 if it is not known
 	name:         Value, // a string, of the script that threw it, as `vm_eval` got it, or UNDEFINED
+	global:       Value, // the global object of that script, or UNDEFINED
 }
 
 /*
@@ -404,6 +474,7 @@ vm_call_guarded :: proc "contextless" (vm: ^VM, f, this: Value, args: ..Value) -
 	leave(vm, temps, result)
 	keep(vm, caught.value)
 	keep(vm, caught.name)
+	keep(vm, caught.global)
 	return result, caught, threw, vm.error == .None
 }
 
@@ -434,7 +505,9 @@ vm_promise_wait :: proc "contextless" (vm: ^VM, p: ^Promise, f: Value) -> bool {
 @(private="file")
 caught_take :: proc "contextless" (vm: ^VM) -> (caught: Caught, ok: bool) {
 	caught.line, caught.column = place_find(vm, vm.error_place)
-	caught.name = keep(vm, vm.error_place.source.name) if vm.error_place.source != nil else UNDEFINED
+	if from := vm.error_place.source; from != nil {
+		caught.name, caught.global = keep(vm, from.name), keep(vm, object_value(from.scope.global))
+	}
 	caught.value, ok = exception_take(vm)
 	return caught if ok else {}, ok
 }

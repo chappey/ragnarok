@@ -25,7 +25,6 @@ charset_in :: proc "contextless" (value: string) -> charset.Encoding {
 
 // https://html.spec.whatwg.org/multipage/parsing.html#determining-the-character-encoding, where the first 1024 bytes
 // are searched for a <meta>. Here any charset= in one of them counts, whatever stands around it.
-@(private)
 charset_guess :: proc "contextless" (data: []u8) -> charset.Encoding {
 	start := string(data[:min(len(data), 1024)])
 	for i := 0; i + 6 < len(start); i += 1 {

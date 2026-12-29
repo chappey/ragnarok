@@ -24,13 +24,14 @@ Kind :: enum u8 {
 	Connect, // the address that a script asks for something, as with `fetch`
 	Worker, // the address of the script of a worker
 	Media, // the address of the file of an <audio> or <video>
+	Frame, // the address of the page in an <iframe>
 }
 
 Ask :: struct {
 	kind:      Kind,
 	page:      string, // the address that the policy came from
 	text:      string, // what would run, for all but Address
-	address:   string, // only for that, for Connect, for Worker and for Media, whole. That of a WebSocket with http or https
+	address:   string, // only for that, for Connect, Worker, Media and Frame, whole. That of a WebSocket with http or https
 	nonce:     string, // of the element, or ""
 	by_parser: bool, // the element stands in the page as it was sent, and no script has put it there
 	moved:     bool, // the server of the script has sent us on to `address`
@@ -76,7 +77,7 @@ needed :: proc "contextless" (into: []u8, text: string) -> (count: int, ok: bool
 			rule := cut(&policy, ';')
 			after := rule
 			name := word_next(&after)
-			if strings.starts_fold(name, "script-src") || strings.equal_fold(name, "default-src") || strings.equal_fold(name, "connect-src") || strings.equal_fold(name, "media-src") || strings.equal_fold(name, "worker-src") || strings.equal_fold(name, "child-src") || strings.equal_fold(name, "sandbox") {
+			if strings.starts_fold(name, "script-src") || strings.equal_fold(name, "default-src") || strings.equal_fold(name, "connect-src") || strings.equal_fold(name, "media-src") || strings.equal_fold(name, "frame-src") || strings.equal_fold(name, "worker-src") || strings.equal_fold(name, "child-src") || strings.equal_fold(name, "sandbox") {
 				put(into, &count, rule, ';') or_return
 			}
 		}
@@ -140,6 +141,9 @@ allows_one :: proc "contextless" (policy: string, ask: Ask, in_page: bool) -> bo
 	if ask.kind == .Media { // https://www.w3.org/TR/CSP3/#directive-media-src
 		names = {"media-src", "default-src", "default-src", "default-src"}
 	}
+	if ask.kind == .Frame { // https://www.w3.org/TR/CSP3/#directive-frame-src
+		names = {"frame-src", "child-src", "default-src", "default-src"}
+	}
 	list, has := "", false
 	best := len(names)
 	rest := policy
@@ -165,7 +169,7 @@ allows_one :: proc "contextless" (policy: string, ask: Ask, in_page: bool) -> bo
 	#partial switch ask.kind {
 	case .Address: return allows_address(list, ask)
 	case .Eval:    return has_word(list, "'unsafe-eval'")
-	case .Connect, .Media: return is_listed(list, ask)
+	case .Connect, .Media, .Frame: return is_listed(list, ask)
 	case .Worker:  return allows_address(list, ask) if best == 2 else is_listed(list, ask)
 	}
 	return allows_text(list, ask)

@@ -164,7 +164,9 @@ Hooks :: struct {
 	now:       proc "contextless" (user_ptr: rawptr) -> f64, // milliseconds since the page began
 	// At least so many bytes right behind the memory that `open` got. How many it gives, or 0. Also in the middle of a script
 	more:      proc "contextless" (user_ptr: rawptr, bytes: int) -> int,
-	// A script that has an address is in the page now. It is run with `script_run` when it is there.
+	// A script that has an address is in the page or in a frame now. It is run with `script_run` when it is there, or else `script_fail` says
+	// so. It can also be an <iframe> or <frame> whose `src` is of this site: then `script_run` wants its page. Asked again for the
+	// same one, only the last address counts. `script_address` has it.
 	fetch:     proc "contextless" (user_ptr: rawptr, script: html.Ref),
 	// The text of a module at that address, for which `module_came` is called later. `nonce` is that of the <script> that wants it,
 	// up to NONCE_BYTES_MOST, or "".

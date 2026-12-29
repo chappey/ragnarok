@@ -87,7 +87,7 @@ message_take :: proc "contextless" (d: ^Dom, message, options: Value) -> (copied
 }
 
 @(private)
-message_send :: proc "contextless" (d: ^Dom, target: ^js.Host, data, ports: Value, is_window: bool) -> bool {
+message_send :: proc "contextless" (d: ^Dom, target: ^js.Host, data, ports: Value, source := js.UNDEFINED) -> bool {
 	vm := &d.vm
 	js.keep(vm, js.object_value(target))
 	type := text_value(vm, "message") or_return
@@ -96,10 +96,10 @@ message_send :: proc "contextless" (d: ^Dom, target: ^js.Host, data, ports: Valu
 	js.keep(vm, js.object_value(e))
 	field_put(e, .Message_Event, "data", data)
 	field_put(e, .Message_Event, "ports", ports)
-	if is_window {
+	if source != js.UNDEFINED { // It is for a window.
 		origin := address_part(vm, d.address, 8) or_return
 		field_put(e, .Message_Event, "origin", origin)
-		field_put(e, .Message_Event, "source", js.vm_global(vm))
+		field_put(e, .Message_Event, "source", source)
 	}
 	_ = dispatch(d, target, e) or_return
 	return true
@@ -136,7 +136,7 @@ port_run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	copy(queue.items[:queue.count - 2], queue.items[2:queue.count])
 	queue.count -= 2
 	queue.length = queue.count
-	return js.UNDEFINED, message_send(of(vm), h, data, ports, false)
+	return js.UNDEFINED, message_send(of(vm), h, data, ports)
 }
 
 @(private)
@@ -194,13 +194,14 @@ window_post :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 			reaches = origin_write(whole, theirs[:]) == origin_write(d.address, ours[:])
 		}
 	}
-	w := window_in(this)
+	from := window_running(d)
+	w := window_in(this if !js.is_nullish(this) else js.object_value(from))
 	if w != nil && slot(w, W_DOCUMENT)^ == js.NULL {
 		reaches = false // nobody listens there
 	}
 	data, ports := message_take(d, args[0], options) or_return
 	if reaches {
-		_ = later(d, window_message_run, data, ports, this if w != nil else js.NULL) or_return
+		_ = later(d, window_message_run, data, ports, js.object_value(w) if w != nil else js.NULL, target_shown(d, js.object_value(from))) or_return
 	}
 	return js.UNDEFINED, true
 }
@@ -208,7 +209,7 @@ window_post :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 @(private)
 window_message_run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	w := window_in(args[2])
-	return js.UNDEFINED, message_send(of(vm), w if w != nil else of(vm).names, args[0], args[1], true)
+	return js.UNDEFINED, message_send(of(vm), w if w != nil else of(vm).names, args[0], args[1], args[3])
 }
 
 // -- requestIdleCallback -- https://w3c.github.io/requestidlecallback/

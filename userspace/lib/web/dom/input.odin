@@ -35,7 +35,8 @@ Press :: struct {
 
 @(private)
 Sent :: struct {
-	id:      Id, // 0 is the window
+	id:      Id, // 0 is the window,
+	window:  ^js.Host, // that of a frame, or nil
 	which:   Interface,
 	type:    string,
 	flags:   Event_Flags,
@@ -48,7 +49,7 @@ Sent :: struct {
 sent :: proc "contextless" (d: ^Dom, s: Sent) -> bool {
 	send :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 		s := (^Sent)(data)
-		target := d.names
+		target := s.window if s.window != nil else d.names
 		if s.id != 0 {
 			v := wrap(d, s.id) or_return
 			target, _ = js.as_host(v)

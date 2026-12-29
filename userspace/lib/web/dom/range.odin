@@ -18,7 +18,7 @@ event, `modify` and `getComposedRanges`.
 */
 
 @(private)
-LIVES_MOST :: 1024 // our choice: ranges and iterators that a script has at once
+LIVES_MOST :: 8192 // our choice: ranges and iterators that a script has at once
 
 @(private = "file")
 START  :: 0 // slots of a range: the node, and behind it the offset

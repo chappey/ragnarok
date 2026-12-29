@@ -291,9 +291,9 @@ VM :: struct {
 	last_match:       Last_Match,
 	protos:           [Proto]^Object,
 
-	global:           ^Object,
-	lexicals:         Table, // what let, const and class declare outside of functions
-	lexical_version:  u32, // changes with each of them, as one can hide a property of the global object
+	global:           ^Object, // that of `scope`
+	scope:            ^Scope, // the global variables of whatever has none of its own
+	builtins:         u32, // so many entries of `global` are from the engine and the classes of the host, see `vm_builtins_end`
 	jobs:             ^Array, // that wait for vm_drain_microtasks
 	jobs_done:        u32, // of those
 	is_draining:      bool, // they run
@@ -333,7 +333,6 @@ vm_init :: proc "contextless" (vm: ^VM, memory: []u8, seed: u64 = 0) -> bool {
 	vm.granules = u32(min((end - start) / GRANULE, uintptr(GRANULES_MOST)))
 	vm.frontier = 1
 	vm.limit = vm.granules / 2
-	vm.lexical_version = 1
 	vm.fuel, vm.stack_bytes, vm.modules_most = FUEL, STACK_BYTES, MODULES_MOST
 	vm.random.state = seed
 	return setup(vm)
@@ -416,12 +415,13 @@ That, like any Value that the host gets or makes, stays as it is until the next 
 `vm_drain_microtasks` returns. After that it is only there if something that the VM keeps refers to it, or `vm_retain` was
 told. A host that makes hundreds of them between two calls sets `VM.temps_count` back itself, as natives do (heap.odin).
 */
-vm_eval :: proc "contextless" (vm: ^VM, source: string, name := "", line: u32 = 1, owner: u32 = 0) -> (result: Value, error: Error) {
+vm_eval :: proc "contextless" (vm: ^VM, source: string, name := "", line: u32 = 1, owner: u32 = 0, scope: ^Scope = nil) -> (result: Value, error: Error) {
 	enter(vm)
 	temps := vm.temps_count
-	f := function_from_source(vm, source, name, line, owner = owner)
+	scope := scope if scope != nil else vm.scope
+	f := function_from_source(vm, source, name, line, owner = owner, scope = scope)
 	if f != nil {
-		result, _ = call(vm, object_value(f), object_value(vm.global))
+		result, _ = call(vm, object_value(f), object_value(scope.global))
 	}
 	return leave(vm, temps, result)
 }
@@ -449,7 +449,7 @@ owner_running :: proc "contextless" (vm: ^VM) -> u32 {
 // body behind `brace`: whatever else the text is, it is none if there are others or it ends earlier. `around` is what a direct
 // `eval` is in. `module` gets what the text of one says about others.
 @(private)
-function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u32, goal := Goal.Script, brace := 0, scopes := 0, around: ^Function = nil, module: ^Module = nil, owner: u32 = 0) -> ^Function {
+function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u32, goal := Goal.Script, brace := 0, scopes := 0, around: ^Function = nil, module: ^Module = nil, owner: u32 = 0, scope: ^Scope = nil) -> ^Function {
 	if len(text) >= 1 << 31 {
 		abort(vm, .Out_Of_Memory)
 		return nil
@@ -464,6 +464,11 @@ function_from_source :: proc "contextless" (vm: ^VM, text, name: string, line: u
 		return nil
 	}
 	source.owner = owner
+	if scope != nil {
+		source.scope = scope
+	} else if around != nil {
+		source.scope = around.code.source.scope
+	}
 	if goal == .Eval || goal == .Function {
 		source.owner = owner_running(vm)
 	}
@@ -522,10 +527,10 @@ Makes a function from its body, as for `onclick="..."` in a page. This is for te
 
 What the body does not declare itself is looked for in `scopes` before the global variables, from the last to the first. HTML
 wants the document, the form that the element belongs to, and the element. One that is no object, such as the form of an
-element without one, is passed over.
+element without one, is passed over. `scope` has the global variables, or nil for those of the page.
 https://html.spec.whatwg.org/multipage/webappapis.html#getting-the-current-value-of-the-event-handler
 */
-vm_function :: proc "contextless" (vm: ^VM, name: string, params: []string, body: string, source_name := "", line: u32 = 1, scopes: ..Value) -> (result: Value, error: Error) {
+vm_function :: proc "contextless" (vm: ^VM, name: string, params: []string, body: string, source_name := "", line: u32 = 1, scope: ^Scope = nil, scopes: ..Value) -> (result: Value, error: Error) {
 	enter(vm)
 	temps := vm.temps_count
 	if len(scopes) > WITHS_MOST {
@@ -542,7 +547,7 @@ vm_function :: proc "contextless" (vm: ^VM, name: string, params: []string, body
 	}
 	if head, ok := builder_done(&list); ok {
 		if text := string_new(vm, body); text != nil {
-			result, _ = function_from_text(vm, {}, name, as_string(head), text, source_name, line - 2, ..scopes) // The line can wrap.
+			result, _ = function_from_text(vm, {}, name, as_string(head), text, source_name, line - 2, scope if scope != nil else vm.scope, ..scopes) // The line can wrap.
 		}
 	}
 	return leave(vm, temps, result)

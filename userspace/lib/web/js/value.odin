@@ -19,7 +19,7 @@ Tag :: enum u64 {
 	String,
 	Symbol,
 	Big_Int, // bigint.odin
-	Internal, // Cell, Accessor or Code: never seen by a script
+	Internal, // Cell, Accessor, Code or Scope: never seen by a script
 	Int,
 }
 
@@ -156,6 +156,7 @@ Kind :: enum u8 {
 	Code,
 	Values,
 	Source,
+	Scope,
 	Big_Int,
 	// From here on it is an Object.
 	Object,

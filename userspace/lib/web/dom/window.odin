@@ -97,6 +97,7 @@ window_make :: proc "contextless" (d: ^Dom) -> bool {
 		vm.temps_count = 0
 		return true
 	}
+	js.vm_builtins_end(vm)
 	js.vm_set_prop(vm, js.vm_global(vm), "HTMLDocument", js.vm_get_prop(vm, js.vm_global(vm), "Document") or_else js.UNDEFINED)
 	vm.temps_count = 0
 	return true
@@ -435,7 +436,9 @@ timer_make :: proc "contextless" (vm: ^VM, args: []Value, repeats: bool) -> (res
 		delay = max(delay, 4)
 	}
 	list := js.UNDEFINED
-	if len(args) > 2 {
+	if js.is_string(f) {
+		list = js.scope_value(js.scope_running(vm))
+	} else if len(args) > 2 {
 		a := js.array_of(vm, ..args[2:])
 		(a != nil) or_return
 		list = js.object_value(a)
@@ -538,7 +541,7 @@ timer_run :: proc "contextless" (d: ^Dom, frames := true) -> (ran: bool) {
 	js.keep(vm, t.callback)
 	js.keep(vm, t.args)
 	args: []Value
-	if t.args != js.UNDEFINED {
+	if t.args != js.UNDEFINED && !js.is_string(t.callback) {
 		list := (^js.Array)(js.as_object(t.args))
 		args = list.items[:list.count]
 	}
@@ -550,9 +553,9 @@ timer_run :: proc "contextless" (d: ^Dom, frames := true) -> (ran: bool) {
 	eval_look(d)
 	if js.is_string(t.callback) {
 		if text, ok := js.string_utf8(vm, js.as_string(t.callback)); ok {
-			script_do(d, 0, text, d.address)
+			script_do(d, 0, text, d.address, (^js.Scope)(js.as_pointer(t.args)))
 		}
-	} else if _, caught, threw, ok := js.vm_call_guarded(vm, t.callback, js.vm_global(vm), ..args); ok && threw {
+	} else if _, caught, threw, ok := js.vm_call_guarded(vm, t.callback, js.vm_global_of(vm, t.callback), ..args); ok && threw {
 		complain(d, caught)
 	}
 	d.timer_depth = 0
@@ -627,7 +630,8 @@ rejection_tell :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 	type := text_value(vm, "rejectionhandled" if r.is_handled else "unhandledrejection") or_return
 	e := event_make(d, .Rejection_Event, type, {.Ready, .Trusted, .Cancelable}) or_return
 	slot(e, E_FIELDS)^, slot(e, E_FIELDS + 1)^ = r.promise, r.reason
-	is_fine := dispatch(d, d.names, e) or_return
+	w := window_in(js.vm_error_global(r.reason))
+	is_fine := dispatch(d, w if w != nil else d.names, e) or_return
 	if is_fine && !r.is_handled {
 		s := error_said(d, r.reason) or_return
 		buffer: [512]u8
@@ -743,11 +747,11 @@ scripts_start :: proc "contextless" (d: ^Dom, first, last: Id) -> bool {
 			vm.temps_count = temps
 			continue
 		}
-		if !is_in_page(d, id) || !bit(d.fresh[:], id) {
+		if !is_shown(d, id) || !bit(d.fresh[:], id) || scope_of(d, id) == nil {
 			continue
 		}
 		kind := script_kind(d, id)
-		if kind == .None {
+		if kind == .None || kind != .Classic && !is_in_page(d, id) { // a frame has no modules
 			continue
 		}
 		_, has := attr_of(d, id, "src")
@@ -772,7 +776,7 @@ scripts_start :: proc "contextless" (d: ^Dom, first, last: Id) -> bool {
 }
 
 // What is in elements in a <script> does not count.
-@(private = "file")
+@(private)
 has_own_text :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 	doc := doc(d)
 	for at := doc.nodes[id].first; at != 0; at = doc.nodes[at].next {
@@ -805,34 +809,41 @@ script_inline :: proc "contextless" (d: ^Dom, id: Id) -> bool {
 		say(d, "The site does not allow a script that stands in this page")
 		return true
 	}
-	return script_do(d, id, text, d.address)
+	return script_do(d, id, text, document_address(d, owner_of(d, id)))
 }
 
-
-// `text` is copied before any of it runs. False if the script has to end.
+// `text` is copied before any of it runs. False if the script has to end. One that is in no element belongs to the page, if `scope`
+// is nil.
 @(private)
-script_do :: proc "contextless" (d: ^Dom, id: Id, text, name: string) -> bool {
+script_do :: proc "contextless" (d: ^Dom, id: Id, text, name: string, scope: ^js.Scope = nil) -> bool {
 	if d.ended != .None {
 		return false
 	}
 	vm := &d.vm
+	scope := scope
+	if id != 0 {
+		if scope = scope_of(d, id); scope == nil { // its frame is gone
+			return true
+		}
+	}
 	before := js.keep(vm, d.script)
 	defer d.script = before
 	d.script = js.NULL
 	if id != 0 {
 		v := wrap(d, id) or_return
-		d.script = v if is_in_page(d, id) else js.NULL
+		d.script = v if is_shown(d, id) else js.NULL
 	}
 	Source_Text :: struct {
 		text, name: string,
 		nonce:      u16,
+		scope:      ^js.Scope,
 	}
 	eval :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 		s := (^Source_Text)(data)
-		_, error := js.vm_eval(&d.vm, s.text, s.name, owner = u32(s.nonce))
+		_, error := js.vm_eval(&d.vm, s.text, s.name, owner = u32(s.nonce), scope = s.scope)
 		return error == .None
 	}
-	source := Source_Text{text, name, nonce_of(d, id) if id != 0 else 0}
+	source := Source_Text{text, name, nonce_of(d, id) if id != 0 else 0, scope}
 	eval_look(d)
 	caught, threw := guarded(d, eval, rawptr(&source)) or_return
 	return !threw || complain(d, caught)
@@ -877,21 +888,39 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 	}
 }
 
-// Runs a script that has come from the network, or a text that belongs to no element.
-script_run :: proc "contextless" (d: ^Dom, script: html.Ref, text, name: string) {
+// Runs a script that has come from the network, or a text that belongs to no element. If `script` is a frame, the text is the page
+// for it, from `name`. Whoever does not know that this is HTML does not say so, and then the text has to look like it.
+script_run :: proc "contextless" (d: ^Dom, script: html.Ref, text, name: string, is_html := false) {
 	id := html.find(doc(d), script)
+	if id != 0 && is_frame(&doc(d).nodes[id]) {
+		frame_came(d, {id, text, name, is_html || is_markup(text)})
+		return
+	}
 	script_do(d, id, text, name)
 	jobs_run(d)
 	if id = html.find(doc(d), script); id != 0 {
 		event_send(d, id, "load", {})
 	}
+	frame_resume(d, script)
 }
 
 // One that did not come
 script_fail :: proc "contextless" (d: ^Dom, script: html.Ref) {
-	if id := html.find(doc(d), script); id != 0 {
+	if id := html.find(doc(d), script); id != 0 && is_frame(&doc(d).nodes[id]) {
+		frame_came(d, {element = id})
+		return
+	} else if id != 0 {
 		event_send(d, id, "error", {})
 	}
+	frame_resume(d, script)
+}
+
+// The address of what `Hooks.fetch` asks for, whole, as `src` says it in the document that the element belongs to
+script_address :: proc "contextless" (d: ^Dom, script: html.Ref, buffer: []u8) -> (whole: string, ok: bool) {
+	id := html.find(doc(d), script)
+	src := attr_of(d, id, "src") or_return
+	base: [url.BYTES_MOST]u8
+	return resolve(d, buffer, base_of(d, base[:], owner_of(d, id)), src)
 }
 
 // The parser is through. What has `defer` runs after this, and then `read_end` follows.
@@ -994,8 +1023,15 @@ document_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	case .Type:
 		type, has := attr_of(d, id, "type")
 		return text_value(vm, type if has else "text/html")
-	case .Ready:   return text_value(vm, "complete" if d.state == .Complete || !is_main else "loading" if d.state == .Loading else "interactive")
-	case .Script:  return d.script if is_main else js.NULL, true
+	case .Ready:
+		if f := frame_with(d, id); !is_main {
+			state := f.state if f != nil else .Complete
+			return text_value(vm, "loading" if state == .Loading else "interactive" if state == .Interactive else "complete")
+		}
+		return text_value(vm, "complete" if d.state == .Complete else "loading" if d.state == .Loading else "interactive")
+	case .Script:
+		at, has := node_in(d, d.script)
+		return d.script if has && owner_of(d, at) == id else js.NULL, true
 	case .Window, .Location:
 		f := frame_with(d, id)
 		if !is_main && f == nil {

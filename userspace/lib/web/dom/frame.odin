@@ -13,16 +13,29 @@ All documents have their nodes in the same tables. What only a document has, suc
 node, which no script can see: so a copy has them too, and they go along with it.
 https://html.spec.whatwg.org/multipage/iframe-embed-object.html#the-iframe-element
 
-A frame shares the classes of the page, as there is one realm, and no script runs in it.
+A frame shares the classes of the page, as there is one realm, but has global variables of its own: js.Scope. What comes from this
+site is read like a page, and its scripts run once all of it was read, one after the other. So all of them can count on
+what follows them, and `document.write` has nowhere to write to.
 */
 
 FRAMES_MOST :: 64 // our choice. An <iframe> beyond that has no document
 
 Frame :: struct {
 	element, root: html.Ref, // `element.id` is 0 if this place is free, and `root.id` if its document is of another site
-	window: ^js.Host,
-	serial: u32, // of where it went last: what was on its way before does not count any more
+	window:   ^js.Host,
+	scope:    ^js.Scope,
+	runs:     bool, // scripts may run in it
+	is_first: bool, // there is only the empty document in it that it began with
+	is_asked: bool, // the program was asked for its page
+	state:    Frame_State,
+	parts:    ^js.Array, // the scripts and frames in it, while they have their turn, one after the other
+	at:       int, // the next of those
+	waits:    html.Ref, // for this script, which has an address
+	serial:   u32, // of where it went last: what was on its way before does not count any more
 }
+
+@(private)
+Frame_State :: enum u8 {Complete, Loading, Interactive} // of `document.readyState`
 
 // The document that a tree belongs to which is in none, kept with the top of that tree
 @(private)
@@ -220,21 +233,64 @@ frame_with :: proc "contextless" (d: ^Dom, root: Id) -> ^Frame {
 	return nil
 }
 
-// Whether a node is in the page or in the document of a frame, so that an <iframe> there has one as well
+// The one whose document a node is in, also in a shadow tree there
 @(private)
-is_shown :: proc "contextless" (d: ^Dom, id: Id) -> bool {
-	if id == 0 || is_in_page(d, id) {
-		return id != 0
-	}
-	if d.frame_count == 0 {
-		return false
+frame_around :: proc "contextless" (d: ^Dom, id: Id) -> ^Frame {
+	if id == 0 || d.frame_count == 0 {
+		return nil
 	}
 	doc := doc(d)
 	top := top_of(d, id)
 	for host := html.host_of(doc, top); host != 0; host = html.host_of(doc, top) {
 		top = top_of(d, host)
 	}
-	return frame_with(d, top) != nil
+	return frame_with(d, top)
+}
+
+// Whether a node is in the page or in the document of a frame, so that an <iframe> there has one as well
+@(private)
+is_shown :: proc "contextless" (d: ^Dom, id: Id) -> bool {
+	return id != 0 && (is_in_page(d, id) || frame_around(d, id) != nil)
+}
+
+// The global variables for scripts of the document that a node belongs to, or nil if none may run there
+// https://html.spec.whatwg.org/multipage/webappapis.html#concept-n-noscript
+@(private)
+scope_of :: proc "contextless" (d: ^Dom, id: Id) -> ^js.Scope {
+	root := owner_of(d, id)
+	if root == html.ROOT {
+		return d.vm.scope
+	}
+	f := frame_with(d, root)
+	return f.scope if f != nil && f.runs else nil
+}
+
+// The window of that document, or nil if it has none
+@(private)
+window_of :: proc "contextless" (d: ^Dom, id: Id) -> ^js.Host {
+	root := owner_of(d, id)
+	if root == html.ROOT {
+		return d.names
+	}
+	f := frame_with(d, root)
+	return f.window if f != nil else nil
+}
+
+// The window of the script that runs. `Dom.names` stands for that of the page.
+@(private)
+window_running :: proc "contextless" (d: ^Dom) -> ^js.Host {
+	w := window_in(js.object_value(js.scope_running(&d.vm).global))
+	return w if w != nil else d.names
+}
+
+// What `sandbox` lets a frame do. Without `allow-same-origin` it is as if from another site, and no script of that runs here.
+// https://html.spec.whatwg.org/multipage/browsers.html#parse-a-sandboxing-directive
+@(private)
+frame_may :: proc "contextless" (d: ^Dom, element: Id) -> (be_ours, run: bool) {
+	words, has := attr_of(d, element, "sandbox")
+	be_ours = !has || has_word(words, "allow-same-origin", folds = true)
+	run = be_ours && (!has || has_word(words, "allow-scripts", folds = true)) && scope_of(d, element) != nil
+	return
 }
 
 @(private)
@@ -318,12 +374,25 @@ frame_make :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, address: stri
 	proto := proto_of(d, .Window) or_return
 	window := record_on(d, proto, .Window_Frame, &FRAME_CLASS, js.NULL, host, js.TRUE) or_return
 	js.keep(&d.vm, js.object_value(window))
+	scope := window_fill(d, window, keeps = true) or_return
+	slot(window, W_DOCUMENT)^ = v
+	_, runs := frame_may(d, element)
+	f^ = {element = html.ref_of(doc(d), element), root = html.ref_of(doc(d), root), window = window, scope = scope, runs = runs, is_first = true}
+	return true
+}
+
+// Gives a window what is its own, and takes from it what scripts have put there if not `keeps`.
+@(private)
+window_fill :: proc "contextless" (d: ^Dom, window: ^js.Host, keeps: bool) -> (scope: ^js.Scope, ok: bool) {
+	shown := slot(window, W_DOCUMENT)
+	before := js.keep(&d.vm, shown^)
+	shown^ = js.NULL // or `frame_window_find` would have these names already
+	defer shown^ = before
+	scope = js.vm_scope_new(&d.vm, window, keeps) or_return
 	for which in ([?]Interface{.Text, .Comment, .Fragment}) {
 		maker_bind(d, window, which) or_return
 	}
-	slot(window, W_DOCUMENT)^ = v // only now, or `frame_window_find` would have these names already
-	f^ = {element = html.ref_of(doc(d), element), root = html.ref_of(doc(d), root), window = window}
-	return true
+	return scope, true
 }
 
 // What this makes belongs to the document of the frame, so each frame has its own one. The prototype is that of the page.
@@ -352,14 +421,15 @@ root_for_new :: proc "contextless" (vm: ^VM) -> Id {
 @(private)
 frame_go :: proc "contextless" (d: ^Dom, f: ^Frame, address: Value) -> bool {
 	d.frame_serial += 1
-	f.serial = d.frame_serial
+	f.serial, f.is_asked, f.waits = d.frame_serial, false, {}
 	_ = later(d, frame_arrive, slot(f.window, W_ELEMENT)^, js.int_value(i32(f.serial)), address) or_return
 	return true
 }
 
 /*
-Only what is here already becomes a document: `srcdoc`, an empty one, and a Blob. All else is not fetched, and is like a page
-of another site: its window is there, but not its document. `load` comes in any case, as it does for a page that failed.
+What is here already becomes a document at once: `srcdoc`, an empty one, and a Blob. For a page of this site in `src` the program is
+asked, by `Hooks.fetch`, and `script_run` brings it. All else is not fetched, and is like a page of another site: its window is
+there, but not its document. `load` comes in any case, as it does for a page that failed.
 */
 @(private)
 frame_arrive :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
@@ -369,36 +439,255 @@ frame_arrive :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	if f == nil || f.serial != u32(js.as_int(args[1])) {
 		return js.UNDEFINED, true
 	}
-	root := frame_fill(d, f, element, args[2]) or_return
-	if root != 0 {
-		// What hears of these can change the tree, so all of them are found before.
-		list := js.array_new(vm)
-		(list != nil) or_return
-		js.keep(vm, js.object_value(list))
-		for at := html.following(doc(d), root, root); at != 0; at = html.following(doc(d), at, root) {
-			spend(d, 1)
-			if is_frame(&doc(d).nodes[at]) {
-				v := wrap(d, at) or_return
-				js.array_push(vm, list, v) or_return
+	if frame_is_fetched(d, element, args[2]) or_return {
+		f.is_asked = true
+		d.hooks.fetch(d.hooks.user_ptr, f.element)
+		return js.UNDEFINED, true
+	}
+	return js.UNDEFINED, frame_show(d, f, element, args[2], nil)
+}
+
+// Whether the program is to be asked for the page at an address: one of this site that `src` says, and that the frame is not in
+// already, which would have no end. https://html.spec.whatwg.org/multipage/iframe-embed-object.html#shared-attribute-processing-steps-for-iframe-and-frame-elements
+@(private)
+frame_is_fetched :: proc "contextless" (d: ^Dom, element: Id, wanted: Value) -> (is: bool, ok: bool) {
+	if wanted == js.NULL || d.hooks.fetch == nil {
+		return false, true
+	}
+	address := js.string_text(js.as_string(wanted), nil) // which is ASCII
+	theirs, ours: [512]u8
+	is_web := strings.starts_fold(address, "http://") || strings.starts_fold(address, "https://")
+	if may, _ := frame_may(d, element); !may || !is_web || origin_write(address, theirs[:]) != origin_write(d.address, ours[:]) {
+		return false, true
+	}
+	for at := element; at != 0; {
+		root := owner_of(d, at)
+		if without_fragment(document_address(d, root)) == without_fragment(address) {
+			return false, true
+		}
+		f := frame_with(d, root)
+		at = html.find(doc(d), f.element) if f != nil else 0
+	}
+	is_empty: bool
+	said := frame_wants(d, element, &is_empty) or_return
+	return said != js.NULL && js.string_equal(&d.vm, js.as_string(said), js.as_string(wanted)), true
+}
+
+@(private)
+without_fragment :: proc "contextless" (address: string) -> string {
+	for i in 0 ..< len(address) {
+		if address[i] == '#' {
+			return address[:i]
+		}
+	}
+	return address
+}
+
+@(private)
+Frame_Page :: struct {
+	element:    Id,
+	text, name: string,
+	is_there:   bool,
+}
+
+// What the program was asked for, or that it is not there. Not in the middle of a script.
+@(private)
+frame_came :: proc "contextless" (d: ^Dom, page: Frame_Page) {
+	take :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
+		page := (^Frame_Page)(data)
+		f := frame_find(d, page.element)
+		if f == nil || !f.is_asked {
+			return true
+		}
+		f.is_asked = false
+		is_empty: bool
+		address := frame_wants(d, page.element, &is_empty) or_return
+		js.keep(&d.vm, address)
+		ours, theirs: [512]u8
+		origin := origin_write(page.name, theirs[:])
+		is_ours := origin == "null" || origin == origin_write(d.address, ours[:]) // the program can have a name of its own for it
+		if address == js.NULL || !page.is_there || !is_ours {
+			return frame_show(d, f, page.element, address, nil)
+		}
+		if origin != "null" { // its server may have sent us on
+			if said := js.string_text(js.as_string(address), nil); without_fragment(said) != without_fragment(page.name) {
+				address = text_value(&d.vm, page.name) or_return
+				js.keep(&d.vm, address)
 			}
 		}
-		for i in 0 ..< int(list.count) {
-			if inner, _ := node_in(d, list.items[i]); is_shown(d, inner) {
-				frame_open(d, inner) or_return
+		text := text_value(&d.vm, page.text) or_return
+		js.keep(&d.vm, text)
+		return frame_show(d, f, page.element, address, js.as_string(text))
+	}
+	if d.ended != .None {
+		return
+	}
+	page := page
+	eval_look(d)
+	if caught, threw, ok := guarded(d, take, &page); ok && threw {
+		complain(d, caught)
+	}
+	jobs_run(d)
+}
+
+// Whether a text whose type nobody has said is HTML. https://mimesniff.spec.whatwg.org/#identifying-a-resource-with-an-unknown-mime-type
+@(private)
+is_markup :: proc "contextless" (text: string) -> bool {
+	rest := text
+	for rest != "" && html.is_space(rest[0]) {
+		rest = rest[1:]
+	}
+	if strings.starts_fold(rest, "<!--") {
+		return true
+	}
+	for start in ([?]string{"<!doctype html", "<html", "<head", "<script", "<iframe", "<h1", "<div", "<font", "<table", "<a", "<style", "<title", "<b", "<body", "<br", "<p"}) {
+		if strings.starts_fold(rest, start) && len(rest) > len(start) && (rest[len(start)] == ' ' || rest[len(start)] == '>') {
+			return true
+		}
+	}
+	return false
+}
+
+// Has a frame show something else, and begins with the scripts and frames in that. `page` is what was fetched, or nil.
+@(private)
+frame_show :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value, page: ^js.String) -> bool {
+	vm := &d.vm
+	root := frame_fill(d, f, element, wanted, page) or_return
+	if root == 0 {
+		event_send(d, element, "load", {})
+		return vm.error == .None
+	}
+	// What hears of these can change the tree, so all of them are found before.
+	f.parts, f.at, f.state = js.array_new(vm), 0, .Loading
+	(f.parts != nil) or_return
+	temps := vm.temps_count
+	for at := html.following(doc(d), root, root); at != 0; at = html.following(doc(d), at, root) {
+		vm.temps_count = temps
+		spend(d, 1)
+		n := &doc(d).nodes[at]
+		is_script := n.kind == .Element && n.tag == .Script && n.space == .None && f.runs
+		if is_script {
+			fresh_set(d, at)
+		}
+		if is_script || is_frame(n) {
+			v := wrap(d, at) or_return
+			js.array_push(vm, f.parts, v) or_return
+		}
+	}
+	return frame_step(d, f.element, f.serial)
+}
+
+/*
+Goes on with what is in a frame, until a script has to be fetched: then `script_run` or `script_fail` goes on. At the end the frame has
+loaded. Any of it can have the frame go elsewhere, or take it away.
+https://html.spec.whatwg.org/multipage/parsing.html#the-end
+*/
+@(private)
+frame_step :: proc "contextless" (d: ^Dom, element: html.Ref, serial: u32) -> bool {
+	loading :: proc "contextless" (d: ^Dom, element: html.Ref, serial: u32) -> ^Frame {
+		f := frame_find(d, html.find(doc(d), element))
+		return f if f != nil && f.serial == serial && f.root.id != 0 else nil
+	}
+	vm := &d.vm
+	temps := vm.temps_count
+	for {
+		vm.temps_count = temps
+		f := loading(d, element, serial)
+		if f == nil {
+			return true
+		}
+		if f.at >= int(f.parts.count) {
+			break
+		}
+		id, _ := node_in(d, f.parts.items[f.at])
+		f.at += 1
+		if id == 0 || frame_around(d, id) != f {
+			continue
+		}
+		if is_frame(&doc(d).nodes[id]) {
+			frame_open(d, id) or_return
+			continue
+		}
+		if !bit(d.fresh[:], id) || script_kind(d, id) != .Classic {
+			continue
+		}
+		_, has := attr_of(d, id, "src")
+		if !has {
+			if has_own_text(d, id) {
+				fresh_clear(d, id)
+				script_inline(d, id) or_return
+				js.vm_checkpoint(vm) or_return
+			}
+			continue
+		}
+		fresh_clear(d, id)
+		if d.hooks.fetch != nil {
+			f.waits = html.ref_of(doc(d), id)
+			d.hooks.fetch(d.hooks.user_ptr, f.waits)
+			return true
+		}
+	}
+	f := loading(d, element, serial)
+	f.parts, f.state = nil, .Interactive
+	event_send(d, f.root.id, "DOMContentLoaded", {.Bubbles})
+	if f = loading(d, element, serial); f == nil {
+		return vm.error == .None
+	}
+	f.state = .Complete
+	sent(d, {window = f.window, which = .Event, type = "load"})
+	if loading(d, element, serial) != nil {
+		event_send(d, element.id, "load", {})
+	}
+	return vm.error == .None
+}
+
+// A script with an address has run, or did not come, so the frame that waited for it goes on.
+@(private)
+frame_resume :: proc "contextless" (d: ^Dom, script: html.Ref) {
+	for &f in d.frames[:d.frame_count] {
+		if f.element.id == 0 || f.waits != script || script.id == 0 {
+			continue
+		}
+		f.waits = {}
+		one := f
+		step :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
+			f := (^Frame)(data)
+			return frame_step(d, f.element, f.serial)
+		}
+		if d.ended == .None {
+			if caught, threw, ok := guarded(d, step, &one); ok && threw {
+				complain(d, caught)
+			}
+			jobs_run(d)
+		}
+		return
+	}
+}
+
+// Whether a document says itself what may run in it. The program only knows what the site allows the page, so nothing runs then.
+// https://html.spec.whatwg.org/multipage/semantics.html#attr-meta-http-equiv-content-security-policy
+@(private)
+has_policy :: proc "contextless" (d: ^Dom, root: Id) -> bool {
+	doc := doc(d)
+	for at := html.following(doc, root, root); at != 0; at = html.following(doc, at, root) {
+		spend(d, 1)
+		if n := &doc.nodes[at]; n.kind == .Element && n.tag == .Meta && n.space == .None {
+			what, _ := attr_of(d, at, "http-equiv")
+			if strings.equal_fold(what, "content-security-policy") {
+				return true
 			}
 		}
 	}
-	event_send(d, element, "load", {})
-	return js.UNDEFINED, vm.error == .None
+	return false
 }
 
 // The new document, or 0 if there is none
 @(private)
-frame_fill :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value) -> (root: Id, ok: bool) {
+frame_fill :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value, page: ^js.String) -> (root: Id, ok: bool) {
 	vm := &d.vm
 	room: [url.BYTES_MOST]u8
 	base := base_of(d, room[:], owner_of(d, element))
-	address, text := "about:srcdoc", (^js.String)(nil)
+	address, text := "about:srcdoc", page
 	is_there := true
 	if wanted == js.NULL {
 		source, _ := attr_of(d, element, "srcdoc")
@@ -408,6 +697,7 @@ frame_fill :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value
 	} else {
 		address = js.string_text(js.as_string(wanted), nil) // which is ASCII
 		switch {
+		case page != nil: base = address
 		case is_blank(address):
 		case strings.starts_fold(address, "javascript:"): return 0, true // no script runs in it, so it is as it was
 		case strings.starts_fold(address, BLOB_SCHEME):
@@ -420,6 +710,17 @@ frame_fill :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value
 	if is_there {
 		root, v = frame_document(d, address, base, text) or_return
 	}
+	// The first page of this site gets the window that was there. The same object stands for that of each page, so what is
+	// left of the one before finds the variables of the next. https://html.spec.whatwg.org/multipage/browsing-the-web.html#initialise-the-document-object
+	if !f.is_first {
+		f.scope = window_fill(d, f.window, keeps = false) or_return
+		for first_listener(f.window) != 0 {
+			listener_free(d, first_listener(f.window))
+		}
+	}
+	f.is_first = false
+	_, f.runs = frame_may(d, element)
+	f.runs &&= root == 0 || !has_policy(d, root)
 	f.root = html.ref_of(doc(d), root) if root != 0 else {}
 	slot(f.window, W_DOCUMENT)^ = v
 	frames_end(d) // those of the document that was there
@@ -510,6 +811,10 @@ frames_mark :: proc "contextless" (d: ^Dom) {
 	for f in d.frames[:d.frame_count] {
 		if f.element.id != 0 {
 			js.vm_mark(&d.vm, js.object_value(f.window)) // which has the wrappers of both nodes
+			js.vm_mark(&d.vm, js.scope_value(f.scope))
+			if f.parts != nil {
+				js.vm_mark(&d.vm, js.object_value(f.parts))
+			}
 		}
 	}
 }
@@ -577,7 +882,7 @@ frame_window_find :: proc "contextless" (vm: ^VM, h: ^js.Host, key: Value) -> (v
 	}
 	buffer: [256]u8
 	name, fits := name_take(js.as_string(key), &buffer, false)
-	if !fits || name == "" || name == "eval" { // which would run in the page
+	if !fits || name == "" || name == "eval" { // which the window has itself, and that of the page would run there
 		return js.UNDEFINED, {}, false, true
 	}
 	if name == "globalThis" {

@@ -55,13 +55,14 @@ Turn :: enum u8 {
 	Soon, // whenever it is there
 }
 
-// A script that has to be fetched
+// A script that has to be fetched, or the page for a frame
 @(private = "file")
 Run :: struct {
 	node:      html.Ref,
 	key:       Key,
 	turn:      Turn,
 	by_parser: bool,
+	framed:    bool, // `node` is the <iframe>
 	module:    enum u8 {No, New, Begun}, // a module, for which lib:web/dom knows what it waits for: `root`
 	root:      int,
 	serial:    u32,
@@ -648,11 +649,16 @@ work_one :: proc "contextless" (now: u64) -> bool {
 // Asks for one. This can be in the middle of a script, so the VM must not be used.
 @(private = "file")
 run_add :: proc "contextless" (script: html.Ref, turn: Turn, by_parser: bool) {
+	d := &g_page.d
+	node := html.find(d, script)
+	framed := is_frame(node)
 	r: ^Run
 	for &one in g_runs {
-		if one.turn == .Free {
+		if framed && one.turn != .Free && one.node == script { // it goes elsewhere now
+			one = {}
+		}
+		if r == nil && one.turn == .Free {
 			r = &one
-			break
 		}
 	}
 	if r == nil {
@@ -660,13 +666,26 @@ run_add :: proc "contextless" (script: html.Ref, turn: Turn, by_parser: bool) {
 		return
 	}
 	g_run_serial += 1
-	r^ = {node = script, turn = turn, by_parser = by_parser, serial = g_run_serial}
-	if dom.script_kind(g_scripts.dom, html.find(&g_page.d, script)) == .Module {
+	r^ = {node = script, turn = turn, by_parser = by_parser, framed = framed, serial = g_run_serial}
+	if !framed && dom.script_kind(g_scripts.dom, node) == .Module {
 		r.module = .New
 		return
 	}
+	if framed || html.root_of(d, node) != html.ROOT { // what a frame has counts from there
+		address: Address
+		whole, ok := dom.script_address(g_scripts.dom, script, address.bytes[:])
+		if !ok || !is_web(whole) || !policy_allows({kind = .Frame if framed else .Address, address = whole, by_parser = by_parser}, script) {
+			return // without a key it counts as one that did not come
+		}
+		if framed {
+			r.key = frame_ask(without_fragment(whole))
+		} else {
+			r.key = part_ask(without_fragment(whole), .Script, script_mode(node))
+		}
+		return
+	}
 	base_take()
-	src, _ := html.attr(&g_page.d, html.find(&g_page.d, script), "src")
+	src, _ := html.attr(d, node, "src")
 	if 6 * g_base.count + 4 * len(src) + 64 > len(g_whole) {
 		return // without a key it counts as one that did not come
 	}
@@ -674,8 +693,29 @@ run_add :: proc "contextless" (script: html.Ref, turn: Turn, by_parser: bool) {
 	if result != .Valid || len(href) > url.BYTES_MOST || !is_web(href) || !policy_allows({kind = .Address, address = href, by_parser = by_parser}, script) {
 		return
 	}
-	cross, has := html.attr(&g_page.d, html.find(&g_page.d, script), "crossorigin")
-	r.key = part_ask(without_fragment(href), .Script, .Plain if !has else .Credentials if html.same(cross, "use-credentials") else .Anonymous)
+	r.key = part_ask(without_fragment(href), .Script, script_mode(node))
+}
+
+@(private = "file")
+script_mode :: proc "contextless" (node: html.Id) -> Mode {
+	cross, has := html.attr(&g_page.d, node, "crossorigin")
+	return .Plain if !has else .Credentials if html.same(cross, "use-credentials") else .Anonymous
+}
+
+@(private = "file")
+is_frame :: proc "contextless" (node: html.Id) -> bool {
+	n := &g_page.d.nodes[node]
+	return node != 0 && n.kind == .Element && n.space == .None && (n.tag == .Iframe || n.tag == .Frame)
+}
+
+// Asks for the page in a frame, which is of the site of the page. Never one that is there, as nobody has looked at its head for that.
+@(private = "file")
+frame_ask :: proc "contextless" (address: string) -> (k: Key) {
+	k = resource_new(address, part = true) or_else {}
+	if r := resource_of(k); r != nil {
+		r.type, r.by, r.framed = .Html, page_key(), true
+	}
+	return
 }
 
 @(private = "file")
@@ -795,7 +835,7 @@ scripts_use :: proc "contextless" (index: int) -> bool {
 // The server of a script leads elsewhere. https://www.w3.org/TR/CSP3/#match-url-to-source-expression
 scripts_may_move :: proc "contextless" (k: Key, address: string) -> bool {
 	for r in g_runs {
-		if r.turn != .Free && r.key == k && policy_allows({kind = .Address, address = address, by_parser = r.by_parser, moved = true}, r.node) {
+		if r.turn != .Free && r.key == k && policy_allows({kind = .Frame if r.framed else .Address, address = address, by_parser = r.by_parser, moved = true}, r.node) {
 			return true
 		}
 	}
@@ -819,6 +859,10 @@ run_do :: proc "contextless" (r: ^Run) {
 	node := html.find(&g_page.d, run.node)
 	part := resource_of(run.key)
 	if node == 0 {
+		return
+	}
+	if run.framed {
+		frame_do(run.node, part)
 		return
 	}
 	if part == nil || part.state != .Done || !is_script(part) {
@@ -861,6 +905,29 @@ run_do :: proc "contextless" (r: ^Run) {
 	dom.script_run(d, run.node, text, address_text(&name))
 }
 
+// Gives a frame its page, or says that there is none.
+@(private = "file")
+frame_do :: proc "contextless" (frame: html.Ref, part: ^Resource) {
+	if part == nil || part.state != .Done || part.type != .Html {
+		script_missing(frame, string(part.wrong[:part.wrong_count]) if part != nil && part.state == .Failed else "it is no page")
+		return
+	}
+	// As for the page itself: html.charset_guess
+	data := resource_bytes(part)
+	encoding, skip := charset.bom_read(data)
+	if skip == 0 {
+		encoding = part.charset if part.charset != .Unknown else html.charset_guess(data)
+	}
+	text, fits := script_text(part, data, skip, encoding)
+	if !fits {
+		script_missing(frame, "there is not enough memory")
+		return
+	}
+	name: Address // the part can be gone before its scripts are through
+	address_set(&name, address_text(&part.url))
+	dom.script_run(g_scripts.dom, frame, text, address_text(&name), is_html = true)
+}
+
 // A part as a script reads it, in g_flat, where `data` is. One in UTF-8 never gets longer, so that can be done in its place.
 script_text :: proc "contextless" (part: ^Resource, data: []u8, skip: int, encoding: charset.Encoding) -> (text: string, fits: bool) {
 	data, before := data, 0
@@ -885,7 +952,7 @@ module_missing :: proc "contextless" (address, why: string) {
 script_missing :: proc "contextless" (script: html.Ref, why: string) {
 	src, _ := html.attr(&g_page.d, html.find(&g_page.d, script), "src")
 	line: [200]u8
-	wrong_add(fmt.bprintf(line[:], "No script from %s: %s", src[:min(len(src), 140)], why))
+	wrong_add(fmt.bprintf(line[:], "No %s from %s: %s", "page for a frame" if is_frame(html.find(&g_page.d, script)) else "script", src[:min(len(src), 140)], why))
 	dom.script_fail(g_scripts.dom, script)
 }
 

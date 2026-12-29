@@ -337,6 +337,11 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 	case .Source:
 		mark(vm, (^Source)(h).name)
 		mark_block(vm, (^Source)(h).module)
+		mark_block(vm, (^Source)(h).scope)
+		return
+	case .Scope:
+		mark_block(vm, (^Scope)(h).global)
+		mark_table(vm, &(^Scope)(h).lexicals)
 		return
 	case .Big_Int: return
 	case .Values:
@@ -628,7 +633,7 @@ collect :: proc "contextless" (vm: ^VM) {
 	mark_block(vm, vm.last_match.text)
 	mark_block(vm, vm.last_match.input)
 	mark_block(vm, vm.global)
-	mark_table(vm, &vm.lexicals)
+	mark_block(vm, vm.scope)
 	mark_block(vm, vm.callee)
 	mark(vm, vm.new_target)
 	mark(vm, vm.exception)
