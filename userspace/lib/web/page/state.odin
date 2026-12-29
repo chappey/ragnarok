@@ -192,6 +192,20 @@ room_make :: proc "contextless" (p: ^Page) {
 	html.places_reuse(&p.d)
 }
 
+// Only the looks as they are now, for a script that asks for many of them while it changes the page. The next `restyle` finds
+// the places. What it says is how much work that was.
+styles_refresh :: proc "contextless" (p: ^Page) -> (steps: int) {
+	if !p.c.is_made {
+		style(p)
+		p.places_due = true
+	} else if css.is_marked(&p.c) {
+		p.places_due |= css.styles_update(&p.c) != .Nothing
+	} else {
+		return 0
+	}
+	return 16 + p.c.all_steps / 4 // our choice
+}
+
 // Shows what changed since the last time, with as little work as that takes. The places are only found again if
 // something about them is another one: then it is Places.
 restyle :: proc "contextless" (p: ^Page, top: Id) -> (changed: css.Changed) {

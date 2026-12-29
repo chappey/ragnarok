@@ -125,6 +125,16 @@ span_new :: proc "contextless" (d: ^Document, text: string) -> (s: Span, ok: boo
 	return s, true
 }
 
+// Gives an element the attributes of another one, in place of its own.
+attrs_share :: proc "contextless" (d: ^Document, from, to: Id) {
+	a, b := &d.nodes[from], &d.nodes[to]
+	b.attrs, b.attr_count = a.attrs, a.attr_count
+	if a.attr_count > 0 {
+		a.marks += {.Shares}
+		b.marks += {.Shares}
+	}
+}
+
 // Another node like that one, with all that is in it if `deep`. Attributes are copied when one of the two changes. A shadow
 // tree that is `Clonable` always comes along, with all that is in it.
 // https://dom.spec.whatwg.org/#concept-node-clone

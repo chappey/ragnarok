@@ -20,39 +20,39 @@ event, `modify` and `getComposedRanges`.
 @(private)
 LIVES_MOST :: 8192 // our choice: ranges and iterators that a script has at once
 
-@(private = "file")
+@(private)
 START  :: 0 // slots of a range: the node, and behind it the offset
-@(private = "file")
+@(private)
 END    :: 2
 @(private = "file")
 STATIC :: 4 // whether it stays as it is when the page changes
 
-@(private = "file")
-Place :: struct {
+@(private)
+Spot :: struct {
 	node:   Id,
 	offset: int,
 }
 
-@(private = "file")
-place_in :: proc "contextless" (d: ^Dom, h: ^js.Host, which: int) -> Place {
+@(private)
+place_in :: proc "contextless" (d: ^Dom, h: ^js.Host, which: int) -> Spot {
 	id, _ := node_in(d, slot(h, which)^)
 	return {id, int(js.as_number(slot(h, which + 1)^))}
 }
 
 @(private = "file")
-place_put :: proc "contextless" (d: ^Dom, h: ^js.Host, which: int, p: Place) -> bool {
+place_put :: proc "contextless" (d: ^Dom, h: ^js.Host, which: int, p: Spot) -> bool {
 	v := wrap(d, p.node) or_return
 	slot(h, which)^, slot(h, which + 1)^ = v, js.count_value(p.offset)
 	return true
 }
 
-@(private = "file")
-places_put :: proc "contextless" (d: ^Dom, h: ^js.Host, start, end: Place) -> bool {
+@(private)
+places_put :: proc "contextless" (d: ^Dom, h: ^js.Host, start, end: Spot) -> bool {
 	return place_put(d, h, START, start) && place_put(d, h, END, end)
 }
 
 // https://dom.spec.whatwg.org/#concept-node-length
-@(private = "file")
+@(private)
 node_length :: proc "contextless" (d: ^Dom, id: Id) -> (length: int) {
 	doc := doc(d)
 	n := &doc.nodes[id]
@@ -69,7 +69,7 @@ node_length :: proc "contextless" (d: ^Dom, id: Id) -> (length: int) {
 	return
 }
 
-@(private = "file")
+@(private)
 index_of :: proc "contextless" (d: ^Dom, id: Id) -> (index: int) {
 	for at := doc(d).nodes[id].before; at != 0; at = doc(d).nodes[at].before {
 		index += 1
@@ -79,7 +79,7 @@ index_of :: proc "contextless" (d: ^Dom, id: Id) -> (index: int) {
 }
 
 // The child with that number, or 0
-@(private = "file")
+@(private)
 kid_at :: proc "contextless" (d: ^Dom, up: Id, index: int) -> (at: Id) {
 	at = doc(d).nodes[up].first
 	for i := 0; i < index && at != 0; i += 1 {
@@ -90,7 +90,7 @@ kid_at :: proc "contextless" (d: ^Dom, up: Id, index: int) -> (at: Id) {
 }
 
 // The child of `up` that a node is in or is itself
-@(private = "file")
+@(private)
 kid_with :: proc "contextless" (d: ^Dom, up, id: Id) -> (at: Id) {
 	for at = id; at != 0 && doc(d).nodes[at].parent != up; at = doc(d).nodes[at].parent {
 		spend(d, 1)
@@ -99,8 +99,8 @@ kid_with :: proc "contextless" (d: ^Dom, up, id: Id) -> (at: Id) {
 }
 
 // Below 0 if `a` is in front of `b`. Both are in the same tree. https://dom.spec.whatwg.org/#concept-range-bp-position
-@(private = "file")
-places_compare :: proc "contextless" (d: ^Dom, a, b: Place) -> int {
+@(private)
+places_compare :: proc "contextless" (d: ^Dom, a, b: Spot) -> int {
 	BEFORE, AROUND, INSIDE :: 2, 8, 16
 	if a.node == b.node {
 		return -1 if a.offset < b.offset else 1 if a.offset > b.offset else 0
@@ -114,8 +114,8 @@ places_compare :: proc "contextless" (d: ^Dom, a, b: Place) -> int {
 }
 
 // Where a node is in front of, or behind
-@(private = "file")
-place_beside_node :: proc "contextless" (d: ^Dom, id: Id, behind: bool) -> Place {
+@(private)
+place_beside_node :: proc "contextless" (d: ^Dom, id: Id, behind: bool) -> Spot {
 	return {doc(d).nodes[id].parent, index_of(d, id) + int(behind)}
 }
 
@@ -257,6 +257,68 @@ lives_moved :: proc "contextless" (d: ^Dom, id: Id, offset: int, to: Id, begin: 
 	}
 }
 
+/*
+Puts a node somewhere else, and what is selected in it or right beside it goes along. `from` and `to` are where it was and will
+be, both as counted before that. https://w3c.github.io/editing/docs/execCommand/#preserving-ranges
+*/
+@(private)
+lives_carry :: proc "contextless" (d: ^Dom, id, up, next: Id, from, to: Spot) {
+	q := quiet_begin(d)
+	defer quiet_end(d, q)
+	count := d.live_count
+	if from.node != 0 {
+		for h in d.lives[:count] {
+			if what_of(h) == .Walker {
+				iterator_removing(d, h, id)
+			}
+		}
+	}
+	d.live_count = 0
+	put_in(d, id, up, next)
+	d.live_count = count
+	for h in d.lives[:count] {
+		spend(d, 1)
+		if what_of(h) == .Walker {
+			continue
+		}
+		for which := START; which <= END; which += END {
+			p := place_in(d, h, which)
+			if p.node == 0 || p.node != from.node && p.node != to.node {
+				continue
+			}
+			was := p
+			if p.node == to.node && p.offset > to.offset {
+				p.offset += 1
+			}
+			if p.node == from.node && (p.offset == from.offset || p.offset == from.offset + 1) {
+				p = {to.node, p.offset + to.offset - from.offset}
+			}
+			if p.node == from.node && p.offset > from.offset + 1 {
+				p.offset -= 1
+			}
+			p.offset = min(p.offset, node_length(d, p.node))
+			if p != was {
+				place_put(d, h, which, p)
+			}
+		}
+	}
+}
+
+// After some of those: a range whose end came in front of its start is empty.
+@(private)
+lives_order :: proc "contextless" (d: ^Dom) {
+	for h in d.lives[:d.live_count] {
+		spend(d, 1)
+		if what_of(h) == .Walker {
+			continue
+		}
+		start, end := place_in(d, h, START), place_in(d, h, END)
+		if start != end && start.node != 0 && end.node != 0 && (top_of(d, start.node) != top_of(d, end.node) || places_compare(d, start, end) > 0) {
+			slot(h, END)^, slot(h, END + 1)^ = slot(h, START)^, slot(h, START + 1)^
+		}
+	}
+}
+
 // A text was split, and what is around it goes on behind both. https://dom.spec.whatwg.org/#concept-text-split
 @(private)
 lives_split :: proc "contextless" (d: ^Dom, id: Id) {
@@ -279,12 +341,28 @@ lives_split :: proc "contextless" (d: ^Dom, id: Id) {
 // -- Range --
 
 @(private = "file")
-range_make :: proc "contextless" (d: ^Dom, proto: ^js.Object, start, end: Place) -> (h: ^js.Host, ok: bool) {
+range_make :: proc "contextless" (d: ^Dom, proto: ^js.Object, start, end: Spot) -> (h: ^js.Host, ok: bool) {
 	first := wrap(d, start.node) or_return
 	js.keep(&d.vm, first)
 	last := wrap(d, end.node) or_return
 	h = record_on(d, proto, .Range, &RECORD_CLASS, first, js.count_value(start.offset), last, js.count_value(end.offset), js.FALSE) or_return
 	return h, live_add(d, h)
+}
+
+// One that is there until the native that asks for it is through
+@(private)
+range_hold :: proc "contextless" (e: ^Edit, start, end: Spot) -> (h: ^js.Host, ok: bool) {
+	if e.failed {
+		return
+	}
+	proto, has := proto_of(e.d, .Range)
+	if has {
+		h, ok = range_make(e.d, proto, start, end)
+	}
+	if check(e, ok) {
+		js.keep(&e.d.vm, js.object_value(h))
+	}
+	return
 }
 
 @(private)
@@ -334,7 +412,7 @@ this_range :: proc "contextless" (vm: ^VM, this: Value) -> (d: ^Dom, h: ^js.Host
 	return d, h, slot(h, STATIC)^ == js.FALSE || js.throw_type(vm, "Illegal invocation")
 }
 
-@(private = "file")
+@(private)
 common_of :: proc "contextless" (d: ^Dom, a, b: Id) -> Id {
 	at := a
 	for at != 0 && !html.is_within(doc(d), b, at) {
@@ -356,7 +434,7 @@ range_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 }
 
 @(private = "file")
-arg_place :: proc "contextless" (d: ^Dom, args: []Value) -> (p: Place, ok: bool) {
+arg_place :: proc "contextless" (d: ^Dom, args: []Value) -> (p: Spot, ok: bool) {
 	need(&d.vm, args, 2) or_return
 	p.node = arg_node(&d.vm, args, 0) or_return
 	p.offset = arg_count(&d.vm, args, 1) or_return
@@ -364,7 +442,7 @@ arg_place :: proc "contextless" (d: ^Dom, args: []Value) -> (p: Place, ok: bool)
 }
 
 @(private = "file")
-place_check_in :: proc "contextless" (d: ^Dom, p: Place) -> bool {
+place_check_in :: proc "contextless" (d: ^Dom, p: Spot) -> bool {
 	if doc(d).nodes[p.node].kind == .Doctype {
 		return throw_dom(d, .Invalid_Node_Type, "A document type has no places in it")
 	}
@@ -373,7 +451,7 @@ place_check_in :: proc "contextless" (d: ^Dom, p: Place) -> bool {
 
 // https://dom.spec.whatwg.org/#concept-range-bp-set
 @(private = "file")
-range_bound_set :: proc "contextless" (d: ^Dom, h: ^js.Host, which: int, p: Place) -> bool {
+range_bound_set :: proc "contextless" (d: ^Dom, h: ^js.Host, which: int, p: Spot) -> bool {
 	other := place_in(d, h, END - which)
 	place_put(d, h, which, p) or_return
 	if top_of(d, p.node) != top_of(d, other.node) || (places_compare(d, p, other) > 0) == (which == START) && p != other {
@@ -486,7 +564,7 @@ range_point :: proc "contextless" (vm: ^VM, this: Value, args: []Value, asks: bo
 	if top_of(d, id) != top_of(d, start.node) {
 		return js.FALSE, asks || throw_dom(d, .Wrong_Document, "The node is not in the tree of the range")
 	}
-	p := Place{id, offset}
+	p := Spot{id, offset}
 	place_check_in(d, p) or_return
 	at := i32(-1) if places_compare(d, p, start) < 0 else 1 if places_compare(d, p, end) > 0 else 0
 	return js.bool_value(at == 0) if asks else js.int_value(at), true
@@ -518,7 +596,7 @@ range_intersects :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 }
 
 // The next node in the order of the tree that is not in this one
-@(private = "file")
+@(private)
 behind :: proc "contextless" (d: ^Dom, id: Id) -> Id {
 	for at := id; at != 0; at = doc(d).nodes[at].parent {
 		spend(d, 1)
@@ -530,8 +608,8 @@ behind :: proc "contextless" (d: ^Dom, id: Id) -> Id {
 }
 
 // The nodes that begin in a range, with the one that it begins in if that is a text: from `at` up to `stop`
-@(private = "file")
-nodes_in :: proc "contextless" (d: ^Dom, start, end: Place) -> (at, stop: Id) {
+@(private)
+nodes_in :: proc "contextless" (d: ^Dom, start, end: Spot) -> (at, stop: Id) {
 	doc := doc(d)
 	at = start.node
 	if !has_data(&doc.nodes[at]) {
@@ -552,7 +630,7 @@ nodes_in :: proc "contextless" (d: ^Dom, start, end: Place) -> (at, stop: Id) {
 
 // The part of a text that is in a range, in bytes
 @(private = "file")
-bytes_in :: proc "contextless" (text: string, id: Id, start, end: Place) -> (from, to: int) {
+bytes_in :: proc "contextless" (text: string, id: Id, start, end: Spot) -> (from, to: int) {
 	to = len(text)
 	if id == end.node {
 		to, _ = byte_at(text, end.offset)
@@ -571,7 +649,7 @@ range_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 }
 
 @(private = "file")
-text_between :: proc "contextless" (d: ^Dom, start, end: Place) -> (v: Value, ok: bool) {
+text_between :: proc "contextless" (d: ^Dom, start, end: Spot) -> (v: Value, ok: bool) {
 	doc := doc(d)
 	at, stop := nodes_in(d, start, end)
 	size := 0
@@ -600,7 +678,7 @@ text_between :: proc "contextless" (d: ^Dom, start, end: Place) -> (v: Value, ok
 	return text_value(&d.vm, string(doc.bytes[doc.used:used]))
 }
 
-@(private = "file")
+@(private)
 Take :: enum {
 	Delete,
 	Extract,
@@ -612,7 +690,7 @@ What is in a range, taken out of the page or copied, or both, or deleted. The sp
 in the first child that is only partly in it, and so on; here it goes down along the two edges, as a page can be deeper than
 the stack. https://dom.spec.whatwg.org/#concept-range-extract
 */
-@(private = "file")
+@(private)
 contents_take :: proc "contextless" (d: ^Dom, h: ^js.Host, how: Take) -> (fragment: Id, ok: bool) {
 	doc := doc(d)
 	vm := &d.vm
@@ -903,6 +981,37 @@ document_get_selection :: proc "contextless" (vm: ^VM, this: Value, args: []Valu
 	return js.object_value(d.selection), true
 }
 
+// The range that is selected in the page, or nil
+@(private)
+selection_range :: proc "contextless" (d: ^Dom) -> ^js.Host {
+	if d.selection == nil {
+		return nil
+	}
+	range, _ := js.as_host(slot(d.selection, S_RANGE)^)
+	if range == nil {
+		return nil
+	}
+	start, end := place_in(d, range, START).node, place_in(d, range, END).node
+	return range if start != 0 && end != 0 && is_in_page(d, start) && is_in_page(d, end) else nil
+}
+
+// From now on, its start is where it was begun.
+@(private)
+selection_turn :: proc "contextless" (d: ^Dom) {
+	slot(d.selection, S_BACKWARDS)^ = js.FALSE
+}
+
+@(private)
+selection_all :: proc "contextless" (d: ^Dom) -> bool {
+	document_get_selection(&d.vm, js.UNDEFINED, nil) or_return
+	id := doc(d).body if doc(d).body != 0 else doc(d).html
+	if id == 0 {
+		slot(d.selection, S_RANGE)^ = js.NULL
+		return true
+	}
+	return selection_put(d, d.selection, {id, 0}, {id, node_length(d, id)})
+}
+
 @(private = "file")
 this_selection :: proc "contextless" (vm: ^VM, this: Value) -> (d: ^Dom, s, range: ^js.Host, ok: bool) {
 	d, s = this_record(vm, this, .Selection) or_return
@@ -938,7 +1047,7 @@ selection_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 }
 
 @(private = "file")
-selection_put :: proc "contextless" (d: ^Dom, s: ^js.Host, anchor, focus: Place) -> bool {
+selection_put :: proc "contextless" (d: ^Dom, s: ^js.Host, anchor, focus: Spot) -> bool {
 	backwards := places_compare(d, focus, anchor) < 0
 	start, end := focus if backwards else anchor, anchor if backwards else focus
 	made := range_make(d, proto_of(d, .Range) or_return, start, end) or_return
@@ -1000,7 +1109,7 @@ selection_collapse :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 		slot(s, S_RANGE)^ = js.NULL
 		return js.UNDEFINED, true
 	}
-	p := Place{arg_node(vm, args, 0) or_return, arg_count(vm, args, 1) or_return if len(args) > 1 else 0}
+	p := Spot{arg_node(vm, args, 0) or_return, arg_count(vm, args, 1) or_return if len(args) > 1 else 0}
 	place_check_in(d, p) or_return
 	return js.UNDEFINED, !is_in_page(d, p.node) || selection_put(d, s, p, p)
 }
@@ -1025,7 +1134,7 @@ selection_to_end :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 selection_extend :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
 	d, s, range := this_selection(vm, this) or_return
-	p := Place{arg_node(vm, args, 0) or_return, arg_count(vm, args, 1) or_return if len(args) > 1 else 0}
+	p := Spot{arg_node(vm, args, 0) or_return, arg_count(vm, args, 1) or_return if len(args) > 1 else 0}
 	if !is_in_page(d, p.node) {
 		return js.UNDEFINED, true
 	}

@@ -314,6 +314,7 @@ Dom :: struct {
 	lives:       [LIVES_MOST]^js.Host, // ranges and iterators, which go along with the page: range.odin
 	live_count:  int,
 	selection:   ^js.Host, // or nil
+	editing:     Editing, // see edit.odin
 	slots_due, slots_run: Value, // slots that show others now, or UNDEFINED, and the native that tells them
 	trees_due: bool, // some shadow tree is new or has other sheets, so page.trees_give has to run
 	reactions: Value, // a list with REACTION_VALUES for each, or UNDEFINED
@@ -408,6 +409,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.sheet_serial = 0
 	shadows_open(d)
 	d.live_count, d.selection = 0, nil
+	editing_open(d)
 	if d.has_documents {
 		intrinsics.mem_zero(&d.owners, size_of(d.owners))
 	}
@@ -756,6 +758,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	if d.selection != nil {
 		js.vm_mark(vm, js.object_value(d.selection))
 	}
+	editing_mark(d)
 	for l in d.listeners[1:max(d.listener_count, 1)] { // nobody else may have the MediaQueryList that a script listens to
 		if l.host != nil && what_of(l.host) == .Media {
 			js.vm_mark(vm, js.object_value(l.host))
