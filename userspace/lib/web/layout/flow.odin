@@ -693,11 +693,12 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 	parent := &l.boxes[b.parent]
 	static := Rect{px + b.x, py + b.y, 0, 0}
 	word := [2]css.Word{.Start, .Start} // how it stands in there
+	back := false // and that begins at the right
 	if parent.kind == .Grid || parent.kind == .Flex {
 		static = {px + parent.pad[.Left], py + parent.pad[.Top], parent.w - across(parent.pad), parent.h - upright(parent.pad)}
-		word = static_words(l, b.parent, box)
-	} else if parent.kind == .Lines && parent.from_right || parent.kind != .Lines && from_right(style(l, b.parent)) {
-		word[0] = .End
+		word, back = static_words(l, b.parent, box)
+	} else {
+		back = parent.from_right if parent.kind == .Lines else from_right(style(l, b.parent))
 	}
 	if b.fixed { // the holder is a grid: see areas_give
 		area = {area.x + b.flexed, area.y + b.base, b.w, b.h}
@@ -729,8 +730,9 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 			if is_auto(insets[0][0]) && is_auto(insets[0][1]) { // from where it stands to the edge
 				#partial switch word[0] {
 				case .Center, .Safe_Center: room = 2 * min(static.x + static.w / 2 - area.x, area.x + area.w - static.x - static.w / 2)
-				case .End, .Safe_End: room = static.x + static.w - area.x
-				case:         room = area.x + area.w - static.x
+				case:
+					is_end := word[0] == .End || word[0] == .Safe_End
+					room = static.x + static.w - area.x if is_end != back else area.x + area.w - static.x
 				}
 			}
 			if ratio == 0 || is_auto(s.length[.Height]) && !stretches[1] {
@@ -746,21 +748,22 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 	lay_alone(l, box, area.w, size[0], size[1], area.h)
 	around := l.boxes[holder].parent if holder != 0 && l.boxes[holder].kind == .Lines else holder
 	turned := around != 0 && from_right(style(l, around)) // https://www.w3.org/TR/CSS22/visudet.html#abs-non-replaced-width
-	x := abs_place(insets[0], {x0, x1}, {static.x, static.x + static.w}, b.w, own[0], word[0], s.length[.Margin_Left], s.length[.Margin_Right], &b.margin[.Left], &b.margin[.Right], turned = turned)
+	x := abs_place(insets[0], {x0, x1}, {static.x, static.x + static.w}, b.w, own[0], word[0], s.length[.Margin_Left], s.length[.Margin_Right], &b.margin[.Left], &b.margin[.Right], turned = turned, back = back)
 	y := abs_place(insets[1], {y0, y1}, {static.y, static.y + static.h}, b.h, own[1], word[1], s.length[.Margin_Top], s.length[.Margin_Bottom], &b.margin[.Top], &b.margin[.Bottom], true)
 	b.x, b.y = x - px, y - py
 	b.flexed, b.base, b.least, b.most = area.x, area.y, area.w, area.h // for insets_of
 }
 
-// Where the border box begins in one direction, between `room` or in the place that it would have had.
+// Where the border box begins in one direction, between `room` or in the place that it would have had, which can begin at the right.
 // https://www.w3.org/TR/css-position-3/#abspos-margins https://www.w3.org/TR/css-position-3/#abspos-alignment
 @(private)
-abs_place :: proc "contextless" (inset: [2]css.Len, room, static: [2]f32, size: f32, own, word: css.Word, before, after: css.Len, margin, margin_after: ^f32, down := false, turned := false) -> f32 {
+abs_place :: proc "contextless" (inset: [2]css.Len, room, static: [2]f32, size: f32, own, word: css.Word, before, after: css.Len, margin, margin_after: ^f32, down := false, turned := false, back := false) -> f32 {
 	left, right := !is_auto(inset[0]), !is_auto(inset[1])
 	if !left && !right {
 		spare := static[1] - static[0] - size - margin^ - margin_after^
 		to := aligned(word, spare)
-		return static[0] + margin^ + (spare / 2 if to == .Center else spare if to == .End else 0)
+		at := spare / 2 if to == .Center else spare if to == .End else 0
+		return static[0] + margin^ + (spare - at if back else at)
 	}
 	if !left {
 		return room[1] - margin_after^ - size
@@ -783,24 +786,24 @@ abs_place :: proc "contextless" (inset: [2]css.Len, room, static: [2]f32, size: 
 	return room[0] + margin^
 }
 
-// How a positioned box would stand in a container if it was its only item: at the start, the middle or the end.
+// How a positioned box would stand in a container if it was its only item: at the start, the middle or the end,
+// and whether it starts at the right.
 // https://www.w3.org/TR/css-flexbox-1/#abspos-items https://www.w3.org/TR/css-grid-1/#abspos-items
 @(private)
-static_words :: proc "contextless" (l: ^Layout, parent, box: u32) -> (words: [2]css.Word) {
+static_words :: proc "contextless" (l: ^Layout, parent, box: u32) -> (words: [2]css.Word, back: bool) {
 	s := style(l, parent)
 	cross := align_of(l, parent, box)
 	main := justify_of(l, parent, box)
 	is_flex := l.boxes[parent].kind == .Flex
-	direction := s.word[.Flex_Direction]
-	backwards := is_flex && (direction == .Row_Reverse || direction == .Column_Reverse)
+	f := flex_new(l, parent) if is_flex else Flex{is_row = true}
 	if is_flex {
 		main = s.word[.Justify_Content]
 		#partial switch main {
 		case .Space_Around, .Space_Evenly: main = .Center
 		case .Space_Between, .Stretch, .Normal: main = .Flex_Start
-		case .Left, .Right: main = .Start if main == .Left || direction == .Column || direction == .Column_Reverse else .End
+		case .Left, .Right: main = side_word(main, f.back) if f.is_row else .Start
 		}
-		if is_upside(s) {
+		if f.upside {
 			cross = .Flex_End if cross == .Flex_Start || cross == .Normal || cross == .Stretch else .Flex_Start if cross == .Flex_End else cross
 		}
 	}
@@ -813,20 +816,17 @@ static_words :: proc "contextless" (l: ^Layout, parent, box: u32) -> (words: [2]
 		}
 		return .Start
 	}
-	for back, i in lanes_back(l, parent) { // where the first item would be
+	for turns, i in lanes_back(l, parent) { // where the first item would be
 		word := &main if i == 0 else &cross
-		word^ = .End if back && (word^ == .Normal || word^ == .Stretch) else word^
+		word^ = .End if turns && (word^ == .Normal || word^ == .Stretch) else word^
 	}
-	words = {one(main, backwards), one(cross, false)}
-	if is_flex && (direction == .Column || direction == .Column_Reverse) {
+	words = {one(main, f.backwards), one(cross, false)}
+	if !f.is_row {
 		words = {words[1], words[0]}
 	}
-	at_right := columns_back(l, parent)
+	back = f.back if is_flex else columns_back(l, parent)
 	if is_turned(l, parent) { // Then it is where the first row would be: https://www.w3.org/TR/css-writing-modes-4/#block-flow
-		at_right = s.word[.Writing_Mode] == .Vertical_Rl || s.word[.Writing_Mode] == .Sideways_Rl
-	}
-	if !is_flex && at_right {
-		words[0] = .End if words[0] == .Start else .Start if words[0] == .End || words[0] == .Safe_End else words[0]
+		back = s.word[.Writing_Mode] == .Vertical_Rl || s.word[.Writing_Mode] == .Sideways_Rl
 	}
 	return
 }

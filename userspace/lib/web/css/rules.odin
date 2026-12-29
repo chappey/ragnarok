@@ -819,6 +819,7 @@ Decl :: struct {
 	short:     Short,
 	important: bool,
 	computed:  bool, // from a calculation, so that it is cut to what the property can have
+	flows:     bool, // the property goes by which way the element runs, see sides.odin
 	number:    f32,
 	color:     u32, // or the name_hash of a custom property
 	span:      Span,
@@ -930,6 +931,7 @@ declarations_read :: proc "contextless" (r: ^Reader, rule: ^Rule = nil) {
 			from += 1
 		}
 		first := c.decl_count
+		flows := !is_custom && is_flow_name(text_of(c, name))
 		if is_custom {
 			decl_add(c, {kind = .Custom, span = name, more = span(from, to), color = name_hash(text_of(c, name))})
 		} else {
@@ -952,7 +954,7 @@ declarations_read :: proc "contextless" (r: ^Reader, rule: ^Rule = nil) {
 			}
 		}
 		for &d in c.decls[first:c.decl_count] {
-			d.important = important
+			d.important, d.flows = important, flows
 		}
 	}
 }

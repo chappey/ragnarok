@@ -1460,8 +1460,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 		}
 	}
 	for item := first; item != 0 && back; item = item_next(l, l.boxes[item].next) { // from here on x is from the left
-		k := &l.boxes[item]
-		k.x = 2 * b.pad[.Left] + room + k.margin[.Left] - k.margin[.Right] - k.x - k.w
+		turn_over(&l.boxes[item], b.pad[.Left], room)
 	}
 	if contains(l, b) == .Both {
 		bottom, gives = 0, false

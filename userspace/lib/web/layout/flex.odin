@@ -3,11 +3,13 @@ package layout
 import "lib:web/css"
 
 // Flex containers. https://www.w3.org/TR/css-flexbox-1/#layout-algorithm
-// The main axis is the one in which the items stand behind each other, the cross axis the other one.
+// The main axis is the one in which the items stand behind each other, the cross axis the other one. All is counted from
+// the left, and if the container begins at its right, the items are turned over at the very end: see turn_over.
 
 @(private)
 Flex :: struct {
 	box:       u32,
+	back:      bool, // the container begins at its right
 	is_row:    bool,
 	wraps:     bool,
 	balances:  bool, // and its lines are to be about as long as each other
@@ -20,6 +22,19 @@ Flex :: struct {
 	gap:       f32, // between items
 	lines:     int, // the least number of them, if it wraps: flex-line-count
 	share:     f32, // the width that there is for an item in a column, without the other lines
+}
+
+// What the style says of a container
+// https://www.w3.org/TR/css-flexbox-1/#flex-direction-property
+@(private)
+flex_new :: proc "contextless" (l: ^Layout, box: u32) -> Flex {
+	s := style(l, box)
+	direction := s.word[.Flex_Direction]
+	return {
+		box = box, back = from_right(s), is_row = direction == .Row || direction == .Row_Reverse,
+		wraps = s.word[.Flex_Wrap] != .Nowrap, balances = balances(s), lines = lines_asked(l, s),
+		backwards = direction == .Row_Reverse || direction == .Column_Reverse, upside = is_upside(s), inside = -1,
+	}
 }
 
 // In Layout.columns
@@ -75,7 +90,6 @@ collapsed_size :: proc "contextless" (l: ^Layout, box: u32, lines: []Flex_Line, 
 flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, collapse: bool) {
 	b := &l.boxes[box]
 	s := style(l, box)
-	direction := s.word[.Flex_Direction]
 	known, is_known := height_from(l, box, .Height, height_around)
 	if h >= 0 {
 		known, is_known = h, true
@@ -89,12 +103,8 @@ flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, co
 		known = height_limit(l, box, known, height_around)
 	}
 	pad := upright(b.pad)
-	f := Flex {
-		box = box, is_row = direction == .Row || direction == .Row_Reverse, wraps = s.word[.Flex_Wrap] != .Nowrap,
-		balances = balances(s), lines = lines_asked(l, s),
-		backwards = direction == .Row_Reverse || direction == .Column_Reverse, upside = is_upside(s),
-		known = is_known, room = b.w - across(b.pad), inside = max(known - pad, 0) if is_known else -1,
-	}
+	f := flex_new(l, box)
+	f.known, f.room, f.inside = is_known, b.w - across(b.pad), max(known - pad, 0) if is_known else -1
 	f.main, f.cross = f.room, f.inside
 	between_x, between_y := length(s.length[.Column_Gap], f.room), length(s.length[.Row_Gap], max(f.inside, 0))
 	gap_cross := between_y
@@ -107,13 +117,14 @@ flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, co
 
 	// How long each item is to begin with: https://www.w3.org/TR/css-flexbox-1/#algo-main-item
 	sum := f32(0)
-	for item := item_next(l, b.first); item != 0; item = item_next(l, l.boxes[item].next) {
+	first := item_next(l, b.first)
+	for item := first; item != 0; item = item_next(l, l.boxes[item].next) {
 		if f.is_row {
 			flex_begin(l, &f, item)
 		} else {
 			flex_begin_column(l, &f, item)
 		}
-		sum += (f.gap if sum > 0 else 0) + fitted(l, &f, item, l.boxes[item].base) + main_margins(&f, &l.boxes[item])
+		sum += (f.gap if item != first else 0) + fitted(l, &f, item, l.boxes[item].base) + main_margins(&f, &l.boxes[item])
 	}
 	natural := 0 if is_empty else sum // of the height
 
@@ -180,6 +191,9 @@ flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, co
 	for &line in lines {
 		flex_place(l, &f, &line, f.cross - at - line.size if f.upside else at)
 		at += line.size + gap_cross + between
+	}
+	for item := item_next(l, b.first); item != 0 && f.back; item = item_next(l, l.boxes[item].next) { // from here on x is from the left
+		turn_over(&l.boxes[item], b.pad[.Left], f.room)
 	}
 
 	b.h = known if is_known else (f.cross if f.is_row else f.main) + pad
@@ -261,15 +275,23 @@ cross_margins :: #force_inline proc "contextless" (f: ^Flex, k: ^Box) -> f32 {
 
 // Whether its margins on either side of an axis take what room is left. https://www.w3.org/TR/css-flexbox-1/#auto-margins
 @(private)
-auto_margins :: proc "contextless" (l: ^Layout, item: u32, upright: bool) -> (before, after: bool) {
+auto_margins :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32, upright: bool) -> (before, after: bool) {
 	if l.boxes[item].kind == .Lines {
 		return
 	}
 	s := style(l, item)
-	if upright {
-		return s.length[.Margin_Top].kind == .Auto, s.length[.Margin_Bottom].kind == .Auto
+	before = s.length[.Margin_Top if upright else .Margin_Left].kind == .Auto
+	after = s.length[.Margin_Bottom if upright else .Margin_Right].kind == .Auto
+	if f.back && !upright {
+		return after, before
 	}
-	return s.length[.Margin_Left].kind == .Auto, s.length[.Margin_Right].kind == .Auto
+	return
+}
+
+// The margin of an item on the side where the lines of a column begin
+@(private = "file")
+margin_beside :: proc "contextless" (f: ^Flex, k: ^Box) -> f32 {
+	return k.margin[.Right if f.back else .Left]
 }
 
 // Whether an item takes all the room across. https://www.w3.org/TR/css-flexbox-1/#algo-stretch
@@ -281,7 +303,7 @@ stretches :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) -> bool {
 	if l.boxes[item].kind == .Lines {
 		return true
 	}
-	before, after := auto_margins(l, item, f.is_row)
+	before, after := auto_margins(l, f, item, f.is_row)
 	return !before && !after && style(l, item).length[.Height if f.is_row else .Width].kind == .Auto
 }
 
@@ -712,9 +734,9 @@ balance_step :: proc "contextless" (sizes, costs: []f32, left, from: int, gap, r
 flex_measure :: proc "contextless" (l: ^Layout, f: ^Flex, line: ^Flex_Line, item: u32) {
 	k := &l.boxes[item]
 	if !f.is_row {
-		if align_of(l, f.box, item) == .Baseline { // that of text which runs across the lines is at its left side
-			line.up = max(line.up, k.margin[.Left])
-			line.down = max(line.down, k.w + k.margin[.Right])
+		if align_of(l, f.box, item) == .Baseline { // that of text which runs across the lines is at the side where they begin
+			line.up = max(line.up, margin_beside(f, k))
+			line.down = max(line.down, k.w + across(k.margin) - margin_beside(f, k))
 		}
 		if k.kind == .Lines {
 			line.size = max(line.size, k.w)
@@ -795,15 +817,15 @@ flex_place :: proc "contextless" (l: ^Layout, f: ^Flex, line: ^Flex_Line, at: f3
 	for _ in 0 ..< line.count {
 		k := &l.boxes[item]
 		left -= (k.w if f.is_row else k.h) + main_margins(f, k)
-		before, after := auto_margins(l, item, !f.is_row)
+		before, after := auto_margins(l, f, item, !f.is_row)
 		autos += int(before) + int(after)
 		item = item_next(l, k.next)
 	}
 	x, between := f32(0), f32(0)
 	if autos == 0 || left <= 0 {
 		word := s.word[.Justify_Content]
-		if !f.is_row && (word == .Left || word == .Right) {
-			word = .Start
+		if word == .Left || word == .Right {
+			word = side_word(word, f.back) if f.is_row else .Start
 		}
 		x, between = justify(word, left, int(line.count), f.backwards)
 	}
@@ -811,7 +833,7 @@ flex_place :: proc "contextless" (l: ^Layout, f: ^Flex, line: ^Flex_Line, at: f3
 	item = line.first
 	for _ in 0 ..< line.count {
 		k := &l.boxes[item]
-		before, after := auto_margins(l, item, !f.is_row)
+		before, after := auto_margins(l, f, item, !f.is_row)
 		x += share if before != after && before != f.backwards || before && after else 0
 		offset := flex_across(l, f, line, item)
 		if f.is_row {
@@ -834,7 +856,7 @@ flex_place :: proc "contextless" (l: ^Layout, f: ^Flex, line: ^Flex_Line, at: f3
 flex_across :: proc "contextless" (l: ^Layout, f: ^Flex, line: ^Flex_Line, item: u32) -> f32 {
 	k := &l.boxes[item]
 	spare := line.size - (k.h if f.is_row else k.w) - cross_margins(f, k)
-	before, after := auto_margins(l, item, f.is_row)
+	before, after := auto_margins(l, f, item, f.is_row)
 	if before || after {
 		return max(spare, 0) / (2 if after else 1) if before else 0
 	}
@@ -857,7 +879,7 @@ flex_across :: proc "contextless" (l: ^Layout, f: ^Flex, line: ^Flex_Line, item:
 	case .Flex_End: return 0 if f.upside else spare
 	case .Baseline:
 		up := line.up if !f.upside else line.size - line.down
-		return up - (k.margin[.Top] + baseline_in(k) if f.is_row else k.margin[.Left])
+		return up - (k.margin[.Top] + baseline_in(k) if f.is_row else margin_beside(f, k))
 	case .Start, .Self_Start: return 0
 	}
 	return spare if f.upside else 0

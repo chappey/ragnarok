@@ -335,6 +335,12 @@ Sheets :: struct {
 	is_made:      bool, // the styles were, since `begin`
 	sheets_used, sheets_decls: int, // `used` and `decl_count` before that
 	winners:      [PROPERTIES]^Decl,
+	winner_steps: [PROPERTIES]u32, // when each was put there
+	winner_step:  u32,
+	flowing:      [PROPERTIES]^Decl, // the winners with Decl.flows, until flows_settle
+	flowing_steps: [PROPERTIES]u32,
+	has_flowing:  bool,
+	turns:        bool, // the element whose winners these are begins at its right. Known once those are settled
 	expanded:     ^Decl, // whose longhands are at the end of `decls`
 	expanded_at, expanded_count: int,
 	replaced:     int, // variables of it

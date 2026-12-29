@@ -22,7 +22,7 @@ h3 { font-size: 1.17em; margin: 1em 0 }
 h4 { margin: 1.33em 0 }
 h5 { font-size: 0.83em; margin: 1.67em 0 }
 h6 { font-size: 0.67em; margin: 2.33em 0 }
-dir, menu, ol, ul { padding-left: 40px }
+dir, menu, ol, ul { padding-inline-start: 40px }
 dir dir, dir menu, dir ul, menu dir, menu menu, menu ul, ol dir, ol menu, ol ul, ul dir, ul menu, ul ul, ol ol, ul ol,
 dl dl, dl ol, dl ul, ol dl, ul dl { margin-top: 0; margin-bottom: 0 }
 li { display: list-item }
@@ -33,7 +33,7 @@ ol { list-style-type: decimal }
 dir, menu, ul { list-style-type: disc }
 ol ul, ul ul, menu ul { list-style-type: circle }
 ol ol ul, ol ul ul, ul ol ul, ul ul ul { list-style-type: square }
-dd { margin-left: 40px }
+dd { margin-inline-start: 40px }
 code, kbd, listing, plaintext, pre, samp, tt, xmp { font-family: monospace }
 code, kbd, samp, tt, pre, listing, plaintext, xmp { font-size: 0.875em }
 pre code, pre kbd, pre samp, pre tt { font-size: 1em }
@@ -85,9 +85,6 @@ bdi, [dir=auto i] { unicode-bidi: plaintext }
 [dir=ltr i] { direction: ltr; unicode-bidi: isolate }
 [dir=rtl i] { direction: rtl; unicode-bidi: isolate }
 bdo, bdo[dir] { unicode-bidi: isolate-override }
-[dir=rtl i] dir, [dir=rtl i] menu, [dir=rtl i] ol, [dir=rtl i] ul, dir[dir=rtl i], menu[dir=rtl i], ol[dir=rtl i], ul[dir=rtl i]
-{ padding-left: 0; padding-right: 40px }
-[dir=rtl i] dd, dd[dir=rtl i] { margin-left: 0; margin-right: 40px }
 `
 
 // https://html.spec.whatwg.org/multipage/rendering.html#tables-2 and what else is only for old pages

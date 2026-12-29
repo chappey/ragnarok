@@ -173,7 +173,7 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 	}
 	matched := f.matches[:f.count]
 	decl_kept := c.decl_count
-	declarations_gather(c, id, matched, .None, made, id)
+	declarations_gather(c, id, matched, .None, made, above, id)
 	style_finish(c, made, above, id)
 	c.decl_count = decl_kept
 	n.user = made // it can be the container of its ::before
@@ -186,7 +186,7 @@ style_make :: proc "contextless" (c: ^Sheets, id: Id) -> u32 {
 			if one == 0 {
 				break
 			}
-			declarations_gather(c, 0, matched, pseudo, one, id)
+			declarations_gather(c, 0, matched, pseudo, one, made, id)
 			style_finish(c, one, made, 0)
 			c.decl_count = decl_kept
 			s := &c.styles[one]
@@ -266,8 +266,8 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 
 // Finds the declaration that wins for each property.
 @(private)
-declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match, pseudo: Pseudo, made: u32, owner: Id) {
-	c.winners = {}
+declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match, pseudo: Pseudo, made, above: u32, owner: Id) {
+	c.winners, c.winner_step = {}, 0
 	c.expanded, c.own_scope = nil, 0
 	// Custom properties of this element come first: others need them.
 	inline_first, inline_count := 0, 0
@@ -339,6 +339,7 @@ declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match,
 		winners_take(c, c.decls[inline_first:][:inline_count], true)
 	}
 	scope_add(c, made, custom_first, c.custom_count - custom_first)
+	flows_settle(c, made, above)
 	animations_apply(c, made, important)
 	scope_share(c, made)
 }
@@ -432,11 +433,11 @@ winners_take :: proc "contextless" (c: ^Sheets, decls: []Decl, important: bool) 
 		} else if d.kind == .Raw && d.short != .None {
 			for p in 0 ..< PROPERTIES {
 				if covers(d.short, Property(p)) {
-					c.winners[p] = &d
+					winner_put(c, Property(p), &d)
 				}
 			}
 		} else {
-			c.winners[d.property] = &d
+			winner_put(c, d.property, &d)
 		}
 	}
 	if run.count > 0 {
@@ -934,7 +935,7 @@ expand :: proc "contextless" (c: ^Sheets, d: ^Decl, p: Property, sizes: ^Sizes) 
 		}
 	}
 	for &one in c.decls[c.expanded_at:][:c.expanded_count] {
-		if one.property == p {
+		if (turned(one.property) if d.flows && c.turns else one.property) == p {
 			return &one
 		}
 	}

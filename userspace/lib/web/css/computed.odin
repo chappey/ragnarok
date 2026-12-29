@@ -143,8 +143,9 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 		}
 		return
 	}
+	turns := from_right(s) && is_flow_name(name)
 	#partial switch short {
-	case .None: property_put(c, s, &t, p, w, h)
+	case .None: property_put(c, s, &t, turned(p) if turns else p, w, h)
 	case .Margin:        sides_put(c, s, &t, int(Lengths.Margin_Top))
 	case .Padding:       sides_put(c, s, &t, int(Lengths.Padding_Top))
 	case .Inset:         sides_put(c, s, &t, int(Lengths.Top))
@@ -154,6 +155,7 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 	case .Border_Color:  sides_put(c, s, &t, P_COLORS + int(Colors.Border_Top_Color))
 	case .Border, .Border_Top, .Border_Right, .Border_Bottom, .Border_Left:
 		side := 0 if short == .Border else int(short) - int(Short.Border_Top)
+		side = side_turned(side) if turns else side
 		if short == .Border {
 			for i in 1 ..< 4 {
 				if s.length[Lengths(int(Lengths.Border_Top_Width) + i)] != s.length[.Border_Top_Width] || s.word[Words(int(Words.Border_Top_Style) + i)] != s.word[.Border_Top_Style] ||

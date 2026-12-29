@@ -21,9 +21,8 @@ Known :: struct {
 	short:    Short,
 }
 
-// In the order of their names. For those with -webkit- see https://compat.spec.whatwg.org/#css-simple-aliases. What is said of the start of a
-// line is said of its left here, also where text runs from right to left.
-// https://www.w3.org/TR/css-logical-1/#box
+// In the order of their names. For those with -webkit- see https://compat.spec.whatwg.org/#css-simple-aliases. What is said of
+// the start of a line is under its left side here: see sides.odin.
 @(private, rodata)
 KNOWN := [?]Known {
 	{"-webkit-animation", 0, .Animation},

@@ -13,7 +13,7 @@ Sizing 4, for aspect-ratio         https://www.w3.org/TR/css-sizing-4/
 Overflow 3, Transforms 1           https://www.w3.org/TR/css-overflow-3/ https://www.w3.org/TR/css-transforms-1/
 
 Blocks with margins that collapse, floats, lines, tables, flex containers, grids and positioned boxes. Left out:
-columns, justified text, and flex containers from right to left.
+columns, and justified text.
 Text that runs both ways is in bidi.odin and order.odin: https://www.w3.org/TR/css-writing-modes-3/#text-direction
 What scrolls, stays in sight or is transformed is laid out as if it did not, and has a Frame that says so.
 
@@ -378,10 +378,13 @@ style :: #force_inline proc "contextless" (l: ^Layout, box: u32) -> ^css.Style {
 	return &l.c.styles[l.boxes[box].style]
 }
 
-// Whether what is in a box begins at its right. https://www.w3.org/TR/css-writing-modes-3/#direction
+from_right :: css.from_right
+
+// Turns an item over in a container that begins at its right, in the room inside of that, which is behind `edge`. Until then x is
+// counted from where the container begins, as if that was at the left.
 @(private)
-from_right :: #force_inline proc "contextless" (s: ^css.Style) -> bool {
-	return s.word[.Direction] == .Rtl
+turn_over :: proc "contextless" (k: ^Box, edge, room: f32) {
+	k.x = 2 * edge + room + k.margin[.Left] - k.margin[.Right] - k.x - k.w
 }
 
 @(private)
@@ -645,11 +648,10 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 			}
 		}
 	case .Flex: // https://www.w3.org/TR/css-flexbox-1/#intrinsic-sizes
-		is_row := s.word[.Flex_Direction] == .Row || s.word[.Flex_Direction] == .Row_Reverse
-		wraps := s.word[.Flex_Wrap] != .Nowrap
+		f := flex_new(l, box)
+		is_row, wraps := f.is_row, f.wraps
 		gap := length(s.length[.Column_Gap], 0)
 		count := 0
-		f := Flex{box = box, is_row = is_row, wraps = wraps, inside = -1}
 		if known, ok := height_from(l, box, .Height, -1); ok {
 			f.inside = max(height_limit(l, box, known, -1) - upright(b.pad), 0)
 		}
