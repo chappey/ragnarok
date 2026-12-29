@@ -522,7 +522,7 @@ picture_find :: proc "contextless" (node: html.Id, address: string, sheet: int, 
 		if tag != .Img && tag != .Input {
 			return
 		}
-		reference, density = source_find(node) or_return
+		reference, density = page.source_find(g_page, node) or_return
 	}
 	kept := f32(0)
 	if node != 0 {

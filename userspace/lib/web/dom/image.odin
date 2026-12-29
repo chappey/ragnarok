@@ -3,8 +3,10 @@ package dom
 
 import "base:intrinsics"
 import "lib:checksum"
+import "lib:net/url"
 import "lib:web/html"
 import "lib:web/js"
+import "lib:web/page"
 
 /*
 Pictures: whether an <img> has its one, how large that is, and `load` and `error` once it is known. The caller has the
@@ -210,13 +212,23 @@ pictures_open :: proc "contextless" (d: ^Dom) {
 
 @(private)
 IMAGE_ROWS := [?]js.Accessor_Row {
-	{"complete", image_get, nil, 0}, {"naturalWidth", image_get, nil, 1}, {"naturalHeight", image_get, nil, 2},
+	{"complete", image_get, nil, 0}, {"naturalWidth", image_get, nil, 1}, {"naturalHeight", image_get, nil, 2}, {"currentSrc", image_get, nil, 3},
 }
 
 @(private = "file")
 image_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	what := js.as_int(vm.callee.data[0])
 	d, id := this_element(vm, this) or_return
+	if what == 3 { // https://html.spec.whatwg.org/multipage/embedded-content.html#dom-img-currentsrc
+		spend(d, 64)
+		reference, _, _ := page.source_find(d.view, id)
+		if reference == "" {
+			return text_value(vm, "")
+		}
+		buffer: [url.BYTES_MOST]u8
+		whole, fine := address_in(d, buffer[:], id, reference)
+		return text_value(vm, whole if fine else reference)
+	}
 	p := picture_of(d, id, asks = false)
 	switch what {
 	case 1: return js.count_value(p.width if p.state == .There else 0), true

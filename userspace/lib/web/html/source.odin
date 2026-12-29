@@ -25,7 +25,8 @@ srcset_pick :: proc "contextless" (text, plain: string, wide, zoom: f32) -> (url
 			at += 1
 		}
 		one := text[from:at]
-		dense, count, good := f32(1), 0, true
+		dense, good := f32(1), true
+		has_width, has_height, has_density := false, false, false
 		if one[len(one) - 1] == ',' {
 			for one != "" && one[len(one) - 1] == ',' {
 				one = one[:len(one) - 1]
@@ -36,59 +37,85 @@ srcset_pick :: proc "contextless" (text, plain: string, wide, zoom: f32) -> (url
 					at += 1
 					continue
 				}
-				start, depth := at, 0
-				for at < len(text) && (depth > 0 || !is_space(text[at]) && text[at] != ',') {
-					depth += 1 if text[at] == '(' else -1 if text[at] == ')' else 0
+				start, in_parens := at, false // of which one ) closes any number
+				for at < len(text) && (in_parens || !is_space(text[at]) && text[at] != ',') {
+					in_parens = text[at] != ')' && (in_parens || text[at] == '(')
 					at += 1
 				}
-				number, fits := number_read(text[start:at - 1])
+				number, is_whole, fits := number_read(text[start:at - 1])
 				good &= fits
 				switch text[at - 1] {
 				case 'x':
-					dense = number
-					count += 1
+					good &= number >= 0 && !has_width && !has_height && !has_density
+					dense, has_density = number, true
 				case 'w':
-					good &= number >= 1 && wide > 0
-					dense = number * zoom / max(wide, 1)
-					has_plain = true
-					count += 1
+					good &= is_whole && number > 0 && !has_width && !has_density
+					dense, has_width = number * zoom / max(wide, 1e-3), true
 				case 'h': // for later versions of the standard, and only beside a width
+					good &= is_whole && number > 0 && !has_height && !has_density
+					has_height = true
 				case: good = false
 				}
 			}
 		}
-		if !good || count > 1 || one == "" || dense <= 0 {
+		if !good || has_height && !has_width || one == "" {
 			continue
 		}
-		has_plain ||= dense == 1
+		has_plain ||= has_width || dense == 1
 		take(one, dense, zoom, &url, &density, &ok)
 	}
 	if !has_plain && plain != "" {
 		take(plain, 1, zoom, &url, &density, &ok)
 	}
-	return
+	return url, max(density, 1e-4) if ok else 0, ok // as some divide by it
 }
 
+// `is_whole`: only digits. https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#valid-floating-point-number
 @(private)
-number_read :: proc "contextless" (text: string) -> (value: f32, ok: bool) {
-	part := f32(0)
-	for i in 0 ..< len(text) {
-		switch c := text[i]; c {
-		case '0' ..= '9':
-			ok = true
-			if part == 0 {
-				value = min(value * 10 + f32(c - '0'), 1e6)
-			} else {
-				value += f32(c - '0') * part
-				part /= 10
-			}
-		case '.':
-			if part != 0 {
-				return 0, false
-			}
-			part = 0.1
-		case: return 0, false
+number_read :: proc "contextless" (text: string) -> (value: f32, is_whole, ok: bool) {
+	digits :: proc "contextless" (text: string, at: ^int, value: ^f64) -> (count: int) {
+		for ; at^ < len(text) && is_digit(text[at^]); at^ += 1 {
+			value^ = min(value^ * 10 + f64(text[at^] - '0'), 1e15)
+			count += 1
+		}
+		return
+	}
+	at, number := 0, f64(0)
+	is_minus := text != "" && text[0] == '-'
+	at += int(is_minus)
+	count := digits(text, &at, &number)
+	is_whole = !is_minus && at == len(text)
+	if at < len(text) && text[at] == '.' {
+		at += 1
+		part := f64(0)
+		places := digits(text, &at, &part)
+		if places == 0 {
+			return
+		}
+		scale := f64(1)
+		for _ in 0 ..< min(places, 15) {
+			scale *= 10
+		}
+		number += part / scale
+		count += places
+	}
+	if count == 0 {
+		return
+	}
+	if at < len(text) && lower(text[at]) == 'e' {
+		at += 1
+		is_down := at < len(text) && text[at] == '-'
+		if at < len(text) && (text[at] == '-' || text[at] == '+') {
+			at += 1
+		}
+		power := f64(0)
+		if digits(text, &at, &power) == 0 {
+			return
+		}
+		for _ in 0 ..< int(min(power, 40)) {
+			number = number / 10 if is_down else number * 10
 		}
 	}
-	return
+	number = min(number, 1e6)
+	return f32(-number if is_minus else number), is_whole, at == len(text)
 }
