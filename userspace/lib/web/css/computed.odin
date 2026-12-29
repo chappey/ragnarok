@@ -361,6 +361,12 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		} else {
 			pixels_put(t, rare.column_width)
 		}
+	case .Columns_Height:
+		if rare.column_height == 0 {
+			put(t, "auto")
+		} else {
+			pixels_put(t, rare.column_height)
+		}
 	case .Columns_Count:
 		if rare.column_count == 0 {
 			put(t, "auto")

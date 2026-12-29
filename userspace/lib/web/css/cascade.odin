@@ -85,6 +85,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Box_Decoration_Break: return .Slice
 	case .Column_Fill: return .Balance
 	case .Column_Span: return .None
+	case .Column_Wrap: return .Auto
 	}
 	return .None
 }
@@ -728,6 +729,12 @@ contain_put :: proc "contextless" (c: ^Sheets, s: ^Style, contains: Contain) {
 	}
 }
 
+// https://www.w3.org/TR/css-values-4/#snap-a-length-as-a-border-width
+@(private)
+line_width :: proc "contextless" (w: f32) -> f32 {
+	return w if w <= 0 else max(f32(int(min(w, 1e6))), 1)
+}
+
 // Only an outline or a rule that can be seen is kept.
 @(private)
 outline_put :: proc "contextless" (c: ^Sheets, s: ^Style, p: Others, d: ^Decl, sizes: ^Sizes) {
@@ -744,7 +751,7 @@ outline_put :: proc "contextless" (c: ^Sheets, s: ^Style, p: Others, d: ^Decl, s
 	case .Outline_Offset: r.outline.offset = in_pixels(c, d.number, d.unit, sizes)
 	case .Outline_Color:  r.outline.color = d.color if d.kind == .Color else s.color[.Color]
 	case .Rule_Style:     r.rule = {width = 3 * c.zoom, color = s.color[.Color], style = d.word}
-	case .Rule_Width:     r.rule.width = max(in_pixels(c, d.number, d.unit, sizes), 0)
+	case .Rule_Width:     r.rule.width = line_width(max(in_pixels(c, d.number, d.unit, sizes), 0))
 	case .Rule_Color:     r.rule.color = d.color if d.kind == .Color else s.color[.Color]
 	}
 }
@@ -775,10 +782,10 @@ columns_put :: proc "contextless" (c: ^Sheets, s: ^Style, p: Others, value: f32)
 		return
 	}
 	if r, ok := rare_make(c, s); ok {
-		if p == .Columns_Width {
-			r.column_width = value
-		} else {
-			r.column_count = u16(value)
+		#partial switch p {
+		case .Columns_Width:  r.column_width = value
+		case .Columns_Count:  r.column_count = u16(value)
+		case .Columns_Height: r.column_height = value
 		}
 	}
 }
@@ -835,6 +842,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	case .Container_Type: contain_put(c, s, rare_of(c, from).contains)
 	case .Columns_Width: columns_put(c, s, p, rare_of(c, from).column_width)
 	case .Columns_Count: columns_put(c, s, p, f32(rare_of(c, from).column_count))
+	case .Columns_Height: columns_put(c, s, p, rare_of(c, from).column_height)
 	case .Orphans:       s.orphans = from.orphans
 	case .Widows:        s.widows = from.widows
 	case .Contain:       keeps_put(c, s, rare_of(c, from).keeps)
@@ -924,7 +932,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Text_Shadow: s.text_shadow = d.span
 	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color, .Rule_Style, .Rule_Width, .Rule_Color: outline_put(c, s, p, d, sizes)
 	case .Container_Type: contain_put(c, s, Contain(clamp(int(d.number), 0, len(Contain) - 1)))
-	case .Columns_Width: columns_put(c, s, p, 0 if d.kind == .Word else max(in_pixels(c, d.number, d.unit, sizes), 0.0001)) // 0 is no width
+	case .Columns_Width, .Columns_Height: columns_put(c, s, p, 0 if d.kind == .Word else max(in_pixels(c, d.number, d.unit, sizes), 0.0001)) // 0 is none
 	case .Columns_Count: columns_put(c, s, p, 0 if d.kind == .Word else clamp(d.number, 1, COLUMNS_MOST))
 	case .Orphans: s.orphans = u8(clamp(d.number, 1, 255))
 	case .Widows:  s.widows = u8(clamp(d.number, 1, 255))

@@ -89,7 +89,7 @@ Words :: enum u8 {
 	Scrollbar_Width,
 	Writing_Mode, // for the axes of subgrids alone: text is never vertical here
 	Direction, Unicode_Bidi, // see lib:web/layout/order.odin
-	Break_Before, Break_After, Break_Inside, Box_Decoration_Break, Column_Fill, Column_Span, // see lib:web/layout/columns.odin
+	Break_Before, Break_After, Break_Inside, Box_Decoration_Break, Column_Fill, Column_Span, Column_Wrap, // see lib:web/layout/columns.odin
 }
 WORDS_INHERITED :: bit_set[Words; u64] {
 	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .List_Style_Type,
@@ -115,7 +115,7 @@ Others :: enum u8 {
 	Line_Clamp,
 	Text_Shadow,
 	Anchor_Name, Position_Anchor, Position_Try_Fallbacks, // see anchor.odin
-	Columns_Width, Columns_Count, Orphans, Widows, Rule_Style, Rule_Width, Rule_Color, // see lib:web/layout/columns.odin
+	Columns_Width, Columns_Count, Columns_Height, Orphans, Widows, Rule_Style, Rule_Width, Rule_Color, // see lib:web/layout/columns.odin
 	Contain,
 }
 
@@ -236,6 +236,7 @@ Rare :: struct {
 	rule:       Outline, // the line between two columns, without an offset
 	column_width: f32, // how wide a column wants to be at least, or 0
 	column_count: u16, // or 0
+	column_height: f32, // how high a row of columns is at most, or 0
 	container_name: Span, // see container.odin
 	container:  u16, // its place in Sheets.containers, or 0
 	contains:   Contain,

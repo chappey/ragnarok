@@ -92,6 +92,7 @@ Box :: struct {
 	strip:   u32, // in Layout.strips, if it has columns. See columns.odin for these five
 	whole:   bool, // in a column: it is not cut
 	goes_out: bool, // something in it is not cut, and goes out of the column
+	leaks:   bool, // there is a positioned box in it whose place goes by one around it, in the same strip
 	pushed:  f32, // how much of `y` is because of the cuts between columns
 	grown:   f32, // and of `h`
 }

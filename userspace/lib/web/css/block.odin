@@ -889,7 +889,7 @@ out_color :: proc "contextless" (b: ^Block, color: u32) {
 has_lengths :: proc "contextless" (e: ^Entry) -> bool {
 	#partial switch e.short {
 	case .None:
-		return int(e.property) < P_WORDS || e.property == of_other(.Font_Size) || e.property == of_other(.Outline_Width) || e.property == of_other(.Outline_Offset) || e.property == of_other(.Rule_Width) || e.property == of_other(.Columns_Width)
+		return int(e.property) < P_WORDS || e.property == of_other(.Font_Size) || e.property == of_other(.Outline_Width) || e.property == of_other(.Outline_Offset) || e.property == of_other(.Rule_Width) || e.property == of_other(.Columns_Width) || e.property == of_other(.Columns_Height)
 	case .Margin, .Margin_Block, .Margin_Inline, .Padding, .Padding_Block, .Padding_Inline, .Inset, .Inset_Block, .Inset_Inline, .Border, .Border_Top,
 	     .Border_Right, .Border_Bottom, .Border_Left, .Border_Block, .Border_Inline, .Border_Width, .Border_Block_Width, .Border_Inline_Width,
 	     .Border_Radius, .Border_Spacing, .Background_Position, .Gap, .Outline, .Column_Rule: return true

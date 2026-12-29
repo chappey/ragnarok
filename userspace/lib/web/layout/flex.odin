@@ -917,6 +917,8 @@ aligned :: proc "contextless" (word: css.Word, spare: f32) -> css.Word {
 	case .Safe_Flex_Start: return .Flex_Start if spare >= 0 else .Start
 	case .Flow_Start: return .Start // unless the lanes are backwards: see flow_word
 	case .Flow_End:   return .End
+	case .Unsafe_Center: return .Center
+	case .Unsafe_End:    return .End
 	}
 	return word
 }

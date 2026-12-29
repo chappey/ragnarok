@@ -376,6 +376,9 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		return place.frame, true
 	}
 	if s.word[.Column_Span] == .All && l.view != 0 && b.whole && !now && l.views[l.view].spanner != place.box && !l.whole {
+		if b.leaks {
+			leaks_show(l, sh, place)
+		}
 		return // it has a slice of its own
 	}
 	position := s.word[.Position]
@@ -395,10 +398,19 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			place.y -= v.dy
 			l.view, l.whole = v.outer, false
 		}
+		if l.whole && l.view != 0 { // is that because of a box around the holder?
+			l.whole = false
+			for at := holder; at != 0 && at != l.strips[l.views[l.view].strip].box; at = l.boxes[at].parent {
+				l.whole ||= l.boxes[at].whole
+			}
+		}
 		place.view, place.whole = l.view, l.whole
 	}
 	if l.view != 0 && !l.whole && b.whole {
 		if !in_view(&l.views[l.view], place.y + b.y) {
+			if b.leaks {
+				leaks_show(l, sh, place)
+			}
 			return
 		}
 		l.whole, place.whole = true, true
@@ -503,8 +515,9 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			if cut != own && s.word[.Box_Decoration_Break] == .Clone { // each part looks like a box
 				above, below := clones_around(l, place.box)
 				v := &l.views[l.view]
+				bottom := v.under if b.goes_out else v.bottom
 				top := ground.y if v.is_first || ground.y > v.top else v.top + above
-				ground.h = (ground.y + ground.h if ground.y + ground.h <= v.bottom + NEAR else v.bottom - below) - top
+				ground.h = (ground.y + ground.h if ground.y + ground.h <= bottom + NEAR else bottom - below) - top
 				ground.y, ground.frame = top, own
 			}
 			out_add(l, ground)
@@ -541,14 +554,55 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		top, bottom := frame.y if v.is_first else max(frame.y, v.top), min(frame.y + frame.h, v.under if b.goes_out else v.bottom)
 		frame.y, frame.h = top, max(bottom - top, 0)
 	}
-	if frame.kind == .Cut && across_ == .Visible { // only `clip` leaves the other direction as it is
+	cuts_all := .Paint in css.rare_of(l.c, s).keeps
+	if frame.kind == .Cut && across_ == .Visible && !cuts_all { // only `clip` leaves the other direction as it is
 		frame.x, frame.w = -1e6, 1.1e7
 	}
-	if frame.kind == .Cut && down == .Visible {
+	if frame.kind == .Cut && down == .Visible && !cuts_all {
 		frame.y, frame.h = -1e6, 1.1e7
 	}
 	place.frame = frame_add(l, frame)
 	return own, true
+}
+
+// Of a box that is in another column: only what is positioned in it by a box around it.
+@(private)
+leaks_show :: proc "contextless" (l: ^Layout, sh: ^Shower, place: ^Late) {
+	x, y := place.x, place.y
+	for at := place.box; at != 0; {
+		b := &l.boxes[at]
+		if b.out && at != place.box {
+			if holder, _ := holder_of(l, at); holder != 0 && !box_within(l, holder, place.box) {
+				box_show(l, sh, at, x, y, place.frame, false)
+			}
+		}
+		if b.leaks && (at == place.box || !b.out) {
+			x += b.x
+			y += b.y
+			for item := b.item if b.kind == .Lines else 0; item != 0; item = l.items[item].next {
+				if inner := l.items[item].box; l.items[item].kind == .Out {
+					if holder, _ := holder_of(l, inner); holder != 0 && !box_within(l, holder, place.box) {
+						box_show(l, sh, inner, x, y, place.frame, false)
+					}
+				}
+			}
+			if b.first != 0 {
+				at = b.first
+				continue
+			}
+			x -= b.x
+			y -= b.y
+		}
+		for at != place.box && l.boxes[at].next == 0 {
+			at = l.boxes[at].parent
+			x -= l.boxes[at].x
+			y -= l.boxes[at].y
+		}
+		if at == place.box {
+			return
+		}
+		at = l.boxes[at].next
+	}
 }
 
 // -- Backgrounds in tables: https://www.w3.org/TR/CSS22/tables.html#table-layers --

@@ -600,7 +600,15 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 				case .End, .Flex_End, .Self_End, .Right: pieces[0].d.word = .Safe_End
 				case .Flex_Start: pieces[0].d.word = .Safe_Flex_Start
 				}
-			case "unsafe", "first": pieces = pieces[1:]
+			case "unsafe":
+				pieces = pieces[1:]
+				if property == of_word(.Align_Content) { // that of a block is safe if it does not say this
+					#partial switch pieces[0].d.word {
+					case .Center: pieces[0].d.word = .Unsafe_Center
+					case .End, .Flex_End: pieces[0].d.word = .Unsafe_End
+					}
+				}
+			case "first": pieces = pieces[1:]
 			case "last": // as we do for one that stands alone: https://www.w3.org/TR/css-align-3/#baseline-values
 				if pieces[1].d.word == .Baseline {
 					pieces = pieces[1:]
@@ -613,6 +621,9 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 		return false
 	}
 	d := pieces[0].d
+	if property == of_word(.Display) && d.kind == .Nothing && html.same(text_of(c, pieces[0].name), "layout") {
+		d = {kind = .Word, word = .Layout} // https://www.w3.org/TR/css-layout-api-1/#layout-api-containers
+	}
 	switch {
 	case at < P_WORDS:
 		if len(pieces) != 1 {
@@ -797,7 +808,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 			return false
 		}
 		rule_fits(p, &d) or_return
-	case .Columns_Width, .Columns_Count, .Orphans, .Widows:
+	case .Columns_Width, .Columns_Count, .Columns_Height, .Orphans, .Widows:
 		if len(pieces) != 1 {
 			return false
 		}
@@ -920,10 +931,10 @@ COLUMNS_MOST :: 1000 // our choice
 @(private)
 columns_fit :: proc "contextless" (p: Others, d: ^Decl) -> bool {
 	#partial switch d.kind {
-	case .Word: return d.word == .Auto && (p == .Columns_Width || p == .Columns_Count)
-	case .Length: return p == .Columns_Width && (d.computed || d.number >= 0)
+	case .Word: return d.word == .Auto && p != .Orphans && p != .Widows
+	case .Length: return (p == .Columns_Width || p == .Columns_Height) && (d.computed || d.number >= 0)
 	case .Number:
-		if p == .Columns_Width {
+		if p == .Columns_Width || p == .Columns_Height {
 			if d.number == 0 {
 				d.kind, d.unit = .Length, .Px
 			}
@@ -938,13 +949,20 @@ columns_fit :: proc "contextless" (p: Others, d: ^Decl) -> bool {
 @(private)
 columns_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 	auto := Decl{kind = .Word, word = .Auto}
-	width, count := auto, auto
+	width, count, height := auto, auto, auto
+	pieces := pieces
+	if last := len(pieces) - 1; last > 0 && pieces[last].slash { // https://drafts.csswg.org/css-multicol-2/#columns
+		height = pieces[last].d
+		columns_fit(.Columns_Height, &height) or_return
+		pieces = pieces[:last]
+	}
 	if len(pieces) > 2 {
 		return false
 	}
 	for piece in pieces {
 		d := piece.d
 		switch {
+		case piece.slash: return false
 		case d.kind == .Word && d.word == .Auto:
 		case d.kind == .Number && !(d.number == 0 && !d.computed) && count == auto && columns_fit(.Columns_Count, &d): count = d
 		case width == auto && columns_fit(.Columns_Width, &d): width = d
@@ -953,6 +971,8 @@ columns_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 	}
 	put(c, of_other(.Columns_Width), width)
 	put(c, of_other(.Columns_Count), count)
+	put(c, of_other(.Columns_Height), height)
+	put(c, of_word(.Column_Wrap), auto)
 	return true
 }
 
@@ -1112,7 +1132,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Container:      return p == of_other(.Container_Type) || p == of_other(.Container_Name)
 	case .Place_Content:  return p == of_word(.Align_Content) || p == of_word(.Justify_Content)
 	case .Animation:      return animation_is(p)
-	case .Columns:        return p == of_other(.Columns_Width) || p == of_other(.Columns_Count)
+	case .Columns:        return p == of_other(.Columns_Width) || p == of_other(.Columns_Count) || p == of_other(.Columns_Height) || p == of_word(.Column_Wrap)
 	case .Column_Rule:    return p >= of_other(.Rule_Style) && p <= of_other(.Rule_Color)
 	case .Page_Break_Before: return p == of_word(.Break_Before)
 	case .Page_Break_After:  return p == of_word(.Break_After)

@@ -197,15 +197,13 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 	}
 	parent := b.box
 	#partial switch kind {
-	case .Group, .Row, .Cell, .Caption, .Column: parent = table_place(l, b, kind)
+	case .Group, .Row, .Cell, .Caption, .Column:
+		parent = table_place(l, b, kind)
+		lines_close(l, b)
 	case:
 		b.table = 0
-		if within := l.boxes[b.box].kind; within == .Table || within == .Group || within == .Row {
-			parent = table_place(l, b, .Cell) // anything else in a row stands in a cell of its own
-			if parent != 0 {
-				parent = box_new(l, parent, anonymous(l, parent, .Table_Cell), .Cell, 0)
-			}
-		} else if in_line || (b.lines != 0 && (floats || out) && within != .Flex && within != .Grid) {
+		within := l.boxes[b.box].kind
+		if in_line || (b.lines != 0 && (floats || out) && within != .Flex && within != .Grid) {
 			made := box_new(l, 0, n.user, kind, id)
 			if made == 0 {
 				return false
@@ -219,8 +217,10 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 			l.boxes[made].depth = l.boxes[b.lines].depth + 2 // laying it out takes more of the stack
 			inner_build(l, made, id)
 			return false
-		} else {
-			lines_close(l, b)
+		}
+		lines_close(l, b)
+		if within == .Table || within == .Group || within == .Row {
+			parent = cell_place(l, b)
 		}
 	}
 	if parent == 0 {
@@ -325,6 +325,19 @@ table_place :: proc "contextless" (l: ^Layout, b: ^Builder, kind: Kind) -> u32 {
 	return at
 }
 
+// The cell for what stands in a table or a row without one. All of that up to the next part of the table shares it.
+@(private)
+cell_place :: proc "contextless" (l: ^Layout, b: ^Builder) -> u32 {
+	row := table_place(l, b, .Cell)
+	if row == 0 {
+		return 0
+	}
+	if last := l.boxes[row].last; last != 0 && l.boxes[last].kind == .Cell && l.boxes[last].node == 0 {
+		return last
+	}
+	return box_new(l, row, anonymous(l, row, .Table_Cell), .Cell, 0)
+}
+
 // A style with only what is inherited
 @(private)
 anonymous :: proc "contextless" (l: ^Layout, box: u32, display: css.Word) -> u32 {
@@ -338,10 +351,7 @@ lines_open :: proc "contextless" (l: ^Layout, b: ^Builder) {
 	b.table = 0
 	box := b.box
 	if have := l.boxes[box].kind; have == .Table || have == .Group || have == .Row {
-		box = table_place(l, b, .Cell)
-		if box != 0 {
-			box = box_new(l, box, anonymous(l, box, .Table_Cell), .Cell, 0)
-		}
+		box = cell_place(l, b)
 	}
 	b.lines = box_new(l, box, l.boxes[box].style, .Lines, 0)
 	b.last = 0

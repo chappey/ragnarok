@@ -67,7 +67,7 @@ is_apart :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	// That of the body is for the window. https://www.w3.org/TR/css-overflow-3/#overflow-propagation
 	is_cut := s.word[.Overflow_X] != .Visible || s.word[.Overflow_Y] != .Visible
 	return b.kind != .Block && b.kind != .Lines || is_cut && (b.node == 0 || b.node != l.d.body) ||
-		s.word[.Display] == .Flow_Root || b.floats || b.out || b.has_legend || contains(l, b) != .None || s.word[.Column_Span] == .All && l.span > 0 ||
+		s.word[.Display] == .Flow_Root || s.word[.Display] == .Layout || b.kind == .Block && s.word[.Align_Content] != .Normal || b.floats || b.out || b.has_legend || contains(l, b) != .None || s.word[.Column_Span] == .All && l.span > 0 ||
 		s.rare != 0 && b.kind == .Block && (css.has_columns(l.c, s) || css.rare_of(l.c, s).keeps & {.Layout, .Paint} != {})
 }
 
@@ -177,6 +177,33 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 		b.h = height_limit(l, box, b.h, height_around)
 	}
 	l.content_h = bottom + upright(b.pad)
+	if b.kind == .Block && strip == 0 && style(l, box).word[.Align_Content] != .Normal && (is_whole(l, box) || strip_of(l, box) == 0) { // our choice: what can be cut stays at the top
+		content_align(l, box, b.h - l.content_h)
+	}
+}
+
+// Moves all that is in a block, as it leaves `spare` free. Without `unsafe` nothing gets out of it above.
+// https://www.w3.org/TR/css-align-3/#align-block
+@(private)
+content_align :: proc "contextless" (l: ^Layout, box: u32, spare: f32) {
+	b := &l.boxes[box]
+	by: f32
+	#partial switch style(l, box).word[.Align_Content] {
+	case .Center, .Safe_Center, .Space_Around, .Space_Evenly: by = max(spare, 0) / 2
+	case .End, .Flex_End, .Safe_End, .Self_End, .Flow_End: by = max(spare, 0)
+	case .Unsafe_Center: by = spare / 2
+	case .Unsafe_End:    by = spare
+	}
+	if by == 0 {
+		return
+	}
+	for child := l.boxes[b.first].next if b.has_legend else b.first; child != 0; child = l.boxes[child].next {
+		l.boxes[child].y += by
+	}
+	if b.baseline >= 0 {
+		b.baseline += by
+		b.last_line += by
+	}
 }
 
 @(private)
@@ -653,6 +680,8 @@ holder_of :: proc "contextless" (l: ^Layout, box: u32) -> (holder, item: u32) {
 @(private)
 inline_area :: proc "contextless" (l: ^Layout, holder, item: u32) -> (area: Rect, ok: bool) {
 	node, style_ := l.items[item].node, l.items[item].style
+	s := &l.c.styles[style_]
+	turned := from_right(style(l, holder)) // then the first of them says where the right edge is, and the last one where the left one is
 	right, bottom: f32
 	for child := l.boxes[holder].first; child != 0; child = l.boxes[child].next {
 		b := &l.boxes[child]
@@ -666,11 +695,16 @@ inline_area :: proc "contextless" (l: ^Layout, holder, item: u32) -> (area: Rect
 			x, y := b.x + frag.x, b.y + frag.y
 			if !ok {
 				area, ok = {x = x, y = y}, true
+				right = x + frag.w
 			}
-			right, bottom = x + frag.w, y + frag.h
+			if turned {
+				area.x = x
+			} else {
+				right = x + frag.w
+			}
+			bottom = y + frag.h
 		}
 	}
-	s := &l.c.styles[style_]
 	area.x += s.length[.Border_Left_Width].px
 	area.y += s.length[.Border_Top_Width].px
 	area.w = max(right - s.length[.Border_Right_Width].px - area.x, 0)

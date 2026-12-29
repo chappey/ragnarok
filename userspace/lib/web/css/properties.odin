@@ -136,12 +136,14 @@ KNOWN := [?]Known {
 	{"column-count", Property(P_OTHERS + int(Others.Columns_Count)), .None},
 	{"column-fill", Property(P_WORDS + int(Words.Column_Fill)), .None},
 	{"column-gap", Property(Lengths.Column_Gap), .None},
+	{"column-height", Property(P_OTHERS + int(Others.Columns_Height)), .None},
 	{"column-rule", 0, .Column_Rule},
 	{"column-rule-color", Property(P_OTHERS + int(Others.Rule_Color)), .None},
 	{"column-rule-style", Property(P_OTHERS + int(Others.Rule_Style)), .None},
 	{"column-rule-width", Property(P_OTHERS + int(Others.Rule_Width)), .None},
 	{"column-span", Property(P_WORDS + int(Words.Column_Span)), .None},
 	{"column-width", Property(P_OTHERS + int(Others.Columns_Width)), .None},
+	{"column-wrap", Property(P_WORDS + int(Words.Column_Wrap)), .None},
 	{"columns", 0, .Columns},
 	{"contain", Property(P_OTHERS + int(Others.Contain)), .None},
 	{"container", 0, .Container},
@@ -359,7 +361,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 		#partial switch w {
 		case .None, .Block, .Inline, .Inline_Block, .Flex, .Inline_Flex, .List_Item, .Table, .Inline_Table, .Table_Row, .Table_Cell,
 		     .Table_Caption, .Table_Column, .Table_Column_Group, .Table_Row_Group, .Table_Header_Group, .Table_Footer_Group,
-		     .Contents, .Flow_Root, .Grid, .Inline_Grid, .Grid_Lanes, .Inline_Grid_Lanes, .Webkit_Box, .Webkit_Inline_Box: return true
+		     .Contents, .Flow_Root, .Grid, .Inline_Grid, .Grid_Lanes, .Inline_Grid_Lanes, .Webkit_Box, .Webkit_Inline_Box, .Layout: return true
 		}
 	case .Position:  return w == .Static || w == .Relative || w == .Absolute || w == .Fixed || w == .Sticky
 	case .Float:     return w == .None || w == .Left || w == .Right
@@ -382,6 +384,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 		#partial switch w {
 		case .Normal, .Stretch, .Start, .End, .Flex_Start, .Flex_End, .Center, .Left, .Right, .Baseline, .Space_Between,
 		     .Space_Around, .Space_Evenly, .Self_Start, .Self_End, .Safe_Center, .Safe_End, .Safe_Flex_Start, .Flow_Start, .Flow_End: return true
+		case .Unsafe_Center, .Unsafe_End: return p == .Align_Content
 		case .Auto: return p == .Align_Self || p == .Justify_Self
 		}
 	case .Table_Layout: return w == .Auto || w == .Fixed
@@ -427,6 +430,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Box_Decoration_Break: return w == .Slice || w == .Clone
 	case .Column_Fill: return w == .Auto || w == .Balance || w == .Balance_All
 	case .Column_Span: return w == .None || w == .All
+	case .Column_Wrap: return w == .Auto || w == .Nowrap || w == .Wrap
 	}
 	return false
 }

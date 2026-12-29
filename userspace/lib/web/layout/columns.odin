@@ -99,7 +99,7 @@ FLOATS_NONE :: Float_Ends{-ENDLESS, -ENDLESS}
 @(private)
 strip_open :: proc "contextless" (l: ^Layout, box: u32, room, inside: f32) -> (number: u32, w: f32) {
 	b, s := &l.boxes[box], style(l, box)
-	if b.kind != .Block || b.has_legend || !css.has_columns(l.c, s) {
+	if b.kind != .Block || b.has_legend || !css.has_columns(l.c, s) || s.word[.Display] == .Layout || turns_inside(l, box) {
 		return 0, room
 	}
 	number = b.strip
@@ -123,6 +123,18 @@ strip_open :: proc "contextless" (l: ^Layout, box: u32, room, inside: f32) -> (n
 	}
 	t.fills = s.word[.Column_Fill] == .Auto
 	return number, t.w
+}
+
+// Whether the lines of some child run the other way. Those are not laid out like that, so there is nothing that could be cut.
+@(private)
+turns_inside :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	upright_ := is_upright(style(l, box))
+	for child := l.boxes[box].first; child != 0; child = l.boxes[child].next {
+		if l.boxes[child].kind != .Lines && is_upright(style(l, child)) != upright_ {
+			return true
+		}
+	}
+	return false
 }
 
 @(private)
@@ -378,9 +390,6 @@ is_whole :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 		return false
 	}
 	s := style(l, box)
-	scrolls :: proc "contextless" (w: css.Word) -> bool {
-		return w == .Auto || w == .Scroll
-	}
 	return b.kind == .Picture || b.kind == .Control || scrolls(s.word[.Overflow_Y]) || s.clamp > 0 || contains(l, b) == .Both
 }
 
@@ -1354,6 +1363,9 @@ out_break :: proc "contextless" (l: ^Layout, box, holder: u32) {
 		strip_note(l, box)
 	} else {
 		l.boxes[box].pushed, l.boxes[box].grown = 0, 0
+	}
+	for at := l.boxes[box].parent; at != 0 && at != holder; at = l.boxes[at].parent {
+		l.boxes[at].leaks = true
 	}
 	_, y := page_place(l, l.boxes[box].parent)
 	_, from := page_place(l, l.strips[number].box)
