@@ -431,9 +431,23 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		}
 	case .Orphans:    number_put(t, f32(s.orphans))
 	case .Widows:     number_put(t, f32(s.widows))
-	case .Rule_Style: put(t, word_names[rare.rule.style] if rare.rule.style != .None_Such else "none")
-	case .Rule_Width: pixels_put(t, rare.rule.width if rare.rule.style != .None_Such && rare.rule.style != .None && rare.rule.style != .Hidden else 0)
-	case .Rule_Color: color_put(t, rare.rule.color if rare.rule.style != .None_Such else s.color[.Color])
+	case .Rule_Style, .Rule_Width, .Rule_Color, .Row_Rule_Style, .Row_Rule_Width, .Row_Rule_Color:
+		axis, part := gap_part(Others(at - P_OTHERS), .Rule_Style, 3)
+		rule := &rare.rules[axis]
+		switch {
+		case rare.rule_lists[axis][part].count > 0: span_put(c, t, rare.rule_lists[axis][part], "")
+		case part == 0: put(t, word_names[rule.style] if rule.style != .None_Such else "none")
+		case part == 1: pixels_put(t, rule.width if rule_shows(rare, axis) else 0)
+		case: color_put(t, rule.color if rule.style != .None_Such else s.color[.Color])
+		}
+	case .Column_Inset_Cap_Start, .Column_Inset_Cap_End, .Column_Inset_Junction_Start, .Column_Inset_Junction_End,
+	     .Row_Inset_Cap_Start, .Row_Inset_Cap_End, .Row_Inset_Junction_Start, .Row_Inset_Junction_End:
+		axis, part := gap_part(Others(at - P_OTHERS), .Column_Inset_Cap_Start, 4)
+		if inset := rare.rule_insets[axis][part]; inset.kind == .Auto {
+			put(t, word_names[.Overlap_Join])
+		} else {
+			length_put(t, inset)
+		}
 	case .Contain:
 		names := [Keep]string{.Width = "inline-size", .Height = "", .Layout = "layout", .Style = "style", .Paint = "paint"}
 		switch rare.keeps {

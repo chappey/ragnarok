@@ -68,7 +68,9 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Justify_Items: return .Normal
 	case .Justify_Self: return .Auto
 	case .Grid_Flow: return .Row
-	case .Lanes_Direction: return .Normal
+	case .Lanes_Direction, .Lanes_Pack: return .Normal
+	case .Column_Rule_Break, .Row_Rule_Break, .Column_Rule_Seen, .Row_Rule_Seen: return .Normal
+	case .Rule_Overlap: return .Row_Over_Column
 	case .Vertical_Align: return .Baseline
 	case .Background_Repeat: return .Repeat
 	case .Background_Attachment: return .Scroll
@@ -789,10 +791,10 @@ line_width :: proc "contextless" (w: f32) -> f32 {
 	return w if w <= 0 else max(f32(int(min(w, 1e6))), 1)
 }
 
-// Only an outline or a rule that can be seen is kept.
+// Only an outline that can be seen is kept.
 @(private)
 outline_put :: proc "contextless" (c: ^Sheets, s: ^Style, p: Others, d: ^Decl, sizes: ^Sizes) {
-	if s.rare == 0 && (p != .Outline_Style && p != .Rule_Style || d.word == .None) {
+	if s.rare == 0 && (p != .Outline_Style || d.word == .None) {
 		return
 	}
 	r, ok := rare_make(c, s)
@@ -804,9 +806,6 @@ outline_put :: proc "contextless" (c: ^Sheets, s: ^Style, p: Others, d: ^Decl, s
 	case .Outline_Width:  r.outline.width = max(in_pixels(c, d.number, d.unit, sizes), 0)
 	case .Outline_Offset: r.outline.offset = in_pixels(c, d.number, d.unit, sizes)
 	case .Outline_Color:  r.outline.color = d.color if d.kind == .Color else s.color[.Color]
-	case .Rule_Style:     r.rule = {width = 3 * c.zoom * s.zoom, color = s.color[.Color], style = d.word}
-	case .Rule_Width:     r.rule.width = line_width(max(in_pixels(c, d.number, d.unit, sizes), 0))
-	case .Rule_Color:     r.rule.color = d.color if d.kind == .Color else s.color[.Color]
 	}
 }
 
@@ -951,19 +950,9 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f3
 		value := rare_of(c, from).intrinsic[int(p == .Intrinsic_Height)]
 		value.size *= by
 		intrinsic_put(c, s, p, value)
-	case .Rule_Style, .Rule_Width, .Rule_Color:
-		o := rare_of(c, from).rule if from.rare != 0 else {width = 3 * c.zoom * from.zoom, color = s.color[.Color]}
-		o.width, o.offset = o.width * by, o.offset * by
-		if s.rare == 0 && (p != .Rule_Style || o.style == .None || o.style == .None_Such) {
-			break
-		}
-		if r, ok := rare_make(c, s); ok {
-			#partial switch p {
-			case .Rule_Style: r.rule = {3 * c.zoom * s.zoom, 0, s.color[.Color], o.style}
-			case .Rule_Width: r.rule.width = o.width
-			case .Rule_Color: r.rule.color = o.color
-			}
-		}
+	case .Rule_Style, .Rule_Width, .Rule_Color, .Row_Rule_Style, .Row_Rule_Width, .Row_Rule_Color,
+	     .Column_Inset_Cap_Start, .Column_Inset_Cap_End, .Column_Inset_Junction_Start, .Column_Inset_Junction_End,
+	     .Row_Inset_Cap_Start, .Row_Inset_Cap_End, .Row_Inset_Junction_Start, .Row_Inset_Junction_End: gap_copy(c, s, from, p, by)
 	case .Aspect_Ratio: ratio_put(c, s, rare_of(c, from).ratio, bool(rare_of(c, from).ratio_auto))
 	case .Shape_Margin: shape_margin_put(c, s, len_grown(rare_of(c, from).shape_margin, by))
 	case .Shape_Threshold: shape_threshold_put(c, s, rare_of(c, from).shape_threshold)
@@ -1039,7 +1028,10 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Underline_Offset: s.under = UNDER_AUTO if d.kind == .Word else clamp(part_of_font(c, s, d, sizes), -1000, 1000) // our choice
 	case .Background_Image: s.picture = d.span
 	case .Text_Shadow: s.text_shadow = d.span
-	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color, .Rule_Style, .Rule_Width, .Rule_Color: outline_put(c, s, p, d, sizes)
+	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color: outline_put(c, s, p, d, sizes)
+	case .Rule_Style, .Rule_Width, .Rule_Color, .Row_Rule_Style, .Row_Rule_Width, .Row_Rule_Color,
+	     .Column_Inset_Cap_Start, .Column_Inset_Cap_End, .Column_Inset_Junction_Start, .Column_Inset_Junction_End,
+	     .Row_Inset_Cap_Start, .Row_Inset_Cap_End, .Row_Inset_Junction_Start, .Row_Inset_Junction_End: gap_put(c, s, p, d, sizes)
 	case .Container_Type: contain_put(c, s, Contain(clamp(int(d.number), 0, len(Contain) - 1)))
 	case .Columns_Width, .Columns_Height: columns_put(c, s, p, 0 if d.kind == .Word else max(in_pixels(c, d.number, d.unit, sizes), 0.0001)) // 0 is none
 	case .Columns_Count: columns_put(c, s, p, 0 if d.kind == .Word else clamp(d.number, 1, COLUMNS_MOST))

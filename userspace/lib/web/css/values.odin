@@ -382,6 +382,9 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	if short == .None && property == of_other(.Filter) {
 		return filter_read(c, from, to)
 	}
+	if rule_is(property, short) && rule_is_list(c, from, to) {
+		return rule_list_read(c, property, short, from, to, s)
+	}
 	if ground_is(property, short) {
 		return ground_read(c, property, short, from, to)
 	}
@@ -895,11 +898,17 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 			return false
 		}
 		outline_fits(c, p, &pieces[0], &d) or_return
-	case .Rule_Style, .Rule_Width, .Rule_Color:
+	case .Rule_Style, .Rule_Width, .Rule_Color, .Row_Rule_Style, .Row_Rule_Width, .Row_Rule_Color:
 		if len(pieces) != 1 {
 			return false
 		}
 		rule_fits(p, &d) or_return
+	case .Column_Inset_Cap_Start, .Column_Inset_Cap_End, .Column_Inset_Junction_Start, .Column_Inset_Junction_End,
+	     .Row_Inset_Cap_Start, .Row_Inset_Cap_End, .Row_Inset_Junction_Start, .Row_Inset_Junction_End:
+		if len(pieces) != 1 {
+			return false
+		}
+		inset_fits(&d) or_return
 	case .Columns_Width, .Columns_Count, .Columns_Height, .Orphans, .Widows:
 		if len(pieces) != 1 {
 			return false
@@ -1099,16 +1108,6 @@ outline_fits :: proc "contextless" (c: ^Sheets, p: Others, piece: ^Piece, d: ^De
 	}
 	if name := text_of(c, piece.name); html.same(name, "auto") || html.same(name, "invert") {
 		d^ = {kind = .Current}
-	}
-	return d.kind == .Color || d.kind == .Current
-}
-
-// https://www.w3.org/TR/css-multicol-1/#column-gaps-and-rules
-@(private)
-rule_fits :: proc "contextless" (p: Others, d: ^Decl) -> bool {
-	#partial switch p {
-	case .Rule_Style: return d.kind == .Word && word_fits(.Border_Top_Style, d.word)
-	case .Rule_Width: return length_fits(.Border_Top_Width, d)
 	}
 	return d.kind == .Color || d.kind == .Current
 }
@@ -1351,7 +1350,11 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Animation:      return animation_is(p)
 	case .Line_Clamp, .Webkit_Line_Clamp: return p >= of_other(.Max_Lines) && p <= of_other(.Continue)
 	case .Columns:        return p == of_other(.Columns_Width) || p == of_other(.Columns_Count) || p == of_other(.Columns_Height) || p == of_word(.Column_Wrap)
-	case .Column_Rule:    return p >= of_other(.Rule_Style) && p <= of_other(.Rule_Color)
+	case .Column_Rule, .Row_Rule, .Both_Rules, .Both_Styles, .Both_Widths, .Both_Colors, .Both_Breaks, .Both_Seen,
+	     .Column_Insets, .Column_Insets_Start, .Column_Insets_End, .Column_Insets_Cap, .Column_Insets_Junction,
+	     .Row_Insets, .Row_Insets_Start, .Row_Insets_End, .Row_Insets_Cap, .Row_Insets_Junction,
+	     .Both_Insets, .Both_Insets_Start, .Both_Insets_End, .Both_Insets_Cap, .Both_Insets_Junction,
+	     .Both_Cap_Start, .Both_Cap_End, .Both_Junction_Start, .Both_Junction_End: return gaps_cover(short, p)
 	case .Intrinsic_Size: return is_intrinsic(p)
 	case .Page_Break_Before: return p == of_word(.Break_Before)
 	case .Page_Break_After:  return p == of_word(.Break_After)
@@ -1484,27 +1487,11 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 		put(c, of_other(.Intrinsic_Height), height)
 		return len(rest) == 0
 	case .Line_Clamp, .Webkit_Line_Clamp: return line_clamp_read(c, pieces, short == .Webkit_Line_Clamp)
-	case .Column_Rule:
-		width, style, color := Decl{kind = .Length, number = 3}, Decl{kind = .Word, word = .None}, Decl{kind = .Current}
-		has: bit_set[Others; u128]
-		for piece in pieces {
-			d := piece.d
-			of := Others.Rule_Color
-			switch {
-			case piece.comma || piece.slash: return false
-			case rule_fits(.Rule_Style, &d): of, style = .Rule_Style, d
-			case rule_fits(.Rule_Width, &d): of, width = .Rule_Width, d
-			case rule_fits(.Rule_Color, &d): color = d
-			case: return false
-			}
-			if of in has { // each of them once
-				return false
-			}
-			has += {of}
-		}
-		put(c, of_other(.Rule_Style), style)
-		put(c, of_other(.Rule_Width), width)
-		put(c, of_other(.Rule_Color), color)
+	case .Column_Rule, .Row_Rule, .Both_Rules, .Both_Styles, .Both_Widths, .Both_Colors, .Both_Breaks, .Both_Seen,
+	     .Column_Insets, .Column_Insets_Start, .Column_Insets_End, .Column_Insets_Cap, .Column_Insets_Junction,
+	     .Row_Insets, .Row_Insets_Start, .Row_Insets_End, .Row_Insets_Cap, .Row_Insets_Junction,
+	     .Both_Insets, .Both_Insets_Start, .Both_Insets_End, .Both_Insets_Cap, .Both_Insets_Junction,
+	     .Both_Cap_Start, .Both_Cap_End, .Both_Junction_Start, .Both_Junction_End: return gaps_read(c, short, pieces)
 	case .Page_Break_Before, .Page_Break_After, .Page_Break_Inside:
 		d := pieces[0].d
 		#partial switch d.word {

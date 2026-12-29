@@ -1223,6 +1223,13 @@ Ended :: struct {
 	shift:  f32,
 }
 
+// Whether a box has lanes that go down, each with its own items below each other
+@(private)
+lanes_stand :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	lanes, lane := lanes_is(l, box)
+	return lanes && lane == 0
+}
+
 // The boxes beside each other from `first` on: the one behind them, where they end, and how much of them is in one slice
 @(private)
 row_of :: proc "contextless" (l: ^Layout, box, first: u32, sorted: bool) -> (next: u32, edge, bottom, lead, piece: f32, before, after: Between) {
@@ -1230,16 +1237,19 @@ row_of :: proc "contextless" (l: ^Layout, box, first: u32, sorted: bool) -> (nex
 	edge = from
 	bottom = from + old_h(&l.boxes[first])
 	line_end := -ENDLESS // the same with negative margins, which can put the next row over this one
+	lanes := lanes_stand(l, box) // all of them are one row then: each is cut by itself
 	for next = first; next != 0; next = next_down(l, box, next, sorted) {
 		b := &l.boxes[next]
 		y := old_y(b)
-		if next != first && (y >= bottom - NEAR || y - min(b.margin[.Top], 0) >= line_end - NEAR && b.x < l.boxes[first].x + l.boxes[first].w - NEAR && b.x + b.w > l.boxes[first].x + NEAR) {
+		if next != first && !lanes && (y >= bottom - NEAR || y - min(b.margin[.Top], 0) >= line_end - NEAR && b.x < l.boxes[first].x + l.boxes[first].w - NEAR && b.x + b.w > l.boxes[first].x + NEAR) {
 			break
 		}
 		bottom = max(bottom, y + old_h(b))
 		line_end = max(line_end, y + old_h(b) + min(b.margin[.Bottom], 0))
-		lead = max(lead, y - from + lead_of(l, next))
-		piece = max(piece, y - from + lead_next(l, next)) // the same if there is to be no cut before it
+		if !lanes || y <= from + NEAR {
+			lead = max(lead, y - from + lead_of(l, next))
+			piece = max(piece, y - from + lead_next(l, next)) // the same if there is to be no cut before it
+		}
 		if one := before_of(l, next); one > before && is_edge(l, box, next, first, true) {
 			before = one
 		}
@@ -1278,6 +1288,7 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 	}
 	sorted ||= !may_repeat(l)
 	ended: [16]Ended // our choice: the last ones of a row
+	lanes := lanes_stand(l, box)
 	count := 0
 	row, row_end := u32(0), u32(0) // the first one in it, and the one behind it
 	row_shift, row_stays, row_bottom, row_from := f32(0), f32(0), f32(0), f32(0)
@@ -1349,20 +1360,25 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 		if is_forced && c.margin[.Top] < 0 && y == row_from { // what is above the begin of the column can be seen all the same
 			c.raised = c.margin[.Top]
 		}
-		upper := -1 // the one above it
+		upper, lowest := -1, -ENDLESS // the one above it, and where the last one ended without the cuts
 		for one, i in ended[:min(count, len(ended))] {
-			if one.old <= old + NEAR && one.x0 < c.x + c.w - NEAR && one.x1 > c.x + NEAR && (upper < 0 || one.old > ended[upper].old) {
-				upper = i
+			if one.old <= old + NEAR && one.x0 < c.x + c.w - NEAR && one.x1 > c.x + NEAR {
+				if upper < 0 || (one.old > ended[upper].old if !lanes else one.old + one.shift > ended[upper].old + ended[upper].shift) {
+					upper = i
+				}
+				lowest = max(lowest, one.old)
 			}
 		}
 		if upper >= 0 {
 			one := &ended[upper]
-			y = old + one.shift
 			end := one.old + one.shift
-			here := slice_at(l, k.strip, top + max(end - 2 * NEAR, 0))
+			y = end + old - (lowest if lanes else one.old)
+			here := slice_at(l, k.strip, top + max(end - 2 * NEAR, l.boxes[one.box].y, 0))
 			limit := end_of(k, here)
 			if max(after_of(l, one.box), before_of(l, child)) == .Force {
 				y = next_start(k, here) - top + max(c.margin[.Top], 0)
+			} else if lanes && h <= NEAR && abs(top + y - limit) <= NEAR {
+				y -= 2 * NEAR // nothing can be too high for the end of a column
 			} else if top + y > limit - NEAR && y > end + NEAR && top + end <= limit + NEAR {
 				y = next_start(k, here) - top
 			}
@@ -1372,8 +1388,13 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 			stays = row_stays + max(row_bottom - old - h, 0)
 		}
 		end := box_break(k, child, top, y, stays, nil, true) + c.raised
-		ended[count % len(ended)] = {child, c.x, c.x + c.w, old + h, end - old - h}
-		count += 1
+		at := count % len(ended)
+		if lanes && upper >= 0 && ended[upper].x0 >= c.x - NEAR && ended[upper].x1 <= c.x + c.w + NEAR { // nothing else is right below that one
+			at = upper
+		} else {
+			count += 1
+		}
+		ended[at] = {child, c.x, c.x + c.w, old + h, end - old - h}
 		was, new = max(was, old + h), max(new, end)
 		child = next_down(l, box, child, sorted)
 	}
@@ -1834,7 +1855,7 @@ columns_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, bo
 		}
 		if around == 0 || around_whole || in_view(&l.views[around], above + s.y) {
 			if before != 0 && s.spanner == 0 && s.column > 0 && l.slices[before].segment == s.segment {
-				rule_show(l, box, left + min(s.x, l.slices[before].x) + t.w + t.gap / 2, above + s.y, rule_height(l, box, &s), frame)
+				rule_show(l, box, int(s.column) - 1, t.count - 1, left + min(s.x, l.slices[before].x) + t.w + t.gap / 2, above + s.y, rule_height(l, box, &s), frame)
 			}
 			dx, dy := s.x, s.y - s.from
 			l.view = view_add(l, {
@@ -1909,13 +1930,16 @@ head_show :: proc "contextless" (l: ^Layout, sh: ^Shower, place: ^Late) {
 
 // https://www.w3.org/TR/css-multicol-1/#column-gaps-and-rules
 @(private)
-rule_show :: proc "contextless" (l: ^Layout, box: u32, middle, y, h: f32, frame: u16) {
+rule_show :: #force_no_inline proc "contextless" (l: ^Layout, box: u32, gap, gaps: int, middle, y, h: f32, frame: u16) {
 	s := style(l, box)
-	rule := &css.rare_of(l.c, s).rule
-	if rule.width <= 0 || rule.style == .None || rule.style == .Hidden || rule.style == .None_Such || s.word[.Visibility] != .Visible {
+	lists: css.Rule_Lists
+	if s.word[.Visibility] != .Visible || !css.rules_open(l.c, s, 0, &lists) {
 		return
 	}
-	out_add(l, {kind = .Rule, frame = frame, style = l.boxes[box].style, x = middle - rule.width / 2, y = y, w = rule.width, h = h})
+	rule := css.rule_at(&lists, gap, gaps)
+	if css.rule_is_seen(&rule) {
+		out_add(l, {kind = .Rule, frame = frame, style = l.boxes[box].style, line = rule.style, ink = rule.color, x = middle - rule.width / 2, y = y, w = rule.width, h = h})
+	}
 }
 
 // What the boxes around it that repeat their edges in each slice take of that, above and below

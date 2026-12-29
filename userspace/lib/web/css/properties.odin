@@ -13,6 +13,11 @@ Short :: enum u8 {
 	Inset_Block, Inset_Inline, Border_Block, Border_Inline, Border_Block_Width, Border_Inline_Width, Border_Block_Style, Border_Inline_Style,
 	Border_Block_Color, Border_Inline_Color, Animation, Columns, Column_Rule, Page_Break_Before, Page_Break_After, Page_Break_Inside,
 	Line_Clamp, Webkit_Line_Clamp, Intrinsic_Size,
+	Row_Rule, Both_Rules, Both_Styles, Both_Widths, Both_Colors, Both_Breaks, Both_Seen, // from here on see gaps.odin
+	Column_Insets, Column_Insets_Start, Column_Insets_End, Column_Insets_Cap, Column_Insets_Junction,
+	Row_Insets, Row_Insets_Start, Row_Insets_End, Row_Insets_Cap, Row_Insets_Junction,
+	Both_Insets, Both_Insets_Start, Both_Insets_End, Both_Insets_Cap, Both_Insets_Junction,
+	Both_Cap_Start, Both_Cap_End, Both_Junction_Start, Both_Junction_End,
 }
 
 @(private)
@@ -140,8 +145,19 @@ KNOWN := [?]Known {
 	{"column-gap", Property(Lengths.Column_Gap), .None},
 	{"column-height", Property(P_OTHERS + int(Others.Columns_Height)), .None},
 	{"column-rule", 0, .Column_Rule},
+	{"column-rule-break", Property(P_WORDS + int(Words.Column_Rule_Break)), .None},
 	{"column-rule-color", Property(P_OTHERS + int(Others.Rule_Color)), .None},
+	{"column-rule-inset", 0, .Column_Insets},
+	{"column-rule-inset-cap", 0, .Column_Insets_Cap},
+	{"column-rule-inset-cap-end", Property(P_OTHERS + int(Others.Column_Inset_Cap_End)), .None},
+	{"column-rule-inset-cap-start", Property(P_OTHERS + int(Others.Column_Inset_Cap_Start)), .None},
+	{"column-rule-inset-end", 0, .Column_Insets_End},
+	{"column-rule-inset-junction", 0, .Column_Insets_Junction},
+	{"column-rule-inset-junction-end", Property(P_OTHERS + int(Others.Column_Inset_Junction_End)), .None},
+	{"column-rule-inset-junction-start", Property(P_OTHERS + int(Others.Column_Inset_Junction_Start)), .None},
+	{"column-rule-inset-start", 0, .Column_Insets_Start},
 	{"column-rule-style", Property(P_OTHERS + int(Others.Rule_Style)), .None},
+	{"column-rule-visibility-items", Property(P_WORDS + int(Words.Column_Rule_Seen)), .None},
 	{"column-rule-width", Property(P_OTHERS + int(Others.Rule_Width)), .None},
 	{"column-span", Property(P_WORDS + int(Words.Column_Span)), .None},
 	{"column-width", Property(P_OTHERS + int(Others.Columns_Width)), .None},
@@ -193,6 +209,7 @@ KNOWN := [?]Known {
 	{"grid-column-start", Property(P_OTHERS + int(Others.Column_Start)), .None},
 	{"grid-gap", 0, .Gap},
 	{"grid-lanes-direction", Property(P_WORDS + int(Words.Lanes_Direction)), .None},
+	{"grid-lanes-pack", Property(P_WORDS + int(Words.Lanes_Pack)), .None},
 	{"grid-row", 0, .Grid_Row},
 	{"grid-row-end", Property(P_OTHERS + int(Others.Row_End)), .None},
 	{"grid-row-gap", Property(Lengths.Row_Gap), .None},
@@ -286,6 +303,37 @@ KNOWN := [?]Known {
 	{"right", Property(Lengths.Right), .None},
 	{"rotate", Property(P_OTHERS + int(Others.Rotate)), .None},
 	{"row-gap", Property(Lengths.Row_Gap), .None},
+	{"row-rule", 0, .Row_Rule},
+	{"row-rule-break", Property(P_WORDS + int(Words.Row_Rule_Break)), .None},
+	{"row-rule-color", Property(P_OTHERS + int(Others.Row_Rule_Color)), .None},
+	{"row-rule-inset", 0, .Row_Insets},
+	{"row-rule-inset-cap", 0, .Row_Insets_Cap},
+	{"row-rule-inset-cap-end", Property(P_OTHERS + int(Others.Row_Inset_Cap_End)), .None},
+	{"row-rule-inset-cap-start", Property(P_OTHERS + int(Others.Row_Inset_Cap_Start)), .None},
+	{"row-rule-inset-end", 0, .Row_Insets_End},
+	{"row-rule-inset-junction", 0, .Row_Insets_Junction},
+	{"row-rule-inset-junction-end", Property(P_OTHERS + int(Others.Row_Inset_Junction_End)), .None},
+	{"row-rule-inset-junction-start", Property(P_OTHERS + int(Others.Row_Inset_Junction_Start)), .None},
+	{"row-rule-inset-start", 0, .Row_Insets_Start},
+	{"row-rule-style", Property(P_OTHERS + int(Others.Row_Rule_Style)), .None},
+	{"row-rule-visibility-items", Property(P_WORDS + int(Words.Row_Rule_Seen)), .None},
+	{"row-rule-width", Property(P_OTHERS + int(Others.Row_Rule_Width)), .None},
+	{"rule", 0, .Both_Rules},
+	{"rule-break", 0, .Both_Breaks},
+	{"rule-color", 0, .Both_Colors},
+	{"rule-inset", 0, .Both_Insets},
+	{"rule-inset-cap", 0, .Both_Insets_Cap},
+	{"rule-inset-cap-end", 0, .Both_Cap_End},
+	{"rule-inset-cap-start", 0, .Both_Cap_Start},
+	{"rule-inset-end", 0, .Both_Insets_End},
+	{"rule-inset-junction", 0, .Both_Insets_Junction},
+	{"rule-inset-junction-end", 0, .Both_Junction_End},
+	{"rule-inset-junction-start", 0, .Both_Junction_Start},
+	{"rule-inset-start", 0, .Both_Insets_Start},
+	{"rule-overlap", Property(P_WORDS + int(Words.Rule_Overlap)), .None},
+	{"rule-style", 0, .Both_Styles},
+	{"rule-visibility-items", 0, .Both_Seen},
+	{"rule-width", 0, .Both_Widths},
 	{"scale", Property(P_OTHERS + int(Others.Scale)), .None},
 	{"scrollbar-width", Property(P_WORDS + int(Words.Scrollbar_Width)), .None},
 	{"shape-image-threshold", Property(P_OTHERS + int(Others.Shape_Threshold)), .None},
@@ -454,6 +502,10 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Column_Span: return w == .None || w == .All
 	case .Column_Wrap: return w == .Auto || w == .Nowrap || w == .Wrap
 	case .Margin_Trim: return w == .None || w == .Block || w == .Block_Start || w == .Block_End
+	case .Lanes_Pack: return w == .Normal || w == .Dense
+	case .Column_Rule_Break, .Row_Rule_Break: return w == .None || w == .Normal || w == .Intersection
+	case .Column_Rule_Seen, .Row_Rule_Seen: return w == .Normal || w == .All || w == .Around || w == .Between
+	case .Rule_Overlap: return w == .Row_Over_Column || w == .Column_Over_Row
 	}
 	return false
 }

@@ -82,7 +82,7 @@ Box :: struct {
 	least, most: f32, // widths of the border box: as narrow as it can be, and as wide as it wants to be
 	baseline: f32, // of the first line, from the top, or -1
 	last_line: f32, // of the last one
-	flexed, base, floor: f32, // in a flex container: the width it gets, and those that it begins with and stops at
+	flexed, base, floor: f32, // in a flex container: the width it gets, and those that it begins with and stops at. In lanes: see slots_find
 
 	above, below: f32, // Table: the heights of the captions over and under it
 	item:    u32, // Lines: the first item. Others: the inline element around it, or 0
@@ -102,6 +102,7 @@ Box :: struct {
 	leaks:   bool, // there is a positioned box in it whose place goes by one around it, in the same strip
 	pushed:  f32, // how much of `y` is because of the cuts between columns
 	grown:   f32, // and of `h`
+	gaps:    u32, // Grid: in Layout.gaps, if there are lines in its gaps
 }
 
 Item_Kind :: enum u8 {
@@ -167,7 +168,7 @@ Out_Kind :: enum u8 {
 	Marker, // of a list. Without text it is a disc, a circle or a square
 	Bars, // to see how far a box is scrolled
 	Outline, // around a box or a part of an inline element
-	Rule, // between two columns
+	Rule, // between two columns or rows
 }
 
 // Something to draw, on the page
@@ -176,7 +177,9 @@ Out :: struct {
 	ends:     bit_set[End; u8],
 	frame:    u16,
 	inner:    u16, // Bars: the frame that they are for
-	turned:   bool, // Text: it runs from right to left
+	turned:   bool, // Text: it runs from right to left. Rule: it lies between rows
+	line:     css.Word, // Rule: its style
+	ink:      u32, // and its color
 	ground:   u8, // while the list is made: it goes behind the text of the Group with that level. 0: it does not
 	style:    u32,
 	node:     Id,
@@ -252,6 +255,8 @@ Layout :: struct {
 	strips:   []Strip,
 	slices:   []Slice,
 	views:    []View,
+	gaps:     []Gaps, // from 1 on
+	spots:    []Spot,
 	texts:    []u8, // the text of the page as it is shown
 	width, height: f32, // of the window
 	// The result
@@ -278,6 +283,7 @@ Layout :: struct {
 	anchors:  [ANCHORS_MOST]Anchor, // in the order of the page, see anchor.odin
 	anchor_count, anchor_depth: int,
 	strip_count, slice_count, view_count: int,
+	gaps_count, spot_count: int, // see gaps.odin
 	knows_extra: bool, // Strip.extra is from the last time that all of this was laid out
 	slice_free: u32, // the first of those that nobody has
 	span:     f32, // how wide a box gets that spans the columns around what is laid out, or 0 if there are none
@@ -413,6 +419,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.waiting_count, l.frame_count, l.text_used, l.out_count = 0, 1, 0, 0
 	l.plan = nil
 	l.strip_count, l.slice_count, l.view_count, l.slice_free = 1, 1, 1, 0
+	l.gaps_count, l.spot_count = 1, 0
 	l.span, l.view, l.whole, l.cut_last = 0, 0, false, 0
 	l.c.style_count = l.c.made_count
 	l.cut, l.laid, l.laid_most = false, 0, 0

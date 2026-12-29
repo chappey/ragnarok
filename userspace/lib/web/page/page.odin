@@ -109,6 +109,8 @@ Memory :: struct {
 	strips:    [512]layout.Strip,
 	slices:    [8192]layout.Slice,
 	views:     [8192]layout.View,
+	gaps:      [2048]layout.Gaps,
+	spots:     [32 << 10]layout.Spot,
 	seen:      [FRAMES_MOST]Seen,
 	group:     [2][GROUP_PIXELS]u32,
 	corners:   [CORNER_PIXELS]u32,
@@ -153,6 +155,7 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files, sifts := false) -> boo
 	l.edges, l.picture_edges = p.edges[:], picture_edges
 	l.columns, l.waiting, l.frames, l.texts = p.columns[:], p.waiting[:], p.frames[:], p.shown[:]
 	l.strips, l.slices, l.views = p.strips[:], p.slices[:], p.views[:]
+	l.gaps, l.spots = p.gaps[:], p.spots[:]
 	return true
 }
 

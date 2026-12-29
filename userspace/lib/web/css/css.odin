@@ -85,6 +85,7 @@ Words :: enum u8 {
 	Visibility, Font_Style, Text_Align, Text_Align_Last, Text_Transform, White_Space, Overflow_Wrap, Word_Break, Line_Break, Wrap_Inside,
 	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side, Justify_Items, Justify_Self, Grid_Flow,
 	Lanes_Direction, // which way grid lanes run, and what in them is backwards
+	Lanes_Pack, // dense if later items fill the holes that they leave
 	Clip, Clip_Path, // hidden if they leave nothing
 	Text_Overflow,
 	Box_Orient, // of a -webkit-box, vertical or horizontal
@@ -93,6 +94,7 @@ Words :: enum u8 {
 	Writing_Mode, // for the axes of subgrids alone: text is never vertical here
 	Direction, Unicode_Bidi, // see lib:web/layout/order.odin
 	Break_Before, Break_After, Break_Inside, Box_Decoration_Break, Column_Fill, Column_Span, Column_Wrap, Margin_Trim, // see lib:web/layout/columns.odin
+	Column_Rule_Break, Row_Rule_Break, Column_Rule_Seen, Row_Rule_Seen, Rule_Overlap, // see lib:web/layout/gaps.odin
 }
 WORDS_INHERITED :: bit_set[Words; u64] {
 	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .Line_Break, .List_Style_Type,
@@ -119,7 +121,10 @@ Others :: enum u8 {
 	Text_Shadow,
 	Anchor_Name, Position_Anchor, Position_Try_Fallbacks, // see anchor.odin
 	Filter, // see move.odin
-	Columns_Width, Columns_Count, Columns_Height, Orphans, Widows, Rule_Style, Rule_Width, Rule_Color, // see lib:web/layout/columns.odin
+	Columns_Width, Columns_Count, Columns_Height, Orphans, Widows, // see lib:web/layout/columns.odin
+	Rule_Style, Rule_Width, Rule_Color, Row_Rule_Style, Row_Rule_Width, Row_Rule_Color, // the style of each is worked out first
+	Column_Inset_Cap_Start, Column_Inset_Cap_End, Column_Inset_Junction_Start, Column_Inset_Junction_End, // see gaps.odin
+	Row_Inset_Cap_Start, Row_Inset_Cap_End, Row_Inset_Junction_Start, Row_Inset_Junction_End,
 	Contain, Content_Visibility, Intrinsic_Width, Intrinsic_Height,
 	Shape_Outside, Shape_Margin, Shape_Threshold, // see shape.odin
 	Zoom, // worked out before all others
@@ -264,11 +269,13 @@ Rare :: struct {
 	filter:     Span, // it changes nothing that is drawn: see holds_fixed
 	shape:      Span, // shape-outside, for shape_of
 	anchored:   [int(Lengths.Margin_Left) + 1]Span, // by Lengths: the texts of those that go by an anchor
+	rule_lists: [2][3]Span, // for rules_open: the styles, widths and colors of the lines between columns and rows, if there are several
 	ratio:      f32, // aspect-ratio: how wide it is for its height, or 0
 	ratio_auto: b32, // a picture keeps its own, if it has one
 	flex_lines: u32, // flex-line-count, or 0 if that was not asked for
 	outline:    Outline,
-	rule:       Outline, // the line between two columns, without an offset
+	rules:      [2]Outline, // the line between two columns, and that between two rows. They have no offset
+	rule_insets: [2][4]Len, // where those begin and end: Cap_Start, Cap_End, Junction_Start, Junction_End. .Auto is overlap-join
 	column_width: f32, // how wide a column wants to be at least, or 0
 	column_count: u16, // or 0
 	column_height: f32, // how high a row of columns is at most, or 0

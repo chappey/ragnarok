@@ -344,6 +344,9 @@ box_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, box: u
 	if b.kind == .Table && l.view != 0 && !l.whole {
 		head_show(l, sh, &place)
 	}
+	if b.gaps != 0 {
+		gaps_show(l, box, &place)
+	}
 	for child := b.first; child != 0 && b.strip == 0; child = l.boxes[child].next {
 		if b.kind == .Flex || b.kind == .Grid { // https://www.w3.org/TR/css-flexbox-1/#painting
 			group_show(l, sh, {box = child, x = place.x, y = place.y, frame = place.frame, view = l.view, whole = l.whole}, false)
