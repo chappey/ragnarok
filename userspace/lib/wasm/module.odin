@@ -428,6 +428,23 @@ functions_read :: proc "contextless" (m: ^Module, r: ^Reader) -> (types: []u32, 
 	return
 }
 
+// `filled`: an expression follows for what each element begins as, which is of 3.0. Otherwise they begin as null.
+// https://webassembly.github.io/spec/core/binary/modules.html#table-section
+@(private)
+read_table_type :: proc "contextless" (m: ^Module, r: ^Reader) -> (type: Value_Type, limits: Limits, filled: bool, error: Error) {
+	if r.at < len(r.bytes) && r.bytes[r.at] == 0x40 {
+		filled = true
+		r.at += 1
+		if read_byte(r) != 0 {
+			error = .Malformed
+			return
+		}
+	}
+	type = read_reference_type(m, r) or_return
+	limits = read_limits(r, max(u32)) or_return
+	return
+}
+
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#table-section
 @(private)
 tables_read :: proc "contextless" (m: ^Module, r: ^Reader) -> Error {
@@ -437,12 +454,14 @@ tables_read :: proc "contextless" (m: ^Module, r: ^Reader) -> Error {
 	m.table_types = types
 	m.tables = push(m, ^Table, from + count) or_return
 	m.own_tables = push(m, Table, count) or_return
+	m.table_at = r.at
 	for &t, i in m.own_tables {
-		type := read_reference_type(m, r) or_return
-		if u32(type) & NOT_NULL != 0 { // its elements begin as null
+		type, limits, filled := read_table_type(m, r) or_return
+		if filled {
+			constant_read(m, r, type) or_return // which only sees the globals from outside, as ours come later
+		} else if u32(type) & NOT_NULL != 0 {
 			return .Type_Mismatch
 		}
-		limits := read_limits(r, max(u32)) or_return
 		types[from + i].value_type = type
 		elements := push(m, u64, int(limits.least)) or_return
 		t = {raw_data(elements), limits.least, limits.least, limits.most, type, m}
@@ -476,7 +495,8 @@ globals_read :: proc "contextless" (m: ^Module, r: ^Reader) -> Error {
 	m.global_at = r.at
 	for &g, i in m.own_globals {
 		g = read_global_type(m, r) or_return
-		constant_read(m, r, g.type) or_return // which only sees those from outside
+		m.global_types = types[:from + i] // it only sees those before it
+		constant_read(m, r, g.type) or_return
 		types[from + i] = g
 		m.globals[from + i] = &g
 	}
@@ -484,21 +504,26 @@ globals_read :: proc "contextless" (m: ^Module, r: ^Reader) -> Error {
 	return .None
 }
 
+@(private)
+CONSTANTS_MOST :: 64 // our choice: operands that wait at a time in an expression that is constant
+
 /*
-Checks an expression whose value is known before anything runs, and returns the type that it has.
-https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#valid-constant
+Checks that an expression is constant, so that its value is known before anything runs, and has the type `want`. That it
+can add, subtract and multiply, and name our own globals, is of 3.0.
+https://webassembly.github.io/spec/core/valid/instructions.html#constant-expressions
 */
 @(private)
 constant_read :: proc "contextless" (m: ^Module, r: ^Reader, want: Value_Type) -> Error {
-	type := Value_Type.Unknown
-	for count := 0; ; count += 1 {
+	types: [CONSTANTS_MOST]Value_Type
+	count := 0
+	for {
 		code := Code(read_byte(r))
 		if r.failed {
 			return .Malformed
 		}
 		now: Value_Type
 		#partial switch code {
-		case .End: return .None if count == 1 && type_matches(type, want) else .Type_Mismatch
+		case .End: return .None if count == 1 && type_matches(types[0], want) else .Type_Mismatch
 		case .I32_Const:
 			read_signed(r, 32)
 			now = .I32
@@ -521,7 +546,7 @@ constant_read :: proc "contextless" (m: ^Module, r: ^Reader, want: Value_Type) -
 			now = func_reference(m, int(index))
 		case .Global_Get:
 			index := read_u32(r)
-			if int(index) >= m.imported[.Global] || int(index) >= len(m.global_types) {
+			if int(index) >= len(m.global_types) {
 				return .Bad_Index
 			}
 			g := m.global_types[index]
@@ -529,29 +554,53 @@ constant_read :: proc "contextless" (m: ^Module, r: ^Reader, want: Value_Type) -
 				return .Invalid
 			}
 			now = g.type
+		case .I32_Add, .I32_Sub, .I32_Mul, .I64_Add, .I64_Sub, .I64_Mul:
+			now = .I32 if code <= .I32_Mul else .I64
+			if count < 2 || types[count - 2] != now || types[count - 1] != now {
+				return .Type_Mismatch
+			}
+			count -= 2
 		case .Vector: return .Unsupported
 		case: return .Invalid if code_is_known(code) else .Malformed
 		}
-		type = now if count == 0 else .Unknown
+		if count == len(types) {
+			return .Too_Large
+		}
+		types[count] = now
+		count += 1
 	}
 }
 
 // Works out what constant_read has checked.
 @(private)
-constant_run :: proc "contextless" (m: ^Module, r: ^Reader) -> (value: u64) {
+constant_run :: proc "contextless" (m: ^Module, r: ^Reader) -> u64 {
+	values: [CONSTANTS_MOST]u64 = ---
+	count := 0
 	for {
-		#partial switch Code(read_byte(r)) {
+		value: u64
+		#partial switch code := Code(read_byte(r)); code {
 		case .I32_Const:  value = u64(u32(read_signed(r, 32)))
 		case .I64_Const:  value = u64(read_signed(r, 64))
 		case .F32_Const:  value = read_float(r, u32)
 		case .F64_Const:  value = read_float(r, u64)
-		case .Ref_Null:
-			read_signed(r, 33)
-			value = 0
+		case .Ref_Null:   read_signed(r, 33)
 		case .Ref_Func:   value = u64(uintptr(m.funcs[read_u32(r)]))
 		case .Global_Get: value = m.globals[read_u32(r)].value
-		case: return
+		case .I32_Add, .I32_Sub, .I32_Mul, .I64_Add, .I64_Sub, .I64_Mul:
+			count -= 2
+			a, b := values[count], values[count + 1]
+			#partial switch code {
+			case .I32_Add, .I64_Add: value = a + b
+			case .I32_Sub, .I64_Sub: value = a - b
+			case:                    value = a * b
+			}
+			if code <= .I32_Mul { // the lower half of it is the same as in 32 bits
+				value = u64(u32(value))
+			}
+		case: return values[0]
 		}
+		values[count] = value
+		count += 1
 	}
 }
 

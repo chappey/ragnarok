@@ -6,6 +6,7 @@ Runs WebAssembly modules as the WebAssembly Core Specification has it, Release 2
 What is here is all of 1.0, and of 2.0 the sign extension, the conversions that saturate, several results and block
 parameters, references, several tables, and the bulk instructions. Of 3.0 there are the types of references that name a
 type of functions, or that cannot be null: https://webassembly.github.io/spec/core/syntax/types.html#reference-types
+Also of 3.0 are constant expressions that calculate or name globals of the module, and tables that begin with a value.
 What is not here are the vector instructions (v128): a module that has one is refused as Unsupported. The text format is
 for other tools.
 
@@ -244,6 +245,7 @@ Module :: struct {
 	own_funcs:    []Func,
 	tables:       []^Table,
 	own_tables:   []Table,
+	table_at:     int, // the first of the types of those, each maybe with an expression
 	memory:       ^Memory, // nil: it has none
 	own_memory:   Memory,
 	globals:      []^Global,
@@ -432,6 +434,15 @@ instantiate :: proc "contextless" (m: ^Module, memory: []u8) -> (error: Error, t
 	for &g in m.own_globals {
 		read_global_type(m, &r) // which is there already
 		g.value = constant_run(m, &r)
+	}
+	r.at = m.table_at
+	for &t in m.own_tables {
+		if _, _, filled, _ := read_table_type(m, &r); filled {
+			value := constant_run(m, &r)
+			for &element in t.elements[:t.count] {
+				element = value
+			}
+		}
 	}
 	for &e in m.elements {
 		r.at = e.at
