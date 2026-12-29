@@ -4,8 +4,10 @@ Runs WebAssembly modules as the WebAssembly Core Specification has it, Release 2
 16 June 2025): https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/
 
 What is here is all of 1.0, and of 2.0 the sign extension, the conversions that saturate, several results and block
-parameters, references, several tables, and the bulk instructions. What is not here are the vector instructions (v128):
-a module that has one is refused as Unsupported. The text format is for other tools.
+parameters, references, several tables, and the bulk instructions. Of 3.0 there are the types of references that name a
+type of functions, or that cannot be null: https://webassembly.github.io/spec/core/syntax/types.html#reference-types
+What is not here are the vector instructions (v128): a module that has one is refused as Unsupported. The text format is
+for other tools.
 
 It is an interpreter. `open` checks a module and turns its functions into instructions of our own, which are data, and
 `execute.odin` goes through those. No machine code is ever made: Security 4.1. The module is hostile; the caller owns its
@@ -22,7 +24,7 @@ PAGES_MOST         :: 65536 // https://www.w3.org/TR/2025/CRD-wasm-core-2-202506
 SLOTS_MOST         :: 1 << 16 - 1 // our choice: locals and operands of one function. An instruction names each by 16 bits
 CONTROLS_MOST      :: 1 << 14 // our choice: blocks within blocks
 TYPES_MOST         :: 1000 // our choice, and that of browsers: parameters of a function, and results
-SCRATCH_BYTES      :: (SLOTS_MOST + 1) * size_of(Operand) + CONTROLS_MOST * size_of(Control) + (SLOTS_MOST + 1) + 64 // at the end of the memory, only while `open` runs
+SCRATCH_BYTES      :: (SLOTS_MOST + 1) * (size_of(Operand) + size_of(Value_Type) + size_of(u16)) + CONTROLS_MOST * size_of(Control) + (CONTROLS_MOST + 1) * size_of(Value_Type) + 64 // at the end of the memory, only while `open` runs
 MEMORY_BYTES_LEAST :: SCRATCH_BYTES + 64 * 1024
 
 // Why a module cannot be used. `Module.failed_at` says where in its bytes.
@@ -97,8 +99,12 @@ trap_text :: proc "contextless" (trap: Trap) -> string {
 	return texts[trap]
 }
 
-// https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#binary-valtype
-Value_Type :: enum u8 {
+/*
+https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#binary-valtype
+A reference can say more in the bits above these: NOT_NULL, and from INDEX_SHIFT on which of Module.types its functions
+have, plus one. 0 there: any.
+*/
+Value_Type :: enum u32 {
 	Unknown    = 0, // of an operand behind an unconditional branch
 	Extern_Ref = 0x6F,
 	Func_Ref   = 0x70,
@@ -109,7 +115,11 @@ Value_Type :: enum u8 {
 	I32        = 0x7F,
 }
 
-// Each type is one byte in the module as well, so these point there.
+@(private) NOT_NULL    :: 1 << 8
+@(private) NOT_SET     :: 1 << 9 // only of a local, in Translator.locals: it has no value yet, and cannot be null
+@(private) INDEX_SHIFT :: 10
+@(private) INDICES     :: 1 << (32 - INDEX_SHIFT) - 1 // how many types can be named so
+
 Func_Type :: struct {
 	params, results: []Value_Type,
 }
@@ -122,14 +132,15 @@ Host_Proc :: #type proc "contextless" (user_ptr: rawptr, values: []u64) -> Trap
 
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#function-instances
 Func :: struct {
-	type:     Func_Type,
-	module:   ^Module, // nil: it is from outside
-	code:     [^]Word,
-	host:     Host_Proc,
-	user_ptr: rawptr,
-	index:    u32,
-	zeroes:   u32, // locals behind the parameters
-	slots:    u32, // that all its locals and operands need
+	type:       Func_Type,
+	module:     ^Module, // nil: it is from outside
+	code:       [^]Word,
+	host:       Host_Proc,
+	user_ptr:   rawptr,
+	index:      u32,
+	zeroes:     u32, // locals behind the parameters
+	slots:      u32, // that all its locals and operands need
+	type_index: u32, // in the types of `module`
 }
 
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#table-instances
@@ -153,6 +164,7 @@ Global :: struct {
 	value:   u64,
 	type:    Value_Type,
 	mutable: bool,
+	module:  ^Module, // whose types `type` can name. nil: it is from outside
 }
 
 Kind :: enum u8 { // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#binary-importdesc
@@ -178,6 +190,7 @@ Import :: struct {
 	mutable:      bool,
 	limits:       Limits, // of a table or memory
 	type:         Func_Type,
+	type_index:   u32, // of a function
 	func:         ^Func,
 	table:        ^Table,
 	memory:       ^Memory,
@@ -224,6 +237,7 @@ Module :: struct {
 	arena:        dsa.Arena,
 	failed_at:    int,
 	types:        []Func_Type,
+	type_firsts:  []u32, // for each type the first one that is equal, which is the one that everything names
 	imports:      []Import,
 	exports:      []Export,
 	funcs:        []^Func, // first those from outside
@@ -259,24 +273,108 @@ export_find :: proc "contextless" (m: ^Module, name: string, kind: Kind) -> (ind
 	return
 }
 
-type_equal :: proc "contextless" (a, b: Func_Type) -> bool {
-	return bytes_equal(a.params, b.params) && bytes_equal(a.results, b.results)
+// -- Types --
+
+// Without what a reference says beyond being one
+@(private)
+type_class :: proc "contextless" (type: Value_Type) -> Value_Type {
+	return Value_Type(u32(type) & 0xFF)
+}
+
+// Which type the functions have that it refers to, or -1
+@(private)
+type_index :: proc "contextless" (type: Value_Type) -> int {
+	return int(u32(type) >> INDEX_SHIFT) - 1
 }
 
 @(private)
-bytes_equal :: proc "contextless" (a, b: []Value_Type) -> bool {
-	if len(a) != len(b) {
-		return false
-	}
-	if raw_data(a) == raw_data(b) {
+type_with_index :: proc "contextless" (type: Value_Type, index: int) -> Value_Type {
+	return Value_Type(u32(type) & (1 << INDEX_SHIFT - 1) | u32(index + 1) << INDEX_SHIFT)
+}
+
+// Whether a value of one type can be where another is wanted, both of the same module.
+// https://webassembly.github.io/spec/core/valid/matching.html#reference-types
+@(private)
+type_matches :: proc "contextless" (have, want: Value_Type) -> bool {
+	if have == want {
 		return true
 	}
-	for type, i in a {
-		if type != b[i] {
-			return false
+	if type_class(have) != type_class(want) || u32(want) & NOT_NULL &~ u32(have) != 0 {
+		return false
+	}
+	index := type_index(want)
+	return index < 0 || index == type_index(have)
+}
+
+// The same when `have` is of another module.
+@(private)
+type_matches_from :: proc "contextless" (have, want: Value_Type, from, m: ^Module) -> bool {
+	if type_index(want) < 0 {
+		return type_matches(have, want)
+	}
+	if u32(want) & NOT_NULL &~ u32(have) != 0 {
+		return false
+	}
+	return type_equal(Value_Type(u32(have) &~ NOT_NULL | u32(want) & NOT_NULL), want, from, m)
+}
+
+// Whether types of two modules are the same.
+@(private)
+type_equal :: proc "contextless" (a, b: Value_Type, from_a, from_b: ^Module) -> bool {
+	budget := TYPES_COMPARED
+	return type_equal_within(a, b, from_a, from_b, &budget)
+}
+
+// How many types that others name are looked at to compare two of different modules, which are not equal if that is not
+// enough: each can name so many others that it would never end.
+@(private)
+TYPES_COMPARED :: 64 // our choice
+
+@(private)
+type_equal_within :: proc "contextless" (a, b: Value_Type, from_a, from_b: ^Module, budget: ^int) -> bool {
+	i, j := type_index(a), type_index(b)
+	if from_a == from_b || i < 0 || j < 0 {
+		return a == b
+	}
+	if (u32(a) ~ u32(b)) & NOT_NULL != 0 || budget^ == 0 {
+		return false
+	}
+	budget^ -= 1
+	return func_type_equal(from_a.types[i], from_b.types[j], from_a, from_b, i, j, budget)
+}
+
+// `at` and `other` are their own numbers, as a type can name itself. Else it only names those before it, so this ends.
+// https://webassembly.github.io/spec/core/valid/matching.html#defined-types
+@(private)
+func_type_equal :: proc "contextless" (a, b: Func_Type, from_a, from_b: ^Module, at, other: int, budget: ^int) -> bool {
+	if len(a.params) != len(b.params) || len(a.results) != len(b.results) {
+		return false
+	}
+	lists := [2][2][]Value_Type{{a.params, b.params}, {a.results, b.results}}
+	for list in lists {
+		for type, n in list[0] {
+			want := list[1][n]
+			i, j := type_index(type), type_index(want)
+			if i >= 0 && j >= 0 && (i == at || j == other) {
+				if i != at || j != other || (u32(type) ~ u32(want)) & NOT_NULL != 0 {
+					return false
+				}
+			} else if !type_equal_within(type, want, from_a, from_b, budget) {
+				return false
+			}
 		}
 	}
 	return true
+}
+
+// Whether a function, which may be from anywhere, has this type of `m`.
+@(private)
+func_has_type :: proc "contextless" (f: ^Func, m: ^Module, index: u32) -> bool {
+	if f.module == m {
+		return f.type_index == index
+	}
+	budget := TYPES_COMPARED
+	return func_type_equal(f.type, m.types[index], f.module, m, int(f.type_index) if f.module != nil else -1, int(index), &budget)
 }
 
 /*
@@ -295,13 +393,13 @@ instantiate :: proc "contextless" (m: ^Module, memory: []u8) -> (error: Error, t
 		case .Func:
 			there = i.func != nil
 			if there {
-				fits = type_equal(i.func.type, i.type)
+				fits = func_has_type(i.func, m, i.type_index)
 				m.funcs[number] = i.func
 			}
 		case .Table:
 			there = i.table != nil
 			if there {
-				fits = i.table.type == i.value_type && limits_fit(i.limits, i.table.count, i.table.most, max(u32))
+				fits = type_equal(i.table.type, i.value_type, i.table.module, m) && limits_fit(i.limits, i.table.count, i.table.most, max(u32))
 				m.tables[number] = i.table
 			}
 		case .Memory:
@@ -313,7 +411,9 @@ instantiate :: proc "contextless" (m: ^Module, memory: []u8) -> (error: Error, t
 		case .Global:
 			there = i.global != nil
 			if there {
-				fits = i.global.type == i.value_type && i.global.mutable == i.mutable
+				// One that changes is also written, so its type has to be the same.
+				same := type_equal(i.global.type, i.value_type, i.global.module, m)
+				fits = i.global.mutable == i.mutable && (same || !i.mutable && type_matches_from(i.global.type, i.value_type, i.global.module, m))
 				m.globals[number] = i.global
 			}
 		}
@@ -330,7 +430,7 @@ instantiate :: proc "contextless" (m: ^Module, memory: []u8) -> (error: Error, t
 	}
 	r := Reader{bytes = m.bytes, at = m.global_at}
 	for &g in m.own_globals {
-		r.at += 2 // its type
+		read_global_type(m, &r) // which is there already
 		g.value = constant_run(m, &r)
 	}
 	for &e in m.elements {

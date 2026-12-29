@@ -619,7 +619,7 @@ call_indirect :: proc "preserve/none" (vm: ^Machine, ip: [^]Word, fp: [^]u64, me
 			vm.trap = .Uninitialized_Element
 			return #must_tail stop(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 		}
-		if !type_equal(f.type, (^Func_Type)(uintptr(ip[1].value))^) {
+		if !func_has_type(f, vm.module, u32(ip[1].value)) {
 			vm.trap = .Indirect_Type
 			return #must_tail stop(vm, ip, fp, memory, size, fuel, jumps, top, held, held_float)
 		}

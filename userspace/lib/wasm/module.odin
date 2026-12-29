@@ -161,12 +161,17 @@ read_count :: proc "contextless" (r: ^Reader) -> int {
 
 @(private)
 is_reference :: proc "contextless" (type: Value_Type) -> bool {
-	return type == .Func_Ref || type == .Extern_Ref
+	class := type_class(type)
+	return class == .Func_Ref || class == .Extern_Ref
 }
 
 @(private)
-read_value_type :: proc "contextless" (r: ^Reader) -> (type: Value_Type, error: Error) {
-	type = Value_Type(read_byte(r))
+read_value_type :: proc "contextless" (m: ^Module, r: ^Reader) -> (type: Value_Type, error: Error) {
+	byte := read_byte(r)
+	if byte == REF_NULL || byte == REF {
+		return read_heap_type(m, r, byte == REF_NULL)
+	}
+	type = Value_Type(byte)
 	#partial switch type {
 	case .I32, .I64, .F32, .F64, .Func_Ref, .Extern_Ref: return
 	case .V128: return .Unknown, .Unsupported
@@ -174,34 +179,120 @@ read_value_type :: proc "contextless" (r: ^Reader) -> (type: Value_Type, error: 
 	return .Unknown, .Malformed
 }
 
+// https://webassembly.github.io/spec/core/binary/types.html#reference-types
+@(private) REF_NULL :: 0x63
+@(private) REF      :: 0x64
+
 @(private)
-read_reference_type :: proc "contextless" (r: ^Reader) -> (type: Value_Type, error: Error) {
-	type = Value_Type(read_byte(r))
-	return type, .None if is_reference(type) else .Malformed
+read_reference_type :: proc "contextless" (m: ^Module, r: ^Reader) -> (type: Value_Type, error: Error) {
+	type, error = read_value_type(m, r)
+	if error == .Unsupported || error == .None && !is_reference(type) {
+		return .Unknown, .Malformed
+	}
+	return
+}
+
+// What a reference refers to: any function, anything from outside, or functions of one type.
+// https://webassembly.github.io/spec/core/binary/types.html#heap-types
+@(private)
+read_heap_type :: proc "contextless" (m: ^Module, r: ^Reader, nullable: bool) -> (type: Value_Type, error: Error) {
+	switch value := read_signed(r, 33); {
+	case r.failed:                   return .Unknown, .Malformed
+	case value >= i64(len(m.types)): return .Unknown, .Bad_Index
+	case value >= 0:                 type = type_with_index(.Func_Ref, int(m.type_firsts[value]))
+	case value == i64(Value_Type.Func_Ref) - 0x80:   type = .Func_Ref
+	case value == i64(Value_Type.Extern_Ref) - 0x80: type = .Extern_Ref
+	case:                            return .Unknown, .Malformed
+	}
+	return type if nullable else Value_Type(u32(type) | NOT_NULL), .None
+}
+
+// The number of a type of functions
+@(private)
+read_type_index :: proc "contextless" (m: ^Module, r: ^Reader) -> (index: u32, error: Error) {
+	index = read_u32(r)
+	if int(index) >= len(m.types) {
+		return 0, .Bad_Index
+	}
+	return m.type_firsts[index], .None
 }
 
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#type-section
 @(private)
 types_read :: proc "contextless" (m: ^Module, r: ^Reader) -> Error {
-	m.types = push(m, Func_Type, read_count(r)) or_return
-	for &type in m.types {
+	count := read_count(r)
+	if count > INDICES {
+		return .Too_Large
+	}
+	types := push(m, Func_Type, count) or_return
+	m.type_firsts = push(m, u32, count) or_return
+	for &type, i in types {
+		m.types, m.type_firsts[i] = types[:i + 1], u32(i) // it can name itself and those before it
 		if read_byte(r) != 0x60 {
 			return .Malformed if !r.failed else .None
 		}
-		type.params = read_types(r) or_return
-		type.results = read_types(r) or_return
+		type.params = read_types(m, r) or_return
+		type.results = read_types(m, r) or_return
 	}
-	return .None
+	return types_unite(m)
 }
 
 @(private)
-read_types :: proc "contextless" (r: ^Reader) -> (types: []Value_Type, error: Error) {
+read_types :: proc "contextless" (m: ^Module, r: ^Reader) -> (types: []Value_Type, error: Error) {
 	count := read_count(r)
-	at := r.at
-	for _ in 0 ..< count {
-		read_value_type(r) or_return
+	if count > TYPES_MOST {
+		return nil, .Too_Large
 	}
-	return transmute([]Value_Type)r.bytes[at:][:count], .Too_Large if count > TYPES_MOST else .None
+	types = push(m, Value_Type, count) or_return
+	for &type in types {
+		type = read_value_type(m, r) or_return
+	}
+	return
+}
+
+// Finds the types that are equal, and has everything name the first of those. Then two are equal if their numbers are.
+// They are put into a table as in names_differ.
+// https://webassembly.github.io/spec/core/valid/conventions.html#aux-roll-deftype
+@(private)
+types_unite :: proc "contextless" (m: ^Module) -> (error: Error) {
+	temp := dsa.arena_temp_begin(&m.arena)
+	defer dsa.arena_temp_end(temp)
+	size := 16
+	for size < len(m.types) * 2 {
+		size *= 2
+	}
+	table := push(m, u32, size) or_return
+	next: for &type, i in m.types {
+		hash := checksum.FNV32
+		lists := [2][]Value_Type{type.params, type.results}
+		for list in lists {
+			for &item in list {
+				hashed := item
+				if index := type_index(item); index == i { // its own number, which is another one in an equal type
+					hashed = type_with_index(item, -1)
+				} else if index >= 0 {
+					item = type_with_index(item, int(m.type_firsts[index]))
+					hashed = item
+				}
+				hash = checksum.fnv32a(string(([^]u8)(&hashed)[:size_of(hashed)]), hash)
+			}
+			hash = checksum.fnv32a("|", hash)
+		}
+		at := int(hash) & (size - 1)
+		for tries := 0; table[at] != 0; tries += 1 {
+			first, budget := int(table[at] - 1), 0
+			if func_type_equal(type, m.types[first], m, m, i, first, &budget) {
+				type, m.type_firsts[i] = m.types[first], u32(first)
+				continue next
+			}
+			if tries == 4096 { // our choice, as there
+				return .Too_Large
+			}
+			at = (at + 1) & (size - 1)
+		}
+		table[at] = u32(i + 1)
+	}
+	return
 }
 
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#binary-limits
@@ -223,8 +314,8 @@ read_limits :: proc "contextless" (r: ^Reader, any: u32) -> (limits: Limits, err
 
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#binary-globaltype
 @(private)
-read_global_type :: proc "contextless" (r: ^Reader) -> (g: Global, error: Error) {
-	g.type = read_value_type(r) or_return
+read_global_type :: proc "contextless" (m: ^Module, r: ^Reader) -> (g: Global, error: Error) {
+	g.module, g.type = m, read_value_type(m, r) or_return
 	mutable := read_byte(r)
 	g.mutable = mutable == 1
 	return g, .Malformed if mutable > 1 else .None
@@ -244,13 +335,10 @@ imports_read :: proc "contextless" (m: ^Module, r: ^Reader) -> Error {
 		m.imported[i.kind] += 1
 		switch i.kind {
 		case .Func:
-			type := read_u32(r)
-			if int(type) >= len(m.types) {
-				return .Bad_Index
-			}
-			i.type = m.types[type]
+			i.type_index = read_type_index(m, r) or_return
+			i.type = m.types[i.type_index]
 		case .Table:
-			i.value_type = read_reference_type(r) or_return
+			i.value_type = read_reference_type(m, r) or_return
 			i.limits = read_limits(r, max(u32)) or_return
 		case .Memory:
 			i.limits = read_limits(r, PAGES_MOST) or_return
@@ -259,7 +347,7 @@ imports_read :: proc "contextless" (m: ^Module, r: ^Reader) -> Error {
 			}
 			m.has_memory = true
 		case .Global:
-			g := read_global_type(r) or_return
+			g := read_global_type(m, r) or_return
 			i.value_type, i.mutable = g.type, g.mutable
 		}
 		if r.failed {
@@ -315,6 +403,18 @@ func_type :: proc "contextless" (m: ^Module, index: int) -> Func_Type {
 	return m.own_funcs[own].type if own >= 0 else m.imports[m.func_imports[index]].type
 }
 
+@(private)
+func_type_index :: proc "contextless" (m: ^Module, index: int) -> u32 {
+	own := index - m.imported[.Func]
+	return m.own_funcs[own].type_index if own >= 0 else m.imports[m.func_imports[index]].type_index
+}
+
+// What ref.func gives. https://webassembly.github.io/spec/core/valid/instructions.html#valid-ref-func
+@(private)
+func_reference :: proc "contextless" (m: ^Module, index: int) -> Value_Type {
+	return Value_Type(u32(type_with_index(.Func_Ref, int(func_type_index(m, index)))) | NOT_NULL)
+}
+
 // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#function-section
 @(private)
 functions_read :: proc "contextless" (m: ^Module, r: ^Reader) -> (types: []u32, error: Error) {
@@ -322,11 +422,8 @@ functions_read :: proc "contextless" (m: ^Module, r: ^Reader) -> (types: []u32, 
 	functions_make(m, count) or_return
 	types = push(m, u32, count) or_return
 	for &type, i in types {
-		type = read_u32(r)
-		if int(type) >= len(m.types) {
-			return nil, .Bad_Index
-		}
-		m.own_funcs[i].type = m.types[type]
+		type = read_type_index(m, r) or_return
+		m.own_funcs[i].type, m.own_funcs[i].type_index = m.types[type], type
 	}
 	return
 }
@@ -341,7 +438,10 @@ tables_read :: proc "contextless" (m: ^Module, r: ^Reader) -> Error {
 	m.tables = push(m, ^Table, from + count) or_return
 	m.own_tables = push(m, Table, count) or_return
 	for &t, i in m.own_tables {
-		type := read_reference_type(r) or_return
+		type := read_reference_type(m, r) or_return
+		if u32(type) & NOT_NULL != 0 { // its elements begin as null
+			return .Type_Mismatch
+		}
 		limits := read_limits(r, max(u32)) or_return
 		types[from + i].value_type = type
 		elements := push(m, u64, int(limits.least)) or_return
@@ -375,7 +475,7 @@ globals_read :: proc "contextless" (m: ^Module, r: ^Reader) -> Error {
 	m.own_globals = push(m, Global, count) or_return
 	m.global_at = r.at
 	for &g, i in m.own_globals {
-		g = read_global_type(r) or_return
+		g = read_global_type(m, r) or_return
 		constant_read(m, r, g.type) or_return // which only sees those from outside
 		types[from + i] = g
 		m.globals[from + i] = &g
@@ -398,7 +498,7 @@ constant_read :: proc "contextless" (m: ^Module, r: ^Reader, want: Value_Type) -
 		}
 		now: Value_Type
 		#partial switch code {
-		case .End: return .None if count == 1 && type == want else .Type_Mismatch
+		case .End: return .None if count == 1 && type_matches(type, want) else .Type_Mismatch
 		case .I32_Const:
 			read_signed(r, 32)
 			now = .I32
@@ -411,14 +511,14 @@ constant_read :: proc "contextless" (m: ^Module, r: ^Reader, want: Value_Type) -
 		case .F64_Const:
 			read_float(r, u64)
 			now = .F64
-		case .Ref_Null: now = read_reference_type(r) or_return
+		case .Ref_Null: now = read_heap_type(m, r, true) or_return
 		case .Ref_Func:
 			index := read_u32(r)
 			if int(index) >= len(m.funcs) {
 				return .Bad_Index
 			}
 			m.declared[index / 64] |= 1 << (index % 64)
-			now = .Func_Ref
+			now = func_reference(m, int(index))
 		case .Global_Get:
 			index := read_u32(r)
 			if int(index) >= m.imported[.Global] || int(index) >= len(m.global_types) {
@@ -445,7 +545,9 @@ constant_run :: proc "contextless" (m: ^Module, r: ^Reader) -> (value: u64) {
 		case .I64_Const:  value = u64(read_signed(r, 64))
 		case .F32_Const:  value = read_float(r, u32)
 		case .F64_Const:  value = read_float(r, u64)
-		case .Ref_Null:   value, r.at = 0, r.at + 1
+		case .Ref_Null:
+			read_signed(r, 33)
+			value = 0
 		case .Ref_Func:   value = u64(uintptr(m.funcs[read_u32(r)]))
 		case .Global_Get: value = m.globals[read_u32(r)].value
 		case: return
@@ -531,7 +633,8 @@ elements_read :: proc "contextless" (m: ^Module, r: ^Reader) -> Error {
 		if flags > 7 {
 			return .Malformed
 		}
-		e.exprs, e.type = flags & 4 != 0, .Func_Ref
+		e.exprs = flags & 4 != 0
+		e.type = .Func_Ref if e.exprs else Value_Type(u32(Value_Type.Func_Ref) | NOT_NULL)
 		if flags & 1 != 0 {
 			e.mode = .Declarative if flags & 2 != 0 else .Passive
 		} else {
@@ -544,12 +647,12 @@ elements_read :: proc "contextless" (m: ^Module, r: ^Reader) -> Error {
 		}
 		if flags & 3 != 0 {
 			if e.exprs {
-				e.type = read_reference_type(r) or_return
+				e.type = read_reference_type(m, r) or_return
 			} else if read_byte(r) != 0 { // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#binary-elemkind
 				return .Malformed
 			}
 		}
-		if e.mode == .Active && m.table_types[e.table].value_type != e.type {
+		if e.mode == .Active && !type_matches(e.type, m.table_types[e.table].value_type) {
 			return .Type_Mismatch
 		}
 		e.count = u32(read_count(r))
@@ -614,7 +717,9 @@ code_read :: proc "contextless" (m: ^Module, r: ^Reader, scratch: []u8) -> Error
 		m        = m,
 		operands = ([^]Operand)(raw_data(dsa.arena_reserve(&arena, (SLOTS_MOST + 1) * size_of(Operand), align_of(Operand)))),
 		controls = ([^]Control)(raw_data(dsa.arena_reserve(&arena, CONTROLS_MOST * size_of(Control), align_of(Control)))),
-		locals   = ([^]Value_Type)(raw_data(dsa.arena_reserve(&arena, SLOTS_MOST + 1, 1))),
+		locals   = ([^]Value_Type)(raw_data(dsa.arena_reserve(&arena, (SLOTS_MOST + 1) * size_of(Value_Type), align_of(Value_Type)))),
+		singles  = ([^]Value_Type)(raw_data(dsa.arena_reserve(&arena, (CONTROLS_MOST + 1) * size_of(Value_Type), align_of(Value_Type)))),
+		sets     = ([^]u16)(raw_data(dsa.arena_reserve(&arena, (SLOTS_MOST + 1) * size_of(u16), align_of(u16)))),
 	}
 	m.arena.used = (m.arena.used + 7) &~ 7
 	room := (len(m.arena.memory) - m.arena.used) / size_of(Word)

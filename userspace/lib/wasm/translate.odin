@@ -45,6 +45,7 @@ Control :: struct {
 	start:           int, // of a loop
 	patches:         int, // the last word with a branch to its end, each of which has the one before it. 0: none
 	otherwise:       int, // the word with the branch of an `if` to its `else`
+	sets:            int, // Translator.set_count where it begins
 	stub:            int, // for Br_Table: where what goes there moves the operands first
 }
 
@@ -65,6 +66,9 @@ Translator :: struct {
 	operands:      [^]Operand,
 	controls:      [^]Control,
 	locals:        [^]Value_Type,
+	singles:       [^]Value_Type, // for a block that names no type but only one result, by how deep it is
+	sets:          [^]u16, // locals that were NOT_SET, and are set until the end of a block
+	set_count:     int,
 	words:         [^]Word,
 	count:         int, // of operands
 	count_most:    int,
@@ -83,14 +87,17 @@ Translator :: struct {
 @(private)
 function_translate :: proc "contextless" (t: ^Translator, f: ^Func) -> Error {
 	t.func = f
-	t.count, t.count_most, t.control_count, t.live = 0, 0, 0, true
+	t.count, t.count_most, t.control_count, t.set_count, t.live = 0, 0, 0, 0, true
 	label_put(t)
 	t.local_count = copy(t.locals[:SLOTS_MOST], f.type.params)
 	groups := read_count(&t.r) // a range would read it again each time
 	total := u64(0)
 	for _ in 0 ..< groups { // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#binary-local
 		count := read_u32(&t.r)
-		type := read_value_type(&t.r) or_return
+		type := read_value_type(t.m, &t.r) or_return
+		if u32(type) & NOT_NULL != 0 {
+			type = Value_Type(u32(type) | NOT_SET)
+		}
 		total += u64(count)
 		if total <= u64(SLOTS_MOST - len(f.type.params)) {
 			for &local in t.locals[t.local_count:][:count] {
@@ -313,7 +320,7 @@ operands_settle :: proc "contextless" (t: ^Translator, count: int) {
 
 @(private)
 type_fits :: proc "contextless" (have, want: Value_Type) -> bool {
-	return have == want || have == .Unknown || want == .Unknown
+	return have == want || have == .Unknown || want == .Unknown || type_matches(have, want)
 }
 
 @(private)
@@ -387,7 +394,7 @@ control_push :: proc "contextless" (t: ^Translator, kind: type_of(Control{}.kind
 	if t.control_count == CONTROLS_MOST {
 		return .Too_Large
 	}
-	t.controls[t.control_count] = {kind = kind, dead = !t.live, params = type.params, results = type.results, height = t.count, start = t.word_count}
+	t.controls[t.control_count] = {kind = kind, dead = !t.live, params = type.params, results = type.results, height = t.count, start = t.word_count, sets = t.set_count}
 	t.control_count += 1
 	return types_push(t, type.params)
 }
@@ -399,6 +406,17 @@ control_check :: proc "contextless" (t: ^Translator) -> Error {
 	operands_settle(t, len(control.results))
 	types_pop(t, control.results) or_return
 	return .None if t.count == control.height else .Type_Mismatch
+}
+
+// What was set for the first time in a block may not be behind it, or in the `else`.
+// https://webassembly.github.io/spec/core/appendix/algorithm.html
+@(private)
+sets_end :: proc "contextless" (t: ^Translator, control: ^Control) {
+	for t.set_count > control.sets {
+		t.set_count -= 1
+		local := &t.locals[t.sets[t.set_count]]
+		local^ = Value_Type(u32(local^) | NOT_SET)
+	}
 }
 
 @(private)
@@ -579,9 +597,9 @@ read_block_type :: proc "contextless" (t: ^Translator) -> (type: Func_Type, erro
 	switch byte := r.bytes[r.at]; byte {
 	case 0x40: r.at += 1
 	case 0x41 ..= 0x7F:
-		at := r.at
-		read_value_type(r) or_return
-		type.results = transmute([]Value_Type)r.bytes[at:r.at]
+		single := t.singles[t.control_count:][:1]
+		single[0] = read_value_type(t.m, r) or_return
+		type.results = single
 	case:
 		index := read_signed(r, 33)
 		if index < 0 || int(index) >= len(t.m.types) {
@@ -631,6 +649,7 @@ instruction_translate :: proc "contextless" (t: ^Translator) -> Error {
 			return .Malformed
 		}
 		control_check(t) or_return
+		sets_end(t, control)
 		emit(t, .Br)
 		target_put(t, control)
 		patch(t, control.otherwise)
@@ -639,9 +658,15 @@ instruction_translate :: proc "contextless" (t: ^Translator) -> Error {
 	case .End:
 		control := t.controls[t.control_count - 1]
 		control_check(t) or_return
-		if control.kind == .If {
-			if !bytes_equal(control.params, control.results) {
+		sets_end(t, &control)
+		if control.kind == .If { // without an `else`, the parameters are the results
+			if len(control.params) != len(control.results) {
 				return .Type_Mismatch
+			}
+			for type, i in control.params {
+				if !type_matches(type, control.results[i]) {
+					return .Type_Mismatch
+				}
 			}
 			patch(t, control.otherwise)
 		}
@@ -680,6 +705,9 @@ instruction_translate :: proc "contextless" (t: ^Translator) -> Error {
 			types_pop(t, types) or_return
 			return types_push(t, types)
 		}
+		for type, i in types {
+			t.operands[t.count - len(types) + i].type = type
+		}
 	case .Br_Table: return br_table_translate(t)
 	case .Return:
 		control := &t.controls[0]
@@ -699,19 +727,20 @@ instruction_translate :: proc "contextless" (t: ^Translator) -> Error {
 		word_put(t, {func = &m.own_funcs[own]} if own >= 0 else {value = u64(index)})
 		return results_push(t, type.results)
 	case .Call_Indirect:
-		index, table := read_u32(r), read_u32(r)
-		if int(index) >= len(m.types) || int(table) >= len(m.table_types) {
+		index := read_type_index(m, r) or_return
+		table := read_u32(r)
+		if int(table) >= len(m.table_types) {
 			return .Bad_Index
 		}
-		if m.table_types[table].value_type != .Func_Ref {
+		if type_class(m.table_types[table].value_type) != .Func_Ref {
 			return .Type_Mismatch
 		}
 		place := slot_pop(t, .I32) or_return
-		type := &m.types[index]
+		type := m.types[index]
 		operands_settle(t, len(type.params))
 		types_pop(t, type.params) or_return
 		emit(t, .Call_Indirect, 0, t.local_count + t.count, place)
-		emit_value(t, u64(uintptr(type)))
+		emit_value(t, u64(index))
 		emit_value(t, u64(table))
 		return results_push(t, type.results)
 	case .Drop: // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#valid-instr-parametric
@@ -722,7 +751,7 @@ instruction_translate :: proc "contextless" (t: ^Translator) -> Error {
 			if read_u32(r) != 1 {
 				return .Invalid if !r.failed else .Malformed
 			}
-			type = read_value_type(r) or_return
+			type = read_value_type(m, r) or_return
 		}
 		condition := slot_pop(t, .I32) or_return
 		second := operand_pop(t, type) or_return
@@ -740,6 +769,9 @@ instruction_translate :: proc "contextless" (t: ^Translator) -> Error {
 		index := read_u32(r)
 		if int(index) >= t.local_count {
 			return .Bad_Index
+		}
+		if u32(t.locals[index]) & NOT_SET != 0 {
+			return .Invalid
 		}
 		return operand_push(t, {type = t.locals[index], from = .Local, local = u16(index)})
 	case .Local_Set, .Local_Tee:
@@ -799,7 +831,7 @@ instruction_translate :: proc "contextless" (t: ^Translator) -> Error {
 	case .F64_Const: return operand_push(t, {type = .F64, from = .Constant, value = read_float(r, u64)})
 	case .I32_Eqz ..= .I64_Extend32_S: return number_translate(t, code)
 	case .Ref_Null: // https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#valid-instr-ref
-		type := read_reference_type(r) or_return
+		type := read_heap_type(m, r, true) or_return
 		return operand_push(t, {type = type, from = .Constant})
 	case .Ref_Is_Null:
 		o := operand_pop(t) or_return
@@ -812,7 +844,7 @@ instruction_translate :: proc "contextless" (t: ^Translator) -> Error {
 		if int(index) >= len(m.funcs) || m.declared[index / 64] & (1 << (index % 64)) == 0 {
 			return .Bad_Index
 		}
-		return emit_result(t, int(Op.Ref_Func), .Func_Ref, long = true, value = u64(index))
+		return emit_result(t, int(Op.Ref_Func), func_reference(m, int(index)), long = true, value = u64(index))
 	case .More: return more_translate(t)
 	case .Vector: return .Unsupported
 	case: return .Malformed
@@ -822,8 +854,13 @@ instruction_translate :: proc "contextless" (t: ^Translator) -> Error {
 
 @(private)
 local_set :: proc "contextless" (t: ^Translator, index: int, keep: bool) -> Error {
-	type := t.locals[index]
+	type := Value_Type(u32(t.locals[index]) &~ NOT_SET)
 	o := operand_pop(t, type) or_return
+	if t.locals[index] != type {
+		t.locals[index] = type
+		t.sets[t.set_count] = u16(index)
+		t.set_count += 1
+	}
 	// Those further down that still mean what the local had until now
 	used := false
 	for other in t.operands[max(t.count - WINDOW, 0):t.count] {
@@ -1139,7 +1176,7 @@ more_translate :: proc "contextless" (t: ^Translator) -> Error {
 		if int(table) >= len(m.table_types) || int(segment) >= len(m.elements) {
 			return .Bad_Index
 		}
-		if m.table_types[table].value_type != m.elements[segment].type {
+		if !type_matches(m.elements[segment].type, m.table_types[table].value_type) {
 			return .Type_Mismatch
 		}
 		slots := slots_pop(t, .I32, .I32, .I32) or_return
@@ -1157,7 +1194,7 @@ more_translate :: proc "contextless" (t: ^Translator) -> Error {
 		if int(to) >= len(m.table_types) || int(from) >= len(m.table_types) {
 			return .Bad_Index
 		}
-		if m.table_types[to].value_type != m.table_types[from].value_type {
+		if !type_matches(m.table_types[from].value_type, m.table_types[to].value_type) {
 			return .Type_Mismatch
 		}
 		slots := slots_pop(t, .I32, .I32, .I32) or_return
