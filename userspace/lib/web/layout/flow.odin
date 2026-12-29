@@ -210,12 +210,22 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 /*
 Whether the boxes in a block stand beside each other, as its lines would run down. https://www.w3.org/TR/css-writing-modes-4/#block-flow
 Our choice, as text never runs down here: only if there is none, nothing floats, and the block and all in it have a size of their own.
+Nor may a positioned box go by where it would have stood from left to right, as waiting_lay takes that for its left edge.
 */
 @(private)
 is_aside :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	is_sized :: proc "contextless" (s: ^css.Style) -> bool {
 		w, h := s.length[.Width], s.length[.Height]
 		return w.kind == .Length && w.part == 0 && h.kind == .Length && h.part == 0
+	}
+	is_held :: proc "contextless" (l: ^Layout, s: ^css.Style) -> bool {
+		texts := &css.rare_of(l.c, s).anchored
+		for p in ([2]css.Lengths{.Left, .Right}) {
+			if !is_auto(s.length[p]) || s.rare != 0 && texts[p].count > 0 {
+				return true
+			}
+		}
+		return false
 	}
 	b := &l.boxes[box]
 	s := style(l, box)
@@ -225,6 +235,9 @@ is_aside :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	has_some := false
 	for child := b.first; child != 0; child = l.boxes[child].next {
 		k := &l.boxes[child]
+		if k.out && !is_held(l, style(l, child)) {
+			return false
+		}
 		if k.out || k.kind == .Lines && !k.solid {
 			continue
 		}

@@ -676,7 +676,8 @@ looks_again :: proc "contextless" (d: ^Dom, f: ^js.Host) {
 	if has_transitions {
 		d.moves = true
 		moves_show(d)
-	}}
+	}
+}
 
 @(private = "file")
 animation_run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
@@ -1019,13 +1020,19 @@ animation_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		}
 		if old := effect_of(h); old != nil {
 			slot(old, F_OWNER)^ = js.NULL
+			seen := slot(h, A_SHOWN)^
 			slot(h, A_EFFECT)^, slot(h, A_SHOWN)^ = js.NULL, js.UNDEFINED
-			looks_again(d, old)
+			if seen != js.UNDEFINED {
+				looks_again(d, old)
+			}
 		}
 		if is_effect {
 			if other, had := host_in(slot(f, F_OWNER)^, .Motion); had {
+				seen := slot(other, A_SHOWN)^
 				slot(other, A_EFFECT)^, slot(other, A_SHOWN)^ = js.NULL, js.UNDEFINED
-				looks_again(d, f)
+				if seen != js.UNDEFINED {
+					looks_again(d, f)
+				}
 				animation_update(d, other) or_return
 			}
 			slot(f, F_OWNER)^, slot(h, A_EFFECT)^ = js.object_value(h), v

@@ -64,6 +64,13 @@ attr_read :: proc "contextless" (r: ^Reader) -> (a: Attr, ok: bool) {
 	}
 	if t.kind == .Comma {
 		a.has_other, a.other = true, span(inner.at, inner.end)
+		begins := next_solid(&inner)
+		if begins.kind == .Open && begins.char == '{' { // then it is all in there. https://drafts.csswg.org/css-values-5/#component-function-commas
+			first := inner.at
+			block_skip(&inner)
+			a.other = span(first, max(inner.at - 1, first))
+			return a, next_solid(&inner).kind == .End
+		}
 		return a, true
 	}
 	return a, t.kind == .End
