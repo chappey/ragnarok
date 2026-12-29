@@ -15,7 +15,7 @@ as they are in the sheet are given like that, and most shorthands are empty.
 @(private = "file", rodata)
 CONSTANT := [?][2]string {
 	{"transition-duration", "0s"}, {"transition-delay", "0s"}, {"transition-property", "all"}, {"transition-timing-function", "ease"},
-	{"transition", "all"}, {"filter", "none"}, {"backdrop-filter", "none"},
+	{"transition", "all"}, {"backdrop-filter", "none"},
 	{"will-change", "auto"}, {"perspective", "none"}, {"cursor", "auto"}, {"user-select", "auto"}, {"resize", "none"},
 	{"touch-action", "auto"}, {"scroll-behavior", "auto"}, {"scroll-snap-type", "none"}, {"scroll-padding-top", "auto"}, {"scroll-margin-top", "0px"},
 	{"mix-blend-mode", "normal"}, {"isolation", "auto"}, {"appearance", "none"}, {"tab-size", "8"},
@@ -335,6 +335,7 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .Counter_Reset:     span_put(c, t, rare.counter_reset, "none")
 	case .Counter_Increment: span_put(c, t, rare.counter_increment, "none")
 	case .Counter_Set:       span_put(c, t, rare.counter_set, "none")
+	case .Filter:            span_put(c, t, rare.filter, "none")
 	case .Anchor_Name:       span_put(c, t, rare.anchor_name, "none")
 	case .Position_Anchor:   span_put(c, t, rare.position_anchor, "normal")
 	case .Position_Try_Fallbacks: span_put(c, t, rare.fallbacks, "none")

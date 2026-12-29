@@ -92,6 +92,10 @@ Box :: struct {
 	strip:   u32, // in Layout.strips, if it has columns. See columns.odin for these five
 	whole:   bool, // in a column: it is not cut
 	goes_out: bool, // something in it is not cut, and goes out of the column
+	spans:   bool, // it is as wide as all columns, in a slice of its own
+	repeats: f32, // the head of a table that stands in each column again: how far down the first row behind it is, or 0
+	raised:  f32, // it is shown so much further down than `y`, as a margin before it goes back over the begin of a column
+	span_least, span_most: f32, // the widths of what spans the columns in it, which are not multiplied by their count
 	leaks:   bool, // there is a positioned box in it whose place goes by one around it, in the same strip
 	pushed:  f32, // how much of `y` is because of the cuts between columns
 	grown:   f32, // and of `h`
@@ -263,10 +267,12 @@ Layout :: struct {
 	anchors:  [ANCHORS_MOST]Anchor, // in the order of the page, see anchor.odin
 	anchor_count, anchor_depth: int,
 	strip_count, slice_count, view_count: int,
+	knows_extra: bool, // Strip.extra is from the last time that all of this was laid out
 	slice_free: u32, // the first of those that nobody has
 	span:     f32, // how wide a box gets that spans the columns around what is laid out, or 0 if there are none
 	view:     u16, // the column that is being shown, or 0
 	whole:    bool, // and what is shown is not cut by it
+	again:    u32, // the head of a table that is shown once more, or 0
 	cut_last: u16, // the last frame of cut_frame, or 0
 }
 
@@ -295,6 +301,11 @@ page_lay :: proc "contextless" (l: ^Layout, top := Id(0)) {
 		}
 		css.styles_make(l.c)
 		once_lay(l, top)
+	}
+	if extras_find(l) {
+		l.knows_extra = true
+		once_lay(l, top)
+		l.knows_extra = false
 	}
 }
 
@@ -496,6 +507,15 @@ edges_make :: proc "contextless" (l: ^Layout, box: u32, around: f32) {
 	if b.kind == .Cell || b.kind == .Row || b.kind == .Group {
 		b.margin = {}
 	}
+	// Our choice: only the children of a block, and not what is first or last in those.
+	if trim := style(l, b.parent).word[.Margin_Trim]; trim != .None && b.parent != 0 && l.boxes[b.parent].kind == .Block && !b.out && !b.floats {
+		if trim != .Block_End && flow_next(l, l.boxes[b.parent].first) == box {
+			b.margin[.Top] = 0
+		}
+		if trim != .Block_Start && flow_next(l, b.next) == 0 {
+			b.margin[.Bottom] = 0
+		}
+	}
 	if b.kind == .Row || b.kind == .Group {
 		b.pad = {}
 	} else if is_collapsed { // it has no padding
@@ -663,7 +683,7 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 		return
 	}
 	b.sized = true
-	b.least, b.most = 0, 0
+	b.least, b.most, b.span_least, b.span_most = 0, 0, 0, 0
 	edges_make(l, box, 0)
 	s := style(l, box)
 	least, most: f32
@@ -678,6 +698,11 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 			}
 			widths_find(l, child)
 			extra := across(k.margin)
+			b.span_least, b.span_most = max(b.span_least, k.span_least), max(b.span_most, k.span_most)
+			if b.has_legend && child == b.first || is_spanner(l, child) {
+				b.span_least, b.span_most = max(b.span_least, k.least + extra), max(b.span_most, k.most + extra)
+				continue
+			}
 			least = max(least, k.least + extra)
 			if k.floats {
 				beside += k.most + extra
@@ -687,8 +712,13 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 				beside = 0 if k.kind != .Lines else beside
 			}
 		}
-		if b.kind == .Block && css.has_columns(l.c, s) {
+		if is_multicol(l, box) {
 			least, most = columns_widths(l, s, least, most)
+			least, most = max(least, b.span_least), max(most, b.span_most)
+			b.span_least, b.span_most = 0, 0
+		} else if b.has_legend {
+			least, most = max(least, b.span_least), max(most, b.span_most)
+			b.span_least, b.span_most = 0, 0
 		}
 	case .Flex: // https://www.w3.org/TR/css-flexbox-1/#intrinsic-sizes
 		f := flex_new(l, box)

@@ -48,7 +48,7 @@ box_place :: proc "contextless" (l: ^Layout, box: u32) -> (r: Rect, frame: u16) 
 		}
 		b := &l.boxes[at]
 		r.x += b.x
-		r.y += b.y
+		r.y += b.y + b.raised
 		if b.kind == .Lines { // as in box_begin
 			continue
 		}

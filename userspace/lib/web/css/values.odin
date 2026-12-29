@@ -349,6 +349,9 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	if short == .None && property >= of_other(.Transform) && property <= of_other(.Transform_Origin) {
 		return move_read(c, property, from, to)
 	}
+	if short == .None && property == of_other(.Filter) {
+		return filter_read(c, from, to)
+	}
 	if ground_is(property, short) {
 		return ground_read(c, property, short, from, to)
 	}
@@ -589,6 +592,13 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 		put(c, property, {kind = .Word, word = word})
 		return true
 	}
+	if property == of_word(.Margin_Trim) && len(pieces) == 2 { // https://drafts.csswg.org/css-box-4/#margin-trim
+		a, b := pieces[0].d.word, pieces[1].d.word
+		if a == .Block_Start && b == .Block_End || a == .Block_End && b == .Block_Start {
+			put(c, property, {kind = .Word, word = .Block})
+			return true
+		}
+	}
 	if len(pieces) == 2 && at >= P_WORDS && at < P_COLORS { // https://www.w3.org/TR/css-align-3/#overflow-values
 		#partial switch Words(at - P_WORDS) {
 		case .Justify_Content, .Align_Items, .Align_Self, .Align_Content, .Justify_Items, .Justify_Self:
@@ -822,7 +832,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes, .Text_Shadow,
 	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play,
-	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks:
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter:
 		return false // see value_read
 	}
 	put(c, of_other(p), d)

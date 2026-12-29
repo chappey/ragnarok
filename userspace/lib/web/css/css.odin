@@ -89,7 +89,7 @@ Words :: enum u8 {
 	Scrollbar_Width,
 	Writing_Mode, // for the axes of subgrids alone: text is never vertical here
 	Direction, Unicode_Bidi, // see lib:web/layout/order.odin
-	Break_Before, Break_After, Break_Inside, Box_Decoration_Break, Column_Fill, Column_Span, Column_Wrap, // see lib:web/layout/columns.odin
+	Break_Before, Break_After, Break_Inside, Box_Decoration_Break, Column_Fill, Column_Span, Column_Wrap, Margin_Trim, // see lib:web/layout/columns.odin
 }
 WORDS_INHERITED :: bit_set[Words; u64] {
 	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .List_Style_Type,
@@ -115,6 +115,7 @@ Others :: enum u8 {
 	Line_Clamp,
 	Text_Shadow,
 	Anchor_Name, Position_Anchor, Position_Try_Fallbacks, // see anchor.odin
+	Filter, // see move.odin
 	Columns_Width, Columns_Count, Columns_Height, Orphans, Widows, Rule_Style, Rule_Width, Rule_Color, // see lib:web/layout/columns.odin
 	Contain,
 }
@@ -228,6 +229,7 @@ Rare :: struct {
 	shadow, fit, fit_at, ground_clip: Span, // see shine.odin
 	counter_reset, counter_increment, counter_set: Span, // see counters.odin
 	anchor_name, position_anchor, fallbacks: Span, // see anchor.odin
+	filter:     Span, // it changes nothing that is drawn: see holds_fixed
 	anchored:   [int(Lengths.Margin_Left) + 1]Span, // by Lengths: the texts of those that go by an anchor
 	ratio:      f32, // aspect-ratio: how wide it is for its height, or 0
 	ratio_auto: b32, // a picture keeps its own, if it has one

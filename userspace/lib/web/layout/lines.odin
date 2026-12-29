@@ -206,6 +206,7 @@ Line :: struct {
 	using reach: Reach,
 	apart:   [APART_MOST]Apart,
 	apart_count: int,
+	bare:    bool, // all in it so far is an annotation without a base
 }
 
 // How far something goes up and down from a baseline
@@ -415,6 +416,28 @@ chain_draw :: proc "contextless" (l: ^Layout, box, above: u32, line: ^Line, arou
 @(private)
 STEPS_MOST :: 4_000_000 // our choice: words and more in one box
 
+// Whether a text is a ruby annotation with nothing that it stands over. We leave those in the line, but the line still begins behind
+// one, so it cannot be broken there. https://www.w3.org/TR/css-ruby-1/#line-breaks
+@(private)
+is_baseless :: proc "contextless" (l: ^Layout, item: ^Item) -> bool {
+	d := l.d
+	id := l.items[item.above].node if item.above != 0 else 0
+	if id == 0 || d.nodes[id].tag != .Rt || d.nodes[d.nodes[id].parent].tag != .Ruby {
+		return false
+	}
+	for at := d.nodes[d.nodes[id].parent].first; at != 0 && at != id; at = d.nodes[at].next {
+		if d.nodes[at].kind != .Text {
+			return false
+		}
+		for c in transmute([]u8)html.text_of(d, d.nodes[at].text) {
+			if !html.is_space(c) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Lays out the lines of a box, whose corner is at `x` and f.y in the flow.
 @(private)
 lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, height_around: f32) {
@@ -447,7 +470,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		line.first = l.frag_count
 		line_begin(l, f, line, x, around, top, least)
 		line.x, line.indent, line.spaces, line.filled = 0, 0, 0, false
-		line.reach, line.apart_count = REACH_NONE, 0
+		line.reach, line.apart_count, line.bare = REACH_NONE, 0, false
 		chain_draw(l, box, above, line, around)
 	}
 	loop: for number != 0 {
@@ -562,6 +585,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 					}
 					at = solid
 				} else if solid > at {
+					line.bare = (line.bare || !line.filled) && is_baseless(l, item)
 					text_put(l, &line, &frag, item, at, solid, wide, ascent, descent, up, apart, s)
 				}
 				if solid > at || at == solid {
@@ -592,13 +616,14 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 					}
 					at = end
 				}
-				if breaks {
+				if breaks && !line.bare {
 					mark = mark_make(l, &line, number, at, above, frag)
 				}
 				at = max(at, end)
 			}
 			at = 0
 		case .Atom:
+			line.bare = false
 			k := &l.boxes[item.box]
 			wide := k.w + across(k.margin)
 			outer := &l.c.styles[l.items[item.above].style] if item.above != 0 else own

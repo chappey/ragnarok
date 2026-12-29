@@ -3,7 +3,7 @@ package css
 // All words that a property here can have as its value, in the order of their bytes.
 Word :: enum u8 {
 	None_Such,
-	Webkit_Box, Webkit_Inline_Box, Absolute, All, Always, Anywhere, Auto, Avoid, Avoid_Column, Avoid_Page, Avoid_Region, Balance, Balance_All, Baseline, Bidi_Override, Blink, Block, Block_Axis, Bold, Bolder, Border_Box, Both, Bottom,
+	Webkit_Box, Webkit_Inline_Box, Absolute, All, Always, Anywhere, Auto, Avoid, Avoid_Column, Avoid_Page, Avoid_Region, Balance, Balance_All, Baseline, Bidi_Override, Blink, Block, Block_Axis, Block_End, Block_Start, Bold, Bolder, Border_Box, Both, Bottom,
 	Break_All, Break_Spaces, Break_Word, Capitalize, Center, Circle, Clip, Clone, Close_Quote, Collapse, Column,
 	Column_Dense, Column_Fill_Reverse, Column_Both_Reverse, Column_Track_Reverse, Column_Reverse, Contain, Content, Content_Box, Contents, Cover, Currentcolor, Dashed, Decimal,
 	Decimal_Leading_Zero, Dense, Disc, Disclosure_Closed, Disclosure_Open, Dotted, Double, Ellipsis, Embed, End, Fit_Content,
@@ -27,7 +27,7 @@ word_names := [Word]string {
 	.Absolute = "absolute", .All = "all", .Always = "always", .Anywhere = "anywhere", .Auto = "auto",
 	.Avoid = "avoid", .Avoid_Column = "avoid-column", .Avoid_Page = "avoid-page", .Avoid_Region = "avoid-region", .Balance_All = "balance-all",
 	.Clone = "clone", .Page = "page", .Recto = "recto", .Region = "region", .Slice = "slice", .Verso = "verso",
-	.Balance = "balance", .Baseline = "baseline", .Bidi_Override = "bidi-override", .Blink = "blink", .Block = "block", .Block_Axis = "block-axis", .Bold = "bold",
+	.Balance = "balance", .Baseline = "baseline", .Bidi_Override = "bidi-override", .Blink = "blink", .Block = "block", .Block_Axis = "block-axis", .Block_End = "block-end", .Block_Start = "block-start", .Bold = "bold",
 	.Bolder = "bolder", .Border_Box = "border-box", .Both = "both", .Bottom = "bottom", .Break_All = "break-all",
 	.Break_Spaces = "break-spaces", .Break_Word = "break-word", .Capitalize = "capitalize", .Center = "center",
 	.Circle = "circle", .Clip = "clip", .Close_Quote = "close-quote", .Collapse = "collapse", .Column = "column",

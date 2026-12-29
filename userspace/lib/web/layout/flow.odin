@@ -62,12 +62,18 @@ commit :: proc "contextless" (l: ^Layout, f: ^Flow) -> f32 {
 // Whether a box keeps its floats and margins to itself
 @(private)
 is_apart :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	return is_own_flow(l, box) || is_spanner(l, box)
+}
+
+// The same, but for what spans columns
+@(private)
+is_own_flow :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	b := &l.boxes[box]
 	s := style(l, box)
 	// That of the body is for the window. https://www.w3.org/TR/css-overflow-3/#overflow-propagation
 	is_cut := s.word[.Overflow_X] != .Visible || s.word[.Overflow_Y] != .Visible
 	return b.kind != .Block && b.kind != .Lines || is_cut && (b.node == 0 || b.node != l.d.body) ||
-		s.word[.Display] == .Flow_Root || s.word[.Display] == .Layout || b.kind == .Block && s.word[.Align_Content] != .Normal || b.floats || b.out || b.has_legend || contains(l, b) != .None || s.word[.Column_Span] == .All && l.span > 0 ||
+		s.word[.Display] == .Flow_Root || s.word[.Display] == .Layout || b.kind == .Block && s.word[.Align_Content] != .Normal || b.floats || b.out || b.has_legend || contains(l, b) != .None ||
 		s.rare != 0 && b.kind == .Block && (css.has_columns(l.c, s) || css.rare_of(l.c, s).keeps & {.Layout, .Paint} != {})
 }
 
@@ -164,7 +170,9 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	l.clamp = around_clamp
 	if strip != 0 {
 		strip_note(l, box)
+		l.strips[strip].all = f.y
 		bottom = strip_break(l, strip, 0, 0)
+		baseline_out(l, box)
 	}
 	if contains(l, b) == .Both {
 		bottom = 0
@@ -241,7 +249,8 @@ children_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, w, inside
 			f.y = k.y + k.h
 			baseline_take(b, k)
 		} else {
-			if l.span > 0 && style(l, child).word[.Column_Span] == .All {
+			k.spans = l.span > 0 && is_spanner(l, child)
+			if k.spans {
 				block_lay(l, child, f, 0, l.span, inside)
 			} else {
 				block_lay(l, child, f, x, w, inside)

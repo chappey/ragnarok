@@ -86,6 +86,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Column_Fill: return .Balance
 	case .Column_Span: return .None
 	case .Column_Wrap: return .Auto
+	case .Margin_Trim: return .None
 	}
 	return .None
 }
@@ -690,6 +691,7 @@ rare_text :: proc "contextless" (r: ^Rare, p: Others) -> ^Span {
 	case .Anchor_Name:       return &r.anchor_name
 	case .Position_Anchor:   return &r.position_anchor
 	case .Position_Try_Fallbacks: return &r.fallbacks
+	case .Filter:            return &r.filter
 	}
 	return &r.lines[int(p) - int(Others.Column_Start)]
 }
@@ -869,7 +871,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name,
-	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks:
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter:
 		rare_put(c, s, p, rare_text(rare_of(c, from), p)^)
 	}
 }
@@ -948,7 +950,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	     .Background_Size, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Name,
-	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks:
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter:
 		rare_put(c, s, p, d.span)
 	case .Quotes: s.quotes = quotes_keep(c, d.span)
 	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play:

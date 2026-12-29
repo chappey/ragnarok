@@ -156,6 +156,7 @@ KNOWN := [?]Known {
 	{"direction", Property(P_WORDS + int(Words.Direction)), .None},
 	{"display", Property(P_WORDS + int(Words.Display)), .None},
 	{"fill", Property(P_OTHERS + int(Others.Fill)), .None},
+	{"filter", Property(P_OTHERS + int(Others.Filter)), .None},
 	{"fit-tolerance", Property(Lengths.Fit_Tolerance), .None},
 	{"flex", 0, .Flex},
 	{"flex-basis", Property(Lengths.Flex_Basis), .None},
@@ -220,6 +221,7 @@ KNOWN := [?]Known {
 	{"margin-left", Property(Lengths.Margin_Left), .None},
 	{"margin-right", Property(Lengths.Margin_Right), .None},
 	{"margin-top", Property(Lengths.Margin_Top), .None},
+	{"margin-trim", Property(P_WORDS + int(Words.Margin_Trim)), .None},
 	{"mask", 0, .Mask},
 	{"mask-image", Property(P_OTHERS + int(Others.Mask)), .None},
 	{"mask-position", Property(P_OTHERS + int(Others.Mask_Position)), .None},
@@ -431,6 +433,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Column_Fill: return w == .Auto || w == .Balance || w == .Balance_All
 	case .Column_Span: return w == .None || w == .All
 	case .Column_Wrap: return w == .Auto || w == .Nowrap || w == .Wrap
+	case .Margin_Trim: return w == .None || w == .Block || w == .Block_Start || w == .Block_End
 	}
 	return false
 }

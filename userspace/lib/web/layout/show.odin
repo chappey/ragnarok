@@ -289,7 +289,13 @@ box_show :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, box: u
 		return
 	}
 	if b.strip != 0 {
+		if b.has_legend {
+			box_show(l, sh, b.first, place.x, place.y, place.frame, false)
+		}
 		columns_show(l, sh, box, &place, own)
+	}
+	if b.kind == .Table && l.view != 0 && !l.whole {
+		head_show(l, sh, &place)
 	}
 	for child := b.first; child != 0 && b.strip == 0; child = l.boxes[child].next {
 		if b.kind == .Flex || b.kind == .Grid { // https://www.w3.org/TR/css-flexbox-1/#painting
@@ -375,7 +381,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		place.y += b.y
 		return place.frame, true
 	}
-	if s.word[.Column_Span] == .All && l.view != 0 && b.whole && !now && l.views[l.view].spanner != place.box && !l.whole {
+	if b.spans && l.view != 0 && b.whole && !now && l.views[l.view].spanner != place.box && !l.whole {
 		if b.leaks {
 			leaks_show(l, sh, place)
 		}
@@ -389,6 +395,9 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 	is_out := position == .Absolute || position == .Fixed
 	if is_out && l.view != 0 && !now { // what holds it can be around the columns
 		holder, _ := holder_of(l, place.box)
+		if l.again != 0 && (holder == 0 || !box_within(l, holder, l.again)) {
+			return
+		}
 		for l.view != 0 && box_within(l, l.strips[l.views[l.view].strip].box, holder) {
 			v := &l.views[l.view]
 			if !v.is_first && !l.whole {
@@ -434,7 +443,7 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 	}
 	px, py := place.x, place.y
 	place.x += b.x
-	place.y += b.y
+	place.y += b.y + b.raised
 	if b.item != 0 || position == .Relative {
 		around := l.boxes[b.parent].parent if l.boxes[b.parent].kind == .Lines else b.parent
 		dx, dy := moved_by(l, b.item, around)
