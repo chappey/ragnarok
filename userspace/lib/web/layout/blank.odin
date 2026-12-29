@@ -185,6 +185,46 @@ blanks_leave :: proc "contextless" (l: ^Layout, line: ^Line, end: int, gap: f32,
 	}
 }
 
+// The lines at a text leave out the spaces at both ends of its line. The frags are in the order that they are seen in.
+// `all`: also those at the right, which are not there if the end of the line is cut off.
+// https://www.w3.org/TR/css-text-decor-4/#text-decoration-skip-spaces-property
+@(private)
+ends_plain :: proc "contextless" (l: ^Layout, frags: []Frag, all: bool) {
+	for side in 0 ..< (2 if all else 1) {
+		for i in 0 ..< len(frags) {
+			frag := &frags[i if side == 0 else len(frags) - 1 - i]
+			if frag.kind == .Back || frag.kind == .Text && frag.text == "" {
+				continue
+			}
+			if frag.kind != .Text {
+				break
+			}
+			blank: string
+			if (side == 0) == (frag.level & 1 == 0) {
+				to := 0
+				for to < len(frag.text) {
+					size, _ := blank_at(frag.text, to)
+					if size == 0 {
+						break
+					}
+					to += size
+				}
+				blank = frag.text[:to]
+			} else {
+				blank = frag.text[blanks_begin(frag.text, true):]
+			}
+			if len(blank) == len(frag.text) {
+				frag.plain[side] = frag.w
+				continue
+			}
+			if blank != "" && l.c.styles[frag.style].decoration != {} {
+				frag.plain[side] = l.measure(l.user_ptr, &l.c.styles[frag.style], blank)
+			}
+			break
+		}
+	}
+}
+
 // Where the spaces at the end of a text begin
 @(private)
 blanks_begin :: proc "contextless" (text: string, all: bool) -> (at: int) {

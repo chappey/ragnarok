@@ -311,6 +311,7 @@ KNOWN := [?]Known {
 	{"word-break", Property(P_WORDS + int(Words.Word_Break)), .None},
 	{"word-spacing", Property(Lengths.Word_Spacing), .None},
 	{"word-wrap", Property(P_WORDS + int(Words.Overflow_Wrap)), .None},
+	{"wrap-inside", Property(P_WORDS + int(Words.Wrap_Inside)), .None},
 	{"writing-mode", Property(P_WORDS + int(Words.Writing_Mode)), .None},
 	{"z-index", Property(P_OTHERS + int(Others.Z_Index)), .None},
 }
@@ -412,6 +413,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .White_Space: return w == .Normal || w == .Pre || w == .Nowrap || w == .Pre_Wrap || w == .Pre_Line || w == .Break_Spaces
 	case .Overflow_Wrap: return w == .Normal || w == .Break_Word || w == .Anywhere
 	case .Word_Break: return w == .Normal || w == .Break_All || w == .Keep_All || w == .Break_Word
+	case .Wrap_Inside: return w == .Auto || w == .Avoid
 	case .Line_Break: return w == .Auto || w == .Loose || w == .Normal || w == .Strict || w == .Anywhere
 	case .List_Style_Type:
 		#partial switch w {

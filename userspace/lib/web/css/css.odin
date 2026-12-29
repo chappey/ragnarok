@@ -80,7 +80,7 @@ Words :: enum u8 {
 	Border_Top_Style, Border_Right_Style, Border_Bottom_Style, Border_Left_Style,
 	Flex_Direction, Flex_Wrap, Justify_Content, Align_Items, Align_Self, Align_Content,
 	Table_Layout, Vertical_Align, Background_Repeat, Background_Attachment,
-	Visibility, Font_Style, Text_Align, Text_Align_Last, Text_Transform, White_Space, Overflow_Wrap, Word_Break, Line_Break,
+	Visibility, Font_Style, Text_Align, Text_Align_Last, Text_Transform, White_Space, Overflow_Wrap, Word_Break, Line_Break, Wrap_Inside,
 	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side, Justify_Items, Justify_Self, Grid_Flow,
 	Lanes_Direction, // which way grid lanes run, and what in them is backwards
 	Clip, Clip_Path, // hidden if they leave nothing

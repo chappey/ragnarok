@@ -360,7 +360,7 @@ frag_show :: #force_no_inline proc "contextless" (l: ^Layout, number: u32, place
 		out_add(l, {
 			kind = frag.kind, ends = frag.ends, frame = place.frame, style = frag.style, node = frag.node,
 			x = place.x + frag.x + dx, y = place.y + frag.y + dy, w = frag.w, h = frag.h, baseline = frag.ascent, text = frag.text,
-			turned = frag.kind == .Text && frag.level & 1 == 1,
+			turned = frag.kind == .Text && frag.level & 1 == 1, plain = frag.plain,
 		}, frag.hangs)
 		if frag.kind == .Back {
 			outline_show(l, frag.style, place.frame, {place.x + frag.x + dx, place.y + frag.y + dy, frag.w, frag.h})

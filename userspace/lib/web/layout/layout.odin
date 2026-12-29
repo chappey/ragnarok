@@ -144,6 +144,7 @@ Frag :: struct {
 	top, tall: f32, // of the line, without what is because of the cuts between columns
 	pushed: f32, // how much of `y` is that
 	hangs: f32, // how much of `w` is spaces that hang at the end of the line
+	plain: [2]f32, // as that of its Out
 	text:  string,
 }
 
@@ -182,6 +183,7 @@ Out :: struct {
 	baseline: f32, // from y. Part: the y of the larger box
 	gap_x, gap_w: f32, // Back: where a legend breaks its upper border. Part: the larger box
 	gap_h:    f32,
+	plain:    [2]f32, // Text: how much of it, at the left and at the right, is spaces at an end of the line, which no line is drawn at
 	text:     string,
 }
 

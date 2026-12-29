@@ -298,15 +298,35 @@ Mark :: struct {
 	w:      f32,
 	reach:  Reach,
 	aparts: int,
+	depth:  int, // how many elements it is in that should not be broken
 }
 
 @(private)
 mark_make :: proc "contextless" (l: ^Layout, line: ^Line, item: u32, at: int, above, frag: u32) -> (mark: Mark) {
-	mark = {item, at, above, l.frag_count, line.x, line.blanks, -1, l.float_count, 0, line.reach, line.apart_count}
+	mark = {item, at, above, l.frag_count, line.x, line.blanks, -1, l.float_count, 0, line.reach, line.apart_count, 0}
 	if frag != 0 {
 		mark.text, mark.w = len(l.frags[frag].text), l.frags[frag].w
 	}
 	return
+}
+
+// How many inline elements around something should not be broken as long as the line can be broken further out.
+// https://drafts.csswg.org/css-text-4/#wrap-inside
+@(private)
+depth_of :: proc "contextless" (l: ^Layout, above: u32) -> (depth: int) {
+	for at := above; at != 0; at = l.items[at].above {
+		depth += 1 if l.c.styles[l.items[at].style].word[.Wrap_Inside] == .Avoid else 0
+	}
+	return
+}
+
+// The line can be broken here too: that counts if it could not be broken further out before.
+@(private)
+mark_set :: proc "contextless" (mark: ^Mark, new: Mark, depth: int) {
+	if mark.item == 0 || depth <= mark.depth {
+		mark^ = new
+		mark.depth = depth
+	}
 }
 
 // Back to where a line could be broken
@@ -582,6 +602,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 			ascent, descent := l.metrics(l.user_ptr, s)
 			up, apart := raised(l, &line, box, item.above)
 			frag := u32(0)
+			depth := depth_of(l, item.above)
 			for at < len(item.text) {
 				budget += 1
 				if budget > STEPS_MOST {
@@ -596,7 +617,7 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 				solid, end, breaks, ends_line := word_next(item.text, at, wrap)
 				wide := wide_of(l, own, s, item.text[at:solid], line.left + line.x)
 				room = line.right - line.left
-				if wrap.all && wrap.wraps && line.x + wide > room + 0.01 && solid > at { // it is broken there before the word would go to the next line
+				if wrap.all && wrap.wraps && line.x + wide > room + 0.01 && solid > at && (mark.item == 0 || depth <= mark.depth) { // it is broken there before the word would go to the next line
 					cut, cut_wide := letters_fit(l, own, s, item.text[at:solid], line.left + line.x, room - line.x, !line.filled && room >= around, !wrap.any)
 					if cut > 0 && at + cut < solid {
 						text_put(l, &line, own, &frag, item, at, at + cut, cut_wide, ascent, descent, up, apart, s)
@@ -684,8 +705,13 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 				}
 				at = end
 				if breaks && !line.bare {
-					mark = mark_make(l, &line, number, at, above, frag)
-					fits = mark if has_room(&line, dots) else fits
+					new := mark_make(l, &line, number, at, above, frag)
+					fits = new if has_room(&line, dots) else fits
+					outer := item.above
+					for next := item.next; at == len(item.text) && next != 0 && l.items[next].kind == .Close; next = l.items[next].next {
+						outer = l.items[next].above // it is behind these elements
+					}
+					mark_set(&mark, new, depth if outer == item.above else depth_of(l, outer))
 				}
 			}
 			at = 0
@@ -695,11 +721,22 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 			wide := k.w + across(k.margin)
 			outer := &l.c.styles[l.items[item.above].style] if item.above != 0 else own
 			wraps := wrap_of(outer).wraps
+			depth := depth_of(l, item.above)
 			if line.filled && line.x + wide > room + 0.01 && wraps {
+				if mark.item != 0 && mark.item != number && mark.depth < depth {
+					number, at, above = mark.item, mark.at, mark.above
+					mark_return(l, &line, &mark)
+					if finish(l, box, f, &line, &fits, x, around, top, least_height, number, at, above, false) {
+						break loop
+					}
+					mark = {}
+					continue loop
+				}
 				// It can be broken in front of a box.
 				if finish(l, box, f, &line, &fits, x, around, top, least_height, number, 0, above, false) {
 					break loop
 				}
+				mark = {}
 				room = line.right - line.left
 			} else if wraps && has_room(&line, dots) {
 				fits = mark_make(l, &line, number, 0, above, 0)
@@ -727,8 +764,13 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 			line.blanks = {}
 			line.filled = true
 			if wraps {
-				mark = mark_make(l, &line, item.next, 0, above, 0) if item.next != 0 else {}
-				fits = mark if item.next != 0 && has_room(&line, dots) else fits
+				if item.next != 0 {
+					new := mark_make(l, &line, item.next, 0, above, 0)
+					fits = new if has_room(&line, dots) else fits
+					mark_set(&mark, new, depth)
+				} else {
+					mark = {}
+				}
 			}
 		case .Float:
 			k := &l.boxes[item.box]
@@ -767,8 +809,9 @@ lines_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 				line_begin(l, f, &line, x, around, top, least_height)
 			}
 		case .Chance:
-			mark = mark_make(l, &line, item.next, 0, above, 0)
-			fits = mark if item.next != 0 && wrap_of(s).wraps && has_room(&line, dots) else fits
+			new := mark_make(l, &line, item.next, 0, above, 0)
+			mark_set(&mark, new, depth_of(l, item.above))
+			fits = new if item.next != 0 && wrap_of(s).wraps && has_room(&line, dots) else fits
 		}
 		number = l.items[number].next
 		at = 0
@@ -981,6 +1024,7 @@ line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool,
 			k.x, k.y = frag.x + k.margin[.Left], frag.y + k.margin[.Top]
 		}
 	}
+	ends_plain(l, frags, !is_over)
 	b := &l.boxes[box]
 	if b.baseline < 0 {
 		b.baseline = baseline

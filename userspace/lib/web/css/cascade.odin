@@ -63,7 +63,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Flex_Direction: return .Row
 	case .Flex_Wrap: return .Nowrap
 	case .Justify_Content, .Align_Items, .Align_Content, .Font_Style, .White_Space, .Overflow_Wrap, .Word_Break: return .Normal
-	case .Align_Self, .Table_Layout, .Text_Align_Last, .Line_Break: return .Auto
+	case .Align_Self, .Table_Layout, .Text_Align_Last, .Line_Break, .Wrap_Inside: return .Auto
 	case .Justify_Items: return .Normal
 	case .Justify_Self: return .Auto
 	case .Grid_Flow: return .Row

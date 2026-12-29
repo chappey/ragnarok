@@ -52,14 +52,8 @@ char_next :: proc "contextless" (text: string, at: ^int) -> (c: rune) {
 }
 
 // The general category Zs, but for the ideographic space
-@(private)
 is_space :: proc "contextless" (c: rune) -> bool {
 	return c == ' ' || c == 0xA0 || c == 0x1680 || c >= 0x2000 && c <= 0x200A || c == 0x202F || c == 0x205F
-}
-
-// All of Zs
-is_separator :: proc "contextless" (c: rune) -> bool {
-	return is_space(c) || c == 0x3000
 }
 
 // Signs that stand on the letter before them: only the blocks that have nothing else in them

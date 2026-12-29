@@ -133,10 +133,11 @@ is_control :: #force_inline proc "contextless" (c: rune) -> bool {
 	return c < ' ' && c != '\t' && c != '\n' && c != '\f' && c != '\r'
 }
 
-// A space that no font here has: there is nothing to see of it, not even that
+// A space that no font here has: there is nothing to see of it, not even that. The ideographic space is still shown as missing within a
+// line, like the letters around it.
 @(private)
 is_lost_space :: proc "contextless" (t: ^Type, f: ^Face, c: rune) -> bool {
-	if c < 0x1680 || !layout.is_separator(c) {
+	if c < 0x1680 || !layout.is_space(c) {
 		return false
 	}
 	_, glyph := glyph_of(t, f, c)

@@ -420,15 +420,41 @@ item_add :: proc "contextless" (l: ^Layout, b: ^Builder, item: Item) {
 	}
 }
 
+// Whether a part of a table is behind a node in one, or nothing. If not, a blank before it that is kept goes into the same cell as
+// what is there. https://www.w3.org/TR/CSS22/tables.html#anonymous-boxes
+@(private)
+is_part_next :: proc "contextless" (l: ^Layout, id: Id) -> bool {
+	d := l.d
+	for at := d.nodes[id].next; at != 0; at = d.nodes[at].next {
+		n := &d.nodes[at]
+		if n.kind == .Text {
+			for c in transmute([]u8)html.text_of(d, n.text) {
+				if !html.is_space(c) {
+					return false
+				}
+			}
+		} else if n.kind == .Element && n.user != 0 {
+			#partial switch l.c.styles[n.user].word[.Display] {
+			case .None:
+			case .Table_Row_Group, .Table_Header_Group, .Table_Footer_Group, .Table_Row, .Table_Cell, .Table_Caption, .Table_Column, .Table_Column_Group:
+				return true
+			case: return false
+			}
+		}
+	}
+	return true
+}
+
 // https://www.w3.org/TR/css-text-3/#white-space-rules
 @(private)
 text_add :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id, text: string, s: ^css.Style, style_number: u32) {
 	white := s.word[.White_Space]
 	keeps := white == .Pre || white == .Pre_Wrap || white == .Break_Spaces
 	lines := keeps || white == .Pre_Line
-	items := false // its children are boxes of their own, or the parts of a table: https://www.w3.org/TR/CSS22/tables.html#anonymous-boxes
+	items := false // its children are boxes of their own, or the parts of a table
 	#partial switch l.boxes[b.box].kind {
-	case .Flex, .Grid, .Table, .Group, .Row: items = true
+	case .Flex, .Grid: items = true
+	case .Table, .Group, .Row: items = b.above == 0 && b.lines == 0 && is_part_next(l, id)
 	}
 	blank := true
 	for c in transmute([]u8)text {
