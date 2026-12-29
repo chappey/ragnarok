@@ -325,6 +325,7 @@ frag_show :: #force_no_inline proc "contextless" (l: ^Layout, number: u32, place
 		out_add(l, {
 			kind = frag.kind, ends = frag.ends, frame = place.frame, style = frag.style, node = frag.node,
 			x = place.x + frag.x + dx, y = place.y + frag.y + dy, w = frag.w, h = frag.h, baseline = frag.ascent, text = frag.text,
+			turned = frag.kind == .Text && frag.level & 1 == 1,
 		})
 		if frag.kind == .Back {
 			outline_show(l, frag.style, place.frame, {place.x + frag.x + dx, place.y + frag.y + dy, frag.w, frag.h})
@@ -544,22 +545,29 @@ marker_show :: proc "contextless" (l: ^Layout, box: u32, x, y: f32, frame: u16) 
 	ascent, descent := l.metrics(l.user_ptr, s)
 	baseline := b.baseline if b.baseline >= 0 else ascent
 	type := s.word[.List_Style_Type]
+	turned := from_right(s) // then it stands at the right
 	out := Out{kind = .Marker, frame = frame, style = b.style, node = b.node, y = y + baseline - ascent, h = ascent + descent, baseline = ascent}
 	if type != .Disc && type != .Circle && type != .Square {
 		number := item_number(l.d, b.node)
 		start := l.text_used
-		count := css.number_write(type, number, l.texts[start:])
-		count += copy(l.texts[start + count:], " " if is_disclosure(type) else ". ")
+		count := 0
+		if turned { // as it is seen
+			count = copy(l.texts[start:], " " if is_disclosure(type) else " .")
+		}
+		count += css.number_write(type, number, l.texts[start + count:])
+		if !turned {
+			count += copy(l.texts[start + count:], " " if is_disclosure(type) else ". ")
+		}
 		l.text_used += count
 		out.text = string(l.texts[start:][:count])
 		out.w = l.measure(l.user_ptr, s, out.text)
-		out.x = x - out.w
+		out.x = x - out.w if !turned else x + b.w
 	} else {
 		out.w = s.size * 0.4
-		out.x = x - s.size * 0.9
+		out.x = x - s.size * 0.9 if !turned else x + b.w + s.size * 0.9 - out.w
 	}
 	if s.word[.List_Style_Position] == .Inside {
-		out.x = x + b.pad[.Left] - out.w - 4 // the text does not make room for it
+		out.x = x + b.pad[.Left] - out.w - 4 if !turned else x + b.w - b.pad[.Right] + 4 // the text does not make room for it
 	}
 	out_add(l, out)
 }

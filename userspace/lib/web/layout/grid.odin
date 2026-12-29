@@ -13,6 +13,9 @@ they are, as if it was right in the outer grid, with the edges of the subgrid as
 rows are only known once all of that has its height, so the subgrid is laid out twice: first for the heights alone. Then
 its width is found again too, as what is in it can be as wide as its rows are high: see item_widths.
 
+All of this counts from where the lines begin. With columns from right to left, the items are turned over at the very end,
+and a subgrid that goes the other way than the grid around it has its tracks the other way round: see columns_back.
+
 Grid lanes have tracks in one direction only, and put each item into those that end first in the other one. Left out:
 grid-lanes-pack. https://drafts.csswg.org/css-grid-3/#grid-lanes-layout-algorithm
 */
@@ -185,10 +188,25 @@ gap_of :: proc "contextless" (l: ^Layout, p: ^Plan, box: u32, which: int) -> f32
 	return p.axis[which].gap
 }
 
-// Margin, border and padding at both ends
+// Whether the first column of a grid is at its right. https://www.w3.org/TR/css-grid-1/#grid-concepts
 @(private)
-edges_of :: #force_inline proc "contextless" (b: ^Box, which: int) -> (before, after: f32) {
+columns_back :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	return from_right(style(l, box)) && !is_turned(l, box)
+}
+
+// Whether a subgrid counts its tracks the other way than the grid around it.
+@(private)
+sub_back :: proc "contextless" (l: ^Layout, box: u32, which: int) -> bool {
+	return which == 0 && columns_back(l, box) != columns_back(l, l.boxes[box].parent)
+}
+
+// Margin, border and padding at both ends, `back` if the first one is at the right
+@(private)
+edges_of :: #force_inline proc "contextless" (b: ^Box, which: int, back: bool) -> (before, after: f32) {
 	if which == 0 {
+		if back {
+			return b.margin[.Right] + b.pad[.Right], b.margin[.Left] + b.pad[.Left]
+		}
 		return b.margin[.Left] + b.pad[.Left], b.margin[.Right] + b.pad[.Right]
 	}
 	return b.margin[.Top] + b.pad[.Top], b.margin[.Bottom] + b.pad[.Bottom]
@@ -223,9 +241,13 @@ leaf_tracks :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, item: u32, 
 	from = 0 if loose else from
 	for box := k.parent; box != p.box && box != 0; box = l.boxes[box].parent {
 		b := &l.boxes[box]
+		if sub_back(l, box, which) {
+			from = max(all - from - count, 0) if !loose else from
+			begins, ends, before, after = ends, begins, after, before
+		}
 		at, span := item_tracks(b, which)
 		half := (gap_of(l, p, box, which) - gap_of(l, p, b.parent, which)) / 2
-		first, last := edges_of(b, which)
+		first, last := edges_of(b, which, columns_back(l, b.parent))
 		before += half if !begins else max(first, half) if loose else first
 		after += half if !ends else max(last, half) if loose else last
 		all = tracks_around(l, p, which, box)
@@ -269,7 +291,7 @@ axis_take :: proc "contextless" (l: ^Layout, p: ^Plan, which: int) {
 	a, o := &p.axis[which], &p.outer.axis[which]
 	b := &l.boxes[p.box]
 	from, _ := item_tracks(b, which)
-	before, after := edges_of(b, which)
+	before, after := edges_of(b, which, columns_back(l, b.parent))
 	half := (a.gap - o.gap) / 2
 	corner := o.tracks[from].at + before
 	for &t, i in a.tracks[:a.count] {
@@ -281,6 +303,16 @@ axis_take :: proc "contextless" (l: ^Layout, p: ^Plan, which: int) {
 			t.at = min(t.at, end)
 		}
 		t.base = max(end - t.at, 0)
+	}
+	if tracks := a.tracks[:a.count]; a.count > 0 && sub_back(l, p.box, which) {
+		end := tracks[a.count - 1].at + tracks[a.count - 1].base
+		for i, j := 0, a.count - 1; i < j; i, j = i + 1, j - 1 {
+			tracks[i].at, tracks[j].at = tracks[j].at, tracks[i].at
+			tracks[i].base, tracks[j].base = tracks[j].base, tracks[i].base
+		}
+		for &t in tracks {
+			t.at = end - t.at - t.base
+		}
 	}
 	a.placed = true
 }
@@ -548,7 +580,8 @@ lines_named :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, name: strin
 	} else if n = len(name) - len(END); n > 0 && name[n:] == END {
 		area, is_end = name[:n], true
 	}
-	low, high := 0, p.axis[which].explicit // the lines of `p` as lines of `q`
+	low, high := 0, p.axis[which].explicit // the lines of `p` as lines of `q`, `back` if the last one is the first there
+	back := false
 	for q := p; q != nil; q = q.outer {
 		s, a := style(l, q.box), &q.axis[which]
 		rare := css.rare_of(l.c, s)
@@ -561,14 +594,15 @@ lines_named :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, name: strin
 		}
 		for line in max(low, 0) ..= min(high, a.explicit) {
 			if css.line_has(&own, line) {
-				css.line_add(&set, line - low)
+				css.line_add(&set, high - line if back else line - low)
 			}
 		}
 		if area != "" {
 			_, _, x0, y0, x1, y1, found, _ := css.areas_read(l.c, rare.areas, area)
 			from, to := x0 if name_of == 0 else y0, x1 if name_of == 0 else y1
 			if found && from < high && to > low {
-				css.line_add(&set, clamp(to if is_end else from, low, high) - low)
+				line := clamp(to if is_end else from, low, high)
+				css.line_add(&set, high - line if back else line - low)
 			}
 		}
 		if !a.sub || q.outer == nil {
@@ -576,7 +610,11 @@ lines_named :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, name: strin
 		}
 		at, _ := item_tracks(&l.boxes[q.box], which)
 		at -= q.outer.axis[which].before
-		low, high = low + at, high + at
+		if sub_back(l, q.box, which) {
+			low, high, back = at + a.explicit - high, at + a.explicit - low, !back
+		} else {
+			low, high = low + at, high + at
+		}
 	}
 	return
 }
@@ -926,7 +964,7 @@ item_needs :: proc "contextless" (l: ^Layout, item: u32, which: int, more: f32) 
 	}
 	k := &l.boxes[item]
 	if sub_is(l, item, which) { // as if it was empty, as what is in it speaks for itself
-		before, after := edges_of(k, which)
+		before, after := edges_of(k, which, false)
 		h := before + after + more
 		return {h, h, h, h}
 	}
@@ -1002,7 +1040,7 @@ axis_size :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, room: f32, fi
 				from, count, before, after := leaf_tracks(l, p, which, item, shift)
 				if count > 1 && sub_is(l, item, which) { // its edges alone: https://www.w3.org/TR/css-grid-2/#subgrid-edge-placeholders
 					if span == 1 {
-						first, last := edges_of(&l.boxes[item], which)
+						first, last := edges_of(&l.boxes[item], which, columns_back(l, p.box))
 						first, last = first + before, last + after
 						fit(&tracks[from], {first, first, first, first}, room, of)
 						fit(&tracks[from + count - 1], {last, last, last, last}, room, of)
@@ -1271,7 +1309,8 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 	if axis_name(l, box, 0) == 1 {
 		contents = {contents[1], contents[0]}
 	}
-	contents = {flow_word(l, box, 0, contents[0]), flow_word(l, box, 1, contents[1])}
+	back := columns_back(l, box)
+	contents = {flow_word(l, box, 0, side_word(contents[0], back)), flow_word(l, box, 1, contents[1])}
 	fills :: proc "contextless" (word: css.Word) -> bool {
 		return word == .Normal || word == .Stretch
 	}
@@ -1388,6 +1427,9 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 		}
 		spare = area_w - k.w - across(k.margin)
 		left, right := is_box && ks.length[.Margin_Left].kind == .Auto, is_box && ks.length[.Margin_Right].kind == .Auto
+		if back {
+			left, right = right, left
+		}
 		x := start if beside else 0
 		if beside {
 			lane_fill(l, &p, item, x + k.w + across(k.margin))
@@ -1416,6 +1458,10 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 			}
 			k.x += at
 		}
+	}
+	for item := first; item != 0 && back; item = item_next(l, l.boxes[item].next) { // from here on x is from the left
+		k := &l.boxes[item]
+		k.x = 2 * b.pad[.Left] + room + k.margin[.Left] - k.margin[.Right] - k.x - k.w
 	}
 	if contains(l, b) == .Both {
 		bottom, gives = 0, false
@@ -1457,10 +1503,15 @@ areas_give :: proc "contextless" (l: ^Layout, p: ^Plan) {
 			continue
 		}
 		k := &l.boxes[box]
-		x0, x1 := area_named(l, p, box, 0, b.pad[.Left], s.length[.Border_Left_Width].px, b.w - s.length[.Border_Right_Width].px)
+		left, right := s.length[.Border_Left_Width].px, s.length[.Border_Right_Width].px
+		back := columns_back(l, p.box)
+		x0, x1 := area_named(l, p, box, 0, b.pad[.Right if back else .Left], right if back else left, b.w - (left if back else right))
+		if back {
+			x0, x1 = b.w - x1, b.w - x0
+		}
 		y0, y1 := area_named(l, p, box, 1, b.pad[.Top], s.length[.Border_Top_Width].px, b.h - s.length[.Border_Bottom_Width].px)
 		// From the corner of the padding box, as Rect in waiting_lay
-		k.flexed, k.base = x0 - s.length[.Border_Left_Width].px, y0 - s.length[.Border_Top_Width].px
+		k.flexed, k.base = x0 - left, y0 - s.length[.Border_Top_Width].px
 		k.w, k.h, k.fixed = max(x1 - x0, 0), max(y1 - y0, 0), true
 	}
 }
@@ -1509,9 +1560,25 @@ baseline_own :: proc "contextless" (l: ^Layout, b: ^Box, first: u32) {
 	}
 }
 
+// What is said of the left and the right, as the start and the end
+@(private)
+side_word :: proc "contextless" (word: css.Word, back: bool) -> css.Word {
+	if back && (word == .Left || word == .Right) {
+		return .End if word == .Left else .Start
+	}
+	return word
+}
+
 @(private)
 justify_of :: proc "contextless" (l: ^Layout, box, item: u32) -> css.Word {
-	return flow_word(l, box, 0, item_word(l, box, item, axis_name(l, box, 0)))
+	word, back := item_word(l, box, item, axis_name(l, box, 0)), l.boxes[box].kind == .Grid && columns_back(l, box)
+	if s := style(l, item); back && !(from_right(s) && s.word[.Writing_Mode] == .Horizontal_Tb) {
+		#partial switch word { // where the item itself begins: https://www.w3.org/TR/css-align-3/#valdef-self-position-self-start
+		case .Self_Start: word = .End
+		case .Self_End:   word = .Start
+		}
+	}
+	return flow_word(l, box, 0, side_word(word, back))
 }
 
 // How an item stands: in the direction of the lines (0) or across it (1)

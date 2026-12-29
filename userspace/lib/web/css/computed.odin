@@ -15,10 +15,10 @@ as they are in the sheet are given like that, and most shorthands are empty.
 @(private = "file", rodata)
 CONSTANT := [?][2]string {
 	{"transition-duration", "0s"}, {"transition-delay", "0s"}, {"transition-property", "all"}, {"transition-timing-function", "ease"},
-	{"transition", "all"}, {"direction", "ltr"}, {"filter", "none"}, {"backdrop-filter", "none"},
+	{"transition", "all"}, {"filter", "none"}, {"backdrop-filter", "none"},
 	{"will-change", "auto"}, {"perspective", "none"}, {"contain", "none"}, {"cursor", "auto"}, {"user-select", "auto"}, {"resize", "none"},
 	{"touch-action", "auto"}, {"scroll-behavior", "auto"}, {"scroll-snap-type", "none"}, {"scroll-padding-top", "auto"}, {"scroll-margin-top", "0px"},
-	{"mix-blend-mode", "normal"}, {"isolation", "auto"}, {"appearance", "none"}, {"unicode-bidi", "normal"}, {"tab-size", "8"},
+	{"mix-blend-mode", "normal"}, {"isolation", "auto"}, {"appearance", "none"}, {"tab-size", "8"},
 	{"animation-timing-function", "ease"}, {"font-variant", "normal"}, {"font-stretch", "100%"}, {"font-kerning", "auto"}, {"color-scheme", "normal"},
 	{"content-visibility", "visible"}, {"overflow-anchor", "auto"}, {"zoom", "1"},
 }

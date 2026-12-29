@@ -13,7 +13,8 @@ Sizing 4, for aspect-ratio         https://www.w3.org/TR/css-sizing-4/
 Overflow 3, Transforms 1           https://www.w3.org/TR/css-overflow-3/ https://www.w3.org/TR/css-transforms-1/
 
 Blocks with margins that collapse, floats, lines, tables, flex containers, grids and positioned boxes. Left out:
-columns, text from right to left, and justified text.
+columns, justified text, and flex containers from right to left.
+Text that runs both ways is in bidi.odin and order.odin: https://www.w3.org/TR/css-writing-modes-3/#text-direction
 What scrolls, stays in sight or is transformed is laid out as if it did not, and has a Frame that says so.
 
 The library knows neither fonts nor pictures; it asks for their sizes. All lengths are in pixels.
@@ -45,6 +46,8 @@ Box :: struct {
 	style:   u32,
 	kind:    Kind,
 	solid:   bool, // Lines: there is something in it to see
+	turned:  bool, // Lines: some of it can run from right to left, so each line is put in order: see bidi_make
+	from_right: bool, // Lines: they begin at the right
 	floats, out: bool, // it floats, or is positioned
 	waits:   bool, // it is in Layout.waiting. Once that is done, (flexed, base, least, most) is what it was placed in, on the page
 	has_legend: bool, // and that is the first child
@@ -95,6 +98,7 @@ Item_Kind :: enum u8 {
 Item :: struct {
 	kind:  Item_Kind,
 	again: bool, // Open: it began before the block that stands in front of these lines
+	level: u8, // Lines.turned: which way it runs, see bidi.odin
 	node:  Id,
 	style: u32,
 	box:   u32,
@@ -109,6 +113,8 @@ Frag :: struct {
 	kind:  Out_Kind,
 	ends:  bit_set[End; u8],
 	apart: u8, // 0, or which one of Line.apart its baseline is from, or ALONE
+	level: u8, // as that of its item
+	parts: u32, // Back: while a line is put in order, how many parts of the box are still to come
 	node:  Id,
 	style: u32,
 	box:   u32,
@@ -144,6 +150,7 @@ Out :: struct {
 	ends:     bit_set[End; u8],
 	frame:    u16,
 	inner:    u16, // Bars: the frame that they are for
+	turned:   bool, // Text: it runs from right to left
 	ground:   u8, // while the list is made: it goes behind the text of the Group with that level. 0: it does not
 	style:    u32,
 	node:     Id,
@@ -306,11 +313,18 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	css.counters_enter(l.c, &l.counters, style(l, root), top, html.flat_parent(l.d, top))
 	children_build(l, root, top)
 	l.c.used = used
+	for box in 1 ..< u32(l.box_count) {
+		if l.boxes[box].kind == .Lines {
+			bidi_make(l, box)
+		}
+	}
 	l.laid_most = REPEATS_MOST * (l.box_count + l.item_count + l.text_used / 4) // about as many words as that
 	lay_alone(l, root, l.width, height_around = l.height)
 	l.boxes[root].x = l.boxes[root].margin[.Left]
 	if s := style(l, root); is_auto(s.length[.Margin_Left]) && is_auto(s.length[.Margin_Right]) {
 		l.boxes[root].x = max((l.width - l.boxes[root].w) / 2, 0) // https://www.w3.org/TR/CSS22/visudet.html#blockwidth
+	} else if from_right(s) && !is_auto(s.length[.Margin_Right]) {
+		l.boxes[root].x = l.width - l.boxes[root].margin[.Right] - l.boxes[root].w
 	}
 	l.boxes[root].y = l.boxes[root].margin[.Top]
 	for i := 0; i < l.waiting_count; i += 1 {
@@ -361,6 +375,12 @@ may_repeat :: #force_inline proc "contextless" (l: ^Layout) -> bool {
 @(private)
 style :: #force_inline proc "contextless" (l: ^Layout, box: u32) -> ^css.Style {
 	return &l.c.styles[l.boxes[box].style]
+}
+
+// Whether what is in a box begins at its right. https://www.w3.org/TR/css-writing-modes-3/#direction
+@(private)
+from_right :: #force_inline proc "contextless" (s: ^css.Style) -> bool {
+	return s.word[.Direction] == .Rtl
 }
 
 @(private)

@@ -21,7 +21,8 @@ Known :: struct {
 	short:    Short,
 }
 
-// In the order of their names. For those with -webkit- see https://compat.spec.whatwg.org/#css-simple-aliases. Text runs from left to right here, so start is left.
+// In the order of their names. For those with -webkit- see https://compat.spec.whatwg.org/#css-simple-aliases. What is said of the start of a
+// line is said of its left here, also where text runs from right to left.
 // https://www.w3.org/TR/css-logical-1/#box
 @(private, rodata)
 KNOWN := [?]Known {
@@ -136,6 +137,7 @@ KNOWN := [?]Known {
 	{"counter-increment", Property(P_OTHERS + int(Others.Counter_Increment)), .None},
 	{"counter-reset", Property(P_OTHERS + int(Others.Counter_Reset)), .None},
 	{"counter-set", Property(P_OTHERS + int(Others.Counter_Set)), .None},
+	{"direction", Property(P_WORDS + int(Words.Direction)), .None},
 	{"display", Property(P_WORDS + int(Words.Display)), .None},
 	{"fill", Property(P_OTHERS + int(Others.Fill)), .None},
 	{"fit-tolerance", Property(Lengths.Fit_Tolerance), .None},
@@ -269,6 +271,7 @@ KNOWN := [?]Known {
 	{"transform", Property(P_OTHERS + int(Others.Transform)), .None},
 	{"transform-origin", Property(P_OTHERS + int(Others.Transform_Origin)), .None},
 	{"translate", Property(P_OTHERS + int(Others.Translate)), .None},
+	{"unicode-bidi", Property(P_WORDS + int(Words.Unicode_Bidi)), .None},
 	{"vertical-align", 0, .Vertical_Align},
 	{"visibility", Property(P_WORDS + int(Words.Visibility)), .None},
 	{"white-space", Property(P_WORDS + int(Words.White_Space)), .None},
@@ -390,6 +393,11 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Pointer_Events: return w == .Auto || w == .None || w == .All // the others are for drawings
 	case .Scrollbar_Width: return w == .Auto || w == .Thin || w == .None
 	case .Writing_Mode: return w == .Horizontal_Tb || w == .Vertical_Lr || w == .Vertical_Rl || w == .Sideways_Lr || w == .Sideways_Rl
+	case .Direction: return w == .Ltr || w == .Rtl
+	case .Unicode_Bidi:
+		#partial switch w {
+		case .Normal, .Embed, .Isolate, .Bidi_Override, .Isolate_Override, .Plaintext: return true
+		}
 	}
 	return false
 }

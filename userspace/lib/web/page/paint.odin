@@ -152,20 +152,21 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 			m := p.marks[at]
 			from := f32(text_wide(&p.type, s, o.text[:m.from])) / 64
 			wide := f32(text_wide(&p.type, s, o.text[m.from:m.to])) / 64
+			from = o.w - from - wide if o.turned else from
 			left := at_pixel(o.x + from, x, area.x)
 			draw.fill(into, {left, r.y, at_pixel(o.x + from + wide, x, area.x) - left, r.h}, m.color)
 		}
 		baseline := at_pixel(o.y + o.baseline, y, area.y)
 		color := s.color[.Color]
 		if s.text_shadow.count > 0 {
-			text_shadows_paint(p, into, r, s, int((o.x - f32(x)) * 64) + area.x * 64, baseline, x - area.x, o.text)
+			text_shadows_paint(p, into, r, s, int((o.x - f32(x)) * 64) + area.x * 64, baseline, x - area.x, o.text, o.turned)
 		}
 		// https://www.w3.org/TR/css-text-decor-4/#painting-order
 		lines_paint(into, r, baseline, x - area.x, s, s.look.color, {.Underline, .Overline})
 		if color >> 24 == 0 && p.text_ground.is_on && draw.intersect(r, p.text_ground.rect).w > 0 {
-			text_ground_paint(p, into, r, s, int((o.x - f32(x)) * 64) + area.x * 64, baseline, o.text)
+			text_ground_paint(p, into, r, s, int((o.x - f32(x)) * 64) + area.x * 64, baseline, o.text, o.turned)
 		} else {
-			text_draw(&p.type, into, s, int((o.x - f32(x)) * 64) + area.x * 64, baseline, o.text, color)
+			text_draw(&p.type, into, s, int((o.x - f32(x)) * 64) + area.x * 64, baseline, o.text, color, o.turned)
 		}
 		lines_paint(into, r, baseline, x - area.x, s, s.look.color, {.Through})
 	case .Picture: picture_paint(p, into, r, s, o.node)

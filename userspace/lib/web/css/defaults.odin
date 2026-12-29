@@ -2,6 +2,7 @@ package css
 
 // How elements look if the page does not say. After https://html.spec.whatwg.org/multipage/rendering.html
 // Our choice: text without a font is in Liberation Sans, and form controls are as large as the text around them.
+// With dir=auto, each paragraph of an element says for itself which way it runs, and not the first one for all.
 @(private)
 DEFAULTS :: `
 area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp, script, style, template, title, dialog,
@@ -77,6 +78,16 @@ input[type=image i] { border: 0; padding: 0; background: none }
 textarea { font-family: monospace; white-space: pre-wrap }
 input:disabled, select:disabled, button:disabled, textarea:disabled { color: #808080 }
 optgroup, option { display: block }
+address, blockquote, center, dialog, div, figure, figcaption, footer, form, header, hr, legend, listing, main, p, plaintext, pre,
+search, summary, xmp, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section, table, caption, colgroup, col, thead,
+tbody, tfoot, tr, td, th, dir, dd, dl, dt, menu, ol, ul, li, output, input, select, button, textarea { unicode-bidi: isolate }
+bdi, [dir=auto i] { unicode-bidi: plaintext }
+[dir=ltr i] { direction: ltr; unicode-bidi: isolate }
+[dir=rtl i] { direction: rtl; unicode-bidi: isolate }
+bdo, bdo[dir] { unicode-bidi: isolate-override }
+[dir=rtl i] dir, [dir=rtl i] menu, [dir=rtl i] ol, [dir=rtl i] ul, dir[dir=rtl i], menu[dir=rtl i], ol[dir=rtl i], ul[dir=rtl i]
+{ padding-left: 0; padding-right: 40px }
+[dir=rtl i] dd, dd[dir=rtl i] { margin-left: 0; margin-right: 40px }
 `
 
 // https://html.spec.whatwg.org/multipage/rendering.html#tables-2 and what else is only for old pages

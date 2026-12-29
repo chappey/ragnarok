@@ -282,9 +282,9 @@ node_leave :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) {
 	if s.after != 0 {
 		generated_add(l, b, s.after, id)
 	}
-	if b.lines == 0 { // behind a block in it: what is on its right side still has to be seen
-		_, right, _, margin_right := inline_edges(s, 0)
-		if right == 0 && margin_right == 0 {
+	if b.lines == 0 { // behind a block in it: what is at its end still has to be seen
+		edge, margin := item_edges(l, &Item{kind = .Close, style = n.user}, 0)
+		if edge == 0 && margin == 0 {
 			b.above = l.items[b.above].above
 			return
 		}
@@ -452,6 +452,13 @@ text_add :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id, text: string, s
 		}
 		if c == 0xC2 && i + 1 < len(text) && text[i + 1] == 0xAD { // a hyphen that is only there if it is needed
 			i += 1
+			continue
+		}
+		if n := unseen_at(text[i:]); n > 0 { // spaces collapse as if it was not there: https://www.w3.org/TR/css-text-3/#white-space-phase-1
+			for byte in transmute([]u8)text[i:][:n] {
+				put_byte(l, byte)
+			}
+			i += n - 1
 			continue
 		}
 		if c == '\t' {

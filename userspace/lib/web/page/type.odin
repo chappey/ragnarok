@@ -162,7 +162,7 @@ text_wide :: proc "contextless" (t: ^Type, s: ^css.Style, text: string) -> (sum:
 	letter, space := gaps_of(f, s)
 	for at := 0; at < len(text); {
 		c := layout.char_next(text, &at)
-		if c == 0x200B {
+		if layout.is_unseen(c) {
 			continue
 		}
 		sum += char_width(t, f, c) + (space if is_gap(c) else letter)
@@ -214,36 +214,53 @@ glyph_get :: proc "contextless" (t: ^Type, f: ^Face, char: rune) -> ^Glyph {
 	return nil
 }
 
-// Draws a text whose pen begins at `x`, in 1/64 of a pixel, on the baseline `y`.
+// Draws a text whose pen begins at `x`, in 1/64 of a pixel, on the baseline `y`. One that is `turned` runs from right to
+// left, and ends there.
 @(private)
-text_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, x, y: int, text: string, color: u32) {
+text_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, x, y: int, text: string, color: u32, turned := false) {
 	if is_hidden(s) || s.family == .Icons {
 		return
 	}
 	f := face_of(t, s)
 	strong, leans := is_strong(s) && !f.strong, s.word[.Font_Style] != .Normal
 	letter, space := gaps_of(f, s)
-	pen := x
+	pen := x + (text_wide(t, s, text) if turned else 0)
+	last := 0 // Turned: how wide the letter is that a sign stands on
 	for at := 0; at < len(text); {
 		c := layout.char_next(text, &at)
-		if c == 0x200B {
+		if layout.is_unseen(c) {
 			continue
 		}
+		wide := char_width(t, f, c) + (space if is_gap(c) else letter)
+		place := pen
+		if turned {
+			pen -= wide
+			place = pen
+			if layout.hangs(c) { // https://www.unicode.org/reports/tr9/tr9-51.html#L3
+				place += last
+			} else {
+				last = wide
+				c = layout.mirrored(c)
+			}
+		} else {
+			pen += wide
+		}
 		if c > ' ' && c != 0xA0 && !(c >= 0xE000 && c <= 0xF8FF) { // those are only in fonts of the page
-			if left := pen >> 6; left > to.clip.x + to.clip.w {
-				return
+			if left := place >> 6; left > to.clip.x + to.clip.w {
+				if !turned {
+					return
+				}
 			} else if left > to.clip.x - 400 {
 				if g := glyph_get(t, f, c); g != nil && g.width > 0 {
-					glyph_show(t, to, g, (pen + 32) >> 6, y, color, strong, leans)
+					glyph_show(t, to, g, (place + 32) >> 6, y, color, strong, leans)
 					if font.g_drawn != nil { // somebody wants to know what the page shows
 						cell := draw.Rect{left, y - int(f.size), char_width(t, f, c) >> 6, int(f.size) * 5 / 4}
-						ink := draw.Rect{((pen + 32) >> 6) + int(g.left), y + int(g.top), int(g.width), int(g.height)}
+						ink := draw.Rect{((place + 32) >> 6) + int(g.left), y + int(g.top), int(g.width), int(g.height)}
 						font.g_drawn(to, cell, c, ink, t.ink[g.at:])
 					}
 				}
 			}
 		}
-		pen += char_width(t, f, c) + (space if is_gap(c) else letter)
 	}
 }
 

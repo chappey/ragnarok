@@ -198,7 +198,8 @@ column_at :: proc "contextless" (l: ^Layout, table: u32, column: int) -> u32 {
 // Gives the columns their places, for their backgrounds.
 @(private)
 columns_place :: proc "contextless" (l: ^Layout, table: u32, g: ^Grid, top, h: f32) {
-	x := l.boxes[table].pad[.Left] + g.space_x
+	turned := from_right(style(l, table)) // https://www.w3.org/TR/CSS22/tables.html#model: the first column is at the right
+	x := l.boxes[table].pad[.Right if turned else .Left] + g.space_x
 	column := 0
 	for child := l.boxes[table].first; child != 0; child = l.boxes[child].next {
 		if l.boxes[child].kind != .Column {
@@ -217,10 +218,19 @@ columns_place :: proc "contextless" (l: ^Layout, table: u32, g: ^Grid, top, h: f
 				column += 1
 			}
 			b.w = max(x - before - g.space_x, 0)
+			if turned && !in_group {
+				b.x = l.boxes[table].w - b.x - b.w
+			}
 		}
 		if in_group {
 			b := &l.boxes[child]
 			b.x, b.y, b.w, b.h = first, top, max(x - first - g.space_x, 0), h
+			if turned {
+				b.x = l.boxes[table].w - b.x - b.w
+				for at := b.first; at != 0; at = l.boxes[at].next {
+					l.boxes[at].x = b.w - l.boxes[at].x - l.boxes[at].w
+				}
+			}
 		}
 	}
 }
@@ -282,6 +292,10 @@ edges_share :: #force_no_inline proc "contextless" (l: ^Layout, table: u32) {
 		return
 	}
 	t.shared, t.edges = true, {}
+	start, stop := css.Side.Left, css.Side.Right
+	if from_right(style(l, table)) {
+		start, stop = stop, start
+	}
 	for &p in places {
 		p.spanned = 0
 	}
@@ -299,7 +313,7 @@ edges_share :: #force_no_inline proc "contextless" (l: ^Layout, table: u32) {
 			k.shared = true
 			end := min(from + int(k.columns), column_count)
 			first := places[from].column
-			// The top. Of two elements of the same kind the one further to the left or the top is taken first.
+			// The top. Of two elements of the same kind the one that comes first in the row or the table is taken first.
 			e: Edge
 			for i in from ..< end {
 				edge_take(l, &e, places[i].cell, .Bottom)
@@ -325,49 +339,49 @@ edges_share :: #force_no_inline proc "contextless" (l: ^Layout, table: u32) {
 			if number == 0 {
 				t.edges[.Top] = max(t.edges[.Top], k.edges[.Top])
 			}
-			// The left side
+			// The side where the row begins
 			before := places[from - 1] if from > 0 else {}
 			e = {}
-			edge_take(l, &e, before.cell, .Right)
-			edge_take(l, &e, cell, .Left)
+			edge_take(l, &e, before.cell, stop)
+			edge_take(l, &e, cell, start)
 			if from == 0 {
-				edge_take(l, &e, row, .Left)
-				edge_take(l, &e, group, .Left)
+				edge_take(l, &e, row, start)
+				edge_take(l, &e, group, start)
 			}
-			edge_take(l, &e, before.column, .Right)
-			edge_take(l, &e, first, .Left)
+			edge_take(l, &e, before.column, stop)
+			edge_take(l, &e, first, start)
 			if one, other := column_group(l, table, before.column), column_group(l, table, first); one != other || from == 0 {
-				edge_take(l, &e, one, .Right)
-				edge_take(l, &e, other, .Left)
+				edge_take(l, &e, one, stop)
+				edge_take(l, &e, other, start)
 			}
 			if from == 0 {
-				edge_take(l, &e, table, .Left)
+				edge_take(l, &e, table, start)
 			}
-			edge_give(l, e, cell, .Left, true)
+			edge_give(l, e, cell, start, true)
 			if before.cell != 0 {
-				edge_give(l, e, before.cell, .Right, l.boxes[before.cell].rows == 1)
+				edge_give(l, e, before.cell, stop, l.boxes[before.cell].rows == 1)
 			}
 			if from == 0 && number == 0 {
-				t.edges[.Left] = k.edges[.Left]
+				t.edges[start] = k.edges[start]
 			}
-			// The right side, at the end of the table or at a cell that began further up
+			// The other side, at the end of the table or at a cell that began further up
 			if end == column_count || places[end].spanned > 0 {
 				e = {}
 				after := places[end].cell if end < column_count else 0
-				edge_take(l, &e, cell, .Right)
-				edge_take(l, &e, after, .Left)
+				edge_take(l, &e, cell, stop)
+				edge_take(l, &e, after, start)
 				if end == column_count {
 					last := places[end - 1].column
-					edge_take(l, &e, row, .Right)
-					edge_take(l, &e, group, .Right)
-					edge_take(l, &e, last, .Right)
-					edge_take(l, &e, column_group(l, table, last), .Right)
-					edge_take(l, &e, table, .Right)
+					edge_take(l, &e, row, stop)
+					edge_take(l, &e, group, stop)
+					edge_take(l, &e, last, stop)
+					edge_take(l, &e, column_group(l, table, last), stop)
+					edge_take(l, &e, table, stop)
 				}
-				edge_give(l, e, cell, .Right, true)
-				edge_give(l, e, after, .Left, false)
+				edge_give(l, e, cell, stop, true)
+				edge_give(l, e, after, start, false)
 				if end == column_count && number == 0 {
-					t.edges[.Right] = k.edges[.Right]
+					t.edges[stop] = k.edges[stop]
 				}
 			}
 			if number + int(k.rows) >= row_count {
@@ -808,7 +822,7 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 			lay_alone(l, cell, w, w)
 			own, _ := height_from(l, cell, .Height, -1)
 			k.h = max(k.h, own)
-			k.x, k.y = x, 0
+			k.x, k.y = x if !from_right(s) else b.w - across(b.pad) - 2 * g.space_x - x - w, 0 // or the first one is at the right
 			if k.rows == 1 {
 				height = max(height, k.h)
 			}
@@ -901,7 +915,6 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 	b.below = bottom - b.h
 	l.content_h, l.free_h = natural + b.below, free + b.below
 	b.h = bottom
-	_ = s
 }
 
 // Puts rows and groups one under the other again.

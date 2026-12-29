@@ -130,6 +130,9 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 		lay_alone(l, legend, w - across(b.pad), shrink(l, legend, w - across(b.pad)))
 		border := s_top(l, box)
 		k.x, k.y = b.pad[.Left] + k.margin[.Left], 0
+		if from_right(style(l, box)) {
+			k.x = w - b.pad[.Right] - k.margin[.Right] - k.w
+		}
 		if k.h > border {
 			b.above = (k.h - border) / 2
 			b.pad[.Top] += k.h - border
@@ -183,7 +186,7 @@ children_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, w, inside
 			continue
 		}
 		if k.out {
-			k.x, k.y = b.pad[.Left], f.y + f.more + f.less
+			k.x, k.y = b.pad[.Left] + (w if from_right(style(l, box)) else 0), f.y + f.more + f.less
 			wait(l, child)
 		} else if k.floats {
 			lay_alone(l, child, w, height_around = inside)
@@ -294,6 +297,11 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		b.margin[.Left] = spare / 2
 	}
 	b.x = place_x + (b.margin[.Left] if !is_beside || left_auto || centered else 0)
+	// It stands at the right of the box around it, unless a margin is there to take the rest.
+	at_right := from_right(&l.c.styles[above.style]) && (spare <= 0 || !left_auto && !right_auto && !(centered && b.margin[.Left] > 0))
+	if at_right {
+		b.x = place_x + room - w - (b.margin[.Right] if !is_beside else 0)
+	}
 	if apart {
 		frags := l.frag_count
 		lay_alone(l, box, around, w, height_around = height_around)
@@ -314,11 +322,17 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 			if left_auto && narrow {
 				b.x = left + max(room_now - w - (b.margin[.Right] if !right_auto else 0), 0) / (2 if right_auto else 1)
 			}
+			if at_right {
+				b.x = left + room_now - wide - (b.margin[.Right] if !narrow else 0)
+			}
 			if wide != w {
 				w = wide
 				l.frag_count = frags // those since then are all of this box
 				lay_alone(l, box, around, w, height_around = height_around)
 			}
+		}
+		if at_right { // a table can have got wider
+			b.x -= b.w - w
 		}
 		b.y = f.y
 		b.margin[.Left] = b.x - place_x
@@ -682,6 +696,8 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 	if parent.kind == .Grid || parent.kind == .Flex {
 		static = {px + parent.pad[.Left], py + parent.pad[.Top], parent.w - across(parent.pad), parent.h - upright(parent.pad)}
 		word = static_words(l, b.parent, box)
+	} else if parent.kind == .Lines && parent.from_right || parent.kind != .Lines && from_right(style(l, b.parent)) {
+		word[0] = .End
 	}
 	if b.fixed { // the holder is a grid: see areas_give
 		area = {area.x + b.flexed, area.y + b.base, b.w, b.h}
@@ -728,7 +744,9 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 		size[1] = height_limit(l, box, max(y1 - y0 - upright(b.margin), 0), area.h)
 	}
 	lay_alone(l, box, area.w, size[0], size[1], area.h)
-	x := abs_place(insets[0], {x0, x1}, {static.x, static.x + static.w}, b.w, own[0], word[0], s.length[.Margin_Left], s.length[.Margin_Right], &b.margin[.Left], &b.margin[.Right])
+	around := l.boxes[holder].parent if holder != 0 && l.boxes[holder].kind == .Lines else holder
+	turned := around != 0 && from_right(style(l, around)) // https://www.w3.org/TR/CSS22/visudet.html#abs-non-replaced-width
+	x := abs_place(insets[0], {x0, x1}, {static.x, static.x + static.w}, b.w, own[0], word[0], s.length[.Margin_Left], s.length[.Margin_Right], &b.margin[.Left], &b.margin[.Right], turned = turned)
 	y := abs_place(insets[1], {y0, y1}, {static.y, static.y + static.h}, b.h, own[1], word[1], s.length[.Margin_Top], s.length[.Margin_Bottom], &b.margin[.Top], &b.margin[.Bottom], true)
 	b.x, b.y = x - px, y - py
 	b.flexed, b.base, b.least, b.most = area.x, area.y, area.w, area.h // for insets_of
@@ -737,7 +755,7 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 // Where the border box begins in one direction, between `room` or in the place that it would have had.
 // https://www.w3.org/TR/css-position-3/#abspos-margins https://www.w3.org/TR/css-position-3/#abspos-alignment
 @(private)
-abs_place :: proc "contextless" (inset: [2]css.Len, room, static: [2]f32, size: f32, own, word: css.Word, before, after: css.Len, margin, margin_after: ^f32, down := false) -> f32 {
+abs_place :: proc "contextless" (inset: [2]css.Len, room, static: [2]f32, size: f32, own, word: css.Word, before, after: css.Len, margin, margin_after: ^f32, down := false, turned := false) -> f32 {
 	left, right := !is_auto(inset[0]), !is_auto(inset[1])
 	if !left && !right {
 		spare := static[1] - static[0] - size - margin^ - margin_after^
@@ -752,13 +770,14 @@ abs_place :: proc "contextless" (inset: [2]css.Len, room, static: [2]f32, size: 
 	}
 	spare := room[1] - room[0] - size - margin^ - margin_after^
 	switch {
-	case is_auto(before) && is_auto(after): margin^ = spare / 2 if spare > 0 || down else 0
+	case is_auto(before) && is_auto(after): margin^ = spare / 2 if spare > 0 || down else spare if turned else 0
 	case is_auto(before): margin^ = spare
 	case is_auto(after):
 	case:
 		#partial switch aligned(own, spare) {
 		case .Center: return room[0] + margin^ + max(spare, 0) / 2
 		case .End, .Flex_End, .Self_End, .Right: return room[0] + margin^ + max(spare, 0)
+		case .Auto, .Normal, .Stretch: return room[0] + margin^ + (spare if turned else 0) // the inset at its end does not count
 		}
 	}
 	return room[0] + margin^
@@ -801,6 +820,9 @@ static_words :: proc "contextless" (l: ^Layout, parent, box: u32) -> (words: [2]
 	words = {one(main, backwards), one(cross, false)}
 	if is_flex && (direction == .Column || direction == .Column_Reverse) {
 		words = {words[1], words[0]}
+	}
+	if !is_flex && columns_back(l, parent) { // the start is at the right
+		words[0] = .End if words[0] == .Start else .Start if words[0] == .End || words[0] == .Safe_End else words[0]
 	}
 	return
 }

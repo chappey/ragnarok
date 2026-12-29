@@ -266,7 +266,7 @@ Text_Ground :: struct {
 
 // Draws text in the colors of a gradient: first aside as a shape, then through it.
 @(private)
-text_ground_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, pen, baseline: int, text: string) {
+text_ground_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, pen, baseline: int, text: string, turned: bool) {
 	ground := &p.text_ground
 	seen := draw.intersect({r.x - 4, r.y - 4, r.w + 8, r.h + 8}, to.clip)
 	if seen.w <= 0 || seen.h <= 0 {
@@ -285,12 +285,12 @@ text_ground_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rec
 		if has {
 			plain = table_color(p, gradient_at(&p.gradient, r.x + r.w / 2 - ground.rect.x, r.y + r.h / 2 - ground.rect.y))
 		}
-		text_draw(&p.type, to, s, pen, baseline, text, plain if plain >> 24 > 0 else 0xFF_000000)
+		text_draw(&p.type, to, s, pen, baseline, text, plain if plain >> 24 > 0 else 0xFF_000000, turned)
 		return
 	}
 	aside := draw.surface(&p.group[0][0], seen.w, seen.w, seen.h)
 	draw.fill(aside, aside.clip, 0)
-	text_draw(&p.type, aside, s, pen - seen.x * 64, baseline - seen.y, text, 0xFF_FFFFFF)
+	text_draw(&p.type, aside, s, pen - seen.x * 64, baseline - seen.y, text, 0xFF_FFFFFF, turned)
 	for y in 0 ..< seen.h {
 		for x in 0 ..< seen.w {
 			if part := p.group[0][y * seen.w + x] & 255; part > 0 {
@@ -337,7 +337,7 @@ drawn aside itself, or comes when enough was blurred for one painting, is not bl
 https://www.w3.org/TR/css-text-decor-4/#text-shadow-property https://www.w3.org/TR/css-backgrounds-3/#shadow-blur
 */
 @(private)
-text_shadows_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, pen, baseline, scroll: int, text: string) {
+text_shadows_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, pen, baseline, scroll: int, text: string, turned: bool) {
 	shadows := shadows_find(p, s)
 	for i := shadows.count - 1; i >= 0; i -= 1 {
 		one := &shadows.all[i]
@@ -345,7 +345,7 @@ text_shadows_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Re
 		over := draw.Rect{r.x + x, r.y + y, r.w, r.h}
 		color := one.color
 		if one.blur < 0.5 {
-			text_draw(&p.type, to, s, pen + x * 64, baseline + y, text, color)
+			text_draw(&p.type, to, s, pen + x * 64, baseline + y, text, color, turned)
 			lines_paint(to, over, baseline + y, scroll, s, color)
 			continue
 		}
@@ -361,14 +361,14 @@ text_shadows_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Re
 		// What is not seen itself still shines into what is
 		w, h := seen.w + 2 * reach, seen.h + 2 * reach
 		if p.in_group || w * h > GROUP_PIXELS || p.spread + w * h > SPREAD_MOST {
-			text_draw(&p.type, to, s, pen + x * 64, baseline + y, text, color & 0xFFFFFF | color >> 25 << 24)
+			text_draw(&p.type, to, s, pen + x * 64, baseline + y, text, color & 0xFFFFFF | color >> 25 << 24, turned)
 			continue
 		}
 		p.spread += w * h
 		aside := draw.surface(&p.group[0][0], w, w, h)
 		draw.fill(aside, aside.clip, 0)
 		left, top := seen.x - reach, seen.y - reach
-		text_draw(&p.type, aside, s, pen + (x - left) * 64, baseline + y - top, text, 0xFF_FFFFFF)
+		text_draw(&p.type, aside, s, pen + (x - left) * 64, baseline + y - top, text, 0xFF_FFFFFF, turned)
 		lines_paint(aside, {over.x - left, over.y - top, over.w, over.h}, baseline + y - top, scroll + left, s, 0xFF_FFFFFF)
 		cover := p.group[0][:w * h]
 		for &pixel in cover {

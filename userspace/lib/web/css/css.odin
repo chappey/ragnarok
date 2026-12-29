@@ -86,10 +86,11 @@ Words :: enum u8 {
 	Pointer_Events, // none if it lets the pointer through
 	Scrollbar_Width,
 	Writing_Mode, // for the axes of subgrids alone: text is never vertical here
+	Direction, Unicode_Bidi, // see lib:web/layout/order.odin
 }
 WORDS_INHERITED :: bit_set[Words; u64] {
 	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .List_Style_Type,
-	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events, .Writing_Mode,
+	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events, .Writing_Mode, .Direction,
 }
 
 Colors :: enum u8 {

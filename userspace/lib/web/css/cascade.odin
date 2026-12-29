@@ -78,6 +78,8 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Box_Orient: return .Horizontal
 	case .Pointer_Events, .Scrollbar_Width: return .Auto
 	case .Writing_Mode: return .Horizontal_Tb
+	case .Direction: return .Ltr
+	case .Unicode_Bidi: return .Normal
 	}
 	return .None
 }

@@ -320,13 +320,16 @@ link_of :: proc "contextless" (p: ^Page, node: Id) -> Id {
 byte_at :: proc "contextless" (p: ^Page, out: int, x: f32) -> int {
 	o := &p.outs[out]
 	s := &p.styles[o.style]
-	want := int((x - o.x) * 64)
+	want := int((x - o.x if !o.turned else o.x + o.w - x) * 64)
 	pen := 0
 	f := face_of(&p.type, s)
 	letter, space := gaps_of(f, s)
 	for at := 0; at < len(o.text); {
 		from := at
 		c := layout.char_next(o.text, &at)
+		if layout.is_unseen(c) {
+			continue
+		}
 		wide := char_width(&p.type, f, c) + (space if is_gap(c) else letter)
 		if pen + wide / 2 > want {
 			return from
@@ -354,8 +357,8 @@ text_place :: proc "contextless" (p: ^Page, id: Id, from, to: int, out: ^int) ->
 		a, b := clamp(from - first, 0, len(o.text)), clamp(to - first, 0, len(o.text))
 		if a < b || from == to && from >= first && from <= first + len(o.text) {
 			s := &p.styles[o.style]
-			before := measure(p, s, o.text[:a])
-			r.x, r.w = r.x + before, measure(p, s, o.text[a:b])
+			before, wide := measure(p, s, o.text[:a]), measure(p, s, o.text[a:b])
+			r.x, r.w = r.x + (r.w - before - wide if o.turned else before), wide
 			return r, true
 		}
 		out^ -= 1

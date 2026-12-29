@@ -944,7 +944,7 @@ in_four :: proc "contextless" (first: Lengths, p: Property) -> bool {
 covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	switch short {
 	case .None: return false
-	case .All:  return true
+	case .All:  return p != of_word(.Direction) && p != of_word(.Unicode_Bidi) // https://www.w3.org/TR/css-cascade-4/#all-shorthand
 	case .Margin:         return in_four(.Margin_Top, p)
 	case .Margin_Block:   return p == of_length(.Margin_Top) || p == of_length(.Margin_Bottom)
 	case .Margin_Inline:  return p == of_length(.Margin_Left) || p == of_length(.Margin_Right)
