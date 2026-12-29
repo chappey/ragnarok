@@ -53,6 +53,17 @@ tile_open :: proc "contextless" (r: ^Render, a: ^dsa.Arena) -> bool {
 	return true
 }
 
+// What the first of several linked elements says that has the attribute
+@(private)
+link_value :: proc "contextless" (links: []string, name: string) -> (value, from: string) {
+	for attributes in links {
+		if text, ok := xml.attribute(attributes, name); ok {
+			return text, attributes
+		}
+	}
+	return
+}
+
 // Makes r.tile for the shape in r.path. What a pattern does not say, or what it has nothing of in it, the one that it
 // links to has. https://www.w3.org/TR/SVG2/pservers.html#PatternElementHrefAttribute
 @(private)
@@ -85,17 +96,9 @@ tile_make :: proc "contextless" (r: ^Render, s: ^State, id: string) -> Shade_Sta
 	if content < 0 {
 		return .Nothing
 	}
-	find :: proc "contextless" (chain: []string, name: string) -> (value, from: string) {
-		for attributes in chain {
-			if text, ok := xml.attribute(attributes, name); ok {
-				return text, attributes
-			}
-		}
-		return
-	}
 	all := chain[:count]
-	units, _ := find(all, "patternUnits")
-	content_units, _ := find(all, "patternContentUnits")
+	units, _ := link_value(all, "patternUnits")
+	content_units, _ := link_value(all, "patternContentUnits")
 	is_user := units == "userSpaceOnUse"
 	is_boxed := content_units == "objectBoundingBox"
 	box := shape_box(r)
@@ -104,7 +107,7 @@ tile_make :: proc "contextless" (r: ^Render, s: ^State, id: string) -> Shade_Sta
 	}
 	area: [4]f64
 	for name, i in ([4]string{"x", "y", "width", "height"}) {
-		text, _ := find(all, name)
+		text, _ := link_value(all, name)
 		v, _ := length_read(text)
 		area[i] = length_in(r.view if is_user else 1, v, .Down if i & 1 == 1 else .Across)
 	}
@@ -115,7 +118,7 @@ tile_make :: proc "contextless" (r: ^Render, s: ^State, id: string) -> Shade_Sta
 		return .Nothing
 	}
 	m := s.m
-	if text, _ := find(all, "patternTransform"); text != "" {
+	if text, _ := link_value(all, "patternTransform"); text != "" {
 		m = draw.mat2d_concat(transform_read(text), m)
 	}
 	back, ok := draw.mat2d_invert(m)
@@ -139,10 +142,10 @@ tile_make :: proc "contextless" (r: ^Render, s: ^State, id: string) -> Shade_Sta
 		width, height = max(int(wide), 1), max(int(high), 1)
 	}
 	inner := draw.MAT2D_ONE
-	if text, from := find(all, "viewBox"); text != "" {
+	if text, from := link_value(all, "viewBox"); text != "" {
 		view, has_view := box_read(from)
 		if has_view {
-			_, fit := find(all, "preserveAspectRatio")
+			_, fit := link_value(all, "preserveAspectRatio")
 			inner = draw.mat2d_concat(fit_matrix(view, area[2], area[3], fit_read(fit)), draw.mat2d_translate(area[0], area[1]))
 			is_boxed = false
 		}
@@ -164,6 +167,7 @@ tile_make :: proc "contextless" (r: ^Render, s: ^State, id: string) -> Shade_Sta
 	charge(r, USE_WORK + 4 * len(black))
 	q := r.inner
 	q.work, q.asked, q.check, q.user_ptr, q.is_cut, q.view = r.work, r.asked, r.check, r.user_ptr, false, r.view
+	q.pool, q.filters = r.pool, r.filters
 	used := Used{is_pattern = true}
 	for pixels in ([2][]u32{black, white}) {
 		q.to = draw.surface(raw_data(pixels), width, width, height)

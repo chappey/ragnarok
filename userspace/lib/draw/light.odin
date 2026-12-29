@@ -1,3 +1,4 @@
+#+vet !unused-procedures
 package draw
 
 /*
@@ -60,6 +61,20 @@ numbers_make :: proc "contextless" () {
 light_mix :: #force_inline proc "contextless" (a, b, part: u32) -> u32 {
 	light := (u32(g_light[a & 0xFF]) * (255 - part) + u32(g_light[b & 0xFF]) * part + 127) / 255
 	number := u32(g_numbers.of[light >> 4])
+	return number + (1 if light >= g_numbers.next[number] else 0)
+}
+
+// The light of a number, up to 65535.
+light_of :: #force_inline proc "contextless" (number: u8) -> u32 {
+	return u32(g_light[number])
+}
+
+// The nearest number to a light, which is 65535 at most.
+number_of :: proc "contextless" (light: u32) -> u8 {
+	if g_numbers.next[255] == 0 {
+		numbers_make()
+	}
+	number := g_numbers.of[light >> 4]
 	return number + (1 if light >= g_numbers.next[number] else 0)
 }
 

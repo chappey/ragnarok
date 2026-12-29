@@ -186,7 +186,7 @@ All Ring 3 code lives in `userspace/` and never imports anything from `kernel:`:
 | `lib:system/hardware` | The report on the hardware that `hw` prints | |
 | `lib:system/manifest` | Signed manifest verification for what `init` loads | |
 | `lib:draw/image` | PNG and JPEG, decoders (also progressive) and encoders (baseline), and decoders for GIF, WebP and ICO | PNG, ITU-T T.81, JFIF, GIF89a, RFC 9649, RFC 6386 |
-| `lib:draw/svg` | Draws SVG at any size: shapes, groups, gradients, patterns, and text | SVG 2, CSS Transforms 1 |
+| `lib:draw/svg` | Draws SVG at any size: shapes, groups, gradients, patterns, filters, and text | SVG 2, CSS Transforms 1, Filter Effects 1 |
 | `lib:media/flac` | FLAC decoder and encoder, and 48 kHz sinc resampler | RFC 9639 |
 | `lib:media/mp3` | MP3 decoder with tags | RFC 5219, ID3v2 (Services 81.2) |
 | `lib:media/midi` | Standard MIDI Files, and playing them with `lib:media/synth` | (Services 84.1) |

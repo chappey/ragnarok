@@ -5,10 +5,11 @@ Drawings in SVG: read as text, and drawn at whatever size is wanted. Services 69
 Scalable Vector Graphics 2, of October 2018   https://www.w3.org/TR/SVG2/
 CSS Transforms 1, for the attribute transform https://www.w3.org/TR/css-transforms-1/#svg-syntax
 Masking 1, for clips                          https://www.w3.org/TR/css-masking-1/#ClipPathElement
+Filter Effects 1                              https://www.w3.org/TR/filter-effects-1/
 
-The shapes, groups, gradients, patterns, <use>, <symbol>, clips and text, with fill, stroke and opacity, as attributes, in
-style="" or from a <style> with simple selectors. Left out, and not drawn: pictures, markers, masks of several shapes,
-filters, text on paths, scripts and whatever moves. The opacity of a group counts for each shape in it by itself.
+The shapes, groups, gradients, patterns, <use>, <symbol>, clips, filters and text, with fill, stroke and opacity, as
+attributes, in style="" or from a <style> with simple selectors. Left out, and not drawn: pictures, markers, masks of
+several shapes, text on paths, scripts and whatever moves. The opacity of a group counts for each shape in it by itself.
 */
 package svg
 
@@ -82,6 +83,8 @@ Drawing :: struct {
 	rule_count:     int,
 	has_clips:      bool,
 	has_patterns:   bool,
+	has_filters:    bool, // perhaps: the word is there
+	root:           int, // where its element begins
 	memory_bytes:   int, // that it takes, with its text
 	// The caller can set these after `open`
 	color:          u32, // 0xAARRGGBB, for currentColor. https://www.w3.org/TR/SVG2/painting.html#SpecifyingPaint
@@ -130,6 +133,9 @@ State :: struct {
 	is_bold, leans:               bool,
 	lists:                        int, // the last of Text.lists that counts
 	overflows:                    bool, // of the element itself: what is outside of its view is seen
+	filter:                       string, // of the element itself
+	is_isolated:                  bool, // the same
+	group:                        Group, // around it
 	spread:                       f64, // how wide a text has to be, or 0
 }
 
@@ -153,6 +159,13 @@ Render :: struct {
 	inner:    ^Render, // for the tile of a pattern, or nil
 	tile:     Tile,
 	view:     [2]f64, // what 100 % is
+	pool:     dsa.Arena, // for filters
+	filters:  int, // within each other, that are being drawn
+	sizing:   Sizing,
+	layer:    Layer,
+	until:    int, // the place in the text where drawing stops, and one more, or 0
+	depth:    int, // how many <use> are around that place
+	is_done:  bool, // it was reached
 	shade:    draw.Gradient,
 	states:   [LEVELS_MOST]State,
 	work:     int,
@@ -180,8 +193,12 @@ open :: proc "contextless" (d: ^Drawing, text: string) -> Error {
 		d.text = text[3:]
 	}
 	s := xml.Scanner{text = d.text}
+	none := false
+	d.has_filters = xml.end_find(d.text, 0, "filter", &none) > 0
 	root: xml.Token
-	for t in xml.token_next(&s) {
+	for {
+		d.root = s.at
+		t := xml.token_next(&s) or_break
 		if t.kind == .Text && strings.trim_controls(t.text) == "" {
 			continue
 		}
@@ -232,7 +249,13 @@ work_most :: proc "contextless" (width, height: int) -> int {
 
 // The memory that `render` takes for a surface of this size
 render_bytes :: proc "contextless" (d: ^Drawing, width, height: int) -> int {
-	return room_bytes(width, height, POINTS_MOST, EDGES_MOST, clip_bytes(d, width, height)) + tile_bytes(d)
+	return room_bytes(side_of(d, width), side_of(d, height), POINTS_MOST, EDGES_MOST, clip_bytes(d, width, height)) + tile_bytes(d) + pool_bytes(d, width, height) + 16
+}
+
+// The layers of filters can be larger than the picture.
+@(private = "file")
+side_of :: proc "contextless" (d: ^Drawing, side: int) -> int {
+	return max(side, LAYER_SIDE) if d.has_filters else side
 }
 
 @(private)
@@ -326,10 +349,11 @@ render :: proc "contextless" (d: ^Drawing, to: draw.Surface, width, height: int,
 		return .None
 	}
 	a := dsa.Arena{memory = memory}
-	r := room_open(&a, d, to.width, to.height, POINTS_MOST, EDGES_MOST, clip_bytes(d, to.width, to.height))
+	r := room_open(&a, d, side_of(d, to.width), side_of(d, to.height), POINTS_MOST, EDGES_MOST, clip_bytes(d, to.width, to.height))
 	if r == nil || d.has_patterns && !tile_open(r, &a) {
 		return .No_Memory
 	}
+	r.pool.memory = dsa.arena_reserve(&a, pool_bytes(d, to.width, to.height), 16)
 	r.to, r.check, r.user_ptr = to, check, user_ptr
 	r.work = work^ if work != nil else work_most(width, height)
 	r.asked = r.work - WORK_CHECK
@@ -348,7 +372,7 @@ render :: proc "contextless" (d: ^Drawing, to: draw.Surface, width, height: int,
 
 // Draws the element that begins at `at`, as a child of that whose state is one level up.
 @(private)
-tree_draw :: proc "contextless" (r: ^Render, at, base, uses: int, used: ^Used) {
+tree_draw :: proc "contextless" (r: ^Render, at, base, uses: int, used: ^Used, bare: ^Bare = nil) {
 	s := xml.Scanner{text = r.d.text, at = at}
 	level := base
 	for {
@@ -374,6 +398,10 @@ tree_draw :: proc "contextless" (r: ^Render, at, base, uses: int, used: ^Used) {
 			continue
 		case .Open:
 		}
+		if r.until == first + 1 && r.depth == uses {
+			r.is_done = true
+			return
+		}
 		if level >= LEVELS_MOST {
 			r.is_cut = true
 		} else {
@@ -381,9 +409,9 @@ tree_draw :: proc "contextless" (r: ^Render, at, base, uses: int, used: ^Used) {
 				text_measure(r, first, level, uses)
 			}
 			r.states[level] = r.states[level - 1]
-			element_draw(r, level, &t, used if level == base else nil, uses)
+			element_draw(r, level, &t, used if level == base else nil, uses, first, bare if level == base else nil)
 		}
-		if r.work <= 0 {
+		if r.work <= 0 || r.is_done {
 			return
 		}
 		level += 0 if t.is_empty else 1
@@ -423,7 +451,7 @@ shape_add :: proc "contextless" (r: ^Render, p: ^draw.Path, t: ^xml.Token) -> bo
 }
 
 @(private = "file")
-element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used: ^Used, uses: int) {
+element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used: ^Used, uses, at: int, bare: ^Bare) {
 	s := &r.states[level]
 	if s.is_out {
 		return
@@ -446,10 +474,21 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 		s.is_out = true
 		return
 	}
-	s.clip_id, s.overflows = "", false
+	s.clip_id, s.overflows, s.filter, s.is_isolated = "", false, "", false
 	looks_read(r, s, t)
 	if s.is_out {
 		return
+	}
+	if bare != nil {
+		s.m, s.clip, s.opacity, s.clip_id, s.group = bare.m, bare.clip, 1, "", {}
+	} else if s.filter != "" && !s.in_text && !r.text.is_measuring && !r.sizing.is_on && t.name != "pattern" {
+		if filter_draw(r, level, at, uses, used) {
+			s.is_out = true
+			return
+		}
+	}
+	if s.is_isolated && used == nil {
+		s.group = {at, level, uses} if bare == nil else {}
 	}
 	a, p := t.attributes, &r.path
 	switch {
@@ -460,7 +499,7 @@ element_draw :: proc "contextless" (r: ^Render, level: int, t: ^xml.Token, used:
 	case is_group: clip_apply(r, s, nil)
 	case is_view:
 		clip_apply(r, s, nil)
-		if level > 1 || used != nil {
+		if at != r.d.root || used != nil {
 			view_enter(r, s, a, used)
 		}
 	case is_text:
@@ -520,7 +559,7 @@ view_enter :: proc "contextless" (r: ^Render, s: ^State, a: string, used: ^Used)
 		return
 	}
 	inner := draw.mat2d_translate(x, y)
-	if !s.overflows && !s.is_hidden {
+	if !s.overflows && !s.is_hidden && !r.sizing.is_on {
 		p, port := &r.outline, draw.mat2d_concat(inner, s.m)
 		draw.path_clear(p)
 		draw.path_rect(p, 0, 0, width, height)
@@ -545,10 +584,10 @@ it has one: the parts of a box can be of that. A <mask> of one shape, as program
 https://www.w3.org/TR/css-masking-1/#ClipPathElement https://www.w3.org/TR/css-masking-1/#element-attrdef-clippath-clippathunits
 https://www.w3.org/TR/css-masking-1/#MaskElement
 */
-@(private = "file")
+@(private)
 clip_apply :: proc "contextless" (r: ^Render, s: ^State, shape: ^draw.Path) {
 	one := id_find(r, s.clip_id)
-	if one == nil || s.is_hidden {
+	if one == nil || s.is_hidden || r.sizing.is_on {
 		return
 	}
 	scanner := xml.Scanner{text = r.d.text, at = one.at}
@@ -719,6 +758,9 @@ look_set :: proc "contextless" (r: ^Render, s: ^State, key, value: string, opaci
 		case "hidden", "collapse": s.is_hidden = true
 		case "visible":            s.is_hidden = false
 		}
+	case "filter":            s.filter = value if value != "none" else ""
+	case "isolation":         s.is_isolated |= value == "isolate"
+	case "enable-background": s.is_isolated |= value == "new" // https://www.w3.org/TR/SVG11/filters.html#EnableBackgroundProperty
 	case "clip-path": s.clip_id = url_id(value)
 	case "mask": s.clip_id = url_id(value) if s.clip_id == "" else s.clip_id
 	case "font-size":
@@ -796,7 +838,7 @@ ink_read :: proc "contextless" (ink: ^Ink, value: string) {
 }
 
 // The id in url(#id), or nothing
-@(private = "file")
+@(private)
 url_id :: proc "contextless" (value: string) -> string {
 	if !xml.begins(value, "url(") {
 		return ""
@@ -810,7 +852,7 @@ url_id :: proc "contextless" (value: string) -> string {
 }
 
 // A number from 0 to 1, or a percentage
-@(private = "file")
+@(private)
 part_read :: proc "contextless" (part: ^f64, value: string) {
 	if v, ok := length_read(value); ok {
 		part^ = clamp(v.number / 100 if v.is_part else v.number, 0, 1)
@@ -821,6 +863,10 @@ part_read :: proc "contextless" (part: ^f64, value: string) {
 
 @(private)
 shape_paint :: proc "contextless" (r: ^Render, s: ^State) {
+	if r.sizing.is_on {
+		sizing_add(r, s)
+		return
+	}
 	bounds, seen := draw.path_bounds(&r.path, s.m)
 	if s.fill.kind != .None && seen {
 		if paint, ok := paint_make(r, s, &s.fill, s.fill_opacity, bounds); ok {
@@ -832,7 +878,7 @@ shape_paint :: proc "contextless" (r: ^Render, s: ^State) {
 	}
 	line := s.line
 	line.dash = s.dashes[:s.dash_count]
-	reach := line.width * draw.mat2d_size(s.m) * max(line.miter if line.join == .Miter else 1, 2) + 2
+	reach := stroke_reach(s) + 2
 	if reach < 1e6 {
 		grow := int(reach)
 		bounds = {bounds.x - grow, bounds.y - grow, bounds.w + 2 * grow, bounds.h + 2 * grow}
@@ -845,6 +891,12 @@ shape_paint :: proc "contextless" (r: ^Render, s: ^State) {
 		}
 		charge(r, r.raster.work)
 	}
+}
+
+// How far a stroke is at most from its line, in pixels
+@(private)
+stroke_reach :: proc "contextless" (s: ^State) -> f64 {
+	return s.line.width * draw.mat2d_size(s.m) * max(s.line.miter if s.line.join == .Miter else 1, 2)
 }
 
 // A path with more edges than there is room for is drawn in halves.

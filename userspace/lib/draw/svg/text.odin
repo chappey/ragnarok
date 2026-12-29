@@ -191,6 +191,9 @@ text_draw :: proc "contextless" (r: ^Render, s: ^State, text: string, is_raw: bo
 			t.low.y, t.high.y = min(t.low.y, t.pen.y - s.letter), max(t.high.y, t.pen.y + s.letter / 4)
 			continue
 		}
+		if r.sizing.is_on && !s.is_hidden {
+			sizing_cell(r, s, f, t.pen + {0, s.letter * s.drop - s.lift}, size, step)
+		}
 		if !s.is_hidden && c != ' ' {
 			p := &r.path
 			draw.path_clear(p)

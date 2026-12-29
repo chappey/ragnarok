@@ -146,7 +146,7 @@ node_write :: proc "contextless" (w: ^Svg_Text, top: Id, styled: bool, size := [
 		} else if n.kind == .Element {
 			name := html.element_name(d, id).local
 			switch name {
-			case "style", "script", "title", "desc", "metadata", "foreignObject", "filter", "mask", "pattern": skip = true
+			case "style", "script", "title", "desc", "metadata", "foreignObject", "mask", "pattern": skip = true
 			}
 			if !skip {
 				put(w, "<")

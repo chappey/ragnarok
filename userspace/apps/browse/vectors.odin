@@ -17,7 +17,7 @@ INLINES_MOST  :: 512 // elements whose drawing is known
 @(private = "file")
 TEXT_MOST     :: 512 << 10 // of a drawing in the page
 @(private = "file")
-ROOM_MOST     :: 10 << 20 // while they are drawn
+ROOM_MOST     :: 13 << 20 // while they are drawn: 2 MiB at least are for filters
 @(private = "file")
 PAINT_US      :: 120_000 // for all in one picture of the page: the others come with the next one
 
