@@ -1555,7 +1555,7 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 				case .Import:
 					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
 					at := below(sp, 2)
-					p := import_begin(vm, frame.function.code.source, at[0], at[1], operand == 1)
+					p := import_begin(vm, frame.function.code.source, at[0], at[1], Import_Phase(operand))
 					if p == nil {
 						break failed
 					}

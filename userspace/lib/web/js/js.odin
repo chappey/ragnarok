@@ -95,7 +95,7 @@ Name :: enum u8 {
 	Iterator, Async_Iterator, To_Primitive, Has_Instance, To_String_Tag, Species, Is_Concat_Spreadable, Match, Match_All, Replace,
 	Search, Split, Dispose, Async_Dispose, Unscopables,
 	// Functions
-	Array_Values, Array_Class, Poison, Generator_Next, Iterator_Class, Helper_Next, Promise_Class, Promise_Then, Regexp_Class, Error_Class, Buffer_Class, Shared_Class,
+	Array_Values, Array_Class, Poison, Generator_Next, Iterator_Class, Helper_Next, Promise_Class, Promise_Then, Regexp_Class, Error_Class, Buffer_Class, Shared_Class, Module_Source_Class,
 	Temporal, // the object, once there is one
 	Intl, // the same, and what belongs to it
 	Intl_Fallback, Number_Format_Class, Date_Time_Format_Class,
@@ -180,6 +180,7 @@ Proto :: enum u8 {
 	Shared_Buffer, // made by shared_make_all
 	Disposable_Stack, // these two by stack_class_make
 	Async_Disposable_Stack,
+	Module_Source, // made by vm_module_source_class
 	Duration, // made by temporal_make, up to Zoned_Date_Time
 	Instant,
 	Plain_Date, // these in the order of Kind

@@ -70,7 +70,7 @@ Op :: enum u8 {
 	Set_This, // slot of this, checked to be empty
 	Set_This_Cell,
 	New_Target, Callee, Import_Meta,
-	Import, // 1 if it is deferred: what is asked for, and options or undefined -> promise
+	Import, // Import_Phase: what is asked for, and options or undefined -> promise
 	Return,
 	Negate, To_Number, Not, Bit_Not, Increment, Decrement, Typeof,
 	Increment_Local, Decrement_Local, // slot
@@ -2911,7 +2911,7 @@ expression :: proc "contextless" (u: ^Unit, n: ^Node, name := UNDEFINED) {
 		} else {
 			emit(u, .Undefined)
 		}
-		emit(u, .Import, int(.Deferred in n.flags))
+		emit(u, .Import, int(import_phase(n.flags)))
 	case .Template:
 		count := 0
 		for part := n.a; part != nil; part = part.next {

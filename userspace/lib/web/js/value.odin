@@ -450,7 +450,7 @@ Promise :: struct {
 	state:        Promise_State,
 	is_handled:   bool, // something waited for it
 	is_reported:  bool, // the host was told that nothing did
-	is_deferred:  bool, // of `import.defer()`, for `vm_import_run`
+	phase:        Import_Phase, // of `import()`, for `vm_import_run`
 	value:        Value,
 	reactions:    ^Array,
 }

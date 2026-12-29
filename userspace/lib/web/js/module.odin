@@ -25,6 +25,9 @@ on later. So the host can release all of them right after it has run them, or ke
 https://tc39.es/proposal-defer-import-eval/. The host notices nothing of that. It fetches and reads such a module as any other. If the
 same one is asked for in both ways, these are two requests with the same text.
 
+`import source x` and `import.source()` ask for an object that stands for the text of a module, which neither links nor runs it:
+https://tc39.es/proposal-source-phase-imports/. No script has one, and there are no other modules here, so both give a SyntaxError.
+
 Nothing here follows the modules by calling itself, as there can be thousands in a row: each has fields that lead the way back.
 */
 
@@ -38,6 +41,14 @@ Module_State :: enum u8 {
 	Evaluating,
 	Evaluating_Async, // it waits for itself or for another one
 	Evaluated, // or something was thrown
+}
+
+// What somebody wants of a module
+@(private)
+Import_Phase :: enum u8 {
+	Evaluation,
+	Defer,
+	Source,
 }
 
 // https://262.ecma-international.org/16.0/#sec-source-text-module-records. It is its namespace object as well: `import * as` gives it.
@@ -93,15 +104,15 @@ ORDER_DONE :: max(u32)
 
 @(private)
 Requested :: struct {
-	specifier:   Value, // as it is in the text
-	module:      ^Module, // or nil until the host says which
-	at:          u32, // in the source
-	is_deferred: bool, // by `import defer`
+	specifier: Value, // as it is in the text
+	module:    ^Module, // or nil until the host says which
+	at:        u32, // in the source
+	phase:     Import_Phase,
 }
 
 @(private)
 Imported :: struct {
-	name:    Value, // in the other module, or HOLE for all of it
+	name:    Value, // in the other module, or HOLE for all of it, or for its source
 	request: u32,
 	at:      u32,
 }
@@ -141,7 +152,7 @@ vm_module_read :: proc "contextless" (vm: ^VM, source: string, name := "", line:
 	return module if error == .None else 0, error
 }
 
-// One of the others that a module asks for. Each is there once, or twice if one of them is deferred, in the order of the text.
+// One of the others that a module asks for. Each is there once for each phase that it is asked for in, in the order of the text.
 Module_Request :: struct {
 	specifier:    Value, // a string
 	line, column: u32,
@@ -211,12 +222,21 @@ vm_import_run :: proc "contextless" (vm: ^VM, module: Module_Id, promise: Value)
 	keep(vm, promise)
 	if m := module_at(vm, module); m != nil {
 		keep(vm, object_value(m))
-		if p := (^Promise)(as_object(promise)); p.is_deferred {
-			import_defer(vm, m, p)
-		} else if made := module_begin(vm, m); made != nil {
-			keep(vm, object_value(made))
-			if done, ok := native_with(vm, import_done, 1, object_value(m)); ok {
-				promise_wait(vm, made, done, UNDEFINED, as_object(promise))
+		p := (^Promise)(as_object(promise))
+		switch p.phase {
+		case .Evaluation:
+			if made := module_begin(vm, m); made != nil {
+				keep(vm, object_value(made))
+				if done, ok := native_with(vm, import_done, 1, object_value(m)); ok {
+					promise_wait(vm, made, done, UNDEFINED, p)
+				}
+			}
+		case .Defer: import_defer(vm, m, p)
+		case .Source:
+			buffer: [128]u8
+			throw_error(vm, .Syntax_Error, SOURCE_WHY, string_text(as_string(m.source.name), buffer[:]))
+			if why, ok := exception_take(vm); ok {
+				promise_reject(vm, p, why)
 			}
 		}
 	}
@@ -300,12 +320,12 @@ import_settled :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 
 // https://262.ecma-international.org/16.0/#sec-evaluate-import-call. nil if it throws, which only what ends the script does.
 @(private)
-import_begin :: proc "contextless" (vm: ^VM, source: ^Source, specifier, options: Value, is_deferred: bool) -> ^Promise {
+import_begin :: proc "contextless" (vm: ^VM, source: ^Source, specifier, options: Value, phase: Import_Phase) -> ^Promise {
 	p := promise_new(vm)
 	if p == nil {
 		return nil
 	}
-	p.is_deferred = is_deferred
+	p.phase = phase
 	ask :: proc "contextless" (vm: ^VM, source: ^Source, p: ^Promise, specifier, options: Value) -> bool {
 		s := to_string(vm, specifier) or_return
 		keep(vm, string_value(s))
@@ -354,6 +374,38 @@ import_meta :: proc "contextless" (vm: ^VM, source: ^Source) -> ^Object {
 		m.meta = o
 	}
 	return m.meta
+}
+
+/*
+The class above all that `import source` can give, which no global name leads to: a host with modules that have a source object puts the
+class of these below it. It is made when it is asked for first.
+https://tc39.es/proposal-source-phase-imports/#sec-%25abstractmodulesource%25-intrinsic-object
+*/
+vm_module_source_class :: proc "contextless" (vm: ^VM) -> (class: Value, error: Error) {
+	make :: proc "contextless" (vm: ^VM) -> bool {
+		proto := plain_new(vm)
+		(proto != nil) or_return
+		vm.protos[.Module_Source] = proto
+		f := class_make(vm, "AbstractModuleSource", module_source_refuse, 0, .Module_Source, nil) or_return
+		keep(vm, object_value(f))
+		tag := native_new(vm, vm.names[.To_String_Tag], nothing, 0) // what an object that is no source gets, and there are no others
+		(tag != nil) or_return
+		tag.prefix = .Get
+		define_accessor(vm, proto, vm.names[.To_String_Tag], object_value(tag), UNDEFINED, {.Configurable}) or_return
+		vm.names[.Module_Source_Class] = object_value(f)
+		return true
+	}
+	enter(vm)
+	temps := vm.temps_count
+	if vm.names[.Module_Source_Class] == UNDEFINED {
+		make(vm)
+	}
+	return leave(vm, temps, vm.names[.Module_Source_Class])
+}
+
+@(private="file")
+module_source_refuse :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return UNDEFINED, throw_type(vm, "Abstract class AbstractModuleSource not directly constructable")
 }
 
 // The host does not need it any more.
@@ -483,7 +535,7 @@ module_link :: proc "contextless" (vm: ^VM, root: ^Module) -> bool {
 			if r.module == nil {
 				buffer: [128]u8
 				ok = throw_at(vm, {at.source, r.at}, .Type_Error, "Failed to load module '%s'", string_text(as_string(r.specifier), buffer[:]))
-			} else if r.module.state == .Unlinked {
+			} else if r.module.state == .Unlinked && r.phase != .Source {
 				r.module.state, r.module.next, r.module.above = .Linking, 0, at
 				at = r.module
 			}
@@ -587,13 +639,23 @@ module_bind :: proc "contextless" (l: ^Linker, m: ^Module) -> bool {
 		vm.temps_count = mark
 		each := m.imports[i]
 		r := m.requests[each.request]
-		if each.name == HOLE {
-			cells[i] = module_itself(l, r.module, r.is_deferred) or_return
-		} else {
-			cells[i] = export_need(l, m, r.module, each.name, r, each.at) or_return
+		switch {
+		case r.phase == .Source: return source_refuse(vm, m, r) // So nothing that is linked has such a request.
+		case each.name == HOLE:  cells[i] = module_itself(l, r.module, r.phase == .Defer) or_return
+		case:                    cells[i] = export_need(l, m, r.module, each.name, r, each.at) or_return
 		}
 	}
 	return true
+}
+
+@(private="file")
+SOURCE_WHY :: "There is no source object for the module '%s'"
+
+// https://tc39.es/proposal-source-phase-imports/#sec-source-text-module-record-getmodulesource
+@(private="file")
+source_refuse :: proc "contextless" (vm: ^VM, m: ^Module, r: Requested) -> bool {
+	buffer: [128]u8
+	return throw_at(vm, {m.source, r.at}, .Syntax_Error, SOURCE_WHY, string_text(as_string(r.specifier), buffer[:]))
 }
 
 // What `from` exports under a name that a module needs, or a SyntaxError at the place where that says so
@@ -672,7 +734,10 @@ export_resolve :: proc "contextless" (l: ^Linker, from: ^Module, name: Value) ->
 			found = m.cells[e.cell]
 		} else {
 			r := m.requests[e.request]
-			found = module_itself(l, r.module, r.is_deferred) or_return
+			if r.phase == .Source { // in a circle, where that one comes later
+				return nil, false, source_refuse(vm, m, r)
+			}
+			found = module_itself(l, r.module, r.phase == .Defer) or_return
 		}
 		if cell != nil && cell != found {
 			return nil, true, true
@@ -1112,7 +1177,7 @@ needs_find :: proc "contextless" (vm: ^VM, m: ^Module) -> bool {
 	mark := vm.temps_count
 	for r in m.requests[:m.request_count] {
 		vm.temps_count = mark
-		if r.is_deferred {
+		if r.phase == .Defer {
 			_ = deferred_walk(vm, r.module, list) or_return
 		} else {
 			array_push(vm, list, object_value(r.module)) or_return

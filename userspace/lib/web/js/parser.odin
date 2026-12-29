@@ -94,6 +94,7 @@ Node_Flag :: enum u8 {
 	Trailing_Comma, // behind a Spread, which cannot be a parameter then
 	Tail, // a Call whose result the function returns as it is
 	Deferred, // an Import_Call or Module_Request with `defer`
+	Source_Phase, // the same with `source`
 }
 
 Node :: struct {
@@ -2338,16 +2339,16 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 }
 
 // https://262.ecma-international.org/16.0/#prod-ImportCall https://262.ecma-international.org/16.0/#prod-ImportMeta
-// https://tc39.es/proposal-defer-import-eval/#prod-ImportCall
+// https://tc39.es/proposal-defer-import-eval/#prod-ImportCall https://tc39.es/proposal-source-phase-imports/#prod-ImportCall
 @(private="file")
 import_call_parse :: #force_no_inline proc "contextless" (p: ^Parser, node: ^Node) {
 	if p.escaped {
 		unexpected(p)
 	}
 	next(p)
-	if has_dot := take(p, .Dot); has_dot && name_is(p, .Defer) {
+	if has_dot := take(p, .Dot); has_dot && (name_is(p, .Defer) || name_is(p, .Source)) {
+		node.flags += {.Deferred if name_is(p, .Defer) else .Source_Phase}
 		next(p)
-		node.flags += {.Deferred}
 	} else if has_dot {
 		if !name_is(p, .Meta) {
 			unexpected(p)
@@ -2805,7 +2806,13 @@ module_item_parse :: #force_no_inline proc "contextless" (p: ^Parser) -> ^Node {
 	return node
 }
 
-// Which of the others `from "..."` means. The same text always means the same one, but one that is deferred is a request of its own.
+// How a request or an `import()` with these flags asks for its module
+@(private)
+import_phase :: proc "contextless" (flags: bit_set[Node_Flag; u32]) -> Import_Phase {
+	return .Defer if .Deferred in flags else .Source if .Source_Phase in flags else .Evaluation
+}
+
+// Which of the others `from "..."` means. The same text always means the same one, but each phase of it is a request of its own.
 // https://262.ecma-international.org/16.0/#sec-static-semantics-modulerequests
 @(private="file")
 request_parse :: proc "contextless" (p: ^Parser, flags: bit_set[Node_Flag; u32] = {}) -> (index: uint) {
@@ -2920,8 +2927,17 @@ import_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		next(p)
 		flags = {.Deferred}
 	} else if is_name(p) {
+		is_source := name_is(p, .Source)
 		import_add(p, &first, p.vm.names[.Default])
-		has_more = take(p, .Comma)
+		// Behind `source` there is another name, unless it is one itself: `import source from "..."`.
+		// https://tc39.es/proposal-source-phase-imports/#prod-ImportDeclaration
+		if is_source && is_name(p) && (!name_is(p, .From) || ahead_is(p).token == .Name) {
+			flags = {.Source_Phase}
+			first.value, first.a = HOLE, binding_parse(p)
+			has_more = false
+		} else {
+			has_more = take(p, .Comma)
+		}
 	}
 	if has_more && take(p, .Multiply) {
 		if !name_is(p, .As) {
@@ -3105,7 +3121,7 @@ module_finish :: #force_no_inline proc "contextless" (p: ^Parser, program: ^Node
 	}
 	p.names = names[:imports]
 	for n := p.requests.first; n != nil; n = n.next {
-		m.requests[m.request_count] = {specifier = n.value, at = n.from, is_deferred = .Deferred in n.flags}
+		m.requests[m.request_count] = {specifier = n.value, at = n.from, phase = import_phase(n.flags)}
 		m.request_count += 1
 		m.has_deferred ||= .Deferred in n.flags
 	}
