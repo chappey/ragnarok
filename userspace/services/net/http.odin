@@ -59,7 +59,7 @@ Response :: struct {
 	bytes:       [16 * 1024]u8,
 	line:        [LINE_BYTES_MOST]u8,
 	key:         [websocket.KEY_BYTES]u8, // for Ws_Open
-	out:         [40 * 1024]u8, // the header of the request
+	out:         [48 * 1024]u8, // the header of the request
 	head:        [HEADER_BYTES_MOST]u8, // the fields as they came
 	head_count:  int,
 	location:    [url.BYTES_MOST]u8,

@@ -226,9 +226,9 @@ STACK :: 256 << 10
 /*
 The layout of a page calls itself for each box in a box, up to lib:web/layout's DEPTH_MOST. The deepest pages that we could
 make took 213 KiB for that, and 355 KiB with --fast. A script of the page can ask for a layout while it has used all of
-its own part, which is lib:web/js's STACK_BYTES and 48 KiB for natives, as some put together two addresses of 8 KiB each.
+its own part, which is lib:web/js's STACK_BYTES and 72 KiB for natives, as some put together two addresses of 12 KiB each.
 */
-STACK_SCRIPT :: 176 << 10
+STACK_SCRIPT :: 200 << 10
 STACK_BROWSE :: 496 << 10 + STACK_SCRIPT
 
 stack_of :: proc(program: string) -> int {

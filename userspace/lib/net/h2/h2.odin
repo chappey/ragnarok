@@ -14,7 +14,7 @@ FRAME_HEAD_BYTES :: 9 // https://www.rfc-editor.org/rfc/rfc9113.html#section-4.1
 WINDOW_BYTES     :: 256 * 1024 // our choice: how much of a response can be on its way, as much as TCP takes for all
 BLOCK_BYTES_MOST :: 32 * 1024 // our choice: a packed header, over all of its frames
 FIELD_BYTES_MOST :: 32 * 1024 // our choice: one unpacked field. That of gemini.google.com has 20 KiB
-OUT_BYTES        :: 64 * 1024 // our choice: more than a header and a frame of data
+OUT_BYTES        :: 72 * 1024 // our choice: more than a header and a frame of data
 REPLY_BYTES_MOST :: 20 * 1024 // our choice: more than what 16 KiB of frames, all PING, make us say
 QUIET_FRAMES     :: 2000 // our choice: frames in a row that bring nobody anything
 WINDOW_FIRST     :: 65535 // https://www.rfc-editor.org/rfc/rfc9113.html#section-6.9.2

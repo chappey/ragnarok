@@ -141,7 +141,7 @@ http_can_have_body :: proc "contextless" (method: Http_Method) -> bool {
 	return method != .Get && method != .Head
 }
 
-NET_TEXT_BYTES_MOST :: 8192 // the longest URL, see lib:net/url
+NET_TEXT_BYTES_MOST :: 12 * 1024 // the longest URL, see lib:net/url
 NET_DATA_BYTES      :: 64 * 1024
 NET_HEAD_BYTES_MOST :: 16 * 1024 // our choice: header fields of a request
 

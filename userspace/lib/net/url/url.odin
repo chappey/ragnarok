@@ -16,7 +16,7 @@ import "lib:encoding/hex"
 import "lib:strconv"
 import "lib:strings"
 
-BYTES_MOST :: 8192 // our choice, and at least 8000: https://www.rfc-editor.org/rfc/rfc9110.html#section-4.1
+BYTES_MOST :: 12 * 1024 // our choice: a form can send 400 Japanese letters. At least 8000: https://www.rfc-editor.org/rfc/rfc9110.html#section-4.1
 
 // What a request needs. The strings are slices of the text that was parsed.
 Url :: struct {
