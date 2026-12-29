@@ -225,24 +225,22 @@ dots_add :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, fits: ^Mark, 
 	above := above
 	wide := l.measure(l.user_ptr, own, text)
 	room := line.right - line.left
-	if line.x - (0 if line.stays else line.spaces) + wide > room + SLACK {
+	if line.x - line.spaces + wide > room + SLACK {
 		if fits.item != 0 {
 			mark_return(l, line, fits)
-			above, line.stays, left_out = fits.above, false, true
+			above, left_out = fits.above, true
 		} else {
 			above = letters_leave(l, line, room - wide, above)
 		}
 	}
-	if !line.stays {
-		if l.boxes[box].turned {
-			blanks_leave(l, line, l.frag_count)
-		}
+	if line.spaces > 0 {
+		blanks_leave(l, line, l.frag_count, line.gap, true)
 		for &frag in l.frags[line.first:l.frag_count] {
-			blank_leave(line, &frag)
+			blank_leave(&frag, line.gap, line.spaces)
 		}
 		line.x -= line.spaces
 	}
-	line.spaces = 0
+	line.blanks = {}
 	for at := above; at != 0; at = l.items[at].above { // these end before the dots
 		if number := int(l.items[at].frag); number != 0 && number >= line.first && number < l.frag_count {
 			l.frags[number].w = max(line.x - l.frags[number].x, 0)
@@ -273,9 +271,7 @@ dots_add :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, fits: ^Mark, 
 @(private = "file")
 letters_leave :: proc "contextless" (l: ^Layout, line: ^Line, limit: f32, above: u32) -> (open: u32) {
 	end := line.indent
-	next := line.x // where what was left out last began
 	search: for ; l.frag_count > line.first; l.frag_count -= 1 {
-		defer next = l.frags[l.frag_count - 1].x
 		frag := &l.frags[l.frag_count - 1]
 		#partial switch frag.kind {
 		case .Text:
@@ -283,8 +279,7 @@ letters_leave :: proc "contextless" (l: ^Layout, line: ^Line, limit: f32, above:
 				continue
 			}
 			s := &l.c.styles[frag.style]
-			is_cut := frag.x + frag.w > limit + SLACK
-			if is_cut {
+			if frag.x + frag.w > limit + SLACK {
 				frag.text, frag.w = text_until(l, s, frag.text, limit - frag.x, false)
 				if !wrap_of(s).keeps && len(frag.text) > 0 && frag.text[len(frag.text) - 1] == ' ' {
 					frag.text = frag.text[:len(frag.text) - 1]
@@ -293,11 +288,6 @@ letters_leave :: proc "contextless" (l: ^Layout, line: ^Line, limit: f32, above:
 			}
 			if frag.text != "" {
 				end, open = frag.x + frag.w, frag.above
-				if blank := l.measure(l.user_ptr, s, " "); !is_cut && wrap_of(s).keeps && blank > 0 { // those behind it are not in the frag
-					for end + blank <= min(next, limit) + SLACK {
-						end += blank
-					}
-				}
 				break search
 			}
 		case .Picture:
@@ -319,7 +309,7 @@ letters_leave :: proc "contextless" (l: ^Layout, line: ^Line, limit: f32, above:
 			frag.ends -= {.Right}
 		}
 	}
-	line.x, line.spaces = end, 0
+	line.x, line.blanks = end, {}
 	return
 }
 

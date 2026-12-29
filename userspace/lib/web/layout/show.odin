@@ -176,15 +176,15 @@ is_layered :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 }
 
 @(private)
-out_add :: proc "contextless" (l: ^Layout, out: Out) {
+out_add :: proc "contextless" (l: ^Layout, out: Out, hangs := f32(0)) {
 	if l.out_count == len(l.outs) {
 		l.cut = true
 		return
 	}
 	l.outs[l.out_count] = out
 	l.out_count += 1
-	if out.w > 0 {
-		extent_note(l, out.frame, {out.x, out.y, out.w, out.h})
+	if out.w > hangs { // nobody has to scroll to spaces at the end of a line
+		extent_note(l, out.frame, {out.x, out.y, out.w - hangs, out.h})
 	}
 	if out.w <= 0 || out.h <= 0 {
 		return
@@ -361,7 +361,7 @@ frag_show :: #force_no_inline proc "contextless" (l: ^Layout, number: u32, place
 			kind = frag.kind, ends = frag.ends, frame = place.frame, style = frag.style, node = frag.node,
 			x = place.x + frag.x + dx, y = place.y + frag.y + dy, w = frag.w, h = frag.h, baseline = frag.ascent, text = frag.text,
 			turned = frag.kind == .Text && frag.level & 1 == 1,
-		})
+		}, frag.hangs)
 		if frag.kind == .Back {
 			outline_show(l, frag.style, place.frame, {place.x + frag.x + dx, place.y + frag.y + dy, frag.w, frag.h})
 		}

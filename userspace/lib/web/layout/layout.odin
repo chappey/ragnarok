@@ -143,6 +143,7 @@ Frag :: struct {
 	ascent: f32,
 	top, tall: f32, // of the line, without what is because of the cuts between columns
 	pushed: f32, // how much of `y` is that
+	hangs: f32, // how much of `w` is spaces that hang at the end of the line
 	text:  string,
 }
 

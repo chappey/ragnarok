@@ -50,6 +50,7 @@ Len_Kind :: enum u8 {
 	Max_Content,
 	Fit_Content,
 	Normal, // a gap that nobody asked for
+	Spaces, // as wide as `px` spaces: of tab-size alone
 }
 
 Side :: enum u8 {
@@ -70,16 +71,16 @@ Lengths :: enum u8 {
 	Flex_Basis, Row_Gap, Column_Gap, Fit_Tolerance,
 	Background_X, Background_Y,
 	Vertical_Shift, // with the word baseline
-	Text_Indent, Letter_Spacing, Word_Spacing, Spacing_X, Spacing_Y, // the last two: border-spacing
+	Text_Indent, Letter_Spacing, Word_Spacing, Tab_Size, Spacing_X, Spacing_Y, // the last two: border-spacing
 }
-LENGTHS_INHERITED :: bit_set[Lengths; u64]{.Text_Indent, .Letter_Spacing, .Word_Spacing, .Spacing_X, .Spacing_Y}
+LENGTHS_INHERITED :: bit_set[Lengths; u64]{.Text_Indent, .Letter_Spacing, .Word_Spacing, .Tab_Size, .Spacing_X, .Spacing_Y}
 
 Words :: enum u8 {
 	Display, Position, Float, Clear, Overflow_X, Overflow_Y, Box_Sizing,
 	Border_Top_Style, Border_Right_Style, Border_Bottom_Style, Border_Left_Style,
 	Flex_Direction, Flex_Wrap, Justify_Content, Align_Items, Align_Self, Align_Content,
 	Table_Layout, Vertical_Align, Background_Repeat, Background_Attachment,
-	Visibility, Font_Style, Text_Align, Text_Align_Last, Text_Transform, White_Space, Overflow_Wrap, Word_Break,
+	Visibility, Font_Style, Text_Align, Text_Align_Last, Text_Transform, White_Space, Overflow_Wrap, Word_Break, Line_Break,
 	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side, Justify_Items, Justify_Self, Grid_Flow,
 	Lanes_Direction, // which way grid lanes run, and what in them is backwards
 	Clip, Clip_Path, // hidden if they leave nothing
@@ -92,7 +93,7 @@ Words :: enum u8 {
 	Break_Before, Break_After, Break_Inside, Box_Decoration_Break, Column_Fill, Column_Span, Column_Wrap, Margin_Trim, // see lib:web/layout/columns.odin
 }
 WORDS_INHERITED :: bit_set[Words; u64] {
-	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .List_Style_Type,
+	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .Line_Break, .List_Style_Type,
 	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events, .Writing_Mode, .Direction,
 }
 

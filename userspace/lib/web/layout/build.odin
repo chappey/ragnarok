@@ -126,8 +126,12 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 		return false
 	}
 	if n.kind == .Text {
-		parent := l.c.styles[l.items[b.above].style] if b.above != 0 else l.c.styles[l.boxes[b.box].style]
-		text_add(l, b, id, html.text_of(d, n.text), &parent, l.items[b.above].style if b.above != 0 else l.boxes[b.box].style)
+		number := l.items[b.above].style if b.above != 0 else l.boxes[b.box].style
+		if above := d.nodes[html.flat_parent(d, id)].user; above != 0 && l.c.styles[above].word[.Display] == .Contents { // it has no box, but what is in it looks like it
+			number = above
+		}
+		parent := l.c.styles[number]
+		text_add(l, b, id, html.text_of(d, n.text), &parent, number)
 		return false
 	}
 	if n.user == 0 {
@@ -422,7 +426,10 @@ text_add :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id, text: string, s
 	white := s.word[.White_Space]
 	keeps := white == .Pre || white == .Pre_Wrap || white == .Break_Spaces
 	lines := keeps || white == .Pre_Line
-	items := l.boxes[b.box].kind == .Flex || l.boxes[b.box].kind == .Grid
+	items := false // its children are boxes of their own, or the parts of a table: https://www.w3.org/TR/CSS22/tables.html#anonymous-boxes
+	#partial switch l.boxes[b.box].kind {
+	case .Flex, .Grid, .Table, .Group, .Row: items = true
+	}
 	blank := true
 	for c in transmute([]u8)text {
 		if !html.is_space(c) || !items && ((keeps && c != '\n') || (lines && c == '\n')) {
@@ -449,10 +456,13 @@ text_add :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id, text: string, s
 		}
 	}
 	change := s.word[.Text_Transform]
-	column, begins := 0, true
+	begins := true
 	for i := 0; i < len(text); i += 1 {
 		c := text[i]
-		if html.is_space(c) && !(keeps && c != '\r' && c != '\f') && !(lines && c == '\n') {
+		if c == '\r' { // https://www.w3.org/TR/css-text-3/#white-space-processing
+			c = ' '
+		}
+		if html.is_space(c) && !(keeps && c != '\f') && !(lines && c == '\n') {
 			if !l.spaced {
 				put_byte(l, ' ')
 			}
@@ -471,20 +481,7 @@ text_add :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id, text: string, s
 			i += n - 1
 			continue
 		}
-		if c == '\t' {
-			for {
-				put_byte(l, ' ')
-				column += 1
-				if column % 8 == 0 {
-					break
-				}
-			}
-			continue
-		}
-		if c == '\n' {
-			column = -1
-		}
-		column += 1 if c & 0xC0 != 0x80 else 0
+
 		#partial switch change {
 		case .Uppercase: c = c - 32 if c >= 'a' && c <= 'z' else c
 		case .Lowercase: c = html.lower(c)

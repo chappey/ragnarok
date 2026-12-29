@@ -336,7 +336,7 @@ byte_at :: proc "contextless" (p: ^Page, out: int, x: f32) -> int {
 		if layout.is_unseen(c) {
 			continue
 		}
-		wide := char_width(&p.type, f, c) + (space if is_gap(c) else letter)
+		wide := int(o.w * 64) if c == '\t' else char_width(&p.type, f, c) + (space if is_gap(c) else letter)
 		if pen + wide / 2 > want {
 			return from
 		}
@@ -363,7 +363,7 @@ text_place :: proc "contextless" (p: ^Page, id: Id, from, to: int, out: ^int) ->
 		a, b := clamp(from - first, 0, len(o.text)), clamp(to - first, 0, len(o.text))
 		if a < b || from == to && from >= first && from <= first + len(o.text) {
 			s := &p.styles[o.style]
-			before, wide := measure(p, s, o.text[:a]), measure(p, s, o.text[a:b])
+			before, wide := f32(part_wide(&p.type, s, o, 0, a)) / 64, f32(part_wide(&p.type, s, o, a, b)) / 64
 			r.x, r.w = r.x + (r.w - before - wide if o.turned else before), wide
 			return r, true
 		}

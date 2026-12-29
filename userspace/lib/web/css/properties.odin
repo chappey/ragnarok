@@ -209,6 +209,7 @@ KNOWN := [?]Known {
 	{"justify-self", Property(P_WORDS + int(Words.Justify_Self)), .None},
 	{"left", Property(Lengths.Left), .None},
 	{"letter-spacing", Property(Lengths.Letter_Spacing), .None},
+	{"line-break", Property(P_WORDS + int(Words.Line_Break)), .None},
 	{"line-clamp", 0, .Line_Clamp},
 	{"line-height", Property(P_OTHERS + int(Others.Line_Height)), .None},
 	{"list-style", 0, .List_Style},
@@ -283,6 +284,7 @@ KNOWN := [?]Known {
 	{"scrollbar-width", Property(P_WORDS + int(Words.Scrollbar_Width)), .None},
 	{"stroke", Property(P_OTHERS + int(Others.Stroke)), .None},
 	{"stroke-width", Property(P_OTHERS + int(Others.Stroke_Width)), .None},
+	{"tab-size", Property(Lengths.Tab_Size), .None},
 	{"table-layout", Property(P_WORDS + int(Words.Table_Layout)), .None},
 	{"text-align", Property(P_WORDS + int(Words.Text_Align)), .None},
 	{"text-align-last", Property(P_WORDS + int(Words.Text_Align_Last)), .None},
@@ -410,6 +412,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .White_Space: return w == .Normal || w == .Pre || w == .Nowrap || w == .Pre_Wrap || w == .Pre_Line || w == .Break_Spaces
 	case .Overflow_Wrap: return w == .Normal || w == .Break_Word || w == .Anywhere
 	case .Word_Break: return w == .Normal || w == .Break_All || w == .Keep_All || w == .Break_Word
+	case .Line_Break: return w == .Auto || w == .Loose || w == .Normal || w == .Strict || w == .Anywhere
 	case .List_Style_Type:
 		#partial switch w {
 		case .None, .Disc, .Circle, .Square, .Disclosure_Closed, .Disclosure_Open, .Decimal, .Decimal_Leading_Zero,

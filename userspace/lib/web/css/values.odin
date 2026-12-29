@@ -672,6 +672,13 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 // Whether a property can have this length, or number, or word
 @(private)
 length_fits :: proc "contextless" (p: Lengths, d: ^Decl) -> bool {
+	if p == .Tab_Size { // https://www.w3.org/TR/css-text-3/#tab-size-property
+		if d.kind != .Length && d.kind != .Number || d.number < 0 && !d.computed {
+			return false
+		}
+		d.number = max(d.number, 0)
+		return true
+	}
 	#partial switch d.kind {
 	case .Length, .Percent:
 		if d.computed && d.kind == .Length && d.number < 0 { // https://www.w3.org/TR/css-values-4/#calc-range

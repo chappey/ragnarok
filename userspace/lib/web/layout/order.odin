@@ -320,44 +320,32 @@ Opened :: struct {
 	edge, margin: f32, // at its right
 }
 
-// The spaces at the end of a line are gone: https://www.w3.org/TR/css-text-3/#white-space-phase-2
-@(private)
-blanks_leave :: proc "contextless" (l: ^Layout, line: ^Line, end: int) {
-	for i := end - 1; i >= line.first && line.spaces > 0; i -= 1 {
-		frag := &l.frags[i]
-		if frag.kind == .Back {
-			continue
-		}
-		if frag.kind == .Text && frag.x + frag.w > line.gap {
-			for frag.text != "" {
-				last := len(frag.text) - 1
-				for last > 0 && frag.text[last] & 0xC0 == 0x80 {
-					last -= 1
-				}
-				if frag.text[last] != ' ' && !is_all_unseen(frag.text[last:]) {
-					break
-				}
-				frag.text = frag.text[:last]
-			}
-			frag.w = max(line.gap - frag.x, 0)
-		}
-		break
-	}
-}
-
 // Puts the frags of a line in the order that they are seen in, and says where the last one is now, for the dots.
 // https://www.unicode.org/reports/tr9/tr9-51.html#Reordering_Resolved_Levels
 @(private)
 line_order :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, dots: int) -> int {
 	first, kept := line.first, l.frag_count
 	end := kept - 1 if dots != 0 else kept
-	blanks_leave(l, line, end)
+	if line.gone > 0 {
+		blanks_leave(l, line, end, line.gone_at, false)
+	}
 	// All but the elements that have something in them, which are put around that again
 	for i in first ..< end {
-		if frag := &l.frags[i]; frag.kind == .Back && i + 1 < end && is_within(l, owner_of(l, &l.frags[i + 1]), frag.above) {
+		frag, rest := l.frags[i], Frag{}
+		if frag.kind == .Back && i + 1 < end && is_within(l, owner_of(l, &l.frags[i + 1]), frag.above) {
 			continue
 		}
-		if frag_add(l, l.frags[i]) == 0 {
+		if line.spaces > line.gone && frag.kind == .Text && frag.x + frag.w > line.gap { // the spaces at the end run as the line does (L1)
+			if at := blanks_begin(frag.text, true); frag.x < line.gap && at < len(frag.text) {
+				rest = frag
+				rest.text, rest.x, rest.w, rest.gap = frag.text[at:], line.gap, frag.x + frag.w - line.gap, 255
+				frag.text, frag.w = frag.text[:at], line.gap - frag.x
+				rest.level = 1 if l.boxes[box].from_right else 0
+			} else if at == 0 {
+				frag.level = 1 if l.boxes[box].from_right else 0
+			}
+		}
+		if frag_add(l, frag) == 0 || rest.text != "" && frag_add(l, rest) == 0 {
 			l.frag_count = kept
 			return dots
 		}
@@ -435,7 +423,7 @@ line_order :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, dots: int) 
 	last := l.frags[kept - 1]
 	count := copy(l.frags[first:], l.frags[made:l.frag_count])
 	l.frag_count = first + count
-	line.x, line.spaces = x + (line.indent if from_right else 0), 0
+	line.x, line.blanks = x + (line.indent if from_right else 0), {}
 	return int(frag_add(l, last)) if dots != 0 else 0
 }
 

@@ -18,7 +18,7 @@ CONSTANT := [?][2]string {
 	{"transition", "all"}, {"backdrop-filter", "none"},
 	{"will-change", "auto"}, {"perspective", "none"}, {"cursor", "auto"}, {"user-select", "auto"}, {"resize", "none"},
 	{"touch-action", "auto"}, {"scroll-behavior", "auto"}, {"scroll-snap-type", "none"}, {"scroll-padding-top", "auto"}, {"scroll-margin-top", "0px"},
-	{"mix-blend-mode", "normal"}, {"isolation", "auto"}, {"appearance", "none"}, {"tab-size", "8"},
+	{"mix-blend-mode", "normal"}, {"isolation", "auto"}, {"appearance", "none"},
 	{"animation-timing-function", "ease"}, {"font-variant", "normal"}, {"font-stretch", "100%"}, {"font-kerning", "auto"}, {"color-scheme", "normal"},
 	{"content-visibility", "visible"}, {"overflow-anchor", "auto"}, {"zoom", "1"},
 }
@@ -80,6 +80,7 @@ length_put :: proc "contextless" (t: ^Text, v: Len) {
 	case .Max_Content: put(t, "max-content")
 	case .Fit_Content: put(t, "fit-content")
 	case .Normal:      put(t, "normal")
+	case .Spaces:      number_put(t, v.px)
 	case .Length:
 		if v.part == 0 {
 			pixels_put(t, v.px)

@@ -33,6 +33,7 @@ INITIAL :: proc "contextless" () -> (s: Style) {
 		case .Width, .Height, .Min_Width, .Min_Height, .Top, .Right, .Bottom, .Left, .Flex_Basis: l.kind = .Auto
 		case .Max_Width, .Max_Height: l.kind = .None
 		case .Row_Gap, .Column_Gap, .Fit_Tolerance: l.kind = .Normal
+		case .Tab_Size: l = {px = 8, kind = .Spaces}
 		case .Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width: l.px = 3
 		}
 	}
@@ -62,7 +63,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Flex_Direction: return .Row
 	case .Flex_Wrap: return .Nowrap
 	case .Justify_Content, .Align_Items, .Align_Content, .Font_Style, .White_Space, .Overflow_Wrap, .Word_Break: return .Normal
-	case .Align_Self, .Table_Layout, .Text_Align_Last: return .Auto
+	case .Align_Self, .Table_Layout, .Text_Align_Last, .Line_Break: return .Auto
 	case .Justify_Items: return .Normal
 	case .Justify_Self: return .Auto
 	case .Grid_Flow: return .Row
@@ -637,6 +638,8 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 			}
 		} else if d.kind == .Anchored {
 			anchored_put(c, s, Lengths(at), d.span, sizes)
+		} else if d.kind == .Number && Lengths(at) == .Tab_Size {
+			l^ = {px = d.number, kind = .Spaces}
 		} else {
 			l^ = length_make(c, d, sizes)
 		}

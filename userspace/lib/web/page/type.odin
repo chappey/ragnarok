@@ -127,6 +127,22 @@ is_gap :: #force_inline proc "contextless" (c: rune) -> bool {
 	return c == ' ' || c == 0xA0
 }
 
+// What a text should not have, and is seen if it does. https://www.w3.org/TR/css-text-3/#white-space-processing
+@(private)
+is_control :: #force_inline proc "contextless" (c: rune) -> bool {
+	return c < ' ' && c != '\t' && c != '\n' && c != '\f' && c != '\r'
+}
+
+// A space that no font here has: there is nothing to see of it, not even that
+@(private)
+is_lost_space :: proc "contextless" (t: ^Type, f: ^Face, c: rune) -> bool {
+	if c < 0x1680 || !layout.is_separator(c) {
+		return false
+	}
+	_, glyph := glyph_of(t, f, c)
+	return glyph == 0
+}
+
 // The font that has a letter: that with the fixed width knows more signs.
 @(private)
 glyph_of :: proc "contextless" (t: ^Type, f: ^Face, char: rune) -> (which: css.Family, glyph: u16) {
@@ -174,6 +190,12 @@ text_wide :: proc "contextless" (t: ^Type, s: ^css.Style, text: string) -> (sum:
 		sum += char_width(t, f, c) + (space if is_gap(c) else letter)
 	}
 	return
+}
+
+// The same for a part of what was drawn. A tab stands alone there, as only the line knows how wide it is.
+@(private)
+part_wide :: proc "contextless" (t: ^Type, s: ^css.Style, o: ^layout.Out, from, to: int) -> int {
+	return int(o.w * 64) * (to - from) if o.text == "\t" else text_wide(t, s, o.text[from:to])
 }
 
 @(private)
@@ -288,10 +310,10 @@ letters_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, f
 		} else {
 			pen += wide
 		}
-		if c > ' ' && c != 0xA0 && !(c >= 0xE000 && c <= 0xF8FF) { // those are only in fonts of the page
+		if (c > ' ' || is_control(c)) && c != 0xA0 && !(c >= 0xE000 && c <= 0xF8FF) { // those are only in fonts of the page
 			if left := place >> 6; left > to.clip.x + to.clip.w {
 				return false
-			} else if left > to.clip.x - 400 {
+			} else if left > to.clip.x - 400 && !is_lost_space(t, f, c) {
 				if g := glyph_get(t, f, c); g != nil && g.width > 0 {
 					glyph_show(t, to, g, (place + 32) >> 6, y, color, strong, leans)
 					if font.g_drawn != nil { // somebody wants to know what the page shows

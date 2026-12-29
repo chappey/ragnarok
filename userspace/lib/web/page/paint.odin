@@ -150,8 +150,8 @@ out_paint :: proc "contextless" (p: ^Page, to: draw.Surface, seen: draw.Rect, x,
 		}
 		for at := mark^; at < p.mark_count && p.marks[at].out == u32(i); at += 1 {
 			m := p.marks[at]
-			from := f32(text_wide(&p.type, s, o.text[:m.from])) / 64
-			wide := f32(text_wide(&p.type, s, o.text[m.from:m.to])) / 64
+			from := f32(part_wide(&p.type, s, o, 0, int(m.from))) / 64
+			wide := f32(part_wide(&p.type, s, o, int(m.from), int(m.to))) / 64
 			from = o.w - from - wide if o.turned else from
 			left := at_pixel(o.x + from, x, area.x)
 			draw.fill(into, {left, r.y, at_pixel(o.x + from + wide, x, area.x) - left, r.h}, m.color)
