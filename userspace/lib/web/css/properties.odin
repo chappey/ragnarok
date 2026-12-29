@@ -138,6 +138,7 @@ KNOWN := [?]Known {
 	{"counter-set", Property(P_OTHERS + int(Others.Counter_Set)), .None},
 	{"display", Property(P_WORDS + int(Words.Display)), .None},
 	{"fill", Property(P_OTHERS + int(Others.Fill)), .None},
+	{"fit-tolerance", Property(Lengths.Fit_Tolerance), .None},
 	{"flex", 0, .Flex},
 	{"flex-basis", Property(Lengths.Flex_Basis), .None},
 	{"flex-direction", Property(P_WORDS + int(Words.Flex_Direction)), .None},
@@ -163,6 +164,7 @@ KNOWN := [?]Known {
 	{"grid-column-gap", Property(Lengths.Column_Gap), .None},
 	{"grid-column-start", Property(P_OTHERS + int(Others.Column_Start)), .None},
 	{"grid-gap", 0, .Gap},
+	{"grid-lanes-direction", Property(P_WORDS + int(Words.Lanes_Direction)), .None},
 	{"grid-row", 0, .Grid_Row},
 	{"grid-row-end", Property(P_OTHERS + int(Others.Row_End)), .None},
 	{"grid-row-gap", Property(Lengths.Row_Gap), .None},
@@ -274,6 +276,7 @@ KNOWN := [?]Known {
 	{"word-break", Property(P_WORDS + int(Words.Word_Break)), .None},
 	{"word-spacing", Property(Lengths.Word_Spacing), .None},
 	{"word-wrap", Property(P_WORDS + int(Words.Overflow_Wrap)), .None},
+	{"writing-mode", Property(P_WORDS + int(Words.Writing_Mode)), .None},
 	{"z-index", Property(P_OTHERS + int(Others.Z_Index)), .None},
 }
 
@@ -332,7 +335,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 		#partial switch w {
 		case .None, .Block, .Inline, .Inline_Block, .Flex, .Inline_Flex, .List_Item, .Table, .Inline_Table, .Table_Row, .Table_Cell,
 		     .Table_Caption, .Table_Column, .Table_Column_Group, .Table_Row_Group, .Table_Header_Group, .Table_Footer_Group,
-		     .Contents, .Flow_Root, .Grid, .Inline_Grid, .Webkit_Box, .Webkit_Inline_Box: return true
+		     .Contents, .Flow_Root, .Grid, .Inline_Grid, .Grid_Lanes, .Inline_Grid_Lanes, .Webkit_Box, .Webkit_Inline_Box: return true
 		}
 	case .Position:  return w == .Static || w == .Relative || w == .Absolute || w == .Fixed || w == .Sticky
 	case .Float:     return w == .None || w == .Left || w == .Right
@@ -346,10 +349,15 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Flex_Direction: return w == .Row || w == .Row_Reverse || w == .Column || w == .Column_Reverse
 	case .Flex_Wrap: return w == .Nowrap || w == .Wrap || w == .Wrap_Reverse || w == .Balance || w == .Wrap_Reverse_Balance
 	case .Grid_Flow: return w == .Row || w == .Column || w == .Dense || w == .Column_Dense
+	case .Lanes_Direction:
+		#partial switch w {
+		case .Normal, .Row, .Row_Fill_Reverse, .Row_Both_Reverse, .Row_Track_Reverse,
+		     .Column, .Column_Fill_Reverse, .Column_Both_Reverse, .Column_Track_Reverse: return true
+		}
 	case .Justify_Content, .Align_Items, .Align_Self, .Align_Content, .Justify_Items, .Justify_Self:
 		#partial switch w {
 		case .Normal, .Stretch, .Start, .End, .Flex_Start, .Flex_End, .Center, .Left, .Right, .Baseline, .Space_Between,
-		     .Space_Around, .Space_Evenly, .Self_Start, .Self_End, .Safe_Center, .Safe_End, .Safe_Flex_Start: return true
+		     .Space_Around, .Space_Evenly, .Self_Start, .Self_End, .Safe_Center, .Safe_End, .Safe_Flex_Start, .Flow_Start, .Flow_End: return true
 		case .Auto: return p == .Align_Self || p == .Justify_Self
 		}
 	case .Table_Layout: return w == .Auto || w == .Fixed
@@ -381,6 +389,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Box_Orient: return w == .Horizontal || w == .Vertical || w == .Inline_Axis || w == .Block_Axis
 	case .Pointer_Events: return w == .Auto || w == .None || w == .All // the others are for drawings
 	case .Scrollbar_Width: return w == .Auto || w == .Thin || w == .None
+	case .Writing_Mode: return w == .Horizontal_Tb || w == .Vertical_Lr || w == .Vertical_Rl || w == .Sideways_Lr || w == .Sideways_Rl
 	}
 	return false
 }

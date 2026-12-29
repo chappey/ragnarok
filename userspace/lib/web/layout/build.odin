@@ -179,11 +179,11 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 			return true
 		}
 		in_line = true
-	case .Inline_Block, .Inline_Flex, .Inline_Grid, .Inline_Table: in_line = true
+	case .Inline_Block, .Inline_Flex, .Inline_Grid, .Inline_Grid_Lanes, .Inline_Table: in_line = true
 	}
 	#partial switch display {
 	case .Flex, .Inline_Flex: kind = .Flex if !own else kind
-	case .Grid, .Inline_Grid: kind = .Grid if !own else kind
+	case .Grid, .Inline_Grid, .Grid_Lanes, .Inline_Grid_Lanes: kind = .Grid if !own else kind
 	case .Table, .Inline_Table: kind = .Table if !own else kind
 	case .Table_Row_Group, .Table_Header_Group, .Table_Footer_Group: kind = .Group
 	case .Table_Row: kind = .Row
@@ -557,7 +557,7 @@ generated_add :: proc "contextless" (l: ^Layout, b: ^Builder, number: u32, id: I
 	if display == .Table_Column || display == .Table_Column_Group { // it says how cells look, and shows nothing itself
 		return
 	}
-	in_line := display == .Inline_Block || display == .Inline_Table || display == .Inline_Flex || display == .Inline_Grid || b.lines != 0 && (s.word[.Float] != .None || out)
+	in_line := display == .Inline_Block || display == .Inline_Table || display == .Inline_Flex || display == .Inline_Grid || display == .Inline_Grid_Lanes || b.lines != 0 && (s.word[.Float] != .None || out)
 	if !in_line {
 		lines_close(l, b)
 	} else if b.lines == 0 {

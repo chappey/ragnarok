@@ -893,19 +893,15 @@ aligned :: proc "contextless" (word: css.Word, spare: f32) -> css.Word {
 	case .Safe_Center: return .Center if spare >= 0 else .Start
 	case .Safe_End:    return .End if spare >= 0 else .Start
 	case .Safe_Flex_Start: return .Flex_Start if spare >= 0 else .Start
+	case .Flow_Start: return .Start // unless the lanes are backwards: see flow_word
+	case .Flow_End:   return .End
 	}
 	return word
 }
 
 @(private)
 align_of :: proc "contextless" (l: ^Layout, box, item: u32) -> css.Word {
-	k := &l.boxes[item]
-	if k.kind != .Lines {
-		if own := l.c.styles[k.style].word[.Align_Self]; own != .Auto {
-			return own
-		}
-	}
-	return style(l, box).word[.Align_Items]
+	return flow_word(l, box, 1, item_word(l, box, item, axis_name(l, box, 1)))
 }
 
 // Where the first item begins, and what is added between two. Backwards, it is counted from the right.

@@ -30,6 +30,7 @@ Track :: struct {
 	base, limit: f32,
 	at:   f32,
 	fits: bool, // of auto-fit: it goes if nothing is in it
+	fills: bool, // of auto-fill or auto-fit
 	gone: bool,
 	done: bool,
 }
@@ -71,8 +72,9 @@ Track_Reader :: struct {
 }
 
 // Reads a list of tracks, and which of its lines have the name `want`. `room` is -1 if that is not known.
-tracks_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, room, gap: f32, into: []Track, want := "", found: ^Line_Set = nil) -> int {
-	t := Track_Reader{c = c, sizes = sizes_of(c, s), tracks = into, want = want, found = found, times = 1, room = room}
+// `times` says how often repeat(auto-fill) is repeated, or is 0 if that is worked out here.
+tracks_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, room, gap: f32, into: []Track, want := "", found: ^Line_Set = nil, times := 0) -> int {
+	t := Track_Reader{c = c, sizes = sizes_of(c, s), tracks = into, want = want, found = found, times = max(times, 1), room = room}
 	if text.count == 0 {
 		return 0
 	}
@@ -80,12 +82,11 @@ tracks_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, room, gap:
 	defer c.used = used
 	r := Reader{c, int(text.at), int(text.at + text.count)}
 	tracks_take(&t, &r, 0)
-	if t.repeated > 0 && room >= 0 { // https://www.w3.org/TR/css-grid-1/#auto-repeat
+	if t.repeated > 0 && room >= 0 && times == 0 { // https://www.w3.org/TR/css-grid-1/#auto-repeat
 		each := t.again + gap * f32(t.repeated)
 		left := room - t.used - gap * f32(t.count - t.repeated - 1)
-		times := clamp(int(left / max(each, 1)), 1, TRACKS_MOST)
-		if times > 1 {
-			t.times, t.count, t.repeated = times, 0, 0
+		if fit := clamp(int(left / max(each, 1)), 1, TRACKS_MOST); fit > 1 {
+			t.times, t.count, t.repeated = fit, 0, 0
 			if found != nil {
 				found^ = {}
 			}
@@ -276,7 +277,7 @@ subgrid_read :: proc "contextless" (c: ^Sheets, text: Span, lines := 0, want := 
 @(private)
 track_add :: proc "contextless" (t: ^Track_Reader, track: Track) {
 	track := track
-	track.fits = t.filling && t.fits
+	track.fits, track.fills = t.filling && t.fits, t.filling
 	if t.count < len(t.tracks) {
 		t.tracks[t.count] = track
 	}

@@ -787,11 +787,15 @@ static_words :: proc "contextless" (l: ^Layout, parent, box: u32) -> (words: [2]
 	one :: proc "contextless" (word: css.Word, backwards: bool) -> css.Word {
 		#partial switch word {
 		case .Center, .Safe_Center, .Safe_End: return word
-		case .End, .Self_End, .Right: return .End
+		case .Flow_End, .End, .Self_End, .Right: return .End
 		case .Flex_End:   return .Start if backwards else .End
 		case .Flex_Start: return .End if backwards else .Start
 		}
 		return .Start
+	}
+	for back, i in lanes_back(l, parent) { // where the first item would be
+		word := &main if i == 0 else &cross
+		word^ = .End if back && (word^ == .Normal || word^ == .Stretch) else word^
 	}
 	words = {one(main, backwards), one(cross, false)}
 	if is_flex && (direction == .Column || direction == .Column_Reverse) {

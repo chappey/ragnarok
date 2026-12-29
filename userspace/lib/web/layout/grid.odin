@@ -10,7 +10,11 @@ several gives each of those that can grow the same part.
 A subgrid has the tracks of the grid around it, in one direction or in both: https://www.w3.org/TR/css-grid-2/#subgrids
 That one is still being laid out, so its Plan is there to take them from. What is in the subgrid has a say in how large
 they are, as if it was right in the outer grid, with the edges of the subgrid as further margins: see leaf_tracks. The
-rows are only known once all of that has its height, so the subgrid is laid out twice: first for the heights alone.
+rows are only known once all of that has its height, so the subgrid is laid out twice: first for the heights alone. Then
+its width is found again too, as what is in it can be as wide as its rows are high: see item_widths.
+
+Grid lanes have tracks in one direction only, and put each item into those that end first in the other one. Left out:
+grid-lanes-pack. https://drafts.csswg.org/css-grid-3/#grid-lanes-layout-algorithm
 */
 
 @(private)
@@ -23,6 +27,7 @@ Axis :: struct {
 	room:     f32, // or -1
 	sub:      bool, // the tracks are those of the grid around it
 	placed:   bool, // where they are is known
+	times:    int, // see lanes_repeat
 }
 
 @(private)
@@ -34,6 +39,11 @@ Plan :: struct {
 	kept:   int, // of Layout.columns
 	outer:  ^Plan, // Subgrid: that of the grid around it, or nil if only the widths are asked for
 	last:   ^Plan, // that was open before this one
+	lanes:  bool, // see lane_choose
+	lane:   int, // the axis with the tracks
+	back:   [2]bool, // see lanes_back
+	cursor: int, // tracks up to the end of the last item
+	slack:  f32, // two lanes that end this close to each other are as good
 }
 
 @(private)
@@ -47,6 +57,8 @@ TRACK_WORDS :: size_of(css.Track) / size_of(f32)
 plan_open :: proc "contextless" (l: ^Layout, p: ^Plan, box: u32, room, room_h: f32, inner := false) -> bool {
 	s, b := style(l, box), &l.boxes[box]
 	p.box, p.kept, p.last = box, l.column_count, l.plan
+	p.lanes, p.lane = lanes_is(l, box)
+	p.back = lanes_back(l, box)
 	p.axis[0].sub, p.axis[1].sub = sub_is(l, box, 0), sub_is(l, box, 1)
 	count := 0
 	for item := item_next(l, b.first); item != 0; item = item_next(l, l.boxes[item].next) {
@@ -74,7 +86,7 @@ plan_open :: proc "contextless" (l: ^Layout, p: ^Plan, box: u32, room, room_h: f
 		p.outer = l.plan
 	}
 	for &a, i in p.axis {
-		gap := s.length[.Column_Gap if i == 0 else .Row_Gap]
+		gap := axis_gap(l, box, i)
 		a.gap = length(gap, max(a.room, 0))
 		if a.sub {
 			_, span := item_tracks(b, i)
@@ -83,6 +95,9 @@ plan_open :: proc "contextless" (l: ^Layout, p: ^Plan, box: u32, room, room_h: f
 				a.gap = p.outer.axis[i].gap
 			}
 		}
+	}
+	if v := s.length[.Fit_Tolerance]; p.lanes { // https://drafts.csswg.org/css-grid-3/#fit-tolerance
+		p.slack = s.size if v.kind == .Normal else 1e9 if v.kind == .None else length(v, max(p.axis[1 - p.lane].room, 0))
 	}
 	l.plan = p
 	items_place(l, p)
@@ -105,6 +120,42 @@ plan_close :: proc "contextless" (l: ^Layout, p: ^Plan) {
 	l.column_count, l.plan = p.kept, p.last
 }
 
+// Whether the columns of a subgrid are the rows of the grid around it, as one of them has vertical writing. That is all
+// that counts of it: a grid that is vertical as a whole is laid out like any other, as its text is.
+// https://www.w3.org/TR/css-writing-modes-4/#orthogonal-flows
+@(private)
+is_turned :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	b := &l.boxes[box]
+	if b.kind != .Grid || l.boxes[b.parent].kind != .Grid {
+		return false
+	}
+	s := style(l, box)
+	rare := css.rare_of(l.c, s)
+	if !css.is_subgrid(l.c, rare.columns) && !css.is_subgrid(l.c, rare.rows) {
+		return false
+	}
+	crosses := (s.word[.Writing_Mode] == .Horizontal_Tb) != (style(l, b.parent).word[.Writing_Mode] == .Horizontal_Tb)
+	return crosses != is_turned(l, b.parent)
+}
+
+// Which of the properties are for an axis: those of the columns (0) or of the rows (1)
+@(private)
+axis_name :: proc "contextless" (l: ^Layout, box: u32, which: int) -> int {
+	return 1 - which if is_turned(l, box) else which
+}
+
+// The list of tracks for an axis
+@(private)
+axis_list :: proc "contextless" (l: ^Layout, box: u32, which: int) -> css.Span {
+	rare := css.rare_of(l.c, style(l, box))
+	return rare.columns if axis_name(l, box, which) == 0 else rare.rows
+}
+
+@(private)
+axis_gap :: proc "contextless" (l: ^Layout, box: u32, which: int) -> css.Len {
+	return style(l, box).length[.Column_Gap if axis_name(l, box, which) == 0 else .Row_Gap]
+}
+
 // -- Subgrids: https://www.w3.org/TR/css-grid-2/#subgrids --
 
 // Whether a box has the columns or the rows of the grid that it is an item of.
@@ -114,8 +165,12 @@ sub_is :: proc "contextless" (l: ^Layout, box: u32, which: int) -> bool {
 	if b.kind != .Grid || b.out || l.boxes[b.parent].kind != .Grid || contains(l, b) != .None {
 		return false
 	}
-	rare := css.rare_of(l.c, style(l, box))
-	return css.is_subgrid(l.c, rare.columns if which == 0 else rare.rows)
+	for at in ([2]u32{box, b.parent}) {
+		if lanes, lane := lanes_is(l, at); lanes && lane != which { // there are no tracks to share
+			return false
+		}
+	}
+	return css.is_subgrid(l.c, axis_list(l, box, which))
 }
 
 // Of a subgrid that is in the grid of the plan. One that does not say has that of the grid around it.
@@ -123,7 +178,7 @@ sub_is :: proc "contextless" (l: ^Layout, box: u32, which: int) -> bool {
 @(private)
 gap_of :: proc "contextless" (l: ^Layout, p: ^Plan, box: u32, which: int) -> f32 {
 	for at := box; at != p.box && at != 0; at = l.boxes[at].parent {
-		if v := style(l, at).length[.Column_Gap if which == 0 else .Row_Gap]; v.kind != .Normal {
+		if v := axis_gap(l, at, which); v.kind != .Normal {
 			return length(v, 0)
 		}
 	}
@@ -156,23 +211,58 @@ leaf_next :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, item: u32) ->
 }
 
 // The tracks of the plan that such a one is in, and what the subgrids around it add to its margins: their edges, or a half
-// of what their gap is larger. https://www.w3.org/TR/css-grid-2/#subgrid-item-contribution
+// of what their gap is larger. https://www.w3.org/TR/css-grid-2/#subgrid-item-contribution With lanes, its place or that of a
+// subgrid around it is only known once the tracks have their size: then it has a say in all where it could be, `shift` tracks
+// from the first one, and as if it was at both ends. https://drafts.csswg.org/css-grid-3/#track-sizing
 @(private)
-leaf_tracks :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, item: u32) -> (from, count: int, before, after: f32) {
-	from, count = item_tracks(&l.boxes[item], which)
-	for box := l.boxes[item].parent; box != p.box && box != 0; box = l.boxes[box].parent {
+leaf_tracks :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, item: u32, shift := 0) -> (from, count: int, before, after: f32) {
+	k := &l.boxes[item]
+	from, count = item_tracks(k, which)
+	all := tracks_around(l, p, which, item)
+	begins, ends, loose := k.loose || from == 0, k.loose || from + count >= all, k.loose
+	from = 0 if loose else from
+	for box := k.parent; box != p.box && box != 0; box = l.boxes[box].parent {
 		b := &l.boxes[box]
 		at, span := item_tracks(b, which)
 		half := (gap_of(l, p, box, which) - gap_of(l, p, b.parent, which)) / 2
 		first, last := edges_of(b, which)
-		before += first if from == 0 else half
-		after += last if from + count >= span else half
-		from += at
+		before += half if !begins else max(first, half) if loose else first
+		after += half if !ends else max(last, half) if loose else last
+		all = tracks_around(l, p, which, box)
+		if b.loose {
+			from, loose = 0, true
+		} else {
+			from += at
+			begins &&= at == 0
+			ends &&= at + span >= all
+		}
 	}
-	from = min(from, max(p.axis[which].count - 1, 0))
+	from = min(from + shift, max(p.axis[which].count - 1, 0))
 	return from, min(count, p.axis[which].count - from), before, after
 }
 
+// How many tracks the grid has that an item is right in.
+@(private)
+tracks_around :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, item: u32) -> int {
+	if parent := l.boxes[item].parent; parent != p.box {
+		_, count := item_tracks(&l.boxes[parent], which)
+		return count
+	}
+	return p.axis[which].count
+}
+
+// How many places there are for such a one: more than one with lanes.
+@(private)
+leaf_places :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, item: u32) -> int {
+	ways := 1
+	_, count := item_tracks(&l.boxes[item], which)
+	for box := item; box != p.box && box != 0; box = l.boxes[box].parent {
+		if l.boxes[box].loose {
+			ways = max(tracks_around(l, p, which, box) - count + 1, 1)
+		}
+	}
+	return ways
+}
 // Takes the tracks from the grid around it, from the corner of what is in the box.
 @(private)
 axis_take :: proc "contextless" (l: ^Layout, p: ^Plan, which: int) {
@@ -195,6 +285,256 @@ axis_take :: proc "contextless" (l: ^Layout, p: ^Plan, which: int) {
 	a.placed = true
 }
 
+// -- Lanes: https://drafts.csswg.org/css-grid-3/#grid-lanes-layout-algorithm --
+
+// Whether a box has lanes, and in which direction its tracks are beside each other: if the sheet does not say, rows only if
+// no columns are asked for. https://drafts.csswg.org/css-grid-3/#grid-lanes-direction
+@(private)
+lanes_is :: proc "contextless" (l: ^Layout, box: u32) -> (lanes: bool, lane: int) {
+	s := style(l, box)
+	if l.boxes[box].kind != .Grid || s.word[.Display] != .Grid_Lanes && s.word[.Display] != .Inline_Grid_Lanes {
+		return
+	}
+	#partial switch s.word[.Lanes_Direction] {
+	case .Normal:
+		rare := css.rare_of(l.c, s)
+		lane = 1 if rare.columns.count == 0 && rare.rows.count > 0 else 0
+	case .Row, .Row_Fill_Reverse, .Row_Both_Reverse, .Row_Track_Reverse: lane = 1
+	}
+	return true, axis_name(l, box, lane)
+}
+
+// The axes of a container that are backwards: with track-reverse, the last lanes are taken first, and with fill-reverse
+// they begin at the bottom or at the right. https://drafts.csswg.org/css-grid-3/#grid-lanes-direction
+@(private)
+lanes_back :: proc "contextless" (l: ^Layout, box: u32) -> (back: [2]bool) {
+	if lanes, lane := lanes_is(l, box); lanes {
+		#partial switch style(l, box).word[.Lanes_Direction] {
+		case .Row_Fill_Reverse, .Column_Fill_Reverse:   back[1 - lane] = true
+		case .Row_Track_Reverse, .Column_Track_Reverse: back[lane] = true
+		case .Row_Both_Reverse, .Column_Both_Reverse:   back = true
+		}
+	}
+	return
+}
+
+// flow-start is where the first item goes. https://drafts.csswg.org/css-grid-3/#alignment
+@(private)
+flow_word :: proc "contextless" (l: ^Layout, box: u32, which: int, word: css.Word) -> css.Word {
+	if word != .Flow_Start && word != .Flow_End {
+		return word
+	}
+	return .End if (word == .Flow_End) != lanes_back(l, box)[which] else .Start
+}
+
+// Works out how often repeat(auto-fill) is repeated if its tracks are as large as what is in them: as if each item was in
+// all of the places that it can have in the repeated ones. https://drafts.csswg.org/css-grid-3/#repeat-auto-fit
+@(private)
+lanes_repeat :: proc "contextless" (l: ^Layout, p: ^Plan, list: css.Span) {
+	a := &p.axis[p.lane]
+	a.explicit = min(css.tracks_read(l.c, style(l, p.box), list, a.room, a.gap, a.tracks, times = 1), len(a.tracks)) // what follows writes over these
+	is_open :: proc "contextless" (t: ^css.Track) -> bool {
+		return t.least.kind != .Length && t.most.kind != .Length
+	}
+	first, n, open := 0, 0, 0
+	used := f32(0) // by the others
+	for &t, i in a.tracks[:a.explicit] {
+		size := t.most if t.most.kind == .Length else t.least
+		t.base = max(length(size.len, a.room), 0) if size.kind == .Length else 0
+		if t.fills {
+			first = i if n == 0 else first
+			n += 1
+			open += 1 if is_open(&t) else 0
+		} else {
+			used += t.base
+		}
+	}
+	if open == 0 {
+		return
+	}
+	again := a.tracks[first:][:n]
+	for span := 1; span > 0; { // from the items that span least to those that span most
+		further := 0
+		for item := item_next(l, l.boxes[p.box].first); item != 0; item = item_next(l, l.boxes[item].next) {
+			_, count, _ := lines_resolve(l, p, item, p.lane)
+			if count > span {
+				further = min(further, count) if further > 0 else count
+			}
+			if count != span {
+				continue
+			}
+			least, most := lane_needs(l, p, item)
+			for from in 0 ..< n {
+				have, grows := a.gap * f32(count - 1), 0
+				small := true
+				for i in 0 ..< count {
+					t := &again[(from + i) % n]
+					have += t.base
+					grows += 1 if is_open(t) else 0
+					small &&= !is_open(t) || t.most.kind == .Min_Content
+				}
+				more := (least if small else most) - have
+				if more <= 0 || grows == 0 {
+					continue
+				}
+				for i in 0 ..< min(count, n) {
+					if t := &again[(from + i) % n]; is_open(t) {
+						t.base += more / f32(grows)
+						t.base = min(t.base, max(length(t.most.len, a.room), 0)) if t.most.kind == .Fit_Content else t.base
+					}
+				}
+			}
+		}
+		span = further
+	}
+	each := a.gap * f32(n)
+	for t in again {
+		each += t.base
+	}
+	left := a.room - used - a.gap * f32(a.explicit - n - 1)
+	a.times = clamp(int(left / max(each, 1) + 0.001), 1, css.TRACKS_MOST)
+}
+
+// How large an item wants its tracks to be, before anything is laid out
+@(private)
+lane_needs :: proc "contextless" (l: ^Layout, p: ^Plan, item: u32) -> (least, most: f32) {
+	k := &l.boxes[item]
+	if p.lane == 0 {
+		least, most, _ = item_widths(l, item)
+		return least + across(k.margin), most + across(k.margin)
+	}
+	room := max(p.axis[0].room, 0)
+	edges_make(l, item, room)
+	if k.kind == .Lines {
+		if may_repeat(l) {
+			flex_text(l, item, shrink(l, item, room))
+			l.laid += 1
+		}
+	} else if h, ok := height_from(l, item, .Height, -1); ok {
+		return h + upright(k.margin), h + upright(k.margin)
+	} else if may_repeat(l) {
+		w, sized := width_from(l, item, .Width, room)
+		lay_alone(l, item, room, width_limit(l, item, w if sized else shrink(l, item, room - across(k.margin)), room))
+	}
+	return k.h + upright(k.margin), k.h + upright(k.margin)
+}
+
+// How many tracks there are, and which items have a place.
+@(private)
+lanes_place :: proc "contextless" (l: ^Layout, p: ^Plan) {
+	a, other := &p.axis[p.lane], &p.axis[1 - p.lane]
+	other.tracks = other.tracks[:1]
+	other.tracks[0] = {}
+	other.count, other.explicit, other.before = 1, 0, 0
+	for &t in a.tracks {
+		t.gone = t.fits
+	}
+	first := item_next(l, l.boxes[p.box].first)
+	wanted := 0 // tracks, by those without a place: as if these stood one behind the other
+	for item := first; item != 0; item = item_next(l, l.boxes[item].next) {
+		k := &l.boxes[item]
+		at, _, fixed := lines_resolve(l, p, item, p.lane)
+		_, count := item_tracks(k, p.lane)
+		at = clamp(at + a.before, 0, len(a.tracks) - count) if fixed else 0
+		k.loose = !fixed
+		if p.lane == 0 {
+			k.column, k.row, k.rows = u16(at), 0, 1
+		} else {
+			k.row, k.column, k.columns = u16(at), 0, 1
+		}
+		a.count = max(a.count, at + count)
+		if fixed {
+			for &t in a.tracks[at:][:count] {
+				t.gone = false
+			}
+		} else {
+			wanted += count
+		}
+	}
+	for i in 0 ..< a.count {
+		if t := &a.tracks[a.count - 1 - i if p.back[p.lane] else i]; i < wanted {
+			t.gone = false
+		}
+	}
+}
+
+// Track.limit is from here on where a lane ends, with the gap behind it.
+@(private)
+lanes_begin :: proc "contextless" (p: ^Plan) {
+	p.cursor = 0
+	for &t in p.axis[p.lane].tracks {
+		t.limit = 0
+	}
+}
+
+// Finds the lanes for an item: from the last one on, the first of those that end nearly as early as any. Returns where
+// it begins in them. https://drafts.csswg.org/css-grid-3/#grid-lanes-layout-algorithm
+@(private)
+lane_choose :: proc "contextless" (l: ^Layout, p: ^Plan, item: u32) -> f32 {
+	k := &l.boxes[item]
+	a := &p.axis[p.lane]
+	from, count := item_tracks(k, p.lane)
+	end_of :: proc "contextless" (tracks: []css.Track) -> (end: f32) {
+		for t in tracks {
+			end = max(end, 1e9 if t.gone else t.limit)
+		}
+		return
+	}
+	if k.loose {
+		best := f32(1e9)
+		for at in 0 ..= a.count - count {
+			best = min(best, end_of(a.tracks[at:][:count]))
+		}
+		from = -1
+		for i in 0 ..= a.count - count { // tracks to pass over
+			at := a.count - count - i if p.back[p.lane] else i
+			if end_of(a.tracks[at:][:count]) <= best + p.slack && (from < 0 || i >= p.cursor) {
+				from = at
+				if i >= p.cursor {
+					break
+				}
+			}
+		}
+		from = max(from, 0)
+		if p.lane == 0 {
+			k.column = u16(from)
+		} else {
+			k.row = u16(from)
+		}
+	}
+	p.cursor = a.count - from if p.back[p.lane] else from + count
+	return end_of(a.tracks[from:][:count])
+}
+
+@(private)
+lane_fill :: proc "contextless" (l: ^Layout, p: ^Plan, item: u32, end: f32) {
+	from, count := item_tracks(&l.boxes[item], p.lane)
+	for &t in p.axis[p.lane].tracks[from:][:count] {
+		t.limit = end + p.axis[1 - p.lane].gap
+	}
+}
+
+// Where all of the lanes begin if there is more room than they are long. https://www.w3.org/TR/css-align-3/#distribution-block
+@(private)
+lanes_start :: proc "contextless" (word: css.Word, spare: f32, back: bool) -> f32 {
+	word := word
+	#partial switch word {
+	case .Flex_End: word = .End
+	case .Normal, .Stretch, .Space_Between: word = .End if back else .Start
+	}
+	at, _ := justify(word, spare, 1, false)
+	return at
+}
+
+// How long the longest one is
+@(private)
+lanes_end :: proc "contextless" (p: ^Plan) -> (end: f32) {
+	for t in p.axis[p.lane].tracks[:p.axis[p.lane].count] {
+		end = max(end, t.limit - p.axis[1 - p.lane].gap)
+	}
+	return
+}
+
 // -- Which cells an item is in: https://www.w3.org/TR/css-grid-1/#placement --
 
 // All lines with a name, from the first that the sheet names on. The sides of an area have one too, and a subgrid has the
@@ -212,12 +552,12 @@ lines_named :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, name: strin
 	for q := p; q != nil; q = q.outer {
 		s, a := style(l, q.box), &q.axis[which]
 		rare := css.rare_of(l.c, s)
-		list := rare.columns if which == 0 else rare.rows
+		list, name_of := axis_list(l, q.box, which), axis_name(l, q.box, which)
 		own: css.Line_Set
 		if a.sub {
 			css.subgrid_read(l.c, list, a.explicit + 1, name, &own)
 		} else {
-			css.tracks_read(l.c, s, list, a.room, a.gap, nil, name, &own)
+			css.tracks_read(l.c, s, list, a.room, a.gap, nil, name, &own, a.times)
 		}
 		for line in max(low, 0) ..= min(high, a.explicit) {
 			if css.line_has(&own, line) {
@@ -226,7 +566,7 @@ lines_named :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, name: strin
 		}
 		if area != "" {
 			_, _, x0, y0, x1, y1, found, _ := css.areas_read(l.c, rare.areas, area)
-			from, to := x0 if which == 0 else y0, x1 if which == 0 else y1
+			from, to := x0 if name_of == 0 else y0, x1 if name_of == 0 else y1
 			if found && from < high && to > low {
 				css.line_add(&set, clamp(to if is_end else from, low, high) - low)
 			}
@@ -305,10 +645,11 @@ lines_resolve :: proc "contextless" (l: ^Layout, p: ^Plan, item: u32, which: int
 		return
 	}
 	rare := css.rare_of(l.c, style(l, item))
-	first, _ := css.line_read(l.c, rare.lines[which * 2])
-	last, _ := css.line_read(l.c, rare.lines[which * 2 + 1])
+	lines := axis_name(l, p.box, which) * 2 // those of the grid that the item is in
+	first, _ := css.line_read(l.c, rare.lines[lines])
+	last, _ := css.line_read(l.c, rare.lines[lines + 1])
 	if !first.spans && !last.spans && sub_is(l, item, which) { // https://www.w3.org/TR/css-grid-2/#subgrid-listing
-		names, _ := css.subgrid_read(l.c, rare.columns if which == 0 else rare.rows)
+		names, _ := css.subgrid_read(l.c, axis_list(l, item, which))
 		last = {spans = true, number = names - 1} if last == {} else last
 		first = {spans = true, number = names - 1} if first == {} else first
 	}
@@ -353,7 +694,7 @@ cells_free :: proc "contextless" (p: ^Plan, column, row, columns, rows: int) -> 
 items_place :: proc "contextless" (l: ^Layout, p: ^Plan) {
 	s := style(l, p.box)
 	rare := css.rare_of(l.c, s)
-	lists := [2]css.Span{rare.columns, rare.rows}
+	lists := [2]css.Span{axis_list(l, p.box, 0), axis_list(l, p.box, 1)}
 	area_columns, area_rows, _, _, _, _, _, _ := css.areas_read(l.c, rare.areas)
 	named: [2]int
 	for &a, i in p.axis {
@@ -365,8 +706,11 @@ items_place :: proc "contextless" (l: ^Layout, p: ^Plan) {
 			a.count = a.explicit
 			continue
 		}
-		named[i] = css.tracks_read(l.c, s, lists[i], a.room, a.gap, a.tracks)
-		a.explicit = min(max(named[i], area_columns if i == 0 else area_rows), len(a.tracks))
+		if p.lanes && p.lane == i && a.room >= 0 {
+			lanes_repeat(l, p, lists[i])
+		}
+		named[i] = css.tracks_read(l.c, s, lists[i], a.room, a.gap, a.tracks, times = a.times)
+		a.explicit = min(max(named[i], area_columns if axis_name(l, p.box, i) == 0 else area_rows), len(a.tracks))
 		a.count = a.explicit
 	}
 	first := l.boxes[p.box].first
@@ -394,7 +738,7 @@ items_place :: proc "contextless" (l: ^Layout, p: ^Plan) {
 			}
 		}
 		more: [8]css.Track
-		count := css.tracks_read(l.c, s, rare.auto_columns if i == 0 else rare.auto_rows, a.room, a.gap, more[:])
+		count := css.tracks_read(l.c, s, rare.auto_columns if axis_name(l, p.box, i) == 0 else rare.auto_rows, a.room, a.gap, more[:])
 		if count == 0 {
 			more[0].least.kind, more[0].most.kind = .Auto, .Auto
 			count = 1
@@ -408,8 +752,12 @@ items_place :: proc "contextless" (l: ^Layout, p: ^Plan) {
 		}
 		a.count = min(a.count + a.before, len(a.tracks))
 	}
+	if p.lanes {
+		lanes_place(l, p)
+		return
+	}
 	flow := s.word[.Grid_Flow]
-	major := 0 if flow == .Column || flow == .Column_Dense else 1 // the direction that grows
+	major := axis_name(l, p.box, 0 if flow == .Column || flow == .Column_Dense else 1) // the direction that grows
 	dense := flow == .Dense || flow == .Column_Dense
 	set :: proc "contextless" (l: ^Layout, p: ^Plan, item: u32, column, row: int) {
 		k := &l.boxes[item]
@@ -530,6 +878,45 @@ Needs :: struct {
 	bare: f32, // if the item can be smaller than what is in it
 }
 
+// How high the rows of an item are, if they are known and those of the grid around it, or -1.
+@(private)
+rows_high :: proc "contextless" (l: ^Layout, item: u32) -> f32 {
+	k, p := &l.boxes[item], l.plan
+	if p == nil || p.box != k.parent || !p.axis[1].placed || !p.axis[1].sub && !sub_is(l, item, 1) {
+		return -1
+	}
+	_, high := area_of(&p.axis[1], k, 1)
+	return high
+}
+
+// Finds how wide an item wants to be: again if it has rows of this grid, and those are known by now. What is in it can be
+// as wide as they are high. https://drafts.csswg.org/css-grid-3/#subgrids
+@(private)
+item_widths :: proc "contextless" (l: ^Layout, item: u32) -> (least, most: f32, by_height: bool) {
+	k := &l.boxes[item]
+	high := rows_high(l, item)
+	if sub_is(l, item, 1) {
+		if k.sized && abs(k.within - high) > 0.01 && may_repeat(l) {
+			k.sized = false
+			l.laid += 1
+		}
+		k.within = high if !k.sized else k.within
+	}
+	widths_find(l, item)
+	ratio := ratio_of(l, item)
+	if s := style(l, item); high >= 0 && ratio > 0 && s.length[.Width].kind == .Auto && !sub_is(l, item, 1) {
+		h, ok := height_from(l, item, .Height, high)
+		if align := align_of(l, k.parent, item); !ok && s.length[.Height].kind == .Auto && (align == .Normal || align == .Stretch) {
+			h, ok = max(high - upright(k.margin), 0), true // https://www.w3.org/TR/css-sizing-4/#aspect-ratio
+		}
+		if ok {
+			w := width_limit(l, item, width_by(l, item, ratio, height_limit(l, item, h, high)), -1)
+			return w, w, true
+		}
+	}
+	return k.least, k.most, false
+}
+
 // What an item wants of its tracks, with `more` around it. The heights are those that it has when its width is known.
 @(private)
 item_needs :: proc "contextless" (l: ^Layout, item: u32, which: int, more: f32) -> Needs {
@@ -552,13 +939,16 @@ item_needs :: proc "contextless" (l: ^Layout, item: u32, which: int, more: f32) 
 		}
 		return n
 	}
-	widths_find(l, item)
+	least, most, by_height := item_widths(l, item)
 	extra := across(k.margin) + more
-	n := Needs{k.least + extra, k.least + extra, k.most + extra, k.least + extra}
+	n := Needs{least + extra, least + extra, most + extra, least + extra}
 	// https://www.w3.org/TR/css-grid-1/#min-size-auto
 	if s := style(l, item); k.kind != .Lines && s.length[.Min_Width].kind == .Auto && is_open(s.length[.Width]) {
 		n.bare = across(k.pad) + extra
 		n.auto = n.bare if scrolls(s.word[.Overflow_X]) else n.auto
+	} else if by_height { // https://www.w3.org/TR/css-grid-1/#minimum-contribution
+		n.auto = width_limit(l, item, across(k.pad), -1) + extra
+		n.bare = n.auto
 	}
 	return n
 }
@@ -608,62 +998,64 @@ axis_size :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, room: f32, fi
 	for span := 1; span > 0; {
 		further := 0
 		for item := first; item != 0; item = leaf_next(l, p, which, item) {
-			from, count, before, after := leaf_tracks(l, p, which, item)
-			if count > 1 && sub_is(l, item, which) { // its edges alone: https://www.w3.org/TR/css-grid-2/#subgrid-edge-placeholders
-				if span == 1 {
-					first, last := edges_of(&l.boxes[item], which)
-					first, last = first + before, last + after
-					fit(&tracks[from], {first, first, first, first}, room, of)
-					fit(&tracks[from + count - 1], {last, last, last, last}, room, of)
+			for shift in 0 ..< leaf_places(l, p, which, item) {
+				from, count, before, after := leaf_tracks(l, p, which, item, shift)
+				if count > 1 && sub_is(l, item, which) { // its edges alone: https://www.w3.org/TR/css-grid-2/#subgrid-edge-placeholders
+					if span == 1 {
+						first, last := edges_of(&l.boxes[item], which)
+						first, last = first + before, last + after
+						fit(&tracks[from], {first, first, first, first}, room, of)
+						fit(&tracks[from + count - 1], {last, last, last, last}, room, of)
+					}
+					continue
 				}
-				continue
-			}
-			if count > span {
-				further = min(further, count) if further > 0 else count
-			}
-			if count != span {
-				continue
-			}
-			needs := item_needs(l, item, which, before + after)
-			mine := tracks[from:][:count]
-			if count == 1 {
-				fit(&mine[0], needs, room, of)
-				continue
-			}
-			has_fr := false
-			for t in mine {
-				has_fr |= t.most.kind == .Fr
-			}
-			grows, limits := 0, 0
-			weight := f32(0)
-			have := tracks_sum(a, mine)
-			want := needs.bare if has_fr && !p.narrow else needs.auto // https://www.w3.org/TR/css-grid-1/#min-size-auto
-			for t in mine {
-				if !is_fixed(t.least, of) && !t.gone && (!has_fr || t.most.kind == .Fr) {
-					grows += 1
-					weight += t.most.fr
-					want = max(want, needs.most) if t.least.kind == .Max_Content else want
+				if count > span {
+					further = min(further, count) if further > 0 else count
 				}
-				if !is_fixed(t.most, of) && t.most.kind != .Fr && !t.gone {
-					limits += 1
+				if count != span {
+					continue
 				}
-			}
-			// https://www.w3.org/TR/css-grid-1/#extra-space
-			if more := want - have; more > 0 && grows > 0 {
-				for &t in mine {
+				needs := item_needs(l, item, which, before + after)
+				mine := tracks[from:][:count]
+				if count == 1 {
+					fit(&mine[0], needs, room, of)
+					continue
+				}
+				has_fr := false
+				for t in mine {
+					has_fr |= t.most.kind == .Fr
+				}
+				grows, limits := 0, 0
+				weight := f32(0)
+				have := tracks_sum(a, mine)
+				want := needs.bare if has_fr && !p.narrow else needs.auto // https://www.w3.org/TR/css-grid-1/#min-size-auto
+				for t in mine {
 					if !is_fixed(t.least, of) && !t.gone && (!has_fr || t.most.kind == .Fr) {
-						t.base += more * (t.most.fr / weight if has_fr && weight > 0 else 1 / f32(grows))
+						grows += 1
+						weight += t.most.fr
+						want = max(want, needs.most) if t.least.kind == .Max_Content else want
+					}
+					if !is_fixed(t.most, of) && t.most.kind != .Fr && !t.gone {
+						limits += 1
 					}
 				}
-			}
-			have_limit := gaps_of(a, mine)
-			for t in mine {
-				have_limit += max(t.limit, t.base)
-			}
-			if more := needs.most - have_limit; more > 0 && limits > 0 && !has_fr {
-				for &t in mine {
-					if !is_fixed(t.most, of) && !t.gone {
-						t.limit = max(t.limit, t.base) + more / f32(limits)
+				// https://www.w3.org/TR/css-grid-1/#extra-space
+				if more := want - have; more > 0 && grows > 0 {
+					for &t in mine {
+						if !is_fixed(t.least, of) && !t.gone && (!has_fr || t.most.kind == .Fr) {
+							t.base += more * (t.most.fr / weight if has_fr && weight > 0 else 1 / f32(grows))
+						}
+					}
+				}
+				have_limit := gaps_of(a, mine)
+				for t in mine {
+					have_limit += max(t.limit, t.base)
+				}
+				if more := needs.most - have_limit; more > 0 && limits > 0 && !has_fr {
+					for &t in mine {
+						if !is_fixed(t.most, of) && !t.gone {
+							t.limit = max(t.limit, t.base) + more / f32(limits)
+						}
 					}
 				}
 			}
@@ -730,17 +1122,19 @@ fr_find :: proc "contextless" (l: ^Layout, p: ^Plan, which: int, tracks: []css.T
 			}
 		}
 		for item := item_next(l, l.boxes[p.box].first); item != 0; item = leaf_next(l, p, which, item) {
-			from, count, before, after := leaf_tracks(l, p, which, item)
-			sum, others := f32(0), gaps_of(a, tracks[from:][:count])
-			for t in tracks[from:][:count] {
-				if t.most.kind == .Fr {
-					sum += t.most.fr
-				} else {
-					others += t.base
+			for shift in 0 ..< leaf_places(l, p, which, item) {
+				from, count, before, after := leaf_tracks(l, p, which, item, shift)
+				sum, others := f32(0), gaps_of(a, tracks[from:][:count])
+				for t in tracks[from:][:count] {
+					if t.most.kind == .Fr {
+						sum += t.most.fr
+					} else {
+						others += t.base
+					}
 				}
-			}
-			if sum > 0 {
-				fr = max(fr, (item_needs(l, item, which, before + after).most - others) / max(sum, 1))
+				if sum > 0 {
+					fr = max(fr, (item_needs(l, item, which, before + after).most - others) / max(sum, 1))
+				}
 			}
 		}
 		return
@@ -778,6 +1172,40 @@ grid_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) {
 		return
 	}
 	defer plan_close(l, &p)
+	if rows := &p.axis[1]; rows.sub && p.outer != nil && p.outer.axis[1].placed {
+		axis_take(l, &p, 1)
+	} else if !rows.sub && p.lanes && p.lane == 1 { // what is in a subgrid can be as wide as its rows are high
+		asks := false
+		for item := item_next(l, l.boxes[box].first); item != 0; item = item_next(l, l.boxes[item].next) {
+			asks ||= sub_is(l, item, 1)
+		}
+		if asks && may_repeat(l) {
+			for item := item_next(l, l.boxes[box].first); item != 0; item = item_next(l, l.boxes[item].next) {
+				_, wide, _ := item_widths(l, item)
+				if l.boxes[item].kind == .Lines {
+					flex_text(l, item, wide)
+				} else {
+					lay_alone(l, item, 0, wide)
+				}
+				l.boxes[item].base = 0
+			}
+			axis_size(l, &p, 1, -1, false)
+			tracks_place(rows, -1, .Start)
+			rows.placed = true
+		}
+	}
+	if p.lanes && p.lane == 1 { // the items stand beside each other
+		for i in 0 ..< 2 {
+			lanes_begin(&p)
+			for item := item_next(l, l.boxes[box].first); item != 0; item = item_next(l, l.boxes[item].next) {
+				at := lane_choose(l, &p, item)
+				small, large, _ := item_widths(l, item)
+				lane_fill(l, &p, item, at + (small if i == 0 else large) + across(l.boxes[item].margin))
+			}
+			least, most = lanes_end(&p) if i == 0 else least, lanes_end(&p)
+		}
+		return least, max(most, least)
+	}
 	a := &p.axis[0]
 	p.narrow = true
 	axis_size(l, &p, 0, 0, false) // with no room at all, each has what it cannot do without
@@ -839,49 +1267,83 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 	defer plan_close(l, &p)
 	columns, rows := &p.axis[0], &p.axis[1]
 	waiting := u32(l.waiting_count)
+	contents := [2]css.Word{s.word[.Justify_Content], s.word[.Align_Content]}
+	if axis_name(l, box, 0) == 1 {
+		contents = {contents[1], contents[0]}
+	}
+	contents = {flow_word(l, box, 0, contents[0]), flow_word(l, box, 1, contents[1])}
 	fills :: proc "contextless" (word: css.Word) -> bool {
 		return word == .Normal || word == .Stretch
 	}
-	if columns.sub && p.outer != nil && p.outer.axis[0].placed {
+	under, beside := p.lanes && p.lane == 0, p.lanes && p.lane == 1 // how the items of a lane stand
+	takes := rows.sub && p.outer != nil
+	if takes && p.outer.axis[1].placed { // the columns can depend on them
+		axis_take(l, &p, 1)
+	}
+	if beside {
+		columns.tracks[0].base, columns.placed = room, true
+	} else if columns.sub && p.outer != nil && p.outer.axis[0].placed {
 		axis_take(l, &p, 0)
 	} else {
-		axis_size(l, &p, 0, room, fills(s.word[.Justify_Content]))
-		tracks_place(columns, room, s.word[.Justify_Content])
+		axis_size(l, &p, 0, room, fills(contents[0]))
+		tracks_place(columns, room, contents[0])
 		columns.placed = true
 	}
 	first := item_next(l, b.first)
-	for item := first; item != 0; item = item_next(l, l.boxes[item].next) {
-		grid_item_lay(l, &p, item, -1)
+	if under {
+		lanes_begin(&p)
 	}
-	takes := rows.sub && p.outer != nil
-	if !takes { // else the grid around it has done that
+	for item := first; item != 0; item = item_next(l, l.boxes[item].next) {
+		if !under {
+			grid_item_lay(l, &p, item, -1)
+			continue
+		}
+		at := lane_choose(l, &p, item)
+		grid_item_lay(l, &p, item, inside) // a part of its height is one of the whole container
+		k := &l.boxes[item]
+		k.y = at
+		lane_fill(l, &p, item, at + k.h + upright(k.margin))
+	}
+	if under { // one track for all of it
+		rows.tracks[0].base, rows.placed = lanes_end(&p), true
+	}
+	if !takes && !under { // else the grid around it has done that
 		baselines_share(l, &p)
 	}
-	if takes && p.outer.axis[1].placed {
-		axis_take(l, &p, 1)
-	} else {
+	if !(takes && rows.placed) && !under {
 		axis_size(l, &p, 1, -1, false)
 	}
 	natural := tracks_sum(rows, rows.tracks[:rows.count])
+	if gives && natural > inside && contains(l, b) != .Both { // before it is shared out
+		inside = natural
+		known = natural + upright(b.pad)
+	}
 	high := inside
 	if takes {
 		high = max(high, 0)
 	} else if inside < 0 { // Then the parts are of what follows without them: https://www.w3.org/TR/css-grid-1/#algo-overview
 		high = max(height_limit(l, box, natural + upright(b.pad), height_around) - upright(b.pad), 0)
-		rows.gap = length(s.length[.Row_Gap], high)
+		rows.gap = length(axis_gap(l, box, 1), high)
 	}
 	bottom := high
-	if !takes {
-		axis_size(l, &p, 1, high, fills(s.word[.Align_Content]))
-		bottom = tracks_place(rows, high, s.word[.Align_Content])
+	if under {
+		bottom = max(high, natural)
+		rows.tracks[0].at = lanes_start(contents[1], high - natural, p.back[1])
+	} else if !takes {
+		axis_size(l, &p, 1, high, fills(contents[1]))
+		bottom = tracks_place(rows, high, contents[1])
 		bottom = max(bottom, high) if is_known else high
 		rows.placed = true
 	} else if !rows.placed { // only the heights of the items count, and those stay as they are
 		bottom = tracks_place(rows, -1, .Start)
 	}
+	if beside {
+		lanes_begin(&p)
+	}
 	b.baseline, b.last_line = -1, -1
 	for item := first; item != 0; item = item_next(l, l.boxes[item].next) {
 		k := &l.boxes[item]
+		start := lane_choose(l, &p, item) if beside else k.y
 		area_x, area_w := area_of(columns, k, 0)
 		area_y, area_h := area_of(rows, k, 1)
 		ks := style(l, item)
@@ -893,14 +1355,14 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 				grid_item_lay(l, &p, item, area_h)
 			}
 			k.h = max(area_h - upright(k.margin), 0) if rows.placed else k.h
-		} else if rows.placed && is_box && (ks.length[.Height].part != 0 || ks.length[.Max_Height].part != 0) && may_repeat(l) {
+		} else if rows.placed && !under && is_box && (ks.length[.Height].part != 0 || ks.length[.Max_Height].part != 0) && may_repeat(l) {
 			grid_item_lay(l, &p, item, area_h)
 		}
 		// https://www.w3.org/TR/css-grid-1/#alignment
 		spare := area_h - k.h - upright(k.margin)
 		top, down := is_box && ks.length[.Margin_Top].kind == .Auto, is_box && ks.length[.Margin_Bottom].kind == .Auto
-		y := f32(0)
-		stays := sub_y || !rows.placed // a subgrid fills its area: https://www.w3.org/TR/css-grid-2/#subgrid-box-alignment
+		y := start if under else 0
+		stays := sub_y || !rows.placed || under // a subgrid fills its area: https://www.w3.org/TR/css-grid-2/#subgrid-box-alignment
 		if (top || down) && !stays {
 			y = max(spare, 0) / (2 if top && down else 1) if top else 0
 		} else if !stays {
@@ -926,8 +1388,10 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 		}
 		spare = area_w - k.w - across(k.margin)
 		left, right := is_box && ks.length[.Margin_Left].kind == .Auto, is_box && ks.length[.Margin_Right].kind == .Auto
-		x := f32(0)
-		if (left || right) && !sub_x {
+		x := start if beside else 0
+		if beside {
+			lane_fill(l, &p, item, x + k.w + across(k.margin))
+		} else if (left || right) && !sub_x {
 			x = max(spare, 0) / (2 if left && right else 1) if left else 0
 		} else if !sub_x {
 			#partial switch aligned(justify_of(l, box, item), spare) {
@@ -935,9 +1399,23 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 			case .End, .Flex_End, .Self_End, .Right: x = spare
 			}
 		}
+		if under && p.back[1] {
+			y = area_h - y - k.h - upright(k.margin)
+		}
 		k.x = b.pad[.Left] + area_x + k.margin[.Left] + x
 		k.y = b.pad[.Top] + area_y + k.margin[.Top] + y
 		baseline_take(b, k)
+	}
+	if beside {
+		end := lanes_end(&p)
+		at := lanes_start(contents[0], room - end, p.back[0])
+		for item := first; item != 0; item = item_next(l, l.boxes[item].next) {
+			k := &l.boxes[item]
+			if p.back[0] { // k.x has the padding and a margin in it
+				k.x = 2 * b.pad[.Left] + end + k.margin[.Left] - k.margin[.Right] - k.x - k.w
+			}
+			k.x += at
+		}
 	}
 	if contains(l, b) == .Both {
 		bottom, gives = 0, false
@@ -991,11 +1469,14 @@ areas_give :: proc "contextless" (l: ^Layout, p: ^Plan) {
 @(private)
 area_named :: proc "contextless" (l: ^Layout, p: ^Plan, box: u32, which: int, start, low, high: f32) -> (from, to: f32) {
 	a := &p.axis[which]
+	if p.lanes && which != p.lane { // there are no lines
+		return low, high
+	}
 	rare := css.rare_of(l.c, style(l, box))
 	lines: [2]css.Line
 	at: [2]int
 	for &line, i in lines {
-		line, _ = css.line_read(l.c, rare.lines[which * 2 + i])
+		line, _ = css.line_read(l.c, rare.lines[axis_name(l, p.box, which) * 2 + i])
 		number, ok := line_at(l, p, which, line, i == 1)
 		at[i] = a.before + number if ok else -1
 	}
@@ -1030,13 +1511,19 @@ baseline_own :: proc "contextless" (l: ^Layout, b: ^Box, first: u32) {
 
 @(private)
 justify_of :: proc "contextless" (l: ^Layout, box, item: u32) -> css.Word {
+	return flow_word(l, box, 0, item_word(l, box, item, axis_name(l, box, 0)))
+}
+
+// How an item stands: in the direction of the lines (0) or across it (1)
+@(private)
+item_word :: proc "contextless" (l: ^Layout, box, item: u32, name: int) -> css.Word {
 	k := &l.boxes[item]
 	if k.kind != .Lines {
-		if own := l.c.styles[k.style].word[.Justify_Self]; own != .Auto {
+		if own := l.c.styles[k.style].word[.Justify_Self if name == 0 else .Align_Self]; own != .Auto {
 			return own
 		}
 	}
-	return style(l, box).word[.Justify_Items]
+	return style(l, box).word[.Justify_Items if name == 0 else .Align_Items]
 }
 
 // How far down the items of a row go, so that their first lines stand on one: Box.base.
@@ -1070,10 +1557,11 @@ baselines_share :: proc "contextless" (l: ^Layout, p: ^Plan) {
 grid_item_lay :: proc "contextless" (l: ^Layout, p: ^Plan, item: u32, high: f32) {
 	k := &l.boxes[item]
 	_, room := area_of(&p.axis[0], k, 0)
+	beside := p.lanes && p.lane == 1 // then it is as wide as it wants to be
 	if k.kind == .Lines {
 		word := justify_of(l, p.box, item)
 		w := room
-		if word != .Normal && word != .Stretch {
+		if beside || word != .Normal && word != .Stretch {
 			w = shrink(l, item, room)
 		}
 		flex_text(l, item, w)
@@ -1095,16 +1583,17 @@ grid_item_lay :: proc "contextless" (l: ^Layout, p: ^Plan, item: u32, high: f32)
 		}
 		if !ok {
 			word := justify_of(l, p.box, item)
-			if (word == .Normal || word == .Stretch) && ks.length[.Margin_Left].kind != .Auto && ks.length[.Margin_Right].kind != .Auto {
+			if !beside && (word == .Normal || word == .Stretch) && ks.length[.Margin_Left].kind != .Auto && ks.length[.Margin_Right].kind != .Auto {
 				w = room - across(k.margin)
 			} else {
-				w = shrink(l, item, room - across(k.margin))
+				least, most, _ := item_widths(l, item)
+				w = min(max(least, room - across(k.margin)), most)
 				edges_make(l, item, room)
 			}
 		}
 		w = width_limit(l, item, w, room)
 		edges_make(l, item, room)
-	} else if ks := style(l, item); k.kind == .Picture && justify_of(l, p.box, item) == .Stretch && ks.length[.Width].kind == .Auto &&
+	} else if ks := style(l, item); k.kind == .Picture && !beside && justify_of(l, p.box, item) == .Stretch && ks.length[.Width].kind == .Auto &&
 	   ks.length[.Margin_Left].kind != .Auto && ks.length[.Margin_Right].kind != .Auto {
 		w = width_limit(l, item, room - across(k.margin), room)
 		lay_alone(l, item, room, w, height_around = high)

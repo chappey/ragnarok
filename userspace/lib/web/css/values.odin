@@ -523,6 +523,30 @@ flex_wrap_read :: proc "contextless" (pieces: []Piece) -> (word: Word, ok: bool)
 	return
 }
 
+// normal | [ row | column ] [ fill-reverse || track-reverse ]?: https://drafts.csswg.org/css-grid-3/#grid-lanes-direction
+@(private)
+lanes_direction_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (word: Word, ok: bool) {
+	word = pieces[0].d.word
+	if pieces[0].d.kind != .Word || word != .Normal && word != .Row && word != .Column || word == .Normal && len(pieces) > 1 {
+		return
+	}
+	fill, track := false, false
+	for piece in pieces[1:] {
+		switch name := text_of(c, piece.name); {
+		case piece.comma || piece.slash: return
+		case html.same(name, "fill-reverse") && !fill: fill = true
+		case html.same(name, "track-reverse") && !track: track = true
+		case: return
+		}
+	}
+	switch {
+	case fill && track: word = .Row_Both_Reverse if word == .Row else .Column_Both_Reverse
+	case fill: word = .Row_Fill_Reverse if word == .Row else .Column_Fill_Reverse
+	case track: word = .Row_Track_Reverse if word == .Row else .Column_Track_Reverse
+	}
+	return word, true
+}
+
 @(private)
 longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []Piece) -> bool {
 	if len(pieces) == 0 {
@@ -532,6 +556,11 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 	at := int(property)
 	if property == of_word(.Flex_Wrap) {
 		word := flex_wrap_read(pieces) or_return
+		put(c, property, {kind = .Word, word = word})
+		return true
+	}
+	if property == of_word(.Lanes_Direction) {
+		word := lanes_direction_read(c, pieces) or_return
 		put(c, property, {kind = .Word, word = word})
 		return true
 	}
@@ -600,7 +629,7 @@ length_fits :: proc "contextless" (p: Lengths, d: ^Decl) -> bool {
 		#partial switch p {
 		case .Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width: return d.kind == .Length && d.number >= 0
 		case .Width, .Height, .Min_Width, .Min_Height, .Max_Width, .Max_Height, .Padding_Top, .Padding_Right, .Padding_Bottom,
-		     .Padding_Left, .Flex_Basis, .Row_Gap, .Column_Gap: return d.number >= 0 || d.kind == .Percent && d.color != 0
+		     .Padding_Left, .Flex_Basis, .Row_Gap, .Column_Gap, .Fit_Tolerance: return d.number >= 0 || d.kind == .Percent && d.color != 0
 		}
 		return true
 	case .Number:
@@ -610,7 +639,7 @@ length_fits :: proc "contextless" (p: Lengths, d: ^Decl) -> bool {
 		}
 		// https://quirks.spec.whatwg.org/#the-unitless-length-quirk
 		#partial switch p {
-		case .Flex_Basis, .Row_Gap, .Column_Gap: return false
+		case .Flex_Basis, .Row_Gap, .Column_Gap, .Fit_Tolerance: return false
 		}
 		return false
 	case .Word:
@@ -620,6 +649,7 @@ length_fits :: proc "contextless" (p: Lengths, d: ^Decl) -> bool {
 		case .Max_Width, .Max_Height: return d.word == .None || d.word == .Min_Content || d.word == .Max_Content || d.word == .Fit_Content
 		case .Top, .Right, .Bottom, .Left, .Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left: return d.word == .Auto
 		case .Row_Gap, .Column_Gap: return d.word == .Normal
+		case .Fit_Tolerance: return d.word == .Normal || d.word == .Infinite
 		case .Letter_Spacing, .Word_Spacing:
 			ok := d.word == .Normal
 			d.kind, d.number, d.unit = .Length, 0, .Px

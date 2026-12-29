@@ -65,7 +65,7 @@ Lengths :: enum u8 {
 	Padding_Top, Padding_Right, Padding_Bottom, Padding_Left,
 	Border_Top_Width, Border_Right_Width, Border_Bottom_Width, Border_Left_Width,
 	Radius_Top_Left, Radius_Top_Right, Radius_Bottom_Right, Radius_Bottom_Left,
-	Flex_Basis, Row_Gap, Column_Gap,
+	Flex_Basis, Row_Gap, Column_Gap, Fit_Tolerance,
 	Background_X, Background_Y,
 	Vertical_Shift, // with the word baseline
 	Text_Indent, Letter_Spacing, Word_Spacing, Spacing_X, Spacing_Y, // the last two: border-spacing
@@ -79,15 +79,17 @@ Words :: enum u8 {
 	Table_Layout, Vertical_Align, Background_Repeat, Background_Attachment,
 	Visibility, Font_Style, Text_Align, Text_Align_Last, Text_Transform, White_Space, Overflow_Wrap, Word_Break,
 	List_Style_Type, List_Style_Position, Border_Collapse, Caption_Side, Justify_Items, Justify_Self, Grid_Flow,
+	Lanes_Direction, // which way grid lanes run, and what in them is backwards
 	Clip, Clip_Path, // hidden if they leave nothing
 	Text_Overflow,
 	Box_Orient, // of a -webkit-box, vertical or horizontal
 	Pointer_Events, // none if it lets the pointer through
 	Scrollbar_Width,
+	Writing_Mode, // for the axes of subgrids alone: text is never vertical here
 }
 WORDS_INHERITED :: bit_set[Words; u64] {
 	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .List_Style_Type,
-	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events,
+	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events, .Writing_Mode,
 }
 
 Colors :: enum u8 {

@@ -32,7 +32,7 @@ INITIAL :: proc "contextless" () -> (s: Style) {
 		#partial switch p {
 		case .Width, .Height, .Min_Width, .Min_Height, .Top, .Right, .Bottom, .Left, .Flex_Basis: l.kind = .Auto
 		case .Max_Width, .Max_Height: l.kind = .None
-		case .Row_Gap, .Column_Gap: l.kind = .Normal
+		case .Row_Gap, .Column_Gap, .Fit_Tolerance: l.kind = .Normal
 		case .Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width: l.px = 3
 		}
 	}
@@ -65,6 +65,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Justify_Items: return .Normal
 	case .Justify_Self: return .Auto
 	case .Grid_Flow: return .Row
+	case .Lanes_Direction: return .Normal
 	case .Vertical_Align: return .Baseline
 	case .Background_Repeat: return .Repeat
 	case .Background_Attachment: return .Scroll
@@ -76,6 +77,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Text_Overflow: return .Clip
 	case .Box_Orient: return .Horizontal
 	case .Pointer_Events, .Scrollbar_Width: return .Auto
+	case .Writing_Mode: return .Horizontal_Tb
 	}
 	return .None
 }
@@ -519,7 +521,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		blockify(s)
 	}
 	#partial switch from.word[.Display] {
-	case .Flex, .Inline_Flex, .Grid, .Inline_Grid:
+	case .Flex, .Inline_Flex, .Grid, .Inline_Grid, .Grid_Lanes, .Inline_Grid_Lanes:
 		blockify(s)
 		s.word[.Float] = .None
 	}
@@ -562,6 +564,7 @@ blockify :: proc "contextless" (s: ^Style) {
 	     .Table_Caption, .Table_Column, .Table_Column_Group: s.word[.Display] = .Block
 	case .Inline_Flex:  s.word[.Display] = .Flex
 	case .Inline_Grid:  s.word[.Display] = .Grid
+	case .Inline_Grid_Lanes: s.word[.Display] = .Grid_Lanes
 	case .Inline_Table: s.word[.Display] = .Table
 	}
 }
@@ -612,7 +615,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 			case .Min_Content: l^ = {kind = .Min_Content}
 			case .Max_Content, .Content: l^ = {kind = .Max_Content}
 			case .Fit_Content: l^ = {kind = .Fit_Content}
-			case .None:        l^ = {kind = .None}
+			case .None, .Infinite: l^ = {kind = .None}
 			case .Normal:      l^ = {kind = .Normal}
 			case:              l^ = {kind = .Auto}
 			}

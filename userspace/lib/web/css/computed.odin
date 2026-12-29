@@ -15,7 +15,7 @@ as they are in the sheet are given like that, and most shorthands are empty.
 @(private = "file", rodata)
 CONSTANT := [?][2]string {
 	{"transition-duration", "0s"}, {"transition-delay", "0s"}, {"transition-property", "all"}, {"transition-timing-function", "ease"},
-	{"transition", "all"}, {"direction", "ltr"}, {"writing-mode", "horizontal-tb"}, {"filter", "none"}, {"backdrop-filter", "none"},
+	{"transition", "all"}, {"direction", "ltr"}, {"filter", "none"}, {"backdrop-filter", "none"},
 	{"will-change", "auto"}, {"perspective", "none"}, {"contain", "none"}, {"cursor", "auto"}, {"user-select", "auto"}, {"resize", "none"},
 	{"touch-action", "auto"}, {"scroll-behavior", "auto"}, {"scroll-snap-type", "none"}, {"scroll-padding-top", "auto"}, {"scroll-margin-top", "0px"},
 	{"mix-blend-mode", "normal"}, {"isolation", "auto"}, {"appearance", "none"}, {"unicode-bidi", "normal"}, {"tab-size", "8"},
@@ -220,6 +220,8 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		v := s.length[Lengths(at)]
 		if Lengths(at) == .Letter_Spacing && v == {} {
 			put(t, "normal")
+		} else if Lengths(at) == .Fit_Tolerance && v.kind == .None {
+			put(t, "infinite")
 		} else {
 			length_put(t, v)
 		}

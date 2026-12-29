@@ -49,6 +49,7 @@ Box :: struct {
 	waits:   bool, // it is in Layout.waiting
 	has_legend: bool, // and that is the first child
 	sized:   bool, // `least` and `most` are known
+	within:  f32, // Subgrid: how high its rows were when these were found, or -1. See item_widths
 	line_wide: bool, // in a line
 	shared:  bool, // its borders collapse with those beside it
 	is_flat: bool, // the margins above and below it are one
@@ -60,6 +61,7 @@ Box :: struct {
 	depth:   u8,
 	columns, rows: u16, // that a cell or a column spans
 	column, row: u16, // where a cell or an item of a grid begins
+	loose:   bool, // in grid lanes: it goes where there is room
 	parent, first, last, next: u32,
 	x, y, w, h: f32, // the border box, from that of the parent
 	margin:  [css.Side]f32,
