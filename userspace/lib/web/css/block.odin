@@ -99,6 +99,12 @@ is_property :: proc "contextless" (name: string) -> bool {
 	return ok
 }
 
+// Whether it is `top`, `right`, `bottom` or `left`, by whatever name, or all of them
+is_inset :: proc "contextless" (name: string) -> bool {
+	p, short, ok := property_find(name)
+	return ok && (short == .Inset || short == .None && in_four(.Top, p))
+}
+
 // Whether that value would count for that property. https://drafts.csswg.org/css-conditional-3/#dom-css-supports
 supports_value :: proc "contextless" (c: ^Sheets, name, value: string) -> (fits: bool) {
 	@(static) b: Block // too large for the stack

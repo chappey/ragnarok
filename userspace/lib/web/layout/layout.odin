@@ -46,7 +46,7 @@ Box :: struct {
 	kind:    Kind,
 	solid:   bool, // Lines: there is something in it to see
 	floats, out: bool, // it floats, or is positioned
-	waits:   bool, // it is in Layout.waiting
+	waits:   bool, // it is in Layout.waiting. Once that is done, (flexed, base, least, most) is what it was placed in, on the page
 	has_legend: bool, // and that is the first child
 	sized:   bool, // `least` and `most` are known
 	within:  f32, // Subgrid: how high its rows were when these were found, or -1. See item_widths

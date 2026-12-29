@@ -731,6 +731,7 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 	x := abs_place(insets[0], {x0, x1}, {static.x, static.x + static.w}, b.w, own[0], word[0], s.length[.Margin_Left], s.length[.Margin_Right], &b.margin[.Left], &b.margin[.Right])
 	y := abs_place(insets[1], {y0, y1}, {static.y, static.y + static.h}, b.h, own[1], word[1], s.length[.Margin_Top], s.length[.Margin_Bottom], &b.margin[.Top], &b.margin[.Bottom], true)
 	b.x, b.y = x - px, y - py
+	b.flexed, b.base, b.least, b.most = area.x, area.y, area.w, area.h // for insets_of
 }
 
 // Where the border box begins in one direction, between `room` or in the place that it would have had.

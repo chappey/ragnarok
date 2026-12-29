@@ -6,7 +6,7 @@ import "lib:strings"
 
 /*
 The value that a property has for an element, as a script reads it. https://drafts.csswg.org/cssom/#resolved-values
-What depends on the layout is for the caller: width, height, margins and paddings. Left out: properties that we only keep
+What depends on the layout is for the caller: width, height, margins, paddings and insets. Left out: properties that we only keep
 as they are in the sheet are given like that, and most shorthands are empty.
 */
 

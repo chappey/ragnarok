@@ -413,6 +413,17 @@ computed_text :: proc "contextless" (d: ^Dom, h: ^js.Host, name: string, into: [
 		s = &c.styles[at]
 	}
 	spend(d, 8)
+	if which == 0 && css.is_inset(name) {
+		insets, steps, ok := layout.insets_of(&d.view.l, id)
+		spend(d, steps >> 3)
+		if ok {
+			used := s^
+			for v, side in insets {
+				used.length[css.Lengths(int(css.Lengths.Top) + int(side))] = v
+			}
+			return css.computed(c, &used, name, 0, 0, into)
+		}
+	}
 	w, h_: f32
 	if which == 0 {
 		if box, steps := layout.box_of(&d.view.l, id); box != 0 {

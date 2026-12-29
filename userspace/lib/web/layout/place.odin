@@ -1,6 +1,9 @@
 #+vet !unused-procedures
 package layout
 
+import "lib:web/css"
+import "lib:web/html"
+
 /*
 Where an element is, for scripts: https://drafts.csswg.org/cssom-view/#extension-to-the-element-interface
 What is drawn does not tell, as it leaves out what is hidden or see-through, so this goes by the boxes.
@@ -154,6 +157,88 @@ part_next :: proc "contextless" (l: ^Layout, p: ^Parts) -> (r: Rect, frame: u16,
 	}
 	p.over = true
 	return
+}
+
+// The box that an element is laid out in, whether it has one itself, which is `box`, or is a part of lines. 0 is the window.
+@(private)
+around_of :: proc "contextless" (l: ^Layout, id: Id, box: u32) -> (around: u32, steps: int, ok: bool) {
+	if box != 0 {
+		around = l.boxes[box].parent
+		return l.boxes[around].parent if l.boxes[around].kind == .Lines else around, 0, true
+	}
+	for at := id; at != 0 && l.d.nodes[at].user != 0; at = html.flat_parent(l.d, at) {
+		steps += 1
+		if display := l.c.styles[l.d.nodes[at].user].word[.Display]; display != .Inline && (display != .Contents || at == id) {
+			more: int
+			around, more = box_of(l, at)
+			return around, steps + more, around != 0
+		}
+	}
+	return
+}
+
+// What `top` and the others of a positioned element come to, in the order of css.Side. Not `ok`: they are as in its style.
+// https://drafts.csswg.org/cssom/#resolved-value-special-case-property-like-top
+insets_of :: proc "contextless" (l: ^Layout, id: Id) -> (insets: [css.Side]css.Len, steps: int, ok: bool) {
+	if id == 0 || l.d.nodes[id].user == 0 {
+		return
+	}
+	s := &l.c.styles[l.d.nodes[id].user]
+	position := s.word[.Position]
+	if position == .Static {
+		return
+	}
+	box: u32
+	box, steps = box_of(l, id)
+	w, h: f32
+	other: [css.Side]f32 // what one that is auto comes to
+	if position == .Absolute || position == .Fixed {
+		b := &l.boxes[box]
+		if box == 0 || !b.waits {
+			return
+		}
+		x, y := page_place(l, box)
+		w, h = b.least, b.most
+		other = {
+			.Top    = y - b.margin[.Top] - b.base,
+			.Right  = b.flexed + w - x - b.w - b.margin[.Right],
+			.Bottom = b.base + h - y - b.h - b.margin[.Bottom],
+			.Left   = x - b.margin[.Left] - b.flexed,
+		}
+	} else {
+		around, more, has := around_of(l, id, box)
+		steps += more
+		if !has {
+			return
+		}
+		if position == .Sticky { // of the box that it stays in sight of
+			for around != 0 {
+				b, a := &l.boxes[around], style(l, around)
+				if b.kind != .Lines && b.node != l.d.html && b.node != l.d.body && (scrolls(a.word[.Overflow_X]) || scrolls(a.word[.Overflow_Y])) {
+					break
+				}
+				around = b.parent
+				steps += 1
+			}
+		} else {
+			x, y := relative_by(l, s, around)
+			other = {.Top = y, .Right = -x, .Bottom = -y, .Left = x}
+		}
+		w, h = inside_of(l, around)
+		if position == .Relative && around != 0 && is_auto(style(l, around).length[.Height]) {
+			h = -1
+		}
+	}
+	for &inset, side in insets {
+		v := s.length[css.Lengths(int(css.Lengths.Top) + int(side))]
+		value, is_known := height_of(v, h if side == .Top || side == .Bottom else w)
+		switch {
+		case is_known: inset = {px = value}
+		case position == .Sticky: inset = v
+		case: inset = {px = other[side]}
+		}
+	}
+	return insets, steps, true
 }
 
 /*

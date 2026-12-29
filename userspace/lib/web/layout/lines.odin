@@ -330,11 +330,9 @@ moved_by :: proc "contextless" (l: ^Layout, above, holder: u32) -> (x, y: f32) {
 // The same for one that is positioned itself, in the box `holder`
 @(private)
 relative_by :: proc "contextless" (l: ^Layout, s: ^css.Style, holder: u32) -> (x, y: f32) {
-	w, h := l.width, l.height
-	if holder != 0 {
-		b := &l.boxes[holder]
-		w = max(b.w - across(b.pad), 0)
-		h = max(b.h - upright(b.pad), 0) if !is_auto(style(l, holder).length[.Height]) else -1
+	w, h := inside_of(l, holder)
+	if holder != 0 && is_auto(style(l, holder).length[.Height]) {
+		h = -1
 	}
 	left, right := s.length[.Left], s.length[.Right]
 	x = length(left, w) if !is_auto(left) else -length(right, w)
@@ -344,6 +342,16 @@ relative_by :: proc "contextless" (l: ^Layout, s: ^css.Style, holder: u32) -> (x
 		y = -bottom
 	}
 	return
+}
+
+// How large it is inside of the padding of a box, or of the window
+@(private)
+inside_of :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32) {
+	if box == 0 {
+		return l.width, l.height
+	}
+	b := &l.boxes[box]
+	return max(b.w - across(b.pad), 0), max(b.h - upright(b.pad), 0)
 }
 
 @(private)
