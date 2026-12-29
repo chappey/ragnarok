@@ -401,6 +401,11 @@ scope_running :: proc "contextless" (vm: ^VM) -> ^Scope {
 	return vm.frames[vm.frame_count - 1].function.code.source.scope if vm.frame_count > 0 else vm.scope
 }
 
+// The same for the function that is at a place in the calls, or for the page if there is none
+scope_at :: proc "contextless" (vm: ^VM, at: int) -> ^Scope {
+	return vm.frames[at].function.code.source.scope if at < vm.frame_count else vm.scope
+}
+
 // The global object for a function: of the script that it is from, or that of the page
 vm_global_of :: proc "contextless" (vm: ^VM, f: Value) -> Value {
 	code := (^Function)(as_object(f)).code if is_callable(f) else nil

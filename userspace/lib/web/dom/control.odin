@@ -745,6 +745,9 @@ focus_send :: proc "contextless" (d: ^Dom, id: Id, gains: bool) {
 acts_for :: proc "contextless" (d: ^Dom, id: Id) -> Id {
 	for at := id; at != 0; at = event_above(d, at, 0, true) {
 		n := &doc(d).nodes[at]
+		if n.kind == .Element && n.space == .Svg && n.tag == .A && has_attr(d, at, "href") {
+			return at
+		}
 		if n.kind != .Element || n.space != .None {
 			continue
 		}
@@ -771,6 +774,14 @@ click :: proc "contextless" (d: ^Dom, target: ^js.Host, id: Id, e: ^js.Host) -> 
 	doc := doc(d)
 	which := acts_for(d, id)
 	kind := html.control_of(doc, which) if which != 0 else .None
+	if which != 0 && doc.nodes[which].tag == .A {
+		link := html.ref_of(doc, which)
+		is_fine = dispatch(d, target, e) or_return
+		if which = html.find(doc, link); is_fine && which != 0 && !(link_into_frame(d, which) or_return) && doc.nodes[which].space == .None {
+			act(d, which, {act = .Press})
+		}
+		return is_fine, true
+	}
 	if which == 0 || d.hooks.act == nil || kind != .None && html.is_disabled(doc, which) {
 		return dispatch(d, target, e)
 	}

@@ -751,6 +751,9 @@ listener_run :: proc "contextless" (d: ^Dom, e: ^js.Host, current: Value, l: ^Li
 	before := js.keep(vm, d.event)
 	d.event = js.object_value(e)
 	defer d.event = before
+	entry := d.entry
+	defer d.entry = entry
+	d.entry = vm.frame_count
 	if l.passive {
 		flags_set(e, flags_of(e) + {.Passive})
 	}

@@ -321,7 +321,7 @@ location_go :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	taken := 0
 	text := text_take(d, s, &taken) or_return
 	buffer: [url.BYTES_MOST]u8
-	whole, fine := address_in(d, buffer[:], html.ROOT, text)
+	whole, fine := address_in(d, buffer[:], root_entered(d), text)
 	if !fine {
 		return js.UNDEFINED, throw_dom(d, .Syntax, "Invalid URL")
 	}
@@ -331,12 +331,7 @@ location_go :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 		if f == nil || f.window != w {
 			return js.UNDEFINED, true
 		}
-		if root := html.find(doc(d), f.root); root != 0 && len(without_fragment(whole)) < len(whole) && without_fragment(whole) == without_fragment(document_address(d, root)) {
-			return js.UNDEFINED, document_note(d, root, "url", whole) // a place in the page that is there
-		}
-		there := text_value(vm, whole) or_return
-		js.keep(vm, there)
-		return js.UNDEFINED, frame_go(d, f, there, delays = false)
+		return js.UNDEFINED, frame_send(d, f, whole, root_running(d))
 	}
 	if d.hooks.go != nil {
 		d.hooks.go(d.hooks.user_ptr, whole)
@@ -353,7 +348,7 @@ location_reload :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 			address := document_address(d, f.root.id)
 			there := js.NULL if address == "about:srcdoc" else text_value(vm, address) or_return
 			js.keep(vm, there)
-			return js.UNDEFINED, frame_go(d, f, there, delays = false)
+			return js.UNDEFINED, frame_go(d, f, there, f.referrer, delays = false)
 		}
 		return js.UNDEFINED, true
 	}
@@ -871,6 +866,9 @@ script_do :: proc "contextless" (d: ^Dom, id: Id, text, name: string, scope: ^js
 		return error == .None
 	}
 	source := Source_Text{text, name, nonce_of(d, id) if id != 0 else 0, scope}
+	entry := d.entry
+	defer d.entry = entry
+	d.entry = vm.frame_count
 	eval_look(d)
 	caught, threw := guarded(d, eval, rawptr(&source)) or_return
 	return !threw || complain(d, caught)
@@ -1077,7 +1075,12 @@ document_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 			return js.NULL, true
 		}
 		return window_part(d, f.window if f != nil else nil, .Self if what == .Window else .Location)
-	case .Referrer: return vm.names[.Empty], true
+	case .Referrer:
+		referrer := ""
+		if !is_main {
+			referrer, _ = attr_of(d, id, "referrer")
+		}
+		return text_value(vm, referrer)
 	case .Domain:
 		return address_part(vm, d.address, 3)
 	case .Hidden:     return js.bool_value(!is_main && frame_with(d, id) == nil), true

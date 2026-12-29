@@ -265,6 +265,7 @@ Dom :: struct {
 	names:     ^js.Host,
 	event:     Value, // `window.event`
 	script:    Value, // `document.currentScript`, or NULL
+	entry:     int, // where the calls of the listener or <script> that runs begin: root_entered
 	runner:    Value, // the native of `guarded`
 	work:      Work, // what that is to do,
 	work_data: rawptr, // and with what
@@ -400,7 +401,7 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.sights, d.sights_run, d.sights_new, d.looks, d.size = nil, js.UNDEFINED, false, 0, {}
 	d.watches, d.is_watched, d.is_changing, d.observer_serial = {}, false, false, 0
 	d.observers_due, d.observers_run = js.UNDEFINED, js.UNDEFINED
-	d.place, d.states, d.state_next, d.scroll_is_mine = 0, {}, 0, false
+	d.place, d.states, d.state_next, d.scroll_is_mine, d.entry = 0, {}, 0, false, 0
 	d.protos, d.size_functions = {}, {js.UNDEFINED, js.UNDEFINED}
 	intrinsics.mem_zero(&d.wrappers, size_of(d.wrappers))
 	intrinsics.mem_zero(&d.fresh, size_of(d.fresh))

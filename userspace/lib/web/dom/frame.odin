@@ -37,6 +37,7 @@ Frame :: struct {
 	parts:    ^js.Array, // the scripts and frames in it, while they have their turn, one after the other
 	at:       int, // the next of those
 	waits:    html.Ref, // for this script, which has an address
+	referrer: ^js.String, // what the page hears of where it was sent from, or nil
 	serial:   u32, // of where it went last: what was on its way before does not count any more
 }
 
@@ -299,6 +300,29 @@ window_running :: proc "contextless" (d: ^Dom) -> ^js.Host {
 	return w if w != nil else d.names
 }
 
+// The document of the script that runs. https://html.spec.whatwg.org/multipage/webappapis.html#concept-incumbent-everything
+@(private)
+root_running :: proc "contextless" (d: ^Dom) -> Id {
+	return root_of(d, js.scope_running(&d.vm))
+}
+
+// That of the listener or <script> with which its calls have begun, from where the addresses that it goes to count
+// https://html.spec.whatwg.org/multipage/webappapis.html#concept-entry-everything
+@(private)
+root_entered :: proc "contextless" (d: ^Dom) -> Id {
+	return root_of(d, js.scope_at(&d.vm, d.entry))
+}
+
+@(private = "file")
+root_of :: proc "contextless" (d: ^Dom, scope: ^js.Scope) -> Id {
+	if w := window_in(js.object_value(scope.global)); w != nil {
+		if root, has := node_in(d, slot(w, W_DOCUMENT)^); has {
+			return root
+		}
+	}
+	return html.ROOT
+}
+
 // What `sandbox` lets a frame do. Without `allow-same-origin` it is as if from another site, and no script of that runs here.
 // https://html.spec.whatwg.org/multipage/browsers.html#parse-a-sandboxing-directive
 @(private)
@@ -380,13 +404,17 @@ frame_open :: proc "contextless" (d: ^Dom, element: Id) -> bool {
 		event_send(d, element, "load", {})
 		return vm.error == .None
 	}
-	return frame_go(d, &d.frames[at], wanted, !is_lazy(d, element))
+	referrer := referrer_make(d, owner_of(d, element), policy_of_element(d, element), wanted) or_return
+	return frame_go(d, &d.frames[at], wanted, referrer, !is_lazy(d, element))
 }
 
 @(private)
 frame_make :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, address: string) -> bool {
 	base: [url.BYTES_MOST]u8
 	root, v := frame_document(d, address, base_of(d, base[:], owner_of(d, element)), nil) or_return
+	// https://html.spec.whatwg.org/multipage/document-sequences.html#creating-a-new-browsing-context, which asks for no policy
+	creator := base[:copy(base[:], document_address(d, owner_of(d, element)))]
+	document_note(d, root, "referrer", string(creator)) or_return
 	host := wrap(d, element) or_return
 	proto := proto_of(d, .Window) or_return
 	window := record_on(d, proto, .Window_Frame, &FRAME_CLASS, js.NULL, host, js.TRUE) or_return
@@ -434,11 +462,12 @@ root_for_new :: proc "contextless" (vm: ^VM) -> Id {
 	return html.ROOT
 }
 
-// Has a frame go somewhere once the script is over. The address is a string, or NULL as in `frame_wants`. `delays`: by its own
-// attributes, and not because a script or a form has sent it there
+// Has a frame go somewhere once the script is over. The address is a string, or NULL as in `frame_wants`. `referrer` is from
+// `referrer_make`. `delays`: by its own attributes, and not because a script or a form has sent it there
 @(private)
-frame_go :: proc "contextless" (d: ^Dom, f: ^Frame, address: Value, delays: bool) -> bool {
+frame_go :: proc "contextless" (d: ^Dom, f: ^Frame, address: Value, referrer: ^js.String, delays: bool) -> bool {
 	d.frame_serial += 1
+	f.referrer = referrer
 	f.serial, f.asked, f.waits, f.delays, f.by_form, f.is_held = d.frame_serial, {}, {}, delays, false, false
 	_ = later(d, frame_arrive, slot(f.window, W_ELEMENT)^, js.int_value(i32(f.serial)), address) or_return
 	f.is_sent = true
@@ -796,11 +825,13 @@ frame_refresh :: proc "contextless" (d: ^Dom, f: ^Frame) -> bool {
 	}
 	there := text_value(&d.vm, whole) or_return
 	js.keep(&d.vm, there)
+	// The page that sends itself on is what the next one hears of.
 	go :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 		d := of(vm)
 		element, _ := node_in(d, args[0])
 		if f := frame_find(d, element); f != nil && f.serial == u32(js.as_int(args[1])) {
-			return js.UNDEFINED, frame_go(d, f, args[2], delays = false)
+			referrer := referrer_make(d, f.root.id, .None, args[2]) or_return
+			return js.UNDEFINED, frame_go(d, f, args[2], referrer, delays = false)
 		}
 		return js.UNDEFINED, true
 	}
@@ -927,6 +958,9 @@ frame_fill :: proc "contextless" (d: ^Dom, f: ^Frame, element: Id, wanted: Value
 	v := Value(js.NULL)
 	if is_there {
 		root, v = frame_document(d, address, base, text) or_return
+		if f.referrer != nil {
+			document_note(d, root, "referrer", js.string_text(f.referrer, nil)) or_return // which is ASCII
+		}
 	}
 	// The first page of this site gets the window that was there. The same object stands for that of each page, so what is
 	// left of the one before finds the variables of the next. https://html.spec.whatwg.org/multipage/browsing-the-web.html#initialise-the-document-object
@@ -971,7 +1005,9 @@ frame_attr_note :: proc "contextless" (d: ^Dom, element: Id) {
 		is_empty: bool
 		if address, ok := frame_wants(d, element, &is_empty); ok {
 			js.keep(&d.vm, address)
-			frame_go(d, f, address, !is_lazy(d, element))
+			if referrer, made := referrer_make(d, owner_of(d, element), policy_of_element(d, element), address); made {
+				frame_go(d, f, address, referrer, !is_lazy(d, element))
+			}
 		}
 	}
 }
@@ -989,8 +1025,14 @@ form_frame :: proc "contextless" (d: ^Dom, form, by: Id) -> ^Frame {
 	if !has {
 		target, _ = attr_of(d, form, "target")
 	}
+	return frame_targeted(d, frame_around(d, form), target)
+}
+
+// The frame that a name means for what is in the document of `around`, or in that of the page if this is nil
+@(private = "file")
+frame_targeted :: proc "contextless" (d: ^Dom, around: ^Frame, target: string) -> ^Frame {
 	if target == "" || html.same(target, "_self") {
-		return frame_around(d, form)
+		return around
 	}
 	for &f in d.frames[:d.frame_count] {
 		if f.element.id != 0 && target[0] != '_' {
@@ -1053,9 +1095,74 @@ form_into_frame :: proc "contextless" (d: ^Dom, form, by: Id) -> (took: bool, ok
 	}
 	there := text_value(&d.vm, string(buffer[:count + size])) or_return
 	js.keep(&d.vm, there)
-	frame_go(d, f, there, delays = false) or_return
+	referrer := referrer_make(d, root, policy_of_element(d, form), there) or_return
+	frame_go(d, f, there, referrer, delays = false) or_return
 	f.by_form = true
 	return true, true
+}
+
+// Sends a frame to a whole address, or to a place in the page that is there. `from` is the document that wants it. `whole` must
+// not be a string of the page. https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate
+@(private)
+frame_send :: proc "contextless" (d: ^Dom, f: ^Frame, whole: string, from: Id, policy := Referrer_Policy.None) -> bool {
+	vm := &d.vm
+	there := text_value(vm, whole) or_return
+	js.keep(vm, there)
+	root := html.find(doc(d), f.root)
+	if root == 0 || len(without_fragment(whole)) == len(whole) || without_fragment(whole) != without_fragment(document_address(d, root)) {
+		referrer := referrer_make(d, from, policy, there) or_return
+		return frame_go(d, f, there, referrer, delays = false)
+	}
+	if document_address(d, root) == whole {
+		return true
+	}
+	before := text_value(vm, document_address(d, root)) or_return
+	js.keep(vm, before)
+	document_note(d, root, "url", whole) or_return
+	// https://html.spec.whatwg.org/multipage/browsing-the-web.html#updating-the-document
+	turn :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+		fill :: proc "contextless" (d: ^Dom, e: ^js.Host, data: rawptr) -> bool {
+			both := (^[2]Value)(data)
+			field_put(e, .Hash_Event, "oldURL", both[0])
+			field_put(e, .Hash_Event, "newURL", both[1])
+			return true
+		}
+		d := of(vm)
+		root, _ := node_in(d, args[0])
+		if f := frame_with(d, root); f != nil {
+			both := [2]Value{args[1], args[2]}
+			sent(d, {window = f.window, which = .Hash_Event, type = "hashchange", fill = fill, data = rawptr(&both)})
+		}
+		return js.UNDEFINED, vm.error == .None
+	}
+	_ = later(d, turn, slot(f.window, W_DOCUMENT)^, before, there) or_return
+	return true
+}
+
+// Follows a link of which a script has made a click, if that leads into a frame of this page. False if it does not, which is for
+// the program. https://html.spec.whatwg.org/multipage/links.html#following-hyperlinks-2
+@(private)
+link_into_frame :: proc "contextless" (d: ^Dom, link: Id) -> (took: bool, ok: bool) {
+	root := owner_of(d, link)
+	target, _ := attr_of(d, link, "target")
+	f := frame_targeted(d, frame_with(d, root) if root != html.ROOT else nil, target)
+	if f == nil || has_attr(d, link, "download") {
+		return false, true
+	}
+	buffer: [url.BYTES_MOST]u8
+	href, _ := attr_of(d, link, "href")
+	whole, fine := address_in(d, buffer[:], link, href)
+	if !fine {
+		return true, true // it leads nowhere
+	}
+	if scheme := url.split(whole).scheme; scheme != "http" && scheme != "https" && !is_blank(whole) && !strings.starts_fold(whole, BLOB_SCHEME) {
+		return false, true
+	}
+	// Many sites have a link to "#" that sends a form when it is clicked. Then the form counts, as in other browsers.
+	if f.is_sent && f.by_form && len(without_fragment(whole)) < len(whole) {
+		return true, true
+	}
+	return true, frame_send(d, f, whole, root, policy_of_element(d, link))
 }
 
 // The same for a form that the user sends, by a button or with 0 by Enter, after `submit_send`
@@ -1135,6 +1242,9 @@ frames_mark :: proc "contextless" (d: ^Dom) {
 			}
 			if f.asker != nil {
 				js.vm_mark(&d.vm, js.object_value(f.asker))
+			}
+			if f.referrer != nil {
+				js.vm_mark(&d.vm, js.string_value(f.referrer))
 			}
 		}
 	}
