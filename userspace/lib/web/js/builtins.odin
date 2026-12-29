@@ -202,6 +202,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	generator_setup(vm) or_return
 	async_setup(vm) or_return
 	promise_setup(vm) or_return
+	dispose_setup(vm) or_return
 	date_setup(vm) or_return
 	json_setup(vm) or_return
 	clone_setup(vm) or_return
@@ -217,7 +218,7 @@ builtins_setup :: proc "contextless" (vm: ^VM) -> bool {
 	return true
 }
 
-@(private="file")
+@(private)
 nothing :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	return UNDEFINED, true
 }
@@ -1392,7 +1393,7 @@ symbol_setup :: proc "contextless" (vm: ^VM) -> bool {
 		name: Name,
 	}{{"iterator", .Iterator}, {"asyncIterator", .Async_Iterator}, {"toPrimitive", .To_Primitive}, {"hasInstance", .Has_Instance}, {"toStringTag", .To_String_Tag},
 		{"species", .Species}, {"isConcatSpreadable", .Is_Concat_Spreadable}, {"match", .Match}, {"matchAll", .Match_All}, {"replace", .Replace},
-		{"search", .Search}, {"split", .Split}, {"unscopables", .Unscopables}}
+		{"search", .Search}, {"split", .Split}, {"dispose", .Dispose}, {"asyncDispose", .Async_Dispose}, {"unscopables", .Unscopables}}
 	for n in names {
 		value_add(vm, f, n.text, vm.names[n.name]) or_return
 	}
@@ -1500,10 +1501,11 @@ errors_setup :: proc "contextless" (vm: ^VM) -> bool {
 	} {
 		{"Error", .Error}, {"TypeError", .Type_Error}, {"RangeError", .Range_Error}, {"ReferenceError", .Reference_Error},
 		{"SyntaxError", .Syntax_Error}, {"URIError", .Uri_Error}, {"EvalError", .Eval_Error}, {"AggregateError", .Aggregate_Error}, // 12th edition
+		{"SuppressedError", .Suppressed_Error}, // https://tc39.es/ecma262/#sec-suppressederror-objects
 	}
 	base: ^Function
 	for n in NAMES {
-		f := class_add(vm, n.name, error_make, 2 if n.proto == .Aggregate_Error else 1, n.proto, ERROR_METHODS[:] if n.proto == .Error else nil, ERROR_STATICS[:] if n.proto == .Error else nil) or_return
+		f := class_add(vm, n.name, error_make, 3 if n.proto == .Suppressed_Error else 2 if n.proto == .Aggregate_Error else 1, n.proto, ERROR_METHODS[:] if n.proto == .Error else nil, ERROR_STATICS[:] if n.proto == .Error else nil) or_return
 		f.data[0] = int_value(i32(n.proto))
 		if base == nil {
 			base = f
@@ -1533,10 +1535,13 @@ error_make :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	e := error_object_new(vm, proto)
 	(e != nil) or_return
 	trace_take(vm, e) or_return
-	at := 1 if usual == .Aggregate_Error else 0
+	at := 2 if usual == .Suppressed_Error else 1 if usual == .Aggregate_Error else 0
 	if message := arg(args, at); message != UNDEFINED {
 		s := to_string(vm, message) or_return
 		(entry_add(vm, e, vm.names[.Message], string_value(s), HIDDEN) != nil) or_return
+	}
+	if usual == .Suppressed_Error { // It has no options.
+		return object_value(e), suppressed_fill(vm, e, arg(args, 0), arg(args, 1))
 	}
 	// https://262.ecma-international.org/13.0/#sec-installerrorcause
 	if options := arg(args, at + 1); is_object(options) {

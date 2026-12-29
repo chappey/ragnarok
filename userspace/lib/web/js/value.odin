@@ -177,6 +177,8 @@ Kind :: enum u8 {
 	Iterator,
 	Iterator_Helper, // iterator.odin
 	From_Async, // from_async.odin. No script ever has it
+	Disposable_Stack, // dispose.odin. That of a scope no script ever has
+	Async_Disposable_Stack,
 	Generator,
 	Async_Generator,
 	Coroutine, // an async function that waits. No script ever has it

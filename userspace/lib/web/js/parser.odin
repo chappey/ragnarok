@@ -89,7 +89,8 @@ Node_Flag :: enum u8 {
 	Closures, // of a For: there are functions in its condition or update
 	Hoisted, // a function in a block, or its name: it is a variable of the function around it as well
 	Static_Block, // the function of one: there is no `return`
-	Awaits, // for await
+	Awaits, // for await, or a Declare: await using
+	Using, // a Declare, whose token is Const then
 	Trailing_Comma, // behind a Spread, which cannot be a parameter then
 	Tail, // a Call whose result the function returns as it is
 }
@@ -420,7 +421,11 @@ body_parse :: proc "contextless" (p: ^Parser, end: Token) -> ^Node {
 			has_octal |= p.escaped
 		}
 		is_item := (p.token == .Import && !import_is_expression(p) || p.token == .Export) && p.goal == .Module && .Program in p.function.traits
-		list_add(&statements, module_item_parse(p) if is_item else statement_parse(p))
+		node := module_item_parse(p) if is_item else statement_parse(p)
+		if .Program in p.function.traits && p.goal != .Module {
+			using_refuse(p, node)
+		}
+		list_add(&statements, node)
 	}
 	if p.strict {
 		p.function.traits += {.Strict}
@@ -491,6 +496,48 @@ let_is_name :: #force_no_inline proc "contextless" (p: ^Parser, is_body := false
 	case .Open_Brace, .Name, .Await, .Yield, .Let: return is_body
 	}
 	return true
+}
+
+/*
+Whether a declaration with `using` or `await using` begins here. Both words can be names too, so what comes behind them on the
+same line has to be one. In the head of a loop, `using of` goes through something and calls what it finds `using`.
+https://tc39.es/ecma262/#prod-UsingDeclaration
+https://tc39.es/ecma262/#prod-ForInOfStatement
+*/
+@(private="file")
+using_begins :: proc "contextless" (p: ^Parser, in_head := false) -> bool {
+	return (name_is(p, .Using) || p.token == .Await && !p.escaped && .Async in p.function.traits) && using_ahead(p, in_head)
+}
+
+@(private="file")
+using_ahead :: #force_no_inline proc "contextless" (p: ^Parser, in_head: bool) -> bool {
+	ahead := p.lexer
+	next(&ahead)
+	if p.token == .Await {
+		if ahead.newline || ahead.token != .Name || ahead.escaped || ahead.value != p.vm.names[.Using] {
+			return false
+		}
+		next(&ahead)
+	}
+	if ahead.newline || ahead.token != .Name && ahead.token != .Let && ahead.token != .Await && ahead.token != .Yield {
+		return false
+	}
+	if in_head && p.token == .Name && ahead.token == .Name && !ahead.escaped && ahead.value == p.vm.names[.Of] {
+		next(&ahead)
+		return ahead.token == .Assign || ahead.token == .Comma || ahead.token == .Semicolon
+	}
+	return true
+}
+
+// Where it would be unclear when the scope ends: directly in a script, and behind a `case`.
+// https://tc39.es/ecma262/#sec-scripts-static-semantics-early-errors
+// https://tc39.es/ecma262/#sec-switch-statement-static-semantics-early-errors
+@(private="file")
+using_refuse :: proc "contextless" (p: ^Parser, node: ^Node) {
+	if .Using in node.flags && !p.failed {
+		lexer_fail(p, "A 'using' declaration is not allowed here without a block around it")
+		p.why_at = int(node.from)
+	}
 }
 
 COVER_WHY :: "Invalid shorthand property initializer or duplicate __proto__ field"
@@ -712,6 +759,8 @@ statement_read :: proc "contextless" (p: ^Parser) -> ^Node {
 	begins := p.token
 	if begins == .Let && let_is_name(p) {
 		begins = .Name
+	} else if using_begins(p) {
+		begins = .Const
 	}
 	#partial switch begins {
 	case .Open_Brace:
@@ -919,7 +968,9 @@ switch_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		expect(p, .Colon)
 		statements: List
 		for p.token != .Case && p.token != .Default && p.token != .Close_Brace && !p.failed {
-			list_add(&statements, statement_parse(p))
+			statement := statement_parse(p)
+			using_refuse(p, statement)
+			list_add(&statements, statement)
 		}
 		clause.b = statements.first
 		list_add(&cases, clause)
@@ -942,14 +993,26 @@ switch_check :: #force_no_inline proc "contextless" (p: ^Parser, before, clauses
 	vars_check(p, before, &names)
 }
 
-// Up to the end of its last value, without the semicolon
+// Up to the end of its last value, without the semicolon. If it begins with a name or `await`, that is a `using`.
 @(private="file")
 declare_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	node := node_new(p, .Declare)
 	node.token = p.token
+	if p.token == .Await {
+		node.flags += {.Awaits}
+		p.stops += 1
+		next(p)
+	}
+	if p.token == .Name {
+		node.flags += {.Using}
+		node.token = .Const
+	}
 	next(p)
 	declarators: List
 	for !p.failed {
+		if .Using in node.flags && (p.token == .Open_Brace || p.token == .Open_Bracket) {
+			unexpected(p) // It takes no patterns.
+		}
 		d := node_new(p, .Declarator)
 		d.a = binding_parse(p)
 		if node.token == .Var {
@@ -1022,7 +1085,7 @@ for_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 	expect(p, .Open_Paren)
 	p.no_in = true
 	is_let := p.token == .Let
-	if p.token == .Var || is_let && !let_is_name(p) || p.token == .Const {
+	if p.token == .Var || is_let && !let_is_name(p) || p.token == .Const || using_begins(p, true) {
 		node.a = declare_parse(p)
 	} else if p.token != .Semicolon {
 		node.a = expression_parse(p)
@@ -1037,7 +1100,7 @@ for_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		} else if node.a.kind == .Declare {
 			// https://262.ecma-international.org/11.0/#sec-initializers-in-forin-statement-heads
 			has_value := node.kind == .For_In && node.a.token == .Var && !p.strict && node.a.a != nil && node.a.a.a.kind == .Name
-			if d := node.a.a; d == nil || d.next != nil || d.b != nil && !has_value {
+			if d := node.a.a; d == nil || d.next != nil || d.b != nil && !has_value || node.kind == .For_In && .Using in node.a.flags {
 				lexer_fail(p, "Invalid left-hand side in for-loop")
 			}
 		} else if node.a.kind == .Assign {

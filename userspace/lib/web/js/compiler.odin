@@ -114,6 +114,9 @@ Op :: enum u8 {
 	Iter_Close_Async, // slot, and a word: where to go if there is nothing to call. -> what `return` of the iterator gives
 	Iter_Closed, // object ->
 	Await, // value -> value. A Throw is behind it, for the case that it has to throw that
+	Dispose_Add, // slot, and a word: whether it is an `await using`. value -> value. dispose.odin says what is in the slots
+	Dispose, // slot, and a word: where to go when nothing is left. -> value that is awaited
+	Dispose_Failed, // slot: what that has thrown ->
 	Export, // slot, and a word: which of the cells of the module is this variable
 }
 
@@ -145,6 +148,7 @@ EFFECT := [Op]i8 {
 	.Iter_Open = -1, .Iter_Next = 1, .Iter_Step = 1, .Iter_Rest = 1, .Iter_Close = 0, .Iter_Abandon = 0,
 	.For_In_Open = -1, .For_In_Next = 1, .Throw_Place = 0, .Throw = -1, .Rethrow = -1,
 	.Start_Generator = 0, .Yield = 0, .Yield_Inner = 0, .Inner_Call = 0, .Inner_Result = 0, .Finish = -1, .Await = 0, .Export = 0,
+	.Dispose_Add = 0, .Dispose = 1, .Dispose_Failed = -1,
 	.Await_Inner = 0, .Iter_Open_Async = -1, .Iter_Call = 1, .Iter_Result = 0, .Iter_Close_Async = 1, .Iter_Closed = -1,
 }
 
@@ -253,8 +257,12 @@ Gap :: struct {
 @(private="file")
 INITIALIZER :: Value(u64(Tag.Int) << TAG_SHIFT)
 
+// Which exit it is that leads out of a Finally: 0 if nothing happened
+@(private)
+THROWN_EXIT :: 1
+
 @(private="file")
-FIRST_EXIT :: 2 // 0: nothing happened, 1: something was thrown
+FIRST_EXIT :: 2
 
 @(private="file")
 Scope :: struct {
@@ -292,6 +300,7 @@ Unit :: struct {
 	scans:      bool, // for mistakes and names only: nothing is made
 	vars:       i32, // which `with` has the variables that an `eval` in it declares. 0: they are global
 	in_params:  bool, // its parameters are compiled now
+	disposal:   int, // the slots of the `using` declarations of the scope that is compiled, if it has any
 	guards:     int, // so many statements around this one have something to do when it returns or throws
 	named:      [2]i32, // where among the locals its parameters begin and end
 	takes:      Name_Map, // of `captures`, if there are more than a few
@@ -1535,7 +1544,7 @@ module_body :: proc "contextless" (u: ^Unit) {
 	}
 	declare_block(u, scope, u.node.b, is_body = true)
 	emit(u, .Start_Generator)
-	statements(u, u.node.b)
+	scope_statements(u, u.node.b)
 	emit(u, .Undefined)
 	emit(u, .Finish)
 }
@@ -1803,7 +1812,7 @@ function_body :: proc "contextless" (u: ^Unit, code: ^Code) {
 		}
 	}
 	declare_block(u, body, node.b, is_body = true)
-	statements(u, node.b)
+	scope_statements(u, node.b)
 	emit(u, .Undefined)
 	return_emit(u)
 }
@@ -2009,8 +2018,88 @@ statements :: proc "contextless" (u: ^Unit, first: ^Node) {
 block :: proc "contextless" (u: ^Unit, first: ^Node) {
 	scope := scope_begin(u)
 	declare_block(u, scope, first)
-	statements(u, first)
+	scope_statements(u, first)
 	scope_end(u, scope)
+}
+
+// All statements of a scope, which may have a `using` among them
+@(private="file")
+scope_statements :: proc "contextless" (u: ^Unit, first: ^Node) {
+	for n := first; n != nil; n = n.next {
+		if .Using in n.flags {
+			statements_disposed(u, first)
+			return
+		}
+	}
+	statements(u, first)
+}
+
+@(private="file")
+statements_disposed :: #force_no_inline proc "contextless" (u: ^Unit, first: ^Node) {
+	awaits := false
+	for n := first; n != nil; n = n.next {
+		awaits |= n.flags >= {.Using, .Awaits}
+	}
+	d: Disposal
+	disposal_begin(u, &d, awaits)
+	statements(u, first)
+	disposal_end(u, &d)
+}
+
+// What a scope with a `using` is in. It ends as if there was a `finally`, but with instructions of our own in that.
+@(private="file")
+Disposal :: struct {
+	using control: Control,
+	exits, first:  int, // of what is in it
+	outer:         int, // `Unit.disposal` around it
+	is_async:      bool, // there is an `await using`
+}
+
+@(private="file")
+disposal_begin :: proc "contextless" (u: ^Unit, d: ^Disposal, is_async: bool) {
+	control_begin(u, d, .Finally)
+	d.slot = slot_new(u, SCOPE_SLOTS)
+	emit(u, .Undefined)
+	emit(u, .Put_Local, d.slot + 2)
+	d.exits, d.first, d.outer, d.is_async = u.exits.count, u.insts.count, u.disposal, is_async
+	u.disposal = d.slot
+	u.guards += 1
+}
+
+@(private="file")
+disposal_end :: proc "contextless" (u: ^Unit, d: ^Disposal) {
+	u.guards -= 1
+	u.disposal = d.outer
+	level := d.slot + SCOPE_SLOTS
+	finally_begin(u, d, d.first, level)
+	top := u.insts.count
+	emit(u, .Dispose, d.slot)
+	done := u.insts.count
+	word(u, 0)
+	if d.is_async {
+		from := u.insts.count
+		await_emit(u)
+		to := u.insts.count
+		emit(u, .Pop)
+		emit(u, .Loop, top)
+		handler(u, from, to, u.insts.count, level)
+		grow(u, 1)
+		emit(u, .Dispose_Failed, d.slot)
+		emit(u, .Loop, top)
+	} else {
+		grow(u, -1) // It never gets there.
+	}
+	word_land(u, done)
+	finally_end(u, d, d.exits)
+}
+
+// The value on the stack is what is declared, and has to be disposed of when the scope ends.
+@(private="file")
+using_emit :: proc "contextless" (u: ^Unit, declare: ^Node) {
+	if .Using in declare.flags {
+		emit(u, .Dispose_Add, u.disposal)
+		word(u, int(.Awaits in declare.flags))
+	}
 }
 
 @(private="file")
@@ -2059,6 +2148,7 @@ statement :: proc "contextless" (u: ^Unit, n: ^Node) {
 			} else {
 				expression(u, d.b, shown_name(u, d.a.value) if d.a.kind == .Name else UNDEFINED)
 			}
+			using_emit(u, n)
 			if n.token != .Var {
 				pattern(u, d.a, true)
 			} else if d.a.kind == .Name {
@@ -2230,6 +2320,8 @@ for_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	u.labels = nil
 	scope := scope_begin(u)
 	is_lexical := false
+	is_using := n.a != nil && .Using in n.a.flags
+	d: Disposal
 	if n.a != nil && n.a.kind == .Declare {
 		if n.a.token != .Var {
 			is_lexical = true
@@ -2239,6 +2331,9 @@ for_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 			}
 			emit(u, .Holes, first)
 			word(u, u.slot - first)
+		}
+		if is_using {
+			disposal_begin(u, &d, .Awaits in n.a.flags)
 		}
 		statement(u, n.a)
 		if is_lexical {
@@ -2277,6 +2372,9 @@ for_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		emit(u, .Loop, top)
 	}
 	control_end(u)
+	if is_using {
+		disposal_end(u, &d)
+	}
 	scope_end(u, scope)
 }
 
@@ -2332,10 +2430,19 @@ for_each_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 	}
 	c.awaits = is_async
 	c.iterates = is_of // only the body can leave it while it runs
+	is_using := .Using in n.a.flags
+	d: Disposal
+	if is_using {
+		disposal_begin(u, &d, .Awaits in n.a.flags)
+		using_emit(u, n.a)
+	}
 	pattern(u, target, is_lexical)
 	u.guards += int(is_of)
 	statement(u, n.d)
 	u.guards -= int(is_of)
+	if is_using {
+		disposal_end(u, &d)
+	}
 	land(u, c.continues)
 	scope_end(u, round)
 	emit(u, .Loop, top)
@@ -2447,17 +2554,7 @@ try_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 		land(u, after)
 	}
 	if n.d != nil {
-		to := u.insts.count
-		u.control = c.before
-		emit(u, .Int, 0)
-		emit(u, .Put_Local, c.slot + 1)
-		jump(u, .Jump, &c.continues)
-		handler(u, first, to, u.insts.count, level)
-		grow(u, 1)
-		emit(u, .Put_Local, c.slot)
-		emit(u, .Int, 1)
-		emit(u, .Put_Local, c.slot + 1)
-		land(u, c.continues)
+		finally_begin(u, &c, first, level)
 		if u.captured != scope.captures {
 			emit(u, .Close, level)
 		}
@@ -2471,34 +2568,56 @@ try_emit :: proc "contextless" (u: ^Unit, n: ^Node) {
 			emit(u, .Get_Local, c.slot + 2)
 			emit(u, .Put_Local, u.result)
 		}
-		// Goes on with what was to happen before.
-		is_exit :: proc "contextless" (u: ^Unit, slot, exit: int) -> int {
-			other := -1
-			emit(u, .Get_Local, slot)
-			emit(u, .Int, exit)
-			emit(u, .Strict_Equal)
-			jump(u, .Jump_If_False, &other)
-			return other
-		}
-		for i := exits; i < u.exits.count; i += 1 {
-			exit := u.exits.items[i]
-			if exit.owner != &c {
-				continue
-			}
-			u.exits.items[i].owner = nil // another statement may have its Control at the same address
-			other := is_exit(u, c.slot + 1, i + FIRST_EXIT)
-			if exit.kind == .Return {
-				emit(u, .Get_Local, c.slot)
-			}
-			leave(u, exit.kind, exit.target)
-			land(u, other)
-		}
-		other := is_exit(u, c.slot + 1, 1)
-		emit(u, .Get_Local, c.slot)
-		emit(u, .Rethrow)
-		land(u, other)
+		finally_end(u, &c, exits)
 	}
 	scope_end(u, scope)
+}
+
+// All ways out of what is between `first` and here lead behind this, with the first two slots of the Control set. The cells of
+// variables from `level` on are closed if something was thrown.
+@(private="file")
+finally_begin :: proc "contextless" (u: ^Unit, c: ^Control, first, level: int) {
+	to := u.insts.count
+	u.control = c.before
+	emit(u, .Int, 0)
+	emit(u, .Put_Local, c.slot + 1)
+	jump(u, .Jump, &c.continues)
+	handler(u, first, to, u.insts.count, level)
+	grow(u, 1)
+	emit(u, .Put_Local, c.slot)
+	emit(u, .Int, THROWN_EXIT)
+	emit(u, .Put_Local, c.slot + 1)
+	land(u, c.continues)
+}
+
+// Goes on with what was to happen before. `exits` is how many there were in front of the statement.
+@(private="file")
+finally_end :: proc "contextless" (u: ^Unit, c: ^Control, exits: int) {
+	is_exit :: proc "contextless" (u: ^Unit, slot, exit: int) -> int {
+		other := -1
+		emit(u, .Get_Local, slot)
+		emit(u, .Int, exit)
+		emit(u, .Strict_Equal)
+		jump(u, .Jump_If_False, &other)
+		return other
+	}
+	for i := exits; i < u.exits.count; i += 1 {
+		exit := u.exits.items[i]
+		if exit.owner != c {
+			continue
+		}
+		u.exits.items[i].owner = nil // another statement may have its Control at the same address
+		other := is_exit(u, c.slot + 1, i + FIRST_EXIT)
+		if exit.kind == .Return {
+			emit(u, .Get_Local, c.slot)
+		}
+		leave(u, exit.kind, exit.target)
+		land(u, other)
+	}
+	other := is_exit(u, c.slot + 1, THROWN_EXIT)
+	emit(u, .Get_Local, c.slot)
+	emit(u, .Rethrow)
+	land(u, other)
 }
 
 // https://262.ecma-international.org/11.0/#sec-switch-statement

@@ -2034,6 +2034,32 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 					}
 					break failed
 
+				case .Dispose_Add:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					if !scope_use(vm, slots[operand:][:SCOPE_SLOTS], below(sp, 1)[0], insts[pc] != 0) {
+						break failed
+					}
+					pc += 1
+				case .Dispose:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					value, waits, ok := scope_dispose(vm, slots[operand:][:SCOPE_SLOTS])
+					if !ok {
+						break failed
+					}
+					if !waits {
+						pc = int(insts[pc])
+						continue
+					}
+					pc += 1
+					sp[0] = value
+					sp = sp[1:]
+				case .Dispose_Failed:
+					vm.top, vm.temps_count, frame.pc = top_of(stack, sp), temps, pc
+					if !scope_dispose_failed(vm, slots[operand:][:SCOPE_SLOTS], below(sp, 1)[0]) {
+						break failed
+					}
+					sp = below(sp, 1)
+
 				case .Export:
 					cell_tie(vm, frame.function.code.source.module.cells[insts[pc]], &slots[operand])
 					pc += 1

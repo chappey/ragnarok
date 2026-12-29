@@ -1,7 +1,8 @@
 #+vet !unused-procedures
 /*
 JavaScript, as in ECMA-262, 11th edition (ES2020): https://262.ecma-international.org/11.0/, with the fields and private
-names of classes from the 13th: https://262.ecma-international.org/13.0/. What of the library is from a later one says so.
+names of classes from the 13th: https://262.ecma-international.org/13.0/, and `using` from the draft after the 17th. What of the
+library is from a later one says so.
 
 A script is compiled to instructions of our own, which are data, and `run` in execute.odin goes through those. No machine
 code is made: Security 4.1. Everything a script has is in memory that the caller gives to `vm_init`, with a garbage
@@ -86,13 +87,13 @@ Name :: enum u8 {
 	Static, Target, Meta, This, To_String, Value, Value_Of,
 	Undefined, Null, True, False, Boolean, Number, String, Symbol, Object, Function, Big_Int, // also what typeof says
 	Index, Input, Groups, Last_Index, Source, Raw, Writable, Enumerable, Configurable, To_Json, Then, Resolve, Join, Exec, Flags, Size,
-	Has, Add, Private_Constructor, Throw, Callee, As, From, Default_Export, Stack_Trace_Limit,
+	Has, Add, Private_Constructor, Throw, Callee, As, From, Using, Default_Export, Stack_Trace_Limit,
 	// With Get, Set and Has the traps of a Proxy
 	Apply, Construct, Define_Property, Delete_Property, Get_Own_Property_Descriptor, Get_Prototype_Of, Is_Extensible, Own_Keys,
 	Prevent_Extensions, Set_Prototype_Of,
 	// Symbols
 	Iterator, Async_Iterator, To_Primitive, Has_Instance, To_String_Tag, Species, Is_Concat_Spreadable, Match, Match_All, Replace,
-	Search, Split, Unscopables,
+	Search, Split, Dispose, Async_Dispose, Unscopables,
 	// Functions
 	Array_Values, Array_Class, Poison, Generator_Next, Iterator_Class, Helper_Next, Promise_Class, Promise_Then, Regexp_Class, Error_Class, Buffer_Class, Shared_Class,
 	Temporal, // the object, once there is one
@@ -113,7 +114,7 @@ NAMES := #partial [Name]string {
 	.Index = "index", .Input = "input", .Groups = "groups", .Last_Index = "lastIndex", .Source = "source", .Raw = "raw", .Writable = "writable",
 	.Enumerable = "enumerable", .Configurable = "configurable", .To_Json = "toJSON", .Then = "then", .Resolve = "resolve",
 	.Join = "join", .Exec = "exec", .Flags = "flags", .Size = "size", .Has = "has", .Add = "add", .Private_Constructor = "#constructor", .Throw = "throw",
-	.Callee = "callee", .As = "as", .From = "from", .Default_Export = "*default*", // which no name in a script can be
+	.Callee = "callee", .As = "as", .From = "from", .Using = "using", .Default_Export = "*default*", // which no name in a script can be
 	.Stack_Trace_Limit = "stackTraceLimit",
 	.Apply = "apply", .Construct = "construct", .Define_Property = "defineProperty", .Delete_Property = "deleteProperty",
 	.Get_Own_Property_Descriptor = "getOwnPropertyDescriptor", .Get_Prototype_Of = "getPrototypeOf", .Is_Extensible = "isExtensible",
@@ -121,7 +122,7 @@ NAMES := #partial [Name]string {
 	.Iterator = "Symbol.iterator", .Async_Iterator = "Symbol.asyncIterator", .To_Primitive = "Symbol.toPrimitive", .Has_Instance = "Symbol.hasInstance",
 	.To_String_Tag = "Symbol.toStringTag", .Species = "Symbol.species", .Is_Concat_Spreadable = "Symbol.isConcatSpreadable",
 	.Match = "Symbol.match", .Match_All = "Symbol.matchAll", .Replace = "Symbol.replace", .Search = "Symbol.search", .Split = "Symbol.split",
-	.Unscopables = "Symbol.unscopables",
+	.Dispose = "Symbol.dispose", .Async_Dispose = "Symbol.asyncDispose", .Unscopables = "Symbol.unscopables",
 }
 
 // The prototypes that are there from the start
@@ -177,6 +178,8 @@ Proto :: enum u8 {
 	Big_Int64_Array,
 	Big_Uint64_Array,
 	Shared_Buffer, // made by shared_make_all
+	Disposable_Stack, // these two by stack_class_make
+	Async_Disposable_Stack,
 	Duration, // made by temporal_make, up to Zoned_Date_Time
 	Instant,
 	Plain_Date, // these in the order of Kind
@@ -205,6 +208,7 @@ Proto :: enum u8 {
 	Uri_Error,
 	Eval_Error,
 	Aggregate_Error,
+	Suppressed_Error,
 }
 
 VM :: struct {

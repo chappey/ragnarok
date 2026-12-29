@@ -411,6 +411,11 @@ mark_inside :: proc "contextless" (vm: ^VM, h: ^Header) {
 		for v in ([?]Value{s.source, s.iterator, s.next, s.function, s.this, s.reason}) {
 			mark(vm, v)
 		}
+	case .Disposable_Stack, .Async_Disposable_Stack:
+		d := (^Disposable_Stack)(h)
+		mark_block(vm, d.resources)
+		mark_block(vm, d.promise)
+		mark(vm, d.error)
 	case .Iterator_Helper:
 		i := (^Iterator_Helper)(h)
 		for v in ([?]Value{i.iterator, i.next, i.inner, i.inner_next, i.function}) {
