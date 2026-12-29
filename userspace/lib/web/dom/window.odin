@@ -37,7 +37,8 @@ names_trace :: proc "contextless" (vm: ^VM, h: ^js.Host) {
 @(private)
 names_find :: proc "contextless" (vm: ^VM, h: ^js.Host, key: Value) -> (value: Value, flags: js.Property_Flags, has, ok: bool) {
 	if !js.is_string(key) {
-		return js.UNDEFINED, {}, false, true
+		w := frame_at(of(vm), html.ROOT, int(js.as_int(key))) if js.is_int(key) else nil
+		return js.object_value(w) if w != nil else js.UNDEFINED, {.Configurable}, w != nil, true
 	}
 	d := of(vm)
 	buffer: [256]u8
@@ -60,6 +61,11 @@ names_find :: proc "contextless" (vm: ^VM, h: ^js.Host, key: Value) -> (value: V
 		}
 		if called == name {
 			value = wrap(d, at) or_return
+			if id, _ := attr_of(d, at, "id"); id != name && is_frame(n) {
+				if f := frame_find(d, at); f != nil {
+					value = js.object_value(f.window)
+				}
+			}
 			has = true
 			break
 		}
@@ -99,15 +105,15 @@ window_make :: proc "contextless" (d: ^Dom) -> bool {
 @(private)
 Window_Get :: enum i32 {
 	Self, Document, Location, Navigator, Null, Zero, False, Event, Width, Height, Ratio, Performance, Origin, True, Empty, Css, History, Screen, Customs, Secure,
+	Parent, Top, Frame_Element, Length, Closed, Name,
 }
 
 @(private)
 window_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d := of(vm)
-	switch Window_Get(js.as_int(vm.callee.data[0])) {
-	case .Self:        return js.vm_global(vm), true
-	case .Document:    return wrap(d, html.ROOT)
-	case .Location:    return single(d, .Location, .Location)
+	what := Window_Get(js.as_int(vm.callee.data[0]))
+	switch what {
+	case .Self, .Document, .Location, .Parent, .Top, .Frame_Element, .Length, .Closed, .Name: return window_part(d, window_in(this), what)
 	case .Navigator:   return single(d, .Navigator, .Plain)
 	case .Performance: return single(d, .Performance, .Plain)
 	case .Css:         return single(d, .Css, .Plain)
@@ -162,7 +168,8 @@ window_set_location :: proc "contextless" (vm: ^VM, this: Value, args: []Value) 
 // Takes the place of what the window has under a name, as a script may: https://webidl.spec.whatwg.org/#Replaceable
 @(private)
 window_replace :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return js.UNDEFINED, js.define(vm, vm.global, vm.callee.name, js.arg(args, 0))
+	w := window_in(this)
+	return js.UNDEFINED, js.define(vm, w if w != nil else vm.global, vm.callee.name, js.arg(args, 0))
 }
 
 @(private)
@@ -176,13 +183,16 @@ window_report :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 // What addresses in the page count from: its own, or that of a <base> in its <head>
 // https://html.spec.whatwg.org/multipage/urls-and-fetching.html#document-base-url
 @(private)
-base_of :: proc "contextless" (d: ^Dom, buffer: []u8) -> string {
+base_of :: proc "contextless" (d: ^Dom, buffer: []u8, root := html.ROOT) -> string {
+	if root != html.ROOT {
+		return document_base(d, buffer, root)
+	}
 	doc := doc(d)
 	for at := doc.nodes[doc.head].first if doc.head != 0 else 0; at != 0; at = doc.nodes[at].next {
 		spend(d, 1)
 		if n := &doc.nodes[at]; n.kind == .Element && n.tag == .Base {
 			if href, has := attr_of(d, at, "href"); has {
-				if whole, fine := resolve(d, buffer, d.address, href); fine {
+				if whole, fine := resolve(d, buffer, d.address, href); fine && is_base(whole) {
 					return whole
 				}
 				break
@@ -239,7 +249,7 @@ host_of :: proc "contextless" (authority: string) -> string {
 location_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	what := js.as_int(vm.callee.data[0])
 	d, _ := this_record(vm, this, .Location) or_return
-	return address_part(vm, d.address, what)
+	return address_part(vm, location_address(d, this) or_return, what)
 }
 
 // The same of an <a>: https://html.spec.whatwg.org/multipage/links.html#htmlhyperlinkelementutils
@@ -299,6 +309,15 @@ location_go :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	if !fine {
 		return js.UNDEFINED, throw_dom(d, .Syntax, "Invalid URL")
 	}
+	if w := location_window(d, this); w != nil {
+		element, _ := node_in(d, slot(w, W_ELEMENT)^)
+		if f := frame_find(d, element); f != nil && f.window == w {
+			there := text_value(vm, whole) or_return
+			js.keep(vm, there)
+			return js.UNDEFINED, frame_go(d, f, there)
+		}
+		return js.UNDEFINED, true
+	}
 	if d.hooks.go != nil {
 		d.hooks.go(d.hooks.user_ptr, whole)
 	}
@@ -308,6 +327,9 @@ location_go :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 @(private)
 location_reload :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d := of(vm)
+	if location_window(d, this) != nil {
+		return js.UNDEFINED, true // a frame has all that it can have
+	}
 	if d.hooks.go != nil {
 		d.hooks.go(d.hooks.user_ptr, d.address)
 	}
@@ -677,25 +699,26 @@ is_script_name :: proc "contextless" (type: string) -> bool {
 }
 
 /*
-Runs the scripts among the nodes from `first` to `last`, which were just put somewhere, as they are to run at once. They can
-do anything, so all of them are found before.
+Runs the scripts among the nodes from `first` to `last`, which were just put somewhere, as they are to run at once, and opens the
+frames there. They can do anything, so all of them are found before.
 https://html.spec.whatwg.org/multipage/scripting.html#script-processing-model
 */
 @(private)
 scripts_start :: proc "contextless" (d: ^Dom, first, last: Id) -> bool {
-	if d.fresh_count == 0 || first == 0 {
+	if d.fresh_count == 0 && !d.frames_due || first == 0 {
 		return true
 	}
+	d.frames_due = false
 	vm := &d.vm
 	doc := doc(d)
 	up := doc.nodes[first].parent
-	if !is_in_page(d, up) {
+	if !is_shown(d, up) {
 		return true
 	}
 	list := js.array_new(vm)
 	(list != nil) or_return
 	note :: proc "contextless" (d: ^Dom, list: ^js.Array, id: Id) -> bool {
-		if doc(d).nodes[id].tag != .Script || !bit(d.fresh[:], id) {
+		if n := &doc(d).nodes[id]; (n.tag != .Script || !bit(d.fresh[:], id)) && !is_frame(n) {
 			return true
 		}
 		v := wrap(d, id) or_return
@@ -715,6 +738,11 @@ scripts_start :: proc "contextless" (d: ^Dom, first, last: Id) -> bool {
 	}
 	for i in 0 ..< int(list.count) {
 		id, _ := node_in(d, list.items[i])
+		if is_frame(&doc.nodes[id]) && is_shown(d, id) {
+			frame_open(d, id) or_return
+			vm.temps_count = temps
+			continue
+		}
 		if !is_in_page(d, id) || !bit(d.fresh[:], id) {
 			continue
 		}
@@ -820,6 +848,7 @@ read_on :: proc "contextless" (d: ^Dom) -> (script: html.Ref, waits: bool) {
 		d.version += 1
 		d.pictures_due = true
 		d.sheets_due = true // a script in the middle of the page can ask for sizes
+		frames_read(d)
 		if d.def_count > 0 {
 			customs_note(d, html.ROOT, .Upgrade)
 			jobs_run(d)
@@ -868,6 +897,7 @@ script_fail :: proc "contextless" (d: ^Dom, script: html.Ref) {
 // The parser is through. What has `defer` runs after this, and then `read_end` follows.
 // https://html.spec.whatwg.org/multipage/parsing.html#the-end
 read_over :: proc "contextless" (d: ^Dom) {
+	frames_read(d, all = true) // also those in places that were free again
 	d.is_loading, d.state, d.times[0] = false, .Interactive, now(d)
 	players_find(d)
 	event_send(d, html.ROOT, "readystatechange", {})
@@ -955,24 +985,28 @@ document_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 		title := title_find(d, id)
 		load_of(d, title) // for what it costs
 		return text_value(vm, string(buffer[:html.text_collect(doc, title, buffer[:])]) if title != 0 else "")
-	case .Url:     return text_value(vm, d.address if is_main else "about:blank")
+	case .Url:     return text_value(vm, document_address(d, id))
 	case .Scrolling: return wrap(d, (doc.body if doc.quirks else doc.html) if is_main else 0) // https://drafts.csswg.org/cssom-view/#dom-document-scrollingelement
-	case .Compat:  return text_value(vm, "BackCompat" if doc.quirks && is_main else "CSS1Compat")
+	case .Compat:
+		_, is_quirky := attr_of(d, id, "quirks")
+		return text_value(vm, "BackCompat" if is_quirky || doc.quirks && is_main else "CSS1Compat")
 	case .Charset: return text_value(vm, charset.names[doc.charset if is_main && doc.charset != .Unknown else .Utf8])
-	case .Type:    return text_value(vm, "text/html")
+	case .Type:
+		type, has := attr_of(d, id, "type")
+		return text_value(vm, type if has else "text/html")
 	case .Ready:   return text_value(vm, "complete" if d.state == .Complete || !is_main else "loading" if d.state == .Loading else "interactive")
 	case .Script:  return d.script if is_main else js.NULL, true
-	case .Window:  return js.vm_global(vm) if is_main else js.NULL, true
-	case .Location:
-		if !is_main {
+	case .Window, .Location:
+		f := frame_with(d, id)
+		if !is_main && f == nil {
 			return js.NULL, true
 		}
-		return single(d, .Location, .Location)
+		return window_part(d, f.window if f != nil else nil, .Self if what == .Window else .Location)
 	case .Referrer: return vm.names[.Empty], true
 	case .Domain:
 		return address_part(vm, d.address, 3)
-	case .Hidden:     return js.bool_value(!is_main), true
-	case .Visibility: return text_value(vm, "visible" if is_main else "hidden")
+	case .Hidden:     return js.bool_value(!is_main && frame_with(d, id) == nil), true
+	case .Visibility: return text_value(vm, "visible" if is_main || frame_with(d, id) != nil else "hidden")
 	case .Doctype:
 		at := doc.nodes[id].first
 		for at != 0 && doc.nodes[at].kind != .Doctype {
@@ -980,7 +1014,17 @@ document_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 			at = doc.nodes[at].next
 		}
 		return wrap(d, at)
-	case .Implementation: return single(d, .Dom_Implementation, .Plain)
+	case .Implementation:
+		if is_main {
+			return single(d, .Dom_Implementation, .Plain)
+		}
+		own, _ := js.as_host(this)
+		h := kin_find(d, own, KIN_IMPLEMENTATION)
+		if h == nil {
+			h = record_new(d, .Dom_Implementation, .Plain, &RECORD_CLASS, this) or_return
+			kin_note(d, own, KIN_IMPLEMENTATION, h)
+		}
+		return js.object_value(h), true
 	case .Null: return js.NULL, true
 	}
 	return
@@ -1025,7 +1069,7 @@ document_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 @(private)
 document_create_element :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
-	d, _ := this_document(vm, this) or_return
+	d, root := this_document(vm, this) or_return
 	s := arg_string(vm, args, 0) or_return
 	buffer: [256]u8
 	name, fits := name_take(s, &buffer, true)
@@ -1033,16 +1077,25 @@ document_create_element :: proc "contextless" (vm: ^VM, this: Value, args: []Val
 		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid element name")
 	}
 	if def := def_of(d, name); def != 0 {
-		return custom_make(d, def)
+		return custom_in(d, root, def)
 	}
-	return wrap(d, element_make(d, name) or_return)
+	return made_in(d, root, element_make(d, name) or_return)
+}
+
+@(private)
+custom_in :: proc "contextless" (d: ^Dom, root: Id, def: int) -> (result: Value, ok: bool) {
+	result = custom_make(d, def) or_return
+	if id, has := node_in(d, result); has && doc(d).nodes[id].parent == 0 {
+		owner_set(d, id, root)
+	}
+	return result, true
 }
 
 // The elements here are of three namespaces. One of another is taken for one of HTML that nobody knows.
 @(private)
 document_create_element_ns :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 2) or_return
-	d, _ := this_document(vm, this) or_return
+	d, root := this_document(vm, this) or_return
 	space := html.Space.None
 	has_space := !js.is_nullish(args[0])
 	if has_space {
@@ -1072,33 +1125,33 @@ document_create_element_ns :: proc "contextless" (vm: ^VM, this: Value, args: []
 		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid element name")
 	}
 	if def := def_of(d, name) if space == .None else 0; def != 0 {
-		return custom_make(d, def)
+		return custom_in(d, root, def)
 	}
-	return wrap(d, element_make(d, name, space) or_return)
+	return made_in(d, root, element_make(d, name, space) or_return)
 }
 
 @(private)
 document_create_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
-	d, _ := this_document(vm, this) or_return
+	d, root := this_document(vm, this) or_return
 	s := arg_string(vm, args, 0) or_return
 	taken := 0
-	return wrap(d, text_make(d, text_take(d, s, &taken) or_return) or_return)
+	return made_in(d, root, text_make(d, text_take(d, s, &taken) or_return) or_return)
 }
 
 @(private)
 document_create_comment :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
-	d, _ := this_document(vm, this) or_return
+	d, root := this_document(vm, this) or_return
 	s := arg_string(vm, args, 0) or_return
 	taken := 0
-	return wrap(d, text_make(d, text_take(d, s, &taken) or_return, .Comment) or_return)
+	return made_in(d, root, text_make(d, text_take(d, s, &taken) or_return, .Comment) or_return)
 }
 
 @(private)
 document_create_fragment :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	d, _ := this_document(vm, this) or_return
-	return wrap(d, fragment_make(d) or_return)
+	d, root := this_document(vm, this) or_return
+	return made_in(d, root, fragment_make(d) or_return)
 }
 
 @(private)
@@ -1116,7 +1169,7 @@ document_create_attribute :: proc "contextless" (vm: ^VM, this: Value, args: []V
 @(private)
 document_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
-	d, _ := this_document(vm, this) or_return
+	d, root := this_document(vm, this) or_return
 	id := arg_node(vm, args, 0) or_return
 	if doc(d).nodes[id].kind == .Document {
 		return js.UNDEFINED, throw_dom(d, .Not_Supported, "A document cannot be in another one")
@@ -1125,6 +1178,7 @@ document_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 		return js.UNDEFINED, throw_dom(d, .Not_Supported, "A shadow root cannot be copied")
 	}
 	made := clone_make(d, id, js.to_boolean(js.arg(args, 1))) or_return
+	owner_set(d, made, root)
 	customs_note(d, made, .Upgrade)
 	return wrap(d, made)
 }
@@ -1132,7 +1186,7 @@ document_import :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 @(private)
 document_adopt :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
-	d, _ := this_document(vm, this) or_return
+	d, root := this_document(vm, this) or_return
 	id := arg_node(vm, args, 0) or_return
 	if doc(d).nodes[id].kind == .Document {
 		return js.UNDEFINED, throw_dom(d, .Not_Supported, "A document cannot be in another one")
@@ -1141,6 +1195,7 @@ document_adopt :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 		return js.UNDEFINED, throw_dom(d, .Hierarchy_Request, "A shadow root stays with its element")
 	}
 	take_out(d, id)
+	owner_set(d, id, root)
 	return args[0], true
 }
 
@@ -1170,16 +1225,27 @@ document_make :: proc "contextless" (d: ^Dom) -> (root, top: Id, v: Value, ok: b
 @(private)
 document_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	proto_for_new(vm) or_return
-	_, v := document_empty(of(vm)) or_return
-	return v, true
+	root, v := document_empty(of(vm)) or_return
+	return v, document_note(of(vm), root, "type", "application/xml")
 }
 
 @(private)
 document_empty :: proc "contextless" (d: ^Dom) -> (root: Id, v: Value, ok: bool) {
-	root = fragment_make(d) or_return
-	doc(d).nodes[root].kind = .Document
-	v = wrap(d, root) or_return // from here on it is kept
-	return root, v, true
+	return document_of(d, fragment_make(d) or_return)
+}
+
+// The document with what a whole page says. No script in it runs.
+@(private)
+document_read :: proc "contextless" (d: ^Dom, text: ^js.String, quirks: ^bool, shadows := false) -> (root: Id, v: Value, ok: bool) {
+	return document_of(d, markup_read(d, 0, text, shadows, quirks) or_return)
+}
+
+@(private)
+document_of :: proc "contextless" (d: ^Dom, fragment: Id) -> (root: Id, v: Value, ok: bool) {
+	doc(d).nodes[fragment].kind = .Document
+	d.has_documents = true
+	v = wrap(d, fragment) or_return // from here on it is kept
+	return fragment, v, true
 }
 
 // `createDocument(namespace, name, doctype)`. Nothing here reads XML, but this is how scripts make a tree for it.
@@ -1196,6 +1262,16 @@ implementation_create_document :: proc "contextless" (vm: ^VM, this: Value, args
 		take_out(d, id)
 		html.link(doc(d), id, root, 0)
 	}
+	type := "application/xml"
+	if !js.is_nullish(args[0]) { // https://dom.spec.whatwg.org/#dom-domimplementation-createdocument, step 7
+		s := js.to_string(vm, args[0]) or_return
+		short: [64]u8
+		switch js.string_text(s, short[:]) {
+		case SPACES[.None]: type = "application/xhtml+xml"
+		case SPACES[.Svg]:  type = "image/svg+xml"
+		}
+	}
+	document_note(d, root, "type", type) or_return
 	name := js.to_string(vm, args[1] if args[1] != js.NULL else vm.names[.Empty]) or_return
 	if name.length > 0 {
 		made := document_create_element_ns(vm, v, {args[0], js.string_value(name)}) or_return
@@ -1224,14 +1300,20 @@ implementation_create_doctype :: proc "contextless" (vm: ^VM, this: Value, args:
 			return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid document type name")
 		}
 	}
-	return wrap(d, pair_make(d, .Doctype, texts[0], texts[1], texts[2], taken) or_return)
+	root := html.ROOT // or the document whose `implementation` this is
+	if h, is_plain := host_in(this, .Plain); is_plain && (^js.Array)(h.user_data).count > 0 {
+		if id, has := node_in(d, slot(h, 0)^); has {
+			root = id
+		}
+	}
+	return made_in(d, root, pair_make(d, .Doctype, texts[0], texts[1], texts[2], taken) or_return)
 }
 
 // https://dom.spec.whatwg.org/#dom-document-createprocessinginstruction
 @(private)
 document_create_instruction :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 2) or_return
-	d, _ := this_document(vm, this) or_return
+	d, root := this_document(vm, this) or_return
 	first := arg_string(vm, args, 0) or_return
 	second := arg_string(vm, args, 1) or_return
 	taken := 0
@@ -1240,7 +1322,7 @@ document_create_instruction :: proc "contextless" (vm: ^VM, this: Value, args: [
 	if !is_xml_name(target) || has_text(data, "?>") {
 		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid processing instruction")
 	}
-	return wrap(d, pair_make(d, .Instruction, "", target, data, taken) or_return)
+	return made_in(d, root, pair_make(d, .Instruction, "", target, data, taken) or_return)
 }
 
 @(private)
@@ -1310,9 +1392,12 @@ parser_parse :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	if name, _ := name_take(type, &buffer, false); name != "text/html" {
 		return js.UNDEFINED, throw_dom(d, .Not_Supported, "Only HTML can be read")
 	}
-	_, top, v := document_make(d) or_return
-	fragment := markup_read(d, top, s) or_return
-	return v, fragment_put(d, fragment, top, 0)
+	quirks: bool
+	root, v := document_read(d, s, &quirks) or_return
+	if quirks {
+		document_note(d, root, "quirks", "") or_return
+	}
+	return v, document_note(d, root, "url", d.address) // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-domparser-parsefromstring
 }
 
 // -- TreeWalker -- https://dom.spec.whatwg.org/#interface-treewalker

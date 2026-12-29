@@ -102,6 +102,8 @@ attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := t
 		canvas_note(d, id, name)
 	} else if (tag == .Audio || tag == .Video) && name == "src" {
 		player_note(d, id)
+	} else if d.frame_count > 0 && (name == "src" || name == "srcdoc") && is_frame(&doc(d).nodes[id]) {
+		frame_attr_note(d, id)
 	}
 }
 
@@ -807,7 +809,7 @@ markup_of :: proc "contextless" (d: ^Dom, id: Id, itself: bool, shown := html.Sh
 
 // Reads text as it would be read in `host`. What comes out has nothing that keeps it yet.
 @(private)
-markup_read :: proc "contextless" (d: ^Dom, host: Id, s: ^js.String, shadows := false) -> (fragment: Id, ok: bool) {
+markup_read :: proc "contextless" (d: ^Dom, host: Id, s: ^js.String, shadows := false, quirks: ^bool = nil) -> (fragment: Id, ok: bool) {
 	js.burn(&d.vm, int(s.length) / 4) or_return
 	for again in 0 ..< 2 {
 		taken := 0
@@ -817,7 +819,7 @@ markup_read :: proc "contextless" (d: ^Dom, host: Id, s: ^js.String, shadows := 
 		if doc.used + 4 * len(text) + 256 <= len(doc.bytes) {
 			bytes := doc.bytes
 			doc.bytes = bytes[:len(bytes) - taken]
-			fragment = html.fragment_read(&d.parser, doc, host, text, shadows)
+			fragment = html.fragment_read(&d.parser, doc, host, text, shadows, quirks)
 			doc.bytes = bytes
 			if fragment != 0 {
 				return fragment, true

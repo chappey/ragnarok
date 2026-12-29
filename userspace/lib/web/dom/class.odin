@@ -273,6 +273,10 @@ rows_fill :: proc "contextless" (which: Interface, own: []js.Accessor_Row) {
 		for name, i in HANDLERS[:HANDLERS_USUAL + (HANDLERS_OF_WINDOW if which == .Window else 0)] {
 			row_add({name, handler_read, handler_write, i32(i)})
 		}
+	case .Body, .Frameset: // https://html.spec.whatwg.org/multipage/webappapis.html#windoweventhandlers
+		for name, i in HANDLERS[HANDLERS_USUAL:][:HANDLERS_OF_WINDOW] {
+			row_add({name, handler_read, handler_write, i32(HANDLERS_USUAL + i)})
+		}
 	case .Abort_Signal: handlers_add("onabort")
 	case .Message_Port: row_add({"onmessage", handler_read, port_handler_write, i32(HANDLERS_USUAL + ONMESSAGE)})
 	case .Worker:       handlers_add("onmessage", "onmessageerror", "onerror")
@@ -353,6 +357,7 @@ classes_fill :: proc "contextless" () {
 		case .Media:    of(which, PLAYER_METHODS[:], PLAYER_ROWS[:])
 		case .Video:    of(which, {}, VIDEO_ROWS[:])
 		case .Canvas:   of(which, CANVAS_METHODS[:], {})
+		case .Iframe, .Frame: of(which, {}, FRAME_ROWS[:])
 		case .Output:   of(which, CHECK_METHODS[:], OUTPUT_ROWS[:])
 		case: of(which, {}, {})
 		}
@@ -878,6 +883,8 @@ SECTION_ROWS := [?]js.Accessor_Row{{"rows", node_get_list, nil, i32(List.Rows)}}
 @(private)
 ROW_ROWS := [?]js.Accessor_Row{{"cells", node_get_list, nil, i32(List.Cells)}}
 @(private)
+FRAME_ROWS := [?]js.Accessor_Row{{"contentDocument", frame_get, nil, 0}, {"contentWindow", frame_get, nil, 1}}
+@(private)
 TEMPLATE_ROWS := [?]js.Accessor_Row{{"content", template_content, nil, 0}}
 
 @(private)
@@ -963,20 +970,20 @@ WINDOW_METHODS := [?]js.Method {
 @(private)
 WINDOW_ROWS := [?]js.Accessor_Row {
 	{"window", window_get, nil, i32(Window_Get.Self)}, {"self", window_get, window_replace, i32(Window_Get.Self)},
-	{"frames", window_get, window_replace, i32(Window_Get.Self)}, {"parent", window_get, window_replace, i32(Window_Get.Self)},
-	{"top", window_get, nil, i32(Window_Get.Self)}, {"document", window_get, nil, i32(Window_Get.Document)},
+	{"frames", window_get, window_replace, i32(Window_Get.Self)}, {"parent", window_get, window_replace, i32(Window_Get.Parent)},
+	{"top", window_get, nil, i32(Window_Get.Top)}, {"document", window_get, nil, i32(Window_Get.Document)},
 	{"location", window_get, window_set_location, i32(Window_Get.Location)}, {"navigator", window_get, nil, i32(Window_Get.Navigator)},
 	{"customElements", window_get, nil, i32(Window_Get.Customs)}, {"history", window_get, nil, i32(Window_Get.History)}, {"screen", window_get, window_replace, i32(Window_Get.Screen)},
 	{"clientInformation", window_get, window_replace, i32(Window_Get.Navigator)}, {"opener", window_get, window_replace, i32(Window_Get.Null)},
-	{"frameElement", window_get, nil, i32(Window_Get.Null)}, {"length", window_get, window_replace, i32(Window_Get.Zero)},
-	{"closed", window_get, nil, i32(Window_Get.False)}, {"event", window_get, window_replace, i32(Window_Get.Event)},
+	{"frameElement", window_get, nil, i32(Window_Get.Frame_Element)}, {"length", window_get, window_replace, i32(Window_Get.Length)},
+	{"closed", window_get, nil, i32(Window_Get.Closed)}, {"event", window_get, window_replace, i32(Window_Get.Event)},
 	{"scrollX", window_get_scroll, window_replace, 0}, {"scrollY", window_get_scroll, window_replace, 1},
 	{"pageXOffset", window_get_scroll, window_replace, 0}, {"pageYOffset", window_get_scroll, window_replace, 1},
 	{"isSecureContext", window_get, nil, i32(Window_Get.Secure)},
 	{"innerWidth", window_get, window_replace, i32(Window_Get.Width)}, {"innerHeight", window_get, window_replace, i32(Window_Get.Height)},
 	{"outerWidth", window_get, window_replace, i32(Window_Get.Width)}, {"outerHeight", window_get, window_replace, i32(Window_Get.Height)},
 	{"devicePixelRatio", window_get, window_replace, i32(Window_Get.Ratio)}, {"performance", window_get, window_replace, i32(Window_Get.Performance)},
-	{"origin", window_get, window_replace, i32(Window_Get.Origin)}, {"name", window_get, window_replace, i32(Window_Get.Empty)},
+	{"origin", window_get, window_replace, i32(Window_Get.Origin)}, {"name", window_get, window_replace, i32(Window_Get.Name)},
 	{"status", window_get, window_replace, i32(Window_Get.Empty)}, {"CSS", window_get, window_replace, i32(Window_Get.Css)},
 	{"indexedDB", window_get_factory, nil, 0}, {"localStorage", window_get_storage, nil, 1}, {"sessionStorage", window_get_storage, nil, 0},
 }
@@ -1229,5 +1236,5 @@ link_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 @(private)
 location_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, _ := this_record(vm, this, .Location) or_return
-	return text_value(vm, d.address)
+	return text_value(vm, location_address(d, this) or_return)
 }

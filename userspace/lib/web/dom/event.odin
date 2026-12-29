@@ -395,7 +395,7 @@ target_in :: proc "contextless" (d: ^Dom, v: Value) -> ^js.Host {
 		return nil
 	}
 	#partial switch what_of(h) {
-	case .Node, .Target, .Signal, .Names, .Media, .Xhr, .Port, .Socket, .Motion, .Worker, .File_Reader, .Base_Request, .Base_Link, .Base_Transaction:
+	case .Node, .Target, .Signal, .Names, .Window_Frame, .Media, .Xhr, .Port, .Socket, .Motion, .Worker, .File_Reader, .Base_Request, .Base_Link, .Base_Transaction:
 		js.keep(&d.vm, v)
 		return h
 	}
@@ -649,6 +649,8 @@ dispatch :: proc "contextless" (d: ^Dom, target: ^js.Host, e: ^js.Host) -> (is_f
 		is_load := js.is_string(type) && js.as_string(type).length == 4 && js.string_text(js.as_string(type), load[:]) == "load"
 		if at == html.ROOT && !is_load {
 			js.array_push(vm, path, js.object_value(d.names)) or_return
+		} else if f := frame_with(d, at); f != nil && !is_load {
+			js.array_push(vm, path, js.object_value(f.window)) or_return
 		}
 	}
 	// https://w3c.github.io/IndexedDB/#request-construct: a request is in its transaction, and that in its database.
@@ -945,7 +947,13 @@ handler_target :: proc "contextless" (vm: ^VM, this: Value) -> (d: ^Dom, h: ^js.
 	name := HANDLERS[js.as_int(vm.callee.data[0])][2:]
 	d, h = this_target(vm, this) or_return
 	if id, is_node := node_in(d, js.object_value(h)); is_node && is_for_window(d, id, name) {
-		h = d.names
+		if root := owner_of(d, id); root == html.ROOT {
+			h = d.names
+		} else if f := frame_with(d, root); f != nil {
+			h = f.window
+		} else {
+			h = nil // a document without a window: there is nothing that could hear of it
+		}
 	}
 	type = js.key_of(vm, name) or_return
 	js.keep(vm, type)
@@ -955,6 +963,9 @@ handler_target :: proc "contextless" (vm: ^VM, this: Value) -> (d: ^Dom, h: ^js.
 @(private)
 handler_read :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, h, type := handler_target(vm, this) or_return
+	if h == nil {
+		return js.NULL, true
+	}
 	result = handler_get(d, h, type)
 	return result, vm.error == .None
 }
@@ -962,6 +973,9 @@ handler_read :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 @(private)
 handler_write :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, h, type := handler_target(vm, this) or_return
+	if h == nil {
+		return js.UNDEFINED, true
+	}
 	f := js.arg(args, 0)
 	if !js.is_object(f) {
 		f = js.NULL

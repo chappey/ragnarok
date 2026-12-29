@@ -48,6 +48,7 @@ Parser :: struct {
 	form:          Id,
 	head:          Id, // #the-element-pointers
 	host:          Id, // the element that a part of a page is for, or 0
+	top:           Id, // what stands for the document
 	script:        Id, // the one that waits to be run, or 0
 	scripts:       bool, // they are run: #scripting-flag
 	shadows:       bool, // a <template> can be a shadow tree: #allow-declarative-shadow-roots
@@ -67,7 +68,7 @@ parse :: proc "contextless" (p: ^Parser, d: ^Document, data: []u8, said := chars
 	d.free, d.dead, d.serial = 0, 0, 0
 	d.has_shadows, d.work = false, 0
 	p^ = {}
-	p.d, p.shadows = d, true
+	p.d, p.shadows, p.top = d, true, ROOT
 	input_take(d, data, said)
 	p.end = d.used
 	d.packed_used, d.packed_attrs = d.used, 0
@@ -139,7 +140,7 @@ parse_all :: proc "contextless" (p: ^Parser) {
 
 @(private)
 current :: proc "contextless" (p: ^Parser) -> Id {
-	return p.open[p.open_count - 1] if p.open_count > 0 else ROOT
+	return p.open[p.open_count - 1] if p.open_count > 0 else p.top
 }
 
 // #adjusted-current-node
@@ -225,7 +226,7 @@ insert :: proc "contextless" (p: ^Parser, space := Space.None) -> Id {
 	id := node_new(p.d, {kind = .Element, tag = t.tag, space = space, text = t.name if t.tag == .Unknown else {}, attrs = t.attrs, attr_count = t.attr_count})
 	if id == 0 {
 		p.over = true
-		return ROOT
+		return p.top
 	}
 	if p.open_count == DEPTH_MOST {
 		p.open_count -= 1
@@ -241,7 +242,7 @@ insert :: proc "contextless" (p: ^Parser, space := Space.None) -> Id {
 insert_aside :: proc "contextless" (p: ^Parser) {
 	parent, next := place_find(p, current(p))
 	#partial switch p.mode {
-	case .Initial, .Before_Html, .After_After_Body, .After_After_Frameset: parent, next = ROOT, 0
+	case .Initial, .Before_Html, .After_After_Body, .After_After_Frameset: parent, next = p.top, 0
 	case .After_Body: parent, next = p.open[0], 0
 	}
 	t := &p.token
@@ -297,7 +298,7 @@ insert_text :: proc "contextless" (p: ^Parser, s: Span) {
 		return
 	}
 	parent, next := place_find(p, current(p))
-	if parent == ROOT {
+	if parent == p.top {
 		return
 	}
 	before := d.nodes[next].before if next != 0 else d.nodes[parent].last
@@ -818,7 +819,7 @@ in_initial :: proc "contextless" (p: ^Parser) -> bool {
 	p.d.quirks = p.token.kind != .Doctype || is_quirky(p)
 	if t := &p.token; t.kind == .Doctype {
 		if id := node_new(p.d, {kind = .Doctype, text = t.name, attrs = pair_add(p.d, t.public, t.system)}); id != 0 {
-			link(p.d, id, ROOT, 0)
+			link(p.d, id, p.top, 0)
 		}
 	}
 	return go(p, .Before_Html) && p.token.kind != .Doctype

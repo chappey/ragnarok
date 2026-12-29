@@ -198,6 +198,28 @@ vm_define_class :: proc "contextless" (vm: ^VM, class: ^Class) -> bool {
 	return entry_add(vm, vm.global, string_value(name), Value(uintptr(class)), HIDDEN + {.Accessor, .Lazy, .Class}) != nil
 }
 
+// What the engine or a class of the host has as a global variable, unless a script has put something else there. It runs none.
+vm_builtin :: proc "contextless" (vm: ^VM, key: Value) -> (value: Value, has: bool) {
+	if !is_string(key) || table_find(&vm.global.table, key) == nil {
+		return
+	}
+	found := find_own(vm, vm.global, key) or_return
+	if .Accessor in found.flags || !is_object(found.value) {
+		return
+	}
+	if o := as_object(found.value); o.kind == .Function {
+		f := (^Function)(o)
+		return found.value, f.native != nil && f.name == key
+	}
+	buffer: [16]u8
+	if s := as_string(key); int(s.length) <= len(buffer) / 3 * 2 {
+		switch string_text(s, buffer[:]) {
+		case "Atomics", "Intl", "JSON", "Math", "Reflect", "Temporal": return found.value, true
+		}
+	}
+	return
+}
+
 // Both are there for as long as the VM is. They are made if they are not there yet.
 vm_class :: proc "contextless" (vm: ^VM, class: ^Class) -> (constructor: ^Function, proto: ^Object, ok: bool) {
 	key := Value(uintptr(class)) // no script has it, and to the collector it is nothing

@@ -292,8 +292,8 @@ range_make :: proc "contextless" (d: ^Dom, proto: ^js.Object, start, end: Place)
 
 @(private)
 document_create_range :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	d, _ := this_document(vm, this) or_return
-	h := range_make(d, proto_of(d, .Range) or_return, {html.ROOT, 0}, {html.ROOT, 0}) or_return
+	d, root := this_document(vm, this) or_return
+	h := range_make(d, proto_of(d, .Range) or_return, {root, 0}, {root, 0}) or_return
 	return js.object_value(h), true
 }
 

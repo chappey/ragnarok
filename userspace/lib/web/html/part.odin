@@ -10,8 +10,10 @@ Reads a text as if it stood in `context`, which is an element, and gives a Fragm
 room for all of it. Nothing in it is found from the page. `p` is not the parser of a page that was not read to its end.
 With `shadows` it can bring shadow trees with it.
 https://html.spec.whatwg.org/multipage/parsing.html#parsing-html-fragments
+
+Without a `host` the text is a whole page, and what this gives is to be its Document. `quirks` is as for the page then.
 */
-fragment_read :: proc "contextless" (p: ^Parser, d: ^Document, host: Id, text: string, shadows := false) -> Id {
+fragment_read :: proc "contextless" (p: ^Parser, d: ^Document, host: Id, text: string, shadows := false, quirks: ^bool = nil) -> Id {
 	Kept :: struct {
 		html, head, body: Id,
 		cut, quirks:      bool,
@@ -21,11 +23,12 @@ fragment_read :: proc "contextless" (p: ^Parser, d: ^Document, host: Id, text: s
 	defer {
 		d.html, d.head, d.body, d.cut, d.quirks = kept.html, kept.head, kept.body, kept.cut, kept.quirks
 	}
-	fragment, root := fragment_new(d), element_new(d, "html")
+	fragment := fragment_new(d)
+	root := element_new(d, "html") if host != 0 else 0
 	from := d.used
 	count: int
 	count, d.cut = charset.decode(d.bytes[from:], transmute([]u8)text, .Utf8)
-	if fragment == 0 || root == 0 || d.cut {
+	if fragment == 0 || host != 0 && root == 0 || d.cut {
 		tree_free(d, fragment)
 		tree_free(d, root)
 		return 0
@@ -35,6 +38,29 @@ fragment_read :: proc "contextless" (p: ^Parser, d: ^Document, host: Id, text: s
 	p^ = {}
 	p.d, p.at, p.end, p.names = d, from, d.used, names
 	p.host, p.shadows = host, shadows
+	p.top = ROOT if host != 0 else fragment
+	if host != 0 {
+		host_enter(p, root)
+	}
+	parse_all(p)
+	if quirks != nil {
+		quirks^ = d.quirks
+	}
+	for root != 0 && d.nodes[root].first != 0 {
+		link(d, d.nodes[root].first, fragment, 0)
+	}
+	tree_free(d, root)
+	if d.cut {
+		tree_free(d, fragment)
+		return 0
+	}
+	return fragment
+}
+
+// The parser as it is within its `host`, for which `root` stands
+@(private="file")
+host_enter :: proc "contextless" (p: ^Parser, root: Id) {
+	d, host := p.d, p.host
 	push(p, root)
 	n := &d.nodes[host]
 	if n.space == .None {
@@ -50,16 +76,6 @@ fragment_read :: proc "contextless" (p: ^Parser, d: ^Document, host: Id, text: s
 	for at := host; at != 0 && p.form == 0; at = d.nodes[at].parent {
 		p.form = at if d.nodes[at].kind == .Element && d.nodes[at].tag == .Form else 0
 	}
-	parse_all(p)
-	for d.nodes[root].first != 0 {
-		link(d, d.nodes[root].first, fragment, 0)
-	}
-	tree_free(d, root)
-	if d.cut {
-		tree_free(d, fragment)
-		return 0
-	}
-	return fragment
 }
 
 @(private)

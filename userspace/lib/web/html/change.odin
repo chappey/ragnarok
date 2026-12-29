@@ -442,7 +442,7 @@ compact :: proc "contextless" (d: ^Document, memory: []u8, p: ^Parser = nil) {
 	slide_begin(&attrs, rest, len(d.attrs))
 	for &n in d.nodes[1:d.node_count] {
 		#partial switch n.kind {
-		case .Element: slide_mark(&attrs, n.attrs, u32(n.attr_count))
+		case .Element, .Document: slide_mark(&attrs, n.attrs, u32(n.attr_count))
 		case .Doctype, .Instruction: slide_mark(&attrs, n.attrs, 1)
 		}
 		if has_text(&n) {

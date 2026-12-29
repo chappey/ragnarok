@@ -194,16 +194,21 @@ window_post :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 			reaches = origin_write(whole, theirs[:]) == origin_write(d.address, ours[:])
 		}
 	}
+	w := window_in(this)
+	if w != nil && slot(w, W_DOCUMENT)^ == js.NULL {
+		reaches = false // nobody listens there
+	}
 	data, ports := message_take(d, args[0], options) or_return
 	if reaches {
-		_ = later(d, window_message_run, data, ports) or_return
+		_ = later(d, window_message_run, data, ports, this if w != nil else js.NULL) or_return
 	}
 	return js.UNDEFINED, true
 }
 
 @(private)
 window_message_run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return js.UNDEFINED, message_send(of(vm), of(vm).names, args[0], args[1], true)
+	w := window_in(args[2])
+	return js.UNDEFINED, message_send(of(vm), w if w != nil else of(vm).names, args[0], args[1], true)
 }
 
 // -- requestIdleCallback -- https://w3c.github.io/requestidlecallback/

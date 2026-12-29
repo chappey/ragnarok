@@ -23,7 +23,7 @@ A script is hostile. These rules keep it away from memory that is not its own an
 - What looks at many things costs fuel for each of them, with `spend` or `js.burn`. Whoever can go on for longer than once
   through the page has to burn within the loop, and to stop when that says so.
 
-Left out until browse needs them: observers, ranges, other documents, what a control holds,
+Left out until browse needs them: observers, ranges, what a control holds,
 styles and sizes, and everything that goes over the network. Of a click that a script makes nothing follows but the event.
 */
 package dom
@@ -126,6 +126,7 @@ What :: enum u32 {
 	Base_Cursor,
 	Base_Range,
 	Crypto_Key,
+	Window_Frame, // the window of an <iframe>. See frame.odin
 }
 
 Listener :: struct {
@@ -362,6 +363,15 @@ Dom :: struct {
 	workers:   [WORKERS_MOST]Worker_Place,
 	worker_serial: u32,
 
+	// Other documents and frames, see frame.odin
+	has_documents: bool, // there was one besides that of the page
+	owners:    [page.NODES_MOST]Owner,
+	frames:    [FRAMES_MOST]Frame,
+	frame_count: int, // places that were used
+	frame_serial: u32,
+	frames_due: bool, // an <iframe> is new somewhere, so `scripts_start` has to look for it
+	frames_seen: Id, // the first node that `frames_read` has not looked at
+
 	place:     u32, // where the page is, as Hooks.move said, or 0 at first
 	states:    [STATES_MOST]State,
 	state_next: int,
@@ -394,6 +404,11 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.sheet_serial = 0
 	shadows_open(d)
 	d.live_count, d.selection = 0, nil
+	if d.has_documents {
+		intrinsics.mem_zero(&d.owners, size_of(d.owners))
+	}
+	d.has_documents, d.frames, d.frame_count, d.frame_serial = false, {}, 0, 0
+	d.frames_due, d.frames_seen = false, html.ROOT + 1
 	pictures_open(d)
 	asks_open(d)
 	players_open(d)
@@ -608,7 +623,7 @@ this_record :: proc "contextless" (vm: ^VM, this: Value, what: What) -> (d: ^Dom
 
 // What a node has, so that no two of them are taken for each other. An Attr has the hash of its name with the highest bit.
 @(private)
-KIN_LIST, KIN_TOKENS, KIN_DATASET, KIN_ATTRS, KIN_STYLE, KIN_TIMELINE :: 100, 200, 300, 301, 302, 303
+KIN_LIST, KIN_TOKENS, KIN_DATASET, KIN_ATTRS, KIN_STYLE, KIN_TIMELINE, KIN_IMPLEMENTATION :: 100, 200, 300, 301, 302, 303, 304
 
 @(private)
 kin_place :: proc "contextless" (d: ^Dom, h: ^js.Host, which: u32) -> ^Kin {
@@ -680,6 +695,11 @@ node_keep :: proc "contextless" (d: ^Dom, id: Id) {
 		d.kept[at / 64] |= 1 << (at % 64)
 		top = at
 	}
+	if d.has_documents && doc.nodes[top].kind != .Document { // which a script can still ask for
+		if owner := owner_kept(d, top); owner != html.ROOT {
+			node_keep(d, owner)
+		}
+	}
 	for one := top; one != 0; one = following_deep(doc, one, top) {
 		if h := d.wrappers[one]; h != nil {
 			if js.vm_would_miss(h, d.protos[interface_of(doc, one)]) || first_listener(h) != 0 {
@@ -740,6 +760,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 		}
 	}
 	js.vm_mark(vm, d.observers_due)
+	frames_mark(d)
 	modules_mark(d)
 	customs_mark(d)
 	sheets_mark(d)

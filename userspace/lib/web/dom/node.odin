@@ -65,6 +65,7 @@ element_first :: proc "contextless" (d: ^Dom, up: Id, back := false) -> Id {
 Load :: struct {
 	height:    int, // with what is in a <template>, whose content is one step as well
 	has_picture: bool, // or a <link>: what `pictures_tell` looks at
+	has_frame: bool,
 	has_sheet, has_slot: bool, // not in one of its shadow trees
 	has_shadow: bool,
 }
@@ -80,6 +81,7 @@ load_of :: proc "contextless" (d: ^Dom, top: Id) -> (l: Load) {
 		l.has_sheet |= n.kind == .Element && (n.tag == .Style || n.tag == .Link) && apart == 0 && shaded == 0
 		l.has_picture |= n.kind == .Element && (n.tag == .Img || n.tag == .Source || n.tag == .Link) && apart == 0
 		l.has_slot |= html.is_slot(n) && apart == 0 && shaded == 0
+		l.has_frame |= is_frame(n) && apart == 0
 		if inner := html.inner(doc, at); inner != at {
 			l.has_shadow |= n.shadow != 0 && apart == 0
 			apart += int(n.shadow == 0)
@@ -218,7 +220,11 @@ take_one :: proc "contextless" (d: ^Dom, id, up: Id, was_there: bool) {
 		slots_look(d, id, up)
 	}
 	lives_removing(d, id)
+	owner_set(d, id, html.ROOT if was_there else owner_of(d, up))
 	html.unlink(doc(d), id)
+	if d.frame_count > 0 {
+		frames_leave(d, id)
+	}
 	spend(d, 1)
 	d.version += 1
 	if !was_there && d.has_fields {
@@ -281,12 +287,18 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id) {
 				sheet_moved(d, parent)
 			}
 			d.pictures_due |= load.has_picture
+			d.frames_due |= load.has_frame
 			work := d.view.c.work
 			page.node_added(d.view, id)
 			spend(d, d.view.c.work - work)
 			customs_note(d, id, .Connected)
-		} else if d.has_fields {
-			customs_note(d, id, .Field)
+		} else {
+			if d.has_fields {
+				customs_note(d, id, .Field)
+			}
+			if d.frame_count > 0 && !d.frames_due {
+				d.frames_due = load_of(d, id).has_frame
+			}
 		}
 	}
 	is_there := is_in_page(d, parent)
@@ -435,6 +447,7 @@ clone_make :: proc "contextless" (d: ^Dom, id: Id, deep: bool) -> (made: Id, ok:
 	if made == 0 {
 		return 0, no_room(d)
 	}
+	owner_set(d, made, owner_of(d, id))
 	if d.fresh_count > 0 {
 		to := made
 		for at := id; at != 0 && to != 0; {
@@ -594,9 +607,9 @@ node_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 		return js.NULL, true
 	case .Base:
 		buffer: [url.BYTES_MOST]u8
-		return text_value(vm, base_of(d, buffer[:]))
-	case .Is_Connected:   return js.bool_value(is_in_page(d, id)), true
-	case .Owner:          to = html.ROOT if n.kind != .Document else 0
+		return text_value(vm, base_of(d, buffer[:], owner_of(d, id)))
+	case .Is_Connected:   return js.bool_value(is_connected(d, id)), true
+	case .Owner:          to = owner_of(d, id) if n.kind != .Document else 0
 	case .Parent:         to = n.parent
 	case .Parent_Element: to = n.parent if doc.nodes[n.parent].kind == .Element else 0
 	case .First:          to = n.first
@@ -707,7 +720,7 @@ node_has_child_nodes :: proc "contextless" (vm: ^VM, this: Value, args: []Value)
 node_clone :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, id := this_node(vm, this) or_return
 	if doc(d).nodes[id].kind == .Document {
-		return js.UNDEFINED, throw_dom(d, .Not_Supported, "There is only one document")
+		return document_clone(d, id, js.to_boolean(js.arg(args, 0)))
 	}
 	if html.host_of(doc(d), id) != 0 {
 		return js.UNDEFINED, throw_dom(d, .Not_Supported, "A shadow tree cannot be copied")
@@ -769,7 +782,7 @@ node_is_equal :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		doc := doc(d)
 		x, y := &doc.nodes[a], &doc.nodes[b]
 		spend(d, x.text.count / 64)
-		if x.kind != y.kind || x.attr_count != y.attr_count || (x.first == 0) != (y.first == 0) || !is_top && (x.next == 0) != (y.next == 0) {
+		if x.kind != y.kind || x.kind != .Document && x.attr_count != y.attr_count || (x.first == 0) != (y.first == 0) || !is_top && (x.next == 0) != (y.next == 0) {
 			return false
 		}
 		#partial switch x.kind {
@@ -1225,6 +1238,7 @@ split :: proc "contextless" (d: ^Dom, id: Id, offset: int) -> (made: Id, ok: boo
 		return 0, throw_dom(d, .Index_Size, "The place is behind the end of the text")
 	}
 	made = text_make(d, "") or_return
+	owner_set(d, made, owner_of(d, id))
 	n := &doc.nodes[id]
 	was := n.text
 	doc.nodes[made].text = {was.at + u32(from), was.count - u32(from)}
@@ -1283,7 +1297,7 @@ comment_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 
 @(private)
 data_construct :: proc "contextless" (vm: ^VM, args: []Value, kind: html.Kind) -> (result: Value, ok: bool) {
-	d := of(vm)
+	d, root := of(vm), root_for_new(vm)
 	proto := proto_for_new(vm) or_return
 	text := ""
 	if js.arg(args, 0) != js.UNDEFINED {
@@ -1291,14 +1305,14 @@ data_construct :: proc "contextless" (vm: ^VM, args: []Value, kind: html.Kind) -
 		taken := 0
 		text = text_take(d, s, &taken) or_return
 	}
-	result = wrap(d, text_make(d, text, kind) or_return) or_return
+	result = made_in(d, root, text_make(d, text, kind) or_return) or_return
 	return result, js.vm_set_proto(vm, js.as_object(result), proto)
 }
 
 @(private)
 fragment_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	d := of(vm)
+	d, root := of(vm), root_for_new(vm)
 	proto := proto_for_new(vm) or_return
-	result = wrap(d, fragment_make(d) or_return) or_return
+	result = made_in(d, root, fragment_make(d) or_return) or_return
 	return result, js.vm_set_proto(vm, js.as_object(result), proto)
 }
