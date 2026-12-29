@@ -798,8 +798,8 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes, .Text_Shadow,
 	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play,
-	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks:
-		return false // see value_read
+	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Columns_Width, .Columns_Count:
+		return false // see value_read, and columns_read for the last two
 	}
 	put(c, of_other(p), d)
 	return true

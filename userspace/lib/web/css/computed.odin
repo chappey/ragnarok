@@ -355,6 +355,7 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 		} else {
 			number_put(t, f32(s.clamp))
 		}
+	case .Columns_Width, .Columns_Count: // they have no name here
 	}
 }
 

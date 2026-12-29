@@ -190,6 +190,9 @@ anchor_find :: proc "contextless" (a: ^Asking, name: string) -> (r: Rect, ok: bo
 		if html.root_of(l.d, node) != html.root_of(l.d, l.boxes[a.box].node) || !is_ready(l, anchor.box) {
 			continue
 		}
+		if is_in_columns(a, anchor.box) {
+			return
+		}
 		a.rect, a.found = anchor_place(a, anchor)
 		a.anchor = anchor.box
 		return a.rect, a.found
@@ -215,6 +218,25 @@ is_acceptable :: proc "contextless" (a: ^Asking, box: u32) -> bool {
 		}
 	}
 	return last != 0 && (!l.boxes[last].out || last < a.box)
+}
+
+// Whether an acceptable anchor is in columns that the box which asks is not placed in. They are not laid out here, so it is
+// not where it should be.
+@(private = "file")
+is_in_columns :: proc "contextless" (a: ^Asking, box: u32) -> bool {
+	l := a.l
+	for at := box; at != a.holder && at != 0; {
+		if l.boxes[at].out {
+			at, _ = holder_of(l, at)
+		} else {
+			at = l.boxes[at].parent
+		}
+		b := &l.boxes[at]
+		if (b.kind == .Block || b.kind == .Cell || b.kind == .Caption) && css.has_columns(l.c, style(l, at)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Gives a box its place if it, or one around it, still waits for that.

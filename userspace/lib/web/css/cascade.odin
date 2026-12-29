@@ -762,6 +762,16 @@ flex_lines_put :: proc "contextless" (c: ^Sheets, s: ^Style, lines: u32) {
 }
 
 @(private)
+columns_put :: proc "contextless" (c: ^Sheets, s: ^Style, by: Columns_By, has: bool) {
+	if !has && s.rare == 0 {
+		return
+	}
+	if r, ok := rare_make(c, s); ok {
+		r.columns_by = r.columns_by + {by} if has else r.columns_by - {by}
+	}
+}
+
+@(private)
 other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	switch p {
 	case .Font_Size:   s.size = from.size
@@ -801,6 +811,8 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 			}
 		}
 	case .Container_Type: contain_put(c, s, rare_of(c, from).contains)
+	case .Columns_Width: columns_put(c, s, .Width, .Width in rare_of(c, from).columns_by)
+	case .Columns_Count: columns_put(c, s, .Count, .Count in rare_of(c, from).columns_by)
 	case .Aspect_Ratio: ratio_put(c, s, rare_of(c, from).ratio, bool(rare_of(c, from).ratio_auto))
 	case .Box_Shadow:
 		s.shadowed = from.shadowed
@@ -875,6 +887,8 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Text_Shadow: s.text_shadow = d.span
 	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color: outline_put(c, s, p, d, sizes)
 	case .Container_Type: contain_put(c, s, Contain(clamp(int(d.number), 0, len(Contain) - 1)))
+	case .Columns_Width: columns_put(c, s, .Width, d.number != 0)
+	case .Columns_Count: columns_put(c, s, .Count, d.number != 0)
 	case .Aspect_Ratio: ratio_put(c, s, d.number, d.word == .Auto)
 	case .Box_Shadow:
 		s.shadowed = d.span.count > 0

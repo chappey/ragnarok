@@ -113,6 +113,7 @@ Others :: enum u8 {
 	Line_Clamp,
 	Text_Shadow,
 	Anchor_Name, Position_Anchor, Position_Try_Fallbacks, // see anchor.odin
+	Columns_Width, Columns_Count, // only noted: see columns_read
 }
 
 // All of them in one row
@@ -231,7 +232,12 @@ Rare :: struct {
 	container_name: Span, // see container.odin
 	container:  u16, // its place in Sheets.containers, or 0
 	contains:   Contain,
-	_:          u8,
+	columns_by: bit_set[Columns_By; u8], // see columns_read
+}
+
+// What gives a box columns
+Columns_By :: enum u8 {
+	Width, Count,
 }
 
 // A line around a box that takes no room. https://www.w3.org/TR/css-ui-4/#outline-props
