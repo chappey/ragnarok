@@ -12,8 +12,8 @@ deep it can go.
 SharedArrayBuffer is only there if the host says so, with `vm_define_shared_buffer`, as threads that share one make a precise
 clock. `Atomics.wait` throws unless the host can wait (`VM.on_wait`), as a page must not hold up its window.
 
-Modules are in module.odin, without `import()` and `import.meta` so far: a script that uses one of these gets an error. `eval` and
-`new Function` are there, but the host has to allow them (`VM.can_evaluate`).
+Modules are in module.odin, and `import()` needs a host that fetches them (`VM.on_import`). `eval` and `new Function` are there, but the
+host has to allow them (`VM.can_evaluate`).
 */
 package js
 
@@ -87,7 +87,7 @@ Name :: enum u8 {
 	Static, Target, Meta, This, To_String, Value, Value_Of,
 	Undefined, Null, True, False, Boolean, Number, String, Symbol, Object, Function, Big_Int, // also what typeof says
 	Index, Input, Groups, Last_Index, Source, Raw, Writable, Enumerable, Configurable, To_Json, Then, Resolve, Join, Exec, Flags, Size,
-	Has, Add, Private_Constructor, Throw, Callee, As, From, Using, Default_Export, Stack_Trace_Limit,
+	Has, Add, Private_Constructor, Throw, Callee, As, From, Defer, Using, Default_Export, Stack_Trace_Limit,
 	// With Get, Set and Has the traps of a Proxy
 	Apply, Construct, Define_Property, Delete_Property, Get_Own_Property_Descriptor, Get_Prototype_Of, Is_Extensible, Own_Keys,
 	Prevent_Extensions, Set_Prototype_Of,
@@ -114,7 +114,7 @@ NAMES := #partial [Name]string {
 	.Index = "index", .Input = "input", .Groups = "groups", .Last_Index = "lastIndex", .Source = "source", .Raw = "raw", .Writable = "writable",
 	.Enumerable = "enumerable", .Configurable = "configurable", .To_Json = "toJSON", .Then = "then", .Resolve = "resolve",
 	.Join = "join", .Exec = "exec", .Flags = "flags", .Size = "size", .Has = "has", .Add = "add", .Private_Constructor = "#constructor", .Throw = "throw",
-	.Callee = "callee", .As = "as", .From = "from", .Using = "using", .Default_Export = "*default*", // which no name in a script can be
+	.Callee = "callee", .As = "as", .From = "from", .Defer = "defer", .Using = "using", .Default_Export = "*default*", // which no name in a script can be
 	.Stack_Trace_Limit = "stackTraceLimit",
 	.Apply = "apply", .Construct = "construct", .Define_Property = "defineProperty", .Delete_Property = "deleteProperty",
 	.Get_Own_Property_Descriptor = "getOwnPropertyDescriptor", .Get_Prototype_Of = "getPrototypeOf", .Is_Extensible = "isExtensible",

@@ -93,6 +93,7 @@ Node_Flag :: enum u8 {
 	Using, // a Declare, whose token is Const then
 	Trailing_Comma, // behind a Spread, which cannot be a parameter then
 	Tail, // a Call whose result the function returns as it is
+	Deferred, // an Import_Call or Module_Request with `defer`
 }
 
 Node :: struct {
@@ -2337,13 +2338,17 @@ primary_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 }
 
 // https://262.ecma-international.org/16.0/#prod-ImportCall https://262.ecma-international.org/16.0/#prod-ImportMeta
+// https://tc39.es/proposal-defer-import-eval/#prod-ImportCall
 @(private="file")
 import_call_parse :: #force_no_inline proc "contextless" (p: ^Parser, node: ^Node) {
 	if p.escaped {
 		unexpected(p)
 	}
 	next(p)
-	if take(p, .Dot) {
+	if has_dot := take(p, .Dot); has_dot && name_is(p, .Defer) {
+		next(p)
+		node.flags += {.Deferred}
+	} else if has_dot {
 		if !name_is(p, .Meta) {
 			unexpected(p)
 		} else if p.goal != .Module && !p.is_module {
@@ -2800,10 +2805,10 @@ module_item_parse :: #force_no_inline proc "contextless" (p: ^Parser) -> ^Node {
 	return node
 }
 
-// Which of the others `from "..."` means. The same text always means the same one.
+// Which of the others `from "..."` means. The same text always means the same one, but one that is deferred is a request of its own.
 // https://262.ecma-international.org/16.0/#sec-static-semantics-modulerequests
 @(private="file")
-request_parse :: proc "contextless" (p: ^Parser) -> (index: uint) {
+request_parse :: proc "contextless" (p: ^Parser, flags: bit_set[Node_Flag; u32] = {}) -> (index: uint) {
 	if p.token != .String {
 		unexpected(p)
 		return
@@ -2817,10 +2822,17 @@ request_parse :: proc "contextless" (p: ^Parser) -> (index: uint) {
 		lexer_fail(p, "")
 		return
 	}
-	node.value = string_value(s)
+	node.value, node.flags = string_value(s), flags
 	next(p)
+	if take(p, .With) { // https://262.ecma-international.org/16.0/#prod-WithClause
+		expect(p, .Open_Brace)
+		if p.token != .Close_Brace && !p.failed { // our choice, as for import()
+			lexer_fail(p, "Import attributes are not supported")
+		}
+		expect(p, .Close_Brace)
+	}
 	for r := p.requests.first; r != nil; r = r.next {
-		if r.value == node.value {
+		if r.value == node.value && r.flags == flags {
 			return
 		}
 		index += 1
@@ -2833,12 +2845,12 @@ request_parse :: proc "contextless" (p: ^Parser) -> (index: uint) {
 }
 
 @(private="file")
-from_parse :: proc "contextless" (p: ^Parser) -> uint {
+from_parse :: proc "contextless" (p: ^Parser, flags: bit_set[Node_Flag; u32] = {}) -> uint {
 	if !name_is(p, .From) {
 		unexpected(p)
 	}
 	next(p)
-	return request_parse(p)
+	return request_parse(p, flags)
 }
 
 // What is imported or exported is called by any name, also a reserved one, or by a string.
@@ -2902,8 +2914,12 @@ import_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		return node
 	}
 	first: ^Node
+	flags: bit_set[Node_Flag; u32]
 	has_more := true
-	if is_name(p) {
+	if name_is(p, .Defer) && ahead_is(p).token == .Multiply { // Otherwise it is a name like others.
+		next(p)
+		flags = {.Deferred}
+	} else if is_name(p) {
 		import_add(p, &first, p.vm.names[.Default])
 		has_more = take(p, .Comma)
 	}
@@ -2932,7 +2948,7 @@ import_parse :: proc "contextless" (p: ^Parser) -> ^Node {
 		}
 		expect(p, .Close_Brace)
 	}
-	request := from_parse(p)
+	request := from_parse(p, flags)
 	for n := first; n != nil; n = n.next {
 		n.to = request
 	}
@@ -3089,8 +3105,9 @@ module_finish :: #force_no_inline proc "contextless" (p: ^Parser, program: ^Node
 	}
 	p.names = names[:imports]
 	for n := p.requests.first; n != nil; n = n.next {
-		m.requests[m.request_count] = {specifier = n.value, at = n.from}
+		m.requests[m.request_count] = {specifier = n.value, at = n.from, is_deferred = .Deferred in n.flags}
 		m.request_count += 1
+		m.has_deferred ||= .Deferred in n.flags
 	}
 
 	lexical, vars: Name_Set

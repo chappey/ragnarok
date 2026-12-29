@@ -21,6 +21,10 @@ A Module_Id is a number and never a pointer. The VM keeps the module for it unti
 long as something else needs it: another module that asks for it, a function in it that somebody has, or an `await` in it that goes
 on later. So the host can release all of them right after it has run them, or keep them to give the same one again.
 
+`import defer * as` and `import.defer()` give another namespace object, which runs the module once somebody asks it for a property:
+https://tc39.es/proposal-defer-import-eval/. The host notices nothing of that. It fetches and reads such a module as any other. If the
+same one is asked for in both ways, these are two requests with the same text.
+
 Nothing here follows the modules by calling itself, as there can be thousands in a row: each has fields that lead the way back.
 */
 
@@ -50,6 +54,9 @@ Module :: struct {
 	cells:         [^]^Cell, // its own variables that it exports
 	index:         Name_Map, // of `exports`, if there are more than a few
 	itself:        ^Cell, // for those that import all of it, or nil
+	deferred:      ^Cell, // the same for `import defer`, with a Module that has nothing but its properties and `defers`
+	defers:        ^Module, // in that one: which it runs
+	needs:         ^Array, // while it is run: the modules that come before it, or nil if these are the ones of `requests`
 	request_count: u32,
 	import_count:  u32,
 	export_count:  u32,
@@ -57,6 +64,7 @@ Module :: struct {
 	cell_count:    u32,
 	state:         Module_State,
 	has_await:     bool, // outside of its functions
+	has_deferred:  bool, // requests
 	is_named:      bool, // its properties are there
 	is_broken:     bool, // it cannot be linked, and `error` says why
 	has_error:     bool, // what it has thrown, or one that it needs, is in `error`
@@ -85,9 +93,10 @@ ORDER_DONE :: max(u32)
 
 @(private)
 Requested :: struct {
-	specifier: Value, // as it is in the text
-	module:    ^Module, // or nil until the host says which
-	at:        u32, // in the source
+	specifier:   Value, // as it is in the text
+	module:      ^Module, // or nil until the host says which
+	at:          u32, // in the source
+	is_deferred: bool, // by `import defer`
 }
 
 @(private)
@@ -132,7 +141,7 @@ vm_module_read :: proc "contextless" (vm: ^VM, source: string, name := "", line:
 	return module if error == .None else 0, error
 }
 
-// One of the others that a module asks for. Each is there once, in the order of the text.
+// One of the others that a module asks for. Each is there once, or twice if one of them is deferred, in the order of the text.
 Module_Request :: struct {
 	specifier:    Value, // a string
 	line, column: u32,
@@ -193,7 +202,7 @@ vm_module_run :: proc "contextless" (vm: ^VM, module: Module_Id) -> (promise: Va
 
 /*
 Runs a module that a script has asked for with `import()`, and all that it needs. The promise that the script has gets its namespace
-object, or what was thrown.
+object, or what was thrown. After `import.defer()` only that runs which cannot wait until the script needs it.
 https://262.ecma-international.org/16.0/#sec-ContinueDynamicImport
 */
 vm_import_run :: proc "contextless" (vm: ^VM, module: Module_Id, promise: Value) -> (error: Error) {
@@ -202,7 +211,9 @@ vm_import_run :: proc "contextless" (vm: ^VM, module: Module_Id, promise: Value)
 	keep(vm, promise)
 	if m := module_at(vm, module); m != nil {
 		keep(vm, object_value(m))
-		if made := module_begin(vm, m); made != nil {
+		if p := (^Promise)(as_object(promise)); p.is_deferred {
+			import_defer(vm, m, p)
+		} else if made := module_begin(vm, m); made != nil {
 			keep(vm, object_value(made))
 			if done, ok := native_with(vm, import_done, 1, object_value(m)); ok {
 				promise_wait(vm, made, done, UNDEFINED, as_object(promise))
@@ -234,22 +245,67 @@ vm_import_fail :: proc "contextless" (vm: ^VM, promise: Value, reason := UNDEFIN
 @(private="file")
 import_done :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	result = vm.callee.data[0]
-	m := (^Module)(as_object(result))
-	if !m.is_named {
-		l := linker_make(vm) or_return
-		names_make(&l, m) or_return
-		names_make_all(&l) or_return // of those that it exports with `export * as`, which nobody has needed before
+	if m := (^Module)(as_object(result)); !m.is_named {
+		return namespace_ready(vm, m, false)
 	}
 	return result, true
 }
 
+// Runs what has an `await` outside of functions, with all that it needs: whoever asks for a property later on cannot wait for that.
+// https://tc39.es/proposal-defer-import-eval/#sec-ContinueDynamicImport
+@(private="file")
+import_defer :: proc "contextless" (vm: ^VM, m: ^Module, promise: ^Promise) -> bool {
+	if !module_prepare(vm, m) {
+		error := exception_take(vm) or_return
+		return promise_reject(vm, promise, error)
+	}
+	namespace := namespace_ready(vm, m, true) or_return
+	list := array_new(vm)
+	(list != nil) or_return
+	vm.module_stamp += 1
+	_ = deferred_walk(vm, m, list) or_return
+	if list.count == 0 {
+		return promise_resolve(vm, promise, namespace)
+	}
+	all := promise_new(vm)
+	(all != nil) or_return
+	state := array_of(vm, object_value(all), int_value(i32(list.count)))
+	(state != nil) or_return
+	settled := native_with(vm, import_settled, 2, object_value(state)) or_return
+	done := native_with(vm, import_done, 1, namespace) or_return
+	promise_wait(vm, all, done, UNDEFINED, promise) or_return
+	mark := vm.temps_count
+	for v in list.items[:list.count] {
+		vm.temps_count = mark
+		one := module_evaluate(vm, (^Module)(as_object(v)))
+		(one != nil) or_return
+		promise_wait(vm, one, UNDEFINED, UNDEFINED, as_object(settled)) or_return
+	}
+	return true
+}
+
+// One of those that `import_defer` waits for is through: the first that has thrown decides, or else the last one.
+// https://tc39.es/proposal-defer-import-eval/#sec-safe-perform-promise-all
+@(private="file")
+import_settled :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	state := (^Array)(as_object(vm.callee.data[0]))
+	all := (^Promise)(as_object(state.items[0]))
+	if arg(args, 1) != TRUE {
+		return UNDEFINED, promise_reject(vm, all, arg(args, 0))
+	}
+	left := as_int(state.items[1]) - 1
+	state.items[1] = int_value(left)
+	return UNDEFINED, left > 0 || promise_resolve(vm, all, UNDEFINED)
+}
+
 // https://262.ecma-international.org/16.0/#sec-evaluate-import-call. nil if it throws, which only what ends the script does.
 @(private)
-import_begin :: proc "contextless" (vm: ^VM, source: ^Source, specifier, options: Value) -> ^Promise {
+import_begin :: proc "contextless" (vm: ^VM, source: ^Source, specifier, options: Value, is_deferred: bool) -> ^Promise {
 	p := promise_new(vm)
 	if p == nil {
 		return nil
 	}
+	p.is_deferred = is_deferred
 	ask :: proc "contextless" (vm: ^VM, source: ^Source, p: ^Promise, specifier, options: Value) -> bool {
 		s := to_string(vm, specifier) or_return
 		keep(vm, string_value(s))
@@ -486,6 +542,9 @@ cells_make :: proc "contextless" (vm: ^VM, m: ^Module) -> bool {
 	(cells != nil) or_return
 	m.cells = cells
 	m.is_named = false // or the properties would stay those of a try before, which has failed later on
+	if m.deferred != nil {
+		(^Module)(as_object(m.deferred.closed)).is_named = false
+	}
 	mark := vm.temps_count
 	for i in 0 ..< m.cell_count {
 		vm.temps_count = mark
@@ -529,7 +588,7 @@ module_bind :: proc "contextless" (l: ^Linker, m: ^Module) -> bool {
 		each := m.imports[i]
 		r := m.requests[each.request]
 		if each.name == HOLE {
-			cells[i] = module_itself(l, r.module) or_return
+			cells[i] = module_itself(l, r.module, r.is_deferred) or_return
 		} else {
 			cells[i] = export_need(l, m, r.module, each.name, r, each.at) or_return
 		}
@@ -608,7 +667,13 @@ export_resolve :: proc "contextless" (l: ^Linker, from: ^Module, name: Value) ->
 			array_push_all(vm, l.work, object_value(m.requests[e.request].module), e.from) or_return
 			continue
 		}
-		found := m.cells[e.cell] if e.request == OWN else module_itself(l, m.requests[e.request].module) or_return
+		found: ^Cell
+		if e.request == OWN {
+			found = m.cells[e.cell]
+		} else {
+			r := m.requests[e.request]
+			found = module_itself(l, r.module, r.is_deferred) or_return
+		}
 		if cell != nil && cell != found {
 			return nil, true, true
 		}
@@ -617,17 +682,33 @@ export_resolve :: proc "contextless" (l: ^Linker, from: ^Module, name: Value) ->
 	return cell, false, true
 }
 
-// A variable with the namespace object of a module, which gets its properties before anybody sees it.
+// A variable with the namespace object of a module, or the deferred one, which gets its properties before anybody sees it.
 @(private="file")
-module_itself :: proc "contextless" (l: ^Linker, m: ^Module) -> (cell: ^Cell, ok: bool) {
-	if m.itself == nil {
-		m.itself = cell_new(l.vm, object_value(m))
-		(m.itself != nil) or_return
+module_itself :: proc "contextless" (l: ^Linker, m: ^Module, is_deferred: bool) -> (cell: ^Cell, ok: bool) {
+	place := &m.deferred if is_deferred else &m.itself
+	if place^ == nil {
+		o := m
+		if is_deferred {
+			o = object_new(l.vm, Module, .Module, nil)
+			(o != nil) or_return
+			o.defers = m
+		}
+		place^ = cell_new(l.vm, object_value(o))
+		(place^ != nil) or_return
 	}
-	if !m.is_named {
-		array_push(l.vm, l.naming, object_value(m)) or_return
+	if !(^Module)(as_object(place^.closed)).is_named {
+		array_push(l.vm, l.naming, place^.closed) or_return
 	}
-	return m.itself, true
+	return place^, true
+}
+
+// The same object with its properties, of a module that is linked
+@(private="file")
+namespace_ready :: proc "contextless" (vm: ^VM, m: ^Module, is_deferred: bool) -> (namespace: Value, ok: bool) {
+	l := linker_make(vm) or_return
+	cell := module_itself(&l, m, is_deferred) or_return
+	names_make_all(&l) or_return // also of those that it exports with `export * as`, which nobody has needed before
+	return cell.closed, true
 }
 
 @(private="file")
@@ -655,6 +736,9 @@ from hundreds of modules would take that many steps for each of its names.
 @(private="file")
 names_make :: proc "contextless" (l: ^Linker, m: ^Module) -> bool {
 	vm := l.vm
+	if m.defers != nil {
+		return names_copy(l, m)
+	}
 	seen, list, walk, pairs := plain_new(vm), array_new(vm), array_new(vm), array_new(vm)
 	(seen != nil && list != nil && walk != nil && pairs != nil) or_return
 	mark := vm.temps_count
@@ -697,8 +781,33 @@ names_make :: proc "contextless" (l: ^Linker, m: ^Module) -> bool {
 		vm.temps_count = mark
 		(entry_add(vm, m, pairs.items[i], pairs.items[i + 1], {.Writable, .Enumerable, .Accessor}) != nil) or_return
 	}
-	tag := string_static(vm, "Module")
-	(tag != nil && entry_add(vm, m, vm.names[.To_String_Tag], string_value(tag), {}) != nil) or_return
+	return names_end(vm, m, "Module")
+}
+
+// What a deferred namespace object has: the same names as the other one, but for `then`. A promise asks for that one, and must neither
+// run the module nor find anything.
+@(private="file")
+names_copy :: proc "contextless" (l: ^Linker, m: ^Module) -> bool {
+	vm, from := l.vm, m.defers
+	if !from.is_named {
+		names_make(l, from) or_return
+	}
+	burn(vm, int(from.table.count)) or_return
+	m.table = {}
+	mark := vm.temps_count
+	for i in 0 ..< from.table.count {
+		vm.temps_count = mark
+		if entry := from.table.entries[i]; .Accessor in entry.flags && entry.key != vm.names[.Then] {
+			(entry_add(vm, m, entry.key, entry.value, entry.flags) != nil) or_return
+		}
+	}
+	return names_end(vm, m, "Deferred Module")
+}
+
+@(private="file")
+names_end :: proc "contextless" (vm: ^VM, m: ^Module, tag: string) -> bool {
+	s := string_static(vm, tag)
+	(s != nil && entry_add(vm, m, vm.names[.To_String_Tag], string_value(s), {}) != nil) or_return
 	m.flags += {.Closed}
 	m.is_named = true
 	return true
@@ -750,9 +859,38 @@ is_module :: #force_inline proc "contextless" (o: ^Object) -> bool {
 	return o.kind == .Module
 }
 
+/*
+Comes before all that depends on what a module exports. A deferred namespace object runs its module now if it did not run yet, and
+throws what that has thrown, each time. Nobody can wait here, so it also throws if something of it would have to, or runs already.
+Symbols and `then` are no names of exports for it. HOLE stands for all keys.
+https://tc39.es/proposal-defer-import-eval/#sec-EnsureDeferredNamespaceEvaluation
+*/
+@(private)
+module_touch :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> bool {
+	m := (^Module)(o).defers
+	if m == nil || is_symbol(key) || key == vm.names[.Then] {
+		return true
+	}
+	if module_is_through(m) {
+		failed := m if m.has_error else module_root(m)
+		return !failed.has_error || module_throw(vm, failed)
+	}
+	mark := vm.temps_count
+	defer vm.temps_count = mark
+	keep(vm, object_value(o))
+	keep(vm, key)
+	vm.module_stamp += 1
+	if is_ready := deferred_walk(vm, m, nil) or_return; !is_ready {
+		return throw_type(vm, "Cannot run a deferred module now, as it or one that it needs runs already or has to wait")
+	}
+	p := module_evaluate(vm, m)
+	return p != nil && (p.state != .Rejected || throw(vm, p.value))
+}
+
 // Throws for a variable that has nothing yet.
 @(private)
 module_find :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> (found: Found, ok: bool) {
+	module_touch(vm, o, key) or_return
 	entry := table_find(&o.table, key)
 	if entry == nil {
 		return
@@ -771,6 +909,7 @@ module_find :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> (found: F
 // it is, and cannot know that of a variable that has nothing yet.
 @(private)
 module_keys :: proc "contextless" (vm: ^VM, o: ^Object, what: Own, as_keys: bool) -> (list: ^Array, ok: bool) {
+	module_touch(vm, o, HOLE) or_return
 	list = array_new(vm)
 	(list != nil) or_return
 	mark := vm.temps_count
@@ -820,22 +959,33 @@ promise_rejected :: proc "contextless" (vm: ^VM, error: Value) -> (p: ^Promise, 
 	return p, promise_reject(vm, p, error)
 }
 
+// Links a module. If that is not possible, it throws the same error each time.
+@(private="file")
+module_prepare :: proc "contextless" (vm: ^VM, m: ^Module) -> bool {
+	if m.is_broken {
+		return throw(vm, m.error)
+	}
+	if module_link(vm, m) {
+		return true
+	}
+	if vm.error == .Thrown {
+		m.is_broken, m.error = true, vm.exception
+	}
+	return false
+}
+
 // The promise for a module that is linked and run, or nil if that ended the script.
 @(private="file")
 module_begin :: proc "contextless" (vm: ^VM, m: ^Module) -> ^Promise {
-	if m.is_broken {
-		p, ok := promise_rejected(vm, m.error)
-		return p if ok else nil
+	if module_prepare(vm, m) {
+		return module_evaluate(vm, m)
 	}
-	if !module_link(vm, m) {
-		error, ok := exception_take(vm)
-		if !ok {
-			return nil
-		}
-		m.is_broken, m.error = true, error
-		return module_begin(vm, m)
+	error, has := exception_take(vm)
+	if !has {
+		return nil
 	}
-	return module_evaluate(vm, m)
+	p, ok := promise_rejected(vm, error)
+	return p if ok else nil
 }
 
 // The same, in a job
@@ -881,9 +1031,10 @@ module_evaluate :: proc "contextless" (vm: ^VM, from: ^Module) -> ^Promise {
 	ok := true
 	switch {
 	case m.state == .Linked:
+		was_evaluating := vm.evaluating // A module that runs can lead to a deferred one.
 		vm.evaluating = true
 		ok = modules_run(vm, m)
-		vm.evaluating = false
+		vm.evaluating = was_evaluating
 	case m.has_error: ok = module_throw(vm, m) // Another one has needed it before.
 	}
 	if !ok {
@@ -901,6 +1052,74 @@ module_evaluate :: proc "contextless" (vm: ^VM, from: ^Module) -> ^Promise {
 @(private="file")
 module_root :: proc "contextless" (m: ^Module) -> ^Module {
 	return m.root if m.root != nil else m
+}
+
+// Whether nothing of its circle runs or waits any more
+// https://tc39.es/proposal-defer-import-eval/#sec-IsModuleSCCEvaluated
+@(private="file")
+module_is_through :: proc "contextless" (m: ^Module) -> bool {
+	return module_root(m).state == .Evaluated
+}
+
+/*
+Goes through a module that is linked and all that it needs, as far as they are not through. `VM.module_stamp` is a new one, or the one of
+a walk before that this goes on with.
+
+With `found`, it gets those that have an `await` outside of functions. What these need comes with them.
+https://tc39.es/proposal-defer-import-eval/#sec-GatherAsynchronousTransitiveDependencies
+
+Without it, the result is whether all of them can run at once, from the first to the last.
+https://tc39.es/proposal-defer-import-eval/#sec-ReadyForSyncExecution
+*/
+@(private="file")
+deferred_walk :: proc "contextless" (vm: ^VM, from: ^Module, found: ^Array) -> (is_ready: bool, ok: bool) {
+	work := array_of(vm, object_value(from))
+	(work != nil) or_return
+	for work.count > 0 {
+		burn(vm, 1) or_return
+		work.count -= 1
+		work.length = work.count
+		m := (^Module)(as_object(work.items[work.count]))
+		if m.stamp == vm.module_stamp || module_is_through(m) {
+			continue
+		}
+		m.stamp = vm.module_stamp
+		switch {
+		case found == nil:
+			if m.state != .Linked || m.has_await {
+				return false, true
+			}
+		case m.state == .Evaluating:
+			continue
+		case m.has_await:
+			array_push(vm, found, object_value(m)) or_return
+			continue
+		}
+		for i := m.request_count; i > 0; i -= 1 { // so that the first one is on top
+			array_push(vm, work, object_value(m.requests[i - 1].module)) or_return
+		}
+	}
+	return true, true
+}
+
+// The modules that have to run before one that has deferred requests
+// https://tc39.es/proposal-defer-import-eval/#sec-innermoduleevaluation
+@(private="file")
+needs_find :: proc "contextless" (vm: ^VM, m: ^Module) -> bool {
+	list := array_new(vm)
+	(list != nil) or_return
+	vm.module_stamp += 1
+	mark := vm.temps_count
+	for r in m.requests[:m.request_count] {
+		vm.temps_count = mark
+		if r.is_deferred {
+			_ = deferred_walk(vm, r.module, list) or_return
+		} else {
+			array_push(vm, list, object_value(r.module)) or_return
+		}
+	}
+	m.needs = list
+	return true
 }
 
 // What a module that did not come through gives to those that need it
@@ -926,8 +1145,11 @@ modules_run :: proc "contextless" (vm: ^VM, root: ^Module) -> bool {
 	}
 	go_on :: proc "contextless" (vm: ^VM, m: ^Module, open: ^^Module, order: ^u32) -> (next: ^Module, ok: bool) {
 		burn(vm, 1) or_return
-		if m.next < m.request_count {
-			needed := m.requests[m.next].module
+		if m.has_deferred && m.needs == nil {
+			needs_find(vm, m) or_return
+		}
+		if m.next < (m.needs.count if m.needs != nil else m.request_count) {
+			needed := (^Module)(as_object(m.needs.items[m.next])) if m.needs != nil else m.requests[m.next].module
 			if needed.state == .Linked {
 				reach(needed, m, open, order)
 				return needed, true // It comes here again when that is through.
@@ -954,6 +1176,7 @@ modules_run :: proc "contextless" (vm: ^VM, root: ^Module) -> bool {
 			}
 			return m, true
 		}
+		m.needs = nil
 		if m.pending > 0 || m.has_await {
 			vm.async_order += 1
 			m.async_order = vm.async_order
@@ -1003,7 +1226,7 @@ modules_run :: proc "contextless" (vm: ^VM, root: ^Module) -> bool {
 // Notes what has ended a module, which is still in the VM.
 @(private="file")
 module_end :: proc "contextless" (vm: ^VM, m: ^Module) {
-	m.state, m.has_error, m.body, m.async_order = .Evaluated, true, nil, ORDER_DONE
+	m.state, m.has_error, m.body, m.needs, m.async_order = .Evaluated, true, nil, nil, ORDER_DONE
 	if vm.error == .Thrown {
 		m.error = vm.exception
 	} else {

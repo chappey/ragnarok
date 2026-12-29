@@ -786,6 +786,7 @@ delete_key :: proc "contextless" (vm: ^VM, from: ^Object, key: Value, strict: bo
 	found: Found
 	has: bool
 	if o.kind == .Module { // not what is in it, which may be nothing yet
+		module_touch(vm, o, key) or_return
 		has = table_find(&o.table, key) != nil
 	} else if found, has = find_own(vm, o, key); vm.error != .None {
 		return
@@ -806,7 +807,7 @@ delete_key :: proc "contextless" (vm: ^VM, from: ^Object, key: Value, strict: bo
 	return true, true
 }
 
-// False, with an error in the VM, if a host or a Proxy cannot say.
+// False, with an error in the VM, if a host, a Proxy or a deferred module cannot say.
 has_key :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> bool {
 	for o := from; o != nil; o = o.proto {
 		if .Proxy in o.flags {
@@ -817,7 +818,7 @@ has_key :: proc "contextless" (vm: ^VM, from: ^Object, key: Value) -> bool {
 			}
 		}
 		if o.kind == .Module {
-			return table_find(&o.table, key) != nil // It has nothing above.
+			return module_touch(vm, o, key) && table_find(&o.table, key) != nil // It has nothing above.
 		}
 		if _, has := find_own(vm, o, key); has || vm.error != .None {
 			return has
