@@ -432,7 +432,7 @@ tints_mix :: proc "contextless" (from, to: Tint, part: f32, how: Blend) -> (mixe
 	if ALPHA in mixed.missing {
 		a.parts[ALPHA], b.parts[ALPHA] = 1, 1 // both as they are
 	}
-	alpha := math.lerp(a.parts[ALPHA], b.parts[ALPHA], part)
+	alpha := min(math.lerp(a.parts[ALPHA], b.parts[ALPHA], part), 1) // more of it only if `part` is above 1
 	hue := hue_at(how.space) if is_polar(how.space) else -1
 	for i in 0 ..< 3 {
 		x, y := a.parts[i], b.parts[i]

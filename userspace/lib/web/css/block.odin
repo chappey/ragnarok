@@ -39,7 +39,7 @@ g_sets: [Short]Property_Set // what each shorthand sets, once that was asked for
 
 // Those that are put together again, a wider one before those that it holds
 @(private, rodata)
-JOINED := [?]Short{.Border, .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Overflow, .Gap, .Intrinsic_Size}
+JOINED := [?]Short{.Border, .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Overflow, .Gap, .Intrinsic_Size, .Transition}
 
 @(private)
 Entry :: struct {
@@ -180,7 +180,7 @@ block_text :: proc "contextless" (b: ^Block) -> string {
 @(private = "file")
 short_name :: proc "contextless" (short: Short) -> string {
 	for known in KNOWN {
-		if known.short == short && known.name != "grid-gap" {
+		if known.short == short && known.name != "grid-gap" && known.name[0] != '-' {
 			return known.name
 		}
 	}
@@ -662,6 +662,7 @@ joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok: bool) 
 	case .Border, .Border_Block, .Border_Inline, .Border_Top, .Border_Right, .Border_Bottom, .Border_Left: return border_joined(b, short)
 	case .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Overflow, .Gap, .Intrinsic_Size, .Margin_Block, .Margin_Inline,
 	     .Padding_Block, .Padding_Inline, .Inset_Block, .Inset_Inline:
+	case .Transition: return transition_joined(b)
 	case .Page_Break_Before, .Page_Break_After, .Page_Break_Inside:
 		start := b.out_count
 		p := of_word(page_break_of(short))
@@ -759,6 +760,44 @@ border_joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok:
 	return important, true
 }
 
+// https://drafts.csswg.org/css-transitions-2/#transition-shorthand-property
+@(private = "file")
+transition_joined :: proc "contextless" (b: ^Block) -> (important, ok: bool) {
+	c := b.c
+	start := b.out_count
+	texts: [LIST_PARTS]Span
+	common := 0 // so many are a word that all properties have
+	for &text, i in texts {
+		p := of_other(.Transition_Property) + Property(i)
+		e := Entry{sets = sets_of(p, .None), property = p}
+		is_important, has := get(b, &e)
+		text = keep(c, string(b.out[start:b.out_count]))
+		b.out_count = start
+		if !has || i > 0 && is_important != important {
+			return false, false
+		}
+		important = is_important
+		word := word_find(text_of(c, text))
+		common += int(word != .None && is_common(c, text))
+	}
+	if common > 0 {
+		for text in texts {
+			if common < len(texts) || text_of(c, text) != text_of(c, texts[0]) {
+				return false, false
+			}
+		}
+		out(b, text_of(c, texts[0]))
+		return important, true
+	}
+	w := Writer{into = b.out[start:]}
+	if !transition_join(c, &w, &texts, computed = false) {
+		return false, false
+	}
+	b.full |= w.full
+	b.out_count += w.count
+	return important, true
+}
+
 // -- Writing --
 
 @(private = "file")
@@ -804,6 +843,7 @@ is_plain :: proc "contextless" (d: ^Decl) -> bool {
 	#partial switch d.kind {
 	case .Inherit, .Initial, .Unset, .Length, .Percent, .Number, .Color, .Current: return true
 	case .Word: return d.word != .None_Such
+	case .Text: return transition_is(d.property)
 	}
 	return false
 }
@@ -836,6 +876,7 @@ out_decl :: proc "contextless" (b: ^Block, d: ^Decl) {
 		out_number(b, d.number)
 		out(b, "%")
 	case .Number: out_number(b, d.number)
+	case .Text:   out(b, text_of(b.c, d.span))
 	}
 }
 
@@ -923,6 +964,14 @@ out_value :: proc "contextless" (b: ^Block, e: ^Entry) {
 	c := b.c
 	if e.custom || e.replaced {
 		out(b, text_of(c, e.value))
+		return
+	}
+	if e.short == .None && transition_is(e.property) && !e.raw {
+		first := c.decl_count
+		defer c.decl_count = first
+		for &d in parts_of(b, e) {
+			out_decl(b, &d)
+		}
 		return
 	}
 	out_tokens(b, e, int(e.value.at), int(e.value.at + e.value.count), 0)

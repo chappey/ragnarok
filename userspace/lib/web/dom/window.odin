@@ -480,21 +480,27 @@ timer_add :: proc "contextless" (d: ^Dom, new: Timer) -> bool {
 	return js.throw_range(&d.vm, "The page has too many timers")
 }
 
+// When the next frame is, 60 of which are in a second. At the time of one, rounding can say that it is still to come.
+@(private)
+frame_next :: proc "contextless" (d: ^Dom) -> f64 {
+	FRAME :: 1000.0 / 60
+	number := math.floor(now(d) / FRAME) + 1
+	return number * FRAME if number * FRAME > now(d) else (number + 1) * FRAME
+}
+
 /*
-A timer for the next frame, 60 of which are in a second. All that are asked for in one frame are due together. They share
-their numbers with the other timers, and `cancelAnimationFrame` ends those as well, which no page can count on.
+A timer for the next frame. All that are asked for in one frame are due together. They share their numbers with the other
+timers, and `cancelAnimationFrame` ends those as well, which no page can count on.
 https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#dom-animationframeprovider-requestanimationframe
 */
 @(private)
 window_request_frame :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	FRAME :: 1000.0 / 60
 	d := of(vm)
 	if !js.is_callable(js.arg(args, 0)) {
 		return js.UNDEFINED, js.throw_type(vm, "Argument 1 is not a function")
 	}
 	d.timer_serial += 1
-	due := (math.floor(now(d) / FRAME) + 1) * FRAME
-	t := Timer{callback = args[0], args = js.UNDEFINED, due = due, every = -1, id = d.timer_serial, order = d.timer_serial, frame = true}
+	t := Timer{callback = args[0], args = js.UNDEFINED, due = frame_next(d), every = -1, id = d.timer_serial, order = d.timer_serial, frame = true}
 	return js.int_value(i32(d.timer_serial)), timer_add(d, t)
 }
 
@@ -540,6 +546,10 @@ timer_next :: proc "contextless" (d: ^Dom, frames: bool) -> ^Timer {
 // When the next timer is due, in milliseconds of `Hooks.now`. Without `frames` those for the next frame wait, as nobody
 // can see the page. https://html.spec.whatwg.org/multipage/webappapis.html#rendering-opportunity
 timer_due :: proc "contextless" (d: ^Dom, frames := true) -> (due: f64, has: bool) {
+	if d.view != nil && d.view.c.is_made && page.lacks_rules(d.view) {
+		look_now(d)
+	}
+	transitions_take(d) // of what was found when the page was shown
 	t := timer_next(d, frames)
 	return t.due if t != nil else 0, t != nil
 }
@@ -974,6 +984,7 @@ read_end :: proc "contextless" (d: ^Dom) {
 
 // And all else that the page needs is there, but for what is in its frames: the page has loaded once they have.
 load_end :: proc "contextless" (d: ^Dom) {
+	styles_flush(d) // it was shown by now, so what a listener of the event changes is a change
 	d.load_due = true
 	load_send(d)
 }

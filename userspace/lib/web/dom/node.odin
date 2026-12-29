@@ -254,6 +254,7 @@ take_one :: proc "contextless" (d: ^Dom, id, up: Id, was_there: bool) {
 		}
 		work := d.view.c.work
 		page.node_removed(d.view, id, up)
+		transitions_lose(d, id)
 		spend(d, d.view.c.work - work)
 	}
 }

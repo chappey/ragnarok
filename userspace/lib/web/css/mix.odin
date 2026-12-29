@@ -1,0 +1,502 @@
+#+vet !unused-procedures
+package css
+
+import "lib:math"
+import "lib:web/html"
+
+/*
+What a property has on its way from one value to another. https://drafts.csswg.org/css-values-4/#combining-values
+
+Both are texts, in the one form that value_text gives: all lengths in pixels, all angles in degrees and all colors as rgb(). They are
+gone through side by side. Where both have a number of the same kind, there is one between them, and all else has to be the same,
+or there is no way from one to the other.
+*/
+
+VALUE_BYTES :: 1024 // our choice: bytes of one value. A longer one changes at once
+
+@(private)
+Writer :: struct {
+	into:  []u8,
+	count: int,
+	full:  bool,
+}
+
+@(private)
+write :: proc "contextless" (w: ^Writer, text: string) {
+	count := copy(w.into[w.count:], text)
+	w.count += count
+	w.full |= count < len(text)
+}
+
+@(private)
+written :: #force_inline proc "contextless" (w: ^Writer) -> string {
+	return string(w.into[:w.count])
+}
+
+// With six digits, or all of those in front of the point
+@(private)
+write_number :: proc "contextless" (w: ^Writer, number: f64) {
+	size := min(abs(number), 1e15)
+	if !(size >= 0) {
+		size = 0
+	}
+	places := 6
+	for limit := 10.0; places > 0 && size >= limit; limit *= 10 {
+		places -= 1
+	}
+	scale := i64(1)
+	for _ in 0 ..< places {
+		scale *= 10
+	}
+	all := i64(size * f64(scale) + 0.5)
+	if number < 0 && all != 0 {
+		write(w, "-")
+	}
+	digits: [32]u8
+	at := len(digits)
+	whole, part := all / scale, all % scale
+	if part != 0 {
+		for _ in 0 ..< places {
+			if at < len(digits) || part % 10 != 0 {
+				at -= 1
+				digits[at] = u8('0' + part % 10)
+			}
+			part /= 10
+		}
+		at -= 1
+		digits[at] = '.'
+	}
+	for {
+		at -= 1
+		digits[at] = u8('0' + whole % 10)
+		whole /= 10
+		if whole == 0 {
+			break
+		}
+	}
+	write(w, string(digits[at:]))
+}
+
+@(private)
+write_color :: proc "contextless" (w: ^Writer, color: u32) {
+	alpha := color >> 24
+	write(w, "rgb(" if alpha == 255 else "rgba(")
+	for shift in ([3]u32{16, 8, 0}) {
+		write_number(w, f64(color >> shift & 255))
+		write(w, ", " if shift != 0 || alpha != 255 else "")
+	}
+	if alpha != 255 {
+		part := f64(int(f64(alpha) * 100 / 255 + 0.5)) / 100
+		write_number(w, part if u32(part * 255 + 0.5) == alpha else f64(int(f64(alpha) * 1000 / 255 + 0.5)) / 1000)
+	}
+	write(w, ")")
+}
+
+// -- One form for all --
+
+// Whether the words of a value can be names of colors
+@(private = "file")
+has_colors :: proc "contextless" (p: Property) -> bool {
+	if int(p) < P_OTHERS {
+		return false
+	}
+	#partial switch Others(int(p) - P_OTHERS) {
+	case .Fill, .Stroke, .Background_Image, .Mask, .Filter, .Rule_Color, .Row_Rule_Color: return true
+	}
+	return false
+}
+
+// Writes a value as it stands in a sheet, for an element with that style.
+@(private)
+plain_put :: proc "contextless" (c: ^Sheets, s: ^Style, w: ^Writer, p: Property, text: Span) {
+	sizes := sizes_of(c, s)
+	used := c.used // a name with an escape in it is a copy
+	defer c.used = used
+	zoom := max(c.zoom * s.zoom, 1e-3)
+	r := Reader{c, int(text.at), int(text.at + text.count)}
+	spaced, first := false, true
+	for {
+		t := next(&r)
+		#partial switch t.kind {
+		case .End: return
+		case .Space:
+			spaced = !first
+			continue
+		case .Comma:
+			write(w, ", ")
+			spaced, first = false, true
+			continue
+		}
+		write(w, " " if spaced && t.kind != .Close else "")
+		spaced, first = false, false
+		source := string(c.bytes[t.at:r.at])
+		#partial switch t.kind {
+		case .Number: write_number(w, f64(t.number))
+		case .Percent:
+			write_number(w, f64(t.number))
+			write(w, "%")
+		case .Dimension:
+			name := text_of(c, t.text)
+			if unit, is_length := unit_find(name); is_length {
+				write_number(w, f64(in_pixels(c, t.number, unit, &sizes) / zoom))
+				write(w, "px")
+			} else if turn := angle_unit(name); turn != 0 {
+				write_number(w, f64(t.number) * f64(turn) * 180 / math.PI)
+				write(w, "deg")
+			} else {
+				write(w, source)
+			}
+		case .Hash, .Ident:
+			if tint, ok := tint_read(&r, &t, &sizes); ok && has_colors(p) {
+				write_color(w, color_of(tint))
+			} else {
+				write(w, source)
+			}
+		case .Function:
+			name := text_of(c, t.text)
+			inside := r.at
+			if tint, ok := tint_function(&r, name, &sizes); ok && has_colors(p) {
+				write_color(w, color_of(tint))
+				continue
+			}
+			r.at = inside
+			if math_is(name) {
+				sum := function_read(&r, &sizes, name, 0)
+				#partial switch sum.type {
+				case .Number: write_number(w, f64(sum.px))
+				case .Angle:
+					write_number(w, f64(sum.px))
+					write(w, "deg")
+				case: length_put(w, {kind = .Length, px = f64(sum.px / zoom), percent = f64(sum.percent), has_percent = sum.percent != 0})
+				}
+				continue
+			}
+			write(w, source)
+			first = true
+		case .Open:
+			write(w, source)
+			first = true
+		case: write(w, source)
+		}
+	}
+}
+
+@(private)
+shadows_put :: proc "contextless" (c: ^Sheets, s: ^Style, w: ^Writer, text: Span, of_text: bool) {
+	all: [SHADOWS_MOST]Shadow
+	count := shadows_all(c, s, text, &all)
+	shadows_write(w, all[:count], of_text, max(c.zoom * s.zoom, 1e-3))
+}
+
+@(private = "file")
+shadows_write :: proc "contextless" (w: ^Writer, all: []Shadow, of_text: bool, zoom: f32) {
+	for one, i in all {
+		write(w, ", " if i > 0 else "")
+		write_color(w, one.color)
+		lengths := [4]f32{one.x, one.y, one.blur, one.spread}
+		for v in lengths[:3 if of_text else 4] {
+			write(w, " ")
+			write_number(w, f64(v / zoom))
+			write(w, "px")
+		}
+		write(w, " inset" if one.inset else "")
+	}
+	write(w, "none" if len(all) == 0 else "")
+}
+
+// -- Numbers --
+
+@(private = "file")
+Amount :: struct {
+	kind: enum u8 {
+		None, // it is no number
+		Number,
+		Length, // or a percentage, or both
+		Other, // of `unit`
+	},
+	has_percent: bool,
+	px, percent: f64,
+	unit: Span,
+}
+
+@(private = "file")
+length_put :: proc "contextless" (w: ^Writer, a: Amount) {
+	if !a.has_percent {
+		write_number(w, a.px)
+		write(w, "px")
+		return
+	}
+	write(w, "calc(" if a.px != 0 else "")
+	write_number(w, a.percent)
+	write(w, "%")
+	if a.px != 0 {
+		write(w, " - " if a.px < 0 else " + ")
+		write_number(w, abs(a.px))
+		write(w, "px)")
+	}
+}
+
+@(private = "file")
+amount_read :: proc "contextless" (r: ^Reader, t: ^Token) -> (a: Amount) {
+	#partial switch t.kind {
+	case .Number:  return {kind = .Number, px = f64(t.number)}
+	case .Percent: return {kind = .Length, percent = f64(t.number), has_percent = true}
+	case .Dimension:
+		if html.same(text_of(r.c, t.text), "px") {
+			return {kind = .Length, px = f64(t.number)}
+		}
+		return {kind = .Other, px = f64(t.number), unit = t.text}
+	case .Function:
+		if name := text_of(r.c, t.text); math_is(name) {
+			sizes := Sizes{font = 16, root = 16, line = 18}
+			sum := function_read(r, &sizes, name, 0)
+			if sum.ok && sum.type == .Length {
+				return {kind = .Length, px = f64(sum.px / max(r.c.zoom, 1e-3)), percent = f64(sum.percent), has_percent = sum.percent != 0}
+			}
+		}
+	}
+	return
+}
+
+@(private = "file")
+colors_between :: proc "contextless" (a, b: Tint, part: f64) -> u32 {
+	mixed := tints_mix(a, b, f32(clamp(part, -10, 10)), {space = .Srgb})
+	for &one in mixed.parts[:3] {
+		one += 1e-5 // as in amounts_put
+	}
+	return color_of(mixed)
+}
+
+@(private = "file")
+Limits :: struct {
+	above_zero: bool, // what is less is 0, as when a curve goes too far
+	whole:      bool,
+}
+
+@(private = "file")
+amounts_put :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Amount, part: f64, limits: Limits) -> bool {
+	a, b := a, b
+	if a.kind == .Number && b.kind == .Length && a.px == 0 {
+		a = {kind = .Length}
+	} else if b.kind == .Number && a.kind == .Length && b.px == 0 {
+		b = {kind = .Length}
+	}
+	if a.kind != b.kind || a.kind == .Other && !html.same(text_of(c, a.unit), text_of(c, b.unit)) {
+		return false
+	}
+	// A curve comes a little too near or far, which is not to be seen in a number that is in the middle of two others
+	near :: proc "contextless" (a, b, part: f64) -> f64 {
+		return math.floor(math.lerp(a, b, part) * 1e4 + 0.5) / 1e4
+	}
+	px, percent := near(a.px, b.px, part), near(a.percent, b.percent, part)
+	has_percent := a.has_percent || b.has_percent
+	if limits.above_zero && (!has_percent || px == 0) {
+		px, percent = max(px, 0), max(percent, 0)
+	}
+	#partial switch a.kind {
+	case .Length: length_put(w, {kind = .Length, px = px, percent = percent, has_percent = has_percent})
+	case:
+		write_number(w, math.floor(px + 0.5) if limits.whole else px)
+		write(w, text_of(c, a.unit) if a.kind == .Other else "")
+	}
+	return true
+}
+
+@(private = "file")
+limits_of :: proc "contextless" (p: Property) -> (limits: Limits) {
+	at := int(p)
+	if at < P_WORDS {
+		#partial switch Lengths(at) {
+		case .Top, .Right, .Bottom, .Left, .Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left, .Background_X, .Background_Y,
+		     .Vertical_Shift, .Text_Indent, .Letter_Spacing, .Word_Spacing:
+		case: limits.above_zero = true
+		}
+		return
+	}
+	if at < P_OTHERS {
+		return
+	}
+	#partial switch Others(at - P_OTHERS) {
+	case .Order, .Z_Index: limits.whole = true
+	case .Orphans, .Widows, .Columns_Count, .Max_Lines, .Flex_Line_Count, .Font_Weight: limits = {true, true}
+	case .Font_Size, .Line_Height, .Flex_Grow, .Flex_Shrink, .Opacity, .Outline_Width, .Rule_Width, .Row_Rule_Width, .Columns_Width, .Columns_Height,
+	     .Background_Size, .Mask_Size, .Shape_Margin, .Shape_Threshold, .Stroke_Width, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows,
+	     .Intrinsic_Width, .Intrinsic_Height, .Aspect_Ratio, .Filter: limits.above_zero = true
+	}
+	return
+}
+
+// -- Values --
+
+// What a property has part of the way from one text to another, or not ok if there is no way between them.
+@(private)
+values_mix :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, part: f64, into: []u8) -> (text: string, ok: bool) {
+	used, cut := c.used, c.cut
+	defer c.used, c.cut = used, cut
+	w := Writer{into = into}
+	a, b := keep(c, from), keep(c, to)
+	if c.cut {
+		return
+	}
+	limits := limits_of(p)
+	if p == of_word(.Visibility) { // https://drafts.csswg.org/web-animations-1/#animating-visibility
+		if from != "visible" && to != "visible" {
+			return
+		}
+		write(&w, from if part <= 0 else to if part >= 1 else "visible")
+		return written(&w), true
+	}
+	#partial switch Others(max(int(p) - P_OTHERS, 0)) if int(p) >= P_OTHERS else .Quotes {
+	case .Box_Shadow, .Text_Shadow: shadows_mix(c, &w, p == of_other(.Text_Shadow), a, b, part) or_return
+	case .Transform, .Translate, .Rotate, .Scale, .Filter:
+		for pair in ([2][2]^Span{{&a, &b}, {&b, &a}}) { // `none` is as if there was the same, but without any effect
+			if html.same(text_of(c, pair[0]^), "none") {
+				at := c.used
+				still_put(c, pair[1]^, p == of_other(.Scale)) or_return
+				pair[0]^ = span(at, c.used)
+			}
+		}
+		if !texts_mix(c, &w, a, b, part, limits) {
+			if p != of_other(.Transform) { // https://drafts.csswg.org/css-transforms-1/#interpolation-of-transforms
+				return
+			}
+			w.count = 0
+			matrix_ := lists_mix(c, a, b, f32(part)) or_return
+			write(&w, "matrix(")
+			for v, i in matrix_ {
+				write(&w, ", " if i > 0 else "")
+				write_number(&w, f64(v if i < 4 else v / max(c.zoom, 1e-3)))
+			}
+			write(&w, ")")
+		}
+	case: texts_mix(c, &w, a, b, part, limits) or_return
+	}
+	return written(&w), !w.full && !c.cut
+}
+
+// The same for all: what has no way between is as one of them, and changes in the middle.
+// https://drafts.csswg.org/web-animations-1/#animating-properties
+value_between :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, part: f64, into: []u8) -> string {
+	if text, fits := values_mix(c, p, from, to, part, into); fits {
+		return text
+	}
+	if p == of_word(.Display) || p == of_other(.Content_Visibility) { // https://drafts.csswg.org/css-display-4/#display-animation
+		hidden := "none" if p == of_word(.Display) else "hidden"
+		if from == hidden || to == hidden {
+			return from if part <= 0 else to if part >= 1 else to if from == hidden else from
+		}
+	}
+	return from if part < 0.5 else to
+}
+
+@(private = "file")
+texts_mix :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Span, part: f64, limits: Limits) -> bool {
+	r, q := Reader{c, int(a.at), int(a.at + a.count)}, Reader{c, int(b.at), int(b.at + b.count)}
+	depth, first := 0, true
+	for {
+		t, u := next_solid(&r), next_solid(&q)
+		if t.kind == .End && u.kind == .End {
+			return !first
+		}
+		write(w, " " if !first && t.kind != .Comma && t.kind != .Close else "")
+		first = false
+		is_color := proc "contextless" (c: ^Sheets, t: ^Token) -> bool {
+			return t.kind == .Function && (html.same(text_of(c, t.text), "rgb") || html.same(text_of(c, t.text), "rgba"))
+		}
+		if is_color(c, &t) && is_color(c, &u) {
+			one := tint_function(&r, "rgb", nil) or_return
+			other := tint_function(&q, "rgb", nil) or_return
+			write_color(w, colors_between(one, other, part))
+			continue
+		}
+		x, y := amount_read(&r, &t), amount_read(&q, &u)
+		if x.kind != .None && y.kind != .None {
+			amounts_put(c, w, x, y, part, limits) or_return
+			continue
+		}
+		if t.kind != u.kind || t.char != u.char || !html.same(text_of(c, t.text), text_of(c, u.text)) {
+			return false
+		}
+		#partial switch t.kind {
+		case .Bad, .End: return false
+		case .Function, .Open:
+			depth += 1
+			first = true
+		case .Close: depth -= 1
+		}
+		write(w, string(c.bytes[t.at:r.at]))
+	}
+}
+
+// Adds what has the same functions as a list, but none of their effects. https://drafts.csswg.org/css-transforms-1/#none-transform-animation
+@(private = "file")
+still_put :: proc "contextless" (c: ^Sheets, list: Span, is_scale: bool) -> bool {
+	r := Reader{c, int(list.at), int(list.at + list.count)}
+	rest := f32(1 if is_scale else 0)
+	is_matrix, is_first := false, true
+	number := 0
+	for {
+		t := next_solid(&r)
+		#partial switch t.kind {
+		case .End: return !c.cut
+		case .Function:
+			name := text_of(c, t.text)
+			if math_is(name) {
+				block_skip(&r)
+				keep(c, " 0px")
+				continue
+			}
+			if html.same(name, "rgb") || html.same(name, "rgba") {
+				block_skip(&r)
+				keep(c, " rgba(0, 0, 0, 0)")
+				continue
+			}
+			if html.same(name, "matrix3d") || html.same(name, "perspective") || html.same(name, "rotate3d") {
+				return false
+			}
+			is_matrix, number = html.same(name, "matrix"), 0
+			rest = 0
+			for one in ([?]string{"scale", "scalex", "scaley", "scalez", "scale3d", "brightness", "contrast", "opacity", "saturate"}) {
+				rest = 1 if html.same(name, one) else rest
+			}
+		}
+		keep(c, " " if !is_first && t.kind != .Close && t.kind != .Comma else "")
+		is_first = t.kind == .Function
+		#partial switch t.kind {
+		case .Number:
+			keep(c, "1" if rest == 1 || is_matrix && (number == 0 || number == 3) else "0")
+			number += 1
+		case .Percent:   keep(c, "100%" if rest == 1 else "0%")
+		case .Dimension: keep(c, "0deg" if html.same(text_of(c, t.text), "deg") else "0px")
+		case .Url: return false
+		case: keep(c, string(c.bytes[t.at:r.at]))
+		}
+	}
+}
+
+// One by one, where a list that is shorter has shadows that are not seen. https://drafts.csswg.org/css-backgrounds-3/#shadow-lists
+@(private = "file")
+shadows_mix :: proc "contextless" (c: ^Sheets, w: ^Writer, of_text: bool, a, b: Span, part: f64) -> bool {
+	from, to: [SHADOWS_MOST]Shadow
+	s := &c.styles[0]
+	count, other := shadows_all(c, s, a, &from), shadows_all(c, s, b, &to)
+	part := f32(part)
+	for i in 0 ..< max(count, other) {
+		if i >= count {
+			from[i].inset = to[i].inset
+		} else if i >= other {
+			to[i].inset = from[i].inset
+		}
+		x, y := from[i], to[i]
+		if x.inset != y.inset {
+			return false
+		}
+		from[i] = {
+			inset = x.inset, color = colors_between(tint_of(x.color), tint_of(y.color), f64(part)),
+			x = math.lerp(x.x, y.x, part), y = math.lerp(x.y, y.y, part),
+			blur = max(math.lerp(x.blur, y.blur, part), 0), spread = math.lerp(x.spread, y.spread, part),
+		}
+	}
+	shadows_write(w, from[:max(count, other)], of_text, max(c.zoom, 1e-3))
+	return true
+}

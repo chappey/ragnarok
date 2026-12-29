@@ -69,6 +69,7 @@ Page :: struct {
 	shapes:   [SHAPES_MOST]css.Pick, // the pictures from files that are shapes of floats, for shapes_ask
 	shape_count: int,
 	places_due: bool, // an attribute changed that the layout reads
+	colors_due: bool, // something looks different since the last `restyle`
 	has_page: bool,
 }
 
@@ -97,6 +98,9 @@ Memory :: struct {
 	rares:     [RARES_MOST]css.Rare,
 	scopes:    [4096]css.Scope,
 	customs:   [8192]css.Custom,
+	transitions: [css.TRANSITIONS_MOST]css.Transitions,
+	starts:    [css.STARTS_MOST]css.Start,
+	starts_bytes: [css.STARTS_BYTES]u8,
 	boxes:     [BOXES_MOST]layout.Box,
 	items:     [ITEMS_MOST]layout.Item,
 	frags:     [FRAGS_MOST]layout.Frag,
@@ -148,6 +152,7 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files, sifts := false) -> boo
 		css.sift_open(c, p.names[:])
 	}
 	c.styles, c.rares, c.scopes, c.customs = p.styles[:], p.rares[:], p.scopes[:], p.customs[:]
+	c.transitions, c.starts, c.starts_bytes = p.transitions[:], p.starts[:], p.starts_bytes[:]
 	l := &p.l
 	l.d, l.c, l.user_ptr = &p.d, &p.c, p
 	l.measure, l.metrics, l.picture_size, l.values = measure, metrics, picture_size, values
@@ -164,7 +169,7 @@ load :: proc "contextless" (p: ^Page, data: []u8, said := charset.Encoding.Unkno
 	p.mark_count, p.pointed = 0, {}
 	p.l.out_count, p.l.kept_count = 0, 0
 	p.scrolls = {}
-	p.places_due = false
+	p.places_due, p.colors_due = false, false
 	p.is_defined, p.has_state, p.has_flaw, p.defined_user_ptr, p.trees = nil, nil, nil, nil, {}
 	p.c.scripts = scripts
 	css.empty(&p.c, &p.d) // of what the page before had, as a script can ask for selectors before there are styles

@@ -697,8 +697,14 @@ text_shadows_of :: proc "contextless" (c: ^Sheets, s: ^Style, all: ^[SHADOWS_MOS
 	return shadows_read(c, s, s.text_shadow, all) if s.text_shadow.count > 0 else 0
 }
 
+// Also those that nobody can see, as they count on the way to others.
+@(private)
+shadows_all :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, all: ^[SHADOWS_MOST]Shadow) -> (count: int) {
+	return shadows_read(c, s, text, all, unseen = true) if text.count > 0 else 0
+}
+
 @(private = "file")
-shadows_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, all: ^[SHADOWS_MOST]Shadow) -> (count: int) {
+shadows_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, all: ^[SHADOWS_MOST]Shadow, unseen := false) -> (count: int) {
 	pieces: [PIECES_MOST]Piece
 	sizes := sizes_of(c, s)
 	number, ok := pieces_read(c, int(text.at), int(text.at + text.count), &sizes, &pieces)
@@ -710,9 +716,9 @@ shadows_read :: proc "contextless" (c: ^Sheets, s: ^Style, text: Span, all: ^[SH
 	one := Shadow{color = s.color[.Color]}
 	for i in 0 ..= number {
 		if i == number || pieces[i].comma {
-			if length_count >= 2 && one.color >> 24 > 0 {
+			if length_count >= 2 && (unseen || one.color >> 24 > 0) {
 				one.x, one.y, one.blur, one.spread = lengths[0], lengths[1], clamp(lengths[2], 0, 200), lengths[3]
-				if one.x != 0 || one.y != 0 || one.blur > 0 || one.spread != 0 {
+				if unseen || one.x != 0 || one.y != 0 || one.blur > 0 || one.spread != 0 {
 					all[count] = one
 					count += 1
 				}

@@ -26,7 +26,7 @@ Interface :: enum u8 {
 	Abstract_Range, Range, Static_Range, Selection, Node_Iterator, Cdata, Xml_Document,
 	Audio_Maker, Option_Maker, File_Reader, Path, Context_2D, Canvas_Gradient, Canvas_Pattern, Image_Data, Text_Metrics, Worker, Worker_Scope,
 	Performance_Entry, Performance_Mark, Performance_Measure, Performance_Navigation, Performance_Observer, Performance_List,
-	Animation, Animation_Effect, Keyframe_Effect, Animation_Timeline, Document_Timeline,
+	Animation, Css_Transition, Animation_Effect, Keyframe_Effect, Animation_Timeline, Document_Timeline,
 	Readable_Stream, Readable_Reader, Readable_Controller, Readable_Iterator, Count_Strategy, Byte_Strategy,
 	Writable_Stream, Writable_Writer, Writable_Controller, Transform_Stream, Transform_Controller, Text_Decoder_Stream, Text_Encoder_Stream,
 	Text_List, Base_Factory, Base_Request, Base_Open_Request, Base_Link, Base_Transaction, Base_Store, Base_Index, Base_Cursor, Base_Cursor_Value, Base_Range,
@@ -105,7 +105,7 @@ KINDS := [Interface]Kind {
 	.Performance_Navigation = {"PerformanceNavigationTiming", .Performance_Entry}, .Performance_Observer = {"PerformanceObserver", .None},
 	.Performance_List = {"PerformanceObserverEntryList", .None},
 	.Element_Internals = {"ElementInternals", .None}, .Validity_State = {"ValidityState", .None}, .Custom_State_Set = {"CustomStateSet", .None},
-	.Animation = {"Animation", .Event_Target}, .Animation_Effect = {"AnimationEffect", .None}, .Keyframe_Effect = {"KeyframeEffect", .Animation_Effect},
+	.Animation = {"Animation", .Event_Target}, .Css_Transition = {"CSSTransition", .Animation}, .Animation_Effect = {"AnimationEffect", .None}, .Keyframe_Effect = {"KeyframeEffect", .Animation_Effect},
 	.Animation_Timeline = {"AnimationTimeline", .None}, .Document_Timeline = {"DocumentTimeline", .Animation_Timeline}, .Playback_Event = {"AnimationPlaybackEvent", .Event},
 	.Readable_Stream = {"ReadableStream", .None}, .Readable_Reader = {"ReadableStreamDefaultReader", .None}, .Readable_Controller = {"ReadableStreamDefaultController", .None},
 	.Readable_Iterator = {"ReadableStream AsyncIterator", .None}, .Count_Strategy = {"CountQueuingStrategy", .None}, .Byte_Strategy = {"ByteLengthQueuingStrategy", .None},
@@ -429,6 +429,7 @@ classes_fill :: proc "contextless" () {
 	of(.Message_Port, PORT_METHODS[:], {})
 	of(.Web_Socket, SOCKET_METHODS[:], SOCKET_ROWS[:])
 	of(.Animation, ANIMATION_METHODS[:], ANIMATION_ROWS[:])
+	of(.Css_Transition, {}, TRANSITION_ROWS[:])
 	of(.Animation_Effect, EFFECT_METHODS[:], {})
 	of(.Keyframe_Effect, KEYFRAME_METHODS[:], KEYFRAME_ROWS[:])
 	of(.Animation_Timeline, {}, TIMELINE_ROWS[:])
@@ -694,6 +695,8 @@ ANIMATION_ROWS := [?]js.Accessor_Row {
 	{"pending", animation_get, nil, i32(Animation_Get.Pending)}, {"ready", animation_get, nil, i32(Animation_Get.Ready)},
 	{"finished", animation_get, nil, i32(Animation_Get.Finished)},
 }
+@(private)
+TRANSITION_ROWS := [?]js.Accessor_Row{{"transitionProperty", transition_get_property, nil, 0}}
 @(private)
 EFFECT_METHODS := [?]js.Method{{"getComputedTiming", effect_get_computed, 0}, {"getTiming", effect_get_timing, 0}, {"updateTiming", effect_update_timing, 0}}
 @(private)

@@ -61,6 +61,7 @@ Sum_Type :: enum u8 {
 	Number,
 	Angle, // in degrees
 	Resolution, // in dots for each pixel
+	Time, // in seconds
 }
 
 // Pixels and a percentage of something, or one of the other types, whose value is in `px` as well
@@ -361,6 +362,9 @@ term_read :: proc "contextless" (r: ^Reader, s: ^Sizes, depth: int) -> (sum: Sum
 		}
 		if dots := dots_unit(name); dots != 0 {
 			return {t.number * dots, 0, .Resolution, true}
+		}
+		if is_ms := html.same(name, "ms"); is_ms || html.same(name, "s") {
+			return {t.number / (1000 if is_ms else 1), 0, .Time, true}
 		}
 	case .Ident: // https://www.w3.org/TR/css-values-4/#calc-constants
 		word := text_of(r.c, t.text)

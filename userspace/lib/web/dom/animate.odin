@@ -10,7 +10,7 @@ import "lib:web/page"
 /*
 Animations that a script makes. https://www.w3.org/TR/web-animations-1/
 
-Nothing moves here, as with those of a sheet (lib:web/css, animate.odin): an element has at once what it has once the animation
+Nothing of these moves, as with those of a sheet (lib:web/css, animate.odin): an element has at once what it has once the animation
 is over, if that keeps it, and else what it has without one. The time still goes on, so that whoever waits for the end is
 told when it is there. One that is paused shows the nearer end.
 */
@@ -19,7 +19,12 @@ ANIMATIONS_MOST :: 256 // our choice: that run or that are seen. Of more, the el
 
 // The slots of an Animation
 @(private)
-A_EFFECT, A_ID, A_RATE, A_START, A_HOLD, A_READY, A_FINISHED, A_TOLD, A_TURN, A_SHOWN :: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
+A_EFFECT, A_ID, A_RATE, A_START, A_HOLD, A_READY, A_FINISHED, A_TOLD, A_TURN, A_SHOWN, A_PENDING :: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+
+// And those that only a CSSTransition has: what it is about, both ends and what is seen now as bytes, what
+// https://drafts.csswg.org/css-transitions-2/#reversing-adjusted-start-value asks for, and where it was at the last frame. See transition.odin
+@(private)
+A_PROPERTY, A_ELEMENT, A_PSEUDO, A_FROM, A_TO, A_VALUE, A_ADJUSTED, A_FACTOR, A_SERIAL, A_PHASE, A_FRAMES, A_TRACKED, A_LOST :: 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23
 
 // The slots of a KeyframeEffect. FIRST and LAST are the declarations of both ends as bytes, or undefined.
 @(private)
@@ -130,14 +135,14 @@ timing_take :: proc "contextless" (vm: ^VM, h: ^js.Host, options: Value) -> bool
 	return true
 }
 
-@(private = "file")
-Frame :: struct {
+@(private)
+Keyframe :: struct {
 	offset, at: Value, // as it was given, and what came of it
 	easing, composite: Value,
 }
 
-@(private = "file")
-frame_new :: proc "contextless" (vm: ^VM, f: Frame) -> (o: ^js.Object, ok: bool) {
+@(private)
+frame_new :: proc "contextless" (vm: ^VM, f: Keyframe) -> (o: ^js.Object, ok: bool) {
 	o = js.plain_new(vm)
 	(o != nil) or_return
 	js.keep(vm, js.object_value(o))
@@ -225,7 +230,7 @@ frames_listed :: proc "contextless" (d: ^Dom, v: Value, frames: ^js.Array, linea
 		if !js.is_object(one) && !js.is_nullish(one) {
 			return js.throw_type(vm, "That is no keyframe")
 		}
-		f := Frame{offset = js.NULL, at = js.NULL, easing = linear, composite = auto}
+		f := Keyframe{offset = js.NULL, at = js.NULL, easing = linear, composite = auto}
 		if js.is_object(one) {
 			f.offset = offset_in(vm, option_get(vm, one, "offset") or_return) or_return
 			if easing := option_get(vm, one, "easing") or_return; easing != js.UNDEFINED {
@@ -427,26 +432,26 @@ effect_make :: proc "contextless" (d: ^Dom, proto: ^js.Object, target, frames, o
 
 // -- Time --
 
-@(private = "file")
+@(private)
 effect_of :: proc "contextless" (h: ^js.Host) -> ^js.Host {
 	f, _ := host_in(slot(h, A_EFFECT)^, .Motion_Effect)
 	return f
 }
 
-@(private = "file")
+@(private)
 active_of :: proc "contextless" (f: ^js.Host) -> f64 {
 	duration, count := f64_of(f, F_DURATION), f64_of(f, F_COUNT)
 	return 0 if duration <= 0 || count == 0 else duration * count
 }
 
-@(private = "file")
+@(private)
 end_of :: proc "contextless" (h: ^js.Host) -> f64 {
 	f := effect_of(h)
 	return max(0, f64_of(f, F_DELAY) + active_of(f) + f64_of(f, F_END_DELAY)) if f != nil else 0
 }
 
 // https://www.w3.org/TR/web-animations-1/#the-current-time-of-an-animation
-@(private = "file")
+@(private)
 time_of :: proc "contextless" (d: ^Dom, h: ^js.Host) -> (time: f64, has: bool) {
 	if slot(h, A_HOLD)^ != js.NULL {
 		return f64_of(h, A_HOLD), true
@@ -457,13 +462,13 @@ time_of :: proc "contextless" (d: ^Dom, h: ^js.Host) -> (time: f64, has: bool) {
 	return (now(d) - f64_of(h, A_START)) * f64_of(h, A_RATE), true
 }
 
-@(private = "file")
+@(private)
 play_state :: proc "contextless" (d: ^Dom, h: ^js.Host) -> Play_State {
 	time, has := time_of(d, h)
 	rate := f64_of(h, A_RATE)
 	switch {
 	case !has: return .Idle
-	case slot(h, A_START)^ == js.NULL: return .Paused
+	case slot(h, A_START)^ == js.NULL && slot(h, A_PENDING)^ != js.TRUE: return .Paused
 	case rate > 0 && time >= end_of(h) || rate < 0 && time <= 0: return .Finished
 	}
 	return .Running
@@ -471,7 +476,7 @@ play_state :: proc "contextless" (d: ^Dom, h: ^js.Host) -> Play_State {
 
 // How far the effect is at that time, or false if it has none then.
 // https://www.w3.org/TR/web-animations-1/#calculating-the-simple-iteration-progress
-@(private = "file")
+@(private)
 progress_at :: proc "contextless" (f: ^js.Host, time: f64, backwards: bool) -> (progress, round: f64, has: bool) {
 	delay, active, duration := f64_of(f, F_DELAY), active_of(f), f64_of(f, F_DURATION)
 	from, count, fill := f64_of(f, F_FROM), f64_of(f, F_COUNT), Fill(int_of(f, F_FILL))
@@ -509,6 +514,13 @@ progress_at :: proc "contextless" (f: ^js.Host, time: f64, backwards: bool) -> (
 	return progress, round, true
 }
 
+// That progress by its easing. https://www.w3.org/TR/web-animations-1/#calculating-the-transformed-progress
+@(private)
+eased_of :: proc "contextless" (d: ^Dom, f: ^js.Host, progress, time: f64) -> f64 {
+	easing, _ := js.string_utf8(&d.vm, js.as_string(slot(f, F_EASING)^))
+	return css.eased(&d.view.c, easing, progress, before = time < f64_of(f, F_DELAY))
+}
+
 // The declarations that are seen because of it, as bytes, or undefined
 @(private = "file")
 seen_of :: proc "contextless" (d: ^Dom, h: ^js.Host) -> Value {
@@ -523,6 +535,9 @@ seen_of :: proc "contextless" (d: ^Dom, h: ^js.Host) -> Value {
 	case .Paused:
 	case .Finished:
 	case .Running:
+		if is_transition(h) { // with other keyframes
+			break
+		}
 		time = end_of(h) if rate >= 0 else 0
 		if time - time != 0 { // it never ends
 			return js.UNDEFINED
@@ -598,7 +613,7 @@ animation_listed :: proc "contextless" (d: ^Dom, h: ^js.Host, wanted: bool) -> b
 
 // After all that can change when it ends or what is seen.
 // https://www.w3.org/TR/web-animations-1/#updating-the-finished-state
-@(private = "file")
+@(private)
 animation_update :: proc "contextless" (d: ^Dom, h: ^js.Host) -> bool {
 	vm := &d.vm
 	rate := f64_of(h, A_RATE)
@@ -606,7 +621,7 @@ animation_update :: proc "contextless" (d: ^Dom, h: ^js.Host) -> bool {
 	state := play_state(d, h)
 	if slot(h, A_HOLD)^ == js.NULL && state == .Finished {
 		slot(h, A_HOLD)^ = js.number_value(end_of(h) if rate > 0 else 0)
-	} else if slot(h, A_HOLD)^ != js.NULL && state == .Running && rate != 0 {
+	} else if slot(h, A_HOLD)^ != js.NULL && state == .Running && rate != 0 && slot(h, A_PENDING)^ != js.TRUE {
 		slot(h, A_START)^, slot(h, A_HOLD)^ = js.number_value(now(d) - time / rate), js.NULL
 	}
 	was_told := slot(h, A_TOLD)^ == js.TRUE
@@ -623,7 +638,7 @@ animation_update :: proc "contextless" (d: ^Dom, h: ^js.Host) -> bool {
 	}
 	turn := (int_of(h, A_TURN) + 1) & 0x3FFF_FFFF
 	slot(h, A_TURN)^ = js.int_value(i32(turn))
-	if state == .Running && rate != 0 {
+	if state == .Running && rate != 0 && !is_transition(h) {
 		wait := (end_of(h) - time) / rate if rate > 0 else time / -rate
 		if wait - wait == 0 {
 			_ = later_by(d, wait, animation_run, js.object_value(h), js.int_value(i32(turn))) or_return
@@ -637,7 +652,7 @@ animation_update :: proc "contextless" (d: ^Dom, h: ^js.Host) -> bool {
 	if seen != before {
 		looks_again(d, effect_of(h))
 	}
-	return true
+	return !is_transition(h) || transition_update(d, h)
 }
 
 @(private = "file")
@@ -650,10 +665,18 @@ looks_again :: proc "contextless" (d: ^Dom, f: ^js.Host) {
 		return
 	}
 	d.version += 1
+	s := page.style_of(d.view, id)
+	has_transitions := s != nil && s.transitions != 0 // none of which starts because of this
+	if has_transitions {
+		styles_flush(d)
+	}
 	work := d.view.c.work
 	page.attr_changed(d.view, id, "style", "")
 	spend(d, d.view.c.work - work)
-}
+	if has_transitions {
+		d.moves = true
+		moves_show(d)
+	}}
 
 @(private = "file")
 animation_run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
@@ -679,7 +702,7 @@ animation_told :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 
 // -- An Animation --
 
-@(private = "file")
+@(private)
 animation_make :: proc "contextless" (d: ^Dom, proto: ^js.Object, effect, id: Value) -> (h: ^js.Host, ok: bool) {
 	vm := &d.vm
 	js.keep(vm, effect)
@@ -691,7 +714,8 @@ animation_make :: proc "contextless" (d: ^Dom, proto: ^js.Object, effect, id: Va
 	(finished != nil) or_return
 	js.keep(vm, js.object_value(finished))
 	h = record_on(d, proto, .Motion, &RECORD_CLASS, effect, id, js.int_value(1), js.NULL, js.NULL,
-		js.object_value(ready), js.object_value(finished), js.FALSE, js.int_value(0), js.UNDEFINED) or_return
+		js.object_value(ready), js.object_value(finished), js.FALSE, js.int_value(0), js.UNDEFINED, js.FALSE,
+		js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.FALSE, js.FALSE) or_return
 	js.keep(vm, js.object_value(h))
 	js.promise_resolve(vm, ready, js.object_value(h)) or_return
 	if f, is_effect := host_in(effect, .Motion_Effect); is_effect {
@@ -774,6 +798,7 @@ animation_play :: proc "contextless" (d: ^Dom, h: ^js.Host) -> bool {
 		}
 		time = end
 	}
+	pending_over(d, h) or_return
 	slot(h, A_START)^ = js.number_value(now(d) - (time / rate if rate != 0 else 0))
 	slot(h, A_HOLD)^ = js.number_value(time) if rate == 0 else js.NULL
 	return animation_update(d, h)
@@ -799,6 +824,9 @@ Animation_Do :: enum i32 {Play, Pause, Finish, Cancel, Reverse, Commit, Persist,
 @(private = "file")
 animation_do :: proc "contextless" (vm: ^VM, this: Value, args: []Value, what: Animation_Do) -> (result: Value, ok: bool) {
 	d, h := this_record(vm, this, .Motion) or_return
+	if is_transition(h) {
+		styles_flush(d)
+	}
 	rate, end := f64_of(h, A_RATE), end_of(h)
 	time, has := time_of(d, h)
 	switch what {
@@ -810,31 +838,19 @@ animation_do :: proc "contextless" (vm: ^VM, this: Value, args: []Value, what: A
 			}
 			time = 0 if rate >= 0 else end
 		}
+		pending_over(d, h) or_return
 		slot(h, A_HOLD)^, slot(h, A_START)^ = js.number_value(time), js.NULL
 		animation_update(d, h) or_return
 	case .Finish:
 		if rate == 0 || rate > 0 && end - end != 0 {
 			return js.UNDEFINED, throw_dom(d, .Invalid_State, "It never ends")
 		}
+		pending_over(d, h) or_return
 		limit := end if rate > 0 else 0
 		slot(h, A_HOLD)^, slot(h, A_START)^ = js.number_value(limit), js.number_value(now(d) - limit / rate)
 		animation_update(d, h) or_return
 	case .Cancel:
-		if !has {
-			return js.UNDEFINED, true
-		}
-		if slot(h, A_TOLD)^ != js.TRUE {
-			p := promise_in(slot(h, A_FINISHED)^)
-			error := js.keep(vm, error_make(d, .Abort, "The animation was cancelled") or_return)
-			p.is_handled = true // it is no mistake of the page
-			js.promise_reject(vm, p, error) or_return
-			next := js.promise_pending(vm)
-			(next != nil) or_return
-			slot(h, A_FINISHED)^ = js.object_value(next)
-		}
-		slot(h, A_HOLD)^, slot(h, A_START)^ = js.NULL, js.NULL
-		_ = later(d, animation_told, js.object_value(h), js.FALSE) or_return
-		animation_update(d, h) or_return
+		animation_give_up(d, h) or_return
 	case .Reverse:
 		slot(h, A_RATE)^ = js.number_value(-rate)
 		if has {
@@ -871,6 +887,49 @@ animation_do :: proc "contextless" (vm: ^VM, this: Value, args: []Value, what: A
 	case .Persist:
 	}
 	return js.UNDEFINED, true
+}
+
+// https://www.w3.org/TR/web-animations-1/#canceling-an-animation-section
+@(private)
+animation_give_up :: proc "contextless" (d: ^Dom, h: ^js.Host) -> bool {
+	vm := &d.vm
+	time, has := time_of(d, h)
+	if !has {
+		return true
+	}
+	if is_transition(h) {
+		transition_give_up(d, h, time) or_return
+	}
+	is_waiting := [2]bool{slot(h, A_PENDING)^ == js.TRUE, slot(h, A_TOLD)^ != js.TRUE}
+	for at, i in ([2]int{A_READY, A_FINISHED}) {
+		if !is_waiting[i] {
+			continue
+		}
+		p := promise_in(slot(h, at)^)
+		error := js.keep(vm, error_make(d, .Abort, "The animation was cancelled") or_return)
+		p.is_handled = true // it is no mistake of the page
+		js.promise_reject(vm, p, error) or_return
+		next := js.promise_pending(vm)
+		(next != nil) or_return
+		slot(h, at)^ = js.object_value(next)
+		if at == A_READY {
+			slot(h, A_PENDING)^ = js.FALSE
+			js.promise_resolve(vm, next, js.object_value(h)) or_return
+		}
+	}
+	slot(h, A_HOLD)^, slot(h, A_START)^ = js.NULL, js.NULL
+	_ = later(d, animation_told, js.object_value(h), js.FALSE) or_return
+	return animation_update(d, h)
+}
+
+// It does not wait for its first frame any more.
+@(private)
+pending_over :: proc "contextless" (d: ^Dom, h: ^js.Host) -> bool {
+	if slot(h, A_PENDING)^ != js.TRUE {
+		return true
+	}
+	slot(h, A_PENDING)^ = js.FALSE
+	return js.promise_resolve(&d.vm, promise_in(slot(h, A_READY)^), js.object_value(h))
 }
 
 @(private = "file")
@@ -915,7 +974,7 @@ animation_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		return js.number_value(time) if has else js.NULL, true
 	case .Rate:     return slot(h, A_RATE)^, true
 	case .State:    return text_value(vm, PLAY_NAMES[play_state(d, h)])
-	case .Pending:  return js.FALSE, true
+	case .Pending:  return slot(h, A_PENDING)^, true
 	case .Replace:  return text_value(vm, "active")
 	case .Ready:    return slot(h, A_READY)^, true
 	case .Finished: return slot(h, A_FINISHED)^, true
@@ -927,6 +986,9 @@ animation_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 animation_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	what := Animation_Get(js.as_int(vm.callee.data[0]))
 	d, h := this_record(vm, this, .Motion) or_return
+	if is_transition(h) {
+		styles_flush(d)
+	}
 	v := js.arg(args, 0)
 	#partial switch what {
 	case .Id: slot(h, A_ID)^ = js.string_value(js.to_string(vm, v) or_return)
@@ -940,6 +1002,7 @@ animation_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		animation_seek(d, h, time) or_return
 	case .Start:
 		time, has := time_of(d, h)
+		pending_over(d, h) or_return
 		if js.is_nullish(v) {
 			slot(h, A_START)^, slot(h, A_HOLD)^ = js.NULL, js.number_value(time) if has else js.NULL
 		} else {
@@ -1010,7 +1073,7 @@ effect_get_computed :: proc "contextless" (vm: ^VM, this: Value, args: []Value) 
 		if at, is_set := time_of(d, h); is_set {
 			time = js.number_value(at)
 			if how_far, which, is_there := progress_at(f, at, f64_of(h, A_RATE) < 0); is_there {
-				progress, round = js.number_value(how_far), js.number_value(which)
+				progress, round = js.number_value(eased_of(d, f, how_far, at)), js.number_value(which)
 			}
 		}
 	}
@@ -1118,11 +1181,13 @@ timeline_time :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	return js.number_value(now(d)), true
 }
 
-// Those of a sheet are not told, as they are over at once.
+// Those that @keyframes of a sheet make are not told, as they are over at once.
 @(private)
 node_get_animations :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, id := this_node(vm, this) or_return
-	below := doc(d).nodes[id].kind != .Element
+	styles_flush(d)
+	of_document := doc(d).nodes[id].kind != .Element
+	below := of_document
 	if options := js.arg(args, 0); !below && js.is_object(options) {
 		below = js.to_boolean(option_get(vm, options, "subtree") or_return)
 	}
@@ -1135,6 +1200,9 @@ node_get_animations :: proc "contextless" (vm: ^VM, this: Value, args: []Value) 
 	for v in d.animations.items[:d.animations.count] {
 		h, _ := js.as_host(v)
 		target := node_in(d, slot(effect_of(h), F_TARGET)^) or_continue
+		if !below && is_transition(h) && int_of(h, A_PSEUDO) != 0 {
+			continue
+		}
 		at := target
 		for below && at != id && at != 0 {
 			at = html.flat_parent(doc(d), at)
@@ -1143,5 +1211,6 @@ node_get_animations :: proc "contextless" (vm: ^VM, this: Value, args: []Value) 
 			js.array_push(vm, list, v) or_return
 		}
 	}
+	motions_sort(d, list)
 	return js.object_value(list), true
 }

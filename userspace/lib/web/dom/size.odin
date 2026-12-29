@@ -22,7 +22,16 @@ look_now :: proc "contextless" (d: ^Dom) -> bool {
 	if !page.is_laid(d.view) { // our choice: a script that does this again and again has to come to its end
 		spend(d, 2000 + 10 * d.view.l.box_count)
 	}
-	return d.hooks.look(d.hooks.user_ptr) && d.view.l.box_count > 1
+	has := d.hooks.look(d.hooks.user_ptr)
+	if has && page.lacks_rules(d.view) { // the script has made something that no rule was kept for
+		d.sheets_due = true
+		has = d.hooks.look(d.hooks.user_ptr)
+	}
+	transitions_take(d)
+	if has && !page.is_laid(d.view) { // some begin in the middle
+		has = d.hooks.look(d.hooks.user_ptr)
+	}
+	return has && d.view.l.box_count > 1
 }
 
 @(private)

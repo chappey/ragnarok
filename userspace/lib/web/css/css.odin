@@ -25,7 +25,7 @@ Shapes 1, for shape-outside        https://www.w3.org/TR/css-shapes-1/
 Viewport 1, for zoom               https://drafts.csswg.org/css-viewport/
 Fonts 4, without font-size-adjust and what a font has to have itself, as its small capitals and ligatures. For @font-face see face.odin   https://www.w3.org/TR/css-fonts-4/
 
-The parts that pages made of text need. Left out: movement, filters, fonts from the network,
+The parts that pages made of text need. Left out: how an animation moves, filters, fonts from the network,
 @scope and revert-layer. A property or value that is not known here is passed over, as the syntax wants it, and what
 stood there before it counts.
 */
@@ -138,10 +138,10 @@ Others :: enum u8 {
 	Contain, Content_Visibility, Intrinsic_Width, Intrinsic_Height,
 	Shape_Outside, Shape_Margin, Shape_Threshold, // see shape.odin
 	Zoom, // worked out before all others
+	Transition_Property, Transition_Duration, Transition_Delay, Transition_Timing, Transition_Behavior, // see transition.odin
 }
 
 // All of them in one row
-@(private)
 Property :: distinct u8
 @(private)
 P_WORDS  :: len(Lengths)
@@ -254,6 +254,7 @@ Style :: struct {
 	before, after: u32, // the styles of those two, or 0
 	scope:       u32, // of custom properties
 	rare:        u32, // its place in Sheets.rares, or 0
+	transitions: u16, // its place in Sheets.transitions, or 0
 	near:        [2]u16, // the containers around it whose width and whose height is known, or 0
 	own_zoom:    f32, // how much larger it is than what is around it: https://drafts.csswg.org/css-viewport/#zoom-property
 	zoom:        f32, // and that of all around it with it. All lengths here have it in them, as they have Sheets.zoom
@@ -445,6 +446,17 @@ Sheets :: struct {
 	animated:     proc "contextless" (user_ptr: rawptr, id: Id, index: int) -> string, // declarations from the animations that a script made for an element, each in its turn, and "" after the last
 	animated_user_ptr: rawptr,
 	root_font:    Root_Font,
+	transitions:  []Transitions, // from 1 on. This and the next two are empty if nothing is to move, see transition.odin
+	transitions_count: int,
+	starts:       []Start, // what is about to move, in the order in which that was found
+	starts_bytes: []u8, // and its texts
+	starts_count, starts_used: int,
+	transitioned: Transitioned, // nil: nothing moves, and all is at once as it will be
+	transitioned_user_ptr: rawptr,
+	quiet:        bool, // nothing that changes now begins to move
+	bare:         bool, // and a style is made as if nothing did
+	is_styled:    bool, // all elements have the styles of the last time
+	before:       Before, // those, while all are made again
 	steps:        int, // of selectors, for this element
 	all_steps:    int,
 	work:         int, // grows with all that is looked at for selectors, so that a caller can say what something cost
@@ -591,13 +603,18 @@ empty :: proc "contextless" (c: ^Sheets, d: ^html.Document) {
 	c.d = d
 	c.used, c.selector_count, c.part_count = 1, 1, 0
 	c.sign_count, c.sign_names, c.sign_all = 1, {}, false
-	c.cut, c.is_made = false, false
+	c.cut, c.is_made, c.is_styled, c.before = false, false, false, {}
 	c.local, c.root, c.host = 0, 0, 0
 }
 
 // Begins anew, for a window of that size.
 begin :: proc "contextless" (c: ^Sheets, d: ^html.Document, width, height: f32, zoom := f32(1)) {
+	if c.is_styled {
+		before_keep(c)
+	}
+	before := c.before
 	empty(c, d)
+	c.before = before
 	c.zoom = zoom
 	c.decl_count, c.style_count = 0, 0
 	c.scope_count, c.custom_count, c.import_count, c.sheet_count = 1, 0, 0, 0

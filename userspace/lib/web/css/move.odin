@@ -300,6 +300,64 @@ list_apply :: proc "contextless" (c: ^Sheets, list: Span, sizes: ^Sizes, w, h: f
 	return true
 }
 
+// What is part of the way from one list to another that has other functions, for a box without a size.
+// https://www.w3.org/TR/css-transforms-1/#matrix-interpolation
+@(private)
+lists_mix :: proc "contextless" (c: ^Sheets, a, b: Span, part: f32) -> (m: Matrix, ok: bool) {
+	Parts :: struct {
+		x, y, wide, high, turn, m11, m12, m21, m22: f32,
+	}
+	parts_of :: proc "contextless" (m: Matrix) -> (p: Parts, ok: bool) {
+		row0, row1 := [2]f32{m[0], m[1]}, [2]f32{m[2], m[3]}
+		size := m[0] * m[3] - m[1] * m[2]
+		if size == 0 {
+			return
+		}
+		p.x, p.y = m[4], m[5]
+		p.wide, p.high = math.sqrt(row0.x * row0.x + row0.y * row0.y), math.sqrt(row1.x * row1.x + row1.y * row1.y)
+		if size < 0 { // one of them is mirrored
+			if m[0] < m[3] {
+				p.wide = -p.wide
+			} else {
+				p.high = -p.high
+			}
+		}
+		row0 /= p.wide
+		row1 /= p.high
+		p.turn = math.atan2(row0.y, row0.x)
+		sine, cosine := math.sincos(-p.turn)
+		p.m11, p.m12 = cosine * row0.x - sine * row0.y, sine * row0.x + cosine * row0.y
+		p.m21, p.m22 = cosine * row1.x - sine * row1.y, sine * row1.x + cosine * row1.y
+		return p, true
+	}
+	sizes := Sizes{font = 16, root = 16, line = 18}
+	from, to := MATRIX_ONE, MATRIX_ONE
+	list_apply(c, a, &sizes, 0, 0, &from) or_return
+	list_apply(c, b, &sizes, 0, 0, &to) or_return
+	p := parts_of(from) or_return
+	q := parts_of(to) or_return
+	if p.wide < 0 && q.high < 0 || p.high < 0 && q.wide < 0 { // both are mirrored, so neither has to turn over
+		p.wide, p.high = -p.wide, -p.high
+		p.turn += math.PI if p.turn < 0 else -math.PI
+	}
+	if abs(p.turn - q.turn) > math.PI { // the short way around
+		if p.turn > q.turn {
+			p.turn -= 2 * math.PI
+		} else {
+			q.turn -= 2 * math.PI
+		}
+	}
+	x, y := transmute([9]f32)p, transmute([9]f32)q
+	z: [9]f32
+	for &v, i in z {
+		v = x[i] + (y[i] - x[i]) * part
+	}
+	n := transmute(Parts)z
+	sine, cosine := math.sincos(n.turn)
+	m = matrix_join({n.m11, n.m12, n.m21, n.m22, 0, 0}, {cosine, sine, -sine, cosine, n.x, n.y})
+	return matrix_join({n.wide, 0, 0, n.high, 0, 0}, m), true
+}
+
 // `zoom` is how large a pixel of the sheet is, for numbers that stand for some.
 // https://www.w3.org/TR/css-transforms-1/#two-d-transform-functions
 @(private = "file")

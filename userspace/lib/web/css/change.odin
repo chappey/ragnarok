@@ -129,6 +129,7 @@ node_added :: proc "contextless" (c: ^Sheets, id: Id) {
 node_removed :: proc "contextless" (c: ^Sheets, id, up: Id) {
 	if c.is_made {
 		c.d.nodes[id].user = 0
+		starts_forget(c, id)
 		styles_drop(c, id)
 		kids_changed(c, up)
 	}
@@ -542,6 +543,7 @@ styles_update :: proc "contextless" (c: ^Sheets) -> (changed: Changed) {
 		return .Nothing
 	}
 	d := c.d
+	first_start := c.starts_count
 	if c.marks.moved && !c.marks.all {
 		kids_mark(c)
 	}
@@ -577,7 +579,7 @@ styles_update :: proc "contextless" (c: ^Sheets) -> (changed: Changed) {
 		id = after(c, id)
 	}
 	marks_clear(c)
-	return
+	return max(changed, starts_settle(c, first_start))
 }
 
 // Makes the style of one element. If it is another one, those in it are next.
@@ -590,7 +592,7 @@ style_again :: proc "contextless" (c: ^Sheets, id: Id) -> (changed: Changed) {
 		c.root_font = root_font_first(c)
 	}
 	style_from, rare_from, scope_from, custom_from, used_from := c.style_count, c.rare_count, c.scope_count, c.custom_count, c.used
-	made := style_make(c, id)
+	made := style_noted(c, id, old)
 	if made == 0 {
 		return .Places // there is no room, and c.cut says so
 	}
@@ -752,7 +754,7 @@ style_compare :: proc "contextless" (c: ^Sheets, old, new: u32) -> Changed {
 		}
 	}
 	a.color, a.decoration, a.look, a.under, a.lined = b.color, b.decoration, b.look, b.under, b.lined // only painting reads these, and the pointer the next one
-	a.text_shadow = b.text_shadow
+	a.text_shadow, a.transitions = b.text_shadow, b.transitions
 	a.word[.Pointer_Events], a.word[.Scrollbar_Width] = b.word[.Pointer_Events], b.word[.Scrollbar_Width]
 	return .Colors if a == b else .Places
 }

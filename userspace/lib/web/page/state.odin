@@ -199,11 +199,26 @@ styles_refresh :: proc "contextless" (p: ^Page) -> (steps: int) {
 		style(p)
 		p.places_due = true
 	} else if css.is_marked(&p.c) {
-		p.places_due |= css.styles_update(&p.c) != .Nothing
+		changed_note(p, css.styles_update(&p.c))
 	} else {
 		return 0
 	}
 	return 16 + p.c.all_steps / 4 // our choice
+}
+
+// The same after css.moves_on, for elements that go on with a transition: that is no change which another one could start for.
+styles_move :: proc "contextless" (p: ^Page) -> (steps: int) {
+	if !p.c.is_made || !css.is_marked(&p.c) {
+		return 0
+	}
+	changed_note(p, css.styles_move(&p.c))
+	return 16 + p.c.all_steps / 4 // our choice
+}
+
+@(private)
+changed_note :: proc "contextless" (p: ^Page, changed: css.Changed) {
+	p.places_due |= changed == .Places
+	p.colors_due |= changed != .Nothing
 }
 
 // Shows what changed since the last time, with as little work as that takes. The places are only found again if
@@ -215,6 +230,10 @@ restyle :: proc "contextless" (p: ^Page, top: Id) -> (changed: css.Changed) {
 		style(p)
 		p.places_due = true
 	}
+	if p.colors_due {
+		changed = max(changed, css.Changed.Colors)
+	}
+	p.colors_due = false
 	if changed == .Places || p.places_due {
 		lay_again(p, top)
 		return .Places

@@ -447,6 +447,9 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 			return d.kind != .Nothing
 		}
 	}
+	if short == .Transition || short == .None && transition_is(property) {
+		return transition_read(c, property, short, from, to, s)
+	}
 	pieces: [PIECES_MOST]Piece
 	anchors := Anchors{takes = anchors_taken(property, short)}
 	if s != nil && anchors.takes != {} {
@@ -820,6 +823,11 @@ length_fits :: proc "contextless" (p: Lengths, d: ^Decl) -> bool {
 		case .Max_Width, .Max_Height: return d.word == .None || size_word(d.word)
 		case .Top, .Right, .Bottom, .Left, .Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left: return d.word == .Auto
 		case .Row_Gap, .Column_Gap: return d.word == .Normal
+		case .Background_X, .Background_Y: // https://www.w3.org/TR/css-backgrounds-4/#background-position-longhands
+			is_far := d.word == (.Right if p == .Background_X else .Bottom)
+			ok := is_far || d.word == .Center || d.word == (.Left if p == .Background_X else .Top)
+			d.kind, d.number = .Percent, 100 if is_far else 50 if d.word == .Center else 0
+			return ok
 		case .Fit_Tolerance: return d.word == .Normal || d.word == .Infinite
 		case .Letter_Spacing, .Word_Spacing:
 			ok := d.word == .Normal
@@ -1021,6 +1029,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	     .Transform, .Translate, .Rotate, .Scale, .Transform_Origin, .Box_Shadow, .Object_Fit, .Object_Position, .Background_Origin, .Background_Clip,
 	     .Counter_Reset, .Counter_Increment, .Counter_Set, .Container_Type, .Container_Name, .Quotes, .Text_Shadow,
 	     .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play,
+	     .Transition_Property, .Transition_Duration, .Transition_Delay, .Transition_Timing, .Transition_Behavior,
 	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .Shape_Outside:
 		return false // see value_read
 	}
@@ -1483,7 +1492,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Overflow:       return p == of_word(.Overflow_X) || p == of_word(.Overflow_Y)
 	case .Text_Decoration: return p >= of_other(.Decoration) && p <= of_other(.Decoration_Thickness)
 	case .Decoration_Inset: return p == of_other(.Line_Inset_Start) || p == of_other(.Line_Inset_End)
-	case .Vertical_Align: return p == of_word(.Vertical_Align) || p == of_length(.Vertical_Shift)
+	case .Vertical_Align, .Baseline_Shift: return p == of_word(.Vertical_Align) || p == of_length(.Vertical_Shift)
 	case .Place_Items:    return p == of_word(.Align_Items) || p == of_word(.Justify_Items)
 	case .Place_Self:     return p == of_word(.Align_Self) || p == of_word(.Justify_Self)
 	case .Grid_Column:    return p == of_other(.Column_Start) || p == of_other(.Column_End)
@@ -1495,6 +1504,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Container:      return p == of_other(.Container_Type) || p == of_other(.Container_Name)
 	case .Place_Content:  return p == of_word(.Align_Content) || p == of_word(.Justify_Content)
 	case .Animation:      return animation_is(p)
+	case .Transition:     return transition_is(p)
 	case .Line_Clamp, .Webkit_Line_Clamp: return p >= of_other(.Max_Lines) && p <= of_other(.Continue)
 	case .Columns:        return p == of_other(.Columns_Width) || p == of_other(.Columns_Count) || p == of_other(.Columns_Height) || p == of_word(.Column_Wrap)
 	case .Column_Rule, .Row_Rule, .Both_Rules, .Both_Styles, .Both_Widths, .Both_Colors, .Both_Breaks, .Both_Seen,
@@ -1561,7 +1571,7 @@ ends_put :: proc "contextless" (c: ^Sheets, start, end: Property, pieces: []Piec
 shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece) -> bool {
 	n := len(pieces)
 	switch short {
-	case .None, .All, .Background, .Mask, .Container, .Grid, .Grid_Template, .Grid_Column, .Grid_Row, .Grid_Area, .Animation: return false
+	case .None, .All, .Background, .Mask, .Container, .Grid, .Grid_Template, .Grid_Column, .Grid_Row, .Grid_Area, .Animation, .Transition: return false
 	// https://www.w3.org/TR/css-align-3/#place-items-property https://www.w3.org/TR/css-align-3/#place-self-property
 	case .Place_Items: return n <= 2 && longhand_read(c, of_word(.Align_Items), pieces[:1]) && longhand_read(c, of_word(.Justify_Items), pieces[n - 1:])
 	case .Place_Self:  return n <= 2 && longhand_read(c, of_word(.Align_Self), pieces[:1]) && longhand_read(c, of_word(.Justify_Self), pieces[n - 1:])
@@ -1603,7 +1613,7 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 			return false
 		}
 		return ends_put(c, of_other(.Line_Inset_Start), of_other(.Line_Inset_End), pieces)
-	case .Vertical_Align:
+	case .Vertical_Align, .Baseline_Shift:
 		d := pieces[0].d
 		if d.kind == .Word {
 			put(c, of_length(.Vertical_Shift), {kind = .Length})

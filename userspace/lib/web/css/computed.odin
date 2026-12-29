@@ -15,8 +15,7 @@ as they are in the sheet are given like that, and most shorthands are empty.
 // how often they do.
 @(private = "file", rodata)
 CONSTANT := [?][2]string {
-	{"transition-duration", "0s"}, {"transition-delay", "0s"}, {"transition-property", "all"}, {"transition-timing-function", "ease"},
-	{"transition", "all"}, {"backdrop-filter", "none"},
+	{"backdrop-filter", "none"},
 	{"will-change", "auto"}, {"perspective", "none"}, {"cursor", "auto"}, {"user-select", "auto"}, {"resize", "none"},
 	{"touch-action", "auto"}, {"scroll-behavior", "auto"}, {"scroll-snap-type", "none"}, {"scroll-padding-top", "auto"}, {"scroll-margin-top", "0px"},
 	{"mix-blend-mode", "normal"}, {"isolation", "auto"}, {"appearance", "none"},
@@ -339,7 +338,8 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 			}
 		}
 		put(&t, "none" if t.count == 0 else "")
-	case .Vertical_Align:
+	case .Transition: t.count += len(transition_text(c, s, -1, t.into[t.count:]))
+	case .Vertical_Align, .Baseline_Shift:
 		if s.word[.Vertical_Align] == .Baseline && s.length[.Vertical_Shift] != {} {
 			length_put(&t, s.length[.Vertical_Shift])
 		} else {
@@ -532,6 +532,8 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .Animation_Count:     put(t, "1")
 	case .Animation_Direction: put(t, "normal")
 	case .Animation_Play:      put(t, "running")
+	case .Transition_Property, .Transition_Duration, .Transition_Delay, .Transition_Timing, .Transition_Behavior:
+		t.count += len(transition_text(c, s, at - P_OTHERS - int(Others.Transition_Property), t.into[t.count:]))
 	case .Max_Lines:
 		if s.max_lines > 0 {
 			number_put(t, f32(s.max_lines))
@@ -619,6 +621,134 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 			}
 		}
 	}
+}
+
+/*
+The computed value of a property as a text that the same property can be read from again, in the one form that mix.odin takes apart.
+https://drafts.csswg.org/css-cascade-5/#computed-value
+*/
+@(private)
+value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8) -> string {
+	w := Writer{into = into}
+	at := int(p)
+	zoom := max(c.zoom * s.zoom, 1e-3)
+	pixels :: proc "contextless" (w: ^Writer, pixels: f32) {
+		write_number(w, f64(pixels))
+		write(w, "px")
+	}
+	length :: proc "contextless" (w: ^Writer, l: Len, zoom: f32) {
+		if l.part == 0 {
+			pixels(w, l.px / zoom)
+			return
+		}
+		write(w, "calc(" if l.px != 0 else "")
+		write_number(w, f64(l.part) / 100)
+		write(w, "%")
+		if l.px != 0 {
+			write(w, " - " if l.px < 0 else " + ")
+			pixels(w, abs(l.px) / zoom)
+			write(w, ")")
+		}
+	}
+	plain :: proc "contextless" (c: ^Sheets, s: ^Style, w: ^Writer, p: Property, text: Span, other: string) -> string {
+		plain_put(c, s, w, p, text)
+		write(w, other if w.count == 0 else "")
+		return written(w)
+	}
+	switch {
+	case at < P_WORDS:
+		l := s.length[Lengths(at)]
+		#partial switch Lengths(at) {
+		case .Vertical_Shift:
+			if s.word[.Vertical_Align] != .Baseline {
+				return word_names[s.word[.Vertical_Align]]
+			}
+		case .Spacing_X:
+			length(&w, l, zoom)
+			write(&w, " ")
+			length(&w, s.length[.Spacing_Y], zoom)
+			return written(&w)
+		}
+		if l.kind == .Length {
+			length(&w, l, zoom)
+			return written(&w)
+		}
+	case at < P_COLORS:
+	case at < P_OTHERS:
+		write_color(&w, s.color[Colors(at - P_COLORS)])
+		return written(&w)
+	case:
+		r := rare_of(c, s)
+		#partial switch o := Others(at - P_OTHERS); o {
+		case .Line_Height:
+			if s.line_factor > 0 {
+				write_number(&w, f64(s.line_factor))
+				return written(&w)
+			}
+		case .Opacity, .Flex_Grow, .Flex_Shrink, .Zoom, .Shape_Threshold:
+			write_number(&w, f64(s.opacity if o == .Opacity else s.grow if o == .Flex_Grow else s.shrink if o == .Flex_Shrink else s.own_zoom if o == .Zoom else r.shape_threshold))
+			return written(&w)
+		case .Font_Size:
+			pixels(&w, s.size / zoom)
+			return written(&w)
+		case .Decoration_Color:
+			write_color(&w, s.look.color if s.look.has_color else s.color[.Color])
+			return written(&w)
+		case .Decoration_Style:
+			names := [Line_Style]string{.Solid = "solid", .Double = "double", .Dotted = "dotted", .Dashed = "dashed", .Wavy = "wavy"}
+			return names[s.look.style]
+		case .Decoration_Thickness, .Underline_Offset:
+			is_auto := .Thick in s.look.is_auto if o == .Decoration_Thickness else s.under == UNDER_AUTO
+			if is_auto {
+				return "auto"
+			}
+			pixels(&w, (s.look.thick if o == .Decoration_Thickness else s.under) / zoom)
+			return written(&w)
+		case .Line_Inset_Start:
+			for inset, i in r.line_inset {
+				if inset.kind == .Auto {
+					return "auto"
+				}
+				write(&w, " " if i > 0 else "")
+				length(&w, inset, zoom)
+			}
+			return written(&w)
+		case .Outline_Color:
+			write_color(&w, s.color[.Color] if r.outline.style == .None || r.outline.style == .None_Such else r.outline.color)
+			return written(&w)
+		case .Box_Shadow, .Text_Shadow:
+			shadows_put(c, s, &w, r.shadow if o == .Box_Shadow else s.text_shadow, o == .Text_Shadow)
+			return written(&w)
+		case .Transform_Origin, .Object_Position:
+			text := r.origin if o == .Transform_Origin else r.fit_at
+			pieces: [PIECES_MOST]Piece
+			sizes := sizes_of(c, s)
+			both := [2]Decl{{kind = .Percent, number = 50}, {kind = .Percent, number = 50}}
+			if count, ok := pieces_read(c, int(text.at), int(text.at + text.count), &sizes, &pieces); ok && text.count > 0 {
+				both = position_take(c, pieces[:min(count, 2)], &sizes) or_else both
+			}
+			for &d, i in both {
+				write(&w, " " if i > 0 else "")
+				length(&w, length_make(c, &d, &sizes), zoom)
+			}
+			return written(&w)
+		case .Background_Image: return plain(c, s, &w, p, s.picture, "none")
+		case .Fill:             return plain(c, s, &w, p, r.fill, "rgb(0, 0, 0)")
+		case .Stroke_Width:     return plain(c, s, &w, p, r.stroke_width, "1px")
+		case .Background_Size, .Mask_Size, .Grid_Auto_Columns, .Grid_Auto_Rows: return plain(c, s, &w, p, rare_text(r, o)^, "auto")
+		case .Mask_Position:    return plain(c, s, &w, p, r.mask_at, "0% 0%")
+		case .Transform, .Translate, .Rotate, .Scale, .Filter, .Mask, .Stroke, .Grid_Columns, .Grid_Rows, .Shape_Outside:
+			return plain(c, s, &w, p, rare_text(r, o)^, "none")
+		case .Rule_Width, .Rule_Color, .Row_Rule_Width, .Row_Rule_Color:
+			axis, part := gap_part(o, .Rule_Style, 3)
+			if r.rule_lists[axis][part].count > 0 {
+				return plain(c, s, &w, p, r.rule_lists[axis][part], "")
+			}
+		}
+	}
+	t := Text{into = into, zoom = zoom}
+	property_put(c, s, &t, p, 0, 0)
+	return string(into[:t.count])
 }
 
 // Whether some style is still to be made anew

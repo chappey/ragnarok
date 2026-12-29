@@ -44,6 +44,7 @@ Field :: struct {
 		Text,
 		Whole,
 		Number,
+		Finite,
 		Flag,
 	},
 }
@@ -77,8 +78,8 @@ FIELDS := [?]Field {
 	{.Version_Event, "oldVersion", .Number}, {.Version_Event, "newVersion", .Any},
 	{.Storage_Event, "key", .Any}, {.Storage_Event, "oldValue", .Any}, {.Storage_Event, "newValue", .Any}, {.Storage_Event, "url", .Text},
 	{.Storage_Event, "storageArea", .Any},
-	{.Animation_Event, "animationName", .Text}, {.Animation_Event, "elapsedTime", .Number}, {.Animation_Event, "pseudoElement", .Text},
-	{.Transition_Event, "propertyName", .Text}, {.Transition_Event, "elapsedTime", .Number}, {.Transition_Event, "pseudoElement", .Text},
+	{.Animation_Event, "animationName", .Text}, {.Animation_Event, "elapsedTime", .Finite}, {.Animation_Event, "pseudoElement", .Text},
+	{.Transition_Event, "propertyName", .Text}, {.Transition_Event, "elapsedTime", .Finite}, {.Transition_Event, "pseudoElement", .Text}, {.Transition_Event, "animation", .Any},
 	{.Playback_Event, "currentTime", .Any}, {.Playback_Event, "timelineTime", .Any},
 	{.Toggle_Event, "oldState", .Text}, {.Toggle_Event, "newState", .Text},
 	{.Form_Data_Event, "formData", .Any}, {.Clipboard_Event, "clipboardData", .Any}, {.Drag_Event, "dataTransfer", .Any},
@@ -166,6 +167,9 @@ event_make :: proc "contextless" (d: ^Dom, which: Interface, type: Value, flags:
 				v = js.int_value(number)
 			case .Number:
 				number := js.to_number(vm, v) or_return if has else 0
+				v = js.number_value(number)
+			case .Finite:
+				number := finite_in(vm, v) or_return if has else 0
 				v = js.number_value(number)
 			case .Flag: v = js.bool_value(js.to_boolean(v))
 			}
@@ -936,7 +940,7 @@ HANDLERS := [?]string {
 	"oninvalid", "onkeydown", "onkeypress", "onkeyup", "onload", "onloadeddata", "onloadedmetadata", "onmousedown", "onmouseenter", "onmouseleave", "onmousemove",
 	"onmouseout", "onmouseover", "onmouseup", "onpaste", "onpause", "onplay", "onplaying", "onpointerdown", "onpointerenter", "onpointerleave", "onpointermove",
 	"onpointerout", "onpointerover", "onpointerup", "onprogress", "onreset", "onresize", "onscroll", "onselect", "onselectionchange", "onselectstart",
-	"onsubmit", "ontimeupdate", "ontoggle", "ontouchcancel", "ontouchend", "ontouchmove", "ontouchstart", "ontransitionend", "onanimationend",
+	"onsubmit", "ontimeupdate", "ontoggle", "ontouchcancel", "ontouchend", "ontouchmove", "ontouchstart", "ontransitionrun", "ontransitionstart", "ontransitionend", "ontransitioncancel", "onanimationend",
 	"onanimationiteration", "onanimationstart", "onvolumechange", "onwaiting", "onwheel",
 	// Only of the window, from here on
 	"onafterprint", "onbeforeprint", "onbeforeunload", "onhashchange", "onlanguagechange", "onmessage", "onmessageerror", "onoffline", "ononline",

@@ -101,6 +101,10 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 // The styles of what is not shown are left out.
 styles_make :: proc "contextless" (c: ^Sheets) {
 	d := c.d
+	if c.is_styled {
+		before_keep(c)
+	}
+	first_start := c.starts_count
 	layers_rank(c)
 	c.all_steps, c.has_left, c.animate_left, c.find_left = 0, HAS_ALL_STEPS_MOST, ANIMATE_STEPS_MOST, FIND_STEPS_MOST
 	// What the elements add to the sheets, of which there may be some from the last time
@@ -115,6 +119,7 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 	c.style_count = 1
 	c.rares[0], c.rare_count = {}, 1
 	c.root_font = root_font_first(c)
+	c.transitions_count = 1
 	c.has_letters, c.has_anchored, c.has_places, c.has_insets = false, false, false, false
 	c.scopes[0] = {}
 	for &q in c.queries[:c.query_count] {
@@ -124,8 +129,9 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 		n := &d.nodes[id]
 		hidden := false
 		if n.kind == .Element {
+			old := n.user if before_holds(c) else 0
 			n.user = 0
-			style_make(c, id)
+			style_noted(c, id, old)
 			hidden = n.user == 0 || c.styles[n.user].word[.Display] == .None
 			if id == d.html && n.user != 0 {
 				c.root_font = root_font_of(&c.styles[n.user])
@@ -149,6 +155,8 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 	}
 	c.made_count = c.style_count
 	marks_clear(c)
+	c.is_styled, c.before = true, {}
+	starts_settle(c, first_start)
 }
 
 // What comes next when all in this one is done
@@ -356,6 +364,7 @@ declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match,
 	scope_add(c, made, custom_first, c.custom_count - custom_first)
 	flows_settle(c, made, above)
 	animations_apply(c, made, important)
+	moves_take(c, owner, pseudo)
 	scope_share(c, made)
 }
 
@@ -566,10 +575,11 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		s.color[p] = s.color[.Color]
 	}
 	for i in 0 ..< PROPERTIES {
-		if c.winners[i] != nil && i != size_at && i != family_at && i != weight_at && i != line_at && i != color_at && i != zoom_at && !animation_is(Property(i)) {
+		if c.winners[i] != nil && i != size_at && i != family_at && i != weight_at && i != line_at && i != color_at && i != zoom_at && !animation_is(Property(i)) && !transition_is(Property(i)) {
 			apply(c, s, from, i, &sizes)
 		}
 	}
+	transitions_take(c, s, from, &sizes)
 	for side in Side { // https://www.w3.org/TR/css-backgrounds-3/#border-width
 		style := s.word[Words(int(Words.Border_Top_Style) + int(side))]
 		if style == .None || style == .Hidden {
@@ -981,7 +991,8 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f3
 	case .Background_Image: s.picture = from.picture
 	case .Content:     s.content = from.content
 	case .Quotes:      s.quotes = from.quotes
-	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play: // see animate.odin
+	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play, // see animate.odin
+	     .Transition_Property, .Transition_Duration, .Transition_Delay, .Transition_Timing, .Transition_Behavior: // see transition.odin
 	case .Max_Lines:   s.max_lines, s.max_auto = from.max_lines, from.max_auto
 	case .Continue:    s.continues = from.continues
 	case .Block_Ellipsis:
@@ -1124,7 +1135,8 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	     .Anchor_Name, .Position_Anchor, .Position_Try_Fallbacks, .Filter, .Shape_Outside:
 		rare_put(c, s, p, d.span)
 	case .Quotes: s.quotes = quotes_keep(c, d.span)
-	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play:
+	case .Animation_Name, .Animation_Duration, .Animation_Delay, .Animation_Count, .Animation_Direction, .Animation_Fill, .Animation_Play,
+	     .Transition_Property, .Transition_Duration, .Transition_Delay, .Transition_Timing, .Transition_Behavior:
 	case .Max_Lines: s.max_lines, s.max_auto = u8(clamp(d.number, 0, 255)), d.word == .Auto && d.number > 0
 	case .Continue:  s.continues = Continue(clamp(int(d.number), 0, len(Continue) - 1))
 	case .Block_Ellipsis:

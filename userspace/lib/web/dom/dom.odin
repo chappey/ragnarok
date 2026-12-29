@@ -358,7 +358,12 @@ Dom :: struct {
 	observers_due, observers_run: Value, // an array of those that have something, or UNDEFINED, and the native that tells them
 
 	animations: ^js.Array, // that run or are seen, or nil. See animate.odin
-
+	transitions: ^js.Array, // those of all of them whose events are not all told yet, or nil. See transition.odin
+	moments:    ^js.Array, // events of transitions that are due, or nil
+	transition_serial: u32, // of the last look that has started some
+	tick:       u32, // the timer that brings them on, or 0
+	takes, ticks: bool, // some are being started, or brought on
+	moves:      bool, // the styles of some elements are to be made again because of them
 	size_functions: [2]Value, // of the two strategies for streams, or UNDEFINED
 
 	asks:      [ASKS_MOST]Asked,
@@ -401,6 +406,8 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	d.fresh_count, d.listener_count, d.listener_free, d.listener_serial = 0, 1, 0, 0
 	d.timer_serial, d.timer_depth = 0, 0
 	d.marks, d.times, d.animations = nil, {}, nil
+	d.transitions, d.moments, d.transition_serial, d.tick = nil, nil, 0, 0
+	d.takes, d.ticks, d.moves = false, false, false
 	d.watchers, d.blobs, d.blob_serial = nil, nil, 0
 	d.sights, d.sights_run, d.sights_new, d.looks, d.size = nil, js.UNDEFINED, false, 0, {}
 	d.watches, d.is_watched, d.is_changing, d.observer_serial = {}, false, false, 0
@@ -429,6 +436,8 @@ open :: proc "contextless" (d: ^Dom, p: ^page.Page, memory: []u8, address: strin
 	if tree_open(d); p != nil {
 		d.tree = &p.d
 		p.c.animated, p.c.animated_user_ptr = animated, d
+		p.c.transitioned, p.c.transitioned_user_ptr = transitioned, d
+		css.starts_clear(&p.c)
 	}
 	modules_open(d)
 	canvas_open(d)
@@ -458,6 +467,8 @@ close :: proc "contextless" (d: ^Dom) {
 		d.view.is_defined, d.view.has_state, d.view.has_flaw, d.view.defined_user_ptr = nil, nil, nil, nil
 		d.view.trees.scripts, d.view.trees.changed, d.view.trees.adopted = nil, nil, nil
 		d.view.c.animated, d.view.c.animated_user_ptr = nil, nil
+		d.view.c.transitioned, d.view.c.transitioned_user_ptr = nil, nil
+		css.starts_clear(&d.view.c)
 	}
 }
 
@@ -751,7 +762,7 @@ roots :: proc "contextless" (vm: ^VM, user_ptr: rawptr) {
 	if d.names != nil {
 		js.vm_mark(vm, js.object_value(d.names))
 	}
-	for list in ([?]^js.Array{d.marks, d.watchers, d.blobs, d.animations}) {
+	for list in ([?]^js.Array{d.marks, d.watchers, d.blobs, d.animations, d.transitions, d.moments}) {
 		if list != nil {
 			js.vm_mark(vm, js.object_value(list))
 		}
