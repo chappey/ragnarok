@@ -65,6 +65,7 @@ th { text-align: center }
 fieldset { margin: 0 2px; border: 2px groove #c0c0c0; padding: 0.35em 0.75em 0.625em }
 legend { padding: 0 2px }
 img, video, canvas, svg, object, embed, iframe, math { display: inline-block }
+video { object-fit: contain }
 input, select, button, textarea { display: inline-block; font-size: 13px; color: black; text-indent: 0; line-height: normal;
 text-align: start; font-weight: normal; font-style: normal; margin: 0 1px }
 input, select, textarea { background: white; border: 1px solid #767676; padding: 2px 3px }

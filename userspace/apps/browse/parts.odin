@@ -465,6 +465,13 @@ picture_of :: proc "contextless" (_: rawptr, ask: page.Picture_Ask) -> (p: page.
 		p.surface, p.whole = dom.canvas_surface(g_scripts.dom, ask.node)
 		return p, p.whole.x > 0 && p.whole.y > 0
 	}
+	if ask.node != 0 && g_page.d.nodes[ask.node].tag == .Video {
+		if g_scripts.dom == nil || g_scripts.state != .On {
+			return
+		}
+		p.surface, p.whole, _ = dom.video_surface(g_scripts.dom, ask.node, looks = g_painting)
+		return p, p.whole.x > 0
+	}
 	k, density := picture_find(ask.node, ask.url, ask.sheet, g_painting) or_return
 	r := resource_of(k)
 	if r != nil && g_painting {

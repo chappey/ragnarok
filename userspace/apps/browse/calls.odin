@@ -9,7 +9,7 @@ import "lib:web/cors"
 import "lib:web/dom"
 
 /*
-What the scripts of the page ask servers for, with `fetch` and XMLHttpRequest, and the files of <audio>. Each is a resource like the parts of a page,
+What the scripts of the page ask servers for, with `fetch` and XMLHttpRequest, and the files of <audio> and <video>. Each is a resource like the parts of a page,
 but nothing else ever finds it, and it goes as soon as the script has the answer. `fetch` has that as soon as its head is
 there, and gets the body in pieces while it reads. What no script waits for stays here until all of it has come. Services
 65.34, Security 3.22
@@ -36,7 +36,8 @@ Script_Call :: struct {
 	credentials: dom.Call_Credentials,
 	redirect:    dom.Call_Redirect,
 	due_us:      u64, // when the script gives it up, or 0
-	is_media:    bool, // for an <audio>
+	is_media:    bool, // for an <audio> or a <video>,
+	is_video:    bool, // and for the second
 	asks:        bool, // the server is asked whether it may be sent at all,
 	cleared:     bool, // and has allowed it
 	moved:       bool,
@@ -93,6 +94,7 @@ call_begin :: proc "contextless" (user_ptr: rawptr, c: ^dom.Call) -> bool {
 		credentials = c.credentials,
 		redirect    = c.redirect,
 		is_media    = c.is_media,
+		is_video    = c.is_video,
 		due_us      = ipc.now_us() + u64(c.timeout_ms) * 1000 if c.timeout_ms > 0 else 0,
 	}
 	if bytes := len(c.fields) + len(c.body); bytes > 0 {
@@ -131,7 +133,7 @@ call_allowed :: proc "contextless" (owner: int, address: string, is_media, moved
 	if owner_allows(owner, {kind = .Media if is_media else .Connect, address = address, moved = moved}) {
 		return true
 	}
-	wrong_add("The site does not allow sound from that address" if is_media else "The site does not allow its scripts to ask that address")
+	wrong_add("The site does not allow sound or video from that address" if is_media else "The site does not allow its scripts to ask that address")
 	return false
 }
 
@@ -299,7 +301,7 @@ call_ask :: proc "contextless" (c: ^Connection, r: ^Resource, call: ^Script_Call
 	if c.from.secure {
 		field_add("Sec-Fetch-Site: ", "cross-site" if c.strayed || !cookie.same_site(page, c.from) else "same-site" if r.strayed || !url.same_origin(page, c.from) else "same-origin")
 		field_add("Sec-Fetch-Mode: ", "no-cors" if call.mode == .No_Cors else "same-origin" if call.mode == .Same_Origin else "cors")
-		field_add("Sec-Fetch-Dest: ", "audio" if call.is_media else "empty")
+		field_add("Sec-Fetch-Dest: ", "video" if call.is_video else "audio" if call.is_media else "empty")
 	}
 	if shares || call.method != .Get && call.method != .Head { // https://fetch.spec.whatwg.org/#append-a-request-origin-header
 		field_add("Origin: ", origin_of(c, page, origin[:]))

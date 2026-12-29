@@ -119,6 +119,9 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 		if moving_step(now) {
 			g_view_due = true
 		}
+		if due := films_due(now); due != 0 && due <= now {
+			g_view_due = true
+		}
 		if g_view_due || idle { // waking for nothing may mean a new size
 			view_draw()
 		}
@@ -126,7 +129,7 @@ program_main :: proc "c" (start: ^ipc.Start) -> ! {
 			continue
 		}
 		until := now + 1_000_000 if loading_count() > 0 else max(u64)
-		for due in ([11]u64{scripts_due(now), sounds_due(now), kept_due(), base_due(), moving_due(), page_wait_us(), cookies_due(), history_due(), downloads_due(), glide_due(), g_note_until if g_note_count > 0 else 0}) {
+		for due in ([12]u64{scripts_due(now), sounds_due(now), films_due(now), kept_due(), base_due(), moving_due(), page_wait_us(), cookies_due(), history_due(), downloads_due(), glide_due(), g_note_until if g_note_count > 0 else 0}) {
 			until = min(until, due) if due != 0 else until
 		}
 		app.wait(until if until != max(u64) else 0)

@@ -204,6 +204,7 @@ scripts_start :: proc "contextless" () {
 		sound_at = sound_at,
 		sound_close = sound_close,
 		sound_may = proc "contextless" (_: rawptr) -> bool {return g_scripts.touched},
+		video_frame = video_frame,
 		sends = control_sends,
 		choice = control_choice,
 		caret = control_caret,

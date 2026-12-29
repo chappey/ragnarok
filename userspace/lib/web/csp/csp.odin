@@ -23,7 +23,7 @@ Kind :: enum u8 {
 	Eval, // text that a script has made itself, whatever it is: `eval` and `new Function`
 	Connect, // the address that a script asks for something, as with `fetch`
 	Worker, // the address of the script of a worker
-	Media, // the address of the file of an <audio>
+	Media, // the address of the file of an <audio> or <video>
 }
 
 Ask :: struct {

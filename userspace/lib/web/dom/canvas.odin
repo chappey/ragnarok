@@ -1234,7 +1234,7 @@ Source :: struct {
 	is_there:      bool, // otherwise nothing is drawn
 }
 
-// The pixels of an <img> or <canvas>. They stay until a script runs or another picture is asked for.
+// The pixels of an <img>, <canvas> or <video>. They stay until a script runs or another picture is asked for.
 @(private = "file")
 source_read :: proc "contextless" (d: ^Dom, v: Value) -> (s: Source, ok: bool) {
 	id := node_in(d, v) or_else 0
@@ -1264,7 +1264,10 @@ source_read :: proc "contextless" (d: ^Dom, v: Value) -> (s: Source, ok: bool) {
 		}
 		return s, true
 	case .Video:
-		return s, true // it has no picture
+		if from, size, is_ours := video_surface(d, id); from.pixels != nil {
+			s = {from.pixels[:from.pitch * from.height], from.pitch, {from.width, from.height}, {f64(size.x), f64(size.y)}, !is_ours, true}
+		}
+		return s, true // nothing is drawn before its file is there
 	}
 	return s, js.throw_type(&d.vm, "This is nothing that can be drawn")
 }

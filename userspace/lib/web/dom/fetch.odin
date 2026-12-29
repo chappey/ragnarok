@@ -35,7 +35,8 @@ Call :: struct {
 	redirect:    Call_Redirect,
 	fresh:       bool, // nothing that was kept will do
 	timeout_ms:  u32, // or 0
-	is_media:    bool, // it is for an <audio>
+	is_media:    bool, // it is for an <audio> or a <video>,
+	is_video:    bool, // and for the second
 }
 
 Call_Mode :: enum u8 {Cors, No_Cors, Same_Origin}
@@ -70,7 +71,7 @@ Answer_End :: enum u8 {
 @(private)
 Asked :: struct {
 	serial: u32, // 0: this place is free
-	owner:  Value, // a promise, an XMLHttpRequest, an <audio>, or the ReadableStream for the rest of the body
+	owner:  Value, // a promise, an XMLHttpRequest, an <audio> or <video>, or the ReadableStream for the rest of the body
 	signal: ^js.Host, // or nil
 }
 

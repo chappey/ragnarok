@@ -221,15 +221,17 @@ Hooks :: struct {
 	scroll:    proc "contextless" (user_ptr: rawptr, id: Id, to: [2]f32), // the box of an element, or the page if it is 0. In its pixels
 	// Something that nobody caught, for the console
 	complain:  proc "contextless" (user_ptr: rawptr, text: string),
-	// The sound of an <audio>, by the serial of its player: see media.odin. The first takes a whole file, of which it makes a copy, and
-	// says how long it is; not ok if it cannot be played. `sound_play` is told of each change, `sound_at` is what is heard now, in
-	// seconds, and `sound_may` is whether the page can begin to play something. All of them are there, or none.
-	sound_open: proc "contextless" (user_ptr: rawptr, serial: u32, file: []u8) -> (seconds: f64, ok: bool),
+	// What an <audio> or a <video> plays, by the serial of its player: see media.odin. The first takes a whole file, of which it makes
+	// a copy, and says how long it is and how large its picture, or 0; not ok if it cannot be played. `sound_play` is told of each change, `sound_at` is what is heard now, in
+	// seconds, `sound_may` is whether the page can begin to play something, and `video_frame` is the picture for now, as 0xAARRGGBB
+	// and until the next call. All of them are there, or none.
+	sound_open: proc "contextless" (user_ptr: rawptr, serial: u32, file: []u8, is_video: bool) -> (seconds: f64, size: [2]int, ok: bool),
 	sound_play: proc "contextless" (user_ptr: rawptr, serial: u32, wish: Sound_Wish),
 	sound_seek: proc "contextless" (user_ptr: rawptr, serial: u32, seconds: f64),
 	sound_at:   proc "contextless" (user_ptr: rawptr, serial: u32) -> (seconds: f64),
 	sound_close: proc "contextless" (user_ptr: rawptr, serial: u32),
 	sound_may:  proc "contextless" (user_ptr: rawptr) -> bool,
+	video_frame: proc "contextless" (user_ptr: rawptr, serial: u32) -> draw.Surface,
 }
 
 // A node without a wrapper that has to stay, for as long as what holds it goes on. There is one within the other when a

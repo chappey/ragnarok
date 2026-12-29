@@ -2,20 +2,22 @@
 package dom
 
 import "base:intrinsics"
+import "lib:draw"
 import "lib:strings"
 import "lib:web/html"
 import "lib:web/js"
 
 /*
-<audio> as a script sees it: which file it takes, how far that is, and what it is told of it. The program has the sound itself and
-plays it: Hooks.sound_open and the ones after it. A <video> is never loaded, and `play` fails for it.
+<audio> and <video> as a script sees them: which file one takes, how far that is, and what it is told of it. The program has the
+file itself and plays it: Hooks.sound_open and the ones after it.
 https://html.spec.whatwg.org/multipage/media.html
 
-Left out: every format but WAV, `data:` addresses, a file that plays before all of it is there, `loop` without a short gap, <track>, `preservesPitch`, and an
-element with `src` that comes into the page through `innerHTML`, which loads only once a script calls `load` or `play`.
+Left out: every format but WAV, and for a <video> Matroska with MJPEG, the sound of a video, `controls`, `poster`, `data:` addresses,
+a file that plays before all of it is there, `loop` without a short gap, <track>, `preservesPitch`, and an element with `src` that comes
+into the page through `innerHTML`, which loads only once a script calls `load` or `play`.
 */
 
-PLAYERS_MOST :: 32 // our choice: <audio> elements of a page that load or have a file
+PLAYERS_MOST :: 32 // our choice: elements of a page that load or have a file
 
 // How a sound is to be played
 Sound_Wish :: struct {
@@ -37,6 +39,8 @@ Player :: struct {
 	ended:    bool,
 	network:  i32, // see PLAYER_CONSTANTS
 	duration: f64, // in seconds, or NaN
+	size:     [2]int, // of the picture of a <video>, or 0
+	is_ours:  bool, // scripts may read its pixels
 	address:  Value, // `currentSrc`
 	error:    Value, // a MediaError, or NULL
 	waiting:  ^js.Array, // promises of `play`, or nil
@@ -120,7 +124,8 @@ player_stop :: proc "contextless" (d: ^Dom, p: ^Player) {
 	if p.is_there {
 		d.hooks.sound_close(d.hooks.user_ptr, p.serial)
 	}
-	p.ask, p.is_there = 0, false
+	d.pictures_due ||= p.size != 0 // its box has another size now
+	p.ask, p.is_there, p.size = 0, false, 0
 }
 
 // Begins anew with what the element names now. The file is only chosen once the script is over, which can still change that:
@@ -162,7 +167,7 @@ no_number :: proc "contextless" () -> f64 {
 	return transmute(f64)u64(0x7FF8_0000_0000_0000)
 }
 
-// The attribute `src` of an <audio> has another value.
+// The attribute `src` of one has another value.
 @(private)
 player_note :: proc "contextless" (d: ^Dom, id: Id) {
 	id := id
@@ -181,7 +186,7 @@ players_find :: proc "contextless" (d: ^Dom) {
 	doc := doc(d)
 	spend(d, doc.node_count / 16)
 	for id in html.ROOT + 1 ..< Id(doc.node_count) {
-		if n := &doc.nodes[id]; n.kind != .Element || n.tag != .Audio || !is_in_page(d, id) || player_find(d, id) != nil {
+		if n := &doc.nodes[id]; n.kind != .Element || n.tag != .Audio && n.tag != .Video || !is_in_page(d, id) || player_find(d, id) != nil {
 			continue
 		}
 		if how, _ := attr_of(d, id, "preload"); !html.same(how, "none") && player_has_source(d, id) {
@@ -248,7 +253,7 @@ player_select :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 			return player_refuse(d, p, .Not_Supported, "There is no file that can be played")
 		}
 		src, has = attr_of(d, from, "src")
-		if type, is_said := attr_of(d, from, "type"); is_said && sound_type(type) == .No {
+		if type, is_said := attr_of(d, from, "type"); is_said && media_type(type, doc(d).nodes[id].tag == .Video) == .No {
 			has = false
 		}
 	}
@@ -275,6 +280,7 @@ player_select :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 		mode        = .Cors if shares else .No_Cors,
 		credentials = .Same_Origin if shares && !html.same(cross, "use-credentials") else .Include,
 		is_media    = true,
+		is_video    = doc(d).nodes[id].tag == .Video,
 	}
 	fields := js.array_new(vm)
 	(fields != nil) or_return
@@ -301,20 +307,24 @@ player_answered :: proc "contextless" (d: ^Dom, h: ^js.Host, serial: u32, a: ^An
 	if !a.is_there || a.status < 200 || a.status > 299 || d.hooks.sound_open == nil {
 		return player_fail(d, h, p)
 	}
-	seconds, opened := d.hooks.sound_open(d.hooks.user_ptr, p.serial, a.body)
+	seconds, size, opened := d.hooks.sound_open(d.hooks.user_ptr, p.serial, a.body, doc(d).nodes[id].tag == .Video)
 	if !opened {
 		return player_fail(d, h, p)
 	}
 	p.is_there, p.duration, p.network = true, seconds, NETWORK_IDLE
-	for name in ([?]string{"progress", "suspend", "durationchange", "loadedmetadata", "loadeddata", "canplay", "canplaythrough"}) {
-		player_tell(d, h, name, p.serial) or_return
+	p.size, p.is_ours = size, a.kind == .Basic || a.kind == .Cors
+	d.pictures_due ||= size != 0
+	for name in ([?]string{"progress", "suspend", "durationchange", "resize", "loadedmetadata", "loadeddata", "canplay", "canplaythrough"}) {
+		if name != "resize" || size != 0 {
+			player_tell(d, h, name, p.serial) or_return
+		}
 	}
 	// https://html.spec.whatwg.org/multipage/media.html#default-playback-start-position
 	if from := player_stored(d, h, "currentTime") or_return; js.is_number(from) && js.as_number(from) > 0 {
 		player_store(d, h, "currentTime", js.int_value(0)) or_return
 		player_seek(d, h, p, js.as_number(from)) or_return
 	}
-	if _, starts := attr_of(d, id, "autoplay"); starts && p.paused && player_may(d) {
+	if _, starts := attr_of(d, id, "autoplay"); starts && p.paused && (player_may(d, h) or_return) {
 		p.paused = false
 		player_tell(d, h, "play", p.serial) or_return
 	}
@@ -350,8 +360,31 @@ player_fail :: proc "contextless" (d: ^Dom, h: ^js.Host, p: ^Player) -> bool {
 
 // Whether a page may make itself heard: only after the user did something in it.
 @(private)
-player_may :: proc "contextless" (d: ^Dom) -> bool {
+sound_may :: proc "contextless" (d: ^Dom) -> bool {
 	return d.hooks.sound_may != nil && d.hooks.sound_may(d.hooks.user_ptr)
+}
+
+// Whether it may begin to play. A muted <video> always may, as in other browsers.
+@(private)
+player_may :: proc "contextless" (d: ^Dom, h: ^js.Host) -> (may, ok: bool) {
+	id := node_in(d, js.object_value(h)) or_return
+	if sound_may(d) || doc(d).nodes[id].tag != .Video {
+		return sound_may(d), true
+	}
+	return player_muted(d, h)
+}
+
+// The picture that a <video> shows now, until the next one is asked for, and its size for the page, which is 0 if it has none.
+// Without `looks` only the size.
+video_surface :: proc "contextless" (d: ^Dom, id: Id, looks := true) -> (s: draw.Surface, size: [2]int, is_ours: bool) {
+	p := player_find(d, id)
+	if p == nil || !p.is_there || p.size == 0 {
+		return
+	}
+	if looks {
+		s = d.hooks.video_frame(d.hooks.user_ptr, p.serial)
+	}
+	return s, p.size, p.is_ours
 }
 
 @(private)
@@ -363,7 +396,7 @@ player_wish :: proc "contextless" (d: ^Dom, h: ^js.Host, p: ^Player) -> bool {
 	if v := player_stored(d, h, "playbackRate") or_return; js.is_number(v) {
 		wish.speed = js.as_number(v)
 	}
-	if player_muted(d, h) or_return {
+	if muted := player_muted(d, h) or_return; muted || !sound_may(d) { // a script can end the first by itself
 		wish.volume = 0
 	}
 	d.hooks.sound_play(d.hooks.user_ptr, p.serial, wish)
@@ -524,7 +557,7 @@ player_store :: proc "contextless" (d: ^Dom, h: ^js.Host, name: string, v: Value
 
 @(private)
 Player_Get :: enum i32 {
-	Zero, False, True, Null,
+	Width, Height, False, True, Null,
 	// What can be set
 	Volume, Muted, Rate, Usual_Rate, Pitch, Object, Time,
 	// What only the player knows
@@ -545,7 +578,8 @@ player_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 		}
 	}
 	switch what {
-	case .Zero:                       return js.int_value(0), true
+	case .Width:                      return js.int_value(i32(p.size.x if p != nil else 0)), true
+	case .Height:                     return js.int_value(i32(p.size.y if p != nil else 0)), true
 	case .Volume, .Rate, .Usual_Rate: return js.int_value(1), true
 	case .True, .Pitch:               return js.TRUE, true
 	case .False:                      return js.FALSE, true
@@ -642,13 +676,16 @@ player_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 
 // https://www.rfc-editor.org/rfc/rfc2361.html has the numbers of codecs, of which 1 is PCM.
 @(private)
-sound_type :: proc "contextless" (type: string) -> enum {No, Maybe, Probably} {
+media_type :: proc "contextless" (type: string, is_video: bool) -> enum {No, Maybe, Probably} {
 	name, codecs := type, ""
 	for i in 0 ..< len(type) {
 		if type[i] == ';' {
 			name, codecs = type[:i], strings.trim(type[i + 1:])
 			break
 		}
+	}
+	if is_video && strings.equal_fold(strings.trim(name), "video/x-matroska") {
+		return .Maybe if codecs == "" else .No // MJPEG has no name of its own there
 	}
 	is_ours := false
 	for one in ([?]string{"audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"}) {
@@ -668,8 +705,8 @@ player_can_play :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 	d := this_tag(vm, this, false) or_return
 	type := js.string_utf8(vm, arg_string(vm, args, 0) or_return) or_return
 	id := node_in(d, this) or_return
-	if doc(d).nodes[id].tag == .Audio && d.hooks.sound_open != nil {
-		switch sound_type(type) {
+	if d.hooks.sound_open != nil {
+		switch media_type(type, doc(d).nodes[id].tag == .Video) {
 		case .No:
 		case .Maybe:    return text_value(vm, "maybe")
 		case .Probably: return text_value(vm, "probably")
@@ -697,11 +734,11 @@ play_begin :: proc "contextless" (vm: ^VM, this, promise: Value) -> bool {
 	d := this_tag(vm, this, false) or_return
 	id := node_in(d, this) or_return
 	h := js.as_host(this) or_return
-	if doc(d).nodes[id].tag != .Audio || d.hooks.sound_open == nil {
-		return throw_dom(d, .Not_Supported, "This browser plays no video in a page")
+	if d.hooks.sound_open == nil {
+		return throw_dom(d, .Not_Supported, "Nothing can be played here")
 	}
-	if !player_may(d) {
-		return throw_dom(d, .Not_Allowed, "A page can only play something after the user did something in it")
+	if may := player_may(d, h) or_return; !may {
+		return throw_dom(d, .Not_Allowed, "Before the user did something in it, a page can only play a muted video")
 	}
 	p := player_find(d, id)
 	if p != nil && p.error != js.NULL {
@@ -752,9 +789,7 @@ player_pause :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 player_load_native :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d := this_tag(vm, this, false) or_return
 	id := node_in(d, this) or_return
-	if doc(d).nodes[id].tag == .Audio {
-		_ = player_load(d, id) or_return
-	}
+	_ = player_load(d, id) or_return
 	return js.UNDEFINED, true
 }
 
@@ -817,7 +852,7 @@ PLAYER_ROWS := [?]js.Accessor_Row {
 	{"preservesPitch", player_get, player_set, i32(Player_Get.Pitch)},
 }
 @(private)
-VIDEO_ROWS := [?]js.Accessor_Row{{"videoWidth", player_get, nil, i32(Player_Get.Zero)}, {"videoHeight", player_get, nil, i32(Player_Get.Zero)}}
+VIDEO_ROWS := [?]js.Accessor_Row{{"videoWidth", player_get, nil, i32(Player_Get.Width)}, {"videoHeight", player_get, nil, i32(Player_Get.Height)}}
 @(private, rodata)
 PLAYER_CONSTANTS := [?]js.Constant {
 	{"NETWORK_EMPTY", 0}, {"NETWORK_IDLE", 1}, {"NETWORK_LOADING", 2}, {"NETWORK_NO_SOURCE", 3},
