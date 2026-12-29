@@ -4,10 +4,10 @@ package image
 import "base:intrinsics"
 
 /*
-JPEG pictures: baseline and progressive, 8 bits, gray, YCbCr or RGB. Section numbers are those of ITU-T T.81; the colors are
-those of JFIF 1.02, and which ones a file has is told as in ITU-T T.872. Every table and length in the file may be a lie. The
-rows in front of a damaged place are kept. The frames of an MJPEG video are such pictures too, but may leave out the Huffman
-tables, and then the typical ones of K.3 are meant. This file reads a picture that has all in one scan; jpeg_scans.odin has
+JPEG pictures: baseline and progressive, 8 bits, gray, YCbCr, RGB, CMYK or YCCK. Section numbers are those of ITU-T T.81;
+the colors are those of JFIF 1.02, and which ones a file has is told as in ITU-T T.872. Every table and length in the file may
+be a lie. The rows in front of a damaged place are kept. The frames of an MJPEG video are such pictures too, but may leave out
+the Huffman tables, and then the typical ones of K.3 are meant. This file reads a picture that has all in one scan; jpeg_scans.odin has
 those with several.
 */
 
@@ -30,6 +30,8 @@ Huffman :: struct {
 Component :: struct {
 	id:           u8,
 	across, down: int, // blocks in an MCU
+	shift_x:      uint, // how much fewer samples it has than the first component, as a power of two
+	shift_y:      uint,
 	quantizer:    int, // which one
 	dc, ac:       ^Huffman,
 	prediction:   i32,
@@ -38,12 +40,11 @@ Component :: struct {
 @(private)
 Frame :: struct {
 	width, height:         int,
-	count:                 int, // of components: 1 or 3
-	components:            [3]Component,
-	shift_x, shift_y:      uint, // how much smaller Cb and Cr are, as a power of two
+	count:                 int, // of components: 1, 3 or 4
+	components:            [4]Component,
 	mcu_width, mcu_height: int,
 	is_progressive:        bool,
-	is_rgb:                bool, // the three are red, green and blue as they are
+	is_rgb:                bool, // the first three are red, green and blue, or the inks, as they are
 }
 
 // What reading one picture takes. Some 800 KiB, nearly all of it for the coefficients of a picture with several
@@ -56,9 +57,10 @@ Jpeg_Decoder :: struct {
 	is_jfif:      bool, // there is a marker of JFIF, whose colors are always YCbCr
 	has_adobe:    bool, // and one of Adobe, which says if they are
 	adobe_rgb:    bool,
+	keeps_inks:   bool, // the caller wants the four of CMYK, and not what they look like
 	restart:      int, // MCUs between two restart markers, or 0
 	coefficients: [64]i32,
-	samples:      [3][MCU_SIDE_MOST * MCU_SIDE_MOST]u8, // of one MCU
+	samples:      [4][MCU_SIDE_MOST * MCU_SIDE_MOST]u8, // of one MCU
 	// The bits of the scan
 	data:         []u8,
 	at:           int, // the next byte that is not in `word`
@@ -153,7 +155,7 @@ segment_next :: proc "contextless" (data: []u8, at: ^int) -> (marker: u8, body: 
 	return
 }
 
-// B.2.2. The luminance has to have all samples, and both others the same share of them.
+// B.2.2. The first component has to have all samples, Cb and Cr the same share of them, and black any.
 @(private)
 frame_header_read :: proc "contextless" (marker: u8, body: []u8) -> (f: Frame, error: Error) {
 	// Table B.1. An extended sequential one, 0xC1, with 8 bits differs from baseline only by its tables, which all may have
@@ -172,7 +174,7 @@ frame_header_read :: proc "contextless" (marker: u8, body: []u8) -> (f: Frame, e
 	if f.width > SIDE_MOST || f.height > SIDE_MOST || f.width * f.height > PIXELS_MOST {
 		return {}, .Too_Large
 	}
-	if f.count != 1 && f.count != 3 {
+	if f.count != 1 && f.count != 3 && f.count != 4 {
 		return {}, .Unknown_Colors
 	}
 	for &c, i in f.components[:f.count] {
@@ -189,14 +191,16 @@ frame_header_read :: proc "contextless" (marker: u8, body: []u8) -> (f: Frame, e
 		if cb.across != cr.across || cb.down != cr.down {
 			return {}, .Unknown_Colors
 		}
-		for cb.across << f.shift_x < y.across {
-			f.shift_x += 1
-		}
-		for cb.down << f.shift_y < y.down {
-			f.shift_y += 1
-		}
-		if cb.across << f.shift_x != y.across || cb.down << f.shift_y != y.down {
-			return {}, .Unknown_Colors
+		for &c in f.components[1:f.count] {
+			for c.across << c.shift_x < y.across {
+				c.shift_x += 1
+			}
+			for c.down << c.shift_y < y.down {
+				c.shift_y += 1
+			}
+			if c.across << c.shift_x != y.across || c.down << c.shift_y != y.down {
+				return {}, .Unknown_Colors
+			}
 		}
 	}
 	f.mcu_width, f.mcu_height = y.across * 8, y.down * 8
@@ -470,7 +474,8 @@ cosines_undo :: proc "contextless" (block: ^[64]i32, to: [^]u8) {
 	}
 }
 
-// One row of an MCU as 0x00RRGGBB. The samples of Cb and Cr are repeated. JFIF 1.02, "Conversion to and from RGB"
+// One row of an MCU as 0x00RRGGBB, or as 0xCCMMYYKK with `keeps_inks`. The samples of Cb and Cr are repeated.
+// JFIF 1.02, "Conversion to and from RGB"
 @(private)
 colors_make :: proc "contextless" (d: ^Jpeg_Decoder, y: int, to: [^]u32) {
 	f := &d.frame
@@ -481,11 +486,15 @@ colors_make :: proc "contextless" (d: ^Jpeg_Decoder, y: int, to: [^]u32) {
 		}
 		return
 	}
-	row := y >> f.shift_y * MCU_SIDE_MOST
+	defer if f.count == 4 {
+		black_add(d, y, to[:f.mcu_width])
+	}
+	shift_x := f.components[1].shift_x
+	row := y >> f.components[1].shift_y * MCU_SIDE_MOST
 	blues, reds := d.samples[1][row:][:MCU_SIDE_MOST], d.samples[2][row:][:MCU_SIDE_MOST]
 	if f.is_rgb { // the order is that of T.872, 6.3
 		for red, x in light {
-			to[x] = u32(red) << 16 | u32(blues[x >> f.shift_x]) << 8 | u32(reds[x >> f.shift_x])
+			to[x] = u32(red) << 16 | u32(blues[x >> shift_x]) << 8 | u32(reds[x >> shift_x])
 		}
 		return
 	}
@@ -496,14 +505,36 @@ colors_make :: proc "contextless" (d: ^Jpeg_Decoder, y: int, to: [^]u32) {
 		return intrinsics.simd_clamp(intrinsics.simd_shr(v, Shift(16)), Lane(0), Lane(255))
 	}
 	for x := 0; x < len(light); x += 8 {
-		cb, cr := load(blues[x >> f.shift_x:]) - Lane(128), load(reds[x >> f.shift_x:]) - Lane(128)
-		for _ in 0 ..< f.shift_x {
+		cb, cr := load(blues[x >> shift_x:]) - Lane(128), load(reds[x >> shift_x:]) - Lane(128)
+		for _ in 0 ..< shift_x {
 			cb, cr = intrinsics.simd_shuffle(cb, cb, 0, 0, 1, 1, 2, 2, 3, 3), intrinsics.simd_shuffle(cr, cr, 0, 0, 1, 1, 2, 2, 3, 3)
 		}
 		level := load(light[x:]) * Lane(1 << 16) + Lane(1 << 15) // the factors are times 2^16, and this has a half for rounding
 		red, green := byte(level + Lane(91881) * cr), byte(level - Lane(22554) * cb - Lane(46802) * cr)
 		blue := byte(level + Lane(116130) * cb)
 		intrinsics.unaligned_store((^Lane)(to[x:]), red * Lane(1 << 16) + green * Lane(1 << 8) + blue)
+	}
+}
+
+/*
+Takes the light that black leaves off a row of the three other colors. T.872 has the inks stored as their complement, so as
+the light that each leaves, if there is a marker of Adobe (6.5.3), and those of YCCK are only that once they are turned
+around (7). Without the marker 0 would be no ink (6.1), but such files have the complement too, and ffmpeg reads them so.
+*/
+@(private)
+black_add :: proc "contextless" (d: ^Jpeg_Decoder, y: int, row: []u32) {
+	black := &d.frame.components[3]
+	samples := d.samples[3][y >> black.shift_y * MCU_SIDE_MOST:][:MCU_SIDE_MOST]
+	turn := u32(0) if d.frame.is_rgb else 0xFFFFFF
+	for &pixel, x in row {
+		inks, light := pixel ~ turn, u32(samples[x >> black.shift_x])
+		if d.keeps_inks {
+			pixel = inks << 8 | light
+			continue
+		}
+		// Each times light / 255, rounded: (n + n / 256) / 256 is n / 255 with the half that is in n already.
+		outer, green := (inks & 0xFF00FF) * light + 0x800080, (inks >> 8 & 0xFF) * light + 0x80
+		pixel = (outer + outer >> 8 & 0xFF00FF) >> 8 & 0xFF00FF | (green + green >> 8) & 0xFF00
 	}
 }
 
@@ -514,7 +545,7 @@ headers_read :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8) -> Error {
 		return .Not_Jpeg
 	}
 	d.frame, d.quantized, d.restart, d.has_scans, d.scans.specs = {}, {}, 0, false, {}
-	d.is_jfif, d.has_adobe, d.adobe_rgb = false, false, false
+	d.is_jfif, d.has_adobe, d.adobe_rgb, d.keeps_inks = false, false, false, false
 	for i in 0 ..< 4 {
 		d.dc[i].there, d.ac[i].there = false, false
 		d.dc[i].from, d.ac[i].from = nil, nil // another file may be at the same place in memory
@@ -557,13 +588,14 @@ headers_read :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8) -> Error {
 }
 
 // T.872, 6.1. As in libjpeg, https://github.com/libjpeg-turbo/libjpeg-turbo/blob/main/src/jdapimin.c, JFIF counts more, and
-// without any marker the names of the components do.
+// without any marker the names of the components do. JFIF has no four components, and those are only YCCK if Adobe says so.
 @(private)
 is_rgb :: proc "contextless" (d: ^Jpeg_Decoder) -> bool {
 	c := &d.frame.components
 	switch {
-	case d.is_jfif:   return false
-	case d.has_adobe: return d.adobe_rgb
+	case d.frame.count == 4: return !d.has_adobe || d.adobe_rgb
+	case d.is_jfif:          return false
+	case d.has_adobe:        return d.adobe_rgb
 	}
 	return c[0].id == 'R' && c[1].id == 'G' && c[2].id == 'B'
 }
@@ -656,13 +688,19 @@ scan_read :: proc "contextless" (d: ^Jpeg_Decoder, bytes: [^]u8, words: [^]u32, 
 JPEG_BAND_ROWS :: MCU_SIDE_MOST
 
 // For a picture that is too large to have as a whole: this first, and then jpeg_band until all rows have come. What a PDF
-// says about the colors counts unless there is a marker of Adobe: 0 for RGB, 1 for YCbCr. ISO 32000-1, Table 13
-jpeg_open :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8, transform := -1) -> (picture: Picture, error: Error) {
+// says about the colors counts unless there is a marker of Adobe: 0 for RGB or CMYK, 1 for YCbCr or YCCK. ISO 32000-1,
+// Table 13. With `inks` a picture in CMYK comes as 0xCCMMYYKK, just as the file has the samples, and jpeg_has_inks tells.
+jpeg_open :: proc "contextless" (d: ^Jpeg_Decoder, data: []u8, transform := -1, inks := false) -> (picture: Picture, error: Error) {
 	headers_read(d, data) or_return
+	d.keeps_inks = inks
 	if !d.has_adobe && transform >= 0 {
 		d.frame.is_rgb = transform == 0
 	}
 	return {width = d.frame.width, height = d.frame.height, depth = 8, color = 0 if d.frame.count == 1 else 2, is_jpeg = true}, .None
+}
+
+jpeg_has_inks :: proc "contextless" (d: ^Jpeg_Decoder) -> bool {
+	return d.keeps_inks && d.frame.count == 4
 }
 
 // The next rows as 0x00RRGGBB, of which `into` has room for JPEG_BAND_ROWS. None at the end, or with an error. If only

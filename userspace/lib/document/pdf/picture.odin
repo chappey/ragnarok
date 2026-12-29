@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package lib_pdf
 
+import "base:intrinsics"
 import "lib:draw"
 import "lib:draw/image"
 import "lib:dsa"
@@ -113,13 +114,14 @@ rows_open :: proc "contextless" (r: ^Rows, d: ^Document, dict: Value, data: []u8
 		if r.jpeg == nil {
 			return false
 		}
-		picture, error := image.jpeg_open(r.jpeg, raw, transform)
+		picture, error := image.jpeg_open(r.jpeg, raw, transform, inks = true)
 		if error != .None || picture.width > PICTURE_SIDE_MOST || picture.height > PICTURE_SIDE_MOST {
 			return false
 		}
 		r.width, r.height, r.bits = picture.width, picture.height, 8
-		if colors := 1 if picture.color == 0 else 3; colors != r.space.count {
-			r.space.kind, r.space.count, r.space.is_indexed, r.space.tint = .Gray if colors == 1 else .Rgb, colors, false, {}
+		if colors := 4 if image.jpeg_has_inks(r.jpeg) else 1 if picture.color == 0 else 3; colors != r.space.count {
+			r.space.kind = .Cmyk if colors == 4 else .Gray if colors == 1 else .Rgb
+			r.space.count, r.space.is_indexed, r.space.tint = colors, false, {}
 			r.space.is_cal, r.space.is_none = false, false
 		}
 		band := dsa.arena_reserve(&d.arena, image.JPEG_BAND_ROWS * r.width * size_of(u32), 16)
@@ -237,10 +239,10 @@ rows_take :: proc "contextless" (user_ptr: rawptr, y: int, into: []u32) {
 		}
 		// As if the bytes had come from any other filter
 		for pixel, x in band {
-			if r.colors == 1 {
-				r.row[x] = u8(pixel)
-			} else {
-				r.row[3 * x], r.row[3 * x + 1], r.row[3 * x + 2] = u8(pixel >> 16), u8(pixel >> 8), u8(pixel)
+			switch r.colors {
+			case 1: r.row[x] = u8(pixel)
+			case 4: intrinsics.unaligned_store((^u32be)(&r.row[4 * x]), u32be(pixel))
+			case:   r.row[3 * x], r.row[3 * x + 1], r.row[3 * x + 2] = u8(pixel >> 16), u8(pixel >> 8), u8(pixel)
 			}
 		}
 	}

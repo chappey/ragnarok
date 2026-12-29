@@ -17,7 +17,7 @@ one row, so also a caller who wants a few rows at a time gets them.
 @(private)
 SCANS_MOST :: 100 // our choice: usual files have some 10. Later ones are left out
 @(private)
-SCAN_BLOCKS_MOST :: SIDE_MOST / 8 * 3 // in a row of MCUs of the widest picture, in 4:4:4 or 4:2:0
+SCAN_BLOCKS_MOST :: SIDE_MOST / 8 * 3 // in a row of MCUs of the widest picture, in 4:4:4 or 4:2:0. One in CMYK has to be narrower
 
 @(private)
 Jpeg_Scans :: struct {
@@ -25,11 +25,11 @@ Jpeg_Scans :: struct {
 	list:         [SCANS_MOST]Jpeg_Scan,
 	count:        int,
 	error:        Error, // the first thing found wrong that is no reason to stop
-	quantizers:   [3][64]i32, // of each component, in zigzag order
-	seen:         bit_set[0 ..< 3], // components with a quantizer
-	low:          [3][64]i8, // the lowest bit there is of each coefficient, or -1
-	first_block:  [3]int, // of each component in `coefficients`
-	stride:       [3]int, // blocks from one row of them to the next
+	quantizers:   [4][64]i32, // of each component, in zigzag order
+	seen:         bit_set[0 ..< 4], // components with a quantizer
+	low:          [4][64]i8, // the lowest bit there is of each coefficient, or -1
+	first_block:  [4]int, // of each component in `coefficients`
+	stride:       [4]int, // blocks from one row of them to the next
 	coefficients: [SCAN_BLOCKS_MOST][64]i16, // in zigzag order
 }
 
@@ -44,15 +44,15 @@ Jpeg_Scan :: struct {
 	},
 	is_base:     bool, // without it there is nothing to see
 	count:       int, // of components
-	which:       [3]int,
-	dc, ac:      [3][]u8, // how their tables are made
+	which:       [4]int,
+	dc, ac:      [4][]u8, // how their tables are made
 	from, to:    int, // coefficients. B.2.3, Ss and Se
 	low:         uint, // the bit that it adds, or the lowest of those. B.2.3, Al
 	restart:     int, // MCUs between two restart markers, or 0
 	left:        int, // of those
 	restarts:    int,
 	ends:        int, // blocks to come that have nothing more in this scan. G.1.2.2
-	predictions: [3]i32,
+	predictions: [4]i32,
 	error:       Error, // then it goes no further
 	// Its place in the file, as in Jpeg_Decoder
 	at:          int,
@@ -321,12 +321,8 @@ scan_row_read :: proc "contextless" (d: ^Jpeg_Decoder, scan: ^Jpeg_Scan, number,
 	// One component has only the blocks that it needs, row by row. A.2.2, A.1.1
 	which := scan.which[0]
 	c := &f.components[which]
-	width, height := f.width, f.height
-	if which > 0 {
-		width = (width + 1 << f.shift_x - 1) >> f.shift_x
-		height = (height + 1 << f.shift_y - 1) >> f.shift_y
-	}
-	width, height = (width + 7) / 8, (height + 7) / 8
+	width := ((f.width + 1 << c.shift_x - 1) >> c.shift_x + 7) / 8
+	height := ((f.height + 1 << c.shift_y - 1) >> c.shift_y + 7) / 8
 	for y in row * c.down ..< min((row + 1) * c.down, height) {
 		blocks := s.coefficients[s.first_block[which] + y % c.down * s.stride[which]:][:width]
 		for x := 0; x < width; {
