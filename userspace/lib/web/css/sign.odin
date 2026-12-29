@@ -99,7 +99,7 @@ subject_sign :: proc "contextless" (c: ^Sheets, what: ^Subject) -> (sign: u64) {
 		return
 	}
 	for kind in KINDS {
-		if part_reads(c, &{kind = kind}, what) {
+		if part_reads(c, &{kind = kind}, what) || kind == .Lang && part_reads(c, &{kind = kind, folds = true}, what) {
 			sign |= kind_bit(kind)
 		}
 	}

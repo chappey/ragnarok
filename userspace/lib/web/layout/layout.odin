@@ -146,7 +146,9 @@ Frag :: struct {
 	top, tall: f32, // of the line, without what is because of the cuts between columns
 	pushed: f32, // how much of `y` is that
 	hangs: f32, // how much of `w` is spaces that hang at the end of the line
-	plain: [2]f32, // as that of its Out
+	plain: [2]f32, // as those three of its Out
+	apart_up: f32,
+	cut:   u16,
 	text:  string,
 }
 
@@ -185,9 +187,11 @@ Out :: struct {
 	node:     Id,
 	x, y, w, h: f32,
 	baseline: f32, // from y. Part: the y of the larger box
-	gap_x, gap_w: f32, // Back: where a legend breaks its upper border. Part: the larger box
+	gap_x, gap_w: f32, // Back: where a legend breaks its upper border. Part: the larger box. Text: see `cut`
 	gap_h:    f32,
 	plain:    [2]f32, // Text: how much of it, at the left and at the right, is spaces at an end of the line, which no line is drawn at
+	apart_up: f32, // Text: how far the baseline that css.Style.risen is from is above that of the line, if it is part
+	cut:      u16, // Text: the first one for its line in Layout.cuts, or 0. Their x is from `gap_x` then
 	text:     string,
 }
 
@@ -284,6 +288,8 @@ Layout :: struct {
 	anchor_count, anchor_depth: int,
 	strip_count, slice_count, view_count: int,
 	gaps_count, spot_count: int, // see gaps.odin
+	cuts:     [CUTS_MOST]Cut, // from 1 on, see lined.odin
+	cut_count: int,
 	knows_extra: bool, // Strip.extra is from the last time that all of this was laid out
 	slice_free: u32, // the first of those that nobody has
 	span:     f32, // how wide a box gets that spans the columns around what is laid out, or 0 if there are none
@@ -419,7 +425,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.waiting_count, l.frame_count, l.text_used, l.out_count = 0, 1, 0, 0
 	l.plan = nil
 	l.strip_count, l.slice_count, l.view_count, l.slice_free = 1, 1, 1, 0
-	l.gaps_count, l.spot_count = 1, 0
+	l.gaps_count, l.spot_count, l.cut_count = 1, 0, 1
 	l.span, l.view, l.whole, l.cut_last = 0, 0, false, 0
 	l.c.style_count = l.c.made_count
 	l.cut, l.laid, l.laid_most = false, 0, 0
@@ -477,6 +483,7 @@ once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 		l.ground_style = owner
 		l.ground_at = {b.x + left, b.y + top, b.w - left - s.length[.Border_Right_Width].px, b.h - top - s.length[.Border_Bottom_Width].px}
 	}
+	cuts_find(l)
 	page_show(l, root, owner)
 }
 

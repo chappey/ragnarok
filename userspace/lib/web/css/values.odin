@@ -887,6 +887,13 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		}
 	case .Decoration_Thickness, .Underline_Offset:
 		return len(pieces) == 1 && line_measure_read(c, p, &pieces[0])
+	case .Line_Inset_Start, .Line_Inset_End: // https://drafts.csswg.org/css-text-decor-4/#text-decoration-inset-property
+		if len(pieces) != 1 || !(d.word == .Auto if d.kind == .Word else length_fits(.Top, &d)) {
+			return false
+		}
+	case .Skip_Ink, .Skip_Spaces:
+		skips := skips_read(c, p, pieces) or_return
+		d = {kind = .Number, number = f32(transmute(u8)skips)}
 	case .Background_Image:
 		if d.kind == .Word && d.word == .None || d.kind == .Nothing {
 			d = {kind = .Text}
@@ -1037,6 +1044,35 @@ line_style_of :: proc "contextless" (word: Word) -> (style: Line_Style, ok: bool
 	case .Wavy:   return .Wavy, true
 	}
 	return
+}
+
+// https://www.w3.org/TR/css-text-decor-4/#text-decoration-skip-ink-property and #text-decoration-skip-spaces-property
+@(private)
+skips_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> (skips: bit_set[Line_Skip; u8], ok: bool) {
+	for piece in pieces {
+		if piece.d.kind != .Word {
+			return
+		}
+		one: bit_set[Line_Skip; u8]
+		name := text_of(c, piece.name)
+		switch {
+		case html.same(name, "none"):
+		case html.same(name, "all"):  one = {.Ink, .Ideographs} if p == .Skip_Ink else {.Start, .End, .Spaces}
+		case p == .Skip_Ink:
+			if !html.same(name, "auto") {
+				return
+			}
+			one = {.Ink}
+		case html.same(name, "start"): one = {.Start}
+		case html.same(name, "end"):   one = {.End}
+		case: return
+		}
+		if len(pieces) > 1 && (card(one) != 1 || p == .Skip_Ink || one <= skips) { // only `start end` is two words
+			return
+		}
+		skips += one
+	}
+	return skips, len(pieces) > 0
 }
 
 // What a font says about it is what we take as `auto`.
@@ -1336,6 +1372,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Gap:            return p == of_length(.Row_Gap) || p == of_length(.Column_Gap)
 	case .Overflow:       return p == of_word(.Overflow_X) || p == of_word(.Overflow_Y)
 	case .Text_Decoration: return p >= of_other(.Decoration) && p <= of_other(.Decoration_Thickness)
+	case .Decoration_Inset: return p == of_other(.Line_Inset_Start) || p == of_other(.Line_Inset_End)
 	case .Vertical_Align: return p == of_word(.Vertical_Align) || p == of_length(.Vertical_Shift)
 	case .Place_Items:    return p == of_word(.Align_Items) || p == of_word(.Justify_Items)
 	case .Place_Self:     return p == of_word(.Align_Self) || p == of_word(.Justify_Self)
@@ -1451,6 +1488,7 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 	case .Overflow:       return n <= 2 && longhand_read(c, of_word(.Overflow_X), pieces[:1]) && longhand_read(c, of_word(.Overflow_Y), pieces[n - 1:])
 	case .Place_Content:  return n <= 2 && longhand_read(c, of_word(.Align_Content), pieces[:1]) && longhand_read(c, of_word(.Justify_Content), pieces[n - 1:])
 	case .Text_Decoration: return text_decoration_read(c, pieces)
+	case .Decoration_Inset: return ends_put(c, of_other(.Line_Inset_Start), of_other(.Line_Inset_End), pieces)
 	case .Vertical_Align:
 		d := pieces[0].d
 		if d.kind == .Word {

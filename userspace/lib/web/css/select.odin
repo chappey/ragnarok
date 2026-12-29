@@ -31,7 +31,7 @@ Part_Kind :: enum u8 {
 	Nth_Last,
 	Nth_Type,
 	Nth_Last_Type,
-	Lang,
+	Lang, // or, if it `folds`, :dir()
 	Any_Link,
 	Any, // :is(), :where() and &, of the selectors from `list` on
 	Not,
@@ -507,6 +507,13 @@ pseudo_read :: proc "contextless" (r: ^Reader, s: ^Selector, nest: int) -> (p: P
 		p.kind, p.value = .Lang, t.text
 		block_skip(r)
 		return p, t.kind == .Ident || t.kind == .String
+	}
+	if html.same(name, "dir") { // https://www.w3.org/TR/selectors-4/#the-dir-pseudo
+		s.specificity += 1 << 10
+		t = next_solid(r)
+		p.kind, p.value, p.folds = .Lang, t.text, true
+		end := next_solid(r)
+		return p, t.kind == .Ident && end.kind == .Close
 	}
 	if html.same(name, "state") {
 		s.specificity += 1 << 10
@@ -1023,6 +1030,9 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 		return more == 0 if p.step == 0 else more % int(p.step) == 0 && more / int(p.step) >= 0
 	case .Lang:
 		want := text_of(c, p.value)
+		if p.folds {
+			return html.same(want, "rtl" if runs_from_right(d, id) else "ltr")
+		}
 		for at := id; at != 0; at = d.nodes[at].parent {
 			if d.nodes[at].kind != .Element {
 				break
@@ -1044,6 +1054,23 @@ part_fits :: proc "contextless" (c: ^Sheets, p: ^Part, id: Id) -> bool {
 	case .Has:    return has_fits(c, p.list, id)
 	case .Anchor: return id == c.anchor
 	case .Never, .Descendant, .Child, .Next, .Later, .Slotted:
+	}
+	return false
+}
+
+// By its attributes, as styles say nothing about that. What says `auto` counts as if it runs from the left, whatever text is in it.
+// https://html.spec.whatwg.org/multipage/dom.html#the-directionality
+@(private = "file")
+runs_from_right :: proc "contextless" (d: ^html.Document, id: Id) -> bool {
+	for at := id; at != 0 && d.nodes[at].kind == .Element; at = d.nodes[at].parent {
+		if dir, ok := html.attr(d, at, "dir"); ok {
+			if html.same(dir, "rtl") {
+				return true
+			}
+			if html.same(dir, "ltr") || html.same(dir, "auto") {
+				return false
+			}
+		}
 	}
 	return false
 }

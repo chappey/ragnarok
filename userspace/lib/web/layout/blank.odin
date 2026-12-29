@@ -16,6 +16,7 @@ Blanks :: struct {
 	gap:     f32, // where that begins
 	gone:    f32, // of it, at its end: what is gone
 	gone_at: f32, // where that begins
+	gone_text: ^u8, // and the space itself, or nil if it is in a frag
 	loose:   f32, // of it, at its end: what only hangs before a forced break as far as there is no room for it
 }
 
@@ -142,7 +143,44 @@ blanks_put :: proc "contextless" (l: ^Layout, line: ^Line, own: ^css.Style, frag
 	}
 	line.spaces += line.x - gap
 	line.gone, line.gone_at = gone, line.x - gone
+	line.gone_text = &(transmute([]u8)item.text)[to - 1] if gone > 0 && !turned else nil
 	line.loose = line.loose + line.x - gap if wrap.keeps else 0
+}
+
+// The last space so far is in no frag, as it is gone if the line ends there. Something comes behind it now, so it goes to the text that
+// it stands behind.
+@(private)
+gone_take :: proc "contextless" (l: ^Layout, line: ^Line) {
+	if frag := gone_owner(l, line, 0); frag != nil {
+		frag.text = string(raw_data(frag.text)[:len(frag.text) + 1])
+		frag.w += line.gone
+	}
+}
+
+// And back, when the line is broken there after all
+@(private)
+gone_give :: proc "contextless" (l: ^Layout, line: ^Line) {
+	if frag := gone_owner(l, line, 1); frag != nil {
+		frag.text = frag.text[:len(frag.text) - 1]
+		frag.w -= line.gone
+	}
+}
+
+// The last text in the line, if so many bytes before its end is that space
+@(private = "file")
+gone_owner :: proc "contextless" (l: ^Layout, line: ^Line, before: int) -> ^Frag {
+	if line.gone_text == nil {
+		return nil
+	}
+	at := l.frag_count - 1
+	for at >= line.first && l.frags[at].kind == .Back {
+		at -= 1
+	}
+	if at < line.first || l.frags[at].kind != .Text || len(l.frags[at].text) <= before || l.frags[at].text == "\t" {
+		return nil
+	}
+	frag := &l.frags[at]
+	return frag if &raw_data(frag.text)[len(frag.text) - before] == line.gone_text else nil
 }
 
 // How much of the end of a line does not count for where it is put
@@ -180,46 +218,6 @@ blanks_leave :: proc "contextless" (l: ^Layout, line: ^Line, end: int, gap: f32,
 		frag.text = frag.text[:blanks_begin(frag.text, all)]
 		frag.w = max(gap - frag.x, 0)
 		if frag.text != "" {
-			break
-		}
-	}
-}
-
-// The lines at a text leave out the spaces at both ends of its line. The frags are in the order that they are seen in.
-// `all`: also those at the right, which are not there if the end of the line is cut off.
-// https://www.w3.org/TR/css-text-decor-4/#text-decoration-skip-spaces-property
-@(private)
-ends_plain :: proc "contextless" (l: ^Layout, frags: []Frag, all: bool) {
-	for side in 0 ..< (2 if all else 1) {
-		for i in 0 ..< len(frags) {
-			frag := &frags[i if side == 0 else len(frags) - 1 - i]
-			if frag.kind == .Back || frag.kind == .Text && frag.text == "" {
-				continue
-			}
-			if frag.kind != .Text {
-				break
-			}
-			blank: string
-			if (side == 0) == (frag.level & 1 == 0) {
-				to := 0
-				for to < len(frag.text) {
-					size, _ := blank_at(frag.text, to)
-					if size == 0 {
-						break
-					}
-					to += size
-				}
-				blank = frag.text[:to]
-			} else {
-				blank = frag.text[blanks_begin(frag.text, true):]
-			}
-			if len(blank) == len(frag.text) {
-				frag.plain[side] = frag.w
-				continue
-			}
-			if blank != "" && l.c.styles[frag.style].decoration != {} {
-				frag.plain[side] = l.measure(l.user_ptr, &l.c.styles[frag.style], blank)
-			}
 			break
 		}
 	}

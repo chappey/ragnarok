@@ -907,7 +907,7 @@ has_lengths :: proc "contextless" (e: ^Entry) -> bool {
 		return int(e.property) < P_WORDS || e.property == of_other(.Font_Size) || e.property == of_other(.Outline_Width) || e.property == of_other(.Outline_Offset) || e.property == of_other(.Rule_Width) || e.property == of_other(.Row_Rule_Width) || is_rule_inset(e.property) || e.property == of_other(.Columns_Width) || e.property == of_other(.Columns_Height) || is_intrinsic(e.property)
 	case .Margin, .Margin_Block, .Margin_Inline, .Padding, .Padding_Block, .Padding_Inline, .Inset, .Inset_Block, .Inset_Inline, .Border, .Border_Top,
 	     .Border_Right, .Border_Bottom, .Border_Left, .Border_Block, .Border_Inline, .Border_Width, .Border_Block_Width, .Border_Inline_Width,
-	     .Border_Radius, .Border_Spacing, .Background_Position, .Gap, .Outline, .Column_Rule, .Intrinsic_Size,
+	     .Border_Radius, .Border_Spacing, .Background_Position, .Gap, .Outline, .Column_Rule, .Intrinsic_Size, .Decoration_Inset,
 	     .Row_Rule, .Both_Rules, .Both_Widths,
 	     .Column_Insets, .Column_Insets_Start, .Column_Insets_End, .Column_Insets_Cap, .Column_Insets_Junction,
 	     .Row_Insets, .Row_Insets_Start, .Row_Insets_End, .Row_Insets_Cap, .Row_Insets_Junction,

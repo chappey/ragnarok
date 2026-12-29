@@ -194,6 +194,7 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 	case .Overflow: pair_put(c, s, &t, P_WORDS + int(Words.Overflow_X), P_WORDS + int(Words.Overflow_Y))
 	case .Gap:      pair_put(c, s, &t, int(Lengths.Row_Gap), int(Lengths.Column_Gap))
 	case .Intrinsic_Size: pair_put(c, s, &t, P_OTHERS + int(Others.Intrinsic_Width), P_OTHERS + int(Others.Intrinsic_Height))
+	case .Decoration_Inset: pair_put(c, s, &t, P_OTHERS + int(Others.Line_Inset_Start), P_OTHERS + int(Others.Line_Inset_End))
 	case .Text_Decoration: property_put(c, s, &t, Property(P_OTHERS + int(Others.Decoration)), w, h)
 	case .Vertical_Align:
 		if s.word[.Vertical_Align] == .Baseline && s.length[.Vertical_Shift] != {} {
@@ -302,6 +303,17 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .Decoration_Color: color_put(t, s.look.color if s.look.has_color else s.color[.Color])
 	case .Decoration_Style: put(t, "solid")
 	case .Decoration_Thickness, .Underline_Offset: put(t, "auto")
+	case .Line_Inset_Start: length_put(t, rare.line_inset[0])
+	case .Line_Inset_End:   length_put(t, rare.line_inset[1])
+	case .Skip_Ink: put(t, "all" if .Ideographs in s.skips else "auto" if .Ink in s.skips else "none")
+	case .Skip_Spaces:
+		switch {
+		case .Spaces in s.skips:            put(t, "all")
+		case s.skips >= {.Start, .End}:     put(t, "start end")
+		case .Start in s.skips:             put(t, "start")
+		case .End in s.skips:               put(t, "end")
+		case:                               put(t, "none")
+		}
 	case .Background_Image: span_put(c, t, s.picture, "none")
 	case .Mask:             span_put(c, t, rare.mask, "none")
 	case .Content:          span_put(c, t, s.content, "normal")

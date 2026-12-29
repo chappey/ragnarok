@@ -350,7 +350,8 @@ drawn aside itself, or comes when enough was blurred for one painting, is not bl
 https://www.w3.org/TR/css-text-decor-4/#text-shadow-property https://www.w3.org/TR/css-backgrounds-3/#shadow-blur
 */
 @(private)
-text_shadows_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s: ^css.Style, pen, baseline, scroll: int, text: string, turned: bool) {
+text_shadows_paint :: proc "contextless" (p: ^Page, to: draw.Surface, written: ^Written, s: ^css.Style) {
+	r, pen, baseline, text, turned := written.r, written.pen, written.baseline, written.o.text, written.o.turned
 	shadows := shadows_find(p, s)
 	for i := shadows.count - 1; i >= 0; i -= 1 {
 		one := &shadows.all[i]
@@ -359,7 +360,7 @@ text_shadows_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Re
 		color := one.color
 		if one.blur < 0.5 {
 			text_draw(&p.type, to, s, pen + x * 64, baseline + y, text, color, turned)
-			lines_paint(to, over, baseline + y, scroll, s, color)
+			lines_paint(p, to, written, LINES_ALL, {x, y}, color)
 			continue
 		}
 		// https://www.w3.org/TR/filter-effects-1/#feGaussianBlurElement
@@ -382,7 +383,7 @@ text_shadows_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Re
 		draw.fill(aside, aside.clip, 0)
 		left, top := seen.x - reach, seen.y - reach
 		text_draw(&p.type, aside, s, pen + (x - left) * 64, baseline + y - top, text, 0xFF_FFFFFF, turned)
-		lines_paint(aside, {over.x - left, over.y - top, over.w, over.h}, baseline + y - top, scroll + left, s, 0xFF_FFFFFF)
+		lines_paint(p, aside, written, LINES_ALL, {x - left, y - top}, 0xFF_FFFFFF)
 		cover := p.group[0][:w * h]
 		for &pixel in cover {
 			pixel = (pixel & 255) << 16 // a fraction, so that nothing is lost on the way
@@ -548,7 +549,7 @@ group_paint :: proc "contextless" (p: ^Page, to: draw.Surface, from, corner: [2]
 		if o.kind == .Back && p.styles[o.style].shadowed {
 			reach += css.shadow_reach(&p.c, &p.styles[o.style])
 		} else if o.kind == .Text {
-			reach += text_reach(p, &p.styles[o.style])
+			reach += text_reach(p, &o)
 		}
 		r := layout.Rect{o.x + s.shift.x - reach, o.y + s.shift.y - reach, o.w + 2 * reach, o.h + 2 * reach}
 		if s.space == effect {

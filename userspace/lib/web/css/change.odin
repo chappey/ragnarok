@@ -449,7 +449,7 @@ part_reads :: proc "contextless" (c: ^Sheets, p: ^Part, what: ^Subject) -> bool 
 	case .Attr, .Attr_Is, .Attr_Word, .Attr_Dash, .Attr_Starts, .Attr_Ends, .Attr_Has: return what.attr == text_of(c, p.name)
 	case .Link, .Visited, .Any_Link: return what.attr == "href"
 	case .Enabled, .Disabled: return what.attr == "disabled" || what.attr == "type"
-	case .Lang: return what.attr == "lang"
+	case .Lang: return what.attr == ("dir" if p.folds else "lang")
 	case .State:
 		#partial switch p.state {
 		case .Checked: return what.attr == "checked" || what.attr == "selected" || what.attr == "type" || what.attr == "value"
@@ -609,6 +609,9 @@ style_again :: proc "contextless" (c: ^Sheets, id: Id) -> (changed: Changed) {
 		}
 		for pair in pairs {
 			if pair[1] != 0 {
+				if s := &c.styles[pair[1]]; s.lined == made { // which will be where the old one is
+					s.lined = old
+				}
 				changed = max(changed, style_compare(c, pair[0], pair[1]))
 			}
 		}
@@ -635,6 +638,9 @@ style_again :: proc "contextless" (c: ^Sheets, id: Id) -> (changed: Changed) {
 		shift := u32(style_from - c.made_count)
 		for i in 0 ..< count {
 			c.styles[c.made_count + i] = c.styles[style_from + i]
+			if s := &c.styles[c.made_count + i]; s.lined >= u32(style_from) {
+				s.lined -= shift
+			}
 		}
 		made -= shift
 		to = &c.styles[made]
@@ -731,6 +737,11 @@ style_compare :: proc "contextless" (c: ^Sheets, old, new: u32) -> Changed {
 	if a.rare != b.rare {
 		return .Places
 	}
+	if (a.look.lines != {}) != (b.look.lines != {}) && rare_of(c, &b).line_inset != {} { // the layout says where these end
+		return .Places
+	}
+	a.risen, a.apart = b.risen, b.apart // which are from the last layout, and stay as long as there is no other one
+	c.styles[new].risen, c.styles[new].apart = c.styles[old].risen, c.styles[old].apart
 	if a == b {
 		return .Nothing if is_same else .Colors // it is for those in it to say what other variables do
 	}
@@ -739,7 +750,7 @@ style_compare :: proc "contextless" (c: ^Sheets, old, new: u32) -> Changed {
 			return .Places
 		}
 	}
-	a.color, a.decoration, a.look, a.under = b.color, b.decoration, b.look, b.under // only painting reads these, and the pointer the next one
+	a.color, a.decoration, a.look, a.under, a.lined = b.color, b.decoration, b.look, b.under, b.lined // only painting reads these, and the pointer the next one
 	a.text_shadow = b.text_shadow
 	a.word[.Pointer_Events], a.word[.Scrollbar_Width] = b.word[.Pointer_Events], b.word[.Scrollbar_Width]
 	return .Colors if a == b else .Places

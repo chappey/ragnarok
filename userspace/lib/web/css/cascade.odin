@@ -47,7 +47,7 @@ INITIAL :: proc "contextless" () -> (s: Style) {
 	s.size, s.weight, s.shrink, s.opacity, s.z_auto = 16, 400, 1, 1, true
 	s.line_factor = LINE_NORMAL
 	s.look.is_auto = {.Thick}
-	s.under = UNDER_AUTO
+	s.under, s.skips = UNDER_AUTO, LINE_SKIPS
 	s.orphans, s.widows = 2, 2
 	s.own_zoom, s.zoom = 1, 1
 	return
@@ -113,7 +113,7 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 	c.style_count = 1
 	c.rares[0], c.rare_count = {}, 1
 	c.root_size, c.root_zoom = 16 * c.zoom, 1
-	c.has_letters, c.has_anchored, c.has_places = false, false, false
+	c.has_letters, c.has_anchored, c.has_places, c.has_insets = false, false, false, false
 	c.scopes[0] = {}
 	for &q in c.queries[:c.query_count] {
 		q.seen = 0
@@ -265,7 +265,7 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 	}
 	s.color[.Color] = from.color[.Color]
 	s.size, s.line, s.line_factor, s.weight, s.family, s.scope = from.size, from.line, from.line_factor, from.weight, from.family, from.scope
-	s.quotes, s.under, s.text_shadow = from.quotes, from.under, from.text_shadow
+	s.quotes, s.under, s.skips, s.root_size, s.text_shadow = from.quotes, from.under, from.skips, from.root_size, from.text_shadow
 	s.near = from.near
 	if r := rare_of(c, from); from.rare != 0 && r.contains != .None {
 		s.near[0] = r.container
@@ -583,9 +583,15 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 	if s.under == UNDER_AUTO {
 		s.look.is_auto += {.Offset}
 	}
-	// A line under a text goes under all that is in it. https://www.w3.org/TR/css-text-decor-3/#line-decoration
-	if s.word[.Float] == .None && s.word[.Position] != .Absolute && s.word[.Display] != .Inline_Block && s.word[.Display] != .Inline_Table {
-		look_take(s, from)
+	if s.word[.Display] != .Inline && s.word[.Display] != .Contents { // https://www.w3.org/TR/css-text-decor-3/#decorating-box
+		s.root_size = s.size
+	}
+	s.look.lines = s.decoration
+	if s.word[.Display] == .Contents { // there is no box that could have some
+		s.look.lines, s.decoration = {}, {}
+	}
+	if takes_lines(s) && !(id != 0 && (c.d.nodes[id].tag == .Rt || c.d.nodes[id].tag == .Rtc)) { // nor under what stands over a text
+		lines_take(c, s, above)
 	}
 	s.opacity = clamp(s.opacity, 0, 1)
 	if r := rare_of(c, s); id != 0 && s.rare != 0 && r.contains != .None {
@@ -593,20 +599,22 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 	}
 }
 
-// Adds the lines of what is around it. There is one look for all of them, that of the innermost element with a line. They
-// stay where they are if a part of the text is moved up or down. https://www.w3.org/TR/css-text-decor-4/#text-line-constancy
+// A line under a text goes under all that is in it, but not under what floats, is positioned or stands in a line as a box.
+// https://www.w3.org/TR/css-text-decor-3/#line-decoration
 @(private)
-look_take :: proc "contextless" (s, from: ^Style) {
-	if s.decoration == {} && from.decoration != {} {
-		s.look = from.look
-		if s.word[.Display] == .Inline {
-			#partial switch s.word[.Vertical_Align] { // the others are only known with the line
-			case .Sub:      s.look.up -= from.size / 5
-			case .Super:    s.look.up += from.size / 3
-			case .Baseline: s.look.up += s.length[.Vertical_Shift].px + f32(s.length[.Vertical_Shift].part) * line_of(s) / 10000
-			}
-		}
+takes_lines :: proc "contextless" (s: ^Style) -> bool {
+	#partial switch s.word[.Display] {
+	case .Contents: return true
+	case .Inline_Block, .Inline_Table, .Inline_Flex, .Inline_Grid, .Inline_Grid_Lanes: return false
 	}
+	return s.word[.Float] == .None && s.word[.Position] != .Absolute && s.word[.Position] != .Fixed
+}
+
+// Adds the lines of what is around it
+@(private)
+lines_take :: proc "contextless" (c: ^Sheets, s: ^Style, above: u32) {
+	from := &c.styles[above]
+	s.lined = above if from.look.lines != {} else from.lined
 	s.decoration += from.decoration
 }
 
@@ -650,7 +658,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 	case at < P_OTHERS: inherited = Colors(at - P_COLORS) == .Color
 	case:
 		#partial switch Others(at - P_OTHERS) {
-		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Quotes, .Underline_Offset, .Text_Shadow, .Orphans, .Widows: inherited = true
+		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Quotes, .Underline_Offset, .Skip_Ink, .Skip_Spaces, .Text_Shadow, .Orphans, .Widows: inherited = true
 		}
 	}
 	if kind == .Unset {
@@ -830,6 +838,20 @@ shape_margin_put :: proc "contextless" (c: ^Sheets, s: ^Style, margin: Len) {
 }
 
 @(private)
+SKIPS_INK :: bit_set[Line_Skip; u8]{.Ink, .Ideographs}
+
+@(private)
+line_inset_put :: proc "contextless" (c: ^Sheets, s: ^Style, p: Others, inset: Len) {
+	if inset == {} && s.rare == 0 {
+		return
+	}
+	if r, ok := rare_make(c, s); ok {
+		r.line_inset[int(p == .Line_Inset_End)] = inset
+		c.has_insets |= inset != {}
+	}
+}
+
+@(private)
 shape_threshold_put :: proc "contextless" (c: ^Sheets, s: ^Style, threshold: f32) {
 	if threshold == 0 && s.rare == 0 {
 		return
@@ -907,13 +929,16 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f3
 	case .Order:       s.order = from.order
 	case .Opacity:     s.opacity = from.opacity
 	case .Z_Index:     s.z, s.z_auto = from.z, from.z_auto
-	case .Decoration:  s.decoration = from.decoration
+	case .Decoration:  s.decoration = from.look.lines
 	case .Decoration_Color: s.look.color, s.look.has_color = from.look.color, from.look.has_color
 	case .Decoration_Style: s.look.style = from.look.style
 	case .Decoration_Thickness:
 		s.look.thick = from.look.thick * by
 		s.look.is_auto = from.look.is_auto & {.Thick}
 	case .Underline_Offset: s.under = under_grown(from.under, by)
+	case .Line_Inset_Start, .Line_Inset_End: line_inset_put(c, s, p, len_grown(rare_of(c, from).line_inset[int(p == .Line_Inset_End)], by))
+	case .Skip_Ink:    s.skips = (s.skips - SKIPS_INK) + (from.skips & SKIPS_INK)
+	case .Skip_Spaces: s.skips = (s.skips & SKIPS_INK) + (from.skips - SKIPS_INK)
 	case .Text_Shadow: s.text_shadow = from.text_shadow
 	case .Background_Image: s.picture = from.picture
 	case .Content:     s.content = from.content
@@ -1026,6 +1051,9 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 		s.look.is_auto = {.Thick} if d.kind == .Word else {}
 		s.look.thick = clamp(part_of_font(c, s, d, sizes), 0, 200) // our choice
 	case .Underline_Offset: s.under = UNDER_AUTO if d.kind == .Word else clamp(part_of_font(c, s, d, sizes), -1000, 1000) // our choice
+	case .Line_Inset_Start, .Line_Inset_End: line_inset_put(c, s, p, {kind = .Auto} if d.kind == .Word else length_make(c, d, sizes))
+	case .Skip_Ink:    s.skips = s.skips - SKIPS_INK + transmute(bit_set[Line_Skip; u8])u8(d.number)
+	case .Skip_Spaces: s.skips = (s.skips & SKIPS_INK) + transmute(bit_set[Line_Skip; u8])u8(d.number)
 	case .Background_Image: s.picture = d.span
 	case .Text_Shadow: s.text_shadow = d.span
 	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color: outline_put(c, s, p, d, sizes)
@@ -1293,7 +1321,7 @@ style_anonymous :: proc "contextless" (c: ^Sheets, above: u32, display: Word) ->
 	made := style_add(c, above) or_else 0
 	if made != 0 {
 		c.styles[made].word[.Display] = display
-		look_take(&c.styles[made], &c.styles[above])
+		lines_take(c, &c.styles[made], above)
 		for p in Lengths.Border_Top_Width ..= Lengths.Border_Left_Width {
 			c.styles[made].length[p] = {}
 		}
@@ -1336,7 +1364,7 @@ style_letter :: proc "contextless" (c: ^Sheets, owner, within: u32) -> u32 {
 	to.weight = near.weight if from.weight == above.weight else from.weight
 	to.family = near.family if from.family == above.family else from.family
 	if from.word[.Float] == .None {
-		look_take(to, &c.styles[within])
+		lines_take(c, to, within)
 	}
 	return made
 }

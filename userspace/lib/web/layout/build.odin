@@ -144,6 +144,9 @@ node_build :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) -> bool {
 	}
 	css.counters_enter(l.c, &l.counters, s, id, html.flat_parent(d, id), i32(item_number(d, id)) if display == .List_Item && l.c.item_name.count > 0 else 0)
 	if display == .Contents {
+		if s.before != 0 {
+			generated_add(l, b, s.before, id)
+		}
 		return true
 	}
 	if n.tag == .Br && n.space == .None {
@@ -279,10 +282,16 @@ letter_leave :: proc "contextless" (l: ^Layout, box: u32) -> (after: u32, passed
 @(private)
 node_leave :: proc "contextless" (l: ^Layout, b: ^Builder, id: Id) {
 	n := &l.d.nodes[id]
-	if n.kind != .Element || n.user == 0 || b.above == 0 || l.items[b.above].node != id {
+	if n.kind != .Element || n.user == 0 {
 		return
 	}
 	s := &l.c.styles[n.user]
+	if s.word[.Display] == .Contents && s.after != 0 {
+		generated_add(l, b, s.after, id)
+	}
+	if b.above == 0 || l.items[b.above].node != id {
+		return
+	}
 	if s.after != 0 {
 		generated_add(l, b, s.after, id)
 	}

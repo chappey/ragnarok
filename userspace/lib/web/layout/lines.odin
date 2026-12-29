@@ -341,6 +341,7 @@ mark_return :: proc "contextless" (l: ^Layout, line: ^Line, mark: ^Mark) {
 			last.w = mark.w
 		}
 	}
+	gone_give(l, line)
 }
 
 @(private)
@@ -463,6 +464,10 @@ open_draw :: proc "contextless" (l: ^Layout, box, number: u32, line: ^Line, arou
 	item := &l.items[number]
 	s := &l.c.styles[item.style]
 	item.frag = 0
+	if s.look.lines != {} || s.lined != 0 { // the lines at its texts stay where they are if it goes up or down
+		up, apart := raised(l, line, box, number)
+		s.risen, s.apart = up, apart != 0
+	}
 	seen := is_drawn(l, s) || l.boxes[box].turned // then it is for line_order
 	if l.d.quirks && !seen { // https://quirks.spec.whatwg.org/#the-line-height-calculation-quirk
 		return
@@ -873,9 +878,15 @@ frag_put :: proc "contextless" (l: ^Layout, line: ^Line, frag: ^u32, item: ^Item
 		last.text = item.text[offset:to]
 		last.w = line.x + wide - last.x
 	} else {
+		x, first, wide := line.x, from, wide
+		if from > 0 && line.gone_text == &raw_data(item.text)[from - 1] && item.text[from] != '\t' { // the space before it was in none
+			x, first, wide = x - line.gone, from - 1, wide + line.gone
+		} else {
+			gone_take(l, line)
+		}
 		frag^ = frag_add(l, {
-			kind = .Text, node = item.node, style = item.style, x = line.x, y = up + ascent, w = wide, h = ascent + descent,
-			ascent = ascent, text = item.text[from:to], apart = apart, level = item.level, above = item.above,
+			kind = .Text, node = item.node, style = item.style, x = x, y = up + ascent, w = wide, h = ascent + descent,
+			ascent = ascent, text = item.text[first:to], apart = apart, level = item.level, above = item.above,
 			gap = item.gap if from == 0 else 255,
 		})
 	}
@@ -883,6 +894,7 @@ frag_put :: proc "contextless" (l: ^Layout, line: ^Line, frag: ^u32, item: ^Item
 
 @(private)
 atom_put :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, number: u32, wide: f32, outer: ^css.Style) {
+	gone_take(l, line)
 	item := &l.items[number]
 	k := &l.boxes[item.box]
 	s := &l.c.styles[k.style]
@@ -1011,7 +1023,8 @@ line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool,
 		case ALONE: frag.y = line.y + (height - frag.h if .To_Bottom in frag.ends else 0)
 		case:
 			one := &line.apart[frag.apart - 1]
-			frag.y = line.y + (height - one.descent if one.bottom else one.ascent) - frag.y
+			own_baseline := line.y + (height - one.descent if one.bottom else one.ascent)
+			frag.y, frag.apart_up = own_baseline - frag.y, baseline - own_baseline
 		}
 		if frag.w < 0 {
 			frag.w = max(end + shift - frag.x, 0)
@@ -1024,7 +1037,7 @@ line_end :: proc "contextless" (l: ^Layout, box: u32, line: ^Line, forced: bool,
 			k.x, k.y = frag.x + k.margin[.Left], frag.y + k.margin[.Top]
 		}
 	}
-	ends_plain(l, frags, !is_over)
+	ends_plain(l, frags, !is_over, from_right)
 	b := &l.boxes[box]
 	if b.baseline < 0 {
 		b.baseline = baseline

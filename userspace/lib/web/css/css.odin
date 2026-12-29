@@ -108,6 +108,7 @@ Colors :: enum u8 {
 Others :: enum u8 {
 	Font_Size, Font_Weight, Font_Family, Line_Height, Flex_Grow, Flex_Shrink, Flex_Line_Count, Order, Opacity, Z_Index, Decoration,
 	Decoration_Color, Decoration_Style, Decoration_Thickness, Underline_Offset,
+	Line_Inset_Start, Line_Inset_End, Skip_Ink, Skip_Spaces, // of the lines at texts: see lib:web/layout/lined.odin and lib:web/page/lines.odin
 	Background_Image, Mask, Content,
 	Grid_Columns, Grid_Rows, Grid_Auto_Columns, Grid_Auto_Rows, Grid_Areas, Column_Start, Column_End, Row_Start, Row_End,
 	Background_Size, Mask_Size, Mask_Position, Mask_Repeat, Fill, Stroke, Stroke_Width,
@@ -172,15 +173,26 @@ Decoration :: enum u8 {
 	Through,
 }
 
-// How the lines at a text look: as the element says that they are from. https://www.w3.org/TR/css-text-decor-4/#line-decoration
+// How the lines look that an element draws at all texts in it. https://www.w3.org/TR/css-text-decor-4/#line-decoration
 Line_Look :: struct {
+	lines:         bit_set[Decoration; u8], // {}: there are none from this element
 	color:         u32,
 	has_color:     bool, // else it is that of the text, until the style is done
 	style:         Line_Style,
 	is_auto:       bit_set[Line_Measure; u8],
 	thick, offset: f32, // in pixels, the latter from the baseline down
-	size, up:      f32, // of the font of that element, and how far the text stands above its baseline
+	size:          f32, // of the font of that element, if it is in a line itself: see Style.root_size
 }
+
+// Where the lines at a text are left out. https://www.w3.org/TR/css-text-decor-4/#text-line-skipping
+Line_Skip :: enum u8 {
+	Ink, // where a letter crosses them
+	Ideographs, // and one of East Asia does
+	Start, // spaces at the start of a line
+	End,
+	Spaces, // all spaces
+}
+LINE_SKIPS :: bit_set[Line_Skip; u8]{.Ink, .Start, .End} // if the page does not say
 
 Line_Style :: enum u8 {
 	Solid,
@@ -205,8 +217,13 @@ Style :: struct {
 	line_factor: f32, // that many times the size, or LINE_NORMAL
 	weight:      u16,
 	family:      Family,
-	decoration:  bit_set[Decoration; u8],
-	look:        Line_Look, // of those lines
+	decoration:  bit_set[Decoration; u8], // the lines at its texts, whichever element they are from
+	look:        Line_Look, // of those that it brings itself
+	lined:       u32, // the style of the next element around it that brings some to its texts, or 0. That one has more of them
+	skips:       bit_set[Line_Skip; u8],
+	risen:       f32, // by lib:web/layout, if there are lines: how far its baseline is above that of the line that it is in, or, if it is
+	root_size:   f32, // the size of the font of the block that its lines are in: what a block brings looks as if that did it
+	apart:       bool, // in something at the top or the bottom of the line, above the baseline of that
 	under:       f32, // text-underline-offset for the lines of this element and those in it, or UNDER_AUTO
 	grow, shrink, opacity: f32,
 	order, z:    i16,
@@ -286,6 +303,7 @@ Rare :: struct {
 	seen:       Seen, // content-visibility
 	intrinsic:  [2]Intrinsic, // width and height
 	shape_margin: Len, // how far around the shape its lines stay away
+	line_inset:  [2]Len, // text-decoration-inset, at the start and at the end
 	shape_threshold: f32, // how solid a pixel of its picture has to be more than, of 1
 }
 
@@ -396,6 +414,7 @@ Sheets :: struct {
 	marks:        Marks, // by marks_open: what has to be made again
 	has_letters:  bool, // some element has a ::first-letter
 	has_anchored: bool, // and some a length that goes by an anchor
+	has_insets:   bool, // and some a text-decoration-inset
 	shows_attrs:  bool, // the text of some ::before or ::after has an attr()
 	registered:   [REGISTERED_MOST]Registered,
 	registered_count: int,
