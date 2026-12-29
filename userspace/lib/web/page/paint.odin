@@ -664,7 +664,7 @@ marker_paint :: proc "contextless" (p: ^Page, to: draw.Surface, r: draw.Rect, s:
 // Where a row of a text box ends, and the next one begins: at the end of a line, or behind the last space that fits.
 // Beyond the end of the text there is no next one.
 row_end :: proc "contextless" (p: ^Page, s: ^css.Style, text: string, from, room: int) -> (end, next: int) {
-	f := face_of(&p.type, s)
+	w := writing_of(&p.type, s)
 	wide, space := 0, -1
 	for at := from; at < len(text); {
 		if text[at] == '\n' {
@@ -672,7 +672,7 @@ row_end :: proc "contextless" (p: ^Page, s: ^css.Style, text: string, from, room
 		}
 		before := at
 		c := layout.char_next(text, &at)
-		wide += char_width(&p.type, f, c)
+		wide += letter_of(&p.type, &w, c).wide
 		if wide > room * 64 && before > from {
 			end = space if space > from else before
 			return end, end

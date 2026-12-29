@@ -45,6 +45,7 @@ INITIAL :: proc "contextless" () -> (s: Style) {
 		s.color[p] = 0xFF_000000
 	}
 	s.size, s.weight, s.shrink, s.opacity, s.z_auto = 16, 400, 1, 1, true
+	s.used, s.adjust = s.size, ADJUST_NONE
 	s.line_factor = LINE_NORMAL
 	s.look.is_auto = {.Thick}
 	s.under, s.skips = UNDER_AUTO, LINE_SKIPS
@@ -91,6 +92,8 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Column_Span: return .None
 	case .Column_Wrap: return .Auto
 	case .Margin_Trim: return .None
+	case .Font_Caps: return .Normal
+	case .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position: return .Auto
 	}
 	return .None
 }
@@ -110,9 +113,10 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 	c.above = {}
 	c.styles[0] = INITIAL()
 	c.styles[0].size *= c.zoom
+	c.styles[0].used = c.styles[0].size
 	c.style_count = 1
 	c.rares[0], c.rare_count = {}, 1
-	c.root_size, c.root_zoom = 16 * c.zoom, 1
+	c.root_font = root_font_first(c)
 	c.has_letters, c.has_anchored, c.has_places, c.has_insets = false, false, false, false
 	c.scopes[0] = {}
 	for &q in c.queries[:c.query_count] {
@@ -126,7 +130,7 @@ styles_make :: proc "contextless" (c: ^Sheets) {
 			style_make(c, id)
 			hidden = n.user == 0 || c.styles[n.user].word[.Display] == .None
 			if id == d.html && n.user != 0 {
-				c.root_size, c.root_zoom = c.styles[n.user].size, c.styles[n.user].zoom
+				c.root_font = root_font_of(&c.styles[n.user])
 			}
 		} else {
 			n.user = 0
@@ -265,6 +269,7 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 	}
 	s.color[.Color] = from.color[.Color]
 	s.size, s.line, s.line_factor, s.weight, s.family, s.scope = from.size, from.line, from.line_factor, from.weight, from.family, from.scope
+	s.used, s.adjust, s.adjust_by = from.used, from.adjust, from.adjust_by
 	s.quotes, s.under, s.skips, s.root_size, s.text_shadow = from.quotes, from.under, from.skips, from.root_size, from.text_shadow
 	s.near = from.near
 	if r := rare_of(c, from); from.rare != 0 && r.contains != .None {
@@ -495,10 +500,29 @@ under_grown :: #force_inline proc "contextless" (under, by: f32) -> f32 {
 	return under if under == UNDER_AUTO else under * by
 }
 
-// What `rem` is for an element
+// A size of the root element for another one, such as what `rem` is
 @(private)
-root_for :: #force_inline proc "contextless" (c: ^Sheets, s: ^Style) -> f32 {
-	return c.root_size if s.zoom == c.root_zoom || c.root_zoom <= 0 else c.root_size / c.root_zoom * s.zoom
+root_for :: #force_inline proc "contextless" (c: ^Sheets, s: ^Style, size: f32) -> f32 {
+	zoom := c.root_font.zoom
+	return size if s.zoom == zoom || zoom <= 0 else size / zoom * s.zoom
+}
+
+@(private)
+root_font_for :: #force_inline proc "contextless" (c: ^Sheets, s: ^Style) -> (font: Root_Font) {
+	font = c.root_font
+	font.line = root_for(c, s, font.line)
+	return
+}
+
+// That of the root element itself, while its own is not known. https://www.w3.org/TR/css-values-4/#rem
+@(private)
+root_font_first :: proc "contextless" (c: ^Sheets) -> Root_Font {
+	return {size = 16 * c.zoom, zoom = 1, line = -16 * c.zoom}
+}
+
+@(private)
+root_font_of :: proc "contextless" (s: ^Style) -> Root_Font {
+	return {s.size, s.zoom, grow_of(s), line_for(s), s.family}
 }
 
 // Turns the winners into a style.
@@ -512,29 +536,39 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 	zoom_at := int(of_other(.Zoom))
 	apply(c, s, from, zoom_at, &sizes)
 	zoom_put(c, s, from)
-	sizes.font, sizes.line, sizes.root, sizes.zoom = sizes.font * s.own_zoom, sizes.line * s.own_zoom, root_for(c, s), s.zoom
-	if id != 0 && id == c.d.html {
-		sizes.root = 16 * c.zoom * s.zoom
+	is_root := id != 0 && id == c.d.html
+	sizes.font, sizes.line, sizes.root, sizes.zoom = sizes.font * s.own_zoom, sizes.line * s.own_zoom, root_for(c, s, c.root_font.size), s.zoom
+	sizes.of_root = root_font_for(c, s)
+	if is_root {
+		sizes.of_root = root_font_first(c)
+		sizes.root = sizes.of_root.size * s.zoom
+		sizes.of_root.line *= s.zoom
 	}
 	size_at := int(of_other(.Font_Size))
 	family_at := int(of_other(.Font_Family))
+	adjust_at := int(of_other(.Size_Adjust))
 	line_at := int(of_other(.Line_Height))
 	color_at := int(of_color(.Color))
 	apply(c, s, from, size_at, &sizes)
 	apply(c, s, from, family_at, &sizes)
-	sizes.font, sizes.family = s.size, s.family
-	if id != 0 && id == c.d.html {
-		sizes.root = s.size
+	apply(c, s, from, adjust_at, &sizes)
+	used_put(c, s)
+	sizes.font, sizes.family, sizes.grow = s.size, s.family, grow_of(s)
+	if is_root {
+		sizes.root, sizes.of_root.family, sizes.of_root.grow = s.size, s.family, sizes.grow
 	}
 	apply(c, s, from, line_at, &sizes)
 	sizes.line = line_for(s)
+	if is_root {
+		sizes.of_root = root_font_of(s)
+	}
 	apply(c, s, from, color_at, &sizes)
 	sizes.color = s.color[.Color]
 	for p in Colors.Border_Top_Color ..= Colors.Border_Left_Color {
 		s.color[p] = s.color[.Color]
 	}
 	for i in 0 ..< PROPERTIES {
-		if c.winners[i] != nil && i != size_at && i != family_at && i != line_at && i != color_at && i != zoom_at && !animation_is(Property(i)) {
+		if c.winners[i] != nil && i != size_at && i != family_at && i != adjust_at && i != line_at && i != color_at && i != zoom_at && !animation_is(Property(i)) {
 			apply(c, s, from, i, &sizes)
 		}
 	}
@@ -633,13 +667,13 @@ blockify :: proc "contextless" (s: ^Style) {
 
 // The height of a line, as far as a length needs it
 line_of :: proc "contextless" (s: ^Style) -> f32 {
-	return s.line if s.line_factor == 0 else s.line_factor * s.size if s.line_factor > 0 else s.size * 1.15
+	return s.line if s.line_factor == 0 else s.line_factor * s.size if s.line_factor > 0 else s.used * 1.15
 }
 
 // The same for Sizes.line, where the font is only asked if a value needs it
 @(private)
 line_for :: proc "contextless" (s: ^Style) -> f32 {
-	return -s.size if s.line_factor == LINE_NORMAL else line_of(s)
+	return -s.used if s.line_factor == LINE_NORMAL else line_of(s)
 }
 
 @(private)
@@ -659,7 +693,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 	case at < P_OTHERS: inherited = Colors(at - P_COLORS) == .Color
 	case:
 		#partial switch Others(at - P_OTHERS) {
-		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Quotes, .Underline_Offset, .Skip_Ink, .Skip_Spaces, .Text_Shadow, .Orphans, .Widows: inherited = true
+		case .Font_Size, .Font_Weight, .Font_Family, .Size_Adjust, .Line_Height, .Quotes, .Underline_Offset, .Skip_Ink, .Skip_Spaces, .Text_Shadow, .Orphans, .Widows: inherited = true
 		}
 	}
 	if kind == .Unset {
@@ -923,6 +957,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f3
 	case .Font_Size:   s.size = from.size * by
 	case .Font_Weight: s.weight = from.weight
 	case .Font_Family: s.family = from.family
+	case .Size_Adjust: s.adjust, s.adjust_by = from.adjust, from.adjust_by
 	case .Line_Height: s.line, s.line_factor = from.line * by, from.line_factor
 	case .Flex_Grow:   s.grow = from.grow
 	case .Flex_Shrink: s.shrink = from.shrink
@@ -1032,6 +1067,12 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 			s.weight = u16(d.number)
 		}
 	case .Font_Family: s.family = Family(clamp(int(d.number), 0, len(Family) - 1))
+	case .Size_Adjust:
+		s.adjust, s.adjust_by = ADJUST_NONE, .Ex_Height
+		if d.kind == .Number {
+			s.adjust_by = Adjust(min(d.color, len(Adjust) - 1))
+			s.adjust = d.number if d.number >= 0 else aspect_of(c, s.family, s.adjust_by)
+		}
 	case .Line_Height:
 		s.line, s.line_factor = 0, 0
 		#partial switch d.kind {
@@ -1365,6 +1406,10 @@ style_letter :: proc "contextless" (c: ^Sheets, owner, within: u32) -> u32 {
 	}
 	to.weight = near.weight if from.weight == above.weight else from.weight
 	to.family = near.family if from.family == above.family else from.family
+	if from.adjust == above.adjust && from.adjust_by == above.adjust_by {
+		to.adjust, to.adjust_by = near.adjust, near.adjust_by
+	}
+	used_put(c, to)
 	if from.word[.Float] == .None {
 		lines_take(c, to, within)
 	}

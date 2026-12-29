@@ -20,7 +20,7 @@ CONSTANT := [?][2]string {
 	{"will-change", "auto"}, {"perspective", "none"}, {"cursor", "auto"}, {"user-select", "auto"}, {"resize", "none"},
 	{"touch-action", "auto"}, {"scroll-behavior", "auto"}, {"scroll-snap-type", "none"}, {"scroll-padding-top", "auto"}, {"scroll-margin-top", "0px"},
 	{"mix-blend-mode", "normal"}, {"isolation", "auto"}, {"appearance", "none"},
-	{"animation-timing-function", "ease"}, {"font-variant", "normal"}, {"font-stretch", "100%"}, {"font-kerning", "auto"}, {"color-scheme", "normal"},
+	{"animation-timing-function", "ease"}, {"font-stretch", "100%"}, {"color-scheme", "normal"},
 	{"overflow-anchor", "auto"},
 }
 
@@ -322,6 +322,18 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 	case .Intrinsic_Size: pair_put(c, s, &t, P_OTHERS + int(Others.Intrinsic_Width), P_OTHERS + int(Others.Intrinsic_Height))
 	case .Decoration_Inset: pair_put(c, s, &t, P_OTHERS + int(Others.Line_Inset_Start), P_OTHERS + int(Others.Line_Inset_End))
 	case .Text_Decoration: property_put(c, s, &t, Property(P_OTHERS + int(Others.Decoration)), w, h)
+	case .Font_Variant: property_put(c, s, &t, of_word(.Font_Caps), w, h)
+	case .Font_Synthesis:
+		if s.word[.Synthesis_Style] == .Oblique_Only { // there is no way to say that
+			break
+		}
+		for look, i in ([4]string{"weight", "style", "small-caps", "position"}) {
+			if s.word[Words(int(Words.Synthesis_Weight) + i)] == .Auto {
+				put(&t, " " if t.count > 0 else "")
+				put(&t, look)
+			}
+		}
+		put(&t, "none" if t.count == 0 else "")
 	case .Vertical_Align:
 		if s.word[.Vertical_Align] == .Baseline && s.length[.Vertical_Shift] != {} {
 			length_put(&t, s.length[.Vertical_Shift])
@@ -392,6 +404,14 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	switch Others(at - P_OTHERS) {
 	case .Font_Size:   pixels_put(t, s.size)
 	case .Font_Weight: number_put(t, f32(s.weight))
+	case .Size_Adjust:
+		if s.adjust < 0 {
+			put(t, "none")
+			break
+		}
+		names := [Adjust]string{.Ex_Height = "", .Cap_Height = "cap-height ", .Ch_Width = "ch-width ", .Ic_Width = "ic-width ", .Ic_Height = "ic-height "}
+		put(t, names[s.adjust_by])
+		number_put(t, s.adjust)
 	case .Font_Family:
 		switch s.family {
 		case .Sans, .Icons: put(t, "sans-serif")

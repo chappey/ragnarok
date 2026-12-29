@@ -585,8 +585,9 @@ styles_update :: proc "contextless" (c: ^Sheets) -> (changed: Changed) {
 style_again :: proc "contextless" (c: ^Sheets, id: Id) -> (changed: Changed) {
 	n := &c.d.nodes[id]
 	old := n.user
+	root_font := c.root_font
 	if id == c.d.html {
-		c.root_size, c.root_zoom = 16 * c.zoom, 1
+		c.root_font = root_font_first(c)
 	}
 	style_from, rare_from, scope_from, custom_from, used_from := c.style_count, c.rare_count, c.scope_count, c.custom_count, c.used
 	made := style_make(c, id)
@@ -594,7 +595,7 @@ style_again :: proc "contextless" (c: ^Sheets, id: Id) -> (changed: Changed) {
 		return .Places // there is no room, and c.cut says so
 	}
 	if id == c.d.html {
-		c.root_size, c.root_zoom = c.styles[made].size, c.styles[made].zoom
+		c.root_font = root_font_of(&c.styles[made])
 	}
 	count := c.style_count - style_from
 	from, to := &c.styles[old], &c.styles[made]
@@ -660,7 +661,7 @@ style_again :: proc "contextless" (c: ^Sheets, id: Id) -> (changed: Changed) {
 		if was_shown || old == 0 {
 			styles_drop(c, id)
 		}
-	case id == c.d.html && size != now.size, is_container && (changed == .Places || size != now.size):
+	case id == c.d.html && root_font != c.root_font, is_container && (changed == .Places || size != now.size):
 		mark_inside(c, id)
 	case:
 		for at := html.flat_first(c.d, id); at != 0; at = html.flat_next(c.d, at) {

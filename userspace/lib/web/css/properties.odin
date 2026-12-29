@@ -12,7 +12,7 @@ Short :: enum u8 {
 	Vertical_Align, Place_Content, Place_Items, Place_Self, Grid, Grid_Template, Grid_Column, Grid_Row, Grid_Area, Mask, Container, Outline, All,
 	Inset_Block, Inset_Inline, Border_Block, Border_Inline, Border_Block_Width, Border_Inline_Width, Border_Block_Style, Border_Inline_Style,
 	Border_Block_Color, Border_Inline_Color, Animation, Columns, Column_Rule, Page_Break_Before, Page_Break_After, Page_Break_Inside,
-	Line_Clamp, Webkit_Line_Clamp, Intrinsic_Size,
+	Line_Clamp, Webkit_Line_Clamp, Intrinsic_Size, Font_Variant, Font_Synthesis,
 	Row_Rule, Both_Rules, Both_Styles, Both_Widths, Both_Colors, Both_Breaks, Both_Seen, // from here on see gaps.odin
 	Column_Insets, Column_Insets_Start, Column_Insets_End, Column_Insets_Cap, Column_Insets_Junction,
 	Row_Insets, Row_Insets_Start, Row_Insets_End, Row_Insets_Cap, Row_Insets_Junction,
@@ -194,8 +194,17 @@ KNOWN := [?]Known {
 	{"float", Property(P_WORDS + int(Words.Float)), .None},
 	{"font", 0, .Font},
 	{"font-family", Property(P_OTHERS + int(Others.Font_Family)), .None},
+	{"font-kerning", Property(P_WORDS + int(Words.Font_Kerning)), .None},
 	{"font-size", Property(P_OTHERS + int(Others.Font_Size)), .None},
+	{"font-size-adjust", Property(P_OTHERS + int(Others.Size_Adjust)), .None},
 	{"font-style", Property(P_WORDS + int(Words.Font_Style)), .None},
+	{"font-synthesis", 0, .Font_Synthesis},
+	{"font-synthesis-position", Property(P_WORDS + int(Words.Synthesis_Position)), .None},
+	{"font-synthesis-small-caps", Property(P_WORDS + int(Words.Synthesis_Caps)), .None},
+	{"font-synthesis-style", Property(P_WORDS + int(Words.Synthesis_Style)), .None},
+	{"font-synthesis-weight", Property(P_WORDS + int(Words.Synthesis_Weight)), .None},
+	{"font-variant", 0, .Font_Variant},
+	{"font-variant-caps", Property(P_WORDS + int(Words.Font_Caps)), .None},
 	{"font-weight", Property(P_OTHERS + int(Others.Font_Weight)), .None},
 	{"gap", 0, .Gap},
 	{"grid", 0, .Grid},
@@ -509,6 +518,13 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 	case .Column_Rule_Break, .Row_Rule_Break: return w == .None || w == .Normal || w == .Intersection
 	case .Column_Rule_Seen, .Row_Rule_Seen: return w == .Normal || w == .All || w == .Around || w == .Between
 	case .Rule_Overlap: return w == .Row_Over_Column || w == .Column_Over_Row
+	case .Font_Caps:
+		#partial switch w {
+		case .Normal, .Small_Caps, .All_Small_Caps, .Petite_Caps, .All_Petite_Caps, .Unicase, .Titling_Caps: return true
+		}
+	case .Font_Kerning: return w == .Auto || w == .None // `normal` would want it to be done
+	case .Synthesis_Weight, .Synthesis_Caps, .Synthesis_Position: return w == .Auto || w == .None
+	case .Synthesis_Style: return w == .Auto || w == .None || w == .Oblique_Only
 	}
 	return false
 }

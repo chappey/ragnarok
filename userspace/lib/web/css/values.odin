@@ -7,12 +7,13 @@ import "lib:web/html"
 // Values of properties. https://www.w3.org/TR/css-values-4/
 
 Unit :: enum u8 {
-	Px, Em, Rem, Ex, Ch, Lh, Vw, Vh, Vmin, Vmax, Cqw, Cqh, Cqi, Cqb, Cqmin, Cqmax, Pt, Pc, In, Cm, Mm, Q,
+	Px, Em, Rem, Ex, Cap, Ch, Ic, Lh, Rex, Rcap, Rch, Ric, Rlh, Vw, Vh, Vmin, Vmax, Cqw, Cqh, Cqi, Cqb, Cqmin, Cqmax, Pt, Pc, In, Cm, Mm, Q,
 }
 
 @(private, rodata)
 unit_names := [Unit]string {
-	.Px = "px", .Em = "em", .Rem = "rem", .Ex = "ex", .Ch = "ch", .Lh = "lh", .Vw = "vw", .Vh = "vh", .Vmin = "vmin",
+	.Px = "px", .Em = "em", .Rem = "rem", .Ex = "ex", .Cap = "cap", .Ch = "ch", .Ic = "ic", .Lh = "lh",
+	.Rex = "rex", .Rcap = "rcap", .Rch = "rch", .Ric = "ric", .Rlh = "rlh", .Vw = "vw", .Vh = "vh", .Vmin = "vmin",
 	.Vmax = "vmax", .Cqw = "cqw", .Cqh = "cqh", .Cqi = "cqi", .Cqb = "cqb", .Cqmin = "cqmin", .Cqmax = "cqmax", .Pt = "pt", .Pc = "pc", .In = "in", .Cm = "cm", .Mm = "mm", .Q = "q",
 }
 
@@ -27,7 +28,7 @@ unit_find :: proc "contextless" (name: string) -> (Unit, bool) {
 	if len(name) == 3 && (html.lower(name[0]) == 's' || html.lower(name[0]) == 'l' || html.lower(name[0]) == 'd') {
 		return .Vw if html.same(name[1:], "vw") else .Vh, html.same(name[1:], "vw") || html.same(name[1:], "vh")
 	}
-	return html.same(name, "rlh") ? .Lh : .Px, html.same(name, "rlh")
+	return .Px, false
 }
 
 // What relative lengths are relative to
@@ -35,7 +36,9 @@ unit_find :: proc "contextless" (name: string) -> (Unit, bool) {
 Sizes :: struct {
 	font, root: f32,
 	line:   f32, // or the size of the font whose lines are as it wants them, below 0
-	zoom:   f32, // Style.zoom, or 0 for none. The three above have it in them
+	grow:   f32, // how much larger the letters are than `font` says, as a part of it: -1 for none at all
+	of_root: Root_Font, // but its size is `root`. Without a size here there is no such element
+	zoom:   f32, // Style.zoom, or 0 for none. Those above have it in them
 	near: [2]u16, // Style.near
 	color:  u32, // what currentcolor is
 	origin: ^Source_Color, // what the names of its parts stand for in a calculation, if there is one
@@ -58,28 +61,22 @@ in_pixels :: proc "contextless" (c: ^Sheets, number: f32, unit: Unit, s: ^Sizes)
 		number *= c.zoom
 	}
 	#partial switch unit {
-	case .Em, .Rem, .Ex, .Ch, .Lh:
+	case .Em ..= .Rlh:
 	case: number *= zoom_of(s)
 	}
 	switch unit {
 	case .Px:  return number
 	case .Em:  return number * s.font
 	case .Rem: return number * s.root
-	case .Ex, .Ch:
-		if c.letters == nil {
-			return number * s.font / 2
+	case .Ex, .Cap, .Ch, .Ic:     return number * letter_size(c, unit, s.family, s.font * (1 + s.grow))
+	case .Rex, .Rcap, .Rch, .Ric: return number * letter_size(c, unit, s.of_root.family, s.root * (1 + s.of_root.grow))
+	case .Lh: return number * (s.line if s.line >= 0 else letter_size(c, unit, s.family, -s.line))
+	case .Rlh:
+		line, family := s.of_root.line, s.of_root.family
+		if s.of_root.size == 0 {
+			line, family = s.line, s.family
 		}
-		high, wide, _ := c.letters(c.user_ptr, s.family, s.font)
-		return number * (high if unit == .Ex else wide)
-	case .Lh:
-		if s.line >= 0 {
-			return number * s.line
-		}
-		if c.letters == nil {
-			return number * -s.line * 1.15
-		}
-		_, _, line := c.letters(c.user_ptr, s.family, -s.line)
-		return number * line
+		return number * (line if line >= 0 else letter_size(c, unit, family, -line))
 	case .Vw:  return number * c.width / 100
 	case .Vh:  return number * c.height / 100
 	case .Vmin: return number * min(c.width, c.height) / 100
@@ -100,6 +97,83 @@ in_pixels :: proc "contextless" (c: ^Sheets, number: f32, unit: Unit, s: ^Sizes)
 	case .Q:   return number * 96 / 101.6
 	}
 	return number
+}
+
+// One of the units that a font says, for letters of that size
+@(private)
+letter_size :: proc "contextless" (c: ^Sheets, unit: Unit, family: Family, size: f32) -> f32 {
+	m := Letter_Sizes{high = size / 2, capital = size * 0.7, wide = size / 2, broad = size, line = size * 1.15}
+	if c.letters != nil {
+		m = c.letters(c.user_ptr, family, size)
+	}
+	#partial switch unit {
+	case .Ex, .Rex:   return m.high
+	case .Cap, .Rcap: return m.capital
+	case .Ch, .Rch:   return m.wide
+	case .Ic, .Ric:   return m.broad
+	}
+	return m.line
+}
+
+// How large a measure of a font is for its size, or 0. Our choice: signs of East Asia are as high as they are wide.
+@(private)
+aspect_of :: proc "contextless" (c: ^Sheets, family: Family, by: Adjust) -> f32 {
+	SIZE :: 100
+	units := [Adjust]Unit{.Ex_Height = .Ex, .Cap_Height = .Cap, .Ch_Width = .Ch, .Ic_Width = .Ic, .Ic_Height = .Ic}
+	return letter_size(c, units[by], family, SIZE) / SIZE
+}
+
+// Works out Style.used, once the size and the family are known.
+@(private)
+used_put :: proc "contextless" (c: ^Sheets, s: ^Style) {
+	s.used = s.size
+	if s.adjust < 0 {
+		return
+	}
+	if aspect := aspect_of(c, s.family, s.adjust_by); aspect > 0 {
+		s.used = min(s.size * s.adjust / aspect, 400) // our choice, as for the size
+	}
+}
+
+// Sizes.grow
+@(private)
+grow_of :: #force_inline proc "contextless" (s: ^Style) -> f32 {
+	return s.used / s.size - 1 if s.used != s.size && s.size > 0 else 0
+}
+
+// none | [ ex-height | cap-height | ch-width | ic-width | ic-height ]? [ from-font | <number> ]
+// https://www.w3.org/TR/css-fonts-5/#font-size-adjust-prop. The number is below 0 if it is from the font, and the measure is in `color`.
+@(private)
+size_adjust_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (d: Decl, ok: bool) {
+	if len(pieces) == 1 && pieces[0].d.kind == .Word && pieces[0].d.word == .None {
+		return pieces[0].d, true
+	}
+	by := Adjust.Ex_Height
+	rest := pieces
+	if len(pieces) == 2 {
+		names := [Adjust]string{.Ex_Height = "ex-height", .Cap_Height = "cap-height", .Ch_Width = "ch-width", .Ic_Width = "ic-width", .Ic_Height = "ic-height"}
+		is_known := false
+		for name, one in names {
+			if html.same(text_of(c, pieces[0].name), name) {
+				by, is_known = one, true
+			}
+		}
+		if !is_known {
+			return
+		}
+		rest = pieces[1:]
+	}
+	if len(rest) != 1 || rest[0].comma || rest[0].slash {
+		return
+	}
+	d = rest[0].d
+	switch {
+	case d.kind == .Number && (d.number >= 0 || d.computed): d.number = max(d.number, 0)
+	case html.same(text_of(c, rest[0].name), "from-font"): d = {kind = .Number, number = ADJUST_NONE}
+	case: return
+	}
+	d.color = u32(by)
+	return d, true
 }
 
 // -- Colors: https://www.w3.org/TR/css-color-4/ --
@@ -826,6 +900,7 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		if d.kind != .Number || (d.number < 0 && p != .Opacity) {
 			return false
 		}
+	case .Size_Adjust: d = size_adjust_read(c, pieces) or_return
 	case .Zoom: // https://drafts.csswg.org/css-viewport/#zoom-property
 		if d.kind == .Word && d.word == .Normal {
 			d = {kind = .Number, number = 1}
@@ -1298,6 +1373,12 @@ ratio_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 @(private)
 family_find :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (family: Family, ok: bool) {
 	for i := 0; i < len(pieces); i += 1 {
+		is_alone := (i == 0 || pieces[i].comma) && (i + 1 == len(pieces) || pieces[i + 1].comma)
+		if is_alone && pieces[i].d.kind != .Text {
+			if family, ok = family_generic(text_of(c, pieces[i].name)); ok {
+				return
+			}
+		}
 		if family, ok = family_named(text_of(c, pieces[i].name if pieces[i].d.kind != .Text else pieces[i].d.span)); ok {
 			return
 		}
@@ -1305,9 +1386,21 @@ family_find :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (family: Fami
 	return
 }
 
+// Names that stand for some font in any case, unless they are in quotes. The others of them say what comes near by themselves.
+// https://www.w3.org/TR/css-fonts-4/#generic-font-families
+@(private)
+family_generic :: proc "contextless" (name: string) -> (family: Family, ok: bool) {
+	switch {
+	case html.same(name, "cursive"), html.same(name, "math"), html.same(name, "fangsong"): return .Serif, true
+	case html.same(name, "fantasy"), html.same(name, "ui-rounded"), html.same(name, "emoji"): return .Sans, true
+	}
+	return
+}
+
 // What comes near a font of that name
 family_named :: proc "contextless" (name: string) -> (family: Family, ok: bool) {
 	switch {
+	case name != "" && name[0] == '.': return // how systems call those that are not for pages
 	case has_fold(name, "material icons"), has_fold(name, "material symbols"): return .Icons, true
 	case has_fold(name, "mono"), has_fold(name, "courier"), has_fold(name, "consol"), has_fold(name, "menlo"), has_fold(name, "code"),
 	     has_fold(name, "terminal"), has_fold(name, "fixed"): return .Mono, true
@@ -1376,8 +1469,10 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Mask: return p == of_other(.Mask) || p == of_other(.Mask_Size) || p == of_other(.Mask_Position) || p == of_other(.Mask_Repeat)
 	case .Background_Position: return p == of_length(.Background_X) || p == of_length(.Background_Y)
 	case .Font:
-		return p == of_other(.Font_Size) || p == of_other(.Font_Weight) || p == of_other(.Font_Family) || p == of_other(.Line_Height) || p == of_word(.Font_Style)
-	case .List_Style:     return p == of_word(.List_Style_Type) || p == of_word(.List_Style_Position)
+		return p == of_other(.Font_Size) || p == of_other(.Font_Weight) || p == of_other(.Font_Family) || p == of_other(.Line_Height) || p == of_word(.Font_Style) || p == of_other(.Size_Adjust) || p == of_word(.Font_Kerning) || covers(.Font_Variant, p)
+	case .Font_Variant:   return p == of_word(.Font_Caps)
+	case .Font_Synthesis: return p >= of_word(.Synthesis_Weight) && p <= of_word(.Synthesis_Position)
+	case .List_Style:    return p == of_word(.List_Style_Type) || p == of_word(.List_Style_Position)
 	case .Flex:           return p == of_other(.Flex_Grow) || p == of_other(.Flex_Shrink) || p == of_length(.Flex_Basis)
 	case .Flex_Flow:      return p == of_word(.Flex_Direction) || p == of_word(.Flex_Wrap)
 	case .Gap:            return p == of_length(.Row_Gap) || p == of_length(.Column_Gap)
@@ -1559,6 +1654,16 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 		put(c, of_word(page_break_of(short)), d)
 		return n == 1 && d.kind == .Word
 	case .Font: return font_read(c, pieces)
+	case .Font_Variant: // https://www.w3.org/TR/css-fonts-4/#font-variant-prop. Without ligatures, `none` is as `normal`
+		d := pieces[0].d
+		if n == 1 && d.kind == .Word && d.word == .None {
+			d.word = .Normal
+		}
+		if n != 1 || d.kind != .Word || !word_fits(.Font_Caps, d.word) {
+			return false
+		}
+		put(c, of_word(.Font_Caps), d)
+	case .Font_Synthesis: return synthesis_read(c, pieces)
 	case .List_Style: // https://www.w3.org/TR/css-lists-3/#list-style-property
 		type, position := Word.Disc, Word.Outside
 		for piece in pieces {
@@ -1793,10 +1898,35 @@ background_read :: proc "contextless" (c: ^Sheets, pieces: []Piece, all: Span, s
 	return true
 }
 
+// none | [ weight || style || small-caps || position ]: https://www.w3.org/TR/css-fonts-4/#font-synthesis
+@(private)
+synthesis_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
+	names := [4]string{"weight", "style", "small-caps", "position"} // in the order of the properties
+	makes: [4]bool
+	if len(pieces) != 1 || pieces[0].d.kind != .Word || pieces[0].d.word != .None {
+		each: for piece in pieces {
+			if piece.comma || piece.slash {
+				return false
+			}
+			for name, i in names {
+				if !makes[i] && html.same(text_of(c, piece.name), name) {
+					makes[i] = true
+					continue each
+				}
+			}
+			return false
+		}
+	}
+	for made, i in makes {
+		put(c, of_word(.Synthesis_Weight) + Property(i), {kind = .Word, word = .Auto if made else .None})
+	}
+	return true
+}
+
 // https://www.w3.org/TR/css-fonts-4/#font-prop
 @(private)
 font_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
-	style := Word.Normal
+	style, caps := Word.Normal, Word.Normal
 	weight := Decl{kind = .Number, number = 400}
 	at := 0
 	for ; at < len(pieces); at += 1 {
@@ -1808,7 +1938,9 @@ font_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 			other_read(c, .Font_Weight, pieces[at:][:1]) or_return
 			weight = c.decls[max(c.decl_count - 1, 0)] if c.decl_count > first else weight
 			c.decl_count = first
-		} else if d.kind != .Word || (d.word != .Normal && d.word != .Small_Caps) {
+		} else if d.kind == .Word && d.word == .Small_Caps {
+			caps = .Small_Caps
+		} else if d.kind != .Word || d.word != .Normal {
 			break
 		}
 	}
@@ -1829,5 +1961,8 @@ font_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 	other_read(c, .Font_Family, pieces[at:])
 	put(c, of_word(.Font_Style), {kind = .Word, word = style})
 	put(c, of_other(.Font_Weight), weight)
+	put(c, of_word(.Font_Caps), {kind = .Word, word = caps})
+	put(c, of_word(.Font_Kerning), {kind = .Word, word = .Auto})
+	put(c, of_other(.Size_Adjust), {kind = .Word, word = .None})
 	return true
 }

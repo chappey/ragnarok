@@ -138,7 +138,7 @@ ascent_of :: proc "contextless" (p: ^Page, s: ^css.Style, size: f32) -> int {
 		return int(face_of(&p.type, s).ascent)
 	}
 	like := s^
-	like.size = size
+	like.used = size * s.used / s.size if s.size > 0 else size
 	return int(face_of(&p.type, &like).ascent)
 }
 
@@ -178,12 +178,12 @@ holes_find :: proc "contextless" (p: ^Page, w: ^Written, s: ^css.Style, line: cs
 		return
 	}
 	t := &p.type
-	f := face_of(t, s)
+	how := writing_of(t, s)
+	f := how.face
 	if by_ink && .Spaces not_in s.skips && (band[0] > w.baseline + int(f.size) || band[1] < w.baseline - 2 * int(f.size)) {
 		return
 	}
-	strong, leans := is_strong(s) && !f.strong, s.word[.Font_Style] != .Normal
-	letter, space := gaps_of(f, s)
+	strong, leans := is_doubled(f, s), is_leaning(s)
 	room := min(thick, SKIP_ROOM_MOST)
 	turned := w.o.turned
 	pen := w.pen + (text_wide(t, s, w.o.text) if turned else 0)
@@ -193,7 +193,8 @@ holes_find :: proc "contextless" (p: ^Page, w: ^Written, s: ^css.Style, line: cs
 		if layout.is_unseen(c) {
 			continue
 		}
-		wide := char_width(t, f, c) + (space if is_gap(c) else letter)
+		shown := letter_of(t, &how, c)
+		wide := shown.wide
 		place := pen
 		if turned {
 			pen -= wide
@@ -202,7 +203,7 @@ holes_find :: proc "contextless" (p: ^Page, w: ^Written, s: ^css.Style, line: cs
 				place += last
 			} else {
 				last = wide
-				c = layout.mirrored(c)
+				shown.char = layout.mirrored(shown.char)
 			}
 		} else {
 			pen += wide
@@ -216,7 +217,7 @@ holes_find :: proc "contextless" (p: ^Page, w: ^Written, s: ^css.Style, line: cs
 		if !by_ink || c < ' ' || c >= 0xE000 && c <= 0xF8FF || is_ideograph(c) && .Ideographs not_in s.skips {
 			continue
 		}
-		g := glyph_get(t, f, c)
+		g := glyph_get(t, shown.face, shown.char)
 		if g == nil || g.width == 0 {
 			continue
 		}
@@ -230,8 +231,8 @@ holes_find :: proc "contextless" (p: ^Page, w: ^Written, s: ^css.Style, line: cs
 				}
 			}
 		}
-		if left < right {
-			x := ((place + 32) >> 6) + int(g.left)
+		for i in 0 ..< (shown.times if left < right else 0) {
+			x := ((place + i * wide / shown.times + 32) >> 6) + int(g.left)
 			hole_add(holes, x + left - room, x + right + room)
 		}
 	}

@@ -2,6 +2,7 @@ package page
 
 import "lib:draw"
 import "lib:draw/font"
+import "lib:text/unicode"
 import "lib:web/css"
 import "lib:web/layout"
 
@@ -17,6 +18,8 @@ WIDTHS      :: 0x250 // the letters whose width is looked up only once: those of
 STRONG      :: 40 // our choice: a letter that is drawn twice is wider by its size through this
 @(private)
 FACES_MOST  :: 32 // our choice: fonts at one size
+@(private = "file")
+CAPITAL     :: 0.7 // our choice: how large a small capital is for its font
 
 @(private)
 Face :: struct {
@@ -72,15 +75,19 @@ reach_of :: proc "contextless" (f: ^font.Font, size: i32) -> (ascent, descent: f
 
 @(private)
 face_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> ^Face {
-	size := face_size(s.size)
-	strong := is_strong(s) && s.family in t.has_bold
-	if last := &t.faces[t.last]; last.size == size && last.family == s.family && last.strong == strong {
+	return face_at(t, s.family, face_size(s.used), is_strong(s) && s.family in t.has_bold)
+}
+
+// The one that was asked for last is never the next to make room.
+@(private = "file")
+face_at :: proc "contextless" (t: ^Type, family: css.Family, size: i32, strong: bool) -> ^Face {
+	if last := &t.faces[t.last]; last.size == size && last.family == family && last.strong == strong {
 		return last
 	}
 	t.clock += 1
 	oldest := 0
 	for &f, i in t.faces[:t.face_count] {
-		if f.size == size && f.family == s.family && f.strong == strong {
+		if f.size == size && f.family == family && f.strong == strong {
 			f.used = t.clock
 			t.last = i
 			return &f
@@ -94,8 +101,8 @@ face_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> ^Face {
 		t.face_count += 1
 	}
 	f := &t.faces[oldest]
-	f.family, f.strong, f.size, f.used, f.hinted = s.family, strong, size, t.clock, {}
-	f.ascent, f.descent = reach_of(font_of(t, f, s.family), size)
+	f.family, f.strong, f.size, f.used, f.hinted = family, strong, size, t.clock, {}
+	f.ascent, f.descent = reach_of(font_of(t, f, family), size)
 	for &w in f.widths {
 		w = 0xFFFF
 	}
@@ -103,10 +110,83 @@ face_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> ^Face {
 	return f
 }
 
-// How much wider a letter is that is drawn twice, as there is no bold font for it
+// Whether letters are drawn twice, as there is no bold font for them. https://www.w3.org/TR/css-fonts-4/#font-synthesis-weight
+@(private)
+is_doubled :: #force_inline proc "contextless" (f: ^Face, s: ^css.Style) -> bool {
+	return is_strong(s) && !f.strong && s.word[.Synthesis_Weight] != .None
+}
+
+// Whether they are made to lean: no font here does by itself. https://www.w3.org/TR/css-fonts-4/#font-synthesis-style
+@(private)
+is_leaning :: #force_inline proc "contextless" (s: ^css.Style) -> bool {
+	style, made := s.word[.Font_Style], s.word[.Synthesis_Style]
+	return style != .Normal && made != .None && (style == .Oblique || made != .Oblique_Only)
+}
+
+// How much wider a letter is that is drawn twice
 @(private)
 strong_more :: #force_inline proc "contextless" (f: ^Face, s: ^css.Style) -> int {
-	return int(f.size) * 64 / STRONG if is_strong(s) && !f.strong else 0
+	return int(f.size) * 64 / STRONG if is_doubled(f, s) else 0
+}
+
+// How a text is written. No font here has small capitals, so they are made from larger ones.
+// https://www.w3.org/TR/css-fonts-4/#font-variant-caps-prop
+@(private)
+Writing :: struct {
+	face:    ^Face,
+	capital: ^Face, // for those, or nil if there are none
+	caps:    css.Word, // which letters are such ones
+	letter, space, capital_gap: int, // what comes behind each of them
+}
+
+// One letter of it
+@(private)
+Letter :: struct {
+	face:  ^Face,
+	char:  rune, // what stands for it
+	times: int, // so often
+	wide:  int, // all of it, with what comes behind
+}
+
+@(private)
+writing_of :: proc "contextless" (t: ^Type, s: ^css.Style) -> (w: Writing) {
+	w.face, w.caps = face_of(t, s), s.word[.Font_Caps]
+	w.letter, w.space = gaps_of(w.face, s)
+	if w.caps != .Normal && w.caps != .Titling_Caps && s.word[.Synthesis_Caps] != .None {
+		w.capital = face_at(t, s.family, face_size(s.used * CAPITAL), w.face.strong)
+		w.capital_gap, _ = gaps_of(w.capital, s)
+	}
+	return
+}
+
+@(private)
+letter_of :: #force_inline proc "contextless" (t: ^Type, w: ^Writing, c: rune) -> (l: Letter) {
+	l = {w.face, c, 1, w.space if is_gap(c) else w.letter}
+	if w.capital != nil {
+		letter_small(w, &l)
+	}
+	l.wide = (l.wide + char_width(t, l.face, l.char)) * l.times
+	return
+}
+
+// Makes a small capital of a letter that is to be one.
+@(private = "file")
+letter_small :: proc "contextless" (w: ^Writing, l: ^Letter) {
+	SHARP_S :: 'ß' // which has no capital of its own but two of another letter
+	upper := unicode.upper_of(l.char)
+	is_small := l.char == SHARP_S || upper != l.char
+	if w.caps == .Unicase {
+		is_small = !is_small && unicode.lower_of(l.char) != l.char
+	} else if w.caps == .All_Small_Caps || w.caps == .All_Petite_Caps {
+		is_small ||= unicode.lower_of(l.char) != l.char
+	}
+	if !is_small {
+		return
+	}
+	l.face, l.char, l.wide = w.capital, upper, w.capital_gap
+	if upper == SHARP_S {
+		l.char, l.times = 'S', 2
+	}
 }
 
 @(private)
@@ -169,7 +249,7 @@ char_width :: proc "contextless" (t: ^Type, f: ^Face, char: rune) -> int {
 // A size of 0 is how some pages keep a text for those who hear it.
 @(private)
 is_hidden :: #force_inline proc "contextless" (s: ^css.Style) -> bool {
-	return s.size < 0.5
+	return s.used < 0.5
 }
 
 // How wide a text is, in 1/64 of a pixel
@@ -181,14 +261,13 @@ text_wide :: proc "contextless" (t: ^Type, s: ^css.Style, text: string) -> (sum:
 	if s.family == .Icons {
 		return int(s.size * 64) if text != "" && text[0] > ' ' else 0
 	}
-	f := face_of(t, s)
-	letter, space := gaps_of(f, s)
+	w := writing_of(t, s)
 	for at := 0; at < len(text); {
 		c := layout.char_next(text, &at)
 		if layout.is_unseen(c) {
 			continue
 		}
-		sum += char_width(t, f, c) + (space if is_gap(c) else letter)
+		sum += letter_of(t, &w, c).wide
 	}
 	return
 }
@@ -250,7 +329,7 @@ text_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, x, y
 	if is_hidden(s) || s.family == .Icons {
 		return
 	}
-	f := face_of(t, s)
+	w := writing_of(t, s)
 	pen := x
 	for end := len(text); end > 0; { // Turned: from the left as well, so each letter with the signs on it by itself
 		start := 0
@@ -259,7 +338,7 @@ text_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, x, y
 			pen += text_wide(t, s, text[start:end])
 		}
 		right := pen
-		if !letters_draw(t, to, s, f, &pen, y, text[start:end], color, turned) {
+		if !letters_draw(t, to, s, &w, &pen, y, text[start:end], color, turned) {
 			return
 		}
 		pen = right if turned else pen
@@ -286,9 +365,8 @@ letter_start :: proc "contextless" (text: string) -> (at: int) {
 
 // Draws from the pen on, or to the left of it. False if all that follows is beyond the right side.
 @(private = "file")
-letters_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, f: ^Face, x: ^int, y: int, text: string, color: u32, turned: bool) -> bool {
-	strong, leans := is_strong(s) && !f.strong, s.word[.Font_Style] != .Normal
-	letter, space := gaps_of(f, s)
+letters_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, w: ^Writing, x: ^int, y: int, text: string, color: u32, turned: bool) -> bool {
+	strong, leans := is_doubled(w.face, s), is_leaning(s)
 	pen := x^
 	defer x^ = pen
 	last := 0 // Turned: how wide the letter is that a sign stands on
@@ -297,24 +375,32 @@ letters_draw :: proc "contextless" (t: ^Type, to: draw.Surface, s: ^css.Style, f
 		if layout.is_unseen(c) {
 			continue
 		}
-		wide := char_width(t, f, c) + (space if is_gap(c) else letter)
+		l := letter_of(t, w, c)
 		place := pen
 		if turned {
-			pen -= wide
+			pen -= l.wide
 			place = pen
 			if layout.hangs(c) { // https://www.unicode.org/reports/tr9/tr9-51.html#L3
 				place += last
 			} else {
-				last = wide
-				c = layout.mirrored(c)
+				last = l.wide
+				l.char = layout.mirrored(l.char)
 			}
 		} else {
-			pen += wide
+			pen += l.wide
 		}
+		f := l.face
+		c = l.char
 		if (c > ' ' || is_control(c)) && c != 0xA0 && !(c >= 0xE000 && c <= 0xF8FF) { // those are only in fonts of the page
-			if left := place >> 6; left > to.clip.x + to.clip.w {
-				return false
-			} else if left > to.clip.x - 400 && !is_lost_space(t, f, c) {
+			for _ in 0 ..< l.times {
+				defer place += l.wide / l.times
+				left := place >> 6
+				if left > to.clip.x + to.clip.w {
+					return false
+				}
+				if left <= to.clip.x - 400 || is_lost_space(t, f, c) {
+					continue
+				}
 				if g := glyph_get(t, f, c); g != nil && g.width > 0 {
 					glyph_show(t, to, g, (place + 32) >> 6, y, color, strong, leans)
 					if font.g_drawn != nil { // somebody wants to know what the page shows

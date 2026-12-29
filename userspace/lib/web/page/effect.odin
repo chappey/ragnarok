@@ -334,9 +334,9 @@ Text_Shadows :: struct {
 @(private)
 shadows_find :: proc "contextless" (p: ^Page, s: ^css.Style) -> ^Text_Shadows {
 	m := &p.shadows
-	if m.of.text_shadow != s.text_shadow || m.of.size != s.size || m.of.color[.Color] != s.color[.Color] || m.of.near != s.near || m.of.line != s.line || m.of.line_factor != s.line_factor {
+	if m.of.text_shadow != s.text_shadow || m.of.size != s.size || m.of.used != s.used || m.of.color[.Color] != s.color[.Color] || m.of.near != s.near || m.of.line != s.line || m.of.line_factor != s.line_factor {
 		m.of.text_shadow, m.of.size, m.of.color[.Color], m.of.near = s.text_shadow, s.size, s.color[.Color], s.near
-		m.of.line, m.of.line_factor = s.line, s.line_factor
+		m.of.line, m.of.line_factor, m.of.used = s.line, s.line_factor, s.used
 		m.count = css.text_shadows_of(&p.c, s, &m.all)
 		m.reach = css.shadow_reach(&p.c, s, true)
 	}
