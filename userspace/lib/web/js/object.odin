@@ -203,7 +203,7 @@ find_own :: proc "contextless" (vm: ^VM, o: ^Object, key: Value) -> (found: Foun
 	case .View:
 		if index, is_number := view_key(vm, key); is_number {
 			value, has := view_load(vm, (^View)(o), index)
-			return {value = value, flags = PLAIN}, has
+			return {value = value, flags = view_flags((^View)(o))}, has
 		}
 	case .Proxy:
 		return proxy_find(vm, o, key)
@@ -495,6 +495,9 @@ set_from :: proc "contextless" (vm: ^VM, begin: ^Object, this, key, value: Value
 		}
 		if from.kind == .View {
 			if index, is_number := view_key(vm, key); is_number {
+				if (^View)(from).buffer.is_immutable { // whether there is such an item or not
+					return refuse(vm, strict, "Cannot assign to read only property '%s' of object", key_text(key, buffer[:]))
+				}
 				if o == from {
 					return true, view_store(vm, (^View)(o), index, value)
 				}
@@ -518,6 +521,9 @@ set_from :: proc "contextless" (vm: ^VM, begin: ^Object, this, key, value: Value
 		if is_end { // at a typed array, which can be the one that gets the value
 			for from = from.proto; from.kind != .View; {
 				from = from.proto
+			}
+			if (^View)(from).buffer.is_immutable {
+				return refuse(vm, strict, "Cannot assign to read only property '%s' of object", key_text(key, buffer[:]))
 			}
 			if o == from {
 				index, _ := view_key(vm, key)
@@ -674,8 +680,9 @@ define_own :: proc "contextless" (vm: ^VM, o: ^Object, key, value: Value, flags:
 	}
 	if o.kind == .View {
 		// https://262.ecma-international.org/16.0/#sec-typedarray-defineownproperty
+		// What an immutable one has already is no change, which `descriptor_apply` has seen.
 		if index, is_number := view_key(vm, key); is_number {
-			if count, _ := view_count((^View)(o)); index < 0 || index >= count || flags != PLAIN {
+			if count, _ := view_count((^View)(o)); index < 0 || index >= count || flags != PLAIN || (^View)(o).buffer.is_immutable {
 				return refuse(vm, strict, "Cannot define property: %s", key_text(key, buffer[:]))
 			}
 			return true, view_store(vm, (^View)(o), index, value)

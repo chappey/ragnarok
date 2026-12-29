@@ -18,6 +18,10 @@ Pack_Tag :: enum u8 {Undefined, Null, False, True, Number, Text, Wide_Text, Big_
 @(private="file")
 Pack_Kind :: enum u8 {Object, Array, Map, Set, Date, Wrapper, Regexp, Error, Buffer, View, Data_View}
 
+// In place of how long a buffer can become, which is never as much
+@(private="file") MOST_FIXED     :: max(u32)
+@(private="file") MOST_IMMUTABLE :: max(u32) - 1
+
 @(private="file", rodata)
 PACK_KINDS := #partial [Kind]Pack_Kind {
 	.Object = .Object, .Array = .Array, .Map = .Map, .Set = .Set, .Date = .Date, .Wrapper = .Wrapper, .Regexp = .Regexp, .Error = .Error,
@@ -171,7 +175,7 @@ object_pack :: proc "contextless" (p: ^Packer, o: ^Object) -> bool {
 			return throw_named(p.vm, "DataCloneError", "A SharedArrayBuffer could not be cloned")
 		}
 		put(p, b.length)
-		put(p, b.most if b.is_resizable else max(u32))
+		put(p, b.most if b.is_resizable else MOST_IMMUTABLE if b.is_immutable else MOST_FIXED)
 		return put_bytes(p, b.bytes, int(b.length))
 	case .View, .Data_View:
 		v := (^View)(o)
@@ -360,11 +364,13 @@ object_make :: proc "contextless" (p: ^Unpacker) -> (o: ^Object, ok: bool) {
 	case .Buffer:
 		length, most := int(take(p, u32) or_return), take(p, u32) or_return
 		bytes := take_bytes(p, length) or_return
-		if most != max(u32) && int(most) < length {
+		is_resizable := most < MOST_IMMUTABLE
+		if is_resizable && int(most) < length {
 			return nil, damaged(vm)
 		}
-		b := buffer_new(vm, length, int(most) if most != max(u32) else -1) or_return
+		b := buffer_new(vm, length, int(most) if is_resizable else -1) or_return
 		copy(b.bytes[:b.length], bytes)
+		b.is_immutable = most == MOST_IMMUTABLE
 		o = b
 	case .View, .Data_View:
 		value_skip(p) or_return

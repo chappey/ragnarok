@@ -35,11 +35,12 @@ Base64_Options :: struct {
 
 // https://262.ecma-international.org/17.0/#sec-validateuint8array
 @(private="file")
-this_bytes :: proc "contextless" (vm: ^VM, this: Value) -> (v: ^View, ok: bool) {
+this_bytes :: proc "contextless" (vm: ^VM, this: Value, is_written := false) -> (v: ^View, ok: bool) {
 	if !is_object(this) || as_object(this).kind != .View || (^View)(as_object(this)).item != .Uint8 {
 		return nil, throw_type(vm, "this is not a Uint8Array")
 	}
-	return (^View)(as_object(this)), true
+	v = (^View)(as_object(this))
+	return v, !is_written || mutable_check(vm, v.buffer)
 }
 
 @(private="file")
@@ -197,7 +198,7 @@ bytes_from_hex :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 
 @(private="file")
 bytes_set_base64 :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	this_bytes(vm, this) or_return
+	this_bytes(vm, this, is_written = true) or_return
 	s := digits_check(vm, arg(args, 0)) or_return
 	o := options_read(vm, arg(args, 1)) or_return
 	v, count := view_check(vm, this) or_return
@@ -207,7 +208,7 @@ bytes_set_base64 :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 
 @(private="file")
 bytes_set_hex :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	this_bytes(vm, this) or_return
+	this_bytes(vm, this, is_written = true) or_return
 	s := digits_check(vm, arg(args, 0)) or_return
 	v, _ := view_check(vm, this) or_return
 	read := hex_read(vm, s, view_bytes(v)) or_return

@@ -1217,7 +1217,7 @@ run :: proc "contextless" (vm: ^VM) -> bool {
 								a.items[index] = value
 								found = true
 							}
-						} else if a.kind == .View && is_number(value) && !is_big_item((^View)(a).item) {
+						} else if a.kind == .View && is_number(value) && !is_big_item((^View)(a).item) && !(^View)(a).buffer.is_immutable {
 							view_put((^View)(as_object(at[0])), int(as_int(at[1])), transmute(u64)as_number(value))
 							found = as_int(at[1]) >= 0
 						}

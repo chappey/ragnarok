@@ -44,9 +44,9 @@ atomics_make :: proc "contextless" (vm: ^VM) -> (made: Value, ok: bool) {
 // https://262.ecma-international.org/17.0/#sec-validateintegertypedarray
 // https://262.ecma-international.org/17.0/#sec-validateatomicaccess
 @(private="file")
-atomic_at :: proc "contextless" (vm: ^VM, args: []Value, is_waiting := false, is_shared := false) -> (v: ^View, index: int, ok: bool) {
+atomic_at :: proc "contextless" (vm: ^VM, args: []Value, is_waiting := false, is_shared := false, is_written := false) -> (v: ^View, index: int, ok: bool) {
 	count: int
-	v, count = view_check(vm, arg(args, 0)) or_return
+	v, count = view_check(vm, arg(args, 0), is_written) or_return
 	fits: bool
 	switch v.item {
 	case .Int32, .Big_Int64: fits = true
@@ -114,7 +114,7 @@ Atomic_Op :: enum u8 {
 // https://262.ecma-international.org/17.0/#sec-atomicreadmodifywrite
 @(private="file")
 atomic_change :: proc "contextless" (vm: ^VM, args: []Value, op: Atomic_Op) -> (result: Value, ok: bool) {
-	v, index := atomic_at(vm, args) or_return
+	v, index := atomic_at(vm, args, is_written = true) or_return
 	b, _ := atomic_read(vm, v, arg(args, 2)) or_return
 	atomic_check(vm, v, index) or_return
 	result = item_get(vm, v, index) or_return
@@ -180,7 +180,7 @@ atomics_xor :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 // https://262.ecma-international.org/17.0/#sec-atomics.compareexchange
 @(private="file")
 atomics_compare_exchange :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	v, index := atomic_at(vm, args) or_return
+	v, index := atomic_at(vm, args, is_written = true) or_return
 	expected, _ := atomic_read(vm, v, arg(args, 2)) or_return
 	replacement, _ := atomic_read(vm, v, arg(args, 3)) or_return
 	atomic_check(vm, v, index) or_return
@@ -204,7 +204,7 @@ atomics_load :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 // https://262.ecma-international.org/17.0/#sec-atomics.store
 @(private="file")
 atomics_store :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	v, index := atomic_at(vm, args) or_return
+	v, index := atomic_at(vm, args, is_written = true) or_return
 	bits: u64
 	bits, result = atomic_read(vm, v, arg(args, 2)) or_return
 	atomic_check(vm, v, index) or_return

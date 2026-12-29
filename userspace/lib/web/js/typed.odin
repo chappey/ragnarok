@@ -150,8 +150,9 @@ view_new :: proc "contextless" (vm: ^VM, item: View_Item, count: int, proto: ^Ob
 }
 
 // https://262.ecma-international.org/16.0/#sec-validatetypedarray
+// https://tc39.es/proposal-immutable-arraybuffer/#sec-validatetypedarray
 @(private)
-view_check :: proc "contextless" (vm: ^VM, this: Value) -> (v: ^View, count: int, ok: bool) {
+view_check :: proc "contextless" (vm: ^VM, this: Value, is_written := false) -> (v: ^View, count: int, ok: bool) {
 	if !is_object(this) || as_object(this).kind != .View {
 		return nil, 0, throw_type(vm, "this is not a typed array")
 	}
@@ -161,16 +162,16 @@ view_check :: proc "contextless" (vm: ^VM, this: Value) -> (v: ^View, count: int
 	if !is_there {
 		return nil, 0, throw_type(vm, "The typed array is outside the bounds of its buffer")
 	}
-	return v, count, true
+	return v, count, !is_written || mutable_check(vm, v.buffer)
 }
 
 // By a constructor of the script, perhaps, which has to give one with that many items at least.
 // https://262.ecma-international.org/16.0/#sec-typedarraycreatefromconstructor
 @(private="file")
-view_by :: proc "contextless" (vm: ^VM, class: Value, args: []Value, count := 0) -> (v: ^View, ok: bool) {
+view_by :: proc "contextless" (vm: ^VM, class: Value, args: []Value, count := 0, is_written := true) -> (v: ^View, ok: bool) {
 	made := construct(vm, class, args, class) or_return
 	there: int
-	v, there = view_check(vm, made) or_return
+	v, there = view_check(vm, made, is_written) or_return
 	return v, there >= count || throw_type(vm, "The constructor gave a typed array that is too short")
 }
 
@@ -198,9 +199,9 @@ species_of :: proc "contextless" (vm: ^VM, o, usual: Value) -> (class: Value, ok
 
 // https://262.ecma-international.org/16.0/#typedarray-species-create
 @(private="file")
-view_species :: proc "contextless" (vm: ^VM, v: ^View, args: []Value, count := 0) -> (made: ^View, ok: bool) {
+view_species :: proc "contextless" (vm: ^VM, v: ^View, args: []Value, count := 0, is_written := true) -> (made: ^View, ok: bool) {
 	class := species_of(vm, object_value(v), item_class(vm, v.item)) or_return
-	made = view_by(vm, class, args, count) or_return
+	made = view_by(vm, class, args, count, is_written) or_return
 	return made, content_check(vm, made, v)
 }
 
@@ -448,6 +449,7 @@ typed_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 	if !is_object(this) || as_object(this).kind != .View {
 		return UNDEFINED, throw_type(vm, "this is not a typed array")
 	}
+	mutable_check(vm, (^View)(as_object(this)).buffer) or_return
 	at := to_index(vm, arg(args, 1), -1, 1 << 53) or_return
 	if at < 0 {
 		return UNDEFINED, throw_range(vm, "offset is out of bounds")
@@ -536,14 +538,14 @@ typed_subarray :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	is_rest := v.is_tracking && arg(args, 1) == UNDEFINED
 	to := to_place(vm, arg(args, 1), length, length) or_return
 	list := [3]Value{object_value(v.buffer), count_value(int(v.offset) + from << ITEM_SHIFTS[v.item]), count_value(max(to - from, 0))}
-	made := view_species(vm, v, list[:2 if is_rest else 3]) or_return
+	made := view_species(vm, v, list[:2 if is_rest else 3], is_written = false) or_return
 	return object_value(made), true
 }
 
 // https://262.ecma-international.org/16.0/#sec-%typedarray%.prototype.copywithin
 @(private="file")
 typed_copy_within :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	v, length := view_check(vm, this) or_return
+	v, length := view_check(vm, this, is_written = true) or_return
 	to := to_place(vm, arg(args, 0), length, 0) or_return
 	from := to_place(vm, arg(args, 1), length, 0) or_return
 	end := to_place(vm, arg(args, 2), length, length) or_return
@@ -564,7 +566,7 @@ typed_copy_within :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 // https://262.ecma-international.org/16.0/#sec-%typedarray%.prototype.fill
 @(private="file")
 typed_fill :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	v, length := view_check(vm, this) or_return
+	v, length := view_check(vm, this, is_written = true) or_return
 	bits := item_bits(vm, v.item, arg(args, 0)) or_return
 	from := to_place(vm, arg(args, 1), length, 0) or_return
 	to := to_place(vm, arg(args, 2), length, length) or_return
@@ -715,7 +717,7 @@ sort_into :: proc "contextless" (vm: ^VM, v, to: ^View, count: int, f: Value) ->
 @(private="file")
 typed_sort :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	order_check(vm, arg(args, 0)) or_return
-	v, count := view_check(vm, this) or_return
+	v, count := view_check(vm, this, is_written = true) or_return
 	return this, sort_into(vm, v, v, count, arg(args, 0))
 }
 

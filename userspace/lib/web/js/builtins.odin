@@ -702,8 +702,9 @@ close_object :: proc "contextless" (vm: ^VM, v: Value, frozen: bool) -> bool {
 		return true
 	}
 	// The items of a typed array can always be written: https://262.ecma-international.org/16.0/#sec-typedarray-defineownproperty
+	// Those of an immutable buffer never can, so they are frozen from the start.
 	count := 0
-	if o.kind == .View {
+	if o.kind == .View && !(^View)(o).buffer.is_immutable {
 		count, _ = view_count((^View)(o))
 	}
 	if host_changes(o) || view_changes(o) || count > 0 {
@@ -783,7 +784,7 @@ is_closed_ordinary :: proc "contextless" (o: ^Object, frozen: bool) -> bool {
 	if o.kind == .Arguments && (^Array)(o).count > 0 {
 		return false
 	}
-	if o.kind == .View {
+	if o.kind == .View && !(^View)(o).buffer.is_immutable {
 		if count, _ := view_count((^View)(o)); count > 0 {
 			return false
 		}

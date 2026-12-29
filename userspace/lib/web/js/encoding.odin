@@ -141,6 +141,7 @@ encoder_into :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	if !is_object(to) || as_object(to).kind != .View || (^View)(as_object(to)).item != .Uint8 {
 		return UNDEFINED, throw_type(vm, "The second argument is not a Uint8Array")
 	}
+	mutable_check(vm, (^View)(as_object(to)).buffer) or_return
 	read, written := units_encode(vm, s, view_bytes((^View)(as_object(to)))) or_return
 	o := plain_new(vm)
 	(o != nil) or_return
@@ -478,6 +479,7 @@ crypto_values :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 	if (^View)(as_object(v)).buffer.is_shared { // Web IDL: a view of one needs [AllowShared]
 		return UNDEFINED, throw_type(vm, "The array shows a SharedArrayBuffer")
 	}
+	mutable_check(vm, (^View)(as_object(v)).buffer) or_return
 	item := (^View)(as_object(v)).item
 	if as_object(v).kind == .Data_View || item >= .Float16 && item <= .Float64 {
 		return UNDEFINED, throw_named(vm, "TypeMismatchError", "The array does not have whole numbers")

@@ -88,7 +88,7 @@ transfers_read :: proc "contextless" (c: ^Cloner, options: Value) -> (moved: ^Ar
 	}
 	for v in moved.items[:moved.count] {
 		vm.temps_count = mark
-		if !is_buffer(v) || (^Buffer)(as_object(v)).is_detached || table_find(&c.seen.table, v) != nil {
+		if !vm_can_detach(v) || table_find(&c.seen.table, v) != nil {
 			return nil, clone_refuse(vm, "A value in the transfer list")
 		}
 		into := buffer_new(vm, 0) or_return
@@ -165,6 +165,12 @@ value_clone :: proc "contextless" (c: ^Cloner, v: Value) -> (copy: Value, ok: bo
 			if made == nil && vm.error == .None {
 				return UNDEFINED, clone_refuse(vm, "A SharedArrayBuffer that can grow")
 			}
+			break
+		}
+		if b.is_immutable { // Nobody can tell that both have the same bytes.
+			into := buffer_new(vm, 0) or_return
+			into.bytes, into.length, into.most, into.is_immutable = b.bytes, b.length, b.most, true
+			made = into
 			break
 		}
 		into := buffer_new(vm, int(b.length), int(b.most) if b.is_resizable else -1) or_return

@@ -432,9 +432,9 @@ typed_share :: proc "contextless" (vm: ^VM, proto: ^Object) -> bool {
 
 // What a method is called on, and how many items that has
 @(private="file")
-span_of :: proc "contextless" (vm: ^VM, this: Value) -> (o: ^Object, length: int, ok: bool) {
+span_of :: proc "contextless" (vm: ^VM, this: Value, is_written := false) -> (o: ^Object, length: int, ok: bool) {
 	if vm.callee.data[0] == int_value(TYPED) {
-		return view_check(vm, this)
+		return view_check(vm, this, is_written)
 	}
 	o = to_object(vm, this) or_return
 	length = length_of(vm, object_value(o)) or_return
@@ -1149,7 +1149,7 @@ array_fill :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 
 @(private="file")
 array_reverse :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	o, length := span_of(vm, this) or_return
+	o, length := span_of(vm, this, is_written = true) or_return
 	mark := vm.temps_count
 	for i in 0 ..< length / 2 {
 		vm.temps_count = mark

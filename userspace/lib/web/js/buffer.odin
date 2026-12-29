@@ -28,6 +28,7 @@ Buffer :: struct {
 	is_resizable: bool,
 	is_detached:  bool, // its bytes are now those of another one
 	is_shared:    bool, // a SharedArrayBuffer: shared.odin. It never loses its bytes nor gets smaller
+	is_immutable: bool, // from when it is made on. Whoever writes for a script has to ask, as `view_put` does not
 }
 
 // An array of numbers or BigInts in a buffer, or a DataView
@@ -103,13 +104,13 @@ vm_bytes :: proc "contextless" (v: Value) -> (bytes: []u8, ok: bool) {
 }
 
 vm_can_detach :: proc "contextless" (v: Value) -> bool {
-	return is_buffer(v) && !(^Buffer)(as_object(v)).is_detached
+	return is_buffer(v) && !(^Buffer)(as_object(v)).is_detached && !(^Buffer)(as_object(v)).is_immutable
 }
 
-// Takes the bytes away, as when they are sent to somebody else.
+// Takes the bytes away, as when they are sent to somebody else. False if it is no buffer that can lose them.
 // https://262.ecma-international.org/16.0/#sec-detacharraybuffer
 vm_detach :: proc "contextless" (v: Value) -> bool {
-	if !is_buffer(v) {
+	if !is_buffer(v) || (^Buffer)(as_object(v)).is_immutable {
 		return false
 	}
 	buffer_detach((^Buffer)(as_object(v)))
@@ -190,8 +191,10 @@ to_size :: proc "contextless" (vm: ^VM, v: Value, what: string) -> (size: int, o
 BUFFER_METHODS := [?]Method {
 	{"resize", buffer_resize, 1}, // 15th edition, with the two that transfer
 	{"slice", buffer_slice, 2},
+	{"sliceToImmutable", buffer_slice_immutable, 2}, // https://tc39.es/proposal-immutable-arraybuffer/, with the one below
 	{"transfer", buffer_transfer, 0},
 	{"transferToFixedLength", buffer_transfer_fixed, 0},
+	{"transferToImmutable", buffer_transfer_immutable, 0},
 }
 
 @(private="file", rodata)
@@ -201,13 +204,15 @@ BUFFER_STATICS := [?]Method{{"isView", buffer_is_view, 1}}
 Buffer_Field :: enum i32 {
 	Byte_Length,
 	Detached,
+	Immutable,
 	Max_Byte_Length,
 	Resizable,
 }
 
 @(private="file", rodata)
 BUFFER_FIELDS := [Buffer_Field]string {
-	.Byte_Length = "byteLength", .Detached = "detached", .Max_Byte_Length = "maxByteLength", .Resizable = "resizable",
+	.Byte_Length = "byteLength", .Detached = "detached", .Immutable = "immutable", .Max_Byte_Length = "maxByteLength",
+	.Resizable = "resizable",
 }
 
 @(private)
@@ -232,6 +237,12 @@ this_buffer :: proc "contextless" (vm: ^VM, this: Value) -> (b: ^Buffer, ok: boo
 @(private="file")
 attached_check :: proc "contextless" (vm: ^VM, b: ^Buffer) -> bool {
 	return !b.is_detached || throw_type(vm, "Cannot perform this on a detached ArrayBuffer")
+}
+
+// Before the arguments are converted, and for any number of bytes, also none
+@(private)
+mutable_check :: proc "contextless" (vm: ^VM, b: ^Buffer) -> bool {
+	return !b.is_immutable || throw_type(vm, "Cannot change an immutable ArrayBuffer")
 }
 
 // How long it may become, or -1 if that is not said
@@ -276,6 +287,7 @@ buffer_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	switch Buffer_Field(as_int(vm.callee.data[0])) {
 	case .Byte_Length:     result = count_value(int(b.length))
 	case .Detached:        result = bool_value(b.is_detached)
+	case .Immutable:       result = bool_value(b.is_immutable)
 	case .Max_Byte_Length: result = count_value(int(b.most))
 	case .Resizable:       result = bool_value(b.is_resizable)
 	}
@@ -295,6 +307,7 @@ buffer_slice :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	made := construct(vm, class, {count_value(count)}, class) or_return
 	into := this_buffer(vm, made) or_return
 	attached_check(vm, into) or_return
+	mutable_check(vm, into) or_return
 	if into == b || int(into.length) < count {
 		return UNDEFINED, throw_type(vm, "The species constructor gave the wrong ArrayBuffer")
 	}
@@ -305,6 +318,29 @@ buffer_slice :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 		intrinsics.mem_copy_non_overlapping(into.bytes, b.bytes[from:], count)
 	}
 	return made, true
+}
+
+// Unlike `slice` it asks for no constructor, and what became too short meanwhile is a mistake.
+// https://tc39.es/proposal-immutable-arraybuffer/#sec-arraybuffer.prototype.slicetoimmutable
+@(private="file")
+buffer_slice_immutable :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	b := this_buffer(vm, this) or_return
+	attached_check(vm, b) or_return
+	length := int(b.length)
+	from := to_place(vm, arg(args, 0), length, 0) or_return
+	to := to_place(vm, arg(args, 1), length, length) or_return
+	attached_check(vm, b) or_return
+	if to > int(b.length) {
+		return UNDEFINED, throw_range(vm, "The ArrayBuffer became too short")
+	}
+	count := max(to - from, 0)
+	made := buffer_new(vm, count) or_return
+	if count > 0 {
+		burn(vm, count >> 8) or_return
+		intrinsics.mem_copy_non_overlapping(made.bytes, b.bytes[from:], count)
+	}
+	made.is_immutable = true
+	return object_value(made), true
 }
 
 // What is cut off is 0 when it comes back.
@@ -331,13 +367,14 @@ buffer_resize :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 
 // https://262.ecma-international.org/16.0/#sec-arraybuffercopyanddetach
 @(private="file")
-transferred :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_fixed: bool) -> (result: Value, ok: bool) {
+transferred :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_fixed: bool, is_immutable := false) -> (result: Value, ok: bool) {
 	b := this_buffer(vm, this) or_return
 	length := int(b.length)
 	if arg(args, 0) != UNDEFINED {
 		length = to_size(vm, args[0], "array buffer length") or_return
 	}
 	attached_check(vm, b) or_return
+	mutable_check(vm, b) or_return
 	most := int(b.most) if b.is_resizable && !is_fixed else -1
 	if most >= 0 && length > most {
 		return UNDEFINED, throw_range(vm, "Invalid array buffer length")
@@ -345,6 +382,7 @@ transferred :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_fixed
 	if length == int(b.length) && (most >= 0) == b.is_resizable {
 		made := buffer_new(vm, 0) or_return
 		buffer_move(b, made)
+		made.is_immutable = is_immutable
 		return object_value(made), true
 	}
 	made := buffer_new(vm, length, most) or_return
@@ -354,6 +392,7 @@ transferred :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_fixed
 		intrinsics.mem_copy_non_overlapping(made.bytes, b.bytes, count)
 	}
 	buffer_detach(b)
+	made.is_immutable = is_immutable
 	return object_value(made), true
 }
 
@@ -365,6 +404,12 @@ buffer_transfer :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 @(private="file")
 buffer_transfer_fixed :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	return transferred(vm, this, args, true)
+}
+
+// https://tc39.es/proposal-immutable-arraybuffer/#sec-arraybuffer.prototype.transfertoimmutable
+@(private="file")
+buffer_transfer_immutable :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	return transferred(vm, this, args, true, is_immutable = true)
 }
 
 // -- What a view shows --
@@ -393,6 +438,12 @@ view_count :: #force_inline proc "contextless" (v: ^View) -> (count: int, is_the
 view_bytes :: proc "contextless" (v: ^View) -> []u8 {
 	count, _ := view_count(v)
 	return v.buffer.bytes[v.offset:][:count << ITEM_SHIFTS[v.item]] if count > 0 else nil
+}
+
+// The attributes of each item
+@(private)
+view_flags :: #force_inline proc "contextless" (v: ^View) -> Property_Flags {
+	return {.Enumerable} if v.buffer.is_immutable else PLAIN
 }
 
 // Not `has` either if there is no memory for a BigInt, which is in `VM.error` then.
@@ -677,6 +728,7 @@ data_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 @(private="file")
 data_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	v := this_data(vm, this) or_return
+	mutable_check(vm, v.buffer) or_return
 	index := to_size(vm, arg(args, 0), "offset") or_return
 	bits := item_bits(vm, View_Item(as_int(vm.callee.data[0])), arg(args, 1)) or_return
 	at, item := data_at(vm, v, index) or_return
