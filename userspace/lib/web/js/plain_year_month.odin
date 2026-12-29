@@ -35,19 +35,19 @@ make_one :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	}
 	numbers: [2]int
 	numbers_read(vm, args, 2, numbers[:]) or_return
-	calendar_argument(vm, arg(args, 2)) or_return
+	calendar := calendar_argument(vm, arg(args, 2)) or_return
 	day := 1
 	if v := arg(args, 3); v != UNDEFINED {
 		day = to_whole_finite(vm, v) or_return
 	}
 	date := date_regulate(vm, numbers[0], numbers[1], day, true) or_return
-	return plain_make(vm, .Plain_Year_Month, {date = date}, new_target)
+	return plain_make(vm, .Plain_Year_Month, {{date = date}, calendar}, new_target)
 }
 
 // Its first day, which has to be in range to count from there. That of the first month is not.
 @(private="file")
-first_day :: proc "contextless" (vm: ^VM, t: Iso_Date_Time) -> (d: Iso_Date, ok: bool) {
-	d = {t.date.year, t.date.month, 1}
+first_day :: proc "contextless" (vm: ^VM, t: Dated) -> (d: Iso_Date, ok: bool) {
+	d = month_first(t.calendar, t.date)
 	return d, date_check(vm, d)
 }
 
@@ -62,8 +62,8 @@ move :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_minus: bool)
 		return UNDEFINED, throw_range(vm, "Only years and months can be added to a month")
 	}
 	date := first_day(vm, t) or_return
-	date = date_add(vm, date, s.date, rejects) or_return
-	return plain_make(vm, .Plain_Year_Month, {date = date})
+	date = date_add(vm, t.calendar, date, s.date, rejects) or_return
+	return plain_make(vm, .Plain_Year_Month, {{date = date}, t.calendar})
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-differencetemporalplainyearmonth
@@ -71,28 +71,29 @@ move :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_minus: bool)
 apart :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_since: bool) -> (result: Value, ok: bool) {
 	t := this_plain(vm, this, .Plain_Year_Month) or_return
 	other := to_plain(vm, arg(args, 0), .Plain_Year_Month) or_return
+	calendars_check(vm, t.calendar, other.calendar) or_return
 	d := difference_read(vm, arg(args, 1), is_since, {.Year, .Month}, .Month, .Year) or_return
 	s: Span
 	if t != other {
 		one := first_day(vm, t) or_return
 		two := first_day(vm, other) or_return
-		s = date_difference(vm, one, two, d, .Month) or_return
+		s = date_difference(vm, t.calendar, one, two, d, .Month) or_return
 	}
 	return plain_apart(vm, s, .Day, is_since)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-temporalyearmonthtostring
 @(private="file")
-text_of :: proc "contextless" (vm: ^VM, d: Iso_Date, shown: Calendar_Shown) -> (text: Value, ok: bool) {
+text_of :: proc "contextless" (vm: ^VM, t: Dated, shown: Calendar_Shown) -> (text: Value, ok: bool) {
 	b := builder(vm)
-	put_iso_year(&b, d.year)
+	put_iso_year(&b, t.date.year)
 	put_unit(&b, '-')
-	put_whole(&b, u64(d.month), 2)
-	if shown == .Always || shown == .Critical {
+	put_whole(&b, u64(t.date.month), 2)
+	if shown == .Always || shown == .Critical || t.calendar != .Iso8601 {
 		put_unit(&b, '-')
-		put_whole(&b, u64(d.day), 2)
+		put_whole(&b, u64(t.date.day), 2)
 	}
-	put_calendar(&b, shown)
+	put_calendar(&b, t.calendar, shown)
 	return builder_done(&b)
 }
 
@@ -156,14 +157,14 @@ to_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 	t := this_plain(vm, this, .Plain_Year_Month) or_return
 	options_check(vm, arg(args, 0)) or_return
 	shown := option_calendar(vm, arg(args, 0)) or_return
-	return text_of(vm, t.date, shown)
+	return text_of(vm, t, shown)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.plainyearmonth.prototype.tojson
 @(private="file")
 to_json :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	t := this_plain(vm, this, .Plain_Year_Month) or_return
-	return text_of(vm, t.date, .Auto)
+	return text_of(vm, t, .Auto)
 }
 
 // https://tc39.es/proposal-temporal/#sup-temporal.plainyearmonth.prototype.tolocalestring

@@ -62,26 +62,26 @@ zone_id :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 @(private="file")
 zoned :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	zone := zone_wanted(vm, arg(args, 0)) or_return
-	return zoned_new(vm, ns_now(vm), zone)
+	return zoned_new(vm, ns_now(vm), .Iso8601, zone)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.now.plaindatetimeiso
 @(private="file")
 date_time :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	t := read(vm, args) or_return
-	return plain_make(vm, .Plain_Date_Time, t)
+	return plain_make(vm, .Plain_Date_Time, {t = t})
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.now.plaindateiso
 @(private="file")
 date :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	t := read(vm, args) or_return
-	return plain_make(vm, .Plain_Date, {date = t.date})
+	return plain_make(vm, .Plain_Date, {t = {date = t.date}})
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.now.plaintimeiso
 @(private="file")
 time :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	t := read(vm, args) or_return
-	return plain_make(vm, .Plain_Time, {time = t.time})
+	return plain_make(vm, .Plain_Time, {t = {time = t.time}})
 }

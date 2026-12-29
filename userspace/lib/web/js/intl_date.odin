@@ -5,7 +5,8 @@ package js
 Intl.DateTimeFormat: https://402.ecma-international.org/12.0/#datetimeformat-objects
 
 It writes the times of Date, and those of Temporal as https://tc39.es/proposal-temporal/ has it. Here the options are read;
-intl_date_text.odin writes. The calendars are "gregory" and "iso8601", as Temporal has no others either. Any other becomes "gregory".
+intl_date_text.odin writes. The calendars are "gregory" and "iso8601", and any other becomes "gregory". So a date of Temporal in
+another calendar cannot be written: it never has the calendar of the format.
 */
 
 @(private="file")
@@ -330,9 +331,10 @@ style_shown :: proc "contextless" (r: ^Date_Rules) -> (s: Shown) {
 
 @(private="file")
 Time_Given :: struct {
-	kind:   Time_Kind,
-	number: f64,
-	ns:     i128, // of all others. If the kind has no time zone, as in UTC
+	kind:     Time_Kind,
+	calendar: Calendar,
+	number:   f64,
+	ns:       i128, // of all others. If the kind has no time zone, as in UTC
 }
 
 // https://tc39.es/proposal-temporal/#sec-todatetimeformattable
@@ -347,6 +349,7 @@ time_read :: proc "contextless" (vm: ^VM, v: Value) -> (t: Time_Given, ok: bool)
 			return {kind = .Instant, ns = (^Instant)(o).ns}, true
 		case .Plain_Date, .Plain_Time, .Plain_Date_Time, .Plain_Year_Month, .Plain_Month_Day:
 			plain := (^Plain)(o).t
+			t.calendar = plain.calendar
 			#partial switch o.kind {
 			case .Plain_Date:       t.kind = .Plain_Date
 			case .Plain_Time:       t.kind = .Plain_Time
@@ -392,6 +395,7 @@ date_text :: proc "contextless" (vm: ^VM, r: ^Date_Rules, first: Time_Given, las
 
 @(private="file")
 time_check :: proc "contextless" (vm: ^VM, r: ^Date_Rules, t: ^Time_Given) -> bool {
+	is_same := t.calendar == (.Iso8601 if r.is_iso else .Gregory)
 	#partial switch t.kind {
 	case .Number:
 		number := time_clip(t.number)
@@ -402,9 +406,9 @@ time_check :: proc "contextless" (vm: ^VM, r: ^Date_Rules, t: ^Time_Given) -> bo
 	case .Zoned:
 		return throw_type(vm, "A ZonedDateTime is formatted by its own toLocaleString")
 	case .Plain_Year_Month, .Plain_Month_Day: // Whether one is a whole one of another calendar depends on the day.
-		return r.is_iso || throw_range(vm, "The calendar is not that of the format")
+		return is_same || throw_range(vm, "The calendar is not that of the format")
 	}
-	return true
+	return is_same || t.calendar == .Iso8601 || throw_range(vm, "The calendar is not that of the format")
 }
 
 // Date.prototype.toLocaleString, toLocaleDateString and toLocaleTimeString. Without arguments there is nothing to read.
@@ -424,7 +428,7 @@ temporal_locale_text :: proc "contextless" (vm: ^VM, v: Value, args: []Value) ->
 	if o := as_object(v); o.kind == .Zoned_Date_Time {
 		z := (^Zoned)(o)^
 		r := locale_rules(vm, args, .Any, .Any, z.zone) or_return
-		return date_text(vm, &r, {kind = .Instant, ns = z.ns}, nil, false)
+		return date_text(vm, &r, {kind = .Instant, calendar = z.calendar, ns = z.ns}, nil, false)
 	}
 	t := time_read(vm, v) or_return
 	needs := Date_Needs.Date

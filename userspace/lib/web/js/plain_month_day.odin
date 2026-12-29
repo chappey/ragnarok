@@ -31,27 +31,27 @@ make_one :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	}
 	numbers: [2]int
 	numbers_read(vm, args, 2, numbers[:]) or_return
-	calendar_argument(vm, arg(args, 2)) or_return
+	calendar := calendar_argument(vm, arg(args, 2)) or_return
 	year := REFERENCE_YEAR
 	if v := arg(args, 3); v != UNDEFINED {
 		year = to_whole_finite(vm, v) or_return
 	}
 	date := date_regulate(vm, year, numbers[0], numbers[1], true) or_return
-	return plain_make(vm, .Plain_Month_Day, {date = date}, new_target)
+	return plain_make(vm, .Plain_Month_Day, {{date = date}, calendar}, new_target)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-temporalmonthdaytostring
 @(private="file")
-text_of :: proc "contextless" (vm: ^VM, d: Iso_Date, shown: Calendar_Shown) -> (text: Value, ok: bool) {
+text_of :: proc "contextless" (vm: ^VM, t: Dated, shown: Calendar_Shown) -> (text: Value, ok: bool) {
 	b := builder(vm)
-	if shown == .Always || shown == .Critical {
-		put_iso_year(&b, d.year)
+	if shown == .Always || shown == .Critical || t.calendar != .Iso8601 {
+		put_iso_year(&b, t.date.year)
 		put_unit(&b, '-')
 	}
-	put_whole(&b, u64(d.month), 2)
+	put_whole(&b, u64(t.date.month), 2)
 	put_unit(&b, '-')
-	put_whole(&b, u64(d.day), 2)
-	put_calendar(&b, shown)
+	put_whole(&b, u64(t.date.day), 2)
+	put_calendar(&b, t.calendar, shown)
 	return builder_done(&b)
 }
 
@@ -85,14 +85,14 @@ to_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 	t := this_plain(vm, this, .Plain_Month_Day) or_return
 	options_check(vm, arg(args, 0)) or_return
 	shown := option_calendar(vm, arg(args, 0)) or_return
-	return text_of(vm, t.date, shown)
+	return text_of(vm, t, shown)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.plainmonthday.prototype.tojson
 @(private="file")
 to_json :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	t := this_plain(vm, this, .Plain_Month_Day) or_return
-	return text_of(vm, t.date, .Auto)
+	return text_of(vm, t, .Auto)
 }
 
 // https://tc39.es/proposal-temporal/#sup-temporal.plainmonthday.prototype.tolocalestring

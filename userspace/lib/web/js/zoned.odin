@@ -10,6 +10,7 @@ import "lib:time"
 Zoned :: struct {
 	using object: Object,
 	zone:         Zone,
+	calendar:     Calendar,
 	ns:           i128, // since 1970, in UTC
 }
 
@@ -56,12 +57,12 @@ zoned_setup :: proc "contextless" (vm: ^VM, temporal: ^Object) -> bool {
 
 // https://tc39.es/proposal-temporal/#sec-temporal-createtemporalzoneddatetime
 @(private)
-zoned_new :: proc "contextless" (vm: ^VM, ns: i128, zone: Zone, new_target := UNDEFINED) -> (v: Value, ok: bool) {
+zoned_new :: proc "contextless" (vm: ^VM, ns: i128, calendar: Calendar, zone: Zone, new_target := UNDEFINED) -> (v: Value, ok: bool) {
 	instant_check(vm, ns) or_return
 	proto := proto_for(vm, new_target, .Zoned_Date_Time) or_return
 	z := object_new(vm, Zoned, .Zoned_Date_Time, proto)
 	(z != nil) or_return
-	z.ns, z.zone = ns, zone
+	z.ns, z.calendar, z.zone = ns, calendar, zone
 	return object_value(z), true
 }
 
@@ -79,8 +80,8 @@ make_one :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	}
 	text := ascii_text(vm, as_string(args[1])) or_return
 	zone := zone_named(vm, text) or_return
-	calendar_argument(vm, arg(args, 2)) or_return
-	return zoned_new(vm, ns, zone, new_target)
+	calendar := calendar_argument(vm, arg(args, 2)) or_return
+	return zoned_new(vm, ns, calendar, zone, new_target)
 }
 
 // What the three options say that all ways to make one have, in the order in which they are read
@@ -94,33 +95,33 @@ options_read :: proc "contextless" (vm: ^VM, options: Value, usual: Offset_Use) 
 
 // https://tc39.es/proposal-temporal/#sec-temporal-totemporalzoneddatetime
 @(private="file")
-to_zoned :: proc "contextless" (vm: ^VM, v: Value, options := UNDEFINED) -> (ns: i128, zone: Zone, ok: bool) {
+to_zoned :: proc "contextless" (vm: ^VM, v: Value, options := UNDEFINED) -> (ns: i128, calendar: Calendar, zone: Zone, ok: bool) {
 	if is_object(v) {
 		if as_object(v).kind == .Zoned_Date_Time {
 			z := (^Zoned)(as_object(v))
-			ns, zone = z.ns, z.zone
+			ns, calendar, zone = z.ns, z.calendar, z.zone
 			options_read(vm, options, .Check) or_return
-			return ns, zone, true
+			return ns, calendar, zone, true
 		}
-		calendar_read(vm, v) or_return
-		f := fields_read(vm, v, DATE_FIELDS + TIME_FIELDS + {.Offset, .Time_Zone}, {.Time_Zone}) or_return
+		calendar = calendar_read(vm, v) or_return
+		f := fields_read(vm, v, calendar, DATE_FIELDS + TIME_FIELDS + {.Offset, .Time_Zone}, {.Time_Zone}) or_return
 		which, how, rejects := options_read(vm, options, .Check) or_return
 		t: Iso_Date_Time
 		t.date = fields_date(vm, &f, rejects) or_return
 		t.time = fields_time(vm, &f, rejects) or_return
 		ns = zoned_ns(vm, t, true, how if .Offset in f.has else .Ignore, i64(f.numbers[.Offset]), f.zone, which) or_return
-		return ns, f.zone, true
+		return ns, calendar, f.zone, true
 	}
 	if !is_string(v) {
-		return 0, .None, throw_type(vm, "What should be a Temporal.ZonedDateTime is neither an object nor a string")
+		return 0, .Iso8601, .None, throw_type(vm, "What should be a Temporal.ZonedDateTime is neither an object nor a string")
 	}
 	text := ascii_text(vm, as_string(v)) or_return
 	p, is_zoned := iso_parse(text, {.Zoned})
 	if !is_zoned {
-		return 0, .None, throw_range(vm, "The string is not a time with a time zone in brackets")
+		return 0, .Iso8601, .None, throw_range(vm, "The string is not a time with a time zone in brackets")
 	}
 	zone = zone_named(vm, p.zone) or_return
-	calendar_check(vm, p.calendar) or_return
+	calendar = calendar_named(vm, p.calendar) or_return
 	which, how, _ := options_read(vm, options, .Check) or_return
 	switch {
 	case p.is_utc:                               how = .Use
@@ -128,7 +129,7 @@ to_zoned :: proc "contextless" (vm: ^VM, v: Value, options := UNDEFINED) -> (ns:
 	case how == .Check && !p.offset_has_seconds: how = .Check_Minutes
 	}
 	ns = zoned_ns(vm, {p.date, p.time}, p.has_time, how, p.offset, zone, which) or_return
-	return ns, zone, true
+	return ns, calendar, zone, true
 }
 
 // -- Its methods --
@@ -155,22 +156,23 @@ move :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_minus: bool)
 	z := this_zoned(vm, this) or_return
 	parts := to_duration(vm, arg(args, 0)) or_return
 	rejects := option_overflow(vm, arg(args, 1)) or_return
-	ns := zoned_add(vm, z.ns, z.zone, parts_span(parts_negate(parts) if is_minus else parts), rejects) or_return
-	return zoned_new(vm, ns, z.zone)
+	ns := zoned_add(vm, z.ns, z.calendar, z.zone, parts_span(parts_negate(parts) if is_minus else parts), rejects) or_return
+	return zoned_new(vm, ns, z.calendar, z.zone)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-differencetemporalzoneddatetime
 @(private="file")
 apart :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_since: bool) -> (result: Value, ok: bool) {
 	z := this_zoned(vm, this) or_return
-	ns, zone := to_zoned(vm, arg(args, 0)) or_return
+	ns, calendar, zone := to_zoned(vm, arg(args, 0)) or_return
+	calendars_check(vm, z.calendar, calendar) or_return
 	d := difference_read(vm, arg(args, 1), is_since, DATE_UNITS + TIME_UNITS, .Nanosecond, .Hour) or_return
 	if d.largest <= .Day && !zone_same(zone, z.zone) {
 		return UNDEFINED, throw_range(vm, "Days and longer units need the same time zone")
 	}
 	s: Span
 	if z.ns != ns {
-		s = zoned_difference(vm, z.ns, ns, z.zone, d) or_return
+		s = zoned_difference(vm, z.ns, ns, z.calendar, z.zone, d) or_return
 	}
 	return plain_apart(vm, s, max(d.largest, .Hour), is_since)
 }
@@ -184,7 +186,7 @@ Zone_Shown :: enum u8 {
 
 // https://tc39.es/proposal-temporal/#sec-temporal-temporalzoneddatetimetostring
 @(private="file")
-text_of :: proc "contextless" (vm: ^VM, ns: i128, zone: Zone, shown: int, calendar := Calendar_Shown.Auto, zone_shown := Zone_Shown.Auto, has_offset := true) -> (text: Value, ok: bool) {
+text_of :: proc "contextless" (vm: ^VM, ns: i128, calendar: Calendar, zone: Zone, shown: int, calendar_shown := Calendar_Shown.Auto, zone_shown := Zone_Shown.Auto, has_offset := true) -> (text: Value, ok: bool) {
 	b := builder(vm)
 	put_date_time(&b, zone_date_time(zone, ns), shown)
 	if has_offset {
@@ -195,7 +197,7 @@ text_of :: proc "contextless" (vm: ^VM, ns: i128, zone: Zone, shown: int, calend
 		put_zone(&b, zone)
 		put_unit(&b, ']')
 	}
-	put_calendar(&b, calendar)
+	put_calendar(&b, calendar, calendar_shown)
 	return builder_done(&b)
 }
 
@@ -249,15 +251,15 @@ get_offset :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 // https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.from
 @(private="file")
 from :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	ns, zone := to_zoned(vm, arg(args, 0), arg(args, 1)) or_return
-	return zoned_new(vm, ns, zone)
+	ns, calendar, zone := to_zoned(vm, arg(args, 0), arg(args, 1)) or_return
+	return zoned_new(vm, ns, calendar, zone)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.compare
 @(private="file")
 compare :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	one, _ := to_zoned(vm, arg(args, 0)) or_return
-	two, _ := to_zoned(vm, arg(args, 1)) or_return
+	one, _, _ := to_zoned(vm, arg(args, 0)) or_return
+	two, _, _ := to_zoned(vm, arg(args, 1)) or_return
 	return int_value(i32(sign_of(one - two))), true
 }
 
@@ -289,8 +291,8 @@ since :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Va
 @(private="file")
 equals :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	z := this_zoned(vm, this) or_return
-	ns, zone := to_zoned(vm, arg(args, 0)) or_return
-	return bool_value(z.ns == ns && zone_same(z.zone, zone)), true
+	ns, calendar, zone := to_zoned(vm, arg(args, 0)) or_return
+	return bool_value(z.ns == ns && z.calendar == calendar && zone_same(z.zone, zone)), true
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.with
@@ -299,7 +301,7 @@ with :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Val
 	z := this_zoned(vm, this) or_return
 	t := this_plain(vm, this, .Zoned_Date_Time) or_return
 	partial_check(vm, arg(args, 0)) or_return
-	others := fields_read(vm, arg(args, 0), DATE_FIELDS + TIME_FIELDS + {.Offset}) or_return
+	others := fields_read(vm, arg(args, 0), z.calendar, DATE_FIELDS + TIME_FIELDS + {.Offset}) or_return
 	if others.has == {} {
 		return UNDEFINED, throw_type(vm, "The object has nothing to change")
 	}
@@ -309,7 +311,7 @@ with :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Val
 	t.date = fields_date(vm, &f, rejects) or_return
 	t.time = fields_time(vm, &f, rejects) or_return
 	ns := zoned_ns(vm, t, true, how, offset, z.zone, which) or_return
-	return zoned_new(vm, ns, z.zone)
+	return zoned_new(vm, ns, z.calendar, z.zone)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.withplaintime
@@ -319,11 +321,11 @@ with_time :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 	t := this_plain(vm, this, .Zoned_Date_Time) or_return
 	if arg(args, 0) == UNDEFINED {
 		ns := zone_day(vm, z.zone, t.date) or_return
-		return zoned_new(vm, ns, z.zone)
+		return zoned_new(vm, ns, z.calendar, z.zone)
 	}
 	other := to_plain(vm, args[0], .Plain_Time) or_return
 	ns := zone_ns(vm, z.zone, {t.date, other.time}) or_return
-	return zoned_new(vm, ns, z.zone)
+	return zoned_new(vm, ns, z.calendar, z.zone)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.withtimezone
@@ -331,15 +333,15 @@ with_time :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result
 with_zone :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	z := this_zoned(vm, this) or_return
 	zone := to_zone(vm, arg(args, 0)) or_return
-	return zoned_new(vm, z.ns, zone)
+	return zoned_new(vm, z.ns, z.calendar, zone)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.withcalendar
 @(private="file")
 with_calendar :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	z := this_zoned(vm, this) or_return
-	to_calendar(vm, arg(args, 0)) or_return
-	return zoned_new(vm, z.ns, z.zone)
+	calendar := to_calendar(vm, arg(args, 0)) or_return
+	return zoned_new(vm, z.ns, calendar, z.zone)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.round
@@ -358,7 +360,7 @@ round :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Va
 		t = time_carry(t.date, time_round(t.time, unit, increment, mode))
 		ns = zoned_ns(vm, t, true, .Prefer, zone_offset(z.zone, z.ns), z.zone) or_return
 	}
-	return zoned_new(vm, ns, z.zone)
+	return zoned_new(vm, ns, z.calendar, z.zone)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.startofday
@@ -366,7 +368,7 @@ round :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Va
 start_of_day :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	z := this_zoned(vm, this) or_return
 	ns := zone_day(vm, z.zone, zone_date_time(z.zone, z.ns).date) or_return
-	return zoned_new(vm, ns, z.zone)
+	return zoned_new(vm, ns, z.calendar, z.zone)
 }
 
 // When the clocks are changed next, or were the last time before. null if never, as with UTC and offsets
@@ -399,7 +401,7 @@ transition :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 		at, found = time.zone_previous(index, i64(-ns_floor(-z.ns, second))) // Within a second, its beginning is before this.
 	}
 	if ns := i128(at) * second; found && abs(ns) <= INSTANT_MOST {
-		return zoned_new(vm, ns, z.zone)
+		return zoned_new(vm, ns, z.calendar, z.zone)
 	}
 	return NULL, true
 }
@@ -447,14 +449,14 @@ to_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 	unit_check(vm, unit, choice, TIME_UNITS - {.Hour}) or_return
 	shown, step := digits_of_second(unit, choice, digits)
 	ns := ns_round(z.ns, i128(step), mode, true)
-	return text_of(vm, ns, z.zone, shown, calendar, Zone_Shown(zone_shown), offset == 0)
+	return text_of(vm, ns, z.calendar, z.zone, shown, calendar, Zone_Shown(zone_shown), offset == 0)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.zoneddatetime.prototype.tojson
 @(private="file")
 to_json :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	z := this_zoned(vm, this) or_return
-	return text_of(vm, z.ns, z.zone, DIGITS_AUTO)
+	return text_of(vm, z.ns, z.calendar, z.zone, DIGITS_AUTO)
 }
 
 // https://tc39.es/proposal-temporal/#sup-temporal.zoneddatetime.prototype.tolocalestring

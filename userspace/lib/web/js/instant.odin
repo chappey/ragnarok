@@ -283,7 +283,7 @@ instant_to_json :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (
 instant_to_zoned :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	ns := this_instant(vm, this) or_return
 	zone := to_zone(vm, arg(args, 0)) or_return
-	return zoned_new(vm, ns, zone)
+	return zoned_new(vm, ns, .Iso8601, zone)
 }
 
 // https://tc39.es/proposal-temporal/#sup-temporal.instant.prototype.tolocalestring

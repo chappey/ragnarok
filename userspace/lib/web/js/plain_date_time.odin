@@ -40,10 +40,10 @@ make_one :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	}
 	numbers: [9]int
 	numbers_read(vm, args, 3, numbers[:]) or_return
-	calendar_argument(vm, arg(args, 9)) or_return
+	calendar := calendar_argument(vm, arg(args, 9)) or_return
 	date := date_regulate(vm, numbers[0], numbers[1], numbers[2], true) or_return
 	time := numbers_time(vm, numbers[3:]) or_return
-	return plain_make(vm, .Plain_Date_Time, {date, time}, new_target)
+	return plain_make(vm, .Plain_Date_Time, {{date, time}, calendar}, new_target)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-adddurationtodatetime
@@ -57,8 +57,8 @@ move :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_minus: bool)
 	days := ns_floor(s.time, i128(NS_PER_DAY))
 	s.date.days = int(days)
 	date_span_check(vm, s.date) or_return
-	date := date_add(vm, t.date, s.date, rejects) or_return
-	return plain_make(vm, .Plain_Date_Time, {date, i64(s.time - days * NS_PER_DAY)})
+	date := date_add(vm, t.calendar, t.date, s.date, rejects) or_return
+	return plain_make(vm, .Plain_Date_Time, {{date, i64(s.time - days * NS_PER_DAY)}, t.calendar})
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-differencetemporalplaindatetime
@@ -66,8 +66,9 @@ move :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_minus: bool)
 apart :: proc "contextless" (vm: ^VM, this: Value, args: []Value, is_since: bool) -> (result: Value, ok: bool) {
 	t := this_plain(vm, this, .Plain_Date_Time) or_return
 	other := to_plain(vm, arg(args, 0), .Plain_Date_Time) or_return
+	calendars_check(vm, t.calendar, other.calendar) or_return
 	d := difference_read(vm, arg(args, 1), is_since, DATE_UNITS + TIME_UNITS, .Nanosecond, .Day) or_return
-	s := date_time_difference(vm, t, other, d) or_return
+	s := date_time_difference(vm, t.calendar, t, other, d) or_return
 	return plain_apart(vm, s, d.largest, is_since)
 }
 
@@ -119,7 +120,7 @@ since :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Va
 round :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	t := this_plain(vm, this, .Plain_Date_Time) or_return
 	unit, increment, mode := round_read(vm, arg(args, 0), TIME_UNITS + {.Day}) or_return
-	return plain_make(vm, .Plain_Date_Time, time_carry(t.date, time_round(t.time, unit, increment, mode)))
+	return plain_make(vm, .Plain_Date_Time, {time_carry(t.date, time_round(t.time, unit, increment, mode)), t.calendar})
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal.plaindatetime.prototype.equals
@@ -166,11 +167,11 @@ to_text :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 	options_check(vm, options) or_return
 	calendar := option_calendar(vm, options) or_return
 	time, shown := shown_read(vm, options, t.time) or_return
-	t = time_carry(t.date, time)
+	t.t = time_carry(t.date, time)
 	date_time_check(vm, t) or_return
 	b := builder(vm)
 	put_date_time(&b, t, shown)
-	put_calendar(&b, calendar)
+	put_calendar(&b, t.calendar, calendar)
 	return builder_done(&b)
 }
 
@@ -180,6 +181,7 @@ to_json :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: 
 	t := this_plain(vm, this, .Plain_Date_Time) or_return
 	b := builder(vm)
 	put_date_time(&b, t, DIGITS_AUTO)
+	put_calendar(&b, t.calendar, .Auto)
 	return builder_done(&b)
 }
 
@@ -190,7 +192,7 @@ to_zoned_one :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	zone := to_zone(vm, arg(args, 0)) or_return
 	which := option_disambiguation(vm, arg(args, 1)) or_return
 	ns := zone_ns(vm, zone, t, which) or_return
-	return zoned_new(vm, ns, zone)
+	return zoned_new(vm, ns, t.calendar, zone)
 }
 
 // https://tc39.es/proposal-temporal/#sup-temporal.plaindatetime.prototype.tolocalestring

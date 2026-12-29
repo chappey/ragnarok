@@ -289,7 +289,7 @@ goal_read :: proc "contextless" (text: string, goal: Iso_Goal) -> (p: Iso_Text, 
 @(private="file")
 short_end :: proc "contextless" (r: ^Iso_Reader, p: ^Iso_Text) -> bool {
 	notes_read(r, p) or_return
-	return is_end(r) && (p.calendar == "" || calendar_is_iso(p.calendar))
+	return is_end(r) && (p.calendar == "" || is_same_word(p.calendar, "iso8601"))
 }
 
 @(private="file")
@@ -363,7 +363,8 @@ iso_parse :: proc "contextless" (text: string, goals: bit_set[Iso_Goal; u8]) -> 
 	return {}, false
 }
 
-@(private="file")
+// Whether a text is a word in lower case, but for its case
+@(private)
 is_same_word :: proc "contextless" (text, lower: string) -> bool {
 	if len(text) != len(lower) {
 		return false
@@ -375,11 +376,6 @@ is_same_word :: proc "contextless" (text, lower: string) -> bool {
 		}
 	}
 	return true
-}
-
-@(private)
-calendar_is_iso :: proc "contextless" (id: string) -> bool {
-	return is_same_word(id, "iso8601")
 }
 
 // A time zone by its name or offset.
@@ -552,11 +548,13 @@ put_date_time :: proc "contextless" (b: ^Builder, t: Iso_Date_Time, shown: int) 
 
 // https://tc39.es/proposal-temporal/#sec-temporal-formatcalendarannotation
 @(private)
-put_calendar :: proc "contextless" (b: ^Builder, shown: Calendar_Shown) {
-	#partial switch shown {
-	case .Always:   put_text(b, "[u-ca=iso8601]")
-	case .Critical: put_text(b, "[!u-ca=iso8601]")
+put_calendar :: proc "contextless" (b: ^Builder, calendar: Calendar, shown: Calendar_Shown) {
+	if shown == .Never || shown == .Auto && calendar == .Iso8601 {
+		return
 	}
+	put_text(b, "[!u-ca=" if shown == .Critical else "[u-ca=")
+	put_text(b, CALENDAR_IDS[calendar])
+	put_unit(b, ']')
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-formatdatetimeutcoffsetrounded

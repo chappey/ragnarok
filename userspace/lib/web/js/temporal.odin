@@ -12,8 +12,8 @@ in temporal_math.odin, what is read and written as text in temporal_text.odin, a
 A type is read into plain numbers before anything else happens, so a script that runs in between, such as a getter among the
 options, can change nothing that is still needed. An exact time and a length of time are whole nanoseconds in an i128.
 
-There is one calendar, iso8601, so no object notes which one it has. A time zone is UTC, a fixed offset, or a
-name that lib:time has.
+A date is always one of iso8601, and an object notes which calendar shows it (calendar.odin). A time zone is UTC, a fixed
+offset, or a name that lib:time has.
 */
 
 @(private)
@@ -170,7 +170,7 @@ option_offset :: proc "contextless" (vm: ^VM, options: Value, usual: Offset_Use)
 
 @(private)
 Calendar_Shown :: enum u8 {
-	Auto, // which is never, as iso8601 is the usual one
+	Auto, // if it is not iso8601
 	Always,
 	Never,
 	Critical,
@@ -353,6 +353,8 @@ to_whole_exact :: proc "contextless" (vm: ^VM, v: Value) -> (whole: f64, ok: boo
 @(private)
 Field :: enum u8 {
 	Day,
+	Era,
+	Era_Year,
 	Hour,
 	Microsecond,
 	Millisecond,
@@ -370,26 +372,34 @@ Field :: enum u8 {
 Field_Set :: bit_set[Field; u16]
 
 @(private) DATE_FIELDS :: Field_Set{.Day, .Month, .Month_Code, .Year}
+@(private) ERA_FIELDS  :: Field_Set{.Era, .Era_Year} // read with the year if the calendar has eras
 @(private) TIME_FIELDS :: Field_Set{.Hour, .Minute, .Second, .Millisecond, .Microsecond, .Nanosecond}
 
 @(private="file", rodata)
 FIELD_NAMES := [Field]string {
-	.Day = "day", .Hour = "hour", .Microsecond = "microsecond", .Millisecond = "millisecond", .Minute = "minute", .Month = "month",
-	.Month_Code = "monthCode", .Nanosecond = "nanosecond", .Offset = "offset", .Second = "second", .Time_Zone = "timeZone", .Year = "year",
+	.Day = "day", .Era = "era", .Era_Year = "eraYear", .Hour = "hour", .Microsecond = "microsecond", .Millisecond = "millisecond",
+	.Minute = "minute", .Month = "month", .Month_Code = "monthCode", .Nanosecond = "nanosecond", .Offset = "offset",
+	.Second = "second", .Time_Zone = "timeZone", .Year = "year",
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-calendar-fields-records
 @(private)
 Fields :: struct {
-	has:     Field_Set,
-	is_leap: bool, // the month code ends with L, which no month of iso8601 does
-	zone:    Zone,
-	numbers: [Field]int, // that of the month code too, and nanoseconds for the offset
+	has:      Field_Set,
+	calendar: Calendar,
+	is_leap:  bool, // the month code ends with L, which no month of iso8601 does
+	zone:     Zone,
+	numbers:  [Field]int, // that of the month code too, nanoseconds for the offset, and for the era what era_find says
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-preparecalendarfields
 @(private)
-fields_read :: proc "contextless" (vm: ^VM, from: Value, wanted: Field_Set, required := Field_Set{}) -> (f: Fields, ok: bool) {
+fields_read :: proc "contextless" (vm: ^VM, from: Value, calendar: Calendar, wanted: Field_Set, required := Field_Set{}) -> (f: Fields, ok: bool) {
+	f.calendar = calendar
+	wanted := wanted
+	if .Year in wanted && calendar_has_eras(calendar) {
+		wanted += ERA_FIELDS
+	}
 	mark := vm.temps_count
 	for name, field in FIELD_NAMES {
 		if field not_in wanted {
@@ -405,6 +415,7 @@ fields_read :: proc "contextless" (vm: ^VM, from: Value, wanted: Field_Set, requ
 		}
 		f.has += {field}
 		#partial switch field {
+		case .Era:        f.numbers[field] = era_find(calendar, string_value(to_string(vm, v) or_return))
 		case .Month_Code: f.numbers[field], f.is_leap = to_month_code(vm, v) or_return
 		case .Offset:     f.numbers[field] = to_offset(vm, v) or_return
 		case .Time_Zone:  f.zone = to_zone(vm, v) or_return
@@ -450,17 +461,49 @@ to_offset :: proc "contextless" (vm: ^VM, v: Value) -> (ns: int, ok: bool) {
 	return int(offset), is_offset || throw_range(vm, "Invalid offset from UTC")
 }
 
-// The number of the month, once it is known that both ways to say it agree.
+// The number of the month, once it is known that both ways to say it agree. In other calendars than iso8601 also the year, if
+// it is said by its era. The month stays unknown if there is only a code and no year.
 // https://tc39.es/proposal-temporal/#sec-temporal-calendarresolvefields
+// https://tc39.es/proposal-intl-era-monthcode/#sup-temporal-nonisoresolvefields
 @(private)
 fields_resolve :: proc "contextless" (vm: ^VM, f: ^Fields, required: Field_Set) -> bool {
-	if missing := required - f.has; missing != {} || f.has & {.Month, .Month_Code} == {} {
+	required := required
+	has := f.has
+	if f.calendar != .Iso8601 {
+		if .Month in has || .Month_Code not_in has {
+			required += {.Year}
+		}
+		if ERA_FIELDS <= has {
+			has += {.Year}
+		} else if has & ERA_FIELDS != {} {
+			return throw_type(vm, "The date has only one of era and eraYear")
+		}
+	}
+	if required - has != {} || has & {.Month, .Month_Code} == {} {
 		return throw_type(vm, "The date needs a year, a month and a day")
 	}
+	if .Era in f.has {
+		if f.numbers[.Era] < 0 {
+			return throw_range(vm, "There is no such era in the calendar %s", CALENDAR_IDS[f.calendar])
+		}
+		year := era_year(f.numbers[.Era], f.numbers[.Era_Year])
+		if .Year in f.has && f.numbers[.Year] != year {
+			return throw_range(vm, "year and eraYear are not the same year")
+		}
+		f.numbers[.Year] = year
+	}
+	f.has = has - ERA_FIELDS
 	if .Month_Code in f.has {
-		month := f.numbers[.Month_Code]
-		if f.is_leap || month > 12 {
-			return throw_range(vm, "There is no such month in the calendar iso8601")
+		code := Month_Code{f.numbers[.Month_Code], f.is_leap}
+		month_code_check(vm, f.calendar, code) or_return
+		month := code.number
+		if f.calendar != .Iso8601 {
+			if .Year not_in f.has {
+				return true
+			}
+			calendar_year_check(vm, f.numbers[.Year]) or_return
+			y := year_make(f.calendar, f.numbers[.Year])
+			month, _ = month_find(f.calendar, &y, code)
 		}
 		if .Month in f.has && f.numbers[.Month] != month {
 			return throw_range(vm, "month and monthCode are not the same month")
@@ -470,14 +513,37 @@ fields_resolve :: proc "contextless" (vm: ^VM, f: ^Fields, required: Field_Set) 
 	return true
 }
 
+// The day that resolved fields name, in a year that is there
+// https://tc39.es/proposal-temporal/#sec-temporal-calendardatetoiso
+// https://tc39.es/proposal-intl-era-monthcode/#sup-temporal-nonisocalendardatetoiso
+@(private)
+fields_day :: proc "contextless" (vm: ^VM, f: ^Fields, day: int, rejects: bool) -> (date: Iso_Date, ok: bool) {
+	if f.calendar == .Iso8601 {
+		return date_regulate(vm, f.numbers[.Year], f.numbers[.Month], day, rejects)
+	}
+	y, month, fits := fields_place(vm, f, day, rejects) or_return
+	return days_date(year_day_at(&y, month, fits)), true
+}
+
+// The year, the month and the day in the calendar itself
+@(private)
+fields_place :: proc "contextless" (vm: ^VM, f: ^Fields, day: int, rejects: bool) -> (y: Calendar_Year, month, fits: int, ok: bool) {
+	calendar_year_check(vm, f.numbers[.Year]) or_return
+	y = year_make(f.calendar, f.numbers[.Year])
+	if .Month_Code in f.has {
+		month_find_checked(vm, f.calendar, &y, {f.numbers[.Month_Code], f.is_leap}, rejects) or_return
+	}
+	month, fits = calendar_regulate(vm, &y, f.numbers[.Month], day, rejects) or_return
+	return y, month, fits, true
+}
+
 // https://tc39.es/proposal-temporal/#sec-temporal-calendardatefromfields
 @(private)
 fields_date :: proc "contextless" (vm: ^VM, f: ^Fields, rejects: bool) -> (date: Iso_Date, ok: bool) {
 	fields_resolve(vm, f, {.Year, .Day}) or_return
-	date = date_regulate(vm, f.numbers[.Year], f.numbers[.Month], f.numbers[.Day], rejects) or_return
+	date = fields_day(vm, f, f.numbers[.Day], rejects) or_return
 	return date, date_check(vm, date)
 }
-
 // https://tc39.es/proposal-temporal/#sec-temporal-regulatetime
 @(private)
 fields_time :: proc "contextless" (vm: ^VM, f: ^Fields, rejects: bool) -> (time: i64, ok: bool) {
@@ -498,57 +564,75 @@ fields_time :: proc "contextless" (vm: ^VM, f: ^Fields, rejects: bool) -> (time:
 	return time, true
 }
 
-// The one calendar that there is.
+// The calendar of a text, which is iso8601 if it names none.
 // https://tc39.es/proposal-temporal/#sec-temporal-canonicalizecalendar
 @(private)
-calendar_check :: proc "contextless" (vm: ^VM, id: string) -> bool {
-	return id == "" || calendar_is_iso(id) || throw_range(vm, "The only calendar is iso8601")
+calendar_named :: proc "contextless" (vm: ^VM, id: string) -> (calendar: Calendar, ok: bool) {
+	if id == "" {
+		return .Iso8601, true
+	}
+	calendar, ok = calendar_find(id)
+	return calendar, ok || throw_range(vm, "There is no such calendar")
 }
 
-// An object of Temporal that has one, which is not asked for it.
-@(private="file")
-has_calendar :: proc "contextless" (v: Value) -> bool {
+// That of an object of Temporal that has one, which is not asked for it.
+@(private)
+calendar_of :: proc "contextless" (v: Value) -> (calendar: Calendar, has_one: bool) {
 	if !is_object(v) {
-		return false
+		return
 	}
 	#partial switch as_object(v).kind {
-	case .Plain_Date, .Plain_Date_Time, .Plain_Year_Month, .Plain_Month_Day, .Zoned_Date_Time: return true
+	case .Plain_Date, .Plain_Date_Time, .Plain_Year_Month, .Plain_Month_Day: return (^Plain)(as_object(v)).t.calendar, true
+	case .Zoned_Date_Time:                                                   return (^Zoned)(as_object(v)).calendar, true
 	}
-	return false
+	return
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-totemporalcalendaridentifier
 @(private)
-to_calendar :: proc "contextless" (vm: ^VM, v: Value) -> bool {
-	if has_calendar(v) {
-		return true
+to_calendar :: proc "contextless" (vm: ^VM, v: Value) -> (calendar: Calendar, ok: bool) {
+	if calendar, ok = calendar_of(v); ok {
+		return
 	}
 	if !is_string(v) {
-		return throw_type(vm, "The calendar is not a string")
+		return .Iso8601, throw_type(vm, "The calendar is not a string")
 	}
 	text := ascii_text(vm, as_string(v)) or_return
-	if calendar_is_iso(text) {
-		return true
+	if calendar, ok = calendar_find(text); ok {
+		return
 	}
 	p, is_date := iso_parse(text, ISO_ANY)
-	return is_date && calendar_check(vm, p.calendar) || vm.error == .None && throw_range(vm, "The only calendar is iso8601")
+	if !is_date {
+		return .Iso8601, throw_range(vm, "There is no such calendar")
+	}
+	return calendar_named(vm, p.calendar)
 }
 
 // https://tc39.es/proposal-temporal/#sec-temporal-gettemporalcalendarslotvaluewithisodefault
 @(private)
-calendar_read :: proc "contextless" (vm: ^VM, from: Value) -> bool {
-	if has_calendar(from) {
-		return true
+calendar_read :: proc "contextless" (vm: ^VM, from: Value) -> (calendar: Calendar, ok: bool) {
+	if calendar, ok = calendar_of(from); ok {
+		return
 	}
 	v := field_get(vm, from, "calendar") or_return
-	return v == UNDEFINED || to_calendar(vm, v)
+	if v == UNDEFINED {
+		return .Iso8601, true
+	}
+	return to_calendar(vm, v)
 }
 
+// Two dates of different calendars have no difference in years or months.
+// https://tc39.es/proposal-temporal/#sec-temporal-calendarequals
+@(private)
+calendars_check :: proc "contextless" (vm: ^VM, one, two: Calendar) -> bool {
+	return one == two || throw_range(vm, "The calendars %s and %s are not the same", CALENDAR_IDS[one], CALENDAR_IDS[two])
+}
 // -- What a duration is relative to --
 
 @(private)
 Relative :: struct {
 	is_there: bool,
+	calendar: Calendar,
 	zone:     Zone, // or .None: then it is only the date
 	date:     Iso_Date,
 	ns:       i128,
@@ -564,20 +648,20 @@ option_relative :: proc "contextless" (vm: ^VM, options: Value) -> (r: Relative,
 	r.is_there = true
 	if is_object(v) && as_object(v).kind == .Zoned_Date_Time {
 		z := (^Zoned)(as_object(v))
-		r.zone, r.ns = z.zone, z.ns
+		r.calendar, r.zone, r.ns = z.calendar, z.zone, z.ns
 		r.date = zone_date_time(z.zone, z.ns).date
 		return r, true
 	}
 	if t, is_date := plain_as(v, .Plain_Date); is_date {
-		r.date = t.date
+		r.calendar, r.date = t.calendar, t.date
 		return r, true
 	}
 	time, offset: i64
 	how: Offset_Use
 	has_time := true
 	if is_object(v) {
-		calendar_read(vm, v) or_return
-		f := fields_read(vm, v, DATE_FIELDS + TIME_FIELDS + {.Offset, .Time_Zone}) or_return
+		r.calendar = calendar_read(vm, v) or_return
+		f := fields_read(vm, v, r.calendar, DATE_FIELDS + TIME_FIELDS + {.Offset, .Time_Zone}) or_return
 		r.date = fields_date(vm, &f, false) or_return
 		time = fields_time(vm, &f, false) or_return
 		r.zone = f.zone
@@ -595,7 +679,7 @@ option_relative :: proc "contextless" (vm: ^VM, options: Value) -> (r: Relative,
 		if p.zone != "" {
 			r.zone = zone_named(vm, p.zone) or_return
 		}
-		calendar_check(vm, p.calendar) or_return
+		r.calendar = calendar_named(vm, p.calendar) or_return
 		r.date, time, has_time, offset = p.date, p.time, p.has_time, p.offset
 		how = .Use if p.is_utc else .Ignore if !p.has_offset else .Check if p.offset_has_seconds else .Check_Minutes
 	}

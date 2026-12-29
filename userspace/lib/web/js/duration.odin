@@ -226,14 +226,14 @@ duration_compare :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	for parts, i in both {
 		s := parts_span(parts)
 		if r.zone != .None && largest <= .Day {
-			times[i] = zoned_add(vm, r.ns, r.zone, s) or_return
+			times[i] = zoned_add(vm, r.ns, r.calendar, r.zone, s) or_return
 			continue
 		}
 		if largest in CALENDAR_UNITS {
 			if !r.is_there {
 				return UNDEFINED, throw_range(vm, "Years, months and weeks need relativeTo")
 			}
-			s.date.days = date_span_days(vm, s.date, r.date) or_return
+			s.date.days = date_span_days(vm, r.calendar, s.date, r.date) or_return
 		}
 		times[i] = s.time + i128(s.date.days) * NS_PER_DAY
 		span_check(vm, times[i]) or_return
@@ -324,12 +324,12 @@ duration_subtract :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 
 // Where a duration that begins at midnight of a date ends
 @(private="file")
-date_time_after :: proc "contextless" (vm: ^VM, from: Iso_Date, parts: Duration_Parts) -> (end: Iso_Date_Time, ok: bool) {
+date_time_after :: proc "contextless" (vm: ^VM, calendar: Calendar, from: Iso_Date, parts: Duration_Parts) -> (end: Iso_Date_Time, ok: bool) {
 	s := parts_span_24(parts)
 	days := ns_floor(s.time, i128(NS_PER_DAY))
 	s.date.days = int(days)
 	date_span_check(vm, s.date) or_return
-	end.date = date_add(vm, from, s.date) or_return
+	end.date = date_add(vm, calendar, from, s.date) or_return
 	end.time = i64(s.time - days * NS_PER_DAY)
 	return end, true
 }
@@ -368,12 +368,12 @@ duration_round :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	s: Span
 	switch {
 	case r.zone != .None:
-		end := zoned_add(vm, r.ns, r.zone, parts_span(parts)) or_return
-		s = zoned_difference(vm, r.ns, end, r.zone, d) or_return
+		end := zoned_add(vm, r.ns, r.calendar, r.zone, parts_span(parts)) or_return
+		s = zoned_difference(vm, r.ns, end, r.calendar, r.zone, d) or_return
 		d.largest = max(d.largest, .Hour)
 	case r.is_there:
-		end := date_time_after(vm, r.date, parts) or_return
-		s = date_time_difference(vm, {date = r.date}, end, d) or_return
+		end := date_time_after(vm, r.calendar, r.date, parts) or_return
+		s = date_time_difference(vm, r.calendar, {date = r.date}, end, d) or_return
 	case existing in CALENDAR_UNITS || d.largest in CALENDAR_UNITS:
 		return UNDEFINED, throw_range(vm, "Years, months and weeks need relativeTo")
 	case:
@@ -395,11 +395,11 @@ duration_total :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	total: f64
 	switch {
 	case r.zone != .None:
-		end := zoned_add(vm, r.ns, r.zone, parts_span(parts)) or_return
-		total = zoned_total(vm, r.ns, end, r.zone, unit) or_return
+		end := zoned_add(vm, r.ns, r.calendar, r.zone, parts_span(parts)) or_return
+		total = zoned_total(vm, r.ns, end, r.calendar, r.zone, unit) or_return
 	case r.is_there:
-		end := date_time_after(vm, r.date, parts) or_return
-		total = date_time_total(vm, {date = r.date}, end, unit) or_return
+		end := date_time_after(vm, r.calendar, r.date, parts) or_return
+		total = date_time_total(vm, r.calendar, {date = r.date}, end, unit) or_return
 	case min(parts_largest(parts), unit) in CALENDAR_UNITS:
 		return UNDEFINED, throw_range(vm, "Years, months and weeks need relativeTo")
 	case:
