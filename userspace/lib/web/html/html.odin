@@ -96,10 +96,11 @@ text_of :: proc "contextless" (d: ^Document, s: Span) -> string {
 	return string(d.bytes[s.at:][:s.count])
 }
 
-// The public and the system identifier of a Doctype, or the target of an Instruction and nothing
+// The public and the system identifier of a Doctype, or the target and the data of an Instruction
 pair_of :: proc "contextless" (d: ^Document, id: Id) -> (first, second: string) {
-	a := d.attrs[d.nodes[id].attrs]
-	return text_of(d, a.name), text_of(d, a.value)
+	n := &d.nodes[id]
+	a := d.attrs[n.attrs]
+	return text_of(d, a.name), text_of(d, n.text if n.kind == .Instruction else a.value)
 }
 
 // How an element is called, without a prefix. `element_name` has all of its name, as a script sees it.
