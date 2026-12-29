@@ -333,6 +333,9 @@ element_scroll_into_view :: proc "contextless" (vm: ^VM, this: Value, args: []Va
 	if !has {
 		return js.UNDEFINED, true
 	}
+	if parts.alone && !parts.over { // all of it, not only what is in the first column
+		r, frame = layout.box_place(&p.l, parts.box)
+	}
 	r = page.reveal(p, frame, r)
 	to := [2]f32{p.view.x, p.view.y}
 	switch {

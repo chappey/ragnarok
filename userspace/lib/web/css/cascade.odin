@@ -813,6 +813,26 @@ keeps_put :: proc "contextless" (c: ^Sheets, s: ^Style, keeps: Keeps) {
 }
 
 @(private)
+seen_put :: proc "contextless" (c: ^Sheets, s: ^Style, seen: Seen) {
+	if seen == .Visible && s.rare == 0 {
+		return
+	}
+	if r, ok := rare_make(c, s); ok {
+		r.seen = seen
+	}
+}
+
+@(private)
+intrinsic_put :: proc "contextless" (c: ^Sheets, s: ^Style, p: Others, value: Intrinsic) {
+	if value == {} && s.rare == 0 {
+		return
+	}
+	if r, ok := rare_make(c, s); ok {
+		r.intrinsic[int(p == .Intrinsic_Height)] = value
+	}
+}
+
+@(private)
 other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	switch p {
 	case .Font_Size:   s.size = from.size
@@ -862,6 +882,8 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others) {
 	case .Orphans:       s.orphans = from.orphans
 	case .Widows:        s.widows = from.widows
 	case .Contain:       keeps_put(c, s, rare_of(c, from).keeps)
+	case .Content_Visibility: seen_put(c, s, rare_of(c, from).seen)
+	case .Intrinsic_Width, .Intrinsic_Height: intrinsic_put(c, s, p, rare_of(c, from).intrinsic[int(p == .Intrinsic_Height)])
 	case .Rule_Style, .Rule_Width, .Rule_Color:
 		o := rare_of(c, from).rule if from.rare != 0 else {width = 3 * c.zoom, color = s.color[.Color]}
 		if s.rare == 0 && (p != .Rule_Style || o.style == .None || o.style == .None_Such) {
@@ -953,6 +975,10 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Orphans: s.orphans = u8(clamp(d.number, 1, 255))
 	case .Widows:  s.widows = u8(clamp(d.number, 1, 255))
 	case .Contain: keeps_put(c, s, transmute(Keeps)u8(d.number))
+	case .Content_Visibility: seen_put(c, s, .Auto if d.word == .Auto else .Hidden if d.word == .Hidden else .Visible)
+	case .Intrinsic_Width, .Intrinsic_Height:
+		known := d.kind == .Length
+		intrinsic_put(c, s, p, {max(in_pixels(c, d.number, d.unit, sizes), 0) if known else 0, b16(known), b16(d.color != 0)})
 	case .Aspect_Ratio: ratio_put(c, s, d.number, d.word == .Auto)
 	case .Box_Shadow:
 		s.shadowed = d.span.count > 0

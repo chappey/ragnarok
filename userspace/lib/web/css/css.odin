@@ -15,7 +15,7 @@ Media Queries 4                    https://www.w3.org/TR/mediaqueries-4/
 Backgrounds and Borders 3          https://www.w3.org/TR/css-backgrounds-3/
 Masking 1, for mask-image, and what is clipped away   https://www.w3.org/TR/css-masking-1/
 Transforms 1, in the plane         https://www.w3.org/TR/css-transforms-1/
-Sizing 4, for aspect-ratio         https://www.w3.org/TR/css-sizing-4/
+Sizing 4, for aspect-ratio and contain-intrinsic-size  https://www.w3.org/TR/css-sizing-4/
 Containment 3, for @container, of August 2022 https://www.w3.org/TR/css-contain-3/
 Lists and Counters 3, of November 2020        https://www.w3.org/TR/css-lists-3/
 Animations 1, of March 2023        https://www.w3.org/TR/css-animations-1/
@@ -118,7 +118,7 @@ Others :: enum u8 {
 	Anchor_Name, Position_Anchor, Position_Try_Fallbacks, // see anchor.odin
 	Filter, // see move.odin
 	Columns_Width, Columns_Count, Columns_Height, Orphans, Widows, Rule_Style, Rule_Width, Rule_Color, // see lib:web/layout/columns.odin
-	Contain,
+	Contain, Content_Visibility, Intrinsic_Width, Intrinsic_Height,
 }
 
 // All of them in one row
@@ -268,7 +268,9 @@ Rare :: struct {
 	container_name: Span, // see container.odin
 	container:  u16, // its place in Sheets.containers, or 0
 	contains:   Contain,
-	keeps:      Keeps,
+	keeps:      Keeps, // as `contain` says it: see keeps_of
+	seen:       Seen, // content-visibility
+	intrinsic:  [2]Intrinsic, // width and height
 }
 
 // What of a box has nothing to do with what is around it. https://www.w3.org/TR/css-contain-2/#contain-property
@@ -276,6 +278,29 @@ Keeps :: bit_set[Keep; u8]
 
 Keep :: enum u8 {
 	Width, Height, Layout, Style, Paint,
+}
+
+// https://www.w3.org/TR/css-contain-2/#content-visibility. Our choice: with `auto`, all is near enough to be shown.
+Seen :: enum u8 {
+	Visible, Auto, Hidden,
+}
+
+// How large what is in a box counts as if its size has nothing to do with that. https://www.w3.org/TR/css-sizing-4/#intrinsic-size-override
+Intrinsic :: struct {
+	size:      f32,
+	known:     b16, // else it is as if nothing was in it
+	remembers: b16, // the size that it had the last time counts before this one
+}
+
+// All that a box keeps to itself, whichever property says so
+keeps_of :: proc "contextless" (c: ^Sheets, s: ^Style) -> Keeps {
+	r := rare_of(c, s)
+	switch r.seen {
+	case .Visible:
+	case .Auto:   return r.keeps + {.Layout, .Style, .Paint}
+	case .Hidden: return {.Width, .Height, .Layout, .Style, .Paint}
+	}
+	return r.keeps
 }
 
 // A line around a box that takes no room. https://www.w3.org/TR/css-ui-4/#outline-props

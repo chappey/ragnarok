@@ -231,9 +231,15 @@ url_take :: proc "contextless" (r: ^Reader, t: ^Token) {
 		}
 		r.at = min(r.at, r.end)
 		t.text = unescaped(r.c, from, r.at)
+		for html.is_space(peek(r)) {
+			r.at += 1
+		}
+		if r.at < r.end && b[r.at] != ')' { // https://www.w3.org/TR/css-syntax-3/#consume-remnants-of-bad-url
+			t.kind = .Bad
+		}
 	}
 	for r.at < r.end && b[r.at] != ')' {
-		r.at += 1
+		r.at += 2 if b[r.at] == '\\' && t.kind == .Bad else 1
 	}
 	r.at = min(r.at + 1, r.end)
 }

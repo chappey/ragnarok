@@ -12,7 +12,7 @@ Short :: enum u8 {
 	Vertical_Align, Place_Content, Place_Items, Place_Self, Grid, Grid_Template, Grid_Column, Grid_Row, Grid_Area, Mask, Container, Outline, All,
 	Inset_Block, Inset_Inline, Border_Block, Border_Inline, Border_Block_Width, Border_Inline_Width, Border_Block_Style, Border_Inline_Style,
 	Border_Block_Color, Border_Inline_Color, Animation, Columns, Column_Rule, Page_Break_Before, Page_Break_After, Page_Break_Inside,
-	Line_Clamp, Webkit_Line_Clamp,
+	Line_Clamp, Webkit_Line_Clamp, Intrinsic_Size,
 }
 
 @(private)
@@ -148,10 +148,16 @@ KNOWN := [?]Known {
 	{"column-wrap", Property(P_WORDS + int(Words.Column_Wrap)), .None},
 	{"columns", 0, .Columns},
 	{"contain", Property(P_OTHERS + int(Others.Contain)), .None},
+	{"contain-intrinsic-block-size", Property(P_OTHERS + int(Others.Intrinsic_Height)), .None},
+	{"contain-intrinsic-height", Property(P_OTHERS + int(Others.Intrinsic_Height)), .None},
+	{"contain-intrinsic-inline-size", Property(P_OTHERS + int(Others.Intrinsic_Width)), .None},
+	{"contain-intrinsic-size", 0, .Intrinsic_Size},
+	{"contain-intrinsic-width", Property(P_OTHERS + int(Others.Intrinsic_Width)), .None},
 	{"container", 0, .Container},
 	{"container-name", Property(P_OTHERS + int(Others.Container_Name)), .None},
 	{"container-type", Property(P_OTHERS + int(Others.Container_Type)), .None},
 	{"content", Property(P_OTHERS + int(Others.Content)), .None},
+	{"content-visibility", Property(P_OTHERS + int(Others.Content_Visibility)), .None},
 	{"continue", Property(P_OTHERS + int(Others.Continue)), .None},
 	{"counter-increment", Property(P_OTHERS + int(Others.Counter_Increment)), .None},
 	{"counter-reset", Property(P_OTHERS + int(Others.Counter_Reset)), .None},

@@ -251,7 +251,7 @@ pieces_read :: proc "contextless" (c: ^Sheets, from, to: int, s: ^Sizes, pieces:
 		t := next_solid(&r)
 		p := Piece{comma = comma, slash = slash, name = t.text}
 		#partial switch t.kind {
-		case .End: return count, count > 0
+		case .End: return count, count > 0 && !comma && !slash // something has to be behind those
 		case .Comma:
 			comma = true
 			continue
@@ -641,6 +641,10 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 	}
 	d := pieces[0].d
 	if property == of_word(.Display) && d.kind == .Nothing && html.same(text_of(c, pieces[0].name), "layout") {
+		r := Reader{c, int(pieces[0].name.at + pieces[0].name.count) + 1, c.used} // behind its (
+		if next_solid(&r).kind != .Ident || next_solid(&r).kind != .Close {
+			return false
+		}
 		d = {kind = .Word, word = .Layout} // https://www.w3.org/TR/css-layout-api-1/#layout-api-containers
 	}
 	switch {
@@ -866,6 +870,16 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 	case .Contain:
 		keeps := keeps_read(c, pieces) or_return
 		d = {kind = .Number, number = f32(transmute(u8)keeps)}
+	case .Content_Visibility:
+		if len(pieces) != 1 || d.kind != .Word || d.word != .Visible && d.word != .Auto && d.word != .Hidden {
+			return false
+		}
+	case .Intrinsic_Width, .Intrinsic_Height:
+		rest: []Piece
+		d, rest = intrinsic_take(pieces) or_return
+		if len(rest) > 0 {
+			return false
+		}
 	case .Aspect_Ratio: return ratio_read(c, pieces)
 	case .Content, .Grid_Columns, .Grid_Rows, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Areas, .Column_Start, .Column_End,
 	     .Row_Start, .Row_End, .Background_Size, .Mask, .Mask_Size, .Mask_Position, .Mask_Repeat, .Fill, .Stroke, .Stroke_Width,
@@ -1128,6 +1142,35 @@ keeps_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (keeps: Keeps,
 	return keeps, true
 }
 
+// auto? [ none | <length [0,∞]> ], the first of them: `auto` is in Decl.color.
+// https://www.w3.org/TR/css-sizing-4/#propdef-contain-intrinsic-width
+@(private)
+intrinsic_take :: proc "contextless" (pieces: []Piece) -> (d: Decl, rest: []Piece, ok: bool) {
+	rest = pieces
+	remembers := len(rest) > 0 && rest[0].d.kind == .Word && rest[0].d.word == .Auto
+	rest = rest[1:] if remembers else rest
+	if len(rest) == 0 || pieces[0].comma || pieces[0].slash || rest[0].comma || rest[0].slash {
+		return
+	}
+	d, rest = rest[0].d, rest[1:]
+	#partial switch d.kind {
+	case .Word: ok = d.word == .None
+	case .Length:
+		d.number = max(d.number, 0) if d.computed else d.number
+		ok = d.number >= 0
+	case .Number:
+		d.kind, d.unit = .Length, .Px
+		ok = d.number == 0 && !d.computed
+	}
+	d.color = u32(remembers)
+	return
+}
+
+@(private)
+is_intrinsic :: #force_inline proc "contextless" (p: Property) -> bool {
+	return p == of_other(.Intrinsic_Width) || p == of_other(.Intrinsic_Height)
+}
+
 RATIO_MOST :: 1e5 // our choice
 
 // auto || <ratio>, in which auto is a word beside the number. https://www.w3.org/TR/css-sizing-4/#aspect-ratio
@@ -1262,11 +1305,35 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Line_Clamp, .Webkit_Line_Clamp: return p >= of_other(.Max_Lines) && p <= of_other(.Continue)
 	case .Columns:        return p == of_other(.Columns_Width) || p == of_other(.Columns_Count) || p == of_other(.Columns_Height) || p == of_word(.Column_Wrap)
 	case .Column_Rule:    return p >= of_other(.Rule_Style) && p <= of_other(.Rule_Color)
+	case .Intrinsic_Size: return is_intrinsic(p)
 	case .Page_Break_Before: return p == of_word(.Break_Before)
 	case .Page_Break_After:  return p == of_word(.Break_After)
 	case .Page_Break_Inside: return p == of_word(.Break_Inside)
 	}
 	return false
+}
+
+// The older names of break-before and its like: https://www.w3.org/TR/css-break-3/#page-break-properties
+@(private)
+is_page_break :: proc "contextless" (short: Short) -> bool {
+	return short >= .Page_Break_Before && short <= .Page_Break_Inside
+}
+
+@(private)
+page_break_of :: proc "contextless" (short: Short) -> Words {
+	return .Break_Before if short == .Page_Break_Before else .Break_After if short == .Page_Break_After else .Break_Inside
+}
+
+// What such a one says for a value of the newer property, or "" if it has no word for that.
+// https://www.w3.org/TR/css-cascade-4/#legacy-shorthand
+@(private)
+page_break_text :: proc "contextless" (short: Short, word: Word) -> string {
+	#partial switch word {
+	case .Auto, .Avoid: return word_names[word]
+	case .Left, .Right: return word_names[word] if short != .Page_Break_Inside else ""
+	case .Page:         return word_names[.Always] if short != .Page_Break_Inside else ""
+	}
+	return ""
 }
 
 // One to four values for the sides, or one or two for a pair
@@ -1360,22 +1427,38 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 		put(c, of_other(.Outline_Width), width)
 		put(c, of_other(.Outline_Color), color)
 	case .Columns: return columns_read(c, pieces)
+	case .Intrinsic_Size:
+		width, rest := intrinsic_take(pieces) or_return
+		height := width
+		if len(rest) > 0 {
+			height, rest = intrinsic_take(rest) or_return
+		}
+		put(c, of_other(.Intrinsic_Width), width)
+		put(c, of_other(.Intrinsic_Height), height)
+		return len(rest) == 0
 	case .Line_Clamp, .Webkit_Line_Clamp: return line_clamp_read(c, pieces, short == .Webkit_Line_Clamp)
 	case .Column_Rule:
 		width, style, color := Decl{kind = .Length, number = 3}, Decl{kind = .Word, word = .None}, Decl{kind = .Current}
+		has: bit_set[Others; u128]
 		for piece in pieces {
 			d := piece.d
+			of := Others.Rule_Color
 			switch {
-			case rule_fits(.Rule_Style, &d): style = d
-			case rule_fits(.Rule_Width, &d): width = d
+			case piece.comma || piece.slash: return false
+			case rule_fits(.Rule_Style, &d): of, style = .Rule_Style, d
+			case rule_fits(.Rule_Width, &d): of, width = .Rule_Width, d
 			case rule_fits(.Rule_Color, &d): color = d
 			case: return false
 			}
+			if of in has { // each of them once
+				return false
+			}
+			has += {of}
 		}
 		put(c, of_other(.Rule_Style), style)
 		put(c, of_other(.Rule_Width), width)
 		put(c, of_other(.Rule_Color), color)
-	case .Page_Break_Before, .Page_Break_After, .Page_Break_Inside: // https://www.w3.org/TR/css-break-3/#page-break-properties
+	case .Page_Break_Before, .Page_Break_After, .Page_Break_Inside:
 		d := pieces[0].d
 		#partial switch d.word {
 		case .Auto, .Avoid:
@@ -1386,7 +1469,7 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 			d.word = .Page if d.word == .Always else d.word
 		case: return false
 		}
-		put(c, of_word(.Break_Before if short == .Page_Break_Before else .Break_After if short == .Page_Break_After else .Break_Inside), d)
+		put(c, of_word(page_break_of(short)), d)
 		return n == 1 && d.kind == .Word
 	case .Font: return font_read(c, pieces)
 	case .List_Style: // https://www.w3.org/TR/css-lists-3/#list-style-property

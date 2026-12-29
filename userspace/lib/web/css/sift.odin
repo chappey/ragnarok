@@ -97,6 +97,30 @@ bit_is :: #force_inline proc "contextless" (bits: []u64, bit: u32) -> bool {
 	return bits[bit / 64] >> (bit % 64) & 1 != 0
 }
 
+// Whether the block of a rule has a property that makes the size of a box another thing than that of what is in it. Such a rule is kept
+// for whoever may come: what is remembered of a size goes by when it begins to count, so it cannot wait until all sheets are read again.
+// https://www.w3.org/TR/css-sizing-4/#last-remembered
+@(private)
+contains_said :: proc "contextless" (text: string) -> bool {
+	for at := 0; at < len(text); at += 1 {
+		if text[at] | 0x20 != 'c' || at > 0 && is_name(text[at - 1]) {
+			continue
+		}
+		end := at
+		for end < len(text) && is_name(text[end]) {
+			end += 1
+		}
+		if end - at < len("contain") || !html.same(text[at:][:4], "cont") {
+			continue
+		}
+		property, short, ok := property_find(text[at:end])
+		if ok && (short == .Intrinsic_Size || short == .None && property >= of_other(.Contain) && property <= of_other(.Intrinsic_Height)) {
+			return true
+		}
+	}
+	return false
+}
+
 // Sets the bits of all that a selector can ask of an element, or says whether one of them is set.
 @(private)
 names_each :: proc "contextless" (c: ^Sheets, id: Id, bits: []u64, sets: bool) -> (found: bool) {

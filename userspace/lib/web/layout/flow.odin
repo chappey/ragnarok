@@ -74,7 +74,7 @@ is_own_flow :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	is_cut := scrolls(s.word[.Overflow_X]) || scrolls(s.word[.Overflow_Y])
 	return b.kind != .Block && b.kind != .Lines || is_cut && (b.node == 0 || b.node != l.d.body) || is_fieldset(l, box) ||
 		s.word[.Display] == .Flow_Root || s.clamps || s.word[.Display] == .Layout || b.kind == .Block && s.word[.Align_Content] != .Normal || b.floats || b.out || b.has_legend || contains(l, b) != .None ||
-		s.rare != 0 && b.kind == .Block && (css.has_columns(l.c, s) || css.rare_of(l.c, s).keeps & {.Layout, .Paint} != {})
+		s.rare != 0 && b.kind == .Block && (css.has_columns(l.c, s) || css.keeps_of(l.c, s) & {.Layout, .Paint} != {})
 }
 
 // https://html.spec.whatwg.org/multipage/rendering.html#the-fieldset-and-legend-elements
@@ -184,7 +184,7 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 		baseline_out(l, box)
 	}
 	if contains(l, b) == .Both {
-		bottom = 0
+		bottom, _ = inner_size(l, b, 1)
 	}
 	b.h = known if is_known else bottom + upright(b.pad)
 	if gives {
@@ -710,7 +710,7 @@ holder_of :: proc "contextless" (l: ^Layout, box: u32) -> (holder, item: u32) {
 		if holder == 0 {
 			break
 		}
-		if s := style(l, holder); !is_fixed && s.word[.Position] != .Static || css.moves(l.c, s) {
+		if s := style(l, holder); !is_fixed && s.word[.Position] != .Static || css.moves(l.c, s) || is_skipping(l, &l.boxes[holder]) {
 			return holder, 0
 		}
 	}
@@ -782,7 +782,7 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 	}
 	parent := &l.boxes[b.parent]
 	static := Rect{px + b.x, py + b.y, 0, 0}
-	static.x, static.y = place_out(l, b.parent, holder, static.x, static.y)
+	static.x, static.y = place_out(l, b.parent, holder, item, static.x, static.y)
 	word := [2]css.Word{.Start, .Start} // how it stands in there
 	back := false // and that begins at the right
 	if parent.kind == .Grid || parent.kind == .Flex {
@@ -812,7 +812,7 @@ waiting_lay :: proc "contextless" (l: ^Layout, box: u32) {
 	}
 	b.flexed, b.base, b.least, b.most = area.x, area.y, area.w, area.h // for insets_of
 	b.placing, b.placed = false, true
-	out_break(l, box, holder)
+	out_break(l, box, holder, item)
 }
 
 @(private = "file")

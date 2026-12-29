@@ -39,7 +39,7 @@ g_sets: [Short]Property_Set // what each shorthand sets, once that was asked for
 
 // Those that are put together again, a wider one before those that it holds
 @(private, rodata)
-JOINED := [?]Short{.Border, .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Overflow, .Gap}
+JOINED := [?]Short{.Border, .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Overflow, .Gap, .Intrinsic_Size}
 
 @(private)
 Entry :: struct {
@@ -194,7 +194,7 @@ is_joined_from :: proc "contextless" (short: Short) -> bool {
 			return true
 		}
 	}
-	return (short >= .Border_Top && short <= .Border_Left) || (short >= .Inset_Block && short <= .Border_Inline_Color) || (short >= .Margin_Block && short <= .Margin_Inline) || (short >= .Padding_Block && short <= .Padding_Inline)
+	return is_page_break(short) || (short >= .Border_Top && short <= .Border_Left) || (short >= .Inset_Block && short <= .Border_Inline_Color) || (short >= .Margin_Block && short <= .Margin_Inline) || (short >= .Padding_Block && short <= .Padding_Inline)
 }
 
 // Of the declaration with that number, or ""
@@ -660,8 +660,20 @@ get :: proc "contextless" (b: ^Block, e: ^Entry) -> (important, ok: bool) {
 joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok: bool) {
 	#partial switch short {
 	case .Border, .Border_Block, .Border_Inline, .Border_Top, .Border_Right, .Border_Bottom, .Border_Left: return border_joined(b, short)
-	case .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Overflow, .Gap, .Margin_Block, .Margin_Inline,
+	case .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Overflow, .Gap, .Intrinsic_Size, .Margin_Block, .Margin_Inline,
 	     .Padding_Block, .Padding_Inline, .Inset_Block, .Inset_Inline:
+	case .Page_Break_Before, .Page_Break_After, .Page_Break_Inside:
+		start := b.out_count
+		p := of_word(page_break_of(short))
+		e := Entry{sets = sets_of(p, .None), property = p}
+		important, ok = get(b, &e)
+		text := string(b.out[start:b.out_count])
+		b.out_count = start
+		if word := word_find(text); word != .Inherit && word != .Initial && word != .Unset {
+			text = page_break_text(short, word)
+		}
+		out(b, text)
+		return important, ok && text != ""
 	case: return
 	}
 	texts: [4]string
@@ -798,6 +810,9 @@ is_plain :: proc "contextless" (d: ^Decl) -> bool {
 
 @(private = "file")
 out_decl :: proc "contextless" (b: ^Block, d: ^Decl) {
+	if is_intrinsic(d.property) && d.color != 0 {
+		out(b, "auto ")
+	}
 	#partial switch d.kind {
 	case .Inherit: out(b, "inherit")
 	case .Initial: out(b, "initial")
@@ -889,10 +904,10 @@ out_color :: proc "contextless" (b: ^Block, color: u32) {
 has_lengths :: proc "contextless" (e: ^Entry) -> bool {
 	#partial switch e.short {
 	case .None:
-		return int(e.property) < P_WORDS || e.property == of_other(.Font_Size) || e.property == of_other(.Outline_Width) || e.property == of_other(.Outline_Offset) || e.property == of_other(.Rule_Width) || e.property == of_other(.Columns_Width) || e.property == of_other(.Columns_Height)
+		return int(e.property) < P_WORDS || e.property == of_other(.Font_Size) || e.property == of_other(.Outline_Width) || e.property == of_other(.Outline_Offset) || e.property == of_other(.Rule_Width) || e.property == of_other(.Columns_Width) || e.property == of_other(.Columns_Height) || is_intrinsic(e.property)
 	case .Margin, .Margin_Block, .Margin_Inline, .Padding, .Padding_Block, .Padding_Inline, .Inset, .Inset_Block, .Inset_Inline, .Border, .Border_Top,
 	     .Border_Right, .Border_Bottom, .Border_Left, .Border_Block, .Border_Inline, .Border_Width, .Border_Block_Width, .Border_Inline_Width,
-	     .Border_Radius, .Border_Spacing, .Background_Position, .Gap, .Outline, .Column_Rule: return true
+	     .Border_Radius, .Border_Spacing, .Background_Position, .Gap, .Outline, .Column_Rule, .Intrinsic_Size: return true
 	}
 	return false
 }

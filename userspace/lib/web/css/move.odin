@@ -227,8 +227,14 @@ argument_read :: proc "contextless" (c: ^Sheets, from, to: int, sizes: ^Sizes) -
 		}
 	}
 	if t.kind == .Function && math_is(text_of(c, t.text)) {
+		inside := Reader{c, r.at, r.end}
 		sum := function_read(&r, sizes, text_of(c, t.text), 0)
 		if sum.type == .Angle {
+			for one := next(&inside); one.kind != .End && inside.at <= r.at; one = next(&inside) {
+				if one.kind == .Percent { // there is nothing that it is a part of: https://www.w3.org/TR/css-values-4/#calc-context
+					return
+				}
+			}
 			sum.px *= math.PI / 180
 		}
 		a = {sum.px, sum.percent / 100, sum.type == .Angle || sum.type == .Number && sum.px == 0}

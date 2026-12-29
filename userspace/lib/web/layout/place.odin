@@ -31,38 +31,9 @@ box_of :: proc "contextless" (l: ^Layout, id: Id) -> (box: u32, steps: int) {
 	}
 }
 
-// The border box in the coordinates of the layout, and the frame that it is in
-box_place :: proc "contextless" (l: ^Layout, box: u32) -> (r: Rect, frame: u16) {
-	r.w, r.h = l.boxes[box].w, l.boxes[box].h
-	held, holder := false, u32(0) // by a box around some columns: then these do not count
-	for at := box; at != 0; at = l.boxes[at].parent {
-		if held && at == holder {
-			held = false
-		}
-		if l.strip_count > 1 && at != box && l.boxes[at].strip != 0 && !held {
-			r = rect_out(l, l.boxes[at].strip, r)
-		}
-		if l.strip_count > 1 && l.boxes[at].out && !held {
-			holder, _ = holder_of(l, at)
-			held = true
-		}
-		b := &l.boxes[at]
-		r.x += b.x
-		r.y += b.y + b.raised
-		if b.kind == .Lines { // as in box_begin
-			continue
-		}
-		if s := style(l, at); b.item != 0 || s.word[.Position] == .Relative {
-			around := l.boxes[b.parent].parent if l.boxes[b.parent].kind == .Lines else b.parent
-			dx, dy := moved_by(l, b.item, around)
-			if s.word[.Position] == .Relative {
-				x, y := relative_by(l, s, around)
-				dx, dy = dx + x, dy + y
-			}
-			r.x += dx
-			r.y += dy
-		}
-	}
+// The border box in the coordinates of the layout, and the frame that it is in. `piece`: see rect_place.
+box_place :: proc "contextless" (l: ^Layout, box: u32, piece: ^u32 = nil) -> (r: Rect, frame: u16) {
+	r = rect_place(l, box, {0, 0, l.boxes[box].w, l.boxes[box].h}, false, 0, piece = piece)
 	at := box
 	for at != 0 && !l.boxes[at].is_shown {
 		at = l.boxes[at].parent
@@ -74,6 +45,62 @@ box_place :: proc "contextless" (l: ^Layout, box: u32) -> (r: Rect, frame: u16) 
 	return
 }
 
+// Where a rectangle in a box is on the page, or from the corner of `stop`, which is around it. With `stop_item`, columns of `stop`
+// itself do not count. If columns cut it, that is the rectangle around all parts, or with `piece` only the part in that slice, where
+// 0 is the first one. Then `piece` is the slice of the next part, or 0. `whole`: it is not cut, and is where something at `line` is.
+@(private)
+rect_place :: proc "contextless" (l: ^Layout, box: u32, rect: Rect, whole: bool, line: f32, stop := u32(0), stop_item := u32(0), piece: ^u32 = nil) -> (r: Rect) {
+	r = rect
+	whole, line, piece := whole, line, piece
+	by_x, by_y: f32 // each part is moved by itself
+	held, holder, item := false, u32(0), u32(0) // by a box around some columns: then these do not count
+	for at := box; at != 0; at = l.boxes[at].parent {
+		b := &l.boxes[at]
+		if l.strip_count > 1 {
+			is_beside := held && (at != holder || item == 0) // what a box with columns holds itself does not stand in them
+			held &&= at != holder
+			if at != box && b.strip != 0 && l.strips[b.strip].first != 0 && !is_beside && (at != stop || stop_item == 0) {
+				r, line = rect_out(l, b.strip, r, whole, line, piece)
+				r.x += by_x
+				r.y += by_y
+				by_x, by_y = 0, 0
+				whole ||= piece != nil
+				piece = nil
+			}
+		}
+		if at == stop {
+			break
+		}
+		if l.strip_count > 1 && b.out && !held {
+			holder, item = holder_of(l, at)
+			held = true
+		}
+		whole ||= b.whole
+		line = b.y if b.whole else line + b.y
+		r.x += b.x
+		r.y += b.y
+		by_y += b.raised
+		if b.kind == .Lines { // as in box_begin
+			continue
+		}
+		if s := style(l, at); b.item != 0 || s.word[.Position] == .Relative {
+			around := l.boxes[b.parent].parent if l.boxes[b.parent].kind == .Lines else b.parent
+			dx, dy := moved_by(l, b.item, around)
+			if s.word[.Position] == .Relative {
+				x, y := relative_by(l, s, around)
+				dx, dy = dx + x, dy + y
+			}
+			by_x += dx
+			by_y += dy
+		}
+	}
+	if piece != nil {
+		piece^ = 0
+	}
+	r.x += by_x
+	r.y += by_y
+	return
+}
 // The frame that a box makes for what is in it, if that can be scrolled at least by a script, or 0
 inner_frame :: proc "contextless" (l: ^Layout, box: u32) -> u16 {
 	b := &l.boxes[box]
@@ -88,6 +115,7 @@ Parts :: struct {
 	box:   u32, // the only one, or where to go on
 	frag:  u32,
 	alone, over: bool,
+	slice: u32, // where to go on with the only one, if columns cut it
 	steps: int,
 }
 
@@ -117,8 +145,8 @@ part_next :: proc "contextless" (l: ^Layout, p: ^Parts) -> (r: Rect, frame: u16,
 		return
 	}
 	if p.alone {
-		p.over = true
-		r, frame = box_place(l, p.box)
+		r, frame = box_place(l, p.box, &p.slice)
+		p.over = p.slice == 0
 		return r, frame, true
 	}
 	s := &l.c.styles[p.style]
@@ -133,7 +161,8 @@ part_next :: proc "contextless" (l: ^Layout, p: ^Parts) -> (r: Rect, frame: u16,
 			}
 			continue
 		}
-		base, from, to: f32
+		base, from, to, line: f32
+		dx, dy: f32
 		for p.frag < b.frag_count {
 			f := &l.frags[b.frag_first + p.frag]
 			p.steps += 1
@@ -146,9 +175,8 @@ part_next :: proc "contextless" (l: ^Layout, p: ^Parts) -> (r: Rect, frame: u16,
 				break
 			}
 			if !ok {
-				dx, dy := moved_by(l, f.above, b.parent)
-				place, _ := box_place(l, p.box)
-				r.x, r.y = place.x + dx, place.y + dy
+				dx, dy = moved_by(l, f.above, b.parent)
+				line = f.top + f.pushed
 				from, base, ok = f.x, y, true
 			} else if f.box == 0 {
 				base = y
@@ -162,7 +190,9 @@ part_next :: proc "contextless" (l: ^Layout, p: ^Parts) -> (r: Rect, frame: u16,
 			left, right, _, _ := inline_edges(s, l.boxes[b.parent].w)
 			top := length(s.length[.Padding_Top], b.w) + s.length[.Border_Top_Width].px
 			bottom := length(s.length[.Padding_Bottom], b.w) + s.length[.Border_Bottom_Width].px
-			r = {r.x + from - left, r.y + base - ascent - top, to - from + left + right, ascent + descent + top + bottom}
+			r = rect_place(l, p.box, {from - left, base - ascent - top, to - from + left + right, ascent + descent + top + bottom}, true, line)
+			r.x += dx
+			r.y += dy
 			return
 		}
 	}
@@ -265,6 +295,8 @@ extent_of :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32, steps: int
 	w, h = max(b.w - left - s.length[.Border_Right_Width].px, 0), max(b.h - top - s.length[.Border_Bottom_Width].px, 0)
 	below := b.pad[.Bottom] - s.length[.Border_Bottom_Width].px
 	x, y := -left, -top
+	// The last margin in a box goes through its end. https://www.w3.org/TR/CSS22/box.html#collapsing-margins
+	lets_out := b.kind == .Block && b.pad[.Bottom] == 0 && is_auto(s.length[.Height]) && !is_apart(l, box)
 	is_open :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 		s := style(l, box)
 		return l.boxes[box].kind == .Lines || s.word[.Overflow_X] == .Visible && s.word[.Overflow_Y] == .Visible
@@ -282,7 +314,7 @@ extent_of :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32, steps: int
 		if counts {
 			w = max(w, x + k.w)
 			more := below if !k.out else 0
-			if k.parent == box && !k.out {
+			if k.parent == box && !k.out && !lets_out {
 				more += max(k.margin[.Bottom], 0)
 			}
 			if k.h > 0 {

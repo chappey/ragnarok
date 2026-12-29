@@ -20,7 +20,7 @@ CONSTANT := [?][2]string {
 	{"touch-action", "auto"}, {"scroll-behavior", "auto"}, {"scroll-snap-type", "none"}, {"scroll-padding-top", "auto"}, {"scroll-margin-top", "0px"},
 	{"mix-blend-mode", "normal"}, {"isolation", "auto"}, {"appearance", "none"},
 	{"animation-timing-function", "ease"}, {"font-variant", "normal"}, {"font-stretch", "100%"}, {"font-kerning", "auto"}, {"color-scheme", "normal"},
-	{"content-visibility", "visible"}, {"overflow-anchor", "auto"}, {"zoom", "1"},
+	{"overflow-anchor", "auto"}, {"zoom", "1"},
 }
 
 @(private = "file")
@@ -190,8 +190,10 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 			property_put(c, s, &t, of_other(.Block_Ellipsis), w, h)
 		}
 		put(&t, " -webkit-legacy" if s.continues == .Legacy else "")
+	case .Page_Break_Before, .Page_Break_After, .Page_Break_Inside: put(&t, page_break_text(short, s.word[page_break_of(short)]))
 	case .Overflow: pair_put(c, s, &t, P_WORDS + int(Words.Overflow_X), P_WORDS + int(Words.Overflow_Y))
 	case .Gap:      pair_put(c, s, &t, int(Lengths.Row_Gap), int(Lengths.Column_Gap))
+	case .Intrinsic_Size: pair_put(c, s, &t, P_OTHERS + int(Others.Intrinsic_Width), P_OTHERS + int(Others.Intrinsic_Height))
 	case .Text_Decoration: property_put(c, s, &t, Property(P_OTHERS + int(Others.Decoration)), w, h)
 	case .Vertical_Align:
 		if s.word[.Vertical_Align] == .Baseline && s.length[.Vertical_Shift] != {} {
@@ -411,6 +413,17 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 			put(t, "auto")
 		} else {
 			number_put(t, f32(rare.column_count))
+		}
+	case .Content_Visibility:
+		names := [Seen]string{.Visible = "visible", .Auto = "auto", .Hidden = "hidden"}
+		put(t, names[rare.seen])
+	case .Intrinsic_Width, .Intrinsic_Height:
+		one := rare.intrinsic[int(Others(at - P_OTHERS) == .Intrinsic_Height)]
+		put(t, "auto " if one.remembers else "")
+		if one.known {
+			pixels_put(t, one.size)
+		} else {
+			put(t, "none")
 		}
 	case .Orphans:    number_put(t, f32(s.orphans))
 	case .Widows:     number_put(t, f32(s.widows))

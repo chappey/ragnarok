@@ -1285,6 +1285,27 @@ area_of :: proc "contextless" (a: ^Axis, k: ^Box, which: int) -> (at, size: f32)
 	return a.tracks[from].at, last.at + last.base - a.tracks[from].at
 }
 
+// How high the rows of a grid are if its items do not count. https://www.w3.org/TR/css-contain-2/#containment-size
+@(private)
+rows_bare :: proc "contextless" (l: ^Layout, box: u32, room, inside: f32) -> (high: f32) {
+	b := &l.boxes[box]
+	if size, known := inner_size(l, b, 1); known {
+		return size
+	}
+	first := b.first
+	b.first = 0
+	p: Plan
+	if plan_open(l, &p, box, room, inside) {
+		if !p.lanes || p.lane != 0 {
+			axis_size(l, &p, 1, -1, false)
+			high = tracks_sum(&p.axis[1], p.axis[1].tracks[:p.axis[1].count])
+		}
+		plan_close(l, &p)
+	}
+	b.first = first
+	return
+}
+
 @(private)
 grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> bool {
 	b := &l.boxes[box]
@@ -1352,8 +1373,10 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 	if !(takes && rows.placed) && !under {
 		axis_size(l, &p, 1, -1, false)
 	}
-	natural := tracks_sum(rows, rows.tracks[:rows.count])
-	if gives && natural > inside && contains(l, b) != .Both { // before it is shared out
+	filled := tracks_sum(rows, rows.tracks[:rows.count])
+	contained := contains(l, b) == .Both
+	natural := filled if !contained else rows_bare(l, box, room, inside)
+	if gives && natural > inside { // before it is shared out
 		inside = natural
 		known = natural + upright(b.pad)
 	}
@@ -1367,7 +1390,7 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 	bottom := high
 	if under {
 		bottom = max(high, natural)
-		rows.tracks[0].at = lanes_start(contents[1], high - natural, p.back[1])
+		rows.tracks[0].at = lanes_start(contents[1], high - filled, p.back[1])
 	} else if !takes {
 		axis_size(l, &p, 1, high, fills(contents[1]))
 		bottom = tracks_place(rows, high, contents[1])
@@ -1462,17 +1485,14 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 	for item := first; item != 0 && back; item = item_next(l, l.boxes[item].next) { // from here on x is from the left
 		turn_over(&l.boxes[item], b.pad[.Left], room)
 	}
-	if contains(l, b) == .Both {
-		bottom, gives = 0, false
-	}
 	b.h = known if is_known else bottom + upright(b.pad)
 	if gives {
-		b.h = max(b.h, tracks_sum(rows, rows.tracks[:rows.count]) + upright(b.pad))
+		b.h = max(b.h, (tracks_sum(rows, rows.tracks[:rows.count]) if !contained else natural) + upright(b.pad))
 	}
 	if h < 0 {
 		b.h = height_limit(l, box, b.h, height_around)
 	}
-	l.content_h = (0 if contains(l, b) == .Both else natural) + upright(b.pad)
+	l.content_h = natural + upright(b.pad)
 	baseline_own(l, b, first)
 	for child := b.first; child != 0; child = l.boxes[child].next {
 		if k := &l.boxes[child]; k.out {

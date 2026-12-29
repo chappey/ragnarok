@@ -398,12 +398,15 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 	}
 	is_out := position == .Absolute || position == .Fixed
 	if is_out && l.view != 0 && !now { // what holds it can be around the columns
-		holder, _ := holder_of(l, place.box)
+		holder, item := holder_of(l, place.box)
 		if l.again != 0 && (holder == 0 || !box_within(l, holder, l.again)) {
 			return
 		}
 		for l.view != 0 && box_within(l, l.strips[l.views[l.view].strip].box, holder) {
 			v := &l.views[l.view]
+			if item != 0 && l.strips[v.strip].box == holder { // that element is in the columns
+				break
+			}
 			if !v.is_first && !l.whole {
 				return
 			}
@@ -558,9 +561,18 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 			}
 		}
 	}
+	if is_skipping(l, b) { // what is in it has its place, for scripts, but in a frame where nothing is seen. https://www.w3.org/TR/css-contain-2/#content-visibility
+		place.frame = frame_add(l, {kind = .Cut, outer = own, style = b.style, rect = {x, y, 0, 0}})
+		if place.frame == own {
+			return own, false
+		}
+		frame.outer = place.frame
+	}
 	// https://www.w3.org/TR/css-overflow-3/#overflow-control. That of the page itself is the one of the window.
 	across_, down := s.word[.Overflow_X], s.word[.Overflow_Y]
-	if across_ == .Visible && down == .Visible || b.node == l.d.html || b.node == l.d.body || b.kind == .Row || b.kind == .Group {
+	is_visible := across_ == .Visible && down == .Visible
+	cuts_all := .Paint in css.keeps_of(l.c, s) && b.node != 0 && (b.kind == .Block || b.kind == .Flex || b.kind == .Grid) // https://www.w3.org/TR/css-contain-2/#containment-paint
+	if is_visible && !cuts_all || b.node == l.d.html || b.node == l.d.body || b.kind == .Row || b.kind == .Group {
 		return own, true
 	}
 	wide := s.length[.Border_Left_Width].px
@@ -572,7 +584,9 @@ box_begin :: #force_no_inline proc "contextless" (l: ^Layout, sh: ^Shower, place
 		top, bottom := frame.y if v.is_first else max(frame.y, v.top), min(frame.y + frame.h, v.under if b.goes_out else v.bottom)
 		frame.y, frame.h = top, max(bottom - top, 0)
 	}
-	cuts_all := .Paint in css.rare_of(l.c, s).keeps
+	if is_visible { // no script can scroll it
+		frame.node = 0
+	}
 	if frame.kind == .Cut && across_ == .Visible && !cuts_all { // only `clip` leaves the other direction as it is
 		frame.x, frame.w = -1e6, 1.1e7
 	}

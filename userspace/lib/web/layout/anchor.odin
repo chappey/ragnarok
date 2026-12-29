@@ -190,9 +190,6 @@ anchor_find :: proc "contextless" (a: ^Asking, name: string) -> (r: Rect, ok: bo
 		if html.root_of(l.d, node) != html.root_of(l.d, l.boxes[a.box].node) || !is_ready(l, anchor.box) {
 			continue
 		}
-		if is_in_columns(a, anchor.box) {
-			return
-		}
 		a.rect, a.found = anchor_place(a, anchor)
 		a.anchor = anchor.box
 		return a.rect, a.found
@@ -220,25 +217,6 @@ is_acceptable :: proc "contextless" (a: ^Asking, box: u32) -> bool {
 	return last != 0 && (!l.boxes[last].out || last < a.box)
 }
 
-// Whether an acceptable anchor is in columns that the box which asks is not placed in. Its place is only known in the strip of
-// these columns here, which is not where it is seen.
-@(private = "file")
-is_in_columns :: proc "contextless" (a: ^Asking, box: u32) -> bool {
-	l := a.l
-	for at := box; at != a.holder && at != 0; {
-		if l.boxes[at].out {
-			at, _ = holder_of(l, at)
-		} else {
-			at = l.boxes[at].parent
-		}
-		b := &l.boxes[at]
-		if (b.kind == .Block || b.kind == .Cell || b.kind == .Caption) && css.has_columns(l.c, style(l, at)) {
-			return true
-		}
-	}
-	return false
-}
-
 // Gives a box its place if it, or one around it, still waits for that.
 @(private = "file")
 is_ready :: proc "contextless" (l: ^Layout, box: u32) -> bool {
@@ -261,21 +239,22 @@ is_ready :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	}
 }
 
-// The border box of an anchor, on the page. What moves the containing block moves both, so that does not count.
+// The border box of an anchor, on the page. What moves the containing block moves both, so that does not count. Columns that this
+// one is in do not count either, as the box that asks is cut by them as well.
 @(private = "file")
 anchor_place :: proc "contextless" (a: ^Asking, anchor: Anchor) -> (r: Rect, ok: bool) {
 	l := a.l
 	if anchor.item == 0 {
-		r, _ = box_place(l, anchor.box)
+		b := &l.boxes[anchor.box]
+		r = rect_place(l, anchor.box, {0, 0, b.w, b.h}, false, 0, a.holder, a.item)
 		ok = true
 	} else {
-		r, ok = inline_place(l, anchor)
+		r, ok = inline_place(a, anchor)
 	}
 	if a.holder != 0 {
-		moved, _ := box_place(l, a.holder)
 		x, y := page_place(l, a.holder)
-		r.x -= moved.x - x
-		r.y -= moved.y - y
+		r.x += x
+		r.y += y
 		if a.item != 0 {
 			dx, dy := moved_by(l, a.item, a.holder)
 			r.x -= dx
@@ -287,7 +266,8 @@ anchor_place :: proc "contextless" (a: ^Asking, anchor: Anchor) -> (r: Rect, ok:
 
 // Around all pieces of an inline element
 @(private = "file")
-inline_place :: proc "contextless" (l: ^Layout, anchor: Anchor) -> (r: Rect, ok: bool) {
+inline_place :: proc "contextless" (a: ^Asking, anchor: Anchor) -> (r: Rect, ok: bool) {
+	l := a.l
 	item := &l.items[anchor.item]
 	right, bottom: f32
 	for box := anchor.box; box != 0; box = l.boxes[box].next {
@@ -295,13 +275,13 @@ inline_place :: proc "contextless" (l: ^Layout, anchor: Anchor) -> (r: Rect, ok:
 		if b.kind != .Lines {
 			continue
 		}
-		place, _ := box_place(l, box)
 		dx, dy := moved_by(l, anchor.item, b.parent)
 		for &frag in l.frags[b.frag_first:][:b.frag_count] {
 			if frag.kind != .Back || frag.node != item.node || frag.style != item.style {
 				continue
 			}
-			x, y := place.x + dx + frag.x, place.y + dy + frag.y
+			one := rect_place(l, box, {frag.x, frag.y, frag.w, frag.h}, true, frag.top + frag.pushed, a.holder, a.item)
+			x, y := one.x + dx, one.y + dy
 			if !ok {
 				r.x, r.y, right, bottom, ok = x, y, x + frag.w, y + frag.h, true
 			}

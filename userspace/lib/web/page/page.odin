@@ -155,7 +155,7 @@ open :: proc "contextless" (p: ^Page, files: ^Font_Files, sifts := false) -> boo
 // With `scripts` it is `read_on` that reads.
 load :: proc "contextless" (p: ^Page, data: []u8, said := charset.Encoding.Unknown, scripts := false) {
 	p.mark_count, p.pointed = 0, {}
-	p.l.out_count = 0
+	p.l.out_count, p.l.kept_count = 0, 0
 	p.scrolls = {}
 	p.places_due = false
 	p.is_defined, p.has_state, p.has_flaw, p.defined_user_ptr, p.trees = nil, nil, nil, nil, {}

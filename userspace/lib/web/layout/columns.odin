@@ -94,6 +94,7 @@ Breaker :: struct {
 	goes_out:     bool, // something in the box that is cut now goes out of its column
 	ended:        f32, // where all so far ends in the strip, without the margin below it
 	is_led:       bool, // the next box begins with a spanner, so it stays where it is
+	is_glued:     bool, // and there can be no cut before it, as only the padding of the box around is there
 }
 
 // Where floats end, in the strip, without the cuts and with them
@@ -310,8 +311,9 @@ slice_next :: proc "contextless" (l: ^Layout, number, at: u32) -> (next: u32) {
 		next = row_begin(l, t, s.to, s.y + high + t.below, s.outer)
 	}
 	if next == 0 {
-		step := t.w + t.gap
-		next = slice_new(l, {from = s.to, to = s.to + high, high = high, x = s.x - step if t.turned else s.x + step, y = s.y, outer = s.outer, column = min(s.column, 65000) + 1, segment = s.segment})
+		column := min(s.column, 65000) + 1
+		x := f32(f64(column) * (f64(t.room) + f64(t.gap)) / f64(t.count)) if t.w > 0 else f32(column) * t.gap // no sum, for the rounding
+		next = slice_new(l, {from = s.to, to = s.to + high, high = high, x = t.room - t.w - x if t.turned else x, y = s.y, outer = s.outer, column = column, segment = s.segment})
 	}
 	l.slices[at].next = next
 	return
@@ -364,6 +366,15 @@ slice_stretch :: proc "contextless" (k: ^Breaker, slice: u32, end: f32) -> f32 {
 next_start :: proc "contextless" (k: ^Breaker, slice: u32) -> f32 {
 	next := slice_next(k.l, k.strip, slice)
 	return k.l.slices[next].from + k.above if next != 0 else k.l.slices[slice].to
+}
+
+// The same for what has to begin there. A slice that can get as high as it likes ends with what is in it, which goes to `end`.
+@(private)
+forced_start :: proc "contextless" (k: ^Breaker, slice: u32, end: f32) -> f32 {
+	if s := &k.l.slices[slice]; s.next == 0 && s.spanner == 0 && s.high >= ENDLESS / 2 {
+		s.to = clamp(end + k.below, s.from + 1, s.to)
+	}
+	return next_start(k, slice)
 }
 
 // The slice that something at `y` is in. What would begin where nothing can be is in the next one.
@@ -701,7 +712,8 @@ box_break :: proc "contextless" (k: ^Breaker, box: u32, top, y, behind: f32, flo
 	whole := is_whole(l, box)
 	at := top + y
 	is_led := k.is_led
-	k.is_led = false
+	is_glued := k.is_glued
+	k.is_led, k.is_glued = false, false
 	slice := slice_at(l, k.strip, at) if is_led else slice_for(k, &at)
 	around_out := k.goes_out
 	k.goes_out = false
@@ -723,6 +735,9 @@ box_break :: proc "contextless" (k: ^Breaker, box: u32, top, y, behind: f32, flo
 	if at + need > limit + NEAR && !is_led {
 		short_note(k, slice, at + need - limit)
 		if moves && at > l.slices[slice].from + k.above + NEAR {
+			if is_glued { // https://www.w3.org/TR/css-break-3/#possible-breaks
+				break_note(k, slice, at + need - limit)
+			}
 			at = next_start(k, slice)
 			slice = slice_for(k, &at)
 			limit = end_of(k, slice)
@@ -767,6 +782,7 @@ box_break :: proc "contextless" (k: ^Breaker, box: u32, top, y, behind: f32, flo
 		}
 		was, new: f32
 		if b.kind == .Block || b.kind == .Cell || b.kind == .Caption {
+			k.is_glued = is_glued
 			was, new = flow_break(k, box, at, tail, around, moves && is_auto(style(l, box).length[.Height]))
 			if apart && own.old > at + was - b.pushed { // https://www.w3.org/TR/CSS22/visudet.html#root-height
 				was, new = own.old - (at - b.pushed), max(own.new - at, new)
@@ -857,6 +873,8 @@ flow_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, float
 	shift, begun := f32(0), new // where the last one begins
 	last := u32(0)
 	first_line := false
+	is_glued := k.is_glued || b.pad[.Top] > 0
+	k.is_glued = false
 	for child := l.boxes[b.first].next if b.has_legend else b.first; child != 0; child = l.boxes[child].next {
 		c := &l.boxes[child]
 		old, h := old_y(c), old_h(c)
@@ -907,7 +925,7 @@ flow_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, float
 		}
 		limit := end_of(k, here)
 		if said == .Force {
-			y = next_start(k, here) - top
+			y = forced_start(k, here, top + new) - top
 			if margin := margin_above(l, child); margin >= 0 {
 				y += margin
 			} else {
@@ -935,6 +953,7 @@ flow_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32, float
 		} else if said != .Avoid { // else there would only be another cut like that
 			stays = chain_of(k, child, next)
 		}
+		k.is_glued = is_glued && last == 0 && old <= b.pad[.Top] + NEAR && said != .Force
 		end := box_break(k, child, top, y, stays, floats, moves || last != 0)
 		if said == .Avoid && slice_at(l, k.strip, top + c.y) != here {
 			break_note(k, here, top + old + shift + lead_next(l, child) - limit)
@@ -1304,7 +1323,7 @@ rows_break :: proc "contextless" (k: ^Breaker, box: u32, top, behind: f32) -> (w
 				}
 			}
 			if said == .Force {
-				y = next_start(k, here) - top + max(old - edge, 0)
+				y = forced_start(k, here, top + new) - top + max(old - edge, 0)
 			} else {
 				if !is_first && top + y > limit - NEAR && y > new + NEAR && top + new <= limit + NEAR { // so is the gap
 					short_note(k, here, top + y - limit)
@@ -1566,8 +1585,11 @@ strip_of :: proc "contextless" (l: ^Layout, box: u32) -> u32 {
 // Cuts a positioned box, which has its place, if what holds it is in a column.
 // https://www.w3.org/TR/css-position-3/#abspos-breaking
 @(private)
-out_break :: proc "contextless" (l: ^Layout, box, holder: u32) {
-	number := strip_of(l, holder) if holder != 0 else 0
+out_break :: proc "contextless" (l: ^Layout, box, holder, item: u32) {
+	number := l.boxes[holder].strip if item != 0 else 0 // an inline element in the columns holds it
+	if number == 0 && holder != 0 {
+		number = strip_of(l, holder)
+	}
 	if number == 0 || l.strips[number].first == 0 {
 		return
 	}
@@ -1631,10 +1653,10 @@ strip_out :: proc "contextless" (l: ^Layout, number: u32, x, y: f32) -> (to_x, t
 
 // The place on the page of something in a box that is held by `holder`, instead of that in the strips between them
 @(private)
-place_out :: proc "contextless" (l: ^Layout, box, holder: u32, x, y: f32) -> (to_x, to_y: f32) {
+place_out :: proc "contextless" (l: ^Layout, box, holder, item: u32, x, y: f32) -> (to_x, to_y: f32) {
 	to_x, to_y = x, y
 	for at := box; at != 0; at = l.boxes[at].parent {
-		if l.boxes[at].strip != 0 && box_within(l, at, holder) {
+		if l.boxes[at].strip != 0 && box_within(l, at, holder) && (at != holder || item == 0) {
 			px, py := page_place(l, at)
 			to_x, to_y = strip_out(l, l.boxes[at].strip, to_x - px, to_y - py)
 			to_x += px
@@ -1647,30 +1669,42 @@ place_out :: proc "contextless" (l: ^Layout, box, holder: u32, x, y: f32) -> (to
 	return
 }
 
-// Around all parts of a rectangle in a strip, both from the corner of the box with the columns
+// Where a rectangle in a strip is, both from the corner of the box with the columns: see rect_place. Also where its line is.
 @(private)
-rect_out :: proc "contextless" (l: ^Layout, number: u32, r: Rect) -> Rect {
+rect_out :: proc "contextless" (l: ^Layout, number: u32, r: Rect, whole: bool, line: f32, piece: ^u32) -> (to: Rect, to_line: f32) {
 	t := &l.strips[number]
-	if t.first == 0 {
-		return r
-	}
 	above := l.boxes[t.box].pad[.Top]
+	if whole {
+		if piece != nil {
+			piece^ = 0
+		}
+		s := &l.slices[slice_at(l, number, max(line - above, 0))]
+		return {r.x + s.x, r.y - s.from + s.y, r.w, r.h}, s.y + above
+	}
 	y0, y1 := r.y - above, r.y - above + r.h
 	x_min, y_min, x_max, y_max := ENDLESS, ENDLESS, -ENDLESS, -ENDLESS
-	at := slice_at(l, number, max(y0, 0))
+	at := piece^ if piece != nil && piece^ != 0 else slice_at(l, number, max(y0, 0))
 	for at != 0 {
 		s := &l.slices[at]
-		from, to := max(y0, s.from) if at != t.first else y0, min(y1, s.to)
-		x_min, y_min = min(x_min, r.x + s.x), min(y_min, from - s.from + s.y + above)
-		x_max, y_max = max(x_max, r.x + s.x + r.w), max(y_max, max(to, from) - s.from + s.y + above)
-		if y1 <= s.to + NEAR {
+		is_last := y1 <= s.to + NEAR
+		is_part := s.spanner == 0 || is_last && x_min == ENDLESS // what spans the columns stands between two parts
+		if is_part {
+			from, end := max(y0, s.from) if at != t.first else y0, min(y1, s.to)
+			x_min, y_min = min(x_min, r.x + s.x), min(y_min, from - s.from + s.y + above)
+			x_max, y_max = max(x_max, r.x + s.x + r.w), max(y_max, max(end, from) - s.from + s.y + above)
+			to_line = s.y + above
+		}
+		at = slice_next(l, number, at) if !is_last else 0
+		if piece != nil && is_part {
+			for at != 0 && l.slices[at].spanner != 0 {
+				at = slice_next(l, number, at) if y1 > l.slices[at].to + NEAR else 0
+			}
+			piece^ = at
 			break
 		}
-		at = slice_next(l, number, at)
 	}
-	return {x_min, y_min, x_max - x_min, y_max - y_min}
+	return {x_min, y_min, x_max - x_min, y_max - y_min}, to_line
 }
-
 // -- Showing --
 
 @(private)
@@ -1733,8 +1767,8 @@ strip_extent :: proc "contextless" (l: ^Layout, box: u32) -> (end: f32) {
 		y += b.y
 		counts := true
 		if b.out {
-			holder, _ := holder_of(l, at)
-			counts = holder != 0 && holder != box && box_within(l, holder, box)
+			holder, item := holder_of(l, at)
+			counts = holder != 0 && (holder != box || item != 0) && box_within(l, holder, box)
 		}
 		is_cut := is_cut_below(l, at)
 		first := b.first if counts && !b.whole && b.strip == 0 && !is_cut else 0
@@ -1756,7 +1790,7 @@ strip_extent :: proc "contextless" (l: ^Layout, box: u32) -> (end: f32) {
 						continue
 					}
 					if l.items[item].kind == .Out {
-						if holder, _ := holder_of(l, inner); holder == 0 || holder == box || !box_within(l, holder, box) {
+						if holder, around := holder_of(l, inner); holder == 0 || holder == box && around == 0 || !box_within(l, holder, box) {
 							continue
 						}
 					}

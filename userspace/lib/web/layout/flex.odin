@@ -114,6 +114,7 @@ flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, co
 		f.main, f.cross, f.gap, gap_cross = f.inside, f.room, between_y, between_x
 	}
 	is_empty := contains(l, b) == .Both
+	bare, _ := inner_size(l, b, 1) // what counts instead of the height of the items
 
 	// How long each item is to begin with: https://www.w3.org/TR/css-flexbox-1/#algo-main-item
 	sum := f32(0)
@@ -126,7 +127,7 @@ flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, co
 		}
 		sum += (f.gap if item != first else 0) + fitted(l, &f, item, l.boxes[item].base) + main_margins(&f, &l.boxes[item])
 	}
-	natural := 0 if is_empty else sum // of the height
+	natural := bare if is_empty else sum // of the height
 
 	// https://www.w3.org/TR/css-flexbox-1/#algo-line-break
 	kept := l.column_count
@@ -143,7 +144,7 @@ flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, co
 	}
 	lines, longest := flex_lines(l, &f)
 	if is_open && f.wraps {
-		natural = 0 if is_empty else longest
+		natural = bare if is_empty else longest
 		f.main = max(height_limit(l, box, natural + pad, height_around) - pad, 0)
 	}
 	natural_cross, total := f32(0), f32(0)
@@ -158,7 +159,7 @@ flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, co
 		line.size, line.natural = max(line.size, line.up + line.down, collapsed), max(line.natural, collapsed)
 		natural_cross += max(line.natural, line.up + line.down) + (gap_cross if i > 0 else 0)
 		if !f.wraps { // https://www.w3.org/TR/css-flexbox-1/#algo-cross-line
-			line.size = f.cross if f.cross >= 0 else max(height_limit(l, box, (0 if is_empty else line.size) + pad, height_around) - pad, 0)
+			line.size = f.cross if f.cross >= 0 else max(height_limit(l, box, (bare if is_empty else line.size) + pad, height_around) - pad, 0)
 		}
 		total += line.size + (gap_cross if i > 0 else 0)
 	}
@@ -167,10 +168,10 @@ flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, co
 		total = natural_cross
 	}
 	if f.is_row {
-		natural = 0 if is_empty else natural_cross
+		natural = bare if is_empty else natural_cross
 	}
 	if f.cross < 0 {
-		f.cross = max(height_limit(l, box, (0 if is_empty else total) + pad, height_around) - pad, 0)
+		f.cross = max(height_limit(l, box, (bare if is_empty else total) + pad, height_around) - pad, 0)
 	}
 	if gives && f.is_row {
 		f.cross = max(f.cross, natural)

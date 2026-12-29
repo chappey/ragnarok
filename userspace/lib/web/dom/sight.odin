@@ -300,6 +300,7 @@ sights_due :: proc "contextless" (d: ^Dom) -> bool {
 sights_tell :: proc "contextless" (d: ^Dom) -> (told: bool) {
 	vm := &d.vm
 	d.sights_new, d.looks = false, d.view.looks
+	layout.sizes_keep(&d.view.l)
 	if size := ([3]f32{d.view.c.width, d.view.c.height, d.view.c.zoom}); size != d.size {
 		is_first := d.size == {}
 		d.size = size

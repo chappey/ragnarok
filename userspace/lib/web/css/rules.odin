@@ -128,7 +128,7 @@ rule_read :: proc "contextless" (r: ^Reader, number: u32, depth: int, around: ^R
 	ok := depth <= DEPTH_MOST && selectors_read(c, from, to, &rule.most)
 	if ok && c.selector_count == rule.first { // no element can have it
 		s := Skim{text = string(c.bytes[:r.end]), start = r.at, at = r.at}
-		if is_alone || skim_to(&s, .Block) && !s.nests {
+		if is_whole := is_alone || skim_to(&s, .Block) && !s.nests; is_whole && !contains_said(s.text[r.at:len(s.text) if is_alone else s.at]) {
 			c.nest = kept
 			r.at = r.end if is_alone else s.at + 1
 			return

@@ -279,6 +279,17 @@ Layout :: struct {
 	whole:    bool, // and what is shown is not cut by it
 	again:    u32, // the head of a table that is shown once more, or 0
 	cut_last: u16, // the last frame of cut_frame, or 0
+	// From one time to the next, until the page is another one
+	kept:     [KEPT_MOST]Kept,
+	kept_count: int,
+}
+
+KEPT_MOST :: 64 // our choice
+
+// How large what is in an element was the last time, without zoom: see sizes_keep
+Kept :: struct {
+	ref:  html.Ref,
+	size: [2]f32,
 }
 
 
@@ -329,9 +340,64 @@ contains :: proc "contextless" (l: ^Layout, b: ^Box) -> css.Contain {
 			return .None
 		}
 		r := css.rare_of(l.c, &l.c.styles[b.style])
-		return .Both if .Height in r.keeps else max(r.contains, .Width if .Width in r.keeps else .None)
+		keeps := css.keeps_of(l.c, &l.c.styles[b.style])
+		return .Both if .Height in keeps else max(r.contains, .Width if .Width in keeps else .None)
 	}
 	return .None
+}
+
+// How large what is in a box counts as if the size of the box has nothing to do with it: 0 for the width, 1 for the height.
+// https://www.w3.org/TR/css-sizing-4/#intrinsic-size-override
+@(private)
+inner_size :: proc "contextless" (l: ^Layout, b: ^Box, which: int) -> (size: f32, known: bool) {
+	r := css.rare_of(l.c, &l.c.styles[b.style])
+	one := r.intrinsic[which]
+	if one.remembers && r.seen == .Hidden { // https://www.w3.org/TR/css-sizing-4/#last-remembered
+		for kept in l.kept[:l.kept_count] {
+			if html.find(l.d, kept.ref) == b.node {
+				return kept.size[which] * l.c.zoom, true
+			}
+		}
+	}
+	return one.size, bool(one.known)
+}
+
+// Whether nothing of what is in a box is shown. https://www.w3.org/TR/css-contain-2/#skips-its-contents
+@(private)
+is_skipping :: proc "contextless" (l: ^Layout, b: ^Box) -> bool {
+	return b.node != 0 && (b.kind == .Block || b.kind == .Flex || b.kind == .Grid) && css.rare_of(l.c, &l.c.styles[b.style]).seen == .Hidden
+}
+
+// Remembers how large the elements are that want it. For the program to call when all observers of sizes are asked.
+// https://www.w3.org/TR/css-sizing-4/#last-remembered
+sizes_keep :: proc "contextless" (l: ^Layout) {
+	count := 0
+	for kept in l.kept[:l.kept_count] {
+		id := html.find(l.d, kept.ref)
+		if id == 0 || l.d.nodes[id].user == 0 {
+			continue
+		}
+		if r := css.rare_of(l.c, css.style_of(l.c, id)); r.intrinsic[0].remembers || r.intrinsic[1].remembers {
+			l.kept[count] = kept
+			count += 1
+		}
+	}
+	l.kept_count = count
+	for &b in l.boxes[1:max(l.box_count, 1)] {
+		r := css.rare_of(l.c, &l.c.styles[b.style])
+		if b.node == 0 || !r.intrinsic[0].remembers && !r.intrinsic[1].remembers || contains(l, &b) != .None {
+			continue
+		}
+		at := 0
+		for at < l.kept_count && html.find(l.d, l.kept[at].ref) != b.node {
+			at += 1
+		}
+		if at == len(l.kept) {
+			return
+		}
+		l.kept[at] = {html.ref_of(l.d, b.node), {max(b.w - across(b.pad), 0) / l.c.zoom, max(b.h - upright(b.pad), 0) / l.c.zoom}}
+		l.kept_count = max(l.kept_count, at + 1)
+	}
 }
 
 @(private)
@@ -683,7 +749,8 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 	edges_make(l, box, 0)
 	s := style(l, box)
 	least, most: f32
-	switch b.kind if contains(l, b) == .None else .Column {
+	contained := contains(l, b) != .None
+	switch b.kind if !contained else .Column {
 	case .Lines: least, most = lines_widths(l, box)
 	case .Block, .Cell, .Caption:
 		beside := f32(0) // floats stand next to each other
@@ -761,6 +828,16 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 		b.least, b.most, b.inner, b.widest = least, most, least, max(least, most)
 		return
 	case .Group, .Row, .Column:
+	}
+	if contained {
+		known: bool
+		if least, known = inner_size(l, b, 0); !known && b.kind == .Grid { // its tracks are there all the same. https://www.w3.org/TR/css-contain-2/#containment-size
+			first := b.first
+			b.first = 0
+			least, most = grid_widths(l, box)
+			b.first = first
+		}
+		most = max(least, most)
 	}
 	if b.kind != .Table {
 		least += across(b.pad)
