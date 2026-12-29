@@ -1023,5 +1023,10 @@ element_set_inner_text :: proc "contextless" (vm: ^VM, this: Value, args: []Valu
 template_content :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	d, id := this_element(vm, this) or_return
 	content := html.inside(doc(d), id)
-	return wrap(d, content if content != id else 0)
+	if content == id {
+		return js.NULL, true
+	}
+	root, _ := owner_around(d, id)
+	inert_of(d, root) or_return // now, as no script gets to the content without this
+	return wrap(d, content)
 }

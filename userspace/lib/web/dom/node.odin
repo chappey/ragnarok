@@ -447,7 +447,9 @@ clone_make :: proc "contextless" (d: ^Dom, id: Id, deep: bool) -> (made: Id, ok:
 	if made == 0 {
 		return 0, no_room(d)
 	}
-	owner_set(d, made, owner_of(d, id))
+	if doc.nodes[made].kind != .Document {
+		owner_set(d, made, owner_of(d, id))
+	}
 	if d.fresh_count > 0 {
 		to := made
 		for at := id; at != 0 && to != 0; {
@@ -609,7 +611,14 @@ node_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 		buffer: [url.BYTES_MOST]u8
 		return text_value(vm, base_of(d, buffer[:], owner_of(d, id)))
 	case .Is_Connected:   return js.bool_value(is_connected(d, id)), true
-	case .Owner:          to = owner_of(d, id) if n.kind != .Document else 0
+	case .Owner:
+		if n.kind == .Document {
+			return js.NULL, true
+		}
+		is_content: bool
+		if to, is_content = owner_around(d, id); is_content {
+			to = inert_of(d, to) or_return
+		}
 	case .Parent:         to = n.parent
 	case .Parent_Element: to = n.parent if doc.nodes[n.parent].kind == .Element else 0
 	case .First:          to = n.first

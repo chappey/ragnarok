@@ -695,10 +695,8 @@ node_keep :: proc "contextless" (d: ^Dom, id: Id) {
 		d.kept[at / 64] |= 1 << (at % 64)
 		top = at
 	}
-	if d.has_documents && doc.nodes[top].kind != .Document { // which a script can still ask for
-		if owner := owner_kept(d, top); owner != html.ROOT {
-			node_keep(d, owner)
-		}
+	if owner := owner_noted(d, top) if d.has_documents else 0; owner != 0 { // which a script can still ask for
+		node_keep(d, owner)
 	}
 	for one := top; one != 0; one = following_deep(doc, one, top) {
 		if h := d.wrappers[one]; h != nil {

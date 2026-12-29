@@ -51,29 +51,56 @@ owner_set :: proc "contextless" (d: ^Dom, id, root: Id) {
 // https://dom.spec.whatwg.org/#concept-node-document. A document is its own here.
 @(private)
 owner_of :: proc "contextless" (d: ^Dom, id: Id) -> Id {
+	root, is_content := owner_around(d, id)
+	if inert := owner_noted(d, root) if is_content else 0; inert != 0 {
+		return inert
+	}
+	return root
+}
+
+// The document around a node, and whether the node is in a <template> there: then it belongs to `inert_of` that document.
+@(private)
+owner_around :: proc "contextless" (d: ^Dom, id: Id) -> (root: Id, is_content: bool) {
 	if !d.has_documents {
-		return html.ROOT
+		return html.ROOT, false
 	}
 	doc := doc(d)
 	top := top_of(d, id)
 	for up := above(doc, top); up != 0; up = above(doc, top) {
+		is_content |= html.host_of(doc, top) == 0
 		top = top_of(d, up)
 	}
-	if doc.nodes[top].kind == .Document {
-		return top
+	if doc.nodes[top].kind != .Document {
+		top = owner_noted(d, top)
 	}
-	return owner_kept(d, top)
+	return top if top != 0 else html.ROOT, is_content
 }
 
-// What `owner_set` has noted for the top of a tree
+// What `owner_set` has noted for the top of a tree, or for a document as `inert_of` does. 0 if there is nothing
 @(private)
-owner_kept :: proc "contextless" (d: ^Dom, top: Id) -> Id {
+owner_noted :: proc "contextless" (d: ^Dom, top: Id) -> Id {
 	o := d.owners[top]
 	if o.id == 0 || o.own != doc(d).nodes[top].serial {
-		return html.ROOT
+		return 0
 	}
 	root := html.find(doc(d), {o.id, o.serial})
-	return root if root != 0 && doc(d).nodes[root].kind == .Document else html.ROOT
+	return root if root != 0 && doc(d).nodes[root].kind == .Document else 0
+}
+
+// The document that what is in each <template> of another one belongs to, made when it is first needed. It is its own.
+// https://html.spec.whatwg.org/multipage/scripting.html#appropriate-template-contents-owner-document
+@(private)
+inert_of :: proc "contextless" (d: ^Dom, root: Id) -> (inert: Id, ok: bool) {
+	if inert = owner_noted(d, root); inert != 0 {
+		return inert, true
+	}
+	inert, _ = document_empty(d) or_return
+	if _, is_xml := attr_of(d, root, "type"); is_xml {
+		document_note(d, inert, "type", "application/xml") or_return
+	}
+	owner_set(d, inert, inert)
+	owner_set(d, root, inert)
+	return inert, true
 }
 
 // The object for a node that a document has just made
