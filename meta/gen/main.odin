@@ -11,7 +11,8 @@ USAGE :: `Commands:
   forms <folder>   remake what it needs to normalize a text, from the same
   zones <folder>   remake the time zones of lib:time from the source of the tz database
   names <folder>   remake what lib:net/url needs for names of sites in all languages (see meta/gen/names.odin)
-  euc-kr <file>    remake what lib:encoding/charset needs for Korean from index-euc-kr.txt (see meta/gen/euc_kr.odin)
+  euc-kr <file>    remake what lib:encoding/charset needs for Korean from index-euc-kr.txt (see meta/gen/charset.odin)
+  big5 <file>      remake what it needs for traditional Chinese from index-big5.txt
 `
 
 main :: proc() {
@@ -28,6 +29,7 @@ main :: proc() {
 	case "zones":   zones_make(argument)
 	case "names":   names_make(argument)
 	case "euc-kr":  euc_kr_make(argument)
+	case "big5":    big5_make(argument)
 	case "help", "":
 		fmt.print(USAGE)
 	case:

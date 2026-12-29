@@ -20,7 +20,7 @@ encoding_text :: proc "contextless" (b: ^Buffer) -> string {
 	switch b.encoding {
 	case .Unknown, .Utf8:      return "UTF-8 with a mark" if b.has_mark else ""
 	case .Utf16_Le, .Utf16_Be: return charset.names[b.encoding] if b.has_mark else "UTF-16LE, no mark" if b.encoding == .Utf16_Le else "UTF-16BE, no mark"
-	case .Windows_1252 ..= .Mac_Cyrillic, .Euc_Kr:
+	case .Windows_1252 ..= .Mac_Cyrillic, .Euc_Kr, .Big5:
 	}
 	return charset.names[b.encoding]
 }

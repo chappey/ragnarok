@@ -556,7 +556,7 @@ reference_take :: proc "contextless" (t: ^Tokens, text: []u8, in_attribute: bool
 		switch value {
 		case 0, 0xD800 ..= 0xDFFF, 0x110000: value = 0xFFFD
 		case 0x80 ..= 0x9F:
-			c, _ := charset.read({u8(value)}, .Windows_1252)
+			c, _, _ := charset.read({u8(value)}, .Windows_1252)
 			value = u32(c)
 		}
 		bytes, size := utf8.encode_rune(rune(value))

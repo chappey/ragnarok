@@ -15,7 +15,7 @@ import "lib:text/utf8"
 Text_Decoder :: struct {
 	using object: Object,
 	code:         u32, // in UTF-16 the first half of a pair, or 0
-	needed, seen: u8, // bytes of the character. In UTF-16 `needed` is 1 if there is half of a unit, and in EUC-KR if there is a first byte,
+	needed, seen: u8, // bytes of the character. In UTF-16 `needed` is 1 if there is half of a unit, and in EUC-KR and Big5 a first byte,
 	low, high:    u8, // where the next byte has to be, or 0 for 0x80 to 0xBF. In these two `low` is that half or byte.
 	encoding:     charset.Encoding,
 	is_fatal:     bool,
@@ -316,14 +316,17 @@ string_decoded :: proc "contextless" (vm: ^VM, bytes: []u8, encoding: charset.En
 	}
 	b := builder(vm, max(len(bytes), 16))
 	for at := 0; at < len(bytes); {
-		c, size := charset.read(bytes[at:], encoding)
+		c, size, mark := charset.read(bytes[at:], encoding)
 		put_rune(&b, c)
+		if mark != 0 {
+			put_rune(&b, mark)
+		}
 		at += size
 	}
 	return builder_done(&b)
 }
 
-// https://encoding.spec.whatwg.org/#single-byte-decoder, #shared-utf-16-decoder and #euc-kr-decoder
+// https://encoding.spec.whatwg.org/#single-byte-decoder, #shared-utf-16-decoder, #euc-kr-decoder and #big5-decoder
 @(private="file")
 other_decode :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, bytes: []u8) -> (result: Value, ok: bool) {
 	b := builder(vm, max(len(bytes), 16))
@@ -338,13 +341,16 @@ other_decode :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, bytes: []u8) -> (
 				continue
 			}
 			d.needed = 0
-			c, size := charset.read(given[from:], d.encoding)
+			c, size, mark := charset.read(given[from:], d.encoding)
 			if from + size < len(given) { // the first byte was one alone, and this one is looked at by itself
 				decoder_wrong(vm, d, &b) or_return
 				c = rune(byte)
 			}
 			if c != 0xFFFD {
 				decoded_put(d, &b, c)
+				if mark != 0 {
+					decoded_put(d, &b, mark)
+				}
 			} else {
 				decoder_wrong(vm, d, &b) or_return
 			}

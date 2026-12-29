@@ -2,6 +2,9 @@ euc_kr.bin has the characters of EUC-KR and the places of these in the order of 
 made by `odin run meta/gen -- euc-kr <file>` from index-euc-kr.txt of the Encoding Standard, of 2024-09-18:
 https://encoding.spec.whatwg.org/index-euc-kr.txt
 
+big5.bin has the same for Big5. It was made by `odin run meta/gen -- big5 <file>` from index-big5.txt, of the same day:
+https://encoding.spec.whatwg.org/index-big5.txt
+
 Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
 
 BSD 3-Clause License

@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 /*
-Converts between UTF-8, UTF-16, EUC-KR, and the encodings with one byte per character, and finds an encoding by its label or
-byte order mark. https://encoding.spec.whatwg.org/. Services 61.2
+Converts between UTF-8, UTF-16, EUC-KR, Big5, and the encodings with one byte per character, and finds an encoding by its label
+or byte order mark. https://encoding.spec.whatwg.org/. Services 61.2
 */
 package charset
 
@@ -94,25 +94,34 @@ utf8_read :: proc "contextless" (data: []u8) -> (c: rune, size: int, ok: bool) {
 	return c, needed + 1, true
 }
 
-// Decodes the first character of `data`, which must not be empty. An invalid one is U+FFFD.
-read :: proc "contextless" (data: []u8, encoding: Encoding) -> (c: rune, size: int) {
+// Decodes the first character of `data`, which must not be empty. An invalid one is U+FFFD. `mark` is an accent that comes after
+// it, or 0: Big5 has letters that are two characters in Unicode.
+read :: proc "contextless" (data: []u8, encoding: Encoding) -> (c: rune, size: int, mark: rune) {
 	#partial switch encoding {
-	case .Utf16_Le, .Utf16_Be: return utf16_read(data, encoding == .Utf16_Be)
+	case .Utf16_Le, .Utf16_Be:
+		c, size = utf16_read(data, encoding == .Utf16_Be)
+		return
 	case .Utf8, .Unknown:
 		c, size, _ = utf8_read(data)
 		return
 	case .Euc_Kr:
 		if data[0] >= 0x80 {
-			return euc_kr_read(data)
+			c, size = euc_kr_read(data)
+			return
 		}
-		return rune(data[0]), 1
+		return rune(data[0]), 1, 0
+	case .Big5:
+		if data[0] >= 0x80 {
+			return big5_read(data)
+		}
+		return rune(data[0]), 1, 0
 	}
-	return rune(data[0]) if data[0] < 0x80 else rune(g_tables[encoding][data[0] - 0x80]), 1
+	return rune(data[0]) if data[0] < 0x80 else rune(g_tables[encoding][data[0] - 0x80]), 1, 0
 }
 
 // Whether a byte is the first of two, so that a character can go on in the next part of a text.
 is_first :: proc "contextless" (byte: u8, encoding: Encoding) -> bool {
-	return encoding == .Euc_Kr && byte >= 0x81 && byte <= 0xFE
+	return (encoding == .Euc_Kr || encoding == .Big5) && byte >= 0x81 && byte <= 0xFE
 }
 
 // Encodes a character. `size` is 0 if the encoding lacks it. https://encoding.spec.whatwg.org/#single-byte-encoder
@@ -134,8 +143,9 @@ put :: proc "contextless" (c: rune, encoding: Encoding) -> (bytes: [4]u8, size: 
 	if c < 0x80 {
 		return {0 = u8(c)}, 1
 	}
-	if encoding == .Euc_Kr {
-		return euc_kr_put(c)
+	#partial switch encoding {
+	case .Euc_Kr: return euc_kr_put(c)
+	case .Big5:   return big5_put(c)
 	}
 	if c != 0xFFFD { // in the tables it marks undefined bytes
 		for other, i in g_tables[encoding] {
@@ -271,14 +281,14 @@ is_same :: proc "contextless" (data, text: []u8, encoding: Encoding) -> bool {
 decode :: proc "contextless" (into: []u8, data: []u8, encoding: Encoding, keeps_lines := false) -> (count: int, cut: bool) {
 	step := 2 if encoding == .Utf16_Le || encoding == .Utf16_Be else 1
 	for at := 0; at < len(data); {
-		c, size := rune(data[at]), 1
+		c, size, mark := rune(data[at]), 1, rune(0)
 		if c >= 0x80 || step == 2 {
-			c, size = read(data[at:], encoding)
+			c, size, mark = read(data[at:], encoding)
 		}
 		at += size
 		if c == '\r' && !keeps_lines {
 			if at + step <= len(data) {
-				if after, _ := read(data[at:], encoding); after == '\n' {
+				if after, _, _ := read(data[at:], encoding); after == '\n' {
 					continue
 				}
 			}
@@ -297,6 +307,13 @@ decode :: proc "contextless" (into: []u8, data: []u8, encoding: Encoding, keeps_
 			return count, true
 		}
 		count += copy(into[count:], bytes[:wide])
+		if mark != 0 {
+			bytes, wide = utf8.encode_rune(mark)
+			if count + wide > len(into) {
+				return count, true
+			}
+			count += copy(into[count:], bytes[:wide])
+		}
 	}
 	return
 }
