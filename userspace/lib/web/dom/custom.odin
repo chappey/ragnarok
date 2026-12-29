@@ -23,6 +23,7 @@ Def :: enum {
 	Maker,
 	Connected, // functions, or UNDEFINED
 	Disconnected,
+	Adopted,
 	Changed,
 	Observed, // a list of the attributes that Changed is told of, or UNDEFINED
 	Form_Told, // functions, or UNDEFINED. Only for a control of forms, as the next two
@@ -58,12 +59,13 @@ Reaction :: enum i32 {
 	Upgrade,
 	Connected,
 	Disconnected,
+	Adopted, // it belongs to another document now
 	Changed,
 	Field, // its form, or whether it is disabled, may have changed
 	Reset, // its form was
 }
 @(private)
-REACTION_VALUES :: 5 // which, the element, and for Changed the name, the old and the new value
+REACTION_VALUES :: 5 // which, the element, and for Changed the name, the old and the new value, for Adopted the old and the new document
 
 @(private)
 CUSTOM_METHODS := [?]js.Method {
@@ -181,7 +183,7 @@ customs_define :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 	if !js.is_object(proto) {
 		return js.UNDEFINED, js.throw_type(vm, "The prototype of the class has to be an object")
 	}
-	CALLBACKS :: [3]string{"connectedCallback", "disconnectedCallback", "attributeChangedCallback"}
+	CALLBACKS :: [4]string{"connectedCallback", "disconnectedCallback", "adoptedCallback", "attributeChangedCallback"}
 	for called, i in CALLBACKS {
 		f := js.keep(vm, js.get(vm, proto, js.key_of(vm, called) or_return) or_return)
 		if f != js.UNDEFINED && !js.is_callable(f) {
@@ -361,9 +363,9 @@ is_defined :: proc "contextless" (user_ptr: rawptr, id: Id) -> bool {
 }
 
 // Notes for all elements in `top` what happened to it. Those that have a definition by now get it with .Upgrade and
-// .Connected. No script runs in here.
+// .Connected, but not if `upgrades` is false, as in a document that is not that of the page. No script runs in here.
 @(private)
-customs_note :: proc "contextless" (d: ^Dom, top: Id, what: Reaction) {
+customs_note :: proc "contextless" (d: ^Dom, top: Id, what: Reaction, upgrades := true, from := js.UNDEFINED, to := js.UNDEFINED) {
 	if d.def_count == 0 || d.ended != .None {
 		return
 	}
@@ -378,15 +380,46 @@ customs_note :: proc "contextless" (d: ^Dom, top: Id, what: Reaction) {
 		}
 		if custom_of(d, at) != 0 {
 			if what != .Upgrade && what != .Field {
-				reaction_note(d, what, at)
+				reaction_note(d, what, at, from, to)
 			}
 			if what != .Upgrade && .Field in doc.nodes[at].marks {
 				reaction_note(d, .Field, at)
 			}
-		} else if what != .Disconnected && what != .Field && def_for(d, at) != 0 {
+		} else if upgrades && what != .Disconnected && what != .Field && def_for(d, at) != 0 {
 			reaction_note(d, .Upgrade, at)
 		}
 	}
+}
+
+// Whether there can be elements with a class in another document than that of the page, so that somebody has to look
+@(private)
+customs_roam :: #force_inline proc "contextless" (d: ^Dom) -> bool {
+	return d.has_documents && d.def_count > 0
+}
+
+// Notes that all in `top` belonged to the document `from`, and now to `to`. https://dom.spec.whatwg.org/#concept-node-adopt
+@(private)
+customs_adopted :: proc "contextless" (d: ^Dom, top, from, to: Id) {
+	if from == to || d.ended != .None {
+		return
+	}
+	was := d.is_changing
+	d.is_changing = true
+	defer d.is_changing = was
+	vm := &d.vm
+	mark := vm.temps_count
+	defer vm.temps_count = mark
+	old, new: Value
+	ok: bool
+	if old, ok = wrap(d, from); !ok {
+		return
+	}
+	js.keep(vm, old)
+	if new, ok = wrap(d, to); !ok {
+		return
+	}
+	js.keep(vm, new)
+	customs_note(d, top, .Adopted, false, old, new)
 }
 
 @(private)
@@ -487,7 +520,13 @@ react :: proc "contextless" (d: ^Dom, what: Reaction, element: Value, more: []Va
 	case .Field: return field_react(d, id, element)
 	case .Reset: return field_call(d, def, .Reset_Told, element)
 	}
-	f := def_part(d, def, .Connected if what == .Connected else .Disconnected if what == .Disconnected else .Changed)
+	part := Def.Changed
+	#partial switch what {
+	case .Connected:    part = .Connected
+	case .Disconnected: part = .Disconnected
+	case .Adopted:      part = .Adopted
+	}
+	f := def_part(d, def, part)
 	if f == js.UNDEFINED {
 		return true
 	}
@@ -495,6 +534,8 @@ react :: proc "contextless" (d: ^Dom, what: Reaction, element: Value, more: []Va
 	threw: bool
 	if what == .Changed {
 		_, caught, threw = js.vm_call_guarded(&d.vm, f, element, more[0], more[1], more[2], js.NULL) or_return
+	} else if what == .Adopted {
+		_, caught, threw = js.vm_call_guarded(&d.vm, f, element, more[0], more[1]) or_return
 	} else {
 		_, caught, threw = js.vm_call_guarded(&d.vm, f, element) or_return
 	}

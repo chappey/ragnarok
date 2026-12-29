@@ -220,6 +220,7 @@ take_one :: proc "contextless" (d: ^Dom, id, up: Id, was_there: bool) {
 		slots_look(d, id, up)
 	}
 	lives_removing(d, id)
+	was_elsewhere := !was_there && customs_roam(d) && is_connected(d, up)
 	owner_set(d, id, html.ROOT if was_there else owner_of(d, up))
 	html.unlink(doc(d), id)
 	if d.frame_count > 0 {
@@ -227,7 +228,9 @@ take_one :: proc "contextless" (d: ^Dom, id, up: Id, was_there: bool) {
 	}
 	spend(d, 1)
 	d.version += 1
-	if !was_there && d.has_fields {
+	if was_elsewhere {
+		customs_note(d, id, .Disconnected)
+	} else if !was_there && d.has_fields {
 		customs_note(d, id, .Field)
 	}
 	if was_there {
@@ -270,10 +273,15 @@ roots_find :: proc "contextless" (d: ^Dom, up: Id, is_there: bool) {
 put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id) {
 	doc := doc(d)
 	one :: proc "contextless" (d: ^Dom, id, parent, next: Id, is_there: bool) {
+		roams := customs_roam(d)
+		from := owner_of(d, id) if roams else html.ROOT
 		looked := doc(d).work
 		html.link(doc(d), id, parent, next)
 		spend(d, 1 + doc(d).work - looked)
 		lives_added(d, id)
+		if roams {
+			customs_adopted(d, id, from, owner_of(d, parent))
+		}
 		defer if doc(d).has_shadows {
 			if slot := doc(d).nodes[id].slot; slot != 0 {
 				slot_changed(d, slot, doc(d).nodes[slot].content == id && html.flat_next(doc(d), id) == 0)
@@ -293,7 +301,9 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id) {
 			spend(d, d.view.c.work - work)
 			customs_note(d, id, .Connected)
 		} else {
-			if d.has_fields {
+			if roams && is_connected(d, parent) {
+				customs_note(d, id, .Connected, upgrades = false)
+			} else if d.has_fields {
 				customs_note(d, id, .Field)
 			}
 			if d.frame_count > 0 && !d.frames_due {

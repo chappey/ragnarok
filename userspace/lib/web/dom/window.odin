@@ -1195,7 +1195,11 @@ document_adopt :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (r
 		return js.UNDEFINED, throw_dom(d, .Hierarchy_Request, "A shadow root stays with its element")
 	}
 	take_out(d, id)
+	from := owner_of(d, id)
 	owner_set(d, id, root)
+	if customs_roam(d) {
+		customs_adopted(d, id, from, owner_of(d, id))
+	}
 	return args[0], true
 }
 
