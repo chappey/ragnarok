@@ -8,9 +8,6 @@ import "lib:web/page"
 
 // Elements and their attributes. https://dom.spec.whatwg.org/#interface-element
 
-@(private, rodata)
-SPACES := [html.Space]string{.None = "http://www.w3.org/1999/xhtml", .Svg = "http://www.w3.org/2000/svg", .Math = "http://www.w3.org/1998/Math/MathML"}
-
 // https://dom.spec.whatwg.org/#element-html-uppercased-qualified-name
 @(private)
 tag_name :: proc "contextless" (d: ^Dom, id: Id) -> (v: Value, ok: bool) {
@@ -756,7 +753,7 @@ element_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 	switch what {
 	case 0: return tag_name(d, id)
 	case 1: return text_value(vm, html.capital_name(n.space, html.name_of(doc(d), id)))
-	case 2: return text_value(vm, SPACES[n.space])
+	case 2: return text_value(vm, html.SPACES[n.space])
 	case 3: // of a <script>: https://html.spec.whatwg.org/multipage/scripting.html#dom-script-async
 		_, has := attr_of(d, id, "async")
 		return js.bool_value(has || bit(d.fresh[:], id)), true
@@ -809,7 +806,7 @@ markup_of :: proc "contextless" (d: ^Dom, id: Id, itself: bool, shown := html.Sh
 
 // Reads text as it would be read in `host`. What comes out has nothing that keeps it yet.
 @(private)
-markup_read :: proc "contextless" (d: ^Dom, host: Id, s: ^js.String, shadows := false, quirks: ^bool = nil) -> (fragment: Id, ok: bool) {
+markup_read :: proc "contextless" (d: ^Dom, host: Id, s: ^js.String, shadows := false, quirks: ^bool = nil, is_xml := false) -> (fragment: Id, ok: bool) {
 	js.burn(&d.vm, int(s.length) / 4) or_return
 	for again in 0 ..< 2 {
 		taken := 0
@@ -819,7 +816,13 @@ markup_read :: proc "contextless" (d: ^Dom, host: Id, s: ^js.String, shadows := 
 		if doc.used + 4 * len(text) + 256 <= len(doc.bytes) {
 			bytes := doc.bytes
 			doc.bytes = bytes[:len(bytes) - taken]
-			fragment = html.fragment_read(&d.parser, doc, host, text, shadows, quirks)
+			if is_xml {
+				work := doc.work
+				fragment = html.xml_read(doc, text)
+				spend(d, doc.work - work)
+			} else {
+				fragment = html.fragment_read(&d.parser, doc, host, text, shadows, quirks)
+			}
 			doc.bytes = bytes
 			if fragment != 0 {
 				return fragment, true

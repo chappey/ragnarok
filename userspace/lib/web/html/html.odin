@@ -41,7 +41,7 @@ Node :: struct {
 	shadow:      Id, // the root of its shadow tree, or 0. See shadow.odin
 	slot:        Id, // which shows it in the shadow tree of its parent, or 0
 	using _: struct #raw_union {
-		text:    Span, // of a Text or Comment, or the name of a Doctype or of an element that is Unknown
+		text:    Span, // of a Text or Comment, the data of an Instruction, or the name of a Doctype or of an element that is Unknown
 		content: Id, // of a <template>: the Fragment with what is in it, which has the <template> here. Of a shadow root its host,
 		             // and of a <slot> the first that it shows, or 0
 	},
@@ -92,7 +92,7 @@ text_of :: proc "contextless" (d: ^Document, s: Span) -> string {
 	return string(d.bytes[s.at:][:s.count])
 }
 
-// The public and the system identifier of a Doctype, or the target and the data of an Instruction
+// The public and the system identifier of a Doctype, or the target of an Instruction and nothing
 pair_of :: proc "contextless" (d: ^Document, id: Id) -> (first, second: string) {
 	a := d.attrs[d.nodes[id].attrs]
 	return text_of(d, a.name), text_of(d, a.value)

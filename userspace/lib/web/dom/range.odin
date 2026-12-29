@@ -58,12 +58,9 @@ node_length :: proc "contextless" (d: ^Dom, id: Id) -> (length: int) {
 	n := &doc.nodes[id]
 	#partial switch n.kind {
 	case .Doctype: return 0
-	case .Text, .Comment:
+	case .Text, .Comment, .Instruction:
 		spend(d, n.text.count / 16)
 		return units_in(html.text_of(doc, n.text))
-	case .Instruction:
-		_, data := html.pair_of(doc, id)
-		return units_in(data)
 	}
 	for at := n.first; at != 0; at = doc.nodes[at].next {
 		length += 1

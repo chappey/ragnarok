@@ -248,7 +248,7 @@ insert_aside :: proc "contextless" (p: ^Parser) {
 	t := &p.token
 	n := Node{kind = .Comment, text = t.text}
 	if t.kind == .Instruction {
-		n = {kind = .Instruction, attrs = pair_add(p.d, t.name, t.text)}
+		n = {kind = .Instruction, text = t.text, attrs = pair_add(p.d, t.name, {})}
 	}
 	if id := node_new(p.d, n); id != 0 {
 		link(p.d, id, parent, next)

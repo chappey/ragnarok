@@ -1103,7 +1103,7 @@ document_create_element_ns :: proc "contextless" (vm: ^VM, this: Value, args: []
 		has_space = s.length > 0
 		buffer: [64]u8
 		text := js.string_text(s, buffer[:])
-		for one, i in SPACES {
+		for one, i in html.SPACES {
 			space = i if one == text else space
 		}
 	}
@@ -1252,7 +1252,7 @@ document_of :: proc "contextless" (d: ^Dom, fragment: Id) -> (root: Id, v: Value
 	return fragment, v, true
 }
 
-// `createDocument(namespace, name, doctype)`. Nothing here reads XML, but this is how scripts make a tree for it.
+// `createDocument(namespace, name, doctype)`
 @(private)
 implementation_create_document :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 2) or_return
@@ -1271,8 +1271,8 @@ implementation_create_document :: proc "contextless" (vm: ^VM, this: Value, args
 		s := js.to_string(vm, args[0]) or_return
 		short: [64]u8
 		switch js.string_text(s, short[:]) {
-		case SPACES[.None]: type = "application/xhtml+xml"
-		case SPACES[.Svg]:  type = "image/svg+xml"
+		case html.SPACES[.None]: type = "application/xhtml+xml"
+		case html.SPACES[.Svg]:  type = "image/svg+xml"
 		}
 	}
 	document_note(d, root, "type", type) or_return
@@ -1323,10 +1323,10 @@ document_create_instruction :: proc "contextless" (vm: ^VM, this: Value, args: [
 	taken := 0
 	target := text_take(d, first, &taken) or_return
 	data := text_take(d, second, &taken) or_return
-	if !is_xml_name(target) || has_text(data, "?>") {
+	if !html.is_xml_name(target) || has_text(data, "?>") {
 		return js.UNDEFINED, throw_dom(d, .Invalid_Character, "Invalid processing instruction")
 	}
-	return made_in(d, root, pair_make(d, .Instruction, "", target, data, taken) or_return)
+	return made_in(d, root, pair_make(d, .Instruction, data, target, "", taken) or_return)
 }
 
 @(private)
@@ -1337,22 +1337,6 @@ has_text :: proc "contextless" (text, part: string) -> bool {
 		}
 	}
 	return false
-}
-
-// https://www.w3.org/TR/xml/#NT-Name. What is not ASCII is not looked at closer.
-@(private)
-is_xml_name :: proc "contextless" (name: string) -> bool {
-	for c, i in transmute([]u8)name {
-		switch c {
-		case 'a' ..= 'z', 'A' ..= 'Z', '_', ':', 0x80 ..= 0xFF:
-		case '0' ..= '9', '-', '.':
-			if i == 0 {
-				return false
-			}
-		case: return false
-		}
-	}
-	return name != ""
 }
 
 @(private)
@@ -1378,7 +1362,7 @@ implementation_create :: proc "contextless" (vm: ^VM, this: Value, args: []Value
 	return v, true
 }
 
-// `new DOMParser().parseFromString(text, "text/html")`. What stands outside of the <html>, and its attributes, are lost.
+// `new DOMParser()`
 @(private)
 parser_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	proto := proto_for_new(vm) or_return
@@ -1386,6 +1370,7 @@ parser_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 	return js.object_value(h), true
 }
 
+// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-domparser-parsefromstring
 @(private)
 parser_parse :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 2) or_return
@@ -1393,15 +1378,21 @@ parser_parse :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 	s := arg_string(vm, args, 0) or_return
 	type := arg_string(vm, args, 1) or_return
 	buffer: [256]u8
-	if name, _ := name_take(type, &buffer, false); name != "text/html" {
-		return js.UNDEFINED, throw_dom(d, .Not_Supported, "Only HTML can be read")
+	name, _ := name_take(type, &buffer, false)
+	root: Id
+	switch name {
+	case "text/html":
+		quirks: bool
+		root, result = document_read(d, s, &quirks) or_return
+		if quirks {
+			document_note(d, root, "quirks", "") or_return
+		}
+	case "text/xml", "application/xml", "application/xhtml+xml", "image/svg+xml":
+		root, result = document_of(d, markup_read(d, 0, s, is_xml = true) or_return) or_return
+		document_note(d, root, "type", name) or_return
+	case: return js.UNDEFINED, js.throw_type(vm, "Argument 2 is not a type that can be read")
 	}
-	quirks: bool
-	root, v := document_read(d, s, &quirks) or_return
-	if quirks {
-		document_note(d, root, "quirks", "") or_return
-	}
-	return v, document_note(d, root, "url", d.address) // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-domparser-parsefromstring
+	return result, document_note(d, root, "url", d.address)
 }
 
 // -- TreeWalker -- https://dom.spec.whatwg.org/#interface-treewalker

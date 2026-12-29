@@ -321,7 +321,7 @@ classes_fill :: proc "contextless" () {
 	of(.Attr, {}, ATTR_ROWS[:])
 	of(.Character_Data, DATA_METHODS[:], DATA_ROWS[:])
 	of(.Text, TEXT_METHODS[:], TEXT_ROWS[:])
-	of(.Instruction, {}, INSTRUCTION_ROWS[:])
+	of(.Instruction, INSTRUCTION_METHODS[:], INSTRUCTION_ROWS[:])
 	of(.Doctype, CHILD_METHODS[:], DOCTYPE_ROWS[:])
 	of(.Fragment, PARENT_METHODS[:], PARENT_ROWS[:])
 	of(.Shadow_Root, SHADOW_METHODS[:], SHADOW_ROWS[:])
@@ -640,6 +640,12 @@ DATA_ROWS := [?]js.Accessor_Row {
 TEXT_METHODS := [?]js.Method{{"splitText", text_split, 1}}
 @(private)
 TEXT_ROWS := [?]js.Accessor_Row{{"assignedSlot", node_get_slot, nil, 0}, {"wholeText", text_whole, nil, 0}}
+@(private)
+INSTRUCTION_METHODS := [?]js.Method {
+	{"getAttribute", instruction_get_attribute, 1}, {"getAttributeNames", instruction_get_names, 0}, {"hasAttribute", instruction_has_attribute, 1},
+	{"hasAttributes", instruction_has_attributes, 0}, {"removeAttribute", instruction_remove_attribute, 1},
+	{"setAttribute", instruction_set_attribute, 2}, {"toggleAttribute", instruction_toggle_attribute, 1},
+}
 @(private)
 INSTRUCTION_ROWS := [?]js.Accessor_Row{{"target", node_get, nil, i32(Node_Get.Name)}}
 @(private)

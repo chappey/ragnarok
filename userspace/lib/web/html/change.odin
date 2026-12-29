@@ -95,15 +95,15 @@ text_new :: proc "contextless" (d: ^Document, text: string, kind := Kind.Text) -
 	return node_new(d, {kind = kind, text = s}) if ok else 0
 }
 
-// A Doctype with its name and its two identifiers, or an Instruction, which has no name, with its target and data
-pair_new :: proc "contextless" (d: ^Document, kind: Kind, name, first, second: string) -> Id {
+// A Doctype with its name and its two identifiers, or an Instruction with its data and its target
+pair_new :: proc "contextless" (d: ^Document, kind: Kind, text, first, second: string) -> Id {
 	if d.attr_count == len(d.attrs) {
 		return 0
 	}
 	spans: [3]Span
-	for text, i in ([3]string{name, first, second}) {
+	for one, i in ([3]string{text, first, second}) {
 		ok: bool
-		if spans[i], ok = span_new(d, text); !ok {
+		if spans[i], ok = span_new(d, one); !ok {
 			return 0
 		}
 	}
@@ -490,7 +490,7 @@ compact :: proc "contextless" (d: ^Document, memory: []u8, p: ^Parser = nil) {
 // Or a name
 @(private="file")
 has_text :: proc "contextless" (n: ^Node) -> bool {
-	return n.kind == .Text || n.kind == .Comment || n.kind == .Doctype || n.kind == .Element && n.tag == .Unknown
+	return n.kind == .Text || n.kind == .Comment || n.kind == .Instruction || n.kind == .Doctype || n.kind == .Element && n.tag == .Unknown
 }
 
 @(private="file")

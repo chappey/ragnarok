@@ -199,8 +199,8 @@ node_write :: proc "contextless" (d: ^Document, w: ^Writer, id: Id) {
 	case .Comment: write(w, "<!--", text_of(d, n.text), "-->")
 	case .Doctype: write(w, "<!DOCTYPE ", text_of(d, n.text), ">")
 	case .Instruction:
-		target, data := pair_of(d, id)
-		write(w, "<?", target, " ", data, "?>")
+		target, _ := pair_of(d, id)
+		write(w, "<?", target, " ", text_of(d, n.text), "?>")
 	case .Text:
 		if up := &d.nodes[n.parent]; up.kind == .Element && up.space == .None {
 			#partial switch up.tag {

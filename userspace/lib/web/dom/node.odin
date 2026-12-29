@@ -395,10 +395,10 @@ text_make :: proc "contextless" (d: ^Dom, text: string, kind := html.Kind.Text) 
 
 // `taken` is what the texts take of the end of the page.
 @(private)
-pair_make :: proc "contextless" (d: ^Dom, kind: html.Kind, name, first, second: string, taken := 0) -> (id: Id, ok: bool) {
+pair_make :: proc "contextless" (d: ^Dom, kind: html.Kind, text, first, second: string, taken := 0) -> (id: Id, ok: bool) {
 	for again in 0 ..< 2 {
 		all := tail_close(d, taken)
-		id = html.pair_new(doc(d), kind, name, first, second)
+		id = html.pair_new(doc(d), kind, text, first, second)
 		tail_open(d, all)
 		if id != 0 {
 			return id, true
@@ -512,7 +512,7 @@ text_in :: proc "contextless" (d: ^Dom, top: Id, only_own := false) -> (v: Value
 
 @(private)
 has_data :: proc "contextless" (n: ^html.Node) -> bool {
-	return n.kind == .Text || n.kind == .Comment
+	return n.kind == .Text || n.kind == .Comment || n.kind == .Instruction
 }
 
 @(private)
@@ -608,10 +608,6 @@ node_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result:
 	case .Value, .Text:
 		if has_data(n) {
 			return text_value(vm, html.text_of(doc, n.text))
-		}
-		if n.kind == .Instruction {
-			_, data := html.pair_of(doc, id)
-			return text_value(vm, data)
 		}
 		if what == .Text && (n.kind == .Element || n.kind == .Fragment) {
 			return text_in(d, id)
@@ -809,7 +805,7 @@ node_is_equal :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (re
 		case .Doctype, .Instruction:
 			one, two := html.pair_of(doc, a)
 			three, four := html.pair_of(doc, b)
-			return one == three && two == four && (x.kind == .Instruction || html.text_of(doc, x.text) == html.text_of(doc, y.text))
+			return one == three && two == four && html.text_of(doc, x.text) == html.text_of(doc, y.text)
 		case .Element:
 			if x.space != y.space || html.name_of(doc, a) != html.name_of(doc, b) {
 				return false
@@ -948,7 +944,7 @@ space_around :: proc "contextless" (d: ^Dom, id: Id) -> string {
 	for at != 0 && doc.nodes[at].kind != .Element {
 		at = doc.nodes[at].parent
 	}
-	return SPACES[doc.nodes[at].space] if at != 0 else ""
+	return html.SPACES[doc.nodes[at].space] if at != 0 else ""
 }
 
 @(private)
@@ -1131,12 +1127,8 @@ data_length :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resu
 
 @(private)
 data_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	d, id := this_node(vm, this) or_return
-	if n := &doc(d).nodes[id]; has_data(n) {
-		return text_value(vm, html.text_of(doc(d), n.text))
-	}
-	_, data := html.pair_of(doc(d), id)
-	return text_value(vm, data)
+	d, id := this_data(vm, this) or_return
+	return text_value(vm, html.text_of(doc(d), doc(d).nodes[id].text))
 }
 
 @(private)
