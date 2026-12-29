@@ -8,28 +8,33 @@ import "../../time"
 import "../curve"
 
 // Object identifiers, as the bytes inside their element.
-OID_KEY_USAGE        :: "\x55\x1d\x0f" // RFC 5280, 4.2.1.3
-OID_ALT_NAME         :: "\x55\x1d\x11" // 4.2.1.6
-OID_CONSTRAINTS      :: "\x55\x1d\x13" // 4.2.1.9
-OID_NAME_CONSTRAINTS :: "\x55\x1d\x1e" // 4.2.1.10
-OID_POLICIES         :: "\x55\x1d\x20" // 4.2.1.4
-OID_PURPOSES         :: "\x55\x1d\x25" // 4.2.1.12
-OID_ACCESS           :: "\x2b\x06\x01\x05\x05\x07\x01\x01" // 4.2.2.1
-OID_ISSUERS          :: "\x2b\x06\x01\x05\x05\x07\x30\x02"
-OID_ANY_PURPOSE      :: "\x55\x1d\x25\x00"
-OID_SERVER_AUTH      :: "\x2b\x06\x01\x05\x05\x07\x03\x01"
+OID_SUBJECT_KEY        :: "\x55\x1d\x0e" // RFC 5280, 4.2.1.2
+OID_KEY_USAGE          :: "\x55\x1d\x0f" // 4.2.1.3
+OID_ALT_NAME           :: "\x55\x1d\x11" // 4.2.1.6
+OID_CONSTRAINTS        :: "\x55\x1d\x13" // 4.2.1.9
+OID_NAME_CONSTRAINTS   :: "\x55\x1d\x1e" // 4.2.1.10
+OID_POLICIES           :: "\x55\x1d\x20" // 4.2.1.4
+OID_AUTHORITY_KEY      :: "\x55\x1d\x23" // 4.2.1.1
+OID_POLICY_CONSTRAINTS :: "\x55\x1d\x24" // 4.2.1.11
+OID_PURPOSES           :: "\x55\x1d\x25" // 4.2.1.12
+OID_INHIBIT_ANY_POLICY :: "\x55\x1d\x36" // 4.2.1.14
+OID_ACCESS             :: "\x2b\x06\x01\x05\x05\x07\x01\x01" // 4.2.2.1
+OID_ISSUERS            :: "\x2b\x06\x01\x05\x05\x07\x30\x02"
+OID_ANY_PURPOSE        :: "\x55\x1d\x25\x00"
+OID_SERVER_AUTH        :: "\x2b\x06\x01\x05\x05\x07\x03\x01"
 // RFC 8017, A.1 and RFC 5480, 2.1.1
-OID_RSA              :: "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01"
-OID_EC               :: "\x2a\x86\x48\xce\x3d\x02\x01"
-OID_P256             :: "\x2a\x86\x48\xce\x3d\x03\x01\x07"
-OID_P384             :: "\x2b\x81\x04\x00\x22"
+OID_RSA                :: "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01"
+OID_EC                 :: "\x2a\x86\x48\xce\x3d\x02\x01"
+OID_P256               :: "\x2a\x86\x48\xce\x3d\x03\x01\x07"
+OID_P384               :: "\x2b\x81\x04\x00\x22"
 
-Extension :: enum u8 {Key_Usage, Alt_Name, Constraints, Name_Constraints, Purposes}
+Extension :: enum u8 {Key_Usage, Alt_Name, Constraints, Name_Constraints, Purposes, Subject_Key, Authority_Key}
 
 Certificate :: struct {
 	signed:      []u8, // TBSCertificate with its header: what the signature is over
 	algorithm:   []u8, // what is in the AlgorithmIdentifier of the signature
 	signature:   []u8,
+	serial:      []u8, // an INTEGER with its header, which profile_check judges
 	issuer:      []u8, // names with their headers, compared byte for byte
 	subject:     []u8,
 	alt_names:   []u8, // what is in the GeneralNames; empty if there are none
@@ -37,10 +42,12 @@ Certificate :: struct {
 	excluded:    []u8,
 	key:         Public_Key,
 	key_info:    []u8, // SubjectPublicKeyInfo with its header
+	issuer_key:  []u8, // the identifier of the key that signed it; empty if it names none
 	not_before:  i64,
 	not_after:   i64,
 	version:     u8, // 1 to 3
 	present:     bit_set[Extension],
+	critical:    bit_set[Extension], // those of them that are marked so
 	is_ca:       bool,
 	path_length: int, // -1: no limit
 	usage:       u8, // the first byte of keyUsage: bit 0 of the specification is 0x80
@@ -80,7 +87,7 @@ body_read :: proc "contextless" (c: ^Certificate, algorithm: []u8) -> Error {
 		}
 		c.version = number[0] + 1
 	}
-	der_read(&tbs, INTEGER) // the serial number
+	c.serial = der_whole(&tbs, INTEGER)
 	// RFC 5280, 4.1.1.2: both must name the same algorithm.
 	inner := der_read(&tbs, SEQUENCE)
 	if string(inner) != string(algorithm) {
@@ -175,7 +182,8 @@ key_read :: proc "contextless" (info: []u8) -> (key: Public_Key, error: Error) {
 }
 
 // RFC 5280, 4.2: https://www.rfc-editor.org/rfc/rfc5280.html#section-4.2
-// A critical extension that is not read here fails the certificate.
+// A critical extension that is not read here fails the certificate, and so does one that is marked as critical and must
+// not be, or the other way round.
 extensions_read :: proc "contextless" (c: ^Certificate, data: []u8) -> Error {
 	list := Der{data = data}
 	error := Error.None
@@ -200,12 +208,25 @@ extensions_read :: proc "contextless" (c: ^Certificate, data: []u8) -> Error {
 			kind, good = .Purposes, purposes_read(c, &value)
 		case OID_NAME_CONSTRAINTS:
 			kind, good = .Name_Constraints, name_constraints_read(c, &value)
+		case OID_SUBJECT_KEY:
+			kind, good = .Subject_Key, !critical && len(der_read(&value, OCTET_STRING)) > 0
+		case OID_AUTHORITY_KEY:
+			kind, good = .Authority_Key, !critical && authority_key_read(c, &value)
 		case OID_ACCESS:
+			if critical {
+				return .Malformed
+			}
 			if c.issuer_url == "" {
 				c.issuer_url = issuer_url_read(&value)
 			}
 			continue
 		case OID_POLICIES: // we ask for no policy, so any set of them will do: 6.1
+			continue
+		case OID_POLICY_CONSTRAINTS, OID_INHIBIT_ANY_POLICY:
+			if !critical {
+				return .Malformed
+			}
+			error = .Unsupported
 			continue
 		case:
 			if critical {
@@ -218,6 +239,9 @@ extensions_read :: proc "contextless" (c: ^Certificate, data: []u8) -> Error {
 			return .Malformed
 		}
 		c.present += {kind}
+		if critical {
+			c.critical += {kind}
+		}
 	}
 	// RFC 5280, 4.2.1.10: only an issuer may have name constraints.
 	if list.failed || .Name_Constraints in c.present && !c.is_ca {
@@ -242,9 +266,24 @@ alt_names_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
 	c.alt_names = der_read(value, SEQUENCE)
 	names := Der{data = c.alt_names}
 	for der_more(&names) {
-		der_next(&names)
+		tag, name, _ := der_next(&names)
+		if tag == NAME_DNS && !name_presentable(string(name)) {
+			return false
+		}
 	}
 	return !names.failed
+}
+
+// Issuer and serial number may follow the identifier, or be there without it. RFC 5280, 4.2.1.1
+authority_key_read :: proc "contextless" (c: ^Certificate, value: ^Der) -> bool {
+	fields := Der{data = der_read(value, SEQUENCE)}
+	if der_is(&fields, CONTEXT) {
+		c.issuer_key = der_read(&fields, CONTEXT)
+	}
+	for der_more(&fields) {
+		der_next(&fields)
+	}
+	return !fields.failed
 }
 
 // RFC 5280, 4.2.1.9

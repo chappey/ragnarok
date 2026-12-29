@@ -20,7 +20,7 @@ Root :: struct {
 
 Error :: enum u8 {
 	None,
-	Malformed, // not a certificate
+	Malformed, // not a certificate, or not as RFC 5280 wants them
 	Expired, // or not valid yet
 	Wrong_Name,
 	Untrusted, // no path to a root, or a certificate that may not be used as it is here
@@ -56,6 +56,7 @@ chain_check :: proc "contextless" (chain: [][]u8, server: string, now: i64, root
 	case .Purposes in leaf.present && !leaf.for_servers:
 		return {}, .Untrusted
 	}
+	profile_check(leaf) or_return
 	error = path_find(all[:count], now, roots)
 	if error != .None {
 		return {}, error
@@ -189,6 +190,32 @@ issuer_check :: proc "contextless" (c: ^Certificate, below: int, now: i64) -> Er
 		return .Untrusted
 	case .Purposes in c.present && !c.for_servers: // an issuer limited to other purposes
 		return .Untrusted
+	}
+	return profile_check(c)
+}
+
+// What every certificate on a path must have, beyond what it takes to read it. Roots are not held to it: we only have
+// their names and keys, and some that everybody trusts have 0 as their serial number.
+// RFC 5280, 4: https://www.rfc-editor.org/rfc/rfc5280.html#section-4
+profile_check :: proc "contextless" (c: ^Certificate) -> Error {
+	SERIAL_BYTES_MOST :: 20 // 4.1.2.2
+	NOBODY :: "\x30\x00" // a Name without parts
+
+	number := Der{data = c.serial}
+	serial := der_unsigned(&number)
+	switch {
+	case number.failed || len(serial) > SERIAL_BYTES_MOST || string(serial) == "\x00":
+		return .Malformed
+	case string(c.issuer) == NOBODY: // 4.1.2.4
+		return .Malformed
+	case string(c.subject) == NOBODY && .Alt_Name not_in c.critical: // 4.1.2.6
+		return .Malformed
+	case len(c.issuer_key) == 0 && string(c.issuer) != string(c.subject): // 4.2.1.1, where only those that sign themselves may lack it
+		return .Malformed
+	case c.is_ca && .Subject_Key not_in c.present: // 4.2.1.2
+		return .Malformed
+	case !c.is_ca && c.usage & USAGE_CERTIFICATE_SIGN != 0: // 4.2.1.9
+		return .Malformed
 	}
 	return .None
 }

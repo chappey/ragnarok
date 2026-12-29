@@ -36,6 +36,17 @@ server_named :: proc "contextless" (alt_names: []u8, name: string) -> bool {
 	return false
 }
 
+// Whether a certificate may hold it as a dNSName: a name of a host, so without '_', or a wildcard for some.
+// RFC 5280, 4.2.1.6
+name_presentable :: proc "contextless" (name: string) -> bool {
+	for i in 0 ..< len(name) {
+		if name[i] == '_' {
+			return false
+		}
+	}
+	return name_usable(name[2:] if len(name) > 2 && name[:2] == "*." else name)
+}
+
 // Of the leftmost label, without a dot.
 label_length :: proc "contextless" (name: string) -> (length: int) {
 	for length < len(name) && name[length] != '.' {
