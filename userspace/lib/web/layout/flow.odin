@@ -74,7 +74,7 @@ is_own_flow :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	// That of the body is for the window. https://www.w3.org/TR/css-overflow-3/#overflow-propagation
 	is_cut := scrolls(s.word[.Overflow_X]) || scrolls(s.word[.Overflow_Y])
 	return b.kind != .Block && b.kind != .Lines || is_cut && (b.node == 0 || b.node != l.d.body) || is_fieldset(l, box) ||
-		s.word[.Display] == .Flow_Root || s.clamps || s.word[.Display] == .Layout || b.kind == .Block && s.word[.Align_Content] != .Normal || b.floats || b.out || b.has_legend || contains(l, b) != .None ||
+		s.word[.Display] == .Flow_Root || is_upright(s) && is_aside(l, box) || s.clamps || s.word[.Display] == .Layout || b.kind == .Block && s.word[.Align_Content] != .Normal || b.floats || b.out || b.has_legend || contains(l, b) != .None ||
 		s.rare != 0 && b.kind == .Block && (css.has_columns(l.c, s) || css.keeps_of(l.c, s) & {.Layout, .Paint} != {})
 }
 
@@ -170,7 +170,9 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	l.span = f.width if strip != 0 else 0
 	f.width = wide
 	clamped := is_clamped(l, box)
-	if clamped {
+	if strip == 0 && is_aside(l, box) {
+		aside_lay(l, box, &f, inside)
+	} else if clamped {
 		clamped_lay(l, box, &f, inside, height_around)
 	} else {
 		children_lay(l, box, &f, 0, f.width, inside, true)
@@ -203,6 +205,77 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	if b.kind == .Block && strip == 0 && style(l, box).word[.Align_Content] != .Normal && (is_whole(l, box) || strip_of(l, box) == 0) { // our choice: what can be cut stays at the top
 		content_align(l, box, b.h - l.content_h)
 	}
+}
+
+/*
+Whether the boxes in a block stand beside each other, as its lines would run down. https://www.w3.org/TR/css-writing-modes-4/#block-flow
+Our choice, as text never runs down here: only if there is none, nothing floats, and the block and all in it have a size of their own.
+*/
+@(private)
+is_aside :: proc "contextless" (l: ^Layout, box: u32) -> bool {
+	is_sized :: proc "contextless" (s: ^css.Style) -> bool {
+		w, h := s.length[.Width], s.length[.Height]
+		return w.kind == .Length && w.part == 0 && h.kind == .Length && h.part == 0
+	}
+	b := &l.boxes[box]
+	s := style(l, box)
+	if !is_upright(s) || b.kind != .Block || b.has_legend || s.clamps || !is_sized(s) || is_upright(style(l, b.parent)) || s.rare != 0 && css.has_columns(l.c, s) {
+		return false
+	}
+	has_some := false
+	for child := b.first; child != 0; child = l.boxes[child].next {
+		k := &l.boxes[child]
+		if k.out || k.kind == .Lines && !k.solid {
+			continue
+		}
+		if k.floats || k.kind == .Lines || !is_sized(style(l, child)) {
+			return false
+		}
+		has_some = true
+	}
+	return has_some
+}
+
+@(private = "file")
+aside_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, inside: f32) {
+	b := &l.boxes[box]
+	s := style(l, box)
+	b.baseline, b.last_line = -1, -1
+	from_end, from_bottom := begins_behind(s, true), begins_behind(s, false)
+	at: Flow // from the side where the first box is
+	for child := b.first; child != 0; child = l.boxes[child].next {
+		k := &l.boxes[child]
+		k.hidden, k.is_flat = false, false
+		if k.out || k.kind == .Lines {
+			x := at.y + at.more + at.less
+			k.x, k.y = b.pad[.Left] + (f.width - x if from_end else x), b.pad[.Top] + (inside if from_bottom else 0)
+			if k.out {
+				wait(l, child)
+			} else {
+				lines_lay(l, child, f, 0, f.width, inside)
+				k.w, k.h = 0, 0
+			}
+			continue
+		}
+		edges_make(l, child, inside) // a part is one of the height here
+		w, _ := width_from(l, child, .Width, inside)
+		lay_alone(l, child, inside, width_limit(l, child, w, f.width), height_around = inside)
+		margin_add(&at, k.margin[.Right if from_end else .Left])
+		at.y += at.more + at.less
+		at.more, at.less = 0, 0
+		k.x = b.pad[.Left] + (f.width - at.y - k.w if from_end else at.y)
+		at.y += k.w
+		margin_add(&at, k.margin[.Left if from_end else .Right])
+		margins := style(l, child).length
+		spare := inside - k.h - upright(k.margin)
+		top := k.margin[.Top]
+		switch top_auto, bottom_auto := margins[.Margin_Top].kind == .Auto, margins[.Margin_Bottom].kind == .Auto; {
+		case spare > 0 && top_auto: top = spare / 2 if bottom_auto else spare
+		case from_bottom && !(spare > 0 && bottom_auto): top += spare
+		}
+		k.y = b.pad[.Top] + top
+	}
+	f.y = inside
 }
 
 // Moves all that is in a block, as it leaves `spare` free. Without `unsafe` nothing gets out of it above.

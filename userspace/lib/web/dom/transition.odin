@@ -43,6 +43,13 @@ property_in :: #force_inline proc "contextless" (h: ^js.Host) -> css.Property {
 	return css.Property(int_of(h, A_PROPERTY))
 }
 
+// What its property is called. That of a variable is only in A_NAME.
+@(private = "file")
+name_of :: proc "contextless" (h: ^js.Host) -> string {
+	p := property_in(h)
+	return css.move_name(p) if p != css.CUSTOM else bytes_in(h, A_NAME)
+}
+
 @(private = "file")
 bytes_in :: #force_inline proc "contextless" (h: ^js.Host, index: int) -> string {
 	bytes, _ := js.vm_bytes(slot(h, index)^)
@@ -160,26 +167,59 @@ transitions_lose :: proc "contextless" (d: ^Dom, top: Id) {
 }
 
 @(private = "file")
-transition_find :: proc "contextless" (d: ^Dom, element: Value, pseudo: int, property: css.Property) -> ^js.Host {
+transition_find :: proc "contextless" (d: ^Dom, element: Value, pseudo: int, name: string) -> ^js.Host {
 	if d.animations == nil {
 		return nil
 	}
 	for v in d.animations.items[:d.animations.count] {
 		h, _ := js.as_host(v)
-		if is_transition(h) && slot(h, A_LOST)^ != js.TRUE && slot(h, A_ELEMENT)^ == element && int_of(h, A_PSEUDO) == pseudo && property_in(h) == property {
+		if is_transition(h) && slot(h, A_LOST)^ != js.TRUE && slot(h, A_ELEMENT)^ == element && int_of(h, A_PSEUDO) == pseudo && name_of(h) == name {
 			return h
 		}
 	}
 	return nil
 }
 
+// Whether an animation that a script made has the property in its hands just now. As it is above what the sheets say, the property is
+// the same before and after the change. https://drafts.csswg.org/css-transitions-2/#before-change-style
+@(private = "file")
+is_covered :: proc "contextless" (d: ^Dom, element: Value, s: ^css.Start) -> bool {
+	if d.animations == nil || s.pseudo != 0 || s.property == css.CUSTOM { // our choice: only on elements
+		return false
+	}
+	for v in d.animations.items[:d.animations.count] {
+		h, _ := js.as_host(v)
+		f := effect_of(h)
+		if is_transition(h) || f == nil || slot(f, F_TARGET)^ != element || slot(f, F_PSEUDO)^ != js.NULL || int_of(f, F_COMPOSITE) != 0 {
+			continue
+		}
+		time, has := time_of(d, h)
+		if !has {
+			continue
+		}
+		if _, _, is_there := progress_at(f, time, f64_of(h, A_RATE) < 0); !is_there {
+			continue
+		}
+		for end in ([2]int{F_FIRST, F_LAST}) {
+			if css.declares(&d.view.c, bytes_in(f, end), s.property) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 @(private = "file")
 transition_start :: proc "contextless" (d: ^Dom, s: ^css.Start) -> bool {
 	vm, c := &d.vm, &d.view.c
 	element := js.keep(vm, wrap(d, s.id) or_return)
-	old := transition_find(d, element, int(s.pseudo), s.property)
+	old := transition_find(d, element, int(s.pseudo), s.name)
 	if s.ends {
 		return old == nil || animation_give_up(d, old)
+	}
+	if old == nil && is_covered(d, element, s) {
+		moved(d, s.id)
+		return true
 	}
 	from := bytes_make(d, css.start_text(c, s.from)) or_return
 	to := bytes_make(d, css.start_text(c, s.to)) or_return
@@ -230,6 +270,9 @@ transition_start :: proc "contextless" (d: ^Dom, s: ^css.Start) -> bool {
 	slot(h, A_FROM)^, slot(h, A_TO)^, slot(h, A_ADJUSTED)^, slot(h, A_FACTOR)^ = from, to, adjusted, js.number_value(factor)
 	slot(h, A_SERIAL)^, slot(h, A_PHASE)^, slot(h, A_FRAMES)^ = js.int_value(i32(d.transition_serial & 0x3FFF_FFFF)), zero, js.object_value(frames)
 	slot(h, A_VALUE)^ = bytes_make(d, css.start_text(c, s.from)) or_return // as the styles have it already
+	if s.property == css.CUSTOM {
+		slot(h, A_NAME)^ = bytes_make(d, s.name) or_return
+	}
 	return animation_update(d, h)
 }
 
@@ -238,6 +281,9 @@ transition_start :: proc "contextless" (d: ^Dom, s: ^css.Start) -> bool {
 member_of :: proc "contextless" (vm: ^VM, name: string) -> (key: Value, ok: bool) {
 	if name == "float" {
 		return js.key_of(vm, "cssFloat")
+	}
+	if len(name) > 2 && name[:2] == "--" {
+		return js.key_of(vm, name)
 	}
 	buffer: [64]u8
 	count := 0
@@ -347,7 +393,7 @@ transitioned :: proc "contextless" (user_ptr: rawptr, id: Id, pseudo, index: int
 			continue
 		}
 		if left == 0 {
-			return css.move_name(property_in(h)), bytes_in(h, A_VALUE), bytes_in(h, A_TO)
+			return name_of(h), bytes_in(h, A_VALUE), bytes_in(h, A_TO)
 		}
 		left -= 1
 	}
@@ -456,7 +502,7 @@ is_ahead :: proc "contextless" (d: ^Dom, a, b: ^js.Host) -> bool {
 			return x < y
 		}
 	}
-	return css.move_name(property_in(a)) < css.move_name(property_in(b))
+	return name_of(a) < name_of(b)
 }
 
 @(private)
@@ -585,7 +631,7 @@ moment_run :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 	}
 	h, _ := js.as_host(one[0])
 	element, _ := js.as_host(slot(h, A_ELEMENT)^)
-	name := js.keep(vm, text_value(vm, css.move_name(property_in(h))) or_return)
+	name := js.keep(vm, text_value(vm, name_of(h)) or_return)
 	pseudo := js.keep(vm, text_value(vm, PSEUDO_NAMES[int_of(h, A_PSEUDO)]) or_return)
 	return js.UNDEFINED, event_give(d, element, .Transition_Event, MOMENT_NAMES[Moment(js.as_int(one[1]))], {.Ready, .Trusted, .Bubbles},
 		{"propertyName", name}, {"elapsedTime", one[2]}, {"pseudoElement", pseudo}, {"animation", one[0]})
@@ -597,5 +643,5 @@ transition_get_property :: proc "contextless" (vm: ^VM, this: Value, args: []Val
 	if !is_transition(h) {
 		return js.UNDEFINED, js.throw_type(vm, "Illegal invocation")
 	}
-	return text_value(vm, css.move_name(property_in(h)))
+	return text_value(vm, name_of(h))
 }

@@ -364,8 +364,50 @@ declarations_gather :: proc "contextless" (c: ^Sheets, id: Id, matches: []Match,
 	scope_add(c, made, custom_first, c.custom_count - custom_first)
 	flows_settle(c, made, above)
 	animations_apply(c, made, important)
-	moves_take(c, owner, pseudo)
+	moves_take(c, made, owner, pseudo)
 	scope_share(c, made)
+	reverts_take(c, matches, pseudo)
+}
+
+// Puts what the browser itself says in the place of each `revert`. https://www.w3.org/TR/css-cascade-5/#default
+@(private)
+reverts_take :: proc "contextless" (c: ^Sheets, matches: []Match, pseudo: Pseudo) {
+	last: ^Decl // most of them come from a shorthand, one after the other
+	speaks := false
+	for p in 0 ..< Property(PROPERTIES) {
+		d := c.winners[p]
+		if d == nil || d.kind != .Raw && d.kind != .Unset {
+			continue
+		}
+		if d.kind == .Raw {
+			if d != last {
+				last, speaks = d, has_fold(text_of(c, d.span), "revert")
+			}
+			if !speaks {
+				continue
+			}
+			d = expand(c, d, p, nil)
+			c.expanded = nil // that was without the sizes
+			if d == nil {
+				continue
+			}
+		}
+		if d.kind != .Unset || d.word != .Revert {
+			continue
+		}
+		c.winners[p] = nil
+		for m in matches {
+			s := &c.selectors[m.number]
+			if s.origin != .Browser || s.pseudo != pseudo {
+				continue
+			}
+			for &one in c.decls[s.decl_first:][:s.decl_count] {
+				if one.kind != .Custom && (turned(one.property) if one.flows && c.turns else one.property) == p && one.short == .None {
+					c.winners[p] = &one
+				}
+			}
+		}
+	}
 }
 
 // Gives an element more variables of its own, which are the last ones of all.
@@ -580,6 +622,7 @@ style_finish :: proc "contextless" (c: ^Sheets, made, above: u32, id: Id) {
 		}
 	}
 	transitions_take(c, s, from, &sizes)
+	custom_note(c, s)
 	for side in Side { // https://www.w3.org/TR/css-backgrounds-3/#border-width
 		style := s.word[Words(int(Words.Border_Top_Style) + int(side))]
 		if style == .None || style == .Hidden {
@@ -1170,6 +1213,8 @@ expand :: proc "contextless" (c: ^Sheets, d: ^Decl, p: Property, sizes: ^Sizes) 
 		at := c.used
 		scope := c.styles[c.style_count - 1].scope
 		c.replaced, c.has_taint = 0, false
+		c.takes_attrs = d.short != .None || d.property != of_other(.Content)
+		defer c.takes_attrs = false
 		if replaced(c, d.span, scope, scope == c.own_scope, 0, at + TEXT_MOST) && c.used > at {
 			from, to := at, c.used
 			for from < to && html.is_space(c.bytes[from]) {
@@ -1213,6 +1258,12 @@ replaced :: proc "contextless" (c: ^Sheets, s: Span, scope: u32, is_own: bool, d
 		t := next(&r)
 		if t.kind == .End {
 			break
+		}
+		if t.kind == .Function && depth == 0 && c.takes_attrs && attr_is(text_of(c, t.text)) {
+			piece_add(c, from, int(t.at), most) or_return
+			attr_add(&r, scope, is_own, depth, most) or_return
+			from = r.at
+			continue
 		}
 		if t.kind != .Function || !is_replaced(text_of(c, t.text)) {
 			continue

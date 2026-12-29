@@ -24,7 +24,7 @@ A_EFFECT, A_ID, A_RATE, A_START, A_HOLD, A_READY, A_FINISHED, A_TOLD, A_TURN, A_
 // And those that only a CSSTransition has: what it is about, both ends and what is seen now as bytes, what
 // https://drafts.csswg.org/css-transitions-2/#reversing-adjusted-start-value asks for, and where it was at the last frame. See transition.odin
 @(private)
-A_PROPERTY, A_ELEMENT, A_PSEUDO, A_FROM, A_TO, A_VALUE, A_ADJUSTED, A_FACTOR, A_SERIAL, A_PHASE, A_FRAMES, A_TRACKED, A_LOST :: 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23
+A_PROPERTY, A_ELEMENT, A_PSEUDO, A_FROM, A_TO, A_VALUE, A_ADJUSTED, A_FACTOR, A_SERIAL, A_PHASE, A_FRAMES, A_TRACKED, A_LOST, A_NAME :: 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
 
 // The slots of a KeyframeEffect. FIRST and LAST are the declarations of both ends as bytes, or undefined.
 @(private)
@@ -715,7 +715,7 @@ animation_make :: proc "contextless" (d: ^Dom, proto: ^js.Object, effect, id: Va
 	js.keep(vm, js.object_value(finished))
 	h = record_on(d, proto, .Motion, &RECORD_CLASS, effect, id, js.int_value(1), js.NULL, js.NULL,
 		js.object_value(ready), js.object_value(finished), js.FALSE, js.int_value(0), js.UNDEFINED, js.FALSE,
-		js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.FALSE, js.FALSE) or_return
+		js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.UNDEFINED, js.FALSE, js.FALSE, js.UNDEFINED) or_return
 	js.keep(vm, js.object_value(h))
 	js.promise_resolve(vm, ready, js.object_value(h)) or_return
 	if f, is_effect := host_in(effect, .Motion_Effect); is_effect {

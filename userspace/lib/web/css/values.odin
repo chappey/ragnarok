@@ -376,12 +376,12 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	case .Inherit, .Initial, .Unset, .Revert, .Revert_Layer:
 		kind := Value_Kind.Inherit if word == .Inherit else .Initial if word == .Initial else .Unset
 		if short == .None {
-			put(c, property, {kind = kind})
+			put(c, property, {kind = kind, word = word})
 			return true
 		}
 		for p in 0 ..< Property(PROPERTIES) {
 			if covers(short, p) {
-				put(c, p, {kind = kind})
+				put(c, p, {kind = kind, word = word})
 			}
 		}
 		return true

@@ -291,6 +291,7 @@ Rare :: struct {
 	block_ellipsis: Span, // the text for Dots.Text
 	filter:     Span, // it changes nothing that is drawn: see holds_fixed
 	shape:      Span, // shape-outside, for shape_of
+	moving:     Span, // the variables that `transition-property` names, for custom_moving
 	anchored:   [int(Lengths.Margin_Left) + 1]Span, // by Lengths: the texts of those that go by an anchor
 	rule_lists: [2][3]Span, // for rules_open: the styles, widths and colors of the lines between columns and rows, if there are several
 	ratio:      f32, // aspect-ratio: how wide it is for its height, or 0
@@ -429,7 +430,8 @@ Sheets :: struct {
 	keyframes_count: int,
 	taints:       [TAINTS_MOST]u32, // variables that no picture is made of, by the hash of the name: see taint_add
 	taint_count, starting_taints: int, // the first ones are for all elements, and the others for the one whose style is made
-	has_taint:    bool, // one of them is in the value that was read last
+	has_taint:    bool, // one of them is in the value that was read last, or an attr()
+	takes_attrs:  bool, // attr() is worked out in the value that is read now
 	frames_taint: bool, // some keyframe gives a variable an attr()
 	own_scope:    u32, // the variables that the element itself sets, while its style is made, or 0
 	d:            ^html.Document,

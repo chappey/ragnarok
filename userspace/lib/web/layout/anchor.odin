@@ -161,7 +161,7 @@ is_upright :: proc "contextless" (s: ^css.Style) -> bool {
 }
 
 // Whether the start is at the right, or at the bottom. https://www.w3.org/TR/css-writing-modes-4/#logical-to-physical
-@(private = "file")
+@(private)
 begins_behind :: proc "contextless" (s: ^css.Style, is_x: bool) -> bool {
 	mode := s.word[.Writing_Mode]
 	switch {

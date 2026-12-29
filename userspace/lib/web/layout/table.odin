@@ -877,12 +877,17 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 	}
 	if spare := known - (bottom - b.above); spare > 0 && row_count == 0 {
 		bottom += spare
-	} else if spare > 0 { // the rows share the rest
-		more := spare / f32(row_count)
+	} else if spare > 0 { // the rows share the rest: those without a height, or else all. https://www.w3.org/TR/css-tables-3/#height-distribution-algorithm
+		open := 0
+		rows = {table = box}
+		for row := row_next(l, &rows); row != 0; row = row_next(l, &rows) {
+			open += int(!is_row_sized(l, row))
+		}
 		moved := f32(0)
 		rows = {table = box}
 		group = 0
 		for row := row_next(l, &rows); row != 0; row = row_next(l, &rows) {
+			more := spare / f32(row_count) if open == 0 else spare / f32(open) if !is_row_sized(l, row) else 0
 			if rows.group != group {
 				group = rows.group
 				if group != 0 {
@@ -921,6 +926,24 @@ table_lay :: proc "contextless" (l: ^Layout, box: u32, h: f32) {
 	b.below = bottom - b.h
 	l.content_h, l.free_h = natural + b.below, free + b.below
 	b.h = bottom
+}
+
+// Whether a row, or a cell that is only in it, says how high it is
+@(private)
+is_row_sized :: proc "contextless" (l: ^Layout, row: u32) -> bool {
+	is_sized :: proc "contextless" (s: ^css.Style) -> bool {
+		h := s.length[.Height]
+		return h.kind == .Length && h.part == 0 && h.px > 0 || s.word[.Visibility] == .Collapse
+	}
+	if is_sized(style(l, row)) {
+		return true
+	}
+	for cell := l.boxes[row].first; cell != 0; cell = l.boxes[cell].next {
+		if k := &l.boxes[cell]; k.kind == .Cell && k.rows == 1 && is_sized(style(l, cell)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Puts rows and groups one under the other again.

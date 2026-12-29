@@ -50,6 +50,7 @@ Entry :: struct {
 	important: bool,
 	raw:       bool, // has a variable or a calculation in it
 	replaced:  bool, // a variable
+	has_attrs: bool, // attr(), which counts as one only where it is worked out: see entry_fits
 	name:      Span,
 	name_hash: u32, // if it is custom
 	value:     Span,
@@ -517,6 +518,7 @@ value_end :: proc "contextless" (c: ^Sheets, from, to: int, e: ^Entry) -> (end: 
 			}
 		case .Function, .Open:
 			e.replaced |= t.kind == .Function && is_replaced(text_of(c, t.text))
+			e.has_attrs |= t.kind == .Function && attr_is(text_of(c, t.text))
 			e.raw |= e.replaced || t.kind == .Function && math_is(text_of(c, t.text))
 			if depth == len(closing) {
 				return end, false
@@ -536,10 +538,13 @@ value_end :: proc "contextless" (c: ^Sheets, from, to: int, e: ^Entry) -> (end: 
 @(private = "file")
 entry_fits :: proc "contextless" (b: ^Block, e: ^Entry) -> bool {
 	c := b.c
+	from, to := int(e.value.at), int(e.value.at + e.value.count)
+	if e.has_attrs && !e.custom && (e.short != .None || e.property != of_other(.Content)) && attrs_fit(c, from, to) {
+		e.replaced, e.raw = true, true
+	}
 	if e.custom || e.replaced { // nobody knows yet
 		return true
 	}
-	from, to := int(e.value.at), int(e.value.at + e.value.count)
 	first := c.decl_count
 	defer c.decl_count = first
 	sizes := Sizes{font = 16 * c.zoom, root = 16 * c.zoom, line = 18 * c.zoom}
@@ -670,7 +675,7 @@ joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok: bool) 
 		important, ok = get(b, &e)
 		text := string(b.out[start:b.out_count])
 		b.out_count = start
-		if word := word_find(text); word != .Inherit && word != .Initial && word != .Unset {
+		if word := word_find(text); word != .Inherit && word != .Initial && word != .Unset && word != .Revert && word != .Revert_Layer {
 			text = page_break_text(short, word)
 		}
 		out(b, text)
@@ -856,7 +861,7 @@ out_decl :: proc "contextless" (b: ^Block, d: ^Decl) {
 	#partial switch d.kind {
 	case .Inherit: out(b, "inherit")
 	case .Initial: out(b, "initial")
-	case .Unset:   out(b, "unset")
+	case .Unset:   out(b, word_names[d.word])
 	case .Word:    out(b, word_names[d.word])
 	case .Current: out(b, "currentcolor")
 	case .Color:

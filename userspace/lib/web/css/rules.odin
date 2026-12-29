@@ -902,7 +902,7 @@ declarations_read :: proc "contextless" (r: ^Reader, rule: ^Rule = nil) {
 		}
 		// The value goes to the next ; or }
 		to := from
-		raw, computed, important, bang, nested := false, false, false, false, false
+		raw, computed, important, bang, nested, has_attrs := false, false, false, false, false, false
 		side: Span // the word in front, if it is one
 		loop: for {
 			t = next(r)
@@ -918,6 +918,7 @@ declarations_read :: proc "contextless" (r: ^Reader, rule: ^Rule = nil) {
 				block_skip(r)
 			case .Function:
 				raw |= is_replaced(text_of(c, t.text))
+				has_attrs |= attr_is(text_of(c, t.text))
 				computed |= math_is(text_of(c, t.text))
 				is_picture := picture_is(text_of(c, t.text)) // which is read with its element anyway
 				depth := 1
@@ -926,6 +927,7 @@ declarations_read :: proc "contextless" (r: ^Reader, rule: ^Rule = nil) {
 					#partial switch inner.kind {
 					case .Function:
 						raw |= is_replaced(text_of(c, inner.text))
+						has_attrs |= attr_is(text_of(c, inner.text))
 						computed |= math_is(text_of(c, inner.text))
 						depth += 1
 					case .Ident: computed |= !is_picture && html.same(text_of(c, inner.text), "currentcolor")
@@ -974,6 +976,7 @@ declarations_read :: proc "contextless" (r: ^Reader, rule: ^Rule = nil) {
 			if !known || from >= to {
 				continue
 			}
+			raw |= has_attrs && (short != .None || property != of_other(.Content)) && attrs_fit(c, from, to)
 			if computed && !raw { // whether it is valid is known now, and what it comes to only with the element
 				sizes := Sizes{font = 16 * c.zoom, root = 16 * c.zoom, line = 18 * c.zoom}
 				raw = value_read(c, property, short, from, to, &sizes)

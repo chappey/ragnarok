@@ -1,6 +1,7 @@
 #+vet !unused-procedures
 package css
 
+import "lib:strings"
 import "lib:web/html"
 
 /*
@@ -29,7 +30,9 @@ Transition_Rule :: struct {
 		Unknown,
 		All,
 		One,
+		Custom, // a variable, or something else that is not known here
 	},
+	name:     Span, // of that
 	property: Property,
 	short:    Short,
 	discrete: bool,
@@ -49,10 +52,14 @@ Start :: struct {
 	pseudo:   u8, // 0, or 1 for ::before and 2 for ::after
 	ends:     bool, // it does not, but what goes on there has to stop
 	name:     string,
-	property: Property,
+	property: Property, // or CUSTOM
 	duration, delay: f32, // in milliseconds
 	from, to, easing: Span, // for start_text
 }
+
+// Stands for a variable, which only its name says
+CUSTOM :: Property(255)
+#assert(PROPERTIES < 255)
 
 // What goes on at an element, one property at a time, and "" after the last: its name, what it has just now, and where it goes
 Transitioned :: #type proc "contextless" (user_ptr: rawptr, id: Id, pseudo, index: int) -> (name, value, end: string)
@@ -89,8 +96,9 @@ time_in :: proc "contextless" (r: ^Reader, t: ^Token, sizes: ^Sizes) -> (time: T
 	case .Dimension: return {t.number, html.same(name, "ms")}, html.same(name, "ms") || html.same(name, "s"), false
 	case .Function:
 		if math_is(name) {
-			other := Sizes{font = 16, root = 16, line = 18}
-			sum := function_read(r, sizes if sizes != nil else &other, name, 0)
+			around := sizes^ if sizes != nil else Sizes{font = 16, root = 16, line = 18}
+			around.bare = true
+			sum := function_read(r, &around, name, 0)
 			return {sum.px, false}, sum.ok && sum.type == .Time, true
 		}
 	}
@@ -306,6 +314,8 @@ transitions_take :: proc "contextless" (c: ^Sheets, s, from: ^Style, sizes: ^Siz
 			rule.kind = .All
 		} else if p, short, ok := property_find(text_of(c, item.name)); ok && !item.is_none {
 			rule.kind, rule.property, rule.short = .One, p, short
+		} else if !item.is_none {
+			rule.kind, rule.name = .Custom, item.name
 		}
 		times := [2]^f32{&rule.duration, &rule.delay}
 		for time, i in times {
@@ -319,6 +329,143 @@ transitions_take :: proc "contextless" (c: ^Sheets, s, from: ^Style, sizes: ^Siz
 	}
 	s.transitions = u16(c.transitions_count)
 	c.transitions_count += 1
+}
+
+/*
+Variables that are named in `transition-property`. Our choices: `all` stands for none of them, and all of them change in the middle,
+as if they had no type. What they are is kept with the style, as nothing else of a variable is there any more once the sheets were
+read again: name, 1, value, 2, and so on. https://drafts.csswg.org/css-transitions-2/#transitions-on-custom-properties
+*/
+@(private)
+custom_note :: proc "contextless" (c: ^Sheets, s: ^Style) {
+	if s.transitions == 0 || c.transitioned == nil {
+		return
+	}
+	list := &c.transitions[s.transitions]
+	has_some := false
+	for &one in list.rules[:list.count] {
+		has_some |= one.kind == .Custom
+	}
+	if !has_some {
+		return
+	}
+	at := c.used
+	for &one in list.rules[:list.count] {
+		name := text_of(c, one.name)
+		if one.kind != .Custom || len(name) < 3 || name[:2] != "--" {
+			continue
+		}
+		value, scope, has := custom_find(c, name, s.scope, s.scope == c.own_scope)
+		if !has {
+			continue
+		}
+		keep(c, name)
+		keep(c, "\x01")
+		from := c.used
+		c.replaced, c.has_taint = 0, false
+		if !replaced(c, value, scope, true, 1, from + TEXT_MOST) {
+			c.used = from
+		}
+		if c.has_taint { // no picture is made of that, whatever it is on its way
+			c.used = from
+			keep(c, "attr()")
+		}
+		keep(c, "\x02")
+	}
+	c.expanded = nil
+	if r, ok := rare_make(c, s); ok && !c.cut {
+		r.moving = span(at, c.used)
+	}
+}
+
+@(private = "file")
+custom_moving :: proc "contextless" (c: ^Sheets, s: ^Style, name: string) -> (value: string, ok: bool) {
+	text := text_of(c, rare_of(c, s).moving)
+	for at := 0; at < len(text); {
+		middle := at
+		for middle < len(text) && text[middle] != 1 {
+			middle += 1
+		}
+		end := middle
+		for end < len(text) && text[end] != 2 {
+			end += 1
+		}
+		if text[at:middle] == name {
+			return strings.trim(text[min(middle + 1, end):end]), true
+		}
+		at = end + 1
+	}
+	return
+}
+
+@(private = "file")
+customs_note :: proc "contextless" (c: ^Sheets, id: Id, pseudo: int, before, after: ^Style, list: ^Transitions, names, ends: []string) {
+	rules: for &rule, i in list.rules[:list.count] {
+		name := text_of(c, rule.name)
+		if rule.kind != .Custom || len(name) < 3 || name[:2] != "--" {
+			continue
+		}
+		for &later in list.rules[i + 1:list.count] {
+			if later.kind == .Custom && text_of(c, later.name) == name {
+				continue rules
+			}
+		}
+		end := ""
+		runs := false
+		for one, k in names {
+			if one == name {
+				end, runs = ends[k], true
+			}
+		}
+		to, has_to := custom_moving(c, after, name)
+		if runs && has_to && to == end {
+			continue
+		}
+		bytes, rares := c.bytes, c.rares
+		if c.before.is_there { // as in property_note
+			c.bytes, c.rares = c.before.bytes, c.before.rares
+		}
+		from, has_from := custom_moving(c, before, name)
+		c.bytes, c.rares = bytes, rares
+		starts := has_from && has_to && from != to && rule.discrete && max(rule.duration, 0) + rule.delay > 0
+		if starts || runs {
+			start_add(c, {id = id, pseudo = u8(pseudo), ends = !starts, name = name, property = CUSTOM}, &rule, from, to)
+		}
+	}
+}
+
+// Adds one that starts, or that has to stop.
+@(private = "file")
+start_add :: proc "contextless" (c: ^Sheets, new: Start, rule: ^Transition_Rule, from, to: string) {
+	if c.starts_count == len(c.starts) {
+		return
+	}
+	one := new
+	texts := [4]string{from, to, text_of(c, rule.easing) if rule != nil && rule.easing.count > 0 else LIST_INITIAL[3], one.name if one.property == CUSTOM else ""}
+	if one.ends {
+		texts[0], texts[1], texts[2] = "", "", ""
+	} else {
+		one.duration, one.delay = rule.duration, rule.delay
+	}
+	size := 0
+	for text in texts {
+		size += len(text)
+	}
+	if c.starts_used + size > len(c.starts_bytes) {
+		return
+	}
+	for text, i in texts {
+		place := span(c.starts_used, c.starts_used + copy(c.starts_bytes[c.starts_used:], text))
+		c.starts_used += len(text)
+		switch i {
+		case 0: one.from = place
+		case 1: one.to = place
+		case 2: one.easing = place
+		case 3: one.name = start_text(c, place) if one.property == CUSTOM else one.name
+		}
+	}
+	c.starts[c.starts_count] = one
+	c.starts_count += 1
 }
 
 // One of a list of timing functions
@@ -484,6 +631,7 @@ changes_note :: proc "contextless" (c: ^Sheets, id: Id, pseudo: int, before, aft
 			property_note(c, id, pseudo, before, after, list, p, names[:count], ends[:count], logged)
 		}
 	}
+	customs_note(c, id, pseudo, before, after, list, names[:count], ends[:count])
 }
 
 // https://drafts.csswg.org/css-transitions-2/#starting
@@ -558,25 +706,7 @@ property_note :: proc "contextless" (c: ^Sheets, id: Id, pseudo: int, before, af
 	if had != nil {
 		had.id = 0
 	}
-	one := &c.starts[c.starts_count]
-	one^ = {id = id, pseudo = u8(pseudo), ends = !starts, name = name, property = p}
-	if starts {
-		easing := text_of(c, rule.easing) if rule.easing.count > 0 else LIST_INITIAL[3]
-		if c.starts_used + len(from) + len(to) + len(easing) > len(c.starts_bytes) {
-			return
-		}
-		one.duration, one.delay = rule.duration, rule.delay
-		for text, i in ([3]string{from, to, easing}) {
-			place := span(c.starts_used, c.starts_used + copy(c.starts_bytes[c.starts_used:], text))
-			c.starts_used += len(text)
-			switch i {
-			case 0: one.from = place
-			case 1: one.to = place
-			case 2: one.easing = place
-			}
-		}
-	}
-	c.starts_count += 1
+	start_add(c, {id = id, pseudo = u8(pseudo), ends = !starts, name = name, property = p}, rule, from, to)
 }
 
 // Whether a color is just that of the text both times. Then it is the text that goes from one to the other, and not this.
@@ -654,11 +784,15 @@ moves_on :: proc "contextless" (c: ^Sheets, id: Id) {
 
 // Puts what goes on, and what has just started, over all winners.
 @(private)
-moves_take :: proc "contextless" (c: ^Sheets, id: Id, pseudo: Pseudo) {
+moves_take :: proc "contextless" (c: ^Sheets, made: u32, id: Id, pseudo: Pseudo) {
 	if c.transitioned == nil || c.bare || pseudo > .After {
 		return
 	}
 	which := int(pseudo)
+	customs := c.custom_count
+	defer if count := c.custom_count - customs; count > 0 {
+		scope_add(c, made, customs, count)
+	}
 	for i := 0;; i += 1 {
 		name, value, _ := c.transitioned(c.transitioned_user_ptr, id, which, i)
 		if name == "" {
@@ -679,6 +813,10 @@ moves_take :: proc "contextless" (c: ^Sheets, id: Id, pseudo: Pseudo) {
 
 @(private = "file")
 move_put :: proc "contextless" (c: ^Sheets, name, value: string) {
+	if len(name) > 2 && name[:2] == "--" {
+		custom_add(c, {name = keep(c, name), value = keep(c, value)})
+		return
+	}
 	property, short, ok := property_find(name)
 	at := c.decl_count
 	kept := keep(c, value)
@@ -716,5 +854,18 @@ styles_move :: proc "contextless" (c: ^Sheets) -> (changed: Changed) {
 	c.quiet = true
 	changed = styles_update(c)
 	c.quiet = was
+	return
+}
+
+// Whether declarations say something about a property, for those of an animation that is above all transitions
+declares :: proc "contextless" (c: ^Sheets, text: string, p: Property) -> (does: bool) {
+	first, used, cut := c.decl_count, c.used, c.cut
+	kept := keep(c, text)
+	r := Reader{c, int(kept.at), int(kept.at + kept.count)}
+	declarations_read(&r)
+	for &d in c.decls[first:c.decl_count] {
+		does |= d.kind != .Custom && (d.short == .None && d.property == p || covers(d.short, p))
+	}
+	c.decl_count, c.used, c.cut = first, used, cut
 	return
 }

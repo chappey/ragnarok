@@ -101,7 +101,7 @@ has_colors :: proc "contextless" (p: Property) -> bool {
 		return false
 	}
 	#partial switch Others(int(p) - P_OTHERS) {
-	case .Fill, .Stroke, .Background_Image, .Mask, .Filter, .Rule_Color, .Row_Rule_Color: return true
+	case .Fill, .Stroke, .Filter, .Rule_Color, .Row_Rule_Color: return true
 	}
 	return false
 }
@@ -331,6 +331,9 @@ limits_of :: proc "contextless" (p: Property) -> (limits: Limits) {
 // What a property has part of the way from one text to another, or not ok if there is no way between them.
 @(private)
 values_mix :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, part: f64, into: []u8) -> (text: string, ok: bool) {
+	if p == CUSTOM || p == of_other(.Background_Image) || p == of_other(.Mask) { // our choice: pictures do not fade over
+		return
+	}
 	used, cut := c.used, c.cut
 	defer c.used, c.cut = used, cut
 	w := Writer{into = into}
@@ -355,6 +358,9 @@ values_mix :: proc "contextless" (c: ^Sheets, p: Property, from, to: string, par
 				still_put(c, pair[1]^, p == of_other(.Scale)) or_return
 				pair[0]^ = span(at, c.used)
 			}
+		}
+		if p == of_other(.Transform) && (is_flattened(c, a) || is_flattened(c, b)) {
+			return
 		}
 		if !texts_mix(c, &w, a, b, part, limits) {
 			if p != of_other(.Transform) { // https://drafts.csswg.org/css-transforms-1/#interpolation-of-transforms
@@ -425,6 +431,46 @@ texts_mix :: proc "contextless" (c: ^Sheets, w: ^Writer, a, b: Span, part: f64, 
 		case .Close: depth -= 1
 		}
 		write(w, string(c.bytes[t.at:r.at]))
+	}
+}
+
+// Whether a matrix3d() in a list has no inverse. There is no way from or to such a one.
+// https://drafts.csswg.org/css-transforms-2/#interpolation-of-3d-matrices
+@(private = "file")
+is_flattened :: proc "contextless" (c: ^Sheets, list: Span) -> bool {
+	r := Reader{c, int(list.at), int(list.at + list.count)}
+	for {
+		t := next_solid(&r)
+		if t.kind == .End {
+			return false
+		}
+		if t.kind != .Function || !html.same(text_of(c, t.text), "matrix3d") {
+			continue
+		}
+		m: [4][4]f64
+		count := 0
+		for t = next_solid(&r); t.kind != .Close && t.kind != .End; t = next_solid(&r) {
+			if t.kind == .Number && count < 16 {
+				m[count / 4][count % 4] = f64(t.number)
+				count += 1
+			}
+		}
+		for i in 0 ..< 4 { // to a triangle: with a 0 on its long side there is no inverse
+			most := i
+			for row in i + 1 ..< 4 {
+				most = row if abs(m[row][i]) > abs(m[most][i]) else most
+			}
+			if abs(m[most][i]) < 1e-9 {
+				return true
+			}
+			m[i], m[most] = m[most], m[i]
+			for row in i + 1 ..< 4 {
+				by := m[row][i] / m[i][i]
+				for k in i ..< 4 {
+					m[row][k] -= by * m[i][k]
+				}
+			}
+		}
 	}
 }
 

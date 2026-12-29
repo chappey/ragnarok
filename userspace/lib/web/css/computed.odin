@@ -262,8 +262,21 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 	t := Text{into = into, zoom = max(c.zoom * s.zoom, 1e-3)}
 	if len(name) > 2 && name[:2] == "--" {
 		c.find_left = FIND_STEPS_MOST
-		value, _, _ := custom_find(c, name, s.scope, true)
-		return strings.trim(text_of(c, value)), true
+		value, at, has := custom_find(c, name, s.scope, true)
+		if !has || !has_fold(text_of(c, value), "var(") {
+			return strings.trim(text_of(c, value)), true
+		}
+		used := c.used // https://www.w3.org/TR/css-variables-1/#substitute-a-var
+		defer c.used = used
+		c.replaced = 0
+		if replaced(c, value, at, true, 0, used + TEXT_MOST) {
+			whole := strings.trim(string(c.bytes[used:c.used]))
+			#partial switch word_find(whole) {
+			case .Initial, .Revert, .Revert_Layer: // the browser itself has no variables
+			case: put(&t, whole)
+			}
+		}
+		return string(into[:t.count]), true
 	}
 	p, short, ok := property_find(name)
 	if !ok {
@@ -673,6 +686,8 @@ value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8
 			length(&w, l, zoom)
 			return written(&w)
 		}
+	case p == of_word(.Clip):      return "auto" if s.word[.Clip] == .Visible else "rect(0px, 0px, 0px, 0px)" // see clip_read
+	case p == of_word(.Clip_Path): return "none" if s.word[.Clip_Path] == .Visible else "inset(50%)"
 	case at < P_COLORS:
 	case at < P_OTHERS:
 		write_color(&w, s.color[Colors(at - P_COLORS)])
@@ -732,12 +747,23 @@ value_text :: proc "contextless" (c: ^Sheets, s: ^Style, p: Property, into: []u8
 				length(&w, length_make(c, &d, &sizes), zoom)
 			}
 			return written(&w)
-		case .Background_Image: return plain(c, s, &w, p, s.picture, "none")
+		case .Background_Image: // nothing is between two pictures, so they stay as they are written
+			write(&w, strings.trim(text_of(c, s.picture)) if s.picture.count > 0 else "none")
+			return written(&w) if !w.full else ""
+		case .Mask:
+			pick := mask_pick(c, s)
+			if pick.url.count == 0 {
+				write(&w, strings.trim(text_of(c, pick.paint)))
+				return written(&w) if !w.full else ""
+			}
+			t := Text{into = into}
+			address_put(&t, text_of(c, pick.url))
+			return string(into[:t.count]) if t.count < len(into) else ""
 		case .Fill:             return plain(c, s, &w, p, r.fill, "rgb(0, 0, 0)")
 		case .Stroke_Width:     return plain(c, s, &w, p, r.stroke_width, "1px")
 		case .Background_Size, .Mask_Size, .Grid_Auto_Columns, .Grid_Auto_Rows: return plain(c, s, &w, p, rare_text(r, o)^, "auto")
 		case .Mask_Position:    return plain(c, s, &w, p, r.mask_at, "0% 0%")
-		case .Transform, .Translate, .Rotate, .Scale, .Filter, .Mask, .Stroke, .Grid_Columns, .Grid_Rows, .Shape_Outside:
+		case .Transform, .Translate, .Rotate, .Scale, .Filter, .Stroke, .Grid_Columns, .Grid_Rows, .Shape_Outside:
 			return plain(c, s, &w, p, rare_text(r, o)^, "none")
 		case .Rule_Width, .Rule_Color, .Row_Rule_Width, .Row_Rule_Color:
 			axis, part := gap_part(o, .Rule_Style, 3)
