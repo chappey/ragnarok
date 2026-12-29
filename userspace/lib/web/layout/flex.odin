@@ -106,6 +106,7 @@ flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, co
 	f := flex_new(l, box)
 	f.known, f.room, f.inside = is_known, b.w - across(b.pad), max(known - pad, 0) if is_known else -1
 	f.main, f.cross = f.room, f.inside
+	b.inside, b.natural = f.inside, -1
 	between_x, between_y := length(s.length[.Column_Gap], f.room), length(s.length[.Row_Gap], max(f.inside, 0))
 	gap_cross := between_y
 	f.gap = between_x
@@ -201,6 +202,7 @@ flex_once :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32, co
 	if gives {
 		b.h = max(b.h, natural + pad)
 	}
+	b.natural = natural + pad
 	if h < 0 {
 		b.h = height_limit(l, box, b.h, height_around)
 	}
@@ -315,8 +317,7 @@ picture_ratio :: proc "contextless" (l: ^Layout, box: u32) -> f32 {
 		return 0
 	}
 	rare := css.rare_of(l.c, style(l, box))
-	w, h, _, ok := l.picture_size(l.user_ptr, l.boxes[box].node)
-	if own := ok && w > 0 && h > 0; own && (rare.ratio == 0 || rare.ratio_auto) {
+	if w, h, _, own := picture_own(l, box); own && (rare.ratio == 0 || rare.ratio_auto) {
 		return w / h
 	}
 	return rare.ratio
@@ -326,15 +327,21 @@ picture_ratio :: proc "contextless" (l: ^Layout, box: u32) -> f32 {
 @(private)
 flex_begin :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) {
 	k := &l.boxes[item]
-	widths_find(l, item)
-	content := k.inner
-	most := k.widest
 	edges_make(l, item, f.room)
+	k.tall = cross_known(l, f, item)
+	content, most := content_widths(l, item)
 	if k.kind == .Lines {
 		k.base, k.floor = k.most, content
 		return
 	}
 	s := style(l, item)
+	packed := k.packed + across(k.pad) - k.pad_zero
+	if ratio := ratio_of(l, item); ratio > 0 { // https://www.w3.org/TR/css-flexbox-1/#content-size-suggestion
+		if tall, ok := height_from(l, item, .Max_Height, f.inside); ok {
+			packed = min(packed, width_by(l, item, ratio, tall))
+		}
+	}
+	content = max(content, packed)
 	specified, is_specified := width_from(l, item, .Width, f.room)
 	by_height, has_ratio := width_ratio(l, item, cross_known(l, f, item), f.inside, f.room)
 	if ratio := picture_ratio(l, item); ratio > 0 {
@@ -342,7 +349,7 @@ flex_begin :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) {
 			by_height, has_ratio = max(h - upright(k.pad), 0) * ratio + across(k.pad), true
 		}
 	}
-	if v := s.length[.Flex_Basis]; v.kind == .Length {
+	if v := s.length[.Flex_Basis]; v.kind != .Auto && v.kind != .Max_Content {
 		k.base, _ = width_from(l, item, .Flex_Basis, f.room)
 	} else if is_specified && v.kind == .Auto {
 		k.base = specified
@@ -403,15 +410,11 @@ flex_widths :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) -> (least, m
 	if s.length[.Min_Width].kind == .Auto && !scrolls(s.word[.Overflow_X]) {
 		least, most = max(least, k.least), max(most, k.least)
 	}
-	limit := s.length[.Max_Width]
-	if limit.kind == .Length && limit.part == 0 {
-		w, _ := width_from(l, item, .Max_Width, 0)
-		least, most = min(least, w), min(most, w)
+	if lo, hi, ok := width_said(l, item, .Max_Width); ok {
+		least, most = min(least, lo), min(most, hi)
 	}
-	limit = s.length[.Min_Width]
-	if limit.kind == .Length && limit.part == 0 {
-		w, _ := width_from(l, item, .Min_Width, 0)
-		least, most = max(least, w), max(most, w)
+	if lo, hi, ok := width_said(l, item, .Min_Width); ok {
+		least, most = max(least, lo), max(most, hi)
 	}
 	return
 }
@@ -510,6 +513,11 @@ flex_begin_column :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) {
 	content, own := l.content_h, l.free_h
 	if k.kind == .Picture || k.kind == .Control {
 		content = by_width if by_width >= 0 else k.h
+	} else if by_width >= 0 { // https://www.w3.org/TR/css-flexbox-1/#content-size-suggestion
+		content = max(content, by_width)
+		if most, ok := width_from(l, item, .Max_Width, f.room); ok {
+			content = min(content, height_by(l, item, ratio_of(l, item), most))
+		}
 	}
 	k.base = base if is_known else content
 	k.floor = upright(k.pad)
@@ -521,7 +529,7 @@ flex_begin_column :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) {
 	k.w = w
 	if least := s.length[.Min_Height].kind; least == .Auto && !scrolls(s.word[.Overflow_Y]) {
 		k.floor = min(content, specified) if is_specified else content
-	} else if least != .Auto && least != .Length {
+	} else if is_of_content(least) {
 		k.floor = content
 	}
 }
@@ -1044,6 +1052,6 @@ fitted :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32, wanted: f32) -> f
 	// A least height such as min-content is that of what is in the item, and more than the greatest one.
 	// https://www.w3.org/TR/css-sizing-3/#valdef-width-min-content
 	least := style(l, item).length[.Min_Height].kind
-	is_least := k.kind == .Table || !f.is_row && least != .Auto && least != .Length
+	is_least := k.kind == .Table || !f.is_row && is_of_content(least)
 	return max(size, k.floor) if is_least else size
 }

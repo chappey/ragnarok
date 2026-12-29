@@ -489,7 +489,7 @@ zoom_put :: proc "contextless" (c: ^Sheets, s, from: ^Style) {
 
 @(private)
 len_grown :: #force_inline proc "contextless" (l: Len, by: f32) -> Len {
-	return {px = l.px * by, part = l.part, kind = l.kind} if l.kind == .Length else l
+	return {px = l.px * by, part = l.part, kind = l.kind} if l.kind != .Spaces else l
 }
 
 @(private)
@@ -712,6 +712,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 			case .Min_Content: l^ = {kind = .Min_Content}
 			case .Max_Content, .Content: l^ = {kind = .Max_Content}
 			case .Fit_Content: l^ = {kind = .Fit_Content}
+			case .Stretch, .Webkit_Fill_Available: l^ = {part = 10000, kind = .Stretch}
 			case .None, .Infinite: l^ = {kind = .None}
 			case .Normal:      l^ = {kind = .Normal}
 			case:              l^ = {kind = .Auto}
@@ -722,6 +723,10 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 			l^ = {px = d.number, kind = .Spaces}
 		} else {
 			l^ = length_make(c, d, sizes)
+			#partial switch d.word { // see size_read
+			case .Stretch:     l.kind = .Stretch_To
+			case .Fit_Content: l.kind = .Fit_To
+			}
 		}
 	case at < P_COLORS: s.word[Words(at - P_WORDS)] = d.word
 	case at < P_OTHERS:

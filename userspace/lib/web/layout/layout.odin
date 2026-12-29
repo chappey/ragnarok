@@ -79,6 +79,13 @@ Box :: struct {
 	pad:     [css.Side]f32, // border and padding
 	inner:   f32, // `least` for what is in it alone, whatever width was asked for
 	widest:  f32, // the same for `most`
+	packed:  f32, // `inner` without what follows from its height by a ratio
+	pad_zero: f32, // the padding and borders at its sides that are in those, where a part of the width around counts as 0
+	leans:   bool, // these go by a height that can turn out to be another one
+	leant:   f32, // and that was this one, see inside_find
+	inside:  f32, // how high the inside is that the percentages in it are of, or -1 if that is not known
+	tall:    f32, // the height that it gets from what is around it, if that is known before it is laid out, or -1
+	natural: f32, // how high it was by what is in it, or -1 as long as that is not known
 	least, most: f32, // widths of the border box: as narrow as it can be, and as wide as it wants to be
 	baseline: f32, // of the first line, from the top, or -1
 	last_line: f32, // of the last one
@@ -286,6 +293,7 @@ Layout :: struct {
 	plan:     ^Plan, // of the grid around what is laid out, see grid.odin
 	anchors:  [ANCHORS_MOST]Anchor, // in the order of the page, see anchor.odin
 	anchor_count, anchor_depth: int,
+	room:     Room, // see sizes.odin
 	strip_count, slice_count, view_count: int,
 	gaps_count, spot_count: int, // see gaps.odin
 	cuts:     [CUTS_MOST]Cut, // from 1 on, see lined.odin
@@ -353,7 +361,7 @@ containers_tell :: proc "contextless" (l: ^Layout) -> (changed: bool) {
 @(private)
 contains :: proc "contextless" (l: ^Layout, b: ^Box) -> css.Contain {
 	#partial switch b.kind {
-	case .Block, .Flex, .Grid:
+	case .Block, .Flex, .Grid, .Picture:
 		if b.node == 0 || l.c.styles[b.style].rare == 0 {
 			return .None
 		}
@@ -423,7 +431,7 @@ sizes_keep :: proc "contextless" (l: ^Layout) {
 once_lay :: proc "contextless" (l: ^Layout, top: Id) {
 	l.box_count, l.item_count, l.frag_count, l.float_count, l.column_count = 1, 1, 1, 0, 0
 	l.waiting_count, l.frame_count, l.text_used, l.out_count = 0, 1, 0, 0
-	l.plan = nil
+	l.plan, l.room = nil, {}
 	l.strip_count, l.slice_count, l.view_count, l.slice_free = 1, 1, 1, 0
 	l.gaps_count, l.spot_count, l.cut_count = 1, 0, 1
 	l.span, l.view, l.whole, l.cut_last = 0, 0, false, 0
@@ -529,7 +537,7 @@ box_new :: proc "contextless" (l: ^Layout, parent, style_: u32, kind: Kind, node
 	}
 	number := u32(l.box_count)
 	l.box_count += 1
-	l.boxes[number] = {node = node, style = style_, kind = kind, parent = parent, columns = 1, rows = 1, baseline = -1, last_line = -1}
+	l.boxes[number] = {node = node, style = style_, kind = kind, parent = parent, columns = 1, rows = 1, baseline = -1, last_line = -1, inside = -1, tall = -1, natural = -1}
 	if parent != 0 {
 		l.boxes[number].depth = l.boxes[parent].depth + 1
 		box_append(l, parent, number)
@@ -618,7 +626,7 @@ upright :: #force_inline proc "contextless" (v: [css.Side]f32) -> f32 {
 	return v[.Top] + v[.Bottom]
 }
 
-// A width of the border box from a property, or false if it does not say.
+// A width of the border box from a property, or false if it does not say. `around` is -1 if that is not known.
 // https://www.w3.org/TR/css-sizing-3/#box-sizing
 @(private)
 width_from :: proc "contextless" (l: ^Layout, box: u32, p: css.Lengths, around: f32) -> (w: f32, ok: bool) {
@@ -626,11 +634,16 @@ width_from :: proc "contextless" (l: ^Layout, box: u32, p: css.Lengths, around: 
 	s := style(l, box)
 	v := s.length[p]
 	#partial switch v.kind {
-	case .Auto, .None: return
-	case .Min_Content, .Max_Content, .Fit_Content:
-		widths_find(l, box)
-		w = b.inner if v.kind == .Min_Content else b.widest if v.kind == .Max_Content else clamp(around - across(b.margin), b.inner, b.widest)
-		return w, true
+	case .Min_Content, .Max_Content, .Fit_Content, .Fit_To: return content_width(l, box, p, around)
+	case .Length, .Stretch, .Stretch_To:
+	case: return
+	}
+	room := l.room.w if v.kind == .Stretch && l.room.box == box && l.room.w >= 0 else around
+	if v.part != 0 && room < 0 {
+		return
+	}
+	if v.kind != .Length { // https://drafts.csswg.org/css-sizing-4/#stretch-fit-sizing
+		return max(share_of(v, room) - across(b.margin), across(b.pad)), true
 	}
 	w = max(length(v, around), 0)
 	if s.word[.Box_Sizing] == .Border_Box {
@@ -669,7 +682,8 @@ ratio_of :: proc "contextless" (l: ^Layout, box: u32) -> f32 {
 @(private)
 ratio_outside :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 	s := style(l, box)
-	return s.word[.Box_Sizing] == .Border_Box && !css.rare_of(l.c, s).ratio_auto
+	r := css.rare_of(l.c, s)
+	return s.word[.Box_Sizing] == .Border_Box && r.ratio > 0 && !r.ratio_auto
 }
 
 @(private)
@@ -707,7 +721,7 @@ width_ratio :: proc "contextless" (l: ^Layout, box: u32, h, height_around, aroun
 	if s := style(l, box); s.length[.Min_Width].kind == .Auto && !scrolls(s.word[.Overflow_X]) {
 		widths_find(l, box)
 		edges_make(l, box, around)
-		w = max(w, l.boxes[box].inner)
+		w = max(w, l.boxes[box].packed + across(l.boxes[box].pad) - l.boxes[box].pad_zero)
 	}
 	return w, true
 }
@@ -730,13 +744,27 @@ height_gives :: proc "contextless" (l: ^Layout, box: u32) -> bool {
 height_from :: proc "contextless" (l: ^Layout, box: u32, p: css.Lengths, around: f32) -> (h: f32, ok: bool) {
 	b := &l.boxes[box]
 	s := style(l, box)
-	if v := s.length[p]; v.kind == .Length && v.part != 0 {
+	v := s.length[p]
+	#partial switch v.kind {
+	case .Length, .Stretch, .Stretch_To:
+	case .Min_Content, .Max_Content, .Fit_Content, .Fit_To: // https://www.w3.org/TR/css-sizing-3/#block-size
+		return b.natural, b.natural >= 0 && (p == .Min_Height || p == .Max_Height)
+	case: return
+	}
+	if v.part != 0 {
 		l.vague += 1
-		if around < 0 {
+		if around < 0 && !(v.kind == .Stretch && l.room.box == box && l.room.h >= 0) {
 			return
 		}
 	}
-	h = height_of(s.length[p], around) or_return
+	if v.kind == .Stretch {
+		room := l.room.h if l.room.box == box && l.room.h >= 0 else around
+		return max(room - stretch_margins(l, box), upright(b.pad)), true
+	}
+	if v.kind == .Stretch_To {
+		return max(share_of(v, max(around, 0)) - upright(b.margin), upright(b.pad)), true
+	}
+	h = height_of(v, around) or_return
 	if s.word[.Box_Sizing] == .Border_Box {
 		h = max(h, upright(b.pad))
 	} else {
@@ -763,16 +791,28 @@ height_limit :: proc "contextless" (l: ^Layout, box: u32, h, around: f32) -> f32
 widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 	b := &l.boxes[box]
 	if b.sized {
-		return
+		if !b.leans || b.leant == inside_find(l, box) || !may_repeat(l) {
+			return
+		}
+		l.laid += 1
 	}
-	b.sized = true
+	b.sized, b.leans = true, false
 	b.least, b.most, b.span_least, b.span_most = 0, 0, 0, 0
+	b.leant = inside_find(l, box)
+	b.inside = b.leant if b.kind == .Block || b.kind == .Flex else -1
+	margins, pads := b.margin, b.pad
 	edges_make(l, box, 0)
+	b.pad_zero = across(b.pad)
+	defer b.margin, b.pad = margins, pads
 	s := style(l, box)
 	least, most: f32
-	contained := contains(l, b) != .None
+	leans := false
+	defer b.leans = leans
+	contained := contains(l, b) != .None && b.kind != .Picture
 	switch b.kind if !contained else .Column {
-	case .Lines: least, most = lines_widths(l, box)
+	case .Lines:
+		least, most = lines_widths(l, box)
+		leans = b.leans
 	case .Block, .Cell, .Caption:
 		beside := f32(0) // floats stand next to each other
 		for child := b.first; child != 0; child = l.boxes[child].next {
@@ -780,7 +820,11 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 			if k.out {
 				continue
 			}
+			if !k.sized {
+				edges_make(l, child, 0)
+			}
 			widths_find(l, child)
+			leans |= k.leans
 			extra := across(k.margin)
 			b.span_least, b.span_most = max(b.span_least, k.span_least), max(b.span_most, k.span_most)
 			if b.has_legend && child == b.first || is_spanner(l, child) {
@@ -809,15 +853,18 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 		is_row, wraps := f.is_row, f.wraps
 		gap := length(s.length[.Column_Gap], 0)
 		count := 0
-		if known, ok := height_from(l, box, .Height, -1); ok {
-			f.inside = max(height_limit(l, box, known, -1) - upright(b.pad), 0)
-		}
+		f.inside = b.inside
 		for child := b.first; child != 0; child = l.boxes[child].next {
 			k := &l.boxes[child]
 			if k.out || is_row && collapses(l, child) {
 				continue
 			}
+			if !k.sized {
+				edges_make(l, child, 0)
+			}
+			k.tall = cross_known(l, &f, child) if is_row else -1
 			widths_find(l, child)
+			leans |= k.leans
 			extra := across(k.margin)
 			if is_row {
 				between := gap if count > 0 else 0
@@ -841,12 +888,19 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 	case .Grid: least, most = grid_widths(l, box)
 	case .Table: least, most = table_widths(l, box)
 	case .Picture, .Control:
-		w, _ := picture_measure(l, box, 0, -1)
-		least, most = w, w
-		if s.length[.Max_Width].part != 0 || s.length[.Width].part != 0 {
+		w, _ := picture_measure(l, box, -1, b.leant)
+		most = w
+		w, _ = picture_measure(l, box, -1, b.leant, true)
+		b.inner, b.widest, b.packed = w, w, w
+		least = most
+		if s.length[.Max_Width].part != 0 || s.length[.Width].part != 0 { // https://www.w3.org/TR/css-sizing-3/#min-content-zero
 			least = 0
+			if lo, _, ok := width_said(l, box, .Min_Width); ok {
+				least = min(lo, most)
+			}
 		}
-		b.least, b.most, b.inner, b.widest = least, most, least, max(least, most)
+		b.least, b.most = least, most
+		leans = s.length[.Height].part != 0 || s.length[.Min_Height].part != 0 || s.length[.Max_Height].part != 0
 		return
 	case .Group, .Row, .Column:
 	}
@@ -864,46 +918,43 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 		least += across(b.pad)
 		most += across(b.pad)
 	}
+	b.packed = least
 	b.inner, b.widest = least, max(least, most)
-	if v := s.length[.Width].kind; b.kind != .Lines && b.kind != .Cell && (v == .Min_Content || v == .Max_Content) {
-		least = b.inner if v == .Min_Content else b.widest
-		most = least
+	if b.kind == .Lines {
+		b.least, b.most = b.inner, b.widest
+		return
 	}
-	if v := s.length[.Width]; b.kind != .Lines && v.kind == .Length && v.part == 0 {
-		w, _ := width_from(l, box, .Width, 0)
-		if b.kind == .Table || b.kind == .Cell {
-			w = max(w, least)
-			least = w if b.kind == .Table else least
-		} else {
-			least = w
-		}
-		most = w
-	}
-	if v := s.length[.Height]; b.kind != .Lines && s.length[.Width].kind == .Auto && v.kind == .Length && v.part == 0 {
-		if ratio := ratio_of(l, box); ratio > 0 {
-			h, _ := height_from(l, box, .Height, -1)
-			w := width_by(l, box, ratio, height_limit(l, box, h, -1))
-			if s.length[.Min_Width].kind == .Auto && !scrolls(s.word[.Overflow_X]) {
-				w = max(w, least)
+	v := s.length[.Width]
+	is_said := (v.kind == .Length || v.kind == .Stretch_To) && v.part == 0
+	by_height := false
+	if ratio := ratio_of(l, box); ratio > 0 { // https://www.w3.org/TR/css-sizing-4/#aspect-ratio-intrinsic
+		leans = true
+		if b.leant >= 0 {
+			w := width_by(l, box, ratio, b.leant + upright(b.pad))
+			b.inner, b.widest = w, w
+			if !is_said {
+				w = max(w, least) if s.length[.Min_Width].kind == .Auto && !scrolls(s.word[.Overflow_X]) else w
+				least, most, by_height = w, w, true
 			}
-			least, most = w, w
+		} else if !is_said {
+			least, most = ratio_limit(l, box, least, -1), ratio_limit(l, box, most, -1)
+			b.inner, b.widest = least, max(least, most)
 		}
 	}
-	if b.kind != .Lines {
-		if v := s.length[.Max_Width]; v.kind == .Length && v.part == 0 {
-			w, _ := width_from(l, box, .Max_Width, 0)
-			least, most = min(least, w), min(most, w)
-		} else if v.kind == .Min_Content || v.kind == .Max_Content {
-			w := b.inner if v.kind == .Min_Content else b.widest
-			least, most = min(least, w), min(most, w)
+	if lo, hi, ok := width_said(l, box, .Width); ok && !by_height && !(b.kind == .Cell && v.kind != .Length && v.kind != .Stretch_To) {
+		if b.kind == .Table || b.kind == .Cell {
+			lo, hi = max(lo, least), max(hi, least)
+			least = lo if b.kind == .Table else least
+		} else {
+			least = lo
 		}
-		if v := s.length[.Min_Width]; v.kind == .Length && v.part == 0 {
-			w, _ := width_from(l, box, .Min_Width, 0)
-			least, most = max(least, w), max(most, w)
-		} else if v.kind == .Min_Content || v.kind == .Max_Content {
-			w := b.inner if v.kind == .Min_Content else b.widest
-			least, most = max(least, w), max(most, w)
-		}
+		most = hi
+	}
+	if lo, hi, ok := width_said(l, box, .Max_Width); ok {
+		least, most = min(least, lo), min(most, hi)
+	}
+	if lo, hi, ok := width_said(l, box, .Min_Width); ok {
+		least, most = max(least, lo), max(most, hi)
 	}
 	b.least, b.most = least, max(least, most)
 }
@@ -913,10 +964,59 @@ widths_find :: proc "contextless" (l: ^Layout, box: u32) {
 shrink :: proc "contextless" (l: ^Layout, box: u32, room: f32) -> f32 {
 	widths_find(l, box)
 	b := &l.boxes[box]
-	return min(max(b.least, room), b.most)
+	more := across(b.pad) - b.pad_zero // a part of the width around
+	return min(max(b.least + more, room), b.most + more)
 }
 
-// The size of the border box of a picture or a control.
+// The size that a picture has of its own, without borders. `loose`: it has no size but only a ratio.
+// https://www.w3.org/TR/css-images-3/#natural-dimensions
+@(private)
+picture_own :: proc "contextless" (l: ^Layout, box: u32) -> (w, h: f32, loose, ratio: bool) {
+	b := &l.boxes[box]
+	s := style(l, box)
+	if contains(l, b) == .Both { // https://www.w3.org/TR/css-contain-2/#containment-size
+		w, _ = inner_size(l, b, 0)
+		h, _ = inner_size(l, b, 1)
+		return
+	}
+	w, h, loose, ratio = l.picture_size(l.user_ptr, b.node)
+	if ratio {
+		return w, h, loose, w > 0 && h > 0
+	}
+	w, h = 0, 0
+	zoom := l.c.zoom * s.zoom
+	tag := l.d.nodes[b.node].tag
+	attr_w, _ := html.attr(l.d, b.node, "width")
+	attr_h, _ := html.attr(l.d, b.node, "height")
+	#partial switch tag {
+	case .Canvas: // https://html.spec.whatwg.org/multipage/canvas.html#attr-canvas-width
+		w, h = f32(html_number(attr_w, 300)) * zoom, f32(html_number(attr_h, 150)) * zoom
+		return w, h, false, w > 0 && h > 0
+	case .Img:
+		if alt, _ := html.attr(l.d, b.node, "alt"); alt != "" {
+			ascent, descent := l.metrics(l.user_ptr, s)
+			w, h = min(l.measure(l.user_ptr, s, alt) + 6, 300), ascent + descent + 2
+		}
+	case .Iframe, .Video, .Object, .Embed, .Svg:
+		w, h = 300 * zoom, 150 * zoom // https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes
+	}
+	is_part :: proc "contextless" (text: string) -> bool {
+		return len(text) > 0 && text[len(text) - 1] == '%'
+	}
+	// The attributes say what will be there. https://html.spec.whatwg.org/multipage/rendering.html#map-to-the-aspect-ratio-property
+	aw := html_number(attr_w, -1) if !is_part(attr_w) else -1
+	ah := html_number(attr_h, -1) if !is_part(attr_h) else -1
+	if aw > 0 && ah > 0 {
+		return f32(aw) * zoom, f32(ah) * zoom, false, true
+	}
+	if tag == .Svg { // https://www.w3.org/TR/SVG2/coords.html#SizingSVGInCSS
+		w = f32(aw) * zoom if aw >= 0 else w
+		h = f32(ah) * zoom if ah >= 0 else h
+	}
+	return
+}
+
+// The size of the border box of a picture or a control. `around` is -1 if that is not known. `free`: whatever width it asks for.
 // https://www.w3.org/TR/CSS22/visudet.html#inline-replaced-width
 @(private)
 picture_measure :: proc "contextless" (l: ^Layout, box: u32, around, height_around: f32, free := false) -> (w, h: f32) {
@@ -927,57 +1027,66 @@ picture_measure :: proc "contextless" (l: ^Layout, box: u32, around, height_arou
 	if b.kind == .Control {
 		own_w, own_h = control_measure(l, box)
 	} else {
-		own_w, own_h, loose, ratio = l.picture_size(l.user_ptr, b.node)
-		if !ratio {
-			own_w, own_h = 0, 0
-			tag := l.d.nodes[b.node].tag
-			if alt, _ := html.attr(l.d, b.node, "alt"); tag == .Img && alt != "" {
-				ascent, descent := l.metrics(l.user_ptr, s)
-				own_w, own_h = min(l.measure(l.user_ptr, s, alt) + 6, 300), ascent + descent + 2
-			}
-			// The attributes say what will be there. https://html.spec.whatwg.org/multipage/rendering.html#map-to-the-aspect-ratio-property
-			attr_w, _ := html.attr(l.d, b.node, "width")
-			attr_h, _ := html.attr(l.d, b.node, "height")
-			if aw, ah := html_number(attr_w, 0), html_number(attr_h, 0); aw > 0 && ah > 0 {
-				own_w, own_h, ratio = f32(aw) * l.c.zoom * s.zoom, f32(ah) * l.c.zoom * s.zoom, true
-			} else if tag == .Iframe || tag == .Video || tag == .Object || tag == .Embed || tag == .Canvas || tag == .Svg {
-				own_w, own_h = 300 * s.zoom, 150 * s.zoom // https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes
-			}
-		}
+		own_w, own_h, loose, ratio = picture_own(l, box)
 	}
+	pw, ph := across(b.pad), upright(b.pad)
 	ratio &= own_w > 0 && own_h > 0
+	by := own_w / own_h if ratio else 0
 	if rare := css.rare_of(l.c, s); b.kind == .Picture && rare.ratio > 0 && !(ratio && rare.ratio_auto) {
+		by, ratio = rare.ratio, true // its own size gives in: https://www.w3.org/TR/css-sizing-4/#aspect-ratio
 		if own_w == 0 {
-			own_w = own_h * rare.ratio if own_h > 0 else 300 // https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes
+			own_w = width_by(l, box, by, own_h + ph) - pw if own_h > 0 else 300 // https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes
 		}
-		own_h, ratio = own_w / rare.ratio, true
+		own_h = height_by(l, box, by, own_w + pw) - ph
 	}
 	is_w, is_h: bool
-	if !free {
+	if !free && !is_of_content(s.length[.Width].kind) {
 		w, is_w = width_from(l, box, .Width, around)
 	}
 	h, is_h = height_from(l, box, .Height, height_around)
-	pw, ph := across(b.pad), upright(b.pad)
 	if loose && ratio && !is_w && !is_h { // as wide as there is room: https://www.w3.org/TR/CSS22/visudet.html#inline-replaced-width
-		wide := max(around - pw - across(b.margin), 0) if around > 0 else 300
-		own_w, own_h = wide, wide * own_h / own_w
+		own_w = max(around - pw - across(b.margin), 0) if around > 0 else 300
+		own_h = height_by(l, box, by, own_w + pw) - ph
 	}
+	b.natural = height_by(l, box, by, w) if is_w && ratio else own_h + ph
+	if b.kind == .Control && s.length[.Min_Height].kind == .Min_Content && (s.length[.Height].part != 0 || s.length[.Max_Height].part != 0) {
+		b.natural = ph // https://www.w3.org/TR/css-sizing-3/#min-content-zero
+	}
+	h = height_limit(l, box, h, height_around) if is_h else h
+	content := width_by(l, box, by, h) if is_h && ratio else own_w + pw // what the words for a width come to
 	if !is_w {
-		w = (h - ph) * own_w / own_h + pw if is_h && ratio else own_w + pw
+		w = content
 	}
-	limits := !free && (around > 0 || s.length[.Max_Width].part == 0)
-	wide := width_limit(l, box, w, around) if limits else w
+	wide := picture_limit(l, box, w, around, content) if !free else w
 	if !is_h {
-		h = (wide - pw) * own_h / own_w + ph if ratio else own_h + ph
+		h = height_by(l, box, by, wide) if ratio else own_h + ph
 	}
 	w = wide
 	tall := height_limit(l, box, h, height_around)
 	if tall != h && !is_w && ratio {
-		by := (tall - ph) * own_w / own_h + pw
-		w = min(w, by) if tall < h else max(w, by)
-		w = width_limit(l, box, w, around) if limits else w
+		w = min(w, width_by(l, box, by, tall)) if tall < h else max(w, width_by(l, box, by, tall))
+		w = picture_limit(l, box, w, around, content) if !free else w
 	}
 	return w, tall
+}
+
+// As width_limit, where `content` is what the words for a width come to
+@(private)
+picture_limit :: proc "contextless" (l: ^Layout, box: u32, w, around, content: f32) -> f32 {
+	w := w
+	s := style(l, box)
+	for p in ([2]css.Lengths{.Max_Width, .Min_Width}) {
+		limit, ok := content, true
+		if kind := s.length[p].kind; !is_of_content(kind) {
+			limit, ok = width_from(l, box, p, around)
+		} else if kind == .Min_Content && p == .Min_Width && l.boxes[box].kind == .Control && (s.length[.Width].part != 0 || s.length[.Max_Width].part != 0) {
+			limit = 0 // https://www.w3.org/TR/css-sizing-3/#min-content-zero
+		}
+		if ok {
+			w = min(w, limit) if p == .Max_Width else max(w, limit)
+		}
+	}
+	return max(w, across(l.boxes[box].pad))
 }
 
 html_number :: proc "contextless" (text: string, other: int) -> int {

@@ -438,6 +438,14 @@ value_read :: proc "contextless" (c: ^Sheets, property: Property, short: Short, 
 	if short == .Animation || short == .None && animation_is(property) {
 		return animation_read(c, property, short, from, to)
 	}
+	if short == .None && (property <= of_length(.Max_Height) || property == of_length(.Flex_Basis)) {
+		if d, is_function := size_read(c, Lengths(property), from, to, s); is_function {
+			if d.kind != .Nothing {
+				put(c, property, d)
+			}
+			return d.kind != .Nothing
+		}
+	}
 	pieces: [PIECES_MOST]Piece
 	anchors := Anchors{takes = anchors_taken(property, short)}
 	if s != nil && anchors.takes != {} {
@@ -727,6 +735,47 @@ longhand_read :: proc "contextless" (c: ^Sheets, property: Property, pieces: []P
 	return true
 }
 
+// The words for a size that all of those properties can have. https://drafts.csswg.org/css-sizing-4/#sizing-values
+@(private)
+size_word :: proc "contextless" (word: Word) -> bool {
+	#partial switch word {
+	case .Min_Content, .Max_Content, .Fit_Content, .Stretch, .Webkit_Fill_Available: return true
+	}
+	return false
+}
+
+// Reads a size that is one of the functions stretch() and fit-content(): the length in it, with the name as its word, or
+// .Nothing if that is not valid. https://drafts.csswg.org/css-sizing-4/#sizing-values
+@(private)
+size_read :: proc "contextless" (c: ^Sheets, p: Lengths, from, to: int, s: ^Sizes) -> (d: Decl, is_function: bool) {
+	r := Reader{c, from, to}
+	t := next_solid(&r)
+	if t.kind != .Function {
+		return
+	}
+	word := word_find(text_of(c, t.text))
+	if word != .Stretch && word != .Fit_Content {
+		return
+	}
+	first := r.at
+	block_skip(&r)
+	last := r.at
+	if next_solid(&r).kind != .End {
+		return {kind = .Nothing}, true
+	}
+	if last > first && c.bytes[last - 1] == ')' { // else the sheet ends before it
+		last -= 1
+	}
+	pieces: [PIECES_MOST]Piece
+	count, ok := pieces_read(c, first, last, s, &pieces)
+	d = pieces[0].d
+	if !ok || count != 1 || d.kind == .Word || d.kind == .Anchored || !length_fits(p, &d) {
+		return {kind = .Nothing}, true
+	}
+	d.word = word
+	return d, true
+}
+
 // Whether a property can have this length, or number, or word
 @(private)
 length_fits :: proc "contextless" (p: Lengths, d: ^Decl) -> bool {
@@ -766,8 +815,8 @@ length_fits :: proc "contextless" (p: Lengths, d: ^Decl) -> bool {
 	case .Word:
 		#partial switch p {
 		case .Width, .Height, .Min_Width, .Min_Height, .Flex_Basis:
-			return d.word == .Auto || d.word == .Min_Content || d.word == .Max_Content || d.word == .Fit_Content || (d.word == .Content && p == .Flex_Basis)
-		case .Max_Width, .Max_Height: return d.word == .None || d.word == .Min_Content || d.word == .Max_Content || d.word == .Fit_Content
+			return d.word == .Auto || size_word(d.word) || (d.word == .Content && p == .Flex_Basis)
+		case .Max_Width, .Max_Height: return d.word == .None || size_word(d.word)
 		case .Top, .Right, .Bottom, .Left, .Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left: return d.word == .Auto
 		case .Row_Gap, .Column_Gap: return d.word == .Normal
 		case .Fit_Tolerance: return d.word == .Normal || d.word == .Infinite

@@ -53,7 +53,7 @@ hints_add :: proc "contextless" (c: ^Sheets, id: Id) {
 			}
 		case "width":
 			#partial switch n.tag {
-			case .Table, .Td, .Th, .Col, .Colgroup, .Img, .Iframe, .Object, .Embed, .Video, .Hr, .Canvas: length_hint(c, .Width, value, n.tag == .Table || n.tag == .Td || n.tag == .Th)
+			case .Table, .Td, .Th, .Col, .Colgroup, .Img, .Iframe, .Object, .Embed, .Video, .Hr: length_hint(c, .Width, value, n.tag == .Table || n.tag == .Td || n.tag == .Th)
 			case .Input:
 				if html.control_of(d, id) == .Image {
 					length_hint(c, .Width, value, false)
@@ -61,7 +61,7 @@ hints_add :: proc "contextless" (c: ^Sheets, id: Id) {
 			}
 		case "height":
 			#partial switch n.tag {
-			case .Table, .Tr, .Td, .Th, .Img, .Iframe, .Object, .Embed, .Video, .Canvas: length_hint(c, .Height, value, n.tag != .Img)
+			case .Table, .Tr, .Td, .Th, .Img, .Iframe, .Object, .Embed, .Video: length_hint(c, .Height, value, n.tag != .Img)
 			}
 		case "size":
 			if n.tag == .Font {

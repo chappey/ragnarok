@@ -52,6 +52,9 @@ Len_Kind :: enum u8 {
 	Min_Content,
 	Max_Content,
 	Fit_Content,
+	Stretch, // as large as there is room, with the margins: all of what part is of
+	Stretch_To, // the margin box is as large as `px` and `part` say
+	Fit_To, // the same as Fit_Content, but with that instead of the room
 	Normal, // a gap that nobody asked for
 	Spaces, // as wide as `px` spaces: of tab-size alone
 }

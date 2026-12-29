@@ -3,7 +3,7 @@ package css
 // All words that a property here can have as its value, in the order of their bytes.
 Word :: enum u8 {
 	None_Such,
-	Webkit_Box, Webkit_Inline_Box, Absolute, All, All_Petite_Caps, All_Small_Caps, Always, Anywhere, Around, Auto, Avoid, Avoid_Column, Avoid_Page, Avoid_Region, Balance, Balance_All, Baseline, Between, Bidi_Override, Blink, Block, Block_Axis, Block_End, Block_Start, Bold, Bolder, Border_Box, Both, Bottom,
+	Webkit_Box, Webkit_Fill_Available, Webkit_Inline_Box, Absolute, All, All_Petite_Caps, All_Small_Caps, Always, Anywhere, Around, Auto, Avoid, Avoid_Column, Avoid_Page, Avoid_Region, Balance, Balance_All, Baseline, Between, Bidi_Override, Blink, Block, Block_Axis, Block_End, Block_Start, Bold, Bolder, Border_Box, Both, Bottom,
 	Break_All, Break_Spaces, Break_Word, Capitalize, Center, Circle, Clip, Clone, Close_Quote, Collapse, Column,
 	Column_Dense, Column_Fill_Reverse, Column_Both_Reverse, Column_Track_Reverse, Column_Over_Row, Column_Reverse, Contain, Content, Content_Box, Contents, Cover, Currentcolor, Dashed, Decimal,
 	Decimal_Leading_Zero, Dense, Disc, Disclosure_Closed, Disclosure_Open, Dotted, Double, Ellipsis, Embed, End, Fit_Content,
@@ -23,7 +23,7 @@ Word :: enum u8 {
 
 @(private, rodata)
 word_names := [Word]string {
-	.None_Such = "", .Webkit_Box = "-webkit-box", .Webkit_Inline_Box = "-webkit-inline-box",
+	.None_Such = "", .Webkit_Box = "-webkit-box", .Webkit_Fill_Available = "-webkit-fill-available", .Webkit_Inline_Box = "-webkit-inline-box",
 	.All_Petite_Caps = "all-petite-caps", .All_Small_Caps = "all-small-caps", .Oblique_Only = "oblique-only", .Petite_Caps = "petite-caps",
 	.Titling_Caps = "titling-caps", .Unicase = "unicase",
 	.Absolute = "absolute", .All = "all", .Always = "always", .Anywhere = "anywhere", .Around = "around", .Auto = "auto",

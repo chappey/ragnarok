@@ -80,6 +80,11 @@ length_put :: proc "contextless" (t: ^Text, v: Len) {
 	case .Min_Content: put(t, "min-content")
 	case .Max_Content: put(t, "max-content")
 	case .Fit_Content: put(t, "fit-content")
+	case .Stretch:     put(t, "stretch")
+	case .Stretch_To, .Fit_To:
+		put(t, "stretch(" if v.kind == .Stretch_To else "fit-content(")
+		length_put(t, {px = v.px, part = v.part})
+		put(t, ")")
 	case .Normal:      put(t, "normal")
 	case .Spaces:      number_put(t, v.px)
 	case .Length:

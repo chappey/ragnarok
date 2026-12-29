@@ -1078,6 +1078,9 @@ item_widths :: proc "contextless" (l: ^Layout, item: u32) -> (least, most: f32, 
 		}
 		k.within = high if !k.sized else k.within
 	}
+	if !k.sized {
+		edges_make(l, item, 0)
+	}
 	widths_find(l, item)
 	ratio := ratio_of(l, item)
 	if s := style(l, item); high >= 0 && ratio > 0 && s.length[.Width].kind == .Auto && !sub_is(l, item, 1) {
@@ -1584,7 +1587,15 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 			case .End, .Flex_End, .Self_End: y = spare
 			case .Normal, .Stretch:
 				if is_box && k.kind != .Picture && k.kind != .Control && ks.length[.Height].kind == .Auto && (abs(spare) > 0.01 || vague) {
-					flex_stretch(l, item, area_w, height_limit(l, item, k.h + spare, area_h if !under else inside), vague)
+					tall := height_limit(l, item, k.h + spare, area_h if !under else inside)
+					if ks.length[.Width].kind == .Auto && !under && justify_of(l, box, item) != .Stretch && may_repeat(l) { // it is known, so the width follows
+						if w, ok := width_ratio(l, item, tall, area_h, area_w); ok {
+							k.w = width_limit(l, item, w, area_w)
+							edges_make(l, item, area_w)
+							vague = true
+						}
+					}
+					flex_stretch(l, item, area_w, tall, vague)
 				}
 				if align == .Stretch && k.kind == .Picture && ks.length[.Height].kind == .Auto {
 					k.h = height_limit(l, item, k.h + spare, area_h)
@@ -1641,10 +1652,11 @@ grid_lay :: proc "contextless" (l: ^Layout, box: u32, h, height_around: f32) -> 
 	if gives {
 		b.h = max(b.h, (tracks_sum(rows, rows.tracks[:rows.count]) if !contained else natural) + upright(b.pad))
 	}
+	l.content_h = natural + upright(b.pad)
+	b.natural = l.content_h
 	if h < 0 {
 		b.h = height_limit(l, box, b.h, height_around)
 	}
-	l.content_h = natural + upright(b.pad)
 	baseline_own(l, b, first)
 	for child := b.first; child != 0; child = l.boxes[child].next {
 		if k := &l.boxes[child]; k.out {
@@ -1846,12 +1858,13 @@ grid_item_lay :: proc "contextless" (l: ^Layout, p: ^Plan, item: u32, high: f32)
 		ks := style(l, item)
 		ok: bool
 		w, ok = width_from(l, item, .Width, room)
-		if !ok {
+		word := justify_of(l, p.box, item)
+		fills := !beside && (word == .Normal || word == .Stretch) && ks.length[.Margin_Left].kind != .Auto && ks.length[.Margin_Right].kind != .Auto
+		if !ok && !(fills && word == .Stretch) { // only if nobody asked for that does the ratio come first: https://www.w3.org/TR/css-grid-1/#grid-item-sizing
 			w, ok = width_ratio(l, item, -1, high, room)
 		}
 		if !ok {
-			word := justify_of(l, p.box, item)
-			if !beside && (word == .Normal || word == .Stretch) && ks.length[.Margin_Left].kind != .Auto && ks.length[.Margin_Right].kind != .Auto {
+			if fills {
 				w = room - across(k.margin)
 			} else {
 				least, most, _ := item_widths(l, item)

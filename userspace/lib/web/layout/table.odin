@@ -44,7 +44,8 @@ grid_open :: proc "contextless" (l: ^Layout, box: u32) -> (g: Grid, ok: bool) {
 		v = 0
 	}
 	s := style(l, box)
-	g.is_fixed = s.word[.Table_Layout] == .Fixed && !is_auto(s.length[.Width])
+	kind := s.length[.Width].kind
+	g.is_fixed = s.word[.Table_Layout] == .Fixed && (kind == .Length || kind == .Stretch || kind == .Stretch_To)
 	if s.word[.Border_Collapse] != .Collapse {
 		g.space_x, g.space_y = s.length[.Spacing_X].px, s.length[.Spacing_Y].px
 	}
@@ -526,6 +527,7 @@ grid_measure :: proc "contextless" (l: ^Layout, g: ^Grid, table: u32) {
 			for i in 0 ..< span {
 				col(g, .Spanned, column + i)^ = f32(k.rows)
 			}
+			edges_make(l, cell, 0)
 			widths_find(l, cell)
 			g.columns = max(g.columns, column + span)
 			if span == 1 {
@@ -644,6 +646,7 @@ table_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 	pad := across(l.boxes[box].pad)
 	for child := l.boxes[box].first; child != 0; child = l.boxes[child].next {
 		if l.boxes[child].kind == .Caption {
+			edges_make(l, child, 0)
 			widths_find(l, child)
 			least = max(least, l.boxes[child].least - extra)
 		}

@@ -107,9 +107,10 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 				w = shrink(l, box, w)
 			}
 		}
-		w = width_limit(l, box, w, around)
+		w = width_limit(l, box, ratio_limit(l, box, w, height_around), around)
 	}
 	b.w = w
+	b.inside, b.natural = -1, -1
 	#partial switch b.kind {
 	case .Picture, .Control:
 		pw, ph := picture_measure(l, box, around, height_around)
@@ -134,10 +135,11 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	if h >= 0 {
 		known, is_known = h, true
 	}
-	gives := false
+	gives, by_ratio := false, f32(-1)
 	if ratio := ratio_of(l, box); ratio > 0 && !is_known {
 		known, is_known = height_by(l, box, ratio, w), true
 		gives = height_gives(l, box)
+		by_ratio = known
 	}
 	if is_known && h < 0 {
 		known = height_limit(l, box, known, height_around)
@@ -161,6 +163,7 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	if b.node == l.d.html && b.node != 0 {
 		inside = l.height // https://www.w3.org/TR/CSS22/visudet.html#containing-block-details
 	}
+	b.inside = inside if b.kind == .Block else -1
 	span := l.span
 	strip, wide := strip_open(l, box, f.width, inside)
 	l.span = f.width if strip != 0 else 0
@@ -191,10 +194,11 @@ lay_alone :: proc "contextless" (l: ^Layout, box: u32, around: f32, w := f32(-1)
 	if gives {
 		b.h = max(b.h, bottom + upright(b.pad))
 	}
+	l.content_h = bottom + upright(b.pad)
+	b.natural = by_ratio if by_ratio >= 0 else l.content_h
 	if h < 0 {
 		b.h = height_limit(l, box, b.h, height_around)
 	}
-	l.content_h = bottom + upright(b.pad)
 	if b.kind == .Block && strip == 0 && style(l, box).word[.Align_Content] != .Normal && (is_whole(l, box) || strip_of(l, box) == 0) { // our choice: what can be cut stays at the top
 		content_align(l, box, b.h - l.content_h)
 	}
@@ -338,13 +342,18 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	place_x, room := x, around
 	is_beside := false
 	least := f32(0)
+	fills := s.length[.Width].kind == .Stretch
+	outer_room := l.room
+	defer l.room = outer_room
 	if apart { // it stands beside floats. https://www.w3.org/TR/CSS22/visuren.html#bfc-next-to-float
+		sized &&= !fills
+		l.room = {box, 0, -1} // what fills the room can be as narrow as that makes it
 		if sized {
 			least = width_limit(l, box, w, around)
 		} else if b.kind == .Table || b.kind == .Flex || b.kind == .Grid || b.kind == .Picture || b.kind == .Control {
 			widths_find(l, box)
 			edges_make(l, box, around)
-			least = b.least
+			least = b.least if !fills else across(b.pad)
 		}
 		if f.is_loose && !cleared {
 			// If it does not fit beside a float in the same margins, that is like clearance: the float keeps its place.
@@ -357,10 +366,11 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		y := commit(l, f)
 		place_x, room, y, is_beside = gap_take(l, f, b, y, 1, least, sized, x, around)
 		f.y = y
+		l.room.w = room + (max(across(b.margin), -room) if is_beside else 0)
 	}
 	if !sized {
 		w = room - (across(b.margin) if !is_beside else 0)
-		if b.kind == .Table || b.kind == .Picture || b.kind == .Control {
+		if (b.kind == .Table || b.kind == .Picture || b.kind == .Control) && !fills {
 			w = shrink(l, box, w)
 			edges_make(l, box, around)
 		}
@@ -368,7 +378,7 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	if b.kind == .Picture || b.kind == .Control {
 		w, _ = picture_measure(l, box, around, height_around)
 	} else {
-		w = width_limit(l, box, w, around)
+		w = width_limit(l, box, ratio_limit(l, box, w, height_around), around)
 	}
 	spare := (room if is_beside else around) - w - across(b.margin)
 	left_auto, right_auto := s.length[.Margin_Left].kind == .Auto, s.length[.Margin_Right].kind == .Auto
@@ -432,17 +442,22 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		commit(l, f)
 		f.y += b.pad[.Top]
 	}
+	b.natural = -1
 	known, is_known := height_from(l, box, .Height, height_around)
-	gives := false
+	gives, by_ratio := false, f32(-1)
 	if ratio := ratio_of(l, box); ratio > 0 && !is_known {
 		known, is_known = height_by(l, box, ratio, w), true
 		gives = height_gives(l, box)
+		by_ratio = known
 	}
 	inside := max(height_limit(l, box, known, height_around) - upright(b.pad), 0) if is_known else f32(-1)
+	b.inside = inside
 	children_lay(l, box, f, b.x + b.pad[.Left], w - across(b.pad), inside)
+	b.natural = f.y + b.pad[.Bottom] - f.at if f.committed else upright(b.pad)
 	if gives && f.committed {
-		known = max(known, f.y + b.pad[.Bottom] - f.at)
+		known = max(known, b.natural)
 	}
+	b.natural = by_ratio if by_ratio >= 0 else b.natural // https://www.w3.org/TR/css-sizing-4/#aspect-ratio
 	least_height := height_limit(l, box, upright(b.pad), height_around)
 	is_flat := is_known && known <= 0 && least_height <= 0 && !f.committed // margins go through it all the same
 	if is_known && !is_flat || b.pad[.Bottom] > 0 || f.holds {
@@ -588,10 +603,19 @@ flow_next :: proc "contextless" (l: ^Layout, child: u32) -> u32 {
 // The margins that collapse with the upper one of a box: its own and those of the first boxes in it
 @(private)
 margins_ahead :: proc "contextless" (l: ^Layout, f: ^Flow, box: u32, around: f32) {
-	at := box
+	at, around := box, around
 	for {
-		if at != box {
+		if at != box { // parts of its margin and padding are of the width of the one around, which is laid out later
+			above := &l.boxes[l.boxes[at].parent]
+			around = max(above.w - across(above.pad), 0)
 			edges_make(l, at, around)
+		}
+		if !is_apart(l, at) {
+			w, ok := width_from(l, at, .Width, around)
+			if !ok {
+				w = around - across(l.boxes[at].margin)
+			}
+			l.boxes[at].w = width_limit(l, at, w, around)
 		}
 		margin_add(f, l.boxes[at].margin[.Top])
 		if l.boxes[at].pad[.Top] > 0 || is_apart(l, at) {
@@ -838,6 +862,18 @@ Placing :: struct {
 	back:         bool,
 }
 
+// How much room there is from where a box without insets stands to the edge of its area, which can be on both sides
+@(private = "file")
+static_room :: proc "contextless" (p: ^Placing, axis: int) -> f32 {
+	at, size := p.static.x if axis == 0 else p.static.y, p.static.w if axis == 0 else p.static.h
+	from, all := p.area.x if axis == 0 else p.area.y, p.area.w if axis == 0 else p.area.h
+	#partial switch p.word[axis] {
+	case .Center, .Safe_Center: return 2 * min(at + size / 2 - from, from + all - at - size / 2)
+	}
+	is_end := p.word[axis] == .End || p.word[axis] == .Safe_End
+	return at + size - from if is_end != (p.back && axis == 0) else from + all - at
+}
+
 // Lays a positioned box out, and says whether it fits in between its insets. Flipped, that is done in a mirror, so that all
 // that is said for the one side counts for the other.
 @(private = "file")
@@ -861,29 +897,33 @@ placing_try :: proc "contextless" (l: ^Layout, p: ^Placing, flipped: [2]bool) ->
 	y0, y1 := area.y + length(insets[1][0], area.h), area.y + area.h - length(insets[1][1], area.h)
 	// https://www.w3.org/TR/css-position-3/#abspos-auto-size
 	ratio := ratio_of(l, box)
-	_, by_height := height_from(l, box, .Height, area.h)
+	outer_room := l.room
+	defer l.room = outer_room
+	l.room = {box, max(static_room(p, 0) if is_auto(insets[0][0]) && is_auto(insets[0][1]) else x1 - x0, 0), max(static_room(p, 1) if is_auto(insets[1][0]) && is_auto(insets[1][1]) else y1 - y0, 0)}
+	b.tall, b.natural = -1, -1
+	tall, by_height := height_from(l, box, .Height, area.h)
+	if by_height {
+		b.tall = height_limit(l, box, tall, area.h)
+	} else if s.length[.Height].kind == .Auto && stretches[1] && ratio == 0 {
+		b.tall = height_limit(l, box, max(y1 - y0 - upright(b.margin), 0), area.h)
+	}
 	by_height &&= ratio > 0 // the width follows from it
-	if is_auto(s.length[.Width]) && !brings && !by_height {
+	if s.length[.Width].kind == .Auto && !brings && !by_height {
 		if stretches[0] {
-			size[0] = width_limit(l, box, max(x1 - x0 - across(b.margin), 0), area.w)
-		} else if s.length[.Width].kind == .Auto {
+			size[0] = width_limit(l, box, ratio_limit(l, box, max(x1 - x0 - across(b.margin), 0), area.h), area.w)
+		} else {
 			room := x1 - x0
 			if is_auto(insets[0][0]) && is_auto(insets[0][1]) { // from where it stands to the edge
-				#partial switch p.word[0] {
-				case .Center, .Safe_Center: room = 2 * min(static.x + static.w / 2 - area.x, area.x + area.w - static.x - static.w / 2)
-				case:
-					is_end := p.word[0] == .End || p.word[0] == .Safe_End
-					room = static.x + static.w - area.x if is_end != p.back else area.x + area.w - static.x
-				}
+				room = static_room(p, 0)
 			}
 			if ratio == 0 || is_auto(s.length[.Height]) && !stretches[1] {
 				size[0] = shrink(l, box, max(room - across(b.margin), 0))
 				edges_make(l, box, area.w)
-				size[0] = width_limit(l, box, size[0], area.w)
+				size[0] = width_limit(l, box, ratio_limit(l, box, size[0], area.h), area.w)
 			}
 		}
 	}
-	if is_auto(s.length[.Height]) && stretches[1] && (ratio == 0 || size[0] < 0 && is_auto(s.length[.Width])) {
+	if s.length[.Height].kind == .Auto && stretches[1] && (ratio == 0 || size[0] < 0 && s.length[.Width].kind == .Auto) {
 		size[1] = height_limit(l, box, max(y1 - y0 - upright(b.margin), 0), area.h)
 	}
 	lay_alone(l, box, area.w, size[0], size[1], area.h)

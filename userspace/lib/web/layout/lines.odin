@@ -190,8 +190,12 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 			line += edge + margin
 			begun |= edge > 0 || margin != 0
 		case .Atom:
-			widths_find(l, item.box)
 			b := &l.boxes[item.box]
+			if !b.sized {
+				edges_make(l, item.box, 0)
+			}
+			widths_find(l, item.box)
+			l.boxes[box].leans |= b.leans // see widths_find
 			extra := across(b.margin)
 			above := style(l, box)
 			line += spaces + b.most + extra
@@ -204,8 +208,12 @@ lines_widths :: proc "contextless" (l: ^Layout, box: u32) -> (least, most: f32) 
 			}
 			held, begun = 0, true
 		case .Float:
-			widths_find(l, item.box)
 			b := &l.boxes[item.box]
+			if !b.sized {
+				edges_make(l, item.box, 0)
+			}
+			widths_find(l, item.box)
+			l.boxes[box].leans |= b.leans // see widths_find
 			least = max(least, b.least + across(b.margin))
 			floated += b.most + across(b.margin)
 		case .Break:
