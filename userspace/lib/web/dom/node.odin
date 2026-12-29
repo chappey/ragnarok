@@ -195,16 +195,18 @@ place_check :: proc "contextless" (d: ^Dom, id, parent, next: Id, old := Id(0)) 
 	return js.burn(&d.vm, 1)
 }
 
-// Takes a node out of where it is.
+// Takes a node out of where it is. Without `notes`, the caller tells those who look at it.
 @(private)
-take_out :: proc "contextless" (d: ^Dom, id: Id) {
+take_out :: proc "contextless" (d: ^Dom, id: Id, notes := true) {
 	doc := doc(d)
 	up := doc.nodes[id].parent
 	if up == 0 {
 		return
 	}
 	was_there := is_in_page(d, up)
-	change_note(d, {kind = .Children, target = up, removed = {id, id}, before = doc.nodes[id].before, next = doc.nodes[id].next})
+	if notes {
+		change_note(d, {kind = .Children, target = up, removed = {id, id}, before = doc.nodes[id].before, next = doc.nodes[id].next})
+	}
 	take_one(d, id, up, was_there)
 	roots_find(d, up, was_there)
 }
@@ -268,9 +270,10 @@ roots_find :: proc "contextless" (d: ^Dom, up: Id, is_there: bool) {
 }
 
 // Puts a node, or all that is in a fragment, where `place_check` said that it can go. No script runs in this: the scripts
-// among them are for `scripts_start`.
+// among them are for `scripts_start`. Without `notes`, the caller tells those who look at `parent`, but not those who look at
+// where the node was. https://dom.spec.whatwg.org/#concept-node-insert
 @(private)
-put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id) {
+put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id, notes := true) {
 	doc := doc(d)
 	one :: proc "contextless" (d: ^Dom, id, parent, next: Id, is_there: bool) {
 		roams := customs_roam(d)
@@ -316,7 +319,7 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id) {
 	last := doc.nodes[parent].last if next == 0 else doc.nodes[next].before
 	defer {
 		first := doc.nodes[parent].first if last == 0 else doc.nodes[last].next
-		if first != next {
+		if notes && first != next {
 			change_note(d, {
 				kind = .Children, target = parent, added = {first, doc.nodes[parent].last if next == 0 else doc.nodes[next].before}, before = last, next = next,
 			})
@@ -324,6 +327,9 @@ put_in :: proc "contextless" (d: ^Dom, id, parent, next: Id) {
 	}
 	if doc.nodes[id].kind == .Fragment {
 		is_shadow, was_there := html.host_of(doc, id) != 0, is_in_page(d, id)
+		if n := doc.nodes[id]; n.first != 0 {
+			change_note(d, {kind = .Children, target = id, removed = {n.first, n.last}})
+		}
 		for doc.nodes[id].first != 0 {
 			first := doc.nodes[id].first
 			if is_shadow {
@@ -360,12 +366,14 @@ insert :: proc "contextless" (d: ^Dom, id, parent, next: Id) -> bool {
 replace_all :: proc "contextless" (d: ^Dom, up, by: Id) -> bool {
 	doc := doc(d)
 	was_there := is_in_page(d, up)
-	was := d.is_changing
-	d.is_changing = true // nothing holds `by` yet
-	if n := doc.nodes[up]; n.first != 0 {
-		change_note(d, {kind = .Children, target = up, removed = {n.first, n.last}})
+	taken: ^js.Array
+	if n := doc.nodes[up]; n.first != 0 && d.is_watched {
+		was, listed := d.is_changing, false
+		d.is_changing = true // nothing holds `by` yet
+		taken, listed = nodes_listed(d, {n.first, n.last})
+		d.is_changing = was
+		listed or_return
 	}
-	d.is_changing = was
 	for doc.nodes[up].first != 0 {
 		take_one(d, doc.nodes[up].first, up, was_there)
 	}
@@ -375,7 +383,10 @@ replace_all :: proc "contextless" (d: ^Dom, up, by: Id) -> bool {
 		if n := &doc.nodes[by]; n.kind == .Fragment {
 			first, last = n.first, n.last
 		}
-		put_in(d, by, up, 0)
+		put_in(d, by, up, 0, notes = false)
+	}
+	if first != 0 || taken != nil {
+		change_note(d, {kind = .Children, target = up, added = {first, last}, taken = taken})
 	}
 	return scripts_start(d, first, last)
 }
@@ -699,8 +710,18 @@ node_replace_child :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -
 @(private)
 replace :: proc "contextless" (d: ^Dom, id, up, old: Id) -> bool {
 	place_check(d, id, up, 0, old) or_return
+	return swap(d, id, up, old)
+}
+
+// `replace` for what can go there. Who looks at `up` hears once of both, but before that of a node that leaves its own place.
+@(private)
+swap :: proc "contextless" (d: ^Dom, id, up, old: Id) -> bool {
 	doc := doc(d)
-	next := doc.nodes[old].next
+	taken: ^js.Array
+	if d.is_watched && old != id {
+		taken = nodes_listed(d, {old, old}) or_return
+	}
+	before, next := doc.nodes[old].before, doc.nodes[old].next
 	if next == id {
 		next = doc.nodes[id].next
 	}
@@ -708,8 +729,10 @@ replace :: proc "contextless" (d: ^Dom, id, up, old: Id) -> bool {
 	if n := &doc.nodes[id]; n.kind == .Fragment {
 		first, last = n.first, n.last
 	}
-	take_out(d, old)
-	put_in(d, id, up, next)
+	take_out(d, id)
+	take_out(d, old, notes = false) // which is out already if it is `id`
+	put_in(d, id, up, next, notes = false)
+	change_note(d, {kind = .Children, target = up, added = {first, last}, taken = taken, before = before, next = next})
 	return scripts_start(d, first, last)
 }
 

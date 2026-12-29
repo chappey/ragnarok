@@ -857,9 +857,10 @@ element_set_inner :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 	return js.UNDEFINED, fragment_put(d, fragment, html.inside(doc(d), id), 0, true)
 }
 
-// Puts what was just read into the page. It can be deeper there than a page can be, and then it stays out.
+// Puts what was just read into the page, in place of `old` or, if it `replaces`, of all that is in `up`. It can be deeper there
+// than a page can be, and then it stays out.
 @(private)
-fragment_put :: proc "contextless" (d: ^Dom, fragment, up, next: Id, replaces := false) -> bool {
+fragment_put :: proc "contextless" (d: ^Dom, fragment, up, next: Id, replaces := false, old := Id(0)) -> bool {
 	own := Held{fragment, d.held}
 	d.held = &own
 	defer d.held = own.before
@@ -868,6 +869,9 @@ fragment_put :: proc "contextless" (d: ^Dom, fragment, up, next: Id, replaces :=
 	}
 	if replaces {
 		return replace_all(d, up, fragment)
+	}
+	if old != 0 {
+		return swap(d, fragment, up, old)
 	}
 	n := &doc(d).nodes[fragment]
 	first, last := n.first, n.last
@@ -891,9 +895,7 @@ element_set_outer :: proc "contextless" (vm: ^VM, this: Value, args: []Value) ->
 	case doc(d).nodes[up].kind == .Document: return js.UNDEFINED, throw_dom(d, .No_Modification_Allowed, "This is the element of the document")
 	}
 	fragment := markup_read(d, host_for(d, up), s) or_return
-	next := doc(d).nodes[id].next
-	take_out(d, id)
-	return js.UNDEFINED, fragment_put(d, fragment, up, next)
+	return js.UNDEFINED, fragment_put(d, fragment, up, 0, old = id)
 }
 
 // An element in which text is read that is for `up`

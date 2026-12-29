@@ -36,6 +36,7 @@ Change :: struct {
 	kind:          Watch_Flag, // one of the first three
 	target:        Id,
 	added, removed: [2]Id, // the first and the last of them, which are beside each other
+	taken:         ^js.Array, // from `nodes_listed`, in place of `removed`: those that are not in their place any more
 	before, next:  Id,
 	name:          string, // of the attribute
 	old:           string,
@@ -170,8 +171,8 @@ mutation_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (res
 }
 
 /*
-Notes a change for all who look at it. Nodes that are taken out are still in their place, and those that were put in are
-there already. This runs in the middle of a change to the tree, where some nodes hang on nothing yet: `is_changing` keeps
+Notes a change for all who look at it. Nodes that are taken out are still in their place, or in `taken`, and those that were
+put in are there already. This runs in the middle of a change to the tree, where some nodes hang on nothing yet: `is_changing` keeps
 the VM from freeing them. No script runs in here.
 https://dom.spec.whatwg.org/#queue-a-mutation-record
 */
@@ -252,7 +253,11 @@ record_add :: proc "contextless" (d: ^Dom, h: ^js.Host, c: Change, wants_old: bo
 	type := text_value(vm, types[c.kind]) or_return
 	target := wrap(d, c.target) or_return
 	added := nodes_static(d, c.added) or_return
-	removed := nodes_static(d, c.removed) or_return
+	taken := c.taken
+	if taken == nil {
+		taken = nodes_listed(d, c.removed) or_return
+	}
+	removed := list_static(d, taken) or_return
 	before := wrap(d, c.before) or_return
 	next := wrap(d, c.next) or_return
 	name, old := js.NULL, js.NULL
@@ -287,11 +292,11 @@ record_add :: proc "contextless" (d: ^Dom, h: ^js.Host, c: Change, wants_old: bo
 	return js.array_push(vm, due, js.object_value(h))
 }
 
-// A list that stays as it is, of nodes that are beside each other from the first to the last
+// Nodes that are beside each other, from the first to the last
 @(private)
-nodes_static :: proc "contextless" (d: ^Dom, ends: [2]Id) -> (v: Value, ok: bool) {
+nodes_listed :: proc "contextless" (d: ^Dom, ends: [2]Id) -> (list: ^js.Array, ok: bool) {
 	vm := &d.vm
-	list := js.array_new(vm)
+	list = js.array_new(vm)
 	(list != nil) or_return
 	for at := ends[0]; at != 0; at = doc(d).nodes[at].next {
 		mark := vm.temps_count
@@ -303,6 +308,17 @@ nodes_static :: proc "contextless" (d: ^Dom, ends: [2]Id) -> (v: Value, ok: bool
 			break
 		}
 	}
+	return list, true
+}
+
+@(private)
+nodes_static :: proc "contextless" (d: ^Dom, ends: [2]Id) -> (v: Value, ok: bool) {
+	return list_static(d, nodes_listed(d, ends) or_return)
+}
+
+// A NodeList that stays as it is
+@(private)
+list_static :: proc "contextless" (d: ^Dom, list: ^js.Array) -> (v: Value, ok: bool) {
 	h := record_new(d, .Node_List, .List, &LIST_CLASS, js.UNDEFINED, js.int_value(i32(List.Static)), js.object_value(list)) or_return
 	return js.object_value(h), true
 }
