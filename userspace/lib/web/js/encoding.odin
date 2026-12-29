@@ -15,8 +15,8 @@ import "lib:text/utf8"
 Text_Decoder :: struct {
 	using object: Object,
 	code:         u32, // in UTF-16 the first half of a pair, or 0
-	needed, seen: u8, // bytes of the character. In UTF-16 `needed` is 1 if there is half of a unit, and in EUC-KR and Big5 a first byte,
-	low, high:    u8, // where the next byte has to be, or 0 for 0x80 to 0xBF. In these two `low` is that half or byte.
+	needed, seen: u8, // bytes of the character. In all but UTF-8 `needed` is how many there are of a unit or character that goes on,
+	low, high:    u8, // where the next byte has to be, or 0 for 0x80 to 0xBF. In all but UTF-8 they are those bytes.
 	encoding:     charset.Encoding,
 	is_fatal:     bool,
 	keeps_mark:   bool, // ignoreBOM, which means that it is not taken out
@@ -326,7 +326,8 @@ string_decoded :: proc "contextless" (vm: ^VM, bytes: []u8, encoding: charset.En
 	return builder_done(&b)
 }
 
-// https://encoding.spec.whatwg.org/#single-byte-decoder, #shared-utf-16-decoder, #euc-kr-decoder and #big5-decoder
+// https://encoding.spec.whatwg.org/#single-byte-decoder, #shared-utf-16-decoder, #euc-kr-decoder, #big5-decoder,
+// #shift_jis-decoder and #euc-jp-decoder
 @(private="file")
 other_decode :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, bytes: []u8) -> (result: Value, ok: bool) {
 	b := builder(vm, max(len(bytes), 16))
@@ -334,15 +335,16 @@ other_decode :: proc "contextless" (vm: ^VM, d: ^Text_Decoder, bytes: []u8) -> (
 	for byte, i in bytes {
 		burn_portion(vm, i, len(bytes), 2) or_return
 		if !is_pairs {
-			given := [2]u8{d.low, byte}
-			from := 0 if d.needed != 0 else 1
-			if from == 1 && charset.is_first(byte, d.encoding) {
-				d.needed, d.low = 1, byte
+			given, count := [3]u8{d.low, d.high, 0}, int(d.needed)
+			given[count] = byte
+			count += 1
+			if charset.is_begun(given[:count], d.encoding) {
+				d.low, d.high, d.needed = given[0], given[1], u8(count)
 				continue
 			}
 			d.needed = 0
-			c, size, mark := charset.read(given[from:], d.encoding)
-			if from + size < len(given) { // the first byte was one alone, and this one is looked at by itself
+			c, size, mark := charset.read(given[:count], d.encoding)
+			if size < count { // those before were no character, and this one is looked at by itself
 				decoder_wrong(vm, d, &b) or_return
 				c = rune(byte)
 			}

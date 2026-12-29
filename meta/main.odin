@@ -73,7 +73,7 @@ USAGE :: `Commands:
 
 Other tools:
   odin run meta/ota -- help   remote RPC, pairing, OTA deploy, and mesh networking
-  odin run meta/gen -- help   one-time table generators (roots, unicode, zones, names, euc-kr, big5)
+  odin run meta/gen -- help   one-time table generators (roots, unicode, zones, names, euc-kr, big5, jis)
 `
 
 main :: proc() {

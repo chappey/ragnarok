@@ -1,7 +1,8 @@
 package charset
 
 // The encodings that have one byte for each character: https://encoding.spec.whatwg.org/#legacy-single-byte-encodings
-// EUC-KR and Big5 have two for most, see euc_kr.odin and big5.odin. The others for Chinese and Japanese are left out.
+// EUC-KR, Big5, Shift_JIS and EUC-JP have two for most, see euc_kr.odin, big5.odin and japanese.odin. Those for simplified Chinese
+// are left out, and so is ISO-2022-JP, where what a byte means depends on all before it.
 
 Encoding :: enum u8 {
 	Unknown,
@@ -37,6 +38,8 @@ Encoding :: enum u8 {
 	Mac_Cyrillic,
 	Euc_Kr,
 	Big5,
+	Shift_Jis,
+	Euc_Jp,
 }
 
 // How the standard calls them: https://encoding.spec.whatwg.org/#names-and-labels
@@ -75,6 +78,8 @@ names := [Encoding]string {
 	.Mac_Cyrillic = "x-mac-cyrillic",
 	.Euc_Kr = "EUC-KR",
 	.Big5 = "Big5",
+	.Shift_Jis = "Shift_JIS",
+	.Euc_Jp = "EUC-JP",
 }
 
 // ISO-8859-8-I counts as ISO-8859-8: it has the same letters, and differs in who puts them in order.
@@ -113,6 +118,8 @@ g_labels := [Encoding]string {
 	.Mac_Cyrillic = "x-mac-cyrillic x-mac-ukrainian",
 	.Euc_Kr = "cseuckr csksc56011987 euc-kr iso-ir-149 korean ks_c_5601-1987 ks_c_5601-1989 ksc5601 ksc_5601 windows-949",
 	.Big5 = "big5 big5-hkscs cn-big5 csbig5 x-x-big5",
+	.Shift_Jis = "csshiftjis ms932 ms_kanji shift-jis shift_jis sjis windows-31j x-sjis",
+	.Euc_Jp = "cseucpkdfmtjapanese euc-jp x-euc-jp",
 }
 
 // The characters from 0x80 to 0xFF, by https://encoding.spec.whatwg.org/index-windows-1252.txt and its like. That of Windows-1252
@@ -125,6 +132,8 @@ g_tables := [Encoding][128]u16 {
 	.Utf16_Be = {},
 	.Euc_Kr = {},
 	.Big5 = {},
+	.Shift_Jis = {},
+	.Euc_Jp = {},
 	.Windows_1252 = {
 		0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
 		0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,

@@ -20,7 +20,7 @@ unit_at :: #force_inline proc "contextless" (at: int) -> int {
 // https://encoding.spec.whatwg.org/#euc-kr-decoder. A second byte of ASCII that does not fit is read again by itself.
 @(private)
 euc_kr_read :: proc "contextless" (data: []u8) -> (c: rune, size: int) {
-	if !is_first(data[0], .Euc_Kr) || len(data) < 2 {
+	if !is_begun(data[:1], .Euc_Kr) || len(data) < 2 {
 		return 0xFFFD, 1
 	}
 	if data[1] >= 0x41 && data[1] <= 0xFE {

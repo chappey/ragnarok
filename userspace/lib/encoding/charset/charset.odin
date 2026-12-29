@@ -1,7 +1,7 @@
 #+vet !unused-procedures
 /*
-Converts between UTF-8, UTF-16, EUC-KR, Big5, and the encodings with one byte per character, and finds an encoding by its label
-or byte order mark. https://encoding.spec.whatwg.org/. Services 61.2
+Converts between UTF-8, UTF-16, EUC-KR, Big5, Shift_JIS, EUC-JP, and the encodings with one byte per character, and finds an
+encoding by its label or byte order mark. https://encoding.spec.whatwg.org/. Services 61.2
 */
 package charset
 
@@ -115,13 +115,36 @@ read :: proc "contextless" (data: []u8, encoding: Encoding) -> (c: rune, size: i
 			return big5_read(data)
 		}
 		return rune(data[0]), 1, 0
+	case .Shift_Jis:
+		if data[0] >= 0x80 {
+			c, size = shift_jis_read(data)
+			return
+		}
+		return rune(data[0]), 1, 0
+	case .Euc_Jp:
+		if data[0] >= 0x80 {
+			c, size = euc_jp_read(data)
+			return
+		}
+		return rune(data[0]), 1, 0
 	}
 	return rune(data[0]) if data[0] < 0x80 else rune(g_tables[encoding][data[0] - 0x80]), 1, 0
 }
 
-// Whether a byte is the first of two, so that a character can go on in the next part of a text.
-is_first :: proc "contextless" (byte: u8, encoding: Encoding) -> bool {
-	return (encoding == .Euc_Kr || encoding == .Big5) && byte >= 0x81 && byte <= 0xFE
+// Whether these bytes, one or more, are only the beginning of a character, which can go on in the next part of a text. For the
+// encodings that have two or three bytes for most.
+is_begun :: proc "contextless" (data: []u8, encoding: Encoding) -> bool {
+	first := data[0]
+	#partial switch encoding {
+	case .Euc_Kr, .Big5: return len(data) == 1 && first >= 0x81 && first <= 0xFE
+	case .Shift_Jis:     return len(data) == 1 && (first >= 0x81 && first <= 0x9F || first >= 0xE0 && first <= 0xFC)
+	case .Euc_Jp:
+		if len(data) == 2 {
+			return first == 0x8F && data[1] >= 0xA1 && data[1] <= 0xFE
+		}
+		return len(data) == 1 && (first == 0x8E || first == 0x8F || first >= 0xA1 && first <= 0xFE)
+	}
+	return false
 }
 
 // Encodes a character. `size` is 0 if the encoding lacks it. https://encoding.spec.whatwg.org/#single-byte-encoder
@@ -144,8 +167,10 @@ put :: proc "contextless" (c: rune, encoding: Encoding) -> (bytes: [4]u8, size: 
 		return {0 = u8(c)}, 1
 	}
 	#partial switch encoding {
-	case .Euc_Kr: return euc_kr_put(c)
-	case .Big5:   return big5_put(c)
+	case .Euc_Kr:    return euc_kr_put(c)
+	case .Big5:      return big5_put(c)
+	case .Shift_Jis: return shift_jis_put(c)
+	case .Euc_Jp:    return euc_jp_put(c)
 	}
 	if c != 0xFFFD { // in the tables it marks undefined bytes
 		for other, i in g_tables[encoding] {
@@ -242,7 +267,8 @@ query_encode :: proc "contextless" (into: []u8, address: string, encoding: Encod
 }
 
 // Converts UTF-8 to another encoding. `wrong` is the index of the first character that is invalid, that the encoding
-// lacks, or that no longer fits, or -1. UTF-16 can need twice as many bytes as the text has.
+// lacks, or that no longer fits, or -1. UTF-16 can need twice as many bytes as the text has. A character that would be read as
+// another one counts as lacking: those for Japanese write the yen sign as a backslash.
 encode :: proc "contextless" (into: []u8, text: []u8, encoding: Encoding) -> (count, wrong: int) {
 	for at := 0; at < len(text); {
 		c, size := utf8.decode_rune(text[at:])
@@ -251,6 +277,9 @@ encode :: proc "contextless" (into: []u8, text: []u8, encoding: Encoding) -> (co
 		}
 		bytes, wide := put(c, encoding)
 		if wide == 0 || count + wide > len(into) {
+			return count, at
+		}
+		if again, _, _ := read(bytes[:wide], encoding); again != c {
 			return count, at
 		}
 		count += copy(into[count:], bytes[:wide])

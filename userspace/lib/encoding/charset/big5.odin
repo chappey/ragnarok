@@ -28,7 +28,7 @@ code_at :: proc "contextless" (place: int) -> rune {
 // https://encoding.spec.whatwg.org/#big5-decoder. A second byte of ASCII that does not fit is read again by itself.
 @(private)
 big5_read :: proc "contextless" (data: []u8) -> (c: rune, size: int, mark: rune) {
-	if !is_first(data[0], .Big5) || len(data) < 2 {
+	if !is_begun(data[:1], .Big5) || len(data) < 2 {
 		return 0xFFFD, 1, 0
 	}
 	switch second := int(data[1]); second {

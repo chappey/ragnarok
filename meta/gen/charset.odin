@@ -1,5 +1,6 @@
 package gen
 
+import "core:fmt"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
@@ -8,6 +9,7 @@ import "core:strings"
 
 EUC_KR :: "userspace/lib/encoding/charset/euc_kr.bin"
 BIG5 :: "userspace/lib/encoding/charset/big5.bin"
+JAPANESE :: "userspace/lib/encoding/charset/japanese.bin"
 
 /*
 The character of each place, or 0, from an index of https://encoding.spec.whatwg.org/#indexes, whose lines are a pointer, a code
@@ -115,4 +117,37 @@ big5_make :: proc(path: string) {
 	}
 	order_put(&out, codes, order[:])
 	write_file(BIG5, out[:])
+}
+
+/*
+Makes the tables for Shift_JIS and EUC-JP from https://encoding.spec.whatwg.org/index-jis0208.txt and index-jis0212.txt: the
+character of each place of both, or 0, in two bytes, and then the first place of each character of JIS X 0208, in the order of
+these. userspace/lib/encoding/charset/japanese.odin reads them.
+*/
+jis_make :: proc(folder: string) {
+	codes := index_read(fmt.tprintf("%s/index-jis0208.txt", folder), 60 * 188)
+	more := index_read(fmt.tprintf("%s/index-jis0212.txt", folder), 77 * 94)
+	out: [dynamic]u8
+	for table in ([2][]rune{codes, more}) {
+		for code in table {
+			if code > 0xFFFF {
+				fail("U+%X does not fit in two bytes", code)
+			}
+			number_put(&out, int(code), 2)
+		}
+	}
+	order: [dynamic]u16
+	seen: map[rune]bool
+	for code, place in codes {
+		if code == 0 || code in seen {
+			continue
+		}
+		if place >= 94 * 94 {
+			fail("EUC-JP cannot write U+%X", code)
+		}
+		seen[code] = true
+		append(&order, u16(place))
+	}
+	order_put(&out, codes, order[:])
+	write_file(JAPANESE, out[:])
 }
