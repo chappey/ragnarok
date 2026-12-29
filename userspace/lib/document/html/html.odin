@@ -16,6 +16,15 @@ Writer :: struct {
 	put:   proc "contextless" (text: string),
 	stack: [CONTAINERS_MOST]Container,
 	depth: int,
+	line:  Line,
+}
+
+// What the last line that was written has so far
+@(private)
+Line :: enum u8 {
+	Nothing,
+	Item, // only the <li>, which text without a <p> stands right behind
+	Text,
 }
 
 @(private)
@@ -34,7 +43,7 @@ Container :: struct {
 }
 
 write :: proc "contextless" (w: ^Writer, d: ^model.Document) {
-	w.depth = 0
+	w.depth, w.line = 0, .Nothing
 	in_table := false
 	for &block, i in d.blocks[:d.block_count] {
 		if in_table && (block.kind != .Row || block.gap > 0) {
@@ -42,16 +51,20 @@ write :: proc "contextless" (w: ^Writer, d: ^model.Document) {
 			in_table = false
 		}
 		containers_set(w, d, i)
+		is_plain := block.kind == .Paragraph && w.depth > 0 && w.stack[w.depth - 1].kind != .Quote && !w.stack[w.depth - 1].is_loose
+		if !is_plain || w.line == .Text {
+			line_begin(w)
+		}
 		switch block.kind {
 		case .Paragraph:
-			is_plain := w.depth > 0 && w.stack[w.depth - 1].kind != .Quote && !w.stack[w.depth - 1].is_loose
 			w.put("" if is_plain else "<p>")
 			switch block.number {
 			case model.TASK: w.put("<input type=\"checkbox\" disabled=\"\" /> ")
 			case model.DONE: w.put("<input type=\"checkbox\" checked=\"\" disabled=\"\" /> ")
 			}
 			text_write(w, d, int(block.first), int(block.end))
-			w.put("\n" if is_plain else "</p>\n")
+			w.put("" if is_plain else "</p>\n")
+			w.line = .Text if is_plain else .Nothing
 		case .Heading:
 			digits: [1]u8 = {'0' + clamp(block.level, 1, 6)}
 			w.put("<h")
@@ -82,6 +95,12 @@ write :: proc "contextless" (w: ^Writer, d: ^model.Document) {
 	for w.depth > 0 {
 		container_close(w)
 	}
+}
+
+@(private)
+line_begin :: proc "contextless" (w: ^Writer) {
+	w.put("\n" if w.line != .Nothing else "")
+	w.line = .Nothing
 }
 
 // -- Lists and quotes --
@@ -134,6 +153,7 @@ containers_set :: proc "contextless" (w: ^Writer, d: ^model.Document, index: int
 	if w.depth > 0 && item != ITEM_NONE {
 		if top := &w.stack[w.depth - 1]; top.kind != .Quote && marker_at < top.left {
 			w.put("</li>\n<li>")
+			w.line = .Item
 			top.number, top.left = block.number, item
 			quotes_open(w, block, item, int(block.left))
 			return
@@ -146,6 +166,7 @@ containers_set :: proc "contextless" (w: ^Writer, d: ^model.Document, index: int
 	}
 	w.stack[w.depth] = {kind, item, block.number, list_is_loose(d, index, item, kind)}
 	w.depth += 1
+	line_begin(w)
 	if kind == .Bullets {
 		w.put("<ul>\n<li>")
 	} else if block.number == 1 {
@@ -154,6 +175,7 @@ containers_set :: proc "contextless" (w: ^Writer, d: ^model.Document, index: int
 		digits: [48]u8
 		w.put(fmt.bprintf(digits[:], "<ol start=\"%i\">\n<li>", int(block.number)))
 	}
+	w.line = .Item
 	quotes_open(w, block, item, int(block.left))
 }
 
@@ -163,6 +185,7 @@ quotes_open :: proc "contextless" (w: ^Writer, block: ^model.Block, from, to: in
 		if block.bars & (1 << uint(column)) != 0 && w.depth < CONTAINERS_MOST {
 			w.stack[w.depth] = {kind = .Quote, left = column + 2}
 			w.depth += 1
+			line_begin(w)
 			w.put("<blockquote>\n")
 		}
 	}
@@ -176,6 +199,7 @@ container_close :: proc "contextless" (w: ^Writer) {
 	case .Bullets: w.put("</li>\n</ul>\n")
 	case .Numbers: w.put("</li>\n</ol>\n")
 	}
+	w.line = .Nothing
 }
 
 // Whether there is an empty line between what is directly in the list that begins with this block. 5.3
@@ -258,6 +282,7 @@ text_write :: proc "contextless" (w: ^Writer, d: ^model.Document, first, end: in
 		}
 		// What begins here
 		news: [Tag]int
+		is_line_end := false
 		if link < d.link_count {
 			if l := &d.links[link]; int(l.first) > at {
 				to = min(to, int(l.first))
@@ -270,13 +295,14 @@ text_write :: proc "contextless" (w: ^Writer, d: ^model.Document, first, end: in
 				to = min(to, int(s.first))
 			} else {
 				to = min(to, int(s.end))
+				is_line_end = .Line_End in s.style
 				for tag in Tag {
-					if tag in tags_of(s.style) && ends[tag] <= at {
+					if tag in tags_of(s.style) && news[tag] == 0 && ends[tag] <= at && !is_line_end {
 						news[tag] = min(style_end(d, span, tag), end)
+						if tag == .Link && link < d.link_count { // it leads nowhere, up to one that does
+							news[tag] = min(news[tag], int(d.links[link].first))
+						}
 					}
-				}
-				if .Link in s.style && news[.Link] == 0 && ends[.Link] <= at { // it leads nowhere
-					news[.Link] = min(int(s.end), end)
 				}
 			}
 		}
@@ -298,7 +324,11 @@ text_write :: proc "contextless" (w: ^Writer, d: ^model.Document, first, end: in
 			count += 1
 			to = min(to, ends[best])
 		}
-		escape_put(w, d.text[at:to], .Code not_in open_set(open[:count]))
+		if is_line_end {
+			w.put("\n")
+		} else {
+			escape_put(w, d.text[at:to], .Code not_in open_set(open[:count]))
+		}
 		at = to
 		if span < d.span_count && int(d.spans[span].end) <= at {
 			span += 1
@@ -326,16 +356,17 @@ tags_of :: proc "contextless" (style: model.Style) -> (tags: bit_set[Tag]) {
 	tags += {.Strong} if .Strong in style else {}
 	tags += {.Emphasis} if .Emphasis in style else {}
 	tags += {.Code} if .Code in style else {}
+	tags += {.Link} if .Link in style else {}
 	return
 }
 
-// Where a style ends that goes on from span to span
+// Where a style ends that goes on from span to span. A space between two links is in neither.
 @(private)
 style_end :: proc "contextless" (d: ^model.Document, span: int, tag: Tag) -> int {
 	end := int(d.spans[span].end)
 	for next in d.spans[span + 1:d.span_count] {
 		for i in end ..< int(next.first) {
-			if d.text[i] != ' ' && d.text[i] != '\n' {
+			if tag == .Link || (d.text[i] != ' ' && d.text[i] != '\n') {
 				return end
 			}
 		}

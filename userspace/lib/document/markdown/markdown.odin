@@ -46,6 +46,7 @@ Marks :: bit_set[enum u16 {
 	Wiki_Link, // beside Link
 	Bare_Address, // all of it, as for Tag. Neither counts inside of a link
 	Tag,
+	Line_End, // a space between two lines of a paragraph
 }; u16]
 
 @(private)
@@ -63,7 +64,7 @@ Reader :: struct {
 	stack:        [CONTAINERS_MOST]Container,
 	depth:        int,
 	paragraph:    [INLINE_BYTES]u8, // its lines, with a '\n' where one has to end
-	marks:        [INLINE_BYTES]Marks,
+	marks:        [INLINE_BYTES]Marks, // empty but for Line_End, until all of the paragraph is there
 	runs:         [RUNS_MOST]Run,
 	count:        int,
 	fence:        u8, // the sign of the block of code that is open, or 0

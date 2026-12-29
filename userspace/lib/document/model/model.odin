@@ -40,7 +40,13 @@ Block :: struct {
 	table:            u16, // the number of its table, from 1 on, or 0. See table.odin
 }
 
-Style :: bit_set[enum u8 {Strong, Emphasis, Code, Link}; u8]
+Style :: bit_set[enum u8 {
+	Strong,
+	Emphasis,
+	Code,
+	Link,
+	Line_End, // of a space: a line of the file ended there, which means nothing. It is SoftBreak in pandoc
+}; u8]
 
 Span :: struct {
 	first, end: u32,
@@ -70,6 +76,7 @@ Document :: struct {
 	keeps_spaces: bool,
 	gap:          u8,
 	spaces:       int, // these wait for a character behind them, so none are at the end of a block
+	line_end:     Style, // of the space that waits, if a line of the file ended there
 	breaks:       int,
 	column:       int,
 	cells:        int, // of a table, that wait in the same way
@@ -89,7 +96,7 @@ block_end :: proc "contextless" (d: ^Document) {
 		d.blocks[d.block_count - 1].end = u32(d.count)
 	}
 	d.is_open = false
-	d.spaces, d.breaks, d.column, d.cells = 0, 0, 0, 0
+	d.spaces, d.breaks, d.column, d.cells, d.line_end = 0, 0, 0, 0, {}
 }
 
 // At least so many empty lines in front of the next block
@@ -129,7 +136,7 @@ break_put :: proc "contextless" (d: ^Document) {
 	if d.is_open {
 		d.breaks += 1
 	}
-	d.spaces, d.column = 0, 0
+	d.spaces, d.column, d.line_end = 0, 0, {}
 }
 
 // Takes the next character of a block, and begins that with the first one that can be seen. Any run of spaces is one,
@@ -157,6 +164,7 @@ char_put :: proc "contextless" (d: ^Document, c: rune, style: Style = {}) {
 			d.column += width
 		} else if d.is_open && d.breaks == 0 {
 			d.spaces = 1
+			d.line_end = style if .Line_End in style else d.line_end
 		}
 		return
 	}
@@ -177,7 +185,7 @@ char_put :: proc "contextless" (d: ^Document, c: rune, style: Style = {}) {
 		return
 	}
 	last := &d.spans[max(d.span_count - 1, 0)] if len(d.spans) > 0 else nil
-	goes_on := d.span_count > 0 && int(last.end) == d.count && last.style == style && breaks == 0
+	goes_on := d.span_count > 0 && int(last.end) == d.count && last.style == style && breaks == 0 && d.line_end == {}
 	for _ in 0 ..< breaks {
 		d.text[d.count] = '\n'
 		d.count += 1
@@ -186,17 +194,28 @@ char_put :: proc "contextless" (d: ^Document, c: rune, style: Style = {}) {
 		d.text[d.count] = ' '
 		d.count += 1
 	}
+	if d.line_end != {} {
+		span_add(d, d.count - 1, d.line_end)
+	}
 	first := d.count
 	d.count += copy(d.text[d.count:], bytes[:count])
-	d.spaces, d.breaks = 0, 0
+	d.spaces, d.breaks, d.line_end = 0, 0, {}
 	d.column += 1
 	if style != {} {
 		if goes_on {
 			last.end = u32(d.count)
-		} else if d.span_count < len(d.spans) {
-			d.spans[d.span_count] = {u32(first), u32(d.count), style}
-			d.span_count += 1
+		} else {
+			span_add(d, first, style)
 		}
+	}
+}
+
+// From there to the end of the text so far
+@(private = "file")
+span_add :: proc "contextless" (d: ^Document, first: int, style: Style) {
+	if d.span_count < len(d.spans) {
+		d.spans[d.span_count] = {u32(first), u32(d.count), style}
+		d.span_count += 1
 	}
 }
 

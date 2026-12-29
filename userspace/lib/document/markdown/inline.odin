@@ -25,6 +25,7 @@ paragraph_add :: proc "contextless" (m: ^Reader, line: string) {
 			m.paragraph[m.count - 1] = '\n'
 		}
 		byte_add(m, ' ')
+		m.marks[m.count - 1] = {.Line_End}
 	}
 	for i in 0 ..< end {
 		byte_add(m, line[i])
@@ -109,6 +110,7 @@ inline_flush :: proc "contextless" (m: ^Reader, base: model.Style = {}) {
 		style += {.Emphasis} if emphasis > 0 else {}
 		style += {.Link} if links > 0 else {}
 		style += {.Code} if .Code in marks else {}
+		style += {.Line_End} if .Line_End in marks else {}
 		model.char_put(m.d, xml.char_next(text, &at, .As_Is not_in marks), style)
 		if auto_from >= 0 && at >= auto.end {
 			count := m.d.link_count
@@ -119,6 +121,9 @@ inline_flush :: proc "contextless" (m: ^Reader, base: model.Style = {}) {
 			auto, is_auto = m.hooks.link_next()
 			auto_from = -1
 		}
+	}
+	for &marks in m.marks[:len(text)] {
+		marks = {}
 	}
 }
 
@@ -228,10 +233,10 @@ Bracket :: struct {
 }
 
 // Finds out what each byte is: a letter, or a sign for something else. It leaves that in m.marks. The text has at most
-// INLINE_BYTES.
+// INLINE_BYTES. Where its lines end is there already, and in code those are spaces as any other.
 inline_mark :: proc "contextless" (m: ^Reader, text: string, extensions: Extensions) {
 	for &marks in m.marks[:len(text)] {
-		marks = {}
+		marks &= {.Line_End}
 	}
 	run_count := 0
 	brackets: [BRACKETS_MOST]Bracket
