@@ -297,6 +297,13 @@ margin_beside :: proc "contextless" (f: ^Flex, k: ^Box) -> f32 {
 	return k.margin[.Right if f.back else .Left]
 }
 
+// Whether an item asks with `height: stretch` for the height of its line, as the container has none of its own. Its margins and how it
+// is aligned do not matter then. https://drafts.csswg.org/css-sizing-4/#stretch-fit-sizing
+@(private)
+fills_line :: #force_inline proc "contextless" (l: ^Layout, f: ^Flex, item: u32) -> bool {
+	return f.is_row && f.inside < 0 && l.boxes[item].kind != .Lines && style(l, item).length[.Height].kind == .Stretch
+}
+
 // Whether an item takes all the room across. https://www.w3.org/TR/css-flexbox-1/#algo-stretch
 @(private)
 stretches :: proc "contextless" (l: ^Layout, f: ^Flex, item: u32) -> bool {
@@ -867,11 +874,12 @@ flex_across :: proc "contextless" (l: ^Layout, f: ^Flex, line: ^Flex_Line, item:
 	k := &l.boxes[item]
 	spare := line.size - (k.h if f.is_row else k.w) - cross_margins(f, k)
 	before, after := auto_margins(l, f, item, f.is_row)
-	if before || after {
+	fills := fills_line(l, f, item)
+	if (before || after) && !fills {
 		return max(spare, 0) / (2 if after else 1) if before else 0
 	}
 	align := align_of(l, f.box, item)
-	if (align == .Normal || align == .Stretch) && k.kind != .Lines && stretches(l, f, item) {
+	if fills || k.kind != .Lines && stretches(l, f, item) {
 		if f.is_row {
 			h := height_limit(l, item, k.h + spare, f.inside)
 			if abs(h - k.h) > 0.01 || k.vague && !k.definite {

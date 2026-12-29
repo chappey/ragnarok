@@ -213,6 +213,7 @@ KNOWN := [?]Known {
 	{"font-synthesis-weight", Property(P_WORDS + int(Words.Synthesis_Weight)), .None},
 	{"font-variant", 0, .Font_Variant},
 	{"font-variant-caps", Property(P_WORDS + int(Words.Font_Caps)), .None},
+	{"font-variant-ligatures", Property(P_OTHERS + int(Others.Font_Ligatures)), .None},
 	{"font-weight", Property(P_OTHERS + int(Others.Font_Weight)), .None},
 	{"gap", 0, .Gap},
 	{"grid", 0, .Grid},
@@ -336,6 +337,7 @@ KNOWN := [?]Known {
 	{"row-rule-style", Property(P_OTHERS + int(Others.Row_Rule_Style)), .None},
 	{"row-rule-visibility-items", Property(P_WORDS + int(Words.Row_Rule_Seen)), .None},
 	{"row-rule-width", Property(P_OTHERS + int(Others.Row_Rule_Width)), .None},
+	{"ruby-position", Property(P_WORDS + int(Words.Ruby_Position)), .None},
 	{"rule", 0, .Both_Rules},
 	{"rule-break", 0, .Both_Breaks},
 	{"rule-color", 0, .Both_Colors},
@@ -538,6 +540,7 @@ word_fits :: proc "contextless" (p: Words, w: Word) -> bool {
 		#partial switch w {
 		case .Normal, .Small_Caps, .All_Small_Caps, .Petite_Caps, .All_Petite_Caps, .Unicase, .Titling_Caps: return true
 		}
+	case .Ruby_Position: return w == .Alternate || w == .Over || w == .Under || w == .Inter_Character
 	case .Font_Kerning: return w == .Auto || w == .None // `normal` would want it to be done
 	case .Synthesis_Weight, .Synthesis_Caps, .Synthesis_Position: return w == .Auto || w == .None
 	case .Synthesis_Style: return w == .Auto || w == .None || w == .Oblique_Only

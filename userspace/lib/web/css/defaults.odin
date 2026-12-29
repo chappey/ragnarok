@@ -2,6 +2,7 @@ package css
 
 // How elements look if the page does not say. After https://html.spec.whatwg.org/multipage/rendering.html
 // Our choice: text without a font is in Liberation Sans, and form controls are as large as the text around them.
+// What stands over a text is half as large: https://www.w3.org/TR/css-ruby-1/#default-stylesheet
 // With dir=auto, each paragraph of an element says for itself which way it runs, and not the first one for all.
 @(private)
 DEFAULTS :: `
@@ -40,6 +41,8 @@ pre code, pre kbd, pre samp, pre tt { font-size: 1em }
 listing, plaintext, pre, xmp { white-space: pre }
 big { font-size: larger }
 small, sub, sup { font-size: smaller }
+rt, rtc { font-size: 50% }
+rtc > rt { font-size: inherit }
 sub { vertical-align: sub }
 sup { vertical-align: super }
 mark { background: yellow; color: black }

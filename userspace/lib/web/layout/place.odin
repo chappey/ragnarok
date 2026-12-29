@@ -163,6 +163,8 @@ part_next :: proc "contextless" (l: ^Layout, p: ^Parts) -> (r: Rect, frame: u16,
 		}
 		base, from, to, line: f32
 		dx, dy: f32
+		own: f32 // the baseline of its own text: what is in an element inside of it can be higher or lower
+		has_own := false
 		for p.frag < b.frag_count {
 			f := &l.frags[b.frag_first + p.frag]
 			p.steps += 1
@@ -181,10 +183,14 @@ part_next :: proc "contextless" (l: ^Layout, p: ^Parts) -> (r: Rect, frame: u16,
 			} else if f.box == 0 {
 				base = y
 			}
+			if at := &l.items[f.above]; f.box == 0 && at.node == p.id && at.style == p.style {
+				own, has_own = y, true
+			}
 			to = max(to, f.x + f.w)
 			p.frag += 1
 		}
 		if ok {
+			base = own if has_own else base
 			_, frame = box_place(l, p.box)
 			ascent, descent := l.metrics(l.user_ptr, s)
 			left, right, _, _ := inline_edges(s, l.boxes[b.parent].w)

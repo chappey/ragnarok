@@ -382,7 +382,7 @@ raised :: proc "contextless" (l: ^Layout, line: ^Line, box, above: u32) -> (up: 
 		case .Super: up += outer.size / 3
 		case .Baseline:
 			v := s.length[.Vertical_Shift]
-			up += v.px + f32(v.part) * css.line_of(s) / 10000
+			up += v.px + f32(v.part) * css.line_of(s) / 10000 + annotation_raised(l, at, s, outer)
 		case .Middle:
 			own := half_leading(l, s)
 			up += outer.size / 4 - (own.ascent - own.descent) / 2
@@ -396,6 +396,25 @@ raised :: proc "contextless" (l: ^Layout, line: ^Line, box, above: u32) -> (up: 
 		}
 	}
 	return
+}
+
+// How far up a ruby annotation stands. It stays in the line, behind what it is for, but its letters end where those of that do, above or
+// below. The element around it says which. https://www.w3.org/TR/css-ruby-1/#rubypos
+@(private = "file")
+annotation_raised :: proc "contextless" (l: ^Layout, item: u32, s, outer: ^css.Style) -> f32 {
+	node := &l.d.nodes[l.items[item].node]
+	side := outer.word[.Ruby_Position]
+	#partial switch node.tag {
+	case .Rt:
+		if l.d.nodes[node.parent].tag != .Ruby { // else it is where the <rtc> is
+			return 0
+		}
+	case .Rtc: side = s.word[.Ruby_Position]
+	case: return 0
+	}
+	ascent, descent := l.metrics(l.user_ptr, s)
+	outer_ascent, outer_descent := l.metrics(l.user_ptr, outer)
+	return descent - outer_descent if side == .Under else outer_ascent - ascent
 }
 
 @(private)

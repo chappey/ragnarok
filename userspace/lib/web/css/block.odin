@@ -39,7 +39,7 @@ g_sets: [Short]Property_Set // what each shorthand sets, once that was asked for
 
 // Those that are put together again, a wider one before those that it holds
 @(private, rodata)
-JOINED := [?]Short{.Border, .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Overflow, .Gap, .Intrinsic_Size, .Transition}
+JOINED := [?]Short{.Border, .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Overflow, .Gap, .Intrinsic_Size, .Transition, .Font_Variant}
 
 @(private)
 Entry :: struct {
@@ -644,6 +644,9 @@ get :: proc "contextless" (b: ^Block, e: ^Entry) -> (important, ok: bool) {
 			break
 		}
 		b.work += READ_STEPS
+		if had.short == .Font && is_system_font(text_of(c, had.value)) { // https://www.w3.org/TR/css-fonts-4/#font-prop: only the shorthand can say it
+			return
+		}
 		first := c.decl_count
 		defer c.decl_count = first
 		for &d in parts_of(b, &had) {
@@ -668,6 +671,7 @@ joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok: bool) 
 	case .Margin, .Padding, .Inset, .Border_Width, .Border_Style, .Border_Color, .Border_Radius, .Overflow, .Gap, .Intrinsic_Size, .Margin_Block, .Margin_Inline,
 	     .Padding_Block, .Padding_Inline, .Inset_Block, .Inset_Inline:
 	case .Transition: return transition_joined(b)
+	case .Font_Variant: return variant_joined(b)
 	case .Page_Break_Before, .Page_Break_After, .Page_Break_Inside:
 		start := b.out_count
 		p := of_word(page_break_of(short))
@@ -761,6 +765,39 @@ border_joined :: proc "contextless" (b: ^Block, short: Short) -> (important, ok:
 	}
 	if b.out_count == start {
 		out(b, anyway[0])
+	}
+	return important, true
+}
+
+// What is `normal` is left out, and `none` stands for ligatures alone. https://www.w3.org/TR/css-fonts-4/#font-variant-prop
+@(private = "file")
+variant_joined :: proc "contextless" (b: ^Block) -> (important, ok: bool) {
+	c := b.c
+	start := b.out_count
+	texts: [2]Span
+	words: [2]Word
+	common := 0 // so many are a word that all properties have
+	for p, i in ([2]Property{of_other(.Font_Ligatures), of_word(.Font_Caps)}) {
+		e := Entry{sets = sets_of(p, .None), property = p}
+		is_important, has := get(b, &e)
+		texts[i] = keep(c, string(b.out[start:b.out_count]))
+		b.out_count = start
+		if !has || i > 0 && is_important != important {
+			return false, false
+		}
+		important = is_important
+		words[i] = word_find(text_of(c, texts[i]))
+		common += int(words[i] != .None && is_common(c, texts[i]))
+	}
+	if common > 0 && words[0] != words[1] || words[0] == .None && words[1] != .Normal {
+		return false, false
+	}
+	if words[0] != .Normal || words[1] == .Normal {
+		out(b, text_of(c, texts[0]))
+	}
+	if common == 0 && words[1] != .Normal {
+		out(b, " " if b.out_count > start else "")
+		out(b, text_of(c, texts[1]))
 	}
 	return important, true
 }
@@ -880,7 +917,13 @@ out_decl :: proc "contextless" (b: ^Block, d: ^Decl) {
 	case .Percent:
 		out_number(b, d.number)
 		out(b, "%")
-	case .Number: out_number(b, d.number)
+	case .Number:
+		if d.property == of_other(.Font_Ligatures) {
+			into: [LIGATURES_BYTES]u8
+			out(b, ligatures_text(transmute(Ligatures)u8(d.number), &into))
+			return
+		}
+		out_number(b, d.number)
 	case .Text:   out(b, text_of(b.c, d.span))
 	}
 }
@@ -971,7 +1014,7 @@ out_value :: proc "contextless" (b: ^Block, e: ^Entry) {
 		out(b, text_of(c, e.value))
 		return
 	}
-	if e.short == .None && transition_is(e.property) && !e.raw {
+	if e.short == .None && (transition_is(e.property) || e.property == of_other(.Font_Ligatures)) && !e.raw {
 		first := c.decl_count
 		defer c.decl_count = first
 		for &d in parts_of(b, e) {

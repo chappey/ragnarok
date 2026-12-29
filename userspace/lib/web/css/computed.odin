@@ -339,7 +339,18 @@ computed :: proc "contextless" (c: ^Sheets, s: ^Style, name: string, w, h: f32, 
 	case .Intrinsic_Size: pair_put(c, s, &t, P_OTHERS + int(Others.Intrinsic_Width), P_OTHERS + int(Others.Intrinsic_Height))
 	case .Decoration_Inset: pair_put(c, s, &t, P_OTHERS + int(Others.Line_Inset_Start), P_OTHERS + int(Others.Line_Inset_End))
 	case .Text_Decoration: property_put(c, s, &t, Property(P_OTHERS + int(Others.Decoration)), w, h)
-	case .Font_Variant: property_put(c, s, &t, of_word(.Font_Caps), w, h)
+	case .Font_Variant:
+		caps := s.word[.Font_Caps]
+		if s.ligatures == LIGATURES_NONE && caps != .Normal { // there is no way to say that
+			break
+		}
+		if s.ligatures != {} || caps == .Normal {
+			property_put(c, s, &t, of_other(.Font_Ligatures), w, h)
+		}
+		if caps != .Normal {
+			put(&t, " " if t.count > 0 else "")
+			property_put(c, s, &t, of_word(.Font_Caps), w, h)
+		}
 	case .Font_Synthesis:
 		if s.word[.Synthesis_Style] == .Oblique_Only { // there is no way to say that
 			break
@@ -461,6 +472,9 @@ property_put :: proc "contextless" (c: ^Sheets, s: ^Style, t: ^Text, p: Property
 	case .Decoration_Thickness, .Underline_Offset: put(t, "auto")
 	case .Line_Inset_Start: length_put(t, rare.line_inset[0])
 	case .Line_Inset_End:   length_put(t, rare.line_inset[1])
+	case .Font_Ligatures:
+		into: [LIGATURES_BYTES]u8
+		put(t, ligatures_text(s.ligatures, &into))
 	case .Skip_Ink: put(t, "all" if .Ideographs in s.skips else "auto" if .Ink in s.skips else "none")
 	case .Skip_Spaces:
 		switch {

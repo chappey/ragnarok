@@ -101,11 +101,12 @@ Words :: enum u8 {
 	Break_Before, Break_After, Break_Inside, Box_Decoration_Break, Column_Fill, Column_Span, Column_Wrap, Margin_Trim, // see lib:web/layout/columns.odin
 	Column_Rule_Break, Row_Rule_Break, Column_Rule_Seen, Row_Rule_Seen, Rule_Overlap, // see lib:web/layout/gaps.odin
 	Font_Caps, // font-variant-caps
+	Ruby_Position, // which side of a text its annotations are at
 	Font_Kerning, // letters are never moved towards each other here
 	Synthesis_Weight, Synthesis_Style, Synthesis_Caps, Synthesis_Position, // none if a look that the font lacks is not made up
 }
 WORDS_INHERITED :: bit_set[Words; u128] {
-	.Font_Caps, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
+	.Font_Caps, .Ruby_Position, .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position,
 	.Visibility, .Font_Style, .Text_Align, .Text_Align_Last, .Text_Transform, .White_Space, .Overflow_Wrap, .Word_Break, .Line_Break, .Hanging_Punctuation, .List_Style_Type,
 	.List_Style_Position, .Border_Collapse, .Caption_Side, .Pointer_Events, .Writing_Mode, .Direction,
 }
@@ -138,6 +139,7 @@ Others :: enum u8 {
 	Contain, Content_Visibility, Intrinsic_Width, Intrinsic_Height,
 	Shape_Outside, Shape_Margin, Shape_Threshold, // see shape.odin
 	Zoom, // worked out before all others
+	Font_Ligatures, // font-variant-ligatures
 	Transition_Property, Transition_Duration, Transition_Delay, Transition_Timing, Transition_Behavior, // see transition.odin
 }
 
@@ -216,6 +218,14 @@ Line_Measure :: enum u8 {
 	Offset,
 }
 
+// Which letters may be drawn as one, or may not. No font here does that, so it only has to be told back. All of them: `none`.
+// https://www.w3.org/TR/css-fonts-4/#font-variant-ligatures-prop
+Ligature :: enum u8 {
+	Common, No_Common, Discretionary, No_Discretionary, Historical, No_Historical, Contextual, No_Contextual,
+}
+Ligatures :: bit_set[Ligature; u8]
+LIGATURES_NONE :: ~Ligatures{}
+
 // How one element looks
 Style :: struct {
 	length:      [Lengths]Len,
@@ -231,6 +241,7 @@ Style :: struct {
 	look:        Line_Look, // of those that it brings itself
 	lined:       u32, // the style of the next element around it that brings some to its texts, or 0. That one has more of them
 	skips:       bit_set[Line_Skip; u8],
+	ligatures:   Ligatures,
 	risen:       f32, // by lib:web/layout, if there are lines: how far its baseline is above that of the line that it is in, or, if it is
 	root_size:   f32, // the size of the font of the block that its lines are in: what a block brings looks as if that did it
 	apart:       bool, // in something at the top or the bottom of the line, above the baseline of that

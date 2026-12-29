@@ -975,19 +975,21 @@ shrink :: proc "contextless" (l: ^Layout, box: u32, room: f32) -> f32 {
 picture_own :: proc "contextless" (l: ^Layout, box: u32) -> (w, h, by: f32, loose: bool) {
 	b := &l.boxes[box]
 	s := style(l, box)
-	is_part :: proc "contextless" (text: string) -> bool {
-		return len(text) > 0 && text[len(text) - 1] == '%'
+	said :: proc "contextless" (text: string, tag: html.Tag) -> f32 { // or -1
+		if tag == .Svg {
+			return drawing_length(text)
+		}
+		return f32(html_number(text, -1)) if len(text) > 0 && text[len(text) - 1] != '%' else -1
 	}
 	tag := l.d.nodes[b.node].tag
 	attr_w, _ := html.attr(l.d, b.node, "width")
 	attr_h, _ := html.attr(l.d, b.node, "height")
-	aw := html_number(attr_w, -1) if !is_part(attr_w) else -1
-	ah := html_number(attr_h, -1) if !is_part(attr_h) else -1
+	aw, ah := said(attr_w, tag), said(attr_h, tag)
 	if contains(l, b) == .Both { // https://www.w3.org/TR/css-contain-2/#containment-size
 		w, _ = inner_size(l, b, 0)
 		h, _ = inner_size(l, b, 1)
 		if (tag == .Img || tag == .Video || tag == .Canvas) && aw > 0 && ah > 0 { // that is a style, and stays
-			by = f32(aw) / f32(ah)
+			by = aw / ah
 		}
 		return
 	}
@@ -1011,11 +1013,11 @@ picture_own :: proc "contextless" (l: ^Layout, box: u32) -> (w, h, by: f32, loos
 	}
 	// The attributes say what will be there. https://html.spec.whatwg.org/multipage/rendering.html#map-to-the-aspect-ratio-property
 	if aw > 0 && ah > 0 {
-		return f32(aw) * zoom, f32(ah) * zoom, f32(aw) / f32(ah), false
+		return aw * zoom, ah * zoom, aw / ah, false
 	}
 	if tag == .Svg { // https://www.w3.org/TR/SVG2/coords.html#SizingSVGInCSS
-		w = f32(aw) * zoom if aw >= 0 else w
-		h = f32(ah) * zoom if ah >= 0 else h
+		w = aw * zoom if aw >= 0 else w
+		h = ah * zoom if ah >= 0 else h
 	}
 	return
 }
@@ -1092,7 +1094,48 @@ picture_limit :: proc "contextless" (l: ^Layout, box: u32, w, around, content: f
 	return max(w, across(l.boxes[box].pad))
 }
 
+// The width or height that an <svg> says itself, in pixels: a number, or a length that goes by nothing else. -1 if it is neither.
+// https://www.w3.org/TR/css-sizing-3/#intrinsic-sizes https://www.w3.org/TR/css-values-4/#absolute-lengths
+@(private = "file")
+drawing_length :: proc "contextless" (text: string) -> f32 {
+	from, to := 0, len(text)
+	for from < to && html.is_space(text[from]) {
+		from += 1
+	}
+	for from < to && html.is_space(text[to - 1]) {
+		to -= 1
+	}
+	if from < to && text[from] == '+' {
+		from += 1
+		if from < to && text[from] == '-' {
+			return -1
+		}
+	}
+	end := to // of the number
+	for end > from && (text[end - 1] < '0' || text[end - 1] > '9') {
+		end -= 1
+	}
+	@(static, rodata) units := [?]struct {name: string, pixels: f64}{
+		{"", 1}, {"px", 1}, {"cm", 96 / 2.54}, {"mm", 96 / 25.4}, {"q", 96 / 101.6}, {"in", 96}, {"pc", 16}, {"pt", 96.0 / 72},
+	}
+	for unit in units {
+		if html.same(text[end:to], unit.name) {
+			number, ok := html.float_read(text[from:end])
+			return f32(min(number * unit.pixels, 1e6)) if ok && number >= 0 else -1 // our choice, as for the attributes of others
+		}
+	}
+	return -1
+}
+
+// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-non-negative-integers
 html_number :: proc "contextless" (text: string, other: int) -> int {
+	text := text
+	for text != "" && html.is_space(text[0]) {
+		text = text[1:]
+	}
+	if text != "" && text[0] == '+' {
+		text = text[1:]
+	}
 	value, digits := 0, 0
 	for c in transmute([]u8)text {
 		if c < '0' || c > '9' {

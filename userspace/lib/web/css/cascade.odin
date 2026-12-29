@@ -92,6 +92,7 @@ word_initial :: proc "contextless" (p: Words) -> Word {
 	case .Column_Wrap: return .Auto
 	case .Margin_Trim: return .None
 	case .Font_Caps: return .Normal
+	case .Ruby_Position: return .Alternate
 	case .Font_Kerning, .Synthesis_Weight, .Synthesis_Style, .Synthesis_Caps, .Synthesis_Position: return .Auto
 	}
 	return .None
@@ -277,6 +278,7 @@ style_add :: proc "contextless" (c: ^Sheets, above: u32) -> (number: u32, ok: bo
 	s.size, s.line, s.line_factor, s.weight, s.family, s.scope = from.size, from.line, from.line_factor, from.weight, from.family, from.scope
 	s.own = from.own
 	s.quotes, s.under, s.skips, s.root_size, s.text_shadow = from.quotes, from.under, from.skips, from.root_size, from.text_shadow
+	s.ligatures = from.ligatures
 	s.near = from.near
 	if r := rare_of(c, from); from.rare != 0 && r.contains != .None {
 		s.near[0] = r.container
@@ -744,7 +746,7 @@ apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, at: int, sizes: ^Sizes
 	case at < P_OTHERS: inherited = Colors(at - P_COLORS) == .Color
 	case:
 		#partial switch Others(at - P_OTHERS) {
-		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Quotes, .Underline_Offset, .Skip_Ink, .Skip_Spaces, .Text_Shadow, .Orphans, .Widows: inherited = true
+		case .Font_Size, .Font_Weight, .Font_Family, .Line_Height, .Quotes, .Underline_Offset, .Skip_Ink, .Skip_Spaces, .Text_Shadow, .Orphans, .Widows, .Font_Ligatures: inherited = true
 		}
 	}
 	if kind == .Unset {
@@ -1031,6 +1033,7 @@ other_copy :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, by: f3
 	case .Skip_Ink:    s.skips = (s.skips - SKIPS_INK) + (from.skips & SKIPS_INK)
 	case .Skip_Spaces: s.skips = (s.skips & SKIPS_INK) + (from.skips - SKIPS_INK)
 	case .Text_Shadow: s.text_shadow = from.text_shadow
+	case .Font_Ligatures: s.ligatures = from.ligatures
 	case .Background_Image: s.picture = from.picture
 	case .Content:     s.content = from.content
 	case .Quotes:      s.quotes = from.quotes
@@ -1148,6 +1151,7 @@ other_apply :: proc "contextless" (c: ^Sheets, s, from: ^Style, p: Others, d: ^D
 	case .Skip_Spaces: s.skips = (s.skips & SKIPS_INK) + transmute(bit_set[Line_Skip; u8])u8(d.number)
 	case .Background_Image: s.picture = d.span
 	case .Text_Shadow: s.text_shadow = d.span
+	case .Font_Ligatures: s.ligatures = transmute(Ligatures)u8(d.number)
 	case .Outline_Style, .Outline_Width, .Outline_Offset, .Outline_Color: outline_put(c, s, p, d, sizes)
 	case .Rule_Style, .Rule_Width, .Rule_Color, .Row_Rule_Style, .Row_Rule_Width, .Row_Rule_Color,
 	     .Column_Inset_Cap_Start, .Column_Inset_Cap_End, .Column_Inset_Junction_Start, .Column_Inset_Junction_End,

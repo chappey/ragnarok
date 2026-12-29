@@ -250,7 +250,6 @@ number_flaws :: proc "contextless" (d: ^Document, id: Id, value: string) -> (fla
 }
 
 // https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#valid-floating-point-number
-@(private)
 float_read :: proc "contextless" (text: string) -> (number: f64, ok: bool) {
 	at := 0
 	is_minus := text != "" && text[0] == '-'

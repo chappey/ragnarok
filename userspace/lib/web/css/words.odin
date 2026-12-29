@@ -3,20 +3,20 @@ package css
 // All words that a property here can have as its value, in the order of their bytes.
 Word :: enum u8 {
 	None_Such,
-	Webkit_Box, Webkit_Fill_Available, Webkit_Inline_Box, Absolute, All, All_Petite_Caps, All_Small_Caps, Always, Anywhere, Around, Auto, Avoid, Avoid_Column, Avoid_Page, Avoid_Region, Balance, Balance_All, Baseline, Between, Bidi_Override, Blink, Block, Block_Axis, Block_End, Block_Start, Bold, Bolder, Border_Box, Both, Bottom,
+	Webkit_Box, Webkit_Fill_Available, Webkit_Inline_Box, Absolute, All, All_Petite_Caps, All_Small_Caps, Alternate, Always, Anywhere, Around, Auto, Avoid, Avoid_Column, Avoid_Page, Avoid_Region, Balance, Balance_All, Baseline, Between, Bidi_Override, Blink, Block, Block_Axis, Block_End, Block_Start, Bold, Bolder, Border_Box, Both, Bottom,
 	Break_All, Break_Spaces, Break_Word, Capitalize, Center, Circle, Clip, Clone, Close_Quote, Collapse, Column,
 	Column_Dense, Column_Fill_Reverse, Column_Both_Reverse, Column_Track_Reverse, Column_Over_Row, Column_Reverse, Contain, Content, Content_Box, Contents, Cover, Currentcolor, Dashed, Decimal,
 	Decimal_Leading_Zero, Dense, Disc, Disclosure_Closed, Disclosure_Open, Dotted, Double, Ellipsis, Embed, End, Fit_Content,
 	Fixed, Flex, Flex_End, Flex_Start, Flow_End, Flow_Root, Flow_Start,
 	Georgian, Grid, Grid_Lanes, Groove, Hidden, Horizontal, Horizontal_Tb, Infinite, Inherit, Initial, Inline, Inline_Axis, Inline_Block, Inline_Flex, Inline_Grid, Inline_Grid_Lanes, Inline_Table,
-	Inset, Inside, Intersection, Invert, Isolate, Isolate_Override, Italic, Justify, Keep_All, Large, Larger, Last, Layout, Left, Lighter, Line_Through, List_Item, Local, Loose,
+	Inset, Inside, Inter_Character, Intersection, Invert, Isolate, Isolate_Override, Italic, Justify, Keep_All, Large, Larger, Last, Layout, Left, Lighter, Line_Through, List_Item, Local, Loose,
 	Lower_Alpha, Lower_Greek, Lower_Latin, Lower_Roman, Lowercase, Ltr, Max_Content, Medium, Middle, Min_Content,
-	No_Close_Quote, No_Open_Quote, No_Repeat, None, Normal, Nowrap, Oblique, Oblique_Only, Open_Quote, Outset, Outside, Overlap_Join, Overline,
+	No_Close_Quote, No_Open_Quote, No_Repeat, None, Normal, Nowrap, Oblique, Oblique_Only, Open_Quote, Outset, Outside, Over, Overlap_Join, Overline,
 	Padding_Box, Page, Petite_Caps, Plaintext, Pre, Pre_Line, Pre_Wrap, Recto, Region, Relative, Repeat, Repeat_X, Repeat_Y, Revert, Revert_Layer, Ridge, Right, Round, Row,
 	Row_Fill_Reverse, Row_Both_Reverse, Row_Track_Reverse, Row_Over_Column, Row_Reverse, Rtl, Safe, Safe_Center, Safe_End, Safe_Flex_Start, Scroll, Self_End, Self_Start, Separate, Sideways_Lr, Sideways_Rl, Slice, Small, Small_Caps, Smaller, Solid, Space,
 	Space_Around, Space_Between, Space_Evenly, Square, Start, Static, Sticky, Stretch, Strict, Sub, Super, Table,
 	Table_Caption, Table_Cell, Table_Column, Table_Column_Group, Table_Footer_Group, Table_Header_Group, Table_Row,
-	Table_Row_Group, Text_Bottom, Text_Top, Thick, Thin, Titling_Caps, Top, Transparent, Underline, Unicase, Unsafe_Center, Unsafe_End, Unset, Upper_Alpha,
+	Table_Row_Group, Text_Bottom, Text_Top, Thick, Thin, Titling_Caps, Top, Transparent, Under, Underline, Unicase, Unsafe_Center, Unsafe_End, Unset, Upper_Alpha,
 	Upper_Latin, Upper_Roman, Uppercase, Verso, Vertical, Vertical_Lr, Vertical_Rl, Visible, Wavy, Wrap, Wrap_Reverse, Wrap_Reverse_Balance, X_Large, X_Small, Xx_Large, Xx_Small,
 	Xxx_Large,
 }
@@ -25,6 +25,7 @@ Word :: enum u8 {
 word_names := [Word]string {
 	.None_Such = "", .Webkit_Box = "-webkit-box", .Webkit_Fill_Available = "-webkit-fill-available", .Webkit_Inline_Box = "-webkit-inline-box",
 	.All_Petite_Caps = "all-petite-caps", .All_Small_Caps = "all-small-caps", .Oblique_Only = "oblique-only", .Petite_Caps = "petite-caps",
+	.Alternate = "alternate", .Inter_Character = "inter-character", .Over = "over", .Under = "under",
 	.Titling_Caps = "titling-caps", .Unicase = "unicase",
 	.Absolute = "absolute", .All = "all", .Always = "always", .Anywhere = "anywhere", .Around = "around", .Auto = "auto",
 	.Avoid = "avoid", .Avoid_Column = "avoid-column", .Avoid_Page = "avoid-page", .Avoid_Region = "avoid-region", .Balance_All = "balance-all",

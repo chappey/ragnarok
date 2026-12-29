@@ -971,6 +971,9 @@ other_read :: proc "contextless" (c: ^Sheets, p: Others, pieces: []Piece) -> boo
 		if len(pieces) != 1 || !(d.word == .Auto if d.kind == .Word else length_fits(.Top, &d)) {
 			return false
 		}
+	case .Font_Ligatures:
+		ligatures := ligatures_read(c, pieces) or_return
+		d = {kind = .Number, number = f32(transmute(u8)ligatures)}
 	case .Skip_Ink, .Skip_Spaces:
 		skips := skips_read(c, p, pieces) or_return
 		d = {kind = .Number, number = f32(transmute(u8)skips)}
@@ -1483,7 +1486,7 @@ covers :: proc "contextless" (short: Short, p: Property) -> bool {
 	case .Background_Position: return p == of_length(.Background_X) || p == of_length(.Background_Y)
 	case .Font:
 		return p == of_other(.Font_Size) || p == of_other(.Font_Weight) || p == of_other(.Font_Family) || p == of_other(.Line_Height) || p == of_word(.Font_Style) || p == of_word(.Font_Kerning) || covers(.Font_Variant, p)
-	case .Font_Variant:   return p == of_word(.Font_Caps)
+	case .Font_Variant:   return p == of_word(.Font_Caps) || p == of_other(.Font_Ligatures)
 	case .Font_Synthesis: return p >= of_word(.Synthesis_Weight) && p <= of_word(.Synthesis_Position)
 	case .List_Style:     return p == of_word(.List_Style_Type) || p == of_word(.List_Style_Position)
 	case .Flex:           return p == of_other(.Flex_Grow) || p == of_other(.Flex_Shrink) || p == of_length(.Flex_Basis)
@@ -1668,15 +1671,7 @@ shorthand_read :: proc "contextless" (c: ^Sheets, short: Short, pieces: []Piece)
 		put(c, of_word(page_break_of(short)), d)
 		return n == 1 && d.kind == .Word
 	case .Font: return font_read(c, pieces)
-	case .Font_Variant: // https://www.w3.org/TR/css-fonts-4/#font-variant-prop. Without ligatures, `none` is as `normal`
-		d := pieces[0].d
-		if n == 1 && d.kind == .Word && d.word == .None {
-			d.word = .Normal
-		}
-		if n != 1 || d.kind != .Word || !word_fits(.Font_Caps, d.word) {
-			return false
-		}
-		put(c, of_word(.Font_Caps), d)
+	case .Font_Variant: return variant_read(c, pieces)
 	case .Font_Synthesis: return synthesis_read(c, pieces)
 	case .List_Style: // https://www.w3.org/TR/css-lists-3/#list-style-property
 		type, position := Word.Disc, Word.Outside
@@ -1912,6 +1907,96 @@ background_read :: proc "contextless" (c: ^Sheets, pieces: []Piece, all: Span, s
 	return true
 }
 
+@(private, rodata)
+ligature_names := [Ligature]string {
+	.Common        = "common-ligatures",        .No_Common        = "no-common-ligatures",
+	.Discretionary = "discretionary-ligatures", .No_Discretionary = "no-discretionary-ligatures",
+	.Historical    = "historical-ligatures",    .No_Historical    = "no-historical-ligatures",
+	.Contextual    = "contextual",              .No_Contextual    = "no-contextual",
+}
+
+@(private)
+LIGATURES_BYTES :: 96 // the longest are the four that begin with no-
+
+@(private)
+ligatures_text :: proc "contextless" (ligatures: Ligatures, into: ^[LIGATURES_BYTES]u8) -> string {
+	switch ligatures {
+	case {}:             return "normal"
+	case LIGATURES_NONE: return "none"
+	}
+	count := 0
+	for name, one in ligature_names {
+		if one in ligatures {
+			count += copy(into[count:], " " if count > 0 else "")
+			count += copy(into[count:], name)
+		}
+	}
+	return string(into[:count])
+}
+
+// Adds one. False if that is no such name, or if its pair already has one.
+@(private = "file")
+ligature_take :: proc "contextless" (c: ^Sheets, ligatures: ^Ligatures, piece: ^Piece) -> bool {
+	if piece.comma || piece.slash {
+		return false
+	}
+	for name, one in ligature_names {
+		if html.same(text_of(c, piece.name), name) {
+			had := one in ligatures^ || Ligature(int(one) ~ 1) in ligatures^
+			ligatures^ += {one}
+			return !had
+		}
+	}
+	return false
+}
+
+// https://www.w3.org/TR/css-fonts-4/#font-variant-ligatures-prop
+@(private = "file")
+ligatures_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> (ligatures: Ligatures, ok: bool) {
+	if len(pieces) == 1 && pieces[0].d.kind == .Word {
+		#partial switch pieces[0].d.word {
+		case .Normal: return {}, true
+		case .None:   return LIGATURES_NONE, true
+		}
+	}
+	for &piece in pieces {
+		ligature_take(c, &ligatures, &piece) or_return
+	}
+	return ligatures, len(pieces) > 0
+}
+
+// The parts of it that are not here make it invalid. https://www.w3.org/TR/css-fonts-4/#font-variant-prop
+@(private = "file")
+variant_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
+	caps := Word.Normal
+	ligatures, alone := ligatures_read(c, pieces)
+	if !alone {
+		ligatures = {}
+		for &piece in pieces {
+			if d := piece.d; d.kind == .Word && d.word != .Normal && word_fits(.Font_Caps, d.word) && caps == .Normal && !piece.comma && !piece.slash {
+				caps = d.word
+			} else {
+				ligature_take(c, &ligatures, &piece) or_return
+			}
+		}
+	}
+	put(c, of_word(.Font_Caps), {kind = .Word, word = caps})
+	put(c, of_other(.Font_Ligatures), {kind = .Number, number = f32(transmute(u8)ligatures)})
+	return true
+}
+
+// Whether a value for `font` is the name of a font that the system has for its own texts.
+// https://www.w3.org/TR/css-fonts-4/#system-family-name-value
+@(private)
+is_system_font :: proc "contextless" (name: string) -> bool {
+	for one in ([?]string{"caption", "icon", "menu", "message-box", "small-caption", "status-bar"}) {
+		if html.same(name, one) {
+			return true
+		}
+	}
+	return false
+}
+
 // none | [ weight || style || small-caps || position ]: https://www.w3.org/TR/css-fonts-4/#font-synthesis
 @(private)
 synthesis_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
@@ -1942,6 +2027,17 @@ synthesis_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 font_read :: proc "contextless" (c: ^Sheets, pieces: []Piece) -> bool {
 	style, caps := Word.Normal, Word.Normal
 	weight := Decl{kind = .Number, number = 400}
+	put(c, of_other(.Font_Ligatures), {kind = .Number})
+	if len(pieces) == 1 && is_system_font(text_of(c, pieces[0].name)) {
+		put(c, of_other(.Font_Size), {kind = .Length, number = 13}) // our choice, as for form controls
+		put(c, of_other(.Line_Height), {kind = .Number, number = LINE_NORMAL})
+		put(c, of_other(.Font_Family), {kind = .Number, number = f32(Family.Sans)})
+		put(c, of_word(.Font_Style), {kind = .Word, word = style})
+		put(c, of_other(.Font_Weight), weight)
+		put(c, of_word(.Font_Caps), {kind = .Word, word = caps})
+		put(c, of_word(.Font_Kerning), {kind = .Word, word = .Auto})
+		return true
+	}
 	at := 0
 	for ; at < len(pieces); at += 1 {
 		d := pieces[at].d

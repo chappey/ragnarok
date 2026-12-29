@@ -546,7 +546,7 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 	}
 	b.natural = by_ratio if by_ratio >= 0 else b.natural // https://www.w3.org/TR/css-sizing-4/#aspect-ratio
 	least_height := height_limit(l, box, upright(b.pad), height_around)
-	is_flat := is_known && known <= 0 && least_height <= 0 && !f.committed // margins go through it all the same
+	is_flat := is_known && height_limit(l, box, known, height_around) <= 0 && least_height <= 0 && !f.committed // margins go through it all the same
 	if is_known && !is_flat || b.pad[.Bottom] > 0 || f.holds {
 		commit(l, f)
 	} else if least_height > upright(b.pad) {
