@@ -100,6 +100,8 @@ attr_told :: proc "contextless" (d: ^Dom, id: Id, name, before: string, had := t
 		picture_note(d, id, name)
 	} else if tag == .Canvas {
 		canvas_note(d, id, name)
+	} else if tag == .Audio && name == "src" {
+		player_note(d, id)
 	}
 }
 

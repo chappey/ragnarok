@@ -35,6 +35,7 @@ Call :: struct {
 	redirect:    Call_Redirect,
 	fresh:       bool, // nothing that was kept will do
 	timeout_ms:  u32, // or 0
+	is_media:    bool, // it is for an <audio>
 }
 
 Call_Mode :: enum u8 {Cors, No_Cors, Same_Origin}
@@ -69,7 +70,7 @@ Answer_End :: enum u8 {
 @(private)
 Asked :: struct {
 	serial: u32, // 0: this place is free
-	owner:  Value, // a promise, an XMLHttpRequest, or the ReadableStream for the rest of the body
+	owner:  Value, // a promise, an XMLHttpRequest, an <audio>, or the ReadableStream for the rest of the body
 	signal: ^js.Host, // or nil
 }
 
@@ -1544,6 +1545,9 @@ answer_take :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
 		return true
 	}
 	if h, is_host := js.as_host(one.owner); is_host {
+		if what_of(h) == .Node {
+			return player_answered(d, h, one.serial, one.answer)
+		}
 		return xhr_answered(d, h, one.serial, one.answer)
 	}
 	p := (^js.Promise)(js.as_object(one.owner))

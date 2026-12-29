@@ -198,6 +198,12 @@ scripts_start :: proc "contextless" () {
 		worker_open = worker_open,
 		worker_send = worker_send,
 		worker_end = worker_end,
+		sound_open = sound_open,
+		sound_play = sound_play,
+		sound_seek = sound_seek,
+		sound_at = sound_at,
+		sound_close = sound_close,
+		sound_may = proc "contextless" (_: rawptr) -> bool {return g_scripts.touched},
 		sends = control_sends,
 		choice = control_choice,
 		caret = control_caret,
@@ -266,6 +272,7 @@ scripts_close :: proc "contextless" () {
 		ipc.memory_free(([^]u8)(s.dom), size_of(dom.Dom))
 	}
 	calls_drop()
+	sounds_drop()
 	lines_drop()
 	kept_close()
 	base_close()
@@ -551,7 +558,7 @@ work_one :: proc "contextless" (now: u64) -> bool {
 		g_picture_news = false
 		dom.pictures_came(d)
 	}
-	if dom.pictures_tell(d) {
+	if dom.pictures_tell(d) || dom.players_step(d) {
 		return true
 	}
 	if sights_ready() {

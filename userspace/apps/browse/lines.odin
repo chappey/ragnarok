@@ -103,7 +103,7 @@ line_open :: proc "contextless" (user_ptr: rawptr, serial: u32, address, protoco
 		wrong_add("A safe page cannot ask for something over an open line")
 		return false
 	}
-	call_allowed(owner, address_text(&l.address), moved = false) or_return
+	call_allowed(owner, address_text(&l.address), is_media = false, moved = false) or_return
 	l.owner, l.serial, l.begins, l.outside = owner, serial, true, !is_near()
 	return true
 }

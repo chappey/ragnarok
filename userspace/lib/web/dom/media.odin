@@ -1,12 +1,52 @@
 #+vet !unused-procedures
 package dom
 
+import "base:intrinsics"
+import "lib:strings"
+import "lib:web/html"
 import "lib:web/js"
 
 /*
-<audio> and <video> as a script sees them. This browser plays none of them, and says so in the ways that a page can ask: no type can
-be played, and `play` fails. https://html.spec.whatwg.org/multipage/media.html
+<audio> as a script sees it: which file it takes, how far that is, and what it is told of it. The program has the sound itself and
+plays it: Hooks.sound_open and the ones after it. A <video> is never loaded, and `play` fails for it.
+https://html.spec.whatwg.org/multipage/media.html
+
+Left out: every format but WAV, `data:` addresses, a file that plays before all of it is there, `loop` without a short gap, <track>, `preservesPitch`, and an
+element with `src` that comes into the page through `innerHTML`, which loads only once a script calls `load` or `play`.
 */
+
+PLAYERS_MOST :: 32 // our choice: <audio> elements of a page that load or have a file
+
+// How a sound is to be played
+Sound_Wish :: struct {
+	plays:  bool,
+	volume: f32, // 0 to 1
+	speed:  f64, // 1 is as it was recorded
+}
+
+@(private)
+Player :: struct {
+	element:  html.Ref, // {}: this place is free
+	serial:   u32, // of the sound, for the program. Another one after each `load`, so that events of the last file are not sent
+	ask:      u32, // the request for the file, or 0
+	ticks:    i32, // grows whenever it begins to play, so that only one timer goes on
+	source:   int, // how many of its <source> were tried
+	due:      bool, // player_select has to run
+	is_there: bool, // the program has the sound
+	paused:   bool,
+	ended:    bool,
+	network:  i32, // see PLAYER_CONSTANTS
+	duration: f64, // in seconds, or NaN
+	address:  Value, // `currentSrc`
+	error:    Value, // a MediaError, or NULL
+	waiting:  ^js.Array, // promises of `play`, or nil
+}
+
+@(private)
+NETWORK_EMPTY, NETWORK_IDLE, NETWORK_LOADING, NETWORK_NO_SOURCE :: 0, 1, 2, 3
+
+@(private)
+TICK_MS :: 250.0 // between two `timeupdate`: the standard wants 15 to 250
 
 @(private)
 this_tag :: proc "contextless" (vm: ^VM, this: Value, is_canvas: bool) -> (d: ^Dom, ok: bool) {
@@ -20,78 +60,455 @@ this_tag :: proc "contextless" (vm: ^VM, this: Value, is_canvas: bool) -> (d: ^D
 	return d, js.throw_type(vm, "Illegal invocation")
 }
 
-@(private)
-Player_Get :: enum i32 {Zero, One, True, False, Null, Empty, No_Number, Ranges, Network}
+// -- Loading --
 
 @(private)
-player_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	what := Player_Get(js.as_int(vm.callee.data[0]))
-	d := this_tag(vm, this, false) or_return
-	if h, _ := js.as_host(this); d.player != js.UNDEFINED && what < .Empty {
-		if set := js.hidden_get(h, d.player); js.is_object(set) {
-			if v := js.get(vm, set, vm.callee.name) or_return; v != js.UNDEFINED {
-				return v, true
+players_open :: proc "contextless" (d: ^Dom) {
+	d.players, d.player_serial, d.players_due = {}, 0, false
+}
+
+@(private)
+players_mark :: proc "contextless" (d: ^Dom) {
+	for p in d.players {
+		if p.element != {} {
+			js.vm_mark(&d.vm, p.address)
+			js.vm_mark(&d.vm, p.error)
+			if p.waiting != nil {
+				js.vm_mark(&d.vm, js.object_value(p.waiting))
 			}
 		}
 	}
-	switch what {
-	case .Zero:  return js.int_value(0), true
-	case .One:   return js.int_value(1), true
-	case .True:  return js.TRUE, true
-	case .False: return js.FALSE, true
-	case .Null:  return js.NULL, true
-	case .Empty: return vm.names[.Empty], true
-	case .Network: // NETWORK_NO_SOURCE if there is something that it could have tried
-		id, _ := node_in(d, this)
-		_, has := attr_of(d, id, "src")
-		for at := doc(d).nodes[id].first; at != 0 && !has; at = doc(d).nodes[at].next {
-			has = doc(d).nodes[at].tag == .Source
-		}
-		return js.int_value(3 if has else 0), true
-	case .No_Number:
-		zero := f64(0)
-		return js.number_value(zero / zero), true
-	case .Ranges: // https://html.spec.whatwg.org/multipage/media.html#time-ranges
-		h := js.vm_new_object(vm)
-		(h != nil) or_return
-		js.keep(vm, js.object_value(h))
-		prop(vm, h, "length", js.int_value(0)) or_return
-		for name in ([2]string{"start", "end"}) {
-			_ = js.vm_define_native(vm, h, name, ranges_at, 1) or_return
-		}
-		return js.object_value(h), true
-	}
-	return
 }
 
-@(private="file")
-ranges_at :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	return js.UNDEFINED, throw_dom(of(vm), .Index_Size, "There is no such range")
-}
-
-// What can be set is only remembered, in an object without a prototype that no script gets to see.
+// Frees those whose element is gone. One that loads or plays is held by its request or its timer.
 @(private)
-player_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	d := this_tag(vm, this, false) or_return
-	key, v := vm.callee.name, js.arg(args, 0)
-	switch Player_Get(js.as_int(vm.callee.data[0])) {
-	case .Zero, .One:
-		number := js.to_number(vm, v) or_return
-		if !(abs(number) <= max(f64)) {
-			return js.UNDEFINED, js.throw_type(vm, "The number is not finite")
+players_sweep :: proc "contextless" (d: ^Dom) {
+	for &p in d.players {
+		if p.element != {} && html.find(doc(d), p.element) == 0 {
+			player_stop(d, &p)
+			p = {}
 		}
-		if key == (js.key_of(vm, "volume") or_return) && (number < 0 || number > 1) {
-			return js.UNDEFINED, throw_dom(d, .Index_Size, "The volume is not from 0 to 1")
-		}
-		v = js.number_value(number)
-	case .True, .False: v = js.bool_value(js.to_boolean(v))
-	case .Null, .Empty, .No_Number, .Ranges, .Network:
 	}
+}
+
+// nil if it was never loaded
+@(private)
+player_find :: proc "contextless" (d: ^Dom, id: Id) -> ^Player {
+	ref := html.ref_of(doc(d), id)
+	for &p in d.players {
+		if p.element == ref {
+			return &p
+		}
+	}
+	return nil
+}
+
+@(private)
+player_free :: proc "contextless" (d: ^Dom) -> ^Player {
+	for &p in d.players {
+		if p.element == {} {
+			return &p
+		}
+	}
+	return nil
+}
+
+// Gives up the request and the sound.
+@(private)
+player_stop :: proc "contextless" (d: ^Dom, p: ^Player) {
+	ask_forget(d, p.ask)
+	if p.is_there {
+		d.hooks.sound_close(d.hooks.user_ptr, p.serial)
+	}
+	p.ask, p.is_there = 0, false
+}
+
+// Begins anew with what the element names now. The file is only chosen once the script is over, which can still change that:
+// players_step. https://html.spec.whatwg.org/multipage/media.html#media-element-load-algorithm
+@(private)
+player_load :: proc "contextless" (d: ^Dom, id: Id) -> (p: ^Player, ok: bool) {
+	h := js.as_host(wrap(d, id) or_return) or_return
+	p = player_find(d, id)
+	if p == nil {
+		p = player_free(d)
+		if p == nil { // maybe no script has some of them any more
+			js.vm_gc(&d.vm)
+			p = player_free(d)
+		}
+		if p == nil {
+			return nil, throw_dom(d, .Not_Supported, "The page has too many players")
+		}
+		p^ = {}
+	}
+	player_stop(d, p)
+	if p.network != NETWORK_EMPTY {
+		if p.network == NETWORK_LOADING {
+			player_tell(d, h, "abort") or_return
+		}
+		player_tell(d, h, "emptied") or_return
+	}
+	player_refuse(d, p, .Abort, "Another file is loaded") or_return
+	d.player_serial = max((d.player_serial + 1) & 0x3FFF_FFFF, 1) // so that it fits into an Int
+	p^ = {
+		element = html.ref_of(doc(d), id), serial = d.player_serial, due = true, paused = true, network = NETWORK_NO_SOURCE,
+		duration = no_number(), address = d.vm.names[.Empty], error = js.NULL,
+	}
+	d.players_due = true
+	return p, true
+}
+
+@(private)
+no_number :: proc "contextless" () -> f64 {
+	return transmute(f64)u64(0x7FF8_0000_0000_0000)
+}
+
+// The attribute `src` of an <audio> has another value.
+@(private)
+player_note :: proc "contextless" (d: ^Dom, id: Id) {
+	id := id
+	load :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
+		_, ok := player_load(d, (^Id)(data)^)
+		return ok
+	}
+	if !as_native(d, load, rawptr(&id)) {
+		error_forget(&d.vm)
+	}
+}
+
+// Those that stand in the page as it was sent
+@(private)
+players_find :: proc "contextless" (d: ^Dom) {
+	doc := doc(d)
+	spend(d, doc.node_count / 16)
+	for id in html.ROOT + 1 ..< Id(doc.node_count) {
+		if n := &doc.nodes[id]; n.kind != .Element || n.tag != .Audio || !is_in_page(d, id) || player_find(d, id) != nil {
+			continue
+		}
+		if how, _ := attr_of(d, id, "preload"); !html.same(how, "none") && player_has_source(d, id) {
+			player_note(d, id)
+		}
+	}
+}
+
+@(private)
+player_has_source :: proc "contextless" (d: ^Dom, id: Id) -> bool {
+	_, has := attr_of(d, id, "src")
+	return has || source_at(d, id, 0) != 0
+}
+
+// The <source> of a player with that number, or 0
+@(private)
+source_at :: proc "contextless" (d: ^Dom, id: Id, number: int) -> Id {
+	left := number
+	for at := doc(d).nodes[id].first; at != 0; at = doc(d).nodes[at].next {
+		spend(d, 1)
+		if doc(d).nodes[at].tag == .Source {
+			if left == 0 {
+				return at
+			}
+			left -= 1
+		}
+	}
+	return 0
+}
+
+// Asks for the files that players want. True if there were any. Not in the middle of a script.
+players_step :: proc "contextless" (d: ^Dom) -> bool {
+	if !d.players_due {
+		return false
+	}
+	d.players_due = false
+	for &p in d.players {
+		if p.element != {} && p.due {
+			p.due = false
+			as_native(d, player_select, rawptr(&p))
+			jobs_run(d)
+		}
+	}
+	return true
+}
+
+// https://html.spec.whatwg.org/multipage/media.html#concept-media-load-algorithm
+@(private)
+player_select :: proc "contextless" (d: ^Dom, data: rawptr) -> bool {
+	vm, p := &d.vm, (^Player)(data)
+	id := html.find(doc(d), p.element)
+	if id == 0 {
+		return true
+	}
+	element := wrap(d, id) or_return
+	h := js.as_host(element) or_return
+	from := id
+	src, has := attr_of(d, id, "src")
+	if !has {
+		if from = source_at(d, id, p.source); from == 0 {
+			if p.source == 0 {
+				p.network = NETWORK_EMPTY
+			}
+			return player_refuse(d, p, .Not_Supported, "There is no file that can be played")
+		}
+		src, has = attr_of(d, from, "src")
+		if type, is_said := attr_of(d, from, "type"); is_said && sound_type(type) == .No {
+			has = false
+		}
+	}
+	if p.source == 0 {
+		player_tell(d, h, "loadstart", p.serial) or_return
+	}
+	if !has || src == "" {
+		return player_fail(d, h, p)
+	}
+	name := text_value(vm, src) or_return
+	js.keep(vm, name)
+	address, fine := call_address(d, name)
+	if !fine {
+		(vm.error == .Thrown) or_return
+		error_forget(vm)
+		return player_fail(d, h, p)
+	}
+	js.keep(vm, address)
+	p.address, p.network = address, NETWORK_LOADING
+	cross, shares := attr_of(d, id, "crossorigin")
+	c := Call {
+		address     = js.string_utf8(vm, js.as_string(address)) or_return,
+		method      = "GET",
+		mode        = .Cors if shares else .No_Cors,
+		credentials = .Same_Origin if shares && !html.same(cross, "use-credentials") else .Include,
+		is_media    = true,
+	}
+	fields := js.array_new(vm)
+	(fields != nil) or_return
+	js.keep(vm, js.object_value(fields))
+	serial, sent := ask_send(d, c, fields, js.NULL, element, nil)
+	if !sent {
+		(vm.error == .Thrown) or_return
+		error_forget(vm)
+		return player_fail(d, h, p)
+	}
+	p.ask = serial
+	return true
+}
+
+// The file came, or did not.
+@(private)
+player_answered :: proc "contextless" (d: ^Dom, h: ^js.Host, serial: u32, a: ^Answer) -> bool {
+	id := node_in(d, js.object_value(h)) or_else 0
+	p := player_find(d, id) if id != 0 else nil
+	if p == nil || p.ask != serial {
+		return true
+	}
+	p.ask = 0
+	if !a.is_there || a.status < 200 || a.status > 299 || d.hooks.sound_open == nil {
+		return player_fail(d, h, p)
+	}
+	seconds, opened := d.hooks.sound_open(d.hooks.user_ptr, p.serial, a.body)
+	if !opened {
+		return player_fail(d, h, p)
+	}
+	p.is_there, p.duration, p.network = true, seconds, NETWORK_IDLE
+	for name in ([?]string{"progress", "suspend", "durationchange", "loadedmetadata", "loadeddata", "canplay", "canplaythrough"}) {
+		player_tell(d, h, name, p.serial) or_return
+	}
+	// https://html.spec.whatwg.org/multipage/media.html#default-playback-start-position
+	if from := player_stored(d, h, "currentTime") or_return; js.is_number(from) && js.as_number(from) > 0 {
+		player_store(d, h, "currentTime", js.int_value(0)) or_return
+		player_seek(d, h, p, js.as_number(from)) or_return
+	}
+	if _, starts := attr_of(d, id, "autoplay"); starts && p.paused && player_may(d) {
+		p.paused = false
+		player_tell(d, h, "play", p.serial) or_return
+	}
+	return p.paused || player_go(d, h, p)
+}
+
+// Goes on with the next <source>, if there is one.
+@(private)
+player_fail :: proc "contextless" (d: ^Dom, h: ^js.Host, p: ^Player) -> bool {
+	vm := &d.vm
+	id := node_in(d, js.object_value(h)) or_return
+	p.network = NETWORK_NO_SOURCE
+	if _, has := attr_of(d, id, "src"); !has {
+		if from := source_at(d, id, p.source); from != 0 {
+			source := js.as_host(wrap(d, from) or_return) or_return
+			player_tell(d, source, "error") or_return
+		}
+		p.source += 1
+		p.due, d.players_due = true, true
+		return true
+	}
+	error := js.vm_new_object(vm)
+	(error != nil) or_return
+	js.keep(vm, js.object_value(error))
+	prop(vm, error, "code", js.int_value(4)) or_return // MEDIA_ERR_SRC_NOT_SUPPORTED, which also stands for a file that is not there
+	prop(vm, error, "message", text_value(vm, "The file is not there, or this browser cannot play it") or_return) or_return
+	p.error = js.object_value(error)
+	player_tell(d, h, "error", p.serial) or_return
+	return player_refuse(d, p, .Not_Supported, "The file is not there, or this browser cannot play it")
+}
+
+// -- Playing --
+
+// Whether a page may make itself heard: only after the user did something in it.
+@(private)
+player_may :: proc "contextless" (d: ^Dom) -> bool {
+	return d.hooks.sound_may != nil && d.hooks.sound_may(d.hooks.user_ptr)
+}
+
+@(private)
+player_wish :: proc "contextless" (d: ^Dom, h: ^js.Host, p: ^Player) -> bool {
+	wish := Sound_Wish{plays = !p.paused, volume = 1, speed = 1}
+	if v := player_stored(d, h, "volume") or_return; js.is_number(v) {
+		wish.volume = f32(js.as_number(v))
+	}
+	if v := player_stored(d, h, "playbackRate") or_return; js.is_number(v) {
+		wish.speed = js.as_number(v)
+	}
+	if player_muted(d, h) or_return {
+		wish.volume = 0
+	}
+	d.hooks.sound_play(d.hooks.user_ptr, p.serial, wish)
+	return true
+}
+
+@(private)
+player_muted :: proc "contextless" (d: ^Dom, h: ^js.Host) -> (muted, ok: bool) {
+	v := player_stored(d, h, "muted") or_return
+	if v == js.UNDEFINED {
+		id := node_in(d, js.object_value(h)) or_return
+		_, muted = attr_of(d, id, "muted")
+		return muted, true
+	}
+	return js.to_boolean(v), true
+}
+
+// Lets the sound be heard from where it is.
+@(private)
+player_go :: proc "contextless" (d: ^Dom, h: ^js.Host, p: ^Player) -> bool {
+	vm := &d.vm
+	player_wish(d, h, p) or_return
+	player_tell(d, h, "playing", p.serial) or_return
+	if list := p.waiting; list != nil {
+		p.waiting = nil
+		js.keep(vm, js.object_value(list))
+		for v in list.items[:list.count] {
+			js.promise_resolve(vm, (^js.Promise)(js.as_object(v)), js.UNDEFINED) or_return
+		}
+	}
+	p.ticks = (p.ticks + 1) & 0x3FFF_FFFF
+	return player_tick_later(d, h, p)
+}
+
+@(private)
+player_tick_later :: proc "contextless" (d: ^Dom, h: ^js.Host, p: ^Player) -> bool {
+	wait := TICK_MS
+	speed := 1.0
+	if v := player_stored(d, h, "playbackRate") or_return; js.is_number(v) {
+		speed = js.as_number(v)
+	}
+	if speed > 0 {
+		left := p.duration - d.hooks.sound_at(d.hooks.user_ptr, p.serial)
+		wait = clamp(left * 1000 / speed, 4, TICK_MS)
+	}
+	_ = later_by(d, wait, player_tick, js.object_value(h), js.int_value(i32(p.serial)), js.int_value(p.ticks)) or_return
+	return true
+}
+
+@(private)
+player_tick :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d := of(vm)
+	h, _ := js.as_host(args[0])
+	id := node_in(d, args[0]) or_else 0
+	p := player_find(d, id) if id != 0 else nil
+	if p == nil || p.paused || !p.is_there || p.serial != u32(js.as_int(args[1])) || p.ticks != js.as_int(args[2]) {
+		return js.UNDEFINED, true
+	}
+	if d.hooks.sound_at(d.hooks.user_ptr, p.serial) < p.duration {
+		player_tell(d, h, "timeupdate", p.serial) or_return
+		return js.UNDEFINED, player_tick_later(d, h, p)
+	}
+	if _, again := attr_of(d, id, "loop"); again {
+		player_seek(d, h, p, 0) or_return
+		return js.UNDEFINED, player_tick_later(d, h, p)
+	}
+	p.ended, p.paused = true, true
+	player_wish(d, h, p) or_return
+	for name in ([?]string{"timeupdate", "pause", "ended"}) {
+		player_tell(d, h, name, p.serial) or_return
+	}
+	return js.UNDEFINED, true
+}
+
+@(private)
+player_seek :: proc "contextless" (d: ^Dom, h: ^js.Host, p: ^Player, to: f64) -> bool {
+	d.hooks.sound_seek(d.hooks.user_ptr, p.serial, clamp(to, 0, p.duration))
+	p.ended = false
+	for name in ([?]string{"seeking", "timeupdate", "seeked"}) {
+		player_tell(d, h, name, p.serial) or_return
+	}
+	return true
+}
+
+// Fails what `play` has promised.
+@(private)
+player_refuse :: proc "contextless" (d: ^Dom, p: ^Player, error: Error, message: string) -> bool {
+	list := p.waiting
+	if list == nil {
+		return true
+	}
+	p.waiting = nil
+	js.keep(&d.vm, js.object_value(list))
+	v := error_make(d, error, message) or_return
+	js.keep(&d.vm, v)
+	for one in list.items[:list.count] {
+		js.promise_reject(&d.vm, (^js.Promise)(js.as_object(one)), v) or_return
+	}
+	return true
+}
+
+// Sends an event once the script is over. With `serial` only if the player still has that file.
+@(private)
+player_tell :: proc "contextless" (d: ^Dom, h: ^js.Host, type: string, serial: u32 = 0) -> bool {
+	send :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+		d := of(vm)
+		if serial := u32(js.as_int(args[2])); serial != 0 {
+			id := node_in(d, args[0]) or_else 0
+			if p := player_find(d, id) if id != 0 else nil; p == nil || p.serial != serial {
+				return js.UNDEFINED, true
+			}
+		}
+		h, _ := js.as_host(args[0])
+		e := event_make(d, .Event, args[1], {.Ready, .Trusted}) or_return
+		_ = dispatch(d, h, e) or_return
+		return js.UNDEFINED, true
+	}
+	name := text_value(&d.vm, type) or_return
+	js.keep(&d.vm, name)
+	_ = later(d, send, js.object_value(h), name, js.int_value(i32(serial))) or_return
+	return true
+}
+
+// -- What a script has set --
+
+// It is remembered in an object without a prototype that no script gets to see. UNDEFINED: it was never set.
+@(private)
+player_stored :: proc "contextless" (d: ^Dom, h: ^js.Host, name: string) -> (v: Value, ok: bool) {
+	if d.player == js.UNDEFINED {
+		return js.UNDEFINED, true
+	}
+	set := js.hidden_get(h, d.player)
+	if !js.is_object(set) {
+		return js.UNDEFINED, true
+	}
+	return js.get(&d.vm, set, js.key_of(&d.vm, name) or_return)
+}
+
+@(private)
+player_store :: proc "contextless" (d: ^Dom, h: ^js.Host, name: string, v: Value) -> bool {
+	vm := &d.vm
+	js.keep(vm, v)
 	if d.player == js.UNDEFINED {
 		d.player = js.hidden_name(vm) or_return
 	}
-	js.keep(vm, v)
-	h, _ := js.as_host(this)
 	set := js.hidden_get(h, d.player)
 	if !js.is_object(set) {
 		made := js.vm_new_object(vm)
@@ -100,25 +517,244 @@ player_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (resul
 		js.vm_set_proto(vm, made, nil) or_return
 		js.hidden_set(vm, h, d.player, set) or_return
 	}
-	return js.UNDEFINED, js.define(vm, js.as_object(set), key, v)
+	return js.define(vm, js.as_object(set), js.key_of(vm, name) or_return, v)
+}
+
+// -- What a script calls --
+
+@(private)
+Player_Get :: enum i32 {
+	Zero, False, True, Null,
+	// What can be set
+	Volume, Muted, Rate, Usual_Rate, Pitch, Object, Time,
+	// What only the player knows
+	Error, Address, Network, Ready, Paused, Ended, Duration, Held, Played,
+}
+
+@(private)
+player_get :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	what := Player_Get(js.as_int(vm.callee.data[0]))
+	d := this_tag(vm, this, false) or_return
+	id := node_in(d, this) or_return
+	h := js.as_host(this) or_return
+	p := player_find(d, id)
+	is_there := p != nil && p.is_there
+	if name := PLAYER_STORED[what]; name != "" && !(what == .Time && is_there) {
+		if v := player_stored(d, h, name) or_return; v != js.UNDEFINED {
+			return v, true
+		}
+	}
+	switch what {
+	case .Zero:                       return js.int_value(0), true
+	case .Volume, .Rate, .Usual_Rate: return js.int_value(1), true
+	case .True, .Pitch:               return js.TRUE, true
+	case .False:                      return js.FALSE, true
+	case .Null, .Object:              return js.NULL, true
+	case .Muted:
+		muted := player_muted(d, h) or_return
+		return js.bool_value(muted), true
+	case .Time:    return js.number_value(d.hooks.sound_at(d.hooks.user_ptr, p.serial) if is_there else 0), true
+	case .Error:   return p.error if p != nil else js.NULL, true
+	case .Address: return p.address if p != nil else vm.names[.Empty], true
+	case .Network:
+		if p == nil { // NETWORK_NO_SOURCE if there is something that it could have tried
+			return js.int_value(NETWORK_NO_SOURCE if player_has_source(d, id) else NETWORK_EMPTY), true
+		}
+		return js.int_value(p.network), true
+	case .Ready:    return js.int_value(4 if is_there else 0), true // all of the file is there at once
+	case .Paused:   return js.bool_value(p == nil || p.paused), true
+	case .Ended:    return js.bool_value(p != nil && p.ended), true
+	case .Duration: return js.number_value(p.duration if p != nil else no_number()), true
+	case .Held:     return ranges_new(vm, p.duration if is_there else 0)
+	case .Played:   return ranges_new(vm, 0) // (Limit: it is not noted.)
+	}
+	return
+}
+
+// From the start to `end`, or nothing if that is 0. https://html.spec.whatwg.org/multipage/media.html#time-ranges
+@(private="file")
+ranges_new :: proc "contextless" (vm: ^VM, end: f64) -> (result: Value, ok: bool) {
+	h := js.vm_new_object(vm)
+	(h != nil) or_return
+	js.keep(vm, js.object_value(h))
+	prop(vm, h, "length", js.int_value(1 if end > 0 else 0)) or_return
+	for name, i in ([2]string{"start", "end"}) {
+		f := js.vm_define_native(vm, h, name, ranges_at, 1) or_return
+		f.data = {js.number_value(end), js.int_value(i32(i))}
+	}
+	return js.object_value(h), true
+}
+
+@(private="file")
+ranges_at :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	end, is_end := vm.callee.data[0], js.as_int(vm.callee.data[1]) == 1
+	need(vm, args, 1) or_return
+	index := js.to_number(vm, args[0]) or_return
+	if index != 0 || js.as_number(end) <= 0 {
+		return js.UNDEFINED, throw_dom(of(vm), .Index_Size, "There is no such range")
+	}
+	return end if is_end else js.int_value(0), true
+}
+
+@(private)
+player_set :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	what := Player_Get(js.as_int(vm.callee.data[0]))
+	d := this_tag(vm, this, false) or_return
+	v := js.arg(args, 0)
+	#partial switch what {
+	case .Volume, .Rate, .Usual_Rate, .Time:
+		number := js.to_number(vm, v) or_return
+		if !(abs(number) <= max(f64)) {
+			return js.UNDEFINED, js.throw_type(vm, "The number is not finite")
+		}
+		if what == .Volume && (number < 0 || number > 1) {
+			return js.UNDEFINED, throw_dom(d, .Index_Size, "The volume is not from 0 to 1")
+		}
+		if what == .Rate && number != 0 && (number < 1.0 / 16 || number > 16) { // our choice, that of others as well
+			return js.UNDEFINED, throw_dom(d, .Not_Supported, "The rate is not 0, or from 0.0625 to 16")
+		}
+		v = js.number_value(number)
+	case .Muted, .Pitch: v = js.bool_value(js.to_boolean(v))
+	}
+	h := js.as_host(this) or_return // a script may have run just now
+	id := node_in(d, this) or_return
+	p := player_find(d, id)
+	if what == .Time && p != nil && p.is_there {
+		return js.UNDEFINED, player_seek(d, h, p, js.as_number(v))
+	}
+	before := player_stored(d, h, PLAYER_STORED[what]) or_return
+	player_store(d, h, PLAYER_STORED[what], v) or_return
+	if p != nil && p.is_there && (what == .Volume || what == .Muted || what == .Rate) {
+		player_wish(d, h, p) or_return
+	}
+	#partial switch what {
+	case .Volume, .Muted:
+		if v != before {
+			player_tell(d, h, "volumechange") or_return
+		}
+	case .Rate, .Usual_Rate:
+		if v != before {
+			player_tell(d, h, "ratechange") or_return
+		}
+	}
+	return js.UNDEFINED, true
+}
+
+// https://www.rfc-editor.org/rfc/rfc2361.html has the numbers of codecs, of which 1 is PCM.
+@(private)
+sound_type :: proc "contextless" (type: string) -> enum {No, Maybe, Probably} {
+	name, codecs := type, ""
+	for i in 0 ..< len(type) {
+		if type[i] == ';' {
+			name, codecs = type[:i], strings.trim(type[i + 1:])
+			break
+		}
+	}
+	is_ours := false
+	for one in ([?]string{"audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"}) {
+		is_ours ||= strings.equal_fold(strings.trim(name), one)
+	}
+	switch {
+	case !is_ours:     return .No
+	case codecs == "": return .Maybe
+	case strings.equal_fold(codecs, "codecs=1") || strings.equal_fold(codecs, `codecs="1"`): return .Probably
+	}
+	return .No
 }
 
 @(private)
 player_can_play :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
 	need(vm, args, 1) or_return
-	_ = this_tag(vm, this, false) or_return
+	d := this_tag(vm, this, false) or_return
+	type := js.string_utf8(vm, arg_string(vm, args, 0) or_return) or_return
+	id := node_in(d, this) or_return
+	if doc(d).nodes[id].tag == .Audio && d.hooks.sound_open != nil {
+		switch sound_type(type) {
+		case .No:
+		case .Maybe:    return text_value(vm, "maybe")
+		case .Probably: return text_value(vm, "probably")
+		}
+	}
 	return vm.names[.Empty], true
 }
 
 @(private)
 player_play :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	d, is_player := this_tag(vm, this, false)
-	return promised(vm, js.UNDEFINED, is_player && throw_dom(d, .Not_Supported, "This browser plays no sound or video in a page"))
+	p := js.promise_pending(vm)
+	(p != nil) or_return
+	js.keep(vm, js.object_value(p))
+	if !play_begin(vm, this, js.object_value(p)) {
+		error := js.exception_take(vm) or_return
+		js.keep(vm, error)
+		js.promise_reject(vm, p, error) or_return
+	}
+	return js.object_value(p), true
+}
+
+// https://html.spec.whatwg.org/multipage/media.html#dom-media-play
+@(private="file")
+play_begin :: proc "contextless" (vm: ^VM, this, promise: Value) -> bool {
+	d := this_tag(vm, this, false) or_return
+	id := node_in(d, this) or_return
+	h := js.as_host(this) or_return
+	if doc(d).nodes[id].tag != .Audio || d.hooks.sound_open == nil {
+		return throw_dom(d, .Not_Supported, "This browser plays no video in a page")
+	}
+	if !player_may(d) {
+		return throw_dom(d, .Not_Allowed, "A page can only play something after the user did something in it")
+	}
+	p := player_find(d, id)
+	if p != nil && p.error != js.NULL {
+		return throw_dom(d, .Not_Supported, "The file is not there, or this browser cannot play it")
+	}
+	if p == nil || p.network == NETWORK_EMPTY || p.network == NETWORK_NO_SOURCE && !p.due {
+		p = player_load(d, id) or_return
+	}
+	if p.waiting == nil {
+		list := js.array_new(vm)
+		(list != nil) or_return
+		p.waiting = list
+	}
+	js.array_push_all(vm, p.waiting, promise) or_return
+	if p.ended {
+		player_seek(d, h, p, 0) or_return
+	}
+	if p.paused {
+		p.paused = false
+		player_tell(d, h, "play", p.serial) or_return
+		if !p.is_there {
+			return player_tell(d, h, "waiting", p.serial)
+		}
+		return player_go(d, h, p)
+	}
+	return !p.is_there || player_go(d, h, p)
 }
 
 @(private)
-player_nothing :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
-	_ = this_tag(vm, this, false) or_return
+player_pause :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d := this_tag(vm, this, false) or_return
+	id := node_in(d, this) or_return
+	h := js.as_host(this) or_return
+	p := player_find(d, id)
+	if p == nil || p.paused {
+		return js.UNDEFINED, true
+	}
+	p.paused = true
+	if p.is_there {
+		player_wish(d, h, p) or_return
+	}
+	player_tell(d, h, "timeupdate", p.serial) or_return
+	player_tell(d, h, "pause", p.serial) or_return
+	return js.UNDEFINED, player_refuse(d, p, .Abort, "It was paused")
+}
+
+@(private)
+player_load_native :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> (result: Value, ok: bool) {
+	d := this_tag(vm, this, false) or_return
+	id := node_in(d, this) or_return
+	if doc(d).nodes[id].tag == .Audio {
+		_ = player_load(d, id) or_return
+	}
 	return js.UNDEFINED, true
 }
 
@@ -164,16 +800,21 @@ option_construct :: proc "contextless" (vm: ^VM, this: Value, args: []Value) -> 
 }
 
 @(private, rodata)
-PLAYER_METHODS := [?]js.Method{{"canPlayType", player_can_play, 1}, {"load", player_nothing, 0}, {"pause", player_nothing, 0}, {"play", player_play, 0}}
+PLAYER_METHODS := [?]js.Method{{"canPlayType", player_can_play, 1}, {"load", player_load_native, 0}, {"pause", player_pause, 0}, {"play", player_play, 0}}
+// The names under which player_store has what a script has set
+@(private, rodata)
+PLAYER_STORED := #partial [Player_Get]string {
+	.Volume = "volume", .Muted = "muted", .Rate = "playbackRate", .Usual_Rate = "defaultPlaybackRate", .Pitch = "preservesPitch", .Object = "srcObject", .Time = "currentTime",
+}
 @(private)
 PLAYER_ROWS := [?]js.Accessor_Row {
-	{"error", player_get, nil, i32(Player_Get.Null)}, {"currentSrc", player_get, nil, i32(Player_Get.Empty)}, {"networkState", player_get, nil, i32(Player_Get.Network)},
-	{"readyState", player_get, nil, i32(Player_Get.Zero)}, {"buffered", player_get, nil, i32(Player_Get.Ranges)}, {"seekable", player_get, nil, i32(Player_Get.Ranges)},
-	{"played", player_get, nil, i32(Player_Get.Ranges)}, {"seeking", player_get, nil, i32(Player_Get.False)}, {"ended", player_get, nil, i32(Player_Get.False)},
-	{"paused", player_get, nil, i32(Player_Get.True)}, {"duration", player_get, nil, i32(Player_Get.No_Number)}, {"srcObject", player_get, player_set, i32(Player_Get.Null)},
-	{"currentTime", player_get, player_set, i32(Player_Get.Zero)}, {"volume", player_get, player_set, i32(Player_Get.One)}, {"muted", player_get, player_set, i32(Player_Get.False)},
-	{"playbackRate", player_get, player_set, i32(Player_Get.One)}, {"defaultPlaybackRate", player_get, player_set, i32(Player_Get.One)},
-	{"preservesPitch", player_get, player_set, i32(Player_Get.True)},
+	{"error", player_get, nil, i32(Player_Get.Error)}, {"currentSrc", player_get, nil, i32(Player_Get.Address)}, {"networkState", player_get, nil, i32(Player_Get.Network)},
+	{"readyState", player_get, nil, i32(Player_Get.Ready)}, {"buffered", player_get, nil, i32(Player_Get.Held)}, {"seekable", player_get, nil, i32(Player_Get.Held)},
+	{"played", player_get, nil, i32(Player_Get.Played)}, {"seeking", player_get, nil, i32(Player_Get.False)}, {"ended", player_get, nil, i32(Player_Get.Ended)},
+	{"paused", player_get, nil, i32(Player_Get.Paused)}, {"duration", player_get, nil, i32(Player_Get.Duration)}, {"srcObject", player_get, player_set, i32(Player_Get.Object)},
+	{"currentTime", player_get, player_set, i32(Player_Get.Time)}, {"volume", player_get, player_set, i32(Player_Get.Volume)}, {"muted", player_get, player_set, i32(Player_Get.Muted)},
+	{"playbackRate", player_get, player_set, i32(Player_Get.Rate)}, {"defaultPlaybackRate", player_get, player_set, i32(Player_Get.Usual_Rate)},
+	{"preservesPitch", player_get, player_set, i32(Player_Get.Pitch)},
 }
 @(private)
 VIDEO_ROWS := [?]js.Accessor_Row{{"videoWidth", player_get, nil, i32(Player_Get.Zero)}, {"videoHeight", player_get, nil, i32(Player_Get.Zero)}}

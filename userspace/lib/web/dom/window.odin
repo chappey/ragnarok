@@ -869,6 +869,7 @@ script_fail :: proc "contextless" (d: ^Dom, script: html.Ref) {
 // https://html.spec.whatwg.org/multipage/parsing.html#the-end
 read_over :: proc "contextless" (d: ^Dom) {
 	d.is_loading, d.state, d.times[0] = false, .Interactive, now(d)
+	players_find(d)
 	event_send(d, html.ROOT, "readystatechange", {})
 }
 
