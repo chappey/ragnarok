@@ -466,12 +466,8 @@ block_lay :: proc "contextless" (l: ^Layout, box: u32, f: ^Flow, x, around, heig
 		b.h = known
 		f.y = top + b.h
 	} else if f.committed {
-		natural := f.y + b.pad[.Bottom] - top
-		b.h = height_limit(l, box, natural, height_around)
+		b.h = height_limit(l, box, f.y + b.pad[.Bottom] - top, height_around)
 		f.y = top + b.h
-		if b.h < natural { // the last margin is in what goes out of the box
-			f.more, f.less = 0, 0
-		}
 	} else {
 		b.h = 0
 	}
